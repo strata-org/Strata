@@ -22,16 +22,19 @@ import all Strata.Languages.Cortex.LowerDynamic
 /-! # Every reference of a Cortex run is `Null` or allocated
 
 The relation steps only with writes of values whose references, nested ones in datatype values
-included, are `Null` or allocated in the current heap (`SafeRef`): base commands, field
-writes and `throw` carry it as a premise, and a call gives the callee an entry store of such
-values. This file proves that, from an initial
-environment satisfying `CortexInitEnvWF` in which the run starts with safe references
-(`SafeStart`), every configuration a run reaches has a store of safe references and a closed
-heap (`HeapClosed`), so that the program never holds a dangling reference. The proof is a
-preservation argument over the mutually inductive command, call and body relations: an
-allocation keeps every allocated reference and changes no field, a field write of a safe
-reference keeps the allocated references and the other fields, and a call returns a heap that
-keeps the caller's allocated references.
+included, are `Null` or allocated in the current heap (`SafeRef`): field and element writes and
+`throw` carry it as a premise, and a call gives the callee an entry store of such values. A base
+command may also write an object (`WriteSafe`): a nondeterministic write may choose an object
+whose reference is not allocated, the constraint of its class, checked right after it, assumes
+the reference allocated, and a later write may copy the object. This file proves that, from an
+initial environment satisfying `CortexInitEnvWF` in which the run starts with safe references
+(`SafeStart`), every configuration a run reaches has a store of safe values or objects
+(`StoreSafeComposite`) and a closed heap (`HeapClosed`), so that the heap never holds a
+dangling reference. The proof is a preservation argument over the mutually inductive command,
+call and body relations: an allocation keeps every allocated reference and changes no field and
+no element, the allocation of an array gives a closed heap, a field or element write of a safe
+reference keeps the allocated references and the other fields and elements, and a call returns
+a heap that keeps the caller's allocated references.
 
 The heap laws of `HeapApiModel` are stated over terms in which some arguments are variables;
 the proof moves between such terms by evaluating API operations argument by argument
@@ -48,8 +51,11 @@ the proof moves between such terms by evaluating API operations argument by argu
   reference is safe, and safety survives a heap that keeps the allocated references.
 - `allocGrows_newObj`, `read_newObj`: an allocation keeps the allocated references and every
   field.
-- `allocGrows_write`, `heapClosed_write`: a field write of a safe reference keeps the allocated
-  references and a closed heap.
+- `allocGrows_write`, `heapClosed_write`, `allocGrows_writeElem`, `heapClosed_writeElem`: a field
+  or element write of a safe reference keeps the allocated references and a closed heap.
+- `read_write_other`: a field write leaves every other location as it was.
+- `heapClosed_newObj`, `allocGrows_newArr`, `heapClosed_newArr`: an allocation keeps a closed heap
+  and the allocated references.
 - `apiCall_inv`, `apiCall_typed`, `apiCall_of`: the evaluation of an API operation from the
   values of its arguments.
 
@@ -503,7 +509,7 @@ theorem SafeRef.self {h v : SemValue} (hs : SafeRef f h v) (hv : IsOfTy f v refT
     apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
       apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o")) := by
   cases hs with
-  | atom _ hr => exact hr hv
+  | atom _ hr _ => exact hr hv
   | constr hc _ => exact absurd hc (not_constrOf (isDataSort_ref hv) _)
 
 /-- A reference that is `Null` or allocated is safe. -/
@@ -511,22 +517,44 @@ theorem safeRef_of_ref {h v : SemValue} (hv : IsOfTy f v refTy)
     (hs : apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
       apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
     SafeRef f h v :=
-  .atom (not_constrOf (isDataSort_ref hv)) fun _ => hs
+  .atom (not_constrOf (isDataSort_ref hv)) (fun _ => hs)
+    fun ho => absurd (isOfTy_unique hv ho) (by decide)
 
-/-- A value of no datatype sort that is no reference is safe. -/
+/-- An object is of no datatype sort. -/
+private theorem isDataSort_composite {v : SemValue} (hv : IsOfTy f v compositeTy) :
+    IsDataSort v.sort = false := by
+  rw [sort_eq_of_isOfTy hv]; decide
+
+/-- An object whose reference is allocated is safe. -/
+theorem safeRef_of_compositeRef {h v r : SemValue} (hr : CompositeRef f v r)
+    (ha : apiHolds f [("$h", h), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
+    SafeRef f h v := by
+  obtain ⟨hl, -⟩ := apiCall_inv hr (by simp only [List.forall_mem_cons]; exact ⟨rfl, nofun⟩) rfl
+  cases hl with
+  | cons h1 _ =>
+    obtain ⟨w, hw, tw⟩ := h1
+    have hv : IsOfTy f v compositeTy := var_val rfl hw ▸ tw
+    exact .atom (not_constrOf (isDataSort_composite hv)) (fun hr' => absurd (isOfTy_unique hv hr')
+      (by decide)) fun _ => ⟨r, hr, ha⟩
+
+/-- A value of no datatype sort that is no reference and no object is safe. -/
 private theorem safeRef_of_sort {h v : SemValue} (hd : IsDataSort v.sort = false)
-    (hr : v.sort ≠ refTy.substTyVars refTyVarVal) : SafeRef f h v :=
-  .atom (not_constrOf hd) fun hv => absurd (sort_eq_of_isOfTy hv) hr
+    (hr : v.sort ≠ refTy.substTyVars refTyVarVal)
+    (ho : v.sort ≠ compositeTy.substTyVars refTyVarVal) :
+    SafeRef f h v :=
+  .atom (not_constrOf hd) (fun hv => absurd (sort_eq_of_isOfTy hv) hr)
+    fun hv => absurd (sort_eq_of_isOfTy hv) ho
 
-/-- A value of another type than `Ref` that denotes no datatype sort is safe. -/
+/-- A value of another type than `Ref` and `Composite` that denotes no datatype sort is safe. -/
 theorem safeRef_of_isOfTy {h v : SemValue} {t : LMonoTy} (hv : IsOfTy f v t) (ht : t ≠ refTy)
-    (hd : IsDataSort (t.substTyVars refTyVarVal) = false) : SafeRef f h v :=
-  .atom (not_constrOf (sort_eq_of_isOfTy hv ▸ hd)) fun hr => absurd (isOfTy_unique hv hr) ht
+    (ho : t ≠ compositeTy) (hd : IsDataSort (t.substTyVars refTyVarVal) = false) : SafeRef f h v :=
+  .atom (not_constrOf (sort_eq_of_isOfTy hv ▸ hd)) (fun hr => absurd (isOfTy_unique hv hr) ht)
+    fun hr => absurd (isOfTy_unique hv hr) ho
 
 /-- A Boolean is a safe reference. -/
 private theorem safeRef_ofBool {h : SemValue} (b : Bool) :
     SafeRef f h (SemValue.ofBool f.model.tcInterp b) :=
-  safeRef_of_isOfTy (t := .bool) ⟨rfl, rfl⟩ (by decide) (by decide)
+  safeRef_of_isOfTy (t := .bool) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
 
 /-- The references allocated in `h` are allocated in `h'`. -/
 @[expose] def AllocGrows (f : Fac) (h h' : SemValue) : Prop :=
@@ -538,7 +566,9 @@ private theorem safeRef_ofBool {h : SemValue} (b : Bool) :
 theorem SafeRef.mono {h h' v : SemValue} (hg : AllocGrows f h h') (hs : SafeRef f h v) :
     SafeRef f h' v := by
   induction hs with
-  | atom hn hr => exact .atom hn fun hv => (hr hv).imp id (hg _ hv)
+  | atom hn hr ho =>
+    exact .atom hn (fun hv => (hr hv).imp id (hg _ hv)) fun hv =>
+      let ⟨r, h1, h2⟩ := ho hv; ⟨r, h1, hg r (allocated_typed h2).2 h2⟩
   | constr hc _ ih => exact .constr hc ih
 
 /-- A store of safe references stays one in a heap that keeps the allocated references. -/
@@ -590,15 +620,15 @@ private theorem fieldId_eval (r : FieldRef) {t : LMonoTy} (ht : t.IsGround) :
   exact ⟨k, hk, fun _ => closed_to rfl _ hke⟩
 
 /-- An allocation keeps the allocated references. -/
-theorem allocGrows_newObj (hm : HeapApiModel Γ f) {h v h' : SemValue} {ty : TypeName}
-    (hn : NewObj f h ty v h') : AllocGrows f h h' := by
-  obtain ⟨hfresh, halloc, -, -, hgrows, -⟩ := hn
+theorem allocGrows_newObj (hm : HeapApiModel Γ f) {h v r h' : SemValue} {ty : TypeName}
+    (hn : NewObj f h ty v r h') : AllocGrows f h h' := by
+  obtain ⟨-, hfresh, halloc, -, -, hgrows, -⟩ := hn
   exact (hm.grows h h' (allocated_typed hfresh).1 (allocated_typed halloc).1).1 hgrows
 
 /-- An allocation changes no field: a field of a reference reads after it what it read
 before. -/
-theorem read_newObj (hm : HeapApiModel Γ f) {h v h' o w : SemValue} {ty : TypeName}
-    (hn : NewObj f h ty v h') {r : FieldRef} {d : FieldDecl} (hd : Γ.findField? r = some d)
+theorem read_newObj (hm : HeapApiModel Γ f) {h v p h' o w : SemValue} {ty : TypeName}
+    (hn : NewObj f h ty v p h') {r : FieldRef} {d : FieldDecl} (hd : Γ.findField? r = some d)
     (ho : IsOfTy f o refTy)
     (hr : apiEval f [("$h", h'), ("$o", o)]
       (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))) =
@@ -606,7 +636,8 @@ theorem read_newObj (hm : HeapApiModel Γ f) {h v h' o w : SemValue} {ty : TypeN
     apiEval f [("$h", h), ("$o", o)]
       (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))) =
       some w := by
-  obtain ⟨hfresh, halloc, -, -, -, hmod⟩ := hn
+  obtain ⟨-, hfresh, halloc, -, -, -, hmod⟩ := hn
+
   have ht := apiCall_res_ground hr rfl
   obtain ⟨L, hL, hLe⟩ := apiEval_op (f := f) (n := "Locs.none") locsTy_ground
   obtain ⟨k, hk, hke⟩ := fieldId_eval (f := f) r ht
@@ -631,20 +662,22 @@ theorem allocGrows_write (hm : HeapApiModel Γ f) {h v w h' : SemValue} {r : Fie
     AllocGrows f h h' := fun p hp ha =>
   (hm.writeKeepsAllocated r d (findField?_mem hd) h v w h' p hh hv hw hp hwr).trans ha
 
-/-- A field write of a safe reference keeps a heap closed: the written field reads the written
-value, and every other field of every reference reads what it read before. -/
-theorem heapClosed_write (hm : HeapApiModel Γ f) {h v w h' : SemValue} {r : FieldRef}
-    {d : FieldDecl} (hd : Γ.findField? r = some d) (hh : IsOfTy f h heapTy)
-    (hv : IsOfTy f v refTy) (hw : IsOfTy f w (fieldMonoTy Γ d))
+/-- A field write leaves every other location as it was: after writing `w` at the field `r` of
+`v`, the field `r'` of `o'` reads what it read before, when `r'` is not `r` or `o'` is not `v`. -/
+theorem read_write_other (hm : HeapApiModel Γ f) {h v w h' o' : SemValue} {r r' : FieldRef}
+    {d d' : FieldDecl} (hrd : (r, d) ∈ programFields Γ) (hrd' : (r', d') ∈ programFields Γ)
+    (hh : IsOfTy f h heapTy) (hv : IsOfTy f v refTy) (hw : IsOfTy f w (fieldMonoTy Γ d))
+    (ho' : IsOfTy f o' refTy) (ht' : (fieldMonoTy Γ d').IsGround)
     (hwr : apiEval f [("$h", h), ("$o", v), ("$w", w)]
       (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))
         (apiVar "$w")) = some h')
-    (hsw : SafeRef f h w) (hc : HeapClosed Γ f h) : HeapClosed Γ f h' := by
-  intro r' d' hd' o' w' ho' hr'
-  have hrd := findField?_mem hd
+    (hne : r' ≠ r ∨ o' ≠ v) :
+    apiEval f [("$h", h'), ("$o", o')]
+        (readT (fieldMonoTy Γ d') (apiVar "$h") (apiVar "$o") (fieldConst r' (fieldMonoTy Γ d'))) =
+      apiEval f [("$h", h), ("$o", o')]
+        (readT (fieldMonoTy Γ d') (apiVar "$h") (apiVar "$o")
+          (fieldConst r' (fieldMonoTy Γ d'))) := by
   have ht := isGround_of_isOfTy hw
-  have ht' := apiCall_res_ground hr' rfl
-  have hgr := allocGrows_write hm hd hh hv hw hwr
   have hh' := (apiCall_inv hwr (by grounds) rfl).2
   have hmod := hm.writeOnlyModifies r d hrd h v w h' hh hv hw hwr
   obtain ⟨-, -, L, hLe, hL⟩ := rel₂_three (apiCall_inv hmod (by grounds) rfl).1
@@ -659,27 +692,260 @@ theorem heapClosed_write (hm : HeapApiModel Γ f) {h v w h' : SemValue} {r : Fie
       fieldIdT (fieldMonoTy Γ d') (fieldConst r' (fieldMonoTy Γ d'))])
     (.cons ⟨L, apiEval_var.2 ⟨rfl, hL.1⟩, hL⟩
       (.cons ⟨o', apiEval_var.2 ⟨rfl, ho'.1⟩, ho'⟩ (.cons ⟨k', hke' _, hk'⟩ .nil))) bool_ground
-  rcases holds_or_fails hbe hb with hmem | hmem
-  · have hat : apiEval f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
-        (locsAtT (apiVar "$p") (apiVar "$j")) = some L :=
-      apiCall_of hLe (by grounds) rfl (.cons (var_to rfl) (.cons (to_var (hje _) rfl) .nil))
-    have hmem4 : apiHolds f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
-        (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) :=
-      apiCall_of hmem (by grounds) rfl
-        (.cons (var_from hat rfl) (.cons (var_to rfl) (.cons (to_var (hke' _) rfl) .nil)))
-    obtain ⟨heo, hek⟩ := (hm.memAt v j o' k' hv hj ho' hk').1 hmem4
-    obtain rfl := eq_of_holds rfl rfl heo
-    obtain rfl := eq_of_holds rfl rfl hek
-    by_cases hrr : r' = r
-    · subst hrr
+  refine (holds_or_fails hbe hb).elim (fun hmem => ?_)
+    (hm.frame r' d' hrd' h h' L o' hh hh' hL ho' hmod')
+  have hat : apiEval f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
+      (locsAtT (apiVar "$p") (apiVar "$j")) = some L :=
+    apiCall_of hLe (by grounds) rfl (.cons (var_to rfl) (.cons (to_var (hje _) rfl) .nil))
+  have hmem4 : apiHolds f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
+      (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) :=
+    apiCall_of hmem (by grounds) rfl
+      (.cons (var_from hat rfl) (.cons (var_to rfl) (.cons (to_var (hke' _) rfl) .nil)))
+  obtain ⟨heo, hek⟩ := (hm.memAt v j o' k' hv hj ho' hk').1 hmem4
+  obtain rfl := eq_of_holds rfl rfl heo
+  obtain rfl := eq_of_holds rfl rfl hek
+  refine hne.elim (fun hrr => absurd (LExpr.denoteEval_eq_true (hke' []) (hje []))
+    (not_holds_of_fails (hm.fieldIdsDistinct r' d' hrd' r d hrd hrr))) fun hov => absurd rfl hov
+
+/-- The identity of the element at the index bound to `x`, at a ground type, evaluates, under
+all bindings of `x` to the index, to one value. -/
+private theorem elemId_eval {t : LMonoTy} (ht : t.IsGround) (x : String) {i : SemValue}
+    (hi : IsOfTy f i .int) :
+    ∃ k, IsOfTy f k fieldIdTy ∧ ∀ bs : List (String × SemValue), bs.lookup x = some i →
+      apiEval f bs (elemIdT t (apiVar x)) = some k := by
+  obtain ⟨e, hee, he⟩ := apiCall_typed (f := f) (bs := [(x, i)]) (n := "Array.elem")
+    (es := [apiVar x]) (.cons ⟨i, apiEval_var.2 ⟨by simp, hi.1⟩, hi⟩ .nil) (fieldTy_ground ht)
+  obtain ⟨k, hke, hk⟩ := apiCall_typed (f := f) (bs := [(x, i)]) (n := "Field.id")
+    (.cons ⟨e, hee, he⟩ .nil) fieldIdTy_ground
+  exact ⟨k, hk, fun bs hb => apiCall_of hke (by grounds) rfl (.cons (fun w hw =>
+    apiCall_of hw (by grounds) rfl (.cons (var_to (by simp [hb])) .nil)) .nil)⟩
+
+/-- The identity of an element evaluates to the same value under another binding of its index
+variable to the same index. -/
+private theorem elemId_rename {t : LMonoTy} {x y : String} {bs bs' : List (String × SemValue)}
+    (h : bs'.lookup y = bs.lookup x) {k : SemValue}
+    (he : apiEval f bs (elemIdT t (apiVar x)) = some k) (ht : t.IsGround) :
+    apiEval f bs' (elemIdT t (apiVar y)) = some k :=
+  apiCall_of he (by grounds) rfl
+    (.cons (fun _ hw => apiCall_of hw (by grounds) rfl (.cons (var_to h) .nil)) .nil)
+
+/-- A read binds a heap and a reference. -/
+theorem read_typed {h o w : SemValue} {bs : List (String × SemValue)} {t : LMonoTy}
+    {fld : Expr}
+    (hr : apiEval f (("$h", h) :: ("$o", o) :: bs) (readT t (apiVar "$h") (apiVar "$o") fld) =
+      some w) :
+    IsOfTy f h heapTy ∧ IsOfTy f o refTy ∧ IsOfTy f w t := by
+  have ht := apiCall_res_ground hr rfl
+  obtain ⟨hargs, hw⟩ := apiCall_inv hr (by grounds) rfl
+  obtain ⟨⟨_, hh, th⟩, ⟨_, ho, tho⟩, -⟩ := rel₂_three hargs
+  exact ⟨var_val rfl hh ▸ th, var_val rfl ho ▸ tho, hw⟩
+
+/-- A write of a value of a ground type binds a heap and a reference. -/
+theorem write_typed {h o h' : SemValue} {bs : List (String × SemValue)} {t : LMonoTy}
+    {fld v : Expr} (ht : t.IsGround)
+    (hr : apiEval f (("$h", h) :: ("$o", o) :: bs) (writeT t (apiVar "$h") (apiVar "$o") fld v) =
+      some h') :
+    IsOfTy f h heapTy ∧ IsOfTy f o refTy ∧ IsOfTy f h' heapTy := by
+  obtain ⟨hargs, hh'⟩ := apiCall_inv hr (by grounds) rfl
+  cases hargs with | cons h1 hargs => cases hargs with | cons h2 _ =>
+  obtain ⟨_, hh, th⟩ := h1
+  obtain ⟨_, ho, tho⟩ := h2
+  exact ⟨var_val rfl hh ▸ th, var_val rfl ho ▸ tho, hh'⟩
+
+/-- The erased element type of an array type of `Γ` is one of `elemTys Γ`. -/
+theorem mem_elemTys {t : LMonoTy} (h : arrayTy t ∈ arrayTys Γ) : eraseMono Γ t ∈ elemTys Γ :=
+  List.mem_filterMap.2 ⟨_, h, rfl⟩
+
+/-- An allocation changes no element: an element of a reference reads after it what it read
+before. -/
+theorem readElem_newObj (hm : HeapApiModel Γ f) {h v p h' o i w : SemValue} {ty : TypeName}
+    (hn : NewObj f h ty v p h') {t : LMonoTy} (ht : t ∈ elemTys Γ) (ho : IsOfTy f o refTy)
+    (hi : IsOfTy f i .int)
+    (hr : apiEval f [("$h", h'), ("$o", o), ("$i", i)] (elemReadT t) = some w) :
+    apiEval f [("$h", h), ("$o", o), ("$i", i)] (elemReadT t) = some w := by
+  obtain ⟨-, hfresh, halloc, -, -, -, hmod⟩ := hn
+  have htg := apiCall_res_ground hr rfl
+  obtain ⟨L, hL, hLe⟩ := apiEval_op (f := f) (n := "Locs.none") locsTy_ground
+  obtain ⟨k, hk, hke⟩ := elemId_eval (f := f) htg "$i" hi
+  have hmod' : apiHolds f [("$h", h), ("$h'", h'), ("$L", L)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (apiVar "$L")) :=
+    apiCall_of hmod (by grounds) rfl
+      (.cons (var_to rfl) (.cons (var_to rfl) (.cons (to_var (hLe _) rfl) .nil)))
+  have hmem : apiFails f [("$L", L), ("$o", o), ("$i", i)]
+      (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t (apiVar "$i"))) :=
+    apiCall_of (hm.memNone o k ho hk) (by grounds) rfl
+      (.cons (to_var (hLe _) rfl) (.cons (var_to rfl) (.cons (var_from (hke _ rfl) rfl) .nil)))
+  exact (hm.elemFrame t ht h h' L o i (allocated_typed hfresh).1 (allocated_typed halloc).1 hL
+    ho hi hmod' hmem).symm.trans hr
+
+/-- An allocation keeps a heap closed. -/
+theorem heapClosed_newObj (hm : HeapApiModel Γ f) {h v r h' : SemValue} {ty : TypeName}
+    (hn : NewObj f h ty v r h') (hc : HeapClosed Γ f h) : HeapClosed Γ f h' :=
+  have hg := allocGrows_newObj hm hn
+  ⟨fun r d hd o w ho hr => (hc.1 r d hd o w ho (read_newObj hm hn hd ho hr)).mono hg,
+    fun t ht o i w ho hi hr => (hc.2 t ht o i w ho hi (readElem_newObj hm hn ht ho hi hr)).mono hg⟩
+
+/-- An allocation of an array keeps the allocated references. -/
+theorem allocGrows_newArr (hm : HeapApiModel Γ f) {h v r h' n : SemValue}
+    {t : LMonoTy} (hn : NewArr f h t n v r h') : AllocGrows f h h' := by
+  obtain ⟨-, hfresh, halloc, -, -, hgrows, -⟩ := hn
+  exact (hm.grows h h' (allocated_typed hfresh).1 (allocated_typed halloc).1).1 hgrows
+
+/-- The heap after an allocation of an array is closed. -/
+theorem heapClosed_newArr (hm : HeapApiModel Γ f) {h v r h' n : SemValue}
+    {t : LMonoTy} (hn : NewArr f h t n v r h') : HeapClosed Γ f h' :=
+  (hm.closed h' (allocated_typed hn.2.2.1).1).1 hn.2.2.2.2.2.2.2.2
+
+/-- A field write of a safe reference keeps a heap closed: the written field reads the written
+value, and every other field and every element of every reference reads what it read before. -/
+theorem heapClosed_write (hm : HeapApiModel Γ f) {h v w h' : SemValue} {r : FieldRef}
+    {d : FieldDecl} (hd : Γ.findField? r = some d) (hh : IsOfTy f h heapTy)
+    (hv : IsOfTy f v refTy) (hw : IsOfTy f w (fieldMonoTy Γ d))
+    (hwr : apiEval f [("$h", h), ("$o", v), ("$w", w)]
+      (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))
+        (apiVar "$w")) = some h')
+    (hsw : SafeRef f h w) (hc : HeapClosed Γ f h) : HeapClosed Γ f h' := by
+  have hrd := findField?_mem hd
+  have hgr := allocGrows_write hm hd hh hv hw hwr
+  refine ⟨fun r' d' hd' o' w' ho' hr' => ?_, fun t' ht' o' i' w' ho' hi' hr' => ?_⟩
+  · by_cases hrr : r' = r ∧ o' = v
+    · obtain ⟨rfl, rfl⟩ := hrr
       obtain rfl : d' = d := Option.some.inj (hd'.symm.trans hd)
       obtain rfl :=
         Option.some.inj ((hm.readWriteSame r' d' hrd h o' w h' hh hv hw hwr).symm.trans hr')
       exact hsw.mono hgr
-    · exact absurd (LExpr.denoteEval_eq_true (hke' []) (hje []))
-        (not_holds_of_fails (hm.fieldIdsDistinct r' d' (findField?_mem hd') r d hrd hrr))
-  · have hfr := hm.frame r' d' (findField?_mem hd') h h' L o' hh hh' hL ho' hmod' hmem
-    exact (hc r' d' hd' o' w' ho' (hfr.symm.trans hr')).mono hgr
+    · have hne : r' ≠ r ∨ o' ≠ v :=
+        (Classical.em (r' = r)).elim (fun e => .inr (hrr ⟨e, ·⟩)) .inl
+      have hfr := read_write_other hm hrd (findField?_mem hd') hh hv hw ho'
+        (apiCall_res_ground hr' rfl) hwr hne
+      exact (hc.1 r' d' hd' o' w' ho' (hfr.symm.trans hr')).mono hgr
+  have ht := isGround_of_isOfTy hw
+  have hh' := (apiCall_inv hwr (by grounds) rfl).2
+  have hmod := hm.writeOnlyModifies r d hrd h v w h' hh hv hw hwr
+  obtain ⟨-, -, L, hLe, hL⟩ := rel₂_three (apiCall_inv hmod (by grounds) rfl).1
+  have hmod' : apiHolds f [("$h", h), ("$h'", h'), ("$L", L)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (apiVar "$L")) :=
+    apiCall_of hmod (by grounds) rfl
+      (.cons (var_to rfl) (.cons (var_to rfl) (.cons (to_var hLe rfl) .nil)))
+  obtain ⟨j, hj, hje⟩ := fieldId_eval (f := f) r ht
+  have hat : ∀ o' k', apiEval f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
+      (locsAtT (apiVar "$p") (apiVar "$j")) = some L := fun _ _ =>
+    apiCall_of hLe (by grounds) rfl (.cons (var_to rfl) (.cons (to_var (hje _) rfl) .nil))
+  have ht'g := apiCall_res_ground hr' rfl
+  obtain ⟨k', hk', hke'⟩ := elemId_eval (f := f) ht'g "$i" hi'
+  obtain ⟨b, hbe, hb⟩ := apiCall_typed (f := f) (bs := [("$L", L), ("$o", o'), ("$i", i')])
+    (n := "Locs.mem") (es := [apiVar "$L", apiVar "$o", elemIdT t' (apiVar "$i")])
+    (.cons ⟨L, apiEval_var.2 ⟨rfl, hL.1⟩, hL⟩
+      (.cons ⟨o', apiEval_var.2 ⟨rfl, ho'.1⟩, ho'⟩ (.cons ⟨k', hke' _ rfl, hk'⟩ .nil)))
+    bool_ground
+  rcases holds_or_fails hbe hb with hmem | hmem
+  · have hmem4 : apiHolds f [("$p", v), ("$j", j), ("$o", o'), ("$k", k')]
+        (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) :=
+      apiCall_of hmem (by grounds) rfl
+        (.cons (var_from (hat o' k') rfl) (.cons (var_to rfl)
+          (.cons (to_var (hke' _ rfl) rfl) .nil)))
+    obtain ⟨-, hek⟩ := (hm.memAt v j o' k' hv hj ho' hk').1 hmem4
+    obtain rfl := eq_of_holds rfl rfl hek
+    exact absurd (LExpr.denoteEval_eq_true (hke' [("$i", i')] rfl) (hje [("$i", i')]))
+      (not_holds_of_fails (hm.elemFieldIdsDistinct t' ht' r d hrd i' hi'))
+  · exact (hc.2 t' ht' o' i' w' ho' hi' ((hm.elemFrame t' ht' h h' L o' i' hh hh' hL ho' hi'
+      hmod' hmem).symm.trans hr')).mono hgr
+
+/-- An element write keeps the allocated references. -/
+theorem allocGrows_writeElem (hm : HeapApiModel Γ f) {h a i w h' : SemValue} {t : LMonoTy}
+    (ht : t ∈ elemTys Γ) (hh : IsOfTy f h heapTy) (ha : IsOfTy f a refTy) (hi : IsOfTy f i .int)
+    (hw : IsOfTy f w t)
+    (hwr : apiEval f [("$h", h), ("$o", a), ("$i", i), ("$w", w)] (elemWriteT t) = some h') :
+    AllocGrows f h h' := fun p hp hal =>
+  (hm.elemWriteKeepsAllocated t ht h a i w h' p hh ha hi hw hp hwr).trans hal
+
+/-- An element write of a safe reference keeps a heap closed: the written element reads the
+written value, and every field and every other element of every reference reads what it read
+before. -/
+theorem heapClosed_writeElem (hm : HeapApiModel Γ f) {h a i w h' : SemValue} {t : LMonoTy}
+    (ht : t ∈ elemTys Γ) (hh : IsOfTy f h heapTy) (ha : IsOfTy f a refTy) (hi : IsOfTy f i .int)
+    (hw : IsOfTy f w t)
+    (hwr : apiEval f [("$h", h), ("$o", a), ("$i", i), ("$w", w)] (elemWriteT t) = some h')
+    (hsw : SafeRef f h w) (hc : HeapClosed Γ f h) : HeapClosed Γ f h' := by
+  have htg := isGround_of_isOfTy hw
+  have hgr := allocGrows_writeElem hm ht hh ha hi hw hwr
+  have hh' := (apiCall_inv hwr (by grounds) rfl).2
+  have hmod := hm.elemWriteOnlyModifies t ht h a i w h' hh ha hi hw hwr
+  obtain ⟨-, -, L, hLe, hL⟩ := rel₂_three (apiCall_inv hmod (by grounds) rfl).1
+  have hmod' : apiHolds f [("$h", h), ("$h'", h'), ("$L", L)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (apiVar "$L")) :=
+    apiCall_of hmod (by grounds) rfl
+      (.cons (var_to rfl) (.cons (var_to rfl) (.cons (to_var hLe rfl) .nil)))
+  obtain ⟨j, hj, hje⟩ := elemId_eval (f := f) htg "$i" hi
+  have hat : ∀ o' k', apiEval f [("$p", a), ("$j", j), ("$o", o'), ("$k", k')]
+      (locsAtT (apiVar "$p") (apiVar "$j")) = some L := fun _ _ =>
+    apiCall_of hLe (by grounds) rfl (.cons (var_to rfl) (.cons (to_var (hje _ rfl) rfl) .nil))
+  refine ⟨fun r' d' hd' o' w' ho' hr' => ?_, fun t' ht' o' i' w' ho' hi' hr' => ?_⟩
+  · have ht' := apiCall_res_ground hr' rfl
+    obtain ⟨k', hk', hke'⟩ := fieldId_eval (f := f) r' ht'
+    obtain ⟨b, hbe, hb⟩ := apiCall_typed (f := f) (bs := [("$L", L), ("$o", o')])
+      (n := "Locs.mem") (es := [apiVar "$L", apiVar "$o",
+        fieldIdT (fieldMonoTy Γ d') (fieldConst r' (fieldMonoTy Γ d'))])
+      (.cons ⟨L, apiEval_var.2 ⟨rfl, hL.1⟩, hL⟩
+        (.cons ⟨o', apiEval_var.2 ⟨rfl, ho'.1⟩, ho'⟩ (.cons ⟨k', hke' _, hk'⟩ .nil))) bool_ground
+    rcases holds_or_fails hbe hb with hmem | hmem
+    · have hmem4 : apiHolds f [("$p", a), ("$j", j), ("$o", o'), ("$k", k')]
+          (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) :=
+        apiCall_of hmem (by grounds) rfl
+          (.cons (var_from (hat o' k') rfl) (.cons (var_to rfl) (.cons (to_var (hke' _) rfl) .nil)))
+      obtain ⟨-, hek⟩ := (hm.memAt a j o' k' ha hj ho' hk').1 hmem4
+      obtain rfl := eq_of_holds rfl rfl hek
+      exact absurd (LExpr.denoteEval_eq_true (hje [("$i", i)] rfl) (hke' [("$i", i)]))
+        (not_holds_of_fails (hm.elemFieldIdsDistinct t ht r' d' (findField?_mem hd') i hi))
+    · have hfr := hm.frame r' d' (findField?_mem hd') h h' L o' hh hh' hL ho' hmod' hmem
+      exact (hc.1 r' d' hd' o' w' ho' (hfr.symm.trans hr')).mono hgr
+  · have ht'g := apiCall_res_ground hr' rfl
+    obtain ⟨k', hk', hke'⟩ := elemId_eval (f := f) ht'g "$i" hi'
+    obtain ⟨b, hbe, hb⟩ := apiCall_typed (f := f) (bs := [("$L", L), ("$o", o'), ("$i", i')])
+      (n := "Locs.mem") (es := [apiVar "$L", apiVar "$o", elemIdT t' (apiVar "$i")])
+      (.cons ⟨L, apiEval_var.2 ⟨rfl, hL.1⟩, hL⟩
+        (.cons ⟨o', apiEval_var.2 ⟨rfl, ho'.1⟩, ho'⟩ (.cons ⟨k', hke' _ rfl, hk'⟩ .nil)))
+      bool_ground
+    rcases holds_or_fails hbe hb with hmem | hmem
+    · have hmem4 : apiHolds f [("$p", a), ("$j", j), ("$o", o'), ("$k", k')]
+          (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) :=
+        apiCall_of hmem (by grounds) rfl
+          (.cons (var_from (hat o' k') rfl) (.cons (var_to rfl)
+            (.cons (to_var (hke' _ rfl) rfl) .nil)))
+      obtain ⟨heo, hek⟩ := (hm.memAt a j o' k' ha hj ho' hk').1 hmem4
+      have hoa : o' = a := eq_of_holds rfl rfl heo
+      have hkj : k' = j := eq_of_holds rfl rfl hek
+      by_cases hti : t' = t ∧ i' = i
+      · obtain ⟨htt, hii⟩ := hti
+        subst htt hii hoa
+        obtain rfl := Option.some.inj
+          ((hm.elemReadWriteSame _ ht h _ _ w h' hh ha hi hw hwr).symm.trans hr')
+        exact hsw.mono hgr
+      · refine absurd (LExpr.denoteEval_eq_true (hje [("$i", i), ("$j", i')] rfl)
+          (elemId_rename (x := "$i") (y := "$j") (bs := [("$i", i')])
+            (bs' := [("$i", i), ("$j", i')]) rfl (hkj ▸ hke' [("$i", i')] rfl) ht'g))
+          (not_holds_of_fails (hm.elemIdsDistinct t ht t' ht' i i' hi hi' ?_))
+        exact Classical.byContradiction fun hne => hti
+          ⟨(Classical.not_not.1 (not_or.1 hne).1).symm, (Classical.not_not.1 (not_or.1 hne).2).symm⟩
+    · exact (hc.2 t' ht' o' i' w' ho' hi' ((hm.elemFrame t' ht' h h' L o' i' hh hh' hL ho' hi'
+        hmod' hmem).symm.trans hr')).mono hgr
+
+/-- The writes of a `new` keep a closed heap closed and keep the allocated references: each
+writes a value that is safe in the heap `h` before the allocation, which the heap after the
+allocation keeps. -/
+theorem newWrites_safe (hm : HeapApiModel Γ f) {σ : Store} {h o : SemValue}
+    {inits : List (FieldRef × Expr)} (ho : IsOfTy f o refTy) :
+    ∀ {fs : List (FieldRef × FieldDecl)} {h₁ h' : SemValue}, IsOfTy f h₁ heapTy →
+      AllocGrows f h h₁ → HeapClosed Γ f h₁ → NewWrites Γ f σ h o inits fs h₁ h' →
+      HeapClosed Γ f h' ∧ AllocGrows f h₁ h'
+  | [], _, _, _, _, hc, hw => by cases hw; exact ⟨hc, fun _ _ ha => ha⟩
+  | (r, d) :: fs, h₁, h', hh, hg, hc, ⟨_, w, h₂, hd, _, _, hsw, hw, hwr, hrest⟩ => by
+    have ht := isGround_of_isOfTy hw
+    have hg₂ := allocGrows_write hm hd hh ho hw hwr
+    obtain ⟨hc', hg'⟩ := newWrites_safe hm ho (apiCall_inv hwr (by grounds) rfl).2
+      (fun p hp ha => hg₂ p hp (hg p hp ha)) (heapClosed_write hm hd hh ho hw hwr (hsw.mono hg) hc)
+      hrest
+    exact ⟨hc', fun p hp ha => hg' p hp (hg₂ p hp ha)⟩
 
 end Heap
 
@@ -689,25 +955,6 @@ section Store
 
 variable {f : Fac} {h : SemValue}
 
-/-- An update by a safe reference keeps a store of safe references. -/
-private theorem StoreSafe.updateState {σ σ' : Store} {x v} (hs : StoreSafe f h σ)
-    (hu : UpdateState Core.Expression σ x v σ') (hv : SafeRef f h v) : StoreSafe f h σ' := by
-  obtain ⟨-, hx, hy⟩ := hu
-  intro y u hyu
-  by_cases hxy : x = y
-  · subst hxy
-    exact Option.some.inj (hx.symm.trans hyu) ▸ hv
-  · exact hs y u ((hy y hxy).symm.trans hyu)
-
-/-- An update by safe references keeps a store of safe references. -/
-private theorem StoreSafe.updateStates {σ σ' : Store} {xs vs} (hs : StoreSafe f h σ)
-    (hu : UpdateStates σ xs vs σ') (hv : ∀ v ∈ vs, SafeRef f h v) : StoreSafe f h σ' := by
-  induction hu with
-  | update_none => exact hs
-  | update_some h1 _ ih =>
-    exact ih (hs.updateState h1 (hv _ (List.mem_cons_self ..)))
-      fun v hv' => hv v (List.mem_cons_of_mem _ hv')
-
 /-- The values read from a store of safe references are safe references. -/
 theorem StoreSafe.readValues {σ : Store} {xs vs} (hs : StoreSafe f h σ)
     (hr : ReadValues f σ xs vs) : ∀ v ∈ vs, SafeRef f h v := by
@@ -715,14 +962,6 @@ theorem StoreSafe.readValues {σ : Store} {xs vs} (hs : StoreSafe f h σ)
   | read_none => nofun
   | read_some hx _ _ ih =>
     exact fun v hv => (List.mem_cons.1 hv).elim (· ▸ hs _ _ hx) (ih v)
-
-/-- Copying the globals back from a store of safe references keeps a store of safe
-references. -/
-private theorem StoreSafe.globalsBack {Γ : UnorderedProgram} {p : Procedure} {σ σE σ' : Store}
-    (hs : StoreSafe f h σ) (hE : StoreSafe f h σE) (hg : GlobalsBack Γ f p σ σE σ') :
-    StoreSafe f h σ' :=
-  have ⟨_, hr, hu⟩ := hg
-  hs.updateStates hu (hE.readValues hr)
 
 /-- Binding a safe reference keeps a store of safe references. -/
 theorem StoreSafe.update {σ : Store} {x v} (hs : StoreSafe f h σ) (hv : SafeRef f h v) :
@@ -763,6 +1002,78 @@ theorem safe_writes_update {σ : Store} {x v} (hv : SafeRef f h v) :
 /-- The empty store holds only safe references. -/
 theorem storeSafe_empty : StoreSafe f h emptyStore := fun _ _ h => nomatch h
 
+/-- A value of a class type whose reference is allocated is safe. -/
+theorem safeRef_of_refOf {v r : SemValue} (hr : RefOf f v r)
+    (ha : apiHolds f [("$h", h), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
+    SafeRef f h v := by
+  rcases hr with hr | ⟨hv, rfl⟩
+  · exact safeRef_of_compositeRef hr ha
+  · exact safeRef_of_ref hv (.inr ha)
+
+/-- Every value the store `σ` binds is safe in the heap `h` or an object (`WriteSafe`). -/
+@[expose] def StoreSafeComposite (f : Fac) (h : SemValue) (σ : Store) : Prop :=
+  ∀ x v, σ x = some v → WriteSafe f h v
+
+/-- A store of safe references binds values that are safe or objects. -/
+theorem StoreSafe.composite {σ : Store} (hs : StoreSafe f h σ) : StoreSafeComposite f h σ :=
+  fun x v hx => .inl (hs x v hx)
+
+/-- A value of type `Ref` that is safe or an object is safe. -/
+theorem WriteSafe.ref {v : SemValue} (hs : WriteSafe f h v) (hv : IsOfTy f v refTy) :
+    SafeRef f h v :=
+  hs.elim id fun ho => absurd (isOfTy_unique hv ho) (by decide)
+
+/-- A store of safe values or objects stays one in a heap that keeps the allocated
+references. -/
+theorem StoreSafeComposite.mono {h' : SemValue} {σ : Store} (hg : AllocGrows f h h')
+    (hs : StoreSafeComposite f h σ) : StoreSafeComposite f h' σ :=
+  fun x v hx => (hs x v hx).imp_left (·.mono hg)
+
+/-- An update by a safe value or an object keeps a store of safe values or objects. -/
+private theorem StoreSafeComposite.updateState {σ σ' : Store} {x v}
+    (hs : StoreSafeComposite f h σ) (hu : UpdateState Core.Expression σ x v σ')
+    (hv : WriteSafe f h v) : StoreSafeComposite f h σ' := by
+  obtain ⟨-, hx, hy⟩ := hu
+  intro y u hyu
+  by_cases hxy : x = y
+  · subst hxy
+    exact Option.some.inj (hx.symm.trans hyu) ▸ hv
+  · exact hs y u ((hy y hxy).symm.trans hyu)
+
+/-- An update by safe values or objects keeps a store of safe values or objects. -/
+private theorem StoreSafeComposite.updateStates {σ σ' : Store} {xs vs}
+    (hs : StoreSafeComposite f h σ) (hu : UpdateStates σ xs vs σ')
+    (hv : ∀ v ∈ vs, WriteSafe f h v) : StoreSafeComposite f h σ' := by
+  induction hu with
+  | update_none => exact hs
+  | update_some h1 _ ih =>
+    exact ih (hs.updateState h1 (hv _ (List.mem_cons_self ..)))
+      fun v hv' => hv v (List.mem_cons_of_mem _ hv')
+
+/-- The values read from a store of safe values or objects are safe values or objects. -/
+private theorem StoreSafeComposite.readValues {σ : Store} {xs vs} (hs : StoreSafeComposite f h σ)
+    (hr : ReadValues f σ xs vs) : ∀ v ∈ vs, WriteSafe f h v := by
+  induction hr with
+  | read_none => nofun
+  | read_some hx _ _ ih =>
+    exact fun v hv => (List.mem_cons.1 hv).elim (· ▸ hs _ _ hx) (ih v)
+
+/-- Copying the globals back from a store of safe values or objects keeps a store of safe values
+or objects. -/
+private theorem StoreSafeComposite.globalsBack {Γ : UnorderedProgram} {p : Procedure}
+    {σ σE σ' : Store} (hs : StoreSafeComposite f h σ) (hE : StoreSafeComposite f h σE)
+    (hg : GlobalsBack Γ f p σ σE σ') : StoreSafeComposite f h σ' :=
+  have ⟨_, hr, hu⟩ := hg
+  hs.updateStates hu (hE.readValues hr)
+
+/-- Binding a safe value or an object keeps a store of safe values or objects. -/
+private theorem StoreSafeComposite.update {σ : Store} {x v} (hs : StoreSafeComposite f h σ)
+    (hv : WriteSafe f h v) : StoreSafeComposite f h (σ.update x v) := fun y u hy => by
+  simp only [SemanticStore.update] at hy
+  split at hy
+  · exact Option.some.inj hy ▸ hv
+  · exact hs y u hy
+
 end Store
 
 /-! ## The invariant -/
@@ -771,10 +1082,10 @@ section Invariant
 
 variable {Γ : UnorderedProgram} {f : Fac}
 
-/-- The state `s` has the factory `f`, a store of safe references in its heap, and a closed
-heap. -/
+/-- The state `s` has the factory `f`, a store of safe values or objects in its heap
+(`StoreSafeComposite`), and a closed heap. -/
 @[expose] def CState.Safe (Γ : UnorderedProgram) (f : Fac) (s : CState) : Prop :=
-  s.env.factory = f ∧ StoreSafe f s.heap s.env.store ∧ HeapClosed Γ f s.heap
+  s.env.factory = f ∧ StoreSafeComposite f s.heap s.env.store ∧ HeapClosed Γ f s.heap
 
 /-- The state of the configuration `c` is safe (`CState.Safe`), and so is the exception of a
 `raised` configuration. -/
@@ -783,11 +1094,11 @@ heap. -/
   | .raised s v => s.Safe Γ f ∧ SafeRef f s.heap v
 
 /-- The body configuration of a running procedure is safe (`CConfig.Safe`); the environment
-of a procedure that returned has the factory `f` and a store of safe references in a closed
-heap. -/
+of a procedure that returned has the factory `f` and a store of safe values or objects
+(`StoreSafeComposite`) in a closed heap. -/
 @[expose] def ProcConfig.Safe (Γ : UnorderedProgram) (f : Fac) : ProcConfig → Prop
   | .running _ _ _ _ c => c.Safe Γ f
-  | .done ρ => ρ.factory = f ∧ ∃ h, StoreSafe f h ρ.store ∧ HeapClosed Γ f h
+  | .done ρ => ρ.factory = f ∧ ∃ h, StoreSafeComposite f h ρ.store ∧ HeapClosed Γ f h
 
 /-- The heap of a configuration. -/
 private def CConfig.heap : CConfig → SemValue
@@ -851,45 +1162,68 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_4 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_5 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_6 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h hs hn)
-  · rintro s c s' evs hev hw ⟨hf, hs, hc⟩ hn
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    h hs hn)
+  · rintro s c s' evs hev hw - ⟨hf, hs, hc⟩ hn
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
     refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, .of_none hn⟩
     by_cases hold : s.env.store x = some v
     · exact hs x v hold
     · exact hf ▸ hw x v hx hold
-  · rintro s x ty md cd v h' σ' - hn - hu ⟨rfl, hs, hc⟩ hne
+  · exact fun _ _ hs hne => ⟨hs, AllocGrows.refl, .of_none hne⟩
+  · rintro s x ty inits md cd v r h₁ h' σ' - hn hws - hu ⟨rfl, hs, hc⟩ hne
     have hg := allocGrows_newObj hm hn
-    exact ⟨⟨rfl,
-      (hs.mono hg).updateState hu (safeRef_of_ref (allocated_typed hn.2.1).2 (.inr hn.2.1)),
-      fun r d hd o w ho hr => (hc r d hd o w ho (read_newObj hm hn hd ho hr)).mono hg⟩, hg,
-      .of_none hne⟩
-  · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩ hne
-    exact ⟨⟨rfl, hs.updateState hu (hc r d hd v w (allocated_typed ha).2 hr), hc⟩,
+    obtain ⟨hh₁, hr⟩ := allocated_typed hn.2.2.1
+    obtain ⟨hc', hg'⟩ := newWrites_safe hm hr hh₁ hg (heapClosed_newObj hm hn hc) hws
+    exact ⟨⟨rfl, ((hs.mono hg).mono hg').updateState hu
+      (.inl <| safeRef_of_refOf hn.1 (hg' _ hr hn.2.2.1)), hc'⟩, hg.trans hg', .of_none hne⟩
+  · rintro s x obj r md v o d w σ' - - ha hd hr - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu (.inl <| hc.1 r d hd o w (allocated_typed ha).2 hr), hc⟩,
       AllocGrows.refl, .of_none hne⟩
-  · rintro s obj r rhs md v w d h' - ha - hsw hd hw hwr ⟨rfl, hs, hc⟩ hne
+  · rintro s obj r rhs md o v w d h' - - ha - hsw hd hw hwr ⟨rfl, hs, hc⟩ hne
     obtain ⟨hh, hv⟩ := allocated_typed ha
     have hg := allocGrows_write hm hd hh hv hw hwr
     exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hw hwr hsw hc⟩, hg, .of_none hne⟩
-  · rintro s x obj ty md v t mty σ' - - - - hu ⟨rfl, hs, hc⟩ hne
-    exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, .of_none hne⟩
+  · rintro s x obj ty md v mty b σ' - - - - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu (.inl <| safeRef_ofBool _), hc⟩, AllocGrows.refl,
+      .of_none hne⟩
+  · rintro s x ety len md t n v r h' σ' - - - - - hn - hu ⟨rfl, hs, -⟩ hne
+    have hg := allocGrows_newArr hm hn
+    exact ⟨⟨rfl, (hs.mono hg).updateState hu (.inl <| safeRef_of_refOf hn.1 hn.2.2.1),
+      heapClosed_newArr hm hn⟩, hg, .of_none hne⟩
+  · rintro s x arr idx ety md a r i t w σ' - - - - hi - hat hr - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu
+      (.inl <| hc.2 _ (mem_elemTys hat) r i w (read_typed hr).2.1 hi hr),
+      hc⟩, AllocGrows.refl, .of_none hne⟩
+  · rintro s arr idx rhs ety md a r i w t h' - - - - hi - hsw - hat hw hwr ⟨rfl, hs, hc⟩ hne
+    obtain ⟨hh, ha, -⟩ := write_typed (isGround_of_isOfTy hw) hwr
+    have hg := allocGrows_writeElem hm (mem_elemTys hat) hh ha hi hw hwr
+    exact ⟨⟨rfl, hs.mono hg, heapClosed_writeElem hm (mem_elemTys hat) hh ha hi hw hwr hsw hc⟩,
+      hg, .of_none hne⟩
+  · rintro s x arr md a r n σ' - - - hr - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu (.inl <| safeRef_of_isOfTy (read_typed hr).2.2 (by decide)
+      (by decide) (by decide)), hc⟩, AllocGrows.refl, .of_none hne⟩
+  · rintro s x obj arr md v a b σ' - - - - hu ⟨rfl, hs, hc⟩ hne
+    exact ⟨⟨rfl, hs.updateState hu (.inl <| safeRef_ofBool _), hc⟩, AllocGrows.refl,
+      .of_none hne⟩
   · rintro s e md v - hv ⟨rfl, hs, hc⟩ -
     exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, hv⟩
   · exact fun _ ih => ih
   · exact fun _ _ _ ih => ih
-  · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - - hσ₀ - - hrd - hup hgb ih ⟨rfl, hs, hc⟩
-      hne
-    obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀, hc⟩ rfl
+  · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - - hσ₀ - - - hrd - hup hgb ih
+      ⟨rfl, hs, hc⟩ hne
+    obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀.composite, hc⟩ rfl
     exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hsE.readValues hrd)).globalsBack hsE hgb, hcE⟩,
       hg, .of_none hne⟩
-  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - hgb hrd - hup ih ⟨rfl, hs, hc⟩ -
-    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀, hc⟩ rfl
+  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - - hgb hrd - hup ih
+      ⟨rfl, hs, hc⟩ -
+    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀.composite, hc⟩ rfl
     exact ⟨⟨rfl, ((hs.mono hg).globalsBack hsE hgb).updateStates hup (hsE.readValues hrd), hcE⟩,
       hg, hv⟩
   · rintro s lhs n args md p σ₀ σ₁ outs σL σ' h' - - - - - - - hg hs₁ hcl - hrd - hup hgb
       ⟨rfl, hs, -⟩ hne
-    exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hs₁.readValues hrd)).globalsBack hs₁ hgb, hcl⟩,
-      hg, .of_none hne⟩
+    exact ⟨⟨rfl, ((hs.mono hg).updateStates hup fun v hv => .inl (hs₁.readValues hrd v hv))
+      |>.globalsBack hs₁.composite hgb, hcl⟩, hg, .of_none hne⟩
   · rintro p b s₀ evs sE - - ih hs hne
     obtain ⟨hsE, hg⟩ := ih hs hne
     exact ⟨hsE, hg⟩
@@ -905,7 +1239,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
   · intro _ _ _ _ _ _ _ _ _ _ h _ _ hx _ _ _ ih hs hn
     obtain ⟨⟨hf, hs', hc'⟩, hg, hv⟩ := ih hs hn
     rw [hx] at hv
-    exact ⟨⟨hf, hs'.update hv, hc'⟩, .of hg rfl rfl⟩
+    exact ⟨⟨hf, hs'.update (.inl hv), hc'⟩, .of hg rfl rfl⟩
   · intro _ _ _ _ _ _ _ _ _ _ _ _ _ hx _ _ _ _ ih hs hn
     obtain ⟨hs', hg, hv⟩ := ih hs hn
     rw [hx] at hv
@@ -913,6 +1247,10 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
   · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hs hn
     obtain ⟨hs', hg, -⟩ := ih hs hn
     exact ⟨hs', .of hg rfl rfl⟩
+  · intros
+    rename_i hw hu hs hn
+    obtain ⟨hf, hs', hc'⟩ := hs
+    exact ⟨⟨hf, hs'.updateState hu (hf ▸ hw), hc'⟩, .of .refl rfl rfl⟩
   · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
   · intro _ _ _ _ _ _ _ _ _ _ ih hs _
     obtain ⟨hs', hg, -⟩ := ih hs rfl
@@ -921,12 +1259,11 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
   · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
   · exact fun hs _ => ⟨hs, .of .refl rfl rfl⟩
 
-/-- **Every reference is `Null` or allocated.** In every configuration that a Cortex run
-reaches from an initial environment satisfying `CortexInitEnvWF` in which it starts with safe
-references (`SafeStart`), the state has the run's factory, its store holds only references
-that are `Null` or allocated in its heap (`StoreSafe`), its heap is closed (`HeapClosed`), and
-the exception of a `raised` configuration is such a reference; after a normal return of the
-entry's body, the final store holds only such references in a closed heap. -/
+/-- **Every reference is `Null` or allocated.** In every configuration that a Cortex run reaches
+from an initial environment satisfying `CortexInitEnvWF` in which it starts with safe references
+(`SafeStart`), the state has the run's factory, its store holds only values whose references are
+`Null` or allocated in its heap, or objects (`StoreSafeComposite`), its heap is closed
+(`HeapClosed`), and the exception of a `raised` configuration is a safe reference. -/
 theorem cortex_reachable_safe {prog : Program} {params : Core.Logic.InitEnvWFParams}
     {st : Entry} {ρ : Imperative.Env Core.Expression}
     (hwf : CortexInitEnvWF prog.ctx params st.frame ρ) (hs : SafeStart prog st.frame ρ)
@@ -939,8 +1276,9 @@ theorem cortex_reachable_safe {prog : Program} {params : Core.Logic.InitEnvWFPar
     · subst hxe
       have hv : entryHeap ρ.factory ρ.store = v := by
         simp only [entryHeap, show ρ.store entryHeapVar = some v from hx, Option.getD_some]
-      exact safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
-    · exact hs.storeSafe x v hxe hx
+      exact .inl (safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
+        (by decide))
+    · exact .inl (hs.storeSafe x v hxe hx)
   rcases StepProc.run_cases h with ⟨c', rfl, h'⟩ | ⟨s, _, rfl, h', -⟩
   · exact (trace_safe hwf.heapApi h' hs₀ rfl).1
   · obtain ⟨hf, hss, hcl⟩ := (trace_safe hwf.heapApi h' hs₀ rfl).1
@@ -986,7 +1324,7 @@ private theorem SafeAt.safeRef {s : LSort} {x : SortDenote f.model.tcInterp s}
   by_cases hs : ∃ a b, s = .tcons "arrow" [a, b]
   · obtain ⟨a, b, rfl⟩ := hs
     exact safeRef_of_sort (by simp [IsDataSort, LSort.isDataSort])
-      (by simp [refTy, LMonoTy.substTyVars])
+      (by simp [refTy, LMonoTy.substTyVars]) (by simp [compositeTy, LMonoTy.substTyVars])
   · exact (safeAt_iff fun a b he => hs ⟨a, b, he⟩).1 hl
 
 /-- Every value of a sort whose results hold no reference (`TrivSort`) is safe. -/
@@ -998,7 +1336,9 @@ private theorem safeAt_triv {s : LSort} (hs : TrivSort s = true)
   | case2 s hna =>
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hs
     exact (safeAt_iff hna).2
-      (safeRef_of_sort hs.1 fun he => hs.2 (by simp only at he; rw [he]; rfl))
+      (safeRef_of_sort hs.1.1 (fun he => hs.1.2 (by simp only at he; rw [he]; rfl))
+        fun he => hs.2 (by simp only at he; rw [he]; rfl))
+
 
 /-- A curried function is safe when its applications to safe arguments are. -/
 private theorem safeAt_mkArrow {out : LSort} :

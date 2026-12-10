@@ -346,7 +346,7 @@ def Cmd.toCortex : Cmd → Except String IRCmd
       | none => md
     return .cmd (.assert l (← c.toCore) md)
   | .assume l c src => return .cmd (.assume l (← c.toCore) (mdOf src))
-  | .new x ty src => pure (.new (ident x) ty (mdOf src))
+  | .new x ty src => pure (.new (ident x) ty [] (mdOf src))
   | .readField x o owner f src =>
     return .readField (ident x) (← o.toCore) { owner, field := f } (mdOf src)
   | .writeField o owner f v src =>

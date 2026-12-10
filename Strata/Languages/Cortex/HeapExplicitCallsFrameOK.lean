@@ -133,7 +133,8 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
     (hvars : VarsAgree fr'.vars fr.vars) (hexits : fr'.exits = fr.exits)
     (hexitsChk : ∀ c ∈ fr.exits, ChkCmd Γ (.cmd c))
     (hoff : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name)
-    (hrp : ∀ y ∈ bodyRefVars Γ refPars b, y ∈ bodyRefVars Γ (refParams Γ p) b) :
+    (hrp : ∀ y ∈ bodyRefVars Γ refPars b, y ∈ bodyRefVars Γ (refParams Γ p) b)
+    (hin : HeapInputOK Γ) :
     FrameOK Γ Γ' refIns refPars (declAnn Γ p b) fr fr' := by
   subst hfb
   obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) hoff
@@ -143,7 +144,8 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
     bodyTemps_pfx, ⟨fun g hg hr => ?_, fun y hy g hg he =>
       (run_refVarsTyped hrun hp hb (hrp y hy)).1 g (List.mem_append_right _ hg) he⟩,
     fun g hg => run_declAnn_params hrun hp hb g (List.mem_append_right _ hg),
-    fun c hc => ?_, fun c hc x t e md he m hm => ?_, fun hd hh m hm => ?_⟩
+    fun c hc => ?_, fun c hc x t e md he m hm => ?_, fun hd hh m hm => ?_,
+    fun c hc => (hin.1 p hp _ hb c hc).1, fun c hc => (hin.1 p hp _ hb c hc).2, hin.2⟩
   · simp only [bodyRefVars, List.mem_append, List.mem_map, List.mem_filter]
     exact .inr ⟨g, ⟨hg, hr⟩, rfl⟩
   · obtain ⟨lb, hlb, hc⟩ := List.mem_flatMap.mp hc
@@ -258,10 +260,21 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
     · simp [setTo] at hx
     · exact absurd hx (hchk _ _ _ _)
     · simp [setTo] at hx
-  | new y k md' =>
-    rw [lowerCmd_new] at h
-    cases h
-    simp [setTo] at hx
+  | new y k inits md' =>
+    obtain ⟨wss, hwss, rfl⟩ := lowerCmd_new h
+    exfalso
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, setTo] at hx
+    rcases hx with (hx | hx | hx | hx) | hx
+    · cases hx
+    · cases hx
+    · cases hx
+    · cases hx
+    · obtain ⟨ws, hws, hx⟩ := List.mem_flatten.1 hx
+      obtain ⟨rd, -, e₁, -, rfl⟩ := hwss.mem_right hws
+      simp only [writeCmds, List.mem_append, List.mem_singleton, setTo] at hx
+      rcases hx with hx | hx
+      · exact hchk _ _ _ _ hx
+      · cases hx
   | cmd c =>
     rw [lowerCmd_cmd] at h
     cases h

@@ -87,7 +87,7 @@ def directAllocator (pr : Procedure) : Bool :=
 /-- The procedures that allocate, by themselves or through a callee. -/
 def allocators (p : UnorderedProgram) : Std.HashSet String := closure p directAllocator
 
-/-- The fields that some body reads or writes, in declaration order. -/
+/-- The fields that some body reads, writes or initializes in a `new`, in declaration order. -/
 def accessedFields (p : UnorderedProgram) : List FieldRef :=
   let inBodies : Std.HashSet FieldRef := p.procedures.foldl (init := {}) fun s pr =>
     match pr.body with
@@ -95,6 +95,7 @@ def accessedFields (p : UnorderedProgram) : List FieldRef :=
       blk.cmds.foldl (init := s) fun s c =>
         match c with
         | .readField _ _ f _ | .writeField _ f _ _ => s.insert f
+        | .new _ _ inits _ => inits.foldl (fun s fi => s.insert fi.1) s
         | _ => s
     | none => s
   p.composites.flatMap fun c => c.fields.filterMap fun f =>

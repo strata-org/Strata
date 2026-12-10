@@ -366,9 +366,11 @@ allocKeptFalse: ❓ unknown
 /-! ## Allocators, bodiless callees and the Java prelude
 
 - `transKept`: `allocTwice` allocates through `alloc`, so it is an allocator by the fixpoint; the
-  snapshot and `heapMonotone` are emitted around the call, and `x.balance` is kept.
-- `dispatchKept`: `Base$m` does nothing and `Sub$m` allocates; the virtual call becomes a
-  dispatch over both, and `x.balance` is kept across it.
+  snapshot and `heapMonotone` are emitted around the call. The program has the prelude `java`,
+  so each `new Account` initializes `balance` and `count` to `0` (the JVM's defaults), a write
+  of the `balance` map, and `x.balance` is not known after the call.
+- `dispatchKept`: `Base$m` does nothing and `Sub$m` allocates, initializing `balance` as above;
+  the virtual call becomes a dispatch over both, and `x.balance` is not known after it.
 - `stubUnknown`: `libAll` has no body, so it writes every map, and `x.count` is not kept.
 - `stubModifiesNone`: `libNone` has no body and an empty `modifies` clause. The heap is not a
   global the clause can name, so the lowering adds its globals to every clause, and `x.count` is
@@ -465,8 +467,8 @@ def allocators : Wire.Program :=
       divKept] }
 
 /--
-info: transKept: ✅ pass
-dispatchKept: ✅ pass
+info: transKept: ❓ unknown
+dispatchKept: ❓ unknown
 stubUnknown: ❌ fail
 stubModifiesNone: ❌ fail
 opaqueKept: ❌ fail

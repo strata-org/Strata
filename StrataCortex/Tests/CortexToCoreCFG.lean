@@ -217,7 +217,6 @@ cfg $cteEntry {
   }
   $entry: {
     var $c1 : $Composite;
-    assume [constraint_Node_0]: $Composite..typeTag!($c1) == Node$TypeTag;
     var $c2 : int;
     var $c3 : int;
     goto $start;
@@ -280,7 +279,6 @@ cfg $cteEntry {
     var caught : int;
     var $c0 : $Composite;
     var $c6 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c6) == Exn$TypeTag;
     var f : int;
     var $c12 : $Composite;
     var $c14 : $Composite;
@@ -430,7 +428,6 @@ cfg $cteEntry {
   $entry: {
     var $c0 : $Composite;
     var $c6 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c6) == Exn$TypeTag || $Composite..typeTag!($c6) == Special$TypeTag;
     var $c10 : bool;
     goto $start;
   }
@@ -513,7 +510,6 @@ cfg $cteEntry {
   }
   $entry: {
     var $c0 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c0) == Exn$TypeTag;
     goto $start;
   }
   $uncaught$exn0: {

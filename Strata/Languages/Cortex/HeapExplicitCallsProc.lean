@@ -73,16 +73,16 @@ theorem lowered_proc {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n : 
       obtain ⟨b', rfl, hl⟩ := hb b hpb'
       obtain ⟨-, -, -, ho, -⟩ := lowerBody_ok hl
       simp [Procedure.isAbstract, hpb', ho]
-  have hsome : ∀ b, p.body = some b → ∃ b', ob = some b' ∧
-      lowerBody Γ (entryRefInputs Γ p) (refParams Γ p) b = .ok b' := hb
   unfold addRefContract
   split <;> rename_i he
   · have he' : LowerGlobals.isEntry p = true := he
-    exact ⟨rfl, rfl, rfl, rfl, rfl, habs, rfl, by simp [Procedure.addModifies, he'],
-      by simp [Procedure.addModifies, he'], hn, hsome⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, habs, rfl,
+      by simp only [he', ↓reduceIte, List.append_nil]; rfl,
+      by simp only [he', ↓reduceIte, List.append_nil]; rfl, hn, hb⟩
   · have he' : LowerGlobals.isEntry p = false := Bool.eq_false_iff.2 he
-    exact ⟨rfl, rfl, rfl, rfl, rfl, habs, rfl, by simp [Procedure.addModifies, he']; rfl,
-      by simp [Procedure.addModifies, he']; rfl, hn, hsome⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, habs, rfl,
+      by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl,
+      by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl, hn, hb⟩
 
 /-- The pass accepts only a program whose bodies bind their variables of a reference type only
 at types that erase to `Ref` (`refVarsTyped`), and none of whose parameters is named `old g` for
@@ -109,7 +109,7 @@ theorem run_refChecks {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
             · cases hrun
             · rename_i h2
               simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true] at h2
-              exact ⟨by simpa using h1, h2.1.1.1, h2.1.1.2, h2.1.2, h2.2⟩
+              exact ⟨by simpa using h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2⟩
 
 /-- The variables of `x == Null || Heap.allocated($heap, x)` are `$heap` and `x`. -/
 theorem fvars_entryAllocated (x : Core.Expression.Ident) :
@@ -143,22 +143,23 @@ theorem mkOld_ne_heapVar (g : String) : (Core.CoreIdent.mkOld g).name ≠ heapVa
   have hh := congrArg (fun s : String => s.toList.head?) h
   simp [Core.CoreIdent.mkOld, Core.CoreIdent.oldStr, heapVar, readHeapVar] at hh
 
+/-- The conditions of postconditions appended one by one, each with the condition of its
+entry, are the conditions of the start followed by those of the entries. -/
+private theorem foldl_conds {α : Type _} (f : List Postcondition → α × Expr → Postcondition)
+    (hf : ∀ acc lc, (f acc lc).cond = lc.2) : ∀ (cs : List (α × Expr)) acc,
+    (cs.foldl (fun acc lc => acc ++ [f acc lc]) acc).map (·.cond) =
+      acc.map (·.cond) ++ cs.map (·.2)
+  | [], acc => by simp
+  | c :: cs, acc => by simp [foldl_conds f hf cs, hf]
+
 /-- The conditions of the free postconditions `refEnsures` adds. -/
 theorem refEnsures_conds (Γ : UnorderedProgram) (p : Procedure) :
     (refEnsures Γ p).map (·.cond) =
       (refResults Γ p).map entryAllocatedT ++
         [growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar),
           closedT (mkFvar heapVar)] := by
-  have h : ∀ (f : List Postcondition → String × Expr → Postcondition),
-      (∀ acc lc, (f acc lc).cond = lc.2) → ∀ (cs : List (String × Expr)) acc,
-      (cs.foldl (fun acc lc => acc ++ [f acc lc]) acc).map (·.cond) =
-        acc.map (·.cond) ++ cs.map (·.2) := by
-    intro f hf cs
-    induction cs with
-    | nil => intro acc; simp
-    | cons c cs ih => intro acc; simp [ih, hf]
   simp only [refEnsures]
-  rw [h _ (fun _ _ => rfl)]
+  rw [foldl_conds _ (fun _ _ => rfl)]
   simp
 
 /-- No parameter of a procedure of the input and no global is named `old g`. -/
@@ -697,7 +698,8 @@ theorem find_rel₂' {R : Procedure → Procedure → Prop} (hR : ∀ {p p'}, R 
 inputs and outputs. -/
 theorem run_procs_rel₂ {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     ∃ ps, (Program.unordered Γ').ctx.procedures = ps ++ [heapNew] ∧
-      List.Rel₂ (fun p p' => p'.name = p.name ∧ p'.inputs = p.inputs ∧ p'.outputs = p.outputs)
+      List.Rel₂ (fun (p p' : Procedure) =>
+        p'.name = p.name ∧ p'.inputs = p.inputs ∧ p'.outputs = p.outputs)
         Γ.procedures ps := by
   obtain ⟨procs, hm, rfl⟩ := run_ok hrun
   refine ⟨_, rfl, ?_⟩
@@ -705,9 +707,9 @@ theorem run_procs_rel₂ {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     (mapM_except_rel₂ _ _ _ hm).imp fun {p q} hq => by
       obtain ⟨ob, -, hq⟩ := (Except.bind_is_ok _ _ _).mp hq
       simp only [pure, Except.pure, Except.ok.injEq] at hq
-      exact ⟨ob, hq.symm⟩
-  refine (rel₂_map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) h1).imp
-    fun {p q} ⟨q', ⟨ob, hq'⟩, he⟩ => ?_
+      exact ⟨_, hq.symm⟩
+  refine (rel₂_map (fun p => (addRefContract Γ p).addModifies
+    [ident heapVar]) h1).imp fun {p q} ⟨q', ⟨ob, hq'⟩, he⟩ => ?_
   subst he; subst hq'
   unfold addRefContract
   split <;> exact ⟨rfl, rfl, rfl⟩
@@ -757,8 +759,9 @@ theorem callPreChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     | [] => rfl
     | [_] => rfl
     | _ :: _ :: as => simp
-  · simp only [callPreChecks, procConstrained_lowered hrun hq, checkOf_congr (Γ := (Program.unordered
-      Γ).ctx) (Γ' := (Program.unordered Γ').ctx) (run_keeps hrun).2]
+  · simp only [callPreChecks, procConstrained_lowered hrun hq,
+      checkOf_congr (Γ := (Program.unordered Γ).ctx) (Γ' := (Program.unordered Γ').ctx)
+        (run_keeps hrun).1 (run_keeps hrun).2]
 
 /-- `flatMap` of two functions that agree on the list. -/
 theorem flatMap_congr_mem {α β : Type _} {l : List α} {g h : α → List β}
@@ -773,20 +776,20 @@ theorem callPostChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok 
     {lhs : List Core.Expression.Ident} (hl : NamesOff lhs) (md : MD) :
     callPostChecks (Program.unordered Γ').ctx vars' lhs q md =
       callPostChecks (Program.unordered Γ).ctx vars lhs q md := by
-  have hc := (run_keeps hrun).2
+  obtain ⟨hk, hc⟩ := run_keeps hrun
   simp only [callPostChecks, procConstrained_lowered hrun hq]
   congr 1
   · congr 1
     refine flatMap_congr_mem fun tx htx => ?_
     have hx := hl _ (List.of_mem_zip htx).2
     simp only [hv tx.2.name hx, checkVar_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc]
+      (Γ' := (Program.unordered Γ').ctx) hk hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hk hc]
   · refine flatMap_congr_mem fun tx htx => ?_
     have hx := hl _ (List.of_mem_zip htx).2
     simp only [hv tx.2.name hx, checkVar_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc]
+      (Γ' := (Program.unordered Γ').ctx) hk hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hk hc]
 
 /-- No name of an implementation of a method is `Heap.new`. -/
 theorem implName_ne_heapNew (c m : String) : implName c m ≠ heapNewName := by

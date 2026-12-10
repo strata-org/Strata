@@ -504,7 +504,8 @@ mutual
       Effects.emit (emittedEvents c ρ.factory σ')
     | none => pure ()
     pure ⟨σ', ρ.heap, ρ.next, .normal⟩
-  | _, ρ, .new x ty _ => do
+  | _, _, .new _ _ (_ :: _) _ => throw (.unsupported "new with initializers")
+  | _, ρ, .new x ty [] _ => do
     if (prog.findComposite? ty).isSome then
       let o ← freshObject prog ρ.factory (tcon ty)
       let σ' ← setVar ρ.store x (mkRef ρ.next)

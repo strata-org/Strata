@@ -787,7 +787,6 @@ spec {
   }
   $entry: {
     var $c3 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c3) == Exn$TypeTag;
     goto $start;
   }
   $start: {

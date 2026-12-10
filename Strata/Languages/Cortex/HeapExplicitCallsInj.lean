@@ -99,9 +99,9 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : 
       l = [setTo objVar o md] ++ (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
         [setTo heapVar (writeT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
           (fieldConst r (fieldMonoTy Γ d)) e) md]) ∨
-    (∃ x k md, c = .new x k md ∧ l = [setTo newVar (mkFvar heapVar) md,
-      .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst k] md,
-      setTo heapVar (mkFvar newVar) md]) ∨
+    (∃ x k inits md tl, c = .new x k inits md ∧ l = setTo newVar (mkFvar heapVar) md ::
+      .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst k] md ::
+      setTo heapVar (mkFvar newVar) md :: tl) ∨
     (l = [c] ∧ ∀ b, c ≠ .cmd b) := by
   cases c with
   | cmd b => exact .inl ⟨b, rfl, by rw [lowerCmd_cmd] at h; cases h; rfl⟩
@@ -111,9 +111,9 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : 
   | writeField o r e md =>
     obtain ⟨d, hd, rfl⟩ := lowerCmd_writeField h
     exact .inr (.inr (.inl ⟨o, r, e, md, d, rfl, hd, rfl⟩))
-  | new x k md =>
-    rw [lowerCmd_new] at h; cases h
-    exact .inr (.inr (.inr (.inl ⟨x, k, md, rfl, rfl⟩)))
+  | new x k inits md =>
+    obtain ⟨wss, -, rfl⟩ := lowerCmd_new h
+    exact .inr (.inr (.inr (.inl ⟨x, k, inits, md, _, rfl, rfl⟩)))
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first
@@ -160,7 +160,7 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List String} {c y : IRCmd} {t
   intro he
   subst he
   rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ |
-    ⟨_, _, _, -, hl⟩ | ⟨hl, hnc⟩
+    ⟨_, _, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
   · simp only [List.cons.injEq, assumeSafe, IRCmd.cmd.injEq] at hl
     obtain ⟨rfl, -⟩ := hl
     have hmem : (ident heapVar, (none : Option LMonoTy)) ∈ (entryAllocatedT x).freeVars := by
@@ -206,28 +206,200 @@ theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) 
   · exact .inl rfl
   · exact .inr ⟨_, _, rfl⟩
 
+/-- The lowering of a command is never empty. -/
+theorem lower_ne_nil {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : List IRCmd}
+    (h : lowerCmd Γ rv c = .ok l) : l ≠ [] := by
+  rcases lower_shape h with ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
+    ⟨_, _, _, _, _, -, rfl⟩ | ⟨rfl, -⟩ <;> simp
+
+/-- The first command of the lowering of a command that names no variable with the prefix
+`$heap` assigns no `$heap`. -/
+theorem head_notHeapSet {Γ : UnorderedProgram} {rv : List String} {c y : IRCmd} {t : List IRCmd}
+    (h : lowerCmd Γ rv c = .ok (y :: t)) (hc : CmdOff Γ c) (E : Expr) (md : MD) :
+    y ≠ setTo heapVar E md := by
+  intro he
+  subst he
+  have hnh : ident heapVar ≠ ident newVar := fun h => by
+    have hname := congrArg (fun x : Core.Expression.Ident => x.name) h
+    simp only [ident, newVar, heapVar, readHeapVar, pfx] at hname
+    exact absurd hname (by decide)
+  rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ |
+    ⟨_, _, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
+  · exact setTo_off pfx_heapVar ((List.cons.inj hl).1 ▸ hc)
+  all_goals first
+    | (simp only [List.cons.injEq] at hl; exact hnc _ hl.1.symm)
+    | (simp only [List.cons_append, List.nil_append, List.cons.injEq, setTo, IRCmd.cmd.injEq,
+        Cmd.set.injEq] at hl
+       first | exact objVar_ne_heapVar hl.1.1.symm | exact hnh hl.1.1)
+
+/-- The lowering of commands that name no variable with the prefix `$heap` starts with no
+assignment of `$heap`. -/
+theorem flatten_notHeapSet {Γ : UnorderedProgram} {rv : List String} :
+    ∀ {cs : List IRCmd} {css : List (List IRCmd)},
+      List.Rel₂ (fun c l => lowerCmd Γ rv c = .ok l) cs css → (∀ c ∈ cs, CmdOff Γ c) →
+      ∀ y t, css.flatten = y :: t → ∀ E md, y ≠ setTo heapVar E md
+  | _, _, .nil, _, _, _, h => nomatch h
+  | c :: _, l :: _, .cons hl _, ho, y, t, h => by
+    obtain ⟨y', t', rfl⟩ := List.exists_cons_of_ne_nil (lower_ne_nil hl)
+    simp only [List.flatten_cons, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact head_notHeapSet hl (ho c (.head _))
+
+/-- The commands `L` start with no write of a field of a new object (`writeCmds`). -/
+@[expose] def NoWrites (Γ : UnorderedProgram) (L : List IRCmd) : Prop :=
+  ∀ r d e md T, L ≠ writeCmds Γ r d e md ++ T
+
+/-- The lowering of commands that name no variable with the prefix `$heap` starts with no write of
+a field of a new object: a write starts with an assertion and an assignment of `$heap`, or with
+the assignment, and no lowered command starts with the assignment or is an assertion followed by
+more commands. -/
+theorem flatten_notWrites {Γ : UnorderedProgram} {rv : List String} {cs : List IRCmd}
+    {css : List (List IRCmd)} (hr : List.Rel₂ (fun c l => lowerCmd Γ rv c = .ok l) cs css)
+    (ho : ∀ c ∈ cs, CmdOff Γ c) : NoWrites Γ css.flatten := by
+  intro r d e md T h
+  simp only [writeCmds] at h
+  rcases checkOf_cases Γ (mangle (fieldDeclTy d)) e md with h1 | ⟨l, p, h1⟩ <;>
+    rw [h1] at h <;> simp only [List.map_cons, List.map_nil, List.nil_append, List.cons_append] at h
+  · exact flatten_notHeapSet hr ho _ _ h _ _ rfl
+  · cases hr with
+    | nil => cases h
+    | @cons c l₀ cs' css' hl hr' =>
+      have ho' : ∀ c ∈ cs', CmdOff Γ c := fun c h => ho c (.tail _ h)
+      rcases lower_shape hl with ⟨b, rfl, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
+        ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨rfl, hnc⟩
+      · simp only [List.flatten_cons, List.cons_append, List.cons.injEq, IRCmd.cmd.injEq] at h
+        obtain ⟨rfl, h⟩ := h
+        exact flatten_notHeapSet hr' ho' _ _ (by simpa [nondetAssume] using h) _ _ rfl
+      all_goals first
+        | (simp only [List.flatten_cons, List.cons_append, List.cons.injEq] at h
+           exact hnc _ h.1)
+        | (simp [setTo] at h; done)
+
 /-- The field reads and writes of a program whose field names have no `.` name the field by
 its constant. -/
 @[expose] def FieldsDotFree (Γ : UnorderedProgram) : Prop :=
   ∀ r d, Γ.findField? r = some d → '.' ∉ r.field.toList
 
-/-- Two commands that name no variable with the prefix `$heap`, whose lowerings, each followed
-by commands that start with no assumption that a variable is safe, are equal, are equal, and so
-are the commands that follow. -/
+/-- Two assignments are equal only with the same variable, value and metadata. -/
+private theorem setTo_name {x y : String} {e e' : Expr} {md md' : MD}
+    (h : setTo x e md = setTo y e' md') : x = y ∧ e = e' ∧ md = md' := by
+  simp only [setTo, ident, IRCmd.cmd.injEq, Cmd.set.injEq, ExprOrNondet.det.injEq] at h
+  obtain ⟨h1, h2, h3⟩ := h
+  exact ⟨by injection h1, h2, h3⟩
+
+/-- The commands that write a field with a value determine the field, of a name without `.`, the
+value, and the commands that follow. -/
+private theorem writeCmds_eq {Γ : UnorderedProgram} {r₁ r₂ : FieldRef} {d₁ d₂ : FieldDecl}
+    {e₁ e₂ : Expr} {md : MD} {L₁ L₂ : List IRCmd} (hr₁ : '.' ∉ r₁.field.toList)
+    (hr₂ : '.' ∉ r₂.field.toList)
+    (h : writeCmds Γ r₁ d₁ e₁ md ++ L₁ = writeCmds Γ r₂ d₂ e₂ md ++ L₂) :
+    r₁ = r₂ ∧ e₁ = e₂ ∧ L₁ = L₂ := by
+  have key : ∀ {L₁ L₂ : List IRCmd}, setTo heapVar (writeT (fieldMonoTy Γ d₁) (mkFvar heapVar)
+      (mkFvar objVar) (fieldConst r₁ (fieldMonoTy Γ d₁)) e₁) md :: L₁ = setTo heapVar
+      (writeT (fieldMonoTy Γ d₂) (mkFvar heapVar) (mkFvar objVar)
+        (fieldConst r₂ (fieldMonoTy Γ d₂)) e₂) md :: L₂ → r₁ = r₂ ∧ e₁ = e₂ ∧ L₁ = L₂ :=
+    fun h => by
+      obtain ⟨hs, rfl⟩ := List.cons.inj h
+      obtain ⟨hf, rfl⟩ := writeT_inj (setTo_name hs).2.1
+      exact ⟨(fieldConst_inj hr₁ hr₂ hf).1, rfl, rfl⟩
+  simp only [writeCmds, List.append_assoc] at h
+  rcases checkOf_cases Γ (mangle (fieldDeclTy d₁)) e₁ md with h1 | ⟨l₁, p₁, h1⟩ <;>
+  rcases checkOf_cases Γ (mangle (fieldDeclTy d₂)) e₂ md with h2 | ⟨l₂, p₂, h2⟩ <;>
+  rw [h1, h2] at h <;>
+  simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append] at h
+  · exact key h
+  · simp [setTo] at h
+  · simp [setTo] at h
+  · exact key (List.cons.inj h).2
+
+/-- The writes of the fields `fs` of a `new` with the initializers `inits`, at metadata `md`:
+per field, the commands that write it with its initializer. -/
+private abbrev NewWritesOf (inits : List (FieldRef × Expr)) (md : MD) (Γ : UnorderedProgram)
+    (rd : FieldRef × FieldDecl) (ws : List IRCmd) : Prop :=
+  ∃ e, inits.lookup rd.1 = some e ∧ ws = writeCmds Γ rd.1 rd.2 e md
+
+/-- The initializers of the fields `fs`, in their order. -/
+private abbrev initsOf (fs : List (FieldRef × FieldDecl)) (inits : List (FieldRef × Expr)) :
+    List (FieldRef × Expr) :=
+  fs.filterMap fun rd => (inits.lookup rd.1).map (rd.1, ·)
+
+/-- The writes of the fields of two `new`s, of names without `.`, each followed by commands that
+start with no write of a field (`NoWrites`), that are equal give the same fields the same values,
+and the commands that follow are equal. -/
+private theorem newWrites_eq {Γ : UnorderedProgram} {i₁ i₂ : List (FieldRef × Expr)} {md : MD} :
+    ∀ {fs₁ fs₂ : List (FieldRef × FieldDecl)} {w₁ w₂ : List (List IRCmd)} {L₁ L₂ : List IRCmd},
+      List.Rel₂ (NewWritesOf i₁ md Γ) fs₁ w₁ → List.Rel₂ (NewWritesOf i₂ md Γ) fs₂ w₂ →
+      (∀ rd ∈ fs₁, '.' ∉ rd.1.field.toList) → (∀ rd ∈ fs₂, '.' ∉ rd.1.field.toList) →
+      NoWrites Γ L₁ → NoWrites Γ L₂ → w₁.flatten ++ L₁ = w₂.flatten ++ L₂ →
+      initsOf fs₁ i₁ = initsOf fs₂ i₂ ∧ L₁ = L₂
+  | [], [], _, _, _, _, .nil, .nil, _, _, _, _, h => ⟨rfl, by simpa using h⟩
+  | [], _ :: _, _, _, _, _, .nil, .cons ⟨_, _, rfl⟩ _, _, _, m₁, _, h => by
+    simp only [List.flatten_nil, List.nil_append, List.flatten_cons, List.append_assoc] at h
+    exact absurd h (m₁ _ _ _ _ _)
+  | _ :: _, [], _, _, _, _, .cons ⟨_, _, rfl⟩ _, .nil, _, _, _, m₂, h => by
+    simp only [List.flatten_nil, List.nil_append, List.flatten_cons, List.append_assoc] at h
+    exact absurd h.symm (m₂ _ _ _ _ _)
+  | _ :: _, _ :: _, _, _, _, _, .cons ⟨e₁, he₁, rfl⟩ r₁, .cons ⟨e₂, he₂, rfl⟩ r₂, d₁, d₂, m₁,
+      m₂, h => by
+    simp only [List.flatten_cons, List.append_assoc] at h
+    obtain ⟨hr, rfl, hL⟩ := writeCmds_eq (d₁ _ (.head _)) (d₂ _ (.head _)) h
+    obtain ⟨hf, rfl⟩ := newWrites_eq r₁ r₂ (fun rd h => d₁ rd (.tail _ h))
+      (fun rd h => d₂ rd (.tail _ h)) m₁ m₂ hL
+    refine ⟨?_, rfl⟩
+    simp only [initsOf, List.filterMap_cons, he₁, he₂, Option.map_some] at hf ⊢
+    rw [hr, hf]
+
+/-- The canonical initializers of a `new` are those of the fields it lists. -/
+private theorem canon_listed (Γ : UnorderedProgram) (k : TypeName) (i : List (FieldRef × Expr)) :
+    canonInits Γ k i = initsOf (listedFields Γ k i) i := by
+  unfold canonInits listedFields initsOf
+  induction newFields Γ k with
+  | nil => rfl
+  | cons rd fs ih => cases h : i.lookup rd.1 <;> simp [h, ih]
+
+/-- The fields a `new` lists have names without `.` when its initializers do. -/
+private theorem listed_dotFree {Γ : UnorderedProgram} {k : TypeName} {i : List (FieldRef × Expr)}
+    (hi : (i.all fun ri => !ri.1.field.toList.contains '.') = true) :
+    ∀ rd ∈ listedFields Γ k i, '.' ∉ rd.1.field.toList := fun rd hrd => by
+  obtain ⟨e, he⟩ : ∃ e, (rd.1, e) ∈ i := by simpa using (List.mem_filter.mp hrd).2
+  simpa using List.all_eq_true.mp hi _ he
+
+/-- Two commands that name no variable with the prefix `$heap` and whose `new`s have canonical
+initializers (`newCanon`), whose lowerings, each followed by commands that start with no
+assumption that a variable is safe and no write of a field (`NoWrites`), are equal, are equal,
+and so are the commands that follow. -/
 theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ : List String}
     {c₁ c₂ : IRCmd} {l₁ l₂ L₁ L₂ : List IRCmd} (h₁ : lowerCmd Γ rv₁ c₁ = .ok l₁)
     (h₂ : lowerCmd Γ rv₂ c₂ = .ok l₂) (o₁ : CmdOff Γ c₁) (o₂ : CmdOff Γ c₂)
+    (q₁ : newCanon Γ c₁ = true) (q₂ : newCanon Γ c₂ = true)
     (n₁ : ∀ y t, L₁ = y :: t → ∀ x md, y ≠ assumeSafe x md)
-    (n₂ : ∀ y t, L₂ = y :: t → ∀ x md, y ≠ assumeSafe x md) (he : l₁ ++ L₁ = l₂ ++ L₂) :
+    (n₂ : ∀ y t, L₂ = y :: t → ∀ x md, y ≠ assumeSafe x md) (m₁ : NoWrites Γ L₁)
+    (m₂ : NoWrites Γ L₂) (he : l₁ ++ L₁ = l₂ ++ L₂) :
     c₁ = c₂ ∧ L₁ = L₂ := by
   have hO := pfx_isPrefixOf "$obj"
   have hN := pfx_isPrefixOf "$new"
-  rcases lower_shape h₁ with ⟨b₁, rfl, rfl⟩ | ⟨x₁, e₁, r₁, md₁, d₁, rfl, hd₁, rfl⟩ |
-    ⟨e₁, r₁, w₁, md₁, d₁, rfl, hd₁, rfl⟩ | ⟨x₁, k₁, md₁, rfl, rfl⟩ | ⟨rfl, hk₁⟩ <;>
-  rcases lower_shape h₂ with ⟨b₂, rfl, rfl⟩ | ⟨x₂, e₂, r₂, md₂, d₂, rfl, hd₂, rfl⟩ |
-    ⟨e₂, r₂, w₂, md₂, d₂, rfl, hd₂, rfl⟩ | ⟨x₂, k₂, md₂, rfl, rfl⟩ | ⟨rfl, hk₂⟩ <;>
+  rcases lower_shape h₁ with ⟨b₁, rfl, rfl⟩ |
+    ⟨x₁, e₁, r₁, md₁, d₁, rfl, hd₁, rfl⟩ | ⟨e₁, r₁, w₁, md₁, d₁, rfl, hd₁, rfl⟩ |
+    ⟨x₁, k₁', i₁, md₁, tl₁, rfl, rfl⟩ | ⟨rfl, hk₁⟩ <;>
+  rcases lower_shape h₂ with ⟨b₂, rfl, rfl⟩ |
+    ⟨x₂, e₂, r₂, md₂, d₂, rfl, hd₂, rfl⟩ | ⟨e₂, r₂, w₂, md₂, d₂, rfl, hd₂, rfl⟩ |
+    ⟨x₂, k₂', i₂, md₂, tl₂, rfl, rfl⟩ | ⟨rfl, hk₂⟩ <;>
   simp only [List.cons_append, List.append_assoc, List.nil_append, List.cons.injEq,
     IRCmd.cmd.injEq] at he
+  all_goals first
+    | exact (setTo_off hO (he.1 ▸ o₁)).elim
+    | exact (setTo_off hN (he.1 ▸ o₁)).elim
+    | exact (setTo_off hO (he.1 ▸ o₂)).elim
+    | exact (setTo_off hN (he.1 ▸ o₂)).elim
+    | exact (hk₂ _ he.1.symm).elim
+    | exact (hk₁ _ he.1).elim
+    | (have h := he.1
+       simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
+       first
+         | exact (objVar_ne_newVar h.1).elim
+         | exact (objVar_ne_newVar h.1.symm).elim)
+    | exact he
+    | skip
   · obtain ⟨rfl, he⟩ := he
     refine ⟨rfl, ?_⟩
     rcases nondet_cases Γ rv₁ b₁ with h | ⟨x, md, h, hr⟩
@@ -239,14 +411,8 @@ theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
       · rw [h, h'] at he
         exact absurd rfl (n₂ _ _ (by simpa using he.symm) x md)
       · simpa [h, h'] using he
-  · exact (setTo_off hO (he.1 ▸ o₁)).elim
-  · exact (setTo_off hO (he.1 ▸ o₁)).elim
-  · exact (setTo_off hN (he.1 ▸ o₁)).elim
-  · exact (hk₂ _ he.1.symm).elim
-  · exact (setTo_off hO (he.1 ▸ o₂)).elim
   · obtain ⟨h1, he⟩ := he
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq, ExprOrNondet.det.injEq, true_and] at h1
-    obtain ⟨rfl, rfl⟩ := h1
+    obtain ⟨-, rfl, rfl⟩ := setTo_name h1
     have hcast : ∀ {x₁ x₂ : Core.Expression.Ident} {T₁ T₂ : String} {E₁ E₂ : Expr},
         IRCmd.cast x₁ T₁ E₁ .assume md₁ = IRCmd.cast x₂ T₂ E₂ .assume md₁ →
         x₁ = x₂ ∧ E₁ = E₂ := fun h => by simp only [IRCmd.cast.injEq] at h; exact ⟨h.1, h.2.2.1⟩
@@ -258,17 +424,16 @@ theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
       obtain ⟨hx, hE⟩ := hcast h
       exact ⟨hx, (fieldConst_inj (hdot r₁ d₁ hd₁) (hdot r₂ d₂ hd₂) (readT_inj hE)).1⟩
     split at he <;> split at he <;>
-      simp only [List.cons_append, List.nil_append, List.cons.injEq, reduceCtorEq, false_and] at he
-    · obtain ⟨-, h, rfl⟩ := he; obtain ⟨rfl, rfl⟩ := hfin h; exact ⟨rfl, rfl⟩
-    · obtain ⟨h, rfl⟩ := he; obtain ⟨rfl, rfl⟩ := hfin h; exact ⟨rfl, rfl⟩
+      simp only [List.cons_append, List.nil_append, List.cons.injEq, reduceCtorEq,
+        false_and, IRCmd.cmd.injEq] at he
+    all_goals
+      obtain ⟨hc, rfl⟩ : _ ∧ L₁ = L₂ := by first | exact he | exact he.2
+      obtain ⟨rfl, rfl⟩ := hfin hc
+      exact ⟨rfl, rfl⟩
   · obtain ⟨-, he⟩ := he
-    split at he <;> rcases checkOf_cases Γ (mangle (fieldDeclTy d₂)) w₂ md₂ with hc | ⟨l, p, hc⟩ <;>
+    split at he <;>
+      rcases checkOf_cases Γ (mangle (fieldDeclTy d₂)) w₂ md₂ with hc | ⟨l, p, hc⟩ <;>
       rw [hc] at he <;> simp [setTo] at he
-  · have h := he.1
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
-    exact (objVar_ne_newVar h.1).elim
-  · exact (hk₂ _ he.1.symm).elim
-  · exact (setTo_off hO (he.1 ▸ o₂)).elim
   · obtain ⟨-, he⟩ := he
     rcases checkOf_cases Γ (mangle (fieldDeclTy d₁)) w₁ md₁ with hc | ⟨l, p, hc⟩ <;>
       rw [hc] at he <;> split at he <;> simp [setTo] at he
@@ -294,38 +459,25 @@ theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
     · simp [setTo] at he
     · simp [setTo] at he
     · exact hfin (List.cons.inj he).2
-  · have h := he.1
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
-    exact (objVar_ne_newVar h.1).elim
-  · exact (hk₂ _ he.1.symm).elim
-  · exact (setTo_off hN (he.1 ▸ o₂)).elim
-  · have h := he.1
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
-    exact (objVar_ne_newVar h.1.symm).elim
-  · have h := he.1
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
-    exact (objVar_ne_newVar h.1.symm).elim
-  · obtain ⟨h1, h2, -, rfl⟩ := he
+  · obtain ⟨h1, h2, -, he⟩ := he
     simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq, true_and] at h1
     obtain ⟨hl, -, ha, -⟩ := IRCmd.call.inj h2
     obtain ⟨-, hl⟩ := List.cons.inj hl
     obtain ⟨-, ha⟩ := List.cons.inj ha
     obtain ⟨hk, -⟩ := List.cons.inj ha
     obtain ⟨hx, -⟩ := List.cons.inj hl
-    rw [hx, tagConst_inj hk, h1]
+    subst h1 hx
+    obtain rfl := tagConst_inj hk
+    obtain ⟨ws₁, hw₁, ht₁⟩ := lowerCmd_new h₁
+    obtain ⟨ws₂, hw₂, ht₂⟩ := lowerCmd_new h₂
+    simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at ht₁ ht₂
+    subst ht₁ ht₂
+    replace he := (List.cons.inj he).2
+    simp only [newCanon, Bool.and_eq_true, decide_eq_true_eq] at q₁ q₂
+    obtain ⟨hf, rfl⟩ := newWrites_eq hw₁ hw₂ (listed_dotFree q₁.2) (listed_dotFree q₂.2) m₁ m₂ he
+    rw [q₁.1, q₂.1, canon_listed, canon_listed, hf]
     exact ⟨rfl, rfl⟩
-  · exact (hk₂ _ he.1.symm).elim
-  · exact (hk₁ _ he.1).elim
-  · exact (hk₁ _ he.1).elim
-  · exact (hk₁ _ he.1).elim
-  · exact (hk₁ _ he.1).elim
-  · exact he
 
-/-- The lowering of a command is never empty. -/
-theorem lower_ne_nil {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : List IRCmd}
-    (h : lowerCmd Γ rv c = .ok l) : l ≠ [] := by
-  rcases lower_shape h with ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
-    ⟨_, _, _, -, rfl⟩ | ⟨rfl, -⟩ <;> simp
 
 /-- The lowering of commands that name no variable with the prefix `$heap` starts with no
 assumption that a variable is safe. -/
@@ -340,12 +492,14 @@ theorem flatten_notSafe {Γ : UnorderedProgram} {rv : List String} :
     obtain ⟨rfl, -⟩ := h
     exact head_notSafe hl (ho c (.head _))
 
-/-- Commands that name no variable with the prefix `$heap` and have the same lowering are equal. -/
+/-- Commands that name no variable with the prefix `$heap`, whose `new`s have canonical
+initializers (`newCanon`), and that have the same lowering are equal. -/
 theorem cmds_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ : List String} :
     ∀ {cs₁ cs₂ : List IRCmd} {css₁ css₂ : List (List IRCmd)},
       List.Rel₂ (fun c l => lowerCmd Γ rv₁ c = .ok l) cs₁ css₁ →
       List.Rel₂ (fun c l => lowerCmd Γ rv₂ c = .ok l) cs₂ css₂ →
-      (∀ c ∈ cs₁, CmdOff Γ c) → (∀ c ∈ cs₂, CmdOff Γ c) → css₁.flatten = css₂.flatten → cs₁ = cs₂
+      (∀ c ∈ cs₁, CmdOff Γ c ∧ newCanon Γ c = true) →
+      (∀ c ∈ cs₂, CmdOff Γ c ∧ newCanon Γ c = true) → css₁.flatten = css₂.flatten → cs₁ = cs₂
   | _, _, _, _, .nil, .nil, _, _, _ => rfl
   | _, _, _, _, .nil, .cons hl _, _, _, he => by
     simp only [List.flatten_nil, List.flatten_cons] at he
@@ -355,10 +509,12 @@ theorem cmds_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
     exact absurd (List.append_eq_nil_iff.mp he).1 (lower_ne_nil hl)
   | c₁ :: t₁, c₂ :: t₂, _ :: _, _ :: _, .cons hl₁ hr₁, .cons hl₂ hr₂, ho₁, ho₂, he => by
     simp only [List.flatten_cons] at he
-    have ht₁ : ∀ c ∈ t₁, CmdOff Γ c := fun c h => ho₁ c (.tail _ h)
-    have ht₂ : ∀ c ∈ t₂, CmdOff Γ c := fun c h => ho₂ c (.tail _ h)
-    obtain ⟨rfl, hL⟩ := chunk_eq hdot hl₁ hl₂ (ho₁ _ (.head _)) (ho₂ _ (.head _))
-      (flatten_notSafe hr₁ ht₁) (flatten_notSafe hr₂ ht₂) he
+    have ht₁ : ∀ c ∈ t₁, CmdOff Γ c ∧ newCanon Γ c = true := fun c h => ho₁ c (.tail _ h)
+    have ht₂ : ∀ c ∈ t₂, CmdOff Γ c ∧ newCanon Γ c = true := fun c h => ho₂ c (.tail _ h)
+    obtain ⟨rfl, hL⟩ := chunk_eq hdot hl₁ hl₂ (ho₁ _ (.head _)).1 (ho₂ _ (.head _)).1
+      (ho₁ _ (.head _)).2 (ho₂ _ (.head _)).2 (flatten_notSafe hr₁ fun c h => (ht₁ c h).1)
+      (flatten_notSafe hr₂ fun c h => (ht₂ c h).1) (flatten_notWrites hr₁ fun c h => (ht₁ c h).1)
+      (flatten_notWrites hr₂ fun c h => (ht₂ c h).1) he
     rw [cmds_inj hdot hr₁ hr₂ ht₁ ht₂ hL]
 
 /-- The lowered blocks of the body `b`. -/
@@ -381,13 +537,16 @@ theorem lowered_blocks {Γ : UnorderedProgram} {refIns refPars : List Core.Expre
   obtain ⟨css, hrel, rfl⟩ := flatMapM_except_ok _ _ _ hc
   exact ⟨rfl, css, hrel, rfl⟩
 
-/-- **The lowering is injective** on bodies that name no variable with the prefix `$heap`, in a
-program whose field names have no `.`. -/
+/-- **The lowering is injective** on bodies that name no variable with the prefix `$heap` and
+whose `new`s have canonical initializers (`newCanon`), in a program whose field names have no
+`.`. -/
 theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
     {r₁ q₁ r₂ q₂ : List Core.Expression.Ident} {b₁ b₂ b' : Body}
     (h₁ : lowerBody Γ r₁ q₁ b₁ = .ok b') (h₂ : lowerBody Γ r₂ q₂ b₂ = .ok b')
     (o₁ : ∀ lb ∈ b₁.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdOff Γ c)
-    (o₂ : ∀ lb ∈ b₂.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdOff Γ c) : b₁ = b₂ := by
+    (o₂ : ∀ lb ∈ b₂.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdOff Γ c)
+    (n₁ : ∀ lb ∈ b₁.cfg.blocks, ∀ c ∈ lb.2.cmds, newCanon Γ c = true)
+    (n₂ : ∀ lb ∈ b₂.cfg.blocks, ∀ c ∈ lb.2.cmds, newCanon Γ c = true) : b₁ = b₂ := by
   obtain ⟨bl₁, he₁, hr₁⟩ := lowered_blocks h₁
   obtain ⟨bl₂, he₂, hr₂⟩ := lowered_blocks h₂
   have he := he₁.symm.trans he₂
@@ -405,7 +564,7 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
   subst he' hhs hop hiv htl
   simp only [Body.mk.injEq, CFG.mk.injEq, true_and, and_true]
   clear he₁ he₂ h₁ h₂
-  simp only at hr₁ hr₂ o₁ o₂
+  simp only at hr₁ hr₂ o₁ o₂ n₁ n₂
   generalize bodyRefVars Γ q₁ _ = rv₁ at hr₁
   generalize bodyRefVars Γ q₂ _ = rv₂ at hr₂
   induction hr₁ generalizing bs₂ with
@@ -416,7 +575,8 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
       obtain ⟨hl₁, css₁, hc₁, hb₁⟩ := hh₁
       obtain ⟨hl₂, css₂, hc₂, hb₂⟩ := hh₂
       have hb := hb₁.symm.trans hb₂
-      have hcmds := cmds_inj hdot hc₁ hc₂ (o₁ lb₁ (.head _)) (o₂ lb₂ (.head _))
+      have hcmds := cmds_inj hdot hc₁ hc₂ (fun c h => ⟨o₁ lb₁ (.head _) c h, n₁ lb₁ (.head _) c h⟩)
+        (fun c h => ⟨o₂ lb₂ (.head _) c h, n₂ lb₂ (.head _) c h⟩)
         (congrArg (·.cmds) hb)
       have hblk : lb₁.2 = lb₂.2 := by
         have ht := congrArg (·.transfer) hb
@@ -425,7 +585,8 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
         rcases lb₂ with ⟨_, c₂, t₂, m₂⟩
         simp only at ht hm hcmds ⊢
         rw [hcmds, ht, hm]
-      rw [ih (fun lb h c hc => o₁ lb (.tail _ h) c hc) _ (fun lb h c hc => o₂ lb (.tail _ h) c hc) hr₂']
+      rw [ih (fun lb h c hc => o₁ lb (.tail _ h) c hc) (fun lb h c hc => n₁ lb (.tail _ h) c hc) _
+        (fun lb h c hc => o₂ lb (.tail _ h) c hc) (fun lb h c hc => n₂ lb (.tail _ h) c hc) hr₂']
       rw [List.cons.injEq]
       exact ⟨Prod.ext (hl₁.symm.trans hl₂) hblk, rfl⟩
 

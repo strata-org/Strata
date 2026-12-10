@@ -47,10 +47,15 @@ meta def oneWrite : List (String × LBlock) :=
 meta def cls (t : LMonoTy) : CompositeDecl :=
   { name := "C", extending := [], fields := [{ name := "f", ty := .forAll [] t }] }
 
+/-- The constrained type `C` over `Ref`, the class `C` after `ExposeRef`. -/
+meta def refC : ConstrainedDecl :=
+  { name := "C", base := .forAll [] Sem.refTy, binder := ⟨"x", ()⟩,
+    constraint := .boolConst Core.coreLoc true }
+
 /-- The commands of each block of the lowered `p`, the new entry block first, or the pass's
-error. -/
+error, with the class `C` erasing to `Ref` as after `ExposeRef`. -/
 meta def lowered (Γ : UnorderedProgram) : List (List String) :=
-  match HeapExplicit.run Γ with
+  match HeapExplicit.run { Γ with constrained := refC :: Γ.constrained } with
   | .ok Γ' => match (Γ'.procedures.find? (·.name == "p")).bind (·.body) with
     | some b => b.cfg.blocks.map fun (_, blk) => blk.cmds.map describe
     | none => [["no body"]]

@@ -21,6 +21,7 @@ The rewrite applies when all of these hold:
   constrained type, and `x` is not an input;
 - no command between the two reads or assigns `t` or `x`;
 - `t` is not live after the copy;
+- the defining command is no `new` whose initializers read `x`;
 - neither `t` nor `x` is live into a handler that covers the block.
 
 The last condition keeps what a handler observes. A call that throws assigns
@@ -43,7 +44,7 @@ private def definedVar? : IRCmd → Option String
   | _ => none
 
 private def withDefinedVar (y : Core.Expression.Ident) : IRCmd → IRCmd
-  | .new _ ty md => .new y ty md
+  | .new _ ty is md => .new y ty is md
   | .readField _ o f md => .readField y o f md
   | .instanceOf _ o ty md => .instanceOf y o ty md
   | .newArray _ ty len md => .newArray y ty len md
@@ -68,6 +69,10 @@ private def findCopy (vs : Vars) (hl out : VarSet) (blk : LBlock) (cmds : Array 
   guard (vs.isPlain t && vs.isPlain y.name && !vs.inputs.contains y.name)
   guard (vs.types.get? t == vs.types.get? y.name)
   guard (!hl.contains t && !hl.contains y.name)
+  -- A `new` whose initializers read `x` cannot write `x`.
+  guard ((match cmds[i]? with
+    | some c@(.new ..) => !(cmdUses c).contains y.name
+    | _ => true : Bool))
   guard ((List.range' (i + 1) (j - (i + 1))).all fun k => cmds[k]?.all (!mentions · y.name))
   let after := liveAfterCmds hl out { blk with cmds := cmds.toList }
   guard (!(after[j]?.getD {}).contains t)

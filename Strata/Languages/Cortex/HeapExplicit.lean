@@ -30,13 +30,31 @@ The temporaries are locals of each body, declared in a new entry block, which, i
 procedure, also assumes each reference input `Null` or allocated in `$heap`; the operator terms
 are the relation's (`Cortex.Sem.readT`, `writeT`), over variables, so that a lowered command
 evaluates the term by which the relation states the step. A nondeterministic write of a
-variable of a reference type, a local, a parameter or a global, is followed by the assumption that its value is `Null` or
-allocated in `$heap`; so is a global of a reference type without an initial value, in the global
-initialization after `$heap` gets an arbitrary value (`heapInit`). Every procedure but an entry
-procedure gets a free contract
-(`addRefContract`): each reference input is `Null` or allocated in `$heap`, and each reference
-output and written global is, `$heap` grows `old $heap`, and `$heap` is closed
-(`Heap.closed`).
+variable of a reference type, a local, a parameter or a global, is followed by the assumption
+that its value is `Null` or allocated in `$heap`, but an `init` of a class type, after which the
+relation assumes the constraint of the class; so is a global of a reference type without an
+initial value, in the global initialization after `$heap` gets an arbitrary value (`heapInit`).
+Every procedure but an entry procedure gets a free contract (`addRefContract`): each reference
+input is `Null` or allocated in `$heap`, and each reference output and written global is,
+`$heap` grows `old $heap`, and `$heap` is closed (`Heap.closed`). The facts that a value of a
+class type is not `Null` and is allocated are the input's: the constraint of each class, after
+`ExposeRef`, states the first, the relation adds the second (`semConstrained`), and it assumes
+the constraint where a value of a class type enters a procedure (its inputs, the results of its
+calls, its nondeterministic writes and its field reads).
+
+`x := new C(f₁ := e₁, …)` becomes `$heap$new := $heap; call $heap$new, x := Heap.new($heap$new,
+C$Tag); $heap := $heap$new; $heap$obj := x` followed by the write of every field that the
+initializers list (`Sem.listedFields`): one `$heap := Heap.write($heap, $heap$obj, C.f, e)` per
+field, after the check of the constraint of the field's declared type on `e`. Every other field
+holds the value `Heap.new` gives it, as in the relation. The pass refuses initializers that name
+another field, a field twice, or the variable the `new` writes (`badInit?`), and initializers out
+of the order of the fields or naming a field whose name has a `.` (`newCanon`), so that the
+lowering of a `new` determines it.
+
+The pass also refuses, so that its output over-approximates its input (`inputError?`): a field
+access, `new` or `throw` whose operand does not type-check at `Ref` (`heapCmdTyped`), as a value of
+the sort `Composite` has no step in `$heap$obj := o`; a field of a type that erases to `Composite`
+(`fieldsNoComposite`).
 
 The pass declares the heap API in the program, with the names and types of the heap API
 block of Core: the opaque types `Heap`, `Field T`, `FieldId` and `Locs`; the functions without
@@ -97,12 +115,22 @@ def assumeSafe (x : Core.Expression.Ident) (md : MD) : IRCmd :=
 
 /-- The assumption after a base command that a variable of a reference type it gives an
 arbitrary value is `Null` or allocated, as the relation restricts that choice: after an `init`
-of a type that erases to `Ref`, and after a `set` of a variable of `refVars`. -/
+of a type that erases to `Ref` and is no class or array type (`isCompositeTy`), and after a `set`
+of a variable of `refVars`. The constraint of a class or array type, which the relation assumes
+after an `init` of the type, states that the reference is allocated (`semConstrained`). -/
 def nondetAssume (Γ : UnorderedProgram) (refVars : List String) :
     Cmd Core.Expression → List IRCmd
-  | .init x ty .nondet md => if isRefTy Γ ty then [assumeSafe x md] else []
+  | .init x ty .nondet md => if isRefTy Γ ty && !isCompositeTy Γ ty then [assumeSafe x md] else []
   | .set x .nondet md => if refVars.contains x.name then [assumeSafe x md] else []
   | _ => []
+
+/-- The commands that write the field `r`, declared by `d`, of the reference `$heap$obj` with
+`e`: the check of the constraint of the field's declared type on `e`, then the write. -/
+def writeCmds (Γ : UnorderedProgram) (r : FieldRef) (d : FieldDecl) (e : Expr) (md : MD) :
+    List IRCmd :=
+  let t := fieldMonoTy Γ d
+  (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
+    [setTo heapVar (writeT t (mkFvar heapVar) (mkFvar objVar) (fieldConst r t) e) md]
 
 /-- One heap command onto the heap API; a base command is kept, followed by the assumption
 that a reference it chooses is `Null` or allocated, its variable a reference if it is in
@@ -117,15 +145,15 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List String) : IRCmd → Except 
         [.cast x (mangle (fieldDeclTy d)) read .assume md])
     | none => .error s!"unknown field {r.owner}.{r.field}"
   | .writeField o r e md => match Γ.findField? r with
-    | some d =>
-      let t := fieldMonoTy Γ d
-      .ok ([setTo objVar o md] ++ (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
-        [setTo heapVar (writeT t (mkFvar heapVar) (mkFvar objVar) (fieldConst r t) e) md])
+    | some d => .ok (setTo objVar o md :: writeCmds Γ r d e md)
     | none => .error s!"unknown field {r.owner}.{r.field}"
-  | .new x c md =>
-    .ok [setTo newVar (mkFvar heapVar) md,
-         .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
-         setTo heapVar (mkFvar newVar) md]
+  | .new x c inits md => do
+    let writes ← (listedFields Γ c inits).flatMapM fun (r, d) => match inits.lookup r with
+      | some e => .ok (writeCmds Γ r d e md)
+      | none => .error s!"the field {r.owner}.{r.field} of a new '{c}' has no initializer"
+    .ok ([setTo newVar (mkFvar heapVar) md,
+          .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
+          setTo heapVar (mkFvar newVar) md, setTo objVar (mkFvar x.name) md] ++ writes)
   | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
     .error "array commands are not lowered onto the heap API"
   | .cmd c => .ok (.cmd c :: nondetAssume Γ refVars c)
@@ -135,7 +163,7 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List String) : IRCmd → Except 
 def temps (Γ : UnorderedProgram) : IRCmd → List (String × LMonoTy)
   | .readField _ _ r _ => (Γ.findField? r).toList.map fun _ => (objVar, refTy)
   | .writeField _ r _ _ => (Γ.findField? r).toList.map fun _ => (objVar, refTy)
-  | .new .. => [(newVar, heapTy)]
+  | .new .. => [(newVar, heapTy), (objVar, refTy)]
   | _ => []
 
 /-- The variables that the `init`s of `b` declare at a type that erases to `Ref`. -/
@@ -244,6 +272,14 @@ def fieldConsts (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
     { opaqueFunc (fieldConstName r) [] [] (fieldTy t) with
       axioms := if t == refTy then [closedAt (fieldConst r t)] else [] }
 
+/-- The heap API's locations of arrays, declared when `Γ` has an array type (`arrayTys`), as the
+relation's laws require (`heapApiNames`): `Array.elem(i) : Field T`, the element at index `i` at
+the element type `T`, and `Array.length : Field int`. -/
+def arrayFuncs (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
+  if (arrayTys Γ).isEmpty then [] else
+    [opaqueFunc "Array.elem" ["T"] [("i", .int)] (fieldTy (.ftvar "T")),
+     opaqueFunc "Array.length" [] [] (fieldTy .int)]
+
 /-- The postconditions of the heap API's `Heap.new`, over `h` and `old h` and the result `r`,
 free as in the heap API block: callers assume them, and nothing checks them. -/
 def heapNewEnsures : List Postcondition :=
@@ -296,7 +332,8 @@ def heapNew : Procedure :=
 
 /-- The names the pass declares. -/
 def declaredNames (Γ : UnorderedProgram) : List String :=
-  apiTypes.map (·.name) ++ (apiFuncs ++ fieldConsts Γ).map (·.name.name) ++ [heapNewName]
+  apiTypes.map (·.name) ++ (apiFuncs ++ fieldConsts Γ ++ arrayFuncs Γ).map (·.name.name) ++
+    [heapNewName]
 
 /-- The names a program declares: its types, datatype constructors and testers, functions,
 procedures and globals. -/
@@ -469,6 +506,15 @@ def bodyCheckError (Γ : UnorderedProgram) : String :=
     else none
   err.getD "a body is not well typed"
 
+/-- The classes of `Γ` erase to `Ref`, none is named `Ref`, and an output `$thrown` erases to
+`bool`: its output's temporaries of type `Ref` are no class, and its non-null facts on outputs are
+guarded by `$thrown || …` (`guardThrown`). -/
+def classesRef (Γ : UnorderedProgram) : Bool :=
+  !(Γ.composites.any (·.name == "Ref")) &&
+    Γ.composites.all (fun c => decide (eraseMono Γ (.tcons c.name []) = refTy)) &&
+    Γ.procedures.all fun p => p.outputs.all fun (x, t) =>
+      x.name != "$thrown" || decide (eraseTy Γ t = .forAll [] .bool)
+
 /-- The refusal of a program that fails `paramsOldClean`, `paramsDistinct`, `fieldsDotFree` or
 `constraintsClosed`: the first check it fails, with the offending declaration. -/
 def declCheckError (Γ : UnorderedProgram) : String :=
@@ -478,7 +524,10 @@ def declCheckError (Γ : UnorderedProgram) : String :=
   | none, none, some f, _ => s!"the name of the field '{f}' contains `.`"
   | none, none, none, some c =>
     s!"the constraint of '{c.name}' reads a variable other than its binder"
-  | none, none, none, none => "a declaration is refused"
+  | none, none, none, none =>
+    if !classesRef Γ then
+      "a class is named `Ref` or does not erase to `Ref`, or an output `$thrown` is no `bool`"
+    else "a declaration is refused"
 
 /-- The commands the pass appends to the global initialization: `$heap` gets an arbitrary value,
 and then each global of a type that erases to `Ref` without an initial value is assumed `Null` or
@@ -490,7 +539,89 @@ def heapInit (Γ : UnorderedProgram) : List (Cmd Core.Expression) :=
       if isRefTy Γ ty then some (.assume "allocated" (entryAllocatedT x) md) else none
     | _ => none
 
+/-- A `new` of a body of `Γ` whose initializers name a field that is not a field of the new
+object's class (`newFields`), name a field twice, or read the variable the `new` writes, which
+the initializers' values, evaluated before the allocation, do not see written: the procedure and
+the class. -/
+def badInit? (Γ : UnorderedProgram) : Option (ProcName × TypeName) :=
+  Γ.procedures.findSome? fun p => p.body.bind fun b => b.cfg.blocks.findSome? fun (_, blk) =>
+    blk.cmds.findSome? fun
+      | .new x c inits _ =>
+        let fs := (newFields Γ c).map Prod.fst
+        if inits.all (fs.contains ·.1) && (inits.map Prod.fst).eraseDups.length == inits.length &&
+            inits.all (fun (_, e) => !(HasFvars.getFvars (P := Core.Expression) e).contains x)
+        then none else some (p.name, c)
+      | _ => none
+
+/-- The expression `o` names only variables the body `b` of `p` declares and type-checks at `Ref`
+with them at their declared erased types: a value of a class type that reaches the pass is a
+reference, never an object of the sort `Composite`. -/
+def refTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) (o : Expr) : Bool :=
+  (HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o)).all (fun x =>
+    (declAnn Γ p b x).isSome) &&
+  decide (LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars (declAnn Γ p b)) = some refTy)
+
+/-- The heap command `c` of the body `b` of `p` is over references: the receiver of a field
+access and a thrown value type-check at `Ref` (`refTyped`), and the variable a `new` writes is
+declared at `Ref`. -/
+def heapCmdTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : IRCmd → Bool
+  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ => refTyped Γ p b o
+  | .new x _ _ _ => decide (declAnn Γ p b x = some refTy)
+  | _ => true
+
+/-- The values a `new x k(inits)` writes, its initializers of the fields of `k`, name no variable
+with the prefix `$heap` and do not read `x`, as the lowered writes read them after `$heap$new`,
+`$heap$obj` and `x` are written. -/
+def newInitsOff (Γ : UnorderedProgram) : IRCmd → Bool
+  | .new x k inits _ => (newFields Γ k).all fun rd => (inits.lookup rd.1).all fun e =>
+      (eraseExpr Γ e).freeVars.all fun yt => !pfx.isPrefixOf yt.1.name && decide (yt.1 ≠ x)
+  | _ => true
+
+/-- No field of `Γ` has a type that erases to `Composite`: the lowered read of a field assumes only
+the facts of a field of type `Ref`. -/
+def fieldsNoComposite (Γ : UnorderedProgram) : Bool :=
+  (programFields Γ).all fun rd => decide (fieldMonoTy Γ rd.2 ≠ compositeTy)
+
+/-- The canonical initializers of a `new k(inits)`: those of `inits` of the fields of `k`, in the
+order of `newFields`. Two `new`s of `k` whose initializers are canonical and list the same
+fields with the same values have the same initializers, so the lowering of a canonical `new`
+determines it. -/
+def canonInits (Γ : UnorderedProgram) (k : TypeName) (inits : List (FieldRef × Expr)) :
+    List (FieldRef × Expr) :=
+  (newFields Γ k).filterMap fun rd => (inits.lookup rd.1).map (rd.1, ·)
+
+/-- The initializers of the `new` `c`, if it is one, are canonical (`canonInits`) and name fields
+whose names have no `.`. -/
+def newCanon (Γ : UnorderedProgram) : IRCmd → Bool
+  | .new _ k inits _ => decide (inits = canonInits Γ k inits) &&
+      inits.all fun ri => !ri.1.field.toList.contains '.'
+  | _ => true
+
+/-- The refusal message of the first check `Γ` fails among: the initializers of its `new`s
+(`badInit?`); its fields (`fieldsNoComposite`); and, for each command of a body,
+`heapCmdTyped`, `newInitsOff` and `newCanon`. -/
+def inputError? (Γ : UnorderedProgram) : Option String :=
+  if let some (p, c) := badInit? Γ then
+    some s!"'{p}': the initializers of a `new {c}` name a field that is no field of '{c}', name \
+      one twice, or read the variable the `new` writes"
+  else if !fieldsNoComposite Γ then
+    some "a field has a type that erases to `Composite`; \
+      a field of a class type must erase to `Ref`"
+  else Γ.procedures.findSome? fun p => p.body.bind fun b =>
+    (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds).findSome? fun c =>
+      if !heapCmdTyped Γ p b c then
+        some s!"'{p.name}': the receiver of a field access, the target of a `new` or a thrown \
+          value is not of a type that erases to `Ref`"
+      else if !newInitsOff Γ c then
+        some s!"'{p.name}': a value a `new` writes reads a variable with the prefix `$heap` or \
+          the variable the `new` writes"
+      else if !newCanon Γ c then
+        some s!"'{p.name}': the initializers of a `new` are not in the order of the fields of \
+          its class, or name a field whose name has a `.`"
+      else none
+
 def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
+
   let names := programNames Γ
   if let some n := (declaredNames Γ).find? names.contains then
     throw s!"the program declares '{n}', a name of the heap API"
@@ -506,23 +637,31 @@ def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
   if !(Γ.procedures.all fun p => p.body.all fun b =>
       refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) then
     throw (bodyCheckError Γ)
-  if !(paramsOldClean Γ && paramsDistinct Γ && fieldsDotFree Γ && constraintsClosed Γ) then
+  if !(paramsOldClean Γ && paramsDistinct Γ && fieldsDotFree Γ && constraintsClosed Γ &&
+      classesRef Γ) then
     throw (declCheckError Γ)
+  if let some e := inputError? Γ then throw e
   let procs ← Γ.procedures.mapM fun p => do
-    pure { p with body := ← p.body.mapM (lowerBody Γ (entryRefInputs Γ p) (refParams Γ p)) }
+    let body ← p.body.mapM (lowerBody Γ (entryRefInputs Γ p) (refParams Γ p))
+    pure { p with body := body }
   pure { Γ with
     globals := Γ.globals ++ [(ident heapVar, mono heapTy)]
     globalInit := Γ.globalInit ++ heapInit Γ
     opaqueTypes := Γ.opaqueTypes ++ apiTypes
-    functions := Γ.functions ++ apiFuncs ++ fieldConsts Γ
+    functions := Γ.functions ++ apiFuncs ++ fieldConsts Γ ++ arrayFuncs Γ
     procedures := procs.map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) ++
       [heapNew] }
 
 def pass : Pass := Pass.onUnordered "HeapExplicit" run
 
-/-- The program without its composites: after the heap is explicit, the later passes read
-the fields only through their constants, and the classes through their constrained types. -/
-def dropComposites : Pass := Pass.onUnordered "DropComposites" fun Γ => .ok { Γ with composites := [] }
+/-- The program with the initialization of `$heap` first in its global initialization, before
+the checks of the class constraints of the globals read it. The composites stay, for the relation;
+the translation to Core skips them. -/
+def heapInitFirst : Pass := Pass.onUnordered "HeapInitFirst" fun Γ =>
+  let (heapInits, rest) := Γ.globalInit.partition fun
+    | .init x _ _ _ => x.name == heapVar
+    | _ => false
+  .ok { Γ with globalInit := heapInits ++ rest }
 
 end
 

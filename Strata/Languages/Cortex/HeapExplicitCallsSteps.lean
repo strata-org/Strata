@@ -78,19 +78,6 @@ theorem Rest.nil_inv {Γ Γ' : UnorderedProgram} {vars vars' : List (String × S
     exact absurd (List.append_eq_nil_iff.mp hn.symm).1 (checkedCmd_ne_nil _ _ c₀)
   | _ => simp at hn
 
-/-- A value with a dynamic class is a reference. -/
-theorem semDynType_ref {Γ : UnorderedProgram} {f : Fac} {v : SemValue} {ty : TypeName}
-    (h : semDynType Γ f v = some ty) : IsOfTy f v refTy := by
-  simp only [semDynType, Option.map_eq_some_iff] at h
-  obtain ⟨c, hc, -⟩ := h
-  have hc := (List.find?_some hc)
-  simp only [decide_eq_true_eq] at hc
-  have hr := (apiCall_inv hc.1 (by simp only [List.forall_mem_cons]; exact ⟨rfl, nofun⟩) rfl).1
-  cases hr with
-  | cons h1 _ =>
-    obtain ⟨w, hw, tw⟩ := h1
-    exact var_val rfl hw ▸ tw
-
 /-- Recording the same exception in both states keeps related states. -/
 theorem SRel.setExn {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
     {ts : List (String × LMonoTy)} {rv : List String} {s s' : CState} (hs : SRel Γ f ann ts rv s s')
@@ -110,9 +97,14 @@ theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   have hne : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → y ≠ x := fun y hy he =>
     hx (he ▸ hy)
+  have hsu : StoreSafeComposite f s.heap (s.env.store.update x v) := fun y u hy => by
+    simp only [SemanticStore.update] at hy
+    split at hy
+    · exact .inl (Option.some.inj hy ▸ hsv)
+    · exact hss y u hy
   refine ⟨⟨hs.rel.factory, fun y hy => ?_, ?_, fun p hp => ?_, rfl, hs.rel.outHeap,
     hs.rel.outAlloc⟩,
-    ⟨hf, hss.update (hf ▸ hsv), hcl⟩, hs.heapTy, fun y hy u hu => ?_, fun y u m hu hm => ?_,
+    ⟨hf, hsu, hcl⟩, hs.heapTy, fun y hy u hu => ?_, fun y u m hu hm => ?_,
     fun y hy => ?_⟩
   · simp only [SemanticStore.update]; split
     · rfl
@@ -128,6 +120,32 @@ theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
     · cases hu; subst y; rw [hann m hm]; exact hv
     · exact hs.typed y u m hu hm
   · simp only [SemanticStore.update, hne y hy, ↓reduceIte]; exact hs.noHeap y hy
+
+/-- Writing to a variable without the prefix `$heap` a value of the type of the value it holds,
+safe or an object, keeps related states, when the output's store gets the same value there and
+keeps its heap's names. -/
+theorem SRel.write {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
+    {ts : List (String × LMonoTy)} {rv : List String} {s s' : CState} (hs : SRel Γ f ann ts rv s s')
+    (hts : ∀ p ∈ ts, pfx.isPrefixOf p.1) {σ₁ σ₁' : Store}
+    (hk : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = s'.env.store y)
+    (hσ : OffHeap σ₁ σ₁') {x : Core.Expression.Ident} {v : SemValue}
+    (hu : UpdateState Core.Expression s.env.store x v σ₁)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
+    (hv : SafeRef s.env.factory s.heap v ∨ IsOfTy s.env.factory v compositeTy)
+    (hx : ¬ pfx.isPrefixOf x.name) :
+    SRel Γ f ann ts rv ⟨{ s.env with store := σ₁ }, s.heap, s.exn⟩
+      ⟨{ s'.env with store := σ₁' }, s'.heap, s'.exn⟩ := by
+  obtain ⟨hf, hss, hcl⟩ := hs.safe
+  have hkt := updateState_keepsTy hu hst
+  obtain ⟨hsx, hrest⟩ := written_only (.inr hu)
+  have hnew : ∀ y, s.env.store y = none → σ₁ y = s.env.store y := fun y hy =>
+    hrest y fun he => by cases hu with | update hold _ _ => rw [← he, hy] at hold; cases hold
+  refine ⟨⟨hs.rel.factory, hσ, (hk _ pfx_heapVar).trans hs.rel.heap,
+    fun p hp => (hs.rel.temps p hp).imp fun _ h => ⟨(hk _ (hts p hp)).trans h.1, h.2⟩,
+    hs.rel.exn, hs.rel.outHeap, hs.rel.outAlloc⟩, ⟨hf, StoreSafeComposite.updateState hss hu (hf ▸ hv), hcl⟩, hs.heapTy,
+    hf ▸ RefsHold.keeps (hf ▸ hs.refs) hkt fun y _ hy u hu => by simp [hnew _ hy, hy] at hu,
+    hf ▸ TypedStore.keeps (hf ▸ hs.typed) hkt fun y u _ hy hu => by simp [hnew _ hy, hy] at hu,
+    fun y hy => (hrest y fun he => hx (he ▸ hy)).trans (hs.noHeap y hy)⟩
 
 /-- Related states have final stores that agree on the input's names. -/
 theorem SRel.agree {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
@@ -147,6 +165,16 @@ theorem HTrace.pre {t t' u : Trace Core.Expression} (hu : HTrace [] u)
   simpa using hu.append h
 
 /-! ## Commands -/
+
+/-- The receiver of a field access whose receiver is well typed for the declared types `ann`
+(`HeapCmdTyped`) evaluates to a reference in a store that holds values of those types. -/
+theorem cmdRecvRef_of {Γ : UnorderedProgram} {ann : Core.Expression.Ident → Option LMonoTy}
+    {f : Fac} {σ : Store} {c : IRCmd} (hty : HeapCmdTyped Γ ann c) (ht : TypedStore f ann σ) :
+    CmdRecvRef Γ f σ c := by
+  cases c with
+  | readField x o r md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
+  | writeField o r e md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
+  | _ => trivial
 
 /-- One step is a run. -/
 theorem step_one {A : Type _} {E : Type _} {r : A → List E → A → Prop} {x y : A} {e : List E} (h : r x e y) :
@@ -188,7 +216,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       EvalIRCmd (Program.unordered Γ').ctx s₀' c s₁' evs' ∧
       HTrace evs evs' ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s₁ s₁' ∧
-      SafeRef f s₁.heap v ∧ s₀'.env.factory = f) := by
+      (SafeRef f s₁.heap v ∧ IsOfTy f v refTy) ∧ s₀'.env.factory = f) := by
   have hp := run_predOff hrun
   have hf : s'.env.factory = s.env.factory := hs.rel.factory
   have hsf : s.env.factory = f := hs.safe.1
@@ -199,6 +227,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     simp only [List.cons_append, List.cons.injEq] at hcs
     obtain ⟨rfl, rfl⟩ := hcs
     obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun (htl c (.head _)) h hf hs.rel.offHeap
+      (hs.noHeap _ pfx_heapVar) hs.rel.heap
     refine ⟨fun _ => ⟨s', evs', tl', post, rest, rest', ?_, hev, rfl,
       fun c hc => htl c (.tail _ hc), hpost, hr, hs⟩, fun _ h => nomatch h.symm.trans hse⟩
     exact step_one (stepCmd he rfl hse')
@@ -212,6 +241,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun hc h hf hs.rel.offHeap
+        (hs.noHeap _ pfx_heapVar) hs.rel.heap
       refine ⟨fun _ => ⟨s', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl, nofun,
         ⟨[], .nil, .nil⟩, hr', hs⟩, fun _ h => nomatch h.symm.trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using step_one (stepCmd he rfl hse'))
@@ -229,21 +259,23 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
           htc hck
           (fun x t e md he hx => hok.rel.initsTyped lb hlb x t e md (he ▸ hc₀) hx)
           (fun x t e md he => hok.inits c₀ hK x t e md he) h hse hs
+          (hsf ▸ cmdRecvRef_of (hok.heapTyped c₀ hK) hs.typed) hok.fieldsNoComposite
       refine ⟨fun _ => ⟨s₁', evp ++ evs', tail, post₂, rest₁, rest₁', ?_, HTrace.pre hhp hev, rfl,
         htail, hpost₂, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       refine ReflTransTrace.trans _ hfl ?_
       rw [heq, List.append_assoc, List.append_assoc]
       simpa [List.append_assoc] using
         hrun'.steps hse' (fr'.cfg (Program.unordered Γ').ctx) t (tail ++ post₂ ++ rest₁') tr
-    | @new x k md rest₁ rest₁' hx hnt hr' =>
+    | @new x k inits md cs₀ rest₁ rest₁' hK hx hnt hot hoff hlow hinit hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
-        new_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hnt hx h hse hs
+        new_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hnt hot
+          hlow hx hinit (hok.heapTyped _ hK) h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
         nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
-    | @call c₂ post₁ post₁' rest₁ rest₁' hK hcc hoff hpc hpeq hr' =>
+    | @call c₂ post₁ post₁' rest₁ rest₁' hK hcc hoff hpc hpeq _ hr' =>
       simp only [List.cons.injEq, List.cons_append] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨s₁', evs', he, hev, hs₁, hexn⟩ := ih hcc ann _ _ s' hs hse hok.temps hoff hok.gref
@@ -255,7 +287,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
         by simpa using hfl, hhp, he, hev, hs₁, hexn v ho, hf.trans hsf⟩⟩
       exact ReflTransTrace.trans _ hfl
         (by simpa using step_one (stepCmd he (hs₁.rel.exn.trans (ho.trans hse'.symm)) hse'))
-    | @throw e md rest₁ rest₁' hoff hr' =>
+    | @throw e md rest₁ rest₁' hK hoff hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       cases h with
@@ -266,8 +298,14 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
           rw [ceval_lowered hrun (hoff.1 e (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hv
         have hsv' : SafeRef s'.env.factory s'.heap v :=
           hf ▸ hsv.mono fun o ho ha => (hs.rel.outAlloc o ho).mpr ha
+        have hty := hok.heapTyped _ hK
+        have hv₀ : Core.Expression.eval s.env.factory s.env.store (eraseExpr Γ e) = some v := by
+          rw [← (show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
+            funext e; unfold eraseExpr; rw [ctx_eraseMono])]
+          exact hv
         exact ⟨s', evp, rest₁', _, [], by simpa using hfl, hhp, .throw hv' hsv', .nil,
-          hs.setExn (some v), hsf ▸ hsv, hf.trans hsf⟩
+          hs.setExn (some v), ⟨hsf ▸ hsv, eval_annTyped hty.1 hty.2 hs.typed (hsf ▸ hv₀)⟩,
+          hf.trans hsf⟩
 
 /-! ## Configurations -/
 
@@ -415,11 +453,11 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
     {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
-    {v : SemValue} {evs : Trace Core.Expression} {ty : TypeName} {hd : Handler} {blk : IBlock}
+    {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {hd : Handler} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
-    (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
+    (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = some hd)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx ty = some hd)
     (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg hd.target
@@ -433,9 +471,9 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
     (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
   have hfs : s.env.factory = f := hs.safe.1
-  have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
-    rw [semDynType_lowered hrun, hf₀, ← hfs]; exact hty
-  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = some hd := by
+  have hty' : semDynTy (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
+    rw [semDynTy_lowered hrun, hf₀, ← hfs]; exact hty
+  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t ty = some hd := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   have hmem : hd ∈ fr.body.handlers := List.mem_of_find?_eq_some hh
   refine ⟨_, evs₀ ++ evs', .trans _ hrn (step_one (StepCortex.cmd_caught he
@@ -444,8 +482,7 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     by simpa using hev₀.append hev, ?_⟩
   dsimp only [CfgRel]
   refine ⟨rfl, rfl, rfl, hs₁.update (fun p hp => (hok.temps p hp).1) (hok.rel.bindersOff hd hmem)
-    ?_ hsv (hok.binders hd hmem), rfl⟩
-  exact hfs ▸ semDynType_ref hty
+    hsv.2 hsv.1 (hok.binders hd hmem), rfl⟩
 
 /-- An exception of a command of a block that escapes a frame with a `throws` clause is
 simulated. -/
@@ -453,11 +490,11 @@ theorem throws_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
     {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
-    {v : SemValue} {evs : Trace Core.Expression} {ty th : TypeName} {blk : IBlock}
+    {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
-    (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
+    (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = none)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx ty = none)
     (hth : blk.throws = some th) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs (.raised s₁ v) := by
   intro refIns refPars ann fr fr' hok c' hc
@@ -468,9 +505,9 @@ theorem throws_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
   obtain ⟨b', hl', -⟩ := lowered_lookup hok.rel.lower hb
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
     (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
-  have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
-    rw [semDynType_lowered hrun, hf₀, ← hs.safe.1]; exact hty
-  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = none := by
+  have hty' : semDynTy (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
+    rw [semDynTy_lowered hrun, hf₀, ← hs.safe.1]; exact hty
+  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t ty = none := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   refine ⟨_, evs₀ ++ evs', .trans _ hrn
     (step_one (StepCortex.cmd_uncaught_throws he (hs₁.rel.exn.trans hx) hty'
@@ -485,11 +522,11 @@ theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
     {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
-    {v : SemValue} {evs : Trace Core.Expression} {ty : TypeName} {blk : IBlock}
+    {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
-    (hty : semDynType (Program.unordered Γ).ctx s.env.factory v = some ty)
+    (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? (Program.unordered Γ).ctx (tcon ty) = none)
+    (hh : blk.handlerFor? (Program.unordered Γ).ctx ty = none)
     (hth : blk.throws = none) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s)
       (evs ++ uncaughtEvents (Program.unordered Γ).ctx s₁.env.factory s₁.env.store c)
@@ -502,9 +539,9 @@ theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   obtain ⟨b', hl', -⟩ := lowered_lookup hok.rel.lower hb
   obtain ⟨s₀', evs₀, cs₀', s₁', evs', hrn, hev₀, he, hev, hs₁, hsv, hf₀⟩ :=
     (cmd_sim hrun hwf hm hok hs hse hcs htl hpost hr h ih).2 v hx
-  have hty' : semDynType (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
-    rw [semDynType_lowered hrun, hf₀, ← hs.safe.1]; exact hty
-  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t (tcon ty) = none := by
+  have hty' : semDynTy (Program.unordered Γ').ctx s₀'.env.factory v = some ty := by
+    rw [semDynTy_lowered hrun, hf₀, ← hs.safe.1]; exact hty
+  have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t ty = none := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   refine ⟨_, evs₀ ++ _, .trans _ hrn
     (step_one (StepCortex.cmd_uncaught_nothrows he (hs₁.rel.exn.trans hx) hty'
@@ -560,6 +597,123 @@ theorem finish_goal {Γ Γ' : UnorderedProgram} {f : Fac} {cfg : CFG Label IBloc
   obtain ⟨rfl, -, s', evp, hrp, hhp, hs, hse⟩ := cfgRel_end hc
   exact ⟨.returned s', evp ++ [], .trans _ hrp (step_one (stepFinish (hs.rel.exn.trans hse))),
     by simpa using hhp, hs, hse⟩
+
+
+/-- The first command of the checked form of a command that stays in its block is no call. -/
+theorem checked_head_noCall {Γ : UnorderedProgram} {vars : List (String × String)}
+    {c₀ c : IRCmd} {tail : List IRCmd} (hk : LocalCmd c₀)
+    (hck : checkedCmd Γ vars c₀ = c :: tail) : ¬ CallCmd c := by
+  have hc : c ∈ checkedCmd Γ vars c₀ := hck ▸ List.mem_cons_self ..
+  have hc' : c = c₀ ∨ ∃ b, c = .cmd b := by
+    clear hck
+    cases c₀ <;> simp only [LocalCmd] at hk <;> simp only [checkedCmd] at hc
+    all_goals (repeat' split at hc) <;>
+      simp only [List.mem_map, List.mem_cons, List.mem_append] at hc
+    all_goals first | grind | (cases ‹Core.Expression.Ty›; grind)
+  rcases hc' with rfl | ⟨b, rfl⟩
+  · rintro (⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, _, rfl⟩) <;> exact hk
+  · rintro (⟨_, _, _, _, ⟨⟩⟩ | ⟨_, _, _, _, _, ⟨⟩⟩)
+
+/-- A call at the head of the input's block, in a block related to the output's, is reached by
+the output after steps without events but true assumptions and assertions, at the same call,
+in the same state; the input's checks `post₁` after the call, and the output's `post₁'`, are
+followed by related commands, and are the same when the call is one of the unwrap of a nullable
+reference. -/
+theorem call_head {Γ Γ' : UnorderedProgram} {refPars : List Core.Expression.Ident} {fr fr' : Fr}
+    (t : Label) (tr : DetTransferCmd Label Core.Expression) {s' : CState}
+    {tl post rest rest' cs : List IRCmd} {c : IRCmd} (hcc : CallCmd c) (hcs : c :: cs = tl ++ rest)
+    (htl : ∀ c ∈ tl, ChkCmd Γ c) (hpost : PostOK Γ' post s') (hse' : s'.exn = none)
+    (hr : Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
+      (· ∈ bodyCmds fr.body) rest rest') :
+    ∃ evs₀ post₁ post₁' rest₁ rest₁', CmdOff Γ c ∧
+      ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s') evs₀
+        (.inBlock (fr'.cfg (Program.unordered Γ').ctx) t (c :: post₁' ++ rest₁') tr s') ∧
+      HTrace [] evs₀ ∧ cs = post₁ ++ rest₁ ∧ (∀ c ∈ post₁, ChkCmd Γ c) ∧
+      (∀ lhs args md, c = .call lhs nullableValueName args md → post₁' = post₁) ∧
+      Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
+        (· ∈ bodyCmds fr.body) rest₁ rest₁' := by
+  have hchk : ¬ ChkCmd Γ c := by
+    rintro ⟨_, _, _, hc', -⟩
+    rcases hc' with rfl | rfl <;> simp [CallCmd] at hcc
+  cases tl with
+  | cons c₁ tl' => exact absurd (htl c₁ (.head _)) ((List.cons.inj hcs).1 ▸ hchk)
+  | nil =>
+    rw [List.nil_append] at hcs ⊢
+    obtain ⟨evp, hrp, hhp⟩ := hpost
+    have hfl := hrp.steps hse' (fr'.cfg (Program.unordered Γ').ctx) t rest' tr
+    cases hr with
+    | nil => cases hcs
+    | check hc _ => exact absurd hc ((List.cons.inj hcs).1 ▸ hchk)
+    | @lowered c₀ _ _ _ _ hk _ _ _ _ =>
+      cases hck : checkedCmd (Program.unordered Γ).ctx fr.vars c₀ with
+      | nil => exact absurd hck (checkedCmd_ne_nil _ _ _)
+      | cons c' tail =>
+        rw [hck, List.cons_append, List.cons.injEq] at hcs
+        exact absurd (hcs.1 ▸ hcc) (checked_head_noCall hk hck)
+    | new => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
+    | @call _ post₁ post₁' rest₁ rest₁' _ _ hoff hpc _ hnu hr' =>
+      simp only [List.cons_append, List.cons.injEq] at hcs
+      obtain ⟨rfl, rfl⟩ := hcs
+      exact ⟨evp, post₁, post₁', rest₁, rest₁', hoff, by simpa using hfl, hhp, rfl, hpc, hnu, hr'⟩
+    | throw => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
+
+/-- A call of the unwrap of a nullable reference whose precondition fails on its argument is
+simulated: the output reaches the same call, which fails the same precondition on the same
+argument, and writes the same value to the same target. -/
+theorem unwrapNull_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
+    {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident} {args : List Expr}
+    {md : MD} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
+    {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
+    (hp : (Program.unordered Γ).ctx.findProcedure? nullableValueName = some p)
+    (hin : p.inputs = [(x, ty)]) (ha : args = [a])
+    (hn : ceval (Program.unordered Γ).ctx s.env.factory s.env.store a = some n)
+    (hpre : pre ∈ p.requires) (hfl : UnwrapFails (Program.unordered Γ).ctx s.env.factory x n pre)
+    (hy : lhs = [y]) (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store y w)
+    (hw : SafeRef s.env.factory s.heap w ∨ IsOfTy s.env.factory w compositeTy)
+    (hu : UpdateState Core.Expression s.env.store y w σ₁) :
+    CfgGoal Γ Γ' f (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
+      [unwrapEvent (Program.unordered Γ).ctx s.env.factory x n pre md]
+      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none⟩) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
+    cfgRel_inBlock hc
+  obtain ⟨evs₀, post₁, post₁', rest₁, rest₁', hoff, hrn, hev₀, rfl, hpc, hnu, hr₁⟩ :=
+    call_head t tr (.inl ⟨_, _, _, _, rfl⟩) hcs htl hpost (hs.rel.exn.trans hse) hr
+  cases hnu _ _ _ rfl
+  obtain ⟨p', hfp', hl⟩ := lowered_proc hrun hp
+  subst ha hy
+  obtain ⟨-, -, hee⟩ := ctx_erase hrun
+  have hf : s'.env.factory = s.env.factory := hs.rel.factory
+  have hyo : ¬ pfx.isPrefixOf y.name := (callOff hoff).1 y (.head _)
+  have hn' : ceval (Program.unordered Γ').ctx s'.env.factory s'.env.store a = some n := by
+    rw [ceval_lowered hrun (hoff.1 a (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hn
+  have hfl' : UnwrapFails (Program.unordered Γ').ctx s'.env.factory x n pre := by
+    rw [hf]; simpa only [UnwrapFails, hee] using hfl
+  obtain ⟨hu', hσ₁, hk₁⟩ := updateState_offHeap hu hyo hs.rel.offHeap
+  have hst' := storedTy_agree hst (hs.rel.offHeap y hyo)
+  have hw' : SafeRef s'.env.factory s'.heap w ∨ IsOfTy s'.env.factory w compositeTy := by
+    rw [hf]; exact hw.imp_left (·.mono fun o ho ha => (hs.rel.outAlloc o ho).mpr ha)
+  have hstep := StepCortex.unwrapNull (Γ := (Program.unordered Γ').ctx)
+    (EvalCmd := EvalIRCmd (Program.unordered Γ').ctx) (cfg := fr'.cfg (Program.unordered Γ').ctx)
+    (t := t) (cs := post₁ ++ rest₁') (tr := tr) (md := md) hfp' (hl.inputs.trans hin) rfl hn'
+    (by rw [hl.requires]; exact List.mem_append_left _ hpre) hfl' rfl (hf ▸ hst') hw' hu'
+  have he : unwrapEvent (Program.unordered Γ').ctx s'.env.factory x n pre md =
+      unwrapEvent (Program.unordered Γ).ctx s.env.factory x n pre md := by
+    simp only [unwrapEvent, hee, hf]
+  refine ⟨_, evs₀ ++ [unwrapEvent (Program.unordered Γ').ctx s'.env.factory x n pre md],
+    hrn.trans _ (step_one hstep), ?_, ?_⟩
+  · rw [he]
+    have hk : HTrace [unwrapEvent (Program.unordered Γ).ctx s.env.factory x n pre md]
+        [unwrapEvent (Program.unordered Γ).ctx s.env.factory x n pre md] :=
+      .keep (sameValue_refl _) .nil
+    simpa using HTrace.pre hev₀ hk
+  · dsimp only [CfgRel]
+    refine ⟨rfl, rfl, rfl, rfl, htr, ?_, rfl, post₁, [], rest₁, rest₁', rfl, by simp, hpc,
+      ⟨[], .nil, .nil⟩, hr₁⟩
+    have hw₁ := SRel.write hs (fun p hp => (hok.temps p hp).1) hk₁ hσ₁ hu hst hw hyo
+    rwa [hse, hs.rel.exn.trans hse] at hw₁
 
 end -- public section
 

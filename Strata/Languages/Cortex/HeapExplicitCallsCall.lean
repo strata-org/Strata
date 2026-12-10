@@ -323,10 +323,12 @@ allocates. -/
 @[expose] def ResRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (h₀ : SemValue) :
     RunResult → RunResult → Prop
   | .returned sE, .returned sE' => ∃ b, p.body = some b ∧
-      SRel Γ f (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b) sE sE' ∧ AllocGrows f h₀ sE.heap
+      SRel Γ f (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b) sE sE' ∧
+        AllocGrows f h₀ sE.heap
   | .raised sE v, .raised sE' v' => v' = v ∧ ∃ b, p.body = some b ∧
-      SRel Γ f (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b) sE sE' ∧ SafeRef f sE.heap v ∧
-      AllocGrows f h₀ sE.heap
+      SRel Γ f (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b) sE sE' ∧
+        (SafeRef f sE.heap v ∧ IsOfTy f v refTy) ∧
+        AllocGrows f h₀ sE.heap
   | _, _ => False
 
 /-- A run of the body of `p` from the input's entry state `s₀` is simulated by a run of the
@@ -361,7 +363,7 @@ type `rv`, to a related state, with a safe exception. -/
     CallArgsTyped Γ ann lhs n args →
     ∃ s₁' evs', CallProc (Program.unordered Γ').ctx s' lhs n args md s₁' evs' ∧
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
-      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v
+      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v refTy
 
 /-! ## Typed arguments -/
 

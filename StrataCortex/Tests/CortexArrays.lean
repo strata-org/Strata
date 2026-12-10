@@ -1445,4 +1445,51 @@ Cortex lowering failed: LowerHeap: Cortex array types are not lowered to Core
 #guard_msgs in
 #eval check (program [defaults])
 
+/-! An array variable assigned the reference of another holds a value of its array type: the run
+of `a := new bv32[3]; b := a` checks `b` against the constraint of `Array bv32` and does not fail,
+and `b` is an instance of `Array bv32`. The interpreter is the one route that runs it; the route
+over the heap API refuses the array commands. -/
+
+meta def alias : Wire.Procedure :=
+  entry "alias" [
+    .init "a" ints none (at_ 1), .newArray "a" bv32 (.int 3) (at_ 1),
+    .init "b" ints none (at_ 2), .set "b" (some (.var "a")) (at_ 2),
+    .init "isInts" .bool none (at_ 3), .instanceOf "isInts" (.var "b") ints (at_ 3),
+    isTrue "aliasIsInts" (.var "isInts") 4]
+
+#guard_msgs in
+#eval interpret (program [alias])
+
+/-! On the route over the heap API, the constrained type of an array type and its tag constant
+carry the name of the tag the relation gives a new array of the element type
+(`Sem.arrayTagName`), and a type test against an array type tests that tag. -/
+
+meta def heapApiVocab (p : Wire.Program) : IO Unit :=
+  match Cortex.wireToCortex p >>= Cortex.LowerCompositesRef.run >>=
+      (Cortex.ExposeRef.run <| Cortex.LowerCompositesRef.lowerNullable ·) with
+  | .error e => IO.println s!"error: {e}"
+  | .ok q => do
+    IO.println s!"tag: {q.functions.map (·.name.name) |>.filter (·.startsWith "Array$")}"
+    IO.println s!"expected: {Cortex.Sem.arrayTagName .int}"
+    for c in q.constrained.filter (Cortex.Sem.isArrayName ·.name) do
+      IO.println s!"{c.name}: {Std.format c.constraint}"
+    for pr in q.procedures do
+      for b in pr.body.toList do
+        for (_, blk) in b.cfg.blocks do
+          for c in blk.cmds do
+            if let .cmd (.set x (.det e) _) := c then
+              IO.println s!"{x.name} := {Std.format e}"
+
+/--
+info: tag: [Array$Tag$c\i\n\t.)]
+expected: Array$Tag$c\i\n\t.)
+Array$int: !($composite == Null) && Ref.tag($composite) == |Array$Tag$c\\i\\n\\t.)|
+isInts := !(a == Null) && Ref.tag(a) == |Array$Tag$c\\i\\n\\t.)|
+-/
+#guard_msgs in
+#eval heapApiVocab (program [entry "vocab" [
+  .init "a" (.array .int) none (at_ 1),
+  .init "isInts" .bool none (at_ 2), .instanceOf "isInts" (.var "a") (.array .int) (at_ 2)]])
+
 end Cortex.ArraysTest
+

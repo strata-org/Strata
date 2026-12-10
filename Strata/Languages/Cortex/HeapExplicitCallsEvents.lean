@@ -49,11 +49,19 @@ theorem expr_off {Γ : UnorderedProgram} {e : Expr}
     simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
     exact ⟨(y, ty'), hy, rfl⟩)
 
-/-- The events of the same checks in two stores that agree off the heap's names have the same
-values. -/
+/-- An expression that names, of the names with the prefix `$heap`, only `$heap` has the same
+value in two stores that agree off the heap's names and on `$heap`. -/
+theorem eval_heapRead {f : Fac} {σ σ' : Store} {e : Expr} (he : ExprHeapRead e)
+    (hσ : OffHeap σ σ') (hh : σ' (ident heapVar) = σ (ident heapVar)) :
+    Core.Expression.eval f σ' e = Core.Expression.eval f σ e :=
+  LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) e fun x ty hx =>
+    (he x ty hx).elim (hσ x) fun h => h ▸ hh
+
+/-- The events of the same checks in two stores that agree off the heap's names and on `$heap`
+have the same values. -/
 theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {cs : List (Cmd Core.Expression)} (hc : ∀ c ∈ cs, ChkCmd Γ (.cmd c)) {f : Fac} {σ σ' : Store}
-    (hσ : OffHeap σ σ') :
+    (hσ : OffHeap σ σ') (hh : σ' (ident heapVar) = σ (ident heapVar)) :
     HTrace (checkEvents (Program.unordered Γ).ctx cs f σ)
       (checkEvents (Program.unordered Γ').ctx cs f σ') := by
   obtain ⟨-, het, hee⟩ := ctx_erase hrun
@@ -68,7 +76,7 @@ theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   | cons c cs ih =>
     obtain ⟨l, e, md, hce', he⟩ := hc c (.head _)
     have ih' := ih fun c' h' => hc c' (.tail _ h')
-    have hev := eval_offHeap (f := f) (hce ▸ he) hσ
+    have hev := eval_heapRead (f := f) (hce ▸ he) hσ hh
     simp only [checkEvents, List.flatMap_cons] at ih' ⊢
     simp only [IRCmd.cmd.injEq] at hce'
     rcases hce' with rfl | rfl <;>
@@ -116,9 +124,24 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
     funext e; unfold eraseExpr; rw [ctx_eraseMono]
   have hoff := (run_contractOff hrun hp).1
+  have hfree : ∀ qs : List Precondition, (∀ q ∈ qs, q.free = true ∧
+      Core.Expression.eval f σ₀' (eraseExpr (Program.unordered Γ').ctx q.cond) =
+        some (HasBool.ttVal (P := Core.Expression) f)) →
+      HTrace [] (qs.map fun pre => (if pre.free then Event.assume else Event.assert)
+        { factory := f, store := σ₀', label := s!"requires_{p.name}",
+          expr := eraseExpr (Program.unordered Γ').ctx pre.cond,
+          metadata := preconditionMd md pre }) := by
+    intro qs hqs
+    induction qs with
+    | nil => exact .nil
+    | cons q qs ih =>
+      obtain ⟨hq1, hq2⟩ := hqs q (.head _)
+      simp only [List.map_cons, hq1, ↓reduceIte]
+      exact .assume hq2 (ih fun q' h => hqs q' (.tail _ h))
+  have hext : ∀ {t t' u : Trace Core.Expression}, HTrace t t' → HTrace [] u → HTrace t (t' ++ u) :=
+    fun h hu => by simpa using h.append hu
   simp only [requiresEvents, hl.requires, hl.name, List.map_append]
-  rw [← List.append_nil (p.requires.map _)]
-  refine HTrace.append ?_ ?_
+  refine hext ?_ ?_
   · have hkeep : ∀ pres : List Precondition, (∀ pre ∈ pres, pre ∈ p.requires) →
         HTrace (pres.map fun pre => (if pre.free then Event.assume else Event.assert)
           { factory := f, store := σ₀, label := s!"requires_{p.name}",
@@ -143,18 +166,12 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   · split
     · exact .nil
     · rename_i he
-      have hx' := hx (Bool.eq_false_iff.2 he)
-      simp only [refRequires, List.map_map]
-      generalize hri : refInputs Γ p = ri at hx'
-      have hsub : ∀ x ∈ ri, x ∈ refInputs Γ p := fun x h => hri ▸ h
-      clear hri
-      induction ri with
-      | nil => exact .nil
-      | cons x ri ih =>
-        simp only [List.map_cons, Function.comp_def, ↓reduceIte]
-        refine .assume ?_ (ih (fun y hy => hx' y (.tail _ hy)) fun y hy => hsub y (.tail _ hy))
-        simp only [ctx_eraseExpr_entryAllocated hrun]
-        exact hx' x (.head _)
+      refine hfree _ fun q hq => ?_
+      simp only [refRequires, List.mem_map] at hq
+      obtain ⟨x, hx', rfl⟩ := hq
+      refine ⟨rfl, ?_⟩
+      simp only [ctx_eraseExpr_entryAllocated hrun]
+      exact hx (Bool.eq_false_iff.2 he) x hx'
 
 /-- The globals of the input have no prefix `$heap`. -/
 theorem run_globalsOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -250,22 +267,34 @@ theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       postStore (entryOld (Program.unordered Γ).ctx (p.inputs.map Prod.fst)
         (p.outputs.map Prod.fst) σ₀) σ₁ x := fun x hx hxo => by
     simp only [postStore, entryOld_agree hrun hins hσ₀ hx hxo, hσ₁ x hx]
-  simp only [assumeEnsuresEvents, postEvents, hl.ensures, hl.inputs, hl.outputs, List.map_append,
-    hee]
-  rw [← List.append_nil (p.ensures.map _)]
-  refine HTrace.append ?_ ?_
-  · exact assumes_keep hpost p.ensures hoff
+  have hfree : ∀ qs : List Postcondition, (∀ q ∈ qs,
+      Core.Expression.eval f (postStore (entryOld (Program.unordered Γ').ctx
+        (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀') σ₁')
+        (eraseExpr (Program.unordered Γ').ctx q.cond) =
+          some (HasBool.ttVal (P := Core.Expression) f)) →
+      HTrace [] (qs.map fun post => Event.assume
+        { factory := f,
+          store := postStore (entryOld (Program.unordered Γ').ctx (p.inputs.map Prod.fst)
+            (p.outputs.map Prod.fst) σ₀') σ₁',
+          label := post.label, expr := eraseExpr (Program.unordered Γ').ctx post.cond,
+          metadata := post.md }) := by
+    intro qs hqs
+    induction qs with
+    | nil => exact .nil
+    | cons q qs ih =>
+      simp only [List.map_cons]
+      exact .assume (hqs q (.head _)) (ih fun q' h => hqs q' (.tail _ h))
+  have hext : ∀ {t t' u : Trace Core.Expression}, HTrace t t' → HTrace [] u → HTrace t (t' ++ u) :=
+    fun h hu => by simpa using h.append hu
+  simp only [assumeEnsuresEvents, postEvents, hl.ensures, hl.inputs, hl.outputs,
+    List.map_append]
+  refine hext ?_ ?_
+  · rw [hee]
+    exact assumes_keep hpost p.ensures hoff
   · split
     · exact .nil
     · rename_i he
-      have hx' := hx (Bool.eq_false_iff.2 he)
-      rw [hee] at hx'
-      generalize refEnsures Γ p = qs at hx'
-      induction qs with
-      | nil => exact .nil
-      | cons q qs ih =>
-        simp only [List.map_cons]
-        exact .assume (hx' q (.head _)) (ih fun q' h => hx' q' (.tail _ h))
+      exact hfree _ (hx (Bool.eq_false_iff.2 he))
 
 /-- `Heap.grows(old $heap, $heap)` holds in a store whose `old $heap` holds a heap `h` and whose
 `$heap` holds a heap `h'` that allocates what `h` allocates. -/

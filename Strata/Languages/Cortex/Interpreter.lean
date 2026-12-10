@@ -355,9 +355,10 @@ an object at its address, and only a reference to no object (a negative address)
     (σ : Store) : IRCmd → m Store
   | .cast x _ e _ _ => do
     setVar σ x (← evalExpr fuel f σ e)
-  | .new x c _ => do
+  | .new x c [] _ => do
     if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
     allocTo σ x c (newObject prog c)
+  | .new _ _ (_ :: _) _ => throwThe StopReason (.notLowered "new with initializers")
   | .readField x o r _ => do
     let hs ← HeapEffects.getHeap
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)

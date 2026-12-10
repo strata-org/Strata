@@ -284,7 +284,7 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
       hs.alloc (newObject prog c) = (hs', a) →
       (σ x).isSome →
       InterpLang.Denotes f (compositeRef a c) v →
-      ExtE prog f σ hs (.new x c md) (.done (SemanticStore.update σ x v) hs') []
+      ExtE prog f σ hs (.new x c [] md) (.done (SemanticStore.update σ x v) hs') []
   /-- `readField x obj r` sets `x` to the field `r` of the object `obj` refers to. -/
   | readField {f σ hs x obj r md vo ro a ob w v} :
       CortexExpression.eval f σ obj = some vo → InterpLang.Denotes f ro vo →
@@ -710,9 +710,9 @@ private theorem extCmd_cast_ok (hc : ExtCtx F env) (hH : HState.Denoting F st.hs
     holds only values that denote, and the step is the `ExtE` step of the command (`ExtStepOk`). -/
 private theorem extCmd_new_ok (hc : ExtCtx F env) (hG : HeapFactoryOk prog F)
     (hH : HState.Denoting F st.hs) {x : Core.Expression.Ident} {c : TypeName} {md : MD}
-    (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.new x c md)) o st =
+    (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.new x c [] md)) o st =
       (.ok σ', st')) :
-    ExtCmdOk prog F env st st' (.new x c md) σ' := by
+    ExtCmdOk prog F env st st' (.new x c [] md) σ' := by
   simp only [extCmd] at h
   split at h
   · exact absurd h hostRun_throw_bind_ne
@@ -722,7 +722,7 @@ private theorem extCmd_new_ok (hc : ExtCtx F env) (hG : HeapFactoryOk prog F)
     Option.isNone_eq_false_iff.1 (Bool.eq_false_iff.2 hnone)
   obtain ⟨cd, hcd⟩ := Option.isSome_iff_exists.1 hsome
   obtain ⟨v, hdv⟩ := hG.refClass (st.hs.alloc (newObject prog c)).2 c cd hcd
-  obtain ⟨habs, hxa, henv', hden', hdefs⟩ := hc.update hx hdv (.new x c md)
+  obtain ⟨habs, hxa, henv', hden', hdefs⟩ := hc.update hx hdv (.new x c [] md)
   refine ⟨rfl, hH.alloc (hG.newObject c) rfl, ?_, henv', hden', hdefs⟩
   rw [habs]
   exact .new (Bool.eq_false_iff.2 hnone) rfl hxa hdv
@@ -1134,7 +1134,10 @@ theorem viewSound (prog : UnorderedProgram) :
     case throw => exact absurd hr hostRun_throwCortex_ne
     all_goals obtain ⟨σ', rfl, h1⟩ := extRun_ok hr
     case cast => exact ext_of_ok hG (extCmd_cast_ok hc hH h1)
-    case new => exact ext_of_ok hG (extCmd_new_ok hc hG hH h1)
+    case new inits _ =>
+      cases inits
+      · exact ext_of_ok hG (extCmd_new_ok hc hG hH h1)
+      · exact absurd h1 hostRun_throwCortex_ne
     case readField => exact ext_of_ok hG (extCmd_readField_ok hc hH h1)
     case writeField => exact ext_of_ok hG (extCmd_writeField_ok hc hH h1)
     case instanceOf => exact ext_of_ok hG (extCmd_instanceOf_ok hc hH h1)

@@ -7,6 +7,7 @@ module
 
 import Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.HeapProps
+import Strata.Languages.Cortex.HeapExplicitProps
 import all Strata.Languages.Cortex.Ordering
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
@@ -21,7 +22,7 @@ import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
 import all StrataTest.Languages.Cortex.HeapModelHelpers
-import Strata.Languages.Cortex.SafeRefsProps
+import all Strata.Languages.Cortex.SafeRefsProps
 
 /-! # The initial-environment well-formedness of Cortex is satisfiable
 
@@ -30,9 +31,10 @@ factory with a consistent model of the references and of the heap API, and prove
 premise holds for two small programs: one without composites, an `int` local and a call, in
 the domain of `Ordering.order`, and one with a composite of one `int` field.
 
-The model: a reference is `none` (`Null`) or `some a` (`Obj(a, t)`), every tag is the unit
-value, a heap maps each reference to the value of its one `int` field, no reference is ever
-allocated, and a location set is a set of references. The runs start from the heap that maps
+The model: an object is an integer `a`, a reference is `none` (`Null`) or `some a`
+(`Ref.ofComposite(a)`), a tag is a string, a tag constant is its name and every reference has the
+tag `Box$Tag`, a heap maps each reference to the value of its one `int` field, no reference is
+ever allocated, and a location set is a set of references. The runs start from the heap that maps
 every reference to 0, bound to `$entryHeap`.
 
 ## Key results
@@ -49,11 +51,14 @@ open Imperative Lambda HeapModel
 
 /-! ## The model -/
 
-/-- The carriers of the sorts the model interprets: references, heaps and location sets. -/
+/-- The carriers of the sorts the model interprets: objects, references, heaps and location
+sets. -/
 private def carrier : String → List LSort → Type
   | "Ref", [] => Option Int
   | "Heap", [] => Option Int → Int
   | "Locs", [] => Option Int → Bool
+  | "Composite", [] => Int
+  | "Tag", [] => String
   | _, _ => Unit
 
 private instance carrier_inhabited : TyConstrInterp.AllInhabited carrier where
@@ -63,6 +68,8 @@ private instance carrier_inhabited : TyConstrInterp.AllInhabited carrier where
     · exact ⟨none⟩
     · exact ⟨fun _ => 0⟩
     · exact ⟨fun _ => false⟩
+    · exact ⟨0⟩
+    · exact ⟨""⟩
     · exact ⟨()⟩
 
 /-- The interpretation of the operators. -/
@@ -73,11 +80,10 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
   | "Bool.Implies", .tcons "arrow" [.tcons "bool" [], .tcons "arrow" [.tcons "bool" [],
       .tcons "bool" []]] => fun (a b : Bool) => !a || b
   | "Null", .tcons "Ref" [] => (none : Option Int)
-  | "Obj", .tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "Tag" [], .tcons "Ref" []]] =>
-    fun (a : Int) (_ : Unit) => (some a : Option Int)
-  | "Ref..isObj", .tcons "arrow" [.tcons "Ref" [], .tcons "bool" []] =>
-    fun (o : Option Int) => o.isSome
-  | "Ref.tag", .tcons "arrow" [.tcons "Ref" [], .tcons "Tag" []] => fun (_ : Option Int) => ()
+  | "Ref.tag", .tcons "arrow" [.tcons "Ref" [], .tcons "Tag" []] =>
+    fun (_ : Option Int) => "Box$Tag"
+  | "Composite.tag", .tcons "arrow" [.tcons "Composite" [], .tcons "Tag" []] =>
+    fun (_ : Int) => "Box$Tag"
   | "Locs.none", .tcons "Locs" [] => fun (_ : Option Int) => false
   | "Heap.read", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
       .tcons "arrow" [.tcons "Field" [.tcons "int" []], .tcons "int" []]]] =>
@@ -104,15 +110,20 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
       .tcons "Locs" []]] => fun (p : Option Int) (_ : Unit) (o : Option Int) => decide (o = p)
   | "Locs.object", .tcons "arrow" [.tcons "Ref" [], .tcons "Locs" []] =>
     fun (p : Option Int) (o : Option Int) => decide (o = p)
+  | "Ref.ofComposite", .tcons "arrow" [.tcons "Composite" [], .tcons "Ref" []] =>
+    fun (a : Int) => (some a : Option Int)
+  | "Ref.composite", .tcons "arrow" [.tcons "Ref" [], .tcons "Composite" []] =>
+    fun (o : Option Int) => o.getD 0
+  | name, .tcons "Tag" [] => name
   | _, s => @default _ (SortDenote.inhabited carrier carrier_inhabited.inhabited s)
 
 /-! ## The factory -/
 
 /-- The names of the reference, tag and heap-API functions of both programs. -/
 private def apiNames : List String :=
-  ["Null", "Obj", "Ref..isObj", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read", "Heap.write",
-    "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id", "Locs.mem",
-    "Locs.at", "Locs.object", "Box.v"]
+  ["Null", "Ref.ofComposite", "Ref.composite", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read",
+    "Heap.write", "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id",
+    "Locs.mem", "Locs.at", "Locs.object", "Box.v"]
 
 /-- The functions of the factory have distinct names. -/
 private theorem funcs_nodup : ((funcs apiNames).toList.map (·.name.name)).Nodup := by decide
@@ -137,36 +148,57 @@ private theorem allocated_fails {h o : SemValue} (hh : IsOfTy fac h heapTy)
 
 /-! ## The laws -/
 
+/-- The tag of the arrays of `t` is the name `arrayTagName t`. -/
+private theorem arrayTag_eval (t : LMonoTy) :
+    apiEval fac [] (arrayTagT t) =
+      some ⟨carrier, tagTy.substTyVars fun _ => .bool, (arrayTagName t : String)⟩ :=
+  apiEval_of_Denotes (fun x hx => by simp [arrayTagT, LExpr.LExpr.getVars] at hx)
+    (LExpr.typeCheck_to_HasTypeA rfl) rfl Denotes.op_ann
+
 /-- The model satisfies the reference laws of a program whose composites are all `Box`. -/
 private theorem refTag {Γ : UnorderedProgram} (hn : ∀ n ∈ refTagNames Γ, n ∈ "Bool.Not" :: apiNames)
-    (hc : ∀ c ∈ Γ.composites, c.name = "Box") : RefTagModel Γ fac where
+    (hc : ∀ c ∈ Γ.composites, c.name = "Box") (ha : arrayTys Γ = []) : RefTagModel Γ fac where
   declared n h := name_mem funcs_nodup (hn n h)
   tagsDistinct c hc' d hd hne := absurd ((hc c hc').trans (hc d hd).symm) hne
-  nullNotObj := by
-    api_eval
-    rfl
-  objIsObj a t ha ht := by
-    obtain ⟨x, rfl⟩ := ofTy ha
-    obtain ⟨y, rfl⟩ := ofTy ht
-    api_eval
-    rfl
-  tagOfObj a t ha ht := by
-    obtain ⟨x, rfl⟩ := ofTy ha
-    obtain ⟨y, rfl⟩ := ofTy ht
-    api_eval
-    exact some_bool (@decide_eq_true _ (Classical.propDecidable _)
-      (Subsingleton.elim (α := Unit) _ _))
-  refCases o ho hf := by
-    obtain ⟨x, rfl⟩ := ofTy ho
-    have he : apiEval fac [("$o", ⟨carrier, _, x⟩)] (isObjT (apiVar "$o")) =
-        some ⟨carrier, .bool, (show Option Int from x).isSome⟩ := by
-      api_eval
-      rfl
-    have hx : (show Option Int from x) = none :=
-      Option.not_isSome_iff_eq_none.mp (by simp [bool_inj (he.symm.trans hf)])
-    api_eval
-    exact some_bool (@decide_eq_true _ (Classical.propDecidable _) hx)
+  arrayTagsDistinct t t' hne := LExpr.denoteEval_eq_false (arrayTag_eval t) (arrayTag_eval t')
+    rfl fun h => hne (arrayTagName_inj (eq_of_heq (SemValue.mk.inj h).2.2))
+  arrayTagsNotClass h := absurd ha h
 
+/-- `Ref.ofComposite(a)` is `some a`. -/
+private theorem ofComposite_eval (a : Int) :
+    CompositeRef fac ⟨carrier, compositeTy.substTyVars fun _ => .bool, a⟩
+      ⟨carrier, refTy.substTyVars fun _ => .bool, (some a : Option Int)⟩ := by
+  api_eval
+  rfl
+
+/-- `Ref.ofComposite` is an isomorphism of the integers onto the references `some a`. -/
+private theorem compositeIso : CompositeIso fac where
+  total o ho := by
+    obtain ⟨a, rfl⟩ := ofTy ho
+    refine ⟨_, ofComposite_eval a, ⟨rfl, rfl⟩, ?_⟩
+    api_eval
+    exact some_bool (@decide_eq_false _ (Classical.propDecidable _) (Option.some_ne_none a))
+  inj o o' r h h' := by
+    obtain ⟨a, rfl⟩ := ofTy (HeapExplicit.compositeRef_isComposite h)
+    obtain ⟨b, rfl⟩ := ofTy (HeapExplicit.compositeRef_isComposite h')
+    have he := (ofComposite_eval a).symm.trans (h.trans (h'.symm.trans (ofComposite_eval b)))
+    simp only [Option.some.injEq] at he
+    cases he
+    rfl
+  onto r hr hn := by
+    obtain ⟨y, rfl⟩ := ofTy hr
+    change Option Int at y
+    cases y with
+    | none =>
+      refine absurd ?_ (not_holds_of_fails hn)
+      api_eval
+      exact some_bool (@decide_eq_true _ (Classical.propDecidable _) rfl)
+    | some a => exact ⟨_, ⟨rfl, rfl⟩, ofComposite_eval a⟩
+  tag o r h := by
+    obtain ⟨a, rfl⟩ := ofTy (HeapExplicit.compositeRef_isComposite h)
+    cases (ofComposite_eval a).symm.trans h
+    api_eval
+    exact some_bool (@decide_eq_true _ (Classical.propDecidable _) rfl)
 
 /-- A heap of the model. -/
 private abbrev HeapV := Option Int → Int
@@ -218,6 +250,28 @@ private theorem write_eval (x : HeapV) (y : RefV) (z : Int) :
   api_eval
   rfl
 
+/-- `Locs.mem(L, o, Field.id(Box.v))` is the membership of `o` in `L`. -/
+private theorem memField_eval (l : LocsV) (y : RefV) :
+    apiEval fac [("$L", ⟨carrier, locsTy.substTyVars fun _ => .bool, l⟩),
+        ("$o", ⟨carrier, refTy.substTyVars fun _ => .bool, y⟩)]
+      (locsMemT (apiVar "$L") (apiVar "$o") (fieldIdT .int (fieldConst ⟨"Box", "v"⟩ .int))) =
+    some ⟨carrier, .bool, l y⟩ := by
+  api_eval
+  rfl
+
+/-- A write of `Box.v` at `o` modifies only the location of `o`. -/
+private theorem writeOnlyMod_holds (x : HeapV) (y : RefV) (z : Int) :
+    apiHolds fac [("$h", ⟨carrier, heapTy.substTyVars fun _ => .bool, x⟩),
+        ("$h'", ⟨carrier, heapTy.substTyVars fun _ => .bool,
+          (fun p => if p = y then z else x p : HeapV)⟩),
+        ("$o", ⟨carrier, refTy.substTyVars fun _ => .bool, y⟩)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'")
+        (locsAtT (apiVar "$o") (fieldIdT .int (fieldConst ⟨"Box", "v"⟩ .int)))) := by
+  api_eval
+  refine some_bool (@decide_eq_true _ (Classical.propDecidable _) fun p hp => ?_)
+  have hp' : decide (p = y) = false := hp
+  exact ite_eq_right (fun h => by simp [h] at hp')
+
 /-- `Heap.allocated(h, o)` is `false`. -/
 private theorem allocated_eval (x : HeapV) (y : RefV) :
     apiEval fac [("$h", ⟨carrier, heapTy.substTyVars fun _ => .bool, x⟩),
@@ -225,6 +279,18 @@ private theorem allocated_eval (x : HeapV) (y : RefV) :
       (allocatedT (apiVar "$h") (apiVar "$o")) = some ⟨carrier, .bool, false⟩ := by
   api_eval
   rfl
+
+/-- A program whose heap API names the model declares has no array types: the model declares
+no `Array.elem`. -/
+private theorem noArrays {Γ : UnorderedProgram}
+    (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) : arrayTys Γ = [] :=
+  Classical.byContradiction fun h =>
+    absurd (hn "Array.elem" (by simp [heapApiNames, h])) (by decide)
+
+/-- A program whose heap API names the model declares has no element types. -/
+private theorem noElems {Γ : UnorderedProgram}
+    (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) {t : LMonoTy} : t ∉ elemTys Γ := by
+  simp [elemTys, noArrays hn]
 
 /-- The model satisfies the heap laws of a program whose fields are all `Box.v` of type `int`. -/
 private theorem heapApi {Γ : UnorderedProgram}
@@ -329,12 +395,7 @@ private theorem heapApi {Γ : UnorderedProgram}
     obtain ⟨y, rfl⟩ := ofTy ho
     have hm := @of_decide_eq_true _ (Classical.propDecidable _)
       (bool_inj ((onlyMod_eval x0 x1 l).symm.trans hmod))
-    have he : apiEval fac [("$L", ⟨carrier, _, l⟩), ("$o", ⟨carrier, _, y⟩)] (locsMemT (apiVar "$L")
-        (apiVar "$o") (fieldIdT .int (fieldConst ⟨"Box", "v"⟩ .int))) =
-        some ⟨carrier, .bool, (l : LocsV) y⟩ := by
-      api_eval
-      rfl
-    rw [read_eval x1 y, read_eval x0 y, hm y (bool_inj (he.symm.trans hnot))]
+    rw [read_eval x1 y, read_eval x0 y, hm y (bool_inj ((memField_eval l y).symm.trans hnot))]
   readWriteSame r d hrd h o w h' hh ho hw hwr := by
     obtain ⟨rfl, hft⟩ := hf r d hrd
     rw [hft] at hw hwr ⊢
@@ -350,12 +411,8 @@ private theorem heapApi {Γ : UnorderedProgram}
     obtain ⟨x, rfl⟩ := ofTy hh
     obtain ⟨y, rfl⟩ := ofTy ho
     obtain ⟨z, rfl⟩ := ofTy hw
-    change RefV at y
     cases (write_eval x y z).symm.trans hwr
-    api_eval
-    refine some_bool (@decide_eq_true _ (Classical.propDecidable _) fun p hp => ?_)
-    have hp' : decide (p = y) = false := hp
-    exact ite_eq_right (fun h => by simp [h] at hp')
+    exact writeOnlyMod_holds x y z
   writeKeepsAllocated r d hrd h o w h' p hh ho hw hp hwr := by
     obtain ⟨rfl, hft⟩ := hf r d hrd
     rw [hft] at hw hwr
@@ -365,17 +422,28 @@ private theorem heapApi {Γ : UnorderedProgram}
     obtain ⟨q, rfl⟩ := ofTy hp
     cases (write_eval x y z).symm.trans hwr
     exact (allocated_eval _ q).trans (allocated_eval x q).symm
+  elemFrame t ht := absurd ht (noElems hn)
+  elemReadWriteSame t ht := absurd ht (noElems hn)
+  elemWriteOnlyModifies t ht := absurd ht (noElems hn)
+  elemWriteKeepsAllocated t ht := absurd ht (noElems hn)
+  elemIdsDistinct t ht := absurd ht (noElems hn)
+  elemFieldIdsDistinct t ht := absurd ht (noElems hn)
+  lengthFrame h := absurd (noArrays hn) h
+  lengthStable h := absurd (noArrays hn) h
+  lengthIdDistinct h := absurd (noArrays hn) h
   boolNot _ := rfl
   boolOr _ _ := rfl
   boolImplies _ _ := rfl
+  compositeIso := compositeIso
   closed h hh := by
     obtain ⟨x, rfl⟩ := ofTy hh
-    refine ⟨fun _ r d hd o w ho hr => ?_, fun _ => ?_⟩
+    refine ⟨fun _ => ⟨fun r d hd o w ho hr => ?_,
+      fun t ht => absurd ht (noElems hn)⟩, fun _ => ?_⟩
     · obtain ⟨rfl, hft⟩ := hf r d (findField?_mem hd)
       obtain ⟨y, rfl⟩ := ofTy ho
       rw [hft] at hr
       cases (read_eval x y).symm.trans hr
-      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)
+      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
     · api_eval
       rfl
 
@@ -437,7 +505,7 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
     · cases h
       rfl
     · cases h
-  refTag := refTag hr hc
+  refTag := refTag hr hc (noArrays hh)
   heapApi := heapApi hh hf
   procsWF := hp
   entryHandlers := rfl

@@ -144,9 +144,11 @@ meta def twoInits (t : Lambda.LMonoTy) : Procedure :=
       [("a", { cmds := [initX0, .cmd (.set ⟨"x", ()⟩ .nondet .empty)], transfer := .finish .empty }),
        ("b", { cmds := [initX t], transfer := .finish .empty })] }, [], false, []⟩ }
 
-/-- The program with the class `C` and the procedure `p`. -/
+/-- The program with the class `C`, which erases to `Ref` as after `ExposeRef`, and the procedure
+`p`. -/
 meta def withClass (p : Procedure) : UnorderedProgram :=
-  { composites := [{ name := "C", extending := [], fields := [] }], procedures := [p] }
+  { composites := [{ name := "C", extending := [], fields := [] }], procedures := [p],
+    constrained := [con "C" Sem.refTy] }
 
 -- A variable declared at a class type and at `int` is refused: its arbitrary value need not be a
 -- reference.
@@ -190,7 +192,7 @@ meta def withGlobal (p : Procedure) : UnorderedProgram :=
 /-- A program with a composite `A` whose one field is named `f`. -/
 meta def withField (f : String) : UnorderedProgram :=
   { composites := [{ name := "A", extending := [], fields := [{ name := f, ty := .forAll [] .int }] }],
-    procedures := [] }
+    procedures := [], constrained := [con "A" Sem.refTy] }
 
 /-- info: "the name of the field 'A.b.c' contains `.`" -/
 #guard_msgs in
@@ -259,9 +261,9 @@ meta def boxOnly : UnorderedProgram :=
 
 -- One list of the heap API's names: the API declarations `HeapExplicit` emits, the names
 -- `ExposeRef` keeps for them, and the names of the functions the relation reads.
-#guard ["Ref", "Tag"] ++ HeapExplicit.apiTypes.map (·.name) == Sem.heapApiTypeNames
-#guard ["Null", "Ref.tag"] ++ HeapExplicit.apiFuncs.map (·.name.name) ++
-  [HeapExplicit.heapNewName] == Sem.heapApiFuncNames
+#guard ["Ref", "Composite", "Tag"] ++ HeapExplicit.apiTypes.map (·.name) == Sem.heapApiTypeNames
+#guard ["Null", "Ref.ofComposite", "Ref.composite", "Ref.tag"] ++
+  HeapExplicit.apiFuncs.map (·.name.name) ++ [HeapExplicit.heapNewName] == Sem.heapApiFuncNames
 #guard (Sem.heapApiNames { composites := [], procedures := [] }).all Sem.heapApiFuncNames.contains
 #guard (Sem.refTagNames { composites := [], procedures := [] }).all fun n =>
   Sem.heapApiFuncNames.contains n || n == "Obj" || n == "Ref..isObj"
@@ -396,10 +398,10 @@ info: "renaming a variable that collides with the heap API gives the name 'Null$
   { composites := [], globals := [(⟨"Null", ()⟩, .forAll [] .int)],
     procedures := [{ nullParams with name := "q", inputs := nullParams.inputs.drop 1 }] }
 
-/-- The procedure and function names of the result of `LowerCompositesRef` then `ExposeRef` on
-`p`, as on the route over the heap API, or the error. -/
+/-- The procedure and function names of the result of `LowerCompositesRef`, `LowerNullable`
+then `ExposeRef` on `p`, as on the route over the heap API, or the error. -/
 meta def exposeDeclNames (p : UnorderedProgram) : String :=
-  match LowerCompositesRef.run p >>= ExposeRef.run with
+  match LowerCompositesRef.run p >>= (ExposeRef.run ∘ LowerCompositesRef.lowerNullable) with
   | .ok q => toString (q.procedures.map (·.name), q.functions.map (·.name.name))
   | .error e => e
 
@@ -408,7 +410,7 @@ meta def emptyBox : CompositeDecl := { name := "Box", extending := [], fields :=
 
 -- A procedure named like the tag constant `Box$Tag` of the class `Box` is renamed
 -- `Box$Tag$user`, and the tag constant keeps its name.
-/-- info: "([Box$Tag$user], [Null, Box$Tag, Ref.tag])" -/
+/-- info: "([Box$Tag$user], [Null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag])" -/
 #guard_msgs in
 #eval exposeDeclNames
   { composites := [emptyBox],
@@ -416,7 +418,7 @@ meta def emptyBox : CompositeDecl := { name := "Box", extending := [], fields :=
                      body := none }] }
 
 -- A function named like the tag constant `Box$Tag` of the class `Box` is renamed `Box$Tag$user`.
-/-- info: "([], [Null, Box$Tag, Ref.tag, Box$Tag$user])" -/
+/-- info: "([], [Null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag, Box$Tag$user])" -/
 #guard_msgs in
 #eval exposeDeclNames
   { composites := [emptyBox], procedures := [],

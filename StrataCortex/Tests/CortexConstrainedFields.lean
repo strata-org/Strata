@@ -85,8 +85,8 @@ procedure main() entry
   modifies *
 {
     var c: Cell := new Cell;
+//                 ^^^^^^^^ error: assertion does not hold
     c#v := 0
-//  ^^^^^^^^ error: assertion does not hold
 };
 #end
 

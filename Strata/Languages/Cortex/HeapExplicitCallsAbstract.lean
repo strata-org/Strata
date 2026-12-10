@@ -167,14 +167,14 @@ private theorem entryChecks_ctx' {Γ Γ' : UnorderedProgram} (hrun : run Γ = .o
   cases hb : p.body with
   | some b => exact entryChecks_ctx hrun hp hl hb
   | none =>
-    have hc := (run_keeps hrun).2
+    obtain ⟨hk, hc⟩ := run_keeps hrun
     have hcn := constrainedName?_lowered hrun
     have hac : addConstrainedVar (Program.unordered Γ').ctx =
         addConstrainedVar (Program.unordered Γ).ctx := by
       funext m x t; simp only [addConstrainedVar, hcn]
     simp only [entryChecks, constrainedVars, hl.bodyNone hb, hb, hl.inputs, hl.outputs, hl.md,
       hac, checkVar, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-        (Γ' := (Program.unordered Γ').ctx) hc]
+        (Γ' := (Program.unordered Γ').ctx) hk hc]
 
 /-- The free preconditions `addRefContract` adds hold at the output's entry of a call whose
 reference inputs hold references safe in the heap `h`. -/
@@ -237,13 +237,13 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h', s.exn⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory σ₀ ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
-          s.env.factory σ₀ ++
+          s.env.factory (heapStore σ₀ s.heap) ++
         assumeEnsuresEvents (Program.unordered Γ).ctx p s.env.factory σ₀ σ₁) := by
   intro ann ts rv s' hs hse hts hlhs hargs hgr' hga hty
+  have hf : s.env.factory = f := hs.safe.1
+  subst hf
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨p', hfp', hl⟩ := lowered_proc hrun hfp
-  obtain ⟨hf, hssS, -⟩ := hs.safe
-  subst hf
   have hf' := hs.rel.factory
   obtain ⟨hc, hk⟩ := run_keeps hrun
   obtain ⟨hcf', hss', hentry⟩ := entry_lowered hrun hs hfp hl hcf hss0 hlhs hargs hga hty
@@ -262,23 +262,21 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
       · subst hxh
         rw [hh1] at hx
         cases hx
-        exact safeRef_of_isOfTy hh't (by decide) (by decide)
+        exact safeRef_of_isOfTy hh't (by decide) (by decide) (by decide)
       · rw [show σ₁' x = none from (hk1 x hxp hxh).trans (hentry.fresh x hxp hxh)] at hx
         cases hx
     · exact hss1 x v ((hσ₁ x hxp).symm.trans hx)
-  have hwt' : WellTagged (Program.unordered Γ').ctx s.env.factory h' := fun o ho ha => by
-    obtain ⟨c, hc', ht⟩ := hwt o ho ha
-    exact ⟨c, by rw [show (Program.unordered Γ').ctx.composites = Γ.composites from hc]; exact hc',
-      ht⟩
+  have hwt' : WellTagged (Program.unordered Γ').ctx s.env.factory h' := by
+    rw [wellTagged_lowered hrun]; exact hwt
   have hcl' : HeapClosed (Program.unordered Γ').ctx s.env.factory h' :=
     heapClosed_congr (Γ₁ := (Program.unordered Γ).ctx) (Γ₂ := (Program.unordered Γ').ctx)
-      hc.symm hk.symm hcl
+      hc.symm hk.symm (run_elemTys hrun).symm hcl
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
       ⟨{ s'.env with store := σ'' }, h', s'.exn⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
-          s'.env.factory (bind σ₀ (ident heapVar) s.heap) ++
+          s'.env.factory (heapStore (bind σ₀ (ident heapVar) s.heap) s'.heap) ++
         assumeEnsuresEvents (Program.unordered Γ').ctx p' s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) σ₁') := by
     refine .abstract hfp' (hl.isAbstract.trans habs) hcf' hss' (hf' ▸ hhav') (hf' ▸ hh't)
@@ -289,9 +287,8 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     · rw [hf']; exact storedTys_offHeap hrel hlhs hs.rel.offHeap
     · rw [hf']; exact hgb'
   obtain ⟨-, hinG, hchG, -⟩ := callFrame_facts hcf
-  have hσ₀G : ∀ g ∈ callGlobals (Program.unordered Γ).ctx p, σ₀ g = s.env.store g :=
-    (callFrame_facts hcf).1
-  -- the globals the callee holds after the havoc have their declared types
+  have hσ₀G : ∀ g ∈ callGlobals (Program.unordered Γ).ctx p,
+      σ₀ g = s.env.store g := (callFrame_facts hcf).1
   have hEtyped : ∀ g ∈ Γ.globals, g.1 ∈ callGlobals (Program.unordered Γ).ctx p → ∀ v m,
       σ₁ g.1 = some v → (eraseTy Γ g.2).toMonoType? = some m → IsOfTy s.env.factory v m := by
     intro g hg hgG v m hv hm
@@ -302,47 +299,54 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
         hs.typed g.1 u m ((hσ₀G g.1 hgG).symm.trans h0) ((hga g hg).trans hm)
       obtain ⟨u', hu', hut⟩ := havocVars_keepsTy hhav g.1 u m h0 hu
       exact Option.some.inj (hu'.symm.trans hv) ▸ hut
+  have houtT := outputs_typed hs.typed lhs p.outputs outs hrd hrel
+    (fun x xt hx => (hty p hfp).2 x xt hx)
   refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h.symm.trans hse⟩
-  · refine HTrace.append (HTrace.append ?_ ?_) ?_
+  · have hins := callFrame_inputsTyped hfp hcf hs.typed hty
+    refine HTrace.append (HTrace.append ?_ ?_) ?_
     · rw [hf']
-      exact requiresEvents_htrace hrun hp hl hoff fun _ =>
-        refRequires_hold' hm hp hrun hs.heapTy (callFrame_inputs hcf)
-          (callFrame_inputsTyped hfp hcf hs.typed hty) hss0
-    · rw [hf', entryChecks_ctx' hrun hp hl]
-      exact checkEvents_htrace hrun (entryChecks_chk hrun hp) hoff
+      exact requiresEvents_htrace hrun hp hl hoff (fun _ =>
+        refRequires_hold' hm hp hrun hs.heapTy (callFrame_inputs hcf) hins hss0)
+    · have hbh : bind σ₀ (ident heapVar) s.heap (ident heapVar) = some s.heap := by simp [bind]
+      rw [hf', entryChecks_ctx' hrun hp hl, heapStore_bound (h := s'.heap) hbh]
+      have hoff' := offHeap_heapStore (h := s.heap) (h' := s'.heap) hoff
+      rw [heapStore_bound hbh] at hoff'
+      refine checkEvents_htrace hrun (entryChecks_chk hrun hp) hoff' ?_
+      simp only [bind, heapStore, ite_true, show σ₀ (ident heapVar) = none from
+        hentry.noHeap _ pfx_heapVar, Option.none_or]; rfl
     · rw [hf']
-      refine assumeEnsures_htrace hrun hp hl hoff hσ₁ fun _ => ?_
-      refine refEnsures_hold hrun hp hm hσ₁ (by simp [bind]) hh1 hs.heapTy hh't hgr hcl hss1
-        (fun y hy => ?_) (fun y hy => ?_)
-      · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
-        obtain ⟨⟨y', t⟩, ⟨hyo | hyw, hr⟩, rfl⟩ := hy
-        · have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
-            apply isRefTy_mono
-            unfold isRefTy
-            revert hr
-            cases eraseTy Γ t with
-            | forAll vs m => cases vs <;> simp
-          obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
-            (readValues_bound hrd y' (List.mem_map.mpr ⟨_, hyo, rfl⟩))
-          exact ⟨v, hv, outputs_typed hs.typed lhs p.outputs outs hrd hrel
-            (fun x xt hx => (hty p hfp).2 x xt hx) (y', t) hyo v refTy hv hrt⟩
-        · have hyG : y' ∈ callGlobals (Program.unordered Γ).ctx p := writtenGlobals_callGlobals hyw
-          have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
-            apply isRefTy_mono
-            unfold isRefTy
-            revert hr
-            cases eraseTy Γ t with
-            | forAll vs m => cases vs <;> simp
-          obtain ⟨gv, hr', -⟩ := hgb
-          obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (readValues_bound hr' y' hyG)
-          exact ⟨u, hu, hEtyped (y', t) (List.mem_filter.mp hyw).1 hyG u refTy hu hrt⟩
-      · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
-        obtain ⟨⟨y', t⟩, ⟨hyo | hyw, -⟩, rfl⟩ := hy
-        · exact .inr (List.mem_map.mpr ⟨_, hyo, rfl⟩)
-        · exact .inl fun hyi => hinG y' hyi (writtenGlobals_callGlobals hyw)
+      refine assumeEnsures_htrace hrun hp hl hoff hσ₁ (fun _ => ?_)
+      · refine refEnsures_hold hrun hp hm hσ₁ (by simp [bind]) hh1 hs.heapTy hh't hgr hcl hss1
+          (fun y hy => ?_) (fun y hy => ?_)
+        · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
+          obtain ⟨⟨y', t⟩, ⟨hyo | hyw, hr⟩, rfl⟩ := hy
+          · have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
+              apply isRefTy_mono
+              unfold isRefTy
+              revert hr
+              cases eraseTy Γ t with
+              | forAll vs m => cases vs <;> simp
+            obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
+              (readValues_bound hrd y' (List.mem_map.mpr ⟨_, hyo, rfl⟩))
+            exact ⟨v, hv, houtT (y', t) hyo v refTy hv hrt⟩
+          · have hyG : y' ∈ callGlobals (Program.unordered Γ).ctx p :=
+              writtenGlobals_callGlobals hyw
+            have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
+              apply isRefTy_mono
+              unfold isRefTy
+              revert hr
+              cases eraseTy Γ t with
+              | forAll vs m => cases vs <;> simp
+            obtain ⟨gv, hr', -⟩ := hgb
+            obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (readValues_bound hr' y' hyG)
+            exact ⟨u, hu, hEtyped (y', t) (List.mem_filter.mp hyw).1 hyG u refTy hu hrt⟩
+        · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
+          obtain ⟨⟨y', t⟩, ⟨hyo | hyw, -⟩, rfl⟩ := hy
+          · exact .inr (List.mem_map.mpr ⟨_, hyo, rfl⟩)
+          · exact .inl fun hyi => hinG y' hyi (writtenGlobals_callGlobals hyw)
   · exact caller_after hrun hs hts hlhs hgr' hga hrel hup hgb hσ'' hh''
-      (fun y hy hyh => (hk'' y hy hyh).trans (hkL y hy)) hss1 hcl hh't hgr
-      (hss1.readValues hrd) ⟨hh't, hwt⟩ (fun _ _ => .rfl) hEtyped
+      (fun y hy hyh => (hk'' y hy hyh).trans (hkL y hy)) hss1.composite hcl hh't hgr
+      (fun v hv => .inl (hss1.readValues hrd v hv)) ⟨hh't, hwt⟩ (fun _ _ => .rfl) hEtyped
 
 end -- public section
 

@@ -1769,9 +1769,9 @@ meta def globalRef (global : Bool) : Wire.Program :=
           .assert "fresh" (.op "Bool.Not" [.eq (.var "x") (.var "gb")]) none (at_ 109),
           .call [] "use" [.var "gb"] (at_ 110)])) 106 with entry := true }] }
 
--- On the route over the heap API, the global initialization assumes that `gb`, which it gives
--- an arbitrary value, is `Null` or allocated in the entry heap, as a local's `init` does, so
--- the fresh `x` is not `gb` in both forms.
+-- On the route over the heap API, `gb`, declared without a value, holds an arbitrary object of
+-- `Box`, which the constraint of `Box` assumes allocated in the heap: the entry heap for the
+-- global, the heap before the `new` for the local. So the fresh `x` is not `gb` in both forms.
 /--
 info: fresh: ✅ pass
 fresh: ✅ pass
@@ -2012,5 +2012,176 @@ meta def heapApiSolverOptions (s : String) : Array (String × String) :=
 #guard heapApiSolverOptions "cvc5" == #[("finite-model-find", "true")]
 #guard heapApiSolverOptions "/some/path/cvc5" == #[("finite-model-find", "true")]
 #guard heapApiSolverOptions "z3" == #[]
+
+/-- A program with the class `cname`, whose one field `s` has type `fty`, and a procedure that
+allocates an object of the class without initializers, as Wire's `new` always is. -/
+meta def allocsOne (cname : String) (fty : Ty) : Wire.Program :=
+  { composites := [{ name := cname, extending := [], fields := [{ name := "s", ty := fty }] }],
+    constrained := [],
+    procedures := [
+      { name := "mk", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 1,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" (.named cname) none (at_ 2), .new "x" cname (at_ 2)]
+            (.finish (at_ 3))] } }] }
+
+/-- Whether `p` lowers to Core over `route`. -/
+meta def lowersAt (route : HeapRoute) (p : Wire.Program) : IO Unit :=
+  match wireToCortex p >>= fun m => toCoreProgram m (route := route) with
+  | .ok _ => IO.println "translated to Core"
+  | .error e => IO.println e
+
+-- A `new` without initializers of a class with a field of a type that has no default value
+-- lowers on every route: the field holds an arbitrary string.
+/--
+info: translated to Core
+translated to Core
+translated to Core
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do lowersAt r (allocsOne "S" .string)
+
+-- A class named `Array$Node` is refused on every route: the prefix `Array$` is reserved for the
+-- constrained types of array types, and names are never rewritten.
+/--
+info: LowerCompositesRef: the prefix `Array$` is reserved for array types: the program declares the type 'Array$Node'
+LowerCompositesRef: the prefix `Array$` is reserved for array types: the program declares the type 'Array$Node'
+LowerCompositesRef: the prefix `Array$` is reserved for array types: the program declares the type 'Array$Node'
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do lowersAt r (allocsOne "Array$Node" .int)
+
+/-- A program with the class `Box`, whose field `v` is a `bv32`, and a procedure that allocates a
+`Box` and asserts that `v` is `0`, with the preludes `preludes`. -/
+meta def boxZero (preludes : List String) : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .bv 32 }] }],
+    constrained := [], preludes,
+    procedures := [
+      { name := "mk", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 1,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" (.named "Box") none (at_ 2), .new "x" "Box" (at_ 2),
+            .init "t" (.bv 32) none (at_ 3), .readField "t" (.var "x") "Box" "v" (at_ 3),
+            .assert "zero" (.eq (.var "t") (.bv 32 0)) none (at_ 4)] (.finish (at_ 5))] } }] }
+
+/-- The outcome of each obligation of `p` on the route `route`, by symbolic execution. -/
+meta def verifyAt (route : HeapRoute) (p : Wire.Program) : IO Unit := do
+  let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
+  let core ← IO.ofExcept ((toCoreProgram m (route := route)).mapError (s!"lowering failed: {·}"))
+  let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+  let opts := if route matches .heapApi then heapApiVerifyOptions opts else opts
+  let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
+  for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+
+-- A program of a Java front end (the prelude `java`) relies on the JVM's default field values:
+-- its `new` initializes `v` to `0`, which the monolithic and per-field routes prove; the heap API
+-- states no read-over-write law, so the read after the initializing write is not proved there.
+-- Without the prelude, `v` holds an arbitrary value.
+/--
+info: zero: ✅ pass
+zero: ✅ pass
+zero: ❌ fail
+zero: ❌ fail
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do verifyAt r (boxZero ["java"])
+  verifyAt .monolithic (boxZero [])
+
+/-- A program with the class `Cell`, whose field `v` has the type `ty`, the constrained types
+`cs`, and a procedure that allocates a `Cell`, with the prelude `java`. -/
+meta def cellJava (cs : List Constrained) (ty : Ty) : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [] },
+                   { name := "Cell", extending := [], fields := [{ name := "v", ty }] }],
+    constrained := cs, preludes := ["java"],
+    procedures := [
+      { name := "mk", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 1,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" (.named "Cell") none (at_ 2), .new "x" "Cell" (at_ 2)]
+            (.finish (at_ 3))] } }] }
+
+/-- The constrained type of the positive integers, whose witness is `1`. -/
+meta def posTy : Constrained :=
+  { name := "pos", base := .int, binder := "$v", constraint := .op "Int.Lt" [.int 0, .var "$v"],
+    witness := some (.int 1) }
+
+/-- The initializers of the `new` of `Cell` in `cellJava cs ty`. -/
+meta def cellInits (cs : List Constrained) (ty : Ty) : IO Unit := do
+  let m ← IO.ofExcept ((wireToCortex (cellJava cs ty)).mapError (s!"invalid Cortex program: {·}"))
+  for p in m.procedures do
+    for b in p.body.toList do
+      for (_, blk) in b.cfg.blocks do
+        for c in blk.cmds do
+          if let .new _ _ inits _ := c then IO.println s!"inits: {inits.map (·.1.field)}"
+
+-- A field of a constrained type gets no Java default, which its constraint may exclude: `pos`
+-- excludes `0`. It holds an arbitrary value of its type, and the `new` has no obligation on any
+-- route.
+/--
+info: inits: []
+-/
+#guard_msgs in
+#eval cellInits [posTy] (.named "pos")
+
+/--
+info: done
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do verifyAt r (cellJava [posTy] (.named "pos"))
+  IO.println "done"
+
+/-- A constrained type over the class `Box`, with no constraint. -/
+meta def boxNN : Constrained :=
+  { name := "BoxNN", base := .named "Box", binder := "$v", constraint := .bool true, witness := none }
+
+-- A field of a constrained type over a class gets no Java default either: it holds an arbitrary
+-- object, and the program lowers on every route.
+/--
+info: inits: []
+-/
+#guard_msgs in
+#eval cellInits [boxNN] (.named "BoxNN")
+
+/--
+info: done
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do
+    verifyAt r (cellJava [boxNN] (.named "BoxNN"))
+  IO.println "done"
+
+-- A field of a primitive type keeps its Java default.
+/--
+info: inits: [v]
+-/
+#guard_msgs in
+#eval cellInits [] (.bv 32)
+
+-- The Java prelude's testers `isNull` and `isNonNull` lower on every route; over the heap API
+-- they become comparisons with the null reference. The last check, on `next`, which the `new`
+-- sets to the Java default `Null()`, is not proved on any route: it fails over the heap API and is
+-- unknown on the monolithic and per-field routes.
+/--
+info: isNull: ✅ pass
+null_check_115: ✅ pass
+same: ✅ pass
+null_check_119: ❓ unknown
+isNull: ✅ pass
+null_check_115: ✅ pass
+same: ✅ pass
+null_check_119: ❓ unknown
+isNull: ✅ pass
+null_check_115: ✅ pass
+same: ✅ pass
+null_check_119: ❌ fail
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .perField, .heapApi] do verifyAt r nullableProgram
 
 end Cortex.WireTest

@@ -28,7 +28,7 @@ def body : Body :=
       { entry := "try",
         blocks :=
           [ ("try",
-              { cmds := [.new "e" "IOExn" .empty, .throw e .empty],
+              { cmds := [.new "e" "IOExn" [] .empty, .throw e .empty],
                 transfer := .goto "done" }),
             ("handler",
               { cmds := [.readField "c" e ⟨"IOExn", "code"⟩ .empty],
@@ -73,7 +73,7 @@ def interpBody : Body :=
                          .cmd (.init (cid "c") (.forAll [] .int) .nondet .empty)],
                 transfer := .goto "try" }),
             ("try",
-              { cmds := [.new (cid "e") "IOExn" .empty,
+              { cmds := [.new (cid "e") "IOExn" [] .empty,
                          .writeField e ⟨"IOExn", "code"⟩ (.const Core.valueLoc (.intConst 7)) .empty,
                          .throw e .empty],
                 transfer := .goto "done" }),
@@ -120,7 +120,7 @@ def vcallBody (ty : String) : Body :=
           [ ("start",
               { cmds := [.cmd (.init (cid "o") (refTy ty) .nondet .empty),
                          .cmd (.init (cid "r") intTy .nondet .empty),
-                         .new (cid "o") ty .empty,
+                         .new (cid "o") ty [] .empty,
                          .virtualCall [cid "r"] "Base" "get" [fv "o"] .empty],
                 transfer := .finish .empty }) ] },
     handlers := [] }

@@ -120,10 +120,30 @@ def translate (options : LaurelTranslateOptions) (program : LaurelProgram)
     | .ok core => (some core, ds)
     | .error e => (none, ds ++ [Message.fromString s!"Cortex lowering failed: {e}" MessageKind.strataBug])
 
-/-- The Cortex program that a wire program describes, with the preludes it
-names. -/
-def wireToCortex (program : Wire.Program) : Except String UnorderedProgram :=
-  program.toCortexWithPreludes
+/-- The initializers that a `new` of the class `c` gets in a program of a Java front end: each
+field whose type is neither a reference type nor a constrained type, and has a default value
+(`defaultOf`), gets it, as the JVM gives it (`0`, `false`, `Null()` for a `NullableRef`). A field
+of a class type holds an arbitrary object, as Cortex's `new` gives it, and so does a field of a
+constrained type, whose constraint the default may break, even over a class type. -/
+def javaDefaultInits (prog : UnorderedProgram) (c : TypeName) : List (FieldRef × Expr) :=
+  (objectFields prog (tcon c)).filterMap fun (r, t) =>
+    if (Lambda.LTy.toMonoType? t).any (isRefElem prog) ||
+        (conTyName? t).any (fun n => prog.constrained.any (·.name == n)) then none
+    else (defaultOf prog t).toOption.map (r, ·)
+
+/-- The program with each `new` without initializers given `javaDefaultInits`. It stands in for
+the Java front end, which is to emit these initializers itself. -/
+def withJavaDefaults (prog : UnorderedProgram) : UnorderedProgram :=
+  prog.mapProcedures fun p => { p with body := p.body.map (mapBody (fun
+    | .new x c [] md => [.new x c (javaDefaultInits prog c) md]
+    | c => [c]) id) }
+
+/-- The Cortex program that a wire program describes, with the preludes it names. A program
+whose preludes include `java` comes from a Java front end, which relies on the JVM's default
+field values: each of its `new`s initializes the fields that have one (`withJavaDefaults`). -/
+def wireToCortex (program : Wire.Program) : Except String UnorderedProgram := do
+  let m ← program.toCortexWithPreludes
+  return if program.preludes.contains "java" then withJavaDefaults m else m
 
 /-- Check a wire program without running it: translate it to Cortex, lower it
 to Core and type-check the Core program. The error names the step that

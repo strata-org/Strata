@@ -233,7 +233,8 @@ theorem Denotes.fvar_bind {bs : List (String × SemValue)} {n : String} {ty : LM
     (vt := fun _ => .bool) (m := m) (x := ⟨n, ()⟩)
   rwa [fvarVal_bind hl] at hd
 
-/-- Evaluate an API term by a derivation of its value, leaving the value's equation. -/
+/-- Evaluate an API term, the array terms of the heap API included, by a derivation of its value,
+leaving the value's equation. -/
 macro "api_eval" : tactic => `(tactic| (
   apply (apiEval_of_Denotes ?hd (LExpr.typeCheck_to_HasTypeA rfl) rfl ?hw).trans
   case hd =>
@@ -242,9 +243,11 @@ macro "api_eval" : tactic => `(tactic| (
     try and_intros
     all_goals rfl
   case hw =>
-    dsimp (config := {decide := true}) only [isObjT, objT, tagOfT, nullRef, locsNoneT, readT,
-      writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT, fieldIdT,
-      fieldConst, tagConst, apiVar, apiCall, mkApp, mkFvar, List.foldl, List.foldr,
+    dsimp (config := {decide := true}) only [refOfCompositeT, refCompositeT, tagOfT, compositeTagT,
+      nullRef,
+      locsNoneT, readT, writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT,
+      fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT, elemIdT, elemT, lengthReadT,
+      lengthField, intLitT, intLeT, apiVar, apiCall, mkApp, mkFvar, List.foldl, List.foldr,
       LExpr.annotateFvars, ValStore.ann, bindStore, List.lookup, Option.map]
     repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl |
       exact Denotes.fvar_bind rfl rfl | denotes_step))))

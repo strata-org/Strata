@@ -31,6 +31,13 @@ def mkFvar (n : String) : Expr := .fvar Core.coreLoc ⟨n, ()⟩ none
 def mkOp (n : String) : Expr := .op Core.coreLoc ⟨n, ()⟩ none
 def mkApp (f : Expr) (args : List Expr) : Expr := args.foldl (fun acc a => .app Core.coreLoc acc a) f
 def mkCall (n : String) (args : List Expr) : Expr := mkApp (mkOp n) args
+/-- The type `bool → bool → bool` of a Boolean connective. -/
+def boolOpTy : LMonoTy := .arrow .bool (.arrow .bool .bool)
+/-- `a && b`, with Core's conjunction `Bool.And` at its type: an expression whose operators all
+have a type annotation has a value in the relation, which evaluates by the annotations. -/
+def mkAnd (a b : Expr) : Expr := mkApp (.op Core.coreLoc ⟨"Bool.And", ()⟩ (some boolOpTy)) [a, b]
+/-- `a || b`, with Core's disjunction `Bool.Or` at its type, as `mkAnd`. -/
+def mkOr (a b : Expr) : Expr := mkApp (.op Core.coreLoc ⟨"Bool.Or", ()⟩ (some boolOpTy)) [a, b]
 def tt : Expr := .const Core.valueLoc (.boolConst true)
 def ff : Expr := .const Core.valueLoc (.boolConst false)
 def intLit (i : Int) : Expr := .const Core.valueLoc (.intConst i)
@@ -51,9 +58,30 @@ def freshLabel (base : String) (used : List String) : String :=
     | fuel + 1 => if used.contains s!"{base}{i}" then go (i + 1) fuel else s!"{base}{i}"
   go 1 (used.length + 1)
 
+mutual
+/-- The name that `mangle` gives the type `t`, by structural recursion, so that a proof evaluates
+it: a type constructor without arguments is its name, one with arguments its name and the names
+of its arguments separated by `$`. -/
+@[expose] def mangledName : LMonoTy → String
+  | .ftvar n => n
+  | .bitvec n => s!"bv{n}"
+  | .tcons n [] => n
+  | .tcons n (a :: as) => n ++ "$" ++ mangledName a ++ mangledNames as
+
+/-- The names (`mangledName`) of the types `ts`, each after a `$`. -/
+@[expose] def mangledNames : List LMonoTy → String
+  | [] => ""
+  | t :: ts => "$" ++ mangledName t ++ mangledNames ts
+end
+
+/-- The name of the constrained type that the type `t` may be: a type name, or, for an array type
+`Array<T>`, the name `Array$…` (`mangledName`) of the constrained type over class values that
+`LowerCompositesRef` declares for it, so that an array type is read through its constrained base
+like a class. -/
 def conTyName? (t : LTy) : Option String :=
   match t with
   | .forAll [] (.tcons n []) => some n
+  | .forAll [] a@(.tcons "Array" [_]) => some (mangledName a)
   | _ => none
 
 partial def baseOf (cs : List ConstrainedDecl) (name : String) (fuel : Nat := 32) : Option LMonoTy :=
@@ -138,7 +166,7 @@ def atomsFuel (cs : List ConstrainedDecl) (name : String) (e : Expr) :
 
 def conjoin : List Expr → Option Expr
   | [] => none
-  | e :: es => some (es.foldl (fun acc x => mkCall "Bool.And" [acc, x]) e)
+  | e :: es => some (es.foldl mkAnd e)
 
 def pred (cs : List ConstrainedDecl) (name : String) (e : Expr)
     (checkedOnly : Bool := false) : Option Expr :=
@@ -160,7 +188,7 @@ that an array command states and `test` to the type that a type test states. -/
 def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) : IRCmd → IRCmd
   | .cmd c => .cmd (mapBaseCmd g t c)
   | .cast x ty e m md => .cast x ty (g e) m md
-  | .new x ty md => .new x ty md
+  | .new x ty is md => .new x ty (is.map fun (r, e) => (r, g e)) md
   | .readField x o f md => .readField x (g o) f md
   | .writeField o f v md => .writeField (g o) f (g v) md
   | .instanceOf x o ty md => .instanceOf x (g o) (test ty) md
@@ -348,7 +376,7 @@ def cmdExprs : IRCmd → List Expr
   | .writeField a _ b _ | .readElem _ a b _ _ | .instanceOfComponent _ a b _ => [a, b]
   | .writeElem a i v _ _ => [a, i, v]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
-  | .new _ _ _ => []
+  | .new _ _ is _ => is.map Prod.snd
   | .opaque _ _ _ keys _ => keys.map (·.1)
 
 /-- The operator and type names a command uses. -/
@@ -356,7 +384,7 @@ def ofCmd (c : IRCmd) : List String :=
   (cmdExprs c).flatMap ofExpr ++ match c with
     | .cmd (.init _ ty _ _) | .instanceOf _ _ ty _ | .newArray _ ty _ _ | .readElem _ _ _ ty _
     | .writeElem _ _ _ ty _ => ofTy ty
-    | .cast _ t _ _ _ | .new _ t _ | .virtualCall _ t _ _ _ => [t]
+    | .cast _ t _ _ _ | .new _ t _ _ | .virtualCall _ t _ _ _ => [t]
     | .readField _ _ r _ | .writeField _ r _ _ => [r.owner]
     | .opaque _ ty _ keys _ => ofTy ty ++ keys.flatMap (ofTy ·.2)
     | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)

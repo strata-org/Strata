@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.Module
+public import Strata.Languages.Cortex.Liveness
 
 namespace Cortex.LowerCTE
 
@@ -54,11 +54,23 @@ def callChecks (ctx : Ctx) (c : IRCmd) (lhs : List Core.Expression.Ident) (p : P
     (if ctx.vars.get? x.name == t? then [] else checkVar ctx true x.name md)
   let thrown := "$callThrown"
   let guard : IRCmd → IRCmd := fun
-    | .cmd (.assert l e md) => .cmd (.assert l (mkCall "Bool.Or" [mkFvar thrown, e]) md)
-    | .cmd (.assume l e md) => .cmd (.assume l (mkCall "Bool.Or" [mkFvar thrown, e]) md)
+    | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar thrown) e) md)
+    | .cmd (.assume l e md) => .cmd (.assume l (mkOr (mkFvar thrown) e) md)
     | c => c
   let post := if lhs.any (·.name == thrown) then post.map guard else post
   pre ++ [c] ++ post
+
+/-- The constrained type `c` without the last conjunct `Heap.allocated($heap, _)` of its
+constraint, the allocation conjunct that the route over the heap API conjoins to the
+constraint of a class (`Sem.semConstrained`, `Pipeline.lowerCTEKeepingClasses`). A type test
+reads the constraints without it, as `Sem.checkedCmd` does. -/
+def testDecl (c : ConstrainedDecl) : ConstrainedDecl :=
+  match c.constraint with
+  | .app _ (.app _ (.op _ a _) e) (.app _ (.app _ (.op _ n _) (.fvar _ h _)) _) =>
+    if a.name == "Bool.And" && n.name == "Heap.allocated" && h.name == "$heap" then
+      { c with constraint := e }
+    else c
+  | _ => c
 
 /-- The class that the constrained type `n` constrains, through other constrained types, when
 `nativeTests` holds it (`runTests`). -/
@@ -85,13 +97,14 @@ where
         | none => (conTyName? c.base).bind (go fuel)
 
 -- A type test, a heap read and an allocation write their target like a deterministic
--- assignment, so its value is checked against the target's constraint.
+-- assignment, so its value is checked against the target's constraint. A type test against an
+-- array type stays a command, which tests the reference's tag, as `Sem.checkedCmd` keeps it.
 def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
   | c@(.instanceOf x o t md) =>
-    match conTyName? t with
+    match (conTyName? t).filter fun _ => (LTy.toMonoType? t >>= arrayElem?).isNone with
     | some n =>
       if ctx.nativeTests.contains n then c :: checkVar ctx true x.name md else
-      match pred ctx.cs n o, nativeClassOf? ctx n with
+      match pred (ctx.cs.map testDecl) n o, nativeClassOf? ctx n with
       -- A test against a type constrained over a class tests the class first, as a command
       -- that the interpreter runs on its heap, then the constraint.
       | some test, some cls =>
@@ -109,7 +122,7 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
         | none => .cmd (.set x (.det test) md) :: checkVar ctx true x.name md
       | none, _ => c :: checkVar ctx true x.name md
     | none => c :: checkVar ctx true x.name md
-  | c@(.new x _ md) | c@(.newArray x _ _ md) => c :: checkVar ctx true x.name md
+  | c@(.new x _ _ md) | c@(.newArray x _ _ md) => c :: checkVar ctx true x.name md
   | c@(.readField x _ _ md) | c@(.readElem x _ _ _ md) | c@(.arrayLength x _ md)
   | c@(.instanceOfComponent x _ _ md) => c :: checkVar ctx true x.name md
   | c@(.cmd (.init x _ (.det _) md)) | c@(.cmd (.set x (.det _) md)) => c :: checkVar ctx true x.name md
@@ -124,6 +137,61 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
     let toVar := if ctx.vars.get? x.name == some t then [] else checkVar ctx true x.name md
     .cmd (.set x (.det e) md) :: (own ++ toVar)
   | c => [c]
+
+/-- The variable that `c` gives an arbitrary value, as an `init` or a `set` without a value
+does. -/
+def nondetWrite? : IRCmd → Option String
+  | .cmd (.init x _ .nondet _) | .cmd (.set x .nondet _) => some x.name
+  | _ => none
+
+/-- Whether the assumption `c` is about the variable `x` alone: it reads `x` and no other
+variable than `$heap`. -/
+def assumesOnly (x : String) : IRCmd → Bool
+  | .cmd (.assume _ e _) => ((Liveness.exprVars e).filter (· != "$heap")).eraseDups == [x]
+  | _ => false
+
+/-- The commands `cs` as units: each command with the assumptions about its variable alone
+(`assumesOnly`) that follow it when it is a nondeterministic write. -/
+def units : List IRCmd → List (IRCmd × List IRCmd)
+  | [] => []
+  | c :: cs => match nondetWrite? c with
+    | some x =>
+      let tail := cs.takeWhile (assumesOnly x)
+      (c, tail) :: units (cs.drop tail.length)
+    | none => (c, []) :: units cs
+termination_by cs => cs.length
+
+/-- The commands of `b`, the body of `p`, with their checks (`lowerCmd`), but without the
+assumptions about the arbitrary value of a dead local. A local is a variable that an `init` of
+`b` declares and that is no parameter. After a nondeterministic write of a local, the
+assumption of its constraint and the assumptions that follow the write and read only the local
+and `$heap` are about its arbitrary value. When the local is dead after them (every path from
+there assigns it before reading it, `Liveness`), they are left out: they constrain no value a
+command reads, only that a value meeting them exists in the state. For a class, after
+`HeapExplicit`, that is an object of the class allocated in `$heap`, a fact that costs the
+solver work and that no check needs; for a constrained type that no value meets, the
+assumption is false and every path through it would pass vacuously. Leaving an assumption out
+keeps every run, so the result over-approximates the body with the assumptions. -/
+def lowerLive (ctx : Ctx) (p : Procedure) (b : Body) : Body :=
+  let params := (p.inputs ++ p.outputs).map (·.1.name)
+  let locals : Std.HashSet String := Std.HashSet.ofList <| b.cfg.blocks.flatMap fun (_, blk) =>
+    blk.cmds.filterMap fun
+      | .cmd (.init x ..) => if params.contains x.name then none else some x.name
+      | _ => none
+  let heads := fun (b : Body) => { b with cfg := { b.cfg with
+    blocks := b.cfg.blocks.map fun (l, blk) =>
+      (l, { blk with cmds := (units blk.cmds).map (·.1) }) } }
+  let info := Liveness.analyze p (heads b)
+  { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+    let us := units blk.cmds
+    let after := Liveness.liveAfterCmds (info.handlerLiveOf l) (info.liveOutOf l)
+      { blk with cmds := us.map (·.1) }
+    let cmds := us.zipIdx.flatMap fun ((c, tail), i) =>
+      match nondetWrite? c with
+      | some x => if locals.contains x && !(after.getD i {}).contains x then [c]
+        else lowerCmd ctx c ++ tail
+      | none => lowerCmd ctx c ++ tail
+    (l, { blk with cmds }) } }
 
 def varTypes (cs : List ConstrainedDecl) (p : Procedure) : Std.HashMap String String :=
   let isCon := fun (t : LTy) => (conTyName? t).filter fun n => cs.any (·.name == n)
@@ -156,10 +224,10 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
       vars := allVars.filter fun x _ => !outNames.contains x, procs }
   let outCtx : Ctx := { ctx with vars := allVars }
   let body := p.body.map fun b =>
-    let b := mapBody (lowerCmd ctx) id b
+    let b := if witnessHavoc then mapBody (lowerCmd ctx) id b else lowerLive ctx p b
     let thrown := p.outputs.any (·.1.name == "$thrown")
     let guardThrown : IRCmd → IRCmd := fun
-      | .cmd (.assert l e md) => .cmd (.assert l (mkCall "Bool.Or" [mkFvar "$thrown", e]) md)
+      | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar "$thrown") e) md)
       | c => c
     let outChecks : List IRCmd := p.outputs.flatMap fun (x, _) =>
       (checkVar outCtx true x.name p.md).map fun c => if thrown then guardThrown c else c
@@ -230,7 +298,8 @@ ends with no constrained type. With `nativeTests`, a type test against a class s
 and keeps the type it states, for the interpreter, which runs it on its heap. A test against a
 type constrained over a class runs the class test first, then the constraint; one against a type
 constrained over an array type runs the array-type test first, only for its check of the tested
-reference (a reference to no object stops the run), and answers the constraint. -/
+reference (a reference to no object stops the run), and answers the constraint. Unless
+`witnessHavoc`, the assumptions about dead locals are left out (`lowerLive`). -/
 def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram) :
     Except String UnorderedProgram :=
   let cs := p.constrained
@@ -249,6 +318,15 @@ def runWith (witnessHavoc : Bool) (p : UnorderedProgram) : Except String Unorder
   runTests witnessHavoc false p
 
 def run (p : UnorderedProgram) : Except String UnorderedProgram := runWith false p
+
+/-- `run` on a program whose classes the translation to Core skips: the constrained types that
+only the array types of class fields name are dropped too, since no declaration that reaches Core
+names them. -/
+def runSkippingClasses (p : UnorderedProgram) : Except String UnorderedProgram := do
+  let q ← run p
+  let kept : Std.HashSet String :=
+    Std.HashSet.ofList (arrayElemTyNames { q with composites := [] })
+  return { q with constrained := q.constrained.filter (kept.contains ·.name) }
 
 def pass : Pass := Pass.onUnordered "LowerCTE" run
 

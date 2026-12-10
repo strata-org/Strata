@@ -149,17 +149,17 @@ theorem lowered_lookup {Γ : UnorderedProgram} {refIns refPars : List Core.Expre
 
 /-! ## Checks -/
 
-/-- A guarded check names no variable with the prefix `$heap` when the check names none and the
-guard has no such prefix. -/
+/-- A guarded check names, of the names with the prefix `$heap`, only `$heap` when the check
+does and the guard has no such prefix. -/
 theorem guardCheck_chk {Γ : UnorderedProgram} {v : String} (hv : ¬ pfx.isPrefixOf v)
     {c : Cmd Core.Expression} (hc : ChkCmd Γ (.cmd c)) : ChkCmd Γ (.cmd (guardCheck v c)) := by
   obtain ⟨l, e, md, he, hoff⟩ := hc
-  have hg : ExprOffHeap (eraseExpr Γ (mkCall "Bool.Or" [mkFvar v, e])) := by
+  have hg : ExprHeapRead (eraseExpr Γ (mkOr (mkFvar v) e)) := by
     intro y ty hy
-    simp only [eraseExpr, mkCall, mkApp, mkOp, mkFvar, List.foldl, LExpr.replaceUserProvidedType,
+    simp only [eraseExpr, mkOr, mkApp, mkFvar, List.foldl, LExpr.replaceUserProvidedType,
       LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton, Prod.mk.injEq] at hy
     rcases hy with ⟨rfl, -⟩ | hy
-    · exact hv
+    · exact .inl hv
     · exact hoff y ty hy
   rcases he with h | h <;> cases h
   · exact ⟨_, _, _, .inl rfl, hg⟩
@@ -210,6 +210,24 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
 
 /-! ## Frames -/
 
+/-- A heap command is well typed for the declared types `ann`: the receiver of a field access
+and the exception a `throw` raises name only declared variables and type-check at `Ref` with
+them, and the variable an allocation writes is declared at `Ref`. -/
+@[expose] def HeapCmdTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) :
+    IRCmd → Prop
+  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ =>
+    (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o), (ann x).isSome) ∧
+      LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars ann) = some refTy
+  | .new x _ _ _ => ann x = some refTy
+  | _ => True
+
+/-- The initializers of an allocation `x := new k(inits)` name no variable with the prefix `$heap`
+and do not read `x`. -/
+@[expose] def NewInitsOff (Γ : UnorderedProgram) : IRCmd → Prop
+  | .new x k inits _ => ∀ rd ∈ newFields Γ k, ∀ e, inits.lookup rd.1 = some e →
+      ∀ y ty, (y, ty) ∈ (eraseExpr Γ e).freeVars → ¬ pfx.isPrefixOf y.name ∧ y ≠ x
+  | _ => True
+
 /-- The facts about the running frame `fr` and its lowering `fr'` that the simulation of their
 steps reads, for the reference inputs `refIns`, reference parameters `refPars` and declared
 types `ann`: the frames are related (`FrameRel`), the temporaries of the body have the prefix
@@ -227,6 +245,62 @@ structure FrameOK (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expres
   inits : ∀ c ∈ bodyCmds fr.body, ∀ x t e md, c = .cmd (.init x t e md) → ∀ m, ann x = some m →
     (eraseTy (Program.unordered Γ).ctx t).toMonoType? = some m
   binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = refTy
+  heapTyped : ∀ c ∈ bodyCmds fr.body, HeapCmdTyped Γ ann c
+  newInits : ∀ c ∈ bodyCmds fr.body, NewInitsOff Γ c
+  fieldsNoComposite : FieldsNoComposite Γ
+
+/-- The facts about the input program that the simulation reads and that the checks of `run`
+establish (`run_heapInputOK`): every heap command of a body is well typed for the types the body
+declares (`HeapCmdTyped`), the initializers of every allocation, its default values included, name
+no variable with the prefix `$heap` and do not read the variable it writes (`NewInitsOff`), and no
+field has a type that erases to `Composite` (`FieldsNoComposite`). -/
+@[expose] def HeapInputOK (Γ : UnorderedProgram) : Prop :=
+  (∀ p ∈ Γ.procedures, ∀ b, p.body = some b → ∀ c ∈ bodyCmds b,
+    HeapCmdTyped Γ (declAnn Γ p b) c ∧ NewInitsOff Γ c) ∧
+  FieldsNoComposite Γ
+
+/-- A program without a refusal of `inputError?` has no field of a type that erases to `Composite`,
+and every command of its bodies passes
+`heapCmdTyped`, `newInitsOff` and `newCanon`. -/
+theorem inputError_none {Γ : UnorderedProgram} (h : inputError? Γ = none) :
+    fieldsNoComposite Γ = true ∧
+      ∀ p ∈ Γ.procedures, ∀ b, p.body = some b →
+        ∀ c ∈ bodyCmds b, heapCmdTyped Γ p b c = true ∧ newInitsOff Γ c = true ∧
+          newCanon Γ c = true := by
+  unfold inputError? at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hf
+  refine ⟨by simpa using hf, fun p hp b hb c hc => ?_⟩
+  have h1 := List.findSome?_eq_none_iff.1 h p hp
+  rw [hb] at h1
+  have h2 := List.findSome?_eq_none_iff.1 h1 c hc
+  revert h2
+  (repeat' split) <;> simp_all
+
+/-- **The checks of `run` establish `HeapInputOK`**: a program the pass accepts has its heap
+commands over references, the values of its `new`s off the heap's names and the target, and no
+field of a type that erases to `Composite`. -/
+theorem run_heapInputOK {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : HeapInputOK Γ := by
+  obtain ⟨hf, hc⟩ := inputError_none (run_inputError hrun)
+  refine ⟨fun p hp b hb c hcb => ?_, fun r d hd => ?_⟩
+  · obtain ⟨ht, ho, -⟩ := hc p hp b hb c hcb
+    refine ⟨?_, ?_⟩
+    · cases c <;> simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
+    · cases c with
+      | new x k inits md =>
+        intro rd hrd e he y ty hy
+        simp only [newInitsOff, List.all_eq_true] at ho
+        have h := ho rd hrd
+        rw [he] at h
+        simp only [Option.all_some, List.all_eq_true] at h
+        simpa using h _ hy
+      | _ => trivial
+  · have hm := findField?_mem hd
+    simp only [fieldsNoComposite, List.all_eq_true, decide_eq_true_eq] at hf
+    exact hf _ hm
 
 /-- Checks of the input that the output runs too relate the commands before others related. -/
 theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × String)}
@@ -276,7 +350,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
       obtain ⟨hl, ha⟩ := callOff hoff
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, checkedCmd,
         callPreChecks_lowered hrun, List.append_assoc, List.cons_append]
-      refine Rest.checks (.call hK (.inl ⟨_, _, _, _, rfl⟩) hoff ?_ ?_ ih) _ ?_
+      refine Rest.checks (.call hK (.inl ⟨_, _, _, _, rfl⟩) hoff ?_ ?_ ?_ ih) _ ?_
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPostChecks_chk hp hl c₀ hc₀
@@ -286,6 +360,9 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
           (List.mem_of_find?_eq_some hfp) (by
             have hq2 := List.find?_some hfp; simpa [hq] using hq2)
         rw [callPostChecks_lowered hrun hq hv hl]
+      · intro _ _ _ he
+        cases he
+        rw [callPostChecks_lowered hrun (by decide) hv hl]
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPreChecks_chk hp ha c₀ hc₀
@@ -297,21 +374,21 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
         callPreChecks_lowered hrun, List.append_assoc, List.cons_append,
         callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
       refine Rest.checks (.call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff ?_
-        (fun _ _ _ _ => rfl) ih) _ ?_
+        (fun _ _ _ _ => rfl) (fun _ _ _ h => nomatch h) ih) _ ?_
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPostChecks_chk hp hl c₀ hc₀
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPreChecks_chk hp ha c₀ hc₀
-    | new x k md =>
-      simp only [lowerCmd, Except.ok.injEq] at hc
-      subst hc
-      exact .new (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps])) ih
+    | new x k inits md =>
+      simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
+        Rest.new hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps]))
+          (htemps _ (by simp [temps])) hoff hc (hok.newInits _ hK) ih
     | throw e md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc
-      exact .throw hoff ih
+      exact .throw hK hoff ih
     | _ => exact hlocal trivial
 
 /-- The commands the relation runs for a block of the running frame are related to those it runs

@@ -86,12 +86,13 @@ def checkedDatatypeGroups (dts : List (LDatatype Unit)) :
   else throw "internal error: a datatype belongs to no dependency group"
 
 def order (prog : UnorderedProgram) : Except String OrderedProgram := do
-  unless prog.composites.isEmpty do throw "composites must be lowered before Ordering"
   unless prog.constrained.isEmpty do throw "constrained types must be lowered before Ordering"
   unless prog.globals.isEmpty do throw "globals must be lowered before Ordering"
   unless prog.globalInit.isEmpty do throw "global initialization must be lowered before Ordering"
-  return { decls := prog.opaqueTypes.map .opaqueType ++ (datatypeGroups prog.datatypes).map .datatypes ++
-    prog.functions.map .function ++ prog.procedures.map .procedure }
+  return {
+    decls := prog.opaqueTypes.map .opaqueType ++ (datatypeGroups prog.datatypes).map .datatypes ++
+      prog.functions.map .function ++ prog.procedures.map .procedure
+    composites := prog.composites }
 
 def run : Program → Except String Program
   | .unordered p => .ordered <$> order p

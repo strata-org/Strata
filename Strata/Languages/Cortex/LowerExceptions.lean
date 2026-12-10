@@ -150,7 +150,7 @@ def lowerProcedure (globals : List (Core.Expression.Ident × LTy)) (throwing : S
         | _ => m) m) tys
     | none => tys
   let ensures := if procThrows then
-      p.ensures.map fun post => { post with cond := mkCall "Bool.Or" [mkFvar thrownOut, post.cond] }
+      p.ensures.map fun post => { post with cond := mkOr (mkFvar thrownOut) post.cond }
     else p.ensures
   { p with outputs, ensures, throws := none, body := p.body.map (lowerBody tys throwing procThrows) }
 

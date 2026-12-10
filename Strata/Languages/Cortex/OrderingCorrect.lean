@@ -13,10 +13,10 @@ import all Strata.Languages.Cortex.Ordering
 /-! # Correctness of `Ordering`
 
 `Ordering.order` turns an unordered Cortex program into an ordered one: type declarations
-first, then the procedures in their order. It requires the composites, constrained types,
-globals and global initialization to be lowered already. The relation reads a program only
-through its context (`Program.ctx`), and the context of the ordered program is the
-context of the unordered one, so both programs have the same event-trace language.
+first, then the procedures in their order, with the composites kept beside them. It requires
+the constrained types, globals and global initialization to be lowered already. The relation
+reads a program only through its context (`Program.ctx`), and the context of the ordered
+program is the context of the unordered one, so both programs have the same event-trace language.
 
 ## Key theorems
 
@@ -31,12 +31,12 @@ open Imperative Strata.Logic Imperative.Specification.Transform Cortex.Sem
 
 public section
 
-/-- The program that `order` produces has the context of its input: the same procedures,
-in the same order, and no composites and no globals. -/
+/-- The program that `order` produces has the context of its input: the same composites and
+the same procedures, in the same order, and no constrained types and no globals. -/
 theorem order_ctx {p : UnorderedProgram} {q : OrderedProgram} (h : order p = .ok q) :
     (Program.ordered q).ctx = (Program.unordered p).ctx := by
   simp only [order, bind, Except.bind, pure, Except.pure] at h
-  iterate 4 split at h <;> try cases h
+  iterate 3 split at h <;> try cases h
   have hnone : ∀ {α : Type} (l : List α), l.filterMap (fun _ => (none : Option Procedure)) = [] :=
     fun l => List.filterMap_eq_nil_iff.2 fun _ _ => rfl
   simp only [Program.ctx, OrderedProgram.procedures, List.filterMap_append, List.filterMap_map,

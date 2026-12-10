@@ -77,20 +77,26 @@ inductive CastMode where
 inductive IRCmd where
   | cmd (c : Cmd Core.Expression)
   | cast (lhs : Core.Expression.Ident) (ty : TypeName) (e : Expr) (mode : CastMode) (md : MD)
-  | new (lhs : Core.Expression.Ident) (ty : TypeName) (md : MD)
+  /-- Allocates an object of the class `ty` into `lhs` and sets its fields in one step: each
+  field `f` listed in `inits` to the value of its expression, evaluated before the allocation,
+  and every other field to an arbitrary value of its erased type. -/
+  | new (lhs : Core.Expression.Ident) (ty : TypeName) (inits : List (FieldRef × Expr)) (md : MD)
   | readField (lhs : Core.Expression.Ident) (obj : Expr) (field : FieldRef) (md : MD)
   | writeField (obj : Expr) (field : FieldRef) (rhs : Expr) (md : MD)
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of `ty`,
   a composite or an array type. -/
   | instanceOf (lhs : Core.Expression.Ident) (obj : Expr) (ty : Core.Expression.Ty) (md : MD)
-  /-- Allocates an array of type `Array elemTy` with `len` elements, each the default value of
-  `elemTy`, or of its base type when `elemTy` is a constrained type. A negative `len` is a
-  stuck state. -/
+  /-- Allocates an array of type `Array elemTy` with `len` elements, each an arbitrary value of
+  the erased element type, as a `new` sets a field it does not list. `elemTy` must be inhabited
+  (the relation's `ElemInhabited`). A negative `len` is a failed check. The Cortex interpreters
+  give each element the default value of `elemTy`'s base type, which for a constrained `elemTy` is
+  not its witness: such a run is not one of the relation's. -/
   | newArray (lhs : Core.Expression.Ident) (elemTy : Core.Expression.Ty) (len : Expr) (md : MD)
   /-- Reads the element at `index`, an `int`. `elemTy` is the element type that the command
-  reads the array at: the type of the array that `arr` refers to is a subtype of
-  `Array elemTy`, and any other array is a stuck state. An index outside the array is a stuck
-  state. -/
+  reads the array at, the erased locations of the elements being those of `elemTy` (a covariant
+  array shares them). The front end guarantees that the type of the array that `arr` refers to
+  is a subtype of `Array elemTy`; no check enforces it. An index outside the array is a failed
+  check, after which the command reads the value the heap holds at the index. -/
   | readElem (lhs : Core.Expression.Ident) (arr : Expr) (index : Expr) (elemTy : Core.Expression.Ty) (md : MD)
   /-- Writes the element at `index`, with the conventions of `readElem`. -/
   | writeElem (arr : Expr) (index : Expr) (rhs : Expr) (elemTy : Core.Expression.Ty) (md : MD)
@@ -99,8 +105,9 @@ inductive IRCmd where
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of the
   element type of the array that `arr` refers to. The element type is that of the array's own
   type, whatever the type of the variable that holds the array, and its `component` when it
-  is a constrained type that has one (`UnorderedProgram.componentOf`). An array whose element
-  type is not a reference type and has no component is a stuck state. -/
+  is a constrained type that has one (`UnorderedProgram.componentOf`). The test is `true` when
+  `obj` is `Null`, and `false` for an array whose element type is not a reference type and has
+  no component. -/
   | instanceOfComponent (lhs : Core.Expression.Ident) (obj : Expr) (arr : Expr) (md : MD)
   | call (lhs : List Core.Expression.Ident) (proc : ProcName) (args : List Expr) (md : MD)
   | virtualCall (lhs : List Core.Expression.Ident) (owner : TypeName) (method : String) (args : List Expr)
@@ -207,6 +214,8 @@ inductive OrderedDecl where
 
 structure OrderedProgram where
   decls : List OrderedDecl
+  /-- The class declarations, which the semantics reads and the translation to Core skips. -/
+  composites : List CompositeDecl := []
 
 inductive Program where
   | unordered (p : UnorderedProgram)
@@ -330,7 +339,7 @@ whose composite `dyn` is one of, else `owner`'s. -/
 @[expose] def IRCmd.md : IRCmd → MD
   | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
   | .cmd (.cover _ _ md) => md
-  | .cast _ _ _ _ md | .new _ _ md | .readField _ _ _ md | .writeField _ _ _ md | .instanceOf _ _ _ md
+  | .cast _ _ _ _ md | .new _ _ _ md | .readField _ _ _ md | .writeField _ _ _ md | .instanceOf _ _ _ md
   | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md

@@ -39,7 +39,7 @@ def cmdExprs : IRCmd → List Expr
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
-  | .new .. => []
+  | .new _ _ is _ => is.map Prod.snd
   | .opaque _ _ _ keys _ => keys.map (·.1)
 
 def cmdWrites : IRCmd → List String

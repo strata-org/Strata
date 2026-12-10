@@ -227,7 +227,8 @@ def directStopLocation : DirectInterp.StopReason → Option Strata.FileRange
   | _ => none
 
 /-- Run every `entry` procedure of `m` on the direct Cortex interpreter (`Cortex.DirectInterp`),
-after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the witness writes of constrained
+after the cleanup, LowerDispatch, LowerGlobals, the split of a `new` with initializers into its
+allocation and its field writes (`splitNews`), FieldCasts, the witness writes of constrained
 fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
 The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
 is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
@@ -235,7 +236,8 @@ its own value for no object), and no shared pass runs beyond the cleanup and Low
 def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
-  let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.FieldCasts.run
+  let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.splitNews
+    >>= Cortex.FieldCasts.run
     >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
     (s!"lowering: {·}")
   let mut out : Array Message := #[]

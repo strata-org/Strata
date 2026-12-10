@@ -155,7 +155,7 @@ after `newArray x t len` those the array inherits from the array parents, as `ne
 finds its fields. The elements are not written. An element type that is not a monotype gives no
 writes. -/
 def witnessWrites (prog : UnorderedProgram) : IRCmd → List IRCmd
-  | c@(.new x cls md) => c :: witnessWritesOf prog x (tcon cls) md
+  | c@(.new x cls [] md) => c :: witnessWritesOf prog x (tcon cls) md
   | c@(.newArray x ety _ md) =>
     match LTy.toMonoType? (ety : LTy) with
     | some et => c :: witnessWritesOf prog x (arrayTy et) md
@@ -171,6 +171,32 @@ constrained types of fields by their base types, so that a field of a constraine
 object or array holds the type's witness, as Laurel's semantics gives it. -/
 def witnessWritesPass : Pass := Pass.onUnordered "WitnessWrites" fun p => .ok (withWitnessWrites p)
 
+/-- The commands the interpreter runs for `c`: a `new x C(f := e, …)` becomes `new x C` and the
+writes `x#f := e` in the order of its initializers, every other command stays. An initializer
+reads no heap, so evaluating it after the allocation gives the value it has before; one that
+reads `x` is refused. -/
+def splitNew : IRCmd → Except String (List IRCmd)
+  | .new x c inits@(_ :: _) md => do
+    if inits.any fun (_, e) => e.freeVars.any (·.1.name == x.name) then
+      throw s!"the initializers of a `new {c}` read the variable it writes"
+    return .new x c [] md :: inits.map fun (r, e) => .writeField (mkFvar x.name) r e md
+  | c => .ok [c]
+
+/-- `splitNew` on every command of the program. The interpreters run it first, since their heaps
+allocate an object without initializers. -/
+def splitNews (p : UnorderedProgram) : Except String UnorderedProgram := do
+  let procs ← p.procedures.mapM fun pr => do
+    match pr.body with
+    | none => pure pr
+    | some b =>
+      let blocks ← b.cfg.blocks.mapM fun (l, blk) => do
+        pure (l, { blk with cmds := (← blk.cmds.mapM splitNew).flatten })
+      pure { pr with body := some { b with cfg := { b.cfg with blocks } } }
+  return { p with procedures := procs }
+
+/-- `splitNews` as a pass, the first of `interpreterPasses`. -/
+def splitNewPass : Pass := Pass.onUnordered "SplitNew" splitNews
+
 /-- Whether the class or array type named by a reference's tag `tag` (`refTag?`) is a subtype of
 `t`, given the array types `arrays` of the program (`LowerComposites.arrayTypes`). -/
 def tagIsSubtype (prog : UnorderedProgram) (arrays : List LMonoTy) (tag : TypeName) (t : LMonoTy) :
@@ -180,7 +206,11 @@ def tagIsSubtype (prog : UnorderedProgram) (arrays : List LMonoTy) (tag : TypeNa
 
 /-- The program with `noObject` admitted: `$TypeTag` gains the tag `noObjectTag`, and each class
 constraint the case of `noObject`, since the interpreter assumes a class's constraint of the
-class's values, which a reference that refers to no object is too. -/
+class's values, which a reference that refers to no object is too. The constrained types of the
+array types (`Sem.isArrayName`) are dropped: the interpreter checks an array's reference where a
+command reads it (a reference to no object stops the run), and runs a type test against an array
+type on the reference's tag, which a test of the array type's constraint with the case of
+`noObject` would answer `true` for `noObject`. -/
 def withNoObject (prog : UnorderedProgram) : UnorderedProgram :=
   let tag : LConstr Unit := { name := ⟨LowerComposites.tagCtor noObjectTag, ()⟩, args := [] }
   let admit (c : ConstrainedDecl) : Expr :=
@@ -191,7 +221,7 @@ def withNoObject (prog : UnorderedProgram) : UnorderedProgram :=
       if d.name == LowerComposites.typeTagTy then
         { d with constrs := d.constrs ++ [tag], constrs_ne := by simp }
       else d
-    constrained := prog.constrained.map fun c =>
+    constrained := (prog.constrained.filter (!Sem.isArrayName ·.name)).map fun c =>
       if (prog.findComposite? c.name).isSome then { c with constraint := admit c } else c }
 
 /-- `withNoObject` as a pass, which the interpreter runs after the composite lowering. -/

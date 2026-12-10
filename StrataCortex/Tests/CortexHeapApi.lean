@@ -92,6 +92,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function Node$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
 function Field.id<T> (f : Field T) : FieldId;
@@ -106,6 +111,8 @@ function Locs.none () : Locs;
 function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
 function Node.value () : Field int;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
 axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==> Heap.allocated(h1, o);
@@ -127,8 +134,6 @@ spec {
   }
   $entry: {
     var $c0 : Ref;
-    assume [constraint_Node_0]: $c0 == Null || Ref.tag($c0) == Node$Tag;
-    assume [allocated]: $c0 == Null || Heap.allocated($heap, $c0);
     var $c1 : int;
     goto $start;
   }
@@ -205,6 +210,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function A$Tag () : Tag;
 function B$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
@@ -220,6 +230,8 @@ function Locs.none () : Locs;
 function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
 function A.v () : Field int;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Ref.tag_axiom_0]: !(A$Tag == B$Tag);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
@@ -231,7 +243,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A_0]: a == Null || (Ref.tag(a) == A$Tag || Ref.tag(a) == B$Tag);
+    assume [constraint_A_0]: !(a == Null) && (Ref.tag(a) == A$Tag || Ref.tag(a) == B$Tag) && Heap.allocated($heap, a);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -247,9 +259,7 @@ spec {
     goto $entry;
   }
   $entry: {
-    var $c0 : Ref;
-    assume [constraint_B_1]: $c0 == Null || Ref.tag($c0) == B$Tag;
-    assume [allocated]: $c0 == Null || Heap.allocated($heap, $c0);
+    var b : Ref;
     goto $start;
   }
   $dispatch_default$vd1: {
@@ -266,9 +276,9 @@ spec {
   }
   $start: {
     $heap$new := $heap;
-    call Heap.new(inout $heap$new, B$Tag, out $c0);
+    call Heap.new(inout $heap$new, B$Tag, out b);
     $heap := $heap$new;
-    $heap$obj := $c0;
+    $heap$obj := b;
     $heap := Heap.write($heap, $heap$obj, A.v, 5);
     goto $dispatch_test$vd3;
   }
@@ -286,7 +296,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A_0]: self == Null || (Ref.tag(self) == A$Tag || Ref.tag(self) == B$Tag);
+    assume [constraint_A_0]: !(self == Null) && (Ref.tag(self) == A$Tag || Ref.tag(self) == B$Tag) && Heap.allocated($heap, self);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -313,7 +323,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_B_0]: self == Null || Ref.tag(self) == B$Tag;
+    assume [constraint_B_0]: !(self == Null) && Ref.tag(self) == B$Tag && Heap.allocated($heap, self);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -398,6 +408,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function Tag$user$Tag () : Tag;
 function TaggedBox$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
@@ -412,6 +427,8 @@ function Locs.mem (L : Locs, o : Ref, k : FieldId) : bool;
 function Locs.none () : Locs;
 function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Ref.tag_axiom_0]: !(Tag$user$Tag == TaggedBox$Tag);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
@@ -423,7 +440,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Tag$user_0]: a == Null || (Ref.tag(a) == Tag$user$Tag || Ref.tag(a) == TaggedBox$Tag);
+    assume [constraint_Tag$user_0]: !(a == Null) && (Ref.tag(a) == Tag$user$Tag || Ref.tag(a) == TaggedBox$Tag) && Heap.allocated($heap, a);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -501,6 +518,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function Cell$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
 function Field.id<T> (f : Field T) : FieldId;
@@ -515,6 +537,8 @@ function Locs.none () : Locs;
 function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
 function Cell.v () : Field int;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
 axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==> Heap.allocated(h1, o);
@@ -525,7 +549,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Cell_0]: c == Null || Ref.tag(c) == Cell$Tag;
+    assume [constraint_Cell_0]: !(c == Null) && Ref.tag(c) == Cell$Tag && Heap.allocated($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -607,6 +631,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function Node$Tag () : Tag;
 function Cell$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
@@ -623,6 +652,8 @@ function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
 function Cell.v () : Field int;
 function Cell.n () : Field Ref;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Ref.tag_axiom_0]: !(Node$Tag == Cell$Tag);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
@@ -635,7 +666,7 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Cell_0]: c == Null || Ref.tag(c) == Cell$Tag;
+    assume [constraint_Cell_0]: !(c == Null) && Ref.tag(c) == Cell$Tag && Heap.allocated($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -648,23 +679,21 @@ spec {
   $entry: {
     var $c0 : int;
     var m : Ref;
-    assume [constraint_Node_1]: m == Null || Ref.tag(m) == Node$Tag;
-    assume [allocated]: m == Null || Heap.allocated($heap, m);
     goto $start;
   }
   $start: {
     $heap$obj := c;
     $c0 := Heap.read($heap, $heap$obj, Cell.v);
-    assume [constraint_nat_2]: int.ge($c0, 0);
+    assume [constraint_nat_1]: int.ge($c0, 0);
     y := $c0;
     $heap$obj := c;
     assume [allocated]: Heap.read($heap, $heap$obj, Cell.n) == Null || Heap.allocated($heap, Heap.read($heap, $heap$obj, Cell.n));
     m := Heap.read($heap, $heap$obj, Cell.n);
-    assume [constraint_Node_3]: m == Null || Ref.tag(m) == Node$Tag;
+    assume [constraint_Node_2]: !(m == Null) && Ref.tag(m) == Node$Tag && Heap.allocated($heap, m);
     goto $return;
   }
   $return: {
-    assert [constraint_nat_4]: int.ge(y, 0);
+    assert [constraint_nat_3]: int.ge(y, 0);
     return;
   }
 };
@@ -728,6 +757,11 @@ datatype $Box {
   $NoBox()
 };
 function Null () : Ref;
+function $Ref.composite (r : Ref) : Ref;
+function $Ref.value (r : Ref) : Ref requires !(r == Null);
+   {
+  $Ref.composite(r)
+}
 function Node$Tag () : Tag;
 function Ref.tag (o : Ref) : Tag;
 function Field.id<T> (f : Field T) : FieldId;
@@ -742,6 +776,8 @@ function Locs.none () : Locs;
 function Locs.at (p : Ref, k : FieldId) : Locs;
 function Locs.object (p : Ref) : Locs;
 function Node.k () : Field int;
+axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
+axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
 axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { Heap.allocated(h, Null) }
   !(Heap.allocated(h, Null));
 axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==> Heap.allocated(h1, o);
@@ -752,11 +788,12 @@ spec {
   free ensures [Heap.closed]: Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Node_0]: c == Null || Ref.tag(c) == Node$Tag;
+    assume [constraint_Node_0]: !(c == Null) && Ref.tag(c) == Node$Tag && Heap.allocated($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
     var $heap$new : Heap;
+    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -764,8 +801,6 @@ spec {
   }
   $entry: {
     var $c0 : Ref;
-    assume [constraint_Node_1]: $c0 == Null || Ref.tag($c0) == Node$Tag;
-    assume [allocated]: $c0 == Null || Heap.allocated($heap, $c0);
     goto $start;
   }
   $start: {
@@ -773,6 +808,7 @@ spec {
     $heap$new := $heap;
     call Heap.new(inout $heap$new, Node$Tag, out $c0);
     $heap := $heap$new;
+    $heap$obj := $c0;
     assert [assert_1]: g == 1;
     assert [assert_2]: !($c0 == c);
     goto $return;
@@ -811,7 +847,8 @@ procedure fresh(c: Node)
 };
 #end
 
--- The Core program of `fresh` verifies: the allocation keeps `g`, and the new object is not `c`.
+-- The Core program of `fresh` verifies: the allocation keeps `g`, the new object is not `c`, and
+-- the check that the local `a`, declared without a value, is set before it is read passes.
 /--
 info: assert_1: ✅ pass
 assert_2: ✅ pass
@@ -836,7 +873,8 @@ procedure fresh(c: Node)
 
 -- A goal with a counterexample fails on the route with its options: one that does not mention
 -- the heap, one over a field of type `int` written before, and one over a field of a reference
--- type, which the axiom of `Heap.closed` at the field is about.
+-- type, which the axiom of `Heap.closed` at the field is about. The check that the local which
+-- holds `c#n`, declared without a value, is set before it is read passes.
 /--
 info: assert_0: ❌ fail
 assert_2: ❌ fail

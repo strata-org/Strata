@@ -99,13 +99,15 @@ lower the Cortex features that Core does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
-/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: the casts
+/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: a `new` with
+initializers split into its allocation and its field writes (`splitNewPass`), the casts
 after field and element reads, and the typed temporaries before writes (`FieldCasts`), the witnesses
 of the constrained fields of a new object or array (`witnessWritesPass`), the admission of
 `noObject` (`noObjectPass`), then the globals. The interpreter runs the heap commands on the heap in
 its state. -/
 def interpreterPasses : List Pass :=
-  [Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass, LowerGlobals.pass]
+  [splitNewPass, Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass,
+    LowerGlobals.pass]
 
 /-- The Cortex type checker as a pass, on Cortex before the composite lowering
 (`TypeCheck.Form.source`): it refuses a variable declared at two types, and annotates each
@@ -136,13 +138,21 @@ refuse the program. -/
 private def loweringFrontPasses : List Pass :=
   sharedFrontPasses false ++ [internalNamesPass, typeCheckPass, LowerCompositesRef.pass]
 
-/-- The route-specific passes for references and the heap, through constrained-type lowering. -/
+/-- The constrained-type lowering of the route over the heap API, whose classes stay declared until
+the translation to Core skips them: `LowerCTE.runSkippingClasses` on the constraints the relation
+checks (`Sem.semConstrained`), so the constraint of each class gets the conjunct that its value is
+allocated in `$heap`; type tests read the constraints without that conjunct (`LowerCTE.testDecl`),
+as the relation does. -/
+def lowerCTEKeepingClasses : Pass := Pass.onUnordered "LowerCTE" fun Γ =>
+  LowerCTE.runSkippingClasses { Γ with constrained := Sem.semConstrained Γ }
+
+/-- The route-specific passes for references and the heap, through constrained-type lowering. On
+every route the classes stay declared, and the translation to Core skips them. -/
 private def heapRoutePasses : HeapRoute → List Pass
   | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass]
-  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
-      HeapExplicit.dropComposites]
-  | .heapApi => [ExposeRef.pass, HeapExplicit.pass, HeapExplicit.dropComposites,
-      LowerGlobals.pass, LowerCTE.pass]
+  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass]
+  | .heapApi => [LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
+      HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses]
 
 /-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
 field types, so that route introduces no dynamic values to lower. -/

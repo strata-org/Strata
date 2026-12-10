@@ -55,7 +55,7 @@ the output from a related state, to a related state, with a safe exception. -/
     GlobalsRef Γ rv → GlobalsAnn Γ ann → CallCmdTyped Γ ann c →
     ∃ s₁' evs', EvalIRCmd (Program.unordered Γ').ctx s' c s₁' evs' ∧
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
-      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v
+      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v refTy
 
 /-- A virtual call dispatches to one of the procedures it may dispatch to. -/
 theorem dispatch_mem (Γ : UnorderedProgram) (o m : String) (ty : LMonoTy) :
@@ -99,13 +99,15 @@ theorem cmd_call {Γ Γ' : UnorderedProgram} {f : Fac} {s s₁ : CState}
 (`CallGoal`), is a command simulated by itself. -/
 theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {s s₁ : CState}
     {lhs : List Core.Expression.Ident} {owner meth : String} {r : Expr} {rs : List Expr}
-    {md : MD} {v : SemValue} {t : TypeName} {evs : Trace Core.Expression}
+    {md : MD} {v : SemValue} {t : LMonoTy} {evs : Trace Core.Expression}
     (hv : ceval (Program.unordered Γ).ctx s.env.factory s.env.store r = some v)
-    (ht : semDynType (Program.unordered Γ).ctx s.env.factory v = some t)
-    (ih : CallGoal Γ Γ' f s lhs ((Program.unordered Γ).ctx.dispatch owner meth (tcon t)) (r :: rs)
+    (ht : semDynTy (Program.unordered Γ).ctx s.env.factory v = some t)
+    (ih : CallGoal Γ Γ' f s lhs ((Program.unordered Γ).ctx.dispatch owner meth t) (r :: rs)
       md s₁ evs) :
     CmdGoal Γ Γ' f s (.virtualCall lhs owner meth (r :: rs) md) s₁ evs := by
   intro _ ann ts rv s' hs hse hts hoff hgr hga hty
+  have hf : s.env.factory = f := hs.safe.1
+  subst hf
   obtain ⟨hlhs, hargs⟩ := vcallOff hoff
   obtain ⟨s₁', evs', hc, htr, hs₁, hvs⟩ := ih ann ts rv s' hs hse hts hlhs hargs hgr hga
     (hty _ (dispatch_mem _ _ _ _))
@@ -116,10 +118,10 @@ theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     rw [show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
       funext e; unfold eraseExpr; rw [ctx_eraseMono]]
     exact eval_offHeap (hargs r (.head _)) hs.rel.offHeap
-  have hdt : semDynType (Program.unordered Γ').ctx s'.env.factory v = some t := by
-    rw [semDynType_lowered hrun, hs.rel.factory]; exact ht
+  have hdt : semDynTy (Program.unordered Γ').ctx s'.env.factory v = some t := by
+    rw [semDynTy_lowered hrun, hs.rel.factory]; exact ht
   have hc' : CallProc (Program.unordered Γ').ctx s' lhs
-      ((Program.unordered Γ').ctx.dispatch owner meth (tcon t)) (r :: rs) md s₁' evs' := by
+      ((Program.unordered Γ').ctx.dispatch owner meth t) (r :: rs) md s₁' evs' := by
     rw [dispatch_lowered hrun]; exact hc
   exact ⟨s₁', evs', .virtualCall (hce.trans hv) hdt hc', htr, hs₁, hvs⟩
 

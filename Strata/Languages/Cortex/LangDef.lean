@@ -35,30 +35,6 @@ public section
 
 /-! ## Variables of a body -/
 
-/-- The expressions a command evaluates. -/
-@[expose] def _root_.Cortex.IRCmd.exprs : IRCmd → List Expr
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
-  | .cmd _ | .new .. => []
-  | .readField _ o _ _ | .instanceOf _ o _ _ | .throw o _ => [o]
-  | .writeField o _ v _ => [o, v]
-  | .cast _ _ e _ _ => [e]
-  | .newArray _ _ len _ => [len]
-  | .readElem _ a i _ _ => [a, i]
-  | .writeElem a i v _ _ => [a, i, v]
-  | .arrayLength _ a _ => [a]
-  | .instanceOfComponent _ o a _ => [o, a]
-  | .call _ _ args _ | .virtualCall _ _ _ args _ => args
-  | .opaque _ _ _ keys _ => keys.map (·.1)
-
-/-- The variables a command updates, which must be defined before it runs. -/
-@[expose] def _root_.Cortex.IRCmd.updated : IRCmd → List Core.Expression.Ident
-  | .cmd (.set x _ _) | .new x _ _ | .readField x _ _ _ | .instanceOf x _ _ _ => [x]
-  | .cast x _ _ _ _ | .newArray x _ _ _ | .readElem x _ _ _ _ | .arrayLength x _ _ => [x]
-  | .instanceOfComponent x _ _ _ | .opaque x .. => [x]
-  | .call lhs .. | .virtualCall lhs .. => lhs
-  | _ => []
-
 /-- The variables a command declares. -/
 @[expose] def _root_.Cortex.IRCmd.declared : IRCmd → List Core.Expression.Ident
   | .cmd (.init x ..) => [x]
@@ -112,9 +88,9 @@ context `Γ`: the evaluator is well formed, the store holds only values, the fac
 lawful model of the references and of the heap API, every procedure body has distinct
 inputs, distinct outputs and a well-formed handler table, the entry body's handler table is
 well formed, every variable the entry body uses and does not declare is defined, every
-variable it declares is undefined, the store binds each global and each parameter of a procedure whose body is the entry body only to a
-value of its declared type, the store binds the heap the run starts from, a well-tagged heap,
-under `$entryHeap`, every reference input of the entry frame holds a reference, and the store
+variable it declares is undefined, the store binds each global and each parameter of a
+procedure whose body is the entry body only to a value of its declared type, the store binds
+the heap the run starts from, a well-tagged heap, under `$entryHeap`, every reference input of the entry frame holds a reference, and the store
 binds no other name with a reserved prefix. -/
 structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWFParams)
     (fr : Frame) (ρ : Imperative.Env Core.Expression) : Prop
@@ -184,22 +160,23 @@ after a normal return the entry's postconditions are asserted, reading the initi
 
 `cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every reference of a run, nested ones
 in datatype values included, is `Null` or allocated, for a run that starts with such references
-(`SafeStart`). The invariant follows from the premises of the relation's writes, which step only
-with such values. `eval_safe` (`SafeRefsProps.lean`) proves that those premises cut no
-evaluation of an expression that passes `exprSafeOps`, in a model whose destructors project
-(`DataModel`): such an expression evaluates, from a store of safe values, to a safe value. The
-check reads the factory's declarations, since evaluation types an operator by its annotation
-only. It refuses the operators that may build a reference out of nothing: `Obj`, every other
-function whose result sort is `Ref` or a datatype sort and that is no constructor or destructor
-it admits, the destructors of datatypes with several constructors, and the datatype literals.
-A destructor applied to a value built by another constructor has no value fixed by the
-model. -/
+(`SafeStart`), but an object a nondeterministic write chose, whose class constraint, checked
+after the write, assumes its reference allocated. The invariant follows from the premises of the
+relation's writes, which step only with such values. `eval_safe` (`SafeRefsProps.lean`) proves
+that those premises cut no evaluation of an expression that passes `exprSafeOps`, in a model
+whose destructors project (`DataModel`): such an expression evaluates, from a store of safe
+values, to a safe value. The check reads the factory's declarations, since evaluation types an
+operator by its annotation only. It refuses the operators that may build a reference or a class
+value out of nothing: `Ref.composite`, every other function whose result sort is `Ref`,
+`Composite` or a datatype sort and that is no constructor or destructor it admits, the
+destructors of datatypes with several constructors, and the datatype literals. A destructor
+applied to a value built by another constructor has no value fixed by the model. -/
 
-/-- The sort `s` holds no reference that `SafeRef` checks, nor do the results of a function of
-sort `s`: after its arrows, it is neither `Ref` nor a datatype sort (`IsDataSort`). -/
+/-- The sort `s` holds no reference that `SafeRef` checks, nor do the results of a function of sort
+`s`: after its arrows, it is neither `Ref` nor `Composite` nor a datatype sort (`IsDataSort`). -/
 @[expose] def TrivSort : LSort → Bool
   | .tcons "arrow" [_, b] => TrivSort b
-  | s => !IsDataSort s && decide (s.toMonoTy ≠ refTy)
+  | s => !IsDataSort s && decide (s.toMonoTy ≠ refTy) && decide (s.toMonoTy ≠ compositeTy)
 
 /-- The constructor `c` annotated `ty`: `c` is a constructor whose result is a datatype sort, and
 `ty` is `c`'s type at the instance that maps `c`'s type parameters to the arguments of the result

@@ -12,7 +12,8 @@ meta import StrataTest.Languages.Cortex.CleanupHelpers
 
 `LowerCompositesRef` followed by `ConcretizeRef` gives the same program as
 `LowerComposites.run`: the same constrained types, datatypes, opaque types,
-functions, globals and procedures, on programs with classes, inheritance, arrays
+functions, globals and procedures, but for the constrained types of the array types that only
+`LowerCompositesRef` declares, on programs with classes, inheritance, arrays
 of values and of references, covariant arrays, array parents, `$Any…` types and
 type tests.
 -/
@@ -46,13 +47,16 @@ meta def fingerprint (p : UnorderedProgram) (includeTypes := false) : String :=
     p.procedures.map fun pr =>
       s!"{pr.name}: {repr (pr.requires.map (·.cond))} | {repr (pr.ensures.map (·.cond))}"
 
-/-- `ok` when the two lowerings agree on `p`, and the first difference otherwise. -/
+/-- `ok` when the two lowerings agree on `p`, and the first difference otherwise. The constrained
+types of the array types (`Sem.isArrayName`), which only `LowerCompositesRef` declares, are left
+out of the comparison. -/
 meta def compareSplit (p : Except String UnorderedProgram) : String :=
   match p with
   | .error e => s!"no program: {e}"
   | .ok p =>
     match LowerComposites.run p, LowerCompositesRef.run p >>= ConcretizeRef.run with
     | .ok a, .ok b =>
+      let b := { b with constrained := b.constrained.filter (!Sem.isArrayName ·.name) }
       if fingerprint a true == fingerprint b true then "ok"
       else s!"differ:\n{fingerprint a true}\n---\n{fingerprint b true}"
     | .error e, _ => s!"old fails: {e}"
@@ -140,15 +144,31 @@ info: new fails: the program uses '$Composite', a name of the internal reference
 #guard_msgs in
 #eval IO.println (compareSplit (.ok sameConcreteArrays))
 
-/-! The intermediate program states the class constraints over the internal `$Ref`. -/
+/-! The intermediate program states the class constraints over the internal `$Composite`. -/
 
 /--
-info: A : Lambda.LTy.forAll [] (Lambda.LMonoTy.tcons "$Ref" []) | $composite | $composite == $Null || ($Ref.tag($composite) == $Tag.A || $Ref.tag($composite) == $Tag.B || $Ref.tag($composite) == $Tag.C || $Ref.tag($composite) == $Tag.Array$B || $Ref.tag($composite) == $Tag.Array$$Ref || $Ref.tag($composite) == $Tag.Array$int) | true | -
+info: A : Lambda.LTy.forAll [] (Lambda.LMonoTy.tcons "$Composite" []) | $composite | $Composite.tag($composite) == $Tag.A || $Composite.tag($composite) == $Tag.B || $Composite.tag($composite) == $Tag.C || $Composite.tag($composite) == $Tag.Array$B || $Composite.tag($composite) == $Tag.Array$$Composite || $Composite.tag($composite) == $Tag.Array$int | true | -
 -/
 #guard_msgs (whitespace := lax) in
 #eval match LowerCompositesRef.run handBuilt with
   | .ok p => IO.println ((fingerprint p).splitOn "\n").head!
   | .error e => IO.println e
+
+-- No pass of the concrete route declares or uses a reference: after `LowerCompositesRef` and
+-- after `ConcretizeRef`, no name is `$Ref`, `$Null` or starts with `$Ref.`.
+/-- info: ok -/
+#guard_msgs in
+#eval IO.println <|
+  let refName (n : String) : Bool := n == "$Ref" || n == "$Null" || n.startsWith "$Ref."
+  let names (p : UnorderedProgram) : List String :=
+    ProgramNames.declared p ++ ProgramNames.used p
+  match LowerCompositesRef.run handBuilt with
+  | .error e => e
+  | .ok p => match ConcretizeRef.run p with
+    | .error e => e
+    | .ok q => match (names p ++ names q).find? refName with
+      | some n => s!"the program names '{n}'"
+      | none => "ok"
 
 /-! The pass refuses a program that declares a name of the internal reference vocabulary. -/
 
@@ -174,6 +194,13 @@ info: "the program declares '$Tag.A', a name of the internal reference vocabular
 #guard_msgs in
 #eval refResult { oneClass "A" with
   functions := [LowerCompositesRef.opaqueFunc "$Tag.A" [] .int] }
+
+/--
+info: "the program declares '$Composite.tag', a name of the internal reference vocabulary"
+-/
+#guard_msgs in
+#eval refResult { oneClass "A" with
+  functions := [LowerCompositesRef.opaqueFunc "$Composite.tag" [] .int] }
 
 /--
 info: "the program declares '$TypeTag', a name of the internal reference vocabulary"
@@ -270,8 +297,7 @@ info: "the program uses '$Null', a name of the internal reference vocabulary"
 #guard_msgs in
 #eval refResult { noClasses with constrained := [nullWitness] }
 
-/-! `ConcretizeRef` rewrites the reference vocabulary in postconditions too, and throws on a
-`$Null` that survives the composite lowering. -/
+/-! `ConcretizeRef` rewrites the tag vocabulary in postconditions too. -/
 
 /-- The postconditions of `ConcretizeRef` on the intermediate program of `handBuilt`, whose
 procedure gets the postcondition `cond`. -/
@@ -286,14 +312,13 @@ meta def concretePosts (cond : Expr) : String :=
 
 /-- info: [$Composite..typeTag!(x) == B$TypeTag] -/
 #guard_msgs in
-#eval IO.println (concretePosts (.eq Core.coreLoc (mkCall "$Ref.tag" [mkFvar "x"]) (mkOp "$Tag.B")))
+#eval IO.println
+  (concretePosts (.eq Core.coreLoc (mkCall "$Composite.tag" [mkFvar "x"]) (mkOp "$Tag.B")))
 
-/-- info: internal error: '$Null' survives the composite lowering -/
-#guard_msgs in
-#eval IO.println (concretePosts (.eq Core.coreLoc (mkFvar "x") (mkOp "$Null")))
-
--- A class constraint without its null case is refused the same way.
-/-- info: internal error: '$Null' survives the composite lowering -/
+-- A class constraint over `$Composite` has no null case, so the program passes the check.
+/--
+info: ok
+-/
 #guard_msgs in
 #eval IO.println <| match LowerCompositesRef.run handBuilt with
   | .error e => e

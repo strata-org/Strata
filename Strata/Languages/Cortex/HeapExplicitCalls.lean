@@ -62,9 +62,11 @@ theorem runs_simulate {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   obtain ⟨fr', hlf, rfl⟩ := lowerEntry_eq hst
   refine ⟨fun cfg trace htr => ?_, fun ρ' trace htr => ?_, output_initWF hrun
     (run_fieldsDotFree hrun) (run_constraintsClosed hrun) params hheap hlf hfr.frame hρ hwf⟩
-  · obtain ⟨-, -, -, -, cfg', trace', h1, h2, -⟩ := frame_sim hrun hst hfr hρ hwf htr
+  · obtain ⟨-, -, -, -, cfg', trace', h1, h2, -⟩ :=
+      frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
     exact ⟨cfg', trace', h1, h2⟩
-  · obtain ⟨_, _, _, _, cfg', trace', h1, h2, h3⟩ := frame_sim hrun hst hfr hρ hwf htr
+  · obtain ⟨_, _, _, _, cfg', trace', h1, h2, h3⟩ :=
+      frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
     cases cfg' <;> simp only [ProcRel] at h3
     exact ⟨_, trace', h1, h3, h2⟩
 

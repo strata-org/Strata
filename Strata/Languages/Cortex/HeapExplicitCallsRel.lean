@@ -25,8 +25,9 @@ input's checks (`PostOK`).
 
 ## Key definitions
 
-- `ChkCmd`, `PredOff`: a check of a constraint, and the fact that the predicates of constrained
-  types name no variable with the prefix `$heap`.
+- `ExprHeapRead`, `ChkCmd`, `PredOff`: an expression that names, of the names with the prefix
+  `$heap`, only `$heap`; a check of a constraint; and the fact that the predicates of the
+  relation's constrained types name only `$heap` of those names.
 - `FrameRel`, `bodyTemps`, `SRel`, `Rest`, `PostOK`, `CfgRel`, `ProcRel`.
 -/
 
@@ -36,15 +37,23 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
-/-- A check: an assertion or an assumption whose erased condition names no variable with the
-prefix `$heap`. -/
+/-- Every free variable of the expression `e` is `$heap` or has no prefix `$heap`. -/
+@[expose] def ExprHeapRead (e : Expr) : Prop :=
+  ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar
+
+/-- A check: an assertion or an assumption whose erased condition names, of the names with the
+prefix `$heap`, only `$heap` (`ExprHeapRead`). -/
 @[expose] def ChkCmd (Γ : UnorderedProgram) (c : IRCmd) : Prop :=
   ∃ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.assume l e md)) ∧
-    ExprOffHeap (eraseExpr Γ e)
+    ExprHeapRead (eraseExpr Γ e)
 
-/-- The predicate of a constrained type of `Γ` on an expression whose erasure names no variable
-with the prefix `$heap` names none once erased. -/
+/-- On an expression whose erasure names no variable with the prefix `$heap`, the predicate of a
+constrained type of the relation (`semConstrained`) names, of those, only `$heap` once erased,
+and the predicate of a constrained type of `Γ` names none once erased. -/
 @[expose] def PredOff (Γ : UnorderedProgram) : Prop :=
+  (∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
+    pred (semConstrained (Program.unordered Γ).ctx) n e b = some p →
+    ExprOffHeap (eraseExpr Γ e) → ExprHeapRead (eraseExpr Γ p)) ∧
   ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
     ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p)
 
@@ -137,15 +146,15 @@ theorem conjoin_freeVars : ∀ (es : List Expr) {p : Expr}, conjoin es = some p 
   | e :: es, p, h => by
     simp only [conjoin, Option.some.injEq] at h
     subst h
-    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ (l.foldl (fun acc x =>
-        mkCall "Bool.And" [acc, x]) acc).freeVars, x ∈ acc.freeVars ∨ ∃ e ∈ l, x ∈ e.freeVars := by
+    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ (l.foldl mkAnd acc).freeVars,
+        x ∈ acc.freeVars ∨ ∃ e ∈ l, x ∈ e.freeVars := by
       intro acc l
       induction l generalizing acc with
       | nil => intro x hx; exact .inl hx
       | cons a l ih =>
         intro x hx
         rcases ih _ x hx with h | ⟨e', he', hx'⟩
-        · simp only [mkCall, mkApp, mkOp, List.foldl_cons, List.foldl_nil, LExpr.freeVars,
+        · simp only [mkAnd, mkApp, List.foldl_cons, List.foldl_nil, LExpr.freeVars,
             List.nil_append, List.mem_append] at h
           rcases h with h | h
           · exact .inl h
@@ -156,27 +165,70 @@ theorem conjoin_freeVars : ∀ (es : List Expr) {p : Expr}, conjoin es = some p 
     · exact ⟨e, .head _, h⟩
     · exact ⟨e', .tail _ he', hx'⟩
 
-/-- The predicates of the constrained types of a program the pass accepts name no variable with
-the prefix `$heap` on an expression that names none. -/
+/-- The free variables of a constraint conjoined with the allocation of the value of a class
+(`compositeAllocT`) are the constraint's, `$heap`, and the binder. -/
+theorem freeVars_classAlloc (a : Expr) (base : LTy) (b : String) :
+    ∀ y ∈ (andT a (compositeAllocT base (mkFvar b))).freeVars,
+      y ∈ a.freeVars ∨ y.1 = ident heapVar ∨ y.1.name = b := by
+  intro y hy
+  simp only [andT, compositeAllocT, allocatedT, apiCall, mkApp, mkCall, mkOp, mkFvar,
+    WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr, List.foldl_cons, List.foldl_nil,
+    LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton] at hy
+  split at hy <;> rcases hy with h | h | h <;>
+    simp_all [LExpr.freeVars, ident, heapVar, readHeapVar]
+
+/-- The predicates of the constrained types of the relation of a program the pass accepts name,
+of the names with the prefix `$heap`, only `$heap`, and those of its constrained types none, on an
+expression that names none. -/
 theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : PredOff Γ := by
-  intro n e b p hp he x ty hx
+  have hraw : ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
+      ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p) := by
+    intro n e b p hp he x ty hx
+    simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
+    obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
+    obtain ⟨a, ha, hya⟩ := conjoin_freeVars _ hp _ hy
+    obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+    obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
+    simp only at hae
+    subst hae
+    rcases substFvars_freeVars _ _ _ hya with ⟨h, -⟩ | ⟨q, hq, hx'⟩
+    · exact run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hc,
+        List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (by
+          simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+          exact ⟨(y, ty'), h, rfl⟩), rfl⟩⟩))
+    · simp only [List.mem_singleton] at hq
+      subst hq
+      exact he y (ty'.map (eraseMono Γ)) (by
+        simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map]
+        exact ⟨(y, ty'), hx', rfl⟩)
+  refine ⟨fun n e b p hp he x ty hx => ?_, hraw⟩
   simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
   obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
   obtain ⟨a, ha, hya⟩ := conjoin_freeVars _ hp _ hy
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
-  obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
+  obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases substFvars_freeVars _ _ _ hya with ⟨h, -⟩ | ⟨q, hq, hx'⟩
-  · exact run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hc,
-      List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (by
-        simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-        exact ⟨(y, ty'), h, rfl⟩), rfl⟩⟩))
+  rcases substFvars_freeVars _ _ _ hya with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
+  · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+    have hoff : (y, ty') ∈ c₀.constraint.freeVars → ¬ pfx.isPrefixOf y.name := fun h =>
+      run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, hc₀,
+        List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (by
+          simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+          exact ⟨(y, ty'), h, rfl⟩), rfl⟩⟩))
+    dsimp only at h hl
+    split at h
+    · rename_i hk
+      rcases freeVars_classAlloc _ _ _ _ h with h | h | h
+      · exact .inl (hoff h)
+      · exact .inr h
+      · simp only at h; simp [hk, List.lookup, h] at hl
+    · exact .inl (hoff h)
   · simp only [List.mem_singleton] at hq
     subst hq
-    exact he y (ty'.map (eraseMono Γ)) (by
+    refine .inl (he y (ty'.map (eraseMono Γ)) (by
       simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map]
-      exact ⟨(y, ty'), hx', rfl⟩)
+      exact ⟨(y, ty'), hx', rfl⟩))
 
 /-- A constraint check on an expression whose erasure names no variable with the prefix
 `$heap` is a check that names none, when the predicates name none (`PredOff`). -/
@@ -188,7 +240,7 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
   split at hc
   · cases hc
   · rename_i q hq
-    have hq' := hp t e assert q hq he
+    have hq' := hp.1 t e assert q hq he
     split at hc <;> simp only [List.mem_singleton] at hc <;> subst hc
     · exact ⟨_, _, _, .inl rfl, hq'⟩
     · exact ⟨_, _, _, .inr rfl, hq'⟩
@@ -196,6 +248,7 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
 /-- The temporaries of the lowering of the body `b`, with their types. -/
 @[expose] def bodyTemps (Γ : UnorderedProgram) (b : Body) : List (String × LMonoTy) :=
   (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap (temps Γ)).eraseDups
+
 
 /-- The output's frame `fr'` runs the lowering of the body of the input's frame `fr`, with the
 reference inputs `refIns` and reference parameters `refPars`: it has the input's `throws`
@@ -249,8 +302,9 @@ and assertions. -/
 
 /-- The remaining commands `rest` of the input's block and `rest'` of the output's: each command
 of the input with its checks for the constrained variables `vars`, and its lowering with the
-checks for `vars'`, a call followed by checks the output shares once the call steps; each
-lowered command and call of the input satisfies `K`. -/
+checks for `vars'`, a call followed by checks the output shares once the call steps, or once a call of the unwrap
+of a nullable reference fails its precondition; each
+lowered command, allocation, call and throw of the input satisfies `K`. -/
 inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String))
     (ts : List (String × LMonoTy)) (rv : List String) (K : IRCmd → Prop) :
     List IRCmd → List IRCmd → Prop where
@@ -261,19 +315,23 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
       lowerCmd Γ rv c₀ = .ok cs → Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (checkedCmd (Program.unordered Γ).ctx vars c₀ ++ rest)
         (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
-  | new {x c md rest rest'} : ¬ pfx.isPrefixOf x.name → (newVar, heapTy) ∈ ts →
+  | new {x c inits md cs rest rest'} : K (.new x c inits md) → ¬ pfx.isPrefixOf x.name →
+      (newVar, heapTy) ∈ ts → (objVar, refTy) ∈ ts → CmdOff Γ (.new x c inits md) →
+      lowerCmd Γ rv (.new x c inits md) = .ok cs →
+      (∀ rd ∈ newFields Γ c, ∀ e, inits.lookup rd.1 = some e →
+        ∀ y ty, (y, ty) ∈ (eraseExpr Γ e).freeVars → ¬ pfx.isPrefixOf y.name ∧ y ≠ x) →
       Rest Γ Γ' vars vars' ts rv K rest rest' →
-      Rest Γ Γ' vars vars' ts rv K (.new x c md :: rest)
-        ([setTo newVar (mkFvar heapVar) md,
-          .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
-          setTo heapVar (mkFvar newVar) md].flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++
-          rest')
+      Rest Γ Γ' vars vars' ts rv K (.new x c inits md :: rest)
+        (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
   | call {c post post' rest rest'} : K c → CallCmd c → CmdOff Γ c → (∀ c ∈ post, ChkCmd Γ c) →
       (∀ s s₁ evs, EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs → post' = post) →
+      (∀ lhs args md, c = .call lhs nullableValueName args md → post' = post) →
       Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (c :: post ++ rest) (c :: post' ++ rest')
-  | throw {e md rest rest'} : CmdOff Γ (.throw e md) → Rest Γ Γ' vars vars' ts rv K rest rest' →
+  | throw {e md rest rest'} : K (.throw e md) → CmdOff Γ (.throw e md) →
+      Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (.throw e md :: rest) (.throw e md :: rest')
+
 
 /-- The commands of the body `b`. -/
 @[expose] def bodyCmds (b : Body) : List IRCmd := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
@@ -286,7 +344,7 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
 its lowering `fr'`: the CFGs of the frames (`Fr.cfg`), the same block, related states (`SRel`)
 whose input state records no exception but in a `raised` configuration, and in a block the
 remaining commands related (`Rest`), after checks of the input that the output runs too (`tl`)
-and before the output's commands `post` that follow them; the same exception. -/
+and before the output's commands `post` that follow them; the same exception, a reference. -/
 @[expose] def CfgRel (Γ Γ' : UnorderedProgram) (f : Fac) (refPars : List Core.Expression.Ident)
     (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : CConfig → CConfig → Prop
   | .atBlock cfg t s, .atBlock cfg' t' s' => cfg = fr.cfg (Program.unordered Γ).ctx ∧
@@ -304,7 +362,8 @@ and before the output's commands `post` that follow them; the same exception. -/
   | .returned s, .returned s' =>
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none
   | .raised s v, .raised s' v' => v' = v ∧
-      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ SafeRef f s.heap v
+      SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧
+        SafeRef f s.heap v ∧ IsOfTy f v refTy
   | _, _ => False
 
 /-- The input's procedure configuration `c` is related to the output's `c'`: running bodies in

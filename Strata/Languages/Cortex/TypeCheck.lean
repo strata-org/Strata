@@ -213,7 +213,13 @@ def checkBaseCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
 def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd → Except String IRCmd
   | .cmd c => do return .cmd (← checkBaseCmd F prog C tys c)
   | .cast x t e mode md => do return .cast x t (← annotateIn F prog C tys e (tys[x.name]?)) mode md
-  | .new x t md => return .new x t md
+  | .new x t is md => do
+    let is ← is.mapM fun (r, e) => do
+      let fty ← match prog.findField? r with
+        | some d => pure (some (← eraseTy F prog d.ty))
+        | none => pure none
+      return (r, ← annotateIn F prog C tys e fty)
+    return .new x t is md
   | .readField x o f md => do return .readField x (← annotateIn F prog C tys o (some F.handle)) f md
   | .writeField o f v md => do
     let fty ← match prog.findField? f with

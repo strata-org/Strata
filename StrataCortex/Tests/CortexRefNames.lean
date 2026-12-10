@@ -10,7 +10,7 @@ open StrataTest.Util
 open Strata
 
 /-! The composite lowering names its reference vocabulary internally (`$Ref`, `$Tag`, `$Null`,
-    `$Ref.tag`), so a program may use the heap API's names for its own declarations: a class
+    `$Composite.tag`), so a program may use the heap API's names for its own declarations: a class
     `Tag` and the constructor `Null` of the prelude's `NullableRef` run through the Cortex
     interpreter, and the Core program of the route to Core type-checks. -/
 

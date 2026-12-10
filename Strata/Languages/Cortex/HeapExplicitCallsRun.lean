@@ -83,11 +83,11 @@ theorem run_bodyNames {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p :
 theorem procFrame_ok {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
     (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {b b' : Body} (hb : p.body = some b)
     (hb' : p'.body = some b')
-    (hlow : lowerBody Γ (entryRefInputs Γ p) (refParams Γ p) b = .ok b') :
+    (hlow : lowerBody Γ (entryRefInputs Γ p) (refParams Γ p) b = .ok b') (hin : HeapInputOK Γ) :
     FrameOK Γ Γ' (entryRefInputs Γ p) (refParams Γ p) (declAnn Γ p b)
       (procFrame (Program.unordered Γ).ctx p b) (procFrame (Program.unordered Γ').ctx p' b') := by
   refine frameOK_of hrun hp hb rfl hlow hl.throws ?_ ?_ (fun c hc => exitChecks_chk hrun hp c hc)
-    (run_bodyNames hrun hp hb) fun _ h => h
+    (run_bodyNames hrun hp hb) (fun _ h => h) hin
   · exact procVars_lowered hrun hl.inputs hl.outputs hb hb' hlow
   · exact exitChecks_lowered hrun hl.inputs hl.outputs hl.md hb hb' hlow hp
 
@@ -96,7 +96,8 @@ frame (`CfgGoal`), is simulated by a run of the lowered body from a related entr
 runs the lowered body's entry block first. -/
 theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {p p' : Procedure} (hp : p ∈ Γ.procedures)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hin : HeapInputOK Γ) {p p' : Procedure}
+    (hp : p ∈ Γ.procedures)
     (hl : LoweredProc Γ p p') {b : Body} (hb : p.body = some b) {s₀ s₀' : CState}
     (he : EntryRel Γ f p s₀ s₀') {evs : Trace Core.Expression} {c₂ : CConfig}
     (ih : CfgGoal Γ Γ' f
@@ -111,7 +112,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       CfgRel Γ Γ' f (refParams Γ p) (declAnn Γ p b) (procFrame (Program.unordered Γ).ctx p b)
         (procFrame (Program.unordered Γ').ctx p' b') c₂ c₂' := by
   obtain ⟨b', hb', hlow⟩ := hl.bodySome b hb
-  have hok := procFrame_ok hrun hp hl hb hb' hlow
+  have hok := procFrame_ok hrun hp hl hb hb' hlow hin
   have hf : s₀.env.factory = f := he.safe.1
   have hf' : s₀'.env.factory = f := he.factory.trans hf
   have hpo := run_paramsOff hrun hp
@@ -151,7 +152,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
         | forAll vs m => cases vs <;> simp
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (he.inputs x hxi)
       refine ⟨v, (he.offHeap x (hpo.1 x hxi)).trans hv, he.refs b hb x.name hxr v hv,
-        he.safe.2.1 x v hv⟩
+        (he.safe.2.1 x v hv).ref (he.refs b hb x.name hxr v hv)⟩
     · cases hx
   rcases s₀' with ⟨⟨σ', f₀⟩, hpv, e'⟩
   rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀, e₀⟩
@@ -187,8 +188,8 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
 /-- A run of a body of the input to a normal return is simulated (`BodyGoal`). -/
 theorem body_returned {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {p : Procedure} {b : Body} {s₀ sE : CState}
-    {evs : Trace Core.Expression} (hb : p.body = some b)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hin : HeapInputOK Γ) {p : Procedure}
+    {b : Body} {s₀ sE : CState} {evs : Trace Core.Expression} (hb : p.body = some b)
     (htr : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
       (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
         b.cfg.entry s₀) evs (.returned sE))
@@ -197,7 +198,7 @@ theorem body_returned {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
         b.cfg.entry s₀) evs (.returned sE)) :
     BodyGoal Γ Γ' f p s₀ evs (.returned sE) := by
   intro p' s₀' hp hl he
-  obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hp hl hb he ih
+  obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hin hp hl hb he ih
   cases c₂' <;> simp only [CfgRel] at hc
   exact ⟨evs', _, .returned hb' htr', ht, b, hb, hc.1,
     (trace_safe hm htr he.safe he.exn.1).2.2⟩
@@ -205,8 +206,8 @@ theorem body_returned {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
 /-- A run of a body of the input to an exception is simulated (`BodyGoal`). -/
 theorem body_raised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {p : Procedure} {b : Body} {s₀ sE : CState}
-    {v : SemValue} {evs : Trace Core.Expression} (hb : p.body = some b)
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hin : HeapInputOK Γ) {p : Procedure}
+    {b : Body} {s₀ sE : CState} {v : SemValue} {evs : Trace Core.Expression} (hb : p.body = some b)
     (htr : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
       (.atBlock ((procFrame (Program.unordered Γ).ctx p b).cfg (Program.unordered Γ).ctx)
         b.cfg.entry s₀) evs (.raised sE v))
@@ -215,7 +216,7 @@ theorem body_raised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
         b.cfg.entry s₀) evs (.raised sE v)) :
     BodyGoal Γ Γ' f p s₀ evs (.raised sE v) := by
   intro p' s₀' hp hl he
-  obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hp hl hb he ih
+  obtain ⟨b', hb', c₂', evs', htr', ht, hc⟩ := body_core hrun hwf hm hin hp hl hb he ih
   cases c₂' <;> simp only [CfgRel] at hc
   obtain ⟨rfl, hs, hsv⟩ := hc
   exact ⟨evs', _, .raised hb' htr', ht, rfl, b, hb, hs, hsv,
@@ -235,7 +236,8 @@ through blocks, calls and handlers, is simulated by a run of the output in the f
 (`CfgGoal`): by mutual induction over commands, calls and bodies. -/
 theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {c c' : CConfig} {evs : Trace Core.Expression}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hin : HeapInputOK Γ) {c c' : CConfig}
+    {evs : Trace Core.Expression}
     (h : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
       c evs c') : CfgGoal Γ Γ' f c evs c' := by
   refine EvalIRCmd.rec_1
@@ -245,26 +247,28 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (motive_4 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-  iterate 6
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+  iterate 12
     · intros
       exact cmdGoal_noncall (fun _ _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
   · exact fun _ ih => cmd_call ih
   · exact fun hv ht _ ih => cmd_vcall hrun hv ht ih
-  · exact fun hfp habs hcf hss0 _ hnd hrd hrel hup hgb ih =>
-      callNormal_sim hrun hm hfp habs hcf hss0 hnd hrd hrel hup hgb ih
-  · exact fun hfp habs hcf hss0 _ hnd hgb hrd hrel hup ih =>
-      callRaised_sim hrun hm hfp habs hcf hss0 hnd hgb hrd hrel hup ih
+  · exact fun hfp habs hcf hss0 hnu _ hnd hrd hrel hup hgb ih =>
+      callNormal_sim hrun hm hfp habs hcf hss0 hnu hnd hrd hrel hup hgb ih
+  · exact fun hfp habs hcf hss0 hnu _ hnd hgb hrd hrel hup ih =>
+      callRaised_sim hrun hm hfp habs hcf hss0 hnu hnd hgb hrd hrel hup ih
   · exact fun hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hrel hup hgb =>
       callAbstract_sim hrun hm hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hrel hup hgb
-  · exact fun hb htr ih => body_returned hrun hwf hm hb htr ih
-  · exact fun hb htr ih => body_raised hrun hwf hm hb htr ih
+  · exact fun hb htr ih => body_returned hrun hwf hm hin hb htr ih
+  · exact fun hb htr ih => body_raised hrun hwf hm hin hb htr ih
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ _ _ ih ih' => ih.trans ih'
   · exact fun _ ih => ih
   · exact fun h hx hty hl hh ih => caught_goal hrun hwf hm h hx hty hl hh ih
   · exact fun h hx hty hl hh hth ih => throws_goal hrun hwf hm h hx hty hl hh hth ih
   · exact fun h hx hty hl hh hth ih => nothrows_goal hrun hwf hm h hx hty hl hh hth ih
+  · exact fun hp hi ha hn hpre hfl hy hst hw hu =>
+      unwrapNull_goal hrun hp hi ha hn hpre hfl hy hst hw hu
   · exact fun hl => fetch_goal hrun hl
   · exact fun h ih => normal_goal hrun hwf hm h rfl ih
   · exact fun hc => goto_goal hrun (b := true) hc

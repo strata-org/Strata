@@ -10,6 +10,8 @@ public import StrataLaurel.Implementation.MapStmtExpr
 public import StrataLaurel.Implementation.LaurelTypes
 public import StrataLaurel.Implementation.CoreDefinitionsForLaurel
 public import Strata.Languages.Cortex.Module
+public import Strata.Languages.Cortex.Semantics
+public import Strata.Languages.Cortex.Liveness
 import StrataLaurel.Implementation.FilterPrelude
 public import StrataCortex.Implementation.FunctionalizeCortex
 
@@ -525,7 +527,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
   | .New ref tyArgs =>
     unless tyArgs.isEmpty do unsupported src "generic composite allocation"
     let r ← freshTemp ⟨.UserDefined ref, src⟩ src
-    emit (.new ⟨r.text, ()⟩ ref.text md)
+    emit (.new ⟨r.text, ()⟩ ref.text [] md)
     return varNode r src
   | .IsType target ty =>
     let o ← expr target
@@ -1510,8 +1512,132 @@ private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
     | _ => n)) program
   return ({ model with refToDef }, program)
 
+/-! ## Atomic `new`
+
+A `new x C(f := e, …)` sets the fields it lists in one step, and leaves every other field with an
+arbitrary value of its type, as Laurel leaves a field that is not written (`Sem.listedFields`).
+`atomicNews` folds the writes `y#f := e` of the new object that follow its `new` in the block,
+through its copies `y := x`, into initializers, keeping the program's runs and the order of its
+checks and assumptions: the `new` moves down to the last of them, past assignments to a variable
+of a primitive type that do not name the object, assign no variable an initializer reads, and
+apply no function (`movable`); a copy whose target an initializer reads is not folded. -/
+
+namespace AtomicNew
+
+open Cortex.Sem (newFields)
+
+/-- The names a command reads or assigns. -/
+def cmdNames (c : IRCmd) : List String := Cortex.assignedNames c ++ Cortex.Liveness.cmdUses c
+
+/-- A primitive type, which no lowering gives a constraint: neither a constrained type, nor a
+class or array type, whose variables get the constraint of their allocation over the heap API. -/
+def plainTy : Core.Expression.Ty → Bool
+  | .forAll [] (.tcons n []) => ["bool", "int", "real", "string"].contains n
+  | _ => false
+
+/-- The variables of `p` whose every declaration, as a parameter or by an `init`, has a primitive
+type. -/
+def plainVars (p : Cortex.Procedure) : List String :=
+  let inits := p.body.elim [] fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap
+    fun | .cmd (.init x t _ _) => some (x, t) | _ => none
+  let ds := p.inputs ++ p.outputs ++ inits
+  (ds.filter (plainTy ·.2)).map (·.1.name) |>.filter fun n =>
+    !ds.any fun (y, t) => y.name == n && !plainTy t
+
+/-- Whether an assigned value is arbitrary or an expression that applies no function. -/
+def opFree : Imperative.ExprOrNondet Core.Expression → Bool
+  | .nondet => true
+  | .det e => (Lambda.LExpr.getOps e).isEmpty
+
+/-- A command that a `new` can be moved past, `plain` being the variables of the procedure that
+have a primitive type: an assignment to such a variable of an arbitrary value or of an expression
+that applies no function, to which no lowering attaches a constraint check, an assumption or a
+precondition check. The checks of the `new`'s initializers run at the `new`, so a command moved
+above it runs before them: every other command can check, assume or block (an assertion, an
+assumption, an assignment to a variable of a constrained, class or array type, a cast, a field
+access, a checked `new`, a call), and stays after them. -/
+def movable (plain : List String) : IRCmd → Bool
+  | .cmd (.init _ t e _) => plainTy t && opFree e
+  | .cmd (.set x e _) => plain.contains x.name && opFree e
+  | _ => false
+
+/-- The scan of the commands that follow a `new`. -/
+structure Scan where
+  /-- The new object's variable and its copies. -/
+  al : List String
+  /-- The variables of the procedure that have a primitive type (`plainVars`). -/
+  plain : List String := []
+  inits : List (FieldRef × Expr) := []
+  /-- The variables the initializers read. -/
+  vals : List String := []
+  /-- The commands before the last initializer or copy, which go before the `new`. -/
+  before : Array (Bool × IRCmd) := #[]
+  /-- The copies, which go after the `new`. -/
+  copies : Array (Bool × IRCmd) := #[]
+  /-- The commands since the last initializer or copy, which stay after the `new`. -/
+  pending : Array (Bool × IRCmd) := #[]
+
+/-- Scans the commands that follow `new x C`, `fs` being the fields of `C`; returns the scan and
+the commands after it. Each command carries whether its `new`, if any, is already folded. -/
+partial def scan (fs : List FieldRef) (st : Scan) :
+    List (Bool × IRCmd) → Scan × List (Bool × IRCmd)
+  | [] => (st, [])
+  | (d, c) :: rest =>
+    let names := cmdNames c
+    let named := names.any st.al.contains
+    match c with
+    | .cmd (.set y (.det (.fvar _ z _)) _) =>
+      if st.al.contains z.name && !st.al.contains y.name && !st.vals.contains y.name then
+        scan fs { st with al := y.name :: st.al, before := st.before ++ st.pending, pending := #[],
+                          copies := st.copies.push (d, c) } rest
+      else skip named d c rest
+    | .writeField (.fvar _ y _) f e _ =>
+      let ev := Cortex.Liveness.exprVars e
+      if st.al.contains y.name && fs.contains f && !(st.inits.any (·.1 == f)) &&
+          !ev.any st.al.contains then
+        scan fs { st with inits := st.inits ++ [(f, e)], vals := st.vals ++ ev,
+                          before := st.before ++ st.pending, pending := #[] } rest
+      else skip named d c rest
+    | _ => skip named d c rest
+where
+  skip (named : Bool) (d : Bool) (c : IRCmd) (rest : List (Bool × IRCmd)) :
+      Scan × List (Bool × IRCmd) :=
+    if !named && movable st.plain c && !(Cortex.assignedNames c).any st.vals.contains then
+      scan fs { st with pending := st.pending.push (d, c) } rest
+    else (st, (d, c) :: rest)
+
+/-- Folds the field writes that follow each `new` of a block into its initializers, in the order
+of `newFields`. -/
+partial def foldCmds (Γ : UnorderedProgram) (plain : List String) (out : Array IRCmd) :
+    List (Bool × IRCmd) → Array IRCmd
+  | [] => out
+  | (false, .new x c [] md) :: rest =>
+    let fs := newFields Γ c
+    let (st, after) := scan (fs.map Prod.fst) { al := [x.name], plain } rest
+    if st.inits.isEmpty && st.copies.isEmpty then foldCmds Γ plain (out.push (.new x c [] md)) rest
+    else
+      let inits := fs.filterMap fun (r, _) => (st.inits.lookup r).map (r, ·)
+      foldCmds Γ plain out
+        (st.before.toList ++ [(true, .new x c inits md)] ++ st.copies.toList ++ st.pending.toList ++
+          after)
+  | (_, c) :: rest => foldCmds Γ plain (out.push c) rest
+
+/-- `b` with the field writes after each `new` of each block folded into it. -/
+def foldBody (Γ : UnorderedProgram) (plain : List String) (b : Body) : Body :=
+  { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+    (l, { blk with cmds := (foldCmds Γ plain #[] (blk.cmds.map (false, ·))).toList }) } }
+
+/-- The program with the writes after each `new` folded into its initializers. -/
+def atomicNews (Γ : UnorderedProgram) : UnorderedProgram :=
+  Γ.mapProcedures fun p => { p with body := p.body.map (foldBody Γ (plainVars p)) }
+
+end AtomicNew
+
+/-- The Cortex program of a resolved Laurel program, the writes that follow each `new` folded into
+its initializers (`AtomicNew.atomicNews`). -/
 def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core.OverflowChecks := {})
-    (uncheck : Bool := true) (reachableOnly : Bool := true) : Option Cortex.UnorderedProgram × List Message :=
+    (uncheck : Bool := true) (reachableOnly : Bool := true) :
+    Option Cortex.UnorderedProgram × List Message :=
   let prelude : Std.HashSet String :=
     coreDefinitionsForLaurel.staticProcedures.foldl (fun s p => s.insert p.name.text) {}
   let (model, program) := typeRaisedCopies model program
@@ -1530,7 +1656,9 @@ def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core
   let diags := diags ++ ts.coreDiagnostics.filter (!diags.contains ·)
   match res with
   | .error msg => (none, diags ++ [Message.fromString s!"Cortex translation failed: {msg}" MessageKind.strataBug])
-  | .ok m => if diags.any (·.kind != .warning) then (none, diags) else (some m, diags)
+  | .ok m =>
+    if diags.any (·.kind != .warning) then (none, diags)
+    else (some (AtomicNew.atomicNews m), diags)
 
 end
 

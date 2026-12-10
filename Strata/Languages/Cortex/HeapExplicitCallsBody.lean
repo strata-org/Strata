@@ -59,6 +59,7 @@ theorem bodyTemps_cases {Γ : UnorderedProgram} {b : Body} {p : String × LMonoT
   all_goals first
     | exact .inr hc
     | exact .inl hc.2.symm
+    | exact hc.symm
 
 /-- The temporaries have distinct names. -/
 theorem bodyTemps_nodup (Γ : UnorderedProgram) (b : Body) : ((bodyTemps Γ b).map Prod.fst).Nodup := by
@@ -91,7 +92,7 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     obtain ⟨u, hu, hus⟩ : ∃ u, IsOfTy f u t ∧ SafeRef f hp u := by
       rcases hc _ (.head _) with he | he <;> cases he
       · exact ⟨n, hn, hns hp⟩
-      · exact ⟨h, hht, safeRef_of_isOfTy hht (by decide) (by decide)⟩
+      · exact ⟨h, hht, safeRef_of_isOfTy hht (by decide) (by decide) (by decide)⟩
     have hte : eraseMono (Program.unordered Γ').ctx t = t := by
       obtain ⟨hem, -, -⟩ := ctx_erase hrun
       rw [hem, ctx_eraseMono]
@@ -117,11 +118,12 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
         (c := .init (ident x) (mono t) .nondet .empty) (σ' := bind σ (ident x) u) (evs := []) (by
         simp only [eraseCmd, mapBaseCmd, mapExprOrNondet, eraseTy, mono, hte]
         exact .eval_init_unconstrained (bind_init hbx) hu hwf.var)
-        fun y w hy hne => by
+        (fun y w hy hne => by
           simp only [bind] at hy
           split at hy
           · cases hy; exact hus
-          · exact absurd hy hne
+          · exact absurd hy hne)
+        rfl
     refine ⟨σ₁, ?_, ?_, fun y hy => ?_⟩
     · simpa [hck] using RunsNormally.cons he rfl hr
     · intro p hp

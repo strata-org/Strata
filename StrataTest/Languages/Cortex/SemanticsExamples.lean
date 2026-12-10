@@ -6,9 +6,12 @@
 module
 
 import Strata.Languages.Cortex.SafeRefsProps
+import Strata.Languages.Cortex.HeapExplicitProps
 import all Strata.DL.Lambda.LTy
 import all Strata.DL.Lambda.Identifiers
 import all Strata.Languages.Cortex.Module
+import all Strata.DL.Lambda.IntBoolFactory
+import all Strata.DL.Lambda.Factory
 
 /-! # Derivations of the Cortex relation on small programs
 
@@ -16,8 +19,10 @@ Each example derives the expected steps of the relation `StepCortex` for one sha
 program: a caught throw, an exception raised by a callee with `throws` and caught by the
 caller, an uncaught exception in a procedure without `throws`, a virtual call with one
 overrider, a field write followed by a read, a call of a procedure whose input is also an
-output, as `LowerGlobals` writes a procedure that writes a global, and the declaration and
-assignment of a variable of the constrained type `int32`. -/
+output, as `LowerGlobals` writes a procedure that writes a global, the declaration and
+assignment of a variable of the constrained type `int32`, an array allocated, written and read,
+an array allocated at an element type without a default value, an element read out of bounds,
+the length of an array, covariant arrays, and a caught array. -/
 
 namespace Cortex.Sem.Test
 
@@ -27,20 +32,23 @@ open Imperative
 target with the binder set to the exception, emitting no event. -/
 example {Γ cfg t e md cs tr s v ty blk} {h : Handler}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
-    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ (tcon ty) = some h) :
+    (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ ty = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
       (.atBlock cfg h.target
         ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none⟩) :=
   .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
 
-/-- A callee with `throws`, entered with a store of safe references, that ends with the
-exception `v` makes the call raise `v`, and the caller's covering handler catches it after the
-callee's events. -/
+/-- A callee with `throws`, entered with a store of safe references and, if it is the unwrap
+`$nullableRefValue`, with no precondition failing, that ends with the exception `v` makes the
+call raise `v`, and the caller's covering handler catches it after the callee's events. -/
 example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty blk} {h : Handler}
     (hp : Γ.findProcedure? n = some p) (hab : p.isAbstract = false)
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hσ₀ : StoreSafe s.env.factory s.heap σ₀)
+    (hun : n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
+      Core.Expression.eval s.env.factory σ₀ (eraseExpr Γ pre.cond) ≠
+        some (HasBool.ffVal (P := Core.Expression) s.env.factory))
     (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v))
     (hnd : lhs.Nodup)
     (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
@@ -48,21 +56,22 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty blk} {h
     (hvt : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
       ((inoutResults p lhs).map Prod.fst) vals)
     (hup : UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ')
-    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ (tcon ty) = some h) :
+    (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ ty = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
       (requiresEvents Γ p md s.env.factory σ₀ ++
-        checkEvents Γ (entryChecks Γ p) s.env.factory σ₀ ++ evs)
+        checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
       (.atBlock cfg h.target
         ⟨{ s.env with store := σ'.update h.binder v }, sE.heap, none⟩) :=
-  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hrun hnd hback hread hvt hup)) rfl hty hl hh
+  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback hread hvt hup)) rfl hty
+    hl hh
 
 /-- An uncaught throw of a safe reference in a procedure without `throws` emits the events of an
 escaping exception (`uncaughtEvents`) and returns normally. -/
 example {Γ cfg t e md cs tr s v ty blk}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
-    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ (tcon ty) = none) (hthrows : blk.throws = none) :
+    (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ ty = none) (hthrows : blk.throws = none) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s)
       (uncaughtEvents Γ s.env.factory s.env.store (.throw e md))
       (.returned { s with exn := none }) :=
@@ -73,8 +82,8 @@ call's events, then the events of an escaping exception (`uncaughtEvents`), and 
 normally. -/
 example {Γ cfg t lhs n args md cs tr s s' v evs ty blk}
     (hc : CallProc Γ s lhs n args md s' evs) (hx : s'.exn = some v)
-    (hty : semDynType Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ (tcon ty) = none) (hthrows : blk.throws = none) :
+    (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
+    (hh : blk.handlerFor? Γ ty = none) (hthrows : blk.throws = none) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
       (evs ++ uncaughtEvents Γ s'.env.factory s'.env.store (.call lhs n args md))
       (.returned { s' with exn := none }) :=
@@ -84,32 +93,37 @@ example {Γ cfg t lhs n args md cs tr s s' v evs ty blk}
 `B`, here its overrider `B$m`. -/
 example {Γ lhs r rs md s v s' evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m")
     (hr : ceval Γ s.env.factory s.env.store r = some v)
-    (hty : semDynType Γ s.env.factory v = some "B")
+    (hty : semDynTy Γ s.env.factory v = some (tcon "B"))
     (hc : CallProc Γ s lhs "B$m" (r :: rs) md s' evs) :
     EvalIRCmd Γ s (.virtualCall lhs "A" "m" (r :: rs) md) s' evs :=
   .virtualCall hr hty (hd ▸ hc)
 
 /-- In a lawful heap model, a field write followed by a read of the same field of the
-same reference, into a variable of the field's type, reads the written value. -/
-example {Γ s x obj rhs r md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
-    (hd : (r, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
-    (hv : IsOfTy s.env.factory v refTy)
-    (hw : EvalIRCmd Γ s (.writeField obj r rhs md₁) ⟨s.env, h', s.exn⟩ [])
+same object, into a variable of the field's type, reads the written value. -/
+example {Γ s x obj rhs f md₁ md₂ v o w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
+    (hd : (f, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
+    (hv : IsOfTy s.env.factory v compositeTy) (hro : CompositeRef s.env.factory v o)
+    (hw : EvalIRCmd Γ s (.writeField obj f rhs md₁) ⟨s.env, h', s.exn⟩ [])
     (hobj : ceval Γ s.env.factory s.env.store obj = some v)
     (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
-    (hfd : Γ.findField? r = some d)
-    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", v)]
+    (hfd : Γ.findField? f = some d)
+    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", o)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hx : UpdateState Core.Expression s.env.store x w σ') :
-    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readField x obj r md₂) ⟨{ s.env with store := σ' }, h', s.exn⟩
-      (readEvents Γ s.env.factory h' v r d md₂) := by
+    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readField x obj f md₂) ⟨{ s.env with store := σ' }, h', s.exn⟩
+      (readEvents Γ s.env.factory h' o f d md₂) := by
+  obtain ⟨r, hr, hrt, -⟩ := hm.compositeIso.total v hv
+  obtain rfl : r = o := Option.some.inj (hr.symm.trans hro)
   cases hw with
-  | writeField hobj' _ hrhs' _ hfd' hty hwr =>
+  | writeField hobj' hro' _ hrhs' _ hfd' hty hwr =>
     cases hobj.symm.trans hobj'
     cases hrhs.symm.trans hrhs'
     cases hfd.symm.trans hfd'
-    exact .readField hobj halloc hfd (hm.readWriteSame r d hd _ _ _ _ hheap hv hty hwr) hxty hx
+    obtain rfl : _ = r := hro'.elim (fun h => Option.some.inj (h.symm.trans hr))
+      fun ⟨hr', _⟩ => absurd (hv.2.trans hr'.2.symm) (by decide)
+    exact .readField hobj (.inl hr) halloc hfd (hm.readWriteSame f d hd _ _ _ _ hheap hrt hty hwr)
+      hxty hx
 
 /-! ## An input that is also an output -/
 
@@ -142,7 +156,8 @@ theorem bump_chosenOutputs : chosenOutputs bump = [] := (rfl)
 /-- `int` reads as itself in `bumpCtx`. -/
 theorem bump_erase : eraseTy bumpCtx intTy = intTy := by
   simp [eraseTy, eraseMono, constrainedValueTy, constrainedBase, bumpCtx, eraseRefs,
-    eraseRefsList, isRefName, intTy, UnorderedProgram.findComposite?, Lambda.LMonoTy.int]
+    eraseRefsList, isRefName, intTy, UnorderedProgram.findComposite?, Lambda.LMonoTy.int,
+    arrayElem?]
 
 /-- The callee's entry store of a call of `bump` with an argument binds `g` to the argument: the
 output `g` is also an input, so it starts with no value of its target. -/
@@ -177,7 +192,8 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
       simp [SemanticStore.update, Ne.symm hy]) .update_none
   exact CallProc.normal (lhs := [gId]) (n := "bump") (md := .empty) (p := bump)
     (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) rfl rfl
-    (bump_callFrame hargs) (storeSafe_empty.update hsafe) hrun (by simp)
+    (bump_callFrame hargs) (storeSafe_empty.update hsafe) (fun h => absurd h (by decide)) hrun
+    (by simp)
     (.read_some (by simp [SemanticStore.update]) hv.1 .read_none) (.cons ⟨w, _, hw, hwt, hv⟩ .nil)
     hup (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
 
@@ -199,7 +215,8 @@ def iId : Core.Expression.Ident := ⟨"i", ()⟩
 /-- `int32` reads as its base type `int`. -/
 theorem int32_erase : eraseTy int32Ctx int32Ty = intTy := by
   simp [int32Ty, eraseTy, eraseMono, constrainedValueTy, int32Ctx, constrainedBase, eraseRefs,
-    eraseRefsList, isRefName, intTy, UnorderedProgram.findComposite?, Lambda.LMonoTy.int]
+    eraseRefsList, isRefName, intTy, UnorderedProgram.findComposite?, Lambda.LMonoTy.int,
+    arrayElem?]
 
 /-- `init i : int32 := 0` steps: the value `0` of sort `int` is a value of `int32`'s base
 type. -/
@@ -209,7 +226,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     EvalIRCmd int32Ctx s (.cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md))
       ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_initState hσ (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩
-    (by decide) (by decide)))
+    (by decide) (by decide) (by decide))) rfl
   exact .eval_init Lambda.LExpr.denoteEval_intConst hσ ⟨rfl, by rw [int32_erase]; rfl⟩ hvar
 
 /-- `i := 1` steps on a variable `i` that holds an `int`. -/
@@ -220,7 +237,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     EvalIRCmd int32Ctx s (.cmd (.set iId (.det (.intConst Core.coreLoc 1)) md))
       ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_updateState hσ
-    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)))
+    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide))) rfl
   exact .eval_set Lambda.LExpr.denoteEval_intConst hσ ⟨_, intTy, hi, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩ hvar
 
 /-- The block `init i : int32 := 0` runs its declaration followed by the check of the
@@ -232,5 +249,217 @@ example {fr : Fr} {md} (hv : fr.vars = [("i", "int32")]) :
       .cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md) ::
         (checkOf int32Ctx true "int32" (mkFvar "i") md).map .cmd := by
   simp [Fr.blockCmds, checkedCmd, checkedBaseCmd, checkVar, hv, iId]
+
+
+
+/-! ## A chain of constrained types -/
+
+/-- A program declaring `nat = {x : int | 0 <= x}` and `small = {y : nat | y <= 9}`, a
+constrained type over a constrained type. -/
+def chainCtx : UnorderedProgram :=
+  { composites := [], procedures := [],
+    constrained := [{ name := "nat", base := intTy, binder := ⟨"x", ()⟩,
+                      constraint := mkCall "Int.Le" [intLit 0, mkFvar "x"] },
+                    { name := "small", base := .forAll [] (.tcons "nat" []), binder := ⟨"y", ()⟩,
+                      constraint := .boolConst Core.coreLoc true }] }
+
+/-- The check of `small` on `i` conjoins the constraints of `nat` and `small` with a conjunction
+that has its type, so the condition type checks when its atoms do: here the second atom does and
+the first does not, and the conjunction adds no failure of its own. -/
+example : pred (semConstrained chainCtx) "small" (mkFvar "i") =
+    some (mkAnd (mkCall "Int.Le" [intLit 0, mkFvar "i"]) (.boolConst Core.coreLoc true)) := by
+  simp [pred, conjoin, atomsFuel, semConstrained, chainCtx, isCompositeName, isClassName,
+    isArrayName, conTyName?, substFvars, mapExpr, intTy, mkCall, mkApp, mkFvar,
+    mkOp, intLit]
+
+/-- The conjunction of two typed atoms type checks at `bool`. -/
+example : Lambda.LExpr.typeCheck []
+    (mkAnd (.boolConst Core.coreLoc true) (.boolConst Core.coreLoc true)) = some .bool := by
+  decide +kernel
+
+/-! ## Arrays -/
+
+open Lambda
+
+/-- The name `a`. -/
+def aId : Core.Expression.Ident := ⟨"a", ()⟩
+/-- The name `x`. -/
+def xId : Core.Expression.Ident := ⟨"x", ()⟩
+
+/-- A body that allocates an array of `int` of length `2`. -/
+def arrBody : Body :=
+  ⟨{ entry := "l",
+     blocks := [("l", { cmds := [.newArray aId intTy (.intConst Core.coreLoc 2) .empty],
+                        transfer := .finish .empty })] }, [], false, []⟩
+
+/-- A program whose one procedure allocates an array of `int`: its one array type is `int[]`. -/
+def arrCtx : UnorderedProgram :=
+  { composites := [],
+    procedures := [{ name := "main", inputs := [], outputs := [], throws := none,
+                     body := some arrBody }] }
+
+/-- The array types of `arrCtx` are `int[]`. -/
+theorem arrCtx_arrayTys : arrayTys arrCtx = [arrayTy .int] := by
+  simp [arrayTys, procArrayTys, bodyArrayTys, cmdArrayTys, tysArrayTys, monoArrayTys,
+    monoArrayTysList, arrCtx, arrBody, intTy, arrayElem?, arrayTy]
+  rfl
+
+/-- `int` reads as itself in `arrCtx`. -/
+theorem arrCtx_int : eraseMono arrCtx .int = .int := by
+  simp [eraseMono, constrainedValueTy, constrainedBase, arrCtx, eraseRefs, eraseRefsList, isRefName,
+    arrayElem?, UnorderedProgram.findComposite?, Lambda.LMonoTy.int]
+
+/-- `int` is inhabited in `arrCtx`: it is no constrained type, so every integer satisfies its
+constraint. -/
+theorem arrCtx_inhabited (f : Fac) : ElemInhabited arrCtx f .int :=
+  ⟨SemValue.ofInt f.model.tcInterp 0, by rw [arrCtx_int]; exact ⟨rfl, rfl⟩,
+    fun n p hn => by simp [constrainedName?, arrCtx] at hn⟩
+
+/-- The elements of `int[]` are at the type `int`. -/
+theorem arrCtx_elem : Lambda.LMonoTy.int ∈ elemTys arrCtx := by
+  have h := mem_elemTys (Γ := arrCtx) (t := .int) (by rw [arrCtx_arrayTys]; simp)
+  rwa [arrCtx_int] at h
+
+/-- `a := new int[n]; a[i] := w; x := a[i]` in a lawful heap model: the allocation of the array
+`v` with the reference `r`, the write of the integer `w` at the index `i` and the read of the same
+index step, and the read gives `w`. The allocation asserts that its length is not negative, and
+the write and the read assert that `i` is within the array's length. -/
+example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v r h₁ i w h₂ : Lambda.SemValue}
+    {σ₁ σ₂ : Store} (hm : HeapApiModel arrCtx s.env.factory)
+    (hlen : ceval arrCtx s.env.factory s.env.store len = some n)
+    (hn : IsOfTy s.env.factory n .int)
+    (hnew : NewArr s.env.factory s.heap .int n v r h₁)
+    (hat : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store aId v)
+    (hσ₁ : UpdateState Core.Expression s.env.store aId v σ₁)
+    (harr : ceval arrCtx s.env.factory σ₁ arr = some v)
+    (hidx : ceval arrCtx s.env.factory σ₁ idx = some i) (hi : IsOfTy s.env.factory i .int)
+    (hrhs : ceval arrCtx s.env.factory σ₁ rhs = some w) (hw : IsOfTy s.env.factory w .int)
+    (hwr : apiEval s.env.factory [("$h", h₁), ("$o", r), ("$i", i), ("$w", w)] (elemWriteT .int) =
+      some h₂)
+    (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σ₁ xId w)
+    (hσ₂ : UpdateState Core.Expression σ₁ xId w σ₂) :
+    EvalIRCmd arrCtx s (.newArray aId intTy len md) ⟨{ s.env with store := σ₁ }, h₁, s.exn⟩
+        (negLenEvents arrCtx s.env.factory n md) ∧
+      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₁, s.exn⟩ (.writeElem arr idx rhs intTy md)
+        ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩
+        (boundsEvents arrCtx s.env.factory h₁ r i md ++
+          checkEvents arrCtx (checkOf arrCtx true (mangle .int) (mkFvar elemValVar) md)
+            s.env.factory (heapStore (bindStore [(elemValVar, w)]) h₁)) ∧
+      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩ (.readElem xId arr idx intTy md)
+        ⟨{ s.env with store := σ₂ }, h₂, s.exn⟩ (boundsEvents arrCtx s.env.factory h₂ r i md) := by
+  have hmem : arrayTy .int ∈ arrayTys arrCtx := by rw [arrCtx_arrayTys]; simp
+  obtain ⟨hv, hh⟩ := HeapExplicit.allocated_isRef hnew.2.2.1
+  have halloc : apiHolds s.env.factory [("$h", h₂), ("$o", r)]
+      (allocatedT (apiVar "$h") (apiVar "$o")) :=
+    (hm.elemWriteKeepsAllocated _ arrCtx_elem _ _ _ _ _ _ hh hv hi hw hv hwr).trans hnew.2.2.1
+  refine ⟨.newArray rfl hmem (arrCtx_inhabited _) hlen hn hnew hat hσ₁,
+    .writeElem harr hnew.1 hnew.2.2.1 hidx hi hrhs
+    (safeRef_of_isOfTy hw (by decide) (by decide) (by decide)) rfl hmem
+    (by rw [arrCtx_int]; exact hw) (by rw [arrCtx_int]; exact hwr),
+    .readElem harr hnew.1 halloc hidx hi rfl hmem ?_ hxt hσ₂⟩
+  rw [arrCtx_int]
+  exact hm.elemReadWriteSame _ arrCtx_elem _ _ _ _ _ hh hv hi hw hwr
+
+/-- A new array puts no condition on its elements: `x := new A[n]` steps with any heap that
+allocates the array with its tag and its length and is closed, whatever its elements hold. -/
+example {Γ s x ety len md t n v r h' σ'} (ht : LTy.toMonoType? ety = some t)
+    (hat : arrayTy t ∈ arrayTys Γ) (hinh : ElemInhabited Γ s.env.factory t)
+    (hlen : ceval Γ s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
+    (hro : RefOf s.env.factory v r)
+    (hfresh : apiFails s.env.factory [("$h", s.heap), ("$o", r)]
+      (allocatedT (apiVar "$h") (apiVar "$o")))
+    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", r)]
+      (allocatedT (apiVar "$h") (apiVar "$o")))
+    (htag : apiHolds s.env.factory [("$o", r)]
+      (.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t)))
+    (hnew : ∀ o, IsOfTy s.env.factory o refTy →
+      apiHolds s.env.factory [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
+      apiHolds s.env.factory [("$h", s.heap), ("$o", o)]
+        (allocatedT (apiVar "$h") (apiVar "$o")) ∨ o = r)
+    (hgrows : apiHolds s.env.factory [("$h", s.heap), ("$h'", h')]
+      (growsT (apiVar "$h") (apiVar "$h'")))
+    (hmod : apiHolds s.env.factory [("$h", s.heap), ("$h'", h'), ("$o", r)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsObjectT (apiVar "$o"))))
+    (hl : apiEval s.env.factory [("$h", h'), ("$o", r)] lengthReadT = some n)
+    (hcl : apiHolds s.env.factory [("$h", h')] (closedT (apiVar "$h")))
+    (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
+    (hu : UpdateState Core.Expression s.env.store x v σ') :
+    EvalIRCmd Γ s (.newArray x ety len md) ⟨{ s.env with store := σ' }, h', s.exn⟩
+      (negLenEvents Γ s.env.factory n md) :=
+  .newArray ht hat hinh hlen hn ⟨hro, hfresh, halloc, htag, hnew, hgrows, hmod, hl, hcl⟩ hxt hu
+
+/-- An element read whose index is outside the array emits an assertion that the index is within
+the array's length, which fails, and the run continues with the value the heap gives at the
+index. -/
+example {Γ s x arr idx ety md a r i t w σ'}
+    (ha : ceval Γ s.env.factory s.env.store arr = some a) (hro : RefOf s.env.factory a r)
+    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+      (allocatedT (apiVar "$h") (apiVar "$o")))
+    (hidx : ceval Γ s.env.factory s.env.store idx = some i) (hi : IsOfTy s.env.factory i .int)
+    (ht : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
+    (hr : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i)]
+      (elemReadT (eraseMono Γ t)) = some w)
+    (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
+    (hu : UpdateState Core.Expression s.env.store x w σ')
+    (hout : Core.Expression.eval s.env.factory
+      (bindStore [(readHeapVar, s.heap), (readObjVar, r), (idxVar, i)]) (eraseExpr Γ inBoundsT) =
+      some (HasBool.ffVal (P := Core.Expression) s.env.factory)) :
+    ∃ e, EvalIRCmd Γ s (.readElem x arr idx ety md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩
+        [.assert e] ∧
+      e.label = "index-out-of-range" ∧
+      Core.Expression.eval e.factory e.store e.expr =
+        some (HasBool.ffVal (P := Core.Expression) s.env.factory) :=
+  ⟨_, .readElem ha hro halloc hidx hi ht hat hr hxt hu, rfl, hout⟩
+
+/-- `x := a.length` reads the length the heap holds at `Array.length` of the array's
+reference. -/
+example {Γ s x arr md a r n σ'} (ha : ceval Γ s.env.factory s.env.store arr = some a)
+    (hro : RefOf s.env.factory a r)
+    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+      (allocatedT (apiVar "$h") (apiVar "$o")))
+    (hn : apiEval s.env.factory [("$h", s.heap), ("$o", r)] lengthReadT = some n)
+    (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
+    (hu : UpdateState Core.Expression s.env.store x n σ') :
+    EvalIRCmd Γ s (.arrayLength x arr md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] :=
+  .arrayLength ha hro halloc hn hxt hu
+
+/-- Covariant arrays share their elements: in a lawful heap model, the element at `i` of an array
+written through `A[]` (the element type `A`) is read back through `B[]` (the element type `B`),
+since both classes erase to the same type and the element locations are at the erased type. -/
+example {Γ s arr idx rhs md₁ md₂ a w h' x σ' evs}
+    (hm : HeapApiModel Γ s.env.factory) (hA : eraseMono Γ (tcon "A") = compositeTy)
+    (hB : eraseMono Γ (tcon "B") = compositeTy) (hBt : arrayTy (tcon "B") ∈ arrayTys Γ)
+    (hw : EvalIRCmd Γ s (.writeElem arr idx rhs (.forAll [] (tcon "A")) md₁) ⟨s.env, h', s.exn⟩
+      evs)
+    (ha : ceval Γ s.env.factory s.env.store arr = some a)
+    (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
+    (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
+    (hu : UpdateState Core.Expression s.env.store x w σ') :
+    ∃ r i, EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readElem x arr idx (.forAll [] (tcon "B")) md₂)
+      ⟨{ s.env with store := σ' }, h', s.exn⟩ (boundsEvents Γ s.env.factory h' r i md₂) := by
+  cases hw with
+  | writeElem ha' hro hal hidx hi hrhs' _ ht hat hwt hwr =>
+    cases ha.symm.trans ha'
+    cases hrhs.symm.trans hrhs'
+    cases ht
+    rw [hA] at hwt hwr
+    obtain ⟨hh, hav, -⟩ := write_typed rfl hwr
+    have hmem := mem_elemTys hat
+    rw [hA] at hmem
+    have hal' := (hm.elemWriteKeepsAllocated _ hmem _ _ _ _ _ _ hh hav hi hwt hav hwr).trans hal
+    refine ⟨_, _, .readElem ha hro hal' hidx hi rfl hBt ?_ hxt hu⟩
+    rw [hB]
+    exact hm.elemReadWriteSame _ hmem _ _ _ _ _ hh hav hi hwt hwr
+
+/-- A thrown array is caught by a handler of its type, such as one of `java.lang.Object`, which
+covers every array type: handlers read the exception's type (`semDynTy`), not only its class. -/
+example {Γ cfg t e md cs tr s v el blk} {h : Handler}
+    (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
+    (hty : semDynTy Γ s.env.factory v = some (arrayTy el))
+    (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ (arrayTy el) = some h) :
+    StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
+      (.atBlock cfg h.target
+        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none⟩) :=
+  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
 
 end Cortex.Sem.Test

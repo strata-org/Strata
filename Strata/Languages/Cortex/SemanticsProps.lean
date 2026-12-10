@@ -83,6 +83,7 @@ theorem StepCortex.factory_eq {Γ EvalCmd c evs c'}
   | cmd_uncaught_throws h => exact hE _ _ _ _ h
   | cmd_uncaught_nothrows h => exact (hE _ _ _ _ h :)
   | cmd_caught h => exact (hE _ _ _ _ h :)
+  | unwrapNull => rfl
 
 /-- A returned configuration has no step: the procedure whose body returned asserts its
 postconditions, at a call or in the execution of the procedure (`StepProc`). -/
@@ -126,6 +127,8 @@ theorem StepCortex.imp {Γ}
     exact .cmd_uncaught_throws (hE _ _ _ _ hc) h0 h1 h2 h3 h4
   | cmd_uncaught_nothrows hc h0 h1 h2 h3 h4 =>
     exact .cmd_uncaught_nothrows (hE _ _ _ _ hc) h0 h1 h2 h3 h4
+  | unwrapNull h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    exact .unwrapNull h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
 
 /-- A step reaches a configuration that records no exception, for any command relation: a
 normal step and a caught exception leave no exception, an escaping exception ends in `raised`
@@ -135,7 +138,7 @@ theorem StepCortex.noExn {Γ E c evs c'} (h : StepCortex Γ E c evs c') : c'.NoE
   cases h with
   | base h => cases h <;> rfl
   | cmd_uncaught_throws => trivial
-  | cmd_caught | cmd_uncaught_nothrows => rfl
+  | cmd_caught | cmd_uncaught_nothrows | unwrapNull => rfl
 
 /-- Every configuration a run reaches from a configuration that records no exception records
 none. -/

@@ -200,7 +200,7 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   · simp only [bind] at hx
     split at hx
     · cases hx
-      exact hf' ▸ safeRef_of_isOfTy hs.heapTy (by decide) (by decide)
+      exact hf' ▸ safeRef_of_isOfTy hs.heapTy (by decide) (by decide) (by decide)
     · exact hf' ▸ (hss0 x v hx).mono hg
   · have hoff : OffHeap σ₀ (bind σ₀ (ident heapVar) s.heap) := fun y hy => by
       have hyh : y ≠ ident heapVar := fun e => hy (e ▸ pfx_heapVar)
@@ -214,7 +214,7 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
             noHeap := hnone
             outHeap := hs.rel.outHeap
             outAlloc := hs.rel.outAlloc
-            safe := ⟨rfl, hss0, hcl⟩
+            safe := ⟨rfl, hss0.composite, hcl⟩
             heapTy := hs.heapTy
             refs := fun b hb => TypedStore.refs hrun hp hb (htyb b hb)
             typed := htyb
