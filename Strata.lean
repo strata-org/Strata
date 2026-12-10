@@ -352,6 +352,7 @@ import Strata.Transform.Passive.Over
 import Strata.Transform.PassiveVCGenCoreProgramProps
 import Strata.DL.Imperative.CFGDominatorsDagProps
 import Strata.DL.Imperative.CFGOrderProps
+import Strata.DL.Imperative.CFGCyclesProps
 import Strata.Transform.StructuredToUnstructuredScopes
 import Strata.Transform.StructuredToUnstructuredNondetCorrect
 import Strata.Transform.StructuredToUnstructuredNondetCoreCorrect
