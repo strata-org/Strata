@@ -878,6 +878,41 @@ five: ✅ pass
 #guard_msgs in
 #eval verifyWire bodilessIncFive
 
+/-- The outcome of each goal of `verifyWireProgram` on `p`, the verification of
+`cortexWireVerifyBinary`, or the step that rejected `p`. -/
+meta def verifiedWire (p : Wire.Program) : IO Unit := do
+  match ← verifyWireProgram p Core.VerifyOptions.quiet with
+  | .ok rs => for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+  | .error e => IO.println e
+
+-- `bodilessIncFive` verifies: `five` follows from the contract of the bodiless `inc`.
+/-- info: five: ✅ pass -/
+#guard_msgs in
+#eval verifiedWire bodilessIncFive
+
+/-- `bodilessIncFive` with a body for `inc`, which returns `x + 1`, and no postcondition. -/
+meta def incWithoutContract : Wire.Program :=
+  { bodilessIncFive with procedures := bodilessIncFive.procedures.map fun q =>
+    if q.name != "inc" then q else
+    { q with ensures := [], body := some { entry := "b0", handlers := [], blocks := [
+      blk "b0" [.set "r" (some (.op "Int.Add" [.var "x", .int 1])) (at_ 166)] (.finish (at_ 167))] } } }
+
+-- Each procedure with a body is verified on its own, and a call is known by the callee's
+-- contract: `inc` has none, so `five` is not proved, though `inc`'s body returns 5.
+/-- info: five: ❓ unknown -/
+#guard_msgs in
+#eval verifiedWire incWithoutContract
+
+-- A program that the translation to Cortex refuses is reported with the step that refused it.
+/--
+info: invalid Cortex program: 'main': the postcondition of an entry procedure reads global 'g', which is a local of its body there
+-/
+#guard_msgs in
+#eval verifiedWire { requiresGlobal with procedures := requiresGlobal.procedures.map fun q =>
+  if q.name != "main" then q else
+  { q with ensures := [{ label := "gPositive", cond := .op "Int.Lt" [i32v 0, .var "g"],
+                         summary := none, source := at_ 129 }] } }
+
 -- An entry procedure's postcondition over a global is refused, as its precondition is.
 /--
 info: invalid Cortex program: 'main': the postcondition of an entry procedure reads global 'g', which is a local of its body there

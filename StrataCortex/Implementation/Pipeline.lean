@@ -135,6 +135,32 @@ def checkWire (program : Wire.Program) : Except String Unit := do
   | .ok _ => pure ()
   | .error e => throw s!"Core type checking failed: {e}"
 
+/-- `options` with the verification condition generator the verification of a wire program
+uses: Core's path explorer (`--vcgen symexec`), in the merge mode `options` names, or the
+default one. -/
+def wireVerifyOptions (options : _root_.Core.VerifyOptions) : _root_.Core.VerifyOptions :=
+  { options with vcgen := match options.vcgen with
+    | .symexec mode => .symexec mode
+    | _ => .symexec .default }
+
+/-- Verify a wire program: translate it to Cortex, lower it to Core with the heap encoding
+`route`, and verify the Core program with Core's path explorer (`wireVerifyOptions`), which cuts
+each loop at its header using the loop's invariants. Each procedure with a body is verified on its
+own, and a call is known by the callee's contract. The result is the outcome of each goal; the
+error names the step that rejected the program. -/
+def verifyWireProgram (program : Wire.Program) (options : _root_.Core.VerifyOptions)
+    (route : HeapRoute := .monolithic) : IO (Except String _root_.Core.VCResults) := do
+  let m ← match wireToCortex program with
+    | .ok m => pure m
+    | .error e => return .error s!"invalid Cortex program: {e}"
+  let core ← match toCoreProgram m (route := route) with
+    | .ok c => pure c
+    | .error e => return .error s!"Cortex lowering failed: {e}"
+  IO.FS.withTempDir fun dir => do
+    match ← (_root_.Core.verify core dir (wireVerifyOptions options)).toBaseIO with
+    | .ok r => pure (.ok r)
+    | .error e => pure (.error s!"Core verification failed: {e}")
+
 end
 
 end Cortex

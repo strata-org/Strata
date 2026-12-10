@@ -281,6 +281,28 @@ def cortexWireInterpretBinaryCommand : Command where
   callback := fun _ pflags => do
     runWireInterpret (← (← IO.getStdin).readBinToEnd) pflags
 
+def cortexWireVerifyBinaryCommand : Command where
+  name := "cortexWireVerifyBinary"
+  args := []
+  flags := heapEncodingFlag :: verifyOptionsFlags
+  help := "Verify a Cortex program in the Cortex wire format, read as Ion from stdin: lower it to \
+           Core and verify it with Core's path explorer (`--vcgen symexec`, or `--vcgen symexec:MODE` \
+           for one of its modes), which cuts each loop at its header using the loop's invariants. \
+           Each procedure with a body is verified on its own, and a call is known by the callee's \
+           contract. Print the outcome of each goal under `VCs:` and then the diagnostics."
+  callback := fun _ pflags => do
+    let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
+    let route ← parseHeapRoute pflags
+    let options ← parseVerifyOptions pflags
+    let results ← match ← Cortex.verifyWireProgram program options route with
+      | .ok r => pure r
+      | .error e => exitFailure e
+    IO.println "VCs:"
+    for r in results do
+      IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
+    let phases := Core.coreAbstractedPhases (options := Cortex.wireVerifyOptions options)
+    printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
+
 def cortexWireCheckBinaryCommand : Command where
   name := "cortexWireCheckBinary"
   args := []
@@ -310,7 +332,7 @@ def cortexFrontend : CliFrontend where
   group := fun _ =>
     { name := "Cortex"
       commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexToCoreBinaryCommand, cortexVerifyBinaryCommand,
-                   cortexWireInterpretBinaryCommand, cortexWireCheckBinaryCommand,
+                   cortexWireInterpretBinaryCommand, cortexWireVerifyBinaryCommand, cortexWireCheckBinaryCommand,
                    cortexWireTypeCheckBinaryCommand] }
 
 end
