@@ -704,11 +704,11 @@ theorem frameRefInputs_bound {Γ : UnorderedProgram} {params : Core.Logic.InitEn
   intro x hx
   cases hfp : frameProc Γ st with
   | some p₀ =>
-    have hd := List.find?_some hfp
-    simp only [decide_eq_true_eq] at hd
+    obtain ⟨hfp₀, hd⟩ : Γ.findProcedure? st.proc = some p₀ ∧
+        p₀.inputs.map Prod.fst = st.inputs := by
+      simpa [frameProc, Option.filter_eq_some_iff] using hfp
     simp only [frameRefInputs, hfp, Option.map_some, Option.getD_some] at hx
-    obtain ⟨v, hv, -⟩ := hwf.entryRefsBound p₀ (List.mem_of_find?_eq_some hfp) hd.1 hd.2 x
-      (by rwa [refInputs_ctx])
+    obtain ⟨v, hv, -⟩ := hwf.entryRefsBound p₀ hfp₀ hd x (by rwa [refInputs_ctx])
     simp [hv]
   | none => simp [frameRefInputs, hfp] at hx
 
@@ -741,7 +741,7 @@ theorem run_constraintsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
 
 /-- **The output's initial environment is well formed** for the output's gate and the lowered
 entry frame. -/
-theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdot : FieldsDotFree Γ)
+theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hclosed : ConstraintsClosed Γ) (params : Core.Logic.InitEnvWFParams)
     (hheap : ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf heapVar.toList)
     {st st' : Frame} (hst : lowerFrame Γ st = some st') (hfr : FramePre Γ st)
@@ -775,10 +775,10 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
     simp [SemanticStore.update, hne x hx]
   obtain ⟨hc, hk⟩ := run_keeps hrun
   obtain ⟨-, hte, -⟩ := ctx_erase hrun
-  -- the procedures of the output with the frame's lowered body
-  have hpro : ∀ p' ∈ (Program.unordered Γ').ctx.procedures, p'.body = some b' →
-      ∃ p ∈ Γ.procedures, LoweredProc Γ p p' ∧ p.body = some st.body :=
-    fun p' hp' hb' => lowered_body_proc hrun hdot hlow hfr.2 hp' hb'
+  -- the procedure of the frame and its lowering
+  obtain ⟨p, hfp, -⟩ := hfr.2
+  have hp := List.mem_of_find?_eq_some hfp
+  obtain ⟨pl, hfpl, hlp⟩ := lowered_proc hrun (n := st.proc) hfp
   have hpm := run_procs_mem hrun
   have hfm : fieldMonoTy (Program.unordered Γ').ctx = fieldMonoTy (Program.unordered Γ).ctx := by
     rw [ctx_fieldMonoTy, ctx_fieldMonoTy]
@@ -817,6 +817,7 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
       entryDeclaredUndefined := ?_
       globalsTyped := ?_
       paramsTyped := ?_
+      inputsBound := ?_
       entryHeap := ?_
       entryRefsBound := ?_
       reservedFresh := ?_ }
@@ -877,9 +878,9 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
       show HasVal.valueOfTy (P := Core.Expression) f H (.forAll [] (eraseMono _ heapTy))
       rw [ctx_eraseMono, run_eraseMono_heapTy hrun]
       exact hH.1
-  · -- the parameters of the procedures with the entry body
-    intro p' hp' hb' xt hxt v hv
-    obtain ⟨p, hp, hlp, hpb⟩ := hpro p' hp' hb'
+  · -- the parameters of the frame's procedure
+    intro p' hfp' xt hxt v hv
+    obtain rfl := Option.some.inj (hfpl.symm.trans hfp')
     rw [hlp.inputs, hlp.outputs] at hxt
     have hx : ¬ pfx.isPrefixOf xt.1.name := by
       rcases List.mem_append.mp hxt with h | h
@@ -888,19 +889,28 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hdo
     simp only at hv
     rw [hOff _ hx] at hv
     rw [hte]
-    exact hwf.paramsTyped p hp hpb xt hxt v hv
+    exact hwf.paramsTyped p hfp xt hxt v hv
+  · -- the inputs of the frame's procedure
+    intro xt hxt
+    rw [Frame.procOf_some (st := { st with body := b' }) hfpl, hlp.inputs] at hxt
+    have hx : ¬ pfx.isPrefixOf xt.1.name :=
+      (run_paramsOff hrun hp).1 _ (List.mem_map_of_mem (f := Prod.fst) hxt)
+    simp only
+    rw [hOff _ hx]
+    exact hwf.inputsBound xt
+      (by rw [Frame.procOf_some (Γ := (Program.unordered Γ).ctx) hfp]; exact hxt)
   · -- the heap the run starts from
     obtain ⟨h, hv, ht, hwt⟩ := hwf.entryHeap
     refine ⟨h, ?_, ht, hwt⟩
     simp only [SemanticStore.update, hne _ entryHeapVar_off, ↓reduceIte]
     exact hv
   · -- the reference inputs of the entry frame
-    intro p' hp' hb' hin x hx
-    obtain ⟨p, hp, hlp, hpb⟩ := hpro p' hp' hb'
+    intro p' hfp' hin x hx
+    obtain rfl := Option.some.inj (hfpl.symm.trans hfp')
     replace hx : x ∈ refInputs (Program.unordered Γ).ctx p := by
       simp only [refInputs, hlp.inputs, hte] at hx ⊢; exact hx
     rw [hlp.inputs] at hin
-    obtain ⟨v, hv, hvt⟩ := hwf.entryRefsBound p hp hpb hin x hx
+    obtain ⟨v, hv, hvt⟩ := hwf.entryRefsBound p hfp hin x hx
     have hxi : x ∈ p.inputs.map Prod.fst := by
       simp only [refInputs, List.mem_map, List.mem_filter] at hx ⊢
       obtain ⟨xt, ⟨hxt, -⟩, rfl⟩ := hx

@@ -13,6 +13,7 @@ import all Strata.Languages.Cortex.HeapExplicit
 import all Strata.Languages.Cortex.HeapExplicitProps
 import all Strata.Languages.Cortex.HeapExplicitCallsMain
 import all Strata.Languages.Cortex.HeapExplicitCallsInitWF
+import Strata.Languages.Cortex.LangDefProps
 
 /-! # The runs of the output simulate the input's
 
@@ -61,14 +62,12 @@ theorem runs_simulate {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     CortexInitEnvWF (Program.unordered Γ').ctx params st'.frame ρ₀' := by
   obtain ⟨fr', hlf, rfl⟩ := lowerEntry_eq hst
   refine ⟨fun cfg trace htr => ?_, fun ρ' trace htr => ?_, output_initWF hrun
-    (run_fieldsDotFree hrun) (run_constraintsClosed hrun) params hheap hlf hfr.frame hρ hwf⟩
-  · obtain ⟨-, -, -, -, cfg', trace', h1, h2, -⟩ :=
-      frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
+    (run_constraintsClosed hrun) params hheap hlf hfr.frame hρ hwf⟩
+  · obtain ⟨cfg', trace', h1, h2, -⟩ := frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
     exact ⟨cfg', trace', h1, h2⟩
-  · obtain ⟨_, _, _, _, cfg', trace', h1, h2, h3⟩ :=
-      frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
-    cases cfg' <;> simp only [ProcRel] at h3
-    exact ⟨_, trace', h1, h3, h2⟩
+  · obtain ⟨cfg', trace', h1, h2, h3⟩ := frame_sim hrun hst hfr hρ hwf (run_heapInputOK hrun) htr
+    obtain ⟨ρ'', rfl, hag⟩ := h3 ρ' rfl
+    exact ⟨_, trace', h1, hag, h2⟩
 
 end -- public section
 

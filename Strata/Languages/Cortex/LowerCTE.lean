@@ -244,13 +244,20 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
     { b with cfg := { entry, blocks := numberLabels blocks } }
   { p with body }
 
+mutual
 /-- The type names that `t` mentions inside the element type of an array type; `inElem` says
 that `t` is itself part of one. -/
-private partial def elemTyNames (inElem : Bool) (t : LMonoTy) : List String :=
+private def elemTyNames (inElem : Bool) (t : LMonoTy) : List String :=
   match t with
   | .tcons n [] => if inElem then [n] else []
-  | .tcons _ args => args.flatMap (elemTyNames (inElem || (arrayElem? t).isSome))
+  | .tcons _ args => elemTyNamesList (inElem || (arrayElem? t).isSome) args
   | _ => []
+
+/-- `elemTyNames inElem` on each type of a list. -/
+private def elemTyNamesList (inElem : Bool) : List LMonoTy → List String
+  | [] => []
+  | t :: ts => elemTyNames inElem t ++ elemTyNamesList inElem ts
+end
 
 /-- The type names that the declarations and commands of `p` mention inside the element type of
 an array type or as the element type of an array command. -/

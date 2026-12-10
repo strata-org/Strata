@@ -24,7 +24,10 @@ witness writes of constrained fields (`withWitnessWrites`) and LowerCTE, to comp
 interpreter does not. These passes differ from the interpreter route's in that `LowerGlobals` runs
 before `FieldCasts`, LowerCTE is `runWith true` instead of `runTests`, there is no `noObjectPass`
 (this interpreter's reference to no object is the integer `-1`), and no shared pass runs beyond the
-cleanup and LowerDispatch.
+cleanup and LowerDispatch. `LowerGlobals` passes each global as an in-out parameter named like the
+global, so the run takes the names of the globals before `LowerGlobals` (`lowered`): after a call
+that raises, the caller gets back the in-out results of those parameters, as a raised call copies
+the globals back in the relation (`CallProc.raised`), and keeps every other target.
 -/
 
 namespace Cortex.DirectInterp
@@ -425,7 +428,7 @@ This is one of the behaviours such a procedure can have, not all of them: a
 real callee could return other values, write the heap or throw, so what the
 caller computes from the results can differ from a run against the real
 callee. -/
-@[expose] def callProc (prog : UnorderedProgram) (runBody : IConfig → m (IConfig)) (ρ : IEnv)
+@[expose] def callProc (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (runBody : IConfig → m (IConfig)) (ρ : IEnv)
     (lhs : List Core.Expression.Ident) (n : ProcName) (args : List Expr) (callMd : MD) : m CmdResult := do
   match prog.findProcedure? n with
   | none => throw (.unknownProcedure n)
@@ -447,14 +450,15 @@ callee. -/
     | .terminal ρE =>
       if lhs.Nodup then
         let outs ← readValues ρ.factory ρE.store (p.outputs.map Prod.fst)
-        let σL ← updateStates ρ.store lhs outs
-        let σ' ← globalsBack prog ρ.factory σL ρE.store
+        let σG ← globalsBack prog ρ.factory ρ.store ρE.store
+        let σ' ← updateStates σG lhs outs
         pure ⟨σ', ρE.heap, ρE.next, .normal⟩
       else throw .aliasedResults
     | .raised ρE v _ =>
       unless lhs.Nodup do throw .aliasedResults
       let σ' ← globalsBack prog ρ.factory ρ.store ρE.store
-      let inouts := (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) => p.inputs.any (·.1 == o)
+      let inouts := (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) =>
+        lowered.contains o && p.inputs.any (·.1 == o)
       let vals ← readValues ρ.factory ρE.store (inouts.map Prod.snd)
       let σ' ← updateStates σ' (inouts.map Prod.fst) vals
       pure ⟨σ', ρE.heap, ρE.next, .exn v⟩
@@ -489,7 +493,7 @@ def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression
 
 mutual
 
-@[expose] def evalCmd (prog : UnorderedProgram) : Nat → IEnv → IRCmd → m CmdResult
+@[expose] def evalCmd (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) : Nat → IEnv → IRCmd → m CmdResult
   | _, ρ, .cmd c => do
     let σ' ← evalBaseCmd prog ρ.factory ρ.store ρ.tys c
     pure ⟨σ', ρ.heap, ρ.next, .normal⟩
@@ -587,21 +591,21 @@ mutual
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
   | _, _, .opaque .. => throw (.unsupported "opaque")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
-  | fuel + 1, ρ, .call lhs n args md => callProc prog (run prog fuel) ρ lhs n args md
+  | fuel + 1, ρ, .call lhs n args md => callProc prog lowered (run prog lowered fuel) ρ lhs n args md
   | fuel + 1, ρ, .virtualCall lhs owner meth args md => do
     let recv ← match args with
       | r :: _ => evalExpr ρ.factory ρ.store r
       | [] => throw .arityMismatch
     let (_, o) ← deref ρ.heap recv
-    callProc prog (run prog fuel) ρ lhs (prog.dispatch owner meth o.type) args md
+    callProc prog lowered (run prog lowered fuel) ρ lhs (prog.dispatch owner meth o.type) args md
 
-@[expose] def run (prog : UnorderedProgram) : Nat → IConfig → m (IConfig)
+@[expose] def run (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) : Nat → IConfig → m (IConfig)
   | _, .terminal ρ => pure (.terminal ρ)
   | _, .raised ρ v md => pure (.raised ρ v md)
   | 0, _ => throw .fuelExhausted
   | fuel + 1, c => do
-    let c' ← stepWith prog (fun ρ cmd => evalCmd prog fuel ρ cmd) c
-    run prog fuel c'
+    let c' ← stepWith prog (fun ρ cmd => evalCmd prog lowered fuel ρ cmd) c
+    run prog lowered fuel c'
 
 end
 
@@ -618,9 +622,9 @@ instance : Effects HostM where
     | some v => pure v
     | none => throw .noChoice
 
-@[expose] def runHost (prog : UnorderedProgram) (fuel : Nat) (oracle : LFactory → Core.Expression.Ty → Nat → Option Expr)
+@[expose] def runHost (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (fuel : Nat) (oracle : LFactory → Core.Expression.Ty → Nat → Option Expr)
     (c : IConfig) : Except StopReason (IConfig × Trace) :=
-  match ((run prog fuel c : HostM IConfig).run oracle).run ([], 0) with
+  match ((run prog lowered fuel c : HostM IConfig).run oracle).run ([], 0) with
   | .ok (c', (t, _)) => .ok (c', t)
   | .error e => .error e
 
@@ -641,7 +645,7 @@ def isEntry (p : Procedure) : Bool :=
 
 /-- Start `p` as the program's entry: its frame has no caller to take the globals from, so
 the globals are defined by running `globalInit` first, in a block in front of the body. -/
-def startProc (prog : UnorderedProgram) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM IConfig := do
+def startProc (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM IConfig := do
   match p.body with
   | none => throw (.procedureWithoutBody p.name)
   | some body =>
@@ -651,15 +655,15 @@ def startProc (prog : UnorderedProgram) (f : LFactory) (fuel : Nat) (p : Procedu
     let initBlock : Cortex.LBlock := { cmds := prog.globalInit.map .cmd, transfer := .goto body.cfg.entry }
     let body := if prog.globalInit.isEmpty then body else
       { body with cfg := { entry := entry, blocks := (entry, initBlock) :: body.cfg.blocks } }
-    run prog fuel (.atBlock body body.cfg.entry
+    run prog lowered fuel (.atBlock body body.cfg.entry
       { store := σ₀, heap := fun _ => none, factory := f, next := 0, tys := paramTys p })
 
-def runEntry (prog : UnorderedProgram) (fuel : Nat) (p : Procedure) :
+def runEntry (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (fuel : Nat) (p : Procedure) :
     Except StopReason (IConfig × Trace) :=
   match programFactory prog with
   | .error e => .error (.invalidDatatypes e.message)
   | .ok f =>
-    match ((startProc prog f fuel p).run (defaultValue prog)).run ([], 0) with
+    match ((startProc prog lowered f fuel p).run (defaultValue prog)).run ([], 0) with
     | .ok (c, (t, _)) => .ok (c, t)
     | .error e => .error e
 

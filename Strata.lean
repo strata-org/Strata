@@ -521,6 +521,7 @@ import Strata.DL.Lambda.Denote.LExprDenoteSubstOpaque
 import Strata.DL.Lambda.Denote.InterpSubstOpaque
 import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Lambda.LExprTEraseProps
+import Strata.DL.Lambda.FactorySigCheck
 import Strata.DL.Lambda.LExprTProps
 import Strata.DL.Lambda.LExprTypeSpec
 import Strata.DL.Lambda.LExprTraversal

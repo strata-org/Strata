@@ -38,17 +38,33 @@ have a type annotation has a value in the relation, which evaluates by the annot
 def mkAnd (a b : Expr) : Expr := mkApp (.op Core.coreLoc ⟨"Bool.And", ()⟩ (some boolOpTy)) [a, b]
 /-- `a || b`, with Core's disjunction `Bool.Or` at its type, as `mkAnd`. -/
 def mkOr (a b : Expr) : Expr := mkApp (.op Core.coreLoc ⟨"Bool.Or", ()⟩ (some boolOpTy)) [a, b]
+/-- The operator `n` annotated with its type `ty`. -/
+@[expose] def mkOpAt (n : String) (ty : LMonoTy) : Expr := .op Core.coreLoc ⟨n, ()⟩ (some ty)
+/-- The operator `n`, annotated with its type `ty`, applied to `args`. -/
+@[expose] def mkCallAt (n : String) (ty : LMonoTy) (args : List Expr) : Expr :=
+  mkApp (mkOpAt n ty) args
+/-- `!a`, with `Bool.Not` annotated with its type. -/
+@[expose] def mkNot (a : Expr) : Expr := mkCallAt "Bool.Not" (.arrow .bool .bool) [a]
 def tt : Expr := .const Core.valueLoc (.boolConst true)
 def ff : Expr := .const Core.valueLoc (.boolConst false)
 def intLit (i : Int) : Expr := .const Core.valueLoc (.intConst i)
 def mono (t : LMonoTy) : LTy := .forAll [] t
 def tcon (n : String) : LMonoTy := .tcons n []
 
-partial def mangle : LMonoTy → String
+mutual
+/-- The name of the type `t` in generated names: a type constructor's name, followed by the
+names of its arguments, each after a `$`. -/
+@[expose] def mangle : LMonoTy → String
   | .tcons n [] => n
-  | .tcons n args => n ++ "$" ++ String.intercalate "$" (args.map mangle)
+  | .tcons n args => n ++ "$" ++ String.intercalate "$" (mangleList args)
   | .bitvec n => s!"bv{n}"
   | .ftvar n => n
+
+/-- `mangle` on each type of a list. -/
+@[expose] def mangleList : List LMonoTy → List String
+  | [] => []
+  | t :: ts => mangle t :: mangleList ts
+end
 
 def freshLabel (base : String) (used : List String) : String :=
   if !used.contains base then base else
@@ -84,7 +100,8 @@ def conTyName? (t : LTy) : Option String :=
   | .forAll [] a@(.tcons "Array" [_]) => some (mangledName a)
   | _ => none
 
-partial def baseOf (cs : List ConstrainedDecl) (name : String) (fuel : Nat := 32) : Option LMonoTy :=
+@[expose] def baseOf (cs : List ConstrainedDecl) (name : String) (fuel : Nat := 32) :
+    Option LMonoTy :=
   match fuel, cs.find? (·.name == name) with
   | 0, _ => none
   | _, none => none
@@ -111,23 +128,71 @@ def elemMono (ty : Core.Expression.Ty) : Except String LMonoTy :=
   | .forAll [] t => .ok t
   | _ => .error "polymorphic array element type"
 
-partial def mapMonoTy (f : String → Option LMonoTy) : LMonoTy → LMonoTy
+mutual
+/-- `t` with every type constructor `n` without arguments replaced by `f n` when that is
+defined. -/
+@[expose] def mapMonoTy (f : String → Option LMonoTy) : LMonoTy → LMonoTy
   | .tcons n [] => (f n).getD (.tcons n [])
-  | .tcons n args => .tcons n (args.map (mapMonoTy f))
+  | .tcons n args => .tcons n (mapMonoTyList f args)
   | t => t
 
+/-- `mapMonoTy` on each type of a list. -/
+@[expose] def mapMonoTyList (f : String → Option LMonoTy) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => mapMonoTy f t :: mapMonoTyList f ts
+end
+
+mutual
 /-- The type of the values of type `t`: each constrained type of `cs` gives way to its base type,
 except inside the element type of an array type. An array type is identified by its element
 type, so `Array a` and `Array b` are different types even when `a` and `b` constrain the same
 base type. -/
-partial def valueTy (cs : List ConstrainedDecl) (t : LMonoTy) : LMonoTy :=
+@[expose] def valueTy (cs : List ConstrainedDecl) (t : LMonoTy) : LMonoTy :=
   match t with
   | .tcons n [] => (baseOf cs n).getD t
-  | .tcons n args => if (arrayElem? t).isSome then t else .tcons n (args.map (valueTy cs))
+  | .tcons n args => if (arrayElem? t).isSome then t else .tcons n (valueTyList cs args)
   | t => t
 
-/-- Applies `m` to every type annotation of an expression. -/
-partial def mapExprMonoTys (m : LMonoTy → LMonoTy) : Expr → Expr
+/-- `valueTy` on each type of a list. -/
+@[expose] def valueTyList (cs : List ConstrainedDecl) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => valueTy cs t :: valueTyList cs ts
+end
+
+/-- The sort `s` with `m` applied to its type, when that type is again a sort; otherwise `s`. -/
+@[expose] def mapSort (m : LMonoTy → LMonoTy) (s : LSort) : LSort :=
+  (m s.toMonoTy).toSort?.getD s
+
+mutual
+/-- Applies `g` to every sort a constant states: the key and value sorts of a map literal, the
+element sort of a sequence literal, and the argument sorts and sort of a datatype value, in the
+constant and in the constants it is built from. -/
+@[expose] def mapConstSorts (g : LSort → LSort) : LConst → LConst
+  | .intConst i => .intConst i
+  | .strConst c s => .strConst c s
+  | .rationalConst r => .rationalConst r
+  | .bitvecConst n b => .bitvecConst n b
+  | .boolConst b => .boolConst b
+  | .mapConst k v d ⟨es⟩ => .mapConst (g k) (g v) (mapConstSorts g d) ⟨mapConstSortsEntries g es⟩
+  | .sequenceConst a ⟨es⟩ => .sequenceConst (g a) ⟨mapConstSortsElems g es⟩
+  | .dataConst n as s ⟨es⟩ => .dataConst n (as.map g) (g s) ⟨mapConstSortsElems g es⟩
+
+/-- `mapConstSorts` on the keys and values of map entries. -/
+@[expose] def mapConstSortsEntries (g : LSort → LSort) :
+    List (LConst × LConst) → List (LConst × LConst)
+  | [] => []
+  | (a, b) :: rest => (mapConstSorts g a, mapConstSorts g b) :: mapConstSortsEntries g rest
+
+/-- `mapConstSorts` on each constant of a list. -/
+@[expose] def mapConstSortsElems (g : LSort → LSort) : List LConst → List LConst
+  | [] => []
+  | a :: rest => mapConstSorts g a :: mapConstSortsElems g rest
+end
+
+/-- Applies `m` to every type annotation of an expression and, through `mapSort`, to every sort
+its constants state. -/
+@[expose] def mapExprMonoTys (m : LMonoTy → LMonoTy) : Expr → Expr
+  | .const md c => .const md (mapConstSorts (mapSort m) c)
   | .op md o ty => .op md o (ty.map m)
   | .fvar md n ty => .fvar md n (ty.map m)
   | .abs md n ty e => .abs md n (ty.map m) (mapExprMonoTys m e)
@@ -347,17 +412,24 @@ def declared (p : UnorderedProgram) : List String :=
     p.opaqueTypes.map (·.name) ++ p.functions.map (·.name.name) ++
     p.procedures.map (·.name) ++ p.globals.map (·.1.name)
 
+mutual
 /-- The type names of a type. -/
-partial def ofMono : LMonoTy → List String
-  | .tcons n args => n :: args.flatMap ofMono
+@[expose] def ofMono : LMonoTy → List String
+  | .tcons n args => n :: ofMonoList args
   | _ => []
+
+/-- The type names of the types of a list. -/
+@[expose] def ofMonoList : List LMonoTy → List String
+  | [] => []
+  | t :: ts => ofMono t ++ ofMonoList ts
+end
 
 /-- The type names of a type scheme. -/
 def ofTy : LTy → List String
   | .forAll _ m => ofMono m
 
 /-- The operator names of an expression and the type names of its annotations. -/
-partial def ofExpr : Expr → List String
+@[expose] def ofExpr : Expr → List String
   | .op _ o ty => o.name :: (ty.map ofMono).getD []
   | .fvar _ _ ty => (ty.map ofMono).getD []
   | .abs _ _ ty b => (ty.map ofMono).getD [] ++ ofExpr b
@@ -415,7 +487,7 @@ def declaredOps (p : UnorderedProgram) : List String :=
     p.functions.map (·.name.name)
 
 /-- The operator names of an expression. -/
-partial def opsOfExpr : Expr → List String
+@[expose] def opsOfExpr : Expr → List String
   | .op _ o _ => [o.name]
   | .abs _ _ _ b => opsOfExpr b
   | .quant _ _ _ _ tr b => opsOfExpr tr ++ opsOfExpr b

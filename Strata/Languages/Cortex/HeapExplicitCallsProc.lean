@@ -778,18 +778,23 @@ theorem callPostChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok 
       callPostChecks (Program.unordered Γ).ctx vars lhs q md := by
   obtain ⟨hk, hc⟩ := run_keeps hrun
   simp only [callPostChecks, procConstrained_lowered hrun hq]
-  congr 1
-  · congr 1
-    refine flatMap_congr_mem fun tx htx => ?_
-    have hx := hl _ (List.of_mem_zip htx).2
-    simp only [hv tx.2.name hx, checkVar_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hk hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hk hc]
-  · refine flatMap_congr_mem fun tx htx => ?_
-    have hx := hl _ (List.of_mem_zip htx).2
-    simp only [hv tx.2.name hx, checkVar_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hk hc hv hx, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hk hc]
+  have hpost := flatMap_congr_mem (l := (procConstrained (Program.unordered Γ).ctx q).2.zip lhs)
+      (g := fun tx => (match tx.1 with
+        | some t => checkOf (Program.unordered Γ').ctx false t (mkFvar tx.2.name) md
+        | none => []) ++ if vars'.lookup tx.2.name == tx.1 then [] else
+        checkVar (Program.unordered Γ').ctx vars' true tx.2 md)
+      (h := fun tx => (match tx.1 with
+        | some t => checkOf (Program.unordered Γ).ctx false t (mkFvar tx.2.name) md
+        | none => []) ++ if vars.lookup tx.2.name == tx.1 then [] else
+        checkVar (Program.unordered Γ).ctx vars true tx.2 md) fun tx htx => by
+      have hx := hl _ (List.of_mem_zip htx).2
+      simp only [checkOf_congr (Γ := (Program.unordered Γ).ctx)
+        (Γ' := (Program.unordered Γ').ctx) hk hc, hv tx.2.name hx,
+        checkVar_congr (Γ := (Program.unordered Γ).ctx) (Γ' := (Program.unordered Γ').ctx) hk hc
+          hv hx]
+  split
+  · exact congrArg (List.map _) hpost
+  · exact hpost
 
 /-- No name of an implementation of a method is `Heap.new`. -/
 theorem implName_ne_heapNew (c m : String) : implName c m ≠ heapNewName := by

@@ -27,10 +27,18 @@ def typeTagOf (e : Expr) : Expr :=
   mkApp (.op Core.coreLoc ⟨tagAccessor, ()⟩
     (some (.arrow (tcon compositeTy) (tcon typeTagTy)))) [e]
 
-partial def arrayTysIn (t : LMonoTy) : List LMonoTy :=
+mutual
+/-- The array types that `t` mentions, `t` itself included, outermost first. -/
+@[expose] def arrayTysIn (t : LMonoTy) : List LMonoTy :=
   match t with
-  | .tcons _ args => (if (arrayElem? t).isSome then [t] else []) ++ args.flatMap arrayTysIn
+  | .tcons _ args => (if (arrayElem? t).isSome then [t] else []) ++ arrayTysInList args
   | _ => []
+
+/-- The array types that the types of a list mention, in `arrayTysIn`'s order. -/
+@[expose] def arrayTysInList : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => arrayTysIn t ++ arrayTysInList ts
+end
 
 def arrayTypes (p : UnorderedProgram) : List LMonoTy :=
   let ty := fun (t : LTy) => match t with | .forAll _ m => arrayTysIn m
@@ -67,8 +75,7 @@ def tagTest (tagOfRef : Expr → Expr) (tagConst : TypeName → Expr) (p : Unord
   let tag := tagOfRef (mkFvar compositeBinder)
   match (descendants p arrays c).map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagConst d) : Expr)) with
   | [] => ff
-  | e :: es => es.foldl (fun acc x =>
-      mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr [acc, x]) e
+  | e :: es => es.foldl mkOr e
 
 def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
   tagTest typeTagOf tagOf p arrays c

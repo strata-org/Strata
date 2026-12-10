@@ -13,7 +13,7 @@ open Imperative Lambda
 
 public section
 
-partial def fvarsOf (e : Expr) : List String :=
+@[expose] def fvarsOf (e : Expr) : List String :=
   match e with
   | .fvar _ n _ => [n.name]
   | .app _ a b | .eq _ a b => fvarsOf a ++ fvarsOf b

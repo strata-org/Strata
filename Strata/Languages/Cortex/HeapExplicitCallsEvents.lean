@@ -28,6 +28,8 @@ The output's free contract of the callee adds assumptions that hold.
   erased.
 - `checkEvents_htrace`: the events of the same checks in two stores that agree off the heap's
   names.
+- `stateCheckEvents_htrace`: the events of the checks the relation runs in a state of the input
+  and in a state of the output whose store agrees with it off the heap's names.
 - `requiresEvents_htrace`: the precondition events of a call of the input's procedure and of the
   output's.
 -/
@@ -82,6 +84,69 @@ theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     rcases hce' with rfl | rfl <;>
       simp only [eraseCmd, mapBaseCmd, Cmd.emittedEvents, List.cons_append, List.nil_append] <;>
       exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih'
+
+/-- The events of a check in two stores that agree off the heap's names have the same values
+when the check does not read `$heap` (`Cmd.readsHeap`). -/
+private theorem checkEvents_htrace_noHeap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {c : Cmd Core.Expression} (hc : ChkCmd Γ (.cmd c)) (hr : c.readsHeap = false) {f : Fac}
+    {σ σ' : Store} (hσ : OffHeap σ σ') :
+    HTrace (checkEvents (Program.unordered Γ).ctx [c] f σ)
+      (checkEvents (Program.unordered Γ').ctx [c] f σ') := by
+  obtain ⟨l, e, md, hce', he⟩ := hc
+  simp only [IRCmd.cmd.injEq] at hce'
+  have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
+    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+  have hn : ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars →
+      x.name ≠ readHeapVar := by
+    intro x ty hx hxn
+    simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map,
+      Prod.mk.injEq] at hx
+    obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
+    have hmem : y ∈ HasFvars.getFvars (P := Core.Expression) e := by
+      simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+      exact ⟨(y, ty'), hy, rfl⟩
+    rcases hce' with rfl | rfl <;>
+      simp only [Imperative.Cmd.readsHeap, List.any_eq_false] at hr <;>
+      exact hr y hmem (by simpa using hxn)
+  have hev : Core.Expression.eval f σ' (eraseExpr (Program.unordered Γ).ctx e) =
+      Core.Expression.eval f σ (eraseExpr (Program.unordered Γ).ctx e) :=
+    hce ▸ LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx =>
+      (he x ty hx).elim (hσ x) fun h => absurd (h ▸ rfl) (hn x ty hx)
+  obtain ⟨-, het, hee⟩ := ctx_erase hrun
+  have hcmd : eraseCmd (Program.unordered Γ').ctx = eraseCmd (Program.unordered Γ).ctx := by
+    funext c; simp only [eraseCmd, hee, het]
+  rw [show checkEvents (Program.unordered Γ').ctx = checkEvents (Program.unordered Γ).ctx by
+    funext cs f σ; simp only [checkEvents, hcmd]]
+  rcases hce' with rfl | rfl <;>
+    simp only [checkEvents, eraseCmd, mapBaseCmd, Cmd.emittedEvents,
+      List.flatMap_cons, List.flatMap_nil, List.append_nil] <;>
+    exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ .nil
+
+/-- The events of checks that the relation runs in a state of the input (`stateCheckEvents`)
+and in a state of the output whose store agrees with the input's off the heap's names and binds
+`$heap` to the input's heap, which the input's store leaves unbound, have the same values. -/
+theorem stateCheckEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {cs : List (Cmd Core.Expression)} (hc : ∀ c ∈ cs, ChkCmd Γ (.cmd c)) {s s' : CState}
+    (hf : s'.env.factory = s.env.factory) (hσ : OffHeap s.env.store s'.env.store)
+    (hh : s'.env.store (ident heapVar) = some s.heap) (hn : s.env.store (ident heapVar) = none) :
+    HTrace (stateCheckEvents (Program.unordered Γ).ctx cs s)
+      (stateCheckEvents (Program.unordered Γ').ctx cs s') := by
+  induction cs with
+  | nil => exact .nil
+  | cons c cs ih =>
+    simp only [stateCheckEvents, List.flatMap_cons] at ih ⊢
+    refine HTrace.append ?_ (ih fun c' h' => hc c' (.tail _ h'))
+    rw [hf]
+    cases hr : c.readsHeap
+    · exact checkEvents_htrace_noHeap hrun (hc c (.head _)) hr hσ
+    · simp only [ite_true, heapStore_bound (h := s'.heap) hh]
+      have hoff := offHeap_heapStore (h := s.heap) (h' := s'.heap) hσ
+      rw [heapStore_bound hh] at hoff
+      refine checkEvents_htrace hrun (fun c' h' => by
+        rw [List.mem_singleton.1 h']; exact hc c (.head _)) hoff ?_
+      rw [show heapStore s.env.store s.heap (ident heapVar) = some s.heap by
+        rw [heapStore, hn]; exact ite_eq_left_of_eq_true _ _ (eq_self _)]
+      exact hh
 
 /-- The conditions of the contract of a procedure of the input name no variable with the prefix
 `$heap`. -/

@@ -165,18 +165,6 @@ theorem guardCheck_chk {Γ : UnorderedProgram} {v : String} (hv : ¬ pfx.isPrefi
   · exact ⟨_, _, _, .inl rfl, hg⟩
   · exact ⟨_, _, _, .inr rfl, hg⟩
 
-/-- The checks before a call on arguments that name no variable with the prefix `$heap` name
-none. -/
-theorem callPreChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {q : ProcName} {args : List Expr}
-    {md : MD} (ha : ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e)) :
-    ∀ c ∈ callPreChecks (Program.unordered Γ).ctx q args md, ChkCmd Γ (.cmd c) := by
-  intro c hc
-  simp only [callPreChecks, List.mem_flatMap] at hc
-  obtain ⟨⟨t?, a⟩, hm, hc⟩ := hc
-  cases t? with
-  | none => cases hc
-  | some t => exact checkOf_chk hp (ha a (List.of_mem_zip hm).2) c hc
-
 /-- The checks after a call into targets without the prefix `$heap` name no such variable. -/
 theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
     {lhs : List Core.Expression.Ident} {q : ProcName} {md : MD} (hl : NamesOff lhs) :
@@ -184,11 +172,10 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
   have hpost : ∀ c ∈ ((procConstrained (Program.unordered Γ).ctx q).2.zip lhs).flatMap
       (fun (t?, x) => (match t? with
         | some t => checkOf (Program.unordered Γ).ctx false t (mkFvar x.name) md
-        | none => []) ++
-        (if vars.lookup x.name == t? then [] else
-          checkVar (Program.unordered Γ).ctx vars true x md)), ChkCmd Γ (.cmd c) := by
+        | none => []) ++ if vars.lookup x.name == t? then [] else
+          checkVar (Program.unordered Γ).ctx vars true x md), ChkCmd Γ (.cmd c) := by
     intro c hc
-    simp only [List.mem_flatMap, List.mem_append] at hc
+    simp only [List.mem_append, List.mem_flatMap] at hc
     obtain ⟨⟨t?, x⟩, hm, hc⟩ := hc
     have hx := hl x (List.of_mem_zip hm).2
     rcases hc with hc | hc
@@ -369,18 +356,13 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
     | virtualCall lhs o m args md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc
-      obtain ⟨hl, ha⟩ := vcallOff hoff
+      obtain ⟨hl, -⟩ := vcallOff hoff
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, checkedCmd,
-        callPreChecks_lowered hrun, List.append_assoc, List.cons_append,
-        callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
-      refine Rest.checks (.call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff ?_
-        (fun _ _ _ _ => rfl) (fun _ _ _ h => nomatch h) ih) _ ?_
-      · intro c hc
-        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-        exact callPostChecks_chk hp hl c₀ hc₀
-      · intro c hc
-        obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-        exact callPreChecks_chk hp ha c₀ hc₀
+        List.cons_append, callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
+      refine .call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff (fun c hc => ?_) (fun _ _ _ _ => rfl)
+        (fun _ _ _ h => nomatch h) ih
+      obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+      exact callPostChecks_chk hp hl c₀ hc₀
     | new x k inits md =>
       simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
         Rest.new hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps]))

@@ -70,15 +70,18 @@ Cortex route is a follow-up.
   (`uncaughtEvents`) and the procedure returns normally.
 - **Constrained types.** A constrained type reads as its base type (`eraseMono`), and its
   constraint is checked where `LowerCTE` checks it: a block runs each command with the
-  checks `checkedCmd` puts around it, a call assumes the constraints of the callee's inputs
+  checks `checkedCmd` puts around it, a virtual call checks its arguments once its receiver
+  has a class, a call assumes the constraints of the callee's inputs
   at entry (`entryChecks`), and a normal return asserts those of its outputs (`exitChecks`).
 - **Calls** of a procedure that is not abstract run the callee's body to its end
   (`RunBody`), copying the globals in and out, and emit the callee's preconditions before its
   body's events. The callee's entry store
   holds the arguments at the inputs and, at the outputs that are not inputs, the values the
   call's targets hold, as Core's `InitCallFrame` (`CallFrame`); an output that is also an input
-  holds the argument. A call writes each result to its target only if the result has the type of
-  the value the target holds, as an assignment does (`valueOfStoredTy`). A normal return
+  holds the argument. A normal return copies the globals back and then writes each result to its
+  target, so a target that is a global gets the result, and only if the result has the type of
+  the value the target holds, as an assignment does (`valueOfStoredTy`); a call that raises
+  copies the globals back and keeps its targets, as the Laurel and Core interpreters do. A normal return
   emits the callee's postconditions, which read the outputs and globals at return,
   the inputs that are not outputs at entry, and `old x` at entry for a global or an input
   and output `x`.
@@ -199,7 +202,8 @@ return. -/
     | _ => none
 
 /-- The part of a program the relation reads: its composites, constrained types, globals
-and procedures. An ordered program has no composites, no constrained types and no globals. -/
+and procedures. An ordered program has its composites and procedures, and no constrained types and
+no globals. -/
 @[expose] def _root_.Cortex.Program.ctx : Program → UnorderedProgram
   | .unordered p =>
     { composites := p.composites, constrained := p.constrained, globals := p.globals,
@@ -1160,7 +1164,9 @@ even if a constrained type has the composite's name or is the array type's (`con
 An element read is followed by the checks a field read gets, at the element type: the assumption
 of its constraint on the value read, and the assertion of the target's constraint when the target
 has another type. An array length is followed by the assumption of the target's constraint, and a
-component test by its assertion. -/
+component test by its assertion. A virtual call gets only the checks after it: its rule
+(`EvalIRCmd.virtualCall`) checks its arguments once its receiver has a type, as the type tests of
+`LowerDispatch` do. -/
 @[expose] def checkedCmd (Γ : UnorderedProgram) (vars : List (String × String)) :
     IRCmd → List IRCmd
   | .cmd c => (checkedBaseCmd Γ vars c).map .cmd
@@ -1171,9 +1177,8 @@ component test by its assertion. -/
     | none => [c]
   | c@(.call lhs q args md) =>
     (callPreChecks Γ q args md).map .cmd ++ [c] ++ (callPostChecks Γ vars lhs q md).map .cmd
-  | c@(.virtualCall lhs o meth args md) =>
-    (callPreChecks Γ (implName o meth) args md).map .cmd ++ [c] ++
-      (callPostChecks Γ vars lhs (implName o meth) md).map .cmd
+  | c@(.virtualCall lhs o meth _ md) =>
+    c :: (callPostChecks Γ vars lhs (implName o meth) md).map .cmd
   | .cast x t e mode md =>
     .cmd (.set x (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
       (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
@@ -1287,12 +1292,6 @@ inductive CConfig where
 @[expose] def CConfig.NoExn : CConfig → Prop
   | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s => s.exn = none
   | .raised _ _ => True
-
-/-- The pairs of a result variable in `lhs` and the output of `p` it receives that is also
-an input of `p`: on an exception these are the results a call still copies back. -/
-@[expose] def inoutResults (p : Procedure) (lhs : List Core.Expression.Ident) :
-    List (Core.Expression.Ident × Core.Expression.Ident) :=
-  (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) => p.inputs.any (·.1 == o)
 
 /-- The events `mk` of the postconditions `L` at factory `f` and store `σ`, their conditions
 erased in `Γ`. -/
@@ -1702,6 +1701,15 @@ the entry values of `σ₀` for `old`. -/
   postEvents Event.assume Γ f
     (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁) p.ensures
 
+/-- The events of the checks `cs` that the relation runs in the state `s`, each check in the
+store it reads: a check that reads `$heap` (`Cmd.readsHeap`) in the store with `$heap` bound to
+the heap of `s` (`heapStore`), as the rule `EvalIRCmd.check` runs it, the others in the store
+of `s`, as the rule `EvalIRCmd.baseState` runs them. -/
+@[expose] def stateCheckEvents (Γ : UnorderedProgram) (cs : List (Cmd Core.Expression))
+    (s : CState) : Trace Core.Expression :=
+  cs.flatMap fun c => checkEvents Γ [c] s.env.factory
+    (if c.readsHeap then heapStore s.env.store s.heap else s.env.store)
+
 mutual
 
 /-- One Cortex command: the state after it, which records the exception it throws, and its
@@ -1869,25 +1877,30 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       CallProc Γ s lhs n args md s' evs →
       EvalIRCmd Γ s (.call lhs n args md) s' evs
   /-- A virtual call, dispatched on the type of its receiver (`semDynTy`), so a call on an array
-  runs the method of the array types' parents; it reads no heap. -/
+  runs the method of the array types' parents; it reads no heap. Once the receiver has a type,
+  the call emits the checks of the constraints of its arguments (`callPreChecks`), each in the
+  store it reads (`stateCheckEvents`), then the events of the call of the procedure it
+  dispatches to, so a receiver without a value or without a type checks nothing. -/
   | virtualCall {s lhs owner meth r rs md v t s' evs} :
       ceval Γ s.env.factory s.env.store r = some v →
       semDynTy Γ s.env.factory v = some t →
       CallProc Γ s lhs (Γ.dispatch owner meth t) (r :: rs) md s' evs →
-      EvalIRCmd Γ s (.virtualCall lhs owner meth (r :: rs) md) s' evs
+      EvalIRCmd Γ s (.virtualCall lhs owner meth (r :: rs) md) s'
+        (stateCheckEvents Γ (callPreChecks Γ (implName owner meth) (r :: rs) md) s ++ evs)
 
 /-- A call of the procedure `n` from state `s`. A callee that is not abstract
 (`Procedure.isAbstract`) runs its body: the callee's preconditions and the assumptions of the
-constraints of its inputs, then its body from its entry frame, then the outputs and globals
-copied back. The callee's entry store holds only safe references: its arguments and the values
-of the targets of its outputs that are not inputs (`CallFrame`). Each result written to a target
-has the type of the value the target holds (`valueOfStoredTy`). An abstract callee, without a
-body or with an opaque one, is read by its contract (`CallProc.abstract`). -/
+constraints of its inputs, then its body from its entry frame, then the globals copied back and
+then the outputs written to the targets, so a target that is a global gets the output. The
+callee's entry store holds only safe references: its arguments and the values of the targets of
+its outputs that are not inputs (`CallFrame`). Each result written to a target has the type of
+the value the target holds after the globals are copied back (`valueOfStoredTy`). An abstract
+callee, without a body or with an opaque one, is read by its contract (`CallProc.abstract`). -/
 inductive CallProc (Γ : UnorderedProgram) :
     CState → List Core.Expression.Ident → ProcName → List Expr → MD →
       CState → Trace Core.Expression → Prop where
   /-- The callee returned normally. -/
-  | normal {s lhs n args md p σ₀ evs sE outs σL σ'} :
+  | normal {s lhs n args md p σ₀ evs sE outs σG σ'} :
       Γ.findProcedure? n = some p →
       p.isAbstract = false →
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
@@ -1898,18 +1911,17 @@ inductive CallProc (Γ : UnorderedProgram) :
       RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE) →
       lhs.Nodup →
       ReadValues s.env.factory sE.env.store (p.outputs.map Prod.fst) outs →
-      List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
-        lhs outs →
-      UpdateStates s.env.store lhs outs σL →
-      GlobalsBack Γ s.env.factory p σL sE.env.store σ' →
+      GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
+      List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs →
+      UpdateStates σG lhs outs σ' →
       CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := sE.heap }
         (requiresEvents Γ p md s.env.factory σ₀ ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs ++
             ensuresEvents Γ p.ensures (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ sE)
-  /-- The callee ended with the exception `v`. The globals and the results of the outputs
-  that are also inputs, the channel of a lowered global, are copied back; the other results
-  keep their values. -/
-  | raised {s lhs n args md p σ₀ evs sE v σG vals σ'} :
+  /-- The callee ended with the exception `v`. The globals are copied back; every result,
+  that of an output that is also an input included, keeps its value, as the Laurel and Core
+  interpreters keep the targets of a call that raises. -/
+  | raised {s lhs n args md p σ₀ evs sE v σG} :
       Γ.findProcedure? n = some p →
       p.isAbstract = false →
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
@@ -1920,12 +1932,8 @@ inductive CallProc (Γ : UnorderedProgram) :
       RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v) →
       lhs.Nodup →
       GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
-      ReadValues s.env.factory sE.env.store ((inoutResults p lhs).map Prod.snd) vals →
-      List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
-        ((inoutResults p lhs).map Prod.fst) vals →
-      UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ' →
       CallProc Γ s lhs n args md
-        { s with env := { s.env with store := σ' }, heap := sE.heap, exn := some v }
+        { s with env := { s.env with store := σG }, heap := sE.heap, exn := some v }
         (requiresEvents Γ p md s.env.factory σ₀ ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
 
@@ -1941,7 +1949,7 @@ inductive CallProc (Γ : UnorderedProgram) :
   allocated, and its objects allocated. As for a call that runs a body, the callee's entry store
   holds only safe references in the caller's heap. Each result written to a target has the type
   of the value the target holds (`valueOfStoredTy`). -/
-  | abstract {s lhs n args md p σ₀ σ₁ outs σL σ' h'} :
+  | abstract {s lhs n args md p σ₀ σ₁ outs σG σ' h'} :
       Γ.findProcedure? n = some p →
       p.isAbstract = true →
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
@@ -1956,10 +1964,9 @@ inductive CallProc (Γ : UnorderedProgram) :
       HeapClosed Γ s.env.factory h' →
       lhs.Nodup →
       ReadValues s.env.factory σ₁ (p.outputs.map Prod.fst) outs →
-      List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
-        lhs outs →
-      UpdateStates s.env.store lhs outs σL →
-      GlobalsBack Γ s.env.factory p σL σ₁ σ' →
+      GlobalsBack Γ s.env.factory p s.env.store σ₁ σG →
+      List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs →
+      UpdateStates σG lhs outs σ' →
       CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
         (requiresEvents Γ p md s.env.factory σ₀ ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++

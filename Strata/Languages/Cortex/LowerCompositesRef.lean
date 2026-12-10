@@ -66,11 +66,11 @@ def typedCall (name : String) (ty : LMonoTy) (args : List Expr) : Expr :=
   mkApp (typedOp name ty) args
 
 /-- The tag constant of `c`. -/
-def tagOf (c : TypeName) : Expr := typedOp (tagName c) (tcon tagTy)
+def tagOf (c : TypeName) : Expr := mkOpAt (tagName c) (tcon tagTy)
 
 /-- `$Composite.tag(e)`. -/
 def compositeTagOf (e : Expr) : Expr :=
-  typedCall compositeTagName (.arrow (tcon compositeTy) (tcon tagTy)) [e]
+  mkCallAt compositeTagName (.arrow (tcon compositeTy) (tcon tagTy)) [e]
 
 /-- The constraint of the class `c` on the class value `$composite`: its tag is the tag of a
 subtype of `c`. -/
@@ -159,9 +159,8 @@ def opaqueFunc (name : String) (inputs : List (Core.Expression.Ident × LMonoTy)
 def distinctTags (tags : List TypeName) : List Expr :=
   let rec go : List TypeName → List Expr
     | [] => []
-    | a :: rest => rest.map (fun b =>
-        mkApp (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr
-          [Lambda.LExpr.eq Core.coreLoc (tagOf a) (tagOf b)]) ++ go rest
+    | a :: rest => rest.map (fun b => mkNot (Lambda.LExpr.eq Core.coreLoc (tagOf a) (tagOf b))) ++
+        go rest
   go tags
 
 /-- The declarations of the internal vocabulary of class values: the sorts `$Tag` and

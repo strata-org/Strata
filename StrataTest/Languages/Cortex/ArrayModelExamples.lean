@@ -833,11 +833,14 @@ theorem instanceOf_array :
     (UpdateState.of_update (old := sv .bool false) (by simp [σ₁, σ₀, SemanticStore.update]))
 
 /-- **A virtual call on an array.** A virtual call whose receiver is the array `new int[2]`
-allocates dispatches on the type `int[]`: it runs the procedure `Γ.dispatch owner meth int[]`. -/
+allocates dispatches on the type `int[]`: it emits the checks of its arguments, then runs the
+procedure `Γ.dispatch owner meth int[]`. -/
 theorem virtualCall_array {lhs owner meth rs md s' evs}
     (hc : CallProc Γ₀ (st σ₁ heap₁) lhs (Γ₀.dispatch owner meth intArr) (mkFvar "a" :: rs) md s'
       evs) :
-    EvalIRCmd Γ₀ (st σ₁ heap₁) (.virtualCall lhs owner meth (mkFvar "a" :: rs) md) s' evs :=
+    EvalIRCmd Γ₀ (st σ₁ heap₁) (.virtualCall lhs owner meth (mkFvar "a" :: rs) md) s'
+      (stateCheckEvents Γ₀ (callPreChecks Γ₀ (implName owner meth) (mkFvar "a" :: rs) md)
+        (st σ₁ heap₁) ++ evs) :=
   .virtualCall eval_a (semDynTy_array heap₀ 2) hc
 
 /-! ## The heap made explicit on a program with an array variable -/
@@ -857,7 +860,7 @@ private def arrVarProg : UnorderedProgram :=
 private abbrev Γ₁ : UnorderedProgram := (Program.unordered arrVarProg).ctx
 
 /-- The frame of a run of `main` of `arrVarProg`. -/
-private def arrVarFrame : Frame := ⟨arrVarBody, none, [], []⟩
+private def arrVarFrame : Frame := ⟨arrVarBody, none, [], [], "main"⟩
 
 /-- The entry of a run of `main` of `arrVarProg`, without postconditions. -/
 private def arrVarEntry : Entry := ⟨arrVarFrame, []⟩
@@ -953,10 +956,10 @@ private theorem initEnvWF_arrVar (params : Core.Logic.InitEnvWFParams) :
     · simp_all [arrVarFrame, arrVarBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx := by simp [arrVarProg, Program.ctx] at hx
-  paramsTyped p hp _ xt hx := by
-    simp only [arrVarProg, Program.ctx, List.mem_cons, List.not_mem_nil, or_false] at hp
-    subst hp
+  paramsTyped p hp xt hx := by
+    cases hp
     simp at hx
+  inputsBound xt hx := by simp [show (arrVarFrame.procOf Γ₁).inputs = [] from rfl] at hx
   entryHeap := ⟨sv heapTy heap₀, by simp [env₁], ⟨rfl, rfl⟩, fun o ho ha => by
     obtain ⟨y, rfl⟩ := ofTy ho
     have hy := bool_inj ((allocated_eval heap₀ y).symm.trans ha)
@@ -965,7 +968,7 @@ private theorem initEnvWF_arrVar (params : Core.Logic.InitEnvWFParams) :
     · obtain ⟨h0, h1, -⟩ := of_decide_eq_true hy
       have h1' : a < 0 := h1
       exact absurd h1' (by omega)⟩
-  entryRefsBound p _ _ hin x hx := by
+  entryRefsBound p _ hin x hx := by
     simp only [arrVarFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh n hn h := by
@@ -1006,14 +1009,14 @@ theorem heapExplicit_arrays_nonvacuous (params : Core.Logic.InitEnvWFParams)
     | error e => exact nofun
   obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerEntry arrVarProg arrVarEntry = some st' := by
     have hp : HeapExplicit.frameProc arrVarProg arrVarFrame = arrVarProg.procedures.head? := by
-      simp [HeapExplicit.frameProc, arrVarProg, arrVarFrame]
+      simp [HeapExplicit.frameProc, UnorderedProgram.findProcedure?, arrVarProg, arrVarFrame]
     apply Option.isSome_iff_exists.1
     simp only [HeapExplicit.lowerEntry, arrVarEntry, Option.isSome_map, HeapExplicit.lowerFrame,
       HeapExplicit.frameRefInputs, HeapExplicit.frameRefParams,
       hp]
     decide +kernel
   have hfr : HeapExplicit.EntryPre arrVarProg arrVarEntry := by
-    refine ⟨⟨?_, by simp [arrVarEntry]⟩, _, List.mem_singleton_self _, rfl⟩
+    refine ⟨⟨?_, by simp [arrVarEntry]⟩, _, rfl, rfl⟩
     simp [HeapExplicit.FrameFresh, arrVarEntry, arrVarFrame, arrVarBody, oneBlock, Body.used,
       Body.declared, IRCmd.declared,
       IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, HeapExplicit.pfx, heap_off, List.isPrefixOf]

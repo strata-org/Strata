@@ -55,20 +55,31 @@ public section
 
 /-! ## Initial-environment well-formedness -/
 
-/-- The frame that runs a procedure body: the body with its `throws` clause and the names of the
-procedure's inputs and outputs. The postconditions of the procedure are not the body's: they are
-asserted after the body returns (`Entry`, `StepProc`). -/
+/-- The frame that runs a procedure body: the body with its `throws` clause, the names of the
+procedure's inputs and outputs, and the name of the procedure it runs. The postconditions of the
+procedure are not the body's: they are asserted after the body returns (`Entry`, `StepProc`). -/
 structure Frame where
   body : Body
   throws : Option TypeName
   inputs : List Core.Expression.Ident
   outputs : List Core.Expression.Ident
+  proc : ProcName
 
-/-- The running frame of an entry in the program context `Γ`. Its body checks the writes of
-the variables its `init`s give a constrained type; a frame names its parameters without their
-types, so their constraints are not checked. -/
+/-- The procedure that the frame `st` runs in the program context `Γ`: the procedure of its
+name (`findProcedure?`) with the frame's body, or a procedure of that name without parameters
+when `Γ` has none. -/
+@[expose] def Frame.procOf (Γ : UnorderedProgram) (st : Frame) : Procedure :=
+  match Γ.findProcedure? st.proc with
+  | some p => { p with body := some st.body }
+  | none => { name := st.proc, inputs := [], outputs := [], throws := st.throws,
+              body := some st.body }
+
+/-- The running frame of an entry in the program context `Γ`. As for a callee (`procFrame`), its
+body checks the writes of the constrained variables of its procedure (`procVars`), the
+parameters that are not outputs and the variables its `init`s declare, and a normal return
+checks the constraints of the outputs (`exitChecks`). -/
 @[expose] def Frame.toFr (Γ : UnorderedProgram) (st : Frame) : Fr :=
-  ⟨st.body, st.throws, constrainedVars Γ [] (some st.body), []⟩
+  ⟨st.body, st.throws, procVars Γ (st.procOf Γ), exitChecks Γ (st.procOf Γ)⟩
 
 /-- The entry of a procedure execution: the frame that runs the body, and the postconditions
 asserted after the body returns. -/
@@ -76,22 +87,25 @@ structure Entry where
   frame : Frame
   ensures : List Postcondition
 
-/-- The configuration that runs the body of the frame `st` in the program context `Γ` from its
-entry block, in the environment `ρ`, with the heap the store binds to `$entryHeap`
-(`entryHeap`). -/
+/-- The configuration that starts the body of the frame `st` in the program context `Γ`, in the
+environment `ρ`: the assumptions of the constraints of its procedure's inputs (`entryChecks`), as
+a call makes them, then the jump to the entry block of the body, with the heap the store binds
+to `$entryHeap` (`entryHeap`). -/
 @[expose] def Frame.entryCfg (Γ : UnorderedProgram) (st : Frame)
     (ρ : Imperative.Env Core.Expression) : CConfig :=
-  .atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
+  .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ((entryChecks Γ (st.procOf Γ)).map .cmd)
+    (.goto st.body.cfg.entry) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
 
 /-- Well-formedness of a Cortex run of the entry frame `fr` from `ρ` in the program
 context `Γ`: the evaluator is well formed, the store holds only values, the factory is a
 lawful model of the references and of the heap API, every procedure body has distinct
 inputs, distinct outputs and a well-formed handler table, the entry body's handler table is
 well formed, every variable the entry body uses and does not declare is defined, every
-variable it declares is undefined, the store binds each global and each parameter of a
-procedure whose body is the entry body only to a value of its declared type, the store binds
-the heap the run starts from, a well-tagged heap, under `$entryHeap`, every reference input of the entry frame holds a reference, and the store
-binds no other name with a reserved prefix. -/
+variable it declares is undefined, the store binds each global and each parameter of the entry
+frame's procedure only to a value of its declared type, the store binds every input of that
+procedure, the store binds the heap the run starts from, a well-tagged heap, under
+`$entryHeap`, every reference input of the entry frame holds a reference, and the store binds no
+other name with a reserved prefix. -/
 structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWFParams)
     (fr : Frame) (ρ : Imperative.Env Core.Expression) : Prop
     extends WellFormedSemanticEval (P := Core.Expression) ρ.factory where
@@ -117,18 +131,21 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
   reads types (`eraseTy`). -/
   globalsTyped : ∀ xt ∈ Γ.globals, ∀ v, ρ.store xt.1 = some v →
     HasVal.valueOfTy (P := Core.Expression) ρ.factory v (eraseTy Γ xt.2)
-  /-- The store binds each input and output of a procedure whose body is the entry body only
-  to a value of its declared type, read as the relation reads types (`eraseTy`). -/
-  paramsTyped : ∀ p ∈ Γ.procedures, p.body = some fr.body → ∀ xt ∈ p.inputs ++ p.outputs,
+  /-- The store binds each input and output of the entry frame's procedure only to a value of
+  its declared type, read as the relation reads types (`eraseTy`). -/
+  paramsTyped : ∀ p, Γ.findProcedure? fr.proc = some p → ∀ xt ∈ p.inputs ++ p.outputs,
     ∀ v, ρ.store xt.1 = some v →
       HasVal.valueOfTy (P := Core.Expression) ρ.factory v (eraseTy Γ xt.2)
+  /-- The store binds every input of the entry frame's procedure (`Frame.procOf`), as Core's
+  entry state binds every input of the procedure it runs. -/
+  inputsBound : ∀ xt ∈ (fr.procOf Γ).inputs, (ρ.store xt.1).isSome
   /-- The store binds the heap the run starts from: any heap whose allocated objects have the
   tag of a composite. -/
   entryHeap : ∃ h, ρ.store entryHeapVar = some h ∧ IsOfTy ρ.factory h heapTy ∧
     WellTagged Γ ρ.factory h
-  /-- Every reference input of the entry frame, an input of a reference type of a procedure
-  whose body and inputs are the frame's, holds a reference. -/
-  entryRefsBound : ∀ p ∈ Γ.procedures, p.body = some fr.body → p.inputs.map Prod.fst = fr.inputs →
+  /-- Every reference input of the entry frame, an input of a reference type of the frame's
+  procedure when its inputs are the frame's, holds a reference. -/
+  entryRefsBound : ∀ p, Γ.findProcedure? fr.proc = some p → p.inputs.map Prod.fst = fr.inputs →
     ∀ x ∈ refInputs Γ p, ∃ v, ρ.store x = some v ∧ IsOfTy ρ.factory v refTy
   /-- The store binds no name but `$entryHeap` with a reserved prefix. -/
   reservedFresh : ∀ n, n ≠ entryHeapVar → (ρ.store n).isSome →
@@ -137,8 +154,9 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
 /-! ## The event language -/
 
 /-- The Cortex event-trace language of `prog`. A run is the execution of a procedure from an
-entry (`StepProc`): its body runs from the entry block of the CFG of the entry's frame
-(`Frame.entryCfg`), with the heap the initial store binds to `$entryHeap` (`entryHeap`), and
+entry (`StepProc`): its body runs from the entry configuration of the entry's frame
+(`Frame.entryCfg`), which assumes the constraints of its procedure's inputs and jumps to the
+body's entry block, with the heap the initial store binds to `$entryHeap` (`entryHeap`), and
 after a normal return the entry's postconditions are asserted, reading the initial store for
 `old`. -/
 @[expose] def EventLang.cortex (prog : Program) :

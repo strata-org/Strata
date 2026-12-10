@@ -14,6 +14,7 @@ public import Strata.Languages.Cortex.Semantics
 public import Strata.Languages.Cortex.Liveness
 import StrataLaurel.Implementation.FilterPrelude
 public import StrataCortex.Implementation.FunctionalizeCortex
+public import Strata.Languages.Cortex.TypeCheck
 
 namespace Cortex.FromLaurel
 
@@ -1634,7 +1635,8 @@ def atomicNews (Γ : UnorderedProgram) : UnorderedProgram :=
 end AtomicNew
 
 /-- The Cortex program of a resolved Laurel program, the writes that follow each `new` folded into
-its initializers (`AtomicNew.atomicNews`). -/
+its initializers (`AtomicNew.atomicNews`). Every operator and binder that the translation leaves
+without a type annotation is annotated as the type checker annotates it (`TypeCheck.annotateOps`). -/
 def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core.OverflowChecks := {})
     (uncheck : Bool := true) (reachableOnly : Bool := true) :
     Option Cortex.UnorderedProgram × List Message :=
@@ -1658,7 +1660,7 @@ def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core
   | .error msg => (none, diags ++ [Message.fromString s!"Cortex translation failed: {msg}" MessageKind.strataBug])
   | .ok m =>
     if diags.any (·.kind != .warning) then (none, diags)
-    else (some (AtomicNew.atomicNews m), diags)
+    else (some (TypeCheck.annotateOps (AtomicNew.atomicNews m)), diags)
 
 end
 

@@ -253,12 +253,12 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       exact cmdGoal_noncall (fun _ _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
   · exact fun _ ih => cmd_call ih
   · exact fun hv ht _ ih => cmd_vcall hrun hv ht ih
-  · exact fun hfp habs hcf hss0 hnu _ hnd hrd hrel hup hgb ih =>
-      callNormal_sim hrun hm hfp habs hcf hss0 hnu hnd hrd hrel hup hgb ih
-  · exact fun hfp habs hcf hss0 hnu _ hnd hgb hrd hrel hup ih =>
-      callRaised_sim hrun hm hfp habs hcf hss0 hnu hnd hgb hrd hrel hup ih
-  · exact fun hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hrel hup hgb =>
-      callAbstract_sim hrun hm hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hrel hup hgb
+  · exact fun hfp habs hcf hss0 hnu _ hnd hrd hgb hrel hup ih =>
+      callNormal_sim hrun hm hfp habs hcf hss0 hnu hnd hrd hgb hrel hup ih
+  · exact fun hfp habs hcf hss0 hnu _ hnd hgb ih =>
+      callRaised_sim hrun hm hfp habs hcf hss0 hnu hnd hgb ih
+  · exact fun hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hgb hrel hup =>
+      callAbstract_sim hrun hm hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hgb hrel hup
   · exact fun hb htr ih => body_returned hrun hwf hm hin hb htr ih
   · exact fun hb htr ih => body_raised hrun hwf hm hin hb htr ih
   · exact fun c => CfgGoal.refl c

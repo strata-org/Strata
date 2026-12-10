@@ -68,10 +68,17 @@ def fieldConstNames (p : UnorderedProgram) : List String :=
 /-- The name of a program's declaration that collides with a name of the heap API. -/
 def userName (n : String) : String := s!"{n}$user"
 
+mutual
 /-- `t` with the name `n` of every type constructor renamed to `f n`, whatever its arguments. -/
-partial def renameTyCons (f : String → String) : LMonoTy → LMonoTy
-  | .tcons n args => .tcons (f n) (args.map (renameTyCons f))
+@[expose] def renameTyCons (f : String → String) : LMonoTy → LMonoTy
+  | .tcons n args => .tcons (f n) (renameTyConsList f args)
   | t => t
+
+/-- `renameTyCons` on each type of a list. -/
+@[expose] def renameTyConsList (f : String → String) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => renameTyCons f t :: renameTyConsList f ts
+end
 
 /-- `p` with every type name `n` of `ns` renamed to `userName n`, at every use. -/
 def renameTypes (ns : List String) (p : UnorderedProgram) : UnorderedProgram :=

@@ -29,20 +29,21 @@ def reportCopied (prog : UnorderedProgram) : IO Unit :=
 
 /-! ## Where the copies go
 
-The procedures assign their input `x`, so the input becomes `x$in` and the body
-starts by copying it into the local `x`. -/
+The procedures assign their input `x`, so the body starts by copying it into
+the local `$copy$x`, and every other occurrence of `x` in the body names the
+copy. The input keeps its name. -/
 
 /-! No block transfers to the entry `E`: the copy is prepended to `E`. -/
 
 /--
 info: program Core;
 
-procedure prepend (x$in : int, out r : int)
+procedure prepend (x : int, out r : int)
 cfg E {
   E: {
-    var x : int := x$in;
-    x := 1;
-    r := x;
+    var $copy$x : int := x;
+    $copy$x := 1;
+    r := $copy$x;
     return;
   }
 };
@@ -59,15 +60,15 @@ the loop does not repeat it. -/
 /--
 info: program Core;
 
-procedure entryInLoop (x$in : int, c : bool, out r : int)
+procedure entryInLoop (x : int, c : bool, out r : int)
 cfg $inputCopy {
   $inputCopy: {
-    var x : int := x$in;
+    var $copy$x : int := x;
     goto E;
   }
   E: {
-    x := 1;
-    r := x;
+    $copy$x := 1;
+    r := $copy$x;
     branch (c) goto E else goto X;
   }
   X: {
@@ -86,15 +87,15 @@ type check ok
 /--
 info: program Core;
 
-procedure labelTaken (x$in : int, c : bool, out r : int)
+procedure labelTaken (x : int, c : bool, out r : int)
 cfg $inputCopy$ {
   $inputCopy$: {
-    var x : int := x$in;
+    var $copy$x : int := x;
     goto $inputCopy;
   }
   $inputCopy: {
-    x := 1;
-    r := x;
+    $copy$x := 1;
+    r := $copy$x;
     branch (c) goto $inputCopy else goto X;
   }
   X: {
@@ -108,6 +109,36 @@ type check ok
 #eval reportCopied <| mkProg "labelTaken" [("x", .int), ("c", .bool)] [("r", .int)] "$inputCopy"
   [("$inputCopy", blk [setI "x" 1, setV "r" "x"] (br "c" "$inputCopy" "X")), ("X", blk [] fin)]
 
+/-! A loop invariant names the entry `E`, which no block transfers to: the invariant is
+checked when control enters `E`, before its commands, and it reads the copy, so the copy runs in a
+new entry block. -/
+
+/--
+info: program Core;
+
+procedure invariantAtEntry (x : int, out r : int)
+cfg $inputCopy {
+  $inputCopy: {
+    var $copy$x : int := x;
+    goto E;
+  }
+  E: {
+    assert [inv]: $copy$x == 0;
+    $copy$x := 1;
+    r := $copy$x;
+    return;
+  }
+};
+
+type check ok
+-/
+#guard_msgs in
+#eval reportCopied <| mkProgOfBody "invariantAtEntry" [("x", .int)] [("r", .int)]
+  { cfg := { entry := "E", blocks := [("E", blk [setI "x" 1, setV "r" "x"] fin)] },
+    handlers := [],
+    invariants := [{ header := "E",
+                     invariants := [("inv", .eq Core.coreLoc (mkFvar "x") (intLit 0))] }] }
+
 /-! ## Which inputs are copied
 
 Only an input that the body assigns and that is not an output is copied: `y` is
@@ -116,12 +147,12 @@ only read, and `z` is also an output, which a Core body may assign. -/
 /--
 info: program Core;
 
-procedure selective (x$in : int, y : int, inout z : int)
+procedure selective (x : int, y : int, inout z : int)
 cfg E {
   E: {
-    var x : int := x$in;
-    x := y;
-    z := x;
+    var $copy$x : int := x;
+    $copy$x := y;
+    z := $copy$x;
     return;
   }
 };
@@ -132,24 +163,25 @@ type check ok
 #eval reportCopied <| mkProg "selective" [("x", .int), ("y", .int), ("z", .int)] [("z", .int)] "E"
   [("E", blk [setV "x" "y", setV "z" "x"] fin)]
 
-/-! ## Name clashes
+/-! ## Names of the copies
 
-The renamed input avoids the names in use. -/
+A copy's name has the reserved prefix `$copy$`, so it is none of the names in
+use. -/
 
-/-! Both inputs are assigned, and the second one is named `x$in`: `x` becomes
-`x$in$`, and `x$in` becomes `x$in$in`. -/
+/-! Both inputs are assigned, and the second one is named `x$in`: the copies are
+`$copy$x` and `$copy$x$in`. -/
 
 /--
 info: program Core;
 
-procedure inputTaken (x$in$ : int, x$in$in : int, out r : int)
+procedure inputTaken (x : int, x$in : int, out r : int)
 cfg E {
   E: {
-    var x : int := x$in$;
-    var x$in : int := x$in$in;
-    x := 1;
-    x$in := 2;
-    r := x;
+    var $copy$x : int := x;
+    var $copy$x$in : int := x$in;
+    $copy$x := 1;
+    $copy$x$in := 2;
+    r := $copy$x;
     return;
   }
 };
@@ -160,18 +192,18 @@ type check ok
 #eval reportCopied <| mkProg "inputTaken" [("x", .int), ("x$in", .int)] [("r", .int)] "E"
   [("E", blk [setI "x" 1, setI "x$in" 2, setV "r" "x"] fin)]
 
-/-! The body declares a local named `x$in`. -/
+/-! The body declares a local named `x$in`, which keeps its name. -/
 
 /--
 info: program Core;
 
-procedure localTaken (x$in$ : int, out r : int)
+procedure localTaken (x : int, out r : int)
 cfg E {
   E: {
-    var x : int := x$in$;
+    var $copy$x : int := x;
     var x$in : int := 0;
-    x := x$in;
-    r := x;
+    $copy$x := x$in;
+    r := $copy$x;
     return;
   }
 };
@@ -182,17 +214,17 @@ type check ok
 #eval reportCopied <| mkProg "localTaken" [("x", .int)] [("r", .int)] "E"
   [("E", blk [initI "x$in" 0, setV "x" "x$in", setV "r" "x"] fin)]
 
-/-! An output is named `x$in`. -/
+/-! An output is named `x$in`, which keeps its name. -/
 
 /--
 info: program Core;
 
-procedure outputTaken (x$in$ : int, out x$in : int)
+procedure outputTaken (x : int, out x$in : int)
 cfg E {
   E: {
-    var x : int := x$in$;
-    x := 1;
-    x$in := x;
+    var $copy$x : int := x;
+    $copy$x := 1;
+    x$in := $copy$x;
     return;
   }
 };
@@ -228,19 +260,20 @@ info: translation error: procedure 'skipped' assigns its input 'x': the CopyAssi
 #eval report <| mkProg "skipped" [("x", .int)] [("r", .int)] "E"
   [("E", blk [setI "x" 1, setV "r" "x"] fin)]
 
-/-! A postcondition reads the assigned input `x` at entry, so it names `x$in`. -/
+/-! A postcondition reads the assigned input `x` at entry: it is unchanged, since
+the body no longer assigns `x`. -/
 
 /--
 info: program Core;
 
-procedure post (x$in : int, out r : int)
+procedure post (x : int, out r : int)
 spec {
-  ensures [rx]: r == x$in;
+  ensures [rx]: r == x;
   } cfg E {
   E: {
-    var x : int := x$in;
-    x := 1;
-    r := x;
+    var $copy$x : int := x;
+    $copy$x := 1;
+    r := $copy$x;
     return;
   }
 };

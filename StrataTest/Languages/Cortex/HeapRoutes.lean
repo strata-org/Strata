@@ -19,22 +19,29 @@ namespace Cortex.HeapRoutesTest
 open Cortex
 
 example : routeLoweringPasses .monolithic =
-    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
-      [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, LowerDynamic.pass, Ordering.pass,
-        CopyAssignedInputs.pass] := by
+    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
+      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
+      sharedFrontPasses false ++ sharedCompositePasses ++
+      [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, progTypedCheck, InoutArgs.pass,
+        LowerDynamic.pass, Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
   rfl
 
 example : routeLoweringPasses .perField =
-    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass :: sharedCompositePasses ++
-      [LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass, Ordering.pass,
-        CopyAssignedInputs.pass] := by
+    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
+      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
+      sharedFrontPasses false ++ sharedCompositePasses ++
+      [LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass, progTypedCheck, InoutArgs.pass,
+        Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
   rfl
 
 example : routeLoweringPasses .heapApi =
-    sharedFrontPasses false ++ internalNamesPass :: typeCheckPass ::
+    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
+      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
+      sharedFrontPasses false ++
       [LowerCompositesRef.pass, LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
-        HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses, LowerDynamic.pass,
-        Ordering.pass, CopyAssignedInputs.pass] := by
+        HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses, progTypedCheck,
+        InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
+        CopyAssignedInputs.pass] := by
   rfl
 
 example : passes = Cleanup.pass :: routeLoweringPasses .monolithic := by

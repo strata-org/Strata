@@ -48,7 +48,7 @@ def chain (origin : Label) (lhs : List Core.Expression.Ident) (owner : TypeName)
                     transfer := .condGoto (mkFvar testVar) yes next md }
     return test
 
-partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : Array IRCmd) :
+@[expose] def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : Array IRCmd) :
     List IRCmd → DetTransferCmd Label Core.Expression → M Unit
   | [], tr => addBlock label { cmds := pre.toList, transfer := tr }
   | c :: cs, tr =>

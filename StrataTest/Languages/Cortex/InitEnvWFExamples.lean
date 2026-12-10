@@ -474,7 +474,7 @@ private def withBox : UnorderedProgram :=
       [{ name := "Box", extending := [], fields := [{ name := "v", ty := .forAll [] .int }] }] }
 
 /-- The frame of a run of `main`. -/
-private def mainFrame : Frame := ⟨mainBody, none, [], []⟩
+private def mainFrame : Frame := ⟨mainBody, none, [], [], "main"⟩
 
 /-- The heap the runs start from: every field of every reference holds 0. -/
 private def heap₀ : SemValue := ⟨carrier, .tcons "Heap" [], fun (_ : Option Int) => (0 : Int)⟩
@@ -485,8 +485,8 @@ private noncomputable def env₀ : Imperative.Env Core.Expression :=
   ⟨fun x => if x = entryHeapVar then some heap₀ else none, fac⟩
 
 /-- The initial-environment well-formedness `CortexInitEnvWF` holds for `main` in a program
-whose composites, fields and API names the model covers, and whose globals and parameters are
-not named `$entryHeap`. -/
+whose composites, fields and API names the model covers, whose globals and parameters are not
+named `$entryHeap`, and whose `main` has no inputs. -/
 private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEnvWFParams)
     (hr : ∀ n ∈ refTagNames Γ, n ∈ "Bool.Not" :: apiNames)
     (hc : ∀ c ∈ Γ.composites, c.name = "Box")
@@ -495,7 +495,8 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
     (hp : ∀ p ∈ Γ.procedures, ∀ b, p.body = some b →
       (p.inputs.map Prod.fst).Nodup ∧ (p.outputs.map Prod.fst).Nodup ∧ b.checkHandlers Γ = .ok ())
     (hfree : ∀ xt, (xt ∈ Γ.globals ∨ ∃ p ∈ Γ.procedures, xt ∈ p.inputs ++ p.outputs) →
-      xt.1 ≠ entryHeapVar) :
+      xt.1 ≠ entryHeapVar)
+    (hin : (mainFrame.procOf Γ).inputs = []) :
     CortexInitEnvWF Γ params mainFrame env₀ where
   toWellFormedSemanticEval := Core.coreEvaluator_WellFormedSemanticEval fac
     (get_funcs funcs_nodup (g := (boolNotFunc (T := Core.CoreLParams)).func) (by simp [funcs]))
@@ -518,10 +519,12 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
     · simp_all [mainFrame, mainBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx v h := by simp [env₀, hfree xt (.inl hx)] at h
-  paramsTyped p hp _ xt hx v h := by simp [env₀, hfree xt (.inr ⟨p, hp, hx⟩)] at h
+  paramsTyped p hp xt hx v h := by
+    simp [env₀, hfree xt (.inr ⟨p, List.mem_of_find?_eq_some hp, hx⟩)] at h
+  inputsBound xt hx := by simp [hin] at hx
   entryHeap := ⟨heap₀, by simp [env₀], ⟨rfl, rfl⟩,
     fun _ ho ha => absurd ha (not_holds_of_fails (allocated_fails ⟨rfl, rfl⟩ ho))⟩
-  entryRefsBound p _ _ hin x hx := by
+  entryRefsBound p _ hin x hx := by
     simp only [mainFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh n hn h := by
@@ -541,7 +544,7 @@ private theorem procsWF {Γ : UnorderedProgram} (hΓ : Γ.procedures = noComposi
 theorem initEnvWF_noComposites (params : Core.Logic.InitEnvWFParams) :
     ∃ ρ, CortexInitEnvWF noComposites params mainFrame ρ :=
   ⟨env₀, initEnvWF_of params (by decide) nofun (by decide) (by simp [programFields, noComposites])
-    (procsWF rfl) (by simp [noComposites])⟩
+    (procsWF rfl) (by simp [noComposites]) rfl⟩
 
 /-- `CortexInitEnvWF` holds for `main` of the program with the composite `Box`. -/
 theorem initEnvWF_box (params : Core.Logic.InitEnvWFParams) :
@@ -549,7 +552,7 @@ theorem initEnvWF_box (params : Core.Logic.InitEnvWFParams) :
   ⟨env₀, initEnvWF_of params (by decide) (by decide) (by decide)
     (by simp [programFields, withBox, fieldMonoTy, eraseMono, eraseRefs, eraseRefsList,
       constrainedValueTy, constrainedBase, isRefName, UnorderedProgram.findComposite?,
-      noComposites]; rfl) (procsWF rfl) (by simp [withBox, noComposites])⟩
+      noComposites]; rfl) (procsWF rfl) (by simp [withBox, noComposites]) rfl⟩
 
 /-- The program without composites is in the domain of `Ordering.order`. -/
 theorem noComposites_order : ∃ q, Ordering.order noComposites = .ok q := ⟨_, rfl⟩

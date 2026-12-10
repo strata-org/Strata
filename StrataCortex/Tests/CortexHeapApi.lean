@@ -928,3 +928,34 @@ procedure useField()
     assert Field..v(x) == 3
 };
 #end
+
+-- A call of a throwing callee assigns its targets only on a normal return: in the handler `y`
+-- and `w` keep their values, so both assertions hold.
+/--
+info: assert_11: ✅ pass
+assert_22: ✅ pass
+-/
+#guard_msgs in
+#eval verifyHeapApiCore <|
+#strata
+program Laurel;
+composite E { var code: int }
+procedure P(x: int) returns (x: int)
+  throws (e: E)
+  opaque
+{
+    x := 1;
+    var ex: E := new E;
+    throw ex
+};
+procedure main()
+  opaque
+  modifies *
+{
+    var y: int := 0;
+    try { y := P(y) } catch err { assert y == 0 };
+    var w: int := 0;
+    var z: int := 5;
+    try { z := P(w) } catch err { assert w == 0 && z == 5 }
+};
+#end

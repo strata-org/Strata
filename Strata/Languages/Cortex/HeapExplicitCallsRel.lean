@@ -28,7 +28,7 @@ input's checks (`PostOK`).
 - `ExprHeapRead`, `ChkCmd`, `PredOff`: an expression that names, of the names with the prefix
   `$heap`, only `$heap`; a check of a constraint; and the fact that the predicates of the
   relation's constrained types name only `$heap` of those names.
-- `FrameRel`, `bodyTemps`, `SRel`, `Rest`, `PostOK`, `CfgRel`, `ProcRel`.
+- `FrameRel`, `bodyTemps`, `SRel`, `Rest`, `PostOK`, `CfgRel`.
 -/
 
 namespace Cortex.HeapExplicit
@@ -364,14 +364,6 @@ and before the output's commands `post` that follow them; the same exception, a 
   | .raised s v, .raised s' v' => v' = v ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧
         SafeRef f s.heap v ∧ IsOfTy f v refTy
-  | _, _ => False
-
-/-- The input's procedure configuration `c` is related to the output's `c'`: running bodies in
-related configurations (`CfgRel`), or ended procedures with agreeing final stores. -/
-@[expose] def ProcRel (Γ Γ' : UnorderedProgram) (f : Fac) (refPars : List Core.Expression.Ident)
-    (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : ProcConfig → ProcConfig → Prop
-  | .running _ _ _ _ c, .running _ _ _ _ c' => CfgRel Γ Γ' f refPars ann fr fr' c c'
-  | .done ρ, .done ρ' => Imperative.Specification.Transform.EnvStoreAgree ρ ρ'
   | _, _ => False
 
 end -- public section

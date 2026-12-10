@@ -738,4 +738,29 @@ procedure f<T>(y: T) returns (r: bool) opaque { r := true };
 procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Some(x)); r := b };
 "
 
+/-- A procedure with a variable `x`. -/
+private def tempNamed (x : String) := s!"
+procedure main() entry
+  opaque
+\{
+    var {x}: int := 1;
+    assert {x} == 1
+};
+"
+
+-- A Laurel program cannot name a variable like a temporary of the Cortex translation (`$c1`):
+-- Laurel's resolution refuses every declared name that starts with `$`
+-- (`validateNoDollarNames`). The same program with the variable `y` translates.
+/--
+info: 43: variable name '$c1' may not start with '$': that namespace is reserved for compiler-generated names
+refused
+translated
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for x in ["$c1", "y"] do
+    match Cortex.toCortex {} (← parse (tempNamed x)) with
+    | (some _, _) => IO.println "translated"
+    | (none, ms) => printMessages ms; IO.println "refused"
+
 end Cortex.TranslateTest

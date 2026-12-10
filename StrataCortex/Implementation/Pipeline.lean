@@ -140,10 +140,12 @@ def withJavaDefaults (prog : UnorderedProgram) : UnorderedProgram :=
 
 /-- The Cortex program that a wire program describes, with the preludes it names. A program
 whose preludes include `java` comes from a Java front end, which relies on the JVM's default
-field values: each of its `new`s initializes the fields that have one (`withJavaDefaults`). -/
+field values: each of its `new`s initializes the fields that have one (`withJavaDefaults`).
+Every operator and binder that the wire program leaves without a type annotation is annotated
+as the type checker annotates it (`TypeCheck.annotateOps`). -/
 def wireToCortex (program : Wire.Program) : Except String UnorderedProgram := do
   let m ← program.toCortexWithPreludes
-  return if program.preludes.contains "java" then withJavaDefaults m else m
+  return TypeCheck.annotateOps (if program.preludes.contains "java" then withJavaDefaults m else m)
 
 /-- Check a wire program without running it: translate it to Cortex, lower it
 to Core and type-check the Core program. The error names the step that

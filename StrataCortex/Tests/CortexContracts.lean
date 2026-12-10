@@ -1059,6 +1059,111 @@ info: ensures_0: ❌ fail
 #guard_msgs in
 #eval verified failingPostcondition
 
+/-- `source` translated to Core through Cortex for the verifier (`Cortex.translate`), with the
+procedures `procs` printed when it is not empty, and the verdict of each goal that does not pass,
+or the number of goals when all pass. -/
+private def translatedVerified (source : String) (procs : List String := []) : IO Unit := do
+  let program ← (Strata.parseLaurelText "<cortex-contracts>" source : IO LaurelProgram)
+  let core ← match Cortex.translate {} program with
+    | (some c, _) => pure c
+    | (none, ms) => throw (IO.userError s!"{ms.map (·.message)}")
+  let mut keep := false
+  for line in (toString (Std.format core)).splitOn "\n" do
+    if procs.any (fun p => line.startsWith s!"procedure {p} (") then keep := true
+    if keep then IO.println line
+    if line == "};" then keep := false
+  let options : Core.VerifyOptions :=
+    { Core.VerifyOptions.default with vcgen := .symexec .default, verbose := .quiet }
+  let results ← IO.FS.withTempDir fun dir => do
+    match ← (Core.verify core dir options).toBaseIO with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{e}")
+  let failed := results.filter (!·.isSuccess)
+  if failed.isEmpty then IO.println s!"all {results.size} goals passed"
+  for r in failed do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+
+/-- A loop that assigns its input `n` and whose invariant reads `n`. `CopyAssignedInputs` renames
+`n` to its copy `$copy$n` in the invariant as in the loop body, so the invariant constrains the
+variable that the loop updates: `n := n - 3` does not maintain `n >= 0`, and the assertion after
+the loop follows from the invariant and the exit condition. -/
+private def invariantOverAssignedInput := "
+procedure f(n: int) returns (r: int)
+  requires n >= 0
+  opaque
+{
+  r := 0;
+  {
+    {
+      if n <= 0
+        then {
+          exit done
+        }
+        else {
+          n := n - 3;
+          goto lp
+        }
+    }lp
+      invariant n >= 0
+  }done;
+  assert n == 0;
+  return r
+};
+"
+
+/--
+info: procedure f (n : int, out r : int)
+spec {
+  requires [requires_0]: int.ge(n, 0);
+  } cfg $heapEntry {
+  $heapEntry: {
+    var $copy$n : int := n;
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    goto $start;
+  }
+  $start: {
+    r := 0;
+    goto done$start$0;
+  }
+  done$start$0: {
+    goto lp$start$2;
+  }
+  @[loopInvariant = ((int.ge($copy$n, 0)))] lp$start$2: {
+    branch (int.le($copy$n, 0)) goto $then$4 else goto $else$5;
+  }
+  $then$4: {
+    goto $region$7;
+  }
+  $region$7: {
+    goto done$end$1;
+  }
+  $else$5: {
+    $copy$n := int.sub($copy$n, 3);
+    goto $region$10;
+  }
+  $region$10: {
+    goto lp$start$2;
+  }
+  done$end$1: {
+    assert [assert_12]: $copy$n == 0;
+    goto $region$13;
+  }
+  $region$13: {
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+$__cfgLoopElimAssert_maintain_lp$start$2_$region$10_0: ❓ unknown
+-/
+#guard_msgs in
+#eval translatedVerified invariantOverAssignedInput ["f"]
+
 private def quantifierBinderSharesParameterName := "
 procedure f(i: int) returns (r: int)
   requires i > 0 && (forall(i: int) => i * i >= 0)

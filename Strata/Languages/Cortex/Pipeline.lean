@@ -26,6 +26,8 @@ public import Strata.Languages.Cortex.CopyAssignedInputs
 public import Strata.Languages.Cortex.Cleanup
 public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Core.Options
+public import Strata.Languages.Cortex.ProgTyped
+import Strata.DL.Imperative.CFG
 
 namespace Cortex
 
@@ -87,15 +89,15 @@ ones before the composite lowering. With `inferThrows`, the procedures that thro
 declaring it first get a `throws` type; only the interpreter does this. -/
 def sharedFrontPasses (inferThrows : Bool) : List Pass :=
   [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
-  [InoutArgs.pass, entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
+  [entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
 
 /-- The composite lowering that the Cortex interpreter runs (`sharedPasses`), and that the
 monolithic route to Core runs split across `loweringFrontPasses` and
 `heapRoutePasses .monolithic`. -/
 def sharedCompositePasses : List Pass := [LowerCompositesRef.pass, ConcretizeRef.pass]
 
-/-- The passes that both the monolithic route to Core and the Cortex interpreter run first: they
-lower the Cortex features that Core does not have to Core commands and calls. -/
+/-- The passes that the Cortex interpreter runs first, and the monolithic route to Core also runs:
+they lower the Cortex features that Core does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
@@ -114,11 +116,365 @@ def interpreterPasses : List Pass :=
 operator with its type, in every expression of the program, the postconditions included. -/
 def typeCheckPass : Pass := Pass.onUnordered "TypeCheck" (TypeCheck.run .source)
 
+/-- The refusal of a program the type checker's proofs do not cover (`TypeCheck.inputsOk`): a
+variable declared at a type with a type variable once the type checker reads it, a constant whose
+sorts the type checker reads differently, or a function of the type checker's context with an
+ill-formed signature. The pass returns its input otherwise. -/
+def checkerInputsPass : Pass := Pass.onUnordered "CheckerInputs" fun p =>
+  if TypeCheck.inputsOk p then .ok p
+  else if !TypeCheck.frameTysClosed p then
+    .error "a variable is declared at a type with a type variable"
+  else if !TypeCheck.programConstSortsFixed p then
+    .error "a constant states a sort with a constrained or reference type"
+  else .error "a function has an ill-formed signature"
+
+/-- The refusal of a program whose constrained types the relation does not read in one step
+(`TypeCheck.constrainedOk`): a constrained type named `Composite`, `$AnyComposite` or `Array$…`, a
+chain of constrained types longer than 32 or cyclic, or a base whose arguments name a constrained
+type or an array type. The pass returns its input otherwise. It runs right before the type
+checker, which reads types as the relation does. -/
+def constrainedTypesPass : Pass := Pass.onUnordered "ConstrainedTypes" fun p =>
+  if TypeCheck.constrainedOk p then .ok p
+  else
+    let bad := (p.constrained.find? (!TypeCheck.constrainedDeclOk p.constrained ·)).map (·.name)
+    .error s!"the constrained type '{bad.getD "?"}' is named like a type the lowering \
+      generates, has a chain of bases longer than 32 or cyclic, or has a base whose arguments \
+      name a constrained type or an array type"
+
 /-- The refusal of the internal reference vocabulary of `LowerCompositesRef`
 (`LowerCompositesRef.refuseInternalNames`), as a pass that runs before the type checker, so that
 a program that uses such a name is refused with that refusal's message. -/
 def internalNamesPass : Pass := Pass.onUnordered "LowerCompositesRef" fun p =>
   (LowerCompositesRef.refuseInternalNames p).map fun _ => p
+
+/-- The refusal of a variable name with the prefix `$copy$` (`CopyAssignedInputs.copyPrefix`),
+which `CopyAssignedInputs` reserves for the local copies of assigned inputs: the pass refuses a
+program in which a parameter of a procedure, a variable its body uses or declares or a handler
+binds, or a variable its preconditions or postconditions read has the prefix
+(`HeapExplicit.procVarNames`). A front end whose source language allows such a name (Java allows
+`$` in identifiers) mangles it. -/
+def copyNamesPass : Pass := Pass.onUnordered "CopyAssignedInputs" fun p =>
+  match (p.procedures.flatMap HeapExplicit.procVarNames).find?
+      (CopyAssignedInputs.copyPrefix.isPrefixOf ·) with
+  | some n => .error s!"the program names the variable '{n}': names starting with \
+      '{CopyAssignedInputs.copyPrefix}' are reserved for the local copies of assigned inputs"
+  | none => .ok p
+
+mutual
+/-- The type names of the sorts a constant states and the names of its datatype values, in the
+constant and in the constants it is built from. -/
+private def constNames : Lambda.LConst → List String
+  | .mapConst k v d ⟨es⟩ =>
+    ProgramNames.ofMono k.toMonoTy ++ ProgramNames.ofMono v.toMonoTy ++ constNames d ++
+      constNamesEntries es
+  | .sequenceConst a ⟨es⟩ => ProgramNames.ofMono a.toMonoTy ++ constNamesElems es
+  | .dataConst n as s ⟨es⟩ =>
+    n :: as.flatMap (ProgramNames.ofMono ·.toMonoTy) ++ ProgramNames.ofMono s.toMonoTy ++
+      constNamesElems es
+  | _ => []
+
+/-- `constNames` on the keys and values of map entries. -/
+private def constNamesEntries : List (Lambda.LConst × Lambda.LConst) → List String
+  | [] => []
+  | (a, b) :: rest => constNames a ++ constNames b ++ constNamesEntries rest
+
+/-- `constNames` on each constant of a list. -/
+private def constNamesElems : List Lambda.LConst → List String
+  | [] => []
+  | a :: rest => constNames a ++ constNamesElems rest
+end
+
+/-- The names that the constants of an expression state (`constNames`). -/
+private def exprConstNames : Expr → List String
+  | .const _ c => constNames c
+  | .abs _ _ _ b => exprConstNames b
+  | .quant _ _ _ _ tr b => exprConstNames tr ++ exprConstNames b
+  | .app _ a b | .eq _ a b => exprConstNames a ++ exprConstNames b
+  | .ite _ c t e => exprConstNames c ++ exprConstNames t ++ exprConstNames e
+  | _ => []
+
+/-- The expressions of a program that `ProgramNames.used` reads: of its constrained types, its
+global initialization, its functions, its contracts and its bodies. -/
+private def programExprs (p : UnorderedProgram) : List Expr :=
+  p.constrained.flatMap (fun c => c.constraint :: c.witness.toList) ++
+    p.globalInit.flatMap (ProgramNames.cmdExprs ∘ .cmd) ++
+    p.functions.flatMap (·.toFunc.exprs) ++
+    p.procedures.flatMap fun pr =>
+      pr.requires.map (·.cond) ++ pr.ensures.map (·.cond) ++
+        ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) =>
+          blk.cmds.flatMap ProgramNames.cmdExprs ++ blk.md.exprs ++ match blk.transfer with
+          | .condGoto c _ _ _ => [c]
+          | .finish _ => []).getD [])
+
+/-- The refusal of a program with an operator or binder that has no type annotation, or one
+annotated with a type that has a type variable once the type checker reads it, in an expression
+the type checker annotates (`TypeCheck.programAnnotsGround`): the type checker keeps every other
+annotation, and the relation evaluates no expression with an unannotated operator or binder. The
+Laurel translation annotates every operator and binder (`TypeCheck.annotateOps`). The pass
+returns its input otherwise. An ill-typed program is left unannotated by the translation, so the
+refusal reports the type checker's error when there is one. -/
+def groundAnnotsPass : Pass := Pass.onUnordered "GroundAnnots" fun p =>
+  if TypeCheck.programAnnotsGround p then .ok p
+  else match TypeCheck.run .source p with
+    | .error e => .error s!"the program does not type-check: {e}"
+    | .ok _ =>
+      let bad := (programExprs p).find? (!TypeCheck.annotsGround p ·)
+      .error s!"the expression {(bad.map Std.format).getD "?"} has an operator or binder \
+        without a type annotation or annotated with a type that has a type variable"
+
+/-- The refusal of the names that `LowerDynamic` reserves: the pass refuses a program that names
+the type of dynamic values `$Dynamic` or its lowering `$Box` (`LowerDynamic.dynamicTy`,
+`LowerDynamic.boxTy`), as a declared composite, constrained, datatype or opaque type, a parent, or
+a name in a type, an expression or the sort of a constant, and a program that names an operator,
+a datatype constructor or tester, a function or a datatype value with the prefix `$Box$` of the
+box constructors or `$Box..` of their destructors, and a program with a composite named with the
+prefix `$Box$` or `$Box.`, whose tag `C$Tag` or field constants `C.f` would have such a prefix,
+or with the prefix `Array$Tag`, whose tag or field constants could be named like the tag of the
+arrays of an element type (`arrayTagName`). -/
+def boxNamesPass : Pass := Pass.onUnordered "LowerDynamic" fun p =>
+  let consts := (programExprs p).flatMap exprConstNames
+  let types := p.composites.map (·.name) ++ p.constrained.map (·.name) ++
+    p.datatypes.map (·.name) ++ p.opaqueTypes.map (·.name) ++ ProgramNames.used p ++ consts
+  let ops := ProgramNames.declaredOps p ++ ProgramNames.usedOps p ++ consts
+  match types.find? ([LowerDynamic.dynamicTy, LowerDynamic.boxTy].contains ·),
+    ops.find? (fun n => "$Box$".isPrefixOf n || "$Box..".isPrefixOf n),
+    p.composites.find? fun c => "$Box$".isPrefixOf c.name || "$Box.".isPrefixOf c.name ||
+      "Array$Tag".isPrefixOf c.name with
+  | some n, _, _ => .error s!"the program names '{n}': the names '{LowerDynamic.dynamicTy}' and \
+      '{LowerDynamic.boxTy}' are reserved for the type of dynamic values and its lowering"
+  | none, some n, _ => .error s!"the program names the operator '{n}': operator names starting \
+      with '$Box$' or '$Box..' are reserved for the boxes of dynamic values"
+  | none, none, some c => .error s!"the program names the composite '{c.name}': composite names \
+      starting with '$Box$', '$Box.' or 'Array$Tag' are reserved, since their tags and field \
+      constants would be named like the boxes of dynamic values or the tags of arrays"
+  | none, none, none => .ok p
+
+/-! ## Reserved names and early static checks
+
+Every route to Core first refuses, in `reservedNamesPass`, a program that uses a name the passes
+of the routes generate, and a program that fails one of the static facts that the passes and
+their theorems read. -/
+
+section EarlyChecks
+
+open Imperative Lambda Sem
+
+/-- The prefixes of the names that the passes of the routes to Core generate: the variables,
+labels, types and operators of `LowerExceptions`, `LowerDispatch`, `InoutArgs`, `LowerCTE`,
+`CopyAssignedInputs`, `HeapExplicit`, `LowerCompositesRef`, `LowerDynamic`, `LowerComposites` and
+`LowerHeap`, and the variable `$entryHeap` of the relation's entry heap. The labels that
+`LowerGlobals` and `InoutArgs` make fresh against the body's labels (`$globalsEntry`,
+`$inoutDecl`) are not reserved.
+The names the front ends generate (`$entry`, `$start`, `$region$…`, `$catch_dispatch$…`,
+`$catch$…`, `$finally_exn…`, `$try_end…`, `$cN`, `$AnyComposite`, …) have none of them. -/
+def reservedPrefixes : List String :=
+  ["$exn", "$exv", "$exc", "$thrown", "$callThrown", "$callExc", "$callResult", "$raise",
+    "$noThrow", "$catch$exn", "$catchTest", "$afterThrow", "$uncaught", "$dispatch",
+    "$inoutArg", "$cteEntry", "$copy$", "$inputCopy", "$heap", "$entryHeap", "$Ref", "$Tag",
+    "$Null", "$MkTypeTag", "$Box", "$Dynamic", "$NoBox", "$val$", "$toDynamic", "$fromDynamic",
+    "$Heap", "$MkHeap", "$Field", "$NoField", "$field$", "$fieldValue", "$Composite",
+    "$MkComposite", "$TypeTag", "$composite"]
+
+/-- The name `n` has a reserved prefix (`reservedPrefixes`). -/
+def isReservedName (n : String) : Bool := reservedPrefixes.any (·.isPrefixOf n)
+
+/-- The labels of a body: those of its blocks, and the covered blocks and targets of its
+handlers. -/
+@[expose] def _root_.Cortex.Body.labels (b : Body) : List Label :=
+  b.cfg.blocks.map Prod.fst ++ b.handlers.flatMap fun h => h.target :: h.covered
+
+/-- The variables a command of the global initialization reads, writes or declares. -/
+private def globalInitNames (c : Cmd Core.Expression) : List String :=
+  ((IRCmd.cmd c).exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++
+    (IRCmd.cmd c).updated ++ (IRCmd.cmd c).declared).map (·.name)
+
+/-- The names of a program that `reservedNamesPass` reads: the variables of its procedures (their
+parameters, the variables their bodies use or declare, their handler binders and the free
+variables of their contracts), of its constraints and of its global initialization, its globals,
+the labels of its bodies, the inputs of its functions, the names it declares, the type and
+operator names it uses, and the names of the constants it states. -/
+def programNames (p : UnorderedProgram) : List String :=
+  p.procedures.flatMap HeapExplicit.procVarNames ++ HeapExplicit.constraintVarNames p ++
+    HeapExplicit.witnessVarNames p ++
+    p.globals.map (·.1.name) ++
+    p.procedures.flatMap (fun pr => (pr.body.map Body.labels).getD []) ++
+    p.globalInit.flatMap globalInitNames ++
+    p.functions.flatMap (fun f => f.inputs.map (·.1.name)) ++ ProgramNames.declared p ++
+    ProgramNames.used p ++ ProgramNames.usedOps p ++ (programExprs p).flatMap exprConstNames
+
+/-- The commands of the bodies of a program's procedures, each with its procedure and its body. -/
+@[expose] def bodyCmds (p : UnorderedProgram) : List (Procedure × Body × IRCmd) :=
+  p.procedures.flatMap fun pr => (pr.body.map fun b =>
+    b.cfg.blocks.flatMap fun lb => lb.2.cmds.map fun c => (pr, b, c)).getD []
+
+/-- The overrides that differ from the method they override (R6): for each virtual call of a
+body, each dispatch target whose constrained parameter types (`procConstrained`) or whose
+summary of an uncaught exception (`raiseSummary.callSummary`, which reads its `throws` clause)
+differ from those of the owner's method. -/
+@[expose] def dispatchMismatches (p : UnorderedProgram) : List (ProcName × ProcName) :=
+  let C := (Program.unordered p).ctx
+  (bodyCmds p).flatMap fun (_, _, c) => match c with
+    | .virtualCall _ owner meth _ _ => (p.dispatchTargets owner meth).filterMap fun (_, q) =>
+      if procConstrained C q = procConstrained C (implName owner meth) ∧
+          raiseSummary.callSummary C q = raiseSummary.callSummary C (implName owner meth)
+      then none else some (q, implName owner meth)
+    | _ => []
+
+/-- The types that a virtual call of a body tests its receiver against, its owner and the types
+of its dispatch targets, that are named like a constrained type. -/
+@[expose] def constrainedTestTypes (p : UnorderedProgram) : List TypeName :=
+  (bodyCmds p).flatMap fun (_, _, c) => match c with
+    | .virtualCall _ owner meth _ _ =>
+      (owner :: (p.dispatchTargets owner meth).map Prod.fst).filter fun d =>
+        p.constrained.any (·.name == d)
+    | _ => []
+
+/-- The composites and constrained types named `bool`. -/
+@[expose] def boolTypes (p : UnorderedProgram) : List TypeName :=
+  (p.composites.map (·.name) ++ p.constrained.map (·.name)).filter (· == "bool")
+
+/-- The inputs that the body of their procedure declares with an `init`. -/
+@[expose] def redeclaredInputs (p : UnorderedProgram) : List String :=
+  p.procedures.flatMap fun pr => (pr.body.map fun b =>
+    (pr.inputs.filter fun xt => b.declared.contains xt.1).map (·.1.name)).getD []
+
+/-- The variables the `init`s of a body declare, with their declared types. -/
+@[expose] def _root_.Cortex.Body.initTypes (b : Body) : List (Core.Expression.Ident × LTy) :=
+  b.cfg.blocks.flatMap fun lb => lb.2.cmds.filterMap fun
+    | .cmd (.init x t _ _) => some (x, t)
+    | _ => none
+
+/-- The variables that the `init`s of a body declare at two types, its blocks that no run
+reaches included. -/
+@[expose] def retypedVars (p : UnorderedProgram) : List String :=
+  p.procedures.flatMap fun pr => (pr.body.map fun b => (b.initTypes.filter fun a =>
+    !b.initTypes.all fun a' => a'.1.name != a.1.name || decide (a'.2 = a.2)).map (·.1.name)).getD []
+
+/-- The labels the entry of a body reaches: through the jumps of its blocks, and from a block to
+the target of each handler that covers it. -/
+def _root_.Cortex.Body.reachedLabels (b : Body) : Std.HashSet Label :=
+  let succs := CFG.succMapWith id (b.cfg.blocks.map fun (l, blk) =>
+    (l, blk.transfer.targets ++ (b.handlers.filter (·.covered.contains l)).map (·.target)))
+  (CFG.reachableSetFromSuccsWith succs b.cfg.blocks.length b.cfg.entry).insert b.cfg.entry
+
+/-- The variables that an `init` declares only in blocks the entry of their body does not reach
+(`Body.reachedLabels`). -/
+def unreachedInits (p : UnorderedProgram) : List String :=
+  p.procedures.flatMap fun pr => (pr.body.map fun b =>
+    let reached := b.reachedLabels
+    let live := (b.cfg.blocks.filter (reached.contains ·.1)).flatMap fun lb =>
+      lb.2.cmds.flatMap IRCmd.declared
+    (b.declared.filter (!live.contains ·)).map (·.name)).getD []
+
+/-- The block labels that a body has twice. -/
+@[expose] def duplicateLabels (p : UnorderedProgram) : List Label :=
+  p.procedures.flatMap fun pr => (pr.body.map fun b =>
+    let ls := b.cfg.blocks.map Prod.fst
+    if ls.Nodup then [] else ls.filter fun l => ls.count l > 1).getD []
+
+/-- The virtual calls of the bodies that have no receiver: their owners' methods. -/
+@[expose] def receiverlessCalls (p : UnorderedProgram) : List ProcName :=
+  (bodyCmds p).flatMap fun (_, _, c) => match c with
+    | .virtualCall _ owner meth [] _ => [implName owner meth]
+    | _ => []
+
+/-- The procedures named like the unwrap of a nullable reference (`Sem.nullableValueName`) that
+have an in-out position, an input named like an output (`InoutArgs.inoutPositions`). The
+relation stops at an unwrap whose precondition fails before it evaluates the call's argument
+into a temporary, so `InoutArgs` relies on keeping every argument of an unwrap in place. -/
+@[expose] def inoutUnwraps (p : UnorderedProgram) : List ProcName :=
+  (p.procedures.filter fun q =>
+    q.name == Sem.nullableValueName && !(InoutArgs.inoutPositions q).isEmpty).map (·.name)
+
+/-- The targets of the calls and virtual calls of the bodies that are no global, no parameter
+and no variable an `init` of the caller's body declares. -/
+@[expose] def undeclaredTargets (p : UnorderedProgram) : List String :=
+  (bodyCmds p).flatMap fun (pr, b, c) =>
+    let declared (x : Core.Expression.Ident) : Bool :=
+      (p.globals ++ pr.inputs ++ pr.outputs).any (·.1 == x) || b.declared.contains x
+    match c with
+    | .call lhs .. | .virtualCall lhs .. => (lhs.filter (!declared ·)).map (·.name)
+    | _ => []
+
+/-- The type `t` has a value given the datatypes `inh` that have one: it is no datatype of `p`
+(a composite, `Null` among its values, a primitive, a map, a type variable, …), or a datatype of
+`p` named in `inh`. -/
+@[expose] def tyInhabited (p : UnorderedProgram) (inh : List String) : LMonoTy → Bool
+  | .tcons n _ => !p.datatypes.any (·.name == n) || inh.contains n
+  | _ => true
+
+/-- One step of the fixpoint of `inhabitedDatatypes`: `inh`, then the datatypes of `p` not in
+`inh` with a constructor all of whose arguments have types with a value given `inh`
+(`tyInhabited`). -/
+@[expose] def inhabitedStep (p : UnorderedProgram) (inh : List String) : List String :=
+  inh ++ (p.datatypes.filter fun d => !inh.contains d.name &&
+    d.constrs.any fun c => c.args.all fun a => tyInhabited p inh a.2).map (·.name)
+
+/-- The datatypes of `p` with a value built from their constructors, `Null` and the values of the
+types that are no datatype of `p`: the least fixpoint of `inhabitedStep` from no datatype,
+reached within one step per datatype. -/
+@[expose] def inhabitedDatatypes (p : UnorderedProgram) : List String :=
+  Nat.repeat (inhabitedStep p) p.datatypes.length []
+
+/-- Every datatype of the program has a value built from its constructors, `Null` and the values
+of the types that are no datatype of the program (`inhabitedDatatypes`). `D = mk(D)` has none. -/
+@[expose] def _root_.Cortex.UnorderedProgram.datatypesInhabited (p : UnorderedProgram) : Bool :=
+  let inh := inhabitedDatatypes p
+  p.datatypes.all fun d => inh.contains d.name
+
+/-- The refusal of the names the passes of the routes to Core generate (`isReservedName`) and of
+the programs that fail a static fact that the passes and their theorems read:
+- every dispatch target has the constrained parameter types and the `throws` summary of the
+  method it overrides (`dispatchMismatches`);
+- no type a virtual call tests its receiver against is named like a constrained type
+  (`constrainedTestTypes`);
+- no composite and no constrained type is named `bool` (`boolTypes`);
+- no body declares an input of its procedure (`redeclaredInputs`);
+- no body declares a variable at two types, its unreached blocks included (`retypedVars`);
+- every variable an `init` declares is declared in a block the entry reaches
+  (`unreachedInits`);
+- the blocks of a body have distinct labels (`duplicateLabels`);
+- every virtual call has a receiver (`receiverlessCalls`);
+- every target of a call is a global, a parameter or a variable an `init` of the caller
+  declares (`undeclaredTargets`);
+- every datatype has a value built from its constructors and `Null`
+  (`UnorderedProgram.datatypesInhabited`).
+The front ends name no variable, label or declaration with a reserved prefix; a source language
+that allows such a name (Java allows `$` in identifiers) mangles it. -/
+def reservedNamesPass : Pass := Pass.onUnordered "ReservedNames" fun p =>
+  if let some n := (programNames p).find? isReservedName then
+    .error s!"the program names '{n}': names starting with \
+      '{(reservedPrefixes.find? (·.isPrefixOf n)).getD ""}' are reserved for the names that the \
+      lowering to Core generates"
+  else if let (q, m) :: _ := dispatchMismatches p then
+    .error s!"the override '{q}' of '{m}' differs from the method in the constrained types of \
+      its parameters or in its 'throws' clause"
+  else if let d :: _ := constrainedTestTypes p then
+    .error s!"a virtual call tests its receiver against the type '{d}', which is also the name \
+      of a constrained type"
+  else if let n :: _ := boolTypes p then
+    .error s!"the program declares a type named '{n}', the name of the Boolean type"
+  else if let x :: _ := redeclaredInputs p then
+    .error s!"a body declares its procedure's input '{x}'"
+  else if let x :: _ := retypedVars p then
+    .error s!"a body declares the variable '{x}' at two types"
+  else if let x :: _ := unreachedInits p then
+    .error s!"a body declares the variable '{x}' only in blocks its entry does not reach"
+  else if let l :: _ := duplicateLabels p then
+    .error s!"a body has two blocks labelled '{l}'"
+  else if let m :: _ := receiverlessCalls p then
+    .error s!"a virtual call of '{m}' has no receiver"
+  else if let x :: _ := undeclaredTargets p then
+    .error s!"a call writes the variable '{x}', which is no global, no parameter and no \
+      variable the caller declares"
+  else if let q :: _ := inoutUnwraps p then
+    .error s!"the unwrap '{q}' has an input named like one of its outputs"
+  else if let some d := (let inh := inhabitedDatatypes p
+      p.datatypes.find? fun d => !inh.contains d.name) then
+    .error s!"the datatype '{d.name}' has no value built from its constructors"
+  else .ok p
+
+end EarlyChecks
 
 /-- How the route to Core lowers references and the heap, after `LowerCompositesRef` has lowered
 composites to references over its internal vocabulary. -/
@@ -132,11 +488,15 @@ inductive HeapRoute where
   | heapApi
   deriving Repr
 
-/-- The passes all routes to Core run before choosing how to lower the heap. The type checker runs
-after `PruneUnreachable`, so that a block no run reaches, which the route drops, does not make it
-refuse the program. -/
+/-- The passes every route to Core runs before choosing how to lower the heap. The first refuses
+the reserved names and checks the static facts the later passes read (`reservedNamesPass`). The
+checks of names and the type checker run before the first pass that changes the program
+(`LowerDispatch`), so that every later pass receives a program whose operators carry their types;
+the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. -/
 private def loweringFrontPasses : List Pass :=
-  sharedFrontPasses false ++ [internalNamesPass, typeCheckPass, LowerCompositesRef.pass]
+  [reservedNamesPass, internalNamesPass, copyNamesPass, boxNamesPass, constrainedTypesPass,
+    groundAnnotsPass, checkerInputsPass, typeCheckPass] ++ sharedFrontPasses false ++
+    [LowerCompositesRef.pass]
 
 /-- The constrained-type lowering of the route over the heap API, whose classes stay declared until
 the translation to Core skips them: `LowerCTE.runSkippingClasses` on the constraints the relation
@@ -146,13 +506,35 @@ as the relation does. -/
 def lowerCTEKeepingClasses : Pass := Pass.onUnordered "LowerCTE" fun Γ =>
   LowerCTE.runSkippingClasses { Γ with constrained := Sem.semConstrained Γ }
 
-/-- The route-specific passes for references and the heap, through constrained-type lowering. On
-every route the classes stay declared, and the translation to Core skips them. -/
+/-- The refusal of a program that is not typed (`Sem.ProgTyped`): a body that declares a name at
+two types once erased, makes a call whose arguments or targets do not have the callee's types, or
+throws a value that is not a reference. The pass returns its input otherwise. The phase theorems
+of `InoutArgs` and `CopyAssignedInputs` read that their input is typed, so every route to Core runs
+this check right before each of them. -/
+def progTypedCheck : Pass where
+  name := "ProgTyped"
+  run p :=
+    if Sem.ProgTyped p.ctx then .ok p else
+    let Γ := p.ctx
+    let pm := HeapExplicit.procMap Γ
+    let bad := Γ.procedures.find? fun q => !(q.body.all (Sem.bodyTypedBy Γ (fun n => pm[n]?) q))
+    let what := match bad with
+      | some q => s!"procedure '{q.name}'"
+      | none => "a procedure"
+    .error s!"{what} is not typed: a name declared at two types, a call whose arguments or \
+      targets do not have the callee's types, or a thrown value that is not a reference"
+
+/-- The route-specific passes for references and the heap, through constrained-type lowering and
+then the in-out arguments passed in place (`InoutArgs`). On every route the classes stay declared,
+and the translation to Core skips them. -/
 private def heapRoutePasses : HeapRoute → List Pass
-  | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass]
-  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass]
+  | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass,
+      progTypedCheck, InoutArgs.pass]
+  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
+      progTypedCheck, InoutArgs.pass]
   | .heapApi => [LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
-      HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses]
+      HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses, progTypedCheck,
+      InoutArgs.pass]
 
 /-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
 field types, so that route introduces no dynamic values to lower. -/
@@ -160,9 +542,10 @@ private def dynamicLoweringPasses : HeapRoute → List Pass
   | .perField => []
   | .monolithic | .heapApi => [LowerDynamic.pass]
 
-/-- The passes all routes to Core run after their route-specific constrained-type lowering. -/
+/-- The passes all routes to Core run after their route-specific constrained-type lowering. Each
+route checks that the program is typed before `CopyAssignedInputs` (`progTypedCheck`). -/
 private def loweringBackPasses (route : HeapRoute) : List Pass :=
-  dynamicLoweringPasses route ++ [Ordering.pass, CopyAssignedInputs.pass]
+  dynamicLoweringPasses route ++ [Ordering.pass, progTypedCheck, CopyAssignedInputs.pass]
 
 /-- Lower a Cortex program to the form `ToCore` translates, choosing the pass list for the heap.
 The public entry points may preprocess their input differently: `toCoreProgram` removes external

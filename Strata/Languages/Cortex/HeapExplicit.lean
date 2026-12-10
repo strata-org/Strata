@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Cortex.LowerCompositesRef
 public import Strata.Languages.Cortex.LangDef
 public import Strata.Languages.Cortex.LowerGlobals
+public import Std.Data.HashMap
 
 /-! # The heap made explicit over the heap API
 
@@ -77,6 +78,10 @@ with two inputs or two outputs of the same name (`paramsDistinct`), with a field
 `.` (`fieldsDotFree`), so that a field constant `C.f` names one field, or with a constraint that
 reads a variable other than its binder (`constraintsClosed`), so that the constraint checks the
 lowering of a field write inserts read only the value written.
+
+The compiler runs `namesTyped`, `callsTyped` and `inputError?` as `namesTypedFast`,
+`callsTypedFast` and `inputErrorFast` (`@[csimp]`), which read the declared types of a body from a
+hash map built once for it (`declTyMap`) and the procedures from another (`procMap`).
 
 Globals elimination and the encoding of the heap are later phases.
 -/
@@ -364,6 +369,12 @@ def constraintVarNames (Γ : UnorderedProgram) : List String :=
   Γ.constrained.flatMap fun c =>
     (c.binder :: HasFvars.getFvars (P := Core.Expression) c.constraint).map (·.name)
 
+/-- The free variable names of the witnesses of `Γ`'s constrained types, which a `new` and a
+`newArray` evaluate as the defaults of fields and elements. -/
+def witnessVarNames (Γ : UnorderedProgram) : List String :=
+  Γ.constrained.flatMap fun c =>
+    (c.witness.map fun w => (HasFvars.getFvars (P := Core.Expression) w).map (·.name)).getD []
+
 /-- The relation's erasure keeps `Ref`, `Tag`, `bool` and the erased type of each field, the
 types of the lowered heap terms and of the assumptions the pass inserts: erasing them again
 changes nothing. -/
@@ -449,6 +460,138 @@ def callsTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
     | .call lhs q args _ => callTyped Γ p b lhs q args
     | .virtualCall lhs o m args _ => (Γ.virtualTargets o m).all fun q => callTyped Γ p b lhs q args
     | _ => true
+
+/-- The pairs of a name and the type the body `b` of `p` declares it at, in the order `declTyOf`
+reads them: the parameters of `p`, the globals of `Γ`, then the `init`s of `b`. -/
+def declTyPairs (Γ : UnorderedProgram) (p : Procedure) (b : Body) : List (String × LTy) :=
+  ((p.inputs ++ p.outputs) ++ Γ.globals).map (fun xt => (xt.1.name, xt.2)) ++
+    b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun
+      | .cmd (.init x t _ _) => some (x.name, t)
+      | _ => none
+
+/-- The first type `declTyPairs` gives each name, the type `declTyOf` reads for it. -/
+def declTyMap (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Std.HashMap String LTy :=
+  (declTyPairs Γ p b).foldl (fun m nt => m.insertIfNew nt.1 nt.2) {}
+
+/-- The procedures of `Γ` by name, the first of each name, as `findProcedure?` reads them. -/
+def procMap (Γ : UnorderedProgram) : Std.HashMap ProcName Procedure :=
+  Γ.procedures.foldl (fun m q => m.insertIfNew q.name q) {}
+
+/-- `declAgrees` with the declared types `dt`. -/
+def declAgreesBy (Γ : UnorderedProgram) (dt : String → Option LTy) (n : String) (t : LTy) : Bool :=
+  (dt n).all fun t' => decide (eraseTy Γ t' = eraseTy Γ t)
+
+/-- `namesTyped` with the declared types `dt`. -/
+def namesTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) (p : Procedure) (b : Body) :
+    Bool :=
+  ((p.inputs ++ p.outputs) ++ Γ.globals).all (fun (x, t) => declAgreesBy Γ dt x.name t) &&
+  b.cfg.blocks.all (fun (_, blk) => blk.cmds.all fun
+    | .cmd (.init x t _ _) => declAgreesBy Γ dt x.name t
+    | _ => true) &&
+  b.handlers.all fun h => (dt h.binder.name).all (isRefTy Γ)
+
+/-- `declAnn` with the declared types `dt`. -/
+def declAnnBy (Γ : UnorderedProgram) (dt : String → Option LTy) (x : Core.Expression.Ident) :
+    Option LMonoTy :=
+  (dt x.name).bind fun t => (eraseTy Γ t).toMonoType?
+
+/-- `argTyped` with the declared types `dt`. -/
+def argTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) (e : Expr) (t : LTy) : Bool :=
+  (HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e)).all (fun x =>
+    (declAnnBy Γ dt x).isSome) &&
+  match (eraseTy Γ t).toMonoType? with
+  | some τ => decide τ.IsGround &&
+    LExpr.typeCheck [] ((eraseExpr Γ e).annotateFvars (declAnnBy Γ dt)) == some τ
+  | none => false
+
+/-- `callTyped` with the declared types `dt` and the procedures `fp`. -/
+def callTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) (fp : ProcName → Option Procedure)
+    (lhs : List Core.Expression.Ident) (q : ProcName) (args : List Expr) : Bool :=
+  match fp q with
+  | none => true
+  | some c => (args.zip c.inputs).all (fun (e, xt) => argTypedBy Γ dt e xt.2) &&
+      (lhs.zip c.outputs).all fun (x, xt) =>
+        (dt x.name).any fun t => decide (eraseTy Γ t = eraseTy Γ xt.2)
+
+/-- `callsTyped` with the declared types `dt` and the procedures `fp`. -/
+def callsTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy)
+    (fp : ProcName → Option Procedure) (b : Body) : Bool :=
+  b.cfg.blocks.all fun (_, blk) => blk.cmds.all fun
+    | .call lhs q args _ => callTypedBy Γ dt fp lhs q args
+    | .virtualCall lhs o m args _ => (Γ.virtualTargets o m).all fun q =>
+        callTypedBy Γ dt fp lhs q args
+    | _ => true
+
+/-- `refTyped` with the declared types `dt`. -/
+def refTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) (o : Expr) : Bool :=
+  (HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o)).all (fun x =>
+    (declAnnBy Γ dt x).isSome) &&
+  decide (LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars (declAnnBy Γ dt)) = some refTy)
+
+/-- Inserting the elements `a` of `l` into `m` at the key `k a` with `insertIfNew` gives each
+key its value in `m`, else the value `v a` of the first element of `l` at that key. -/
+private theorem foldl_insertIfNew_getElem? {α β : Type} (k : α → String) (v : α → β)
+    (l : List α) (m : Std.HashMap String β) (n : String) :
+    (l.foldl (fun m a => m.insertIfNew (k a) (v a)) m)[n]? =
+      m[n]?.or ((l.find? (k · == n)).map v) := by
+  induction l generalizing m with
+  | nil => simp
+  | cons a l ih => grind
+
+/-- `declTyMap` gives each name the type `declTyOf` reads. -/
+theorem declTyMap_getElem? (Γ : UnorderedProgram) (p : Procedure) (b : Body) (n : String) :
+    (declTyMap Γ p b)[n]? = declTyOf Γ p b n := by
+  simp only [declTyMap, foldl_insertIfNew_getElem?, declTyOf, declTyPairs,
+    Std.HashMap.getElem?_empty, Option.none_or]
+  rw [List.find?_append, List.find?_map, Option.map_or, Option.map_map]
+  simp only [Function.comp_def]
+  split
+  next xt h => rw [h]; rfl
+  next h =>
+    rw [h, Option.map_none, Option.none_or, List.find?_flatMap, List.head?_flatMap,
+      List.map_findSome?]
+    congr 1
+    funext bl
+    rw [List.head?_filterMap, Function.comp_apply]
+    induction bl.2.cmds with
+    | nil => rfl
+    | cons c cs ih =>
+      cases c with
+      | cmd c => cases c <;> simp only [List.filterMap_cons, List.findSome?_cons] <;> grind
+      | _ => simp only [List.filterMap_cons, List.findSome?_cons]; exact ih
+
+/-- `procMap` gives each name the procedure `findProcedure?` reads. -/
+theorem procMap_getElem? (Γ : UnorderedProgram) (n : ProcName) :
+    (procMap Γ)[n]? = Γ.findProcedure? n := by
+  simp [procMap, foldl_insertIfNew_getElem?, UnorderedProgram.findProcedure?]
+
+/-- `namesTyped` read with the declared types of `declTyMap`, built once for the body. -/
+def namesTypedFast (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
+  let m := declTyMap Γ p b
+  namesTypedBy Γ (fun n => m[n]?) p b
+
+/-- `callsTyped` read with the declared types of `declTyMap` and the procedures of `procMap`,
+each built once. -/
+def callsTypedFast (Γ : UnorderedProgram) (p : Procedure) (b : Body) : Bool :=
+  let m := declTyMap Γ p b
+  let pm := procMap Γ
+  callsTypedBy Γ (fun n => m[n]?) (fun n => pm[n]?) b
+
+/-- `namesTypedFast` decides `namesTyped`. Through `@[csimp]` the compiler runs it, while proofs
+keep `namesTyped`. Public because `@[csimp]` requires it. -/
+@[csimp] theorem namesTyped_eq_fast : @namesTyped = @namesTypedFast := by
+  funext Γ p b
+  show _ = namesTypedBy Γ (fun n => (declTyMap Γ p b)[n]?) p b
+  rw [funext (declTyMap_getElem? Γ p b)]
+  rfl
+
+/-- `callsTypedFast` decides `callsTyped`. Through `@[csimp]` the compiler runs it, while proofs
+keep `callsTyped`. Public because `@[csimp]` requires it. -/
+@[csimp] theorem callsTyped_eq_fast : @callsTyped = @callsTypedFast := by
+  funext Γ p b
+  show _ = callsTypedBy Γ (fun n => (declTyMap Γ p b)[n]?) (fun n => (procMap Γ)[n]?) b
+  rw [funext (declTyMap_getElem? Γ p b), funext (procMap_getElem? Γ)]
+  rfl
 
 /-- A parameter of a procedure or a global with the prefix `old `, the offender of
 `paramsOldClean`. -/
@@ -619,6 +762,45 @@ def inputError? (Γ : UnorderedProgram) : Option String :=
         some s!"'{p.name}': the initializers of a `new` are not in the order of the fields of \
           its class, or name a field whose name has a `.`"
       else none
+
+/-- `heapCmdTyped` with the declared types `dt`. -/
+def heapCmdTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) : IRCmd → Bool
+  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ => refTypedBy Γ dt o
+  | .new x _ _ _ => decide (declAnnBy Γ dt x = some refTy)
+  | _ => true
+
+/-- `inputError?` with each body's declared types read from `declTyMap`, built once for the
+body. -/
+def inputErrorFast (Γ : UnorderedProgram) : Option String :=
+  if let some (p, c) := badInit? Γ then
+    some s!"'{p}': the initializers of a `new {c}` name a field that is no field of '{c}', name \
+      one twice, or read the variable the `new` writes"
+  else if !fieldsNoComposite Γ then
+    some "a field has a type that erases to `Composite`; \
+      a field of a class type must erase to `Ref`"
+  else Γ.procedures.findSome? fun p => p.body.bind fun b =>
+    let m := declTyMap Γ p b
+    (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds).findSome? fun c =>
+      if !heapCmdTypedBy Γ (fun n => m[n]?) c then
+        some s!"'{p.name}': the receiver of a field access, the target of a `new` or a thrown \
+          value is not of a type that erases to `Ref`"
+      else if !newInitsOff Γ c then
+        some s!"'{p.name}': a value a `new` writes reads a variable with the prefix `$heap` or \
+          the variable the `new` writes"
+      else if !newCanon Γ c then
+        some s!"'{p.name}': the initializers of a `new` are not in the order of the fields of \
+          its class, or name a field whose name has a `.`"
+      else none
+
+/-- `inputErrorFast` computes `inputError?`. Through `@[csimp]` the compiler runs it, while
+proofs keep `inputError?`. Public because `@[csimp]` requires it. -/
+@[csimp] theorem inputError?_eq_fast : @inputError? = @inputErrorFast := by
+  funext Γ
+  have hc : ∀ p b c, heapCmdTypedBy Γ (fun n => (declTyMap Γ p b)[n]?) c = heapCmdTyped Γ p b c :=
+    fun p b c => by
+      rw [funext (declTyMap_getElem? Γ p b)]
+      cases c <;> rfl
+  simp only [inputErrorFast, inputError?, hc]
 
 def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
 

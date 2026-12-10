@@ -1210,20 +1210,18 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, hv⟩
   · exact fun _ ih => ih
   · exact fun _ _ _ ih => ih
-  · rintro s lhs n args md p σ₀ evs sE outs σL σ' - - - hσ₀ - - - hrd - hup hgb ih
-      ⟨rfl, hs, hc⟩ hne
+  · rintro s lhs n args md p σ₀ evs sE outs σG σ' - - - hσ₀ - - - hrd hgb - hup ih ⟨rfl, hs, hc⟩
+      hne
     obtain ⟨⟨-, hsE, hcE⟩, hg⟩ := ih ⟨rfl, hσ₀.composite, hc⟩ rfl
-    exact ⟨⟨rfl, ((hs.mono hg).updateStates hup (hsE.readValues hrd)).globalsBack hsE hgb, hcE⟩,
-      hg, .of_none hne⟩
-  · rintro s lhs n args md p σ₀ evs sE v σG vals σ' - - - hσ₀ - - - hgb hrd - hup ih
-      ⟨rfl, hs, hc⟩ -
-    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀.composite, hc⟩ rfl
     exact ⟨⟨rfl, ((hs.mono hg).globalsBack hsE hgb).updateStates hup (hsE.readValues hrd), hcE⟩,
-      hg, hv⟩
-  · rintro s lhs n args md p σ₀ σ₁ outs σL σ' h' - - - - - - - hg hs₁ hcl - hrd - hup hgb
+      hg, .of_none hne⟩
+  · rintro s lhs n args md p σ₀ evs sE v σG - - - hσ₀ - - - hgb ih ⟨rfl, hs, hc⟩ -
+    obtain ⟨⟨-, hsE, hcE⟩, hv, hg⟩ := ih ⟨rfl, hσ₀.composite, hc⟩ rfl
+    exact ⟨⟨rfl, (hs.mono hg).globalsBack hsE hgb, hcE⟩, hg, hv⟩
+  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - - - - - - hg hs₁ hcl - hrd hgb - hup
       ⟨rfl, hs, -⟩ hne
-    exact ⟨⟨rfl, ((hs.mono hg).updateStates hup fun v hv => .inl (hs₁.readValues hrd v hv))
-      |>.globalsBack hs₁.composite hgb, hcl⟩, hg, .of_none hne⟩
+    exact ⟨⟨rfl, ((hs.mono hg).globalsBack hs₁.composite hgb).updateStates hup
+      (fun v hv => .inl (hs₁.readValues hrd v hv)), hcl⟩, hg, .of_none hne⟩
   · rintro p b s₀ evs sE - - ih hs hne
     obtain ⟨hsE, hg⟩ := ih hs hne
     exact ⟨hsE, hg⟩

@@ -34,7 +34,7 @@ def dynamicOp? : Expr → Option (Bool × LMonoTy)
     else none
   | _ => none
 
-partial def boxedTys (e : Expr) : List LMonoTy :=
+@[expose] def boxedTys (e : Expr) : List LMonoTy :=
   match dynamicOp? e with
   | some (_, t) => [t]
   | none => match e with
@@ -46,8 +46,8 @@ partial def boxedTys (e : Expr) : List LMonoTy :=
 
 def lowerExpr : Expr → Expr :=
   mapExpr fun e => (dynamicOp? e).map fun
-    | (true, t) => mkOp (boxCtor t)
-    | (false, t) => mkOp s!"$Box..{boxField t}!"
+    | (true, t) => mkOpAt (boxCtor t) (.arrow t (tcon boxTy))
+    | (false, t) => mkOpAt s!"$Box..{boxField t}!" (.arrow (tcon boxTy) t)
 
 def programExprs (p : UnorderedProgram) : List Expr :=
   p.procedures.flatMap fun pr => match pr.body with

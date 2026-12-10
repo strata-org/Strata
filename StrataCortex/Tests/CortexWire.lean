@@ -257,6 +257,95 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck assignsInput
 
+/-- A procedure `f(x : int) returns (r : int)` that assigns its input `x` and declares a local
+named `$copy$x`, with the prefix that `CopyAssignedInputs` reserves for the local copies of
+assigned inputs, and `main`, which calls `f(7)`. -/
+meta def reservedCopyName : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "f", inputs := [{ name := "x", ty := .int }], outputs := [{ name := "r", ty := .int }],
+        throws := none, requires := [], entry := false, source := at_ 220,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "$copy$x" .int (some (.op "Int.Add" [.var "x", .int 10])) (at_ 221),
+                    .set "x" (some (.op "Int.Add" [.var "x", .int 1])) (at_ 222),
+                    .set "r" (some (.var "$copy$x")) (at_ 223),
+                    .assert "a" (.eq (.var "r") (.op "Int.Add" [.var "x", .int 9])) none (at_ 224)]
+            (.finish (at_ 225))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 226,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "y" .int none (at_ 227), .call ["y"] "f" [.int 7] (at_ 227)]
+            (.finish (at_ 228))] } }] }
+
+-- A variable named with the prefix `$copy$` is refused first, by `reservedNamesPass`, before
+-- `copyNamesPass`.
+/--
+info: Cortex lowering failed: ReservedNames: the program names '$copy$x': names starting with '$copy$' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval typeCheck reservedCopyName
+
+/-- A procedure `f(a : int) returns (r : int)` whose body adds a Boolean to an integer, and
+`main`, which calls `f(1)`. -/
+meta def illTypedAdd : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "f", inputs := [{ name := "a", ty := .int }], outputs := [{ name := "r", ty := .int }],
+        throws := none, requires := [], entry := false, source := at_ 230,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "r" (some (.op "Int.Add" [.bool true, .var "a"])) (at_ 231)]
+            (.finish (at_ 232))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 233,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "y" .int none (at_ 234), .call ["y"] "f" [.int 1] (at_ 234)]
+            (.finish (at_ 235))] } }] }
+
+-- The wire reader leaves the operators of an ill-typed program unannotated; the refusal reports
+-- the type checker's error, not the missing annotations.
+/--
+info: Cortex lowering failed: GroundAnnots: the program does not type-check: procedure f: Impossible to unify (arrow int (arrow int int)) with (arrow bool $__ty0).
+First mismatch: int with bool.
+-/
+#guard_msgs in
+#eval typeCheck illTypedAdd
+
+/-- A composite named `$Box`, the type to which `LowerDynamic` lowers dynamic values, and `main`,
+which declares a local of that type. -/
+meta def reservedBoxType : Wire.Program :=
+  { composites := [{ name := "$Box", extending := [], fields := [] }], constrained := [],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 230,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "b" (.named "$Box") none (at_ 231)] (.finish (at_ 232))] } }] }
+
+-- A program that names the type `$Box` is refused first, by `reservedNamesPass`, before
+-- `boxNamesPass`.
+/--
+info: Cortex lowering failed: ReservedNames: the program names '$Box': names starting with '$Box' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval typeCheck reservedBoxType
+
+/-- `main` applies an operator named `$Box$int`, with the prefix of the box constructors that
+`LowerDynamic` builds. -/
+meta def reservedBoxOp : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 233,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.assert "a" (.op "$Box$int" [.int 1]) none (at_ 234)] (.finish (at_ 235))] } }] }
+
+-- A program that names an operator with the prefix `$Box$` is refused first, by
+-- `reservedNamesPass`, before `boxNamesPass`.
+/--
+info: Cortex lowering failed: ReservedNames: the program names '$Box$int': names starting with '$Box' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval typeCheck reservedBoxOp
+
 meta def ae : String := "java.lang.ArithmeticException"
 
 meta def preludeProgram : Wire.Program :=
@@ -372,8 +461,10 @@ meta def callResultClash : Wire.Program :=
                     .assert "kept" (.eq (.var "$callResult") (i32v 1)) none (at_ 96),
                     .assert "result" (.eq (.var "g") (i32v 8)) none (at_ 97)] (.finish (at_ 98))] } }] }
 
+-- `$callResult`, the prefix of the temporaries of `LowerExceptions` and `LowerGlobals`, is
+-- reserved.
 /--
-info: Core type checking succeeded.
+info: Cortex lowering failed: ReservedNames: the program names '$callResult': names starting with '$callResult' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval typeCheck callResultClash
@@ -843,12 +934,15 @@ info: Core type checking succeeded.
 #guard_msgs in
 #eval typeCheck bodilessEnsuresInc
 
-/-- The label and outcome of each obligation of the Core program that the wire program `p`
-lowers to, verified by symbolic execution. -/
+/-- The label and outcome of each obligation of the Core program that the wire program `p` with
+the functions `fns` lowers to, verified by symbolic execution. The operators that `p` and `fns`
+leave bare are annotated on the whole program (`TypeCheck.annotateOps`): the checker refuses `p`
+alone when it calls a function of `fns`, and then annotates nothing. -/
 meta def verifyWire (p : Wire.Program) (fns : List (Lambda.LFunc Core.CoreLParams) := []) :
     IO Unit := do
   let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
-  let core ← IO.ofExcept ((toCoreProgram { m with functions := m.functions ++ fns }).mapError
+  let m := TypeCheck.annotateOps { m with functions := m.functions ++ fns }
+  let core ← IO.ofExcept ((toCoreProgram m).mapError
     (s!"Cortex lowering failed: {·}"))
   let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
@@ -1040,8 +1134,8 @@ info: invalid Cortex program: 'dec': postcondition label 'ensures_0' is also the
   { q with body := q.body.map fun b => { b with blocks := b.blocks.map fun blk =>
     { blk with cmds := .assert "ensures_0" (.bool true) none default :: blk.cmds } } } }
 
--- The lowering to Core runs the type checker (`typeCheckPass`), so it refuses a variable
--- declared at two types, here `x` in two branches, as the interpreter does.
+-- The lowering to Core refuses a variable declared at two types in a body, here `x` in two
+-- branches, first in `reservedNamesPass`, as the interpreter does in its type checker.
 meta def twoTypes : Wire.Program :=
   { composites := [], constrained := [],
     procedures := [{ proc "main" (at_ 190) [] with
@@ -1053,7 +1147,7 @@ meta def twoTypes : Wire.Program :=
           (.finish (at_ 195))] } }] }
 
 /--
-info: Cortex lowering failed: TypeCheck: procedure main: variable x is declared with the types int and bool
+info: Cortex lowering failed: ReservedNames: a body declares the variable 'x' at two types
 -/
 #guard_msgs in
 #eval typeCheck twoTypes
@@ -1178,8 +1272,9 @@ b : int
 #guard_msgs in
 #eval sourceAnnotations program "add"
 
--- The type checker runs after `PruneUnreachable`: `x` is declared as `bool` only after the
--- `throw` of `b1`, where no run reaches, so the route accepts the program.
+-- `reservedNamesPass` refuses a variable declared at two types in a body, the blocks and
+-- commands no run reaches included: here `x` is declared as `bool` only after the `throw` of
+-- `b1`, where no run reaches.
 meta def deadHandler : Wire.Handler :=
   { covered := ["b1"], catchType := some "Exn", binder := "h", target := "hb", source := at_ 209 }
 
@@ -1196,7 +1291,7 @@ meta def deadConflict : Wire.Program :=
         blk "hb" [] (.finish (at_ 208))] } }] }
 
 /--
-info: Core type checking succeeded.
+info: Cortex lowering failed: ReservedNames: a body declares the variable 'x' at two types
 -/
 #guard_msgs in
 #eval typeCheck deadConflict
@@ -1247,10 +1342,10 @@ meta def intTest : Wire.Program :=
 #guard_msgs in
 #eval typeCheck intTest
 
--- A use of a name of the internal reference vocabulary is refused before the type checker, with
--- the refusal of `LowerCompositesRef`.
+-- A use of a name of the internal reference vocabulary is refused first, by `reservedNamesPass`,
+-- before the refusal of `LowerCompositesRef`.
 /--
-info: Cortex lowering failed: LowerCompositesRef: the program uses '$Null', a name of the internal reference vocabulary
+info: Cortex lowering failed: ReservedNames: the program names '$Null': names starting with '$Null' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval typeCheck { annotatedX with procedures := [proc "main" (at_ 213)
@@ -1545,6 +1640,15 @@ constraint_int32_1: ✅ pass
 -/
 #guard_msgs in
 #eval verifyWire (incOverflow 5) [incSucc]
+
+-- Annotated with `incSucc`, `incOverflow 5` has every operator and binder annotated at a ground
+-- type, the range constraint of `int32` included, so GroundAnnots accepts it.
+/-- info: true -/
+#guard_msgs in
+#eval do
+  let m ← IO.ofExcept (wireToCortex (incOverflow 5))
+  IO.println (TypeCheck.programAnnotsGround
+    (TypeCheck.annotateOps { m with functions := m.functions ++ [incSucc] }))
 
 /-- The cleanup, `Interp.prepare` and a run of `main` of `incOverflow n` with the function
 `incSucc`: the summaries of the failed checks. -/
@@ -2012,6 +2116,429 @@ meta def heapApiSolverOptions (s : String) : Array (String × String) :=
 #guard heapApiSolverOptions "cvc5" == #[("finite-model-find", "true")]
 #guard heapApiSolverOptions "/some/path/cvc5" == #[("finite-model-find", "true")]
 #guard heapApiSolverOptions "z3" == #[]
+/-! ## Reserved names and early static checks
+
+Every route to Core first runs `reservedNamesPass`: it refuses a name with a prefix that the
+lowering generates, and a program that fails one of the static facts the lowering reads. Each
+refusal below has an accepted counterpart. The programs read the variables they declare, so
+that the cleanup, which runs first, keeps them. -/
+
+/-- `p` converted to Cortex, edited by `f`, and lowered to Core: the refusal, or that the lowering
+succeeded. -/
+meta def lowerEdited (p : Wire.Program) (f : UnorderedProgram → UnorderedProgram) : IO Unit :=
+  match wireToCortex p with
+  | .error e => IO.println s!"invalid Cortex program: {e}"
+  | .ok m => match Cortex.toCoreProgram (f m) with
+    | .error e => IO.println s!"Cortex lowering failed: {e}"
+    | .ok _ => IO.println "Cortex lowering succeeded."
+
+/-- The assertion `x >= x`, which reads `x`. -/
+meta def readsVar (x : String) (n : Nat) : Cmd :=
+  .assert "r" (.op "Int.Ge" [.var x, .var x]) none (at_ n)
+
+/-- The entry `main(x : int)`, which asserts `x >= x`. -/
+meta def inputNamed (x : String) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "main", inputs := [{ name := x, ty := .int }], outputs := [], throws := none,
+        requires := [], entry := true, source := at_ 400,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [readsVar x 401] (.finish (at_ 402))] } }] }
+
+/--
+info: Cortex lowering failed: ReservedNames: the program names '$callResult0': names starting with '$callResult' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval typeCheck (inputNamed "$callResult0")
+
+-- The temporaries of the Laurel front end (`$cN`) are not reserved.
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (inputNamed "$c0")
+
+/-- `main` jumps from the block `l` to the block `$catch$0`, labels of the form the Laurel
+front end gives. -/
+meta def labelled (l : String) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 403,
+        body := some { entry := l, handlers := [], blocks := [
+          blk l [] (.goto "$catch$0" (at_ 404)),
+          blk "$catch$0" [.assert "a" (.bool true) none (at_ 405)] (.finish (at_ 406))] } }] }
+
+/--
+info: Cortex lowering failed: ReservedNames: the program names '$exnEntry': names starting with '$exn' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval typeCheck (labelled "$exnEntry")
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (labelled "$catch_dispatch$1")
+
+/-- The constrained type `Pos` of the positive integers. -/
+meta def posIntTy : Constrained :=
+  { name := "Pos", base := .int, binder := "$v", constraint := .op "Int.Gt" [.var "$v", .int 0],
+    witness := some (.int 1) }
+
+/-- A procedure `name(ins)` with an empty body. -/
+meta def emptyProc (name : String) (ins : List Param) (n : Nat) : Wire.Procedure :=
+  { name, inputs := ins, outputs := [], throws := none, requires := [], entry := false,
+    source := at_ n,
+    body := some { entry := "b0", handlers := [], blocks := [blk "b0" [] (.finish (at_ n))] } }
+
+/-- A composite `A` with the method `A$m(this : A, x : int)`, a subclass `B` overriding it with
+`B$m(this : A, x : t)`, and `main`, which calls `a.m(1)` on an `A`. -/
+meta def overrideAt (t : Ty) : Wire.Program :=
+  { composites := [{ name := "A", extending := [], fields := [] },
+                   { name := "B", extending := ["A"], fields := [] }],
+    constrained := [posIntTy],
+    procedures := [
+      emptyProc "A$m" [{ name := "this", ty := .named "A" }, { name := "x", ty := .int }] 410,
+      emptyProc "B$m" [{ name := "this", ty := .named "A" }, { name := "x", ty := t }] 412,
+      proc "main" (at_ 414) [.init "a" (.named "A") none (at_ 415), .new "a" "A" (at_ 415),
+        .virtualCall [] "A" "m" [.var "a", .int 1] (at_ 416)]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: the override 'B$m' of 'A$m' differs from the method in the constrained types of its parameters or in its 'throws' clause
+-/
+#guard_msgs in
+#eval typeCheck (overrideAt (.named "Pos"))
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (overrideAt .int)
+
+/-- The composite `A`, the constrained type `Pos`, the procedure `owner$m(this : Pos)`, and
+`main`, which calls the method `m` of `owner` on a `Pos`. -/
+meta def virtualOwner (owner : String) : Wire.Program :=
+  { composites := [{ name := "A", extending := [], fields := [] }], constrained := [posIntTy],
+    procedures := [
+      emptyProc s!"{owner}$m" [{ name := "this", ty := .named "Pos" }] 420,
+      proc "main" (at_ 422) [.init "p" (.named "Pos") (some (.int 1)) (at_ 423),
+        .virtualCall [] owner "m" [.var "p"] (at_ 424)]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: a virtual call tests its receiver against the type 'Pos', which is also the name of a constrained type
+-/
+#guard_msgs in
+#eval typeCheck (virtualOwner "Pos")
+
+/-- The composite `c` and an entry that declares and reads a local of its type. -/
+meta def compositeNamed (c : String) : Wire.Program :=
+  { composites := [{ name := c, extending := [], fields := [] }], constrained := [],
+    procedures := [proc "main" (at_ 425) [.init "o" (.named c) none (at_ 426),
+      .assert "r" (.eq (.var "o") (.var "o")) none (at_ 427)]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: the program declares a type named 'bool', the name of the Boolean type
+-/
+#guard_msgs in
+#eval typeCheck (compositeNamed "bool")
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (compositeNamed "boolean")
+
+/-- `f(x : int)` declares and reads the local `y`, and `main` calls `f(1)`. -/
+meta def declaresLocal (y : String) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "f", inputs := [{ name := "x", ty := .int }], outputs := [], throws := none,
+        requires := [], entry := false, source := at_ 430,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init y .int none (at_ 431), readsVar y 432] (.finish (at_ 433))] } },
+      proc "main" (at_ 434) [.call [] "f" [.int 1] (at_ 435)]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: a body declares its procedure's input 'x'
+-/
+#guard_msgs in
+#eval typeCheck (declaresLocal "x")
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (declaresLocal "y")
+
+/-- `main` declares and reads `x : int` in its entry block, which finishes, and `y : t` in the
+block `b1`, which no run reaches. -/
+meta def deadDecl (y : String) (t : Ty) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 440,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" .int none (at_ 441), readsVar "x" 442] (.finish (at_ 442)),
+          blk "b1" [.init y t none (at_ 443),
+                    .assert "d" (.eq (.var y) (.var y)) none (at_ 444)] (.finish (at_ 444))] } }] }
+
+/--
+info: Cortex lowering failed: ReservedNames: a body declares the variable 'x' at two types
+-/
+#guard_msgs in
+#eval typeCheck (deadDecl "x" .bool)
+
+/--
+info: Cortex lowering failed: ReservedNames: a body declares the variable 'y' only in blocks its entry does not reach
+-/
+#guard_msgs in
+#eval typeCheck (deadDecl "y" .int)
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (deadDecl "x" .int)
+
+/-- A catch-all handler of the entry block of `main`, which binds `e` and goes to `h`. -/
+meta def catchAll : Wire.Handler :=
+  { covered := ["b0"], catchType := none, binder := "e", target := "h", source := at_ 446 }
+
+/-- `main` throws in its entry block and declares and reads `z` in the target of the handler
+that covers it. -/
+meta def handlerDecl : Wire.Program :=
+  { composites := [{ name := "Exn", extending := [], fields := [] }], constrained := [],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 445,
+        body := some { entry := "b0", handlers := [catchAll], blocks := [
+          blk "b0" [.init "x" (.named "Exn") none (at_ 447), .new "x" "Exn" (at_ 447),
+                    .throw (.var "x") none (at_ 448)] (.finish (at_ 449)),
+          blk "h" [.init "z" .int none (at_ 450), readsVar "z" 451] (.finish (at_ 452))] } }] }
+
+-- A handler's target is reached from the blocks it covers. The handler's binder `e`, which the
+-- body does not declare, is declared at the body's entry by `LowerExceptions`.
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck handlerDecl
+
+/-- `p` with the blocks of each body given twice. -/
+meta def twoLabels (p : UnorderedProgram) : UnorderedProgram :=
+  p.mapProcedures fun q => { q with body := q.body.map fun b =>
+    { b with cfg := { b.cfg with blocks := b.cfg.blocks ++ b.cfg.blocks } } }
+
+/--
+info: Cortex lowering failed: ReservedNames: a body has two blocks labelled 'b0'
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") twoLabels
+
+/--
+info: Cortex lowering succeeded.
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") id
+
+/-- The composite `A` with the method `A$m` of inputs `ins`, and `main`, which calls `m` on an
+`A` with the arguments `args`. -/
+meta def receiverCall (ins : List Param) (args : List Wire.Expr) : Wire.Program :=
+  { composites := [{ name := "A", extending := [], fields := [] }], constrained := [],
+    procedures := [
+      emptyProc "A$m" ins 460,
+      proc "main" (at_ 462) [.init "a" (.named "A") none (at_ 463), .new "a" "A" (at_ 463),
+        .virtualCall [] "A" "m" args (at_ 464)]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: a virtual call of 'A$m' has no receiver
+-/
+#guard_msgs in
+#eval typeCheck (receiverCall [] [])
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (receiverCall [{ name := "this", ty := .named "A" }] [.var "a"])
+
+/-- `f() returns (r : int)`, and `main`, which declares `y`, calls `z := f()` and reads `z`. -/
+meta def callTarget (z : String) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "f", inputs := [], outputs := [{ name := "r", ty := .int }], throws := none,
+        requires := [], entry := false, source := at_ 470,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "r" (some (.int 1)) (at_ 471)] (.finish (at_ 472))] } },
+      proc "main" (at_ 473) [.init "y" .int none (at_ 474), .call [z] "f" [] (at_ 475),
+        readsVar z 476]] }
+
+/--
+info: Cortex lowering failed: ReservedNames: a call writes the variable 'z', which is no global, no parameter and no variable the caller declares
+-/
+#guard_msgs in
+#eval typeCheck (callTarget "z")
+
+/--
+info: Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheck (callTarget "y")
+
+/-- The program with the datatype `D` of one constructor `D.mk(x : t)`. -/
+meta def withDatatype (t : Lambda.LMonoTy) (m : UnorderedProgram) : UnorderedProgram :=
+  let c : Lambda.LConstr Unit := { name := ⟨"D.mk", ()⟩, args := [(⟨"x", ()⟩, t)] }
+  { m with datatypes := [{ name := "D", typeArgs := [], constrs := [c], constrs_ne := rfl }] }
+
+-- `D = mk(D)` has no value built from its constructors.
+/--
+info: Cortex lowering failed: ReservedNames: the datatype 'D' has no value built from its constructors
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") (withDatatype (.tcons "D" []))
+
+/--
+info: Cortex lowering succeeded.
+-/
+#guard_msgs in
+#eval lowerEdited (inputNamed "x") (withDatatype .int)
+
+/-- The constrained type `Empty = {v : int | false}`, which no value has. -/
+meta def emptyTy : Constrained :=
+  { name := "Empty", base := .int, binder := "v", constraint := .bool false, witness := none }
+
+/-- The constrained type `Empty`, the abstract `q() returns (r : Empty) throws E`, and
+`main() returns (x : Empty)`, which asserts `false` and then calls `x := q()`. -/
+meta def emptyResult : Wire.Program :=
+  { composites := [{ name := "E", extending := [], fields := [] }], constrained := [emptyTy],
+    procedures := [
+      { name := "q", inputs := [], outputs := [{ name := "r", ty := .named "Empty" }],
+        throws := some "E", requires := [], body := none, entry := false, source := at_ 480 },
+      { name := "main", inputs := [], outputs := [{ name := "x", ty := .named "Empty" }],
+        throws := none, requires := [], entry := true, source := at_ 481,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.assert "a" (.bool false) none (at_ 482), .call ["x"] "q" [] (at_ 483)]
+            (.finish (at_ 484))] } }] }
+
+-- The temporary of `x` that `LowerExceptions` declares at the body's entry has the base type
+-- `int` of `Empty`, so its declaration assumes nothing and `a` fails; the call's result is
+-- assumed of `Empty` only on the call's normal path, after `a`.
+/--
+info:
+
+Obligation a: failed!
+
+Result obtained during evaluation.
+obligations: [a, uncaught_exception, constraint_Empty_2, constraint_Empty_0]
+a: ❌ fail
+uncaught_exception: ❌ fail
+constraint_Empty_2: ✅ pass
+constraint_Empty_0: ✅ pass
+-/
+#guard_msgs in
+#eval verifyWire emptyResult
+
+-- The Core program of `emptyResult`: `main` declares the temporary `$callResult0` of `x` at
+-- `int`, gives it `x`'s value before the call, since `r` is an output-only position of `q`, and
+-- assigns it to `x`, which checks `Empty`, on the normal path.
+/--
+info: program Core;
+
+datatype $TypeTag {
+  E$TypeTag()
+};
+datatype $Field {
+  $NoField()
+};
+datatype $Box {
+  $NoBox()
+};
+datatype $Composite {
+  $MkComposite(ref : int, typeTag : $TypeTag)
+};
+datatype $Heap {
+  $MkHeap(data : Map int (Map $Field $Box), nextReference : int)
+};
+procedure q (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
+;
+procedure main (out x : int)
+cfg $cteEntry {
+  $cteEntry: {
+    goto $globalsEntry;
+  }
+  $globalsEntry: {
+    var $heapData$init : (Map int (Map $Field $Box));
+    var $heap : $Heap := $MkHeap($heapData$init, 0);
+    goto $heapEntry;
+  }
+  $heapEntry: {
+    var $heapNextSnap : int;
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    var $exv : $Composite;
+    var $callThrown : bool;
+    var $callExc : $Composite;
+    var $exnTest : bool;
+    var $callResult0 : int;
+    goto b0;
+  }
+  $uncaught$exn0: {
+    assert [uncaught_exception]: false;
+    assume [uncaught_exception]: false;
+    assert [constraint_Empty_0]: false;
+    return;
+  }
+  $raise$exn1: {
+    $exv := $callExc;
+    goto $uncaught$exn0;
+  }
+  b0: {
+    assert [a]: false;
+    $callResult0 := x;
+    $heapNextSnap := $Heap..nextReference!($heap);
+    call q(out $callResult0, out $callThrown, out $callExc, inout $heap);
+    assume [constraint_Empty_1]: $callThrown || false;
+    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
+    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
+    branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
+  }
+  $noThrow$exn2: {
+    x := $callResult0;
+    assert [constraint_Empty_2]: false;
+    return;
+  }
+};
+-/
+#guard_msgs in
+#eval do
+  match toCoreProgram (← IO.ofExcept (wireToCortex emptyResult)) with
+  | .error e => IO.println e
+  | .ok p => IO.println (Core.formatProgram p).pretty
+
+/-- The result of `boxNamesPass` on the program with the one composite `c`. -/
+meta def boxNamesOn (c : String) : IO Unit :=
+  match boxNamesPass.run
+      (.unordered { composites := [{ name := c, extending := [], fields := [] }],
+                    procedures := [] }) with
+  | .error e => IO.println e
+  | .ok _ => IO.println "accepted"
+
+-- `boxNamesPass` refuses a composite whose name has the prefix `$Box.`: its field constants
+-- `$Box..f` would read as box destructors. The route refuses the name before, in
+-- `reservedNamesPass`, since `$Box` is a reserved prefix.
+/--
+info: the program names the composite '$Box.x': composite names starting with '$Box$', '$Box.' or 'Array$Tag' are reserved, since their tags and field constants would be named like the boxes of dynamic values or the tags of arrays
+-/
+#guard_msgs in
+#eval boxNamesOn "$Box.x"
+
+/--
+info: accepted
+-/
+#guard_msgs in
+#eval boxNamesOn "Box.x"
 
 /-- A program with the class `cname`, whose one field `s` has type `fty`, and a procedure that
 allocates an object of the class without initializers, as Wire's `new` always is. -/

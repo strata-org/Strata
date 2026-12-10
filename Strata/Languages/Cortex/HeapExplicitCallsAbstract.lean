@@ -218,7 +218,7 @@ output. -/
 theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {s : CState}
     {lhs : List Core.Expression.Ident} {n : ProcName} {args : List Expr} {md : MD}
-    {p : Procedure} {σ₀ σ₁ : Store} {outs : List SemValue} {σL σ' : Store} {h' : SemValue}
+    {p : Procedure} {σ₀ σ₁ : Store} {outs : List SemValue} {σG σ' : Store} {h' : SemValue}
     (hfp : (Program.unordered Γ).ctx.findProcedure? n = some p) (habs : p.isAbstract = true)
     (hcf : CallFrame (Program.unordered Γ).ctx s.env.factory s.env.store p args lhs σ₀)
     (hss0 : StoreSafe s.env.factory s.heap σ₀)
@@ -231,9 +231,9 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     (hss1 : StoreSafe s.env.factory h' σ₁)
     (hcl : HeapClosed (Program.unordered Γ).ctx s.env.factory h') (hnd : lhs.Nodup)
     (hrd : ReadValues s.env.factory σ₁ (p.outputs.map Prod.fst) outs)
-    (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store)
-      lhs outs) (hup : UpdateStates s.env.store lhs outs σL)
-    (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p σL σ₁ σ') :
+    (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p s.env.store σ₁ σG)
+    (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
+    (hup : UpdateStates σG lhs outs σ') :
     CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h', s.exn⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory σ₀ ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
@@ -251,10 +251,9 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
   obtain ⟨σ₁', hhav', hσ₁, hh1, hk1⟩ := havoc_lowered hrun hp hl hhav hoff (by simp [bind])
     hs.heapTy hh't
   have hout : NamesOff (p.outputs.map Prod.fst) := (run_paramsOff hrun hp).2.1
-  obtain ⟨σL', hup', hσL, hkL⟩ := updateStates_offHeap hup hlhs hs.rel.offHeap
-  have hhL : σL' (ident heapVar) = some s.heap := (hkL _ pfx_heapVar).trans hs.rel.heap
-  obtain ⟨σ'', hgb', hσ'', hh'', hk''⟩ := globalsBack_lowered hrun hp hl hgb hσL hσ₁ hh1
-    (LawfulHasVal.valueOfTy_isVal (P := Core.Expression) _ _ _ hh't) hhL
+  obtain ⟨σG', hgb', hσG, hhG, hkG⟩ := globalsBack_lowered hrun hp hl hgb hs.rel.offHeap hσ₁ hh1
+    (LawfulHasVal.valueOfTy_isVal (P := Core.Expression) _ _ _ hh't) hs.rel.heap
+  obtain ⟨σ'', hup', hσ'', hk''⟩ := updateStates_offHeap hup hlhs hσG
   have hss1' : StoreSafe s.env.factory h' σ₁' := by
     intro x v hx
     by_cases hxp : pfx.isPrefixOf x.name
@@ -280,12 +279,12 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
         assumeEnsuresEvents (Program.unordered Γ').ctx p' s'.env.factory
           (bind σ₀ (ident heapVar) s.heap) σ₁') := by
     refine .abstract hfp' (hl.isAbstract.trans habs) hcf' hss' (hf' ▸ hhav') (hf' ▸ hh't)
-      (hf' ▸ hwt') ?_ (hf' ▸ hss1') (hf' ▸ hcl') hnd ?_ ?_ hup' ?_
+      (hf' ▸ hwt') ?_ (hf' ▸ hss1') (hf' ▸ hcl') hnd ?_ ?_ ?_ hup'
     · rw [hf']
       exact fun o ho ha => hgr o ho ((hs.rel.outAlloc o ho).mp ha)
     · rw [hl.outputs, hf']; exact readValues_offHeap hrd hout hσ₁
-    · rw [hf']; exact storedTys_offHeap hrel hlhs hs.rel.offHeap
     · rw [hf']; exact hgb'
+    · rw [hf']; exact storedTys_offHeap hrel hlhs hσG
   obtain ⟨-, hinG, hchG, -⟩ := callFrame_facts hcf
   have hσ₀G : ∀ g ∈ callGlobals (Program.unordered Γ).ctx p,
       σ₀ g = s.env.store g := (callFrame_facts hcf).1
@@ -299,8 +298,6 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
         hs.typed g.1 u m ((hσ₀G g.1 hgG).symm.trans h0) ((hga g hg).trans hm)
       obtain ⟨u', hu', hut⟩ := havocVars_keepsTy hhav g.1 u m h0 hu
       exact Option.some.inj (hu'.symm.trans hv) ▸ hut
-  have houtT := outputs_typed hs.typed lhs p.outputs outs hrd hrel
-    (fun x xt hx => (hty p hfp).2 x xt hx)
   refine ⟨_, _, hcall, ?_, ?_, fun _ h => nomatch h.symm.trans hse⟩
   · have hins := callFrame_inputsTyped hfp hcf hs.typed hty
     refine HTrace.append (HTrace.append ?_ ?_) ?_
@@ -315,37 +312,40 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
       simp only [bind, heapStore, ite_true, show σ₀ (ident heapVar) = none from
         hentry.noHeap _ pfx_heapVar, Option.none_or]; rfl
     · rw [hf']
-      refine assumeEnsures_htrace hrun hp hl hoff hσ₁ (fun _ => ?_)
-      · refine refEnsures_hold hrun hp hm hσ₁ (by simp [bind]) hh1 hs.heapTy hh't hgr hcl hss1
-          (fun y hy => ?_) (fun y hy => ?_)
-        · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
-          obtain ⟨⟨y', t⟩, ⟨hyo | hyw, hr⟩, rfl⟩ := hy
-          · have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
-              apply isRefTy_mono
-              unfold isRefTy
-              revert hr
-              cases eraseTy Γ t with
-              | forAll vs m => cases vs <;> simp
-            obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
-              (readValues_bound hrd y' (List.mem_map.mpr ⟨_, hyo, rfl⟩))
-            exact ⟨v, hv, houtT (y', t) hyo v refTy hv hrt⟩
-          · have hyG : y' ∈ callGlobals (Program.unordered Γ).ctx p :=
-              writtenGlobals_callGlobals hyw
-            have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
-              apply isRefTy_mono
-              unfold isRefTy
-              revert hr
-              cases eraseTy Γ t with
-              | forAll vs m => cases vs <;> simp
-            obtain ⟨gv, hr', -⟩ := hgb
-            obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (readValues_bound hr' y' hyG)
-            exact ⟨u, hu, hEtyped (y', t) (List.mem_filter.mp hyw).1 hyG u refTy hu hrt⟩
-        · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
-          obtain ⟨⟨y', t⟩, ⟨hyo | hyw, -⟩, rfl⟩ := hy
-          · exact .inr (List.mem_map.mpr ⟨_, hyo, rfl⟩)
-          · exact .inl fun hyi => hinG y' hyi (writtenGlobals_callGlobals hyw)
-  · exact caller_after hrun hs hts hlhs hgr' hga hrel hup hgb hσ'' hh''
-      (fun y hy hyh => (hk'' y hy hyh).trans (hkL y hy)) hss1.composite hcl hh't hgr
+      refine assumeEnsures_htrace hrun hp hl hoff hσ₁ fun _ => ?_
+      refine refEnsures_hold hrun hp hm hσ₁ (by simp [bind]) hh1 hs.heapTy hh't hgr hcl hss1
+        (fun y hy => ?_) (fun y hy => ?_)
+      · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
+        obtain ⟨⟨y', t⟩, ⟨hyo | hyw, hr⟩, rfl⟩ := hy
+        · have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
+            apply isRefTy_mono
+            unfold isRefTy
+            revert hr
+            cases eraseTy Γ t with
+            | forAll vs m => cases vs <;> simp
+          obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
+            (readValues_bound hrd y' (List.mem_map.mpr ⟨_, hyo, rfl⟩))
+          exact ⟨v, hv, outputs_typed (globalsBack_typed hs.typed hga hEtyped hgb) lhs p.outputs
+            outs hrd hrel
+            (fun x xt hx => (hty p hfp).2 x xt hx) (y', t) hyo v refTy hv hrt⟩
+        · have hyG : y' ∈ callGlobals (Program.unordered Γ).ctx p := writtenGlobals_callGlobals hyw
+          have hrt : (eraseTy Γ t).toMonoType? = some refTy := by
+            apply isRefTy_mono
+            unfold isRefTy
+            revert hr
+            cases eraseTy Γ t with
+            | forAll vs m => cases vs <;> simp
+          obtain ⟨gv, hr', -⟩ := hgb
+          obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (readValues_bound hr' y' hyG)
+          exact ⟨u, hu, hEtyped (y', t) (List.mem_filter.mp hyw).1 hyG u refTy hu hrt⟩
+      · simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
+        obtain ⟨⟨y', t⟩, ⟨hyo | hyw, -⟩, rfl⟩ := hy
+        · exact .inr (List.mem_map.mpr ⟨_, hyo, rfl⟩)
+        · exact .inl fun hyi => hinG y' hyi (writtenGlobals_callGlobals hyw)
+  · have hhh : σ'' (ident heapVar) = some h' := (hk'' _ pfx_heapVar).trans hhG
+    rw [hs.rel.exn]
+    exact caller_afterRaised hrun hs hts hlhs hgr' hga hgb hrel hup hσ'' hhh
+      (fun y hy hyh => (hk'' y hy).trans (hkG y hy hyh)) hss1.composite hcl hh't hgr
       (fun v hv => .inl (hss1.readValues hrd v hv)) ⟨hh't, hwt⟩ (fun _ _ => .rfl) hEtyped
 
 end -- public section

@@ -164,12 +164,13 @@ procedure nested(n: int)
 };
 #end
 
--- An assigned input is copied from `x$in` at the start of the entry block.
+-- An assigned input is copied into `$copy$x` at the start of the entry block, and the body
+-- works on the copy.
 /--
-info: procedure assignInput (x$in : int, out r : int)
+info: procedure assignInput (x : int, out r : int)
 cfg $heapEntry {
   $heapEntry: {
-    var x : int := x$in;
+    var $copy$x : int := x;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -179,8 +180,8 @@ cfg $heapEntry {
     goto $start;
   }
   $start: {
-    x := int.add(x, 1);
-    r := x;
+    $copy$x := int.add($copy$x, 1);
+    r := $copy$x;
     goto $return;
   }
   $return: {
@@ -818,6 +819,7 @@ procedure callsDeclared(x: int) returns (r: int)
 info: procedure main ()
 cfg $cteEntry {
   $cteEntry: {
+    var $inoutArg : int;
     goto $globalsEntry;
   }
   $globalsEntry: {
@@ -834,10 +836,10 @@ cfg $cteEntry {
     var $callThrown : bool;
     var $callExc : $Composite;
     var $exnTest : bool;
+    var $callResult0 : int;
     goto $entry;
   }
   $entry: {
-    var $inoutArg : int;
     var y : int;
     var $c10 : $Composite;
     goto $start;
@@ -861,15 +863,16 @@ cfg $cteEntry {
     goto $catch$exn0;
   }
   $region$15: {
-    $inoutArg := y;
     $heapNextSnap := $Heap..nextReference!($heap);
+    $inoutArg := y;
     call inc(inout $inoutArg, out $callThrown, out $callExc, inout $heap);
+    $callResult0 := $inoutArg;
     assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
     assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
-    y := $inoutArg;
+    y := $callResult0;
     goto $region$16;
   }
   $region$16: {
@@ -915,5 +918,66 @@ procedure main() entry
     };
     assert y == 3;
     assert y == 4
+};
+#end
+
+-- An in-out argument that is not its target goes through a temporary, which `x` takes right after
+-- the call: the checks of the call's targets come after that copy, so `x`'s constraint is checked
+-- on `x`'s result, and before `y`'s, as after a call that writes them directly.
+/--
+info: procedure main ()
+cfg $cteEntry {
+  $cteEntry: {
+    var $inoutArg : int;
+    goto $heapEntry;
+  }
+  $heapEntry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    var x : int;
+    var y : int;
+    goto $start;
+  }
+  $start: {
+    x := 1;
+    assert [constraint_X_0]: int.gt(x, 0);
+    y := 2;
+    assert [constraint_Y_1]: int.gt(y, 1);
+    $inoutArg := 1;
+    call q(inout $inoutArg, out y);
+    x := $inoutArg;
+    assert [constraint_X_2]: int.gt(x, 0);
+    assert [constraint_Y_3]: int.gt(y, 1);
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+type check: ok
+-/
+#guard_msgs in
+#eval printCortexCoreCFG (procs := ["main"]) <|
+#strata
+program Laurel;
+constrained X = v: int where v > 0 witness 1
+constrained Y = v: int where v > 1 witness 2
+procedure q(a: int) returns (a: int, b: int)
+  opaque
+{
+    a := 3;
+    b := 4
+};
+procedure main()
+  opaque
+{
+    var z: int := 1;
+    var x: X := 1;
+    var y: Y := 2;
+    assign x, y := q(z)
 };
 #end

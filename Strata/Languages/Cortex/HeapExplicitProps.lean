@@ -134,20 +134,20 @@ safe (`SafeEntry`). -/
 @[expose] def heapRinSafe (Γ : UnorderedProgram) (ρ ρ' : Imperative.Env Core.Expression) : Prop :=
   heapRin ρ ρ' ∧ SafeEntry Γ ρ
 
-/-- The procedure of `Γ` whose body and inputs are the entry frame's, if any. -/
+/-- The procedure of `Γ` that the entry frame names, if its inputs are the frame's. -/
 @[expose] noncomputable def frameProc (Γ : UnorderedProgram) (fr : Frame) : Option Procedure :=
   open Classical in
-  Γ.procedures.find? fun p => decide (p.body = some fr.body ∧ p.inputs.map Prod.fst = fr.inputs)
+  (Γ.findProcedure? fr.proc).filter fun p => decide (p.inputs.map Prod.fst = fr.inputs)
 
-/-- The reference inputs of the procedure of `Γ` whose body and inputs are the entry frame's,
+/-- The reference inputs of the procedure of `Γ` that the entry frame names, with its inputs,
 which the lowered entry frame assumes null or allocated, as the pass's lowering of an entry
-procedure's body does; none for a frame that is no procedure's. -/
+procedure's body does; none for a frame that names no such procedure. -/
 @[expose] noncomputable def frameRefInputs (Γ : UnorderedProgram) (fr : Frame) :
     List Core.Expression.Ident :=
   ((frameProc Γ fr).map (refInputs Γ)).getD []
 
-/-- The parameters of a reference type of the procedure of `Γ` whose body and inputs are the
-entry frame's; none for a frame that is no procedure's. -/
+/-- The parameters of a reference type of the procedure of `Γ` that the entry frame names,
+with its inputs; none for a frame that names no such procedure. -/
 @[expose] noncomputable def frameRefParams (Γ : UnorderedProgram) (fr : Frame) :
     List Core.Expression.Ident :=
   ((frameProc Γ fr).map (refParams Γ)).getD []
@@ -164,10 +164,10 @@ binders and its parameters. -/
     fr.outputs, ¬ pfx.isPrefixOf x.name
 
 /-- The entry frames of the pass's theorem: frames that name nothing with the prefix `$heap`
-(`FrameFresh`) and whose body is the body of a procedure of `Γ`, so that the lowered frame
-assumes its reference parameters as the pass's lowering of that procedure does. -/
+(`FrameFresh`) and whose body is the body of the procedure of `Γ` they name, so that the
+lowered frame assumes its reference parameters as the pass's lowering of that procedure does. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (fr : Frame) : Prop :=
-  FrameFresh fr ∧ ∃ p ∈ Γ.procedures, p.body = some fr.body
+  FrameFresh fr ∧ ∃ p, Γ.findProcedure? fr.proc = some p ∧ p.body = some fr.body
 
 /-- An entry with its frame lowered as the pass lowers it (`lowerFrame`), and its
 postconditions unchanged. -/
@@ -183,9 +183,9 @@ postconditions read neither such a variable nor `old $heap`. -/
 
 /-- The entries of the pass's theorem: entries that name nothing with the prefix `$heap` and
 whose postconditions read neither such a name nor `old $heap` (`EntryFresh`), and whose frame's
-body is the body of a procedure of `Γ`. -/
+body is the body of the procedure of `Γ` it names. -/
 @[expose] def EntryPre (Γ : UnorderedProgram) (e : Entry) : Prop :=
-  EntryFresh e ∧ ∃ p ∈ Γ.procedures, p.body = some e.frame.body
+  EntryFresh e ∧ ∃ p, Γ.findProcedure? e.frame.proc = some p ∧ p.body = some e.frame.body
 
 /-- The frame of an entry of `EntryPre` satisfies `FramePre`. -/
 theorem EntryPre.frame {Γ : UnorderedProgram} {e : Entry} (h : EntryPre Γ e) :

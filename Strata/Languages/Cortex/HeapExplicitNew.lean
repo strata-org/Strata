@@ -539,9 +539,8 @@ private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     cases hτ
     exact ⟨rfl, by simp [LTy.toMonoType?, LExpr.denoteEvalResult,
       ground_toMonoTy (τ := tagTy) rfl]⟩
-  refine .abstract (outs := [h₁, v]) (σL := bind (bind σ (ident newVar) h₁) x v) hfp rfl ?frame
-      ?safe ?havoc hh't hwt hgr hss hcl
-    (by simp [hxn]) ?read (.cons ⟨h, _, hh, hht, hh1t⟩ (.cons hxt .nil)) ?upd ?back
+  refine .abstract (outs := [h₁, v]) (σG := σ) hfp rfl ?frame ?safe ?havoc hh't hwt hgr hss hcl
+    (by simp [hxn]) ?read ?back (.cons ⟨h, _, hh, hht, hh1t⟩ (.cons hxt .nil)) ?upd
   case frame =>
     obtain ⟨prev, ty, hp', hpt, -⟩ := hxt
     rw [hx] at hp'
@@ -609,12 +608,11 @@ private theorem callPostChecks_heapNew {Γ Γ' : UnorderedProgram} (hrun : run �
     ∀ c ∈ callPostChecks (Program.unordered Γ').ctx vars lhs heapNewName md,
       ∃ l e m, c = .assert l e m := by
   have hpost : ∀ c ∈ ((procConstrained (Program.unordered Γ').ctx heapNewName).2.zip lhs).flatMap
-      (fun (tx : Option String × Core.Expression.Ident) =>
-        (match tx.1 with
-          | some t => checkOf (Program.unordered Γ').ctx false t (mkFvar tx.2.name) md
-          | none => []) ++
-        (if vars.lookup tx.2.name == tx.1 then [] else
-          checkVar (Program.unordered Γ').ctx vars true tx.2 md)), ∃ l e m, c = .assert l e m := by
+      (fun (tx : Option String × Core.Expression.Ident) => (match tx.1 with
+        | some t => checkOf (Program.unordered Γ').ctx false t (mkFvar tx.2.name) md
+        | none => []) ++
+        if vars.lookup tx.2.name == tx.1 then [] else
+          checkVar (Program.unordered Γ').ctx vars true tx.2 md), ∃ l e m, c = .assert l e m := by
     rw [procConstrained_heapNew hrun]
     match lhs, hl with
     | [a, b], _ =>

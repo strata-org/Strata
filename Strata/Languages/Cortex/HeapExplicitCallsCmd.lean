@@ -78,6 +78,18 @@ theorem vcallOff {Γ : UnorderedProgram} {lhs : List Core.Expression.Ident} {o m
     NamesOff lhs ∧ ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e) :=
   ⟨fun x hx => h.2 _ (by simp only [assignedNames]; exact List.mem_map_of_mem hx), fun e he => h.1 e he⟩
 
+/-- The checks before a call on arguments that name no variable with the prefix `$heap` name
+none. -/
+theorem callPreChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {q : ProcName} {args : List Expr}
+    {md : MD} (ha : ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e)) :
+    ∀ c ∈ callPreChecks (Program.unordered Γ).ctx q args md, ChkCmd Γ (.cmd c) := by
+  intro c hc
+  simp only [callPreChecks, List.mem_flatMap] at hc
+  obtain ⟨⟨t?, a⟩, hm, hc⟩ := hc
+  cases t? with
+  | none => cases hc
+  | some t => exact checkOf_chk hp (ha a (List.of_mem_zip hm).2) c hc
+
 /-- The dynamic class of a value is the same in the output as in the input. -/
 theorem semDynType_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     semDynType (Program.unordered Γ').ctx = semDynType (Program.unordered Γ).ctx := by
@@ -96,7 +108,7 @@ theorem cmd_call {Γ Γ' : UnorderedProgram} {f : Fac} {s s₁ : CState}
   exact ⟨s₁', evs', .call hc, ht, hs₁, hv⟩
 
 /-- A virtual call of the input, whose call of the procedure it dispatches to is simulated
-(`CallGoal`), is a command simulated by itself. -/
+(`CallGoal`), is a command simulated by itself, the checks of its arguments included. -/
 theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {s s₁ : CState}
     {lhs : List Core.Expression.Ident} {owner meth : String} {r : Expr} {rs : List Expr}
     {md : MD} {v : SemValue} {t : LMonoTy} {evs : Trace Core.Expression}
@@ -104,7 +116,9 @@ theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (ht : semDynTy (Program.unordered Γ).ctx s.env.factory v = some t)
     (ih : CallGoal Γ Γ' f s lhs ((Program.unordered Γ).ctx.dispatch owner meth t) (r :: rs)
       md s₁ evs) :
-    CmdGoal Γ Γ' f s (.virtualCall lhs owner meth (r :: rs) md) s₁ evs := by
+    CmdGoal Γ Γ' f s (.virtualCall lhs owner meth (r :: rs) md) s₁
+      (stateCheckEvents (Program.unordered Γ).ctx
+        (callPreChecks (Program.unordered Γ).ctx (implName owner meth) (r :: rs) md) s ++ evs) := by
   intro _ ann ts rv s' hs hse hts hoff hgr hga hty
   have hf : s.env.factory = f := hs.safe.1
   subst hf
@@ -123,7 +137,10 @@ theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   have hc' : CallProc (Program.unordered Γ').ctx s' lhs
       ((Program.unordered Γ').ctx.dispatch owner meth t) (r :: rs) md s₁' evs' := by
     rw [dispatch_lowered hrun]; exact hc
-  exact ⟨s₁', evs', .virtualCall (hce.trans hv) hdt hc', htr, hs₁, hvs⟩
+  refine ⟨s₁', _, .virtualCall (hce.trans hv) hdt hc', ?_, hs₁, hvs⟩
+  rw [callPreChecks_lowered hrun]
+  exact (stateCheckEvents_htrace hrun (callPreChecks_chk (run_predOff hrun) hargs)
+    hs.rel.factory hs.rel.offHeap hs.rel.heap (hs.noHeap _ pfx_heapVar)).append htr
 
 end -- public section
 

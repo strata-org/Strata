@@ -41,8 +41,9 @@ example {Γ cfg t e md cs tr s v ty blk} {h : Handler}
 
 /-- A callee with `throws`, entered with a store of safe references and, if it is the unwrap
 `$nullableRefValue`, with no precondition failing, that ends with the exception `v` makes the
-call raise `v`, and the caller's covering handler catches it after the callee's events. -/
-example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty blk} {h : Handler}
+call raise `v`, and the caller's covering handler catches it after the callee's events, with the
+globals copied back and the call's targets unchanged. -/
+example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handler}
     (hp : Γ.findProcedure? n = some p) (hab : p.isAbstract = false)
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hσ₀ : StoreSafe s.env.factory s.heap σ₀)
@@ -52,19 +53,14 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG vals σ' ty blk} {h
     (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v))
     (hnd : lhs.Nodup)
     (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
-    (hread : ReadValues s.env.factory sE.env.store ((inoutResults p lhs).map Prod.snd) vals)
-    (hvt : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG)
-      ((inoutResults p lhs).map Prod.fst) vals)
-    (hup : UpdateStates σG ((inoutResults p lhs).map Prod.fst) vals σ')
     (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
     (hh : blk.handlerFor? Γ ty = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
       (requiresEvents Γ p md s.env.factory σ₀ ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
       (.atBlock cfg h.target
-        ⟨{ s.env with store := σ'.update h.binder v }, sE.heap, none⟩) :=
-  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback hread hvt hup)) rfl hty
-    hl hh
+        ⟨{ s.env with store := σG.update h.binder v }, sE.heap, none⟩) :=
+  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback)) rfl hty hl hh
 
 /-- An uncaught throw of a safe reference in a procedure without `throws` emits the events of an
 escaping exception (`uncaughtEvents`) and returns normally. -/
@@ -89,13 +85,14 @@ example {Γ cfg t lhs n args md cs tr s s' v evs ty blk}
       (.returned { s' with exn := none }) :=
   .cmd_uncaught_nothrows (EvalIRCmd.call hc) hx hty hl hh hthrows
 
-/-- A virtual call on a receiver of class `B` runs the method that dispatch selects for
-`B`, here its overrider `B$m`. -/
+/-- A virtual call on a receiver of class `B` emits the checks of its arguments, then runs
+the method that dispatch selects for `B`, here its overrider `B$m`. -/
 example {Γ lhs r rs md s v s' evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m")
     (hr : ceval Γ s.env.factory s.env.store r = some v)
     (hty : semDynTy Γ s.env.factory v = some (tcon "B"))
     (hc : CallProc Γ s lhs "B$m" (r :: rs) md s' evs) :
-    EvalIRCmd Γ s (.virtualCall lhs "A" "m" (r :: rs) md) s' evs :=
+    EvalIRCmd Γ s (.virtualCall lhs "A" "m" (r :: rs) md) s'
+      (stateCheckEvents Γ (callPreChecks Γ (implName "A" "m") (r :: rs) md) s ++ evs) :=
   .virtualCall hr hty (hd ▸ hc)
 
 /-- In a lawful heap model, a field write followed by a read of the same field of the
@@ -191,11 +188,11 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
     .update_some (.update hw (by simp [SemanticStore.update]) fun y hy => by
       simp [SemanticStore.update, Ne.symm hy]) .update_none
   exact CallProc.normal (lhs := [gId]) (n := "bump") (md := .empty) (p := bump)
-    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) rfl rfl
+    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) (σG := s.env.store) rfl rfl
     (bump_callFrame hargs) (storeSafe_empty.update hsafe) (fun h => absurd h (by decide)) hrun
-    (by simp)
-    (.read_some (by simp [SemanticStore.update]) hv.1 .read_none) (.cons ⟨w, _, hw, hwt, hv⟩ .nil)
-    hup (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
+    (by simp) (.read_some (by simp [SemanticStore.update]) hv.1 .read_none)
+    (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
+    (.cons ⟨w, _, hw, hwt, hv⟩ .nil) hup
 
 /-! ## A variable of a constrained type -/
 

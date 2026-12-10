@@ -713,7 +713,7 @@ private def boxProg : UnorderedProgram :=
 private abbrev Γ₀ : UnorderedProgram := (Program.unordered boxProg).ctx
 
 /-- The frame of a run of `main`. -/
-private def allocFrame : Frame := ⟨allocBody, none, [], []⟩
+private def allocFrame : Frame := ⟨allocBody, none, [], [], "main"⟩
 
 /-- The entry of a run of `main`: its frame, and its postconditions, which are none. -/
 private def allocEntry : Entry := ⟨allocFrame, []⟩
@@ -791,13 +791,13 @@ theorem initEnvWF_alloc (params : Core.Logic.InitEnvWFParams) :
     · simp_all [allocFrame, allocBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx := by simp [boxProg, Program.ctx] at hx
-  paramsTyped p hp _ xt hx := by
-    simp only [boxProg, Program.ctx, List.mem_cons, List.not_mem_nil, or_false] at hp
-    subst hp
+  paramsTyped p hp xt hx := by
+    cases hp
     simp at hx
+  inputsBound xt hx := by simp [show (allocFrame.procOf Γ₀).inputs = [] from rfl] at hx
   entryHeap := ⟨sv heapTy heap₀, by simp [env₀], ⟨rfl, rfl⟩,
     fun o ho _ => .inl ⟨_, List.mem_singleton_self _, tag_box o ho⟩⟩
-  entryRefsBound p _ _ hin x hx := by
+  entryRefsBound p _ hin x hx := by
     simp only [allocFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh n hn h := by
@@ -953,10 +953,13 @@ theorem alloc_run :
     by simp [σ₆, SemanticStore.update]⟩
   have he : entryHeap env₀.factory env₀.store = sv heapTy heap₀ := by
     simp [entryHeap, env₀, entryHeapVar]
-  simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, Frame.entryCfg, he,
-    StepProc.run_done_iff]
+  have hc : entryChecks Γ₀ (allocEntry.frame.procOf Γ₀) = [] := rfl
+  simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, Frame.entryCfg, he, hc,
+    List.map_nil, StepProc.run_done_iff]
   refine ⟨⟨{ env₀ with store := σ₆ }, sv heapTy heap₁, none⟩, runEvents, rfl, ?_,
     by simp [allocEntry, ensuresEvents, postEvents]⟩
+  refine step_nil (stepGoto (b := true)
+    ((Core.coreEvaluator_WellFormedSemanticEvalVal fac).eval_tt _) rfl) ?_
   refine step_nil (stepFetch rfl rfl) ?_
   refine step_nil (stepCmd ((EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained
@@ -1129,7 +1132,7 @@ theorem heapExplicit_nonvacuous (params : Core.Logic.InitEnvWFParams)
       hl]
     rfl
   have hfr : HeapExplicit.EntryPre boxProg allocEntry := by
-    refine ⟨⟨?_, by simp [allocEntry]⟩, _, List.mem_singleton_self _, rfl⟩
+    refine ⟨⟨?_, by simp [allocEntry]⟩, _, rfl, rfl⟩
     simp [HeapExplicit.FrameFresh, allocEntry, allocFrame, allocBody, oneBlock, Body.used,
       Body.declared, IRCmd.declared, IRCmd.exprs,
       IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, HeapExplicit.pfx, heap_off,
@@ -1172,7 +1175,7 @@ private def holderProg : UnorderedProgram :=
       { name := "main", inputs := [], outputs := [], throws := none, body := some holderBody }] }
 
 /-- The frame of a run of the `main` of `holderProg`. -/
-private def holderFrame : Frame := ⟨holderBody, none, [], []⟩
+private def holderFrame : Frame := ⟨holderBody, none, [], [], "main"⟩
 
 /-- The entry of a run of `main` of `holderProg`: its frame, and its postconditions, which are
 none. -/
@@ -1254,12 +1257,13 @@ private theorem initEnvWF_holder (params : Core.Logic.InitEnvWFParams) :
     · simp_all [holderFrame, holderBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx := by simp [holderProg, boxProg, Program.ctx] at hx
-  paramsTyped p hp _ xt hx := by
-    simp only [holderProg, Program.ctx, List.mem_cons, List.not_mem_nil, or_false] at hp
-    subst hp
+  paramsTyped p hp xt hx := by
+    cases hp
     simp at hx
+  inputsBound xt hx := by
+    simp [show (holderFrame.procOf (Program.unordered holderProg).ctx).inputs = [] from rfl] at hx
   entryHeap := (initEnvWF_alloc params).entryHeap
-  entryRefsBound p _ _ hin x hx := by
+  entryRefsBound p _ hin x hx := by
     simp only [holderFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh := (initEnvWF_alloc params).reservedFresh
@@ -1287,14 +1291,14 @@ theorem heapExplicit_premises_noConstr (params : Core.Logic.InitEnvWFParams) :
     | error e => exact nofun
   obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerEntry holderProg holderEntry = some st' := by
     have hp : HeapExplicit.frameProc holderProg holderFrame = holderProg.procedures.head? := by
-      simp [HeapExplicit.frameProc, holderProg, holderFrame]
+      simp [HeapExplicit.frameProc, UnorderedProgram.findProcedure?, holderProg, holderFrame]
     apply Option.isSome_iff_exists.1
     simp only [HeapExplicit.lowerEntry, holderEntry, HeapExplicit.lowerFrame,
       HeapExplicit.frameRefInputs, HeapExplicit.frameRefParams, hp]
     decide +kernel
   refine ⟨Γ', st', ⟨env₀.store.update (HeapExplicit.ident HeapExplicit.heapVar)
       (entryHeap fac env₀.store), fac⟩, hrun, hlow,
-    ⟨⟨?_, by simp [holderEntry]⟩, _, List.mem_singleton_self _, rfl⟩,
+    ⟨⟨?_, by simp [holderEntry]⟩, _, rfl, rfl⟩,
     ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, heapClosed_holder⟩,
     initEnvWF_holder (params.extend [HeapExplicit.pfx])⟩
   simp [HeapExplicit.FrameFresh, holderEntry, holderFrame, holderBody, oneBlock, Body.used, Body.declared,

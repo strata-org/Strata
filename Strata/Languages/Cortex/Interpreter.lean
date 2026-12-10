@@ -722,6 +722,7 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
     | .ordered _ => throw "the shared passes gave an ordered program"
   let prog ← (withOpaqueValues typed).mapError (s!"opaque values: {·}")
   let prog ← (LowerCTE.runTests true true prog).mapError (s!"LowerCTE: {·}")
+  let prog ← (InoutArgs.run prog).mapError (s!"InoutArgs: {·}")
   let prog := eraseArrays prog
   if !hasOpaqueValues prog then return prog
   return prog.mapProcedures fun p => { p with body := p.body.map hoistJumpConditions }

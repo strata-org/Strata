@@ -13,9 +13,17 @@ open Imperative Lambda
 
 public section
 
-partial def tyNames : LMonoTy → List String
-  | .tcons n args => n :: args.flatMap tyNames
+mutual
+/-- The type constructor names of a type, outermost first. -/
+@[expose] def tyNames : LMonoTy → List String
+  | .tcons n args => n :: tyNamesList args
   | _ => []
+
+/-- The type constructor names of the types of a list. -/
+@[expose] def tyNamesList : List LMonoTy → List String
+  | [] => []
+  | t :: ts => tyNames t ++ tyNamesList ts
+end
 
 def dtDeps (dt : LDatatype Unit) : List String :=
   dt.constrs.flatMap fun c => c.args.flatMap fun (_, t) => tyNames t

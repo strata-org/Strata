@@ -232,10 +232,13 @@ allocation and its field writes (`splitNews`), FieldCasts, the witness writes of
 fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
 The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
 is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
-its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. -/
+its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. The
+run takes the names of the globals before LowerGlobals, so that a call that raises gives the
+caller back the callee's global writes (`DirectInterp.callProc`). -/
 def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
+  let lowered := m.globals.map Prod.fst
   let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.splitNews
     >>= Cortex.FieldCasts.run
     >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
@@ -244,7 +247,7 @@ def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup :
   let mut errors : Array (String × String) := #[]
   for p in m.procedures do
     unless DirectInterp.isEntry p do continue
-    match DirectInterp.runEntry m fuel p with
+    match DirectInterp.runEntry m lowered fuel p with
     | .error e =>
       errors := errors.push (p.name, directStopMessage e)
       -- An interpreter error is also reported where it happened, when that has a source range.

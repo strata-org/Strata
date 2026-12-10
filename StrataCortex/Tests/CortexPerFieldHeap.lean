@@ -639,8 +639,9 @@ freshIsZero: ❓ unknown
 
 /-! ## Refusals
 
-A program whose names would clash with the lowering's is refused under `perField`: a parameter
-or assignment target with the prefix `$heap`, and two fields whose maps would get the same name. -/
+A program whose names would clash with the lowering's is refused: a parameter or assignment
+target with the prefix `$heap`, which every route refuses first (`reservedNamesPass`), and, under
+`perField`, two fields whose maps would get the same name. -/
 
 def reservedName : Wire.Program :=
   program [proc "p" [{ name := "$heapNext", ty := .int }] []]
@@ -663,12 +664,12 @@ def sharedMap : Wire.Program :=
       .init "v" .int none (at_ 2), .readField "v" (.var "y") "A" "b.c" (at_ 2)]] }
 
 /--
-info: error: LowerHeapPerField: the program uses '$heapNext', a name reserved for the heap lowering
+info: error: ReservedNames: the program names '$heapNext': names starting with '$heap' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval showCore reservedName .perField
 /--
-info: error: LowerHeapPerField: the program uses '$heapNext', a name reserved for the heap lowering
+info: error: ReservedNames: the program names '$heapNext': names starting with '$heap' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval showCore reservedAssignedName .perField
