@@ -24,6 +24,8 @@ of `L`, a flood over the reversed edges from each node not yet assigned to a com
 
 * `Walk.mem_reaches`: a node of a walk lies between its ends.
 * `KInv.finish`: finishing a node keeps the invariant of the search from several roots.
+* `reversePostorderFrom_nodup_mem`, `reversePostorderFrom_order`: the search from several roots
+  lists each reachable key once; the order of components in it.
 -/
 
 namespace Imperative
@@ -265,6 +267,265 @@ theorem KInv.finish {v : String} {rest : List (String × Bool)} {visited : Std.H
         rw [idxOf_cons_ne hrv, idxOf_cons_ne hxv]; omega
 
 end ksteps
+
+/-! ## The other steps -/
+
+section ksteps2
+variable {succs : Std.HashMap String (List String)} {R : List String}
+
+/-- Skipping a pending node that is already visited keeps the invariant. -/
+private theorem KInv.skip {l : String} {rest : List (String × Bool)} {visited : Std.HashSet String}
+    {rpo : List String} (h : KInv succs R ((l, false) :: rest) visited rpo)
+    (hl : visited.contains l = true) :
+    KInv succs R rest visited rpo := by
+  have hm : markers ((l, false) :: rest) = markers rest := by simp [markers]
+  have hmem : ∀ x, (x, true) ∈ (l, false) :: rest ↔ (x, true) ∈ rest := by simp
+  refine ⟨fun x => ?_, hm ▸ h.nodup, fun e he => h.stack_ok e (List.mem_cons_of_mem _ he),
+    h.rpo_ok, fun r hr hk => ?_, h.anc.2, fun a ha s he hs => ?_, h.fin, fun w hw y hwy hy => ?_,
+    h.order⟩
+  · rw [h.visited_iff, hmem]
+  · rcases h.roots r hr hk with h1 | h1
+    · exact .inl h1
+    · rcases List.mem_cons.mp h1 with h2 | h2
+      · cases h2; exact .inl hl
+      · exact .inr h2
+  · rcases h.act a ((hmem a).mpr ha) s he hs with h1 | h1
+    · exact .inl h1
+    · rw [above_cons] at h1
+      simp only [Prod.mk.injEq, Bool.false_eq_true, and_false, ↓reduceIte] at h1
+      rcases List.mem_cons.mp h1 with h2 | h2
+      · cases h2; exact .inl hl
+      · exact .inr h2
+  · rcases h.comp w hw y hwy hy with h1 | ⟨x, hx, hxw⟩
+    · exact .inl h1
+    · exact .inr ⟨x, (hmem x).mp hx, hxw⟩
+
+/-- Expanding a pending node that is not yet visited keeps the invariant. -/
+private theorem KInv.expand {l : String} {rest : List (String × Bool)}
+    {visited : Std.HashSet String} {rpo : List String}
+    (h : KInv succs R ((l, false) :: rest) visited rpo)
+    (hl : visited.contains l = false) :
+    KInv succs R ((dfsKids succs visited l).map (·, false) ++ (l, true) :: rest)
+      (visited.insert l) rpo := by
+  have hm : markers ((dfsKids succs visited l).map (·, false) ++ (l, true) :: rest) =
+      l :: markers rest := by
+    simp [markers, List.filterMap_append, List.filterMap_map]
+  have hm0 : markers ((l, false) :: rest) = markers rest := by simp [markers]
+  have hlr : l ∉ rpo ∧ (l, true) ∉ (l, false) :: rest := by
+    refine not_or.mp fun h' => ?_
+    have := (h.visited_iff l).mpr h'
+    rw [hl] at this; cases this
+  have hlrest : (l, true) ∉ rest := fun e => hlr.2 (List.mem_cons_of_mem _ e)
+  have hlm : l ∉ markers rest := fun e => hlrest (mem_markers.mp e)
+  have hkid : ∀ s ∈ dfsKids succs visited l,
+      Edge succs l s ∧ succs.contains s = true ∧ (visited.insert l).contains s = false := by
+    intro s hs
+    simp only [dfsKids, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true'] at hs
+    exact ⟨hs.1, hs.2.1, hs.2.2⟩
+  have hmem : ∀ x, (x, true) ∈ (dfsKids succs visited l).map (·, false) ++ (l, true) :: rest ↔
+      x = l ∨ (x, true) ∈ rest := by
+    intro x; simp [eq_comm]
+  have hmem0 : ∀ x, (x, true) ∈ (l, false) :: rest ↔ (x, true) ∈ rest := by simp
+  have hvis : ∀ x, visited.contains x = true → (visited.insert l).contains x = true := by
+    intro x hx; rw [Std.HashSet.contains_insert, hx, Bool.or_true]
+  have hl0 := h.stack_ok _ List.mem_cons_self
+  refine ⟨fun x => ?_, ?_, ?_, h.rpo_ok, fun r hr hk => ?_, ?_, fun a ha s he hs => ?_,
+    fun x hx s he hs => hvis s (h.fin x hx s he hs), fun w hw y hwy hy => ?_, h.order⟩
+  · rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, h.visited_iff, hmem, hmem0,
+      eq_comm (a := l)]
+    exact or_left_comm
+  · rw [hm, List.perm_middle.nodup_iff, List.nodup_cons]
+    refine ⟨?_, by rw [← hm0]; exact h.nodup⟩
+    simp only [List.mem_append, not_or]
+    exact ⟨hlr.1, hlm⟩
+  · intro e he
+    simp only [List.mem_append, List.mem_map, List.mem_cons] at he
+    rcases he with ⟨s, hs, rfl⟩ | rfl | he
+    · obtain ⟨he, hk, -⟩ := hkid s hs
+      obtain ⟨r, hr, hrl⟩ := hl0.2
+      exact ⟨hk, r, hr, hrl.trans (.of_edge he)⟩
+    · exact hl0
+    · exact h.stack_ok e (List.mem_cons_of_mem _ he)
+  · rcases h.roots r hr hk with h1 | h1
+    · exact .inl (hvis r h1)
+    · rcases List.mem_cons.mp h1 with h2 | h2
+      · cases h2; left; rw [Std.HashSet.contains_insert]; simp
+      · right; simp [h2]
+  · rw [AllBelow.append]
+    refine ⟨?_, fun a ha => h.anc.1 a ha, h.anc.2⟩
+    -- The kids: `l` is below each, and the markers below `l` reach `l`.
+    have : ∀ (ks : List String), (∀ s ∈ ks, Edge succs l s) →
+        AllBelow (fun e t => ∀ a, (a, true) ∈ t ++ (l, true) :: rest → Reaches succs a e.1)
+          (ks.map (·, false)) := by
+      intro ks
+      induction ks with
+      | nil => intro _; trivial
+      | cons k ks ih =>
+        intro hks
+        refine ⟨fun a ha => ?_, ih fun s hs => hks s (List.mem_cons_of_mem _ hs)⟩
+        have hk := hks k List.mem_cons_self
+        simp only [List.mem_append, List.mem_map, Prod.mk.injEq, Bool.false_eq_true, and_false,
+          exists_false, List.mem_cons, false_or] at ha
+        rcases ha with ⟨rfl, -⟩ | ha
+        · exact .of_edge hk
+        · exact (h.anc.1 a ha).trans (.of_edge hk)
+    exact this _ fun s hs => (hkid s hs).1
+  · rw [above_pending]
+    rcases (hmem a).mp ha with rfl | ha'
+    · rw [above_cons]
+      simp only [↓reduceIte, List.append_nil]
+      by_cases hv : (visited.insert a).contains s = true
+      · exact .inl hv
+      · right
+        simp only [List.mem_map, Prod.mk.injEq, and_true, exists_eq_right]
+        simp only [dfsKids, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true']
+        exact ⟨he, hs, by simpa using hv⟩
+    · have hla : (l, true) ≠ (a, true) := fun e => by cases e; exact hlrest ha'
+      rw [above_cons]
+      simp only [hla, ↓reduceIte]
+      rcases h.act a ((hmem0 a).mpr ha') s he hs with h1 | h1
+      · exact .inl (hvis s h1)
+      · rw [above_cons] at h1
+        simp only [Prod.mk.injEq, Bool.false_eq_true, and_false, ↓reduceIte] at h1
+        rcases List.mem_cons.mp h1 with h2 | h2
+        · cases h2; left; rw [Std.HashSet.contains_insert]; simp
+        · right; exact List.mem_append_right _ (List.mem_cons_of_mem _ h2)
+  · rcases h.comp w hw y hwy hy with h1 | ⟨x, hx, hxw⟩
+    · exact .inl h1
+    · exact .inr ⟨x, (hmem x).mpr (.inr ((hmem0 x).mp hx)), hxw⟩
+
+/-- Visited nodes have only visited or pending key successors. -/
+private theorem KInv.closed {st : List (String × Bool)} {visited : Std.HashSet String}
+    {rpo : List String} (h : KInv succs R st visited rpo) {v : String}
+    (hv : visited.contains v = true) {s : String} (he : Edge succs v s)
+    (hs : succs.contains s = true) : visited.contains s = true ∨ (s, false) ∈ st := by
+  rcases (h.visited_iff v).mp hv with h1 | h1
+  · exact .inl (h.fin v h1 s he hs)
+  · exact (h.act v h1 s he hs).imp_right mem_of_mem_above
+
+end ksteps2
+
+/-! ## The whole search, from several roots -/
+
+section krun
+variable {succs : Std.HashMap String (List String)} {R : List String}
+
+/-- From a state that meets the invariant, with enough fuel, the search ends with an empty
+stack in a state that meets it too. -/
+private theorem reversePostorderGo_kinv :
+    ∀ (fuel : Nat) (st : List (String × Bool)) (visited : Std.HashSet String)
+      (rpo : List String), KInv succs R st visited rpo →
+      st.length + unvisitedWeight succs visited ≤ fuel →
+      ∃ vis, KInv succs R [] vis (reversePostorderGo succs fuel st visited rpo) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro st visited rpo h hle
+    have : st = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst this
+    exact ⟨visited, h⟩
+  | succ fuel ih =>
+    intro st visited rpo h hle
+    match st, h, hle with
+    | [], h, _ => exact ⟨visited, h⟩
+    | (l, true) :: rest, h, hle =>
+      exact ih rest visited (l :: rpo) h.finish (by simp only [List.length_cons] at hle; omega)
+    | (l, false) :: rest, h, hle =>
+      simp only [reversePostorderGo]
+      cases hl : visited.contains l with
+      | true =>
+        simp only [↓reduceIte]
+        exact ih rest visited rpo (h.skip hl) (by simp only [List.length_cons] at hle; omega)
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        have hk : succs.contains l = true := (h.stack_ok _ List.mem_cons_self).1
+        have hw := weight_insert hk hl
+        have hkids : (dfsKids succs visited l).length ≤ (succs.getD l []).length :=
+          List.length_filter_le _ _
+        refine ih _ _ _ (h.expand hl) ?_
+        simp only [List.length_append, List.length_map, List.length_cons] at hle ⊢
+        unfold dfsKids at hkids
+        omega
+
+/-- The first state of the search from the roots `R`. -/
+private theorem kinv_init (R : List String) :
+    KInv succs R ((R.filter succs.contains).map (·, false)) {} [] := by
+  have hnomark : ∀ x, (x, true) ∉ (R.filter succs.contains).map (·, false) := by simp
+  refine ⟨fun x => ?_, ?_, fun e he => ?_, fun x hx => (nomatch hx), fun r hr hk => ?_, ?_,
+    fun a ha => absurd ha (hnomark a), fun x hx => (nomatch hx), fun w hw => (nomatch hw),
+    fun r hr => (nomatch hr)⟩
+  · simp only [Std.HashSet.contains_empty, Bool.false_eq_true, List.not_mem_nil, false_or]
+    exact ⟨fun h => (nomatch h), fun h => absurd h (hnomark x)⟩
+  · have : markers ((R.filter succs.contains).map (·, false)) = [] := by
+      rw [markers, List.filterMap_eq_nil_iff]; simp
+    rw [this]; exact List.nodup_nil
+  · simp only [List.mem_map, List.mem_filter] at he
+    obtain ⟨r, ⟨hr, hk⟩, rfl⟩ := he
+    exact ⟨hk, r, hr, .refl r⟩
+  · exact .inr (List.mem_map.mpr ⟨r, List.mem_filter.mpr ⟨hr, hk⟩, rfl⟩)
+  · have : ∀ (ks : List String),
+        AllBelow (fun e t => ∀ a, (a, true) ∈ t → Reaches succs a e.1) (ks.map (·, false)) := by
+      intro ks
+      induction ks with
+      | nil => trivial
+      | cons k ks ih => exact ⟨fun a ha => by simp at ha, ih⟩
+    exact this _
+
+/-- The search from the roots `R` ends in a state with an empty stack that meets the
+invariant. -/
+private theorem reversePostorderFrom_kinv (R : List String) :
+    ∃ vis, KInv succs R [] vis (reversePostorderFrom succs R) := by
+  unfold reversePostorderFrom
+  refine reversePostorderGo_kinv _ _ _ _ (kinv_init R) ?_
+  have hwe := weight_empty_le succs
+  have hlen : ((R.filter succs.contains).map (·, false)).length ≤ R.length := by
+    rw [List.length_map]; exact List.length_filter_le _ _
+  omega
+
+/-- **The search from several roots.** It lists each key reachable from a root once, and
+nothing else. -/
+theorem reversePostorderFrom_nodup_mem (R : List String) :
+    (reversePostorderFrom succs R).Nodup ∧
+    ∀ x, x ∈ reversePostorderFrom succs R ↔
+      succs.contains x = true ∧ ∃ r ∈ R, Reaches succs r x := by
+  obtain ⟨vis, h⟩ := reversePostorderFrom_kinv (succs := succs) R
+  have hvis : ∀ x, vis.contains x = true ↔ x ∈ reversePostorderFrom succs R := fun x => by
+    rw [h.visited_iff]; simp
+  refine ⟨by simpa [markers] using h.nodup, fun x => ⟨h.rpo_ok x, fun ⟨hx, r, hr, hrx⟩ => ?_⟩⟩
+  have hrk : succs.contains r = true := hrx.eq_or_key.elim (fun e => e ▸ hx) id
+  have hr0 : vis.contains r = true := (h.roots r hr hrk).resolve_right (by simp)
+  obtain ⟨ls, wk⟩ := hrx
+  suffices ∀ {y ls}, Walk (Edge succs) r y ls → succs.contains y = true →
+      vis.contains y = true from (hvis x).mp (this wk hx)
+  intro y ls wk
+  induction wk with
+  | refl => intro _; exact hr0
+  | @step u v _ _ he ih =>
+    intro hv
+    exact (h.closed (ih (contains_of_edge he)) he hv).resolve_right (by simp)
+
+/-- **The finishing order of components** (the lemma behind Kosaraju's algorithm). In the
+search from the roots `R`, if `w` reaches `r`, both listed, and `r` does not reach `w`, then some
+node of `w`'s component comes before `r`. -/
+theorem reversePostorderFrom_order (R : List String) {r w : String}
+    (hr : r ∈ reversePostorderFrom succs R) (hw : w ∈ reversePostorderFrom succs R)
+    (hwr : Reaches succs w r) (hrw : ¬ Reaches succs r w) :
+    ∃ x ∈ reversePostorderFrom succs R, Reaches succs x w ∧ Reaches succs w x ∧
+      (reversePostorderFrom succs R).idxOf x < (reversePostorderFrom succs R).idxOf r := by
+  obtain ⟨vis, h⟩ := reversePostorderFrom_kinv (succs := succs) R
+  obtain ⟨x, hxw, hwx, hx⟩ := h.order r hr w hwr hrw
+  have hmem := (reversePostorderFrom_nodup_mem (succs := succs) R).2
+  have hxL : x ∈ reversePostorderFrom succs R := by
+    obtain ⟨hwk, r', hr', hr'w⟩ := (hmem w).mp hw
+    refine (hmem x).mpr ⟨?_, r', hr', hr'w.trans hwx⟩
+    rcases hxw.eq_or_key with rfl | h1
+    · exact hwk
+    · exact h1
+  rcases hx with hx | ⟨-, hlt⟩
+  · exact absurd hxL hx
+  · exact ⟨x, hxL, hxw, hwx, hlt⟩
+
+end krun
 
 end -- public section
 
