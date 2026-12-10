@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.ProcedureTypeProps
 import all Strata.Languages.Core.ProcedureType
 import all Strata.DL.Imperative.CFG
+import Strata.Util.ListUtilsProps
 
 /-! # Soundness of the same-local reachability search
 
@@ -15,10 +16,11 @@ import all Strata.DL.Imperative.CFG
 more steps, another reachable block that declares the same local (`checkInitsNotReachable`).
 The guard runs `initsNotReachableB`: for each local with two or more reachable declarers, one
 search from all of them at once tags each node with the declarers that reach it, keeping at most
-two tags per node.
+two tags per node. This file proves the search sound for every input
+(`InitsNotReachableSound`), which discharges the type checker's hypothesis
+`InitsNotReachableCorrect`.
 
-The proof that the search is sound for every input (`InitsNotReachableSound`) has three
-steps; this file holds the first two.
+The proof has three steps.
 
 1. `initsNotReachableB` is a loop over named step functions (`InitsNotReachable.push`,
   `round`, `seed`, `search`, `check`, `group`); `initsNotReachableB_eq` unfolds it, and
@@ -29,6 +31,14 @@ steps; this file holds the first two.
   lowers a measure (the tags the targets still lack, plus the work list's length) that starts at
   most `succMapSize succs`, below the fuel, so the work list empties, and then every tag's
   successors are covered (`search_spec`).
+3. Coverage passes along walks. So a declarer `d2` reached from another declarer `d1` is covered
+  for `d1`: it carries `d1`, or two distinct tags, one of which is not `d2`. Either way the final
+  check, which accepts only declarers that carry no tag but their own, rejects.
+
+## Main results
+
+* `initsNotReachableSound_holds`: `initsNotReachableB` is sound for every input.
+* `initsNotReachableCorrect_holds`: the type checker's hypothesis `InitsNotReachableCorrect`.
 -/
 
 namespace Core
@@ -372,6 +382,194 @@ private theorem search_spec (succs : Succs) (srcs : List String) :
   rcases hI.pending u s hs with h | h
   · rw [hD] at h; simp at h
   · exact h t he
+
+/-! ## The checks, and soundness -/
+
+/-- The final checks of the declarers `l`: they never answer `some true`; and when they answer
+`none`, each declarer carries only its own tag. -/
+private theorem check_loop (tags : Tags) : ∀ l : List String,
+    (forIn l ((none, ()) : Option Bool × Unit) (check tags)).run.1 ≠ some true ∧
+    ((forIn l ((none, ()) : Option Bool × Unit) (check tags)).run.1 = none →
+      ∀ t ∈ l, ∀ x ∈ tags.getD t [], x = t) := by
+  intro l
+  induction l with
+  | nil => simp
+  | cons t l ih =>
+    by_cases ha : ((tags.getD t []).any fun x => x != t) = true
+    · have hf : forIn (t :: l) ((none, ()) : Option Bool × Unit) (check tags) =
+          ((some false, ()) : Option Bool × Unit) := by
+        rw [List.forIn_cons]; simp [check, ha]; rfl
+      rw [hf]
+      exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
+    · have hf : forIn (t :: l) ((none, ()) : Option Bool × Unit) (check tags) =
+          forIn l ((none, ()) : Option Bool × Unit) (check tags) := by
+        rw [List.forIn_cons]; simp [check, ha]
+      rw [hf]
+      refine ⟨ih.1, fun h u hu x hx => ?_⟩
+      rcases List.mem_cons.mp hu with rfl | hu
+      · simp only [List.any_eq_true, bne_iff_ne, ne_eq, not_exists, not_and,
+          Decidable.not_not] at ha
+        exact ha x hx
+      · exact ih.2 h u hu x hx
+
+/-- The loop over the groups `l`: it never answers `some true`; and when it answers `none`, in
+each group of two or more declarers, each declarer carries only its own tag at the end of the
+group's search. -/
+private theorem group_loop (succs : Succs) : ∀ l : List (Expression.Ident × List String),
+    (forIn l ((none, ()) : Option Bool × Unit)
+      (group succs (2 * succMapSize succs + 1))).run.1 ≠ some true ∧
+    ((forIn l ((none, ()) : Option Bool × Unit)
+      (group succs (2 * succMapSize succs + 1))).run.1 = none →
+      ∀ x ∈ l, 2 ≤ x.2.length → ∀ t ∈ x.2,
+        ∀ y ∈ (search succs (2 * succMapSize succs + 1) x.2).getD t [], y = t) := by
+  intro l
+  induction l with
+  | nil => simp
+  | cons x l ih =>
+    have hg : group succs (2 * succMapSize succs + 1) x (none, ()) =
+        if x.2.length < 2 then pure (ForInStep.yield (none, ())) else
+          match (forIn x.2 ((none, ()) : Option Bool × Unit)
+              (check (search succs (2 * succMapSize succs + 1) x.2))).run.1 with
+          | some r => pure (ForInStep.done (some r, ()))
+          | none => pure (ForInStep.yield (none, ())) := rfl
+    obtain ⟨c1, c2⟩ := check_loop (search succs (2 * succMapSize succs + 1) x.2) x.2
+    by_cases hl : x.2.length < 2
+    · have hf : forIn (x :: l) ((none, ()) : Option Bool × Unit)
+            (group succs (2 * succMapSize succs + 1)) =
+          forIn l ((none, ()) : Option Bool × Unit) (group succs (2 * succMapSize succs + 1)) := by
+        rw [List.forIn_cons, hg]; simp only [hl, ↓reduceIte]; rfl
+      rw [hf]
+      refine ⟨ih.1, fun h y hy h2 => ?_⟩
+      rcases List.mem_cons.mp hy with rfl | hy
+      · omega
+      · exact ih.2 h y hy h2
+    · cases hc : (forIn x.2 ((none, ()) : Option Bool × Unit)
+          (check (search succs (2 * succMapSize succs + 1) x.2))).run.1 with
+      | some r =>
+        have hf : forIn (x :: l) ((none, ()) : Option Bool × Unit)
+              (group succs (2 * succMapSize succs + 1)) =
+            ((some r, ()) : Option Bool × Unit) := by
+          rw [List.forIn_cons, hg]; simp only [hl, ↓reduceIte, hc]; rfl
+        rw [hf]
+        exact ⟨fun h => c1 (by rw [hc]; exact h), fun h => (by cases h)⟩
+      | none =>
+        have hf : forIn (x :: l) ((none, ()) : Option Bool × Unit)
+              (group succs (2 * succMapSize succs + 1)) =
+            forIn l ((none, ()) : Option Bool × Unit)
+              (group succs (2 * succMapSize succs + 1)) := by
+          rw [List.forIn_cons, hg]; simp only [hl, ↓reduceIte, hc]; rfl
+        rw [hf]
+        refine ⟨ih.1, fun h y hy h2 => ?_⟩
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact c2 hc
+        · exact ih.2 h y hy h2
+
+/-- **The search's invariant at its end.** If `initsNotReachableB` accepts, then for every local
+`x` with two or more reachable declarers, the search for `x` ends with a tag map in which each
+node's tags have no repeats; each declarer's successors are covered for it; each tag of a node
+covers the node's successors for it; and each declarer carries only its own tag. -/
+private theorem initsNotReachableB_search {ds : List (Expression.Ident × String)}
+    {reachable : Std.HashSet String} {succs : Std.HashMap String (List String)}
+    (h : initsNotReachableB ds reachable succs = true) (x : Expression.Ident)
+    (hlen : 2 ≤ ((ds.groupValuesByKey reachable.contains).getD x []).length) :
+    ∃ tags : Tags,
+      (∀ t, (tags.getD t []).Nodup) ∧
+      (∀ s ∈ (ds.groupValuesByKey reachable.contains).getD x [], ∀ t, Edge succs s t →
+        Covered tags s t) ∧
+      (∀ u s t, s ∈ tags.getD u [] → Edge succs u t → Covered tags s t) ∧
+      (∀ t ∈ (ds.groupValuesByKey reachable.contains).getD x [], ∀ l ∈ tags.getD t [], l = t) := by
+  rw [initsNotReachableB_eq] at h
+  obtain ⟨hne, hnone⟩ := group_loop succs (ds.groupValuesByKey reachable.contains).toList
+  have h' : (match (forIn (ds.groupValuesByKey reachable.contains).toList
+      ((none, ()) : Option Bool × Unit) (group succs (2 * succMapSize succs + 1))).run.1 with
+      | some r => r | none => true) = true := h
+  have hn : (forIn (ds.groupValuesByKey reachable.contains).toList
+      ((none, ()) : Option Bool × Unit) (group succs (2 * succMapSize succs + 1))).run.1 =
+      none := by
+    cases hr : (forIn (ds.groupValuesByKey reachable.contains).toList
+      ((none, ()) : Option Bool × Unit) (group succs (2 * succMapSize succs + 1))).run.1 with
+    | none => rfl
+    | some b =>
+      rw [hr] at h'
+      change b = true at h'
+      exact absurd (by rw [hr, h']) hne
+  have hmem : (x, (ds.groupValuesByKey reachable.contains).getD x []) ∈
+      (ds.groupValuesByKey reachable.contains).toList := by
+    rw [Std.HashMap.mem_toList_iff_getElem?_eq_some]
+    rw [Std.HashMap.getD_eq_getD_getElem?] at hlen ⊢
+    cases hg : (ds.groupValuesByKey reachable.contains)[x]? with
+    | none => rw [hg] at hlen; simp at hlen
+    | some v => rfl
+  obtain ⟨ok, seeded, cl⟩ :=
+    search_spec succs ((ds.groupValuesByKey reachable.contains).getD x [])
+  exact ⟨_, ok.nodup, seeded, cl, hnone hn _ hmem hlen⟩
+
+/-- Two distinct members make a list at least two long. -/
+private theorem two_le_length_of_ne {l : List String} {a b : String} (ha : a ∈ l) (hb : b ∈ l)
+    (hab : a ≠ b) : 2 ≤ l.length := by
+  match l, ha, hb with
+  | [], ha, _ => simp at ha
+  | [c], ha, hb =>
+    simp only [List.mem_singleton] at ha hb
+    exact absurd (ha.trans hb.symm) hab
+  | _ :: _ :: _, _, _ => simp
+
+/-- A node covered for `s` passes the cover to each successor. -/
+private theorem Covered.step {tags : Tags} {succs : Succs}
+    (hnd : ∀ t, (tags.getD t []).Nodup)
+    (hcl : ∀ u s t, s ∈ tags.getD u [] → Edge succs u t → Covered tags s t)
+    {s u t : String} (hc : Covered tags s u) (he : Edge succs u t) : Covered tags s t := by
+  rcases hc with hs | h2
+  · exact hcl u s t hs he
+  · -- `u` carries two distinct tags `a`, `b`; each covers `t`, so `t` carries both or two.
+    match hu : tags.getD u [], h2 with
+    | a :: b :: _, _ =>
+      have hab : a ≠ b := by
+        have := hnd u; rw [hu] at this
+        exact fun e => (List.nodup_cons.mp this).1 (e ▸ List.mem_cons_self)
+      have ha := hcl u a t (by rw [hu]; exact List.mem_cons_self) he
+      have hb := hcl u b t (by rw [hu]; exact List.mem_cons_of_mem _ List.mem_cons_self) he
+      right
+      rcases ha with ha | ha
+      · rcases hb with hb | hb
+        · exact two_le_length_of_ne ha hb hab
+        · exact hb
+      · exact ha
+
+/-- Along a walk, the cover passes from the walk's first node to its last. -/
+private theorem Covered.walk {tags : Tags} {succs : Succs}
+    (hnd : ∀ t, (tags.getD t []).Nodup)
+    (hcl : ∀ u s t, s ∈ tags.getD u [] → Edge succs u t → Covered tags s t)
+    {s v w : String} {ls : List String} (hw : Walk (Edge succs) v w ls) (hc : Covered tags s v) :
+    Covered tags s w := by
+  induction hw with
+  | refl => exact hc
+  | step _ he ih => exact Covered.step hnd hcl ih he
+
+/-- **`initsNotReachableB` is sound.** When it accepts, no reachable declarer of a local reaches,
+in one or more steps, another reachable declarer of the same local. -/
+theorem initsNotReachableSound_holds (ds : List (Expression.Ident × String))
+    (reachable : Std.HashSet String) (succs : Std.HashMap String (List String)) :
+    InitsNotReachableSound ds reachable succs := by
+  intro h x d1 d2 h1 h2 hr1 hr2 hne v he ⟨ls, hw⟩
+  have m1 := List.mem_groupValuesByKey (keep := reachable.contains) h1 hr1
+  have m2 := List.mem_groupValuesByKey (keep := reachable.contains) h2 hr2
+  obtain ⟨tags, hnd, hinit, hcl, hown⟩ :=
+    initsNotReachableB_search h x (two_le_length_of_ne m1 m2 hne)
+  have hc := Covered.walk hnd hcl hw (hinit d1 m1 v he)
+  have hall := hown d2 m2
+  rcases hc with hd | h2l
+  · exact hne (hall d1 hd)
+  · match hd2 : tags.getD d2 [], h2l with
+    | a :: b :: _, _ =>
+      have hn := hnd d2; rw [hd2] at hn
+      have ea := hall a (by rw [hd2]; exact List.mem_cons_self)
+      have eb := hall b (by rw [hd2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
+      exact (List.nodup_cons.mp hn).1 (by rw [ea, ← eb]; exact List.mem_cons_self)
+
+/-- The type checker's hypothesis `InitsNotReachableCorrect` holds. -/
+theorem initsNotReachableCorrect_holds : InitsNotReachableCorrect :=
+  initsNotReachableSound_holds
 
 end -- public section
 

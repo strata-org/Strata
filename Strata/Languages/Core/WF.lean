@@ -159,8 +159,10 @@ the same block, since a block dominates itself. The per-block type check rejects
 such a read (the local is not yet in scope), but that is not part of this
 structure. Nor does it rule out two `init`s of one local on a single path through
 dominance-incomparable blocks (`entry → D → E` plus `entry → E`): `CFG.typeCheck`
-rejects that with `checkInitsNotReachable`, whose result is not yet proved to
-match a reachability property and so is not a conjunct here. The header-collision
+rejects that with `checkInitsNotReachable`. That check is not a conjunct here;
+what is proved of its search `initsNotReachableB` is soundness: when it accepts,
+no reachable declarer of a local reaches another reachable declarer of the same local
+(`Procedure.initsNotReachableSound_holds`). The header-collision
 and type-agreement checks (`checkInitsNotHeader`, `checkInitTypesAgree`) are not
 part of it either, nor is a collision with a global name (rejected by the
 per-block check). `WFCFGProp` is about scoping and shape only; it makes no

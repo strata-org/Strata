@@ -630,8 +630,9 @@ private theorem typeCheck_initTys {C : Expression.TyContext} {Env : Expression.T
 
 /-- The graph analyses `CFG.typeCheck` relies on are correct for `cfg`: `computeIdoms`
 (`ComputeIdomsCorrectFor`), the cycle search `cycleLabelsWith` (`CycleLabelsComplete`) and the
-same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Unproved;
-theorems that need it take it as a hypothesis. -/
+same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Theorems that
+need it take it as a hypothesis; `Procedure.initsNotReachableSound_holds` proves the third
+conjunct. -/
 @[expose] def AnalysesCorrectFor (cfg : DetCFG) : Prop :=
   Imperative.CFG.ComputeIdomsCorrectFor cfg ∧
     Imperative.CFG.CycleLabelsComplete cfg.succMap cfg.labels ∧
