@@ -29,6 +29,10 @@ of `L`, a flood over the reversed edges from each node not yet assigned to a com
 * `mem_predsOf`, `pushStep_foldl_spec`: the reversed edges; pushing a node's unassigned
   predecessors.
 * `FloodInv.final`: the flood returns the nodes with a walk to its start outside the assigned set.
+* `OuterInv.step`: each step of the outer loop keeps its invariant (each flood returns exactly one
+  component).
+* `OnCycle`, `mark_spec`: a node lies on a cycle; marking a component adds its nodes that have
+  a self-loop, or all of them if it has at least two nodes.
 -/
 
 namespace Imperative
@@ -841,6 +845,222 @@ theorem FloodInv.final (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈ L ∧ 
     · cases h1
 
 end flood
+
+/-! ## Cycles, and marking a component -/
+
+/-- `v` lies on a cycle: an edge leaves `v` and a walk leads back. -/
+@[expose] def OnCycle (succs : Std.HashMap String (List String)) (v : String) : Prop :=
+  ∃ s, Edge succs v s ∧ Reaches succs s v
+
+section mark
+variable {succs : Std.HashMap String (List String)}
+
+/-- A node lies on a cycle exactly when it has a self-loop or shares its component with
+another node. -/
+private theorem onCycle_iff {v : String} : OnCycle succs v ↔
+    Edge succs v v ∨ ∃ u, u ≠ v ∧ Reaches succs v u ∧ Reaches succs u v := by
+  constructor
+  · rintro ⟨s, he, hr⟩
+    by_cases hsv : s = v
+    · subst hsv; exact .inl he
+    · exact .inr ⟨s, hsv, .of_edge he, hr⟩
+  · rintro (h | ⟨u, hne, hvu, huv⟩)
+    · exact ⟨v, h, .refl v⟩
+    · obtain ⟨s, he, hsu⟩ := hvu.first_edge (Ne.symm hne)
+      exact ⟨s, he, hsu.trans huv⟩
+
+/-- Marking the component `comp` (the fold of `Kosaraju.markStep` over it) adds the nodes of
+`comp` that have a self-loop, or all of them if `comp` has at least two nodes. -/
+theorem mark_spec (comp : List String) (onCyc : Std.HashSet String) (x : String) :
+    (comp.foldl (Kosaraju.markStep succs comp) onCyc).contains x = true ↔
+      onCyc.contains x = true ∨ (x ∈ comp ∧ (2 ≤ comp.length ∨ Edge succs x x)) := by
+  have hstep : Kosaraju.markStep succs comp = fun onCyc u =>
+      if (decide (2 ≤ comp.length) || (succs.getD u []).contains u) = true then onCyc.insert u
+      else onCyc := by
+    funext onCyc u
+    unfold Kosaraju.markStep
+    rcases comp with _ | ⟨a, _ | ⟨b, c⟩⟩ <;> simp
+  have hmulti : decide (2 ≤ comp.length) = true ↔ 2 ≤ comp.length := decide_eq_true_iff
+  rw [hstep]
+  generalize decide (2 ≤ comp.length) = multi at hmulti
+  suffices ∀ (cs : List String) (acc : Std.HashSet String),
+      (cs.foldl (fun onCyc u =>
+        if (multi || (succs.getD u []).contains u) = true then onCyc.insert u else onCyc)
+          acc).contains x = true ↔
+        acc.contains x = true ∨ (x ∈ cs ∧ (multi = true ∨ Edge succs x x)) by
+    rw [this, hmulti]
+  intro cs
+  induction cs with
+  | nil => intro acc; simp
+  | cons c cs ih =>
+    intro acc
+    rw [List.foldl_cons, ih]
+    have hedge : (succs.getD c []).contains c = true ↔ Edge succs c c := by
+      unfold Edge; exact List.contains_iff_mem
+    split
+    · rename_i hc
+      rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq]
+      rw [Bool.or_eq_true, hedge] at hc
+      constructor
+      · rintro ((rfl | h) | ⟨h1, h2⟩)
+        · exact .inr ⟨List.mem_cons_self, hc⟩
+        · exact .inl h
+        · exact .inr ⟨List.mem_cons_of_mem _ h1, h2⟩
+      · rintro (h | ⟨h1, h2⟩)
+        · exact .inl (.inr h)
+        · rcases List.mem_cons.mp h1 with rfl | h1
+          · exact .inl (.inl rfl)
+          · exact .inr ⟨h1, h2⟩
+    · rename_i hc
+      rw [Bool.or_eq_true, hedge] at hc
+      constructor
+      · rintro (h | ⟨h1, h2⟩)
+        · exact .inl h
+        · exact .inr ⟨List.mem_cons_of_mem _ h1, h2⟩
+      · rintro (h | ⟨h1, h2⟩)
+        · exact .inl h
+        · rcases List.mem_cons.mp h1 with rfl | h1
+          · exact absurd h2 hc
+          · exact .inr ⟨h1, h2⟩
+
+end mark
+
+/-! ## The outer loop -/
+
+section outer
+variable {succs : Std.HashMap String (List String)}
+
+variable (succs) in
+/-- After the prefix `P` of the order `L`: a node is assigned exactly when it is in `L` and in
+the component of a node of `P`; it is marked exactly when it is assigned and on a cycle. -/
+structure OuterInv (L P : List String) (st : Std.HashSet String × Std.HashSet String) : Prop where
+  asg : ∀ x, st.1.contains x = true ↔
+    x ∈ L ∧ ∃ y ∈ P, Reaches succs x y ∧ Reaches succs y x
+  cyc : ∀ x, st.2.contains x = true ↔ st.1.contains x = true ∧ OnCycle succs x
+
+/-- A list that holds two distinct nodes has at least two members. -/
+private theorem two_le_length {l : List String} {x u : String} (hx : x ∈ l) (hu : u ∈ l)
+    (hne : u ≠ x) : 2 ≤ l.length :=
+  length_le_of_nodup_subset (l₁ := [u, x]) (by simp [hne]) (by simp [hx, hu])
+
+/-- A list without repeats and with at least two members holds a member other than `x`. -/
+private theorem exists_ne_of_two_le {l : List String} (hnd : l.Nodup) (x : String)
+    (h2 : 2 ≤ l.length) : ∃ u ∈ l, u ≠ x := by
+  refine Classical.byContradiction fun hno => ?_
+  have hsub : ∀ u ∈ l, u ∈ [x] := fun u hu =>
+    List.mem_singleton.mpr (Classical.byContradiction fun h => hno ⟨u, hu, h⟩)
+  have := length_le_of_nodup_subset hnd hsub
+  simp at this; omega
+
+/-- In a list without repeats `L = P ++ r :: rest`, a node before `r` lies in `P`. -/
+private theorem mem_prefix_of_idx {P rest L : List String} {r y : String}
+    (hsplit : L = P ++ r :: rest) (hnd : L.Nodup) (hlt : L.idxOf y < L.idxOf r) : y ∈ P := by
+  refine Classical.byContradiction fun hy => ?_
+  have hr : r ∉ P := fun h => by
+    rw [hsplit] at hnd
+    exact (List.nodup_append.mp hnd).2.2 r h r List.mem_cons_self rfl
+  rw [hsplit, List.idxOf_append, List.idxOf_append] at hlt
+  simp only [hy, hr, ↓reduceIte, List.idxOf_cons_self] at hlt
+  omega
+
+/-- **One step of the outer loop.** Processing the next node `r` of the order keeps the
+invariant: if `r` is unassigned, the flood from `r` returns exactly `r`'s component. -/
+theorem OuterInv.step {preds : Std.HashMap String (List String)} {L P rest : List String}
+    {r : String} {fuel : Nat} {st : Std.HashSet String × Std.HashSet String}
+    (hnd : L.Nodup)
+    (hcl : ∀ x ∈ L, ∀ y, Reaches succs x y → Reaches succs y x → y ∈ L)
+    (hord : ∀ r ∈ L, ∀ w ∈ L, Reaches succs w r → ¬ Reaches succs r w →
+      ∃ x ∈ L, Reaches succs x w ∧ Reaches succs w x ∧ L.idxOf x < L.idxOf r)
+    (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈ L ∧ Edge succs p u)
+    (hfuel : L.length + 1 ≤ fuel) (hsplit : L = P ++ r :: rest)
+    (h : OuterInv succs L P st) :
+    OuterInv succs L (P ++ [r]) (Kosaraju.rootStep succs preds fuel st r) := by
+  have hrL : r ∈ L := by rw [hsplit]; simp
+  unfold Kosaraju.rootStep
+  split
+  · -- `r` is assigned: nothing changes, and `r` adds no new component.
+    rename_i hr
+    obtain ⟨-, y, hy, hry, hyr⟩ := (h.asg r).mp hr
+    refine ⟨fun x => ?_, h.cyc⟩
+    rw [h.asg]
+    constructor
+    · rintro ⟨hx, y', hy', h1, h2⟩; exact ⟨hx, y', List.mem_append_left _ hy', h1, h2⟩
+    · rintro ⟨hx, y', hy', h1, h2⟩
+      rcases List.mem_append.mp hy' with hy' | hy'
+      · exact ⟨hx, y', hy', h1, h2⟩
+      · rw [List.mem_singleton.mp hy'] at h1 h2
+        exact ⟨hx, y, hy, h1.trans hry, hyr.trans h2⟩
+  · rename_i hr
+    have hr0 : st.1.contains r = false := by simpa using hr
+    have hfl := flood_spec hpreds fuel [r] (st.1.insert r) []
+      (floodInv_init (preds := preds) hrL hr0) (by simpa using hfuel)
+    generalize Kosaraju.floodGo preds fuel (st.1.insert r, [], [r]) = res at hfl ⊢
+    obtain ⟨assigned, comp, w⟩ := res
+    obtain ⟨hcnd, hcomp, hasg⟩ := hfl.final hpreds
+    simp only at hcomp hasg ⊢
+    -- The flood returns exactly `r`'s component.
+    have hscc : ∀ x, x ∈ comp ↔ x ∈ L ∧ Reaches succs x r ∧ Reaches succs r x := by
+      intro x
+      rw [hcomp]
+      constructor
+      · rintro ⟨hx, hav⟩
+        obtain ⟨ls, wk, hls⟩ := hav
+        refine ⟨hx, ⟨ls, wk⟩, Classical.byContradiction fun hrx => ?_⟩
+        obtain ⟨y, hyL, hyx, hxy, hlt⟩ := hord r hrL x hx ⟨ls, wk⟩ hrx
+        have hyP := mem_prefix_of_idx hsplit hnd hlt
+        have hxa := (h.asg x).mpr ⟨hx, y, hyP, hxy, hyx⟩
+        rw [(hls x (Walk.start_mem wk)).2] at hxa; cases hxa
+      · rintro ⟨hx, hxr, hrx⟩
+        obtain ⟨ls, wk⟩ := hxr
+        refine ⟨hx, ls, wk, fun z hz => ?_⟩
+        obtain ⟨hxz, hzr⟩ := wk.mem_reaches hz
+        have hrz : Reaches succs r z := hrx.trans hxz
+        refine ⟨hcl r hrL z hrz hzr, ?_⟩
+        cases hza : st.1.contains z
+        · rfl
+        · obtain ⟨-, y, hy, hzy, hyz⟩ := (h.asg z).mp hza
+          have := (h.asg r).mpr ⟨hrL, y, hy, hrz.trans hzy, hyz.trans hzr⟩
+          rw [hr0] at this; cases this
+    have hasg' : ∀ x, assigned.contains x = true ↔
+        x ∈ L ∧ ∃ y ∈ P ++ [r], Reaches succs x y ∧ Reaches succs y x := by
+      intro x
+      rw [hasg, h.asg, hscc]
+      constructor
+      · rintro (⟨hx, y, hy, h1, h2⟩ | ⟨hx, h1, h2⟩)
+        · exact ⟨hx, y, List.mem_append_left _ hy, h1, h2⟩
+        · exact ⟨hx, r, by simp, h1, h2⟩
+      · rintro ⟨hx, y, hy, h1, h2⟩
+        rcases List.mem_append.mp hy with hy | hy
+        · exact .inl ⟨hx, y, hy, h1, h2⟩
+        · rw [List.mem_singleton.mp hy] at h1 h2
+          exact .inr ⟨hx, h1, h2⟩
+    refine ⟨hasg', fun x => ?_⟩
+    rw [mark_spec, h.cyc, hasg]
+    -- On `r`'s component, "two nodes or a self-loop" is "on a cycle".
+    have hcyc : x ∈ comp → ((2 ≤ comp.length ∨ Edge succs x x) ↔ OnCycle succs x) := by
+      intro hx
+      obtain ⟨hxL, hxr, hrx⟩ := (hscc x).mp hx
+      rw [onCycle_iff]
+      constructor
+      · rintro (h2 | h2)
+        · obtain ⟨u, hu, hux⟩ := exists_ne_of_two_le hcnd x h2
+          obtain ⟨-, hur, hru⟩ := (hscc u).mp hu
+          exact .inr ⟨u, hux, hxr.trans hru, hur.trans hrx⟩
+        · exact .inl h2
+      · rintro (h2 | ⟨u, hux, hxu, hux'⟩)
+        · exact .inr h2
+        · have hu : u ∈ comp :=
+            (hscc u).mpr ⟨hcl x hxL u hxu hux', hux'.trans hxr, hrx.trans hxu⟩
+          exact .inl (two_le_length hx hu hux)
+    constructor
+    · rintro (⟨h1, h2⟩ | ⟨h1, h2⟩)
+      · exact ⟨.inl h1, h2⟩
+      · exact ⟨.inr h1, (hcyc h1).mp h2⟩
+    · rintro ⟨h1 | h1, h2⟩
+      · exact .inl ⟨h1, h2⟩
+      · exact .inr ⟨h1, (hcyc h1).mpr h2⟩
+
+end outer
 
 end -- public section
 
