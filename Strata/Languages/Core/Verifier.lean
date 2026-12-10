@@ -477,7 +477,9 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
     (varDeclarations : List Core.VarDeclaration := [])
     (pctx : PipelineContext)
     -- Leave constants of sort `RegLan` out of the `get-value` request (`writeCheckSatBlock`).
-    (omitRegex : Bool := false) :
+    (omitRegex : Bool := false)
+    -- Ask the reason for each check's answer (`writeCheckSatBlock`).
+    (askReason : Bool := false) :
     SolverEncodingM (List String × EncoderState) := do
   -- Phase naming convention: `build*` is the Term-to-Term rewrite pass (no SMT
   -- text produced), `write*` renders terms to SMT-LIB text and writes them.
@@ -527,7 +529,7 @@ def encodeCore (ctx : Core.SMT.Context) (prelude : SolverM Unit)
 
   let ids ← phase "writeObligation" do
     Core.SMT.writeCheckSatBlock obligationId obligationTerm md satisfiabilityCheck validityCheck
-      label (definedNameSet varDefinitions) omitRegex |>.run' estate
+      label (definedNameSet varDefinitions) omitRegex askReason |>.run' estate
 
   return (ids, estate)
 
@@ -606,9 +608,11 @@ def cvc5FullSaturateFlags (options : VerifyOptions) : Array String :=
     finite limit: `cvc5RetryTimeout`, else the query's own `solverTimeout`, else (when the query
     has none) the default solver timeout, since enumerative instantiation may never stop on a
     false goal that the first run left `unknown` quickly. The limit is cvc5's per-check
-    `--tlimit-per`, as in `getSolverFlags`. The retry reruns the query text without its
-    `tlimit-per` `set-option` (`Imperative.SMT.withoutTlimitPer`), which would otherwise override
-    this limit, so `cvc5RetryTimeout` is the retry's limit whatever `tlimit-per` the user sets. -/
+    `--tlimit-per`, as in `getSolverFlags`. When these flags give a limit, the retry reruns the
+    query text without its `tlimit-per` `set-option` (`Imperative.SMT.withoutTlimitPer`), which
+    would otherwise override it, so `cvc5RetryTimeout` is the retry's limit whatever `tlimit-per`
+    the user sets. When they give none, the query's own limit stands, a smaller user `tlimit-per`
+    included. -/
 def cvc5RetryFlags (options : VerifyOptions) : Array String :=
   if options.cvc5RetryFullSaturateQuant && isCvc5 options.solver && !options.incremental then
     #["--full-saturate-quant"] ++
@@ -626,7 +630,8 @@ def cvc5RetryFlags (options : VerifyOptions) : Array String :=
     whole-run `--tlimit` is checked only at points of the search that nonlinear arithmetic can go
     long without reaching, so a query could run three times its limit before cvc5 stopped. A check
     stopped by `--tlimit-per` answers `unknown`, which `cvc5TimeLimitMs` lets the caller read as a
-    timeout. An obligation that asks both checks so gets up to twice `solverTimeout`. z3's `-T` is
+    timeout. An obligation that asks both checks so gets up to twice `solverTimeout`, and the
+    run is stopped soon after that (`fileRunWallClockMs`) if cvc5 overruns. z3's `-T` is
     a wall-clock limit on the whole run, which z3 enforces from a timer, so it stays. -/
 def getSolverFlags (options : VerifyOptions) : Array String :=
   let produceModels :=
@@ -640,6 +645,14 @@ def getSolverFlags (options : VerifyOptions) : Array String :=
     | "z3" => #[s!"-T:{options.solverTimeout}"]
     | _ => #[]
   produceModels ++ setTimeout
+
+/-- Whether a query file asks the solver the reason for each check's answer
+    (`writeCheckSatBlock`'s `askReason`): for cvc5 (`isCvc5`), the solver that answers it and
+    whose time limit and retry flags this file's runs set. Its reply says whether an `unknown`
+    came from the per-check limit, which is then a timeout (`Imperative.SMT.ranToLimit`), or from
+    incompleteness, which is retried (`cvc5RetryFlags`). -/
+def asksReasonUnknown (options : VerifyOptions) : Bool :=
+  isCvc5 options.solver
 
 /-- The user's solver options under a per-check limit of `solverTimeout` seconds set by the
     option `timeKey` (`tlimit-per` for cvc5, `timeout` for z3; `none` for a solver without one),
@@ -681,6 +694,56 @@ def fileSolverOptions (options : VerifyOptions) : Array (String × String) :=
     `tlimit-per` the user set. -/
 def cvc5TimeLimitMs (options : VerifyOptions) : Nat :=
   if isCvc5 options.solver then (perCheckTimeOptions options (some "tlimit-per")).2 else 0
+
+/-- The wall-clock backstop, in milliseconds, of a cvc5 run whose checks each have the limit
+    `limitMs` (`--tlimit-per`), with up to two checks: twice the limit, plus a slack of the limit
+    itself and at least 10 s. The slack covers the time cvc5 spends outside its checks, which
+    `--tlimit-per` does not count: reading and preprocessing a large query file can take seconds
+    (about 4.5 s for an 11 MB file), so a backstop of twice the limit and one second could stop a
+    run before its first answer, on a goal cvc5 then proves. The caller adds `cvc5ReadMsPerMB`
+    per megabyte of the file (`Imperative.SMT.wallClockForSize`), since that time grows with the
+    file. -/
+def cvc5BackstopMs (limitMs : Nat) : Nat :=
+  2 * limitMs + max 10000 limitMs
+
+/-- The milliseconds the cvc5 backstop (`cvc5BackstopMs`) grows by per started megabyte of the
+    query file, for the time cvc5 spends reading and preprocessing it, which `--tlimit-per` does
+    not count. With cvc5 1.3.4 under a 1 s limit, generated queries of 4 to 18 MB took 1.4 to
+    1.5 s per megabyte on a loaded host, and up to 2.0 s per megabyte with 48 copies run at
+    once; 6 s per megabyte is three times the worst rate seen. `0` when `solverWallClockLimit`
+    is set, which is the limit as given. -/
+def cvc5ReadMsPerMB (options : VerifyOptions) : Nat :=
+  if options.solverWallClockLimit > 0 then 0 else 6000
+
+/-- The wall-clock limit, in milliseconds, of a solver run of the path that writes the query to
+    a file (`Imperative.SMT.dischargeObligationWithRetry`); `0` for none. `solverWallClockLimit`,
+    when set, is the limit. Otherwise cvc5 (`isCvc5`), whose limit is per check (`getSolverFlags`),
+    gets `cvc5BackstopMs` of `solverTimeout` when the run asks both checks (`bothChecks`), a
+    backstop against a cvc5 that overruns its per-check limits. Such a run gets `solverTimeout`
+    once per check, as under `--incremental`, so a cap at `solverTimeout` could stop the validity
+    check, which decides the obligation, and turn its verdict into a timeout. A run that asks one
+    check, any other solver (z3 enforces its `-T` on the whole run) and `solverTimeout` 0 get
+    none. -/
+def fileRunWallClockMs (options : VerifyOptions) (bothChecks : Bool) : Nat :=
+  if options.solverWallClockLimit > 0 then options.solverWallClockLimit
+  else if isCvc5 options.solver && bothChecks && options.solverTimeout > 0 then
+    cvc5BackstopMs (options.solverTimeout * 1000)
+  else 0
+
+/-- The wall-clock limit, in milliseconds, of the cvc5 rerun after an `unknown` for
+    incompleteness (`cvc5RetryFlags`); `0` for none. `solverWallClockLimit`, when set, is the
+    limit. Otherwise, when there is a retry, it asks one check whose per-check limit is
+    `cvc5RetryTimeout`, else `solverTimeout`, else the default solver timeout (a smaller user
+    `tlimit-per` only lowers it), and the rerun gets `cvc5BackstopMs` of that limit, the same
+    backstop as `fileRunWallClockMs`: a check that keeps to its limit is never stopped by it. -/
+def retryWallClockMs (options : VerifyOptions) : Nat :=
+  if options.solverWallClockLimit > 0 then options.solverWallClockLimit
+  else if (cvc5RetryFlags options).isEmpty then 0
+  else
+    let t := if options.cvc5RetryTimeout > 0 then options.cvc5RetryTimeout
+      else if options.solverTimeout > 0 then options.solverTimeout
+      else VerifyOptions.default.solverTimeout
+    cvc5BackstopMs (t * 1000)
 
 /-- How a live solver is started for `--incremental`, and what it is told once started. The tree
     walk and the one-shot incremental discharge both start their solvers from this, so a goal
@@ -763,6 +826,7 @@ def dischargeObligation
         (label := label) (varDefinitions := varDefinitions) (varDeclarations := varDeclarations)
         (pctx := pctx)
         (omitRegex := isCvc5 options.solver)
+        (askReason := asksReasonUnknown options)
   Imperative.SMT.dischargeObligationWithRetry
     (P := Core.Expression)
     encodeAct
@@ -776,7 +840,9 @@ def dischargeObligation
     (termCache := termCache)
     (pctx := pctx)
     (retryOnIncomplete := cvc5RetryFlags options)
-    (wallClockMs := options.solverWallClockLimit)
+    (wallClockMs := fileRunWallClockMs options needsIncremental)
+    (retryWallClockMs := retryWallClockMs options)
+    (wallClockPerMBMs := cvc5ReadMsPerMB options)
     (timeLimitMs := cvc5TimeLimitMs options)
 
 /-- Discharge a proof obligation using the incremental solver backend.
@@ -6857,6 +6923,7 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
                 (unreadNow.fold (·.insert ·) (definedNameSet varDefs)) needSatCheck
                 needValCheck (sliced := unreadNow)
                 (omitRegex := Core.isCvc5 options.solver)
+                (askReason := Core.SMT.asksReasonUnknown options)
               pure (some es, cf)
           let discharge := mkDischarge options counter tempDir
             typedVarsInObligation obligation.metadata obligation.label (some termCache)

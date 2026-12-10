@@ -309,11 +309,13 @@ structure VerifyOptions where
   /-- Solver time limit in seconds. -/
   solverTimeout : Nat
   /-- A wall-clock limit, in milliseconds, on each solver run of the back end that writes the
-      query to a file, whatever the solver's name and flags (`Imperative.SMT.runSolver`); 0 for
-      none. The fact recheck sets it (`factRecheckOptions`); no command-line option does. It is
-      meant for a query file with a single check: a stopped run keeps whatever the solver printed
-      before it was stopped, and nothing matches those answers to their checks, so it is not for
-      a file with several checks nor for the incremental back end. -/
+      query to a file, whatever the solver's name and flags (`Imperative.SMT.runSolver`). With 0,
+      a cvc5 run that asks both checks still gets a backstop (`SMT.fileRunWallClockMs`). The fact
+      recheck sets it (`factRecheckOptions`); no command-line option does. It holds for a file
+      with two checks too: the satisfiability answer comes first, so a run stopped after it has
+      no validity answer, reads as no answers (`Imperative.SMT.readValidityAnswer`), and is
+      reported as a timeout by the stop line `runSolver` adds; a stopped run never reads as a
+      verdict. It does not apply to the incremental back end. -/
   solverWallClockLimit : Nat := 0
   /-- Directory to store generated SMT-Lib (`.smt2`) files. Concurrent runs may share it: each
       verdict answers its own run's query, and a file name both runs use holds the query of the

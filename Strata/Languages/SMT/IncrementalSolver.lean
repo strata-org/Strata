@@ -58,8 +58,9 @@ abbrev IncrementalEncodingM := ExceptT StringLit.EncodingError IO
 /-- Whether a solver run that lasted `elapsedMs` reached the per-check limit `timeLimitMs`
     (positive; 0 is no limit). cvc5 (`--tlimit-per`) and z3 report reaching a per-check limit
     only as `unknown`, so an `unknown` from a run this long reads as a timeout; the 5% margin
-    allows for the solver's clock and this one disagreeing slightly. Both the live solver and
-    the per-obligation path (`Imperative.SMT.ranToLimit`) read their answers by this rule. -/
+    allows for the solver's clock and this one disagreeing slightly. The live solver reads its
+    answers by this rule; the per-obligation path reads cvc5's own reason instead
+    (`Imperative.SMT.ranToLimit`). -/
 def reachedLimit (timeLimitMs elapsedMs : Nat) : Bool :=
   timeLimitMs > 0 && elapsedMs * 100 ≥ timeLimitMs * 95
 

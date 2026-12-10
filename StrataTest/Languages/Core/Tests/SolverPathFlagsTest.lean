@@ -39,7 +39,7 @@ def flagsOf (s : String) : Array String :=
 /-! ## The per-check time limit
 
 cvc5's limit is `--tlimit-per`, the limit `cvc5TimeLimitMs` gives the reading of its answers: an
-`unknown` from a run that lasted that long is a timeout (`Imperative.SMT.ranToLimit`). -/
+`unknown` that cvc5 says came from that limit is a timeout (`Imperative.SMT.ranToLimit`). -/
 
 #guard (flagsOf "cvc5").contains s!"--tlimit-per={VerifyOptions.default.solverTimeout * 1000}"
 #guard SMT.cvc5TimeLimitMs VerifyOptions.default == VerifyOptions.default.solverTimeout * 1000
@@ -65,26 +65,122 @@ private def withTlimitPer (v : String) : VerifyOptions :=
     "(set-logic ALL)\n(set-option :tlimit-per 1000)\n(check-sat)" == "(set-logic ALL)\n(check-sat)"
 #guard Imperative.SMT.withoutTlimitPer "(set-option :timeout 5)\n(check-sat)" ==
   "(set-option :timeout 5)\n(check-sat)"
+-- The retry drops the query's `tlimit-per` only when its flags set a limit of their own
+-- (`cvc5RetryTimeout`, or `solverTimeout` 0); otherwise a smaller user `tlimit-per` bounds it.
+#guard Imperative.SMT.retryQueryText (SMT.cvc5RetryFlags
+    { withTlimitPer "500" with cvc5RetryFullSaturateQuant := true, cvc5RetryTimeout := 3 })
+    "(set-option :tlimit-per 500)\n(check-sat)" == "(check-sat)"
+#guard Imperative.SMT.retryQueryText (SMT.cvc5RetryFlags
+    { withTlimitPer "500" with cvc5RetryFullSaturateQuant := true })
+    "(set-option :tlimit-per 500)\n(check-sat)" == "(set-option :tlimit-per 500)\n(check-sat)"
 -- Another solver's options are passed as given.
 #guard SMT.fileSolverOptions { withTlimitPer "3000" with solver := "z3" } ==
   #[("tlimit-per", "3000")]
 
+/-! ## The wall-clock limit of a cvc5 run
+
+A cvc5 run (by name or by path) that asks both checks has a wall-clock limit of twice
+`solverTimeout`, plus a slack of `solverTimeout` and at least 10 s for the reading of the query,
+which the per-check limit does not count (`cvc5BackstopMs`, `fileRunWallClockMs`): a backstop
+against a cvc5 that overruns its per-check limits. A run that asks one check, and any other
+solver, gets none. An explicit `solverWallClockLimit` is the limit. -/
+
+#guard SMT.cvc5BackstopMs 1000 == 12000
+#guard SMT.cvc5BackstopMs 10000 == 30000
+#guard SMT.cvc5BackstopMs 30000 == 90000
+-- The backstop grows with the query file: 6 s per started megabyte, so an 18 MB file under a 1 s
+-- limit, which cvc5 1.3.4 answers in about 27 s, gets 12 s + 108 s = 120 s. An explicit
+-- `solverWallClockLimit` does not grow; no limit stays none.
+#guard Imperative.SMT.wallClockForSize 12000 (SMT.cvc5ReadMsPerMB VerifyOptions.default) 18000000 ==
+  120000
+#guard Imperative.SMT.wallClockForSize 12000 2000 1 == 14000
+#guard Imperative.SMT.wallClockForSize 0 2000 18000000 == 0
+#guard SMT.cvc5ReadMsPerMB { VerifyOptions.default with solverWallClockLimit := 2500 } == 0
+
+#guard SMT.fileRunWallClockMs VerifyOptions.default true ==
+  SMT.cvc5BackstopMs (VerifyOptions.default.solverTimeout * 1000)
+#guard SMT.fileRunWallClockMs { VerifyOptions.default with solverTimeout := 1 } true == 12000
+#guard SMT.fileRunWallClockMs VerifyOptions.default false == 0
+-- A smaller `tlimit-per` the user sets leaves the cap at twice `solverTimeout`.
+#guard SMT.fileRunWallClockMs (withTlimitPer "500") true == 12000
+#guard SMT.fileRunWallClockMs { VerifyOptions.default with solverTimeout := 0 } true == 0
+#guard SMT.fileRunWallClockMs { VerifyOptions.default with solverWallClockLimit := 2500 } false ==
+  2500
+#guard SMT.fileRunWallClockMs { VerifyOptions.default with solver := "z3" } true == 0
+#guard SMT.fileRunWallClockMs { VerifyOptions.default with solver := "/opt/bin/cvc5" } true ==
+  SMT.fileRunWallClockMs VerifyOptions.default true
+-- The incompleteness retry asks one check and gets the backstop of its own limit; with no
+-- retry there is none.
+#guard SMT.retryWallClockMs VerifyOptions.default == 0
+#guard SMT.retryWallClockMs
+    { VerifyOptions.default with cvc5RetryFullSaturateQuant := true, cvc5RetryTimeout := 30 } ==
+  90000
+#guard SMT.retryWallClockMs
+    { VerifyOptions.default with cvc5RetryFullSaturateQuant := true, solverTimeout := 2 } == 14000
+#guard SMT.retryWallClockMs
+    { VerifyOptions.default with
+        cvc5RetryFullSaturateQuant := true, solverWallClockLimit := 2500 } ==
+  2500
+
 private abbrev Parsed := Except Imperative.SMT.SolverError
   (Imperative.SMT.Result String × Imperative.SMT.Result String)
 
--- An `unknown` on the last check asked, from a run that lasted the limit, is a timeout; one
--- before the limit is not.
-#guard Imperative.SMT.ranToLimit 1000 990 true (.ok (.unknown none, .unknown none) : Parsed)
-#guard !Imperative.SMT.ranToLimit 1000 900 true (.ok (.unknown none, .unknown none) : Parsed)
+-- An `unknown` on the last check asked, for `timeout`, is a timeout; one for another reason, or
+-- with no reason, is not.
+#guard Imperative.SMT.ranToLimit 1000 (some "timeout") true
+  (.ok (.unknown none, .unknown none) : Parsed)
+#guard !Imperative.SMT.ranToLimit 1000 (some "incomplete") true
+  (.ok (.unknown none, .unknown none) : Parsed)
+#guard !Imperative.SMT.ranToLimit 1000 none true (.ok (.unknown none, .unknown none) : Parsed)
 -- With only the satisfiability check asked, its `unknown` is the one read.
-#guard Imperative.SMT.ranToLimit 1000 1200 false (.ok (.unknown none, .unknown none) : Parsed)
-#guard !Imperative.SMT.ranToLimit 1000 1200 false (.ok (.sat [], .unknown none) : Parsed)
--- A validity verdict stands, whatever the satisfiability check said and however long the run.
-#guard !Imperative.SMT.ranToLimit 1000 1200 true (.ok (.unknown none, .unsat) : Parsed)
-#guard !Imperative.SMT.ranToLimit 1000 1200 true (.ok (.unknown none, .sat []) : Parsed)
--- Without a limit nothing is a timeout.
-#guard !Imperative.SMT.ranToLimit 0 5000 true (.ok (.unsat, .unknown none) : Parsed)
--- The live solver reads its answers by the same rule.
+#guard Imperative.SMT.ranToLimit 1000 (some "timeout") false
+  (.ok (.unknown none, .unknown none) : Parsed)
+#guard !Imperative.SMT.ranToLimit 1000 (some "timeout") false
+  (.ok (.sat [], .unknown none) : Parsed)
+-- A validity verdict stands, whatever the satisfiability check said.
+#guard !Imperative.SMT.ranToLimit 1000 (some "timeout") true (.ok (.unknown none, .unsat) : Parsed)
+#guard !Imperative.SMT.ranToLimit 1000 (some "timeout") true
+  (.ok (.unknown none, .sat []) : Parsed)
+-- Without a limit of ours, as under a smaller user `tlimit-per`, nothing is a timeout.
+#guard !Imperative.SMT.ranToLimit 0 (some "timeout") true
+  (.ok (.unsat, .unknown none) : Parsed)
+
+-- The reason is the last reply of the run, the one about the last check: a quick validity
+-- `unknown` for incompleteness after a satisfiability check that timed out is not a timeout.
+#guard Imperative.SMT.lastReasonUnknown
+    "unknown\n(:reason-unknown timeout)\nunknown\n((x 1))\n(:reason-unknown incomplete)\n" ==
+  some "incomplete"
+#guard Imperative.SMT.lastReasonUnknown "unknown\n((x 1))\n(:reason-unknown timeout)\n" ==
+  some "timeout"
+-- After an answer other than `unknown`, cvc5 replies with an error: no reason.
+#guard Imperative.SMT.lastReasonUnknown
+    ("unknown\n(:reason-unknown timeout)\nunsat\n" ++
+      "(error \"Can't get-info :reason-unknown when the last result wasn't unknown!\")\n") ==
+  none
+-- A query that asks no reason has none.
+#guard Imperative.SMT.lastReasonUnknown "unknown\n((x 1))\n" == none
+-- The replies to `(get-info :reason-unknown)` between and after the checks are skipped, so each
+-- check's answer stays at its own position: here cvc5's error after a `sat`, then a reason after
+-- an `unknown`.
+private def answersOf (out : String) :
+    Option (Option Strata.SMT.Decision × Option Strata.SMT.Decision) :=
+  (Imperative.SMT.readSatAnswer out true).bind fun (s, rem) =>
+    (Imperative.SMT.readValidityAnswer rem true).map fun v => (s.map (·.1), v.map (·.1))
+#guard answersOf
+    ("sat\n((x 1))\n" ++
+      "(error \"Can't get-info :reason-unknown when the last result wasn't unknown!\")\n" ++
+      "unknown\n((x 2))\n(:reason-unknown incomplete)\n") ==
+  some (some .sat, some .unknown)
+#guard answersOf "unknown\n(:reason-unknown timeout)\nunsat\n(error \"no model\")\n" ==
+  some (some .unknown, some .unsat)
+-- A two-check run stopped at its wall-clock limit after the first answer has no second one: the
+-- output reads as no answers, and the stop's error line makes the run a timeout.
+#guard answersOf "sat\n((x 1))\n(error \"Can't get-info :reason-unknown\")\n" == none
+#guard match Imperative.SMT.failureOfMessage (Imperative.SMT.wallClockTimeoutLine 21000) with
+  | .timeout _ => true
+  | _ => false
+
+-- The live solver reads an `unknown` as a timeout by its time: one that came at 95% of the limit.
 #guard Strata.SMT.reachedLimit 1000 950 && !Strata.SMT.reachedLimit 1000 949 &&
   !Strata.SMT.reachedLimit 0 5000
 

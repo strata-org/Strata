@@ -382,6 +382,12 @@ def checkSatAssuming (assumptions : List String) (vars : List String) : SolverM 
   emitln s!"(check-sat-assuming ({assumptionsStr}))"
   readCheckSatAnswer vars
 
+/-- Ask why the last `check-sat` answered `unknown`, `(get-info :reason-unknown)`, without
+    reading the reply: for a query written to a file, whose reader finds the reply in the
+    solver's output (`Imperative.SMT.lastReasonUnknown`). -/
+def askReasonUnknown : SolverM Unit :=
+  emitln "(get-info :reason-unknown)"
+
 def reset : SolverM Unit :=
   emitln "(reset)"
 
