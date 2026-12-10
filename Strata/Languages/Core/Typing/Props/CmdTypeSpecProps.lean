@@ -128,17 +128,19 @@ theorem instAnnots_none : ∀ e : Expression.Expr, instAnnots (fun _ => none) e 
 theorem ScopesAnnotAgree.of_functions_eq {C C' : Expression.TyContext} {ts : TypeScopes}
     {e : Expression.Expr} (h : C'.functions = C.functions) (ha : ScopesAnnotAgree C ts e) :
     ScopesAnnotAgree C' ts e := by
-  refine ⟨ha.fvarsDeclared, ?_, ?_⟩
+  refine ⟨ha.fvarsDeclared, ?_, ?_, ?_⟩
   · rw [h]
     exact ha.opsInstantiate
   · rw [h]
     exact ha.opsKnown
+  · rw [h]
+    exact ha.ctorsKnown
 
 /-- Annotation agreement transports to a type scope with the same variable lookups. -/
 theorem ScopesAnnotAgree.of_find? {C : Expression.TyContext} {Γ Ξ : TContext Unit}
     {e : Expression.Expr} (hfind : ∀ x, Ξ.types.find? x = Γ.types.find? x)
     (ha : ScopesAnnotAgree C Γ.types e) : ScopesAnnotAgree C Ξ.types e := by
-  refine ⟨fun x ann hx => ?_, ha.opsInstantiate, ha.opsKnown⟩
+  refine ⟨fun x ann hx => ?_, ha.opsInstantiate, ha.opsKnown, ha.ctorsKnown⟩
   rw [hfind x]
   exact ha.fvarsDeclared x ann hx
 
@@ -150,18 +152,21 @@ theorem ExprWellTyped.of_find? {C : LContext CoreLParams} {ts ts' : TypeScopes}
     h.2.2⟩
 
 /-- Annotation agreement depends on an expression only through its annotated free variables, its
-    operator annotations and its operators. -/
+    operator annotations, its operators and its constants. -/
 private theorem ScopesAnnotAgree.of_annots_eq {C : Expression.TyContext} {ts : TypeScopes}
     {e e' : Expression.Expr} (hfv : LExpr.freeVars e' = LExpr.freeVars e)
     (hop : LExpr.opAnnots e' = LExpr.opAnnots e) (hops : LExpr.getOps e' = LExpr.getOps e)
+    (hcs : LExpr.getConsts e' = LExpr.getConsts e)
     (ha : ScopesAnnotAgree C ts e) : ScopesAnnotAgree C ts e' := by
-  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_⟩
+  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_, fun c hc => ?_⟩
   · rw [hfv] at hx
     exact ha.fvarsDeclared x ann hx
   · rw [hop] at ho
     exact ha.opsInstantiate o ty ho
   · rw [hops] at ho
     exact ha.opsKnown o ho
+  · rw [hcs] at hc
+    exact ha.ctorsKnown c hc
 
 /-- Substituting into the annotations of a typed expression's `LExpr` form agrees wherever the
     `LExpr` form of the substituted typed expression does. -/
@@ -169,7 +174,7 @@ theorem ScopesAnnotAgree.applyTypeSubst_unresolved {C : Expression.TyContext} {t
     (et : LExprT CoreLParams.mono) (S : Subst)
     (ha : ScopesAnnotAgree C ts (LExpr.unresolved (LExpr.applySubstT et S))) :
     ScopesAnnotAgree C ts (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
-  refine ScopesAnnotAgree.of_annots_eq ?_ ?_ ?_ ha
+  refine ScopesAnnotAgree.of_annots_eq ?_ ?_ ?_ ?_ ha
   · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType, LExpr.freeVars_replaceUserProvidedType,
       LExpr.Proofs.freeVars_unresolved_applySubstT]
   · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType, LExpr.opAnnots_replaceUserProvidedType,
@@ -177,6 +182,10 @@ theorem ScopesAnnotAgree.applyTypeSubst_unresolved {C : Expression.TyContext} {t
   · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType, LExpr.getOps_replaceUserProvidedType,
       LExpr.Proofs.getOps_unresolved, LExpr.Proofs.getOps_unresolved,
       LExpr.Proofs.getOps_applySubstT]
+  · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
+    refine (getConsts_mapExprTys _ _).trans ?_
+    rw [LExpr.Proofs.getConsts_unresolved, LExpr.Proofs.getConsts_unresolved,
+      LExpr.Proofs.getConsts_applySubstT]
 
 /-! ### Transporting command typing -/
 

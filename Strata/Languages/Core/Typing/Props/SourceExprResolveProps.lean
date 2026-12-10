@@ -1461,7 +1461,8 @@ theorem resolve_annotAgree
     (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst) :
     TypeSpec.ScopesAnnotAgree C (TContext.subst Env.context.resolveTypes S).types
       (LExpr.unresolved (LExpr.applySubstT et S)) := by
-  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, ?_⟩
+  refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, ?_,
+    (LExpr.ctorsIn_of_resolve C Env Env' e et h _ S).2⟩
   · obtain ⟨ty, hfind, rfl⟩ :=
       resolve_fvarAnnots_agree C Env Env' e et h h_env h_fac h_mono S h_abs x ann hx
     exact TContext_types_subst_find _ S x _ hfind

@@ -225,6 +225,17 @@ theorem Factory.isGroundConstr_congr {F G : Factory T}
   simp only [Factory.isGroundConstr]
   cases hF : F[n]? <;> cases hG : G[n]? <;> simp_all
 
+/-- A factory holding every function of `F` under its name has every constructor of `F` at its
+    ground signatures. -/
+theorem Factory.isGroundConstr_mono {F G : Factory T}
+    (h : ∀ (n : String) (f : LFunc T), F[n]? = some f → G[n]? = some f) :
+    ∀ n as s, F.isGroundConstr n as s = true → G.isGroundConstr n as s = true := by
+  intro n as s hc
+  simp only [Factory.isGroundConstr] at hc ⊢
+  cases hF : F[n]? with
+  | none => rw [hF] at hc; cases hc
+  | some f => rw [hF] at hc; rw [h n f hF]; exact hc
+
 /-- A primitive constant (`LConst.isPrimitive`) is `ctorsIn` in every factory: it holds no
     datatype value. -/
 theorem LConst.ctorsIn_of_isPrimitive (F : Factory T) {c : LConst} (h : c.isPrimitive = true) :

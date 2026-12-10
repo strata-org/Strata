@@ -1777,7 +1777,7 @@ private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
 /-- **Every expression the type checker accepts is `ctorsIn`** (`LExpr.CtorsIn`) in every
     factory, and so is the resolved expression under any type substitution: type checking
     rejects every constant holding a datatype value. -/
-private theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
+theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
     (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)

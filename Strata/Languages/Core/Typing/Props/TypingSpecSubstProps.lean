@@ -90,7 +90,7 @@ theorem ExprWellTyped.applyTypeSubst {C : LContext CoreLParams} {ts : TypeScopes
   refine ⟨by simpa using Lambda.applyTypeSubst_typeCheck (T := CoreLParams) S hty, ?_, ?_⟩
   · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
     exact hknown.replaceUserProvidedType (fun t ht => knownInstance_subst _ S t hS ht)
-  · refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_⟩
+  · refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_, fun c hc => ?_⟩
     · rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType,
         LExpr.freeVars_replaceUserProvidedType] at hx
       obtain ⟨⟨x0, a0⟩, hmem, hpair⟩ := List.mem_map.mp hx
@@ -112,6 +112,8 @@ theorem ExprWellTyped.applyTypeSubst {C : LContext CoreLParams} {ts : TypeScopes
       exact ⟨f, xs, body, hf, hfty, τ', hτ'⟩
     · rw [LExpr.getOps_applyTypeSubst] at ho
       exact hagree.opsKnown o ho
+    · rw [getConsts_applyTypeSubst] at hc
+      exact hagree.ctorsKnown c hc
 
 /-- A boolean expression stays boolean with a substitution applied whose range is
     registered. -/

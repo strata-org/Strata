@@ -1539,7 +1539,7 @@ private theorem cfgBodyTyped_output_core
       { C with rigidTypeVars := C.rigidTypeVars ++ σ.map Prod.fst } :=
     ⟨fun x => addSkolemTypes_getElem?_congr C _ σ (fun _ => rfl) x,
      rigidTypeVars_addSkolemTypes C σ,
-     by simpa only [addSkolemTypes] using h_frel⟩
+     by simpa only [addSkolemTypes] using h_frel, fun _ _ _ h => h⟩
   have hsafeSk : FactorySigDeskolSafe σ (addSkolemTypes C σ).functions := by
     simpa only [addSkolemTypes_functions] using h_fsafe
   have hsc := formalsEnv_deskolemizes_substDeskolemizedAmbient σ EnvX.stateSubstInfo.subst Env
