@@ -99,14 +99,6 @@ structure WFPrePostProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedu
 
 structure WFPreProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.Check)
   : Prop extends WFPrePostProp p d pp where
-  /-- A precondition carries no `old `-prefixed free variable. Unlike a
-      postcondition, a precondition is evaluated in the pre-state, where an
-      `old p` reference has no meaning; type checking rejects it because the
-      `old` bindings for inout parameters are only introduced when checking
-      postconditions and the body, not preconditions. This is the pre-state
-      counterpart of `WFPostProp.oldOnlyInout`. -/
-  noOldFvars : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
-    ¬ CoreIdent.isOldIdent id
   /-- Every free variable of a precondition is a formal of the procedure: an input or an output.
       A precondition is checked at a call on the callee's entry frame, which binds the formals.
       Call elimination asserts the precondition in the caller with each formal replaced by the
@@ -117,10 +109,6 @@ structure WFPreProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.C
 
 structure WFPostProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.Check)
   : Prop extends WFPrePostProp p d pp where
-  /-- An `old`-prefixed free variable of a postcondition is `old x` for an in-out formal `x`. -/
-  oldOnlyInout : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
-    CoreIdent.isOldIdent id → id ∈ ListMap.keys (d.header.getInoutParams.map
-      (fun (x, ty) => (CoreIdent.mkOld x.name, ty)))
   /-- Every free variable of a postcondition is a formal of the procedure, or `old x` for an
       in-out formal `x`.  A postcondition is read on the callee's frame at the end of its body,
       which binds the formals and the `old` values of the in-out formals.  Call elimination
@@ -239,8 +227,8 @@ structure WFProcedureProp (p : Program) (d : Procedure) : Prop where
       false).Nodup
   inputsNodup : (ListMap.keys d.header.inputs).Nodup
   outputsNodup : (ListMap.keys d.header.outputs).Nodup
-  ioNotOld : ∀ id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs,
-      ∀ x, id ≠ CoreIdent.mkOld x
+  /-- No formal is the `old` name of an input or in-out formal. -/
+  oldNamesFresh : d.header.oldNamesFresh
   wfspec : WFSpecProp p d.spec d
   bodyExitsCovered : ∀ ss opq, d.body = .structured ss opq →
     Block.exitsCoveredByBlocks [] ss

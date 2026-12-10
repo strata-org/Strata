@@ -43,6 +43,8 @@ pair.  Kept separate because none of it is part of the logic proper.
 - `Procedure.valueHasType` / `Procedure.inputAsPredicate` /
   `Procedure.outputAsPredicate` — connect runtime parameter values to the types declared
   by the procedure signature.
+- `Procedure.entryScopeAsPredicate` — the entry store binds only the formals and the `old`
+  copies of the in-out formals, as the frame a call builds does.
 - `Procedure.contractTriple` — "the procedure named `procName` in `p` meets its
   contract", as a single judgement, at every instance of its type parameters
   (`Procedure.instantiateTypes`).  It names the procedure rather than taking it, so
@@ -173,15 +175,23 @@ precondition, body trace interpretation, and postcondition. -/
   ∀ id ty, (id, ty) ∈ proc.header.outputs.toList →
     ∃ v, ρ.store id = some v ∧ Procedure.valueHasType ty v
 
+/-- The entry store binds only the formals and the `old` copies of the inout formals
+    (`Procedure.entryScope`), as the frame a call builds does (`CallEntry.domIn_entryScope`).
+    This loses no call: Core has no global variables, so a call frame binds nothing else. If
+    globals are added, they must be admitted here and in `ProcEnvWF.storeOnlyEntryScope`. -/
+@[expose] def Procedure.entryScopeAsPredicate (proc : Procedure)
+    (ρ : Imperative.Env Expression) : Prop :=
+  ρ.store.DomIn proc.entryScope
+
 /-- Entry condition shared by structured and CFG readings of a procedure contract: the
     preconditions hold, the runtime factory is over `factory`, the inout formals match their
-    `old` snapshots, and the input, inout and output formals hold values of their declared
-    types. -/
+    `old` snapshots, the input, inout and output formals hold values of their declared
+    types, and the store binds nothing else, as the frame a call builds does. -/
 @[expose] def Procedure.contractPre (factory : Lambda.Factory CoreLParams)
     (proc : Procedure) (ρ : Imperative.Env Expression) : Prop :=
   Procedure.preAsPredicate factory proc ρ ∧ ρ.factory.factory = factory ∧
     Procedure.oldInoutAsPredicate proc ρ ∧ Procedure.inputAsPredicate proc ρ ∧
-    Procedure.outputAsPredicate proc ρ
+    Procedure.outputAsPredicate proc ρ ∧ Procedure.entryScopeAsPredicate proc ρ
 
 /-- Exit condition shared by structured and CFG readings of a procedure contract. -/
 @[expose] def Procedure.contractPost (factory : Lambda.Factory CoreLParams)

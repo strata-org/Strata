@@ -828,7 +828,7 @@ private theorem search_entry (E : Env Core.Expression) (H₀ : Heap Int Lambda.S
     (ρ : Env Core.Expression) (H : Heap Int Lambda.SemValue)
     (hwf : Imperative.WellFormedStore ρ.store ρ.factory) (h : SearchP E H₀ ρ H) :
     SearchPre E H₀ ρ H := by
-  obtain ⟨⟨⟨m, hmH, hpre, hfac, -, hin, hout⟩, rfl, -⟩, rfl⟩ := h
+  obtain ⟨⟨⟨m, hmH, hpre, hfac, -, hin, hout, -⟩, rfl, -⟩, rfl⟩ := h
   have hfac' : ρ.factory.factory = dtF := hfac
   obtain ⟨⟨l, c⟩, hmem, hce⟩ := search_has_pre
   have hev : Core.Expression.eval ρ.factory (withHeapMaps κ hId ρ m m).store

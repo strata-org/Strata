@@ -65,6 +65,7 @@ import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.StmtExtendCallBridgeProps
 public import Strata.Languages.Core.Logic.Hoare
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
+import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 public import Strata.Languages.Core.Typing.Props.TypingSpecSubstProps
 public import Strata.Languages.Core.Typing.Props.TypingSpecExtraTypesProps
 import all Strata.DL.Lambda.LExprTypeEnv
@@ -1825,7 +1826,7 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
   have hσs : ∀ ρ : Imperative.Env Expression,
       Procedure.contractPre F (proc₀.mapTys (LMonoTy.subst S_T) []) ρ ∧ Ax_s ρ →
       WellFormedStore ρ.store ρ.factory → StoreHasTyping ρ.factory ρ.store (substTyping S_T Γ) := by
-    rintro ρ ⟨⟨-, -, holdS, hinS, houtS⟩, -⟩ hwf x ty hx
+    rintro ρ ⟨⟨-, -, holdS, hinS, houtS, -⟩, -⟩ hwf x ty hx
     simp only [substTyping, Option.map_eq_some_iff] at hx
     obtain ⟨ty₀, hΓx, rfl⟩ := hx
     obtain ⟨τ, rfl, -⟩ := hΓ x ty₀ hΓx
@@ -1865,10 +1866,10 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
     ⟨hr, trivial⟩ (fun p hp => hD p (by simpa [Block.declaredTypes, Stmt.declaredTypes] using hp))
     (fun m hm => hmeas m (by simpa [Block.measures, Stmt.measures] using hm))
     (fun ρ h => h.1.2.1) hσs ?_ ?_ ht
-  · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq ⟨⟨hpreS, hFs, holdS, -, -⟩, haxS⟩ hP hP0 hFt hst hwft hwfs
-      hσt hσs'
+  · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq ⟨⟨hpreS, hFs, holdS, -, -, hscS⟩, haxS⟩ hP hP0 hFt hst
+      hwft hwfs hσt hσs'
     simp only at hFs hFt hst hwft hwfs hσt hσs' hP hP0
-    refine ⟨⟨?_, hFt, ?_, ?_, ?_⟩, hAxt _ (axioms_pullBack hP0 hσq hst hwft hwfs n p hax
+    refine ⟨⟨?_, hFt, ?_, ?_, ?_, ?_⟩, hAxt _ (axioms_pullBack hP0 hσq hst hwft hwfs n p hax
       (hAxs _ haxS))⟩
     · intro l c hmem
       obtain ⟨c₀, hm, rfl⟩ := mem_substProc_pre hmem
@@ -1912,6 +1913,13 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
       refine ⟨w, hw, ?_⟩
       simp only [LTy.subst, LTy.subst.go, LTy.toMonoType?, Option.some.injEq] at hws
       exact hws.symm
+    · intro x hx
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hx
+      obtain ⟨v, hv, -⟩ := hst.of_some' hw
+      have h := hscS x (by simp only; rw [hv]; rfl)
+      rwa [Core.Procedure.entryScope_eq_of_keys (q := proc₀.mapTys (LMonoTy.subst S_T) [])
+        (by simp [substProc, Procedure.mapTys, ListMap.keys_map_values])
+        (by simp [substProc, Procedure.mapTys, ListMap.keys_map_values]) (hkt.trans hks.symm)]
   · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq hP hP0 hFt hFs hst hwft hwfs hσt hσs' hpostT l c hmem
       hattr
     simp only at hFs hFt hst hwft hwfs hσt hσs' hP hP0
@@ -2908,7 +2916,7 @@ private theorem scopes_old {ts : TypeScopes} {proc : Procedure}
   simp only at hid'
   subst id
   rw [scopes_input hin hm]
-  have hnot := hfresh _ hid
+  have hnot := hfresh.inout _ hid
   have hmo : (id', τ) ∈ proc.header.getInoutParams.toList :=
     List.mem_filter.mpr ⟨hm, List.contains_iff_mem.mpr hk.2⟩
   have hGnd : (proc.header.getInoutParams.toList.map Prod.fst).Nodup := by
@@ -3500,7 +3508,8 @@ private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLPara
   refine
     { inputsNodup := hkin ▸ h.inputsNodup
       outputsNodup := hkout ▸ h.outputsNodup
-      oldNamesFresh := ?_
+      oldNamesFresh := by
+        unfold Procedure.Header.oldNamesFresh; rw [hkin, hkout]; exact h.oldNamesFresh
       inoutTypesEqual := ?_
       typeArgsNodup := by rw [substProc_typeArgs]; exact List.nodup_nil
       noUndeclaredVars := ?_
@@ -3510,10 +3519,6 @@ private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLPara
       preconditionsTyped := ?_
       postconditionsTyped := ?_
       bodyTyped := ?_ }
-  · intro g hg
-    rw [Procedure.Header.mem_keys_getInoutParams, hkin, hkout] at hg
-    rw [hkin, hkout]
-    exact h.oldNamesFresh g ((Procedure.Header.mem_keys_getInoutParams _ g).mpr hg)
   · intro x ty ty' hx hy
     rw [substProc_inputs] at hx
     rw [substProc_outputs, ListMap.find?_map_snd] at hy

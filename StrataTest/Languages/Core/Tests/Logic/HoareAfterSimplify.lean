@@ -396,7 +396,7 @@ private theorem meets_contract {name : String} {proc : Core.Procedure} {ss : Cor
     (fun _ h => post_of_exit hpost h)
   refine Core.Logic.Hoare.of_storeWF_pre π testParams
     (Core.Logic.Hoare.consequence π testParams h ?_ (fun _ h => h))
-  intro ρ ⟨⟨_, hp, _, hin, hout⟩, hwf⟩
+  intro ρ ⟨⟨_, hp, _, hin, hout, _⟩, hwf⟩
   obtain ⟨p, hpa⟩ := Core.Logic.Hoare.Procedure.inputAsPredicate_int hwf hin aId ha
   obtain ⟨q, hqm⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout mId hm
   exact ⟨hp, p, q, hpa, hqm⟩

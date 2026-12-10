@@ -50,9 +50,7 @@ equations (`stmtsCmds_cons`, `stmtCmds_ite`, ...), and what a command of a list 
 the list reads or writes (`mem_vars_of_mem_stmtsCmds`), and what a statement or list defines at
 any depth is what its commands define (`Statement.definedVars_eq_flatMap_stmtCmds`,
 `Statements.definedVars_eq_flatMap_stmtsCmds`). The type arguments of a call of a ground body
-are determined (`Statements.Ground.undetermined`), and the typed definitions of a statement
-whose `init`s declare their variables at their types under a monotype typing are typed by it
-(`Statement.typedDefinedVars_uniform`).
+are determined (`Statements.Ground.undetermined`).
 
 The expressions `collectExprs` gathers have one equation per statement form
 (`Statement.collectExprs_ite`, `Statements.collectExprs_cons`, …) and are mapped with the list
@@ -505,6 +503,20 @@ theorem Statements.mapStmtsTys_subst_empty (ss : List Statement) :
     exact LMonoTy.subst_nil m
   rw [hid]
   exact mapStmtsTys_id ss
+
+/-- Mapping a type scheme by the identity leaves it unchanged. -/
+theorem mapLTyTys_id (ty : Expression.Ty) : mapLTyTys id ty = ty := by
+  cases ty; rfl
+
+/-- Mapping the type annotations of a statement by the identity leaves it unchanged. -/
+theorem mapStmtTys_id (s : Statement) : mapStmtTys id s = s := by
+  simpa [mapStmtsTys_cons, mapStmtsTys_nil] using mapStmtsTys_id [s]
+
+/-- Mapping the type annotations of a statement by the empty substitution leaves it
+    unchanged. -/
+theorem Statement.mapStmtTys_subst_empty (s : Statement) :
+    mapStmtTys (LMonoTy.subst Subst.empty) s = s := by
+  simpa [mapStmtsTys_cons, mapStmtsTys_nil] using Statements.mapStmtsTys_subst_empty [s]
 
 mutual
 
@@ -1667,34 +1679,6 @@ theorem Statements.AllDeclTys.of_mem_stmtsCmds {p : LTy → Prop} :
     · exact Statement.AllDeclTys.of_mem_stmtCmds h.1 hc
     · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
 end
-
-/-- The typed definitions of an `init` declaring its variable at its `TyOf` type are typed as
-    `TyOf` types them. -/
-theorem Statement.typedDefinedVars_uniform {TyOf : Expression.Ident → Option Lambda.LMonoTy}
-    {s : Statement} (hs : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c) :
-    ∀ p ∈ Stmt.typedDefinedVars (P := Expression) (C := Command) s,
-      Expression.liftTy TyOf p.1 = some p.2 := by
-  intro p hp
-  cases s with
-  | cmd c =>
-    cases c with
-    | cmd c =>
-      cases c with
-      | init x ty e md =>
-        simp only [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-          CmdExt.typedDefinedVars, Cmd.typedDefinedVars, List.mem_singleton] at hp
-        subst hp
-        have h := hs (CmdExt.cmd (Cmd.init x ty e md)) (by simp [stmtCmds])
-        simp only [Command.InitUniform] at h
-        obtain ⟨T, rfl, hT⟩ := h
-        simp [Expression.liftTy, hT]
-      | _ =>
-        simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-          CmdExt.typedDefinedVars, Cmd.typedDefinedVars] at hp
-    | call =>
-      simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-        CmdExt.typedDefinedVars] at hp
-  | _ => simp [Stmt.typedDefinedVars] at hp
 
 mutual
 

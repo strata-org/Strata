@@ -151,7 +151,7 @@ private structure Procedure.CheckRun (sc ps : Thunk (Std.HashSet String))
   inputsNodup : proc.header.inputs.keys.Nodup
   /-- The output parameter names are distinct. -/
   outputsNodup : proc.header.outputs.keys.Nodup
-  /-- No parameter name collides with the `old` name of an in-out parameter. -/
+  /-- No parameter is the `old` name of an input or in-out parameter. -/
   oldNamesFresh : proc.header.oldNamesFresh
   /-- Each resolved input type is registered. -/
   insKnown : List.Rel₂ (fun _ ty' => isInstanceOfKnownType ty' C = true)
@@ -2416,14 +2416,9 @@ private theorem Procedure.typeCheckCore_sound_output
         rw [houtKeys]
         exact Procedure.typeCheckCore_outputsNodup C Env Env' p proc proc' md h
       oldNamesFresh := by
-        have hfresh := Procedure.typeCheckCore_oldNamesFresh h
-        unfold Procedure.Header.oldNamesFresh at hfresh ⊢
-        intro g hg
-        rw [Procedure.Header.mem_keys_getInoutParams] at hg
-        rw [hinKeys, houtKeys] at hg ⊢
-        have hinout : g ∈ proc.header.getInoutParams.keys :=
-          (Procedure.Header.mem_keys_getInoutParams _ g).mpr hg
-        exact hfresh g hinout
+        unfold Procedure.Header.oldNamesFresh
+        rw [hinKeys, houtKeys]
+        exact Procedure.typeCheckCore_oldNamesFresh h
       inoutTypesEqual := Procedure.typeCheckCore_inoutTypesEqual h
       typeArgsNodup := by
         rw [htaEq]

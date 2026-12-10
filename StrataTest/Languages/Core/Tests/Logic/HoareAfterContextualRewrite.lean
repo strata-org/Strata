@@ -356,7 +356,7 @@ theorem test_meets_contract :
       (List.forall_of_all_decide (by native_decide)) h)
   refine Core.Logic.Hoare.of_storeWF_pre π testParams
     (Core.Logic.Hoare.consequence π testParams test_triple ?_ (fun _ h => h))
-  intro ρ ⟨⟨⟨_, hp, _, hin, hout⟩, hax⟩, hwf⟩
+  intro ρ ⟨⟨⟨_, hp, _, hin, hout, _⟩, hax⟩, hwf⟩
   obtain ⟨p, hpx⟩ := Core.Logic.Hoare.Procedure.inputAsPredicate_int hwf hin xId
     (by native_decide)
   obtain ⟨q, hqr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout rId

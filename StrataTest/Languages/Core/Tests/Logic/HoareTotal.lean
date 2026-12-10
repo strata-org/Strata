@@ -172,7 +172,7 @@ theorem countUp_meets_contract_total :
   refine Core.Logic.HoareTotal.seq π testParams (Mid := UpInv) ?_ ?_ (by covered)
   · -- `y := 0` can execute, since the output `y` holds an integer at entry.
     refine Core.Logic.HoareTotal.set π testParams yId _ _ _ _
-      (fun ρ₀ ⟨⟨_, _, _, _, hout⟩, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, _⟩ hev hup => ?_)
+      (fun ρ₀ ⟨⟨_, _, _, _, hout, _⟩, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, _⟩ hev hup => ?_)
     · obtain ⟨k, hk⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout yId
         (by native_decide)
       exact ⟨_, Core.eval_intConst _ _ 0, Core.valueOfStoredTy_int hk 0⟩
@@ -301,7 +301,7 @@ theorem countDown_meets_contract_total :
       (fun ρ₀ ⟨hpre, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, hwf⟩ hev hup => ?_)
     · obtain ⟨k, hn, _⟩ := nonneg_of_pre hpre hwf (by native_decide) down_pre_expr
         (by native_decide)
-      obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rId
+      obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rId
         (by native_decide)
       exact ⟨_, Core.eval_fvar_int _ hn, Core.valueOfStoredTy_int hr k⟩
     · obtain ⟨k, hn, hk⟩ := nonneg_of_pre hpre hwf (by native_decide) down_pre_expr

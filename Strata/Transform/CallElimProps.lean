@@ -13,7 +13,10 @@ public import Strata.Transform.CoreTransformProps
 public import Strata.Languages.Core.InstExprTyping
 public import Strata.Languages.Core.StatementSemantics
 public import Strata.Languages.Core.Typing.Spec.TypingSpec
-import Strata.Languages.Core.Typing.Props.TypingSpecProps
+public import Strata.Languages.Core.Typing.Props.TypingSpecProps
+import all Strata.Languages.Core.Typing.Spec.TypeSpecShared
+public import Strata.Languages.Core.Typing.Spec.ConfigTyping
+import Strata.Languages.Core.Typing.Preservation.SmallStep
 public import Strata.Transform.SpecificationProps
 public import Strata.Transform.SpecHoareConnection
 public import Strata.Languages.Core.Logic.LangDef
@@ -101,26 +104,28 @@ procedure body.
   `callElimCall_spec` describes one call, `runStmts_spec` a structured body,
   `runProgramTyped_spec` the loop over the declarations (where CFG bodies, rewritten command by
   command, only keep the invariant).
-* *Uniform typings.*  A uniform typing `TyOf` gives each variable of a body one monotype; a body
-  typed by the typing relation has one (`exists_uniformTyping_of_statementsWellTyped`).  Along a
-  run of a body whose `init`s declare their variables at their `TyOf` types, every store
-  conforms to `TyOf` (`storeConforms_star`).  The parts of uniform typings that do not depend
-  on call elimination live with Core: `Expression.liftTy` (`Expressions`),
-  `Command.InitUniform` and `Statements.InitsUniform` (`Statement`), `StoreConforms`
-  (`StatementSemantics`) and their lemmas in the matching `*Props` files.
-* *Typed calls.*  A call that passes arguments of its callee instance's
-  formal types and writes its results to variables of the output types (`CallTyped`) then enters
-  a callee frame that types the formals (`callEntry_typed`), as `contractCall_replay` asks.
+* *Typed calls.*  A run of a typed body from an entry store that conforms to the body's scopes
+  and binds nothing else reaches only well-typed configurations
+  (`TypeSpec.coreStepStar_preserves_configWellTyped`).  So a call about to run (`NextCmd`) is
+  typed by the monotypes of the current scopes (`TypeSpec.TypeScopes.monoType?`), to which the
+  current store conforms (`ConfigWellTyped.callSiteTyped`, `CallSiteTyped`): it passes
+  arguments of its callee instance's formal types and writes its results to variables of the
+  output types (`CallTyped`).  The typing is per call site, so a body may redeclare a name in a
+  nested scope at another type.  Such a call enters a callee frame that types the formals
+  (`callEntry_typed`), as `contractCall_replay` asks.
 * *The gate of the output.*  `blockInitEnvWF_target`: the output `ss'` of call elimination
   (`BlockRel (CallReplaces p tv) ss ss'`, distinct temporaries) satisfies `BlockInitEnvWF base`
-  wherever `ss` satisfies `BlockInitEnvWF (base.extend [callElimPrefix])`, given a uniform
-  typing `TyOf` of `ss` (conforming entry store, `Statements.InitsUniform`, annotations
-  agreeing with `TyOf`) and, for each callee instance that may replace a call, a well-formed callee
-  (`WF.WFProcedureProp`), a contract that can be written at the call site
-  (`Procedure.ContractEmbeddable`) and `CallTyped`.  The generic parts are walks over
-  `BlockRel` (`BlockRel.labels`, `.measures`, `.mem_definedVars`, `.mem_initTypes`,
-  `.defUseWellFormed`, `.fvarTypesWellAnnotated`) that take what they need of each replacement
-  as a hypothesis (`ReplacementDefUse`, `ReplacementFvars`); the replacement-specific parts are
+  wherever `ss` satisfies `BlockInitEnvWF (base.extend [callElimPrefix])`, given the typing of
+  `ss` in scopes its entry store conforms to and, for each callee instance that may replace a
+  call, a callee well formed with its body dropped (`WF.WFProcedureProp`) and a contract that
+  can be written at the call site (`Procedure.ContractEmbeddable`).  The annotations of the
+  target are read in the scopes of the source's typing at each statement
+  (`BlockRel.fvarTypesScoped`), where each call
+  is typed by the monotypes of its scopes (`StatementsWellTyped.callsTyped`).  The generic parts
+  are walks over `BlockRel` (`BlockRel.labels`, `.measures`, `.mem_definedVars`,
+  `.mem_initTypes`, `.defUseWellFormed`, `.fvarTypesScoped`) that take what they need of each
+  replacement as a hypothesis (`ReplacementDefUse`, `ReplacementFvarsAll`); the
+  replacement-specific parts are
   `replaces_defUse`, `replaces_fvars` and `replaces_initTypes`, which rest on what the
   substituted contract expressions read (`preSubst_repOcc`, `postSubst_repOcc`) and on the shape
   of the `init`s of the temporaries (`initCmds_shape`).
@@ -140,18 +145,19 @@ procedure body.
   declare Core's built-ins and the functions of that factory and reserve no prefix of the
   callee's names (`CalleeNamesNotReserved`): the callee's typing context has only functions of
   its factory (`TypeSpec.ProgramWellTyped.procWellTyped_functions`).  The frame binds exactly
-  the names of the scopes of the callee's body (`storeHasTyping_procBodyScopes`,
+  the names of the scopes of the callee's body (`TypeSpec.storeHasTyping_procBodyScopes`,
   `TypeSpec.callEntry_storeFresh`), so the typing of the body gives its def-use and
   annotation checks (`TypeSpec.StatementsWellTyped.entry_wf`), or, for a CFG body, bounds the
   names its graph reads, writes and declares (`TypeSpec.CFGWellTypedWith.vars_in_scope`), and
   the call's ground type arguments make its declared types ground.
 * *The replay of a call.*  `callReplaces_replay`: from the premises on the callees of a body
-  (their contracts, as `Procedure.contractStep_of_contract` asks; their frames
-  follow from their well-formedness, `Procedure.bodyFrameFrom_of_writesAllowed`) and on its
-  calls (well-formed callees, arguments without temporaries), a run of a call of the body is
+  (their contracts, as `Procedure.contractStep_of_contract` asks) and on its calls (arguments
+  without temporaries), and the typing of the program, which makes each callee well formed with
+  its body dropped (`TypeSpec.ProcWellTyped.wf_withAbstractBody`) and gives its frame
+  (`Procedure.bodyFrameFrom_of_writesAllowed`), a run of a call of the body is
   replayed by the commands that replace it, which is the premise `hreplay` of
-  `callReplace_simulation`, with the invariant that the stores conform to a typing of the body
-  (`StoreConforms`).  The steps of the replay: the `init`s of the temporaries bind them to the
+  `callReplace_simulation`, with the invariant that a call about to run is typed at its call
+  site (`CallSiteTyped`).  The steps of the replay: the `init`s of the temporaries bind them to the
   values of the callee's entry frame (`createInitCmds_run'` in `CoreTransformProps`,
   `initCmds_run`), the output formals of that frame hold the values of the result variables
   (`callEntry_output_slot` in `ProcedureProps`), and the
@@ -162,10 +168,10 @@ procedure body.
   (`Trace.ImpliesReachabilityAndAssertValidityPerWorld`), completed runs end in related stores
   (`StoreRel`), and the output satisfies the gate.  That the source mentions no temporary
   (`BlockNoTmp`), and neither do the arguments and results of its calls, comes from its gate
-  (`vars_not_tmp_of_gate`).  The typing of the body comes from the
-  typing relation (`exists_uniformTyping_of_statementsWellTyped`), from an entry store
-  conforming to the body's scopes; an entry store holding the formals of a procedure at their types
-  conforms to the scopes of its body (`storeHasTyping_procBodyScopes`). -/
+  (`vars_not_tmp_of_gate`).  The typing of each call comes from the typing relation of the body
+  along the run, from an entry store that conforms to the body's scopes and binds nothing else;
+  the entry store of a procedure, which binds its formals at their types and only its entry
+  scope, is such a store (`TypeSpec.storeHasTyping_procBodyScopes`). -/
 
 public section
 
@@ -268,41 +274,19 @@ theorem evalCmdE_replay {fac : Expression.Factory} {σs σt σs' : CoreStore}
     exact ⟨_, _, .eval_cover, hrel, .cons ⟨rfl, rfl, hsv l e md fun y hy => hc y (by
       simp [Cmd.vars, Imperative.Cmd.getVars, hy])⟩ .nil⟩
 
-/-! ## Uniform typings of a body
+/-! ## Typed calls
 
-A *uniform typing* `TyOf` gives each variable of a body one monotype.  Call elimination reads
-one off the typing relation (`TypeSpec.StatementsWellTyped`) of the body whose calls it
-replaces (`exists_uniformTyping_of_statementsWellTyped`): the entry store conforms to `TyOf`
-(`StoreConforms`), every `init` of the body declares its variable at its `TyOf` type
-(`Statements.InitsUniform`), the annotations of the body agree with `Expression.liftTy TyOf`,
-and every call is typed by `TyOf` at the callee instance it runs (`InstancesTyped`,
-`CallTyped`).
+A call is typed by a typing `TyOf` at the callee instance it runs (`CallTyped`) when its
+arguments and result variables have the types of the instance's formals.  A call typed by the
+typing relation in scopes agreeing with `Expression.liftTy TyOf` is
+(`CmdExtWellTyped.call_uniform`).  A conforming store (`StoreConforms`) holds only values
+(`StoreConforms.wellFormed`) and evaluates an expression typed under its own annotations, which
+agree with `TyOf`, to a value of its type (`StoreConforms.valueOfTy_of_eval`), both in Core
+`StatementSemanticsProps`. -/
 
-* *Runs.*  Since `set`s and calls write back values of the type a variable holds, every store a
-  run of such a body reaches from a store conforming to `TyOf` conforms to it
-  (`storeConforms_star`), so the arguments of each call it runs have the types of its callee's
-  formals (`InstancesTyped.callTyped`).  A conforming store holds only values
-  (`StoreConforms.wellFormed`) and evaluates an expression typed under its own annotations,
-  which agree with `TyOf`, to a value of its type (`StoreConforms.valueOfTy_of_eval`); these
-  are in Core `StatementSemanticsProps`.
-* *Construction.*  The typing relation types a body in nested scopes, where a nested block may
-  redeclare a name at another type, while a uniform typing gives each name one type.  The
-  construction therefore asks the body to declare each name once (as
-  `WF.WFProcedureProp.wfloclnd` gives) and only names the entry store does not bind (the gate's
-  `defsUndefined`).  The uniform typing is the scopes' type of a name the scopes declare, the
-  declared type of its `init` for a name the body declares, and the sort of the value the entry
-  store holds otherwise.  An expression `ExprWellTyped` types at a ground type has that type
-  under its own annotations (`ExprWellTyped.hasType_annotationTyping`), whose annotations agree
-  with any typing extending the scopes (`ScopesAnnotAgree.annotates`), both in Core
-  `TypingSpecProps`. -/
-
-section UniformTyping
+section TypedCalls
 
 open Lambda Core.TypeSpec
-
-/-! ### Uniform typings -/
-
-/-! ### Typed calls -/
 
 /-- A call with arguments `args` to the callee instance `q` is typed by `TyOf`: the input
     argument at the position of an input formal of type `T` is an unannotated variable of type
@@ -321,32 +305,38 @@ open Lambda Core.TypeSpec
   (∀ (k : Nat) z T y, q.header.outputs.toList[k]? = some (z, T) →
     (CallArg.getLhs args)[k]? = some y → TyOf y = some T)
 
-/-- Every call of `ss`, at any depth, to a procedure `proc` of the procedures `π` is typed by
-    `TyOf` (`CallTyped`) at the instance of `proc`, with an abstract body, at the call's type
-    arguments, which exists.  The instance a call runs has the same header
-    (`Procedure.instantiateTypes_with_abstract`). -/
-@[expose] def InstancesTyped (π : String → Option Procedure)
-    (TyOf : Expression.Ident → Option Lambda.LMonoTy) (ss : Statements) : Prop :=
-  ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss → ∀ proc, π n = some proc →
+/-! ### Typed instances -/
+
+/-- A call of `n` at the type arguments `tyArgs` with arguments `args` is typed by `TyOf` at the
+    instances of its callee under `π` (`CallTyped`): the instance of a procedure `π` names `n`,
+    with an abstract body, at the call's type arguments exists and is typed. -/
+@[expose] def InstanceTyped (π : String → Option Procedure)
+    (TyOf : Expression.Ident → Option Lambda.LMonoTy) (n : String)
+    (tyArgs : Option (List Expression.Ty)) (args : List (CallArg Expression)) : Prop :=
+  ∀ proc, π n = some proc →
     ∃ q, Procedure.instantiateTypes { proc with body := .abstract } (tyArgs.getD []) = some q ∧
       CallTyped TyOf q args
 
-/-! ### Typed instances -/
-
-/-- The instance a call of `ss` runs under `π` is typed by `TyOf` when the calls of `ss` are
-    (`InstancesTyped`): it has the header of the instance with an abstract body. -/
-theorem InstancesTyped.callTyped {π : String → Option Procedure}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {ss : Statements}
-    (h : InstancesTyped π TyOf ss) {n : String} {tyArgs : Option (List Expression.Ty)}
-    {args : List (CallArg Expression)} {md : MetaData Expression}
-    (hc : CmdExt.call n tyArgs args md ∈ stmtsCmds ss) {q : Procedure}
+/-- The instance a call runs under `π` is typed by `TyOf` when the call is (`InstanceTyped`): it
+    has the header of the instance with an abstract body. -/
+private theorem InstanceTyped.callTyped {π : String → Option Procedure}
+    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {n : String}
+    {tyArgs : Option (List Expression.Ty)} {args : List (CallArg Expression)}
+    (h : InstanceTyped π TyOf n tyArgs args) {q : Procedure}
     (hq : Calls.typeInstantiatedCallee π n tyArgs = some q) : CallTyped TyOf q args := by
   simp only [Calls.typeInstantiatedCallee, Option.bind_eq_some_iff] at hq
   obtain ⟨proc, hp, hi⟩ := hq
-  obtain ⟨q', hq', ht⟩ := h n tyArgs args md hc proc hp
+  obtain ⟨q', hq', ht⟩ := h proc hp
   rw [Procedure.instantiateTypes_with_abstract hi, Option.some.injEq] at hq'
   subst hq'
   exact ht
+
+/-- A call `c` about to run from the store `σ` is typed: some typing `TyOf` that `σ` conforms
+    to types the call at the instance of its callee at its type arguments (`CallTyped`). -/
+@[expose] def CallSiteTyped (fac : Expression.Factory) (π : String → Option Procedure)
+    (c : Command) (σ : CoreStore) : Prop :=
+  ∀ n tyArgs args md, c = .call n tyArgs args md → ∃ TyOf : Expression.Ident → Option LMonoTy,
+    StoreConforms fac TyOf σ ∧ InstanceTyped π TyOf n tyArgs args
 
 /-! ### Typed commands -/
 
@@ -357,61 +347,7 @@ private theorem agree_of_equiv {TyOf : Expression.Ident → Option LMonoTy} {ts 
     ∀ x ty, ts'.find? x = some ty → Expression.liftTy TyOf x = some ty := fun x ty h =>
   hag x ty ((Strata.Util.HMaps.Equiv.find? heq x).symm.trans h)
 
-/-- A typed command keeps the scopes agreeing with `Expression.liftTy TyOf` when it declares its
-    variable at its `TyOf` type, and its annotations agree with `Expression.liftTy TyOf`. -/
-private theorem CmdWellTyped.uniform {TyOf : Expression.Ident → Option LMonoTy}
-    {C : LContext CoreLParams} {ts ts' : TypeScopes} {c : Cmd Expression}
-    (h : CmdWellTyped C ts c ts')
-    (hag : ∀ x ty, ts.find? x = some ty → Expression.liftTy TyOf x = some ty)
-    (hinit : Command.InitUniform TyOf (.cmd c)) :
-    (∀ x ty, ts'.find? x = some ty → Expression.liftTy TyOf x = some ty) ∧
-      (Expression.liftTy TyOf).annotates (Cmd.getTypedVars c) := by
-  have hins : ∀ x mty, TyOf x = some mty →
-      ∀ y ty, (ts.insert x (.forAll [] mty)).find? y = some ty →
-        Expression.liftTy TyOf y = some ty := by
-    intro x mty hx y ty hy
-    by_cases hyx : y = x
-    · subst hyx
-      rw [Strata.Util.HMaps.find?_insert_self] at hy
-      cases hy
-      simp [Expression.liftTy, hx]
-    · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx] at hy
-      exact hag y ty hy
-  have hTy : ∀ x xty mty e md, xty = LTy.forAll [] mty →
-      Command.InitUniform TyOf (.cmd (.init x xty e md)) → TyOf x = some mty := by
-    intro x xty mty e md hxty hu
-    obtain ⟨T, hT, hTx⟩ := hu
-    rw [hxty] at hT
-    cases hT
-    exact hTx
-  cases h with
-  | init_det x xty e mty md _ _ _ hxty _ he heq =>
-    refine ⟨agree_of_equiv heq (hins x mty (hTy _ _ _ _ _ hxty hinit)), ?_⟩
-    simpa only [Cmd.getTypedVars, ExprOrNondet.getTypedVars] using
-      ScopesAnnotAgree.annotates he.2.2 hag
-  | init_nondet x xty mty md _ _ hxty _ heq =>
-    refine ⟨agree_of_equiv heq (hins x mty (hTy _ _ _ _ _ hxty hinit)), ?_⟩
-    intro y ty hy
-    simp [Cmd.getTypedVars, ExprOrNondet.getTypedVars] at hy
-  | set_det x mty e md _ _ he heq =>
-    refine ⟨agree_of_equiv heq hag, ?_⟩
-    simpa only [Cmd.getTypedVars, ExprOrNondet.getTypedVars] using
-      ScopesAnnotAgree.annotates he.2.2 hag
-  | set_nondet x mty md _ _ heq =>
-    refine ⟨agree_of_equiv heq hag, ?_⟩
-    intro y ty hy
-    simp [Cmd.getTypedVars, ExprOrNondet.getTypedVars] at hy
-  | assert l e md _ he heq =>
-    exact ⟨agree_of_equiv heq hag,
-      by simpa only [Cmd.getTypedVars] using ScopesAnnotAgree.annotates he.2.2 hag⟩
-  | assume l e md _ he heq =>
-    exact ⟨agree_of_equiv heq hag,
-      by simpa only [Cmd.getTypedVars] using ScopesAnnotAgree.annotates he.2.2 hag⟩
-  | cover l e md _ he heq =>
-    exact ⟨agree_of_equiv heq hag,
-      by simpa only [Cmd.getTypedVars] using ScopesAnnotAgree.annotates he.2.2 hag⟩
-
-/-- What `exists_uniformTyping_of_statementsWellTyped` asks of a call besides its typing: ground
+/-- What `CmdExtWellTyped.call_uniform` asks of a call besides its typing: ground
     type arguments, and a callee with distinct type parameters covering the type variables of its
     formals. -/
 private def CallOk (P : Program) (n : String) (tyArgs : Option (List Expression.Ty)) : Prop :=
@@ -531,258 +467,7 @@ private theorem CmdExtWellTyped.call_uniform {TyOf : Expression.Ident → Option
       obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 hy
       simpa only [List.getElem_map] using hlift _ _ (hag _ _ (hout k hk hj))
 
-/-! ### Typed statements -/
-
-mutual
-
-/-- A typed statement whose `init`s declare their variables at their `TyOf` types and whose calls
-    meet `CallOk`, in scopes agreeing with `Expression.liftTy TyOf`, keeps them agreeing, has
-    annotations agreeing with `Expression.liftTy TyOf`, and has its calls typed by `TyOf`. -/
-private theorem StatementWellTyped.uniform {TyOf : Expression.Ident → Option LMonoTy}
-    {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
-    {s : Statement} (h : StatementWellTyped P C ts L s ts')
-    (hag : ∀ x ty, ts.find? x = some ty → Expression.liftTy TyOf x = some ty)
-    (hinit : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c)
-    (hok : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtCmds s →
-      CallOk P n tyArgs) :
-    (∀ x ty, ts'.find? x = some ty → Expression.liftTy TyOf x = some ty) ∧
-      Stmt.fvarTypesWellAnnotated (Expression.liftTy TyOf) s ∧
-      InstancesTyped P.findProcByString? TyOf [s] :=
-  match h with
-  | .cmd _ _ _ c _ hc => by
-    cases c with
-    | cmd c0 =>
-      cases hc with
-      | cmd _ _ hc0 =>
-        obtain ⟨hag', hann⟩ := CmdWellTyped.uniform hc0 hag (hinit _ (by simp))
-        refine ⟨hag', hann, fun n tyArgs args md hmem => ?_⟩
-        simp at hmem
-    | call n tyArgs args md =>
-      obtain ⟨hag', hann, hcall⟩ := CmdExtWellTyped.call_uniform hc hag
-        (hok n tyArgs args md (by simp))
-      refine ⟨hag', hann, fun n' tyArgs' args' md' hmem => ?_⟩
-      simp only [stmtsCmds_cons, stmtCmds_cmd, stmtsCmds_nil, List.append_nil,
-        List.mem_singleton, CmdExt.call.injEq] at hmem
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := hmem
-      exact hcall
-  | .block _ _ _ _ _ _ _ _ _ hb heq => by
-    obtain ⟨-, hann, hcalls⟩ := StatementsWellTyped.uniform hb hag
-      (fun c hc => hinit c (by simpa using hc))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simpa using hc))
-    exact ⟨agree_of_equiv heq hag, hann,
-      fun n tyArgs args md hc => hcalls n tyArgs args md (by simpa using hc)⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ hcond ht he heq => by
-    obtain ⟨-, hannt, hcallst⟩ := StatementsWellTyped.uniform ht hag
-      (fun c hc => hinit c (by simp [hc]))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    obtain ⟨-, hanne, hcallse⟩ := StatementsWellTyped.uniform he hag
-      (fun c hc => hinit c (by simp [hc]))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    refine ⟨agree_of_equiv heq hag, ⟨ScopesAnnotAgree.annotates hcond.2.2 hag, hannt, hanne⟩,
-      fun n tyArgs args md hc => ?_⟩
-    simp only [stmtsCmds_cons, stmtCmds_ite, stmtsCmds_nil, List.append_nil,
-      List.mem_append] at hc
-    exact hc.elim (hcallst n tyArgs args md) (hcallse n tyArgs args md)
-  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq => by
-    obtain ⟨-, hannt, hcallst⟩ := StatementsWellTyped.uniform ht hag
-      (fun c hc => hinit c (by simp [hc]))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    obtain ⟨-, hanne, hcallse⟩ := StatementsWellTyped.uniform he hag
-      (fun c hc => hinit c (by simp [hc]))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    refine ⟨agree_of_equiv heq hag,
-      ⟨fun x ty hx => by simp [ExprOrNondet.getTypedVars] at hx, hannt, hanne⟩,
-      fun n tyArgs args md hc => ?_⟩
-    simp only [stmtsCmds_cons, stmtCmds_ite, stmtsCmds_nil, List.append_nil,
-      List.mem_append] at hc
-    exact hc.elim (hcallst n tyArgs args md) (hcallse n tyArgs args md)
-  | .loop _ _ _ _ guard measure _ _ _ _ hg hm hinv hb heq => by
-    obtain ⟨-, hann, hcalls⟩ := StatementsWellTyped.uniform hb hag
-      (fun c hc => hinit c (by simpa using hc))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simpa using hc))
-    refine ⟨agree_of_equiv heq hag, ⟨?_, ?_, ?_, hann⟩,
-      fun n tyArgs args md hc => hcalls n tyArgs args md (by simpa using hc)⟩
-    · cases guard with
-      | det g => exact ScopesAnnotAgree.annotates (hg g rfl).2.2 hag
-      | nondet => intro x ty hx; simp [ExprOrNondet.getTypedVars] at hx
-    · cases measure with
-      | some m => exact ScopesAnnotAgree.annotates (hm m rfl).2.2 hag
-      | none => intro x ty hx; simp at hx
-    · intro x ty hx
-      obtain ⟨p, hp, hxp⟩ := List.mem_flatMap.1 hx
-      exact ScopesAnnotAgree.annotates (hinv p hp).2.2 hag x ty hxp
-  | .exit _ _ _ _ _ _ _ heq => by
-    exact ⟨agree_of_equiv heq hag, trivial, fun n tyArgs args md hc => by simp at hc⟩
-
-/-- A typed statement list whose `init`s declare their variables at their `TyOf` types and whose
-    calls meet `CallOk`, in scopes agreeing with `Expression.liftTy TyOf`, keeps them agreeing, has
-    annotations agreeing with `Expression.liftTy TyOf`, and has its calls typed by `TyOf`. -/
-private theorem StatementsWellTyped.uniform {TyOf : Expression.Ident → Option LMonoTy}
-    {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
-    {ss : Statements} (h : StatementsWellTyped P C ts L ss ts')
-    (hag : ∀ x ty, ts.find? x = some ty → Expression.liftTy TyOf x = some ty)
-    (hinit : ∀ c ∈ stmtsCmds ss, Command.InitUniform TyOf c)
-    (hok : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      CallOk P n tyArgs) :
-    (∀ x ty, ts'.find? x = some ty → Expression.liftTy TyOf x = some ty) ∧
-      Block.fvarTypesWellAnnotated (Expression.liftTy TyOf) ss ∧
-      InstancesTyped P.findProcByString? TyOf ss :=
-  match h with
-  | .nil _ _ _ _ heq => by
-    exact ⟨agree_of_equiv heq hag, trivial, fun n tyArgs args md hc => by simp at hc⟩
-  | .cons _ _ _ _ _ s _ hs hss => by
-    have hinits : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c :=
-      fun c hc => hinit c (by simp [hc])
-    obtain ⟨hag', hann, hcalls⟩ := StatementWellTyped.uniform hs hag hinits
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    obtain ⟨hag'', hanns, hcallss⟩ := StatementsWellTyped.uniform hss hag'
-      (fun c hc => hinit c (by simp [hc]))
-      (fun n tyArgs args md hc => hok n tyArgs args md (by simp [hc]))
-    refine ⟨hag'', ⟨hann, ?_⟩, fun n tyArgs args md hc => ?_⟩
-    · rw [Expression.liftTy_extend (Statement.typedDefinedVars_uniform hinits)]
-      exact hanns
-    · simp only [stmtsCmds_cons, List.mem_append] at hc
-      exact hc.elim (fun hc => hcalls n tyArgs args md (by simp [hc]))
-        (hcallss n tyArgs args md)
-
-end
-
-/-! ### The uniform typing of a typed body -/
-
-/-- The monotype an `init` declares its variable at. -/
-private def cmdInitTy : Command → Option LMonoTy
-  | .cmd (.init _ ty _ _) => ty.toMonoType?
-  | _ => none
-
-/-- The monotype the first `init` of `x` among the commands `cs` declares it at. -/
-private def firstInitTy (x : Expression.Ident) : List Command → Option LMonoTy
-  | [] => none
-  | c :: cs => if x ∈ CmdExt.definedVars c then cmdInitTy c else firstInitTy x cs
-
-/-- If `firstInitTy` finds a type for `x` in `cs`, then some command of `cs` defines `x`. -/
-private theorem firstInitTy_mem {x : Expression.Ident} {T : LMonoTy} :
-    ∀ {cs : List Command}, firstInitTy x cs = some T → x ∈ cs.flatMap CmdExt.definedVars
-  | [], h => by simp [firstInitTy] at h
-  | c :: cs, h => by
-    simp only [firstInitTy] at h
-    split at h
-    · exact List.mem_flatMap.2 ⟨c, List.mem_cons_self, ‹_›⟩
-    · exact List.mem_flatMap.2 (by
-        obtain ⟨c', hc', hx⟩ := List.mem_flatMap.1 (firstInitTy_mem h)
-        exact ⟨c', List.mem_cons_of_mem _ hc', hx⟩)
-
-/-- When the commands `cs` define each variable at most once, the first `init` of `x` in `cs`
-    is the given `init x ty e md`, so `firstInitTy` returns the monotype of `ty`. -/
-private theorem firstInitTy_of_mem {x : Expression.Ident} {ty : Expression.Ty}
-    {e : ExprOrNondet Expression} {md : MetaData Expression} :
-    ∀ {cs : List Command}, (cs.flatMap CmdExt.definedVars).Nodup →
-      CmdExt.cmd (.init x ty e md) ∈ cs → firstInitTy x cs = ty.toMonoType?
-  | [], _, h => absurd h List.not_mem_nil
-  | c :: cs, hnd, h => by
-    rw [List.flatMap_cons, List.nodup_append] at hnd
-    simp only [firstInitTy]
-    rcases List.mem_cons.1 h with rfl | h
-    · simp [CmdExt.definedVars, Cmd.definedVars, cmdInitTy]
-    · have hx : x ∈ cs.flatMap CmdExt.definedVars :=
-        List.mem_flatMap.2 ⟨_, h, by simp [CmdExt.definedVars, Cmd.definedVars]⟩
-      have hnx : x ∉ CmdExt.definedVars c := fun hc => hnd.2.2 x hc x hx rfl
-      simp only [hnx, ↓reduceIte]
-      exact firstInitTy_of_mem hnd.2.1 h
-
-/-- The uniform typing of a body `ss` typed in scopes `ts`, run from the store `σ`: the scopes'
-    type of a variable they declare, the type of its first `init` otherwise, and the sort of the
-    value `σ` holds for any other variable. -/
-private def uniformTyping (σ : CoreStore) (ts : TypeScopes) (ss : Statements)
-    (x : Expression.Ident) : Option LMonoTy :=
-  match ts.find? x with
-  | some ty => ty.toMonoType?
-  | none => (firstInitTy x (stmtsCmds ss)).or ((σ x).map (·.sort.toMonoTy))
-
-/-- **The typing relation types a body uniformly.**  A body `ss` typed by the typing relation in
-    scopes `ts`, run from an entry store of values (`hwfs`) that conforms to `ts`, has a uniform
-    typing `TyOf` that the entry store conforms to (`StoreConforms`), at whose types its `init`s
-    declare their variables (`Statements.InitsUniform`), with which its annotations agree, and
-    which types each of its calls at the instances of its callees (`InstancesTyped`), polymorphic
-    callees included.
-
-    The premises beyond the typing:
-    * `hground`: the body's `init`s and the type arguments of its calls are at ground
-      monotypes (`Statements.Ground`, as `reachable_configs_wellTyped_of_typed_empty` asks);
-    * `hnodup`, `hundef`: the body declares each variable once and only variables the entry
-      store does not bind (`WF.WFProcedureProp.wfloclnd` and the gate's `defsUndefined`), so
-      no nested scope redeclares a variable at another type;
-    * `hcallees`: each callee has distinct type parameters that cover the type variables of
-      its formals (`ProcWellTyped.typeArgsNodup`, `ProcWellTyped.noUndeclaredVars`). -/
-theorem exists_uniformTyping_of_statementsWellTyped {P : Program} {C : LContext CoreLParams}
-    {ts ts' : TypeScopes} {L : List String} {ss : Statements} {ρ : Imperative.Env Expression}
-    (hss : StatementsWellTyped P C ts L ss ts')
-    (hρ : StoreHasTyping ρ.factory ρ.store ts.find?)
-    (hwfs : WellFormedStore ρ.store ρ.factory)
-    (hground : Statements.Ground ss)
-    (hnodup : (Block.definedVars ss false).Nodup)
-    (hundef : ∀ x ∈ Block.definedVars ss false, (ρ.store x).isNone = Bool.true)
-    (hcallees : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      ∀ proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc → proc.header.typeArgs.Nodup ∧
-        ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
-          LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) :
-    ∃ TyOf : Expression.Ident → Option LMonoTy, StoreConforms ρ.factory TyOf ρ.store ∧
-      Statements.InitsUniform TyOf ss ∧ Block.fvarTypesWellAnnotated (Expression.liftTy TyOf) ss ∧
-      InstancesTyped P.findProcByString? TyOf ss := by
-  have hdefs := Statements.definedVars_eq_flatMap_stmtsCmds ss
-  have hnotin : ∀ x ∈ Block.definedVars ss false, ts.find? x = none := by
-    intro x hx
-    cases hf : ts.find? x with
-    | none => rfl
-    | some ty =>
-      obtain ⟨v, hv, -⟩ := hρ x ty hf
-      have hu := hundef x hx
-      simp [hv] at hu
-  have hag : ∀ x ty, ts.find? x = some ty →
-      Expression.liftTy (uniformTyping ρ.store ts ss) x = some ty := by
-    intro x ty hf
-    obtain ⟨v, -, -, hmono⟩ := hρ x ty hf
-    match ty, hf, hmono with
-    | .forAll [] T, hf, _ => simp [Expression.liftTy, uniformTyping, hf, LTy.toMonoType?]
-    | .forAll (_ :: _) T, _, hmono => simp [LTy.toMonoType?] at hmono
-  have hinit : Statements.InitsUniform (uniformTyping ρ.store ts ss) ss := by
-    intro c hc
-    match c, hc with
-    | .cmd (.init x ty e md), hc =>
-      have hx : x ∈ Block.definedVars ss false := by
-        rw [hdefs]
-        exact List.mem_flatMap.2 ⟨_, hc, by simp [CmdExt.definedVars, Cmd.definedVars]⟩
-      obtain ⟨τ, rfl, -⟩ := Statements.AllDeclTys.of_mem_stmtsCmds hground hc
-      refine ⟨τ, rfl, ?_⟩
-      simp only [uniformTyping, hnotin x hx]
-      rw [firstInitTy_of_mem (hdefs ▸ hnodup) hc]
-      rfl
-    | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _
-    | .call .., _ => trivial
-  have hconf : StoreConforms ρ.factory (uniformTyping ρ.store ts ss) ρ.store := by
-    intro x v hv
-    cases hf : ts.find? x with
-    | none =>
-      cases hfi : firstInitTy x (stmtsCmds ss) with
-      | some T =>
-        have hu := hundef x (hdefs ▸ firstInitTy_mem hfi)
-        simp [hv] at hu
-      | none =>
-        refine ⟨v.sort.toMonoTy, ?_, hwfs x v hv, rfl⟩
-        simp only [uniformTyping, hf, hfi, hv, Option.none_or, Option.map_some]
-    | some ty =>
-      obtain ⟨v', hv', hvt⟩ := hρ x ty hf
-      rw [hv] at hv'
-      cases hv'
-      have hty := hag x ty hf
-      simp only [Expression.liftTy, Option.map_eq_some_iff] at hty
-      obtain ⟨T, hT, rfl⟩ := hty
-      exact ⟨T, hT, hvt⟩
-  obtain ⟨-, hann, hcalls⟩ := StatementsWellTyped.uniform hss hag hinit
-    fun n tyArgs args md hc =>
-      ⟨Statements.AllDeclTys.of_mem_stmtsCmds hground hc, hcallees n tyArgs args md hc⟩
-  exact ⟨uniformTyping ρ.store ts ss, hconf, hinit, hann, hcalls⟩
-
-end UniformTyping
+end TypedCalls
 
 /-! ## The commands that replace a call
 
@@ -1076,7 +761,7 @@ theorem oldInPosts_of_mem {q : Procedure} {e : Expression.Expr} (he : e ∈ post
 /-- When the postconditions of `q` read `old` only of in-out formals, call elimination
     substitutes no input-only formal's `old` value. -/
 theorem inputOnlyOldSubst_nil {p : Program} {q : Procedure} (hspec : WF.WFSpecProp p q.spec q)
-    (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s) (args : List Expression.Expr) :
+    (hfOld : q.header.oldNamesFresh) (args : List Expression.Expr) :
     ((q.header.inputs.keys.zip args).filterMap fun (paramId, argExpr) =>
         if !q.header.outputs.keys.contains paramId && oldInPosts q paramId then
           some (CoreIdent.mkOld paramId.name, argExpr)
@@ -1099,7 +784,7 @@ theorem inputOnlyOldSubst_nil {p : Program} {q : Procedure} (hspec : WF.WFSpecPr
       rw [Lambda.getVars_eq_freeVars_idents]
       exact List.mem_map.2 ⟨_, hxm, rfl⟩
     rcases hscope e he _ hfv with hf | ⟨g, hg, hgx⟩
-    · exact hfOld _ hf p.name rfl
+    · exact hfOld p (List.of_mem_zip hmem).1 hf
     · have hpg : p = g := coreIdent_eq_of_name (CoreIdent.mkOld_injective hgx)
       subst hpg
       have hin := ((Procedure.Header.mem_keys_getInoutParams q.header p).1 hg).2
@@ -1117,7 +802,7 @@ theorem eval_postSubst {p : Program} {fac : Expression.Factory} {q : Procedure}
     (hσO : WellFormedStore σO fac)
     (hinNd : q.header.inputs.keys.Nodup) (houtNd : q.header.outputs.keys.Nodup)
     (hm : WF.ArgsMatchSignature q callArgs) (hspec : WF.WFSpecProp p q.spec q)
-    (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s)
+    (hfOld : q.header.oldNamesFresh)
     (hdsF : ∀ d ∈ ds, d ∉ formals q)
     (haslen : q.header.inputs.length ≤ as.length)
     (hlhslen : q.header.outputs.length ≤ (CallArg.getLhs callArgs).length)
@@ -1648,7 +1333,7 @@ theorem contractCall_replay (π : String → Option Procedure) {F : Lambda.Facto
       CallArg.getLhs callArgs, ¬ isReserved x)
     (hm : WF.ArgsMatchSignature q callArgs) (hinNd : q.header.inputs.keys.Nodup)
     (houtNd : q.header.outputs.keys.Nodup) (hold : q.header.oldNamesFresh)
-    (hdsF : ∀ d ∈ ds, d ∉ formals q) (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s)
+    (hdsF : ∀ d ∈ ds, d ∉ formals q) (hfOld : q.header.oldNamesFresh)
     {p : Program} (hspec : WF.WFSpecProp p q.spec q)
     (hin : Hoare.Procedure.inputAsPredicate q ⟨σAO, fac⟩)
     (hout : Hoare.Procedure.outputAsPredicate q ⟨σAO, fac⟩) :
@@ -1729,7 +1414,7 @@ theorem contractCall_replay (π : String → Option Procedure) {F : Lambda.Facto
       have hio : g' ∈ q.header.getInoutParams.keys :=
         (Procedure.Header.mem_keys_getInoutParams q.header g').2 ⟨hgi', hgo'⟩
       obtain ⟨-, -, σIO, -, -, hAO, -, hsnap⟩ := callEntry_frame hentry hold
-      rw [HavocVars.eq_of_not_mem hhavoc _ fun h => hfOld _ (List.mem_append_right _ h) _ rfl,
+      rw [HavocVars.eq_of_not_mem hhavoc _ fun h => hfOld g' hgi' (List.mem_append_right _ h),
         hsnap g' hio, hAO g' (List.mem_append_left _ hgi')]
     have hUsame := rel₂_sameEval_assumes hF (σ := σO) (f' := fun lc => lc.2.expr)
       (g' := fun lc => lc.2.md.setCallSiteFileRange md) (l' := fun lc => lc.1) huevs
@@ -1781,7 +1466,7 @@ public section
 
 namespace Core.CallElim
 
-open Core Core.Logic Imperative Imperative.Logic
+open Core Core.Logic Imperative Imperative.Logic Lambda
 
 /-! ## The statement relation -/
 
@@ -1984,6 +1669,51 @@ inductive Sim (R : Command → List Command → Prop) (fac : Expression.Factory)
       StoreRel σs σt → WellFormedStore σt fac →
       Sim R fac (.exiting l ⟨σs, fac⟩) (.exiting l ⟨σt, fac⟩)
 
+/-! ## Typed calls along a run
+
+A run of a typed body from an entry store that conforms to the body's scopes and binds nothing
+else reaches only well-typed configurations (`TypeSpec.coreStepStar_preserves_configWellTyped`).
+At each, the command about to run is typed in the current scopes, which the current store
+conforms to and binds nothing outside of, so a call about to run is typed by the monotypes of the
+current scopes (`CallSiteTyped`). -/
+
+/-- A store that conforms to the scopes `ts` and binds nothing outside them conforms to their
+    monotypes, which agree with the scopes. -/
+private theorem storeConforms_monoType? {F : Expression.Factory} {σ : CoreStore}
+    {ts : TypeSpec.TypeScopes} (hst : StoreHasTyping F σ ts.find?)
+    (hfr : StoreFresh σ ts.find?) :
+    StoreConforms F ts.monoType? σ ∧
+      ∀ x ty, ts.find? x = some ty → Expression.liftTy ts.monoType? x = some ty := by
+  have hag := (TypeSpec.ScopesMono.of_storeHasTyping hst).agree
+  refine ⟨fun x v hv => ?_, hag⟩
+  cases hf : ts.find? x with
+  | none => rw [hfr x hf] at hv; cases hv
+  | some ty =>
+    obtain ⟨v', hv', hvt⟩ := hst x ty hf
+    rw [hv] at hv'
+    cases hv'
+    have hty := hag x ty hf
+    simp only [Expression.liftTy, Option.map_eq_some_iff] at hty
+    obtain ⟨T, hT, rfl⟩ := hty
+    exact ⟨T, hT, hvt⟩
+
+/-- **A call a well-typed configuration is about to run is typed** (`CallSiteTyped`), when the
+    procedures of `P` have distinct type parameters covering the type variables of their
+    formals. -/
+theorem ConfigWellTyped.callSiteTyped {P : Program} {F : Expression.Factory} {L : List String}
+    {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeSpec.TypeScopes}
+    {c : Command} {σ : CoreStore}
+    (h : TypeSpec.ConfigWellTyped P F Subst.empty L cfg C' ts' tsf) (hn : NextCmd cfg c σ)
+    (hcallee : ∀ n proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) :
+    CallSiteTyped F P.findProcByString? c σ := by
+  rintro n tyArgs args md rfl
+  obtain ⟨_, ts₁, _, hc, hst, hfr, hgr⟩ := h.nextCmd hn
+  obtain ⟨hconf, hag⟩ := storeConforms_monoType? hst hfr
+  obtain ⟨-, -, hcall⟩ := CmdExtWellTyped.call_uniform hc hag ⟨hgr, hcallee n⟩
+  exact ⟨_, hconf, hcall⟩
+
 /-! ## One step -/
 
 /-- The freshness of the temporaries of a tail `rest'` while the statement `s'` runs before
@@ -1997,15 +1727,16 @@ theorem varsUndefined_stmt {s' : Statement} {rest' : Statements} {σt : CoreStor
   refine ⟨hfr y (List.mem_append_right _ hy), fun hd => ?_⟩
   exact List.false_of_nodup_append_mem hnd (mem_tmpsOf_of_definedVars hd (mem_tmpsOf.1 hy).2) hy
 
-/-- **One step.**  A source step from a configuration related to `ct`, whose operative store
-    satisfies `SInv`, is matched by a target run from `ct` to a related configuration, whose
-    events the source step's are related to by
+/-- **One step.**  A source step from a configuration related to `ct`, which, when about to
+    run a command `c` from a store `σ` (`NextCmd`), has `SInv c σ`, is matched by a target run
+    from `ct` to a related configuration, whose events the source step's are related to by
     `Trace.ImpliesReachabilityAndAssertValidityPerWorld`. -/
 theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
-    {R : Command → List Command → Prop} {SInv : CoreStore → Prop} {fac : Expression.Factory}
+    {R : Command → List Command → Prop} {SInv : Command → CoreStore → Prop}
+    {fac : Expression.Factory}
     (hF : fac.factory = F) (hwfe : WellFormedSemanticEval (P := Expression) fac)
     (hreplay : ∀ {c : Command} {cs : List Command}, R c cs →
-      ∀ {σs σt σs' : CoreStore} {evs : Trace Expression}, StoreRel σs σt → SInv σs →
+      ∀ {σs σt σs' : CoreStore} {evs : Trace Expression}, StoreRel σs σt → SInv c σs →
         WellFormedStore σs fac → WellFormedStore σt fac →
         (∀ x ∈ tmpsOf (cs.map .cmd), σt x = none) → EvalCommandE π fac σs c σs' evs →
         ∃ σt' evs', CmdsRun (EvalCommandE π') fac σt cs evs' σt' [] ∧ StoreRel σs' σt' ∧
@@ -2013,7 +1744,7 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
           Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) evs evs')
     {cs cs' : CoreConfig} {e : Trace Expression}
     (hstep : StepStmtE Expression (EvalCommandE π) cs e cs') :
-    ∀ {ct : CoreConfig}, Sim R fac cs ct → SInv cs.getEnv.store →
+    ∀ {ct : CoreConfig}, Sim R fac cs ct → (∀ c σ, NextCmd cs c σ → SInv c σ) →
       ∃ ct' e', StepStmtStarE Expression (EvalCommandE π') ct e' ct' ∧ Sim R fac cs' ct' ∧
         Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) e e' := by
   induction hstep with
@@ -2167,7 +1898,7 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
     intro ct hsim hS
     cases hsim with
     | seq hsim' hrest hnt hnd hvu =>
-      obtain ⟨ct', e', hrun, hsim'', hrefl⟩ := ih hsim' hS
+      obtain ⟨ct', e', hrun, hsim'', hrefl⟩ := ih hsim' fun c σ h => hS c σ (.seq h)
       exact ⟨_, e', seq_inner_starE _ hrun, .seq hsim'' hrest hnt hnd
         (Config.varsUndefinedScoped_star_ofE
           (fun he hn hnd => evalCommandE_preserves_none_of_not_def π' he hn hnd) hrun hvu),
@@ -2176,8 +1907,9 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
       cases hinner with
       | step_cmd heval =>
         rw [tmpsOf_append] at hnd hfr
-        obtain ⟨σt', evs', hrun, hst', hwf', hrefl⟩ := hreplay hR hst hS (hst.wellFormed hwf)
-          hwf (fun x hx => hfr x (List.mem_append_left _ hx)) heval
+        obtain ⟨σt', evs', hrun, hst', hwf', hrefl⟩ :=
+          hreplay hR hst (hS _ _ (.seq .here)) (hst.wellFormed hwf) hwf
+            (fun x hx => hfr x (List.mem_append_left _ hx)) heval
         refine ⟨_, evs', cmdsRun_stmts hrun _, .done hrest hnt (List.nodup_append.1 hnd).2.1
           (fun x hx => cmdsRun_preserves_none hrun (hfr x (List.mem_append_right _ hx)) fun hd =>
             List.false_of_nodup_append_mem hnd (mem_tmpsOf.2 ⟨hd, (mem_tmpsOf.1 hx).2⟩) hx)
@@ -2207,7 +1939,7 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
     intro ct hsim hS
     cases hsim with
     | block hsim' hp =>
-      obtain ⟨ct', e', hrun, hsim'', hrefl⟩ := ih hsim' hS
+      obtain ⟨ct', e', hrun, hsim'', hrefl⟩ := ih hsim' fun c σ h => hS c σ (.block h)
       exact ⟨_, e', block_inner_starE hrun, .block hsim'' hp, hrefl⟩
   | step_block_done =>
     intro ct hsim _
@@ -2240,14 +1972,16 @@ theorem Sim.step {π π' : String → Option Procedure} {F : Lambda.Factory Core
 /-! ## Runs -/
 
 /-- **Runs.**  A source run from a configuration related to `ct`, along which every
-    configuration's operative store satisfies `SInv`, is matched by a target run from `ct` to a
+    configuration about to run a command `c` from a store `σ` has `SInv c σ`, is matched by a
+    target run from `ct` to a
     related configuration, whose trace the source's is related to by
     `Trace.ImpliesReachabilityAndAssertValidityPerWorld`. -/
 theorem Sim.run {π π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
-    {R : Command → List Command → Prop} {SInv : CoreStore → Prop} {fac : Expression.Factory}
+    {R : Command → List Command → Prop} {SInv : Command → CoreStore → Prop}
+    {fac : Expression.Factory}
     (hF : fac.factory = F) (hwfe : WellFormedSemanticEval (P := Expression) fac)
     (hreplay : ∀ {c : Command} {cs : List Command}, R c cs →
-      ∀ {σs σt σs' : CoreStore} {evs : Trace Expression}, StoreRel σs σt → SInv σs →
+      ∀ {σs σt σs' : CoreStore} {evs : Trace Expression}, StoreRel σs σt → SInv c σs →
         WellFormedStore σs fac → WellFormedStore σt fac →
         (∀ x ∈ tmpsOf (cs.map .cmd), σt x = none) → EvalCommandE π fac σs c σs' evs →
         ∃ σt' evs', CmdsRun (EvalCommandE π') fac σt cs evs' σt' [] ∧ StoreRel σs' σt' ∧
@@ -2256,7 +1990,8 @@ theorem Sim.run {π π' : String → Option Procedure} {F : Lambda.Factory CoreL
     {cs cs' : CoreConfig} {tr : Trace Expression}
     (hrun : StepStmtStarE Expression (EvalCommandE π) cs tr cs') :
     ∀ {ct : CoreConfig}, Sim R fac cs ct →
-      (∀ tr₁ c₁, StepStmtStarE Expression (EvalCommandE π) cs tr₁ c₁ → SInv c₁.getEnv.store) →
+      (∀ tr₁ c₁, StepStmtStarE Expression (EvalCommandE π) cs tr₁ c₁ →
+        ∀ c σ, NextCmd c₁ c σ → SInv c σ) →
       ∃ ct' tr', StepStmtStarE Expression (EvalCommandE π') ct tr' ct' ∧ Sim R fac cs' ct' ∧
         Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) tr tr' := by
   induction hrun with
@@ -2287,17 +2022,18 @@ theorem Sim.run {π π' : String → Option Procedure} {F : Lambda.Factory CoreL
       replacement defines are unbound, it runs to a store related to the source's, holding only
       values, with events the source's are related to by
       `Trace.ImpliesReachabilityAndAssertValidityPerWorld`; the source store satisfies the invariant
-      `SInv` and holds only values;
-    * `hinv`: every configuration the source reaches has an operative store satisfying `SInv`;
+      `SInv c` and holds only values;
+    * `hinv`: every configuration the source reaches about to run a command `c` from a store `σ`
+      has `SInv c σ`;
     * the source statements mention no temporary (`BlockNoTmp`), the temporaries the target
       defines, at any depth, are distinct, and the entry store binds no temporary;
     * the entry factory is over `F`, its evaluator is well formed, and the entry store holds
       only values. -/
 theorem callReplace_simulation {π π' : String → Option Procedure}
     {F : Lambda.Factory CoreLParams} {R : Command → List Command → Prop}
-    {SInv : CoreStore → Prop} {ρ₀ : Imperative.Env Expression}
+    {SInv : Command → CoreStore → Prop} {ρ₀ : Imperative.Env Expression}
     (hreplay : ∀ (c : Command) (cs : List Command), R c cs →
-      ∀ (σs σt σs' : CoreStore) (evs : Trace Expression), StoreRel σs σt → SInv σs →
+      ∀ (σs σt σs' : CoreStore) (evs : Trace Expression), StoreRel σs σt → SInv c σs →
         WellFormedStore σs ρ₀.factory → WellFormedStore σt ρ₀.factory →
         (∀ x ∈ tmpsOf (cs.map .cmd), σt x = none) → EvalCommandE π ρ₀.factory σs c σs' evs →
         ∃ σt' evs', CmdsRun (EvalCommandE π') ρ₀.factory σt cs evs' σt' [] ∧ StoreRel σs' σt' ∧
@@ -2309,7 +2045,7 @@ theorem callReplace_simulation {π π' : String → Option Procedure}
     (hF : ρ₀.factory.factory = F) (hwfe : WellFormedSemanticEval (P := Expression) ρ₀.factory)
     (hσ₀ : WellFormedStore ρ₀.store ρ₀.factory)
     (hinv : ∀ tr cfg, StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ₀) tr cfg →
-      SInv cfg.getEnv.store) :
+      ∀ c σ, NextCmd cfg c σ → SInv c σ) :
     (∀ tr cfg, StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ₀) tr cfg →
       ∃ cfg' tr', StepStmtStarE Expression (EvalCommandE π') (.stmts ss' ρ₀) tr' cfg' ∧
         Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) tr tr') ∧
@@ -3240,7 +2976,7 @@ public section
 
 namespace Core.CallElim
 
-open Core Core.Logic Core.Transform Imperative Imperative.Logic
+open Core Core.Logic Core.Transform Imperative Imperative.Logic Lambda
 
 attribute [local simp] Lambda.LTy.toMonoType?_forAll_nil
 
@@ -3585,12 +3321,11 @@ end
 /-! ## Annotations of the target -/
 
 /-- The invariant of the typing `Γ` along the target, where the source has the defined names
-    `D`: every defined name is not a temporary and is typed, and `Γ` types every name that is
-    not a temporary as `TyOf` does. -/
+    `D`: every defined name is not a temporary, and `Γ` types it, as `TyOf` does. -/
 @[expose] def TypingInv (TyOf : Expression.Ident → Option Lambda.LMonoTy)
     (D : Expression.Ident → Bool) (Γ : VarTyping Expression) : Prop :=
   (∀ x, D x = Bool.true → ¬ isReserved x ∧ (Γ x).isSome) ∧
-  (∀ x t, ¬ isReserved x → Γ x = some t → Expression.liftTy TyOf x = some t)
+  (∀ x t, D x = Bool.true → Γ x = some t → Expression.liftTy TyOf x = some t)
 
 /-- Under the invariant, occurrences of defined names annotated as `TyOf` types them are
     annotated as `Γ` types them. -/
@@ -3599,9 +3334,9 @@ theorem TypingInv.annotates {TyOf : Expression.Ident → Option Lambda.LMonoTy}
     {occs : List (Expression.Ident × Expression.Ty)} (hG : (Expression.liftTy TyOf).annotates occs)
     (hD : ∀ x t, (x, t) ∈ occs → D x = Bool.true) : Γ.annotates occs := by
   intro x t hx
-  obtain ⟨hnt, hs⟩ := hI.1 x (hD x t hx)
+  obtain ⟨-, hs⟩ := hI.1 x (hD x t hx)
   obtain ⟨t', ht'⟩ := Option.isSome_iff_exists.mp hs
-  rw [ht', ← hG x t hx, hI.2 x t' hnt ht']
+  rw [ht', ← hG x t hx, hI.2 x t' (hD x t hx) ht']
 
 /-- Extending a typing by definitions of temporaries keeps the invariant. -/
 theorem TypingInv.extend_tmps {TyOf : Expression.Ident → Option Lambda.LMonoTy}
@@ -3609,11 +3344,11 @@ theorem TypingInv.extend_tmps {TyOf : Expression.Ident → Option Lambda.LMonoTy
     {d : List (Expression.Ident × Expression.Ty)} (hd : ∀ p ∈ d, isReserved p.1) :
     TypingInv TyOf D (Γ.extend d) := by
   refine ⟨fun x hx => ⟨(hI.1 x hx).1, VarTyping.extend_isSome d (hI.1 x hx).2⟩,
-    fun x t hnt hx => ?_⟩
+    fun x t hDx hx => ?_⟩
   rw [VarTyping.extend_of_not_mem fun hm => by
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
-    exact hnt (hd p hp)] at hx
-  exact hI.2 x t hnt hx
+    obtain ⟨p, hp, hpx⟩ := List.mem_map.1 hm
+    exact (hI.1 x hDx).1 (hpx ▸ hd p hp)] at hx
+  exact hI.2 x t hDx hx
 
 /-- `TypingInv.extend_tmps` through a list of statements. -/
 theorem TypingInv.extendTyping_tmps {TyOf : Expression.Ident → Option Lambda.LMonoTy}
@@ -3651,128 +3386,232 @@ theorem StmtRel.typedDefinedVars {R : Command → List Command → Prop} {s s' :
     Stmt.fvarTypesWellAnnotated (Expression.liftTy TyOf) (.cmd c) →
     Block.fvarTypesWellAnnotated Γ (cs.map .cmd))
 
+/-! ### The target's annotations, read in the scopes of the source's typing -/
+
+/-- A typing extended only by definitions of temporaries types every other name as it did. -/
+private theorem extendTyping_of_not_reserved {Γ : VarTyping Expression} {ss : Statements}
+    {x : Expression.Ident}
+    (hd : ∀ s ∈ ss, ∀ p ∈ Stmt.typedDefinedVars (P := Expression) (C := Command) s,
+      isReserved p.1) (hx : ¬ isReserved x) : Block.extendTyping Γ ss x = Γ x := by
+  induction ss generalizing Γ with
+  | nil => rfl
+  | cons s ss ih =>
+    show Block.extendTyping (Γ.extend _) ss x = Γ x
+    rw [ih fun s' hs' => hd s' (List.mem_cons_of_mem _ hs')]
+    exact VarTyping.extend_of_not_mem fun hm => by
+      obtain ⟨p, hp, hpx⟩ := List.mem_map.1 hm
+      exact hx (hpx ▸ hd s (List.mem_cons_self ..) p hp)
+
 mutual
-/-- **The target of a statement is annotated as the target's typing walk types its names**,
-    when the source is annotated as `TyOf` types them, declares at `TyOf` types, is def-use
-    well formed, defines no temporary, and each replacement is annotated
-    (`ReplacementFvars`). -/
-theorem StmtRel.fvarTypesWellAnnotated {R : Command → List Command → Prop}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {df : Expression.Ident → Bool}
-    (hR : ∀ c cs, R c cs → ReplacementFvars TyOf df c cs)
-    {s s' : Statement} (h : StmtRel R s s') (hnd : (tmpsOf [s']).Nodup)
-    (hinit : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c)
-    (hsrc : ∀ x ∈ Stmt.definedVars (P := Expression) s Bool.false, ¬ isReserved x)
-    (hG : Stmt.fvarTypesWellAnnotated (Expression.liftTy TyOf) s)
-    {D : Expression.Ident → Bool} {Γ : VarTyping Expression} (hI : TypingInv TyOf D Γ)
-    (hdu : Stmt.defUseWellFormed D df s = Bool.true) :
-    Stmt.fvarTypesWellAnnotated Γ s' := by
+/-- Every call of a statement typed in scopes of monotypes is typed by a typing, at the
+    instances of its callee (`InstanceTyped`), when the statement is ground and the callees
+    have distinct type parameters covering the type variables of their formals. -/
+theorem StatementWellTyped.callsTyped {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeSpec.TypeScopes} {L : List String} {s : Statement}
+    (h : TypeSpec.StatementWellTyped P C ts L s ts') (hm : TypeSpec.ScopesMono ts)
+    (hgr : Statement.Ground s)
+    (hcallee : ∀ n proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) :
+    ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtCmds s →
+      ∃ TyOf, InstanceTyped P.findProcByString? TyOf n tyArgs args := by
+  intro n tyArgs args md hc
   match h with
-  | .cmd c =>
-    refine hI.annotates hG fun x t hx => ?_
-    simp only [Stmt.defUseWellFormed, Bool.and_eq_true, List.all_eq_true] at hdu
-    exact hdu.1.1.1 x (Cmd.mem_getVars_of_typed c hx)
+  | .cmd _ _ _ c _ hcmd =>
+    simp only [stmtCmds_cmd, List.mem_singleton] at hc
+    subst hc
+    exact ⟨_, (CmdExtWellTyped.call_uniform hcmd hm.agree ⟨hgr, hcallee n⟩).2.2⟩
+  | .block _ _ _ _ _ _ _ _ _ hb _ =>
+    exact StatementsWellTyped.callsTyped hb hm hgr hcallee n tyArgs args md (by simpa using hc)
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ ht he _ | .ite_nondet _ _ _ _ _ _ _ _ _ ht he _ =>
+    simp only [stmtCmds_ite, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact StatementsWellTyped.callsTyped ht hm hgr.1 hcallee n tyArgs args md hc
+    · exact StatementsWellTyped.callsTyped he hm hgr.2 hcallee n tyArgs args md hc
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ =>
+    exact StatementsWellTyped.callsTyped hb hm hgr hcallee n tyArgs args md (by simpa using hc)
+  | .exit _ _ _ _ _ _ _ _ => simp at hc
+
+/-- Every call of a statement list typed in scopes of monotypes, at any depth, is typed by a
+    typing at the instances of its callee (`InstanceTyped`), when the list is ground and the
+    callees have distinct type parameters covering the type variables of their formals. -/
+theorem StatementsWellTyped.callsTyped {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeSpec.TypeScopes} {L : List String} {ss : Statements}
+    (h : TypeSpec.StatementsWellTyped P C ts L ss ts') (hm : TypeSpec.ScopesMono ts)
+    (hgr : Statements.Ground ss)
+    (hcallee : ∀ n proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) :
+    ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
+      ∃ TyOf, InstanceTyped P.findProcByString? TyOf n tyArgs args := by
+  intro n tyArgs args md hc
+  match h with
+  | .nil _ _ _ _ _ => simp at hc
+  | .cons _ _ _ _ _ _ _ hs hr =>
+    rw [stmtsCmds_cons, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact StatementWellTyped.callsTyped hs hm hgr.1 hcallee n tyArgs args md hc
+    · exact StatementsWellTyped.callsTyped hr (hs.scopesMono hm) hgr.2 hcallee
+        n tyArgs args md hc
+end
+
+/-- What the target's annotation argument needs of each replacement `cs` of a command `c`: for
+    every typing `TyOf` that types `c` as a call at the instances of its callee, `cs` meets
+    `ReplacementFvars`. -/
+@[expose] def ReplacementFvarsAll (π : String → Option Procedure) (c : Command)
+    (cs : List Command) : Prop :=
+  ∀ TyOf : Expression.Ident → Option LMonoTy,
+    (∀ n tyArgs args md, c = .call n tyArgs args md → InstanceTyped π TyOf n tyArgs args) →
+    ReplacementFvars TyOf (fun _ => Bool.true) c cs
+
+mutual
+/-- **The target of a statement is annotated as a typing extending the source's scopes types its
+    names.**  For a source statement `s` typed in scopes `ts` of monotypes that name no
+    temporary, ground, defining no temporary, whose replacements meet `ReplacementFvarsAll`,
+    and a typing `Γ` extending `ts`, the target `s'` is annotated as `Γ` types its names. -/
+theorem StmtRel.fvarTypesScoped {P : Program} {R : Command → List Command → Prop}
+    (hR : ∀ c cs, R c cs → ReplacementFvarsAll P.findProcByString? c cs)
+    (hcallee : ∀ n proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs)
+    {C : LContext CoreLParams} {ts ts' : TypeSpec.TypeScopes} {L : List String}
+    {s s' : Statement} (hrel : StmtRel R s s')
+    (h : TypeSpec.StatementWellTyped P C ts L s ts') (hgr : Statement.Ground s)
+    (hnd : (tmpsOf [s']).Nodup)
+    (hsrc : ∀ x ∈ Stmt.definedVars (P := Expression) s Bool.false, ¬ isReserved x)
+    (hm : TypeSpec.ScopesMono ts) (hnr : ∀ x ty, ts.find? x = some ty → ¬ isReserved x)
+    {Γ : VarTyping Expression} (hag : ∀ x ty, ts.find? x = some ty → Γ x = some ty) :
+    Stmt.fvarTypesWellAnnotated Γ s' := by
+  have hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some (mapLTyTys id ty) := fun x ty hx => by
+    rw [mapLTyTys_id]; exact hag x ty hx
+  have hsrcAnn : Stmt.fvarTypesWellAnnotated Γ s := by
+    have h2 := (TypeSpec.StatementWellTyped.entry_wf h id (D := fun x => (ts.find? x).isSome)
+      (df := fun _ => Bool.true) (fun _ => rfl) (fun _ _ => rfl) hΓ).2.1
+    rwa [mapStmtTys_id] at h2
+  match hrel with
+  | .cmd c => exact hsrcAnn
   | .exit => trivial
   | .block hb =>
+    obtain ⟨_, hbody⟩ := h.block_body
     rw [tmpsOf_block] at hnd
-    exact hb.fvarTypesWellAnnotated hR hnd hinit (by simpa [Stmt.definedVars] using hsrc) hG hI hdu
-  | .ite (g := g) ht he =>
+    exact hb.fvarTypesScoped hR hcallee hbody hgr hnd
+      (by simpa [Stmt.definedVars] using hsrc) hm hnr hag
+  | .ite ht he =>
     rw [tmpsOf_ite, List.nodup_append] at hnd
     simp only [Stmt.definedVars, Bool.false_eq_true, ↓reduceIte, List.mem_append] at hsrc
-    simp only [Stmt.defUseWellFormed, Bool.and_eq_true, List.all_eq_true] at hdu
-    obtain ⟨hgG, htG, heG⟩ := hG
-    refine ⟨hI.annotates hgG fun x t hx => hdu.1.1.1 x (ExprOrNondet.mem_getVars_of_typed g hx),
-      ht.fvarTypesWellAnnotated hR hnd.1 (fun c hc => hinit c (List.mem_append_left _ hc))
-        (fun x hx => hsrc x (.inl hx)) htG hI hdu.1.2,
-      he.fvarTypesWellAnnotated hR hnd.2.1 (fun c hc => hinit c (List.mem_append_right _ hc))
-        (fun x hx => hsrc x (.inr hx)) heG hI hdu.2⟩
-  | .loop (g := g) (m := m) (inv := inv) hb =>
+    obtain ⟨⟨_, hthen⟩, _, helse⟩ := h.ite_branches
+    exact ⟨hsrcAnn.1,
+      ht.fvarTypesScoped hR hcallee hthen hgr.1 hnd.1 (fun x hx => hsrc x (.inl hx)) hm hnr hag,
+      he.fvarTypesScoped hR hcallee helse hgr.2 hnd.2.1 (fun x hx => hsrc x (.inr hx)) hm hnr
+        hag⟩
+  | .loop hb =>
     rw [tmpsOf_loop] at hnd
     simp only [Stmt.definedVars, Bool.false_eq_true, ↓reduceIte] at hsrc
-    simp only [Stmt.defUseWellFormed, Bool.and_eq_true, List.all_eq_true] at hdu
-    obtain ⟨hgG, hmG, hiG, hbG⟩ := hG
-    obtain ⟨⟨⟨⟨⟨⟨hgv, -⟩, hmv⟩, -⟩, hiv⟩, -⟩, hbdu⟩ := hdu
-    refine ⟨hI.annotates hgG fun x t hx => hgv x (ExprOrNondet.mem_getVars_of_typed g hx),
-      hI.annotates hmG fun x t hx => ?_, hI.annotates hiG fun x t hx => ?_,
-      hb.fvarTypesWellAnnotated hR hnd hinit hsrc hbG hI hbdu⟩
-    · cases m with
-      | none => simp at hx
-      | some m =>
-        exact hmv x (by simpa using LawfulHasFvars.mem_getFvars_of_typed _ _ _ (by simpa using hx))
-    · obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
-      exact hiv x (List.mem_flatMap.2 ⟨lp, hlp, LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx⟩)
+    obtain ⟨h1, h2, h3, -⟩ := hsrcAnn
+    obtain ⟨_, hbody⟩ := h.loop_body
+    exact ⟨h1, h2, h3, hb.fvarTypesScoped hR hcallee hbody hgr hnd hsrc hm hnr hag⟩
+  termination_by sizeOf s
 
-/-- `StmtRel.fvarTypesWellAnnotated` for lists. -/
-theorem BlockRel.fvarTypesWellAnnotated {R : Command → List Command → Prop}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {df : Expression.Ident → Bool}
-    (hR : ∀ c cs, R c cs → ReplacementFvars TyOf df c cs)
-    {ss ss' : Statements} (h : BlockRel R ss ss') (hnd : (tmpsOf ss').Nodup)
-    (hinit : Statements.InitsUniform TyOf ss)
+/-- **The target of a statement list is annotated as a typing extending the source's scopes
+    types its names.**  For a source list `ss` typed in scopes `ts` of monotypes that name no
+    temporary, ground, defining no temporary, whose replacements meet `ReplacementFvarsAll`, and
+    whose target `ss'` has distinct temporaries, `ss'` is annotated as any typing `Γ` extending
+    `ts` types its names. -/
+theorem BlockRel.fvarTypesScoped {P : Program} {R : Command → List Command → Prop}
+    (hR : ∀ c cs, R c cs → ReplacementFvarsAll P.findProcByString? c cs)
+    (hcallee : ∀ n proc, Program.Procedure.find? P ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs)
+    {C : LContext CoreLParams} {ts ts' : TypeSpec.TypeScopes} {L : List String}
+    {ss ss' : Statements} (hrel : BlockRel R ss ss')
+    (h : TypeSpec.StatementsWellTyped P C ts L ss ts') (hgr : Statements.Ground ss)
+    (hnd : (tmpsOf ss').Nodup)
     (hsrc : ∀ x ∈ Block.definedVars (P := Expression) ss Bool.false, ¬ isReserved x)
-    (hG : Block.fvarTypesWellAnnotated (Expression.liftTy TyOf) ss)
-    {D : Expression.Ident → Bool} {Γ : VarTyping Expression} (hI : TypingInv TyOf D Γ)
-    (hdu : Block.defUseWellFormed D df ss = Bool.true) :
+    (hm : TypeSpec.ScopesMono ts) (hnr : ∀ x ty, ts.find? x = some ty → ¬ isReserved x)
+    {Γ : VarTyping Expression} (hag : ∀ x ty, ts.find? x = some ty → Γ x = some ty) :
     Block.fvarTypesWellAnnotated Γ ss' := by
-  match h with
+  match hrel with
   | .nil => trivial
   | .cons (s := s) (s' := s') hs hr =>
+    cases h with
+    | cons _ ts₁ _ _ _ _ hs_t hr_t =>
     rw [tmpsOf_cons, List.nodup_append] at hnd
     simp only [Block.definedVars, List.mem_append] at hsrc
-    simp only [Block.defUseWellFormed, Bool.and_eq_true] at hdu
-    have hinit₁ : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c := fun c hc =>
-      hinit c (List.mem_append_left _ hc)
-    have hext := Expression.liftTy_extend (Statement.typedDefinedVars_uniform hinit₁)
-    obtain ⟨hsG, hrG⟩ := hG
-    rw [hext] at hrG
-    refine ⟨hs.fvarTypesWellAnnotated hR hnd.1 hinit₁ (fun x hx => hsrc x (.inl hx)) hsG hI
-      hdu.1, ?_⟩
+    have hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some (mapLTyTys id ty) := fun x ty hx => by
+      rw [mapLTyTys_id]; exact hag x ty hx
+    obtain ⟨-, -, -, -, h5, h6⟩ := TypeSpec.StatementWellTyped.entry_wf hs_t id
+      (D := fun x => (ts.find? x).isSome) (df := fun _ => Bool.true) (fun _ => rfl)
+      (fun _ _ => rfl) hΓ
+    rw [mapStmtTys_id] at h5 h6
+    refine ⟨hs.fvarTypesScoped hR hcallee hs_t hgr.1 hnd.1 (fun x hx => hsrc x (.inl hx)) hm hnr
+      hag, ?_⟩
     rw [hs.typedDefinedVars]
-    refine hr.fvarTypesWellAnnotated hR hnd.2.1 (fun c hc => hinit c (List.mem_append_right _ hc))
-      (fun x hx => hsrc x (.inr hx)) hrG ⟨fun x hx => ?_, fun x t hnt hx => ?_⟩ hdu.2
-    · rcases Bool.or_eq_true _ _ ▸ hx with hx | hx
-      · exact ⟨(hI.1 x hx).1, VarTyping.extend_isSome _ (hI.1 x hx).2⟩
-      · have hm := of_decide_eq_true hx
-        refine ⟨fun ht =>
-          hsrc x (.inl (Stmt.definedVars_true_subset_false (fun _ _ h => h) hm)) ht, ?_⟩
-        rw [Stmt.definedVars_true_eq_typed] at hm
-        simp only [VarTyping.extend]
-        split
-        · rfl
-        · rename_i hnone
-          obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
-          exact absurd (List.find?_eq_none.1 hnone p hp) (by simp)
-    · simp only [VarTyping.extend] at hx
-      split at hx
-      · rename_i p hp
-        cases hx
-        have hpy : p.1 = x := by simpa using List.find?_some hp
-        rw [← hpy]
-        exact Statement.typedDefinedVars_uniform hinit₁ p (List.mem_of_find?_eq_some hp)
-      · exact hI.2 x t hnt hx
+    refine hr.fvarTypesScoped hR hcallee hr_t hgr.2 hnd.2.1 (fun x hx => hsrc x (.inr hx))
+      (hs_t.scopesMono hm) (fun x ty hx => ?_)
+      (fun x ty hx => by rw [← mapLTyTys_id ty]; exact h6 x ty hx)
+    have hsome := h5 x
+    rw [hx] at hsome
+    cases hts : ts.find? x with
+    | some ty' => exact hnr x ty' hts
+    | none =>
+      rw [hts] at hsome
+      simp only [Option.isSome_some, Option.isSome_none, Bool.false_or] at hsome
+      exact hsrc x (.inl (Stmt.definedVars_true_subset_false (fun _ _ h => h)
+        (of_decide_eq_true hsome.symm)))
   | .call (c := c) (cs := cs) hc hr =>
-    obtain ⟨⟨n, tyArgs, args, md, rfl⟩, htmp, htmpd, hrep⟩ := hR _ _ hc
-    simp only [Block.defUseWellFormed, Bool.and_eq_true] at hdu
-    have hfresh : (fun x => D x || decide (x ∈ Stmt.definedVars (P := Expression)
-        (Stmt.cmd (CmdExt.call n tyArgs args md) : Statement) true)) = D := by
-      funext x; simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars]
-    rw [hfresh] at hdu
-    obtain ⟨hcG, hrG⟩ := hG
-    have hnil : (Expression.liftTy TyOf).extend
-        (Stmt.typedDefinedVars (P := Expression) (C := Command)
-          (.cmd (CmdExt.call n tyArgs args md))) = Expression.liftTy TyOf := rfl
-    rw [hnil] at hrG
+    cases h with
+    | cons _ ts₁ _ _ _ _ hs_t hr_t =>
+    cases hs_t with
+    | cmd _ _ _ _ hcmd =>
+    obtain ⟨⟨n, tyArgs, args, md, rfl⟩, htmp, htmpd, hrep⟩ := hR _ _ hc ts.monoType?
+      (fun n' tyArgs' args' md' heq => by
+        cases heq
+        exact (CmdExtWellTyped.call_uniform hcmd hm.agree ⟨hgr.1, hcallee n'⟩).2.2)
+    have hstmt : TypeSpec.StatementWellTyped P C ts L
+        (.cmd (CmdExt.call n tyArgs args md)) ts₁ := .cmd _ _ _ _ _ hcmd
+    have hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some (mapLTyTys id ty) := fun x ty hx => by
+      rw [mapLTyTys_id]; exact hag x ty hx
+    obtain ⟨hdu, -, -, -, h5, h6⟩ := TypeSpec.StatementWellTyped.entry_wf hstmt id
+      (D := fun x => (ts.find? x).isSome) (df := fun _ => Bool.true) (fun _ => rfl)
+      (fun _ _ => rfl) hΓ
+    have hcG := (TypeSpec.StatementWellTyped.entry_wf hstmt id
+      (D := fun x => (ts.find? x).isSome) (df := fun _ => Bool.true)
+      (Γ := Expression.liftTy ts.monoType?) (fun _ => rfl) (fun _ _ => rfl)
+      (fun x ty hx => by rw [mapLTyTys_id]; exact hm.agree x ty hx)).2.1
+    rw [mapStmtTys_id] at hdu h5 h6 hcG
     have hnd' := hnd
     rw [tmpsOf_append] at hnd'
     have hndc : (Block.definedVars (P := Expression) (cs.map .cmd) Bool.false).Nodup := by
       have h1 := (List.nodup_append.1 hnd').1
       rwa [tmpsOf, List.filter_eq_self.2 fun x hx => by
         simpa using htmpd x hx] at h1
+    have hI : TypingInv ts.monoType? (fun x => (ts.find? x).isSome) Γ := by
+      refine ⟨fun x hx => ?_, fun x t hx hΓx => ?_⟩
+      · obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp hx
+        exact ⟨hnr x ty hty, by rw [hag x ty hty]; rfl⟩
+      · obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.mp hx
+        rw [hag x ty hty] at hΓx
+        exact (hm.agree x ty hty).trans hΓx
+    have hnr₁ : ∀ x ty, ts₁.find? x = some ty → ¬ isReserved x := fun x ty hx => by
+      have hsome := h5 x
+      rw [hx] at hsome
+      cases hts : ts.find? x with
+      | some ty' => exact hnr x ty' hts
+      | none =>
+        rw [hts] at hsome
+        simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars] at hsome
     rw [Block.fvarTypesWellAnnotated_append]
-    exact ⟨hrep hndc D Γ hI hdu.1 hcG, hr.fvarTypesWellAnnotated hR (List.nodup_append.1 hnd').2.1
-      (fun c' hc' => hinit c' (List.mem_append_right _ hc'))
+    refine ⟨hrep hndc _ Γ hI hdu hcG, hr.fvarTypesScoped hR hcallee hr_t hgr.2
+      (List.nodup_append.1 hnd').2.1
       (fun x hx => hsrc x (by simpa [Block.definedVars, Stmt.definedVars,
         HasVarsImp.definedVars, CmdExt.definedVars] using hx))
-      hrG (hI.extendTyping_tmps htmp) hdu.2⟩
+      (hstmt.scopesMono hm) hnr₁ (fun x ty hx => by
+        rw [extendTyping_of_not_reserved htmp (hnr₁ x ty hx)]
+        have := h6 x ty hx
+        rwa [mapLTyTys_id] at this)⟩
+  termination_by sizeOf ss
 end
+
 
 /-! ## The variables the replacement of a call reads -/
 
@@ -3900,7 +3739,7 @@ theorem postSubst_isSome {q : Procedure} {args : List (CallArg Expression)}
     is that of the `old` names of the in-out formals in `oldPairs` by their temporaries. -/
 theorem oldSubst_find? {p : Program} {q : Procedure} {args : List (CallArg Expression)}
     {ds : List Expression.Ident} {oldTys : List Expression.Ty} (hspec : WF.WFSpecProp p q.spec q)
-    (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s) (x : Expression.Ident) :
+    (hfOld : q.header.oldNamesFresh) (x : Expression.Ident) :
     Map.find? (oldSubst q args ds oldTys) x =
       Map.find? (((oldPairs q args).map fun p => CoreIdent.mkOld p.2.name).zip
         (createTypedFvars (ds.zip oldTys))) x := by
@@ -3917,7 +3756,7 @@ theorem oldSubst_find? {p : Program} {q : Procedure} {args : List (CallArg Expre
 theorem oldSubst_isSome {p : Program} {q : Procedure} {args : List (CallArg Expression)}
     {ds : List Expression.Ident} {oldTys : List Expression.Ty}
     (hm : WF.ArgsMatchSignature q args) (hspec : WF.WFSpecProp p q.spec q)
-    (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s)
+    (hfOld : q.header.oldNamesFresh)
     (hdslen : (oldPairs q args).length ≤ ds.length)
     (htylen : (oldPairs q args).length ≤ oldTys.length)
     {e : Expression.Expr} (he : e ∈ postExprs q) {g : Expression.Ident}
@@ -3946,7 +3785,7 @@ theorem oldSubst_isSome {p : Program} {q : Procedure} {args : List (CallArg Expr
 theorem postSubst_repOcc {p : Program} {q : Procedure} {args : List (CallArg Expression)}
     {as ds : List Expression.Ident} {oldTys : List Expression.Ty}
     (hm : WF.ArgsMatchSignature q args) (hspec : WF.WFSpecProp p q.spec q)
-    (hfOld : ∀ x ∈ formals q, ∀ s, x ≠ CoreIdent.mkOld s)
+    (hfOld : q.header.oldNamesFresh)
     (hinNd : q.header.inputs.keys.Nodup) (houtNd : q.header.outputs.keys.Nodup)
     (haslen : q.header.inputs.length ≤ as.length)
     (hlhslen : q.header.outputs.length ≤ (CallArg.getLhs args).length)
@@ -4313,12 +4152,12 @@ theorem replaces_defUse {p : Program} {df : Expression.Ident → Bool}
         CmdExt.getOps, Cmd.getOps, hM y hy]
     · refine ⟨rfl, (Statement.defUseWellFormed_check (fun x hx => ?_) (fun o ho => ?_) l md').2⟩
       · obtain ⟨τ, hxτ⟩ := Core.Expression.exists_mem_freeVars hx
-        exact hRep x τ (postSubst_repOcc hm hw.wfspec hw.ioNotOld hw.inputsNodup
+        exact hRep x τ (postSubst_repOcc hm hw.wfspec hw.oldNamesFresh hw.inputsNodup
           hw.outputsNodup haslen' hlhslen' hdslen' htylen' he hxτ)
       · obtain ⟨lc, hlc, rfl⟩ := exists_of_mem_postExprs he
         refine hg.postOps lc hlc o (Core.Expression.getOps_substFvars_of_fvars
           (fun y r hr => ?_) (Core.Expression.getOps_substFvars_of_fvars postSubst_image_ops ho))
-        rw [oldSubst_find? hw.wfspec hw.ioNotOld] at hr
+        rw [oldSubst_find? hw.wfspec hw.oldNamesFresh] at hr
         exact getOps_createTypedFvars (List.of_mem_zip (Map.find?_mem _ _ _ hr)).2
     · refine ⟨rfl, ?_⟩
       simp [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
@@ -4330,8 +4169,7 @@ theorem replaces_defUse {p : Program} {df : Expression.Ident → Bool}
 /-- **A replacement is annotated as the target's typing types its names.**  The commands
     replacing a call with arguments `args` matching its signature, to a well-formed callee
     instance, with temporaries `as ++ os ++ ds`, are a replacement as
-    `BlockRel.fvarTypesWellAnnotated` needs
-    (`ReplacementFvars`). -/
+    `BlockRel.fvarTypesScoped` needs (`ReplacementFvars`). -/
 theorem replaces_fvars {p : Program} {df : Expression.Ident → Bool}
     {TyOf : Expression.Ident → Option Lambda.LMonoTy} {q : Procedure} {opq : Bool}
     {args : List (CallArg Expression)} {md : Imperative.MetaData Expression}
@@ -4402,7 +4240,7 @@ theorem replaces_fvars {p : Program} {df : Expression.Ident → Bool}
         have hyT := hty.2.2 j z T x hz hxj
         obtain ⟨-, hs⟩ := hI'.1 x (hM x (List.mem_of_getElem? hxj))
         obtain ⟨t0, ht0⟩ := Option.isSome_iff_exists.mp hs
-        have hyty := hI'.2 x t0 (hI'.1 x (hM x (List.mem_of_getElem? hxj))).1 ht0
+        have hyty := hI'.2 x t0 (hM x (List.mem_of_getElem? hxj)) ht0
         simp only [Expression.liftTy, hyT, Option.map_some, Option.some.injEq] at hyty
         rw [ht0, hyty]
       · obtain ⟨e, he⟩ := ds_init_mem (as := as) (os := os) (md := md) hdslen hxk hty
@@ -4436,7 +4274,7 @@ theorem replaces_fvars {p : Program} {df : Expression.Ident → Bool}
     · refine ⟨rfl, fun x t hx => ?_⟩
       simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
         ExprOrNondet.getTypedVars] at hx
-    · exact ⟨rfl, hann _ fun x τ hx => postSubst_repOcc hm hw.wfspec hw.ioNotOld
+    · exact ⟨rfl, hann _ fun x τ hx => postSubst_repOcc hm hw.wfspec hw.oldNamesFresh
         hw.inputsNodup hw.outputsNodup haslen' hlhslen' hdslen' htylen' he hx⟩
     · refine ⟨rfl, fun x t hx => ?_⟩
       simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
@@ -4506,14 +4344,24 @@ theorem calleeInstance_keys (proc : Procedure) (tys : List Expression.Ty) (S : L
   · exact Procedure.instantiateTypes_keys (proc := { proc with body := .abstract }) ‹_›
   · exact ⟨ListMap.keys_map_values _ _, ListMap.keys_map_values _ _⟩
 
-/-- The callee instance of a well-formed callee is well formed. -/
+/-- The callee instance of a callee that is well formed with its body dropped is well formed. -/
 theorem calleeInstance_wf {p : Program} {proc : Procedure} (tys : List Expression.Ty)
-    (S : Lambda.Subst) (h : WF.WFProcedureProp p proc) :
+    (S : Lambda.Subst) (h : WF.WFProcedureProp p { proc with body := .abstract }) :
     WF.WFProcedureProp p (calleeInstance proc tys S) := by
   unfold calleeInstance
   split
-  · exact h.withAbstractBody.instantiateTypes rfl ‹_›
-  · exact h.withAbstractBody.mapTys rfl _ _
+  · exact h.instantiateTypes rfl ‹_›
+  · exact h.mapTys rfl _ _
+
+/-- A procedure of a program well typed over global scopes that bind no variable is well formed
+    with its body dropped (`TypeSpec.ProcWellTyped.wf_withAbstractBody`). -/
+private theorem wf_withAbstractBody_of_find? {p : Program} {C0 : LContext CoreLParams}
+    {ts0 : TypeSpec.TypeScopes} (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p)
+    (hts0 : ∀ x, ts0.find? x = none) {n : String} {proc : Procedure}
+    (hf : Program.Procedure.find? p ⟨n, ()⟩ = some proc) :
+    WF.WFProcedureProp p { proc with body := .abstract } := by
+  obtain ⟨_, hpt⟩ := hwtp.procWellTyped_of_find? hf
+  exact hpt.wf_withAbstractBody hts0
 
 /-- The temporaries of call elimination are named apart from the formals of the callees: a formal
     of a procedure of `p` is not a temporary, as the program is known to have no name with the
@@ -4539,47 +4387,72 @@ theorem formals_avoided {p : Program} {avoid : Bool} {proc : Procedure} {n : Str
     temporaries, satisfies the gate `BlockInitEnvWF` at `base` wherever `ss` satisfies it at
     `base` with call elimination's prefix reserved, when:
     * no name with `callElimPrefix` starts with a prefix of `base` (`prefixesDisjoint`);
-    * `TyOf` is a uniform typing of `ss`: the entry store conforms to it, every `init` of `ss`
-      declares its variable at its `TyOf` type, and every annotation of `ss` agrees with it;
-    * the callee of every call of `ss` is well formed (`WF.WFProcedureProp`), and every callee
-      instance that may replace the call has a contract that can be written at the call site
-      (`Procedure.ContractEmbeddable`) and types the call by `TyOf` (`CallTyped`). -/
+    * `ss` is typed by the typing relation in scopes `ts`, is ground, and the entry store
+      conforms to `ts` and binds nothing else;
+    * `p` is well typed over global scopes that bind no variable, and every
+      callee instance that may replace the call has a contract that can be written at the call
+      site (`Procedure.ContractEmbeddable`). -/
 theorem blockInitEnvWF_target {p : Program} {base : InitEnvWFParams}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {ss ss' : Statements}
-    {ρ : Imperative.Env Expression}
-    {tv : Std.HashSet String}
+    {ss ss' : Statements} {ρ : Imperative.Env Expression} {tv : Std.HashSet String}
+    {C : LContext CoreLParams} {ts ts' : TypeSpec.TypeScopes}
     (hwf : Core.Logic.BlockInitEnvWF (base.extend [callElimPrefix]) ss ρ)
     (hrel : BlockRel (CallReplaces p tv) ss ss') (hnd : (tmpsOf ss').Nodup)
     (hpre : prefixesDisjoint base.prefixIdents
       (fun s => callElimPrefix.toList.isPrefixOf s.toList = Bool.true))
-    (hσ : StoreConforms ρ.factory TyOf ρ.store) (hinit : Statements.InitsUniform TyOf ss)
-    (hG : Block.fvarTypesWellAnnotated (Expression.liftTy TyOf) ss)
-    (hwfc : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc → WF.WFProcedureProp p proc)
+    (htyped : TypeSpec.StatementsWellTyped p C ts [] ss ts')
+    (hσty : StoreHasTyping ρ.factory ρ.store ts.find?) (hground : Statements.Ground ss)
+    {C0 : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
+    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ proc S, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         Procedure.ContractEmbeddable base.declaredFuncs
-          (calleeInstance proc (tyArgs.getD []) S) ∧
-        CallTyped TyOf (calleeInstance proc (tyArgs.getD []) S) args) :
+          (calleeInstance proc (tyArgs.getD []) S)) :
     Core.Logic.BlockInitEnvWF base ss' ρ := by
   have hrel' := hrel.restrict (K := stmtsCmds ss) fun _ h => h
+  have hcallee : ∀ n proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ LMonoTys.freeVars proc.header.inputs.values ++
+        LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs :=
+    fun _ _ hf => by
+      obtain ⟨_, hpt⟩ := hwtp.procWellTyped_of_find? hf
+      exact ⟨hpt.typeArgsNodup, hpt.noUndeclaredVars⟩
+  -- The scopes declare monotypes, since the entry store holds values of their types.
+  have hm : TypeSpec.ScopesMono ts := TypeSpec.ScopesMono.of_storeHasTyping hσty
+  -- The callee instance replacing a call is the instance the call runs, which a typing of the
+  -- call types.
+  have hinstTy : ∀ (TyOf : Expression.Ident → Option LMonoTy) n tyArgs args md proc S,
+      CmdExt.call n tyArgs args md ∈ stmtsCmds ss → Program.Procedure.find? p ⟨n, ()⟩ = some proc →
+      InstanceTyped p.findProcByString? TyOf n tyArgs args →
+      CallTyped TyOf (calleeInstance proc (tyArgs.getD []) S) args := by
+    intro TyOf n tyArgs args md proc S hc hf h
+    obtain ⟨q, hq, hty⟩ := h proc (Program.Procedure.find?_iff_findProcByString?.1 hf)
+    rw [calleeInstance_of_instantiate S hq (Statements.Ground.undetermined hground hc)]
+    exact hty
   -- What a replacement is.
   have hR : ∀ c cs, CallReplaces p tv c cs ∧ c ∈ stmtsCmds ss →
-      ∃ n tyArgs args md q opq as os ds, c = .call n tyArgs args md ∧
-        Replaces q opq args md as os ds cs ∧ WF.WFProcedureProp p q ∧
-        WF.ArgsMatchSignature q args ∧ Procedure.ContractEmbeddable base.declaredFuncs q ∧
-        CallTyped TyOf q args ∧ ∀ t ∈ as ++ os ++ ds, isReserved t := by
+      ∃ n tyArgs args md proc S as os ds, c = .call n tyArgs args md ∧
+        CmdExt.call n tyArgs args md ∈ stmtsCmds ss ∧
+        Program.Procedure.find? p ⟨n, ()⟩ = some proc ∧
+        Replaces (calleeInstance proc (tyArgs.getD []) S) proc.body.isOpaque args md as os ds cs ∧
+        WF.WFProcedureProp p (calleeInstance proc (tyArgs.getD []) S) ∧
+        WF.ArgsMatchSignature (calleeInstance proc (tyArgs.getD []) S) args ∧
+        Procedure.ContractEmbeddable base.declaredFuncs
+          (calleeInstance proc (tyArgs.getD []) S) ∧
+        (∃ TyOf : Expression.Ident → Option LMonoTy,
+          CallTyped TyOf (calleeInstance proc (tyArgs.getD []) S) args) ∧
+        ∀ t ∈ as ++ os ++ ds, isReserved t := by
     rintro c cs ⟨⟨n, tyArgs, args, md, rfl, proc, S, as, os, ds, hf, herr, hrep, -, ht⟩, hc⟩
-    obtain ⟨hg, hty⟩ := hcalls n tyArgs args md hc proc S hf
     have hk := calleeInstance_keys proc (tyArgs.getD []) S
-    exact ⟨n, tyArgs, args, md, _, _, as, os, ds, rfl, hrep,
-      calleeInstance_wf _ S (hwfc n tyArgs args md hc proc hf),
-      ((callArgsError?_eq_none_iff _ _ _).1 herr).1.of_keys hk.1 hk.2, hg, hty,
-      fun t h => (ht t h).1⟩
+    obtain ⟨TyOf, hTy⟩ :=
+      StatementsWellTyped.callsTyped htyped hm hground hcallee n tyArgs args md hc
+    exact ⟨n, tyArgs, args, md, proc, S, as, os, ds, rfl, hc, hf, hrep,
+      calleeInstance_wf _ S (wf_withAbstractBody_of_find? hwtp hts0 hf),
+      ((callArgsError?_eq_none_iff _ _ _).1 herr).1.of_keys hk.1 hk.2,
+      hcalls n tyArgs args md hc proc S hf,
+      ⟨TyOf, hinstTy TyOf n tyArgs args md proc S hc hf hTy⟩, fun t h => (ht t h).1⟩
   have hRdefs : ∀ c cs, CallReplaces p tv c cs ∧ c ∈ stmtsCmds ss →
       ∀ b, ∀ x ∈ Block.definedVars (P := Expression) (cs.map .cmd) b, isReserved x := by
     intro c cs hc b x hx
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, hrep, _, _, _, _, htmp⟩ := hR c cs hc
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hrep, _, _, _, _, htmp⟩ := hR c cs hc
     rw [Block.definedVars_map_cmd_flag] at hx
     exact htmp x (hrep.definedVars_sublist.subset hx)
   -- The entry store binds no temporary, and `ss` defines none.
@@ -4591,15 +4464,19 @@ theorem blockInitEnvWF_target {p : Program} {base : InitEnvWFParams}
     | none => rfl
     | some _ =>
       exact absurd hx (hwf.reservedFresh x (by simp [hs]) x.name rfl callElimPrefix hmem)
+  have hnr : ∀ x ty, ts.find? x = some ty → ¬ isReserved x := fun x ty hf hx => by
+    obtain ⟨v, hv, -⟩ := hσty x ty hf
+    rw [hρtmp x hx] at hv
+    cases hv
   have hsrc : ∀ x ∈ Block.definedVars (P := Expression) ss Bool.false, ¬ isReserved x :=
     fun x hx => hwf.definedVarsNotReserved x hx x.name rfl callElimPrefix hmem
   let D : Expression.Ident → Bool := fun x => (ρ.store x).isSome
   have hD : ∀ x, isReserved x → D x = Bool.false := fun x hx => by simp [D, hρtmp x hx]
   have hdu' : Block.defUseWellFormed D base.declaredFuncs ss' = Bool.true :=
     hrel'.defUseWellFormed (fun c cs hc => by
-      obtain ⟨n, tyArgs, args, md, q, opq, as, os, ds, rfl, hrep, hw, hm, hg, hty, htmp⟩ :=
+      obtain ⟨n, tyArgs, args, md, _, _, _, _, _, rfl, -, -, hrep, hw, hm', hg, ⟨_, hty⟩, htmp⟩ :=
         hR c cs hc
-      exact replaces_defUse hrep hw hm hg hty htmp n tyArgs) hnd hsrc hD hwf.defUseOk
+      exact replaces_defUse hrep hw hm' hg hty htmp n tyArgs) hnd hsrc hD hwf.defUseOk
   exact { hwf with
     readWritesDefined := fun _ hn hnd =>
       Imperative.Block.defined_of_mem_touchedVars (fun _ _ h => h) hdu' hn hnd
@@ -4622,30 +4499,19 @@ theorem blockInitEnvWF_target {p : Program} {base : InitEnvWFParams}
     initTypesInhabited := fun ty hty => by
       rcases hrel'.mem_initTypes (Q := fun ty => ∃ v, HasVal.valueOfTy ρ.factory v ty)
           (fun c cs hc => by
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, hrep, hw, _, hg, hty', _⟩ := hR c cs hc
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hrep, hw, _, hg, ⟨_, hty'⟩, _⟩ :=
+              hR c cs hc
             exact replaces_initTypes hrep hw.inputsNodup hty' hg.ground ρ.factory) ty hty with
         h | h
       · exact hwf.initTypesInhabited ty h
       · exact h
-    fvarTypesOk := by
-      refine ⟨_, StoreConforms.storeHasTyping_restrict hσ,
-        hrel'.fvarTypesWellAnnotated (df := base.declaredFuncs)
-        (fun c cs hc => by
-          obtain ⟨n, tyArgs, args, md, q, opq, as, os, ds, rfl, hrep, hw, hm, -, hty, htmp⟩ :=
-            hR c cs hc
-          exact replaces_fvars hrep hw hm hty htmp n tyArgs) hnd hinit hsrc hG (D := D)
-          ⟨?_, ?_⟩
-        hwf.defUseOk⟩
-      · intro x hx
-        refine ⟨fun ht => by simp [D, hρtmp x ht] at hx, ?_⟩
-        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hx
-        obtain ⟨T, hT, -⟩ := hσ x v hv
-        simp [hv, Expression.liftTy, hT]
-      · intro x t _ hx
-        simp only at hx
-        split at hx
-        · exact hx
-        · cases hx
+    fvarTypesOk := ⟨ts.find?, hσty,
+      hrel'.fvarTypesScoped (fun c cs hc TyOf hTy => by
+        obtain ⟨n, tyArgs, args, md, proc, S, _, _, _, rfl, hc', hf, hrep, hw, hm', -, -, htmp⟩ :=
+          hR c cs hc
+        exact replaces_fvars hrep hw hm'
+          (hinstTy TyOf n tyArgs args md proc S hc' hf (hTy n tyArgs args md rfl)) htmp n tyArgs)
+        hcallee htyped hground hnd hsrc hm hnr (fun _ _ h => h)⟩
     measuresTyped := fun m hm => hwf.measuresTyped m (hrel.measures ▸ hm) }
 
 end Core.CallElim
@@ -4656,7 +4522,7 @@ public section
 
 namespace Core.CallElim
 
-open Core Core.Logic Core.Transform Imperative Imperative.Logic
+open Core Core.Logic Core.Transform Imperative Imperative.Logic Lambda
 
 /-! ## Callee instances -/
 
@@ -4721,22 +4587,23 @@ theorem Replaces.definedVars_eq {q : Procedure} {opq : Bool}
     holds at every entry frame a call builds over the callee's factory
     (`Procedure.InitEnvWFHoldsAtEntry`), to which the proof restricts the runtime factory;
     the factory `fac` satisfies the axioms before every callee of `ss` (`hax`).  The premises
-    on each call of `ss`: its callee is well formed (`WF.WFProcedureProp`, which gives the frame
-    of the instances it runs, `Procedure.bodyFrameFrom_of_writesAllowed`), and each of its
+    on each call of `ss`: `p` is well typed over global scopes that bind no variable, so its
+    callee is well formed with its body dropped (`wf_withAbstractBody_of_find?`) and writes only
+    its outputs and locals (`TypeSpec.ProcWellTyped.modRights`, which gives the frame of the
+    instances it runs, `Procedure.bodyFrameFrom_of_writesAllowed`), and each of its
     formals is not a temporary or is named in the names `tv` the temporaries avoid; `F` extends
     the factory before its callee (`Lambda.Factory.Extends`), its type arguments are determined
     (as `ss` is ground, `Statements.Ground.undetermined`), its arguments and result variables are
-    not temporaries, and the instance it runs is typed by `TyOf` (`InstancesTyped`). -/
+    not temporaries; and the call about to run is typed at its call site (`CallSiteTyped`). -/
 theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     (π' : String → Option Procedure)
     {F : Lambda.Factory CoreLParams} (cparams : InitEnvWFParams)
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy}
     {ss : Statements} {fac : Expression.Factory} (hF : fac.factory = F)
     (hwfe : WellFormedSemanticEval (P := Expression) fac)
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       Hoare.Procedure.contractTriple p cparams n)
-    (hwfc : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc → WF.WFProcedureProp p proc)
+    {C0 : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
+    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     (htv : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         ∀ x ∈ formals proc, ¬ isReserved x ∨ x.name ∈ tv)
@@ -4751,19 +4618,20 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       (p.factoryBeforeProcedure n).Extends F ∧
       ∀ x ∈ (Calls.getInputExprs args).flatMap (HasFvars.getFvars (P := Expression)) ++
-        CallArg.getLhs args, ¬ isReserved x)
-    (htyped : InstancesTyped p.findProcByString? TyOf ss) :
+        CallArg.getLhs args, ¬ isReserved x) :
     ∀ (c : Command) (cs : List Command), (CallReplaces p tv c cs ∧ c ∈ stmtsCmds ss) →
       ∀ (σs σt σs' : CoreStore) (evs : Trace Expression), StoreRel σs σt →
-        StoreConforms fac TyOf σs → WellFormedStore σs fac → WellFormedStore σt fac →
+        CallSiteTyped fac p.findProcByString? c σs → WellFormedStore σs fac →
+        WellFormedStore σt fac →
         (∀ x ∈ tmpsOf (cs.map .cmd), σt x = none) →
         EvalCommandE p.findProcByString? fac σs c σs' evs →
         ∃ σt' evs', CmdsRun (EvalCommandE π') fac σt cs evs' σt' [] ∧ StoreRel σs' σt' ∧
           WellFormedStore σt' fac ∧
           Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) evs evs' := by
   rintro c cs ⟨⟨n, tyArgs, args, md, rfl, proc, S, as, os, ds, hf, herr, hrep, hnd, htmpT⟩, hc⟩
-    σs σt σs' evs hrel hσc hσs hσt hfr hstep
+    σs σt σs' evs hrel hσct hσs hσt hfr hstep
   obtain ⟨hFn, hargs⟩ := hcalls n tyArgs args md hc
+  obtain ⟨TyOf, hσc, htyped⟩ := hσct n tyArgs args md rfl
   have hu := Statements.Ground.undetermined hground hc
   have hm₀ := ((callArgsError?_eq_none_iff _ _ _).1 herr).1
   -- What the instance a call runs satisfies: it is the callee instance, which has the callee's
@@ -4773,7 +4641,7 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
         formals q = formals proc := fun q hq => by
     have he := calleeInstance_eq S hf hq hu
     have hk := calleeInstance_keys proc (tyArgs.getD []) S
-    have hw := calleeInstance_wf (tyArgs.getD []) S (hwfc n tyArgs args md hc proc hf)
+    have hw := calleeInstance_wf (tyArgs.getD []) S (wf_withAbstractBody_of_find? hwtp hts0 hf)
     rw [he] at hk hw
     exact ⟨hw, hm₀.of_keys hk.1 hk.2, by
       show q.header.inputs.keys ++ q.header.outputs.keys =
@@ -4789,13 +4657,14 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     obtain ⟨hm, hd⟩ := Procedure.instantiateTypes_body_vars hi
     refine Hoare.Procedure.bodyFrameFrom_of_writesAllowed cparams _ fun v hv => ?_
     rw [(Procedure.instantiateTypes_keys hi).2, hd]
-    exact (hwfc n tyArgs args md hc proc hf).writesAllowed v (hm ▸ hv)
+    obtain ⟨_, hpt⟩ := hwtp.procWellTyped_of_find? hf
+    exact List.mem_append.1 (hpt.modRights v (hm ▸ hv))
   obtain ⟨evsC, hcstep, hrefl₁⟩ := Hoare.Procedure.contractStep_of_contract p cparams n args md
     (hcontract n tyArgs args md hc) hframe hFn hF hwfe.val hσs
     (fun q σAO hq hent => by
       obtain ⟨hw, hm, -⟩ := hinst q hq
       have ht := callEntry_typed hent hw.oldNamesFresh hm hw.outputsNodup hσc
-        (htyped.callTyped hc hq)
+        (htyped.callTyped hq)
       -- The gate holds at the call's runtime factory restricted to the callee's.
       have hφ := factoryMapPreservesSemantics_restrictTo (p.factoryBeforeProcedure n)
       have hext : (p.factoryBeforeProcedure n).Extends fac.factory := hF ▸ hFn
@@ -4813,7 +4682,7 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     have hrep' : Replaces q proc.body.isOpaque args md as os ds cs := by
       rw [calleeInstance_eq S hf hq hu] at hrep; exact hrep
     have ht := callEntry_typed hent hw.oldNamesFresh hm hw.outputsNodup hσc
-      (htyped.callTyped hc hq)
+      (htyped.callTyped hq)
     have hdef := hrep'.definedVars_eq hm
     -- The temporaries holding `old` values are not formals: they are temporaries named outside
     -- `tv`.
@@ -4826,44 +4695,10 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     obtain ⟨σt', evs', hrun, hrel', hrefl₂⟩ := contractCall_replay π' hF hwfe hrep' hent hhav
       hexit hσs hσt hrel hnd
       (fun t ht' => ⟨(htmpT t ht').1, hfr t (mem_tmpsOf.2 ⟨hdef ▸ ht', (htmpT t ht').1⟩)⟩) hargs
-      hm hw.inputsNodup hw.outputsNodup hw.oldNamesFresh hdsF hw.ioNotOld
+      hm hw.inputsNodup hw.outputsNodup hw.oldNamesFresh hdsF hw.oldNamesFresh
       (WF.WFSpecProp.of_header_eq (s := q.spec) (d := { q with body := .abstract }) rfl
         hw.wfspec) ht.1 ht.2
     exact ⟨σt', evs', hrun, hrel', cmdsRun_wellFormed hrun hσt, hrefl₁.trans hrefl₂⟩
-
-/-! ## The entry store of a procedure body -/
-
-/-- An entry store of values that binds each formal of `proc` to a value of its type and the
-    `old` copy of each in-out formal to the formal's value, as `Procedure.contractPre` asks,
-    conforms to the scopes of the body of `proc` over global scopes that bind nothing. -/
-theorem storeHasTyping_procBodyScopes {ts0 : TypeSpec.TypeScopes} {proc : Procedure}
-    {ρ : Imperative.Env Expression} (hts0 : ∀ x, ts0.find? x = none)
-    (hin : proc.header.inputs.keys.Nodup) (hout : proc.header.outputs.keys.Nodup)
-    (hwfs : WellFormedStore ρ.store ρ.factory)
-    (hI : Hoare.Procedure.inputAsPredicate proc ρ)
-    (hO : Hoare.Procedure.outputAsPredicate proc ρ)
-    (hOld : Hoare.Procedure.oldInoutAsPredicate proc ρ) :
-    StoreHasTyping ρ.factory ρ.store (TypeSpec.procBodyScopes ts0 proc).find? := by
-  intro x ty hx
-  have hval : ∀ (y : Expression.Ident) t, ρ.store x = ρ.store y →
-      (∃ v, ρ.store y = some v ∧ Hoare.Procedure.valueHasType t v) →
-      ∃ v, ρ.store x = some v ∧ HasVal.valueOfTy ρ.factory v (.forAll [] t) := by
-    rintro y t hxy ⟨v, hv, hvt⟩
-    rw [← hxy] at hv
-    refine ⟨v, hv, hwfs x v hv, ?_⟩
-    simp only [Lambda.LTy.toMonoType?_forAll_nil, Option.some.injEq]
-    exact hvt.symm
-  rcases TypeSpec.procBodyScopes_find?_some (hts0 x) hin hout hx with
-    ⟨t, hm, rfl⟩ | ⟨-, t, hm, rfl⟩ | ⟨-, -, g, t, hg, rfl, rfl⟩
-  · exact hval x t rfl (hI x t hm)
-  · exact hval x t rfl (hO x t hm)
-  · -- The `old` copy of an in-out formal holds the formal's value.
-    have hgin : (g, t) ∈ proc.header.inputs.toList :=
-      (List.filter_sublist (l := proc.header.inputs.toList)).subset hg
-    have hgk : g ∈ ListMap.keys proc.header.getInoutParams := by
-      rw [ListMap.keys_eq_map_fst]
-      exact List.mem_map_of_mem hg
-    exact hval g t (hOld g hgk) (hI g t hgin)
 
 /-! ## The gate of a callee's body from the typing relation -/
 
@@ -4961,7 +4796,7 @@ theorem initEnvWFHoldsAtEntry_of_wellTyped {p : Program} {C0 : LContext CoreLPar
     have hkeys := Procedure.instantiateTypes_keys hi
     have hold := Procedure.instantiateTypes_oldNamesFresh hi hpt.oldNamesFresh
     have hT : StoreHasTyping fac σAO (TypeSpec.procBodyScopes ts0 q).find? :=
-      storeHasTyping_procBodyScopes (ρ := ⟨σAO, fac⟩) hts0 (hkeys.1 ▸ hpt.inputsNodup)
+      TypeSpec.storeHasTyping_procBodyScopes (ρ := ⟨σAO, fac⟩) hts0 (hkeys.1 ▸ hpt.inputsNodup)
         (hkeys.2 ▸ hpt.outputsNodup) hσAO hin hout
         (Hoare.Procedure.oldInoutAsPredicate_of_callEntry hent hold)
     have hF := TypeSpec.callEntry_storeFresh ts0 hent
@@ -5092,8 +4927,8 @@ end CalleeGate
     and `ss'` that is, when `ss` defines no temporary, `ss` with each call replaced by its
     callee's contract (`BlockRel (CallReplaces p tv)`) with distinct temporaries, run under the
     procedures of `p` and `π'`, from an entry environment over `F` whose factory satisfies the
-    axioms before each callee of `ss`, whose store conforms to `ts`, and which satisfies the gate of
-    `ss` at `base` with `callElimPrefix` reserved:
+    axioms before each callee of `ss`, whose store conforms to `ts` and binds nothing else, and
+    which satisfies the gate of `ss` at `base` with `callElimPrefix` reserved:
     * every finite trace of `ss` is related to a trace of `ss'` by
       `Trace.ImpliesReachabilityAndAssertValidityPerWorld` under `DenoteBasedInterp F`;
     * every terminating or exiting run of `ss` has a run of `ss'` ending the same way, with a
@@ -5103,8 +4938,8 @@ end CalleeGate
 
     The premises are on the callees (contracts, as in `callReplaces_replay`; the gates of their
     bodies come from the typing of the program, `initEnvWFHoldsAtEntry_of_wellTyped`), on `ss'`
-    replacing the calls of `ss` by contracts, and on the typing of `ss`,
-    which types its calls (`exists_uniformTyping_of_statementsWellTyped`). -/
+    replacing the calls of `ss` by contracts, and on the typing of `ss`, which types each call
+    it runs at its call site (`ConfigWellTyped.callSiteTyped`). -/
 theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → Option Procedure)
     {F : Lambda.Factory CoreLParams} (base cparams : InitEnvWFParams)
     {tv : Std.HashSet String} {ss ss' : Statements}
@@ -5118,9 +4953,6 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
     -- Every callee instance a call may run meets its `contractTriple` at `cparams`.
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       Hoare.Procedure.contractTriple p cparams n)
-    -- Every callee a call may run is well formed.
-    (hwfc : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc → WF.WFProcedureProp p proc)
     -- Every formal of a callee is either not reserved or a name in `tv`.
     (htv : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
@@ -5137,33 +4969,29 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
         f.name ∈ p.factoryBeforeProcedure n) → cparams.declaredFuncs f = Bool.true)
     -- `cparams` reserves no prefix of a name of a callee of `ss`.
     (hnr : CalleeNamesNotReserved cparams p ss)
-    -- `ss` is typed by the typing relation in the scopes `ts`, declares its variables at ground
-    -- monotypes, and declares each variable once.
+    -- `ss` is typed by the typing relation in the scopes `ts` and declares its variables at
+    -- ground monotypes.
     (htyped : TypeSpec.StatementsWellTyped p C ts [] ss ts')
     (hground : Statements.Ground ss)
-    (hnodup : (Block.definedVars ss false).Nodup)
-    -- Each call of `ss` has a callee whose preceding factory `F` extends, a callee with distinct
-    -- type parameters covering the type variables of its formals, and callee instances whose
-    -- contracts can be written at the call site (`Procedure.ContractEmbeddable`, for
+    -- Each call of `ss` has a callee whose preceding factory `F` extends, and callee instances
+    -- whose contracts can be written at the call site (`Procedure.ContractEmbeddable`, for
     -- `blockInitEnvWF_target`).
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       (p.factoryBeforeProcedure n).Extends F ∧
-      ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
-        (proc.header.typeArgs.Nodup ∧ ∀ v ∈ Lambda.LMonoTys.freeVars proc.header.inputs.values ++
-          Lambda.LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs) ∧
-        ∀ S, Procedure.ContractEmbeddable base.declaredFuncs
+      ∀ proc S, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
+        Procedure.ContractEmbeddable base.declaredFuncs
           (calleeInstance proc (tyArgs.getD []) S)) :
     Imperative.Specification.Transform.OverapproximatesTracesUptoWhen
       (Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F))
       (fun (ρ ρ' : Imperative.Env Expression) => ρ = ρ' ∧ ρ.factory.factory = F ∧
         (∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
           ∀ σ, Core.Specification.AxiomsBeforeProcedureDecl n p ⟨σ, ρ.factory⟩) ∧
-        StoreHasTyping ρ.factory ρ.store ts.find?)
+        StoreHasTyping ρ.factory ρ.store ts.find? ∧ StoreFresh ρ.store ts.find?)
       (fun (ρ ρ' : Imperative.Env Expression) => ρ'.factory = ρ.factory ∧ StoreRel ρ.store ρ'.store)
       (EventLang.coreBlock p.findProcByString?) (EventLang.coreBlock π')
       (fun (s : Statements) => if s = ss then some ss' else none)
       (fun _ => True) (base.extend [callElimPrefix]) base := by
-  intro s s'' ht _ ρ₀ ρ₀' ⟨hEq, hF, hax, hσty⟩ hwf
+  intro s s'' ht _ ρ₀ ρ₀' ⟨hEq, hF, hax, hσty, hσfr⟩ hwf
   subst hEq
   have hs : s = ss ∧ s'' = ss' := by
     dsimp only at ht
@@ -5192,30 +5020,34 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
       exact absurd hx (hwf.reservedFresh x (by simp [hs]) x.name rfl callElimPrefix hmem)
   have hwfe : WellFormedSemanticEval (P := Expression) ρ₀.factory := hwf.toWellFormedSemanticEval
   have hrel' := hrel.restrict (K := stmtsCmds s) fun _ h => h
-  -- A uniform typing of the body the entry store conforms to types its calls.
-  obtain ⟨TyOf, hσ, hinit, hG, hityped⟩ :=
-    exists_uniformTyping_of_statementsWellTyped htyped hσty hwf.storeWellDefined hground
-      hnodup hwf.defsUndefined fun n tyArgs args md hcm => fun proc hf =>
-        ((hcalls n tyArgs args md hcm).2 proc hf).1
+  -- The procedures of `p` have distinct type parameters covering the type variables of their
+  -- formals.
+  have hcallee : ∀ n proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
+      proc.header.typeArgs.Nodup ∧ ∀ v ∈ Lambda.LMonoTys.freeVars proc.header.inputs.values ++
+        Lambda.LMonoTys.freeVars proc.header.outputs.values, v ∈ proc.header.typeArgs :=
+    fun _ _ hf => by
+      obtain ⟨_, hpt⟩ := hwtp.procWellTyped_of_find? hf
+      exact ⟨hpt.typeArgsNodup, hpt.noUndeclaredVars⟩
+  -- Every configuration a run of the body reaches is well typed, so each call it is about to
+  -- run is typed in the current scopes.
+  have hcw : TypeSpec.ConfigWellTyped p ρ₀.factory Lambda.Subst.empty [] (.stmts s ρ₀) C ts' ts :=
+    .stmts rfl (Statements.mapStmtsTys_subst_empty s).symm
+      (by rw [TypeSpec.TypeScopes.instVarTyping_empty]; exact hσty) hσfr (fun _ _ h => h)
+      hground htyped
   -- The simulation, and the gate of the output.
   obtain ⟨h1, h2, h3⟩ := callReplace_simulation (π := p.findProcByString?) (π' := π')
-    (F := F) (SInv := StoreConforms ρ₀.factory TyOf) (ρ₀ := ρ₀)
-    (callReplaces_replay π' cparams hF hwfe hcontract hwfc htv
+    (F := F) (SInv := CallSiteTyped ρ₀.factory p.findProcByString?) (ρ₀ := ρ₀)
+    (callReplaces_replay π' cparams hF hwfe hcontract hwtp hts0 htv
       (initEnvWFHoldsAtEntry_of_wellTyped cparams hwtp hC0 hts0 hdecl hnr hground) hax
       hground
       (fun n tyArgs args md hcm =>
-        ⟨(hcalls n tyArgs args md hcm).1, hargs n tyArgs args md hcm⟩)
-      hityped)
+        ⟨(hcalls n tyArgs args md hcm).1, hargs n tyArgs args md hcm⟩))
     hrel' hnt hnd hfresh hF hwfe hwf.storeWellDefined
-    (fun _ _ h => cfgStores_getEnv (storeConforms_star h hσ hinit).2.1)
+    (fun _ _ h _ _ hn => ConfigWellTyped.callSiteTyped
+      (TypeSpec.coreStepStar_preserves_configWellTyped h hcw) hn hcallee)
   have h4 : Core.Logic.BlockInitEnvWF base s'' ρ₀ :=
-    blockInitEnvWF_target hwf hrel hnd hpre hσ hinit hG hwfc
-      fun n tyArgs args md hcm proc S hf => by
-        refine ⟨((hcalls n tyArgs args md hcm).2 proc hf).2 S, ?_⟩
-        obtain ⟨q, hq, hty⟩ := hityped n tyArgs args md hcm proc
-          (Program.Procedure.find?_iff_findProcByString?.1 hf)
-        rw [calleeInstance_of_instantiate S hq (Statements.Ground.undetermined hground hcm)]
-        exact hty
+    blockInitEnvWF_target hwf hrel hnd hpre htyped hσty hground hwtp hts0
+      fun n tyArgs args md hcm proc S hf => (hcalls n tyArgs args md hcm).2 proc S hf
   refine ⟨fun cfg tr h => h1 tr cfg h, fun ρ' tr h => ?_, fun l ρ' tr h => ?_, h4⟩
   · obtain ⟨ρ'', tr', hr, hf, hs, hrf⟩ := h2 tr ρ' h
     exact ⟨ρ'', tr', hr, ⟨hf, hs⟩, hrf⟩

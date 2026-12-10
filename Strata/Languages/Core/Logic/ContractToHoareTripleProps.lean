@@ -70,6 +70,8 @@ procedure's contract decidable. The definitions being established live in
   type has that type.
 - `Procedure.oldInoutAsPredicate_of_callEntry` — the callee's entry frame of a call snapshots
   each in-out formal under its `old` name.
+- `Procedure.entryScopeAsPredicate.of_isSome` — if `ρ` binds only the entry scope, and every
+  name `ρ'` binds is bound by `ρ` or in the entry scope, then `ρ'` binds only the entry scope.
 -/
 
 public section
@@ -724,6 +726,16 @@ theorem Procedure.contractTriple_of_bodyRel {R : Statements → Statements → P
   rw [Program.factoryBeforeProcedure_of_alike hal,
     Core.Specification.AxiomsBeforeProcedureDecl.of_alike hal] at hm
   exact htr S (fun _ h => h.1.2.1) hm
+
+/-! ### The names an entry binds -/
+
+/-- If `ρ` binds only the entry scope of `proc`, and every name `ρ'` binds is bound by `ρ` or in
+    the entry scope, then `ρ'` binds only the entry scope. -/
+theorem Procedure.entryScopeAsPredicate.of_isSome {proc : Procedure}
+    {ρ ρ' : Imperative.Env Expression} (h : Procedure.entryScopeAsPredicate proc ρ)
+    (hρ : ∀ x, (ρ'.store x).isSome = Bool.true →
+      (ρ.store x).isSome = Bool.true ∨ x ∈ proc.entryScope) :
+    Procedure.entryScopeAsPredicate proc ρ' := fun x hx => (hρ x hx).elim (h x) id
 
 end Hoare
 

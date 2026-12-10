@@ -1109,7 +1109,7 @@ theorem rev_meets_sep_contract_total :
         hj, ⟨hfz, (hkeep _ (by decide) (by decide) (by decide)).trans hn, xsv, hxs, rv,
           (hkeep _ (by decide) (by decide) (by decide)).trans hr, rest⟩, hR⟩
   · -- The entry gives the ghost values: read `list` on the fragment.
-    rintro ρ ⟨⟨hf, Hf, hH, H₁, H₂, hd, hj, ⟨⟨m, hmH, hpre, hfac, -, hin, hout⟩, rfl, -⟩, hR⟩,
+    rintro ρ ⟨⟨hf, Hf, hH, H₁, H₂, hd, hj, ⟨⟨m, hmH, hpre, hfac, -, hin, hout, -⟩, rfl, -⟩, hR⟩,
       hwf⟩
     have hfac' : ρ.factory.factory = dtF := hfac
     obtain ⟨⟨l, c⟩, hmem, hce⟩ := rev_has_pre

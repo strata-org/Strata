@@ -253,7 +253,7 @@ havocs of the results, assumptions of the postconditions), so the target over-ap
 source only when every callee meets its contract. Its statements therefore take each callee's
 contract triple as a premise, as the Hoare rule for calls does, and relate traces by a relation
 under which the target's assumptions hold where the source's do and the source's assertions hold
-where the target's do. They cover structured bodies of well-typed, well-formed programs whose
-bodies are ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
+where the target's do. They cover structured bodies of well-typed programs whose bodies are
+ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
 callers beyond each instance, and keeping programs well typed, since a copied contract may
 mention a function declared after the caller.

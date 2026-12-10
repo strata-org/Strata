@@ -488,17 +488,6 @@ mutual
   | s :: rest => stmtCmds s ++ stmtsCmds rest
 end
 
-/-- An `init` declares its variable at its `TyOf` type. -/
-@[expose] def Command.InitUniform (TyOf : Expression.Ident → Option Lambda.LMonoTy) :
-    Command → Prop
-  | .cmd (.init x ty _ _) => ∃ T, ty = .forAll [] T ∧ TyOf x = some T
-  | _ => True
-
-/-- Every `init` of `ss`, at any depth, declares its variable at its `TyOf` type. -/
-@[expose] def Statements.InitsUniform (TyOf : Expression.Ident → Option Lambda.LMonoTy)
-    (ss : Statements) : Prop :=
-  ∀ c ∈ stmtsCmds ss, Command.InitUniform TyOf c
-
 end TypeAnnotations
 
 /-- Push `e`'s expression onto `acc`, if it has one. -/

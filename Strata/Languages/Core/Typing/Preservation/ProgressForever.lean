@@ -32,6 +32,8 @@ Key results:
   instance.
 * `ProgramWellTyped.progress`: every procedure of a well-typed program, structured or
   control-flow graph, makes progress (`Program.Progresses`).
+  `ProgramWellTyped.progress_of_contractPre`: in particular from every entry a contract admits
+  (the conditions of `Procedure.contractPre`, unfolded).
 -/
 
 namespace Core
@@ -406,6 +408,37 @@ theorem ProgramWellTyped.progress {C0 : LContext CoreLParams} {ts0 : TypeScopes}
   fun _ _ hmem _ hπ _ htys _ hinst _ hρ hfresh =>
     ⟨fun _ _ hI => reachable_configs_progress_forever hP ht0 hmem hπ htys hinst hI hρ hfresh,
       fun _ _ hI => cfg_reachable_configs_progress_forever hP ht0 hmem hπ htys hinst hI hρ hfresh⟩
+
+/-- **A procedure of a well-typed program makes progress from every entry its contract
+    admits.** The premises `hI`, `hO`, `hOld` and `hE` are the input, output, `old` and entry
+    scope conditions of `Procedure.contractPre` (`inputAsPredicate`, `outputAsPredicate`,
+    `oldInoutAsPredicate`, `entryScopeAsPredicate`), unfolded so that this file does not depend
+    on the Hoare layer. Such an entry binds each formal at its type and the `old` copy of each
+    in-out formal to the formal's value, so its store conforms to the scopes of the body
+    (`storeHasTyping_procBodyScopes`); and it binds only the entry scope, so it binds nothing
+    else (`storeFresh_procBodyScopes`). -/
+theorem ProgramWellTyped.progress_of_contractPre {C0 : LContext CoreLParams} {ts0 : TypeScopes}
+    {P : Program} (hP : ProgramWellTyped C0 ts0 P) (ht0 : ∀ x, ts0.find? x = none)
+    {proc : Procedure} {md : MetaData Expression} (hmem : Decl.proc proc md ∈ P.decls)
+    {π : String → Option Procedure}
+    (hπ : ∀ (n : String) p, Program.Procedure.find? P n = some p → π n = some p)
+    {tys : List Expression.Ty} (htys : ∀ ty ∈ tys, LTy.GroundMono ty)
+    {inst : Procedure} (hinst : proc.instantiateTypes tys = some inst) {ρ : Env Expression}
+    (hwfs : WellFormedStore ρ.store ρ.factory)
+    (hI : ∀ id ty, (id, ty) ∈ inst.header.inputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hO : ∀ id ty, (id, ty) ∈ inst.header.outputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hOld : ∀ id ∈ ListMap.keys inst.header.getInoutParams,
+      ρ.store (CoreIdent.mkOld id.name) = ρ.store id)
+    (hE : ρ.store.DomIn inst.entryScope) :
+    BodyProgresses π inst.body ρ := by
+  obtain ⟨_, hpt⟩ := hP.procWellTyped hmem
+  obtain ⟨hin, hout⟩ := Procedure.instantiateTypes_keys hinst
+  exact hP.progress ht0 proc md hmem π hπ tys htys inst hinst ρ
+    (storeHasTyping_procBodyScopes ht0 (hin ▸ hpt.inputsNodup) (hout ▸ hpt.outputsNodup) hwfs
+      hI hO hOld)
+    (storeFresh_procBodyScopes ts0 hE)
 
 end -- public section
 

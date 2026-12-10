@@ -82,7 +82,7 @@ structure ProcHasTypeExact (P : Program) (C : LContext CoreLParams) (Γ : TConte
   inputsNodup : proc.header.inputs.keys.Nodup
   /-- The procedure's output (return) variable names are distinct. -/
   outputsNodup : proc.header.outputs.keys.Nodup
-  /-- No parameter is named like the saved starting value of an in-out parameter. -/
+  /-- No parameter is the `old` name of an input or in-out parameter. -/
   oldNamesFresh : proc.header.oldNamesFresh
   /-- The procedure's type argument names are distinct. -/
   typeArgsNodup : proc.header.typeArgs.Nodup

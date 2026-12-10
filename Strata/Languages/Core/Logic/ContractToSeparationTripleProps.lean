@@ -15,6 +15,7 @@ import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.Languages.Core.FactoryOpsEvalProps.MapEvalProps
 import Strata.Languages.Core.FactoryOpsEvalProps.BoolEvalProps
@@ -1000,7 +1001,7 @@ structure SeparationHeaderWF (κ : HeapKind) (h : Expression.Ident)
   inputTy : ∀ ty, (h, ty) ∈ proc.header.inputs.toList → ty = heapTy κ.K κ.V
   /-- Every output `h` has the type of the maps of `κ`. -/
   outputTy : ∀ ty, (h, ty) ∈ proc.header.outputs.toList → ty = heapTy κ.K κ.V
-  /-- No parameter is named after the `old` snapshot of an inout parameter. -/
+  /-- No parameter is the `old` name of an input or in-out parameter. -/
   oldFresh : proc.header.oldNamesFresh
   /-- A structured body does not modify `old h`. -/
   keepsOld : ∀ bss b, proc.body = .structured bss b →
@@ -1125,7 +1126,7 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
       Expression.eval ρ.factory (withHeapMaps κ h ρ m₁ m₁).store
         (readAtEntry m olds (joinClauses s!"{procName}_requires_0" m reqs).2.expr) =
           some (HasBool.ttVal ρ.factory) := by
-  obtain ⟨hpre, hfac, hold, hin, hout⟩ := hpre
+  obtain ⟨hpre, hfac, hold, hin, hout, hscope⟩ := hpre
   have hne : CoreIdent.mkOld h.name ≠ h := (CoreIdent.ne_mkOld h).symm
   have hτg : (heapTy κ.K κ.V).IsGround := Core.keyMapTy_isGround κ.keyGround κ.ground
   have hτv : ∀ f : Expression.Factory,
@@ -1139,7 +1140,7 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
       (joinClauses s!"{procName}_requires_0" m reqs).2.expr.freeVars := fun ty hy => by
     simpa using List.all_eq_true.mp hcl.preNoOld _ hy
   -- The parameters other than `h` are not `old h`, nor read off it.
-  have hoFresh := hwf.oldFresh h hwf.inout
+  have hoFresh := hwf.oldFresh.inout h hwf.inout
   have hinKey : ∀ {id ty}, (id, ty) ∈ proc.header.inputs.toList →
       id ∈ ListMap.keys proc.header.inputs := ListMap.mem_keys_of_mem_toList
   have houtKey : ∀ {id ty}, (id, ty) ∈ proc.header.outputs.toList →
@@ -1184,7 +1185,7 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
     have hxo : x ≠ CoreIdent.mkOld h.name := fun he =>
       hoFresh (by rw [← he]; exact List.mem_append_left _ (hinoutKey x hxin))
     have hox : CoreIdent.mkOld x.name ≠ h := fun he =>
-      hwf.oldFresh x hxin (by rw [he]; exact List.mem_append_left _ hhKey)
+      hwf.oldFresh.inout x hxin (by rw [he]; exact List.mem_append_left _ hhKey)
     have hoxo : CoreIdent.mkOld x.name ≠ CoreIdent.mkOld h.name := fun he => hxh (by
       have := CoreIdent.mkOld_injective he
       cases x; cases h; simp_all)
@@ -1195,7 +1196,7 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
     rw [hv]
     exact Core.eval_fvar ρ.factory ((withHeapMaps_store_of_ne hox hoxo).trans hρo)
       (hwfs _ _ hρo)
-  refine ⟨mvE, m₁, m₂, hw, hs, ⟨?_, hfac, ?_, ?_, ?_⟩, hPe'⟩
+  refine ⟨mvE, m₁, m₂, hw, hs, ⟨?_, hfac, ?_, ?_, ?_, ?_⟩, hPe'⟩
   · intro l c hmem _
     simp only [fragmentSpec, ListMap.toList, List.mem_singleton] at hmem
     refine .inl ⟨hfac, ?_⟩
@@ -1206,7 +1207,7 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
     by_cases hidh : id = h
     · subst hidh; rw [withHeapMaps_store_old hne, withHeapMaps_store_self]
     · have hidIn := hinoutKey id hid
-      have hoid := hwf.oldFresh id hid
+      have hoid := hwf.oldFresh.inout id hid
       rw [withHeapMaps_store_of_ne
           (fun he => hoid (by rw [he]; exact List.mem_append_left _ hhKey))
           (fun he => hidh (by
@@ -1231,6 +1232,12 @@ private theorem fragEntry_of_contractPre {F : Lambda.Factory CoreLParams} {κ : 
     · rw [withHeapMaps_store_of_ne hidh
         (fun he => hoFresh (by rw [← he]; exact List.mem_append_right _ (houtKey hmem)))]
       exact hout id ty hmem
+  · refine Hoare.Procedure.entryScopeAsPredicate.of_isSome hscope fun x hx => ?_
+    by_cases hxh : x = h
+    · exact .inr (hxh ▸ Core.Procedure.mem_entryScope_of_input hhKey)
+    by_cases hxo : x = CoreIdent.mkOld h.name
+    · exact .inr (hxo ▸ Core.Procedure.mkOld_mem_entryScope hwf.inout)
+    · exact .inl (by rwa [withHeapMaps_store_of_ne hxh hxo] at hx)
 
 /-- **The exit of a separation specification.**  Where the fragment postcondition holds with
     `h` holding `mF` and `old h` holding `m₀`, whose heap is the entry fragment's, the
@@ -1409,7 +1416,7 @@ theorem Procedure.contractTripleTotal_of_contractSepTripleTotal {p : Core.Progra
   obtain ⟨hspec, hwf⟩ := hinst proc₀ hfind tys proc hi
   have hoh : ∀ p ∈ olds, p.1 ≠ h := fun p hp => (hwf.oldsInout p hp).2
   have hhOld : ∀ p ∈ olds, h ≠ CoreIdent.mkOld p.1.name := fun p hp he =>
-    hwf.oldFresh _ (hwf.oldsInout p hp).1 (he ▸ List.mem_append_left _
+    hwf.oldFresh.inout _ (hwf.oldsInout p hp).1 (he ▸ List.mem_append_left _
       ((proc.header.mem_keys_getInoutParams h).1 hwf.inout).1)
   refine ⟨hct, ?_⟩
   cases hb : proc.body with
@@ -1493,7 +1500,7 @@ theorem Procedure.contractTriple_of_contractSepTriple {p : Core.Program}
   obtain ⟨hspec, hwf⟩ := hinst proc₀ hfind tys proc hi
   have hoh : ∀ p ∈ olds, p.1 ≠ h := fun p hp => (hwf.oldsInout p hp).2
   have hhOld : ∀ p ∈ olds, h ≠ CoreIdent.mkOld p.1.name := fun p hp he =>
-    hwf.oldFresh _ (hwf.oldsInout p hp).1 (he ▸ List.mem_append_left _
+    hwf.oldFresh.inout _ (hwf.oldsInout p hp).1 (he ▸ List.mem_append_left _
       ((proc.header.mem_keys_getInoutParams h).1 hwf.inout).1)
   refine ⟨hct, ?_⟩
   cases hb : proc.body with

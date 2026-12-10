@@ -46,6 +46,7 @@ public import Strata.Languages.Core.StatementSemantics
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import all Strata.DL.Imperative.StmtCFGCallSemantics
 import Strata.Util.ListUtilsProps
+import Strata.Util.ListMapProps
 import Strata.Languages.Core.FactoryProps
 
 /-! ## Properties of the typechecker spec and of well-typedness
@@ -93,7 +94,16 @@ Further key results:
   known annotations stay known in a context with more (or the same) registered types, and after
   rewriting the annotations by a map that keeps known instances known.
 * `storeHasTyping_of_equiv`, `storeFresh_of_equiv`: stores conform to equivalent scopes alike.
-  `callEntry_storeFresh`: the frame a call builds is fresh for the scopes of its callee's body.
+  `storeHasTyping_procBodyScopes`, `storeFresh_procBodyScopes`: an entry store binding the
+  formals at their types conforms to the scopes of the procedure's body, and a store
+  binding only a procedure's entry scope is fresh for them, so the frame a call builds is
+  (`callEntry_storeFresh`).
+* `ScopesMono.of_storeHasTyping`, `ScopesMono.agree`, `StatementWellTyped.scopesMono`: scopes a
+  store conforms to declare monotypes, agree with `TypeScopes.monoType?`, and stay so after a
+  typed statement. `StatementWellTyped.block_body`, `.ite_branches`, `.loop_body`: the parts of
+  a typed statement are typed.
+* `ProcWellTyped.wf_withAbstractBody`: a well-typed procedure with its body dropped is well
+  formed (`WF.WFProcedureProp`) over global scopes that bind no variable.
   `TypeScopes.storeFresh_instVarTyping`: instantiating the scopes does not change which
   variables are declared.
 * `Expression.hasType_annotationTyping_of_hasTypeA`, `ExprWellTyped.hasType_annotationTyping`
@@ -1466,6 +1476,51 @@ private theorem ExprWellTyped.getFvars_inScope {C : LContext CoreLParams} {ts : 
   rw [he.2.2.fvarsDeclared x' τ hfree]
   rfl
 
+/-! ### What a typed contract reads -/
+
+/-- **A well-typed procedure with its body dropped is well formed** (`WF.WFProcedureProp`),
+    over global scopes that bind no variable: its preconditions read only inputs, and its
+    postconditions only formals and `old` copies of in-out formals, as they are typed in the
+    scopes of these names. -/
+theorem ProcWellTyped.wf_withAbstractBody {P P' : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {proc : Procedure} (h : ProcWellTyped P C ts proc)
+    (hts : ∀ x, ts.find? x = none) : WF.WFProcedureProp P' { proc with body := .abstract } := by
+  have hval : ∀ (l : ListMap CoreLabel Procedure.Check) c, c ∈ l.toList → c.2 ∈ l.values :=
+    fun l c hc => by rw [ListMap.values_eq_map_snd]; exact List.mem_map_of_mem hc
+  have hpre : ∀ c ∈ proc.spec.preconditions.toList,
+      ∀ x ∈ HasFvars.getFvars (P := Expression) c.2.expr, x ∈ proc.header.inputs.keys := by
+    intro c hc x hx
+    have hsome := ExprWellTyped.getFvars_inScope
+      (h.preconditionsTyped c.2 (hval _ c hc)) x hx
+    simp only [procInputScopes, HMaps.find?_push, hts, Option.or_none] at hsome
+    refine Classical.byContradiction fun hni => ?_
+    rw [formalsScope_find?_of_not_mem _ hni] at hsome
+    exact Bool.false_ne_true hsome
+  have hpost : ∀ c ∈ proc.spec.postconditions.toList,
+      ∀ x ∈ HasFvars.getFvars (P := Expression) c.2.expr,
+        x ∈ proc.header.inputs.keys ++ proc.header.outputs.keys ∨
+          ∃ g ∈ proc.header.getInoutParams.keys, x = CoreIdent.mkOld g.name := by
+    intro c hc x hx
+    obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (ExprWellTyped.getFvars_inScope
+      (h.postconditionsTyped c.2 (hval _ c hc)) x hx)
+    rcases procBodyScopes_find?_some (hts x) h.inputsNodup h.outputsNodup hty with
+      ⟨t, hm, -⟩ | ⟨-, t, hm, -⟩ | ⟨-, -, g, t, hm, rfl, -⟩
+    · exact .inl (List.mem_append_left _ (ListMap.mem_keys_of_mem_toList hm))
+    · exact .inl (List.mem_append_right _ (ListMap.mem_keys_of_mem_toList hm))
+    · exact .inr ⟨g, ListMap.mem_keys_of_mem_toList hm, rfl⟩
+  refine
+    { wfstmts := fun _ _ h' => nomatch h'
+      wfloclnd := fun _ _ h' => nomatch h'
+      inputsNodup := h.inputsNodup
+      outputsNodup := h.outputsNodup
+      oldNamesFresh := h.oldNamesFresh
+      wfspec := ⟨List.Forall_mem_iff.2 fun c hc => ?_, List.Forall_mem_iff.2 fun c hc => ?_⟩
+      bodyExitsCovered := fun _ _ h' => nomatch h'
+      wfcfg := fun _ _ h' => nomatch h'
+      writesAllowed := fun _ h' => absurd h' List.not_mem_nil }
+  · exact { fvarsFormals := fun x hx => List.mem_append_left _ (hpre c hc x hx) }
+  · exact { fvarsFormalsOrOld := hpost c hc }
+
 /-- A well-typed command reads and writes only variables in scope and declares only variables out
     of scope; its end scopes hold exactly the variables of its start scopes and those it
     declares. -/
@@ -2072,7 +2127,7 @@ mutual
 /-- `StatementsWellTyped.entry_wf` for one statement; also, the scopes it ends in bind the
     variables of `ts` and those it defines in them, at the types `Γ` extended by its definitions
     gives. -/
-private theorem StatementWellTyped.entry_wf {P : Program} {C : LContext CoreLParams}
+theorem StatementWellTyped.entry_wf {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
     (h : StatementWellTyped P C ts L s ts') (f : LMonoTy → LMonoTy)
     {D df : Expression.Ident → Bool} {Γ : VarTyping Expression}
@@ -2320,34 +2375,147 @@ theorem ScopesAnnotAgree.annotates {C : LContext CoreLParams} {ts : TypeScopes}
     obtain ⟨rfl, rfl⟩ := hya
     exact hag _ _ (h.fvarsDeclared _ _ hy)
 
-/-- The frame a call builds binds only the formals of its callee and the `old` copies of its
-    in-out formals: it is fresh for the scopes of the callee's body over global scopes. -/
+/-- An entry store of values that binds each formal of `proc` to a value of its type and the
+    `old` copy of each in-out formal to the formal's value conforms to the scopes of the body of
+    `proc` over global scopes that bind nothing. The three premises are the input, output and
+    `old` conditions of `Procedure.contractPre` (`inputAsPredicate`, `outputAsPredicate`,
+    `oldInoutAsPredicate`), unfolded so that this file does not depend on the Hoare layer. -/
+theorem storeHasTyping_procBodyScopes {ts0 : TypeScopes} {proc : Procedure}
+    {ρ : Imperative.Env Expression} (hts0 : ∀ x, ts0.find? x = none)
+    (hin : proc.header.inputs.keys.Nodup) (hout : proc.header.outputs.keys.Nodup)
+    (hwfs : WellFormedStore ρ.store ρ.factory)
+    (hI : ∀ id ty, (id, ty) ∈ proc.header.inputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hO : ∀ id ty, (id, ty) ∈ proc.header.outputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hOld : ∀ id ∈ ListMap.keys proc.header.getInoutParams,
+      ρ.store (CoreIdent.mkOld id.name) = ρ.store id) :
+    StoreHasTyping ρ.factory ρ.store (procBodyScopes ts0 proc).find? := by
+  intro x ty hx
+  have hval : ∀ (y : Expression.Ident) t, ρ.store x = ρ.store y →
+      (∃ v, ρ.store y = some v ∧ v.sort.toMonoTy = t) →
+      ∃ v, ρ.store x = some v ∧ HasVal.valueOfTy ρ.factory v (.forAll [] t) := by
+    rintro y t hxy ⟨v, hv, hvt⟩
+    rw [← hxy] at hv
+    refine ⟨v, hv, hwfs x v hv, ?_⟩
+    simp only [Lambda.LTy.toMonoType?_forAll_nil, Option.some.injEq]
+    exact hvt.symm
+  rcases procBodyScopes_find?_some (hts0 x) hin hout hx with
+    ⟨t, hm, rfl⟩ | ⟨-, t, hm, rfl⟩ | ⟨-, -, g, t, hg, rfl, rfl⟩
+  · exact hval x t rfl (hI x t hm)
+  · exact hval x t rfl (hO x t hm)
+  · -- The `old` copy of an in-out formal holds the formal's value.
+    have hgin : (g, t) ∈ proc.header.inputs.toList :=
+      (List.filter_sublist (l := proc.header.inputs.toList)).subset hg
+    have hgk : g ∈ ListMap.keys proc.header.getInoutParams := by
+      rw [ListMap.keys_eq_map_fst]
+      exact List.mem_map_of_mem hg
+    exact hval g t (hOld g hgk) (hI g t hgin)
+
+/-- A store that binds only the entry scope of `proc` (its formals and the `old` copies of its
+    in-out formals) binds nothing outside the scopes of the body of `proc`. -/
+theorem storeFresh_procBodyScopes {σ : CoreStore} {proc : Procedure} (ts0 : TypeScopes)
+    (hD : σ.DomIn proc.entryScope) : StoreFresh σ (TypeSpec.procBodyScopes ts0 proc).find? := by
+  intro x hx
+  obtain ⟨hI, hO, hOld⟩ := TypeSpec.procBodyScopes_find?_none hx
+  cases hs : σ x with
+  | none => rfl
+  | some _ =>
+    have hm := hD x (by simp [hs])
+    rw [Procedure.entryScope_eq] at hm
+    simp only [List.mem_append, List.mem_map] at hm
+    rcases hm with (h | h) | ⟨g, hg, hgx⟩
+    · exact absurd h hI
+    · exact absurd h hO
+    · exact absurd hgx.symm (hOld g hg)
+
+/-- The frame a call builds is fresh for the scopes of the callee's body over global scopes. -/
 theorem callEntry_storeFresh {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
     {args : List (CallArg Expression)} (ts0 : TypeScopes)
     (hent : CallEntry fac σ q args σAO) :
-    StoreFresh σAO (TypeSpec.procBodyScopes ts0 q).find? := by
-  obtain ⟨inputVals, outOnlyVals, -, -, σA, σIO, hinitA, hinitIO, hAO⟩ := hent
-  have hinitA' : InitStates emptyStore q.header.inputs.keys inputVals σA := hinitA
-  have hinitIO' : InitStates σA (q.header.outputs.keys.filter
-      (fun x => !q.header.inputs.keys.contains x)) outOnlyVals σIO := hinitIO
-  have hG : Calls.inoutParams (P := Expression) q.header = q.header.getInoutParams.keys :=
-    (Procedure.Header.keys_getInoutParams q.header).symm
-  intro x hx
-  obtain ⟨hxI, hxO, hxold⟩ := TypeSpec.procBodyScopes_find?_none hx
-  rw [hAO]
-  unfold Calls.withOldSnapshots
-  cases hf : (Calls.inoutParams (P := Expression) q.header).find?
-      (fun g => HasOldIdent.mkOld g == x) with
-  | some g =>
-    exfalso
-    have hp0 := List.find?_some hf
-    exact hxold g (hG ▸ List.mem_of_find?_eq_some hf) (beq_iff_eq.1 hp0).symm
-  | none =>
-    have hIO : σIO x = σA x :=
-      InitStates.eq_of_not_mem hinitIO' (fun hm => hxO (List.mem_filter.1 hm).1)
-    show σIO x = none
-    rw [hIO, InitStates.eq_of_not_mem hinitA' hxI]
-    rfl
+    StoreFresh σAO (TypeSpec.procBodyScopes ts0 q).find? :=
+  storeFresh_procBodyScopes ts0 hent.domIn_entryScope
+
+/-! ### Scopes of monotypes, and the parts of typed statements -/
+
+/-- Every type the scopes `ts` declare is a monotype. -/
+@[expose] def ScopesMono (ts : TypeScopes) : Prop :=
+  ∀ x ty, ts.find? x = some ty → ∃ T, ty = .forAll [] T
+
+/-- Scopes of monotypes agree with their monotypes. -/
+theorem ScopesMono.agree {ts : TypeScopes} (hm : ScopesMono ts) :
+    ∀ x ty, ts.find? x = some ty → Expression.liftTy ts.monoType? x = some ty := by
+  intro x ty hf
+  obtain ⟨T, rfl⟩ := hm x ty hf
+  simp [Expression.liftTy, TypeScopes.monoType?, hf, LTy.toMonoType?]
+
+/-- Scopes equivalent to scopes of monotypes declare monotypes. -/
+theorem ScopesMono.of_equiv {ts ts' : TypeScopes}
+    (heq : Strata.Util.HMaps.Equiv ts' ts) (hm : ScopesMono ts) : ScopesMono ts' :=
+  fun x ty h => hm x ty ((Strata.Util.HMaps.Equiv.find? heq x).symm.trans h)
+
+/-- Scopes that a store conforms to declare monotypes, as no value has a polymorphic type. -/
+theorem ScopesMono.of_storeHasTyping {F : Expression.Factory} {σ : CoreStore} {ts : TypeScopes}
+    (h : StoreHasTyping F σ ts.find?) : ScopesMono ts := fun x ty hf => by
+  obtain ⟨v, -, -, hmono⟩ := h x ty hf
+  match ty, hmono with
+  | .forAll [] T, _ => exact ⟨T, rfl⟩
+  | .forAll (_ :: _) T, hmono => simp [LTy.toMonoType?] at hmono
+
+/-- A statement typed in scopes of monotypes ends in scopes of monotypes. -/
+theorem StatementWellTyped.scopesMono {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {s : Statement}
+    (h : StatementWellTyped P C ts L s ts') (hm : ScopesMono ts) : ScopesMono ts' := by
+  cases h with
+  | cmd _ _ c _ hc =>
+    cases hc with
+    | cmd _ _ hc0 =>
+      cases hc0 with
+      | init_det x _ _ mty _ _ _ _ _ _ _ heq | init_nondet x _ mty _ _ _ _ _ heq =>
+        refine ScopesMono.of_equiv heq fun y ty hy => ?_
+        by_cases hyx : y = x
+        · subst hyx
+          rw [Strata.Util.HMaps.find?_insert_self] at hy
+          cases hy
+          exact ⟨_, rfl⟩
+        · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx] at hy
+          exact hm y ty hy
+      | set_det _ _ _ _ _ _ _ heq | set_nondet _ _ _ _ _ heq | assert _ _ _ _ _ heq
+      | assume _ _ _ _ _ heq | cover _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+    | call _ _ _ _ _ _ _ _ _ _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+  | block _ _ _ _ _ _ _ _ _ heq | ite_det _ _ _ _ _ _ _ _ _ _ _ _ heq
+  | ite_nondet _ _ _ _ _ _ _ _ _ _ heq | loop _ _ _ _ _ _ _ _ _ _ _ _ _ heq
+  | exit _ _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+
+/-- The body of a typed block is typed with its label enclosing. -/
+theorem StatementWellTyped.block_body {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {l : String} {b : Statements}
+    {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.block l b md) ts') :
+    ∃ ts_b, StatementsWellTyped P C ts (l :: L) b ts_b := by
+  cases h with
+  | block _ _ _ _ _ _ _ _ hb _ => exact ⟨_, hb⟩
+
+/-- The branches of a typed conditional are typed. -/
+theorem StatementWellTyped.ite_branches {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {g : ExprOrNondet Expression}
+    {t e : Statements} {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.ite g t e md) ts') :
+    (∃ ts_t, StatementsWellTyped P C ts L t ts_t) ∧
+      ∃ ts_e, StatementsWellTyped P C ts L e ts_e := by
+  cases h with
+  | ite_det _ _ _ _ _ _ _ _ _ _ ht he _ => exact ⟨⟨_, ht⟩, _, he⟩
+  | ite_nondet _ _ _ _ _ _ _ _ ht he _ => exact ⟨⟨_, ht⟩, _, he⟩
+
+/-- The body of a typed loop is typed. -/
+theorem StatementWellTyped.loop_body {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {g : ExprOrNondet Expression}
+    {m : Option Expression.Expr} {inv : List (String × Expression.Expr)} {b : Statements}
+    {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.loop g m inv b md) ts') :
+    ∃ ts_b, StatementsWellTyped P C ts L b ts_b := by
+  cases h with
+  | loop _ _ _ _ _ _ _ _ _ _ _ _ hb _ => exact ⟨_, hb⟩
 
 section
 

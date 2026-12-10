@@ -83,6 +83,10 @@ Key results:
   `Transform.typedInputExprs_getElem?`, `Transform.typedInputArgExpr_fvars`;
   `callEntry_output_slot` (an output formal holds the value of the result variable at its
   position) and `typedInputExprs_length` (one input expression per input formal).
+  `CallEntry.domIn_entryScope`: the frame binds only the callee's entry scope, whose members
+  `Procedure.mem_entryScope_of_input`, `Procedure.mem_entryScope_of_output` and
+  `Procedure.mkOld_mem_entryScope` name, and which depends only on the header
+  (`Procedure.entryScope_of_header_eq`, `Procedure.entryScope_eq_of_keys`).
 - `Procedure.Spec.updateCheckExprs_map` — replacing the expressions of checks by their images.
 -/
 
@@ -97,6 +101,19 @@ theorem Procedure.Header.keys_getInoutParams (h : Procedure.Header) :
     ListMap.keys h.getInoutParams = Imperative.Calls.inoutParams (P := Expression) h :=
   listMap_keys_filter _ _
 
+/-- A name is an in-out parameter exactly when it is both an input and an output. -/
+theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : CoreIdent) :
+    g ∈ h.getInoutParams.keys ↔ g ∈ h.inputs.keys ∧ g ∈ h.outputs.keys := by
+  unfold Procedure.Header.getInoutParams Core.getInoutParams
+  rw [listMap_keys_filter _ h.inputs]
+  simp only [List.mem_filter, List.contains_iff_mem]
+
+/-- No input or output of a header whose `old` names are fresh is the `old` name of one of its
+    in-out parameters. -/
+theorem Procedure.Header.oldNamesFresh.inout {h : Procedure.Header} (hf : h.oldNamesFresh) :
+    ∀ g ∈ h.getInoutParams.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys :=
+  fun g hg => hf g ((Procedure.Header.mem_keys_getInoutParams h g).1 hg).1
+
 /-- Saving `old` copies of the in-out parameters of a procedure whose inputs and outputs are not
     named like such copies leaves every input and output slot unchanged. -/
 theorem Procedure.withOldSnapshots_inoutParams_eq {p : Procedure}
@@ -110,17 +127,10 @@ theorem Procedure.withOldSnapshots_inoutParams_eq {p : Procedure}
   have hg1 : g ∈ p.header.getInoutParams.keys := by
     rw [Procedure.Header.keys_getInoutParams]
     exact hg
-  refine hold g hg1 ?_
+  refine hold.inout g hg1 ?_
   have hgz' : CoreIdent.mkOld g.name = z := hgz
   rw [hgz']
   exact hz
-
-/-- A name is an in-out parameter exactly when it is both an input and an output. -/
-theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : CoreIdent) :
-    g ∈ h.getInoutParams.keys ↔ g ∈ h.inputs.keys ∧ g ∈ h.outputs.keys := by
-  unfold Procedure.Header.getInoutParams Core.getInoutParams
-  rw [listMap_keys_filter _ h.inputs]
-  simp only [List.mem_filter, List.contains_iff_mem]
 
 /-- A procedure's entry scope lists its inputs, its outputs, then `old x` for each in-out
     parameter `x`. -/
@@ -141,6 +151,36 @@ theorem Procedure.mem_entryScope (proc : Procedure) (x : CoreIdent) :
         x = CoreIdent.mkOld y.name := by
   rw [Procedure.entryScope_eq, List.mem_append, List.mem_append, List.mem_map]
   simp only [Procedure.Header.mem_keys_getInoutParams, eq_comm (a := x)]
+
+/-- Procedures with the same header have the same entry scope. -/
+theorem Procedure.entryScope_of_header_eq {p q : Procedure} (h : p.header = q.header) :
+    p.entryScope = q.entryScope := by
+  simp [Procedure.entryScope, Procedure.paramTys, h]
+
+/-- Procedures whose inputs, outputs and in-out parameters have the same names have the same
+    entry scope. -/
+theorem Procedure.entryScope_eq_of_keys {p q : Procedure}
+    (hi : ListMap.keys p.header.inputs = ListMap.keys q.header.inputs)
+    (ho : ListMap.keys p.header.outputs = ListMap.keys q.header.outputs)
+    (hio : ListMap.keys p.header.getInoutParams = ListMap.keys q.header.getInoutParams) :
+    p.entryScope = q.entryScope := by
+  rw [Procedure.entryScope_eq, Procedure.entryScope_eq, hi, ho, hio]
+
+/-- An input of a procedure is in its entry scope. -/
+theorem Procedure.mem_entryScope_of_input {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.inputs) : x ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2 (.inl (.inl h))
+
+/-- An output of a procedure is in its entry scope. -/
+theorem Procedure.mem_entryScope_of_output {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.outputs) : x ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2 (.inl (.inr h))
+
+/-- The `old` copy of an in-out parameter of a procedure is in its entry scope. -/
+theorem Procedure.mkOld_mem_entryScope {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.getInoutParams) : CoreIdent.mkOld x.name ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2
+    (.inr ⟨x, (Procedure.Header.mem_keys_getInoutParams _ x).1 h, rfl⟩)
 
 /-- The keys of Core's output-only formals are the generic `Calls.outputOnlyParams`. -/
 theorem Procedure.Header.keys_getOutputOnlyParams (h : Procedure.Header) :
@@ -573,18 +613,16 @@ theorem Procedure.instantiateTypes_keys {proc inst : Procedure} {tys : List Expr
   obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
   exact ⟨ListMap.keys_map_values _ _, ListMap.keys_map_values _ _⟩
 
-/-- No parameter of an instance of a procedure is named like the saved starting value of an
-    in-out parameter when none of the procedure's is. -/
+/-- No parameter of an instance of a procedure is the `old` name of one of its input or in-out
+    parameters when none of the procedure's is. -/
 theorem Procedure.instantiateTypes_oldNamesFresh {proc inst : Procedure}
     {tys : List Expression.Ty} (h : proc.instantiateTypes tys = some inst)
     (hold : proc.header.oldNamesFresh) : inst.header.oldNamesFresh := by
   obtain ⟨hin, hout⟩ := Procedure.instantiateTypes_keys h
   intro g hg
-  have hg' : g ∈ proc.header.getInoutParams.keys := by
-    rw [Procedure.Header.mem_keys_getInoutParams] at hg ⊢
-    rwa [hin, hout] at hg
   rw [hin, hout]
-  exact hold g hg'
+  rw [hin] at hg
+  exact hold g hg
 
 /-- A procedure has an instance at `tys` only if it has no type parameters, or `tys` has as many
     types as the procedure has type parameters. -/
@@ -1197,6 +1235,36 @@ section CallEntry
 open Imperative Transform
 
 /-! ## The callee's entry frame of a call -/
+
+/-- The frame a call builds binds only the entry scope of its callee: its formals and the `old`
+    copies of its in-out formals. -/
+theorem CallEntry.domIn_entryScope {fac : Expression.Factory} {σ σAO : CoreStore}
+    {q : Procedure} {args : List (CallArg Expression)} (hent : CallEntry fac σ q args σAO) :
+    σAO.DomIn q.entryScope := by
+  obtain ⟨inputVals, outOnlyVals, -, -, σA, σIO, hinitA, hinitIO, hAO⟩ := hent
+  have hinitA' : InitStates emptyStore q.header.inputs.keys inputVals σA := hinitA
+  have hinitIO' : InitStates σA (q.header.outputs.keys.filter
+      (fun x => !q.header.inputs.keys.contains x)) outOnlyVals σIO := hinitIO
+  have hG : Calls.inoutParams (P := Expression) q.header = q.header.getInoutParams.keys :=
+    (Procedure.Header.keys_getInoutParams q.header).symm
+  intro x hx
+  refine Classical.byContradiction fun hxs => ?_
+  rw [Procedure.entryScope_eq] at hxs
+  simp only [List.mem_append, List.mem_map, not_or, not_exists, not_and] at hxs
+  obtain ⟨⟨hxI, hxO⟩, hxold⟩ := hxs
+  rw [hAO] at hx
+  unfold Calls.withOldSnapshots at hx
+  cases hf : (Calls.inoutParams (P := Expression) q.header).find?
+      (fun g => HasOldIdent.mkOld g == x) with
+  | some g =>
+    have hp0 := List.find?_some hf
+    exact hxold g (hG ▸ List.mem_of_find?_eq_some hf) (beq_iff_eq.1 hp0)
+  | none =>
+    rw [hf] at hx
+    have hIO : σIO x = σA x :=
+      InitStates.eq_of_not_mem hinitIO' (fun hm => hxO (List.mem_filter.1 hm).1)
+    simp only [hIO, InitStates.eq_of_not_mem hinitA' hxI] at hx
+    cases hx
 
 /-- The parts of a call's entry: the values of its input expressions, and the frame they and the
     caller's `out` variables build. -/

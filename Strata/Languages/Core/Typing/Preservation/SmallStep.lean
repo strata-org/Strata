@@ -30,7 +30,8 @@ configuration, whatever the procedure table is.
 Key results:
 * `ConfigWellTyped`: the typing of configurations.
 * `coreStep_preserves_configWellTyped`, `coreStepStar_preserves_configWellTyped`: one step and
-  every run preserve it.
+  every run preserve it. `ConfigWellTyped.nextCmd`: the command a well-typed configuration is
+  about to run (`NextCmd`) is typed in scopes its store conforms to and binds nothing outside.
 * `CmdExtWellTyped.preserves_storeHasTyping`: a well-typed command keeps a store conforming to
   its scopes, whatever else the store binds.
 * `reachable_configs_wellTyped`: every configuration reachable from the start of a well-typed
@@ -454,6 +455,30 @@ theorem coreStepStar_preserves_configWellTyped {π : String → Option Procedure
   | refl => exact fun hty => hty
   | step _ _ _ _ _ hstep _ ih =>
     exact fun hty => ih (coreStep_preserves_configWellTyped hstep hty)
+
+/-- The command a well-typed configuration is about to run is typed in scopes that its store
+    conforms to and binds nothing outside of, and is ground. -/
+theorem ConfigWellTyped.nextCmd {P : Program} {F : Expression.Factory} {L : List String}
+    {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
+    {c : Command} {σ : CoreStore}
+    (h : ConfigWellTyped P F Subst.empty L cfg C' ts' tsf) (hn : NextCmd cfg c σ) :
+    ∃ C₁ ts₁ ts₂, CmdExtWellTyped C₁ P ts₁ c ts₂ ∧ StoreHasTyping F σ ts₁.find? ∧
+      StoreFresh σ ts₁.find? ∧ Statement.Ground (.cmd c) := by
+  induction hn generalizing L C' ts' tsf with
+  | here =>
+    cases h with
+    | stmt hfac hmap hstore hfresh _ hgr hstmt =>
+      rw [Statement.mapStmtTys_subst_empty] at hmap
+      subst hmap
+      cases hstmt with
+      | cmd _ _ _ _ hc =>
+        exact ⟨_, _, _, hc, TypeScopes.instVarTyping_empty _ ▸ hstore, hfresh, hgr⟩
+  | seq _ ih =>
+    cases h with
+    | seq hinner _ _ _ _ => exact ih hinner
+  | block _ ih =>
+    cases h with
+    | block _ _ _ _ _ hinner _ => exact ih hinner
 
 /-- The configuration after the first step of a well-typed structured body is well typed. The
     step enters the body in a block labeled `""` that keeps the entry store as its parent store.

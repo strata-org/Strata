@@ -321,7 +321,8 @@ structure ProcWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScope
     (proc : Procedure) : Prop where
   inputsNodup : proc.header.inputs.keys.Nodup
   outputsNodup : proc.header.outputs.keys.Nodup
-  /-- No parameter is named like the saved starting value of an in-out parameter. -/
+  /-- No parameter is the `old` name of an input or in-out parameter
+      (`Procedure.Header.oldNamesFresh`). -/
   oldNamesFresh : proc.header.oldNamesFresh
   /-- An in-out parameter has one type: its output type is its input type. -/
   inoutTypesEqual : proc.header.inoutTypesEqual

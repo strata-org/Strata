@@ -56,8 +56,8 @@ body reads, writes and declares.
 
 `Procedure.typeCheckIn_inputsNodup`: a procedure that passes `Procedure.typeCheckIn` has
 distinct input names; `Procedure.typeCheckIn_oldNamesFresh`: it satisfies
-`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x` (the proposition
-of `WF.WFProcedureProp.ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
+`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x`
+(`Procedure.typeCheck_ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
 -/
 
 public section
@@ -317,12 +317,12 @@ theorem typeCheckCore_ioNotOld
   elim_err h with _ hold
   exact checkParamNames_ioNotOld hold
 
-/-- A procedure that passes the checker proper (`typeCheckCore`) has no parameter named
-    `old g` for an in-out parameter `g`. -/
+/-- No parameter of a procedure that passes the checker proper (`typeCheckCore`) is the `old`
+    name of an input or in-out parameter. -/
 theorem typeCheckCore_oldNamesFresh
     (h : typeCheckCore scope progSigs C Env p proc md tyNames = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckCore_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckCore_ioNotOld h _ hm g.name rfl
 
 /-- A procedure `typeCheckIn` accepts passes the checker proper (`typeCheckCore`) after its
     reserved type parameters are renamed, with rigid constants avoiding the type names the
@@ -360,22 +360,21 @@ private theorem typeCheckIn_ioNotOld (h : typeCheckIn scope progSigs C Env p pro
   rw [← (renameReservedTypeArgs_keys _ proc _).1, ← (renameReservedTypeArgs_keys _ proc _).2]
   exact typeCheckCore_ioNotOld (typeCheckIn_core_ok h)
 
-/-- A procedure `typeCheckIn` accepts has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure `typeCheckIn` accepts is the `old` name of an input or in-out
+    parameter. -/
 theorem typeCheckIn_oldNamesFresh (h : typeCheckIn scope progSigs C Env p proc md = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckIn_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckIn_ioNotOld h _ hm g.name rfl
 
-/-- No parameter of a procedure that passes type checking is named `old x`
-    (`WF.WFProcedureProp.ioNotOld`). -/
+/-- No parameter of a procedure that passes type checking is named `old x`. -/
 theorem typeCheck_ioNotOld
     (h : typeCheck C Env p proc md = .ok r) :
     ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
       ∀ x, id ≠ CoreIdent.mkOld x :=
   typeCheckIn_ioNotOld h
 
-/-- A procedure that passes type checking has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure that passes type checking is the `old` name of an input or
+    in-out parameter. -/
 theorem typeCheck_oldNamesFresh
     (h : typeCheck C Env p proc md = .ok r) : proc.header.oldNamesFresh :=
   typeCheckIn_oldNamesFresh h

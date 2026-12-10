@@ -230,10 +230,12 @@ def Procedure.isMarkedWFProc (md : Imperative.MetaData Expression) : Bool :=
 @[expose] def Procedure.Header.getInoutParams (h : Procedure.Header) : @LMonoTySignature Unit :=
   Core.getInoutParams h.inputs h.outputs
 
-/-- No input or output parameter is named `CoreIdent.mkOld g.name` for an in-out parameter `g`,
-    the name under which a call saves `g`'s starting value. -/
+/-- No input or output parameter is named `CoreIdent.mkOld g.name` for an input or in-out `g`.
+    For an in-out `g` that is the name under which a call saves `g`'s starting value; for an
+    input-only `g`, a postcondition's `old g` reads `g`'s value at the call. A parameter may be
+    named `old x` for an `x` that is neither an input nor an in-out parameter. -/
 @[expose] def Procedure.Header.oldNamesFresh (h : Procedure.Header) : Prop :=
-  ∀ g ∈ h.getInoutParams.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys
+  ∀ g ∈ h.inputs.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys
 
 /-- An in-out parameter has one type: its output type is its input type. -/
 @[expose] def Procedure.Header.inoutTypesEqual (h : Procedure.Header) : Prop :=

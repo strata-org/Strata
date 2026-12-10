@@ -617,7 +617,8 @@ private theorem bv16_call_triple
     have hvy : vy = bvV ρ₀.factory vb := Option.some.inj (hEEy.symm.trans hExb)
     rw [hbody]
     simp only [Imperative.Body.isOpaque, Bool.false_eq_true, ↓reduceIte]
-    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_,
+      Core.CallEntry.domIn_entryScope hce⟩, ?_⟩
     · intro label check hmem; rw [hNoPre] at hmem; simp at hmem
     · intro id hid; rw [hInout] at hid; simp at hid
     · intro id ty hmem
@@ -1437,7 +1438,7 @@ theorem mm_run_meets_contract :
       native_decide
     have held : ∀ x, (x, Lambda.LMonoTy.bitvec 16) ∈ mmRunProc.header.outputs.toList →
         BvHeld ρ x := fun x hx => by
-      obtain ⟨v, hv, hty⟩ := hc.2.2.2.2 x _ hx
+      obtain ⟨v, hv, hty⟩ := hc.2.2.2.2.1 x _ hx
       obtain ⟨w, hw⟩ := Lambda.SemValue.exists_ofBitVec hty
       exact ⟨w, by rw [hv, hw, hwf x v hv]⟩
     exact ⟨⟨hc.2.1, hc.2.2.1, hc.2.2.2.1⟩, held _ (by rw [houtputs]; simp),

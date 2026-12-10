@@ -62,6 +62,7 @@ theorem ρT_entry : ProcEntryEnv paramsP "t" pT tProc ρT := by
     storeValues := fun _ _ h => nomatch h
     storeDefinedAndWellTyped := ?_
     oldInoutMatchesInout := ?_
+    storeOnlyEntryScope := fun _ h => nomatch h
     preconditionsHold := ?_
     structuredBodyWF := ?_
     cfgBodyWF := ?_ }, trivial, rfl⟩

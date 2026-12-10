@@ -93,6 +93,12 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
   -- for in-out parameters.
   oldInoutMatchesInout : ∀ id ∈ ListMap.keys proc.header.getInoutParams,
     ρ.store id = ρ.store (CoreIdent.mkOld id.name)
+  /-- The store binds only the formals and the `old` copies of the inout formals
+      (`Procedure.entryScope`), as the frame a call builds does (`CallEntry.domIn_entryScope`).
+      This loses no call: Core has no global variables, so a call frame binds nothing else. If
+      globals are added, they must be admitted here and in `Procedure.entryScopeAsPredicate`.
+      -/
+  storeOnlyEntryScope : ρ.store.DomIn proc.entryScope
   -- Precondition holds in the body.
   preconditionsHold : ∀ (label : CoreLabel) (check : Procedure.Check),
     (label, check) ∈ proc.spec.preconditions.toList →

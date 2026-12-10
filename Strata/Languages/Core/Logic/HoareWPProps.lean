@@ -428,7 +428,7 @@ theorem contractTriple_of_wp (p : Core.Program) (params : InitEnvWFParams) (n : 
   refine Hoare.of_storeWF_pre _ params ?_
   refine Hoare.consequence _ params
     (Hoare.block _ params hb (postWF_of_supported bss (At.supported hQ) hdisj)) ?_ ?_
-  · rintro ρ ⟨⟨⟨hreq, hfac, hold, hin, hout⟩, hax⟩, hwf⟩
+  · rintro ρ ⟨⟨⟨hreq, hfac, hold, hin, hout, -⟩, hax⟩, hwf⟩
     refine ⟨hfac, impAll_checkFacts.mp
       (impAll_typedFacts.mp (impAll_typedFacts.mp (hvc ρ hfac hwf) hin) hout hold hax)
       fun e he => ?_⟩

@@ -463,7 +463,7 @@ private theorem copy_output {F : Lambda.Factory Core.CoreLParams} {c : Core.Proc
     {n : String} {T : Lambda.LMonoTy} (hh : c.header = copyHeader n T) {ρ : Env Core.Expression}
     (hpre : Core.Logic.Hoare.Procedure.contractPre F c ρ) :
     ∃ vr, ρ.store rId = some vr ∧ Core.Logic.Hoare.Procedure.valueHasType T vr :=
-  hpre.2.2.2.2 rId T (by rw [hh]; simp [copyHeader, ListMap.toList])
+  hpre.2.2.2.2.1 rId T (by rw [hh]; simp [copyHeader, ListMap.toList])
 
 /-- Every postcondition of a copying procedure is `r == x`. -/
 private theorem copySpec_post (n : String) (T : Lambda.LMonoTy) :
@@ -851,7 +851,7 @@ private theorem caller_values {pn : String} {cp : Core.Procedure} {T : Lambda.LM
         Core.Logic.Hoare.Procedure.valueHasType T vs) := by
   obtain ⟨⟨hpre, _⟩, hwf⟩ := h
   obtain ⟨vy, hy, hty⟩ := hpre.2.2.2.1 yId T hcaller.input
-  obtain ⟨vs, hs, hts⟩ := hpre.2.2.2.2 sId T hcaller.output
+  obtain ⟨vs, hs, hts⟩ := hpre.2.2.2.2.1 sId T hcaller.output
   exact ⟨hpre.2.1.trans hcaller.factory, ⟨vy, hy, hwf _ _ hy, hty⟩, ⟨vs, hs, hwf _ _ hs, hts⟩⟩
 
 /-- The callee entry store of a call `(y, out s)` to a procedure with the signature
@@ -926,7 +926,7 @@ private theorem callee_pre {cn : String} {tyArgs : Option (List Core.Expression.
     (hts : Core.Logic.Hoare.Procedure.valueHasType T vs) :
     Core.Logic.Hoare.Procedure.contractPre (polyAST.factoryBeforeProcedure cn) c
       ⟨entryStore vy vs, fac⟩ := by
-  refine ⟨?_, hfac.trans hc.factory.symm, ?_, ?_, ?_⟩
+  refine ⟨?_, hfac.trans hc.factory.symm, ?_, ?_, ?_, ?_⟩
   · intro label check hmem; rw [hc.spec] at hmem; simp [copySpec, ListMap.toList] at hmem
   · intro k hk; rw [hc.header] at hk
     simp [copyHeader, Core.Procedure.Header.getInoutParams, Core.getInoutParams, ListMap.keys,
@@ -941,6 +941,16 @@ private theorem callee_pre {cn : String} {tyArgs : Option (List Core.Expression.
     simp only [copyHeader, ListMap.toList, List.mem_singleton, Prod.mk.injEq] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
     exact ⟨vs, entryStore_r vy vs, hts⟩
+  · intro k hk
+    by_cases hr : k = rId
+    · subst hr
+      exact Core.Procedure.mem_entryScope_of_output (by
+        rw [hc.header]; simp [copyHeader, ListMap.keys])
+    by_cases hx : k = xId
+    · subst hx
+      exact Core.Procedure.mem_entryScope_of_input (by
+        rw [hc.header]; simp [copyHeader, ListMap.keys])
+    · simp [SemanticStore.update, hr, hx, emptyStore] at hk
 
 /-- Every run of the callee writes only its output `r`. -/
 private theorem callee_frame {cn : String} {tyArgs : Option (List Core.Expression.Ty)}
@@ -1515,7 +1525,7 @@ theorem callFirst_meets_contract_total :
       fun ρ₀ σ' w ⟨⟨hpre, _⟩, hwf⟩ hev hup => callFirst_post_of_set hpre.2.1 hwf hev hup
     obtain ⟨vx, hx, htx⟩ := hpre.2.2.2.1 xId T (by simp [callFirstProc, ListMap.toList])
     obtain ⟨vy, hy, hty⟩ := hpre.2.2.2.1 yId T (by simp [callFirstProc, ListMap.toList])
-    obtain ⟨vr, hr, htr⟩ := hpre.2.2.2.2 rId T (by simp [callFirstProc, ListMap.toList])
+    obtain ⟨vr, hr, htr⟩ := hpre.2.2.2.2.1 rId T (by simp [callFirstProc, ListMap.toList])
     have hs : vy.sort = vx.sort := Lambda.LSort.toMonoTy_injective (hty.trans htx.symm)
     subst htx
     obtain ⟨w, hev, hwtc, hws⟩ := Core.eval_app2_op_of_sort (m := Core.valueLoc)

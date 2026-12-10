@@ -148,7 +148,7 @@ theorem axiomsBeforeProcedureDecl_of_decls_all {p : Core.Program}
 
 /-- An entry satisfying `proc`'s contract precondition over `F`, in a program without axioms
     before its procedures, is an entry `triple_coreProgram` admits: over `F`, meeting the axioms,
-    and typing the formals. -/
+    typing the formals, and binding nothing else. -/
 theorem entry_of_contractPre {p : Core.Program} {F : Lambda.Factory Core.CoreLParams}
     {proc : Core.Procedure} {ss : Core.Statements}
     (hax : ∀ n ρ, Core.Specification.AxiomsBeforeProcedureDecl n p ρ) (ρ : Env Core.Expression)
@@ -158,8 +158,9 @@ theorem entry_of_contractPre {p : Core.Program} {F : Lambda.Factory Core.CoreLPa
         ∀ σ, Core.Specification.AxiomsBeforeProcedureDecl n p ⟨σ, ρ.factory⟩) ∧
       Core.Logic.Hoare.Procedure.inputAsPredicate proc ρ ∧
       Core.Logic.Hoare.Procedure.outputAsPredicate proc ρ ∧
-      Core.Logic.Hoare.Procedure.oldInoutAsPredicate proc ρ :=
-  ⟨hpre.2.1, fun n _ _ _ _ _ => hax n _, hpre.2.2.2.1, hpre.2.2.2.2, hpre.2.2.1⟩
+      Core.Logic.Hoare.Procedure.oldInoutAsPredicate proc ρ ∧
+      Core.Logic.Hoare.Procedure.entryScopeAsPredicate proc ρ :=
+  ⟨hpre.2.1, fun n _ _ _ _ _ => hax n _, hpre.2.2.2.1, hpre.2.2.2.2.1, hpre.2.2.1, hpre.2.2.2.2.2⟩
 
 /-- A postcondition "the runtime functions are `F`, and `x` holds an integer meeting `P`" on a
     variable `x` that is not a temporary of call elimination holds before the temporaries are

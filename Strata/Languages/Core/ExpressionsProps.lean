@@ -34,10 +34,9 @@ products is `true` exactly when the metadata-erased operands are equal — it ig
 not values (`eqModuloMeta_beq_iff`, `eqModuloMeta_beq_option_iff`, `eqModuloMeta_beq_prod_iff`).
 A variable reference that evaluates gives the stored value of the variable
 (`Expression.eval_mkFvar_some`).  Substituting for free variables expressions that evaluate to
-their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).
-Extending the typing `Expression.liftTy TyOf` by definitions it agrees with leaves it unchanged
-(`Expression.liftTy_extend`). A type substitution substitutes the types of the annotated
-free-variable occurrences (`Expression.typedFvars_applyTypeSubst`). -/
+their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).  A type
+substitution substitutes the types of the annotated free-variable occurrences
+(`Expression.typedFvars_applyTypeSubst`). -/
 
 namespace Core
 
@@ -239,19 +238,6 @@ theorem Expression.exists_mem_freeVars {e : Expression.Expr} {x : Expression.Ide
     rw [← Lambda.getVars_eq_freeVars_idents]; exact hx
   obtain ⟨⟨x', ty⟩, hm, rfl⟩ := List.mem_map.1 h
   exact ⟨ty, hm⟩
-
-/-- Extending `TyOf`'s typing by definitions it agrees with leaves it unchanged. -/
-theorem Expression.liftTy_extend {TyOf : Expression.Ident → Option Lambda.LMonoTy}
-    {d : List (Expression.Ident × Expression.Ty)}
-    (hd : ∀ p ∈ d, Expression.liftTy TyOf p.1 = some p.2) :
-    (Expression.liftTy TyOf).extend d = Expression.liftTy TyOf := by
-  funext y
-  simp only [VarTyping.extend]
-  split
-  · rename_i p hp
-    have hpy : p.1 = y := by simpa using List.find?_some hp
-    rw [← hpy, hd p (List.mem_of_find?_eq_some hp)]
-  · rfl
 
 section SubstTypes
 

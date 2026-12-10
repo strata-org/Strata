@@ -490,7 +490,7 @@ theorem Procedure.call_of_contract_of_extends (p : Core.Program) (params : InitE
   | @call_abstract_sem _ σO _ _ cproc _ _ _ _ σAO hcproc hab hcallentry hhavoc hcallexit =>
     obtain ⟨hcontractPre, -⟩ := hentry ρ₀ cproc _ hpre hwf hcproc hcallentry
     have hout : Procedure.outputAsPredicate cproc { store := σO, factory := ρ₀.factory } :=
-      fun id ty hmem => sortAt_of_havocVars hhavoc id ty (hcontractPre.2.2.2.2 id ty hmem)
+      fun id ty hmem => sortAt_of_havocVars hhavoc id ty (hcontractPre.2.2.2.2.1 id ty hmem)
     have hvalidA :
         Trace.AssertionsValid Expression I
           (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions) :=
@@ -666,7 +666,8 @@ theorem Procedure.contractStep_of_contract (p : Core.Program) (params : InitEnvW
         (Calls.preconditionEvents fac σAO md cproc.spec.preconditions) →
         Procedure.contractPre Fn cproc { store := σAO, factory := φ fac } := by
       intro w hw
-      refine ⟨fun label check hmem => ?_, hfac', hold, hin, hout⟩
+      refine ⟨fun label check hmem => ?_, hfac', hold, hin, hout,
+        Core.CallEntry.domIn_entryScope hcallentry⟩
       refine (Procedure.checkAsPredicate_restrictTo_iff hext hfac σAO label check).2
         fun w' => ?_
       have h := hw _ (Calls.assume_mem_assertThenAssumeEvents (assumeMd := id) hmem)
@@ -864,7 +865,7 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
         obtain ⟨σ', hcx⟩ := hcallExit ρ₀ cproc σAO σEnd bodyEvents hpre hwf hcproc hce hb
         exact ⟨σ', _, .call_sem hcproc ho hce hb hcx⟩
       · obtain ⟨σ', hcx⟩ := hcallExitOpaque ρ₀ cproc σAO hpre hwf hcproc ho hce
-        obtain ⟨⟨-, -, -, -, hout⟩, -⟩ := hentry ρ₀ cproc σAO hpre hwf hcproc hce
+        obtain ⟨⟨-, -, -, -, hout, -⟩, -⟩ := hentry ρ₀ cproc σAO hpre hwf hcproc hce
         have htyped : ∀ x ∈ ProcedureHeader.outputParams (P := Expression) cproc.header,
             ∃ v ty, σAO x = some v ∧ HasVal.valueOfTy ρ₀.factory v ty := by
           obtain ⟨ins, outs, hev, hrd, hfr⟩ := hce

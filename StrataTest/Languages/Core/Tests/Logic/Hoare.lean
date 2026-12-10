@@ -329,6 +329,21 @@ private noncomputable def xIs1Env (model : Lambda.Interp Core.Factory) :
       some (Lambda.SemValue.ofConst model.tcInterp model.opInterp (.intConst 1)) else none
     factory := boolFactory model }
 
+/-- `xIs1Env` binds only `x`, so it binds only the entry scope of a procedure whose entry scope
+    has `x`. -/
+private theorem xIs1Env_entryScope (model : Lambda.Interp Core.Factory) (proc : Core.Procedure)
+    (h : (⟨"x", ()⟩ : Core.Expression.Ident) ∈ proc.entryScope) :
+    Core.Logic.Hoare.Procedure.entryScopeAsPredicate proc (xIs1Env model) := by
+  intro n hn
+  simp only [xIs1Env] at hn
+  split at hn
+  · rename_i hx
+    obtain ⟨nm, ⟨⟩⟩ := n
+    simp only at hx
+    subst hx
+    exact h
+  · cases hn
+
 /-- `xIs1Env` holds only values of its factory.  The well-formedness conditions require
     this of any environment a run starts from. -/
 private theorem xIs1Env_storeWellDefined (model : Lambda.Interp Core.Factory) :
@@ -593,7 +608,8 @@ theorem noReq_violates_contract :
     ⟨⟨preAsPredicate_of_no_pre _ noReqProc (xIs1Env model) (by native_decide), rfl,
       oldInoutAsPredicate_of_no_inout noReqProc (xIs1Env model) (by native_decide),
       inputAsPredicate_xIs1 model noReqProc (by native_decide),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      xIs1Env_entryScope model _ (by native_decide)⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (blockWF_nil (xIs1Env model) rfl (xIs1Env_storeWellDefined model))
     (.inl (run_procBlock_nil _ (xIs1Env model) "" #[]))
@@ -667,7 +683,8 @@ theorem offByOne_violates_contract :
         (fun b hb => by simp only [List.mem_singleton] at hb; subst hb; simp [xIs1Env]), rfl,
       oldInoutAsPredicate_of_no_inout offByOneProc (xIs1Env model) (by native_decide),
       inputAsPredicate_xIs1 model offByOneProc (by native_decide),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      xIs1Env_entryScope model _ (by native_decide)⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (blockWF_nil (xIs1Env model) rfl (xIs1Env_storeWellDefined model))
     (.inl (run_procBlock_nil _ (xIs1Env model) "" #[]))
@@ -2232,7 +2249,8 @@ theorem spin_violates_contract :
       (fun id ty hmem => by
         rw [show spinProc.header.inputs.toList = [] from by native_decide] at hmem
         cases hmem),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      fun _ hn => by simp [spinEnv] at hn⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (spinEnv_blockWF model)).1 _ _ (spin_prefix model spinPgmAST.findProcByString?)
   rcases hvalid.1 trivial (someValuation _) (fun _ hc => by simp at hc) with

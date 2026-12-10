@@ -1020,7 +1020,7 @@ theorem bracketCfgSpec_tripleUnstructured (π : String → Option Procedure)
       (fun ρ' => Hoare.Procedure.contractPost F p
         { ρ' with store := Imperative.projectStore ρEntry.store ρ'.store })
       (factory := F) := by
-  rintro ρ ⟨⟨⟨hpre, hfac, hold, hin, hout⟩, hAρ⟩, rfl⟩ hg
+  rintro ρ ⟨⟨⟨hpre, hfac, hold, hin, hout, -⟩, hAρ⟩, rfl⟩ hg
   have hwf := hg.storeWellDefined
   have hpreT : ∀ w, Trace.AssumptionsHold Expression (DenoteBasedInterp F) w
       (p.spec.preconditions.toList.map fun q => .assume

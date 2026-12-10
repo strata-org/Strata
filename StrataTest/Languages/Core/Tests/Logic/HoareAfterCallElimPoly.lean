@@ -41,9 +41,8 @@ As in `HoarePolymorphicProcedure`, the procedures are spelled out as shapes over
 formals, with the metadata read off the translated program.  The facts that bind the
 type-checked program or the pass's output to them use `native_decide`, since the kernel cannot
 reduce `translateProgram`, `Core.typeCheck` or `callElim'` (see `HoareAfterCallElim`): the
-lookups, the declarations, the absence of functions, the output body and the well-formedness of
-the program.  The facts about the shapes alone (well-formedness of `Id` and `Test`, the call's
-signature, the absence of free specifications, the source body declaring no variable) are
+lookups, the declarations, the absence of functions and the output body.  The facts about the
+shapes alone (the absence of free specifications, the source body declaring no variable) are
 checked by the kernel with `decide +kernel`.
 -/
 
@@ -53,8 +52,7 @@ open StrataDDM (Program)
 namespace Strata.HoareAfterCallElimPolyTest
 
 open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
-  procOf bodyOf testParams Pinned intLTy post_of_eq wfCall_of_find
-  wfProcedure_of_structured wfProgram_of_procs)
+  procOf bodyOf testParams Pinned intLTy post_of_eq)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
   call_of_mem_singleton contractEmbeddable_of_int_formals calleeNamesNotReserved_testParams
   axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre)
@@ -302,7 +300,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
   · -- `var tA : int := y`.
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨vy, hy, hyt⟩ := hpre.2.2.2.1 yI .int (by simp [testShape, ListMap.toList])
-    obtain ⟨vs, hs, hst⟩ := hpre.2.2.2.2 sI .int (by simp [testShape, ListMap.toList])
+    obtain ⟨vs, hs, hst⟩ := hpre.2.2.2.2.1 sI .int (by simp [testShape, ListMap.toList])
     rw [Core.eval_fvar_of_wellFormedStore hwf, hy] at he
     obtain rfl : vy = w := Option.some.inj he
     cases hi with
@@ -358,35 +356,6 @@ private theorem calleeInstance_id {proc : Core.Procedure} (S : Lambda.Subst)
       { Core.Procedure.mapTys idPoly (Lambda.LMonoTy.subst (Lambda.Subst.singleton "a" .int)) []
         with body := .abstract } from rfl, id_subst]
 
-/-- `Id` is well formed. -/
-private theorem id_wf : Core.WF.WFProcedureProp ast idPoly :=
-  wfProcedure_of_structured (d := idPoly) rfl (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-    (by decide +kernel) (by decide +kernel) ⟨trivial, trivial⟩ (by decide +kernel)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Id`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured (d := testProc) rfl (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find id_find
-        ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
-        (by decide +kernel))
-    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-    (by decide +kernel) (by decide +kernel) ⟨trivial, trivial⟩ (by decide +kernel)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [idPoly, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact id_wf
-      · exact test_wf
-
 /-- The callee instance meets what the target gate needs of it. -/
 private theorem id_contractEmbeddable :
     Core.Procedure.ContractEmbeddable testParams.declaredFuncs (idAbs .int) :=
@@ -425,7 +394,7 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact id_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
+    ast_wellTyped (fun _ h => h) defaultScopes_find?
     -- The run sets `avoid`.
     (fun h => nomatch h)
     -- `testParams` declares every function and reserves no prefix.

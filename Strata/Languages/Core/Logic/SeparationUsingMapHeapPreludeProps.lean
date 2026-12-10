@@ -456,8 +456,8 @@ theorem loadShape_meets_contract_total (π : String → Option Procedure)
   have hma : (aId, K) ∈ (loadShape K D md).header.inputs.toList := by
     simp [loadShape, ListMap.toList]
   refine HoareTotal.set π params xId _ _ _ _
-    (fun ρ ⟨⟨⟨_, _, _, hin, hout⟩, _⟩, hwf⟩ _ => ?_)
-    (fun ρ σ' w ⟨⟨⟨_, hfac, _, hin, _⟩, _⟩, hwf⟩ hev hup => ?_)
+    (fun ρ ⟨⟨⟨_, _, _, hin, hout, _⟩, _⟩, hwf⟩ _ => ?_)
+    (fun ρ σ' w ⟨⟨⟨_, hfac, _, hin, _, _⟩, _⟩, hwf⟩ hev hup => ?_)
   · have hG := ground_of_input hin hmh
     obtain ⟨hK, hV⟩ := isGround_of_map hG
     obtain ⟨k, hk⟩ := input_val hwf hin aId _ hma (K.substTyVars ρ.factory.tyVarVal)
@@ -510,8 +510,8 @@ theorem storeShape_meets_contract_total (π : String → Option Procedure)
   have hmv : (vId, cellTyAt K D) ∈ (storeShape K D md).header.inputs.toList := by
     simp [storeShape, ListMap.toList]
   refine HoareTotal.set π params hId _ _ _ _
-    (fun ρ ⟨⟨⟨_, _, _, hin, _⟩, _⟩, hwf⟩ _ => ?_)
-    (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, _⟩, _⟩, hwf⟩ hev hup => ?_)
+    (fun ρ ⟨⟨⟨_, _, _, hin, _, _⟩, _⟩, hwf⟩ _ => ?_)
+    (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, _, _⟩, _⟩, hwf⟩ hev hup => ?_)
   · have hG := ground_of_input hin hmh
     obtain ⟨hK, hV⟩ := isGround_of_map hG
     obtain ⟨k, hk⟩ := input_val hwf hin aId _ hma (K.substTyVars ρ.factory.tyVarVal)
@@ -572,8 +572,8 @@ theorem freeShape_meets_contract_total (π : String → Option Procedure)
   have hma : (aId, K) ∈ (freeShape K D md).header.inputs.toList := by
     simp [freeShape, ListMap.toList]
   refine HoareTotal.set π params hId _ _ _ _
-    (fun ρ ⟨⟨⟨_, _, _, hin, _⟩, _⟩, hwf⟩ _ => ?_)
-    (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, _⟩, _⟩, hwf⟩ hev hup => ?_)
+    (fun ρ ⟨⟨⟨_, _, _, hin, _, _⟩, _⟩, hwf⟩ _ => ?_)
+    (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, _, _⟩, _⟩, hwf⟩ hev hup => ?_)
   · have hG := ground_of_input hin hmh
     obtain ⟨hK, hV⟩ := isGround_of_map hG
     obtain ⟨k, hk⟩ := input_val hwf hin aId _ hma (K.substTyVars ρ.factory.tyVarVal)
@@ -675,8 +675,8 @@ theorem allocShape_meets_contract_total (π : String → Option Procedure)
     (by simp [Block.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks])
   · -- `havoc a` keeps every entry fact but the value of `a`, which stays an address.
     refine HoareTotal.havoc π params aId _ _ _
-      (fun ρ ⟨⟨⟨_, _, _, hin, hout⟩, _⟩, hwf⟩ _ => ?_)
-      (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, hout⟩, _⟩, hwf⟩ hup hty => ?_)
+      (fun ρ ⟨⟨⟨_, _, _, hin, hout, _⟩, _⟩, hwf⟩ _ => ?_)
+      (fun ρ σ' w ⟨⟨⟨_, hfac, hold, hin, hout, _⟩, _⟩, hwf⟩ hup hty => ?_)
     · obtain ⟨hK, -⟩ := isGround_of_map (ground_of_input hin hmh)
       obtain ⟨k, hk⟩ := output_val hwf hout aId _ hma (K.substTyVars ρ.factory.tyVarVal)
         (toMonoTy_of_ground hK _)
@@ -1364,7 +1364,8 @@ theorem load_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.IsG
     rw [loadShape_body]
     simp only [Imperative.Body.isOpaque, Bool.false_eq_true, ↓reduceIte]
     refine ⟨⟨fun l c hmem world => .inl ⟨hfac, ?_⟩, hfac,
-      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_⟩,
+      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_,
+      Core.CallEntry.domIn_entryScope hce⟩,
       S.load_blockWF α.keyGround hD hfc (α.key ρ₀.factory ia) m j⟩
     · change Expression.eval ρ₀.factory (loadEntry α.K D _ _ _ _) c.expr = some (HasBool.ttVal _)
       rw [loadShape_pre_expr _ _ _ _ hmem]
@@ -1636,7 +1637,8 @@ theorem store_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.Is
     rw [storeShape_body]
     simp only [Imperative.Body.isOpaque, Bool.false_eq_true, ↓reduceIte]
     refine ⟨⟨fun l c hmem world => .inl ⟨hfac, ?_⟩, hfac,
-      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_⟩,
+      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_,
+      Core.CallEntry.domIn_entryScope hce⟩,
       S.store_blockWF α.keyGround hD hfc (α.key ρ₀.factory ia) b m⟩
     · change Expression.eval ρ₀.factory (storeEntry α.K D _ _ _ _) c.expr = some (HasBool.ttVal _)
       rw [storeShape_pre_expr _ _ _ _ hmem]

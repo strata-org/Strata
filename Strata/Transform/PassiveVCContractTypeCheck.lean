@@ -60,7 +60,7 @@ private theorem declNames_nodup {P : Program} {C : LContext CoreLParams} {ts : T
       p.header.getInoutParams.toList.map fun q => CoreIdent.mkOld q.1.name).Nodup := by
   have hin := hp.inputsNodup
   have hout := hp.outputsNodup
-  have hfresh := hp.oldNamesFresh
+  have hfresh := hp.oldNamesFresh.inout
   rw [ListMap.keys_eq_map_fst] at hin hout
   have hoo : p.header.getOutputOnlyParams.toList.Sublist p.header.outputs.toList :=
     List.filter_sublist

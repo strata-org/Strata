@@ -48,8 +48,8 @@ The facts that inspect the type-checked program use `native_decide`: its procedu
 contracts, headers and declarations come from `translateProgram` and `Core.typeCheck`, and the
 output program `out` from running `callElim'` on it, none of which the kernel can reduce (see
 `HoareAfterLoopElim`).  The facts about terms spelled out here are checked by the kernel with
-`decide +kernel`: the variables `Inc`'s assignment reads, the variables the source body and
-`tgt` define, and the distinct locals of the bodies.
+`decide +kernel`: the variables `Inc`'s assignment reads and the variables the source body and
+`tgt` define.
 -/
 
 open Imperative
@@ -59,7 +59,7 @@ namespace Strata.HoareAfterCallElimTest
 
 open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
   procOf testParams Pinned intOf ge0 ge0_eval nonneg_of_pre
-  v intMono intLTy wfCall_of_find wfProcedure_of_structured wfProgram_of_procs)
+  v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
   call_of_mem_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
@@ -325,7 +325,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre hpre hwf (by simp [test_inputs]) test_pre_expr
       (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -395,35 +395,6 @@ theorem tgt_meets_contract :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
     Core.Specification.AxiomsBeforeProcedureDecl n ast ρ :=
@@ -452,7 +423,7 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
+    ast_wellTyped (fun _ h => h) defaultScopes_find?
     -- The run sets `avoid`.
     (fun h => nomatch h)
     -- `testParams` declares every function and reserves no prefix.
@@ -519,8 +490,7 @@ namespace Strata.HoareAfterCallElimFuncTest
 
 
 open Strata.HoareUtils (cstToAST programWellTyped_of_typeCheck defaultScopes_find? procOf
-  testParams intOf ge0 v intMono intLTy wfCall_of_find wfProcedure_of_structured
-  wfProgram_of_procs)
+  testParams intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
   call_of_mem_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
@@ -907,7 +877,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre_of_core_lookups fv_core hpre hwf (by simp [test_inputs])
       test_pre_expr (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -954,35 +924,6 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure: the function declaration
     contributes no axiom. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
@@ -1012,7 +953,7 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
+    ast_wellTyped (fun _ h => h) defaultScopes_find?
     -- The run sets `avoid`.
     (fun h => nomatch h)
     -- `testParams` declares every function and reserves no prefix.
@@ -1071,8 +1012,7 @@ at the caller's runtime factory restricted to `Core.Factory`.
 namespace Strata.HoareAfterCallElimBetweenTest
 
 open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
-  procOf testParams Pinned intOf ge0 v intMono intLTy
-  wfCall_of_find wfProcedure_of_structured wfProgram_of_procs)
+  procOf testParams Pinned intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
   call_of_mem_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
@@ -1383,7 +1323,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre_of_core_lookups fv_core hpre hwf (by simp [test_inputs])
       test_pre_expr (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -1430,35 +1370,6 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
     Core.Specification.AxiomsBeforeProcedureDecl n ast ρ :=
@@ -1487,7 +1398,7 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
+    ast_wellTyped (fun _ h => h) defaultScopes_find?
     -- The run sets `avoid`.
     (fun h => nomatch h)
     -- `testParams` declares every function and reserves no prefix.

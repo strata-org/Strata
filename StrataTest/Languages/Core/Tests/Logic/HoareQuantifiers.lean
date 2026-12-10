@@ -454,19 +454,19 @@ theorem pAssume_meets_contract :
 
 /-! ## Example 2 — dropping the guard makes the contract unmeetable -/
 
-/-- A total `false`-valued environment over the runtime factory of `model`. -/
+/-- The environment over the runtime factory of `model` binding only `x`, to `false`. -/
 private def xFalseEnv (model : Lambda.Interp Core.Factory) : Imperative.Env Core.Expression :=
-  { store := fun _ =>
-      some (HasBool.ffVal (boolFactory model)),
+  { store := fun n => if n = xIdent then some (HasBool.ffVal (boolFactory model)) else none,
     factory := boolFactory model }
 
 /-- `xFalseEnv` holds only values of its factory. -/
 private theorem xFalseEnv_storeWellDefined (model : Lambda.Interp Core.Factory) :
     Imperative.WellFormedStore (xFalseEnv model).store (xFalseEnv model).factory := by
   intro n v hn
-  simp only [xFalseEnv, Option.some.injEq] at hn
-  subst hn
-  rfl
+  simp only [xFalseEnv] at hn
+  split at hn
+  · cases hn; rfl
+  · cases hn
 
 /-- Reading `x` from `xFalseEnv` yields `false`. -/
 private theorem xFalseEnv_eval_x (model : Lambda.Interp Core.Factory) :
@@ -519,8 +519,9 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
             ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
         (.terminal (xFalseEnv model)) := by
       refine ReflTransTrace.trans _ hblock ?_
-      rw [← heq]
-      exact .step _ [] _ _ _ .step_block_done (.refl _)
+      refine .step _ [] _ _ _ .step_block_done ?_
+      rw [heq]
+      exact .refl _
     refine .step _ [] _ _ _ .step_stmts_cons ?_
     refine .step _ [] _ _ _
       (.step_seq_inner (.step_ite_false (xFalseEnv_eval_x model))) ?_
@@ -544,8 +545,9 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
           ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
       (.terminal (xFalseEnv model)) := by
     refine ReflTransTrace.trans _ hblock ?_
-    rw [← heq]
-    exact .step _ [] _ _ _ .step_block_done (.refl _)
+    refine .step _ [] _ _ _ .step_block_done ?_
+    rw [heq]
+    exact .refl _
   refine .step _ [] _ _ _ .step_stmts_cons ?_
   refine .step _ [] _ _ _ (.step_seq_inner .step_block) ?_
   refine ReflTransTrace.trans _ (seq_inner_starE (Core.EvalCommandE π)
@@ -553,17 +555,21 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
   refine .step _ [] _ _ _ .step_seq_done ?_
   exact .step _ [] _ _ _ .step_stmts_nil (.refl _)
 
-/-- The typing that gives every variable the Boolean type annotates every list of Boolean
-    occurrences. -/
-private theorem annotates_boolTy {occs : List (Core.Expression.Ident × Core.Expression.Ty)}
-    (h : ∀ p ∈ occs, p.2 = HasBool.boolTy (P := Core.Expression)) :
-    VarTyping.annotates (fun _ => some (HasBool.boolTy (P := Core.Expression))) occs :=
-  fun _ _ hm => congrArg some (h _ hm).symm
+/-- The typing that gives `x` the Boolean type annotates every list of Boolean occurrences of
+    `x`. -/
+private theorem annotates_xBool {occs : List (Core.Expression.Ident × Core.Expression.Ty)}
+    (h : ∀ p ∈ occs, p.1 = xIdent ∧ p.2 = HasBool.boolTy (P := Core.Expression)) :
+    VarTyping.annotates
+      (fun n => if n = xIdent then some (HasBool.boolTy (P := Core.Expression)) else none) occs :=
+  fun _ _ hm => by
+    obtain ⟨h1, h2⟩ := h _ hm
+    simp only at h1 h2
+    simp [h1, h2]
 
 /-- Block-level well-formedness for the procedure-block-wrapped assumeless body on
     `(xFalseEnv model)`, via `of_defUseOk` (which re-derives `readWritesDefined`).  The block
     scopes every variable, reserved-prefix fields are vacuous for `testParams`, and
-    `defUseOk` holds since every variable is defined. -/
+    `defUseOk` holds since the body reads only `x`, which `xFalseEnv` binds. -/
 private theorem xFalseEnv_blockWF (model : Lambda.Interp Core.Factory) :
     Core.Logic.BlockInitEnvWF testParams [Stmt.block "" pNoAssumeBody #[]] (xFalseEnv model) :=
   Core.Logic.BlockInitEnvWF.of_defUseOk
@@ -578,7 +584,8 @@ private theorem xFalseEnv_blockWF (model : Lambda.Interp Core.Factory) :
     (by intro l hl p hp; simp [testParams] at hp)
     (by
       have hdef : (fun n => ((xFalseEnv model).store n).isSome) =
-          (fun _ : Core.Expression.Ident => true) := by funext n; simp [xFalseEnv]
+          (fun n : Core.Expression.Ident => decide (n = xIdent)) := by
+        funext n; by_cases h : n = xIdent <;> simp [xFalseEnv, h]
       show Block.defUseWellFormed (fun n => ((xFalseEnv model).store n).isSome)
         testParams.declaredFuncs [Stmt.block "" pNoAssumeBody #[]] = true
       rw [hdef]
@@ -590,13 +597,17 @@ private theorem xFalseEnv_blockWF (model : Lambda.Interp Core.Factory) :
       rw [show Block.initTypes (P := Core.Expression) (C := Core.Command)
         [Stmt.block "" pNoAssumeBody #[]] = [] from by native_decide] at hty
       simp at hty)
-    ⟨fun _ => some (HasBool.boolTy (P := Core.Expression)), fun _ ty hty => by
-        obtain rfl := Option.some.inj hty
-        exact ⟨_, rfl, (HasBool.boolIsValOfTy _).2⟩, by
+    ⟨fun n => if n = xIdent then some (HasBool.boolTy (P := Core.Expression)) else none,
+      fun n ty hty => by
+        by_cases h : n = xIdent
+        · simp only [h, ↓reduceIte, Option.some.injEq] at hty
+          subst hty
+          exact ⟨_, by simp [xFalseEnv, h], (HasBool.boolIsValOfTy _).2⟩
+        · simp [h] at hty, by
       rw [pNoAssumeBody_eq]
       simp only [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated, and_true]
-      exact ⟨annotates_boolTy (by decide +kernel), annotates_boolTy (by decide +kernel),
-        annotates_boolTy (by decide +kernel)⟩⟩
+      exact ⟨annotates_xBool (by decide +kernel), annotates_xBool (by decide +kernel),
+        annotates_xBool (by decide +kernel)⟩⟩
     (by
       intro m hm
       rw [show Block.measures (P := Core.Expression) (C := Core.Command)
@@ -622,17 +633,23 @@ theorem pNoAssume_contract_refuted :
   have hpre : Core.Logic.Hoare.Procedure.contractPre Core.Factory pNoAssumeProc
       (xFalseEnv model) := by
     refine ⟨?_, rfl, ?_, ?_,
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide), ?_⟩
     · intro label check hmem
       rw [show pNoAssumeProc.spec.preconditions.toList = [] from by native_decide] at hmem
       simp at hmem
-    · intro id hid; rfl
+    · intro id hid
+      rw [show ListMap.keys pNoAssumeProc.header.getInoutParams = [] from by native_decide] at hid
+      cases hid
     · intro id ty hmem
       rw [show pNoAssumeProc.header.inputs.toList = [(xIdent, Lambda.LMonoTy.bool)]
         from by native_decide] at hmem
       simp only [List.mem_singleton] at hmem
       obtain ⟨rfl, rfl⟩ := hmem
       exact ⟨_, rfl, rfl⟩
+    · intro n hn
+      by_cases h : n = xIdent
+      · subst h; native_decide
+      · simp [xFalseEnv, h] at hn
   have hres := Strata.Logic.Hoare.TripleWith.run htriple (xFalseEnv model) (xFalseEnv model) _
     ⟨hpre, Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by native_decide) _⟩ (xFalseEnv_blockWF model)
     (.inl (xFalseEnv_blockrun model examplePgmAST.findProcByString?))

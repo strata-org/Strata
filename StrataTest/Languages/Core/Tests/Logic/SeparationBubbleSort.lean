@@ -630,7 +630,8 @@ private theorem swap_call_local {P Q : HAssn Int}
     obtain rfl := swap_entry_vals hfac hh hj hce
     have hops := dt_bool_ops hfac
     refine ⟨⟨fun l c hmem world => .inl ⟨hfac, ?_⟩, hfac,
-      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_⟩, ?_⟩
+      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_,
+      Core.CallEntry.domIn_entryScope hce⟩, ?_⟩
     · change Core.Expression.eval ρ₀.factory (swapEntry _ _ _) c.expr = some (HasBool.ttVal _)
       rw [swap_pre_expr _ hmem]
       -- The heap splits into the two cells, which `owns` describes, and a rest.
@@ -822,7 +823,8 @@ private theorem swap_call_local_partial {P Q : HAssn Int}
     obtain rfl := swap_entry_vals hfac hh hj hce
     have hops := dt_bool_ops hfac
     refine ⟨⟨fun l c hmem world => .inl ⟨hfac, ?_⟩, hfac,
-      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_⟩, ?_⟩
+      fun id hid => ?_, fun id ty hmem => ?_, fun id ty hmem => ?_,
+      Core.CallEntry.domIn_entryScope hce⟩, ?_⟩
     · change Core.Expression.eval ρ₀.factory (swapEntry _ _ _) c.expr = some (HasBool.ttVal _)
       rw [swap_pre_expr _ hmem]
       -- The heap splits into the two cells, which `owns` describes, and a rest.

@@ -80,14 +80,9 @@ holds its value), beyond the remaining
   statements the commands start), `cmdsRun_preserves_none`, `cmdsRun_wellFormed`, and runs of
   assumptions, each possibly preceded by an assertion of the same expression
   (`cmdsRun_assumes`, `cmdsRun_assertAssumes`).
-- The commands and stores of a configuration (`cfgCmds`, `cfgStores`): a step runs only
-  commands its configuration may run (`step_cfgCmds`), and the operative store is among the
-  stores of a configuration (`cfgStores_getEnv`).
-- Stores conforming to a monotype typing (`StoreConforms`): along a run of a body whose `init`s
-  declare their variables at their types (`Statements.InitsUniform`), every store conforms
-  (`storeConforms_star`); a conforming store holds only values (`StoreConforms.wellFormed`) and
-  evaluates an expression whose annotations agree with the typing to a value of its type
-  (`StoreConforms.valueOfTy_of_eval`).
+- Stores conforming to a monotype typing (`StoreConforms`): a conforming store holds only
+  values (`StoreConforms.wellFormed`) and evaluates an expression whose annotations agree with
+  the typing to a value of its type (`StoreConforms.valueOfTy_of_eval`).
 -/
 
 namespace Core
@@ -2435,145 +2430,7 @@ theorem cmdsRun_assertAssumes (π : String → Option Procedure) (fac : Expressi
       show Imperative.CmdsRun _ fac τ (_ :: css.flatten) ([_] ++ evss.flatten) τ []
       exact Imperative.CmdsRun.step (EvalCmdExtE.cmd_sem .eval_assume) hrun
 
-/-! ## The commands and stores of a configuration -/
-
-/-- The operative store of a configuration is among its stores. -/
-theorem cfgStores_getEnv {Q : CoreStore → Prop} :
-    ∀ {cfg : CoreConfig}, cfgStores Q cfg → Q cfg.getEnv.store
-  | .stmt _ _, h | .stmts _ _, h | .terminal _, h | .exiting _ _, h => h
-  | .block _ _ inner, h => cfgStores_getEnv (cfg := inner) h.2
-  | .seq inner _, h => cfgStores_getEnv (cfg := inner) h
-
-/-- A step runs only commands its configuration may run, and keeps none other. -/
-theorem step_cfgCmds {π : String → Option Procedure} {cfg cfg' : CoreConfig}
-    {e : Trace Expression} (h : StepStmtE Expression (EvalCommandE π) cfg e cfg') :
-    ∀ c ∈ cfgCmds cfg', c ∈ cfgCmds cfg := by
-  induction h with
-  | step_seq_inner _ ih =>
-    intro c hc
-    simp only [cfgCmds, List.mem_append] at hc ⊢
-    exact hc.imp_left (ih c)
-  | step_block_body _ ih => exact ih
-  | step_loop_enter _ | step_loop_nondet_enter =>
-    intro c hc
-    simp only [cfgCmds, stmtCmds, stmtsCmds, List.mem_append, List.append_nil,
-      or_self] at hc ⊢
-    exact hc
-  | step_ite_true _ | step_ite_nondet_true =>
-    intro c hc
-    simp only [cfgCmds, stmtCmds, List.mem_append] at hc ⊢
-    exact .inl hc
-  | step_ite_false _ | step_ite_nondet_false =>
-    intro c hc
-    simp only [cfgCmds, stmtCmds, List.mem_append] at hc ⊢
-    exact .inr hc
-  | step_stmts_cons =>
-    intro c hc
-    simpa [cfgCmds, stmtsCmds] using hc
-  | step_seq_done => intro c hc; simpa [cfgCmds] using hc
-  | step_block => intro c hc; simpa [cfgCmds, stmtCmds] using hc
-  | _ => intro c hc; simp [cfgCmds] at hc
-
-/-! ## Stores conforming to a uniform typing -/
-
-/-- A store whose bindings are among those of a conforming store conforms. -/
-theorem StoreConforms.project {fac : Expression.Factory}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {σp σ : CoreStore}
-    (h : StoreConforms fac TyOf σ) : StoreConforms fac TyOf (projectStore σp σ) := by
-  intro x v hx
-  simp only [projectStore] at hx
-  split at hx
-  · exact h x v hx
-  · cases hx
-
-/-- A command keeps the store conforming to `TyOf` when it declares its variable at its `TyOf`
-    type: a `set` and a call's write-back keep each variable at the type of its value, and
-    only an `init` binds a new variable. -/
-private theorem evalCommandE_storeConforms {π : String → Option Procedure}
-    {fac : Expression.Factory}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {σ σ' : CoreStore} {c : Command}
-    {evs : Trace Expression} (h : EvalCommandE π fac σ c σ' evs)
-    (hσ : StoreConforms fac TyOf σ) (hc : Command.InitUniform TyOf c) :
-    StoreConforms fac TyOf σ' := by
-  intro y v hy
-  cases hprev : σ y with
-  | some prev =>
-    obtain ⟨T, hT, hprevT⟩ := hσ y prev hprev
-    obtain ⟨v', hv', hv'T⟩ := evalCommandE_preserves_typedAt π h ⟨prev, hprev, hprevT⟩
-    obtain rfl : v' = v := Option.some.inj (hv'.symm.trans hy)
-    exact ⟨T, hT, hv'T⟩
-  | none =>
-    cases h with
-    | cmd_sem h =>
-      cases h with
-      | eval_init _ hinit hty _ | eval_init_unconstrained hinit hty _ =>
-        obtain ⟨-, hx, hother⟩ := hinit
-        rename_i x _ _ _ _
-        by_cases hxy : x = y
-        · subst hxy
-          obtain rfl : _ = v := Option.some.inj (hx.symm.trans hy)
-          obtain ⟨T, rfl, hT⟩ := hc
-          exact ⟨T, hT, hty⟩
-        · rw [hother y hxy, hprev] at hy; cases hy
-      | eval_set _ hupd _ _ | eval_set_nondet hupd _ _ =>
-        rw [UpdateState_preserves_none hupd hprev] at hy; cases hy
-      | eval_assert | eval_assume | eval_cover => rw [hprev] at hy; cases hy
-    | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
-      obtain ⟨_, _, _, hupd, _⟩ := hexit
-      rw [UpdateStates_preserves_none hupd hprev] at hy; cases hy
-
-/-- A step keeps every store of the configuration conforming to `TyOf`, when every `init` the
-    configuration may run declares its variable at its `TyOf` type. -/
-private theorem step_cfgStores {π : String → Option Procedure} {fac : Expression.Factory}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {cfg cfg' : CoreConfig}
-    {e : Trace Expression} (h : StepStmtE Expression (EvalCommandE π) cfg e cfg')
-    (hfac : cfg.getEnv.factory = fac) (hs : cfgStores (StoreConforms fac TyOf) cfg)
-    (hc : ∀ c ∈ cfgCmds cfg, Command.InitUniform TyOf c) :
-    cfgStores (StoreConforms fac TyOf) cfg' := by
-  induction h with
-  | step_cmd heval =>
-    subst hfac
-    exact evalCommandE_storeConforms heval hs (hc _ (by simp [cfgCmds, stmtCmds]))
-  | step_seq_inner _ ih =>
-    exact ih hfac hs fun c hc' => hc c (by simp [cfgCmds, hc'])
-  | step_block_body hinner ih =>
-    exact ⟨hs.1, ih hfac hs.2 hc⟩
-  | step_block_done | step_block_exit_match _ | step_block_exit_mismatch _ =>
-    exact hs.2.project
-  | _ => first | exact hs | exact ⟨hs, hs⟩
-
-/-- Along a run, the factory stays, every store of the configuration conforms to `TyOf`, and
-    the commands the configuration may run are among the starting configuration's, when those
-    declare their variables at their `TyOf` types. -/
-private theorem star_cfgStores {π : String → Option Procedure} {fac : Expression.Factory}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {cfg cfg' : CoreConfig}
-    {tr : Trace Expression} (h : StepStmtStarE Expression (EvalCommandE π) cfg tr cfg')
-    (hfac : cfg.getEnv.factory = fac) (hs : cfgStores (StoreConforms fac TyOf) cfg)
-    (hc : ∀ c ∈ cfgCmds cfg, Command.InitUniform TyOf c) :
-    cfg'.getEnv.factory = fac ∧ cfgStores (StoreConforms fac TyOf) cfg' ∧
-      ∀ c ∈ cfgCmds cfg', c ∈ cfgCmds cfg := by
-  induction h with
-  | refl => exact ⟨hfac, hs, fun _ h => h⟩
-  | step _ _ _ _ _ hstep _ ih =>
-    have hsub := step_cfgCmds hstep
-    obtain ⟨h1, h2, h3⟩ := ih ((stepE_preserves_factory hstep).symm.trans hfac)
-      (step_cfgStores hstep hfac hs hc) fun c hc' => hc c (hsub c hc')
-    exact ⟨h1, h2, fun c hc' => hsub c (h3 c hc')⟩
-
-/-- **Stores conform along runs.**  Every configuration a run of `ss` from `ρ₀` reaches has
-    `ρ₀`'s factory and only stores conforming to `TyOf`, and may run only commands of `ss`,
-    when `ρ₀`'s store conforms to `TyOf` and every `init` of `ss` declares its variable at its
-    `TyOf` type. -/
-theorem storeConforms_star {π : String → Option Procedure}
-    {TyOf : Expression.Ident → Option Lambda.LMonoTy} {ss : Statements}
-    {ρ₀ : Imperative.Env Expression} {tr : Trace Expression} {cfg : CoreConfig}
-    (h : StepStmtStarE Expression (EvalCommandE π) (.stmts ss ρ₀) tr cfg)
-    (hσ : StoreConforms ρ₀.factory TyOf ρ₀.store) (hinit : Statements.InitsUniform TyOf ss) :
-    cfg.getEnv.factory = ρ₀.factory ∧ cfgStores (StoreConforms ρ₀.factory TyOf) cfg ∧
-      ∀ c ∈ cfgCmds cfg, c ∈ stmtsCmds ss :=
-  star_cfgStores h rfl hσ hinit
-
-/-! ### Typings of conforming stores -/
+/-! ## Stores conforming to a typing -/
 
 /-- A store conforming to `TyOf` holds only values. -/
 theorem StoreConforms.wellFormed {fac : Expression.Factory}

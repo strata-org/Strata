@@ -893,7 +893,7 @@ theorem false_ens_contract_refuted :
     obtain ⟨rfl, rfl⟩ := hmem
     exact ⟨intV (boolFactory model) 0, by simp [ρ0N, σ0N], rfl⟩
   have hpre : Core.Logic.Hoare.Procedure.contractPre Core.Factory falseEnsProc (ρ0N model) := by
-    refine ⟨?_, rfl, ?_, ?_, hout⟩
+    refine ⟨?_, rfl, ?_, ?_, hout, fun x hx => ?_⟩
     · intro label check hmem
       rw [show falseEnsProc.spec.preconditions.toList = [] from by native_decide] at hmem
       simp at hmem
@@ -903,6 +903,9 @@ theorem false_ens_contract_refuted :
     · intro id ty hmem
       rw [show falseEnsProc.header.inputs.toList = [] from by native_decide] at hmem
       simp at hmem
+    · by_cases h : x = resultId
+      · subst h; native_decide
+      · simp [ρ0N, σ0N, h, Imperative.emptyStore] at hx
   obtain ⟨_, hpost⟩ := Strata.Logic.Hoare.TripleWith.run (htriple (ρ0N model)) (ρ0N model)
     { ρ0N model with store := σ2N model } []
     ⟨⟨hpre, Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by native_decide) _⟩, rfl⟩
@@ -1455,7 +1458,8 @@ theorem copy_call_triple :
       copy_callentry_facts ha hce
     rw [copy_body]
     simp only [Imperative.Body.isOpaque, Bool.false_eq_true, ↓reduceIte]
-    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_,
+      Core.CallEntry.domIn_entryScope hce⟩, ?_⟩
     · intro label check hmem
       rw [show copyProc.spec.preconditions.toList = [] from by native_decide] at hmem
       simp at hmem

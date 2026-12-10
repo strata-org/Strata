@@ -450,7 +450,7 @@ private theorem up_entry {f : Core.Expression.Factory} (hfac : f.factory = Core.
   have hy : entryStore (intOf f k) yId = some (intOf f k) := by simp [SemanticStore.update]
   have hother : ∀ n, n ≠ yId → entryStore (intOf f k) n = none := fun n hn => by
     simp [SemanticStore.update, hn, Imperative.emptyStore]
-  refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_⟩, up_blockWF hfac hy hother⟩
+  refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_, fun n hn => ?_⟩, up_blockWF hfac hy hother⟩
   · intro label check hmem
     rw [show upProc.spec.preconditions.toList = [] from by native_decide] at hmem
     simp at hmem
@@ -464,6 +464,9 @@ private theorem up_entry {f : Core.Expression.Factory} (hfac : f.factory = Core.
     rw [up_outputs, List.mem_singleton] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
     exact ⟨_, hy, rfl⟩
+  · by_cases h : n = yId
+    · subst h; native_decide
+    · simp [hother n h] at hn
 
 /-- A deterministic assignment. -/
 private def isDetSet : Core.Command → Bool

@@ -144,6 +144,9 @@ theorem ProcEnvWF.of_sameSignature {params : InitEnvWFParams} {proc proc' : Proc
     rw [procVerifyInitIdents, h_header] at hm
     exact h.storeDefinedAndWellTyped id ty hm
   oldInoutMatchesInout := by rw [h_header]; exact h.oldInoutMatchesInout
+  storeOnlyEntryScope := by
+    rw [Procedure.entryScope_of_header_eq h_header]
+    exact h.storeOnlyEntryScope
   preconditionsHold := by rw [h_spec]; exact h.preconditionsHold
   structuredBodyWF := h_structured
   cfgBodyWF := h_cfg
