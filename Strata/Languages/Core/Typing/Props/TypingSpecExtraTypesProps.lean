@@ -272,7 +272,8 @@ theorem ProcWellTyped.extra {X : String → Prop} {P P' : Program} {C D : LConte
       cases hbt with
       | cfg _ R Γ _ hcfg =>
         refine .cfg _ R Γ _ (hcfg.map (fun t b hlk c hc ts ts' hct => ?_)
-          (fun _ _ he => he.of_contextExtends hD.contextExtends))
+          (fun _ _ he => he.of_contextExtends hD.contextExtends) hD.contextExtends.knownTypes
+          (Factory.isGroundConstr_mono hD.contextExtends.functions))
         obtain ⟨c', rfl⟩ := hncg g o hb t b hlk c hc
         cases hct with
         | cmd _ _ hc' => exact .cmd _ _ _ (hc'.extra hD)

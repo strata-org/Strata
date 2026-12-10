@@ -1154,18 +1154,20 @@ private theorem resolve_unifyBool_RangeKnown {C : LContext CoreLParams} {E E' : 
   exact ⟨hk, knownInstance_nullary _ _ h_bool⟩
 
 /-- With the substitution `S` applied, the commands of the block `g` store only registered types,
-    and the binder and operator annotations of its guard and of its loop invariants are
-    registered. -/
+    and the binder and operator annotations of its guard and of the expressions of its metadata
+    are registered. -/
 private def BlockKnown (C : LContext CoreLParams) (S : Subst)
     (g : DetBlock String Command Expression) : Prop :=
   (∀ c ∈ g.cmds, CmdStoredTysKnown C (Statement.Command.subst S c)) ∧
   (∀ p lt lf md, g.transfer = .condGoto p lt lf md →
     AnnotsKnown C (LExpr.applyTypeSubst p S)) ∧
-  ∀ e, .expr e ∈ g.md.loopInvariantValues → AnnotsKnown C (LExpr.applyTypeSubst e S)
+  ∀ e ∈ g.md.exprs, AnnotsKnown C (LExpr.applyTypeSubst e S)
 
 /-- With the substitution `S` applied, the commands of the block `g` are typed from the
     alias-resolved context `Γ`, ending in the scopes of some context `Γout`; its guard is a
-    boolean in those scopes, and each of its loop invariants is a boolean in `Γ`'s scopes. -/
+    boolean in those scopes, each of its loop invariants is a boolean in `Γ`'s scopes, and the
+    expressions of its metadata have registered annotations and datatype values built from ground
+    constructors. -/
 private def BlockTypedAt (C : LContext CoreLParams) (P : Program) (Γ : TContext Unit) (S : Subst)
     (g : DetBlock String Command Expression) : Prop :=
   ∃ (ts' : TypeScopes) (Γout : TContext Unit),
@@ -1174,12 +1176,16 @@ private def BlockTypedAt (C : LContext CoreLParams) (P : Program) (Γ : TContext
     (∀ x, ts'.find? x = (TContext.subst Γout.dealias S).types.find? x) ∧
     (∀ p lt lf md, g.transfer = .condGoto p lt lf md →
       ExprWellTyped C ts' (LExpr.applyTypeSubst p S) LMonoTy.bool) ∧
-    ∀ e, .expr e ∈ g.md.loopInvariantValues →
-      ExprWellTyped C (TContext.subst Γ.dealias S).types (LExpr.applyTypeSubst e S) LMonoTy.bool
+    (∀ e, .expr e ∈ g.md.loopInvariantValues →
+      ExprWellTyped C (TContext.subst Γ.dealias S).types (LExpr.applyTypeSubst e S)
+        LMonoTy.bool) ∧
+    ∀ e ∈ g.md.exprs,
+      AnnotsKnown C (LExpr.applyTypeSubst e S) ∧ LExpr.CtorsIn C.functions e
 
 /-- `BlockTypedAt` restated for the block with `S` applied, typed from the `S`-applied,
     alias-resolved `Γ`: its commands end in some `Γout`'s scopes, its guard is a boolean there,
-    and its loop invariants are booleans in `Γ`'s scopes. -/
+    its loop invariants are booleans in `Γ`'s scopes, and its metadata's expressions have
+    registered annotations and datatype values built from ground constructors. -/
 private theorem BlockTypedAt.subst_block {C : LContext CoreLParams} {P : Program}
     {Γ : TContext Unit} {S : Subst} {g : DetBlock String Command Expression}
     (h : BlockTypedAt C P Γ S g) :
@@ -1189,10 +1195,12 @@ private theorem BlockTypedAt.subst_block {C : LContext CoreLParams} {P : Program
       (∀ x, ts'.find? x = (TContext.subst Γout.dealias S).types.find? x) ∧
       (∀ p lt lf md, (Statement.DetBlock.subst S g).transfer = .condGoto p lt lf md →
         ExprWellTyped C ts' p LMonoTy.bool) ∧
-      ∀ e, .expr e ∈ (Statement.DetBlock.subst S g).md.loopInvariantValues →
-        ExprWellTyped C (TContext.subst Γ.dealias S).types e LMonoTy.bool := by
-  obtain ⟨ts', Γout, hts', hfind, hguard, hmd⟩ := h
-  refine ⟨ts', Γout, hts', hfind, ?_, ?_⟩
+      (∀ e, .expr e ∈ (Statement.DetBlock.subst S g).md.loopInvariantValues →
+        ExprWellTyped C (TContext.subst Γ.dealias S).types e LMonoTy.bool) ∧
+      ∀ e ∈ (Statement.DetBlock.subst S g).md.exprs,
+        AnnotsKnown C e ∧ LExpr.CtorsIn C.functions e := by
+  obtain ⟨ts', Γout, hts', hfind, hguard, hmd, hmdK⟩ := h
+  refine ⟨ts', Γout, hts', hfind, ?_, ?_, ?_⟩
   · intro p lt lf md htr
     simp only [Statement.DetBlock.subst] at htr
     split at htr
@@ -1210,6 +1218,11 @@ private theorem BlockTypedAt.subst_block {C : LContext CoreLParams} {P : Program
       subst hve
       exact hmd e0 hv
     | _ => simp at hve
+  · intro e he
+    simp only [Statement.DetBlock.subst, MetaData.exprs_mapExprs, List.mem_map] at he
+    obtain ⟨e0, he0, rfl⟩ := he
+    exact ⟨(hmdK e0 he0).1,
+      fun c hc => (hmdK e0 he0).2 c (by rwa [getConsts_applyTypeSubst] at hc)⟩
 
 /-! ### The block scopes the checker computes -/
 
@@ -1310,29 +1323,32 @@ private theorem forIn_scope_rec {β ε : Type} (root : String) (base : β) (par 
           rw [Std.HashMap.getD_insert_self, hGeq q (fun hr hp => ha (hp ▸ hpa hr))]
   exact aux rpo [] ∅ rfl (fun q hq => by simp at hq) (fun _ h => absurd h List.not_mem_nil) h
 
-/-! ### Loop invariants -/
+/-! ### Block metadata -/
 
-/-- What the CFG checker establishes of a returned block metadata element, in the environment `E`
-    reached from the block's start environment `E0`, if the element is a loop invariant `e`: for
-    any `S` absorbing `E`'s substitution, `e`'s binder and operator annotations are registered once
-    `S` is applied (if `S`'s range is registered), and if they are, `e` with `S` applied is a
-    boolean in the `S`-applied, alias-resolved scopes of `E0`. -/
-private def MdInvOK (C : LContext CoreLParams) (E0 E : TEnv Unit) (y : MetaDataElem Expression) :
+/-- What the CFG checker establishes of a returned block metadata element that is an expression
+    `e`, in the environment `E` reached from the block's start environment `E0`: for any `S`
+    absorbing `E`'s substitution, `e`'s binder and operator annotations are registered once `S` is
+    applied (if `S`'s range is registered), its datatype values are built from ground constructors
+    of `C`, and if the element is a loop invariant and its annotations are registered, `e` with `S`
+    applied is a boolean in the `S`-applied, alias-resolved scopes of `E0`. -/
+private def MdElemOK (C : LContext CoreLParams) (E0 E : TEnv Unit) (y : MetaDataElem Expression) :
     Prop :=
-  ∀ e, y.fld = .label MetaData.loopInvariantKey → y.value = .expr e →
+  ∀ e, y.value = .expr e →
     (∀ S, Subst.absorbs S E.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
       AnnotsKnown C (LExpr.applyTypeSubst e S)) ∧
-    (∀ S, Subst.absorbs S E.stateSubstInfo.subst → AnnotsKnown C (LExpr.applyTypeSubst e S) →
-      ExprWellTyped C (TContext.subst E0.context.dealias S).types (LExpr.applyTypeSubst e S)
-        LMonoTy.bool)
+    LExpr.CtorsIn C.functions e ∧
+    (y.fld = .label MetaData.loopInvariantKey →
+      ∀ S, Subst.absorbs S E.stateSubstInfo.subst → AnnotsKnown C (LExpr.applyTypeSubst e S) →
+        ExprWellTyped C (TContext.subst E0.context.dealias S).types (LExpr.applyTypeSubst e S)
+          LMonoTy.bool)
 
-/-- `MdInvOK` carries over to an environment whose substitution absorbs the original's. -/
-private theorem MdInvOK.mono {C : LContext CoreLParams} {E0 E E' : TEnv Unit}
+/-- `MdElemOK` carries over to an environment whose substitution absorbs the original's. -/
+private theorem MdElemOK.mono {C : LContext CoreLParams} {E0 E E' : TEnv Unit}
     {y : MetaDataElem Expression}
-    (habs : Subst.absorbs E'.stateSubstInfo.subst E.stateSubstInfo.subst) (h : MdInvOK C E0 E y) :
-    MdInvOK C E0 E' y := fun e hf hv =>
-  ⟨fun S hS hR => (h e hf hv).1 S (Subst.absorbs_trans _ _ _ habs hS) hR,
-    fun S hS hk => (h e hf hv).2 S (Subst.absorbs_trans _ _ _ habs hS) hk⟩
+    (habs : Subst.absorbs E'.stateSubstInfo.subst E.stateSubstInfo.subst) (h : MdElemOK C E0 E y) :
+    MdElemOK C E0 E' y := fun e hv =>
+  ⟨fun S hS hR => (h e hv).1 S (Subst.absorbs_trans _ _ _ habs hS) hR, (h e hv).2.1,
+    fun hf S hS hk => (h e hv).2.2 hf S (Subst.absorbs_trans _ _ _ habs hS) hk⟩
 
 /-! ### The checker's run -/
 
@@ -1351,8 +1367,10 @@ private theorem MdInvOK.mono {C : LContext CoreLParams} {E0 E E' : TEnv Unit}
     * the final substitution absorbs the base environment's;
     * every loop invariant of a reachable block is a boolean in `scope lbl` with the final
       substitution applied;
+    * every expression of the metadata of a block of the result has registered annotations and
+      datatype values built from ground constructors;
     * every unreachable block of the returned graph is typed the same way from the base context,
-      under a substitution of its own, loop invariants included. -/
+      under a substitution of its own, loop invariants and metadata included. -/
 private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env : Expression.TyEnv}
     {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
     {res : DetCFG × Expression.TyEnv}
@@ -1394,9 +1412,10 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             (TContext.subst Γout.dealias res.2.stateSubstInfo.subst).types.find? x) ∧
           (∀ p lt lf md,
               blk.transfer = .condGoto p lt lf md → ExprWellTyped C ts' p LMonoTy.bool) ∧
-          ∀ e, .expr e ∈ blk.md.loopInvariantValues →
+          (∀ e, .expr e ∈ blk.md.loopInvariantValues →
             ExprWellTyped C (TContext.subst (scope lbl).dealias res.2.stateSubstInfo.subst).types e
               LMonoTy.bool) ∧
+          ∀ e ∈ blk.md.exprs, AnnotsKnown C e ∧ LExpr.CtorsIn C.functions e) ∧
       ∀ lbl blk, (CFG.reachableLabels cfg).contains lbl = false → res.1.blocks.lookup lbl = some
           blk →
         ∃ (Su : Subst) (ts' : TypeScopes),
@@ -1404,8 +1423,9 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             (TContext.subst Env.context.dealias Su).types blk.cmds ts' ∧
           (∀ p lt lf md,
               blk.transfer = .condGoto p lt lf md → ExprWellTyped C ts' p LMonoTy.bool) ∧
-          ∀ e, .expr e ∈ blk.md.loopInvariantValues →
-            ExprWellTyped C (TContext.subst Env.context.dealias Su).types e LMonoTy.bool := by
+          (∀ e, .expr e ∈ blk.md.loopInvariantValues →
+            ExprWellTyped C (TContext.subst Env.context.dealias Su).types e LMonoTy.bool) ∧
+          ∀ e ∈ blk.md.exprs, AnnotsKnown C e ∧ LExpr.CtorsIn C.functions e := by
   unfold CFG.typeCheck at hrun
   obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
   iterate 2 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
@@ -1653,13 +1673,14 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
         refine ⟨hwfE, hfindE, fun a ha => ?_, MonoScope_of_findEq hfindE hM0, halE ▸ hsigs⟩
         rw [halE] at ha ⊢
         exact hr a ha
-      -- The metadata loop only takes steps, and each loop invariant it checks is a boolean in the
+      -- The metadata loop only takes steps, each expression it resolves has registered
+      -- annotations and no datatype value, and each loop invariant it checks is a boolean in the
       -- block's start scopes.
       have hmdSpec := List.forIn_yield_inv
         (fun (st : TEnv Unit × List (MetaDataElem Expression)) =>
           (EnvStep C E0 st.1 ∧ st.1.context.types ≠ [] ∧
             Subst.RangeKnown st.1.stateSubstInfo.subst C.knownTypes) ∧
-          ∀ y ∈ st.2, MdInvOK C E0 st.1 y)
+          ∀ y ∈ st.2, MdElemOK C E0 st.1 y)
         _ blk.md.toList ?mdbody _ s0
         ⟨⟨EnvStep.refl C E0, hne0, hR0⟩, fun _ h => absurd h List.not_mem_nil⟩ hmdloop
       case mdbody =>
@@ -1681,15 +1702,15 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
           obtain ⟨hwfSt, hfindSt, hrSt, hmonoSt, hsigsSt⟩ := hctxStep st.1 hst
           have habsV : Subst.absorbs v.2.stateSubstInfo.subst st.1.stateSubstInfo.subst :=
             ((EnvStep.resolve hres) hwfSt hf).2.2.2
-          -- A checked loop invariant: what `MdInvOK` asks of it, after unifying with `bool`.
+          -- A checked loop invariant: what `MdElemOK` asks of it, after unifying with `bool`.
           have hinv : ∀ b, Constraints.unify [(v.1.toLMonoTy, LMonoTy.bool)] v.2.stateSubstInfo
                 = .ok b →
-              MdInvOK C E0 (v.2.updateSubst b) { fld := fld, value := .expr v.1.unresolved } := by
-            intro b hu e' _ hv'
+              MdElemOK C E0 (v.2.updateSubst b) { fld := fld, value := .expr v.1.unresolved } := by
+            intro b hu e' hv'
             cases hv'
             refine ⟨fun S hS hRS => SourceExpr.resolve_annotsKnown C st.1 v.2 e v.1 hres
                 hwfSt hf S (Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hu) hS) hRS,
-              fun S hS hk => ?_⟩
+              SourceExpr.resolve_ctorsIn hres _, fun _ S hS hk => ?_⟩
             exact (cfgGuard_sound_output C st.1 v.2 e v.1 b S hres hu hwfSt hf hrSt hmonoSt
               hsigsSt hS hk).of_find?
                 (fun x =>
@@ -1697,11 +1718,11 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
           -- The unifying step, with what it gives the new element.
           have hU : ∀ b, Constraints.unify [(v.1.toLMonoTy, LMonoTy.bool)] v.2.stateSubstInfo
                 = .ok b → ∀ y : MetaDataElem Expression,
-              MdInvOK C E0 (v.2.updateSubst b) y →
+              MdElemOK C E0 (v.2.updateSubst b) y →
               ∃ y' s', ForInStep.yield (v.2.updateSubst b, y :: st.2) = .yield s' ∧
                 ((EnvStep C E0 s'.1 ∧ s'.1.context.types ≠ [] ∧
                   Subst.RangeKnown s'.1.stateSubstInfo.subst C.knownTypes) ∧
-                  ∀ y ∈ s'.2, MdInvOK C E0 s'.1 y) ∧ y' = y := by
+                  ∀ y ∈ s'.2, MdElemOK C E0 s'.1 y) ∧ y' = y := by
             intro b hu y hy
             have hstepB := hstep1.trans (EnvStep.unifyBool hres hu ((hst he0 hf).1) hf)
             have habsB : Subst.absorbs (v.2.updateSubst b).stateSubstInfo.subst
@@ -1722,9 +1743,16 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             have hu := Except.mapError_ok_h' hb
             obtain ⟨-, s', hs', hI, -⟩ := hU b hu _ (hinv b hu)
             exact ⟨s', hs', hI⟩
-          · have hnot : ∀ E : TEnv Unit, MdInvOK C E0 E
-                { fld := fld, value := .expr v.1.unresolved } :=
-              fun _ _ hfld _ => absurd hfld hlik
+          · -- Any other key: the element's annotations are registered and it has no datatype
+            -- value, as the expression was resolved.
+            have hnot : ∀ E : TEnv Unit,
+                Subst.absorbs E.stateSubstInfo.subst v.2.stateSubstInfo.subst →
+                MdElemOK C E0 E { fld := fld, value := .expr v.1.unresolved } := by
+              intro E hE e' hv'
+              cases hv'
+              exact ⟨fun S hS hRS => SourceExpr.resolve_annotsKnown C st.1 v.2 e v.1 hres
+                hwfSt hf S (Subst.absorbs_trans _ _ _ hE hS) hRS, SourceExpr.resolve_ctorsIn hres _,
+                fun hfld => absurd hfld hlik⟩
             split at hrr <;> split at hrr
             all_goals first
               | (rw [Except.bind_is_ok] at hrr
@@ -1732,20 +1760,21 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
                  simp only [pure, Except.pure, Except.ok.injEq] at hrr
                  subst hrr
                  have hu := Except.mapError_ok_h' hb
-                 obtain ⟨-, s', hs', hI, -⟩ := hU b hu _ (hnot _)
+                 obtain ⟨-, s', hs', hI, -⟩ :=
+                   hU b hu _ (hnot _ (Constraints.unify_absorbs _ _ _ hu))
                  exact ⟨s', hs', hI⟩)
               | (simp only [pure, Except.pure, Except.ok.injEq] at hrr
                  subst hrr
                  refine ⟨_, rfl, ⟨hstep1, hne', hR'⟩, fun y hy => ?_⟩
                  rcases List.mem_cons.mp hy with rfl | hy
-                 · exact hnot _
+                 · exact hnot _ (Subst.absorbs_refl _ v.2.stateSubstInfo.isWF)
                  · exact (hys y hy).mono habsV)
         | _ =>
           simp only [pure, Except.pure, Except.ok.injEq] at hrr
           subst hrr
           refine ⟨_, rfl, ⟨hst, hstne, hstR⟩, fun y hy => ?_⟩
           rcases List.mem_cons.mp hy with rfl | hy
-          · intro e' _ hv'
+          · intro e' hv'
             cases hv'
           · exact hys y hy
       obtain ⟨⟨hst0, hne1, hRs0⟩, hmdOK⟩ := hmdSpec
@@ -1803,7 +1832,8 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
             (TContext.subst s0.1.context.dealias S).types.find? x := fun x =>
           ((TContext.FindEq.subst_subst S (TContext.FindEq.dealias hfind0)).1 x).symm
         obtain ⟨tsOut, hOut, hfindOut⟩ := hts'.of_findEq hfindΓ
-        refine ⟨tsOut, s1.1.context, hcmds' ▸ hOut, fun x => (hfindOut x).trans (hfind' x), ?_, ?_⟩
+        refine ⟨tsOut, s1.1.context, hcmds' ▸ hOut, fun x => (hfindOut x).trans (hfind' x), ?_, ?_,
+          ?_⟩
         · intro p' lt' lf' md' htr'
           exact (hguard p' lt' lf' md' htr' S habsS (hknown.2.1 p' lt' lf' md' htr')
             hmono1).of_find? (fun x => (hfindOut x).trans (hfind' x))
@@ -1813,8 +1843,15 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
           simp only [MetaData.loopInvariantValues, List.mem_filterMap,
             List.mem_reverse, Option.ite_none_right_eq_some, Option.some.injEq] at he'
           obtain ⟨y, hy, hfld, hval⟩ := he'
-          exact (hmdOK y hy e ((MetaDataElem.Field.beq_eq _ _).mp hfld) hval).2 S
-            (Subst.absorbs_trans _ _ _ habs1 habsS1) (hknown.2.2 e he)
+          exact (hmdOK y hy e hval).2.2 ((MetaDataElem.Field.beq_eq _ _).mp hfld) S
+            (Subst.absorbs_trans _ _ _ habs1 habsS1)
+            (hknown.2.2 e (MetaData.mem_exprs_of_loopInvariant he))
+        · intro e he
+          refine ⟨hknown.2.2 e he, ?_⟩
+          rw [hmd] at he
+          obtain ⟨y, hy, hval'⟩ := MetaData.mem_exprs_iff.mp he
+          replace hy : y ∈ s0.2 := by simpa using hy
+          exact (hmdOK y hy e hval').2.1
       -- A reachable block starts in the context the checker computes for its label.
       have hgoodR : ∀ (Eend : TEnv Unit) (blk' : DetBlock String Command Expression),
           (CFG.reachableLabels cfg).contains lbl = true →
@@ -1991,17 +2028,15 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
         rw [← hE0]
         simp only [hre, Bool.false_eq_true, ↓reduceIte]
         rfl
-      -- The loop invariants of the block have registered binder and operator annotations.
+      -- The expressions of the block's metadata have registered binder and operator annotations.
       have hknownMd : ∀ S, Subst.absorbs S s1.1.stateSubstInfo.subst →
           Subst.RangeKnown S C.knownTypes →
-          ∀ e, .expr e ∈ MetaData.loopInvariantValues (P := Expression) s0.2.reverse.toArray →
+          ∀ e ∈ MetaData.exprs (P := Expression) s0.2.reverse.toArray,
             AnnotsKnown C (LExpr.applyTypeSubst e S) := by
         intro S hS hRS e he
-        simp only [MetaData.loopInvariantValues, List.mem_filterMap,
-          List.mem_reverse, Option.ite_none_right_eq_some, Option.some.injEq] at he
-        obtain ⟨y, hy, hfld, hval⟩ := he
-        exact (hmdOK y hy e ((MetaDataElem.Field.beq_eq _ _).mp hfld) hval).1 S
-          (Subst.absorbs_trans _ _ _ habs1 hS) hRS
+        obtain ⟨y, hy, hval'⟩ := MetaData.mem_exprs_iff.mp he
+        replace hy : y ∈ s0.2 := by simpa using hy
+        exact (hmdOK y hy e hval').1 S (Subst.absorbs_trans _ _ _ habs1 hS) hRS
       cases htr : blk.transfer with
       | condGoto p lt lf md =>
         rw [htr] at h
@@ -2172,8 +2207,8 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
       Option.map_eq_some_iff.mp ((Std.HashMap.getElem?_fold_insert r4.1 _ _).symm.trans hget)
     simp only [hre, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨Su, g0, rfl, htyped⟩ := hunrFin lbl g hg hre
-    obtain ⟨ts', -, hts', -, hguard, hmd⟩ := htyped.subst_block
-    exact ⟨Su, ts', hts', hguard, hmd⟩
+    obtain ⟨ts', -, hts', -, hguard, hmd, hmdK⟩ := htyped.subst_block
+    exact ⟨Su, ts', hts', hguard, hmd, hmdK⟩
 
 /-! ### The specification the checker establishes -/
 
@@ -2482,7 +2517,7 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
         ht hu htu v ((Imperative.CFG.edge_iff_jump hnd).2 hv)
         (Imperative.CFG.Reaches.of_jumps hnd hback)
   refine ⟨fun l => (TContext.subst (scope l).dealias res.2.stateSubstInfo.subst).types,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, honceIn.transfer hj hbinit⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, honceIn.transfer hj hbinit⟩
   · show (CFG.reachableLabels cfg).contains res.1.entry = true
     rw [hentryEq]
     exact Imperative.CFG.reachableLabels_contains_of_reflTrans hnd (.refl _)
@@ -2554,18 +2589,26 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
   · -- A block outside `R` types from the body scopes.
     intro t b ht hb
     have hre : (CFG.reachableLabels cfg).contains t = false := by simpa using ht
-    obtain ⟨Su, ts', hcs, hguard, -⟩ := hunr t b hre hb
+    obtain ⟨Su, ts', hcs, hguard, -, -⟩ := hunr t b hre hb
     obtain ⟨tsOut, hOut, hfindOut⟩ := hcs.of_findEq
       (fun x => (hbaseFind _ x).trans (hbaseFind Su x).symm)
     exact ⟨tsOut, hOut, fun p lt lf md htr => (hguard p lt lf md htr).of_find? hfindOut⟩
   · -- Every loop invariant is a boolean in the block's start scopes.
     intro t b hb e he
     refine ⟨fun ht => ?_, fun ht => ?_⟩
-    · obtain ⟨-, -, -, -, -, hmd⟩ := hblocks t b ht hb
+    · obtain ⟨-, -, -, -, -, hmd, -⟩ := hblocks t b ht hb
       exact hmd e he
     · have hre : (CFG.reachableLabels cfg).contains t = false := by simpa using ht
-      obtain ⟨Su, -, -, -, hmd⟩ := hunr t b hre hb
+      obtain ⟨Su, -, -, -, hmd, -⟩ := hunr t b hre hb
       exact (hmd e he).of_find? (fun x => (hbaseFind _ x).trans (hbaseFind Su x).symm)
+  · -- The expressions of every block's metadata have registered annotations and datatype
+    -- values built from ground constructors.
+    intro t b hb e he
+    by_cases ht : (CFG.reachableLabels cfg).contains t = true
+    · obtain ⟨-, -, -, -, -, -, hmdK⟩ := hblocks t b ht hb
+      exact hmdK e he
+    · obtain ⟨-, -, -, -, -, hmdK⟩ := hunr t b (by simpa using ht) hb
+      exact hmdK e he
 /-! ### What the checker keeps -/
 
 /-- **The CFG checker keeps the procedures a graph calls.** -/
@@ -2790,6 +2833,17 @@ theorem CFGWellTypedWith.deskolemize (σ : RigidNames) (hpfx : RigidNamesPrefixe
           ((h.invariantsTyped t b hb e0 hv).2 ht)
         rwa [deskolemizeTy_bool hpfx] at he'
     | _ => simp at hve
+  metadataKnown t b' hb' e he := by
+    simp only [DetCFG.mapCmdsGuards] at hb'
+    obtain ⟨b, hb, rfl⟩ := List.lookup_map_snd_eq_some _ t g.blocks b' hb'
+    simp only [MetaData.exprs_mapExprs, List.mem_map] at he
+    obtain ⟨e0, he0, rfl⟩ := he
+    obtain ⟨hk, hc⟩ := h.metadataKnown t b hb e0 he0
+    refine ⟨annotsKnown_deskolemize
+      (knownTypes_contains_of_getElem?_addSkolemTypes hamb.knownTypes_eq) e0 hk,
+      fun c hcm => ?_⟩
+    rw [getConsts_mapExprTys] at hcm
+    exact LConst.ctorsIn_mono hamb.ctors c (hc c hcm)
   blocksExist t ht := by
     obtain ⟨b, hb⟩ := h.blocksExist t ht
     exact DetCFG.lookup_mapCmdsGuards_isSome hb

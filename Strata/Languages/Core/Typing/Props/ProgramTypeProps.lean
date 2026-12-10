@@ -345,7 +345,8 @@ private theorem ProcBodyWellTyped.program_congr_calls {P1 P2 : Program}
     exact .structured ss C' ts' o
       (StatementsWellTyped.program_congr_calls hnames hagree' hss)
   | cfg c R Γ o hg =>
-    refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he))
+    refine .cfg c R Γ o (hg.map (fun t b hb x hx _ _ hc => ?_) (fun _ _ he => he)
+      (KnownTypesExtends.refl _) (fun _ _ _ h => h))
     refine CmdExtWellTyped.program_congr_calls (fun n hn => hagree n ?_) hc
     simp only [Procedure.Body.calledProcedureNames, List.mem_flatMap]
     exact ⟨(t, b), List.mem_of_lookup_eq_some hb, x, hx, hn⟩

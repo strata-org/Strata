@@ -1109,6 +1109,18 @@ theorem resolve_getConsts_eq (C : Expression.TyContext) (Env Env' : Expression.T
     Lambda.LExpr.Proofs.getConsts_applySubstT] at hconsts
   exact hconsts
 
+/-- The expression resolution returns has no datatype value, as the checker rejects them, so
+    every datatype value in it names a constructor of any factory. -/
+theorem resolve_ctorsIn {C : Expression.TyContext} {Env Env' : Expression.TyEnv}
+    {source : Expression.Expr} {typed : LExprT CoreLParams.mono}
+    (h : resolve C Env source = .ok (typed, Env')) (F : Lambda.Factory CoreLParams) :
+    LExpr.CtorsIn F (LExpr.unresolved typed) := by
+  obtain ⟨EnvR, hres, -⟩ := resolve_decompose C Env Env' source typed h
+  intro c hc
+  rw [Lambda.LExpr.Proofs.getConsts_unresolved, resolve_getConsts_eq C Env Env' source typed h]
+    at hc
+  exact (LExpr.ctorsIn_of_resolve C Env EnvR source typed hres F []).1 c hc
+
 /-- Resolving a list of source expressions keeps the literals of each. -/
 theorem resolves_getConsts_eq (C : Expression.TyContext) (Env : Expression.TyEnv) :
     ∀ (es : List Expression.Expr) (Env' : Expression.TyEnv)

@@ -262,7 +262,7 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
 
     `R` contains the entry, and every jump from a block in `R` targets a label in `R`
     (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
-    leaves `R`, so the run conditions are stated only for blocks in `R`. Four fields constrain the
+    leaves `R`, so the run conditions are stated only for blocks in `R`. Five fields constrain the
     whole graph, for facts about every block such as the variables it reads. `initsOnce` lets a
     run declare each local at most once.
 
@@ -300,6 +300,11 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
   invariantsTyped : ∀ t b, g.blocks.lookup t = some b →
     ∀ e, .expr e ∈ b.md.loopInvariantValues →
       (R t → ExprWellTyped C (Γ t) e .bool) ∧ (¬ R t → ExprWellTyped C ts e .bool)
+  /-- Every expression in the metadata of a block has registered binder and operator annotations,
+      and its datatype values name ground constructors of `C`: the checker resolves each of
+      them, though only a loop invariant must be a boolean. -/
+  metadataKnown : ∀ t b, g.blocks.lookup t = some b → ∀ e ∈ b.md.exprs,
+    AnnotsKnown C e ∧ LExpr.CtorsIn C.functions e
   /-- Every label in `R` names a block, so a run never jumps to a missing block. -/
   blocksExist : ∀ t, R t → ∃ b, g.blocks.lookup t = some b
   /-- No block in `R` that declares a local reaches a block in `R`, itself included, that declares

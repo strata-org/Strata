@@ -67,7 +67,8 @@ Further key results:
   at its entry (`Program.factoryBeforeProcedure`), as each declaration adds to the context only
   functions it adds to that factory (`DeclWellTyped.functions_mem`).
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
-  keep the typing of its commands and guards.
+  keep the typing of its commands and guards, the types the original context registers and its
+  constructors.
 * `DetCFG.jump_congr`, `CFGInitsOnce.transfer`: a graph's jumps depend only on its labels and
   branch targets, and where its locals are declared carries over to a graph with the same jumps
   and declared locals.
@@ -366,12 +367,16 @@ private theorem CmdExtsWellTyped.map {P P' : Program} {C C' : LContext CoreLPara
       (ih fun c' hc' => hcmd c' (List.mem_cons_of_mem _ hc'))
 
 /-- A typed control-flow graph stays typed in any context and program that keep the typing of
-    its blocks' commands and of boolean expressions. -/
+    its blocks' commands and of boolean expressions, the types `C` registers and its datatype
+    values' constructors. -/
 theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts : TypeScopes}
     {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
     (hcmd : ∀ t b, g.blocks.lookup t = some b →
       ∀ c ∈ b.cmds, ∀ ts ts', CmdExtWellTyped C P ts c ts' → CmdExtWellTyped C' P' ts c ts')
     (hexpr : ∀ ts e, ExprWellTyped C ts e .bool → ExprWellTyped C' ts e .bool)
+    (hkt : KnownTypesExtends C.knownTypes C'.knownTypes)
+    (hctor : ∀ n as s, C.functions.isGroundConstr n as s = true →
+      C'.functions.isGroundConstr n as s = true)
     (h : CFGWellTypedWith P C ts g R Γ) : CFGWellTypedWith P' C' ts g R Γ where
   entryReachable := h.entryReachable
   entryScope := h.entryScope
@@ -394,6 +399,9 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
   invariantsTyped t b hb e he :=
     ⟨fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).1 ht),
       fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).2 ht)⟩
+  metadataKnown t b hb e he :=
+    ⟨(h.metadataKnown t b hb e he).1.mono hkt,
+      LExpr.ctorsIn_mono hctor (h.metadataKnown t b hb e he).2⟩
   blocksExist := h.blocksExist
   initsOnce := h.initsOnce
 
@@ -448,7 +456,8 @@ theorem ProcBodyWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
     .structured _ _ _ _ (StatementsWellTyped.withRigid r hss)
   | .cfg c R Γ o hg =>
     .cfg c R Γ o (hg.map (fun _ _ _ _ _ _ _ hc => hc.withRigid r)
-      (fun _ _ he => exprWellTyped_withRigid C r ▸ he))
+      (fun _ _ he => exprWellTyped_withRigid C r ▸ he) (KnownTypesExtends.refl _)
+      (fun _ _ _ h => h))
   | .abstract => .abstract
 
 /-! ### Well-typed programs have well-formed calls -/

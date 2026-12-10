@@ -334,6 +334,7 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
       scopesBounded := fun t ht x ty hx => ?_
       othersTyped := fun t b' ht hb' => ?_
       invariantsTyped := fun t b' hb' e he => ?_
+      metadataKnown := fun t b' hb' e he => ?_
       blocksExist := fun t ht => ?_
       initsOnce := ?_ }
   · rw [hlk] at hb'
@@ -377,6 +378,14 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
       exact ⟨fun ht => ((h.invariantsTyped t b hb e0 hv).1 ht).applyTypeSubst_bool S hS,
         fun ht => ((h.invariantsTyped t b hb e0 hv).2 ht).applyTypeSubst_bool S hS⟩
     | _ => cases hve
+  · rw [hlk] at hb'
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
+    simp only [MetaData.exprs_mapExprs, List.mem_map] at he
+    obtain ⟨e0, he0, rfl⟩ := he
+    obtain ⟨hk, hc⟩ := h.metadataKnown t b hb e0 he0
+    refine ⟨?_, fun c hcm => hc c (by rwa [getConsts_applyTypeSubst] at hcm)⟩
+    rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
+    exact hk.replaceUserProvidedType (fun t ht => knownInstance_subst _ S t hS ht)
   · obtain ⟨b, hb⟩ := h.blocksExist t ht
     exact DetCFG.lookup_mapCmdsGuards_isSome hb
   · exact CFGInitsOnce.transfer (DetCFG.jump_mapCmdsGuards _ _ _)

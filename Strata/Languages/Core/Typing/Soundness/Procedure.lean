@@ -2538,8 +2538,9 @@ private theorem ProcBodyWellTyped.withIdents {C : Expression.TyContext} {j : Ide
     obtain ⟨Cbase, -, hss'⟩ := TypeSpec.StatementsWellTyped.withIdents hss C j rfl
     exact .structured ss Cbase ts' o hss'
   | cfg c R Γ o hg =>
-    exact .cfg c R Γ o (hg.map (fun _ _ _ _ _ _ _ hc => hc.withIdents)
-      (fun _ _ he => he.withIdents))
+    exact .cfg c R Γ o (hg.map (C := { C with idents := j }) (C' := C)
+      (fun _ _ _ _ _ _ _ hc => hc.withIdents) (fun _ _ he => he.withIdents)
+      (KnownTypesExtends.refl _) (fun _ _ _ h => h))
   | abstract => exact .abstract
 
 /-- Procedure well-typedness does not depend on the context's `idents` field. -/

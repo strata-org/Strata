@@ -17,6 +17,7 @@ public import Strata.Util.ListUtilsProps
 - `MetaData.exprs_mapExprs`: the expressions of mapped metadata are the mapped expressions.
 - `MetaData.loopInvariantValues_mapExprs`: so are its loop-invariant values.
 - `MetaData.mem_exprs_of_loopInvariant`: a loop invariant is one of the expressions.
+- `MetaData.mem_exprs_iff`: the expressions are the values of the expression elements.
 - `MetaData.Rel.exists_of_loopInvariant`, `MetaData.Rel.exists_of_loopInvariant_right`: a loop
   invariant of either of two related metadata arrays has a related one in the other.
 - `MetaData.mapExprs_mapExprs_of`: a second expression map absorbs a first one that it does not
@@ -208,6 +209,13 @@ theorem MetaData.Rel.exists_of_loopInvariant {P : PureExpr} {G : P.Expr → P.Ex
   cases value' with
   | expr e' => exact ⟨e', hrel⟩
   | _ => cases hrel
+
+/-- An expression of `md` is the value of one of its elements. -/
+theorem MetaData.mem_exprs_iff {P : PureExpr} {md : MetaData P} {e : P.Expr} :
+    e ∈ md.exprs ↔ ∃ y ∈ md.toList, y.value = .expr e := by
+  simp only [MetaData.exprs, List.mem_filterMap]
+  refine exists_congr fun y => and_congr_right fun _ => ?_
+  cases y.value <;> simp
 
 /-- A loop-invariant expression of `md` is one of its expressions. -/
 theorem MetaData.mem_exprs_of_loopInvariant {P : PureExpr} {md : MetaData P} {e : P.Expr}
