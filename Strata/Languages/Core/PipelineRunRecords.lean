@@ -8,6 +8,8 @@ module
 public import Strata.Languages.Core.PipelineUnitChain
 public import Strata.Languages.Core.PipelinePhaseUnits
 
+open Core.StmtLift
+
 /-! # Pipeline run records
 
 Key definition: `RunRecords`, the description of a run of the pipeline phases by one

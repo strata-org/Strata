@@ -64,8 +64,8 @@ private def readBack (p : StrataDDM.Program) (stdout : String) : IO String := do
     .ofList ((F.toArray.filter (·.isConstr)).toList.map (·.name.name))
   let lm := checkedModel F o
     (m.map fun (k, t) => (k, smtTermToLExpr t ctors, smtTermIsValue t ctors))
-  let F := extendAnon F (lm.map (·.2.1))
-  let verdict := (runVCCheck F 20000 lm o true).describe
+  let F := extendDataLits (extendAnon F (lm.map (·.2.1)))
+  let verdict := (runModelVCCheck F 20000 lm o true).describe
   let unit : PassiveUnit := { inputs := vars, statements := [] }
   let link : ObligationExtraction.ExtractBackLink :=
     { entryStatements := [], targetLabel := o.label, events := [] }
@@ -78,12 +78,13 @@ private def readBack (p : StrataDDM.Program) (stdout : String) : IO String := do
     | .error e => s!"input store rejected: {repr e}"
   return s!"{vars.map (·.1.name)}: {verdict}\n{store}"
 
-/-! ## A map value the reader cannot lift (z3)
+/-! ## Map values the reader drops or cannot turn into a literal (z3)
 
-z3 may print an array as `(_ as-array k!0)`, which the model reader drops, so the valuation
-leaves `a@1` unbound although the solver assigned it. A map type has no default value
-(`defaultValueIn`), so `a@1` stays unbound: the VC check cannot evaluate the goal and reports
-`can't-validate`, not a verdict about a value the solver did not choose. -/
+z3 may print an array as `(_ as-array k!0)`, which the model reader drops, and a `store` chain
+longer than a map literal holds does not read back as a value. In both cases the solver chose a
+value the model does not give, so the VC check (`runModelVCCheck`) does not replace it with the
+default of the map's type, which fails `a[1][2] != 0` and not `a[1][2] != 7`: it reports
+`can't-validate`. A short chain reads back as a literal, which the check evaluates. -/
 
 /-- A failure that depends on a nested map value. -/
 def nested : StrataDDM.Program :=
@@ -94,19 +95,56 @@ procedure nested(a : Map int (Map int int)) {
 };
 #end
 
-/-- The VC check's verdict on the answer `stdout` to `nested`'s validity check. -/
-private def nestedVerdict (stdout : String) : IO String := do
-  let (F, obs) ← obligationsOf nested
+/-- A failure at the default of a nested map, which the VC check does not use. -/
+def nestedZero : StrataDDM.Program :=
+#strata
+program Core;
+procedure nestedZero(a : Map int (Map int int)) {
+  assert [nestedZeroBad]: a[1][2] != 0;
+};
+#end
+
+/-- The VC check's verdict on the answer `stdout` to the validity check of `p`'s obligation. -/
+private def nestedVerdict (stdout : String) (p : StrataDDM.Program := nested) : IO String := do
+  let (F, obs) ← obligationsOf p
   let [o] := obs | return s!"{obs.length} obligations"
   let typed : List Expression.TypedIdent :=
     (obligationReadVars o).eraseDups.map fun (n, ty) => (n, .forAll [] ty)
   let .ok (_, .sat m) ← readAnswer typed stdout | return "no model"
   let lm := checkedModel F o (m.map fun (k, t) => (k, smtTermToLExpr t {}, smtTermIsValue t {}))
-  return (runVCCheck F 20000 lm o true).describe
+  return (runModelVCCheck F 20000 lm o true).describe
 
-/-- info: "can't-validate: goal did not reduce to a boolean" -/
+/-- info: "can't-validate: the model gives a@1 no value that reads back as a map literal" -/
 #guard_msgs in
 #eval nestedVerdict "sat\n((a@1 ((_ as-array k!0))))\n"
+
+/-- info: "can't-validate: the model gives a@1 no value that reads back as a map literal" -/
+#guard_msgs in
+#eval nestedVerdict "sat\n((a@1 ((_ as-array k!0))))\n" nestedZero
+
+/-- A failure at one cell of a flat map. -/
+def flat : StrataDDM.Program :=
+#strata
+program Core;
+procedure flat(a : Map int int) {
+  assert [flatBad]: a[0] != 10;
+};
+#end
+
+/-- A z3 store chain of the cells `i ↦ i` for `i` in `1..n` over the constant map `0`, then
+    `0 ↦ 10`: longer than a map literal holds when `n` is large. -/
+private def storeChain (n : Nat) : String :=
+  let inner := (List.range n).foldl (fun acc i => s!"(store {acc} {i + 1} {i + 1})")
+    "((as const (Array Int Int)) 0)"
+  s!"sat\n((a@1 (store {inner} 0 10)))\n"
+
+/-- info: "genuine" -/
+#guard_msgs in
+#eval nestedVerdict (storeChain 3) flat
+
+/-- info: "can't-validate: the model gives a@1 no value that reads back as a map literal" -/
+#guard_msgs in
+#eval nestedVerdict (storeChain 100) flat
 
 /-! ## A constructor bound with `let` (cvc5)
 
@@ -259,6 +297,37 @@ oracle: []
   IO.println (← readBack mapAt
     ("sat\n((a@1 ((as const (Array Int Int)) 5))\n" ++
       " (b@1 (store ((as const (Array Int Bool)) true) 2 false)))\n"))
+
+/-! ## Arrays with datatype entries (z3, array theory)
+
+A heap in the shape of Laurel's is a map of maps whose default, keys and values are datatype
+values. Its array term reads back as a map literal whose entries are datatype values
+(`LConst.dataConst`), and the VC check reads it with `select`. -/
+
+/-- A failure reached only when the cell `(1, F2)` of the heap `h` holds `BoxInt(5)`. -/
+def heapAt : StrataDDM.Program :=
+#strata
+program Core;
+datatype Field { F1(), F2() };
+datatype Box { BoxInt(v: int) };
+datatype Heap { MkHeap(data: Map int (Map Field Box), next: int) };
+procedure heapAt(h : Heap) {
+  assert [heapBad]: Box..v(Heap..data(h)[1][F2()]) != 5;
+};
+#end
+
+/--
+info: [h@1]: genuine
+input store:
+  h@1 ↦ MkHeap((mapConst<int>(mapConst<Field>(BoxInt(0))))[1 := (mapConst<Field>(BoxInt(0)))[F2 := BoxInt(5)]], 0)
+oracle: []
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  IO.println (← readBack heapAt
+    ("sat\n((h@1 (MkHeap (store ((as const (Array Int (Array Field Box))) " ++
+      "((as const (Array Field Box)) (BoxInt 0))) 1 " ++
+      "(store ((as const (Array Field Box)) (BoxInt 0)) F2 (BoxInt 5))) 0)))\n"))
 
 /-! ## End to end
 

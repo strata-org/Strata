@@ -8,6 +8,8 @@ module
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
+open Imperative.StmtLift hiding CexValidity
+
 meta section
 
 open StrataDDM (Program)
@@ -54,7 +56,7 @@ private def verdictName : BackLinkOutcome Core.Expression Core.Command → Strin
   -- top-level claim — `Fail` at the user level.
   let extraction := match result.reconstruction with
     | .reconstructed outcome => outcome
-    | .pending _ => .empty
+    | .reconstructedCFG _ | .pending _ => .empty
   unless verdictName extraction == "genuine" do
     throw (IO.userError s!"unexpected reconstruction: {verdictName extraction}")
 

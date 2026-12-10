@@ -22,6 +22,9 @@ import Strata.DL.Imperative.Counterexample.Tactics
 import all Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.ObligationExtractionProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # ValuationToRunDrive, continued from `ValuationToRunDriveA`
 
 The reachability drive of the `(b)→(a)` counterexample lift: replaying a passive obligation
@@ -630,7 +633,7 @@ theorem reconstructAssertionFromCexValuation_valid_of_cex
   obtain ⟨pc0, arr, hroot, hok, hmem⟩ := H_H2
   unfold reconstructAssertionFromCexValuation
   split
-  · simp [ValidOutcomeOf, chain, empty]
+  · simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty]
   rename_i env oracle henv
   have hEnvWF : EnvWF env :=
     let ⟨hfac, hwf⟩ := valuationToEnv_env_facts _ _ _ _ _ _ _ henv
@@ -641,7 +644,8 @@ theorem reconstructAssertionFromCexValuation_valid_of_cex
     simp only [CexValuationValid, hfuel] at hcexb
     have hmb := H_modelBinds _ hfuel
     have hws := H_scoped _ _ _ hfuel henv
-    simpa [ValidOutcomeOf, chain, isTopLevelAt, CexWF, Calls.genuineFeasible, genuine_iff,
+    simpa [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt, CexWF, Calls.genuineFeasible,
+      genuine_iff,
       hEnvWF] using
       And.intro
         (eventsAreThePathResolved_holds _ _ _ _ _ _ _ _ _ _ hroot hok hmem hcexb henv hprog hmb
@@ -651,9 +655,10 @@ theorem reconstructAssertionFromCexValuation_valid_of_cex
   · split
     · rename_i top hrep
       obtain ⟨c, fuel'⟩ := top
-      simp [ValidOutcomeOf, chain, isTopLevelAt, CexWF, replayCandidate_cfg _ _ _ _ _ _ _ hrep,
+      simp [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt, CexWF,
+        replayCandidate_cfg _ _ _ _ _ _ _ hrep,
         hEnvWF, replayCandidate_genuineFeasible _ _ _ _ _ _ _ hrep]
-    · simp [ValidOutcomeOf, chain, isTopLevelAt, CexWF, hEnvWF]
+    · simp [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt, CexWF, hEnvWF]
 
 /-- **The `(b)→(a)` CexValuation producer is valid for every counterexample.** Under a well-formed
     factory none of whose constructors produces a `Bool`, and the bridge hypotheses

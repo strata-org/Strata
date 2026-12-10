@@ -189,8 +189,15 @@ def mapBody (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : Body) : Body :=
     cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) => (l, mapBlock h g blk) }
     invariants := b.invariants.map fun inv => { inv with invariants := inv.invariants.map fun (n, e) => (n, g e) } }
 
+/-- `f` with `g` applied to each of its expressions: its body, axioms, preconditions and measure. -/
+def mapFunctionExprs (g : Expr → Expr) (f : LFunc Core.CoreLParams) : LFunc Core.CoreLParams :=
+  { f with body := f.body.map g, axioms := f.axioms.map g,
+           preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
+           measure := f.measure.map g }
+
 /-- Applies `m` to every type of the program outside its datatypes, the conditions of the
-preconditions and postconditions included, `elem` to the element type that an array command
+preconditions and postconditions included, and to every type of its functions (inputs, output,
+body, axioms, preconditions and measure); `elem` to the element type that an array command
 states and `test` to the type that a type test states. -/
 def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy)
     (test : LMonoTy → LMonoTy := m) (p : UnorderedProgram) : UnorderedProgram :=
@@ -209,7 +216,10 @@ def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy)
         outputs := params pr.outputs
         requires := pr.requires.map fun pre => { pre with cond := g pre.cond }
         ensures := pr.ensures.map fun post => { post with cond := g post.cond }
-        body := pr.body.map (mapBody (fun c => [mapCmd g t (mapLTyTys elem) (mapLTyTys test) c]) g) } }
+        body := pr.body.map (mapBody (fun c => [mapCmd g t (mapLTyTys elem) (mapLTyTys test) c]) g) }
+    functions := p.functions.map fun f =>
+      { mapFunctionExprs g f with
+        inputs := f.inputs.map fun (x, ty) => (x, m ty), output := m f.output } }
 
 def mapConstrTys (m : LMonoTy → LMonoTy) (c : LConstr Unit) : LConstr Unit :=
   { c with args := c.args.map fun (n, ty) => (n, m ty) }
@@ -225,17 +235,6 @@ states and `test` to the type that a type test states. -/
 def UnorderedProgram.mapMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy := m)
     (test : LMonoTy → LMonoTy := m) (p : UnorderedProgram) : UnorderedProgram :=
   { mapProgramMonoTys m elem test p with datatypes := p.datatypes.map (mapDatatypeTys m) }
-
-/-- Applies `m` to every type of the functions of the program: their inputs, their outputs and
-the types in their bodies, axioms, preconditions and measures. -/
-def UnorderedProgram.mapFunctionMonoTys (m : LMonoTy → LMonoTy) (p : UnorderedProgram) :
-    UnorderedProgram :=
-  let g := mapExprMonoTys m
-  { p with functions := p.functions.map fun f =>
-      { f with inputs := f.inputs.map fun (x, t) => (x, m t), output := m f.output,
-               body := f.body.map g, axioms := f.axioms.map g,
-               preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
-               measure := f.measure.map g } }
 
 def UnorderedProgram.mapTys (f : String → Option LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
   p.mapMonoTys (mapMonoTy f)

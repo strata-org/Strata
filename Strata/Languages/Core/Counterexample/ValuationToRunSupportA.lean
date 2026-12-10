@@ -36,6 +36,8 @@ import Strata.DL.Imperative.Counterexample.Tactics
 import all Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.InterpreterDomainProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Engine-independent support lemmas for the `(b)→(a)` replay, part 1
 
 Facts, not mentioning the replay engine, used to replay a level-`(b)` counterexample on the

@@ -36,7 +36,7 @@ conditions under which evaluation preserves denotation (`Factory.EvalSoundWF`).
 
 Key theorems: `dataLitsResult_denote`, `dataLitsPost_denote`, `dataLitsPost_hasTypeA`,
 `interpConsistentEval_dataLitsEval`, `dataLitsFunc_wf`, `extendDataLits_wf`,
-`extendDataLits_evalSoundWF`.
+`extendDataLits_constrsNotBool`, `extendDataLits_evalSoundWF`.
 Key definitions: `Interp.extendDataLits`, `Interp.ofExtendDataLits`. -/
 
 namespace Core
@@ -907,6 +907,11 @@ theorem extendDataLits_wf (h : FactoryWF F) : FactoryWF (extendDataLits F) :=
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hlf
     exact dataLitsFunc_wf (h.lfuncs_wf g hg)⟩
 
+/-- Extending a factory to datatype values keeps its constructors, so a factory with no Boolean
+    constructor keeps none. -/
+theorem extendDataLits_constrsNotBool (h : F.ConstrsNotBool) :
+    (extendDataLits F).ConstrsNotBool :=
+  fun fn hfn hc => h fn ((constr_mem_extendDataLits hc).1 hfn) hc
 
 /-! ## Evaluation soundness conditions of `extendDataLits F` -/
 

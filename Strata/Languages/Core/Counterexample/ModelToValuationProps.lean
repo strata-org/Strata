@@ -177,6 +177,52 @@ private theorem valuationObligationCheck'_genuine_iff {F V : Type _} [DecidableE
   simp only [valuationObligationCheck']
   split <;> grind
 
+/-- On a store on which `distinctLiteralsAt` holds, every value the runtime check computes for a
+    `.distinct` entry is a primitive literal. -/
+theorem distinctLiteralsAt_spec {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {obligation : ProofObligation Expression}
+    (h : distinctLiteralsAt F fuel s obligation = true) :
+    ∀ l es, PathConditionEntry.distinct l es ∈ obligation.assumptions.flatten →
+      ∀ rs, es.mapM (evalBounded fuel F s) = some rs → ∀ r ∈ rs,
+        ∃ m c, c.isPrimitive = true ∧ r = .const m c := by
+  intro l es hl rs hrs r hr
+  have h := List.all_eq_true.1 h _ hl
+  simp only [hrs, Option.all_some] at h
+  have h := List.all_eq_true.1 h r hr
+  match r, h with
+  | .const m c, h => exact ⟨m, c, h, rfl⟩
+
+/-- On an obligation with no `.distinct` entry (`hasDistinct`), `distinctLiteralsAt` holds on
+    every store. -/
+private theorem distinctLiteralsAt_of_not_hasDistinct {F : @Lambda.Factory CoreLParams}
+    {fuel : Nat} {s : RStore Expression} {obligation : ProofObligation Expression}
+    (h : hasDistinct obligation = false) : distinctLiteralsAt F fuel s obligation = true := by
+  refine List.all_eq_true.2 fun e he => ?_
+  have h := List.any_eq_false.1 h e he
+  split <;> simp_all
+
+/-- A `genuine` verdict of `runVCCheck` is a `genuine` verdict of the check it runs, on a
+    store on which `distinctLiteralsAt` holds. -/
+private theorem runVCCheck_genuine_spec {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)}
+    {obligation : ProofObligation Expression} {isValidityCheck : Bool}
+    (h : runVCCheck F fuel liftedModel obligation isValidityCheck =
+      Imperative.CEValidationVerdict.genuine) :
+    (∀ s, obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·)
+        (modelValuation (valuationDefaults F obligation) liftedModel) = some s →
+      distinctLiteralsAt F fuel s obligation = true) ∧
+    valuationObligationCheck' (.runtime (evalBounded fuel)) F
+      (modelValuation (valuationDefaults F obligation) liftedModel) obligation isValidityCheck =
+      .genuine := by
+  dsimp only [runVCCheck] at h
+  split at h
+  · rename_i hd
+    refine ⟨fun s hs => ?_, h⟩
+    cases hn : hasDistinct obligation
+    · exact distinctLiteralsAt_of_not_hasDistinct hn
+    · simp only [hn, Bool.not_true, Bool.false_or, hs, Option.all_some] at hd; exact hd
+  · cases h
+
 /-- **The runtime half of the `(c) → (b)` bridge.**  For every obligation, fuel and lifted
     model: if the runtime VC check `runVCCheck` reports the validity query as `genuine`, the
     same check over the fixpoint evaluator `LExpr.evalFully` on the same runtime valuation
@@ -190,7 +236,8 @@ theorem runVCCheck_genuine_fixpoint
     valuationObligationCheck' (.runtime (LExpr.evalFully (TBase := CoreLParams))) F
       (modelValuation (valuationDefaults F obligation) liftedModel) obligation true =
       .genuine := by
-  obtain ⟨s, hs, hA, hQ⟩ := (valuationObligationCheck'_genuine_iff ..).1 h
+  obtain ⟨s, hs, hA, hQ⟩ :=
+    (valuationObligationCheck'_genuine_iff ..).1 (runVCCheck_genuine_spec h).2
   exact (valuationObligationCheck'_genuine_iff ..).2
     ⟨s, foldlM_extendWithVarDecls'_transfer _ _ _ _ _ hs,
     assumptionsHold'_transfer _ _ _ _ hA, (reduceBool'_transfer _ _ _ _).2 hQ⟩
@@ -369,10 +416,14 @@ private theorem entryHolds'_spec (hM : InterpLang.rfactory M = F)
     obtain ⟨cs, hp, rfl⟩ := exists_consts rs (hlit l es rfl rs hrs)
     simp only [entryHolds']
     erw [mapM_spec_consts hM hEval hs es cs hrs]
-    have hvs : (cs.map (Lambda.SemValue.ofConst M.model.tcInterp M.model.opInterp)).Nodup :=
-      List.pairwise_map.2 ((List.pairwise_map.1 hnd).imp_of_mem fun h₁ h₂ hne heq =>
-        hne (congrArg _ (ofConst_injective (hp _ h₁) (hp _ h₂) heq)))
-    simp only [hvs, ↓reduceIte]
+    have hvs : (cs.map (Lambda.SemValue.ofConst M.model.tcInterp M.model.opInterp)).Pairwise
+        (fun v w => decide (v = w) = false) :=
+      List.pairwise_map.2 ((List.pairwise_map.1 hnd).imp_of_mem fun {_ b} h₁ h₂ hne =>
+        decide_eq_false fun heq => by
+          rw [ofConst_injective (hp _ h₁) (hp _ h₂) heq] at hne
+          exact absurd ((LExpr.beq_eq (LExpr.const default b : Expression.Expr).eraseMetadata
+            _).mpr rfl) (Bool.ne_true_of_eq_false hne))
+    simp only [ObligationEvaluator.spec, hvs, ↓reduceIte]
 
 /-- A successful runtime extension over all path conditions is matched by a specification
     extension of a semantic store the runtime store denotes. -/
@@ -415,7 +466,8 @@ theorem runVCCheck_genuine_isValuationObligationCex
     (h : runVCCheck F fuel liftedModel obligation true =
       Imperative.CEValidationVerdict.genuine) :
     Imperative.IsValuationObligationCex (P := Expression) M σ obligation := by
-  obtain ⟨s, hs, hA, hQ⟩ := (valuationObligationCheck'_genuine_iff ..).1 h
+  obtain ⟨s, hs, hA, hQ⟩ :=
+    (valuationObligationCheck'_genuine_iff ..).1 (runVCCheck_genuine_spec h).2
   obtain ⟨σ', hσ', hs'⟩ := foldlM_extendWithVarDecls'_spec hM hEval _ _ _ _ hσ hs
   exact (valuationObligationCheck'_genuine_iff ..).2 ⟨σ', hσ', foldl_and_mono_mem _ _
     (fun x hx => entryHolds'_spec hM hEval hs' x fun l es hl => hdist s hs l es (hl ▸ hx)) hA,

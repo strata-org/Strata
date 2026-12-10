@@ -31,6 +31,9 @@ import all Strata.Languages.Core.Counterexample.ValuationToRun
 import all Strata.Languages.Core.Counterexample.BackLinkPhases
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Certificates for phases that only insert asserts and assumes
 
 `precondElim` (on existing procedures) and `insertLoopInvariantAsserts` add

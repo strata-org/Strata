@@ -7,6 +7,10 @@ module
 
 public import Strata.Languages.Core.RuntimeCompositionProof
 public import Strata.Languages.Core.Counterexample.BackLinkExact
+public import Strata.DL.Imperative.Counterexample.PipelineProps
+
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
 
 /-! # Per-level units of the runtime pipeline, and the forward chain they form
 
@@ -23,7 +27,7 @@ Key definitions: `Program.bodyOf`, `Program.unitBodyOf` (the body and the unit o
 procedure), `unitStep`, `LinkPreservesAt`, `LevelsOK`, `levelChain`, their counterparts for
 the target each level lifts (`LinkPreservesAtT`, `LevelsOKT`), and `PhaseRecord` (one
 executed phase with its input and output programs) with `PhaseRecord.link`,
-`PhaseRecord.Chained` and `PhaseRecord.KeepsDeclCheck`. -/
+`PhaseRecord.cfgCarriers`, `PhaseRecord.Chained` and `PhaseRecord.KeepsDeclCheck`. -/
 
 namespace Core
 
@@ -47,72 +51,58 @@ public section
 /-! ## Per-level forward maps -/
 
 /-- The forward map sending exactly the unit `a` to the unit `b`. -/
-@[expose] def unitStep (a b : List Statement) : List Statement → Option (List Statement) :=
-  fun st => if st = a then some b else none
+abbrev unitStep (a b : List Statement) : List Statement → Option (List Statement) :=
+  CexLift.unitStep a b
 
 /-- The forward map `unitStep a b` sends `a` to `b`. -/
-theorem unitStep_self (a b : List Statement) : unitStep a b a = some b := by simp [unitStep]
+theorem unitStep_self (a b : List Statement) : unitStep a b a = some b :=
+  CexLift.unitStep_self a b
 
 /-- A runtime link is valid at the unit pair `(a, b)`: read as a targeted link at any
     procedure name, it preserves validity along the forward map `unitStep a b`. -/
-@[expose] def LinkPreservesAt (π : String → Option Procedure) (link : RuntimeBackLink)
+abbrev LinkPreservesAt (π : String → Option Procedure) (link : RuntimeBackLink)
     (a b : List Statement) : Prop :=
-  ∀ procName, TargetedBackLinkPreserves π (unitStep a b) (link.toTargeted π procName)
+  CexLift.LinkPreservesAt isTopLevelAt CexWF (genuineFeasibleT π) π link a b
 
 /-! ## The chain of levels -/
 
 /-- Every level's link is valid at its unit pair: `units` are the links' input units in
     forward order, `last` the unit after the last level. -/
-@[expose] def LevelsOK (π : String → Option Procedure) (last : List Statement) :
-    List RuntimeBackLink → List (List Statement) → Prop
-  | [], [] => True
-  | l :: ls, u :: us => LinkPreservesAt π l u (us.headD last) ∧ LevelsOK π last ls us
-  | _, _ => False
+abbrev LevelsOK (π : String → Option Procedure) (last : List Statement)
+    (links : List RuntimeBackLink) (units : List (List Statement)) : Prop :=
+  CexLift.LevelsOK isTopLevelAt CexWF (genuineFeasibleT π) π last links units
 
 /-- The per-level forward maps: level `i` maps its unit to the next level's. -/
-@[expose] def levelMaps (last : List Statement) :
-    List (List Statement) → List (List Statement → Option (List Statement))
-  | [] => []
-  | u :: us => unitStep u (us.headD last) :: levelMaps last us
+abbrev levelMaps (last : List Statement) (units : List (List Statement)) :
+    List (List Statement → Option (List Statement)) :=
+  CexLift.levelMaps last units
 
 /-- The forward chain of the links' targeted readings (`runtimeTargeted` from `target` and
     `procName0`) through `units`. -/
-@[expose] def levelChain (π : String → Option Procedure) (last : List Statement)
-    (target : Target) (procName0 : Option String) :
-    (links : List RuntimeBackLink) → (units : List (List Statement)) →
-    LevelsOK π last links units →
+abbrev levelChain (π : String → Option Procedure) (last : List Statement)
+    (target : Target) (procName0 : Option String)
+    (links : List RuntimeBackLink) (units : List (List Statement))
+    (h : LevelsOK π last links units) :
     ForwardChainT π (runtimeTargeted π target procName0 links) (levelMaps last units)
-      (units.headD last) last
-  | [], [], _ => .nil last
-  | l :: ls, u :: us, h =>
-    .cons (l.toTargeted π (runtimeState target procName0 ls).2) (unitStep u (us.headD last))
-      (runtimeTargeted π target procName0 ls) (levelMaps last us) u (us.headD last) last
-      (h.1 _) (unitStep_self _ _) (levelChain π last target procName0 ls us h.2)
-  | [], _ :: _, h => absurd h (by simp [LevelsOK])
-  | _ :: _, [], h => absurd h (by simp [LevelsOK])
+      (units.headD last) last :=
+  CexLift.levelChain isTopLevelAt CexWF (genuineFeasibleT π) π last target procName0 links units h
 
 /-! ## Per-level validity for the target each level lifts -/
 
 /-- A runtime link is valid at the unit pair `(a, b)` for the target `t` and the procedure
     name `procName` at its output: the link built at `t`'s upstream id lifts an outcome
     valid for `t` at `b` to one valid for that upstream id at `a`. -/
-@[expose] def LinkPreservesAtT (π : String → Option Procedure) (link : RuntimeBackLink)
+abbrev LinkPreservesAtT (π : String → Option Procedure) (link : RuntimeBackLink)
     (t : Target) (procName : Option String) (a b : List Statement) : Prop :=
-  BackLinkPreservesT π t ((link.toTargeted π procName).upstream t) (unitStep a b)
-    ((link.toTargeted π procName).build ((link.toTargeted π procName).upstream t))
+  CexLift.LinkPreservesAtT isTopLevelAt CexWF (genuineFeasibleT π) π link t procName a b
 
 /-- Every level's link is valid at its unit pair for the target the runtime fold lifts it
     for: the level's input unit as the fold computes it (`runtimeUnits`), the next level's
     input unit (`last` after the last level), and the target and procedure name the fold
     holds at the level's output (`runtimeState` of the levels below). -/
-@[expose] def LevelsOKT (π : String → Option Procedure) (last : List Statement)
-    (target : Target) (procName0 : Option String) : List RuntimeBackLink → Prop
-  | [] => True
-  | l :: ls =>
-    LinkPreservesAtT π l (runtimeState target procName0 ls).1 (runtimeState target procName0 ls).2
-      ((runtimeUnits target procName0 (l :: ls)).headD [])
-      ((runtimeUnits target procName0 ls).headD last) ∧
-    LevelsOKT π last target procName0 ls
+abbrev LevelsOKT (π : String → Option Procedure) (last : List Statement)
+    (target : Target) (procName0 : Option String) (links : List RuntimeBackLink) : Prop :=
+  CexLift.LevelsOKT isTopLevelAt CexWF (genuineFeasibleT π) π last target procName0 links
 
 /-! ## Links recorded from a run of the phases -/
 
@@ -125,6 +115,11 @@ structure PhaseRecord where
 /-- The runtime carrier `runTransformsWithBackLinks` records for one executed phase. -/
 @[expose] def PhaseRecord.link (r : PhaseRecord) : RuntimeBackLink :=
   (r.phase.buildBackLink r.input r.output).withPrograms r.input r.output
+
+/-- The carriers for CFG bodies the recording run records for one executed phase
+    (`PipelinePhase.cfgCarriers`). -/
+@[expose] def PhaseRecord.cfgCarriers (r : PhaseRecord) : CFGCarriers :=
+  r.phase.cfgCarriers r.input r.output
 
 /-- Consecutive records chain: each phase ran on the previous phase's output. -/
 @[expose] def PhaseRecord.Chained : List PhaseRecord → Prop

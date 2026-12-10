@@ -10,6 +10,8 @@ meta import Strata.DL.Imperative.Counterexample.BackLink
 meta import Strata.DL.Imperative.Interpreter
 meta import Strata.DL.Imperative.InterpreterReplay
 
+open Imperative.StmtLift
+
 meta section
 
 namespace CounterexampleTest

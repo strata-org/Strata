@@ -20,6 +20,8 @@ import all Strata.DL.Imperative.Counterexample.BackLink
 import all Strata.DL.Imperative.Counterexample.RunProps
 import all Strata.DL.Imperative.Counterexample.BackLinkProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Level-(a) counterexamples of Core: outcome validity and claim validity over targets
 
 Counterexamples live at three *levels*: level (a) is a run of the program (a `CexA`
@@ -27,7 +29,7 @@ replayed from a configuration with an oracle), level (b) is a valuation of a pro
 obligation's variables, and level (c) is the SMT solver's model.  This module states what a
 valid level-(a) counterexample of Core is:
 
-* `CexValidity`, `ValidOutcomeOf`, `ValidOutcome` — outcome validity.
+* `StmtLift.CexValidity`, `StmtLift.ValidOutcomeOf`, `ValidOutcome` — outcome validity.
 * the target-walk cluster and `genuineFeasibleT` — claim validity over `Target`
   (assertion / loop-VC / point-check / decl-check). -/
 
@@ -36,6 +38,8 @@ namespace Core
 open Imperative
 
 public section
+
+namespace StmtLift
 
 /-- A validity predicate for claims: `V t f c` holds when replaying `c` at fuel `f`
     genuinely and feasibly reaches target `t`.  The Core instances are `genuineFeasible π`
@@ -46,11 +50,13 @@ abbrev CexValidity (Tgt : Type) := Tgt → Nat → CexA Expression Command → P
     target type and the claim-validity predicate `V`: the chain head (if any) is top-level at
     `stmts`; a claim `(c, f)` satisfies `V t f c`, and is not top-level when unconfirmed slices
     precede it; every element of the chain is well-formed (`CexWF`). -/
-@[expose] def ValidOutcomeOf {Tgt : Type} (V : CexValidity Tgt) (t : Tgt)
+abbrev ValidOutcomeOf {Tgt : Type} (V : CexValidity Tgt) (t : Tgt)
     (stmts : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command) : Prop :=
-  (∀ h, o.chain.head? = some h → isTopLevelAt stmts h) ∧
-  (∀ c f, o.claim = some (c, f) → V t f c ∧ (o.slices ≠ [] → ¬ isTopLevelAt stmts c)) ∧
-  (∀ c ∈ o.chain, CexWF c)
+  CexLift.Valid isTopLevelAt CexWF V t stmts o
+
+end StmtLift
+
+open StmtLift
 
 /-- Validity of a back-link outcome keyed on the target assertion id: `ValidOutcomeOf` with
     claims validated by `genuineFeasible π` (the claim replays, with callees resolved by `π`,

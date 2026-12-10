@@ -9,6 +9,7 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.Languages.Core.Counterexample.BackLinkPhases
 public import Strata.Languages.Core.Counterexample.BackLinkTarget
 import Strata.Languages.Core.Counterexample.BackLinkTargetProps
+public import Strata.DL.Imperative.Counterexample.PipelineProps
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.DL.Imperative.Counterexample.Run
 import all Strata.DL.Imperative.Counterexample.BackLink
@@ -17,6 +18,9 @@ import all Strata.DL.Imperative.Counterexample.BackLinkProps
 import all Strata.Languages.Core.Counterexample.BackLinkPhases
 import all Strata.Languages.Core.Counterexample.BackLinkTarget
 import Strata.DL.Imperative.Counterexample.Tactics
+
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
 
 /-! # The runtime back-link composition is the proved composition
 
@@ -27,7 +31,7 @@ to the empty one, each link's target map applied at the procedure name the runti
 holds at its output: `runtimeTargeted`) and the units are those the runtime fold threads
 (`runtimeUnits`).
 
-Key definitions: `RuntimeBackLink.toTargeted`, `runtimeState`, `runtimeTargeted`,
+Key definitions: `StmtLift.RuntimeBackLink.toTargeted`, `runtimeState`, `runtimeTargeted`,
 `runtimeUnits`.
 
 Key theorems: `composeRuntimeBackLinks_eq_composeTargeted`, `composeRuntimeBackLinks_sound`.
@@ -46,56 +50,37 @@ public section
 
 /-- The back-link lifting every outcome to the empty outcome: the reading of a
     `RuntimeBackLink.unavailable` phase. -/
-def emptyBackLink (name : String) : BackLink Expression Command Command where
-  name := name
-  lift := fun _ _ => .empty
+abbrev emptyBackLink (name : String) : BackLink Expression Command Command :=
+  CexLift.BackLink.empty name
 
 /-- A runtime link as a targeted back-link at the procedure table `π`, its builder and
     target map applied at `procName` (the name of the obligation's procedure at the link's
     output). -/
-def RuntimeBackLink.toTargeted (π : String → Option Procedure) (procName : Option String) :
-    RuntimeBackLink → TargetedBackLink Expression Command Target
-  | .linked build _ upstreamTarget | .linkedRenaming build _ upstreamTarget _ =>
-    { build := fun t => build t procName π, upstream := fun t => upstreamTarget t procName }
-  | .unavailable phase => { build := fun _ => emptyBackLink phase, upstream := id }
+abbrev StmtLift.RuntimeBackLink.toTargeted (π : String → Option Procedure)
+    (procName : Option String) (l : RuntimeBackLink) : TargetedBackLink Expression Command Target :=
+  CexLift.RuntimeLink.toTargeted π procName l
 
 /-- The target id and procedure name the runtime fold holds when it reaches the link
     just upstream of `links` (forward order), starting from `(target, procName0)` after
     the last link (`procName0`: the procedure the producer's unit belongs to, if known).
     A `linked` phase passes the name up unchanged when its unit is not empty, and no name
     when it is; a `linkedRenaming` phase passes up the name its `rename` gives. -/
-def runtimeState (target : Target) (procName0 : Option String := none) :
-    List RuntimeBackLink → Target × Option String
-  | [] => (target, procName0)
-  | l :: ls =>
-    let (tgt, procName) := runtimeState target procName0 ls
-    match l with
-    | .unavailable _ => (tgt, procName)
-    | .linked _ sourceUnit upstreamTarget =>
-      (upstreamTarget tgt procName, if (sourceUnit tgt procName).isEmpty then none else procName)
-    | .linkedRenaming _ _ upstreamTarget rename =>
-      (upstreamTarget tgt procName, rename tgt procName)
+abbrev runtimeState (target : Target) (procName0 : Option String := none)
+    (links : List RuntimeBackLink) : Target × Option String :=
+  CexLift.runtimeState target procName0 links
 
 /-- The targeted readings of `links` (forward order), each at the procedure name the runtime
     fold holds at the link's output (the second component of `runtimeState`). -/
-@[expose] def runtimeTargeted (π : String → Option Procedure) (target : Target)
-    (procName0 : Option String := none) :
-    List RuntimeBackLink → List (TargetedBackLink Expression Command Target)
-  | [] => []
-  | l :: ls =>
-    l.toTargeted π (runtimeState target procName0 ls).2 :: runtimeTargeted π target procName0 ls
+abbrev runtimeTargeted (π : String → Option Procedure) (target : Target)
+    (procName0 : Option String := none) (links : List RuntimeBackLink) :
+    List (TargetedBackLink Expression Command Target) :=
+  CexLift.runtimeTargeted π target procName0 links
 
 /-- The unit each runtime link lifts at (forward order): a linked phase's
     `sourceUnit` at the state threaded from downstream; `[]` for an unavailable one. -/
-def runtimeUnits (target : Target) (procName0 : Option String := none) :
-    List RuntimeBackLink → List (List (Stmt Expression Command))
-  | [] => []
-  | l :: ls =>
-    let (tgt, procName) := runtimeState target procName0 ls
-    (match l with
-     | .unavailable _ => []
-     | .linked _ sourceUnit _ | .linkedRenaming _ sourceUnit _ _ => sourceUnit tgt procName) ::
-      runtimeUnits target procName0 ls
+abbrev runtimeUnits (target : Target) (procName0 : Option String := none)
+    (links : List RuntimeBackLink) : List (List (Stmt Expression Command)) :=
+  CexLift.runtimeUnits target procName0 links
 
 /-- Rewriting `target` along the targeted readings of `links` (`targetIn` over
     `runtimeTargeted`: each link's `upstream` map, from the last link to the first) gives
@@ -105,48 +90,8 @@ theorem targetIn_toTargeted (π : String → Option Procedure) (target : Target)
     (procName0 : Option String)
     (links : List RuntimeBackLink) :
     targetIn (runtimeTargeted π target procName0 links) target
-      = (runtimeState target procName0 links).1 := by
-  induction links with
-  | nil => rfl
-  | cons l ls ih =>
-    cases l <;> simp! [ih]
-
-/-- The runtime fold over `links.reverse` (from the last link to the first) ends with the
-    outcome `composeTargeted` gives over the links' targeted readings at the units
-    `runtimeUnits`, and, unless that outcome is the empty outcome, with the threaded
-    target and procedure name `runtimeState`. -/
-private theorem runtimeFold_eq (target : Target) (π : String → Option Procedure)
-    (initial : BackLinkOutcome Expression Command) (procName0 : Option String)
-    (links : List RuntimeBackLink) :
-    let r := links.reverse.foldl (init := (initial, target, procName0))
-      fun (outcome, tgt, procName) runtimeLink =>
-        match outcome with
-        | ⟨[], none⟩ => (.empty, tgt, procName)
-        | _ =>
-          match runtimeLink with
-          | .unavailable _ => (.empty, tgt, procName)
-          | .linked build sourceUnit upstreamTarget =>
-            let tgt' := upstreamTarget tgt procName
-            let unit := sourceUnit tgt procName
-            ((build tgt' procName π).lift unit outcome, tgt',
-              if unit.isEmpty then none else procName)
-          | .linkedRenaming build sourceUnit upstreamTarget rename =>
-            let tgt' := upstreamTarget tgt procName
-            ((build tgt' procName π).lift (sourceUnit tgt procName) outcome, tgt',
-              rename tgt procName)
-    r.1 = composeTargeted (runtimeTargeted π target procName0 links)
-        (runtimeUnits target procName0 links) target initial ∧
-      (r.1 = ⟨[], none⟩ ∨ r.2 = runtimeState target procName0 links) := by
-  induction links with
-  | nil => simp! [runtimeState]
-  | cons l ls ih =>
-    simp only [List.reverse_cons, List.foldl_append] at *
-    generalize ls.reverse.foldl _ _ = r at *
-    obtain ⟨o, t, n⟩ := r
-    obtain ⟨rfl, hstate⟩ := ih
-    simp only [List.foldl_cons, List.foldl_nil, runtimeTargeted, runtimeUnits, composeTargeted]
-    split <;> rcases l with _ | _ | _ <;> grind [composeStep, runtimeState, targetIn, emptyBackLink,
-      RuntimeBackLink.toTargeted, targetIn_toTargeted, BackLinkOutcome.empty]
+      = (runtimeState target procName0 links).1 :=
+  CexLift.targetIn_toTargeted π target procName0 links
 
 /-- The runtime fold `composeRuntimeBackLinks` equals `composeTargeted` over the links'
     targeted readings (`runtimeTargeted`) at the units the runtime fold lifts at
@@ -157,7 +102,7 @@ theorem composeRuntimeBackLinks_eq_composeTargeted (target : Target)
     composeRuntimeBackLinks target π links initial procName0
       = composeTargeted (runtimeTargeted π target procName0 links)
           (runtimeUnits target procName0 links) target initial :=
-  (runtimeFold_eq target π initial procName0 links).1
+  CexLift.composeRuntime_eq_composeTargeted target π links initial procName0
 
 /-- The reading of an unavailable phase (lifting every outcome to the empty outcome) is
     per-level preserving along any forward map `T` (`TargetedBackLinkPreserves`: for every
@@ -166,7 +111,7 @@ theorem toTargeted_unavailable_preserves (π : String → Option Procedure) (pha
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command)))
     (procName : Option String) :
     TargetedBackLinkPreserves π T ((RuntimeBackLink.unavailable phase).toTargeted π procName) :=
-  fun t a _ _ _ _ => validOutcomeT_empty π t a
+  CexLift.toTargeted_unavailable_preserves π phase T procName
 
 /-- Let `links` be the pipeline's runtime links (forward order).  Phases transform
     programs, not units, so the per-level units are hypotheses: `hchain` is a forward chain
@@ -184,10 +129,8 @@ theorem composeRuntimeBackLinks_sound (π : String → Option Procedure)
     (producer : BackLinkOutcome Expression Command)
     (hproducer : ValidOutcomeOf (genuineFeasibleT π) target st' producer) :
     ValidOutcomeOf (genuineFeasibleT π) (runtimeState target procName0 links).1 st
-      (composeRuntimeBackLinks target π links producer procName0) := by
-  rw [composeRuntimeBackLinks_eq_composeTargeted _ π _ _ procName0, ← hunits,
-    ← targetIn_toTargeted π _ procName0]
-  apply_rules [composeTargeted_sound]
+      (composeRuntimeBackLinks target π links producer procName0) :=
+  CexLift.composeRuntime_sound π links Ts st st' target procName0 hchain hunits producer hproducer
 
 end -- public section
 

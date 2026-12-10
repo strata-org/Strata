@@ -30,6 +30,9 @@ import Strata.Languages.Core.InterpreterSound
 import Strata.Languages.Core.InterpreterDomainProps
 import Strata.DL.Lambda.LExprEvalFuelProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # The `nondetElim` certificate
 
 `nondetElim` rewrites a nondeterministic `ite * {t} {f}` into

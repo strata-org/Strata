@@ -19,6 +19,9 @@ import Strata.DL.Imperative.Counterexample.Tactics
 import Strata.Languages.Core.DefinitionSlicingProps
 import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # End-to-end soundness of a lifted counterexample
 
 `verify` transforms the program with `runTransformsWithBackLinks`, extracts the obligations
@@ -165,7 +168,8 @@ theorem verify_counterexample_sound_levelsT
       (cexValuationValid_of_lift ..) (fun _ _ => hmb) (fun _ e o _ => hsc e o)
   refine ⟨runTransformsWithBackLinks_records _ _ _ _ _ _ _ _ _ _ hrun, n, hn, fun huniq =>
     ⟨(hvalid huniq).1, fun hcf hlevels o ho => ?_⟩⟩
-  simp only [VCResult.liftCounterexample, hpend, composeRuntimeBackLinksNoLink_fst] at ho
+  simp only [VCResult.liftCounterexample, extractedOutcome, hpend,
+    composeRuntimeBackLinksNoLink_fst] at ho
   split at ho <;> cases ho
   · exact validOutcomeT_empty ..
   · rw [hn]

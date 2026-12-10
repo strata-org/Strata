@@ -9,6 +9,8 @@ public import Strata.Languages.Core.Counterexample.BackLinkExactInsert
 import all Strata.Languages.Core.Counterexample.BackLinkExact
 import Strata.Languages.Core.Counterexample.BackLinkExactProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Properties of the insertion certificates and `BackLink.orElseIfEmpty`
 
 Key theorems:
@@ -45,7 +47,7 @@ theorem orElseIfEmpty_preserves (π : String → Option Procedure) (target : Ass
     {primary fallback : BackLink Expression Command Command}
     (hp : BackLinkPreserves π target T primary) (hf : BackLinkPreserves π target T fallback) :
     BackLinkPreserves π target T (primary.orElseIfEmpty fallback) := fun st st' hT o ho => by
-  simp only [BackLink.orElseIfEmpty]
+  simp only [BackLink.orElseIfEmpty, CexLift.BackLink.orElseIfEmpty]
   split <;> solve_by_elim
 
 end -- public section

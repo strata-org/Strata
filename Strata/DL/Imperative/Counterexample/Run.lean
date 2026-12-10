@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.InterpreterTypes
 public import Strata.DL.Imperative.InterpreterConfig
 public import Strata.Transform.Specification
 public import Strata.DL.Imperative.InterpreterCallEmbed
+public import Strata.DL.Imperative.Counterexample.CexLift
 
 /-! # Level-(a) counterexamples: runs, verdicts and outcome validity
 
@@ -27,8 +28,13 @@ validated counterexample at a chosen start configuration, and the embeddings of 
 candidate and a base outcome into the call-aware command type (`Calls.embedCandidate`,
 `Calls.embedOutcome`).
 
-Key definitions: `BackLinkOutcome`, `isTopLevelAt`, `BackLinkOutcome.Fail`,
-`BackLinkOutcome.isFail`, `CexValidity`, `ValidOutcomeWF`, `CexCandidateA`.
+The outcome, top predicate, claim validity and outcome validity are in namespace
+`Imperative.StmtLift`, which holds the statement lane's names that the CFG lane
+(`Imperative.CFGLift`) also defines.
+
+Key definitions: `StmtLift.BackLinkOutcome`, `StmtLift.isTopLevelAt`,
+`StmtLift.BackLinkOutcome.Fail`, `StmtLift.BackLinkOutcome.isFail`, `StmtLift.CexValidity`,
+`StmtLift.ValidOutcomeWF`, `CexCandidateA`.
 -/
 
 namespace Imperative
@@ -44,6 +50,8 @@ The data of a counterexample and the vocabulary its verdicts use.  Nothing here
 executes or validates anything; these are the types the verdicts below and the back-links
 (`Counterexample.BackLink`) consume. -/
 
+namespace StmtLift
+
 /-- The result of lifting a counterexample to level (a): the slices of the
     putative counterexample, in execution order, plus at most one genuineness
     claim on the last slice.
@@ -55,22 +63,19 @@ executes or validates anything; these are the types the verdicts below and the b
     reachability would have merged the two slices).  The only genuineness claim is
     `claim = some (c, f)`: replaying `c` at fuel `f` genuinely and feasibly fails
     the target.  A claim without a counterexample is unrepresentable. -/
-structure BackLinkOutcome (P : PureExpr) [InterpLang P] (CmdT : Type) where
-  /-- Unconfirmed slices, in execution order; the head (if any) starts at the top. -/
-  slices : List (CexA P CmdT)
-  /-- The last slice, claimed genuine at the given fuel; `none` = no claim. -/
-  claim : Option (CexA P CmdT × Nat)
+abbrev BackLinkOutcome (P : PureExpr) [InterpLang P] (CmdT : Type) :=
+  CexLift.Outcome (CexA P CmdT)
 
 namespace BackLinkOutcome
 
 /-- The outcome carrying no counterexample data at all. -/
-@[expose] def empty {P : PureExpr} [InterpLang P] {CmdT : Type} : BackLinkOutcome P CmdT :=
-  ⟨[], none⟩
+abbrev empty {P : PureExpr} [InterpLang P] {CmdT : Type} : BackLinkOutcome P CmdT :=
+  CexLift.Outcome.empty
 
 /-- The whole chain, claim last. -/
-@[expose] def chain {P : PureExpr} [InterpLang P] {CmdT : Type} (o : BackLinkOutcome P CmdT) :
+abbrev chain {P : PureExpr} [InterpLang P] {CmdT : Type} (o : BackLinkOutcome P CmdT) :
     List (CexA P CmdT) :=
-  o.slices ++ o.claim.toList.map (·.1)
+  CexLift.Outcome.chain o
 
 end BackLinkOutcome
 
@@ -99,16 +104,16 @@ back-link outcome. -/
 /-- The user-facing `Fail` verdict of a back-link outcome at `stmts`: the outcome
     claims a slice that starts at the top of `stmts`.  Every other outcome is
     reported as `Unknown`. -/
-@[expose] def BackLinkOutcome.Fail {P : PureExpr} [InterpLang P] {CmdT : Type}
+abbrev BackLinkOutcome.Fail {P : PureExpr} [InterpLang P] {CmdT : Type}
     (stmts : List (Stmt P CmdT)) (o : BackLinkOutcome P CmdT) : Prop :=
-  ∃ c f, o.claim = some (c, f) ∧ isTopLevelAt stmts c
+  CexLift.Outcome.Fail isTopLevelAt stmts o
 
 /-- The executable form of the `Fail` verdict used at runtime: no unconfirmed
     slices and a claim present.  On a valid outcome it coincides with
     `BackLinkOutcome.Fail`. -/
-@[expose] def BackLinkOutcome.isFail {P : PureExpr} [InterpLang P] {CmdT : Type}
+abbrev BackLinkOutcome.isFail {P : PureExpr} [InterpLang P] {CmdT : Type}
     (o : BackLinkOutcome P CmdT) : Bool :=
-  o.slices.isEmpty && o.claim.isSome
+  CexLift.Outcome.isFail o
 
 /-! ## Outcome validity
 
@@ -122,14 +127,16 @@ abbrev CexValidity (P : PureExpr) [InterpLang P] (CmdT : Type) (Tgt : Type) :=
 /-- Validity of a back-link outcome for the target `t` at the unit `stmts`: the head starts
     at the top of `stmts`, a claim is valid for `t` (`V`) and, behind unconfirmed slices,
     does not start at the top, and every slice start is well-formed (`WF`). -/
-@[expose] def ValidOutcomeWF [InterpLang P] (WF : IConfig P CmdT → Prop) {Tgt : Type}
+abbrev ValidOutcomeWF [InterpLang P] (WF : IConfig P CmdT → Prop) {Tgt : Type}
     (V : CexValidity P CmdT Tgt) (t : Tgt) (stmts : List (Stmt P CmdT))
     (o : BackLinkOutcome P CmdT) : Prop :=
-  (∀ h, o.chain.head? = some h → isTopLevelAt stmts h) ∧
-  (∀ c f, o.claim = some (c, f) → V t f c ∧ (o.slices ≠ [] → ¬ isTopLevelAt stmts c)) ∧
-  (∀ c ∈ o.chain, WF c.cfg)
+  CexLift.Valid isTopLevelAt (fun c => WF c.cfg) V t stmts o
+
+end StmtLift
 
 end -- public section
+
+open StmtLift
 
 public section
 
@@ -139,7 +146,8 @@ public section
     and two source relations.  `sourceRelation` checks the proposed start configuration;
     `failureSourceRelation` checks the configuration whose next replay step produced the
     failure. -/
-structure CexCandidateA (P : PureExpr) [InterpLang P] (CmdT : Type) extends CexA P CmdT where
+structure CexCandidateA (P : PureExpr) [InterpLang P] (CmdT : Type)
+    extends toCexA : CexA P CmdT where
   oracle := []
   sourceRelation : IConfig P CmdT → Bool := fun _ => true
   failureSourceRelation : IConfig P CmdT → Bool := fun _ => true

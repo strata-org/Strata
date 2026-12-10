@@ -12,6 +12,9 @@ import all Strata.DL.Imperative.Counterexample.BackLink
 import Strata.DL.Imperative.Counterexample.RunProps
 import Strata.DL.Imperative.Counterexample.BackLinkProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Replay-free back-links for exact phases: Core certificates
 
 An *exact* phase loses no behaviour: its back-link translates the incoming outcome with no

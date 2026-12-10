@@ -38,15 +38,17 @@ iteration run, up to where the replay stops. A result that needs more is reporte
   counterexample of `t` leaves out; one cover nests an inline function 12 times over `c`. The
   replay evaluates no condition of a cover that is not its target, and neither does the count:
   `❌ fail`;
-* `mapSelfRead`: the in-out map `g`, which the counterexample leaves out and which has no
-  default, updated from its own entry (`g[2] := g[0]`) before a cover reads it. The assigned
-  value reads `g`, so it is not a value: the replay stops there, and so does the count, which
-  does not bind `g` to a value that reads `g`. `a` reads a map from the counterexample, and `c`
-  follows the stop: both `❓ unknown`, in a fraction of a second;
+* `mapSelfRead`: the in-out map `g`, which the counterexample leaves out, updated from its own
+  entry (`g[2] := g[0]`) before a cover reads it. `g` gets its default, the constant map of `0`,
+  so the assigned value is a value: the replay reaches the cover and satisfies it, `c` `✅ pass`.
+  `a` reads `g` from the counterexample: `❓ unknown`. Both in a fraction of a second;
 * `callSelfRead`: the omitted map `g` passed updated from its own entry to a callee whose
-  formal is also named `g` and whose body reads it. In the callee `g` would stand for a value
-  that reads `g`, which evaluation unfolds into itself without bound: the count declines such a
-  call as over the budget, `❓ unknown`;
+  formal is also named `g` and whose body reads it. `g` gets its default, so the argument is a
+  value and the replay confirms the failure within the budget: `❌ fail`;
+* `callSelfReadSeq`: the same with a map of sequences, which has no default. The replay has no
+  value for `g` and stops before the call, `❓ unknown` with no reason; so does a map of a
+  declared type. No self-reading input reaches the work budget: one with a default is a value,
+  and one without stops the replay first;
 * `coverFib`: a cover that holds, then `fib(26)`. The replay stops at the reached cover, and so
   does the count: `c` is `✅ pass` with and without the lift;
 * `coverIte`, `assertIte`: `coverFib` with its cover, or a failing assertion, in the then branch
@@ -75,11 +77,13 @@ values, and runs both branches of a nondeterministic `ite`:
   (one result for each path, each lifted) and merged: `❌ fail`.
 
 A lift that ends at no structured procedure, as one of a CFG body under `--vcgen symexec`
-does, has its obligation's unit counted in place of the source procedure:
+does, has its obligation's unit counted in place of the source procedure; a lift across to the
+CFG body also counts its reruns at the CFG (`VCResult.liftAcross?`):
 * `cfgFib`: a CFG body that defines `r := fib(26)`, checks it in `a`, then fails `t` for
   `x <= 0`, per path and merged. `a`'s lift needs more than the budget: `❓ unknown` with the
-  budget as the reason. `t`'s lift fits, and no link lifts at a CFG body: `❓ unknown`, not
-  confirmed. Both are `❌ fail` under `--cel-mode off`;
+  budget as the reason. So does `t`'s: its obligation does not evaluate `fib(26)`, but the
+  rerun at the CFG runs from the entry block, which does. Both are `❌ fail` under
+  `--cel-mode off`;
 * `cfgBranchFib`: a CFG body that branches on `fib(26) > 0`, joins, then fails `t` for
   `x <= 0`, merged. The merge leaves the branch conditions out of `t`'s obligation, so the
   obligation does not evaluate `fib(26)`, but the replay of the unit runs a branch's
@@ -332,6 +336,18 @@ procedure P(x : int, j : int) {
 };
 #end
 
+/-- `callSelfRead` with a map of sequences, which has no default. -/
+private def callSelfReadSeq :=
+#strata
+program Core;
+procedure F(g : Map int (Sequence int), out y : Sequence int) { y := g[1]; };
+procedure P(inout g : Map int (Sequence int), x : int) {
+  var y : Sequence int;
+  call F(g[2 := g[0]], out y);
+  assert [t]: x != 7;
+};
+#end
+
 /-- The free variable named `n`, annotated `int`. -/
 private def iv (n : String) : Expression.Expr := .fvar coreLoc n (some .int)
 
@@ -484,16 +500,16 @@ private def runMapSelfRead : IO Unit := do
 
 /--
 info: Core.VCGenMode.symbolic: a: ❓ unknown (counterexample not confirmed)
-Core.VCGenMode.symbolic: c: ❓ unknown (counterexample not confirmed)
+Core.VCGenMode.symbolic: c: ✅ pass
 Core.VCGenMode.wp: a: ❓ unknown (counterexample not confirmed)
-Core.VCGenMode.wp: c: ❓ unknown (counterexample not confirmed)
+Core.VCGenMode.wp: c: ✅ pass
 -/
 #guard_msgs in
 #eval runMapSelfRead
 
 /--
-info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
-Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
+info: Core.VCGenMode.symbolic: ❌ fail none
+Core.VCGenMode.wp: ❌ fail none
 -/
 #guard_msgs in
 #eval run fun opts => Core.verify callSelfRead (options := opts)
@@ -628,11 +644,11 @@ private def runCFGFib : IO Unit := do
 info: Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: a: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
-Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed) none
+Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: a: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
-Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed) none
+Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) (some (the lift needs more than 1000000 steps))
 -/
 #guard_msgs in
 #eval runCFGFib
@@ -667,5 +683,11 @@ Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift need
 -/
 #guard_msgs in
 #eval runCFGBranchFib
+/--
+info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed) none
+Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed) none
+-/
+#guard_msgs in
+#eval run fun opts => Core.verify callSelfReadSeq (options := opts)
 
 end Strata.CounterexampleWorkBudgetTest

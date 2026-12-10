@@ -87,7 +87,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
     p.composites.map (fun c => (tagName c.name, tagCtor c.name)) ++
       arrays.map fun a => (tagName (arrayTag a), tagCtor (arrayTag (concreteTy a)))
   let tagDt := typeTagDt p concreteArrays
-  let p' := (p.mapMonoTys concreteTy).mapFunctionMonoTys concreteTy
+  let p' := p.mapMonoTys concreteTy
   let constrained ← p'.constrained.mapM fun c =>
     if p.composites.any (·.name == c.name) then
       match dropNullCase c.constraint with

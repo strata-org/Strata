@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Counterexample.BackLinkTarget
+public import Strata.DL.Imperative.Counterexample.PipelineProps
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Imperative.InterpreterObs
 import all Strata.DL.Imperative.InterpreterCall
@@ -23,6 +24,9 @@ import all Strata.Languages.Core.Counterexample.ValuationToRun
 import Strata.DL.Imperative.Counterexample.Tactics
 import Strata.Languages.Core.Counterexample.BackLinkPhasesProps
 import all Strata.Languages.Core.Counterexample.BackLinkTarget
+
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
 
 /-! # Properties of the target back-links
 
@@ -52,7 +56,7 @@ theorem validOutcomeT_empty (π : String → Option Procedure) (t : Target)
     (stmts : List (Stmt Expression Command)) :
     ValidOutcomeOf (genuineFeasibleT π) t stmts
       (BackLinkOutcome.empty : BackLinkOutcome Expression Command) := by
-  simp [ValidOutcomeOf, chain, empty]
+  simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty]
 
 /-! ## Direct back-links over `Target` -/
 
@@ -89,7 +93,8 @@ private theorem directCheckedBackLink_preserves (π : String → Option Procedur
     BackLinkPreservesT π t t' T (directCheckedBackLink name check) := fun st _ _ o ⟨_, _, hwf⟩ => by
   simp only [directCheckedBackLink, List.isEmpty_iff]
   have hhead := @headEnv_wf o
-  (repeat' split) <;> simp_all [ValidOutcomeOf, chain, empty, CexWF, isTopLevelAt]
+  (repeat' split) <;>
+    simp_all [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexWF, isTopLevelAt]
 
 /-- The direct loop-VC back-link of `id` preserves validity from any target `t` to the
     loop VC `id` along any forward map `T` (`BackLinkPreservesT`: an outcome valid for `t`
@@ -135,14 +140,8 @@ theorem composeTargeted_sound (π : String → Option Procedure) (links) (Ts)
     (t : Target) (producer : BackLinkOutcome Expression Command)
     (hproducer : ValidOutcomeOf (genuineFeasibleT π) t st' producer) :
     ValidOutcomeOf (genuineFeasibleT π) (targetIn links t) st
-      (composeTargeted links hchain.inputUnits t producer) := by
-  induction hchain with
-  | nil => exact hproducer
-  | cons _ _ links _ st mid _ hpres hstep _ ih =>
-    simp only [ForwardChainT.inputUnits, composeTargeted, composeStep]
-    split
-    · exact validOutcomeT_empty π _ st
-    exact hpres (targetIn links t) st mid hstep _ (ih hproducer)
+      (composeTargeted links hchain.inputUnits t producer) :=
+  CexLift.composeTargeted_sound hchain t producer hproducer
 
 /-- `callElimUpstreamTarget` maps an id to one that is the upstream id of no generated check
     (`callElimNotGeneratedTarget`) only when it is that id itself. -/

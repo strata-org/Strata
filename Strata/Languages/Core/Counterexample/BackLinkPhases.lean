@@ -37,6 +37,8 @@ import all Strata.Languages.Core.Counterexample.Run
 import all Strata.Languages.Core.Counterexample.BackLink
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Counterexample back-links
 
 The `(a)→(a)` back-links of the Core pipeline phases, and the `(b)→(a)` direct

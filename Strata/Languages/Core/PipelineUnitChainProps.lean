@@ -16,6 +16,9 @@ import all Strata.DL.Imperative.Counterexample.RunProps
 import all Strata.DL.Imperative.Counterexample.BackLinkProps
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Per-level validity of the runtime pipeline
 
 A level of the runtime pipeline is valid at its unit pair (`LinkPreservesAt`: the link,
@@ -63,7 +66,8 @@ theorem Program.unitBodyOf_of_contractFree {p : Program} (h : p.ContractFree) (n
 
 /-- The forward map `unitStep a b` relates only `a` to `b`. -/
 theorem unitStep_eq_some {a b st st' : List Statement} (h : unitStep a b st = some st') :
-    st = a ∧ st' = b := by grind [unitStep]
+    st = a ∧ st' = b :=
+  CexLift.unitStep_eq_some h
 
 /-- The targeted reading of a linked carrier at the procedure name `procName` builds the
     back-link at a target `t` by instantiating its builder at `t`, `procName` and `π`, and
@@ -130,24 +134,14 @@ theorem guardEmptyUnit_preserves_of_nonempty {π : String → Option Procedure}
     {link : BackLink Expression Command Command} (h : BackLinkPreserves π t T link)
     (hT : ∀ st st', T' st = some st' → st ≠ [] → T st = some st') :
     BackLinkPreserves π t T' link.guardEmptyUnit := fun st st' hT' o ho => by
-  simp only [BackLink.guardEmptyUnit]
+  simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit,
+    CexLift.LiftUnit.isEmpty_list]
   split
   · exact validOutcome_empty ..
-  · exact h _ _ (hT _ _ hT' (by grind)) _ ho
+  · rename_i hne
+    exact h _ _ (hT _ _ hT' (by simpa using hne)) _ ho
 
 /-! ## The chain of levels -/
-
-/-- The forward chain `levelChain` built through `units` has the given units as its
-    per-link input units. -/
-private theorem levelChain_inputUnits (π : String → Option Procedure) (last : List Statement)
-    (target : Target) (procName0 : Option String) :
-    ∀ (links : List RuntimeBackLink) (units : List (List Statement))
-      (h : LevelsOK π last links units),
-      (levelChain π last target procName0 links units h).inputUnits = units
-  | [], [], _ => rfl
-  | _ :: ls, _ :: us, h => by
-    simp! [ForwardChainT.inputUnits, levelChain_inputUnits π _ target procName0 ls us h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [LevelsOK] at h
 
 /-- **End-to-end soundness from per-level validity.**  If every runtime link is valid at
     its unit pair (`LevelsOK`) — its input unit as the runtime fold computes it
@@ -165,7 +159,7 @@ theorem composeRuntimeBackLinks_sound_levels (π : String → Option Procedure)
     ValidOutcomeOf (genuineFeasibleT π) (runtimeState target procName0 links).1
       ((runtimeUnits target procName0 links).headD st')
       (composeRuntimeBackLinks target π links producer procName0) :=
-  composeRuntimeBackLinks_sound _ _ _ _ _ _ _ _ (levelChain_inputUnits _ _ _ _ _ _ h) _ hproducer
+  CexLift.composeRuntime_sound_levels π links target procName0 st' h producer hproducer
 
 /-! ## Links recorded from a run of the phases -/
 
@@ -202,23 +196,8 @@ theorem composeRuntimeBackLinks_sound_levelsT (π : String → Option Procedure)
       ValidOutcomeOf (genuineFeasibleT π) target st' producer →
       ValidOutcomeOf (genuineFeasibleT π) (runtimeState target procName0 links).1
         ((runtimeUnits target procName0 links).headD st')
-        (composeRuntimeBackLinks target π links producer procName0)
-  | [], _, _, hp => hp
-  | l :: ls, ⟨hl, hls⟩, producer, hp => by
-    have ih := composeRuntimeBackLinks_sound_levelsT π target procName0 st' ls hls producer hp
-    rw [composeRuntimeBackLinks_eq_composeTargeted target π _ _ procName0] at ih ⊢
-    obtain ⟨u, hu⟩ : ∃ u, runtimeUnits target procName0 (l :: ls) =
-        u :: runtimeUnits target procName0 ls := ⟨_, rfl⟩
-    rw [hu] at hl ⊢
-    have hst : (runtimeState target procName0 (l :: ls)).1 =
-        (l.toTargeted π (runtimeState target procName0 ls).2).upstream
-          (runtimeState target procName0 ls).1 := by
-      cases l <;> rfl
-    simp only [runtimeTargeted, composeTargeted, composeStep, targetIn,
-      targetIn_toTargeted π target procName0, hst] at ih ⊢
-    split
-    · exact validOutcomeT_empty ..
-    · exact hl _ _ (unitStep_self _ _) _ ih
+        (composeRuntimeBackLinks target π links producer procName0) :=
+  CexLift.composeRuntime_sound_levelsT π target procName0 st'
 
 /-- A link valid at the unit pair `(a, b)` for every target and procedure name
     (`LinkPreservesAt`) is valid there for any one target `t` and name `n`
@@ -234,11 +213,8 @@ private theorem linkPreservesAtT_of_linkPreservesAt {π : String → Option Proc
 theorem levelsOKT_of_levelsOK (π : String → Option Procedure) (last : List Statement)
     (target : Target) (procName0 : Option String) :
     ∀ links, LevelsOK π last links (runtimeUnits target procName0 links) →
-      LevelsOKT π last target procName0 links
-  | [], _ => trivial
-  | l :: ls, h => by
-    simp only [runtimeUnits, LevelsOK] at h
-    exact ⟨h.1 _ _, levelsOKT_of_levelsOK π last target procName0 ls h.2⟩
+      LevelsOKT π last target procName0 links :=
+  CexLift.levelsOKT_of_levelsOK π last target procName0
 
 /-- If the link of the phase `pp`, recorded with any input and output programs, is valid
     for every target at every unit pair, the link of a record of `pp` is valid for any
@@ -295,8 +271,9 @@ theorem levelOKT_of_stable (π : String → Option Procedure) (r next : PhaseRec
   rcases hr : r.phase.buildBackLink r.input r.output with ⟨b0, su0, up0⟩ | ⟨b0, su0, up0, rn0⟩ | ph
   · obtain rfl : su0 = fun _ _ => [] := funext fun t => funext (hrsu _ _ _ hr t)
     rw [hrl, hr]
-    simp only [RuntimeBackLink.withPrograms, runtimeUnits, runtimeState, List.headD_cons]
-    generalize runtimeState target procName0 rest = st
+    simp only [RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState,
+      List.headD_cons]
+    generalize CexLift.runtimeState target procName0 rest = st
     obtain ⟨t1, s1⟩ := st
     have h := hlink
     rw [hrl, hr] at h

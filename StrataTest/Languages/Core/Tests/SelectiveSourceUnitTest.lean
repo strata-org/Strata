@@ -96,7 +96,8 @@ info: $__callElimAssert_n_positive_2: filter level at MainProc: true,
 #eval levelUnits .wp
 
 /-- Whether the claim `verify` reconstructs starts at the top of `MainProc`, up to the type
-    annotations the type checker adds. -/
+    annotations the type checker adds, in the program whose statements a lifting run tags
+    (`Core.Program.tagStatements`). -/
 private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
   let options := { Core.VerifyOptions.quiet with
     proceduresToVerify := some ["MainProc"], celMode := .gating, vcgen }
@@ -107,10 +108,11 @@ private def claimAt (vcgen : Core.VCGenMode) : IO Unit := do
       let atMain := match o.chain.head? with
         | some h => match h.cfg with
           | .stmts s _ => Core.Statements.eraseTypes s ==
-              Core.Statements.eraseTypes (corePgm.unitBodyOf "MainProc")
+              Core.Statements.eraseTypes (corePgm.tagStatements.unitBodyOf "MainProc")
           | _ => false
         | none => false
       IO.println s!"{r.obligation.label}: claim {o.claim.isSome}, at MainProc {atMain}"
+    | .reconstructedCFG _ => IO.println s!"{r.obligation.label}: CFG outcome"
     | .pending _ => IO.println s!"{r.obligation.label}: pending"
 
 /-- info: $__callElimAssert_n_positive_2: claim true, at MainProc true -/

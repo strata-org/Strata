@@ -391,6 +391,10 @@ import Strata.Languages.Core.Counterexample.RunProps
 import Strata.Languages.Core.Counterexample.BackLinkChainReplayProps
 import Strata.DL.Imperative.Counterexample.RunProps
 import Strata.DL.Imperative.Counterexample.BackLinkProps
+import Strata.DL.Imperative.Counterexample.PipelineProps
+import Strata.DL.Imperative.Counterexample.CFGLiftProps
+import Strata.Languages.Core.Counterexample.CFGLift
+import Strata.Languages.Core.Counterexample.CFGTarget
 import Strata.Languages.Core.Counterexample.ModelToValuation
 import Strata.Languages.Core.Counterexample.ModelToValuationProps
 import Strata.Languages.Core.Counterexample.ModelProps
@@ -521,6 +525,13 @@ import Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
 import Strata.Languages.Core.ProcedureTypeProps
 import Strata.Transform.CFGLoopElimProps
 import Strata.Transform.CFGLoopElimReplay
+import Strata.Languages.Core.CFGSourceReplay
+import Strata.Languages.Core.CFGSourceReplayProps
+import Strata.Languages.Core.CFGSymExecLink
+import Strata.Languages.Core.CFGSymExecLinkProps
+import Strata.Languages.Core.CFGLinks
+import Strata.Languages.Core.CFGLinksProps
+import Strata.Languages.Core.VerifierCFGProps
 import Strata.Languages.Core.Typing.Spec.DatatypeTypeSpec
 import Strata.Languages.Core.Typing.Spec.ProgramTypeSpec
 import Strata.Languages.Core.Typing.Spec.NamesWF

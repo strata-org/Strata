@@ -8,6 +8,8 @@ module
 public import Strata.Languages.Core.Counterexample.BackLinkChainReplay
 import all Strata.Languages.Core.Counterexample.BackLinkChainReplay
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Properties of chain replay
 
 Key theorems:

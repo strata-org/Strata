@@ -845,9 +845,11 @@ info: Core type checking succeeded.
 
 /-- The label and outcome of each obligation of the Core program that the wire program `p`
 lowers to, verified by symbolic execution. -/
-meta def verifyWire (p : Wire.Program) : IO Unit := do
+meta def verifyWire (p : Wire.Program) (fns : List (Lambda.LFunc Core.CoreLParams) := []) :
+    IO Unit := do
   let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
-  let core ← IO.ofExcept ((toCoreProgram m).mapError (s!"Cortex lowering failed: {·}"))
+  let core ← IO.ofExcept ((toCoreProgram { m with functions := m.functions ++ fns }).mapError
+    (s!"Cortex lowering failed: {·}"))
   let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
   IO.println s!"obligations: {rs.toList.map (·.obligation.label)}"
@@ -1249,6 +1251,158 @@ meta def allRefsAt (t : Lambda.LMonoTy) : IO Unit := do
 #guard_msgs in
 #eval allRefsAt .int
 
+/-- The lowering to Core over `route` and Core's type check of `annotatedX` with the class `Box`,
+the constrained type `int32` and a function `same(c : t) : bool := c == c`: the signature of
+`same` in the Core program, and Core's type check. -/
+meta def sameSigAt (t : Lambda.LMonoTy) (route : HeapRoute := .monolithic) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex { annotatedX with
+    composites := [{ name := "Box", extending := [], fields := [] }], constrained := [int32] })
+  let c : Expr := .fvar Core.coreLoc ⟨"c", ()⟩ none
+  let f : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, t)], output := .bool,
+      body := some (.eq Core.coreLoc c c), isRecursive := true }
+  match toCoreProgram { m with functions := m.functions ++ [f] } (route := route) with
+  | .error e => IO.println e
+  | .ok core =>
+    let sames := core.decls.flatMap fun
+      | .func f _ => [f]
+      | .recFuncBlock fs _ => fs
+      | _ => []
+    for f in sames.filter (·.name.name == "same") do
+      let ins := f.inputs.map fun (_, ty) => toString (Std.format ty)
+      IO.println s!"same : {" → ".intercalate ins} → {Std.format f.output}"
+    match _root_.Core.typeCheck .quiet core with
+    | .ok _ => IO.println "Core type checking succeeded."
+    | .error e => IO.println s!"Core type checking failed: {e}"
+
+-- A function whose signature names a constrained type or a class reaches Core at the types that
+-- `LowerCTE` gives a procedure's signature: a type rewrite of the program rewrites its functions.
+/--
+info: same : int → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "int32" [])
+
+/--
+info: same : $Composite → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "Box" [])
+
+/--
+info: same : int → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "int32" []) (route := .perField)
+
+/--
+info: same : $Composite → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "Box" []) (route := .perField)
+
+/--
+info: same : int → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "int32" []) (route := .heapApi)
+
+/--
+info: same : Ref → bool
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval sameSigAt (.tcons "Box" []) (route := .heapApi)
+
+/-- The lowering to Core over `route` and Core's type check of `annotatedX` with a function
+`pos(n : int) : bool := true` whose precondition is `∀ o : $AnyComposite. o == o`. -/
+meta def preAt (route : HeapRoute) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex annotatedX)
+  let any : Lambda.LMonoTy := .tcons "$AnyComposite" []
+  let pre : Expr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
+    (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))
+  let f : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"pos", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool,
+      body := some (.const Core.valueLoc (.boolConst true)),
+      preconditions := [{ expr := pre, md := default }], isRecursive := true }
+  match toCoreProgram { m with functions := m.functions ++ [f] } (route := route) with
+  | .error e => IO.println e
+  | .ok core => match _root_.Core.typeCheck .quiet core with
+    | .ok _ => IO.println "Core type checking succeeded."
+    | .error e => IO.println s!"Core type checking failed: {e}"
+
+-- The types in a function's preconditions are rewritten as those of its body, on the route over
+-- the heap API (`ExposeRef`) as on the monolithic route.
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval preAt .heapApi
+
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval preAt .monolithic
+
+/-- The lowering to Core over `route` of `annotatedX` with a function `Null() : int := 0`, named
+like the heap API's `Null`, a function `pos(n : int) : bool := true` whose precondition is
+`Null() == 0`, and a recursive function `down(n : int) : int := n` whose measure is `Null()`:
+the Core program's functions named `Null…`, the operators that the precondition and the measure
+call, and Core's type check. -/
+meta def userNullCallsAt (route : HeapRoute) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex annotatedX)
+  let callNull : Expr := .op Core.coreLoc ⟨"Null", ()⟩ none
+  let null : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"Null", ()⟩, inputs := [], output := .int,
+      body := some (.const Core.valueLoc (.intConst 0)) }
+  let pos : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"pos", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool,
+      body := some (.const Core.valueLoc (.boolConst true)),
+      preconditions := [{ expr := .eq Core.coreLoc callNull (.const Core.valueLoc (.intConst 0)),
+                          md := default }] }
+  let down : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"down", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .int,
+      body := some (.fvar Core.coreLoc ⟨"n", ()⟩ none), isRecursive := true,
+      measure := some callNull }
+  match toCoreProgram { m with functions := m.functions ++ [null, pos, down] } (route := route) with
+  | .error e => IO.println e
+  | .ok core =>
+    let fns := core.decls.flatMap fun
+      | .func f _ => [f]
+      | .recFuncBlock fs _ => fs
+      | _ => []
+    let calls (n : String) (es : Core.Function → List Expr) :=
+      (fns.filter (·.name.name == n)).flatMap fun f => (es f).flatMap ProgramNames.opsOfExpr
+    let nulls := (fns.map (·.name.name)).filter (·.startsWith "Null")
+    IO.println s!"functions {nulls}"
+    IO.println s!"the precondition of pos calls {calls "pos" (·.preconditions.map (·.expr))}"
+    IO.println s!"the measure of down calls {calls "down" (·.measure.toList)}"
+    match _root_.Core.typeCheck .quiet core with
+    | .ok _ => IO.println "Core type checking succeeded."
+    | .error e => IO.println s!"Core type checking failed: {e}"
+
+-- On the route over the heap API, `ExposeRef` renames a function named like a function of the heap
+-- API, and every call of it, those in another function's precondition and measure included.
+/--
+info: functions [Null, Null$user]
+the precondition of pos calls [Null$user]
+the measure of down calls [Null$user]
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval userNullCallsAt .heapApi
+
+/--
+info: functions [Null]
+the precondition of pos calls [Null]
+the measure of down calls [Null]
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval userNullCallsAt .monolithic
+
 /-- The cleanup, `Interp.prepare` and a run of `main` on a program whose `main` allocates
 `b : Box` and asserts `same(b)`, or `true` when `calls` is false, for a function
 `same(c : t) : bool := c == c`. -/
@@ -1292,6 +1446,90 @@ info: type error: function same: the interpreter does not run a function over th
 /-- info: failures 0, unevaluated 0 -/
 #guard_msgs in
 #eval interpretSameAt (.tcons "Array" [.int]) (calls := false)
+
+/-- The cleanup, `Interp.prepare` and a run of `main` on a program whose `main` declares
+`y : int32 := 1` and asserts `inc(y) == y`, for a function `inc(v : int32) : int32 := v` that
+the interpreter inlines at values, as it does the Laurel front end's function copies. -/
+meta def interpretInc : IO Unit := do
+  let incProgram : Wire.Program :=
+    { composites := [], constrained := [int32],
+      procedures := [proc "main" (at_ 250)
+        [.init "y" i32 (some (.int 1)) (at_ 251),
+         .assert "a" (.eq (.op "inc" [.var "y"]) (.var "y")) none (at_ 252)]] }
+  let m ← IO.ofExcept (wireToCortex incProgram)
+  let v : Expr := .fvar Core.coreLoc ⟨"v", ()⟩ none
+  let f : Lambda.LFunc Core.CoreLParams :=
+    { name := ⟨"inc", ()⟩, inputs := [(⟨"v", ()⟩, .tcons "int32" [])],
+      output := .tcons "int32" [], body := some v, attr := #[.inlineIfAllValues] }
+  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
+  | .error (.typeError e) => IO.println s!"type error: {e}"
+  | .error _ => IO.println "refused"
+  | .ok q =>
+    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
+
+-- On the interpreter, `LowerCTE` lowers a function's constrained types as those of its caller.
+/-- info: failures 0, unevaluated 0 -/
+#guard_msgs in
+#eval interpretInc
+
+/-- A function `inc(v : int32) : int32 := v + 1` that the interpreter inlines at values. -/
+meta def incSucc : Lambda.LFunc Core.CoreLParams :=
+  let v : Expr := .fvar Core.coreLoc ⟨"v", ()⟩ none
+  { name := ⟨"inc", ()⟩, inputs := [(⟨"v", ()⟩, .tcons "int32" [])], output := .tcons "int32" [],
+    body := some (.app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"Int.Add", ()⟩ none) v)
+      (.const Core.valueLoc (.intConst 1))),
+    attr := #[.inlineIfAllValues] }
+
+/-- A program whose `main` declares `y : int32 := n` and `z : int32 := inc(y)`. -/
+meta def incOverflow (n : Int) : Wire.Program :=
+  { composites := [], constrained := [int32],
+    procedures := [proc "main" (at_ 260)
+      [.init "y" i32 (some (.int n)) (at_ 261),
+       .init "z" i32 (some (.op "inc" [.var "y"])) (at_ 262)]] }
+
+-- Lowering `inc`'s signature from `int32` to `int` keeps the constraint check of `z`: it fails
+-- when `inc(y)` leaves the range of `int32`, and holds when it does not.
+/--
+info:
+
+Obligation constraint_int32_1: failed!
+
+Result obtained during evaluation.
+obligations: [constraint_int32_0, constraint_int32_1]
+constraint_int32_0: ✅ pass
+constraint_int32_1: ❌ fail
+-/
+#guard_msgs in
+#eval verifyWire (incOverflow 2147483647) [incSucc]
+
+/--
+info: obligations: [constraint_int32_0, constraint_int32_1]
+constraint_int32_0: ✅ pass
+constraint_int32_1: ✅ pass
+-/
+#guard_msgs in
+#eval verifyWire (incOverflow 5) [incSucc]
+
+/-- The cleanup, `Interp.prepare` and a run of `main` of `incOverflow n` with the function
+`incSucc`: the summaries of the failed checks. -/
+meta def interpretOverflow (n : Int) : IO Unit := do
+  let m ← IO.ofExcept (wireToCortex (incOverflow n))
+  let m := { m with functions := m.functions ++ [incSucc] }
+  match Interp.prepare (← IO.ofExcept (Cleanup.run m)) with
+  | .error (.typeError e) => IO.println s!"type error: {e}"
+  | .error _ => IO.println "refused"
+  | .ok q =>
+    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    IO.println s!"failures {(Interp.failures tr).map (·.2)}, unevaluated {Interp.unevaluated tr}"
+
+/-- info: failures [assertion], unevaluated 0 -/
+#guard_msgs in
+#eval interpretOverflow 2147483647
+
+/-- info: failures [], unevaluated 0 -/
+#guard_msgs in
+#eval interpretOverflow 5
 
 /-- The cleanup and `Interp.prepare` on a program whose `main` asserts `wrap(0)`, for functions
 `wrap(n : int) : bool := ∀ o : $AnyComposite. same(o)` and `same(c : $AnyComposite) : bool`. -/

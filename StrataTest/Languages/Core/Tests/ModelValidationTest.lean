@@ -9,6 +9,8 @@ meta import Strata.Languages.Core.SMTEncoder
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
+open Imperative.StmtLift hiding CexValidity
+
 /-!
 # Model Validation Tests (the VC check)
 
@@ -162,6 +164,39 @@ private def forallQ : LExpr CoreLParams.mono :=
     (isValidityCheck := Bool.true)
   == .spurious
 
+-- `.distinct` holding over integer literals: model x = 0, y = 1 ⇒ P true; goal `x == 42` is
+-- false ⇒ genuine.
+#guard runVCCheck F fuel [valBind "x" (i 0), valBind "y" (i 1)]
+  (mkObEntries [.distinct "d" [fv "x", fv "y"]] (eqE (fv "x") (i 42)))
+    (isValidityCheck := Bool.true)
+  == .genuine
+
+/-- The type `Map int int`. -/
+private def mapII : LMonoTy := .tcons "Map" [.int, .int]
+/-- The function type `a → b`. -/
+private def arr (a b : LMonoTy) : LMonoTy := .tcons "arrow" [a, b]
+/-- The map of type `Map int int` that `mapConst(0)` is, updated at the keys of `kvs`, in
+    order. -/
+private def mapOf (kvs : List (Int × Int)) : LExpr CoreLParams.mono :=
+  kvs.foldl (fun m (k, v) => LExpr.mkApp default
+      (.op default ⟨"update", ()⟩ (some (arr mapII (arr .int (arr .int mapII))))) [m, i k, i v])
+    (LExpr.mkApp default (.op default ⟨"mapConst", ()⟩ (some (arr .int mapII))) [i 0])
+
+-- The two maps below evaluate to two different map constants, which are the same map.
+#guard match evalBounded fuel F (fun _ => none) (mapOf [(1, 1), (2, 2)]),
+    evalBounded fuel F (fun _ => none) (mapOf [(2, 2), (1, 1)]) with
+  | some (.const _ c), some (.const _ d) => c != d
+  | _, _ => false
+
+-- `.distinct` over two maps that are the same map, built in different orders: the values are not
+-- primitive literals, so the check does not decide the fact (it would read the two expressions
+-- as two different values) and cannot validate.
+#guard runVCCheck F fuel [valBind "x" (i 0)]
+  (mkObEntries [.distinct "d" [mapOf [(1, 1), (2, 2)], mapOf [(2, 2), (1, 1)]]]
+    (eqE (fv "x") (i 42)))
+    (isValidityCheck := Bool.true)
+  == .cantValidate "a distinct fact over a value other than a primitive literal"
+
 -- `.varDecl (.det)` feeds the env: `z := 5`, goal `z == 5`, empty model,
 -- satisfiability check ⇒ P true (varDecl is not a conjunct), Q true ⇒ genuine.
 #guard runVCCheck F fuel []
@@ -243,11 +278,11 @@ private def cexTrivial : Imperative.CexA Expression Command :=
     oracle := [] }
 
 /-- A lone claim: the `Fail` shape. -/
-private def claimOnly : Imperative.BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
+private def claimOnly : BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
 /-- An unconfirmed slice alone. -/
-private def sliceOnly : Imperative.BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
+private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
 /-- An unconfirmed slice followed by a claim. -/
-private def sliceThenClaim : Imperative.BackLinkOutcome Expression Command :=
+private def sliceThenClaim : BackLinkOutcome Expression Command :=
   ⟨[cexTrivial], some (cexTrivial, 1)⟩
 
 /-- An outcome with `.unsat` satisfiability and `.sat` validity (model `x = 0`). -/

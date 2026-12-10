@@ -974,6 +974,9 @@ structure Schedule where
   /-- Set by the first failure under `--stop-on-first-error`: from then on no worker takes
       another goal, so only the goals already being solved finish. -/
   stopped : Bool := false
+  /-- Whether a goal's result stops the run under `--stop-on-first-error`: `VCResult.stopsRun`
+      of the result as the run reports it, after the VC check (the `stopRule` of `run`). -/
+  stops : VCResult → Bool := VCResult.stopsRun
   deriving Inhabited
 
 /-- Read and change the shared schedule under its lock, returning what `f` returns. -/
@@ -1002,20 +1005,28 @@ def awaitsSecondQuery (options : VerifyOptions) : Except VCError VCOutcome → B
       (o.validityProperty matches .unknown _ || o.satisfiabilityProperty matches .unknown _)
   | .error _ => false
 
+/-- Whether the outcome `outcome` of the goal `item` stops a run under `--stop-on-first-error`:
+    its result stops a run (`Schedule.stops` of `shared`), as it stops the per-obligation loop,
+    unless its retry asks it again with every axiom (`awaitsSecondQuery`), and the run has not
+    stopped yet. The stop rule may run the VC check, so this reads the schedule under its lock
+    and evaluates the rule outside it. -/
+private def Schedule.stopsAt (shared : Std.Mutex Schedule) (options : VerifyOptions)
+    (item : WorkItem) (outcome : Except VCError VCOutcome) : IO Bool := do
+  if !options.stopOnFirstError || awaitsSecondQuery options outcome then return false
+  let (stopped, stops) ← Schedule.update shared fun st => ((st.stopped, st.stops), st)
+  let r : VCResult := { obligation := obligationOf item, outcome := outcome,
+                        verbose := options.verbose, checkLevel := options.checkLevel,
+                        checkMode := options.checkMode }
+  return !stopped && stops r
+
 /-- Record a goal's outcome, and the nanoseconds `ns` the session took to answer it (`none` for a
-    goal no solver was asked). Under `--stop-on-first-error`, a result that does not pass
-    (`VCResult.passes`) stops the schedule, as it stops the per-obligation loop, unless its retry
-    asks it again with every axiom (`awaitsSecondQuery`). -/
-private def Schedule.finish (st : Schedule) (options : VerifyOptions) (item : WorkItem) (g : Nat)
-    (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
-    (missing : ModelReport) (ns : Option Nat := none) : Schedule :=
-  -- The result is built only under `--stop-on-first-error`, since this runs under the lock.
-  let failed := fun (_ : Unit) =>
-    !({ obligation := obligationOf item, outcome, verbose := options.verbose,
-        checkLevel := options.checkLevel, checkMode := options.checkMode } : VCResult).passes
+    goal no solver was asked). The schedule stops when `stops` holds, which the caller computes
+    outside the lock (`Schedule.stopsAt`). -/
+private def Schedule.finish (st : Schedule) (g : Nat) (by_ : Nat)
+    (outcome : Except VCError VCOutcome) (model : LExprModel) (missing : ModelReport)
+    (stops : Bool) (ns : Option Nat := none) : Schedule :=
   { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns),
-            stopped := st.stopped ||
-              (options.stopOnFirstError && !awaitsSecondQuery options outcome && failed ()) }
+            stopped := st.stopped || stops }
 
 /-- For `workLoop`, after a proved `assert false`: the goals of session `me` in the subtree of `u`
     that the contradiction decides, given that the facts on the path to `u` contradict each other,
@@ -1044,15 +1055,16 @@ private def decidedBelow (l : Layout) (options : VerifyOptions) (owner : Array N
             { satisfiabilityProperty := if satCheck then .unsat else .unknown none,
               validityProperty := if validCheck then .unsat else .unknown none })
 
-/-- Record, for the goals `decidedBelow` returned, the outcome of each that is still open. Recorded
-    through `finish`, so a goal decided this way that counts as a failure, such as a `cover` found
+/-- Record, for the goals `decidedBelow` returned, the outcome of each that is still open, with
+    whether it stops the run (`Schedule.stopsAt`, computed outside the lock). Recorded through
+    `finish`, so a goal decided this way that counts as a failure, such as a `cover` found
     unreachable, stops a `--stop-on-first-error` run as a solved one would. -/
-private def decideBelow (options : VerifyOptions) (me : Nat)
-    (decided : Array (Nat × WorkItem × VCOutcome)) (st : Schedule) : Schedule :=
-  decided.foldl (init := st) fun cur (g, item, outcome) =>
+private def decideBelow (me : Nat)
+    (decided : Array (Nat × VCOutcome × Bool)) (st : Schedule) : Schedule :=
+  decided.foldl (init := st) fun cur (g, outcome, stops) =>
     -- A goal decided by a contradiction has no counterexample.
     if (cur.claims.getD g default).isUnclaimed then
-      cur.finish options item g me (.ok outcome) [] ({} : ModelReport)
+      cur.finish g me (.ok outcome) [] ({} : ModelReport) stops
     else cur
 
 /-- For `workLoop`: whether proving this goal showed its context to be contradictory: the facts on
@@ -1124,8 +1136,9 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       | (some sat, some valid) =>
         let outcome : VCOutcome := { satisfiabilityProperty := sat, validityProperty := valid }
         -- The evaluator's verdicts carry no counterexample.
+        let stops ← Schedule.stopsAt shared options item (.ok outcome)
         Schedule.update shared fun st =>
-          ((), st.finish options item g me (.ok outcome) [] ({} : ModelReport))
+          ((), st.finish g me (.ok outcome) [] ({} : ModelReport) stops)
         next s
       | _ =>
       -- This goal's pruning drops an axiom the solver holds, which cannot be taken back. Exact
@@ -1202,9 +1215,12 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       let decided := match contradiction, nodeOf[g]? with
         | true, some u => decidedBelow l options owner u me s'.heldAxioms
         | _, _ => #[]
+      -- The stop rule may run the VC check, so it is evaluated before the lock is taken.
+      let stops ← Schedule.stopsAt shared options item outcome
+      let decided ← decided.mapM fun (g, item, o) =>
+        return (g, o, ← Schedule.stopsAt shared options item (.ok o))
       Schedule.update shared fun st =>
-        ((), decideBelow options me decided
-          (st.finish options item g me outcome model missing (some ns)))
+        ((), decideBelow me decided (st.finish g me outcome model missing stops (some ns)))
       hook Event.afterCheck s'.name s'.checks
       -- Throwing the context away here turns this worker into one that rebuilds per goal,
       -- which is what the per-obligation path does. Everything else is unchanged, so the
@@ -1282,7 +1298,8 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
-    (shadowed : Std.HashSet String := {}) :
+    (shadowed : Std.HashSet String := {})
+    (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (VCResults × Statistics × Trace) := do
   let exactPruning := options.exactPruning
   let l0 := { layoutOf tree with shadowed }
@@ -1327,6 +1344,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
   let nodeOf := l.goalIds.size.fold (init := Array.replicate l.tasks.size 0) fun u _ acc =>
     (l.goalIds.getD u #[]).foldl (fun a g => a.setIfInBounds g u) acc
   let shared ← Std.Mutex.new { claims := Array.replicate l.tasks.size Claim.unclaimed,
+                                stops := stopRule,
                                 perSession := Array.replicate sessions.size none : Schedule }
   -- Every solver process the run starts, including the ones a worker starts to replace a
   -- failed solver, is recorded as it is spawned. Closing that record at the end, whatever
@@ -1375,9 +1393,13 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
             verbose := options.verbose, checkLevel := options.checkLevel,
             checkMode := options.checkMode }
         let r ← try send item catch e => pure (crashed e)
+        -- The stop rule may run the VC check, so it is evaluated before the lock is taken.
+        let stops ← if !options.stopOnFirstError then pure false else do
+          let (stopped, rule) ← Schedule.update shared fun st => ((st.stopped, st.stops), st)
+          pure (!stopped && rule r)
         Schedule.update shared fun st =>
           ((), { st with claims := st.claims.setIfInBounds g (Claim.sent j r),
-                         stopped := st.stopped || (options.stopOnFirstError && r.stopsRun) })
+                         stopped := st.stopped || stops })
     | _, _ => pure ()
   -- The next session sent alone nobody has taken yet, if the run goes on.
   let takeAlone : IO (Option Nat) := Schedule.update shared fun st =>
@@ -1485,7 +1507,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         { obligation := obligationOf t, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
           checkMode := options.checkMode }
-    let stoppedAt := (reached.map resultOf).find? (·.stopsRun) |>.map (·.obligation.label)
+    let stoppedAt := (reached.map resultOf).find? stopRule |>.map (·.obligation.label)
     let results : VCResults := tasks.map fun t =>
       if stopped && (st.claims.getD t.id default).isUnclaimed then
         VCResult.ofNotChecked (obligationOf t) options stoppedAt
@@ -1547,7 +1569,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           | .done _ outcome _ _ _ => awaitsSecondQuery options outcome
           | _ => false
         | none => false
-      if let some k := results.findIdx? fun r => !r.isNotChecked && r.stopsRun then
+      if let some k := results.findIdx? fun r => !r.isNotChecked && stopRule r then
         let after := results[k]?.map (·.obligation.label)
         results := results.mapIdx fun i r =>
           if r.isNotChecked || (i > k && waited k) then
@@ -1628,7 +1650,8 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
-    (typeCheckFirst : Bool := false) :
+    (typeCheckFirst : Bool := false)
+    (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
   if let .error e := typeCheckGate typeCheckFirst options program factory then
     return .error e
@@ -1647,7 +1670,7 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
       let r ← run E.factory (fun _ => session.spawn options) session.prelude smtCtx options tree
         sessions noHook false (axiomNamesOf (axiomProgram.getD program))
         (← pruneFor options program axiomProgram) sendAlone retryFresh retryTimeout
-        (shadowed := Program.varNames (axiomProgram.getD program))
+        (shadowed := Program.varNames (axiomProgram.getD program)) (stopRule := stopRule)
       return .ok r
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers.
@@ -1670,7 +1693,8 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
-    (typeCheckFirst : Bool := false) :
+    (typeCheckFirst : Bool := false)
+    (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
   if let .error e := typeCheckGate typeCheckFirst options program factory then
     return .error e
@@ -1697,6 +1721,7 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
         smtCtx options tree sessions hook resetPerGoal
         (axiomNamesOf (axiomProgram.getD program)) (← pruneFor options program axiomProgram)
         sendAlone retryFresh retryTimeout (shadowed := Program.varNames (axiomProgram.getD program))
+        (stopRule := stopRule)
       return .ok r
 
 /-- The validity verdict, which is the one every `assert` gets in deductive mode. A goal
@@ -1883,16 +1908,21 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
         match alone.probeRequery with
         | some requery => requery rpctx rdir floor
         | none => pure none }
+    -- The stop under `--stop-on-first-error` reads each goal's result after the VC check, as the
+    -- per-obligation path does: a goal checked in a shared session gets the check it gets once
+    -- the walk returns (`VCResult.withReconstructionInputs`).
+    let stopRule (r : VCResult) : Bool :=
+      (VCResult.withReconstructionInputs options.celMode cel r).stopsRun
     let walked ← try
         pure (Sum.inl (← match session with
           | some f =>
             verifyProgramWith f oblProgram sessions first factory
               (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
-              (retryTimeout := retryTimeout) (typeCheckFirst := false)
+              (retryTimeout := retryTimeout) (typeCheckFirst := false) (stopRule := stopRule)
           | none =>
             verifyProgram oblProgram sessions first factory
               (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
-              (retryTimeout := retryTimeout) (typeCheckFirst := false)))
+              (retryTimeout := retryTimeout) (typeCheckFirst := false) (stopRule := stopRule)))
       catch e => pure (Sum.inr e)
     match walked with
     | .inr e =>

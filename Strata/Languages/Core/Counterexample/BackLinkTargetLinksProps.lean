@@ -16,6 +16,9 @@ import all Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 import Strata.DL.Imperative.Counterexample.Tactics
 import all Strata.Languages.Core.Counterexample.BackLinkExactProps
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Properties of the exact back-links over targets
 
 Validity facts for the back-links of `BackLinkTargetLinks`.  `BackLinkPreservesT π t
@@ -56,7 +59,7 @@ private theorem liftChecked_valid (cert : ExactCert T V' V) (fuel : Nat → Nat)
   have hlift : ValidOutcomeOf (fun _ _ _ => True) () st (cert.liftOutcome st o) :=
     exactBackLink_preserves "" cert.forget st st' hT () o
       ⟨hhead, fun c f h => ⟨trivial, (hclaim c f h).2⟩, hwf⟩
-  grind [liftChecked, ValidOutcomeOf, BackLinkOutcome.chain, BackLinkOutcome.empty]
+  grind [liftChecked, CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty]
 
 end ExactCert
 
@@ -70,7 +73,7 @@ private theorem guardEmptyUnitT_preserves {π : String → Option Procedure} {t 
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {link : BackLink Expression Command Command} (h : BackLinkPreservesT π t t' T link) :
     BackLinkPreservesT π t t' T link.guardEmptyUnit := fun _ _ => by
-  simp only [BackLink.guardEmptyUnit]
+  simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit]
   split <;> solve_by_elim [validOutcomeT_empty]
 
 /-- If `primary` and `fallback` both preserve validity from `t` to `t'` along `T`
@@ -81,7 +84,7 @@ private theorem preferClaimT_preserves {π : String → Option Procedure} {t t' 
     {primary fallback : BackLink Expression Command Command}
     (hp : BackLinkPreservesT π t t' T primary) (hf : BackLinkPreservesT π t t' T fallback) :
     BackLinkPreservesT π t t' T (primary.preferClaim fallback) := fun _ _ _ _ => by
-  simp only [BackLink.preferClaim]
+  simp only [BackLink.preferClaim, CexLift.BackLink.preferClaim]
   split <;> (try split) <;> solve_by_elim
 
 /-- If `primary` and `fallback` both preserve validity from `t` to `t'` along `T`
@@ -92,7 +95,7 @@ private theorem orElseIfEmptyT_preserves {π : String → Option Procedure} {t t
     {primary fallback : BackLink Expression Command Command}
     (hp : BackLinkPreservesT π t t' T primary) (hf : BackLinkPreservesT π t t' T fallback) :
     BackLinkPreservesT π t t' T (primary.orElseIfEmpty fallback) := fun _ _ _ _ => by
-  simp only [BackLink.orElseIfEmpty]
+  simp only [BackLink.orElseIfEmpty, CexLift.BackLink.orElseIfEmpty]
   split <;> solve_by_elim
 
 /-- Let `check` decide the target `t'` soundly: every counterexample it accepts at a fuel
@@ -144,9 +147,11 @@ private theorem exactCheckedBackLink_preserves_of_nonempty (π : String → Opti
     BackLinkPreservesT π t t' T' (exactCheckedBackLink name cert check
         fallback) :=
   preferClaimT_preserves (orElseIfEmptyT_preserves (fun _ _ h _ ho => by
-    simp only [BackLink.guardEmptyUnit, List.isEmpty_iff]
+    simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit,
+      CexLift.LiftUnit.isEmpty_list,
+      List.isEmpty_iff]
     split
-    exact exactBackLink_preserves.validOutcome_empty_of
+    exact CexLift.valid_empty _ _
     apply_rules [checkedExactBackLink_preserves]) hfb) hfb
 
 /-- For all targets `t` and `t'`, the exact back-link of a phase at `t'`
@@ -209,7 +214,9 @@ private theorem guardedTransport_preserves (π : String → Option Procedure)
     (hT : ∀ st st', T' st = some st' → st ≠ [] → T st = some st') :
     BackLinkPreservesT π t t T' (exactBackLink name certT).guardEmptyUnit :=
   fun st _ h o ho => by
-    simp only [BackLink.guardEmptyUnit, List.isEmpty_iff]
+    simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit,
+      CexLift.LiftUnit.isEmpty_list,
+      List.isEmpty_iff]
     split
     · exact validOutcomeT_empty π t st
     · have hv := exactBackLink_preserves name certT _ _ (hT _ _ h ‹_›) t o ho
@@ -234,7 +241,9 @@ theorem exactTransportTargetLink_preserves_of_nonempty (π : String → Option P
   | assert a =>
     refine orElseIfEmptyT_preserves (fun st _ h o ho => ?_)
       (directTargetBackLink_preserves π name (.assert a) (.assert a) _)
-    simp only [BackLink.guardEmptyUnit, List.isEmpty_iff]
+    simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit,
+      CexLift.LiftUnit.isEmpty_list,
+      List.isEmpty_iff]
     split
     · exact validOutcomeT_empty π _ st
     · exact hp a _ _ (hT _ _ h ‹_›) o ho

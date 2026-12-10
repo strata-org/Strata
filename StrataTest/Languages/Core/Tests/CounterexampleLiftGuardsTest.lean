@@ -85,6 +85,7 @@ private def report (pgm : StrataDDM.SourcedProgram) (v : Core.VCGenMode) : IO Un
   for r in rs do
     let fail := match r.reconstruction with
       | .reconstructed o => o.isFail
+      | .reconstructedCFG o => o.isFail
       | .pending _ => false
     let verdict := match r.outcome with
       | .ok o => o.emoji r.obligation.property opts.checkLevel opts.checkMode

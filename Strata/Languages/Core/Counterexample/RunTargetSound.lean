@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.InterpreterCallSound
 public import Strata.Languages.Core.Counterexample.BackLinkTarget
+import Strata.Languages.Core.Counterexample.RunProps
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Imperative.InterpreterObs
 import all Strata.DL.Imperative.InterpreterCall
@@ -105,22 +106,6 @@ private theorem initialOpens_prov (f : Nat) :
       InterpLang.eqModuloMeta v (HasBool.ff (P := Expression)) = true) ∧
     (∀ v, start? = some v → MeasureProv π F f start id.loopMd v)
 
-/-- `evalsFalse f env x` holds exactly when `x` evaluates under the bounded evaluator at fuel
-    `f` in `env` to a value equal to the false literal up to metadata
-    (`InterpLang.eqModuloMeta`). -/
-private theorem evalsFalse_iff {f : Nat} {env : IEnv Expression} {x : Expression.Expr} :
-    evalsFalse f env x = true ↔
-      ∃ v, evalBounded f env.factory env.store.get x = some v ∧
-        InterpLang.eqModuloMeta v (HasBool.ff (P := Expression)) = true := by
-  simp only [evalsFalse, Calls.evalsFalse, InterpLang.boundedEval]
-  split <;> simp_all
-
-/-- A trace whose reversal `PathFeasibleB` accepts is a feasible path (`PathFeasible`:
-    every assumption on it evaluates to true at fuel `f`). -/
-private theorem pathFeasibleB_reverse {f : Nat} {evs : List (IEvent Expression)}
-    (h : PathFeasibleB f evs.reverse = true) : PathFeasible f evs := fun b hb =>
-  Calls.pathFeasibleB_iff.1 h b (List.mem_reverse.2 hb)
-
 /-- The iteration `findReentry opens md e` returns is one of `opens` and has metadata
     `md`. -/
 private theorem findReentry_spec {opens : List OpenIter} {md : MetaData Expression} {e : Nat}
@@ -216,7 +201,7 @@ private theorem targetWalk_go_sound (π : String → Option Procedure)
   any_goals
     rename_i hpre
     simp only [Bool.and_eq_true] at hpre
-    exact ⟨revs, c, hrun, hd, pathFeasibleB_reverse (htr ▸ hpre.2),
+    exact ⟨revs, c, hrun, hd, Calls.pathFeasibleB_reverse (htr ▸ hpre.2),
       .inl ⟨_, hpre.1, fun o ho v hv => hopens o (List.mem_filter.1 ho).1 v hv⟩⟩
   split at h <;> cases h
   rename_i ih _
@@ -232,7 +217,7 @@ private theorem targetWalk_go_sound (π : String → Option Procedure)
   split at h
   rename_i hpost
   simp only [Bool.and_eq_true] at hpost
-  exact ⟨revs, c, hrun, hd, pathFeasibleB_reverse (htr ▸ hpost.2), .inr ⟨c', hpost.1⟩⟩
+  exact ⟨revs, c, hrun, hd, Calls.pathFeasibleB_reverse (htr ▸ hpost.2), .inr ⟨c', hpost.1⟩⟩
   refine ih c' st' _ (revs ++ revs')
     (by simpa using hrun.trans _ (.step _ _ _ _ _ (Calls.stepET_toE π hstep) (.refl _))) hd'
     (by rw [List.reverse_append, ← htr]; exact htr') ((coreCfgInv_iff π _).mpr hinv') ht'

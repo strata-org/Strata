@@ -5,10 +5,13 @@
 -/
 module
 
+public import Strata.DL.Imperative.Counterexample.CexLiftProps
 public import Strata.Languages.Core.Counterexample.Run
 public import Strata.Languages.Core.Counterexample.BackLink
 public import Strata.Languages.Core.Counterexample.ValuationToRun
 import all Strata.Languages.Core.Counterexample.Run
+import all Strata.Languages.Core.Interpreter
+import all Strata.DL.Imperative.InterpreterCall
 import all Strata.Languages.Core.Counterexample.BackLink
 import all Strata.Languages.Core.Counterexample.ValuationToRun
 public import Strata.DL.Imperative.Counterexample.RunProps
@@ -16,12 +19,16 @@ public import Strata.DL.Imperative.Counterexample.BackLinkProps
 import Strata.DL.Imperative.InterpreterConfigProps
 import Strata.DL.Imperative.InterpreterTowerProps
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # Properties of level-(a) counterexamples of Core: outcome validity and the target walk
 
 Key theorems:
 - `validOutcome_empty`: the outcome carrying no counterexample data is valid.
 - `ValidOutcome.fail_iff_isFail`: on a valid outcome, the runtime verdict `isFail` is
   the `Fail` verdict.
+- `evalsFalse_iff`: `evalsFalse` holds exactly when the expression evaluates to the false
+  literal, up to metadata.
 -/
 
 namespace Core
@@ -36,7 +43,7 @@ open BackLinkOutcome in
 theorem validOutcome_empty (π : String → Option Procedure) (target : AssertId Expression)
     (st : List (Stmt Expression Command)) :
     ValidOutcome π target st (.empty : BackLinkOutcome Expression Command) := by
-  simp [ValidOutcomeOf, chain, empty]
+  exact CexLift.valid_empty _ _
 
 /-- On a valid outcome (`ValidOutcome`), the `Fail` verdict (a claim starting at the top
     of `stmts`) holds exactly when the outcome is a lone claim: no unconfirmed slices and
@@ -44,9 +51,8 @@ theorem validOutcome_empty (π : String → Option Procedure) (target : AssertId
 private theorem ValidOutcome.fail_iff {π : String → Option Procedure} {target : AssertId Expression}
     {stmts : List (Stmt Expression Command)} {o : BackLinkOutcome Expression Command}
     (hv : ValidOutcome π target stmts o) :
-    o.Fail stmts ↔ o.slices = [] ∧ o.claim.isSome := by
-  rcases o with ⟨s, _ | ⟨c, f⟩⟩ <;> grind [ValidOutcomeOf, BackLinkOutcome.chain,
-    BackLinkOutcome.Fail]
+    o.Fail stmts ↔ o.slices = [] ∧ o.claim.isSome :=
+  (CexLift.Valid.fail_iff_isFail hv).trans o.isFail_iff
 
 /-- On a valid outcome (`ValidOutcome`: its head starts at the top of `stmts`, its claim
     is genuine and feasible, its slices are well-formed), the runtime verdict `isFail`
@@ -172,6 +178,16 @@ theorem WalkFire.ofAbs_absInvariant (F : Expression.Factory)
     (post : Config Expression Command → Config Expression Command → Bool) :
     (WalkFire.ofAbs F pre post).AbsInvariant :=
   ⟨fun opens c => by simp [WalkFire.ofAbs], fun c c' => by simp [WalkFire.ofAbs]⟩
+
+/-- `evalsFalse f env x` holds exactly when `x` evaluates under the bounded evaluator at fuel
+    `f` in `env` to a value equal to the false literal up to metadata
+    (`InterpLang.eqModuloMeta`). -/
+theorem evalsFalse_iff {f : Nat} {env : IEnv Expression} {x : Expression.Expr} :
+    evalsFalse f env x = true ↔
+      ∃ v, evalBounded f env.factory env.store.get x = some v ∧
+        InterpLang.eqModuloMeta v (HasBool.ff (P := Expression)) = true := by
+  simp only [evalsFalse, Calls.evalsFalse, InterpLang.boundedEval]
+  split <;> simp_all
 
 end -- public section
 

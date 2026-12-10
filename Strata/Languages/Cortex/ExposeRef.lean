@@ -52,17 +52,6 @@ def fieldConstNames (p : UnorderedProgram) : List String :=
 /-- The name of a program's declaration that collides with a name of the heap API. -/
 def userName (n : String) : String := s!"{n}$user"
 
-/-- `p.mapMonoTys m`, and `m` applied to the functions too: their signatures, bodies and
-axioms. -/
-def mapAllTys (m : LMonoTy → LMonoTy) (p : UnorderedProgram) : UnorderedProgram :=
-  let q := p.mapMonoTys m
-  { q with functions := q.functions.map fun fn =>
-      { fn with
-        inputs := fn.inputs.map fun (x, t) => (x, m t)
-        output := m fn.output
-        body := fn.body.map (mapExprMonoTys m)
-        axioms := fn.axioms.map (mapExprMonoTys m) } }
-
 /-- `t` with the name `n` of every type constructor renamed to `f n`, whatever its arguments. -/
 partial def renameTyCons (f : String → String) : LMonoTy → LMonoTy
   | .tcons n args => .tcons (f n) (args.map (renameTyCons f))
@@ -71,7 +60,7 @@ partial def renameTyCons (f : String → String) : LMonoTy → LMonoTy
 /-- `p` with every type name `n` of `ns` renamed to `userName n`, at every use. -/
 def renameTypes (ns : List String) (p : UnorderedProgram) : UnorderedProgram :=
   let f (n : String) : String := if ns.contains n then userName n else n
-  let q := mapAllTys (renameTyCons f) p
+  let q := p.mapMonoTys (renameTyCons f)
   let fr (r : FieldRef) : FieldRef := { r with owner := f r.owner }
   let cmd : IRCmd → IRCmd
     | .new x c md => .new x (f c) md
@@ -118,10 +107,7 @@ def renameOps (g : String → Option String) (p : UnorderedProgram) : UnorderedP
   { q with
     datatypes := q.datatypes.map renameDt
     functions := q.functions.map fun fn =>
-      { fn with
-        name := ⟨h fn.name.name, ()⟩
-        body := fn.body.map (renameOpsIn g)
-        axioms := fn.axioms.map (renameOpsIn g) }
+      { mapFunctionExprs (renameOpsIn g) fn with name := ⟨h fn.name.name, ()⟩ }
     procedures := q.procedures.map fun pr =>
       { pr with
         name := h pr.name
@@ -245,7 +231,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let internalTy (n : String) : Option LMonoTy :=
     if n == LowerCompositesRef.refTy then some (tcon "Ref")
     else if n == LowerCompositesRef.tagTy then some (tcon "Tag") else none
-  let p := mapAllTys (mapMonoTy internalTy) p
+  let p := p.mapTys internalTy
   let p := renameOps (fun n =>
     if n == LowerCompositesRef.nullName then some "Null"
     else if n == LowerCompositesRef.refTagName then some "Ref.tag"

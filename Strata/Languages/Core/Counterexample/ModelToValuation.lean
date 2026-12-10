@@ -28,7 +28,7 @@ every other operator as in `F`; `IsValuationObligationCexWith` is the level-`(b)
 counterexample property under it.
 
 Key definitions: `flaggedModelToValuation`, `valuationDefaults`, `completeValuation`,
-`modelValuation`, `runVCCheck`, `DistinctLiteralsAt`, `withConsts`,
+`modelValuation`, `runVCCheck`, `runModelVCCheck`, `DistinctLiteralsAt`, `withConsts`,
 `IsValuationObligationCexWith`.
 -/
 
@@ -101,22 +101,6 @@ def _root_.Imperative.CEValidationVerdict.describe : CEValidationVerdict String 
   | .spurious => "spurious"
   | .cantValidate reason => s!"can't-validate: {reason}"
 
-/-- Run the VC check for a lifted model against an obligation under the
-    fuel-bounded evaluator.  `isValidityCheck = true` asks whether the model is a
-    counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
-    coverable (`A ∧ Q` satisfiable). -/
-@[expose] def runVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
-    (obligation : ProofObligation Expression)
-    (isValidityCheck : Bool) : CEValidationVerdict String :=
-  Imperative.valuationObligationCheck' (.runtime (evalBounded fuel)) F
-    (modelValuation (valuationDefaults F obligation) liftedModel) obligation isValidityCheck
-
-/-- An advisory verdict record for one obligation: its label and the validator's
-    verdict. -/
-def formatVerdictRecord (label : String) (v : CEValidationVerdict String) : String :=
-  s!"{label}: {v.describe}"
-
 /-! ## The runtime evaluator of the check -/
 
 /-- The runtime evaluator of the VC check at fuel `fuel`. -/
@@ -132,6 +116,84 @@ abbrev bcRuntime (fuel : Nat) :
   ∀ l es, PathConditionEntry.distinct l es ∈ obligation.assumptions.flatten →
     ∀ rs, es.mapM (evalBounded fuel F s) = some rs → ∀ r ∈ rs,
       ∃ c, c.isPrimitive = true ∧ r = .const default c
+
+/-- Whether a value of the runtime check is a primitive literal (`LConst.isPrimitive`), with
+    any metadata: two such values are the same value exactly when they are equal up to
+    metadata. -/
+@[expose] def isDistinctLiteral : Expression.Expr → Bool
+  | .const _ c => c.isPrimitive
+  | _ => false
+
+/-- Whether every value the runtime check computes for a `.distinct` entry of `obligation` on the
+    store `s` is a primitive literal (`isDistinctLiteral`): the values on which the check, which
+    compares values up to metadata, decides a `.distinct` fact. -/
+@[expose] def distinctLiteralsAt (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (s : RStore Expression) (obligation : ProofObligation Expression) : Bool :=
+  obligation.assumptions.flatten.all fun
+    | .distinct _ es => (es.mapM (evalBounded fuel F s)).all (·.all isDistinctLiteral)
+    | _ => true
+
+/-- Whether some assumption of `obligation` is a `.distinct` entry. -/
+@[expose] def hasDistinct (obligation : ProofObligation Expression) : Bool :=
+  obligation.assumptions.flatten.any fun
+    | .distinct _ _ => true
+    | _ => false
+
+/-- Run the VC check for a lifted model against an obligation under the
+    fuel-bounded evaluator.  `isValidityCheck = true` asks whether the model is a
+    counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
+    coverable (`A ∧ Q` satisfiable).  The check cannot validate when a `.distinct` entry
+    evaluates, on the store the check threads, to a value other than a primitive literal
+    (`distinctLiteralsAt`): two such other values, for example two maps stored in different
+    orders, can be the same value though they differ as expressions. The store is extended
+    for this guard only when `obligation` has a `.distinct` entry (`hasDistinct`). -/
+@[expose] def runVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) : CEValidationVerdict String :=
+  let store := modelValuation (valuationDefaults F obligation) liftedModel
+  if !hasDistinct obligation ||
+      (obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·) store).all
+        (distinctLiteralsAt F fuel · obligation) then
+    Imperative.valuationObligationCheck' (.runtime (evalBounded fuel)) F store obligation
+      isValidityCheck
+  else .cantValidate "a distinct fact over a value other than a primitive literal"
+
+/-- An advisory verdict record for one obligation: its label and the validator's
+    verdict. -/
+def formatVerdictRecord (label : String) (v : CEValidationVerdict String) : String :=
+  s!"{label}: {v.describe}"
+
+/-- Whether an expression holds a map literal (a `mapConst` constant). -/
+def exprHoldsMapConst : Expression.Expr → Bool
+  | .const _ (.mapConst ..) => true
+  | .app _ f a => exprHoldsMapConst f || exprHoldsMapConst a
+  | _ => false
+
+/-- The variables the obligation reads (`obligationReadVars`) that the model gives no liftable value
+    and whose default (`valuationDefaults`) holds a map literal. The query asks the solver for
+    every constant it declares except defined and generated names (`SMT.isReportedName`), so
+    such a variable either has a value the read-back lost (a long `store` chain, z3's
+    `(_ as-array k!0)`) or is not declared by the query, because no term the query sends
+    mentions it. A default would stand for a value the solver did not choose. -/
+def unliftedMapInputs (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation Expression)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :
+    List Expression.Ident :=
+  let defaults := valuationDefaults F obligation
+  ((obligationReadVars obligation).map (·.1)).eraseDups.filter fun n =>
+    !(liftedModel.any fun (m, _, l) => l && m == n) && (defaults[n]?.any exprHoldsMapConst)
+
+/-- The VC check of a solver model: `runVCCheck`, except that it reports `cantValidate` when a
+    variable the obligation reads has no liftable value in the model and a default holding a map
+    literal (`unliftedMapInputs`), so the check gives no map input a default. -/
+def runModelVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) : CEValidationVerdict String :=
+  match unliftedMapInputs F obligation liftedModel with
+  | [] => runVCCheck F fuel liftedModel obligation isValidityCheck
+  | n :: _ => .cantValidate s!"the model gives {n.name} no value that reads back as a map literal"
+
 
 /-- `f` with the value `I` gives it as an inlined body, when `f` is an uninterpreted
     constant that `I` interprets; `f` itself otherwise. -/

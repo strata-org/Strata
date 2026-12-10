@@ -8,6 +8,8 @@ module
 meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.Counterexample.BackLinkPhases
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # loopElim back-link slicing unit tests
 
 Small synthetic Core units exercising the loop-elimination back-link: the loop origins

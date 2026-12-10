@@ -18,14 +18,18 @@ lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its S
 * `uninterp`: an assertion over an uninterpreted function, whose value the replay cannot
   evaluate from the first check's model; under `gating` the probed second check gives it
   (`Core.Counterexample.ProbeEncode`), so the failure is confirmed: `❌ fail`, `genuine`;
-* `mapRead`: a failing assertion after a read of a map input, which the replay does not read from
-  the counterexample;
+* `mapRead`, confirmed: a failing assertion after a read of a map input the counterexample leaves
+  unbound, which gets a constant map as its default, so the replay reads it and fails the
+  assertion;
 * `fib26`: a lift over the work budget (`VCResult.overWorkBudget`), whose reason is the budget;
 * `noLink`: a phase order with a phase that has no counterexample link (`foldAxioms`), whose
   reason names that phase;
 * `noLink` under `emptiedOrder`: the same `foldAxioms` order with `contextualRewrite`, which runs
   after `foldAxioms`, lifting every outcome to the empty one. The lift empties the outcome at
-  `contextualRewrite`, before it reaches `foldAxioms`, so the reason names no phase. -/
+  `contextualRewrite`, before it reaches `foldAxioms`, so the reason names no phase.
+* `alwaysFalse`: an always-false assertion beside the front-end phase (`Strata.frontEndPhase`),
+  which rejects every model. Under a bug-finding check mode its verdict is the failure the
+  satisfiability check shows, which the gate does not lift, so it carries no suffix. -/
 
 namespace Strata.CounterexampleNotConfirmedTest
 
@@ -83,8 +87,8 @@ Core.CELMode.gating Core.VCGenMode.wp a: ❌ fail | genuine | Can be false and i
 /--
 info: Core.CELMode.off Core.VCGenMode.symbolic t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
 Core.CELMode.off Core.VCGenMode.wp t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
-Core.CELMode.gating Core.VCGenMode.symbolic t: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
-Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirmed) | unknown | Unknown (counterexample not confirmed)
+Core.CELMode.gating Core.VCGenMode.symbolic t: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
+Core.CELMode.gating Core.VCGenMode.wp t: ❌ fail | genuine | Can be false and is reachable, unknown if always false with counterexample: (x@1, 7)
 -/
 #guard_msgs in
 #eval run mapRead "t"
@@ -167,5 +171,42 @@ private def runEmptied : IO Unit := do
 /-- info: a: ❓ unknown (counterexample not confirmed) -/
 #guard_msgs in
 #eval runEmptied
+private def alwaysFalse :=
+#strata
+program Core;
+procedure P(y : int) { assert [alwaysFalse]: int.gt(y, y); };
+#end
+
+/-- Under `--cel-mode gating` with the front-end phase as an external phase, for each check mode
+    and VC generator, with z3, the verdict line and, from the run with SARIF output, its SARIF
+    message. -/
+private def runAlwaysFalse : IO Unit := do
+  let p := (Strata.strataProgramToCore alwaysFalse).toOption.getD default
+  for mode in [Core.VerificationMode.bugFinding, .bugFindingAssumingCompleteSpec, .deductive] do
+    for vcgen in [Core.VCGenMode.symbolic, .wp] do
+      let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with
+        vcgen, checkMode := mode, celMode := Core.CELMode.gating, solver := "z3" }
+      let verify (o : Core.VerifyOptions) : IO Core.VCResults := do
+        match ← (Strata.Core.verifyProgram p o
+            (externalPhases := [Strata.frontEndPhase])).toBaseIO with
+        | .ok rs => pure rs
+        | .error e => throw (IO.userError e)
+      let text ← verify opts
+      let sarif ← verify { opts with outputSarif := true }
+      for (r, s) in text.toList.zip sarif.toList do
+        let sr := Core.Sarif.vcResultToSarifResult mode {} s
+        IO.println s!"{mode} {repr vcgen} {r.obligation.label}: {r.formatOutcome} | \
+          {sr.message.text}"
+
+/--
+info: bugFinding Core.VCGenMode.symbolic alwaysFalse: ❌ fail | Always false if reached, reachability unknown
+bugFinding Core.VCGenMode.wp alwaysFalse: ❌ fail | Always false if reached, reachability unknown
+bugFindingAssumingCompleteSpec Core.VCGenMode.symbolic alwaysFalse: ❌ fail | Always false if reached, reachability unknown
+bugFindingAssumingCompleteSpec Core.VCGenMode.wp alwaysFalse: ❌ fail | Always false if reached, reachability unknown
+deductive Core.VCGenMode.symbolic alwaysFalse: ❓ unknown (counterexample not confirmed) | Unknown (counterexample not confirmed)
+deductive Core.VCGenMode.wp alwaysFalse: ❓ unknown (counterexample not confirmed) | Unknown (counterexample not confirmed)
+-/
+#guard_msgs in
+#eval runAlwaysFalse
 
 end Strata.CounterexampleNotConfirmedTest

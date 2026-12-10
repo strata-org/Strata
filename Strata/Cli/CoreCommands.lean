@@ -292,16 +292,20 @@ def phasesReport (resolver : PipelineResolver) (pflags : ParsedFlags)
   return choice.notes ++ [verdict]
 
 /-- The last line `verify` prints for the results of a run, and the code it exits with
-    (`none` for 0). A result counts as passed when `Core.VCResult.passes` holds. Goals a run
-    stopped at its first error did not check are counted on their own, and are not failures:
-    the goal the run stopped at decides the exit code. When every result passes, the run exits 0,
-    even if a check of a passing result returned an SMT error (such as the validity check of a
-    satisfied cover). Otherwise the code is `internalError` when a check hit an encoding failure,
-    a solver crash or an SMT error, else `failuresFound` when a checked result neither passed nor
-    timed out, such as an assertion that can be false or a cover that is not satisfied; a result
-    that timed out alone sets no code. A check the back end returned no result for without the
-    run stopping (`VCResult.isMissingResult`) is a gap of the back end, so it is an internal error
-    too. With `checkOnly`, the run solved nothing. -/
+    (`none` for 0). A result counts as passed when `Core.VCResult.passes` holds. The code is
+    given by the first of these cases that holds:
+    1. every result passes, even when a check of a passing result returned an SMT error (such as
+       the validity check of a satisfied cover): 0;
+    2. some check hit an encoding failure, a solver crash or an SMT error, or the back end
+       returned no result for some check while the run did not stop
+       (`VCResult.isMissingResult`): `internalError`;
+    3. some checked result neither passed nor timed out, such as an assertion that can be false
+       or a cover that is not satisfied or not shown reached: `failuresFound`;
+    4. the run stopped at its first error and left some goals not checked, whatever the goal it
+       stopped at reads at the end (a pass or a timeout included): `failuresFound`;
+    5. every result passed or timed out: 0.
+    The summary counts the goals not checked on their own, not as failures, and says so when the
+    run stopped and no checked goal failed. With `checkOnly`, the run solved nothing. -/
 def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
     String × Option UInt8 :=
   if vcResults.all Core.VCResult.passes then
@@ -316,10 +320,14 @@ def verifySummary (vcResults : Array Core.VCResult) (checkOnly : Bool) :
     let hasFailure := vcResults.any fun r =>
       !r.passes && !r.isTimeout && !r.isImplementationError && !r.hasSMTError &&
         !r.isNotChecked
-    let notChecked := if notCheckedCount == 0 then "" else s!", {notCheckedCount} not checked"
+    let stopped := vcResults.any fun r => r.isNotChecked && !r.isMissingResult
+    let notChecked := if notCheckedCount == 0 then ""
+      else if stopped && failedGoalCount == 0 && !hasImplError then
+        s!", {notCheckedCount} not checked (no checked goal failed)"
+      else s!", {notCheckedCount} not checked"
     (s!"Finished with {provedGoalCount} goals passed, {failedGoalCount} failed{notChecked}.",
       if hasImplError then some ExitCode.internalError
-      else if hasFailure then some ExitCode.failuresFound
+      else if hasFailure || stopped then some ExitCode.failuresFound
       else none)
 
 /-- The exit code of a `verify` run with results `rs` (`verifySummary`), or `none` for success. -/

@@ -162,6 +162,7 @@ private def claims (opts : Core.VerifyOptions) : IO Unit := do
       | .reconstructed o =>
         let claimed := if o.slices.isEmpty && o.claim.isSome then "claim" else "no claim"
         IO.println s!"{r.obligation.label}: {claimed}"
+      | .reconstructedCFG _ => IO.println s!"{r.obligation.label}: CFG outcome"
       | .pending _ => IO.println s!"{r.obligation.label}: pending"
 
 /--

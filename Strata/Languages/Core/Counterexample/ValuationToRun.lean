@@ -11,6 +11,8 @@ public import Strata.Languages.Core.Counterexample.Run
 public import Strata.DL.Imperative.Counterexample.Run
 public import Strata.DL.Imperative.Counterexample.BackLink
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # From level (b) to level (a): valuations as runs, and the contract of the translation
 
 The `(b) → (a)` translation turns a level-`(b)` counterexample (a valuation of an

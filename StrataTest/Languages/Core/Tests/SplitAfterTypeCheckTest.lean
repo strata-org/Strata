@@ -9,12 +9,13 @@ meta import Strata.MetaVerifier
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
 
-/-! # The phases before type checking keep their back-links
+/-! # The split of the phases after type checking
 
-The verifier runs a leading type-checking phase without a back-link carrier, so the lift's chain
-ends at the program type checking returns (`splitAfterTypeCheck`). A phase list whose first
-phase is not type checking is linked whole, so every phase before type checking keeps its
-back-link and a counterexample is confirmed on the source program. -/
+The verifier runs the phases up to type checking without back-link carriers, so the lift's chain
+ends at the program type checking returns (`splitAfterTypeCheck`). The split applies when type
+checking leads, or comes second after `hoistNondetChoices`. Any other phase list is linked
+whole, so every phase keeps its back-link and a counterexample is confirmed on the program the
+list starts from. -/
 
 meta section
 
@@ -35,21 +36,26 @@ private def optionsUnderTest : List _root_.Core.VerifyOptions :=
    { base with vcgen := .wp, proceduresToVerify := some ["P"] },
    { base with vcgen := .symexec .default, proceduresToVerify := some ["P"] }]
 
--- The default order splits after type checking, which comes first; an order that hoists
--- before type checking (`--vcgen symexec`, `usp`, `uwp`) is linked whole.
+-- The default order splits after type checking, which comes first, or second after
+-- `hoistNondetChoices` (`--vcgen symexec`, `usp`, `uwp`).
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symbolic }).1 ==
   ["typeCheck"]
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .wp }).1 == ["typeCheck"]
-#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .default }).1 == []
-#guard ((splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .default }).2.take
-  2) == ["hoistNondetChoices", "typeCheck"]
-#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .usp }).1 == []
-#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .uwp }).1 == []
+#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .default }).1 ==
+  ["hoistNondetChoices", "typeCheck"]
+#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .usp }).1 ==
+  ["hoistNondetChoices", "typeCheck"]
+#guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .uwp }).1 ==
+  ["hoistNondetChoices", "typeCheck"]
 -- The split gives the linked phases the soundness theorems are stated over
 -- (`splitAfterTypeCheck_corePipelinePhases`), here by name for each of `optionsUnderTest`.
 #guard optionsUnderTest.all fun o =>
   splitNames o == ((_root_.Core.coreTypeCheckPhases o).map (·.phase.name),
     (_root_.Core.coreLinkedPhases o).map (·.phase.name))
+-- `hoistNondetChoices` not followed by type checking: linked whole.
+#guard (_root_.Core.splitAfterTypeCheck
+    (_root_.Core.hoistNondetChoicesPipelinePhase :: Core.passSeparateVarNames ::
+      _root_.Core.corePipelinePhases)).1.isEmpty
 -- A transform before type checking: linked whole.
 #guard (_root_.Core.splitAfterTypeCheck
     (Core.passSeparateVarNames :: _root_.Core.corePipelinePhases)).1.isEmpty

@@ -42,6 +42,7 @@ def reconstructionState (r : VCResult) : String :=
   match r.reconstruction with
   | .pending _ => "pending"
   | .reconstructed _ => "reconstructed"
+  | .reconstructedCFG _ => "reconstructed at a CFG"
 
 /-! A cover gates satisfiability, which is sat on the first result: its reconstruction is
 kept. -/

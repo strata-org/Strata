@@ -44,6 +44,7 @@ private def printResults (rs : Core.VCResults) : IO Unit :=
   for r in rs do
     let claim := match r.reconstruction with
       | .reconstructed o => if o.claim.isSome then "top-level claim" else "no claim"
+      | .reconstructedCFG _ => "CFG outcome"
       | .pending _ => "pending"
     IO.println s!"{r.obligation.label}: {if r.isSuccess then "proved" else "not proved"}, {claim}"
 

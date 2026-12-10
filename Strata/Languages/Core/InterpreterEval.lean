@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Interpreter
+public import Strata.DL.Lambda.LConstData
 
 /-! # `EvalM`: concrete execution of `runCoreInterp`, at assert/assume policies (`EvalOpts`)
 
@@ -43,9 +44,13 @@ def defaultCanonicalValue : Lambda.LMonoTy → Option Expression.Expr
 /-- The constructor-nesting bound for `datatypeDefault`. -/
 def datatypeDefaultDepth : Nat := 8
 
-/-- A default value of the monomorphic type `ty`: `defaultCanonicalValue` when it exists, else
+/-- A default value of the monomorphic type `ty`: `defaultCanonicalValue` when it exists; else
     the first constructor of `F` producing `ty` whose argument types have defaults at
-    `depth - 1`; `none` at depth `0`. -/
+    `depth - 1`; else, at a map type `Map k v`, the constant map literal whose default is the
+    default of `v` at `depth - 1`, as the constant it stands for (`LExpr.toConst?`); `none` at
+    depth `0`. Core's factory has no constructor of a `Map`, so there a map's default is the
+    literal; a factory that declares `mapConst` a constructor (StrataPythonFrontEnd's
+    `Exec.runFactory`) keeps its constructor form, which its maps are compared in. -/
 def datatypeDefault (F : @Lambda.Factory CoreLParams) :
     Nat → Lambda.LMonoTy → Option Expression.Expr
   | 0, _ => none
@@ -53,7 +58,7 @@ def datatypeDefault (F : @Lambda.Factory CoreLParams) :
     match defaultCanonicalValue ty with
     | some v => some v
     | none =>
-      match ty with
+      let byConstr : Option Expression.Expr := (match ty with
       | .tcons name _ =>
         F.toArray.toList.findSome? fun f =>
           if !f.isConstr then none else
@@ -71,7 +76,13 @@ def datatypeDefault (F : @Lambda.Factory CoreLParams) :
               (f.inputs.values.map inst).mapM (datatypeDefault F depth) |>.map fun args =>
                 args.foldl (fun acc a => .app default acc a) (.op default f.name (some (inst generic)))
           | _ => none
-      | _ => none
+      | _ => none)
+      byConstr.orElse fun _ => match ty with
+        | .tcons "Map" [k, v] =>
+          (datatypeDefault F depth v).bind fun d =>
+            (d.toConst? F).bind fun c => k.toSort?.bind fun ks => v.toSort?.map fun vs =>
+              .const default (.mapConst ks vs c #[])
+        | _ => none
 
 /-- The default for an unbound input or a nondeterministic choice: `defaultCanonicalValue`, else
     `datatypeDefault` at `datatypeDefaultDepth` when canonical in `F` and of type `ty`. -/

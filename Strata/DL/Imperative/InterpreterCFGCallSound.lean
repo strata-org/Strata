@@ -25,7 +25,8 @@ two hypotheses from the structured call-aware machinery:
   command step keeps the store well-formed and typed, lifted to the CFG config
   invariant `CFGCfgInv`.
 
-Key theorem: `runInterpCFG_callSoundE`, relating a successful
+Key theorems: `stepInterpCFG_callSoundE`, one successful step of the call-aware CFG
+interpreter as a reference step, and `runInterpCFG_callSoundE`, relating a successful
 `runInterpCFG (cfgStepCmd π)` observation to `StepCFGExtStarE π`, emitting
 exactly the run's recorded events. -/
 
@@ -108,6 +109,33 @@ theorem runInterpCFG_callSoundE [InterpLangBool P]
   (runInterpCFG_soundE _ _ _ _ F (cfgStepCmd_hCmd _ _ F hprocs hfac hEval d)
       (fun _ _ _ => cfgCfgInv_stepE _ _) hEval _ _ _ _ _ _ hden hInv hrun).imp
     fun _ => .imp_right (.imp_left (·.imp fun _ _ _ => .imp fun _ _ _ _ _ => And.left))
+
+include iclwf in
+/-- **Per-step call-aware soundness of the monadic CFG interpreter.**  A successful step of
+    `stepInterpCFG (cfgStepCmd π d)` from a non-terminal config that denotes at a well-formed
+    factory `F` and whose semantic image satisfies the CFG invariant `CFGCfgInv` is one
+    transition of the call-aware CFG reference relation over `EvalCmdExtE π`, emitting the
+    semantic images of exactly the step's recorded events; the next config denotes at `F` and
+    its image satisfies `CFGCfgInv`. -/
+theorem stepInterpCFG_callSoundE [InterpLangBool P]
+    (obs : InterpObs P m)
+    (π : String → Option (Procedure P (CmdExt P) Hdr))
+    (F : P.Factory)
+    (hprocs : ProcsOk π)
+    (hfac : FactoryWF (P := P) F)
+    (hEval : BoundedEvalSoundAt P F)
+    (fuel d : Nat) {start next : ICFGConfig l (CmdExt P) P} {cfgr : obs.Cfg}
+    {st st' : obs.St}
+    (hnt : ∀ ρ, start ≠ .terminal ρ)
+    (hden : start.Denoting F)
+    (hInv : CFGCfgInv π F (start.abs F))
+    (hrun : obs.run (stepInterpCFG (cfgStepCmd π d) fuel start) cfgr st = (.ok next, st')) :
+    (∃ revs : List (IEvent P), obs.trace st' = revs.reverse ++ obs.trace st
+      ∧ StepCFGE P (EvalCmdExtE π) (start.abs F) (revs.map (REvent.abs F)) (next.abs F))
+    ∧ next.Denoting F ∧ CFGCfgInv π F (next.abs F) :=
+  (stepInterpCFG_soundE _ _ _ _ F (cfgStepCmd_hCmd _ _ F hprocs hfac hEval d)
+      (fun _ _ _ => cfgCfgInv_stepE _ _) hEval fuel hnt hden hInv hrun).imp_left
+    fun ⟨revs, ht, hs⟩ => ⟨revs, ht, hs.imp fun _ _ _ _ _ => And.left⟩
 
 end -- public section
 

@@ -392,7 +392,8 @@ theorem assertFactPhase_linkPreservesAt {f : ProgramFact}
     LinkPreservesAt π (((assertFactPhase f hc).buildBackLink input output).withPrograms
       input output) a a :=
   (linkPreservesAt_withPrograms _ _ _ _ _ _).2
-    (linkPreservesAt_linked_id _ _ _ fun _ _ _ h _ ho => by grind [unitStep])
+    (linkPreservesAt_linked_id _ _ _ fun _ _ _ _ hT _ ho => by
+      obtain ⟨rfl, rfl⟩ := CexLift.unitStep_eq_some hT; exact ho)
 
 end -- public section
 end Core

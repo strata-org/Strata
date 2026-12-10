@@ -19,6 +19,9 @@ import all Strata.Languages.Core.Counterexample.BackLinkCallElim
 import all Strata.Languages.Core.Counterexample.BackLinkLoopElim
 import Strata.DL.Imperative.Counterexample.Tactics
 
+open Imperative.StmtLift hiding CexValidity
+open Core.StmtLift
+
 /-! # Replay-based back-links keep chains well-formed
 
 A configuration is well-formed (`CfgWF`) when every factory and store it holds, active or
@@ -272,7 +275,7 @@ theorem cfgWF_embedConfig :
 theorem embedOutcome_chain (o : BackLinkOutcome Expression (Imperative.Cmd Expression)) :
     (Calls.embedOutcome o).chain = o.chain.map Calls.embedCexA := by
   obtain ⟨_, outcome⟩ := o
-  cases outcome <;> simp [Calls.embedOutcome, BackLinkOutcome.chain]
+  cases outcome <;> simp [Calls.embedOutcome, CexLift.Outcome.chain]
 
 end -- public section
 

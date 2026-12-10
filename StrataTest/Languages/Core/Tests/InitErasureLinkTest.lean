@@ -9,6 +9,8 @@ meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.InterpreterReplay
 meta import StrataTest.Util.TimeBound
 
+open Imperative.StmtLift hiding CexValidity
+
 /-! # The back-link of a phase that erases `init`s
 
 On an obligation body with unread `init`s and an obligation `x > 0`, the dead-definition
@@ -194,8 +196,8 @@ def liftedGenuine (o : BackLinkOutcome Expression Command) : Bool :=
     (.intConst default (-1))
   (o.claim.isSome, o.slices.length)
 
--- A erased nondeterministic `init` at a map type: not confirmed (no default map value).
-/-- info: (false, 1) -/
+-- A erased nondeterministic `init` at a map type: confirmed with the default map value.
+/-- info: (true, 0) -/
 #guard_msgs in
 #eval let o := lifted (stWith (mapTy .int .int) .nondet) (.intConst default (-1))
   (o.claim.isSome, o.slices.length)
