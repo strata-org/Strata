@@ -28,6 +28,7 @@ of `L`, a flood over the reversed edges from each node not yet assigned to a com
   lists each reachable key once; the order of components in it.
 * `mem_predsOf`, `pushStep_foldl_spec`: the reversed edges; pushing a node's unassigned
   predecessors.
+* `FloodInv.final`: the flood returns the nodes with a walk to its start outside the assigned set.
 -/
 
 namespace Imperative
@@ -684,6 +685,162 @@ theorem pushStep_foldl_spec : ∀ (ps work : List String) (assigned : Std.HashSe
           · exact .inr h
 
 end push
+
+/-! ## The flood -/
+
+section flood
+variable {succs : Std.HashMap String (List String)}
+
+variable (succs) in
+/-- A walk from `x` to `r` through nodes of `L` outside `A`. -/
+@[expose] def AvoidReach (L : List String) (A : Std.HashSet String) (x r : String) : Prop :=
+  ∃ ls, Walk (Edge succs) x r ls ∧ ∀ z ∈ ls, z ∈ L ∧ A.contains z = false
+
+variable (succs) in
+/-- What holds during the flood from `r` with the nodes `A₀` already assigned. -/
+structure FloodInv (preds : Std.HashMap String (List String)) (L : List String)
+    (A₀ : Std.HashSet String) (r : String) (work : List String) (assigned : Std.HashSet String)
+    (comp : List String) : Prop where
+  asg : ∀ x, assigned.contains x = true ↔ A₀.contains x = true ∨ x ∈ comp ∨ x ∈ work
+  nodup : (comp ++ work).Nodup
+  sound : ∀ x ∈ comp ++ work, x ∈ L ∧ AvoidReach succs L A₀ x r
+  closed : ∀ u ∈ comp, ∀ p ∈ preds.getD u [], assigned.contains p = true
+  root : r ∈ comp ++ work
+
+variable {preds : Std.HashMap String (List String)} {L : List String}
+  {A₀ : Std.HashSet String} {r : String}
+
+/-- One step of the flood keeps its invariant. -/
+private theorem FloodInv.step (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈ L ∧ Edge succs p u)
+    {u : String} {rest : List String} {assigned : Std.HashSet String} {comp : List String}
+    (h : FloodInv succs preds L A₀ r (u :: rest) assigned comp) :
+    FloodInv succs preds L A₀ r ((preds.getD u []).foldl Kosaraju.pushStep (assigned, rest)).2
+      ((preds.getD u []).foldl Kosaraju.pushStep (assigned, rest)).1 (u :: comp) := by
+  obtain ⟨new, e, hnd, hnew, hasg⟩ := pushStep_foldl_spec (preds.getD u []) rest assigned
+  generalize (preds.getD u []).foldl Kosaraju.pushStep (assigned, rest) = st at e hasg ⊢
+  obtain ⟨a', w'⟩ := st
+  simp only at e hasg ⊢
+  subst e
+  have hold : ∀ x, x ∈ comp ++ u :: rest → assigned.contains x = true := fun x hx =>
+    (h.asg x).mpr (.inr (List.mem_append.mp hx))
+  have hnew_out : ∀ x ∈ new, x ∉ comp ++ u :: rest := fun x hx hx' => by
+    have := ((hnew x).mp hx).2
+    rw [hold x hx'] at this; cases this
+  refine ⟨fun x => ?_, ?_, fun x hx => ?_, fun v hv p hp => ?_, ?_⟩
+  · rw [hasg, h.asg]
+    simp only [List.mem_cons, List.mem_append]
+    constructor
+    · rintro ((h1 | h1 | h1 | h1) | h1)
+      · exact .inl h1
+      · exact .inr (.inl (.inr h1))
+      · exact .inr (.inl (.inl h1))
+      · exact .inr (.inr (.inr h1))
+      · by_cases hx : assigned.contains x = true
+        · rcases (h.asg x).mp hx with h2 | h2 | h2
+          · exact .inl h2
+          · exact .inr (.inl (.inr h2))
+          · rcases List.mem_cons.mp h2 with h3 | h3
+            · exact .inr (.inl (.inl h3))
+            · exact .inr (.inr (.inr h3))
+        · exact .inr (.inr (.inl ((hnew x).mpr ⟨h1, by simpa using hx⟩)))
+    · rintro (h1 | (h1 | h1) | (h1 | h1))
+      · exact .inl (.inl h1)
+      · exact .inl (.inr (.inr (.inl h1)))
+      · exact .inl (.inr (.inl h1))
+      · exact .inr ((hnew x).mp h1).1
+      · exact .inl (.inr (.inr (.inr h1)))
+  · have hperm : List.Perm ((u :: comp) ++ (new ++ rest)) (new ++ (comp ++ u :: rest)) :=
+      List.perm_iff_count.mpr fun a => by
+        simp only [List.count_append, List.count_cons]; omega
+    rw [hperm.nodup_iff, List.nodup_append]
+    exact ⟨hnd, h.nodup, fun a ha b hb e => hnew_out a ha (e ▸ hb)⟩
+  · simp only [List.mem_append, List.mem_cons] at hx
+    have hu := h.sound u (by simp)
+    rcases hx with (rfl | hx) | (hx | hx)
+    · exact hu
+    · exact h.sound x (by simp [hx])
+    · obtain ⟨hxp, hxa⟩ := (hnew x).mp hx
+      obtain ⟨hxL, hxu⟩ := (hpreds x u).mp hxp
+      have hx0 : A₀.contains x = false := by
+        cases e : A₀.contains x
+        · rfl
+        · have := (h.asg x).mpr (.inl e); rw [hxa] at this; cases this
+      obtain ⟨ls, wk, hls⟩ := hu.2
+      refine ⟨hxL, ls ++ [x], wk.cons_start hxu, fun z hz => ?_⟩
+      rcases List.mem_append.mp hz with hz | hz
+      · exact hls z hz
+      · rw [List.mem_singleton.mp hz]; exact ⟨hxL, hx0⟩
+    · exact h.sound x (by simp [hx])
+  · rw [hasg]
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact .inr hp
+    · exact .inl (h.closed v hv p hp)
+  · have := h.root
+    simp only [List.mem_append, List.mem_cons] at this ⊢
+    rcases this with h1 | rfl | h1
+    · exact .inl (.inr h1)
+    · exact .inl (.inl rfl)
+    · exact .inr (.inr h1)
+
+/-- With enough fuel, the flood empties its work list, keeping the invariant. -/
+theorem flood_spec (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈ L ∧ Edge succs p u) :
+    ∀ (fuel : Nat) (work : List String) (assigned : Std.HashSet String)
+      (comp : List String), FloodInv succs preds L A₀ r work assigned comp →
+      L.length + 1 ≤ comp.length + fuel →
+      FloodInv succs preds L A₀ r [] (Kosaraju.floodGo preds fuel (assigned, comp, work)).1
+        (Kosaraju.floodGo preds fuel (assigned, comp, work)).2.1 := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro work assigned comp h hle
+    exfalso
+    have hcomp : comp.length ≤ L.length := length_le_of_nodup_subset
+      (List.nodup_append.mp h.nodup).1 fun x hx => (h.sound x (List.mem_append_left _ hx)).1
+    omega
+  | succ fuel ih =>
+    intro work assigned comp h hle
+    match work, h with
+    | [], h => exact h
+    | u :: rest, h =>
+      simp only [Kosaraju.floodGo]
+      exact ih _ _ _ (h.step hpreds) (by simp only [List.length_cons]; omega)
+
+/-- The flood's first state, from an unassigned node `r` of `L`. -/
+theorem floodInv_init (hr : r ∈ L) (hr0 : A₀.contains r = false) :
+    FloodInv succs preds L A₀ r [r] (A₀.insert r) [] := by
+  refine ⟨fun x => ?_, by simp, fun x hx => ?_, fun u hu => (nomatch hu), by simp⟩
+  · rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq]
+    simp only [List.not_mem_nil, List.mem_singleton, false_or]
+    rw [eq_comm (a := r)]; exact or_comm
+  · simp only [List.nil_append, List.mem_singleton] at hx
+    subst hx
+    exact ⟨hr, [x], .refl x, fun z hz => by rw [List.mem_singleton.mp hz]; exact ⟨hr, hr0⟩⟩
+
+/-- **The flood.** At the end, the component lists, without repeats, exactly the nodes of `L`
+with a walk to `r` through nodes of `L` outside `A₀`, and these become assigned. -/
+theorem FloodInv.final (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈ L ∧ Edge succs p u)
+    {assigned : Std.HashSet String} {comp : List String}
+    (h : FloodInv succs preds L A₀ r [] assigned comp) :
+    comp.Nodup ∧ (∀ x, x ∈ comp ↔ x ∈ L ∧ AvoidReach succs L A₀ x r) ∧
+      ∀ x, assigned.contains x = true ↔ A₀.contains x = true ∨ x ∈ comp := by
+  refine ⟨by simpa using h.nodup, fun x => ⟨fun hx => h.sound x (by simp [hx]), ?_⟩,
+    fun x => by rw [h.asg]; simp⟩
+  rintro ⟨-, ls, wk, hls⟩
+  suffices ∀ {y ls}, Walk (Edge succs) x y ls → (∀ z ∈ ls, z ∈ L ∧ A₀.contains z = false) →
+      y ∈ comp → x ∈ comp from this wk hls (by simpa using h.root)
+  intro y ls wk
+  induction wk with
+  | refl => intro _ hy; exact hy
+  | @step u v ls hw he ih =>
+    intro hls hv
+    have hu := hls u (List.mem_cons_of_mem _ (by obtain ⟨_, h⟩ := hw.head; simp [h]))
+    have hua := h.closed v hv u ((hpreds u v).mpr ⟨hu.1, he⟩)
+    rcases (h.asg u).mp hua with h1 | h1 | h1
+    · rw [hu.2] at h1; cases h1
+    · exact ih (fun z hz => hls z (List.mem_cons_of_mem _ hz)) h1
+    · cases h1
+
+end flood
 
 end -- public section
 
