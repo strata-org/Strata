@@ -3814,5 +3814,260 @@ lazy: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
         s!"{r.obligation.label} {r.formatOutcome}")}"
     | .error e => IO.println s!"{name}: error: {e}"
 
+/-! ### A goal is not checked under another goal's recursive definitions
+
+A goal is checked on a solver holding only what its own obligation holds, up to facts it cannot
+use. `h` below does not terminate, so its definitional axioms are contradictory; `p_h` or the
+lemma `l_h` mentions it and passes from them. `f_terminates_1`, a false termination check of
+another function, does not mention `h`, so its own obligation leaves `h`'s axioms out, and it
+fails, as with one solver per obligation: the solver is started again after a goal whose own query
+brought in a recursive definition. The two controls, with no non-terminating function or no goal
+that mentions it, agree. Each line gives, per mode, the verdicts of the goals in order. -/
+
+/-- The verdicts of `p`'s goals in order, per obligation, under `--incremental`, and with every goal
+    walked on a shared solver. -/
+private def verdictsEachWay (name : String) (p : Core.Program) : IO Unit := do
+  for (mode, incremental, walkAll) in
+      [("per-obligation", false, false), ("incremental", true, false), ("walked", true, true)] do
+    let options := { VerifyOptions.quiet with incremental }
+    let solver := if walkAll then
+        some (Core.IncrementalSolve.coreSMTSolver options.parallelWorkers options
+          (axiomProgram := some p) (sendAlone := false))
+      else none
+    let (_, r) ← IO.FS.withIsolatedStreams (isolateStderr := true)
+      (Strata.Core.verifyProgram p options (solver := solver)).toBaseIO
+    match r with
+    | .ok rs => IO.println s!"{name} {mode}: {rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"}"
+    | .error e => IO.println s!"{name} {mode}: error {e}"
+
+private def recursiveAxiom_procLeak :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+procedure P()
+{
+  assert [p_h]: int.gt(h(Cons(1, Nil())), 5);
+};
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_lemmaLeak :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+lemma [l_h]: int.gt(h(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_noRecursion :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(IntList..tl(xs)), 1)
+};
+lemma [l_h]: int.gt(h(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_noGoalMentions :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/-- A polymorphic `hp`, whose monomorphized copy is what the lemma brings in. -/
+private def recursiveAxiom_polymorphic :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function hp<a> (@[cases] xs : MyList a) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(hp(xs), 1)
+};
+lemma [l_h]: int.gt(hp(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/-- A mutually recursive block, where the lemma mentions `ga`, which calls `gb`. -/
+private def recursiveAxiom_mutual :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function ga (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(gb(xs), 1)
+}
+function gb (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else ga(xs)
+};
+lemma [l_g]: int.gt(ga(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/--
+info: procLeak per-obligation: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+procLeak incremental: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+procLeak walked: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak per-obligation: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak incremental: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak walked: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion per-obligation: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion incremental: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion walked: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions per-obligation: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions incremental: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions walked: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic per-obligation: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic incremental: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic walked: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual per-obligation: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual incremental: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual walked: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (name, p) in [("procLeak", recursiveAxiom_procLeak), ("lemmaLeak", recursiveAxiom_lemmaLeak),
+      ("noRecursion", recursiveAxiom_noRecursion), ("noGoalMentions", recursiveAxiom_noGoalMentions),
+      ("polymorphic", recursiveAxiom_polymorphic), ("mutual", recursiveAxiom_mutual)] do
+    verdictsEachWay name (parse p)
+
+/-! ### A goal gets its own obligation's verdict whatever the session plan
+
+`bad` does not terminate and is marked `unverified`, so no termination check of it is run, and its
+definitional axioms are contradictory. `P` brings them onto the solver it checks `vac` on, and
+`After`, a procedure with an assumption of its own declared after `P`, is a child of that node. Its
+false `a1` does not mention `bad`, so its own obligation does not hold those axioms, and a solver
+that held them would prove it. The solver is started again after a goal whose own query brought
+in a recursive definition, so `a1` fails as with one solver per obligation, under every session
+plan: the default, four workers, one session per node, and exact pruning. -/
+
+private def unverifiedBeforeFacts : Core.Program :=
+  let p := parse (#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+procedure Before(z : int) { assume [h]: int.lt(0, z); assert [b1]: int.lt(0, z); };
+rec function bad (@[cases] n : MyNat) : int
+{ if MyNat..isZero(n) then 0 else int.add(bad(n), 1) };
+procedure P(m : MyNat) { assert [vac]: int.lt(bad(m), bad(m)); };
+procedure After(y : int) { assume [g]: int.lt(0, y); assert [a1]: int.lt(y, 0); };
+#end)
+  { p with decls := p.decls.map fun
+    | .recFuncBlock fs md => .recFuncBlock (fs.map fun f => { f with attr := f.attr.push .unverified }) md
+    | d => d }
+
+/--
+info: unverified per-obligation: [b1 pass, vac pass, a1 fail]
+unverified incremental: [b1 pass, vac pass, a1 fail]
+unverified walked: [b1 pass, vac pass, a1 fail]
+unverified parallel 4: [b1 pass, vac pass, a1 fail]
+unverified sessions by node: [b1 pass, vac pass, a1 fail]
+unverified exact pruning: [b1 pass, vac pass, a1 fail]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  verdictsEachWay "unverified" unverifiedBeforeFacts
+  for (plan, options) in [
+      ("parallel 4", { VerifyOptions.quiet with incremental := true, parallelWorkers := 4 }),
+      ("sessions by node", { VerifyOptions.quiet with incremental := true, splitByNode := true }),
+      ("exact pruning", { VerifyOptions.quiet with incremental := true, exactPruning := true })] do
+    let (_, r) ← IO.FS.withIsolatedStreams (isolateStderr := true)
+      (Strata.Core.verifyProgram unverifiedBeforeFacts options).toBaseIO
+    match r with
+    | .ok rs => IO.println s!"unverified {plan}: {rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"}"
+    | .error e => IO.println s!"unverified {plan}: error {e}"
+
+/-! ### An `incomplete` unknown under another goal's axioms is asked again
+
+`len` terminates, so the program's axioms are consistent. The true lemma `l_true` brings `len`'s
+quantified axioms onto the shared solver, which can then give up on `l_false` and `r_false`, which
+do not mention `len`, as `incomplete`. A solver asked a goal's own query decides them, so such an
+`unknown` is asked again on a fresh solver, and both fail in every mode. -/
+
+private def incompleteUnderOthersAxioms :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function len (@[cases] xs : IntList) : int
+{ if IntList..isNil(xs) then 0 else int.add(len(IntList..tl(xs)), 1) };
+function g (x : int) : int;
+lemma [l_true]: forall xs : IntList :: int.ge(len(xs), 0);
+lemma [l_false]: g(1) == 0;
+procedure R(y : int) { assert [r_false]: int.gt(y, 3); };
+#end
+
+/--
+info: consistent per-obligation: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+consistent incremental: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+consistent walked: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+-/
+#guard_msgs in
+#eval verdictsEachWay "consistent" (parse incompleteUnderOthersAxioms)
+
+
+/-! ### A lemma checked on a shared solver is not assumed by its siblings
+
+A lemma is a goal, never a fact: `l2` follows from `l1`, which is false, and must fail on the
+solver it shares with `l1` as it does on its own. -/
+
+private def siblingLemmaNotAssumed :=
+#strata
+program Core;
+function g (x : int) : int;
+lemma [l1]: forall x : int :: g(x) == 0;
+lemma [l2]: g(5) == 0;
+#end
+
+/--
+info: siblingLemma: agree on 2, 1 with a counterexample
+siblingLemma walked: agree on 2, 1 with a counterexample
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  bothWays "siblingLemma" (parse siblingLemmaNotAssumed) VerifyOptions.quiet
+  bothWays "siblingLemma walked" (parse siblingLemmaNotAssumed) VerifyOptions.quiet (walkAll := true)
+
+
 end Core.IncrementalSolve.Tests
 end

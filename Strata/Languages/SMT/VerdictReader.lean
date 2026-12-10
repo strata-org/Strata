@@ -140,5 +140,18 @@ def readVerdict (cs : List Char) : Option Decision :=
 -- No answer follows.
 #guard dropToVerdict 0 .code "((x\n  sat))\n".toList == []
 
+/-- The reason a solver's reply to `(get-info :reason-unknown)` gives, when the line `l` reads
+    `(:reason-unknown r)`: `r`, such as `incomplete`, `timeout` or `resourceout`. Any other line,
+    such as the error cvc5 replies with when the last check did not answer `unknown`, gives none. -/
+def reasonOfReply (l : String) : Option String :=
+  let l := l.trimAscii.toString
+  if l.startsWith "(:reason-unknown " && l.endsWith ")" then
+    some ((l.drop "(:reason-unknown ".length).dropEnd 1).trimAscii.toString
+  else none
+
+#guard reasonOfReply "(:reason-unknown incomplete)" == some "incomplete"
+#guard reasonOfReply "  (:reason-unknown timeout) " == some "timeout"
+#guard reasonOfReply "(error \"Can't get-info :reason-unknown when the last result wasn't unknown!\")" == none
+
 end Strata.SMT
 end

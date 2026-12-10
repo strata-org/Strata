@@ -870,15 +870,15 @@ run_elab do
       let _ ← unchangedByExport (verifyAll mapProgram options)
         (verifyAll mapProgram { options with leanExport := some config })
       let files ← expectExported dir (checks.map fun (label, answer, _) => (label, answer))
-      -- On the walk, the fresh solver that asks a check again finds its file and keeps it. It
-      -- asks again exactly the checks that cvc5 leaves `unknown`.
+      -- The walk asks no check again: cvc5 leaves these `unknown` for incompleteness, which a
+      -- fresh solver would not change, so no file is kept.
       let evs ← events.get
       expectExportEvents (evs.filter (·.stage == .exported)) labels
-      let retried := if backend == "walk" then checks.filter (·.2.1 == "unknown") else []
+      let retried : List (String × String × Bool) := []
       unless evs.all (fun e => e.stage == .exported || e.stage == .kept) &&
           (evs.filter (·.stage == .kept)).map (·.label) == (retried.map (·.1)).toArray do
-        throw <| IO.userError s!"Expected exports, and on the walk kept files for the checks \
-          left `unknown` ({backend}): {evs.map fun event => s!"{event.label}: {event.stage}"}"
+        throw <| IO.userError s!"Expected exports and no kept file ({backend}): \
+          {evs.map fun event => s!"{event.label}: {event.stage}"}"
       for file in files, (_, _, rules) in checks do
         compilesAlone file
         let text ← IO.FS.readFile file
@@ -897,14 +897,13 @@ run_elab do
         (verifyAll mapProgram { arrays with leanExport := some config })
       let files ← expectExported dir (checks.map fun (label, _, _) =>
         (label, if label == "wrong" then "unknown" else "unsat"))
-      -- On the walk, the fresh solver that asks `wrong` again, which cvc5 leaves `unknown` here,
-      -- finds its file and keeps it.
+      -- The walk does not ask `wrong` again: cvc5 leaves it `unknown` for incompleteness, which a
+      -- fresh solver would not change, so no file is kept.
       let evs ← events.get
       expectExportEvents (evs.filter (·.stage == .exported)) labels
-      unless (evs.filter (·.stage != .exported)).map (fun e => (e.label, e.stage)) ==
-          (if backend == "walk" then #[("wrong", Stage.kept)] else #[]) do
-        throw <| IO.userError s!"Expected exports, and on the walk a kept file for `wrong` \
-          ({backend}): {evs.map fun event => s!"{event.label}: {event.stage}"}"
+      unless (evs.filter (·.stage != .exported)).isEmpty do
+        throw <| IO.userError s!"Expected exports and no kept file ({backend}): \
+          {evs.map fun event => s!"{event.label}: {event.stage}"}"
       for file in files do
         compilesAlone file
         let text ← IO.FS.readFile file

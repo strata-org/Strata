@@ -152,17 +152,16 @@ exit (some 2)
 #eval report loopCover .off ({ · with checkLevel := .full })
 
 /-! `lenCover` under `--stop-on-first-error` on the other back-end paths, each deciding the stop
-with `VCResult.stopsRun` of the result after the VC check. The incremental schedule passes `c`,
-which the VC check confirms, and stops at `a`, before `len`'s termination goals, which it takes
-later in session order; the lift then confirms neither `c` nor `a`, since a recursive
-definition's termination is not proved in the run, and the run exits 2. Four parallel workers stop
-as the sequential loop does. -/
+with `VCResult.stopsRun` of the result after the VC check. The incremental schedule checks
+`len`'s termination goals first, as the sequential loop does, since they and the lemma-like goals
+share the program's node, so the lift confirms `a`, and the run stops there and exits 2. Four
+parallel workers stop as the sequential loop does. -/
 
 /--
-info: len_terminates_0: ❓ not checked: the run stopped after a; passes false; SARIF Strata.Sarif.Level.warning
-len_body_calls_IntList..tl_0: ❓ not checked: the run stopped after a; passes false; SARIF Strata.Sarif.Level.warning
-c: ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run); passes false; SARIF Strata.Sarif.Level.error
-a: ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run); passes false; SARIF Strata.Sarif.Level.error
+info: len_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+len_body_calls_IntList..tl_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+c: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+a: ❌ fail; passes false; SARIF Strata.Sarif.Level.error
 exit (some 2)
 -/
 #guard_msgs in
@@ -252,8 +251,8 @@ exit (some 2)
 -- `stopAfterDemoted` on the incremental schedule: the goals it did not reach read the goal it
 -- stopped at, which is never one of them.
 /--
-info: sumTo_terminates_0: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
-sumTo_terminates_1: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
+info: sumTo_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+sumTo_terminates_1: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
 k: ❓ unknown (counterexample not confirmed); passes false; SARIF Strata.Sarif.Level.error
 a: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
 b: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
@@ -345,10 +344,9 @@ code, the goal the not-checked results name as the one the run stopped after, an
 the goals of interest (for a parallel run, whose not-checked goals depend on timing, without
 the second). Every path decides the stop with `VCResult.stopsRun` of the checked
 result. The goals checked before the stop can differ: parallel workers finish the goals they
-took, and the incremental schedule takes goals in session order. In `lenCover` it reaches `a`
-before `len`'s termination goals, stops there, and the lift then confirms neither `c` nor `a`,
-since a recursive definition's termination is not proved in the run; the exit code is 2 on every
-path. -/
+took, and the incremental schedule takes goals in session order. In `lenCover` that order checks
+`len`'s termination goals before `a`, as the sequential loop does, so every path confirms `a`;
+the exit code is 2 on every path. -/
 
 /-- For `pgm` under `opts`, on each path: the exit code, the goal the run stopped after, and the
     lines of the goals `labels`. -/
@@ -373,7 +371,7 @@ private def paths (pgm : StrataDDM.SourcedProgram) (labels : List String)
 
 /--
 info: sequential: exit some 2, stopped after [], [c ✅ pass, a ❌ fail]
-incremental: exit some 2, stopped after [a], [c ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run), a ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+incremental: exit some 2, stopped after [], [c ✅ pass, a ❌ fail]
 parallel: exit some 2, [c ✅ pass, a ❌ fail]
 -/
 #guard_msgs in

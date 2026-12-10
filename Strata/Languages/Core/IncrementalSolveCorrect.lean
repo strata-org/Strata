@@ -334,7 +334,22 @@ private theorem readDecls_extract (ds : List Decl) : DeclsLikeExtract ds := by
       have hA : extractGo ⟨[(ctx ++ facts.toList).reverse]⟩ ss #[] = .ok A := by
         simpa [pcOf] using hA
       simp only [extractDecl, hss, Except.ok_bind, extractFromStatements_eq, hA]
-      exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA'])
+      split at h
+      · -- A procedure that adds only goals is read into the node, as a lemma is: its
+        -- obligations are its goals under the node's facts.
+        rename_i hflat
+        simp only [Bool.and_eq_true, Array.isEmpty_iff] at hflat
+        obtain ⟨hf, hc⟩ := hflat
+        have hA'' : A.toList = tp.goals.toList.map (Goal.obligation (ctx ++ facts.toList)) := by
+          rw [hA', VTree.obligations, hf, hc]; simp
+        split at h
+        · rename_i hk
+          simp only [Array.isEmpty_iff] at hk
+          subst hk
+          exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA''])
+        · simpa using below_extract facts goals kids rest t ctx allObs pre hacc #[] tp.goals ih h
+            (allObs ++ A) (by simp [hA''])
+      · exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA'])
     case h_4 =>
       split at h
       · rename_i hpre

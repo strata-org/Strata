@@ -204,6 +204,10 @@ structure AbstractSolver (τ : Type) (σ : Type) (m : Type → Type) [Monad m] [
 
   /-- Get values of specific terms in the current model. -/
   getValue : List τ → m (List (τ × τ))
+  /-- Why the last check answered `unknown`, as the solver states it (`(get-info :reason-unknown)`),
+      such as `incomplete`; `none` when the solver does not say, which a solver that cannot be
+      asked answers always. -/
+  reasonUnknown : m (Option String) := pure none
 
   /-- Convert a term to its SMT-LIB string representation, making model values inspectable.
       The returned string must be valid SMT-LIB syntax. -/
