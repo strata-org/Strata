@@ -18,12 +18,17 @@ search from all of them at once tags each node with the declarers that reach it,
 two tags per node.
 
 The proof that the search is sound for every input (`InitsNotReachableSound`) has three
-steps; this file holds the first, and the facts of one push that the second uses
-(`push_spec`, `push_loop`).
+steps; this file holds the first two.
 
 1. `initsNotReachableB` is a loop over named step functions (`InitsNotReachable.push`,
   `round`, `seed`, `search`, `check`, `group`); `initsNotReachableB_eq` unfolds it, and
   `search_eq` writes `search`'s loop over a range as a loop over a list.
+2. One search keeps an invariant: a node's tags have no repeats and number at most two; each
+  declarer's successors are covered for it (they carry it, or carry two tags); and each tag of a
+  node is still in the work list, or every successor of the node is covered for it. Each pop
+  lowers a measure (the tags the targets still lack, plus the work list's length) that starts at
+  most `succMapSize succs`, below the fuel, so the work list empties, and then every tag's
+  successors are covered (`search_spec`).
 -/
 
 namespace Core
@@ -212,6 +217,161 @@ private theorem push_loop (A : List String) (s : String) : ∀ (ts : List String
         · exact Or.inl h
         · exact Or.inr (w2 _ h)
       · exact Or.inr h
+
+/-! ## One search -/
+
+/-- A successor map. -/
+private abbrev Succs := Std.HashMap String (List String)
+
+/-- Every successor listed in `succs`, with repeats. -/
+private def targets (succs : Succs) : List String := succs.toList.flatMap (·.2)
+
+/-- A successor is a target. -/
+private theorem edge_mem_targets {succs : Succs} {u t : String} (h : Edge succs u t) :
+    t ∈ targets succs := by
+  unfold Edge at h
+  rw [Std.HashMap.getD_eq_getD_getElem?] at h
+  cases hu : succs[u]? with
+  | none => rw [hu] at h; simp at h
+  | some l =>
+    rw [hu] at h
+    exact List.mem_flatMap.mpr ⟨(u, l), Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hu, h⟩
+
+/-- Twice the number of targets is at most `succMapSize`, which counts each key once and each listed
+successor twice. -/
+private theorem two_targets_le (succs : Succs) :
+    2 * (targets succs).length ≤ succMapSize succs := by
+  unfold targets succMapSize
+  rw [Std.HashMap.fold_eq_foldl_toList]
+  suffices ∀ (L : List (String × List String)) (acc : Nat),
+      acc + 2 * (L.flatMap (·.2)).length ≤ L.foldl (fun a b => a + 1 + 2 * b.2.length) acc by
+    simpa using this succs.toList 0
+  intro L
+  induction L with
+  | nil => intro acc; simp
+  | cons kv L ih =>
+    intro acc
+    simp only [List.flatMap_cons, List.length_append, List.foldl_cons]
+    have := ih (acc + 1 + 2 * kv.2.length)
+    omega
+
+/-- With no tags and no work, the measure is two per node of `A`. -/
+private theorem measure_empty (A : List String) :
+    measure A ((∅ : Tags), []) = 2 * A.length := by
+  unfold measure
+  induction A with
+  | nil => simp
+  | cons a A ih =>
+    simp only [List.map_cons, List.sum_cons, List.length_cons] at ih ⊢
+    simp at ih ⊢
+    omega
+
+/-- The work loop's invariant, for the declarers `srcs`: `TagsOK`; each declarer's successors are
+covered for it; and each tag of a node is still on the work list, or every successor of the node
+is covered for it. -/
+private structure RoundInv (succs : Succs) (srcs : List String) (st : SearchState) : Prop where
+  ok : TagsOK st.1
+  seeded : ∀ s ∈ srcs, ∀ t, Edge succs s t → Covered st.1 s t
+  pending : ∀ u s, s ∈ st.1.getD u [] →
+    (u, s) ∈ st.2 ∨ ∀ t, Edge succs u t → Covered st.1 s t
+
+/-- One round keeps the invariant: a round that stops leaves an empty work list, and one that
+pops lowers the measure over the targets. -/
+private theorem round_step (succs : Succs) (srcs : List String) (n : Nat) (b : SearchState)
+    (hb : RoundInv succs srcs b) :
+    (∀ b', round succs n b = .done b' → RoundInv succs srcs b' ∧ b'.2 = []) ∧
+    (∀ b', round succs n b = .yield b' →
+      RoundInv succs srcs b' ∧ measure (targets succs) b' < measure (targets succs) b) := by
+  rcases b with ⟨tags, _ | ⟨⟨u, s⟩, rest⟩⟩
+  · refine ⟨fun b' h => ?_, fun b' h => ?_⟩
+    · have h' : ForInStep.done (tags, ([] : List (String × String))) = .done b' := h
+      cases h'; exact ⟨hb, rfl⟩
+    · have h' : ForInStep.done (tags, ([] : List (String × String))) = .yield b' := h
+      cases h'
+  · have heq : round succs n (tags, (u, s) :: rest) =
+        .yield (forIn (succs.getD u []) (tags, rest) (push s)).run := rfl
+    rw [heq]
+    refine ⟨fun b' h => (by cases h), fun b' h => ?_⟩
+    cases h
+    obtain ⟨ok, g, w, c, nw, p⟩ := push_loop (targets succs) s (succs.getD u []) (tags, rest)
+      hb.ok (fun t ht => edge_mem_targets ht)
+    refine ⟨⟨ok, fun s' hs' t he => (hb.seeded s' hs' t he).mono g, ?_⟩, ?_⟩
+    · intro u' s' hs'
+      rcases nw u' s' hs' with h | h
+      · rcases hb.pending u' s' h with h | h
+        · rcases List.mem_cons.mp h with h | h
+          · cases h; exact Or.inr fun t he => c t he
+          · exact Or.inl (w _ h)
+        · exact Or.inr fun t he => (h t he).mono g
+      · exact Or.inl h
+    · have : measure (targets succs) (tags, rest) + 1 =
+          measure (targets succs) (tags, (u, s) :: rest) := by
+        unfold measure; simp only [List.length_cons]; omega
+      omega
+
+/-- Seeding from each declarer of `l`, from a state whose every tag is on the work list: it keeps
+`TagsOK` and that property, covers each declarer's successors for it, and doesn't raise the
+measure. -/
+private theorem seed_loop (succs : Succs) : ∀ (l : List String) (st : SearchState), TagsOK st.1 →
+    (∀ u s, s ∈ st.1.getD u [] → (u, s) ∈ st.2) →
+    TagsOK (forIn l st (seed succs)).run.1 ∧ Grows st.1 (forIn l st (seed succs)).run.1 ∧
+      (∀ u s, s ∈ (forIn l st (seed succs)).run.1.getD u [] →
+        (u, s) ∈ (forIn l st (seed succs)).run.2) ∧
+      (∀ s ∈ l, ∀ t, Edge succs s t → Covered (forIn l st (seed succs)).run.1 s t) ∧
+      measure (targets succs) (forIn l st (seed succs)).run ≤ measure (targets succs) st := by
+  intro l
+  induction l with
+  | nil =>
+    intro st hok hw
+    simp only [List.forIn_nil]
+    exact ⟨hok, Grows.refl _, hw, by simp, Nat.le_refl _⟩
+  | cons s l ih =>
+    intro st hok hw
+    have hf : forIn (s :: l) st (seed succs) =
+        forIn l (forIn (succs.getD s []) st (push s)).run (seed succs) := by
+      rw [List.forIn_cons]; rfl
+    rw [hf]
+    obtain ⟨ok1, g1, w1, c1, n1, p1⟩ := push_loop (targets succs) s (succs.getD s []) st hok
+      (fun t ht => edge_mem_targets ht)
+    have hw1 : ∀ u s', s' ∈ (forIn (succs.getD s []) st (push s)).run.1.getD u [] →
+        (u, s') ∈ (forIn (succs.getD s []) st (push s)).run.2 := by
+      intro u s' h
+      rcases n1 u s' h with h | h
+      · exact w1 _ (hw u s' h)
+      · exact h
+    obtain ⟨ok2, g2, w2, c2, p2⟩ := ih _ ok1 hw1
+    refine ⟨ok2, g1.trans g2, w2, ?_, Nat.le_trans p2 p1⟩
+    intro s' hs' t he
+    rcases List.mem_cons.mp hs' with rfl | hs'
+    · exact (c1 t he).mono g2
+    · exact c2 s' hs' t he
+
+/-- At the end of the search from `srcs`: `TagsOK`; each declarer's successors are covered for
+it; and each tag of a node covers the node's successors for it. -/
+private theorem search_spec (succs : Succs) (srcs : List String) :
+    TagsOK (search succs (2 * succMapSize succs + 1) srcs) ∧
+    (∀ s ∈ srcs, ∀ t, Edge succs s t →
+      Covered (search succs (2 * succMapSize succs + 1) srcs) s t) ∧
+    (∀ u s t, s ∈ (search succs (2 * succMapSize succs + 1) srcs).getD u [] → Edge succs u t →
+      Covered (search succs (2 * succMapSize succs + 1) srcs) s t) := by
+  rw [search_eq]
+  have hok0 : TagsOK (∅ : Tags) := ⟨fun t => by simp, fun t => by simp⟩
+  obtain ⟨ok1, -, w1, c1, p1⟩ :=
+    seed_loop succs srcs ((∅ : Tags), []) hok0 (fun u s h => by simp at h)
+  have hinv : RoundInv succs srcs (forIn srcs (((∅ : Tags), []) : SearchState) (seed succs)).run :=
+    ⟨ok1, c1, fun u s h => Or.inl (w1 u s h)⟩
+  have hlt : measure (targets succs)
+      (forIn srcs (((∅ : Tags), []) : SearchState) (seed succs)).run <
+      (List.range' 0 (2 * succMapSize succs + 1)).length := by
+    rw [List.length_range']
+    have hm := measure_empty (targets succs); have ht := two_targets_le succs; omega
+  obtain ⟨hI, hD⟩ := Imperative.CFG.forIn_fuel (RoundInv succs srcs) (fun st => st.2 = [])
+    (measure (targets succs)) (round succs) (fun a b hb => round_step succs srcs a b hb) _ _
+    hinv hlt
+  refine ⟨hI.ok, hI.seeded, fun u s t hs he => ?_⟩
+  rcases hI.pending u s hs with h | h
+  · rw [hD] at h; simp at h
+  · exact h t he
 
 end -- public section
 
