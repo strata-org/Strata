@@ -20,14 +20,14 @@ search invariant `DFSInv` and the reachability `CFG.Reaches`; this file adds the
 them in on an acyclic graph, and what the cycle check computes.
 
 Key definitions: `Acyclic` (no node reachable from the root lies on a cycle), `TopoInv` (`DFSInv`
-with the order's topological facts), `predsOf`, `floodGo`, `rootStep` (the component pass).
+with the order's topological facts).
 
 Key theorems:
 * `Reaches.refl`, `Reaches.tail`, `Reaches.trans`, `Reaches.head`, `Reaches.rec_tail`:
   reachability one edge at a time.
 * `reversePostorderFrom_topo`: on an acyclic graph, the reverse postorder from a key lists every
   edge's source before its target.
-* `cycleLabelsWith_eq`: `cycleLabelsWith` restated as a fold.
+* `cycleLabelsWith_eq`: `cycleLabelsWith` unfolded, as the fold of `Kosaraju.rootStep`.
 * `acyclic_of_cycleLabelsWith`: when `cycleLabelsWith` marks no node from the root, no node
   reachable from the root lies on a cycle. -/
 
@@ -305,103 +305,15 @@ end Imperative.CFG
 namespace Imperative.CFG.Kosaraju
 public section
 
-/-- The reversed edges between the nodes of `rpo` that `cycleLabelsWith` builds. -/
-@[expose] def predsOf (succs : Std.HashMap String (List String)) (rpo : List String) :
-    Std.HashMap String (List String) :=
-  rpo.foldl (fun m l => (succs.getD l []).foldl (fun m s => m.insert s (l :: m.getD s [])) m) ∅
-
-/-- Pushing an unassigned reversed neighbour. -/
-@[expose] def pushStep (st : Std.HashSet String × List String) (p : String) :
-    Std.HashSet String × List String :=
-  if (!st.1.contains p) = true then (st.1.insert p, p :: st.2) else (st.1, st.2)
-
-/-- The flood of one component: assigned set, component so far, work list. -/
-@[expose] def floodGo (preds : Std.HashMap String (List String)) :
-    Nat → Std.HashSet String × List String × List String →
-      Std.HashSet String × List String × List String
-  | 0, st => st
-  | _ + 1, (a, c, []) => (a, c, [])
-  | n + 1, (a, c, u :: rest) =>
-    let r := (preds.getD u []).foldl pushStep (a, rest)
-    floodGo preds n (r.1, u :: c, r.2)
-
-/-- Marking a component's node as on a cycle. -/
-@[expose] def markStep (succs : Std.HashMap String (List String)) (comp : List String)
-    (oc : Std.HashSet String) (u : String) : Std.HashSet String :=
-  if ((match comp with | _ :: _ :: _ => true | _ => false) || (succs.getD u []).contains u) = true
-  then oc.insert u else oc
-
-/-- One root of the component pass. -/
-@[expose] def rootStep (succs preds : Std.HashMap String (List String)) (fuel : Nat)
-    (st : Std.HashSet String × Std.HashSet String) (root : String) :
-    Std.HashSet String × Std.HashSet String :=
-  if st.1.contains root = true then st
-  else
-    let f := floodGo preds fuel (st.1.insert root, [], [root])
-    (f.1, f.2.1.foldl (markStep succs f.2.1) st.2)
-
-/-- The flood loop of `cycleLabelsWith` over `n` indices is `floodGo` with fuel `n`. -/
-private theorem floodLoop_eq (preds : Std.HashMap String (List String)) :
-    ∀ (n a : Nat) (st : Std.HashSet String × List String × List String),
-    ((forIn (List.range' a n) st
-        fun (_ : Nat) (s : Std.HashSet String × List String × List String) =>
-        match s.2.2 with
-        | [] => pure (ForInStep.done (s.1, s.2.1, s.2.2))
-        | u :: rest => do
-          let r ← forIn (preds.getD u []) (s.1, rest)
-            fun p (t : Std.HashSet String × List String) =>
-            if (!t.1.contains p) = true then pure (ForInStep.yield (t.1.insert p, p :: t.2))
-            else pure (ForInStep.yield (t.1, t.2))
-          pure (ForInStep.yield (r.1, u :: s.2.1, r.2)) : Id _)) = floodGo preds n st
-  | 0, _, _ => rfl
-  | n + 1, a, (as, c, w) => by
-    rw [List.range'_succ, List.forIn_cons]
-    rcases w with _ | ⟨u, rest⟩
-    · rfl
-    · simp only [floodGo]
-      rw [List.forIn_eq_foldl_of_yield (m := Id) _ _ pushStep (fun p t => by
-        simp only [pushStep]; split <;> rfl)]
-      exact floodLoop_eq preds n (a + 1) _
-
-/-- `cycleLabelsWith` is the left fold of `rootStep` over the reverse postorder from the labels,
-    with the reversed edges `predsOf` and fuel the number of labels plus the size of the successor
-    map plus one, starting with nothing assigned or marked. -/
+/-- `cycleLabelsWith` unfolded: the left fold of `rootStep` over the reverse postorder from the
+    labels, with the reversed edges `predsOf` and fuel the number of labels plus the size of the
+    successor map plus one, starting with nothing assigned or marked. -/
 theorem cycleLabelsWith_eq (succs : Std.HashMap String (List String)) (labels : List String) :
     cycleLabelsWith succs labels =
       ((reversePostorderFrom succs labels).foldl
         (rootStep succs (predsOf succs (reversePostorderFrom succs labels))
           (labels.length + succMapSize succs + 1)) (∅, ∅)).2 := by
   unfold cycleLabelsWith
-  simp only [Id.run]
-  rw [List.forIn_eq_foldl_of_yield (m := Id) _ _
-    (fun m l => (succs.getD l []).foldl (fun m s => m.insert s (l :: m.getD s [])) m)
-    (fun l m => by
-      rw [List.forIn_eq_foldl_of_yield (m := Id) _ _ (fun m s => m.insert s (l :: m.getD s []))
-        (fun s m => by rfl)]
-      rfl)]
-  rw [pure_bind]
-  rw [List.forIn_eq_foldl_of_yield (m := Id) _ _
-    (rootStep succs (predsOf succs (reversePostorderFrom succs labels))
-      (labels.length + succMapSize succs + 1)) (fun root st => by
-    simp only [rootStep]
-    split
-    · rfl
-    · rw [Std.Legacy.Range.forIn_eq_forIn_range']
-      have hs : [:labels.length + succMapSize succs + 1].size
-          = labels.length + succMapSize succs + 1 := by
-        simp [Std.Legacy.Range.size]
-      have h0 : [:labels.length + succMapSize succs + 1].start = 0 := rfl
-      have h1 : [:labels.length + succMapSize succs + 1].step = 1 := rfl
-      rw [hs, h0, h1]
-      erw [floodLoop_eq]
-      generalize hF : floodGo _ (labels.length + succMapSize succs + 1)
-        (st.fst.insert root, [], [root]) = F
-      change pure (ForInStep.yield (F.1, (forIn F.2.1 st.2 _ : Id _))) = _
-      erw [List.forIn_eq_foldl_of_yield (m := Id) _ _ (markStep succs F.2.1) (fun u oc => by
-        simp only [markStep]
-        exact (apply_ite (fun x => (pure (ForInStep.yield x) : Id _)) _ _ _).symm)]
-      subst hF
-      rfl)]
   rfl
 
 /-- The fold that builds the reversed edges lists `l` as a reversed neighbour of `s` when `s`
@@ -515,7 +427,8 @@ theorem markStep_fold_mem (succs : Std.HashMap String (List String)) (comp : Lis
     rw [List.foldl_cons]
     rcases List.mem_cons.1 hu with rfl | hu
     · refine markStep_fold_mono succs comp L _ u ?_
-      simp only [markStep, hc, ↓reduceIte]; simp
+      unfold markStep
+      rcases comp with _ | ⟨a, _ | ⟨b, c⟩⟩ <;> simp_all
     · exact markStep_fold_mem succs comp L _ u hu hc
 
 /-- No element. -/
