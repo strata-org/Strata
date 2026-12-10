@@ -25,6 +25,8 @@ import Strata.Util.Tactics
 import Strata.DL.Imperative.CFGProps
 import Strata.Util.HashMapProps
 public import Strata.DL.Imperative.CFGReachProps
+import Strata.DL.Imperative.CFGCyclesProps
+import Strata.Languages.Core.InitsNotReachableProps
 import Strata.Util.RelationsProps
 import Strata.Languages.Core.Typing.Props.TypeSkolemProps
 import Strata.DL.Lambda.LExprTypeSpecProps
@@ -631,8 +633,9 @@ private theorem typeCheck_initTys {C : Expression.TyContext} {Env : Expression.T
 /-- The graph analyses `CFG.typeCheck` relies on are correct for `cfg`: `computeIdoms`
 (`ComputeIdomsCorrectFor`), the cycle search `cycleLabelsWith` (`CycleLabelsComplete`) and the
 same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Theorems that
-need it take it as a hypothesis; `Procedure.initsNotReachableSound_holds` proves the third
-conjunct. -/
+need it take it as a hypothesis; `Imperative.CFG.cycleLabelsComplete` proves the second
+conjunct and `Procedure.initsNotReachableSound_holds` the third, so `of_idoms` needs only the
+first. -/
 @[expose] def AnalysesCorrectFor (cfg : DetCFG) : Prop :=
   Imperative.CFG.ComputeIdomsCorrectFor cfg ∧
     Imperative.CFG.CycleLabelsComplete cfg.succMap cfg.labels ∧
@@ -645,6 +648,13 @@ theorem AnalysesCorrectFor.of_correct
     (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
     (cfg : DetCFG) : AnalysesCorrectFor cfg :=
   ⟨hidom cfg, hcyc _ _, hinit _ _ _⟩
+
+/-- The analyses are correct for `cfg` once `computeIdoms` is: the other two are proved. -/
+theorem AnalysesCorrectFor.of_idoms
+    (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command) (cfg : DetCFG) :
+    AnalysesCorrectFor cfg :=
+  of_correct hidom Imperative.CFG.cycleLabelsCorrect_holds
+    Procedure.initsNotReachableCorrect_holds cfg
 
 /-- `AnalysesCorrectFor` carries over between two graphs with the same entry, the same block
     labels and branch targets, and the same declared locals in each block. -/

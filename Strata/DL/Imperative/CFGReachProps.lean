@@ -37,8 +37,9 @@ What the breadth-first search behind `reachableLabels`, the successor and predec
   distinct labels, `reachableLabels` holds exactly the labels a walk from the entry reaches.
 * `mem_backEdges`: the back edges `backEdges` finds run from a reachable block to a target
   dominating it.
-* `CycleLabelsComplete`, `CycleLabelsCorrect` (definitions, unproved here): `cycleLabelsWith`
-  finds every label on a cycle.
+* `CycleLabelsComplete`, `CycleLabelsCorrect` (definitions; `cycleLabelsComplete` and
+  `cycleLabelsCorrect_holds` in `CFGCyclesProps.lean` prove them):
+  `cycleLabelsWith` finds every label on a cycle.
 -/
 
 namespace Imperative
@@ -509,14 +510,15 @@ end backEdges
 /-! ## The correctness statement of `cycleLabelsWith` -/
 
 /-- `cycleLabelsWith succs labels` finds every cycle through a label of `labels`: it contains each
-such label from which a walk of one or more steps leads back to it. Unproved; theorems that need it
-take it as a hypothesis. -/
+such label from which a walk of one or more steps leads back to it. `cycleLabelsComplete`
+(`CFGCyclesProps.lean`) proves it for every graph and labels. -/
 @[expose] def CycleLabelsComplete (succs : Std.HashMap String (List String))
     (labels : List String) : Prop :=
   ∀ l ∈ labels, ∀ v, Edge succs l v → Reaches succs v l →
     (cycleLabelsWith succs labels).contains l = true
 
-/-- `cycleLabelsWith` finds every cycle (`CycleLabelsComplete`), for every graph and labels. -/
+/-- `cycleLabelsWith` finds every cycle (`CycleLabelsComplete`), for every graph and labels.
+`cycleLabelsCorrect_holds` (`CFGCyclesProps.lean`) proves it. -/
 @[expose] def CycleLabelsCorrect : Prop :=
   ∀ succs labels, CycleLabelsComplete succs labels
 

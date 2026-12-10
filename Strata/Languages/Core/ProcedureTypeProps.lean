@@ -43,9 +43,13 @@ per-block loop: the three structural conjuncts invert `checkUniqueLabels`,
 
 The scoping conjuncts are stated over the same graph analyses the guards compute
 (`computeDominators`, `cycleLabelsWith`, `reachableLabels`), so this theorem
-holds whatever those analyses return. That they agree with path-based dominance,
-cycles and reachability is not proved here (see the
-`Strata.DL.Imperative.CFGDominators` module header).
+holds whatever those analyses return. `cycleLabelsWith_correct`
+(`Strata.DL.Imperative.CFGCyclesProps`) proves that `cycleLabelsWith succs labels`
+computes the nodes on a cycle among those the search from `labels` reaches
+(every block, since the type checker passes `cfg.labels`), and
+`Strata.DL.Imperative.CFGReachProps` relates `reachableLabels` to paths when the
+labels are distinct; that `computeDominators` computes path-based dominance is
+not proved (see the `Strata.DL.Imperative.CFGDominators` module header).
 
 `Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (propositions, proved for
 every input in `InitsNotReachableProps.lean`): when `initsNotReachableB` accepts, no declaring
@@ -635,7 +639,9 @@ open Procedure
 are distinct, the entry and every branch target name existing blocks, and no
 block declares a local twice. Moreover, with "dominates", "on a cycle" and
 "reachable" meaning what `computeDominators`, `cycleLabelsWith` and
-`reachableLabels` compute (not proved to match the path-based notions): every
+`reachableLabels` compute (`cycleLabelsWith_correct` and `CFGReachProps` relate
+the last two to paths, here, where every block is a root and the labels are
+distinct; dominance is not proved to match): every
 local that some block declares and that a reachable block reads or assigns has
 a declaring block that dominates it (possibly the same block, even if the use
 comes first), two distinct reachable blocks declaring the same local do not

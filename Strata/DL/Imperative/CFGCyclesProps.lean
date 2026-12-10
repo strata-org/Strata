@@ -18,7 +18,20 @@ reaches and that lie on a cycle (some walk leaves the node and returns to it).
 
 It is Kosaraju's algorithm: the reverse postorder `L` of a depth-first search, then, in the order
 of `L`, a flood over the reversed edges from each node not yet assigned to a component. Write
-`x ∼ y` when `x` and `y` reach each other (they are in the same component).
+`x ∼ y` when `x` and `y` reach each other (they are in the same component). The proof has three
+steps.
+
+1. The order of `L` (`reversePostorderFrom_order`): if `w` reaches `r`, both in `L`, and `r`
+  does not reach `w`, then some `x ∼ w` comes before `r` in `L`. The search keeps an invariant
+  that implies it: a finished node that reaches an unfinished key has an active node in its
+  component, because the active nodes form a chain that reaches the node on top.
+2. The flood from `r`, with the set `A` of nodes already assigned, returns the nodes of `L` with
+  a walk to `r` through nodes of `L` outside `A`.
+3. The outer loop: `A` is always a union of whole components, and holds every node before `r`
+  in `L`. A node returned by the flood from `r` reaches `r`; if `r` did not reach it, step 1 would
+  put a node of its component before `r`, hence in `A`. So the flood returns exactly `r`'s
+  component, and a node of it lies on a cycle exactly when it has a self-loop or the component
+  has more than one node.
 
 ## Main results
 
@@ -33,6 +46,8 @@ of `L`, a flood over the reversed edges from each node not yet assigned to a com
   component).
 * `OnCycle`, `mark_spec`: a node lies on a cycle; marking a component adds its nodes that have
   a self-loop, or all of them if it has at least two nodes.
+* `cycleLabelsWith_correct`, `cycleLabelsComplete`, `cycleLabelsCorrect_holds`: the nodes listed
+  are those the search from the labels reaches that lie on a cycle, so `CycleLabelsCorrect` holds.
 -/
 
 namespace Imperative
@@ -1061,6 +1076,83 @@ theorem OuterInv.step {preds : Std.HashMap String (List String)} {L P rest : Lis
       · exact .inr ⟨h1, (hcyc h1).mpr h2⟩
 
 end outer
+
+/-! ## The cycle analysis -/
+
+section main
+variable {succs : Std.HashMap String (List String)}
+
+/-- A list of keys without repeats is no longer than `succMapSize`. -/
+private theorem length_le_succMapSize {L : List String} (hnd : L.Nodup)
+    (hk : ∀ x ∈ L, succs.contains x = true) : L.length ≤ succMapSize succs := by
+  have h1 : L.length ≤ succs.keys.length := length_le_of_nodup_subset hnd fun x hx =>
+    Std.HashMap.mem_keys.mpr (Std.HashMap.mem_iff_contains.mpr (hk x hx))
+  have h2 : succs.keys.length = succs.toList.length := by
+    rw [Std.HashMap.length_keys, Std.HashMap.length_toList]
+  have h3 : succs.toList.length ≤ unvisitedWeight succs {} := by
+    unfold unvisitedWeight
+    rw [List.filter_eq_self.mpr (by simp [Std.HashSet.contains_empty])]
+    generalize succs.toList = l
+    induction l with
+    | nil => simp
+    | cons e l ih => simp only [List.length_cons, List.map_cons, List.sum_cons]; omega
+  have := weight_empty_le succs
+  omega
+
+/-- **`cycleLabelsWith` is correct**: it contains exactly the nodes that the
+search from `labels` lists and that lie on a cycle. -/
+theorem cycleLabelsWith_correct (labels : List String) (x : String) :
+    (cycleLabelsWith succs labels).contains x = true ↔
+      x ∈ reversePostorderFrom succs labels ∧ OnCycle succs x := by
+  obtain ⟨hnd, hmem⟩ := reversePostorderFrom_nodup_mem (succs := succs) labels
+  have hcl : ∀ x ∈ reversePostorderFrom succs labels, ∀ y, Reaches succs x y →
+      Reaches succs y x → y ∈ reversePostorderFrom succs labels := by
+    intro x hx y hxy hyx
+    obtain ⟨hxk, r, hr, hrx⟩ := (hmem x).mp hx
+    refine (hmem y).mpr ⟨?_, r, hr, hrx.trans hxy⟩
+    rcases hyx.eq_or_key with rfl | h
+    · exact hxk
+    · exact h
+  have hfuel : (reversePostorderFrom succs labels).length + 1 ≤
+      labels.length + succMapSize succs + 1 := by
+    have := length_le_succMapSize hnd fun x hx => ((hmem x).mp hx).1
+    omega
+  rw [Kosaraju.cycleLabelsWith_eq]
+  generalize hL : reversePostorderFrom succs labels = L at hnd hmem hcl hfuel ⊢
+  have hord : ∀ r ∈ L, ∀ w ∈ L, Reaches succs w r → ¬ Reaches succs r w →
+      ∃ x ∈ L, Reaches succs x w ∧ Reaches succs w x ∧ L.idxOf x < L.idxOf r := by
+    rw [← hL]; exact fun r hr w hw => reversePostorderFrom_order labels hr hw
+  suffices ∀ (P rest : List String) (st : Std.HashSet String × Std.HashSet String),
+      L = P ++ rest → OuterInv succs L P st →
+      OuterInv succs L L (rest.foldl (Kosaraju.rootStep succs (Kosaraju.predsOf succs L)
+        (labels.length + succMapSize succs + 1)) st) by
+    have hfin := this [] L ({}, {}) rfl ⟨fun x => by simp, fun x => by simp⟩
+    rw [hfin.cyc, hfin.asg]
+    constructor
+    · rintro ⟨⟨hx, -⟩, hc⟩; exact ⟨hx, hc⟩
+    · rintro ⟨hx, hc⟩; exact ⟨⟨hx, x, hx, .refl x, .refl x⟩, hc⟩
+  intro P rest
+  induction rest generalizing P with
+  | nil => intro st e h; rw [List.append_nil] at e; rw [List.foldl_nil]; exact e ▸ h
+  | cons r rest ih =>
+    intro st e h
+    rw [List.foldl_cons]
+    exact ih (P ++ [r]) _ (by rw [e]; simp)
+      (h.step hnd hcl hord (mem_predsOf L) hfuel e)
+
+/-- **`cycleLabelsWith` finds every cycle through a label** (`CycleLabelsComplete`). -/
+theorem cycleLabelsComplete (succs : Std.HashMap String (List String)) (labels : List String) :
+    CycleLabelsComplete succs labels := by
+  intro l hl v he hr
+  rw [cycleLabelsWith_correct]
+  exact ⟨((reversePostorderFrom_nodup_mem labels).2 l).2
+    ⟨contains_of_edge he, l, hl, Reaches.refl l⟩, v, he, hr⟩
+
+/-- **`CycleLabelsCorrect` holds**: for every graph and labels, `cycleLabelsWith` lists every label
+that lies on a cycle (an edge leaves it and a walk leads back). -/
+theorem cycleLabelsCorrect_holds : CycleLabelsCorrect := cycleLabelsComplete
+
+end main
 
 end -- public section
 

@@ -149,9 +149,14 @@ the scoping discipline on block-level `init`s (detailed per field below).
 
 Dominance, cycles and reachability are stated over the computed graph analyses
 (`computeDominators`, `cycleLabelsWith`, `reachableLabels`), not over paths of
-the CFG. Nothing yet proves that these analyses agree with the path-based
-definitions (see the `Strata.DL.Imperative.CFGDominators` module header), so
-the conjuncts below mean "with respect to these analyses".
+the CFG. `cycleLabelsWith_correct` (`Strata.DL.Imperative.CFGCyclesProps`)
+proves that `cycleLabelsWith succs labels` computes the nodes on a cycle among
+those the search from `labels` reaches (every block, for the type checker, which
+passes `cfg.labels`), and `Strata.DL.Imperative.CFGReachProps` relates
+`reachableLabels` to paths when the labels are distinct; that
+`computeDominators` computes path-based dominance is not proved (see the
+`Strata.DL.Imperative.CFGDominators` module header). So the conjuncts below mean
+"with respect to these analyses".
 
 `WFCFGProp` does not by itself imply that a CFG-local is never read before it is
 initialized: `domScoped` accepts a read that comes before the declaring `init` in

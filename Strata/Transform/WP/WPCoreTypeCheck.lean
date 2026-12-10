@@ -454,8 +454,10 @@ theorem typeCheck_wpWellTyped (options : VerifyOptions) (program program' : Prog
     factory or not and whatever extra functions it adds, the contract-wrapped structured body of
     each procedure of the returned program is well typed (`Statements.WellTyped`) under the types
     of the procedure's parameters, when the type checker's three graph analyses are correct
-    for every CFG (`ComputeIdomsCorrect`, `CycleLabelsCorrect`, `InitsNotReachableCorrect`, which
-    the type checker's soundness assumes). -/
+    for every CFG (`ComputeIdomsCorrect`, `CycleLabelsCorrect`, `InitsNotReachableCorrect`, the
+    hypotheses of the type checker's soundness). The last two are proved
+    (`Imperative.CFG.cycleLabelsCorrect_holds`, `Procedure.initsNotReachableCorrect_holds`);
+    `ComputeIdomsCorrect` is not. -/
 theorem typeCheckWPWellTyped (hidom : Imperative.CFG.ComputeIdomsCorrect Expression Command)
     (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect) :
     TypeCheckWPWellTyped := fun options program program' factory moreFns h =>

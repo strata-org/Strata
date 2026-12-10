@@ -122,7 +122,9 @@ theorem wpLoopFree_runsOverapproximate (π : String → Option Procedure)
     structured body of each of its procedures meets that premise, whether `Core.typeCheck` is
     given a factory or not and whatever extra functions it adds; `Core.WP.typeCheckWPWellTyped`
     proves it when the type checker's graph analyses are correct (`ComputeIdomsCorrect`,
-    `CycleLabelsCorrect`, `InitsNotReachableCorrect`).
+    `CycleLabelsCorrect`, `InitsNotReachableCorrect`; the last two are proved, by
+    `Imperative.CFG.cycleLabelsCorrect_holds` and `Procedure.initsNotReachableCorrect_holds`,
+    and the first is not).
     `Specification.Analysis.TypeCheckWellTypes` and `TypeCheckAnnotates` do not imply it: they
     type each expression under its own annotations, and say nothing of ground types, of the
     agreement of the annotations with the parameter types and the declarations, or
