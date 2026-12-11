@@ -146,7 +146,7 @@ theorem varOpen_sizeOf {T}:
 
 /-- Closing a variable at the index it was opened at gives back the expression, when the
     variable is not free in it. -/
-theorem varClose_of_varOpen [LawfulBEq T.IDMeta] [BEq GenericTy] [ReflBEq GenericTy]
+theorem varClose_of_varOpen [BEq GenericTy] [ReflBEq GenericTy]
     [LawfulBEq GenericTy] (h : fresh x e) :
   varClose (T := T) (GenericTy := GenericTy) i x (varOpen i x e) = e := by
   induction e generalizing i x
@@ -163,7 +163,7 @@ theorem varClose_of_varOpen [LawfulBEq T.IDMeta] [BEq GenericTy] [ReflBEq Generi
 
 ---------------------------------------------------------------------
 
-theorem varOpen_varClose_when_lcAt [DecidableEq GenericTy] [BEq T.Metadata] [LawfulBEq T.Metadata]
+theorem varOpen_varClose_when_lcAt [DecidableEq GenericTy] [BEq T.Metadata]
   (h1 : lcAt k e) (h2 : k <= i) :
   (varOpen i x (varClose (T := T) (GenericTy := GenericTy) i x e)) = e := by
   induction e generalizing k i x

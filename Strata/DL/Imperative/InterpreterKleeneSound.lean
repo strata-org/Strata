@@ -287,7 +287,7 @@ private theorem kCfgOk_factory {EnvOk : P.Factory → SemanticStore P → Prop}
     resulting store satisfies `CallEnvOk`.  It assumes that every procedure of `π` passes
     `ProcsOk` and that at `F` every value the bounded evaluator commits to denotes the reference
     evaluator's value. -/
-private theorem callStepKleeneCmd_sound [CallLangWF P] [InterpLangBool P] [LawfulMonad m]
+private theorem callStepKleeneCmd_sound [CallLangWF P] [InterpLangBool P]
     (obs : InterpObs P m)
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (hprocs : ProcsOk π)
