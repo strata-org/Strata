@@ -649,7 +649,7 @@ private theorem entryAsserts_run (n : String) (inv : List (String × P.Expr)) (m
       (inv.mapIdx fun i a => Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2,
         (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (entryAssertLabel n i a.1, a.2,
+  asserts_run (α := String × P.Expr) τ (fun i a => (entryAssertLabel n i a.1, a.2,
     (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
@@ -660,7 +660,7 @@ private theorem entryAssumes_run (n : String) (inv : List (String × P.Expr)) (m
       (inv.mapIdx fun i a =>
         Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false)) inv
+  assumes_run (α := String × P.Expr) τ (fun i a => (entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false)) inv
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assumptions of the invariants at the start of an iteration of loop `n` run from `τ` to
@@ -671,7 +671,7 @@ private theorem midAssumes_run (n : String) (inv : List (String × P.Expr)) (md 
       (inv.mapIdx fun i a =>
         Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
+  assumes_run (α := String × P.Expr) τ (fun i a => (midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assertions of the invariants at the end of an iteration of loop `n` run from `τ` to
@@ -683,7 +683,7 @@ private theorem maintainAsserts_run (n : String) (inv : List (String × P.Expr))
         Event.assert ⟨F, τ, maintainAssertLabel n i a.1, a.2,
         (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (maintainAssertLabel n i a.1, a.2,
+  asserts_run (α := String × P.Expr) τ (fun i a => (maintainAssertLabel n i a.1, a.2,
     (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]

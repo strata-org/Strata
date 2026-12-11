@@ -691,20 +691,20 @@ theorem baseCmd_sim (hf : FacRen boxTy dynamicTy boxOp f f')
     obtain ⟨σ₁', hu', hσ₁⟩ := updateState_ren hσ hv hu
     exact ⟨σ₁', [], .eval_set_nondet hu' ((valueOfStoredTy_ren hf hσ hv).1 hst) hvar, hσ₁, .nil⟩
   | eval_assert =>
-    rcases k' with _ | _ | ⟨l', e', md'⟩ | _ | _ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.assert.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
   | eval_assume =>
-    rcases k' with _ | _ | _ | ⟨l', e', md'⟩ | _ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.assume.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_assume, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
   | eval_cover =>
-    rcases k' with _ | _ | _ | _ | ⟨l', e', md'⟩ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.cover.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_cover, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
@@ -779,7 +779,7 @@ theorem cmdRel_cmd {k : Cmd Core.Expression} {c' : IRCmd} (h : CmdRel (.cmd k) c
   rcases c' with k' | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ <;>
     simp only [sigIRCmd, mapCmd, reduceCtorEq, IRCmd.cmd.injEq] at h1
   refine ⟨k', rfl, h1, ?_⟩
-  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
+  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
     simp_all [CmdDynFree, LowerGlobals.cmdExprs, LowerGlobals.eOrN, cmdTys]
 
 /-- Related base commands both read `$heap` or both do not. -/
@@ -790,10 +790,9 @@ theorem readsHeap_rel {k k' : Cmd Core.Expression} (h : BaseRel k k') :
       HasFvars.getFvars (P := Core.Expression) e' = HasFvars.getFvars (P := Core.Expression) e :=
     fun e e' he => by
       rw [← getFvars_sigExpr boxTy dynamicTy boxOp e', he, getFvars_sigExpr]
-  rcases k' with _ | _ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ <;>
-    rcases k with _ | _ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
-    simp only [sigCmd, mapBaseCmd, reduceCtorEq, Cmd.assert.injEq, Cmd.assume.injEq,
-      Cmd.cover.injEq] at h1 <;>
+  rcases k' with _ | _ | ⟨(_ | _ | _), l', e', md'⟩ <;>
+    rcases k with _ | _ | ⟨(_ | _ | _), l, e, md⟩ <;>
+    simp only [sigCmd, mapBaseCmd, reduceCtorEq, Cmd.event.injEq, true_and, false_and] at h1 <;>
     first | (simp only [Cmd.readsHeap]; done) | simp only [Cmd.readsHeap, hf _ _ h1.2.1]
 
 /-- The erasures of related base commands are related. -/
@@ -808,7 +807,7 @@ theorem CtxRen.eraseBase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {k k' 
   have ht : ∀ t, ltyHasCon dynamicTy t = false → ltyHasCon dynamicTy (eraseTy Γ' t) = false := by
     rintro ⟨vs, m⟩ hm
     exact hasCon_eraseMono (by decide) hc.constrainedDyn hm
-  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
+  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
     simp_all [CmdDynFree, eraseCmd, mapBaseCmd, mapExprOrNondet]
 
 /-- **A base command of the input is simulated by the related command of the output.** -/
@@ -2173,11 +2172,10 @@ theorem emittedEvents_ren {k k' : Cmd Core.Expression} (hk : BaseRel k k')
     List.Rel₂ DynEv (Cmd.emittedEvents (P := Core.Expression) k f σ)
       (Cmd.emittedEvents (P := Core.Expression) k' f' σ') := by
   obtain ⟨hk, hd⟩ := hk
-  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
-  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ |
-    ⟨l', e', md'⟩ <;>
-  simp only [sigCmd, mapBaseCmd, mapExprOrNondet, reduceCtorEq, Cmd.assert.injEq,
-    Cmd.assume.injEq, Cmd.cover.injEq] at hk <;>
+  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
+  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨(_ | _ | _), l', e', md'⟩ <;>
+  simp only [sigCmd, mapBaseCmd, mapExprOrNondet, reduceCtorEq, Cmd.event.injEq, true_and,
+    false_and] at hk <;>
   simp only [Cmd.emittedEvents] <;>
   first
   | exact .nil

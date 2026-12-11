@@ -834,7 +834,7 @@ theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
     (motive1 := fun s => Statement.noCalls (mapStmtTys f s) = Statement.noCalls s) with
   | case1 c =>
     rw [mapStmtTys_cmd]
-    rcases c with (_ | _ | _ | _ | _) | _ <;>
+    rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;>
       simp only [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd, mapCmdTys, mapCmdWith] <;>
       rfl
   | _ =>

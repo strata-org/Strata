@@ -475,7 +475,7 @@ private theorem closeScope_fst (ss : List Statement) (live : Bool)
 /-- The walk changes a command only by replacing the goal of an `assert` by `true`. -/
 private theorem cmdP_goalReplaced (env : Env Theories) (fs : Facts) (c : Command) :
     CmdGoalReplaced c (cmdP env fs c).1 := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     try exact .same
   simp only [cmdP, goalP]
@@ -615,7 +615,7 @@ theorem cmdAgree_of_typing {M : Expression.Factory} {σ : SemanticStore Expressi
     (hann : Stmt.fvarTypesWellAnnotated Γ (.cmd c)) : CmdExprsOk (AnnotationsAgree σ) c := by
   simp only [Stmt.fvarTypesWellAnnotated, HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars]
     at hann
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     simp only [CmdExprsOk] <;>
     exact annotationsAgree_of_typing hσ (by simpa [Cmd.getTypedVars, ExprOrNondet.getTypedVars]
@@ -776,7 +776,7 @@ private theorem cmdP_wf {env : Env Theories} {M : Expression.Factory}
     (hE : env.Sound M.model.tcInterp M.model.opInterp) {fs : Facts} {c : Command}
     (hwf : fs.WF env.functions) (hok : CmdExprsOk (WalkExprOk env.functions) c) :
     (cmdP env fs c).2.WF env.functions := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩)
   · simp only [cmdP, defP]
     split
@@ -808,7 +808,7 @@ private theorem cmdP_post {env : Env Theories} {M : Expression.Factory}
   have hforget : ∀ xs, (∀ y, y ∉ xs → y ∉ Command.modifiedOrDefinedVars c) →
       (fs.forget xs).Holds M σ' := fun xs h =>
     Facts.forget_sound hfs xs (fun y hy => hfr y (h y hy))
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩)
   · cases hrun with
     | cmd_sem h =>
@@ -866,7 +866,7 @@ private theorem cmdP_goal {env : Env Theories} {M : Expression.Factory}
         (cmdP env fs c).1 = .cmd (.assert l (.true valueLoc) md) ∧
         ∀ σ, fs.Holds M σ → TermOk env.functions σ e → ∀ v, Expression.eval M σ e = some v →
           v = HasBool.ttVal M := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     try exact .inl rfl
   simp only [cmdP, goalP]

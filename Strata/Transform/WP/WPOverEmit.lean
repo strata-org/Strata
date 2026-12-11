@@ -145,7 +145,7 @@ private theorem brun_obls : ∀ {cs : PStmts P}, (∀ c ∈ cs, Stmt.isCheck c =
   | [], _, σ => ⟨[], .nil, nofun⟩
   | c :: cs, h, σ => by
     obtain ⟨evs, hr, hf⟩ := brun_obls (fun c hc => h c (.tail _ hc)) σ
-    rcases c with ((_ | _ | _ | _ | _) | _) | _ <;> cases h _ (.head _) <;>
+    rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ <;> cases h _ (.head _) <;>
       exact ⟨_, .cons_normal (.cmd (by constructor)) hr,
         Trace.AssumptionsHold.append (fun _ => by simp) hf⟩
 
@@ -170,7 +170,7 @@ theorem hit_mergeOblsK {F : P.Factory} {t : AssertId P} {e : P.Expr} {k : Bool} 
     have hne {cs σ tr} (hc : ∀ c ∈ cs, Stmt.isCheck c) (h : BReach F cs σ tr) : tr ≠ [] := by
       rcases cs with _ | ⟨c, _⟩
       · cases h
-      rcases c with ((_ | _ | _ | _ | _) | _) | _ <;> cases hc _ (.head _) <;>
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ <;> cases hc _ (.head _) <;>
         rcases h with ⟨⟨⟨⟩⟩⟩ | ⟨⟨⟨⟩⟩, -⟩ <;> exact List.cons_ne_nil _ _
     obtain ⟨tr', hh', hc'⟩ := hit_mergeOblsK hok hh pre hc
     have hm := oblItemsOK_mergeObls hok

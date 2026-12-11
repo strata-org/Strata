@@ -134,7 +134,7 @@ private theorem deadDefElimHL_spec (h : Std.HashSet P.Ident) (ss : PStmts P) (li
   case case4 rest _ h1 hr c hc ih =>
     obtain ⟨rfl, ih2⟩ := hr ▸ ih live hl
     have he : erasable (Block.idents (deadDefElim live rest) ++ live) (.cmd c) = false := by
-      rcases c with (_ | _ | _ | _ | _) | _ <;> first | rfl | exact (hc _ _ _ _ rfl).elim
+      rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;> first | rfl | exact (hc _ _ _ _ rfl).elim
     simp [deadDefElim, he, deadDefElimS, Block.idents, mem_insertCmd, ih2, or_comm]
   case case5 rest _ h1 hr c tss ess md _ h2 he _ h3 ht ih ihe iht =>
     obtain ⟨rfl, ih2⟩ := hr ▸ ih live hl
@@ -197,7 +197,7 @@ private theorem deadDefElim_checks (live : List P.Ident) : ∀ ss : PStmts P,
     ss.all Stmt.isCheck = true → deadDefElim live ss = ss
   | [], _ => rfl
   | s :: rest, h => by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ <;>
       simp_all [Stmt.isCheck, deadDefElim, erasable, deadDefElimS, deadDefElim_checks live rest]
 
 /-- **Erasure keeps only checks after every `assert`**
@@ -280,7 +280,7 @@ theorem deadDefElim_passive [BEq P.Ident] [HasFvars P] :
       Block.passiveForm (deadDefElim live ss) = true := by
   have hcons (s : Stmt P (CmdExt P)) (rest : List (Stmt P (CmdExt P))) :
       Block.passiveForm (s :: rest) = (Block.passiveForm [s] && Block.passiveForm rest) := by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;> simp [Block.passiveForm]
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;> simp [Block.passiveForm]
   refine (deadDefElim.mutual_induct _ (fun live s => Block.passiveForm [s] = true →
     Block.passiveForm [deadDefElimS live s] = true) ?_ ?_ ?_ ?_ ?_ ?_).1
   all_goals intros

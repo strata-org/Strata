@@ -54,7 +54,7 @@ theorem obs_stepBaseCmdStore_fuel_mono (obs : InterpObs P m) (hMono : BoundedEva
     (cmd : Cmd P) (cfgr : obs.Cfg) (st st' : obs.St) (σ' : IStore P)
     (h : obs.run (stepBaseCmdStore (m := m) fuel f σ cmd) cfgr st = (.ok σ', st')) :
     obs.run (stepBaseCmdStore (m := m) fuel' f σ cmd) cfgr st = (.ok σ', st') := by
-  rcases cmd with ⟨_, _, _ | _⟩ | ⟨_, _ | _⟩ <;> grind [stepBaseCmdStore, BoundedEvalMono]
+  rcases cmd with ⟨_, _, _ | _⟩ | ⟨_, _ | _⟩ | ⟨_ | _ | _⟩ <;> grind [stepBaseCmdStore, BoundedEvalMono]
 
 /-! ## One step -/
 

@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.DL.Imperative.EventKind
 public import Strata.DL.Imperative.MetaData
 public import Strata.DL.Imperative.HasVars
 public import Strata.Util.ListMap
@@ -74,18 +75,65 @@ inductive Cmd (P : PureExpr) : Type where
   /-- Assign `e` to a pre-existing variable `name`.
       When `e` is `.nondet`, assigns an arbitrary value (havoc semantics). -/
   | set      (name : P.Ident) (e : ExprOrNondet P) (md : (MetaData P))
-  /-- Checks if condition `b` is true on _all_ paths on which this command is
-    encountered. Reports an error if `b` does not hold on _any_ of these paths.
-  -/
-  | assert   (label : String) (b : P.Expr) (md : (MetaData P))
-  /-- Ignore any execution state in which `b` is not true. -/
-  | assume   (label : String) (b : P.Expr) (md : (MetaData P))
-  /--
-  Checks if there _exists_ a path that reaches this command and condition `b` is
+  /-- Observe condition `b` at this point, as an event of kind `kind`. The state
+    is unchanged whatever `b` evaluates to; the kind tells analyses how to read
+    the observation (see `EventKind`). -/
+  | event    (kind : EventKind) (label : String) (b : P.Expr) (md : (MetaData P))
+
+/-- Checks if condition `b` is true on _all_ paths on which this command is
+  encountered. Reports an error if `b` does not hold on _any_ of these paths. -/
+@[match_pattern] abbrev Cmd.assert {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .assert label b md
+
+/-- Checks after this command ignore any execution state in which `b` is not
+  true. -/
+@[match_pattern] abbrev Cmd.assume {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .assume label b md
+
+/-- Checks if there _exists_ a path that reaches this command and condition `b` is
   true. Reports an error otherwise. This is the dual of `assert`, and can be
-  used for coverage analysis.
-  -/
-  | cover    (label : String) (b : P.Expr) (md : (MetaData P))
+  used for coverage analysis. -/
+@[match_pattern] abbrev Cmd.cover {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .cover label b md
+
+/-- Case analysis on a command with one case per event kind, the default for `cases`:
+    `cases c` gives the goals `init`, `set`, `assert`, `assume` and `cover`. Use
+    `cases c using Cmd.casesOn` for a single `event` case. -/
+@[elab_as_elim, cases_eliminator] def Cmd.casesKind {P : PureExpr} {motive : Cmd P → Sort u}
+    (c : Cmd P)
+    (init : ∀ name ty e md, motive (.init name ty e md))
+    (set : ∀ name e md, motive (.set name e md))
+    (assert : ∀ label b md, motive (.assert label b md))
+    (assume : ∀ label b md, motive (.assume label b md))
+    (cover : ∀ label b md, motive (.cover label b md)) :
+    motive c :=
+  match c with
+  | .init name ty e md => init name ty e md
+  | .set name e md => set name e md
+  | .assert label b md => assert label b md
+  | .assume label b md => assume label b md
+  | .cover label b md => cover label b md
+
+/-- Two assertions are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.assert.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.assert l b md = Cmd.assert l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
+
+/-- Two assumptions are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.assume.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.assume l b md = Cmd.assume l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
+
+/-- Two covers are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.cover.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.cover l b md = Cmd.cover l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
 
 abbrev Cmds (P : PureExpr) := List (Cmd P)
 
@@ -98,9 +146,8 @@ instance [Inhabited P.Ident]: Inhabited (Cmd P) where
   | .init n1 t1 e1 md1, .init n2 t2 e2 md2 =>
     n1 == n2 && t1 == t2 && e1 == e2 && md1 == md2
   | .set n1 e1 md1, .set n2 e2 md2 => n1 == n2 && e1 == e2 && md1 == md2
-  | .assert l1 b1 md1, .assert l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
-  | .assume l1 b1 md1, .assume l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
-  | .cover l1 b1 md1, .cover l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
+  | .event k1 l1 b1 md1, .event k2 l2 b2 md2 =>
+    k1 == k2 && l1 == l2 && b1 == b2 && md1 == md2
   | _, _ => false
 
 instance [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (Cmd P) where

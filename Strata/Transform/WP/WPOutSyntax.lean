@@ -116,7 +116,7 @@ theorem wfl_defs_not_mem {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Hasha
     clear h
     induction ss using stmtsInits.induct with
     | case6 s rest h1 h2 h3 h4 ih =>
-      rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _
+      rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _
       case ite => exact (h2 _ _ _ _ rfl).elim
       case loop => exact (h4 _ _ _ _ _ rfl).elim
       all_goals simp_all [stmtsInits, Block.definedVars, HasVarsImp.definedVars,
@@ -134,7 +134,7 @@ theorem Block.freeVars_sub_touched {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ide
   have hsub : ∀ x ∈ Block.freeVars ss, x ∈ Block.modifiedVars ss ∨ x ∈ Block.getVars ss := by
     induction ss using stmtsInits.induct with
     | case6 s rest h1 h2 h3 h4 ih =>
-      rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _
+      rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _
       case ite => exact (h2 _ _ _ _ rfl).elim
       case loop => exact (h4 _ _ _ _ _ rfl).elim
       all_goals (try cases ‹ExprOrNondet P›) <;>

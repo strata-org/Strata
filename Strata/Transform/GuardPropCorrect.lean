@@ -704,7 +704,7 @@ private theorem gp_reachS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaw
       · simp [Block.passiveForm] at hp
       all_goals first | exact h.elim | (rcases h' with ⟨⟨⟩⟩)
     obtain ⟨c', hc'⟩ : ∃ c', (walkS ini st (.cmd c)).1 = .cmd c' := by
-      rcases c with ((_ | _ | _ | _ | _) | _)
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _)
       all_goals first | exact ⟨_, rfl⟩ | (rename_i e _; cases e <;> exact ⟨_, rfl⟩)
     rw [hc'] at h' ⊢
     cases h' with

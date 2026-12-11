@@ -311,7 +311,7 @@ omit [LawfulBEq P.Ident] [LawfulHasVal P] in
 /-- The walk over a command gives a command. -/
 private theorem walkS_cmd (cx : ICtx P) (st : GSt P) (c : CmdExt P) :
     ∃ c', (walkS norm cx st (.cmd c)).1 = .cmd c' := by
-  rcases c with ((_ | _ | _ | _ | _) | _)
+  rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _)
   all_goals first | exact ⟨_, rfl⟩ | (rename_i e _; cases e <;> exact ⟨_, rfl⟩)
 
 omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [HasFvars P] [Hashable P.Ident]

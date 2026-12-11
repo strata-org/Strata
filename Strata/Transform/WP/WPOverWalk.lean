@@ -929,7 +929,7 @@ private theorem wpStmt_good [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) 
     · exact wpIteLaid_good κ d c tss ess hT hE
     · exact wpIteReal_good κ d c tss ess hT hE
   | .cmd c => by
-    rcases c with ((_ | _ | _ | _ | _) | _) <;> (try cases ‹ExprOrNondet P›) <;> unfold wpStmt <;>
+    rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) <;> (try cases ‹ExprOrNondet P›) <;> unfold wpStmt <;>
       repeat' walk_step
   | .ite .nondet .. | .loop .. | .exit .. => by
     unfold wpStmt
