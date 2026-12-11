@@ -5,6 +5,7 @@
 -/
 
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
+import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.GenOpaqueTypeParamsCorrect
 import Strata.Languages.Core.Typing.Soundness.Core
 
@@ -390,7 +391,7 @@ theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
     cases hn
   have hwt := (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1
   obtain ⟨h, -⟩ := Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped
-    _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) Core.Factory_exprsClosed rfl
+    _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
     (Lambda.KnownTypesExtends.refl _) ⟨hnc, htn', initTyContext_noOpq⟩ hwt ⟨c, hrun⟩
   obtain ⟨-, -, hfac⟩ := Core.GenOpaqueTypeParams.pipelinePhase_wellTyped Core.CoreGenState.wf_emp
     defaultScopes_find? hnc htn' initTyContext_noOpq hwt hrun

@@ -17,6 +17,8 @@ import all Strata.Util.ListMap
 import Strata.Languages.Core.ProcedureProps
 import Strata.Util.ListMapProps
 import Strata.Util.HMapsProps
+import Strata.Languages.Core.FactoryWF
+import Strata.Languages.Core.FactoryProps
 
 /-! # Core specification properties
 
@@ -36,6 +38,7 @@ procedure-entry environment.
   and then the other keeps the program well typed; `Analysis.PhasesRun.preservesWellTyped` does
   the same for a sequence of phases (`Analysis.PhasesRun`) sharing a condition each of them keeps.
 - `PhasePreservesContractTripleWhen.comp` — phases that carry contract triples back compose.
+- `StateFactoryWF.core` — `Core.Factory` is a well-formed factory of a pipeline state.
 -/
 
 public section
@@ -153,35 +156,31 @@ theorem ProcEnvWF.of_sameSignature {params : InitEnvWFParams} {proc proc' : Proc
     `Pre₁` holds of `p` and `Pre₂` of the intermediate program in the context with the functions
     of the factory `phase₁` leaves. `phase₂` starts from the generator, the factory and the
     context `phase₁` left, and the run ends in a state whose generator is well formed and whose
-    factory holds `Core.Factory` and is closed. -/
+    factory is well formed (`StateFactoryWF`). -/
 theorem PhasePreservesWellTypedWhen.comp
     {Pre₁ Pre₂ : Lambda.LContext CoreLParams → Program → Prop}
     {phase₁ phase₂ : PipelinePhase}
     (h₁ : PhasePreservesWellTypedWhen Pre₁ phase₁) (h₂ : PhasePreservesWellTypedWhen Pre₂ phase₂)
     {C : Lambda.LContext CoreLParams} {p p₁ p' : Program}
     {s s₁ s' : Transform.CoreTransformState} (hwf : s.genState.WF)
-    (hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      s.factory[nm]? = some f)
-    (hcl : s.factory.ExprsClosed) (hfac : C.functions = s.factory)
+    (hF : StateFactoryWF s.factory) (hfac : C.functions = s.factory)
     (hknown : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hpre₁ : Pre₁ C p) (hwt : TypeSpec.ProgramWellTyped C [] p)
     (hrun₁ : phase₁.Runs s p s₁ p₁) (hpre₂ : Pre₂ { C with functions := s₁.factory } p₁)
     (hrun₂ : phase₂.Runs s₁ p₁ s' p') :
     TypeSpec.ProgramWellTyped { C with functions := s'.factory } [] p' ∧ s'.genState.WF ∧
-      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-        s'.factory[nm]? = some f) ∧
-      s'.factory.ExprsClosed :=
-  have ⟨hwt₁, hwf₁, hcore₁, hcl₁⟩ := h₁ C p s p₁ s₁ hwf hcore hcl hfac hknown hpre₁ hwt hrun₁
-  h₂ { C with functions := s₁.factory } p₁ s₁ p' s' hwf₁ hcore₁ hcl₁ rfl hknown hpre₂ hwt₁ hrun₂
+      StateFactoryWF s'.factory :=
+  have ⟨hwt₁, hwf₁, hF₁⟩ := h₁ C p s p₁ s₁ hwf hF hfac hknown hpre₁ hwt hrun₁
+  h₂ { C with functions := s₁.factory } p₁ s₁ p' s' hwf₁ hF₁ rfl hknown hpre₂ hwt₁ hrun₂
 
-/-- **A sequence of phases that keep programs well typed keeps programs well typed.**  When every
-    phase of `phases` keeps programs well typed under `Inv`, and `Inv` carries over a run of each
-    to the context with the functions of the factory the run leaves, a run of the sequence
-    (`Analysis.PhasesRun`), from a state with a well-formed generator and a closed factory
-    holding `Core.Factory`, on a program well typed with `Inv` in a context whose functions are
-    that factory and which registers `Core.KnownTypes`, returns a program well typed in the
-    context with the functions of the final factory; each phase starts from
-    the generator, the factory and the context the one before it left. -/
+/-- **A sequence of phases that keep programs well typed keeps programs well typed.** When every
+    phase of `phases` keeps programs well typed under `Inv`, and `Inv` carries over a run of each to
+    the context with the functions of the factory the run leaves, a run of the sequence
+    (`Analysis.PhasesRun`), from a state with a well-formed generator and a well-formed factory
+    (`StateFactoryWF`), on a program well typed with `Inv` in a context whose functions are that
+    factory and which registers `Core.KnownTypes`, returns a program well typed in the context with
+    the functions of the final factory; each phase starts from the generator, the factory and the
+    context the one before it left. -/
 theorem Analysis.PhasesRun.preservesWellTyped
     {Inv : Lambda.LContext CoreLParams → Program → Prop}
     {phases : List PipelinePhase}
@@ -190,28 +189,23 @@ theorem Analysis.PhasesRun.preservesWellTyped
     (hpres : ∀ phase ∈ phases, PhasePreservesWellTypedWhen Inv phase)
     {C : Lambda.LContext CoreLParams} {p p' : Program}
     {s s' : Transform.CoreTransformState} (hwf : s.genState.WF)
-    (hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      s.factory[nm]? = some f)
-    (hcl : s.factory.ExprsClosed) (hfac : C.functions = s.factory)
+    (hF : StateFactoryWF s.factory) (hfac : C.functions = s.factory)
     (hknown : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hinv : Inv C p) (hwt : TypeSpec.ProgramWellTyped C [] p)
     (hrun : Analysis.PhasesRun phases s p s' p') :
     TypeSpec.ProgramWellTyped { C with functions := s'.factory } [] p' ∧ s'.genState.WF ∧
-      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-        s'.factory[nm]? = some f) ∧
-      s'.factory.ExprsClosed := by
+      StateFactoryWF s'.factory := by
   induction hrun generalizing C with
   | nil =>
-    refine ⟨?_, hwf, hcore, hcl⟩
+    refine ⟨?_, hwf, hF⟩
     rw [← hfac]
     exact hwt
   | @cons phase rest s p s₁ p₁ s' p' hone _ ih =>
     have hmem : phase ∈ phase :: rest := List.mem_cons_self
-    have ⟨hwt₁, hwf₁, hcore₁, hcl₁⟩ :=
-      hpres phase hmem C p s p₁ s₁ hwf hcore hcl hfac hknown hinv hwt hone
+    have ⟨hwt₁, hwf₁, hF₁⟩ := hpres phase hmem C p s p₁ s₁ hwf hF hfac hknown hinv hwt hone
     exact ih (C := { C with functions := s₁.factory })
       (fun q hq => hkeep q (List.mem_cons_of_mem _ hq))
-      (fun q hq => hpres q (List.mem_cons_of_mem _ hq)) hwf₁ hcore₁ hcl₁ rfl hknown
+      (fun q hq => hpres q (List.mem_cons_of_mem _ hq)) hwf₁ hF₁ rfl hknown
       (hkeep phase hmem C s p s₁ p₁ hinv hone) hwt₁
 
 /-! ### Composing phases that carry contract triples back -/
@@ -233,9 +227,7 @@ theorem PhasePreservesContractTripleWhen.comp
     (h₂ : PhasePreservesContractTripleWhen Pre₂ params₁ params₂ phase₂)
     {C : Lambda.LContext CoreLParams} {p p₁ p' : Program}
     {s s₁ s' : Transform.CoreTransformState} {f : String} (hwf : s.genState.WF)
-    (hcore : ∀ (nm : String) (fn : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some fn →
-      s.factory[nm]? = some fn)
-    (hcl : s.factory.ExprsClosed) (hfac : C.functions = s.factory)
+    (hF : StateFactoryWF s.factory) (hfac : C.functions = s.factory)
     (hknown : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hwt : TypeSpec.ProgramWellTyped C [] p)
     (hpre₁ : Pre₁ C [] p f) (hq₁ : Q₁ C p) (hrun₁ : phase₁.Runs s p s₁ p₁)
@@ -243,11 +235,27 @@ theorem PhasePreservesContractTripleWhen.comp
     (hrun₂ : phase₂.Runs s₁ p₁ s' p')
     (h : Core.Logic.Hoare.Procedure.contractTriple p' params₂ f) :
     Core.Logic.Hoare.Procedure.contractTriple p params f :=
-  have ⟨hwt', hwf₁, hcore₁, _⟩ := hwt₁ C p s p₁ s₁ hwf hcore hcl hfac hknown hq₁ hwt hrun₁
-  h₁ C [] p s p₁ s₁ f hwf hcore (fun _ _ h => hfac ▸ h) hknown hwt Strata.Util.HMaps.find?_nil
-    hpre₁ hrun₁
-    (h₂ { C with functions := s₁.factory } [] p₁ s₁ p' s' f hwf₁ hcore₁ (fun _ _ h => h) hknown
-      hwt' Strata.Util.HMaps.find?_nil hpre₂ hrun₂ h)
+  have ⟨hwt', hwf₁, hF₁⟩ := hwt₁ C p s p₁ s₁ hwf hF hfac hknown hq₁ hwt hrun₁
+  h₁ C [] p s p₁ s₁ f hwf hF.holdsCore (fun _ _ h => hfac ▸ h) hknown hwt
+    Strata.Util.HMaps.find?_nil hpre₁ hrun₁
+    (h₂ { C with functions := s₁.factory } [] p₁ s₁ p' s' f hwf₁ hF₁.holdsCore (fun _ _ h => h)
+      hknown hwt' Strata.Util.HMaps.find?_nil hpre₂ hrun₂ h)
+
+
+/-! ### The factory pipelines start from -/
+
+/-- **Core's built-ins are a well-formed factory of a pipeline state** (`StateFactoryWF`):
+    each built-in is well formed, the factory holds itself, its functions mention only its
+    functions, its evaluators commute with renaming operators, and the type parameters of its
+    functions occur in their signatures and are the only type variables of their annotations.
+    Closedness and the type parameters are checked by the kernel on the built-in array; the
+    evaluators commute with renaming because each is built by one of a few builders that do. -/
+theorem StateFactoryWF.core : StateFactoryWF Core.Factory where
+  toFactoryWF := Lambda.WFLFactory.toFactory_wf Core.WFFactory
+  holdsCore := fun _ _ h => h
+  exprsClosed := Core.Factory_exprsClosed
+  concreteEvalRenamesOps := Core.Factory_concreteEvalRenamesOps
+  typeParamsScoped := Core.Factory_typeParamsScoped
 
 end Core.Specification
 

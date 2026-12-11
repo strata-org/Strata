@@ -558,8 +558,7 @@ theorem insertLoopInvariantAsserts_wellTyped_of_typeCheck (opts : Core.VerifyOpt
       (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
   have h' :=
     (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-      _ q _ p' s' Core.CoreGenState.wf_emp (fun _ _ h => h)
-      Core.Factory_exprsClosed
+      _ q _ p' s' Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
       rfl (Lambda.KnownTypesExtends.refl _)
       hnames
       (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
@@ -600,8 +599,7 @@ theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Cor
       (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
   have h' :=
     (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-      _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h)
-      Core.Factory_exprsClosed
+      _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
       rfl (Lambda.KnownTypesExtends.refl _)
       count_names
       count_wellTyped h).imp_right And.left
@@ -654,13 +652,13 @@ theorem insertThenLoopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     (Core.Specification.PhasePreservesWellTypedWhen.comp
       Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
       Core.LoopElim.loopElimPipelinePhase_preservesWellTyped Core.CoreGenState.wf_emp
-      (fun _ _ h => h) Core.Factory_exprsClosed rfl
+      Core.Specification.StateFactoryWF.core rfl
       (Lambda.KnownTypesExtends.refl _)
       hnames
       (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁ hlab hrun₂).imp_right
       And.left
   have hwf₁ := (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-    _ q _ p₁ s₁ Core.CoreGenState.wf_emp (fun _ _ h => h) Core.Factory_exprsClosed
+    _ q _ p₁ s₁ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
     rfl (Lambda.KnownTypesExtends.refl _) hnames
     (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁).2.1
   rw [Core.LoopElim.loopElimPipelinePhase_factory hwf₁ hrun₂,
@@ -717,7 +715,7 @@ theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOption
     Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
     (Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams)
     Core.CoreGenState.wf_emp
-    (fun _ _ h => h) Core.Factory_exprsClosed rfl (Lambda.KnownTypesExtends.refl _)
+    Core.Specification.StateFactoryWF.core rfl (Lambda.KnownTypesExtends.refl _)
     (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hpre₁ hnames
     hrun₁ hpre₂ hrun₂ h
 

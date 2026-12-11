@@ -198,10 +198,10 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesWellTyped :
         (∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false) ∧
         LContext.KnownTypesAll (fun n => IsOpq n = false) C)
       genOpaqueTypeParamsPipelinePhase := by
-  rintro C p s p' s' hwf hcoreS hcl hSC - ⟨hnc, htn, hC⟩ hwt ⟨_, h⟩
+  rintro C p s p' s' hwf hF hSC - ⟨hnc, htn, hC⟩ hwt ⟨_, h⟩
   obtain ⟨hwt', hwf', hfac⟩ :=
     pipelinePhase_wellTyped hwf Strata.Util.HMaps.find?_nil hnc htn hC hwt h
-  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  refine ⟨?_, hwf', hfac ▸ hF⟩
   rw [hfac, ← hSC]
   exact hwt'
 
@@ -211,9 +211,8 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesWellTyped :
 theorem genOpaqueTypeParamsPipelinePhase_progresses {C : Lambda.LContext CoreLParams}
     {p p' : Program} {s s' : Transform.CoreTransformState}
     (hwf : s.genState.WF)
-    (hcoreS : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      s.factory[nm]? = some f)
-    (hcl : s.factory.ExprsClosed) (hSC : C.functions = s.factory)
+    (hF : Core.Specification.StateFactoryWF s.factory)
+    (hSC : C.functions = s.factory)
     (hK : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnc : ProgramFact.noCalls.holds p)
     (htn : ∀ n ∈ TypeSpec.programNamesOfKind p .type, IsOpq n.name = false)
@@ -221,7 +220,7 @@ theorem genOpaqueTypeParamsPipelinePhase_progresses {C : Lambda.LContext CoreLPa
     (hwt : TypeSpec.ProgramWellTyped C [] p)
     (hrun : genOpaqueTypeParamsPipelinePhase.Runs s p s' p') : p'.Progresses [] :=
   TypeSpec.ProgramWellTyped.progress (genOpaqueTypeParamsPipelinePhase_preservesWellTyped C p
-    s p' s' hwf hcoreS hcl hSC hK ⟨hnc, htn, hC⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
+    s p' s' hwf hF hSC hK ⟨hnc, htn, hC⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
 
 end GenOpaqueTypeParams
 end Core

@@ -83,6 +83,21 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
     ∀ (T : LExprParams) (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
       (md : T.Metadata) (v : ValTy), (mkConst T md v).relabelFvars ρ = mkConst T md v := by
     intro T ρ md v; rfl
+  /-- `cevalTy` reads the same value after renaming operators: it reads only constants without
+      datatype values. -/
+  cevalTy_renameOps :
+    ∀ (T : LExprParams) [Inhabited T.IDMeta]
+      (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+      (e : LExpr T.mono), cevalTy T (e.renameOps g) = cevalTy T e := by
+    intro T _ g e
+    cases e <;> try rfl
+    rename_i c; cases c <;> rfl
+  /-- `mkConst` builds a constant without datatype values, which renaming leaves alone. -/
+  mkConst_renameOps :
+    ∀ (T : LExprParams) [Inhabited T.IDMeta]
+      (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
+      (md : T.Metadata) (v : ValTy), (mkConst T md v).renameOps g = mkConst T md v := by
+    intro T _ g md v; rfl
 
 private theorem cevalTy_of_eraseMetadata_eq
     {T : LExprParams}

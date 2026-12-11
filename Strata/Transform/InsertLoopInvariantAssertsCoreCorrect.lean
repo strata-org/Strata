@@ -256,13 +256,13 @@ theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
         ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
           y.name.startsWith measurePrefix = Bool.false)
       insertLoopInvariantAssertsPipelinePhase := by
-  intro C p s p' s' hwf hcoreS hcl hSC hknown hnames hwt hrun
+  intro C p s p' s' hwf hF hSC hknown hnames hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      C.functions[nm]? = some f := fun nm f h => hSC ▸ hcoreS nm f h
+      C.functions[nm]? = some f := fun nm f h => hSC ▸ hF.holdsCore nm f h
   have hfac := insertLoopInvariantAssertsPipelinePhase_factory hwf hrun
   obtain ⟨c, taken, σ, out, hins, hg, hdecls⟩ := insertLoopInvariantAsserts_of_pipelinePhase hrun
   obtain ⟨hrel, hwf'⟩ := insertLoopInvariantAsserts_blockRel (hg ▸ hwf) hins
-  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  refine ⟨?_, hwf', hfac ▸ hF⟩
   rw [hfac, ← hSC]
   refine TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
     fun C' proc md ss ss' opq hd hb hss hext htypes hcalls hp => ?_

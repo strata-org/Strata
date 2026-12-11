@@ -5,6 +5,7 @@
 -/
 
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
+import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.MonomorphizeFunctionsCorrect
 import Strata.Languages.Core.Typing.Soundness.Core
 
@@ -17,9 +18,9 @@ pass drops `pick` and declares its copy at `bool` after it. The program the type
 well typed (`HoareUtils.programWellTyped_of_typeCheck`), and so is the program the pass returns
 from it (`Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesWellTyped`), with
 the functions of the context replaced by the factory the run leaves, which holds `Core.Factory`
-and the new copies. The theorem's condition that `Core.Factory` is closed is
-`Core.Factory_exprsClosed`; its conditions on the program are checked by `native_decide`: the
-kernel does not reduce the type checker or the translation.
+and the new copies. The theorem's condition that `Core.Factory` is a well-formed factory of a
+pipeline state is `Core.Specification.StateFactoryWF.core`; its conditions on the program are
+checked by `native_decide`: the kernel does not reduce the type checker or the translation.
 
 A second program uses `pick` in a procedure with a control-flow graph body, which the pass rewrites
 too. Its output is well typed under the condition that the checker's graph analyses are correct for
@@ -101,12 +102,12 @@ theorem mapOut_wellTyped : ∃ F, Core.TypeSpec.ProgramWellTyped
   have hpl : Core.ProgramFact.noPolymorphicLemmas.holds mapTyped := by
     show Core.Program.noPolymorphicLemmas mapTyped = true
     native_decide
-  obtain ⟨h, -, hcf, -⟩ :=
+  obtain ⟨h, -, hF⟩ :=
     Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesWellTyped
-      _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h)
-      Core.Factory_exprsClosed rfl (Lambda.KnownTypesExtends.refl _) ⟨hnc, hpp, hpl⟩
+      _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+      (Lambda.KnownTypesExtends.refl _) ⟨hnc, hpp, hpl⟩
       hwt ⟨c, hrun⟩
-  exact ⟨_, h, hcf⟩
+  exact ⟨_, h, hF.holdsCore⟩
 
 /-! ## A procedure with a control-flow graph body -/
 
@@ -186,11 +187,11 @@ theorem cfgOut_wellTyped (hdom : (cstToAST cfgPgm).CFGAnalysesCorrect) :
   have hpl : Core.ProgramFact.noPolymorphicLemmas.holds cfgTyped := by
     show Core.Program.noPolymorphicLemmas cfgTyped = true
     native_decide
-  obtain ⟨h, -, hcf, -⟩ :=
+  obtain ⟨h, -, hF⟩ :=
     Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesWellTyped
-      _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h)
-      Core.Factory_exprsClosed rfl (Lambda.KnownTypesExtends.refl _) ⟨hnc, hpp, hpl⟩
+      _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+      (Lambda.KnownTypesExtends.refl _) ⟨hnc, hpp, hpl⟩
       hwt ⟨c, hrun⟩
-  exact ⟨_, h, hcf⟩
+  exact ⟨_, h, hF.holdsCore⟩
 
 end Strata.MonomorphizeFunctionsWellTypedTest

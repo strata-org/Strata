@@ -29,7 +29,6 @@ expression cannot occur; these functions move between the two forms, and compare
 - `LFunc.EvalKeepsCtorsIn` — the concrete evaluator of a function keeps `LExpr.CtorsIn` at every
   factory; `Factory.EvalKeepsCtorsIn` — the concrete evaluators of a factory keep it at the
   factory itself.
-- `LConst.renameData` — a constant with the operators of its datatype values renamed.
 - `LConst.eqlIn` — the equality of two constants, deciding datatype values whose operators are
   such constructors by the disjointness and injectivity of constructors.
 
@@ -179,31 +178,6 @@ mutual
   | [], [] => some true
   | _, _ => none
 end
-
-mutual
-/-- Rename the operator of every datatype value in a constant, of sort `srt`
-    (`LSort.mkArrow sort argSorts`), from `n` to `f n srt`. -/
-@[expose] def LConst.renameData (f : String → LSort → String) : LConst → LConst
-  | .intConst i => .intConst i
-  | .strConst c x => .strConst c x
-  | .rationalConst r => .rationalConst r
-  | .bitvecConst n b => .bitvecConst n b
-  | .boolConst b => .boolConst b
-  | .mapConst k v d ⟨es⟩ => .mapConst k v (d.renameData f) ⟨LConst.renameDataEntries f es⟩
-  | .sequenceConst a ⟨es⟩ => .sequenceConst a ⟨LConst.renameDataElems f es⟩
-  | .dataConst n as s ⟨es⟩ =>
-    .dataConst (f n (LSort.mkArrow s as)) as s ⟨LConst.renameDataElems f es⟩
-/-- `LConst.renameData` on the keys and values of map entries. -/
-@[expose] def LConst.renameDataEntries (f : String → LSort → String) :
-    List (LConst × LConst) → List (LConst × LConst)
-  | [] => []
-  | (a, b) :: rest => (a.renameData f, b.renameData f) :: LConst.renameDataEntries f rest
-/-- `LConst.renameData` on a list of constants. -/
-@[expose] def LConst.renameDataElems (f : String → LSort → String) : List LConst → List LConst
-  | [] => []
-  | a :: rest => a.renameData f :: LConst.renameDataElems f rest
-end
-
 
 /-! ### Expressions whose datatype values name constructors of a factory -/
 

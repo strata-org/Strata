@@ -2045,6 +2045,57 @@ of pairs of names. -/
   | .ite m c t e => .ite m (c.relabelFvars ρ) (t.relabelFvars ρ) (e.relabelFvars ρ)
   | .eq m a b => .eq m (a.relabelFvars ρ) (b.relabelFvars ρ)
 
+/-! ### Renaming operators
+
+`LExpr.renameOps g` renames each operator by its name and annotation, and the operator of each
+datatype value inside a constant (`LConst.renameData`). -/
+
+mutual
+/-- Rename the operator of every datatype value in a constant, of sort `srt`
+    (`LSort.mkArrow sort argSorts`), from `n` to `f n srt`. -/
+@[expose] def LConst.renameData (f : String → LSort → String) : LConst → LConst
+  | .intConst i => .intConst i
+  | .strConst c x => .strConst c x
+  | .rationalConst r => .rationalConst r
+  | .bitvecConst n b => .bitvecConst n b
+  | .boolConst b => .boolConst b
+  | .mapConst k v d ⟨es⟩ => .mapConst k v (d.renameData f) ⟨LConst.renameDataEntries f es⟩
+  | .sequenceConst a ⟨es⟩ => .sequenceConst a ⟨LConst.renameDataElems f es⟩
+  | .dataConst n as s ⟨es⟩ =>
+    .dataConst (f n (LSort.mkArrow s as)) as s ⟨LConst.renameDataElems f es⟩
+/-- `LConst.renameData` on the keys and values of map entries. -/
+@[expose] def LConst.renameDataEntries (f : String → LSort → String) :
+    List (LConst × LConst) → List (LConst × LConst)
+  | [] => []
+  | (a, b) :: rest => (a.renameData f, b.renameData f) :: LConst.renameDataEntries f rest
+/-- `LConst.renameData` on a list of constants. -/
+@[expose] def LConst.renameDataElems (f : String → LSort → String) : List LConst → List LConst
+  | [] => []
+  | a :: rest => a.renameData f :: LConst.renameDataElems f rest
+end
+
+/-- The name `g` renames the operator `n` of a datatype value of sort `srt` to: the name of `g`
+    applied to `n` at the type naming `srt`. -/
+@[expose] def dataRen {T : LExprParams} [Inhabited T.IDMeta]
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (n : String) (srt : LSort) :
+    String :=
+  (g ⟨n, default⟩ (some srt.toMonoTy)).name
+
+/-- Rename every operator `o` annotated `ty` to `g o ty`, keeping metadata and
+    annotations, and the operator of every datatype value inside a constant by `dataRen g`. -/
+@[expose] def LExpr.renameOps {T : LExprParams} [Inhabited T.IDMeta]
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
+    LExpr T.mono → LExpr T.mono
+  | .const m c => .const m (c.renameData (dataRen g))
+  | .op m o ty => .op m (g o ty) ty
+  | .bvar m i => .bvar m i
+  | .fvar m x ty => .fvar m x ty
+  | .abs m n ty e => .abs m n ty (renameOps g e)
+  | .quant m k n ty tr e => .quant m k n ty (renameOps g tr) (renameOps g e)
+  | .app m f a => .app m (renameOps g f) (renameOps g a)
+  | .ite m c t e => .ite m (renameOps g c) (renameOps g t) (renameOps g e)
+  | .eq m a b => .eq m (renameOps g a) (renameOps g b)
+
 /-! ### Type names -/
 
 mutual

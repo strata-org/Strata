@@ -20,7 +20,9 @@ evaluators must satisfy under them, and reads interpretations through a substitu
 Concrete evaluators commute with such a substitution up to `LExpr.DenotesAs`
 (`LFunc.ConcreteEvalNatural`): `e₁.DenotesAs e₂` says that `e₁` has every type `e₂` has, closed,
 with the same denotation in every interpretation. They commute with renaming free variables
-(`LFunc.ConcreteEvalRenames`).
+(`LFunc.ConcreteEvalRenames`), and with renaming operators by a renaming that keeps the names the
+evaluators compare (`LFunc.ConcreteEvalRenamesOps`; for every function of a factory,
+`Factory.ConcreteEvalRenamesOps`).
 -/
 
 namespace Lambda
@@ -73,6 +75,33 @@ public section
       (args : List (LExpr T.mono)) res,
       ceval md opTy args = some res →
       ceval md opTy (args.map (LExpr.relabelFvars ρ)) = some (res.relabelFvars ρ)
+
+/-! ### Renaming operators -/
+
+/-- `concreteEval` commutes with renaming operators: for every renaming `g` that leaves alone
+    each operator whose name `keep` admits, the evaluator gives the renamed result
+    (`LExpr.renameOps g`) on the renamed arguments. This is asked only of arguments and results
+    whose datatype values all name operators `keep` admits: evaluators compare datatype values
+    by the names of their operators, so renaming those names could change their answer. -/
+@[expose] def LFunc.ConcreteEvalRenamesOps {T : LExprParams} [Inhabited T.IDMeta]
+    (keep : String → Prop) (f : LFunc T) : Prop :=
+  ∀ ceval, f.concreteEval = some ceval →
+    ∀ (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta),
+    (∀ o ty, keep o.name → g o ty = o) →
+    ∀ md opTy (args : List (LExpr T.mono)) res,
+      (∀ e ∈ res :: args, ∀ c ∈ LExpr.getConsts e, ∀ n ∈ c.dataOps, keep n.1) →
+      ceval md opTy args = some res →
+      ceval md opTy (args.map (LExpr.renameOps g)) = some (res.renameOps g)
+
+/-- **Every concrete evaluator of `F` commutes with renaming operators**
+    (`LFunc.ConcreteEvalRenamesOps`) for every set `keep` of names that contains the name of
+    each function of `F`, so for every renaming that leaves the functions of `F` alone. An
+    evaluator may return an operator of `F` (an eliminator calls itself on a recursive
+    argument), which a renaming of the functions of `F` would change. -/
+@[expose] def Factory.ConcreteEvalRenamesOps {T : LExprParams} [Inhabited T.IDMeta]
+    (F : Factory T) : Prop :=
+  ∀ f ∈ F.toArray, ∀ keep : String → Prop,
+    (∀ c ∈ F.toArray, keep c.name.name) → f.ConcreteEvalRenamesOps keep
 
 /-! ### Interpretations read through a substitution
 

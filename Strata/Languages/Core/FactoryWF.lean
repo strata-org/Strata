@@ -22,8 +22,9 @@ import Strata.DL.Lambda.LExprWFProps
   This file contains the proof that the Strata Core Factory is well-formed
   (`Factory_wf`), that none of its functions is a
   constructor producing a Boolean (`Factory_constrsNotBool`), that its axioms are
-  closed (`Factory_axioms_closed`), and that its expressions name only its own functions
-  (`Factory_exprsClosed`, with `Factory_mem_of_mem_WFFactoryArray`).
+  closed (`Factory_axioms_closed`), that its expressions name only its own functions
+  (`Factory_exprsClosed`, with `Factory_mem_of_mem_WFFactoryArray`), and that the type variables
+  of its functions are their type parameters (`Factory_typeParamsScoped`).
 -/
 
 namespace Core
@@ -107,6 +108,35 @@ private theorem getOps_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
       simp only [beq_false_of_ne hn, Bool.false_eq_true, ↓reduceIte]
   | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.getOps]
 
+/-- Renaming the operator `k` into `o` keeps the annotations of the operators, renaming `k`. -/
+private theorem opAnnots_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
+    (m : ExprSourceLoc) :
+    (e.substOps (Strata.Util.HMap.ofList
+      [(k, fun ty => (.op m o ty : Expression.Expr))])).opAnnots =
+      e.opAnnots.map fun x => (if x.1.name == k.name then o else x.1, x.2) := by
+  unfold Lambda.LExpr.substOps
+  split
+  · rename_i h
+    have h1 := Strata.Util.HMap.find?_of_isEmpty _ k h
+    rw [Strata.Util.HMap.find?_ofList_findSome?] at h1
+    simp at h1
+  induction e with
+  | op m' x ty =>
+    have hf : (Strata.Util.HMap.ofList [(k, fun ty => (.op m o ty : Expression.Expr))]).find? x =
+        if k == x then some (fun ty => .op m o ty) else none := by
+      rw [Strata.Util.HMap.find?_ofList_findSome?]
+      by_cases hx : k = x
+      · subst hx; simp
+      · simpa [beq_false_of_ne hx] using hx
+    simp only [Lambda.LExpr.substOps.substOpsAux, hf]
+    by_cases hx : k = x
+    · subst hx
+      cases ty <;> simp [Lambda.LExpr.opAnnots]
+    · simp only [beq_false_of_ne hx, Bool.false_eq_true, ↓reduceIte]
+      have hn : x.name ≠ k.name := fun h => hx (by cases k; cases x; simp_all)
+      cases ty <;> simp [Lambda.LExpr.opAnnots, hn]
+  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.opAnnots]
+
 /-- Splits a check over the list `WFFactoryArray.toList` into one goal per built-in. -/
 local macro "split_per_builtin" : tactic => `(tactic| (
   simp only [WFFactoryArray, Array.toList_appendList, List.forall_mem_append]
@@ -185,5 +215,29 @@ public theorem Factory_exprsClosed : Lambda.Factory.ExprsClosed Factory := by
   have h := List.all_eq_true.mp (factory_exprsClosed_check w (Array.mem_toList_iff.mpr hw)) e he
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨fun o ho => hname _ (h.1 o ho), fun c hc d hd => hname _ (h.2 c hc d hd)⟩
+
+set_option maxHeartbeats 800000 in
+-- One goal per built-in (about 200).
+/-- The check behind `Factory_typeParamsScoped`, on every entry of the built-in array: each
+    type parameter of a built-in occurs in its signature, and each operator annotation of its
+    expressions mentions only its type parameters. -/
+private theorem factory_typeParamsScoped_check : ∀ w ∈ WFFactoryArray.toList,
+    (w.func.typeArgs.all fun a =>
+      (Lambda.LMonoTy.mkArrow' w.func.output w.func.inputs.values).freeVars.contains a) &&
+    ((Strata.DL.Util.Func.exprs w.func.toFunc).all fun e =>
+      e.opAnnots.all fun ot => ot.2.freeVars.all fun v => w.func.typeArgs.contains v) = true := by
+  split_per_builtin
+  all_goals decide_builtin [Strata.DL.Util.Func.exprs, opAnnots_substOps_rename]
+
+/-- **The type variables of the Core factory's functions are their type parameters**
+    (`Lambda.Factory.TypeParamsScoped`): each type parameter of a built-in occurs in its
+    signature, and each operator annotation in its body, axioms, preconditions and measure
+    mentions only its type parameters. Checked by the kernel on the built-in array. -/
+public theorem Factory_typeParamsScoped : Lambda.Factory.TypeParamsScoped Factory := by
+  intro f hf
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hf)
+  have h := factory_typeParamsScoped_check w (Array.mem_toList_iff.mpr hw)
+  simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq] at h
+  exact ⟨fun a ha => h.1 a ha, fun e he ot hot v hv => h.2 e he ot hot v hv⟩
 
 end Core

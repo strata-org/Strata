@@ -455,6 +455,16 @@ def Factory.callOfLFunc {GenericTy} (F : Factory T) (e : LExpr ⟨T, GenericTy�
   ∀ (n : String) (f : LFunc T), F[n]? = some f → ∀ e ∈ f.exprs,
     (∀ o ∈ e.getOps, o.name ∈ F) ∧ ∀ c ∈ e.getConsts, ∀ d ∈ c.dataOps, d.1 ∈ F
 
+/-- **The type variables of `F`'s functions are their type parameters**: each type parameter
+    of a function of `F` occurs in its signature, and each operator annotation in its
+    expressions (`LFunc.exprs`: body, axioms, preconditions and measure) mentions only its type
+    parameters. A use of a function is then instantiated at ground types whenever its
+    annotation is ground, and so are the uses inside a copy of a function at ground types. -/
+@[expose] def Factory.TypeParamsScoped (F : Factory T) : Prop :=
+  ∀ f ∈ F.toArray,
+    (∀ a ∈ f.typeArgs, a ∈ (LMonoTy.mkArrow' f.output f.inputs.values).freeVars) ∧
+    ∀ e ∈ f.exprs, ∀ ot ∈ e.opAnnots, ∀ v ∈ ot.2.freeVars, v ∈ f.typeArgs
+
 end Factory
 
 end -- public section

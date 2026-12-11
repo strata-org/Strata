@@ -14,6 +14,8 @@ import all Strata.DL.Imperative.Stmt
 import all Strata.Languages.Core.FactoryProps
 import all Strata.Languages.Core.Factory
 import all Strata.DL.Lambda.LExprTypeEnv
+import all Strata.Languages.Core.ProgramFact
+import all Strata.DL.Lambda.Factory
 
 /-! # Properties of program facts
 
@@ -63,7 +65,9 @@ Key results:
   program each of whose functions is one of a program it holds of: the lemma a phase that
   leaves functions alone proves those facts with.
 * `Program.TypesWellKindedAtDeclared.of` — `typesWellKinded` implies
-  `typesWellKindedAtDeclared`. -/
+  `typesWellKindedAtDeclared`.
+* `MonomorphizeFunctions.typeParamsScoped_iff` — `Lambda.Factory.TypeParamsScoped` is the factory
+  half of the Boolean checks `sigTypeArgsB` and `groundInstantiationsB`. -/
 
 namespace Core
 
@@ -456,6 +460,28 @@ theorem Program.TypesWellKindedAtDeclared.of {p : Program} (h : p.TypesWellKinde
     p.TypesWellKindedAtDeclared := by
   obtain ⟨ar, ⟨hb, hd, -⟩, hw⟩ := h
   exact ⟨ar, hb, hd, hw⟩
+
+namespace MonomorphizeFunctions
+
+open Lambda in
+/-- **The type parameters of a factory's functions scope their annotations exactly when the
+    factory passes the pass's Boolean checks**: `Lambda.Factory.TypeParamsScoped F` holds exactly
+    when every function of `F` has its type parameters in its signature (`sigVarsB`) and only
+    them in its annotations (`fnAnnotsWithin`), the factory halves of `sigTypeArgsB` and
+    `groundInstantiationsB`. -/
+theorem typeParamsScoped_iff (F : Lambda.Factory CoreLParams) :
+    F.TypeParamsScoped ↔
+      (F.toArray.toList.all sigVarsB && F.toArray.toList.all fnAnnotsWithin) = true := by
+  simp only [Lambda.Factory.TypeParamsScoped, sigVarsB, fnAnnotsWithin, opAnnotsWithin,
+    Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Array.mem_toList_iff, LFunc.exprs,
+    ListMap.values_eq_map_snd]
+  constructor
+  · intro h
+    exact ⟨fun f hf => (h f hf).1, fun f hf e he ot hot v hv => (h f hf).2 e he ot hot v hv⟩
+  · intro h f hf
+    exact ⟨(h.1 f hf), fun e he ot hot v hv => h.2 f hf e he ot hot v hv⟩
+
+end MonomorphizeFunctions
 
 end -- public section
 

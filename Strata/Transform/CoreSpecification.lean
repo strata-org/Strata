@@ -14,6 +14,8 @@ public import Strata.Languages.Core.Options
 public import Strata.Languages.Core.Verifier
 public import Strata.Languages.Core.Typing.Spec.TypingSpec
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
+public import Strata.DL.Lambda.ConcreteEvalSubstOpaque
+public import Strata.DL.Lambda.FactoryWF
 import all Strata.Languages.Core.Factory
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.FactoryWF
@@ -38,7 +40,7 @@ A pipeline phase keeps programs well typed (`PhasePreservesWellTypedWhen`) when 
 program the typing relation `TypeSpec.ProgramWellTyped` accepts, in a context whose functions are
 the factory of the state and which registers Core's built-in types, into one it accepts in the
 context with its functions replaced by the factory the phase leaves, with no variable in scope
-in either.
+in either. The factory of the state it starts and ends in is well formed (`StateFactoryWF`).
 -/
 
 namespace Core.Specification
@@ -102,19 +104,40 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
   /-- A CFG body is well formed to run from `ρ`. -/
   cfgBodyWF : ∀ cfg opq, proc.body = .cfg cfg opq → Core.Logic.CFGInitEnvWF params cfg ρ
 
+/-! ## The factory of a pipeline state -/
+
+/-- **The factory of a pipeline state is well formed**: each of its functions is well formed
+    (`Lambda.FactoryWF`), and, about the factory as a whole, it holds every function of
+    `Core.Factory` under its name (`holdsCore`), it is closed (`exprsClosed`: its functions
+    mention only its functions), its concrete evaluators commute with renaming operators
+    (`concreteEvalRenamesOps`), and the type parameters of its functions occur in their
+    signatures and are the only type variables of their annotations (`typeParamsScoped`). The
+    first three of these are about the factory as a whole (what it contains, what its functions
+    mention, the names a renaming keeps), so they are not facts of a function's `Lambda.LFuncWF`;
+    the last is a fact of each function that not every well-formed function has, so it is kept
+    out of `LFuncWF` too. A phase that adds functions to the factory keeps them: monomorphization
+    instantiates a function at ground types only, because the annotations it reads the
+    instantiations off are ground, and its copies keep the evaluator of the function they copy.
+    A phase that reads a model of its input as a model of its output with operators renamed
+    needs the renaming property. -/
+structure StateFactoryWF (F : Lambda.Factory CoreLParams) : Prop extends Lambda.FactoryWF F where
+  holdsCore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
+    F[nm]? = some f
+  exprsClosed : F.ExprsClosed
+  concreteEvalRenamesOps : F.ConcreteEvalRenamesOps
+  typeParamsScoped : F.TypeParamsScoped
+
 /-! ## Phases that keep programs well typed -/
 
 /-- **A phase keeps programs well typed under `Pre`**: every successful run of `phase` on a
     program `p` well typed (`TypeSpec.ProgramWellTyped`) in the context `C`, with no variable in
     scope (the empty scopes `[]`, those the type checker types a program in), with `Pre C p`,
     returns a program well typed in `C` with its functions replaced by the factory the run
-    leaves. The run starts from a state `s` whose
-    generator is well formed (`CoreGenState.WF`), so that it never draws a name twice, and whose
-    factory holds every function of `Core.Factory` under its name and is closed
-    (`Lambda.Factory.ExprsClosed`: its functions mention only its functions); the functions of `C`
-    are that factory, and `C` registers every type of `Core.KnownTypes` at its arity. The run
-    ends in a state `s'` with the same properties, so that the results of consecutive phases
-    compose, each phase starting from the factory the one before it left.
+    leaves. The run starts from a state `s` whose generator is well formed (`CoreGenState.WF`),
+    so that it never draws a name twice, and whose factory is well formed (`StateFactoryWF`); the
+    functions of `C` are that factory, and `C` registers every type of `Core.KnownTypes` at its
+    arity. The run ends in a state `s'` with the same properties, so that the results of
+    consecutive phases compose, each phase starting from the factory the one before it left.
 
     Only the functions of the context change, for a phase that adds functions to the factory of
     the state; a phase that leaves the factory alone types its output in `C`. Declarations a
@@ -129,22 +152,16 @@ structure ProcEnvWF (params : InitEnvWFParams) (proc : Procedure)
     `Core.initTyContext` extended by the caller's extra functions (`moreFns`) and starts the
     pipeline from `Core.Factory.addFactory moreFns`. With no extra functions both are
     `Core.Factory`, the case the `HoareAfter*` tests use; relating the two for other `moreFns` is
-    not done yet. For `Core.Factory` the premise that the factory is closed is
-    `Core.Factory_exprsClosed`. -/
+    not done yet. `Core.Factory` is well formed (`StateFactoryWF.core`). -/
 @[expose] def PhasePreservesWellTypedWhen
     (Pre : Lambda.LContext CoreLParams → Program → Prop) (phase : PipelinePhase) : Prop :=
   ∀ (C : Lambda.LContext CoreLParams) (p : Program)
     (s : Transform.CoreTransformState) (p' : Program) (s' : Transform.CoreTransformState),
-    s.genState.WF →
-    (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      s.factory[nm]? = some f) →
-    s.factory.ExprsClosed → C.functions = s.factory →
+    s.genState.WF → StateFactoryWF s.factory → C.functions = s.factory →
     Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes →
     Pre C p → TypeSpec.ProgramWellTyped C [] p → phase.Runs s p s' p' →
     TypeSpec.ProgramWellTyped { C with functions := s'.factory } [] p' ∧ s'.genState.WF ∧
-      (∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-        s'.factory[nm]? = some f) ∧
-      s'.factory.ExprsClosed
+      StateFactoryWF s'.factory
 
 /-! ## Preservation of contract triples by a pipeline phase -/
 

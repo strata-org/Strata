@@ -248,10 +248,11 @@ public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
       (fun _ p => ProgramFact.noCalls.holds p ∧
         ProgramFact.noPolymorphicProcedures.holds p ∧ ProgramFact.noPolymorphicLemmas.holds p)
       monomorphizeFunctionsPipelinePhase := by
-  rintro C p s p' s' hwf hcoreS hcl hSC hKT ⟨hnc, hpp, hpl⟩ hwt ⟨_, h⟩
-  obtain ⟨hwt', hgen, hcf, hcl'⟩ :=
-    pipelinePhase_wellTyped hcoreS hcl hSC hKT hnc hpp hpl Strata.Util.HMaps.find?_nil hwt h
-  exact ⟨hwt', hgen ▸ hwf, hcf, hcl'⟩
+  rintro C p s p' s' hwf hF hSC hKT ⟨hnc, hpp, hpl⟩ hwt ⟨_, h⟩
+  obtain ⟨hwt', hgen, hcf, hcl', hev', hfwf', hsc'⟩ :=
+    pipelinePhase_wellTyped hF.holdsCore hF.exprsClosed hF.concreteEvalRenamesOps
+      hF.toFactoryWF hF.typeParamsScoped hSC hKT hnc hpp hpl Strata.Util.HMaps.find?_nil hwt h
+  exact ⟨hwt', hgen ▸ hwf, ⟨hfwf', hcf, hcl', hev', hsc'⟩⟩
 
 /-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),
     under the conditions of `monomorphizeFunctionsPipelinePhase_preservesWellTyped`: its output
@@ -259,9 +260,8 @@ public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
 public theorem monomorphizeFunctionsPipelinePhase_progresses {C : LContext CoreLParams}
     {p p' : Program} {s s' : Transform.CoreTransformState}
     (hwf : s.genState.WF)
-    (hcoreS : ∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
-      s.factory[nm]? = some f)
-    (hcl : s.factory.ExprsClosed) (hSC : C.functions = s.factory)
+    (hF : Core.Specification.StateFactoryWF s.factory)
+    (hSC : C.functions = s.factory)
     (hK : KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnc : ProgramFact.noCalls.holds p)
     (hpp : ProgramFact.noPolymorphicProcedures.holds p)
@@ -269,7 +269,7 @@ public theorem monomorphizeFunctionsPipelinePhase_progresses {C : LContext CoreL
     (hwt : TypeSpec.ProgramWellTyped C [] p)
     (hrun : monomorphizeFunctionsPipelinePhase.Runs s p s' p') : p'.Progresses [] :=
   TypeSpec.ProgramWellTyped.progress (monomorphizeFunctionsPipelinePhase_preservesWellTyped C p
-    s p' s' hwf hcoreS hcl hSC hK ⟨hnc, hpp, hpl⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
+    s p' s' hwf hF hSC hK ⟨hnc, hpp, hpl⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
 
 end WellTyped
 

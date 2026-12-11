@@ -22,7 +22,11 @@ to the various substitution and decomposition operations on `LExpr`. These are
 factored out of `LExprEvalProps` so they can be reused independently of the
 evaluator. Also: the type of a constant has no free type variables
 (`LConst.ty_freeVars`), and the literals of a list of arguments (`LExpr.constArgs?`) do not
-depend on metadata (`LExpr.constArgs?_eraseMetadata`).
+depend on metadata (`LExpr.constArgs?_eraseMetadata`). Renaming operators leaves an expression
+unchanged when the renaming keeps its operators and those of its datatype values
+(`LExpr.renameOps_eq_self`, `LConst.renameData_eq_self`, `LExpr.renameOps_id`, with
+`dataRen_of_keep`), and keeps the literals of a list of arguments
+(`LExpr.constArgs?_renameOps`).
 -/
 
 namespace Lambda
@@ -757,6 +761,111 @@ theorem LExpr.constArgs?_relabelFvars {T : LExprParams}
   | [] => rfl
   | a :: rest => by
     cases a <;> simp [LExpr.constArgs?, LExpr.relabelFvars, LExpr.constArgs?_relabelFvars ρ rest]
+
+end
+
+/-! ### Renaming operators that a renaming keeps -/
+
+mutual
+/-- Renaming the datatype operators of a constant by `f` leaves it unchanged when `f` keeps the
+    name of each of them. -/
+theorem LConst.renameData_eq_self (f : String → LSort → String) :
+    ∀ c : LConst, (∀ n ∈ c.dataOps, f n.1 n.2 = n.1) → c.renameData f = c
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .boolConst _, _ => rfl
+  | .mapConst k v d ⟨es⟩, h => by
+    simp only [LConst.dataOps, List.mem_append] at h
+    simp only [LConst.renameData, LConst.renameData_eq_self f d fun n hn => h n (.inl hn),
+      LConst.renameDataEntries_eq_self f es fun n hn => h n (.inr hn)]
+  | .sequenceConst a ⟨es⟩, h => by
+    simp only [LConst.dataOps] at h
+    simp only [LConst.renameData, LConst.renameDataElems_eq_self f es h]
+  | .dataConst n as s ⟨es⟩, h => by
+    simp only [LConst.dataOps, List.mem_cons] at h
+    simp only [LConst.renameData, h _ (.inl rfl),
+      LConst.renameDataElems_eq_self f es fun m hm => h m (.inr hm)]
+/-- `LConst.renameData_eq_self` for map entries. -/
+theorem LConst.renameDataEntries_eq_self (f : String → LSort → String) :
+    ∀ es, (∀ n ∈ LConst.dataOpsEntries es, f n.1 n.2 = n.1) → LConst.renameDataEntries f es = es
+  | [], _ => rfl
+  | (a, b) :: rest, h => by
+    simp only [LConst.dataOpsEntries, List.mem_append] at h
+    simp only [LConst.renameDataEntries,
+      LConst.renameData_eq_self f a fun n hn => h n (.inl (.inl hn)),
+      LConst.renameData_eq_self f b fun n hn => h n (.inl (.inr hn)),
+      LConst.renameDataEntries_eq_self f rest fun n hn => h n (.inr hn)]
+/-- `LConst.renameData_eq_self` for lists of constants. -/
+theorem LConst.renameDataElems_eq_self (f : String → LSort → String) :
+    ∀ es, (∀ n ∈ LConst.dataOpsElems es, f n.1 n.2 = n.1) → LConst.renameDataElems f es = es
+  | [], _ => rfl
+  | a :: rest, h => by
+    simp only [LConst.dataOpsElems, List.mem_append] at h
+    simp only [LConst.renameDataElems, LConst.renameData_eq_self f a fun n hn => h n (.inl hn),
+      LConst.renameDataElems_eq_self f rest fun n hn => h n (.inr hn)]
+end
+
+section
+variable {T : LExprParams} [Inhabited T.IDMeta]
+  {g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {keep : String → Prop}
+
+/-- A renaming that keeps every operator named as `keep` admits keeps the name of every datatype
+    operator named so (`dataRen`). -/
+theorem dataRen_of_keep (hg : ∀ o ty, keep o.name → g o ty = o) {n : String} (hn : keep n)
+    (srt : LSort) : dataRen g n srt = n := by
+  simp only [dataRen, hg ⟨n, default⟩ _ hn]
+
+/-- **Renaming operators leaves an expression unchanged** when the renaming keeps each of its
+    operators and the operator of each datatype value in its constants. -/
+theorem LExpr.renameOps_eq_self (hg : ∀ o ty, keep o.name → g o ty = o) :
+    ∀ e : LExpr T.mono, (∀ o ∈ e.getOps, keep o.name) →
+      (∀ c ∈ e.getConsts, ∀ n ∈ c.dataOps, keep n.1) → e.renameOps g = e
+  | .const m c, _, hc => by
+    simp only [LExpr.renameOps,
+      LConst.renameData_eq_self _ c fun n hn =>
+        dataRen_of_keep hg (hc c (by simp [LExpr.getConsts]) n hn) n.2]
+  | .op m o ty, ho, _ => by
+    simp only [LExpr.renameOps, hg o ty (ho o (by simp [LExpr.getOps]))]
+  | .bvar _ _, _, _ | .fvar _ _ _, _, _ => rfl
+  | .abs m n ty b, ho, hc => by
+    simp only [LExpr.renameOps, LExpr.renameOps_eq_self hg b ho hc]
+  | .quant m k n ty tr b, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg tr (fun o h => ho o (.inl h)) (fun c h => hc c (.inl h)),
+      LExpr.renameOps_eq_self hg b (fun o h => ho o (.inr h)) (fun c h => hc c (.inr h))]
+  | .app m a b, ho, hc | .eq m a b, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg a (fun o h => ho o (.inl h)) (fun c h => hc c (.inl h)),
+      LExpr.renameOps_eq_self hg b (fun o h => ho o (.inr h)) (fun c h => hc c (.inr h))]
+  | .ite m c t f, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg c (fun o h => ho o (.inl (.inl h)))
+        (fun x h => hc x (.inl (.inl h))),
+      LExpr.renameOps_eq_self hg t (fun o h => ho o (.inl (.inr h)))
+        (fun x h => hc x (.inl (.inr h))),
+      LExpr.renameOps_eq_self hg f (fun o h => ho o (.inr h)) (fun x h => hc x (.inr h))]
+
+/-- Renaming every operator to itself leaves an expression unchanged. -/
+theorem LExpr.renameOps_id : ∀ e : LExpr T.mono, e.renameOps (fun o _ => o) = e := fun e =>
+  LExpr.renameOps_eq_self (keep := fun _ => True) (fun _ _ _ => rfl) e (fun _ _ => trivial)
+    (fun _ _ _ _ => trivial)
+
+/-- Renaming operators keeps which arguments are constants, and their constants, when the
+    renaming keeps the operator of every datatype value in them. -/
+theorem LExpr.constArgs?_renameOps (hg : ∀ o ty, keep o.name → g o ty = o) :
+    ∀ args : List (LExpr T.mono), (∀ a ∈ args, ∀ c ∈ a.getConsts, ∀ n ∈ c.dataOps, keep n.1) →
+      LExpr.constArgs? (args.map (LExpr.renameOps g)) = LExpr.constArgs? args
+  | [], _ => rfl
+  | a :: rest, h => by
+    have hrest := LExpr.constArgs?_renameOps hg rest fun x hx => h x (.tail _ hx)
+    cases a with
+    | const m c =>
+      have hc : (LExpr.const m c : LExpr T.mono).renameOps g = .const m c :=
+        LExpr.renameOps_eq_self hg _ (by simp [LExpr.getOps]) (h _ (.head _))
+      simp only [List.map_cons, hc, LExpr.constArgs?, hrest]
+    | _ => simp [LExpr.constArgs?, LExpr.renameOps]
 
 end
 

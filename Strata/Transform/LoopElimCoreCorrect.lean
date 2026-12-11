@@ -318,13 +318,13 @@ theorem loopElimPipelinePhase_preservesWellTyped :
       ∀ proc md ss opq, Decl.proc proc md ∈ p.decls → proc.body = .structured ss opq →
         ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
       loopElimPipelinePhase := by
-  intro C p s p' s' hwf hcoreS hcl hSC hKT hlab hwt hrun
+  intro C p s p' s' hwf hF hSC hKT hlab hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
-      C.functions[nm]? = some f := fun nm f h => hSC ▸ hcoreS nm f h
+      C.functions[nm]? = some f := fun nm f h => hSC ▸ hF.holdsCore nm f h
   have hfac := loopElimPipelinePhase_factory hwf hrun
   obtain ⟨c, taken, σ, out, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   obtain ⟨hrel, -, hwf'⟩ := loopElim_declBodyRel_blockRelSome (hg ▸ hwf) hle
-  refine ⟨?_, hwf', hfac ▸ hcoreS, hfac ▸ hcl⟩
+  refine ⟨?_, hwf', hfac ▸ hF⟩
   rw [hfac, ← hSC]
   refine TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
     fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_

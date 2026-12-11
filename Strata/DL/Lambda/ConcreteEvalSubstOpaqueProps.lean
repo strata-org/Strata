@@ -22,7 +22,9 @@ import Strata.DL.Lambda.LTyUnifyProps
 /-! ## Properties of evaluators and interpretations under opaque-type substitution
 
 `LExpr.DenotesAs` is reflexive and transitive and is kept by `ite`; a function without a concrete
-evaluator meets `LFunc.ConcreteEvalNatural` and `LFunc.ConcreteEvalRenames`. The properties of
+evaluator meets `LFunc.ConcreteEvalNatural`, `LFunc.ConcreteEvalRenames` and
+`LFunc.ConcreteEvalRenamesOps` (`LFunc.ConcreteEvalRenamesOps.of_none`), and the last depends only
+on the evaluator (`LFunc.ConcreteEvalRenamesOps.of_concreteEval_eq`). The properties of
 the syntactic substitution itself are with their definitions (`LSortProps`, `LExprProps`,
 `FactoryProps`, `TypeFactoryProps`, `LTyUnifyProps`).
 -/
@@ -45,6 +47,18 @@ theorem LFunc.ConcreteEvalNatural.of_none {T : LExprParams} {f : LFunc T}
 /-- A function without a concrete evaluator commutes with renaming free variables. -/
 theorem LFunc.ConcreteEvalRenames.of_none {T : LExprParams} {f : LFunc T}
     (h : f.concreteEval = none) : f.ConcreteEvalRenames := by
+  intro _ h'; rw [h] at h'; cases h'
+
+/-- Commuting with renaming operators is a property of the concrete evaluator alone. -/
+theorem LFunc.ConcreteEvalRenamesOps.of_concreteEval_eq {T : LExprParams} [Inhabited T.IDMeta]
+    {keep : String → Prop} {f f' : LFunc T} (he : f'.concreteEval = f.concreteEval)
+    (h : f.ConcreteEvalRenamesOps keep) : f'.ConcreteEvalRenamesOps keep :=
+  fun c hc => h c (he ▸ hc)
+
+/-- A function without a concrete evaluator commutes with renaming operators. -/
+theorem LFunc.ConcreteEvalRenamesOps.of_none {T : LExprParams} [Inhabited T.IDMeta]
+    {keep : String → Prop} {f : LFunc T} (h : f.concreteEval = none) :
+    f.ConcreteEvalRenamesOps keep := by
   intro _ h'; rw [h] at h'; cases h'
 
 /-- `LExpr.DenotesAs` composes. -/

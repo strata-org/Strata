@@ -28,7 +28,8 @@ holding on the builtin array holds on `Core.Factory`), and `mapConstFunc_eval_gr
 `seqEmptyFunc_eval_ground` (the evaluators that read the operator's type annotation evaluate
 only at a ground one), and `Factory_concreteEvalNatural` / `Factory_concreteEvalRenames`
 (every function of `Core.Factory` has a concrete evaluator that commutes with substituting
-sorts for opaque types and with renaming free variables), and `Factory_monoOpsCallMonoOps` /
+sorts for opaque types and with renaming free variables), `Factory_concreteEvalRenamesOps`
+(every evaluator commutes with renaming operators), and `Factory_monoOpsCallMonoOps` /
 `Factory_triggerMetaOps` (every operator of a built-in without type parameters names a built-in
 without type parameters, and the SMT-trigger meta-operators are built-ins without expressions). -/
 
@@ -295,6 +296,33 @@ theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.Concrete
       | exact polyLitOp_concreteEvalRenames
       | exact mapSelectFunc_concreteEvalRenames
   exact Factory_forall_of_WFFactoryArray hall
+
+/-- **Every concrete evaluator of `Core.Factory` commutes with renaming operators**
+    (`Lambda.Factory.ConcreteEvalRenamesOps`): each built-in function either has no evaluator or is
+    built by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or
+    `polyLitOp`, or is `select`. These read the literals of their arguments and return a literal
+    or an expression built from literals, so a renaming that keeps the operators of the datatype
+    values in them leaves their answer as it is. -/
+theorem Factory_concreteEvalRenamesOps : Core.Factory.ConcreteEvalRenamesOps := by
+  intro f hf keep _
+  have hall : ∀ wf ∈ WFFactoryArray.toList, wf.func.ConcreteEvalRenamesOps keep := by
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList, List.forall_mem_append]
+    repeat' apply And.intro
+    all_goals
+      repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+      exact List.forall_mem_nil _
+    all_goals
+      first
+      | exact LFunc.ConcreteEvalRenamesOps.of_none rfl
+      | exact binaryOp_concreteEvalRenamesOps
+      | exact heteroBinaryOp_concreteEvalRenamesOps
+      | exact ternaryOp_concreteEvalRenamesOps
+      | exact unaryOp_concreteEvalRenamesOps
+      | exact shortCircuitOp_concreteEvalRenamesOps
+      | exact polyLitOp_concreteEvalRenamesOps
+      | exact mapSelectFunc_concreteEvalRenamesOps
+  exact Factory_forall_of_WFFactoryArray hall f hf
 
 /-! ### Operators of the monomorphic built-ins -/
 

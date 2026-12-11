@@ -22,6 +22,7 @@ import all Strata.DL.Lambda.LConstData
 import Strata.Util.ListMapProps
 import all Strata.DL.Lambda.LTyProps
 import Strata.DL.Lambda.LTyMatchProps
+import Strata.DL.Lambda.LExprProps
 
 /-! # Renaming the operators of an expression
 
@@ -86,28 +87,6 @@ private theorem LConst.renameDataElems_wtArgs (f : String → LSort → String) 
   | s :: ss, a :: rest => by
     simp only [LConst.renameDataElems, LConst.wtArgs, (LConst.renameData_sort_wt f a).1,
       (LConst.renameData_sort_wt f a).2, LConst.renameDataElems_wtArgs f ss rest]
-end
-
-mutual
-/-- Renaming every datatype operator to itself leaves a constant unchanged. -/
-private theorem LConst.renameData_id : ∀ c : LConst, c.renameData (fun n _ => n) = c
-  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => rfl
-  | .mapConst k v d ⟨es⟩ => by
-    simp only [LConst.renameData, LConst.renameData_id d, LConst.renameDataEntries_id es]
-  | .sequenceConst a ⟨es⟩ => by simp only [LConst.renameData, LConst.renameDataElems_id es]
-  | .dataConst n as s ⟨es⟩ => by simp only [LConst.renameData, LConst.renameDataElems_id es]
-/-- `LConst.renameData_id` for map entries. -/
-private theorem LConst.renameDataEntries_id :
-    ∀ es, LConst.renameDataEntries (fun n _ => n) es = es
-  | [] => rfl
-  | (a, b) :: rest => by
-    simp only [LConst.renameDataEntries, LConst.renameData_id a, LConst.renameData_id b,
-      LConst.renameDataEntries_id rest]
-/-- `LConst.renameData_id` for lists of constants. -/
-private theorem LConst.renameDataElems_id : ∀ es, LConst.renameDataElems (fun n _ => n) es = es
-  | [] => rfl
-  | a :: rest => by
-    simp only [LConst.renameDataElems, LConst.renameData_id a, LConst.renameDataElems_id rest]
 end
 
 /-- Renaming datatype operators keeps a constant's type. -/
@@ -228,37 +207,10 @@ private theorem LConst.dataOpsElems_eq_nil :
       LConst.dataOpsElems_eq_nil rest h.2, List.append_nil]
 end
 
-mutual
 /-- Renaming the datatype operators of a constant holding no datatype value leaves it unchanged. -/
-private theorem LConst.renameData_of_hasData (f : String → LSort → String) :
-    ∀ c : LConst, c.hasData = false → c.renameData f = c
-  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
-  | .boolConst _, _ => rfl
-  | .mapConst k v d ⟨es⟩, h => by
-    simp only [LConst.hasData, Bool.or_eq_false_iff] at h
-    simp only [LConst.renameData, LConst.renameData_of_hasData f d h.1,
-      LConst.renameDataEntries_of_hasData f es h.2]
-  | .sequenceConst a ⟨es⟩, h => by
-    simp only [LConst.renameData,
-      LConst.renameDataElems_of_hasData f es (by simpa [LConst.hasData] using h)]
-  | .dataConst .., h => by simp [LConst.hasData] at h
-/-- `LConst.renameData_of_hasData` for map entries. -/
-private theorem LConst.renameDataEntries_of_hasData (f : String → LSort → String) :
-    ∀ es, LConst.hasDataEntries es = false → LConst.renameDataEntries f es = es
-  | [], _ => rfl
-  | (a, b) :: rest, h => by
-    simp only [LConst.hasDataEntries, Bool.or_eq_false_iff] at h
-    simp only [LConst.renameDataEntries, LConst.renameData_of_hasData f a h.1.1,
-      LConst.renameData_of_hasData f b h.1.2, LConst.renameDataEntries_of_hasData f rest h.2]
-/-- `LConst.renameData_of_hasData` for lists of constants. -/
-private theorem LConst.renameDataElems_of_hasData (f : String → LSort → String) :
-    ∀ es, LConst.hasDataElems es = false → LConst.renameDataElems f es = es
-  | [], _ => rfl
-  | a :: rest, h => by
-    simp only [LConst.hasDataElems, Bool.or_eq_false_iff] at h
-    simp only [LConst.renameDataElems, LConst.renameData_of_hasData f a h.1,
-      LConst.renameDataElems_of_hasData f rest h.2]
-end
+private theorem LConst.renameData_of_hasData (f : String → LSort → String) (c : LConst)
+    (h : c.hasData = false) : c.renameData f = c :=
+  LConst.renameData_eq_self f c (by simp [LConst.dataOps_eq_nil c h])
 
 /-- Rename every operator `o` annotated `ty` to `g o ty`, keeping metadata, annotations and
     constants. -/
@@ -306,28 +258,6 @@ theorem LExpr.renameOpNodes_eq_self
       LExpr.renameOpNodes_eq_self (e := f) (fun o ho => h o (by simp [LExpr.getOps, ho]))]
 
 variable [Inhabited T.IDMeta]
-
-/-- The name `g` renames the operator `n` of a datatype value of sort `srt` to: the name of `g`
-    applied to `n` at the type naming `srt`. -/
-@[expose] def dataRen
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (n : String) (srt : LSort) :
-    String :=
-  (g ⟨n, default⟩ (some srt.toMonoTy)).name
-
-/-- Rename every operator `o` annotated `ty` to `g o ty`, keeping metadata and
-    annotations, and the operator of every datatype value inside a constant by `dataRen g`. -/
-@[expose] def LExpr.renameOps
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    LExpr T.mono → LExpr T.mono
-  | .const m c => .const m (c.renameData (dataRen g))
-  | .op m o ty => .op m (g o ty) ty
-  | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x ty
-  | .abs m n ty e => .abs m n ty (renameOps g e)
-  | .quant m k n ty tr e => .quant m k n ty (renameOps g tr) (renameOps g e)
-  | .app m f a => .app m (renameOps g f) (renameOps g a)
-  | .ite m c t e => .ite m (renameOps g c) (renameOps g t) (renameOps g e)
-  | .eq m a b => .eq m (renameOps g a) (renameOps g b)
 
 /-- On an expression none of whose constants holds a datatype value (`LConst.hasData`),
     renaming the operator nodes is renaming every operator. -/
@@ -797,13 +727,5 @@ theorem opsConsistent_op_of_mono {T : LExprParams} {F : Factory T} {m : T.mono.b
     simp [hmono]
   rw [hts]
   simp only [Subst.empty]; exact (LMonoTy.subst_nil _).symm
-
-/-- Renaming every operator to itself leaves an expression unchanged. -/
-theorem LExpr.renameOps_id {T : LExprParams} [Inhabited T.IDMeta] :
-    ∀ e : LExpr T.mono, e.renameOps (fun o _ => o) = e := by
-  intro e
-  induction e with
-  | const m c => exact congrArg (LExpr.const m) (LConst.renameData_id c)
-  | _ => simp_all [LExpr.renameOps]
 
 end Lambda

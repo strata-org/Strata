@@ -170,8 +170,10 @@ the proofs.
 
 `PhasePreservesWellTypedWhen Pre phase` says that every successful run of the phase on a program
 that `TypeSpec.ProgramWellTyped` accepts in a context `C` with no variable in scope, with
-`Pre C p`, from a state with a well-formed generator and a closed factory
-(`Lambda.Factory.ExprsClosed`) that holds `Core.Factory` and is the function table of `C`, returns
+`Pre C p`, from a state with a well-formed generator and a well-formed factory
+(`StateFactoryWF`: its functions are well formed, it holds `Core.Factory`, it is closed, its
+evaluators commute with renaming operators, and its type parameters scope its annotations) that
+is the function table of `C`, returns
 a program accepted, with no variable in scope, in `C` with its functions replaced by the factory
 the run leaves, and ends in a state of the same kind, so the statements of consecutive phases
 compose. Declarations a phase adds, such as opaque types, are typed by `ProgramWellTyped` itself.
