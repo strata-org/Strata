@@ -862,25 +862,23 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
       match predefined with
       | some (op, retty, ctx) => .ok (op, retty, ctx, pending)
       | none => do
-      if (baseName == "select" || baseName == "update") && ctx.useArrayTheory then
-        .ok (.app (if baseName == "select" then Op.select else Op.store), smt_outty, ctx, pending)
-      -- The three membership-level set operations are exactly array operations on the
-      -- characteristic function, so they go straight to the theory instead of being declared
-      -- and axiomatized. `insert`/`remove` take two arguments where `store` takes three, so
-      -- the stored boolean is appended here.
+      -- Under the array theory, a function marked as SMT-LIB's array operation
+      -- (`FuncAttr.smtArrayOp`) is that operation on the array its map or set argument encodes
+      -- as, so it goes to the theory instead of being declared and axiomatized. `storeBool b`
+      -- takes two arguments where `store` takes three, so the stored Boolean is appended here.
+      -- Only Core's factory sets the mark, on the five map and set operations of
+      -- `AggregateTypesFactory`, and a monomorphized copy keeps it; the name of the function is
+      -- not read.
       --
-      -- The axioms for `Set.empty` and the binary operations reference `Set.contains`, which
-      -- also routes here, so they remain consistent with the native encoding.
-      else if baseName == "Set.contains" && ctx.useArrayTheory then
-        .ok (.app Op.select, smt_outty, ctx, pending)
-      else if (baseName == "Set.insert" || baseName == "Set.remove") && ctx.useArrayTheory then
-        let stored := Term.bool (baseName == "Set.insert")
-        .ok ((fun args ty => .app Op.store (args ++ [stored]) ty), smt_outty, ctx, pending)
-      -- A validity predicate or a conversion has no SMT encoding yet. Its arguments may all be
-      -- SMT-LIB strings (`str.ascii(s)`), so the type check above does not catch it, and
-      -- declaring it as an uninterpreted function without axioms would let the solver give it
-      -- any meaning: refuse it.
-      else if strExtraFuncNames.contains baseName then
+      -- The axioms for `Set.empty` and the binary set operations reference `Set.contains`,
+      -- which is marked, so they remain consistent with the array encoding.
+      match ctx.useArrayTheory, Strata.DL.Util.FuncAttr.findSmtArrayOp func.attr with
+      | true, some .select => .ok (.app Op.select, smt_outty, ctx, pending)
+      | true, some .store => .ok (.app Op.store, smt_outty, ctx, pending)
+      | true, some (.storeBool b) =>
+        .ok ((fun args ty => .app Op.store (args ++ [Term.bool b]) ty), smt_outty, ctx, pending)
+      | _, _ =>
+      if strExtraFuncNames.contains baseName then
         .error f!"SMT encoding: the string function {baseName} has no SMT encoding yet"
       else
         let formals := func.inputs.keys

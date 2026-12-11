@@ -17,6 +17,18 @@ Structured attributes for controlling partial evaluator behavior
 
 namespace Strata.DL.Util
 
+/-- An operation of SMT-LIB's theory of arrays (`ArraysEx`) that a function of two or three
+    arguments stands for. -/
+inductive SmtArrayOp where
+  /-- `select a i`, the value of array `a` at index `i`. -/
+  | select
+  /-- `store a i v`, array `a` with index `i` set to `v`. -/
+  | store
+  /-- `store a i b` for the fixed Boolean `b`, for a function of `a` and `i` only: the set `a`
+      with `i`'s membership set to `b`. -/
+  | storeBool (b : Bool)
+  deriving DecidableEq, Repr, Inhabited, BEq
+
 /-- Attributes for functions that control partial evaluator behavior. -/
 inductive FuncAttr where
   /-- Always inline the function body when called. -/
@@ -40,6 +52,13 @@ inductive FuncAttr where
       attribute is what identifies a copy, never its name, since a user function can be named
       like one; only monomorphization sets it, and Core's syntax cannot state it. -/
   | monoCopyOf (base : String)
+  /-- The function means SMT-LIB's array operation `op` on the function a map denotes or the
+      predicate a set denotes, so under the array theory the SMT encoder encodes it as `op`.
+      Core's evaluator and transforms do not read it; a monomorphized copy keeps it. The
+      attribute is what identifies such a function, never its name; only Core's factory sets
+      it, and Core's syntax cannot state it. The meaning it claims is stated, and proved for
+      Core's concrete interpretation, by `Core.ArrayOpsAsSMTLIB`. -/
+  | smtArrayOp (op : SmtArrayOp)
   deriving DecidableEq, Repr, Inhabited, BEq
 
 open Std (ToFormat Format format)
@@ -53,6 +72,9 @@ instance : ToFormat FuncAttr where
     | .inlineIfAllValues => "inlineIfAllValues"
     | .shortCircuit => "shortCircuit"
     | .monoCopyOf base => f!"monoCopyOf {base}"
+    | .smtArrayOp .select => "smtArrayOp select"
+    | .smtArrayOp .store => "smtArrayOp store"
+    | .smtArrayOp (.storeBool b) => f!"smtArrayOp store {b}"
 
 instance : ToFormat (Array FuncAttr) where
   format attrs := Format.joinSep (attrs.toList.map format) ", "
@@ -81,9 +103,18 @@ def FuncAttr.hasInlineIfAllValues (attrs : Array FuncAttr) : Bool :=
 def FuncAttr.findMonoCopyOf (attrs : Array FuncAttr) : Option String :=
   attrs.findSome? fun | .monoCopyOf base => some base | _ => none
 
+/-- `op` if these attributes carry `smtArrayOp op`. -/
+def FuncAttr.findSmtArrayOp (attrs : Array FuncAttr) : Option SmtArrayOp :=
+  attrs.findSome? fun | .smtArrayOp op => some op | _ => none
+
 /-- These attributes without `monoCopyOf`. -/
 def FuncAttr.withoutMonoCopyOf (attrs : Array FuncAttr) : Array FuncAttr :=
   attrs.filter fun | .monoCopyOf _ => false | _ => true
+
+/-- These attributes without the marks only Core's factory and monomorphization set
+    (`monoCopyOf`, `smtArrayOp`). -/
+def FuncAttr.withoutFactoryMarks (attrs : Array FuncAttr) : Array FuncAttr :=
+  attrs.filter fun | .monoCopyOf _ | .smtArrayOp _ => false | _ => true
 
 end Strata.DL.Util
 end

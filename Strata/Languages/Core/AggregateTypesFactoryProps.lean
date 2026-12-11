@@ -345,10 +345,10 @@ types (`LFunc.ConcreteEvalNatural`).
 /-- A `polyLitOp` whose literal evaluator commutes with substituting sorts for opaque types
     (`LitEvalSubstOpaque`) has a natural concrete evaluator. -/
 theorem polyLitOp_concreteEvalNatural {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
     (h_subst : LitEvalSubstOpaque (inputs.map Prod.snd) output eval) :
-    (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.ConcreteEvalNatural := by
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup h_ta_nodup
+      h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalNatural := by
   intro ceval h σ hσ _ md opTy args res ⟨S, hop, htyped⟩ hkept heval
   simp only [polyLitOp, Option.some.injEq] at h; subst h
   have hop' : opTy = some (LMonoTy.mkArrow' (LMonoTy.subst S output)
@@ -1178,9 +1178,10 @@ literals, so they commute with renaming free variables (`LFunc.ConcreteEvalRenam
 
 /-- A `polyLitOp` evaluator gives the same answer on renamed arguments. -/
 theorem polyLitOp_eval_relabelFvars {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
-    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
     (ρ : Identifier Unit → Option LMonoTy → Identifier Unit) (md : CoreExprMetadata)
     (opTy : Option LMonoTy) (args : List Expression.Expr) :
     ceval md opTy (args.map (LExpr.relabelFvars ρ)) = ceval md opTy args := by
@@ -1189,9 +1190,10 @@ theorem polyLitOp_eval_relabelFvars {n typeArgs inputs output eval axioms precon
 
 /-- A `polyLitOp` evaluator returns a literal. -/
 theorem polyLitOp_eval_const {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
-    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
     {md : CoreExprMetadata} {opTy : Option LMonoTy} {args : List Expression.Expr}
     {res : Expression.Expr} (heval : ceval md opTy args = some res) :
     ∃ c, res = .const md c := by
@@ -1206,9 +1208,9 @@ theorem polyLitOp_eval_const {n typeArgs inputs output eval axioms preconditions
 
 /-- A `polyLitOp` evaluator commutes with renaming free variables. -/
 theorem polyLitOp_concreteEvalRenames {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} :
-    (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.ConcreteEvalRenames := by
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} :
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup h_ta_nodup
+      h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalRenames := by
   intro ceval h ρ md opTy args res heval
   rw [polyLitOp_eval_relabelFvars h, heval]
   obtain ⟨c, rfl⟩ := polyLitOp_eval_const h heval
@@ -1262,9 +1264,9 @@ renaming that keeps the operators of the datatype values in them
 /-- A `polyLitOp` evaluator gives the same answer on arguments with renamed operators, when the
     renaming keeps the operator of every datatype value in them. -/
 theorem polyLitOp_eval_renameOps {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
-    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
     {g : Identifier Unit → Option LMonoTy → Identifier Unit} {keep : String → Prop}
     (hg : ∀ o ty, keep o.name → g o ty = o) (md : CoreExprMetadata) (opTy : Option LMonoTy)
     {args : List Expression.Expr}
@@ -1275,9 +1277,9 @@ theorem polyLitOp_eval_renameOps {n typeArgs inputs output eval axioms precondit
 
 /-- A `polyLitOp` evaluator commutes with renaming operators. -/
 theorem polyLitOp_concreteEvalRenamesOps {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {keep : String → Prop} :
-    (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.ConcreteEvalRenamesOps keep := by
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {keep : String → Prop} :
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalRenamesOps keep := by
   intro ceval h g hg md opTy args res hk heval
   obtain ⟨c, rfl⟩ := polyLitOp_eval_const h heval
   rw [polyLitOp_eval_renameOps h hg md opTy fun a ha => hk a (.tail _ ha), heval,

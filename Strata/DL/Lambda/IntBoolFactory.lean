@@ -192,14 +192,15 @@ instance (n : Nat) : LambdaLeanType (.bitvec n) (BitVec n) where
 
 These build well-formed `WFLFunc`s that have no `concreteEval` or `body`. -/
 
-/-- General polymorphic unevaluated function with optional axioms and
-    preconditions. Handles any arity and any number of type arguments. -/
+/-- General polymorphic unevaluated function with optional axioms, preconditions and
+    attributes. Handles any arity and any number of type arguments. -/
 @[inline]
 def polyUneval (n : T.Identifier) (typeArgs : List String)
     (inputs : List (T.Identifier × LMonoTy)) (output : LMonoTy)
     (axioms : List (LExpr T.mono) := [])
     (preconditions :
       List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
+    (attr : Array Strata.DL.Util.FuncAttr := #[])
     (h_nodup : List.Nodup (inputs.map (·.1.name)) := by first | decide | grind)
     (h_ta_nodup : List.Nodup typeArgs := by grind)
     (h_inputs : ∀ ty, ty ∈ ListMap.values inputs →
@@ -212,7 +213,7 @@ def polyUneval (n : T.Identifier) (typeArgs : List String)
     (h_ta_no_gen : ∀ ta, ta ∈ typeArgs → ¬ (genTyPrefix.toList.isPrefixOf ta.toList = true)
       := by first | decide | grind) : WFLFunc T :=
   ⟨{ name := n, typeArgs := typeArgs, inputs := inputs, output := output,
-     axioms := axioms, preconditions := preconditions }, {
+     axioms := axioms, preconditions := preconditions, attr := attr }, {
     arg_nodup := h_nodup
     concreteEval_argmatch := by intro fn _ _ _ _ hfn; simp at hfn
     body_or_concreteEval := by simp

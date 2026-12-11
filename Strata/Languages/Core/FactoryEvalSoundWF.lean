@@ -185,12 +185,13 @@ private theorem shortCircuitOp_shape {n : CoreLParams.Identifier} {absorb decide
 open Lambda in
 /-- A `polyLitOp` evaluator returns a well-typed constant of the result type of the operator's
     type annotation; it is not a short-circuit function. -/
-private theorem polyLitOp_shape {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+private theorem polyLitOp_shape {n : CoreLParams.Identifier}
+    {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} :
-    EvalShape (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func ∧
-      SCShape (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func := by
+    EvalShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ∧
+      SCShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func := by
   refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => by
-    simp [Strata.DL.Util.FuncAttr.hasShortCircuit, polyLitOp] at h⟩
+    simp [polyLitOp, hat] at h⟩
   cases hce
   simp only at h
   split at h
@@ -437,10 +438,11 @@ open Lambda in
 /-- A `polyLitOp` evaluator keeps `ctorsIn` when its literal evaluator does
     (`AggregateLitEval.KeepsCtorsIn`): it returns the literal that evaluator builds from the
     argument literals. -/
-private theorem polyLitOp_keepsCtorsIn {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+private theorem polyLitOp_keepsCtorsIn {n : CoreLParams.Identifier}
+    {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} (hev : AggregateLitEval.KeepsCtorsIn ev) :
     Lambda.LFunc.EvalKeepsCtorsIn
-      (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func := by
+      (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func := by
   intro G ceval hce md opTy args r h hargs
   cases hce
   simp only at h

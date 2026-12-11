@@ -9266,10 +9266,12 @@ def verifyPipeline (program : Program)
       (PipelineContext.create (outputMode := mode) : BaseIO _)
   let profile := pctx.outputMode.showsProfiling
 
-  -- Only monomorphization marks a function as a copy (`FuncAttr.monoCopyOf`), so a mark on a
-  -- function the caller supplies is dropped, as `Env.addFactoryFunc` drops it from a program's.
+  -- Only monomorphization marks a function as a copy (`FuncAttr.monoCopyOf`), and only Core's
+  -- factory marks a function as an SMT-LIB array operation (`FuncAttr.smtArrayOp`), so these
+  -- marks on a function the caller supplies are dropped, as `Env.addFactoryFunc` drops them
+  -- from a program's.
   let moreFns := Lambda.Factory.ofArray (moreFns.toArray.map fun f =>
-    { f with attr := Strata.DL.Util.FuncAttr.withoutMonoCopyOf f.attr })
+    { f with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks f.attr })
   let factory ← EIO.ofExcept (Core.Factory.addFactory moreFns)
   -- The transforms that run, the phases that adjust solver results and the
   -- back-links that reconstruct counterexamples all come from the validated

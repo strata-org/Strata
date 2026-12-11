@@ -89,6 +89,7 @@ instance : ToExpr (LExpr Core.CoreLParams.mono) where
   toTypeExpr := private mkApp (mkConst ``LExpr) coreParamsE
   toExpr := private exprToExpr
 
+deriving instance ToExpr for Strata.DL.Util.SmtArrayOp
 deriving instance ToExpr for Strata.DL.Util.FuncAttr
 deriving instance ToExpr for Strata.DL.Util.FuncPrecondition
 deriving instance ToExpr for Strata.DL.Util.Func

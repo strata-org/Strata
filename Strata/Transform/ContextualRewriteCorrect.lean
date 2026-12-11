@@ -117,10 +117,11 @@ proved here.
     original by record updates that keep `isConstr` (a field of `Lambda.Func`), taking the
     original's evaluator by name (`MonomorphizeFunctions.updateFactory`). `instances` relies
     on these marks being unforgeable: a mark on any other function is dropped before the
-    theories read it, with `FuncAttr.withoutMonoCopyOf`: on the functions the program
-    declares, by the phase (`withoutCopyMarks`, which `Env.ofProgram` applies) and by type
-    checking (`Core.Env.addFactoryFunc`); on the functions a caller of `Core.verifyPipeline`
-    supplies (its `moreFns`), by `verifyPipeline` before it adds them to the factory. A
+    theories read it: on the functions the program declares, by the phase
+    (`withoutCopyMarks`, which `Env.ofProgram` applies, with `FuncAttr.withoutMonoCopyOf`) and
+    by type checking (`Core.Env.addFactoryFunc`, with `FuncAttr.withoutFactoryMarks`); on the
+    functions a caller of `Core.verifyPipeline` supplies (its `moreFns`), by `verifyPipeline`
+    before it adds them to the factory, with `FuncAttr.withoutFactoryMarks`. A
     declaration named like a copy, which a pipeline that skips monomorphization can keep, is
     read by its own name. A proof needs that type checking rejects declarations named like
     generated functions and that monomorphization keeps the evaluator and `isConstr` of what

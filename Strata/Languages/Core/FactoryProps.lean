@@ -201,9 +201,11 @@ private theorem AggregateLitEval.seqEmpty_ground {ty : Option LMonoTy} {cs : Lis
 
 /-- A `polyLitOp` evaluator returns a result only where its literal evaluator does, at the
     same annotation. -/
-private theorem polyLitOp_eval_some {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+private theorem polyLitOp_eval_some {n : CoreLParams.Identifier}
+    {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} {ceval : ConcreteEval CoreLParams}
-    (hce : (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
     {md : CoreLParams.Metadata} {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)}
     {r : LExpr CoreLParams.mono} (h : ceval md ty args = some r) :

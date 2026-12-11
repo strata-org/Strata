@@ -1498,14 +1498,15 @@ private theorem opInterp_lit {name : String} {func : LFunc T}
 /-- `concreteEval` consistency of a `polyLitOp`-built function whose evaluator is sound. -/
 private theorem litOp_consistent {n : T.Identifier} {typeArgs : List String}
     {inputs : List (T.Identifier × LMonoTy)} {output : LMonoTy}
-    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre h1 h2 h3 h4 h5 h6}
+    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre atr hat h1 h2 h3 h4 h5 h6}
     (hsound : AggregateLitEvalSound n.name (inputs.map Prod.snd) output ev)
     {ceval : ConcreteEval T}
-    (hce : (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
     (hop : opInterp n.name = axiomOp n.name) :
     LFunc.InterpConsistentEval tcInterp opInterp F
-      (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func ceval := by
+      (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ceval := by
   injection hce with hce
   subst hce
   intro vt fv md S args res
