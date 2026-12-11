@@ -15,6 +15,12 @@ import all Strata.DL.Imperative.Stmt
 import all Strata.DL.Imperative.StmtSemanticsProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.LExprRenameOps
+import Strata.Languages.Core.StatementProps
+import Strata.Languages.Core.Typing.Soundness.StatementInitTys
+import all Strata.Languages.Core.ProcedureTypeProps
+import all Strata.Languages.Core.Procedure
+import all Strata.Languages.Core.Statement
 
 /-! # Lowering and preservation of the Core initial-environment conditions
 
@@ -38,6 +44,10 @@ state its rules directly over `EventLang.core` / `EventLang.coreBlock`.
 The file also shows that a run of `EventLang.coreBlock` from a configuration without calls
 (`CallFree`) is a run over `EvalE` and back (`star_evalE`, `star_core`), which never looks up a
 procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it.
+
+Renaming the operators of a statement list or of a CFG keeps its entry condition, at parameters
+that declare the names the operators are renamed to (`blockInitEnvWF_renameOpNodes`,
+`cfgInitEnvWF_renameOpNodes`).
 
 ## Two facts do the work
 
@@ -732,6 +742,379 @@ theorem star_core (π : String → Option Procedure) {c c' : Config Expression C
   | _ => constructor <;> assumption
 
 end CallFree
+
+/-! ## Renaming operators keeps the entry gate -/
+
+section GateRename
+
+open Lambda Imperative
+
+/-- Renaming the operator nodes keeps the free variables. -/
+private theorem getFvars_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (e : Expression.Expr) :
+    HasFvars.getFvars (P := Expression) (e.renameOpNodes g) =
+      HasFvars.getFvars (P := Expression) e :=
+  LExpr.getVars_renameOpNodes g e
+
+/-- Renaming the operator nodes keeps the annotated free variables. -/
+private theorem getTypedFvars_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (e : Expression.Expr) :
+    HasFvars.getTypedFvars (P := Expression) (e.renameOpNodes g) =
+      HasFvars.getTypedFvars (P := Expression) e := by
+  show Expression.typedFvars _ = Expression.typedFvars _
+  simp only [Expression.typedFvars, LExpr.freeVars_renameOpNodes]
+
+/-- Every operator of a renamed expression is declared when every operator of the expression
+    is declared, for declarations related by the renaming. -/
+private theorem getOps_ren {g : CoreIdent → Option LMonoTy → CoreIdent} {d d' : CoreIdent → Bool}
+    (hd : ∀ o ty, d o = Bool.true → d' (g o ty) = Bool.true) {e : Expression.Expr}
+    (h : ∀ o ∈ HasOps.getOps (P := Expression) e, d o = Bool.true) :
+    ∀ o ∈ HasOps.getOps (P := Expression) (e.renameOpNodes g), d' o = Bool.true := by
+  intro o' ho'
+  obtain ⟨o, ho, oty, -, rfl⟩ := LExpr.mem_getOps_renameOpNodes (T := CoreLParams) g ho'
+  exact hd o oty (h o ho)
+
+/-- Annotating the free variables commutes with renaming the operator nodes. -/
+private theorem annotateFvars_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (ann : CoreIdent → Option LMonoTy) (e : Expression.Expr) :
+    (e.renameOpNodes g).annotateFvars ann = (e.annotateFvars ann).renameOpNodes g := by
+  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.annotateFvars]
+
+/-- Renaming the operator nodes keeps the typing of the annotations. -/
+private theorem annotationTyping_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (e : Expression.Expr) :
+    Expression.annotationTyping (e.renameOpNodes g) = Expression.annotationTyping e := by
+  unfold Expression.annotationTyping
+  rw [LExpr.freeVars_renameOpNodes]
+
+/-- Renaming the operator nodes keeps a Core typing. -/
+private theorem hasType_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    {Γ : VarTyping Expression} {e : Expression.Expr} {ty : Expression.Ty}
+    (h : Expression.HasType Γ e ty) : Expression.HasType Γ (e.renameOpNodes g) ty := by
+  obtain ⟨τ, h1, h2, h3, h4⟩ := h
+  refine ⟨τ, h1, h2, by rwa [LExpr.getVars_renameOpNodes], ?_⟩
+  rw [annotateFvars_ren]
+  exact LExpr.HasTypeA_renameOpNodes g h4
+
+/-- Renaming the operator nodes of a command keeps the variables it reads, modifies and
+    defines. -/
+private theorem cmd_vars_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (c : Command) :
+    HasVarsImp.readVars (P := Expression) (Command.mapExpr (·.renameOpNodes g) c) =
+        HasVarsImp.readVars (P := Expression) c ∧
+      HasVarsImp.modifiedVars (P := Expression) (Command.mapExpr (·.renameOpNodes g) c) =
+        HasVarsImp.modifiedVars (P := Expression) c ∧
+      ∀ b, HasVarsImp.definedVars (P := Expression) (Command.mapExpr (·.renameOpNodes g) c) b =
+        HasVarsImp.definedVars (P := Expression) c b := by
+  rw [Command.mapExpr_eq_mapCmdWith]
+  exact ⟨Command.readVars_mapCmdWith id (getFvars_ren g) c,
+    Command.modifiedVars_mapCmdWith _ id c, fun _ => Command.definedVars_mapCmdWith _ id c⟩
+
+/-- Renaming the operator nodes of a command keeps its annotated reads and typed
+    definitions. -/
+private theorem cmd_typed_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (c : Command) :
+    HasTypedVarsImp.typedReadVars (P := Expression) (Command.mapExpr (·.renameOpNodes g) c) =
+        HasTypedVarsImp.typedReadVars (P := Expression) c ∧
+      HasTypedVarsImp.typedDefinedVars (P := Expression)
+          (Command.mapExpr (·.renameOpNodes g) c) =
+        HasTypedVarsImp.typedDefinedVars (P := Expression) c := by
+  cases c with
+  | cmd cc =>
+    cases cc <;> (try cases ‹ExprOrNondet Expression›) <;>
+      simp [Command.mapExpr, HasTypedVarsImp.typedReadVars, HasTypedVarsImp.typedDefinedVars,
+        CmdExt.typedReadVars, CmdExt.typedDefinedVars, Cmd.getTypedVars, Cmd.typedDefinedVars,
+        ExprOrNondet.getTypedVars, getTypedFvars_ren]
+  | call pname tyArgs args md =>
+    refine ⟨?_, rfl⟩
+    simp only [Command.mapExpr, HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars]
+    induction args with
+    | nil => rfl
+    | cons a as ih =>
+      cases a <;> simp_all [Calls.getInputExprs, CallArg.mapInput, getTypedFvars_ren]
+
+/-- The input expressions of a call with its operators renamed are the renamed input
+    expressions. -/
+private theorem getInputExprs_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (args : List (CallArg Expression)) :
+    Calls.getInputExprs
+        (args.map (CallArg.mapInput fun e : Expression.Expr => e.renameOpNodes g)) =
+      (Calls.getInputExprs args).map fun e : Expression.Expr => e.renameOpNodes g := by
+  simp only [Calls.getInputExprs, List.filterMap_map, List.map_filterMap]
+  congr 1
+  funext a
+  cases a <;> rfl
+
+/-- Renaming the operator nodes of a command keeps its operators declared. -/
+private theorem cmd_ops_ren {g : CoreIdent → Option LMonoTy → CoreIdent} {d d' : CoreIdent → Bool}
+    (hd : ∀ o ty, d o = Bool.true → d' (g o ty) = Bool.true) (c : Command)
+    (h : (HasOpsImp.getOps (P := Expression) c).all d = Bool.true) :
+    (HasOpsImp.getOps (P := Expression) (Command.mapExpr (·.renameOpNodes g) c)).all d' =
+      Bool.true := by
+  cases c with
+  | cmd cc =>
+    cases cc <;> (try cases ‹ExprOrNondet Expression›) <;>
+      simp only [Command.mapExpr, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps, List.all_eq_true]
+        at h ⊢ <;>
+      first | exact getOps_ren hd h | simp
+  | call pname tyArgs args md =>
+    simp only [Command.mapExpr, HasOpsImp.getOps, CmdExt.getOps, List.all_eq_true,
+      getInputExprs_ren, List.mem_flatMap, List.mem_map] at h ⊢
+    rintro o ⟨_, ⟨e, he, rfl⟩, ho⟩
+    exact getOps_ren hd (fun o ho => h o ⟨e, he, ho⟩) o ho
+
+/-- Every operator of a renamed expression passes the Boolean check `d'` when every operator of
+    the expression passes `d`, for checks related by the renaming. -/
+private theorem getOps_all_ren {g : CoreIdent → Option LMonoTy → CoreIdent}
+    {d d' : CoreIdent → Bool} (hd : ∀ o ty, d o = Bool.true → d' (g o ty) = Bool.true)
+    {e : Expression.Expr} (h : (HasOps.getOps (P := Expression) e).all d = Bool.true) :
+    (HasOps.getOps (P := Expression) (e.renameOpNodes g)).all d' = Bool.true := by
+  rw [List.all_eq_true] at h ⊢
+  exact getOps_ren hd h
+
+/-- Renaming the operator nodes of loop invariants keeps their free variables. -/
+private theorem invVars_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (inv : List (String × Expression.Expr)) :
+    ((inv.map fun x => (x.1, x.2.renameOpNodes g)).flatMap
+        fun lp => HasFvars.getFvars (P := Expression) lp.2) =
+      inv.flatMap fun lp => HasFvars.getFvars (P := Expression) lp.2 := by
+  induction inv with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.map_cons, List.flatMap_cons, getFvars_ren, ih]
+
+/-- Renaming the operator nodes of loop invariants keeps their operators declared. -/
+private theorem invOps_ren {g : CoreIdent → Option LMonoTy → CoreIdent}
+    {d d' : CoreIdent → Bool} (hd : ∀ o ty, d o = Bool.true → d' (g o ty) = Bool.true)
+    (inv : List (String × Expression.Expr))
+    (h : (inv.flatMap fun lp => HasOps.getOps (P := Expression) lp.2).all d = Bool.true) :
+    ((inv.map fun x => (x.1, x.2.renameOpNodes g)).flatMap
+        fun lp => HasOps.getOps (P := Expression) lp.2).all d' = Bool.true := by
+  induction inv with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.map_cons, List.flatMap_cons, List.all_append, Bool.and_eq_true] at h ⊢
+    exact ⟨getOps_all_ren hd h.1, ih h.2⟩
+
+/-- Renaming the operator nodes of a statement keeps the variables it defines. -/
+private theorem stmt_definedVars_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (s : Statement)
+    (b : Bool) :
+    Stmt.definedVars (Stmt.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) s) b =
+      Stmt.definedVars s b := by
+  have h := Block.definedVars_mapExpr_mapCmdWith (fun e : Expression.Expr => e.renameOpNodes g)
+    id [s] b
+  rw [← funext (Command.mapExpr_eq_mapCmdWith _)] at h
+  simpa [Block.mapExpr, Block.definedVars] using h
+
+/-- Renaming the operator nodes of a list maps its loop measures. -/
+private theorem measures_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (ss : List Statement) :
+    Block.measures (Block.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) ss) =
+      (Block.measures ss).map fun e : Expression.Expr => e.renameOpNodes g := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      Stmt.measures (Stmt.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) s) =
+      (Stmt.measures s).map fun e : Expression.Expr => e.renameOpNodes g) <;>
+    (try cases ‹Option Expression.Expr›) <;>
+    simp_all [Stmt.mapExpr, Block.mapExpr, Stmt.measures, Block.measures]
+
+/-- Renaming the operator nodes of a list keeps its annotations well typed. -/
+private theorem fvarTypes_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (ss : List Statement) :
+    ∀ Γ : VarTyping Expression, Block.fvarTypesWellAnnotated Γ ss →
+      Block.fvarTypesWellAnnotated Γ (Block.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) ss) := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      ∀ Γ : VarTyping Expression, Stmt.fvarTypesWellAnnotated Γ s →
+      Stmt.fvarTypesWellAnnotated Γ (Stmt.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) s)) with
+  | case1 c Γ h =>
+    simp only [Stmt.mapExpr, Stmt.fvarTypesWellAnnotated, (cmd_typed_ren g c).1] at h ⊢
+    exact h
+  | case9 s rest ih1 ih2 =>
+    intro Γ h
+    simp only [Block.mapExpr, Block.fvarTypesWellAnnotated] at h ⊢
+    refine ⟨ih1 Γ h.1, ?_⟩
+    have ht : Stmt.typedDefinedVars (Stmt.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) s) =
+        Stmt.typedDefinedVars s := by
+      cases s <;> (try cases ‹ExprOrNondet Expression›) <;>
+        simp [Stmt.mapExpr, Stmt.typedDefinedVars, (cmd_typed_ren g _).2]
+    rw [ht]
+    exact ih2 _ h.2
+  | _ =>
+    (try cases ‹Option Expression.Expr›) <;>
+    simp_all [Stmt.mapExpr, Block.mapExpr, Stmt.fvarTypesWellAnnotated,
+      Block.fvarTypesWellAnnotated, ExprOrNondet.getTypedVars, getTypedFvars_ren, List.flatMap_map]
+
+/-- Renaming the operator nodes of a list keeps it def-use well formed, at declarations related
+    by the renaming. -/
+private theorem defUse_ren {g : CoreIdent → Option LMonoTy → CoreIdent} {d d' : CoreIdent → Bool}
+    (hd : ∀ o ty, d o = Bool.true → d' (g o ty) = Bool.true) (ss : List Statement) :
+    ∀ D : CoreIdent → Bool, Block.defUseWellFormed D d ss = Bool.true →
+      Block.defUseWellFormed D d' (Block.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) ss) = Bool.true := by
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      ∀ D : CoreIdent → Bool, Stmt.defUseWellFormed D d s = Bool.true →
+      Stmt.defUseWellFormed D d' (Stmt.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+        (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) s) = Bool.true) with
+  | case1 c D h =>
+    obtain ⟨hr, hm, hdv⟩ := cmd_vars_ren g c
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed, Bool.and_eq_true, hr, hm, hdv] at h ⊢
+    exact ⟨h.1, cmd_ops_ren hd c h.2⟩
+  | case9 s rest ih1 ih2 =>
+    intro D h
+    simp only [Block.mapExpr, Block.defUseWellFormed, Bool.and_eq_true,
+      stmt_definedVars_ren] at h ⊢
+    exact ⟨ih1 D h.1, ih2 _ h.2⟩
+  | case2 l bss md ih D h =>
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed] at h ⊢
+    exact ih D h
+  | case3 c tss ess md ih1 ih2 D h =>
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed, Bool.and_eq_true, ExprOrNondet.getVars,
+      ExprOrNondet.getOps, getFvars_ren] at h ⊢
+    exact ⟨⟨⟨h.1.1.1, getOps_all_ren hd h.1.1.2⟩, ih1 D h.1.2⟩, ih2 D h.2⟩
+  | case4 tss ess md ih1 ih2 D h =>
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, ih1 D h.1.2⟩, ih2 D h.2⟩
+  | case5 c m inv body md ih D h =>
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed, Bool.and_eq_true, ExprOrNondet.getVars,
+      ExprOrNondet.getOps, getFvars_ren] at h ⊢
+    refine ⟨⟨⟨⟨⟨⟨h.1.1.1.1.1.1, getOps_all_ren hd h.1.1.1.1.1.2⟩, ?_⟩, ?_⟩,
+      by rw [invVars_ren]; exact h.1.1.2⟩,
+      invOps_ren hd inv h.1.2⟩, ih D h.2⟩
+    · cases m <;> simp_all [getFvars_ren]
+    · cases m <;> simp_all [getOps_all_ren hd]
+  | case6 m inv body md ih D h =>
+    simp only [Stmt.mapExpr, Stmt.defUseWellFormed, Bool.and_eq_true] at h ⊢
+    refine ⟨⟨⟨⟨⟨⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2⟩, ?_⟩, ?_⟩, by rw [invVars_ren]; exact h.1.1.2⟩,
+      invOps_ren hd inv h.1.2⟩, ih D h.2⟩
+    · cases m <;> simp_all [getFvars_ren]
+    · cases m <;> simp_all [getOps_all_ren hd]
+  | case7 => simp [Stmt.mapExpr, Stmt.defUseWellFormed]
+  | case8 => intro _ _; simp [Block.mapExpr, Block.defUseWellFormed]
+
+/-- Renaming the operator nodes of a command keeps its declared types. -/
+private theorem cmd_initTypes_ren (g : CoreIdent → Option LMonoTy → CoreIdent) (c : Command) :
+    CmdExt.initTypes (Command.mapExpr (fun e : Expression.Expr => e.renameOpNodes g) c) =
+      (CmdExt.initTypes c).map id := by
+  cases c with
+  | cmd cc =>
+    cases cc <;> (try cases ‹ExprOrNondet Expression›) <;>
+      simp [Command.mapExpr, CmdExt.initTypes, Cmd.initTypes]
+  | call => simp [Command.mapExpr, CmdExt.initTypes]
+
+/-- **The gate of statements with their operators renamed**: renaming the operator nodes of
+    every expression of `ss` keeps `BlockInitEnvWF`, from an environment with the same store and
+    the same interpretation of type constructors, at parameters declaring the renamed operators
+    and the functions of the new runtime factory. -/
+theorem blockInitEnvWF_renameOpNodes
+    {params params' : Core.Logic.InitEnvWFParams} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    {ss : List Statement} {ρ ρ' : Imperative.Env Expression}
+    (h : Core.Logic.BlockInitEnvWF params ss ρ)
+    (hstore : ρ'.store = ρ.store)
+    (htc : ρ'.factory.model.tcInterp = ρ.factory.model.tcInterp)
+    (hsem : WellFormedSemanticEval (P := Expression) ρ'.factory)
+    (hpfx : params'.prefixIdents = params.prefixIdents)
+    (hpbl : params'.prefixBlockLabels = params.prefixBlockLabels)
+    (hdecl : ∀ (o : CoreIdent) (ty : Option LMonoTy), params.declaredFuncs o = Bool.true →
+      params'.declaredFuncs (g o ty) = Bool.true)
+    (hfd : ∀ s, Core.isNameInFactory s = Bool.true → params'.declaredFuncs ⟨s, ()⟩ = Bool.true)
+    (hrf : ∀ f : Expression.Ident, f.name ∈ ρ'.factory.factory →
+      params'.declaredFuncs f = Bool.true) :
+    Core.Logic.BlockInitEnvWF params' (Statements.mapExprs (·.renameOpNodes g) ss) ρ' := by
+  rw [Statements.mapExprs_eq_block]
+  obtain ⟨Γ, hσ, hw⟩ := h.fvarTypesOk
+  have hdu := defUse_ren hdecl ss _ h.defUseOk
+  rw [← hstore] at hdu
+  have hdv : ∀ b, Block.definedVars (Block.mapExpr (fun e : Expression.Expr => e.renameOpNodes g)
+      (Command.mapExpr fun e : Expression.Expr => e.renameOpNodes g) ss) b =
+      Block.definedVars ss b := by
+    rw [funext (Command.mapExpr_eq_mapCmdWith _)]
+    exact Block.definedVars_mapExpr_mapCmdWith _ _ ss
+  have hit := Block.initTypes_mapExpr (fun e : Expression.Expr => e.renameOpNodes g) _ id
+    (cmd_initTypes_ren g) ss
+  rw [List.map_id] at hit
+  exact {
+    toWellFormedSemanticEval := hsem
+    storeWellDefined := fun x v hx => by
+      have hwd := h.storeWellDefined x v (hstore ▸ hx)
+      show v.tc = _
+      rw [htc]
+      exact hwd
+    readWritesDefined := fun n hn hnd =>
+      Block.defined_of_mem_touchedVars (fun _ _ h => h) hdu hn hnd
+    defsUndefined := fun n hn => hstore ▸ h.defsUndefined n (hdv Bool.false ▸ hn)
+    definedVarsNotReserved := fun n hn => hpfx ▸ h.definedVarsNotReserved n (hdv Bool.false ▸ hn)
+    reservedFresh := fun n hn => hpfx ▸ h.reservedFresh n (hstore ▸ hn)
+    exitsNotReserved := fun l hl => hpbl ▸ h.exitsNotReserved l (Block.labels_mapExpr _ _ ss ▸ hl)
+    defUseOk := hdu
+    initTypesInhabited := fun ty hty => by
+      obtain ⟨v, hv1, hv2⟩ := h.initTypesInhabited ty (hit ▸ hty)
+      exact ⟨v, htc ▸ hv1, hv2⟩
+    fvarTypesOk := ⟨Γ, fun x ty hx => by
+      obtain ⟨v, hv, hv1, hv2⟩ := hσ x ty hx
+      exact ⟨v, hstore ▸ hv, htc ▸ hv1, hv2⟩, fvarTypes_ren g ss Γ hw⟩
+    factoryDeclared := hfd
+    runtimeFactoryDeclared := hrf
+    measuresTyped := fun m hm => by
+      rw [measures_ren, List.mem_map] at hm
+      obtain ⟨m0, hm0, rfl⟩ := hm
+      rw [annotationTyping_ren]
+      exact hasType_ren g (h.measuresTyped m0 hm0) }
+
+/-- Renaming the operator nodes of a graph keeps the types it declares. -/
+private theorem initTypes_mapCmdsGuards_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (cfg : DetCFG) :
+    DetCFG.initTypes (DetCFG.mapCmdsGuards cfg (Command.mapExpr (·.renameOpNodes g))
+        (·.renameOpNodes g)) = DetCFG.initTypes cfg := by
+  have hc : ∀ c : Command, HasInitTypesImp.initTypes (P := Expression)
+      (Command.mapExpr (fun e : Expression.Expr => e.renameOpNodes g) c) =
+        HasInitTypesImp.initTypes (P := Expression) c :=
+    fun c => (cmd_initTypes_ren g c).trans (List.map_id _)
+  simp only [DetCFG.initTypes, DetCFG.mapCmdsGuards, List.flatMap_map, hc]
+
+/-- **The CFG gate of a graph with its operators renamed**: renaming the operator nodes of
+    every command, guard and block-metadata expression of `cfg` keeps `CFGInitEnvWF`, from an
+    environment with the same store and the same interpretation of type constructors, at
+    parameters with the same reserved prefixes declaring the builtins and the functions of the
+    new runtime factory. -/
+theorem cfgInitEnvWF_renameOpNodes
+    {params params' : Core.Logic.InitEnvWFParams} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    {cfg : Core.DetCFG} {ρ ρ' : Imperative.Env Expression}
+    (h : Core.Logic.CFGInitEnvWF params cfg ρ)
+    (hstore : ρ'.store = ρ.store)
+    (htc : ρ'.factory.model.tcInterp = ρ.factory.model.tcInterp)
+    (hsem : WellFormedSemanticEval (P := Expression) ρ'.factory)
+    (hpfx : params'.prefixIdents = params.prefixIdents)
+    (hfd : ∀ s, Core.isNameInFactory s = Bool.true → params'.declaredFuncs ⟨s, ()⟩ = Bool.true)
+    (hrf : ∀ f : Expression.Ident, f.name ∈ ρ'.factory.factory →
+      params'.declaredFuncs f = Bool.true) :
+    Core.Logic.CFGInitEnvWF params'
+      (Core.DetCFG.mapCmdsGuards cfg (Command.mapExpr (·.renameOpNodes g))
+        (·.renameOpNodes g)) ρ' := by
+  have hv := DetCFG.vars_mapCmdsGuards_mapCmdWith cfg id
+    (fun e : Expression.Expr => LExpr.getVars_renameOpNodes g e)
+  rw [← funext (Command.mapExpr_eq_mapCmdWith _)] at hv
+  obtain ⟨hr, hm, hd⟩ := hv
+  exact {
+    toWellFormedSemanticEval := hsem
+    storeWellDefined := fun x v hx => by
+      have hwd := h.storeWellDefined x v (hstore ▸ hx)
+      show v.tc = _
+      rw [htc]
+      exact hwd
+    readWritesDefined := fun n hn hnd => by
+      rw [hr, hm, hd] at hn
+      rw [hd] at hnd
+      exact hstore ▸ h.readWritesDefined n hn hnd
+    defsUndefined := fun n hn => hstore ▸ h.defsUndefined n (hd ▸ hn)
+    definedVarsNotReserved := fun n hn => hpfx ▸ h.definedVarsNotReserved n (hd ▸ hn)
+    reservedFresh := fun n hn => hpfx ▸ h.reservedFresh n (hstore ▸ hn)
+    initTypesInhabited := fun ty hty => by
+      obtain ⟨v, hv1, hv2⟩ := h.initTypesInhabited ty (initTypes_mapCmdsGuards_ren g cfg ▸ hty)
+      exact ⟨v, htc ▸ hv1, hv2⟩
+    factoryDeclared := hfd
+    runtimeFactoryDeclared := hrf }
+
+end GateRename
 
 end Core.Logic
 

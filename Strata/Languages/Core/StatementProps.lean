@@ -57,6 +57,9 @@ The expressions `collectExprs` gathers have one equation per statement form
 (`Statements.collectExprs_mapExpr`, `Statements.mapExprs_eq_block`); the collector forms are
 `cmdCollect_mapExpr` and `stmtsCollect_mapExprs`, and the collector reads every expression a
 statement or list holds (`stmtCollect_of_mem_collectExprs`, `stmtsCollect_of_mem_collectExprs`).
+`Statement.mapExprs` has one equation per statement form (`Statement.mapExprs_cmd`,
+`Statement.mapExprs_block`, `Statement.mapExprs_ite`, `Statement.mapExprs_loop`,
+`Statement.mapExprs_exit`).
 Running the monadic expression maps of a command, statement or list with a map whose runs return
 a pure image gives that image
 (`Command.mapExprM_run`, `Statement.mapExprM_run`, `Block.mapExprM_run`,
@@ -2214,6 +2217,47 @@ theorem stmtsCollect_of_mem_collectExprs (ss : List Statement)
 end
 
 end CollectOfExprs
+
+/-! ## Mapping the expressions of statements -/
+
+section MapExprs
+
+variable {r : Expression.Expr → Expression.Expr}
+
+/-- Mapping the expressions of a command statement maps those of the command. -/
+theorem Statement.mapExprs_cmd (c : Command) :
+    Statement.mapExprs r (.cmd c) = .cmd (Command.mapExpr r c) := by
+  simp [Statement.mapExprs, Stmt.mapExpr]
+
+/-- Mapping the expressions of a block maps those of its statements. -/
+theorem Statement.mapExprs_block (l : String) (ss : List Statement) (md : MetaData Expression) :
+    Statement.mapExprs r (.block l ss md) = .block l (Statements.mapExprs r ss) md := by
+  simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block]
+
+/-- Mapping the expressions of a conditional maps its guard and those of its branches. -/
+theorem Statement.mapExprs_ite (c : ExprOrNondet Expression) (tss ess : List Statement)
+    (md : MetaData Expression) :
+    Statement.mapExprs r (.ite c tss ess md) =
+      .ite (c.map r) (Statements.mapExprs r tss) (Statements.mapExprs r ess) md := by
+  cases c <;> simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block,
+    ExprOrNondet.map]
+
+/-- Mapping the expressions of a loop maps its guard, measure and invariants and those of
+    its body. -/
+theorem Statement.mapExprs_loop (g : ExprOrNondet Expression) (m : Option Expression.Expr)
+    (inv : List (String × Expression.Expr)) (body : List Statement) (md : MetaData Expression) :
+    Statement.mapExprs r (.loop g m inv body md) =
+      .loop (g.map r) (m.map r) (inv.map fun (l, e) => (l, r e)) (Statements.mapExprs r body)
+        md := by
+  cases g <;> simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block,
+    ExprOrNondet.map]
+
+/-- Mapping the expressions of an exit leaves it unchanged. -/
+theorem Statement.mapExprs_exit (l : String) (md : MetaData Expression) :
+    Statement.mapExprs r (.exit l md) = .exit l md := by
+  simp [Statement.mapExprs, Stmt.mapExpr]
+
+end MapExprs
 
 end -- public section
 

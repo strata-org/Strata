@@ -179,16 +179,17 @@ accepts `ss'` makes every assertion of `ss` valid.
 ### `PhasePreservesContractTripleWhen` (`CoreSpecification.lean`)
 
 `PhasePreservesContractTripleWhen Pre params params' phase` says that every successful run of
-`phase` on a well-typed program `p` with `Pre C ts p f`, from a state as in
+`phase` on a well-typed program `p` with `Pre C p f`, under the premises of
 `PhasePreservesWellTypedWhen`, returns a program in which the contract triple
-(`Procedure.contractTriple`) of `f` at `params'` gives the one of `f` in `p` at `params`, at every
-instance of its type parameters. Loop elimination, the insertion of loop invariant checks and
-`GenOpaqueTypeParams` state it, and the `HoareAfter<Pass>` tests compose their statements. A
-condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`), here
-and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it. This
-predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are meant to
-converge on one "a phase keeps `P` when `Q`" form, against which a new phase property should be
-written.
+(`Procedure.contractTriple`) of `f` at `params'`, over the factory the run leaves, gives the one of
+`f` in `p` at `params`, over the factory it starts from, at every instance of its type parameters.
+Loop elimination, the insertion of loop invariant checks, `GenOpaqueTypeParams` and
+`MonomorphizeFunctions` state it, and the `HoareAfter<Pass>` tests compose their statements. A
+condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`),
+here and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it.
+This predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are
+meant to converge on one "a phase keeps `P` when `Q`" form, against which a new phase property
+should be written.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 
@@ -204,11 +205,12 @@ the proofs.
 that `TypeSpec.ProgramWellTyped` accepts in a context `C` with no variable in scope, with
 `Pre C p`, from a state with a well-formed generator and a well-formed factory
 (`StateFactoryWF`: its functions are well formed, it holds `Core.Factory`, it is closed, its
-evaluators commute with renaming operators, and its type parameters scope its annotations) that
-is the function table of `C`, returns
-a program accepted, with no variable in scope, in `C` with its functions replaced by the factory
-the run leaves, and ends in a state of the same kind, so the statements of consecutive phases
-compose. Declarations a phase adds, such as opaque types, are typed by `ProgramWellTyped` itself.
+evaluators commute with renaming operators, its type parameters scope its annotations, and its
+functions are no constructors and have well-typed bodies and axioms without datatype values)
+that is the function table of `C`, returns a program accepted, with no variable in scope, in `C`
+with its functions replaced by the factory the run leaves, and ends in a state of the same kind,
+so the statements of consecutive phases compose. Declarations a phase adds, such as opaque types,
+are typed by `ProgramWellTyped` itself.
 A pass states it as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in
 `<Pass>Correct.lean` when there is no Core-level file. A program well typed with no variable in
 scope makes progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does

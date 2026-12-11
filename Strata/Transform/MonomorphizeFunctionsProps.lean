@@ -12,6 +12,7 @@ public import Strata.Languages.Core
 public import Strata.Languages.Core.Analysis.FragmentFactory
 public import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
+import Strata.DL.Lambda.LExprCtorsInProps
 import all Strata.Languages.Core
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Languages.Core.Factory
@@ -98,7 +99,9 @@ functions, and why the declarations it returns are well typed.
 - `mem_copiesBySlotOf` — what is placed after a declaration copies a function, or members of a
   recursive block, declared no later (`PlacedFrom`).
 - `run_ok` — what a successful run computes.
-- `MonoPre` — what the phase needs of its input.
+- `MonoPre` — what the phase needs of its input; `MonoPre.toSrc` gives the conditions on the
+  source factory for every renaming, using `OpsUnmangled.opsKept` (an expression without a
+  copy's operator or a datatype value keeps its operators under every renaming).
 - `runtime_constr_cover` — every constructor of the input's runtime factory is in the output's.
 - `newFn_source` — every new function is a copy of a function of the input or the factory.
 - `passMono_runs` — the phase's run in the form the pipeline uses.
@@ -191,6 +194,41 @@ instances of the functions of a factory with a model (`Interp.ofInstances`). -/
 
 variable {T : LExprParams} {pfx : String} [Inhabited T.IDMeta]
 
+/-- On an expression whose datatype values name only operators `g` keeps, renaming the operator
+    nodes is renaming every operator. -/
+private theorem LExpr.renameOpNodes_eq_renameOps_of_dataRen
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
+    ∀ (e : LExpr T.mono), (∀ c ∈ e.getConsts, ∀ q ∈ c.dataOps, dataRen g q.1 q.2 = q.1) →
+      e.renameOpNodes g = e.renameOps g
+  | .const _ c, h => by
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LConst.renameData_eq_self _ c (h c (by simp [LExpr.getConsts]))]
+  | .op .., _ | .bvar .., _ | .fvar .., _ => rfl
+  | .abs _ _ _ e, h => by
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g e (by simpa [LExpr.getConsts] using h)]
+  | .quant _ _ _ _ tr e, h => by
+    simp only [LExpr.getConsts, List.mem_append] at h
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g tr fun c hc => h c (.inl hc),
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g e fun c hc => h c (.inr hc)]
+  | .app _ f a, h => by
+    simp only [LExpr.getConsts, List.mem_append] at h
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g f fun c hc => h c (.inl hc),
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g a fun c hc => h c (.inr hc)]
+  | .ite _ c t f, h => by
+    simp only [LExpr.getConsts, List.mem_append] at h
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g c fun k hk => h k (.inl (.inl hk)),
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g t fun k hk => h k (.inl (.inr hk)),
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g f fun k hk => h k (.inr hk)]
+  | .eq _ a b, h => by
+    simp only [LExpr.getConsts, List.mem_append] at h
+    simp only [LExpr.renameOpNodes, LExpr.renameOps,
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g a fun c hc => h c (.inl hc),
+      LExpr.renameOpNodes_eq_renameOps_of_dataRen g b fun c hc => h c (.inr hc)]
+
 /-- The operator interpretation that reads every operator `n` as `op` reads
     `demangleName pfx n`. -/
 @[expose] noncomputable def demangledOpInterp (pfx : String) {tc : TyConstrInterp} (op : OpInterp tc) :
@@ -229,8 +267,10 @@ private theorem denoteArgs_demangledOpInterp {tc : TyConstrInterp} {op : OpInter
 
 /-- `g'` is `g` instantiated by a type substitution `S`, with operators renamed by a
     renaming `r` that `demangleName pfx` undoes on the instantiated expressions of `g`, and named
-    by a name that demangles to `g`'s. No constant of the instantiated body and axioms holds a
-    datatype value. Typing of the instantiated body and axioms reflects to the originals. Instances of a constructor are the constructor up to its expressions. -/
+    by a name that demangles to `g`'s. Every datatype value of the instantiated body and axioms
+    names operators that `r` keeps and that demangle to themselves. Typing of the instantiated
+    body and axioms reflects to the originals. Instances of a constructor are the constructor up
+    to its expressions. -/
 @[expose] def FnInstance (pfx : String) (g g' : LFunc T) : Prop :=
   ∃ (S : Subst) (r : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta),
     demangleName pfx g'.name.name = g.name.name ∧
@@ -241,7 +281,8 @@ private theorem denoteArgs_demangledOpInterp {tc : TyConstrInterp} {op : OpInter
     g'.concreteEval = g.concreteEval ∧
     (∀ e ∈ g.body.toList ++ g.axioms, ∀ p ∈ (e.applyTypeSubst S).opAnnots,
       demangleName pfx (r p.1 (some p.2)).name = p.1.name) ∧
-    (∀ e ∈ g.body.toList ++ g.axioms, ∀ c ∈ (e.applyTypeSubst S).getConsts, c.hasData = false) ∧
+    (∀ e ∈ g.body.toList ++ g.axioms, ∀ c ∈ (e.applyTypeSubst S).getConsts, ∀ q ∈ c.dataOps,
+      dataRen r q.1 q.2 = q.1 ∧ demangleName pfx q.1 = q.1) ∧
     (∀ b, g.body = some b → (b.applyTypeSubst S).HasTypeA [] (LMonoTy.subst S g.output) →
       b.HasTypeA [] g.output) ∧
     (∀ a ∈ g.axioms, (a.applyTypeSubst S).HasTypeA [] .bool → a.HasTypeA [] .bool)
@@ -306,7 +347,8 @@ theorem FnInstance.interpConsistentBody [DecidableEq T.IDMeta] {tc : TyConstrInt
   obtain ⟨S, r, hname, hin, hout, hbody, -, -, hops, hnd, htyb, -⟩ := hrel
   rw [hbody] at hb'
   obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
-  rw [LExpr.renameOpNodes_eq_renameOps r _ (hnd b (by simp [hb]))]
+  rw [LExpr.renameOpNodes_eq_renameOps_of_dataRen r _
+    fun c hc q hq => (hnd b (by simp [hb]) c hc q hq).1]
   intro vt fvarVal
   dsimp only
   intro h_body' args'
@@ -330,7 +372,9 @@ theorem FnInstance.interpConsistentBody [DecidableEq T.IDMeta] {tc : TyConstrInt
     rw [hops b (by simp [hb]) p hp]
   have hdat' : ∀ c ∈ (b.applyTypeSubst S).getConsts, ∀ p ∈ c.dataOps,
       demangledOpInterp pfx op (dataRen r p.1 p.2) p.2 = op p.1 p.2 := fun c hc p hp => by
-    simp [LConst.dataOps_eq_nil c (hnd b (by simp [hb]) c hc)] at hp
+    obtain ⟨h1, h2⟩ := hnd b (by simp [hb]) c hc p hp
+    show op (demangleName pfx (dataRen r p.1 p.2)) p.2 = op p.1 p.2
+    rw [h1, h2]
   have h_td : TyDenote tc vt (LMonoTy.subst S g.output) =
       TyDenote tc (substVal S vt) g.output := by
     simp only [TyDenote, substTyVars_subst']
@@ -359,7 +403,8 @@ theorem FnInstance.axiomsSatisfied {tc : TyConstrInterp} {op : OpInterp tc} {g g
   intro ax' hmem
   rw [hax] at hmem
   obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hmem
-  rw [LExpr.renameOpNodes_eq_renameOps r _ (hnd a (by simp [ha]))]
+  rw [LExpr.renameOpNodes_eq_renameOps_of_dataRen r _
+    fun c hc q hq => (hnd a (by simp [ha]) c hc q hq).1]
   intro vt fv h'
   have hbool : LMonoTy.subst S .bool = .bool := LMonoTy.subst_ground S _ rfl
   have h_sub : (a.applyTypeSubst S).HasTypeA [] .bool := (LExpr.HasTypeA_renameOps_iff r).mp h'
@@ -372,7 +417,9 @@ theorem FnInstance.axiomsSatisfied {tc : TyConstrInterp} {op : OpInterp tc} {g g
     rw [hops a (by simp [ha]) p hp]
   have hdat' : ∀ c ∈ (a.applyTypeSubst S).getConsts, ∀ p ∈ c.dataOps,
       demangledOpInterp pfx op (dataRen r p.1 p.2) p.2 = op p.1 p.2 := fun c hc p hp => by
-    simp [LConst.dataOps_eq_nil c (hnd a (by simp [ha]) c hc)] at hp
+    obtain ⟨h1, h2⟩ := hnd a (by simp [ha]) c hc p hp
+    show op (demangleName pfx (dataRen r p.1 p.2)) p.2 = op p.1 p.2
+    rw [h1, h2]
   have h_td : TyDenote tc vt (LMonoTy.subst S .bool) = TyDenote tc (substVal S vt) .bool := by
     simp only [TyDenote, substTyVars_subst']
   have hfin : HEq (LExpr.denote tc (demangledOpInterp pfx op) fv vt .nil
@@ -500,14 +547,19 @@ private theorem ctorsIn_renameOps {F F' : Lambda.Factory T}
 /-- **Concrete evaluators.** An instance of a function whose concrete evaluator is
     consistent with a model on the expressions `ctorsIn` in `F` is consistent with it under the
     demangled interpretation on the expressions `ctorsIn` in `F'`, when the evaluator commutes
-    with demangling and demangling takes the expressions `ctorsIn` in `F'` to expressions `ctorsIn`
-    in `F`. -/
+    with demangling on arguments and results whose datatype values name operators that demangle to
+    themselves, the expressions `ctorsIn` in `F'` are such, and demangling takes them to
+    expressions `ctorsIn` in `F`. -/
 theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInterp}
     {op : OpInterp tc} {F F' : Lambda.Factory T} {g g' : LFunc T} (hrel : FnInstance pfx g g')
     {c : ConcreteEval T}
     (hI : LFunc.InterpConsistentEval tc op F g c)
-    (hnat : ∀ md opTy args res, c md opTy args = some res →
+    (hnat : ∀ md opTy args res,
+      (∀ e ∈ res :: args, ∀ k ∈ e.getConsts, ∀ n ∈ k.dataOps, demangleName pfx n.1 = n.1) →
+      c md opTy args = some res →
       c md opTy (args.map (·.renameOps (demangleRen pfx))) = some (res.renameOps (demangleRen pfx)))
+    (hfix : ∀ e : LExpr T.mono, e.CtorsIn F' →
+      ∀ k ∈ e.getConsts, ∀ n ∈ k.dataOps, demangleName pfx n.1 = n.1)
     (hgen : ∀ e : LExpr T.mono, e.CtorsIn F' →
       (e.renameOps (demangleRen pfx)).CtorsIn F) :
     LFunc.InterpConsistentEval tc (demangledOpInterp pfx op) F' g' c := by
@@ -527,7 +579,10 @@ theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInt
   have hout' : LMonoTy.subst tySubst g'.output = LMonoTy.subst τ g.output := by
     rw [hout, hτo]
   rw [show g'.instTy tySubst = g.instTy τ by simp only [LFunc.instTy, hins, hout']] at hres
-  have hold := hI vt fvarVal md τ _ _ (hnat md _ args res hres)
+  have hold := hI vt fvarVal md τ _ _ (hnat md _ args res (fun e he => by
+      rcases List.mem_cons.mp he with rfl | he
+      · exact hfix _ hresG
+      · exact hfix e (hargsG e he)) hres)
     (fun a ha => by
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha
       exact hgen b (hargsG b hb))
@@ -549,16 +604,18 @@ theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInt
   rw [hname]
   exact opInterp_heq op _ (by rw [hout', hins])
 
-omit [Inhabited T.IDMeta] in
 /-- An instance of a function has the function's concrete evaluator. -/
 private theorem FnInstance.concreteEval_eq {g g' : LFunc T} (hrel : FnInstance pfx g g') :
     g'.concreteEval = g.concreteEval := by
   obtain ⟨_, _, -, -, -, -, -, h, -⟩ := hrel
   exact h
 
-/-- Demangling is a renaming every concrete evaluator of `F` commutes with. -/
+/-- Demangling is a renaming every concrete evaluator of `F` commutes with, on arguments and
+    results whose datatype values name operators that demangle to themselves: evaluators compare
+    datatype values by the names of their operators. -/
 @[expose] def ConcreteEvalsCommuteDemangle (pfx : String) (F : Lambda.Factory T) : Prop :=
   ∀ o (ho : o ∈ F), ∀ c, (F[o]'ho).concreteEval = some c → ∀ md opTy args res,
+    (∀ e ∈ res :: args, ∀ k ∈ e.getConsts, ∀ n ∈ k.dataOps, demangleName pfx n.1 = n.1) →
     c md opTy args = some res →
     c md opTy (args.map (·.renameOps (demangleRen pfx))) = some (res.renameOps (demangleRen pfx))
 
@@ -594,7 +651,14 @@ private theorem constrApp_demangledOpInterp {tc : TyConstrInterp} (op : OpInterp
     · obtain ⟨o, ho, hr⟩ := hrel n hn
       have hc' : (F[o]'ho).concreteEval = some c := hr.concreteEval_eq ▸ hc
       refine hr.interpConsistentEval (I.interpConsistent.2 o ho c hc') (hnat o ho c hc')
-        (ctorsIn_renameOps fun n as s hg => ?_)
+        (fun e he k hk q hq => ?_) (ctorsIn_renameOps fun n as s hg => ?_)
+      · obtain ⟨as, s, hg⟩ := LConst.isGroundConstr_of_mem_dataOps k (he k hk) q hq
+        obtain ⟨f', hf', hcon, -⟩ := Factory.exists_of_isGroundConstr hg
+        have hname := Factory.getElem?_name hf'
+        have hdm := (hconstr f' (Factory.getElem?_some_getElem hf' ▸
+          Factory.getElem_mem_toArray F' _ (Factory.getElem?_some_implies_mem hf')) hcon).2
+        rw [hname] at hdm
+        exact hdm
       unfold Factory.isGroundConstr at hg
       split at hg
       · rename_i f' hf'
@@ -1628,10 +1692,24 @@ private theorem monoRen_ok (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLP
 @[expose] public def FnUnmangled (pfx : String) (f : LFunc CoreLParams) : Prop :=
   NotCopyName pfx f.name.name ∧ ∀ e ∈ f.body.toList ++ f.axioms, OpsUnmangled pfx e
 
+/-- No operator of `e`, and no operator a datatype value of `e` names, has a copy's name, and
+    `g` keeps the latter. -/
+@[expose] public def OpsKept (pfx : String) (g : CoreIdent → Option LMonoTy → CoreIdent)
+    (e : Expression.Expr) : Prop :=
+  (∀ o ∈ e.getOps, NotCopyName pfx o.name) ∧
+    ∀ c ∈ e.getConsts, ∀ q ∈ c.dataOps,
+      NotCopyName pfx q.1 ∧ dataRen (T := CoreLParams) g q.1 q.2 = q.1
+
+/-- An expression without a copy's operator or a datatype value keeps its operators under every
+    renaming. -/
+theorem OpsUnmangled.opsKept {pfx : String} {e : Expression.Expr} (h : OpsUnmangled pfx e)
+    (g : CoreIdent → Option LMonoTy → CoreIdent) : OpsKept pfx g e :=
+  ⟨h.1, fun c hc q hq => by simp [LConst.dataOps_eq_nil c (h.2 c hc)] at hq⟩
+
 /-- Every annotated operator of a substituted expression whose operators have no `#` is renamed
     by an admissible renaming to a name that demangles to it. -/
-private theorem ops_ok {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent}
-    (hg : RenOK pfx g) {S : Subst} {e : Expression.Expr} (he : OpsUnmangled pfx e) :
+private theorem ops_ok {pfx : String} {g g' : CoreIdent → Option LMonoTy → CoreIdent}
+    (hg : RenOK pfx g) {S : Subst} {e : Expression.Expr} (he : OpsKept pfx g' e) :
     ∀ p ∈ (e.applyTypeSubst S).opAnnots, demangleName pfx (g p.1 (some p.2)).name = p.1.name := by
   intro p hp
   have hmem := LExpr.mem_getOps_of_opAnnots hp
@@ -1643,14 +1721,19 @@ private theorem getConsts_applyTypeSubst' {S : Subst} {e : Expression.Expr} :
     (e.applyTypeSubst S).getConsts = e.getConsts := by
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]; exact Lambda.getConsts_mapExprTys _ e
 
-/-- No constant of a substituted expression `OpsUnmangled` admits holds a datatype value. -/
-private theorem noData_ok {pfx : String} {S : Subst} {e : Expression.Expr}
-    (he : OpsUnmangled pfx e) : ∀ c ∈ (e.applyTypeSubst S).getConsts, c.hasData = false :=
-  fun c hc => he.2 c (getConsts_applyTypeSubst' ▸ hc)
+/-- Every datatype value of a substituted expression `OpsKept` admits names operators that the
+    renaming keeps and that demangle to themselves. -/
+private theorem data_ok {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent} {S : Subst}
+    {e : Expression.Expr} (he : OpsKept pfx g e) :
+    ∀ c ∈ (e.applyTypeSubst S).getConsts, ∀ q ∈ c.dataOps,
+      dataRen (T := CoreLParams) g q.1 q.2 = q.1 ∧ demangleName pfx q.1 = q.1 := fun c hc q hq =>
+  have h := he.2 c (getConsts_applyTypeSubst' ▸ hc) q hq
+  ⟨h.2, demangleName_of_not_prefix h.1⟩
 
 /-- A function with its operators renamed is an instance of itself. -/
 private theorem fnInstance_renFn {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent}
-    (hg : RenOK pfx g) (lf : LFunc CoreLParams) (hu : FnUnmangled pfx lf) :
+    (hg : RenOK pfx g) (lf : LFunc CoreLParams) (hu : NotCopyName pfx lf.name.name ∧
+      ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept pfx g e) :
     FnInstance pfx lf { lf with toFunc := renFn g lf.toFunc } := by
   refine ⟨[], g, demangleName_of_not_prefix hu.1, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_, ?_⟩
   · simp only [renFn, LMonoTy.subst_nil]
@@ -1659,13 +1742,14 @@ private theorem fnInstance_renFn {pfx : String} {g : CoreIdent → Option LMonoT
   · simp [renFn, LExpr.applyTypeSubst_nil]
   · simp [renFn, LExpr.applyTypeSubst_nil]
   · intro e he; exact ops_ok hg (hu.2 e he)
-  · intro e he; exact noData_ok (hu.2 e he)
+  · intro e he; exact data_ok (hu.2 e he)
   · intro b _ h; rwa [LExpr.applyTypeSubst_nil, LMonoTy.subst_nil] at h
   · intro a _ h; rwa [LExpr.applyTypeSubst_nil] at h
 
 /-- A function is an instance of itself. -/
-private theorem fnInstance_self {pfx : String} (lf : LFunc CoreLParams)
-    (hu : FnUnmangled pfx lf) : FnInstance pfx lf lf := by
+private theorem fnInstance_self {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    (lf : LFunc CoreLParams) (hu : NotCopyName pfx lf.name.name ∧
+      ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept pfx g e) : FnInstance pfx lf lf := by
   have hid : ∀ e : Expression.Expr, e.renameOpNodes (fun o _ => o) = e := fun e => by
     induction e <;> simp_all [LExpr.renameOpNodes]
   refine ⟨[], fun o _ => o, demangleName_of_not_prefix hu.1, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_,
@@ -1677,14 +1761,17 @@ private theorem fnInstance_self {pfx : String} (lf : LFunc CoreLParams)
   · simp [LExpr.applyTypeSubst_nil, hid]
   · intro e he p _; exact demangleName_of_not_prefix ((hu.2 e he).1 p.1 (by
       have := LExpr.mem_getOps_of_opAnnots ‹_›; rwa [LExpr.getOps_applyTypeSubst] at this))
-  · intro e he; exact noData_ok (hu.2 e he)
+  · intro e he c hc q hq
+    exact ⟨rfl,
+      demangleName_of_not_prefix ((hu.2 e he).2 c (getConsts_applyTypeSubst' ▸ hc) q hq).1⟩
   · intro b _ h; rwa [LExpr.applyTypeSubst_nil, LMonoTy.subst_nil] at h
   · intro a _ h; rwa [LExpr.applyTypeSubst_nil] at h
 
 /-- The copy of a function at an instantiation is an instance of the function, when the
     function's body and axioms are well typed. -/
 private theorem fnInstance_copy {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent}
-    (hg : RenOK pfx g) (lf : LFunc CoreLParams) (hu : FnUnmangled pfx lf) (ts : TypeArgsSubstitution)
+    (hg : RenOK pfx g) (lf : LFunc CoreLParams) (hu : NotCopyName pfx lf.name.name ∧
+      ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept pfx g e) (ts : TypeArgsSubstitution)
     (hb : ∀ b, lf.body = some b → b.HasTypeA [] lf.output)
     (ha : ∀ a ∈ lf.axioms, a.HasTypeA [] .bool) :
     FnInstance pfx lf { toFunc := renFn g (monomorphizeFunction lf.toFunc
@@ -1697,7 +1784,7 @@ private theorem fnInstance_copy {pfx : String} {g : CoreIdent → Option LMonoTy
   · simp [renFn, monomorphizeFunction, Lambda.LFuncDefined.applyTypeSubst, List.map_map,
       Function.comp_def]
   · intro e he; exact ops_ok hg (hu.2 e he)
-  · intro e he; exact noData_ok (hu.2 e he)
+  · intro e he; exact data_ok (hu.2 e he)
 
 end Instances
 
@@ -1899,6 +1986,29 @@ public structure MonoPre (s : Transform.CoreTransformState) (p : Program) : Prop
       runtime factory is annotated with exactly its signature. -/
   monoOpsAnnotated : ProgramOpsAnnotated s.factory p
 
+/-- **What the reading of the output's functions as instances needs of the input** (state `s`,
+    program `p`, the renaming `g` of the pass): no function the state's factory and `p`
+    contribute has a copy's name (`names`) or a copy's operator in its body or axioms, and `g`
+    keeps the operators the datatype values there name (`opsKept`); the bodies and axioms of the
+    state's functions and of `p`'s functions are well typed (`typed`), and none of them is a
+    constructor (`noConstr`). -/
+public structure MonoSrc (s : Transform.CoreTransformState) (p : Program)
+    (g : CoreIdent → Option LMonoTy → CoreIdent) : Prop where
+  names : ∀ f ∈ contributed s.factory p.decls, NotCopyName (copyPrefixOf s p) f.name.name
+  opsKept : ∀ f ∈ contributed s.factory p.decls, ∀ e ∈ f.body.toList ++ f.axioms,
+    OpsKept (copyPrefixOf s p) g e
+  typed : (∀ f ∈ s.factory.toArray, FnTyped f) ∧ ∀ f ∈ p.decls.flatMap progFns, FnTyped f.toLFunc
+  noConstr : (∀ f ∈ s.factory.toArray, f.isConstr = false) ∧
+    ∀ f ∈ p.decls.flatMap progFns, f.isConstr = false
+
+/-- `MonoPre` gives `MonoSrc` for every renaming: its functions hold no datatype value. -/
+theorem MonoPre.toSrc {s : Transform.CoreTransformState} {p : Program} (h : MonoPre s p)
+    (g : CoreIdent → Option LMonoTy → CoreIdent) : MonoSrc s p g where
+  names f hf := (h.unmangled f hf).1
+  opsKept f hf e he := ((h.unmangled f hf).2 e he).opsKept g
+  typed := h.typed
+  noConstr := h.noConstr
+
 /-- The functions contributed before a declaration are a sublist of those contributed by all of
     them. -/
 private theorem contributed_take_sublist (F : Lambda.Factory CoreLParams) (decls : List Decl)
@@ -1999,23 +2109,25 @@ private theorem mem_progFns {decls : List Decl} {d : Decl} (hd : d ∈ decls) {f
     from a datatype declaration, which the pass keeps; the output function of the
     constructor's name is an instance of the function of that name, hence the constructor
     itself. -/
-theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hpre : MonoPre s p) {g : CoreIdent → Option LMonoTy → CoreIdent}
+theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p : Program}
+    {D' : List Decl} {k : Nat} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    (hpre : MonoSrc s p g)
     {m : Std.HashMap (Nat × String) (Array (FuncSpecialization × Function))}
     {tidx : Std.HashMap String Nat} {slots : Std.HashMap Nat (Array PlacedCopy)}
-    (hdecls : p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap (updDecl g m tidx slots))
-    (hdist : ((contributed s.factory p.decls).map (·.name.name)).Nodup)
+    (hdecls : D' = ((p.decls.map (topDecl g)).zipIdx.take k).flatMap (updDecl g m tidx slots))
+    (hdist : ((contributed s.factory (p.decls.take k)).map (·.name.name)).Nodup)
     (hsrc : ∀ f', f' ∈
-      (Core.Specification.Analysis.runtimeFactoryOf s'.factory p'.decls).toArray →
-      ∃ lf ∈ contributed s.factory p.decls, FnInstance (copyPrefixOf s p) lf f' ∧
+      (Core.Specification.Analysis.runtimeFactoryOf s'.factory D').toArray →
+      ∃ lf ∈ contributed s.factory (p.decls.take k), FnInstance (copyPrefixOf s p) lf f' ∧
         ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf))) :
-    ∀ f ∈ (Core.Specification.Analysis.runtimeFactoryOf s.factory p.decls).toArray,
+    ∀ f ∈ (Core.Specification.Analysis.runtimeFactoryOf s.factory (p.decls.take k)).toArray,
       f.isConstr = true →
-      f ∈ (Core.Specification.Analysis.runtimeFactoryOf s'.factory p'.decls).toArray := by
+      f ∈ (Core.Specification.Analysis.runtimeFactoryOf s'.factory D').toArray := by
   intro f hf hfc
-  have hcon : f ∈ contributed s.factory p.decls := mem_contributed_of_runtimeFactoryOf hf
+  have hcon : f ∈ contributed s.factory (p.decls.take k) := mem_contributed_of_runtimeFactoryOf hf
+  have hsubk := contributed_take_sublist s.factory p.decls k
   -- A constructor of the runtime factory comes from a datatype declaration.
-  have hdecl : ∃ d ∈ p.decls, f ∈ declFns d := by
+  have hdecl : ∃ d ∈ p.decls.take k, f ∈ declFns d := by
     rcases List.mem_append.mp hcon with hb | hd
     · have hnc := hpre.noConstr.1 f (Array.mem_toList_iff.mp hb)
       rw [hnc] at hfc
@@ -2023,11 +2135,12 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Progr
     · obtain ⟨d, hd, hfd⟩ := List.mem_flatMap.mp hd
       exact ⟨d, hd, hfd⟩
   obtain ⟨d, hd, hfd⟩ := hdecl
-  have hd' : d ∈ p'.decls := by
+  have hdm : d ∈ p.decls := List.mem_of_mem_take hd
+  have hd' : d ∈ D' := by
     cases d with
     | func f0 md =>
       have hpf : f0 ∈ progFns (.func f0 md) := by simp [progFns]
-      have hnc := hpre.noConstr.2 f0 (mem_progFns hd hpf)
+      have hnc := hpre.noConstr.2 f0 (mem_progFns hdm hpf)
       simp only [declFns, List.mem_singleton] at hfd
       subst hfd
       simp [LFuncDefined.toLFunc, hnc] at hfc
@@ -2035,27 +2148,31 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Progr
       simp only [declFns, List.mem_map] at hfd
       obtain ⟨f0, hf0, rfl⟩ := hfd
       have hpf : f0 ∈ progFns (.recFuncBlock fs md) := by simpa [progFns] using hf0
-      have hnc := hpre.noConstr.2 f0 (mem_progFns hd hpf)
+      have hnc := hpre.noConstr.2 f0 (mem_progFns hdm hpf)
       simp [LFuncDefined.toLFunc, hnc] at hfc
     | type t md =>
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd
+      have hjk : j < k := by
+        have := (List.getElem?_eq_some_iff.mp hj).1
+        simp only [List.length_take] at this; omega
       have hjm : (p.decls.map (topDecl g))[j]? = some (.type t md) := by
+        rw [List.getElem?_take_of_lt hjk] at hj
         simp [hj, topDecl]
-      have hz : ((.type t md : Decl), j) ∈ (p.decls.map (topDecl g)).zipIdx :=
-        List.mem_zipIdx_iff_getElem?.mpr hjm
+      have hz : ((.type t md : Decl), j) ∈ (p.decls.map (topDecl g)).zipIdx.take k :=
+        List.mem_take_of_getElem? hjk (by rw [List.getElem?_zipIdx, hjm]; simp)
       have hup : (.type t md : Decl) ∈ updDecl g m tidx slots (.type t md, j) := by
         simp [updDecl, ownDecl]
       rw [hdecls]
       exact List.mem_flatMap.mpr ⟨_, hz, hup⟩
     | _ => simp [declFns] at hfd
-  have hfL : f ∈ p'.decls.flatMap declFns := List.mem_flatMap.mpr ⟨d, hd', hfd⟩
+  have hfL : f ∈ D'.flatMap declFns := List.mem_flatMap.mpr ⟨d, hd', hfd⟩
   -- Some function of the new runtime factory has the constructor's name.
   have hsome :
-      ((Core.Specification.Analysis.runtimeFactoryOf s'.factory p'.decls)[f.name.name]?).isSome =
+      ((Core.Specification.Analysis.runtimeFactoryOf s'.factory D')[f.name.name]?).isSome =
         true := by
     rw [runtimeFactoryOf_eq, Lambda.Factory.getElem?_foldl_pushIfNew]
     have hfname : (f.name.name == f.name.name) = true := by simp
-    have hfind : ((p'.decls.flatMap declFns).find? (fun h => h.name.name == f.name.name)).isSome =
+    have hfind : ((D'.flatMap declFns).find? (fun h => h.name.name == f.name.name)).isSome =
         true := List.find?_isSome.mpr ⟨f, hfL, hfname⟩
     cases s'.factory[f.name.name]?
     · rw [Option.none_or]
@@ -2063,7 +2180,7 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Progr
     · rw [Option.some_or]
       rfl
   obtain ⟨h, hh⟩ := Option.isSome_iff_exists.mp hsome
-  have hhmem : h ∈ (Core.Specification.Analysis.runtimeFactoryOf s'.factory p'.decls).toArray :=
+  have hhmem : h ∈ (Core.Specification.Analysis.runtimeFactoryOf s'.factory D').toArray :=
     Lambda.Factory.getElem?_is_some_implies_mem hh
   have hhname : h.name.name = f.name.name := Lambda.Factory.getElem?_name hh
   -- That function is an instance of a function with the same name, hence of `f` itself.
@@ -2071,7 +2188,7 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p p' : Progr
   obtain ⟨S, r, hdem, -⟩ := hinst
   have hlfname : lf.name.name = f.name.name := by
     rw [← hdem, hhname]
-    exact demangleName_of_not_prefix (hpre.unmangled f hcon).1
+    exact demangleName_of_not_prefix (hpre.names f (hsubk.subset hcon))
   have hlff : lf = f :=
     List.nodup_map_injOn hdist hlf hcon hlfname
   subst hlff
@@ -2089,8 +2206,8 @@ private theorem mem_declPart_take {decls : List Decl} {i j : Nat}
 /-- Every function of the new state's factory is an instance of a function of the old one, and
     the same constructor if either is a constructor. -/
 private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Program}
-    (hpre : MonoPre s p)
-    {P : PolymorphicFuncDecls} {g : CoreIdent → Option LMonoTy → CoreIdent} (hg : RenOK (copyPrefixOf s p) g)
+    {P : PolymorphicFuncDecls} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    (hpre : MonoSrc s p g) (hg : RenOK (copyPrefixOf s p) g)
     {st : MonoWorklistState}
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
@@ -2099,8 +2216,10 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
     ∃ lf ∈ s.factory.toArray.toList, FnInstance (copyPrefixOf s p) lf f' ∧
       ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf)) := by
   have hsub := contributed_take_sublist s.factory p.decls i
-  have hun : ∀ lf ∈ contributed s.factory (p.decls.take i), FnUnmangled (copyPrefixOf s p) lf :=
-    fun lf h => hpre.unmangled lf (hsub.subset h)
+  have hun : ∀ lf ∈ contributed s.factory (p.decls.take i),
+      NotCopyName (copyPrefixOf s p) lf.name.name ∧
+        ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept (copyPrefixOf s p) g e :=
+    fun lf h => ⟨hpre.names lf (hsub.subset h), hpre.opsKept lf (hsub.subset h)⟩
   have hb' := Lambda.Factory.ofArray_mem (Array.mem_toList_iff.mp hb)
   rw [List.mem_toArray, List.mem_append] at hb'
   rcases hb' with hk | hc
@@ -2138,8 +2257,8 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
     the input's declarations before `i` contribute, and the same constructor if either is a
     constructor. -/
 private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Program}
-    (hpre : MonoPre s p)
-    {g : CoreIdent → Option LMonoTy → CoreIdent} (hg : RenOK (copyPrefixOf s p) g)
+    {g : CoreIdent → Option LMonoTy → CoreIdent}
+    (hpre : MonoSrc s p g) (hg : RenOK (copyPrefixOf s p) g)
     {st : MonoWorklistState}
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
@@ -2149,8 +2268,10 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
     ∃ lf ∈ (p.decls.take i).flatMap declFns, FnInstance (copyPrefixOf s p) lf f' ∧
       ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf)) := by
   have hsub := contributed_take_sublist s.factory p.decls i
-  have hun : ∀ lf ∈ contributed s.factory (p.decls.take i), FnUnmangled (copyPrefixOf s p) lf :=
-    fun lf h => hpre.unmangled lf (hsub.subset h)
+  have hun : ∀ lf ∈ contributed s.factory (p.decls.take i),
+      NotCopyName (copyPrefixOf s p) lf.name.name ∧
+        ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept (copyPrefixOf s p) g e :=
+    fun lf h => ⟨hpre.names lf (hsub.subset h), hpre.opsKept lf (hsub.subset h)⟩
   obtain ⟨d', hd', hf'd⟩ := List.mem_flatMap.mp hd
   obtain ⟨⟨dT, j⟩, hx, hd'u⟩ := List.mem_flatMap.mp hd'
   obtain ⟨hj, hdT⟩ := List.mem_take_zipIdx hx
@@ -2279,8 +2400,9 @@ private theorem newFn_source_decls {s : Transform.CoreTransformState} {p : Progr
 
 /-- Every function of the output's runtime factory before index `i` is an instance of a function
     of the input's, and the same constructor if either is a constructor. -/
-theorem newFn_source {s : Transform.CoreTransformState} {p : Program} (hpre : MonoPre s p)
-    {P : PolymorphicFuncDecls} {g : CoreIdent → Option LMonoTy → CoreIdent} (hg : RenOK (copyPrefixOf s p) g)
+theorem newFn_source {s : Transform.CoreTransformState} {p : Program}
+    {P : PolymorphicFuncDecls} {g : CoreIdent → Option LMonoTy → CoreIdent}
+    (hpre : MonoSrc s p g) (hg : RenOK (copyPrefixOf s p) g)
     {st : MonoWorklistState}
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
@@ -2374,17 +2496,19 @@ noncomputable def instModel {pfx : String} (M : ModeledFactory CoreLParams)
     the model of instances. -/
 private theorem eval_instModel {pfx : String} {g : CoreIdent → Option LMonoTy → CoreIdent} (hg : RenOK pfx g)
     (M : ModeledFactory CoreLParams) {F' : Lambda.Factory CoreLParams} {hrel hnat hconstr hcover}
-    (σ : ValStore CoreLParams) {e : Expression.Expr} (he : OpsUnmangled pfx e) :
+    (σ : ValStore CoreLParams) {e : Expression.Expr} (he : OpsKept pfx g e) :
     (e.renameOpNodes g).denoteEval
         (instModel (pfx := pfx) M (F' := F') hrel hnat hconstr hcover) σ = e.denoteEval M σ := by
-  rw [LExpr.renameOpNodes_eq_renameOps g e he.2]
+  rw [LExpr.renameOpNodes_eq_renameOps_of_dataRen g e fun c hc q hq => (he.2 c hc q hq).2]
   refine LExpr.denoteEval_renameOps (M := M) (M' := instModel M hrel hnat hconstr hcover) g σ e
     rfl HEq.rfl rfl ?_ ?_
   · intro q hq
     show HEq (M.model.opInterp (demangleName pfx (g q.1 (some q.2)).name)) _
     rw [hg _ _ (he.1 _ (LExpr.mem_getOps_of_opAnnots hq))]
   · intro c hc q hq
-    simp [LConst.dataOps_eq_nil c (he.2 c hc)] at hq
+    obtain ⟨h1, h2⟩ := he.2 c hc q hq
+    show HEq (M.model.opInterp (demangleName pfx (dataRen (T := CoreLParams) g q.1 q.2)) q.2) _
+    rw [h2, demangleName_of_not_prefix h1]
 
 /-- The disequality of two expressions whose operators have no `#` has no operator with `#`. -/
 private theorem opsUnmangled_distinctPairExpr {pfx : String} {a b : Expression.Expr} (ha : OpsUnmangled pfx a)
@@ -8900,18 +9024,137 @@ private theorem DeclsWellTyped.funcs_nodup {P : Program} {ts : TypeSpec.TypeScop
       obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hb'
       exact hfr g hg (hab ▸ hin f hf)
 
-/-- **The pipeline phase returns a well-typed program**, in `C` with its functions replaced by
-    the new factory, when the functions of `C` are the closed factory of the state, on a program
-    without calls or polymorphic procedures or lemmas, in scopes that declare nothing. The run
-    keeps the generator, and the new factory is closed, holds `Core.Factory`, has evaluators that
-    commute with renaming operators and well-formed functions whose type parameters scope their
-    annotations, when the factory has. -/
-theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
+/-- **No function of the new factory is a constructor** when no function of the factory is: a
+    kept function and a copy keep the constructor flag of the function they come from. -/
+private theorem MonoRunBase.newFactory_notConstr {C : LContext CoreLParams}
+    {ts : TypeSpec.TypeScopes} {p : Program} {F F' : Lambda.Factory CoreLParams}
+    {st : MonoWorklistState} {cx : Nat → LContext CoreLParams}
+    (hR : MonoRunBase C ts p F F' st cx) (hsc : F.TypeParamsScoped)
+    (hnc : ∀ f ∈ F.toArray, f.isConstr = false) : ∀ f ∈ F'.toArray, f.isConstr = false := by
+  intro f hf
+  rw [hR.newFactory] at hf
+  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
+    have h0 := hnc lf0 (Array.mem_toList_iff.mp hlf0)
+    unfold keptFn
+    split
+    · exact h0
+    · exact h0
+  · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
+    obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
+    have h0 := hnc lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    show (markCopyOf z.1.name (renFn _ z.2)).isConstr = false
+    rw [hz2]
+    exact h0
+
+/-- **The bodies and axioms of the new factory are well typed** when those of the factory are: a
+    kept function has only its operators renamed, and a copy instantiates a function's body and
+    axioms at its instantiation. -/
+private theorem MonoRunBase.newFactory_typed {C : LContext CoreLParams}
+    {ts : TypeSpec.TypeScopes} {p : Program} {F F' : Lambda.Factory CoreLParams}
+    {st : MonoWorklistState} {cx : Nat → LContext CoreLParams}
+    (hR : MonoRunBase C ts p F F' st cx) (hsc : F.TypeParamsScoped)
+    (hb : ∀ f ∈ F.toArray, ∀ b, f.body = some b → b.HasTypeA [] f.output)
+    (ha : ∀ f ∈ F.toArray, ∀ a ∈ f.axioms, a.HasTypeA [] .bool) :
+    (∀ f ∈ F'.toArray, ∀ b, f.body = some b → b.HasTypeA [] f.output) ∧
+      ∀ f ∈ F'.toArray, ∀ a ∈ f.axioms, a.HasTypeA [] .bool := by
+  have key : ∀ f ∈ F'.toArray, (∀ b, f.body = some b → b.HasTypeA [] f.output) ∧
+      ∀ a ∈ f.axioms, a.HasTypeA [] .bool := by
+    intro f hf
+    rw [hR.newFactory] at hf
+    rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+    · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
+      have hb0 := hb lf0 (Array.mem_toList_iff.mp hlf0)
+      have ha0 := ha lf0 (Array.mem_toList_iff.mp hlf0)
+      unfold keptFn
+      split
+      · refine ⟨fun b h => ?_, fun a h => ?_⟩
+        · have h' : lf0.body.map
+              (·.renameOpNodes (monoRen (collectPolymorphicFuncDecls p F) F)) = some b := h
+          obtain ⟨b0, hb1, rfl⟩ := Option.map_eq_some_iff.mp h'
+          exact LExpr.HasTypeA_renameOpNodes _ (hb0 b0 hb1)
+        · have h' : a ∈ lf0.axioms.map
+              (·.renameOpNodes (monoRen (collectPolymorphicFuncDecls p F) F)) := h
+          obtain ⟨a0, ha1, rfl⟩ := List.mem_map.mp h'
+          exact LExpr.HasTypeA_renameOpNodes _ (ha0 a0 ha1)
+      · exact ⟨hb0, ha0⟩
+    · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
+      obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
+      have hmem := Lambda.Factory.getElem?_is_some_implies_mem hlf
+      have hb0 := hb lf hmem
+      have ha0 := ha lf hmem
+      show (∀ b, (markCopyOf z.1.name (renFn _ z.2)).body = some b →
+          b.HasTypeA [] (markCopyOf z.1.name (renFn _ z.2)).output) ∧
+        ∀ a ∈ (markCopyOf z.1.name (renFn _ z.2)).axioms, a.HasTypeA [] .bool
+      rw [hz2]
+      refine ⟨fun b h => ?_, fun a h => ?_⟩
+      · simp only [markCopyOf, renFn, monomorphizeFunction, LFuncDefined.applyTypeSubst,
+          Option.map_map, Option.map_eq_some_iff, Function.comp_def] at h ⊢
+        obtain ⟨b0, hb1, rfl⟩ := h
+        exact LExpr.HasTypeA_renameOpNodes _ (applyTypeSubst_typeCheck _ (hb0 b0 hb1))
+      · simp only [markCopyOf, renFn, monomorphizeFunction, LFuncDefined.applyTypeSubst,
+          List.map_map, List.mem_map, Function.comp_def] at h
+        obtain ⟨a0, ha1, rfl⟩ := h
+        have h1 := applyTypeSubst_typeCheck z.1.typeSubst.subst (ha0 a0 ha1)
+        rw [LMonoTy.subst_ground _ _ rfl] at h1
+        exact LExpr.HasTypeA_renameOpNodes _ h1
+  exact ⟨fun f hf => (key f hf).1, fun f hf => (key f hf).2⟩
+
+/-- **The bodies and axioms of the new factory hold no datatype value** when those of the
+    factory hold none: a kept function has only its operators renamed, and a copy instantiates a
+    function's body and axioms, which keeps their constants. -/
+private theorem MonoRunBase.newFactory_noDataLits {C : LContext CoreLParams}
+    {ts : TypeSpec.TypeScopes} {p : Program} {F F' : Lambda.Factory CoreLParams}
+    {st : MonoWorklistState} {cx : Nat → LContext CoreLParams}
+    (hR : MonoRunBase C ts p F F' st cx) (hsc : F.TypeParamsScoped)
+    (hnd : ∀ f ∈ F.toArray, ∀ e ∈ f.body.toList ++ f.axioms, ∀ c ∈ e.getConsts,
+      c.hasData = Bool.false) :
+    ∀ f ∈ F'.toArray, ∀ e ∈ f.body.toList ++ f.axioms, ∀ c ∈ e.getConsts,
+      c.hasData = Bool.false := by
+  intro f hf
+  rw [hR.newFactory] at hf
+  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
+    have h0 := hnd lf0 (Array.mem_toList_iff.mp hlf0)
+    unfold keptFn
+    split
+    · intro e he c hc
+      have he' : e ∈ (lf0.body.map
+          (·.renameOpNodes (monoRen (collectPolymorphicFuncDecls p F) F))).toList ++
+          lf0.axioms.map (·.renameOpNodes (monoRen (collectPolymorphicFuncDecls p F) F)) := he
+      simp only [List.mem_append, Option.mem_toList, Option.map_eq_some_iff, List.mem_map] at he'
+      rcases he' with ⟨e0, he0, rfl⟩ | ⟨e0, he0, rfl⟩
+      · rw [LExpr.getConsts_renameOpNodes] at hc
+        exact h0 e0 (by simp [he0]) c hc
+      · rw [LExpr.getConsts_renameOpNodes] at hc
+        exact h0 e0 (by simp [he0]) c hc
+    · exact h0
+  · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
+    obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
+    have h0 := hnd lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    intro e he c hc
+    have he' : e ∈ (markCopyOf z.1.name (renFn (monoRen (collectPolymorphicFuncDecls p F) F)
+        z.2)).body.toList ++ (markCopyOf z.1.name (renFn (monoRen (collectPolymorphicFuncDecls p
+          F) F) z.2)).axioms := he
+    rw [hz2] at he'
+    simp only [markCopyOf, renFn, monomorphizeFunction, LFuncDefined.applyTypeSubst,
+      Option.map_map, Function.comp_def, List.map_map, List.mem_append, Option.mem_toList,
+      Option.map_eq_some_iff, List.mem_map] at he'
+    rcases he' with ⟨e0, he0, rfl⟩ | ⟨e0, he0, rfl⟩
+    · rw [LExpr.getConsts_renameOpNodes, getConsts_applyTypeSubst'] at hc
+      exact h0 e0 (by simp [he0]) c hc
+    · rw [LExpr.getConsts_renameOpNodes, getConsts_applyTypeSubst'] at hc
+      exact h0 e0 (by simp [he0]) c hc
+
+/-- **What a run of the pipeline phase is made of**, on a program without calls or polymorphic
+    procedures or lemmas, well typed in scopes that declare nothing in a context whose functions
+    are the closed factory of the state: the run facts `MonoRunBase` over the input's contexts,
+    the output's declarations, and the generator the run keeps. -/
+private theorem pipelinePhase_runBase {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     {p out : Program} {s s' : Transform.CoreTransformState} {changed : Bool}
     (hcoreS : ∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
       s.factory[nm]? = some f)
-    (hclF : s.factory.ExprsClosed) (hev : s.factory.ConcreteEvalRenamesOps)
-    (hfwf : Lambda.FactoryWF s.factory) (hsc : s.factory.TypeParamsScoped)
+    (hclF : s.factory.ExprsClosed)
     (hSC : C.functions = s.factory)
     (hKT : KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hnc : ProgramFact.noCalls.holds p)
@@ -8920,12 +9163,15 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
     (hts : ∀ x, ts.find? x = none)
     (hwt : TypeSpec.ProgramWellTyped C ts p)
     (h : (monomorphizeFunctionsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
-    TypeSpec.ProgramWellTyped { C with functions := s'.factory } ts out ∧
-      s'.genState = s.genState ∧
-      (∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
-        s'.factory[nm]? = some f) ∧
-      s'.factory.ExprsClosed ∧ s'.factory.ConcreteEvalRenamesOps ∧ Lambda.FactoryWF s'.factory ∧
-      s'.factory.TypeParamsScoped := by
+    ∃ (st : MonoWorklistState) (cx : Nat → LContext CoreLParams) (Cend : LContext CoreLParams),
+      MonoRunBase C ts p s.factory s'.factory st cx ∧
+      (∀ k, (TypeSpec.programNamesOfKind p k).Nodup) ∧
+      TypeSpec.DeclsWellTyped p C ts p.decls Cend ∧
+      out.decls = (p.decls.map (topDecl (monoRen (collectPolymorphicFuncDecls p s.factory)
+        s.factory))).zipIdx.flatMap (updDecl (monoRen (collectPolymorphicFuncDecls p s.factory)
+          s.factory) (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
+            (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) ∧
+      s'.genState = s.genState := by
   have hSC' : ∀ (nm : String) (f : LFunc CoreLParams), s.factory[nm]? = some f →
       C.functions[nm]? = some f := fun _ _ h => hSC ▸ h
   /- Facts on the declarations. -/
@@ -8984,12 +9230,55 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
       seedsDone := fun x hx => hDone x (hcl.1 x (List.mem_append_left _ hx)), dedup := hdedup
       dataC := fun n lf h e he c hc o ho => hSC ▸ (hclF n lf (hSC ▸ h) e he).2 c hc o ho
       coreC := hcoreC, run := ⟨_, c, hw⟩, newFactory := hfac }
+  refine ⟨st, cx, Cend, hR0, hnd, hds, ?_, hgen⟩
+  rw [hdq, hdecls]
+
+/-- **The pipeline phase returns a well-typed program**, in `C` with its functions replaced by
+    the new factory, when the functions of `C` are the closed factory of the state, on a program
+    without calls or polymorphic procedures or lemmas, in scopes that declare nothing. The run
+    keeps the generator, and the new factory keeps each property below when the factory has it:
+    it holds `Core.Factory`, is closed, has evaluators that commute with renaming operators, has
+    well-formed functions whose type parameters scope their annotations, has no constructor, has
+    bodies and axioms well typed in the empty context (at the function's output type and at
+    `bool`), and has bodies and axioms that hold no datatype value. -/
+theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
+    {p out : Program} {s s' : Transform.CoreTransformState} {changed : Bool}
+    (hcoreS : ∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
+      s.factory[nm]? = some f)
+    (hclF : s.factory.ExprsClosed) (hev : s.factory.ConcreteEvalRenamesOps)
+    (hfwf : Lambda.FactoryWF s.factory) (hsc : s.factory.TypeParamsScoped)
+    (hncF : ∀ f ∈ s.factory.toArray, f.isConstr = false)
+    (hbF : ∀ f ∈ s.factory.toArray, ∀ b, f.body = some b → b.HasTypeA [] f.output)
+    (haF : ∀ f ∈ s.factory.toArray, ∀ a ∈ f.axioms, a.HasTypeA [] .bool)
+    (hdF : ∀ f ∈ s.factory.toArray, ∀ e ∈ f.body.toList ++ f.axioms, ∀ c ∈ e.getConsts,
+      c.hasData = Bool.false)
+    (hSC : C.functions = s.factory)
+    (hKT : KnownTypesExtends Core.KnownTypes C.knownTypes)
+    (hnc : ProgramFact.noCalls.holds p)
+    (hpp : ProgramFact.noPolymorphicProcedures.holds p)
+    (hpl : ProgramFact.noPolymorphicLemmas.holds p)
+    (hts : ∀ x, ts.find? x = none)
+    (hwt : TypeSpec.ProgramWellTyped C ts p)
+    (h : (monomorphizeFunctionsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
+    TypeSpec.ProgramWellTyped { C with functions := s'.factory } ts out ∧
+      s'.genState = s.genState ∧
+      (∀ (nm : String) (f : LFunc CoreLParams), Core.Factory[nm]? = some f →
+        s'.factory[nm]? = some f) ∧
+      s'.factory.ExprsClosed ∧ s'.factory.ConcreteEvalRenamesOps ∧ Lambda.FactoryWF s'.factory ∧
+      s'.factory.TypeParamsScoped ∧ (∀ f ∈ s'.factory.toArray, f.isConstr = false) ∧
+      (∀ f ∈ s'.factory.toArray, ∀ b, f.body = some b → b.HasTypeA [] f.output) ∧
+      (∀ f ∈ s'.factory.toArray, ∀ a ∈ f.axioms, a.HasTypeA [] .bool) ∧
+      ∀ f ∈ s'.factory.toArray, ∀ e ∈ f.body.toList ++ f.axioms, ∀ c ∈ e.getConsts,
+        c.hasData = Bool.false := by
+  obtain ⟨st, cx, Cend, hR0, hnd, hds, hout, hgen⟩ :=
+    pipelinePhase_runBase hcoreS hclF hSC hKT hnc hpp hpl hts hwt h
+  have hSC' : ∀ (nm : String) (f : LFunc CoreLParams), s.factory[nm]? = some f →
+      C.functions[nm]? = some f := fun _ _ h => hSC ▸ h
+  have hcx0 := hR0.ctx0
+  have hinv := hR0.inv
+  have hok := hR0.ok
+  have hfac := hR0.newFactory
   have hR : MonoRun C ts p s.factory s'.factory st cx := { hR0 with good := hR0.good }
-  have hout : out.decls = (p.decls.map (topDecl (monoRen (collectPolymorphicFuncDecls p s.factory)
-      s.factory))).zipIdx.flatMap (updDecl (monoRen (collectPolymorphicFuncDecls p s.factory)
-        s.factory) (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
-          (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) := by
-    rw [hdq, hdecls]
   /- The context the output is typed in. -/
   let P := collectPolymorphicFuncDecls p s.factory
   have hL1 : ∀ n, NotCopyName P.copyPrefix n →
@@ -9038,7 +9327,9 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
   rw [List.drop_zero, ← hout] at hds' hbn
   refine ⟨⟨fun k => ?_, Dend, hds'⟩, hgen, fun nm f hf => ?_,
     hR0.newFactory_closed hcoreS hclF, hR0.newFactory_concreteEvalRenamesOps hev,
-    hR0.newFactory_factoryWF hfwf hsc, hR0.newFactory_typeParamsScoped hsc⟩
+    hR0.newFactory_factoryWF hfwf hsc, hR0.newFactory_typeParamsScoped hsc,
+    hR0.newFactory_notConstr hsc hncF, (hR0.newFactory_typed hsc hbF haF).1,
+    (hR0.newFactory_typed hsc hbF haF).2, hR0.newFactory_noDataLits hsc hdF⟩
   · by_cases hk : k = .func
     · subst hk
       rw [programNamesOfKind_func]

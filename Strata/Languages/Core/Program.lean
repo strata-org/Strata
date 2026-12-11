@@ -337,14 +337,17 @@ def numberAfter (names pfxs : List String) : Nat :=
   | _ => decl.addFunctionsToFactory factory
 
 /-- The initial expression factory visible at entry to the procedure named
-    `procName`: Core's built-ins extended with the functions declared before that
-    procedure, and with the constructors, testers, destructors and eliminators of the
-    datatypes declared before it (`Decl.addToRuntimeFactory`). Later declarations are
-    intentionally excluded. `pushIfNew` makes this total on malformed programs; program
-    type checking rejects the name collisions that it would otherwise ignore. -/
+    `procName`: the factory `base` (by default Core's built-ins) extended with the functions
+    declared before that procedure, and with the constructors, testers, destructors and
+    eliminators of the datatypes declared before it (`Decl.addToRuntimeFactory`). Later
+    declarations are intentionally excluded. `pushIfNew` makes this total on malformed
+    programs; program type checking rejects the name collisions that it would otherwise
+    ignore. A pipeline phase that stores functions in the factory of its state, outside the
+    program, reads its output over that factory as `base`. -/
 @[expose] def Program.factoryBeforeProcedure
-    (p : Program) (procName : String) : Lambda.Factory CoreLParams :=
-  (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory Core.Factory
+    (p : Program) (procName : String) (base : Lambda.Factory CoreLParams := Core.Factory) :
+    Lambda.Factory CoreLParams :=
+  (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base
 
 def Program.eraseTypes (p : Program) : Program :=
   { p with decls := p.decls.map Decl.eraseTypes }

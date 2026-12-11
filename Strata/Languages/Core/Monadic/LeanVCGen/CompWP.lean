@@ -402,15 +402,17 @@ macro "lean_wp_comp" : tactic => `(tactic| lean_vc_timed (
   lean_wp_run
   lean_vc_finish))
 
-/-- Adds the fact `hopsF` that the factory declared before the procedure resolves Core's operators
-    (`coreOpsResolve_factoryBeforeProcedure`), then generalizes that factory to a variable `F` in
-    the goal and every hypothesis. -/
+/-- Adds the fact `hopsF` that the factory declared before the procedure, over the default base
+    `Core.Factory`, resolves Core's operators (`coreOpsResolve_factoryBeforeProcedure`), then
+    generalizes that factory to a variable `F` in the goal and every hypothesis. -/
 elab "lean_vc_gen_factory_ops" : tactic => withMainContext do
   let g ← getMainGoal
-  let some e := (← instantiateMVars (← g.getType)).find?
-      (·.isAppOfArity ``Core.Program.factoryBeforeProcedure 2)
-    | throwError "lean_vc_gen_factory_ops: the goal names no Program.factoryBeforeProcedure"
-  let pf := mkApp2 (mkConst ``coreOpsResolve_factoryBeforeProcedure) e.appFn!.appArg! e.appArg!
+  let some e := (← instantiateMVars (← g.getType)).find? (fun x =>
+      x.isAppOfArity ``Core.Program.factoryBeforeProcedure 3 && x.appArg!.isConstOf ``Core.Factory)
+    | throwError "lean_vc_gen_factory_ops: the goal names no Program.factoryBeforeProcedure \
+        over Core.Factory"
+  let pf := mkApp2 (mkConst ``coreOpsResolve_factoryBeforeProcedure) e.appFn!.appFn!.appArg!
+    e.appFn!.appArg!
   let (_, g1) ← (← g.assert `hopsF (← inferType pf) pf).intro1
   let (_, _, g2) ← g1.withContext do
     g1.generalizeHyp #[{ expr := e, xName? := `F }] (← getLCtx).getFVarIds

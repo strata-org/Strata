@@ -527,15 +527,16 @@ theorem count_meets_contract :
     Core.Logic.Hoare.Procedure.contractTriple countPgmAST srcParams "Count" := by
   obtain ⟨σ', hrun⟩ := countRun_ok
   exact Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple
-    testParams (fun _ h => by simp [testParams] at h) _ _ _ _ _ _ _ Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
-    Strata.HoareUtils.defaultScopes_find?
+    testParams (fun _ h => by simp [testParams] at h) _ _ _ _ _ _ Core.CoreGenState.wf_emp
+    Core.Specification.StateFactoryWF.core rfl (Lambda.KnownTypesExtends.refl _)
     ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
       exact ⟨_, false, count_body_eq⟩,
      show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
-    hrun
-    countOut_meets_contract
+    count_wellTyped hrun
+    (by rw [Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_factory
+          Core.CoreGenState.wf_emp hrun]
+        exact countOut_meets_contract)
 
 /-! ## The phase keeps programs well typed -/
 
@@ -707,7 +708,7 @@ theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOption
     (hpre₂ : (∀ proc, p₁.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds p₁)
     (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p')
-    (h : Core.Logic.Hoare.Procedure.contractTriple p' testParams f) :
+    (h : Core.Logic.Hoare.Procedure.contractTriple p' testParams f s'.factory) :
     Core.Logic.Hoare.Procedure.contractTriple q srcParams f :=
   Core.Specification.PhasePreservesContractTripleWhen.comp
     (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple

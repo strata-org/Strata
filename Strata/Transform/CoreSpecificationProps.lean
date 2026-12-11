@@ -16,9 +16,9 @@ import all Strata.Languages.Core.Procedure
 import all Strata.Util.ListMap
 import Strata.Languages.Core.ProcedureProps
 import Strata.Util.ListMapProps
-import Strata.Util.HMapsProps
 import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.FactoryProps
+import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 
 /-! # Core specification properties
 
@@ -217,12 +217,12 @@ theorem Analysis.PhasesRun.preservesWellTyped
     triples back from `params₁` to `params` under `Pre₁` and keeps programs well typed under
     `Q₁`, and `phase₂` carries them back from `params₂` to `params₁` under `Pre₂`, a run of
     `phase₁` from `p` followed by a run of `phase₂` from the program and state it returns carries
-    the contract of `f` at `params₂` in the final program back to the contract of `f` at `params`
-    in `p`, when `Pre₁` and `Q₁` hold of `p` and `Pre₂` of the intermediate program in the
-    context with the functions of the factory `phase₁` leaves. The programs are typed with no
-    variable in scope, as `PhasePreservesWellTypedWhen` states. -/
+    the contract of `f` at `params₂` in the final program, over the final factory, back to the
+    contract of `f` at `params` in `p`, over the factory the runs start from, when `Pre₁` and
+    `Q₁` hold of `p` and `Pre₂` of the intermediate program in the context with the functions of
+    the factory `phase₁` leaves. -/
 theorem PhasePreservesContractTripleWhen.comp
-    {Pre₁ Pre₂ : Lambda.LContext CoreLParams → TypeSpec.TypeScopes → Program → String → Prop}
+    {Pre₁ Pre₂ : Lambda.LContext CoreLParams → Program → String → Prop}
     {Q₁ : Lambda.LContext CoreLParams → Program → Prop}
     {params params₁ params₂ : InitEnvWFParams} {phase₁ phase₂ : PipelinePhase}
     (h₁ : PhasePreservesContractTripleWhen Pre₁ params params₁ phase₁)
@@ -233,17 +233,14 @@ theorem PhasePreservesContractTripleWhen.comp
     (hF : StateFactoryWF s.factory) (hfac : C.functions = s.factory)
     (hknown : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hwt : TypeSpec.ProgramWellTyped C [] p)
-    (hpre₁ : Pre₁ C [] p f) (hq₁ : Q₁ C p) (hrun₁ : phase₁.Runs s p s₁ p₁)
-    (hpre₂ : Pre₂ { C with functions := s₁.factory } [] p₁ f)
+    (hpre₁ : Pre₁ C p f) (hq₁ : Q₁ C p) (hrun₁ : phase₁.Runs s p s₁ p₁)
+    (hpre₂ : Pre₂ { C with functions := s₁.factory } p₁ f)
     (hrun₂ : phase₂.Runs s₁ p₁ s' p')
-    (h : Core.Logic.Hoare.Procedure.contractTriple p' params₂ f) :
-    Core.Logic.Hoare.Procedure.contractTriple p params f :=
+    (h : Core.Logic.Hoare.Procedure.contractTriple p' params₂ f s'.factory) :
+    Core.Logic.Hoare.Procedure.contractTriple p params f s.factory :=
   have ⟨hwt', hwf₁, hF₁⟩ := hwt₁ C p s p₁ s₁ hwf hF hfac hknown hq₁ hwt hrun₁
-  h₁ C [] p s p₁ s₁ f hwf hF.holdsCore (fun _ _ h => hfac ▸ h) hknown hwt
-    Strata.Util.HMaps.find?_nil hpre₁ hrun₁
-    (h₂ { C with functions := s₁.factory } [] p₁ s₁ p' s' f hwf₁ hF₁.holdsCore (fun _ _ h => h)
-      hknown hwt' Strata.Util.HMaps.find?_nil hpre₂ hrun₂ h)
-
+  h₁ C p s p₁ s₁ f hwf hF hfac hknown hpre₁ hwt hrun₁
+    (h₂ { C with functions := s₁.factory } p₁ s₁ p' s' f hwf₁ hF₁ rfl hknown hpre₂ hwt' hrun₂ h)
 
 /-! ### The factory pipelines start from -/
 
@@ -251,6 +248,8 @@ theorem PhasePreservesContractTripleWhen.comp
     each built-in is well formed, the factory holds itself, its functions mention only its
     functions, its evaluators commute with renaming operators, and the type parameters of its
     functions occur in their signatures and are the only type variables of their annotations.
+    No built-in is a constructor or has a body, and their axioms are well typed and hold no
+    datatype value.
     Closedness and the type parameters are checked by the kernel on the built-in array; the
     evaluators commute with renaming because each is built by one of a few builders that do. -/
 theorem StateFactoryWF.core : StateFactoryWF Core.Factory where
@@ -259,6 +258,14 @@ theorem StateFactoryWF.core : StateFactoryWF Core.Factory where
   exprsClosed := Core.Factory_exprsClosed
   concreteEvalRenamesOps := Core.Factory_concreteEvalRenamesOps
   typeParamsScoped := Core.Factory_typeParamsScoped
+  notConstr := Core.TypeSpec.coreFactory_notConstr
+  bodiesTyped f hf b hb := by
+    rw [Core.TypeSpec.BuiltinLikeFactory.core.noBody f hf] at hb; cases hb
+  axiomsTyped := Core.TypeSpec.coreFactory_axioms_hasTypeA
+  noDataLits f hf e he c hc := by
+    rw [Core.TypeSpec.BuiltinLikeFactory.core.noBody f hf, Option.toList_none,
+      List.nil_append] at he
+    exact Core.Factory_axioms_noDataLits f hf e he c hc
 
 end Core.Specification
 

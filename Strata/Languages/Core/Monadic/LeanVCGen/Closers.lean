@@ -340,7 +340,7 @@ the goal and every hypothesis to a variable `F`. -/
 elab "lean_vc_gen_factory" : tactic => withMainContext do
   let g ← getMainGoal
   let some e := (← instantiateMVars (← g.getType)).find?
-      (·.isAppOfArity ``Core.Program.factoryBeforeProcedure 2)
+      (·.isAppOfArity ``Core.Program.factoryBeforeProcedure 3)
     | throwError "lean_vc_gen_factory: the goal names no Program.factoryBeforeProcedure"
   let (_, _, g') ← g.generalizeHyp #[{ expr := e, xName? := `F }] (← getLCtx).getFVarIds
   replaceMainGoal [g']

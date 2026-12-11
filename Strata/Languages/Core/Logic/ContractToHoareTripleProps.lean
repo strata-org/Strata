@@ -30,7 +30,8 @@ procedure's contract decidable. The definitions being established live in
 - `AxiomsBeforeProcedureDecl.eval_of_mem`, `AxiomsBeforeProcedureDecl.pairwise_of_mem`:
   at an entry satisfying `AxiomsBeforeProcedureDecl`, each axiom declared before the
   procedure evaluates to `true`, and the expressions of each `distinct` declared
-  before it evaluate pairwise differently.
+  before it evaluate pairwise differently; `AxiomsBeforeProcedureDecl.of_mem` is the converse:
+  an entry where each of them holds satisfies `AxiomsBeforeProcedureDecl`.
 - `AxiomsBeforeProcedureDecl.mapFactory`: the axioms still hold when the entry's runtime
   factory is replaced by its image under a map that preserves the semantics.
 - `AxiomsBeforeProcedureDecl.of_alike`: programs whose declarations differ only in procedure
@@ -251,6 +252,29 @@ theorem AxiomsBeforeProcedureDecl.of_alike {p p' : Core.Program}
   | nil => rfl
   | cons hd _ ih =>
     rcases hd with rfl | ⟨proc, md, b, rfl, rfl, -⟩ <;> simp only [List.foldr_cons, ih]
+
+/-! ## Axioms before a procedure -/
+
+/-- **The axioms and `distinct` declarations of a list hold** when each does. -/
+theorem AxiomsBeforeProcedureDecl.of_mem {f : String} {p : Program} {ρ : Imperative.Env Expression}
+    (hax : ∀ a md, Decl.ax a md ∈ p.declsBeforeProcedure f →
+      Expression.eval ρ.factory ρ.store a.e = some (HasBool.ttVal ρ.factory))
+    (hdist : ∀ n es md, Decl.distinct n es md ∈ p.declsBeforeProcedure f →
+      List.Pairwise (fun e₁ e₂ =>
+        Expression.eval ρ.factory ρ.store e₁ ≠ Expression.eval ρ.factory ρ.store e₂) es) :
+    Core.Specification.AxiomsBeforeProcedureDecl f p ρ := by
+  unfold Core.Specification.AxiomsBeforeProcedureDecl
+  generalize p.declsBeforeProcedure f = ds at hax hdist
+  induction ds with
+  | nil => trivial
+  | cons d ds ih =>
+    rw [List.foldr_cons]
+    have ih' := ih (fun a md h => hax a md (List.mem_cons_of_mem _ h))
+      (fun n es md h => hdist n es md (List.mem_cons_of_mem _ h))
+    cases d with
+    | ax a md => exact ⟨hax a md List.mem_cons_self, ih'⟩
+    | distinct n es md => exact ⟨hdist n es md List.mem_cons_self, ih'⟩
+    | _ => exact ih'
 
 end Core.Specification
 
@@ -694,9 +718,10 @@ theorem Procedure.oldInoutAsPredicate_of_callEntry {fac : Expression.Factory}
     monotypes when `ss` does, and a triple on `ss'` in `p'` gives the triple on `ss` in `p`, both
     with their types mapped by the same substitution and wrapped in the procedure block. Then the
     contract of `f` in `p'` gives the contract of `f` in `p`, at every instance of its type
-    parameters. -/
+    parameters, both read over the same base factory `base`. -/
 theorem Procedure.contractTriple_of_bodyRel {R : Statements → Statements → Prop}
     {p p' : Core.Program} {params params' : InitEnvWFParams} {f : String}
+    {base : Lambda.Factory CoreLParams}
     (hrel : List.Rel₂ (Decl.BodyRel R) p.decls p'.decls)
     (hR : ∀ proc, p.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq ∧ ∀ ss', R ss ss' →
@@ -709,7 +734,7 @@ theorem Procedure.contractTriple_of_bodyRel {R : Statements → Statements → P
           [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F →
         Triple p.findProcByString? params Pre
           [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F) :
-    Procedure.contractTriple p' params' f → Procedure.contractTriple p params f := by
+    Procedure.contractTriple p' params' f base → Procedure.contractTriple p params f base := by
   rintro ⟨proc₀', hf', h'⟩
   have hal : Decls.Alike p.decls p'.decls := Decls.Alike.of_rel₂ (fun _ _ h => h.alike) hrel
   obtain ⟨proc, hf⟩ := Program.findProcByString?_of_alike hal hf'

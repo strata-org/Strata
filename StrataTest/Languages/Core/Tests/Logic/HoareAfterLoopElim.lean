@@ -329,16 +329,16 @@ private theorem countOut_meets_contract :
 theorem count_meets_contract :
     Core.Logic.Hoare.Procedure.contractTriple countPgmAST testParams "Count" := by
   obtain ⟨σ', hrun⟩ := count_run
-  exact Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams _ _ _ _ _ _ _
-    Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
-    Strata.HoareUtils.defaultScopes_find?
+  exact Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams _ _ _ _ _ _
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
       exact ⟨_, false, count_body_eq⟩,
      show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
-    hrun
-    countOut_meets_contract
+    count_wellTyped hrun
+    (by rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp hrun]
+        exact countOut_meets_contract)
 
 /-! ## A loop left by an `exit`
 

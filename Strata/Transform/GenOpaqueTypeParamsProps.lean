@@ -8,7 +8,7 @@ module
 public import Strata.Transform.GenOpaqueTypeParams
 import all Strata.Transform.GenOpaqueTypeParams
 public import Strata.Transform.GenOpaqueTypeParamsPreconditions
-import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
+public import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LTyUnify
 import all Strata.DL.Lambda.FactoryProps
@@ -113,6 +113,8 @@ procedure's body (`Core.Statement.Statement.subst S`).
   programs well typed (section *`GenOpaqueTypeParams` keeps programs well typed*), from what
   `runAvoiding` makes of each declaration (the private `runAvoiding_postWT`, `BlockWT`,
   `DeclsWT`), from which `DeclsOf` also follows
+- `Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory` — a run of the pipeline
+  phase keeps the factory of the state
 
 The generic facts these rest on live with their definitions: the shape of `Statement.subst` and
 what it keeps (`Core.Statement_subst_*`, `Core.Statements_subst_*` in `StatementTypeProps`),
@@ -2612,7 +2614,8 @@ private theorem pipelinePhase_declsOf {p out : Program} {s s' : Transform.CoreTr
 
 /-- **The output's factory before a procedure is the input's.** -/
 private theorem factoryBefore_eq {p out : Program} (h : DeclsOf p.decls out.decls)
-    (f : String) : out.factoryBeforeProcedure f = p.factoryBeforeProcedure f := by
+    (f : String) (base : Lambda.Factory CoreLParams) :
+    out.factoryBeforeProcedure f base = p.factoryBeforeProcedure f base := by
   obtain ⟨blks, hr, he⟩ := h
   unfold Program.factoryBeforeProcedure Program.declsBeforeProcedure
   rw [he]
@@ -2998,7 +3001,11 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
     {params : Core.Logic.InitEnvWFParams} {f : String} {proc₀ : Procedure}
     (hf : p.findProcByString? f = some proc₀) {ss : List Statement}
     {o : Bool} (hbody : proc₀.body = .structured ss o)
-    (hF : FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f))
+    {base : Lambda.Factory CoreLParams} (hbase : Core.TypeSpec.BuiltinLikeFactory base)
+    (hbnc : ∀ f ∈ base.toArray, f.isConstr = false)
+    (hcore : ∀ (nm : String) (fn : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some fn →
+      base[nm]? = some fn)
+    (hF : FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f base))
     {C : Lambda.LContext CoreLParams} {ts : Core.TypeSpec.TypeScopes}
     (hW : Core.TypeSpec.ProgramWellTyped C ts p) (hts : ∀ x, ts.find? x = none)
     (hK : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
@@ -3011,10 +3018,12 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
       a.e.allTyNames (!IsOpq ·) = true)
     (hdistn : ∀ l es md, Decl.distinct l es md ∈ p.declsBeforeProcedure f → ∀ e ∈ es,
       e.allTyNames (!IsOpq ·) = true)
-    (h : Procedure.contractTriple out params f) : Procedure.contractTriple p params f := by
+    (h : Procedure.contractTriple out params f base) :
+    Procedure.contractTriple p params f base := by
   have hax : AxTyped (p.declsBeforeProcedure f) :=
     axTyped_of_wellTyped hW hts (fun _ hd => (List.takeWhile_sublist _).subset hd) haxn hdistn
-  have hBN := Program.factoryBeforeProcedure_getElem?_of_core p f Core.coreFactory_boolNot
+  have hBN := Program.factoryBeforeProcedure_getElem?_of_base p f
+    (hcore _ _ Core.coreFactory_boolNot)
   -- what type checking gives the procedure
   obtain ⟨C₁, hPW⟩ :=
     hW.procWellTyped_of_find? (Program.Procedure.find?_iff_findProcByString?.mpr hf)
@@ -3099,7 +3108,7 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
   rw [hf'] at hq
   have hqe : q = proc' := (Option.some.inj hq).symm
   subst q
-  have hFeq := factoryBefore_eq hDO f
+  have hFeq := factoryBefore_eq hDO f base
   refine ⟨proc₀, hf, fun tys inst hinst => ?_⟩
   have hAx : ∀ ρ, Core.Specification.AxiomsBeforeProcedureDecl f p ρ →
       Core.Specification.AxiomsBeforeProcedureDecl f out ρ := fun ρ h =>
@@ -3187,7 +3196,8 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
         obtain ⟨⟨a, b⟩, hab, rfl⟩ := List.mem_map.mp hk
         exact hScov a (List.of_mem_zip hab).1 hx
     exact contract_pullBack (fun _ hσq => Core.TypeSpec.factoryBeforeProcedure_substOpaqueOK hW hts
-      (Core.TypeSpec.containsName_arrow_of_extends hK) (notOpq_of_dom hσq) hF.sig hF.body hF.ax) hBN
+      (Core.TypeSpec.containsName_arrow_of_extends hK) hbase hbnc (notOpq_of_dom hσq) hF.sig hF.body
+      hF.ax) hBN
       hopq hSo hinj hdom hΓ hin hout hold hΓdom hnc hdecl hE
       hD hmeas hpre hpost hax (fun _ h => h) hAx ht
 
@@ -3988,6 +3998,21 @@ private theorem declsWT_closed :
               (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha)))
             fun _ h => h
     · exact declsWT_closed hr (fun l' md' h => hv l' md' (List.mem_cons_of_mem _ h)) l md hm
+
+/-- **The pipeline phase keeps the factory of the state.** -/
+theorem genOpaqueTypeParamsPipelinePhase_factory {p out : Program}
+    {s s' : Transform.CoreTransformState} (hwf : s.genState.WF)
+    (h : genOpaqueTypeParamsPipelinePhase.Runs s p s' out) : s'.factory = s.factory := by
+  obtain ⟨c, h⟩ := h
+  replace h : (genOpaqueTypeParamsPipelinePhase.transform p).run s = (.ok (c, out), s') := h
+  have hgood := Transform.Good.withClaimedPrefixes (I := fun σ => σ.genState.WF ∧
+      σ.factory = s.factory) (fun _ h _ => h) (pass := "genOpaqueTypeParams")
+    (pfxs := [opaqueTypePrefix, freeTyPrefix]) (p := p)
+    (recorded := fun _ out => [opaqueTypePrefix, freeTyPrefix].filter
+      (Transform.declaresWithPrefix out))
+    (fun free => genOpaqueTypeParams_good s.factory p (!free) (factoryNames s.factory))
+  rw [genOpaqueTypeParamsPipelinePhase_ok] at h
+  exact (hgood s _ s' ⟨hwf, rfl⟩ h).1.2
 
 /-- **What a run of the pipeline phase makes of the declarations** (`DeclsWT`), when the
     annotation type variables of each lemma are among its type parameters, with the factory it

@@ -37,9 +37,10 @@ import Strata.Languages.Core.ProgramProps
 
 /-! # The functions visible at a procedure of a well-typed program
 
-The factory visible at the entry of a procedure (`Program.factoryBeforeProcedure`) holds Core's
-built-ins, the functions the program declares before the procedure, and the functions generated
-for the datatypes it declares before the procedure. When the program is well typed
+The factory visible at the entry of a procedure (`Program.factoryBeforeProcedure`) holds the
+functions of a base factory (Core's built-ins by default), the functions the program declares
+before the procedure, and the functions generated for the datatypes it declares before the
+procedure. When the program is well typed
 (`ProgramWellTyped`), every one of them meets the conditions of reading a model through a
 substitution of sorts for opaque types (`Lambda.Factory.SubstOpaqueOK`) that do not mention the
 substitution:
@@ -54,7 +55,11 @@ substitution:
   commutes with substituting sorts for opaque types and with renaming free variables, and keeps
   datatype values naming constructors.
 
-Core's built-ins have no constructor and no body, and closed, well-typed axioms. A function the
+The base factory is assumed like Core's built-ins (`BuiltinLikeFactory`, which
+`BuiltinLikeFactory.core` proves of `Core.Factory`): it has no body, closed,
+well-typed axioms, and evaluators with the properties above. Core's built-ins are also no
+constructors (`coreFactory_notConstr`) and have axioms well typed at `bool`
+(`coreFactory_axioms_hasTypeA`). A function the
 program declares is no constructor (`FuncWellTyped.notConstr`), has no evaluator, and has a
 body and axioms typed over its parameters. The functions generated for a datatype block are
 covered by `Lambda.genBlockFactory_eval` and its companions, given that no datatype is named
@@ -202,17 +207,56 @@ private theorem data_facts {C₀ C₁ : LContext CoreLParams} {block : MutualDat
   obtain ⟨hfresh, -⟩ := LContext.addMutualBlock_ok_eq C₀ C₁ block hadd
   exact ⟨hwf, fun harrow d hd hname => hfresh d hd (hname ▸ harrow)⟩
 
+/-! ## The base factory -/
+
+/-- **The functions of `F` are like Core's built-ins** for reading a model through a
+    substitution of sorts for opaque types: none has a body, their axioms
+    are closed with well-typed constants, and their concrete evaluators commute with
+    substituting sorts for opaque types and with renaming free variables, and keep datatype
+    values naming constructors. A program's declarations extend such a factory
+    (`Program.factoryBeforeProcedure`'s `base`). That its functions are no constructors is a
+    separate premise, which a well-formed factory of a pipeline state gives
+    (`Core.Specification.StateFactoryWF.notConstr`). -/
+structure BuiltinLikeFactory (F : Lambda.Factory CoreLParams) : Prop where
+  noBody : ∀ f ∈ F.toArray, f.body = none
+  axioms : ∀ f ∈ F.toArray, ∀ ax ∈ f.axioms, (∀ k ∈ ax.getConsts, k.wt = true) ∧ ax.freeVars = []
+  eval : ∀ f ∈ F.toArray, f.ConcreteEvalNatural ∧ f.ConcreteEvalRenames ∧ f.EvalKeepsCtorsIn
+
+/-- No function of Core's built-ins is a constructor. -/
+theorem coreFactory_notConstr : ∀ f ∈ Core.Factory.toArray, f.isConstr = false :=
+  FactoryInterpModel.all_not_constr
+
+/-- The axioms of Core's built-ins are well typed. -/
+theorem coreFactory_axioms_hasTypeA :
+    ∀ f ∈ Core.Factory.toArray, ∀ ax ∈ f.axioms, ax.HasTypeA [] .bool := by
+  intro f hf ax hax
+  obtain ⟨hmem, heq⟩ := Lambda.Factory.mem_name_eq_getElem hf rfl
+  exact Core.factory_axioms_wellTyped _ hmem ax (by rw [heq]; exact hax)
+
+/-- **`Core.Factory` is a `BuiltinLikeFactory`**: none of its functions has a body, their axioms
+    are closed with well-typed constants, and their concrete evaluators commute with substituting
+    sorts for opaque types and with renaming free variables, and keep datatype values naming
+    constructors. -/
+theorem BuiltinLikeFactory.core : BuiltinLikeFactory Core.Factory where
+  noBody f hf := FactoryInterpModel.all_bodies_none f hf
+  axioms f hf ax hax :=
+    ⟨(coreFactory_axioms_hasTypeA f hf ax hax).consts_wt,
+      Core.Factory_axioms_closed f hf ax hax⟩
+  eval f hf := ⟨Core.Factory_concreteEvalNatural f hf, Core.Factory_concreteEvalRenames f hf,
+    Core.Factory_evalKeepsCtorsIn f hf⟩
+
 /-! ## The functions visible at a procedure -/
 
 variable {C : LContext CoreLParams} {ts : TypeScopes} {p : Program} {n : String}
+  {base : Lambda.Factory CoreLParams}
 
 /-- A function visible at a procedure of a well-typed program is one of Core's built-ins, a
     function the program declares (typed by `FuncWellTyped`), or a function generated for a
     datatype block the program declares, in a context whose registered types extend the
     program's starting context's. -/
 private theorem mem_factoryBeforeProcedure (hW : ProgramWellTyped C ts p)
-    {f : LFunc CoreLParams} (hf : f ∈ (p.factoryBeforeProcedure n).toArray) :
-    f ∈ Core.Factory.toArray ∨
+    {f : LFunc CoreLParams} (hf : f ∈ (p.factoryBeforeProcedure n base).toArray) :
+    f ∈ base.toArray ∨
     (∃ (C₀ : LContext CoreLParams) (g : Function), FuncWellTyped C₀ ts g ∧ f = g.toLFunc) ∨
     (∃ (C₀ C₁ : LContext CoreLParams) (block : MutualDatatype Unit),
       ∃ fac : Lambda.Factory CoreLParams,
@@ -234,13 +278,14 @@ private theorem mem_factoryBeforeProcedure (hW : ProgramWellTyped C ts p)
 /-- **Every constructor visible at a procedure** of a well-typed program returns its datatype
     applied to its type arguments and has a well-formed signature: Core's built-ins and the
     functions the program declares are no constructors, and the generated constructors are. -/
-theorem factoryBeforeProcedure_constr (hW : ProgramWellTyped C ts p) :
-    ∀ f ∈ (p.factoryBeforeProcedure n).toArray, f.isConstr = true →
+theorem factoryBeforeProcedure_constr (hW : ProgramWellTyped C ts p)
+    (hnc : ∀ f ∈ base.toArray, f.isConstr = false) :
+    ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, f.isConstr = true →
       (∃ D, f.output = .tcons D (f.typeArgs.map .ftvar)) ∧ LFuncSigWF f := by
   intro f hf hc
   rcases mem_factoryBeforeProcedure hW hf with hcore | ⟨C₀, g, hft, rfl⟩ |
     ⟨C₀, C₁, block, fac, -, hadd, hgen, hmem⟩
-  · exact absurd hc (by rw [FactoryInterpModel.all_not_constr f hcore]; decide)
+  · exact absurd hc (by rw [hnc f hcore]; decide)
   · exact absurd hc (by rw [show g.toLFunc.isConstr = g.isConstr from rfl, hft.notConstr]; decide)
   · exact ⟨genBlockFactory_constr_shape hgen f hmem hc, ((data_facts hadd hgen).1 f hmem).toSig⟩
 
@@ -248,15 +293,16 @@ theorem factoryBeforeProcedure_constr (hW : ProgramWellTyped C ts p) :
     well-typed constants and reads each free variable at its parameter's type, with distinct
     parameter names: Core's built-ins have no body, a function the program declares has its
     body typed over its parameters, and a generated tester reads its one parameter. -/
-theorem factoryBeforeProcedure_body (hW : ProgramWellTyped C ts p) (hts : ∀ x, ts.find? x = none) :
-    ∀ f ∈ (p.factoryBeforeProcedure n).toArray, ∀ body, f.body = some body →
+theorem factoryBeforeProcedure_body (hW : ProgramWellTyped C ts p) (hts : ∀ x, ts.find? x = none)
+    (hbase : BuiltinLikeFactory base) :
+    ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, ∀ body, f.body = some body →
       (∀ k ∈ body.getConsts, k.wt = true) ∧
       (∀ x ty, (x, some ty) ∈ body.freeVars → (x, ty) ∈ f.inputs.toList) ∧
       (f.inputs.toList.map (·.1)).Nodup := by
   intro f hf body hb
   rcases mem_factoryBeforeProcedure hW hf with hcore | ⟨C₀, g, hft, rfl⟩ |
     ⟨C₀, C₁, block, fac, -, -, hgen, hmem⟩
-  · exact absurd hb (by rw [FactoryInterpModel.all_bodies_none f hcore]; simp)
+  · exact absurd hb (by rw [hbase.noBody f hcore]; simp)
   · exact funcWellTyped_body hts hft body hb
   · exact genBlockFactory_body hgen f hmem body hb
 
@@ -264,17 +310,16 @@ theorem factoryBeforeProcedure_body (hW : ProgramWellTyped C ts p) (hts : ∀ x,
     reads each free-variable name at one type: Core's axioms are closed and well typed, a
     function the program declares has its axioms typed over its parameters, and the generated
     functions have no axioms. -/
-theorem factoryBeforeProcedure_axioms (hW : ProgramWellTyped C ts p) :
-    ∀ f ∈ (p.factoryBeforeProcedure n).toArray, ∀ ax ∈ f.axioms,
+theorem factoryBeforeProcedure_axioms (hW : ProgramWellTyped C ts p)
+    (hbase : BuiltinLikeFactory base) :
+    ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, ∀ ax ∈ f.axioms,
       (∀ k ∈ ax.getConsts, k.wt = true) ∧
       ∀ x t₁ t₂, (x, some t₁) ∈ ax.freeVars → (x, some t₂) ∈ ax.freeVars → t₁ = t₂ := by
   intro f hf ax hax
   rcases mem_factoryBeforeProcedure hW hf with hcore | ⟨C₀, g, hft, rfl⟩ |
     ⟨C₀, C₁, block, fac, -, -, hgen, hmem⟩
-  · have hclosed := Core.Factory_axioms_closed f hcore ax hax
-    refine ⟨?_, fun x t₁ _ h₁ _ => by rw [hclosed] at h₁; cases h₁⟩
-    obtain ⟨hmem, heq⟩ := Lambda.Factory.mem_name_eq_getElem hcore rfl
-    exact (Core.factory_axioms_wellTyped _ hmem ax (by rw [heq]; exact hax)).consts_wt
+  · obtain ⟨hwt, hclosed⟩ := hbase.axioms f hcore ax hax
+    exact ⟨hwt, fun x t₁ _ h₁ _ => by rw [hclosed] at h₁; cases h₁⟩
   · exact funcWellTyped_axioms hft ax hax
   · rw [genBlockFactory_axioms hgen f hmem] at hax
     cases hax
@@ -285,14 +330,13 @@ theorem factoryBeforeProcedure_axioms (hW : ProgramWellTyped C ts p) :
     evaluators do, a function the program declares has none, and the generated functions do,
     the context ruling out a datatype named like the type of functions. -/
 theorem factoryBeforeProcedure_eval (hW : ProgramWellTyped C ts p)
-    (harrow : C.knownTypes.containsName "arrow" = true) :
-    ∀ f ∈ (p.factoryBeforeProcedure n).toArray,
+    (harrow : C.knownTypes.containsName "arrow" = true) (hbase : BuiltinLikeFactory base) :
+    ∀ f ∈ (p.factoryBeforeProcedure n base).toArray,
       f.ConcreteEvalNatural ∧ f.ConcreteEvalRenames ∧ f.EvalKeepsCtorsIn := by
   intro f hf
   rcases mem_factoryBeforeProcedure hW hf with hcore | ⟨C₀, g, hft, rfl⟩ |
     ⟨C₀, C₁, block, fac, hext, hadd, hgen, hmem⟩
-  · exact ⟨Core.Factory_concreteEvalNatural f hcore, Core.Factory_concreteEvalRenames f hcore,
-      Core.Factory_evalKeepsCtorsIn f hcore⟩
+  · exact hbase.eval f hcore
   · exact ⟨.of_none rfl, .of_none rfl, .of_none rfl⟩
   · exact genBlockFactory_eval hgen
       ((data_facts hadd hgen).2 (containsName_of_extends hext harrow)) f hmem
@@ -308,27 +352,29 @@ theorem factoryBeforeProcedure_eval (hW : ProgramWellTyped C ts p)
     leaves the signatures, bodies and axioms alone and keeps the sorts of their constants. -/
 theorem factoryBeforeProcedure_substOpaqueOK (hW : ProgramWellTyped C ts p)
     (hts : ∀ x, ts.find? x = none) (harrow : C.knownTypes.containsName "arrow" = true)
+    (hbase : BuiltinLikeFactory base) (hnc : ∀ f ∈ base.toArray, f.isConstr = false)
     {σ : OpaqueTypeSubst} {q : String → Bool} (hq : ∀ x s, σ x = some s → q x = false)
-    (hsig : ∀ f ∈ (p.factoryBeforeProcedure n).toArray, ∀ ty ∈ f.output :: f.inputs.values,
+    (hsig : ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, ∀ ty ∈ f.output :: f.inputs.values,
       ty.allTyNames q = true)
-    (hbody : ∀ f ∈ (p.factoryBeforeProcedure n).toArray, ∀ body, f.body = some body →
+    (hbody : ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, ∀ body, f.body = some body →
       body.allTyNames q = true)
-    (hax : ∀ f ∈ (p.factoryBeforeProcedure n).toArray, ∀ ax ∈ f.axioms, ax.allTyNames q = true) :
-    (p.factoryBeforeProcedure n).SubstOpaqueOK σ where
+    (hax : ∀ f ∈ (p.factoryBeforeProcedure n base).toArray, ∀ ax ∈ f.axioms,
+      ax.allTyNames q = true) :
+    (p.factoryBeforeProcedure n base).SubstOpaqueOK σ where
   sig f hf ty hty := LMonoTy.substOpaque_eq_self_of_allTyNames hq ty (hsig f hf ty hty)
-  shape f hf hc := (factoryBeforeProcedure_constr hW f hf hc).1
-  swf f hf hc := (factoryBeforeProcedure_constr hW f hf hc).2
+  shape f hf hc := (factoryBeforeProcedure_constr hW hnc f hf hc).1
+  swf f hf hc := (factoryBeforeProcedure_constr hW hnc f hf hc).2
   body f hf body hb :=
     have hn := hbody f hf body hb
-    have hb' := factoryBeforeProcedure_body hW hts f hf body hb
+    have hb' := factoryBeforeProcedure_body hW hts hbase f hf body hb
     ⟨LExpr.substOpaque_eq_self_of_allTyNames hq body hn,
       fun c hc => (LConst.substOpaque_eq_self_of_allTyNames hq c
         (LExpr.allTyNames_getConsts body hn c hc)).2 (hb'.1 c hc),
       hb'.2.1, hb'.2.2⟩
-  eval := factoryBeforeProcedure_eval hW harrow
+  eval := factoryBeforeProcedure_eval hW harrow hbase
   ax f hf ax hax' :=
     have hn := hax f hf ax hax'
-    have ha := factoryBeforeProcedure_axioms hW f hf ax hax'
+    have ha := factoryBeforeProcedure_axioms hW hbase f hf ax hax'
     ⟨LExpr.substOpaque_eq_self_of_allTyNames hq ax hn,
       fun c hc => (LConst.substOpaque_eq_self_of_allTyNames hq c
         (LExpr.allTyNames_getConsts ax hn c hc)).2 (ha.1 c hc), ha.2⟩

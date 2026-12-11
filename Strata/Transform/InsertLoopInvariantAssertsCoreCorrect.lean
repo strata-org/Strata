@@ -286,11 +286,12 @@ theorem insertLoopInvariantAssertsPipelinePhase_preservesWellTyped :
 theorem insertLoopInvariantAssertsPipelinePhase_preservesContractTriple (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
       ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList) :
-    Specification.PhasePreservesContractTripleWhen (fun _ _ p f =>
+    Specification.PhasePreservesContractTripleWhen (fun _ p f =>
       (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
         ProgramFact.noCalls.holds p)
       (base.extend prefixesReserved) base insertLoopInvariantAssertsPipelinePhase := by
-  intro C ts p s p' s' f hwf _ _ _ _ _ ⟨hpre, hncp⟩ hrun
+  intro C p s p' s' f hwf _ _ _ ⟨hpre, hncp⟩ _ hrun
+  rw [insertLoopInvariantAssertsPipelinePhase_factory hwf hrun]
   obtain ⟨c, taken, σ, q, hins, hg, hdecls⟩ := insertLoopInvariantAsserts_of_pipelinePhase hrun
   have hrel := (insertLoopInvariantAsserts_blockRel (hg ▸ hwf) hins).1
   rw [← hdecls] at hrel

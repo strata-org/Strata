@@ -168,6 +168,7 @@ import Strata.Languages.Core.Logic.Hoare
 import Strata.Languages.Core.Logic.HoareTotal
 import Strata.Languages.Core.Logic.HoareCall
 import Strata.Languages.Core.Logic.HoareCallAssign
+import Strata.Languages.Core.Logic.HoareEvalAgree
 import Strata.Languages.Core.Logic.Separation
 import Strata.Languages.Core.Logic.SeparationTotal
 import Strata.Languages.Core.Logic.SeparationUnstructured

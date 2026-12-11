@@ -988,24 +988,6 @@ private theorem assumptionsHold_denote_iff {F₀ : Lambda.Factory CoreLParams}
   ⟨fun h c hc => (evalInterp_holds_iff_denoteBasedInterp w c (ht (.assume c) hc)).2 (h c hc),
     fun h c hc => (evalInterp_holds_iff_denoteBasedInterp w c (ht (.assume c) hc)).1 (h c hc)⟩
 
-/-- On a trace whose conditions are captured under runtime factories over `F₀`, assertion
-    validity under `DenoteBasedInterp F₀` is validity under evaluation. -/
-private theorem assertionsValid_denote_iff {F₀ : Lambda.Factory CoreLParams}
-    {t : List (Event Expression)} (ht : ∀ ev ∈ t, ev.condition.factory.factory = F₀) :
-    Trace.AssertionsValid Expression (DenoteBasedInterp F₀) t ↔
-      Trace.AssertionsValid Expression evalInterp t := by
-  rw [Trace.AssertionsValid_iff_occurrences, Trace.AssertionsValid_iff_occurrences]
-  have hpre : ∀ {pre c post}, t = pre ++ .assert c :: post →
-      ∀ ev ∈ pre, ev.condition.factory.factory = F₀ :=
-    fun hp ev hev => ht ev (hp ▸ List.mem_append_left _ hev)
-  have hc : ∀ {pre c post}, t = pre ++ .assert c :: post → c.factory.factory = F₀ :=
-    fun {_ c _} hp => ht (.assert c) (hp ▸ List.mem_append_right _ List.mem_cons_self)
-  refine ⟨fun h pre c post hp _ hA => ?_, fun h pre c post hp w hA => ?_⟩
-  · have hw := h pre c post hp ⟨fun _ => True⟩ ((assumptionsHold_denote_iff (hpre hp) _).2 hA)
-    exact (evalInterp_holds_iff_denoteBasedInterp _ c (hc hp)).2 hw
-  · exact (evalInterp_holds_iff_denoteBasedInterp w c (hc hp)).1
-      (h pre c post hp () ((assumptionsHold_denote_iff (hpre hp) w).1 hA))
-
 /-- Traces that correspond by `EvRel` up to a failed assumption, the first with its
     assumptions holding, correspond event for event, so the second's assumptions hold too. -/
 private theorem assumeOk_of_upTo {t t' : List (Event Expression)}
@@ -1067,8 +1049,8 @@ theorem contextualRewrite_triple (π : String → Option Procedure) (params : In
     (fun ρ₀ hp hg => ⟨ρ₀, ⟨⟨rfl, hentry ρ₀ hp hg⟩, hvalues ρ₀ hp hg⟩, hp⟩) ?_ ?_
     (fun _ _ _ _ _ _ _ hR hp => hR ▸ hp)
   · intro s t hs ht hrel hv
-    exact (assertionsValid_denote_iff hs).2 (upToFailedAssumeValued_assertionsValid hrel
-      ((assertionsValid_denote_iff ht).1 hv))
+    exact (Core.Logic.assertionsValid_denote_iff hs).2 (upToFailedAssumeValued_assertionsValid hrel
+      ((Core.Logic.assertionsValid_denote_iff ht).1 hv))
   · intro s t hs ht hrel _ ⟨w, hw⟩
     exact ⟨w, (assumptionsHold_denote_iff ht w).2
       (assumeOk_of_upTo hrel.1 ((assumptionsHold_denote_iff hs w).1 hw))⟩

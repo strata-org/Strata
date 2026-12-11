@@ -338,11 +338,12 @@ theorem loopElimPipelinePhase_preservesWellTyped :
     (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the input
     meeting its own, at every instance of its type parameters. -/
 theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
-    Specification.PhasePreservesContractTripleWhen (fun _ _ p f =>
+    Specification.PhasePreservesContractTripleWhen (fun _ p f =>
       (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
         ProgramFact.noCalls.holds p)
       params params loopElimPipelinePhase := by
-  intro C ts p s p' s' f hwf _ _ _ _ _ ⟨hpre, hncp⟩ hrun
+  intro C p s p' s' f hwf _ _ _ ⟨hpre, hncp⟩ _ hrun
+  rw [loopElimPipelinePhase_factory hwf hrun]
   obtain ⟨c, taken, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   have hrel := loopElim_blockRel (hg ▸ hwf) hle
   rw [← hdecls] at hrel

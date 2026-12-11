@@ -24,7 +24,8 @@ import Strata.DL.Lambda.LExprWFProps
   constructor producing a Boolean (`Factory_constrsNotBool`), that its axioms are
   closed (`Factory_axioms_closed`), that its expressions name only its own functions
   (`Factory_exprsClosed`, with `Factory_mem_of_mem_WFFactoryArray`), and that the type variables
-  of its functions are their type parameters (`Factory_typeParamsScoped`).
+  of its functions are their type parameters (`Factory_typeParamsScoped`), and that no axiom
+  holds a datatype value (`Factory_axioms_noDataLits`).
 -/
 
 namespace Core
@@ -180,6 +181,19 @@ public theorem Factory_mem_of_mem_WFFactoryArray {wf : Lambda.WFLFunc CoreLParam
   Lambda.Factory.getElem?_some_implies_mem (Lambda.Factory.get?_ofArray_of_mem
     (Array.mem_map_of_mem (f := (·.func)) (Array.mem_toList_iff.mp h))
     WFFactoryArray_func_name_nodup)
+
+/-- No axiom of the Core factory holds a datatype value (`LConst.hasData`). -/
+public theorem Factory_axioms_noDataLits :
+    ∀ fn ∈ Factory.toArray, ∀ ax ∈ fn.axioms, ∀ c ∈ ax.getConsts, c.hasData = Bool.false := by
+  have hall : ∀ w ∈ WFFactoryArray.toList,
+      w.func.axioms.all (fun ax => ax.getConsts.all (!·.hasData)) = true := by
+    split_per_builtin
+    all_goals decide_builtin [getConsts_substOps_rename]
+  intro fn hmem ax hax c hc
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hmem)
+  have hw' := List.all_eq_true.mp
+    (List.all_eq_true.mp (hall w (Array.mem_toList_iff.mpr hw)) ax hax) c hc
+  simpa using hw'
 
 set_option maxHeartbeats 800000 in
 -- One goal per built-in (about 200), each unfolding the list of all their names.

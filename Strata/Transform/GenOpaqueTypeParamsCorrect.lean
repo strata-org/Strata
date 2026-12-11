@@ -6,6 +6,7 @@
 module
 
 public import Strata.Transform.GenOpaqueTypeParamsProps
+public import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 import all Strata.Transform.GenOpaqueTypeParamsProps
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
 public import Strata.Transform.Specification
@@ -138,7 +139,10 @@ theorem overapproximatesTraces_coreProgram (π : String → Option Procedure)
     meeting it.  This holds for a procedure with a structured body whose formals, expressions
     and declarations, and the axioms and `distinct` declarations before it, mention no type name
     with the opaque prefix (`IsOpq`), in a program that makes no call (`ProgramFact.noCalls`),
-    over a factory with no such name either (`FactoryHasNoOpaquePrefix`). The other conditions
+    over a factory with no such name either (`FactoryHasNoOpaquePrefix`). Both contracts are read
+    over the factory of the state, which the phase keeps; its functions must be like Core's
+    built-ins (`TypeSpec.BuiltinLikeFactory`, which `Core.Factory` is), and they are no
+    constructors, as the state's factory is well formed (`StateFactoryWF`). The other conditions
     under which a model read through a substitution of opaque types is a model follow from the
     program being well typed.
 
@@ -151,16 +155,18 @@ theorem overapproximatesTraces_coreProgram (π : String → Option Procedure)
     procedure), which `genAvoiding` gives.
 
     TODO: this theorem does not yet compose with the wp pipeline. Its obligation reads contracts
-    over `runtimeFactoryOf s.factory` in standard models (`StdModel`), while this theorem reads
-    `p.factoryBeforeProcedure f` and requires the contract of the output in every model. The
-    variant that composes has `StdModel` on both sides (`Interp.substOpaque` keeps `StdModel`),
-    factory premises over `s.factory`, and freshness in place of `FactoryHasNoOpaquePrefix`. -/
+    over `runtimeFactoryOf s.factory` in standard models (`StdModel`), while this theorem
+    requires the contract of the output in every model. The variant that composes has
+    `StdModel` on both sides (`Interp.substOpaque` keeps `StdModel`) and freshness in place of
+    `FactoryHasNoOpaquePrefix`. -/
 theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
     Core.Specification.PhasePreservesContractTripleWhen
-      (fun _ _ p f => ∃ (proc : Procedure) (ss : Statements) (opq : Bool),
+      (fun C p f => ∃ (proc : Procedure) (ss : Statements) (opq : Bool),
           p.findProcByString? f = some proc ∧ proc.body = .structured ss opq ∧
+          -- The factory the program's declarations extend is like Core's built-ins.
+          Core.TypeSpec.BuiltinLikeFactory C.functions ∧
           -- The factory before the procedure.
-          FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f) ∧
+          FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f C.functions) ∧
           -- No type name of the formals, the expressions and the declarations, or of the axioms
           -- and `distinct` declarations before the procedure, has the opaque prefix.
           (∀ q ∈ proc.header.inputs.toList ++ proc.header.outputs.toList,
@@ -173,12 +179,15 @@ theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitE
             e.allTyNames (!IsOpq ·) = true) ∧
           ProgramFact.noCalls.holds p)
       params params genOpaqueTypeParamsPipelinePhase := by
-  rintro C ts p s out s' f hwf - - hK hW hts ⟨proc, ss, opq, hf, hbody, hF, hnames, hcol,
-    haxn, hdistn, hncp⟩ ⟨_, h⟩
+  rintro C p s out s' f hwf hSF hSC hK ⟨proc, ss, opq, hf, hbody, hbase, hF, hnames, hcol,
+    haxn, hdistn, hncp⟩ hW hrun
+  rw [genOpaqueTypeParamsPipelinePhase_factory hwf hrun]
+  rw [hSC] at hbase hF
+  obtain ⟨_, h⟩ := hrun
   -- The procedure is a declaration of the program, so its body makes no call.
   have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hbody
-  exact contractTriple_of_declsOf (pipelinePhase_declsOf hwf h) hf hbody hF hW hts hK hnames
-    hcol hnc haxn hdistn
+  exact contractTriple_of_declsOf (pipelinePhase_declsOf hwf h) hf hbody hbase hSF.notConstr
+    hSF.holdsCore hF hW Strata.Util.HMaps.find?_nil hK hnames hcol hnc haxn hdistn
 
 /-- **The pipeline phase keeps programs well typed**
     (`Core.Specification.PhasePreservesWellTypedWhen`), in the same context and factory, when no

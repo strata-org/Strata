@@ -31,7 +31,8 @@ Key results:
 - `Program.factoryBeforeProcedure_eq_core_of_noFunctions` — when no user
   function and no datatype precedes a procedure, its visible factory is `Core.Factory`.
 - `Program.factoryBeforeProcedure_getElem?_of_core`: the factory visible to a procedure
-  resolves every name of `Core.Factory` as `Core.Factory` does, whatever precedes it.
+  resolves every name of `Core.Factory` as `Core.Factory` does, whatever precedes it;
+  `Program.factoryBeforeProcedure_getElem?_of_base` is the same over any base factory.
 - `Decl.extends_addToRuntimeFactory_func`, `Program.factoryBeforeProcedure_extends` — a
   declaration of a function that is not a constructor extends the factory, so the factory
   visible to a later procedure extends the one visible to an earlier one when only such
@@ -56,6 +57,10 @@ Key results:
 - `declFns`, `Decl.addToRuntimeFactory_eq`, `mem_foldl_addToRuntimeFactory` — adding a
   declaration to a runtime factory pushes the functions it contributes (`declFns`), so a function
   of an extended factory is one of the base's or one a declaration contributes.
+- `Program.findProcByString?_decomp`, `Program.findProcByString?_of_decomp` — the procedure
+  `findProcByString?` finds is the first procedure of that name, after the declarations
+  `declsBeforeProcedure` returns; `Program.exists_findProcByString?_of_mem` — a declared procedure
+  name is found. `coreIdent_eta` — a Core identifier is determined by its name.
 -/
 
 public section
@@ -390,18 +395,26 @@ theorem Decl.addToRuntimeFactory_getElem?_of_some {F : Lambda.Factory CoreLParam
     exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
   | _ => exact h
 
+/-- **The base factory stays visible.** The factory visible to a procedure over `base`
+    resolves every name of `base` as `base` does, whatever the program declares before the
+    procedure: declarations only add functions under new names. -/
+theorem Program.factoryBeforeProcedure_getElem?_of_base (p : Program) (procName : String)
+    {base : Lambda.Factory CoreLParams} {n : String} {fn : Lambda.LFunc CoreLParams}
+    (h : base[n]? = some fn) :
+    (p.factoryBeforeProcedure procName base)[n]? = some fn := by
+  unfold Program.factoryBeforeProcedure
+  generalize p.declsBeforeProcedure procName = ds
+  induction ds generalizing base with
+  | nil => exact h
+  | cons d rest ih => exact ih (Decl.addToRuntimeFactory_getElem?_of_some d h)
+
 /-- **Built-ins stay visible.** The factory visible to a procedure resolves every name of
     `Core.Factory` as `Core.Factory` does, whatever the program declares before the procedure:
     declarations only add functions under new names. -/
 theorem Program.factoryBeforeProcedure_getElem?_of_core (p : Program) (procName : String)
     {n : String} {fn : Lambda.LFunc CoreLParams} (h : Core.Factory[n]? = some fn) :
-    (p.factoryBeforeProcedure procName)[n]? = some fn := by
-  unfold Program.factoryBeforeProcedure
-  generalize p.declsBeforeProcedure procName = ds
-  generalize Core.Factory = F at h
-  induction ds generalizing F with
-  | nil => exact h
-  | cons d rest ih => exact ih _ (Decl.addToRuntimeFactory_getElem?_of_some d h)
+    (p.factoryBeforeProcedure procName)[n]? = some fn :=
+  Program.factoryBeforeProcedure_getElem?_of_base p procName h
 
 /-- **A function declaration extends the factory**, when the function is not a constructor
     (`Lambda.Factory.Extends`). -/
@@ -781,15 +794,15 @@ theorem Program.declsBeforeProcedure_rel₂_of_alike {p p' : Program}
       · exact .nil
 
 /-- Programs whose declarations are alike position by position (only procedure bodies differ)
-    give a procedure the same visible factory. -/
+    give a procedure the same visible factory over every base factory. -/
 theorem Program.factoryBeforeProcedure_of_alike {p p' : Program}
-    (h : Decls.Alike p.decls p'.decls) (f : String) :
-    p'.factoryBeforeProcedure f = p.factoryBeforeProcedure f := by
+    {base : Lambda.Factory CoreLParams} (h : Decls.Alike p.decls p'.decls) (f : String) :
+    p'.factoryBeforeProcedure f base = p.factoryBeforeProcedure f base := by
   simp only [Program.factoryBeforeProcedure]
   have hr := Program.declsBeforeProcedure_rel₂_of_alike h.rel₂ f
   generalize p.declsBeforeProcedure f = ds at hr
   generalize p'.declsBeforeProcedure f = ds' at hr
-  generalize Core.Factory = F
+  generalize base = F
   induction hr generalizing F with
   | nil => rfl
   | cons hd _ ih => simp only [List.foldl_cons, hd.addToRuntimeFactory, ih]
@@ -884,6 +897,98 @@ theorem mem_foldl_addToRuntimeFactory :
       · exact .inl h'
       · exact .inr ⟨d, List.mem_cons_self, h'⟩
     · exact .inr ⟨d', List.mem_cons_of_mem _ hd', hc⟩
+
+/-! ## Finding a procedure -/
+
+section FindProc
+
+/-- A Core identifier is the identifier with its name and the unit metadata. -/
+theorem coreIdent_eta (x : CoreIdent) : x = ⟨x.name, ()⟩ := by cases x; rfl
+
+/-- **The procedure `findProcByString?` finds follows the declarations before it.** -/
+theorem Program.findProcByString?_decomp {p : Program} {f : String} {q : Procedure}
+    (h : p.findProcByString? f = some q) :
+    ∃ md post, p.decls = p.declsBeforeProcedure f ++ .proc q md :: post ∧
+      q.header.name = ⟨f, ()⟩ := by
+  unfold Program.findProcByString? Program.find? at h
+  unfold Program.declsBeforeProcedure
+  generalize p.decls = ds at h ⊢
+  induction ds with
+  | nil => simp [Program.find?.go] at h
+  | cons d ds ih =>
+    rw [Program.find?_go_cons] at h
+    cases d with
+    | proc q' md' =>
+      by_cases hq : q'.header.name = ⟨f, ()⟩
+      · simp only [Decl.kind, Decl.name, hq, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+          Option.bind_some, Decl.getProc?, Option.some.injEq] at h
+        subst h
+        refine ⟨md', ds, ?_, hq⟩
+        simp [hq]
+      · have hne : (q'.header.name == (⟨f, ()⟩ : CoreIdent)) = false := by
+          simpa using hq
+        simp only [Decl.kind, Decl.name, hne, Bool.and_false, Bool.false_eq_true,
+          ↓reduceIte] at h
+        obtain ⟨md, post, hds, hn⟩ := ih h
+        refine ⟨md, post, ?_, hn⟩
+        have hp : (q'.header.name.name != f) = true := by
+          simp only [bne_iff_ne, ne_eq]
+          intro he
+          exact hq (by rw [coreIdent_eta q'.header.name, he])
+        rw [List.takeWhile_cons_of_pos (by exact hp), List.cons_append, ← hds]
+    | _ =>
+      simp only [Decl.kind] at h
+      obtain ⟨md, post, hds, hn⟩ := ih h
+      exact ⟨md, post, by rw [List.takeWhile_cons_of_pos rfl, List.cons_append, ← hds], hn⟩
+
+/-- **The first procedure of a name is the one `findProcByString?` finds.** -/
+theorem Program.findProcByString?_of_decomp {p : Program} {pre post : List Decl} {q : Procedure}
+    {md : Imperative.MetaData Expression} (hd : p.decls = pre ++ .proc q md :: post)
+    (hfirst : ∀ q' md', Decl.proc q' md' ∈ pre → q'.header.name.name ≠ q.header.name.name) :
+    p.findProcByString? q.header.name.name = some q := by
+  unfold Program.findProcByString? Program.find?
+  rw [hd]
+  clear hd
+  induction pre with
+  | nil =>
+    rw [List.nil_append, Program.find?_go_cons]
+    simp [Decl.kind, Decl.name, ← coreIdent_eta, Decl.getProc?]
+  | cons d pre ih =>
+    rw [List.cons_append, Program.find?_go_cons]
+    have ih' := ih fun q' md' h => hfirst q' md' (List.mem_cons_of_mem _ h)
+    cases d with
+    | proc q' md' =>
+      have hne : (q'.header.name == (⟨q.header.name.name, ()⟩ : CoreIdent)) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq]
+        intro he
+        exact hfirst q' md' List.mem_cons_self (by rw [he])
+      simp only [Decl.kind, Decl.name, hne, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+      exact ih'
+    | _ =>
+      simp only [Decl.kind]
+      exact ih'
+
+/-- A procedure a program declares gives one `findProcByString?` finds under its name. -/
+theorem Program.exists_findProcByString?_of_mem {p : Program} {q : Procedure}
+    {md : Imperative.MetaData Expression} (h : Decl.proc q md ∈ p.decls) :
+    ∃ q0, p.findProcByString? q.header.name.name = some q0 := by
+  unfold Program.findProcByString? Program.find?
+  generalize p.decls = ds at h
+  induction ds with
+  | nil => cases h
+  | cons d ds ih =>
+    rw [Program.find?_go_cons]
+    by_cases hd : (d.kind == .proc && d.name == (⟨q.header.name.name, ()⟩ : CoreIdent)) = true
+    · simp only [hd, ↓reduceIte]
+      cases d with
+      | proc q0 md0 => exact ⟨q0, rfl⟩
+      | _ => simp [Decl.kind] at hd
+    · simp only [hd, Bool.false_eq_true, ↓reduceIte]
+      rcases List.mem_cons.mp h with rfl | h
+      · simp [Decl.kind, Decl.name, ← coreIdent_eta] at hd
+      · exact ih h
+
+end FindProc
 
 end Core
 

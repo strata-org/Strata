@@ -312,12 +312,17 @@ theorem keep_triple :
   have hfactory : keepPgmAST.factoryBeforeProcedure "Keep" = Core.Factory :=
     Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by native_decide)
   refine Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple
-    testParams _ _ _ _ _ _ "Keep"
-    Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 (fun _ => rfl)
+    testParams _ _ _ _ _ "Keep"
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨keepProc, keepBody, false, by native_decide, keep_body_eq,
+      Core.TypeSpec.BuiltinLikeFactory.core,
       hfactory ▸ Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core (by native_decide),
-      by native_decide, by native_decide, ?_, ?_, ?_⟩ ⟨c, hrun⟩ keepOut_contract
+      by native_decide, by native_decide, ?_, ?_, ?_⟩
+    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    (by rw [Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory
+          Core.CoreGenState.wf_emp ⟨c, hrun⟩]
+        exact keepOut_contract)
   · intro a md hd
     rw [keep_declsBefore] at hd
     cases hd
@@ -352,12 +357,17 @@ theorem id_triple :
   have hbefore : (keepPgmAST.declsBeforeProcedure "Id").all
       (fun d => match d with | .proc _ _ => true | _ => false) = true := by native_decide
   refine Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple
-    testParams _ _ _ _ _ _ "Id"
-    Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 (fun _ => rfl)
+    testParams _ _ _ _ _ "Id"
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨idProc, _, false, by native_decide, id_body_eq,
+      Core.TypeSpec.BuiltinLikeFactory.core,
       hfactory ▸ Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core (by native_decide),
-      by native_decide, by native_decide, ?_, ?_, ?_⟩ ⟨c, hrun⟩ idOut_contract
+      by native_decide, by native_decide, ?_, ?_, ?_⟩
+    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    (by rw [Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory
+          Core.CoreGenState.wf_emp ⟨c, hrun⟩]
+        exact idOut_contract)
   · intro a md hd
     simpa using List.all_eq_true.mp hbefore _ hd
   · intro l es md hd

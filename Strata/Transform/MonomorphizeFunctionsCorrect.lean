@@ -11,8 +11,9 @@ import all Strata.Transform.MonomorphizeFunctionsProps
 import Strata.Util.HMapsProps
 public import Strata.Languages.Core.Typing.Spec.ConfigTyping
 import Strata.Languages.Core.Typing.Preservation.ProgressForever
+public import Strata.Transform.MonomorphizeFunctionsCoreProps
 
-/-! # `MonomorphizeFunctions` reflects lemma entries and keeps programs well typed
+/-! # `MonomorphizeFunctions`: lemma entries, well-typedness and contract triples
 
 `MonomorphizeFunctions` renames every reference to a polymorphic function `f` at a ground
 instantiation `τs` to `$__mono#f#τs`, adds a copy of `f` at `τs` under that name, drops the
@@ -33,13 +34,18 @@ is consistent with `f`'s interpretation at the instance's sort.
 - `Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesWellTyped` — the
   phase keeps programs well typed (`PhasePreservesWellTypedWhen`), and
   `monomorphizeFunctionsPipelinePhase_progresses` — what it returns makes progress
+- `Core.MonomorphizeFunctions.monomorphizeFunctionsPipelinePhase_preservesContractTriple` — the
+  contract triple of a procedure, structured or a control-flow graph, in the output gives the
+  one in the input (`PhasePreservesContractTripleWhen`), at gate parameters that also declare
+  the copies (`declareCopies`)
 
 The supporting definitions and lemmas, the typing proof included, are in
-`MonomorphizeFunctionsProps`.
+`MonomorphizeFunctionsProps`; those of the contract triples are in
+`MonomorphizeFunctionsCoreProps`.
 
-Correctness is stated with the shared predicate `PhaseReflectsLemmas`
+The lemma entries are stated with the shared predicate `PhaseReflectsLemmas`
 (`Strata/Languages/Core/Analysis/DeductiveVerification.lean`), the spec for transformations of
-lemma programs; procedure bodies are outside it.
+lemma programs; procedure bodies are outside it, and are covered by the contract triples.
 -/
 
 namespace Core.MonomorphizeFunctions
@@ -83,7 +89,7 @@ public theorem monomorphizeFunctions_reflectsLemmas :
     intro f' h
     have hc := mem_contributed_of_runtimeFactoryOf h
     rw [hfac, hdecls, ← hzlen] at hc
-    have := newFn_source hpre hg hinv p.decls.length hc
+    have := newFn_source (hpre.toSrc g) hg hinv p.decls.length hc
     rwa [htakeN] at this
   have hrel : ∀ n (hn : n ∈ runtimeFactoryOf s'.factory p'.decls),
       ∃ o, ∃ ho : o ∈ runtimeFactoryOf s.factory p.decls,
@@ -94,9 +100,10 @@ public theorem monomorphizeFunctions_reflectsLemmas :
     exact ⟨lf.name.name, Lambda.Factory.getElem?_some_implies_mem hget, by
       rw [Lambda.Factory.getElem?_some_getElem hget]; exact hinst⟩
   have hnat : ConcreteEvalsCommuteDemangle (copyPrefixOf s p) (runtimeFactoryOf s.factory p.decls) := by
-    intro o ho c hc
+    intro o ho c hc md opTy args res _ h
     exact hpre.evals _
-      (mem_contributed_of_runtimeFactoryOf (Lambda.Factory.getElem_mem_toArray _ o ho)) c hc
+      (mem_contributed_of_runtimeFactoryOf (Lambda.Factory.getElem_mem_toArray _ o ho)) c hc md
+      opTy args res h
   have hconstr : ∀ f' ∈ (runtimeFactoryOf s'.factory p'.decls).toArray, f'.isConstr = true →
       f' ∈ (runtimeFactoryOf s.factory p.decls).toArray ∧
         demangleName (copyPrefixOf s p) f'.name.name = f'.name.name := by
@@ -106,12 +113,14 @@ public theorem monomorphizeFunctions_reflectsLemmas :
     exact ⟨Lambda.Factory.getElem?_is_some_implies_mem
         (getElem?_runtimeFactoryOf_of_contributed hdist hlf),
       demangleName_of_not_prefix (hpre.unmangled lf hlf).1⟩
-  have hcover := runtime_constr_cover hpre hdecls hdist hsrc
+  have hcover := runtime_constr_cover (D' := p'.decls) (k := p.decls.length) (hpre.toSrc g)
+    (by rw [hdecls, hzlen]) (by rwa [htakeN]) (by rwa [htakeN])
+  rw [htakeN] at hcover
   let M₀ : ModeledFactory CoreLParams := ⟨runtimeFactoryOf s.factory p.decls, M, tv⟩
   have hev : ∀ e, OpsUnmangled (copyPrefixOf s p) e → ∀ σ,
       (e.renameOpNodes g).denoteEval (instModel M₀ hrel hnat hconstr hcover) σ =
         e.denoteEval M₀ σ :=
-    fun e he σ => eval_instModel hg M₀ σ he
+    fun e he σ => eval_instModel hg M₀ σ (he.opsKept g)
   refine ⟨⟨store, instModel M₀ hrel hnat hconstr hcover⟩, ⟨rfl, hstore⟩, ?_⟩
   intro i l md hl hval hfacts
   have hlops : OpsUnmangled (copyPrefixOf s p) l.e :=
@@ -249,10 +258,11 @@ public theorem monomorphizeFunctionsPipelinePhase_preservesWellTyped :
         ProgramFact.noPolymorphicProcedures.holds p ∧ ProgramFact.noPolymorphicLemmas.holds p)
       monomorphizeFunctionsPipelinePhase := by
   rintro C p s p' s' hwf hF hSC hKT ⟨hnc, hpp, hpl⟩ hwt ⟨_, h⟩
-  obtain ⟨hwt', hgen, hcf, hcl', hev', hfwf', hsc'⟩ :=
+  obtain ⟨hwt', hgen, hcf, hcl', hev', hfwf', hsc', hnc', hb', ha', hd'⟩ :=
     pipelinePhase_wellTyped hF.holdsCore hF.exprsClosed hF.concreteEvalRenamesOps
-      hF.toFactoryWF hF.typeParamsScoped hSC hKT hnc hpp hpl Strata.Util.HMaps.find?_nil hwt h
-  exact ⟨hwt', hgen ▸ hwf, ⟨hfwf', hcf, hcl', hev', hsc'⟩⟩
+      hF.toFactoryWF hF.typeParamsScoped hF.notConstr hF.bodiesTyped hF.axiomsTyped
+      hF.noDataLits hSC hKT hnc hpp hpl Strata.Util.HMaps.find?_nil hwt h
+  exact ⟨hwt', hgen ▸ hwf, ⟨hfwf', hcf, hcl', hev', hsc', hnc', hb', ha', hd'⟩⟩
 
 /-- **The pipeline phase returns a program that makes progress** (`Core.Program.Progresses`),
     under the conditions of `monomorphizeFunctionsPipelinePhase_preservesWellTyped`: its output
@@ -272,5 +282,28 @@ public theorem monomorphizeFunctionsPipelinePhase_progresses {C : LContext CoreL
     s p' s' hwf hF hSC hK ⟨hnc, hpp, hpl⟩ hwt hrun).1 Strata.Util.HMaps.find?_nil
 
 end WellTyped
+
+/-! ## The phase carries contract triples back -/
+
+section ContractTriple
+
+/-- **The pipeline phase carries contract triples back** (`PhasePreservesContractTripleWhen`):
+    on a well-typed program without calls or polymorphic procedures or lemmas, the contract of
+    a procedure `f` in the output, at the parameters declaring the copies as well
+    (`declareCopies`), gives that of `f` in the input, whether its body is structured or a
+    control-flow graph. -/
+public theorem monomorphizeFunctionsPipelinePhase_preservesContractTriple
+    (params : Core.Logic.InitEnvWFParams) :
+    Core.Specification.PhasePreservesContractTripleWhen
+      (fun _ p _ => ProgramFact.noCalls.holds p ∧ ProgramFact.noPolymorphicProcedures.holds p ∧
+        ProgramFact.noPolymorphicLemmas.holds p)
+      params (declareCopies params) monomorphizeFunctionsPipelinePhase := by
+  rintro C p s p' s' f hwf hF hSC hKT ⟨hnc, hpp, hpl⟩ hwt hrun ht
+  have hcore' := (monomorphizeFunctionsPipelinePhase_preservesWellTyped C p s p' s' hwf hF hSC
+    hKT ⟨hnc, hpp, hpl⟩ hwt hrun).2.2.holdsCore
+  obtain ⟨_, h⟩ := hrun
+  exact pipelinePhase_contractTriple hF hcore' hSC hKT hnc hpp hpl hwt h ht
+
+end ContractTriple
 
 end Core.MonomorphizeFunctions
