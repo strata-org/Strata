@@ -777,16 +777,18 @@ def obligationGoalsWith (p : Core.Program) (procs? : Option (List String))
         functions the callee's contract calls"
     let measureGoals := measures.map fun (l, e, md) => undecided "" l e md .assert
       "the Lean verification modes prove partial correctness only"
-    -- Whether the SMT pipeline verifying `procs` keeps the lemma named `n`.
+    -- Whether the SMT pipeline verifying `procs` keeps the lemma named `n` with metadata `md`:
+    -- it keeps every termination refusal (`FilterProcedures.run`).
     let listed (n : String) (ps : List String) (name : String) (ls : List String) :=
       ps.contains name && ls.contains n
-    let kept (n : String) := procs?.all fun ps => pre.decls.any fun
+    let kept (n : String) (md : Imperative.MetaData Expression) :=
+      md.isTerminationRefusal || procs?.all fun ps => pre.decls.any fun
       | .proc q _ => listed n ps q.header.name.name q.header.lemmas
       | .func f _ => listed n ps f.name.name f.lemmas
       | .recFuncBlock fs _ => fs.any fun f => listed n ps f.name.name f.lemmas
       | _ => false
     let lemmas := pre.decls.filterMap fun
-      | .lemma l md => if !kept l.name then none else some (undecided "" l.name l.e md .assert
+      | .lemma l md => if !kept l.name md then none else some (undecided "" l.name l.e md .assert
           (if termNames.contains l.name then "the Lean verification modes do not prove termination"
           else "the Lean verification modes do not prove lemmas"))
       | _ => none

@@ -81,7 +81,11 @@ theorem termCheckPipelinePhase_obligations
   obtain ⟨b, hlem⟩ := termCheckPhase_of_post hterm (Q := fun b ds => ∀ fs md,
       Decl.recFuncBlock fs md ∈ p₂.decls → (fs.map (·.name.name)).Nodup →
       (∃ g ∈ fs, (intMeasureOf? g).isSome) →
-      IntBlockLemmasIn fs (p₂.takenWithPrefix b termTyVarPrefix) ds)
+      IntBlockLemmasIn fs (p₂.takenWithPrefix b termTyVarPrefix) ds ∨
+        ∃ l lmd, Decl.lemma l lmd ∈ ds ∧ l.e = LExpr.false coreLoc ∧
+          ∃ ns : List (List String), ns.length = fs.length ∧
+            Decl.recFuncBlock ((fs.zip ns).map fun x =>
+              { x.1 with lemmas := x.1.lemmas ++ x.2 }) md ∈ ds ∧ ∃ n ∈ ns, l.name ∈ n)
     fun b => (termCheck_intLemmas p₂ _).mono fun ⟨_, _⟩ h => h
   refine ⟨b, fun fs md hm f hf μ hμ body hb s hs ob hob fv hpre => ?_⟩
   obtain ⟨q, htc', hdecls⟩ := typeCheckPhase_decls htc
@@ -90,8 +94,14 @@ theorem termCheckPipelinePhase_obligations
   rw [hdecls] at hm₁
   obtain ⟨hnd, C, ts, hts, hwt, hC, hsc, hcore⟩ :=
     typeCheck_erased_recFuncBlock_premises htc' hdom hm₁ hfs
-  exact intBlockLemma_obligation_of_wellTyped I fv vt himp hts hwt hC hsc hcore
-    (hlem fs md hm hnd ⟨f, hf, by simp [hμ]⟩) hvalid hf hμ hb hs hob hpre
+  rcases hlem fs md hm hnd ⟨f, hf, by simp [hμ]⟩ with hL | ⟨l, md', hl, hle, -⟩
+  · exact intBlockLemma_obligation_of_wellTyped I fv vt himp hts hwt hC hsc hcore hL hvalid hf
+      hμ hb hs hob hpre
+  · have hF : ∀ h : l.e.HasTypeA [] .bool,
+        (LExpr.denote I.tcInterp I.opInterp fv vt .nil l.e .bool h : Bool) = false := by
+      rw [hle]
+      exact denote_boolConst _ _ _ _ _
+    exact absurd (hvalid l md' hl (hle ▸ .const rfl) fv) (by rw [hF]; exact Bool.false_ne_true)
 
 end TermCheck
 end Core

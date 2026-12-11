@@ -489,9 +489,24 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   let i :: n :: f := s.splitOn "/" | none
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
+/-- The metadata field of `terminationRefusalMark`. -/
+def terminationRefusalField : MetaDataElem.Field Expression := .label "terminationRefusal"
+
+/-- Marks a lemma `false` that termination checking generates for a use of a recursive function
+    that its measure cannot check, so that the function's termination check fails there. Every
+    procedure filter keeps such a lemma (`FilterProcedures.run`), so that selective verification
+    still refuses the function. Only Lean code sets it: the Core parser refuses it as an
+    annotation (`reservedMetaDataKeys`). -/
+def terminationRefusalMark : MetaDataElem Expression :=
+  { fld := terminationRefusalField, value := .switch true }
+
+/-- Whether `md` carries a termination refusal mark (`terminationRefusalMark`). -/
+def _root_.Imperative.MetaData.isTerminationRefusal (md : MetaData Expression) : Bool :=
+  (md.findElem terminationRefusalField).isSome
+
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`terminationMark`). -/
-def reservedMetaDataKeys : List String := ["terminationObligation"]
+    (`terminationMark`, `terminationRefusalMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation", "terminationRefusal"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
     from it assumes under these labels: its axioms and its `distinct` declarations. -/

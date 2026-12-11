@@ -25,6 +25,11 @@ and make every query that keeps its axioms valid.
 Each program runs under `--vcgen wp` (the default, whose axioms the `declObligations` phase
 builds), under `--vcgen wp` with `recursiveFnsAsDefineFunRec`, and under `--vcgen symbolic` and
 `--vcgen symexec:per-path`, whose axioms symbolic evaluation and the path explorer build.
+
+The termination check does not justify a use of a function of a recursive block in a
+precondition of a member `f` of the block, so each such use gets the lemma
+`f_terminates_unapplied_<k>`, whose formula is `false`: it fails in every run of a program
+that has one, and the other results below are those that the preconditions give.
 -/
 
 namespace Strata.RecursivePreconditionTest
@@ -677,7 +682,8 @@ Result: ❓ unknown-/
 
 
 /-- `f`'s precondition `f(l) == 0` calls `f` at its own argument; it is ill-formed, so
-    `f_precond_calls_f_0` fails and `f_terminates_0` is unknown, and `P_false` is false.
+    `f_precond_calls_f_0` and `f_terminates_unapplied_0` fail, `f_terminates_0` is unknown,
+    and `P_false` is false.
     Evaluating the guard `f(l) == 0` at each unfolding of `f` would unfold `f` again and
     double the term each time, so the guard is `PrecondElim.lazyGuard`'s, which the partial
     evaluator does not unfold, and each run below finishes in seconds. -/
@@ -697,7 +703,10 @@ procedure P() spec { ensures [P_false]: false; } { };
 /-- `headOr` and `sumK` have preconditions that call `len`, a function of their block, and
     every call of them satisfies them. `len` unfolds only at smaller arguments, so the guards
     are the plain preconditions, which the partial evaluator computes on constructor
-    arguments: `P_head`, `P_sum` and `S_head` pass, and the false `C_false` fails. -/
+    arguments: `P_head`, `P_sum` and `S_head` pass, and the false `C_false` fails. The uses of
+    `len` in the preconditions are outside what the termination check justifies, so
+    `headOr_terminates_unapplied_0`, `sumK_terminates_unapplied_0` and
+    `sumK_terminates_unapplied_1` fail. -/
 def blockCallPrePgm : Program :=
 #strata
 program Core;
@@ -728,6 +737,11 @@ procedure C() spec { } { assert [C_false]: sumK(Cons(1, Nil()), 0) == 2; };
 
 /-- info:
 
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
 Obligation P_false: failed!
 
 Result obtained during evaluation.
@@ -736,6 +750,10 @@ info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_f_0
 Property: assert
@@ -753,6 +771,11 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
 Obligation P_false: failed!
 
 Result obtained during evaluation.
@@ -761,6 +784,10 @@ info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_f_0
 Property: assert
@@ -779,6 +806,11 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
 Obligation P_false: failed!
 
 Result obtained during evaluation.
@@ -787,6 +819,10 @@ info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_f_0
 Property: assert
@@ -804,6 +840,11 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
 Obligation P_false: failed!
 
 Result obtained during evaluation.
@@ -812,6 +853,10 @@ info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_f_0
 Property: assert
@@ -830,6 +875,21 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+
+
 Obligation C_false: failed!
 
 Result obtained during evaluation.
@@ -839,9 +899,21 @@ Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -899,6 +971,21 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+
+
 Obligation C_false: failed!
 
 Result obtained during evaluation.
@@ -908,9 +995,21 @@ Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -969,6 +1068,21 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+
+
 Obligation C_false: failed!
 
 Result obtained during evaluation.
@@ -978,9 +1092,21 @@ Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -1038,6 +1164,21 @@ Result: ❌ fail-/
 
 /-- info:
 
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+
+
 Obligation C_false: failed!
 
 Result obtained during evaluation.
@@ -1047,9 +1188,21 @@ Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -1107,13 +1260,41 @@ Result: ❌ fail-/
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
 
 /-- info:
+
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -1170,13 +1351,41 @@ Result: ❌ fail-/
 #eval Core.verify blockCallPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .uwp })
 
 /-- info:
+
+Obligation headOr_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumK_terminates_unapplied_1: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: len_terminates_0
 Property: assert
 Result: ✅ pass
 
+Obligation: headOr_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
 Obligation: sumK_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: sumK_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: sumK_terminates_unapplied_1
+Property: assert
+Result: ❌ fail
 
 Obligation: len_body_calls_L..tl_0
 Property: assert
@@ -1233,7 +1442,8 @@ Result: ❌ fail-/
 #eval Core.verify blockCallPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .usp })
 
 /-- `selfPrePgm`'s `f` with a goal that calls it at a constructor. `f(Nil())` is
-    unspecified, so `q_goal` and the check of its call are unknown. `equalitySimplification`
+    unspecified, so `q_goal` and the check of its call are unknown, and
+    `f_terminates_unapplied_0` fails as in `selfPrePgm`. `equalitySimplification`
     evaluates the goal in rounds and drops quantifiers whose variable is unused, but keeps
     `f`'s `PrecondElim.lazyGuard`, so the run below with that phase added after `simplify`
     finishes in seconds. -/
@@ -1264,9 +1474,18 @@ private def verifyWithEqualitySimplification (p : Program) : IO Unit := do
   | .error e => IO.println s!"error: {e}"
 
 /-- info:
+
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_f_0
 Property: assert
@@ -1292,7 +1511,9 @@ Result: ❓ unknown-/
     so the guard is the plain precondition, which the evaluator
     decides at `a(4)`: `Q_a` passes, and likewise `Q_sum` for `sumTo` and `z`.
     `b_body_calls_a_0` and `z_body_calls_sumTo_0` fail because a call's check abstracts the
-    functions of the block, so `0 <= b(0)` and `0 <= z(0)` are not known there. -/
+    functions of the block, so `0 <= b(0)` and `0 <= z(0)` are not known there. The
+    precondition calls of `b` and `z` are outside what the termination check justifies, so
+    `a_terminates_unapplied_0` and `sumTo_terminates_unapplied_0` fail. -/
 def intMeasurePgm : Program :=
 #strata
 program Core;
@@ -1321,7 +1542,8 @@ procedure Q() spec {
 
 /-- `c`'s precondition calls `c` at its own parameter, so its guard is
     `PrecondElim.lazyGuard`'s and each run finishes in seconds. `c(4)` is unspecified, since
-    `c`'s precondition does not determine it, so `Q_c` and the check of its call fail. -/
+    `c`'s precondition does not determine it, so `Q_c` and the check of its call fail, and
+    so does `c_terminates_unapplied_0`, for the call of `c` in its precondition. -/
 def intSelfPrePgm : Program :=
 #strata
 program Core;
@@ -1335,6 +1557,17 @@ procedure Q() spec { ensures [Q_c]: c(4) == 0; } { };
 #end
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumTo_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1342,6 +1575,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1362,6 +1599,10 @@ Result: ✅ pass
 Obligation: sumTo_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: sumTo_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: z_terminates_0
 Property: assert
@@ -1398,6 +1639,17 @@ Result: ✅ pass-/
 #eval Core.verify intMeasurePgm (options := Core.VerifyOptions.quiet)
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumTo_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1405,6 +1657,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1425,6 +1681,10 @@ Result: ✅ pass
 Obligation: sumTo_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: sumTo_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: z_terminates_0
 Property: assert
@@ -1461,6 +1721,17 @@ Result: ✅ pass-/
 #eval Core.verify intMeasurePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation sumTo_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1468,6 +1739,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1488,6 +1763,10 @@ Result: ✅ pass
 Obligation: sumTo_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: sumTo_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: z_terminates_0
 Property: assert
@@ -1525,6 +1804,12 @@ Result: ✅ pass-/
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
 
 /-- info:
+
+Obligation c_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: c_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1532,6 +1817,10 @@ Result: ✅ pass
 Obligation: c_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: c_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: c_precond_calls_c_0
 Property: assert
@@ -1552,6 +1841,12 @@ Result: ❌ fail-/
 #eval Core.verify intSelfPrePgm (options := Core.VerifyOptions.quiet)
 
 /-- info:
+
+Obligation c_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: c_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1559,6 +1854,10 @@ Result: ✅ pass
 Obligation: c_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: c_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: c_precond_calls_c_0
 Property: assert
@@ -1579,6 +1878,12 @@ Result: ❌ fail-/
 #eval Core.verify intSelfPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
 /-- info:
+
+Obligation c_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: c_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1586,6 +1891,10 @@ Result: ✅ pass
 Obligation: c_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: c_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: c_precond_calls_c_0
 Property: assert
@@ -1607,7 +1916,8 @@ Result: ❌ fail-/
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
 /-- `intMeasurePgm`'s `a` and `b` with `a`'s precondition calling `b(n)`, at `a`'s own
     parameter. That call does not shrink, but `b` calls `a` back at `n - 1`, which does, so
-    the guard is the plain precondition and the evaluator decides `a(4)`: `Q_a` passes. -/
+    the guard is the plain precondition and the evaluator decides `a(4)`: `Q_a` passes, and
+    `a_terminates_unapplied_0` fails for the call of `b` in `a`'s precondition. -/
 def intMeasureOwnArgPgm : Program :=
 #strata
 program Core;
@@ -1624,6 +1934,12 @@ procedure Q() spec { ensures [Q_a]: a(4) == 2; } { };
 #end
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1631,6 +1947,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1655,6 +1975,12 @@ Result: ✅ pass-/
 #eval Core.verify intMeasureOwnArgPgm (options := Core.VerifyOptions.quiet)
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1662,6 +1988,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1687,6 +2017,12 @@ Result: ✅ pass-/
   (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1694,6 +2030,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: b_terminates_0
 Property: assert
@@ -1721,7 +2061,8 @@ Result: ✅ pass-/
 /-- `a`'s precondition calls `a` at `n + 1`. No `decreases` measure bounds the calls of a
     precondition, so that call is not shrinking, and `a`'s guard is
     `PrecondElim.lazyGuard`'s: each run below finishes in seconds, where with a plain guard
-    each unfolding of `a` at `n` would unfold `a` at `n + 1` in its guard without end. -/
+    each unfolding of `a` at `n` would unfold `a` at `n + 1` in its guard without end.
+    `a_terminates_unapplied_0` fails, for the call of `a` in its precondition. -/
 def succPrePgm : Program :=
 #strata
 program Core;
@@ -1735,6 +2076,12 @@ procedure Q() spec { ensures [Q_a]: a(2) == 2; } { };
 #end
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1742,6 +2089,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: a_precond_calls_a_0
 Property: assert
@@ -1762,6 +2113,12 @@ Result: ❌ fail-/
 #eval Core.verify succPrePgm (options := Core.VerifyOptions.quiet)
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1769,6 +2126,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: a_precond_calls_a_0
 Property: assert
@@ -1789,6 +2150,12 @@ Result: ❌ fail-/
 #eval Core.verify succPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -1796,6 +2163,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: a_precond_calls_a_0
 Property: assert
@@ -1819,7 +2190,9 @@ Result: ❌ fail-/
 /-- `f`'s precondition calls `g` at `L..tl(l)`, which shrinks, and `g`'s calls `f` at
     `Cons(0, m)`, which gives the argument back its size, so the cycle through the two
     preconditions does not end. A shrinking call in a precondition does not end a chain, so
-    both guards are `PrecondElim.lazyGuard`'s and each run below finishes in seconds. -/
+    both guards are `PrecondElim.lazyGuard`'s and each run below finishes in seconds.
+    `f_terminates_unapplied_0` and `g_terminates_unapplied_0` fail, for the two precondition
+    calls. -/
 def preCyclePgm : Program :=
 #strata
 program Core;
@@ -1837,9 +2210,28 @@ procedure P() { assert [p_goal]: f(Cons(1, Nil())) == 0; };
 #end
 
 /-- info:
+
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation g_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: g_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_L..tl_0
 Property: assert
@@ -1872,9 +2264,28 @@ Result: ❓ unknown-/
 #eval Core.verify preCyclePgm (options := Core.VerifyOptions.quiet)
 
 /-- info:
+
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation g_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: g_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_L..tl_0
 Property: assert
@@ -1907,9 +2318,28 @@ Result: ❓ unknown-/
 #eval Core.verify preCyclePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
 /-- info:
+
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+
+
+Obligation g_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ❓ unknown
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: g_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: f_precond_calls_L..tl_0
 Property: assert
@@ -1948,7 +2378,8 @@ Result: ❓ unknown-/
     which does not, so the chain back to `f` has a call that is not shrinking and `f`'s guard
     is lazy, although the cycle shrinks overall and evaluating the plain guard would end. The
     partial evaluator then does not decide the false `R_false`, which is unknown rather than
-    failed: a counterexample is lost, while a verdict that is reported stays correct. -/
+    failed: a counterexample is lost, while a verdict that is reported stays correct.
+    `f_terminates_unapplied_0` fails, for the call of `g` in `f`'s precondition. -/
 def preShrinkCyclePgm : Program :=
 #strata
 program Core;
@@ -1964,9 +2395,19 @@ procedure R() { assert [R_false]: f(Cons(1, Nil())) == 1; };
 #end
 
 /-- info:
+
+Obligation f_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ✅ pass
+
+Obligation: f_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: g_terminates_0
 Property: assert
@@ -2003,8 +2444,7 @@ Result: ❓ unknown-/
     lazy. The partial evaluator then does not decide `a(4)`, and the true `Q_a` and the check of
     its call fail with a counterexample that is not one, where the plain guard of the parent
     decides them. Precondition recursion is outside what the termination check justifies:
-    once the termination check also covers uses in preconditions, the same program also
-    fails `a_terminates_unapplied_0`. -/
+    `a_terminates_unapplied_0` fails, for the call of `a` in its precondition. -/
 def selfPreDecreasesPgm : Program :=
 #strata
 program Core;
@@ -2018,6 +2458,12 @@ procedure Q() spec { ensures [Q_a]: a(4) == 4; } { };
 #end
 
 /-- info:
+
+Obligation a_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
 Obligation: a_terminates_0
 Property: assert
 Result: ✅ pass
@@ -2025,6 +2471,10 @@ Result: ✅ pass
 Obligation: a_terminates_1
 Property: assert
 Result: ✅ pass
+
+Obligation: a_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
 
 Obligation: a_precond_calls_a_0
 Property: assert
