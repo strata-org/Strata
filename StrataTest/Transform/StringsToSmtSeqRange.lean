@@ -17,8 +17,9 @@ meta section
 
 The factory axioms fix `Sequence.select`, `update`, `take` and `drop` (and their `!` variants) in
 range only. The phase writes `Sequence cpString` as `Sequence string`, so at a carrier site, where
-the element type holds a non-SMT string, it guards the operation by its range condition and reads
-it out of range through a fallback it declares, one per operator and source sort
+the element type holds a non-SMT string, it writes the operation as a guard it declares, which
+tests the range condition and reads the operation out of range through a fallback, one guard and
+one fallback per operator and source sort
 (`Strata.Transform.StringsToSmt`, "Partial sequence operations"). These tests:
 
 * print the translation of each of the eight operations, on a sequence of `cpString` and on a
@@ -87,27 +88,42 @@ procedure Ops(s : Sequence cpString, n : Sequence (Sequence u8String), x : cpStr
 info: program Core;
 
 function |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 function |StringsToSmt.SeqOff.33#$__mono#Sequence.update!#cpString#cpString| (s : Sequence smtString, i : int, x : smtString) : Sequence smtString;
+function |StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString| (s : Sequence smtString, i : int, x : smtString) : Sequence smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.update!(s, i, x) else |StringsToSmt.SeqOff.33#$__mono#Sequence.update!#cpString#cpString|(s, i, x)
+}
 function |StringsToSmt.SeqOff.31#$__mono#Sequence.take!#cpString#cpString| (s : Sequence smtString, i : int) : Sequence smtString;
+function |StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString| (s : Sequence smtString, i : int) : Sequence smtString {
+  if int.le(0, i) && int.le(i, Sequence.length(s)) then Sequence.take!(s, i) else |StringsToSmt.SeqOff.31#$__mono#Sequence.take!#cpString#cpString|(s, i)
+}
 function |StringsToSmt.SeqOff.31#$__mono#Sequence.drop!#cpString#cpString| (s : Sequence smtString, i : int) : Sequence smtString;
+function |StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString| (s : Sequence smtString, i : int) : Sequence smtString {
+  if int.le(0, i) && int.le(i, Sequence.length(s)) then Sequence.drop!(s, i) else |StringsToSmt.SeqOff.31#$__mono#Sequence.drop!#cpString#cpString|(s, i)
+}
 function |StringsToSmt.SeqOff.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String| (s : Sequence (Sequence smtString), i : int) : Sequence smtString;
+function |StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String| (s : Sequence (Sequence smtString), i : int) : Sequence smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(s, i)
+}
 procedure Ops ()
 {
   assume [stringsToSmt_range_x@2_0]: str.in.re(x@2, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x@2), 2) == 0;
   assert [assert_select_calls_Sequence.select_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
-  assert [select]: (if int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0)) then Sequence.select!(s@0, i@3) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3)) == x@2;
-  assert [selectU]: (if int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0)) then Sequence.select!(s@0, i@3) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3)) == x@2;
-  assert [selectU2]: (if int.le(0, int.add(i@3, 1)) && int.lt(int.add(i@3, 1), Sequence.length(s@0)) then Sequence.select!(s@0, int.add(i@3, 1)) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s@0, int.add(i@3, 1))) == x@2;
+  assert [select]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
+  assert [selectU]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
+  assert [selectU2]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, int.add(i@3, 1)) == x@2;
   assert [assert_update_calls_Sequence.update_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
-  assert [update]: Sequence.length(if int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0)) then Sequence.update!(s@0, i@3, x@2) else |StringsToSmt.SeqOff.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
-  assert [updateU]: Sequence.length(if int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0)) then Sequence.update!(s@0, i@3, x@2) else |StringsToSmt.SeqOff.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
+  assert [update]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
+  assert [updateU]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
   assert [assert_take_calls_Sequence.take_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
-  assert [take]: Sequence.length(if int.le(0, i@3) && int.le(i@3, Sequence.length(s@0)) then Sequence.take!(s@0, i@3) else |StringsToSmt.SeqOff.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [takeU]: Sequence.length(if int.le(0, i@3) && int.le(i@3, Sequence.length(s@0)) then Sequence.take!(s@0, i@3) else |StringsToSmt.SeqOff.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
+  assert [take]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
+  assert [takeU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
   assert [assert_drop_calls_Sequence.drop_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
-  assert [drop]: Sequence.length(if int.le(0, i@3) && int.le(i@3, Sequence.length(s@0)) then Sequence.drop!(s@0, i@3) else |StringsToSmt.SeqOff.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [dropU]: Sequence.length(if int.le(0, i@3) && int.le(i@3, Sequence.length(s@0)) then Sequence.drop!(s@0, i@3) else |StringsToSmt.SeqOff.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [nested]: Sequence.length(if int.le(0, i@3) && int.lt(i@3, Sequence.length(n@1)) then Sequence.select!(n@1, i@3) else |StringsToSmt.SeqOff.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(n@1, i@3)) == 0;
+  assert [drop]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
+  assert [dropU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
+  assert [nested]: Sequence.length(|StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(n@1, i@3)) == 0;
 };
 -/
 #guard_msgs in
@@ -133,10 +149,10 @@ private def headName? : Core.Expression.Expr → Option String
 
 /-- Whether `e` is an application of a fallback of the phase. -/
 private def isFallback (e : Core.Expression.Expr) : Bool :=
-  (headName? e).any (·.startsWith Core.StringsToSmt.seqOffPrefix)
+  (headName? e).any (·.startsWith (Core.StringsToSmt.seqOffPrefix Core.StringsToSmt.genRootBase))
 
-/-- `e` with every guard `if inRange then op'(args') else d(args')` the phase wrote replaced by
-    `op'(args')`: the translation without the guard. -/
+/-- `e` with every guard body `if inRange then op'(args) else d(args)` the phase wrote replaced
+    by `op'(args)`: the translation without the guard. -/
 private def unguard : Core.Expression.Expr → Core.Expression.Expr
   | .ite m c t e => if isFallback e then unguard t else .ite m (unguard c) (unguard t) (unguard e)
   | .app m f a => .app m (unguard f) (unguard a)
@@ -173,7 +189,8 @@ private def mergeName (n : String) : String :=
     else n
   | none => n
 
-/-- A test phase that applies `f` to every expression of every structured procedure body. -/
+/-- A test phase that applies `f` to every expression of every structured procedure body and to
+    the body of every function, the guards' among them. -/
 private def bodyPhase (name : String) (f : Core.Expression.Expr → Core.Expression.Expr) :
     Core.PipelinePhase :=
   Core.modelPreservingPipelinePhase name
@@ -184,6 +201,7 @@ private def bodyPhase (name : String) (f : Core.Expression.Expr → Core.Express
         | .structured ss o =>
           .proc { q with body := .structured (Core.Statements.mapExprs f ss) o } md
         | _ => d
+      | .func fn md => .func { fn with body := fn.body.map f } md
       | _ => d }))
     (preserves := Core.ProgramFactSet.all)
 
@@ -213,9 +231,12 @@ procedure Meet()
 info: program Core;
 
 function |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 procedure Meet ()
 {
-  assume [cp]: (if int.le(0, 0) && int.lt(0, Sequence.length(Sequence.empty<smtString>())) then Sequence.select!(Sequence.empty<smtString>(), 0) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(Sequence.empty<smtString>(), 0)) == "\0𐁡";
+  assume [cp]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(Sequence.empty<smtString>(), 0) == "\0𐁡";
   assume [smt]: Sequence.select!(Sequence.empty<smtString>(), 0) == "b";
   assert [contra]: false;
 };
@@ -306,6 +327,9 @@ cfg entry {
 info: program Core;
 
 function |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 procedure Graph ()
 {
   var s@1 : (Sequence smtString);
@@ -313,7 +337,7 @@ procedure Graph ()
   if * {
     assume [||]: true;
     assume [||]: $__vcA_0;
-    assert [a]: int.le(0, int.div(str.len(if int.le(0, 0) && int.lt(0, Sequence.length(s@1)) then Sequence.select!(s@1, 0) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s@1, 0)), 2));
+    assert [a]: int.le(0, int.div(str.len(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@1, 0)), 2));
   }
 };
 -/
@@ -343,7 +367,11 @@ cfg entry {
   | .ok (_, out) => out.onlySmtStrings
   | .error _ => false
 
-/-! ## The fallbacks' names are reserved -/
+/-! ## A program using the generated names is translated
+
+A program that declares or uses a name starting with `StringsToSmt` is translated as any other:
+the names the phase generates take the root `StringsToSmt_` instead (`genRoot`), away from the
+program's. -/
 
 private def forgePgm : StrataDDM.Program :=
 #strata
@@ -358,17 +386,21 @@ procedure Forge(s : Sequence cpString)
 /--
 info: program Core;
 
+function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 function StringsToSmt.SeqOff.Sequence.select!.cpString (s : Sequence smtString, i : int) : smtString;
 procedure Forge ()
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s@0, 0)));
+  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
 #eval showTranslated forgePgm
 
--- A function a datatype generates is a name the program declares: a constructor named with the
--- prefix is kept as it is, and so is one named `StringsToSmt.CastU8Off`.
+-- A function a datatype generates is a name the program declares: with a constructor named with
+-- the prefix, or one named `StringsToSmt.CastU8Off`, the root is padded too.
 private def forgeCtorPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -382,12 +414,16 @@ procedure Forge(s : Sequence cpString)
 /--
 info: program Core;
 
+function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 datatype Forged {
   StringsToSmt.SeqOff.C()
 };
 procedure Forge ()
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s@0, 0)));
+  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
@@ -406,12 +442,16 @@ procedure Forge(s : Sequence cpString)
 /--
 info: program Core;
 
+function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
+function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
+  if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
+}
 datatype Forged {
   StringsToSmt.CastU8Off()
 };
 procedure Forge ()
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s@0, 0)));
+  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
@@ -462,8 +502,8 @@ info: pos: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expre
 #guard_msgs in
 #eval printVerdicts (parse forgeMarkerPgm) .quiet (Core.corePipelinePhases .quiet)
 
--- A program using an undeclared operator with a reserved name is kept as it is too:
--- the fallback the phase adds at that name would have two meanings in the target.
+-- A program using an undeclared operator named with the prefix is translated too: the fallback
+-- the phase adds takes the padded root, so the operator keeps its one meaning.
 private def tmU : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 
 /-- A procedure over a `cpString` asserting `f(s) == s`, `f` an undeclared operator. -/
@@ -477,8 +517,8 @@ private def useOpPgm (f : String) : Core.Program :=
                       body := .structured [Core.Statement.assert "a" (.eq tmU app s) #[]] false } #[]] }
 
 /--
-info: kept
-kept
+info: translated
+translated
 translated
 -/
 #guard_msgs in
@@ -486,11 +526,69 @@ translated
   for f in ["StringsToSmt.SeqOff.5#Forge#cpString", "StringsToSmt.CastU8Off", "Forge"] do
     IO.println (keptOrTranslated (useOpPgm f))
 
+-- The SMT encoder writes variables and functions in one namespace, so the root avoids the
+-- program's variables too: with a parameter named `StringsToSmt.SeqOff.v`, the guard and the
+-- fallback the phase declares start with `StringsToSmt_`.
+private def varNamedPgm : Core.Program :=
+  let seqTy : LMonoTy := .tcons "Sequence" [.tcons "cpString" []]
+  let v : Core.Expression.Expr := .fvar tmU ⟨"StringsToSmt.SeqOff.v", ()⟩ (some seqTy)
+  let sel : Core.Expression.Expr := LExpr.mkApp tmU
+    (.op tmU ⟨"Sequence.select!", ()⟩
+      (some (.arrow seqTy (.arrow .int (.tcons "cpString" [])))))
+    [v, .const tmU (.intConst 0)]
+  let goal := Core.Statement.assert "a" (.eq tmU sel sel) #[]
+  { decls := [Core.Decl.proc
+      { header := { name := ⟨"UseVar", ()⟩, typeArgs := [],
+                    inputs := [(⟨"StringsToSmt.SeqOff.v", ()⟩, seqTy)], outputs := [] },
+        spec := { preconditions := [], postconditions := [] },
+        body := .structured [goal] false } #[]] }
+
+/--
+info: StringsToSmt_.SeqOff.16#Sequence.select!#cpString
+StringsToSmt_.SeqOff.in.16#Sequence.select!#cpString
+-/
+#guard_msgs in
+#eval match Core.StringsToSmt.stringsToSmtProgram varNamedPgm with
+  | .ok (_, out) =>
+    for d in out.decls do
+      match d with
+      | Core.Decl.func f _ => IO.println f.name.name
+      | _ => pure ()
+  | .error e => IO.println s!"error: {e}"
+
+-- A function's parameter is in the same namespace too: with a parameter named
+-- `StringsToSmt.CastU8Off`, the `CastU8Off` the phase declares starts with `StringsToSmt_`, so
+-- the parameter does not shadow it in the function's `define-fun`.
+private def paramNamedPgm : Core.Program :=
+  let u16 : LMonoTy := .tcons "u16String" []
+  let u8 : LMonoTy := .tcons "u8String" []
+  let mTy : LMonoTy := .tcons "Map" [.string, .string]
+  let x : Core.Expression.Expr := .fvar tmU ⟨"x", ()⟩ (some u16)
+  let body : Core.Expression.Expr :=
+    .app tmU (.op tmU ⟨"U16Str.CastU8", ()⟩ (some (.arrow u16 u8))) x
+  let hc : Core.Function :=
+    { name := ⟨"hc", ()⟩, inputs := [(⟨"StringsToSmt.CastU8Off", ()⟩, mTy), (⟨"x", ()⟩, u16)],
+      output := u8, body := some body }
+  { decls := [Core.Decl.func hc #[]] }
+
+/--
+info: StringsToSmt_.CastU8Off
+hc
+-/
+#guard_msgs in
+#eval match Core.StringsToSmt.stringsToSmtProgram paramNamedPgm with
+  | .ok (_, out) =>
+    for d in out.decls do
+      match d with
+      | Core.Decl.func f _ => IO.println f.name.name
+      | _ => pure ()
+  | .error e => IO.println s!"error: {e}"
+
 /-! ## A fallback per operator
 
 The fallback is keyed by the operator's own name: the built-in `Sequence.select` and the copy
 `$__mono#Sequence.select#cpString` that `monomorphizeFunctions` makes of it are two functions of
-the source, read out of range freely each, and get two fallbacks. The phase runs here on two
+the source, read out of range freely each, and get two fallbacks, each with its guard. The phase runs here on two
 functions, one over each, built directly. -/
 
 /-- The metadata of the expressions built here. -/
@@ -507,7 +605,9 @@ private def selectWith (f op : String) : Core.Decl :=
 
 /--
 info: StringsToSmt.SeqOff.15#Sequence.select#cpString
+StringsToSmt.SeqOff.in.15#Sequence.select#cpString
 StringsToSmt.SeqOff.32#$__mono#Sequence.select#cpString#cpString
+StringsToSmt.SeqOff.in.32#$__mono#Sequence.select#cpString#cpString
 -/
 #guard_msgs in
 #eval match Core.StringsToSmt.stringsToSmtProgram
@@ -516,7 +616,7 @@ StringsToSmt.SeqOff.32#$__mono#Sequence.select#cpString#cpString
     for d in out.decls do
       match d with
       | Core.Decl.func f _ =>
-        if f.name.name.startsWith Core.StringsToSmt.seqOffPrefix then IO.println f.name.name
+        if f.name.name.startsWith (Core.StringsToSmt.seqOffPrefix Core.StringsToSmt.genRootBase) then IO.println f.name.name
       | _ => pure ()
   | .error e => IO.println s!"error: {e}"
 
@@ -648,5 +748,99 @@ sel: ✅ pass
 -/
 #guard_msgs in
 #eval run lenUsedPgm
+
+/-! ## Nested sites stay linear
+
+A site is written as an application of its guard, each translated argument once, the range
+condition and the two branches being in the guard's body. So `k` nested `Sequence.update!` calls
+on a `Sequence cpString` translate to a term whose size grows linearly in `k`, where writing the
+condition and both branches at each site would write the inner site three times per level. The
+query the solver receives stays linear too, through the whole pipeline and either back end: the
+guard reaches the encoder as a definition, and its body is not unfolded at each use. -/
+
+/-- `Sequence a`. -/
+private def seqOf (a : LMonoTy) : LMonoTy := .tcons "Sequence" [a]
+
+/-- `Sequence.update!` applied `k` times to `s`, each time at the index `i` and the value `x`,
+    on sequences of `a`. -/
+private def nestedUpd (a : LMonoTy) : Nat → Core.Expression.Expr
+  | 0 => .fvar tm ⟨"s", ()⟩ (some (seqOf a))
+  | k + 1 =>
+    LExpr.mkApp tm (.op tm ⟨"Sequence.update!", ()⟩
+        (some (.arrow (seqOf a) (.arrow .int (.arrow a (seqOf a))))))
+      [nestedUpd a k, .fvar tm ⟨"i", ()⟩ (some .int), .fvar tm ⟨"x", ()⟩ (some a)]
+
+/-- `Sequence.length(e)`, on sequences of `a`. -/
+private def lenOf (a : LMonoTy) (e : Core.Expression.Expr) : Core.Expression.Expr :=
+  .app tm (.op tm ⟨"Sequence.length", ()⟩ (some (.arrow (seqOf a) .int))) e
+
+/-- A procedure asserting that `k` nested updates keep the length of `s`. -/
+private def nestedPgm (a : LMonoTy) (k : Nat) : Core.Program :=
+  let header : Core.Procedure.Header :=
+    { name := ⟨"Nested", ()⟩, typeArgs := [],
+      inputs := [(⟨"s", ()⟩, seqOf a), (⟨"i", ()⟩, .int), (⟨"x", ()⟩, a)], outputs := [] }
+  let goal := Core.Statement.assert "nestedLen"
+    (.eq tm (lenOf a (nestedUpd a k)) (lenOf a (nestedUpd a 0))) #[]
+  { decls := [Core.Decl.proc { header, spec := { preconditions := [], postconditions := [] },
+                               body := .structured [goal] false } #[]] }
+
+/-- The number of nodes of an expression. -/
+private def nodes : Core.Expression.Expr → Nat
+  | .app _ f a | .eq _ f a => nodes f + nodes a + 1
+  | .ite _ c t e => nodes c + nodes t + nodes e + 1
+  | .abs _ _ _ b => nodes b + 1
+  | .quant _ _ _ _ tr b => nodes tr + nodes b + 1
+  | _ => 1
+
+-- The size of the translated assertion at `k` nested updates: six nodes per update (the
+-- application of the guard to the sequence, the index and the value), as in the source.
+/--
+info: 1: 13
+2: 19
+4: 31
+8: 55
+16: 103
+-/
+#guard_msgs in
+#eval do
+  for k in [1, 2, 4, 8, 16] do
+    match Core.StringsToSmt.stringsToSmtProgram (nestedPgm (.tcons "cpString" []) k) with
+    | .ok (_, out) =>
+      for d in out.decls do
+        match d with
+        | Core.Decl.proc q _ =>
+          for e in (Core.Decl.proc q #[]).allExprs do
+            match e with
+            | LExpr.eq .. => IO.println s!"{k}: {nodes e}"
+            | _ => pure ()
+        | _ => pure ()
+    | .error e => IO.println s!"error: {e}"
+
+/-- The verdicts of `nestedPgm a k` through the whole default pipeline, in the batch or the
+    incremental back end, and whether the queries it sends the solver total fewer than `bound`
+    bytes. -/
+private def nestedQuery (a : LMonoTy) (k : Nat) (incremental : Bool) (bound : Nat) :
+    IO Unit := do
+  let dir ← IO.FS.createTempDir
+  let opts := { Core.VerifyOptions.quiet with incremental, vcDirectory := some dir }
+  let ls ← verdictLines (nestedPgm a k) opts
+  let mut bytes := 0
+  for f in (← dir.readDir) do
+    bytes := bytes + (← IO.FS.readFile f.path).length
+  IO.FS.removeDirAll dir
+  IO.println s!"{ls}, under {bound} bytes: {decide (bytes < bound)}"
+
+-- Forty-eight nested updates: the query stays under 8 KB, in either back end (it is about 4.9 KB,
+-- about 14 bytes per update), and the obligation passes as over a `Sequence int`.
+/--
+info: [nestedLen: ✅ pass], under 8000 bytes: true
+[nestedLen: ✅ pass], under 8000 bytes: true
+[nestedLen: ✅ pass], under 8000 bytes: true
+-/
+#guard_msgs in
+#eval do
+  nestedQuery (.tcons "cpString" []) 48 false 8000
+  nestedQuery (.tcons "cpString" []) 48 true 8000
+  nestedQuery .int 48 false 8000
 
 end Strata.Test.StringsToSmtSeqRange

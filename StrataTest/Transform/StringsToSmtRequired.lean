@@ -277,6 +277,45 @@ gZero: ❓ unknown
     IO.println
   (← verdictLines (parse axiomCpPgm)).forM IO.println
 
+/-! An axiom reaching a value the range constraints do not (here a result of the uninterpreted
+`mk`) is in every obligation's query, so it makes every counterexample of the program possibly
+spurious, an int-only one included: `Rfail` is unknown. It must be: in `vacuousPgm` the axiom
+holds of no `cpString` (a string of length `0` other than the empty one), so the source program
+has no model and `Vfail` holds vacuously, while the target can satisfy the axiom with a value of
+`mk(0)` outside the encodings and refute `Vfail`, a counterexample a source replay of `V`, which
+does not read the axioms, would confirm. -/
+
+private def unconstrainedAxPgm : StrataDDM.Program :=
+#strata
+program Core;
+function mk(x : int) : cpString;
+axiom [mkAx]: cpstr.len(mk(0)) == 1;
+procedure R(y : int)
+{
+  assert [Rfail]: y == 2;
+};
+#end
+
+private def vacuousPgm : StrataDDM.Program :=
+#strata
+program Core;
+function mk(x : int) : cpString;
+axiom [vac]: cpstr.len(mk(0)) == 0 && !(mk(0) == cp"");
+procedure V(y : int)
+{
+  assert [Vfail]: y == 2;
+};
+#end
+
+/--
+info: Rfail: ❓ unknown
+Vfail: ❓ unknown
+-/
+#guard_msgs in
+#eval do
+  (← verdictLines (parse unconstrainedAxPgm)).forM IO.println
+  (← verdictLines (parse vacuousPgm)).forM IO.println
+
 /-! ## A kept declaration over a translated function
 
 The datatype `Named` has a `cpString` field, so the phase keeps it and the axiom over it as they
@@ -617,7 +656,7 @@ private def opE (name : String) (ty : Option LMonoTy) : Core.Expression.Expr :=
 
 /-- Whether translating `e` puts some part of it under the fail-closed marker. -/
 private def keptUnderMarker (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr e with
+  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
   | .ok e' => e'.getOps.any (·.name == Core.stringsToSmtFailClosed)
   | .error _ => false
 
@@ -636,7 +675,7 @@ private def keptUnderMarker (e : Core.Expression.Expr) : Bool :=
 #guard keptUnderMarker (opE "Map.split" none)
 /-- Whether the phase refuses to translate `e`. -/
 private def refused (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr e with
+  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
   | .ok _ => false
   | .error _ => true
 
