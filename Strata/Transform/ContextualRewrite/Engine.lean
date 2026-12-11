@@ -366,8 +366,10 @@ structure Env (σ : Type) where
   connectives : Std.HashMap String BoolOpKind := {}
   /-- What the theories know about the program. -/
   theories : σ
-  /-- The rules for each operator of `functions`. -/
-  byOp : Std.HashMap String (List (CondRule σ)) := {}
+  /-- The rules for each operator `n` of `functions`: `rules.filter (·.heads theories (.op n))`,
+      computed the first time `n` is looked up (`Thunk`), since a program reads few of the
+      table's operators. -/
+  byOp : Std.HashMap String (Thunk (List (CondRule σ))) := {}
   /-- The rules for equations. -/
   eqRules : List (CondRule σ) := []
   /-- The rules for `ite`s. -/
@@ -383,10 +385,10 @@ structure Env (σ : Type) where
 def Env.build (functions : Lambda.Factory CoreLParams)
     (connectives : Std.HashMap String BoolOpKind) (theories : σ) (rules : List (CondRule σ))
     (enabled : Bool) : Env σ :=
-  let byOp := functions.toArray.foldl (init := ({} : Std.HashMap String (List (CondRule σ))))
-    fun m f =>
-      let rs := rules.filter (·.heads theories (.op f.name.name))
-      if rs.isEmpty then m else m.insert f.name.name rs
+  let byOp := functions.toArray.foldl
+    (init := ({} : Std.HashMap String (Thunk (List (CondRule σ))))) fun m f =>
+      let n := f.name.name
+      m.insert n (Thunk.mk fun _ => rules.filter (·.heads theories (.op n)))
   { functions, connectives, theories, byOp, enabled,
     eqRules := rules.filter (·.heads theories .eq)
     iteRules := rules.filter (·.heads theories .ite)
@@ -395,7 +397,9 @@ def Env.build (functions : Lambda.Factory CoreLParams)
 /-- The rules for the term `e`. An operator that is not a function of the table has none. -/
 def Env.rulesFor (env : Env σ) (e : Expression.Expr) : List (CondRule σ) :=
   match headOf e with
-  | some (.op n) => env.byOp.getD n []
+  | some (.op n) => match env.byOp[n]? with
+    | some rs => rs.get
+    | none => []
   | some .eq => env.eqRules
   | some .ite => env.iteRules
   | some .quant => env.quantRules
@@ -600,6 +604,113 @@ def directValue (env : Env σ) (ctx : Context) (b : Bool) (e : Expression.Expr) 
     | _, _ => false
 termination_by sizeOf e
 decreasing_by all_goals (apply Conn.of?_lt _h; simp [Conn.operands])
+
+/-- `LExpr.hashExpr e`, memoized in the pointer cache along the connectives of `e`
+    (`Conn.of? cs`): the hash of a connective is built from its operands' hashes, each read
+    through the cache, so that `directValueC` finds the hash of each operand it descends to. Every
+    other term is hashed directly, without the cache's cost per node. -/
+private def hashSpine (cs : Std.HashMap String BoolOpKind) :
+    (e : Expression.Expr) → Strata.PtrCache.PtrCacheM (LExpr.hashExpr : Expression.Expr → UInt64) e
+  | .app m (.op mo o ty) a =>
+    if cs.get? o.name == some .Not then do
+      let ra ← Strata.PtrCache.evalPtrCache a (hashSpine cs a)
+      pure ⟨LExpr.hashApp (LExpr.hashExpr (.op mo o ty : Expression.Expr)) ra.output, by
+        simp only [LExpr.hashExpr, ra.h]⟩
+    else pure ⟨LExpr.hashExpr (.app m (.op mo o ty) a), rfl⟩
+  | .app m (.app m' (.op mo o ty) a) b =>
+    if (cs.get? o.name).isSome then do
+      let ra ← Strata.PtrCache.evalPtrCache a (hashSpine cs a)
+      let rb ← Strata.PtrCache.evalPtrCache b (hashSpine cs b)
+      pure ⟨LExpr.hashApp (LExpr.hashApp (LExpr.hashExpr (.op mo o ty : Expression.Expr))
+          ra.output) rb.output, by simp only [LExpr.hashExpr, ra.h, rb.h]⟩
+    else pure ⟨LExpr.hashExpr (.app m (.app m' (.op mo o ty) a) b), rfl⟩
+  | e => pure ⟨LExpr.hashExpr e, rfl⟩
+
+/-- `directValue env ctx b e`, reading each term's hash through a pointer cache of
+    `LExpr.hashExpr` (`Strata.PtrCache`, filled by `hashSpine`), so that a term is hashed once
+    however many connectives it is under. `directValue` hashes the whole of each subterm it asks the context
+    about, so on a nesting of `¬ ∧ ∨` it hashes the deeper subterms again at every level. The
+    result carries the proof that it is `directValue`'s; the operands are visited in the same
+    order and only when `directValue` evaluates them. -/
+private def directValueC (env : Env σ) (ctx : Context) (b : Bool) (e : Expression.Expr) :
+    StateM (Strata.PtrCache.PtrCache (LExpr.hashExpr : Expression.Expr → UInt64))
+      (Strata.PtrCache.Result
+        (fun p : Bool × Expression.Expr => directValue env ctx p.1 p.2) (b, e)) :=
+  match hd : e.denoteBool with
+  | some c => pure ⟨c == b, by show _ = directValue env ctx b e; rw [directValue.eq_def, hd]⟩
+  | none => do
+    let rh ← Strata.PtrCache.evalPtrCache e (hashSpine env.connectives e)
+    if hg : ((ctx.lookup e rh.output).bind (·.denoteBool) == some b) = true then
+      pure ⟨true, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, hg, Bool.true_or]⟩
+    else
+    -- Otherwise the connective's operands decide, as in `directValue`. `∧` true and `∨` false
+    -- need both operands; `∧` false and `∨` true need either. The second operand is visited
+    -- only when the first does not decide.
+    match hc : env.conn? e with
+    | some (.not a) => do
+      let r ← directValueC env ctx (!b) a
+      have hr : r.output = directValue env ctx (!b) a := r.h
+      pure ⟨r.output, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+    | some (.bin .and x y) => do
+      let rx ← directValueC env ctx b x
+      have hx : rx.output = directValue env ctx b x := rx.h
+      if hb : rx.output = b then do
+        let ry ← directValueC env ctx b y
+        have hy : ry.output = directValue env ctx b y := ry.h
+        pure ⟨ry.output, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+      else pure ⟨rx.output, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+    | some (.bin .or x y) => do
+      let rx ← directValueC env ctx b x
+      have hx : rx.output = directValue env ctx b x := rx.h
+      if hb : rx.output = !b then do
+        let ry ← directValueC env ctx b y
+        have hy : ry.output = directValue env ctx b y := ry.h
+        pure ⟨ry.output, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+      else pure ⟨rx.output, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+    | some (.bin .implies _ _) => pure ⟨false, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+    | none => pure ⟨false, by
+        show _ = directValue env ctx b e
+        rw [directValue.eq_def, hd]
+        simp only [Context.gives, ← rh.h, Bool.eq_false_iff.2 hg, Bool.false_or]
+        split <;> simp_all⟩
+termination_by sizeOf e
+decreasing_by all_goals (apply Conn.of?_lt hc; simp [Conn.operands])
+
+/-- `directValue env ctx b e`, computed with a fresh hash cache (`directValueC`). -/
+def directValueCached (env : Env σ) (ctx : Context) (b : Bool) (e : Expression.Expr) : Bool :=
+  ((directValueC env ctx b e).run' Strata.PtrCache.PtrCache.empty).output
+
+/-- The cache changes nothing: `directValueCached` is `directValue`. -/
+theorem directValueCached_eq (env : Env σ) (ctx : Context) (b : Bool) (e : Expression.Expr) :
+    directValueCached env ctx b e = directValue env ctx b e :=
+  ((directValueC env ctx b e).run' Strata.PtrCache.PtrCache.empty).h
 
 /-! ## Literals -/
 
@@ -887,15 +998,15 @@ def tryRules (env : Env σ) : Nat → Nat → Context → Expression.Expr → Li
       else tryRules env n d ctx e rs
 
 /-- Whether every hypothesis of `hs` holds, at backchaining level `k`: at level `0` by the
-    facts directly (`directValue`), else by rewriting to `true` at level `k - 1`. Stops at the
-    first hypothesis that does not hold. -/
+    facts directly (`directValue`, computed by `directValueCached`), else by rewriting to `true`
+    at level `k - 1`. Stops at the first hypothesis that does not hold. -/
 def discharge (env : Env σ) : Nat → Nat → List Expression.Expr → Context →
     List Expression.Expr → StateM St Bool
   | 0, _, _, _, _ => giveUp false
   | _, _, _, _, [] => return true
   | n + 1, k, known, ctx, h :: hs => do
     let ok ← match k with
-      | 0 => pure (directValue env ctx true h)
+      | 0 => pure (directValueCached env ctx true h)
       | k' + 1 => do
         let r ← rw env n k' known ctx h
         pure r.e.isTrue

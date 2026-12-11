@@ -85,7 +85,8 @@ private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
               else acc ++ [(k, LExpr.ite symExecLoc j.guard va vb)])
           | none, none => some acc
           | _, _ => none)
-        [] (ea.store.writes.keys ++ eb.store.writes.keys).eraseDups = some diffs ∧
+        [] (ea.store.writes.keys ++
+          eb.store.writes.keys.filter (!ea.store.writes.contains ·)) = some diffs ∧
       em = { ea with store := diffs.foldl (fun σ x => σ.update x.fst x.snd) ea.store } ∧
       st = { sa with
               pc := guardEntries (LExpr.ite symExecLoc j.guard Core.true ·)
@@ -400,15 +401,19 @@ theorem mergeEnvs_store {scfg : ExploreCfg} {j : Join}
   · simp [mergedVal, hxa, hxb]
   · -- `x` was written in neither branch: both read the shared base.
     rename_i hx
-    rw [List.mem_eraseDups, List.mem_append, Std.TreeMap.mem_keys, Std.TreeMap.mem_keys] at hx
+    -- `x` is in neither branch's keys: those only `wb` has are the ones `wa` lacks.
+    rw [List.mem_append, List.mem_filter] at hx
+    have hwa : x ∉ ea.store.writes.keys := fun h => hx (Or.inl h)
     have hna : InterpLang.writesFind? ea.store.writes x = none := by
       show StoreWrites.find? _ _ = none
       unfold StoreWrites.find?
-      exact Std.TreeMap.getElem?_eq_none (fun h => hx (Or.inl h))
+      exact Std.TreeMap.getElem?_eq_none (fun h => hwa (Std.TreeMap.mem_keys.2 h))
     have hnb : InterpLang.writesFind? eb.store.writes x = none := by
       show StoreWrites.find? _ _ = none
       unfold StoreWrites.find?
-      exact Std.TreeMap.getElem?_eq_none (fun h => hx (Or.inr h))
+      refine Std.TreeMap.getElem?_eq_none (fun h => hx (Or.inr ⟨Std.TreeMap.mem_keys.2 h, ?_⟩))
+      rw [Bool.not_eq_true', Bool.eq_false_iff]
+      exact fun hc => hwa (Std.TreeMap.mem_keys.2 (Std.TreeMap.contains_iff_mem.1 hc))
     have hab : va = vb := by
       simp only [IStore.get, hna, hnb] at hxa hxb
       rw [hbase] at hxa

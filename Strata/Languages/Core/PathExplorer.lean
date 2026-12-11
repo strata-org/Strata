@@ -1095,7 +1095,9 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
   then none else
   let wa : StoreWrites := ea.store.writes
   let wb : StoreWrites := eb.store.writes
-  let keys := (wa.keys ++ wb.keys).eraseDups
+  -- The keys of either map, each once: `wa`'s, then those only `wb` has (a map's keys are
+  -- distinct).
+  let keys := wa.keys ++ wb.keys.filter (!wa.contains ·)
   let diffs? : Option (List (CoreIdent × Expression.Expr)) := keys.foldlM (fun acc k =>
     match ea.store.get k, eb.store.get k with
     | some va, some vb =>

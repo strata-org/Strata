@@ -256,6 +256,7 @@ private theorem discharge_succ (hE : EnvOK env M) (ih : AllOK env M σ n) (k : N
     simp only [run_pure_bind] at hd
     split at hd
     · rename_i hok
+      rw [directValueCached_eq] at hok
       rcases List.mem_cons.mp hm with rfl | hm
       · exact directValue_sound hE.conn hw bv hholds _ _ hok ho hh
       · exact ih.dis _ _ _ _ _ hd h hm ho hf hco Δ hw hh bv hholds

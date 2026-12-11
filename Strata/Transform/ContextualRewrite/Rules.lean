@@ -120,8 +120,10 @@ def sigOf (f : LFunc CoreLParams) : LMonoTy :=
     (`FuncAttr.monoCopyOf b`), and its name, read as a copy's under the prefix it carries
     (`NameMangling.demangledBaseNameAnyPrefix`), is `b`. -/
 def isMonoCopy (f : LFunc CoreLParams) : Bool :=
-  Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr ==
-    some (NameMangling.demangledBaseNameAnyPrefix f.name.name)
+  -- The mark is read first, so an unmarked function's name is not demangled.
+  match Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr with
+  | some b => b == NameMangling.demangledBaseNameAnyPrefix f.name.name
+  | none => false
 
 /-- The name the theories read `f` by: for a copy monomorphization made (`isMonoCopy`), the
     name of the function it copies; for any other function, its own name. For example, the
