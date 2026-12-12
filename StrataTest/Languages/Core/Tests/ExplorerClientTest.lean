@@ -276,6 +276,37 @@ path 2 finished
 #guard_msgs in
 #eval printLogs (runWith sameTargets logger)
 
+/-- A nondeterministic jump: it forks on the choice it makes, and is logged as a fork with a
+    region like a branch on a condition. -/
+private def nondetJump := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int)
+cfg entry {
+  entry: { goto a, b; }
+  a: { r := 1; goto done; }
+  b: { r := 2; goto done; }
+  done: { assert [pos]: int.gt(r, 0); return; }
+};
+#end
+
+/--
+info: path 2 finished
+  entry: x = $__symx_0, r = $__symr_1
+  new $__sym2
+  fork $__sym2: else (region 0; writes r)
+  left 0
+  end: r = 2
+path 1 finished
+  entry: x = $__symx_0, r = $__symr_1
+  new $__sym2
+  fork $__sym2: then (region 0; writes r)
+  left 0
+  end: r = 1
+-/
+#guard_msgs in
+#eval printLogs (runWith nondetJump logger)
+
 /-- The structured shape, except that at a fork each side's path condition gets one more entry,
     `extra: true`, after the guard: a fork without the shape merging needs. -/
 private def extraAtFork : ProcBodyShape {} (StmtConfig {}) :=

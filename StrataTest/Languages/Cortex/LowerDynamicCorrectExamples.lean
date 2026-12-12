@@ -141,7 +141,7 @@ theorem lowerDynamic_nonvacuous (params : Core.Logic.InitEnvWFParams) :
     rcases hpr with rfl | rfl <;> refine ⟨nofun, nofun, nofun, fun b hb => ?_⟩ <;> cases hb <;>
       constructor <;>
       simp [bodyExprs, oneBlock, mainBody, LowerGlobals.cmdExprs, LowerGlobals.eOrN,
-        LowerGlobals.transferExprs, BoxReady, CmdReady, cmdTys, ltyHasCon, LExpr.hasCon,
+        TransferCmd.guards, BoxReady, CmdReady, cmdTys, ltyHasCon, LExpr.hasCon,
         LExpr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
         LConst.dataNames, LMonoTy.int, LMonoTy.hasCon, LMonoTy.hasCon.list, boxTy]
   have hnames : NamesFree boxTy dynamicTy (Program.unordered noComposites).ctx :=
@@ -209,7 +209,7 @@ theorem lowerDynamic_boxed_nonvacuous (params : Core.Logic.InitEnvWFParams) :
     rcases hpr with rfl | rfl <;> refine ⟨nofun, nofun, nofun, fun b hb => ?_⟩ <;> cases hb <;>
       constructor <;>
       simp [bodyExprs, oneBlock, mainBody, boxBody, toDynamic, LowerGlobals.cmdExprs,
-        LowerGlobals.eOrN, LowerGlobals.transferExprs, BoxReady, CmdReady, cmdTys, ltyHasCon,
+        LowerGlobals.eOrN, TransferCmd.guards, BoxReady, CmdReady, cmdTys, ltyHasCon,
         LExpr.hasCon, LExpr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
         LConst.dataNames, LMonoTy.int, LMonoTy.hasCon, LMonoTy.hasCon.list, boxTy, dynamicTy,
         toDynamicOp, fromDynamicOp, tcon, hop]

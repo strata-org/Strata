@@ -770,8 +770,9 @@ private theorem rewriteProcedure_run (P : PolymorphicFuncDecls) (F : Lambda.Fact
         let cmds ← b.cmds.mapM (Command.mapExprM (mangleOpsInLExpr P F))
         let transfer ← match b.transfer with
           | .condGoto pp lt lf md =>
-            (fun p => Imperative.DetTransferCmd.condGoto p lt lf md) <$> mangleOpsInLExpr P F pp
+            (fun p => Imperative.TransferCmd.condGoto p lt lf md) <$> mangleOpsInLExpr P F pp
           | .finish md => pure (.finish md)
+          | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
         let md ← b.md.mapExprsM (mangleOpsInLExpr P F)
         pure (l, { b with cmds := cmds, transfer := transfer, md := md }))
       (fun lb => (lb.1, { lb.2 with
@@ -789,12 +790,17 @@ private theorem rewriteProcedure_run (P : PolymorphicFuncDecls) (F : Lambda.Fact
           obtain ⟨s3, h3⟩ := Imperative.MetaData.mapExprsM_run hm md s2
           simp only [StateT.run] at h2 h3
           exact ⟨s3, by simp only [StateT.run, bind, StateT.bind, Functor.map, StateT.map, h1, h2,
-            h3, pure, StateT.pure, Imperative.DetTransferCmd.mapGuard]⟩
+            h3, pure, StateT.pure, Imperative.TransferCmd.mapGuard_condGoto]⟩
         | finish tmd =>
           obtain ⟨s3, h3⟩ := Imperative.MetaData.mapExprsM_run hm md s1
           simp only [StateT.run] at h3
           exact ⟨s3, by simp only [StateT.run, bind, StateT.bind, h1, h3, pure, StateT.pure,
-            Imperative.DetTransferCmd.mapGuard]⟩) s2
+            Imperative.TransferCmd.mapGuard_finish]⟩
+        | nondetGoto lt lf tmd =>
+          obtain ⟨s3, h3⟩ := Imperative.MetaData.mapExprsM_run hm md s1
+          simp only [StateT.run] at h3
+          exact ⟨s3, by simp only [StateT.run, bind, StateT.bind, h1, h3, pure, StateT.pure,
+            Imperative.TransferCmd.mapGuard_nondetGoto]⟩) s2
     refine ⟨s3, ?_⟩
     unfold rewriteProcedure
     simp only [StateT.run, bind, StateT.bind, pure] at h1 h2 h3 ⊢
@@ -873,7 +879,7 @@ private theorem collectFromCommand_cmd (c : Imperative.Cmd Expression) :
 /-- The expressions of the commands of a control-flow graph's blocks, as statements, are those
     of its blocks' commands. -/
 private theorem collectExprs_cfgCmds
-    (blocks : List (String × Imperative.DetBlock String Command Expression)) :
+    (blocks : List (String × Imperative.BasicBlock String Command Expression)) :
     Statements.collectExprs (blocks.flatMap fun lb => lb.2.cmds.map .cmd) =
       blocks.flatMap fun lb => lb.2.cmds.flatMap fun c => Statement.collectExprs (.cmd c) := by
   have hcmds : ∀ (cs : List Command), Statements.collectExprs (cs.map .cmd) =
@@ -6234,6 +6240,7 @@ private theorem MonoRunBase.exprCtors {C : LContext CoreLParams} {ts : TypeSpec.
           · exact ⟨C0, (hg.metadataKnown _ _ hlk e he).2, fun _ _ _ h => h⟩
           · cases htr : lb.2.transfer with
             | finish md' => rw [htr] at he; cases he
+            | nondetGoto lt lf md' => rw [htr] at he; cases he
             | condGoto p' lt lf md' =>
               rw [htr, List.mem_singleton] at he
               subst he
@@ -6376,7 +6383,7 @@ private theorem MonoRunBase.seedAnn {C : LContext CoreLParams} {ts : TypeSpec.Ty
               v ∈ lb.2.cmds.flatMap (cmdCollect Lambda.annotTyVars LMonoTy.freeVars) ∨
               v ∈ (match lb.2.transfer with
                 | .condGoto g _ _ _ => Lambda.annotTyVars g
-                | .finish _ => [])) →
+                | .finish _ | .nondetGoto .. => [])) →
               v ∈ procCollect Lambda.annotTyVars LMonoTy.freeVars proc := by
             intro v hv
             simp only [procCollect, List.mem_append, hbd, bodyCollect, List.mem_flatMap]
@@ -6415,6 +6422,7 @@ private theorem MonoRunBase.seedAnn {C : LContext CoreLParams} {ts : TypeSpec.Ty
           · -- A guard.
             cases htr : lb.2.transfer with
             | finish md' => rw [htr] at he; cases he
+            | nondetGoto lt lf md' => rw [htr] at he; cases he
             | condGoto p' lt lf md' =>
               rw [htr, List.mem_singleton] at he
               subst he

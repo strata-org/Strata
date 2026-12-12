@@ -197,7 +197,7 @@ def lowerBody (Γ : UnorderedProgram) (refIns refPars : List Core.Expression.Ide
   let entry := freshLabel s!"{pfx}$entry" b.cfg.labels
   let decls : List IRCmd := refIns.map (fun x => assumeSafe x .empty) ++
     ts.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
-  pure { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .goto b.cfg.entry })
+  pure { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .jump b.cfg.entry })
     :: blocks } }
 
 /-- The reference inputs the lowered body of `p` assumes null or allocated at its entry: those

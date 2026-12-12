@@ -137,9 +137,8 @@ every edge into `h` that is not a back edge goes through it. Each back edge
 maintained) and ends the path. The invariants move from the header's metadata
 into these commands. A cycle without a dominating header (irreducible control
 flow) is rejected, as are a `loopInvariant` on a reachable block that is not a
-loop header and a local declared inside a loop. The choice a nondeterministic
-`goto l1, l2;` branches on is not such a local: it is declared once, before the
-loops, and havocked where the `goto` is (`hoistNondetChoices`, before type checking).
+loop header and a local declared inside a loop. A nondeterministic `goto l1, l2;`
+declares nothing: it is a transfer of its own (`nondetGoto`), not a branch on a variable.
 Precondition elimination runs after the cut, and checks the preconditions of its
 `assert`s and `assume`s like those of any other command. A failure resting on the cut
 is reported `unknown` unless replaying the model through the program before the cut
@@ -402,9 +401,7 @@ elimination), then no run falsifies the assertion.
   structured bodies of well-typed programs (`Strata/Transform/CallElimCorrect.lean`), under the
   callees' contracts, but not for CFG bodies;
 - precondition elimination on CFG bodies (`transformCFG` in
-  `Strata/Transform/PrecondElim.lean`);
-- `hoistNondetChoices` (`Strata/Transform/CFGLoopElim.lean`), which is declared
-  model-preserving.
+  `Strata/Transform/PrecondElim.lean`).
 
 Two other pieces they rely on are unproved too:
 
@@ -470,38 +467,34 @@ several. (`invariant` cannot be used as a key, being a keyword.)
 The phases run in this order (`strata verify --vcgen usp --display-phases`
 prints them):
 
-1. *Hoisting of loop choices* (`hoistNondetChoices`): in a CFG body with a loop, the
-   choice a nondeterministic `goto` branches on, which the translator declares in its
-   block, is declared once at the entry and havocked in place, since type checking
-   rejects a declaration in a block on a cycle.
-2. *Type checking, and procedure filtering* (`typeCheck`, `filterProcedures`) when
+1. *Type checking, and procedure filtering* (`typeCheck`, `filterProcedures`) when
    `--procedures` is given, as in the default order. Type checking also checks the
    expressions of block annotations, and a `loopInvariant` must be boolean.
-3. *CFG loop elimination* (`cfgLoopElim`): see
+2. *CFG loop elimination* (`cfgLoopElim`): see
    [CFG Loop Elimination](#cfg_loop_elim). It comes before call elimination, so
    that the program a counterexample is replayed through still has its calls.
-4. *Call elimination* (`callElim`): each call becomes its callee's contract,
+3. *Call elimination* (`callElim`): each call becomes its callee's contract,
    in structured bodies and CFG blocks alike.
-5. *Termination and precondition checks* (`termCheck`, `precondElim`): a call to
+4. *Termination and precondition checks* (`termCheck`, `precondElim`): a call to
    a partial function gets an assertion of its precondition before the command
    that makes it (at the end of the block, for a branch guard), and contract
    and function well-formedness lemmas are generated, as in the default order.
    With `--procedures`, a second `filterProcedures` then keeps only the
    procedures generated from those named.
-6. *Structured loop elimination* (`insertLoopInvariantAsserts`, `loopElim`): the
+5. *Structured loop elimination* (`insertLoopInvariantAsserts`, `loopElim`): the
    invariant and measure assertions of each structured loop, and its replacement
    by an acyclic encoding, as in the default order. A CFG body is left as it is.
-7. *Opaque type parameters, function monomorphization and simplification*
+6. *Opaque type parameters, function monomorphization and simplification*
    (`simplify`), as in the default order: a call of a recursive function on values
    is unfolded, in a structured body.
-8. *Declaration obligations* (`declObligations`): each lemma becomes an
+7. *Declaration obligations* (`declObligations`): each lemma becomes an
    obligation unit, as for `--vcgen wp`.
-9. *Passive VC generation* (`passiveVC`): each procedure becomes an obligation
+8. *Passive VC generation* (`passiveVC`): each procedure becomes an obligation
    procedure (below). It requires every CFG body to be acyclic (the fact
    `noCFGCycles`, which only `cfgLoopElim` establishes) and no structured loop
    (`noLoops`), so a `--phases` order without the phases that eliminate loops is
    refused when the order is checked.
-10. *Beta reduction*.
+9. *Beta reduction*.
 
 The program's functions, axioms and datatypes reach the back end unchanged, so
 they are encoded as in [SMT Analysis](#smt_analysis).
@@ -527,7 +520,8 @@ For each procedure:
 2. The CFG becomes nondeterministic: a branch `branch (e) goto l1 else goto l2`
    becomes a choice between two fresh blocks, one that does `assume e` and goes
    to `l1`, the other `assume !e` and goes to `l2`. Dropping these guards would
-   be unsound.
+   be unsound. A nondeterministic `goto l1, l2` becomes a choice between `l1` and
+   `l2` directly.
 3. The CFG is *passified*: every assignment `x := e` gets a fresh incarnation
    `x@k` constrained by `assume x@k == e`, a havoc a fresh unconstrained one, and
    at each join the incarnations of the branches are reconciled, on edges split

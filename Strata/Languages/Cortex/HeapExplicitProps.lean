@@ -574,7 +574,7 @@ after them. -/
 theorem RunsNormally.steps {Γ : UnorderedProgram} {s s' : CState} {cs : List IRCmd}
     {evs : Trace Core.Expression} (h : RunsNormally Γ s cs s' evs) (hs : s.exn = none)
     (cfg : CFG Label IBlock) (t : Label)
-    (rest : List IRCmd) (tr : DetTransferCmd Label Core.Expression) :
+    (rest : List IRCmd) (tr : TransferCmd Label Core.Expression) :
     ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.inBlock cfg t (cs ++ rest) tr s) evs
       (.inBlock cfg t rest tr s') := by
   induction h with
@@ -722,7 +722,7 @@ theorem lowerBody_ok {Γ : UnorderedProgram} {refIns refPars : List Core.Express
         b.cfg.blocks blocks ∧
       b'.handlers = b.handlers ∧ b'.isOpaque = b.isOpaque ∧
       b'.cfg.blocks.tail = blocks ∧
-      b'.cfg.blocks.head?.map (·.2.transfer) = some (.goto b.cfg.entry) := by
+      b'.cfg.blocks.head?.map (·.2.transfer) = some (.jump b.cfg.entry) := by
   unfold lowerBody at h
   obtain ⟨blocks, hb, h⟩ := (Except.bind_is_ok _ _ _).mp h
   simp only [pure, Except.pure, Except.ok.injEq] at h

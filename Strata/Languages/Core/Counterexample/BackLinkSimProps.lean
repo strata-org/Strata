@@ -484,7 +484,8 @@ theorem stepInterpCFG_grows {cfg : ReplayCfg Expression}
   cases c <;> simp only [stepInterpCFG] <;> repeat' (first
     | with_reducible exact Grows.pure _ _ | (with_reducible refine Grows.bind ?_ (fun _ => ?_))
     | with_reducible exact h _ _ _ _ | with_reducible exact Grows.throw _ _
-    | with_reducible exact Grows.branch _ _ _ _ | split)
+    | with_reducible exact Grows.branch _ _ _ _ | with_reducible exact Grows.choose _ _ _ _
+    | split)
 
 /-- A CFG run, each step at any bound, grows the trace when every run of its store stepper does. -/
 private theorem runInterpCFG.go_grows {cfg : ReplayCfg Expression}

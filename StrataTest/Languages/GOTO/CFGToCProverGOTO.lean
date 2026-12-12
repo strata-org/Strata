@@ -185,6 +185,25 @@ info: ok: ()
 
 -------------------------------------------------------------------------------
 
+/-! ### Test: nondeterministic jump
+
+`goto a, b` (`nondetGoto`) is `GOTO [nondet] a; GOTO b`, its guard a nondeterministic Boolean. -/
+
+private def nondetCfg : Imperative.CFG String
+    (Imperative.BasicBlock String (Imperative.Cmd LExprTP) LExprTP) :=
+  { entry := "entry", blocks := [
+      ("entry", { cmds := [], transfer := .nondetGoto "a" "b" {} }),
+      ("a", { cmds := [], transfer := .finish {} }),
+      ("b", { cmds := [], transfer := .finish {} })] }
+
+/-- info: ok: #[LOCATION 0, GOTO 3 [(nondet : bool)], GOTO 4, LOCATION 3, LOCATION 4] -/
+#guard_msgs in
+#eval do
+  let ans ← Imperative.detCFGToGotoTransform Lambda.TEnv.default "test" nondetCfg
+  return format ans.instructions
+
+-------------------------------------------------------------------------------
+
 /-! ### Test: loop -/
 
 private def addBV32 (op1 op2 : Lambda.LExprT TestParams.mono) : Lambda.LExprT TestParams.mono :=
@@ -307,7 +326,7 @@ info: error: [detCFGToGotoTransform] Entry label 'second' does not match first b
 #guard_msgs in
 #eval do
   -- Construct a CFG where entry label doesn't match the first block
-  let cfg : Imperative.CFG String (Imperative.DetBlock String (Imperative.Cmd LExprTP) LExprTP) :=
+  let cfg : Imperative.CFG String (Imperative.BasicBlock String (Imperative.Cmd LExprTP) LExprTP) :=
     { entry := "second",
       blocks := [("first", { cmds := [], transfer := .finish .empty }),
                  ("second", { cmds := [], transfer := .finish .empty })] }
@@ -340,9 +359,9 @@ info: error: [detCFGToGotoTransform] Unresolved label 'also_missing' referenced 
 #eval do
   let trueExpr : LExprTP.Expr :=
     .const { underlying := (), type := mty[bool] } (.boolConst true)
-  let blk : Imperative.DetBlock String (Imperative.Cmd LExprTP) LExprTP :=
+  let blk : Imperative.BasicBlock String (Imperative.Cmd LExprTP) LExprTP :=
     { cmds := [], transfer := .condGoto trueExpr "missing_label" "also_missing" .empty }
-  let cfg : Imperative.CFG String (Imperative.DetBlock String (Imperative.Cmd LExprTP) LExprTP) :=
+  let cfg : Imperative.CFG String (Imperative.BasicBlock String (Imperative.Cmd LExprTP) LExprTP) :=
     { entry := "entry", blocks := [("entry", blk)] }
   let ans ← Imperative.detCFGToGotoTransform Lambda.TEnv.default "test" cfg
   return format ans.instructions
@@ -375,7 +394,7 @@ private def callCmdToGoto (c : CallCmd) (trans : Imperative.GotoTransform LExprT
 
 /-- `x := 0; x := f(7); if true then g()`, as three blocks: the entry block
     holds the call to `f` and branches, and both branches `finish`. -/
-private def callCfg : Imperative.CFG String (Imperative.DetBlock String CallCmd LExprTP) :=
+private def callCfg : Imperative.CFG String (Imperative.BasicBlock String CallCmd LExprTP) :=
   let bv32 (n : BitVec 32) : Lambda.LExprT TestParams.mono :=
     .const { underlying := (), type := mty[bv32] } (.bitvecConst 32 n)
   let trueExpr : LExprTP.Expr :=

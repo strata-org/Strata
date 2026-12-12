@@ -1337,7 +1337,7 @@ private theorem bodyCollect_litTyNames_skolemize (nm : Option String) (σ : Rigi
     exact cmdExprs_litTyNames_skolemizeCmd nm σ c
   simp only [MetaData.exprs_mapExprs, List.flatMap_map, exprLitTyNames_skolemizeBody]
   cases b.transfer <;>
-    simp [Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
+    simp [Imperative.TransferCmd.mapGuard_condGoto, Imperative.TransferCmd.mapGuard_finish,
       exprLitTyNames_skolemizeBody, hcmds]
 
 /-- The literals of the commands, guards and loop invariants that the CFG checker returns for a
@@ -1362,7 +1362,7 @@ private theorem cfgOut_constTysFixed {C0 : Expression.TyContext} {E0 : Expressio
       b.cmds.flatMap (cmdCollect exprLitTyNames (fun _ => [])) ++
       (match b.transfer with
         | .condGoto g' _ _ _ => exprLitTyNames g'
-        | .finish _ => []) →
+        | .finish _ | .nondetGoto _ _ _ => []) →
       n ∈ bodyCollect exprLitTyNames (fun _ => []) (.cfg g opq) := by
     intro n hn
     rw [← hk]

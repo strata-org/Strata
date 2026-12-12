@@ -294,7 +294,7 @@ private theorem exitB_fresh {cfg : DetCFG} {ens : List Command} {x : String}
 /-- A block of the bracketed CFG is the bracketed block of a block of `cfg`, or the exit
     block. -/
 private theorem mem_bracket {cfg : DetCFG} {reqs ens : List Command}
-    {lb : String × DetBlock String Command Expression}
+    {lb : String × BasicBlock String Command Expression}
     (h : lb ∈ (bracketCfgSpec cfg reqs ens).blocks) :
     (∃ lb0 ∈ cfg.blocks, lb = (lb0.1, bblk cfg reqs ens lb0.1 lb0.2)) ∨
       ∃ x, exitB cfg ens = some x ∧ lb = (x, { cmds := ens, transfer := .finish .empty }) := by
@@ -310,7 +310,7 @@ private theorem mem_bracket {cfg : DetCFG} {reqs ens : List Command}
 
 /-- The bracketed block of a block of `cfg` is a block of the bracketed CFG. -/
 private theorem bracket_mem {cfg : DetCFG} {reqs ens : List Command}
-    {lb : String × DetBlock String Command Expression} (h : lb ∈ cfg.blocks) :
+    {lb : String × BasicBlock String Command Expression} (h : lb ∈ cfg.blocks) :
     (lb.1, bblk cfg reqs ens lb.1 lb.2) ∈ (bracketCfgSpec cfg reqs ens).blocks := by
   rw [bracket_eq]
   cases exitB cfg ens <;> simp [List.mem_map_of_mem (f := fun lb => (lb.1, bblk cfg reqs ens lb.1
@@ -337,7 +337,7 @@ private theorem bracket_nodup {cfg : DetCFG} {reqs ens : List Command}
 
 /-- A target of a bracketed block is one of the block's targets or the exit block's label. -/
 private theorem bblk_targets {cfg : DetCFG} {reqs ens : List Command} {l v : String}
-    {b : DetBlock String Command Expression}
+    {b : BasicBlock String Command Expression}
     (h : v ∈ (bblk cfg reqs ens l b).transfer.targets) :
     v ∈ b.transfer.targets ∨ exitB cfg ens = some v := by
   simp only [bblk, tailB] at h
@@ -347,7 +347,7 @@ private theorem bblk_targets {cfg : DetCFG} {reqs ens : List Command} {l v : Str
     | none => exact .inl
     | some x =>
       intro h
-      simp only [DetTransferCmd.targets, DetTransferCmd.goto, BEq.rfl, ↓reduceIte, List.mem_cons,
+      simp only [TransferCmd.targets, TransferCmd.jump, BEq.rfl, ↓reduceIte, List.mem_cons,
         List.not_mem_nil, or_false] at h
       exact .inr (h ▸ rfl)
   · exact .inl h
@@ -457,7 +457,7 @@ private theorem getElem?_append3 {α : Type} {a b c : List α} {i : Nat} {x : α
 
 /-- The transfer of a bracketed block is the block's, or a `goto` the exit block. -/
 private theorem bblk_condGoto {cfg : DetCFG} {reqs ens : List Command} {l : String}
-    {b : DetBlock String Command Expression} {gd : Expression.Expr} {lt lf : String}
+    {b : BasicBlock String Command Expression} {gd : Expression.Expr} {lt lf : String}
     {md : MetaData Expression}
     (h : (bblk cfg reqs ens l b).transfer = .condGoto gd lt lf md) :
     b.transfer = .condGoto gd lt lf md ∨ gd = HasBool.tt := by
@@ -468,20 +468,20 @@ private theorem bblk_condGoto {cfg : DetCFG} {reqs ens : List Command} {l : Stri
     | none => exact .inl
     | some x =>
       intro h
-      simp only [DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at h
+      simp only [TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at h
       exact .inr h.1.symm
   · exact .inl h
 
 /-- The commands of a bracketed block. -/
 private theorem bblk_cmds (cfg : DetCFG) (reqs ens : List Command) (l : String)
-    (b : DetBlock String Command Expression) :
+    (b : BasicBlock String Command Expression) :
     (bblk cfg reqs ens l b).cmds =
       (if l == cfg.entry then reqs else []) ++ b.cmds ++ (tailB cfg ens b).1 := rfl
 
 /-- The commands the bracket appends to a block declare nothing, when `ens` declares
     nothing. -/
 private theorem tailB_defs {cfg : DetCFG} {ens : List Command}
-    (hed : ∀ c ∈ ens, Command.definedVars c = []) (b : DetBlock String Command Expression) :
+    (hed : ∀ c ∈ ens, Command.definedVars c = []) (b : BasicBlock String Command Expression) :
     ∀ c ∈ (tailB cfg ens b).1, Command.definedVars c = [] := fun c hc => by
   rcases tailB_cmds cfg ens b with h | h <;> rw [h] at hc
   · cases hc
@@ -516,10 +516,10 @@ theorem bracket_ddr {g : DetCFG} {reqs ens : List Command} {D : List Expression.
   have hEd : ∀ b x, (∃ c ∈ reqs, x ∈ Command.definedVars c) →
       BlockDeclares (bblk g reqs ens g.entry b) x := fun b x ⟨c, hc, hx⟩ =>
     ⟨c, by rw [bblk_cmds]; simp [hc], hx⟩
-  have hlift : ∀ (b : DetBlock String Command Expression) l x, BlockDeclares b x →
+  have hlift : ∀ (b : BasicBlock String Command Expression) l x, BlockDeclares b x →
       BlockDeclares (bblk g reqs ens l b) x := fun b l x ⟨c, hc, hx⟩ =>
     ⟨c, by rw [bblk_cmds]; simp [hc], hx⟩
-  have hdown : ∀ (b : DetBlock String Command Expression) l x, l ≠ g.entry →
+  have hdown : ∀ (b : BasicBlock String Command Expression) l x, l ≠ g.entry →
       BlockDeclares (bblk g reqs ens l b) x → BlockDeclares b x := fun b l x hl ⟨c, hc, hx⟩ => by
     rw [bblk_cmds] at hc
     simp only [beq_iff_eq, hl, ite_false, List.nil_append, List.mem_append] at hc
@@ -669,7 +669,7 @@ private theorem bracket_targets {cfg : DetCFG} {reqs ens : List Command}
   · rcases bblk_targets ht with ht | ht
     · exact List.mem_append_left _ (hcl lb0 h0 t ht)
     · exact List.mem_append_right _ (by simp [ht])
-  · simp [DetTransferCmd.targets] at ht
+  · simp [TransferCmd.targets] at ht
 
 /-- The entry of the bracketed CFG is a label when that of `cfg` is. -/
 private theorem bracket_entry {cfg : DetCFG} {reqs ens : List Command}
@@ -913,7 +913,7 @@ theorem lower_facts (ss : Statements) (hnc : Statements.noCalls ss = Bool.true)
     simpa [embedCFG, List.map_map, Function.comp_def] using he
   · simp only [embedCFG, List.mem_map] at hlb
     obtain ⟨lb0, h0, rfl⟩ := hlb
-    simp only [embedDetBlock, List.mem_map] at hc
+    simp only [embedBasicBlock, List.mem_map] at hc
     obtain ⟨c0, hc0, rfl⟩ := hc
     have hd : x ∈ blockDefs (Imperative.stmtsToCFG bs).blocks :=
       List.mem_flatMap.2 ⟨lb0, h0, mem_cmds_definedVars' hc0 hx⟩

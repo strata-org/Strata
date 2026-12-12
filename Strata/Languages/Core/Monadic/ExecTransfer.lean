@@ -1104,7 +1104,7 @@ inductive MCFGAgrees (F : Expression.Factory) :
   | atBlock {g : Imperative.DetCFG Expression Command} {t : String} {ρe ρ} :
       REnvAgrees F ρe ρ → MCFGAgrees F (.atBlock g t ρe) (.atBlock g t ρ)
   | inBlock {g : Imperative.DetCFG Expression Command} {t : String} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρe ρ} :
+      {tr : TransferCmd String Expression} {ρe ρ} :
       REnvAgrees F ρe ρ → MCFGAgrees F (.inBlock g t cs tr ρe) (.inBlock g t cs tr ρ)
   | terminal {ρe ρ} : REnvAgrees F ρe ρ → MCFGAgrees F (.terminal ρe) (.terminal ρ)
 
@@ -1134,6 +1134,11 @@ private theorem mcfg_step_sim (π : String → Option Procedure) (mode : CallMod
       cases tr with
       | condGoto e lt lf md =>
         refine Sim.bind (evalBool_sim hF hρ) (Local.evalBool _ _) fun b b' hb => Sim.pure ?_
+        simp only [CfgStepAgrees]
+        rw [← hb]
+        exact ⟨.atBlock hρ, .nil⟩
+      | nondetGoto lt lf md =>
+        refine Sim.bind (pickBranch_sim _) (Local.pickBranch _) fun b b' hb => Sim.pure ?_
         simp only [CfgStepAgrees]
         rw [← hb]
         exact ⟨.atBlock hρ, .nil⟩

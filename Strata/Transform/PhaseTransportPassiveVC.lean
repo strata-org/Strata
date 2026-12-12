@@ -50,12 +50,12 @@ public section
     [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
      genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase]
 
-/-- `passiveVCGenPhases` is the hoisting of nondeterministic choices, type checking, the phases
+/-- `passiveVCGenPhases` is type checking, the phases
     of `passiveVCMidPhases`, simplification, the declaration phase, then the passive VC phase
     and the phases after it. -/
 theorem passiveVCGenPhases_eq (options : VerifyOptions) (moreFns : Lambda.Factory CoreLParams) :
     ∃ pfx, passiveVCGenPhases options moreFns =
-      [hoistNondetChoicesPipelinePhase, typeCheckPipelinePhase options (moreFns := moreFns)] ++
+      [typeCheckPipelinePhase options (moreFns := moreFns)] ++
         passiveVCMidPhases options ++ [simplifyPhase, declObligationsPipelinePhase options moreFns,
         passiveVCPipelinePhase options.vcgen pfx, betaReducePipelinePhase,
         lambdaLiftPipelinePhase moreFns] :=

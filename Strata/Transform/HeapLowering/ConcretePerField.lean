@@ -89,7 +89,7 @@ def perFieldModelPhase : PipelinePhase where
     Transform.liftDiag
       ((Hosting.checkLayoutFactory factory output).mapError Strata.Message.fromString)
     -- Reject name collisions and malformed component layouts even in a custom pipeline.
-    let checked ← Transform.liftDiag (typeCheckWithChoices output moreFns)
+    let checked ← Transform.liftDiag (typeCheckProgram output moreFns)
     if client.decls.any omitsHeapAssumption then
       Transform.incrementStat Hosting.omittedAssumptionKey
     modify fun state => { state with heapLayoutApplied := true }

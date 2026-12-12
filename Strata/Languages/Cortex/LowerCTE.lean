@@ -240,7 +240,7 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
     -- holds a value of its type on entry like any other input.
     let inChecks : List IRCmd := p.inputs.flatMap fun (x, _) => checkVar outCtx false x.name p.md
     let entry := "$cteEntry"
-    let blocks := (entry, ({ cmds := inChecks, transfer := .goto b.cfg.entry } : LBlock)) :: blocks
+    let blocks := (entry, ({ cmds := inChecks, transfer := .jump b.cfg.entry } : LBlock)) :: blocks
     { b with cfg := { entry, blocks := numberLabels blocks } }
   { p with body }
 

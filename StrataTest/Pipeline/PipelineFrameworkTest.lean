@@ -473,7 +473,6 @@ ctorFold: all
 symbolicEval: all
 symExec: all
 commonSubexprElim: all
-hoistNondetChoices: all
 cfgLoopElim: all
 perFieldModel: none
 passiveVC: all

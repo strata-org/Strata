@@ -209,7 +209,7 @@ def pPost : Program := { decls := [mkProc "c" (.structured [] false)
     finishes. -/
 def pCfg : Program := { decls := [mkProc "inc" (.cfg { entry := "a", blocks := [
   ("a", { cmds := [.cmd (.init (v "t") intTy (.det (bin intAddOp (fv "x") (iC 1))) #[]),
-      .cmd (.set (v "y") (.det (fv "t")) #[])], transfer := .goto "b" }),
+      .cmd (.set (v "y") (.det (fv "t")) #[])], transfer := .jump "b" }),
   ("b", { cmds := [], transfer := .finish #[] })] } false)] }
 
 -- T12a: the caller's output holds `x + 1`, and the caller's store has no `t`.
@@ -230,7 +230,7 @@ def pNeg : Program := { decls := [mkProc "neg" (.cfg { entry := "s", blocks := [
     `0 < x` and to `e` otherwise, `b` decrements `x` and goes back to `h`, and `e` finishes. -/
 def gDown : Imperative.DetCFG Expression Command := { entry := "h", blocks := [
   ("h", { cmds := [], transfer := .condGoto (bin intLtOp (iC 0) (fv "x")) "b" "e" #[] }),
-  ("b", { transfer := .goto "h",
+  ("b", { transfer := .jump "h",
           cmds := [.cmd (.set (v "x") (.det (bin intSubOp (fv "x") (iC 1))) #[])] }),
   ("e", { cmds := [], transfer := .finish #[] })] }
 
@@ -251,9 +251,9 @@ def runCFG (p : Program) (g : Imperative.DetCFG Expression Command) (x0 : Int)
 /-- A CFG callee `down(x) returns (y)`: block `s` copies `x` to `y`, then the loop of `gDown` on
     `y`. -/
 def pDown : Program := { decls := [mkProc "down" (.cfg { entry := "s", blocks := [
-  ("s", { cmds := [.cmd (.set (v "y") (.det (fv "x")) #[])], transfer := .goto "h" }),
+  ("s", { cmds := [.cmd (.set (v "y") (.det (fv "x")) #[])], transfer := .jump "h" }),
   ("h", { cmds := [], transfer := .condGoto (bin intLtOp (iC 0) (fv "y")) "b" "e" #[] }),
-  ("b", { transfer := .goto "h",
+  ("b", { transfer := .jump "h",
           cmds := [.cmd (.set (v "y") (.det (bin intSubOp (fv "y") (iC 1))) #[])] }),
   ("e", { cmds := [], transfer := .finish #[] })] } false)] }
 

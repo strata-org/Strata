@@ -238,7 +238,7 @@ theorem assertValid (base : InitEnvWFParams)
 theorem triple (base : InitEnvWFParams)
     (hbase : prefixesDisjoint base.prefixIdents
       Imperative.NondetElim.isGeneratedName)
-    {ss : Statements} {out : CFG String (DetBlock String Command Expression)}
+    {ss : Statements} {out : CFG String (BasicBlock String Command Expression)}
     (htransform : s2uPipeline ss = some out)
     (hpre :
       Statements.noCalls ss = Bool.true

@@ -314,7 +314,7 @@ coinductive CFGCallRunsForever (π : String → Option Procedure) :
   /-- The callee has a structured body. -/
   | call {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
-      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {tr : Imperative.TransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
       {σAO : CoreStore} {ss : List Statement} :
       Calls.typeInstantiatedCallee π n tyArgs = some p →
       CallEntry ρ.factory ρ.store p args σAO →
@@ -325,7 +325,7 @@ coinductive CFGCallRunsForever (π : String → Option Procedure) :
   /-- The callee has a control-flow graph body. -/
   | callCFG {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
-      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {tr : Imperative.TransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
       {σAO : CoreStore} {g' : DetCFG} :
       Calls.typeInstantiatedCallee π n tyArgs = some p →
       CallEntry ρ.factory ρ.store p args σAO →

@@ -195,12 +195,12 @@ theorem runCFGCmdsTyped_labels
   obtain ⟨acc, _, hl, hr⟩ := Transform.bind_ok_inv _ _ hr
   cases (Transform.ok_pair_inj hr).1.symm
   refine ⟨rfl, ?_⟩
-  have hp := forIn_proj (fun acc : Bool × Array (String × Imperative.DetBlock String Command
+  have hp := forIn_proj (fun acc : Bool × Array (String × Imperative.BasicBlock String Command
       Expression) => acc.2.toList.map Prod.fst) (fun xs lb => xs ++ [lb.1]) g.blocks _ ?_ _ _ _ _
     hl
   · simp only [CFG.labels] at hp ⊢
     rw [hp]
-    have hf : ∀ (l : List (String × Imperative.DetBlock String Command Expression)) xs,
+    have hf : ∀ (l : List (String × Imperative.BasicBlock String Command Expression)) xs,
         l.foldl (fun xs lb => xs ++ [lb.1]) xs = xs ++ l.map Prod.fst := fun l => by
       induction l with
       | nil => simp

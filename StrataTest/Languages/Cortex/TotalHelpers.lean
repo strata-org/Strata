@@ -43,7 +43,7 @@ example : LowerComposites.arrayTysIn (.tcons "Array" [mapTy]) = [.tcons "Array" 
 example : valueTy [] mapTy = mapTy := rfl
 
 example (prog : UnorderedProgram) (l : Label)
-    (tr : Imperative.DetTransferCmd Label Core.Expression) :
+    (tr : Imperative.TransferCmd Label Core.Expression) :
     LowerDispatch.splitBlock prog l l #[] [] tr =
       LowerDispatch.addBlock l { cmds := [], transfer := tr } :=
   rfl

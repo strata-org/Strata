@@ -134,7 +134,7 @@ def cfgStart : ICFGConfig String Command Expression := .atBlock gC "b0" env0
     callee's CFG body, the guard `true` takes `b1`, and `b1` finishes; the only choice it
     resolves is `ffVal`. -/
 private theorem cfgRun : ∃ evs final, ReflTransTrace
-    (OracleCFGStepE (Calls.OracleCmdAt wPi 1)) (cfgStart.abs M0, [HasBool.ffVal M0]) evs
+    (OracleCFGStepE (Imperative.ChoiceRecord.top _) (Calls.OracleCmdAt wPi 1)) (cfgStart.abs M0, [HasBool.ffVal M0]) evs
       (final, []) ∧ final.Done := by
   refine ⟨_, _, .step _ _ _ _ _ (.step_admin (.fetch rfl))
     (.step _ _ _ _ _ (.step_cmd (.inl ⟨_, rfl,
@@ -404,7 +404,7 @@ private theorem chooseResolves_ff (cfgr : obsFF.Cfg) : ChooseResolves obsFF cfgr
 /-- The engine-realizable run of `cfgStart` with its choice recorded in `ffRecord`: `init b`
     writes `ffVal`, the call runs the callee's CFG body, the guard `true` takes `b1`, and `b1`
     finishes. -/
-private theorem cfgRunEng : ∃ evs final, StepCFGEngStarE Expression
+private theorem cfgRunEng : ∃ evs final, StepCFGEngStarE Expression ffRecord
     (Calls.EvalCommandEngAtE wPi ffRecord 1) (cfgStart.abs M0) evs final ∧ final.Done :=
   ⟨_, _, .step _ _ _ _ _ (.fetch rfl)
     (.step _ _ _ _ _ (.step_cmd (.inl ⟨_, rfl,

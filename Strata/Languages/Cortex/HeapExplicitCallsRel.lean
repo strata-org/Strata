@@ -337,7 +337,7 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
 @[expose] def bodyCmds (b : Body) : List IRCmd := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
 
 /-- The condition of a conditional jump names no variable with the prefix `$heap` once erased. -/
-@[expose] def TrOff (Γ : UnorderedProgram) (tr : DetTransferCmd Label Core.Expression) : Prop :=
+@[expose] def TrOff (Γ : UnorderedProgram) (tr : TransferCmd Label Core.Expression) : Prop :=
   ∀ e lt lf md, tr = .condGoto e lt lf md → ExprOffHeap (eraseExpr Γ e)
 
 /-- The input's configuration `c` is related to the output's `c'` in the running frame `fr` and

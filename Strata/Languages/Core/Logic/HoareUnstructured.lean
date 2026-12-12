@@ -57,7 +57,7 @@ variable (π : String → Option Procedure)
 
 `TripleUnstructured.of_blocks` is `Imperative.Logic.Hoare.cfg_of_blocks` for Core: a precondition
 for every block, and for every block a `BlockTriple` from its precondition to what its transfer
-owes (`Imperative.DetTransferCmd.Post`). `BlockTriple.nil` and `BlockTriple.cons` build a
+owes (`Imperative.TransferCmd.Post`). `BlockTriple.nil` and `BlockTriple.cons` build a
 block's obligation one command at a time, and `CmdTriple.set`, `CmdTriple.init_nondet` and
 `CmdTriple.assert` are the obligations of Core's assignments, declarations and assertions. -/
 
@@ -135,7 +135,7 @@ theorem TripleUnstructured.of_blocks (params : InitEnvWFParams)
     (hentry : ∀ ρ, Pre ρ → CFGInitEnvWF params cfg ρ → I cfg.entry ρ)
     (hblock : ∀ l b, cfg.blocks.lookup l = some b →
       Imperative.Logic.Hoare.BlockTriple (EvalCommandE π) (DenoteBasedInterp factory) (I l)
-        b.cmds (Imperative.DetTransferCmd.Post I Post b.transfer)) :
+        b.cmds (Imperative.TransferCmd.Post I Post b.transfer)) :
     TripleUnstructured π params Pre cfg Post (factory := factory) :=
   Imperative.Logic.Hoare.cfg_of_blocks hentry hblock
 

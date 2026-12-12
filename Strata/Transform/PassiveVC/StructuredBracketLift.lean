@@ -33,7 +33,7 @@ public section
 /-- A run of the statements wrapping the commands `L` is matched by a run, with the same
     events, of a block whose residual commands start with `L`; a terminating run consumes `L`. -/
 private theorem cmds_run {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (rest : List Command) :
+    (tr : Imperative.TransferCmd String Expression) (rest : List Command) :
     ∀ (L : List Command) (ρ : Imperative.Env Expression),
       (∀ cfg t, StepStmtStarE Expression (EvalCommandE π) (.stmts (L.map Stmt.cmd) ρ) t cfg →
         ∃ c', ReflTransTrace (CStep π) (.inBlock G l (L ++ rest) tr ρ) t c') ∧
@@ -236,7 +236,7 @@ private theorem falseAssumed_absurd {F : Lambda.Factory CoreLParams}
     commands done (`Sim`), with the same events. -/
 private theorem lift_g {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {C : DetCFG} {reqs ens : List Command} (hent : EntryNotReentered C)
-    {blk : Imperative.DetBlock String Command Expression}
+    {blk : Imperative.BasicBlock String Command Expression}
     (hl : C.blocks.lookup C.entry = some blk) {ρ : Imperative.Env Expression}
     (hF : ρ.factory.factory = F) {c : CFGConfig String Command Expression}
     {t : Trace Expression} (h : ReflTransTrace (CStep π) (.atBlock C C.entry ρ) t c) :
@@ -318,7 +318,7 @@ private theorem passive_head {π : String → Option Procedure} {c : Command}
     block whose residual commands start with the `assert`s of the checked postconditions, when
     every value a checked postcondition has in `ρs` it has in `ρt`. -/
 private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (rest : List Command)
+    (tr : Imperative.TransferCmd String Expression) (rest : List Command)
     {ρs ρt : Imperative.Env Expression} (hf : ρt.factory = ρs.factory) :
     ∀ (L : List (String × Procedure.Check)),
       (∀ q ∈ L, q.2.attr = .Default → ∀ v,
@@ -360,7 +360,7 @@ private theorem lookup_succ {C : DetCFG} (hnd : (C.blocks.map Prod.fst).Nodup) {
     (h : ∃ b, C.blocks.lookup u = some b ∧ v ∈ b.transfer.targets) :
     v ∈ C.succMap.getD u [] := by
   obtain ⟨b, hb, hv⟩ := h
-  have key := succMapWith_getD (B := Imperative.DetBlock String Command Expression)
+  have key := succMapWith_getD (B := Imperative.BasicBlock String Command Expression)
     (·.transfer.targets) C.blocks ∅ u hnd
   rw [hb] at key
   exact (congrArg (v ∈ ·) key).mpr hv

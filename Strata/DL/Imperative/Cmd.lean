@@ -8,6 +8,7 @@ module
 public import Strata.DL.Imperative.MetaData
 public import Strata.DL.Imperative.HasVars
 public import Strata.Util.ListMap
+public import Strata.DL.Imperative.ExprOrNondet
 
 ---------------------------------------------------------------------
 
@@ -23,46 +24,6 @@ programs. These constructs are parameterized by `PureExpr`, which can be
 instantiated with any language construct that does not have side-effects.
 -/
 
-/-! ## Deterministic or Non-deterministic Expressions
-
-`ExprOrNondet` represents a value that is either a deterministic expression or
-a non-deterministic (arbitrary) choice. This is used in commands where the
-right-hand side can be either a concrete expression or a havoc.
--/
-
-/-- A value that is either a deterministic expression or a non-deterministic choice. -/
-inductive ExprOrNondet (P : PureExpr) where
-  /-- A deterministic expression. -/
-  | det (e : P.Expr)
-  /-- A non-deterministic (arbitrary) value. -/
-  | nondet
-  deriving Inhabited
-
-@[grind] def ExprOrNondet.beq [BEq P.Expr] (a b : ExprOrNondet P) : Bool :=
-  match a, b with
-  | .det e1, .det e2 => e1 == e2
-  | .nondet, .nondet => true
-  | _, _ => false
-
-instance [BEq P.Expr] : BEq (ExprOrNondet P) where
-  beq := ExprOrNondet.beq
-
-/-- The expression of a deterministic value, as a list: empty for a
-    non-deterministic one. -/
-def ExprOrNondet.toList : ExprOrNondet P → List P.Expr
-  | .det e => [e]
-  | .nondet => []
-
-theorem ExprOrNondet.beq_eq {P : PureExpr} [DecidableEq P.Expr]
-    (a b : ExprOrNondet P) : ExprOrNondet.beq a b = true ↔ a = b := by
-  solve_beq a b
-
-instance [DecidableEq P.Expr] : DecidableEq (ExprOrNondet P) :=
-  beq_eq_DecidableEq ExprOrNondet.beq ExprOrNondet.beq_eq
-
-instance [DecidableEq P.Expr] : LawfulBEq (ExprOrNondet P) where
-  eq_of_beq h := (ExprOrNondet.beq_eq _ _).mp h
-  rfl := (ExprOrNondet.beq_eq _ _).mpr rfl
 
 /-! ## Assertion and cover identity -/
 
@@ -410,23 +371,6 @@ instance (P : PureExpr) : HasInitTypesImp P (CmdExt P) where
   initTypes := CmdExt.initTypes
 
 ---------------------------------------------------------------------
-
-/-- Get all variables accessed by an `ExprOrNondet`. -/
-@[expose] def ExprOrNondet.getVars [HasFvars P] (e : ExprOrNondet P) : List P.Ident :=
-  match e with
-  | .det e => HasFvars.getFvars e
-  | .nondet => []
-
-/-- Get all operator/function names referenced by an `ExprOrNondet`. -/
-@[expose] def ExprOrNondet.getOps [HasOps P] (e : ExprOrNondet P) : List P.Ident :=
-  match e with
-  | .det e => HasOps.getOps e
-  | .nondet => []
-
-/-- Map a function over the expression in an `ExprOrNondet`. -/
-def ExprOrNondet.map {P Q : PureExpr} (f : P.Expr → Q.Expr) : ExprOrNondet P → ExprOrNondet Q
-  | .det e => .det (f e)
-  | .nondet => .nondet
 
 mutual
 /-- Get all variables accessed by `c`. -/

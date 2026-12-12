@@ -1269,7 +1269,7 @@ private def xVar : Core.Expression.Expr := Lambda.LExpr.fvar Core.coreLoc "x" no
 /-- A procedure `P` with no type parameters, the inputs `inputs`, the outputs `outputs`, and the
     CFG body `blocks` entered at `entry`. -/
 private def cfgProgram (outputs : @Lambda.LMonoTySignature Unit)
-    (blocks : List (String × Imperative.DetBlock String Core.Command Core.Expression))
+    (blocks : List (String × Imperative.BasicBlock String Core.Command Core.Expression))
     (inputs : @Lambda.LMonoTySignature Unit := []) :
     Core.Program :=
   { decls := [.proc
@@ -1324,7 +1324,7 @@ private def polyConflictAst : Core.Program :=
   cfgProgram [("y", .int), ("z", .bool)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty),
                           .cmd (.set "y" (.det xVar) .empty)],
-                 transfer := .goto "n" }),
+                 transfer := .jump "n" }),
      ("n", { cmds := [.cmd (.set "z" (.det xVar) .empty)], transfer := .finish .empty })]
 
 /--
@@ -1373,7 +1373,7 @@ private def sharedVarAst (next : String) : Core.Program :=
   cfgProgram [("y", .int), ("z", .bool)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty),
                           .cmd (.set "y" (.det xVar) .empty)],
-                 transfer := .goto next }),
+                 transfer := .jump next }),
      ("dead", { cmds := [.cmd (.init "w" (.forAll [] (.ftvar "b")) .nondet .empty),
                          .cmd (.set "z" (.det (.fvar Core.coreLoc "w" none)) .empty)],
                 transfer := .finish .empty }),
@@ -1472,12 +1472,12 @@ private def cVar : Core.Expression.Expr := Lambda.LExpr.fvar Core.coreLoc "c" no
 
 /-- `entry` declares `c` at the written type variable `b` and branches on it; the guard check
     unifies `b` with `bool`. -/
-private def guardEntryBlock : String × Imperative.DetBlock String Core.Command Core.Expression :=
+private def guardEntryBlock : String × Imperative.BasicBlock String Core.Command Core.Expression :=
   ("entry", { cmds := [.cmd (.init "c" (.forAll [] (.ftvar "b")) .nondet .empty)],
               transfer := .condGoto cVar "t" "t" .empty })
 
 /-- The block `t`: assume `c == true`, then set `y`. -/
-private def guardUseBlock : String × Imperative.DetBlock String Core.Command Core.Expression :=
+private def guardUseBlock : String × Imperative.BasicBlock String Core.Command Core.Expression :=
   ("t", { cmds := [.cmd (.assume "c_true" (.eq Core.coreLoc cVar (.boolConst Core.coreLoc true))
                          .empty),
                    .cmd (.set "y" (.det (.intConst Core.coreLoc 0)) .empty)],
@@ -1529,11 +1529,11 @@ cfg entry {
 #eval Std.format
   (Core.typeCheck .default (cfgProgram [("y", .int)] [guardUseBlock, guardEntryBlock]))
 
-/-! ## A nondeterministic `goto` on a cycle is rejected.
+/-! ## A nondeterministic `goto` on a cycle is accepted.
 
-The translator lowers `goto h, done` to a branch on a fresh `$__nondet_N`, which
-it declares in the same block. `h` jumps back to itself, so that declaration is
-on a cycle and `checkNoLoopInits` rejects the body. -/
+`goto h, done` is a nondeterministic jump (`nondetGoto`), which declares nothing, so `h`
+jumping back to itself puts no declaration on a cycle and `checkNoLoopInits` accepts the
+body. -/
 
 private def nondetLoopPgm :=
 #strata
@@ -1555,7 +1555,24 @@ cfg entry {
 #end
 
 /--
-info: error: Procedure 'P': [P]: a CFG-local is declared in a block that lies on a cycle; a loop-carried declaration would be re-initialized on re-entry.
+info: [Strata.Core] Type checking succeeded.
+
+---
+info: ok: program Core;
+
+procedure P (out y : int)
+cfg entry {
+  entry: {
+    y := 0;
+    goto h;
+  }
+  h: {
+    goto h, done;
+  }
+  done: {
+    return;
+  }
+};
 -/
 #guard_msgs in
 #eval (Std.format (Core.typeCheck .default (translatePgm nondetLoopPgm).stripMetaData))
@@ -1642,7 +1659,7 @@ private def annotatedTypes (p : Core.Program) :
           (l, blk.cmds.flatMap cmdAnnots ++
             match blk.transfer with
             | .condGoto c _ _ _ => exprAnnots c
-            | .finish _ => [])
+            | .finish _ | .nondetGoto .. => [])
       | .structured _ _ | .abstract => []
     | _ => []
 
@@ -1682,7 +1699,7 @@ private def laterSolvesEarlierAst : Core.Program :=
   cfgProgram [("y", .int)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty),
                           .cmd (.assert "x_eq" (.eq Core.coreLoc xVar xVar) .empty)],
-                 transfer := .goto "n" }),
+                 transfer := .jump "n" }),
      ("n", { cmds := [.cmd (.set "y" (.det xVar) .empty)], transfer := .finish .empty })]
 
 /--
@@ -1703,7 +1720,7 @@ with itself, at the start of `n`; `n` then assigns `x` to the `int` output `y`, 
 private def mdLaterSolvedAst : Core.Program :=
   cfgProgram [("y", .int)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty)],
-                 transfer := .goto "n" }),
+                 transfer := .jump "n" }),
      ("n", { cmds := [.cmd (.set "y" (.det xVar) .empty)], transfer := .finish .empty,
              md := Imperative.MetaData.empty.pushElem (.label "note")
                (.expr (.eq Core.coreLoc xVar xVar)) })]
@@ -2165,7 +2182,7 @@ open Imperative in
 quadratic in passes, so it lives beside its only consumer rather than in the
 `CFGDominators` module, where the checker could call it. -/
 private def computeDominatorsFullFuel
-    (cfg : CFG String (DetBlock String Core.Command Core.Expression)) :
+    (cfg : CFG String (BasicBlock String Core.Command Core.Expression)) :
     Std.HashMap String (List String) := Id.run do
   let allLabels := cfg.labels
   let preds := cfg.predMap
@@ -2191,14 +2208,14 @@ open Imperative in
 /-- Agreement of the dominator map with a reference of dominator sets over a CFG's
 labels: for every ordered pair of labels, `dominates` is whether the first is in
 the reference set of the second. -/
-private def domMapsAgree (cfg : CFG String (DetBlock String Core.Command Core.Expression))
+private def domMapsAgree (cfg : CFG String (BasicBlock String Core.Command Core.Expression))
     (d : CFG.Dom.DomMap) (ref : Std.HashMap String (List String)) : Bool :=
   cfg.labels.all (fun b => cfg.labels.all (fun a =>
     CFG.Dom.dominates d a b == (ref.getD b []).contains a))
 
 open Imperative in
 private def allCFGBodies (p : Core.Program) :
-    List (CFG String (DetBlock String Core.Command Core.Expression)) :=
+    List (CFG String (BasicBlock String Core.Command Core.Expression)) :=
   p.decls.flatMap fun d =>
     match d with
     | Core.Decl.proc q _ =>
@@ -2459,7 +2476,7 @@ variable is accepted. -/
 
 /-- A procedure `P` with the single `bool` input `x` and the CFG body `blocks`. -/
 private def guardBlocksProgram
-    (blocks : List (String × Imperative.DetBlock String Core.Command Core.Expression)) :
+    (blocks : List (String × Imperative.BasicBlock String Core.Command Core.Expression)) :
     Core.Program :=
   cfgProgram [] blocks (inputs := [("x", .tcons "bool" [])])
 
@@ -2502,7 +2519,7 @@ accepted. -/
 private def invariantProgram (inv : Core.Expression.Expr) : Core.Program :=
   let x : Core.Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ none
   guardBlocksProgram
-    [("entry", { cmds := [], transfer := .goto "h" }),
+    [("entry", { cmds := [], transfer := .jump "h" }),
      ("h", { cmds := [], transfer := .condGoto x "h" "done" .empty,
              md := #[{ fld := .label Imperative.MetaData.loopInvariantKey, value := .expr inv }] }),
      ("done", { cmds := [], transfer := .finish .empty })]
@@ -2569,7 +2586,7 @@ info: "ok"
 /-- The block `b` declares `y` and then branches on `y == y`. -/
 private def initGuardProgram : Core.Program :=
   guardBlocksProgram
-    [("entry", { cmds := [], transfer := .goto "b" }),
+    [("entry", { cmds := [], transfer := .jump "b" }),
      ("b", { cmds := [.cmd (.init "y" (.forAll [] (.tcons "bool" [])) (.det xVar) .empty)],
              transfer := .condGoto (.eq Core.coreLoc (.fvar Core.coreLoc "y" none)
                                     (.fvar Core.coreLoc "y" none)) "a" "a"
@@ -2607,7 +2624,7 @@ which is not a type parameter of the procedure"
 private def solvedLocalAst : Core.Program :=
   cfgProgram [("y", .int)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty)],
-                 transfer := .goto "n" }),
+                 transfer := .jump "n" }),
      ("n", { cmds := [.cmd (.set "y" (.det xVar) .empty)], transfer := .finish .empty })]
 
 /-- info: "ok" -/

@@ -101,10 +101,11 @@ def showCmd : IRCmd → String
   | .opaque x ty tag keys md =>
     s!"{x.name} := opaque {tag}({showExprs (keys.map (·.1))}) : {Std.format ty}{offset md}"
 
-def showTransfer : DetTransferCmd Label Core.Expression → String
+def showTransfer : TransferCmd Label Core.Expression → String
   | .finish md => s!"finish{offset md}"
   | .condGoto c lt lf md =>
     if lt == lf then s!"goto {lt}{offset md}" else s!"if {Std.format c} goto {lt} else {lf}{offset md}"
+  | .nondetGoto lt lf md => s!"goto {lt}, {lf}{offset md}"
 
 def showProcedure (p : Procedure) : String :=
   let params := fun (ps : List (Core.Expression.Ident × Core.Expression.Ty)) =>

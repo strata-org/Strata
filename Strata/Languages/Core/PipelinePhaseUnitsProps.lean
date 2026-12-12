@@ -741,20 +741,6 @@ private theorem runProgramTyped_procNames
   · obtain ⟨_, _⟩ := b
     exact .bind (Post.true _) fun _ _ => .pure h
 
-/-- The phase that declares the choices of CFG loops at the entry
-    (`hoistNondetChoicesPipelinePhase`) keeps the procedure names unique. -/
-theorem hoistPhase_procNamesUnique {p p' : Program}
-    (hp : hoistNondetChoicesPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
-    p'.ProcNamesUnique := by
-  have hc : Post (CFGLoopElim.hoistNondetChoicesInLoops p)
-      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) :=
-    procNameOf_eq ▸ runProgramTyped_procNames _ p none _ _
-  refine procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
-    fun _ ⟨_, _⟩ _ hr => ?_) hu
-  simp only [hoistNondetChoicesPipelinePhase, modelPreservingPipelinePhase] at hr
-  obtain ⟨_, ht, rfl⟩ := Transform.recordIdentPrefixes_run hr
-  simpa only [Program.addIdentPrefixes_decls] using hc _ _ _ ht
-
 /-- A transform `t` that keeps the procedure name at every position of the declarations of
     `p`, followed by the declarations of the types it generated (`declareGeneratedTypes`),
     keeps the procedure names of `p` in order. -/

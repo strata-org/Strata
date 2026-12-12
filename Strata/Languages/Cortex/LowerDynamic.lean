@@ -52,7 +52,7 @@ def lowerExpr : Expr → Expr :=
 def programExprs (p : UnorderedProgram) : List Expr :=
   p.procedures.flatMap fun pr => match pr.body with
     | some b => b.cfg.blocks.flatMap fun (_, blk) =>
-        blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+        blk.cmds.flatMap LowerGlobals.cmdExprs ++ blk.transfer.guards
     | none => []
 
 def mkDatatype (name : String) (ctors : List (LConstr Unit)) (dflt : String) : LDatatype Unit :=

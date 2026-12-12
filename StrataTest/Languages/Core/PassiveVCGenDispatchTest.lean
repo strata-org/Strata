@@ -73,14 +73,14 @@ info: true: [typeCheck, eraseAscriptions, assertNoCFGBodies, callElim, termCheck
   IO.println s!"{ran == phasesOf .symbolic}: {ran}"
 
 /--
-info: true: [hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames, stringsToSmt]
+info: true: [typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in #eval do
   let (ran, _) ← runUnder .uwp
   IO.println s!"{ran == phasesOf .uwp}: {ran}"
 
 /--
-info: true: [hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames, stringsToSmt]
+info: true: [typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, declObligations, passiveVC, betaReduce, lambdaLift, separateVarNames, stringsToSmt]
 -/
 #guard_msgs in #eval do
   let (ran, _) ← runUnder .usp

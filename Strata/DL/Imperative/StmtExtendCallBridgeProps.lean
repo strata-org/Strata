@@ -606,12 +606,12 @@ omit [HasFvar P] [HasFvars P] in
 
 /-- `definedVars` of an embedded CFG equals `definedVars` of the base CFG. -/
 @[simp] theorem embedCFG_definedVars
-    (cfg : CFG String (DetBlock String (Cmd P) P)) (flag : Bool) :
+    (cfg : CFG String (BasicBlock String (Cmd P) P)) (flag : Bool) :
     HasVarsImp.definedVars (P := P) (embedCFG cfg) flag =
       HasVarsImp.definedVars (P := P) cfg flag := by
   cases cfg with
   | mk entry blocks =>
-    change (blocks.map (fun lb => (lb.1, embedDetBlock lb.2))).flatMap
+    change (blocks.map (fun lb => (lb.1, embedBasicBlock lb.2))).flatMap
       (fun lb => lb.2.cmds.flatMap CmdExt.definedVars) =
       blocks.flatMap (fun lb => lb.2.cmds.flatMap Cmd.definedVars)
     induction blocks with
@@ -620,16 +620,16 @@ omit [HasFvar P] [HasFvars P] in
       rcases lb with ⟨label, block⟩
       simp only [List.map_cons, List.flatMap_cons]
       rw [ih]
-      simp [embedDetBlock]
+      simp [embedBasicBlock]
 
 /-- `modifiedVars` of an embedded CFG equals `modifiedVars` of the base CFG. -/
 @[simp] theorem embedCFG_modifiedVars
-    (cfg : CFG String (DetBlock String (Cmd P) P)) :
+    (cfg : CFG String (BasicBlock String (Cmd P) P)) :
     HasVarsImp.modifiedVars (P := P) (embedCFG cfg) =
       HasVarsImp.modifiedVars (P := P) cfg := by
   cases cfg with
   | mk entry blocks =>
-    change (blocks.map (fun lb => (lb.1, embedDetBlock lb.2))).flatMap
+    change (blocks.map (fun lb => (lb.1, embedBasicBlock lb.2))).flatMap
       (fun lb => lb.2.cmds.flatMap CmdExt.modifiedVars) =
       blocks.flatMap (fun lb => lb.2.cmds.flatMap Cmd.modifiedVars)
     induction blocks with
@@ -638,11 +638,11 @@ omit [HasFvar P] [HasFvars P] in
       rcases lb with ⟨label, block⟩
       simp only [List.map_cons, List.flatMap_cons]
       rw [ih]
-      simp [embedDetBlock]
+      simp [embedBasicBlock]
 
 /-- `readVars` of an embedded CFG equals `readVars` of the base CFG. -/
 @[simp] theorem embedCFG_readVars
-    (cfg : CFG String (DetBlock String (Cmd P) P)) :
+    (cfg : CFG String (BasicBlock String (Cmd P) P)) :
     HasVarsImp.readVars (P := P) (embedCFG cfg) =
       HasVarsImp.readVars (P := P) cfg := by
   simp only [embedCFG, HasVarsImp.readVars]
@@ -652,16 +652,16 @@ omit [HasFvar P] [HasFvars P] in
     rcases lb with ⟨label, block⟩
     simp only [List.map_cons, List.flatMap_cons]
     rw [ih]
-    simp [embedDetBlock]
+    simp [embedBasicBlock]
 
 omit [HasFvar P] [HasFvars P] in
 /-- `initTypes` of an embedded CFG equals `initTypes` of the base CFG. -/
 @[simp] theorem embedCFG_initTypes
-    (cfg : CFG String (DetBlock String (Cmd P) P)) :
+    (cfg : CFG String (BasicBlock String (Cmd P) P)) :
     Imperative.DetCFG.initTypes (embedCFG cfg) = Imperative.DetCFG.initTypes cfg := by
   cases cfg with
   | mk entry blocks =>
-    change (blocks.map (fun lb => (lb.1, embedDetBlock lb.2))).flatMap
+    change (blocks.map (fun lb => (lb.1, embedBasicBlock lb.2))).flatMap
       (fun lb => lb.2.cmds.flatMap (HasInitTypesImp.initTypes (P := P))) =
       blocks.flatMap (fun lb => lb.2.cmds.flatMap
         (HasInitTypesImp.initTypes (P := P)))
@@ -671,7 +671,7 @@ omit [HasFvar P] [HasFvars P] in
       rcases lb with ⟨label, block⟩
       simp only [List.map_cons, List.flatMap_cons]
       rw [ih]
-      simp [embedDetBlock]
+      simp [embedBasicBlock]
 
 /-- The typed definitions of a statement are unchanged by command embedding. -/
 theorem embedStmt_typedDefinedVars (s : Stmt P (Cmd P)) :
@@ -1143,10 +1143,10 @@ omit [DecidableEq P.Ident] [HasOldIdent P] [HasBool P] [HasBoolOps P]
     [HasFvar P] [HasFvars P] [HasVal P] in
 /-- Looking a label up in an embedded CFG's block list yields the embedding of
 the base lookup. -/
-theorem lookup_embedCFG_blocks (cfg : CFG String (DetBlock String (Cmd P) P))
+theorem lookup_embedCFG_blocks (cfg : CFG String (BasicBlock String (Cmd P) P))
     (t : String) :
     List.lookup t (embedCFG cfg).blocks
-      = (List.lookup t cfg.blocks).map embedDetBlock := by
+      = (List.lookup t cfg.blocks).map embedBasicBlock := by
   simp only [embedCFG]
   induction cfg.blocks with
   | nil => simp [List.lookup]
@@ -1166,10 +1166,12 @@ theorem embedCFGConfig_stepCFGE
   | step_cmd hcmd =>
       exact StepCFGGeneric.step_cmd (EvalCmdExtE.cmd_sem hcmd)
   | fetch hlookup =>
-      refine StepCFGGeneric.fetch (b := embedDetBlock _) ?_
+      refine StepCFGGeneric.fetch (b := embedBasicBlock _) ?_
       rw [lookup_embedCFG_blocks, hlookup]; rfl
   | goto_true hcond => exact StepCFGGeneric.goto_true hcond
   | goto_false hcond => exact StepCFGGeneric.goto_false hcond
+  | nondet_true => exact StepCFGGeneric.nondet_true
+  | nondet_false => exact StepCFGGeneric.nondet_false
   | finish => exact StepCFGGeneric.finish
 
 /-- The CFG forward bridge carries a whole base CFG run forward, preserving its

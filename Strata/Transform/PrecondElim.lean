@@ -149,9 +149,9 @@ private def bodyVarKeys (p : Program) : Std.HashSet String :=
   let cmd (ks : Std.HashSet String) : Command → Std.HashSet String
     | .cmd c => addVarKeys ks c.getMetaData
     | .call _ _ _ md => addVarKeys ks md
-  let transfer (ks : Std.HashSet String) : Imperative.DetTransferCmd String Expression →
+  let transfer (ks : Std.HashSet String) : Imperative.TransferCmd String Expression →
       Std.HashSet String
-    | .condGoto _ _ _ md | .finish md => addVarKeys ks md
+    | .condGoto _ _ _ md | .finish md | .nondetGoto _ _ md => addVarKeys ks md
   p.decls.foldl (init := {}) fun ks d => match d with
     | .proc proc _ =>
       let ks := (proc.spec.preconditions.values ++ proc.spec.postconditions.values).foldl
@@ -302,7 +302,7 @@ private def transformCFG (mark : Imperative.MetaDataElem.Field Expression)
     return if asserts.isEmpty then none else some (asserts ++ [cmd])
   let condAsserts := g'.blocks.map fun (_, b) => match b.transfer with
     | .condGoto e _ _ md => collectPrecondAssertCmds F tyTaken e "branch_cond" md (some mark)
-    | .finish _ => []
+    | .finish _ | .nondetGoto .. => []
   let numCondAsserts := (condAsserts.map List.length).sum
   incrementStat s!"{Stats.callSiteAssertsEmitted}" numCondAsserts
   countPrecondTyVarChecks Program.InternalNames.command condAsserts.flatten

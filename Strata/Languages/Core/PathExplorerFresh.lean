@@ -927,9 +927,9 @@ private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
 /-! ## CFG configurations -/
 
 /-- A block's transfer mentions no name with the symbol prefix. -/
-def transferNoSym (pre : String) : DetTransferCmd String Expression → Bool
+def transferNoSym (pre : String) : TransferCmd String Expression → Bool
   | .condGoto p _ _ _ => exprNoSym pre p
-  | .finish _ => true
+  | .finish _ | .nondetGoto .. => true
 
 /-- No command or transfer of a block of `g` mentions a name with the symbol prefix. -/
 def CFGNoSym (pre : String) (g : Core.DetCFG) : Prop :=
@@ -997,6 +997,15 @@ private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
               fr_pure _ fun n h => ⟨h.1, h.2.2.2⟩
             exact symEval_symsBelow h.2.2.2.2 h.2.2.2.1 h.2.2.1 hv
         · exact fr_throw _
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine fr_bind (fr_choose (fun _ _ hnm h => BlockCfgBelow.mono hnm h) _ _ _ _)
+          fun v => ?_
+        split
+        · exact fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
+        · exact fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
+        · exact fr_bind (fr_branch _ _ _ fun n h => h.1) fun _ =>
+            fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
       | finish md => exact fr_pure _ fun _ h => h.2.2.2
   | terminal ρ => exact fr_pure _ fun _ h => h
 
@@ -1961,6 +1970,7 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
             exact List.mem_flatMap.2 ⟨lb, hlb,
               List.mem_append_left _ (List.mem_append_right _ (by rw [ht]; exact hx))⟩))
         | finish md => rfl
+        | nondetGoto lt lf md => rfl
     | abstract => trivial
 
 /-- Binding each formal in turn to the next symbol of its type keeps `StoreBelow` at the
@@ -2068,7 +2078,7 @@ private theorem wrapCFG_noSym {pre : String} {g : Core.DetCFG} {pres posts : Lis
     (hg : CFGNoSym pre g) (hpres : ∀ c ∈ pres, cmdNoSym pre c = true)
     (hposts : ∀ c ∈ posts, cmdNoSym pre c = true) : CFGNoSym pre (wrapCFG g pres posts) := by
   have hgoto : ∀ (l : String) (md : MetaData Expression),
-      transferNoSym pre (DetTransferCmd.goto (P := Expression) l md) = true := fun _ _ => rfl
+      transferNoSym pre (TransferCmd.jump (P := Expression) l md) = true := fun _ _ => rfl
   intro lb hlb
   unfold wrapCFG at hlb
   simp only [List.cons_append, List.mem_cons, List.mem_append, List.mem_map,
@@ -2079,7 +2089,7 @@ private theorem wrapCFG_noSym {pre : String} {g : Core.DetCFG} {pres posts : Lis
     dsimp only
     split
     · exact ⟨h1, hgoto _ _⟩
-    · exact ⟨h1, h2⟩
+    all_goals exact ⟨h1, h2⟩
   · exact ⟨List.all_eq_true.2 hposts, rfl⟩
 
 /-- The store a run of `p` starts from (`procStartStore`, under the configuration the run

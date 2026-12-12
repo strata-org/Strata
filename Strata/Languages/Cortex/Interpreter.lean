@@ -514,7 +514,7 @@ precondition a `Default` one. -/
         let entry := freshLabel "$stop" (body.blocks.map (·.1))
         let marker : Cortex.LBlock :=
           { cmds := [.cmd (.assert "$stop" HasBool.ff ((.empty : MD).withPropertySummary s))],
-            transfer := .goto body.entry }
+            transfer := .jump body.entry }
         { entry, blocks := (entry, marker) :: body.blocks }
     { header := { name := p.name, inputs := p.inputs.map Prod.fst,
                   outputs := p.outputs.map Prod.fst }
@@ -538,7 +538,7 @@ precondition a `Default` one. -/
 and jumps without one, as the prologue of an entry, which runs before its first command. A jump without a location
 to one block is followed there, at most `n` blocks deep. -/
 @[expose] def firstLocated (g : Cortex.LCFG) :
-    Nat → List IRCmd → Imperative.DetTransferCmd Label Core.Expression → MD
+    Nat → List IRCmd → Imperative.TransferCmd Label Core.Expression → MD
   | n, cmds, tr =>
     match cmds.find? (fun c => (Imperative.getFileRange (IRCmd.md c)).isSome) with
     | some c => IRCmd.md c
@@ -550,7 +550,7 @@ to one block is followed there, at most `n` blocks deep. -/
           | some blk => firstLocated g n blk.cmds blk.transfer
           | none => md
         else md
-      | _, .condGoto _ _ _ md | _, .finish md => md
+      | _, .condGoto _ _ _ md | _, .finish md | _, .nondetGoto _ _ md => md
 
 /-- Where the run in `c` goes on: its next command, or its block's transfer, the first of them with a source
 location. -/
@@ -578,7 +578,7 @@ where
         | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
         | n + 1 => do
           let next ← match cfgc with
-            | .inBlock _ _ [] (.condGoto _ _ _ md) _ =>
+            | .inBlock _ _ [] (.condGoto _ _ _ md) _ | .inBlock _ _ [] (.nondetGoto _ _ md) _ =>
               locatedAt md (Imperative.stepInterpCFG step fuel cfgc)
             | _ => Imperative.stepInterpCFG step fuel cfgc
           go n next
@@ -645,7 +645,7 @@ otherwise the body's CFG unchanged. -/
   if prog.globalInit.isEmpty then body.cfg else
     let entry := freshLabel "$globalsEntry" (body.cfg.blocks.map (·.1))
     let initBlock : Cortex.LBlock :=
-      { cmds := prog.globalInit.map .cmd, transfer := .goto body.cfg.entry }
+      { cmds := prog.globalInit.map .cmd, transfer := .jump body.cfg.entry }
     { entry := entry, blocks := (entry, initBlock) :: body.cfg.blocks }
 
 /-- Start `p` as the program's entry: its frame has no caller to take the globals from, so
@@ -698,8 +698,8 @@ declares. The step of a command stops the run where it uses an unspecified value
 does not, and Core's call rule takes a callee's jumps itself. A condition that is a variable or a literal stays: a
 variable holds a value, and no unspecified value is a Boolean (`UnorderedProgram.checkOpaque`). -/
 def hoistJumpConditions (b : Body) : Body :=
-  let hoisted : Imperative.DetTransferCmd Label Core.Expression → Bool
-    | .condGoto (.fvar ..) .. | .condGoto (.const ..) .. | .finish _ => false
+  let hoisted : Imperative.TransferCmd Label Core.Expression → Bool
+    | .condGoto (.fvar ..) .. | .condGoto (.const ..) .. | .finish _ | .nondetGoto .. => false
     | .condGoto .. => true
   let cond (i : Nat) := s!"$jumpCond{i}"
   let blocks := b.cfg.blocks.zipIdx.map fun ((l, blk), i) => match blk.transfer with
@@ -713,7 +713,7 @@ def hoistJumpConditions (b : Body) : Body :=
     if hoisted blk.transfer then some (IRCmd.cmd (.init ⟨cond i, ()⟩ (.forAll [] .bool) .nondet .empty)) else none
   if decls.isEmpty then b else
     let entry := freshLabel "$jumpConds" (b.cfg.blocks.map (·.1))
-    { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .goto b.cfg.entry }) :: blocks } }
+    { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .jump b.cfg.entry }) :: blocks } }
 
 def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
   let prog := prog.mapProcedures fun p => { p with body := p.body.map invariantsAsAsserts }

@@ -2498,42 +2498,31 @@ def translateBlockCommand (p : Program) (bindings : TransBindings) (op : Operati
 /-- Translate a transfer command from the CFG syntax -/
 
 private instance : Inhabited TransBindings := ⟨{}⟩
-private instance : Inhabited (Imperative.DetTransferCmd String Core.Expression) := ⟨.finish .empty⟩
-private instance : Inhabited (Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+private instance : Inhabited (Imperative.TransferCmd String Core.Expression) := ⟨.finish .empty⟩
+private instance : Inhabited (Imperative.BasicBlock String
     Core.Command Core.Expression) := ⟨{ cmds := [], transfer := .finish .empty }⟩
-private instance : Inhabited (Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression)) := ⟨⟨"", []⟩⟩
+private instance : Inhabited (Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression)) := ⟨⟨"", []⟩⟩
 
 partial def translateTransfer (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (List Core.Command × Imperative.DetTransferCmd String Core.Expression × TransBindings) := do
+  TransM (Imperative.TransferCmd String Core.Expression) := do
   let .op op := arg
     | TransM.error s!"translateTransfer expected op {repr arg}"
   let md ← getOpMetaData op
   match op.name with
   | q`Core.transfer_goto =>
     let label ← translateIdent String op.args[0]!
-    return ([], .condGoto (Lambda.LExpr.boolConst translateLoc Bool.true) label label md, bindings)
+    return .condGoto (Lambda.LExpr.boolConst translateLoc Bool.true) label label md
   | q`Core.transfer_nondet_goto =>
     let label1 ← translateIdent String op.args[0]!
     let label2 ← translateIdent String op.args[1]!
-    -- Nondeterministic choice: use a fresh boolean variable as the branch
-    -- condition, declared by the `init` command below (prepended to the block in
-    -- `translateCFGBlock`) so the type checker can see it. The symbolic evaluator
-    -- leaves the fvar unchanged, so `evalCFGStep` forks into both paths; the
-    -- concrete interpreter (runCFG) errors on it, as expected.
-    let condName : Core.CoreIdent := ⟨s!"{Core.nondetChoicePrefix}{bindings.gen.var_def}", ()⟩
-    let bindings := incrNum .var_def bindings
-    let boolMono := Lambda.LMonoTy.bool
-    let boolTy : Lambda.LTy := .forAll [] boolMono
-    let initCmd : Core.Command := .cmd (.init condName boolTy .nondet md)
-    let condExpr := Lambda.LExpr.fvar translateLoc condName (some boolMono)
-    return ([initCmd], .condGoto condExpr label1 label2 md, bindings)
+    return .nondetGoto label1 label2 md
   | q`Core.transfer_cond_goto =>
     let cond ← translateExpr p bindings op.args[0]!
     let lt ← translateIdent String op.args[1]!
     let lf ← translateIdent String op.args[2]!
-    return ([], .condGoto cond lt lf md, bindings)
+    return .condGoto cond lt lf md
   | q`Core.transfer_return =>
-    return ([], .finish md, bindings)
+    return .finish md
   | _ => TransM.error s!"translateTransfer: unknown transfer {repr op.name}"
 
 /-- Translate a single CFG block.
@@ -2544,7 +2533,7 @@ partial def translateTransfer (p : Program) (bindings : TransBindings) (arg : Ar
     unannotated block has empty metadata. Expression values are translated in the
     bindings in scope at the start of the block. -/
 partial def translateCFGBlock (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (String × Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+  TransM (String × Imperative.BasicBlock String
     Core.Command Core.Expression × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBlock expected op {repr arg}"
@@ -2572,14 +2561,12 @@ partial def translateCFGBlock (p : Program) (bindings : TransBindings) (arg : Ar
         match stmt with
         | .cmd c => cmds := cmds.push c
         | _ => TransM.error s!"translateCFGBlock: only commands allowed in CFG blocks, got statement"
-  let (transferCmds, transfer, bindings') ← translateTransfer p bindings op.args[3]!
-  -- Append any commands the transfer needs declared in scope (e.g. the
-  -- `$__nondet_N` declaration for a nondeterministic goto).
-  return (label, { cmds := cmds.toList ++ transferCmds, transfer, md := blockMd }, bindings')
+  let transfer ← translateTransfer p bindings op.args[3]!
+  return (label, { cmds := cmds.toList, transfer, md := blockMd }, bindings)
 
 /-- Translate a list of CFG blocks -/
 partial def translateCFGBlocks (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (List (String × Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+  TransM (List (String × Imperative.BasicBlock String
     Core.Command Core.Expression) × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBlocks expected op {repr arg}"
@@ -2595,7 +2582,7 @@ partial def translateCFGBlocks (p : Program) (bindings : TransBindings) (arg : A
 
 /-- Translate a CFG body -/
 partial def translateCFGBody (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression) × TransBindings) := do
+  TransM (Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression) × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBody expected op {repr arg}"
   let entry ← translateIdent String op.args[0]!

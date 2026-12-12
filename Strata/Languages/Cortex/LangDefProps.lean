@@ -113,7 +113,7 @@ private theorem assume_step_iff {Γ : UnorderedProgram} {s s' : CState} {l : Str
 /-- Assumptions at the head of a block run, in a state with no exception, keeping the state, and
 emit the events of their checks. -/
 theorem assumes_steps {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {t : Label}
-    {tr : DetTransferCmd Label Core.Expression} {s : CState} {rest : List IRCmd}
+    {tr : TransferCmd Label Core.Expression} {s : CState} {rest : List IRCmd}
     (hs : s.exn = none) :
     ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e md, c = .assume l e md) →
       ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.inBlock cfg t (cs.map .cmd ++ rest) tr s)
@@ -131,9 +131,9 @@ private theorem assumes_split {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {
     {s : CState} (hs : s.exn = none) :
     ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e md, c = .assume l e md) →
       ∀ {τ c}, ReflTransTrace (StepCortex Γ (EvalIRCmd Γ))
-        (.inBlock cfg t (cs.map .cmd) (.goto l md) s) τ c →
+        (.inBlock cfg t (cs.map .cmd) (.jump l md) s) τ c →
       (∃ cs₁ cs₂, cs = cs₁ ++ cs₂ ∧ τ = stateCheckEvents Γ cs₁ s ∧
-        c = .inBlock cfg t (cs₂.map .cmd) (.goto l md) s) ∨
+        c = .inBlock cfg t (cs₂.map .cmd) (.jump l md) s) ∨
       ∃ τ₂, τ = stateCheckEvents Γ cs s ++ τ₂ ∧
         ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.atBlock cfg l s) τ₂ c
   | cs, _, _, _, .refl _ => .inl ⟨[], cs, rfl, rfl, rfl⟩
@@ -175,7 +175,7 @@ theorem cortex_entryCfg_split {Γ : UnorderedProgram} {st : Frame}
     (h : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (st.entryCfg Γ ρ) τ c) :
     (∃ cs₁ cs₂, entryChecks Γ (st.procOf Γ) = cs₁ ++ cs₂ ∧
       τ = stateCheckEvents Γ cs₁ ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ∧
-      c = .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry (cs₂.map .cmd) (.goto st.body.cfg.entry)
+      c = .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry (cs₂.map .cmd) (.jump st.body.cfg.entry)
         ⟨ρ, entryHeap ρ.factory ρ.store, none⟩) ∨
     ∃ τ₂, τ = stateCheckEvents Γ (entryChecks Γ (st.procOf Γ))
         ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ++ τ₂ ∧
@@ -193,7 +193,7 @@ theorem cortex_entryCfg_run {Γ : UnorderedProgram} {st : Frame}
       (stateCheckEvents Γ (entryChecks Γ (st.procOf Γ)) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ++ τ)
       c := by
   have h₀ := assumes_steps (Γ := Γ) (rest := []) (s := ⟨ρ, entryHeap ρ.factory ρ.store, none⟩)
-    (cfg := (st.toFr Γ).cfg Γ) (t := st.body.cfg.entry) (tr := .goto st.body.cfg.entry) rfl
+    (cfg := (st.toFr Γ).cfg Γ) (t := st.body.cfg.entry) (tr := .jump st.body.cfg.entry) rfl
     (entryChecks Γ (st.procOf Γ)) fun _ => entryChecks_assume
   rw [List.append_nil] at h₀
   refine .trans _ h₀ ?_
@@ -207,7 +207,7 @@ theorem cortex_entryCfg_run {Γ : UnorderedProgram} {st : Frame}
 /-- With no checks of a normal return, the commands the relation runs for a block of base
 commands are its commands with their constraint checks. -/
 private theorem blockCmds_liftBlock {Γ : UnorderedProgram} {fr : Fr} (hx : fr.exits = [])
-    (b : DetBlock Label (Cmd Core.Expression) Core.Expression) :
+    (b : BasicBlock Label (Cmd Core.Expression) Core.Expression) :
     fr.blockCmds Γ (liftBlock b) = (b.cmds.flatMap (checkedBaseCmd Γ fr.vars)).map .cmd := by
   simp only [Fr.blockCmds, liftBlock, hx, List.map_nil, List.flatMap_map, List.map_flatMap,
     checkedCmd]
@@ -241,10 +241,10 @@ private inductive BridgeRel (Γ : UnorderedProgram)
   | atBlock (t : Label) (ρ : Imperative.Env Core.Expression) :
       BridgeRel Γ g fr h (.atBlock (fr.cfg Γ) t ⟨ρ, h, none⟩) (.atBlock (eraseCFG Γ g) t ρ)
   | inBlock (t : Label) (cs : List (Cmd Core.Expression))
-      (tr : DetTransferCmd Label Core.Expression) (ρ : Imperative.Env Core.Expression)
+      (tr : TransferCmd Label Core.Expression) (ρ : Imperative.Env Core.Expression)
       (hcs : ∀ c ∈ cs, c.readsHeap = false) :
       BridgeRel Γ g fr h (.inBlock (fr.cfg Γ) t (cs.map .cmd) tr ⟨ρ, h, none⟩)
-        (.inBlock (eraseCFG Γ g) t (cs.map (eraseCmd Γ)) (mapTransfer (eraseExpr Γ) tr) ρ)
+        (.inBlock (eraseCFG Γ g) t (cs.map (eraseCmd Γ)) (tr.mapGuard (eraseExpr Γ)) ρ)
   | returned (ρ : Imperative.Env Core.Expression) :
       BridgeRel Γ g fr h (.returned ⟨ρ, h, none⟩) (.terminal ρ)
 
@@ -307,6 +307,11 @@ private theorem bridge_fwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hb : fr.body.cf
           cases hs with
           | goto_true hv => exact .step _ _ _ _ _ (.goto_true hv) (ih hc (.atBlock lt _))
           | goto_false hv => exact .step _ _ _ _ _ (.goto_false hv) (ih hc (.atBlock lf _))
+        | nondetGoto lt lf md =>
+          obtain ⟨hs⟩ := hs
+          cases hs with
+          | nondet_true => exact .step _ _ _ _ _ .nondet_true (ih hc (.atBlock lt _))
+          | nondet_false => exact .step _ _ _ _ _ .nondet_false (ih hc (.atBlock lf _))
         | finish md =>
           obtain ⟨⟨⟩⟩ := hs
           exact .step _ _ _ _ _ .finish (ih hc (.returned _))
@@ -360,6 +365,14 @@ private theorem bridge_bwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hb : fr.body.cf
               (ih hc (.atBlock lt _))
           | @goto_false _ _ _ _ _ _ f σ hv =>
             exact .step _ _ _ _ _ (.base (.goto_false (c := e) (f := f) (m := (σ, h)) hv))
+              (ih hc (.atBlock lf _))
+        | nondetGoto lt lf md =>
+          cases hs with
+          | @nondet_true _ _ _ _ _ f σ =>
+            exact .step _ _ _ _ _ (.base (.nondet_true (f := f) (m := (σ, h))))
+              (ih hc (.atBlock lt _))
+          | @nondet_false _ _ _ _ _ f σ =>
+            exact .step _ _ _ _ _ (.base (.nondet_false (f := f) (m := (σ, h))))
               (ih hc (.atBlock lf _))
         | finish md =>
           cases hs with

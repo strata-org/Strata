@@ -158,9 +158,7 @@ end
        | .structured ss _ => blockHasNonSmtStr ss
        | .cfg g _ => g.blocks.any fun (_, blk) =>
            blk.md.exprs.any exprHasNonSmtStr || blk.cmds.any cmdHasNonSmtStr ||
-             (match blk.transfer with
-              | .condGoto p _ _ _ => exprHasNonSmtStr p
-              | .finish _ => false)
+             blk.transfer.guards.any exprHasNonSmtStr
        | .abstract => false)
 
 /-- **Every string of the program is an SMT-LIB string**: no declaration mentions a string of

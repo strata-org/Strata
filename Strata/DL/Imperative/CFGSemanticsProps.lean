@@ -57,6 +57,8 @@ theorem StepCFGGeneric.imp {Label Command : Type} [BEq Label] {P : PureExpr} {Bl
   | fetch h => exact .fetch h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- `StepCFGE` is deterministic: from a single source config, at most one target
@@ -66,7 +68,9 @@ theorem StepCFGGeneric.imp {Label Command : Type} [BEq Label] {P : PureExpr} {Bl
     `fetch`/`finish` are structurally functional and `step_cmd` inherits
     determinism from the command relation (`hcmd`).  This machine-checks the
     determinism the `StepCFGE` docstring relies on, guarding against a later
-    constructor addition silently reintroducing nondeterminism. -/
+    constructor addition silently reintroducing nondeterminism. A nondeterministic jump
+    (`nondetGoto`) is the one step with two targets, so the source must not be one
+    (`hnd`). -/
 theorem StepCFGE.deterministic
     {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr} {EvalCmd : EvalCmdParamE P CmdT EventT}
     [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
@@ -74,10 +78,11 @@ theorem StepCFGE.deterministic
     (hcmd : ∀ σ c σ₁ e₁ σ₂ e₂,
       EvalCmd s.getEnv.factory σ c σ₁ e₁ →
       EvalCmd s.getEnv.factory σ c σ₂ e₂ → σ₁ = σ₂ ∧ e₁ = e₂)
+    (hnd : ∀ g t lt lf md ρ, s ≠ .inBlock g t [] (.nondetGoto lt lf md) ρ)
     (h₁ : StepCFGE P EvalCmd s tr₁ t₁)
     (h₂ : StepCFGE P EvalCmd s tr₂ t₂) :
     t₁ = t₂ ∧ tr₁ = tr₂ := by
-  cases h₁ <;> cases h₂ <;> first | exact ⟨rfl, rfl⟩ | skip
+  cases h₁ <;> cases h₂ <;> first | exact ⟨rfl, rfl⟩ | exact absurd rfl (hnd _ _ _ _ _ _) | skip
   case fetch.fetch =>
     -- `List.lookup` is functional: the two fetched blocks agree.
     simp_all
@@ -120,7 +125,7 @@ section StepCFGE
 variable {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr}
   {EvalCmd : EvalCmdParamE P CmdT EventT}
   [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
-  {cfg : CFG l (DetBlock l CmdT P)}
+  {cfg : CFG l (BasicBlock l CmdT P)}
 
 /-- Monotonicity of `StepCFGE` in the command relation: if `EvalCmd` implies
 `EvalCmd'` pointwise, every `StepCFGE` step for `EvalCmd` is a `StepCFGE` step
@@ -194,6 +199,8 @@ theorem StepCFGE.mapFactory {EventT' : Type _} {φ : P.Factory → P.Factory}
     exact .goto_true (by simp only [CFGBranchCond, Bool.cond_true, hφ.eval, hφ.ttVal] at h ⊢; exact h)
   | goto_false h =>
     exact .goto_false (by simp only [CFGBranchCond, Bool.cond_false, hφ.eval, hφ.ffVal] at h ⊢; exact h)
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- **A CFG run is a run with the factory replaced by its image under `φ`**, as
@@ -259,7 +266,7 @@ section CFGKeeps
     not modify the variable keeps its value. -/
 theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] [LawfulBEq l]
     {P : PureExpr} [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P] [HasVarsImp P CmdT]
-    {EvalCmd : EvalCmdParamE P CmdT EventT} {cfg : CFG l (DetBlock l CmdT P)} {y : P.Ident}
+    {EvalCmd : EvalCmdParamE P CmdT EventT} {cfg : CFG l (BasicBlock l CmdT P)} {y : P.Ident}
     {v : P.Val}
     (hkeep : ∀ {f σ c σ' evs}, EvalCmd f σ c σ' evs → σ y = some v →
       y ∉ HasVarsImp.modifiedVars (P := P) c → σ' y = some v)
@@ -281,6 +288,8 @@ theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] 
         hkeep hc' hy (hcs _ List.mem_cons_self)⟩
     | goto_true => exact ⟨hc.1, hc.2.2⟩
     | goto_false => exact ⟨hc.1, hc.2.2⟩
+    | nondet_true => exact ⟨hc.1, hc.2.2⟩
+    | nondet_false => exact ⟨hc.1, hc.2.2⟩
     | finish => exact hc.2.2
 
 /-- **A run of a CFG keeps a slot holding a value of type `ty` at that type**, when every

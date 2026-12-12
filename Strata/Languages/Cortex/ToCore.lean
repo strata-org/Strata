@@ -145,7 +145,7 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInv
         inv.invariants.foldl (init := md) fun md (_, e) =>
           md.push { fld := .label Imperative.MetaData.loopInvariantKey, value := .expr e }
       else md
-    return (l, ({ cmds, transfer := b.transfer, md } : DetBlock String Core.Command Core.Expression))
+    return (l, ({ cmds, transfer := b.transfer, md } : BasicBlock String Core.Command Core.Expression))
   let core : Core.DetCFG := { entry := cfg.entry, blocks }
   if invariants.isEmpty then return core
   let dom := core.dominatorsOfIdoms core.computeIdoms
@@ -160,6 +160,7 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInv
     let transfer := match backEdgeMd.get? l, blk.transfer with
       | some md, .condGoto p lt lf old => .condGoto p lt lf (if old.isEmpty then md else old)
       | some md, .finish old => .finish (if old.isEmpty then md else old)
+      | some md, .nondetGoto lt lf old => .nondetGoto lt lf (if old.isEmpty then md else old)
       | none, t => t
     if misplaced.contains l then
       let checks : List Core.Command := invariants.flatMap fun inv =>

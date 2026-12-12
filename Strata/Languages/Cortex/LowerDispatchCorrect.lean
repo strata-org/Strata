@@ -158,12 +158,12 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
     rcases StepProc.run_cases htr with ⟨c, rfl, h'⟩ | ⟨s, evs₁, rfl, h', rfl⟩
     · rcases cortex_entryCfg_split h' with ⟨cs₁, cs₂, hcs, rfl, rfl⟩ | ⟨τ₂, rfl, h₂⟩
       · have hsteps := assumes_steps (Γ := Cx' Γ) (cfg := fr'.cfg (Cx' Γ))
-          (t := b'.cfg.entry) (tr := .goto b'.cfg.entry) (s := s₀) (rest := cs₂.map .cmd) rfl cs₁
+          (t := b'.cfg.entry) (tr := .jump b'.cfg.entry) (s := s₀) (rest := cs₂.map .cmd) rfl cs₁
           fun c h => entryChecks_assume (Γ := Cx' Γ)
             (p := ({ st.frame with body := b' } : Frame).procOf (Cx' Γ))
             (by rw [hE', hcs]; exact List.mem_append_left _ h)
         refine ⟨_, stateCheckEvents (Cx' Γ) cs₁ s₀, StepProc.run_running (c' := .inBlock
-          (fr'.cfg (Cx' Γ)) b'.cfg.entry (cs₂.map .cmd) (.goto b'.cfg.entry) s₀) ?_, ?_,
+          (fr'.cfg (Cx' Γ)) b'.cfg.entry (cs₂.map .cmd) (.jump b'.cfg.entry) s₀) ?_, ?_,
           fun _ h => nomatch h⟩
         · show ReflTransTrace _ (CConfig.inBlock _ _ ((entryChecks (Cx' Γ) _).map .cmd) _ _) _ _
           rw [hE', hcs, List.map_append]

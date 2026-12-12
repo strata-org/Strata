@@ -1566,28 +1566,15 @@ partial def measureToCST {M} [Inhabited M]
     pure ⟨default, some (.measure_mk default exprCST)⟩
 end
 
-/-- The commands of a CFG block to print, and the two targets of its `goto a, b`
-transfer if it has one. The translator stores `goto a, b` as a trailing
-`init $__nondet_N` followed by `condGoto $__nondet_N a b`; that `init` is not
-part of the source block, so it is dropped. -/
-private def splitNondetGoto (cmds : List Core.Command)
-    (tr : Imperative.DetTransferCmd String Core.Expression) :
-    List Core.Command × Option (String × String) :=
-  match tr, cmds.getLast? with
-  | .condGoto (.fvar _ x _) lt lf _, some (.cmd (.init x' _ .nondet _)) =>
-    if x == x' && x.name.startsWith Core.nondetChoicePrefix then (cmds.dropLast, some (lt, lf))
-    else (cmds, none)
-  | _, _ => (cmds, none)
-
-/-- The CST form of a CFG block's transfer. `nondet` holds the targets of a
-`goto a, b` recovered by `splitNondetGoto`; otherwise `goto l` is stored as
-`condGoto true l l` and every other `condGoto` is a `branch`. -/
-private def transferToCST {M} [Inhabited M] (nondet : Option (String × String))
-    (tr : Imperative.DetTransferCmd String Core.Expression) : ToCSTM M (Transfer M) := do
-  match nondet, tr with
-  | some (a, b), _ => pure (.transfer_nondet_goto default ⟨default, a⟩ ⟨default, b⟩)
-  | none, .finish _ => pure (.transfer_return default)
-  | none, .condGoto c lt lf _ =>
+/-- The CST form of a CFG block's transfer: `goto l` is stored as `condGoto true l l`, every
+other `condGoto` is a `branch`, and `nondetGoto a b` is `goto a, b`. -/
+private def transferToCST {M} [Inhabited M]
+    (tr : Imperative.TransferCmd String Core.Expression) : ToCSTM M (Transfer M) := do
+  match tr with
+  | .finish _ => pure (.transfer_return default)
+  | .nondetGoto lt lf _ =>
+    pure (.transfer_nondet_goto default ⟨default, lt⟩ ⟨default, lf⟩)
+  | .condGoto c lt lf _ =>
     match c with
     | .const _ (.boolConst true) =>
       if lt == lf then return .transfer_goto default ⟨default, lt⟩
@@ -1598,7 +1585,7 @@ private def transferToCST {M} [Inhabited M] (nondet : Option (String × String))
 blocks printed after it, matching the left-to-right scoping of
 `cfg_blocks_cons` in the grammar. -/
 private def cfgBodyToCST {M} [Inhabited M]
-    (cfg : Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression)) :
+    (cfg : Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression)) :
     ToCSTM M (CFGBody M) := do
   modify ToCSTContext.pushScope
   let mut blocks : Array (CFGBlock M) := #[]
@@ -1615,9 +1602,8 @@ private def cfgBodyToCST {M} [Inhabited M]
       | .allExcept ks => .allExcept (ks.erase inv)
       | .all => .all
     let annotsAnn ← metadataToAnn blk.md blockFilter
-    let (cmds, nondet) := splitNondetGoto blk.cmds blk.transfer
-    let cmdsCST ← cmds.toArray.mapM fun c => stmtToCST (Imperative.Stmt.cmd c)
-    let trCST ← transferToCST nondet blk.transfer
+    let cmdsCST ← blk.cmds.toArray.mapM fun c => stmtToCST (Imperative.Stmt.cmd c)
+    let trCST ← transferToCST blk.transfer
     let cmdsArg : CFGCmds M :=
       if cmdsCST.isEmpty then .cfg_cmds_nil default else .cfg_cmds default ⟨default, cmdsCST⟩
     blocks := blocks.push (.cfg_block default annotsAnn ⟨default, lbl⟩ cmdsArg trCST)

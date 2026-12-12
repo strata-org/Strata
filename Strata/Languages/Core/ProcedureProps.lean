@@ -20,6 +20,7 @@ public import Strata.Languages.Core.WF
 import all Strata.Languages.Core.CallWF
 import Strata.Util.OrderedSetProps
 import Strata.DL.Imperative.MetaDataProps
+import Strata.DL.Imperative.BasicBlockProps
 import Strata.Util.ListMapProps
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LExprWFProps
@@ -279,10 +280,7 @@ theorem DetCFG.mapCmdsGuards_targets (g : DetCFG) (fc : Command → Command)
     (DetCFG.mapCmdsGuards g fc fe).blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
       g.blocks.map fun lb => (lb.1, lb.2.transfer.targets) := by
   simp only [DetCFG.mapCmdsGuards, List.map_map]
-  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
-  cases h : b.transfer <;>
-    simp [h, Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
-      Imperative.DetTransferCmd.targets]
+  exact List.map_congr_left fun ⟨l, b⟩ _ => by simp
 
 /-- The block a graph with its commands, guards and metadata mapped has at a label is the map of
     the original's block there. -/
@@ -294,7 +292,7 @@ theorem DetCFG.lookup_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
   show List.lookup t (g.blocks.map fun p =>
     (p.1, { p.2 with cmds := p.2.cmds.map fc, md := p.2.md.mapExprs fe,
                      transfer := p.2.transfer.mapGuard fe })) = _
-  exact List.lookup_map_snd_map (fun _ (blk : Imperative.DetBlock String Command Expression) =>
+  exact List.lookup_map_snd_map (fun _ (blk : Imperative.BasicBlock String Command Expression) =>
     { blk with cmds := blk.cmds.map fc, md := blk.md.mapExprs fe,
                transfer := blk.transfer.mapGuard fe }) t g.blocks
 
@@ -314,7 +312,7 @@ theorem DetCFG.lookup_mapCmdsGuards_initVars {g : DetCFG} {fc : Command → Comm
     has one at. -/
 theorem DetCFG.lookup_mapCmdsGuards_isSome {g : DetCFG} {fc : Command → Command}
     {fe : Expression.Expr → Expression.Expr} {t : String}
-    {b : Imperative.DetBlock String Command Expression}
+    {b : Imperative.BasicBlock String Command Expression}
     (hb : g.blocks.lookup t = some b) :
     ∃ b', (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = some b' :=
   ⟨_, by rw [DetCFG.lookup_mapCmdsGuards, hb]; rfl⟩
@@ -333,21 +331,24 @@ def DetCFG.CmdsRel (R : Command → Command → Prop) (c c' : DetCFG) : Prop :=
 
 /-- Two block transfers branch or finish alike: the same targets and metadata, and guards related
     by `G`. -/
-def DetTransferRel (G : Expression.Expr → Expression.Expr → Prop) :
-    Imperative.DetTransferCmd String Expression → Imperative.DetTransferCmd String Expression →
+def DetCFG.TransferRel (G : Expression.Expr → Expression.Expr → Prop) :
+    Imperative.TransferCmd String Expression → Imperative.TransferCmd String Expression →
     Prop
   | .condGoto p lt lf md, .condGoto p' lt' lf' md' => G p p' ∧ lt = lt' ∧ lf = lf' ∧ md = md'
   | .finish md, .finish md' => md = md'
+  | .nondetGoto lt lf md, .nondetGoto lt' lf' md' => lt = lt' ∧ lf = lf' ∧ md = md'
   | _, _ => False
 
 /-- Transfers that branch or finish alike have the same targets. -/
-theorem DetTransferRel.targets_eq {G : Expression.Expr → Expression.Expr → Prop} :
-    ∀ {t t' : Imperative.DetTransferCmd String Expression}, DetTransferRel G t t' →
+theorem DetCFG.TransferRel.targets_eq {G : Expression.Expr → Expression.Expr → Prop} :
+    ∀ {t t' : Imperative.TransferCmd String Expression}, DetCFG.TransferRel G t t' →
       t.targets = t'.targets
   | .condGoto _ _ _ _, .condGoto _ _ _ _, ⟨_, rfl, rfl, _⟩ => rfl
   | .finish _, .finish _, _ => rfl
-  | .condGoto _ _ _ _, .finish _, h => h.elim
-  | .finish _, .condGoto _ _ _ _, h => h.elim
+  | .nondetGoto _ _ _, .nondetGoto _ _ _, ⟨rfl, rfl, _⟩ => rfl
+  | .condGoto _ _ _ _, .finish _, h | .condGoto _ _ _ _, .nondetGoto _ _ _, h
+  | .finish _, .condGoto _ _ _ _, h | .finish _, .nondetGoto _ _ _, h
+  | .nondetGoto _ _ _, .condGoto _ _ _ _, h | .nondetGoto _ _ _, .finish _, h => h.elim
 
 /-- `c'` has the blocks of `c` with the same labels in the same order and the same entry; each
     command of `c'` is related by `R` to the command of `c` at the same position, each transfer
@@ -356,7 +357,7 @@ def DetCFG.BlocksRel (R : Command → Command → Prop)
     (G : Expression.Expr → Expression.Expr → Prop) (c c' : DetCFG) : Prop :=
   c'.entry = c.entry ∧
   List.Rel₂ (fun lb lb' => lb.1 = lb'.1 ∧ List.Rel₂ R lb.2.cmds lb'.2.cmds ∧
-    DetTransferRel G lb.2.transfer lb'.2.transfer ∧ Imperative.MetaData.Rel G lb.2.md lb'.2.md)
+    DetCFG.TransferRel G lb.2.transfer lb'.2.transfer ∧ Imperative.MetaData.Rel G lb.2.md lb'.2.md)
     c.blocks c'.blocks
 
 /-- Control-flow graphs whose blocks are related by `BlocksRel` agree after mapping their
@@ -387,15 +388,24 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     cases tr' with
     | condGoto p' lt' lf' md' =>
       obtain ⟨hguard, rfl, rfl, rfl⟩ := htr
-      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
     | finish md' => exact htr.elim
+    | nondetGoto _ _ _ => exact htr.elim
   | finish md =>
     cases tr' with
     | condGoto p' lt' lf' md' => exact htr.elim
     | finish md' =>
-      simp only [DetTransferRel] at htr
+      simp only [DetCFG.TransferRel] at htr
       subst htr
-      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_finish, hmdEq]
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_finish, hmdEq]
+    | nondetGoto _ _ _ => exact htr.elim
+  | nondetGoto lt lf md =>
+    cases tr' with
+    | condGoto _ _ _ _ => exact htr.elim
+    | finish _ => exact htr.elim
+    | nondetGoto lt' lf' md' =>
+      obtain ⟨rfl, rfl, rfl⟩ := htr
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_nondetGoto, hmdEq]
 
 /-- Mapping the commands and branch guards of a control-flow graph relates each command to its
     image. -/
@@ -422,8 +432,9 @@ theorem DetCFG.mapCmdsGuards_id {fc : Command → Command}
   have hcmds : cmds.map fc = cmds := List.map_id'' hfc cmds
   have hmd : md.mapExprs fe = md := by
     rw [show fe = id from funext hfe]; exact Imperative.MetaData.mapExprs_id md
-  cases tr <;> simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto,
-    Imperative.DetTransferCmd.mapGuard_finish, hfe, hmd]
+  cases tr <;> simp only [hcmds, Imperative.TransferCmd.mapGuard_condGoto,
+    Imperative.TransferCmd.mapGuard_finish,
+      Imperative.TransferCmd.mapGuard_nondetGoto, hfe, hmd]
 
 /-- A command relation that implies another lifts to control-flow graphs. -/
 theorem DetCFG.CmdsRel.imp {R S : Command → Command → Prop} (hRS : ∀ x y, R x y → S x y)
@@ -451,13 +462,13 @@ theorem DetCFG.CmdsRel.flatMap_eq {α : Type} {R : Command → Command → Prop}
     second. -/
 private theorem blocksRel_lookup_aux {Q : Command → Command → Prop}
     {G : Expression.Expr → Expression.Expr → Prop} :
-    ∀ {bs bs' : List (String × Imperative.DetBlock String Command Expression)},
+    ∀ {bs bs' : List (String × Imperative.BasicBlock String Command Expression)},
       List.Rel₂ (fun lb lb' => lb.1 = lb'.1 ∧ List.Rel₂ Q lb.2.cmds lb'.2.cmds ∧
-        DetTransferRel G lb.2.transfer lb'.2.transfer ∧
+        DetCFG.TransferRel G lb.2.transfer lb'.2.transfer ∧
           Imperative.MetaData.Rel G lb.2.md lb'.2.md) bs bs' →
       ∀ t, ((∀ b', bs'.lookup t = some b' →
           ∃ b, bs.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
-            DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+            DetCFG.TransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
         ((bs.lookup t).isSome = true → (bs'.lookup t).isSome = true))
   | _, _, .nil, _ => ⟨fun _ h => by simp at h, fun h => by simp at h⟩
   | (l, b) :: bs, (l', b') :: bs', .cons ⟨hl, hcs, htr, hmd⟩ hrest, t => by
@@ -482,14 +493,14 @@ theorem DetCFG.BlocksRel.lookup {Q : Command → Command → Prop}
     (t : String) :
     (∀ b', c'.blocks.lookup t = some b' →
         ∃ b, c.blocks.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
-          DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+          DetCFG.TransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
       ((c.blocks.lookup t).isSome = true → (c'.blocks.lookup t).isSome = true) :=
   blocksRel_lookup_aux h.2 t
 
 /-- Every command of the second of two control-flow graphs with corresponding commands
     corresponds to a command of the first. -/
 theorem DetCFG.CmdsRel.exists_of_mem {R : Command → Command → Prop} {c c' : DetCFG}
-    (h : DetCFG.CmdsRel R c c') {lb' : String × Imperative.DetBlock String Command Expression}
+    (h : DetCFG.CmdsRel R c c') {lb' : String × Imperative.BasicBlock String Command Expression}
     (hlb : lb' ∈ c'.blocks) {y : Command} (hy : y ∈ lb'.2.cmds) : ∃ x, R x y := by
   obtain ⟨lb, -, -, hcmds⟩ := List.Rel₂.exists_of_mem_right h hlb
   obtain ⟨x, -, hxy⟩ := List.Rel₂.exists_of_mem_right hcmds hy
@@ -702,8 +713,9 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       congr 1
       exact List.map_id'' (fun ⟨l, b⟩ => by cases b with
         | mk cmds tr md => cases tr <;>
-            simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
-              Imperative.DetTransferCmd.mapGuard_finish, id_eq] <;>
+            simp only [Imperative.TransferCmd.mapGuard_condGoto,
+              Imperative.TransferCmd.mapGuard_finish,
+      Imperative.TransferCmd.mapGuard_nondetGoto, id_eq] <;>
             rw [Imperative.MetaData.mapExprs_id]) blocks
     simp only [Procedure.mapTys, id_eq, List.map_id_fun', Lambda.mapExprTys_id, hcfg,
       Imperative.Procedure.mk.injEq, and_true]
@@ -935,16 +947,17 @@ theorem Procedure.bodyCollect_noExprs_eq_cmds {β : Type} (ft : LMonoTy → List
   | .structured ss _ =>
     simp only [bodyCollect, bodyCmds, stmtsCollect_noExprs_eq_cmds ft ss]
   | .cfg c _ =>
-    have hblk : ∀ x : String × Imperative.DetBlock String Command Expression,
+    have hblk : ∀ x : String × Imperative.BasicBlock String Command Expression,
         x.2.md.exprs.flatMap (fun _ => ([] : List β)) ++
           x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) ++
           (match x.2.transfer with
             | .condGoto _ _ _ _ => ([] : List β)
-            | .finish _ => []) = x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) := by
+            | .finish _ | .nondetGoto .. => []) =
+            x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) := by
       intro x
       rw [flatMap_const_nil]
       cases x.2.transfer <;> simp only [List.nil_append, List.append_nil]
-    have hsum : ∀ bs : List (String × Imperative.DetBlock String Command Expression),
+    have hsum : ∀ bs : List (String × Imperative.BasicBlock String Command Expression),
         bs.flatMap (fun x => x.2.cmds.flatMap (cmdCollect (fun _ => []) ft)) =
           (bs.flatMap fun x => x.2.cmds).flatMap (cmdCollect (fun _ => []) ft) := by
       intro bs
@@ -1020,7 +1033,7 @@ theorem Procedure.procCollect_mapAllExprs {β : Type} {fe : Expression.Expr → 
       Imperative.MetaData.exprs_mapExprs, hE, cmdCollect_mapExpr hE]
     congr 1
     funext lb
-    cases lb.2.transfer <;> simp [Imperative.DetTransferCmd.mapGuard, hE]
+    cases lb.2.transfer <;> simp [Imperative.TransferCmd.mapGuard, Imperative.ExprOrNondet.map, hE]
   · rfl
 
 /-- A list of types that are all monotypes converts to monotypes. -/

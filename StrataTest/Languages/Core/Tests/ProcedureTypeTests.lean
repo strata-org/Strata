@@ -330,7 +330,7 @@ private def tyArgsCfgPgm : Program := { decls :=
            [.cmd (.init "n" (.forAll [] .int) (.det eb[#42]) .empty),
             .cmd (.init "b" (.forAll [] .bool) (.det eb[#true]) .empty),
             .call "Identity" none [.inArg eb[n], .outArg "m"] .empty],
-         transfer := .goto "next" .empty }),
+         transfer := .jump "next" .empty }),
       ("next",
        { cmds := [.call "Identity" none [.inArg eb[b], .outArg "c"] .empty],
          transfer := .finish .empty })]] }

@@ -54,9 +54,9 @@ private def reads (facts : Facts) (uses : List String) : Bool :=
 private def substCmd (facts : Facts) (c : IRCmd) : IRCmd × Bool :=
   if reads facts (cmdUses c) then (mapCmdExprs (substFacts facts) id c, true) else (c, false)
 
-private def substTransfer (facts : Facts) (t : DetTransferCmd Label Core.Expression) :
-    DetTransferCmd Label Core.Expression × Bool :=
-  if reads facts (transferUses t) then (mapTransfer (substFacts facts) t, true) else (t, false)
+private def substTransfer (facts : Facts) (t : TransferCmd Label Core.Expression) :
+    TransferCmd Label Core.Expression × Bool :=
+  if reads facts (transferUses t) then (t.mapGuard (substFacts facts), true) else (t, false)
 
 /-- `facts` without what an assignment to `x` invalidates: the replacement of
 `x`, and every replacement by `x`. -/

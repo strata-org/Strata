@@ -354,7 +354,7 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   · rcases cortex_entryCfg_split hb with ⟨cs₁, cs₂, hcs, rfl, rfl⟩ | ⟨τ₂, rfl, h₂⟩
     · have hrun₁ := assumes_steps (Γ := (Program.unordered Γ').ctx) (rest := cs₂.map .cmd)
         (cfg := (({ st.frame with body := b' } : Frame).toFr (Program.unordered Γ').ctx).cfg
-          (Program.unordered Γ').ctx) (t := b'.cfg.entry) (tr := .goto b'.cfg.entry)
+          (Program.unordered Γ').ctx) (t := b'.cfg.entry) (tr := .jump b'.cfg.entry)
         (s := ⟨ρ₀', entryHeap ρ₀'.factory ρ₀'.store, none⟩) rfl cs₁
         (fun c hc => entryChecks_assume (hE ▸ hcs ▸ List.mem_append_left _ hc))
       rw [← List.map_append, ← hcs, ← hE] at hrun₁

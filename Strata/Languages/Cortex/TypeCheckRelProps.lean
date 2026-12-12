@@ -962,6 +962,7 @@ theorem blockCmds_rel {fr fr' : Fr} (hfr : FrRel Γ fr fr') {blk blk' : LBlock}
   cases tr <;> cases tr' <;> simp only [TransRel] at ht
   · exact .nil
   · exact BaseRel.map_cmd hfr.exits
+  · exact .nil
 
 /-! ### Calls -/
 

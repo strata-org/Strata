@@ -168,7 +168,7 @@ typing claim. -/
 
 /-- The `init` targets declared by a basic block, in order. `Command.definedVars`
 yields `[x]` for `init x` and `[]` for every other command. -/
-@[expose] def blockInitVars (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockInitVars (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   blk.cmds.flatMap Command.definedVars
 
 /-- Every `init` target declared anywhere in a CFG. -/
@@ -178,12 +178,12 @@ yields `[x]` for `init x` and `[]` for every other command. -/
 /-- Every variable a block *reads*: the fvars of its commands (`Command.readVars`
 covers init/set right-hand sides, assert/assume/cover expressions, and call
 `inArg`/`inoutArg` reads) plus its transfer guard's fvars. -/
-@[expose] def blockReadVars (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockReadVars (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   (blk.cmds.flatMap Command.readVars) ++ blk.transfer.guardFvars
 
 /-- Every variable a block *assigns*. `Command.modifiedVars` covers `set` targets
 and call `outArg`/`inoutArg` write targets. -/
-@[expose] def blockSetTargets (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockSetTargets (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   blk.cmds.flatMap Command.modifiedVars
 
 /-- Well-formedness of a `DetCFG` procedure body. -/

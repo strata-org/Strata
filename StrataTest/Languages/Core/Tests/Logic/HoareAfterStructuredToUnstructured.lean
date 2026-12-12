@@ -112,9 +112,9 @@ private abbrev lEnd : String := "$__s2u_end$_0"
 private abbrev cdCFG : Core.DetCFG :=
   { entry := lEntry
     blocks :=
-      [(lEntry, { cmds := [setR0], transfer := .goto lLoop }),
+      [(lEntry, { cmds := [setR0], transfer := .jump lLoop }),
        (lLoop, { cmds := [], transfer := .condGoto gtE lBody lEnd .empty }),
-       (lBody, { cmds := [setSub], transfer := .goto lLoop }),
+       (lBody, { cmds := [setSub], transfer := .jump lLoop }),
        (lEnd, { cmds := [], transfer := .finish .empty })] }
 
 /-- The lowering turns the body into `cdCFG`.  The lowering builds its labels by appending
@@ -124,13 +124,13 @@ private theorem cd_cfg : Core.stmtsToCFG cdBody = some cdCFG := by native_decide
 
 /-- The entry block runs `r := n` and jumps to the loop header. -/
 private theorem entry_lookup : cdCFG.blocks.lookup lEntry =
-    some { cmds := [setR0], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setR0], transfer := .jump lLoop } := by decide +kernel
 /-- The loop header has no command and branches on the guard to the body or the end. -/
 private theorem loop_lookup : cdCFG.blocks.lookup lLoop =
     some { cmds := [], transfer := .condGoto gtE lBody lEnd .empty } := by decide +kernel
 /-- The body block runs the decrement and jumps back to the loop header. -/
 private theorem body_lookup : cdCFG.blocks.lookup lBody =
-    some { cmds := [setSub], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setSub], transfer := .jump lLoop } := by decide +kernel
 /-- The end block has no command and finishes. -/
 private theorem end_lookup : cdCFG.blocks.lookup lEnd =
     some { cmds := [], transfer := .finish .empty } := by decide +kernel
@@ -164,9 +164,9 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
       RunInv (.atBlock cdCFG lEntry ρ)
   | entryPreSet (ρ : Env Core.Expression) (hf : ρ.factory = F)
       (h : ∃ k, ρ.store nId = some (intOf F k) ∧ 0 ≤ k) :
-      RunInv (.inBlock cdCFG lEntry [setR0] (.goto lLoop) ρ)
+      RunInv (.inBlock cdCFG lEntry [setR0] (.jump lLoop) ρ)
   | entryAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock cdCFG lEntry [] (.goto lLoop) ρ)
+      RunInv (.inBlock cdCFG lEntry [] (.jump lLoop) ρ)
   | atLoop (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
       RunInv (.atBlock cdCFG lLoop ρ)
   | loopAtBranch (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
@@ -174,9 +174,9 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
   | atBody (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (0 < ·) ρ) :
       RunInv (.atBlock cdCFG lBody ρ)
   | bodyPreSub (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (0 < ·) ρ) :
-      RunInv (.inBlock cdCFG lBody [setSub] (.goto lLoop) ρ)
+      RunInv (.inBlock cdCFG lBody [setSub] (.jump lLoop) ρ)
   | bodyAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock cdCFG lBody [] (.goto lLoop) ρ)
+      RunInv (.inBlock cdCFG lBody [] (.jump lLoop) ρ)
   | atEnd (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (· = 0) ρ) :
       RunInv (.atBlock cdCFG lEnd ρ)
   | endAtFinish (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (· = 0) ρ) :

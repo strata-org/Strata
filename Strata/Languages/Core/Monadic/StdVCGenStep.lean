@@ -127,7 +127,7 @@ theorem machine_step_atBlock (g : DetCFG P (CmdExt P)) (t : String) (ρ : REnv P
 
 /-- The machine step inside a CFG block is `Machine.advance`, whatever the call frames. -/
 theorem machine_step_inBlock (g : DetCFG P (CmdExt P)) (t : String) (cs : List (CmdExt P))
-    (tr : DetTransferCmd String P) (ρ : REnv P R) :
+    (tr : TransferCmd String P) (ρ : REnv P R) :
     Machine.step R π mode chk ⟨fs, sc, .cfg (.inBlock g t cs tr ρ)⟩ =
       Machine.advance R π mode chk ⟨fs, sc, .cfg (.inBlock g t cs tr ρ)⟩ := by
   cases fs <;> rfl

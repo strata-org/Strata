@@ -100,7 +100,7 @@ inductive Visits (π : String → Option Procedure) (c : CoreConfig) : CoreConfi
   /-- The entry of the structured body of a call heading the residual commands of a visited CFG
       configuration. -/
   | cfgCall {g : Imperative.DetCFG Expression Command} {t : String} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
       {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression}
       {p : Procedure} {ss : Statements} {σAO : CoreStore} :
@@ -128,7 +128,7 @@ inductive VisitsCFG (π : String → Option Procedure) (c : CoreConfig) :
   /-- The entry of the CFG body of a call heading the residual commands of a visited CFG
       configuration. -/
   | cfgCall {g' : Imperative.DetCFG Expression Command} {t : String} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
       {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression}
       {p : Procedure} {g : Imperative.DetCFG Expression Command} {σAO : CoreStore} :
@@ -406,7 +406,8 @@ private theorem oracleCFGStep {π : String → Option Procedure} {Q : CoreConfig
       ∃ cs n, ∀ rest, Calls.OracleCmdAt π n f σ cmd σ' evs (cs ++ rest) rest)
     {x y : CFGConfig String Command Expression} {evs : List (Event Expression)}
     (hs : StepCFGE Expression E x evs y) (hx : CFGCtx π Q QC x) :
-    ∃ cs n, ∀ rest, OracleCFGStepE (Calls.OracleCmdAt π n) (x, cs ++ rest) evs (y, rest) := by
+    ∃ cs n, ∀ rest, OracleCFGStepE (Imperative.ChoiceRecord.top _) (Calls.OracleCmdAt π n) (x, cs ++ rest)
+      evs (y, rest) := by
   cases hs with
   | step_cmd h =>
     obtain ⟨cs, n, H⟩ := hE _ _ _ _ _ h hx
@@ -416,6 +417,8 @@ private theorem oracleCFGStep {π : String → Option Procedure} {Q : CoreConfig
     exact ⟨[], 0, fun _ => .step_admin (.goto_true he (engEval_tt_of_computable hx he))⟩
   | goto_false he =>
     exact ⟨[], 0, fun _ => .step_admin (.goto_false he (engEval_ff_of_computable hx he))⟩
+  | nondet_true => exact ⟨[_], 0, fun _ => .nondet_true trivial⟩
+  | nondet_false => exact ⟨[_], 0, fun _ => .nondet_false trivial⟩
   | finish => exact ⟨[], 0, fun _ => .step_admin .finish⟩
 
 /-- A reference command evaluation in a context where its evaluations are computable reads its
@@ -485,7 +488,7 @@ theorem runChoices_of_evalsComputable (π : String → Option Procedure) {c c' :
     ⟨hcomp.1 x hx ρ s ha, fun _ _ _ _ _ _ hs hp he =>
       ⟨fun _ _ hb => .call hx (hs ▸ ha) hp hb he, fun _ _ hb => .call hx (hs ▸ ha) hp hb he⟩⟩
   have hctxC : ∀ x, VisitsCFG π c x → CFGCtx π (Visits π c) (VisitsCFG π c) x := by
-    rintro (_ | ⟨_, _, _ | ⟨_, _⟩, _ | _, _⟩ | _) hx
+    rintro (_ | ⟨_, _, _ | ⟨_, _⟩, ⟨_ | _, _, _, _⟩ | _, _⟩ | _) hx
     all_goals first
       | trivial
       | exact hcomp.2 _ hx _ (List.mem_singleton_self _)

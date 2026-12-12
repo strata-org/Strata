@@ -102,7 +102,7 @@ private def requireConcreteSource (p : Program) (entry : String)
     throw (IO.userError "Heap elaboration inserted axioms into the source program.")
   -- The pipeline's ordinary type check supplies the annotations the semantics reads;
   -- the generated bodies must carry their denotational types after it.
-  let p ← IO.ofExcept ((typeCheckWithChoices p Factory.default).mapError toString)
+  let p ← IO.ofExcept ((typeCheckProgram p Factory.default).mapError toString)
   let factory := p.factoryBeforeProcedure entry
   for n in [Op.onlyModifies.name, Op.allocated.name, "Locs.mem"] ++
       fields.flatMap (fun f => [readName f, writeName f]) do

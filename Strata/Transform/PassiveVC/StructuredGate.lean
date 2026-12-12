@@ -48,7 +48,7 @@ public section
 
 /-- The commands of a block have their operators in `D`, and so has its branch condition. -/
 @[expose] def BlkOps {CmdT : Type} [HasOpsImp Core.Expression CmdT]
-    (D : Core.Expression.Ident → Prop) (b : DetBlock String CmdT Core.Expression) : Prop :=
+    (D : Core.Expression.Ident → Prop) (b : BasicBlock String CmdT Core.Expression) : Prop :=
   (∀ c ∈ b.cmds, ∀ o ∈ HasOpsImp.getOps (P := Core.Expression) c, D o) ∧
     ∀ e lt lf md, b.transfer = .condGoto e lt lf md →
       ∀ o ∈ HasOps.getOps (P := Core.Expression) e, D o
@@ -56,11 +56,11 @@ public section
 /-- The blocks a flush emits have the pending commands, and go to the continuation or take the
     given transfer. -/
 private theorem flush_shape (pfx k : String) (accum : List (Cmd Core.Expression))
-    (tr? : Option (DetTransferCmd String Core.Expression)) (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (tr? : Option (TransferCmd String Core.Expression)) (gen gen' : StringGenState)
+    (entry : String) (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen')) :
     ∀ lb ∈ blocks, lb.2.cmds = accum.reverse ∧
-      (lb.2.transfer = .goto k ∨ tr? = some lb.2.transfer) := by
+      (lb.2.transfer = .jump k ∨ tr? = some lb.2.transfer) := by
   unfold flushCmds at h
   cases tr? with
   | none =>
@@ -86,8 +86,8 @@ private theorem flush_shape (pfx k : String) (accum : List (Cmd Core.Expression)
 /-- `BlkOps` of the blocks a flush emits, from the pending commands and the given transfer. -/
 private theorem flush_ops {D : Core.Expression.Ident → Prop} {pfx k : String}
     {accum : List (Cmd Core.Expression)}
-    {tr? : Option (DetTransferCmd String Core.Expression)} {gen gen' : StringGenState}
-    {entry : String} {blocks : DetBlocks String (Cmd Core.Expression) Core.Expression}
+    {tr? : Option (TransferCmd String Core.Expression)} {gen gen' : StringGenState}
+    {entry : String} {blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression}
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen'))
     (ha : ∀ c ∈ accum, ∀ o ∈ Cmd.getOps c, D o)
     (ht : ∀ e lt lf md, tr? = some (.condGoto e lt lf md) →
@@ -97,8 +97,8 @@ private theorem flush_ops {D : Core.Expression.Ident → Prop} {pfx k : String}
   refine ⟨fun c hc' o ho => ha c (by rw [hc] at hc'; exact List.mem_reverse.1 hc') o ho,
     fun e lt lf md he o ho => ?_⟩
   rcases htr with htr | htr
-  · rw [he, DetTransferCmd.goto_eq_condGoto] at htr
-    simp only [DetTransferCmd.condGoto.injEq] at htr
+  · rw [he, TransferCmd.jump_eq_condGoto] at htr
+    simp only [TransferCmd.condGoto.injEq] at htr
     rw [htr.1] at ho
     exact nomatch ho
   · exact ht e lt lf md (he ▸ htr) o ho
@@ -110,7 +110,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     (ss : List (Stmt Core.Expression (Cmd Core.Expression)))
     (exitConts : List (Option String × String))
     (accum : List (Cmd Core.Expression)) (gen gen' : StringGenState) (entry : String)
-    (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen'))
     (hnl : Block.noLoops ss = true) (ha : ∀ c ∈ accum, ∀ o ∈ Cmd.getOps c, D o)
     (hs : ∀ o ∈ Block.getOps ss, D o) : ∀ lb ∈ blocks, BlkOps D lb.2 := by
@@ -139,11 +139,11 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     have hB := ihB next genRest genBody bodyEntry bodyBlocks hbodyEq hnl.1 nofun
       fun o ho => hs o (.inl ho)
     have hA := flush_ops hflushEq ha nofun
-    have hL : BlkOps D ({ cmds := [], transfer := .goto bodyEntry } :
-        DetBlock String (Cmd Core.Expression) Core.Expression) :=
+    have hL : BlkOps D ({ cmds := [], transfer := .jump bodyEntry } :
+        BasicBlock String (Cmd Core.Expression) Core.Expression) :=
         ⟨nofun, fun e lt lf md he o ho => by
-      rw [DetTransferCmd.goto_eq_condGoto] at he
-      simp only [DetTransferCmd.condGoto.injEq] at he
+      rw [TransferCmd.jump_eq_condGoto] at he
+      simp only [TransferCmd.condGoto.injEq] at he
       rw [← he.1] at ho
       exact nomatch ho⟩
     rcases hshape with ⟨_, rfl⟩ | ⟨_, rfl⟩
@@ -175,7 +175,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       have hF := ihF next genThen genElse elseEntry elseBlocks helseEq hnl.1.2 nofun
         fun o ho => hs o (.inl (.inr ho))
       have hA := flush_ops hflushEq ha fun e lt lf md he o ho => by
-        simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+        simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         rw [← he.1] at ho
         exact hs o (.inl (.inl (.inl ho)))
       intro lb hlb
@@ -203,7 +203,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
           · exact ha c hc o ho
           · rw [List.mem_singleton.1 hc] at ho
             exact nomatch ho) fun e lt lf md he o ho => by
-        simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+        simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         rw [← he.1] at ho
         exact nomatch ho
       intro lb hlb
@@ -288,7 +288,7 @@ theorem stmtsToCFG_ops (D : Expression.Ident → Prop) (ss : Statements)
     · exact hr lb0 h0
     · exact ⟨nofun, fun _ _ _ _ h => nomatch h⟩
   refine ⟨fun c hc o ho => ?_, fun e lt lf md he => hb.2 e lt lf md he⟩
-  simp only [embedDetBlock, List.mem_map] at hc
+  simp only [embedBasicBlock, List.mem_map] at hc
   obtain ⟨c0, hc0, rfl⟩ := hc
   exact hb.1 c0 hc0 o ho
 

@@ -144,10 +144,10 @@ private theorem runCFGCmds_labels (f : Command → CoreTransformM (Option (List 
 private theorem transformCFG_labels (mark : MetaDataElem.Field Expression)
     (tyTaken : Std.HashSet String) (n : String) (g : DetCFG) :
     Post (transformCFG mark tyTaken n g) fun r => r.2.labels = g.labels := by
-  have hz : ∀ {β : Type} (l : List (String × DetBlock String Command Expression))
-      (h : String × DetBlock String Command Expression → β)
-      (k : (String × DetBlock String Command Expression) × β →
-        String × DetBlock String Command Expression), (∀ x, (k x).1 = x.1.1) →
+  have hz : ∀ {β : Type} (l : List (String × BasicBlock String Command Expression))
+      (h : String × BasicBlock String Command Expression → β)
+      (k : (String × BasicBlock String Command Expression) × β →
+        String × BasicBlock String Command Expression), (∀ x, (k x).1 = x.1.1) →
       ((l.zip (l.map h)).map k).map Prod.fst = l.map Prod.fst := by
     intro β l h k hk
     induction l with

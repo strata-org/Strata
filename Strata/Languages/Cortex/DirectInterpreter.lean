@@ -177,7 +177,7 @@ structure IEnv where
 
 inductive IConfig where
   | atBlock : Body → Label → IEnv → IConfig
-  | inBlock : Body → Label → List IRCmd → DetTransferCmd Label Core.Expression → IEnv → IConfig
+  | inBlock : Body → Label → List IRCmd → TransferCmd Label Core.Expression → IEnv → IConfig
   | terminal : IEnv → IConfig
   | raised : IEnv → Expr → MD → IConfig
 
@@ -382,6 +382,11 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
       else if Core.eraseLocs v = HasBool.ff (P := Core.Expression) then pure (.atBlock b lf ρ)
       else throw .expressionWasNotBoolean
     | none => throw .expressionDidNotEvaluate
+  | .inBlock b _ [] (.nondetGoto lt lf md) ρ => locatedAt md do
+    let v ← chooseTyped prog ρ.factory (HasBool.boolTy (P := Core.Expression))
+    if Core.eraseLocs v = HasBool.tt (P := Core.Expression) then pure (.atBlock b lt ρ)
+    else if Core.eraseLocs v = HasBool.ff (P := Core.Expression) then pure (.atBlock b lf ρ)
+    else throw .expressionWasNotBoolean
   | .inBlock _ _ [] (.finish _) ρ => pure (.terminal ρ)
   | .terminal ρ => pure (.terminal ρ)
   | .raised ρ v md => pure (.raised ρ v md)
@@ -652,7 +657,7 @@ def startProc (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (
     let outs ← chooseValues prog f (p.outputs.map Prod.snd)
     let σ₀ ← initStates Store.empty (p.outputs.map Prod.fst) outs
     let entry := freshLabel "$globalsEntry" (body.cfg.blocks.map (·.1))
-    let initBlock : Cortex.LBlock := { cmds := prog.globalInit.map .cmd, transfer := .goto body.cfg.entry }
+    let initBlock : Cortex.LBlock := { cmds := prog.globalInit.map .cmd, transfer := .jump body.cfg.entry }
     let body := if prog.globalInit.isEmpty then body else
       { body with cfg := { entry := entry, blocks := (entry, initBlock) :: body.cfg.blocks } }
     run prog lowered fuel (.atBlock body body.cfg.entry

@@ -1239,10 +1239,10 @@ private theorem hostRun_runCFG (step : Imperative.StepCmdStoreM CortexExpression
       dsimp only at h ⊢
       first
         | exact hostRun_bind_mono (fun a s hx => hx) (fun a s hf => ih _ _ _ _ _ hf) h
-        | split at h
-          · exact hostRun_bind_mono (fun a s hx => hostRun_locatedAt _ _ _ _ _ _ hx)
+        | split at h <;> first
+          | exact hostRun_bind_mono (fun a s hx => hostRun_locatedAt _ _ _ _ _ _ hx)
               (fun a s hf => ih _ _ _ _ _ hf) h
-          · exact hostRun_bind_mono (fun a s hx => hx) (fun a s hf => ih _ _ _ _ _ hf) h
+          | exact hostRun_bind_mono (fun a s hx => hx) (fun a s hf => ih _ _ _ _ _ hf) h
 
 /-- The Cortex stepper `stepper prog` meets `ArmSound` at every factory at which the bounded
     evaluator is sound. -/

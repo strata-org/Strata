@@ -523,7 +523,7 @@ private theorem fetch_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : L
 
 /-- A command step of the input in a block is simulated, when the command is (`CmdGoal`). -/
 private theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
+    {tr : TransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
     (hs : s.exn = none) (hr : r.exn = none) (ih : CmdGoal Γ Γ' s c r evs) :
     CfgGoal Γ Γ' (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
   intro fr fr' hfr c' hrel
@@ -559,6 +559,26 @@ private theorem goto_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : La
       exact ⟨_, [], step_one (stepGoto (b := v) (by rw [hcv]; cases v <;> rfl) hs), EvRel.nil,
         rfl, rfl, rfl, rfl⟩
     | finish => exact htr.elim
+    | nondetGoto => exact htr.elim
+  | _ => simp only [CfgRel] at hrel
+
+/-- A nondeterministic jump of the input is simulated. -/
+private theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf l : Label}
+    {md : MetaData Core.Expression} {s : CState} (v : Bool) (hl : l = if v then lt else lf)
+    (hs : s.exn = none) :
+    CfgGoal Γ Γ' (.inBlock cfg t [] (.nondetGoto lt lf md) s) [] (.atBlock cfg l s) := by
+  intro fr fr' hfr c' hrel
+  subst hl
+  cases c' with
+  | inBlock cfg₁ t₁ cs₁ tr₁ s₁ =>
+    obtain ⟨rfl, rfl, rfl, hcs, htr, rfl⟩ := hrel
+    cases hcs
+    cases tr₁ with
+    | condGoto => exact htr.elim
+    | finish => exact htr.elim
+    | nondetGoto lt₁ lf₁ md₁ =>
+      obtain ⟨rfl, rfl, rfl⟩ := htr
+      exact ⟨_, [], step_one (stepNondet v hs), EvRel.nil, rfl, rfl, rfl, rfl⟩
   | _ => simp only [CfgRel] at hrel
 
 /-- A `finish` of the input is simulated. -/
@@ -573,12 +593,13 @@ private theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MetaData 
     cases tr₁ with
     | condGoto => exact htr.elim
     | finish => exact ⟨_, _, step_one (stepFinish hs), EvRel.nil, rfl⟩
+    | nondetGoto => exact htr.elim
   | _ => simp only [CfgRel] at hrel
 
 /-- An exception of the input caught by a handler is simulated, when its command is
 (`CmdGoal`). -/
 private theorem caught_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s' : CState} {v : SemValue}
+    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s' : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {h : Handler} {blk : IBlock}
     (hx : s'.exn = some v) (hdt : semDynTy Γ s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ ty = some h)
@@ -601,7 +622,7 @@ private theorem caught_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
 command is (`CmdGoal`). -/
 private theorem throws_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s' : CState} {v : SemValue}
+    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s' : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (hx : s'.exn = some v) (hdt : semDynTy Γ s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ ty = none)
@@ -622,7 +643,7 @@ private theorem throws_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
 /-- An exception of the input that escapes a procedure without `throws` is simulated, when its
 command is (`CmdGoal`). -/
 private theorem nothrows_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s' : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s' : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (hx : s'.exn = some v) (hdt : semDynTy Γ s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ ty = none)
@@ -656,7 +677,7 @@ private theorem call_inv {lhs : List Core.Expression.Ident} {n : ProcName} {args
 /-- An unwrap of a null reference of the input is simulated. -/
 private theorem unwrap_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : Label}
     {lhs : List Core.Expression.Ident} {args : List Expr} {md : MD} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s : CState} {p : Procedure} {a : Expr}
+    {tr : TransferCmd Label Core.Expression} {s : CState} {p : Procedure} {a : Expr}
     {n : SemValue} {x : Core.Expression.Ident} {ty : Core.Expression.Ty} {pre : Precondition}
     {y : Core.Expression.Ident} {w : SemValue} {σ' : Store}
     (hfp : Γ.findProcedure? nullableValueName = some p) (hpi : p.inputs = [(x, ty)])
@@ -708,7 +729,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    h
+    ?_ ?_ h
   · exact fun hev hsafe hr => cmdGoal_base hc hev hsafe hr
   · exact fun hr hev => cmdGoal_check hc hr hev
   · exact fun hcd hn hw hst hu => cmdGoal_new hc hcd hn hw hst hu
@@ -744,6 +765,8 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
   · exact fun _ ih => stepCmd_goal rfl rfl ih
   · exact fun hcond => goto_goal hc (v := true) hcond rfl rfl
   · exact fun hcond => goto_goal hc (v := false) hcond rfl rfl
+  · exact nondet_goal true rfl rfl
+  · exact nondet_goal false rfl rfl
   · exact finish_goal rfl
 
 /-- **The configurations at the entry of a block are related**: in the CFGs of related frames,
@@ -751,8 +774,8 @@ the configuration that runs related checks before a jump to the block `t` is rel
 output's in the same state. -/
 theorem entry_cfgRel {Γ Γ' : UnorderedProgram} {fr fr' : Fr} {t : Label}
     {cs cs' : List (Cmd Core.Expression)} (h : List.Rel₂ (BaseRel Γ) cs cs') (s : CState) :
-    CfgRel Γ Γ' fr fr' (.inBlock (fr.cfg Γ) t (cs.map .cmd) (.goto t) s)
-      (.inBlock (fr'.cfg Γ') t (cs'.map .cmd) (.goto t) s) :=
+    CfgRel Γ Γ' fr fr' (.inBlock (fr.cfg Γ) t (cs.map .cmd) (.jump t) s)
+      (.inBlock (fr'.cfg Γ') t (cs'.map .cmd) (.jump t) s) :=
   ⟨rfl, rfl, rfl, BaseRel.map_cmd h, ⟨rfl, rfl, rfl, ExprRel.refl _ _⟩, rfl⟩
 
 end -- public section

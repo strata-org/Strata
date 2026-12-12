@@ -288,8 +288,9 @@ def BranchSide.ofBool : Bool → BranchSide
 
 /-- What the explorer tells a client about a branch the step evaluated. -/
 structure BranchInfo where
-  /-- The condition as the program writes it, over program variables. -/
-  source : Expression.Expr
+  /-- The condition as the program writes it, over program variables; `.nondet` for a
+      nondeterministic jump. -/
+  source : ExprOrNondet Expression
   /-- The condition over the path's symbols: at a fork, the guard the then-side's path condition
       adds; otherwise the condition evaluated on the path's store, over the path's named values
       (`Memo.rewrite`), as `branch` records a guard. -/
@@ -325,7 +326,8 @@ structure StepInfo where
   defs : List Def
   /-- Set when the step evaluated a branch condition (`StepView.branchAt`): an `if`'s or a
       loop's guard, or the condition of a CFG jump other than a `goto` (also one whose two
-      targets are the same block: its outcomes still differ in their path conditions). -/
+      targets are the same block: its outcomes still differ in their path conditions),
+      nondeterministic jumps included. -/
   branch? : Option BranchInfo
   /-- The regions (`BranchInfo.region`) whose end this outcome has just reached. -/
   left : List Nat
@@ -470,8 +472,8 @@ structure StepView (C : Type) where
   cmdAt : C → Option Command
   /-- The condition the step at this configuration evaluates to choose between two successors:
       an `if`'s or a loop's guard, or the condition of a CFG jump other than a `goto` (also one
-      whose two targets are the same block). -/
-  branchAt : C → Option Expression.Expr
+      whose two targets are the same block), `.nondet` for a nondeterministic jump. -/
+  branchAt : C → Option (ExprOrNondet Expression)
   /-- Where the region of the branch at this configuration ends: the first point every path
       from it that continues reaches (in a CFG body, a block that assumes literal `false` reaches
       no block, as a path ends there). `none` if no such point is known; the region then lasts to
@@ -797,8 +799,8 @@ def structuredShape (scfg : ExploreCfg) : ProcBodyShape scfg (StmtConfig scfg) :
           | .stmt (.cmd cmd) _ => some cmd
           | _ => none
         branchAt := fun c => match deepest c with
-          | .stmt (.ite (.det g) _ _ _) _ => some g
-          | .stmt (.loop (.det g) _ _ _ _) _ => some g
+          | .stmt (.ite (.det g) _ _ _) _ => some (.det g)
+          | .stmt (.loop (.det g) _ _ _ _) _ => some (.det g)
           | _ => none
         regionEnd := fun c => match deepest c with
           | .stmt (.ite _ t e _) _ => (region c t e).1.map .depth
@@ -871,7 +873,7 @@ private def nestJoin (reaches : String → String → Bool) (acyclic : Bool) (he
   | some (.block h) => if acyclic && !reaches x h then .block h else .block x
   | _ => .block x
 
-/-- Whether the jump `condGoto g t e` is a `goto` (`DetTransferCmd.goto`): its targets are the
+/-- Whether the jump `condGoto g t e` is a `goto` (`TransferCmd.jump`): its targets are the
     same block and its guard is literal `true`. Any other jump evaluates its guard. -/
 private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
   t == e && LExpr.isTrue _ g
@@ -879,12 +881,8 @@ private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
 /-- The variables the blocks of a CFG (`blocks`, by label; `size` of them) reachable from
     `starts` without entering block `stop` write, each once. -/
 private def blocksWrites
-    (blocks : Std.HashMap String (Imperative.DetBlock String Command Expression)) (size : Nat)
+    (blocks : Std.HashMap String (Imperative.BasicBlock String Command Expression)) (size : Nat)
     (stop : Option String) (starts : List String) : List CoreIdent :=
-  let succs (b : Imperative.DetBlock String Command Expression) : List String :=
-    match b.transfer with
-    | .condGoto _ t e _ => [t, e]
-    | .finish _ => []
   -- Each block is expanded once; each expansion adds at most two labels.
   let rec go : Nat → List String → Std.HashSet String → Array CoreIdent → Array CoreIdent
     | 0, _, _, acc => acc
@@ -892,7 +890,7 @@ private def blocksWrites
     | n + 1, l :: ls, seen, acc =>
       if seen.contains l || stop == some l then go n ls seen acc else
       match blocks.get? l with
-      | some b => go n (succs b ++ ls) (seen.insert l)
+      | some b => go n (b.transfer.targets ++ ls) (seen.insert l)
           (acc ++ (b.cmds.flatMap Command.modifiedOrDefinedVars).toArray)
       | none => go n ls (seen.insert l) acc
   firstOccurrences (go (starts.length + 2 * size + 1) starts {} #[]).toList
@@ -903,7 +901,7 @@ private def blocksWrites
 private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
   { g with blocks := g.blocks.map fun (l, b) =>
       if b.cmds.any (fun | .cmd (.assume _ e _) => LExpr.isFalse _ e | _ => false) then
-        (l, { b with transfer := .goto l })
+        (l, { b with transfer := .jump l })
       else (l, b) }
 
 /-- CFG configurations of the CFG `g`: `stepInterpCFG` steps. Where a fork at the end of block
@@ -934,7 +932,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
   -- literal `false`. Joins keep `g`'s own (`ipdoms`).
   let cut := cutAssumeFalse g
   let regionIpdoms := cut.computePostIdoms
-  let cutBlocks : Std.HashMap String (Imperative.DetBlock String Command Expression) :=
+  let cutBlocks : Std.HashMap String (Imperative.BasicBlock String Command Expression) :=
     .ofList cut.blocks
   let dom := g.computeDominators
   let decls := (g.blocks.map fun (d, b) => (d, WF.blockInitVars b)).filter (!·.2.isEmpty)
@@ -948,7 +946,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
   -- Per forking block, the join its fork opens before nesting, computed at its first fork.
   let joinAt : Std.HashMap String (Thunk (Option String)) := g.blocks.foldl
     (fun m (b, blk) => match blk.transfer with
-      | .condGoto _ t e _ => m.insert b (Thunk.mk fun _ =>
+      | .condGoto _ t e _ | .nondetGoto t e _ => m.insert b (Thunk.mk fun _ =>
           if acyclic then
             match firstCommonBlock succs preds t e with
             | some x => some x
@@ -968,7 +966,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
       | _ => none
     merging :=
       { joinSite := fun
-          | head, .inBlock _ l [] (.condGoto ..) _ =>
+          | head, .inBlock _ l [] (.condGoto ..) _ | head, .inBlock _ l [] (.nondetGoto ..) _ =>
             (joinAt[l]?.map (·.get)).join.map (nestJoin reaches acyclic head)
           | _, _ => none
         atJoin := fun
@@ -996,15 +994,19 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
           | .inBlock _ _ (cmd :: _) _ _ => some cmd
           | _ => none
         branchAt := fun
-          | .inBlock _ _ [] (.condGoto g t e _) _ => if isGoto g t e then none else some g
+          | .inBlock _ _ [] (.condGoto g t e _) _ => if isGoto g t e then none else some (.det g)
+          | .inBlock _ _ [] (.nondetGoto ..) _ => some .nondet
           | _ => none
         regionEnd := fun
           | .inBlock _ l [] (.condGoto g t e _) _ =>
             if isGoto g t e then none else (regionIpdoms.get? l).join.map .block
+          | .inBlock _ l [] (.nondetGoto ..) _ => (regionIpdoms.get? l).join.map .block
           | _ => none
         regionWrites := fun
           | .inBlock _ l [] (.condGoto c t e _) _ =>
             if isGoto c t e then [] else
+            blocksWrites cutBlocks cut.blocks.length (regionIpdoms.get? l).join [t, e]
+          | .inBlock _ l [] (.nondetGoto t e _) _ =>
             blocksWrites cutBlocks cut.blocks.length (regionIpdoms.get? l).join [t, e]
           | _ => []
         atRegionEnd := fun
@@ -1497,13 +1499,19 @@ private def branchInfo {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scf
   letI := symLang scfg
   (sh.view.branchAt e.cfg).bind fun g =>
   let env := sh.env e.cfg
-  -- Evaluated only where the fork's own guard is not available.
-  let evaluated (_ : Unit) := symEval scfg env.factory env.store.get g
+  -- Evaluated only where the fork's own guard is not available; a nondeterministic jump has no
+  -- condition to evaluate.
+  let evaluated (_ : Unit) : Option Expression.Expr := match g with
+    | .det g => symEval scfg env.factory env.store.get g
+    | .nondet => none
   let okCount := outs.countP fun (o, _) => match o with | .ok _ => true | _ => false
   if okCount ≥ 2 then
-    let guard := match forkGuard? e.st.pc outs with
-      | some fg => fg
-      | none => e.st.memo.rewrite ((evaluated ()).getD g)
+    let guard := match forkGuard? e.st.pc outs, g with
+      | some fg, _ => fg
+      | none, .det g => e.st.memo.rewrite ((evaluated ()).getD g)
+      -- A nondeterministic fork's guard is the choice its then-side's path condition adds.
+      | none, .nondet =>
+        ((outs.head?.bind fun (_, st) => st.pc.head?.map (·.2.1)).getD HasBool.tt)
     some { source := g, guard, forked := true, side := .ofBool first, region,
            writes := sh.view.regionWrites e.cfg }
   else
@@ -1695,12 +1703,12 @@ def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
   let used : Std.HashSet String := (Std.HashSet.ofList g.predMap.keys).insert g.entry
   let entry := Strata.Name.freshName used "$__symexec_entry"
   let exit := Strata.Name.freshName (used.insert entry) "$__symexec_exit"
-  let blocks : List (String × DetBlock String Command Expression) := g.blocks.map fun (l, b) =>
+  let blocks : List (String × BasicBlock String Command Expression) := g.blocks.map fun (l, b) =>
     (l, match b.transfer with
-      | .finish md => { b with transfer := .goto exit md }
-      | .condGoto .. => b)
+      | .finish md => { b with transfer := .jump exit md }
+      | .condGoto .. | .nondetGoto .. => b)
   { entry,
-    blocks := (entry, { cmds := pre, transfer := .goto g.entry }) :: blocks ++
+    blocks := (entry, { cmds := pre, transfer := .jump g.entry }) :: blocks ++
       [(exit, { cmds := post, transfer := .finish #[] })] }
 
 /-- The configuration a run of `p` explores under: `cfg` with the prefix of its fresh symbols

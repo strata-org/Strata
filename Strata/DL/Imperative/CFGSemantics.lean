@@ -40,9 +40,9 @@ constructing exact outcomes.
 -/
 inductive CFGConfig (l CmdT : Type) (P : PureExpr.{u}) : Type u where
   /-- Configuration immediately before the block at the given label is fetched. -/
-  | atBlock : CFG l (DetBlock l CmdT P) → l → Env P → CFGConfig l CmdT P
+  | atBlock : CFG l (BasicBlock l CmdT P) → l → Env P → CFGConfig l CmdT P
   /-- Configuration within a block, retaining its label, residual commands, and transfer. -/
-  | inBlock : CFG l (DetBlock l CmdT P) → l → List CmdT → DetTransferCmd l P → Env P →
+  | inBlock : CFG l (BasicBlock l CmdT P) → l → List CmdT → TransferCmd l P → Env P →
       CFGConfig l CmdT P
   /-- Configuration after CFG execution has completed. -/
   | terminal : Env P → CFGConfig l CmdT P
@@ -67,17 +67,17 @@ inductive CFGConfig (l CmdT : Type) (P : PureExpr.{u}) : Type u where
   | .terminal ρ => .terminal (ρ.mapFactory φ)
 
 /-- How the step rules read a block: the commands it runs and the transfer that ends it. A
-language whose blocks carry more than a `DetBlock` (for example the exceptions a block
+language whose blocks carry more than a `BasicBlock` (for example the exceptions a block
 handles) gives its block type an instance, and the generic rules ignore the rest. -/
 class BlockLike (Label Command : outParam Type) (P : outParam PureExpr) (Block : Type) where
   /-- The commands of the block, run in order. -/
   commands : Block → List Command
   /-- The transfer that ends the block. -/
-  transfer : Block → DetTransferCmd Label P
+  transfer : Block → TransferCmd Label P
 
-/-- A deterministic block is read as its fields. -/
+/-- A basic block is read as its fields. -/
 instance {Label Command : Type} {P : PureExpr} :
-    BlockLike Label Command P (DetBlock Label Command P) where
+    BlockLike Label Command P (BasicBlock Label Command P) where
   commands b := b.cmds
   transfer b := b.transfer
 
@@ -91,14 +91,14 @@ structure CFGConfigGeneric (Label Command : Type) (P : PureExpr.{u}) (Block : Ty
   /-- Immediately before the block at a label of a CFG is fetched. -/
   atBlock : CFG Label Block → Label → P.Factory → Mutable → Config
   /-- Within a block of a CFG, with its residual commands and its transfer. -/
-  inBlock : CFG Label Block → Label → List Command → DetTransferCmd Label P → P.Factory →
+  inBlock : CFG Label Block → Label → List Command → TransferCmd Label P → P.Factory →
     Mutable → Config
   /-- After the run has finished. -/
   finished : P.Factory → Mutable → Config
 
 /-- The configurations of Core's CFG runs: the environment is the factory and the store. -/
 @[expose, reducible] def CFGConfig.toGeneric {l CmdT : Type} {P : PureExpr.{u}} :
-    CFGConfigGeneric l CmdT P (DetBlock l CmdT P) (SemanticStore P) (CFGConfig l CmdT P) where
+    CFGConfigGeneric l CmdT P (BasicBlock l CmdT P) (SemanticStore P) (CFGConfig l CmdT P) where
   atBlock g t f σ := .atBlock g t ⟨σ, f⟩
   inBlock g t cs tr f σ := .inBlock g t cs tr ⟨σ, f⟩
   finished f σ := .terminal ⟨σ, f⟩
@@ -107,14 +107,14 @@ structure CFGConfigGeneric (Label Command : Type) (P : PureExpr.{u}) (Block : Ty
     value: the mutable part of the state is the store and the global value, and a configuration
     is a `CFGConfig` paired with the global value. -/
 @[expose, reducible] def CFGConfig.toGenericG {l CmdT : Type} {P : PureExpr} {G : Type} :
-    CFGConfigGeneric l CmdT P (DetBlock l CmdT P) (SemanticStore P × G) (CFGConfig l CmdT P × G)
+    CFGConfigGeneric l CmdT P (BasicBlock l CmdT P) (SemanticStore P × G) (CFGConfig l CmdT P × G)
     where
   atBlock g t f m := (CFGConfig.atBlock g t ⟨m.1, f⟩, m.2)
   inBlock g t cs tr f m := (CFGConfig.inBlock g t cs tr ⟨m.1, f⟩, m.2)
   finished f m := (CFGConfig.terminal ⟨m.1, f⟩, m.2)
 
 /-- One step of a CFG run over an abstract state: fetch a block, run one command, jump on a
-guard, or `finish`. `StepCFGE` is this relation at Core's configurations, and a language with
+guard, jump nondeterministically, or `finish`. `StepCFGE` is this relation at Core's configurations, and a language with
 more state or more control (Cortex's heap, exceptions and returns) uses the same rules.
 
 A state is a factory and a `Mutable` part: a command runs from it by `EvalCommand`, producing
@@ -150,6 +150,16 @@ inductive StepCFGGeneric {Label Command : Type} [BEq Label] {P : PureExpr.{u}} {
       StepCFGGeneric smallStep EvalBranchCond EvalCommand
         (smallStep.inBlock cfg t [] (.condGoto c lt lf md) f m) []
         (smallStep.atBlock cfg lf f m)
+  /-- Empty residual and a nondeterministic jump: jump to the first label. -/
+  | nondet_true {cfg t lt lf md f m} :
+      StepCFGGeneric smallStep EvalBranchCond EvalCommand
+        (smallStep.inBlock cfg t [] (.nondetGoto lt lf md) f m) []
+        (smallStep.atBlock cfg lt f m)
+  /-- Empty residual and a nondeterministic jump: jump to the second label. -/
+  | nondet_false {cfg t lt lf md f m} :
+      StepCFGGeneric smallStep EvalBranchCond EvalCommand
+        (smallStep.inBlock cfg t [] (.nondetGoto lt lf md) f m) []
+        (smallStep.atBlock cfg lf f m)
   /-- Empty residual and `finish`. -/
   | finish {cfg t md f m} :
       StepCFGGeneric smallStep EvalBranchCond EvalCommand
@@ -169,15 +179,15 @@ inductive StepCFGGeneric {Label Command : Type} [BEq Label] {P : PureExpr.{u}} {
   CFGBranchCond P.eval f m.1 c b
 
 /--
-Per-command, event-labeled small-step operational semantics for a deterministic
-CFG.
+Per-command, event-labeled small-step operational semantics for a CFG.
 
 It is `StepCFGGeneric` at Core's configurations: the mutable part of the state is the store, a
 command updates only the store and emits the command's events, a guard is true or false when
-`P.eval` in the environment gives the Boolean value of the factory, and `finish` emits nothing
+`P.eval` in the environment gives the Boolean value of the factory, a nondeterministic jump goes
+to either of its labels (`nondet_true`, `nondet_false`), and `finish` emits nothing
 and ends in `.terminal`. The source configuration supplies both the CFG program and execution
 environment, and every rule preserves the program and factory, so `StepCFGE` itself captures
-neither a factory nor a CFG program. An unconditional `.goto k` remains the definitional
+neither a factory nor a CFG program. An unconditional `.jump k` remains the definitional
 special case `.condGoto HasBool.tt k k _` and is handled by `goto_true`.
 -/
 abbrev StepCFGE
@@ -198,13 +208,15 @@ abbrev StepCFGE
 /-- What the transfer `tr` of a block owes in the environment `ρ` reached at the end of its
     commands, given a precondition `I l` for every block `l` and the postcondition `Post`: a
     conditional jump owes the precondition of the block it jumps to, by the value of its
-    condition as `StepCFGE` evaluates it, and `finish` owes `Post`. -/
-@[expose] def DetTransferCmd.Post {l : Type} {P : PureExpr} [HasBool P]
-    (I : l → Env P → Prop) (Post : Env P → Prop) : DetTransferCmd l P → Env P → Prop
+    condition as `StepCFGE` evaluates it, a nondeterministic jump owes the preconditions of
+    both blocks it may jump to, and `finish` owes `Post`. -/
+@[expose] def TransferCmd.Post {l : Type} {P : PureExpr} [HasBool P]
+    (I : l → Env P → Prop) (Post : Env P → Prop) : TransferCmd l P → Env P → Prop
   | .condGoto c lt lf _, ρ =>
     (P.eval ρ.factory ρ.store c = some (HasBool.ttVal ρ.factory) → I lt ρ) ∧
       (P.eval ρ.factory ρ.store c = some (HasBool.ffVal ρ.factory) → I lf ρ)
   | .finish _, ρ => Post ρ
+  | .nondetGoto lt lf _, ρ => I lt ρ ∧ I lf ρ
 
 /-- A run of a prefix of the commands `cs` from the store `σ`, under the factory `f`: it emits
     `trace`, ends in `σ'`, and leaves the commands `rest` to run. These are the runs of a block's
@@ -223,7 +235,7 @@ inductive CmdsRun {P : PureExpr} {CmdT : Type} {EventT : Type _}
 /-- What a run of the CFG `cfg` keeps of a variable `y`: before or inside a block of `cfg`, whose
     commands left do not modify `y`, and at the end, `y` holds `v`. -/
 @[expose] def CFGKeeps {l CmdT : Type} {P : PureExpr} [HasVarsImp P CmdT]
-    (cfg : CFG l (DetBlock l CmdT P)) (y : P.Ident) (v : P.Val) : CFGConfig l CmdT P → Prop
+    (cfg : CFG l (BasicBlock l CmdT P)) (y : P.Ident) (v : P.Val) : CFGConfig l CmdT P → Prop
   | .atBlock g _ ρ => g = cfg ∧ ρ.store y = some v
   | .inBlock g _ cs _ ρ => g = cfg ∧ (∀ c ∈ cs, y ∉ HasVarsImp.modifiedVars (P := P) c) ∧
       ρ.store y = some v
@@ -243,11 +255,11 @@ inductive CmdsRun {P : PureExpr} {CmdT : Type} {EventT : Type _}
 /-- An invariant of the runs of the CFG `cfg` in the world `world`, given a precondition `I l`
     for every block `l` and the postcondition `Post`: before a block, its precondition; inside
     one, what remains of the runs of its commands, to what its transfer owes
-    (`DetTransferCmd.Post`); at the end, the postcondition. -/
+    (`TransferCmd.Post`); at the end, the postcondition. -/
 @[expose] def CFGInv {l CmdT : Type} {P : PureExpr} [HasBool P]
     (EvalCmd : EvalCmdParamE P CmdT (Event P)) {conditionInterp : ConditionInterp P}
-    (cfg : CFG l (DetBlock l CmdT P)) (I : l → Env P → Prop) (Post : Env P → Prop)
+    (cfg : CFG l (BasicBlock l CmdT P)) (I : l → Env P → Prop) (Post : Env P → Prop)
     (world : conditionInterp.World) : CFGConfig l CmdT P → Prop
   | .atBlock g t ρ => g = cfg ∧ I t ρ
-  | .inBlock g _ cs tr ρ => g = cfg ∧ RestOK EvalCmd world ρ cs (DetTransferCmd.Post I Post tr)
+  | .inBlock g _ cs tr ρ => g = cfg ∧ RestOK EvalCmd world ρ cs (TransferCmd.Post I Post tr)
   | .terminal ρ => Post ρ

@@ -352,6 +352,46 @@ private def gotoEdges : List (String × List String) :=
 #guard_msgs in
 #eval gotoEdges
 
+/-! ## The passification input has no guard
+
+The passive VC phase's lowering of a CFG body (`bracketCfgSpec`, then
+`StructuredToPassiveCFG.convert`), with its critical edges split,
+has only guard-free blocks (`PCFG.AllGuardFree`): a branch's guard moves into the `assume`s of its
+bridge blocks, and a nondeterministic jump keeps its two successors. -/
+
+def guardsPgm :=
+#strata
+program Core;
+procedure P(x : int, out y : int)
+spec { ensures [post]: int.ge(y, 0); }
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto pos else goto other; }
+  pos: { y := x; goto join; }
+  other: { goto zero, join; }
+  zero: { y := 0; goto join; }
+  join: { return; }
+};
+#end
+
+/-- info: (true, 8) -/
+#guard_msgs in
+#eval
+  let p := (TransM.run Inhabited.default (translateProgram guardsPgm.program)).fst
+  match p.decls.findSome? fun d => match d with
+      | .proc proc _ => match proc.body with
+        | .cfg g _ => some (proc, g)
+        | _ => none
+      | _ => none with
+  | some (proc, g) =>
+    let bracketed := _root_.Core.PassiveVC.bracketCfgSpec g
+      (_root_.Core.PassiveVC.requiresAssumes proc.spec) (_root_.Core.PassiveVC.ensuresCmds proc.spec)
+    match Imperative.StructuredToPassiveCFG.convert (P := Core.Expression) bracketed with
+    | .ok pcfg =>
+      let split := Imperative.PassiveVCGen.splitCriticalEdges pcfg
+      (split.blocks.all (·.2.isGuardFree), split.blocks.length)
+    | .error _ => (false, 0)
+  | none => (false, 0)
+
 /-! ## An explicit pipeline is run as given
 
 Under `--vcgen symbolic`, the default order refuses a CFG body. An explicit pipeline
@@ -2217,9 +2257,7 @@ cfgLoopElim: parses back -/
   let p := (TransM.run Inhabited.default (translateProgram entryNotFirst.program)).fst
   let passes : List (String × _root_.Core.Transform.CoreTransformM (Bool × _root_.Core.Program)) :=
     [("callElim", _root_.Core.CallElim.callElim' p),
-     ("cfgLoopElim", do
-        let (_, p) ← _root_.Core.CFGLoopElim.hoistNondetChoicesInLoops p
-        _root_.Core.CFGLoopElim.cfgLoopElim p)]
+     ("cfgLoopElim", _root_.Core.CFGLoopElim.cfgLoopElim p)]
   for (name, pass) in passes do
     match _root_.Core.Transform.run p (fun _ => pass) with
     | .ok (_, p') =>

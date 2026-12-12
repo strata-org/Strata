@@ -62,7 +62,7 @@ For each procedure whose `header.typeArgs` is `x₁, …, xₖ`:
 
 The statement-level substitution reuses the type checker's `Core.Statement.subst`
 (`StatementType.lean`, which in turn uses `Command.subst` and `Lambda.LTy.subst`); a CFG
-body is substituted block by block with `Statement.DetBlock.subst`, the substitution the CFG
+body is substituted block by block with `Statement.BasicBlock.subst`, the substitution the CFG
 type checker applies to its blocks.
 -/
 
@@ -85,13 +85,13 @@ open Core.Transform
 
 /-- Apply `S` to a whole procedure: its signature, spec clauses, and body, and
     clear `header.typeArgs`.  The body substitution reuses `Statement.subst` for a
-    structured body and `Statement.DetBlock.subst` for each block of a CFG body. -/
+    structured body and `Statement.BasicBlock.subst` for each block of a CFG body. -/
 def substProc (S : Subst) (proc : Procedure) : Procedure :=
   let body := match proc.body with
     | .structured ss o => Procedure.Body.structured (ss.map (Core.Statement.Statement.subst S)) o
     | .cfg g o =>
       Procedure.Body.cfg
-        { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.DetBlock.subst S b) } o
+        { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.BasicBlock.subst S b) } o
     | .abstract => .abstract
   { proc with
     header := { proc.header with

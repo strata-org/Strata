@@ -94,9 +94,8 @@ def invariantUses (b : Body) (l : Label) : List String :=
     if inv.header == l then inv.invariants.flatMap fun (_, e) => exprVars e else []
 
 /-- The variables that a transfer reads. -/
-def transferUses : DetTransferCmd Label Core.Expression → List String
-  | .condGoto c _ _ _ => exprVars c
-  | .finish _ => []
+def transferUses (tr : TransferCmd Label Core.Expression) : List String :=
+  tr.guards.flatMap exprVars
 
 /-- Whether a command can leave its block through an exception handler. -/
 def mayThrow : IRCmd → Bool
@@ -134,7 +133,8 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
   b.cfg.blocks.reverse.foldl (init := (info, false)) fun (info, grew) (l, blk) =>
     let out : VarSet := match blk.transfer with
       | .finish _ => Std.HashSet.ofList outputs
-      | .condGoto _ lt lf _ => (info.liveInOf lt).insertMany (info.liveInOf lf)
+      | .condGoto _ lt lf _ | .nondetGoto lt lf _ =>
+        (info.liveInOf lt).insertMany (info.liveInOf lf)
     let hl : VarSet := b.handlers.foldl (init := {}) fun acc h =>
       if h.covered.contains l then acc.insertMany ((info.liveInOf h.target).erase h.binder.name) else acc
     let live := (blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)).insertMany

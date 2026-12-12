@@ -89,15 +89,12 @@ end
 def betaReduceBlock (ss : List Statement) : List Statement :=
   reduceBlock ss
 
-/-- Beta-reduce all expressions in a deterministic basic block: its commands,
-    its transfer guard and its metadata. -/
-private def reduceDetBlock (blk : Imperative.DetBlock String Command Expression) :
-    Imperative.DetBlock String Command Expression :=
+/-- Beta-reduce all expressions in a basic block: its commands, its transfer guard and its
+    metadata. -/
+private def reduceBasicBlock (blk : Imperative.BasicBlock String Command Expression) :
+    Imperative.BasicBlock String Command Expression :=
   { cmds := blk.cmds.map (Command.mapExpr reduceExpr)
-    transfer :=
-      match blk.transfer with
-      | .condGoto p lt lf md => .condGoto (reduceExpr p) lt lf md
-      | .finish md => .finish md
+    transfer := blk.transfer.mapGuard reduceExpr
     md := blk.md.mapExprs reduceExpr }
 
 /-- Beta-reduce all lambda redexes in every expression of the program. -/
@@ -112,7 +109,7 @@ def betaReduceProgram (p : Program) : Program :=
             fun (n, c) => (n, { c with expr := reduceExpr c.expr }) }
         let body := match proc.body with
           | .structured ss o => .structured (reduceBlock ss) o
-          | .cfg g o => .cfg { g with blocks := g.blocks.map fun (l, b) => (l, reduceDetBlock b) } o
+          | .cfg g o => .cfg { g with blocks := g.blocks.map fun (l, b) => (l, reduceBasicBlock b) } o
           | .abstract => .abstract
         .proc { proc with spec := spec, body := body } md
       | .func f md => .func (reduceFunction f) md

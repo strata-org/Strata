@@ -81,16 +81,16 @@ def freshLabel (base : String) : CM String := do
 def emit (c : IRCmd) : CM Unit :=
   modify fun s => { s with cur := { s.cur with cmds := s.cur.cmds.push c } }
 
-def sealWith (tr : DetTransferCmd Cortex.Label Core.Expression) (next : String) : CM Unit :=
+def sealWith (tr : TransferCmd Cortex.Label Core.Expression) (next : String) : CM Unit :=
   modify fun s =>
     let blk : LBlock := { cmds := s.cur.cmds.toList, transfer := tr }
     { s with sealed := s.sealed.push (s.cur.label, blk, s.cur.region),
              cur := { label := next, region := s.cur.region } }
 
 def jumpTo (l : String) : CM Unit := do
-  sealWith (.goto l) (← freshLabel "$dead")
+  sealWith (.jump l) (← freshLabel "$dead")
 
-def fallInto (l : String) : CM Unit := sealWith (.goto l) l
+def fallInto (l : String) : CM Unit := sealWith (.jump l) l
 
 def switchTo (l : String) : CM Unit := sealWith (.finish .empty) l
 
@@ -951,7 +951,7 @@ def reachableLabels (entry : String) (blocks : Array (String × LBlock × Option
       | none => pure ()
       | some (_, blk, region) =>
         let succs := match blk.transfer with
-          | .condGoto _ lt lf _ => [lt, lf]
+          | .condGoto _ lt lf _ | .nondetGoto lt lf _ => [lt, lf]
           | .finish _ => []
         let hsuccs := match region with
           | some r => (handlers.filter (·.id == r)).toList.map (·.target)
@@ -1017,7 +1017,7 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) :
   let inits : List IRCmd := s.locals.toList.filterMap fun (x, ty) =>
     if proc.inputs.any (·.name.text == x) || proc.outputs.any (·.name.text == x) then none
     else some (.cmd (.init ⟨x, ()⟩ ty .nondet .empty))
-  let entryBlk : LBlock := { cmds := inits, transfer := .goto "$start" }
+  let entryBlk : LBlock := { cmds := inits, transfer := .jump "$start" }
   let all := #[("$entry", entryBlk, (none : Option Nat))] ++ s.sealed
   let live := reachableLabels "$entry" all s.handlers
   let all := all.filter fun (l, _, _) => live.contains l

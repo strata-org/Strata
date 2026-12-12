@@ -11,6 +11,7 @@ import all Strata.Transform.StructuredToUnstructuredNondetCorrect
 import all Strata.Transform.StructuredToUnstructured
 import all Strata.DL.Imperative.Cmd
 import all Strata.DL.Imperative.StmtProps
+import Strata.DL.Imperative.BasicBlockProps
 
 /-! # Scopes of the blocks of a lowered structured list
 
@@ -58,22 +59,12 @@ termination_by ss => sizeOf ss
     commands read names in `S` or declared by earlier commands, its branch guard names in `S`
     or declared by its commands, and the names in scope (`In`) at each target are in `S` or
     declared by its commands. -/
-structure BlockOK [HasFvars P] [HasBool P] (S : P.Ident → Prop) (b : DetBlock String (Cmd P) P)
+structure BlockOK [HasFvars P] [HasBool P] (S : P.Ident → Prop) (b : BasicBlock String (Cmd P) P)
     (In : String → P.Ident → Prop) : Prop where
   reads : CmdsReadsOK S b.cmds
   guard : ∀ gd lt lf md, b.transfer = .condGoto gd lt lf md → ∀ x ∈ HasFvars.getFvars gd,
     S x ∨ ∃ c ∈ b.cmds, x ∈ Cmd.definedVars c
   edge : ∀ t ∈ b.transfer.targets, ∀ x, In t x → S x ∨ ∃ c ∈ b.cmds, x ∈ Cmd.definedVars c
-
-/-- The targets of a conditional jump. -/
-private theorem mem_targets_condGoto [HasBool P] {g : P.Expr} {lt lf t : String}
-    {md : MetaData P} (h : t ∈ (DetTransferCmd.condGoto g lt lf md).targets) :
-    t = lt ∨ t = lf := by
-  simp only [DetTransferCmd.targets] at h
-  split at h
-  · rename_i he; simp only [beq_iff_eq] at he; subst he
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at h; exact .inl h
-  · simpa using h
 
 /-- A name declared by a command of `cs` is declared by `cs`. -/
 private theorem mem_cmds_definedVars' [HasFvars P] {cs : List (Cmd P)} {c : Cmd P}
@@ -157,7 +148,7 @@ omit [HasFvar P] in
 /-- **The flushed block of pending commands going to `k`**: scoped at `sc`, it is fine when its
     commands read in scope and the scope at `k` is in `sc` or declared by them. -/
 private theorem flushGoto_scope (pfx k : String) (accum : List (Cmd P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (h : flushCmds pfx accum .none k gen = ((entry, blocks), gen'))
     (sc : P.Ident → Prop) (hr : CmdsReadsOK sc accum.reverse) :
     ∃ M : List (String × (P.Ident → Prop)), M.map Prod.fst = blocks.map Prod.fst ∧
@@ -185,11 +176,11 @@ private theorem flushGoto_scope (pfx k : String) (accum : List (Cmd P))
     refine ⟨fun x hx => hIn ▸ hx, fun lb hlb => ?_⟩
     rcases List.mem_singleton.1 hlb with rfl
     refine ⟨hIn ▸ hr, fun gd lt lf md htr x hx => ?_, fun t ht x hx => ?_⟩
-    · simp only [DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at htr
+    · simp only [TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at htr
       rw [← htr.1, LawfulHasBool.tt_getFvars] at hx
       cases hx
-    · simp only [DetTransferCmd.goto_eq_condGoto] at ht
-      rcases mem_targets_condGoto ht with rfl | rfl <;>
+    · simp only [TransferCmd.jump_eq_condGoto] at ht
+      rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl <;>
       · rcases hk x hx with h | h
         · exact .inl (hIn ▸ h)
         · exact .inr ((exists_of_mem_cmds_definedVars h).imp fun c ⟨hc, h⟩ =>
@@ -199,7 +190,7 @@ omit [HasFvar P] [LawfulHasBool P] in
 /-- **The flushed block of pending commands branching on `cond`**, scoped at `sc`. -/
 private theorem flushCond_scope (pfx fallback : String) (accum : List (Cmd P))
     (cond : P.Expr) (tl fl : String)
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (h : flushCmds pfx accum (.some (.condGoto cond tl fl .empty)) fallback gen =
       ((entry, blocks), gen'))
     (sc : P.Ident → Prop) (hr : CmdsReadsOK sc accum.reverse) :
@@ -223,10 +214,10 @@ private theorem flushCond_scope (pfx fallback : String) (accum : List (Cmd P))
   refine ⟨fun x hx => hIn ▸ hx, fun lb hlb => ?_⟩
   rcases List.mem_singleton.1 hlb with rfl
   refine ⟨hIn ▸ hr, fun gd lt lf md htr x hx => ?_, fun t htt x hx => ?_⟩
-  · simp only [DetTransferCmd.condGoto.injEq] at htr
+  · simp only [TransferCmd.condGoto.injEq] at htr
     rw [← htr.1] at hx
     exact hdef x (hg x hx)
-  · rcases mem_targets_condGoto htt with rfl | rfl
+  · rcases (TransferCmd.mem_targets_condGoto ..).1 htt with rfl | rfl
     · exact hdef x (ht x hx)
     · exact hdef x (hf x hx)
 
@@ -240,7 +231,7 @@ variable [HasIdent P] [HasInt P] [HasIntOps P]
     (`BlockOK`). -/
 private abbrev ScopeSpec (k : String) (ss : List (Stmt P (Cmd P))) : Prop :=
   ∀ (exitConts : List (Option String × String)) (accum : List (Cmd P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P),
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P),
     stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen') →
     Block.noLoops ss = true →
     Block.exitsCoveredByBlocks (coveringLabels exitConts) ss →
@@ -316,17 +307,17 @@ omit [LawfulHasBool P] in
 /-- `blockDecompose` with the label block spelled out. -/
 private theorem blockDecompose'
     (continuation : String) (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (accum : List (Cmd P)) (blockLabel : String)
     (body : List (Stmt P (Cmd P))) (metadata : MetaData P)
     (exitConts : List (Option String × String))
     (rest : List (Stmt P (Cmd P)))
     (hgen : stmtsToBlocks continuation (.block blockLabel body metadata :: rest)
       exitConts accum gen = ((entry, blocks), gen')) :
-    ∃ (next : String) (restBlocks : DetBlocks String (Cmd P) P)
+    ∃ (next : String) (restBlocks : BasicBlocks String (Cmd P) P)
       (genRest : StringGenState) (bodyEntry : String)
-      (bodyBlocks : DetBlocks String (Cmd P) P) (genBody : StringGenState)
-      (accumEntry : String) (accumBlocks : DetBlocks String (Cmd P) P)
+      (bodyBlocks : BasicBlocks String (Cmd P) P) (genBody : StringGenState)
+      (accumEntry : String) (accumBlocks : BasicBlocks String (Cmd P) P)
       (genFlush : StringGenState),
       stmtsToBlocks continuation rest exitConts [] gen = ((next, restBlocks), genRest) ∧
       stmtsToBlocks next body ((some blockLabel, next) :: exitConts) [] genRest =
@@ -336,8 +327,8 @@ private theorem blockDecompose'
       genFlush = gen' ∧ accumEntry = entry ∧
       ((blockLabel = bodyEntry ∧ accumBlocks ++ bodyBlocks ++ restBlocks = blocks) ∨
        (blockLabel ≠ bodyEntry ∧
-        accumBlocks ++ [((blockLabel, { cmds := [], transfer := .goto bodyEntry }) :
-          String × DetBlock String (Cmd P) P)] ++ bodyBlocks ++ restBlocks = blocks)) := by
+        accumBlocks ++ [((blockLabel, { cmds := [], transfer := .jump bodyEntry }) :
+          String × BasicBlock String (Cmd P) P)] ++ bodyBlocks ++ restBlocks = blocks)) := by
   let restStep := stmtsToBlocks continuation rest exitConts [] gen
   let next := restStep.1.1
   let restBlocks := restStep.1.2
@@ -350,9 +341,9 @@ private theorem blockDecompose'
   let accumEntry := flushStep.1.1
   let accumBlocks := flushStep.1.2
   let genFlush := flushStep.2
-  let labelBlock : DetBlock String (Cmd P) P :=
-    { cmds := [], transfer := .goto bodyEntry }
-  let outputBlocks : DetBlocks String (Cmd P) P :=
+  let labelBlock : BasicBlock String (Cmd P) P :=
+    { cmds := [], transfer := .jump bodyEntry }
+  let outputBlocks : BasicBlocks String (Cmd P) P :=
     if blockLabel == bodyEntry then accumBlocks ++ bodyBlocks ++ restBlocks
     else accumBlocks ++ [(blockLabel, labelBlock)] ++ bodyBlocks ++ restBlocks
   have hrest : stmtsToBlocks continuation rest exitConts [] gen =
@@ -453,11 +444,11 @@ private theorem scopeBlock (blockLabel : String) (body : List (Stmt P (Cmd P)))
     · subst hlb
       refine ⟨fun i c hc => by simp at hc, fun gd lt lf md htr x hx => ?_,
         fun t ht x hx => .inl (hL ▸ ?_)⟩
-      · simp only [DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at htr
+      · simp only [TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at htr
         rw [← htr.1, LawfulHasBool.tt_getFvars] at hx
         cases hx
-      · simp only [DetTransferCmd.goto_eq_condGoto] at ht
-        rcases mem_targets_condGoto ht with rfl | rfl <;> exact hentb x hx
+      · simp only [TransferCmd.jump_eq_condGoto] at ht
+        rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl <;> exact hentb x hx
     · exact hokb' lb hlb
     · exact hokr' lb hlb
 
@@ -467,7 +458,7 @@ omit [HasFvar P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
 private theorem scopeIteParts {sc : P.Ident → Prop} {accum : List (Cmd P)} {k next : String}
     {thenEntry elseEntry : String} {exitConts : List (Option String × String)}
     {rest thenBranch elseBranch : List (Stmt P (Cmd P))}
-    {restBlocks thenBlocks elseBlocks : DetBlocks String (Cmd P) P}
+    {restBlocks thenBlocks elseBlocks : BasicBlocks String (Cmd P) P}
     {Mr Mt Mf : List (String × (P.Ident → Prop))}
     (hokr : ∀ In : String → P.Ident → Prop, (∀ p ∈ Mr, In p.1 = p.2) →
       (∀ x, In k x → (sc x ∨ x ∈ Cmds.definedVars accum) ∨
@@ -641,15 +632,15 @@ decreasing_by all_goals first | assumption | (simp_wf; omega)
 /-! ## Edges go forward -/
 
 /-- Every edge of the blocks `B` goes to a later block of `B` or to a label of `outs`. -/
-@[expose] def Fwd [HasBool P] (B : DetBlocks String (Cmd P) P) (outs : List String) : Prop :=
-  ∀ (i : Nat) (lb : String × DetBlock String (Cmd P) P), B[i]? = some lb →
+@[expose] def Fwd [HasBool P] (B : BasicBlocks String (Cmd P) P) (outs : List String) : Prop :=
+  ∀ (i : Nat) (lb : String × BasicBlock String (Cmd P) P), B[i]? = some lb →
     ∀ t ∈ lb.2.transfer.targets,
-      (∃ (j : Nat) (lb' : String × DetBlock String (Cmd P) P), i < j ∧ B[j]? = some lb' ∧
+      (∃ (j : Nat) (lb' : String × BasicBlock String (Cmd P) P), i < j ∧ B[j]? = some lb' ∧
         lb'.1 = t) ∨ t ∈ outs
 
 omit [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
 /-- Blocks whose edges go forward, followed by blocks receiving their outgoing edges. -/
-private theorem Fwd.append {X Y : DetBlocks String (Cmd P) P} {oX oY outs : List String}
+private theorem Fwd.append {X Y : BasicBlocks String (Cmd P) P} {oX oY outs : List String}
     (hX : Fwd X oX) (hY : Fwd Y oY) (hXY : ∀ t ∈ oX, t ∈ Y.map Prod.fst ∨ t ∈ outs)
     (hYo : ∀ t ∈ oY, t ∈ outs) : Fwd (X ++ Y) outs := by
   intro i lb hi t ht
@@ -675,7 +666,7 @@ omit [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntO
 /-- The blocks flushed with a jump to `k` have forward edges to their later blocks or `k`
     (`Fwd`), and the entry is one of them or `k`. -/
 private theorem flushGoto_fwd (pfx k : String) (accum : List (Cmd P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (h : flushCmds pfx accum .none k gen = ((entry, blocks), gen')) :
     Fwd blocks [k] ∧ (entry ∈ blocks.map Prod.fst ∨ entry = k) := by
   unfold flushCmds at h
@@ -694,8 +685,8 @@ private theorem flushGoto_fwd (pfx k : String) (accum : List (Cmd P))
     rcases i with _ | i
     · simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
       subst hi
-      simp only [DetTransferCmd.goto_eq_condGoto] at ht
-      rcases mem_targets_condGoto ht with rfl | rfl <;> exact List.mem_singleton_self _
+      simp only [TransferCmd.jump_eq_condGoto] at ht
+      rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl <;> exact List.mem_singleton_self _
     · simp at hi
 
 omit [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
@@ -703,7 +694,7 @@ omit [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntO
     later blocks or those labels (`Fwd`), and the entry is one of them. -/
 private theorem flushCond_fwd (pfx fallback : String) (accum : List (Cmd P))
     (cond : P.Expr) (tl fl : String)
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (h : flushCmds pfx accum (.some (.condGoto cond tl fl .empty)) fallback gen =
       ((entry, blocks), gen')) :
     Fwd blocks [tl, fl] ∧ entry ∈ blocks.map Prod.fst := by
@@ -716,14 +707,14 @@ private theorem flushCond_fwd (pfx fallback : String) (accum : List (Cmd P))
   rcases i with _ | i
   · simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
     subst hi
-    rcases mem_targets_condGoto ht with rfl | rfl <;> simp
+    rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl <;> simp
   · simp at hi
 
 /-- **The edges of a lowered list go forward**: to a later block, to the continuation `k`, or
     to the target of an exit; the entry is a block or one of those labels. -/
 private abbrev FwdSpec (k : String) (ss : List (Stmt P (Cmd P))) : Prop :=
   ∀ (exitConts : List (Option String × String)) (accum : List (Cmd P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P),
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P),
     stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen') →
     Block.noLoops ss = true →
     Block.exitsCoveredByBlocks (coveringLabels exitConts) ss →
@@ -732,7 +723,7 @@ private abbrev FwdSpec (k : String) (ss : List (Stmt P (Cmd P))) : Prop :=
 
 omit [HasFvar P] [HasFvars P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
 /-- `Fwd` is monotone in the outgoing labels. -/
-private theorem Fwd.mono {B : DetBlocks String (Cmd P) P} {o o' : List String} (h : Fwd B o)
+private theorem Fwd.mono {B : BasicBlocks String (Cmd P) P} {o o' : List String} (h : Fwd B o)
     (ho : ∀ t ∈ o, t ∈ o') : Fwd B o' := fun i lb hi t ht =>
   (h i lb hi t ht).imp_right (ho t)
 
@@ -801,13 +792,13 @@ private theorem stmtsToBlocks_fwd (k : String)
       · exact hbl.imp_left fun h => by
           rw [List.map_append, List.mem_append]; exact .inr h
     · subst hblocks
-      have hL : Fwd [((l, { cmds := [], transfer := .goto bodyEntry }) :
-          String × DetBlock String (Cmd P) P)] [bodyEntry] := fun i lb hi t ht => by
+      have hL : Fwd [((l, { cmds := [], transfer := .jump bodyEntry }) :
+          String × BasicBlock String (Cmd P) P)] [bodyEntry] := fun i lb hi t ht => by
         rcases i with _ | i
         · simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
           subst hi
-          simp only [DetTransferCmd.goto_eq_condGoto] at ht
-          rcases mem_targets_condGoto ht with rfl | rfl <;> exact .inr (List.mem_singleton_self _)
+          simp only [TransferCmd.jump_eq_condGoto] at ht
+          rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl <;> exact .inr (List.mem_singleton_self _)
         · simp at hi
       have hLBR := hL.append hBR (fun t ht => by
         rw [List.mem_singleton] at ht; exact ht ▸ hbl) fun _ h => h
@@ -905,13 +896,13 @@ termination_by sizeOf statements
 /-! ## Every name is declared once -/
 
 /-- The names the blocks `B` declare, block by block. -/
-@[expose] def blockDefs [HasFvars P] (B : DetBlocks String (Cmd P) P) : List P.Ident :=
+@[expose] def blockDefs [HasFvars P] (B : BasicBlocks String (Cmd P) P) : List P.Ident :=
   B.flatMap fun lb => Cmds.definedVars lb.2.cmds
 
 omit [HasFvar P] [HasBoolOps P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
 /-- The names a concatenation of block lists declares are those of the first list, then those of
     the second. -/
-@[simp] private theorem blockDefs_append (B₁ B₂ : DetBlocks String (Cmd P) P) :
+@[simp] private theorem blockDefs_append (B₁ B₂ : BasicBlocks String (Cmd P) P) :
     blockDefs (B₁ ++ B₂) = blockDefs B₁ ++ blockDefs B₂ := by
   simp [blockDefs]
 
@@ -935,8 +926,8 @@ private theorem nodup_append_sources [DecidableEq P.Ident] {L₁ L₂ U₁ U₂ 
 omit [HasFvar P] [LawfulHasBool P] [HasIdent P] [HasInt P] [HasIntOps P] in
 /-- The flushed block declares the pending commands' names. -/
 private theorem flush_defs (pfx k : String) (accum : List (Cmd P))
-    (tr? : Option (DetTransferCmd String P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (tr? : Option (TransferCmd String P))
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen')) :
     blockDefs blocks = Cmds.definedVars accum.reverse := by
   unfold flushCmds at h
@@ -967,7 +958,7 @@ private theorem flush_defs (pfx k : String) (accum : List (Cmd P))
     the list declares, or a generated one. -/
 private abbrev DefsSpec [DecidableEq P.Ident] (k : String) (ss : List (Stmt P (Cmd P))) : Prop :=
   ∀ (exitConts : List (Option String × String)) (accum : List (Cmd P))
-    (gen gen' : StringGenState) (entry : String) (blocks : DetBlocks String (Cmd P) P),
+    (gen gen' : StringGenState) (entry : String) (blocks : BasicBlocks String (Cmd P) P),
     stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen') →
     StringGenState.WF gen → Block.noLoops ss = true →
     (Cmds.definedVars accum.reverse ++ Block.initVars ss).Nodup →
@@ -1155,8 +1146,8 @@ private theorem stmtsToBlocks_defs [DecidableEq P.Ident] [LawfulHasIdent P] (k :
       simp only [blockDefs_append]
       exact ⟨hABR, hmem⟩
     · subst hblocks
-      have hL : blockDefs [((l, { cmds := [], transfer := .goto bodyEntry }) :
-          String × DetBlock String (Cmd P) P)] = [] := by simp [blockDefs, Cmds.definedVars]
+      have hL : blockDefs [((l, { cmds := [], transfer := .jump bodyEntry }) :
+          String × BasicBlock String (Cmd P) P)] = [] := by simp [blockDefs, Cmds.definedVars]
       simp only [blockDefs_append, hL, List.append_nil]
       exact ⟨hABR, hmem⟩
   | .ite (.det g) t f md :: rest, h, hnl, hnd, hns =>
@@ -1353,7 +1344,7 @@ theorem stmtsToCFG_structure [DecidableEq P.Ident] [LawfulHasIdent P] [LawfulHas
   let lend := (StringGenState.gen endPrefix StringGenState.emp).1
   let gen0 := (StringGenState.gen endPrefix StringGenState.emp).2
   let r := stmtsToBlocks lend ss ([] : List (Option String × String)) ([] : List (Cmd P)) gen0
-  let bend : String × DetBlock String (Cmd P) P :=
+  let bend : String × BasicBlock String (Cmd P) P :=
     (lend, { cmds := [], transfer := .finish .empty })
   have hcfg : stmtsToCFG ss = { entry := r.1.1, blocks := r.1.2 ++ [bend] } := by
     simp [stmtsToCFG, stmtsToCFGM]; rfl
@@ -1381,13 +1372,13 @@ theorem stmtsToCFG_structure [DecidableEq P.Ident] [LawfulHasIdent P] [LawfulHas
       refine ⟨fun i c h => ?_, fun _ _ _ _ h => ?_, fun t ht => ?_⟩
       · simp [bend] at h
       · simp [bend] at h
-      · simp [bend, DetTransferCmd.targets] at ht
+      · simp [bend, TransferCmd.targets] at ht
   · obtain ⟨hf, -⟩ := stmtsToBlocks_fwd lend ss [] [] gen0 r.2 r.1.1 r.1.2 hr hnl
       (by simpa [coveringLabels] using hcov)
     refine hf.append (oY := []) (fun i lb hi t ht => ?_) (fun t ht => .inl ?_) nofun
     · rcases i with _ | i
       · simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
-        subst hi; simp [bend, DetTransferCmd.targets] at ht
+        subst hi; simp [bend, TransferCmd.targets] at ht
       · simp at hi
     · simp only [List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht
       simp [ht, bend]

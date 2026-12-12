@@ -63,7 +63,7 @@ theorem lookup_frCfg {Γ : UnorderedProgram} {fr : Fr} {t : Label} {blk : IBlock
 
 /-- The handler of a block of the CFG of a frame that catches an exception is the body's. -/
 theorem frCfg_handlerFor {Γ : UnorderedProgram} {b : Body} {t : Label} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {th : Option TypeName} {ty : Lambda.LMonoTy} :
+    {tr : TransferCmd Label Core.Expression} {th : Option TypeName} {ty : Lambda.LMonoTy} :
     IBlock.handlerFor? Γ {
       cmds := cs, transfer := tr, handlers := b.handlers.filter (·.covered.contains t),
       throws := th } ty =
@@ -98,10 +98,11 @@ theorem StepCortex.raised_no_step {Γ EvalCmd s v evs c'} :
     ¬ StepCortex Γ EvalCmd (.raised s v) evs c' := by
   intro h; cases h with | base h => cases h
 
-/-- A configuration whose next step is a control step: not inside a block with a
-command left. -/
+/-- A configuration whose next step is a deterministic control step: not inside a block with a
+command left, and not at a nondeterministic jump. -/
 @[expose] def CConfig.IsControl : CConfig → Prop
   | .inBlock _ _ (_ :: _) _ _ => False
+  | .inBlock _ _ [] (.nondetGoto ..) _ => False
   | _ => True
 
 /-- The control steps are deterministic: from a configuration with no command left to
@@ -205,7 +206,7 @@ theorem StepProc.run_done_iff {Γ E ens ins outs σ₀ c evs ρ} :
 /-- A command that ends normally from a state with no exception steps a block from before it to
 after it. -/
 theorem stepCmd {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
     {evs : Trace Core.Expression} (h : EvalIRCmd Γ s c s₁ evs) (hn : s₁.exn = s.exn)
     (hs : s.exn = none) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr s₁) := by
@@ -248,6 +249,22 @@ theorem stepGoto {Γ : UnorderedProgram}
       (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)) h)
   · exact .base (StepCFGGeneric.goto_true (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
       (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)) h)
+
+/-- A nondeterministic jump goes to the label `b` selects, either way, in a state with no
+exception. -/
+theorem stepNondet {Γ : UnorderedProgram}
+    {E : CState → IRCmd → CState → Trace Core.Expression → Prop} {cfg : CFG Label IBlock}
+    {t lt lf : Label} {md : MD} {s : CState} (b : Bool) (hs : s.exn = none) :
+    StepCortex Γ E (.inBlock cfg t [] (.nondetGoto lt lf md) s) []
+      (.atBlock cfg (if b then lt else lf) s) := by
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
+  dsimp only at hs
+  subst hs
+  cases b
+  · exact .base (StepCFGGeneric.nondet_false (smallStep := cortexConfig)
+      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)))
+  · exact .base (StepCFGGeneric.nondet_true (smallStep := cortexConfig)
+      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)))
 
 /-- `finish` returns, in a state with no exception. -/
 theorem stepFinish {Γ : UnorderedProgram}

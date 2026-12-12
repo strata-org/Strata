@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Imperative.CFG
+public import Strata.DL.Imperative.BasicBlockProps
 import all Strata.DL.Imperative.CFG
 import Strata.Util.ListUtilsProps
 import Strata.Util.HashMapProps
@@ -35,7 +36,6 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `succMap_getD`, `succMap_contains`: the successor map gives each block's targets when the
   labels are distinct, and its keys are the labels of the blocks.
 * `predMap_complete'`: the predecessor map has every edge.
-* `DetTransferCmd.condGoto_targets`: both targets of a conditional jump are among its targets.
 * `succMap_getD_of_mem`, `succMap_contains_iff`: the same, by a block's membership and as an iff
   with `labels`; `predMap_iff`: with unique labels, `predMap` is the reverse of `succMap`.
 * `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it.
@@ -728,19 +728,19 @@ private theorem foldl_insert_getD {β γ : Type} (g : γ → β) (d : β) :
 
 /-- The successor map gives the targets of the block of each label, when labels are
     distinct. -/
-theorem succMap_getD {cfg : CFG String (DetBlock String CmdT P)}
+theorem succMap_getD {cfg : CFG String (BasicBlock String CmdT P)}
     (hnd : (cfg.blocks.map (·.1)).Nodup) (a : String) :
     (CFG.succMap cfg).getD a [] = ((cfg.blocks.lookup a).map (·.transfer.targets)).getD [] := by
   unfold CFG.succMap CFG.succMapWith
-  refine (foldl_insert_getD (fun blk : DetBlock String CmdT P => blk.transfer.targets) [] _ hnd
+  refine (foldl_insert_getD (fun blk : BasicBlock String CmdT P => blk.transfer.targets) [] _ hnd
     ∅ a).trans ?_
   simp
 
 /-- The keys of the successor map are the labels of the blocks. -/
-theorem succMap_contains (cfg : CFG String (DetBlock String CmdT P)) (a : String) :
+theorem succMap_contains (cfg : CFG String (BasicBlock String CmdT P)) (a : String) :
     (CFG.succMap cfg).contains a = (cfg.blocks.lookup a).isSome := by
   unfold CFG.succMap CFG.succMapWith
-  refine (foldl_insert_contains (fun blk : DetBlock String CmdT P => blk.transfer.targets)
+  refine (foldl_insert_contains (fun blk : BasicBlock String CmdT P => blk.transfer.targets)
     _ ∅ a).trans ?_
   simp only [Std.HashMap.contains_empty, Bool.false_or]
   induction cfg.blocks with
@@ -802,25 +802,12 @@ private theorem predLoop_complete {γ : Type} (tg : γ → List String) :
 
 /-- The predecessor map has every edge of the graph: a block is a predecessor of each target of
     its jump. -/
-theorem predMap_complete' {cfg : CFG String (DetBlock String CmdT P)} {a b : String}
-    {blk : DetBlock String CmdT P} (hmem : (a, blk) ∈ cfg.blocks)
+theorem predMap_complete' {cfg : CFG String (BasicBlock String CmdT P)} {a b : String}
+    {blk : BasicBlock String CmdT P} (hmem : (a, blk) ∈ cfg.blocks)
     (hb : b ∈ blk.transfer.targets) : a ∈ (CFG.predMap cfg).getD b [] := by
   unfold CFG.predMap CFG.predMapWith
   simp only [Id.run, List.forIn_pure_yield_eq_foldl, pure_bind, bind_pure]
-  exact predLoop_complete (fun blk : DetBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
-
-/-- Both targets of a conditional jump are among its targets. -/
-theorem _root_.Imperative.DetTransferCmd.condGoto_targets {p : P.Expr} {lt lf : String}
-    {md : MetaData P} :
-    lt ∈ (DetTransferCmd.condGoto p lt lf md).targets ∧
-      lf ∈ (DetTransferCmd.condGoto p lt lf md).targets := by
-  simp only [DetTransferCmd.targets]
-  split
-  · rename_i h
-    have : lt = lf := by simpa using h
-    subst this
-    simp
-  · simp
+  exact predLoop_complete (fun blk : BasicBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
 
 /-! ## The successor and predecessor maps of a CFG -/
 
@@ -834,7 +821,7 @@ private theorem ite_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
   split <;> rfl
 
 /-- `predMap` as two folds: every label gets `[]`, then each edge prepends its source. -/
-private theorem predMap_eq (cfg : CFG String (DetBlock String CmdT P)) :
+private theorem predMap_eq (cfg : CFG String (BasicBlock String CmdT P)) :
     cfg.predMap = cfg.blocks.foldl (fun m lb => lb.2.transfer.targets.foldl
         (fun m s => m.insert s (lb.1 :: m.getD s [])) m)
       (cfg.blocks.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m)
@@ -845,7 +832,7 @@ private theorem predMap_eq (cfg : CFG String (DetBlock String CmdT P)) :
   rfl
 
 /-- The first fold of `predMap_eq`, which only adds empty lists, keeps every lookup empty. -/
-private theorem first_getD : ∀ (L : List (String × DetBlock String CmdT P))
+private theorem first_getD : ∀ (L : List (String × BasicBlock String CmdT P))
     (m : Std.HashMap String (List String)), (∀ x, m.getD x [] = []) → ∀ x,
     (L.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m) m).getD x []
       = [] := by
@@ -891,10 +878,10 @@ private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
         · exact .inr ⟨rfl, h⟩
 
 /-- `predMap` lists, for each label, the blocks that jump to it. -/
-theorem mem_predMap (cfg : CFG String (DetBlock String CmdT P)) (p v : String) :
+theorem mem_predMap (cfg : CFG String (BasicBlock String CmdT P)) (p v : String) :
     p ∈ cfg.predMap.getD v [] ↔ ∃ blk, (p, blk) ∈ cfg.blocks ∧ v ∈ blk.transfer.targets := by
   rw [predMap_eq]
-  suffices ∀ (L : List (String × DetBlock String CmdT P)) (m : Std.HashMap String (List String)),
+  suffices ∀ (L : List (String × BasicBlock String CmdT P)) (m : Std.HashMap String (List String)),
       p ∈ (L.foldl (fun m lb => lb.2.transfer.targets.foldl
         (fun m s => m.insert s (lb.1 :: m.getD s [])) m) m).getD v [] ↔
         p ∈ m.getD v [] ∨ ∃ blk, (p, blk) ∈ L ∧ v ∈ blk.transfer.targets by
@@ -919,15 +906,15 @@ theorem mem_predMap (cfg : CFG String (DetBlock String CmdT P)) (p v : String) :
         · exact .inr ⟨blk, hb, hv⟩
 
 /-- With unique labels, `succMap` gives each block's targets. -/
-theorem succMap_getD_of_mem (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
-    {l : String} {blk : DetBlock String CmdT P} (h : (l, blk) ∈ cfg.blocks) :
+theorem succMap_getD_of_mem (cfg : CFG String (BasicBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+    {l : String} {blk : BasicBlock String CmdT P} (h : (l, blk) ∈ cfg.blocks) :
     cfg.succMap.getD l [] = blk.transfer.targets := by
   unfold labels at hnd
   rw [succMap_getD hnd, List.lookup_of_mem_nodup _ hnd _ _ h]
   rfl
 
 /-- The keys of `succMap` are the labels. -/
-theorem succMap_contains_iff (cfg : CFG String (DetBlock String CmdT P)) (l : String) :
+theorem succMap_contains_iff (cfg : CFG String (BasicBlock String CmdT P)) (l : String) :
     cfg.succMap.contains l = true ↔ l ∈ cfg.labels := by
   rw [succMap_contains, List.lookup_isSome_iff]
   unfold labels
@@ -936,7 +923,7 @@ theorem succMap_contains_iff (cfg : CFG String (DetBlock String CmdT P)) (l : St
   · intro h; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h; exact ⟨p, hp, beq_self_eq_true _⟩
 
 /-- With unique labels, `predMap` is the reverse of `succMap`. -/
-theorem predMap_iff (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+theorem predMap_iff (cfg : CFG String (BasicBlock String CmdT P)) (hnd : cfg.labels.Nodup)
     (p v : String) : p ∈ cfg.predMap.getD v [] ↔ Edge cfg.succMap p v := by
   rw [mem_predMap]
   unfold Edge

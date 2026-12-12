@@ -504,7 +504,9 @@ private theorem oracleCmdAt_followsG {F : P.Factory}
           have hijk := hs i j k hi hj hk
           simp only [stepInterp_stmt_cmd, callStepOf] at hijk
           simp [hijk, IConfig.getEnv])
-        hMono
+        hMono (R := fun _ _ _ _ => True)
+        (fun σ b o st hσ _ hp => hf.jump σ b o st hσ
+          (by cases b <;> simp [(hbool _ _).1, (hbool _ _).2]) hp)
         (x1 := .atBlock gr gr.entry ⟨.ofStore er, InterpLang.rfactory F⟩)
         (y := (.terminal ρEnd, o')) ⟨(by simpa [ICFGConfig.env] using hder), rfl⟩ (hx ▸ hbody)
         trivial (hq2 hq) s1 p1
@@ -1028,14 +1030,16 @@ private theorem OracleStepE.imp {E E' : OracleCmdRel P}
 
 omit [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] [HasOldIdent P] in
 /-- The oracle-reading CFG step relation is monotone in its command relation. -/
-private theorem OracleCFGStepE.imp {E E' : OracleCmdRel P}
+private theorem OracleCFGStepE.imp {R : ChoiceRecord P} {E E' : OracleCmdRel P}
     (h : ∀ f σ c σ' evs o o', E f σ c σ' evs o o' → E' f σ c σ' evs o o') :
     ∀ {x : CFGConfig String (CmdExt P) P × List P.Val} {evs y},
-      OracleCFGStepE E x evs y → OracleCFGStepE E' x evs y := by
+      OracleCFGStepE R E x evs y → OracleCFGStepE R E' x evs y := by
   intro _ _ _ h'
   cases h' with
   | step_cmd he => exact .step_cmd (h _ _ _ _ _ _ _ he)
   | step_admin hs => exact .step_admin hs
+  | nondet_true hR => exact .nondet_true hR
+  | nondet_false hR => exact .nondet_false hR
 
 omit [DecidableEq P.Expr] in
 /-- The oracle-reading command relation grows with the call-nesting height: a derivation whose
@@ -1134,16 +1138,18 @@ private theorem oracleCFG_of_star
     {c c' : CFGConfig String (CmdExt P) P} {evs : List (Event P)}
     (h : StepCFGStarE P E c evs c') :
     ∃ cs n, ∀ rest,
-      ReflTransTrace (OracleCFGStepE (OracleCmdAt π n)) (c, cs ++ rest) evs (c', rest) := by
+      ReflTransTrace (OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n)) (c, cs ++ rest) evs (c', rest) := by
   induction h with
   | refl => exact ⟨[], 0, fun _ => .refl _⟩
   | step x e y _ _ hs _ ih =>
     obtain ⟨a, n, ha⟩ : ∃ cs n, ∀ rest,
-        OracleCFGStepE (OracleCmdAt π n) (x, cs ++ rest) e (y, rest) := by
+        OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n) (x, cs ++ rest) e (y, rest) := by
       cases hs with
       | step_cmd h =>
         obtain ⟨cs, n, H⟩ := hE _ _ _ _ _ h
         exact ⟨cs, n, fun r => .step_cmd (H r)⟩
+      | nondet_true => exact ⟨[_], 0, fun _ => .nondet_true trivial⟩
+      | nondet_false => exact ⟨[_], 0, fun _ => .nondet_false trivial⟩
       | _ =>
         refine ⟨[], 0, fun _ => .step_admin ?_⟩
         first
@@ -1277,23 +1283,32 @@ omit [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] [HasOld
     deterministic (`CFGConfig.allCmds`) leaves the oracle alone and ends in a configuration whose
     remaining commands are deterministic, given that the deterministic `E`-commands leave the oracle alone
     (`harm`). -/
-private theorem oracleCFG_det {E : OracleCmdRel P}
+private theorem oracleCFG_det {R : ChoiceRecord P} {E : OracleCmdRel P}
     (harm : ∀ f σ c σ' evs o o', E f σ c σ' evs o o' → CmdExtDeterministic c = true → o' = o)
     {x y : CFGConfig String (CmdExt P) P × List P.Val} {evs : List (Event P)}
-    (h : ReflTransTrace (OracleCFGStepE E) x evs y) :
-    x.1.allCmds CmdExtDeterministic → y.2 = x.2 ∧ y.1.allCmds CmdExtDeterministic := by
+    (h : ReflTransTrace (OracleCFGStepE R E) x evs y) :
+    x.1.allCmds CmdExtDeterministic ∧ x.1.noNondetJumps →
+      y.2 = x.2 ∧ y.1.allCmds CmdExtDeterministic ∧ y.1.noNondetJumps := by
   induction h with
   | refl => exact fun h => ⟨rfl, h⟩
   | step _ _ _ _ _ hs _ ih =>
-    intro hr
+    intro ⟨hr, hnj⟩
     cases hs with
     | step_cmd he =>
       simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
       obtain rfl := harm _ _ _ _ _ _ _ he hr.2.1
-      exact ih ⟨hr.1, hr.2.2⟩
+      exact ih ⟨⟨hr.1, hr.2.2⟩, hnj⟩
+    | nondet_true _ => exact absurd rfl (hnj.2 _ _ _)
+    | nondet_false _ => exact absurd rfl (hnj.2 _ _ _)
     | step_admin hs =>
       apply ih
-      cases hs <;> grind [CFGConfig.allCmds, CFG.allCmds]
+      cases hs
+      case fetch =>
+        exact ⟨by grind [CFGConfig.allCmds, CFG.allCmds], hnj, hnj _ _ ‹List.lookup _ _ = some _›⟩
+      all_goals first
+        | exact ⟨hr.1, hnj.1⟩
+        | exact ⟨trivial, trivial⟩
+        | grind [CFGConfig.allCmds, CFG.allCmds]
 
 omit [DecidableEq P.Expr] in
 /-- **A deterministic program's runs resolve no choice**: if neither the statements still to be

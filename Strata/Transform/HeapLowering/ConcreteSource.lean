@@ -103,23 +103,15 @@ private def assemble (client : Program) : Except Strata.Message Program := do
     throw (Strata.Message.fromString s!"heap source: duplicate name {n}")
   return out
 
-/-- Core's normal pre-typecheck preparation lifts choice locals out of cyclic CFGs.
-    Validate the same program a verifier will type check, retaining the source CFG. -/
-def typeCheckWithChoices (p : Program) (moreFns : Lambda.Factory CoreLParams) :
+/-- Type check `p` as a verifier will, retaining the source CFG. -/
+def typeCheckProgram (p : Program) (moreFns : Lambda.Factory CoreLParams) :
     Except Strata.Message Program :=
-  let ds := p.decls.map fun d => match d with
-    | .proc q md => match q.body with
-      | .cfg g origin =>
-        if (CFG.cycleLabelsWith g.succMap [g.entry]).isEmpty then d
-        else .proc { q with body := .cfg (Core.CFGLoopElim.hoistNondetChoices g) origin } md
-      | _ => d
-    | _ => d
-  (Core.typeCheck .quiet { p with decls := ds } (moreFns := moreFns)).mapError fun err =>
+  (Core.typeCheck .quiet p (moreFns := moreFns)).mapError fun err =>
     { err with message := s!"❌ Type checking error.\n{err.message}" }
 
 private def checkClient (client : Program) (moreFns : Lambda.Factory CoreLParams) :
     Except Strata.Message Unit := do
-  let surface ← typeCheckWithChoices { decls := publicApiDecls ++ client.decls } moreFns
+  let surface ← typeCheckProgram { decls := publicApiDecls ++ client.decls } moreFns
   unless surface.decls.length == publicApiDecls.length + client.decls.length do
     throw (Strata.Message.fromString
       "heap source: internal: type checking changed the number of declarations")
@@ -165,7 +157,7 @@ def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Fac
     -- The source keeps client field types as written, but Core expands payload aliases
     -- in the generated row and accessors. Compare against that checked form as well.
     let schemaDecls := pre ++ ds.take cut
-    let checked ← (typeCheckWithChoices { decls := schemaDecls ++ block } moreFns).mapError toString
+    let checked ← (typeCheckProgram { decls := schemaDecls ++ block } moreFns).mapError toString
     unless checked.decls.length == schemaDecls.length + block.length do throw failMsg
     unless startsWithDecls (ds.drop cut) (checked.decls.drop schemaDecls.length) do throw failMsg
   let own := ds.take cut ++ ds.drop (cut + block.length)

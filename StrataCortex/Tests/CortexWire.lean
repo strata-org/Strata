@@ -1172,7 +1172,7 @@ meta def routeOps (p : Wire.Program) (name : String) : IO Unit := do
     if let .procedure pr := d then
       if pr.name == name then
         for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
-          let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+          let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ blk.transfer.guards
           for (o, ty) in exprs.flatMap annotatedOps do
             let ty := match ty with | some t => toString (Std.format t) | none => "none"
             IO.println s!"{o} : {ty}"
@@ -1235,7 +1235,7 @@ meta def sourceAnnotations (p : Wire.Program) (name : String) : IO Unit := do
   for pr in q.procedures do
     if pr.name == name then
       for (_, blk) in (pr.body.map (·.cfg.blocks)).getD [] do
-        let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+        let exprs := blk.cmds.flatMap LowerGlobals.cmdExprs ++ blk.transfer.guards
         for (o, ty) in exprs.flatMap annotatedNames do
           let ty := match ty with | some t => toString (Std.format t) | none => "none"
           IO.println s!"{o} : {ty}"

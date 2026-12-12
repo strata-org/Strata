@@ -330,6 +330,10 @@ theorem CFGWellTypedWith.renameOpNodes {g : CoreIdent → Option LMonoTy → Cor
         exact .condGoto _ lt lf md (hp.renameOpNodes hD (hguard t b hb p lt lf md hbt)) hlt hlf
           hextT hextF
     | finish md => exact .finish md
+    | nondetGoto lt lf md =>
+      rw [hbt] at htr
+      cases htr with
+      | nondetGoto _ _ _ hlt hlf hextT hextF => exact .nondetGoto lt lf md hlt hlf hextT hextF
   · simpa [DetCFG.mapCmdsGuards, List.map_map, Function.comp_def] using h.labelsNodup
   · rcases h.scopesBounded t ht x ty hx with hts | hd
     · exact .inl hts
@@ -341,10 +345,11 @@ theorem CFGWellTypedWith.renameOpNodes {g : CoreIdent → Option LMonoTy → Cor
     cases hbt : b.transfer with
     | condGoto p0 lt0 lf0 md0 =>
       rw [hbt] at htr
-      simp only [DetTransferCmd.mapGuard, DetTransferCmd.condGoto.injEq] at htr
+      simp only [TransferCmd.mapGuard_condGoto, TransferCmd.condGoto.injEq] at htr
       obtain ⟨rfl, rfl, rfl, rfl⟩ := htr
       exact (hg p0 lt0 lf0 md0 hbt).renameOpNodes hD (hguard t b hb p0 lt0 lf0 md0 hbt)
     | finish md0 => rw [hbt] at htr; cases htr
+    | nondetGoto lt0 lf0 md0 => rw [hbt] at htr; simp [TransferCmd.mapGuard] at htr
   · rw [hlk] at hb'
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
     simp only [MetaData.loopInvariantValues_mapExprs, List.mem_map] at he

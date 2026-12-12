@@ -92,10 +92,11 @@ related by `ExprRel`. -/
 
 /-- Two transfers of the same shape and targets, with conditions related by `ExprRel`. -/
 @[expose] def TransRel (Γ : UnorderedProgram) :
-    DetTransferCmd Label Core.Expression → DetTransferCmd Label Core.Expression → Prop
+    TransferCmd Label Core.Expression → TransferCmd Label Core.Expression → Prop
   | .condGoto c lt lf md, .condGoto c' lt' lf' md' =>
     lt' = lt ∧ lf' = lf ∧ md' = md ∧ ExprRel Γ c c'
   | .finish md, .finish md' => md' = md
+  | .nondetGoto lt lf md, .nondetGoto lt' lf' md' => lt' = lt ∧ lf' = lf ∧ md' = md
   | _, _ => False
 
 /-- Two labelled blocks with the same label, related commands and related transfers. -/

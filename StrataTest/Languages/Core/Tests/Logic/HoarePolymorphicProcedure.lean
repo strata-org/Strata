@@ -189,7 +189,7 @@ private def cmdMdOf (n : String) : MetaData Core.Expression :=
 
 /-- The commands and transfer of the entry block of the CFG body of the procedure `n`. -/
 private def entryBlockOf (n : String) :
-    Option (List Core.Command × Imperative.DetTransferCmd String Core.Expression) :=
+    Option (List Core.Command × Imperative.TransferCmd String Core.Expression) :=
   match (procOf polyAST n).body with
   | .cfg c _ => (c.blocks.lookup "entry").map fun b => (b.cmds, b.transfer)
   | .structured _ _ => none

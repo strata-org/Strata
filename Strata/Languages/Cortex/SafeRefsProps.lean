@@ -1162,7 +1162,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_4 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_5 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_6 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     h hs hn)
   · rintro s c s' evs hev hw - ⟨hf, hs, hc⟩ hn
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
@@ -1255,6 +1255,8 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     exact ⟨hs', .of hg rfl rfl⟩
   · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
   · exact fun _ hs _ => ⟨hs, .of .refl rfl rfl⟩
+  · exact fun hs _ => ⟨hs, .of .refl rfl rfl⟩
+  · exact fun hs _ => ⟨hs, .of .refl rfl rfl⟩
   · exact fun hs _ => ⟨hs, .of .refl rfl rfl⟩
 
 /-- **Every reference is `Null` or allocated.** In every configuration that a Cortex run reaches

@@ -522,7 +522,7 @@ theorem cmds_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
 theorem lowered_blocks {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
     ∃ blocks, b' = Body.mk (CFG.mk b'.cfg.entry ((b'.cfg.entry, BasicBlock.mk (entryDecls Γ refIns b)
-        (.goto b.cfg.entry) .empty) :: blocks)) b.handlers b.isOpaque b.invariants ∧
+        (.jump b.cfg.entry) .empty) :: blocks)) b.handlers b.isOpaque b.invariants ∧
       List.Rel₂ (fun (lb lb' : Label × LBlock) => lb'.1 = lb.1 ∧ ∃ css,
         List.Rel₂ (fun c l => lowerCmd Γ (bodyRefVars Γ refPars b) c = .ok l) lb.2.cmds css ∧
         lb'.2 = { lb.2 with cmds := css.flatten }) b.cfg.blocks blocks := by
@@ -559,7 +559,7 @@ theorem lowerBody_inj {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ)
   injection hhd with _ hblk
   injection hblk with hdec htr
   clear hdec
-  simp only [DetTransferCmd.goto_eq_condGoto] at htr
+  simp only [TransferCmd.jump_eq_condGoto] at htr
   injection htr with _ he'
   simp only at he' hhs hop hiv htl
   subst he' hhs hop hiv htl

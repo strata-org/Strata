@@ -397,6 +397,10 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
       cases htr with
       | condGoto _ _ _ _ hp hlt hlf hextT hextF =>
         exact .condGoto p lt lf md (hexpr _ _ hp) hlt hlf hextT hextF
+    | nondetGoto lt lf md =>
+      rw [hbt] at htr
+      cases htr with
+      | nondetGoto _ _ _ hlt hlf hextT hextF => exact .nondetGoto lt lf md hlt hlf hextT hextF
   labelsNodup := h.labelsNodup
   scopesBounded := h.scopesBounded
   othersTyped t b ht hb := by
@@ -420,7 +424,7 @@ theorem DetCFG.jump_congr {g g' : DetCFG}
       (h.blocks.map (fun lb => (lb.1, lb.2.transfer.targets))).lookup u = some ts ∧ v ∈ ts := by
     intro h u v
     rw [List.lookup_map_snd_map
-      (fun _ (b : Imperative.DetBlock String Command Expression) => b.transfer.targets)]
+      (fun _ (b : Imperative.BasicBlock String Command Expression) => b.transfer.targets)]
     unfold Imperative.CFG.Jump
     constructor
     · rintro ⟨b, hb, hv⟩
@@ -1449,7 +1453,7 @@ theorem CmdExtsWellTyped.mem_typed {C : LContext CoreLParams} {P : Program}
 theorem CFGWellTypedWith.block_typed {P : Program} {C : LContext CoreLParams}
     {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
     (h : CFGWellTypedWith P C ts g R Γ) {t : String}
-    {b : Imperative.DetBlock String Command Expression} (hb : g.blocks.lookup t = some b) :
+    {b : Imperative.BasicBlock String Command Expression} (hb : g.blocks.lookup t = some b) :
     ∃ ta tb, CmdExtsWellTyped C P ta b.cmds tb ∧
       ∀ p lt lf md, b.transfer = .condGoto p lt lf md → ExprWellTyped C tb p .bool := by
   by_cases ht : R t
@@ -1672,7 +1676,7 @@ theorem CmdExtsWellTyped.vars {C : LContext CoreLParams} {P : Program} :
 
 /-- A labeled block of a graph with distinct labels is the block its label looks up. -/
 private theorem lookup_of_mem {g : DetCFG} (hnd : (g.blocks.map (·.1)).Nodup)
-    {lb : String × DetBlock String Command Expression} (hlb : lb ∈ g.blocks) :
+    {lb : String × BasicBlock String Command Expression} (hlb : lb ∈ g.blocks) :
     g.blocks.lookup lb.1 = some lb.2 :=
   List.lookup_of_mem_nodup _ hnd _ _ hlb
 
@@ -1760,6 +1764,7 @@ theorem CFGWellTypedWith.vars_in_scope {P : Program} {C : LContext CoreLParams}
       · -- A variable the guard reads.
         cases htr : lb.2.transfer with
         | finish md => rw [htr] at hguardx; simp at hguardx
+        | nondetGoto lt lf md => rw [htr] at hguardx; simp at hguardx
         | condGoto p lt lf md =>
           rw [htr] at hguardx
           exact hend x ((hguard p lt lf md htr).getFvars_inScope x hguardx) hnd

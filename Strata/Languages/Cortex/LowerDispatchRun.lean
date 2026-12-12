@@ -50,10 +50,10 @@ public section
 
 /-- The checks after the commands of a block with the transfer `tr` in the frame `fr`: the checks
 of a normal return in a block that ends the procedure. -/
-@[expose] def exitsOf (fr : Fr) (tr : DetTransferCmd Label Core.Expression) : List IRCmd :=
+@[expose] def exitsOf (fr : Fr) (tr : TransferCmd Label Core.Expression) : List IRCmd :=
   match tr with
   | .finish _ => fr.exits.map .cmd
-  | .condGoto .. => []
+  | .goto .. => []
 
 /-- The commands a block runs: its commands with their checks, then the checks of a normal
 return. -/
@@ -97,8 +97,8 @@ it runs a virtual call that tests no target by the type test and the call of the
 procedure, and one that tests targets by the chain of its tests. Every label of the output
 routes exceptions as `l` does in the input. -/
 inductive RR (Γ : UnorderedProgram) (k : Bool) (fr fr' : Fr) (l : Label)
-    (tr : DetTransferCmd Label Core.Expression) :
-    List IRCmd → Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop where
+    (tr : TransferCmd Label Core.Expression) :
+    List IRCmd → Label → List IRCmd → TransferCmd Label Core.Expression → Prop where
   | fin {t} : CovEq (Cx Γ) fr.body fr'.body l t → RR Γ k fr fr' l tr [] t [] tr
   | same {c cs t cs' tr'} : CovEq (Cx Γ) fr.body fr'.body l t → NoTest c →
       c.isVirtualCall = false → RR Γ k fr fr' l tr cs t cs' tr' →
@@ -106,7 +106,7 @@ inductive RR (Γ : UnorderedProgram) (k : Bool) (fr fr' : Fr) (l : Label)
   | jump {cs t j bj} : CovEq (Cx Γ) fr.body fr'.body l t →
       fr'.body.cfg.blocks.lookup j = some bj →
       RR Γ k fr fr' l tr cs j (fr'.blockCmds (Cx' Γ) bj) bj.transfer →
-      RR Γ k fr fr' l tr cs t [] (.goto j)
+      RR Γ k fr fr' l tr cs t [] (.jump j)
   | inl {lhs owner meth args md cs t cs' tr'} : CovEq (Cx Γ) fr.body fr'.body l t → k = true →
       VCOK Γ lhs owner meth args → tested Γ owner meth = [] →
       (∀ c ∈ preOf Γ owner meth args md, NoTest c) →
@@ -127,7 +127,7 @@ inductive RR (Γ : UnorderedProgram) (k : Bool) (fr fr' : Fr) (l : Label)
       RR Γ k fr fr' l tr cs join (fr'.blockCmds (Cx' Γ) bj) bj.transfer →
       RR Γ k fr fr' l tr
         (.virtualCall lhs owner meth args md :: (postOf Γ fr.vars lhs owner meth md ++ cs))
-        t [] (.goto first)
+        t [] (.jump first)
 
 /-- The output's frame `fr'` runs the lowering of the body of the input's frame `fr`, with the
 test variable declared when `k`: the same `throws` clause, constrained variables and checks of a
@@ -183,14 +183,14 @@ theorem step_one' {c c' : CConfig} {evs : Trace Core.Expression} (h : Step' Γ c
 
 /-- The output takes a jump, from a state that records no exception. -/
 theorem jump_step {cfg : CFG Label IBlock} {t j : Label} {s' : CState} (hs : s'.exn = none) :
-    Step' Γ (.inBlock cfg t [] (.goto j) s') [] (.atBlock cfg j s') :=
+    Step' Γ (.inBlock cfg t [] (.jump j) s') [] (.atBlock cfg j s') :=
   stepGoto (b := true) ((Core.coreEvaluator_WellFormedSemanticEvalVal _).eval_tt _) hs
 
 /-- The output takes a jump and fetches the block it jumps to, from a state that records no
 exception. -/
 theorem jump_steps {fr' : Fr} {t j : Label} {bj : LBlock} {s' : CState}
     (h : fr'.body.cfg.blocks.lookup j = some bj) (hs : s'.exn = none) :
-    ReflTransTrace (Step' Γ) (.inBlock (fr'.cfg (Cx' Γ)) t [] (.goto j) s') []
+    ReflTransTrace (Step' Γ) (.inBlock (fr'.cfg (Cx' Γ)) t [] (.jump j) s') []
       (.inBlock (fr'.cfg (Cx' Γ)) j (fr'.blockCmds (Cx' Γ) bj) bj.transfer s') :=
   .step _ [] _ [] _ (jump_step hs)
     (step_one' (stepFetch ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, h, rfl⟩) hs))
@@ -200,7 +200,7 @@ their events in the input: assertions, from related states, of conditions that d
 test variable, each in the store of its state with `$heap` bound to the heap when it reads
 `$heap` (`stateCheckEvents`). -/
 theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
-    {tr : DetTransferCmd Label Core.Expression} {s s' : CState} (hst : StRel k s s')
+    {tr : TransferCmd Label Core.Expression} {s s' : CState} (hst : StRel k s s')
     (hs : s'.exn = none) :
     ∀ (cs : List (Cmd Core.Expression)) (rest : List IRCmd),
       (∀ c ∈ cs, ∃ l e md, c = .assert l e md) → (∀ c ∈ cs, NoTest (.cmd c)) →
@@ -278,7 +278,7 @@ theorem checkedCmd_test {Γc : UnorderedProgram} {vars : List (String × String)
 /-- The output's test of the receiver of a virtual call against `d`, from a state that records no
 exception, writes whether the receiver's class is a subtype of `d` to the test variable. -/
 theorem test_step {k : Bool} {cfg : CFG Label IBlock} {t : Label} {rest : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s' : CState} (hst : StRel k s s')
+    {tr : TransferCmd Label Core.Expression} {s s' : CState} (hst : StRel k s s')
     (hs : s'.exn = none)
     (hk : k = true) {d : TypeName} {r : Expr} {rs : List Expr} {md : MD} {v : SemValue}
     {cl : LMonoTy} (hr : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) r, x ≠ testId)
@@ -301,8 +301,8 @@ theorem test_step {k : Bool} {cfg : CFG Label IBlock} {t : Label} {rest : List I
 
 /-- Checks that do not name the test variable and are no virtual calls, put in front of related
 commands, are related. -/
-theorem RR.sames {k : Bool} {fr fr' : Fr} {l : Label} {tr : DetTransferCmd Label Core.Expression}
-    {t : Label} {cs cs' : List IRCmd} {tr' : DetTransferCmd Label Core.Expression}
+theorem RR.sames {k : Bool} {fr fr' : Fr} {l : Label} {tr : TransferCmd Label Core.Expression}
+    {t : Label} {cs cs' : List IRCmd} {tr' : TransferCmd Label Core.Expression}
     (hcov : CovEq (Cx Γ) fr.body fr'.body l t) (h : RR Γ k fr fr' l tr cs t cs' tr') :
     ∀ (pre : List IRCmd), (∀ c ∈ pre, NoTest c ∧ c.isVirtualCall = false) →
       RR Γ k fr fr' l tr (pre ++ cs) t (pre ++ cs') tr'
@@ -329,7 +329,7 @@ theorem chain_walk {k : Bool} {fr fr' : Fr} {l : Label} {lhs : List Core.Express
         StRel k s s'' ∧ CovEq (Cx Γ) fr.body fr'.body l yes ∧
         LookIn fr'.body.cfg.blocks yes
           [.call lhs (((ds.find? fun dq => (Cx Γ).isSubtypeTy cl (.tcons dq.1 [])).map
-            (·.2)).getD (implName owner meth)) (r :: rs) md] (.goto join) := by
+            (·.2)).getD (implName owner meth)) (r :: rs) md] (.jump join) := by
   intro first ds hch
   induction hch with
   | nil hb ho => exact fun _ s' hst => ⟨_, s', .refl _, hst, ho, hb⟩
@@ -406,8 +406,8 @@ command that it runs, from a state that records no exception, to a state related
 after `c`, at a label of a block of its body that routes exceptions as the input's, with related
 remaining commands. -/
 theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
-    {tr : DetTransferCmd Label Core.Expression} {c : IRCmd} {cs : List IRCmd} {t' : Label}
-    {cs' : List IRCmd} {tr' : DetTransferCmd Label Core.Expression}
+    {tr : TransferCmd Label Core.Expression} {c : IRCmd} {cs : List IRCmd} {t' : Label}
+    {cs' : List IRCmd} {tr' : TransferCmd Label Core.Expression}
     (hrr : RR Γ k fr fr' l tr (c :: cs) t' cs' tr')
     (hsome : (fr'.body.cfg.blocks.lookup t').isSome) {s s₁ : CState}
     {evs : Trace Core.Expression} (ih : CmdGoal Γ s c s₁ evs) (hs : s.exn = none) {s' : CState}
@@ -481,25 +481,25 @@ theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
           .call lhs ((Cx Γ).dispatch owner meth cl) (r :: rs) md ::
           postOf Γ fr.vars lhs owner meth md := by
       rw [blockCmds_eq, hcy', hty]
-      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, exitsOf, DetTransferCmd.goto,
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, exitsOf, TransferCmd.jump,
         checkedCmd_eq,
         checkedCmd, hfr.vars, hpre', hpost', preOf, postOf, List.append_assoc,
         List.singleton_append]
     have hfetch : Step' Γ (.atBlock (fr'.cfg (Cx' Γ)) yes s'') []
         (.inBlock (fr'.cfg (Cx' Γ)) yes (preOf Γ owner meth (r :: rs) md ++
           .call lhs ((Cx Γ).dispatch owner meth cl) (r :: rs) md ::
-          postOf Γ fr.vars lhs owner meth md) (.goto join) s'') := by
+          postOf Γ fr.vars lhs owner meth md) (.jump join) s'') := by
       have h := stepFetch (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ))
         ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, hly, rfl⟩) hs''
       dsimp only at h
       rwa [hcmds, hty] at h
     obtain ⟨evsp, hrp, hrelp⟩ := checks_run (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := yes)
-      (tr := .goto join) hst'' hs'' (callPreChecks (Cx Γ) (implName owner meth) (r :: rs) md)
+      (tr := .jump join) hst'' hs'' (callPreChecks (Cx Γ) (implName owner meth) (r :: rs) md)
       (.call lhs ((Cx Γ).dispatch owner meth cl) (r :: rs) md ::
         postOf Γ fr.vars lhs owner meth md)
       (fun c h => callPreChecks_assert h) (fun c h => hpre _ (List.mem_map_of_mem h))
     obtain ⟨s₁', evs₁', hcall', hrel₁, hst'⟩ := hcall k _ hvc.lhs hvc.args hst''
-    refine ⟨yes, _, _, .goto join, _, [] ++ ([] ++ evsp), s₁', evs₁',
+    refine ⟨yes, _, _, .jump join, _, [] ++ ([] ++ evsp), s₁', evs₁',
       .step _ _ _ _ _ (jump_step hs') (.trans _ hw (.step _ _ _ _ _ hfetch hrp)), .call hcall',
       ?_, hst', hst''.factory, hs'', by rw [hly]; rfl, hcy, rfl, ?_, ?_⟩
     · simpa [List.append_assoc] using hrelp.append hrel₁
@@ -538,7 +538,7 @@ theorem fetch_goal {cfg : CFG Label IBlock} {t : Label} {s : CState} {blk : IBlo
 /-- A command step of the input in a block, to a state that records no exception, is simulated,
 when the command is (`CmdGoal`). -/
 theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
+    {tr : TransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
     (hr : r.exn = none) (ih : CmdGoal Γ s c r evs) :
     CfgGoal Γ (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
   intro k fr fr' hfr hn c' hrel
@@ -551,8 +551,8 @@ theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List
 
 /-- The output reaches, from a state that records no exception, the end of the commands of a
 block whose input commands are done. -/
-theorem rr_nil {k : Bool} {fr fr' : Fr} {l : Label} {tr : DetTransferCmd Label Core.Expression}
-    {t : Label} {cs : List IRCmd} {tr' : DetTransferCmd Label Core.Expression}
+theorem rr_nil {k : Bool} {fr fr' : Fr} {l : Label} {tr : TransferCmd Label Core.Expression}
+    {t : Label} {cs : List IRCmd} {tr' : TransferCmd Label Core.Expression}
     (h : RR Γ k fr fr' l tr [] t cs tr') {s' : CState} (hs : s'.exn = none) :
     ∃ t'', ReflTransTrace (Step' Γ) (.inBlock (fr'.cfg (Cx' Γ)) t cs tr' s') []
       (.inBlock (fr'.cfg (Cx' Γ)) t'' [] tr s') := by
@@ -570,9 +570,9 @@ theorem rr_nil {k : Bool} {fr fr' : Fr} {l : Label} {tr : DetTransferCmd Label C
 block of the output's body: the output reaches, from a state that records no exception, the same
 command, through jumps and without events, at a label of a block of its body, with related
 remaining commands. -/
-theorem rr_head {k : Bool} {fr fr' : Fr} {l : Label} {tr : DetTransferCmd Label Core.Expression}
+theorem rr_head {k : Bool} {fr fr' : Fr} {l : Label} {tr : TransferCmd Label Core.Expression}
     {c : IRCmd} {cs : List IRCmd} {t : Label} {cs' : List IRCmd}
-    {tr' : DetTransferCmd Label Core.Expression} (h : RR Γ k fr fr' l tr (c :: cs) t cs' tr')
+    {tr' : TransferCmd Label Core.Expression} (h : RR Γ k fr fr' l tr (c :: cs) t cs' tr')
     (hsome : (fr'.body.cfg.blocks.lookup t).isSome) (hnv : c.isVirtualCall = false) {s' : CState}
     (hs : s'.exn = none) :
     ∃ t'' cs'' tr'', ReflTransTrace (Step' Γ) (.inBlock (fr'.cfg (Cx' Γ)) t cs' tr' s') []
@@ -597,7 +597,7 @@ theorem rr_head {k : Bool} {fr fr' : Fr} {l : Label} {tr : DetTransferCmd Label 
 /-- An unwrap of a null reference of the input is simulated: the output runs the same call, which
 writes the same value to the same target. -/
 theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident}
-    {args : List Expr} {md : MD} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression}
+    {args : List Expr} {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression}
     {s : CState} {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
     (hfp : (Cx Γ).findProcedure? nullableValueName = some p) (hpi : p.inputs = [(x, ty)])
@@ -655,6 +655,20 @@ theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf l : Lab
   subst hl
   exact ⟨_, [], ReflTransTrace.trans _ hr (step_one' hgo), .nil, rfl, s', .refl _, hst⟩
 
+/-- A nondeterministic jump of the input is simulated. -/
+theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf l : Label} {md : MetaData Core.Expression}
+    {s : CState} (v : Bool) (hl : l = if v then lt else lf) :
+    CfgGoal Γ (.inBlock cfg t [] (.nondetGoto lt lf md) s) [] (.atBlock cfg l s) := by
+  intro k fr fr' hfr hn c' hrel
+  rcases c' with _ | ⟨cfg₁, t₁, cs₁, tr₁, s'⟩ | _ | _ <;> simp only [CfgRel] at hrel
+  obtain ⟨rfl, rfl, hst, -, hrr, -⟩ := hrel
+  have hs' : s'.exn = none := hst.exn.trans hn
+  obtain ⟨t'', hr⟩ := rr_nil hrr hs'
+  have hgo := stepNondet (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ)) (cfg := fr'.cfg (Cx' Γ)) (t := t'')
+    (lt := lt) (lf := lf) (md := md) v hs'
+  subst hl
+  exact ⟨_, [], ReflTransTrace.trans _ hr (step_one' hgo), .nil, rfl, s', .refl _, hst⟩
+
 /-- A `finish` of the input is simulated. -/
 theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MetaData Core.Expression}
     {s : CState} : CfgGoal Γ (.inBlock cfg t [] (.finish md) s) [] (.returned s) := by
@@ -684,7 +698,7 @@ private theorem handler_rel {fr fr' : Fr} {l t'' : Label}
 /-- An exception of the input caught by a handler is simulated, when its command is
 (`CmdGoal`). -/
 theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {h : Handler} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? (Cx Γ) ty = some h)
@@ -724,7 +738,7 @@ private theorem handler_none {fr fr' : Fr} {l t'' : Label}
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
 command is (`CmdGoal`). -/
 theorem throws_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? (Cx Γ) ty = none)
@@ -759,7 +773,7 @@ private theorem uncaught_rel {k : Bool} {s s' : CState} (hst : StRel k s s') {c 
 /-- An exception of the input that escapes a procedure without `throws` is simulated, when its
 command is (`CmdGoal`). -/
 theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? (Cx Γ) ty = none)
@@ -1124,13 +1138,14 @@ variable {Γ : UnorderedProgram}
 /-- The checks of a normal return in related frames are related commands. -/
 private theorem rr_exits {k : Bool} {fr fr' : Fr} {l : Label} {t : Label}
     (hx : fr'.exits = fr.exits) (hxok : ∀ c ∈ fr.exits, NoTest (.cmd c))
-    (hcov : CovEq (Cx Γ) fr.body fr'.body l t) (tr : DetTransferCmd Label Core.Expression) :
+    (hcov : CovEq (Cx Γ) fr.body fr'.body l t) (tr : TransferCmd Label Core.Expression) :
     RR Γ k fr fr' l tr (exitsOf fr tr) t (exitsOf fr' tr) tr := by
   have h := RR.sames (Γ := Γ) (k := k) (fr := fr) (fr' := fr') (tr := tr) hcov (.fin hcov)
     (exitsOf fr tr) fun c hc => by
       cases tr with
       | finish => obtain ⟨b, hb, rfl⟩ := List.mem_map.1 hc; exact ⟨hxok b hb, rfl⟩
       | condGoto => cases hc
+      | nondetGoto => cases hc
   have he : exitsOf fr' tr = exitsOf fr tr := by cases tr <;> simp [exitsOf, hx]
   rw [he]
   simpa using h
@@ -1140,7 +1155,7 @@ commands and of the output's, with those of a normal return, are related (`RR`) 
 output's block runs the input's (`Seg`). -/
 theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.vars)
     (hx : fr'.exits = fr.exits) (hxok : ∀ c ∈ fr.exits, NoTest (.cmd c)) {l : Label}
-    {tr : DetTransferCmd Label Core.Expression} {P : IRCmd → Prop}
+    {tr : TransferCmd Label Core.Expression} {P : IRCmd → Prop}
     (hP : ∀ c, P c → NoTest c ∧ ∀ lhs owner meth args md,
       c = .virtualCall lhs owner meth args md → VCOK Γ lhs owner meth args) :
     ∀ {os t os' tr'}, Seg (LookIn fr'.body.cfg.blocks) (CovEq (Cx Γ) fr.body fr'.body l) Γ k tr
@@ -1174,7 +1189,7 @@ theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.
     have hvc := (hP _ (hos _ (.head _))).2 lhs owner meth args md rfl
     have hrest := ih fun c h => hos c (.tail _ h)
     obtain ⟨bj, hlj, hcj, htj⟩ := hj
-    simp only [List.flatMap_cons, List.flatMap_nil, List.nil_append, exitsOf, DetTransferCmd.goto,
+    simp only [List.flatMap_cons, List.flatMap_nil, List.nil_append, exitsOf, TransferCmd.jump,
       checkedCmd, List.cons_append, List.append_assoc]
     refine .chain hot hk hvc htn (fun c h => ?_) (fun c h => ?_) hch hlj hoj ?_
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
@@ -1186,8 +1201,8 @@ theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.
 
 /-- The commands of a body without virtual calls run themselves. -/
 private theorem seg_id {Γc : UnorderedProgram} {b : Body} {l : Label}
-    {B : Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop}
-    (tr : DetTransferCmd Label Core.Expression) :
+    {B : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
+    (tr : TransferCmd Label Core.Expression) :
     ∀ cs : List IRCmd, (∀ c ∈ cs, c.isVirtualCall = false) →
       Seg B (CovEq Γc b b l) Γ false tr cs l cs tr
   | [], _ => .nil fun _ => rfl
@@ -1338,7 +1353,7 @@ theorem SimCtx.start (hc : SimCtx Γ) {b : Body} {fr' : Fr} (hfb' : fr'.body = l
         show testId.name = testVar from rfl, hvT]
     have hfetch : Step' Γ (.atBlock (fr'.cfg (Cx' Γ)) entryLabel s₀) []
         (.inBlock (fr'.cfg (Cx' Γ)) entryLabel [.cmd (.init testId (mono .bool) .nondet .empty)]
-          (.goto b.cfg.entry) s₀) := by
+          (.jump b.cfg.entry) s₀) := by
       have h := stepFetch (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ))
         ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, hfb' ▸ hl, rfl⟩) hs₀
       dsimp only at h
@@ -1424,7 +1439,7 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
     (motive_5 := fun c evs c' _ => CfgGoal Γ c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    h
+    ?_ ?_ h
   · exact fun hev hsafe hr => cmdGoal_base hev hsafe hr
   · exact fun hr hev => cmdGoal_check hr hev
   · exact fun hcd hn hw hst hu => cmdGoal_new hc hcd hn hw hst hu
@@ -1460,6 +1475,8 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
   · exact fun _ ih => stepCmd_goal rfl ih
   · exact fun hcond => goto_goal (v := true) hcond rfl
   · exact fun hcond => goto_goal (v := false) hcond rfl
+  · exact nondet_goal true rfl
+  · exact nondet_goal false rfl
   · exact finish_goal
 
 end Sim

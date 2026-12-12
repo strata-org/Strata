@@ -306,6 +306,10 @@ private theorem checkProcedure_rel (hok : constrainedOk Γ = true) (hin : inputs
       intro _ _ htr
       cases htr
       rfl
+    | nondetGoto lt lf md =>
+      intro _ _ htr
+      cases htr
+      exact ⟨rfl, rfl, rfl⟩
 
 /-- A constrained type of `Γ` that the checker accepts is related to its output by `ConsRel`,
 when the relation reads the constrained types of `Γ` in one step (`constrainedOk`), the

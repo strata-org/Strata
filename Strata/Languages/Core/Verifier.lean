@@ -4582,21 +4582,13 @@ a target is valid because at a rewritten target its link is built for the new ta
 from the incoming outcome's shape and well-formedness alone. -/
 
 /-- The phases before the linked phases of `transformLinkedPhases`, up to and including type
-    checking: type checking alone, and under `--vcgen symexec` `hoistNondetChoices` and then
-    type checking. The verifier runs these phases without recording back-link carriers
+    checking: type checking alone. The verifier runs it without recording a back-link carrier
     (`splitAfterTypeCheck`), so the lift's chain ends at the program type checking returns,
     whose expressions are annotated and whose overloads are resolved, and a counterexample is
-    confirmed on that program. Under `--vcgen symexec` hoisting runs first because the type
-    checker rejects a declaration in a CFG block on a cycle (`checkNoLoopInits`), such as the
-    translator's choice of a nondeterministic `goto` in a loop. Trusted, not proved: hoisting
-    keeps the meaning of each nondeterministic `goto` (a choice made afresh each time it runs),
-    so a failing run of the hoisted program is a failing run of the program as written. The
-    soundness theorems are about the hoisted, type-checked program. -/
+    confirmed on that program. The soundness theorems are about the type-checked program. -/
 def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
-  (if options.vcgen matches .symexec _ then
-    [unchangedLabelCexLink hoistNondetChoicesPipelinePhase] else []) ++
   [unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns))]
 
 /-- The Core verification pipeline phases that follow the leading phases up to type checking
@@ -4663,8 +4655,8 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
        loopElimCexLink loopElimPipelinePhase]
 
 /-- The program-to-program transform phases that start the verification pipeline, through
-    loop elimination: the phases up to type checking (`transformTypeCheckPhases`, which start
-    with `hoistNondetChoices` under `--vcgen symexec`), then `transformLinkedPhases`.
+    loop elimination: the phases up to type checking (`transformTypeCheckPhases`), then
+    `transformLinkedPhases`.
 
     With `heapApi` enabled, the source elaborator has already supplied the concrete heap
     datatype and operation bodies. They go through ordinary Core type checking. -/
@@ -4972,8 +4964,7 @@ def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List Pip
       (runs (passiveVCPipelinePhase o.vcgen []).phase.name o.defaultRunsPassiveVC)
   then some celModeGatingNoBackLinkMessage else none
 
-/-- The phases `--vcgen uwp/usp` runs, in place of the whole default order: the hoisting of
-    the choices of nondeterministic `goto`s in CFG loops (`hoistNondetChoices`), type
+/-- The phases `--vcgen uwp/usp` runs, in place of the whole default order: type
     checking and the procedure filters of `transformPipelinePhases` (the second filter
     after precondition elimination); CFG loop elimination, which cuts the loops of CFG
     bodies at their headers; call elimination; the termination check,
@@ -4987,12 +4978,9 @@ def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List Pip
 def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
-  -- As under `--vcgen symexec` (`transformTypeCheckPhases`), `hoistNondetChoices` declares
-  -- the choices of nondeterministic `goto`s in CFG loops at the entry before type checking,
-  -- which rejects a declaration in a CFG block on a cycle (`checkNoLoopInits`). Every phase
-  -- after `typeCheck` keeps the expressions it annotates annotated.
-  let before := [hoistNondetChoicesPipelinePhase,
-      typeCheckPipelinePhase options (moreFns := moreFns), eraseAscriptionsPipelinePhase] ++
+  -- Every phase after `typeCheck` keeps the expressions it annotates annotated.
+  let before := [typeCheckPipelinePhase options (moreFns := moreFns),
+      eraseAscriptionsPipelinePhase] ++
     filterPhases ++
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
@@ -5065,32 +5053,23 @@ def stringsToSmtCexLink (phase : PipelinePhase) : PipelinePhase :=
         .linked (stringsToSmtBuild (unchangedIn changed) phase.phase.name) }
 
 /-- A phase list split after its type-checking phase (`typeCheckPipelinePhase`, by name) when
-    that phase comes first, or second after `hoistNondetChoices` (which declares the choices of
-    nondeterministic `goto`s in CFG loops at the entry, so that type checking accepts them):
-    the phases up to type checking, which the verifier runs without back-link carriers, and the
-    rest, whose carriers the lift composes, so the lift's chain ends at the program type
+    that phase comes first: type checking, which the verifier runs without a back-link carrier,
+    and the rest, whose carriers the lift composes, so the lift's chain ends at the program type
     checking returns. Any other list is linked whole, so no phase loses its back-link. -/
 def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × List PipelinePhase :=
-  let isTypeCheck (p : PipelinePhase) := p.phase.name == (typeCheckPipelinePhase).phase.name
   match phases with
   | p :: rest =>
-    if isTypeCheck p then ([p], rest)
-    else if p.phase.name == hoistNondetChoicesPipelinePhase.phase.name then
-      match rest with
-      | q :: rest' => if isTypeCheck q then ([p, q], rest') else ([], phases)
-      | [] => ([], phases)
-    else ([], phases)
+    if p.phase.name == (typeCheckPipelinePhase).phase.name then ([p], rest) else ([], phases)
   | [] => ([], [])
 
 /-- The phases of the default order under `options` up to and including type checking, which
     run before `coreLinkedPhases` without back-link carriers (`splitAfterTypeCheck`): under `usp`
-    and `uwp`, the first two passive phases (`hoistNondetChoices` and type checking), otherwise
-    `transformTypeCheckPhases`. -/
+    and `uwp`, the first passive phase (type checking), otherwise `transformTypeCheckPhases`. -/
 def coreTypeCheckPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   match options.vcgen with
-  | .usp | .uwp => ((passiveVCGenPhases options moreFns).take 2).map noLiftCexLink
+  | .usp | .uwp => ((passiveVCGenPhases options moreFns).take 1).map noLiftCexLink
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep => transformTypeCheckPhases options moreFns
 
 /-- The pipeline phases that follow the leading phases up to type checking
@@ -5117,7 +5096,7 @@ def coreStatementLinkedPhases
   -- The passive phases carry no proved back-link: they lift nothing (`noLiftCexLink`), and
   -- `--cel-mode gating` is refused under `--vcgen usp` and `--vcgen uwp`.
   | .usp | .uwp =>
-    ((passiveVCGenPhases options moreFns).drop 2 ++ [separateVarNamesPipelinePhase,
+    ((passiveVCGenPhases options moreFns).drop 1 ++ [separateVarNamesPipelinePhase,
       stringsToSmtPipelinePhase]).map noLiftCexLink
   -- The Lean modes run no VC generation phase (`Strata.Core.verifyProgram`).
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep =>
@@ -5895,7 +5874,8 @@ private def unitWorkLeft (factory : @Lambda.Factory CoreLParams) (π : String �
     the next value of `oracle`, and is unbound once `oracle` is spent. The run ends where
     `replayWorkLeft` stops (at `target`, for one), at a `finish`, at a label `g` does not have,
     and at a branch condition that is not a Boolean when the next oracle value is missing or
-    not a Boolean either. -/
+    not a Boolean either. A nondeterministic jump takes the next value of `oracle`, and the run
+    ends there when it is missing or not a Boolean. -/
 def cfgWorkLeft (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (target : Option (Imperative.AssertId Expression)) (g : DetCFG)
     (oracle : List Expression.Expr) (budget : Nat) :
@@ -5926,7 +5906,7 @@ where
     (fun x => taken.lookup x, os.drop taken.length)
   /-- The run of the commands `cs` of a block with the transfer `tr`, with `steps` steps
       left. -/
-  cmds (cs : List Command) (tr : Imperative.DetTransferCmd String Expression) (σ : WorkStore)
+  cmds (cs : List Command) (tr : Imperative.TransferCmd String Expression) (σ : WorkStore)
       (os : List Expression.Expr) : (steps budget : Nat) → Option Nat
     | 0, budget => some budget
     | steps + 1, budget =>
@@ -5940,11 +5920,19 @@ where
         | r => pure r.left.budget
   termination_by steps _ => 2 * steps
   /-- The run of a block's transfer `tr`, with `steps` steps left after it. -/
-  transfer (tr : Imperative.DetTransferCmd String Expression) (σ : WorkStore)
+  transfer (tr : Imperative.TransferCmd String Expression) (σ : WorkStore)
       (os : List Expression.Expr) (steps budget : Nat) : Option Nat := do
     if budget == 0 then none else
     match tr with
     | .finish _ => pure (budget - 1)
+    | .nondetGoto lt lf _ =>
+      -- The rerun draws the jump's Boolean from the oracle (`stepInterpCFG`).
+      match os with
+      | o :: os' =>
+        match InterpLang.boolLit? (P := Expression) o with
+        | some b => atBlock (if b then lt else lf) σ os' steps (budget - 1)
+        | none => pure (budget - 1)
+      | [] => pure (budget - 1)
     | .condGoto c lt lf _ =>
       let (v, _, k) ←
         Lambda.LExpr.evalCounted CFGSourceReplay.cfgRerunFuel (budget - 1) F σ.get c

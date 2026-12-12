@@ -249,6 +249,8 @@ private theorem StepAnyE.split {EvalCmd : EvalCmdParamE P (CmdExt P) (Event P)}
     | fetch hb => exact .inr ⟨rfl, fun _ => .cfg (.fetch hb)⟩
     | goto_true he => exact .inr ⟨rfl, fun _ => .cfg (.goto_true he)⟩
     | goto_false he => exact .inr ⟨rfl, fun _ => .cfg (.goto_false he)⟩
+    | nondet_true => exact .inr ⟨rfl, fun _ => .cfg .nondet_true⟩
+    | nondet_false => exact .inr ⟨rfl, fun _ => .cfg .nondet_false⟩
     | finish => exact .inr ⟨rfl, fun _ => .cfg .finish⟩
 
 /-- Events delivered to the innermost frame. -/

@@ -1072,8 +1072,8 @@ end
 /-- `Statements.builtinPrecondsAsserted` for a CFG block: each command sees the assertions
     before it in the block, and the branch condition sees all of the block's. The procedure has
     the type parameters `tyParams`. -/
-@[expose] def DetBlock.builtinPrecondsAsserted (tyParams : List String)
-    (b : Imperative.DetBlock String Command Expression) : Bool :=
+@[expose] def BasicBlock.builtinPrecondsAsserted (tyParams : List String)
+    (b : Imperative.BasicBlock String Command Expression) : Bool :=
   let (ok, prior) := b.cmds.foldl (init := (true, ({} : AssertedExprs)))
     fun (ok, prior) c =>
       (ok && Expression.precondsAmong tyParams prior c.precondExprs,
@@ -1082,7 +1082,7 @@ end
        | _ => prior)
   ok && match b.transfer with
     | .condGoto e _ _ _ => Expression.precondsAmong tyParams prior [e]
-    | .finish _ => true
+    | .finish _ | .nondetGoto .. => true
 
 /-- In every procedure body of `p`, structured or CFG, is each call of a built-in
     operator with a precondition preceded by an assertion of that precondition, up to the names
@@ -1091,7 +1091,7 @@ end
   p.decls.all fun d => match d with
     | .proc q _ => match q.body with
       | .structured ss _ => Statements.builtinPrecondsAsserted q.header.typeArgs {} ss
-      | .cfg g _ => g.blocks.all fun (_, b) => DetBlock.builtinPrecondsAsserted q.header.typeArgs b
+      | .cfg g _ => g.blocks.all fun (_, b) => BasicBlock.builtinPrecondsAsserted q.header.typeArgs b
       | .abstract => true
     | _ => true
 

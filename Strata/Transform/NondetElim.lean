@@ -137,8 +137,10 @@ namespace NondetElim
 open Imperative Lambda
 
 /-- Rewrite one declaration for nondeterminism elimination. Non-procedure
-declarations, CFG procedure bodies and abstract procedures pass through unchanged: a CFG branch
-condition is deterministic, and an abstract procedure has no body. -/
+declarations, CFG procedure bodies and abstract procedures pass through unchanged: the
+`noNondetGuards` the pass establishes is about structured guards, and a CFG body's
+nondeterministic jumps (`nondetGoto`) stay, each one's Boolean drawn by the CFG interpreter's
+`choose`; an abstract procedure has no body. -/
 def nondetElimDecl (start : Nat) (d : Decl) : Except Strata.Message (Decl × Bool) :=
   match d with
   | .proc proc md =>

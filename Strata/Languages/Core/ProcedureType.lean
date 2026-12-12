@@ -201,10 +201,7 @@ A local declared in a block that can run more than once would be re-initialized
 on re-entry, which the Imperative `init` semantics cannot step (it requires the
 variable to be unset). The structured pipeline hoists such declarations out of
 the loop (`hoistLoopPrefixInits`); for a CFG body, a loop-carried `init` is
-rejected. The translator's `init $__nondet_N` for a nondeterministic `goto` in a
-loop is the exception: `CFGLoopElim.hoistNondetChoices` moves it to the entry
-before type checking, so it reaches this check only in a phase order without that
-hoist. -/
+rejected. -/
 def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
     (onCyc : Std.HashSet String) (cfg : DetCFG) (sourceLoc : FileRange) :
     Except Message Unit :=
@@ -458,7 +455,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         | ds => { parentCtx with
                   types := parentCtx.types.addInNewest (Strata.Util.HMap.ofList ds) }
     scopeCtx := scopeCtx.insert lbl ctx
-  let mut annotated : Std.HashMap String (Imperative.DetBlock String Command Expression) := {}
+  let mut annotated : Std.HashMap String (Imperative.BasicBlock String Command Expression) := {}
   -- Carries the type substitution and the fresh-name generator state across
   -- blocks (not the variable scope): a written type variable of a local solved in
   -- one block must stay solved for the others, and fresh `$__tyN` names must not be
@@ -467,7 +464,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
   let mut carryEnv := resolveEnv.updateContext Env.context
   -- Apply a substitution to a block's annotated commands and branch guard.
   let substBlock := fun (S : type_of% Env.stateSubstInfo.subst)
-      (blk' : Imperative.DetBlock String Command Expression) => Statement.DetBlock.subst S blk'
+      (blk' : Imperative.BasicBlock String Command Expression) => Statement.BasicBlock.subst S blk'
   -- A reachable block's annotated body is stored unsubstituted; the final
   -- whole-body substitution is applied to it after the per-block loop. A block
   -- with a polymorphic op, constructor, `init`, or `call` whose type variables
@@ -535,9 +532,10 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
             f!"[{proc.header.name}]: Branch condition in block \"{lbl}\" \
                is not of type bool, got {pa.toLMonoTy}"
         currentEnv := newEnv.updateSubst boolS
-        pure (Imperative.DetTransferCmd.condGoto pa.unresolved lt lf md)
+        pure (Imperative.TransferCmd.condGoto pa.unresolved lt lf md)
       | .finish md => pure (.finish md)
-    let blk' : Imperative.DetBlock String Command Expression :=
+      | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
+    let blk' : Imperative.BasicBlock String Command Expression :=
       { cmds := cmds', transfer := transfer', md := md' }
     if blockReachable then
       annotated := annotated.insert lbl blk'
@@ -551,7 +549,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         { carryEnv.genEnv with genState := currentEnv.genEnv.genState } }
   let S := carryEnv.stateSubstInfo.subst
   let annotatedSubst := annotated.fold
-    (init := ({} : Std.HashMap String (Imperative.DetBlock String Command Expression)))
+    (init := ({} : Std.HashMap String (Imperative.BasicBlock String Command Expression)))
     fun acc lbl blk' =>
       acc.insert lbl (if reachable.contains lbl then substBlock S blk' else blk')
   -- Re-emit blocks in the original source order, with their annotated bodies.
@@ -715,7 +713,7 @@ def bodyAnnotSites (body : Procedure.Body) : List AnnotSite :=
         (blk.md, s!"the metadata of block '{l}'", blk.md.exprs) ::
         match blk.transfer with
         | .condGoto g _ _ md => [(md, s!"the branch guard of block '{l}'", [g])]
-        | .finish _ => []
+        | .finish _ | .nondetGoto .. => []
   | .abstract => []
 
 /-- Error unless every type variable that `proc` mentions, in its conditions and statements,

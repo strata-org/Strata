@@ -229,7 +229,7 @@ inductive CmdExtsWellTyped (C : LContext CoreLParams) (P : Program) :
     the block's commands end in, `R` is the set of labels a run can reach, and `Γ t` are the scopes
     a run is in when it enters the block labeled `t`. -/
 inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
-    (Γ : String → TypeScopes) (ts : TypeScopes) : DetTransferCmd String Expression → Prop where
+    (Γ : String → TypeScopes) (ts : TypeScopes) : TransferCmd String Expression → Prop where
   /-- A conditional jump has a boolean guard, and both targets are in `R`. Every variable in
       scope at a target is in scope at the jump, at the same type (`ScopeExtends (Γ lt) ts`), so
       the store, which matches the scopes at the jump, also matches the target's scopes. -/
@@ -240,6 +240,12 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
       TransferWellTyped C R Γ ts (.condGoto p lt lf md)
   /-- `finish` ends the run, so nothing about it needs typing. -/
   | finish : ∀ md, TransferWellTyped C R Γ ts (.finish md)
+  /-- A nondeterministic jump has no guard; both targets are in `R`, and their scopes extend the
+      scopes at the jump, as for a conditional jump. -/
+  | nondetGoto : ∀ lt lf md,
+      R lt → R lf →
+      ScopeExtends (Γ lt) ts → ScopeExtends (Γ lf) ts →
+      TransferWellTyped C R Γ ts (.nondetGoto lt lf md)
 
 /-- No block of `g` with a label in `R` that declares a local reaches, along `g`'s jumps and in one
     or more steps, a block with a label in `R`, itself included, that declares the same local. -/

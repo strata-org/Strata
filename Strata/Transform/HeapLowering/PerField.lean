@@ -454,7 +454,7 @@ def Ctx.rewriteNode (c : Ctx) (e : Expr) : Except String Expr := do
         -- Rebuilt only when the trigger term changes: a declaration both models keep must
         -- come out the same. The rewritten term's type differs from the original's (a heap
         -- trigger becomes a region one), so the trigger operator's instantiation is dropped
-        -- and re-inferred by the split's type check (`typeCheckWithChoices`) — a kept stale
+        -- and re-inferred by the split's type check (`typeCheckProgram`) — a kept stale
         -- annotation would type the new term at the old sort.
         if id == addTriggerFunc.func.name then
           let t' := c.rewriteTriggerTerm t

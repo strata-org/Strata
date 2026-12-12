@@ -695,6 +695,11 @@ theorem MCFGConfig.step_sound (π : String → Option (Procedure P (CmdExt P) Hd
             | goto_false h => exact hnf h
         · exact ⟨.cfg (.goto_false hm), rfl, rfl⟩
         · exact ⟨.cfg (.goto_true hm), rfl, rfl⟩
+      | nondetGoto lt lf md =>
+        simp only [MCFGConfig.step, M.bind_apply, pickBranch_apply]
+        cases s.oracle.branch (.jump scope t) (s.visits (.jump scope t))
+        · exact ⟨.cfg .nondet_false, rfl, rfl⟩
+        · exact ⟨.cfg .nondet_true, rfl, rfl⟩
       | finish md => exact ⟨.cfg .finish, rfl, rfl⟩
   | terminal ρ =>
     exact ⟨⟨fun evs c' hs => (by cases hs with | cfg hs => cases hs), nofun⟩, rfl, rfl⟩

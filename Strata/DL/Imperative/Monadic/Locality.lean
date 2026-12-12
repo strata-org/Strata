@@ -320,6 +320,7 @@ private theorem Local.mcfgStep (c : MCFGConfig P R (CmdExt P)) :
     · exact Local.throw _
   · exact Local.map _ (Local.cmdStep π mode scope _ _)
   · exact Local.bind (Local.evalBool _ _) fun _ => Local.pure _
+  · exact Local.bind (Local.pickBranch _) fun _ => Local.pure _
   · exact Local.pure _
   · exact Local.throw _
 

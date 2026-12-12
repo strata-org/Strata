@@ -291,6 +291,9 @@ private theorem ccfgConf_step : ∀ (c : MCFGConfig P R (CmdExt P)) (pend : List
   | .inBlock g t [] (.condGoto e lt lf md) ρ, pend, _ => by
     simp only [ccfgConf, ccmds, ctransfer, MCFGConfig.step, bind_assoc, pure_bind, stepKCfg,
       emit_nil]
+  | .inBlock g t [] (.nondetGoto lt lf md) ρ, pend, _ => by
+    simp only [ccfgConf, ccmds, ctransfer, MCFGConfig.step, bind_assoc, pure_bind, stepKCfg,
+      emit_nil]
   | .inBlock g t [] (.finish md) ρ, pend, _ => by
     simp [ccfgConf, ccmds, ctransfer, MCFGConfig.step, stepKCfg, emit_nil]
   | .terminal ρ, _, h => absurd rfl (h ρ)
@@ -410,6 +413,7 @@ private theorem MCFGConfig.step_returns (scope : String) :
     · obtain ⟨rfl, rfl⟩ := hx
       rfl
   | .inBlock _ _ [] (.condGoto ..) _ => M.Returns.bind fun _ => M.Returns.pure trivial
+  | .inBlock _ _ [] (.nondetGoto ..) _ => M.Returns.bind fun _ => M.Returns.pure trivial
   | .inBlock _ _ [] (.finish _) _ => M.Returns.pure trivial
   | .terminal _ => M.Returns.stuck
 
@@ -807,7 +811,7 @@ private theorem step_loop (sc : String) (g : ExprOrNondet P) (m : Option P.Expr)
 
 /-- The CFG step of a command is the command's step. -/
 private theorem step_cmd_cfg (sc : String) (g : DetCFG P (CmdExt P)) (t : String) (c : CmdExt P)
-    (cs : List (CmdExt P)) (tr : DetTransferCmd String P) (ρ : REnv P R) :
+    (cs : List (CmdExt P)) (tr : TransferCmd String P) (ρ : REnv P R) :
     MAnyConfig.step R π mode sc (.cfg (.inBlock g t (c :: cs) tr ρ)) =
       CmdStep.toCfg R ρ (fun ρ' => .cfg (.inBlock g t cs tr ρ')) <$> cmdStep R π mode sc c ρ := by
   simp only [MAnyConfig.step, MCFGConfig.step, Functor.map_map]
@@ -1231,7 +1235,7 @@ private theorem landsK_conf (hD : CallOKK R π chk Kr fin D) {F : List (Frame P 
 /-- The runner reproduces every finished meaning of the remaining commands of a basic block. -/
 private theorem landsK_cmds (hD : CallOKK R π chk Kr fin D) {F : List (Frame P R Hdr)}
     (hK : KRuns R π mode chk Kr fin F) (sc : String)
-    (g : DetCFG P (CmdExt P)) (t : String) (tr : DetTransferCmd String P) :
+    (g : DetCFG P (CmdExt P)) (t : String) (tr : TransferCmd String P) :
     ∀ (cs : List (CmdExt P)) (ρ : REnv P R) (pend : List R.Event) (s0 : MState P R)
       (r : Except (Exit PEmpty.{v + 1} R.Event) (REnv P R × List R.Event) × MState P R),
       ccmds R π mode chk D F.isEmpty sc cs ρ pend s0 = some r →
@@ -1248,7 +1252,7 @@ private theorem landsK_cmds (hD : CallOKK R π chk Kr fin D) {F : List (Frame P 
     the target block. -/
 private theorem landsK_transfer {F : List (Frame P R Hdr)} (hK : KRuns R π mode chk Kr fin F) (sc : String)
     (g : DetCFG P (CmdExt P))
-    (t : String) (tr : DetTransferCmd String P) (ρ : REnv P R) (pend : List R.Event)
+    (t : String) (tr : TransferCmd String P) (ρ : REnv P R) (pend : List R.Event)
     (k : (String × REnv P R × List R.Event) ⊕ (REnv P R × List R.Event) →
       MachM R (REnv P R × List R.Event))
     (hk1 : ∀ t' ρ' p' s r, k (.inl (t', ρ', p')) s = some r →
@@ -1256,12 +1260,18 @@ private theorem landsK_transfer {F : List (Frame P R Hdr)} (hK : KRuns R π mode
     (hk2 : ∀ ρ' p' s r, k (.inr (ρ', p')) s = some r → r = (.ok (ρ', p'), s))
     (s0 : MState P R)
     (r : Except (Exit PEmpty.{v + 1} R.Event) (REnv P R × List R.Event) × MState P R)
-    (h : (ctransfer R tr ρ pend >>= k) s0 = some r) :
+    (h : (ctransfer R sc t tr ρ pend >>= k) s0 = some r) :
     LandsAtK R Kr F sc (.cfg (.inBlock g t [] tr ρ)) pend s0 cTgt r := by
-  rcases tr with ⟨e, lt, lf, md⟩ | md
+  rcases tr with ⟨e | _, lt, lf, md⟩ | md
   · simp only [ctransfer, bind_assoc, pure_bind] at h
     refine LandsAtK.guard R h (runK_admin R π mode chk hK _ sc
       (.cfg (.inBlock g t [] (.condGoto e lt lf md) ρ)) (fun _ => nofun) _
+      (fun b => .cfg (.atBlock g (if b.down then lt else lf) ρ))
+      (by simp only [MAnyConfig.step, MCFGConfig.step, map_bind, map_pure]; rfl)) ?_
+    exact fun b s1 r1 h1 => hk1 _ ρ pend s1 r1 h1
+  · simp only [ctransfer, bind_assoc, pure_bind] at h
+    refine LandsAtK.guard R h (runK_admin R π mode chk hK _ sc
+      (.cfg (.inBlock g t [] (.nondetGoto lt lf md) ρ)) (fun _ => nofun) _
       (fun b => .cfg (.atBlock g (if b.down then lt else lf) ρ))
       (by simp only [MAnyConfig.step, MCFGConfig.step, map_bind, map_pure]; rfl)) ?_
     exact fun b s1 r1 h1 => hk1 _ ρ pend s1 r1 h1
@@ -1278,7 +1288,7 @@ private theorem landsK_ccfg (hD : CallOKK R π chk Kr fin D) {F : List (Frame P 
     ∀ (n : Nat) (t : String) (ρ : REnv P R) (pend : List R.Event) (s0 : MState P R)
       (r : Except (Exit PEmpty.{v + 1} R.Event) (REnv P R × List R.Event) × MState P R),
       iterFuel (fun x => match g.blocks.lookup x.1 with
-        | some b => cblock R π mode chk D F.isEmpty sc b x.2.1 x.2.2
+        | some b => cblock R π mode chk D F.isEmpty sc x.1 b x.2.1 x.2.2
         | none => M.stuck) n (t, ρ, pend) s0 = some r →
       LandsAtK R Kr F sc (.cfg (.atBlock g t ρ)) pend s0 cTgt r
   | 0, _, _, _, _, _, h => by cases h

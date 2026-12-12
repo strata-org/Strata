@@ -48,11 +48,6 @@ variable {P : PureExpr}
 
 /-! ## The syntactic determinism predicate -/
 
-/-- A right-hand side / guard is deterministic when it is `.det`, not `.nondet`. -/
-@[expose] def ExprOrNondet.isDet : ExprOrNondet P → Bool
-  | .det _ => true
-  | .nondet => false
-
 /-- A base command is deterministic when it has no `.nondet` `init`/`set`
 right-hand side.  `assert`, `assume` and `cover` are store-neutral event
 emitters and are always deterministic. -/

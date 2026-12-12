@@ -178,6 +178,28 @@ Max_ensures_2: valid
 #guard_msgs in
 #eval verdicts max
 
+/-- A nondeterministic jump to two blocks that set `r` to `1` and `2`, as in `SymExecCFGTest`
+    (`pickPgm`): `pick_pos` is valid and `pick_one` is not provable, as `--vcgen symexec` finds. -/
+def pickPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Pick(x : int, out r : int)
+spec { ensures [pick_pos]: int.gt(r, 0); ensures [pick_one]: r == 1; }
+cfg entry {
+  entry: { goto a, b; }
+  a: { r := 1; goto done; }
+  b: { r := 2; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: pick_pos: valid
+pick_one: unknown (tactic)
+-/
+#guard_msgs in
+#eval verdicts (tc pickPgm) { maxHeartbeats := 50000 }
+
 /--
 info: CountUp_ensures_1: unknown (tactic)
 -/
@@ -261,7 +283,7 @@ cycle a back edge from the last join block closes. -/
 which both go to `j (i + 1)`; the block `j k` goes to `last`, which returns or, when `back` holds,
 branches back to `j0`. -/
 def diamonds (k : Nat) (back : Bool) : Core.DetCFG :=
-  let goto (lt lf : String) : Imperative.DetBlock String Core.Command Core.Expression :=
+  let goto (lt lf : String) : Imperative.BasicBlock String Core.Command Core.Expression :=
     { cmds := [], transfer := .condGoto Imperative.HasBool.tt lt lf .empty }
   { entry := "j0"
     blocks := (List.range k).flatMap (fun i =>

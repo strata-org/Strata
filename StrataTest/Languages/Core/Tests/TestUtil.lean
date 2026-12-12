@@ -135,7 +135,7 @@ def identityDecl : Decl :=
 /-- The procedure `name(inputs, out outputs)` with the control-flow graph body `blocks`, whose
     entry is `entry`, and no conditions. -/
 def cfgProc (name : String) (inputs outputs : @LMonoTySignature Unit)
-    (blocks : Imperative.DetBlocks String Command Expression) : Decl :=
+    (blocks : Imperative.BasicBlocks String Command Expression) : Decl :=
   .proc { header := { name := ⟨name, ()⟩, typeArgs := [], inputs, outputs },
           spec := { preconditions := [], postconditions := [] },
           body := .cfg { entry := "entry", blocks } false } .empty

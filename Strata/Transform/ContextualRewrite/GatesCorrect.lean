@@ -222,7 +222,7 @@ theorem cfgInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {cfg cfg' : Det
   obtain ⟨-, hb⟩ := hr
   have hcmds : ∀ {γ : Type} (f : Command → List γ),
       (∀ c c', CmdGoalReplaced c c' → f c = f c') →
-      ∀ lb lb' : String × DetBlock String Command Expression, (lb'.1 = lb.1 ∧
+      ∀ lb lb' : String × BasicBlock String Command Expression, (lb'.1 = lb.1 ∧
         lb'.2.transfer = lb.2.transfer ∧ List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds ∧
         lb'.2.md = lb.2.md) →
       lb.2.cmds.flatMap f = lb'.2.cmds.flatMap f :=

@@ -435,7 +435,7 @@ def cfgAsStmts (g : Imperative.DetCFG Core.Expression Core.Command) : List Core.
   g.blocks.flatMap fun (_, b) =>
     b.cmds.map .cmd ++ match b.transfer with
       | .condGoto e _ _ md => [.ite (.det e) [] [] md]
-      | .finish _ => []
+      | .finish _ | .nondetGoto .. => []
 
 /-- The CFG with the `assert`s that `precondElim` inserted into `cfgAsStmts g` (the output `ss`)
 put into their blocks: the `assert`s before a command go before it, and those before a
@@ -446,8 +446,8 @@ transfer's condition are the statements before the next conditional. -/
 def cfgWithAsserts (g : Imperative.DetCFG Core.Expression Core.Command)
     (ss : List Core.Statement) :
     Imperative.DetCFG Core.Expression Core.Command :=
-  let rec go : List (String × DetBlock String Core.Command Core.Expression) →
-      List Core.Statement → List (String × DetBlock String Core.Command Core.Expression)
+  let rec go : List (String × BasicBlock String Core.Command Core.Expression) →
+      List Core.Statement → List (String × BasicBlock String Core.Command Core.Expression)
     | [], _ => []
     | (l, b) :: bs, ss =>
       let rec cmds : List Core.Command → List Core.Statement →
@@ -463,7 +463,7 @@ def cfgWithAsserts (g : Imperative.DetCFG Core.Expression Core.Command)
         | .condGoto .. =>
           let n := (ss.findIdx? isIte).getD ss.length
           ((ss.take n).filterMap toCmd, ss.drop (n + 1))
-        | .finish _ => ([], ss)
+        | .finish _ | .nondetGoto .. => ([], ss)
       (l, { b with cmds := cs ++ tail }) :: go bs ss
   { g with blocks := go g.blocks ss }
 where

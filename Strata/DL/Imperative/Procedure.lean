@@ -25,10 +25,10 @@ namespace Imperative
 
 public section
 
-/-- A deterministic control-flow graph over commands `C` and expressions `P`:
-labeled deterministic basic blocks with string labels. -/
+/-- A control-flow graph over commands `C` and expressions `P`: labeled basic blocks with string
+labels, whose jumps are conditional or nondeterministic (`TransferCmd`). -/
 abbrev DetCFG (P : PureExpr) (C : Type) :=
-  CFG String (DetBlock String C P)
+  CFG String (BasicBlock String C P)
 
 /-- The body of a procedure: structured (a list of statements), unstructured
 (a control-flow graph of basic blocks), or absent (`abstract`: the procedure
@@ -40,8 +40,7 @@ opaque (`Body.isOpaque`). -/
 inductive Body (P : PureExpr) (C : Type) where
   /-- A structured body: a sequential list of statements, and whether it is opaque. -/
   | structured : List (Stmt P C) → Bool → Body P C
-  /-- An unstructured body: a control-flow graph of deterministic basic blocks, and whether it is
-      opaque. -/
+  /-- An unstructured body: a control-flow graph of basic blocks, and whether it is opaque. -/
   | cfg        : DetCFG P C → Bool → Body P C
   /-- No body: the procedure is known only through its contract. -/
   | abstract   : Body P C
@@ -247,14 +246,14 @@ instance [HasFvars P] [HasVarsImp P C] : HasVarsImp P (DetCFG P C) where
     blk.cmds.flatMap (fun c => HasVarsImp.definedVars c false)
   modifiedVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.modifiedVars
-  -- Conditional transfers read their guard; `finish` reads nothing. The loop invariants of a
+  -- Conditional transfers read their guard; `finish` and nondeterministic jumps read nothing. The loop invariants of a
   -- block (its `loopInvariant` metadata) read their free variables, as a structured loop's
   -- invariants do (`Stmt.getVars`).
   readVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.readVars ++
       (match blk.transfer with
        | .condGoto guard _ _ _ => HasFvars.getFvars guard
-       | .finish _ => []) ++
+       | .finish _ | .nondetGoto .. => []) ++
       blk.md.loopInvariantValues.flatMap fun v => match v with
         | .expr e => HasFvars.getFvars e
         | _ => []

@@ -351,7 +351,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
 /-- A command that ends normally from a state with no exception keeps the state safe. -/
 theorem step_safe {Γ : UnorderedProgram} {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
-    (tr : DetTransferCmd Label Core.Expression) {s s₁ : CState} {c : IRCmd}
+    (tr : TransferCmd Label Core.Expression) {s s₁ : CState} {c : IRCmd}
     {evs : Trace Core.Expression}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hn : s₁.exn = s.exn)
     (hse : s.exn = none)
@@ -445,7 +445,7 @@ output reached and keeps it. -/
 theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : PredOff Γ)
     {f : Fac} (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
-    (tr : DetTransferCmd Label Core.Expression)
+    (tr : TransferCmd Label Core.Expression)
     {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1) {rv : List String}
     {c₀ c : IRCmd} {tail cs : List IRCmd} (hk : LocalCmd c₀) (hoff : CmdOff Γ c₀)
@@ -492,7 +492,7 @@ read neither it nor a name with the prefix `$heap`. -/
 theorem new_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) (cfg : CFG Label IBlock) (t : Label)
-    (tr : DetTransferCmd Label Core.Expression) (vars' : List (String × String))
+    (tr : TransferCmd Label Core.Expression) (vars' : List (String × String))
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
     (hnt : (newVar, heapTy) ∈ ts) (hot : (objVar, refTy) ∈ ts) {rv : List String}
     {x : Core.Expression.Ident} {c : TypeName} {inits : List (FieldRef × Expr)}

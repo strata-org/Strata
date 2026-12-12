@@ -624,7 +624,7 @@ statement. -/
          blk.md.exprs ++
          match blk.transfer with
          | .condGoto p _ _ _ => [p]
-         | .finish _ => []
+         | .finish _ | .nondetGoto .. => []
      | .abstract => [])
   | Core.Decl.func f _md => f.exprs
   | Core.Decl.recFuncBlock fs _md => fs.flatMap (·.exprs)

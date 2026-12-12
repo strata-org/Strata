@@ -21,7 +21,7 @@ such that every cycle of blocks reachable from the entry passes one:
   certifies a program in which the loop invariants a CFG body carries as block annotations,
   `@[loopInvariant = (e)]`, are such assertions (`withCfgInvariantAsserts`).
 
-Key definitions: `DetBlock.succs`, `cutDFS`, `blockAt`, `cutPoints`, `headAsserts`, `cfgInvOf`.
+Key definitions: `BasicBlock.succs`, `cutDFS`, `blockAt`, `cutPoints`, `headAsserts`, `cfgInvOf`.
 -/
 
 namespace Imperative.Monadic
@@ -36,9 +36,9 @@ section Cuts
 variable {C : Type}
 
 /-- The successor labels of a block. -/
-@[expose] def DetBlock.succs (b : DetBlock String C P) : List String :=
+@[expose] def BasicBlock.succs (b : BasicBlock String C P) : List String :=
   match b.transfer with
-  | .condGoto _ lt lf _ => [lt, lf]
+  | .condGoto _ lt lf _ | .nondetGoto lt lf _ => [lt, lf]
   | .finish _ => []
 
 /-- A depth-first search of `g` from `t`, with fuel `n`, the labels `path` on the current search
@@ -54,19 +54,19 @@ variable {C : Type}
     else match g.blocks.lookup t with
       | none => (seen ++ [t], cuts)
       | some b =>
-        (DetBlock.succs b).foldl (fun acc t' => cutDFS g n (t :: path) t' acc) (seen ++ [t], cuts)
+        (BasicBlock.succs b).foldl (fun acc t' => cutDFS g n (t :: path) t' acc) (seen ++ [t], cuts)
 
 /-- The commands and the transfer of the first block of `bs` with label `t`, as `List.lookup`
     finds it (`blockAt_eq_lookup`). The equations match a block only as a component of its
     labelled pair, so that rewriting with them does not need the type of a block literal, a
-    `BasicBlock`, to be reducibly the declared `DetBlock`. -/
-@[expose] def blockAt : List (String × DetBlock String C P) → String →
-    Option (List C × DetTransferCmd String P)
+    `BasicBlock`, to be reducibly the declared `BasicBlock`. -/
+@[expose] def blockAt : List (String × BasicBlock String C P) → String →
+    Option (List C × TransferCmd String P)
   | [], _ => none
   | b :: bs, t => if t = b.1 then some (b.2.cmds, b.2.transfer) else blockAt bs t
 
 /-- `blockAt` is `List.lookup` followed by the projections of the block. -/
-private theorem blockAt_eq_lookup (bs : List (String × DetBlock String C P)) (t : String) :
+private theorem blockAt_eq_lookup (bs : List (String × BasicBlock String C P)) (t : String) :
     blockAt bs t = (bs.lookup t).map fun b => (b.cmds, b.transfer) := by
   induction bs with
   | nil => rfl

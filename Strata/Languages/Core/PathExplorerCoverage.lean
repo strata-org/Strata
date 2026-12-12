@@ -1444,6 +1444,14 @@ private theorem ext_stepInterpCFG (c : ExploreCfg) (fuel : Nat)
           | exact ext_throw _
           | exact ext_bind (ext_branch c _ _ _) fun _ => ext_pure _
           | split)
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine ext_bind (ext_choose c _ _ _ _) fun _ => ?_
+        repeat' (first
+          | exact ext_pure _
+          | exact ext_throw _
+          | exact ext_bind (ext_branch c _ _ _) fun _ => ext_pure _
+          | split)
       | finish md => exact ext_pure _
   | terminal ρ => exact ext_pure _
 
@@ -1684,6 +1692,14 @@ private theorem forks_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel
       cases tr with
       | condGoto p lt lf md =>
         simp only [stepInterpCFG]
+        repeat' (first
+          | exact forks_of_one (one_of_keep (keep_pure _))
+          | exact forks_of_one (one_of_keep (keep_throw _))
+          | exact forks_bind_keep (forks_branch c hn _ _ _) fun _ => keep_pure _
+          | split)
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine forks_bind_one (one_choose c _ _ _ _) fun _ => ?_
         repeat' (first
           | exact forks_of_one (one_of_keep (keep_pure _))
           | exact forks_of_one (one_of_keep (keep_throw _))
@@ -1966,6 +1982,15 @@ private theorem total_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel
       cases tr with
       | condGoto p lt lf md =>
         simp only [stepInterpCFG]
+        repeat' (first
+          | exact total_pure _
+          | exact total_throw _
+          | exact total_bind (total_branch c hn _ _ _) fun _ => total_pure _
+          | contradiction
+          | split)
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine total_bind (total_choose c _ _ _ _) fun _ => ?_
         repeat' (first
           | exact total_pure _
           | exact total_throw _

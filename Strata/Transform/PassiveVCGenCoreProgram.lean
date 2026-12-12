@@ -56,7 +56,7 @@ def vcModeToMethod : VCGenMode → PassiveVCGen.VcMethod
   | _    => .wp
 
 /-- Does a block contain `assume false`? No execution gets past it. -/
-def endsPath (blk : Imperative.DetBlock String Command Expression) : Bool :=
+def endsPath (blk : Imperative.BasicBlock String Command Expression) : Bool :=
   blk.cmds.any fun c => match c with
     | .cmd (.assume _ (.const _ (.boolConst Bool.false)) _) => true
     | _ => false
@@ -77,7 +77,7 @@ def endsPath (blk : Imperative.DetBlock String Command Expression) : Bool :=
     it, where it holds vacuously. -/
 def bracketCfgSpec (cfg : Imperative.DetCFG Core.Expression Command)
     (reqs ens : List Command) : Imperative.DetCFG Core.Expression Command :=
-  let returns (blk : Imperative.DetBlock String Command Core.Expression) : Bool :=
+  let returns (blk : Imperative.BasicBlock String Command Core.Expression) : Bool :=
     match blk.transfer with
     | .finish _ => !endsPath blk
     | _         => false
@@ -90,7 +90,7 @@ def bracketCfgSpec (cfg : Imperative.DetCFG Core.Expression Command)
     let pre := if isEntry then reqs else []
     if returns blk then
       match exitLbl with
-      | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .goto x blk.transfer.md })
+      | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .jump x blk.transfer.md })
       | none => (lbl, { blk with cmds := pre ++ blk.cmds ++ ens })
     else (lbl, { blk with cmds := pre ++ blk.cmds }))
   { cfg with blocks := match exitLbl with

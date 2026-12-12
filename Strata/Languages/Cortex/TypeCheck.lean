@@ -142,7 +142,7 @@ def programAnnotsGround (prog : UnorderedProgram) : Bool :=
       p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
         | .condGoto c _ _ _ => g c
-        | .finish _ => true
+        | .finish _ | .nondetGoto .. => true
 
 def eraseTy (F : Form) (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String LMonoTy :=
   match LTy.toMonoType? (t : LTy) with
@@ -357,9 +357,10 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
     return .opaque x ty tag keys md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
-    Imperative.DetTransferCmd Label Core.Expression → Except String (Imperative.DetTransferCmd Label Core.Expression)
+    Imperative.TransferCmd Label Core.Expression → Except String (Imperative.TransferCmd Label Core.Expression)
   | .condGoto e lt lf md => do return .condGoto (← annotateIn F prog C tys e (some boolTy)) lt lf md
   | .finish md => return .finish md
+  | .nondetGoto lt lf md => return .nondetGoto lt lf md
 
 /-- The declared types of the variables of `p`: its parameters, the globals, the variables its
 body declares and the binders of its handlers, refused when a name has two types. -/
@@ -445,7 +446,7 @@ def programConstSortsFixed (prog : UnorderedProgram) : Bool :=
       p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
         | .condGoto c _ _ _ => g c
-        | .finish _ => true
+        | .finish _ | .nondetGoto .. => true
 
 /-- The checker's inputs are well formed: its frame types are closed (`frameTysClosed`), its
 constants keep their sorts (`programConstSortsFixed`) and the functions of its context have

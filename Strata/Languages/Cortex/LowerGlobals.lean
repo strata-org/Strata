@@ -48,10 +48,6 @@ def cmdWrites : IRCmd → List String
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | _ => []
 
-def transferExprs : DetTransferCmd Label Core.Expression → List Expr
-  | .condGoto c _ _ _ => [c]
-  | .finish _ => []
-
 structure Eff where
   reads : Std.HashSet String := {}
   writes : Std.HashSet String := {}
@@ -80,7 +76,7 @@ def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
   let cmds := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
   -- A precondition is checked at each call and assumed on entry, so the globals it mentions
   -- must reach the procedure like the ones its body reads.
-  let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
+  let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => blk.transfer.guards)
     ++ p.requires.map (·.cond)
     ++ b.invariants.flatMap fun inv => inv.invariants.map (·.2)
   let directReads := exprs.foldl fvarsInto {}
@@ -189,7 +185,7 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
     let pre := entryCmds ++ tmps
     if pre.isEmpty then return { b with cfg := { b.cfg with blocks } }
     let entry := freshLabel "$globalsEntry" (blocks.map (·.1))
-    return { b with cfg := { entry, blocks := (entry, { cmds := pre, transfer := .goto b.cfg.entry }) :: blocks } }
+    return { b with cfg := { entry, blocks := (entry, { cmds := pre, transfer := .jump b.cfg.entry }) :: blocks } }
   let olds := order.map fun g => (Core.CoreIdent.mkOld g).name
   -- The entry procedure's globals are locals of its body, out of scope in its postconditions.
   let gsAndOlds := order ++ olds

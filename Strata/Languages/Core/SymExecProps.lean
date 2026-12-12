@@ -913,6 +913,16 @@ private theorem filtersTo_stepInterpCFG (c : ExploreCfg) (hn : ∀ g, holds (neg
               fun _ => filtersTo_pure _
           | contradiction
           | split)
+      | nondetGoto lt lf md =>
+        simp only [cfgStepF, cfgStepG, stepInterpCFG]
+        refine filtersTo_bind (filtersTo_proj (extendsPcOneConsistent_choose c _ _ _ _))
+          fun v => ?_
+        repeat' (first
+          | exact filtersTo_pure _
+          | exact filtersTo_throw _
+          | exact filtersTo_bind (filtersTo_proj (extendsPcOneConsistent_branch c hn _ _ _))
+              fun _ => filtersTo_pure _
+          | split)
       | finish md => exact filtersTo_pure _
   | terminal ρ => exact filtersTo_pure _
 

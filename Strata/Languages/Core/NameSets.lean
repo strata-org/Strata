@@ -357,6 +357,7 @@ def body (acc : Acc) : Procedure.Body → Acc
       match b.transfer with
       | .condGoto p lt lf _ => add (add (expr acc p) lt) lf
       | .finish _ => acc
+      | .nondetGoto lt lf _ => add (add acc lt) lf
   | .abstract => acc
 
 /-- The internal names of the labelled clauses of a contract. -/

@@ -436,6 +436,9 @@ variable (R : Runtime.{u, v} P) (π : String → Option (Procedure P (CmdExt P) 
   | .inBlock g _ [] (.condGoto e lt lf _) ρ => do
     let b ← evalBool R ρ e
     pure (.next (.atBlock g (if b.down then lt else lf) ρ) [])
+  | .inBlock g t [] (.nondetGoto lt lf _) ρ => do
+    let b ← pickBranch R (.jump scope t)
+    pure (.next (.atBlock g (if b.down then lt else lf) ρ) [])
   | .inBlock _ _ [] (.finish _) ρ => pure (.next (.terminal ρ) [])
   | .terminal _ => M.stuck
 

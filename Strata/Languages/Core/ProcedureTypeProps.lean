@@ -126,7 +126,7 @@ private theorem checkTargetLabels_sound
 /-- A local declared by a block's `init`s appears in `cfgInitDeclBlocks` paired
 with that block's label. -/
 private theorem mem_cfgInitDeclBlocks_of_blockInitVars
-    {cfg : DetCFG} {lbl : String} {blk : Imperative.DetBlock String Command Expression}
+    {cfg : DetCFG} {lbl : String} {blk : Imperative.BasicBlock String Command Expression}
     {x : Expression.Ident}
     (hmem : (lbl, blk) ∈ cfg.blocks) (hx : x ∈ WF.blockInitVars blk) :
     (x, lbl) ∈ cfgInitDeclBlocks cfg :=
@@ -565,8 +565,9 @@ theorem DetCFG.vars_mapCmdsGuards_mapCmdWith (c : DetCFG) {fe : Expression.Expr 
       HasVarsImp.definedVars (P := Expression) x false := Command.definedVars_mapCmdWith fe ft
   refine ⟨?_, ?_, ?_⟩ <;> congr 1 <;> funext lb <;> obtain ⟨l, ⟨cmds, tr, md⟩⟩ := lb
   · simp only [HasVarsImp.readVars] at hr
-    cases tr <;> simp only [hr, DetTransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
-      List.append_cancel_left_eq, DetTransferCmd.mapGuard_finish, List.append_nil] <;>
+    cases tr <;> simp only [hr, TransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
+      List.append_cancel_left_eq, TransferCmd.mapGuard_finish,
+      TransferCmd.mapGuard_nondetGoto, List.append_nil] <;>
     · rw [MetaData.loopInvariantValues_mapExprs, List.flatMap_map]
       congr 1
       funext v

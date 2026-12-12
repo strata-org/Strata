@@ -46,7 +46,7 @@ inductive MConfig (P : PureExpr.{u}) (R : Runtime.{u, v} P) (CmdT : Type) : Type
 /-- A CFG configuration over the stores of a runtime (as `CFGConfig`). -/
 inductive MCFGConfig (P : PureExpr.{u}) (R : Runtime.{u, v} P) (CmdT : Type) : Type v where
   | atBlock : DetCFG P CmdT → String → REnv P R → MCFGConfig P R CmdT
-  | inBlock : DetCFG P CmdT → String → List CmdT → DetTransferCmd String P → REnv P R →
+  | inBlock : DetCFG P CmdT → String → List CmdT → TransferCmd String P → REnv P R →
       MCFGConfig P R CmdT
   | terminal : REnv P R → MCFGConfig P R CmdT
 
@@ -66,10 +66,12 @@ inductive MAnyConfig (P : PureExpr.{u}) (R : Runtime.{u, v} P) (CmdT : Type) : T
   | cfg : MCFGConfig P R CmdT → MAnyConfig P R CmdT
 
 /-- The syntactic place of a nondeterministic choice, with the procedure it belongs to: a
-    statement, or the havoc of an output formal at a contract call. -/
+    statement, the havoc of an output formal at a contract call, or the nondeterministic jump
+    (`nondetGoto`) that ends a CFG block, by the block's label. -/
 inductive Site (P : PureExpr.{u}) where
   | stmt (scope : String) (s : Stmt P (CmdExt P))
   | havoc (scope : String) (call : CmdExt P) (formal : P.Ident)
+  | jump (scope : String) (label : String)
 
 instance {P : PureExpr.{u}} [DecidableEq P.Expr] [DecidableEq P.Ty] : DecidableEq (Site P) :=
   fun a b => match a, b with
@@ -79,8 +81,11 @@ instance {P : PureExpr.{u}} [DecidableEq P.Expr] [DecidableEq P.Ty] : DecidableE
   | .havoc s₁ c₁ x₁, .havoc s₂ c₂ x₂ =>
     if h : s₁ = s₂ ∧ c₁ = c₂ ∧ x₁ = x₂ then isTrue (h.1 ▸ h.2.1 ▸ h.2.2 ▸ rfl)
     else isFalse fun e => by cases e; exact h ⟨rfl, rfl, rfl⟩
-  | .stmt .., .havoc .. => isFalse nofun
-  | .havoc .., .stmt .. => isFalse nofun
+  | .jump s₁ l₁, .jump s₂ l₂ =>
+    if h : s₁ = s₂ ∧ l₁ = l₂ then isTrue (h.1 ▸ h.2 ▸ rfl)
+    else isFalse fun e => by cases e; exact h ⟨rfl, rfl⟩
+  | .stmt .., .havoc .. | .stmt .., .jump .. | .havoc .., .jump .. => isFalse nofun
+  | .havoc .., .stmt .. | .jump .., .stmt .. | .jump .., .havoc .. => isFalse nofun
 
 /-- The resolution of every nondeterministic choice: a value and a branch for each site and
     visit number. -/

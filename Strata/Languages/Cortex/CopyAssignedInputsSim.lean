@@ -343,7 +343,7 @@ binds none of the copies, the copies run without events and bind each copy to it
 and keep every other name. -/
 private theorem copies_run {prog' : Program} {f : Fac}
     (hvar : WellFormedSemanticEvalVar (P := Core.Expression) f) (cfg : CFG Label IBlock)
-    (t : Label) (tr : DetTransferCmd Label Core.Expression) (rest : List IRCmd) :
+    (t : Label) (tr : TransferCmd Label Core.Expression) (rest : List IRCmd) :
     ∀ (ins : List (Core.Expression.Ident × Core.Expression.Ty)) (s : CState),
       (ins.map Prod.fst).Nodup → s.env.factory = f → s.exn = none →
       (∀ xt ∈ ins, ∃ v, s.env.store xt.1 = some v ∧
@@ -437,7 +437,7 @@ private theorem fetch_frame {Γ : UnorderedProgram} (hcons : Γ.constrained = []
 private theorem step_goto {Γ : UnorderedProgram}
     {E : CState → IRCmd → CState → Trace Core.Expression → Prop} {cfg : CFG Label IBlock}
     {t l : Label} {md : MD} {s : CState} (hs : s.exn = none) :
-    StepCortex Γ E (.inBlock cfg t [] (.goto l md) s) [] (.atBlock cfg l s) := by
+    StepCortex Γ E (.inBlock cfg t [] (.jump l md) s) [] (.atBlock cfg l s) := by
   obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
   dsimp only at hs
   subst hs
@@ -495,7 +495,7 @@ theorem frame_start {prog' : Program} (hcons' : prog'.ctx.constrained = []) {f :
       dsimp only at hs₀'
       rw [copyCmds_chk] at hs₀'
       obtain ⟨σ₁, htr, hkeep, hcopy⟩ := copies_run (prog' := prog') hwf.var (fr'.cfg prog'.ctx)
-        fr'.body.cfg.entry (.goto b.cfg.entry) [] ins s₀ hnd hf hs₀ hins hfr hcp
+        fr'.body.cfg.entry (.jump b.cfg.entry) [] ins s₀ hnd hf hs₀ hins hfr hcp
       rw [List.append_nil] at htr
       have hs₁ := fetch_frame (Γ := prog'.ctx) hcons' hv he (hb ▸ hl₁ blk hl)
         (s := { s₀ with env := { s₀.env with store := σ₁ } }) hs₀
@@ -1872,7 +1872,7 @@ private theorem cmdOK_chk {xs : List String} {fr fr' : Fr} (hfr : FrRel xs fr fr
 /-- A command step of the input in a block, to a state that records no exception, is simulated,
 when the command is (`CmdGoal`). -/
 private theorem stepCmd_goal {prog prog' : Program} {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s r : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s r : CState}
     {evs : Trace Core.Expression} (hr : r.exn = none) (ih : CmdGoal prog prog' s c r evs) :
     CfgGoal prog prog' (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
   intro xs fr fr' f ann hfr hwf hn hty c' hrel
@@ -1913,13 +1913,32 @@ private theorem goto_goal {prog prog' : Program} (hc : SimCtx prog prog') {cfg :
     have hT : ∃ lb ∈ fr.body.cfg.blocks, l ∈ lb.2.transfer.targets := by
       refine ⟨lb, hlb, ?_⟩
       rw [htr]
-      simp only [DetTransferCmd.targets]
+      simp only [TransferCmd.targets]
       subst hl
       cases v <;> split <;> simp_all
     refine ⟨_, [], step_one ?_, EvRel.nil, atBlock_rel hc hfr hT hst hn⟩
     subst hl
     exact stepGoto (b := v) (hcv.trans (by rw [hcond, hst.factory]; cases v <;> rfl))
       (hst.exn.trans hn)
+  | _ => simp only [CfgRel] at hrel
+
+/-- A nondeterministic jump of the input is simulated. -/
+private theorem nondet_goal {prog prog' : Program} (hc : SimCtx prog prog')
+    {cfg : CFG Label IBlock} {t lt lf l : Label} {md : MetaData Core.Expression} {s : CState}
+    (v : Bool) (hl : l = if v then lt else lf) :
+    CfgGoal prog prog' (.inBlock cfg t [] (.nondetGoto lt lf md) s) [] (.atBlock cfg l s) := by
+  intro xs fr fr' f ann hfr _ hn _ c' hrel
+  cases c' with
+  | inBlock fr₁ t₁ cs₁ tr₁ s' =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, hst, -, -, lb, hlb, htr⟩ := hrel
+    have hT : ∃ lb ∈ fr.body.cfg.blocks, l ∈ lb.2.transfer.targets := by
+      refine ⟨lb, hlb, ?_⟩
+      rw [htr]
+      subst hl
+      cases v <;> simp
+    refine ⟨_, [], step_one ?_, EvRel.nil, atBlock_rel hc hfr hT hst hn⟩
+    subst hl
+    exact stepNondet v (hst.exn.trans hn)
   | _ => simp only [CfgRel] at hrel
 
 /-- A `finish` of the input is simulated. -/
@@ -1953,7 +1972,7 @@ private theorem raiseSummary_rename {prog prog' : Program} (hc : SimCtx prog pro
 
 /-- No exception of the input is caught: a block of a frame of the input has no handlers. -/
 private theorem caught_goal {prog prog' : Program} {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
     {ty : LMonoTy} {h : Handler} {blk : IBlock} {evs : Trace Core.Expression} {c₂ : CConfig}
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? prog.ctx ty = some h) :
     CfgGoal prog prog' (.inBlock cfg t (c :: cs) tr s) evs c₂ := by
@@ -1970,7 +1989,7 @@ the output's run of the renamed command, and the output's block has no handlers 
 private theorem raise_sim {prog prog' : Program} (hc : SimCtx prog prog') {xs : List String}
     {fr fr' : Fr} (hfr : FrRel xs fr fr') {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f) {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} (hx : s₁.exn = some v)
     (hdt : semDynTy prog.ctx s.env.factory v = some ty)
     (hty : CConfig.Typed prog.ctx f ann (.inBlock (fr.cfg prog.ctx) t (c :: cs) tr s))
@@ -1997,7 +2016,7 @@ private theorem raise_sim {prog prog' : Program} (hc : SimCtx prog prog') {xs : 
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
 command is (`CmdGoal`). -/
 private theorem throws_goal {prog prog' : Program} (hc : SimCtx prog prog') {cfg : CFG Label IBlock}
-    {t : Label} {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression}
+    {t : Label} {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression}
     {s s₁ : CState} {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName}
     {blk : IBlock} (hx : s₁.exn = some v) (hdt : semDynTy prog.ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hth : blk.throws = some th)
@@ -2017,7 +2036,7 @@ private theorem throws_goal {prog prog' : Program} (hc : SimCtx prog prog') {cfg
 command is (`CmdGoal`). -/
 private theorem nothrows_goal {prog prog' : Program} (hc : SimCtx prog prog')
     {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock} (hx : s₁.exn = some v)
     (hdt : semDynTy prog.ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hth : blk.throws = none)
@@ -2042,7 +2061,7 @@ private theorem nothrows_goal {prog prog' : Program} (hc : SimCtx prog prog')
 /-- An unwrap of a null reference of the input is simulated by the renamed call. -/
 private theorem unwrap_goal {prog prog' : Program} (hc : SimCtx prog prog')
     {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident} {args : List Expr}
-    {md : MD} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
     {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident}
     {ty : Core.Expression.Ty} {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue}
     {σ₁ : Store}
@@ -2093,7 +2112,7 @@ theorem trace_sim {prog prog' : Program} (hc : SimCtx prog prog') {c c' : CConfi
     (motive_5 := fun c evs c' _ => CfgGoal prog prog' c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal prog prog' c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    h
+    ?_ ?_ h
   · exact fun hev hsafe hr => cmdGoal_base hc hev hsafe hr
   · exact fun hr hev => cmdGoal_check hc hr hev
   · exact fun hcd hn hw hst hu => cmdGoal_new hc hcd hn hw hst hu
@@ -2129,6 +2148,8 @@ theorem trace_sim {prog prog' : Program} (hc : SimCtx prog prog') {c c' : CConfi
   · exact fun _ ih => stepCmd_goal rfl ih
   · exact fun hcond => goto_goal hc (v := true) hcond rfl
   · exact fun hcond => goto_goal hc (v := false) hcond rfl
+  · exact nondet_goal hc true rfl
+  · exact nondet_goal hc false rfl
   · exact finish_goal
 
 /-- A name a body assigns is the name of a variable the body updates or declares. -/

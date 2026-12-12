@@ -55,11 +55,11 @@ private def unreachedOf (p : Option Procedure) (pol : MergePolicy := .never) :
 
 /-- A block of a hand-built graph: no commands, `finish` without successors, a jump to one
     successor, a branch on `c` to the first two. -/
-private def gb (succs : List String) : DetBlock String Command Expression :=
+private def gb (succs : List String) : BasicBlock String Command Expression :=
   { cmds := [],
     transfer := match succs with
       | [] => .finish #[]
-      | [a] => .goto a
+      | [a] => .jump a
       | a :: b :: _ => .condGoto (.fvar testLoc ⟨"c", ()⟩ none) a b #[] }
 
 /-- A hand-built graph from each block's label and successors. -/
@@ -517,14 +517,14 @@ private def diamondChain (k : Nat) : Option Procedure :=
   let id (n : String) : CoreIdent := ⟨n, ()⟩
   let v (n : String) : Expression.Expr := .fvar testLoc (id n) (some .int)
   let int (n : Int) : Expression.Expr := .intConst testLoc n
-  let blk (cmds : List Command) (t : DetTransferCmd String Expression) :
-      DetBlock String Command Expression := { cmds, transfer := t }
+  let blk (cmds : List Command) (t : TransferCmd String Expression) :
+      BasicBlock String Command Expression := { cmds, transfer := t }
   let blocks := (List.range k).flatMap fun (i : Nat) =>
     [(s!"e{i}", blk [] (.condGoto (.app testLoc (.app testLoc intGtOp (v "x")) (int i)) s!"a{i}"
         s!"e{i+1}" #[])),
      (s!"a{i}", blk [.cmd (.init (id s!"t{i}") (.forAll [] .int) (.det (int 1)) #[]),
                      .cmd (.set (id "r") (.det (.app testLoc (.app testLoc intAddOp (v "r"))
-                       (v s!"t{i}"))) #[])] (.goto s!"e{i+1}"))]
+                       (v s!"t{i}"))) #[])] (.jump s!"e{i+1}"))]
   some { header := { name := id "P", typeArgs := [], inputs := [(id "x", .int)],
                      outputs := [(id "r", .int)] }
          spec := { preconditions := [], postconditions := [] }
@@ -539,7 +539,7 @@ private def danglingExit : Option Procedure :=
   some { header := { name := ⟨"P", ()⟩, typeArgs := [], inputs := [], outputs := [] }
          spec := { preconditions := [], postconditions := [] }
          body := .cfg { entry := "s",
-                        blocks := [("s", { cmds := [], transfer := .goto "$__symexec_exit" })] }
+                        blocks := [("s", { cmds := [], transfer := .jump "$__symexec_exit" })] }
                             false }
 
 /-- info: some { finished := 0, stopped := 1, obligations := 0, merges := 0, unreached := 0 } -/
@@ -919,6 +919,33 @@ z_ge_y: ✅ pass
 -/
 #guard_msgs in
 #eval verifyNeverAlways absCallerPgm
+
+/-- A nondeterministic jump to two blocks that set `r` to `1` and `2`: `pick_pos` holds on both
+    paths and `pick_one` fails on the second. The same program is in
+    `StrataTest/Languages/Core/LeanVCGen/CFGTest.lean` (`pickPgm`), where the Lean modes agree. -/
+private def pickPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Pick(x : int, out r : int)
+spec { ensures [pick_pos]: int.gt(r, 0); ensures [pick_one]: r == 1; }
+cfg entry {
+  entry: { goto a, b; }
+  a: { r := 1; goto done; }
+  b: { r := 2; goto done; }
+  done: { return; }
+};
+#end
+
+/--
+info: never:
+pick_pos: ✅ pass
+pick_one: ❌ fail (fail on 1 path, pass on 1 path)
+always:
+pick_pos: ✅ pass
+pick_one: ❌ fail
+-/
+#guard_msgs in
+#eval verifyNeverAlways pickPgm
 
 -- The caller asserts more than the callee's contract gives: `z` is 0 when `y` is 0. A model
 -- found under a call's assumed postcondition is not confirmed, so the check is unknown.

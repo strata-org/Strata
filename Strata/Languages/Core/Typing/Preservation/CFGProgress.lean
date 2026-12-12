@@ -79,24 +79,21 @@ inductive CFGStoreFresh (ts : TypeScopes) (g0 : DetCFG) (R : String → Prop) (S
   /-- The run has finished. -/
   | terminal {ρ} : CFGStoreFresh ts g0 R S (.terminal ρ)
 
-/-- The targets of a transfer with a type substitution applied are those of the transfer. -/
-private theorem transferInstTys_condGoto {S : Subst} {tr : DetTransferCmd String Expression}
-    {c : Expression.Expr} {lt lf : String} {md : MetaData Expression}
-    (h : transferInstTys S tr = .condGoto c lt lf md) :
+/-- Both labels of a jump that a transfer becomes under a type substitution are targets of the
+    transfer. -/
+private theorem transferInstTys_goto {S : Subst} {tr : TransferCmd String Expression}
+    {c : ExprOrNondet Expression} {lt lf : String} {md : MetaData Expression}
+    (h : transferInstTys S tr = .goto c lt lf md) :
     lt ∈ tr.targets ∧ lf ∈ tr.targets := by
-  cases tr with
-  | condGoto p lt0 lf0 md0 =>
-    simp only [transferInstTys, DetTransferCmd.mapGuard_condGoto,
-      DetTransferCmd.condGoto.injEq] at h
-    obtain ⟨-, rfl, rfl, -⟩ := h
-    exact DetTransferCmd.condGoto_targets
-  | finish md0 =>
-    simp [transferInstTys, DetTransferCmd.mapGuard_finish] at h
+  rw [← TransferCmd.targets_mapGuard (mapExprTys (LMonoTy.subst S)) tr]
+  unfold transferInstTys at h
+  rw [h]
+  exact TransferCmd.mem_targets_goto
 
 /-- A jump keeps every bound variable fresh at its target: a local declared before the jumping
     block, or by it, is declared before the target. -/
 private theorem jump_fresh {ts : TypeScopes} {g0 : DetCFG} {R : String → Prop}
-    {t lt : String} {b0 : DetBlock String Command Expression} {pre0 : List Command}
+    {t lt : String} {b0 : BasicBlock String Command Expression} {pre0 : List Command}
     {σ : CoreStore} (hR : R t) (hb0 : g0.blocks.lookup t = some b0) (hcmds : b0.cmds = pre0)
     (hlt : lt ∈ b0.transfer.targets)
     (hf : ∀ x, (σ x).isSome = true →
@@ -160,13 +157,25 @@ theorem cfgStep_preserves_cfgStoreFresh {π : String → Option Procedure} {P : 
     | @inBlock _ _ _ _ _ b0 pre0 cs0 hR hb0 hsplit hcs htr hb =>
       obtain rfl : cs0 = [] := by simpa using hcs.symm
       exact .atBlock (jump_fresh hR hb0 (by simpa using hsplit)
-        (transferInstTys_condGoto htr.symm).1 hb)
+        (transferInstTys_goto htr.symm).1 hb)
   | goto_false _ =>
     cases hf with
     | @inBlock _ _ _ _ _ b0 pre0 cs0 hR hb0 hsplit hcs htr hb =>
       obtain rfl : cs0 = [] := by simpa using hcs.symm
       exact .atBlock (jump_fresh hR hb0 (by simpa using hsplit)
-        (transferInstTys_condGoto htr.symm).2 hb)
+        (transferInstTys_goto htr.symm).2 hb)
+  | nondet_true =>
+    cases hf with
+    | @inBlock _ _ _ _ _ b0 pre0 cs0 hR hb0 hsplit hcs htr hb =>
+      obtain rfl : cs0 = [] := by simpa using hcs.symm
+      exact .atBlock (jump_fresh hR hb0 (by simpa using hsplit)
+        (transferInstTys_goto htr.symm).1 hb)
+  | nondet_false =>
+    cases hf with
+    | @inBlock _ _ _ _ _ b0 pre0 cs0 hR hb0 hsplit hcs htr hb =>
+      obtain rfl : cs0 = [] := by simpa using hcs.symm
+      exact .atBlock (jump_fresh hR hb0 (by simpa using hsplit)
+        (transferInstTys_goto htr.symm).2 hb)
   | finish => exact .terminal
 
 /-- Every run of a control-flow graph, against any procedure table, from a well-typed
@@ -201,7 +210,7 @@ theorem CFGStoreFresh.of_storeFresh {ts : TypeScopes} {g0 : DetCFG} {R : String 
 theorem CFGStoreFresh.init_unbound {P : Program} {C : LContext CoreLParams} {ts : TypeScopes}
     {g0 : DetCFG} {R : String → Prop} {Γ : String → TypeScopes} {S : Subst}
     {g : DetCFG} {t : String} {c : Command} {cs : List Command}
-    {tr : DetTransferCmd String Expression} {ρ : Env Expression}
+    {tr : TransferCmd String Expression} {ρ : Env Expression}
     (hg : CFGWellTypedWith P C ts g0 R Γ)
     (hf : CFGStoreFresh ts g0 R S (.inBlock g t (c :: cs) tr ρ))
     {x : Expression.Ident} (hx : x ∈ Command.definedVars c) : ρ.store x = none := by
@@ -257,6 +266,7 @@ theorem cfgStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pro
     | nil =>
       cases tr with
       | finish md => exact .inr (.inl ⟨_, _, .finish⟩)
+      | nondetGoto lt lf md => exact .inr (.inl ⟨_, _, .nondet_true⟩)
       | condGoto p lt lf md =>
         have hty' : CFGConfigWellTyped P F S C ts g0 R Γ
             (.inBlock g t [] (.condGoto p lt lf md) ρ) :=

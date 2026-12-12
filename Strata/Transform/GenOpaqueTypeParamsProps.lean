@@ -3374,13 +3374,10 @@ private theorem procInputScopes_substProc_find? {ts : TypeScopes} (hts : ∀ x, 
 
 /-- The CFG `substProc` builds is `DetCFG.mapCmdsGuards` at the substitution. -/
 private theorem substProc_cfg (g : DetCFG) :
-    { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.DetBlock.subst S b) } =
+    { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.BasicBlock.subst S b) } =
       DetCFG.mapCmdsGuards g (Core.Statement.Command.subst S) (LExpr.applyTypeSubst · S) := by
   unfold DetCFG.mapCmdsGuards
   congr 1
-  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
-  simp only [Core.Statement.DetBlock.subst]
-  cases b.transfer <;> rfl
 
 /-- **`substProc S` is `Procedure.mapTys` at `S`** on a procedure whose structured body and CFG
     commands declare monotypes and call at monotypes. -/

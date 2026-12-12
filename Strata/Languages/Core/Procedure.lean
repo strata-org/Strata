@@ -301,7 +301,8 @@ def Procedure.Spec.updateCheckExprs
   | e :: erest, c :: crest =>
     { c with expr := e } :: go erest crest
 
-/-- A deterministic control-flow graph over Core commands and expressions. -/
+/-- A control-flow graph over Core commands and expressions (`Imperative.DetCFG`); its jumps may be
+    nondeterministic. -/
 abbrev DetCFG := Imperative.DetCFG Expression Command
 
 /-- The body of a Core procedure: structured, CFG, or `abstract` (no body). -/
@@ -378,7 +379,7 @@ def bodyCollect (body : Procedure.Body) : List β :=
       blk.md.exprs.flatMap fe ++ blk.cmds.flatMap (cmdCollect fe ft) ++
         match blk.transfer with
         | .condGoto g _ _ _ => fe g
-        | .finish _ => []
+        | .finish _ | .nondetGoto .. => []
   | .abstract => []
 
 /-- The commands of a procedure body, in order: those of its statements, or of the blocks of its
@@ -506,7 +507,8 @@ def DetCFG.stripMetaData (cfg : DetCFG) : DetCFG :=
   { cfg with blocks := cfg.blocks.map fun (lbl, blk) =>
       (lbl, { blk with transfer := match blk.transfer with
                           | .condGoto p lt lf _ => .condGoto p lt lf .empty
-                          | .finish _ => .finish .empty }) }
+                          | .finish _ => .finish .empty
+                          | .nondetGoto lt lf _ => .nondetGoto lt lf .empty }) }
 
 def Procedure.eraseTypes (p : Procedure) : Procedure :=
   let body' := match p.body with

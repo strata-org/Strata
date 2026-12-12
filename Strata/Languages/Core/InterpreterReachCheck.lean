@@ -608,9 +608,9 @@ end
 /-- A transfer command is in the fragment `P` of expressions: the guard of a conditional transfer
     satisfies `P`. -/
 @[expose] def TransferInFragment (P : Expression.Expr → Prop) :
-    DetTransferCmd String Expression → Prop
+    TransferCmd String Expression → Prop
   | .condGoto c _ _ _ => P c
-  | .finish _ => True
+  | .finish _ | .nondetGoto .. => True
 
 /-- A CFG is in the fragment `P` of expressions: the commands of each of its blocks are
     (`CmdInFragment`), and so is the block's transfer (`TransferInFragment`). -/
@@ -667,9 +667,9 @@ end
 
 /-- The decision procedure for `TransferInFragment`. -/
 @[expose] def transferInFragment (fe : Expression.Expr → Bool) :
-    DetTransferCmd String Expression → Bool
+    TransferCmd String Expression → Bool
   | .condGoto c _ _ _ => fe c
-  | .finish _ => true
+  | .finish _ | .nondetGoto .. => true
 
 /-- The decision procedure for `CFGInFragment`. -/
 @[expose] def cfgInFragment (fe : Expression.Expr → Bool)
@@ -1035,7 +1035,7 @@ private theorem cfgStep_inFragment {F : Expression.Factory} {E : CoreCmdRel}
     obtain ⟨_, _, he, -⟩ := List.lookup_eq_some_iff.1 h
     obtain ⟨h1, h2⟩ := hg _ (he ▸ List.mem_append_right _ List.mem_cons_self)
     exact ⟨⟨hg, h1, h2, hf, hl⟩, nofun⟩
-  | goto_true | goto_false => exact ⟨⟨hx.1, hx.2.2.2⟩, nofun⟩
+  | goto_true | goto_false | nondet_true | nondet_false => exact ⟨⟨hx.1, hx.2.2.2⟩, nofun⟩
   | finish => exact ⟨hx.2.2.2, nofun⟩
 
 /-- CFG runs of the fragment keep stores of literals: the multi-step form of
@@ -1259,7 +1259,7 @@ theorem evalsComputable_of_inFragment {F : Expression.Factory} (hF : FragmentFac
     obtain ⟨⟨hf, hl⟩, hs⟩ := ha.inFragment hdl hdc
     exact hf ▸ hcomp hl (hs.evalExprs e he)
   · have hd' := visitsCFG_inFragment hF hprocs hc hcc hd
-    rcases d with _ | ⟨_, _, _ | ⟨cmd, _⟩, _ | _, _⟩ | _
+    rcases d with _ | ⟨_, _, _ | ⟨cmd, _⟩, ⟨_ | _, _, _, _⟩ | _, _⟩ | _
     all_goals simp only [cfgEvalExprs, List.not_mem_nil, List.mem_singleton] at he
     · obtain ⟨-, -, htr, hf, hl⟩ := hd'
       subst he

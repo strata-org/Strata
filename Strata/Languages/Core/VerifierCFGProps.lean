@@ -49,12 +49,7 @@ across symbolic execution to the procedure's bracketed CFG (its cross carrier), 
 the CFG back-links of the phases before it (`VCResult.liftAcross?`,
 `CexLift.composeAcrossRuntime`). This module proves that lift sound on the production pipeline:
 the outcome it reconstructs is valid at the bracketed CFG of the procedure in the program type
-checking returns, where the linked phases start. Hoisting the choices of nondeterministic
-`goto`s (`hoistNondetChoices`) runs before type checking without a back-link, since the type
-checker rejects a declaration in a CFG block on a cycle (`checkNoLoopInits`). Trusted, not proved:
-hoisting keeps the meaning of each nondeterministic `goto` (a choice made afresh each time it
-runs), so a failing run of the hoisted program is a failing run of the program as written.
-A check that no CFG procedure holds takes the statement lift, which the
+checking returns, where the linked phases start. A check that no CFG procedure holds takes the statement lift, which the
 statement theorems cover (`verify_counterexample_sound_statement`).
 
 Key theorems:

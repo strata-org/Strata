@@ -2191,7 +2191,7 @@ theorem MetaData.mapExprs_mapExprs_congr {f g h : Expr → Expr}
 its blocks' metadata and of its loop invariants. -/
 @[expose] def bodyExprs (b : Body) : List Expr :=
   (b.cfg.blocks.flatMap fun lb => lb.2.cmds.flatMap LowerGlobals.cmdExprs ++
-    LowerGlobals.transferExprs lb.2.transfer ++ lb.2.md.exprs) ++
+    TransferCmd.guards lb.2.transfer ++ lb.2.md.exprs) ++
   b.invariants.flatMap fun inv => inv.invariants.map (·.2)
 
 /-- Mapping a body twice is mapping it once by maps that agree with the compositions on its
@@ -2205,17 +2205,18 @@ theorem mapBody_mapBody_congr {h₁ h₂ h : IRCmd → IRCmd} {g₁ g₂ g : Exp
   simp only [mapBody, List.map_map, Body.mk.injEq, Imperative.CFG.mk.injEq, true_and]
   refine ⟨List.map_congr_left fun ⟨l, blk⟩ hm => ?_, List.map_congr_left fun inv hi => ?_⟩
   · obtain ⟨cmds, tr, md⟩ := blk
-    have hx : ∀ e, e ∈ LowerGlobals.transferExprs tr ++ md.exprs → g₁ (g₂ e) = g e :=
+    have hx : ∀ e, e ∈ TransferCmd.guards tr ++ md.exprs → g₁ (g₂ e) = g e :=
       fun e hx => he e (List.mem_append_left _ (List.mem_flatMap.2 ⟨(l, ⟨cmds, tr, md⟩), hm,
         by
           simp only [List.mem_append] at hx ⊢
           exact hx.elim (fun h => .inl (.inr h)) .inr⟩))
     have e1 : List.map (h₁ ∘ h₂) cmds = List.map h cmds :=
       List.map_congr_left fun c hc' => hc _ hm c hc'
-    have e2 : mapTransfer g₁ (mapTransfer g₂ tr) = mapTransfer g tr := by
+    have e2 : (tr.mapGuard g₂).mapGuard g₁ = tr.mapGuard g := by
       cases tr with
-      | condGoto c lt lf md' => simp [mapTransfer, hx c (by simp [LowerGlobals.transferExprs])]
+      | condGoto c lt lf md' => simp [hx c (by simp [TransferCmd.guards])]
       | finish => rfl
+      | nondetGoto => rfl
     have e3 := MetaData.mapExprs_mapExprs_congr (md := md) fun e h =>
       hx e (List.mem_append_right _ h)
     simp only [Function.comp_apply, mapBlock, flatMap_singleton_map, List.map_map]

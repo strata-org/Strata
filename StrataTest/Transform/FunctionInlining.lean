@@ -377,7 +377,7 @@ the program-level entry point. -/
 
 private def cfgCallPgm : Core.Program :=
   let cmd : Core.Command := .cmd (.assert "a" myConst.opExpr default)
-  let blk : Imperative.DetBlock String Core.Command Core.Expression :=
+  let blk : Imperative.BasicBlock String Core.Command Core.Expression :=
     { cmds := [cmd], transfer := .finish default }
   let cfg : Core.DetCFG := { entry := "b0", blocks := [("b0", blk)] }
   let proc : Core.Procedure := { (default : Core.Procedure) with body := .cfg cfg false }

@@ -1052,7 +1052,7 @@ theorem convert_cmds {g : DetCFG} {p' : PCFG Expression} (h : convert g = .ok p'
   refine ⟨fun lb hlb c hc => ?_, fun lb0 hlb0 c hc => ?_⟩
   · obtain ⟨i, hi, hx⟩ := mem_piece hF (hpe ▸ hlb)
     have hb0 : g.blocks[i] ∈ g.blocks := List.getElem_mem hi
-    obtain ⟨cmds, hcm, ⟨ss, md, -, he⟩ | ⟨gd, lt, lf, md, tl, fl, ht, he⟩⟩ :=
+    obtain ⟨cmds, hcm, ⟨tr, -, he⟩ | ⟨gd, lt, lf, md, tl, fl, ht, he⟩⟩ :=
       piece_cases (hF.2 i hi)
     · rw [he, List.mem_singleton] at hx
       subst hx
@@ -1070,7 +1070,7 @@ theorem convert_cmds {g : DetCFG} {p' : PCFG Expression} (h : convert g = .ok p'
       · simp only [bridgeF, mkBlock, List.mem_singleton] at hc
         exact .inr ⟨_, hb0, gd, lt, lf, md, ht, .inr hc⟩
   · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hlb0
-    obtain ⟨cmds, hcm, ⟨ss, md, -, he⟩ | ⟨gd, lt, lf, md, tl, fl, -, he⟩⟩ :=
+    obtain ⟨cmds, hcm, ⟨tr, -, he⟩ | ⟨gd, lt, lf, md, tl, fl, -, he⟩⟩ :=
       piece_cases (hF.2 i hi)
     all_goals
       refine ⟨_, hpe ▸ piece_sub (hF.1 ▸ hi) (he ▸ List.mem_cons_self), ?_⟩

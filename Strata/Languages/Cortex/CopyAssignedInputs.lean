@@ -64,7 +64,7 @@ def withCopies (b : Body) (copies : List IRCmd) : Body :=
   if (cfg.blocks.any fun (_, blk) => blk.transfer.targets.contains cfg.entry) ||
       b.invariants.any (·.header == cfg.entry) then
     let entry := fresh cfg.labels "$inputCopy"
-    { b with cfg := { entry, blocks := (entry, { cmds := copies, transfer := .goto cfg.entry }) :: cfg.blocks } }
+    { b with cfg := { entry, blocks := (entry, { cmds := copies, transfer := .jump cfg.entry }) :: cfg.blocks } }
   else
     { b with cfg := { cfg with blocks := cfg.blocks.map fun (l, blk) =>
         if l == cfg.entry then (l, { blk with cmds := copies ++ blk.cmds }) else (l, blk) } }
@@ -110,10 +110,9 @@ def renameCmd (xs : List String) : IRCmd → IRCmd
     .opaque (renameVar xs x) ty tag (keys.map fun (k, t) => (renameExpr xs k, t)) md
 
 /-- A transfer with the variables named in `xs` renamed to their copies. -/
-def renameTransfer (xs : List String) :
-    DetTransferCmd Label Core.Expression → DetTransferCmd Label Core.Expression
-  | .condGoto c lt lf md => .condGoto (renameExpr xs c) lt lf md
-  | .finish md => .finish md
+def renameTransfer (xs : List String) (tr : TransferCmd Label Core.Expression) :
+    TransferCmd Label Core.Expression :=
+  tr.mapGuard (renameExpr xs)
 
 /-- A body with the variables named in `xs` renamed to their copies in its commands, its
 transfers and its loop invariants. -/

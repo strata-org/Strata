@@ -82,14 +82,15 @@ namespace Strata
 open Strata.HoareUtils (boolFactory someValuation)
 
 private def eraseTransfer
-    (tr : Imperative.DetTransferCmd String Core.Expression) :
-    Imperative.DetTransferCmd String Core.Expression :=
+    (tr : Imperative.TransferCmd String Core.Expression) :
+    Imperative.TransferCmd String Core.Expression :=
   match tr with
   | .condGoto p lt lf md => .condGoto (Core.eraseLocs p) lt lf md
+  | .nondetGoto lt lf md => .nondetGoto lt lf md
   | .finish md => .finish md
 
-private def eraseBlk (blk : Imperative.DetBlock String Core.Command Core.Expression) :
-    Imperative.DetBlock String Core.Command Core.Expression :=
+private def eraseBlk (blk : Imperative.BasicBlock String Core.Command Core.Expression) :
+    Imperative.BasicBlock String Core.Command Core.Expression :=
   { blk with
       cmds := blk.cmds.map (Core.Command.mapExpr Core.eraseLocs),
       transfer := eraseTransfer blk.transfer }

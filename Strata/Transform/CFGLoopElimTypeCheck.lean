@@ -49,7 +49,7 @@ open Lambda Imperative
 
 /-- What the precondition reads of a block: its label, its targets, and the variables it reads,
     writes and declares. -/
-private abbrev summ (lb : String × DetBlock String Command Expression) :
+private abbrev summ (lb : String × BasicBlock String Command Expression) :
     String × List String × List Expression.Ident × List Expression.Ident ×
       List Expression.Ident :=
   (lb.1, lb.2.transfer.targets, WF.blockReadVars lb.2, WF.blockSetTargets lb.2,
@@ -156,7 +156,7 @@ private theorem summ_mapCmdsGuards (g : DetCFG) {fc : Command → Command}
   have hd : (cs.map fc).flatMap Command.definedVars = cs.flatMap Command.definedVars := by
     simp [List.flatMap_map, (hc _).2.2]
   cases tr <;> simp [summ, WF.blockReadVars, WF.blockSetTargets, WF.blockInitVars,
-    DetTransferCmd.guardFvars, DetTransferCmd.targets, hr, hm, hd, hg]
+    TransferCmd.guardFvars, TransferCmd.targets, hr, hm, hd, hg]
 
 /-- Two CFGs with the same annotation erasure have the same labels and meet
     `Procedure.domScopedB` under their computed dominators and reachable labels alike. -/

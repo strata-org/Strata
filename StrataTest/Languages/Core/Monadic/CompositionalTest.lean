@@ -135,7 +135,7 @@ example : crun pSpin (sc (caller "spin" 0) ["r"]) = drun pSpin (sc (caller "spin
 def gLoop : Imperative.DetCFG Expression Command := { entry := "h", blocks := [
   ("h", { cmds := [], transfer := .condGoto (lt (fv "x") (iC 3)) "b" "e" #[] }),
   ("b", { cmds := [.cmd (.set (v "x") (.det (bin intAddOp (fv "x") (iC 1))) #[])],
-          transfer := .goto "h" }),
+          transfer := .jump "h" }),
   ("e", { cmds := [], transfer := .finish #[] })] }
 
 -- G1: the goto loop runs three times at top level.
@@ -153,7 +153,7 @@ def pMixed : Program := { decls := [
 
 /-- A top-level CFG that calls the structured `inc`, then the CFG `f`. -/
 def gCalls : Imperative.DetCFG Expression Command := { entry := "a", blocks := [
-  ("a", { cmds := [.call "inc" none [.inArg (iC 1), .outArg (v "r")] #[]], transfer := .goto "b" }),
+  ("a", { cmds := [.call "inc" none [.inArg (iC 1), .outArg (v "r")] #[]], transfer := .jump "b" }),
   ("b", { transfer := .finish #[],
           cmds := [.call "f" none [.inArg (fv "r"), .outArg (v "s")] #[]] })] }
 

@@ -315,7 +315,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
       {p : Procedure} {σAO : CoreStore} {g g' : Imperative.DetCFG Expression Command}
       {cfgEvs : Trace Expression} {t : String} {c : Command} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
       {cmdEvs : Trace Expression} :
       StepStmtStarE Expression (EvalCommandE π) start outerEvs C →
       CallActive C pn tyArgs args md env →

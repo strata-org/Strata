@@ -119,6 +119,26 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
             (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
           StepCFGGeneric.goto_false (m := (_, γ)) ((hg ‹_›).2 ‹_›)
         exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+    | nondetGoto tl el md =>
+      simp only [obs.run_bind] at hrun
+      split at hrun
+      · rename_i v st₁ hch
+        have htr := (obs.choose_sound _ _ _ _ _ _ _ hch).2
+        have hγ₁ := gobs.choose_keeps F _ _ _ _ _ _ _ γ hch hγ
+        split at hrun <;> simp only [obs.run_pure, obs.run_bind, obs.branch_stuck, Prod.mk.injEq,
+          reduceCtorEq, false_and, Except.ok.injEq] at hrun
+        all_goals obtain ⟨rfl, rfl⟩ := hrun
+        · have hs : StepCFGGE P E
+              (ICFGConfig.abs F (.inBlock g t [] (.nondetGoto tl el md) ρ), γ)
+              (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ), γ) :=
+            StepCFGGeneric.nondet_true (m := (_, γ))
+          exact ⟨⟨[], γ, by simp [htr], hs, hγ₁⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+        · have hs : StepCFGGE P E
+              (ICFGConfig.abs F (.inBlock g t [] (.nondetGoto tl el md) ρ), γ)
+              (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
+            StepCFGGeneric.nondet_false (m := (_, γ))
+          exact ⟨⟨[], γ, by simp [htr], hs, hγ₁⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+      · simp only [Prod.mk.injEq, reduceCtorEq, false_and] at hrun
     | finish md =>
       simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
       obtain ⟨rfl, rfl⟩ := hrun
@@ -196,6 +216,8 @@ private theorem stepCFGE_ofUnitG {EvalCmd : EvalCmdParamE P CmdT (Event P)}
   | step_cmd h => exact .step_cmd h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- **Per-step soundness of `stepInterpCFG`.**  One successful executable CFG step from a

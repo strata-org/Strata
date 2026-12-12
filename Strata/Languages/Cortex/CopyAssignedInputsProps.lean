@@ -84,7 +84,7 @@ theorem renameCmd_nil (c : IRCmd) : renameCmd [] c = c := by
   | _ => simp only [renameCmd, renameVar_nil, renameExpr_nil, hl, he]
 
 /-- Renaming no name leaves a transfer unchanged. -/
-theorem renameTransfer_nil (tr : DetTransferCmd Label Core.Expression) :
+theorem renameTransfer_nil (tr : TransferCmd Label Core.Expression) :
     renameTransfer [] tr = tr := by
   cases tr <;> simp [renameTransfer, renameExpr_nil]
 
@@ -319,10 +319,9 @@ theorem renameBlock_nil (blk : LBlock) : renameBlock [] blk = blk := by
   cases blk
   simp only [renameBlock, renameTransfer_nil, show renameCmd [] = id from funext renameCmd_nil,
     List.map_id]
-  rfl
 
 /-- The renaming keeps the targets of a transfer. -/
-theorem targets_renameTransfer (xs : List String) (tr : DetTransferCmd Label Core.Expression) :
+theorem targets_renameTransfer (xs : List String) (tr : TransferCmd Label Core.Expression) :
     (renameTransfer xs tr).targets = tr.targets := by
   cases tr <;> rfl
 
@@ -459,7 +458,7 @@ theorem withCopies_entryB {xs : List String} {b : Body} {cs : List IRCmd}
       (renameBody xs b).invariants.any (·.header == (renameBody xs b).cfg.entry)) = true) :
     (withCopies (renameBody xs b) cs).cfg.blocks.lookup
         (withCopies (renameBody xs b) cs).cfg.entry =
-      some { cmds := cs, transfer := .goto b.cfg.entry } ∧
+      some { cmds := cs, transfer := .jump b.cfg.entry } ∧
     ∀ blk, b.cfg.blocks.lookup b.cfg.entry = some blk →
       (withCopies (renameBody xs b) cs).cfg.blocks.lookup b.cfg.entry =
         some (renameBlock xs blk) := by
@@ -573,9 +572,9 @@ theorem find_rel₂ {l l' : List Procedure} (hr : List.Rel₂ (fun p p' => copyI
 /-! ## The variables of a lowered body -/
 
 /-- The variables the condition of a transfer reads. -/
-@[expose] def trVars : DetTransferCmd Label Core.Expression → List Core.Expression.Ident
+@[expose] def trVars : TransferCmd Label Core.Expression → List Core.Expression.Ident
   | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
-  | .finish _ => []
+  | .finish _ | .nondetGoto .. => []
 
 /-- The variables a body reads or updates are those of a command or a transfer of a block. -/
 theorem mem_used {b : Body} {x : Core.Expression.Ident} :
@@ -655,6 +654,7 @@ theorem used_renameBody {xs : List String} {b : Body} {x : Core.Expression.Ident
       obtain ⟨y, hy, rfl⟩ := fvars_renameExpr hx
       exact ⟨y, mem_used.2 ⟨_, hm, .inr (by simpa [ht, trVars] using hy)⟩, rfl⟩
     | finish md => simp [ht, renameTransfer, trVars] at hx
+    | nondetGoto lt lf md => simp [ht, renameTransfer, trVars] at hx
 
 /-- A variable a renamed body declares is a renamed variable the body declares, and conversely. -/
 theorem declared_renameBody {xs : List String} {b : Body} {x : Core.Expression.Ident} :
@@ -679,7 +679,7 @@ result, and the copies are in a block of the result when the body has its entry 
 theorem withCopies_blocks (b : Body) (cs : List IRCmd) :
     (∀ lb ∈ (withCopies b cs).cfg.blocks, lb ∈ b.cfg.blocks ∨
       (∃ lb₀ ∈ b.cfg.blocks, lb.2.cmds = cs ++ lb₀.2.cmds ∧ lb.2.transfer = lb₀.2.transfer) ∨
-      (lb.2.cmds = cs ∧ lb.2.transfer = .goto b.cfg.entry)) ∧
+      (lb.2.cmds = cs ∧ lb.2.transfer = .jump b.cfg.entry)) ∧
     (∀ lb₀ ∈ b.cfg.blocks, ∃ lb ∈ (withCopies b cs).cfg.blocks, ∀ c ∈ lb₀.2.cmds, c ∈ lb.2.cmds) ∧
     ((b.cfg.blocks.lookup b.cfg.entry).isSome →
       ∃ lb ∈ (withCopies b cs).cfg.blocks, ∀ c ∈ cs, c ∈ lb.2.cmds) := by

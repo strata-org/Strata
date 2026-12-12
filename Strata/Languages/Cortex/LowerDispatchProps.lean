@@ -182,13 +182,13 @@ runs. -/
 /-- The block of a lowered body at its entry: the declaration of the test variable, then a jump
 to the input body's entry. -/
 @[expose] def initBlock (entry : Label) : LBlock :=
-  { cmds := [.cmd (.init testId (mono .bool) .nondet .empty)], transfer := .goto entry }
+  { cmds := [.cmd (.init testId (mono .bool) .nondet .empty)], transfer := .jump entry }
 
 /-! ## The blocks that run a block of the input -/
 
 section Shape
 
-variable (B : Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop) (Ok : Label → Prop)
+variable (B : Label → List IRCmd → TransferCmd Label Core.Expression → Prop) (Ok : Label → Prop)
 
 /-- The chain of type tests of a virtual call into `lhs` of `owner`'s `meth` with arguments
 `args`, from the block `first`, testing the targets `ds` in order and jumping to `join` after the
@@ -198,11 +198,11 @@ that calls `q`, or to the chain of the next targets; the last block calls the ow
 the labels of the chain. -/
 inductive Chain (lhs : List Core.Expression.Ident) (owner : TypeName) (meth : String)
     (args : List Expr) (md : MD) (join : Label) : Label → List (TypeName × ProcName) → Prop where
-  | nil {first} : B first [.call lhs (implName owner meth) args md] (.goto join) → Ok first →
+  | nil {first} : B first [.call lhs (implName owner meth) args md] (.jump join) → Ok first →
       Chain lhs owner meth args md join first []
   | cons {first yes next d q ds} :
       B first [testCmd d args md] (.condGoto (mkFvar testVar) yes next md) →
-      B yes [.call lhs q args md] (.goto join) → Ok first → Ok yes →
+      B yes [.call lhs q args md] (.jump join) → Ok first → Ok yes →
       Chain lhs owner meth args md join next ds →
       Chain lhs owner meth args md join first ((d, q) :: ds)
 
@@ -212,8 +212,8 @@ declared when `k`: a command that is no virtual call is kept; a virtual call tha
 becomes the type test against its owner and the call of the owner's procedure; a virtual call
 that tests targets ends the block with a jump to its chain, whose calls jump to a block that runs
 the remaining commands. `Ok` holds of every label. -/
-inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : DetTransferCmd Label Core.Expression) :
-    List IRCmd → Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop where
+inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : TransferCmd Label Core.Expression) :
+    List IRCmd → Label → List IRCmd → TransferCmd Label Core.Expression → Prop where
   | nil {t} : Ok t → Seg Γ k tr [] t [] tr
   | cons {c cs t cs' tr'} : c.isVirtualCall = false → Seg Γ k tr cs t cs' tr' →
       Seg Γ k tr (c :: cs) t (c :: cs') tr'
@@ -225,12 +225,12 @@ inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : DetTransferCmd Label Core
       tested Γ owner meth ≠ [] → Ok t →
       Chain B Ok lhs owner meth args md join first (tested Γ owner meth) →
       B join cj trj → Ok join → Seg Γ k tr cs join cj trj →
-      Seg Γ k tr (.virtualCall lhs owner meth args md :: cs) t [] (.goto first)
+      Seg Γ k tr (.virtualCall lhs owner meth args md :: cs) t [] (.jump first)
 
 end Shape
 
 /-- A chain stays one for weaker block and label facts. -/
-theorem Chain.mono {B B' : Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop}
+theorem Chain.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
     {Ok Ok' : Label → Prop} (hB : ∀ t cs tr, Ok t → B t cs tr → B' t cs tr)
     (hO : ∀ t, Ok t → Ok' t) {lhs owner meth args md join first ds}
     (h : Chain B Ok lhs owner meth args md join first ds) :
@@ -241,7 +241,7 @@ theorem Chain.mono {B B' : Label → List IRCmd → DetTransferCmd Label Core.Ex
     exact .cons (hB _ _ _ hof hf) (hB _ _ _ hoy hy) (hO _ hof) (hO _ hoy) ih
 
 /-- A segment stays one for weaker block and label facts. -/
-theorem Seg.mono {B B' : Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop}
+theorem Seg.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
     {Ok Ok' : Label → Prop} (hB : ∀ t cs tr, Ok t → B t cs tr → B' t cs tr)
     (hO : ∀ t, Ok t → Ok' t) {Γ k tr cs t cs' tr'} (h : Seg B Ok Γ k tr cs t cs' tr') :
     Seg B' Ok' Γ k tr cs t cs' tr' := by
@@ -253,7 +253,7 @@ theorem Seg.mono {B B' : Label → List IRCmd → DetTransferCmd Label Core.Expr
     exact .chain hk ht (hO _ hot) (hch.mono hB hO) (hB _ _ _ hoj hj) (hO _ hoj) ih
 
 /-- The label of a segment satisfies `Ok`. -/
-theorem Seg.ok {B : Label → List IRCmd → DetTransferCmd Label Core.Expression → Prop}
+theorem Seg.ok {B : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
     {Ok : Label → Prop} {Γ k tr cs t cs' tr'} (h : Seg B Ok Γ k tr cs t cs' tr') : Ok t := by
   induction h with
   | nil ho => exact ho
@@ -263,12 +263,12 @@ theorem Seg.ok {B : Label → List IRCmd → DetTransferCmd Label Core.Expressio
 
 /-- The list `N` holds a block at `t` with commands `cs` and transfer `tr`. -/
 @[expose] def At (N : List (Label × LBlock)) (t : Label) (cs : List IRCmd)
-    (tr : DetTransferCmd Label Core.Expression) : Prop :=
+    (tr : TransferCmd Label Core.Expression) : Prop :=
   ∃ blk, (t, blk) ∈ N ∧ blk.cmds = cs ∧ blk.transfer = tr
 
 /-- The first block of `N` at `t` has commands `cs` and transfer `tr`. -/
 @[expose] def LookIn (N : List (Label × LBlock)) (t : Label) (cs : List IRCmd)
-    (tr : DetTransferCmd Label Core.Expression) : Prop :=
+    (tr : TransferCmd Label Core.Expression) : Prop :=
   ∃ blk, N.lookup t = some blk ∧ blk.cmds = cs ∧ blk.transfer = tr
 
 /-! ## Runs of the pass's state -/
@@ -324,8 +324,8 @@ targets. -/
 
 /-- The transfers of the blocks of a lowered body: the transfer `tr` of the input's block, a
 jump, or a jump on the test variable. -/
-@[expose] def TransferOK (tr t : DetTransferCmd Label Core.Expression) : Prop :=
-  t = tr ∨ (∃ j, t = .goto j) ∨ ∃ y n md, t = .condGoto (mkFvar testVar) y n md
+@[expose] def TransferOK (tr t : TransferCmd Label Core.Expression) : Prop :=
+  t = tr ∨ (∃ j, t = .jump j) ∨ ∃ y n md, t = .condGoto (mkFvar testVar) y n md
 
 /-- **The run of `chain`.** It makes one fresh label per block it pushes, in order, and the
 blocks form a chain (`Chain`) from the label it returns. -/
@@ -337,9 +337,9 @@ theorem chain_run (o : Label) (lhs : List Core.Expression.Ident) (owner : TypeNa
       Chain (At N) (· ∈ freshLabels s.fresh xs) lhs owner meth args md join
         ((chain o lhs owner meth args md join ds).run s).1 ds ∧
       ∀ lb ∈ N, (∀ c ∈ lb.2.cmds, ChainCmd lhs args md c) ∧
-        TransferOK (.goto join) lb.2.transfer
+        TransferOK (.jump join) lb.2.transfer
   | [], s => by
-    let B : LBlock := { cmds := [.call lhs (implName owner meth) args md], transfer := .goto join }
+    let B : LBlock := { cmds := [.call lhs (implName owner meth) args md], transfer := .jump join }
     let s₁ := ((freshLabel o "$dispatch_default").run s).2
     have hr : (chain o lhs owner meth args md join []).run s =
         (freshName "$dispatch_default" s.fresh, ((addBlock (freshName "$dispatch_default" s.fresh)
@@ -357,7 +357,7 @@ theorem chain_run (o : Label) (lhs : List Core.Expression.Ident) (owner : TypeNa
     obtain ⟨next, s₁⟩ := r
     have hf₁ : s₁.fresh = s.fresh + xs.length := hg.fresh
     let yes := freshName "$dispatch" s₁.fresh
-    let By : LBlock := { cmds := [.call lhs q args md], transfer := .goto join }
+    let By : LBlock := { cmds := [.call lhs q args md], transfer := .jump join }
     let s₂ := ((freshLabel o "$dispatch").run s₁).2
     let s₃ := ((addBlock yes By).run s₂).2
     let test := freshName "$dispatch_test" s₃.fresh
@@ -411,7 +411,7 @@ theorem isVirtualCall_false {c : IRCmd} (h : c.isVirtualCall = true) :
 
 /-- `splitBlock` on a command that is no virtual call pushes it. -/
 theorem splitBlock_other (prog : UnorderedProgram) (o label : Label) (pre : Array IRCmd)
-    {c : IRCmd} (cs : List IRCmd) (tr : DetTransferCmd Label Core.Expression)
+    {c : IRCmd} (cs : List IRCmd) (tr : TransferCmd Label Core.Expression)
     (hc : c.isVirtualCall = false) :
     splitBlock prog o label pre (c :: cs) tr = splitBlock prog o label (pre.push c) cs tr := by
   cases c <;> first | rfl | simp [IRCmd.isVirtualCall] at hc
@@ -431,7 +431,7 @@ block comes from `pre` or `cs`, every transfer is `tr` or a jump; and a function
 virtual calls and the commands the pass makes gives on the pushed blocks what it gives on `pre`
 and `cs`. -/
 theorem splitBlock_run {β : Type} (g : IRCmd → List β) (hg : Kills g) (prog : UnorderedProgram)
-    (o : Label) (tr : DetTransferCmd Label Core.Expression) :
+    (o : Label) (tr : TransferCmd Label Core.Expression) :
     ∀ (cs : List IRCmd) (label : Label) (pre : Array IRCmd) (s : St),
       (∀ b ∈ bases, ∀ k, s.fresh ≤ k → label ≠ freshName b k) →
       ∃ N xs, Grow o s ((splitBlock prog o label pre cs tr).run s).2 N xs ∧
@@ -495,7 +495,7 @@ theorem splitBlock_run {β : Type} (g : IRCmd → List β) (hg : Kills g) (prog 
           chain_run o lhs owner meth args md join (dq :: ds) s₁
         generalize hrc : (chain o lhs owner meth args md join (dq :: ds)).run s₁ = rc at hgc hcc
         obtain ⟨first, s₂⟩ := rc
-        let Bl : LBlock := { cmds := pre.toList, transfer := .goto first }
+        let Bl : LBlock := { cmds := pre.toList, transfer := .jump first }
         let s₃ := ((addBlock label Bl).run s₂).2
         have hs₃ : s₃.fresh = s.fresh + 1 + xc.length := by
           show s₂.fresh = _; rw [hgc.fresh]; rfl
@@ -948,16 +948,16 @@ theorem lowerBody_labels (prog : UnorderedProgram) {b : Body} (hv : b.hasVirtual
     IRCmd.virtualCall lhs owner meth args md ∈ lb.2.cmds → args ≠ []
 
 /-- The variables of a transfer. -/
-private theorem transfer_vars {tr t : DetTransferCmd Label Core.Expression} (h : TransferOK tr t)
+private theorem transfer_vars {tr t : TransferCmd Label Core.Expression} (h : TransferOK tr t)
     {x : Core.Expression.Ident} (hx : x ∈ (match t with
       | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
-      | .finish _ => [])) :
+      | .finish _ | .nondetGoto .. => [])) :
     x ∈ (match tr with
       | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
-      | .finish _ => []) ∨ x = testId := by
+      | .finish _ | .nondetGoto .. => []) ∨ x = testId := by
   rcases h with rfl | ⟨j, rfl⟩ | ⟨y, n, md, rfl⟩
   · exact .inl hx
-  · simp [DetTransferCmd.goto, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
+  · simp [TransferCmd.jump, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
   · simp only [HasFvars.getFvars, mkFvar, LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
       or_false] at hx
     exact .inr (by rw [hx]; rfl)
@@ -977,7 +977,7 @@ theorem lowerBody_used (prog : UnorderedProgram) {b : Body} (hfree : LabelsFree 
     · simp only [initBlock, List.mem_singleton] at hc
       subst hc
       simp [IRCmd.exprs, IRCmd.updated] at hx
-    · simp [initBlock, DetTransferCmd.goto, HasFvars.getFvars,
+    · simp [initBlock, TransferCmd.jump, HasFvars.getFvars,
       LExpr.LExpr.getVars, HasBool.tt] at hx
     · obtain ⟨lb, hlb, hcs, htr⟩ := hb lb' hlb'
       rcases hx with ⟨c, hc, hx⟩ | hx

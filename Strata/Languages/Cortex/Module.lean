@@ -14,7 +14,7 @@ public section
 
 open Imperative Lambda
 
-abbrev LBlock := DetBlock Label IRCmd Core.Expression
+abbrev LBlock := BasicBlock Label IRCmd Core.Expression
 abbrev LCFG := DetCFG Core.Expression IRCmd
 
 structure Pass where
@@ -269,12 +269,8 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) 
 
 def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t t
 
-def mapTransfer (g : Expr → Expr) : DetTransferCmd Label Core.Expression → DetTransferCmd Label Core.Expression
-  | .condGoto c lt lf md => .condGoto (g c) lt lf md
-  | .finish md => .finish md
-
 def mapBlock (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : LBlock) : LBlock :=
-  { b with cmds := b.cmds.flatMap h, transfer := mapTransfer g b.transfer,
+  { b with cmds := b.cmds.flatMap h, transfer := b.transfer.mapGuard g,
            md := b.md.mapExprs g }
 
 def mapBody (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : Body) : Body :=
@@ -478,7 +474,7 @@ def used (p : UnorderedProgram) : List String :=
         ((pr.body.map fun b => b.cfg.blocks.flatMap (fun (_, blk) => blk.cmds.flatMap ofCmd ++
           blk.md.exprs.flatMap ofExpr ++ match blk.transfer with
           | .condGoto c _ _ _ => ofExpr c
-          | .finish _ => []) ++ b.handlers.flatMap (·.catchType.toList)).getD [])
+          | .finish _ | .nondetGoto .. => []) ++ b.handlers.flatMap (·.catchType.toList)).getD [])
 
 /-- The operator names a program declares: its datatype constructors and testers and its
 functions. -/
@@ -506,7 +502,7 @@ def usedOps (p : UnorderedProgram) : List String :=
         ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap ofCmd ++
           blk.md.exprs.flatMap opsOfExpr ++ match blk.transfer with
           | .condGoto c _ _ _ => opsOfExpr c
-          | .finish _ => []).getD [])
+          | .finish _ | .nondetGoto .. => []).getD [])
 
 end
 

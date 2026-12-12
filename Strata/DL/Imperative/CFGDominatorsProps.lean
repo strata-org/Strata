@@ -528,7 +528,7 @@ Its second maps each of those labels to its immediate dominator: the chain of `b
 exactly the labels that dominate `b`, and every label other than the entry maps to one listed
 before it. Unproved; theorems that need it take it as a hypothesis. -/
 @[expose] def ComputeIdomsCorrectFor {P : PureExpr} {CmdT : Type}
-    (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
+    (cfg : CFG String (BasicBlock String CmdT P)) : Prop :=
   cfg.labels.Nodup → cfg.entry ∈ cfg.labels →
     cfg.computeIdoms.1 = reversePostorderFrom cfg.succMap [cfg.entry] ∧
     (∀ b, b ∈ cfg.computeIdoms.1 ↔ b ∈ cfg.labels ∧ Reaches cfg.succMap cfg.entry b) ∧
@@ -543,7 +543,7 @@ before it. Unproved; theorems that need it take it as a hypothesis. -/
 /-- `computeIdoms` is correct (`ComputeIdomsCorrectFor`) for every CFG whose blocks have
 expressions `P` and commands `CmdT`. -/
 @[expose] def ComputeIdomsCorrect (P : PureExpr) (CmdT : Type) : Prop :=
-  ∀ cfg : CFG String (DetBlock String CmdT P), ComputeIdomsCorrectFor cfg
+  ∀ cfg : CFG String (BasicBlock String CmdT P), ComputeIdomsCorrectFor cfg
 
 /-- A successor map built from blocks depends only on each block's label and successors. -/
 theorem succMapWith_map_targets {B : Type} (s : B → List String) (bs : List (String × B)) :
@@ -558,7 +558,7 @@ theorem predMapWith_map_targets {B : Type} (s : B → List String) (bs : List (S
 /-- `ComputeIdomsCorrectFor` carries over between two CFGs with the same entry and the same
 block labels and branch targets, whatever their commands and expressions. -/
 theorem ComputeIdomsCorrectFor.of_targets {P P' : PureExpr} {CmdT CmdT' : Type}
-    {c : CFG String (DetBlock String CmdT P)} {c' : CFG String (DetBlock String CmdT' P')}
+    {c : CFG String (BasicBlock String CmdT P)} {c' : CFG String (BasicBlock String CmdT' P')}
     (h : ComputeIdomsCorrectFor c) (he : c.entry = c'.entry)
     (hb : c.blocks.map (fun p => (p.1, p.2.transfer.targets)) =
       c'.blocks.map (fun p => (p.1, p.2.transfer.targets))) : ComputeIdomsCorrectFor c' := by

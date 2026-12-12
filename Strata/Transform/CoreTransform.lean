@@ -570,7 +570,7 @@ def declareAtEntry (g : DetCFG) (decls : List Command) (base : String) : DetCFG 
   if decls.isEmpty then g
   else if g.blocks.any fun (_, b) => b.transfer.targets.contains g.entry then
     let entry := Strata.Name.freshName (Std.HashSet.ofList g.labels) base
-    { entry, blocks := (entry, { cmds := decls, transfer := .goto g.entry .empty }) :: g.blocks }
+    { entry, blocks := (entry, { cmds := decls, transfer := .jump g.entry .empty }) :: g.blocks }
   else
     let (entryBlocks, rest) := g.blocks.partition (·.1 == g.entry)
     let entryBlocks := entryBlocks.map fun (lbl, blk) =>

@@ -60,7 +60,7 @@ private def runPhase (phase : PipelinePhase) (p : Program) : String :=
 
 /-- A program whose only procedure already has a CFG body. -/
 private def cfgProgram : Program :=
-  let cfg : Imperative.CFG String (Imperative.DetBlock String Command Expression) :=
+  let cfg : Imperative.CFG String (Imperative.BasicBlock String Command Expression) :=
     { entry := "entry", blocks := [("entry", { cmds := [], transfer := .finish {} })] }
   { decls := [.proc { (default : Procedure) with body := .cfg cfg false } default] }
 

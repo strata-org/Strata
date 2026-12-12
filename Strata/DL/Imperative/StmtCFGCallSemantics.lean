@@ -696,6 +696,8 @@ private theorem stepCFGStarE_ext_iff {π : String → Option (Procedure P (CmdEx
     | step_cmd h => exact StepCFGGeneric.step_cmd (m := (_, ())) (m' := (_, ())) h
     | goto_true h => exact StepCFGGeneric.goto_true (m := (_, ())) h
     | goto_false h => exact StepCFGGeneric.goto_false (m := (_, ())) h
+    | nondet_true => exact StepCFGGeneric.nondet_true (m := (_, ()))
+    | nondet_false => exact StepCFGGeneric.nondet_false (m := (_, ()))
     | finish => exact StepCFGGeneric.finish (m := (_, ()))
   · intro h
     refine Calls.reflTransTrace_map
@@ -706,6 +708,8 @@ private theorem stepCFGStarE_ext_iff {π : String → Option (Procedure P (CmdEx
     | step_cmd h => exact .step_cmd h
     | goto_true h => exact .goto_true h
     | goto_false h => exact .goto_false h
+    | nondet_true => exact .nondet_true
+    | nondet_false => exact .nondet_false
     | finish => exact .finish
 
 /-- A structured body runs wrapped in `Stmt.block "" ss #[]`, which scopes `init`s and catches

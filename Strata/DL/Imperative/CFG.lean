@@ -11,7 +11,7 @@ import Std.Data.HashSet
 /-! # CFG traversal and reachability (generic)
 
 Successor/predecessor construction, reachability, depth-first ordering, and cycle
-detection over a `CFG String (DetBlock String CmdT P)`, generic in the command
+detection over a `CFG String (BasicBlock String CmdT P)`, generic in the command
 type `CmdT`. These read only `blk.transfer`, so they are command-agnostic; `CmdT`
 only shapes the input `CFG`. They do not depend on dominance, so any CFG analysis
 that needs plain graph traversal can use them. Names are in the `Imperative.CFG`
@@ -47,19 +47,19 @@ def succMapWith {B : Type} (succs : B → List String) (blocks : List (String ×
 /-- Predecessor map: for each label, the labels that jump to it. Every block
 label and every transfer target is a key, so the keys are exactly the labels
 only when every target names a block. -/
-def predMap (cfg : CFG String (DetBlock String CmdT P)) :
+def predMap (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (List String) :=
   predMapWith (·.transfer.targets) cfg.blocks
 
 /-- Successor map: each label ↦ its transfer successors. Assumes unique labels:
 for a repeated label, the last block wins. -/
-def succMap (cfg : CFG String (DetBlock String CmdT P)) :
+def succMap (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (List String) :=
   succMapWith (·.transfer.targets) cfg.blocks
 
 /-- A run of `g` can jump from the block labeled `u` to the label `v`: `v` is a branch target of
 the block `u` names. -/
-@[expose] def Jump (g : CFG String (DetBlock String CmdT P)) (u v : String) : Prop :=
+@[expose] def Jump (g : CFG String (BasicBlock String CmdT P)) (u v : String) : Prop :=
   ∃ b, g.blocks.lookup u = some b ∧ v ∈ b.transfer.targets
 
 /-- The labels reachable in one or more steps from `start`, using a successor map
@@ -82,11 +82,11 @@ def reachableSetFromSuccsWith (succs : Std.HashMap String (List String))
 
 /-- Labels reachable from `cfg.entry` by following transfer successors, the
 entry included. -/
-def reachableLabels (cfg : CFG String (DetBlock String CmdT P)) : Std.HashSet String :=
+def reachableLabels (cfg : CFG String (BasicBlock String CmdT P)) : Std.HashSet String :=
   (reachableSetFromSuccsWith cfg.succMap cfg.blocks.length cfg.entry).insert cfg.entry
 
 /-- Is `l` reachable from `cfg.entry`? -/
-def isReachable (cfg : CFG String (DetBlock String CmdT P)) (l : String) : Bool :=
+def isReachable (cfg : CFG String (BasicBlock String CmdT P)) (l : String) : Bool :=
   cfg.reachableLabels.contains l
 
 /-- Number of nodes plus twice the number of edges of the successor map `succs`.

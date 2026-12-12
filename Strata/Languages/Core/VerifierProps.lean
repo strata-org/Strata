@@ -1194,21 +1194,18 @@ macro "level_any" : tactic => `(tactic| first
     checking (`splitAfterTypeCheck`, as `verifyPipeline` splits its phases), the default order
     gives its leading phases up to type checking (`coreTypeCheckPhases`), which run without
     carriers, and the linked phases (`coreLinkedPhases`) of `coreLinkedPhases_levelsOKT` and
-    `verify_counterexample_sound_pipeline`, for every `options`; under `--vcgen symexec`, `usp`
-    and `uwp` the leading phases are `hoistNondetChoices` and type checking. -/
+    `verify_counterexample_sound_pipeline`, for every `options`. -/
 theorem splitAfterTypeCheck_corePipelinePhases (options : VerifyOptions)
     (moreFns : @Lambda.Factory CoreLParams) :
     splitAfterTypeCheck (corePipelinePhases options moreFns) =
       (coreTypeCheckPhases options moreFns, coreLinkedPhases options moreFns) := by
-  have hne : (hoistNondetChoicesPipelinePhase.phase.name ==
-      (typeCheckPipelinePhase).phase.name) = false := rfl
   have htc : (typeCheckPipelinePhase options none moreFns).phase.name =
       (typeCheckPipelinePhase).phase.name := rfl
   unfold corePipelinePhases coreTypeCheckPhases coreLinkedPhases coreStatementLinkedPhases
     transformTypeCheckPhases transformLinkedPhases
   rcases hv : options.vcgen <;>
     simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, unchangedLabelCexLink,
-      hne, htc]
+      htc]
 
 set_option maxHeartbeats 400000 in
 -- One declaration closes every level of each of the eight phase lists of the production
@@ -1224,11 +1221,7 @@ set_option maxHeartbeats 400000 in
     (`coreTypeCheckPhases`, `splitAfterTypeCheck`), so `p` is that program: a confirmed
     counterexample is a failing run of the program type checking returns. The source text has
     no semantics until its operators are annotated, and the verifier's pass verdicts are about
-    that same program. Under `--vcgen symexec`, `usp` and `uwp`, `hoistNondetChoices` runs
-    before type checking, which rejects a declaration in a CFG block on a cycle
-    (`checkNoLoopInits`). Trusted, not proved: hoisting keeps the meaning of each
-    nondeterministic `goto`, so a failing run of `p` is a failing run of the program as written.
-    `verify_counterexample_sound_pipeline_of_source` starts from the source program. -/
+    that same program. `verify_counterexample_sound_pipeline_of_source` starts from the source program. -/
 theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Program)
     (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) (pk : Program)
     (links : List RuntimeBackLink) (records : List PhaseRecord)
@@ -1644,12 +1637,7 @@ private theorem runRecords_procNamesUnique {s p : Program} {phases : List Pipeli
     (`coreTypeCheckPhases options moreFns`) produces from the source program `s`: the
     conclusion is about `p`, not `s`. Only the premise on procedure names is stated of `s`:
     when only some procedures are verified, unique procedure names of `s` give those of `p`
-    (`hoistPhase_procNamesUnique`, `typeCheckPhase_procNamesUnique`). Under `--vcgen symexec`,
-    `usp` and `uwp` the leading phases hoist the choices of nondeterministic `goto`s before type
-    checking, which rejects a declaration in a CFG block on a cycle (`checkNoLoopInits`).
-    Trusted, not proved: hoisting keeps the meaning of each nondeterministic `goto` (a choice
-    made afresh each time it runs), so a failing run of `p` is a failing run of the program as
-    written. -/
+    (`typeCheckPhase_procNamesUnique`). -/
 theorem verify_counterexample_sound_pipeline_of_source
     (s p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (tcLinks : List RuntimeBackLink) (tcRecords : List PhaseRecord)
@@ -1674,21 +1662,17 @@ theorem verify_counterexample_sound_pipeline_of_source
   refine verify_counterexample_sound_pipeline p options moreFns pk links
     (fun hsome => runRecords_procNamesUnique ?_ htc (hsu hsome)) factory π result valuation link h
   intro q hq a b hab
-  have hq' : q = unchangedLabelCexLink hoistNondetChoicesPipelinePhase ∨
-      q = unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) ∨
-      q = noLiftCexLink hoistNondetChoicesPipelinePhase ∨
+  have hq' : q = unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) ∨
       q = noLiftCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) := by
     unfold coreTypeCheckPhases transformTypeCheckPhases at hq
     rcases hv : options.vcgen <;>
-      simp_all only [passiveVCGenPhases, Bool.false_eq_true, ↓reduceIte, List.nil_append,
+      simp_all only [passiveVCGenPhases, List.nil_append,
         List.cons_append, List.append_assoc, List.flatMap_cons, List.flatMap_append,
         List.flatMap_nil, List.append_nil, List.take_succ_cons, List.take_zero, List.map_cons,
         List.map_nil, List.mem_cons, List.not_mem_nil, or_false, true_or, or_true] <;>
       rcases hq with h | h <;> simp [h]
-  rcases hq' with rfl | rfl | rfl | rfl
-  · exact hoistPhase_procNamesUnique hab
+  rcases hq' with rfl | rfl
   · exact typeCheckPhase_procNamesUnique hab
-  · exact hoistPhase_procNamesUnique hab
   · exact typeCheckPhase_procNamesUnique hab
 
 /-- **End-to-end soundness on the production pipeline at the factory extended at a zero
@@ -2358,8 +2342,7 @@ theorem transformPipelinePhases_termCheck_segment (options : VerifyOptions)
         unchangedLabelCexLink eraseAscriptionsPipelinePhase ::
           (mid ++ termCheckCexLink termCheckPipelinePhase :: post) ∧
       ∀ pp ∈ mid, pp.KeepsRecBlocks := by
-  refine ⟨if options.vcgen matches .symexec _ then
-      [unchangedLabelCexLink hoistNondetChoicesPipelinePhase] else [],
+  refine ⟨[],
     (procedureFilterPhases options).1.map filterProceduresCexLink ++
       (if options.vcgen matches .symexec _ then [] else
         [unchangedLabelCexLink (ProgramFact.assertPhase .noCFGBodies)]) ++

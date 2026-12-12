@@ -231,11 +231,10 @@ def fullKinds (q : Procedure) : List String :=
     else "output named like an input" :: twoTypes o
   let order := if (q.header.outputs.dropWhile (!own ·)).any inout then ["output before inout"]
     else []
-  let transfer : Imperative.DetTransferCmd String Expression → String
+  let transfer : Imperative.TransferCmd String Expression → String
     | .finish _ => "return"
     | .condGoto (.const _ (.boolConst true)) l l' _ => if l == l' then "goto" else "branch"
-    | .condGoto (.fvar _ x _) .. =>
-      if x.name.startsWith nondetChoicePrefix then "goto a, b" else "branch"
+    | .nondetGoto .. => "goto a, b"
     | _ => "branch"
   let body := match q.body with
     | .structured _ o => ["structured", if o then "opaque" else "transparent"]

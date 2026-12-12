@@ -403,6 +403,12 @@ theorem MCFGConfig.step_complete {c : CFGConfig String (CmdExt P) P} {evs : List
       simp only [MCFGConfig.ofConfig, MCFGConfig.step, M.bind_apply,
         evalBool_ff (ρ := REnv.ofEnv ⟨_, _⟩) he]
       rfl), rfl⟩
+  | nondet_true =>
+    exact ⟨_, CanReach.bind (Local.pickBranch _) (pickBranch_reach s _ true)
+      (CanReach.of_eq rfl), rfl⟩
+  | nondet_false =>
+    exact ⟨_, CanReach.bind (Local.pickBranch _) (pickBranch_reach s _ false)
+      (CanReach.of_eq rfl), rfl⟩
   | finish => exact ⟨s, CanReach.of_eq rfl, rfl⟩
 
 /-- Every `StepAnyE` step of the call mode's relation, other than a call in body mode whose callee

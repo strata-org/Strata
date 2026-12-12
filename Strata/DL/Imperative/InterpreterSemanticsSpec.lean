@@ -132,6 +132,12 @@ relative to the derivation. -/
 @[expose] def ChoiceRecord (P : PureExpr.{u}) : Type u :=
   P.Factory → SemanticStore P → P.Ty → P.Val → Prop
 
+/-- The empty choice record: it allows no choice. -/
+@[expose] def ChoiceRecord.bot (P : PureExpr.{u}) : ChoiceRecord P := fun _ _ _ _ => False
+
+/-- The full choice record: it allows every choice. -/
+@[expose] def ChoiceRecord.top (P : PureExpr.{u}) : ChoiceRecord P := fun _ _ _ _ => True
+
 /-- Every engine evaluation of `e`, at any fuel, from a runtime store denoting `σ` under `f`, that
 commits a runtime value `r` satisfies `ok σr r`.  The engine's executable checks act on runtime
 values, which a semantic derivation does not name, so the engine-realizable relations state them

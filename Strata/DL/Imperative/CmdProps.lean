@@ -329,14 +329,6 @@ theorem ExprOrNondet.map_id (f : P.Expr → P.Expr) (hf : ∀ e, f e = e) (e : E
 section
 variable [HasFvars P]
 
-/-- The free variables of a deterministic guard or right-hand side are those of its
-    expression. -/
-theorem ExprOrNondet.getVars_det (e : P.Expr) :
-    (ExprOrNondet.det e).getVars = HasFvars.getFvars e := (rfl)
-
-/-- A nondeterministic guard or right-hand side has no free variables. -/
-theorem ExprOrNondet.getVars_nondet : (ExprOrNondet.nondet : ExprOrNondet P).getVars = [] := (rfl)
-
 /-- An annotated read of a guard or right-hand side is one of its free variables. -/
 theorem ExprOrNondet.mem_getVars_of_typed [HasFvar P] [LawfulHasFvars P] (e : ExprOrNondet P)
     {x : P.Ident} {ty : P.Ty} (h : (x, ty) ∈ e.getTypedVars) : x ∈ e.getVars := by

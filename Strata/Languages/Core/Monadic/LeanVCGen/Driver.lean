@@ -304,7 +304,7 @@ where
       modify (·.insert l false)
       let r ← match g.blocks.lookup l with
         | some b => match b.transfer with
-          | .condGoto _ lt lf _ => do if ← go lt then pure true else go lf
+          | .condGoto _ lt lf _ | .nondetGoto lt lf _ => do if ← go lt then pure true else go lf
           | .finish _ => pure false
         | none => pure false
       modify (·.insert l true)

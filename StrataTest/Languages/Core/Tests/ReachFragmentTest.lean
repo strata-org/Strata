@@ -295,7 +295,11 @@ theorem wcGenuine_of_fragment :
       · cases hp₀
         obtain ⟨-, rfl⟩ := (Procedure.instantiateTypes_of_typeArgs_nil rfl).1 hinst
         cases hg
-        exact CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic])
+        refine ⟨CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic]), ?_⟩
+        intro t b hb
+        simp only [List.lookup] at hb
+        repeat' split at hb
+        all_goals (cases hb; try simp)
       · cases hp₀
     · obtain ⟨p₀, hp₀, hinst⟩ := Option.bind_eq_some_iff.1 hp
       unfold wcPi at hp₀

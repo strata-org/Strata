@@ -102,6 +102,7 @@ private theorem bodyRel_vars {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel 
   cases t <;> cases t' <;> simp only [TransRel] at ht <;> (try exact ht.elim)
   · exact ht.2.2.2.getFvars.symm
   · rfl
+  · rfl
 
 /-- Related bodies of related programs check their handlers alike. -/
 private theorem checkHandlers_rel {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {b b' : Body}

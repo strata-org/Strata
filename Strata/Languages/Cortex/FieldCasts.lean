@@ -44,7 +44,7 @@ def lowerBody (p : UnorderedProgram) (b : Body) : Except String Body := do
   if tmps.isEmpty then return { b with cfg := { b.cfg with blocks } }
   let entry := "$fieldCastsEntry"
   let init : List IRCmd := tmps.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
-  return { b with cfg := { entry, blocks := (entry, { cmds := init, transfer := .goto b.cfg.entry }) :: blocks } }
+  return { b with cfg := { entry, blocks := (entry, { cmds := init, transfer := .jump b.cfg.entry }) :: blocks } }
 
 def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let procs ← p.procedures.mapM fun pr => do

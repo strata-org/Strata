@@ -146,10 +146,10 @@ private abbrev lEnd : String := "$__s2u_end$_0"
 private abbrev drainCFG : Core.DetCFG :=
   { entry := lEntry
     blocks :=
-      [(lEntry, { cmds := [setR0, initStep, initG], transfer := .goto lLoop }),
+      [(lEntry, { cmds := [setR0, initStep, initG], transfer := .jump lLoop }),
        (lLoop, { cmds := [], transfer := .condGoto gtE lIte lEnd .empty }),
        (lIte, { cmds := [setStep, havocG], transfer := .condGoto gE lStep lLoop .empty }),
-       (lStep, { cmds := [setSub], transfer := .goto lLoop }),
+       (lStep, { cmds := [setSub], transfer := .jump lLoop }),
        (lEnd, { cmds := [], transfer := .finish .empty })] }
 
 /-- The pipeline turns the body into `drainCFG`.  The lowering builds its labels by appending
@@ -162,7 +162,7 @@ private theorem drain_cfg :
 /-- The entry block runs `r := n` and declares `step` and the fresh guard, then jumps to the
     loop header. -/
 private theorem entry_lookup : drainCFG.blocks.lookup lEntry =
-    some { cmds := [setR0, initStep, initG], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setR0, initStep, initG], transfer := .jump lLoop } := by decide +kernel
 /-- The loop header has no command and branches on the loop guard to the body or the end. -/
 private theorem loop_lookup : drainCFG.blocks.lookup lLoop =
     some { cmds := [], transfer := .condGoto gtE lIte lEnd .empty } := by decide +kernel
@@ -173,7 +173,7 @@ private theorem ite_lookup : drainCFG.blocks.lookup lIte =
   decide +kernel
 /-- The step block takes `step` off `r` and jumps back to the loop header. -/
 private theorem step_lookup : drainCFG.blocks.lookup lStep =
-    some { cmds := [setSub], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setSub], transfer := .jump lLoop } := by decide +kernel
 /-- The end block has no command and finishes. -/
 private theorem end_lookup : drainCFG.blocks.lookup lEnd =
     some { cmds := [], transfer := .finish .empty } := by decide +kernel
@@ -214,13 +214,13 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
   | atEntry (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : NIs F ρ) :
       RunInv (.atBlock drainCFG lEntry ρ)
   | entryPreR (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : NIs F ρ) :
-      RunInv (.inBlock drainCFG lEntry [setR0, initStep, initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [setR0, initStep, initG] (.jump lLoop) ρ)
   | entryPreStep (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [initStep, initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [initStep, initG] (.jump lLoop) ρ)
   | entryPreG (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [initG] (.jump lLoop) ρ)
   | entryAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [] (.jump lLoop) ρ)
   | atLoop (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
       RunInv (.atBlock drainCFG lLoop ρ)
   | loopAtBranch (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
@@ -237,9 +237,9 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
   | atStep (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : Stepping F ρ) :
       RunInv (.atBlock drainCFG lStep ρ)
   | stepPreSub (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : Stepping F ρ) :
-      RunInv (.inBlock drainCFG lStep [setSub] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lStep [setSub] (.jump lLoop) ρ)
   | stepAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lStep [] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lStep [] (.jump lLoop) ρ)
   | atEnd (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
       RunInv (.atBlock drainCFG lEnd ρ)
   | endAtFinish (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :

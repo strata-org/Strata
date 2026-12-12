@@ -481,6 +481,11 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
         exact .condGoto _ lt lf md (hp.applyTypeSubst_bool S hS) hlt hlf (hextT.substTys S)
           (hextF.substTys S)
     | finish md => exact .finish md
+    | nondetGoto lt lf md =>
+      rw [hbt] at htr
+      cases htr with
+      | nondetGoto _ _ _ hlt hlf hextT hextF =>
+        exact .nondetGoto lt lf md hlt hlf (hextT.substTys S) (hextF.substTys S)
   · simpa [DetCFG.mapCmdsGuards, List.map_map, Function.comp_def] using h.labelsNodup
   · rw [TypeScopes.find?_substTys] at hx
     obtain ⟨ty0, h0, rfl⟩ := Option.map_eq_some_iff.mp hx
@@ -494,10 +499,11 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
     cases hbt : b.transfer with
     | condGoto p0 lt0 lf0 md0 =>
       rw [hbt] at htr
-      simp only [DetTransferCmd.mapGuard, DetTransferCmd.condGoto.injEq] at htr
+      simp only [TransferCmd.mapGuard_condGoto, TransferCmd.condGoto.injEq] at htr
       obtain ⟨rfl, rfl, rfl, rfl⟩ := htr
       exact (hg p0 lt0 lf0 md0 hbt).applyTypeSubst_bool S hS
     | finish md0 => rw [hbt] at htr; cases htr
+    | nondetGoto lt0 lf0 md0 => rw [hbt] at htr; simp [TransferCmd.mapGuard] at htr
   · rw [hlk] at hb'
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
     simp only [MetaData.loopInvariantValues_mapExprs, List.mem_map] at he

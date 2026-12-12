@@ -14,15 +14,16 @@ Note: like `Strata.DL.Imperative.Logic.HoareTemplate`, this module is a template
 command type and no evaluator. `Strata.Languages.Core.Logic.HoareUnstructured` instantiates it
 for Core.
 
-A deterministic control-flow graph (`CFG String (DetBlock String CmdT P)`) runs a block's
-commands one at a time and then its transfer, which jumps to a successor block or finishes
+A control-flow graph (`CFG String (BasicBlock String CmdT P)`) runs a block's commands one
+at a time and then its transfer, which jumps to a successor block, chosen by a guard or
+nondeterministically, or finishes
 (`StepCFGE`). The rule `cfg_of_blocks` proves the partial-correctness triple
 `Strata.Logic.Hoare.TripleWith` of a CFG, over `EventLang.cfgE`, from one obligation per block:
 each block `l` gets a precondition `I l`, the entry block's follows from the triple's
 precondition, and every run of the block's commands from `I l` (`BlockTriple`) has valid
 assertions and, when its trace is reachable, ends where the transfer leads to the
 precondition of the successor it jumps to, or to the postcondition when it finishes
-(`Imperative.DetTransferCmd.Post`).
+(`Imperative.TransferCmd.Post`).
 
 A block obligation reads the runs of the block's commands alone, which `Imperative.CmdsRun`
 (`Strata.DL.Imperative.CFGSemantics`) gives: a run that stops after any number of commands, so
@@ -91,14 +92,14 @@ theorem BlockTriple.cons {Pre Mid Post : Env P → Prop} {c : CmdT} {cs : List C
 
 variable [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
 
-variable {cfg : CFG String (DetBlock String CmdT P)} {I : String → Env P → Prop}
+variable {cfg : CFG String (BasicBlock String CmdT P)} {I : String → Env P → Prop}
   {Post : Env P → Prop}
 
 /-- **One step keeps the invariant**: the step's assertions hold in the world, and where its
     assumptions hold there, the invariant holds after it. -/
 private theorem cfgInv_step
     (hblock : ∀ l b, cfg.blocks.lookup l = some b →
-      BlockTriple EvalCmd conditionInterp (I l) b.cmds (DetTransferCmd.Post I Post b.transfer))
+      BlockTriple EvalCmd conditionInterp (I l) b.cmds (TransferCmd.Post I Post b.transfer))
     {world : conditionInterp.World} {c c' : CFGConfig String CmdT P} {evs : Trace P}
     (hinv : CFGInv EvalCmd cfg I Post world c)
     (hstep : StepCFGE P EvalCmd c evs c') :
@@ -128,6 +129,14 @@ private theorem cfgInv_step
     obtain ⟨rfl, hrest⟩ := hinv
     exact ⟨trivial, fun _ =>
       ⟨rfl, ((hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).2 he⟩⟩
+  | @nondet_true g t lt lf md f m =>
+    obtain ⟨rfl, hrest⟩ := hinv
+    exact ⟨trivial, fun _ =>
+      ⟨rfl, ((hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).1⟩⟩
+  | @nondet_false g t lt lf md f m =>
+    obtain ⟨rfl, hrest⟩ := hinv
+    exact ⟨trivial, fun _ =>
+      ⟨rfl, ((hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl).2⟩⟩
   | @finish g t md f m =>
     obtain ⟨rfl, hrest⟩ := hinv
     exact ⟨trivial, fun _ => (hrest [] m [] (CmdsRun.stop _ _)).2 (fun _ h => nomatch h) rfl⟩
@@ -136,7 +145,7 @@ private theorem cfgInv_step
     assumptions hold there, the invariant holds at its end. -/
 private theorem cfgInv_star
     (hblock : ∀ l b, cfg.blocks.lookup l = some b →
-      BlockTriple EvalCmd conditionInterp (I l) b.cmds (DetTransferCmd.Post I Post b.transfer))
+      BlockTriple EvalCmd conditionInterp (I l) b.cmds (TransferCmd.Post I Post b.transfer))
     {world : conditionInterp.World} {c c' : CFGConfig String CmdT P} {tr : Trace P}
     (hrun : ReflTransTrace (StepCFGE P EvalCmd) c tr c')
     (hinv : CFGInv EvalCmd cfg I Post world c) :
@@ -154,12 +163,12 @@ private theorem cfgInv_star
 /-- **The block rule for CFGs.**  A precondition `I l` for every block `l` of `cfg` such that
     the triple's precondition gives the entry block's at every admitted entry (`hentry`), and
     every block's commands, from its precondition, have valid assertions and lead to what its
-    transfer owes (`hblock`, `DetTransferCmd.Post`), proves the triple of `cfg`. -/
-theorem cfg_of_blocks {initEnvWF : InitEnvWFParams P → CFG String (DetBlock String CmdT P) →
+    transfer owes (`hblock`, `TransferCmd.Post`), proves the triple of `cfg`. -/
+theorem cfg_of_blocks {initEnvWF : InitEnvWFParams P → CFG String (BasicBlock String CmdT P) →
       Env P → Prop} {params : InitEnvWFParams P} {Pre : Env P → Prop}
     (hentry : ∀ ρ, Pre ρ → initEnvWF params cfg ρ → I cfg.entry ρ)
     (hblock : ∀ l b, cfg.blocks.lookup l = some b →
-      BlockTriple EvalCmd conditionInterp (I l) b.cmds (DetTransferCmd.Post I Post b.transfer)) :
+      BlockTriple EvalCmd conditionInterp (I l) b.cmds (TransferCmd.Post I Post b.transfer)) :
     Strata.Logic.Hoare.TripleWith (EventLang.cfgE P CmdT EvalCmd initEnvWF) conditionInterp
       params Pre cfg Post := by
   intro ρ₀ hpre hinit

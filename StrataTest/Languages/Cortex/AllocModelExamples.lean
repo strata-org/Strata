@@ -870,7 +870,7 @@ private noncomputable def chkEvents (cs : List (Cmd Core.Expression)) (f : Fac) 
 that runs them in a state without exception, emitting their events (`chkEvents`): they are
 assumptions. -/
 private theorem checkOf_steps {cfg : CFG Label IBlock} {l : Label} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s : CState} (t : String) (e : Expr)
+    {tr : TransferCmd Label Core.Expression} {s : CState} (t : String) (e : Expr)
     {τ : Trace Core.Expression} {z : CConfig}
     (h : ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) (.inBlock cfg l cs tr s) τ z)
     (hn : s.exn = none) :

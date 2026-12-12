@@ -173,7 +173,7 @@ def lowerBodyWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap Str
     | _ => false
   let init : List IRCmd := if usesSnap then [.cmd (.init (ident snapVar) (mono .int) .nondet .empty)] else []
   let init := init ++ tmps.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
-  return { b with cfg := { entry, blocks := (entry, { cmds := init ++ ins, transfer := .goto b.cfg.entry }) :: blocks } }
+  return { b with cfg := { entry, blocks := (entry, { cmds := init ++ ins, transfer := .jump b.cfg.entry }) :: blocks } }
 
 /-- For each procedure, which of its outputs are references. -/
 def refOutputs (p : UnorderedProgram) : Std.HashMap String (List Bool) :=

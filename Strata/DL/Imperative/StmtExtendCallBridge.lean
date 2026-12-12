@@ -56,17 +56,17 @@ variable {P : PureExpr}
 /-- Embed a base command into an extended command by marking it as not-a-call. -/
 @[expose] def embedCommand (c : Cmd P) : CmdExt P := CmdExt.cmd c
 
-/-- Embed a base deterministic block into an extended one by wrapping every body
+/-- Embed a base block into an extended one by wrapping every body
 command with `CmdExt.cmd`. -/
-@[expose] def embedDetBlock (b : DetBlock String (Cmd P) P) :
-    DetBlock String (CmdExt P) P :=
+@[expose] def embedBasicBlock (b : BasicBlock String (Cmd P) P) :
+    BasicBlock String (CmdExt P) P :=
   { cmds := b.cmds.map embedCommand, transfer := b.transfer, md := b.md }
 
 /-- Embed a base CFG into an extended CFG, block by block; labels and the entry
 are unchanged. -/
-@[expose] def embedCFG (cfg : CFG String (DetBlock String (Cmd P) P)) :
-    CFG String (DetBlock String (CmdExt P) P) :=
-  { entry := cfg.entry, blocks := cfg.blocks.map (fun lb => (lb.1, embedDetBlock lb.2)) }
+@[expose] def embedCFG (cfg : CFG String (BasicBlock String (Cmd P) P)) :
+    CFG String (BasicBlock String (CmdExt P) P) :=
+  { entry := cfg.entry, blocks := cfg.blocks.map (fun lb => (lb.1, embedBasicBlock lb.2)) }
 
 mutual
 /-- Embed a base statement into an extended statement, wrapping each command with

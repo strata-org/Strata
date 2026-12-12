@@ -46,7 +46,7 @@ def withDecls (b : Body) (decls : List IRCmd) : Body :=
   if cfg.blocks.any (fun (_, blk) => blk.transfer.targets.contains cfg.entry)
       || b.handlers.any (·.target == cfg.entry) then
     let entry := freshLabel "$inoutDecl" cfg.labels
-    { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .goto cfg.entry }) :: cfg.blocks } }
+    { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .jump cfg.entry }) :: cfg.blocks } }
   else
     { b with cfg := { cfg with blocks := cfg.blocks.map fun (l, blk) =>
         if l == cfg.entry then (l, { blk with cmds := decls ++ blk.cmds }) else (l, blk) } }

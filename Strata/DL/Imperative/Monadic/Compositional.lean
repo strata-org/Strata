@@ -155,26 +155,31 @@ end
     let (ρ', pend') ← cmdMean R π mode chk D top scope c ρ pend
     ccmds cs ρ' pend'
 
-/-- The meaning of a transfer command: a jump to the next label, or the end of the graph. -/
-@[expose] def ctransfer : DetTransferCmd String P → REnv P R → List R.Event →
+/-- The meaning of the transfer command of the block labelled `t`: a jump to the next label, or
+    the end of the graph. A nondeterministic jump picks its branch at its site (`Site.jump`). -/
+@[expose] def ctransfer (t : String) : TransferCmd String P → REnv P R → List R.Event →
     MachM R ((String × REnv P R × List R.Event) ⊕ (REnv P R × List R.Event))
   | .condGoto e lt lf _, ρ, pend => do
     let b ← evalBool R ρ e
     pure (.inl (if b.down then lt else lf, ρ, pend))
+  | .nondetGoto lt lf _, ρ, pend => do
+    let b ← pickBranch R (.jump scope t)
+    pure (.inl (if b.down then lt else lf, ρ, pend))
   | .finish _, ρ, pend => pure (.inr (ρ, pend))
 
-/-- The meaning of a basic block: its commands, then its transfer. -/
-@[expose] def cblock (b : DetBlock String (CmdExt P) P) (ρ : REnv P R) (pend : List R.Event) :
+/-- The meaning of the basic block `b`, labelled `t`: its commands, then its transfer. -/
+@[expose] def cblock (t : String) (b : BasicBlock String (CmdExt P) P) (ρ : REnv P R)
+    (pend : List R.Event) :
     MachM R ((String × REnv P R × List R.Event) ⊕ (REnv P R × List R.Event)) := do
   let (ρ', pend') ← ccmds R π mode chk D top scope b.cmds ρ pend
-  ctransfer R b.transfer ρ' pend'
+  ctransfer R scope t b.transfer ρ' pend'
 
 /-- The meaning of the CFG `g` from the label `t`: `iter` over labels of the block meanings. A
     missing label is `stuck`. -/
 @[expose] def ccfg (g : DetCFG P (CmdExt P)) (t : String) (ρ : REnv P R) (pend : List R.Event) :
     MachM R (REnv P R × List R.Event) :=
   iter (fun x => match g.blocks.lookup x.1 with
-    | some b => cblock R π mode chk D top scope b x.2.1 x.2.2
+    | some b => cblock R π mode chk D top scope x.1 b x.2.1 x.2.2
     | none => M.stuck) (t, ρ, pend)
 
 /-- The meaning of a procedure body run inside a callee from the entry environment `ρ`: a
@@ -279,9 +284,9 @@ private theorem ccfg_le {D D' : CallMeaning R} (hD : D ⊑ D') (top : Bool) (sco
     ccfg R π mode chk D top scope g t ρ pend ⊑ ccfg R π mode chk D' top scope g t ρ pend :=
   iter_le (fun x => by
     show (match g.blocks.lookup x.1 with
-      | some b => cblock R π mode chk D top scope b x.2.1 x.2.2
+      | some b => cblock R π mode chk D top scope x.1 b x.2.1 x.2.2
       | none => M.stuck) ⊑ (match g.blocks.lookup x.1 with
-      | some b => cblock R π mode chk D' top scope b x.2.1 x.2.2
+      | some b => cblock R π mode chk D' top scope x.1 b x.2.1 x.2.2
       | none => M.stuck)
     cases g.blocks.lookup x.1 with
     | none => exact PartialOrder.rel_refl
@@ -355,9 +360,9 @@ variable (D : CallMeaning R) (top : Bool) (scope : String)
 @[expose] def ccfgConf : MCFGConfig P R (CmdExt P) → List R.Event →
     MachM R (REnv P R × List R.Event)
   | .atBlock g t ρ, pend => ccfg R π mode chk D top scope g t ρ pend
-  | .inBlock g _ cs tr ρ, pend => do
+  | .inBlock g t cs tr ρ, pend => do
     let (ρ', pend') ← ccmds R π mode chk D top scope cs ρ pend
-    match ← ctransfer R tr ρ' pend' with
+    match ← ctransfer R scope t tr ρ' pend' with
     | .inl (t', ρ'', pend'') => ccfg R π mode chk D top scope g t' ρ'' pend''
     | .inr r => pure r
   | .terminal ρ, pend => pure (ρ, pend)

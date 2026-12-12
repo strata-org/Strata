@@ -47,7 +47,7 @@ public section
       c.updated) ++
     match blk.transfer with
     | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
-    | .finish _ => []
+    | .finish _ | .nondetGoto .. => []
 
 /-- The variables a body declares. -/
 @[expose] def _root_.Cortex.Body.declared (b : Body) : List Core.Expression.Ident :=
@@ -94,7 +94,7 @@ to `$entryHeap` (`entryHeap`). -/
 @[expose] def Frame.entryCfg (Γ : UnorderedProgram) (st : Frame)
     (ρ : Imperative.Env Core.Expression) : CConfig :=
   .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ((entryChecks Γ (st.procOf Γ)).map .cmd)
-    (.goto st.body.cfg.entry) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
+    (.jump st.body.cfg.entry) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
 
 /-- Well-formedness of a Cortex run of the entry frame `fr` from `ρ` in the program
 context `Γ`: the evaluator is well formed, the store holds only values, the factory is a
@@ -252,7 +252,7 @@ relation reads it in `Γ` (`eraseExpr`), passes `exprSafeOps`. -/
     blk.cmds.all (fun c => c.exprs.all fun e => exprSafeOps F (eraseExpr Γ e)) &&
       match blk.transfer with
       | .condGoto e _ _ _ => exprSafeOps F (eraseExpr Γ e)
-      | .finish _ => true
+      | .finish _ | .nondetGoto .. => true
 
 /-- Every procedure body of `Γ` passes `Body.safeOps`. -/
 @[expose] def _root_.Cortex.UnorderedProgram.safeOps (F : Array (LFunc Core.CoreLParams))
@@ -290,17 +290,17 @@ structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expr
 /-! ## CFGs of base commands -/
 
 /-- A block of base commands as a Cortex block. -/
-@[expose] def liftBlock (b : DetBlock Label (Cmd Core.Expression) Core.Expression) :
-    DetBlock Label IRCmd Core.Expression :=
+@[expose] def liftBlock (b : BasicBlock Label (Cmd Core.Expression) Core.Expression) :
+    BasicBlock Label IRCmd Core.Expression :=
   { cmds := b.cmds.map .cmd, transfer := b.transfer }
 
 /-- A block of base commands as the Cortex relation runs it, with the constrained
 variables `vars`: each command followed by its constraint check, and the types erased. -/
 @[expose] def eraseBlock (Γ : UnorderedProgram) (vars : List (String × String))
-    (b : DetBlock Label (Cmd Core.Expression) Core.Expression) :
-    DetBlock Label (Cmd Core.Expression) Core.Expression :=
+    (b : BasicBlock Label (Cmd Core.Expression) Core.Expression) :
+    BasicBlock Label (Cmd Core.Expression) Core.Expression :=
   { cmds := (b.cmds.flatMap (checkedBaseCmd Γ vars)).map (eraseCmd Γ)
-    transfer := mapTransfer (eraseExpr Γ) b.transfer }
+    transfer := b.transfer.mapGuard (eraseExpr Γ) }
 
 /-- A CFG of base commands as a Cortex CFG. -/
 @[expose] def liftCFG (g : DetCFG Core.Expression (Cmd Core.Expression)) :

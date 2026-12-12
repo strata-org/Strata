@@ -448,7 +448,7 @@ theorem withDecls_entry {b : Body} {ds : List IRCmd} {blk : LBlock}
     ((withDecls b ds).cfg.entry = b.cfg.entry ∧
       (withDecls b ds).cfg.blocks.lookup b.cfg.entry = some { blk with cmds := ds ++ blk.cmds }) ∨
     ((withDecls b ds).cfg.blocks.lookup (withDecls b ds).cfg.entry =
-        some { cmds := ds, transfer := .goto b.cfg.entry } ∧
+        some { cmds := ds, transfer := .jump b.cfg.entry } ∧
       (withDecls b ds).cfg.blocks.lookup b.cfg.entry = some blk) := by
   unfold withDecls
   dsimp only
@@ -467,7 +467,7 @@ theorem withDecls_entry {b : Body} {ds : List IRCmd} {blk : LBlock}
 of the declarations, or a block of the body with the declarations in front. -/
 theorem mem_withDecls {b : Body} {ds : List IRCmd} {lb : Label × LBlock}
     (h : lb ∈ (withDecls b ds).cfg.blocks) :
-    lb ∈ b.cfg.blocks ∨ lb.2 = { cmds := ds, transfer := .goto b.cfg.entry } ∨
+    lb ∈ b.cfg.blocks ∨ lb.2 = { cmds := ds, transfer := .jump b.cfg.entry } ∨
       ∃ blk, (lb.1, blk) ∈ b.cfg.blocks ∧ lb.2 = { blk with cmds := ds ++ blk.cmds } := by
   unfold withDecls at h
   dsimp only at h
@@ -569,7 +569,7 @@ theorem lowerBody_entry {Γ : UnorderedProgram} {used : List String} {b : Body} 
           some { blk with cmds := (lowerBlocks Γ used b.cfg.blocks).1 ++
             (lowerCmds Γ u₀ blk.cmds).2.1 }) ∨
       ((lowerBody Γ used b).cfg.blocks.lookup (lowerBody Γ used b).cfg.entry =
-          some { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .goto b.cfg.entry } ∧
+          some { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∧
         (lowerBody Γ used b).cfg.blocks.lookup b.cfg.entry =
           some { blk with cmds := (lowerCmds Γ u₀ blk.cmds).2.1 })) := by
   obtain ⟨u₀, hl', hd⟩ := lowerBlocks_lookup Γ used b.cfg.blocks _ blk hl
@@ -617,7 +617,7 @@ block with the declarations in front. -/
 theorem mem_lowerBody {Γ : UnorderedProgram} {used : List String} {b : Body}
     {lb : Label × LBlock} (h : lb ∈ (lowerBody Γ used b).cfg.blocks) :
     lb ∈ (lowerBlocks Γ used b.cfg.blocks).2 ∨
-      lb.2 = { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .goto b.cfg.entry } ∨
+      lb.2 = { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∨
       ∃ blk, (lb.1, blk) ∈ (lowerBlocks Γ used b.cfg.blocks).2 ∧
         lb.2 = { blk with cmds := (lowerBlocks Γ used b.cfg.blocks).1 ++ blk.cmds } := by
   rw [lowerBody_eq] at h

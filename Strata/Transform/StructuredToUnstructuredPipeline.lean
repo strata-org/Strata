@@ -38,7 +38,7 @@ structured lowering consumes its own reservations. -/
 @[expose] def s2uPipeline {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     [HasBoolOps P] [HasInt P] [HasIntOps P]
     (ss : List (Stmt P (Cmd P))) :
-    CFG String (DetBlock String (Cmd P) P) :=
+    CFG String (BasicBlock String (Cmd P) P) :=
   (stmtsToCFG ∘ Block.hoistLoopPrefixInits ∘ Block.nondetElim) ss
 
 end Imperative.StructuredToUnstructuredPipeline
@@ -49,7 +49,7 @@ namespace Core.StructuredToUnstructuredPipeline
 `Core.hoistLoopPrefixInits`, then `Core.stmtsToCFG`. It returns `none` when a
 stage rejects the block (a call-bearing block). -/
 @[expose] def s2uPipeline (ss : Statements) :
-    Option (Imperative.CFG String (Imperative.DetBlock String Command Expression)) :=
+    Option (Imperative.CFG String (Imperative.BasicBlock String Command Expression)) :=
   (some (Imperative.Block.nondetElim ss) >>= Core.hoistLoopPrefixInits) >>=
     Core.stmtsToCFG
 

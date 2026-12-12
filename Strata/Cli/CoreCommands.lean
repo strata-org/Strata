@@ -267,10 +267,9 @@ def transformCommand (dialects : LoadedDialects) : Command where
     | .error msg =>
       exitFailure msg
     | .ok initProgram =>
-      -- Validate and convert pass configs to TransformPass values, after type checking and
-      -- what it needs first (`transformPrefix`).
-      let mut passes : List Core.PipelinePhase :=
-        Strata.Core.transformPrefix (passConfigs.map (·.name)).toList
+      -- Validate and convert pass configs to TransformPass values, after type checking
+      -- (`transformPrefix`).
+      let mut passes : List Core.PipelinePhase := Strata.Core.transformPrefix
       for pc in passConfigs do
         if pc.name == inlineProceduresPass then
           if pc.procedures.isEmpty then

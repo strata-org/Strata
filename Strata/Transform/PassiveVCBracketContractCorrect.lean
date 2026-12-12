@@ -77,7 +77,7 @@ theorem entryNotReentered_of_cycleLabelsWith {cfg : DetCFG} (hnd : cfg.labels.No
   have hedge : ∀ u v, (∃ b, cfg.blocks.lookup u = some b ∧ v ∈ b.transfer.targets) →
       Imperative.CFG.Edge cfg.succMap u v := by
     rintro u v ⟨b, hb, hv⟩
-    have key := succMapWith_getD (B := Imperative.DetBlock String Command Expression)
+    have key := succMapWith_getD (B := Imperative.BasicBlock String Command Expression)
       (·.transfer.targets) cfg.blocks ∅ u hnd
     rw [hb] at key
     exact (congrArg (v ∈ ·) key).mpr hv
@@ -95,7 +95,7 @@ theorem entryNotReentered_of_cycleLabelsWith {cfg : DetCFG} (hnd : cfg.labels.No
 /-! ## The blocks of the bracketed CFG -/
 
 /-- Whether `bracketCfgSpec` treats `blk` as a returning block. -/
-private def retB (blk : Imperative.DetBlock String Command Expression) : Bool :=
+private def retB (blk : Imperative.BasicBlock String Command Expression) : Bool :=
   match blk.transfer with
   | .finish _ => !endsPath blk
   | _ => false
@@ -107,18 +107,18 @@ private def exitB (cfg : DetCFG) (ens : List Command) : Option String :=
 
 /-- The commands `bracketCfgSpec` appends to the commands of `blk`, and its new transfer. -/
 private def tailB (cfg : DetCFG) (ens : List Command)
-    (blk : Imperative.DetBlock String Command Expression) :
-    List Command × Imperative.DetTransferCmd String Expression :=
+    (blk : Imperative.BasicBlock String Command Expression) :
+    List Command × Imperative.TransferCmd String Expression :=
   if retB blk then
     match exitB cfg ens with
-    | some x => ([], .goto x blk.transfer.md)
+    | some x => ([], .jump x blk.transfer.md)
     | none => (ens, blk.transfer)
   else ([], blk.transfer)
 
 /-- The block `bracketCfgSpec` makes of the block `blk` labelled `l`. -/
 private def bblk (cfg : DetCFG) (reqs ens : List Command) (l : String)
-    (blk : Imperative.DetBlock String Command Expression) :
-    Imperative.DetBlock String Command Expression :=
+    (blk : Imperative.BasicBlock String Command Expression) :
+    Imperative.BasicBlock String Command Expression :=
   { blk with cmds := (if l == cfg.entry then reqs else []) ++ blk.cmds ++ (tailB cfg ens blk).1,
              transfer := (tailB cfg ens blk).2 }
 
@@ -131,11 +131,11 @@ private theorem bracket_eq (cfg : DetCFG) (reqs ens : List Command) :
               [(x, { cmds := ens, transfer := .finish .empty })]
           | none => cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) } := by
   have hm : (cfg.blocks.map
-      fun ((lbl, blk) : String × Imperative.DetBlock String Command Expression) =>
+      fun ((lbl, blk) : String × Imperative.BasicBlock String Command Expression) =>
       let pre := if lbl == cfg.entry then reqs else []
       if retB blk then
         match exitB cfg ens with
-        | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .goto x blk.transfer.md })
+        | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .jump x blk.transfer.md })
         | none => (lbl, { blk with cmds := pre ++ blk.cmds ++ ens })
       else (lbl, { blk with cmds := pre ++ blk.cmds })) =
       cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) := by
@@ -204,7 +204,7 @@ private theorem lookup_map_key {B C : Type} (f : String → B → C) (l : String
 /-- The bracketed CFG fetches, at a label of `cfg`, the bracketed block of the block `cfg`
     fetches there. -/
 private theorem lookup_bracket {cfg : DetCFG} {reqs ens : List Command} {l : String}
-    {blk : Imperative.DetBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
+    {blk : Imperative.BasicBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
     (bracketCfgSpec cfg reqs ens).blocks.lookup l = some (bblk cfg reqs ens l blk) := by
   rw [bracket_eq]
   cases exitB cfg ens <;> simp [List.lookup_append, lookup_map_key, h]
@@ -228,7 +228,7 @@ private theorem lookup_bracket_exit {cfg : DetCFG} {reqs ens : List Command} {x 
 
 /-- The commands the bracket appends to a block are none or the `assert`s `ens`. -/
 private theorem tailB_cmds (cfg : DetCFG) (ens : List Command)
-    (blk : Imperative.DetBlock String Command Expression) :
+    (blk : Imperative.BasicBlock String Command Expression) :
     (tailB cfg ens blk).1 = [] ∨ (tailB cfg ens blk).1 = ens := by
   unfold tailB
   split
@@ -273,7 +273,7 @@ private theorem cmds_bracket {cfg : DetCFG} {reqs ens : List Command} :
 /-- When `cfg` has an entry block, every added entry command is a command of the bracketed
     CFG. -/
 private theorem reqs_bracket {cfg : DetCFG} {reqs ens : List Command}
-    {blk : Imperative.DetBlock String Command Expression}
+    {blk : Imperative.BasicBlock String Command Expression}
     (hl : cfg.blocks.lookup cfg.entry = some blk) :
     ∀ c ∈ reqs, ∃ lb' ∈ (bracketCfgSpec cfg reqs ens).blocks, c ∈ lb'.2.cmds := by
   intro c hc
@@ -287,11 +287,11 @@ private theorem reqs_bracket {cfg : DetCFG} {reqs ens : List Command}
 private theorem bracket_transfer {cfg : DetCFG} {reqs ens : List Command} :
     ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks,
       (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
-        (∃ x md, lb.2.transfer = .goto x md) ∨ ∃ md, lb.2.transfer = .finish md := by
+        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
   intro lb hlb
   have hb : ∀ lb ∈ cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)),
       (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
-        (∃ x md, lb.2.transfer = .goto x md) ∨ ∃ md, lb.2.transfer = .finish md := by
+        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
     intro lb hlb
     obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 hlb
     simp only [bblk, tailB]
@@ -507,7 +507,19 @@ private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory 
         (.step _ _ _ ⟨blk, hl, hv⟩ (.refl _))⟩
     refine ⟨_, run_one (by rw [htl, ← htr]; first | exact .goto_true hc | exact .goto_false hc),
       rfl, hF, hmem _ ?_ |>.1, hmem _ ?_ |>.2, rfl⟩
-    all_goals simp only [DetTransferCmd.targets, ← htr]
+    all_goals simp only [TransferCmd.targets, ← htr]
+    all_goals split <;> simp_all
+  | @nondet_true fr | @nondet_false fr =>
+    obtain ⟨hC, hF, blk, -, hl, hr, -, htr, -, rfl⟩ := hs
+    subst fr
+    have htl : tailB C ens blk = ([], blk.transfer) := by simp [tailB, retB, ← htr]
+    have hnot := hent _ _ hr hl
+    have hmem : ∀ v, v ∈ blk.transfer.targets → v ≠ C.entry ∧ LReach C v := fun v hv =>
+      ⟨fun he => hnot (he ▸ hv), ReflTrans_Transitive _ _ _ _ hr
+        (.step _ _ _ ⟨blk, hl, hv⟩ (.refl _))⟩
+    refine ⟨_, run_one (by rw [htl, ← htr]; first | exact .nondet_true | exact .nondet_false),
+      rfl, hF, hmem _ ?_ |>.1, hmem _ ?_ |>.2, rfl⟩
+    all_goals simp only [TransferCmd.targets, ← htr]
     all_goals split <;> simp_all
   | finish =>
     obtain ⟨rfl, hF, blk, done, hl, hr, hd, htr, ha, rfl⟩ := hs
@@ -536,7 +548,7 @@ private theorem sim_run {π : String → Option Procedure} {F : Lambda.Factory C
 /-- The unconstrained declarations `L` (pairwise distinct, undefined in `σ`) run to the store
     that holds `τ`'s values on them, when `τ` holds a value of each declared type there. -/
 private theorem run_inits {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (f : Expression.Factory) (τ : CoreStore)
+    (tr : Imperative.TransferCmd String Expression) (f : Expression.Factory) (τ : CoreStore)
     (hvar : WellFormedSemanticEvalVar f) :
     ∀ (L : List (Expression.Ident × Lambda.LMonoTy)) (σ : CoreStore) (rest : List Command),
       (L.map (·.1)).Nodup → (∀ p ∈ L, σ p.1 = none) →
@@ -573,7 +585,7 @@ private theorem run_inits {π : String → Option Procedure} (G : DetCFG) (l : S
     store that holds `τ`'s values on them, when each snapshot's source holds that value in `σ`
     and no snapshot is a source. -/
 private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (f : Expression.Factory) (τ : CoreStore)
+    (tr : Imperative.TransferCmd String Expression) (f : Expression.Factory) (τ : CoreStore)
     (hvar : WellFormedSemanticEvalVar f) :
     ∀ (L : List (Expression.Ident × Lambda.LMonoTy)) (σ : CoreStore) (rest : List Command),
       (L.map (CoreIdent.mkOld ·.1.name)).Nodup → (∀ p ∈ L, σ (CoreIdent.mkOld p.1.name) = none) →
@@ -631,7 +643,7 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
 
 /-- The `assume`s of `L` run, leaving the store unchanged, emitting their conditions. -/
 private theorem run_assumes {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (ρ : Imperative.Env Expression) :
+    (tr : Imperative.TransferCmd String Expression) (ρ : Imperative.Env Expression) :
     ∀ (L : List (String × Procedure.Check)) (rest : List Command),
       ReflTransTrace (CStep π)
         (.inBlock G l (L.map (fun p => .cmd (.assume p.1 p.2.expr p.2.md)) ++ rest) tr ρ)
@@ -684,7 +696,7 @@ private theorem decls_defined {p : Procedure} {ρE : Imperative.Env Expression}
     bracketed CFG fetches its entry block, declares the parameters with `ρE`'s values, takes the
     snapshots, and assumes the preconditions, reaching `cfg`'s entry commands in `ρE`. -/
 private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C : DetCFG}
-    {blk : Imperative.DetBlock String Command Expression} {ρE : Imperative.Env Expression}
+    {blk : Imperative.BasicBlock String Command Expression} {ρE : Imperative.Env Expression}
     (hl : C.blocks.lookup C.entry = some blk) (hnd : BracketDeclsNodup p.header)
     (hvar : WellFormedSemanticEvalVar ρE.factory) (hwf : WellFormedStore ρE.store ρE.factory)
     (hin : Hoare.Procedure.inputAsPredicate p ρE) (hout : Hoare.Procedure.outputAsPredicate p ρE)
@@ -789,7 +801,7 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
 /-- The bracketed CFG's gate holds at a contract entry of `cfg` with its parameters and
     snapshots removed. -/
 private theorem gate_bracket {params : InitEnvWFParams} {p : Procedure} {C : DetCFG}
-    {blk : Imperative.DetBlock String Command Expression} {ρE : Imperative.Env Expression}
+    {blk : Imperative.BasicBlock String Command Expression} {ρE : Imperative.Env Expression}
     (hl : C.blocks.lookup C.entry = some blk) (hclosed : ContractReadsDeclared p)
     (hg : CFGInitEnvWF params C ρE)
     (hin : Hoare.Procedure.inputAsPredicate p ρE) (hout : Hoare.Procedure.outputAsPredicate p ρE)
@@ -935,7 +947,7 @@ private theorem run_wf {π : String → Option Procedure}
 
 /-- The `assert`s of `L` run, leaving the store unchanged, emitting their conditions. -/
 private theorem run_asserts {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (ρ : Imperative.Env Expression) :
+    (tr : Imperative.TransferCmd String Expression) (ρ : Imperative.Env Expression) :
     ∀ (L : List (String × Procedure.Check)),
       ReflTransTrace (CStep π)
         (.inBlock G l (L.map (fun p => .cmd (.assert p.1 p.2.expr p.2.md))) tr ρ)

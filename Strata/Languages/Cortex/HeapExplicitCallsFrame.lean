@@ -99,7 +99,7 @@ inputs safe, declares the temporaries and jumps to the input's entry. -/
 theorem lowered_entry {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
     b'.cfg.entry ∉ b.cfg.labels ∧ b'.handlers = b.handlers ∧
-      List.lookup b'.cfg.entry b'.cfg.blocks = some { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry } := by
+      List.lookup b'.cfg.entry b'.cfg.blocks = some { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry } := by
   unfold lowerBody at h
   obtain ⟨blocks, -, h⟩ := (Except.bind_is_ok _ _ _).mp h
   simp only [pure, Except.pure, Except.ok.injEq] at h
@@ -389,16 +389,16 @@ theorem fetch_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       (· ∈ bodyCmds fr.body)
       (match blk.transfer with
         | .finish _ => fr.exits.map .cmd
-        | .condGoto .. => [])
+        | .goto .. => [])
       (match blk'.transfer with
         | .finish _ => fr'.exits.map .cmd
-        | .condGoto .. => []) := by
+        | .goto .. => []) := by
     rw [htr, hok.rel.exits]
     split
     · simpa using Rest.checks .nil (fr.exits.map .cmd) fun c hc => by
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact hok.rel.exitsChk c₀ hc₀
-    · exact .nil
+    all_goals exact .nil
   simp only [Fr.blockCmds, hcmds]
   exact block_rest hrun hok hlb blk.cmds css (fun _ h => h) hcss htail
 

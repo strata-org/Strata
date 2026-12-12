@@ -181,18 +181,18 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
   have htt : ceval (Program.unordered Γ').ctx f σ₁ HasBool.tt =
       some (HasBool.ttVal (P := Core.Expression) f) := hwf.val.eval_tt σ₁
   have hcmds : fr'.blockCmds (Program.unordered Γ').ctx
-      { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry } =
+      { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry } =
       (refIns.map fun x => assumeSafe x .empty).flatMap (checkedCmd (Program.unordered Γ').ctx fr'.vars) ++
         ((bodyTemps Γ b).map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
           (checkedCmd (Program.unordered Γ').ctx fr'.vars) := by
-    simp [Fr.blockCmds, entryDecls, DetTransferCmd.goto]
+    simp [Fr.blockCmds, entryDecls, TransferCmd.jump]
   have hr : ReflTransTrace (StepCortex (Program.unordered Γ').ctx
       (EvalIRCmd (Program.unordered Γ').ctx))
       (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry
         (fr'.blockCmds (Program.unordered Γ').ctx
-          { cmds := entryDecls Γ refIns b, transfer := .goto b.cfg.entry }) (.goto b.cfg.entry)
+          { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry }) (.jump b.cfg.entry)
         ⟨⟨σ, f⟩, hp, none⟩) (e₁ ++ [])
-      (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry [] (.goto b.cfg.entry)
+      (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry [] (.jump b.cfg.entry)
         ⟨⟨σ₁, f⟩, hp, none⟩) := by
     rw [hcmds]; simpa using (h₁.append h₂).steps rfl _ _ [] _
   exact ⟨σ₁, [] ++ ((e₁ ++ []) ++ []),

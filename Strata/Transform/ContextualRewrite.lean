@@ -354,13 +354,14 @@ end
 
 /-- The facts on the edges out of a block whose commands end with the facts `fs`: the
     condition of `condGoto c t f` is assumed on the edge to `t` and its negation on the edge
-    to `f`. -/
+    to `f`; a nondeterministic jump adds nothing on either edge. -/
 def edgeFacts (env : Env Theories) (fs : Facts) :
-    DetTransferCmd String Expression → WalkM (List (String × Facts))
+    TransferCmd String Expression → WalkM (List (String × Facts))
   | .condGoto c t f _ =>
     if t == f then pure [(t, fs)]
     else do return [(t, ← assumeFact env fs c), (f, ← assumeFact env fs (mkNot c))]
   | .finish _ => pure []
+  | .nondetGoto t f _ => pure (if t == f then [(t, fs)] else [(t, fs), (f, fs)])
 
 /-- The maps the driver reads of a graph, computed once: its entry, the reverse post-order of
     the blocks reachable from the entry, the blocks by label, the predecessors of each label
@@ -369,7 +370,7 @@ def edgeFacts (env : Env Theories) (fs : Facts) :
 structure CFGMaps where
   entry : String
   rpo : List String
-  blocks : Std.HashMap String (DetBlock String Command Expression)
+  blocks : Std.HashMap String (BasicBlock String Command Expression)
   preds : Std.HashMap String (List String)
   edges : Nat
   reachable : Std.HashSet String
@@ -433,7 +434,7 @@ def addEdges (m : CFGMaps) (n : Nat) (inc : Std.HashMap String (List Facts))
 /-- The state of the driver's first pass: the facts on the edges recorded so far, and the
     blocks rewritten so far. -/
 abbrev PassState := Std.HashMap String (List Facts) ×
-  Std.HashMap String (DetBlock String Command Expression)
+  Std.HashMap String (BasicBlock String Command Expression)
 
 /-- Visit the block `l` in the first pass: rewrite its commands under its entry facts, and
     record the facts on the edges out of it. -/
@@ -449,9 +450,9 @@ def visit (env : Env Theories) (fs : Facts) (m : CFGMaps) (st : PassState) (l : 
 /-- One step of the second pass: a block the first pass does not visit, rewritten under
     `Facts.unreachable`. -/
 def secondStep (env : Env Theories) (m : CFGMaps)
-    (out : Std.HashMap String (DetBlock String Command Expression))
-    (x : String × DetBlock String Command Expression) :
-    WalkM (Std.HashMap String (DetBlock String Command Expression)) := do
+    (out : Std.HashMap String (BasicBlock String Command Expression))
+    (x : String × BasicBlock String Command Expression) :
+    WalkM (Std.HashMap String (BasicBlock String Command Expression)) := do
   if !m.reachable.contains x.1 then
     let (cmds, _) ← stepCmds env Facts.unreachable x.2.cmds
     return out.insert x.1 { x.2 with cmds }
@@ -529,7 +530,7 @@ def cfgExprs (cfg : DetCFG) : List Expression.Expr :=
     b.cmds.flatMap Statement.cmdExprs ++
       match b.transfer with
       | .condGoto c .. => [c]
-      | .finish .. => []
+      | .finish .. | .nondetGoto .. => []
 
 /-- Rewrite the goals of `proc`'s body under the facts `fs`. A parameter, or a variable the
     body declares (`bodyDeclaredVars`), may share its name with a variable an axiom

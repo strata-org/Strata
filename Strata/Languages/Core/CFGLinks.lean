@@ -134,7 +134,7 @@ def pointInCFG (isInput : AssertId Expression → Bool) (a : AssertId Expression
   cfg.blocks.findSome? fun (_, b) => go b.transfer b.cmds
 where
   /-- The point check of `a` among the commands `cs` of a block with the transfer `tr`. -/
-  go (tr : DetTransferCmd String Expression) : List Command → Option CFGTarget
+  go (tr : TransferCmd String Expression) : List Command → Option CFGTarget
     | [] => none
     | c :: rest =>
       match c with
@@ -144,7 +144,7 @@ where
           | some c' => some (.point (CFGSourceReplay.cmdMd c') false e)
           | none => match tr with
             | .condGoto _ _ _ tmd => some (.point tmd true e)
-            | .finish _ => none
+            | .finish _ | .nondetGoto .. => none
         else go tr rest
       | _ => go tr rest
 
@@ -193,9 +193,9 @@ def loopBackEdge (cfg out : DetCFG) (bl : String) : Option (String × String) :=
   out.blocks.findSome? fun (src, bo) => do
     let bi ← cfg.blocks.lookup src
     match bo.transfer, bi.transfer with
-    | .condGoto _ lt lf _, .condGoto _ lt' lf' _ =>
+    | .condGoto _ lt lf _, .condGoto _ lt' lf' _ | .nondetGoto lt lf _, .nondetGoto lt' lf' _ =>
       if lt == bl then some (src, lt') else if lf == bl then some (src, lf') else none
-    | .condGoto .., .finish _ | .finish _, _ => none
+    | _, _ => none
 
 /-- **The loop check of an assertion CFG loop elimination inserted.** The phase puts its
     checks in blocks of its own, whose labels are not blocks of the body `cfg` it was given: a
@@ -217,6 +217,7 @@ def loopCheckIn (cfg out : DetCFG) (a : AssertId Expression) :
       | .cmd _ | .call .. => none
     e?.bind fun e => match b.transfer with
       | .condGoto _ h h' _ => if h == h' then some (.loopEntry h e) else none
+      | .nondetGoto .. => none
       | .finish _ => (loopBackEdge cfg out l).map fun (src, h) => .loopMaintain h src e
 
 /-- **The CFG target rewrite of CFG loop elimination**, for the phase run from `input` to

@@ -1032,11 +1032,11 @@ private def outTyP : Decl := mkProc "p" ["a", "b"] [("x", tv "a")] [("y", tv "b"
 
 /-- A CFG procedure calling `p(n, out r)` with `n : int` and `r : bool`, then branching on `r`. -/
 private def cfgOutTyProg : Program :=
-  let blk : Imperative.DetBlock String Command Expression :=
+  let blk : Imperative.BasicBlock String Command Expression :=
     { cmds := [.cmd (.init "r" (.forAll [] .bool) (.det (.boolConst Core.coreLoc true)) .empty),
                .call "p" none [.inArg (v "n" .int), .outArg "r"] .empty],
       transfer := .condGoto (v "r" .bool) "up" "down" .empty }
-  let fin : Imperative.DetBlock String Command Expression :=
+  let fin : Imperative.BasicBlock String Command Expression :=
     { cmds := [], transfer := .finish .empty }
   { decls := [outTyP,
     .proc { header := { name := ⟨"Caller", ()⟩, typeArgs := [], inputs := [("n", .int)],

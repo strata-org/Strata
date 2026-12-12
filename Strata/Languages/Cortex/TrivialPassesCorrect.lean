@@ -432,7 +432,7 @@ private theorem runs_procs {Good : ProcName → Prop}
       StepCortex { Γ with procedures := ps } (EvalIRCmd { Γ with procedures := ps }) c evs c' ∧
         CfgOk Γ Good c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    h hc).1
+    ?_ ?_ h hc).1
   · intro s c s' evs hev hw hr _
     exact .baseState (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hev)
       hw hr
@@ -535,6 +535,8 @@ private theorem runs_procs {Good : ProcName → Prop}
     exact ⟨.base (.goto_true (by simp only [cortexGuard, ceval_procs]; exact hcond)), hc.1⟩
   · intro cfg t c lt lf md f m hcond hc
     exact ⟨.base (.goto_false (by simp only [cortexGuard, ceval_procs]; exact hcond)), hc.1⟩
+  · exact fun hc => ⟨.base .nondet_true, hc.1⟩
+  · exact fun hc => ⟨.base .nondet_false, hc.1⟩
   · exact fun _ => ⟨.base .finish, trivial⟩
 
 /-- The handler table check reads no procedure. -/

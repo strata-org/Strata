@@ -1299,7 +1299,8 @@ def trProc (u : Unc) (q : Procedure) : Except String Procedure := do
         let cmds ← trCmds u { seen := flag } env' blk.cmds
         let transfer ← match blk.transfer with
           | .condGoto p lt lf md => do
-            pure (Imperative.DetTransferCmd.condGoto (← trExpr p) lt lf md)
+            pure (Imperative.TransferCmd.condGoto (← trExpr p) lt lf md)
+          | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
           | .finish md => pure (.finish md)
         -- The expressions of the block's metadata (a lowered loop invariant) too.
         let md ← blk.md.mapExprsM (m := Except String) trExpr

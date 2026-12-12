@@ -434,7 +434,7 @@ def collectFromProcedure (polyfunDecls : PolymorphicFuncDecls)
     | .structured ss _ => Statements.collectExprs ss
     | .cfg cfg _ => cfg.blocks.flatMap fun (_, b) =>
         b.md.exprs ++ b.cmds.flatMap collectFromCommand ++
-        (match b.transfer with | .condGoto pp _ _ _ => [pp] | .finish _ => [])
+        (match b.transfer with | .condGoto pp _ _ _ => [pp] | .finish _ | .nondetGoto .. => [])
     | .abstract => []
   (specExprs ++ bodyExprs).flatMap (collectFuncSpecializations polyfunDecls factory)
 
@@ -459,8 +459,9 @@ def rewriteProcedure (polyfunDecls : PolymorphicFuncDecls)
       let blocks ← cfg.blocks.mapM (fun (l, b) => do
         let cmds ← b.cmds.mapM (Command.mapExprM rw)
         let transfer ← match b.transfer with
-          | .condGoto pp lt lf md => (fun p => DetTransferCmd.condGoto p lt lf md) <$> rw pp
+          | .condGoto pp lt lf md => (fun p => TransferCmd.condGoto p lt lf md) <$> rw pp
           | .finish md => pure (.finish md)
+          | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
         let md ← b.md.mapExprsM rw
         pure (l, { b with cmds := cmds, transfer := transfer, md := md }))
       pure (Procedure.Body.cfg { cfg with blocks := blocks } o)

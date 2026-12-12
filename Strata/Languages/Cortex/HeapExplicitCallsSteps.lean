@@ -191,7 +191,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {refIns refPars : List Core.Expression.Ident}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr}
     (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {t : Label}
-    {tr : DetTransferCmd Label Core.Expression} {s s' s₁ : CState}
+    {tr : TransferCmd Label Core.Expression} {s s' s₁ : CState}
     {tl post rest rest' cs : List IRCmd} {c : IRCmd} {evs : Trace Core.Expression}
     (hs : SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s')
     (hse : s.exn = none)
@@ -339,7 +339,7 @@ theorem CfgGoal.trans {Γ Γ' : UnorderedProgram} {f : Fac} {c c₁ c₂ : CConf
 /-- The output's configuration related to a configuration in a block. -/
 theorem cfgRel_inBlock {Γ Γ' : UnorderedProgram} {f : Fac} {refPars : List Core.Expression.Ident}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
-    {t : Label} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {t : Label} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
     {c' : CConfig} (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t cs tr s) c') :
     cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' tl post rest rest',
       c' = .inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s' ∧
@@ -383,7 +383,7 @@ theorem fetch_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
 theorem normal_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
     {evs : Trace Core.Expression} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hn : s₁.exn = none) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr s₁) := by
@@ -452,7 +452,7 @@ theorem uncaught_htrace {Γ Γ' : UnorderedProgram} {f : Fac} {σ σ' : Store} (
 theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {hd : Handler} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -489,7 +489,7 @@ simulated. -/
 theorem throws_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -521,7 +521,7 @@ simulated. -/
 theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -559,7 +559,7 @@ lowered block, after commands that run back to the same state with true assumpti
 assertions. -/
 theorem cfgRel_end {Γ Γ' : UnorderedProgram} {f : Fac} {refPars : List Core.Expression.Ident}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
-    {t : Label} {tr : DetTransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
+    {t : Label} {tr : TransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
     (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t [] tr s) c') :
     cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' evp,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
@@ -587,6 +587,18 @@ theorem goto_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     rw [ceval_lowered hrun (htr e lt lf md rfl) hs.rel.offHeap, hs.rel.factory]; exact hb
   refine ⟨.atBlock (fr'.cfg (Program.unordered Γ').ctx) (if b then lt else lf) s', evp,
     by simpa using ReflTransTrace.trans _ hrp (step_one (stepGoto hb' (hs.rel.exn.trans hse))),
+    by simpa using hhp, ?_⟩
+  exact ⟨rfl, rfl, rfl, hs, hse⟩
+
+/-- A nondeterministic jump is simulated. -/
+theorem nondet_goal {Γ Γ' : UnorderedProgram} {f : Fac} {cfg : CFG Label IBlock}
+    {t lt lf : Label} {md : MD} {s : CState} (b : Bool) :
+    CfgGoal Γ Γ' f (.inBlock cfg t [] (.nondetGoto lt lf md) s) []
+      (.atBlock cfg (if b then lt else lf) s) := by
+  intro refIns refPars ann fr fr' hok c' hc
+  obtain ⟨rfl, -, s', evp, hrp, hhp, hs, hse⟩ := cfgRel_end hc
+  refine ⟨.atBlock (fr'.cfg (Program.unordered Γ').ctx) (if b then lt else lf) s', evp,
+    by simpa using ReflTransTrace.trans _ hrp (step_one (stepNondet b (hs.rel.exn.trans hse))),
     by simpa using hhp, ?_⟩
   exact ⟨rfl, rfl, rfl, hs, hse⟩
 
@@ -620,7 +632,7 @@ in the same state; the input's checks `post₁` after the call, and the output's
 followed by related commands, and are the same when the call is one of the unwrap of a nullable
 reference. -/
 theorem call_head {Γ Γ' : UnorderedProgram} {refPars : List Core.Expression.Ident} {fr fr' : Fr}
-    (t : Label) (tr : DetTransferCmd Label Core.Expression) {s' : CState}
+    (t : Label) (tr : TransferCmd Label Core.Expression) {s' : CState}
     {tl post rest rest' cs : List IRCmd} {c : IRCmd} (hcc : CallCmd c) (hcs : c :: cs = tl ++ rest)
     (htl : ∀ c ∈ tl, ChkCmd Γ c) (hpost : PostOK Γ' post s') (hse' : s'.exn = none)
     (hr : Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
@@ -663,7 +675,7 @@ simulated: the output reaches the same call, which fails the same precondition o
 argument, and writes the same value to the same target. -/
 theorem unwrapNull_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident} {args : List Expr}
-    {md : MD} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
     {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
     (hp : (Program.unordered Γ).ctx.findProcedure? nullableValueName = some p)

@@ -112,8 +112,8 @@ inductive ConfigWellTyped (P : Program) (F : Expression.Factory) (S : Subst) :
 /-- The block transfer `tr` with the type substitution `S` applied to the type annotations in its
     guard, as `cfgInstTys` applies it. -/
 @[expose] def transferInstTys (S : Subst) :
-    DetTransferCmd String Expression → DetTransferCmd String Expression :=
-  DetTransferCmd.mapGuard (mapExprTys (LMonoTy.subst S))
+    TransferCmd String Expression → TransferCmd String Expression :=
+  TransferCmd.mapGuard (mapExprTys (LMonoTy.subst S))
 
 /-- Every command of each block in `R` is ground (`Statement.Ground`): the types its
     declarations and call type arguments mention have no type variables. A run fetches only

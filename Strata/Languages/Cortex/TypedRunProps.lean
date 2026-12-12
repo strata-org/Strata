@@ -504,7 +504,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     (motive_5 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     (motive_6 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
-    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31, @EvalIRCmd.rec_1 _
+    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33, @EvalIRCmd.rec_1 _
     (motive_1 := fun s c s' _ _ => ∀ ann, CmdTyped Γ ann c → GlobalsAnn Γ ann →
       s.env.factory = f → TypedStore f ann s.env.store → s'.env.factory = f ∧
         TypedStore f ann s'.env.store ∧ (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy))
@@ -519,7 +519,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
             IsOfTy f v refTy)
     _ _ _
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
-    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31⟩
+    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33⟩
   · rintro s c s' evs hev hw hr ann ⟨hi, -⟩ - rfl ht
     obtain ⟨hk, hnew⟩ := local_writes (.baseState hev hw hr) (.inl ⟨_, rfl⟩)
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
@@ -623,6 +623,10 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
   · rintro cfg t c lt lf md f₀ m - ann - ⟨hcf, -, hf, ht⟩
     exact ⟨hcf, hf, ht⟩
   · rintro cfg t c lt lf md f₀ m - ann - ⟨hcf, -, hf, ht⟩
+    exact ⟨hcf, hf, ht⟩
+  · rintro cfg t lt lf md f₀ m ann - ⟨hcf, -, hf, ht⟩
+    exact ⟨hcf, hf, ht⟩
+  · rintro cfg t lt lf md f₀ m ann - ⟨hcf, -, hf, ht⟩
     exact ⟨hcf, hf, ht⟩
   · rintro cfg t md f₀ m ann - ⟨-, -, hf, ht⟩
     exact ⟨hf, ht⟩

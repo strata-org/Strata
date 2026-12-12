@@ -30,7 +30,7 @@ namespace Strata.Test.CFGDominators
 
 open Imperative
 
-abbrev Cfg := CFG String (DetBlock String Core.Command Core.Expression)
+abbrev Cfg := CFG String (BasicBlock String Core.Command Core.Expression)
 
 /-- A deterministic pseudo-random sequence (a linear congruential generator). -/
 private def next (seed : Nat) : Nat := (seed * 1103515245 + 12345) % 2147483648
@@ -39,7 +39,7 @@ private def next (seed : Nat) : Nat := (seed * 1103515245 + 12345) % 2147483648
     successors chosen at random. -/
 private def randomCfg (seed n : Nat) : Cfg × Nat := Id.run do
   let mut s := seed
-  let mut blocks : List (String × DetBlock String Core.Command Core.Expression) := []
+  let mut blocks : List (String × BasicBlock String Core.Command Core.Expression) := []
   for i in [0:n] do
     s := next s
     let kind := (s / 65536) % 4
@@ -47,10 +47,10 @@ private def randomCfg (seed n : Nat) : Cfg × Nat := Id.run do
     let t1 := s_label ((s / 65536) % n)
     s := next s
     let t2 := s_label ((s / 65536) % n)
-    let transfer : DetTransferCmd String Core.Expression :=
+    let transfer : TransferCmd String Core.Expression :=
       match kind with
       | 0 => .finish .empty
-      | 1 => .goto t1
+      | 1 => .jump t1
       | _ => .condGoto (Lambda.LExpr.boolConst default true) t1 t2 .empty
     blocks := blocks ++ [(s!"b{i}", { cmds := [], transfer := transfer })]
   return ({ entry := "b0", blocks := blocks }, s)
@@ -145,7 +145,7 @@ private def irreducible (g : Cfg) : Bool :=
 /-- A random acyclic CFG of `n` blocks: every edge goes to a later block. -/
 private def randomDag (seed n : Nat) : Cfg × Nat := Id.run do
   let mut s := seed
-  let mut blocks : List (String × DetBlock String Core.Command Core.Expression) := []
+  let mut blocks : List (String × BasicBlock String Core.Command Core.Expression) := []
   for i in [0:n] do
     s := next s
     let kind := (s / 65536) % 3
@@ -154,10 +154,10 @@ private def randomDag (seed n : Nat) : Cfg × Nat := Id.run do
     s := next s
     let t2 := i + 1 + (s / 65536) % (n - i)
     let ok := fun (t : Nat) => t < n
-    let transfer : DetTransferCmd String Core.Expression :=
+    let transfer : TransferCmd String Core.Expression :=
       match kind with
       | 0 => .finish .empty
-      | 1 => if ok t1 then .goto s!"b{t1}" else .finish .empty
+      | 1 => if ok t1 then .jump s!"b{t1}" else .finish .empty
       | _ => if ok t1 && ok t2 then .condGoto (Lambda.LExpr.boolConst default true) s!"b{t1}" s!"b{t2}" .empty
              else .finish .empty
     blocks := blocks ++ [(s!"b{i}", { cmds := [], transfer := transfer })]

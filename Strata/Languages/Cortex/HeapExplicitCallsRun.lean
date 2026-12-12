@@ -247,7 +247,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (motive_4 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
   iterate 12
     · intros
       exact cmdGoal_noncall (fun _ _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
@@ -273,6 +273,8 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   · exact fun h ih => normal_goal hrun hwf hm h rfl ih
   · exact fun hc => goto_goal hrun (b := true) hc
   · exact fun hc => goto_goal hrun (b := false) hc
+  · exact nondet_goal true
+  · exact nondet_goal false
   · exact finish_goal
 
 end -- public section

@@ -557,32 +557,6 @@ private def runPhasesCovered (phases : List Core.PipelinePhase) (p : Core.Progra
     IO.println s!"recorded: {p'.usedIdentPrefixes.map (·.mergeSort)}"
     IO.println s!"covered: {p'.identPrefixesCovered}"
 
-/-- A CFG body whose entry block `h` is a loop header, so a jump target, with a nondeterministic
-    `goto` after the loop. -/
-def hoistEntryPgm :=
-#strata
-program Core;
-procedure P(out y : int)
-cfg h {
-  @[loopInvariant = (int.ge(y, 0))]
-  h: { branch (int.lt(y, 10)) goto body else goto done; }
-  body: { y := int.add(y, 1); goto h; }
-  done: { goto a, b; }
-  a: { return; }
-  b: { return; }
-};
-#end
-
--- Hoisting the loop's choice needs a new entry block, `$__cfgLoopElim_entry`, since `h` is a
--- jump target: the phase records its prefix, so the record still covers the program's names.
-/--
-info: recorded: (some [$__cfgLoopElim, $__nondet])
-covered: true
--/
-#guard_msgs in
-#eval runPhasesCovered [Core.typeCheckPipelinePhase .quiet, Core.hoistNondetChoicesPipelinePhase]
-  (Core.getProgram hoistEntryPgm).fst
-
 /-- A procedure with a branch and a lemma whose binder is in the `$__` namespace. The binder is
     not a name of the program, so type checking does not record its prefix. -/
 private def lemmaBinderPgm :=

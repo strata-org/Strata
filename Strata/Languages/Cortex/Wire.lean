@@ -372,8 +372,8 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     let keys ← keys.mapM fun k => return (← k.value.toCore, k.ty.toLTy)
     return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
-def Transfer.toCortex : Transfer → Except String (DetTransferCmd Cortex.Label Core.Expression)
-  | .goto l src => pure (.goto l (mdOf src))
+def Transfer.toCortex : Transfer → Except String (TransferCmd Cortex.Label Core.Expression)
+  | .goto l src => pure (.jump l (mdOf src))
   | .condGoto c lt lf src => return .condGoto (← c.toCore) lt lf (mdOf src)
   | .finish src => pure (.finish (mdOf src))
 

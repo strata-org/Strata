@@ -296,12 +296,12 @@ commands.
 
 {docstring Imperative.BasicBlock}
 
-{docstring Imperative.DetTransferCmd}
+{docstring Imperative.TransferCmd}
 
-{docstring Imperative.NondetTransferCmd}
-
-Specializing the transfer type gives the two block flavors,
-{name Imperative.DetBlock}`DetBlock` and {name Imperative.NondetBlock}`NondetBlock`.
+A jump's condition is deterministic (`condGoto`) or nondeterministic (`nondetGoto`), so one
+block type serves both kinds of control flow. A block that returns or jumps nondeterministically
+has no guard ({name Imperative.BasicBlock.isGuardFree}`isGuardFree`), as every block of the
+passive VC's CFGs has.
 
 A {name Imperative.CFG}`CFG` then bundles an entry label with the graph's labeled
 blocks.

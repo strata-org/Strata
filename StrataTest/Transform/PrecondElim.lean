@@ -1912,8 +1912,8 @@ private def translateInheritedCfg (onCall onBranch : Bool) (t : StrataDDM.Progra
     | .call f tys args md => .call f tys args (if onCall then suffixed md else md)
     | .cmd (.assert l e md) => .cmd (.assert l e (md.pushElem base (.switch true)))
     | c => c
-  let tagTransfer : Imperative.DetTransferCmd String Expression →
-      Imperative.DetTransferCmd String Expression
+  let tagTransfer : Imperative.TransferCmd String Expression →
+      Imperative.TransferCmd String Expression
     | .condGoto e lt lf md => .condGoto e lt lf (if onBranch then suffixed md else md)
     | t => t
   { decls := (translate t).decls.map fun
@@ -2192,7 +2192,7 @@ private def assertedFor (a b : String) : Bool :=
       let body : Core.Procedure.Body := match pr.body with
         | .structured (_ :: ss) o => .structured ss o
         | .cfg g o => .cfg { g with blocks := g.blocks.map fun
-            ((l, b) : String × Imperative.DetBlock String Core.Command Core.Expression) =>
+            ((l, b) : String × Imperative.BasicBlock String Core.Command Core.Expression) =>
               (l, { b with cmds := b.cmds.drop 1 }) } o
         | b => b
       { decls := [Core.Decl.proc { pr with body := body } md] }

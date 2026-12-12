@@ -939,8 +939,7 @@ procedure Q(x : int, out s : int) {
 #end
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -964,8 +963,7 @@ stringsToSmt: all claims hold
 #eval allClaims (parse cfgFactsPgm) .never
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -989,8 +987,7 @@ stringsToSmt: all claims hold
 #eval allClaims (parse cfgFactsPgm) .always
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold

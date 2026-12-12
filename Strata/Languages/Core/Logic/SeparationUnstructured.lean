@@ -54,7 +54,7 @@ theorem TripleUnstructured.of_blocks {params : InitEnvWFParams} {heapAt : HeapRe
     (hblock : ∀ (R : Heap Addr Lambda.SemValue → Prop) l b, cfg.blocks.lookup l = some b →
       Imperative.Logic.Hoare.BlockTriple (EvalCommandE π) (DenoteBasedInterp factory)
         (Holds heapAt factory (star (I l) (lift R))) b.cmds
-        (Imperative.DetTransferCmd.Post (fun l => Holds heapAt factory (star (I l) (lift R)))
+        (Imperative.TransferCmd.Post (fun l => Holds heapAt factory (star (I l) (lift R)))
           (Holds heapAt factory (star Q (lift R))) b.transfer)) :
     TripleUnstructured π params heapAt factory P cfg Q := fun R =>
   Hoare.TripleUnstructured.of_blocks π params _

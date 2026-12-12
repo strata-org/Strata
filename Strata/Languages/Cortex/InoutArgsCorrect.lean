@@ -378,7 +378,7 @@ private theorem lowerBody_vars {u : List String} {b : Body}
       · exact .inl hc'
       · obtain ⟨lb, hlb, -, hv⟩ := hB _ hblk
         exact .inr ⟨lb, hlb, hv c' hc'⟩
-  have hT : ∀ lb' ∈ (lowerBody Γ u b).cfg.blocks, lb'.2.transfer = .goto b.cfg.entry ∨
+  have hT : ∀ lb' ∈ (lowerBody Γ u b).cfg.blocks, lb'.2.transfer = .jump b.cfg.entry ∨
       ∃ lb ∈ b.cfg.blocks, lb'.2.transfer = lb.2.transfer := by
     intro lb' hlb'
     rcases mem_lowerBody hlb' with h | h | ⟨blk, hblk, h⟩
@@ -408,7 +408,7 @@ private theorem lowerBody_vars {u : List String} {b : Body}
           · exact .inr h
     · rcases hT lb' hlb' with ht | ⟨lb, hlb, ht⟩
       · rw [ht] at hx
-        simp [DetTransferCmd.goto, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
+        simp [TransferCmd.jump, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
       · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [← ht]; exact hx)⟩)
   · simp only [Body.declared, List.mem_flatMap] at hx
     obtain ⟨lb', hlb', c', hc', hx⟩ := hx

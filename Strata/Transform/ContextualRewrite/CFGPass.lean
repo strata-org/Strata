@@ -168,19 +168,20 @@ theorem stepCmds_run_fst (env : Env Theories) (fs : Facts) (xs : List Command) (
     rfl
 
 /-- The facts on the edges out of a block that `edgeFacts` computes. -/
-@[expose] def edgeOut (env : Env Theories) (fs : Facts) (tr : DetTransferCmd String Expression) :
+@[expose] def edgeOut (env : Env Theories) (fs : Facts) (tr : TransferCmd String Expression) :
     List (String × Facts) :=
   ((edgeFacts env fs tr).run {}).1
 
 /-- The edge facts `edgeFacts` gives do not depend on the counts. -/
 private theorem edgeFacts_countFree (env : Env Theories) (fs : Facts)
-    (tr : DetTransferCmd String Expression) : CountFree (edgeFacts env fs tr) := by
+    (tr : TransferCmd String Expression) : CountFree (edgeFacts env fs tr) := by
   unfold edgeFacts
   split
   · split
     · exact .pure' _
     · exact .bind' (assumeFact_countFree env fs _) fun _ =>
         .bind' (assumeFact_countFree env fs _) fun _ => .pure' _
+  · exact .pure' _
   · exact .pure' _
 
 /-- The commands and facts `stepCmds` gives do not depend on the counts. -/
@@ -213,7 +214,7 @@ theorem run_bind_of_fst {α β : Type} {m : WalkM α} {f : α → WalkM β} {c :
 
 /-- The blocks of the graph by label. -/
 @[expose] def cfgBlocks (cfg : DetCFG) :
-    Std.HashMap String (DetBlock String Command Expression) := (CFGMaps.of cfg).blocks
+    Std.HashMap String (BasicBlock String Command Expression) := (CFGMaps.of cfg).blocks
 
 /-- The variables each block writes or declares. -/
 @[expose] def cfgWrites (cfg : DetCFG) : Std.HashMap String (List CoreIdent) :=
@@ -276,8 +277,8 @@ theorem entryFacts_eq (fs : Facts) (m : CFGMaps) (inc : Std.HashMap String (List
       else Facts.empty := by
   unfold entryFacts; rfl
 
-@[expose] def withCmds (blk : DetBlock String Command Expression) (cmds : List Command) :
-    DetBlock String Command Expression :=
+@[expose] def withCmds (blk : BasicBlock String Command Expression) (cmds : List Command) :
+    BasicBlock String Command Expression :=
   { blk with cmds }
 
 /-- The state after the driver's visit of the block `l` in the first pass, from `st`. -/
@@ -331,16 +332,16 @@ theorem visitOut_eq (env : Env Theories) (fs : Facts) (cfg : DetCFG) (st : PassS
 
 /-- The blocks after one step of the second pass. -/
 @[expose] def secondOut (env : Env Theories) (cfg : DetCFG)
-    (out : Std.HashMap String (DetBlock String Command Expression))
-    (x : String × DetBlock String Command Expression) :
-    Std.HashMap String (DetBlock String Command Expression) :=
+    (out : Std.HashMap String (BasicBlock String Command Expression))
+    (x : String × BasicBlock String Command Expression) :
+    Std.HashMap String (BasicBlock String Command Expression) :=
   ((secondStep env (CFGMaps.of cfg) out x).run {}).1
 
 /-- **A step of the second pass** rewrites a block the first does not visit under
     `Facts.unreachable`, from any counts. -/
 theorem secondStep_run_fst (env : Env Theories) (cfg : DetCFG)
-    (out : Std.HashMap String (DetBlock String Command Expression))
-    (x : String × DetBlock String Command Expression) (c : Counts) :
+    (out : Std.HashMap String (BasicBlock String Command Expression))
+    (x : String × BasicBlock String Command Expression) (c : Counts) :
     ((secondStep env (CFGMaps.of cfg) out x).run c).1 =
       if !(cfgReachable cfg).contains x.1 then
         out.insert x.1 (withCmds x.2 (walkCmds env Facts.unreachable x.2.cmds).1)
@@ -357,8 +358,8 @@ theorem secondStep_run_fst (env : Env Theories) (cfg : DetCFG)
 /-- The second pass: the blocks the first does not visit, rewritten under
     `Facts.unreachable`. -/
 @[expose] def secondPass (env : Env Theories) (cfg : DetCFG)
-    (out : Std.HashMap String (DetBlock String Command Expression)) :
-    Std.HashMap String (DetBlock String Command Expression) :=
+    (out : Std.HashMap String (BasicBlock String Command Expression)) :
+    Std.HashMap String (BasicBlock String Command Expression) :=
   cfg.blocks.foldl (secondOut env cfg) out
 
 /-- The graph the driver writes. -/
@@ -482,7 +483,7 @@ theorem cfgOrder_get? {cfg : DetCFG} (hnd : (cfgRpo cfg).Nodup) (l : String) :
 
 /-- The facts after the commands of the visited block `l`. -/
 @[expose] def exitOf (env : Env Theories) (fs : Facts) (cfg : DetCFG) (l : String)
-    (blk : DetBlock String Command Expression) : Facts :=
+    (blk : BasicBlock String Command Expression) : Facts :=
   (walkCmds env (entryOf env fs cfg l) blk.cmds).2
 
 variable {env : Env Theories} {fs : Facts} {cfg : DetCFG}
@@ -639,7 +640,7 @@ private theorem passAfter_out (hnd : (cfgRpo cfg).Nodup) (k : Nat) (l : String) 
 /-- The block the driver writes for the block `b` labelled `l`: its commands rewritten under
     its entry facts when the first pass visits it, and under `Facts.unreachable` otherwise. -/
 @[expose] def rewrittenBlock (env : Env Theories) (fs : Facts) (cfg : DetCFG) (l : String)
-    (b : DetBlock String Command Expression) : DetBlock String Command Expression :=
+    (b : BasicBlock String Command Expression) : BasicBlock String Command Expression :=
   withCmds b (walkCmds env (if l ∈ cfgRpo cfg then entryOf env fs cfg l else Facts.unreachable)
     b.cmds).1
 
@@ -652,8 +653,8 @@ private theorem hasDupLabels_eq_false (hlab : (cfg.blocks.map (·.1)).Nodup) :
   simp [hasDupLabels, this]
 
 /-- A step of the second pass at the block `m` leaves the block `l ≠ m` alone. -/
-private theorem secondStep_ne {out : Std.HashMap String (DetBlock String Command Expression)}
-    {m l : String} (b : DetBlock String Command Expression) (h : m ≠ l) :
+private theorem secondStep_ne {out : Std.HashMap String (BasicBlock String Command Expression)}
+    {m l : String} (b : BasicBlock String Command Expression) (h : m ≠ l) :
     (secondOut env cfg out (m, b))[l]? = out[l]? := by
   unfold secondOut
   rw [secondStep_run_fst]
@@ -665,8 +666,8 @@ private theorem secondStep_ne {out : Std.HashMap String (DetBlock String Command
 
 /-- The second pass over blocks with distinct labels writes each block the first pass does not
     reach, rewritten under `Facts.unreachable`, and leaves the others alone. -/
-private theorem secondPass_foldl (xs : List (String × DetBlock String Command Expression))
-    (hxs : (xs.map (·.1)).Nodup) (out : Std.HashMap String (DetBlock String Command Expression))
+private theorem secondPass_foldl (xs : List (String × BasicBlock String Command Expression))
+    (hxs : (xs.map (·.1)).Nodup) (out : Std.HashMap String (BasicBlock String Command Expression))
     (l : String) :
     (xs.foldl (secondOut env cfg) out)[l]? =
       match xs.lookup l with

@@ -27,9 +27,9 @@ def idn (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 def initI (x : String) (v : Int) : IRCmd := .cmd (.init (idn x) (mono .int) (.det (intLit v)) .empty)
 def setI (x : String) (v : Int) : IRCmd := .cmd (.set (idn x) (.det (intLit v)) .empty)
 def setV (x y : String) : IRCmd := .cmd (.set (idn x) (.det (mkFvar y)) .empty)
-def blk (cmds : List IRCmd) (t : DetTransferCmd Label Core.Expression) : LBlock := { cmds, transfer := t }
-def br (c lt lf : String) : DetTransferCmd Label Core.Expression := .condGoto (mkFvar c) lt lf .empty
-def fin : DetTransferCmd Label Core.Expression := .finish .empty
+def blk (cmds : List IRCmd) (t : TransferCmd Label Core.Expression) : LBlock := { cmds, transfer := t }
+def br (c lt lf : String) : TransferCmd Label Core.Expression := .condGoto (mkFvar c) lt lf .empty
+def fin : TransferCmd Label Core.Expression := .finish .empty
 
 /-- A program with one procedure `name` whose body is `body`. -/
 def mkProgOfBody (name : String) (inputs outputs : List (String × LMonoTy)) (body : Body) :

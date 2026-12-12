@@ -546,7 +546,7 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
       ∃ d', StepCortex { Γ with procedures := Γ.procedures.map pruneProc }
         (EvalIRCmd { Γ with procedures := Γ.procedures.map pruneProc }) d evs d' ∧ CRel Γ c' d')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    h d hd
+    ?_ ?_ h d hd
   · intro s c s' evs hev hw hr
     exact .baseState (by rw [eraseCmd_procs]; exact hev) hw hr
   · intro s c σ evs hr hev
@@ -685,17 +685,25 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
     obtain ⟨fr, fr', rfl, rfl, hfr, rfl, rfl, rfl, rfl, -, htr⟩ := hd
     refine ⟨_, .base (.goto_true (by simp only [cortexGuard, ceval_procs]; exact hcond)), fr, fr',
       rfl, rfl, hfr, rfl, rfl, htr lt ?_⟩
-    simp only [DetTransferCmd.targets]
+    simp only [TransferCmd.targets]
     split <;> simp
   · intro cfg t c lt lf md f m hcond d hd
     cases d <;> simp only [CRel] at hd
     obtain ⟨fr, fr', rfl, rfl, hfr, rfl, rfl, rfl, rfl, -, htr⟩ := hd
     refine ⟨_, .base (.goto_false (by simp only [cortexGuard, ceval_procs]; exact hcond)), fr,
       fr', rfl, rfl, hfr, rfl, rfl, htr lf ?_⟩
-    simp only [DetTransferCmd.targets]
+    simp only [TransferCmd.targets]
     split
     · next he => simp [beq_iff_eq.1 he]
     · simp
+  · intro cfg t lt lf md f m d hd
+    cases d <;> simp only [CRel] at hd
+    obtain ⟨fr, fr', rfl, rfl, hfr, rfl, rfl, rfl, rfl, -, htr⟩ := hd
+    exact ⟨_, .base .nondet_true, fr, fr', rfl, rfl, hfr, rfl, rfl, htr lt (by simp)⟩
+  · intro cfg t lt lf md f m d hd
+    cases d <;> simp only [CRel] at hd
+    obtain ⟨fr, fr', rfl, rfl, hfr, rfl, rfl, rfl, rfl, -, htr⟩ := hd
+    exact ⟨_, .base .nondet_false, fr, fr', rfl, rfl, hfr, rfl, rfl, htr lf (by simp)⟩
   · intro cfg t md f m d hd
     cases d <;> simp only [CRel] at hd
     obtain ⟨fr, fr', rfl, rfl, hfr, rfl, rfl, rfl, rfl, -⟩ := hd
@@ -824,8 +832,7 @@ theorem pruneUnreachable_overapproximates {Γ Γ' : UnorderedProgram} (h : run �
       exact exitChecks_pruneProc _ (hP p hp)
     · rw [hq, hq']
       exact congrArg _ (entryChecks_pruneProc _ (hP p hp)).symm
-    simp only [DetTransferCmd.goto, DetTransferCmd.targets, beq_self_eq_true, ↓reduceIte,
-      List.mem_singleton] at hx
+    simp only [TransferCmd.jump, TransferCmd.targets_condGoto_self, List.mem_singleton] at hx
     exact hx ▸ CFG.entry_mem_reachableLabels _
   have hrun : ∀ {τ d}, (EventLang.cortex (.unordered Γ)).traceStar
       ((EventLang.cortex (.unordered Γ)).stmtCfg st ρ₀) τ d →

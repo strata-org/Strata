@@ -60,10 +60,8 @@ statement lift that are not specific to statements apply to a CFG lift too:
   below it draws one more value than the run at its input, where the callee's body runs and
   draws none; the `havoc` there takes the value the model gives the output, and the rerun does
   not confirm the failure.
-* `nondetLoop`: a loop whose header branches nondeterministically (`goto body, done`). The
-  translator declares the branch's choice in the header block; `hoistNondetChoices` declares it
-  at the entry and assigns it in the header, which adds a choice at the entry. A failure before
-  the loop (`neg`) is confirmed. Failures after the loop (`zero`, `small`) stay unknown: their
+* `nondetLoop`: a loop whose header branches nondeterministically (`goto body, done`). A
+  failure before the loop (`neg`) is confirmed. Failures after the loop (`zero`, `small`) stay unknown: their
   rerun at loop elimination's input runs the loop with the choices of the cut loop, which do
   not line up.
 

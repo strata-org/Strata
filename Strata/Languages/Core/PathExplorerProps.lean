@@ -277,10 +277,10 @@ private theorem cfgShape_joinSite_nested {scfg : ExploreCfg} {g : Core.DetCFG} {
     (hf : (cfgShape scfg g).merging.joinSite (some (.block h)) c = some (.block y)) :
     y = h ∨ reachesIn (cfgReachTo g) y h = true := by
   simp only [cfgShape] at hf
-  split at hf
-  · obtain ⟨x, -, hx⟩ := Option.map_eq_some_iff.mp hf
-    exact nestJoin_nested hac hx
-  · exact absurd hf (by simp)
+  split at hf <;> first
+    | (obtain ⟨x, -, hx⟩ := Option.map_eq_some_iff.mp hf
+       exact nestJoin_nested hac hx)
+    | exact absurd hf (by simp)
 
 /-- What the merge assigns `x` given the two branch stores `sa` (then) and `sb` (else). -/
 private def mergedVal (g : Expression.Expr) (sa sb : RStore Expression) (x : CoreIdent) :

@@ -59,7 +59,7 @@ def dispatch (procThrows : Bool) (exitLabel : Label) (md : MD) (summary : String
     let l ← freshLabel "$uncaught"
     if procThrows then
       addBlock l { cmds := [setCmd excOut (mkFvar exvVar) md, setCmd thrownOut tt md],
-                   transfer := .goto exitLabel }
+                   transfer := .jump exitLabel }
     else
       addBlock l { cmds := [.cmd (.assert "uncaught_exception" ff (uncaughtMd summary md)),
                             .cmd (.assume "uncaught_exception" ff md)],
@@ -67,7 +67,7 @@ def dispatch (procThrows : Bool) (exitLabel : Label) (md : MD) (summary : String
     return l
   | h :: rest => do
     let bind ← freshLabel "$catch"
-    addBlock bind { cmds := [setCmd h.binder.name (mkFvar exvVar) md], transfer := .goto h.target }
+    addBlock bind { cmds := [setCmd h.binder.name (mkFvar exvVar) md], transfer := .jump h.target }
     match h.catchType with
     | none => return bind
     | some t =>
@@ -84,13 +84,13 @@ def raiseMd : IRCmd → MD
 @[expose] def splitBlock (tys : Std.HashMap String LTy)
     (throwing : Std.HashMap String (String × List Nat)) (procThrows : Bool) (exitLabel : Label)
     (hs : List Handler) (label : Label) (pre : Array IRCmd) :
-    List IRCmd → DetTransferCmd Label Core.Expression → M Unit
+    List IRCmd → TransferCmd Label Core.Expression → M Unit
   | [], tr => addBlock label { cmds := pre.toList, transfer := tr }
   | c :: cs, tr =>
     match c with
     | .throw e md => do
       let d ← dispatch procThrows exitLabel md "uncaught exception is not thrown" hs
-      addBlock label { cmds := (pre.push (setCmd exvVar e md)).toList, transfer := .goto d }
+      addBlock label { cmds := (pre.push (setCmd exvVar e md)).toList, transfer := .jump d }
       let dead ← freshLabel "$afterThrow"
       splitBlock tys throwing procThrows exitLabel hs dead #[] cs tr
     | .call lhs p args md =>
@@ -108,7 +108,7 @@ def raiseMd : IRCmd → MD
           | some t => ident t
           | none => x
         let assigns := results.filterMap fun (x, tmp) => tmp.map fun t => setCmd x.name (mkFvar t) md
-        addBlock raise { cmds := [setCmd exvVar (mkFvar callExc) md], transfer := .goto d }
+        addBlock raise { cmds := [setCmd exvVar (mkFvar callExc) md], transfer := .jump d }
         let cont ← freshLabel "$noThrow"
         let call : IRCmd := .call (targets ++ [ident callThrown, ident callExc]) p args md
         addBlock label { cmds := (pre ++ starts.toArray |>.push call).toList,
@@ -136,7 +136,7 @@ def lowerBody (tys : Std.HashMap String LTy) (throwing : Std.HashMap String (Str
     binders.map (fun x => .cmd (.init (ident x) exnTy .nondet .empty)) ++
     (if procThrows then [setCmd thrownOut ff] else [])
   let extra : List (Label × LBlock) :=
-    [(entry, { cmds := inits, transfer := .goto b.cfg.entry })] ++
+    [(entry, { cmds := inits, transfer := .jump b.cfg.entry })] ++
     (if procThrows then [(exitLabel, { cmds := [], transfer := .finish .empty })] else [])
   { b with cfg := { entry := entry, blocks := extra ++ st.blocks.toList }, handlers := [] }
 

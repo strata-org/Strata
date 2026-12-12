@@ -217,12 +217,6 @@ def Core.passCallElim : Core.PipelinePhase :=
 def Core.passCFGLoopElim : Core.PipelinePhase :=
   _root_.Core.unchangedLabelCexLink Core.cfgLoopElimPipelinePhase
 
-/-- Declare the choices of nondeterministic `goto`s in CFG loops at the entry
-    (`hoistNondetChoicesPipelinePhase`). Its counterexample link carries a unit the phase
-    leaves unchanged (`unchangedLabelCexLink`), as in the default order of `--vcgen symexec`. -/
-def Core.passHoistNondetChoices : Core.PipelinePhase :=
-  _root_.Core.unchangedLabelCexLink _root_.Core.hoistNondetChoicesPipelinePhase
-
 /-- Keep only the named procedures and their transitive callees. -/
 def Core.passFilterProcedures (procs : List String) : Core.PipelinePhase :=
   Core.filterProceduresCexLink (Core.filterProceduresPipelinePhase procs)
@@ -345,13 +339,8 @@ def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.defau
 def Core.passEraseAscriptions : Core.PipelinePhase :=
   Core.unchangedLabelCexLink _root_.Core.eraseAscriptionsPipelinePhase
 
-/-- The phases to run before the transform passes named `passNames`: type checking, which
-    every pass relies on, preceded by `hoistNondetChoices` when `cfgLoopElim` is among them,
-    since type checking rejects the declaration of a nondeterministic `goto`'s choice in a
-    loop. -/
-def Core.transformPrefix (passNames : List String) : List Core.PipelinePhase :=
-  (if passNames.contains Core.passCFGLoopElim.phase.name then
-    [Core.passHoistNondetChoices] else []) ++
+/-- The phases to run before the transform passes: type checking, which every pass relies on. -/
+def Core.transformPrefix : List Core.PipelinePhase :=
   [Core.passTypeCheck Core.VerifyOptions.quiet]
 
 /-- Partially evaluate the program into the passive form obligation extraction consumes. -/
@@ -460,8 +449,8 @@ def Core.heapApiPhases : List Core.PipelinePhase := [Core.passPerFieldModel]
 
     The same phases are nameable in every mode (`options.vcgen`): the
     default order, then each phase in `others` it leaves out, each name once. Among these are
-    `assertNoCFGBodies`, which `--vcgen symexec` drops, the CFG loop phases
-    (`hoistNondetChoices`, `cfgLoopElim`), which only `--vcgen symexec` and `--vcgen usp/uwp`
+    `assertNoCFGBodies`, which `--vcgen symexec` drops, the CFG loop phase
+    (`cfgLoopElim`), which only `--vcgen symexec` and `--vcgen usp/uwp`
     run, the VC generation phases outside the mode's order, the passive one (`--vcgen usp/uwp`)
     included, and the components of `passWPLoop` other than beta reduction (`passGuardFwd`,
     `passDefInline`, `passDeadDefElim`, `passGuardProp`, `passCtorFold`), which are in no
@@ -477,7 +466,7 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
       Core.passWP, Core.passSSA, Core.passGuardFwd, Core.passDefInline, Core.passDeadDefElim,
       Core.passWPLoop, Core.passGuardProp, Core.passCtorFold, Core.passSymbolicEval options,
       Core.passSymExec options, Core.passCommonSubexprElim,
-      Core.passHoistNondetChoices, Core.passCFGLoopElim,
+      Core.passCFGLoopElim,
       -- In the default orders of symbolic evaluation and WP, but not of `usp`/`uwp`.
       Core.passNondetElim] ++
     (if options.heapApi then Core.heapApiPhases else []) ++

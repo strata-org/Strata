@@ -306,9 +306,9 @@ theorem procCollect_mapTys {β : Type} (fe : Expression.Expr → List β)
     congr 2
     funext lb
     cases lb.2.transfer <;>
-      simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
-        Imperative.DetTransferCmd.mapGuard_finish, hfe, List.map_nil,
-        Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
+      simp only [Imperative.TransferCmd.mapGuard_condGoto,
+        Imperative.TransferCmd.mapGuard_finish, Imperative.TransferCmd.mapGuard_nondetGoto,
+        hfe, List.map_nil, Imperative.MetaData.exprs_mapExprs, List.flatMap_map]
 
 /-- If applying the renaming `ren` to every annotation maps `g` over what `fe` collects from an
     expression and over what `ft` collects from a type, then renaming a procedure's type

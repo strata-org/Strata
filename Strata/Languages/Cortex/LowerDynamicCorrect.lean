@@ -98,10 +98,10 @@ theorem bodyDynFree_lowerBody (b : Body) : BodyDynFree (lowerBody b) := by
     obtain ⟨c₀, -, rfl⟩ := hc
     exact irDynFree_renamed c₀
   · simp only [mapBlock] at he
-    simp only [mapTransfer] at he
     generalize blk.transfer = tr at he
-    rcases tr with ⟨c, lt, lf, md⟩ | md <;>
-      simp only [LowerGlobals.transferExprs, List.mem_singleton, List.not_mem_nil] at he
+    cases tr <;> simp only [TransferCmd.guards, TransferCmd.mapGuard_condGoto,
+      TransferCmd.mapGuard_finish, TransferCmd.mapGuard_nondetGoto, ExprOrNondet.toList_det,
+      ExprOrNondet.toList_nondet, List.mem_cons, List.not_mem_nil, or_false] at he
     subst he
     exact hasCon_dyn_renamed _
 
@@ -275,7 +275,7 @@ theorem entry_rel {p p' : UnorderedProgram} (h : run p = .ok p')
     rel₂_map (fun _ _ h => h.cmd) (hc.entryChecks_rel hpr), ?_, ⟨hf, hσ, ?_, htags, .none⟩, trivial⟩
   · rw [hb.entry]
     refine ⟨rfl, ?_⟩
-    simp only [DetTransferCmd.goto, LowerGlobals.transferExprs, List.mem_singleton, forall_eq]
+    simp only [TransferCmd.jump, TransferCmd.guards]
     decide
   · simp only [entryHeap]
     rcases option_rel_cases (hσ entryHeapVar) with ⟨h1, h2⟩ | ⟨v, v', h1, h2, hv⟩
@@ -316,7 +316,7 @@ theorem used_sigBody (a b : String) (on : String → String) (bd : Body) :
     · congr 1
       funext c
       rw [exprs_fvars_sig, (updated_sig a b on c).1]
-    · rcases lb.2.transfer with ⟨e, _, _, _⟩ | _ <;> simp [mapTransfer, getFvars_sigExpr]
+    · cases lb.2.transfer <;> simp [getFvars_sigExpr]
   · simp only [Body.declared, sigBody, mapBody, List.flatMap_map, mapBlock, flatMap_singleton_map]
     congr 1
     funext lb

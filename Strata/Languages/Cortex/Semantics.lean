@@ -1237,7 +1237,7 @@ procedure. -/
   blk.cmds.flatMap (checkedCmd Γ fr.vars) ++
     match blk.transfer with
     | .finish _ => fr.exits.map .cmd
-    | .condGoto .. => []
+    | .goto .. => []
 
 /-- A block of a run: the commands it runs and the transfer that ends it, the handlers that
 cover it, in order, and the `throws` clause of its procedure. -/
@@ -1245,7 +1245,7 @@ structure IBlock where
   /-- The commands of the block, with their constraint checks. -/
   cmds : List IRCmd
   /-- The transfer that ends the block. -/
-  transfer : DetTransferCmd Label Core.Expression
+  transfer : TransferCmd Label Core.Expression
   /-- The handlers that cover the block, in order. -/
   handlers : ExnTable
   /-- The `throws` clause of the procedure the block belongs to. -/
@@ -1274,7 +1274,7 @@ inductive CConfig where
   | atBlock (cfg : CFG Label IBlock) (t : Label) (s : CState)
   /-- Inside the block `t` of the CFG `cfg`, with its remaining commands and its transfer. -/
   | inBlock (cfg : CFG Label IBlock) (t : Label) (cs : List IRCmd)
-      (tr : DetTransferCmd Label Core.Expression) (s : CState)
+      (tr : TransferCmd Label Core.Expression) (s : CState)
   /-- The procedure returned normally. -/
   | returned (s : CState)
   /-- The procedure ended with the exception `v`. -/

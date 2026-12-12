@@ -65,9 +65,9 @@ theorem procObligations_cfg {method : VcMethod} {prefixes avoid : List String} {
   · simp [throw, throwThe, MonadExceptOf.throw] at h
 
 /-- The label of a block of the source labels a block of its piece of `convert`. -/
-private theorem piece_head {lb : String × DetBlock String Command Expression}
+private theorem piece_head {lb : String × BasicBlock String Command Expression}
     {bs : List (String × PBlock Expression)} (h : ConvPiece lb bs) : lb.1 ∈ bs.map (·.1) := by
-  obtain ⟨_, -, ⟨_, _, -, h1⟩ | ⟨_, _, _, _, _, _, -, h2⟩⟩ := piece_cases h
+  obtain ⟨_, -, ⟨_, -, h1⟩ | ⟨_, _, _, _, _, _, -, h2⟩⟩ := piece_cases h
   · simp [h1]
   · simp [h2]
 

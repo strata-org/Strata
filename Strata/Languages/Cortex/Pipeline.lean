@@ -204,7 +204,7 @@ private def programExprs (p : UnorderedProgram) : List Expr :=
         ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) =>
           blk.cmds.flatMap ProgramNames.cmdExprs ++ blk.md.exprs ++ match blk.transfer with
           | .condGoto c _ _ _ => [c]
-          | .finish _ => []).getD [])
+          | .finish _ | .nondetGoto .. => []).getD [])
 
 /-- The refusal of a program with an operator or binder that has no type annotation, or one
 annotated with a type that has a type variable once the type checker reads it, in an expression

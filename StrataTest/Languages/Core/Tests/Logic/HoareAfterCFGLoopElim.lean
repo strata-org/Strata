@@ -219,6 +219,8 @@ private theorem step_inv {F : Core.Expression.Factory} (hF : F.factory = Core.Fa
     exact ge0_holds hF hk hx (hfa.trans hf) hs (by simpa using ha) w
   | goto_true _ => obtain ⟨rfl, -⟩ := hok; exact ⟨⟨hf, hx, rfl⟩, fun _ h => nomatch h⟩
   | goto_false _ => obtain ⟨rfl, -⟩ := hok; exact ⟨⟨hf, hx, rfl⟩, fun _ h => nomatch h⟩
+  | nondet_true | nondet_false =>
+    obtain ⟨rfl, -⟩ := hok; exact ⟨⟨hf, hx, rfl⟩, fun _ h => nomatch h⟩
   | finish => exact ⟨⟨hf, hx, trivial⟩, fun _ h => nomatch h⟩
 
 /-- A run of `g'` keeps `Inv`, and every assertion it emits holds. -/

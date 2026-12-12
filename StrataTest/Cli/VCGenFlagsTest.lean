@@ -67,7 +67,6 @@ Available, not in the default order:
   symbolicEval
   symExec
   commonSubexprElim
-  hoistNondetChoices
   cfgLoopElim
   passiveVC:usp
   lambdaLiftIfNeeded
@@ -471,7 +470,7 @@ private def withoutRewrite (o : Core.VerifyOptions) : String :=
     "contextualRewrite")
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames, stringsToSmt
+info: This order composes: typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases",
@@ -509,7 +508,7 @@ refused: Invalid merge mode in 'symExec:sometimes': after 'symExec:' comes per-p
   "symExec:sometimes"].forM fun n => IO.println (symExecNamed n)
 
 /--
-info: This order composes: hoistNondetChoices, typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt
+info: This order composes: typeCheck, eraseAscriptions, cfgLoopElim, callElim, termCheck, precondElim, seqTotalize, insertLoopInvariantAsserts, loopElim, genOpaqueTypeParams, monomorphizeFunctions, simplify, nondetElim, symExec, betaReduce, contextualRewrite, lambdaLift, separateVarNames, stringsToSmt
 -/
 #guard_msgs in
 #eval reportOf [("phases", ",".intercalate ((Core.corePipelinePhases

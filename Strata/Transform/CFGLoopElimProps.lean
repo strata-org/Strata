@@ -259,11 +259,11 @@ private structure CutData where
 private structure CutShape (g g' : DetCFG) (d : CutData) : Prop where
   entry : g'.entry = if d.hdr g.entry then d.pre g.entry else g.entry
   orig : ∀ l blk, g.blocks.lookup l = some blk → ∃ f md, g'.blocks.lookup l =
-    some { cmds := blk.cmds, transfer := retarget f blk.transfer, md := md } ∧
+    some { cmds := blk.cmds, transfer := TransferCmd.mapTargets f blk.transfer, md := md } ∧
     ∀ t, d.BE l t = Bool.false → f t = if d.hdr t then d.pre t else t
   preBlk : ∀ h blk, d.hdr h = Bool.true → g.blocks.lookup h = some blk → ∃ md,
     g'.blocks.lookup (d.pre h) =
-      some ⟨preCmds h (d.invs h) (d.hmd h) (d.M h) (d.amd h), DetTransferCmd.goto h (d.hmd h), md⟩
+      some ⟨preCmds h (d.invs h) (d.hmd h) (d.M h) (d.amd h), TransferCmd.jump h (d.hmd h), md⟩
   be_dom : ∀ l t, d.BE l t = Bool.true →
     g.reachableLabels.contains l = Bool.true ∧ CFG.Dom.dominates g.computeDominators t l = Bool.true
   be_hdr : ∀ l t, d.BE l t = Bool.true → d.hdr t = Bool.true
@@ -283,9 +283,9 @@ private structure CutShape (g g' : DetCFG) (d : CutData) : Prop where
     g.blocks.lookup l = some blk ∧ c ∈ blk.cmds ∧ x ∈ Command.modifiedVars c
   blocks_mem : ∀ lb ∈ g'.blocks,
     (∃ blk f, (lb.1, blk) ∈ g.blocks ∧ lb.2.cmds = blk.cmds ∧
-      lb.2.transfer = retarget f blk.transfer ∧ ∀ y ∈ lb.2.md.toList, y ∈ blk.md.toList) ∨
+      lb.2.transfer = TransferCmd.mapTargets f blk.transfer ∧ ∀ y ∈ lb.2.md.toList, y ∈ blk.md.toList) ∨
     (∃ h, d.hdr h = Bool.true ∧ lb.2.cmds = preCmds h (d.invs h) (d.hmd h) (d.M h) (d.amd h) ∧
-      lb.2.transfer = DetTransferCmd.goto h (d.hmd h) ∧ lb.2.md = .empty) ∨
+      lb.2.transfer = TransferCmd.jump h (d.hmd h) ∧ lb.2.md = .empty) ∨
     (∃ h, ∃ (lab : Nat → String) (md₁ : MetaData Expression) (lab' : String), d.hdr h = Bool.true ∧
       lb.2.cmds = (d.invs h).mapIdx (fun i inv => .cmd (.assert (lab i) inv md₁)) ++
         [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false) (d.hmd h))] ∧
@@ -559,7 +559,7 @@ private theorem lookup_map_keep {e : String × CBlock → String × CBlock} (he 
       exact ih h
 
 /-- Retargeting by the identity changes nothing. -/
-private theorem retarget_id (tr : DetTransferCmd String Expression) : retarget id tr = tr := by
+private theorem retarget_id (tr : TransferCmd String Expression) : TransferCmd.mapTargets id tr = tr := by
   cases tr <;> rfl
 
 /-- Erasing the entries of a field from metadata, or not, keeps only entries it had. -/
@@ -615,7 +615,7 @@ private def HInv (n : String) (cfg0 : DetCFG) (blockOf : Std.HashMap String CBlo
     (∀ h', st.2.2.1.get? h' = some p → h' = h) ∧
     ∃ invs, loopInvariants n h (hblkOf blockOf h) = .ok invs ∧
       (∃ amd, st.2.2.2.1.get? h = some ⟨preCmds h invs (hblkOf blockOf h).transfer.md
-        (modifiedOf cfg0 NL edges h) amd, DetTransferCmd.goto h (hblkOf blockOf h).transfer.md,
+        (modifiedOf cfg0 NL edges h) amd, TransferCmd.jump h (hblkOf blockOf h).transfer.md,
             .empty⟩) ∧
       (∀ lb ∈ bodyBlocksOf cfg0 NL edges h, lb.2.cmds.flatMap Command.definedVars = []) ∧
       (∀ b ∈ srcsOf edges h, (st.2.2.2.2.1.get? (b, h)).isSome = Bool.true)) ∧
@@ -846,7 +846,7 @@ private theorem hinv_step {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap St
         (toString cfgLoopElimBlockPrefix ++ toString "pre_" ++ toString a)),
       st.2.2.2.1.insert a ⟨preCmds a invs (hblkOf blockOf a).transfer.md (modifiedOf cfg0 NL edges
           a) amd,
-        DetTransferCmd.goto a (hblkOf blockOf a).transfer.md, .empty⟩, R.2.2.1, R.2.2.2) := by
+        TransferCmd.jump a (hblkOf blockOf a).transfer.md, .empty⟩, R.2.2.1, R.2.2.2) := by
   obtain ⟨T1, T2, T3, T4⟩ := hP
   have hfresh₀ := Strata.Name.freshName_not_mem st.1
     (toString cfgLoopElimBlockPrefix ++ toString "pre_" ++ toString a)
@@ -863,7 +863,7 @@ private theorem hinv_step {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap St
       simp only [beq_self_eq_true, ite_true, Option.some.injEq] at hp
       subst hp
       refine ⟨h1 _ (by simp), fun hl => absurd (T1 _ hl) (by rw [hfresh]; simp), fun h' hh' => ?_,
-        invs, hinvs, ⟨amd, Std.HashMap.getElem?_insert_self⟩,
+        invs, hinvs, ⟨amd, by simp⟩,
         hguard, h3⟩
       by_cases hah : a = h'
       · exact hah.symm
@@ -872,8 +872,7 @@ private theorem hinv_step {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap St
     · simp only [beq_iff_eq, hha, ite_false] at hp ⊢
       obtain ⟨p1, p2, p3, invs', p4, p5, p6, p7⟩ := T2 h p hp
       refine ⟨hmono p p1, p2, fun h' hh' => ?_, invs', p4,
-        p5.imp fun _ p5 =>
-          Std.HashMap.getElem?_insert.trans (by simp only [beq_iff_eq, hha, ite_false]; exact p5),
+        p5.imp fun _ p5 => by simpa [hha] using p5,
         p6,
         fun b hb => h2 _ (p7 b hb)⟩
       by_cases hah : a = h'
@@ -914,7 +913,7 @@ private theorem hinv_step' {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap S
         (toString cfgLoopElimBlockPrefix ++ toString "pre_" ++ toString a)),
       st.2.2.2.1.insert a ⟨preCmds a invs (hblkOf blockOf a).transfer.md (modifiedOf cfg0 NL edges
           a) amd,
-        DetTransferCmd.goto a (hblkOf blockOf a).transfer.md, .empty⟩, R.2.2.1, R.2.2.2) := by
+        TransferCmd.jump a (hblkOf blockOf a).transfer.md, .empty⟩, R.2.2.1, R.2.2.2) := by
   intro R
   obtain ⟨i1, i2, i3, i4,
       i5⟩ := backFold a _ F hF (srcsOf edges a) (st.1.insert (Strata.Name.freshName st.1
@@ -1056,15 +1055,20 @@ private theorem hinvB_fold {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap S
         exact ⟨c1, c2, invs', i1, lab₀, md₀, lab₀', by rw [List.lookup_append, i2]; rfl⟩
 
 /-- Retargeting agrees with another retargeting only if they send each target alike. -/
-private theorem retarget_eq_apply {f f' : String → String} {tr : DetTransferCmd String Expression}
-    (h : retarget f tr = retarget f' tr) {t : String} (ht : t ∈ tr.targets) : f t = f' t := by
+private theorem retarget_eq_apply {f f' : String → String} {tr : TransferCmd String Expression}
+    (h : TransferCmd.mapTargets f tr = TransferCmd.mapTargets f' tr) {t : String} (ht : t ∈ tr.targets) : f t = f' t := by
   cases tr with
   | condGoto c lt lf md =>
-    simp only [retarget, DetTransferCmd.condGoto.injEq] at h
-    simp only [DetTransferCmd.targets] at ht
+    simp only [TransferCmd.mapTargets, TransferCmd.condGoto.injEq] at h
+    simp only [TransferCmd.targets] at ht
     split at ht <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at ht <;>
       rcases ht with rfl | rfl <;> simp_all
-  | finish => simp [DetTransferCmd.targets] at ht
+  | nondetGoto lt lf md =>
+    simp only [TransferCmd.mapTargets, TransferCmd.nondetGoto.injEq] at h
+    simp only [TransferCmd.targets] at ht
+    split at ht <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at ht <;>
+      rcases ht with rfl | rfl <;> simp_all
+  | finish => simp [TransferCmd.targets] at ht
 
 /-- What `cutLoops` returns has the shape `CutShape`, and a back edge from a block of the input
     goes to a block of the output that checks the invariants of its header, then assumes
@@ -1081,7 +1085,7 @@ private theorem retarget_eq_apply {f f' : String → String} {tr : DetTransferCm
 private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
     (h : cutLoops procName g = .ok (c, g')) (hnd : g.labels.Nodup) :
     ∃ d, CutShape g g' d ∧ ∀ l blk f md, g.blocks.lookup l = some blk →
-      g'.blocks.lookup l = some ⟨blk.cmds, retarget f blk.transfer, md⟩ →
+      g'.blocks.lookup l = some ⟨blk.cmds, TransferCmd.mapTargets f blk.transfer, md⟩ →
       ∀ t ∈ blk.transfer.targets, d.BE l t = Bool.true →
       ∃ (lab : Nat → String) (md₁ : MetaData Expression) (lab' : String),
         g'.blocks.lookup (f t) = some (BackBlk (d.invs t) lab md₁ lab' (d.hmd t)) := by
@@ -1147,7 +1151,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
       have hrb :=
           forIn_except_inv (fun pre (st : Array (String × CBlock) × Array (String × CBlock)) =>
         List.Rel₂ (fun x y => y.1 = x.1 ∧ y.2.cmds = x.2.cmds ∧
-          y.2.transfer = retarget (fT x.1) x.2.transfer ∧
+          y.2.transfer = TransferCmd.mapTargets (fT x.1) x.2.transfer ∧
           ∀ z ∈ y.2.md.toList, z ∈ x.2.md.toList) pre st.1.toList ∧
         (∀ y ∈ st.2.toList, ∃ x ∈ pre, pL.get? x.1 = some y.1 ∧
           y.2 = pB.getD x.1 { cmds := [], transfer := .finish .empty }) ∧
@@ -1245,14 +1249,14 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
         amd := fun h => Classical.epsilon fun amd => pB.get? h = some ⟨preCmds h
             (match loopInvariants procName h (hblkOf blockOf h) with | .ok v => v | .error _ => [])
             (hblkOf blockOf h).transfer.md (modifiedOf cfg0 NL edges h) amd,
-            DetTransferCmd.goto h (hblkOf blockOf h).transfer.md, .empty⟩ }
+            TransferCmd.jump h (hblkOf blockOf h).transfer.md, .empty⟩ }
       -- The facts of a cut header.
       have hhdr : ∀ h, d.hdr h = Bool.true → ∃ p, pL.get? h = some p ∧ d.pre h = p ∧
           p ∉ cfg0.labels ∧ (∀ h', pL.get? h' = some p → h' = h) ∧
           ∃ invs, loopInvariants procName h (hblkOf blockOf h) = .ok invs ∧ d.invs h = invs ∧
           pB.get? h = some ⟨preCmds h invs (hblkOf blockOf h).transfer.md
             (modifiedOf cfg0 NL edges h) (d.amd h),
-            DetTransferCmd.goto h (hblkOf blockOf h).transfer.md, .empty⟩ ∧
+            TransferCmd.jump h (hblkOf blockOf h).transfer.md, .empty⟩ ∧
           (∀ lb ∈ bodyBlocksOf cfg0 NL edges h, lb.2.cmds.flatMap Command.definedVars = []) ∧
           (∀ b ∈ srcsOf edges h, (bL.get? (b, h)).isSome = Bool.true) := by
         intro h hh
@@ -1265,7 +1269,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
           rw [p4]
         have hx : ∃ amd, pB.get? h = some ⟨preCmds h (d.invs h) (hblkOf blockOf h).transfer.md
             (modifiedOf cfg0 NL edges h) amd,
-            DetTransferCmd.goto h (hblkOf blockOf h).transfer.md, .empty⟩ := hinv ▸ p5
+            TransferCmd.jump h (hblkOf blockOf h).transfer.md, .empty⟩ := hinv ▸ p5
         refine ⟨p, hp, ?_, p2, p3, invs, p4, hinv, ?_, p6, p7⟩
         · show (pL.get? h).getD h = p
           rw [hp]; rfl
@@ -1308,7 +1312,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
       · -- orig
         intro l blk hlk
         obtain ⟨y, hy, hy1, hy2, -⟩ := List.lookup_rel₂ (S := fun (k : String) (x y : CBlock) =>
-          y.cmds = x.cmds ∧ y.transfer = retarget (fT k) x.transfer ∧
+          y.cmds = x.cmds ∧ y.transfer = TransferCmd.mapTargets (fT k) x.transfer ∧
             ∀ z ∈ y.md.toList, z ∈ x.md.toList) hB (hlk0 l blk hlk)
         obtain ⟨-, k2, k3, -⟩ := he (l, blk)
         refine ⟨fT l, y.md, ?_, fun t ht => ?_⟩
@@ -1328,7 +1332,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
         refine ⟨.empty, ?_⟩
         have hpB : pB.getD h { cmds := [], transfer := .finish .empty } =
             ⟨preCmds h invs (hblkOf blockOf h).transfer.md (modifiedOf cfg0 NL edges h) (d.amd h),
-              DetTransferCmd.goto h (hblkOf blockOf h).transfer.md, .empty⟩ := by
+              TransferCmd.jump h (hblkOf blockOf h).transfer.md, .empty⟩ := by
           exact Std.HashMap.getD_of_get? p5
         have h1 : r.1.toList.lookup p = none := by
           rw [List.lookup_eq_none_iff]
@@ -1340,7 +1344,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
           exact p2 hyl
         have h2 : r.2.toList.lookup p = some ⟨preCmds h invs (hblkOf blockOf h).transfer.md
             (modifiedOf cfg0 NL edges h) (d.amd h),
-            DetTransferCmd.goto h (hblkOf blockOf h).transfer.md,
+            TransferCmd.jump h (hblkOf blockOf h).transfer.md,
             .empty⟩ := by
           refine List.lookup_of_all (fun y hy hyp => ?_) ⟨_, hPB2 (h, (e (h, blk)).2)
             (List.mem_of_lookup_eq_some (hlk0 h blk hlk)) p hp, rfl⟩
@@ -1402,7 +1406,7 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
           have hpB : pB.getD x.1 { cmds := [], transfer := .finish .empty } =
               ⟨preCmds x.1 invs (hblkOf blockOf x.1).transfer.md (modifiedOf cfg0 NL edges x.1)
                 (d.amd x.1),
-                DetTransferCmd.goto x.1 (hblkOf blockOf x.1).transfer.md, .empty⟩ := by
+                TransferCmd.jump x.1 (hblkOf blockOf x.1).transfer.md, .empty⟩ := by
             exact Std.HashMap.getD_of_get? p5
           rw [hpB] at hxy
           refine .inr (.inl ⟨x.1, hh, by rw [hxy, hinvs], by rw [hxy], by rw [hxy]⟩)
@@ -1444,14 +1448,14 @@ private theorem cutLoops_shape_be {procName : String} {g g' : DetCFG} {c : Bool}
         obtain ⟨bl, hbl⟩ := Option.isSome_iff_exists.mp hbe'
         obtain ⟨c1, c2, invs, hinvs, lab, md₁, lab', hbb⟩ := B4 (l, t) bl hbl
         obtain ⟨y, hy, -, hy2, -⟩ := List.lookup_rel₂ (S := fun (k : String) (x y : CBlock) =>
-          y.cmds = x.cmds ∧ y.transfer = retarget (fT k) x.transfer ∧
+          y.cmds = x.cmds ∧ y.transfer = TransferCmd.mapTargets (fT k) x.transfer ∧
             ∀ z ∈ y.md.toList, z ∈ x.md.toList) hB (hlk0 l blk hlk)
         obtain ⟨-, -, k3, -⟩ := he (l, blk)
-        have hyt : y.transfer = retarget f blk.transfer := by
+        have hyt : y.transfer = TransferCmd.mapTargets f blk.transfer := by
           have hyy := (hg1 _ _ hy).symm.trans hlk'
           cases hyy; rfl
         have hft : f t = bl := by
-          have hret : retarget f blk.transfer = retarget (fT l) blk.transfer :=
+          have hret : TransferCmd.mapTargets f blk.transfer = TransferCmd.mapTargets (fT l) blk.transfer :=
             hyt.symm.trans (hy2.trans (by rw [k3]))
           rw [retarget_eq_apply hret ht]
           show (match bL.get? (l, t) with | some bl => bl | none => (pL.get? t).getD t) = bl
@@ -1684,13 +1688,13 @@ private theorem cutLoops_initEnvWF {procName : String} {g g' : DetCFG} {c : Bool
         · obtain ⟨e, he, hxe⟩ := (hg c' hc').2.2.1 x hxc
           exact hinv' h hh e he x hxe
       · have hx' : x ∈ lb.2.transfer.guardFvars := by
-          revert hx; cases lb.2.transfer <;> simp [DetTransferCmd.guardFvars]
+          revert hx; cases lb.2.transfer <;> simp [TransferCmd.guardFvars]
         rcases hblk lb hlb with ⟨blk, hm, -, hgd, -⟩ | ⟨h, -, -, hgd, -⟩
         · refine List.mem_append_right _ ?_
           simp only [HasVarsImp.readVars, List.mem_flatMap, List.mem_append]
           refine ⟨(lb.1, blk), hm, .inl (.inr ?_)⟩
           have hx'' := hgd ▸ hx'
-          revert hx''; cases blk.transfer <;> simp [DetTransferCmd.guardFvars]
+          revert hx''; cases blk.transfer <;> simp [TransferCmd.guardFvars]
         · rw [hgd] at hx'; cases hx'
       · -- A variable of a loop invariant of an output block.
         rcases hblk lb hlb with ⟨blk, hm, -, -, hmd⟩ | ⟨h, -, -, -, hmd⟩
@@ -1842,14 +1846,14 @@ private def Sim (π : String → Option Procedure) (g g' : DetCFG) (d : CutData)
     | .atBlock g₀ t₀ ρ => g₀ = g ∧
       ((t₀ = g.entry ∧ t = [] ∧ mid = [] ∧ ρ = ρ₀ ∧ w = [g.entry]) ∨
        ∃ l blk f t', w.head? = some l ∧ g.blocks.lookup l = some blk ∧ Completed g w ρ.store ∧
-        TRun π g' ρ₀ t' (.inBlock g' l [] (retarget f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
+        TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
         CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
         Recs π g' d ρ₀ l mid ρ.store)
     | .inBlock g₀ l cs tr ρ => g₀ = g ∧ ∃ blk done f t', g.blocks.lookup l = some blk ∧
         blk.cmds = done ++ cs ∧ tr = blk.transfer ∧ w.head? = some l ∧
         Completed g w.tail ρ.store ∧
         (∀ c ∈ done, ∀ x ∈ Command.definedVars c, (ρ.store x).isSome = Bool.true) ∧
-        TRun π g' ρ₀ t' (.inBlock g' l cs (retarget f tr) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
+        TRun π g' ρ₀ t' (.inBlock g' l cs (TransferCmd.mapTargets f tr) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
         Recs π g' d ρ₀ l mid ρ.store
     | .terminal _ => True
 
@@ -1865,14 +1869,14 @@ private def SimAt (π : String → Option Procedure) (g g' : DetCFG) (d : CutDat
     | .atBlock g₀ t₀ ρ => g₀ = g ∧
       ((t₀ = g.entry ∧ t = [] ∧ mid = [] ∧ ρ = ρ₀ ∧ w = [g.entry]) ∨
        ∃ l blk f t', w.head? = some l ∧ g.blocks.lookup l = some blk ∧ Completed g w ρ.store ∧
-        TRun π g' ρ₀ t' (.inBlock g' l [] (retarget f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
+        TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
         CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
         Recs π g' d ρ₀ l mid ρ.store)
     | .inBlock g₀ l cs tr ρ => g₀ = g ∧ ∃ blk done f t', g.blocks.lookup l = some blk ∧
         blk.cmds = done ++ cs ∧ tr = blk.transfer ∧ w.head? = some l ∧
         Completed g w.tail ρ.store ∧
         (∀ c ∈ done, ∀ x ∈ Command.definedVars c, (ρ.store x).isSome = Bool.true) ∧
-        TRun π g' ρ₀ t' (.inBlock g' l cs (retarget f tr) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
+        TRun π g' ρ₀ t' (.inBlock g' l cs (TransferCmd.mapTargets f tr) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
         Recs π g' d ρ₀ l mid ρ.store
     | .terminal _ => True
 
@@ -2022,7 +2026,7 @@ private theorem fetchStep {π : String → Option Procedure} {g : DetCFG} {t : S
 
 /-- Running a list of assertions emits their events. -/
 private theorem run_asserts {π : String → Option Procedure} {g' : DetCFG} {p : String}
-    {tr : DetTransferCmd String Expression} {fac : Expression.Factory}
+    {tr : TransferCmd String Expression} {fac : Expression.Factory}
     {σ : SemanticStore Expression}
     (rest : List Command) : ∀ (invs : List Expression.Expr) (F : Nat → Expression.Expr → String)
       (G : Nat → Expression.Expr → MetaData Expression),
@@ -2039,7 +2043,7 @@ private theorem run_asserts {π : String → Option Procedure} {g' : DetCFG} {p 
 
 /-- Running a list of assumptions emits their events. -/
 private theorem run_assumes {π : String → Option Procedure} {g' : DetCFG} {p : String}
-    {tr : DetTransferCmd String Expression} {fac : Expression.Factory}
+    {tr : TransferCmd String Expression} {fac : Expression.Factory}
     {σ : SemanticStore Expression}
     (rest : List Command) : ∀ (invs : List Expression.Expr)
       (F : Nat → Expression.Expr → String) (G : Nat → Expression.Expr → MetaData Expression),
@@ -2057,7 +2061,7 @@ private theorem run_assumes {π : String → Option Procedure} {g' : DetCFG} {p 
 /-- Running the havocs of `M` from `σ₁` can end in every store `σ` that differs from `σ₁` only on
     `M`, where each holds a value of the type of the one in `σ₁`. -/
 private theorem run_havocs {π : String → Option Procedure} {g' : DetCFG} {p : String}
-    {tr : DetTransferCmd String Expression} {fac : Expression.Factory}
+    {tr : TransferCmd String Expression} {fac : Expression.Factory}
     {σ : SemanticStore Expression}
     (hvar : WellFormedSemanticEvalVar (P := Expression) fac) (rest : List Command)
     (md : MetaData Expression) : ∀ (M : List Expression.Ident) (σ₁ : SemanticStore Expression),
@@ -2099,7 +2103,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
     ∃ f, FProp d h f ∧ ReflTransTrace (CStep π) (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩)
       (evA h (d.invs h) (d.hmd h) ρ₀.factory σe ++
         evMark h (d.hmd h) ρ₀.factory σe :: evS h (d.invs h) (d.amd h) ρ₀.factory σ)
-      (.inBlock g' h blk.cmds (retarget f blk.transfer) ⟨σ, ρ₀.factory⟩) := by
+      (.inBlock g' h blk.cmds (TransferCmd.mapTargets f blk.transfer) ⟨σ, ρ₀.factory⟩) := by
   have hWF := H.wf.toWellFormedSemanticEval
   obtain ⟨md', hpre⟩ := H.shape.preBlk h blk hh hb
   obtain ⟨f, md, hlk, hf⟩ := H.shape.orig h blk hb
@@ -2111,7 +2115,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
   let Hs : List Command := Transform.createHavocCmds (d.M h) (d.hmd h)
   let Ss : List Command := (d.invs h).mapIdx fun i inv =>
     .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (d.amd h i inv))
-  let tr := DetTransferCmd.goto (P := Expression) h (d.hmd h)
+  let tr := TransferCmd.jump (P := Expression) h (d.hmd h)
   have h0 : CStep π (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩) []
       (.inBlock g' (d.pre h) (As ++ (havocMark h (d.hmd h) :: (Hs ++ Ss))) tr ⟨σe,
           ρ₀.factory⟩) := by
@@ -2147,25 +2151,33 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
   have h5 : CStep π (.inBlock g' (d.pre h) [] tr ⟨σ, ρ₀.factory⟩) []
       (.atBlock g' h ⟨σ, ρ₀.factory⟩) := .goto_true (hWF.val.eval_tt σ)
   have h6 : CStep π (.atBlock g' h ⟨σ, ρ₀.factory⟩) []
-      (.inBlock g' h blk.cmds (retarget f blk.transfer) ⟨σ, ρ₀.factory⟩) := fetchStep hlk
+      (.inBlock g' h blk.cmds (TransferCmd.mapTargets f blk.transfer) ⟨σ, ρ₀.factory⟩) := fetchStep hlk
   have := ReflTransTrace.step _ _ _ _ _ h0 (h1.trans _ (ReflTransTrace.step _ _ _ _ _ h2
     (h3.trans _ (h4.trans _ (.step _ _ _ _ _ h5 (.step _ _ _ _ _ h6 (.refl _)))))))
   simpa using this
 
 /-- A jump of the input is a jump of the output along the retargeted edge. -/
 private theorem goto_retarget {π : String → Option Procedure} {g g' : DetCFG} {l t₀ : String}
-    {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression}
+    {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
     (h : CStep π (.inBlock g l [] tr ρ) [] (.atBlock g t₀ ρ)) :
     t₀ ∈ tr.targets ∧ ∀ f,
-        CStep π (.inBlock g' l [] (retarget f tr) ρ) [] (.atBlock g' (f t₀) ρ) := by
+        CStep π (.inBlock g' l [] (TransferCmd.mapTargets f tr) ρ) [] (.atBlock g' (f t₀) ρ) := by
   cases h with
   | goto_true hc =>
     refine ⟨?_, fun f => .goto_true hc⟩
-    simp only [DetTransferCmd.targets]
+    simp only [TransferCmd.targets]
     split <;> simp
   | goto_false hc =>
     refine ⟨?_, fun f => .goto_false hc⟩
-    simp only [DetTransferCmd.targets]
+    simp only [TransferCmd.targets]
+    split <;> simp_all
+  | nondet_true =>
+    refine ⟨?_, fun f => .nondet_true⟩
+    simp only [TransferCmd.targets]
+    split <;> simp
+  | nondet_false =>
+    refine ⟨?_, fun f => .nondet_false⟩
+    simp only [TransferCmd.targets]
     split <;> simp_all
 
 /-- The form of `CFG.DomSound` the simulation uses: a block the computed dominators say `h`
@@ -2354,7 +2366,7 @@ private theorem simAt_fetch_arr {π params g g' d ρ₀ t mid w l blk f t' t₀ 
     (hlast : w.getLast? = some g.entry) (hw : ∃ a, CFG.Walk (CFG.Edge g.succMap) g.entry a w)
     (hl : w.head? = some l)
     (hblk : g.blocks.lookup l = some blk) (hcomp : Completed g w ρ.store)
-    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (retarget f blk.transfer) ρ)) (hr2 : R2 mid t')
+    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
     (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hrecs : Recs π g' d ρ₀ l mid ρ.store) (hb₀ : g.blocks.lookup t₀ = some blk₀) :
     SimAt π g g' d ρ₀ t (.inBlock g t₀ blk₀.cmds blk₀.transfer ρ)
@@ -2464,7 +2476,7 @@ private theorem sim_fetch_arr {π params g g' d ρ₀ t mid w l blk f t' t₀ ρ
     (hlast : w.getLast? = some g.entry) (hw : ∃ a, CFG.Walk (CFG.Edge g.succMap) g.entry a w)
     (hl : w.head? = some l)
     (hblk : g.blocks.lookup l = some blk) (hcomp : Completed g w ρ.store)
-    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (retarget f blk.transfer) ρ)) (hr2 : R2 mid t')
+    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
     (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hrecs : Recs π g' d ρ₀ l mid ρ.store) (hb₀ : g.blocks.lookup t₀ = some blk₀) :
     Sim π g g' d ρ₀ t (.inBlock g t₀ blk₀.cmds blk₀.transfer ρ) :=
@@ -2567,6 +2579,12 @@ private theorem sim_step {π params g g' d ρ₀ t c e c'} (H : SimHyps π param
   | goto_false hc =>
     rw [List.append_nil]
     exact sim_goto H hs (.goto_false hc)
+  | nondet_true =>
+    rw [List.append_nil]
+    exact sim_goto H hs .nondet_true
+  | nondet_false =>
+    rw [List.append_nil]
+    exact sim_goto H hs .nondet_false
   | finish =>
     obtain ⟨mid, w, hr1, hev, hfac, hwfs, hdefd, hlast, hw, -⟩ := hs
     exact ⟨mid, w, by simpa using hr1, by simpa using hev, hfac, hwfs, hdefd, hlast, hw, trivial⟩
@@ -2598,7 +2616,7 @@ the checks of the block a back edge goes to. -/
 /-- A run of the output from its entry is in a block only with the transfer of that block. -/
 private theorem trun_inBlock {π : String → Option Procedure} {g' : DetCFG}
     {ρ₀ : Imperative.Env Expression} {τ : Trace Expression} {l : String} {cs : List Command}
-    {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression}
+    {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
     (h : TRun π g' ρ₀ τ (.inBlock g' l cs tr ρ)) :
     ∃ b, g'.blocks.lookup l = some b ∧ tr = b.transfer := by
   have key : ∀ c₀ τ c, ReflTransTrace (CStep π) c₀ τ c →
@@ -2677,7 +2695,7 @@ private theorem invs_hold {I : ConditionInterp Expression} {wd : I.World}
     header and stops (`BackBlk`), for each block `l` of the input and each of its back edges. -/
 private abbrev BackHyp (g g' : DetCFG) (d : CutData) : Prop :=
   ∀ l blk f md, g.blocks.lookup l = some blk →
-    g'.blocks.lookup l = some ⟨blk.cmds, retarget f blk.transfer, md⟩ →
+    g'.blocks.lookup l = some ⟨blk.cmds, TransferCmd.mapTargets f blk.transfer, md⟩ →
     ∀ t ∈ blk.transfer.targets, d.BE l t = Bool.true →
     ∃ (lab : Nat → String) (md₁ : MetaData Expression) (lab' : String),
       g'.blocks.lookup (f t) = some (BackBlk (d.invs t) lab md₁ lab' (d.hmd t))
@@ -2724,7 +2742,7 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
     (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hfac : ρ.factory = ρ₀.factory) (hblk : g.blocks.lookup l = some blk)
-    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (retarget f blk.transfer) ρ)) (hr2 : R2 mid t')
+    (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
     (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hb₀ : g.blocks.lookup t₀ = some blk₀)
     (hJ : Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid) :
@@ -2758,7 +2776,7 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
       obtain ⟨b, hb', htr⟩ := trun_inBlock ht'
       obtain ⟨f₀, md₀, hlk₀, -⟩ := H.shape.orig l blk hblk
       obtain rfl := Option.some.inj (hb'.symm.trans hlk₀)
-      have hlk' : g'.blocks.lookup l = some ⟨blk.cmds, retarget f blk.transfer, md₀⟩ := by
+      have hlk' : g'.blocks.lookup l = some ⟨blk.cmds, TransferCmd.mapTargets f blk.transfer, md₀⟩ := by
         rw [hlk₀, htr]
       obtain ⟨lab, md₁, lab', hbk⟩ := hback l blk f md₀ hblk hlk' t₀ htgt hbe
       have hrun := ht'.trans _ (.step _ _ _ _ _ (hstep' f)
@@ -2810,6 +2828,12 @@ private theorem simJ_step {π params g g' d ρ₀ t c e c' mid w} (H : SimHyps �
   | goto_false hc =>
     rw [List.append_nil]
     exact ⟨_, _, simAt_goto H hs (.goto_false hc), hJ⟩
+  | nondet_true =>
+    rw [List.append_nil]
+    exact ⟨_, _, simAt_goto H hs .nondet_true, hJ⟩
+  | nondet_false =>
+    rw [List.append_nil]
+    exact ⟨_, _, simAt_goto H hs .nondet_false, hJ⟩
   | finish =>
     obtain ⟨hr1, hev, hfac, hwfs, hdefd, hlast, hw, -⟩ := hs
     exact ⟨mid, w, ⟨by simpa using hr1, by simpa using hev, hfac, hwfs, hdefd, hlast, hw, trivial⟩,

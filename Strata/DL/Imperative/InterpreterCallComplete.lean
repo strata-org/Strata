@@ -131,7 +131,7 @@ abbrev CallBodyRel (P : PureExpr) :=
           (.stmt (Stmt.block "" ss #[]) ρ) emitted (.terminal ρ')
         ∧ ρ'.store = σ'
   | .cfg g _, ρ, σ', emitted =>
-      ∃ ρEnd : Env P, StepCFGEngStarE P E (.atBlock g g.entry ρ) emitted (.terminal ρEnd)
+      ∃ ρEnd : Env P, StepCFGEngStarE P R E (.atBlock g g.entry ρ) emitted (.terminal ρEnd)
         ∧ projectStore ρ.store ρEnd.store = σ'
   | .abstract, _, _, _ => False
 
@@ -328,24 +328,32 @@ variable {m : Type → Type} [Monad m] [LawfulMonad m] [InterpEffects P m]
 omit [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] [HasOldIdent P]
     [ProcedureHeader P Hdr] [ProcedureTypeInstantiation P Hdr] in
 /-- An engine-realizable event-trace CFG run over the command relation `E` is an oracle-reading
-    CFG run whose commands leave the oracle `o` alone. -/
-theorem stepCFGEngStarE_toOracle {l : Type} [BEq l] {E : CallCmdRel P}
+    CFG run whose commands leave the oracle alone: its oracle is the Booleans its
+    nondeterministic jumps take (`cs`, `true` for a jump to the first label), followed by any
+    `o`. -/
+theorem stepCFGEngStarE_toOracle {l : Type} [BEq l] {R : ChoiceRecord P} {E : CallCmdRel P}
     {c c' : CFGConfig l (CmdExt P) P} {evs : Trace P}
-    {o : List P.Val} (h : StepCFGEngStarE P E c evs c') :
-    ReflTransTrace (OracleCFGStepE (fun f σ c σ' evs _ _ => E f σ c σ' evs)) (c, o) evs
-      (c', o) := by
+    (h : StepCFGEngStarE P R E c evs c') :
+    ∃ cs : List P.Val, ∀ o,
+      ReflTransTrace (OracleCFGStepE R (fun f σ c σ' evs _ _ => E f σ c σ' evs))
+      (c, cs ++ o) evs (c', o) := by
   induction h with
-  | refl => exact .refl _
+  | refl => exact ⟨[], fun _ => .refl _⟩
   | step _ _ _ _ _ hs _ ih =>
+    obtain ⟨cs, ih⟩ := ih
     cases hs with
-    | step_cmd h => exact .step _ _ _ _ _ (.step_cmd h) ih
+    | step_cmd h => exact ⟨cs, fun o => .step _ _ _ _ _ (.step_cmd h) (ih o)⟩
+    | nondet_true hR =>
+      exact ⟨_ :: cs, fun o => .step _ _ _ _ _ (.nondet_true hR) (ih o)⟩
+    | nondet_false hR =>
+      exact ⟨_ :: cs, fun o => .step _ _ _ _ _ (.nondet_false hR) (ih o)⟩
     | _ =>
-      exact .step _ _ _ _ _ (.step_admin (by
+      exact ⟨cs, fun o => .step _ _ _ _ _ (.step_admin (by
         first
           | exact .fetch ‹_›
           | exact .goto_true ‹_› ‹_›
           | exact .goto_false ‹_› ‹_›
-          | exact .finish)) ih
+          | exact .finish)) (ih o)⟩
 
 omit [DecidableEq P.Expr] in
 /-- An engine-realizable command evaluation at any call-nesting height defines only the names
@@ -584,7 +592,8 @@ private theorem call_cmdArmComplete_cmd (obs : InterpObs P m)
     always succeeds and whose
     `choose` resolves `R`, when the bounded evaluator is fuel-monotone.  The call arm carries the
     engine's argument evaluation and write-back facts, and a CFG callee body's guard steps carry
-    the engine's guard evaluation (`StepCFGEngE`). -/
+    the engine's guard evaluation (`StepCFGEngE`). A nondeterministic jump of a CFG callee body
+    takes a Boolean `R` allows, which `choose` resolves. -/
 private theorem call_cmdArmComplete_call (obs : InterpObs P m)
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (cfgr : obs.Cfg) {F : P.Factory} {R : ChoiceRecord P}
@@ -617,6 +626,7 @@ private theorem call_cmdArmComplete_call (obs : InterpObs P m)
       simp [runCallee, hr i j j hi hj hj], trivial, ht⟩
   | cfg g =>
     obtain ⟨ρEnd, hstar, rfl⟩ := hB
+    obtain ⟨cs, hcs⟩ := stepCFGEngStarE_toOracle hstar
     have hx : (ICFGConfig.atBlock g g.entry ⟨.ofStore er, InterpLang.rfactory F⟩ :
         ICFGConfig String (CmdExt P) P).abs F =
           .atBlock g g.entry { store := σAO, factory := F } := by
@@ -633,8 +643,11 @@ private theorem call_cmdArmComplete_call (obs : InterpObs P m)
         simp only [stepInterp_stmt_cmd, callStepOf] at hijk
         simp [hijk, IConfig.getEnv])
       hMono
-      (x1 := .atBlock g g.entry ⟨.ofStore er, InterpLang.rfactory F⟩) (y := (.terminal ρEnd, []))
-      ⟨(by simpa [ICFGConfig.env] using hder), rfl⟩ (hx ▸ stepCFGEngStarE_toOracle (o := []) hstar)
+      hchoose.toFollows.jump
+      (x1 := .atBlock g g.entry ⟨.ofStore er, InterpLang.rfactory F⟩) (o := cs)
+      (y := (.terminal ρEnd, []))
+      ⟨(by simpa [ICFGConfig.env] using hder), rfl⟩
+      (hx ▸ (List.append_nil cs ▸ hcs [] :))
       trivial (fun _ _ => trivial) st trivial
     rcases y1 with _ | _ | ie <;> simp only [ICFGConfig.abs, CFGConfig.terminal.injEq,
       reduceCtorEq] at hy
@@ -913,7 +926,7 @@ inductive HavocOracle (f : P.Factory) :
     c = .call nm tyArgs args md ∧ typeInstantiatedCallee π nm tyArgs = some p ∧
       p.body = .cfg g false ∧
     CallEntry f σ p args σAO ∧
-    ReflTransTrace (OracleCFGStepE E)
+    ReflTransTrace (OracleCFGStepE (ChoiceRecord.top _) E)
       (.atBlock g g.entry ⟨σAO, f⟩, o) bodyEvs (.terminal ρEnd, o') ∧
     CallExit f σ p args (projectStore σAO ρEnd.store) σ' ∧
     evs = preconditionEvents f σAO md p.spec.preconditions ++ bodyEvs ++
@@ -965,7 +978,8 @@ inductive HavocOracle (f : P.Factory) :
 
 /-- **A deterministic call-aware program**: no `.nondet` guard and no nondeterministic base
     command, in the statements still to be executed in `c`, in every structured callee body of
-    `π`, and in every block of every CFG callee body of `π`, at every instance a call can run
+    `π`, and in every block of every CFG callee body of `π`, whose blocks end in no
+    nondeterministic jump either (`CFG.noNondetJumps`), at every instance a call can run
     (`typeInstantiatedCallee`); and no opaque callee instance has an output formal, since a call
     to an opaque callee havocs its output formals. -/
 @[expose] def ProgDeterministic (π : String → Option (Procedure P (CmdExt P) Hdr))
@@ -974,7 +988,7 @@ inductive HavocOracle (f : P.Factory) :
   (∀ n tyArgs p ss opq, typeInstantiatedCallee π n tyArgs = some p → p.body = .structured ss opq →
     Block.noNondetGuards ss = true ∧ Block.allCmds CmdExtDeterministic ss = true) ∧
   (∀ n tyArgs p g opq, typeInstantiatedCallee π n tyArgs = some p → p.body = .cfg g opq →
-    g.allCmds CmdExtDeterministic) ∧
+    g.allCmds CmdExtDeterministic ∧ g.noNondetJumps) ∧
   ∀ n tyArgs p, typeInstantiatedCallee π n tyArgs = some p → p.body.isOpaque = true →
     ProcedureHeader.outputParams (P := P) p.header = []
 

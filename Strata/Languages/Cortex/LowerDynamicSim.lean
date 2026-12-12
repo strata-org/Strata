@@ -159,7 +159,7 @@ operator (`boxOp`): none has the prefix `$Box$` or `$Box..` of a box operator. -
 /-- The body `b` mentions no `$Dynamic` in its commands and jumps. -/
 @[expose] def BodyDynFree (b : Body) : Prop :=
   ∀ lb ∈ b.cfg.blocks, (∀ c ∈ lb.2.cmds, IRDynFree c) ∧
-    ∀ e ∈ LowerGlobals.transferExprs lb.2.transfer, e.hasCon dynamicTy = false
+    ∀ e ∈ TransferCmd.guards lb.2.transfer, e.hasCon dynamicTy = false
 
 /-- The facts about an input context `Γ` and an output context `Γ'` that the simulation reads:
 `Γ'` reads back as `Γ` with its metadata reset, `$Box` and `$Dynamic` are no type names of `Γ'`,
@@ -2047,9 +2047,9 @@ theorem BaseRel.cmd {k k' : Cmd Core.Expression} (h : BaseRel k k') : CmdRel (.c
 
 /-- The jump `tr'` of the output reads back as the input's `tr`, and its condition mentions no
 `$Dynamic`. -/
-@[expose] def TrRel (tr tr' : DetTransferCmd Label Core.Expression) : Prop :=
-  mapTransfer (sigExpr boxTy dynamicTy boxOp) tr' = mapTransfer (sigExpr boxTy boxTy id) tr ∧
-    ∀ e ∈ LowerGlobals.transferExprs tr', e.hasCon dynamicTy = false
+@[expose] def TrRel (tr tr' : TransferCmd Label Core.Expression) : Prop :=
+  tr'.mapGuard (sigExpr boxTy dynamicTy boxOp) = tr.mapGuard (sigExpr boxTy boxTy id) ∧
+    ∀ e ∈ TransferCmd.guards tr', e.hasCon dynamicTy = false
 
 /-- The block `b'` of the output reads back as the input's `b`, and mentions no `$Dynamic`. -/
 @[expose] def BlockRel (b b' : LBlock) : Prop :=
@@ -2162,10 +2162,8 @@ theorem CtxRen.blockCmds_rel {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ')
   obtain ⟨htr, -⟩ := hb.2
   generalize b.transfer = tr at htr ⊢
   generalize b'.transfer = tr' at htr ⊢
-  rcases tr with ⟨_, _, _, _⟩ | _ <;> rcases tr' with ⟨_, _, _, _⟩ | _ <;>
-    simp only [mapTransfer, reduceCtorEq] at htr
-  · exact .nil
-  · exact rel₂_map (fun _ _ h => h.cmd) hfr.exits
+  cases tr <;> cases tr' <;> simp at htr <;>
+    first | exact .nil | exact rel₂_map (fun _ _ h => h.cmd) hfr.exits
 
 /-! ## Events of checks and contracts -/
 
@@ -4095,7 +4093,7 @@ theorem fetch_goal {cfg : CFG Label IBlock} {t : Label} {s : CState} {blk : IBlo
 omit hc in
 /-- A command step in a block, between states that record no exception, is simulated. -/
 theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
+    {tr : TransferCmd Label Core.Expression} {s r : CState} {evs : Trace Core.Expression}
     (h : EvalIRCmd Γ s c r evs) (hs₀ : s.exn = none) (hr₀ : r.exn = none)
     (ih : CmdGoal Γ' s c r evs) :
     CfgGoal Γ Γ' (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
@@ -4120,14 +4118,35 @@ theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf : Label
   rcases c' with _ | ⟨cfg', t', cs', tr', s'⟩ | _ | _ <;> try exact absurd hrel id
   obtain ⟨rfl, hcfg, hcs, ⟨htr, htd⟩, hs, hF⟩ := hrel
   cases hcs
-  rcases tr' with ⟨c', lt', lf', md'⟩ | _ <;> simp only [mapTransfer, reduceCtorEq,
-    DetTransferCmd.condGoto.injEq] at htr
+  cases tr' with
+  | condGoto c' lt' lf' md' => ?_
+  | finish _ => simp at htr
+  | nondetGoto _ _ _ => simp at htr
+  simp only [TransferCmd.mapGuard_condGoto, TransferCmd.condGoto.injEq] at htr
   obtain ⟨hce, rfl, rfl, rfl⟩ := htr
-  have he : ExprRel c c' := ⟨hce, htd c' (by simp [LowerGlobals.transferExprs])⟩
+  have he : ExprRel c c' := ⟨hce, htd c' (by simp [TransferCmd.guards])⟩
   have hcond' := (rel_ofBool_iff box_reserved.1 box_reserved.2 (hc.ceval hs.fac hs.store he) x).1
     hcond
   rw [← hs.fac.model.tc] at hcond'
   exact ⟨_, [], step_one' (stepGoto hcond' (hs.exn_none hs₀)), .nil, rfl, hcfg, hs, hF⟩
+
+omit hc in
+/-- A nondeterministic jump, in a state that records no exception, is simulated. -/
+theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf : Label} {md : MD} {s : CState} (b : Bool)
+    (hs₀ : s.exn = none) :
+    CfgGoal Γ Γ' (.inBlock cfg t [] (.nondetGoto lt lf md) s) []
+      (.atBlock cfg (if b then lt else lf) s) := by
+  intro F c' hrel
+  rcases c' with _ | ⟨cfg', t', cs', tr', s'⟩ | _ | _ <;> try exact absurd hrel id
+  obtain ⟨rfl, hcfg, hcs, ⟨htr, -⟩, hs, hF⟩ := hrel
+  cases hcs
+  cases tr' with
+  | condGoto _ _ _ _ => simp at htr
+  | finish _ => simp at htr
+  | nondetGoto lt' lf' md' => ?_
+  simp only [TransferCmd.mapGuard_nondetGoto, TransferCmd.goto.injEq, true_and] at htr
+  obtain ⟨rfl, rfl, rfl⟩ := htr
+  exact ⟨_, [], step_one' (stepNondet b (hs.exn_none hs₀)), .nil, rfl, hcfg, hs, hF⟩
 
 omit hc in
 /-- A `finish`, in a state that records no exception, is simulated. -/
@@ -4137,8 +4156,7 @@ theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MD} {s : CState}
   rcases c' with _ | ⟨cfg', t', cs', tr', s'⟩ | _ | _ <;> try exact absurd hrel id
   obtain ⟨rfl, -, hcs, ⟨htr, -⟩, hs, hF⟩ := hrel
   cases hcs
-  rcases tr' with ⟨c', lt', lf', md'⟩ | md' <;> simp only [mapTransfer, reduceCtorEq,
-    DetTransferCmd.finish.injEq] at htr
+  cases tr' <;> simp at htr
   exact ⟨_, [], step_one' (stepFinish (hs.exn_none hs₀)), .nil, hs, hF⟩
 
 omit hc in
@@ -4189,7 +4207,7 @@ private theorem lookup_exn {cfg cfg' : CFG Label IBlock} (hcfg : CFGRel Γ Γ' c
 
 /-- A caught exception is simulated. -/
 theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {h : Handler} {blk : IBlock}
     (hcmd : EvalIRCmd Γ s c s₁ evs) (hx : s₁.exn = some v)
     (hdt : Sem.semDynTy Γ s.env.factory v = some ty) (hl : cfg.blocks.lookup t = some blk)
@@ -4214,7 +4232,7 @@ theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List 
 
 /-- An exception that escapes a procedure with `throws` is simulated. -/
 theorem throws_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (hcmd : EvalIRCmd Γ s c s₁ evs) (hx : s₁.exn = some v)
     (hdt : Sem.semDynTy Γ s.env.factory v = some ty) (hl : cfg.blocks.lookup t = some blk)
@@ -4249,7 +4267,7 @@ theorem uncaughtEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
 
 /-- An exception that escapes a procedure without `throws` is simulated. -/
 theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : DetTransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (hcmd : EvalIRCmd Γ s c s₁ evs) (hx : s₁.exn = some v)
     (hdt : Sem.semDynTy Γ s.env.factory v = some ty) (hl : cfg.blocks.lookup t = some blk)
@@ -4280,7 +4298,7 @@ theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : Lis
 
 /-- A call of the unwrap of a nullable reference whose precondition fails is simulated. -/
 theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident}
-    {args : List Expr} {md : MD} {cs : List IRCmd} {tr : DetTransferCmd Label Core.Expression} {s : CState}
+    {args : List Expr} {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
     {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} (h1 : Γ.findProcedure? nullableValueName = some p)
     (h2 : p.inputs = [(x, ty)]) (h3 : args = [a])
@@ -4362,7 +4380,7 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ h
+    ?_ ?_ ?_ h
   · exact fun hev hsafe => hc.cmdGoal_base hev hsafe
   · exact fun hr hev => hc.cmdGoal_check hr hev
   · exact fun h1 h2 h3 h4 h5 => hc.cmdGoal_new h1 h2 h3 h4 h5
@@ -4398,6 +4416,8 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
   · exact fun h ih => CtxRen.stepCmd_goal h rfl rfl ih
   · exact fun hcond => hc.goto_goal true hcond rfl
   · exact fun hcond => hc.goto_goal false hcond rfl
+  · exact CtxRen.nondet_goal true rfl
+  · exact CtxRen.nondet_goal false rfl
   · exact CtxRen.finish_goal rfl
 
 end

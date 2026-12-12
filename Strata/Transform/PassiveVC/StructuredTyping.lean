@@ -682,12 +682,12 @@ public section
 /-- The blocks a flush emits hold the pending commands, reversed, and go to the given transfer,
     or to `k` when none is given. -/
 private theorem flush_parts (pfx : String) (accum : List (Cmd Core.Expression))
-    (tr? : Option (DetTransferCmd String Core.Expression)) (k : String)
+    (tr? : Option (TransferCmd String Core.Expression)) (k : String)
     (gen gen' : StringGenState) (entry : String)
-    (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen')) :
     ∀ lb ∈ blocks, lb.2.cmds = accum.reverse ∧
-      (lb.2.transfer = .goto k ∨ some lb.2.transfer = tr?) := by
+      (lb.2.transfer = .jump k ∨ some lb.2.transfer = tr?) := by
   unfold flushCmds at h
   split at h
   · split at h
@@ -712,28 +712,28 @@ private theorem flush_parts (pfx : String) (accum : List (Cmd Core.Expression))
 theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd Core.Expression)))
     (exitConts : List (Option String × String)) (accum : List (Cmd Core.Expression))
     (gen gen' : StringGenState) (entry : String)
-    (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen'))
     (hnl : Block.noLoops ss = true) :
     ∀ lb ∈ blocks, (∀ c ∈ lb.2.cmds, c ∈ accum ∨ c ∈ blockCmds ss ∨ IsGuardInit c) ∧
       ∀ g lt lf md, lb.2.transfer = .condGoto g lt lf md →
         g = HasBool.tt ∨ g ∈ blockGuards ss ∨ IsGuardVar g := by
   have hflush : ∀ pfx (acc : List (Cmd Core.Expression)) tr? k' gen0 gen1 e0
-      (B : DetBlocks String (Cmd Core.Expression) Core.Expression),
+      (B : BasicBlocks String (Cmd Core.Expression) Core.Expression),
       flushCmds pfx acc tr? k' gen0 = ((e0, B), gen1) →
       ∀ lb ∈ B, (∀ c ∈ lb.2.cmds, c ∈ acc) ∧ ∀ g lt lf md,
         lb.2.transfer = .condGoto g lt lf md →
-          g = HasBool.tt ∨ some (DetTransferCmd.condGoto g lt lf md) = tr? :=
+          g = HasBool.tt ∨ some (TransferCmd.condGoto g lt lf md) = tr? :=
     fun pfx acc tr? k' gen0 gen1 e0 B hf lb hlb => by
       obtain ⟨hc, ht⟩ := flush_parts pfx acc tr? k' gen0 gen1 e0 B hf lb hlb
       refine ⟨fun c h => List.mem_reverse.1 (hc ▸ h), fun g lt lf md hg => ?_⟩
       rcases ht with ht | ht
-      · rw [ht, DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at hg
+      · rw [ht, TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at hg
         exact .inl hg.1.symm
       · exact .inr (hg ▸ ht)
   have lift : ∀ (S : List (Stmt Core.Expression (Cmd Core.Expression)))
       (acc : List (Cmd Core.Expression))
-      (B : DetBlocks String (Cmd Core.Expression) Core.Expression)
+      (B : BasicBlocks String (Cmd Core.Expression) Core.Expression)
       (L : List (Cmd Core.Expression)) (G : List Core.Expression.Expr),
       (∀ lb ∈ B, (∀ c ∈ lb.2.cmds, c ∈ ([] : List (Cmd Core.Expression)) ∨ c ∈ L ∨
         IsGuardInit c) ∧ ∀ g lt lf md, lb.2.transfer = .condGoto g lt lf md →
@@ -782,7 +782,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
       hnl.1) (fun c h => List.mem_append_left _ h) (fun g h => List.mem_append_left _ h)
     have Pa := hflush _ _ _ _ _ _ _ _ hf
     intro lb hlb
-    have hlb' : lb ∈ accumBlocks ∨ lb = (l, { cmds := [], transfer := .goto bodyEntry }) ∨
+    have hlb' : lb ∈ accumBlocks ∨ lb = (l, { cmds := [], transfer := .jump bodyEntry }) ∨
         lb ∈ bodyBlocks ∨ lb ∈ restBlocks := by
       rcases hshape with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
         simp only [List.mem_append, List.mem_singleton] at hlb
@@ -799,7 +799,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
     · obtain ⟨hc, hg⟩ := Pa lb h
       exact ⟨fun c h => .inl (hc c h), fun g lt lf md ht => (hg g lt lf md ht).imp_right nofun⟩
     · refine ⟨nofun, fun g lt lf md ht => .inl ?_⟩
-      simp only [DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at ht
+      simp only [TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at ht
       exact ht.1.symm
     · exact Pb lb h
     · exact Pr lb h
@@ -826,7 +826,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
       · obtain ⟨hc, hg⟩ := Pa lb h
         refine ⟨fun c h => .inl (hc c h), fun g lt lf md ht => (hg g lt lf md ht).imp_right ?_⟩
         intro he
-        simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+        simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         exact .inl (List.mem_append_left _ (he.1 ▸ List.mem_cons_self))
       · exact Pt lb h
       · exact Pf lb h
@@ -856,7 +856,7 @@ theorem stmtsToBlocks_parts (k : String) (ss : List (Stmt Core.Expression (Cmd C
           · rcases List.mem_singleton.1 h with rfl
             exact .inr (.inr ⟨_, _, rfl⟩)
         · intro he
-          simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+          simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
           exact .inr ⟨_, he.1⟩
       · exact Pt lb h
       · exact Pf lb h
@@ -933,7 +933,7 @@ theorem lower_parts (ss : Core.Statements) (hnc : Core.Statements.noCalls ss = t
   rcases hlb with ⟨lb0, h0, rfl⟩ | ⟨lb0, rfl, rfl⟩
   · obtain ⟨hc, hgd⟩ := hp lb0 h0
     refine ⟨fun c hc' => ?_, fun g lt lf md ht => ?_⟩
-    · simp only [embedDetBlock, List.mem_map] at hc'
+    · simp only [embedBasicBlock, List.mem_map] at hc'
       obtain ⟨c0, hc0, rfl⟩ := hc'
       rcases hc c0 hc0 with h | h | ⟨g, md, rfl⟩
       · cases h
@@ -943,7 +943,7 @@ theorem lower_parts (ss : Core.Statements) (hnc : Core.Statements.noCalls ss = t
       · exact .inl h
       · exact .inr (.inl (hemb ▸ (blockGuards_embed bs).symm ▸ h))
       · exact .inr (.inr h)
-  · exact ⟨fun c h => by simp [embedDetBlock] at h, fun g lt lf md ht => by cases ht⟩
+  · exact ⟨fun c h => by simp [embedBasicBlock] at h, fun g lt lf md ht => by cases ht⟩
 
 end
 end StructuredToUnstructuredCorrect.S2UTrace

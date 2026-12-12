@@ -274,6 +274,7 @@ private theorem stepInterpCFG_closed {l CmdT : Type} [BEq l]
       | exact .bind (hsc _ _ _ _ h) fun _ h => .pure h
       | exact .throw _
       | split
+      | refine .bind (OkPost.true _) fun _ _ => ?_
 
 /-- A successful CFG run from a configuration whose store is closed, over a command stepper that
     keeps stores closed, ends in a configuration whose store is closed. -/
