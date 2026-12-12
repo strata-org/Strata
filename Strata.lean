@@ -89,6 +89,9 @@ import Strata.Transform.CFGLoopElimCorrect
 import Strata.Transform.CallElimProps
 import Strata.Transform.CallElimCorrect
 import Strata.Transform.CallElimPhase
+import Strata.Transform.CallElimTraces.Trace
+import Strata.Transform.CallElimTraces.Sim
+import Strata.Transform.CallElimTraces.Frame
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
 import Strata.Transform.PrecondElimProps
@@ -287,6 +290,7 @@ import Strata.Transform.DefInlineCoreCorrect
 import Strata.Transform.NormLawTyped
 import Strata.Transform.DefInlineRewrite
 import Strata.Transform.DefInlineRewriteCorrect
+import Strata.Transform.DefinedFunctionInline
 import Strata.Transform.WPLoop
 import Strata.Transform.WPRewriteLoop
 import Strata.Transform.WPLoopCorrect
