@@ -796,7 +796,7 @@ theorem cmdGoal_newArray (hc : SimCtx Γ) {s : CState} {x : Core.Expression.Iden
     (hm : LTy.toMonoType? ety = some t)
     (hat : arrayTy t ∈ arrayTys (Cx Γ)) (hin : ElemInhabited (Cx Γ) s.env.factory t)
     (hl : ceval (Cx Γ) s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
-    (hna : NewArr s.env.factory s.heap t n v r h')
+    (hna : NewArr (Cx Γ) s.env.factory s.heap t n v r h')
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
     CmdGoal Γ s (.newArray x ety len md) { s with env := { s.env with store := σ' }, heap := h' }
@@ -804,7 +804,8 @@ theorem cmdGoal_newArray (hc : SimCtx Γ) {s : CState} {x : Core.Expression.Iden
   refine cmdGoal_of (fun _ _ _ _ _ => nofun) fun k s' hok hrel => ?_
   obtain ⟨σ₁', hst', hu', hrel'⟩ := write_sim hrel (hok.2.1 x (.head _)) hst hu
   have hl' := (ceval_rel hrel (hok.1 len (.head _))).trans hl
-  have hna' := hna
+  have hna' : NewArr (Cx' Γ) s.env.factory s.heap t n v r h' := by
+    simp only [NewArr, hc.heapClosed_eq] at hna ⊢; exact hna
   rw [← hrel.factory, ← hrel.heap] at hna'
   rw [← hrel.factory, ← elemInhabited_eq] at hin
   rw [← hrel.factory] at hn

@@ -85,8 +85,45 @@ theorem fieldConst_inj {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' ∉ r.field.
 
 /-! ## The lowering of a command -/
 
+/-- The command is an element read, an element write, a length read or an array allocation. -/
+@[expose] def ArrCmd : IRCmd → Prop
+  | .readElem .. | .writeElem .. | .arrayLength .. | .newArray .. => True
+  | _ => False
+
+/-- The lowering of an element read (`lowerCmd_readElem`). -/
+@[expose] def readElemCmds (Γ : UnorderedProgram) (x : Core.Expression.Ident) (a i : Expr)
+    (m : LMonoTy) (md : MD) : List IRCmd :=
+  [setTo objVar a md, .cmd (.assume (elemLabel m) trueT md), setTo idxVar i md,
+    .cmd (.assert "index-out-of-range" inBoundsT md)] ++
+  (if eraseMono Γ m = refTy then [.cmd (.assume "allocated" (nullOrAllocatedT (mkFvar heapVar)
+    (elemAtT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar) (mkFvar idxVar))) md)] else []) ++
+  [.cast x (mangle m) (elemAtT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar) (mkFvar idxVar))
+    .assume md]
+
+/-- The lowering of an element write (`lowerCmd_writeElem`). -/
+@[expose] def writeElemCmds (Γ : UnorderedProgram) (a i v : Expr) (m : LMonoTy) (md : MD) :
+    List IRCmd :=
+  [setTo objVar a md, .cmd (.assume (elemLabel m) trueT md), setTo idxVar i md,
+    .cmd (.assert "index-out-of-range" inBoundsT md), setTo elemValVar v md] ++
+  (checkOf Γ true (mangle m) (mkFvar elemValVar) md).map .cmd ++
+  [setTo heapVar (elemPutT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar) (mkFvar idxVar)
+    (mkFvar elemValVar)) md]
+
+/-- The lowering of a length read (`lowerCmd_arrayLength`). -/
+@[expose] def lengthCmds (x : Core.Expression.Ident) (a : Expr) (md : MD) : List IRCmd :=
+  [setTo objVar a md, .cmd (.set x (.det (lengthT (mkFvar objVar))) md)]
+
+/-- The lowering of an array allocation (`lowerCmd_newArray`). -/
+@[expose] def newArrayCmds (x : Core.Expression.Ident) (m : LMonoTy) (n : Expr) (md : MD) :
+    List IRCmd :=
+  [setTo lenVar n md, .cmd (.assert "negative-array-length" nonNegT md),
+    .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
+    .cmd (.assume "length" (.eq Core.coreLoc (lengthT (mkFvar x.name)) (mkFvar lenVar)) md),
+    .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)]
+
 /-- The lowering of a command: a base command followed by assumptions, a field read, a field
-write, an allocation, or a command kept, which is no base command. -/
+write, an allocation, an element read, an element write, a length read, an array allocation, or a
+command kept, which is no base command. -/
 theorem lower_shape {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : List IRCmd}
     (h : lowerCmd Γ rv c = .ok l) :
     (∃ b, c = .cmd b ∧ l = .cmd b :: nondetAssume Γ rv b) ∨
@@ -100,9 +137,12 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : 
       l = [setTo objVar o md] ++ (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
         [setTo heapVar (writeT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
           (fieldConst r (fieldMonoTy Γ d)) e) md]) ∨
-    (∃ x k inits md tl, c = .new x k inits md ∧ l = setTo newVar (mkFvar heapVar) md ::
-      .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst k] md ::
-      setTo heapVar (mkFvar newVar) md :: tl) ∨
+    (∃ x k inits md tl, c = .new x k inits md ∧
+      l = .call [ident heapVar, x] heapNewName [mkFvar heapVar, tagConst k] md :: tl) ∨
+    (∃ x a i m md, c = .readElem x a i (.forAll [] m) md ∧ l = readElemCmds Γ x a i m md) ∨
+    (∃ a i v m md, c = .writeElem a i v (.forAll [] m) md ∧ l = writeElemCmds Γ a i v m md) ∨
+    (∃ x a md, c = .arrayLength x a md ∧ l = lengthCmds x a md) ∨
+    (∃ x m n md, c = .newArray x (.forAll [] m) n md ∧ l = newArrayCmds x m n md) ∨
     (l = [c] ∧ ∀ b, c ≠ .cmd b) := by
   cases c with
   | cmd b => exact .inl ⟨b, rfl, by rw [lowerCmd_cmd] at h; cases h; rfl⟩
@@ -115,11 +155,51 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : 
   | new x k inits md =>
     obtain ⟨wss, -, rfl⟩ := lowerCmd_new h
     exact .inr (.inr (.inr (.inl ⟨x, k, inits, md, _, rfl, rfl⟩)))
+  | readElem x a i ety md =>
+    obtain ⟨m, rfl, rfl⟩ := lowerCmd_readElem h
+    exact .inr (.inr (.inr (.inr (.inl ⟨x, a, i, m, md, rfl, rfl⟩))))
+  | writeElem a i v ety md =>
+    obtain ⟨m, rfl, -, rfl⟩ := lowerCmd_writeElem h
+    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨a, i, v, m, md, rfl, rfl⟩)))))
+  | arrayLength x a md =>
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨x, a, md, rfl, lowerCmd_arrayLength h⟩))))))
+  | newArray x ety n md =>
+    obtain ⟨m, rfl, rfl⟩ := lowerCmd_newArray h
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨x, m, n, md, rfl, rfl⟩)))))))
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first
-      | (subst h; exact .inr (.inr (.inr (.inr ⟨rfl, nofun⟩))))
+      | (subst h; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, nofun⟩))))))))
       | cases h
+
+/-- The lowering of a command that is no array command (`ArrCmd`): a base command followed by
+assumptions, a field read, a field write, an allocation, or a command kept, which is no base
+command. -/
+theorem lower_shape_nonArr {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : List IRCmd}
+    (h : lowerCmd Γ rv c = .ok l) (ha : ¬ ArrCmd c) :
+    (∃ b, c = .cmd b ∧ l = .cmd b :: nondetAssume Γ rv b) ∨
+    (∃ x o r md d, c = .readField x o r md ∧ Γ.findField? r = some d ∧
+      l = [setTo objVar o md] ++
+        (if fieldMonoTy Γ d = refTy then [.cmd (.assume "allocated" (readAllocatedT r) md)]
+          else []) ++
+        [.cast x (mangle (fieldDeclTy d)) (readT (fieldMonoTy Γ d) (mkFvar heapVar)
+          (mkFvar objVar) (fieldConst r (fieldMonoTy Γ d))) .assume md]) ∨
+    (∃ o r e md d, c = .writeField o r e md ∧ Γ.findField? r = some d ∧
+      l = [setTo objVar o md] ++ (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
+        [setTo heapVar (writeT (fieldMonoTy Γ d) (mkFvar heapVar) (mkFvar objVar)
+          (fieldConst r (fieldMonoTy Γ d)) e) md]) ∨
+    (∃ x k inits md tl, c = .new x k inits md ∧
+      l = .call [ident heapVar, x] heapNewName [mkFvar heapVar, tagConst k] md :: tl) ∨
+    (l = [c] ∧ ∀ b, c ≠ .cmd b) := by
+  rcases lower_shape h with h | h | h | h | ⟨_, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, rfl, -⟩ |
+    ⟨_, _, _, rfl, -⟩ | ⟨_, _, _, _, rfl, -⟩ | h
+  all_goals first
+    | exact (ha trivial).elim
+    | exact .inl h
+    | exact .inr (.inl h)
+    | exact .inr (.inr (.inl h))
+    | exact .inr (.inr (.inr (.inl h)))
+    | exact .inr (.inr (.inr (.inr h)))
 
 /-- The assumptions after a base command: none, or the assumption that the variable it chooses
 is safe. -/
@@ -143,15 +223,15 @@ theorem nondet_cases (Γ : UnorderedProgram) (rv : List String) (b : Cmd Core.Ex
       · exact .inl rfl
   | _ => exact .inl rfl
 
-/-- `$heap$obj` is not `$heap$new`. -/
-theorem objVar_ne_newVar : ident objVar ≠ ident newVar := fun h => by
-  have hq1 := congrArg (fun x : Core.Expression.Ident => x.name.toList.drop 5) h
-  simp [ident, objVar, newVar, readObjVar, pfx, toString] at hq1
-
 /-- A command that names no variable with the prefix `$heap` assigns none. -/
 theorem setTo_off {Γ : UnorderedProgram} {x : String} {e : Expr} {md : MD}
     (hx : pfx.isPrefixOf x) (h : CmdOff Γ (setTo x e md)) : False :=
   h.2 x (by simp [setTo, assignedNames, ident]) hx
+
+/-- A command that names no variable with the prefix `$heap` is no call that assigns `$heap`. -/
+private theorem heapCall_off {Γ : UnorderedProgram} {x : Core.Expression.Ident} {f : String}
+    {args : List Expr} {md : MD} (h : CmdOff Γ (.call [ident heapVar, x] f args md)) : False :=
+  h.2 heapVar (by simp [assignedNames, ident]) pfx_heapVar
 
 /-- The first command of the lowering of a command that names no variable with the prefix
 `$heap` is no assumption that a variable is safe. -/
@@ -161,7 +241,8 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List String} {c y : IRCmd} {t
   intro he
   subst he
   rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ |
-    ⟨_, _, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
+    ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, -, hl⟩ |
+    ⟨_, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
   · simp only [List.cons.injEq, assumeSafe, IRCmd.cmd.injEq] at hl
     obtain ⟨rfl, -⟩ := hl
     have hmem : (ident heapVar, (none : Option LMonoTy)) ∈ (entryAllocatedT x).freeVars := by
@@ -175,6 +256,7 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List String} {c y : IRCmd} {t
   all_goals first
     | (simp only [List.cons.injEq] at hl; exact hnc _ hl.1.symm)
     | (simp [setTo, assumeSafe] at hl; done)
+    | (simp [setTo, assumeSafe, readElemCmds, writeElemCmds, lengthCmds, newArrayCmds] at hl; done)
 
 /-- A read of a field determines the field constant read. -/
 theorem readT_inj {t₁ t₂ : LMonoTy} {h o f₁ f₂ : Expr} (he : readT t₁ h o f₁ = readT t₂ h o f₂) :
@@ -211,7 +293,8 @@ theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) 
 theorem lower_ne_nil {Γ : UnorderedProgram} {rv : List String} {c : IRCmd} {l : List IRCmd}
     (h : lowerCmd Γ rv c = .ok l) : l ≠ [] := by
   rcases lower_shape h with ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
-    ⟨_, _, _, _, _, -, rfl⟩ | ⟨rfl, -⟩ <;> simp
+    ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, -, rfl⟩ |
+    ⟨_, _, _, _, -, rfl⟩ | ⟨rfl, -⟩ <;> simp [readElemCmds, writeElemCmds, lengthCmds, newArrayCmds]
 
 /-- The first command of the lowering of a command that names no variable with the prefix
 `$heap` assigns no `$heap`. -/
@@ -220,18 +303,14 @@ theorem head_notHeapSet {Γ : UnorderedProgram} {rv : List String} {c y : IRCmd}
     y ≠ setTo heapVar E md := by
   intro he
   subst he
-  have hnh : ident heapVar ≠ ident newVar := fun h => by
-    have hname := congrArg (fun x : Core.Expression.Ident => x.name) h
-    simp only [ident, newVar, heapVar, readHeapVar, pfx] at hname
-    exact absurd hname (by decide)
   rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ |
-    ⟨_, _, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
+    ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, -, hl⟩ |
+    ⟨_, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
   · exact setTo_off pfx_heapVar ((List.cons.inj hl).1 ▸ hc)
   all_goals first
     | (simp only [List.cons.injEq] at hl; exact hnc _ hl.1.symm)
-    | (simp only [List.cons_append, List.nil_append, List.cons.injEq, setTo, IRCmd.cmd.injEq,
-        Cmd.set.injEq] at hl
-       first | exact objVar_ne_heapVar hl.1.1.symm | exact hnh hl.1.1)
+    | (simp [readElemCmds, writeElemCmds, lengthCmds, newArrayCmds, setTo, ident, objVar, heapVar,
+        lenVar, readObjVar, readHeapVar] at hl; done)
 
 /-- The lowering of commands that name no variable with the prefix `$heap` starts with no
 assignment of `$heap`. -/
@@ -267,14 +346,15 @@ theorem flatten_notWrites {Γ : UnorderedProgram} {rv : List String} {cs : List 
     | @cons c l₀ cs' css' hl hr' =>
       have ho' : ∀ c ∈ cs', CmdOff Γ c := fun c h => ho c (.tail _ h)
       rcases lower_shape hl with ⟨b, rfl, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
-        ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨rfl, hnc⟩
+        ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ |
+        ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, -, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ | ⟨rfl, hnc⟩
       · simp only [List.flatten_cons, List.cons_append, List.cons.injEq, IRCmd.cmd.injEq] at h
         obtain ⟨rfl, h⟩ := h
         exact flatten_notHeapSet hr' ho' _ _ (by simpa [nondetAssume] using h) _ _ rfl
       all_goals first
         | (simp only [List.flatten_cons, List.cons_append, List.cons.injEq] at h
            exact hnc _ h.1)
-        | (simp [setTo] at h; done)
+        | (simp [setTo, readElemCmds, writeElemCmds, lengthCmds, newArrayCmds] at h; done)
 
 /-- The field reads and writes of a program whose field names have no `.` name the field by
 its constant. -/
@@ -365,6 +445,80 @@ private theorem listed_dotFree {Γ : UnorderedProgram} {k : TypeName} {i : List 
   obtain ⟨e, he⟩ : ∃ e, (rd.1, e) ∈ i := by simpa using (List.mem_filter.mp hrd).2
   simpa using List.all_eq_true.mp hi _ he
 
+/-- The label that names an element type determines it. -/
+private theorem elemLabel_inj {m m' : LMonoTy} (h : elemLabel m = elemLabel m') : m = m' := by
+  have h := congrArg String.toList h
+  simp only [elemLabel, String.toList_append, String.toList_ofList, List.append_cancel_left_eq] at h
+  exact (tyCode_inj (r := []) (r' := []) (by simpa using h)).1
+
+/-- An array command (`ArrCmd`) and a command, both naming no variable with the prefix `$heap`,
+whose lowerings, each followed by commands, are equal, are equal, and so are the commands that
+follow. -/
+private theorem arr_chunk_eq {Γ : UnorderedProgram} {rv₁ rv₂ : List String} {c₁ c₂ : IRCmd}
+    {l₁ l₂ L₁ L₂ : List IRCmd} (h₁ : lowerCmd Γ rv₁ c₁ = .ok l₁)
+    (h₂ : lowerCmd Γ rv₂ c₂ = .ok l₂) (o₁ : CmdOff Γ c₁) (o₂ : CmdOff Γ c₂) (ha : ArrCmd c₁)
+    (he : l₁ ++ L₁ = l₂ ++ L₂) : c₁ = c₂ ∧ L₁ = L₂ := by
+  have hO := pfx_isPrefixOf "$obj"
+  have hL := pfx_isPrefixOf "$len"
+  cases c₁ <;> try exact ha.elim
+  all_goals first
+    | obtain ⟨m₁, rfl, rfl⟩ := lowerCmd_readElem h₁
+    | obtain ⟨m₁, rfl, -, rfl⟩ := lowerCmd_writeElem h₁
+    | obtain rfl := lowerCmd_arrayLength h₁
+    | obtain ⟨m₁, rfl, rfl⟩ := lowerCmd_newArray h₁
+  all_goals
+    rcases lower_shape h₂ with ⟨b₂, rfl, rfl⟩ |
+      ⟨x₂, e₂, r₂, md₂, d₂, rfl, hd₂, rfl⟩ | ⟨e₂, r₂, w₂, md₂, d₂, rfl, hd₂, rfl⟩ |
+      ⟨x₂, k₂, i₂', md₂, tl₂, rfl, rfl⟩ | ⟨x₂, a₂, i₂, m₂, md₂, rfl, rfl⟩ |
+      ⟨a₂, i₂, v₂, m₂, md₂, rfl, rfl⟩ | ⟨x₂, a₂, md₂, rfl, rfl⟩ | ⟨x₂, m₂, n₂, md₂, rfl, rfl⟩ |
+      ⟨rfl, hk₂⟩
+  all_goals
+    simp only [readElemCmds, writeElemCmds, lengthCmds, newArrayCmds, List.cons_append,
+      List.append_assoc, List.nil_append, List.cons.injEq] at he
+  all_goals first
+    | exact (setTo_off hO (he.1.symm ▸ o₂)).elim
+    | exact (setTo_off hL (he.1.symm ▸ o₂)).elim
+    | exact (hk₂ _ he.1.symm).elim
+    | (simp [setTo] at he; done)
+    | (have h := (setTo_name he.1).1
+       simp [objVar, readObjVar, lenVar] at h; done)
+    | (obtain ⟨-, he⟩ := he
+       first
+         | ((repeat' split at he) <;>
+              simp [setTo, trueT, readAllocatedT, nullOrAllocatedT, orT, mkApp] at he; done)
+         | (rcases checkOf_cases Γ (mangle (fieldDeclTy d₂)) w₂ md₂ with hc | ⟨l, p, hc⟩ <;>
+              rw [hc] at he <;> simp [setTo, trueT, writeT, lengthT, apiCall, mkApp] at he; done)
+         | (simp [setTo, trueT] at he; done)
+         | (split at he <;> simp [setTo, trueT] at he; done))
+    | (obtain ⟨h1, h3, h4, -, h5⟩ := he
+       obtain ⟨-, rfl, rfl⟩ := setTo_name h1
+       simp only [IRCmd.cmd.injEq, Cmd.assume.injEq] at h3
+       obtain rfl := elemLabel_inj h3.1
+       obtain ⟨-, rfl, -⟩ := setTo_name h4
+       split at h5 <;> simp only [List.cons_append, List.nil_append, List.cons.injEq,
+         IRCmd.cast.injEq] at h5 <;> simp_all)
+    | (obtain ⟨h1, h3, h4, -, h6, h5⟩ := he
+       obtain ⟨-, rfl, rfl⟩ := setTo_name h1
+       simp only [IRCmd.cmd.injEq, Cmd.assume.injEq] at h3
+       obtain rfl := elemLabel_inj h3.1
+       obtain ⟨-, rfl, -⟩ := setTo_name h4
+       obtain ⟨-, rfl, -⟩ := setTo_name h6
+       simp only [List.append_cancel_left_eq, List.cons.injEq] at h5
+       exact ⟨rfl, h5.2⟩)
+    | (obtain ⟨h1, h3, h5⟩ := he
+       obtain ⟨-, rfl, rfl⟩ := setTo_name h1
+       simp only [IRCmd.cmd.injEq, Cmd.set.injEq] at h3
+       obtain ⟨rfl, -⟩ := h3
+       exact ⟨rfl, h5⟩)
+    | (obtain ⟨h1, -, h3, -, -, h5⟩ := he
+       obtain ⟨-, rfl, rfl⟩ := setTo_name h1
+       simp only [IRCmd.call.injEq, List.cons.injEq, true_and, and_true] at h3
+       obtain ⟨hx, hn⟩ := h3
+       subst hx
+       obtain rfl := arrayTagName_inj
+         (congrArg (fun e : Expr => match e with | .op _ k _ => k.name | _ => "") hn)
+       exact ⟨rfl, h5⟩)
+
 /-- Two commands that name no variable with the prefix `$heap` and whose `new`s have canonical
 initializers (`newCanon`), whose lowerings, each followed by commands that start with no
 assumption that a variable is safe and no write of a field (`NoWrites`), are equal, are equal,
@@ -377,28 +531,27 @@ theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
     (n₂ : ∀ y t, L₂ = y :: t → ∀ x md, y ≠ assumeSafe x md) (m₁ : NoWrites Γ L₁)
     (m₂ : NoWrites Γ L₂) (he : l₁ ++ L₁ = l₂ ++ L₂) :
     c₁ = c₂ ∧ L₁ = L₂ := by
+  by_cases ha₁ : ArrCmd c₁
+  · exact arr_chunk_eq h₁ h₂ o₁ o₂ ha₁ he
+  by_cases ha₂ : ArrCmd c₂
+  · exact (arr_chunk_eq h₂ h₁ o₂ o₁ ha₂ he.symm).imp Eq.symm Eq.symm
   have hO := pfx_isPrefixOf "$obj"
-  have hN := pfx_isPrefixOf "$new"
-  rcases lower_shape h₁ with ⟨b₁, rfl, rfl⟩ |
+  rcases lower_shape_nonArr h₁ ha₁ with ⟨b₁, rfl, rfl⟩ |
     ⟨x₁, e₁, r₁, md₁, d₁, rfl, hd₁, rfl⟩ | ⟨e₁, r₁, w₁, md₁, d₁, rfl, hd₁, rfl⟩ |
     ⟨x₁, k₁', i₁, md₁, tl₁, rfl, rfl⟩ | ⟨rfl, hk₁⟩ <;>
-  rcases lower_shape h₂ with ⟨b₂, rfl, rfl⟩ |
+  rcases lower_shape_nonArr h₂ ha₂ with ⟨b₂, rfl, rfl⟩ |
     ⟨x₂, e₂, r₂, md₂, d₂, rfl, hd₂, rfl⟩ | ⟨e₂, r₂, w₂, md₂, d₂, rfl, hd₂, rfl⟩ |
     ⟨x₂, k₂', i₂, md₂, tl₂, rfl, rfl⟩ | ⟨rfl, hk₂⟩ <;>
   simp only [List.cons_append, List.append_assoc, List.nil_append, List.cons.injEq,
     IRCmd.cmd.injEq] at he
   all_goals first
     | exact (setTo_off hO (he.1 ▸ o₁)).elim
-    | exact (setTo_off hN (he.1 ▸ o₁)).elim
     | exact (setTo_off hO (he.1 ▸ o₂)).elim
-    | exact (setTo_off hN (he.1 ▸ o₂)).elim
+    | exact (heapCall_off (he.1 ▸ o₁)).elim
+    | exact (heapCall_off (he.1 ▸ o₂)).elim
     | exact (hk₂ _ he.1.symm).elim
     | exact (hk₁ _ he.1).elim
-    | (have h := he.1
-       simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq] at h
-       first
-         | exact (objVar_ne_newVar h.1).elim
-         | exact (objVar_ne_newVar h.1.symm).elim)
+    | (simp [setTo] at he; done)
     | exact he
     | skip
   · obtain ⟨rfl, he⟩ := he
@@ -460,18 +613,17 @@ theorem chunk_eq {Γ : UnorderedProgram} (hdot : FieldsDotFree Γ) {rv₁ rv₂ 
     · simp [setTo] at he
     · simp [setTo] at he
     · exact hfin (List.cons.inj he).2
-  · obtain ⟨h1, h2, -, he⟩ := he
-    simp only [setTo, IRCmd.cmd.injEq, Cmd.set.injEq, true_and] at h1
-    obtain ⟨hl, -, ha, -⟩ := IRCmd.call.inj h2
+  · obtain ⟨h2, he⟩ := he
+    obtain ⟨hl, -, ha, hm⟩ := IRCmd.call.inj h2
     obtain ⟨-, hl⟩ := List.cons.inj hl
     obtain ⟨-, ha⟩ := List.cons.inj ha
     obtain ⟨hk, -⟩ := List.cons.inj ha
     obtain ⟨hx, -⟩ := List.cons.inj hl
-    subst h1 hx
+    subst hm hx
     obtain rfl := tagConst_inj hk
     obtain ⟨ws₁, hw₁, ht₁⟩ := lowerCmd_new h₁
     obtain ⟨ws₂, hw₂, ht₂⟩ := lowerCmd_new h₂
-    simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at ht₁ ht₂
+    simp only [List.cons.injEq, true_and] at ht₁ ht₂
     subst ht₁ ht₂
     replace he := (List.cons.inj he).2
     simp only [newCanon, Bool.and_eq_true, decide_eq_true_eq] at q₁ q₂

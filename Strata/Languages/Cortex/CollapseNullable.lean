@@ -10,21 +10,21 @@ public import Strata.Languages.Cortex.Semantics
 /-! # Nullable references collapsed into `Ref`
 
 The rewriting of `LowerCompositesRef.lowerNullable`, on the route over the heap API: the datatype
-`NullableRef` at a class payload becomes the reference sort, `Null` being the null reference.
+`NullableRef` at a class payload becomes the reference sort, `null` being the null reference
+(`Ref.null` on this route).
 
 - the type `NullableRef<C>` of the generic declaration (Laurel's `NullableRef<T>`) at a class `C`
   or at `Ref`, and the type `NullableRef` of the monomorphic one (the Java prelude's, whose payload
   is a class), become `Ref`;
-- the constructor `Null()` becomes `Null`, `NonNull(r)` becomes `wrap r`, the tester `isNonNull(n)`
-  becomes `!(n == Null)`, `isNull(n)` becomes `n == Null` (the testers of the generic declaration
+- the constructor `Null()` becomes `null`, `NonNull(r)` becomes `wrap r`, the tester `isNonNull(n)`
+  becomes `!(n == null)`, `isNull(n)` becomes `n == null` (the testers of the generic declaration
   are `NullableRef..isNonNull` and `NullableRef..isNull`, those of the Java prelude's `isNonNull`
   and `isNull`), the unsafe destructor `value!(n)` becomes `unwrap n`, and the safe destructor
   `value(n)`, whose precondition is that `n` is not null, becomes `unwrapSafe n` (`lowerNullable`
   passes `$Ref.ofComposite`, `$Ref.composite` and `$Ref.value`, which keeps the precondition).
 
-The declarations are recognized by name, which `ExposeRef`, run after, has not yet renamed with
-`$user`. An instance `NullableRef<T>` at another payload `T` stays a datatype; the monomorphic
-declaration is dropped. No theorem covers the rewriting.
+The declarations are recognized by name. An instance `NullableRef<T>` at another payload `T` stays
+a datatype; the monomorphic declaration is dropped. No theorem covers the rewriting.
 -/
 
 namespace Cortex.CollapseNullable

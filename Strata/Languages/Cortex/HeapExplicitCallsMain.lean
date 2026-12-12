@@ -238,7 +238,8 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr
         ⟨lb, hlb, List.mem_flatMap.mpr ⟨_, hc, by simp [IRCmd.declared]⟩⟩))
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf.toWellFormedSemanticEval
-    hwf.heapApi (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
+    hwf.heapApi (run_elemWriteTys hrun hp hb)
+    (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
     (σ := σ₀.update (ident heapVar) H) (hp := H) hlow hvars (by simp [SemanticStore.update]) hH.1
     (fun q hq => by
       simp only [SemanticStore.update, (bodyTemps_pfx q hq).2, ↓reduceIte]
@@ -264,9 +265,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       initial_typed hwf hfp, hnoHeap⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
-    rcases bodyTemps_cases hq with rfl | rfl
-    · rw [run_eraseMono_refTy hrun]; exact hut
-    · rw [run_eraseMono_heapTy hrun]; exact hut
+    rw [temp_erase hrun hq]; exact hut
   refine ⟨_, _, _, _, CConfig.atBlock ((({ st with body := b' } : Frame).toFr
       (Program.unordered Γ').ctx).cfg (Program.unordered Γ').ctx) st.body.cfg.entry
       ⟨⟨σ₁, f⟩, H, none⟩,

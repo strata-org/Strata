@@ -165,8 +165,16 @@ def wireVerifyOptions (options : _root_.Core.VerifyOptions) : _root_.Core.Verify
     | .symexec mode => .symexec mode
     | _ => .symexec .default }
 
+/-- The options to verify the Core program of the route `route` with: `wireVerifyOptions`, and on
+the route over the heap API also Core's heap API (`heapApiVerifyOptions`), as its Core program is a
+client of it. -/
+def wireRouteVerifyOptions (route : HeapRoute) (options : _root_.Core.VerifyOptions) :
+    _root_.Core.VerifyOptions :=
+  if route matches .heapApi then heapApiVerifyOptions (wireVerifyOptions options)
+  else wireVerifyOptions options
+
 /-- Verify a wire program: translate it to Cortex, lower it to Core with the heap encoding
-`route`, and verify the Core program with Core's path explorer (`wireVerifyOptions`), which cuts
+`route`, and verify the Core program with Core's path explorer (`wireRouteVerifyOptions`), which cuts
 each loop at its header using the loop's invariants. Each procedure with a body is verified on its
 own, and a call is known by the callee's contract. The result is the outcome of each goal; the
 error names the step that rejected the program. -/
@@ -179,7 +187,7 @@ def verifyWireProgram (program : Wire.Program) (options : _root_.Core.VerifyOpti
     | .ok c => pure c
     | .error e => return .error s!"Cortex lowering failed: {e}"
   IO.FS.withTempDir fun dir => do
-    match ← (_root_.Core.verify core dir (wireVerifyOptions options)).toBaseIO with
+    match ← (_root_.Core.verify core dir (wireRouteVerifyOptions route options)).toBaseIO with
     | .ok r => pure (.ok r)
     | .error e => pure (.error s!"Core verification failed: {e}")
 

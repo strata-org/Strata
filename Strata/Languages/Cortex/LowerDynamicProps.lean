@@ -76,13 +76,15 @@ where
 /-- The operator of the input that an operator of the output reads back as: a box constructor
 (`boxCtor`, prefix `$Box$`) reads as `$toDynamic`, a box destructor (prefix `$Box..`) as
 `$fromDynamic`, the tag of the arrays of an element type `t` (`arrayTagName`) as the tag of the
-arrays of `t` with `$Box` and `$Dynamic` exchanged (`boxSwapTy`), and any other operator as
-itself. -/
+arrays of `t` with `$Box` and `$Dynamic` exchanged (`boxSwapTy`), the element field of an element
+type `t` (`elemsName`) as the element field of `t` with `$Box` read as `$Dynamic`, and any other
+operator as itself. -/
 @[expose] noncomputable def boxOp (n : String) : String :=
   open Classical in
   if "$Box$".isPrefixOf n then toDynamicOp
   else if "$Box..".isPrefixOf n then fromDynamicOp
   else if h : ∃ t, arrayTagName t = n then arrayTagName (boxSwapTy h.choose)
+  else if h : ∃ t, elemsName t = n then elemsName (h.choose.renCon boxTy dynamicTy)
   else n
 
 variable (a b : String) (on : String → String)
@@ -1707,11 +1709,11 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
       (readChecks_sig on hΓ hbs hon hv x md (he x arr i vs m md rfl)))
   | arrayLength x arr md =>
     show (sigIRCmd a b on (.arrayLength x arr md) ::
-        (checkVar (sigCtx a b on Γ) vars false x md).map IRCmd.cmd).map resetIRCmd =
-      (IRCmd.arrayLength x arr md :: (checkVar Γ vars false x md).map IRCmd.cmd).map
+        (checkVar (sigCtx a b on Γ) vars true x md).map IRCmd.cmd).map resetIRCmd =
+      (IRCmd.arrayLength x arr md :: (checkVar Γ vars true x md).map IRCmd.cmd).map
         (sigIRCmd a b on)
     rw [List.map_cons, List.map_cons, resetIRCmd_sigIRCmd,
-      map_cmd_eq a b on (checkVar_sig on hΓ hbs hon vars false x md)]
+      map_cmd_eq a b on (checkVar_sig on hΓ hbs hon vars true x md)]
   | instanceOfComponent x o arr md =>
     show (sigIRCmd a b on (.instanceOfComponent x o arr md) ::
         (checkVar (sigCtx a b on Γ) vars true x md).map IRCmd.cmd).map resetIRCmd =
@@ -1839,6 +1841,12 @@ theorem not_arrayTagName {n : String} (h : n.toList.take 10 ≠ "Array$Tag$".toL
   rintro ⟨t, rfl⟩
   exact h (by simp [arrayTagName, String.toList_append])
 
+/-- A name whose first twelve characters are not `Array$elems$` is no element field name. -/
+theorem not_elemsName {n : String} (h : n.toList.take 12 ≠ "Array$elems$".toList) :
+    ¬ ∃ t, elemsName t = n := by
+  rintro ⟨t, rfl⟩
+  exact h (by simp [elemsName, String.toList_append])
+
 /-- The tag of the arrays of `t` reads back as the tag of the arrays of `t` with `$Box` and
 `$Dynamic` exchanged. -/
 theorem boxOp_arrayTagName (t : LMonoTy) : boxOp (arrayTagName t) = arrayTagName (boxSwapTy t) := by
@@ -1855,6 +1863,26 @@ theorem boxOp_arrayTagName (t : LMonoTy) : boxOp (arrayTagName t) = arrayTagName
   rw [boxOp, hp _ (by decide), hp _ (by decide), dite_eq_left he]
   simp only [Bool.false_eq_true, ite_false]
   rw [arrayTagName_inj he.choose_spec]
+
+/-- The element field of `t` reads back as the element field of `t` with `$Box` read as
+`$Dynamic`. -/
+theorem boxOp_elemsName (t : LMonoTy) :
+    boxOp (elemsName t) = elemsName (t.renCon boxTy dynamicTy) := by
+  have hp : ∀ p : String, p.toList.head? = some '$' → p.isPrefixOf (elemsName t) = false := by
+    intro p hp
+    unfold String.isPrefixOf
+    rw [Bool.eq_false_iff]
+    intro hs
+    rw [String.startsWith_string_iff] at hs
+    obtain ⟨r, hr⟩ := hs
+    have := congrArg List.head? hr
+    cases hq : p.toList <;> simp_all [elemsName, String.toList_append]
+  have hn : ¬ ∃ t', arrayTagName t' = elemsName t :=
+    not_arrayTagName (by simp [elemsName, String.toList_append])
+  have he : ∃ t', elemsName t' = elemsName t := ⟨t, rfl⟩
+  rw [boxOp, hp _ (by decide), hp _ (by decide), dite_eq_right hn, dite_eq_left he]
+  simp only [Bool.false_eq_true, ite_false]
+  rw [elemsName_inj he.choose_spec]
 
 /-- Exchanging `$Box` and `$Dynamic` twice gives the name back. -/
 theorem boxSwapName_boxSwapName (n : String) : boxSwapName (boxSwapName n) = n := by

@@ -267,8 +267,11 @@ meta def verify (p : Wire.Program) : IO Unit := do
     let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
     for r in rs do IO.println s!"{route}: {r.obligation.label}: {r.formatOutcome}"
 
--- On every route to Core, a tag is an uninterpreted function of the keys. The route over the heap API renames a
--- variable named like its `Null`, also as the target of an `opaque` command.
+-- On every route to Core, a tag is an uninterpreted function of the keys. A variable named `Null`,
+-- also as the target of an `opaque` command, is no name of the heap API, whose null reference is
+-- `Ref.null`, so the route over the heap API, which refuses the heap API's names
+-- (`ExposeRef.apiNamesPass`), keeps it. Its failure is on a path through `Heap.new`, which Core's
+-- heap API reports unknown.
 /--
 info: default: equalKeys: ✅ pass
 default: differentKeys: ❌ fail
@@ -276,8 +279,10 @@ default: sameObject: ✅ pass
 per field: equalKeys: ✅ pass
 per field: differentKeys: ❌ fail
 per field: sameObject: ✅ pass
+heap API: Heap.new_freshFor: ✅ pass
+heap API: Heap.new_mark: ✅ pass
 heap API: equalKeys: ✅ pass
-heap API: differentKeys: ❌ fail
+heap API: differentKeys: ❓ unknown
 heap API: sameObject: ✅ pass
 -/
 #guard_msgs in

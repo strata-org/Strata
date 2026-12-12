@@ -174,6 +174,9 @@ theorem cmdRecvRef_of {Γ : UnorderedProgram} {ann : Core.Expression.Ident → O
   cases c with
   | readField x o r md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
   | writeField o r e md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
+  | readElem x a i t md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
+  | writeElem a i w t md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
+  | arrayLength x a md => exact fun v hv => eval_annTyped hty.1 hty.2 ht hv
   | _ => trivial
 
 /-- One step is a run. -/
@@ -266,12 +269,21 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       rw [heq, List.append_assoc, List.append_assoc]
       simpa [List.append_assoc] using
         hrun'.steps hse' (fr'.cfg (Program.unordered Γ').ctx) t (tail ++ post₂ ++ rest₁') tr
-    | @new x k inits md cs₀ rest₁ rest₁' hK hx hnt hot hoff hlow hinit hr' =>
+    | @new x k inits md cs₀ rest₁ rest₁' hK hx hot hoff hlow hinit hr' =>
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
-        new_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hnt hot
+        new_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hot
           hlow hx hinit (hok.heapTyped _ hK) h hse hs
+      refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
+        nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
+      exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
+    | @newArray x ety n md cs₀ rest₁ rest₁' hK hx hlt hoff hlow hr' =>
+      simp only [List.cons.injEq] at hcs
+      obtain ⟨rfl, rfl⟩ := hcs
+      obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
+        newArray_step hrun hwf hm (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hlt
+          hlow hx (hoff.1 n (by simp [IRCmd.exprs])) (hok.heapTyped _ hK) h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
         nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
@@ -417,7 +429,8 @@ theorem raiseSummary_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     {c : IRCmd} {evs : Trace Core.Expression}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) :
     raiseSummary (Program.unordered Γ').ctx c = raiseSummary (Program.unordered Γ).ctx c := by
-  have hsum : ∀ n, (n ≠ heapNewName ∨ ((Program.unordered Γ).ctx.findProcedure? n).isSome) →
+  have hsum : ∀ n, ((n ≠ heapNewName ∧ ∀ a ∈ arrayProcs Γ, a.name ≠ n) ∨
+      ((Program.unordered Γ).ctx.findProcedure? n).isSome) →
       raiseSummary.callSummary (Program.unordered Γ').ctx n =
         raiseSummary.callSummary (Program.unordered Γ).ctx n := by
     intro n hn
@@ -426,8 +439,8 @@ theorem raiseSummary_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       obtain ⟨p', hfp', hlp⟩ := lowered_proc hrun hfp
       simp only [raiseSummary.callSummary, hfp, hfp', Option.bind_some, hlp.throws]
     | none =>
-      have hn : n ≠ heapNewName := hn.resolve_right (by simp [hfp])
-      have h' := findProcedure_isSome_lowered hrun hn
+      have hn := hn.resolve_right (by simp [hfp])
+      have h' := findProcedure_isSome_lowered hrun hn.1 hn.2
       rw [hfp] at h'
       simp only [Option.isSome_none, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at h'
       simp only [raiseSummary.callSummary, hfp, h', Option.bind_none]
@@ -435,7 +448,8 @@ theorem raiseSummary_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
   | call lhs q args md =>
     obtain ⟨p, hfp⟩ := evalCall_found h
     exact hsum q (.inr (by simp [hfp]))
-  | virtualCall lhs o m args md => exact hsum _ (.inl (implName_ne_heapNew o m))
+  | virtualCall lhs o m args md =>
+    exact hsum _ (.inl ⟨implName_ne_heapNew o m, implName_not_arrayProc o m⟩)
   | _ => rfl
 
 /-- The events of an exception escaping in related states are related, when the escape has
@@ -664,6 +678,7 @@ theorem call_head {Γ Γ' : UnorderedProgram} {refPars : List Core.Expression.Id
         rw [hck, List.cons_append, List.cons.injEq] at hcs
         exact absurd (hcs.1 ▸ hcc) (checked_head_noCall hk hck)
     | new => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
+    | newArray => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
     | @call _ post₁ post₁' rest₁ rest₁' _ _ hoff hpc _ hnu hr' =>
       simp only [List.cons_append, List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs

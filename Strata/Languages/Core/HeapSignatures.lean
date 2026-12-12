@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Program
+import Strata.DL.Lambda.LExprTraversal
 
 /-! # The heap API's public signatures
 
@@ -135,6 +136,30 @@ def publicApiDecls : List Decl :=
    tyDecl "FieldId", tyDecl "Locs"]
   ++ publicApiFuncs.map (.func · #[])
   ++ [.proc heapNewProc #[]]
+
+/-- The type names of the API's public signatures (`publicApiDecls`). -/
+def publicTypeNames : List String := publicApiDecls.filterMap fun d => match d with
+  | .type t _ => some t.name.name
+  | _ => none
+
+/-- The operation names of the API's public signatures (`publicApiDecls`): its functions,
+    `Ref.null` and `Ref.tag` among them, and `Heap.new`. -/
+def publicOpNames : List String :=
+  publicApiFuncs.map (·.name.name) ++ [heapNewProc.header.name.name]
+
+/-- The name of a type's constructor; empty for any other type. -/
+def tyName : LMonoTy → String | .tcons n _ => n | _ => ""
+
+/-- Explicit quantifier and lambda domains remain semantic when a checker erases
+    inferred annotations to compare a parsed declaration with a type-checked one. -/
+def binderDomains (e : Expression.Expr) : List (Option LMonoTy) :=
+  LExpr.Traversal.visitDFS .preorder (fun n => match n with
+    | .quant _ _ _ ty _ _ | .abs _ _ ty _ => [ty]
+    | _ => []) e
+
+/-- Whether a quantifier or lambda binds a heap or a value containing one. -/
+def bindsHeap (e : Expression.Expr) : Bool :=
+  (binderDomains e).any (fun ty => ty.any (·.mentionsTyCon [tyName heapTy]))
 
 end -- public section
 end Core.Heap

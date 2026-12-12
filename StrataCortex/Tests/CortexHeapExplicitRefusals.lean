@@ -25,15 +25,17 @@ open StrataTest.Util
 open StrataDDM (SourcedProgram)
 open Strata
 
+/-- The passes of the heap-API route before `HeapExplicit` (`heapApiLoweringPasses`). -/
+meta def heBefore : List Cortex.Pass :=
+  Cortex.heapApiLoweringPasses.takeWhile (·.name != Cortex.HeapExplicit.pass.name)
+
 /-- The input of `HeapExplicit` on the heap-API route for a Laurel program. -/
 meta def heInput (block : SourcedProgram) : IO (Option Cortex.UnorderedProgram) := do
   let laurelProgram ← translateLaurel block.program
   match Cortex.toCortex {} laurelProgram with
   | (none, _) => pure none
   | (some m, _) =>
-    match Cortex.runPasses (Cortex.Cleanup.pass :: Cortex.sharedFrontPasses false ++
-        [Cortex.internalNamesPass, Cortex.typeCheckPass, Cortex.LowerCompositesRef.pass,
-         Cortex.LowerCompositesRef.nullablePass, Cortex.ExposeRef.pass]) (.unordered m) with
+    match Cortex.runPasses (Cortex.Cleanup.pass :: heBefore) (.unordered m) with
     | .ok (.unordered Γ) => pure (some Γ)
     | _ => pure none
 

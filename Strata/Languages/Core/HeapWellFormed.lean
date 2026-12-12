@@ -400,10 +400,6 @@ private def procWF (info : HeapInfo) (p : Procedure) (md : MetaData Expression) 
         some (c.err .throughApi s!"the heap {x.name} is an out parameter; make it inout") else none)
     ++ (Decl.proc p .empty).ownExprs.flatMap c.observeAny ++ c.blockErrs p.body.statements
 
-/-- Whether a quantifier or lambda binds a heap or a value containing one. -/
-def bindsHeap (e : Expr) : Bool :=
-  (binderDomains e).any (fun ty => ty.any (·.mentionsTyCon [tyName heapTy]))
-
 /-- Does the attached axiom `e` of `f` (implicitly) range over heap values? An
     attached axiom is universal in every free formal it uses, so a free formal at a
     heap-mentioning type quantifies over heaps just as an explicit binder would. -/

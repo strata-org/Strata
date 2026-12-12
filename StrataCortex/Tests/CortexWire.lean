@@ -1381,6 +1381,12 @@ meta def allRefsAt (t : Lambda.LMonoTy) : IO Unit := do
 #guard_msgs in
 #eval allRefsAt .int
 
+/-- Core's type check of the Core program of the route `route`, with Core's heap API on for the
+route over the heap API (`Cortex.typeCheckHeapApi`), whose output is a client of it. -/
+meta def typeCheckAt (route : HeapRoute) (core : _root_.Core.Program) : Except String Unit :=
+  if route matches .heapApi then (Cortex.typeCheckHeapApi core).map fun _ => ()
+  else ((_root_.Core.typeCheck .quiet core).map fun _ => ()).mapError toString
+
 /-- The lowering to Core over `route` and Core's type check of `annotatedX` with the class `Box`,
 the constrained type `int32` and a function `same(c : t) : bool := c == c`: the signature of
 `same` in the Core program, and Core's type check. -/
@@ -1401,7 +1407,7 @@ meta def sameSigAt (t : Lambda.LMonoTy) (route : HeapRoute := .monolithic) : IO 
     for f in sames.filter (·.name.name == "same") do
       let ins := f.inputs.map fun (_, ty) => toString (Std.format ty)
       IO.println s!"same : {" → ".intercalate ins} → {Std.format f.output}"
-    match _root_.Core.typeCheck .quiet core with
+    match typeCheckAt route core with
     | .ok _ => IO.println "Core type checking succeeded."
     | .error e => IO.println s!"Core type checking failed: {e}"
 
@@ -1462,13 +1468,17 @@ meta def preAt (route : HeapRoute) : IO Unit := do
       preconditions := [{ expr := pre, md := default }], isRecursive := true }
   match toCoreProgram { m with functions := m.functions ++ [f] } (route := route) with
   | .error e => IO.println e
-  | .ok core => match _root_.Core.typeCheck .quiet core with
+  | .ok core => match typeCheckAt route core with
     | .ok _ => IO.println "Core type checking succeeded."
     | .error e => IO.println s!"Core type checking failed: {e}"
 
 -- The types in a function's preconditions are rewritten as those of its body, on the route over
--- the heap API (`ExposeRef`) as on the monolithic route.
-/-- info: Core type checking succeeded. -/
+-- the heap API (`ExposeRef`) as on the monolithic route. On the route over the heap API, the
+-- quantifier over `$AnyComposite` becomes one over `Ref` that no `Heap.allocated` guards, which
+-- Core's heap API refuses.
+/--
+info: Core type checking failed: heapWellFormed (guarded Ref quantifiers): declaration pos: the quantifier `forall o : Ref` is not guarded: guard o with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
+-/
 #guard_msgs in
 #eval preAt .heapApi
 
@@ -1476,8 +1486,8 @@ meta def preAt (route : HeapRoute) : IO Unit := do
 #guard_msgs in
 #eval preAt .monolithic
 
-/-- The lowering to Core over `route` of `annotatedX` with a function `Null() : int := 0`, named
-like the heap API's `Null`, a function `pos(n : int) : bool := true` whose precondition is
+/-- The lowering to Core over `route` of `annotatedX` with a function `Null() : int := 0`, a
+function `pos(n : int) : bool := true` whose precondition is
 `Null() == 0`, and a recursive function `down(n : int) : int := n` whose measure is `Null()`:
 the Core program's functions named `Null…`, the operators that the precondition and the measure
 call, and Core's type check. -/
@@ -1509,16 +1519,16 @@ meta def userNullCallsAt (route : HeapRoute) : IO Unit := do
     IO.println s!"functions {nulls}"
     IO.println s!"the precondition of pos calls {calls "pos" (·.preconditions.map (·.expr))}"
     IO.println s!"the measure of down calls {calls "down" (·.measure.toList)}"
-    match _root_.Core.typeCheck .quiet core with
+    match typeCheckAt route core with
     | .ok _ => IO.println "Core type checking succeeded."
     | .error e => IO.println s!"Core type checking failed: {e}"
 
--- On the route over the heap API, `ExposeRef` renames a function named like a function of the heap
--- API, and every call of it, those in another function's precondition and measure included.
+-- A function `Null` is no name of the heap API, whose null reference is `Ref.null`: it keeps its
+-- name on the route over the heap API, as on the monolithic route.
 /--
-info: functions [Null, Null$user]
-the precondition of pos calls [Null$user]
-the measure of down calls [Null$user]
+info: functions [Null]
+the precondition of pos calls [Null]
+the measure of down calls [Null]
 Core type checking succeeded.
 -/
 #guard_msgs in
@@ -1702,12 +1712,12 @@ meta def typeCheckHeapApi (p : Wire.Program) : IO Unit :=
   | .error e => IO.println s!"invalid Cortex program: {e}"
   | .ok m => match Cortex.toCoreProgramHeapApi m with
     | .error e => IO.println s!"Cortex lowering failed: {e}"
-    | .ok core => match Core.typeCheck .quiet core with
+    | .ok core => match Cortex.typeCheckHeapApi core with
       | .error e => IO.println s!"Core type checking failed: {e}"
       | .ok _ => IO.println "Core type checking succeeded."
 
 /-- An entry procedure that allocates and calls a procedure with a reference input: on the
-route over the heap API, the entry declares `$heap`, its arbitrary initial heap. -/
+route over the heap API, the entry takes `$heap` as an in-out parameter. -/
 meta def entryAllocates : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [] }],
     constrained := [],
@@ -1765,8 +1775,8 @@ Core type checking succeeded.
 #eval typeCheckBoth modifiesProgram
 
 /-- A procedure named like the field constant `Box.v` of the field `v` of `Box`, called by a
-procedure that writes that field: on the route over the heap API, `ExposeRef` renames the
-procedure and its call to `Box.v$user`, so the field constant keeps its name. -/
+procedure that writes that field: the route over the heap API refuses the program
+(`ExposeRef.refuseApiNames`), the monolithic route accepts it. -/
 meta def fieldNamedProc : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
     constrained := [],
@@ -1778,7 +1788,7 @@ meta def fieldNamedProc : Wire.Program :=
 
 /--
 info: Core type checking succeeded.
-Core type checking succeeded.
+Cortex lowering failed: ExposeRef: the program declares 'Box.v', a name of the heap API
 -/
 #guard_msgs in
 #eval typeCheckBoth fieldNamedProc
@@ -1787,10 +1797,10 @@ Core type checking succeeded.
 meta def nullPost : Wire.Postcondition :=
   { label := "e", cond := .op "Int.Ge" [.var "Null", .int 0], summary := none, source := at_ 97 }
 
-/-- Variables named like names of the route over the heap API: a parameter `Null`, which a
-postcondition reads, a parameter `Box.v`, like the field constant of the field `v` of `Box`, and a
-local `Box$Tag`, like the tag constant of `Box`. On that route `ExposeRef` renames each to the name
-followed by `$user`, with its uses, so none collides with the heap API's declarations. -/
+/-- Variables named like names of the route over the heap API: a parameter `Box.v`, like the field
+constant of the field `v` of `Box`, and a local `Box$Tag`, like the tag constant of `Box`, besides
+a parameter `Null`, which a postcondition reads. The route over the heap API refuses the program
+(`ExposeRef.refuseApiNames`), the monolithic route accepts it. -/
 meta def varNamedProcs : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
     constrained := [],
@@ -1802,13 +1812,14 @@ meta def varNamedProcs : Wire.Program :=
 
 /--
 info: Core type checking succeeded.
-Core type checking succeeded.
+Cortex lowering failed: ExposeRef: the program declares 'Box.v', a name of the heap API
 -/
 #guard_msgs in
 #eval typeCheckBoth varNamedProcs
 
-/-- A parameter `Null` of `p` and a local `Null$user` of `q`: on the route over the heap API,
-`ExposeRef` renames the parameter to `Null$user`, which gives no name twice in `p`. -/
+/-- A parameter `Null` of `p` and a local `Null$user` of `q`. Neither is a name of the heap API,
+whose null reference is `Ref.null`, so the route over the heap API, which refuses the heap API's
+names (`ExposeRef.apiNamesPass`), accepts both unchanged. -/
 meta def nullInTwoProcs : Wire.Program :=
   { composites := [], constrained := [],
     procedures := [
@@ -1877,7 +1888,11 @@ meta def globalRef (global : Bool) : Wire.Program :=
 -- `Box`, which the constraint of `Box` assumes allocated in the heap: the entry heap for the
 -- global, the heap before the `new` for the local. So the fresh `x` is not `gb` in both forms.
 /--
-info: fresh: ✅ pass
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+fresh: ✅ pass
+Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
 fresh: ✅ pass
 -/
 #guard_msgs in
@@ -2107,14 +2122,14 @@ bodiless, empty modifies clause: distinct: ✅ pass
     verifyNoop s!"transparent, {ms}" (allocAcrossCall m (some [])) false
     verifyNoop s!"bodiless, {ms}" (allocAcrossCall m none) false
 
--- The route over the heap API turns on cvc5's finite model finding for an executable named
--- `cvc5`, under a path too, and not for z3.
+-- The route over the heap API turns on cvc5's model-based quantifier instantiation for an
+-- executable named `cvc5`, under a path too, and not for z3.
 /-- The solver options `heapApiVerifyOptions` gives with the solver `s`. -/
 meta def heapApiSolverOptions (s : String) : Array (String × String) :=
   (heapApiVerifyOptions { Core.VerifyOptions.quiet with solver := s }).solverOptions
 
-#guard heapApiSolverOptions "cvc5" == #[("finite-model-find", "true")]
-#guard heapApiSolverOptions "/some/path/cvc5" == #[("finite-model-find", "true")]
+#guard heapApiSolverOptions "cvc5" == #[("mbqi", "true")]
+#guard heapApiSolverOptions "/some/path/cvc5" == #[("mbqi", "true")]
 #guard heapApiSolverOptions "z3" == #[]
 /-! ## Reserved names and early static checks
 
@@ -2550,7 +2565,7 @@ meta def boxNamesOn (c : String) : IO Unit :=
 -- `$Box..f` would read as box destructors. The route refuses the name before, in
 -- `reservedNamesPass`, since `$Box` is a reserved prefix.
 /--
-info: the program names the composite '$Box.x': composite names starting with '$Box$', '$Box.' or 'Array$Tag' are reserved, since their tags and field constants would be named like the boxes of dynamic values or the tags of arrays
+info: the program names the composite '$Box.x': composite names starting with '$Box$', '$Box.', 'Array$Tag' or 'Array$elems' are reserved, since their tags and field constants would be named like the boxes of dynamic values, the tags of arrays or their element fields
 -/
 #guard_msgs in
 #eval boxNamesOn "$Box.x"
@@ -2617,26 +2632,42 @@ meta def boxZero (preludes : List String) : Wire.Program :=
 /-- The outcome of each obligation of `p` on the route `route`, by symbolic execution. -/
 meta def verifyAt (route : HeapRoute) (p : Wire.Program) : IO Unit := do
   let m ← IO.ofExcept ((wireToCortex p).mapError (s!"invalid Cortex program: {·}"))
-  let core ← IO.ofExcept ((toCoreProgram m (route := route)).mapError (s!"lowering failed: {·}"))
+  let core ← IO.ofExcept ((if route matches .heapApi then toCoreProgramHeapApi m
+    else toCoreProgram m (route := route)).mapError (s!"lowering failed: {·}"))
   let opts := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
   let opts := if route matches .heapApi then heapApiVerifyOptions opts else opts
   let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
   for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 
 -- A program of a Java front end (the prelude `java`) relies on the JVM's default field values:
--- its `new` initializes `v` to `0`, which the monolithic and per-field routes prove; the heap API
--- states no read-over-write law, so the read after the initializing write is not proved there.
--- Without the prelude, `v` holds an arbitrary value.
+-- its `new` initializes `v` to `0`, which every route proves, the heap-API route from the
+-- definitions of Core's heap API. Without the prelude, `v` holds an arbitrary value.
 /--
 info: zero: ✅ pass
 zero: ✅ pass
-zero: ❌ fail
+Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+zero: ✅ pass
 zero: ❌ fail
 -/
 #guard_msgs in
 #eval do
   for r in [HeapRoute.monolithic, .perField, .heapApi] do verifyAt r (boxZero ["java"])
   verifyAt .monolithic (boxZero [])
+
+-- `verifyWireProgram`, the verification of `cortexWireVerifyBinary`, verifies the Core program of
+-- the route over the heap API with Core's heap API on (`wireRouteVerifyOptions`): a program that
+-- allocates a `Box` verifies on it.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+zero: ✅ pass
+-/
+#guard_msgs in
+#eval do
+  match ← verifyWireProgram (boxZero ["java"]) Core.VerifyOptions.quiet .heapApi with
+  | .ok rs => for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+  | .error e => IO.println e
 
 /-- A program with the class `Cell`, whose field `v` has the type `ty`, the constrained types
 `cs`, and a procedure that allocates a `Cell`, with the prelude `java`. -/
@@ -2666,8 +2697,9 @@ meta def cellInits (cs : List Constrained) (ty : Ty) : IO Unit := do
           if let .new _ _ inits _ := c then IO.println s!"inits: {inits.map (·.1.field)}"
 
 -- A field of a constrained type gets no Java default, which its constraint may exclude: `pos`
--- excludes `0`. It holds an arbitrary value of its type, and the `new` has no obligation on any
--- route.
+-- excludes `0`. It holds an arbitrary value of its type, and the `new` has no obligation of its
+-- own on any route; over the heap API, Core checks only its allocator's postconditions
+-- (`Heap.new_freshFor`, `Heap.new_mark`).
 /--
 info: inits: []
 -/
@@ -2675,7 +2707,9 @@ info: inits: []
 #eval cellInits [posTy] (.named "pos")
 
 /--
-info: done
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+done
 -/
 #guard_msgs in
 #eval do
@@ -2695,7 +2729,9 @@ info: inits: []
 #eval cellInits [boxNN] (.named "BoxNN")
 
 /--
-info: done
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+done
 -/
 #guard_msgs in
 #eval do
@@ -2712,8 +2748,8 @@ info: inits: [v]
 
 -- The Java prelude's testers `isNull` and `isNonNull` lower on every route; over the heap API
 -- they become comparisons with the null reference. The last check, on `next`, which the `new`
--- sets to the Java default `Null()`, is not proved on any route: it fails over the heap API and is
--- unknown on the monolithic and per-field routes.
+-- sets to the Java default `Null()`, is not proved on any route: it is unknown on every route,
+-- over the heap API too, where Core also checks its allocator's postconditions.
 /--
 info: isNull: ✅ pass
 null_check_115: ✅ pass
@@ -2723,13 +2759,70 @@ isNull: ✅ pass
 null_check_115: ✅ pass
 same: ✅ pass
 null_check_119: ❓ unknown
+Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
 isNull: ✅ pass
 null_check_115: ✅ pass
 same: ✅ pass
-null_check_119: ❌ fail
+null_check_119: ❓ unknown
 -/
 #guard_msgs in
 #eval do
   for r in [HeapRoute.monolithic, .perField, .heapApi] do verifyAt r nullableProgram
+
+/-- `main`, with an `int` input `x`, in a program with no class and no array type: its entry block,
+which a catch-all handler covers, asserts that `x` is `1` and then `false`. -/
+meta def handlerNoClasses : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "main", inputs := [{ name := "x", ty := .int }], outputs := [], throws := none,
+        requires := [], entry := true, source := at_ 460,
+        body := some { entry := "b0", handlers := [catchAll], blocks := [
+          blk "b0" [.assert "mustFail" (.eq (.var "x") (.int 1)) none (at_ 461),
+                    .assert "alsoFalse" (.bool false) none (at_ 462)] (.finish (at_ 463)),
+          blk "h" [] (.finish (at_ 464))] } }] }
+
+-- The handler's binder `e` is a value of `$Composite` that no class constrains; the route over the
+-- heap API assumes of it only that it is not `Ref.null`, so both assertions fail on every route.
+/--
+info:
+
+Obligation alsoFalse: failed!
+
+Result obtained during evaluation.
+mustFail: ❌ fail
+alsoFalse: ❌ fail
+mustFail: ❌ fail
+alsoFalse: ❌ fail
+-/
+#guard_msgs in
+#eval do
+  for r in [HeapRoute.monolithic, .heapApi] do verifyAt r handlerNoClasses
+
+/-- `main` reads the length of an empty array into a local of the constrained type `pos`
+(`posTy`), which the length violates, and then asserts `false`. -/
+meta def lengthIntoPos : Wire.Program :=
+  { composites := [], constrained := [posTy],
+    procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [],
+        entry := true, source := at_ 470,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "e" (.array (.bv 32)) none (at_ 471),
+                    .newArray "e" (.bv 32) (.int 0) (at_ 471),
+                    .init "y" (.named "pos") none (at_ 472), .arrayLength "y" (.var "e") (at_ 472),
+                    .assert "afterFalse" (.bool false) none (at_ 473)] (.finish (at_ 474))] } }] }
+
+-- The constraint of the target of an array length is asserted, not assumed: on the route over
+-- the heap API, the check of `pos` at `y` and the later `afterFalse` do not pass, as the
+-- interpreter fails the check. The solver does not refute them after `Heap.new`.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+negative-array-length: ✅ pass
+constraint_pos_0: ❓ unknown
+afterFalse: ❓ unknown
+-/
+#guard_msgs in
+#eval verifyAt .heapApi lengthIntoPos
 
 end Cortex.WireTest

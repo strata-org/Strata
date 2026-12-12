@@ -87,10 +87,10 @@ inductive IRCmd where
   a composite or an array type. -/
   | instanceOf (lhs : Core.Expression.Ident) (obj : Expr) (ty : Core.Expression.Ty) (md : MD)
   /-- Allocates an array of type `Array elemTy` with `len` elements, each an arbitrary value of
-  the erased element type, as a `new` sets a field it does not list. `elemTy` must be inhabited
-  (the relation's `ElemInhabited`). A negative `len` is a failed check. The Cortex interpreters
-  give each element the default value of `elemTy`'s base type, which for a constrained `elemTy` is
-  not its witness: such a run is not one of the relation's. -/
+  the erased element type that keeps the heap closed. `elemTy` must be inhabited (the relation's
+  `ElemInhabited`). A negative `len` is a failed check. The Cortex interpreters give each element
+  the default value of `elemTy`'s base type, which for a constrained `elemTy` is not its witness:
+  such a run is not one of the relation's. -/
   | newArray (lhs : Core.Expression.Ident) (elemTy : Core.Expression.Ty) (len : Expr) (md : MD)
   /-- Reads the element at `index`, an `int`. `elemTy` is the element type that the command
   reads the array at, the erased locations of the elements being those of `elemTy` (a covariant

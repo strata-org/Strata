@@ -1465,7 +1465,7 @@ carry the name of the tag the relation gives a new array of the element type
 (`Sem.arrayTagName`), and a type test against an array type tests that tag. -/
 
 meta def heapApiVocab (p : Wire.Program) : IO Unit :=
-  match Cortex.wireToCortex p >>= Cortex.LowerCompositesRef.run >>=
+  match Cortex.wireToCortex p >>= (Cortex.LowerCompositesRef.run · true) >>=
       (Cortex.ExposeRef.run <| Cortex.LowerCompositesRef.lowerNullable ·) with
   | .error e => IO.println s!"error: {e}"
   | .ok q => do
@@ -1483,8 +1483,8 @@ meta def heapApiVocab (p : Wire.Program) : IO Unit :=
 /--
 info: tag: [Array$Tag$c\i\n\t.)]
 expected: Array$Tag$c\i\n\t.)
-Array$int: !($composite == Null) && |Ref.tag|($composite) == |Array$Tag$c\\i\\n\\t.)|
-isInts := !(a == Null) && |Ref.tag|(a) == |Array$Tag$c\\i\\n\\t.)|
+Array$int: !($composite == |Ref.null|) && |Ref.tag|($composite) == |Array$Tag$c\\i\\n\\t.)|
+isInts := !(a == |Ref.null|) && |Ref.tag|(a) == |Array$Tag$c\\i\\n\\t.)|
 -/
 #guard_msgs in
 #eval heapApiVocab (program [entry "vocab" [

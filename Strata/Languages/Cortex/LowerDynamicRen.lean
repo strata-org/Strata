@@ -271,9 +271,11 @@ theorem renCon_tcon {n : String} (h : n ≠ a) : (LMonoTy.tcons n []).renCon a b
 theorem box_reserved : boxTy ∉ reservedSortNames ∧ dynamicTy ∉ reservedSortNames := by
   simp [reservedSortNames, boxTy, dynamicTy]
 
-/-- A name that starts neither with `$Box` nor with `Array$Tag$` reads back as itself. -/
+/-- A name that starts neither with `$Box`, nor with `Array$Tag$`, nor with `Array$elems$` reads
+back as itself. -/
 theorem boxOp_eq_self {n : String} (h : n.toList.take 4 ≠ "$Box".toList)
-    (h' : n.toList.take 10 ≠ "Array$Tag$".toList) : boxOp n = n := by
+    (h' : n.toList.take 10 ≠ "Array$Tag$".toList)
+    (h'' : n.toList.take 12 ≠ "Array$elems$".toList) : boxOp n = n := by
   have hp : ∀ p : String, (∀ t : List Char, (p.toList ++ t).take 4 = "$Box".toList) →
       p.isPrefixOf n = false := by
     intro p hp
@@ -285,7 +287,8 @@ theorem boxOp_eq_self {n : String} (h : n.toList.take 4 ≠ "$Box".toList)
     apply h
     rw [← ht]
     exact hp t
-  simp [boxOp, hp "$Box$" (fun t => by simp), hp "$Box.." (fun t => by simp), not_arrayTagName h']
+  simp [boxOp, hp "$Box$" (fun t => by simp), hp "$Box.." (fun t => by simp), not_arrayTagName h',
+    not_elemsName h'']
 
 /-- The renaming keeps the sort of references. -/
 theorem renCon_refTy : refTy.renCon boxTy dynamicTy = refTy := by
@@ -298,6 +301,11 @@ theorem renCon_compositeTy : compositeTy.renCon boxTy dynamicTy = compositeTy :=
 /-- The renaming keeps the sort of heaps. -/
 theorem renCon_heapTy : heapTy.renCon boxTy dynamicTy = heapTy := by
   simp [heapTy, LMonoTy.renCon_tcons, boxTy]
+
+/-- The renaming of the sort `Map int t` of the elements of an array. -/
+theorem renCon_elemMapTy :
+    (elemMapTy t).renCon boxTy dynamicTy = elemMapTy (t.renCon boxTy dynamicTy) := by
+  simp [elemMapTy, LMonoTy.renCon_tcons, boxTy, LMonoTy.int]
 
 /-- The renaming keeps the sort of tags. -/
 theorem renCon_tagTy : tagTy.renCon boxTy dynamicTy = tagTy := by
@@ -411,14 +419,28 @@ theorem renSig_refCompositeT : (refCompositeT x).renSig boxTy dynamicTy boxOp =
     refCompositeT (x.renSig boxTy dynamicTy boxOp) := by
   simp (disch := decide) [refCompositeT, boxOp_eq_self]
 
-/-- The renaming of `Array.elem(x)` at the element type `t`. -/
-theorem renSig_elemT : (elemT t x).renSig boxTy dynamicTy boxOp =
-    elemT (t.renCon boxTy dynamicTy) (x.renSig boxTy dynamicTy boxOp) := by
-  simp (disch := decide) [elemT, boxOp_eq_self]
+/-- The renaming of the element field `Array$elems$…` of the element type `t`. -/
+theorem renSig_elemsField : (elemsField t).renSig boxTy dynamicTy boxOp =
+    elemsField (t.renCon boxTy dynamicTy) := by
+  simp only [elemsField, LExpr.renSig, boxOp_elemsName, fieldTy, Option.map_some]
+  rw [← renCon_elemMapTy]; simp [LMonoTy.renCon_tcons, boxTy]
 
-/-- The renaming keeps `Array.length`. -/
-theorem renSig_lengthField : lengthField.renSig boxTy dynamicTy boxOp = lengthField := by
-  simp (disch := decide) [lengthField, LExpr.renSig, boxOp_eq_self]
+/-- The renaming of `m[i]` at the element type `t`. -/
+theorem renSig_selectT : (selectT t x y).renSig boxTy dynamicTy boxOp =
+    selectT (t.renCon boxTy dynamicTy) (x.renSig boxTy dynamicTy boxOp)
+      (y.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [selectT, renCon_elemMapTy, boxOp_eq_self]
+
+/-- The renaming of `m[i := v]` at the element type `t`. -/
+theorem renSig_updateT : (updateT t x y z).renSig boxTy dynamicTy boxOp =
+    updateT (t.renCon boxTy dynamicTy) (x.renSig boxTy dynamicTy boxOp)
+      (y.renSig boxTy dynamicTy boxOp) (z.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [updateT, renCon_elemMapTy, boxOp_eq_self]
+
+/-- The renaming of `Array$length(x)`. -/
+theorem renSig_lengthT : (lengthT x).renSig boxTy dynamicTy boxOp =
+    lengthT (x.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [lengthT, lengthName, boxOp_eq_self]
 
 /-- The renaming of the tag of the arrays of `t` is the tag of the arrays of `t` with `$Box` and
 `$Dynamic` exchanged. -/
@@ -440,7 +462,7 @@ theorem renSig_fieldConst {r : FieldRef} (h : boxOp (fieldConstName r) = fieldCo
   simp [fieldConst, LExpr.renSig, h]
 
 attribute [local simp] renSig_nullRef renSig_locsNoneT renSig_tagOfT renSig_refOfCompositeT renSig_refCompositeT
-  renSig_elemT renSig_lengthField renSig_arrayTagT
+  renSig_elemsField renSig_selectT renSig_updateT renSig_lengthT renSig_arrayTagT
   renSig_allocatedT renSig_growsT renSig_closedT renSig_onlyModifiesT renSig_locsMemT
   renSig_locsAtT renSig_locsObjectT renSig_fieldIdT renSig_readT renSig_writeT renSig_eq
 
@@ -1469,8 +1491,8 @@ theorem hasCon_readT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) (r : FieldR
 /-- A read of an element of a type that mentions no `$Dynamic` mentions no `$Dynamic`. -/
 theorem hasCon_elemReadT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     (elemReadT t).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, elemReadT, readT, elemT, apiCall, mkApp, apiVar, mkFvar, fieldTy, heapTy,
-    refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+  simp [LExpr.hasCon, elemReadT, elemAtT, selectT, readT, elemsField, elemMapTy, apiCall, mkApp,
+    apiVar, mkFvar, fieldTy, heapTy, refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 /-- A closed heap is related to a closed heap, when each field of the second context is one of
@@ -1496,7 +1518,8 @@ theorem heapClosed_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
       (bs' := [("$h", h'), ("$o", o'), ("$i", i')])
       (.cons ⟨rfl, hh⟩ (.cons ⟨rfl, ho⟩ (.cons ⟨rfl, hi⟩ .nil))) (hasCon_elemReadT hnd)
     rw [hw'] at hrel
-    simp only [elemReadT, renSig_readT, renSig_elemT, renSig_apiVar] at hrel
+    simp only [elemReadT, elemAtT, renSig_selectT, renSig_readT, renSig_elemsField, renSig_apiVar,
+      renCon_elemMapTy] at hrel
     rcases option_rel_cases hrel with ⟨-, h2⟩ | ⟨w, w₁, h1, h2, hw⟩
     · cases h2
     · cases h2

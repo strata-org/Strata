@@ -187,9 +187,8 @@ theorem opApp?_smaller {e : Expr} {op : Op} {args : List Expr}
   · cases h
 
 /-! The API's types live in `HeapSignatures` (`heapTy`, `refTy`, `locsTy`,
-    `fieldIdTy`, `fieldTyName`). -/
+    `fieldIdTy`, `fieldTyName`), with `tyName`, `binderDomains` and `bindsHeap`. -/
 
-def tyName : LMonoTy → String | .tcons n _ => n | _ => ""
 def isHeapTy (t : LMonoTy) : Bool := t == heapTy
 
 /-- The private allocation-table operations shared by the generated heap theory
@@ -305,13 +304,6 @@ def normDecl (d : Decl) : Decl :=
                                  axioms := f.axioms.map eraseLocs } md
   | .distinct n es md => .distinct n (es.map fun e => eraseLocs e.eraseTypes) md
   | d => d
-
-/-- Explicit quantifier and lambda domains remain semantic when a checker erases
-    inferred annotations to compare a parsed declaration with a type-checked one. -/
-def binderDomains (e : Expr) : List (Option LMonoTy) :=
-  LExpr.Traversal.visitDFS .preorder (fun n => match n with
-    | .quant _ _ _ ty _ _ | .abs _ _ ty _ => [ty]
-    | _ => []) e
 
 def matchesApiDecl (expected actual : Decl) : Bool :=
   normDecl expected == normDecl actual &&

@@ -384,7 +384,7 @@ theorem eval_growsT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {
     · exact ⟨_, rfl, hP0⟩
     · exact ⟨_, rfl, hP1⟩
 
-/-- `Heap.closed($heap)` holds in a store whose `$heap` holds a closed heap. -/
+/-- `$Heap.closed($heap)` holds in a store whose `$heap` holds a closed heap. -/
 theorem eval_closedT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {P : Store}
     {h : SemValue} (hP : P (ident heapVar) = some h) (hh : IsOfTy f h heapTy)
     (hc : HeapClosed Γ f h) :
@@ -393,7 +393,7 @@ theorem eval_closedT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) 
   have he : closedT (mkFvar heapVar) =
       (closedT (apiVar "$h")).substFvarsBy (apiRenameTo [("$h", heapVar)]) := (rfl)
   rw [he, eval_apiRenameTo (bs := [("$h", h)])]
-  · exact (hm.closed h hh).mpr hc
+  · exact hm.closed h hh hc
   · intro x ty hx
     simp only [closedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
       List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.mem_cons,

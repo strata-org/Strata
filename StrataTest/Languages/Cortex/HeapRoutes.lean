@@ -35,13 +35,13 @@ example : routeLoweringPasses .perField =
   rfl
 
 example : routeLoweringPasses .heapApi =
-    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
-      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
-      sharedFrontPasses false ++
-      [LowerCompositesRef.pass, LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
-        HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses, progTypedCheck,
-        InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
-        CopyAssignedInputs.pass] := by
+    reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
+      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
+      typeCheckPass :: sharedFrontPasses false ++
+      [LowerCompositesRef.heapApiPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
+        HeapExplicit.pass, HeapExplicit.heapInitFirst, HeapExplicit.dropArrayTypes,
+        heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass,
+        LowerDynamic.pass, Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
   rfl
 
 example : passes = Cleanup.pass :: routeLoweringPasses .monolithic := by

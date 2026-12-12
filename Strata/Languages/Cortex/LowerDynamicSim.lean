@@ -1669,7 +1669,7 @@ element types of the input. -/
 theorem elemTys_rel : ∀ t' ∈ elemTys Γ', t'.hasCon dynamicTy = false ∧
     t'.renCon boxTy dynamicTy ∈ elemTys Γ := by
   intro t' ht'
-  simp only [elemTys, List.mem_filterMap, Option.map_eq_some_iff] at ht' ⊢
+  simp only [elemTys, List.mem_eraseDups, List.mem_filterMap, Option.map_eq_some_iff] at ht' ⊢
   obtain ⟨a', ha', e', he', rfl⟩ := ht'
   have hd := hc.arrayTysL_dyn a' (mem_arrayTys.1 ha')
   obtain rfl := eq_arrayTy_of_arrayElem he'
@@ -1681,7 +1681,7 @@ theorem elemTys_rel : ∀ t' ∈ elemTys Γ', t'.hasCon dynamicTy = false ∧
 /-- The erased element types of the input are those of the output renamed back. -/
 theorem elemTys_back : ∀ t ∈ elemTys Γ, ∃ t' ∈ elemTys Γ', t = t'.renCon boxTy dynamicTy := by
   intro t ht
-  simp only [elemTys, List.mem_filterMap, Option.map_eq_some_iff] at ht ⊢
+  simp only [elemTys, List.mem_eraseDups, List.mem_filterMap, Option.map_eq_some_iff] at ht ⊢
   obtain ⟨a, ha, e, he, rfl⟩ := ht
   rw [mem_arrayTys, ← hc.arrayTysL_eq, List.mem_map] at ha
   obtain ⟨a', ha', rfl⟩ := ha
@@ -1983,7 +1983,7 @@ theorem checkedCmd_dynFree (vars : List (String × String)) {c : IRCmd} (hc : IR
     simp only [checkedCmd, List.mem_cons, List.mem_map] at hc₁
     rcases hc₁ with rfl | ⟨k, hk, rfl⟩
     · exact hc
-    · exact checkVar_dynFree hcs vars false x md k hk
+    · exact checkVar_dynFree hcs vars true x md k hk
   | instanceOfComponent x o a md =>
     simp only [checkedCmd, List.mem_cons, List.mem_map] at hc₁
     rcases hc₁ with rfl | ⟨k, hk, rfl⟩
@@ -2005,8 +2005,8 @@ theorem mangleStableAt_self (Γ : UnorderedProgram) (t : LMonoTy) :
 
 /-- `Bool.And`, `Bool.Or`, `Heap.allocated` and `$Ref.ofComposite` read back as themselves. -/
 theorem opsKept_boxOp : OpsKept boxOp :=
-  ⟨boxOp_eq_self (by decide) (by decide), boxOp_eq_self (by decide) (by decide),
-    boxOp_eq_self (by decide) (by decide), boxOp_eq_self (by decide) (by decide)⟩
+  ⟨boxOp_eq_self (by decide) (by decide) (by decide), boxOp_eq_self (by decide) (by decide) (by decide),
+    boxOp_eq_self (by decide) (by decide) (by decide), boxOp_eq_self (by decide) (by decide) (by decide)⟩
 
 namespace CtxRen
 
@@ -2229,29 +2229,32 @@ private theorem boolAnd_opExpr : (boolAndFunc (T := Core.CoreLParams)).opExpr =
 
 /-- The renaming keeps the read of the length of an array. -/
 theorem renSig_lengthReadT : lengthReadT.renSig boxTy dynamicTy boxOp = lengthReadT := by
-  simp [lengthReadT, renSig_readT, renSig_lengthField, renSig_apiVar, renCon_intTy]
+  simp [lengthReadT, renSig_lengthT, renSig_apiVar]
 
 /-- The renaming of a read of an element is the read at the renamed element type. -/
 theorem renSig_elemReadT (t : LMonoTy) :
     (elemReadT t).renSig boxTy dynamicTy boxOp = elemReadT (t.renCon boxTy dynamicTy) := by
-  simp [elemReadT, renSig_readT, renSig_elemT, renSig_apiVar]
+  simp [elemReadT, elemAtT, renSig_selectT, renSig_readT, renSig_elemsField, renSig_apiVar,
+    renCon_elemMapTy]
 
 /-- The renaming of a write of an element is the write at the renamed element type. -/
 theorem renSig_elemWriteT (t : LMonoTy) :
     (elemWriteT t).renSig boxTy dynamicTy boxOp = elemWriteT (t.renCon boxTy dynamicTy) := by
-  simp [elemWriteT, renSig_writeT, renSig_elemT, renSig_apiVar]
+  simp [elemWriteT, elemPutT, renSig_writeT, renSig_updateT, renSig_readT, renSig_elemsField,
+    renSig_apiVar, renCon_elemMapTy]
 
 /-- A write of an element of a type that mentions no `$Dynamic` mentions no `$Dynamic`. -/
 theorem hasCon_elemWriteT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     (elemWriteT t).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, elemWriteT, writeT, elemT, apiCall, mkApp, apiVar, mkFvar, fieldTy, heapTy,
-    refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+  simp [LExpr.hasCon, elemWriteT, elemPutT, writeT, readT, updateT, elemsField, elemMapTy, apiCall,
+    mkApp, apiVar, mkFvar, fieldTy, heapTy, refTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
+    LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 /-- The renaming keeps the check of the bounds of an index. -/
 theorem renSig_inBoundsT : inBoundsT.renSig boxTy dynamicTy boxOp = inBoundsT := by
   simp (disch := decide) [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkFvar, renSig_mkApp,
-    LExpr.renSig, renSig_readT, renSig_lengthField, renCon_intTy, renCon_boolTy,
+    LExpr.renSig, renSig_lengthT, renCon_intTy, renCon_boolTy,
     LMonoTy.renCon_arrow, boxOp_eq_self, LConst.renCon, boolAnd_opExpr]
 
 /-- The renaming keeps the check that a length is not negative. -/
@@ -2272,8 +2275,8 @@ theorem boundsEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     (hi : ValRen boxTy dynamicTy f.model.tcInterp i i') (md : MD) :
     EvRel (boundsEvents Γ f h a i md) (boundsEvents Γ' f' h' a' i' md) :=
   .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (ExprRel.of_fixed renSig_inBoundsT
-    (by simp [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkApp, mkFvar, readT, fieldTy,
-      lengthField, heapTy, refTy, LExpr.hasCon, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow,
+    (by simp [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkApp, mkFvar, lengthT,
+      lengthName, refTy, LExpr.hasCon, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow,
       LConst.hasCon, dynamicTy, boolAnd_opExpr]))) hf
     (BindsRen.store (.three readHeapVar readObjVar idxVar hh ha hi))⟩ .nil
 
@@ -2407,13 +2410,12 @@ theorem isNullV {v v' : SemValue} (hv : ValRen boxTy dynamicTy s.env.factory.mod
     (e := .eq Core.coreLoc (apiVar "$o") nullRef) (by decide)
   simpa [IsNullV, renSig_eq, renSig_apiVar, renSig_nullRef] using h
 
-omit hc in
 /-- **Allocation of an array under related states**: an allocation of the input has one of the
 output of a related value and a related heap, at the related element type and length. -/
 theorem newArr_ren {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {n n' : SemValue}
     (hn : ValRen boxTy dynamicTy s.env.factory.model.tcInterp n n') {v r h' : SemValue}
-    (h : NewArr s.env.factory s.heap (t'.renCon boxTy dynamicTy) n v r h') :
-    ∃ v₀ r₀ h₀', NewArr s'.env.factory s'.heap t' n' v₀ r₀ h₀' ∧
+    (h : NewArr Γ s.env.factory s.heap (t'.renCon boxTy dynamicTy) n v r h') :
+    ∃ v₀ r₀ h₀', NewArr Γ' s'.env.factory s'.heap t' n' v₀ r₀ h₀' ∧
       ValRen boxTy dynamicTy s.env.factory.model.tcInterp v v₀ ∧
       ValRen boxTy dynamicTy s.env.factory.model.tcInterp h' h₀' := by
   obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, n8⟩ := h
@@ -2445,9 +2447,9 @@ theorem newArr_ren {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {n n' : Sem
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1 (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using h₁)
   · exact (apiHolds_ren hab hf (.two "$h" "$h'" hh hh')
       (e := growsT (apiVar "$h") (apiVar "$h'")) (by decide)).1 (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using n5)
-  · exact (apiHolds_ren hab hf (.three "$h" "$h'" "$o" hh hh' hv)
-      (e := onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsObjectT (apiVar "$o"))) (by decide)).1
-      (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using n6)
+  · exact (apiHolds_ren hab hf (.two "$h" "$h'" hh hh')
+      (e := onlyModifiesT (apiVar "$h") (apiVar "$h'") locsNoneT) (by decide)).1
+      (by simpa [renSig_onlyModifiesT, renSig_locsNoneT, renSig_apiVar] using n6)
   · have e1 := apiEval_ren hab hf (.two "$h" "$o" hh' hv) (e := lengthReadT) (by decide)
     rw [renSig_lengthReadT, n7] at e1
     rcases option_rel_cases e1 with ⟨h1, -⟩ | ⟨w, w₁, h1, h2, hw⟩
@@ -2455,8 +2457,7 @@ theorem newArr_ren {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {n n' : Sem
     · cases h1
       rw [h2]
       exact congrArg some ((valRen_inj hw hn).1 rfl)
-  · exact (apiHolds_ren hab hf (.one "$h" hh') (e := closedT (apiVar "$h")) (by decide)).1
-      (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using n8)
+  · exact heapClosed_ren hf (fun _ _ hr => hc.findField' hr) hc.elemTys_rel hh' n8
 
 /-- An allocation of the input is simulated by the output's. -/
 theorem new_sim {x : Core.Expression.Ident} {ty : TypeName} {inits inits' : List (FieldRef × Expr)}
@@ -2620,7 +2621,7 @@ theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
     {σ₁ : Store} (h1 : LTy.toMonoType? ety = some t) (h2 : arrayTy t ∈ arrayTys Γ)
     (h3 : ElemInhabited Γ s.env.factory t)
     (h4 : Sem.ceval Γ s.env.factory s.env.store len = some n) (h5 : IsOfTy s.env.factory n .int)
-    (h6 : NewArr s.env.factory s.heap t n v r h')
+    (h6 : NewArr Γ s.env.factory s.heap t n v r h')
     (h7 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (h8 : UpdateState Core.Expression s.env.store x v σ₁) :
     ∃ s₁' evs', EvalIRCmd Γ' s' (.newArray x ety' len' md) s₁' evs' ∧
@@ -2628,7 +2629,7 @@ theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
       EvRel (negLenEvents Γ s.env.factory n md) evs' := by
   obtain ⟨t', rfl, rfl, ht⟩ := elemTy_rel hty htd h1
   obtain ⟨n', hn', hn⟩ := hc.ceval_some hs hl h4
-  obtain ⟨v₀, r₀, h₀', ha', hv, hh⟩ := newArr_ren hs ht hn h6
+  obtain ⟨v₀, r₀, h₀', ha', hv, hh⟩ := hc.newArr_ren hs ht hn h6
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hv h8
   exact ⟨_, _, .newArray rfl ((hc.arrayTy_mem ht).1 h2) (hc.elemInhabited_ren hs.fac ht h3) hn'
     ((isOfTy_ren hs.fac hn (t := .int) (by decide)).1 (by rwa [renCon_intTy])) ha'
@@ -3666,7 +3667,7 @@ theorem cmdGoal_newArray {s : CState} {x : Core.Expression.Ident} {ety : LTy} {l
     (h1 : LTy.toMonoType? ety = some t) (h2 : arrayTy t ∈ arrayTys Γ)
     (h3 : ElemInhabited Γ s.env.factory t)
     (h4 : Sem.ceval Γ s.env.factory s.env.store len = some n) (h5 : IsOfTy s.env.factory n .int)
-    (h6 : NewArr s.env.factory s.heap t n v r h')
+    (h6 : NewArr Γ s.env.factory s.heap t n v r h')
     (h7 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (h8 : UpdateState Core.Expression s.env.store x v σ₁) :
     CmdGoal Γ' s (.newArray x ety len md) { s with env := { s.env with store := σ₁ }, heap := h' }

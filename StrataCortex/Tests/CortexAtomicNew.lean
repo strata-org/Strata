@@ -35,10 +35,13 @@ meta def verifyAtomic (heapApi : Bool) (block : SourcedProgram) : IO Unit := do
       let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
       for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 
--- A `ref` cell of a class type, `NodeRef.contents : Node`, its writes folded into the `new`s.
--- Its assertion, a read after writes, is not proved: the heap API states no read-over-write law.
+-- A `ref` cell of a class type, `NodeRef.contents : Node`, its writes folded into the `new`s. Its
+-- assertion, a read after writes, is proved from the definitions of Core's heap API, which also
+-- checks its allocator's two postconditions (`Heap.new_freshFor`, `Heap.new_mark`).
 /--
-info: assert_4: ❌ fail
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_4: ✅ pass
 -/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
@@ -58,10 +61,12 @@ procedure refs()
 };
 #end
 
--- A write that follows another `new`: the `new` does not move past the allocation of the
--- inner object. The assertion, a read after writes, is not proved, as above.
+-- A write that follows other commands: the `new` moves down to it, past the allocation of the
+-- inner object. The assertion, a read after writes, is proved, as above.
 /--
-info: assert_4: ❌ fail
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_4: ✅ pass
 -/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
@@ -81,6 +86,10 @@ procedure late()
 
 -- A field that no write gives a value holds an arbitrary value of its type: a field of a class
 -- type an object of the class, which a read assumes. The read has no obligation.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+-/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
 composite Node { var v: int var next: Node }
@@ -132,7 +141,9 @@ procedure prepend(head0: Node)
 -- A list-prepend loop: the copy `h := n` is not folded into the `new`, whose initializer reads
 -- `h`, nor coalesced with it by the cleanup, so the program lowers over the heap API.
 /--
-info: $__cfgLoopElimAssert_entry_$loop_head$0_0: ✅ pass
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+$__cfgLoopElimAssert_entry_$loop_head$0_0: ✅ pass
 $__cfgLoopElimAssert_maintain_$loop_head$0_$loop_body$1_0: ✅ pass
 -/
 #guard_msgs in
@@ -155,6 +166,10 @@ procedure build(head: Node) returns (r: Node)
 #end
 
 -- A field written in both branches after its `new`, then read: the read has no obligation.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+-/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
 composite Node { var v: int var next: Node }
@@ -169,6 +184,10 @@ procedure br(m: Node, c: bool)
 #end
 
 -- A copy of a field that no write gives a value has no obligation.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+-/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
 composite Node { var v: int var next: Node }
@@ -201,9 +220,11 @@ procedure branches(c: bool)
 #end
 
 -- A map field read before it is written starts with an arbitrary value. The assertion reads the
--- field after its write and is not proved, as above.
+-- field after its write and is proved.
 /--
-info: assert_3: ❓ unknown
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_3: ✅ pass
 -/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;
@@ -298,9 +319,12 @@ procedure assumeBetween()
 };
 #end
 
--- The same over the heap API.
+-- The same over the heap API: the check of the first write stays before `assume false` and is
+-- not proved; the solver reports it unknown rather than failed.
 /--
-info: constraint_pos_0: ❌ fail
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+constraint_pos_0: ❓ unknown
 -/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;

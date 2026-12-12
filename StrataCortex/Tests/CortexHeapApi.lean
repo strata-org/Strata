@@ -10,8 +10,9 @@ meta import StrataLaurel.Tests.Util.TestLaurel
 # Cortex to Core over the heap API
 
 The route `Cortex.heapApiLoweringPasses` makes the heap explicit over the heap API
-(`HeapExplicit`) and keeps the API abstract: the Core program declares `Ref`, `Tag`, `Null`,
-`Ref.tag`, `Heap` and its operations, and `Heap.new`, unencoded.
+(`HeapExplicit`), and `ToCore` emits none of the declarations of the names Core's heap API
+installs, so that the Core program is a client of Core's heap API, which `heapApi` elaborates to
+its definitions; the axiomatic heap is the Core prelude `Cortex.heapApiAxiomaticPrelude`.
 -/
 
 open StrataTest.Util
@@ -28,8 +29,8 @@ meta def printHeapApiCore (block : SourcedProgram) : IO Unit := do
     match Cortex.toCoreProgramHeapApi m with
     | .error e => IO.println s!"lowering failed: {e}"
     | .ok core =>
-      IO.println (toString (Std.format core))
-      match Core.typeCheck .quiet core with
+      IO.println (toString (Cortex.formatHeapApi core))
+      match Cortex.typeCheckHeapApi core with
       | .ok _ => IO.println "type check: ok"
       | .error e => IO.println s!"type check: {e}"
 
@@ -42,7 +43,7 @@ meta def checkHeapApiCore (block : SourcedProgram) : IO Unit := do
     match Cortex.toCoreProgramHeapApi m with
     | .error e => IO.println s!"lowering failed: {e}"
     | .ok core =>
-      match Core.typeCheck .quiet core with
+      match Cortex.typeCheckHeapApi core with
       | .ok _ => IO.println "type check: ok"
       | .error e => IO.println s!"type check: {e}"
 
@@ -62,15 +63,25 @@ meta def verifyHeapApiCore (block : SourcedProgram) : IO Unit := do
       let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
       for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
 
+/-- The outcome of each obligation of the Core program of a Laurel program on the route over the
+heap API selected in `Cortex.toCoreProgram` (`route := .heapApi`), verified as by
+`verifyHeapApiCore`. -/
+meta def verifyRouteHeapApiCore (block : SourcedProgram) : IO Unit := do
+  let laurelProgram ← translateLaurel block.program
+  match Cortex.toCortex {} laurelProgram with
+  | (none, _) => IO.println "no Cortex program"
+  | (some m, _) =>
+    match Cortex.toCoreProgram m (route := .heapApi) with
+    | .error e => IO.println s!"lowering failed: {e}"
+    | .ok core =>
+      let opts := Cortex.heapApiVerifyOptions
+        { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+      let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
+      for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+
 /--
 info: program Core;
 
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
 datatype LaurelResolutionErrorPlaceholder {
   MkLaurelResolutionErrorPlaceholder()
 };
@@ -85,47 +96,35 @@ datatype $MapEntry (V : Type) {
   $MapPresent(value : V)
 };
 datatype NullableRef (T : Type) {
-  Null$user(),
+  Null(),
   NonNull(value : T)
 };
 datatype $Box {
   $NoBox()
 };
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
    {
   $Ref.composite(r)
 }
 function Node$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
 function Node.value () : Field int;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 procedure callAndHeap (inout $heap : Heap)
 spec {
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$new : Heap;
     var $heap$obj : Ref;
     goto $exnEntry;
   }
@@ -138,9 +137,7 @@ spec {
     goto $start;
   }
   $start: {
-    $heap$new := $heap;
-    call Heap.new(inout $heap$new, Node$Tag, out $c0);
-    $heap := $heap$new;
+    call Heap.new(inout $heap, Node$Tag, out $c0);
     $heap$obj := $c0;
     $heap := |Heap.write|($heap, $heap$obj, Node.value, 3);
     $heap$obj := $c0;
@@ -152,15 +149,6 @@ spec {
     return;
   }
 };
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
 
 type check: ok
 -/
@@ -183,12 +171,6 @@ procedure callAndHeap()
 /--
 info: program Core;
 
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
 datatype LaurelResolutionErrorPlaceholder {
   MkLaurelResolutionErrorPlaceholder()
 };
@@ -203,51 +185,39 @@ datatype $MapEntry (V : Type) {
   $MapPresent(value : V)
 };
 datatype NullableRef (T : Type) {
-  Null$user(),
+  Null(),
   NonNull(value : T)
 };
 datatype $Box {
   $NoBox()
 };
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
    {
   $Ref.composite(r)
 }
 function A$Tag () : Tag;
 function B$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
 function A.v () : Field int;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 axiom [Ref.tag_axiom_0]: !(A$Tag == B$Tag);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
 procedure dispatch (a : Ref, out r : int, inout $heap : Heap)
 spec {
-  free requires [requires_0]: a == Null || |Heap.allocated|($heap, a);
+  free requires [requires_0]: a == |Ref.null| || |Heap.allocated|($heap, a);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A_0]: !(a == Null) && (|Ref.tag|(a) == A$Tag || |Ref.tag|(a) == B$Tag) && |Heap.allocated|($heap, a);
+    assume [constraint_A_0]: !(a == |Ref.null|) && (|Ref.tag|(a) == A$Tag || |Ref.tag|(a) == B$Tag) && |Heap.allocated|($heap, a);
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$new : Heap;
     var $heap$obj : Ref;
     goto $exnEntry;
   }
@@ -271,13 +241,11 @@ spec {
     goto $dispatch_join$vd0;
   }
   $dispatch_test$vd3: {
-    $dispatchTest := !(a == Null) && |Ref.tag|(a) == B$Tag;
+    $dispatchTest := !(a == |Ref.null|) && |Ref.tag|(a) == B$Tag;
     branch ($dispatchTest) goto $dispatch$vd2 else goto $dispatch_default$vd1;
   }
   $start: {
-    $heap$new := $heap;
-    call Heap.new(inout $heap$new, B$Tag, out b);
-    $heap := $heap$new;
+    call Heap.new(inout $heap, B$Tag, out b);
     $heap$obj := b;
     $heap := |Heap.write|($heap, $heap$obj, A.v, 5);
     goto $dispatch_test$vd3;
@@ -291,12 +259,12 @@ spec {
 };
 procedure A$get (self : Ref, $heap : Heap, out r : int)
 spec {
-  free requires [requires_0]: self == Null || |Heap.allocated|($heap, self);
+  free requires [requires_0]: self == |Ref.null| || |Heap.allocated|($heap, self);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A_0]: !(self == Null) && (|Ref.tag|(self) == A$Tag || |Ref.tag|(self) == B$Tag) && |Heap.allocated|($heap, self);
+    assume [constraint_A_0]: !(self == |Ref.null|) && (|Ref.tag|(self) == A$Tag || |Ref.tag|(self) == B$Tag) && |Heap.allocated|($heap, self);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -318,12 +286,12 @@ spec {
 };
 procedure B$get (self : Ref, $heap : Heap, out r : int)
 spec {
-  free requires [requires_0]: self == Null || |Heap.allocated|($heap, self);
+  free requires [requires_0]: self == |Ref.null| || |Heap.allocated|($heap, self);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_B_0]: !(self == Null) && |Ref.tag|(self) == B$Tag && |Heap.allocated|($heap, self);
+    assume [constraint_B_0]: !(self == |Ref.null|) && |Ref.tag|(self) == B$Tag && |Heap.allocated|($heap, self);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -343,15 +311,6 @@ spec {
     return;
   }
 };
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
 
 type check: ok
 -/
@@ -376,101 +335,9 @@ procedure dispatch(a: A) returns (r: int)
 };
 #end
 
--- A class named like the heap API's `Tag` is renamed (`Tag$user`), and a type test is false of
--- `Null`: it tests `!(o == Null)` and the tag.
+-- A class named like the heap API's `Tag` is refused.
 /--
-info: program Core;
-
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
-datatype LaurelResolutionErrorPlaceholder {
-  MkLaurelResolutionErrorPlaceholder()
-};
-datatype Float64IsNotSupportedYet {
-  MkFloat64IsNotSupportedYet()
-};
-datatype LaurelUnit {
-  MkLaurelUnit()
-};
-datatype $MapEntry (V : Type) {
-  $MapAbsent(),
-  $MapPresent(value : V)
-};
-datatype NullableRef (T : Type) {
-  Null$user(),
-  NonNull(value : T)
-};
-datatype $Box {
-  $NoBox()
-};
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
-   {
-  $Ref.composite(r)
-}
-function Tag$user$Tag () : Tag;
-function TaggedBox$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
-axiom [Ref.tag_axiom_0]: !(Tag$user$Tag == TaggedBox$Tag);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
-procedure isTagged (a : Ref, $heap : Heap, out r : bool)
-spec {
-  free requires [requires_0]: a == Null || |Heap.allocated|($heap, a);
-  free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
-  } cfg $cteEntry {
-  $cteEntry: {
-    assume [constraint_Tag$user_0]: !(a == Null) && (|Ref.tag|(a) == Tag$user$Tag || |Ref.tag|(a) == TaggedBox$Tag) && |Heap.allocated|($heap, a);
-    goto $heap$entry;
-  }
-  $heap$entry: {
-    goto $exnEntry;
-  }
-  $exnEntry: {
-    goto $entry;
-  }
-  $entry: {
-    goto $start;
-  }
-  $start: {
-    r := !(a == Null) && |Ref.tag|(a) == TaggedBox$Tag;
-    goto $return;
-  }
-  $return: {
-    return;
-  }
-};
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
-
-type check: ok
+info: lowering failed: ExposeRef: the program declares 'Tag', a name of the heap API
 -/
 #guard_msgs in
 #eval printHeapApiCore <|
@@ -491,12 +358,6 @@ procedure isTagged(a: Tag) returns (r: bool)
 /--
 info: program Core;
 
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
 datatype LaurelResolutionErrorPlaceholder {
   MkLaurelResolutionErrorPlaceholder()
 };
@@ -511,45 +372,34 @@ datatype $MapEntry (V : Type) {
   $MapPresent(value : V)
 };
 datatype NullableRef (T : Type) {
-  Null$user(),
+  Null(),
   NonNull(value : T)
 };
 datatype $Box {
   $NoBox()
 };
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
    {
   $Ref.composite(r)
 }
 function Cell$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
 function Cell.v () : Field int;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 procedure setNeg (c : Ref, inout $heap : Heap)
 spec {
-  free requires [requires_0]: c == Null || |Heap.allocated|($heap, c);
+  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Cell_0]: !(c == Null) && |Ref.tag|(c) == Cell$Tag && |Heap.allocated|($heap, c);
+    assume [constraint_Cell_0]: !(c == |Ref.null|) && |Ref.tag|(c) == Cell$Tag && |Heap.allocated|($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -572,15 +422,6 @@ spec {
     return;
   }
 };
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
 
 type check: ok
 -/
@@ -604,12 +445,6 @@ procedure setNeg(c: Cell)
 /--
 info: program Core;
 
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
 datatype LaurelResolutionErrorPlaceholder {
   MkLaurelResolutionErrorPlaceholder()
 };
@@ -624,49 +459,37 @@ datatype $MapEntry (V : Type) {
   $MapPresent(value : V)
 };
 datatype NullableRef (T : Type) {
-  Null$user(),
+  Null(),
   NonNull(value : T)
 };
 datatype $Box {
   $NoBox()
 };
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
    {
   $Ref.composite(r)
 }
 function Node$Tag () : Tag;
 function Cell$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
 function Cell.v () : Field int;
 function Cell.n () : Field Ref;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
+function $Heap.closed (h : Heap) : bool {
+  forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.read|(h, o, Cell.n) == |Ref.null| || |Heap.allocated|(h, |Heap.read|(h, o, Cell.n))
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 axiom [Ref.tag_axiom_0]: !(Node$Tag == Cell$Tag);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
-axiom [Cell.n_axiom_0]: forall h : Heap :: forall o : Ref :: Heap.closed(h) ==> |Heap.read|(h, o, Cell.n) == Null || |Heap.allocated|(h, |Heap.read|(h, o, Cell.n));
 procedure readBoth (c : Ref, $heap : Heap, out y : int)
 spec {
-  free requires [requires_0]: c == Null || |Heap.allocated|($heap, c);
+  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Cell_0]: !(c == Null) && |Ref.tag|(c) == Cell$Tag && |Heap.allocated|($heap, c);
+    assume [constraint_Cell_0]: !(c == |Ref.null|) && |Ref.tag|(c) == Cell$Tag && |Heap.allocated|($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
@@ -687,9 +510,9 @@ spec {
     assume [constraint_nat_1]: int.ge($c0, 0);
     y := $c0;
     $heap$obj := c;
-    assume [allocated]: |Heap.read|($heap, $heap$obj, Cell.n) == Null || |Heap.allocated|($heap, |Heap.read|($heap, $heap$obj, Cell.n));
+    assume [allocated]: |Heap.read|($heap, $heap$obj, Cell.n) == |Ref.null| || |Heap.allocated|($heap, |Heap.read|($heap, $heap$obj, Cell.n));
     m := |Heap.read|($heap, $heap$obj, Cell.n);
-    assume [constraint_Node_2]: !(m == Null) && |Ref.tag|(m) == Node$Tag && |Heap.allocated|($heap, m);
+    assume [constraint_Node_2]: !(m == |Ref.null|) && |Ref.tag|(m) == Node$Tag && |Heap.allocated|($heap, m);
     goto $return;
   }
   $return: {
@@ -697,15 +520,6 @@ spec {
     return;
   }
 };
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
 
 type check: ok
 -/
@@ -730,12 +544,6 @@ procedure readBoth(c: Cell) returns (y: nat)
 /--
 info: program Core;
 
-type Ref;
-type Tag;
-type Heap;
-type Field (T : Type);
-type FieldId;
-type Locs;
 datatype LaurelResolutionErrorPlaceholder {
   MkLaurelResolutionErrorPlaceholder()
 };
@@ -750,49 +558,37 @@ datatype $MapEntry (V : Type) {
   $MapPresent(value : V)
 };
 datatype NullableRef (T : Type) {
-  Null$user(),
+  Null(),
   NonNull(value : T)
 };
 datatype $Box {
   $NoBox()
 };
-function Null () : Ref;
-function $Ref.composite (r : Ref) : Ref;
-function $Ref.value (r : Ref) : Ref requires !(r == Null);
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
    {
   $Ref.composite(r)
 }
 function Node$Tag () : Tag;
-function |Ref.tag| (o : Ref) : Tag;
-function |Field.id|<T> (f : Field T) : FieldId;
-function |Heap.read|<T> (h : Heap, o : Ref, f : Field T) : T;
-function |Heap.write|<T> (h : Heap, o : Ref, f : Field T, v : T) : Heap;
-function |Heap.allocated| (h : Heap, o : Ref) : bool;
-function Heap.closed (h : Heap) : bool;
-function |Heap.grows| (h0 : Heap, h1 : Heap) : bool;
-function |Heap.onlyModifies| (h0 : Heap, h1 : Heap, L : Locs) : bool;
-function |Locs.mem| (L : Locs, o : Ref, k : FieldId) : bool;
-function |Locs.none| () : Locs;
-function |Locs.at| (p : Ref, k : FieldId) : Locs;
-function |Locs.object| (p : Ref) : Locs;
 function Node.k () : Field int;
-axiom [$Ref.composite_axiom_0]: forall r : Ref :: !(r == Null) ==> $Ref.composite(r) == r;
-axiom [$Ref.composite_axiom_1]: forall r : Ref :: !($Ref.composite(r) == Null);
-axiom [Heap.allocated_axiom_0]: forall h : Heap ::  { |Heap.allocated|(h, Null) }
-  !(|Heap.allocated|(h, Null));
-axiom [Heap.grows_axiom_0]: forall h0 : Heap :: forall h1 : Heap :: forall o : Ref :: |Heap.grows|(h0, h1) ==> |Heap.allocated|(h0, o) ==> |Heap.allocated|(h1, o);
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 procedure fresh (c : Ref, inout g : int, inout $heap : Heap)
 spec {
-  free requires [requires_0]: c == Null || |Heap.allocated|($heap, c);
+  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
-  free ensures [Heap.closed]: Heap.closed($heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Node_0]: !(c == Null) && |Ref.tag|(c) == Node$Tag && |Heap.allocated|($heap, c);
+    assume [constraint_Node_0]: !(c == |Ref.null|) && |Ref.tag|(c) == Node$Tag && |Heap.allocated|($heap, c);
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$new : Heap;
     var $heap$obj : Ref;
     goto $exnEntry;
   }
@@ -805,9 +601,7 @@ spec {
   }
   $start: {
     g := 1;
-    $heap$new := $heap;
-    call Heap.new(inout $heap$new, Node$Tag, out $c0);
-    $heap := $heap$new;
+    call Heap.new(inout $heap, Node$Tag, out $c0);
     $heap$obj := $c0;
     assert [assert_1]: g == 1;
     assert [assert_2]: !($c0 == c);
@@ -817,15 +611,6 @@ spec {
     return;
   }
 };
-procedure Heap.new (inout h : Heap, t : Tag, out r : Ref)
-spec {
-  free ensures [Heap.new_fresh]: !(|Heap.allocated|(old h, r));
-  free ensures [Heap.new_allocated]: |Heap.allocated|(h, r);
-  free ensures [Heap.new_tag]: |Ref.tag|(r) == t;
-  free ensures [Heap.new_exactly]: forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(old h, o) || o == r;
-  free ensures [Heap.new_grows]: |Heap.grows|(old h, h);
-  free ensures [Heap.new_noField]: |Heap.onlyModifies|(old h, h, |Locs.none|);
-  } ;
 
 type check: ok
 -/
@@ -850,11 +635,39 @@ procedure fresh(c: Node)
 -- The Core program of `fresh` verifies: the allocation keeps `g`, the new object is not `c`, and
 -- the check that the local `a`, declared without a value, is set before it is read passes.
 /--
-info: assert_1: ✅ pass
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_1: ✅ pass
 assert_2: ✅ pass
 -/
 #guard_msgs in
 #eval verifyHeapApiCore <|
+#strata
+program Laurel;
+var g: int := 0
+var h: int := 0
+composite Node { var k: int }
+procedure fresh(c: Node)
+  opaque
+  modifies *
+{
+    g := 1;
+    var a: Node := new Node;
+    assert g == 1;
+    assert !(a == c)
+};
+#end
+
+-- `Cortex.toCoreProgram` with `route := .heapApi` emits a client of Core's heap API, as
+-- `toCoreProgramHeapApi`: a program that allocates verifies with `heapApiVerifyOptions`.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_1: ✅ pass
+assert_2: ✅ pass
+-/
+#guard_msgs in
+#eval verifyRouteHeapApiCore <|
 #strata
 program Laurel;
 var g: int := 0
@@ -897,9 +710,10 @@ procedure lie(c: Node)
 };
 #end
 
--- A datatype named like the heap API's `Locs` is renamed to `Locs$user`, and so are its
--- destructors, so that their uses name the renamed datatype's destructors.
-/-- info: type check: ok -/
+-- A datatype named like the heap API's `Locs` is refused.
+/--
+info: lowering failed: ExposeRef: the program declares 'Locs', a name of the heap API
+-/
 #guard_msgs in
 #eval checkHeapApiCore <|
 #strata
@@ -913,9 +727,10 @@ procedure useLocs()
 };
 #end
 
--- A generic datatype named like the heap API's `Field` is renamed to `Field$user`, at its uses
--- with type arguments too.
-/-- info: type check: ok -/
+-- A generic datatype named like the heap API's `Field` is refused.
+/--
+info: lowering failed: ExposeRef: the program declares 'Field', a name of the heap API
+-/
 #guard_msgs in
 #eval checkHeapApiCore <|
 #strata
@@ -932,7 +747,9 @@ procedure useField()
 -- A call of a throwing callee assigns its targets only on a normal return: in the handler `y`
 -- and `w` keep their values, so both assertions hold.
 /--
-info: assert_11: ✅ pass
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+assert_11: ✅ pass
 assert_22: ✅ pass
 -/
 #guard_msgs in
@@ -957,5 +774,241 @@ procedure main()
     var w: int := 0;
     var z: int := 5;
     try { z := P(w) } catch err { assert w == 0 && z == 5 }
+};
+#end
+
+-- An array on the route: its allocation is a call of `Heap.new` with the tag of its array type
+-- and the assumption of its length (`Array$length`), and the elements of an element type are
+-- one field of maps from indices (`Array$elems$…`).
+/--
+info: program Core;
+
+datatype LaurelResolutionErrorPlaceholder {
+  MkLaurelResolutionErrorPlaceholder()
+};
+datatype Float64IsNotSupportedYet {
+  MkFloat64IsNotSupportedYet()
+};
+datatype LaurelUnit {
+  MkLaurelUnit()
+};
+datatype $MapEntry (V : Type) {
+  $MapAbsent(),
+  $MapPresent(value : V)
+};
+datatype NullableRef (T : Type) {
+  Null(),
+  NonNull(value : T)
+};
+datatype $Box {
+  $NoBox()
+};
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
+   {
+  $Ref.composite(r)
+}
+function |Array$Tag$c\\i\\n\\t.)| () : Tag;
+function Array$length (o : Ref) : int;
+function |Array$elems$c\\i\\n\\t.)| () : Field (Map int int);
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
+procedure arr (inout $heap : Heap)
+spec {
+  free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
+  } cfg $cteEntry {
+  $cteEntry: {
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    var $heap$len : int;
+    var $heap$obj : Ref;
+    var $heap$idx : int;
+    var $heap$val : int;
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    var $c0 : Ref;
+    var $c1 : int;
+    var $c3 : int;
+    goto $start;
+  }
+  $start: {
+    $heap$len := 3;
+    assert [|negative-array-length|]: int.le(0, $heap$len);
+    call Heap.new(inout $heap, |Array$Tag$c\\i\\n\\t.)|, out $c0);
+    assume [length]: Array$length($c0) == $heap$len;
+    assume [Heap.closed]: $Heap.closed($heap);
+    $heap$obj := $c0;
+    assume [|Heap.elem_c\\i\\n\\t.)|]: true;
+    $heap$idx := 1;
+    assert [|index-out-of-range|]: int.le(0, $heap$idx) && int.lt($heap$idx, Array$length($heap$obj));
+    $heap$val := 7;
+    $heap := |Heap.write|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|, (|Heap.read|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|))[$heap$idx := $heap$val]);
+    $heap$obj := $c0;
+    assume [|Heap.elem_c\\i\\n\\t.)|]: true;
+    $heap$idx := 1;
+    assert [|index-out-of-range|]: int.le(0, $heap$idx) && int.lt($heap$idx, Array$length($heap$obj));
+    $c1 := (|Heap.read|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|))[$heap$idx];
+    assert [assert_2]: $c1 == 7;
+    $heap$obj := $c0;
+    $c3 := Array$length($heap$obj);
+    assert [assert_4]: $c3 == 3;
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+
+type check: ok
+-/
+#guard_msgs in
+#eval printHeapApiCore <|
+#strata
+program Laurel;
+procedure arr()
+  opaque
+  modifies *
+{
+    var a: Array<int> := new Array<int>(3);
+    a[1] := 7;
+    assert a[1] == 7;
+    assert a#length() == 3
+};
+#end
+
+-- The Core program of `arrv` verifies the index checks, the element written and the length.
+-- The element not written is unknown, as a new array's elements are arbitrary.
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+negative-array-length: ✅ pass
+index-out-of-range: ✅ pass
+index-out-of-range: ✅ pass
+assert_2: ✅ pass
+assert_4: ✅ pass
+index-out-of-range: ✅ pass
+assert_6: ❓ unknown
+-/
+#guard_msgs in
+#eval verifyHeapApiCore <|
+#strata
+program Laurel;
+procedure arrv()
+  opaque
+  modifies *
+{
+    var a: Array<int> := new Array<int>(3);
+    a[1] := 7;
+    assert a[1] == 7;
+    assert a#length() == 3;
+    assert a[0] == 0
+};
+#end
+
+-- Arrays of two classes erase to one element type, `Ref`: the program declares one field constant
+-- `Array$elems$…` for it, so it type checks and its assertion holds.
+/--
+info: type check: ok
+-/
+#guard_msgs in
+#eval checkHeapApiCore <|
+#strata
+program Laurel;
+composite A { var x: int }
+composite B { var y: int }
+procedure p()
+  opaque
+  modifies *
+{
+  var a: Array<A> := new Array<A>(1);
+  var b: Array<B> := new Array<B>(1);
+  assert a#length() == 1
+};
+#end
+
+/--
+info: Heap.new_freshFor: ✅ pass
+Heap.new_mark: ✅ pass
+negative-array-length: ✅ pass
+negative-array-length: ✅ pass
+assert_3: ✅ pass
+-/
+#guard_msgs in
+#eval verifyHeapApiCore <|
+#strata
+program Laurel;
+composite A { var x: int }
+composite B { var y: int }
+procedure p()
+  opaque
+  modifies *
+{
+  var a: Array<A> := new Array<A>(1);
+  var b: Array<B> := new Array<B>(1);
+  assert a#length() == 1
+};
+#end
+
+-- The exception that `fetchRecord` throws is a value of `$Composite`: the postcondition
+-- `composite_$exc` states only that it is not `Ref.null`, not that it has the tag of
+-- `NotFoundException`, as the relation gives it no tag of the program. So the catch clause may not
+-- catch it, and the check that no exception escapes fails.
+/--
+info: uncaught_exception: ❌ fail
+-/
+#guard_msgs in
+#eval verifyHeapApiCore <|
+#strata
+program Laurel;
+composite NotFoundException {}
+procedure fetchRecord(id: int) returns (result: int) throws (e: NotFoundException);
+procedure loadUser(id: int)
+  returns (result: int)
+  opaque
+{
+  try {
+    result := fetchRecord(id)
+  } catch caught when caught is NotFoundException {
+    result := 0
+  }
+};
+#end
+
+-- The axiomatic prelude declares Core's heap API without bodies, `Heap.new` with the six
+-- postconditions of `HeapExplicit.heapNewEnsures`, and the two axioms.
+#guard (Cortex.heapApiAxiomaticPrelude.filterMap fun d => match d with
+  | .proc p _ => some p.spec.postconditions.length
+  | _ => none) == [6]
+#guard (Cortex.heapApiAxiomaticPrelude.filterMap fun d => match d with
+  | .ax a _ => some a.name
+  | _ => none) == ["Heap.nullNotAllocated", "Heap.growsKeepsAllocated"]
+
+-- A quantifier over a class type is refused on the route over the heap API: it ranges over `Ref`
+-- without a `Heap.allocated` guard, which Core's heap API requires of a quantifier over `Ref`.
+/--
+info: type check: heapWellFormed (guarded Ref quantifiers): procedure q: the quantifier `forall y : Ref` is not guarded: guard y with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
+-/
+#guard_msgs in
+#eval checkHeapApiCore <|
+#strata
+program Laurel;
+composite Node { var value: int }
+procedure q(x: Node)
+  opaque
+  modifies *
+{
+  var b: bool := forall(y: Node) => true;
+  assert b
 };
 #end

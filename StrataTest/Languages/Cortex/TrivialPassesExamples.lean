@@ -73,12 +73,18 @@ theorem internalNamesPass_premises (params : Core.Logic.InitEnvWFParams) :
       intro h
       obtain ⟨u, hu⟩ := String.startsWith_string_iff.1 h
       simp at hu
+    have hR : "g".startsWith "$Ref.composite" = false := by
+      rw [Bool.eq_false_iff]
+      intro h
+      obtain ⟨u, hu⟩ := String.startsWith_string_iff.1 h
+      simp at hu
     have hin : LowerCompositesRef.isInternalName "g" = false := by
       unfold LowerCompositesRef.isInternalName
-      rw [hpre LowerComposites.compositeTy, hpre LowerComposites.typeTagTy, hT]
+      rw [hpre LowerComposites.compositeTy, hpre LowerComposites.typeTagTy, hT,
+        show "g".startsWith LowerCompositesRef.refCompositeName = false from hR]
       simp [LowerCompositesRef.refTy, LowerCompositesRef.tagTy, LowerCompositesRef.nullName,
         LowerCompositesRef.compositeTagName, LowerCompositesRef.refOfCompositeName,
-        LowerCompositesRef.refCompositeName, LowerCompositesRef.refValueName,
+        LowerCompositesRef.refValueName,
         LowerComposites.compositeTy, LowerComposites.compositeCtor, LowerComposites.typeTagTy]
     simp [internalNamesPass, Pass.onUnordered, LowerCompositesRef.refuseInternalNames, hd, hdo, hu,
       huo, hin]

@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsProc
+public import Strata.Languages.Cortex.HeapExplicitNewArray
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
@@ -56,126 +56,6 @@ and the predicate of a constrained type of `Γ` names none once erased. -/
     ExprOffHeap (eraseExpr Γ e) → ExprHeapRead (eraseExpr Γ p)) ∧
   ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
     ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p)
-
-/-- The free variables of an expression with variables substituted are its own, which the
-substitution leaves, or those of the substituted expressions. -/
-theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) :
-    ∀ x ∈ (substFvars σ e).freeVars, (x ∈ e.freeVars ∧ σ.lookup x.1.name = none) ∨
-      ∃ p ∈ σ, x ∈ p.2.freeVars := by
-  induction e with
-  | fvar m n ty =>
-    intro x hx
-    simp only [substFvars, mapExpr] at hx
-    split at hx
-    · rename_i e' he'
-      obtain ⟨p, hp, he⟩ : ∃ p ∈ σ, p.2 = e' := by
-        clear hx
-        induction σ with
-        | nil => simp [List.lookup] at he'
-        | cons q σ ih =>
-          simp only [List.lookup] at he'
-          split at he'
-          · exact ⟨q, .head _, Option.some.inj he'⟩
-          · obtain ⟨p, hp, he⟩ := ih he'
-            exact ⟨p, .tail _ hp, he⟩
-      exact .inr ⟨p, hp, he ▸ hx⟩
-    · rename_i hn
-      simp only [LExpr.freeVars, List.mem_singleton] at hx
-      subst hx
-      exact .inl ⟨by simp [LExpr.freeVars], hn⟩
-  | abs m n ty b ih =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars] at hx ⊢
-    exact ih x hx
-  | quant m k n ty tr b iht ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iht x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | app m a b iha ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | ite m c t e ihc iht ihe =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with (hx | hx) | hx
-    · exact (ihc x hx).imp (fun h => ⟨.inl (.inl h.1), h.2⟩) id
-    · exact (iht x hx).imp (fun h => ⟨.inl (.inr h.1), h.2⟩) id
-    · exact (ihe x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | eq m a b iha ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | const | op | bvar =>
-    intro x hx
-    simp only [substFvars, mapExpr] at hx
-    simp [LExpr.freeVars] at hx
-
-/-- Each atom of the predicate of a constrained type is the constraint of a constrained type with
-its binder replaced by the expression. -/
-theorem atomsFuel_mem (cs : List ConstrainedDecl) (e : Expr) :
-    ∀ (fuel : Nat) (name : String), ∀ a ∈ atomsFuel cs name e fuel,
-      ∃ c ∈ cs, a.2 = substFvars [(c.binder.name, e)] c.constraint := by
-  intro fuel
-  induction fuel with
-  | zero => intro name a ha; simp [atomsFuel] at ha
-  | succ k ih =>
-    intro name a ha
-    simp only [atomsFuel] at ha
-    split at ha
-    · cases ha
-    · rename_i c hc
-      have hcm := List.mem_of_find?_eq_some hc
-      rcases List.mem_append.mp ha with ha | ha
-      · cases hb : conTyName? c.base with
-        | none => simp [hb] at ha
-        | some b => simp only [hb, Option.map_some, Option.getD_some] at ha; exact ih b a ha
-      · simp only [List.mem_singleton] at ha
-        exact ⟨c, hcm, by rw [ha]⟩
-
-/-- The free variables of a conjunction are those of its conjuncts. -/
-theorem conjoin_freeVars : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
-    ∀ x ∈ p.freeVars, ∃ e ∈ es, x ∈ e.freeVars
-  | [], _, h => by cases h
-  | e :: es, p, h => by
-    simp only [conjoin, Option.some.injEq] at h
-    subst h
-    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ (l.foldl mkAnd acc).freeVars,
-        x ∈ acc.freeVars ∨ ∃ e ∈ l, x ∈ e.freeVars := by
-      intro acc l
-      induction l generalizing acc with
-      | nil => intro x hx; exact .inl hx
-      | cons a l ih =>
-        intro x hx
-        rcases ih _ x hx with h | ⟨e', he', hx'⟩
-        · simp only [mkAnd, mkApp, List.foldl_cons, List.foldl_nil, LExpr.freeVars,
-            List.nil_append, List.mem_append] at h
-          rcases h with h | h
-          · exact .inl h
-          · exact .inr ⟨a, .head _, h⟩
-        · exact .inr ⟨e', .tail _ he', hx'⟩
-    intro x hx
-    rcases hf e es x hx with h | ⟨e', he', hx'⟩
-    · exact ⟨e, .head _, h⟩
-    · exact ⟨e', .tail _ he', hx'⟩
-
-/-- The free variables of a constraint conjoined with the allocation of the value of a class
-(`compositeAllocT`) are the constraint's, `$heap`, and the binder. -/
-theorem freeVars_classAlloc (a : Expr) (base : LTy) (b : String) :
-    ∀ y ∈ (andT a (compositeAllocT base (mkFvar b))).freeVars,
-      y ∈ a.freeVars ∨ y.1 = ident heapVar ∨ y.1.name = b := by
-  intro y hy
-  simp only [andT, compositeAllocT, allocatedT, apiCall, mkApp, mkCall, mkOp, mkFvar,
-    WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr, List.foldl_cons, List.foldl_nil,
-    LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton] at hy
-  split at hy <;> rcases hy with h | h | h <;>
-    simp_all [LExpr.freeVars, ident, heapVar, readHeapVar]
 
 /-- The predicates of the constrained types of the relation of a program the pass accepts name,
 of the names with the prefix `$heap`, only `$heap`, and those of its constrained types none, on an
@@ -302,9 +182,9 @@ and assertions. -/
 
 /-- The remaining commands `rest` of the input's block and `rest'` of the output's: each command
 of the input with its checks for the constrained variables `vars`, and its lowering with the
-checks for `vars'`, a call followed by checks the output shares once the call steps, or once a call of the unwrap
-of a nullable reference fails its precondition; each
-lowered command, allocation, call and throw of the input satisfies `K`. -/
+checks for `vars'`, a call followed by checks the output shares once the call steps, or once a call
+of the unwrap of a nullable reference fails its precondition; each lowered command, allocation of
+an object or an array, call and throw of the input satisfies `K`. -/
 inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String))
     (ts : List (String × LMonoTy)) (rv : List String) (K : IRCmd → Prop) :
     List IRCmd → List IRCmd → Prop where
@@ -316,12 +196,17 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
       Rest Γ Γ' vars vars' ts rv K (checkedCmd (Program.unordered Γ).ctx vars c₀ ++ rest)
         (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
   | new {x c inits md cs rest rest'} : K (.new x c inits md) → ¬ pfx.isPrefixOf x.name →
-      (newVar, heapTy) ∈ ts → (objVar, refTy) ∈ ts → CmdOff Γ (.new x c inits md) →
+      (objVar, refTy) ∈ ts → CmdOff Γ (.new x c inits md) →
       lowerCmd Γ rv (.new x c inits md) = .ok cs →
       (∀ rd ∈ newFields Γ c, ∀ e, inits.lookup rd.1 = some e →
         ∀ y ty, (y, ty) ∈ (eraseExpr Γ e).freeVars → ¬ pfx.isPrefixOf y.name ∧ y ≠ x) →
       Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (.new x c inits md :: rest)
+        (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
+  | newArray {x ety n md cs rest rest'} : K (.newArray x ety n md) → ¬ pfx.isPrefixOf x.name →
+      (lenVar, .int) ∈ ts → CmdOff Γ (.newArray x ety n md) →
+      lowerCmd Γ rv (.newArray x ety n md) = .ok cs → Rest Γ Γ' vars vars' ts rv K rest rest' →
+      Rest Γ Γ' vars vars' ts rv K (.newArray x ety n md :: rest)
         (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
   | call {c post post' rest rest'} : K c → CallCmd c → CmdOff Γ c → (∀ c ∈ post, ChkCmd Γ c) →
       (∀ s s₁ evs, EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs → post' = post) →

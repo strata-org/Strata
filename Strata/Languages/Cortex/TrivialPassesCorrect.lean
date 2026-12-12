@@ -213,7 +213,7 @@ theorem arrayTys_ne_nil_procs (harr : ArrayTysKept Γ ps) :
 /-- The erased element types read the procedures only through the set of array types. -/
 theorem elemTys_mem_procs (harr : ArrayTysKept Γ ps) (t : LMonoTy) :
     t ∈ elemTys { Γ with procedures := ps } ↔ t ∈ elemTys Γ := by
-  simp only [elemTys, List.mem_filterMap, eraseMono_procs]
+  simp only [elemTys, List.mem_eraseDups, List.mem_filterMap, eraseMono_procs]
   exact exists_congr fun a => and_congr_left' (harr a)
 
 /-- Closedness of a heap reads the procedures only through the set of array types. -/
@@ -231,6 +231,11 @@ theorem heapApiNames_procs (harr : ArrayTysKept Γ ps) :
     cases h1 : (arrayTys { Γ with procedures := ps }).isEmpty <;>
       cases h2 : (arrayTys Γ).isEmpty <;> simp_all [List.isEmpty_iff]
   simp only [heapApiNames, he]; rfl
+
+/-- The allocation of an array reads the procedures only through the set of array types. -/
+theorem newArr_procs (harr : ArrayTysKept Γ ps) :
+    NewArr { Γ with procedures := ps } = NewArr Γ := by
+  funext f h t n v r h'; simp only [NewArr, heapClosed_procs harr]
 
 /-- The type of a value reads no procedure. -/
 theorem semDynTy_procs : semDynTy { Γ with procedures := ps } = semDynTy Γ := rfl
@@ -456,7 +461,7 @@ private theorem runs_procs {Good : ProcName → Prop}
     rw [← negLenEvents_procs]
     exact .newArray (Γ := { Γ with procedures := ps }) hty ((harr _).2 hat)
       (by rw [elemInhabited_procs]; exact hinh) (by rw [ceval_procs]; exact hl) hint
-      hnew hv hu
+      (by rw [newArr_procs harr]; exact hnew) hv hu
   · intro s x arr idx ety md a r i t w σ' ha href hal hi hint hty hat hw hv hu _
     rw [← boundsEvents_procs]
     exact .readElem (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) href hal
@@ -564,6 +569,7 @@ theorem heapApi_procs (harr : ArrayTysKept Γ ps) {f : Fac}
     declared := by rw [heapApiNames_procs harr]; exact h.declared
     elemFrame := by simpa only [elemTys_mem_procs harr] using h.elemFrame
     elemReadWriteSame := by simpa only [elemTys_mem_procs harr] using h.elemReadWriteSame
+    elemReadWriteOther := by simpa only [elemTys_mem_procs harr] using h.elemReadWriteOther
     elemWriteOnlyModifies := by simpa only [elemTys_mem_procs harr] using h.elemWriteOnlyModifies
     elemWriteKeepsAllocated := by
       simpa only [elemTys_mem_procs harr] using h.elemWriteKeepsAllocated
@@ -571,11 +577,6 @@ theorem heapApi_procs (harr : ArrayTysKept Γ ps) {f : Fac}
     elemFieldIdsDistinct := by
       simpa only [elemTys_mem_procs harr, fieldMonoTy_procs, programFields_procs] using
         h.elemFieldIdsDistinct
-    lengthFrame := by simpa only [arrayTys_ne_nil_procs harr] using h.lengthFrame
-    lengthStable := by simpa only [arrayTys_ne_nil_procs harr] using h.lengthStable
-    lengthIdDistinct := by
-      simpa only [arrayTys_ne_nil_procs harr, elemTys_mem_procs harr, fieldMonoTy_procs,
-        programFields_procs] using h.lengthIdDistinct
     fieldIdsDistinct := by rw [fieldMonoTy_procs]; exact h.fieldIdsDistinct
     frame := by rw [fieldMonoTy_procs]; exact h.frame
     readWriteSame := by rw [fieldMonoTy_procs]; exact h.readWriteSame

@@ -7,6 +7,10 @@ module
 
 public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Semantics
+import all Strata.DL.Lambda.Factory
+import all Strata.DL.Lambda.IntBoolFactory
+import all Strata.DL.Lambda.LConstData
+import all Strata.DL.Lambda.Denote.LExprDenote
 
 /-! # Properties of the relation's heap
 
@@ -26,9 +30,12 @@ that interprets each tag by its name.
 - `entryHeap_spec`: the heap a run starts from is a well-tagged heap.
 - `wellTagged_newObj`, `wellTagged_newArr`: an allocation keeps a heap well tagged.
 - `wellTagged_write`: a field write keeps a heap well tagged.
-- `tyCode_inj`, `arrayTagName_inj`: a type is read back from its code, and distinct element types
-  have distinct array tag names.
+- `tyCode_inj`, `arrayTagName_inj`, `elemsName_inj`: a type is read back from its code, and
+  distinct element types have distinct array tag names and element field names.
 - `arrayTagName_ne_tagName`: the name of an array tag is no class's tag name.
+- `opInterp_boolNot`, `opInterp_boolOr`, `opInterp_boolImplies`: the model of a factory that has
+  Core's function of the name interprets the Boolean operator as that function evaluates it (the
+  laws `HeapApiModel.boolNot`, `boolOr`, `boolImplies`).
 -/
 
 namespace Cortex.Sem
@@ -70,7 +77,7 @@ theorem wellTagged_newObj {Γ : UnorderedProgram} {f : Fac} {h h' v r : SemValue
 /-- An allocation of an array keeps a heap well tagged: the only new object has the tag of
 arrays of its element type. -/
 theorem wellTagged_newArr {Γ : UnorderedProgram} {f : Fac} {h h' n v r : SemValue}
-    {ety : LMonoTy} (hwt : WellTagged Γ f h) (hn : NewArr f h ety n v r h') :
+    {ety : LMonoTy} (hwt : WellTagged Γ f h) (hn : NewArr Γ f h ety n v r h') :
     WellTagged Γ f h' := fun o ho ha => by
   obtain ⟨-, -, -, htag, hex, -⟩ := hn
   rcases hex o ho ha with hold | rfl
@@ -155,6 +162,13 @@ theorem arrayTagName_inj {t t' : LMonoTy} (h : arrayTagName t = arrayTagName t')
     at hl
   exact (tyCode_inj (r := []) (r' := []) (by simpa using hl)).1
 
+/-- Distinct element types have distinct names of element fields. -/
+theorem elemsName_inj {t t' : LMonoTy} (h : elemsName t = elemsName t') : t = t' := by
+  have hl := congrArg String.toList h
+  simp only [elemsName, String.toList_append, String.toList_ofList, List.append_cancel_left_eq]
+    at hl
+  exact (tyCode_inj (r := []) (r' := []) (by simpa using hl)).1
+
 /-- The code of a type ends with `.` or `)`. -/
 private theorem tyCode_last (t : LMonoTy) :
     (tyCode t).getLast? = some '.' ∨ (tyCode t).getLast? = some ')' := by
@@ -169,6 +183,66 @@ theorem arrayTagName_ne_tagName (t : LMonoTy) (c : TypeName) : arrayTagName t �
   simp only [arrayTagName, String.toList_append, String.toList_ofList, List.getLast?_append, hg,
     Option.some_or] at hl
   rcases tyCode_last t with ht | ht <;> simp [ht] at hl
+
+
+/-! ## Core's Boolean operators in a consistent model
+
+The laws `HeapApiModel.boolNot`, `boolOr` and `boolImplies` hold in the model of every factory
+that has Core's function of the name: the model is consistent with the function's evaluator
+(`Factory.InterpConsistent`), which computes these operators on literals. -/
+
+/-- A function that a factory finds by name is a member of it, and is its `getElem`. -/
+private theorem factory_get_of_get? {F : Factory Core.CoreLParams} {s : String}
+    {fn : LFunc Core.CoreLParams} (h : F[s]? = some fn) : ∃ hm : s ∈ F, F[s] = fn := by
+  change Factory.get? F s = some fn at h
+  unfold Factory.get? at h
+  split at h
+  · contradiction
+  · rename_i idx hidx
+    obtain ⟨hk, rfl⟩ := Std.HashMap.getElem?_eq_some_iff.mp hidx
+    exact ⟨hk, Option.some.inj h⟩
+
+set_option hygiene false in
+/-- The interpretation of the function `hg` finds, on the literal arguments `args`, is the value
+of the literal `res` that its evaluator returns. -/
+local macro "eval_law" hg:term:max args:term:max res:term:max : tactic => `(tactic| (
+  obtain ⟨hm, hf⟩ := factory_get_of_get? $hg
+  haveI := f.model.allInhabited
+  have h2 := (hf ▸ f.model.interpConsistent.2 _ hm _ (by rw [hf]; rfl))
+    (fun _ => .bool) (ValStore.fvarVal _ (fun _ => none)) Core.coreLoc [] $args $res
+    (by first | rfl | (cases a <;> rfl))
+    (by intro a ha; simp at ha; rcases ha with rfl | rfl <;>
+          simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+    (by repeat' constructor) (by repeat' constructor)
+  simp only [LExpr.denote] at h2
+  exact h2.symm))
+
+variable {f : Fac}
+
+/-- `Bool.Not` is Boolean negation in the model of a factory with Core's `Bool.Not`. -/
+theorem opInterp_boolNot
+    (hg : f.factory["Bool.Not"]? = some (boolNotFunc (T := Core.CoreLParams)).func)
+    (a : Bool) :
+    (f.model.opInterp "Bool.Not" (LSort.mkArrow .bool [.bool]) a : Bool) = !a := by
+  eval_law hg [.boolConst Core.coreLoc a] (.boolConst Core.coreLoc (!a))
+
+/-- `Bool.Or` is Boolean disjunction in the model of a factory with Core's `Bool.Or`. -/
+theorem opInterp_boolOr
+    (hg : f.factory["Bool.Or"]? = some (boolOrFunc (T := Core.CoreLParams)).func)
+    (a b : Bool) :
+    (f.model.opInterp "Bool.Or" (LSort.mkArrow .bool [.bool, .bool]) a b : Bool) = (a || b) := by
+  eval_law hg [.boolConst Core.coreLoc a, .boolConst Core.coreLoc b]
+    (.boolConst Core.coreLoc (a || b))
+
+/-- `Bool.Implies` is Boolean implication in the model of a factory with Core's `Bool.Implies`. -/
+theorem opInterp_boolImplies
+    (hg : f.factory["Bool.Implies"]? = some (boolImpliesFunc (T := Core.CoreLParams)).func)
+    (a b : Bool) :
+    (f.model.opInterp "Bool.Implies" (LSort.mkArrow .bool [.bool, .bool]) a b : Bool) =
+      (!a || b) := by
+  eval_law hg [.boolConst Core.coreLoc a, .boolConst Core.coreLoc b]
+    (.boolConst Core.coreLoc (!a || b))
 
 end -- public section
 

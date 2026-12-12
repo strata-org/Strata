@@ -8,6 +8,9 @@ module
 meta import Strata.Languages.Cortex.HeapExplicit
 meta import Strata.Languages.Cortex.ExposeRef
 meta import Strata.Languages.Cortex.LowerCompositesRef
+meta import Strata.Languages.Cortex.ToCore
+meta import Strata.Languages.Cortex.Pipeline
+meta import Strata.Languages.Core.HeapWellFormed
 
 /-!
 # Programs `HeapExplicit` refuses
@@ -238,18 +241,12 @@ meta def callsQ (e : Expr) : List Procedure :=
 #guard_msgs in
 #eval result { composites := [], procedures := callsQ (mkFvar "i") }
 
-/-- `ExposeRef`'s result on `p`: `ok`, or its error. -/
-meta def exposeResult (p : UnorderedProgram) : String :=
-  match ExposeRef.run p with
-  | .ok _ => "ok"
-  | .error e => e
-
 /-- A datatype `n` with one constructor `k` without arguments. -/
 meta def dt (n k : String) : Lambda.LDatatype Unit :=
   { name := n, typeArgs := [], constrs := [{ name := ⟨k, ()⟩, args := [] }], constrs_ne := rfl }
 
 -- `ExposeRef` lowers `o instanceof Box`, for a class `Box` without subclasses, to the typed term
--- `!(o == Null) && Ref.tag(o) == Box$Tag`, built from the relation's typed terms, which the
+-- `!(o == Ref.null) && Ref.tag(o) == Box$Tag`, built from the relation's typed terms, which the
 -- relation evaluates (`AllocModelExamples.boxTest_eval`).
 /-- A program whose only declaration is the class `Box`, without fields. -/
 meta def boxOnly : UnorderedProgram :=
@@ -260,168 +257,248 @@ meta def boxOnly : UnorderedProgram :=
     (.eq Core.coreLoc (Sem.tagOfT (mkFvar "o")) (Sem.tagConst "Box"))
 
 -- One list of the heap API's names: the API declarations `HeapExplicit` emits, the names
--- `ExposeRef` keeps for them, and the names of the functions the relation reads.
+-- the route declares for them, and the names of the functions the relation reads.
 #guard ["Ref", "Composite", "Tag"] ++ HeapExplicit.apiTypes.map (·.name) == Sem.heapApiTypeNames
-#guard ["Null", "Ref.ofComposite", "Ref.composite", "Ref.tag"] ++
-  HeapExplicit.apiFuncs.map (·.name.name) ++ [HeapExplicit.heapNewName] == Sem.heapApiFuncNames
+#guard ["Ref.null", "Ref.ofComposite", "Ref.composite", "Ref.tag"] ++
+  HeapExplicit.apiFuncs.map (·.name.name) ++ [Sem.closedName, HeapExplicit.heapNewName] |>.all
+  Sem.heapApiFuncNames.contains
+#guard Sem.heapApiFuncNames.length == 4 + HeapExplicit.apiFuncs.length + 2
 #guard (Sem.heapApiNames { composites := [], procedures := [] }).all Sem.heapApiFuncNames.contains
 #guard (Sem.refTagNames { composites := [], procedures := [] }).all fun n =>
   Sem.heapApiFuncNames.contains n || n == "Obj" || n == "Ref..isObj"
 
+/-- The result of the route's refusal of the names of the heap API (`ExposeRef.refuseApiNames`)
+on `p`: `ok`, or the refusal. -/
+meta def refuseResult (p : UnorderedProgram) : String :=
+  match ExposeRef.refuseApiNames p with
+  | .ok () => "ok"
+  | .error e => e
+
 -- A datatype whose constructor has its name is no collision: types and functions are apart.
 /-- info: "ok" -/
 #guard_msgs in
-#eval exposeResult { composites := [], procedures := [], datatypes := [dt "Box" "Box"] }
+#eval refuseResult { composites := [], procedures := [], datatypes := [dt "Box" "Box"] }
 
--- A class `Tag`, renamed `Tag$user`, collides with a class `Tag$user`.
+-- A class `Tag` is refused.
 /--
-info: "renaming a declaration that collides with the heap API gives the name 'Tag$user' twice"
+info: "the program declares 'Tag', a name of the heap API"
 -/
 #guard_msgs in
-#eval exposeResult { composites := [{ name := "Tag", extending := [], fields := [] },
-  { name := "Tag$user", extending := [], fields := [] }], procedures := [] }
+#eval refuseResult
+  { composites := [{ name := "Tag", extending := [], fields := [] }], procedures := [] }
 
 /-- A datatype `Field` with a type parameter. -/
 meta def genericField : Lambda.LDatatype Unit := { dt "Field" "MkField" with typeArgs := ["T"] }
 
-/-- The datatype names and global types of `ExposeRef`'s result on `p`, or its error. -/
-meta def exposeTys (p : UnorderedProgram) : String :=
-  match ExposeRef.run p with
-  | .ok q => toString (q.datatypes.map (·.name), q.globals.map fun (_, t) => Std.format t)
-  | .error e => e
-
--- A generic datatype named like the heap API's `Field` is renamed, at a use with a type argument
--- too.
-/-- info: "([Field$user], [(Field$user int)])" -/
-#guard_msgs in
-#eval exposeTys
-  { composites := [], procedures := [], datatypes := [genericField],
-    globals := [(⟨"g", ()⟩, .forAll [] (.tcons "Field" [.int]))] }
-
--- A procedure `Box.v`, named like the field constant of the field `v` of `Box`, renamed
--- `Box.v$user`, collides with the field constant of the field `v$user`.
+-- A generic datatype named like the heap API's `Field` is refused.
 /--
-info: "renaming a declaration that collides with the heap API gives the name 'Box.v$user' twice"
+info: "the program declares 'Field', a name of the heap API"
 -/
 #guard_msgs in
-#eval exposeResult
-  { composites := [{ name := "Box", extending := [],
-                     fields := [{ name := "v", ty := .forAll [] .int },
-                                { name := "v$user", ty := .forAll [] .int }] }],
-    procedures := [{ name := "Box.v", inputs := [], outputs := [], throws := none, body := none }] }
+#eval refuseResult { composites := [], procedures := [], datatypes := [genericField] }
 
-/-- The entry value `old Box.v` of the global `Box.v`. -/
-meta def oldBoxV : Expr := mkFvar (Core.CoreIdent.mkOld "Box.v").name
-
-/-- A body of one block running `cmds`. -/
-meta def oneBlock (cmds : List IRCmd) : Body :=
-  ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false, []⟩
-
-/-- `p()`, modifying `Null` and `Box.v`, that sets `Null` to `Box.v` and ensures `Null` is
-`old Box.v`. -/
-meta def globalsProc : Procedure :=
-  { name := "p", inputs := [], outputs := [], throws := none,
-    modifies := some [⟨"Null", ()⟩, ⟨"Box.v", ()⟩],
-    ensures := [{ label := "e", cond := .eq Core.coreLoc (mkFvar "Null") oldBoxV }],
-    body := some (oneBlock [.cmd (.set ⟨"Null", ()⟩ (.det (mkFvar "Box.v")) .empty)]) }
-
-/-- The globals, the `modifies` clause, the postcondition's variables and the body's assignment
-of `p` in `ExposeRef`'s result on `p`, or its error. -/
-meta def exposeGlobals (q : UnorderedProgram) : String :=
-  match ExposeRef.run q with
-  | .ok q' => match q'.procedures.find? (·.name == "p") with
-    | some pr =>
-      let vars : Expr → List String := fun
-        | .eq _ (.fvar _ a _) (.fvar _ b _) => [a.name, b.name]
-        | _ => []
-      let sets := (pr.body.toList.flatMap fun b => b.cfg.blocks.flatMap fun (_, blk) =>
-        blk.cmds.filterMap fun
-          | .cmd (.set x (.det (.fvar _ y _)) _) => some s!"{x.name} := {y.name}"
-          | _ => none)
-      toString (q'.globals.map (·.1.name), (pr.modifies.getD []).map (·.name),
-        pr.ensures.flatMap (vars ·.cond), sets)
-    | none => "no p"
-  | .error e => e
-
--- Globals named like the heap API's `Null` and like the field constant `Box.v` are renamed,
--- with their writes, their reads, their entry values and the `modifies` clause.
+-- A global of the heap API's type `Heap` is refused: the program uses the name.
 /--
-info: "([Null$user, Box.v$user], ([Null$user, Box.v$user], ([Null$user, old Box.v$user], [Null$user := Box.v$user])))"
+info: "the program uses 'Heap', a name of the heap API"
 -/
 #guard_msgs in
-#eval exposeGlobals
+#eval refuseResult
+  { composites := [], procedures := [],
+    globals := [(⟨"g", ()⟩, .forAll [] (.tcons "Heap" []))] }
+
+-- A procedure `Box.v`, named like the field constant of the field `v` of `Box`, is refused.
+/--
+info: "the program declares 'Box.v', a name of the heap API"
+-/
+#guard_msgs in
+#eval refuseResult
   { composites := [{ name := "Box", extending := [],
                      fields := [{ name := "v", ty := .forAll [] .int }] }],
-    globals := [(⟨"Null", ()⟩, .forAll [] .int), (⟨"Box.v", ()⟩, .forAll [] .int)],
-    procedures := [globalsProc] }
+    procedures := [{ name := "Box.v", inputs := [], outputs := [], throws := none, body := none }] }
 
-/-- The binders of the handlers of `p` in `ExposeRef`'s result on `q`, or its error. -/
-meta def exposeBinders (q : UnorderedProgram) : String :=
-  match ExposeRef.run q with
-  | .ok q' => toString ((q'.procedures.find? (·.name == "p")).toList.flatMap fun pr =>
-      pr.body.toList.flatMap fun b => b.handlers.map (·.binder.name))
-  | .error e => e
-
--- A handler's binder named like the heap API's `Heap.read` is renamed.
-/-- info: "[Heap.read$user]" -/
-#guard_msgs in
-#eval exposeBinders { composites := [], procedures := [withHandler "Heap.read"] }
-
-/-- `p(Null : int, Null$user : int)`, without a body. -/
-meta def nullParams : Procedure :=
-  { name := "p", inputs := [(⟨"Null", ()⟩, .forAll [] .int), (⟨"Null$user", ()⟩, .forAll [] .int)],
-    outputs := [], throws := none, body := none }
-
--- A parameter `Null`, renamed `Null$user`, collides with a parameter `Null$user`.
-/--
-info: "renaming a variable that collides with the heap API gives the name 'Null$user' twice"
--/
-#guard_msgs in
-#eval exposeResult { composites := [], procedures := [nullParams] }
-
--- A parameter `Null` of `p` and a parameter `Null$user` of `q` are in different scopes, so the
--- renaming of `Null` to `Null$user` gives no name twice in a scope.
+-- A global `Null` is no name of the heap API, whose null reference is `Ref.null`.
 /-- info: "ok" -/
 #guard_msgs in
-#eval exposeResult
-  { composites := [],
-    procedures := [{ nullParams with inputs := nullParams.inputs.take 1 },
-                   { nullParams with name := "q", inputs := nullParams.inputs.drop 1 }] }
+#eval refuseResult
+  { composites := [], globals := [(⟨"Null", ()⟩, .forAll [] .int)], procedures := [] }
 
--- A global `Null`, renamed `Null$user`, collides with a parameter `Null$user` of `q`, in whose
--- scope the global is.
+-- A global `Ref.null` is refused.
 /--
-info: "renaming a variable that collides with the heap API gives the name 'Null$user' twice"
+info: "the program declares 'Ref.null', a name of the heap API"
 -/
 #guard_msgs in
-#eval exposeResult
-  { composites := [], globals := [(⟨"Null", ()⟩, .forAll [] .int)],
-    procedures := [{ nullParams with name := "q", inputs := nullParams.inputs.drop 1 }] }
+#eval refuseResult
+  { composites := [], globals := [(⟨"Ref.null", ()⟩, .forAll [] .int)], procedures := [] }
 
-/-- The procedure and function names of the result of `LowerCompositesRef`, `LowerNullable`
-then `ExposeRef` on `p`, as on the route over the heap API, or the error. -/
-meta def exposeDeclNames (p : UnorderedProgram) : String :=
-  match LowerCompositesRef.run p >>= (ExposeRef.run ∘ LowerCompositesRef.lowerNullable) with
-  | .ok q => toString (q.procedures.map (·.name), q.functions.map (·.name.name))
-  | .error e => e
+-- A handler's binder named like the heap API's `Heap.read` is refused.
+/--
+info: "the program declares 'Heap.read', a name of the heap API"
+-/
+#guard_msgs in
+#eval refuseResult { composites := [], procedures := [withHandler "Heap.read"] }
 
 /-- The class `Box` without fields. -/
 meta def emptyBox : CompositeDecl := { name := "Box", extending := [], fields := [] }
 
--- A procedure named like the tag constant `Box$Tag` of the class `Box` is renamed
--- `Box$Tag$user`, and the tag constant keeps its name.
-/-- info: "([Box$Tag$user], [Null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag])" -/
+-- A procedure named like the tag constant `Box$Tag` of the class `Box` is refused.
+/--
+info: "the program declares 'Box$Tag', a name of the heap API"
+-/
 #guard_msgs in
-#eval exposeDeclNames
+#eval refuseResult
   { composites := [emptyBox],
     procedures := [{ name := "Box$Tag", inputs := [], outputs := [], throws := none,
                      body := none }] }
 
--- A function named like the tag constant `Box$Tag` of the class `Box` is renamed `Box$Tag$user`.
-/-- info: "([], [Null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag, Box$Tag$user])" -/
+-- A function named like the closedness predicate `$Heap.closed` is refused.
+/--
+info: "the program declares '$Heap.closed', a name of the heap API"
+-/
 #guard_msgs in
-#eval exposeDeclNames
-  { composites := [emptyBox], procedures := [],
-    functions := [HeapExplicit.opaqueFunc "Box$Tag" [] [] .int] }
+#eval refuseResult
+  { composites := [], procedures := [],
+    functions := [HeapExplicit.opaqueFunc "$Heap.closed" [] [] .bool] }
+
+/-- The procedure and function names of the result of `LowerCompositesRef` with the names of
+Core's heap API, `LowerNullable` then `ExposeRef` on `p`, as on the route over the heap API, or
+the error. -/
+meta def exposeDeclNames (p : UnorderedProgram) : String :=
+  match LowerCompositesRef.run p true >>= (ExposeRef.run ∘ LowerCompositesRef.lowerNullable) with
+  | .ok q => toString (q.opaqueTypes.map (·.name), q.functions.map (·.name.name))
+  | .error e => e
+
+-- The route names the reference vocabulary once, in Core's spelling: `Ref`, `Tag`, `Ref.null`,
+-- `Ref.tag` and the tag constant `Box$Tag`.
+/--
+info: "([Ref, Tag], [Ref.null, $Ref.composite$null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag])"
+-/
+#guard_msgs in
+#eval exposeDeclNames { composites := [emptyBox], procedures := [] }
+
+/-- A procedure without a body, named `n`. -/
+meta def bodyless (n : String) : Procedure :=
+  { name := n, inputs := [], outputs := [], throws := none, body := none }
+
+-- A procedure named like `Heap.arrayTypes`, which `HeapExplicit.dropArrayTypes` drops, is
+-- refused, in a program without array types too.
+/--
+info: "the program declares 'Heap.arrayTypes', a name of the heap API"
+-/
+#guard_msgs in
+#eval refuseResult { composites := [], procedures := [bodyless "Heap.arrayTypes"] }
+
+-- A procedure named like a private function of Core's heap API is refused.
+/--
+info: "the program declares '$__heap.fresh', a name of the heap API"
+-/
+#guard_msgs in
+#eval refuseResult { composites := [], procedures := [bodyless "$__heap.fresh"] }
+
+/-- A program with the class `Box`, its field `v`, and an array type `Array<int>`. -/
+meta def boxAndArray : UnorderedProgram :=
+  { composites := [{ name := "Box", extending := [],
+                     fields := [{ name := "v", ty := .forAll [] .int }] }],
+    globals := [(⟨"a", ()⟩, .forAll [] (.tcons "Array" [.int]))], procedures := [] }
+
+/-- `n` is refused by the route over the heap API in `p` (`ExposeRef.refuseApiNames`). -/
+meta def refused (p : UnorderedProgram) (n : String) : Bool :=
+  ExposeRef.apiTypeNames.contains n || ExposeRef.isApiName p n
+
+-- Every name `HeapExplicit` declares, or `dropArrayTypes` drops, is refused, and so is every name
+-- of Core's heap API, which the translation to Core skips or installs, its private functions
+-- included, and the tag and the element field of each array type.
+#guard !(Sem.arrayTys boxAndArray).isEmpty
+#guard (HeapExplicit.declaredNames boxAndArray).all (refused boxAndArray)
+#guard Core.Heap.publicTypeNames.all (refused boxAndArray)
+#guard Core.Heap.publicOpNames.all (refused boxAndArray)
+#guard (Core.Heap.privateApiFuncs.map (·.name.name)).all (refused boxAndArray)
+#guard (Sem.arrayTys boxAndArray).all fun a => (arrayElem? a).all fun t =>
+  refused boxAndArray (Sem.arrayTagName t) && refused boxAndArray (Sem.elemsName t)
+
+/-! ## The declarations the translation to Core drops
+
+On the route over the heap API, the translation to Core drops the declarations of the names
+Core's heap API installs (`Core.Heap.publicTypeNames`, `Core.Heap.publicOpNames`), and the Core
+program gets Core's. Each dropped declaration has the signature of Core's. -/
+
+/-- The declarations of `p` after the lowering of the route over the heap API
+(`heapApiLoweringPasses`), which the translation to Core reads. -/
+meta def heapApiLowered (p : UnorderedProgram) : List OrderedDecl :=
+  match runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered p) with
+  | .ok (.ordered q) => q.decls
+  | _ => []
+
+/-- `d` declares a name Core's heap API installs, so the translation to Core drops it. -/
+meta def droppedByToCore : OrderedDecl → Bool
+  | .opaqueType tc => Core.Heap.publicTypeNames.contains tc.name
+  | .function f => Core.Heap.publicOpNames.contains f.name.name
+  | .procedure p => Core.Heap.publicOpNames.contains p.name
+  | .datatypes _ => false
+
+/-- The name `d` declares, for a declaration other than datatypes. -/
+meta def declName : OrderedDecl → String
+  | .opaqueType tc => tc.name
+  | .function f => f.name.name
+  | .procedure p => p.name
+  | .datatypes _ => ""
+
+/-- `d` has the signature of Core's declaration of its name (`Core.Heap.publicApiDecls`): the
+same parameters for a type; the same type parameters, input types and output type for a
+function; the same inputs and outputs for the procedure `Heap.new`. -/
+meta def matchesCore : OrderedDecl → Bool
+  | .opaqueType tc => Core.Heap.publicApiDecls.any fun
+      | .type (.con c) _ => c.name == tc.name && c.params == tc.params
+      | _ => false
+  | .function f => Core.Heap.publicApiFuncs.any fun g => g.name.name == f.name.name &&
+      g.typeArgs == f.typeArgs && g.inputs.values == f.inputs.values && g.output == f.output
+  | .procedure p =>
+    let q := Core.Heap.heapNewProc.header
+    let mono (xs : List (Core.Expression.Ident × LMonoTy)) :=
+      xs.map fun (x, t) => (x, LTy.forAll [] t)
+    q.name.name == p.name && mono q.inputs == p.inputs && mono q.outputs == p.outputs
+  | .datatypes _ => false
+
+-- The functions and the types of the heap API `HeapExplicit` declares, and its `Heap.new`, are
+-- dropped and have Core's signatures, and so has every declaration of the lowering of
+-- `boxAndArray` that is dropped, `Ref`, `Tag`, `Ref.null` and `Ref.tag` among them.
+#guard HeapExplicit.apiFuncs.all fun f => droppedByToCore (.function f) && matchesCore (.function f)
+#guard HeapExplicit.apiTypes.all fun t =>
+  droppedByToCore (.opaqueType t) && matchesCore (.opaqueType t)
+#guard droppedByToCore (.procedure HeapExplicit.heapNew) &&
+  matchesCore (.procedure HeapExplicit.heapNew)
+#guard ["Ref", "Tag", "Ref.null", "Ref.tag", "Heap.new"].all fun n =>
+  ((heapApiLowered boxAndArray).filter droppedByToCore).any (declName · == n)
+#guard ((heapApiLowered boxAndArray).filter droppedByToCore).all matchesCore
+
+/-! ## Axioms that bind a heap
+
+On the route over the heap API, the translation to Core drops an axiom that binds a heap or a
+value containing one (`Core.Heap.bindsHeap`), which Core's heap API refuses. -/
+
+/-- `forall m : Map int Heap :: true`: an axiom that binds a value containing a heap. -/
+meta def mapHeapAxiom : Expr :=
+  .quant Core.coreLoc .all "m" (some (.tcons "Map" [.int, .tcons "Heap" []]))
+    (LExpr.noTrigger Core.coreLoc) (LExpr.true Core.coreLoc)
+
+/-- An ordered program with a function `g : int` without a body, with the axiom
+`mapHeapAxiom`. -/
+meta def mapHeapProg : Program :=
+  .ordered { decls := [.function { HeapExplicit.opaqueFunc "g" [] [] .int with
+    axioms := [mapHeapAxiom] }] }
+
+/-- The number of axioms of the Core program of `mapHeapProg`, with or without `heapApi`; `none`
+if the translation fails. -/
+meta def mapHeapAxioms (heapApi : Bool) : Option Nat :=
+  match ToCore.programToCore mapHeapProg heapApi with
+  | .ok p => some (p.decls.filter fun | .ax _ _ => true | _ => false).length
+  | .error _ => none
+
+-- Core's heap API refuses the axiom, the route over the heap API drops it, and the other routes
+-- keep it.
+#guard Core.Heap.bindsHeap mapHeapAxiom
+#guard !(Core.Heap.concreteClientErrors
+  { decls := [.ax { name := "a", e := mapHeapAxiom } .empty] }).isEmpty
+#guard mapHeapAxioms true == some 0
+#guard mapHeapAxioms false == some 1
 
 end Cortex.HeapExplicitRefusalsTest

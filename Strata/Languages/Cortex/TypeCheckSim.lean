@@ -176,7 +176,7 @@ private theorem cmdGoal_newArray (hc : ProgRel Γ Γ') {s : CState} {x : Core.Ex
     {σ' : Store} (hm : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
     (hin : ElemInhabited Γ s.env.factory t)
     (hl : Sem.ceval Γ s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
-    (hna : NewArr s.env.factory s.heap t n v r h')
+    (hna : NewArr Γ s.env.factory s.heap t n v r h')
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
     CmdGoal Γ Γ' s (.newArray x ety len md) { s with env := { s.env with store := σ' }, heap := h' }
@@ -185,7 +185,8 @@ private theorem cmdGoal_newArray (hc : ProgRel Γ Γ') {s : CState} {x : Core.Ex
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, rfl, hll⟩ := h
   refine ⟨_, .newArray hm (by rwa [hc.arrayTys_eq]) (hc.elemInhabited_rel hin) ?_ hn
-    hna hst hu, by rw [hc.negLenEvents_eq]; exact EvRel.refl _⟩
+    (by simp only [NewArr, hc.heapClosed_eq] at hna ⊢; exact hna) hst hu,
+    by rw [hc.negLenEvents_eq]; exact EvRel.refl _⟩
   rw [hc.ceval_eq, hll.ceval]
   exact hl
 

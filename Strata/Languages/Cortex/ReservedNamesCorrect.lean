@@ -452,9 +452,30 @@ private theorem tag_free {c t : String} (h : "Array$Tag".isPrefixOf c = false)
     all_goals
       refine absurd (isPrefixOf_of_toList (pre := "Array$Tag") (s := c) ?_) (by simp [h])
       rw [hs]; simp
+
+private theorem elems_free {c t : String} (h : "Array$elems".isPrefixOf c = false)
+    (ht : t = "$Tag" ∨ ∃ f : String, t = "." ++ f) : ¬ ∃ u, elemsName u = c ++ t := by
+  rintro ⟨u, hu⟩
+  have hl : "Array$elems$".toList <+: c.toList ++ t.toList := by
+    rw [← String.toList_append, ← hu]; simp [elemsName, String.toList_append]
+  rcases prefix_cases hl with hP | ⟨hs, hle⟩
+  · have : "Array$elems".toList <+: c.toList :=
+      (show "Array$elems".toList <+: "Array$elems$".toList by simp).trans hP
+    rw [isPrefixOf_of_toList this] at h; cases h
+  · generalize hn : c.toList.length = n at hs hle
+    simp at hle
+    rcases n with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | n <;> (try omega) <;>
+      simp only [String.reduceToList, List.take_zero, String.toList_eq_nil_iff, Nat.zero_add,
+        List.take_succ_cons, Char.isValue, Nat.reduceAdd, List.take_nil] at hs <;>
+      rw [hs] at hl <;> rcases ht with rfl | ⟨f, rfl⟩ <;>
+      simp [String.toList_append] at hl
+    all_goals
+      refine absurd (isPrefixOf_of_toList (pre := "Array$elems") (s := c) ?_) (by simp [h])
+      rw [hs]; simp
+
 /-- What `boxNamesPass` checks of a program it accepts, for the theorem of `LowerDynamic`: the
 program is its output, no composite, parent or constrained type is named `$Box` or `$Dynamic`,
-and no composite has the prefix `$Box$`, `$Box.` or `Array$Tag`. -/
+and no composite has the prefix `$Box$`, `$Box.`, `Array$Tag` or `Array$elems`. -/
 private theorem boxNamesPass_facts {Γ : UnorderedProgram} {q : Program}
     (h : boxNamesPass.run (.unordered Γ) = .ok q) :
     q = .unordered Γ ∧
@@ -463,7 +484,7 @@ private theorem boxNamesPass_facts {Γ : UnorderedProgram} {q : Program}
       p ≠ LowerDynamic.boxTy ∧ p ≠ LowerDynamic.dynamicTy) ∧
     (∀ c ∈ Γ.constrained, c.name ≠ LowerDynamic.boxTy ∧ c.name ≠ LowerDynamic.dynamicTy) ∧
     ∀ c ∈ Γ.composites, "$Box$".isPrefixOf c.name = false ∧ "$Box.".isPrefixOf c.name = false ∧
-      "Array$Tag".isPrefixOf c.name = false := by
+      "Array$Tag".isPrefixOf c.name = false ∧ "Array$elems".isPrefixOf c.name = false := by
   simp only [boxNamesPass, Pass.onUnordered] at h
   split at h
   · cases h
@@ -505,7 +526,7 @@ theorem boxNamesPass_ok {Γ : UnorderedProgram} {q : Program}
     unfold LowerDynamic.boxOp
     rw [box_free h0 (hpre c hc).1 (hpre c hc).2.1 ht (.inl rfl),
       box_free h0 (hpre c hc).1 (hpre c hc).2.1 ht (.inr rfl)]
-    simp [tag_free (hpre c hc).2.2 ht]
+    simp [tag_free (hpre c hc).2.2.1 ht, elems_free (hpre c hc).2.2.2 ht]
   refine ⟨hq, fun c hc => ⟨hop c hc _ (.inl rfl), fun fd _ => ?_⟩,
     ⟨hcn, hpar, hcon, ⟨?_, ?_⟩, LowerDynamic.box_reserved, by decide, by decide⟩⟩
   · have := hop c hc _ (.inr ⟨fd.name, rfl⟩)

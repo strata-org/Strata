@@ -205,7 +205,10 @@ def cortexToCoreCommand : Command where
     | none => return
     | some coreProgram =>
       IO.println (prettyPrintCore coreProgram)
-      match _root_.Core.typeCheck .quiet coreProgram with
+      let checked := if route matches .heapApi then
+          (Cortex.typeCheckHeapApi coreProgram).map (fun _ => ())
+        else ((_root_.Core.typeCheck .quiet coreProgram).map fun _ => ()).mapError toString
+      match checked with
       | .ok _ => IO.println "Core type checking succeeded."
       | .error e => exitFailure s!"Core type checking failed: {e}"
 
@@ -300,7 +303,7 @@ def cortexWireVerifyBinaryCommand : Command where
     IO.println "VCs:"
     for r in results do
       IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
-    let phases := Core.coreAbstractedPhases (options := Cortex.wireVerifyOptions options)
+    let phases := Core.coreAbstractedPhases (options := Cortex.wireRouteVerifyOptions route options)
     printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
 
 def cortexWireCheckBinaryCommand : Command where

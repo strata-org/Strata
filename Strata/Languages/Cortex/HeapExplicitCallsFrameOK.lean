@@ -91,11 +91,20 @@ theorem body_off {Γ : UnorderedProgram} {b : Body}
 theorem bodyTemps_pfx {Γ : UnorderedProgram} {b : Body} :
     ∀ p ∈ bodyTemps Γ b, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar := by
   intro p hp
-  rcases bodyTemps_cases hp with rfl | rfl
+  have key : ∀ s : String, s = idxVar ∨ s = lenVar ∨ s = elemValVar →
+      pfx.isPrefixOf s ∧ ident s ≠ ident heapVar := by
+    rintro s (rfl | rfl | rfl)
+    · exact ⟨by simpa [pfx, idxVar] using pfx_isPrefixOf "$idx",
+        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
+    · exact ⟨by simpa [pfx, lenVar] using pfx_isPrefixOf "$len",
+        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
+    · exact ⟨by simpa [pfx, elemValVar] using pfx_isPrefixOf "$val",
+        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
+  rcases bodyTemps_cases hp with rfl | rfl | rfl | ⟨h, -⟩
   · exact ⟨pfx_isPrefixOf "$obj", objVar_ne_heapVar⟩
-  · refine ⟨pfx_isPrefixOf "$new", fun h => ?_⟩
-    have hq1 := congrArg (fun x : Core.Expression.Ident => x.name.toList.drop 5) h
-    simp [ident, newVar, heapVar, readHeapVar, pfx, toString] at hq1
+  · exact key _ (.inl rfl)
+  · exact key _ (.inr (.inl rfl))
+  · exact key _ (.inr (.inr h))
 
 /-- The erasure of a type in the context of a program is the program's. -/
 theorem ctx_eraseTy (Γ : UnorderedProgram) : eraseTy (Program.unordered Γ).ctx = eraseTy Γ := by
@@ -263,10 +272,8 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
   | new y k inits md' =>
     obtain ⟨wss, hwss, rfl⟩ := lowerCmd_new h
     exfalso
-    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, setTo] at hx
-    rcases hx with (hx | hx | hx | hx) | hx
-    · cases hx
-    · cases hx
+    simp only [List.mem_cons] at hx
+    rcases hx with hx | hx | hx
     · cases hx
     · cases hx
     · obtain ⟨ws, hws, hx⟩ := List.mem_flatten.1 hx
@@ -290,10 +297,21 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
         · cases hx
         · split at hx <;> simp [assumeSafe] at hx
       | _ => cases hx
+  | readElem y a i ety md' | writeElem a i y ety md' | newArray y ety a md' =>
+    obtain ⟨vs, m⟩ := ety
+    cases vs with
+    | cons => simp [lowerCmd] at h
+    | nil =>
+      simp only [lowerCmd] at h
+      (repeat' split at h) <;> simp only [Except.ok.injEq, reduceCtorEq] at h <;> subst h <;>
+        simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, setTo,
+          IRCmd.cmd.injEq, reduceCtorEq] at hx <;>
+        (try split at hx) <;>
+        simp_all
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first
-      | (subst h; simp at hx)
+      | (subst h; simp [setTo] at hx)
       | cases h
 
 /-- `Ref` and `Heap` are no constrained type of the output. -/
@@ -312,11 +330,33 @@ theorem constrainedName_api {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     List.any_eq_true, beq_iff_eq]
   constructor
   · split
-    · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hc.1 c hc').1
+    · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hc.1 c hc').1.1
     · rfl
   · split
     · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hHc c hc')
     · rfl
+
+/-- `int`, the type of the index and length temporaries, is no constrained type of the output. -/
+private theorem constrainedName_int {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    constrainedName? (Program.unordered Γ').ctx (mono .int) = none := by
+  have hc := run_heapNewClean hrun
+  have hk := (run_keeps hrun).2
+  simp only [heapNewClean, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false,
+    Bool.or_eq_true, beq_iff_eq, not_or] at hc
+  simp only [constrainedName?, Program.ctx, hk, mono, conTyName?, Option.filter,
+    List.any_eq_true, beq_iff_eq]
+  split
+  · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hc.1 c hc').2
+  · rfl
+
+/-- The type of the temporary for the value of an element write is no constrained type of the
+output. -/
+private theorem constrainedName_val {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {t : LMonoTy}
+    (hv : valTyOk Γ t = true) : constrainedName? (Program.unordered Γ').ctx (mono t) = none := by
+  have hk := (run_keeps hrun).2
+  simp only [valTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
+  have h := hv.1.1.2
+  simpa only [constrainedName?, Program.ctx, hk, mono] using h
 
 /-- The temporaries of a lowered body are no constrained variable of it, for parameters and
 `init`s of the input's body without the prefix `$heap`. -/
@@ -358,9 +398,11 @@ theorem lowered_temps_none {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · simp [assumeSafe] at hy
     · simp only [IRCmd.cmd.injEq, Cmd.init.injEq] at hy
       obtain ⟨-, rfl, -, -⟩ := hy
-      rcases bodyTemps_cases hzu with h | h <;> cases h
-      · exact hR
-      · exact hH
+      rcases bodyTemps_cases hzu with h | h | h | ⟨-, hv⟩
+      · cases h; exact hR
+      · cases h; exact constrainedName_int hrun
+      · cases h; exact constrainedName_int hrun
+      · exact constrainedName_val hrun hv
 
 end -- public section
 

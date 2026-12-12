@@ -35,7 +35,7 @@ public section
 attribute [local simp] renSig_eq renSig_apiVar renSig_nullRef renSig_locsNoneT renSig_tagOfT
   renSig_allocatedT renSig_growsT renSig_closedT renSig_onlyModifiesT renSig_locsMemT
   renSig_locsAtT renSig_locsObjectT renSig_fieldIdT renSig_readT renSig_writeT
-  renSig_refOfCompositeT renSig_elemT renSig_lengthField renCon_intTy
+  renSig_refOfCompositeT renSig_elemsField renCon_elemMapTy renCon_intTy
 
 section Fix
 
@@ -170,15 +170,15 @@ theorem hasCon_onlyModAt :
 
 
 /-- An element id of a type that mentions no `$Dynamic` mentions none. -/
-theorem hasCon_elemId (n : String) : (elemIdT t (apiVar n)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, elemIdT, fieldIdT, elemT, apiCall, mkApp, apiVar, mkFvar, fieldTy,
+theorem hasCon_elemId : (elemIdT t).hasCon dynamicTy = false := by
+  simp [LExpr.hasCon, elemIdT, fieldIdT, elemsField, elemMapTy, apiCall, mkApp, fieldTy,
     fieldIdTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 /-- A membership of an element location of a type that mentions no `$Dynamic` mentions none. -/
 theorem hasCon_memElem :
-    (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t (apiVar "$i"))).hasCon dynamicTy = false := by
-  have h := hasCon_elemId ht "$i"
+    (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t)).hasCon dynamicTy = false := by
+  have h := hasCon_elemId ht
   simp only [locsMemT, apiCall] at ⊢
   refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, refTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
@@ -191,8 +191,8 @@ theorem hasCon_memElem :
 /-- A frame of a write of an element of a type that mentions no `$Dynamic` mentions none. -/
 theorem hasCon_onlyModElem :
     (onlyModifiesT (apiVar "$h") (apiVar "$h'")
-      (locsAtT (apiVar "$o") (elemIdT t (apiVar "$i")))).hasCon dynamicTy = false := by
-  have h := hasCon_elemId ht "$i"
+      (locsAtT (apiVar "$o") (elemIdT t))).hasCon dynamicTy = false := by
+  have h := hasCon_elemId ht
   simp only [onlyModifiesT, apiCall] at ⊢
   refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, heapTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
@@ -211,7 +211,7 @@ theorem hasCon_onlyModElem :
 include ht' in
 /-- An equation of element ids of types that mention no `$Dynamic` mentions none. -/
 theorem hasCon_elemIdEq :
-    (LExpr.eq Core.coreLoc (elemIdT t (apiVar "$i")) (elemIdT t' (apiVar "$j"))).hasCon
+    (LExpr.eq Core.coreLoc (elemIdT t) (elemIdT t')).hasCon
       dynamicTy = false := by
   simp only [LExpr.hasCon, hasCon_elemId ht, hasCon_elemId ht', Bool.or_self]
 
@@ -219,25 +219,9 @@ include ht' in
 /-- An equation of an element id and a field id of types that mention no `$Dynamic` mentions
 none. -/
 theorem hasCon_elemFieldEq :
-    (LExpr.eq Core.coreLoc (elemIdT t (apiVar "$i")) (fieldIdT t' (fieldConst r t'))).hasCon
+    (LExpr.eq Core.coreLoc (elemIdT t) (fieldIdT t' (fieldConst r t'))).hasCon
       dynamicTy = false := by
   simp only [LExpr.hasCon, hasCon_elemId ht, hasCon_fieldId ht', Bool.or_self]
-
-/-- An equation of the length's id and an element id mentions no `$Dynamic`. -/
-theorem hasCon_lengthElemEq :
-    (LExpr.eq Core.coreLoc (fieldIdT .int lengthField) (elemIdT t (apiVar "$i"))).hasCon
-      dynamicTy = false := by
-  simp only [LExpr.hasCon, hasCon_elemId ht, Bool.or_false]
-  decide
-
-omit ht in
-include ht' in
-/-- An equation of the length's id and a field id mentions no `$Dynamic`. -/
-theorem hasCon_lengthFieldEq :
-    (LExpr.eq Core.coreLoc (fieldIdT .int lengthField) (fieldIdT t' (fieldConst r t'))).hasCon
-      dynamicTy = false := by
-  simp only [LExpr.hasCon, hasCon_fieldId ht', Bool.or_false]
-  decide
 
 end HasCon
 
@@ -360,11 +344,12 @@ theorem heapClosed_iff {h h' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tc
 omit hc in
 /-- An operator named and typed like Boolean ones interprets alike. -/
 theorem op_bool {n : String} (hn : n.toList.take 4 ≠ "$Box".toList)
-    (hn' : n.toList.take 10 ≠ "Array$Tag$".toList) {s : LSort}
+    (hn' : n.toList.take 10 ≠ "Array$Tag$".toList)
+    (hn'' : n.toList.take 12 ≠ "Array$elems$".toList) {s : LSort}
     (hs : s.renCon boxTy dynamicTy = s) :
     HEq (f'.model.opInterp n s) (f.model.opInterp n s) := by
   have h := hf.model.op n s
-  rwa [boxOp_eq_self hn hn', hs] at h
+  rwa [boxOp_eq_self hn hn' hn'', hs] at h
 
 /-- **The heap API of a lawful model transfers to the output.** -/
 theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
@@ -524,9 +509,10 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
     have hA' := (holds_fix hf (.three "$h" "$h'" "$L" r0 r1 rL) (by simp) (by decide)).2 hA
-    have hB' := (apiFails_ren box_reserved hf (.three "$L" "$o" "$i" rL ro ri)
+    have hB' := (apiFails_ren box_reserved hf (.two "$L" "$o" rL ro)
       (hasCon_memElem hnd)).2 hB
-    simp only [renSig_locsMemT, renSig_apiVar, elemIdT, renSig_fieldIdT, renSig_elemT] at hB'
+    simp only [renSig_locsMemT, renSig_apiVar, elemIdT, renSig_fieldIdT, renSig_elemsField,
+      renCon_elemMapTy] at hB'
     have h := hm.elemFrame _ hmem h0 h1 L o i t0' t1' tL' to' ti' hA' hB'
     have e1 := apiEval_ren box_reserved hf (.three "$h" "$o" "$i" r1 ro ri) (hasCon_elemReadT hnd)
     have e0 := apiEval_ren box_reserved hf (.three "$h" "$o" "$i" r0 ro ri) (hasCon_elemReadT hnd)
@@ -553,6 +539,27 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     · cases h3
     cases h3
     rw [h4, (valRen_inj rw'' rw').1 rfl]
+  elemReadWriteOther t' ht' h' o' i' j' w' h'' th to ti tj tw hij hw := by
+    obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
+    obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
+    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
+    obtain ⟨j, rj, tj'⟩ := lift hf (t := .int) (by decide) (by decide) tj
+    obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
+    have ew := apiEval_ren box_reserved hf
+      (BindsRen.four (n := "$h") (m := "$o") (k := "$i") (l := "$w") rh ro ri rw')
+      (hasCon_elemWriteT hnd)
+    simp only [renSig_elemWriteT, hw] at ew
+    rcases option_rel_cases ew with ⟨-, h2⟩ | ⟨h₀, h₀', h1, h2, rh₀⟩
+    · cases h2
+    cases h2
+    have h := hm.elemReadWriteOther _ hmem h o i j w h₀ th' to' ti' tj' tw'
+      (fun e => hij ((valRen_inj ri rj).1 e)) h1
+    have e1 := apiEval_ren box_reserved hf (.three "$h" "$o" "$i" rh₀ ro rj) (hasCon_elemReadT hnd)
+    have e0 := apiEval_ren box_reserved hf (.three "$h" "$o" "$i" rh ro rj) (hasCon_elemReadT hnd)
+    simp only [renSig_elemReadT] at e1 e0
+    rw [h] at e1
+    exact rel_unique e1 e0
   elemWriteOnlyModifies t' ht' h' o' i' w' h'' th to ti tw hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
@@ -568,8 +575,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     cases h2
     have h := hm.elemWriteOnlyModifies _ hmem h o i w h₀ th' to' ti' tw' h1
     refine (apiHolds_ren box_reserved hf
-      (BindsRen.four (n := "$h") (m := "$h'") (k := "$o") (l := "$i") rh rh₀ ro ri)
-      (hasCon_onlyModElem hnd)).1 ?_
+      (.three "$h" "$h'" "$o" rh rh₀ ro) (hasCon_onlyModElem hnd)).1 ?_
     simpa [elemIdT] using h
   elemWriteKeepsAllocated t' ht' h' o' i' w' h'' p' th to ti tw tp hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
@@ -593,81 +599,42 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     simp only [renSig_allocatedT, renSig_apiVar] at e1 e0
     rw [h] at e1
     exact rel_unique e1 e0
-  elemIdsDistinct t' ht' u' hu' i' j' ti tj hne := by
+  elemIdsDistinct t' ht' u' hu' hne := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨hnd', hmem'⟩ := hc.elemTys_rel u' hu'
-    obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
-    obtain ⟨j, rj, tj'⟩ := lift hf (t := .int) (by decide) (by decide) tj
-    have hne' : t'.renCon boxTy dynamicTy ≠ u'.renCon boxTy dynamicTy ∨ i ≠ j := by
-      rcases hne with h | h
-      · refine .inl fun e => h (boxSwapTy_inj ?_)
-        rwa [boxSwapTy_eq_renCon _ hnd, boxSwapTy_eq_renCon _ hnd']
-      · exact .inr fun e => h ((valRen_inj ri rj).1 e)
-    have h := hm.elemIdsDistinct _ hmem _ hmem' i j ti' tj' hne'
-    refine (apiFails_ren box_reserved hf (.two "$i" "$j" ri rj) (hasCon_elemIdEq hnd hnd')).1 ?_
+    have hne' : t'.renCon boxTy dynamicTy ≠ u'.renCon boxTy dynamicTy := fun e =>
+      hne (boxSwapTy_inj (by rwa [boxSwapTy_eq_renCon _ hnd, boxSwapTy_eq_renCon _ hnd']))
+    have h := hm.elemIdsDistinct _ hmem _ hmem' hne'
+    refine (apiFails_ren box_reserved hf bindsRen_nil (hasCon_elemIdEq hnd hnd')).1 ?_
     simpa [elemIdT] using h
-  elemFieldIdsDistinct t' ht' r d' hr i' ti := by
+  elemFieldIdsDistinct t' ht' r d' hr := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨d, hd, hty, hnd', hnm⟩ := hc.programField' hr
-    obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
-    have h := hm.elemFieldIdsDistinct _ hmem r d hd i ti'
-    refine (apiFails_ren box_reserved hf (.one "$i" ri) (hasCon_elemFieldEq hnd hnd' r)).1 ?_
+    have h := hm.elemFieldIdsDistinct _ hmem r d hd
+    refine (apiFails_ren box_reserved hf bindsRen_nil (hasCon_elemFieldEq hnd hnd' r)).1 ?_
     simpa [elemIdT, renSig_fieldConst _ hnm, ← hty] using h
-  lengthFrame hne h0' h1' L' o' t0 t1 tL to hA hB := by
-    obtain ⟨h0, r0, t0'⟩ := lift hf (t := heapTy) (by decide) (by decide) t0
-    obtain ⟨h1, r1, t1'⟩ := lift hf (t := heapTy) (by decide) (by decide) t1
-    obtain ⟨L, rL, tL'⟩ := lift hf (t := locsTy) (by decide) (by decide) tL
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
-    have hA' := (holds_fix hf (.three "$h" "$h'" "$L" r0 r1 rL) (by simp) (by decide)).2 hA
-    have hB' := (fails_fix hf (.two "$L" "$o" rL ro) (by simp) (by decide)).2 hB
-    have h := hm.lengthFrame (hc.arrayTys_ne hne) h0 h1 L o t0' t1' tL' to' hA' hB'
-    have e1 := apiEval_ren box_reserved hf (.two "$h" "$o" r1 ro) (e := lengthReadT) (by decide)
-    have e0 := apiEval_ren box_reserved hf (.two "$h" "$o" r0 ro) (e := lengthReadT) (by decide)
-    simp only [renSig_lengthReadT] at e1 e0
-    rw [h] at e1
-    exact rel_unique e1 e0
-  lengthStable hne h0' h1' o' t0 t1 to ha0 ha1 := by
-    obtain ⟨h0, r0, t0'⟩ := lift hf (t := heapTy) (by decide) (by decide) t0
-    obtain ⟨h1, r1, t1'⟩ := lift hf (t := heapTy) (by decide) (by decide) t1
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
-    have h := hm.lengthStable (hc.arrayTys_ne hne) h0 h1 o t0' t1' to'
-      ((holds_fix hf (.two "$h" "$o" r0 ro) (by simp) (by decide)).2 ha0)
-      ((holds_fix hf (.two "$h" "$o" r1 ro) (by simp) (by decide)).2 ha1)
-    have e1 := apiEval_ren box_reserved hf (.two "$h" "$o" r1 ro) (e := lengthReadT) (by decide)
-    have e0 := apiEval_ren box_reserved hf (.two "$h" "$o" r0 ro) (e := lengthReadT) (by decide)
-    simp only [renSig_lengthReadT] at e1 e0
-    rw [h] at e1
-    exact rel_unique e1 e0
-  lengthIdDistinct hne := by
-    obtain ⟨hl1, hl2⟩ := hm.lengthIdDistinct (hc.arrayTys_ne hne)
-    refine ⟨fun r d' hr => ?_, fun t' ht' i' ti => ?_⟩
-    · obtain ⟨d, hd, hty, hnd, hnm⟩ := hc.programField' hr
-      refine (apiFails_ren box_reserved hf bindsRen_nil (hasCon_lengthFieldEq hnd r)).1 ?_
-      simpa [renSig_fieldConst _ hnm, ← hty] using hl1 r d hd
-    · obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
-      obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
-      refine (apiFails_ren box_reserved hf (.one "$i" ri) (hasCon_lengthElemEq hnd)).1 ?_
-      simpa [elemIdT] using hl2 _ hmem i ti'
   boolNot a := by
-    have h := op_bool hf (n := "Bool.Not") (by decide) (by decide) (s := LSort.mkArrow .bool [.bool]) rfl
+    have h := op_bool hf (n := "Bool.Not") (by decide) (by decide) (by decide)
+      (s := LSort.mkArrow .bool [.bool]) rfl
     rw [show f'.model.opInterp "Bool.Not" (LSort.mkArrow .bool [.bool]) =
       f.model.opInterp "Bool.Not" (LSort.mkArrow .bool [.bool]) from eq_of_heq h]
     exact hm.boolNot a
   boolOr a b := by
-    have h := op_bool hf (n := "Bool.Or") (by decide) (by decide) (s := LSort.mkArrow .bool [.bool, .bool]) rfl
+    have h := op_bool hf (n := "Bool.Or") (by decide) (by decide) (by decide)
+      (s := LSort.mkArrow .bool [.bool, .bool]) rfl
     rw [show f'.model.opInterp "Bool.Or" (LSort.mkArrow .bool [.bool, .bool]) =
       f.model.opInterp "Bool.Or" (LSort.mkArrow .bool [.bool, .bool]) from eq_of_heq h]
     exact hm.boolOr a b
   boolImplies a b := by
-    have h := op_bool hf (n := "Bool.Implies") (by decide) (by decide)
+    have h := op_bool hf (n := "Bool.Implies") (by decide) (by decide) (by decide)
       (s := LSort.mkArrow .bool [.bool, .bool]) rfl
     rw [show f'.model.opInterp "Bool.Implies" (LSort.mkArrow .bool [.bool, .bool]) =
       f.model.opInterp "Bool.Implies" (LSort.mkArrow .bool [.bool, .bool]) from eq_of_heq h]
     exact hm.boolImplies a b
-  closed h' th := by
+  closed h' th hcl := by
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    rw [← holds_fix hf (.one "$h" rh) (by simp) (by decide), hm.closed h th',
-      hc.heapClosed_iff hf rh]
+    rw [← holds_fix hf (.one "$h" rh) (by simp) (by decide)]
+    exact hm.closed h th' ((hc.heapClosed_iff hf rh).2 hcl)
   compositeIso := by
     have hm := hm.compositeIso
     have ref {o : SemValue} {o' : SemValue} (ro : ValRen boxTy dynamicTy f.model.tcInterp o o') :

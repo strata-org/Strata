@@ -246,8 +246,9 @@ macro "api_eval" : tactic => `(tactic| (
     dsimp (config := {decide := true}) only [refOfCompositeT, refCompositeT, tagOfT, compositeTagT,
       nullRef,
       locsNoneT, readT, writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT,
-      fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT, elemIdT, elemT, lengthReadT,
-      lengthField, intLitT, intLeT, apiVar, apiCall, mkApp, mkFvar, List.foldl, List.foldr,
+      fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT, elemIdT, elemAtT, elemPutT,
+      selectT, updateT, elemsField, elemMapTy, lengthT, lengthReadT, intLitT, intLeT, apiVar,
+      apiCall, mkApp, mkFvar, List.foldl, List.foldr,
       LExpr.annotateFvars, ValStore.ann, bindStore, List.lookup, Option.map]
     repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl |
       exact Denotes.fvar_bind rfl rfl | denotes_step))))

@@ -101,7 +101,7 @@ meta def holderProg : UnorderedProgram :=
 #guard safeOp holderFuncs "Holder..n" (.arrow holderTy .int)
 #guard !safeOp holderFuncs "Holder..m" (.arrow holderTy compositeTy)
 #guard !safeOp holderFuncs "Holder..n" (.arrow (.tcons "Holder" [.int]) compositeTy)
-#guard safeOp holderFuncs "Null" refTy
+#guard safeOp holderFuncs "Ref.null" refTy
 
 -- A literal of a sort that holds no reference: accepted.
 #guard exprSafeOps holderFuncs (.intConst Core.coreLoc 5)

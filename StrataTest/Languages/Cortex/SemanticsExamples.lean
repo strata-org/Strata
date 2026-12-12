@@ -325,7 +325,7 @@ example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v r h₁ i w h₂ : L
     {σ₁ σ₂ : Store} (hm : HeapApiModel arrCtx s.env.factory)
     (hlen : ceval arrCtx s.env.factory s.env.store len = some n)
     (hn : IsOfTy s.env.factory n .int)
-    (hnew : NewArr s.env.factory s.heap .int n v r h₁)
+    (hnew : NewArr arrCtx s.env.factory s.heap .int n v r h₁)
     (hat : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store aId v)
     (hσ₁ : UpdateState Core.Expression s.env.store aId v σ₁)
     (harr : ceval arrCtx s.env.factory σ₁ arr = some v)
@@ -357,8 +357,9 @@ example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v r h₁ i w h₂ : L
   rw [arrCtx_int]
   exact hm.elemReadWriteSame _ arrCtx_elem _ _ _ _ _ hh hv hi hw hwr
 
-/-- A new array puts no condition on its elements: `x := new A[n]` steps with any heap that
-allocates the array with its tag and its length and is closed, whatever its elements hold. -/
+/-- The allocation of an array puts no condition on its elements: `x := new T[n]` steps with any
+heap that allocates the array with its tag and its length, changes no location and is closed,
+whatever its elements hold. -/
 example {Γ s x ety len md t n v r h' σ'} (ht : LTy.toMonoType? ety = some t)
     (hat : arrayTy t ∈ arrayTys Γ) (hinh : ElemInhabited Γ s.env.factory t)
     (hlen : ceval Γ s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
@@ -375,10 +376,10 @@ example {Γ s x ety len md t n v r h' σ'} (ht : LTy.toMonoType? ety = some t)
         (allocatedT (apiVar "$h") (apiVar "$o")) ∨ o = r)
     (hgrows : apiHolds s.env.factory [("$h", s.heap), ("$h'", h')]
       (growsT (apiVar "$h") (apiVar "$h'")))
-    (hmod : apiHolds s.env.factory [("$h", s.heap), ("$h'", h'), ("$o", r)]
-      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsObjectT (apiVar "$o"))))
+    (hmod : apiHolds s.env.factory [("$h", s.heap), ("$h'", h')]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") locsNoneT))
     (hl : apiEval s.env.factory [("$h", h'), ("$o", r)] lengthReadT = some n)
-    (hcl : apiHolds s.env.factory [("$h", h')] (closedT (apiVar "$h")))
+    (hcl : HeapClosed Γ s.env.factory h')
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
     EvalIRCmd Γ s (.newArray x ety len md) ⟨{ s.env with store := σ' }, h', s.exn⟩
@@ -408,8 +409,7 @@ example {Γ s x arr idx ety md a r i t w σ'}
         some (HasBool.ffVal (P := Core.Expression) s.env.factory) :=
   ⟨_, .readElem ha hro halloc hidx hi ht hat hr hxt hu, rfl, hout⟩
 
-/-- `x := a.length` reads the length the heap holds at `Array.length` of the array's
-reference. -/
+/-- `x := a.length` reads the length `Array$length` of the array's reference. -/
 example {Γ s x arr md a r n σ'} (ha : ceval Γ s.env.factory s.env.store arr = some a)
     (hro : RefOf s.env.factory a r)
     (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]

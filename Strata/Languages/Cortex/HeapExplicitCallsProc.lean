@@ -84,34 +84,7 @@ theorem lowered_proc {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n : 
       by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl,
       by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl, hn, hb⟩
 
-/-- The pass accepts only a program whose bodies bind their variables of a reference type only
-at types that erase to `Ref` (`refVarsTyped`), and none of whose parameters is named `old g` for
-a global `g` (`paramsOldClean`). -/
-theorem run_refChecks {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    (Γ.procedures.all fun p => p.body.all fun b =>
-      refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) = true ∧
-      paramsOldClean Γ = true ∧ paramsDistinct Γ = true ∧ fieldsDotFree Γ = true ∧
-      constraintsClosed Γ = true := by
-  unfold run at hrun
-  dsimp only at hrun
-  split at hrun
-  · cases hrun
-  · split at hrun
-    · cases hrun
-    · split at hrun
-      · cases hrun
-      · split at hrun
-        · cases hrun
-        · split at hrun
-          · cases hrun
-          · rename_i h1
-            split at hrun
-            · cases hrun
-            · rename_i h2
-              simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true] at h2
-              exact ⟨by simpa using h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2⟩
-
-/-- The variables of `x == Null || Heap.allocated($heap, x)` are `$heap` and `x`. -/
+/-- The variables of `x == Ref.null || Heap.allocated($heap, x)` are `$heap` and `x`. -/
 theorem fvars_entryAllocated (x : Core.Expression.Ident) :
     ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (entryAllocatedT x),
       y = ident heapVar ∨ y = x := by
@@ -124,7 +97,7 @@ theorem fvars_entryAllocated (x : Core.Expression.Ident) :
   rcases hy with rfl | rfl | rfl <;> simp [ident, heapVar, readHeapVar]
 
 /-- The variables of `Heap.grows(old $heap, $heap)` are `old $heap` and `$heap`, and that of
-`Heap.closed($heap)` is `$heap`. -/
+`$Heap.closed($heap)` is `$heap`. -/
 theorem fvars_growsClosed :
     (∀ y ∈ HasFvars.getFvars (P := Core.Expression)
       (growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar)),
@@ -694,10 +667,10 @@ theorem find_rel₂' {R : Procedure → Procedure → Prop} (hR : ∀ {p p'}, R 
     · exact .inr ⟨_, _, rfl, rfl, ha⟩
     · exact find_rel₂' hR n hs
 
-/-- The procedures of the input and those of the output but `Heap.new`, related: the same name,
-inputs and outputs. -/
+/-- The procedures of the input and those of the output but those the pass adds (`arrayProcs`,
+`Heap.new`), related: the same name, inputs and outputs. -/
 theorem run_procs_rel₂ {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    ∃ ps, (Program.unordered Γ').ctx.procedures = ps ++ [heapNew] ∧
+    ∃ ps, (Program.unordered Γ').ctx.procedures = ps ++ arrayProcs Γ ++ [heapNew] ∧
       List.Rel₂ (fun (p p' : Procedure) =>
         p'.name = p.name ∧ p'.inputs = p.inputs ∧ p'.outputs = p.outputs)
         Γ.procedures ps := by
@@ -720,17 +693,20 @@ theorem constrainedName?_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .o
   have hc := (run_keeps hrun).2
   funext t; simp [constrainedName?, Program.ctx, hc]
 
-/-- The constrained parameters of a procedure but `Heap.new` are the same in the output as in
-the input. -/
+/-- The constrained parameters of a procedure but those the pass adds are the same in the output
+as in the input. -/
 theorem procConstrained_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {q : ProcName}
-    (hq : q ≠ heapNewName) :
+    (hq : q ≠ heapNewName) (hq' : ∀ p ∈ arrayProcs Γ, p.name ≠ q) :
     procConstrained (Program.unordered Γ').ctx q = procConstrained (Program.unordered Γ).ctx q := by
   obtain ⟨ps, hps, hr⟩ := run_procs_rel₂ hrun
   unfold procConstrained
-  rw [hps, List.reverse_append, List.find?_append, constrainedName?_lowered hrun]
+  rw [hps, List.reverse_append, List.find?_append, List.reverse_append, List.find?_append,
+    constrainedName?_lowered hrun]
   have hn : [heapNew].reverse.find? (·.name == q) = none := by
     simp [heapNew, Ne.symm hq]
-  rw [hn, Option.none_or]
+  have hA : (arrayProcs Γ).reverse.find? (·.name == q) = none :=
+    List.find?_eq_none.2 fun p hp he => hq' p (List.mem_reverse.1 hp) (by simpa using he)
+  rw [hn, hA, Option.none_or, Option.none_or]
   rcases find_rel₂' (fun h => h.1) q hr.reverse with ⟨h1, h2⟩ | ⟨p, p', h1, h2, hp1, hp2, hp3⟩
   · simp only [Program.ctx] at h1 ⊢; rw [h1, h2]
   · simp only [Program.ctx] at h1 ⊢; rw [h1, h2]; simp only [hp2, hp3]
@@ -741,6 +717,55 @@ theorem run_no_heapNew {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
   run_not_declares hrun heapNewName (by simp [declaredNames]) (by
     simp only [programNames, List.mem_append, List.mem_map]
     exact Or.inl (Or.inr ⟨p, hp, he⟩))
+
+/-- The inputs of the procedures the pass adds for arrays have no constrained type in the
+output. -/
+private theorem arrayProcs_inputs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ p ∈ arrayProcs Γ, ∀ xt ∈ p.inputs, constrainedName? (Program.unordered Γ').ctx xt.2 = none := by
+  have hc := run_heapNewClean hrun
+  have hk := (run_keeps hrun).2
+  simp only [heapNewClean, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false,
+    Bool.or_eq_true, beq_iff_eq, not_or] at hc
+  intro p hp xt hxt
+  unfold arrayProcs at hp
+  split at hp
+  · cases hp
+  · obtain rfl := List.mem_singleton.1 hp
+    simp only [arrayTypesProc, List.mem_cons, List.not_mem_nil, or_false] at hxt
+    subst hxt
+    rcases arrayTys Γ with _ | ⟨a, as⟩
+    · simp only [arrayCarrierTy, constrainedName?, conTyName?, mono, Option.filter, Program.ctx,
+        hk, List.any_eq_true, beq_iff_eq, ite_eq_right_iff, reduceCtorEq, imp_false, not_exists,
+        not_and]
+      exact fun c h => (hc.1 c h).2
+    · simp [arrayCarrierTy, constrainedName?, conTyName?, mono]
+
+/-- The input declares no procedure with the name of one the pass adds for arrays. -/
+theorem run_no_arrayProc {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ p ∈ Γ.procedures, ∀ a ∈ arrayProcs Γ, a.name ≠ p.name := by
+  intro p hp a ha he
+  have hd : a.name ∈ declaredNames Γ := by
+    unfold declaredNames
+    exact List.mem_append_right _ (List.mem_map_of_mem (f := (·.name)) ha)
+  refine run_not_declares hrun a.name hd ?_
+  simp only [programNames, List.mem_append, List.mem_map]
+  exact Or.inl (Or.inr ⟨p, hp, he.symm⟩)
+
+/-- No name of an implementation of a method is the name of a procedure the pass adds for
+arrays. -/
+theorem implName_not_arrayProc {Γ : UnorderedProgram} (c m : String) :
+    ∀ a ∈ arrayProcs Γ, a.name ≠ implName c m := fun a ha he =>
+  dollar_not_mem_arrayProcs ha (by
+    rw [he]
+    simp only [implName, String.toList_append, List.mem_append]
+    exact Or.inl (Or.inr (by decide)))
+
+/-- The checks before a call of a procedure whose inputs have no constrained type are none. -/
+private theorem callPreChecks_none {Γ : UnorderedProgram} {q : ProcName} {args : List Expr}
+    {md : MD} (h : ∀ t ∈ (procConstrained Γ q).1, t = none) : callPreChecks Γ q args md = [] := by
+  refine List.flatMap_eq_nil_iff.2 fun ta hta => ?_
+  obtain ⟨t?, a⟩ := ta
+  rw [h t? (List.of_mem_zip hta).1]
 
 /-- The checks before a call are the same in the output as in the input. -/
 theorem callPreChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (q : ProcName)
@@ -759,7 +784,30 @@ theorem callPreChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     | [] => rfl
     | [_] => rfl
     | _ :: _ :: as => simp
-  · simp only [callPreChecks, procConstrained_lowered hrun hq,
+  by_cases hA : ∃ a ∈ arrayProcs Γ, a.name = q
+  · obtain ⟨a, ha, rfl⟩ := hA
+    have hn : (Program.unordered Γ).ctx.procedures.reverse.find? (·.name == a.name) = none :=
+      List.find?_eq_none.mpr fun p hp he => run_no_arrayProc hrun p (List.mem_reverse.mp hp) a ha
+        (beq_iff_eq.1 he).symm
+    have h0 : procConstrained (Program.unordered Γ).ctx a.name = ([], []) := by
+      simp only [procConstrained, hn]
+    obtain ⟨ps, hps, -⟩ := run_procs_rel₂ hrun
+    have hf : ∃ p ∈ arrayProcs Γ, (Program.unordered Γ').ctx.procedures.reverse.find?
+        (·.name == a.name) = some p := by
+      rw [hps, List.reverse_append, List.find?_append, List.reverse_append, List.find?_append]
+      have hh : [heapNew].reverse.find? (·.name == a.name) = none := by
+        simp [heapNew, Ne.symm (arrayProcs_ne_heapNew ha)]
+      have hs : ((arrayProcs Γ).reverse.find? (·.name == a.name)).isSome :=
+        List.find?_isSome.2 ⟨a, List.mem_reverse.2 ha, by simp⟩
+      obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1 hs
+      exact ⟨p, List.mem_reverse.1 (List.mem_of_find?_eq_some hp), by rw [hh, hp]; rfl⟩
+    obtain ⟨p, hp, hfp⟩ := hf
+    rw [callPreChecks_none (fun t ht => ?_), callPreChecks, h0]
+    · rfl
+    · simp only [procConstrained, hfp, List.mem_map] at ht
+      obtain ⟨xt, hxt, rfl⟩ := ht
+      exact arrayProcs_inputs hrun p hp xt hxt
+  · simp only [callPreChecks, procConstrained_lowered hrun hq (fun a ha he => hA ⟨a, ha, he⟩),
       checkOf_congr (Γ := (Program.unordered Γ).ctx) (Γ' := (Program.unordered Γ').ctx)
         (run_keeps hrun).1 (run_keeps hrun).2]
 
@@ -772,12 +820,13 @@ theorem flatMap_congr_mem {α β : Type _} {l : List α} {g h : α → List β}
 `$heap`, are the same in the output as in the input, for constrained variables that agree off the
 heap's names. -/
 theorem callPostChecks_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {q : ProcName}
-    (hq : q ≠ heapNewName) {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
+    (hq : q ≠ heapNewName) (hq' : ∀ a ∈ arrayProcs Γ, a.name ≠ q)
+    {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
     {lhs : List Core.Expression.Ident} (hl : NamesOff lhs) (md : MD) :
     callPostChecks (Program.unordered Γ').ctx vars' lhs q md =
       callPostChecks (Program.unordered Γ).ctx vars lhs q md := by
   obtain ⟨hk, hc⟩ := run_keeps hrun
-  simp only [callPostChecks, procConstrained_lowered hrun hq]
+  simp only [callPostChecks, procConstrained_lowered hrun hq hq']
   have hpost := flatMap_congr_mem (l := (procConstrained (Program.unordered Γ).ctx q).2.zip lhs)
       (g := fun tx => (match tx.1 with
         | some t => checkOf (Program.unordered Γ').ctx false t (mkFvar tx.2.name) md
@@ -808,11 +857,13 @@ theorem implName_ne_heapNew (c m : String) : implName c m ≠ heapNewName := by
 /-- A name but `Heap.new` names a procedure of the output exactly when it names one of the
 input. -/
 theorem findProcedure_isSome_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {n : ProcName} (hn : n ≠ heapNewName) :
+    {n : ProcName} (hn : n ≠ heapNewName) (hn' : ∀ a ∈ arrayProcs Γ, a.name ≠ n) :
     ((Program.unordered Γ').ctx.findProcedure? n).isSome =
       ((Program.unordered Γ).ctx.findProcedure? n).isSome := by
   obtain ⟨ps, hps, hr⟩ := run_procs_rel₂ hrun
-  simp only [UnorderedProgram.findProcedure?, hps, List.find?_append]
+  have hA : (arrayProcs Γ).find? (·.name == n) = none :=
+    List.find?_eq_none.2 fun p hp he => hn' p hp (by simpa using he)
+  simp only [UnorderedProgram.findProcedure?, hps, List.find?_append, hA, Option.or_none]
   have hh : [heapNew].find? (·.name == n) = none := by simp [heapNew, Ne.symm hn]
   rcases find_rel₂' (fun h => h.1) n hr with ⟨h1, h2⟩ | ⟨p, p', h1, h2, -⟩
   · simp only [Program.ctx] at h1 ⊢; rw [h1, h2, hh]; rfl
@@ -842,7 +893,7 @@ theorem dispatch_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
   funext o m ty
   have hov : (Program.unordered Γ').ctx.overriders o m = (Program.unordered Γ).ctx.overriders o m := by
     simp only [UnorderedProgram.overriders, hanc,
-      findProcedure_isSome_lowered hrun (implName_ne_heapNew _ m),
+      findProcedure_isSome_lowered hrun (implName_ne_heapNew _ m) (implName_not_arrayProc _ m),
       show (Program.unordered Γ').ctx.composites = (Program.unordered Γ).ctx.composites from hc]
   have hdt : (Program.unordered Γ').ctx.dispatchTargets o m = (Program.unordered Γ).ctx.dispatchTargets o m := by
     simp only [UnorderedProgram.dispatchTargets, hov, hanc,

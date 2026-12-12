@@ -565,7 +565,8 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
   · intro s x ety len md t n v r h' σ' hty hat hinh hl hint hnew hv hu
     rw [← negLenEvents_procs]
     exact .newArray hty ((arrayTys_prune hP _).2 hat) (by rw [elemInhabited_procs]; exact hinh)
-      (by rw [ceval_procs]; exact hl) hint hnew hv hu
+      (by rw [ceval_procs]; exact hl) hint (by rw [newArr_procs (arrayTys_prune hP)]; exact hnew)
+      hv hu
   · intro s x arr idx ety md a r i t w σ' ha href hal hi hint hty hat hw hv hu
     rw [← boundsEvents_procs]
     exact .readElem (by rw [ceval_procs]; exact ha) href hal (by rw [ceval_procs]; exact hi) hint

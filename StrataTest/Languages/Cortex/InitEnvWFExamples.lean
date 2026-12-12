@@ -79,7 +79,7 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
       .tcons "bool" []]] => fun (a b : Bool) => a || b
   | "Bool.Implies", .tcons "arrow" [.tcons "bool" [], .tcons "arrow" [.tcons "bool" [],
       .tcons "bool" []]] => fun (a b : Bool) => !a || b
-  | "Null", .tcons "Ref" [] => (none : Option Int)
+  | "Ref.null", .tcons "Ref" [] => (none : Option Int)
   | "Ref.tag", .tcons "arrow" [.tcons "Ref" [], .tcons "Tag" []] =>
     fun (_ : Option Int) => "Box$Tag"
   | "Composite.tag", .tcons "arrow" [.tcons "Composite" [], .tcons "Tag" []] =>
@@ -97,7 +97,7 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
       .tcons "bool" []]] => fun (_ : Option Int → Int) (_ : Option Int) => false
   | "Heap.grows", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "bool" []]] => fun (_ _ : Option Int → Int) => true
-  | "Heap.closed", .tcons "arrow" [.tcons "Heap" [], .tcons "bool" []] =>
+  | "$Heap.closed", .tcons "arrow" [.tcons "Heap" [], .tcons "bool" []] =>
     fun (_ : Option Int → Int) => true
   | "Heap.onlyModifies", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "arrow" [.tcons "Locs" [], .tcons "bool" []]]] =>
@@ -121,8 +121,8 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
 
 /-- The names of the reference, tag and heap-API functions of both programs. -/
 private def apiNames : List String :=
-  ["Null", "Ref.ofComposite", "Ref.composite", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read",
-    "Heap.write", "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id",
+  ["Ref.null", "Ref.ofComposite", "Ref.composite", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read",
+    "Heap.write", "Heap.allocated", "$Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id",
     "Locs.mem", "Locs.at", "Locs.object", "Box.v"]
 
 /-- The functions of the factory have distinct names. -/
@@ -281,11 +281,11 @@ private theorem allocated_eval (x : HeapV) (y : RefV) :
   rfl
 
 /-- A program whose heap API names the model declares has no array types: the model declares
-no `Array.elem`. -/
+no `Array$length`. -/
 private theorem noArrays {Γ : UnorderedProgram}
     (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) : arrayTys Γ = [] :=
   Classical.byContradiction fun h =>
-    absurd (hn "Array.elem" (by simp [heapApiNames, h])) (by decide)
+    absurd (hn lengthName (by simp [heapApiNames, h])) (by decide)
 
 /-- A program whose heap API names the model declares has no element types. -/
 private theorem noElems {Γ : UnorderedProgram}
@@ -424,28 +424,19 @@ private theorem heapApi {Γ : UnorderedProgram}
     exact (allocated_eval _ q).trans (allocated_eval x q).symm
   elemFrame t ht := absurd ht (noElems hn)
   elemReadWriteSame t ht := absurd ht (noElems hn)
+  elemReadWriteOther t ht := absurd ht (noElems hn)
   elemWriteOnlyModifies t ht := absurd ht (noElems hn)
   elemWriteKeepsAllocated t ht := absurd ht (noElems hn)
   elemIdsDistinct t ht := absurd ht (noElems hn)
   elemFieldIdsDistinct t ht := absurd ht (noElems hn)
-  lengthFrame h := absurd (noArrays hn) h
-  lengthStable h := absurd (noArrays hn) h
-  lengthIdDistinct h := absurd (noArrays hn) h
   boolNot _ := rfl
   boolOr _ _ := rfl
   boolImplies _ _ := rfl
   compositeIso := compositeIso
-  closed h hh := by
+  closed h hh _ := by
     obtain ⟨x, rfl⟩ := ofTy hh
-    refine ⟨fun _ => ⟨fun r d hd o w ho hr => ?_,
-      fun t ht => absurd ht (noElems hn)⟩, fun _ => ?_⟩
-    · obtain ⟨rfl, hft⟩ := hf r d (findField?_mem hd)
-      obtain ⟨y, rfl⟩ := ofTy ho
-      rw [hft] at hr
-      cases (read_eval x y).symm.trans hr
-      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-    · api_eval
-      rfl
+    api_eval
+    rfl
 
 /-! ## The programs -/
 

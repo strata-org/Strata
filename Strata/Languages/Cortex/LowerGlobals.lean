@@ -139,8 +139,10 @@ globals it or its callees read or write, or its postconditions read, and as outp
 globals they write, a global that is both an input and an output being one variable. In a
 postcondition, `old g` becomes `g` for a global `g` that the procedure reads and does not
 write. The entry procedure initializes the globals it uses, and its postconditions may not
-read `old g`. -/
-def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
+read `old g`. A global of `entryParams` is instead an in-out parameter of the entry procedure,
+whose global initialization drops the declaration of it and keeps the rest. -/
+def run (prog : UnorderedProgram) (entryParams : List String := []) :
+    Except String UnorderedProgram :=
   if prog.globals.isEmpty then .ok prog else do
   prog.refuseVirtualCalls "LowerGlobals"
   let eff := effects prog
@@ -195,9 +197,18 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
   let readOnlyOlds := fun (n : String) =>
     ((insOf n).filter (!(outsOf n).contains ·)).map fun g =>
       ((Core.CoreIdent.mkOld g).name, mkFvar g)
+  let entryGs := order.filter entryParams.contains
+  let entryInit := prog.globalInit.filter fun
+    | .init x .. => !entryGs.contains x.name
+    | _ => true
   let procs := prog.procedures.map fun p =>
     if isEntry p then
-      { p with body := p.body.map (lowerBody ((p.inputs ++ p.outputs).map (·.1.name)) (prog.globalInit.map .cmd)) }
+      let gs := entryGs.map fun g => (ident g, gty g)
+      { p with
+        inputs := p.inputs ++ gs
+        outputs := p.outputs ++ gs
+        body := p.body.map (lowerBody ((p.inputs ++ p.outputs).map (·.1.name) ++ entryGs)
+          (entryInit.map .cmd)) }
     else
     { p with
       inputs := p.inputs ++ (insOf p.name).map fun g => (ident g, gty g)

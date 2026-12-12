@@ -177,7 +177,7 @@ after a normal return the entry's postconditions are asserted, reading the initi
 /-! ## Runs that start with safe references
 
 `cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every reference of a run, nested ones
-in datatype values included, is `Null` or allocated, for a run that starts with such references
+in datatype values included, is `Ref.null` or allocated, for a run that starts with such references
 (`SafeStart`), but an object a nondeterministic write chose, whose class constraint, checked
 after the write, assumes its reference allocated. The invariant follows from the premises of the
 relation's writes, which step only with such values. `eval_safe` (`SafeRefsProps.lean`) proves
@@ -222,11 +222,11 @@ that maps `c`'s type parameters to the arguments of `tin`, and `t` is no functio
   | _ => false
 
 /-- The operator `o` annotated `ty` keeps references safe, given the function declarations `F`:
-it is `Null` at `Ref`, a constructor of `F` (`constrAnn`), or, at a ground annotation, a
+it is `Ref.null` at `Ref`, a constructor of `F` (`constrAnn`), or, at a ground annotation, a
 destructor of a datatype with one constructor (`destrAnn`) or an operator whose results hold no
 reference (`TrivSort`). -/
 @[expose] def safeOp (F : Array (LFunc Core.CoreLParams)) (o : String) (ty : LMonoTy) : Bool :=
-  (o == "Null" && decide (ty = refTy)) ||
+  (o == "Ref.null" && decide (ty = refTy)) ||
     ((F.find? (·.name.name == o)).any fun c => constrAnn c ty) ||
     (decide (ty.IsGround) && (destrAnn F o ty || TrivSort (ty.substTyVars refTyVarVal)))
 
@@ -277,7 +277,7 @@ structure DataModel (f : Fac) : Prop where
 
 /-- A run of the entry frame `st` of `prog` from `ρ` starts with safe references: every value
 the store binds, but the heap, holds only references, nested ones in datatype values included,
-that are `Null` or allocated in the heap the run starts from (`SafeRef`); and that heap is
+that are `Ref.null` or allocated in the heap the run starts from (`SafeRef`); and that heap is
 closed. -/
 structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expression) :
     Prop where

@@ -18,6 +18,8 @@ public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
 public import Strata.Languages.Cortex.HeapExplicit
 public import Strata.Languages.Cortex.ExposeRef
+public import Strata.Transform.HeapLowering.ConcreteSource
+public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Cortex.LowerGlobals
 public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.InoutArgs
@@ -229,8 +231,8 @@ a name in a type, an expression or the sort of a constant, and a program that na
 a datatype constructor or tester, a function or a datatype value with the prefix `$Box$` of the
 box constructors or `$Box..` of their destructors, and a program with a composite named with the
 prefix `$Box$` or `$Box.`, whose tag `C$Tag` or field constants `C.f` would have such a prefix,
-or with the prefix `Array$Tag`, whose tag or field constants could be named like the tag of the
-arrays of an element type (`arrayTagName`). -/
+or with the prefix `Array$Tag` or `Array$elems`, whose tag or field constants could be named like
+the tag of the arrays of an element type (`arrayTagName`) or their element field (`elemsName`). -/
 def boxNamesPass : Pass := Pass.onUnordered "LowerDynamic" fun p =>
   let consts := (programExprs p).flatMap exprConstNames
   let types := p.composites.map (·.name) ++ p.constrained.map (·.name) ++
@@ -239,14 +241,15 @@ def boxNamesPass : Pass := Pass.onUnordered "LowerDynamic" fun p =>
   match types.find? ([LowerDynamic.dynamicTy, LowerDynamic.boxTy].contains ·),
     ops.find? (fun n => "$Box$".isPrefixOf n || "$Box..".isPrefixOf n),
     p.composites.find? fun c => "$Box$".isPrefixOf c.name || "$Box.".isPrefixOf c.name ||
-      "Array$Tag".isPrefixOf c.name with
+      "Array$Tag".isPrefixOf c.name || "Array$elems".isPrefixOf c.name with
   | some n, _, _ => .error s!"the program names '{n}': the names '{LowerDynamic.dynamicTy}' and \
       '{LowerDynamic.boxTy}' are reserved for the type of dynamic values and its lowering"
   | none, some n, _ => .error s!"the program names the operator '{n}': operator names starting \
       with '$Box$' or '$Box..' are reserved for the boxes of dynamic values"
   | none, none, some c => .error s!"the program names the composite '{c.name}': composite names \
-      starting with '$Box$', '$Box.' or 'Array$Tag' are reserved, since their tags and field \
-      constants would be named like the boxes of dynamic values or the tags of arrays"
+      starting with '$Box$', '$Box.', 'Array$Tag' or 'Array$elems' are reserved, since their tags \
+      and field constants would be named like the boxes of dynamic values, the tags of arrays or \
+      their element fields"
   | none, none, none => .ok p
 
 /-! ## Reserved names and early static checks
@@ -492,11 +495,24 @@ inductive HeapRoute where
 the reserved names and checks the static facts the later passes read (`reservedNamesPass`). The
 checks of names and the type checker run before the first pass that changes the program
 (`LowerDispatch`), so that every later pass receives a program whose operators carry their types;
-the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. -/
-private def loweringFrontPasses : List Pass :=
-  [reservedNamesPass, internalNamesPass, copyNamesPass, boxNamesPass, constrainedTypesPass,
-    groundAnnotsPass, checkerInputsPass, typeCheckPass] ++ sharedFrontPasses false ++
-    [LowerCompositesRef.pass]
+the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. On the
+route over the heap API, a program that declares or uses a name of the heap API is refused
+(`ExposeRef.refuseApiNames`), and `LowerCompositesRef` names the tags as Core's heap API does
+(`LowerCompositesRef.heapApiPass`). -/
+private def loweringFrontPasses : HeapRoute → List Pass
+  | .heapApi =>
+      [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
+        constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass] ++
+        sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass]
+  | .monolithic | .perField =>
+      [reservedNamesPass, internalNamesPass, copyNamesPass, boxNamesPass, constrainedTypesPass,
+        groundAnnotsPass, checkerInputsPass, typeCheckPass] ++ sharedFrontPasses false ++
+        [LowerCompositesRef.pass]
+
+/-- `LowerGlobals` on the route over the heap API: an entry procedure takes the heap `$heap` as an
+in-out parameter, as Core's heap API has no heap local. -/
+def heapApiGlobalsPass : Pass :=
+  Pass.onUnordered "LowerGlobals" (LowerGlobals.run · [HeapExplicit.heapVar])
 
 /-- The constrained-type lowering of the route over the heap API, whose classes stay declared until
 the translation to Core skips them: `LowerCTE.runSkippingClasses` on the constraints the relation
@@ -533,8 +549,8 @@ private def heapRoutePasses : HeapRoute → List Pass
   | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
       progTypedCheck, InoutArgs.pass]
   | .heapApi => [LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
-      HeapExplicit.heapInitFirst, LowerGlobals.pass, lowerCTEKeepingClasses, progTypedCheck,
-      InoutArgs.pass]
+      HeapExplicit.heapInitFirst, HeapExplicit.dropArrayTypes, heapApiGlobalsPass,
+      lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass]
 
 /-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
 field types, so that route introduces no dynamic values to lower. -/
@@ -551,7 +567,7 @@ private def loweringBackPasses (route : HeapRoute) : List Pass :=
 The public entry points may preprocess their input differently: `toCoreProgram` removes external
 procedure bodies, while `toCoreProgramHeapApi` keeps them. -/
 def routeLoweringPasses (route : HeapRoute) : List Pass :=
-  loweringFrontPasses ++ heapRoutePasses route ++ loweringBackPasses route
+  loweringFrontPasses route ++ heapRoutePasses route ++ loweringBackPasses route
 
 /-- The default route to Core, with references and the monolithic heap concretized in Cortex. -/
 def loweringPasses : List Pass := routeLoweringPasses .monolithic
@@ -577,31 +593,82 @@ private def withoutExternalBodies (prog : UnorderedProgram) : UnorderedProgram :
 
 /-- Lower a Cortex program and translate it to Core, with each non-external procedure body emitted
 as a Core CFG body and the heap lowered by `route` (`monolithic` by default). External procedures
-are abstract in Core (`withoutExternalBodies`). With `cleanup := false` the cleanup passes are
-skipped, for comparing the results. -/
+are abstract in Core (`withoutExternalBodies`). On the route over the heap API, the Core program is
+a client of Core's heap API, as the one of `toCoreProgramHeapApi` (`ToCore.programToCore` with
+`heapApi`). With `cleanup := false` the cleanup passes are skipped, for comparing the results. -/
 def toCoreProgram (prog : UnorderedProgram) (cleanup : Bool := true)
     (route : HeapRoute := .monolithic) : Except String Core.Program := do
   let ps := routeLoweringPasses route
   ToCore.programToCore
     (← runPasses (if cleanup then Cleanup.pass :: ps else ps) (.unordered (withoutExternalBodies prog)))
+    (heapApi := route matches .heapApi)
 
 /-- Lower a Cortex program over the heap API (`heapApiLoweringPasses`), after the cleanup, and
-translate it to Core, with the heap API's declarations unencoded. Unlike `toCoreProgram`, this
-entry point keeps the body of an external procedure. -/
+translate it to Core as a client of Core's heap API: the program declares none of the names the
+API installs (`ToCore.programToCore` with `heapApi`). Unlike `toCoreProgram`, this entry point
+keeps the body of an external procedure. The heap's meaning is chosen on the Core side: Core's
+concrete heap (`heapApiVerifyOptions`), or the axiomatic one (`toCoreProgramHeapApiAxiomatic`). -/
 def toCoreProgramHeapApi (prog : UnorderedProgram) : Except String Core.Program := do
   ToCore.programToCore (← runPasses (Cleanup.pass :: heapApiLoweringPasses) (.unordered prog))
+    (heapApi := true)
 
-/-- The options to verify the Core program of `toCoreProgramHeapApi` with: `opts`, and, when the
-solver is cvc5 (`Core.isCvc5`), cvc5's finite model
-finding (`finite-model-find`). The heap API's axioms quantify over the uninterpreted sorts `Heap`
-and `Ref`, and every goal of the program gets them, so without it cvc5 answers `unknown` on a goal
+/-- The options to verify the Core program of `toCoreProgramHeapApi` with: `opts` with Core's heap
+API on (`heapApi`), which installs the concrete meaning of the heap; the extensional encoding of
+`Map` (`useArrayTheory`), as the heap's tables are `Map`s and a write followed by a read of
+another location needs it to be decided; and, when the solver is cvc5 (`Core.isCvc5`), cvc5's
+model-based quantifier instantiation (`mbqi`): the heap's definitions quantify over references
+(`Heap.grows`) and every goal after a call assumes them, so without it cvc5 answers `unknown` on
+such a goal that has a counterexample. -/
+def heapApiVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
+  let opts := { opts with heapApi := true, useArrayTheory := true }
+  if Core.isCvc5 opts.solver then
+    { opts with solverOptions := opts.solverOptions.push ("mbqi", "true") }
+  else opts
+
+/-- The axiomatic meaning of Core's heap API, a Core prelude for a client program verified with
+Core's heap API off: the API's sorts and functions without bodies (`Core.Heap.publicApiDecls`),
+`Heap.new` without a body with the postconditions of `HeapExplicit.heapNewEnsures`, and the axioms
+`Heap.nullNotAllocated` (`Ref.null` is never allocated) and `Heap.growsKeepsAllocated` (a heap
+that grows keeps the allocated references). -/
+def heapApiAxiomaticPrelude : List Core.Decl :=
+  let heapNew : List Core.Decl :=
+    match ToCore.procedureToCore {} HeapExplicit.heapNew with
+    | .ok p => [.proc p .empty]
+    | .error _ => []
+  Core.Heap.publicApiDecls.filter (!·.getProc?.any Core.Heap.isHeapNew) ++
+    [.ax { name := "Heap.nullNotAllocated", e := HeapExplicit.nullNotAllocated } .empty,
+     .ax { name := "Heap.growsKeepsAllocated", e := HeapExplicit.growsKeepsAllocated } .empty] ++
+    heapNew
+
+/-- The Core program of `toCoreProgramHeapApi` over the axiomatic heap: the same program after
+`heapApiAxiomaticPrelude`, to verify with `heapApiAxiomaticVerifyOptions`. -/
+def toCoreProgramHeapApiAxiomatic (prog : UnorderedProgram) : Except String Core.Program := do
+  let core ← toCoreProgramHeapApi prog
+  pure { core with decls := heapApiAxiomaticPrelude ++ core.decls }
+
+/-- The options to verify the Core program of `toCoreProgramHeapApiAxiomatic` with: `opts` with
+Core's heap API off, and, when the solver is cvc5 (`Core.isCvc5`), cvc5's finite model finding
+(`finite-model-find`). The prelude's axioms quantify over the uninterpreted sorts `Heap` and
+`Ref`, and every goal of the program gets them, so without it cvc5 answers `unknown` on a goal
 that has a counterexample, also one that does not mention the heap. With it, cvc5 looks for a
 model whose uninterpreted sorts are finite, which is a model, so a goal with one fails with a
 counterexample. Other solvers get `opts` unchanged; under z3 such a goal is `unknown`. -/
-def heapApiVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
+def heapApiAxiomaticVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptions :=
+  let opts := { opts with heapApi := false }
   if Core.isCvc5 opts.solver then
     { opts with solverOptions := opts.solverOptions.push ("finite-model-find", "true") }
   else opts
+
+/-- The type check of a program over Core's heap API: after the API's elaboration
+(`Core.Heap.Concrete.elaborate`), which admits the program and installs the API's definitions. -/
+def typeCheckHeapApi (prog : Core.Program) : Except String Core.Program := do
+  let p ← (Core.Heap.Concrete.elaborate prog).mapError (·.message)
+  (Core.typeCheck .quiet p).mapError toString
+
+/-- A program over Core's heap API, printed with the API's functions known to the printer. -/
+def formatHeapApi (prog : Core.Program) : Std.Format :=
+  Strata.Core.formatProgram prog
+    (extraFreeVars := (Core.Heap.publicApiFuncs.map (·.name.name)).toArray)
 
 end
 

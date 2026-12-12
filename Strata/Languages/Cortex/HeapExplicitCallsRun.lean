@@ -160,7 +160,8 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   simp only at hf hf' he₀ he'
   subst hf hf' he₀ he'
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf hm
-    (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv) hlow hvars he.heap
+    (run_elemWriteTys hrun hp hb) (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv)
+    hlow hvars he.heap
     he.heapTy (fun q hq => he.fresh (ident q.1) (bodyTemps_pfx q hq).1 (bodyTemps_pfx q hq).2)
     hrefs
   have hne : ∀ y : Core.Expression.Ident, (¬ pfx.isPrefixOf y.name ∨ y = ident heapVar) →
@@ -176,9 +177,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
-    rcases bodyTemps_cases hq with rfl | rfl
-    · rw [run_eraseMono_refTy hrun]; exact hut
-    · rw [run_eraseMono_heapTy hrun]; exact hut
+    rw [temp_erase hrun hq]; exact hut
   obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ := ih _ _ _ _ _ hok
     (.atBlock ((procFrame (Program.unordered Γ').ctx p' b').cfg (Program.unordered Γ').ctx) b.cfg.entry
       ⟨⟨σ₁, f₀⟩, hpv, none⟩)

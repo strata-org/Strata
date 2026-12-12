@@ -9,6 +9,7 @@ public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Core.Statement
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.MarkerLabels
+public import Strata.Languages.Core.HeapSignatures
 import Strata.Util.Name
 public import Strata.DL.Imperative.CFGDominators
 
@@ -208,8 +209,17 @@ def markExternalCalls (externals : Std.HashSet String) (p : Core.Program) : Core
 
 /-- An ordered Cortex program as a Core program whose procedure bodies are CFGs, with each call
 to an external procedure marked (`markExternalCalls`). The marker prefix is reserved for those
-markers: a program that already has a label with it is rejected (`Core.rejectMarkerLabels`). -/
-def programToCore : Program → Except String Core.Program
+markers: a program that already has a label with it is rejected (`Core.rejectMarkerLabels`).
+With `heapApi`, on the route over the heap API,
+the program is a client of Core's heap API: the declarations of the names Core's heap API
+installs (`Core.Heap.publicTypeNames`, `Core.Heap.publicOpNames`), which the Cortex program keeps for its relation
+and its type check, are not emitted, an axiom of a function that binds a heap or a value containing one (`Core.Heap.bindsHeap`,
+which Core's heap API refuses) is not
+emitted either, as Core's heap API admits none and its definitions give the API its meaning, and
+the other axioms of a function that is not emitted are emitted, as of every function (the
+distinctness of the tags, axioms of `Ref.tag`). -/
+def programToCore (prog : Program) (heapApi : Bool := false) : Except String Core.Program :=
+  match prog with
   | .unordered _ => .error "Internal error: Cortex must be ordered by the Ordering pass before Core"
   | .ordered prog => do
     let sigs : Std.HashMap String Sig := prog.decls.foldl (fun s d => match d with
@@ -235,18 +245,24 @@ def programToCore : Program → Except String Core.Program
     for (d, i) in prog.decls.zipIdx do
       match d with
       | .datatypes ds => decls := decls ++ [Core.Decl.type (.data ds) .empty]
-      | .opaqueType tc => decls := decls ++ [Core.Decl.type (.con tc) .empty]
+      | .opaqueType tc =>
+        if !(heapApi && Core.Heap.publicTypeNames.contains tc.name) then
+          decls := decls ++ [Core.Decl.type (.con tc) .empty]
       | .function f =>
+        let api := heapApi && Core.Heap.publicOpNames.contains f.name.name
+        let f := if heapApi then { f with axioms := f.axioms.filter (!Core.Heap.bindsHeap ·) } else f
         if f.body.isNone && !f.isRecursive then
           let (names, taken') := Strata.Name.freshNames taken
             (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
           taken := taken'
-          decls := decls ++ [Core.Decl.func { f with axioms := [] }.toFunc .empty]
+          if !api then decls := decls ++ [Core.Decl.func { f with axioms := [] }.toFunc .empty]
           axioms := axioms ++
             (f.axioms.zip names).map fun (ax, n) => Core.Decl.ax { name := n, e := ax } .empty
         else if f.isRecursive then decls := decls ++ [Core.Decl.recFuncBlock [f.toFunc] .empty]
         else decls := decls ++ [Core.Decl.func f.toFunc .empty]
-      | .procedure p => decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
+      | .procedure p =>
+        if !(heapApi && Core.Heap.publicOpNames.contains p.name) then
+          decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
       if lastFunc == some i then
         decls := decls ++ axioms
     let funcs ← opaqueFunctions (prog.decls.filterMap fun | .procedure p => some p | _ => none)

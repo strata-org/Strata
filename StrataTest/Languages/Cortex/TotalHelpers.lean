@@ -35,9 +35,6 @@ example : ProgramNames.ofMono mapTy = ["Map", "int", "bool"] := rfl
 example : mapMonoTy (fun n => if n == "int" then some (.tcons "real" []) else none) mapTy =
     .tcons "Map" [.tcons "real" [], .tcons "bool" []] := rfl
 
-example : ExposeRef.renameTyCons (· ++ "'") mapTy =
-    .tcons "Map'" [.tcons "int'" [], .tcons "bool'" []] := rfl
-
 example : LowerComposites.arrayTysIn (.tcons "Array" [mapTy]) = [.tcons "Array" [mapTy]] := rfl
 
 example : valueTy [] mapTy = mapTy := rfl

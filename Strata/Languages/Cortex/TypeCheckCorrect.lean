@@ -236,7 +236,7 @@ theorem typeCheck_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run .sour
       heapApi := by
         cases hha
         constructor <;> (try simp only [hc.heapApiNames_eq, hc.programFields_eq,
-          hc.fieldMonoTy_eq, hc.elemTys_eq, hc.arrayTys_eq, hc.heapClosed_eq]) <;> assumption
+          hc.fieldMonoTy_eq, hc.elemTys_eq, hc.heapClosed_eq]) <;> assumption
       procsWF := fun p₂' hp₂' b₂' hb₂' => by
         obtain ⟨p₂, hp₂, hr⟩ := hc.procs.exists_of_mem_right hp₂'
         have hbr := hr.body

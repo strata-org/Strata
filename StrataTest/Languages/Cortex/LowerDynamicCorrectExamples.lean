@@ -65,7 +65,7 @@ private theorem opI'_not :
     opI' "Bool.Not" (.tcons "arrow" [.tcons "bool" [], .tcons "bool" []]) =
       fun (b : Bool) => !b := by
   unfold opI'
-  rw [boxOp_eq_self (n := "Bool.Not") (by decide) (by decide)]
+  rw [boxOp_eq_self (n := "Bool.Not") (by decide) (by decide) (by decide)]
   apply eq_of_heq
   refine (cast_heq _ _).trans ?_
   have h2 : (LSort.tcons "arrow" [.tcons "bool" [], .tcons "bool" []]).renCon boxTy dynamicTy =
@@ -202,7 +202,7 @@ theorem lowerDynamic_boxed_nonvacuous (params : Core.Logic.InitEnvWFParams) :
   have hrhs : boxedRhs p' = some (.app Core.coreLoc
       (mkOpAt "$Box$int" (.arrow .int (tcon boxTy))) (.intConst Core.coreLoc 1)) := by
     cases hrun; rfl
-  have hop : boxOp "$toDynamic" = "$toDynamic" := boxOp_eq_self (by decide) (by decide)
+  have hop : boxOp "$toDynamic" = "$toDynamic" := boxOp_eq_self (by decide) (by decide) (by decide)
   have hready : CtxReady (Program.unordered boxed).ctx := by
     refine ⟨nofun, nofun, nofun, fun pr hpr => ?_, nofun, nofun⟩
     simp only [Program.ctx, boxed, List.mem_cons, List.not_mem_nil, or_false] at hpr
@@ -326,7 +326,7 @@ theorem noBox_facRen : FacRen boxTy dynamicTy boxOp noBoxF noBoxF' where
   funcs := rfl
   ctors c hc _ := by
     obtain rfl := mem_noBox hc
-    exact ⟨nofun, .inr (.inl ⟨boxOp_eq_self (by decide) (by decide), rfl, rfl⟩)⟩
+    exact ⟨nofun, .inr (.inl ⟨boxOp_eq_self (by decide) (by decide) (by decide), rfl, rfl⟩)⟩
   safe := safeValues_of_nullary fun c hc _ => by rw [mem_noBox hc]; rfl
 
 end Cortex.LowerDynamic.Examples

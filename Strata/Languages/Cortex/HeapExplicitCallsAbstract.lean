@@ -269,7 +269,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     rw [wellTagged_lowered hrun]; exact hwt
   have hcl' : HeapClosed (Program.unordered Γ').ctx s.env.factory h' :=
     heapClosed_congr (Γ₁ := (Program.unordered Γ).ctx) (Γ₂ := (Program.unordered Γ').ctx)
-      hc.symm hk.symm (run_elemTys hrun).symm hcl
+      hc.symm hk.symm (fun t => (run_elemTys hrun t).1) hcl
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
       ⟨{ s'.env with store := σ'' }, h', s'.exn⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory

@@ -31,14 +31,14 @@ evaluates such an expression. Annotating the operators on the
 Cortex route is a follow-up.
 
 - **References.** An object, a class value, is a value of the sort `Composite`, which has no
-  null, and a reference a value of the sort `Ref`: `Null`, or `Ref.ofComposite(o)` for an object
+  null, and a reference a value of the sort `Ref`: `Ref.null`, or `Ref.ofComposite(o)` for an object
   `o`. `Ref.ofComposite` is injective, with inverse `Ref.composite`, and its images are exactly
-  the references that are not `Null` (`CompositeIso`). `Tag` has one constant `C$Tag` per
+  the references that are not `Ref.null` (`CompositeIso`). `Tag` has one constant `C$Tag` per
   composite `C`, all distinct (`RefTagModel`), and the tag of an object `o`, `Composite.tag(o)`,
   is `Ref.tag(Ref.ofComposite(o))`. The relation reads every composite type and every `$Any…`
   type as `Composite` (`eraseExpr`, `eraseCmd`), and an array type `Array<T>` through its
   constrained type `Array$…` over class values (`conTyName?`, `arrayValueTy`): a slot of a class
-  or array type holds an object, never `Null`, allocated where its constraint is assumed
+  or array type holds an object, never `Ref.null`, allocated where its constraint is assumed
   (`semConstrained`). A nullable reference is a value of the datatype
   `NullableRef`, which `LowerNullable` lowers to `Ref`. An object's type is its tag (`semDynTy`):
   the tag of a class, or the tag `arrayTagT t` of the arrays of the element type `t`, a function
@@ -52,14 +52,15 @@ Cortex route is a follow-up.
   picks any object that the API's `Heap.new` postconditions allow. A run starts from the
   heap that the initial store binds to the reserved name `$entryHeap` (`entryHeap`), any heap
   whose allocated objects have the tag of a class or of arrays (`WellTagged`).
-- **Arrays.** An array is an allocated object with the tag of its array type. The heap holds its
-  length at the location `Array.length`, which only an allocation sets (`lengthFrame`), and which
-  is the same in every heap that allocates the array (`lengthStable`), and its elements at the
-  locations `Array.elem(i)`, at the element type with constrained types read as their base types
-  and class types as `Composite`, so covariant arrays share their locations. As a field, an element
-  of a class type holds an object and an element of a nullable type a reference. A new array's
-  elements are arbitrary values of the erased element type (`NewArr`), and the element
-  constraint, for a class its allocation included, is assumed on each read.
+- **Arrays.** An array is an allocated object with the tag of its array type. Its length is
+  `Array$length(o)`, a function of the reference alone, which an allocation assumes
+  (`NewArr`). The heap holds its elements in the field `Array$elems$…` of sort `Field (Map int
+  t)` (`elemsField`), one per erased element type `t`, with constrained types read as their base
+  types and class types as `Composite`, so covariant arrays share their locations: an element is
+  read by Core's `select` of that map and written by its `update` (`elemAtT`, `elemPutT`). As a
+  field, an element of a class type holds an object and an element of a nullable type a
+  reference. A new array's elements are arbitrary values of the erased element type (`NewArr`),
+  and the element constraint, for a class its allocation included, is assumed on each read.
   The checks of an array command are events, after which the run continues with the value the
   heap gives: an index outside the array (`boundsEvents`), a negative length (`negLenEvents`),
   and the constraint of the element type on a value written.
@@ -96,7 +97,7 @@ Cortex route is a follow-up.
 - `apiEval`, `RefTagModel`, `HeapApiModel`: the heap API's operations under the factory,
   and the laws a lawful model of references and of the heap API satisfies.
 - `SafeRef`, `StoreSafe`, `HeapClosed`: a value whose references, nested ones in datatype and
-  dynamic values included (`ConstrOf`), are `Null` or allocated, and whose objects are
+  dynamic values included (`ConstrOf`), are `Ref.null` or allocated, and whose objects are
   allocated, a store of such values, and a heap whose fields and elements hold only such values.
 - `arrayTys`, `elemTys`: the array types of a program and the types its elements are stored at;
   `arrayTagName`, `arrayTagT`: the tag of the arrays of an element type.
@@ -107,8 +108,9 @@ Cortex route is a follow-up.
   reference, and `semDynTy`, its class or array type; `IsArrayOf`, an array of an element
   type; `TypeTest`, `ComponentTest`: the results of the type tests.
 - `boundsEvents`, `negLenEvents`: the checks of an index and of a length.
-- `NewObj`, `NewArr`, `ElemInhabited`, `CallFrame`, `chosenOutputs`, `GlobalsBack`: allocation
-  of an object and of an array, the inhabitation of an element type, call entry and call exit.
+- `NewObj`, `NewArr`, `ElemInhabited`, `CallFrame`, `chosenOutputs`,
+  `GlobalsBack`: allocation of an object and of an array, the
+  inhabitation of an element type, call entry and call exit.
 - `StepCortex`: the step relation, parametric in the command relation.
 - `ProcConfig`, `StepProc`: the execution of a procedure, its body's steps followed by the
   assertions of its postconditions after a normal return.
@@ -358,10 +360,10 @@ reference as an array of one of these types when its tag is that type's (`semDyn
     Γ.constrained.flatMap (fun c => tysArrayTys [c.base]) ++
     tysArrayTys (Γ.globals.map (·.2)) ++ Γ.procedures.flatMap procArrayTys).eraseDups
 
-/-- The erased element types of the array types of `Γ`: the locations of elements are at these
-types. -/
+/-- The erased element types of the array types of `Γ`, each once, as distinct array types may
+erase to one, such as two arrays of classes: the locations of elements are at these types. -/
 @[expose] def elemTys (Γ : UnorderedProgram) : List LMonoTy :=
-  (arrayTys Γ).filterMap fun a => (arrayElem? a).map (eraseMono Γ)
+  ((arrayTys Γ).filterMap fun a => (arrayElem? a).map (eraseMono Γ)).eraseDups
 
 /-- The code of the name `s`: each of its characters after a `\`, then `.`. No code is a proper
 prefix of another. -/
@@ -436,8 +438,8 @@ The API's operations as annotated Core terms over the free variables `$h`, `$h'`
 
 /-- The function and procedure names of the heap API. -/
 @[expose] def heapApiFuncNames : List String :=
-  ["Null", "Ref.ofComposite", "Ref.composite", "Ref.tag", "Field.id",
- "Heap.read", "Heap.write", "Heap.allocated", "Heap.closed",
+  ["Ref.null", "Ref.ofComposite", "Ref.composite", "Ref.tag", "Field.id",
+ "Heap.read", "Heap.write", "Heap.allocated", "$Heap.closed",
    "Heap.grows", "Heap.onlyModifies", "Locs.mem", "Locs.none", "Locs.at", "Locs.object", "Heap.new"]
 
 /-- The name `C.f` of the field constant of the field `r`. -/
@@ -453,8 +455,8 @@ The API's operations as annotated Core terms over the free variables `$h`, `$h'`
 /-- The tag `Array$Tag$…` of the arrays of the element type `t` (`arrayTagName`). -/
 @[expose] def arrayTagT (t : LMonoTy) : Expr := .op Core.coreLoc ⟨arrayTagName t, ()⟩ (some tagTy)
 
-/-- The null reference `Null`. -/
-@[expose] def nullRef : Expr := .op Core.coreLoc ⟨"Null", ()⟩ (some refTy)
+/-- The null reference `Ref.null`. -/
+@[expose] def nullRef : Expr := .op Core.coreLoc ⟨"Ref.null", ()⟩ (some refTy)
 
 /-- `Heap.read(h, o, f)` at field type `t`. -/
 @[expose] def readT (t : LMonoTy) (h o fld : Expr) : Expr :=
@@ -504,26 +506,57 @@ The API's operations as annotated Core terms over the free variables `$h`, `$h'`
 /-- `Locs.none()`: no location. -/
 @[expose] def locsNoneT : Expr := .op Core.coreLoc ⟨"Locs.none", ()⟩ (some locsTy)
 
-/-- `Array.elem(i)`: the location of the element at index `i` of an array, of sort `Field t`
-at the erased element type `t`. -/
-@[expose] def elemT (t : LMonoTy) (i : Expr) : Expr := apiCall "Array.elem" [.int] (fieldTy t) [i]
+/-- The sort `Map int t` of the elements of an array at the erased element type `t`. -/
+@[expose] def elemMapTy (t : LMonoTy) : LMonoTy := .tcons "Map" [.int, t]
 
-/-- `Array.length`: the location of the length of an array, of sort `Field int`. -/
-@[expose] def lengthField : Expr := .op Core.coreLoc ⟨"Array.length", ()⟩ (some (fieldTy .int))
+/-- The name `Array$elems$…` of the field that holds the elements of an array at the erased
+element type `t`, by the code of `t` (`tyCode`). -/
+@[expose] def elemsName (t : LMonoTy) : String := "Array$elems$" ++ String.ofList (tyCode t)
 
-/-- `Heap.read($h, $o, Array.elem($i))` at the erased element type `t`. -/
+/-- The field constant `Array$elems$…` of sort `Field (Map int t)`: an array holds its elements
+at the erased element type `t` in one map from indices to values. -/
+@[expose] def elemsField (t : LMonoTy) : Expr :=
+  .op Core.coreLoc ⟨elemsName t, ()⟩ (some (fieldTy (elemMapTy t)))
+
+/-- `m[i]`, Core's `select` on `Map int t`. -/
+@[expose] def selectT (t : LMonoTy) (m i : Expr) : Expr :=
+  apiCall "select" [elemMapTy t, .int] t [m, i]
+
+/-- `m[i := v]`, Core's `update` on `Map int t`. -/
+@[expose] def updateT (t : LMonoTy) (m i v : Expr) : Expr :=
+  apiCall "update" [elemMapTy t, .int, t] (elemMapTy t) [m, i, v]
+
+/-- `Heap.read(h, o, Array$elems$…)[i]`: the element at index `i` of the array `o` in `h`, at
+the erased element type `t`. -/
+@[expose] def elemAtT (t : LMonoTy) (h o i : Expr) : Expr :=
+  selectT t (readT (elemMapTy t) h o (elemsField t)) i
+
+/-- `Heap.write(h, o, Array$elems$…, Heap.read(h, o, Array$elems$…)[i := v])`: the heap `h`
+with the element at index `i` of the array `o` set to `v`, at the erased element type `t`. -/
+@[expose] def elemPutT (t : LMonoTy) (h o i v : Expr) : Expr :=
+  writeT (elemMapTy t) h o (elemsField t) (updateT t (readT (elemMapTy t) h o (elemsField t)) i v)
+
+/-- `elemAtT` over the variables `$h`, `$o` and `$i`. -/
 @[expose] def elemReadT (t : LMonoTy) : Expr :=
-  readT t (apiVar "$h") (apiVar "$o") (elemT t (apiVar "$i"))
+  elemAtT t (apiVar "$h") (apiVar "$o") (apiVar "$i")
 
-/-- `Heap.write($h, $o, Array.elem($i), $w)` at the erased element type `t`. -/
+/-- `elemPutT` over the variables `$h`, `$o`, `$i` and `$w`. -/
 @[expose] def elemWriteT (t : LMonoTy) : Expr :=
-  writeT t (apiVar "$h") (apiVar "$o") (elemT t (apiVar "$i")) (apiVar "$w")
+  elemPutT t (apiVar "$h") (apiVar "$o") (apiVar "$i") (apiVar "$w")
 
-/-- `Field.id(Array.elem(i))` at the erased element type `t`. -/
-@[expose] def elemIdT (t : LMonoTy) (i : Expr) : Expr := fieldIdT t (elemT t i)
+/-- `Field.id(Array$elems$…)`: the identity of the location of every element of an array at the
+erased element type `t`. -/
+@[expose] def elemIdT (t : LMonoTy) : Expr := fieldIdT (elemMapTy t) (elemsField t)
 
-/-- `Heap.read($h, $o, Array.length)`. -/
-@[expose] def lengthReadT : Expr := readT .int (apiVar "$h") (apiVar "$o") lengthField
+/-- The name of the length of an array, a function of the reference alone: an array's length is
+fixed at its allocation. -/
+@[expose] def lengthName : String := "Array$length"
+
+/-- `Array$length(o)`. -/
+@[expose] def lengthT (o : Expr) : Expr := apiCall lengthName [refTy] .int [o]
+
+/-- `Array$length($o)`. -/
+@[expose] def lengthReadT : Expr := lengthT (apiVar "$o")
 
 /-- The integer literal `i`. -/
 @[expose] def intLitT (i : Int) : Expr := .const Core.coreLoc (.intConst i)
@@ -560,7 +593,7 @@ at the erased element type `t`. -/
 @[expose] def impliesT (a b : Expr) : Expr :=
   mkApp (Lambda.boolImpliesFunc (T := Core.CoreLParams)).opExpr [a, b]
 
-/-- `e == Null || Heap.allocated(h, e)`: the reference `e` is null or allocated in `h`. -/
+/-- `e == Ref.null || Heap.allocated(h, e)`: the reference `e` is null or allocated in `h`. -/
 @[expose] def nullOrAllocatedT (h e : Expr) : Expr :=
   orT (.eq Core.coreLoc e nullRef) (allocatedT h e)
 
@@ -610,11 +643,10 @@ denotes itself. -/
 @[expose] def lenVar : String := "$heap$len"
 
 
-/-- The check of an element access: `0 <= i && i < Heap.read(h, a, Array.length)`, over the
-variables `idxVar`, `readHeapVar` and `readObjVar`. -/
+/-- The check of an element access: `0 <= i && i < Array$length(a)`, over the variables
+`idxVar` and `readObjVar`. -/
 @[expose] def inBoundsT : Expr :=
-  andT (intLeT (intLitT 0) (mkFvar idxVar))
-    (intLtT (mkFvar idxVar) (readT .int (mkFvar readHeapVar) (mkFvar readObjVar) lengthField))
+  andT (intLeT (intLitT 0) (mkFvar idxVar)) (intLtT (mkFvar idxVar) (lengthT (mkFvar readObjVar)))
 
 /-- The variable that holds the value written in the check of an element write. -/
 @[expose] def elemValVar : String := "$heap$val"
@@ -655,7 +687,7 @@ constructor of `f` (a constructor with the prefix `$Box$` and one input). -/
           SortDenote _ (t.substTyVars vt) → SortDenote _ _) x⟩ ∧
       as = [⟨f.model.tcInterp, t.substTyVars vt, x⟩]
 
-/-- The value `v` holds only safe references in the heap `h`: a reference among them is `Null`
+/-- The value `v` holds only safe references in the heap `h`: a reference among them is `Ref.null`
 or allocated in `h`, an object among them has an allocated reference, and a constructor
 application (`ConstrOf`) holds only safe arguments. The
 references nested in datatype values are reached through the constructors, and those in dynamic
@@ -663,7 +695,7 @@ values through `$toDynamic`, so `$toDynamic(r)` is safe only if `r` is; those in
 sequences and functions are not. -/
 inductive SafeRef (f : Fac) (h : SemValue) : SemValue → Prop where
   /-- A value that is no constructor application is safe when, if it is a reference, it is
-  `Null` or allocated in `h`, and, if it is an object, its reference is allocated in `h`. -/
+  `Ref.null` or allocated in `h`, and, if it is an object, its reference is allocated in `h`. -/
   | atom {v : SemValue} : (∀ as, ¬ ConstrOf f v as) →
       (IsOfTy f v refTy →
         apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
@@ -692,7 +724,7 @@ such value. -/
 /-- The heap `h` is closed: every field `r` of `Γ`, with the declaration `d` that a field
 access of `r` reads (`findField?`), and every element, at every erased element type of `Γ`
 (`elemTys`) and every index, of every reference, allocated or not, holds a value whose
-references, nested ones included, are `Null` or allocated in `h` (`SafeRef`). -/
+references, nested ones included, are `Ref.null` or allocated in `h` (`SafeRef`). -/
 @[expose] def HeapClosed (Γ : UnorderedProgram) (f : Fac) (h : SemValue) : Prop :=
   (∀ r d, Γ.findField? r = some d → ∀ o w, IsOfTy f o refTy →
     apiEval f [("$h", h), ("$o", o)]
@@ -702,8 +734,13 @@ references, nested ones included, are `Null` or allocated in `h` (`SafeRef`). -/
   ∀ t ∈ elemTys Γ, ∀ o i w, IsOfTy f o refTy → IsOfTy f i .int →
     apiEval f [("$h", h), ("$o", o), ("$i", i)] (elemReadT t) = some w → SafeRef f h w
 
-/-- `Heap.closed(h)`: every reference stored in `h` is `Null` or allocated in `h`. -/
-@[expose] def closedT (h : Expr) : Expr := apiCall "Heap.closed" [heapTy] .bool [h]
+/-- The name of the closedness predicate, which `HeapExplicit` defines over the heap API, as Core's
+heap API has none. -/
+@[expose] def closedName : String := "$Heap.closed"
+
+/-- `$Heap.closed(h)`: every reference stored in `h` at an allocated reference is `Ref.null` or
+allocated in `h`. -/
+@[expose] def closedT (h : Expr) : Expr := apiCall closedName [heapTy] .bool [h]
 
 /-! ## Lawful models of references and of the heap API
 
@@ -723,15 +760,15 @@ the inner term. They do not fix the interpretation: any model satisfying them is
 
 /-- The names of the functions on references that the relation uses. -/
 @[expose] def refTagNames (Γ : UnorderedProgram) : List String :=
-  ["Null", "Ref.tag"] ++ Γ.composites.map fun c => s!"{c.name}$Tag"
+  ["Ref.null", "Ref.tag"] ++ Γ.composites.map fun c => s!"{c.name}$Tag"
 
 /-- The names of the heap API's functions that the relation uses, with the field
 constants of `Γ`. -/
 @[expose] def heapApiNames (Γ : UnorderedProgram) : List String :=
-  ["Heap.read", "Heap.write", "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies",
+  ["Heap.read", "Heap.write", "Heap.allocated", closedName, "Heap.grows", "Heap.onlyModifies",
     "Field.id", "Locs.mem", "Locs.none", "Locs.at", "Locs.object"] ++
     (programFields Γ).map (fun (r, _) => fieldConstName r) ++
-    if (arrayTys Γ).isEmpty then [] else ["Array.elem", "Array.length"]
+    if (arrayTys Γ).isEmpty then [] else [lengthName, "select", "update"]
 
 /-- The factory `f` models the references of `Γ`: `Tag` has one constant `C$Tag` per
 composite `C`, all distinct, and the tag `arrayTagT t` of the arrays of each element type `t`, a
@@ -754,16 +791,16 @@ structure RefTagModel (Γ : UnorderedProgram) (f : Fac) : Prop where
     apiFails f [] (.eq Core.coreLoc (arrayTagT t) (tagConst c.name))
 
 /-- The isomorphism `Ref ≅ Null | Ref.ofComposite(Composite)` under the factory `f`:
-`Ref.ofComposite` maps every object to a reference that is not `Null`, is injective, and reaches
-every reference that is not `Null`; the tag of an object, `Composite.tag`, is the tag of its
+`Ref.ofComposite` maps every object to a reference that is not `Ref.null`, is injective, and reaches
+every reference that is not `Ref.null`; the tag of an object, `Composite.tag`, is the tag of its
 reference. -/
 structure CompositeIso (f : Fac) : Prop where
-  /-- Every object has a reference, and it is not `Null`. -/
+  /-- Every object has a reference, and it is not `Ref.null`. -/
   total : ∀ o, IsOfTy f o compositeTy → ∃ r, CompositeRef f o r ∧ IsOfTy f r refTy ∧
     apiFails f [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef)
   /-- `Ref.ofComposite` is injective. -/
   inj : ∀ o o' r, CompositeRef f o r → CompositeRef f o' r → o = o'
-  /-- A reference that is not `Null` is the reference of an object. -/
+  /-- A reference that is not `Ref.null` is the reference of an object. -/
   onto : ∀ r, IsOfTy f r refTy →
     apiFails f [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) →
     ∃ o, IsOfTy f o compositeTy ∧ CompositeRef f o r
@@ -780,7 +817,7 @@ structure HeapApiModel (Γ : UnorderedProgram) (f : Fac) : Prop where
   /-- `Locs.mem_none`: `Locs.none()` holds no location. -/
   memNone : ∀ o k, IsOfTy f o refTy → IsOfTy f k fieldIdTy →
     apiFails f [("$o", o), ("$k", k)] (locsMemT locsNoneT (apiVar "$o") (apiVar "$k"))
-  /-- `Null` is never allocated. -/
+  /-- `Ref.null` is never allocated. -/
   nullNotAllocated : ∀ h, IsOfTy f h heapTy →
     apiFails f [("$h", h)] (allocatedT (apiVar "$h") nullRef)
   /-- `Heap.grows(h0, h1)`: every reference allocated in `h0` is allocated in `h1`. -/
@@ -861,67 +898,47 @@ structure HeapApiModel (Γ : UnorderedProgram) (f : Fac) : Prop where
         (apiVar "$w")) = some h' →
     apiEval f [("$h", h'), ("$o", p)] (allocatedT (apiVar "$h") (apiVar "$o")) =
       apiEval f [("$h", h), ("$o", p)] (allocatedT (apiVar "$h") (apiVar "$o"))
-  /-- `Heap.frame` at the elements: an element outside the modified locations keeps its
-  value. -/
+  /-- `Heap.frame` at the element fields: the elements of an array at a location outside the
+  modified ones keep their values. -/
   elemFrame : ∀ t ∈ elemTys Γ, ∀ h0 h1 L o i, IsOfTy f h0 heapTy → IsOfTy f h1 heapTy →
     IsOfTy f L locsTy → IsOfTy f o refTy → IsOfTy f i .int →
     apiHolds f [("$h", h0), ("$h'", h1), ("$L", L)]
       (onlyModifiesT (apiVar "$h") (apiVar "$h'") (apiVar "$L")) →
-    apiFails f [("$L", L), ("$o", o), ("$i", i)]
-      (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t (apiVar "$i"))) →
+    apiFails f [("$L", L), ("$o", o)] (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t)) →
     apiEval f [("$h", h1), ("$o", o), ("$i", i)] (elemReadT t) =
       apiEval f [("$h", h0), ("$o", o), ("$i", i)] (elemReadT t)
-  /-- `Heap.readWriteSame` at the elements. -/
+  /-- `Heap.readWriteSame` at the element fields, with Core's `select` of an `update` at the
+  same index: the element written is read back. -/
   elemReadWriteSame : ∀ t ∈ elemTys Γ, ∀ h o i w h', IsOfTy f h heapTy → IsOfTy f o refTy →
     IsOfTy f i .int → IsOfTy f w t →
     apiEval f [("$h", h), ("$o", o), ("$i", i), ("$w", w)] (elemWriteT t) = some h' →
     apiEval f [("$h", h'), ("$o", o), ("$i", i)] (elemReadT t) = some w
-  /-- `Heap.writeOnlyModifies` at the elements. -/
+  /-- `Heap.readWriteSame` at the element fields, with Core's `select` of an `update` at
+  another index: the other elements of the array keep their values. -/
+  elemReadWriteOther : ∀ t ∈ elemTys Γ, ∀ h o i j w h', IsOfTy f h heapTy → IsOfTy f o refTy →
+    IsOfTy f i .int → IsOfTy f j .int → IsOfTy f w t → i ≠ j →
+    apiEval f [("$h", h), ("$o", o), ("$i", i), ("$w", w)] (elemWriteT t) = some h' →
+    apiEval f [("$h", h'), ("$o", o), ("$i", j)] (elemReadT t) =
+      apiEval f [("$h", h), ("$o", o), ("$i", j)] (elemReadT t)
+  /-- `Heap.writeOnlyModifies` at the element fields. -/
   elemWriteOnlyModifies : ∀ t ∈ elemTys Γ, ∀ h o i w h', IsOfTy f h heapTy →
     IsOfTy f o refTy → IsOfTy f i .int → IsOfTy f w t →
     apiEval f [("$h", h), ("$o", o), ("$i", i), ("$w", w)] (elemWriteT t) = some h' →
-    apiHolds f [("$h", h), ("$h'", h'), ("$o", o), ("$i", i)] (onlyModifiesT (apiVar "$h")
-      (apiVar "$h'") (locsAtT (apiVar "$o") (elemIdT t (apiVar "$i"))))
-  /-- `Heap.writeKeepsAllocated` at the elements. -/
+    apiHolds f [("$h", h), ("$h'", h'), ("$o", o)]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsAtT (apiVar "$o") (elemIdT t)))
+  /-- `Heap.writeKeepsAllocated` at the element fields. -/
   elemWriteKeepsAllocated : ∀ t ∈ elemTys Γ, ∀ h o i w h' p, IsOfTy f h heapTy →
     IsOfTy f o refTy → IsOfTy f i .int → IsOfTy f w t → IsOfTy f p refTy →
     apiEval f [("$h", h), ("$o", o), ("$i", i), ("$w", w)] (elemWriteT t) = some h' →
     apiEval f [("$h", h'), ("$o", p)] (allocatedT (apiVar "$h") (apiVar "$o")) =
       apiEval f [("$h", h), ("$o", p)] (allocatedT (apiVar "$h") (apiVar "$o"))
-  /-- Elements at distinct indices or at distinct element types have distinct ids. -/
-  elemIdsDistinct : ∀ t ∈ elemTys Γ, ∀ t' ∈ elemTys Γ, ∀ i j, IsOfTy f i .int →
-    IsOfTy f j .int → (t ≠ t' ∨ i ≠ j) →
-    apiFails f [("$i", i), ("$j", j)]
-      (.eq Core.coreLoc (elemIdT t (apiVar "$i")) (elemIdT t' (apiVar "$j")))
-  /-- An element and a field have distinct ids. -/
-  elemFieldIdsDistinct : ∀ t ∈ elemTys Γ, ∀ r d, (r, d) ∈ programFields Γ → ∀ i,
-    IsOfTy f i .int →
-    apiFails f [("$i", i)] (.eq Core.coreLoc (elemIdT t (apiVar "$i"))
+  /-- The element fields of distinct element types have distinct ids. -/
+  elemIdsDistinct : ∀ t ∈ elemTys Γ, ∀ t' ∈ elemTys Γ, t ≠ t' →
+    apiFails f [] (.eq Core.coreLoc (elemIdT t) (elemIdT t'))
+  /-- An element field and a field of the program have distinct ids. -/
+  elemFieldIdsDistinct : ∀ t ∈ elemTys Γ, ∀ r d, (r, d) ∈ programFields Γ →
+    apiFails f [] (.eq Core.coreLoc (elemIdT t)
       (fieldIdT (fieldMonoTy Γ d) (fieldConst r (fieldMonoTy Γ d))))
-  /-- `Heap.frame` at the length: the length of a reference outside the modified locations
-  keeps its value, so that only an allocation sets it. -/
-  lengthFrame : arrayTys Γ ≠ [] → ∀ h0 h1 L o, IsOfTy f h0 heapTy → IsOfTy f h1 heapTy →
-    IsOfTy f L locsTy → IsOfTy f o refTy →
-    apiHolds f [("$h", h0), ("$h'", h1), ("$L", L)]
-      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (apiVar "$L")) →
-    apiFails f [("$L", L), ("$o", o)]
-      (locsMemT (apiVar "$L") (apiVar "$o") (fieldIdT .int lengthField)) →
-    apiEval f [("$h", h1), ("$o", o)] lengthReadT = apiEval f [("$h", h0), ("$o", o)] lengthReadT
-  /-- The length of a reference is the same in every heap that allocates it: an array's length is
-  final, as Java's is, so an abstract call, which returns any heap that keeps the allocated
-  references, keeps their lengths. -/
-  lengthStable : arrayTys Γ ≠ [] → ∀ h0 h1 o, IsOfTy f h0 heapTy → IsOfTy f h1 heapTy →
-    IsOfTy f o refTy →
-    apiHolds f [("$h", h0), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-    apiHolds f [("$h", h1), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-    apiEval f [("$h", h1), ("$o", o)] lengthReadT = apiEval f [("$h", h0), ("$o", o)] lengthReadT
-  /-- The length's id is no field's and no element's. -/
-  lengthIdDistinct : arrayTys Γ ≠ [] →
-    (∀ r d, (r, d) ∈ programFields Γ → apiFails f [] (.eq Core.coreLoc (fieldIdT .int lengthField)
-      (fieldIdT (fieldMonoTy Γ d) (fieldConst r (fieldMonoTy Γ d))))) ∧
-    ∀ t ∈ elemTys Γ, ∀ i, IsOfTy f i .int →
-      apiFails f [("$i", i)]
-        (.eq Core.coreLoc (fieldIdT .int lengthField) (elemIdT t (apiVar "$i")))
   /-- `Bool.Not` is Boolean negation, as in Core's factory. -/
   boolNot : ∀ a : Bool,
     (f.model.opInterp "Bool.Not" (LSort.mkArrow .bool [.bool]) a : Bool) = !a
@@ -931,11 +948,12 @@ structure HeapApiModel (Γ : UnorderedProgram) (f : Fac) : Prop where
   /-- `Bool.Implies` is Boolean implication, as in Core's factory. -/
   boolImplies : ∀ a b : Bool,
     (f.model.opInterp "Bool.Implies" (LSort.mkArrow .bool [.bool, .bool]) a b : Bool) = (!a || b)
-  /-- `Heap.closed(h)` holds exactly when `h` is closed (`HeapClosed`). -/
-  closed : ∀ h, IsOfTy f h heapTy →
-    (apiHolds f [("$h", h)] (closedT (apiVar "$h")) ↔ HeapClosed Γ f h)
+  /-- `$Heap.closed(h)` holds when `h` is closed (`HeapClosed`). The converse is not a law:
+  `$Heap.closed` reads only the allocated references, and `HeapClosed` every reference. -/
+  closed : ∀ h, IsOfTy f h heapTy → HeapClosed Γ f h →
+    apiHolds f [("$h", h)] (closedT (apiVar "$h"))
   /-- `Ref.ofComposite : Composite → Ref` is an isomorphism onto the references that are not
-  `Null`. -/
+  `Ref.null`. -/
   compositeIso : CompositeIso f
 
 /-- Every reference allocated in the heap `h` has the tag of a composite of `Γ` or the tag of the
@@ -971,8 +989,8 @@ structure CState where
   exn : Option SemValue
 
 /-- The dynamic class of a value `v` of a class type: the first composite `C` of `Γ` such that
-the reference `v` denotes (`RefOf`) is not `Null` and has the tag `C$Tag`; `none` for `Null` and
-for a value that is no object and no reference. -/
+the reference `v` denotes (`RefOf`) is not `Ref.null` and has the tag `C$Tag`; `none` for
+`Ref.null` and for a value that is no object and no reference. -/
 @[expose] noncomputable def semDynType (Γ : UnorderedProgram) (f : Fac) (v : SemValue) :
     Option TypeName :=
   open Classical in
@@ -981,7 +999,7 @@ for a value that is no object and no reference. -/
       apiHolds f [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst c.name)))).map
     (·.name)
 
-/-- The value `v` denotes (`RefOf`) a reference that is not `Null` and has the tag of the arrays
+/-- The value `v` denotes (`RefOf`) a reference that is not `Ref.null` and has the tag of the arrays
 of the element type `t` (`arrayTagT`). -/
 @[expose] def IsArrayOf (f : Fac) (v : SemValue) (t : LMonoTy) : Prop :=
   ∃ r, RefOf f v r ∧ ¬ apiHolds f [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
@@ -989,7 +1007,7 @@ of the element type `t` (`arrayTagT`). -/
 
 /-- The type of a value `v` of a class or array type: the class `C` of `semDynType` when `v` has
 one, else `Array t` when `v` is an array of the element type `t` (`IsArrayOf`), the `t` that the
-laws of the model make unique (`RefTagModel.arrayTagsDistinct`); `none` for `Null` and for a
+laws of the model make unique (`RefTagModel.arrayTagsDistinct`); `none` for `Ref.null` and for a
 value that is no object and no reference. It reads no list of the program's array types. -/
 @[expose] noncomputable def semDynTy (Γ : UnorderedProgram) (f : Fac) (v : SemValue) :
     Option LMonoTy :=
@@ -998,7 +1016,7 @@ value that is no object and no reference. It reads no list of the program's arra
   | some c => some (tcon c)
   | none => if h : ∃ t, IsArrayOf f v t then some (arrayTy h.choose) else none
 
-/-- The reference `v` is `Null`. -/
+/-- The reference `v` is `Ref.null`. -/
 @[expose] def IsNullV (f : Fac) (v : SemValue) : Prop :=
   apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef)
 
@@ -1009,8 +1027,8 @@ value that is no object and no reference. It reads no list of the program's arra
   ∃ d, semDynTy Γ f v = some d ∧ b = Γ.isSubtypeTy d t
 
 /-- The result `b` of the test that `v` may be stored in the array `a`: `true` when `v` is the
-reference `Null`, which an element of a nullable type may hold; when `v` has a type, whether that
-type is a subtype of the element type of the array type of `a`, or of its component
+reference `Ref.null`, which an element of a nullable type may hold; when `v` has a type,
+whether that type is a subtype of the element type of the array type of `a`, or of its component
 (`UnorderedProgram.componentOf`), `false` when `a` has no array type. -/
 @[expose] def ComponentTest (Γ : UnorderedProgram) (f : Fac) (v a : SemValue) (b : Bool) : Prop :=
   (IsNullV f v ∧ b = true) ∨
@@ -1163,7 +1181,7 @@ test of a composite or of an array type is always the test of the reference's ty
 even if a constrained type has the composite's name or is the array type's (`conTyName?`).
 An element read is followed by the checks a field read gets, at the element type: the assumption
 of its constraint on the value read, and the assertion of the target's constraint when the target
-has another type. An array length is followed by the assumption of the target's constraint, and a
+has another type. An array length is followed by the assertion of the target's constraint, and a
 component test by its assertion. A virtual call gets only the checks after it: its rule
 (`EvalIRCmd.virtualCall`) checks its arguments once its receiver has a type, as the type tests of
 `LowerDispatch` do. -/
@@ -1193,7 +1211,7 @@ component test by its assertion. A virtual call gets only the checks after it: i
     let t := mangle m
     c :: (checkOf Γ false t (mkFvar x.name) md ++
       (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
-  | c@(.arrayLength x _ md) => c :: (checkVar Γ vars false x md).map .cmd
+  | c@(.arrayLength x _ md) => c :: (checkVar Γ vars true x md).map .cmd
   | c@(.instanceOfComponent x _ _ md) => c :: (checkVar Γ vars true x md).map .cmd
   | c => [c]
 
@@ -1552,7 +1570,7 @@ A store may hold an object that is not allocated: a nondeterministic write choos
 the variable's type, so an `init` of a class type chooses any object, allocated or not, and only
 the assumption of the class constraint after it (`checkedBaseCmd`, `compositeAllocT`) states that it
 is allocated. A deterministic write may copy such a value, so every write may bind an object. A
-reference is not exempt: `Null` is safe, so the choice of a safe reference always exists. -/
+reference is not exempt: `Ref.null` is safe, so the choice of a safe reference always exists. -/
 @[expose] def WriteSafe (f : Fac) (h v : SemValue) : Prop :=
   SafeRef f h v ∨ IsOfTy f v compositeTy
 
@@ -1590,9 +1608,12 @@ establishes from the witnesses of the constrained types. -/
 /-- Allocation of an array `v` of the element type `t`, with reference `r`, and of length `n`,
 turning the heap `h` into `h'`: `r` is `Ref.ofComposite(v)` (after `ExposeRef`, `v` itself),
 unallocated in `h` and allocated in `h'`, has the tag `arrayTagT t`, every reference allocated in
-`h'` is allocated in `h` or is `r`, `h'` grows `h`, only the locations of `r` change, the length
-of `r` is `n`, and `h'` is closed. Its elements are arbitrary values. -/
-@[expose] def NewArr (f : Fac) (h : SemValue) (t : LMonoTy) (n v r h' : SemValue) : Prop :=
+`h'` is allocated in `h` or is `r`, `h'` grows `h`, no location changes, as for `Heap.new`
+(`NewObj`), the length of `r` (`Array$length`) is `n`, and `h'` is closed (`HeapClosed`). The
+elements of `r` are those the unallocated `r` held in `h`: arbitrary values of the erased element
+type, safe in `h'` as `h'` is closed. -/
+@[expose] def NewArr (Γ : UnorderedProgram) (f : Fac) (h : SemValue) (t : LMonoTy)
+    (n v r h' : SemValue) : Prop :=
   RefOf f v r ∧
   apiFails f [("$h", h), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o")) ∧
   apiHolds f [("$h", h'), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o")) ∧
@@ -1602,10 +1623,9 @@ of `r` is `n`, and `h'` is closed. Its elements are arbitrary values. -/
     apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
     apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) ∨ o = r) ∧
   apiHolds f [("$h", h), ("$h'", h')] (growsT (apiVar "$h") (apiVar "$h'")) ∧
-  apiHolds f [("$h", h), ("$h'", h'), ("$o", r)]
-    (onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsObjectT (apiVar "$o"))) ∧
+  apiHolds f [("$h", h), ("$h'", h')] (onlyModifiesT (apiVar "$h") (apiVar "$h'") locsNoneT) ∧
   apiEval f [("$h", h'), ("$o", r)] lengthReadT = some n ∧
-  apiHolds f [("$h", h')] (closedT (apiVar "$h"))
+  HeapClosed Γ f h'
 
 /-- A variable write on a Cortex state by the store relation `R` (`InitState` or
 `UpdateState`): the store changes as `R` says, and the factory and the heap are kept. -/
@@ -1672,7 +1692,7 @@ assertion that `n` is not negative, over the variable `lenVar`. -/
     | .forAll [] m => m == refTy
     | _ => false).map Prod.fst
 
-/-- `x == Null || Heap.allocated($heap, x)`: the reference input `x` is null or allocated in
+/-- `x == Ref.null || Heap.allocated($heap, x)`: the reference input `x` is null or allocated in
 the heap held by `readHeapVar`. -/
 @[expose] def entryAllocatedT (x : Core.Expression.Ident) : Expr :=
   nullOrAllocatedT (mkFvar readHeapVar) (mkFvar x.name)
@@ -1795,7 +1815,7 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       ElemInhabited Γ s.env.factory t →
       ceval Γ s.env.factory s.env.store len = some n →
       IsOfTy s.env.factory n .int →
-      NewArr s.env.factory s.heap t n v r h' →
+      NewArr Γ s.env.factory s.heap t n v r h' →
       HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v →
       UpdateState Core.Expression s.env.store x v σ' →
       EvalIRCmd Γ s (.newArray x ety len md)
@@ -1854,7 +1874,7 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n →
       UpdateState Core.Expression s.env.store x n σ' →
       EvalIRCmd Γ s (.arrayLength x arr md) { s with env := { s.env with store := σ' } } []
-  /-- The test that `obj` may be stored in the array `arr` (`ComponentTest`), `true` for `Null`,
+  /-- The test that `obj` may be stored in the array `arr` (`ComponentTest`), `true` for `Ref.null`,
   written to a variable that holds a value of the type of the test's Boolean; it reads no
   heap. -/
   | instanceOfComponent {s x obj arr md v a b σ'} :
@@ -1942,10 +1962,10 @@ inductive CallProc (Γ : UnorderedProgram) :
   assumed, as for a call that runs a body, then the globals it may write (`writtenGlobals`)
   and the outputs havocked at the types of the values they hold (`Havoc`), then its
   postconditions assumed. The heap becomes any well-tagged, closed heap that keeps the references
-  the caller's heap allocates, and so their lengths (`HeapApiModel.lengthStable`):
+  the caller's heap allocates, whose lengths depend on the reference alone (`lengthT`):
   a `modifies` clause frames globals only, and the heap stays open whatever the clause, but the
   callee, library code, neither frees nor forges a reference. The callee's store after the
-  havoc holds only safe references in the new heap (`StoreSafe`), so its results are `Null` or
+  havoc holds only safe references in the new heap (`StoreSafe`), so its results are `Ref.null` or
   allocated, and its objects allocated. As for a call that runs a body, the callee's entry store
   holds only safe references in the caller's heap. Each result written to a target has the type
   of the value the target holds (`valueOfStoredTy`). -/

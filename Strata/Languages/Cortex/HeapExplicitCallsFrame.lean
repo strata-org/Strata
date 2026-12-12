@@ -197,15 +197,18 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
 
 /-! ## Frames -/
 
-/-- A heap command is well typed for the declared types `ann`: the receiver of a field access
-and the exception a `throw` raises name only declared variables and type-check at `Ref` with
-them, and the variable an allocation writes is declared at `Ref`. -/
+/-- A heap command is well typed for the declared types `ann`: the receiver of a field access or
+of an array access and the exception a `throw` raises name only declared variables and
+type-check at `Ref` with them, and the variable an allocation writes is declared at `Ref`. -/
 @[expose] def HeapCmdTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) :
     IRCmd → Prop
   | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ =>
     (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o), (ann x).isSome) ∧
       LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars ann) = some refTy
-  | .new x _ _ _ => ann x = some refTy
+  | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ =>
+    (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ a), (ann x).isSome) ∧
+      LExpr.typeCheck [] ((eraseExpr Γ a).annotateFvars ann) = some refTy
+  | .new x _ _ _ | .newArray x _ _ _ => ann x = some refTy
   | _ => True
 
 /-- The initializers of an allocation `x := new k(inits)` name no variable with the prefix `$heap`
@@ -260,12 +263,25 @@ theorem inputError_none {Γ : UnorderedProgram} (h : inputError? Γ = none) :
   split at h
   · cases h
   rename_i hf
+  split at h
+  · cases h
+  split at h
+  · cases h
   refine ⟨by simpa using hf, fun p hp b hb c hc => ?_⟩
   have h1 := List.findSome?_eq_none_iff.1 h p hp
   rw [hb] at h1
   have h2 := List.findSome?_eq_none_iff.1 h1 c hc
   revert h2
   (repeat' split) <;> simp_all
+
+/-- A program without a refusal of `inputError?` writes, in each body, elements of one erased
+element type at most. -/
+theorem inputError_none_elemWrites {Γ : UnorderedProgram} (h : inputError? Γ = none) :
+    elemWritesTyped Γ = true := by
+  unfold inputError? at h
+  repeat (split at h; · cases h)
+  rename_i hw
+  simpa using hw
 
 /-- **The checks of `run` establish `HeapInputOK`**: a program the pass accepts has its heap
 commands over references, the values of its `new`s off the heap's names and the target, and no
@@ -343,13 +359,15 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
         exact callPostChecks_chk hp hl c₀ hc₀
       · intro s s₁ evs he
         obtain ⟨p, hfp⟩ := evalCall_found he
-        have hq : q ≠ heapNewName := fun hq => run_no_heapNew hrun p
-          (List.mem_of_find?_eq_some hfp) (by
-            have hq2 := List.find?_some hfp; simpa [hq] using hq2)
-        rw [callPostChecks_lowered hrun hq hv hl]
+        have hpq : p.name = q := by have hq2 := List.find?_some hfp; simpa using hq2
+        have hq : q ≠ heapNewName := fun hq =>
+          run_no_heapNew hrun p (List.mem_of_find?_eq_some hfp) (hpq.trans hq)
+        rw [callPostChecks_lowered hrun hq (fun a ha he =>
+          run_no_arrayProc hrun p (List.mem_of_find?_eq_some hfp) a ha (he.trans hpq.symm)) hv hl]
       · intro _ _ _ he
         cases he
-        rw [callPostChecks_lowered hrun (by decide) hv hl]
+        rw [callPostChecks_lowered hrun (by decide) (fun a ha he =>
+          dollar_not_mem_arrayProcs ha (by rw [he]; decide)) hv hl]
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
         exact callPreChecks_chk hp ha c₀ hc₀
@@ -358,19 +376,23 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
       subst hc
       obtain ⟨hl, -⟩ := vcallOff hoff
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, checkedCmd,
-        List.cons_append, callPostChecks_lowered hrun (implName_ne_heapNew o m) hv hl]
+        List.cons_append,
+        callPostChecks_lowered hrun (implName_ne_heapNew o m) (implName_not_arrayProc o m) hv hl]
       refine .call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff (fun c hc => ?_) (fun _ _ _ _ => rfl)
         (fun _ _ _ h => nomatch h) ih
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
       exact callPostChecks_chk hp hl c₀ hc₀
     | new x k inits md =>
       simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
-        Rest.new hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps]))
-          (htemps _ (by simp [temps])) hoff hc (hok.newInits _ hK) ih
+        Rest.new hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps])) hoff hc (hok.newInits _ hK) ih
     | throw e md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc
       exact .throw hK hoff ih
+    | newArray x ety n md =>
+      simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
+        Rest.newArray hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps]))
+          hoff hc ih
     | _ => exact hlocal trivial
 
 /-- The commands the relation runs for a block of the running frame are related to those it runs

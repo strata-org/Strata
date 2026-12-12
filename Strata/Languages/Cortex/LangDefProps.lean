@@ -214,7 +214,7 @@ private theorem blockCmds_liftBlock {Γ : UnorderedProgram} {fr : Fr} (hx : fr.e
   cases b.transfer <;> simp
 
 /-- A base command's step whose writes are safe in the heap `h`: the step of `EvalCmdE`, where
-every value the command binds differently is `Null` or allocated in `h` (`SafeRef`), or is an
+every value the command binds differently is `Ref.null` or allocated in `h` (`SafeRef`), or is an
 object (`WriteSafe`). This is the base-command step the
 relation takes in a state whose heap is `h`. -/
 @[expose] def SafeEvalCmdE (h : SemValue) : EvalCmdParamE Core.Expression (Cmd Core.Expression)
@@ -387,7 +387,7 @@ which no command reads the heap (`NoHeapChecks`: `g` initializes or havocs no va
 or array type, so no constraint check reads `$heap`), a Cortex run from the entry to `done ρ'`
 emitting `τ` is exactly a run of `StepCFGE` from the entry of the erased CFG to `.terminal ρ'`
 emitting `τ` whose command steps are `SafeEvalCmdE` steps in the heap the run starts from: every
-value a command writes is `Null`, allocated there, or an object. Base commands leave the heap
+value a command writes is `Ref.null`, allocated there, or an object. Base commands leave the heap
 unchanged, so that heap is the one of the whole run. -/
 theorem cortex_traceStar_iff_cfg {prog : Program} {g : DetCFG Core.Expression (Cmd Core.Expression)}
     {st : Entry} {ρ ρ' : Imperative.Env Core.Expression} {τ : Trace Core.Expression}

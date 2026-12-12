@@ -22,6 +22,7 @@ import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import Strata.Util.ExceptProps
+import Strata.Languages.Cortex.HeapProps
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.Util.RelationsProps
 
@@ -62,8 +63,9 @@ of the pass and of its lowered commands that its proof composes:
 - `eval_readAllocated`: the lowered assumption of a read has the value of the relation's.
 - `eval_notT`, `eval_orT`, `eval_impliesT`: Core's typed negation, disjunction and implication
   evaluate as Boolean negation, disjunction and implication in a lawful heap API model.
-- `lowerBody_ok`, `lowerCmd_writeField`, `lowerCmd_readField`, `lowerCmd_new`: the shape of a
-  lowered body and of each lowered heap command.
+- `lowerBody_ok`, `lowerCmd_writeField`, `lowerCmd_readField`, `lowerCmd_new`,
+  `lowerCmd_readElem`, `lowerCmd_writeElem`, `lowerCmd_arrayLength`, `lowerCmd_newArray`: the
+  shape of a lowered body and of each lowered heap command and array command.
 - `RunsNormally`, `RunsNormally.steps`, `RunsNormally.append`: commands that each end normally
   step a block across them.
 - `run_not_declares`, `run_eraseMono_heapTy`, `run_eraseMono_locsTy`: the pass refuses a program
@@ -71,8 +73,9 @@ of the pass and of its lowered commands that its proof composes:
 - `run_ok`, `run_erase`: the shape of the output, and the erasure of types and expressions,
   which the pass keeps.
 - `run_erasureStable`, `run_eraseMono_refTy`, `run_eraseMono_tagTy`, `run_eraseMono_bool`,
-  `run_eraseMono_field`, `eraseExpr_writeT`, `eraseExpr_readT`: the erasure keeps `Ref`, `Tag`,
-  `bool`, the erased field types, and so the lowered heap terms.
+  `run_eraseMono_int`, `run_eraseMono_field`, `run_eraseMono_elem`, `eraseExpr_writeT`,
+  `eraseExpr_readT`: the erasure keeps `Ref`, `Tag`, `bool`, `int`, the erased field types, the
+  element types of the arrays, and so the lowered heap terms.
 - `writeField_simulates`, `readField_simulates`, `base_simulates`: a field write, a field read
   and a base command of the input are simulated by their lowered commands in the output, with
   the constraint checks the relation runs after them.
@@ -117,7 +120,7 @@ from (`entryHeap`) in `$heap`. -/
 /-- The input's initial environment starts safe, as `SafeStart` requires of the store and the
 heap: its store holds only safe values in the heap it starts from, but that heap, which is
 closed. A value is safe when every reference it holds, nested ones in datatype values included,
-is `Null` or allocated (`SafeRef`). The store's safety covers the globals; the output's global
+is `Ref.null` or allocated (`SafeRef`). The store's safety covers the globals; the output's global
 initialization assumes it of each reference global it gives an arbitrary value (`heapInit`).
 No premise requires the program to pass the reference check `UnorderedProgram.safeOps`, so for a
 program that the check refuses, the guarantee of `heapExplicit_overapproximates` stops at the
@@ -439,10 +442,11 @@ sort `Ref`, not to an object of the sort `Composite`: the output's `$heap$obj :=
 @[expose] def RecvRef (Γ : UnorderedProgram) (f : Fac) (σ : Store) (o : Expr) : Prop :=
   ∀ v, ceval Γ f σ o = some v → IsOfTy f v refTy
 
-/-- The receiver of the field access `c`, if it is one, evaluates in the store `σ` only to a
-reference (`RecvRef`). -/
+/-- The receiver of the field or array access `c`, if it is one, evaluates in the store `σ` only to
+a reference (`RecvRef`). -/
 @[expose] def CmdRecvRef (Γ : UnorderedProgram) (f : Fac) (σ : Store) : IRCmd → Prop
   | .readField _ o _ _ | .writeField o _ _ _ => RecvRef Γ f σ o
+  | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ => RecvRef Γ f σ a
   | _ => True
 
 /-- No field of `Γ` has a type that erases to `Composite`: the output's read of a field assumes only
@@ -606,9 +610,9 @@ theorem run_ok {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
         globals := Γ.globals ++ [(ident heapVar, mono heapTy)]
         globalInit := Γ.globalInit ++ heapInit Γ
         opaqueTypes := Γ.opaqueTypes ++ apiTypes
-        functions := Γ.functions ++ apiFuncs ++ fieldConsts Γ ++ arrayFuncs Γ
+        functions := Γ.functions ++ apiFuncs ++ fieldConsts Γ ++ arrayFuncs Γ ++ [closedFunc Γ]
         procedures := procs.map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) ++
-          [heapNew] } := by
+          arrayProcs Γ ++ [heapNew] } := by
   unfold run at hrun
   dsimp only at hrun
   split at hrun
@@ -764,17 +768,16 @@ theorem lowerCmd_readField {Γ : UnorderedProgram} {rv : List String} {x : Core.
   · cases h; exact ⟨_, ‹_›, rfl⟩
   · cases h
 
-/-- A lowered allocation: the heap copied to `$heap$new`, the call of `Heap.new`, the heap
-copied back, and the new reference copied to `$heap$obj` followed by the writes of the fields the
-`new` lists (`listedFields`) with their initializers (`writeCmds`). -/
+/-- A lowered allocation: the call of `Heap.new` on `$heap`, and the new reference copied to
+`$heap$obj` followed by the writes of the fields the `new` lists (`listedFields`) with their
+initializers (`writeCmds`). -/
 theorem lowerCmd_new {Γ : UnorderedProgram} {rv : List String} {x : Core.Expression.Ident}
     {c : TypeName} {inits : List (FieldRef × Expr)} {md : MD} {cs : List IRCmd}
     (h : lowerCmd Γ rv (.new x c inits md) = .ok cs) :
     ∃ wss, List.Rel₂ (fun (rd : FieldRef × FieldDecl) ws => ∃ e,
         inits.lookup rd.1 = some e ∧ ws = writeCmds Γ rd.1 rd.2 e md) (listedFields Γ c inits) wss ∧
-      cs = [setTo newVar (mkFvar heapVar) md,
-        .call [ident newVar, x] heapNewName [mkFvar newVar, tagConst c] md,
-        setTo heapVar (mkFvar newVar) md, setTo objVar (mkFvar x.name) md] ++ wss.flatten := by
+      cs = .call [ident heapVar, x] heapNewName [mkFvar heapVar, tagConst c] md ::
+        setTo objVar (mkFvar x.name) md :: wss.flatten := by
   simp only [lowerCmd] at h
   obtain ⟨ws, hws, h⟩ := (Except.bind_is_ok _ _ _).mp h
   simp only [Except.ok.injEq] at h
@@ -786,7 +789,7 @@ theorem lowerCmd_new {Γ : UnorderedProgram} {rv : List String} {x : Core.Expres
   · intro h; cases h; exact ⟨_, ‹_›, rfl⟩
   · intro h; cases h
 
-/-- A base command is kept, followed by the assumption that a reference it chooses is `Null` or
+/-- A base command is kept, followed by the assumption that a reference it chooses is `Ref.null` or
 allocated. -/
 theorem lowerCmd_cmd (Γ : UnorderedProgram) (rv : List String) (c : Cmd Core.Expression) :
     lowerCmd Γ rv (.cmd c) = .ok (.cmd c :: nondetAssume Γ rv c) := (rfl)
@@ -795,6 +798,72 @@ theorem lowerCmd_cmd (Γ : UnorderedProgram) (rv : List String) (c : Cmd Core.Ex
 theorem lowerCmd_call (Γ : UnorderedProgram) (rv : List String)
     (lhs : List Core.Expression.Ident) (q : ProcName) (args : List Expr) (md : MD) :
     lowerCmd Γ rv (.call lhs q args md) = .ok [.call lhs q args md] := (rfl)
+
+/-- A lowered element read: the assignments of the array and of the index around the assumption
+that names the element type, the bounds check, the assumption of an element of a reference type,
+and the cast of the element read. -/
+theorem lowerCmd_readElem {Γ : UnorderedProgram} {rv : List String} {x : Core.Expression.Ident}
+    {a i : Expr} {ety : Core.Expression.Ty} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.readElem x a i ety md) = .ok cs) :
+    ∃ m, ety = .forAll [] m ∧ cs = [setTo objVar a md,
+      .cmd (.assume (elemLabel m) trueT md), setTo idxVar i md,
+      .cmd (.assert "index-out-of-range" inBoundsT md)] ++
+      (if eraseMono Γ m = refTy then [.cmd (.assume "allocated" (nullOrAllocatedT (mkFvar heapVar)
+        (elemAtT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar) (mkFvar idxVar))) md)]
+        else []) ++
+      [.cast x (mangle m) (elemAtT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar)
+        (mkFvar idxVar)) .assume md] := by
+  obtain ⟨vs, m⟩ := ety
+  cases vs with
+  | nil => simp only [lowerCmd, Except.ok.injEq] at h; exact ⟨m, rfl, h.symm⟩
+  | cons => cases h
+
+/-- A lowered element write: the assignments of the array and of the index around the
+assumption that names the element type, the bounds check, the assignment of the value, its
+constraint checks, and the write. -/
+theorem lowerCmd_writeElem {Γ : UnorderedProgram} {rv : List String} {a i v : Expr}
+    {ety : Core.Expression.Ty} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.writeElem a i v ety md) = .ok cs) :
+    ∃ m, ety = .forAll [] m ∧ valTyOk Γ (eraseMono Γ m) = true ∧
+      cs = [setTo objVar a md,
+      .cmd (.assume (elemLabel m) trueT md), setTo idxVar i md,
+      .cmd (.assert "index-out-of-range" inBoundsT md), setTo elemValVar v md] ++
+      (checkOf Γ true (mangle m) (mkFvar elemValVar) md).map .cmd ++
+      [setTo heapVar (elemPutT (eraseMono Γ m) (mkFvar heapVar) (mkFvar objVar)
+        (mkFvar idxVar) (mkFvar elemValVar)) md] := by
+  obtain ⟨vs, m⟩ := ety
+  cases vs with
+  | nil =>
+    simp only [lowerCmd] at h
+    split at h
+    · cases h
+    · rename_i hv
+      simp only [Except.ok.injEq] at h
+      exact ⟨m, rfl, by simpa using hv, h.symm⟩
+  | cons => cases h
+
+/-- A lowered length read: the assignment of the array and the write of its length. -/
+theorem lowerCmd_arrayLength {Γ : UnorderedProgram} {rv : List String}
+    {x : Core.Expression.Ident} {a : Expr} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.arrayLength x a md) = .ok cs) :
+    cs = [setTo objVar a md, .cmd (.set x (.det (lengthT (mkFvar objVar))) md)] := by
+  simp only [lowerCmd, Except.ok.injEq] at h; exact h.symm
+
+/-- A lowered array allocation: the assignment of the length, its check, the call of `Heap.new`
+on `$heap` with the tag of the arrays of the element type, and the assumptions of the length and
+of closedness. -/
+theorem lowerCmd_newArray {Γ : UnorderedProgram} {rv : List String} {x : Core.Expression.Ident}
+    {ety : Core.Expression.Ty} {n : Expr} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.newArray x ety n md) = .ok cs) :
+    ∃ m, ety = .forAll [] m ∧ cs = [setTo lenVar n md,
+      .cmd (.assert "negative-array-length" nonNegT md),
+      .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
+      .cmd (.assume "length" (.eq Core.coreLoc (lengthT (mkFvar x.name)) (mkFvar lenVar)) md),
+      .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)] := by
+  obtain ⟨vs, m⟩ := ety
+  cases vs with
+  | nil => simp only [lowerCmd, Except.ok.injEq] at h; exact ⟨m, rfl, h.symm⟩
+  | cons => cases h
 
 /-- Lowered checks mention no array type. -/
 private theorem checkOf_arrayTys (Γ : UnorderedProgram) (b : Bool) (t : String) (e : Expr)
@@ -813,19 +882,18 @@ private theorem writeCmds_arrayTys (Γ : UnorderedProgram) (r : FieldRef) (d : F
   simp only [writeCmds, List.flatMap_append, checkOf_arrayTys]
   rfl
 
-/-- A command whose lowering adds no array types: the lowered commands mention the array types of
-the input's command. -/
+/-- The lowered commands mention only array types that the input's command mentions. -/
 theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List String} {c : IRCmd}
     {cs : List IRCmd} (h : lowerCmd Γ rv c = .ok cs) :
-    cs.flatMap cmdArrayTys = cmdArrayTys c := by
+    cs.flatMap cmdArrayTys ⊆ cmdArrayTys c := by
   cases c with
   | readField x o r md =>
     obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
-    split <;> rfl
+    split <;> exact List.Subset.refl _
   | writeField o r e md =>
     obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
     simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, checkOf_arrayTys]
-    rfl
+    exact List.nil_subset _
   | new x c inits md =>
     obtain ⟨wss, hr, rfl⟩ := lowerCmd_new h
     have hw : ∀ {l : List (FieldRef × FieldDecl)} {wss : List (List IRCmd)},
@@ -839,8 +907,8 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List String} {c : IRCmd}
         obtain ⟨e, -, rfl⟩ := hd
         rw [List.flatten_cons, List.flatMap_append, writeCmds_arrayTys, ih]
         rfl
-    simp only [List.flatMap_append, List.flatMap_cons, hw hr]
-    rfl
+    simp only [List.flatMap_cons, hw hr]
+    exact List.nil_subset _
   | cmd b =>
     cases b with
     | init x ty e md =>
@@ -855,39 +923,77 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List String} {c : IRCmd}
       cases e <;> simp only [nondetAssume] <;> (try split) <;>
         simp [cmdArrayTys, assumeSafe, baseArrayTys]
     | _ => cases h; simp [nondetAssume, cmdArrayTys]
-  | newArray | readElem | writeElem | arrayLength | instanceOfComponent => cases h
+  | readElem x a i ety md =>
+    obtain ⟨m, rfl, rfl⟩ := lowerCmd_readElem h
+    split <;> simp [cmdArrayTys, setTo, baseArrayTys, trueT]
+  | writeElem a i v ety md =>
+    obtain ⟨m, rfl, -, rfl⟩ := lowerCmd_writeElem h
+    simp only [List.flatMap_append, checkOf_arrayTys]
+    simp [cmdArrayTys, setTo, baseArrayTys, trueT]
+  | arrayLength x a md =>
+    rw [lowerCmd_arrayLength h]
+    simp [cmdArrayTys, setTo, baseArrayTys]
+  | newArray x ety n md =>
+    obtain ⟨m, rfl, rfl⟩ := lowerCmd_newArray h
+    simp [cmdArrayTys, setTo, baseArrayTys]
+  | instanceOfComponent => cases h
   | _ => cases h; simp
 
-/-- The temporaries of a lowered command are a reference or a heap. -/
-private theorem temps_ty {Γ : UnorderedProgram} {c : IRCmd} :
-    ∀ p ∈ temps Γ c, p.2 = refTy ∨ p.2 = heapTy := by
-  cases c <;> simp [temps] <;> (try split) <;> simp
+/-- Each temporary of a lowered command: the receiver, an index, a length, or the value of an
+element write, at a type `valTyOk` accepts. -/
+theorem temps_cases {Γ : UnorderedProgram} {c : IRCmd} {p : String × LMonoTy}
+    (hp : p ∈ temps Γ c) : p = (objVar, refTy) ∨ p = (idxVar, .int) ∨ p = (lenVar, .int) ∨
+      (p.1 = elemValVar ∧ valTyOk Γ p.2 = true) := by
+  unfold temps at hp
+  split at hp
+  all_goals (try split at hp)
+  all_goals (simp_all <;> grind)
 
-/-- Lowered commands mention the array types of the input's commands. -/
+/-- The temporary for the value written by a lowered command has the erased element type of an
+element write. -/
+theorem temps_val {Γ : UnorderedProgram} {c : IRCmd} {t : LMonoTy}
+    (hp : (elemValVar, t) ∈ temps Γ c) :
+    ∃ a i v vs m md, c = .writeElem a i v (.forAll vs m) md ∧ t = eraseMono Γ m := by
+  unfold temps at hp
+  split at hp
+  all_goals (try split at hp)
+  all_goals (simp_all [objVar, readObjVar, idxVar, lenVar, elemValVar] <;>
+    first | grind | exact absurd hp.1 (by decide))
+
+/-- The temporaries of a lowered command are of types that mention no array type. -/
+private theorem temps_ty {Γ : UnorderedProgram} {c : IRCmd} :
+    ∀ p ∈ temps Γ c, monoArrayTys p.2 = [] := by
+  intro p hp
+  rcases temps_cases hp with rfl | rfl | rfl | ⟨-, h⟩
+  all_goals first
+    | rfl
+    | (simp only [valTyOk, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h; exact h.2)
+
+/-- Lowered commands mention only array types that the input's commands mention. -/
 private theorem flatten_arrayTys {Γ : UnorderedProgram} {rv : List String} :
     ∀ {cs : List IRCmd} {css : List (List IRCmd)},
       List.Rel₂ (fun c cs => lowerCmd Γ rv c = .ok cs) cs css →
-      css.flatten.flatMap cmdArrayTys = cs.flatMap cmdArrayTys
-  | _, _, .nil => rfl
+      css.flatten.flatMap cmdArrayTys ⊆ cs.flatMap cmdArrayTys
+  | _, _, .nil => List.Subset.refl _
   | _, _, .cons h hs => by
-    simp only [List.flatten_cons, List.flatMap_append, List.flatMap_cons, flatten_arrayTys hs,
-      lowerCmd_arrayTys h]
+    simp only [List.flatten_cons, List.flatMap_append, List.flatMap_cons]
+    exact List.append_subset_append (lowerCmd_arrayTys h) (flatten_arrayTys hs)
 
-/-- Blocks whose commands mention the same array types mention the same array types. -/
+/-- Blocks whose commands mention fewer array types mention fewer array types. -/
 private theorem blocks_arrayTys : ∀ {bl bl' : List (Label × LBlock)},
     List.Rel₂ (fun lb lb' : Label × LBlock =>
-      lb'.2.cmds.flatMap cmdArrayTys = lb.2.cmds.flatMap cmdArrayTys) bl bl' →
-    (bl'.flatMap fun (_, blk) => blk.cmds.flatMap cmdArrayTys) =
+      lb'.2.cmds.flatMap cmdArrayTys ⊆ lb.2.cmds.flatMap cmdArrayTys) bl bl' →
+    (bl'.flatMap fun (_, blk) => blk.cmds.flatMap cmdArrayTys) ⊆
       bl.flatMap fun (_, blk) => blk.cmds.flatMap cmdArrayTys
-  | _, _, .nil => rfl
+  | _, _, .nil => List.Subset.refl _
   | (_, _) :: _, (_, _) :: _, .cons h hs => by
     simp only [List.flatMap_cons]
-    rw [h, blocks_arrayTys hs]
+    exact List.append_subset_append h (blocks_arrayTys hs)
 
-/-- A lowered body mentions the array types of the input's body. -/
+/-- A lowered body mentions only array types that the input's body mentions. -/
 theorem lowerBody_arrayTys {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
-    bodyArrayTys b' = bodyArrayTys b := by
+    bodyArrayTys b' ⊆ bodyArrayTys b := by
   unfold lowerBody at h
   obtain ⟨blocks, hb, h⟩ := (Except.bind_is_ok _ _ _).mp h
   simp only [pure, Except.pure, Except.ok.injEq] at h
@@ -902,8 +1008,7 @@ theorem lowerBody_arrayTys {Γ : UnorderedProgram} {refIns refPars : List Core.E
     · obtain ⟨⟨x, t⟩, hp, rfl⟩ := List.mem_map.1 hc
       obtain ⟨_, -, hp⟩ := List.mem_flatMap.1 (List.mem_eraseDups.1 hp)
       obtain ⟨c, -, hp⟩ := List.mem_flatMap.1 hp
-      rcases temps_ty _ hp with h | h <;> (simp only at h; subst h; simp [cmdArrayTys,
-        baseArrayTys, mono, refTy, heapTy, monoArrayTys, monoArrayTysList, arrayElem?])
+      simpa [cmdArrayTys, baseArrayTys, mono] using temps_ty _ hp
   simp only [bodyArrayTys, List.flatMap_cons, List.flatMap_eq_nil_iff.2 hdecl, List.nil_append]
   clear hdecl
   refine blocks_arrayTys ((mapM_except_rel₂ _ _ _ hb).imp fun {lb lb'} hl => ?_)
@@ -914,49 +1019,229 @@ theorem lowerBody_arrayTys {Γ : UnorderedProgram} {refIns refPars : List Core.E
   exact flatten_arrayTys hrel
 
 /-- A procedure with its body lowered, and its contract and `modifies` clause extended, mentions
-the input procedure's array types. -/
+only array types that the input procedure mentions. -/
 private theorem lowerProc_arrayTys {Γ : UnorderedProgram} {p p' : Procedure}
     (h : (do pure { p with body := ← p.body.mapM (lowerBody Γ (entryRefInputs Γ p)
       (refParams Γ p)) } : Except String Procedure) = .ok p') :
-    procArrayTys ((addRefContract Γ p').addModifies [ident heapVar]) = procArrayTys p := by
+    procArrayTys ((addRefContract Γ p').addModifies [ident heapVar]) ⊆ procArrayTys p := by
   obtain ⟨bo, hbo, hl⟩ := (Except.bind_is_ok _ _ _).mp h
   simp only [pure, Except.pure, Except.ok.injEq] at hl
   subst hl
-  have hb : (bo.map bodyArrayTys).getD [] = (p.body.map bodyArrayTys).getD [] := by
+  have hb : (bo.map bodyArrayTys).getD [] ⊆ (p.body.map bodyArrayTys).getD [] := by
     cases hpb : p.body with
     | none =>
       rw [hpb] at hbo
       cases hbo
-      rfl
+      exact List.Subset.refl _
     | some b =>
       rw [hpb] at hbo
       obtain ⟨b', hb', hbo⟩ := (Except.bind_is_ok _ _ _).mp hbo
       simp only [Except.ok.injEq] at hbo
       subst hbo
-      simp [lowerBody_arrayTys hb']
+      simpa using lowerBody_arrayTys hb'
   unfold addRefContract
-  split <;> simp only [procArrayTys, Procedure.addModifies, hb]
+  split <;> simp only [procArrayTys, Procedure.addModifies] <;>
+    exact List.append_subset_append (List.Subset.refl _) hb
 
-/-- The pass adds no array types: the output's context mentions the input's array types. -/
+/-- The array type whose element type `arrayElem?` reads is `m` is `Array<m>`. -/
+private theorem eq_arrayTy {t m : LMonoTy} (h : arrayElem? t = some m) : t = arrayTy m := by
+  unfold arrayElem? at h
+  split at h <;> simp_all [arrayTy]
+
+/-- A list of types is closed under the array types its members mention, and holds only array
+types. -/
+private def ArrClosed (l : List LMonoTy) : Prop :=
+  ∀ t ∈ l, (arrayElem? t).isSome ∧ monoArrayTys t ⊆ l
+
+/-- The concatenation of two lists closed under the array types they mention is closed. -/
+private theorem ArrClosed.append {l₁ l₂ : List LMonoTy} (h₁ : ArrClosed l₁) (h₂ : ArrClosed l₂) :
+    ArrClosed (l₁ ++ l₂) := fun t ht => by
+  rcases List.mem_append.1 ht with ht | ht
+  · exact ⟨(h₁ t ht).1, fun u hu => List.mem_append_left _ ((h₁ t ht).2 hu)⟩
+  · exact ⟨(h₂ t ht).1, fun u hu => List.mem_append_right _ ((h₂ t ht).2 hu)⟩
+
+/-- A `flatMap` of lists each closed under the array types they mention is closed. -/
+private theorem ArrClosed.flatMap {α : Type} {xs : List α} {g : α → List LMonoTy}
+    (h : ∀ x ∈ xs, ArrClosed (g x)) : ArrClosed (xs.flatMap g) := fun t ht => by
+  obtain ⟨x, hx, ht⟩ := List.mem_flatMap.1 ht
+  exact ⟨(h x hx t ht).1, fun u hu => List.mem_flatMap.2 ⟨x, hx, (h x hx t ht).2 hu⟩⟩
+
+/-- The empty list is closed under the array types it mentions. -/
+private theorem ArrClosed.nil : ArrClosed [] := nofun
+
+mutual
+/-- The array types a type mentions are closed. -/
+private theorem arrClosed_mono : ∀ τ : LMonoTy, ArrClosed (monoArrayTys τ)
+  | .tcons n args => by
+    have ih := arrClosedList_mono args
+    intro t ht
+    simp only [monoArrayTys, List.mem_append] at ht
+    rcases ht with ht | ht
+    · split at ht
+      · obtain rfl := List.mem_singleton.1 ht
+        rename_i hs
+        exact ⟨hs, List.Subset.refl _⟩
+      · cases ht
+    · obtain ⟨hs, hsub⟩ := ih t ht
+      exact ⟨hs, fun u hu => by
+        simp only [monoArrayTys, List.mem_append]; exact .inr (hsub hu)⟩
+  | .ftvar _ => ArrClosed.nil
+  | .bitvec _ => ArrClosed.nil
+/-- The array types a list of types mentions are closed. -/
+private theorem arrClosedList_mono : ∀ ts : List LMonoTy, ArrClosed (monoArrayTysList ts)
+  | [] => ArrClosed.nil
+  | t :: ts => by
+    simp only [monoArrayTysList]
+    exact (arrClosed_mono t).append (arrClosedList_mono ts)
+end
+
+/-- The array types `Array<m>` mentions: itself, then those `m` mentions. -/
+private theorem monoArrayTys_arrayTy (m : LMonoTy) :
+    monoArrayTys (arrayTy m) = arrayTy m :: monoArrayTys m := by
+  simp [monoArrayTys, monoArrayTysList, arrayTy, arrayElem?]
+
+/-- The array types a procedure mentions are closed under the array types they mention. -/
+private theorem arrClosed_procArrayTys (p : Procedure) : ArrClosed (procArrayTys p) := by
+  have ht : ∀ ts : List LTy, ArrClosed (tysArrayTys ts) := fun ts =>
+    ArrClosed.flatMap fun t _ => by cases t; exact arrClosed_mono _
+  refine ((ht _).append (ht _)).append ?_
+  cases p.body with
+  | none => exact ArrClosed.nil
+  | some b =>
+    refine ArrClosed.flatMap fun _ _ => ArrClosed.flatMap fun c _ => ?_
+    cases c with
+    | cmd c =>
+      cases c with
+      | init _ ty _ _ => cases ty; exact arrClosed_mono _
+      | _ => exact ArrClosed.nil
+    | instanceOf _ _ ty _ => cases ty; exact arrClosed_mono _
+    | newArray _ ty _ _ =>
+      cases ty; simp only [cmdArrayTys, ← monoArrayTys_arrayTy]; exact arrClosed_mono _
+    | readElem _ _ _ ty _ =>
+      cases ty; simp only [cmdArrayTys, ← monoArrayTys_arrayTy]; exact arrClosed_mono _
+    | writeElem _ _ _ ty _ =>
+      cases ty; simp only [cmdArrayTys, ← monoArrayTys_arrayTy]; exact arrClosed_mono _
+    | _ => exact ArrClosed.nil
+
+/-- The array types of a program are closed under the array types they mention. -/
+private theorem arrClosed_arrayTys (Γ : UnorderedProgram) : ArrClosed (arrayTys Γ) := by
+  have ht : ∀ ts : List LTy, ArrClosed (tysArrayTys ts) := fun ts =>
+    ArrClosed.flatMap fun t _ => by cases t; exact arrClosed_mono _
+  have h : ArrClosed (Γ.composites.flatMap (fun c => tysArrayTys (c.fields.map (·.ty))) ++
+      Γ.constrained.flatMap (fun c => tysArrayTys [c.base]) ++
+      tysArrayTys (Γ.globals.map (·.2)) ++ Γ.procedures.flatMap procArrayTys) :=
+    (((ArrClosed.flatMap fun _ _ => ht _).append (ArrClosed.flatMap fun _ _ => ht _)).append
+      (ht _)).append (ArrClosed.flatMap fun p _ => arrClosed_procArrayTys p)
+  intro t hm
+  have hm' := List.mem_eraseDups.1 hm
+  exact ⟨(h t hm').1, fun u hu => List.mem_eraseDups.2 ((h t hm').2 hu)⟩
+
+/-- The array types the procedures the pass adds for arrays mention: those of the array types of
+`Γ`. -/
+private theorem arrayProcs_arrayTys (Γ : UnorderedProgram) :
+    (arrayProcs Γ).flatMap procArrayTys = (arrayTys Γ).flatMap monoArrayTys := by
+  have hc : ∀ as : List LMonoTy, monoArrayTys (arrayCarrierTy as) = as.flatMap monoArrayTys := by
+    intro as
+    induction as with
+    | nil => simp [arrayCarrierTy, monoArrayTys, monoArrayTysList, arrayElem?]
+    | cons a as ih =>
+      simp [arrayCarrierTy, monoArrayTys, monoArrayTysList, arrayElem?, ih]
+  unfold arrayProcs
+  split
+  · rename_i h; simp [List.isEmpty_iff.1 h]
+  · simp [procArrayTys, arrayTypesProc, tysArrayTys, mono, hc]
+
+/-- The pass keeps the array types: the output's context mentions an array type exactly when the
+input's does. The lowered bodies mention fewer, and the procedure `arrayTypesProc` mentions all
+of them. -/
 theorem run_arrayTys {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    arrayTys (Program.unordered Γ').ctx = arrayTys (Program.unordered Γ).ctx := by
+    ∀ t, t ∈ arrayTys (Program.unordered Γ').ctx ↔ t ∈ arrayTys (Program.unordered Γ).ctx := by
   obtain ⟨procs, hp, rfl⟩ := run_ok hrun
   have hprocs : (procs.map fun p => (addRefContract Γ p).addModifies [ident heapVar]).flatMap
-      procArrayTys = Γ.procedures.flatMap procArrayTys := by
+      procArrayTys ⊆ Γ.procedures.flatMap procArrayTys := by
     have hr := mapM_except_rel₂ _ _ _ hp
     clear hp hrun
     generalize Γ.procedures = ps at hr ⊢
     induction hr with
-    | nil => rfl
-    | cons hl _ ih => simp only [List.map_cons, List.flatMap_cons, ih, lowerProc_arrayTys hl]
+    | nil => exact List.Subset.refl _
+    | cons hl _ ih =>
+      simp only [List.map_cons, List.flatMap_cons]
+      exact List.append_subset_append (lowerProc_arrayTys hl) ih
   have hgl : tysArrayTys ((Γ.globals ++ [(ident heapVar, mono heapTy)]).map (·.2)) =
       tysArrayTys (Γ.globals.map (·.2)) := by
     simp [tysArrayTys, mono, heapTy, monoArrayTys, monoArrayTysList, arrayElem?]
   have hnew : procArrayTys heapNew = [] := by
     simp [procArrayTys, heapNew, tysArrayTys, mono, heapTy, tagTy, refTy, monoArrayTys,
       monoArrayTysList, arrayElem?]
-  simp only [arrayTys, Program.ctx, List.flatMap_append, hprocs, hgl, hnew, List.flatMap_cons,
-    List.flatMap_nil, List.append_nil]
+  have hcl := arrClosed_arrayTys Γ
+  have hP : ∀ t ∈ (procs.map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) ++
+      arrayProcs Γ ++ [heapNew]).flatMap procArrayTys,
+      t ∈ Γ.procedures.flatMap procArrayTys ∨ t ∈ arrayTys Γ := by
+    intro t ht
+    simp only [List.flatMap_append, List.mem_append, List.flatMap_cons, List.flatMap_nil, hnew,
+      List.append_nil, arrayProcs_arrayTys] at ht
+    rcases ht with ht | ht
+    · exact .inl (hprocs ht)
+    · obtain ⟨a, ha, ht⟩ := List.mem_flatMap.1 ht
+      exact .inr ((hcl a ha).2 ht)
+  have hQ : ∀ t ∈ arrayTys Γ, t ∈ (procs.map (fun p => (addRefContract Γ p).addModifies
+      [ident heapVar]) ++ arrayProcs Γ ++ [heapNew]).flatMap procArrayTys := by
+    intro t hm
+    simp only [List.flatMap_append, List.mem_append, arrayProcs_arrayTys]
+    refine .inl (.inr (List.mem_flatMap.2 ⟨t, hm, ?_⟩))
+    obtain ⟨m, hm'⟩ := Option.isSome_iff_exists.1 (hcl t hm).1
+    obtain rfl := eq_arrayTy hm'
+    rw [monoArrayTys_arrayTy]
+    exact List.mem_cons_self ..
+  intro t
+  simp only [arrayTys, Program.ctx, hgl, List.mem_eraseDups, List.mem_append]
+  constructor
+  · rintro (h | h)
+    · exact .inl h
+    · rcases hP t h with h | h
+      · exact .inr h
+      · simpa only [arrayTys, List.mem_eraseDups, List.mem_append] using h
+  · rintro (h | h)
+    · exact .inl h
+    · exact .inr (hQ t (by simp only [arrayTys, List.mem_eraseDups, List.mem_append]; exact .inr h))
+
+/-- The pass keeps the erased element types of the context: the output's context has one exactly
+when the input's has it. -/
+theorem run_elemTys {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ t, t ∈ elemTys (Program.unordered Γ').ctx ↔ t ∈ elemTys (Program.unordered Γ).ctx := by
+  have hm : eraseMono (Program.unordered Γ').ctx = eraseMono (Program.unordered Γ).ctx := by
+    obtain ⟨hc, hk⟩ := run_keeps hrun
+    funext t
+    unfold eraseMono
+    rw [eraseRefs_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := (Program.unordered Γ).ctx) hc]
+    simp only [Program.ctx, hk]
+  intro t
+  simp only [elemTys, List.mem_eraseDups, List.mem_filterMap, hm, run_arrayTys hrun]
+
+/-- The output's context has an array type exactly when the input's has one. -/
+private theorem run_arrayTys_isEmpty {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    (arrayTys (Program.unordered Γ').ctx).isEmpty = (arrayTys (Program.unordered Γ).ctx).isEmpty := by
+  rw [Bool.eq_iff_iff, List.isEmpty_iff, List.isEmpty_iff, List.eq_nil_iff_forall_not_mem,
+    List.eq_nil_iff_forall_not_mem]
+  exact forall_congr' fun t => not_congr (run_arrayTys hrun t)
+
+/-- The input's context has an array type when the output's has one. -/
+theorem ne_of_arrayTys {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    (h : arrayTys (Program.unordered Γ').ctx ≠ []) : arrayTys (Program.unordered Γ).ctx ≠ [] :=
+  fun he => h (by
+    have := run_arrayTys_isEmpty hrun
+    rw [he] at this
+    exact List.isEmpty_iff.1 this)
+
+/-- The pass keeps the names of the heap API's functions of the context. -/
+theorem run_heapApiNames {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ n, n ∈ heapApiNames (Program.unordered Γ').ctx ↔ n ∈ heapApiNames (Program.unordered Γ).ctx
+    := by
+  intro n
+  have hp : programFields (Program.unordered Γ').ctx = programFields (Program.unordered Γ).ctx := by
+    simp only [programFields, Program.ctx, (run_keeps hrun).1]
+  unfold heapApiNames
+  rw [run_arrayTys_isEmpty hrun, hp]
 
 /-- The type of a value is the same in the output as in the input. -/
 theorem semDynTy_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -971,25 +1256,6 @@ theorem wellTagged_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hc := (run_keeps hrun).1
   funext f h
   simp only [WellTagged, Program.ctx, hc]
-
-/-- The pass keeps the erased element types of the context. -/
-theorem run_elemTys {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    elemTys (Program.unordered Γ').ctx = elemTys (Program.unordered Γ).ctx := by
-  have hm : eraseMono (Program.unordered Γ').ctx = eraseMono (Program.unordered Γ).ctx := by
-    obtain ⟨hc, hk⟩ := run_keeps hrun
-    funext t
-    unfold eraseMono
-    rw [eraseRefs_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := (Program.unordered Γ).ctx) hc]
-    simp only [Program.ctx, hk]
-  unfold elemTys
-  rw [run_arrayTys hrun, hm]
-
-/-- The pass keeps the names of the heap API's functions of the context. -/
-theorem run_heapApiNames {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    heapApiNames (Program.unordered Γ').ctx = heapApiNames (Program.unordered Γ).ctx := by
-  unfold heapApiNames
-  rw [run_arrayTys hrun]
-  simp only [programFields, Program.ctx, (run_keeps hrun).1]
 
 /-- The pass refuses a program that declares a name of the heap API. -/
 theorem run_not_declares {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -1070,6 +1336,12 @@ private theorem eraseMono_fieldTy {Γ : UnorderedProgram} {t : LMonoTy}
   rw [fieldTy, eraseMono_tcons (by simp) rfl]
   simp [ht]
 
+/-- `eraseMono` keeps the element maps `Map int t` when it keeps `int` and `t`. -/
+theorem eraseMono_elemMapTy {Γ : UnorderedProgram} {t : LMonoTy} (hI : eraseMono Γ .int = .int)
+    (ht : eraseMono Γ t = t) : eraseMono Γ (elemMapTy t) = elemMapTy t := by
+  rw [elemMapTy, eraseMono_tcons (by simp) rfl]
+  simp [hI, ht]
+
 /-- The erasure keeps a write term over variables and a value `e` when it keeps `Heap`, `Ref`
 and the field's type, and erases `e`. -/
 theorem eraseExpr_writeT {Γ : UnorderedProgram} {t : LMonoTy}
@@ -1095,21 +1367,28 @@ theorem run_eraseMono_refTy {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     eraseMono Γ refTy = refTy := by
   have h := run_erasureStable hrun
   simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1
+  exact h.1.1.1.1.2
+
+/-- The erasure keeps `int` in a program the pass accepts. -/
+theorem run_eraseMono_int {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    eraseMono Γ .int = .int := by
+  have h := run_erasureStable hrun
+  simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.1.1.1
 
 /-- The erasure keeps `Tag` in a program the pass accepts. -/
 theorem run_eraseMono_tagTy {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     eraseMono Γ tagTy = tagTy := by
   have h := run_erasureStable hrun
   simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 /-- The erasure keeps `bool` in a program the pass accepts. -/
 theorem run_eraseMono_bool {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     eraseMono Γ .bool = .bool := by
   have h := run_erasureStable hrun
   simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.2
+  exact h.1.1.2
 
 /-- The erasure keeps the erased type of each field of a program the pass accepts. -/
 theorem run_eraseMono_field {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
@@ -1119,7 +1398,14 @@ theorem run_eraseMono_field {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
   simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hd
   obtain ⟨c, hc, hd⟩ := hd
-  exact h.2 c (List.mem_of_find?_eq_some hc) d (List.mem_of_find?_eq_some hd)
+  exact h.1.2 c (List.mem_of_find?_eq_some hc) d (List.mem_of_find?_eq_some hd)
+
+/-- The erasure keeps each erased element type of a program the pass accepts. -/
+theorem run_eraseMono_elem {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {t : LMonoTy}
+    (ht : t ∈ elemTys Γ) : eraseMono Γ t = t := by
+  have h := run_erasureStable hrun
+  simp only [erasureStable, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  exact h.2 t ht
 
 /-! ## Stores that agree off the heap's names
 
@@ -1240,6 +1526,26 @@ private theorem objVar_ne_heapVar : ident objVar ≠ ident heapVar := fun h => b
   have := congrArg (fun x : Core.Expression.Ident => x.name.toList.take 6) h
   simp [ident, objVar, heapVar, readObjVar, readHeapVar] at this
 
+/-- No name of a procedure the pass adds for arrays has `$`. -/
+theorem dollar_not_mem_arrayProcs {Γ : UnorderedProgram} {q : Procedure} (hq : q ∈ arrayProcs Γ) :
+    '$' ∉ q.name.toList := by
+  unfold arrayProcs at hq
+  split at hq
+  · cases hq
+  · obtain rfl := List.mem_singleton.1 hq
+    simp only [arrayTypesProc, arrayTypesName]
+    decide
+
+/-- No procedure the pass adds for arrays is `Heap.new`. -/
+theorem arrayProcs_ne_heapNew {Γ : UnorderedProgram} {q : Procedure} (hq : q ∈ arrayProcs Γ) :
+    q.name ≠ heapNewName := by
+  unfold arrayProcs at hq
+  split at hq
+  · cases hq
+  · obtain rfl := List.mem_singleton.1 hq
+    simp only [arrayTypesProc, arrayTypesName, heapNewName]
+    decide
+
 /-- A name built on the prefix `$heap` has that prefix. -/
 private theorem pfx_isPrefixOf (s : String) : pfx.isPrefixOf (pfx ++ s) := by
   unfold String.isPrefixOf
@@ -1258,9 +1564,6 @@ private theorem ne_heapVar {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x
 /-- A name without the prefix `$heap` is not the receiver temporary. -/
 private theorem ne_objVar {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name) :
     x ≠ ident objVar := ne_of_pfx hx "$obj"
-/-- A name without the prefix `$heap` is not the heap temporary of an allocation. -/
-private theorem ne_newVar {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name) :
-    x ≠ ident newVar := ne_of_pfx hx "$new"
 
 /-- Setting `x` to the value `v` of `e`, whose type is the type of `x`'s current value. -/
 private theorem set_runs {f : Fac} {σ : Store} {x : Core.Expression.Ident} {e : Expr} {v u : SemValue}
@@ -1772,14 +2075,11 @@ private theorem decls_varsAgree {Γ : UnorderedProgram} (refIns : List Core.Expr
 private theorem temps_pfx {Γ : UnorderedProgram} {c : IRCmd} :
     ∀ p ∈ temps Γ c, pfx.isPrefixOf p.1 := by
   intro p hp
-  cases c <;> simp only [temps, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
-    Option.mem_toList, exists_and_right] at hp
-  all_goals first
-    | (subst hp; exact pfx_isPrefixOf "$new")
-    | (rcases hp with rfl | rfl
-       · exact pfx_isPrefixOf "$new"
-       · exact pfx_isPrefixOf "$obj")
-    | (obtain ⟨-, rfl⟩ := hp; exact pfx_isPrefixOf "$obj")
+  rcases temps_cases hp with rfl | rfl | rfl | ⟨h, -⟩
+  · exact pfx_isPrefixOf "$obj"
+  · exact pfx_isPrefixOf "$idx"
+  · exact pfx_isPrefixOf "$len"
+  · rw [h]; exact pfx_isPrefixOf "$val"
 
 /-- Commands that each add no constrained variable add none. -/
 private theorem foldl_varStep_of {Γ : UnorderedProgram} : ∀ {l : List IRCmd}
@@ -1828,10 +2128,8 @@ private theorem lowerCmd_varStep {Γ : UnorderedProgram} {rv : List String} {c :
         · exact writeCmds_varStep Γ _ _ e md c hc
         · exact ih c hc
     refine foldl_varStep_of fun c hc m => ?_
-    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with (rfl | rfl | rfl | rfl) | hc
-    · rfl
-    · rfl
+    simp only [List.mem_cons] at hc
+    rcases hc with rfl | rfl | hc
     · rfl
     · rfl
     · exact hW c hc m
@@ -1843,6 +2141,26 @@ private theorem lowerCmd_varStep {Γ : UnorderedProgram} {rv : List String} {c :
       · rw [List.mem_singleton.1 hc]; rfl
       · exact writeCmds_varStep Γ r d e md c (List.mem_append_left _ hc) m
     · rw [List.mem_singleton.1 hc]; rfl
+  | readElem x a i ety md =>
+    obtain ⟨m', rfl, rfl⟩ := lowerCmd_readElem h₀
+    split <;> simp [varStep, setTo]
+  | arrayLength x a md =>
+    rw [lowerCmd_arrayLength h₀]
+    simp [varStep, setTo]
+  | newArray x ety n md =>
+    obtain ⟨m', rfl, rfl⟩ := lowerCmd_newArray h₀
+    simp [varStep, setTo]
+  | writeElem a i v ety md =>
+    obtain ⟨m', rfl, -, rfl⟩ := lowerCmd_writeElem h₀
+    refine foldl_varStep_of fun c hc m => ?_
+    simp only [List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil, or_false] at hc
+    rcases hc with ((rfl | rfl | rfl | rfl | rfl) | ⟨c', hc', rfl⟩) | rfl
+    any_goals rfl
+    revert hc'
+    simp only [checkOf]
+    split
+    · simp
+    · split <;> (intro hc'; simp only [List.mem_singleton] at hc'; subst hc'; rfl)
   | _ =>
     simp only [lowerCmd] at h₀ <;> try (cases h₀; rfl)
     all_goals first | cases h₀ | (split at h₀ <;> cases h₀)
@@ -2099,7 +2417,11 @@ theorem run_findProcedure_heapNew {Γ Γ' : UnorderedProgram} (hrun : run Γ = .
     exact hn (by
       simp only [programNames, List.mem_append]
       exact Or.inl (Or.inr (he ▸ hq')))
-  simp only [UnorderedProgram.findProcedure?, List.find?_append, hp']
+  have hq : (arrayProcs Γ).find? (·.name == heapNewName) = none := by
+    rw [List.find?_eq_none]
+    intro q hq he
+    exact arrayProcs_ne_heapNew hq (by simpa using he)
+  simp only [UnorderedProgram.findProcedure?, List.find?_append, hp', hq]
   rfl
 
 /-! ## The simulation relation of states
@@ -2139,15 +2461,231 @@ theorem StateRel.wellTagged {Γ : UnorderedProgram} {ts : List (String × LMonoT
   hs.outHeap.2 o ho ((hs.outAlloc o ho).mpr ha)
 
 /-- A command the pass lowers to commands that end normally and stay in the block: every
-command but a call, a virtual call, an allocation and a throw. -/
+command but a call, a virtual call, an allocation of an object or an array and a throw. -/
 @[expose] def LocalCmd : IRCmd → Prop
-  | .call .. | .virtualCall .. | .new .. | .throw .. => False
+  | .call .. | .virtualCall .. | .new .. | .newArray .. | .throw .. => False
   | _ => True
 
 /-- A command names no variable with the prefix `$heap`: neither the free variables of its
 erased expressions nor the variables it assigns. -/
 @[expose] def CmdOff (Γ : UnorderedProgram) (c : IRCmd) : Prop :=
   (∀ e ∈ c.exprs, ExprOffHeap (eraseExpr Γ e)) ∧ ∀ y ∈ assignedNames c, ¬ pfx.isPrefixOf y
+
+/-- The free variables of an expression with variables substituted are its own, which the
+substitution leaves, or those of the substituted expressions. -/
+theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) :
+    ∀ x ∈ (substFvars σ e).freeVars, (x ∈ e.freeVars ∧ σ.lookup x.1.name = none) ∨
+      ∃ p ∈ σ, x ∈ p.2.freeVars := by
+  induction e with
+  | fvar m n ty =>
+    intro x hx
+    simp only [substFvars, mapExpr] at hx
+    split at hx
+    · rename_i e' he'
+      obtain ⟨p, hp, he⟩ : ∃ p ∈ σ, p.2 = e' := by
+        clear hx
+        induction σ with
+        | nil => simp [List.lookup] at he'
+        | cons q σ ih =>
+          simp only [List.lookup] at he'
+          split at he'
+          · exact ⟨q, .head _, Option.some.inj he'⟩
+          · obtain ⟨p, hp, he⟩ := ih he'
+            exact ⟨p, .tail _ hp, he⟩
+      exact .inr ⟨p, hp, he ▸ hx⟩
+    · rename_i hn
+      simp only [LExpr.freeVars, List.mem_singleton] at hx
+      subst hx
+      exact .inl ⟨by simp [LExpr.freeVars], hn⟩
+  | abs m n ty b ih =>
+    intro x hx
+    simp only [substFvars, mapExpr, LExpr.freeVars] at hx ⊢
+    exact ih x hx
+  | quant m k n ty tr b iht ihb =>
+    intro x hx
+    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · exact (iht x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
+    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
+  | app m a b iha ihb =>
+    intro x hx
+    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
+    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
+  | ite m c t e ihc iht ihe =>
+    intro x hx
+    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
+    rcases hx with (hx | hx) | hx
+    · exact (ihc x hx).imp (fun h => ⟨.inl (.inl h.1), h.2⟩) id
+    · exact (iht x hx).imp (fun h => ⟨.inl (.inr h.1), h.2⟩) id
+    · exact (ihe x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
+  | eq m a b iha ihb =>
+    intro x hx
+    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
+    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
+  | const | op | bvar =>
+    intro x hx
+    simp only [substFvars, mapExpr] at hx
+    simp [LExpr.freeVars] at hx
+
+/-- Each atom of the predicate of a constrained type is the constraint of a constrained type with
+its binder replaced by the expression. -/
+theorem atomsFuel_mem (cs : List ConstrainedDecl) (e : Expr) :
+    ∀ (fuel : Nat) (name : String), ∀ a ∈ atomsFuel cs name e fuel,
+      ∃ c ∈ cs, a.2 = substFvars [(c.binder.name, e)] c.constraint := by
+  intro fuel
+  induction fuel with
+  | zero => intro name a ha; simp [atomsFuel] at ha
+  | succ k ih =>
+    intro name a ha
+    simp only [atomsFuel] at ha
+    split at ha
+    · cases ha
+    · rename_i c hc
+      have hcm := List.mem_of_find?_eq_some hc
+      rcases List.mem_append.mp ha with ha | ha
+      · cases hb : conTyName? c.base with
+        | none => simp [hb] at ha
+        | some b => simp only [hb, Option.map_some, Option.getD_some] at ha; exact ih b a ha
+      · simp only [List.mem_singleton] at ha
+        exact ⟨c, hcm, by rw [ha]⟩
+
+/-- The free variables of a conjunction are those of its conjuncts. -/
+theorem conjoin_freeVars : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
+    ∀ x ∈ p.freeVars, ∃ e ∈ es, x ∈ e.freeVars
+  | [], _, h => by cases h
+  | e :: es, p, h => by
+    simp only [conjoin, Option.some.injEq] at h
+    subst h
+    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ (l.foldl mkAnd acc).freeVars,
+        x ∈ acc.freeVars ∨ ∃ e ∈ l, x ∈ e.freeVars := by
+      intro acc l
+      induction l generalizing acc with
+      | nil => intro x hx; exact .inl hx
+      | cons a l ih =>
+        intro x hx
+        rcases ih _ x hx with h | ⟨e', he', hx'⟩
+        · simp only [mkAnd, mkApp, List.foldl_cons, List.foldl_nil, LExpr.freeVars,
+            List.nil_append, List.mem_append] at h
+          rcases h with h | h
+          · exact .inl h
+          · exact .inr ⟨a, .head _, h⟩
+        · exact .inr ⟨e', .tail _ he', hx'⟩
+    intro x hx
+    rcases hf e es x hx with h | ⟨e', he', hx'⟩
+    · exact ⟨e, .head _, h⟩
+    · exact ⟨e', .tail _ he', hx'⟩
+
+/-- The free variables of a constraint conjoined with the allocation of the value of a class
+(`compositeAllocT`) are the constraint's, `$heap`, and the binder. -/
+theorem freeVars_classAlloc (a : Expr) (base : LTy) (b : String) :
+    ∀ y ∈ (andT a (compositeAllocT base (mkFvar b))).freeVars,
+      y ∈ a.freeVars ∨ y.1 = ident heapVar ∨ y.1.name = b := by
+  intro y hy
+  simp only [andT, compositeAllocT, allocatedT, apiCall, mkApp, mkCall, mkOp, mkFvar,
+    WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr, List.foldl_cons, List.foldl_nil,
+    LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton] at hy
+  split at hy <;> rcases hy with h | h | h <;>
+    simp_all [LExpr.freeVars, ident, heapVar, readHeapVar]
+
+
+/-- The pass accepts only a program whose bodies bind their variables of a reference type only
+at types that erase to `Ref` (`refVarsTyped`), and none of whose parameters is named `old g` for
+a global `g` (`paramsOldClean`). -/
+theorem run_refChecks {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    (Γ.procedures.all fun p => p.body.all fun b =>
+      refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) = true ∧
+      paramsOldClean Γ = true ∧ paramsDistinct Γ = true ∧ fieldsDotFree Γ = true ∧
+      constraintsClosed Γ = true := by
+  unfold run at hrun
+  dsimp only at hrun
+  split at hrun
+  · cases hrun
+  · split at hrun
+    · cases hrun
+    · split at hrun
+      · cases hrun
+      · split at hrun
+        · cases hrun
+        · split at hrun
+          · cases hrun
+          · rename_i h1
+            split at hrun
+            · cases hrun
+            · rename_i h2
+              simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true] at h2
+              exact ⟨by simpa using h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2⟩
+
+
+/-- The constraints of the constrained types of `Γ` read no variable but their binder. -/
+@[expose] def ConstraintsClosed (Γ : UnorderedProgram) : Prop :=
+  ∀ c ∈ Γ.constrained, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) c.constraint,
+    x.name = c.binder.name
+
+
+/-- The predicate of a constrained type on `e`, its constraints closed, reads only the variables
+of `e`. -/
+theorem pred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n : String}
+    {e p : Expr} {b : Bool} (h : pred Γ.constrained n e b = some p) :
+    ∀ x ∈ p.freeVars, x ∈ e.freeVars := by
+  intro x hx
+  obtain ⟨a, ha, hxa⟩ := conjoin_freeVars _ h x hx
+  obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+  obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
+  simp only at hae
+  subst hae
+  rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  · have hq3 := hclosed c hc x.1 (by
+      simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+      exact ⟨x, hm, rfl⟩)
+    simp [List.lookup, hq3] at hl
+  · simp only [List.mem_singleton] at hq
+    subst hq
+    exact hx'
+
+/-- The predicate of a constrained type of the relation (`semConstrained`) on `e` reads only the
+variables of `e` and `$heap`, when the constraints of `Γ` are closed. -/
+theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n : String}
+    {e p : Expr} {b : Bool} (h : pred (semConstrained Γ) n e b = some p) :
+    ∀ x ∈ p.freeVars, x ∈ e.freeVars ∨ x.1 = ident heapVar := by
+  intro x hx
+  obtain ⟨a, ha, hxa⟩ := conjoin_freeVars _ h x hx
+  obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+  obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
+  simp only at hae
+  subst hae
+  rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+    have hcl : x ∈ c₀.constraint.freeVars → x.1.name = c₀.binder.name := fun h =>
+      hclosed c₀ hc₀ x.1 (by
+        simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+        exact ⟨x, h, rfl⟩)
+    dsimp only at hm hl
+    split at hm
+    · rename_i hk
+      rcases freeVars_classAlloc _ _ _ _ hm with h | h | h
+      · simp [hk, List.lookup, hcl h] at hl
+      · exact .inr h
+      · simp only at h; simp [hk, List.lookup, h] at hl
+    · rename_i hk
+      simp [hk, List.lookup, hcl hm] at hl
+  · simp only [List.mem_singleton] at hq
+    subst hq
+    exact .inl hx'
+
+
+/-- The pass accepts only a program whose constraints read no variable but their binder. -/
+theorem run_constraintsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ConstraintsClosed Γ := by
+  have h := (run_refChecks hrun).2.2.2.2
+  intro c hc x hx
+  simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
+    Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, List.all_eq_true, beq_iff_eq] at h
+  exact h c hc x hx
+
 
 end -- public section
 
