@@ -478,4 +478,13 @@ A Core program is a list of declarations, and the order is
 significant. When the i-th declaration
 is elaborated it can refer only to the declarations that precede it (the 1st
 through (i−1)-th). A declaration therefore cannot mention a name introduced later
-in the program, unless the referred declaration is in the same `rec` block.
+in the program, unless the referred declaration is in the same block: a `rec`
+function block, a datatype block, or a procedure block (`rec procedure … procedure …;`),
+whose members may call each other in any order. A call to a procedure placed later outside
+the caller's block is a type error.
+
+A declaration is also *affected* only by earlier blocks: its obligations assume the function
+definitions, axioms and `distinct` declarations of earlier blocks, and nothing placed after
+it. A member of a procedure block is affected by the same declarations as a procedure placed
+at the start of its block, so an axiom placed after the block holds for no member of the
+block.

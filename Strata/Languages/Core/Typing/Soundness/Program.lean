@@ -4537,7 +4537,10 @@ private theorem Program.typeCheckIn_ok_inv (S : Std.HashSet String)
     ∃ out, Program.typeCheck.goWith program (procSigTyNameThunk program) S C
         (Program.typeCheck.startEnv Env) program.decls [] = .ok (out, Env') ∧
       program' = { decls := out } := by
-  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  unfold Program.typeCheckIn at h
+  obtain ⟨_, -, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  dsimp only at h
+  unfold Program.typeCheck.withStart at h
   simp only [bind, Except.bind] at h
   elim_err h with v hgo
   obtain ⟨out, envOut⟩ := v

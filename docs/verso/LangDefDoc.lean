@@ -552,7 +552,9 @@ auxiliary functions:
 Strata Core functions are pure, named operations with typed input parameters
 and a return type. A function may have an optional body (an expression over the
 declared parameters); if absent, it is uninterpreted. Functions may also have
-preconditions that restrict their domain.
+preconditions that restrict their domain. A function's definition, including the defining
+axioms generated for a recursive function, affects only the declarations after its block,
+and an axiom attached to a function block holds after the block (see Axioms).
 
 The concrete syntax for a function declaration without a body is:
 
@@ -718,6 +720,16 @@ axiom [label] (x : int, y : int) { f(x, y) }: expression;
 axiom [label]: forall x : int, y : int :: { f(x, y) } expression;
 ```
 
+Like every declaration, an axiom affects only the declarations placed after it (see
+Programs below). An axiom may be *attached* to a function block: a function, or a `rec`
+function block, by its name, or by the name of its first function for a `rec` block. An
+attached axiom is declared after its block, and holds, like any axiom placed there, for the
+declarations after the block and for no member of the block. The attachment is only a
+hint: an obligation that relies on nothing in the block may be checked without the block's
+attached axioms, and a satisfiable answer to such a query does not refute the obligation.
+The type checker rejects an axiom attached to a procedure, to a name that no function has,
+to a member of a `rec` block other than its first, or to a block declared after the axiom.
+
 ## Lemmas
 
 A lemma is a proposition that must be proved. It is written like an axiom,
@@ -871,6 +883,63 @@ must be distinct: a variable may not be passed for two results of the same call,
 as in `call P(out x, out x)` or `call P(inout x, out x)`. Strata rejects any other
 call.
 
+A procedure may call itself, a procedure placed before it, or a member of its own
+procedure block (below). The type checker rejects a call to a procedure placed later
+outside a common block:
+
+```
+procedure f(out y : int) { call g(out y); };
+function h(x : int) : int { x }
+procedure g(out r : int) spec { ensures r == h(0); } { r := 0; };
+```
+
+is rejected with "Procedure 'f' calls procedure 'g', which is declared later, outside a
+common procedure block: place 'g' before 'f', or put both in one `rec procedure` block. A
+program written when calls to later procedures were accepted can be migrated with
+`--migrate-decl-order`."
+
+### Procedure blocks
+
+Procedures that call each other are declared together in a *procedure block*, which
+mirrors the recursive function block: the first member starts with `rec procedure`, the
+others with `procedure`, and a single `;` ends the block.
+
+```
+rec procedure Ping(n : int, out r : int)
+spec { requires int.ge(n, 0); ensures int.ge(r, 0); }
+{ if (int.gt(n, 0)) { call Pong(int.sub(n, 1), out r); } else { r := 0; } }
+procedure Pong(n : int, out r : int)
+spec { requires int.ge(n, 0); ensures int.ge(r, 0); }
+{ if (int.gt(n, 0)) { call Ping(int.sub(n, 1), out r); } else { r := 1; } };
+```
+
+A block holds procedures only. Its members may call each other in any order, each call
+assuming the callee's contract. A member sees, and is affected by, the same declarations
+as a procedure placed at the start of the block; in particular an axiom placed after the
+block holds for the declarations after the block and for none of its members. Each member
+may carry its own annotations; annotations written before `rec` apply to every member.
+
+### Migrating existing programs
+
+Before procedure blocks, Strata accepted calls to procedures placed later. The opt-in
+option `--migrate-decl-order` of `strata verify` and of the other commands that take the
+verify options, and of `strata transform` (`migrateDeclOrder` in the verifier options),
+migrates such a program before type checking; it never runs by default. It does
+not reorder procedures. Each minimal run of consecutive procedures that covers every call
+to a later procedure, with the procedures in between, becomes one procedure block, placed
+at its last member's position: its other members move downwards across the declarations
+other than procedures that lie between them (functions, axioms, `distinct` declarations,
+lemmas, types), which keep their order and come before the block. A procedure that is in
+no such run does not move. A program without calls to later procedures is unchanged.
+
+The migration clarifies the meaning of a program written for the earlier rule; it does
+not preserve every verdict. A procedure that moves past an axiom or a `distinct`
+declaration now assumes it, so an obligation that was not proved may become proved (❌ or
+❓ to ✅); this is the only way a verdict changes, since the verifier already gave every
+procedure every function. The migration prints, with the type checker's messages, one warning for each
+procedure it moves past an axiom or a `distinct` declaration, naming them. Moving past functions, types and
+lemmas gives no warning.
+
 ### Body and verification
 
 If a procedure has a non-empty body, the preconditions are assumed to hold on
@@ -899,8 +968,17 @@ one of:
 - a lemma,
 - a `distinct` declaration (asserting that a list of expressions are pairwise distinct),
 - a procedure,
+- a procedure block (`rec procedure … procedure …;`),
 - a (non-recursive) function, or
 - a mutually recursive function block.
+
+Declarations are ordered. A declaration outside any block is a block of its own; the
+blocks are datatype blocks, recursive function blocks and procedure blocks. A declaration
+sees the declarations of earlier blocks and of its own block, and is affected (its
+obligations assume them) only by the function definitions, axioms and `distinct`
+declarations of earlier blocks. So a call goes to a procedure placed earlier or to a member
+of the caller's own procedure block, and appending declarations at the end of a program
+does not change what the earlier declarations see.
 
 {docstring Core.Decl}
 

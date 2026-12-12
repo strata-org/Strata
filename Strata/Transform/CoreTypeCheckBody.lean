@@ -48,5 +48,23 @@ def typeCheck (options : VerifyOptions) (program : Program)
     if options.verbose >= .normal then dbg_trace f!"[Strata.Core] Type checking succeeded.\n"
     return program
 
+/-- The line that reports the migration warning `w`: `warning: `, then `w` with its source
+    position, read in `fileMap` when given (`Message.format`). -/
+def migrationWarningLine (fileMap : Option Lean.FileMap) (w : Message) : String :=
+  s!"warning: {w.format fileMap}"
+
+/-- `program` migrated by `Program.blockForwardCalls` when `options.migrateDeclOrder` is
+    set (`--migrate-decl-order`), each warning of the migration written to the log of
+    `Core.typeCheck` with its source position (`migrationWarningLine`), at every verbosity:
+    a warning is the only sign that a verdict may have changed, so `.quiet` does not silence
+    it. `program` itself otherwise. The migration runs before `Core.typeCheck`, not inside it:
+    it does not preserve verdicts, and the theorems about `Core.typeCheck` relate its output to
+    the program it is given. -/
+def Program.migrateDeclOrder (options : VerifyOptions) (program : Program)
+    (fileMap : Option Lean.FileMap := none) : Program :=
+  if !options.migrateDeclOrder then program else
+  let (migrated, warnings) := program.blockForwardCalls
+  warnings.foldl (fun p w => dbg_trace migrationWarningLine fileMap w; p) migrated
+
 end -- public section
 end Core

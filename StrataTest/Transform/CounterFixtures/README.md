@@ -96,33 +96,16 @@ The classes:
   concrete row gives each slot its field's own payload type directly, so no
   premise is needed that an integer field holds an integer value.
 
-## A forward call can lose a failing heap observation
+## A forward call is rejected
 
-[ForwardObserver.core.st](ForwardObserver.core.st) tracks a per-field
-**refusal**. `early` calls `later`. Between them the program defines
-`observer(h)` to return `true`. The call from `early` retains the definitions
-visible at `early`, so this definition does not constrain that call. An
-axiomatic heap admits a failing run here: an unconstrained observer can read a
-hidden bit that each write appears to flip, so writing `0` once and twice
-produces different observations, failing `sameObserver`. Under the concrete
-source heap, writing the same value twice gives the same heap, so that run
-does not exist in the source.
-
-The fixture passes `heapWellFormed`. It uses one heap variable and compares two
-Booleans. The per-field lowering still rejects this program before splitting
-the heap: with no failing source run, the refusal is the conservative choice
-for a rewrite performed where the observer's definition is not visible. Moving
-the observer definition before `early` makes this example safe to split.
+[ForwardObserver.core.st](ForwardObserver.core.st) and
+[CallerDatatypeScope.core.st](CallerDatatypeScope.core.st) each have a procedure
+`early` that calls a procedure `later` declared after it, with a definition
+(`observer(h)`) or a payload datatype (`Choice`) declared between them. The Core
+type checker rejects a call to a procedure declared later outside a common
+procedure block, so elaboration refuses both programs: the definitions and
+datatypes a callee sees are always visible to its callers.
 [Admission tests](../HeapLayoutFacts.lean)
-
-There is also a shared Core verifier behavior, visible with the monolithic
-layout (a manual recipe, not a mechanized test): `--heap-api=on --procedures
-early` generates zero obligations in the default phase order for this example.
-Insert `inlineProcedures` immediately before `callElim` in the order printed by
-`verify --heap-api=on --display-phases`. Core then checks the copied assertion
-in `early`, makes the later definition of `observer` visible and reports `pass`
-(the monolithic layout prints no proved-fragment marker; only the per-field
-split sets it).
 
 ## Solver settings for the opaque frame
 

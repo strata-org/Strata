@@ -219,4 +219,66 @@ procedure main ()
   let r ← gotoAsserts brokenOpaquePostPgm "gpost"
   unless r == (2, true) do throw (IO.userError s!"unexpected result {r}")
 
+/-- A `main` that reaches the opaque `helper`, called by a later `__main__`: the export's new
+    `main` takes the old one's place, so `__main__` still calls an earlier procedure, and the
+    GOTO program holds the check of `helper`'s postcondition `hpost`. -/
+private def dunderMainCallsMainPgm : String :=
+"program Core;
+
+procedure helper (out r : int)
+spec {
+  ensures [hpost]: r == 1;
+} opaque {
+  r := 1;
+};
+procedure main ()
+{
+  var x : int;
+  call helper(out x);
+};
+procedure __main__ ()
+{
+  call main();
+};
+"
+
+#guard_msgs (drop info) in
+#eval do
+  let r ← gotoAsserts dunderMainCallsMainPgm "hpost"
+  unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
+
+/-- As `dunderMainCallsMainPgm`, with `main` in a procedure block whose later member `aux` the
+    opaque `helper` calls: the copy of `helper` and its check join `main`'s block, so the copy
+    may call `aux`, as `helper` does. -/
+private def mainInBlockPgm : String :=
+"program Core;
+
+rec procedure main ()
+{
+  var x : int;
+  call helper(out x);
+}
+procedure helper (out r : int)
+spec {
+  ensures [hpost]: r == 1;
+} opaque {
+  call aux(out r);
+}
+procedure aux (out r : int)
+spec {
+  ensures [auxpost]: r == 1;
+} {
+  r := 1;
+};
+procedure __main__ ()
+{
+  call main();
+};
+"
+
+#guard_msgs (drop info) in
+#eval do
+  let r ← gotoAsserts mainInBlockPgm "hpost"
+  unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
+
 end

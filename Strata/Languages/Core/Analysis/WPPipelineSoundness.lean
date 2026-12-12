@@ -348,9 +348,10 @@ the output of `typeCheck`.
   (`MarkedProcsCallFree`), and, under `--procedures`, no CFG body (`noCFGBodies`).
 - It covers only programs that declare every procedure after the procedures it calls
   (`CalleesDeclaredBefore`, kept by type checking and, by `CalleesDeclaredBeforeKeptObligation`,
-  up to `callElim`). Neither the front end nor the type checker checks it: both accept forward
-  calls and mutually recursive procedures, and programs with them are outside the statement's
-  scope.
+  up to `callElim`). The type checker rejects a call to a procedure declared later outside a
+  common procedure block, so on a program without procedure blocks it gives this property
+  (`checkProcedureScope_calleesDeclaredBefore`); mutually recursive procedures, which a
+  procedure block holds, are outside the statement's scope.
 - It is stated without caller functions: `moreFns` is the empty factory
   (`Lambda.FactoryG.default`, the pipeline's default), so the start factory is Core's
   (`addFactory_default`), and so are the per-phase obligations. The invariant stays parameterized
@@ -1364,9 +1365,11 @@ open Lambda Core.Logic
     `procedure Q(){call R();}; function g():bool { true }; procedure R() spec{requires g();}{};`
     the verifier proves `R`'s precondition at the call from `g`'s body, while over the
     declarations before `Q` the function `g` is uninterpreted and the precondition can fail.
-    Neither the front end nor the type checker checks it: both accept forward calls and mutually
-    recursive procedures, which this excludes. The top-level statement takes it of the written
-    program, so programs with such calls are outside its scope. Type checking keeps it
+    The type checker rejects a call to a procedure declared later outside a common procedure
+    block, so on a program without procedure blocks it gives this property
+    (`checkProcedureScope_calleesDeclaredBefore`). A procedure block of mutually recursive
+    procedures, which the type checker accepts, is excluded. The top-level statement takes it of
+    the written program, so programs with such blocks are outside its scope. Type checking keeps it
     (`typeCheckPhase_calleesDeclaredBefore`), and so do the phases before `callElim`
     (`CalleesDeclaredBeforeKeptObligation`). -/
 @[expose] def CalleesDeclaredBefore (p : Program) : Prop :=

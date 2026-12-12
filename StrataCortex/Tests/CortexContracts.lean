@@ -61,7 +61,8 @@ private def printed (source : String) (procs : List String) : IO Unit := do
     | .error e => throw (IO.userError s!"Cortex lowering failed: {e}")
   let mut keep := false
   for line in (toString (Std.format core)).splitOn "\n" do
-    if procs.any (fun p => line.startsWith s!"procedure {p} (") then keep := true
+    if procs.any (fun p => line.startsWith s!"procedure {p} (" ||
+        line.startsWith s!"rec procedure {p} (") then keep := true
     if keep then IO.println line
     if line == "};" then keep := false
   match Core.typeCheck .quiet core with
@@ -343,7 +344,7 @@ type check: ok
 #eval printed integerSqrt ["isqrt"]
 
 /--
-info: procedure isEven (n : int, out res : bool)
+info: rec procedure isEven (n : int, out res : bool)
 spec {
   requires [requires_0]: int.ge(n, 0);
   ensures [ensures_0]: !(2 == 0);
@@ -383,7 +384,7 @@ spec {
   $return: {
     return;
   }
-};
+}
 procedure isOdd (n : int, out res : bool)
 spec {
   requires [requires_0]: int.ge(n, 0);

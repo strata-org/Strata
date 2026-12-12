@@ -1754,8 +1754,10 @@ info: REJECTED: Procedure 'reservedCallee': signature type $__rigid_caller_a is 
 #eval verdictOf (Program.typeCheck initTyContext TEnv.default
   { decls := [.proc reservedSignatureCallee .empty, .proc callerOfReservedSignature .empty] })
 
--- With the caller declared first, the program is rejected at the call in the caller.
-/-- info: REJECTED: Procedure 'caller': Type $__rigid_caller_a is not an instance of a previously registered type! -/
+-- With the caller declared first, the program is rejected at the call to the later callee.
+/--
+info: REJECTED: Procedure 'caller' calls procedure 'reservedCallee', which is declared later, outside a common procedure block: place 'reservedCallee' before 'caller', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+-/
 #guard_msgs in
 #eval Core.TestUtil.firstLineOf (verdictOf (Program.typeCheck initTyContext TEnv.default
   { decls := [.proc callerOfReservedSignature .empty, .proc reservedSignatureCallee .empty] }))

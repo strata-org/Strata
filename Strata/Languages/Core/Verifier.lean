@@ -1609,7 +1609,7 @@ def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
 def typeCheckAndBuildObligationProgram (options : VerifyOptions) (program : Program)
     (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
-  let program ← typeCheck options program (moreFns := moreFns)
+  let program ← typeCheck options (program.migrateDeclOrder options) (moreFns := moreFns)
   toCoreProofObligationProgram options program moreFns
 
 /-- Convenience: type check then symbolic eval. Returns the list of
@@ -1619,7 +1619,7 @@ def typeCheckAndEval (options : VerifyOptions) (program : Program)
     (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message ((List Env) × Statistics) := do
   let factory ← Core.Factory.addFactory moreFns
-  let program ← typeCheck options program (moreFns := moreFns)
+  let program ← typeCheck options (program.migrateDeclOrder options) (moreFns := moreFns)
   let (E, declStats) ← buildEnv options program factory
   let (pEs, evalStats) ← Program.eval E
   let stats := declStats.merge evalStats
@@ -9289,6 +9289,19 @@ def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult
   else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
   else (raw, r, none, r'.probedReasonText)
 
+/-- Report the warnings of a migration (`Program.blockForwardCalls`): each is a diagnostic of
+    `pctx` when given, and is written to stderr with its source position, read in `fileMap`
+    when given (`migrationWarningLine`), unless `pctx` is `.verbose`, which already echoes it. -/
+def reportMigrationWarnings (pctx : Option PipelineContext) (fileMap : Option Lean.FileMap)
+    (warnings : List Message) : BaseIO Unit := do
+  for w in warnings do
+    if let some pctx := pctx then
+      let .file file := w.fileRange.file
+      let _ ← ((Strata.Pipeline.emitMessage w.kind w.message file w.fileRange.range).run
+        pctx).toBaseIO
+    unless pctx.any (·.outputMode == .verbose) do
+      let _ ← (IO.eprintln (migrationWarningLine fileMap w)).toBaseIO
+
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
 `solver` when given, else on the back end `solverOf` builds from the options the run
@@ -9311,7 +9324,12 @@ Trust note, under `options.heapApi`: a `program` that already carries the privat
 through unchecked (`isConcreteProgram` short-circuits `elaborate`, admission
 rules included). The file boundary refuses such input outright (`translateSource`):
 only a direct API caller may supply it, and is trusted to pass either a surface
-program or genuine elaboration output. -/
+program or genuine elaboration output.
+
+Under `options.migrateDeclOrder` the program is first migrated (`Program.blockForwardCalls`).
+Each warning of the migration is a diagnostic of the pipeline context, and is written to stderr
+at every verbosity with its source position, read in `fileMap` when given
+(`reportMigrationWarnings`). -/
 def verifyPipeline (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
@@ -9325,7 +9343,21 @@ def verifyPipeline (program : Program)
     (mkDischarge : MkDischargeFn := mkDischargeFn)
     (pipelineCtx : Option PipelineContext := none)
     (solverOf : Option (VerifyOptions → CoreSMTSolver) := none)
+    (fileMap : Option Lean.FileMap := none)
     : EIO Message VCResults := do
+  let pctx ← match pipelineCtx with
+    | some ctx => pure ctx
+    | none =>
+      let mode := if options.profile then Strata.Pipeline.OutputMode.profile else .quiet
+      (PipelineContext.create (outputMode := mode) : BaseIO _)
+  let program ← if options.migrateDeclOrder then do
+    let (migrated, warnings) := program.blockForwardCalls
+    reportMigrationWarnings (some pctx) fileMap warnings
+    if !(Strata.Pipeline.factsOf entryFacts).isEmpty && migrated.decls != program.decls then
+      throw (Message.fromString
+        "Migrate the program (--migrate-decl-order) before supplying pipeline entry facts about it.")
+    pure migrated
+    else pure program
   -- Direct callers may supply the same surface program a frontend would elaborate.
   -- A pipeline assuming facts about its input must already hold them on the concrete AST.
   let program ← if options.heapApi then do
@@ -9352,11 +9384,6 @@ def verifyPipeline (program : Program)
   -- statements (`Program.tagStatements`), so that a point check and the contract guard find
   -- exactly the statement they name.
   let program := if options.liftsCounterexamples then program.tagStatements else program
-  let pctx ← match pipelineCtx with
-    | some ctx => pure ctx
-    | none =>
-      let mode := if options.profile then Strata.Pipeline.OutputMode.profile else .quiet
-      (PipelineContext.create (outputMode := mode) : BaseIO _)
   let profile := pctx.outputMode.showsProfiling
 
   -- Only monomorphization marks a function as a copy (`FuncAttr.monoCopyOf`), and only Core's
@@ -9948,23 +9975,40 @@ open StrataDDM (Program)
 public section
 
 /-- Keep DDM diagnostics distinct from located Core source diagnostics. The partial
-    program remains available to clients of `getProgram` reporting multiple DDM errors. -/
-def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi : Bool)
-    (moreFns : Lambda.Factory Core.CoreLParams) :
-    Core.Program × Except (Sum (Array String) Message) Core.Program :=
+    program remains available to clients of `getProgram` reporting multiple DDM errors.
+    With `heapApi` the program is elaborated, which type checks the client, so under
+    `options.migrateDeclOrder` it is migrated first (`Program.blockForwardCalls`, its warnings
+    positioned in `ictx`); without `heapApi` it is returned unmigrated, for the caller's type
+    check to migrate. The migration warnings are returned, not printed
+    (`Core.translateSource` prints them). -/
+def Core.translateSourceWithWarnings (p : StrataDDM.Program) (ictx : InputContext)
+    (heapApi : Bool) (moreFns : Lambda.Factory Core.CoreLParams)
+    (options : Core.VerifyOptions := .default) :
+    Core.Program × Except (Sum (Array String) Message) Core.Program × List Message :=
   let (program, errors) := TransM.run ictx (translateProgram p) (heapApi := heapApi)
-  let result := if !errors.isEmpty then .error (.inl errors)
-    else if !heapApi then .ok program
+  if !errors.isEmpty then (program, .error (.inl errors), [])
+    else if !heapApi then (program, .ok program, [])
     else if Core.Heap.Concrete.isConcreteProgram program then
       -- A DDM author can spell the private Heap constructor, standing in for the
       -- generated definitions — the heap's meaning — which a file cannot be trusted
       -- to carry. The in-process paths (the pipeline's own elaboration, the per-field
       -- phase's authenticated client view) never cross this boundary.
-      .error (.inr (Message.fromString "heap source: the file already contains the \
+      (program, .error (.inr (Message.fromString "heap source: the file already contains the \
         generated heap definitions — feed the surface program instead, or verify the \
-        file without --heap-api, which treats it as ordinary Core"))
-    else (Core.Heap.Concrete.elaborate program moreFns).mapError Sum.inr
-  (program, result)
+        file without --heap-api, which treats it as ordinary Core")), [])
+    else
+      let (migrated, warnings) :=
+        if options.migrateDeclOrder then program.blockForwardCalls else (program, [])
+      (program, (Core.Heap.Concrete.elaborate migrated moreFns).mapError Sum.inr, warnings)
+
+/-- `Core.translateSourceWithWarnings`, printing each migration warning
+    (`migrationWarningLine`). -/
+def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi : Bool)
+    (moreFns : Lambda.Factory Core.CoreLParams) (options : Core.VerifyOptions := .default) :
+    Core.Program × Except (Sum (Array String) Message) Core.Program :=
+  let (program, result, warnings) := Core.translateSourceWithWarnings p ictx heapApi moreFns options
+  warnings.foldl (fun r w => dbg_trace Core.migrationWarningLine ictx.fileMap w; r)
+    (program, result)
 
 /-- Translate a generic Strata program to Core, collecting translation errors as
     strings. With `heapApi` the opt-in heap is also elaborated to ordinary Core
@@ -9984,10 +10028,12 @@ def typeCheck (ictx : InputContext) (env : Program)
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
     (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message Core.Program := do
-  let (_, source) := Core.translateSource env ictx options.heapApi moreFns
-  let program ← source.mapError fun
+  let program ← (Core.translateSource env ictx options.heapApi moreFns options).2.mapError fun
     | .inl errors => Message.fromFormat s!"DDM Transform Error: {repr errors}"
     | .inr msg => msg
+  -- `translateSource` migrates a heap source before elaborating it.
+  let program := if options.heapApi then program
+    else program.migrateDeclOrder options ictx.fileMap
   (Core.typeCheck options program (moreFns := moreFns)).mapError fun e =>
     if options.heapApi then e else Core.Heap.Hosting.withHostedHint program e
 

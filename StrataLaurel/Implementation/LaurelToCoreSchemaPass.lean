@@ -17,6 +17,7 @@ public import StrataLaurel.Implementation.Resolution
 import Std.Tactic.BVDecide.Normalize.Bool
 import Std.Tactic.BVDecide.Normalize.Prop
 import Strata.Languages.Core.Factory
+import Strata.Languages.Core.ProgramType
 import StrataLaurel.Implementation.LaurelTypes
 
 open Core (VerifyOptions)
@@ -1556,6 +1557,27 @@ def translateDatatypeDefinition (dt : DatatypeDefinition)
 
 abbrev TranslateResult := (Option Core.Program) × (List Message)
 
+/-- The declarations `ds` with every cycle of procedure calls made one Core procedure block.
+
+`ds` follows the call-graph order of the lowering: a procedure calls a procedure placed after it
+only inside a cycle, whose procedures are consecutive apart from the `invokeOn` axioms placed
+after each of them. The procedures of each span of `Core.Program.forwardCallSpans` carry, in
+order, the block tag with the name of the span's first procedure (`Core.Decl.withProcBlockTag`),
+and the span's other declarations, the `invokeOn` axioms of its procedures, follow them as plain
+axioms, so that they hold for the declarations after the block and for none of its procedures.
+Every declaration outside a span is unchanged. -/
+private def blockProcedureCycles (ds : List Core.Decl) : List Core.Decl := Id.run do
+  let decls := ds.toArray
+  let mut out : Array Core.Decl := #[]
+  let mut next := 0
+  for (s, e) in Core.Program.forwardCallSpans ds do
+    let span := decls.extract s (e + 1)
+    let tag := (decls[s]?.map (·.name.name)).getD ""
+    out := out ++ decls.extract next s ++ (span.filter (·.isProc)).map (·.withProcBlockTag tag) ++
+      span.filter (!·.isProc)
+    next := e + 1
+  return (out ++ decls.extract next decls.size).toList
+
 /--
 Translate a `CoreWithLaurelTypes` program to a `Core.Program`.
 -/
@@ -1612,7 +1634,7 @@ def translateLaurelToCore (options: LaurelTranslateOptions) (ordered : CoreWithL
         body := body
       } mdWithUnknownLoc]
 
-  pure { decls := coreDecls }
+  pure { decls := blockProcedureCycles coreDecls }
 
 public def laurelToCoreSchemaPass : LaurelPass where
   name := "LaurelToCoreSchema"

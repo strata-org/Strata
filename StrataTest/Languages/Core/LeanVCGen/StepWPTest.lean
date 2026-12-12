@@ -345,7 +345,7 @@ def pingPongPgm : StrataDDM.Program :=
 #strata
 program Core;
 
-procedure Ping(n : int, out r : int)
+rec procedure Ping(n : int, out r : int)
 spec {
   requires [ping_nn]: (int.ge(n, 0));
   ensures [ping_zero]: (r == 0);
@@ -357,7 +357,7 @@ spec {
     call Pong(int.sub(n, 1), out r);
     assert [ping_rz]: r == 0;
   }
-};
+}
 
 procedure Pong(n : int, out r : int)
 spec {
@@ -436,7 +436,7 @@ spec {
   }
 };
 
-procedure Ping(n : int, out r : int)
+rec procedure Ping(n : int, out r : int)
 spec {
   requires [ping_nn]: (int.ge(n, 0));
   ensures [ping_zero]: (r == 0);
@@ -447,7 +447,7 @@ spec {
   } else {
     call Pong(int.sub(n, 1), out r);
   }
-};
+}
 
 procedure Pong(n : int, out r : int)
 spec {

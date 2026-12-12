@@ -1280,6 +1280,35 @@ op command_cfg_procedure (annots : Option MetadataAnn,
   @[prec(10)] annots:0 "procedure " name typeArgs b "\n"
               s opq body ";\n";
 
+// Procedure blocks: procedures that may call each other in any order, written
+// like a `rec` function block. A member is written like a procedure command
+// without its closing `;`; annotations before `rec` apply to every member. A
+// call names its callee by a plain identifier, so no
+// name needs registering before the members are parsed.
+category RecProcDecl;
+
+op recproc_decl (annots : Option MetadataAnn,
+                 name : Ident,
+                 typeArgs : Option TypeArgs,
+                 @[scope(typeArgs)] b : Bindings,
+                 @[scope(b)] s : Option Spec,
+                 opq : Option OpaqueMark,
+                 @[scope(b)] body : Option Block) : RecProcDecl =>
+  @[prec(10)] annots:0 "procedure " name typeArgs b "\n" s opq body;
+
+op recproc_cfg_decl (annots : Option MetadataAnn,
+                     name : Ident,
+                     typeArgs : Option TypeArgs,
+                     @[scope(typeArgs)] b : Bindings,
+                     @[scope(b)] s : Option Spec,
+                     opq : Option OpaqueMark,
+                     @[scope(b)] body : CFGBody) : RecProcDecl =>
+  @[prec(10)] annots:0 "procedure " name typeArgs b "\n" s opq body;
+
+op command_recprocdefs (annots : Option MetadataAnn, procs : NewlineSepBy RecProcDecl) :
+  Command =>
+  annots:0 "rec " procs ";\n";
+
 #end
 
 ---------------------------------------------------------------------

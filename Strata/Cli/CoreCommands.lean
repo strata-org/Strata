@@ -240,6 +240,10 @@ def transformCommand (dialects : LoadedDialects) : Command where
     includeFlag,
     { name := "heap-api", help := "Enable the Core heap API (default: off), as in `verify`.",
       takesArg := .arg "on|off" },
+    { name := "migrate-decl-order",
+      help := "Before the passes, migrate a program written when calls to later procedures \
+        were accepted, as in `verify`, writing a warning for each procedure whose verdicts may \
+        change." },
     { name := "pass",
       help := s!"Transform pass to apply (repeatable, applied left to right). \
                Valid passes: {validPasses}. \
@@ -263,10 +267,15 @@ def transformCommand (dialects : LoadedDialects) : Command where
     let heapApi ← parseHeapApiFlag pflags false
     -- Read and parse the Core program
     let (pgm, ictx) ← readStrataProgramHinted fm file heapApi
-    match Strata.strataProgramToCore pgm ictx (heapApi := heapApi) with
+    let options := { Core.VerifyOptions.default with
+      migrateDeclOrder := pflags.getBool "migrate-decl-order" }
+    match Strata.strataProgramToCore pgm ictx (heapApi := heapApi) (options := options) with
     | .error msg =>
       exitFailure msg
     | .ok initProgram =>
+      -- `strataProgramToCore` migrates a heap source before elaborating it.
+      let initProgram := if heapApi then initProgram
+        else initProgram.migrateDeclOrder options ictx.fileMap
       -- Validate and convert pass configs to TransformPass values, after type checking
       -- (`transformPrefix`).
       let mut passes : List Core.PipelinePhase := Strata.Core.transformPrefix

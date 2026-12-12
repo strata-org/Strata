@@ -327,6 +327,39 @@ def declToCST {M} [Inhabited M] (decl : Core.Decl) : ToCSTM M (List (Command M))
     let cmd := Command.command_recfndefs default annotsAnn ⟨default, recFnDecls.toArray⟩
     pure [cmd]
 
+/-- The declarations `ds` in runs: each maximal run of consecutive procedures with the same block
+    tag is one run, and every other declaration a run of its own. -/
+private def groupProcBlocks : List Core.Decl → List (List Core.Decl)
+  | [] => []
+  | d :: ds =>
+    match groupProcBlocks ds, d.procBlockTag? with
+    | (e :: g) :: gs, some t =>
+      if e.procBlockTag? == some t then (d :: e :: g) :: gs else [d] :: (e :: g) :: gs
+    | gs, _ => [d] :: gs
+
+/-- Convert a run of `groupProcBlocks` to Core `Command`s: a run of procedures of a block to one
+    `rec` block command, every other declaration with `declToCST`. -/
+private def declRunToCST {M} [Inhabited M] (run : List Core.Decl) : ToCSTM M (List (Command M)) :=
+  match run with
+  | d :: _ =>
+    if d.procBlockTag?.isNone then declToCST d else do
+    let members ← run.filterMapM fun d => do
+      match d with
+      | .proc proc md =>
+        let md := md.filter fun e => e.fld != Core.Procedure.blockField
+        match ← procToCST proc md with
+        | .command_procedure _ annots name typeArgs b s opq body =>
+          pure (some (RecProcDecl.recproc_decl default annots name typeArgs b s opq body))
+        | .command_cfg_procedure _ annots name typeArgs b s opq body =>
+          pure (some (RecProcDecl.recproc_cfg_decl default annots name typeArgs b s opq body))
+        | _ =>
+          ToCSTM.logError "declRunToCST" "procedure block member is not a procedure"
+            proc.header.name.name
+          pure none
+      | _ => pure none
+    pure [Command.command_recprocdefs default ⟨default, none⟩ ⟨default, members.toArray⟩]
+  | [] => pure []
+
 /-- Convert `Core.Program` to a list of CST `Commands` -/
 def programToCST {M} [Inhabited M] (prog : Core.Program)
     (initCtx : ToCSTContext M := ToCSTContext.empty) :
@@ -340,14 +373,14 @@ def programToCST {M} [Inhabited M] (prog : Core.Program)
       | .recFuncBlock fs _ => fs.foldl (init := acc) fun acc f => acc.push f.name.name
       | _ => acc
   let initCtx := { initCtx with progFnNames := initCtx.progFnNames ++ progFnNames }
-  let rec go (decls : List Core.Decl) (acc : List (Command M))
+  let rec go (runs : List (List Core.Decl)) (acc : List (Command M))
       (ctx : ToCSTContext M) : List (Command M) × ToCSTContext M :=
-    match decls with
+    match runs with
     | [] => (acc, ctx)
-    | d :: ds =>
-      let (cmds, ctx') := (declToCST d).run ctx
-      go ds (cmds.reverse ++ acc) ctx'
-  let (cmds, finalCtx) := go prog.decls [] initCtx
+    | r :: rs =>
+      let (cmds, ctx') := (declRunToCST r).run ctx
+      go rs (cmds.reverse ++ acc) ctx'
+  let (cmds, finalCtx) := go (groupProcBlocks prog.decls) [] initCtx
   (finalCtx, cmds.reverse)
 
 /-- Canonical formatter for `Core.Program`. Controls metadata annotation

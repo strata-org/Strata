@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.MarkerLabels
 public import Strata.Languages.Core.HeapSignatures
 import Strata.Util.Name
+import StrataDDM.Util.Graph.Tarjan
 public import Strata.DL.Imperative.CFGDominators
 
 /-!
@@ -211,9 +212,62 @@ def markExternalCalls (externals : Std.HashSet String) (p : Core.Program) : Core
     | d => pure d
   { p with decls := (p.decls.mapM markDecl).run' 0 }
 
-/-- An ordered Cortex program as a Core program whose procedure bodies are CFGs, with each call
-to an external procedure marked (`markExternalCalls`). The marker prefix is reserved for those
-markers: a program that already has a label with it is rejected (`Core.rejectMarkerLabels`).
+/-- The procedure declarations `procs`, given in Cortex order, reordered so that each procedure
+comes after the procedures it calls, except inside a cycle of calls. The procedures of a cycle are
+one Core procedure block: consecutive, in Cortex order, each carrying the block tag with the
+name of the cycle's first procedure. The next group placed is
+always the ready one (every procedure it calls outside itself already placed) that holds the
+earliest procedure in Cortex order, so procedures that already come after their callees keep their
+order. -/
+def orderByCalls (procs : List Core.Decl) : List Core.Decl := Id.run do
+  let name : Core.Decl → String := fun
+    | .proc q _ => q.header.name.name
+    | _ => ""
+  let names := procs.map name
+  let nameSet : Std.HashSet String := Std.HashSet.ofList names
+  let callees : Std.HashMap String (List String) := procs.foldl (fun m d => match d with
+    | .proc q _ =>
+      m.insert (name d) ((q.callSites.map (·.procName)).filter nameSet.contains).eraseDups
+    | _ => m) {}
+  let deps := fun n => callees.getD n []
+  -- The cycles are the strongly connected components of the call graph (Tarjan's algorithm).
+  let pos : Std.HashMap String Nat := names.zipIdx.foldl (fun m (n, i) => m.insert n i) {}
+  let graph := StrataDDM.OutGraph.ofEdges! names.length <| names.zipIdx.flatMap fun (n, i) =>
+    (deps n).filterMap fun c => (pos.get? c).map (i, ·)
+  let comp : Std.HashMap Nat Nat := (StrataDDM.OutGraph.tarjan graph).zipIdx.foldl
+    (fun m (scc, k) => scc.foldl (fun m v => m.insert v.val k) m) {}
+  let compOf := fun n => (pos.get? n).bind comp.get?
+  let mut groups : List (String × List String) := []
+  let mut groupOf : Std.HashMap Nat Nat := {}
+  let mut members : Array (List String) := #[]
+  for n in names do
+    match compOf n >>= groupOf.get? with
+    | some k => members := members.modify k (n :: ·)
+    | none =>
+      groupOf := match compOf n with
+        | some c => groupOf.insert c members.size
+        | none => groupOf
+      groups := groups ++ [(n, [])]
+      members := members.push [n]
+  groups := groups.zipIdx.map fun ((n, _), k) => (n, (members[k]?.getD []).reverse)
+  let byName : Std.HashMap String Core.Decl := procs.foldl (fun m d => m.insert (name d) d) {}
+  let mut out : List Core.Decl := []
+  let mut done : Std.HashSet String := {}
+  let mut remaining := groups
+  for _ in groups do
+    let ready := fun (g : String × List String) =>
+      g.2.all fun c => (deps c).all fun d => g.2.contains d || done.contains d
+    let some (first, g) := remaining.find? ready | break
+    remaining := remaining.filter (·.1 != first)
+    done := g.foldl (·.insert ·) done
+    out := out ++ g.filterMap fun c => (byName.get? c).map fun d =>
+      if g.length > 1 then d.withProcBlockTag first else d
+  return out ++ remaining.flatMap fun (_, g) => g.filterMap byName.get?
+
+/-- An ordered Cortex program as a Core program whose procedure bodies are CFGs, its procedures
+after its other declarations in the order of `orderByCalls`, with each call to an external
+procedure marked (`markExternalCalls`). The marker prefix is reserved for those markers: a
+program that already has a label with it is rejected (`Core.rejectMarkerLabels`).
 With `heapApi`, on the route over the heap API,
 the program is a client of Core's heap API: the declarations of the names Core's heap API
 installs (`Core.Heap.publicTypeNames`, `Core.Heap.publicOpNames`), which the Cortex program keeps for its relation
@@ -229,11 +283,11 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
     let sigs : Std.HashMap String Sig := prog.decls.foldl (fun s d => match d with
       | .procedure p => s.insert p.name { inputs := p.inputs.map (·.1.name), outputs := p.outputs.map (·.1.name) }
       | _ => s) {}
-    -- A function without a body and not recursive is a Core `function`, and its axioms
-    -- are axioms of their own, which every verification condition gets. They come right after
-    -- the program's last function, so that an axiom may mention any function. An axiom is named
-    -- `f_axiom_i`, made fresh against the program's names, with which it shares Core's
-    -- namespace of declarations.
+    -- A function's axioms are program axioms, attached to the function (`Decl.blockAxiomField`),
+    -- and hold for the declarations after them; the attachment only allows pruning them. They
+    -- come right after the program's last function, so that an axiom may mention any function.
+    -- An axiom is named `f_axiom_i`, made fresh against the program's names, with which it
+    -- shares Core's namespace of declarations.
     let declNames : List String := prog.decls.flatMap fun
       | .procedure p => [p.name]
       | .function f => [f.name.name]
@@ -255,13 +309,15 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
       | .function f =>
         let api := heapApi && Core.Heap.publicOpNames.contains f.name.name
         let f := if heapApi then { f with axioms := f.axioms.filter (!Core.Heap.bindsHeap ·) } else f
+        let (names, taken') := Strata.Name.freshNames taken
+          (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
+        taken := taken'
+        axioms := axioms ++ (f.axioms.zip names).map fun (ax, n) =>
+          Core.Decl.ax { name := n, e := ax }
+            (Imperative.MetaData.empty.pushElem Core.Decl.blockAxiomField (.msg f.name.name))
+        let f := { f with axioms := [] }
         if f.body.isNone && !f.isRecursive then
-          let (names, taken') := Strata.Name.freshNames taken
-            (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
-          taken := taken'
-          if !api then decls := decls ++ [Core.Decl.func { f with axioms := [] }.toFunc .empty]
-          axioms := axioms ++
-            (f.axioms.zip names).map fun (ax, n) => Core.Decl.ax { name := n, e := ax } .empty
+          if !api then decls := decls ++ [Core.Decl.func f.toFunc .empty]
         else if f.isRecursive then decls := decls ++ [Core.Decl.recFuncBlock [f.toFunc] .empty]
         else decls := decls ++ [Core.Decl.func f.toFunc .empty]
       | .procedure p =>
@@ -272,7 +328,9 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
     let funcs ← opaqueFunctions (prog.decls.filterMap fun | .procedure p => some p | _ => none)
     -- The functions use the program's types and are used by its procedures.
     let (types, rest) := decls.span fun d => d.kind == .type
-    let core : Core.Program := { decls := types ++ funcs ++ rest }
+    let core : Core.Program :=
+      { decls := types ++ funcs ++ rest.filter (!·.isProc) ++
+          orderByCalls (rest.filter (·.isProc)) }
     if let .error e := Core.Transform.run core
         (Core.rejectMarkerLabels "the lowering of Cortex to Core" Core.externalAssumePrefix) then
       throw (toString e.message)

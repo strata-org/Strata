@@ -588,6 +588,12 @@ structure VerifyOptions where
   recursiveFnsAsDefineFunRec : Bool := false
   /-- Elaborate the heap API to its concrete Core source definitions. -/
   heapApi : Bool := false
+  /-- Before type checking, migrate a program written when calls to later procedures were
+      accepted: each run of consecutive procedures that covers the calls to later procedures
+      becomes one procedure block, with a warning for each procedure moved past an axiom or a
+      `distinct` declaration, whose verdicts may then change. Off by default; the command line
+      sets it with `--migrate-decl-order`. -/
+  migrateDeclOrder : Bool := false
 
 def VerifyOptions.default : VerifyOptions := {
   verbose := .normal,

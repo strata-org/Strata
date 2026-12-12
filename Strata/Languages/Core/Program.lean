@@ -145,6 +145,50 @@ def Decl.getTypeDecl (d : Decl) (H: d.kind = .type): TypeDecl :=
 /-- Is `d` a procedure? -/
 @[expose] def Decl.isProc (d : Decl) : Bool := d.kind == .proc
 
+/-- The metadata field that marks a procedure as a member of a procedure block: procedures that
+    may call each other in any order, declared as consecutive procedures with the same tag. A
+    block holds procedures only. Its value, a message, is the tag; the translation from concrete
+    syntax names a block by its first member. -/
+abbrev Procedure.blockField : MetaDataElem.Field Expression := .label "procBlock"
+
+/-- The metadata field that attaches an axiom to a function block: a function, or a `rec`
+    function block (a function outside any block is its own block). Axioms attach to function
+    blocks only, never to a single member of a `rec` block nor to a procedure or procedure
+    block. Its value, a message, names the block: a function by its name, a `rec` function
+    block by its first function's name. An attached axiom is a `Decl.ax` declared after the
+    block, and like any axiom it holds for the declarations after it only, so no member of the
+    block assumes it. The attachment is a proof hint: a declaration that relies on nothing in
+    the block may have the block's attached axioms pruned, which may lose completeness but not
+    soundness. The axioms a function carries itself are its generated defining axioms, such as
+    the per-constructor axioms of a recursive function, and the axioms of built-in functions. -/
+abbrev Decl.blockAxiomField : MetaDataElem.Field Expression := .label "blockAxiom"
+
+/-- The name of the block that the axiom `d` is attached to (`Decl.blockAxiomField`); `none`
+    for a declaration that is no attached axiom. -/
+def Decl.attachedBlock? (d : Decl) : Option String :=
+  match d with
+  | .ax _ md => match md.findElem Decl.blockAxiomField with
+    | some { value := .msg t, .. } => some t
+    | _ => none
+  | _ => none
+
+/-- The tag of the procedure block `d` is a member of (`Procedure.blockField`); `none` for a
+    declaration that is not a procedure of a block. -/
+def Decl.procBlockTag? (d : Decl) : Option String :=
+  match d with
+  | .proc _ md => match md.findElem Procedure.blockField with
+    | some { value := .msg t, .. } => some t
+    | _ => none
+  | _ => none
+
+/-- The procedure `d` made a member of the procedure block tagged `tag`
+    (`Procedure.blockField`): any block tag it had is erased first, so it carries exactly one.
+    Any other declaration is unchanged. -/
+def Decl.withProcBlockTag (tag : String) : Decl → Decl
+  | .proc p md => .proc p ((md.eraseAllElems Procedure.blockField).pushElem
+      Procedure.blockField (.msg tag))
+  | d => d
+
 /-- The functions `d` declares: a function, or the members of a recursive block. -/
 @[expose] def Decl.funcs : Decl → List Function
   | .func f _ => [f]

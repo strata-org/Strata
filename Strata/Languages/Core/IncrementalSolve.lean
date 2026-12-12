@@ -2032,6 +2032,7 @@ def verify (program : Program)
     (mkDischarge : Option MkDischargeFn := none)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (mkSession : Option IncrementalSolve.SessionFactory := none)
+    (fileMap : Option Lean.FileMap := none)
     : EIO Strata.Pipeline.Message VCResults := do
   let options := if options.vcDirectory.isSome then { options with incremental := false }
     else options
@@ -2047,7 +2048,7 @@ def verify (program : Program)
   verifyPipeline program tempDir options moreFns externalPhases
     (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
     (solver := solver) (mkDischarge := mkDischarge) (pipelineCtx := pipelineCtx)
-    (solverOf := solverOf)
+    (solverOf := solverOf) (fileMap := fileMap)
 
 end -- public section
 

@@ -1112,13 +1112,30 @@ private def withOpaqueBodyChecks (program : Core.Program) (entry : Core.Procedur
   let main : Core.Procedure :=
     if entryInline then { entry with body := .structured mainBody false }
     else paramlessProc "main" mainBody
-  let decls := program.decls.filter fun d => match d with
-    | .proc q _ => Core.CoreIdent.toPretty q.header.name != "main"
-    | _ => true
   -- The nullary type `defaultCheckType`, which a generic instance may use.
   let defaultDecl : List Core.Decl :=
     if genericOpaque.isEmpty then [] else [Core.Decl.opaqueType defaultCheckType]
-  return { program with decls := defaultDecl ++ decls ++ copies ++ checkProcs ++ [.proc main #[]] }
+  let isMain (d : Core.Decl) : Bool := match d with
+    | .proc q _ => Core.CoreIdent.toPretty q.header.name == "main"
+    | _ => false
+  -- The new `main` takes the place, and the metadata, of the old one, so that the procedures
+  -- placed after it may still call it; the copies and checks go right before it, since `main`
+  -- calls them, at the start of its procedure block and tagged as members when it has one, so
+  -- that they may call every procedure `main` may. Without an old `main`, all of them go last.
+  let ds := program.decls
+  let newDecls : List Core.Decl := match ds.findIdx? isMain with
+    | none => ds ++ copies ++ checkProcs ++ [.proc main #[]]
+    | some i =>
+      let tag := ds[i]!.procBlockTag?
+      let sameBlock := ((ds.take i).reverse.takeWhile fun d =>
+        tag.isSome && d.procBlockTag? == tag).length
+      let replaced := ds.set i (Core.Decl.proc main ds[i]!.metadata)
+      let inBlock : Core.Decl → Core.Decl := match tag with
+        | some t => Core.Decl.withProcBlockTag t
+        | none => id
+      replaced.take (i - sameBlock) ++ (copies ++ checkProcs).map inBlock ++
+        replaced.drop (i - sameBlock)
+  return { program with decls := defaultDecl ++ newDecls }
 
 /--
 Type-check, inline procedures, and emit CProver GOTO JSON files.

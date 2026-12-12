@@ -744,6 +744,16 @@ def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : S
   decreasing_by all_goals term_by_mem
 end
 
+/-- `acc` followed by `ds`, except that with `tag` some block tag, `ds` goes before the
+    declarations that end `acc` and carry that tag: before the members of that procedure block
+    already placed. -/
+def insertBeforeRun (acc : Array Decl) (tag : Option String) (ds : List Decl) : Array Decl :=
+  match tag with
+  | none => acc ++ ds.toArray
+  | some _ =>
+    let n := acc.size - (acc.toList.reverse.takeWhile (·.procBlockTag? == tag)).length
+    acc.extract 0 n ++ ds.toArray ++ acc.extract n acc.size
+
 /-! ## Fresh labels for the inserted checks -/
 
 /-- `decls` with each check that this run of the pass inserted in a procedure
@@ -870,6 +880,7 @@ where
             | .abstract => pure (false, proc)
           setFactory F -- reset factory
           let mut wfDecls : List Decl := []
+          let mut hoist : Option String := none
           -- A full check requested on a clause would also make the solver check each check
           -- of `P$$wf` for reachability, which the lemmas do not ask: such a contract keeps
           -- its lemmas.
@@ -879,6 +890,7 @@ where
           match (if fullCheckClause then .lemmas else contractWF : ContractWFMode) with
           | .lemmas =>
             wfDecls := mkContractWFLemmas F tyTaken taken proc
+            hoist := d.procBlockTag?
             taken := taken.insertMany (wfDecls.map (·.name.name))
             incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
           | .procedure =>
@@ -891,8 +903,11 @@ where
                 (match wfProc.body with | .structured ss _ => ss.length | _ => 0)
           countPrecondTyVarChecks Program.InternalNames.decl wfDecls
           changed := changed || bodyChanged || !wfDecls.isEmpty
-          -- The lemmas or the WF procedure precede the procedure, which lists them.
-          acc := acc ++ wfDecls.toArray
+          -- The lemmas or the WF procedure precede the procedure, which lists them. The lemmas
+          -- of a member of a procedure block precede the whole block, so that they do not split
+          -- its run of members; the WF procedure carries the member's metadata, its block tag
+          -- among them, so it is a member too.
+          acc := insertBeforeRun acc hoist wfDecls
           let header := { proc'.header with
             lemmas := proc'.header.lemmas ++ wfDecls.flatMap fun d => d.names.map (·.name) }
           acc := acc.push (Decl.proc { proc' with header } md)

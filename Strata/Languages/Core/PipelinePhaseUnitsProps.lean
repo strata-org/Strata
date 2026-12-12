@@ -657,7 +657,10 @@ private theorem programTypeCheckIn_procNames {S : Std.HashSet String}
     {r : Program × Expression.TyEnv}
     (h : Program.typeCheckIn S C Env p = .ok r) :
     r.1.decls.map Decl.procName? = p.decls.map Decl.procName? := by
-  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  unfold Program.typeCheckIn at h
+  obtain ⟨_, -, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  dsimp only at h
+  unfold Program.typeCheck.withStart at h
   obtain ⟨⟨ds, E⟩, hg, h⟩ := (Except.bind_is_ok _ _ _).1 h
   cases h
   simpa using goWith_procNames _ _ _ _ _ _ hg
@@ -791,7 +794,10 @@ private theorem programTypeCheckIn_allStructured {S : Std.HashSet String}
     {r : Program × Expression.TyEnv}
     (h : Program.typeCheckIn S C Env p = .ok r) (hp : p.allStructured) :
     r.1.allStructured := by
-  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  unfold Program.typeCheckIn at h
+  obtain ⟨_, -, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  dsimp only at h
+  unfold Program.typeCheck.withStart at h
   obtain ⟨⟨ds, E⟩, hg, h⟩ := (Except.bind_is_ok _ _ _).1 h
   cases h
   exact goWith_allStructured _ _ _ _ _ _ hg (by simp) hp

@@ -86,25 +86,37 @@ def coreToStrataProgram (p : Core.Program) : StrataDDM.Program :=
   let ops := cmds.map (·.toAst) |>.toArray
   StrataDDM.Program.create Core_map "Core" ops
 
+/-- `strataProgramToCore`, returning the heap route's migration warnings instead of
+    printing them (`Core.translateSourceWithWarnings`). -/
+def strataProgramToCoreWithWarnings (p : StrataDDM.Program)
+    (ictx : Lean.Parser.InputContext := Inhabited.default) (heapApi : Bool := false)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
+    (options : Core.VerifyOptions := .default) :
+    Except String Core.Program × List Message :=
+  let (_, source, warnings) := Core.translateSourceWithWarnings p ictx heapApi moreFns options
+  (source.mapError fun
+    | .inl errors => s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
+    | .inr msg => toString (msg.format (some ictx.fileMap)), warnings)
+
 /--
 Translate a program in the generic AST for Strata into the dialect-specific AST
 for Core. This can fail with an error message if the input is not a
 well-structured instance of the Core dialect. With `heapApi` the opt-in heap is
 also elaborated, so the error can then carry a heap admission diagnostic;
-`moreFns` extends the type-checking factory. The optional `ictx` attaches
-source-range metadata (file name) to the translated program and positions the
+`moreFns` extends the type-checking factory; with `heapApi` and
+`options.migrateDeclOrder` the program is migrated before it is elaborated
+(`Core.translateSource`), and the migration warnings are printed. The optional `ictx`
+attaches source-range metadata (file name) to the translated program and positions the
 diagnostics — with the default empty context, reported positions are
 meaningless, so callers with real source should pass theirs.
 -/
 def strataProgramToCore (p : StrataDDM.Program)
     (ictx : Lean.Parser.InputContext := Inhabited.default) (heapApi : Bool := false)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
+    (options : Core.VerifyOptions := .default) :
     Except String Core.Program :=
-  let (_, source) := Core.translateSource p ictx heapApi moreFns
-  source.mapError fun
-    | .inl errors => s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
-    | .inr msg => toString (msg.format (some ictx.fileMap))
-
+  let (source, warnings) := strataProgramToCoreWithWarnings p ictx heapApi moreFns options
+  warnings.foldl (fun r w => dbg_trace Core.migrationWarningLine ictx.fileMap w; r) source
 /-! ### Default Core factory
 
 `Core.defaultFactory` is the default `Lambda.Factory` for the Core dialect: it
@@ -125,36 +137,41 @@ private def elaborateSource (options : Core.VerifyOptions) (program : Core.Progr
 
 /--
 Type-check a Core program. Returns the annotated program on success, or a
-`Message` describing the error on failure. Under `options.heapApi` the program is
-first elaborated (`elaborateSource`), so the result is the elaborated program, not
-an annotation of the input.
+`Message` describing the error on failure. Under `options.migrateDeclOrder` the
+program is first migrated (`Core.Program.migrateDeclOrder`), and under
+`options.heapApi` it is then elaborated (`elaborateSource`), which type checks the
+client; so the result is the elaborated program, not an annotation of the input.
 -/
 def Core.typeCheck (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message Core.Program := do
-  _root_.Core.typeCheck options (← elaborateSource options program moreFns) (moreFns := moreFns)
+  let program ← elaborateSource options (program.migrateDeclOrder options) moreFns
+  _root_.Core.typeCheck options program (moreFns := moreFns)
 
 /--
 Type-check a Core program, then run symbolic evaluation. Returns the list of
-post-evaluation environments and accumulated statistics. Under `options.heapApi`
-the program is first elaborated (`elaborateSource`).
+post-evaluation environments and accumulated statistics. Under
+`options.migrateDeclOrder` the program is first migrated, then, under
+`options.heapApi`, elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndEval (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message ((List Core.Env) × Statistics) := do
-  _root_.Core.typeCheckAndEval options (← elaborateSource options program moreFns) moreFns
+  _root_.Core.typeCheckAndEval options
+    (← elaborateSource options (program.migrateDeclOrder options) moreFns) moreFns
 
 /--
 Type-check a Core program, then build the proof-obligation program suitable for
 downstream phases (Common subexpression elimination, SMT encoding). Under
-`options.heapApi` the program is first elaborated (`elaborateSource`).
+`options.migrateDeclOrder` the program is first migrated, then, under
+`options.heapApi`, elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndBuildObligationProgram
     (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message (Core.Program × Statistics) := do
   _root_.Core.typeCheckAndBuildObligationProgram options
-    (← elaborateSource options program moreFns) moreFns
+    (← elaborateSource options (program.migrateDeclOrder options) moreFns) moreFns
 
 /-! ### Transformation of Core programs
 
@@ -905,7 +922,7 @@ def Core.verifyProgram
       (_root_.Core.verify program tempDir options moreFns externalPhases
         (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
         (solver := solver) (mkDischarge := mkDischarge) (mkSession := mkSession)
-        (pipelineCtx := pipelineCtx))
+        (pipelineCtx := pipelineCtx) (fileMap := fileMap))
   let ioAction := match options.vcDirectory with
     | .some vcDir => IO.FS.createDirAll vcDir *> runVerification vcDir
     | .none => IO.FS.withTempDir runVerification
@@ -931,10 +948,13 @@ def Core.verify
     : IO Core.VCResults := do
   -- Run the translation within a pure phase so that we can capture the timing
   -- properly, and unwrap the error outside of it.
-  let translated ← show BaseIO _ from match pipelineCtx with
+  let (translated, warnings) ← show BaseIO _ from match pipelineCtx with
     | some pctx => pctx.withPhasePure "ddmToCore" fun _ =>
-        strataProgramToCore env ictx options.heapApi moreFns
-    | none => pure (strataProgramToCore env ictx options.heapApi moreFns)
+        strataProgramToCoreWithWarnings env ictx options.heapApi moreFns options
+    | none => pure (strataProgramToCoreWithWarnings env ictx options.heapApi moreFns options)
+  -- A heap source is migrated at translation (`--migrate-decl-order`); its warnings are
+  -- reported as `Core.verifyPipeline` reports those of the migration it runs itself.
+  Core.reportMigrationWarnings pipelineCtx (some ictx.fileMap) warnings
   let program ← match translated with
     | .ok p => pure p
     | .error msg => throw (IO.userError msg)

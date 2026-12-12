@@ -180,3 +180,67 @@ procedure trigger()
   ensures g >= 0
 { };
 #end
+
+/-! ## The axioms of procedures on a cycle of calls
+
+`A` and `B` call each other, so their Core procedures form one procedure block, and `A`'s
+`invokeOn` axiom is placed after that block: it holds after the block, for none of its members.
+So it proves neither `A`'s own postcondition nor `B`'s assertion, but it proves the assertion of
+`afterCycle`, which calls `A` and so comes after the block. The two programs differ only in which
+of `A` and `B` is written first. -/
+
+#eval testLaurelVerification
+    (options := { verifyOptions := { Core.VerifyOptions.quiet with solver := "z3" } }) <|
+#strata
+program Laurel;
+procedure T(n: int): bool;
+procedure A(n: int)
+  invokeOn T(n)
+  opaque
+  ensures T(n)
+//        ^^^^ error: postcondition does not hold
+{
+  if n > 0 then { B(n - 1) } else { }
+};
+procedure B(n: int)
+  opaque
+{
+  if n > 0 then { A(n - 1) } else { };
+  assert T(n + 100)
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+};
+procedure afterCycle(n: int)
+  opaque
+{
+  A(0);
+  assert T(n + 100)
+};
+#end
+
+#eval testLaurelVerification
+    (options := { verifyOptions := { Core.VerifyOptions.quiet with solver := "z3" } }) <|
+#strata
+program Laurel;
+procedure T(n: int): bool;
+procedure B(n: int)
+  opaque
+{
+  if n > 0 then { A(n - 1) } else { };
+  assert T(n + 100)
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+};
+procedure A(n: int)
+  invokeOn T(n)
+  opaque
+  ensures T(n)
+//        ^^^^ error: postcondition does not hold
+{
+  if n > 0 then { B(n - 1) } else { }
+};
+procedure afterCycle(n: int)
+  opaque
+{
+  A(0);
+  assert T(n + 100)
+};
+#end

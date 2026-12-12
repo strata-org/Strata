@@ -145,6 +145,171 @@ def Decl.routeDistinctBeforeRegistration (d : Decl) (C : Expression.TyContext)
 
 namespace Program
 
+/-- Reject a call from a procedure of `program` to a procedure of `program` placed after it and
+    outside its procedure block: a procedure calls only itself, the procedures placed before it,
+    and the members of its own procedure block: the run of consecutive procedures with its block
+    tag, so a callee placed later is a member only if every declaration from the caller to the
+    callee carries that tag. A call to a name that is no procedure of `program` is left to the
+    call checker. A procedure name stands for its first declaration.
+
+    Also reject an axiom attached (`Decl.attachedBlock?`) to anything but a function block
+    declared before it: to a procedure, to a name that no function of `program` has, to a member
+    of a `rec` function block other than its first, or to a block declared after the axiom. -/
+def checkProcedureScope (program : Program) : Except Message Unit := do
+  let decls := program.decls.toArray
+  let mut index : Std.HashMap String Nat := {}
+  -- `blockOf[f]`: the first function of the function block that declares `f`, and the block's
+  -- position.
+  let mut blockOf : Std.HashMap String (String × Nat) := {}
+  for h : i in [0:decls.size] do
+    match decls[i] with
+    | .proc p _ =>
+      if !index.contains p.header.name.name then index := index.insert p.header.name.name i
+    | .func f _ =>
+      if !blockOf.contains f.name.name then blockOf := blockOf.insert f.name.name (f.name.name, i)
+    | .recFuncBlock fs _ =>
+      if let some f := fs.head? then
+        for g in fs do
+          if !blockOf.contains g.name.name then
+            blockOf := blockOf.insert g.name.name (f.name.name, i)
+    | _ => pure ()
+  -- `runEnd[k]` is the last position `l ≥ k` such that the declarations `k` to `l` all carry
+  -- the block tag of declaration `k`.
+  let tags := decls.map (·.procBlockTag?)
+  let mut runEnd : Array Nat := Array.replicate decls.size 0
+  for k' in [0:decls.size] do
+    let k := decls.size - 1 - k'
+    let next := if tags[k + 1]? == some tags[k]! then runEnd[k + 1]! else k
+    runEnd := runEnd.set! k next
+  for h : a in [0:decls.size] do
+    let decl := decls[a]
+    if let some n := decl.attachedBlock? then
+      let ax := decl.name.name
+      if index.contains n then
+        throw (decl.metadata.toDiagnosticF
+          f!"Axiom '{ax}' is attached to procedure '{n}': axioms are attached to function \
+             blocks only.")
+      match blockOf.get? n with
+      | none =>
+        throw (decl.metadata.toDiagnosticF
+          f!"Axiom '{ax}' is attached to '{n}', which names no function of the program: \
+             axioms are attached to function blocks only.")
+      | some (first, pos) =>
+        if first != n then
+          throw (decl.metadata.toDiagnosticF
+            f!"Axiom '{ax}' is attached to '{n}', a member of the `rec` function block of \
+               '{first}' other than its first: an axiom is attached to a `rec` function block \
+               by the name of its first function, '{first}'.")
+        if a < pos then
+          throw (decl.metadata.toDiagnosticF
+            f!"Axiom '{ax}' is attached to the function block of '{n}', which is declared \
+               after it: an attached axiom is declared after its block.")
+    let .proc proc md := decl | continue
+    let caller := proc.header.name.name
+    let tag := decl.procBlockTag?
+    let some i := index.get? caller | continue
+    for cs in proc.callSites do
+      let some j := index.get? cs.procName | continue
+      let sameBlock := tag.isSome && tags[i + 1]? == some tag && j ≤ runEnd[i + 1]!
+      unless j ≤ i || sameBlock do
+        let fileRange := Imperative.getFileRange md |>.getD FileRange.unknown
+        throw ((cs.md.toDiagnosticF
+          f!"Procedure '{caller}' calls procedure '{cs.procName}', which is declared later, \
+             outside a common procedure block: place '{cs.procName}' before '{caller}', or put \
+             both in one `rec procedure` block. A program written when calls to later procedures \
+             were accepted can be migrated with `--migrate-decl-order`.").withRangeIfUnknown fileRange)
+
+/-- The spans of the declarations `ds` that must be procedure blocks for `ds` to call no
+    procedure placed later outside a block: the pairs `(s, e)` of positions, in order, of each
+    minimal run of consecutive declarations, from the procedure `s` to the procedure `e`, that
+    covers every call from a procedure to a procedure placed after it (the interval from caller
+    to callee) and every existing procedure block it meets. A call to a name that is no
+    procedure of `ds` is ignored, and a procedure name stands for its first declaration. The
+    declarations of a span other than procedures, such as axioms and functions, must be moved
+    out of it, before or after the block, to make its procedures one block. -/
+def forwardCallSpans (ds : List Decl) : List (Nat × Nat) := Id.run do
+  let decls := ds.toArray
+  let mut index : Std.HashMap String Nat := {}
+  for h : i in [0:decls.size] do
+    if let .proc p _ := decls[i] then
+      if !index.contains p.header.name.name then index := index.insert p.header.name.name i
+  -- `reach i`: the last procedure that the procedure at `i` calls, or `i` if it calls none
+  -- later; a member of a procedure block also reaches the next declaration when that is a
+  -- member of the same block.
+  let reach (i : Nat) : Nat := match decls[i]? with
+    | some d@(.proc q _) =>
+      let byCall := q.callSites.foldl (fun m cs => max m ((index.get? cs.procName).getD i)) i
+      if d.procBlockTag?.isSome && (decls[i + 1]?.bind (·.procBlockTag?)) == d.procBlockTag?
+      then max byCall (i + 1) else byCall
+    | _ => i
+  let mut spans : Array (Nat × Nat) := #[]
+  let mut i := 0
+  for _ in [0:decls.size] do
+    if i ≥ decls.size then break
+    let mut e := reach i
+    if e > i then
+      let mut j := i + 1
+      for _ in [0:decls.size] do
+        if j > e then break
+        e := max e (reach j)
+        j := j + 1
+      spans := spans.push (i, e)
+    i := e + 1
+  return spans.toList
+
+/-- Migrate a program that may call procedures placed later to the ordered structure that the
+    type checker requires, without reordering procedures. The procedures of each span of
+    `forwardCallSpans` become one procedure block, tagged with its first member's name
+    (`Decl.withProcBlockTag`), placed at its last member's position: its other members move
+    downwards across the declarations other than procedures that lie between them, which keep
+    their order and now come before the block. Every other declaration keeps its position.
+
+    Moving a procedure downwards adds to its obligations only the axioms and `distinct`
+    declarations it moves past, since the verifier already gives a procedure every function.
+    So the second component holds one warning for each procedure that moves past an axiom or a
+    `distinct` declaration, naming them: such a procedure's verdicts may change, for example
+    from ❌ to ✅. Moving past types, functions and lemmas gives no warning.
+
+    A span that is already one procedure block, all of whose declarations are procedures with
+    one block tag, is kept as it is, its tag included. So a program that calls no procedure
+    placed later outside a block comes back unchanged, with no warning. -/
+def blockForwardCalls (program : Program) : Program × List Message := Id.run do
+  let decls := program.decls.toArray
+  let spans := forwardCallSpans program.decls
+  let isBlock (s e : Nat) : Bool := (decls.extract s (e + 1)).all fun d =>
+    d.isProc && d.procBlockTag?.isSome && d.procBlockTag? == (decls[s]?.bind (·.procBlockTag?))
+  if spans.all fun (s, e) => isBlock s e then return (program, [])
+  let mut out : Array Decl := #[]
+  let mut warnings : List Message := []
+  let mut next := 0
+  for (s, e) in spans do
+    out := out ++ decls.extract next s
+    if isBlock s e then
+      out := out ++ decls.extract s (e + 1)
+      next := e + 1
+      continue
+    let span := (decls.extract s (e + 1)).toList
+    let tag := (decls[s]?.map (·.name.name)).getD ""
+    out := out ++ (span.filter (!·.isProc)).toArray ++
+      ((span.filter (·.isProc)).map (·.withProcBlockTag tag)).toArray
+    -- `passed`: the axioms and `distinct` declarations of the span after the current one.
+    let mut passed : List Decl := []
+    let mut moved : List Message := []
+    for d in span.reverse do
+      if d.isProc then
+        unless passed.isEmpty do
+          let names := ", ".intercalate <| passed.map fun d =>
+            s!"{if d.kind == .ax then "axiom" else "distinct"} '{d.name.name}'"
+          moved := d.metadata.toDiagnosticF
+            f!"Procedure '{d.name.name}' is moved after {names}, into a procedure block with \
+               the procedures it calls: its obligations now assume them, so its verdicts may \
+               change (for example from ❌ to ✅)." .warning :: moved
+      else if d.kind == .ax || d.kind == .distinct then passed := d :: passed
+    warnings := warnings ++ moved
+    next := e + 1
+  out := out ++ decls.extract next decls.size
+  return ({ program with decls := out.toList }, warnings)
+
 /-- One iteration of `Program.typeCheck.goWith` on `decl`, continuing with `k` on its results
     and on the scope type-name set `S` extended with the type names `decl` adds to the scope;
     for a recursive function block, `k` receives the set its checker returns. The
@@ -249,7 +414,8 @@ Type check the program. The function assumes that all functions registered to
 C are already type checked.
 -/
 @[expose] def typeCheck (C: Core.Expression.TyContext) (Env : Core.Expression.TyEnv) (program : Program) :
-  Except Message (Program × Core.Expression.TyEnv) :=
+  Except Message (Program × Core.Expression.TyEnv) := do
+    checkProcedureScope program
     typeCheck.withStart Env fun Env => go C Env program.decls []
 
   where go C Env remaining acc : Except Message (Decls × Core.Expression.TyEnv) :=
@@ -258,7 +424,8 @@ C are already type checked.
 
 /-- `typeCheck` with `S` as the set of the type names in scope in `C` and `Env`. -/
 def typeCheckIn (S : Std.HashSet String) (C : Expression.TyContext) (Env : Expression.TyEnv)
-    (program : Program) : Except Message (Program × Expression.TyEnv) :=
+    (program : Program) : Except Message (Program × Expression.TyEnv) := do
+  checkProcedureScope program
   typeCheck.withStart Env fun Env =>
     typeCheck.goWith program (procSigTyNameThunk program) S C Env program.decls []
 

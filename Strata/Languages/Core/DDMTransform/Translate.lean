@@ -2618,6 +2618,45 @@ def translateCFGProcedure (p : Program) (bindings : TransBindings) (op : Operati
                 md,
           origBindings)
 
+/-- Translate a `command_recprocdefs` block into its members in order, each a procedure
+    declaration translated as the procedure command it is written like, with its own annotations.
+    Each member's metadata also gets the block's annotations and the block tag, the name of the
+    first member. -/
+private def translateProcBlock (p : Program) (bindings : TransBindings) (op : Operation) :
+    TransM (Array Core.Decl × TransBindings) := do
+  let _ ← @checkOp (Array Core.Decl × TransBindings) op q`Core.command_recprocdefs 2
+  let annotsArg := op.args[0]!
+  let .seq _ _ members := op.args[1]!
+    | TransM.error s!"translateProcBlock expected sequence: {repr op.args[1]!}"
+  if members.size == 0 then
+    TransM.error "Procedure block must contain at least one procedure"
+  let blockMd ← getMetaDataWithAnn op annotsArg
+  let annots := blockMd.filter (·.fld != Imperative.MetaData.provenanceField)
+  let mut bindings := bindings
+  let mut procs : Array (Core.Procedure × Imperative.MetaData Core.Expression) := #[]
+  for m in members do
+    let .op mop := m
+      | TransM.error s!"translateProcBlock expected a procedure: {repr m}"
+    let asCommand (name : QualifiedIdent) : Operation := { mop with name := name }
+    let before := (← StateT.get).hoistedTypeDecls
+    (fun s => ((), { s with hoistedTypeDecls := [] }) : TransM Unit)
+    let (decl, bindings') ← match mop.name with
+      | q`Core.recproc_decl =>
+        translateProcedure p bindings (asCommand q`Core.command_procedure)
+      | q`Core.recproc_cfg_decl =>
+        translateCFGProcedure p bindings (asCommand q`Core.command_cfg_procedure)
+      | _ => TransM.error s!"translateProcBlock expected a procedure: {repr mop}"
+    let .proc q md := decl
+      | TransM.error s!"translateProcBlock expected a procedure: {repr mop}"
+    fun s => ((), { s with hoistedTypeDecls := before ++ s.hoistedTypeDecls })
+    procs := procs.push (q, md)
+    bindings := bindings'
+  let tag := match procs[0]? with
+    | some (q, _) => q.header.name.name
+    | none => ""
+  return (procs.map fun (q, md) => (Core.Decl.proc q (md ++ annots)).withProcBlockTag tag,
+    bindings)
+
 ---------------------------------------------------------------------
 
 def translateOptionInline (arg : Arg) : TransM (Array Strata.DL.Util.FuncAttr) := do
@@ -3106,6 +3145,12 @@ partial def translateCoreDecls (p : Program) (bindings : TransBindings) :
   for i in [:p.commands.size] do
     let op := p.commands[i]!
     (fun s => ((), { s with hoistedTypeDecls := [] }) : TransM Unit)
+    if op.name == q`Core.command_recprocdefs then
+      let (decls, bindings') ← translateProcBlock p bindings op
+      hoisted := hoisted ++ (← StateT.get).hoistedTypeDecls.toArray
+      acc := acc ++ decls
+      bindings := bindings'
+      continue
     let (decl, bindings') ←
       match op.name with
       | q`Core.command_datatypes =>

@@ -205,54 +205,6 @@ function $Heap.closed (h : Heap) : bool {
 }
 axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 axiom [Ref.tag_axiom_0]: !(A$Tag == B$Tag);
-procedure dispatch (a : Ref, out r : int, inout $heap : Heap)
-spec {
-  free requires [requires_0]: |Heap.allocated|($heap, a);
-  free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
-  free ensures [Heap.closed]: $Heap.closed($heap);
-  } cfg $cteEntry {
-  $cteEntry: {
-    assume [constraint_A_0]: !(a == |Ref.null|) && (|Ref.tag|(a) == A$Tag || |Ref.tag|(a) == B$Tag) && |Heap.allocated|($heap, a);
-    goto $heap$entry;
-  }
-  $heap$entry: {
-    goto $exnEntry;
-  }
-  $exnEntry: {
-    goto $dispatchEntry;
-  }
-  $dispatchEntry: {
-    var $dispatchTest : bool;
-    goto $entry;
-  }
-  $entry: {
-    var b : Ref;
-    goto $start;
-  }
-  $dispatch_default$vd1: {
-    call A$get(a, $heap, out r);
-    goto $dispatch_join$vd0;
-  }
-  $dispatch$vd2: {
-    call B$get(a, $heap, out r);
-    goto $dispatch_join$vd0;
-  }
-  $dispatch_test$vd3: {
-    $dispatchTest := !(a == |Ref.null|) && |Ref.tag|(a) == B$Tag;
-    branch ($dispatchTest) goto $dispatch$vd2 else goto $dispatch_default$vd1;
-  }
-  $start: {
-    call Heap.new(inout $heap, B$Tag, out b);
-    $heap := |Heap.write|($heap, b, A.v, 5);
-    goto $dispatch_test$vd3;
-  }
-  $dispatch_join$vd0: {
-    goto $return;
-  }
-  $return: {
-    return;
-  }
-};
 procedure A$get (self : Ref, $heap : Heap, out r : int)
 spec {
   free requires [requires_0]: |Heap.allocated|($heap, self);
@@ -301,6 +253,54 @@ spec {
   }
   $start: {
     r := 2;
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+procedure dispatch (a : Ref, out r : int, inout $heap : Heap)
+spec {
+  free requires [requires_0]: |Heap.allocated|($heap, a);
+  free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
+  } cfg $cteEntry {
+  $cteEntry: {
+    assume [constraint_A_0]: !(a == |Ref.null|) && (|Ref.tag|(a) == A$Tag || |Ref.tag|(a) == B$Tag) && |Heap.allocated|($heap, a);
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $dispatchEntry;
+  }
+  $dispatchEntry: {
+    var $dispatchTest : bool;
+    goto $entry;
+  }
+  $entry: {
+    var b : Ref;
+    goto $start;
+  }
+  $dispatch_default$vd1: {
+    call A$get(a, $heap, out r);
+    goto $dispatch_join$vd0;
+  }
+  $dispatch$vd2: {
+    call B$get(a, $heap, out r);
+    goto $dispatch_join$vd0;
+  }
+  $dispatch_test$vd3: {
+    $dispatchTest := !(a == |Ref.null|) && |Ref.tag|(a) == B$Tag;
+    branch ($dispatchTest) goto $dispatch$vd2 else goto $dispatch_default$vd1;
+  }
+  $start: {
+    call Heap.new(inout $heap, B$Tag, out b);
+    $heap := |Heap.write|($heap, b, A.v, 5);
+    goto $dispatch_test$vd3;
+  }
+  $dispatch_join$vd0: {
     goto $return;
   }
   $return: {

@@ -18,42 +18,64 @@ meta section
 open Strata Core Core.Heap
 open StrataTest.CounterFixtures StrataTest.TestSupport
 
+-- A call to a procedure declared later is rejected before the heap phases run, so the datatypes
+-- and function definitions a callee sees are visible to its callers too.
 #eval show IO Unit from do
-  let p ← fixture "CallerDatatypeScope"
-  let elaborated ← IO.ofExcept ((Concrete.elaborate p).mapError (·.message))
-  let (_, split) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel elaborated)
-  let expected := ["Payload", "slot", "early", "Choice", "later"]
-  for (name, lowered) in [("elaborate", elaborated), ("perFieldModel", split)] do
-    let actual := (lowered.decls.map (·.name.name)).filter expected.contains
-    unless actual == expected do
-      throw (IO.userError s!"{name}: unexpected declaration order {actual}")
-    for constructor in ["Red", "Blue"] do
-      unless ((lowered.factoryBeforeProcedure "early")[constructor]?).isNone &&
-          ((lowered.factoryBeforeProcedure "later")[constructor]?).isSome do
-        throw (IO.userError s!"{name}: incorrect scope for {constructor}")
-    let _ ← IO.ofExcept (Core.typeCheck .quiet lowered)
+  for name in ["CallerDatatypeScope", "ForwardObserver"] do
+    let p ← fixture name
+    match Concrete.elaborate p with
+    | .ok _ => throw (IO.userError s!"{name}: elaboration admitted a call to a later procedure")
+    | .error msg =>
+      unless msg.message.contains "calls procedure 'later', which is declared later" do
+        throw (IO.userError s!"{name}: {msg.message}")
 
--- The forward-observer counterexample needs an admitted source and two distinct entry scopes.
+
+-- With `migrateDeclOrder`, the migration runs before the heap elaboration, so both programs type
+-- check and verify on the heap route.
+/--
+info: CallerDatatypeScope: type check ok
+distinctColors ✅ pass
+ForwardObserver: type check ok
+sameObserver ✅ pass
+-/
+#guard_msgs in
 #eval show IO Unit from do
-  let p ← fixture "ForwardObserver"
-  unless ((p.factoryBeforeProcedure "early")["observer"]?).isNone &&
-      ((p.factoryBeforeProcedure "later")["observer"]?).any (·.body.isSome) do
-    throw (IO.userError "ForwardObserver: expected the observer definition between early and later")
-  let elaborated ← IO.ofExcept ((Concrete.elaborate p).mapError (·.message))
-  let .error msg := phaseOn Strata.Core.passPerFieldModel elaborated
-    | throw (IO.userError "the per-field split accepted ForwardObserver")
-  unless msg.contains "procedure early can reach a use of heap function observer in later" do
-    throw (IO.userError msg)
-  -- The README's remedy really is one: with the observer declared before `early`,
-  -- both entries see the definition and the split admits the program.
-  let observer := p.decls.filter (·.name.name == "observer")
-  let rest := p.decls.filter (·.name.name != "observer")
-  let earlyAt := rest.findIdx (·.name.name == "early")
-  let moved : Core.Program := { decls := rest.take earlyAt ++ observer ++ rest.drop earlyAt }
-  let elaborated ← IO.ofExcept ((Concrete.elaborate moved).mapError (·.message))
-  if let .error msg := phaseOn Strata.Core.passPerFieldModel elaborated then
-    throw (IO.userError s!"the split refused the moved-observer variant: {msg}")
+  let options := { VerifyOptions.quiet with heapApi := true, migrateDeclOrder := true }
+  for name in ["CallerDatatypeScope", "ForwardObserver"] do
+    let p ← fixture name
+    match Strata.Core.typeCheck options p with
+    | .ok _ => IO.println s!"{name}: type check ok"
+    | .error msg => IO.println s!"{name}: {msg.message}"
+    let rs ← (Strata.Core.verifyProgram p options).toIO IO.userError
+    for r in rs do IO.println s!"{r.obligation.label} {r.formatOutcome}"
 
+-- The routes from a file migrate before the heap elaboration too: `strata verify`
+-- (`Strata.Core.verify`), `--type-check` (`Strata.typeCheck`) and `strata transform`
+-- (`strataProgramToCore`, then the transform prefix, which type checks).
+/--
+info: CallerDatatypeScope: verify: distinctColors ✅ pass
+CallerDatatypeScope: --type-check: ok
+CallerDatatypeScope: transform: ok
+ForwardObserver: verify: sameObserver ✅ pass
+ForwardObserver: --type-check: ok
+ForwardObserver: transform: ok
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let options := { VerifyOptions.quiet with heapApi := true, migrateDeclOrder := true }
+  for name in ["CallerDatatypeScope", "ForwardObserver"] do
+    let (pgm, ictx) ← parsedFixture name
+    let rs ← Strata.Core.verify pgm ictx options
+    for r in rs do IO.println s!"{name}: verify: {r.obligation.label} {r.formatOutcome}"
+    match Strata.typeCheck ictx pgm options with
+    | .ok _ => IO.println s!"{name}: --type-check: ok"
+    | .error e => IO.println s!"{name}: --type-check: {e.message}"
+    match Strata.strataProgramToCore pgm ictx (heapApi := true) (options := options) with
+    | .error msg => IO.println s!"{name}: transform: {msg}"
+    | .ok p =>
+      match ← (Strata.Core.runTransforms p Strata.Core.transformPrefix).toBaseIO with
+      | .ok _ => IO.println s!"{name}: transform: ok"
+      | .error e => IO.println s!"{name}: transform: {e}"
 /-- The split introduces locals (the tag snapshot) and polymorphic functions (the field
     prelude). A custom pipeline can rely on neither fact after the pass, and the pass
     keeps reserved and generated identifier prefixes. -/

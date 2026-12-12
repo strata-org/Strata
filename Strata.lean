@@ -109,6 +109,7 @@ import Strata.Languages.Core.Analysis.DeductiveVerification
 import Strata.Languages.Core.Analysis.DeductiveVerificationProps
 import Strata.Languages.Core.Analysis.FragmentFactory
 import Strata.Languages.Core.Analysis.WPPipelineSoundness
+import Strata.Languages.Core.ProcedureScopeProps
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies

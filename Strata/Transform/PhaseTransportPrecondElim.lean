@@ -17,6 +17,7 @@ import all Strata.Transform.CoreTransform
 import all Strata.Transform.PassiveVCGenCoreProgram
 import all Strata.DL.Imperative.Procedure
 import Strata.Util.NameProofs
+import Strata.Transform.PrecondElimProps
 import Strata.Util.ListMapProps
 import Strata.Util.StateMProps
 
@@ -208,6 +209,11 @@ private theorem procsOK_push {acc : Array Decl} {d : Decl} (ha : ProcsOK acc.toL
     (hd : ProcsOK [d]) : ProcsOK (acc.push d).toList := by
   simpa only [Array.push_eq_append] using procsOK_app ha hd
 
+/-- `insertBeforeRun acc tag ds` satisfies `ProcsOK` when `acc` and `ds` do. -/
+private theorem procsOK_insertBeforeRun {acc : Array Decl} {tag : Option String} {ds : List Decl}
+    (ha : ProcsOK acc.toList) (hd : ProcsOK ds) : ProcsOK (insertBeforeRun acc tag ds).toList :=
+  fun q md h => (PrecondElim.mem_insertBeforeRun h).elim (ha q md) (hd q md)
+
 /-- The well-formedness lemmas of the functions of a block, folded in turn, are lemmas. -/
 private theorem procsOK_foldl_flatten (F : @Lambda.Factory CoreLParams)
     (tyTaken : Std.HashSet String) (block : List Function)
@@ -275,7 +281,7 @@ private theorem transformDecls_post (cWF : ContractWFMode) (mark : MetaDataElem.
           | refine .pure ⟨⟨?_, hrest⟩, by simp⟩
           | split
       all_goals dsimp only
-      all_goals refine procsOK_push (procsOK_app ha ?_) fun q md' h => ?_
+      all_goals refine procsOK_push (procsOK_insertBeforeRun ha ?_) fun q md' h => ?_
       all_goals first
         | exact mkWFLemmas_procsOK _ _ _ _ _
         | exact fun _ _ h => absurd h List.not_mem_nil

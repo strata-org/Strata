@@ -5,6 +5,7 @@
 -/
 module
 
+public import Strata.Languages.Core
 public import Strata.Languages.Core.Verifier
 public import Strata.Languages.Core.ProgramType
 public import Strata.Languages.Core.DDMTransform.Translate
@@ -108,6 +109,13 @@ def coreVerdict (program : Program) (factory : Option (Lambda.Factory CoreLParam
 /-- Prints each verdict on its own line. -/
 def printEach (verdicts : List Std.Format) : IO Unit :=
   for v in verdicts do IO.println v
+
+/-- Verifies `p` with `options` (`Strata.Core.verifyProgram`) and prints each obligation's label
+    and outcome on its own line, or the error. -/
+def printVerifyVerdicts (p : Program) (options : VerifyOptions := .quiet) : IO Unit := do
+  match ← (_root_.Strata.Core.verifyProgram p options).toBaseIO with
+  | .ok rs => for r in rs do IO.println s!"{r.obligation.label} {r.formatOutcome}"
+  | .error e => IO.println s!"error: {e}"
 
 /-- `var x : ty := *`. -/
 def declNondet (x : String) (ty : LMonoTy) : Statement :=

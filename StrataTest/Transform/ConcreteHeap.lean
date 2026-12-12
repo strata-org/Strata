@@ -297,28 +297,22 @@ procedure stale(inout h : Heap, o : Ref) {
       rs.any (fun r => r.obligation.label == "afterFact" && r.isSuccess) do
     throw (IO.userError s!"Incorrect lexical scope for the later assumption: {rs.format}")
 
--- A forward call executes in the caller's factory. Computing the heap schema cannot
--- make a callee's constructors visible there, including via a chain of calls.
+-- A call to a procedure declared later is rejected, also when the call that crosses the payload
+-- datatype is the second of a chain of calls.
 #eval show IO Unit from do
   let late := "datatype Choice () { Red(), Blue() };
     const slot : Field Choice;
     procedure later() { assert [distinctColors]: Red() != Blue(); };"
-  for (early, caller) in [
-      ("procedure early(inout h : Heap) { call later(); };", "early"),
-      ("procedure early(inout h : Heap) { call middle(); };
-        procedure middle() cfg entry { entry: { call later(); return; } };", "middle")] do
+  for early in [
+      "procedure early(inout h : Heap) { call later(); };",
+      "procedure early(inout h : Heap) { call middle(); };
+        procedure middle() cfg entry { entry: { call later(); return; } };"] do
     let surface ← StrataTest.CounterFixtures.textClient "forward-payload" (early ++ late)
-    let _ ← IO.ofExcept ((Core.typeCheck .quiet
-      { decls := publicApiDecls ++ surface.decls }).mapError toString)
-    match elaborate surface with
+    match Core.typeCheck .quiet { decls := publicApiDecls ++ surface.decls } with
     | .error msg =>
-      unless msg.message.contains s!"{caller} to later crosses field payload datatype Choice" do
-        throw (IO.userError msg.message)
-    | .ok _ => throw (IO.userError "A forward call acquired new payload constructor laws.")
-  let separate ← StrataTest.CounterFixtures.concreteFixture "CallerDatatypeScope"
-  if (separate.factoryBeforeProcedure "early")["Red"]?.isSome ||
-      !(separate.factoryBeforeProcedure "later")["Red"]?.isSome then
-    throw (IO.userError "A datatype unrelated to the payload changed scope.")
+      unless (toString msg).contains "Procedure 'early' calls procedure" do
+        throw (IO.userError (toString msg))
+    | .ok _ => throw (IO.userError "The type checker admitted a call to a later procedure.")
 
 -- The allocator's caller observes the same seven laws before and after the optional split.
 -- `HeapAllocationProof` runs the same seven labels on the default solver with a

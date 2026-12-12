@@ -34,7 +34,13 @@ evaluate, so the assertion `post` of the input `f` fails (`DenoteBasedInterp` ho
 only when it evaluates to `true`). The interpreter does not show that failure: at a call it only
 assumes the callee's postconditions, so over the declarations before `f` it stops the input `f`
 too, at that assumption. The checks below evaluate `post` as an assertion in the state `g` ends
-in. Without the premise, `CallElimModularSound` is false. -/
+in. Without the premise, `CallElimModularSound` is false.
+
+The type checker rejects this program (`checkProcedureScope`: `f` calls `g`, declared later
+outside a common procedure block), so the checks run on the translated program. Ordering `g`
+before `f`, or putting both in one block, which must then follow `h`, puts `h` among the
+declarations before `f` and removes the counterexample; on a program without procedure blocks
+that type checks, `checkProcedureScope_calleesDeclaredBefore` derives the premise. -/
 
 meta section
 
@@ -61,10 +67,18 @@ private def elim (p : Core.Program) : Core.Program :=
   | .ok (_, res) => res
   | .error _ => p
 
-private def input : Core.Program :=
-  match Core.typeCheck .quiet (translate prog) with
-  | .ok p => p
-  | .error _ => translate prog
+-- The type checker rejects the program, so the checks below run on the translated program.
+/--
+info: "Procedure 'f' calls procedure 'g', which is declared later, outside a common procedure
+block: place 'g' before 'f', or put both in one `rec procedure` block. A program written when calls
+to later procedures were accepted can be migrated with `--migrate-decl-order`."
+-/
+#guard_msgs (whitespace := lax) in
+#eval match Core.typeCheck .quiet (translate prog) with
+  | .ok _ => "type check ok"
+  | .error e => s!"{e.message}"
+
+private def input : Core.Program := translate prog
 private def output : Core.Program := elim input
 
 /-- The body of the procedure `n` of `p`. -/

@@ -23,6 +23,7 @@ public import Strata.Transform.Simplify
 public import Strata.Transform.StringsToSmt
 public import Strata.Transform.TerminationCheckPhase
 import all Strata.Languages.Core.LemmaType
+import Strata.Transform.PrecondElimProps
 import all Strata.Languages.Core.NameSets
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Languages.Core.PipelinePhaseUnitsProps
@@ -177,7 +178,10 @@ private theorem programTypeCheckIn_procLemmaNamesUnique {S : Std.HashSet String}
     {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program}
     {r : Program × Expression.TyEnv}
     (h : Program.typeCheckIn S C Env p = .ok r) : r.1.ProcLemmaNamesUnique := by
-  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  unfold Program.typeCheckIn at h
+  obtain ⟨_, -, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  dsimp only at h
+  unfold Program.typeCheck.withStart at h
   obtain ⟨⟨ds, E⟩, hg, h⟩ := (Except.bind_is_ok _ _ _).1 h
   cases h
   have hm := goWith_procOrLemmaNames _ _ _ _ _ _ hg
@@ -1245,6 +1249,25 @@ private theorem NamesIn.add {t t' : Std.HashSet String} {A R L X : List Decl} {d
     NamesIn t' X :=
   hI.addNames hL.2.1 hL.2.2 (hL.plNames ▸ hX) ht hLt
 
+/-- Inserting fresh lemmas `L` before the declaration `d` of `A ++ d :: R`, whose procedure and
+    lemma names are distinct and all in `t`, gives declarations `X` whose procedure and lemma
+    names are distinct and all in every `t'` holding `t` and the names of `L`, when the names of
+    `X` are those of `A`, then `L`, then `d`, then `R`, in any order. -/
+private theorem NamesIn.addPerm {t t' : Std.HashSet String} {A R L X : List Decl} {d : Decl}
+    (hI : NamesIn t (A ++ d :: R))
+    (hX : (plNames X).Perm
+      (plNames A ++ (plNames L ++ ((Decl.procOrLemmaName? d).toList ++ plNames R))))
+    (hL : FreshLemmas t L) (ht : ∀ x ∈ t, x ∈ t') (hLt : ∀ x ∈ L.map (·.name.name), x ∈ t') :
+    NamesIn t' X :=
+  have hY : plNames (A ++ (L ++ d :: R)) =
+      plNames A ++ (plNames L ++ ((Decl.procOrLemmaName? d).toList ++ plNames R)) := by
+    unfold plNames
+    rw [List.filterMap_append, List.filterMap_append, List.filterMap_cons]
+    cases Decl.procOrLemmaName? d <;> rfl
+  have hn := hI.add hY hL ht hLt
+  ⟨(hX.trans (.of_eq hY.symm)).nodup_iff.2 hn.1,
+    fun x hx => hn.2 x ((hX.trans (.of_eq hY.symm)).subset hx)⟩
+
 /-- Precondition elimination keeps procedure and lemma names unique, whichever type-variable
     names `tyTaken` it avoids: the lemmas and procedures it generates get names apart from every
     name of the program and from each other. -/
@@ -1340,7 +1363,15 @@ private theorem precondElim_procLemmaNamesUnique (p : Program) (mode : ContractW
       all_goals refine Post.pure ⟨?_, Nat.lt_succ_self _⟩
       all_goals first
         | (refine NamesIn.add (L := []) hI ?_ ⟨nofun, .nil, nofun⟩ (fun _ h => h) nofun
-           simp [plNames, List.filterMap_append, List.filterMap_cons, Decl.procOrLemmaName?])
+           simp [plNames, insertBeforeRun_none, List.filterMap_append, List.filterMap_cons,
+             Decl.procOrLemmaName?])
+        | (refine NamesIn.addPerm hI ?_ ?_ (fun _ hx => Std.HashSet.mem_insertMany_of_mem hx)
+             fun x hx => Std.HashSet.mem_insertMany_list.2 (.inr (List.contains_iff_mem.2 hx))
+           · simp only [plNames, Array.toList_push, List.filterMap_append, List.append_assoc]
+             refine (List.Perm.append_right _ ((insertBeforeRun_perm ..).filterMap _)).trans
+               (.of_eq ?_)
+             simp [List.filterMap_append, Decl.procOrLemmaName?]
+           · unfold mkContractWFLemmas; exact mkWFLemmas_fresh ..)
         | (refine NamesIn.add hI ?_ ?_ (fun _ hx => Std.HashSet.mem_insertMany_of_mem hx)
              fun x hx => Std.HashSet.mem_insertMany_list.2 (.inr (List.contains_iff_mem.2 hx))
            · simp [plNames, List.filterMap_append, List.filterMap_cons, Decl.procOrLemmaName?]
@@ -1355,7 +1386,7 @@ private theorem precondElim_procLemmaNamesUnique (p : Program) (mode : ContractW
              (fun _ hx => Std.HashSet.mem_insertMany_of_mem (Std.HashSet.mem_insert.2 (.inr hx)))
              (List.forall_mem_singleton.2 (Std.HashSet.mem_insertMany_of_mem
                Std.HashSet.mem_insert_self))
-           simp [plNames, List.filterMap_append, Decl.procOrLemmaName?])
+           simp [plNames, insertBeforeRun_none, List.filterMap_append, Decl.procOrLemmaName?])
         | (generalize hf : List.foldl _ (([] : List (List Decl)), taken) _ = r
            have hr : FreshLemmas taken r.1.reverse.flatten ∧ (∀ y ∈ taken, y ∈ r.2) ∧
                ∀ y ∈ r.1.reverse.flatten.map (·.name.name), y ∈ r.2 := hf ▸ hfold ..

@@ -43,6 +43,45 @@ private theorem procNames_cons (d : Decl) (l : List Decl) :
     procNames (d :: l) = (Decl.procName? d).toList ++ procNames l := by
   cases h : Decl.procName? d <;> simp [procNames, h]
 
+/-- Without a block tag, `insertBeforeRun` appends. -/
+theorem insertBeforeRun_none (acc : Array Decl) (ds : List Decl) :
+    insertBeforeRun acc none ds = acc ++ ds.toArray := by simp [insertBeforeRun]
+
+/-- `insertBeforeRun acc tag ds` holds the declarations of `acc` and `ds`, in another order. -/
+theorem insertBeforeRun_perm (acc : Array Decl) (tag : Option String) (ds : List Decl) :
+    (insertBeforeRun acc tag ds).toList.Perm (acc.toList ++ ds) := by
+  have key : ∀ (L : List Decl) (n : Nat), ((L.take n ++ ds) ++ L.drop n).Perm (L ++ ds) :=
+    fun L n => by
+      rw [List.append_assoc]
+      refine (List.Perm.append_left _ List.perm_append_comm).trans ?_
+      rw [← List.append_assoc, List.take_append_drop]
+  cases tag with
+  | none => simp [insertBeforeRun]
+  | some _ =>
+    simp only [insertBeforeRun, Array.toList_append, Array.toList_extract,
+      List.extract_eq_take_drop, List.drop_zero]
+    rw [List.take_of_length_le (l := List.drop _ _) (by simp)]
+    exact key _ _
+
+/-- A declaration of `insertBeforeRun acc tag ds` is one of `acc` or of `ds`. -/
+theorem mem_insertBeforeRun {acc : Array Decl} {tag : Option String} {ds : List Decl}
+    {d : Decl} (h : d ∈ (insertBeforeRun acc tag ds).toList) : d ∈ acc.toList ∨ d ∈ ds :=
+  List.mem_append.1 ((insertBeforeRun_perm acc tag ds).mem_iff.1 h)
+
+/-- `insertBeforeRun acc tag ds` has the procedure names of `acc`, in order, when `ds` holds no
+    procedure. -/
+private theorem procNames_insertBeforeRun (acc : Array Decl) (tag : Option String)
+    {ds : List Decl} (h : procNames ds = []) :
+    procNames (insertBeforeRun acc tag ds).toList = procNames acc.toList := by
+  cases tag with
+  | none => simp [insertBeforeRun, procNames_append, h]
+  | some _ =>
+    simp only [insertBeforeRun, Array.toList_append, Array.toList_extract,
+      List.extract_eq_take_drop, List.drop_zero, Nat.sub_zero, procNames_append, h,
+      List.append_nil]
+    rw [List.take_of_length_le (l := List.drop _ _) (by simp), ← procNames_append,
+      List.take_append_drop]
+
 /-- The well-formedness lemmas `mkWFLemmas` builds contain no procedure. -/
 private theorem procNames_mkWFLemmas (taken : Std.HashSet String) (fns : List Function)
     (typeArgs : List Lambda.TyIdentifier) (binders : List (Expression.Ident × Lambda.LMonoTy))
@@ -138,7 +177,8 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
       all_goals refine Post.pure ⟨?_, Nat.lt_succ_self _⟩
       all_goals first
         | exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?,
-            procNames_mkWFLemmas, procNames_mkFuncWFLemmas, mkContractWFLemmas]) fun _ hx => by
+            procNames_mkWFLemmas, procNames_mkFuncWFLemmas, mkContractWFLemmas,
+            insertBeforeRun_none, procNames_insertBeforeRun]) fun _ hx => by
             first | exact hx | exact Std.HashSet.mem_insertMany_of_mem hx
         | generalize hf : List.foldl _ (([] : List (List Decl)), taken) _ = r
           have hr : procNames r.1.reverse.flatten = [] ∧ ∀ y ∈ taken, y ∈ r.2 := hf ▸
@@ -160,6 +200,7 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
             fun y hy => hgt y (hr.2 y hy)
         | have hn := hfresh ‹mkContractWFProc _ _ _ _ = _›
           simp only [Inv, procNames_append, procNames_cons, Decl.procName?, Array.toList_push,
+            insertBeforeRun,
             Array.toList_append, Option.toList_some, List.append_assoc,
             List.singleton_append] at hI ⊢
           refine ⟨(List.nodup_cons.2 ⟨fun h => hn (hI.2 _ h), hI.1⟩).perm List.perm_middle.symm,

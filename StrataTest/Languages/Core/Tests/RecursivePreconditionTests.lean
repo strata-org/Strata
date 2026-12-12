@@ -49,8 +49,6 @@ program Core;
 
 datatype L { Nil(), Cons(hd : int, tl : L) };
 
-procedure f(x : int) spec { ensures [f_goal]: x == 7; } { var y : int; call g(x, out y); };
-
 rec function bad2(@[cases] l : L) : int
   requires [bad2_pre]: false;
 { int.add(bad2(l), 1) };
@@ -58,13 +56,12 @@ rec function bad2(@[cases] l : L) : int
 procedure g(z : int, out r : int) spec {
   free ensures [g_post]: r == (if int.lt(z, z) then bad2(Nil()) else 0);
 } { r := 0; };
+
+procedure f(x : int) spec { ensures [f_goal]: x == 7; } { var y : int; call g(x, out y); };
 #end
 
-/-- info:
-Obligation: f_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: bad2_terminates_0
 Property: assert
 Result: ✅ pass
@@ -75,15 +72,21 @@ Result: ✅ pass
 
 Obligation: g_post_g_post_calls_bad2_0
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_g_post_2_calls_bad2_0
+Property: assert
+Result: ✅ pass
+
+Obligation: f_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify unsatPrePgm (options := Core.VerifyOptions.quiet)
 
-/-- info:
-Obligation: f_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: bad2_terminates_0
 Property: assert
 Result: ✅ pass
@@ -94,16 +97,22 @@ Result: ✅ pass
 
 Obligation: g_post_g_post_calls_bad2_0
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_g_post_2_calls_bad2_0
+Property: assert
+Result: ✅ pass
+
+Obligation: f_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify unsatPrePgm
   (options := { Core.VerifyOptions.quiet with recursiveFnsAsDefineFunRec := true })
 
-/-- info:
-Obligation: f_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: bad2_terminates_0
 Property: assert
 Result: ✅ pass
@@ -114,11 +123,21 @@ Result: ✅ pass
 
 Obligation: g_post_g_post_calls_bad2_0
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_g_post_2_calls_bad2_0
+Property: assert
+Result: ✅ pass
+
+Obligation: f_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify unsatPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
-/-- info:
+/--
+info:
 Obligation: bad2_terminates_0
 Property: assert
 Result: ✅ pass
@@ -131,9 +150,14 @@ Obligation: g_post_g_post_calls_bad2_0
 Property: assert
 Result: ✅ pass
 
+Obligation: assume_$__callElimAssume_g_post_2_calls_bad2_0
+Property: assert
+Result: ✅ pass
+
 Obligation: f_goal
 Property: assert
-Result: ❓ unknown-/
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify unsatPrePgm
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
@@ -426,8 +450,6 @@ program Core;
 
 datatype L { Nil(), Cons(hd : int, tl : L) };
 
-procedure p(x : int) spec { ensures [mut_goal]: x == 7; } { var y : int; call q(x, out y); };
-
 rec function f(@[cases] l : L) : int
   requires [f_pre]: false;
 { int.add(f(l), g(l)) }
@@ -437,13 +459,12 @@ function g(@[cases] l : L) : int
 procedure q(z : int, out r : int) spec {
   free ensures [q_post]: r == (if int.lt(z, z) then g(Cons(1, Nil())) else 0);
 } { r := 0; };
+
+procedure p(x : int) spec { ensures [mut_goal]: x == 7; } { var y : int; call q(x, out y); };
 #end
 
-/-- info:
-Obligation: mut_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ✅ pass
@@ -466,15 +487,17 @@ Result: ✅ pass
 
 Obligation: g_body_calls_f_1
 Property: assert
-Result: ❌ fail-/
+Result: ❌ fail
+
+Obligation: mut_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify mutualPgm (options := Core.VerifyOptions.quiet)
 
-/-- info:
-Obligation: mut_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ✅ pass
@@ -497,16 +520,18 @@ Result: ✅ pass
 
 Obligation: g_body_calls_f_1
 Property: assert
-Result: ❌ fail-/
+Result: ❌ fail
+
+Obligation: mut_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify mutualPgm
   (options := { Core.VerifyOptions.quiet with recursiveFnsAsDefineFunRec := true })
 
-/-- info:
-Obligation: mut_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: f_terminates_0
 Property: assert
 Result: ✅ pass
@@ -529,7 +554,12 @@ Result: ✅ pass
 
 Obligation: g_body_calls_f_1
 Property: assert
-Result: ❌ fail-/
+Result: ❌ fail
+
+Obligation: mut_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify mutualPgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
@@ -574,8 +604,6 @@ program Core;
 
 datatype MyList (a : Type) { Nil(), Cons(hd : a, tl : MyList a) };
 
-procedure p(x : int) spec { ensures [poly_goal]: x == 7; } { var y : int; call q(x, out y); };
-
 rec function pf<a>(@[cases] l : MyList a) : int
   requires [pf_pre]: false;
 { int.add(pf(l), 1) };
@@ -584,13 +612,12 @@ procedure q(z : int, out r : int) spec {
   free ensures [q_post]: r == (if int.lt(z, z)
     then int.add(pf(Cons(1, Nil())), pf(Cons(true, Nil()))) else 0);
 } { r := 0; };
+
+procedure p(x : int) spec { ensures [poly_goal]: x == 7; } { var y : int; call q(x, out y); };
 #end
 
-/-- info:
-Obligation: poly_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: pf_terminates_0
 Property: assert
 Result: ✅ pass
@@ -605,15 +632,25 @@ Result: ✅ pass
 
 Obligation: q_post_q_post_calls_pf_1
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_1
+Property: assert
+Result: ✅ pass
+
+Obligation: poly_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify polyPgm (options := Core.VerifyOptions.quiet)
 
-/-- info:
-Obligation: poly_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: pf_terminates_0
 Property: assert
 Result: ✅ pass
@@ -628,16 +665,26 @@ Result: ✅ pass
 
 Obligation: q_post_q_post_calls_pf_1
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_1
+Property: assert
+Result: ✅ pass
+
+Obligation: poly_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify polyPgm
   (options := { Core.VerifyOptions.quiet with recursiveFnsAsDefineFunRec := true })
 
-/-- info:
-Obligation: poly_goal
-Property: assert
-Result: ❓ unknown
-
+/--
+info:
 Obligation: pf_terminates_0
 Property: assert
 Result: ✅ pass
@@ -652,11 +699,25 @@ Result: ✅ pass
 
 Obligation: q_post_q_post_calls_pf_1
 Property: assert
-Result: ✅ pass-/
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_1
+Property: assert
+Result: ✅ pass
+
+Obligation: poly_goal
+Property: assert
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify polyPgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
-/-- info:
+/--
+info:
 Obligation: pf_terminates_0
 Property: assert
 Result: ✅ pass
@@ -673,9 +734,18 @@ Obligation: q_post_q_post_calls_pf_1
 Property: assert
 Result: ✅ pass
 
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_0
+Property: assert
+Result: ✅ pass
+
+Obligation: assume_$__callElimAssume_q_post_2_calls_pf_1
+Property: assert
+Result: ✅ pass
+
 Obligation: poly_goal
 Property: assert
-Result: ❓ unknown-/
+Result: ❓ unknown
+-/
 #guard_msgs in
 #eval Core.verify polyPgm
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })

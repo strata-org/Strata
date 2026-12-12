@@ -31,7 +31,7 @@ def textClient (name client : String) : IO Core.Program := do
   IO.ofExcept (Strata.strataProgramToCore parsed)
 
 /-- Read the client's bytes using the ordinary opt-in CLI path. -/
-private def parsedFixture (name : String) : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
+def parsedFixture (name : String) : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
   let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
   Strata.Cli.readStrataProgram fm s!"StrataTest/Transform/CounterFixtures/{name}.core.st"
 
