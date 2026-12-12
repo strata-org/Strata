@@ -63,10 +63,11 @@ Further key results:
 * The `scopeExtends` theorems (for base and extended commands, statements and statement lists)
   say well-typed code ends in scopes that keep every declaration it started with.
 * `ProgramWellTyped.procWellTyped`: a procedure declared in a well-typed program is well typed.
-  `ProgramWellTyped.procWellTyped_functions`: from a context whose functions are Core's
-  built-ins, the functions of the context it is typed in are among those of the factory visible
-  at its entry (`Program.factoryBeforeProcedure`), as each declaration adds to the context only
-  functions it adds to that factory (`DeclWellTyped.functions_mem`).
+  `ProgramWellTyped.procWellTyped_functions`: the functions of the context such a procedure is
+  typed in are among those of the factory visible at its entry
+  (`Program.factoryBeforeProcedure`) built from the functions of the program's context, as each
+  declaration adds to the context only functions it adds to that factory
+  (`DeclWellTyped.functions_mem`).
 * `CFGWellTypedWith.block_typed`: every block of a typed graph has typed commands and guard.
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
   keep the typing of its commands and guards, the types the original context registers and its
@@ -800,17 +801,17 @@ private theorem DeclsWellTyped.procWellTyped_functions {P : Program}
         | _ => rfl
 
 /-- **A procedure of a well-typed program is typed in a context of functions it sees.**  In a
-    program well typed from a context `C0` whose functions are Core's built-ins, a procedure
-    found under the name `n` is typed in a context whose every function is one of the factory
-    visible at its entry (`Program.factoryBeforeProcedure`). -/
+    program well typed from a context `C0`, a procedure found under the name `n` is typed in a
+    context whose every function is one of the factory visible at its entry
+    (`Program.factoryBeforeProcedure`) built from the functions of `C0`. -/
 theorem ProgramWellTyped.procWellTyped_functions {C0 : LContext CoreLParams} {ts0 : TypeScopes}
     {P : Program} {n : String} {proc : Procedure} (h : ProgramWellTyped C0 ts0 P)
-    (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
     (hfind : Program.Procedure.find? P ⟨n, ()⟩ = some proc) :
-    ∃ C, ProcWellTyped P C ts0 proc ∧ ∀ nm ∈ C.functions, nm ∈ P.factoryBeforeProcedure n := by
+    ∃ C, ProcWellTyped P C ts0 proc ∧
+      ∀ nm ∈ C.functions, nm ∈ P.factoryBeforeProcedure n C0.functions := by
   obtain ⟨_, _, hds⟩ := h
   rw [Program.Procedure.find?_eq_go] at hfind
-  exact DeclsWellTyped.procWellTyped_functions hds hC0 hfind
+  exact DeclsWellTyped.procWellTyped_functions hds (fun _ h => h) hfind
 
 /-! ### Well-typed bodies declare variables only at monotypes -/
 

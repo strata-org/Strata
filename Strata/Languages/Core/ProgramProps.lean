@@ -428,13 +428,13 @@ theorem Decl.extends_addToRuntimeFactory_func (F : Lambda.Factory CoreLParams) (
     declaration of a function that is not a constructor does
     (`Decl.extends_addToRuntimeFactory_func`). -/
 theorem Program.factoryBeforeProcedure_extends {p : Program} {callee caller : String}
-    {ds : List Decl}
+    {ds : List Decl} {base : Lambda.Factory CoreLParams}
     (hds : p.declsBeforeProcedure caller = p.declsBeforeProcedure callee ++ ds)
     (hext : ∀ d ∈ ds, ∀ F : Lambda.Factory CoreLParams, F.Extends (d.addToRuntimeFactory F)) :
-    (p.factoryBeforeProcedure callee).Extends (p.factoryBeforeProcedure caller) := by
+    (p.factoryBeforeProcedure callee base).Extends (p.factoryBeforeProcedure caller base) := by
   unfold Program.factoryBeforeProcedure
   rw [hds, List.foldl_append]
-  generalize (p.declsBeforeProcedure callee).foldl Decl.addToRuntimeFactory Core.Factory = F
+  generalize (p.declsBeforeProcedure callee).foldl Decl.addToRuntimeFactory base = F
   clear hds
   induction ds generalizing F with
   | nil => exact .refl F

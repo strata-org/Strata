@@ -141,10 +141,11 @@ procedure body.
   under the prefix `chosenPrefix p` (`calleeFormalsNotReserved_chosenPrefix`).
 * *The gate of a callee's body.*  `initEnvWFHoldsAtEntry_of_wellTyped`: in a well-typed
   program, the gate of the body of a callee instance holds at the entry frames calls
-  build over the callee's factory (`Procedure.InitEnvWFHoldsAtEntry`), when the gate's parameters
-  declare Core's built-ins and the functions of that factory and reserve no prefix of the
-  callee's names (`CalleeNamesNotReserved`): the callee's typing context has only functions of
-  its factory (`TypeSpec.ProgramWellTyped.procWellTyped_functions`).  The frame binds exactly
+  build (`Procedure.InitEnvWFHoldsAtEntry`) over the callee's factory, built from the functions
+  of the program's typing context, when the gate's parameters declare Core's built-ins and
+  the functions of that factory and reserve no prefix of the callee's names
+  (`CalleeNamesNotReserved`): the callee's typing context has only functions of its factory
+  (`TypeSpec.ProgramWellTyped.procWellTyped_functions`).  The frame binds exactly
   the names of the scopes of the callee's body (`TypeSpec.storeHasTyping_procBodyScopes`,
   `TypeSpec.callEntry_storeFresh`), so the typing of the body gives its def-use and
   annotation checks (`TypeSpec.StatementsWellTyped.entry_wf`), or, for a CFG body, bounds the
@@ -4656,7 +4657,8 @@ theorem Replaces.definedVars_eq {q : Procedure} {opq : Bool}
     (`Procedure.contractStep_of_contract`), which `cs` replays (`contractCall_replay`).
 
     The premises on every callee instance `q` a call may run (`Calls.typeInstantiatedCallee`):
-    the callee meets its `contractTriple` at `cparams`, and the gate of its body at `cparams`
+    the callee meets its `contractTriple` at `cparams`, read over the factory the declarations
+    before it extend from `B`, and the gate of its body at `cparams`
     holds at every entry frame a call builds over the callee's factory
     (`Procedure.InitEnvWFHoldsAtEntry`), to which the proof restricts the runtime factory;
     the factory `fac` satisfies the axioms before every callee of `ss` (`hax`).  The premises
@@ -4670,11 +4672,11 @@ theorem Replaces.definedVars_eq {q : Procedure} {opq : Bool}
     not temporaries; and the call about to run is typed at its call site (`CallSiteTyped`). -/
 theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     (π' : String → Option Procedure)
-    {F : Lambda.Factory CoreLParams} (cparams : InitEnvWFParams)
+    {B F : Lambda.Factory CoreLParams} (cparams : InitEnvWFParams)
     {ss : Statements} {fac : Expression.Factory} (hF : fac.factory = F)
     (hwfe : WellFormedSemanticEval (P := Expression) fac)
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      Hoare.Procedure.contractTriple p cparams n)
+      Hoare.Procedure.contractTriple p cparams n B)
     {C0 : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
     (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     (htv : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
@@ -4684,12 +4686,12 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
     -- factory.
     (hcentry : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss → ∀ q,
       Calls.typeInstantiatedCallee p.findProcByString? n tyArgs = some q →
-      Hoare.Procedure.InitEnvWFHoldsAtEntry cparams (p.factoryBeforeProcedure n) q)
+      Hoare.Procedure.InitEnvWFHoldsAtEntry cparams (p.factoryBeforeProcedure n B) q)
     (hax : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ σ, Core.Specification.AxiomsBeforeProcedureDecl n p ⟨σ, fac⟩)
     (hground : Statements.Ground ss)
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      (p.factoryBeforeProcedure n).Extends F ∧
+      (p.factoryBeforeProcedure n B).Extends F ∧
       ∀ x ∈ (Calls.getInputExprs args).flatMap (HasFvars.getFvars (P := Expression)) ++
         CallArg.getLhs args, ¬ isReserved pfx x) :
     ∀ (c : Command) (cs : List Command), (CallReplaces pfx p tv c cs ∧ c ∈ stmtsCmds ss) →
@@ -4739,9 +4741,9 @@ theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
       have ht := callEntry_typed hent hw.oldNamesFresh hm hw.outputsNodup hσc
         (htyped.callTyped hq)
       -- The gate holds at the call's runtime factory restricted to the callee's.
-      have hφ := factoryMapPreservesSemantics_restrictTo (p.factoryBeforeProcedure n)
-      have hext : (p.factoryBeforeProcedure n).Extends fac.factory := hF ▸ hFn
-      have hgw := hcentry n tyArgs args md hc q hq (fac.restrictTo (p.factoryBeforeProcedure n))
+      have hφ := factoryMapPreservesSemantics_restrictTo (p.factoryBeforeProcedure n B)
+      have hext : (p.factoryBeforeProcedure n B).Extends fac.factory := hF ▸ hFn
+      have hgw := hcentry n tyArgs args md hc q hq (fac.restrictTo (p.factoryBeforeProcedure n B))
         σs σAO args (by rw [Lambda.ModeledFactory.restrictTo_of_extends hext]; rfl)
         (wellFormedSemanticEval_restrictTo _ hwfe) ((hφ.wellFormedStore σs fac).2 hσs)
         (hent.mapFactory hφ) ht.1 ht.2
@@ -4797,10 +4799,10 @@ open Lambda
           ¬ pfx.toList.isPrefixOf l.toList
 
 /-- **The typing relation gives the gate of a callee's body at the entry frames calls build.**
-    In a program well typed over global scopes that bind nothing, from a context whose functions
-    are Core's built-ins, the gate at `cparams` of the body of every callee instance a call of the
-    ground body `ss` runs holds at every entry frame the call builds over the callee's factory
-    (`Procedure.InitEnvWFHoldsAtEntry`), when `cparams` declares Core's built-ins and the
+    In a program well typed over global scopes that bind nothing, from a context `C0`, the gate
+    at `cparams` of the body of every callee instance a call of the ground body `ss` runs holds
+    at every entry frame the call builds (`Procedure.InitEnvWFHoldsAtEntry`) over the callee's
+    factory, built from the functions of `C0`, when `cparams` declares Core's built-ins and the
     functions of that factory, and reserves no prefix of a name of a callee
     (`CalleeNamesNotReserved`).  A typed body mentions only functions of its procedure's typing
     context, which are those of its factory (`TypeSpec.ProgramWellTyped.procWellTyped_functions`).
@@ -4809,22 +4811,23 @@ open Lambda
     call's ground type arguments make ground. -/
 theorem initEnvWFHoldsAtEntry_of_wellTyped {p : Program} {C0 : LContext CoreLParams}
     {ts0 : TypeSpec.TypeScopes} (cparams : InitEnvWFParams) {ss : Statements}
-    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p) (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
+    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p)
     (hts0 : ∀ x, ts0.find? x = none)
     (hdecl : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ f : Expression.Ident, (Core.isNameInFactory f.name = Bool.true ∨
-        f.name ∈ p.factoryBeforeProcedure n) → cparams.declaredFuncs f = Bool.true)
+        f.name ∈ p.factoryBeforeProcedure n C0.functions) → cparams.declaredFuncs f = Bool.true)
     (hnr : CalleeNamesNotReserved cparams p ss) (hground : Statements.Ground ss) :
     ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss → ∀ q,
       Calls.typeInstantiatedCallee p.findProcByString? n tyArgs = some q →
-      Hoare.Procedure.InitEnvWFHoldsAtEntry cparams (p.factoryBeforeProcedure n) q := by
+      Hoare.Procedure.InitEnvWFHoldsAtEntry cparams
+        (p.factoryBeforeProcedure n C0.functions) q := by
   intro n tyArgs args md hc q hq
   have hq' := hq
   simp only [Calls.typeInstantiatedCallee, Option.bind_eq_some_iff] at hq'
   obtain ⟨proc, hp, hi⟩ := hq'
   have hf : Program.Procedure.find? p ⟨n, ()⟩ = some proc :=
     Program.Procedure.find?_iff_findProcByString?.2 hp
-  obtain ⟨C1, hpt, hfun⟩ := hwtp.procWellTyped_functions hC0 hf
+  obtain ⟨C1, hpt, hfun⟩ := hwtp.procWellTyped_functions hf
   obtain ⟨hnames, hlabels⟩ := hnr n tyArgs args md hc proc hf
   obtain ⟨ms, hms, -, -, hbody⟩ := Procedure.instantiateTypes_spec hi
   -- The substitution of the call's type arguments sends each type parameter to a ground type.
@@ -5023,23 +5026,22 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
     -- No name with `callElimPrefix` starts with a prefix `base` reserves.
     (hpre : prefixesDisjoint base.prefixIdents
       (fun s => pfx.toList.isPrefixOf s.toList = Bool.true))
-    -- Every callee instance a call may run meets its `contractTriple` at `cparams`.
+    -- Every callee instance a call may run meets its `contractTriple` at `cparams`, read over
+    -- the factory the declarations before it extend from the functions of `C0`.
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      Hoare.Procedure.contractTriple p cparams n)
+      Hoare.Procedure.contractTriple p cparams n C0.functions)
     -- Every formal of a callee is either not reserved or a name in `tv`.
     (htv : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ proc, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         ∀ x ∈ formals proc, ¬ isReserved pfx x ∨ x.name ∈ tv)
     -- `p` is well typed in the scopes `ts0`.
     (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p)
-    -- The functions of `C0` are Core's built-ins.
-    (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
     -- The scopes `ts0` bind no variable.
     (hts0 : ∀ x, ts0.find? x = none)
-    -- `cparams` declares Core's built-ins and the functions declared before each callee.
+    -- `cparams` declares Core's built-ins and the functions of the factory before each callee.
     (hdecl : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ f : Expression.Ident, (Core.isNameInFactory f.name = Bool.true ∨
-        f.name ∈ p.factoryBeforeProcedure n) → cparams.declaredFuncs f = Bool.true)
+        f.name ∈ p.factoryBeforeProcedure n C0.functions) → cparams.declaredFuncs f = Bool.true)
     -- `cparams` reserves no prefix of a name of a callee of `ss`.
     (hnr : CalleeNamesNotReserved cparams p ss)
     -- `ss` is typed by the typing relation in the scopes `ts` and declares its variables at
@@ -5050,7 +5052,7 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
     -- whose contracts can be written at the call site (`Procedure.ContractEmbeddable`, for
     -- `blockInitEnvWF_target`).
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      (p.factoryBeforeProcedure n).Extends F ∧
+      (p.factoryBeforeProcedure n C0.functions).Extends F ∧
       ∀ proc S, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         Procedure.ContractEmbeddable base.declaredFuncs
           (calleeInstance proc (tyArgs.getD []) S)) :
@@ -5112,7 +5114,7 @@ theorem overapproximatesTraces_of_callReplaces {p : Program} (π' : String → O
   obtain ⟨h1, h2, h3⟩ := callReplace_simulation (π := p.findProcByString?) (π' := π')
     (F := F) (SInv := CallSiteTyped ρ₀.factory p.findProcByString?) (ρ₀ := ρ₀)
     (callReplaces_replay π' cparams hF hwfe hcontract hwtp hts0 htv
-      (initEnvWFHoldsAtEntry_of_wellTyped cparams hwtp hC0 hts0 hdecl hnr hground) hax
+      (initEnvWFHoldsAtEntry_of_wellTyped cparams hwtp hts0 hdecl hnr hground) hax
       hground
       (fun n tyArgs args md hcm =>
         ⟨(hcalls n tyArgs args md hcm).1, hargs n tyArgs args md hcm⟩))

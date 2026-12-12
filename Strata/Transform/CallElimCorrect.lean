@@ -74,33 +74,33 @@ variable {pfx typfx : String}
     The premises ask that the callees meet their contracts and that the program be well typed
     and `ss` ground, which types the calls of `ss`; the callees' contracts read only their
     formals and their frames follow from the program being well typed, their output types from
-    the semantics, and the gates of their structured bodies from the typing of the program. -/
+    the semantics, and the gates of their structured bodies from the typing of the program. The
+    callees' contracts and factories are read over the functions of the context `C0` the program
+    is typed in (Core's built-ins for `Core.initTyContext`), which bound the functions the
+    callees' bodies mention. -/
 theorem overapproximatesTraces_coreProgram {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} {labels : List String}
         (h : CallElim.callElim' p pfx typfx labels σ = (.ok (c, p'), σ'))
     (hgen : σ.genState.WF) (base cparams : InitEnvWFParams) {F : Lambda.Factory CoreLParams}
-    {C0 : Lambda.LContext CoreLParams} {ts0 : TypeSpec.TypeScopes} {i : Nat} {proc : Procedure}
+    {C0 : Lambda.LContext CoreLParams} {i : Nat} {proc : Procedure}
     {md : Imperative.MetaData Expression} {ss : Statements} {opq : Bool}
     -- No name with the prefix `pfx` starts with a prefix `base` reserves.
     (hpre : prefixesDisjoint base.prefixIdents
       (fun s => pfx.toList.isPrefixOf s.toList = Bool.true))
-    -- Every callee instance a call may run meets its `contractTriple` at `cparams`.
+    -- Every callee instance a call may run meets its `contractTriple` at `cparams`, read over
+    -- the factory the declarations before it extend from the functions of `C0`.
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      Hoare.Procedure.contractTriple p cparams n)
-    -- `p` is well typed (`TypeSpec.ProgramWellTyped`) in the context `C0` and the scopes `ts0`,
-    -- as the output of `Core.typeCheck` is (`Core.typeCheck_sound_output`).
-    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p)
-    -- The functions of `C0` are Core's built-ins, as those of `Core.initTyContext` are.
-    (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
-    -- The scopes `ts0` bind no variable, as those of `Core.typeCheck_sound_output` do.
-    (hts0 : ∀ x, ts0.find? x = none)
+      Hoare.Procedure.contractTriple p cparams n C0.functions)
+    -- `p` is well typed (`TypeSpec.ProgramWellTyped`) in the context `C0` with no variable in
+    -- scope, as the output of `Core.typeCheck` is (`Core.typeCheck_sound_output`).
+    (hwtp : TypeSpec.ProgramWellTyped C0 [] p)
     -- No callee has a formal named like a temporary (`calleeFormalsNotReserved_chosenPrefix`
     -- under `chosenPrefix p`).
     (hformalsNotReserved : CalleeFormalsNotReserved pfx p ss)
-    -- `cparams` declares Core's built-ins and the functions declared before each callee.
+    -- `cparams` declares Core's built-ins and the functions of the factory before each callee.
     (hdecl : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ f : Expression.Ident, (Core.isNameInFactory f.name = Bool.true ∨
-        f.name ∈ p.factoryBeforeProcedure n) → cparams.declaredFuncs f = Bool.true)
+        f.name ∈ p.factoryBeforeProcedure n C0.functions) → cparams.declaredFuncs f = Bool.true)
     -- `cparams` reserves no prefix of a formal, `old` name or local of a callee, or of a label
     -- of a structured callee (`CalleeNamesNotReserved`).
     (hnr : CalleeNamesNotReserved cparams p ss)
@@ -115,7 +115,7 @@ theorem overapproximatesTraces_coreProgram {p p' : Program} {c : Bool}
     -- `Program.factoryBeforeProcedure_extends`), and callee instances whose contracts can be
     -- written at the call site.
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      (p.factoryBeforeProcedure n).Extends F ∧
+      (p.factoryBeforeProcedure n C0.functions).Extends F ∧
       ∀ proc S, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         Procedure.ContractEmbeddable base.declaredFuncs
           (calleeInstance proc (tyArgs.getD []) S)) :
@@ -156,9 +156,11 @@ theorem overapproximatesTraces_coreProgram {p p' : Program} {c : Bool}
     hcontract
     (fun n tyArgs args md hc proc hf => formals_avoided (avoid := false) hf fun _ =>
       hformalsNotReserved n tyArgs args md hc proc hf)
-    hwtp hC0 hts0 hdecl hnr htyped hground hcalls
-    s s'' ht hT ρ₀ ρ₀ ⟨rfl, hF, hax, TypeSpec.storeHasTyping_procBodyScopes hts0 hpt.inputsNodup
-      hpt.outputsNodup hwf.storeWellDefined hI hO hOld, TypeSpec.storeFresh_procBodyScopes _ hE⟩ hwf
+    hwtp Strata.Util.HMaps.find?_nil hdecl hnr htyped hground hcalls
+    s s'' ht hT ρ₀ ρ₀ ⟨rfl, hF, hax,
+      TypeSpec.storeHasTyping_procBodyScopes Strata.Util.HMaps.find?_nil hpt.inputsNodup
+        hpt.outputsNodup hwf.storeWellDefined hI hO hOld,
+      TypeSpec.storeFresh_procBodyScopes _ hE⟩ hwf
 
 /-- **Call elimination transports Hoare triples back to each procedure body.**  When
     `CallElim.callElim' p` succeeds with `p'`, a procedure body `ss` of `p` as in
@@ -175,28 +177,25 @@ theorem triple_coreProgram {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} {labels : List String}
         (h : CallElim.callElim' p pfx typfx labels σ = (.ok (c, p'), σ'))
     (hgen : σ.genState.WF) (base cparams : InitEnvWFParams) {F : Lambda.Factory CoreLParams}
-    {C0 : Lambda.LContext CoreLParams} {ts0 : TypeSpec.TypeScopes} {i : Nat} {proc : Procedure}
+    {C0 : Lambda.LContext CoreLParams} {i : Nat} {proc : Procedure}
     {md : Imperative.MetaData Expression} {ss : Statements} {opq : Bool}
     -- No name with the prefix `pfx` starts with a prefix `base` reserves.
     (hpre : prefixesDisjoint base.prefixIdents
       (fun s => pfx.toList.isPrefixOf s.toList = Bool.true))
-    -- Every callee instance a call may run meets its `contractTriple` at `cparams`.
+    -- Every callee instance a call may run meets its `contractTriple` at `cparams`, read over
+    -- the factory the declarations before it extend from the functions of `C0`.
     (hcontract : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      Hoare.Procedure.contractTriple p cparams n)
-    -- `p` is well typed (`TypeSpec.ProgramWellTyped`) in the context `C0` and the scopes `ts0`,
-    -- as the output of `Core.typeCheck` is (`Core.typeCheck_sound_output`).
-    (hwtp : TypeSpec.ProgramWellTyped C0 ts0 p)
-    -- The functions of `C0` are Core's built-ins, as those of `Core.initTyContext` are.
-    (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
-    -- The scopes `ts0` bind no variable, as those of `Core.typeCheck_sound_output` do.
-    (hts0 : ∀ x, ts0.find? x = none)
+      Hoare.Procedure.contractTriple p cparams n C0.functions)
+    -- `p` is well typed (`TypeSpec.ProgramWellTyped`) in the context `C0` with no variable in
+    -- scope, as the output of `Core.typeCheck` is (`Core.typeCheck_sound_output`).
+    (hwtp : TypeSpec.ProgramWellTyped C0 [] p)
     -- No callee has a formal named like a temporary (`calleeFormalsNotReserved_chosenPrefix`
     -- under `chosenPrefix p`).
     (hformalsNotReserved : CalleeFormalsNotReserved pfx p ss)
-    -- `cparams` declares Core's built-ins and the functions declared before each callee.
+    -- `cparams` declares Core's built-ins and the functions of the factory before each callee.
     (hdecl : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
       ∀ f : Expression.Ident, (Core.isNameInFactory f.name = Bool.true ∨
-        f.name ∈ p.factoryBeforeProcedure n) → cparams.declaredFuncs f = Bool.true)
+        f.name ∈ p.factoryBeforeProcedure n C0.functions) → cparams.declaredFuncs f = Bool.true)
     -- `cparams` reserves no prefix of a formal, `old` name or local of a callee, or of a label
     -- of a structured callee (`CalleeNamesNotReserved`).
     (hnr : CalleeNamesNotReserved cparams p ss)
@@ -211,7 +210,7 @@ theorem triple_coreProgram {p p' : Program} {c : Bool}
     -- `Program.factoryBeforeProcedure_extends`), and callee instances whose contracts can be
     -- written at the call site.
     (hcalls : ∀ n tyArgs args md, CmdExt.call n tyArgs args md ∈ stmtsCmds ss →
-      (p.factoryBeforeProcedure n).Extends F ∧
+      (p.factoryBeforeProcedure n C0.functions).Extends F ∧
       ∀ proc S, Program.Procedure.find? p ⟨n, ()⟩ = some proc →
         Procedure.ContractEmbeddable base.declaredFuncs
           (calleeInstance proc (tyArgs.getD []) S)) :
@@ -230,7 +229,7 @@ theorem triple_coreProgram {p p' : Program} {c : Bool}
         Hoare.Triple p'.findProcByString? base Pre ss' Post F →
         Hoare.Triple p.findProcByString? (base.extend [pfx]) Pre ss Post F := by
   obtain ⟨k, ss', hd, hsem⟩ := overapproximatesTraces_coreProgram h hgen base cparams hpre
-    hcontract hwtp hC0 hts0 hformalsNotReserved hdecl hnr hproc
+    hcontract hwtp hformalsNotReserved hdecl hnr hproc
     hbody hground hcalls
   refine ⟨k, ss', hd, fun {Pre Post} hpin hpost htriple => ?_⟩
   exact overapproximatesTraces2UptoWhen_triple_of_sourceRuns (EventLang.coreBlock _)

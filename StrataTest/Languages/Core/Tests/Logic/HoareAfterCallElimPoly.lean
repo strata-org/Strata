@@ -51,7 +51,7 @@ open StrataDDM (Program)
 
 namespace Strata.HoareAfterCallElimPolyTest
 
-open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
+open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck
   procOf bodyOf testParams Pinned intLTy post_of_eq)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
   call_of_mem_singleton calleeFormalsNotReserved_of_singleton contractEmbeddable_of_int_formals
@@ -397,7 +397,7 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact id_meets_contract)
-    ast_wellTyped (fun _ h => h) defaultScopes_find?
+    ast_wellTyped
     -- No formal of `Id` starts with `callElimPrefix`.
     (calleeFormalsNotReserved_of_singleton id_find (by decide))
     -- `testParams` declares every function and reserves no prefix.
@@ -406,7 +406,7 @@ private theorem src_triple :
     test_decl rfl src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨by rw [id_factory]; exact .refl _, fun proc S hf => ?_⟩
+      refine ⟨by rw [Core.initTyContext_functions, id_factory]; exact .refl _, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc intTys S)
       rw [calleeInstance_id S hf]
       exact id_contractEmbeddable)
