@@ -304,7 +304,8 @@ theorem termCheckPhase_bodyOf {p p' : Program} (hp : termCheckPipelinePhase.Prod
     show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
       (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
         (fun free => termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
-        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+        (recorded := fun changed out => if changed then
+          TermCheck.termTyVarPrefix :: TermCheck.lemmaPrefixes p out else []))) _
     exact Post.recordIdentPrefixes (Q := (·.bodyOf n = _))
       (Post.withClaimedPrefixes (Q := (·.bodyOf n = _)) (fun _ => termCheck_bodyOf_ok p)
         fun _ _ h => h) fun _ _ h => h)
@@ -350,7 +351,8 @@ theorem termCheckPhase_unitBodyOf {p p' : Program} (hp : termCheckPipelinePhase.
     show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
       (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
         (fun free => termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
-        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+        (recorded := fun changed out => if changed then
+          TermCheck.termTyVarPrefix :: TermCheck.lemmaPrefixes p out else []))) _
     exact Post.recordIdentPrefixes (Q := (·.unitBodyOf n = _))
       (Post.withClaimedPrefixes (Q := (·.unitBodyOf n = _)) (fun _ => termCheck_unitBodyOf_ok p)
         fun _ _ h => h) fun _ _ h => h)
@@ -1006,7 +1008,8 @@ theorem termCheckPhase_of_post {p p' : Program} (hp : termCheckPipelinePhase.Pro
     show Post (Transform.recordIdentPrefixes [abstractTyPrefix] p
       (Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
         (fun free => TermCheck.termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
-        (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else []))) _
+        (recorded := fun changed out => if changed then
+          TermCheck.termTyVarPrefix :: TermCheck.lemmaPrefixes p out else []))) _
     have hQ (q : Program) (pfxs : List String) (hq : ∃ b, Q b q.decls) :
         ∃ b, Q b (q.addIdentPrefixes pfxs).decls := by
       simpa only [Program.addIdentPrefixes_decls] using hq

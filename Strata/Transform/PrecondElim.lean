@@ -13,6 +13,7 @@ public import Strata.Util.DecideProp
 import Strata.DL.Lambda.Preconditions
 import Strata.Languages.Core.Factory
 import Strata.Transform.TerminationCheck
+import Strata.Transform.AddedDeclPrefixes
 import Strata.Languages.Core.AbstractCalls
 import Strata.Languages.Core.AbstractionMarkers
 import Strata.Util.Tactics
@@ -870,6 +871,12 @@ where
       remaining := rest
     return (changed, acc.toList, wfLabels.toList)
 
+/-- The prefixes precondition elimination records for its run from `p` to `out`
+    (`Program.addedDeclPrefixes`). The declarations it adds are its well-formedness lemmas and
+    procedures, named after the program's procedures, functions, lemmas and in-out parameters. -/
+def recordedPrefixes (p out : Program) : List String :=
+  Program.addedDeclPrefixes p out
+
 end PrecondElim
 
 /-- PrecondElim pipeline phase: generates well-formedness checks for
@@ -910,7 +917,8 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
     -- on the program), so a run that only checks monomorphic calls (`int.safeDiv`) claims
     -- nothing a later run would find recorded and warn about. Its lemmas bind the type
     -- variables of abstracted calls with `abstractTyPrefix`, apart from the type variables in
-    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it.
+    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it. It also
+    -- records `PrecondElim.recordedPrefixes`.
     fun prog => Transform.recordIdentPrefixes [abstractTyPrefix] prog <|
       Transform.withClaimedPrefixes "precondElim" [Lambda.precondTyVarPrefix] prog
         (fun free => do
@@ -922,7 +930,8 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
           let named := before < tyVarChecks (← get)
           return (changed, if named then out.addIdentPrefixes [Lambda.precondTyVarPrefix] else out))
         -- The run's output already records the prefix when it named a type variable with it.
-        (recorded := fun _ _ => [])
+        (recorded := fun changed out => if changed then PrecondElim.recordedPrefixes prog out
+          else [])
 
 end Core
 

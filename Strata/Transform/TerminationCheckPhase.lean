@@ -7,6 +7,7 @@ module
 
 public import Strata.Transform.TerminationCheckFactCorrect
 import Strata.Transform.CoreTransformProps
+import Strata.Transform.AddedDeclPrefixes
 import Strata.Languages.Core.AbstractCalls
 
 /-! # The `termCheck` pipeline phase
@@ -17,6 +18,12 @@ its contract are in `TerminationCheckFactCorrect`, which imports the transform. 
 namespace Core
 
 public section
+
+/-- The prefixes termination checking records for its run from `p` to `out`
+    (`Program.addedDeclPrefixes`). The declarations it adds include its lemmas
+    `{f}_terminates_{i}`, named after the functions `f` of `p`. -/
+def TermCheck.lemmaPrefixes (p out : Program) : List String :=
+  Program.addedDeclPrefixes p out
 
 /-- TermCheck pipeline phase: generates termination-checking lemmas for
     recursive functions. Model-preserving because it only adds new lemmas,
@@ -31,11 +38,12 @@ def termCheckPipelinePhase : PipelinePhase where
   -- (`Program.takenWithPrefix`); the prefix is recorded when the run added a lemma. They bind
   -- the type variables of abstracted calls with `abstractTyPrefix`, apart from the type
   -- variables in scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records
-  -- it.
+  -- it. It also records `TermCheck.lemmaPrefixes`.
   transform p := Transform.recordIdentPrefixes [abstractTyPrefix] p <|
     Transform.withClaimedPrefixes "termCheck" [TermCheck.termTyVarPrefix] p
       (fun free => TermCheck.termCheck p (p.takenWithPrefix (!free) TermCheck.termTyVarPrefix))
-      (recorded := fun changed _ => if changed then [TermCheck.termTyVarPrefix] else [])
+      (recorded := fun changed out => if changed then
+        TermCheck.termTyVarPrefix :: TermCheck.lemmaPrefixes p out else [])
   maintainsIdentPrefixes := true
   phase.name := "termCheck"
   requires := factSet![.typeAnnotated]
