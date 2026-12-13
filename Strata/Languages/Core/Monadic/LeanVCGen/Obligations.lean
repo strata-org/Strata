@@ -282,7 +282,9 @@ for the obligations of `p` (`SmtNames`). The loops that carry invariants or a me
 phases that pipeline (`Core.transformPipelinePhases` with `procs`) runs before
 `insertLoopInvariantAsserts`, with `recordCallElim` in place of `Core.CallElim.callElimCmd` in
 `callElim`, and then through `Core.insertLoopInvariantAsserts`'s own fixed-point iteration with
-`numberLoop` in place of `Core.insertInvariantAsserts`. The marks are metadata, so every phase
+`numberLoop` in place of `Core.insertInvariantAsserts`, the loop numbers avoiding as well those of
+the labels of checks in the emptied CFG bodies of the procedures the pipeline keeps, as the phase
+avoids them on the program with its CFG bodies. The marks are metadata, so every phase
 draws the names it draws on the untagged program. A loop nested in a numbered loop is numbered in
 a later iteration, so the loops of one nesting depth, in every procedure, come before those of the
 next depth. Fails when a call of a procedure the pipeline verifies gets from `callElim` a number
@@ -327,10 +329,15 @@ def smtNames (p : Core.Program) (procs : Option (List String) := none) :
             (if Core.Transform.declaresWithPrefix out Core.CallElim.callElimTyPrefix then
               [Core.CallElim.callElimTyPrefix] else []))).2
       else return (← ph.transform q).2) q
+    -- The CFG bodies of `p` of the procedures `q` keeps, which `q` has emptied.
+    let cfgs : Core.Program := { decls := p.decls.filter fun d => d.getProc?.any fun proc =>
+      (proc.body matches .cfg _ _) && (q.findProcByString? proc.header.name.name).isSome }
     return (← Core.Transform.withClaimedPrefixes "insertLoopInvariantAsserts"
       [Imperative.InsertLoopInvAsserts.measurePrefix] q fun free =>
         Core.Transform.runProgramUntil
-          (numberLoop (if free then {} else Core.InsertLoopInvAsserts.takenLoopNums q)) q).2
+          (numberLoop ((if free then {} else Core.InsertLoopInvAsserts.takenLoopNums q)
+            |>.insertMany (Core.InsertLoopInvAsserts.labelLoopNums q)
+            |>.insertMany (Core.InsertLoopInvAsserts.labelLoopNums cfgs))) q).2
   let out ← Core.Transform.run tagged run
     { Core.Transform.CoreTransformState.emp with
       factory := Core.Factory, currentProgram := some tagged }

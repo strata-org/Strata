@@ -334,6 +334,20 @@ def insertLoopInvariantAsserts (p : Program) (taken : Std.HashSet String := {}) 
 def InsertLoopInvAsserts.takenLoopNums (p : Program) : Std.HashSet String :=
   suffixesAfter p.internalNames [InsertLoopInvAsserts.measurePrefix]
 
+/-- The loop number `loop_k` that `rest` starts with, if it starts with `loop_` and a digit. -/
+def InsertLoopInvAsserts.loopNumPrefix? (rest : String) : Option String :=
+  let ds := ((rest.drop "loop_".length).toString.toList.takeWhile Char.isDigit)
+  if rest.startsWith "loop_" && !ds.isEmpty then some ("loop_" ++ String.ofList ds) else none
+
+/-- The loop numbers in the labels of `p` that the insertion of loop invariant checks draws: the
+    number `n` of every label `pfx ++ n` or `pfx ++ n ++ "_" ++ suffix` of `p` whose prefix
+    `pfx` is the prefix of one kind of check (`loopInvEntryPrefix`, `loopInvMaintainPrefix`,
+    `loopInvMeasureLbPrefix`, `loopInvMeasureDecPrefix`). -/
+def InsertLoopInvAsserts.labelLoopNums (p : Program) : List String :=
+  (suffixesAfter (Program.labelsWithPrefix insertLoopInvAssertPrefix p)
+    [loopInvEntryPrefix, loopInvMaintainPrefix, loopInvMeasureLbPrefix,
+      loopInvMeasureDecPrefix]).toList.filterMap loopNumPrefix?
+
 /-- **Where the checks of a loop come from** (`AbstractedPhase.origin`): the entry and
     maintenance checks of an invariant (`entryAssertLabel`, `maintainAssertLabel`) are reported
     on one line for that invariant, and the two checks of a measure on one line for the measure,
@@ -362,12 +376,15 @@ def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
   -- A marker label of the program is rejected. When the program may use
   -- `InsertLoopInvAsserts.measurePrefix`, the loops are numbered apart from the program's names
   -- (`InsertLoopInvAsserts.takenLoopNums`), so a measure snapshot never captures one of them.
+  -- In any case they are numbered apart from the loop numbers of the program's labels of checks
+  -- (`InsertLoopInvAsserts.labelLoopNums`), so no label it generates is a label of the program.
   -- The prefixes are recorded when the run inserted checks.
   transform p := Transform.withClaimedPrefixes "insertLoopInvariantAsserts"
       [InsertLoopInvAsserts.measurePrefix] p
     (fun free => do
       rejectMarkerLabels "the insertion of loop invariant checks" insertLoopInvAssumePrefix p
-      insertLoopInvariantAsserts p (if free then {} else InsertLoopInvAsserts.takenLoopNums p))
+      insertLoopInvariantAsserts p ((if free then {} else InsertLoopInvAsserts.takenLoopNums p)
+        |>.insertMany (InsertLoopInvAsserts.labelLoopNums p)))
     (recorded := fun changed _ =>
       if changed then [InsertLoopInvAsserts.measurePrefix, insertLoopInvAssumePrefix] else [])
   phase.name := "insertLoopInvariantAsserts"

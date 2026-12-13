@@ -17,6 +17,7 @@ import Strata.DL.Imperative
 import Strata.DL.Str
 import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
+import Strata.Languages.Core.MarkerLabelsProps
 import Strata.DL.Util.SmtStrProps
 import Strata.DL.Semantics.Monadic
 import Strata.DL.Semantics.Monadic.VCGen.Tactic

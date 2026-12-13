@@ -62,6 +62,40 @@ def Program.labelWithPrefix? (pfx : String) (p : Program) : Option String :=
           | .abstract => none)
     | _ => none
 
+mutual
+/-- The labels in `s` that start with `pfx`: the labels of blocks, loop invariants, `assert`s,
+    `assume`s and `cover`s, in program order. -/
+def Statement.labelsWithPrefix (pfx : String) : Statement → List String
+  | .cmd c => (Command.labelWithPrefix? pfx c).toList
+  | .exit _ _ => []
+  | .block l ss _ => (if l.startsWith pfx then [l] else []) ++ Statements.labelsWithPrefix pfx ss
+  | .ite _ tss ess _ => Statements.labelsWithPrefix pfx tss ++ Statements.labelsWithPrefix pfx ess
+  | .loop _ _ invs ss _ =>
+    (invs.map (·.1)).filter (·.startsWith pfx) ++ Statements.labelsWithPrefix pfx ss
+
+/-- The labels in `ss` that start with `pfx` (`Statement.labelsWithPrefix`). -/
+def Statements.labelsWithPrefix (pfx : String) : List Statement → List String
+  | [] => []
+  | s :: ss => Statement.labelsWithPrefix pfx s ++ Statements.labelsWithPrefix pfx ss
+end
+
+/-- The labels of `p` that start with `pfx`, the ones `Program.labelWithPrefix?` finds the first
+    of: the names of axioms and lemmas, the labels of preconditions and postconditions, the
+    labels in structured procedure bodies (`Statement.labelsWithPrefix`), and the labels of
+    commands in the blocks of CFG bodies. -/
+def Program.labelsWithPrefix (pfx : String) (p : Program) : List String :=
+  p.decls.flatMap fun
+    | .ax a _ => if a.name.startsWith pfx then [a.name] else []
+    | .lemma l _ => if l.name.startsWith pfx then [l.name] else []
+    | .proc d _ =>
+      (d.spec.preconditions.keys ++ d.spec.postconditions.keys).filter (·.startsWith pfx) ++
+        (match d.body with
+          | .structured ss _ => Statements.labelsWithPrefix pfx ss
+          | .cfg g _ => g.blocks.flatMap fun (_, b) =>
+              b.cmds.filterMap (Command.labelWithPrefix? pfx)
+          | .abstract => [])
+    | _ => []
+
 /-- Fails on a program with a label that starts with `pfx`, the label prefix of the marker
     assumptions of the abstraction phase `phase` (see `Core.abstractionMarkerPrefixes`). The
     phase's model check reads every assumption whose label has that prefix as one of its

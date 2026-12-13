@@ -1761,7 +1761,8 @@ theorem insertLoopInvariantAsserts_of_pipelinePhase {p out : Program}
   obtain ⟨c, h⟩ := h
   simp only [insertLoopInvariantAssertsPipelinePhase, StateT.run] at h
   obtain ⟨_, free, σ, p', ht, hg, rfl⟩ := Transform.withClaimedPrefixes_run h
-  refine ⟨c, if free then {} else InsertLoopInvAsserts.takenLoopNums p, σ, p', ?_, hg,
+  refine ⟨c, (if free then {} else InsertLoopInvAsserts.takenLoopNums p).insertMany
+    (InsertLoopInvAsserts.labelLoopNums p), σ, p', ?_, hg,
     Program.addIdentPrefixes_decls _ _⟩
   cases h1 : Program.labelWithPrefix? insertLoopInvAssumePrefix p <;>
     simp only [rejectMarkerLabels, h1, ExceptT.run, bind, ExceptT.bind, ExceptT.mk,
