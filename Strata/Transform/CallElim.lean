@@ -64,7 +64,10 @@ by the callee's contract, as a flat sequence of commands: `init`s for the argume
 `assume`s of the postconditions. It introduces no control flow, so the result can replace the
 call in a structured body or in a CFG block alike. `vt` gives the declared types of the
 variables in scope at the call, `taken` the type names the callee's opaque types must avoid,
-and `takenVars` the names the temporaries avoid: the program's variable names
+and `takenVars` the names the temporaries and the labels of the generated assertions and
+postcondition assumptions avoid: the program's internal names under `callElimPrefix`
+(`CallElim.takenLabels`), its labels among them, so that no generated label is a label of the
+program, and, when the program may use call elimination's prefixes, its variable names
 (`Program.varNames`), since a temporary named like a program variable would overwrite it, and,
 as a precaution, its declaration names, since the SMT encoding names a free variable and a
 nullary function by their own names.
@@ -189,7 +192,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
         (Lambda.LExpr.substFvars check.expr (arg_subst ++ ret_subst)) check.md)]
     else
       return (← createAssertCmds [(l, check)] (arg_subst ++ ret_subst) md
-          callElimAssertPrefix).flatMap fun c =>
+          callElimAssertPrefix takenVars).flatMap fun c =>
         match c with
         | .cmd (.assert l e amd) =>
           [markGeneratedAssert c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
@@ -204,7 +207,8 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
                   (ret_subst ++ arg_subst_filtered)
                   md
                   (if proc.body.isOpaque then callElimPostPrefix else callElimAssumePrefix)
-                  (namesCheck := proc.postconditionIsChecked)
+                  proc.postconditionIsChecked
+                  takenVars
   -- Update cached CallGraph
   let σ ← get
   match σ.cachedAnalyses.callGraph, σ.currentProcedureName with
@@ -253,15 +257,24 @@ def callElimCmd (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes
       | .cmd c => return (← callElimCommand taken takenVars vt c).map (·.map .cmd)
       | _ => return .none
 
+/-- The internal names of `p` that start with `callElimPrefix` (`Program.internalNames`), among
+    them every label of `p` that does. The assertions and assumptions call elimination
+    generates avoid them, so that no generated label is a label of `p`. -/
+@[expose] def takenLabels (p : Program) : List String :=
+  (namesWithPrefix p.internalNames callElimPrefix).toList
+
 /-- Call Elimination for an entire program by walking through all procedure
 bodies, structured ones and the blocks of CFG ones. When `avoid` is set, the temporaries avoid
 the program's variable and declaration names, and the opaque types its names with
 `callElimTyPrefix`, type parameters and type variables included (`Program.internalNames`); a
 caller that knows the program has no name with call elimination's prefixes
-(`Transform.withClaimedPrefixes`) clears it, and no names are collected. -/
+(`Transform.withClaimedPrefixes`) clears it, and no names are collected. In both cases the
+labels of the generated assertions and postcondition assumptions avoid the program's internal
+names under `callElimPrefix` (`takenLabels`). -/
 def callElim' (p : Program) (avoid : Bool := true) : CoreTransformM (Bool × Program) :=
   let taken := p.takenWithPrefix avoid callElimTyPrefix
-  let takenVars := if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}
+  let takenVars := (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames)
+    else {}).insertMany (takenLabels p)
   declareGeneratedTypes callElimTyPrefix taken
     (runProgramTyped (targetProcList := .none) (callElimCmd taken takenVars) p
       (cfgCmd := some (callElimCommand taken takenVars)))

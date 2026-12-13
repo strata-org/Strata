@@ -356,7 +356,8 @@ Call elimination labels the assertion it generates for a callee's precondition
 assertion, not the call's precondition check: it is not confirmed by the call's precondition
 failure. Here the call's precondition check fails (`x` is unconstrained), while the source
 assertion holds (the loop leaves `i = 1`); without an invariant its obligation is spuriously
-satisfiable, and with `invariant int.le(i, 1)` it is proved.
+satisfiable, and with `invariant int.le(i, 1)` it is proved. The labels of the checks call
+elimination generates avoid the program's labels, so the check is `$__callElimAssert_pre_3`.
 -/
 
 /-- A holding assertion labelled like the precondition check call elimination generates for the
@@ -398,7 +399,7 @@ Obligation: $__callElimAssert_pre_2
 Property: assert
 Result: ❓ unknown
 
-Obligation: $__callElimAssert_pre_2
+Obligation: $__callElimAssert_pre_3
 Property: assert
 Result: ❌ fail
 -/
@@ -412,7 +413,7 @@ Obligation: $__callElimAssert_pre_2
 Property: assert
 Result: ❓ unknown
 
-Obligation: $__callElimAssert_pre_2
+Obligation: $__callElimAssert_pre_3
 Property: assert
 Result: ❌ fail
 -/
@@ -422,7 +423,7 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_5_0
 Property: assert
 Result: ✅ pass
 
@@ -430,7 +431,7 @@ Obligation: $__callElimAssert_pre_2
 Property: assert
 Result: ✅ pass
 
-Obligation: $__callElimAssert_pre_2
+Obligation: $__callElimAssert_pre_3
 Property: assert
 Result: ❌ fail
 -/
@@ -440,7 +441,7 @@ Result: ❌ fail
 
 /--
 info:
-Obligation: insertLoopInvAssert_invariant_loop_4_0
+Obligation: insertLoopInvAssert_invariant_loop_5_0
 Property: assert
 Result: ✅ pass
 
@@ -448,7 +449,7 @@ Obligation: $__callElimAssert_pre_2
 Property: assert
 Result: ✅ pass
 
-Obligation: $__callElimAssert_pre_2
+Obligation: $__callElimAssert_pre_3
 Property: assert
 Result: ❌ fail
 -/

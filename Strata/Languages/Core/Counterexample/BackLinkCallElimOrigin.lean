@@ -182,11 +182,13 @@ def recordStmtsRec (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeSco
     setting `currentProgram`/`currentProcedureName` identically, in the same
     declaration order, a CFG body through `runCFGCmdsTyped` with `callElimCommand` as
     `callElim'` does — but records a `CallOrigin` per `.call` site of a structured body
-    (via `recordStmtsRec`) instead of rebuilding the program. Returns the origins in
-    traversal order. -/
+    (via `recordStmtsRec`) instead of rebuilding the program. Its temporaries and labels avoid
+    the names `callElim'` avoids by default, the program's internal names under `callElimPrefix`
+    (`takenLabels`) among them. Returns the origins in traversal order. -/
 def callElimOrigin' (p : Program) : CoreTransformM (List CallOrigin) := do
   let taken := namesWithPrefix p.internalNames callElimTyPrefix
-  let takenVars := p.varNames.insertMany (p.declaredNames ++ p.funcNames)
+  let takenVars := (p.varNames.insertMany (p.declaredNames ++ p.funcNames)).insertMany
+    (takenLabels p)
   modify (fun σ => { σ with currentProgram := .some p })
   let mut origins : List CallOrigin := []
   for decl in p.decls do

@@ -2120,18 +2120,19 @@ theorem Good.incrementStat {p : Program} (key : String) (n : Nat) :
     Good (Inv p) (incrementStat key n) :=
   Good.modify (fun _ => rfl) fun _ h => h
 
-/-- Building the assertions of a call keeps the invariant. -/
+/-- Building the assertions of a call, with labels outside `taken`, keeps the invariant. -/
 theorem Good.createAssertCmds {p : Program} (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr) (md : Imperative.MetaData Expression)
-    (pre : String) : Good (Inv p) (createAssertCmds conds subst md pre) :=
-  Good.mapM (fun _ => .bind (.lift (GenOK.genIdent _ _) Inv.setGen) fun _ => .pure _) _
+    (pre : String) (taken : Std.HashSet String) :
+    Good (Inv p) (createAssertCmds conds subst md pre taken) :=
+  Good.mapM (fun _ => .bind (.lift (GenOK.genAvoiding _ _) Inv.setGen) fun _ => .pure _) _
 
-/-- Building the assumptions of a call keeps the invariant. -/
+/-- Building the assumptions of a call, with labels outside `taken`, keeps the invariant. -/
 theorem Good.createAssumeCmds {p : Program} (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr) (md : Imperative.MetaData Expression)
-    (pre : String) (namesCheck : Procedure.Check → Bool) :
-    Good (Inv p) (createAssumeCmds conds subst md pre namesCheck) :=
-  Good.mapM (fun _ => .bind (.lift (GenOK.genIdent _ _) Inv.setGen) fun _ => .pure _) _
+    (pre : String) (namesCheck : Procedure.Check → Bool) (taken : Std.HashSet String) :
+    Good (Inv p) (createAssumeCmds conds subst md pre namesCheck taken) :=
+  Good.mapM (fun _ => .bind (.lift (GenOK.genAvoiding _ _) Inv.setGen) fun _ => .pure _) _
 
 /-! ## What replaces one call -/
 
@@ -2366,7 +2367,7 @@ theorem callElimCall_spec {p : Program} {taken takenVars : Std.HashSet String}
     dsimp only
     split
     · exact .bind (.lift (GenOK.genIdent _ _) Inv.setGen) fun _ => .pure _
-    · exact .bind (Good.createAssertCmds _ _ _ _) fun _ => .pure _
+    · exact .bind (Good.createAssertCmds _ _ _ _ _) fun _ => .pure _
   have hAs := Post.flatMapM (fun (lc : CoreLabel × Procedure.Check) (cs : List Command) =>
       ∃ l l' m, cs = (if lc.2.attr = .Default then
           [.cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr (preSubst cproc args as))
@@ -2397,7 +2398,7 @@ theorem callElimCall_spec {p : Program} {taken takenVars : Std.HashSet String}
   obtain ⟨asserts, hAs, rfl⟩ := hAs
   replace h := bind_ok_inv _ _ h
   obtain ⟨assumes, σ8, h8, h⟩ := h
-  have ⟨i8, s8⟩ := Good.createAssumeCmds (p := p) _ _ _ _ _ _ _ _ i7 h8
+  have ⟨i8, s8⟩ := Good.createAssumeCmds (p := p) _ _ _ _ _ _ _ _ _ i7 h8
   unfold createAssumeCmds at h8
   rw [Procedure.Spec.updateCheckExprs_map] at h8
   simp only [List.map_map] at h8
@@ -2682,6 +2683,44 @@ theorem Good.callElimCmd {p : Program} (taken takenVars : Std.HashSet String)
     ∃ ss', d' = .proc { proc with body := .structured ss' opq } md ∧
       (tmpsOf ss = [] → BlockRel (CallReplaces p tv) ss ss' ∧ (tmpsOf ss').Nodup)
 
+mutual
+/-- A relation between statements under `R` holds under every relation that `R` implies. -/
+private theorem StmtRel.mono {R R' : Command → List Command → Prop} {s s' : Statement}
+    (h : StmtRel R s s') (hR : ∀ c cs, R c cs → R' c cs) : StmtRel R' s s' := by
+  match h with
+  | .cmd c => exact .cmd c
+  | .block hb => exact .block (hb.mono hR)
+  | .ite ht he => exact .ite (ht.mono hR) (he.mono hR)
+  | .loop hb => exact .loop (hb.mono hR)
+  | .exit => exact .exit
+
+/-- A relation between statement lists under `R` (`BlockRel R`) holds under every relation
+    that `R` implies. -/
+private theorem BlockRel.mono {R R' : Command → List Command → Prop} {ss ss' : Statements}
+    (h : BlockRel R ss ss') (hR : ∀ c cs, R c cs → R' c cs) : BlockRel R' ss ss' := by
+  match h with
+  | .nil => exact .nil
+  | .cons hs hr => exact .cons (hs.mono hR) (hr.mono hR)
+  | .call hc hr => exact .call (hR _ _ hc) (hr.mono hR)
+end
+
+/-- A call replacement whose temporaries avoid `tv` avoids every subset of `tv`. -/
+private theorem CallReplaces.mono {p : Program} {tv tv' : Std.HashSet String}
+    {c : Command} {cs : List Command} (h : CallReplaces p tv c cs)
+    (hsub : ∀ x, tv'.contains x → tv.contains x) : CallReplaces p tv' c cs := by
+  obtain ⟨n, tyArgs, args, md, hc, proc, S, as, os, ds, hp, he, hR, hnd, ht⟩ := h
+  exact ⟨n, tyArgs, args, md, hc, proc, S, as, os, ds, hp, he, hR, hnd, fun t htm =>
+    ⟨(ht t htm).1, fun hm => (ht t htm).2 (Std.HashSet.mem_iff_contains.2
+      (hsub _ (Std.HashSet.mem_iff_contains.1 hm)))⟩⟩
+
+/-- A declaration done with temporaries that avoid `tv` is done for every subset of `tv`. -/
+private theorem DeclDone.mono {p : Program} {tv tv' : Std.HashSet String}
+    {d d' : Decl} (h : DeclDone p tv d d') (hsub : ∀ x, tv'.contains x → tv.contains x) :
+    DeclDone p tv' d d' := by
+  refine ⟨h.1, fun proc md ss opq hd hb => ?_⟩
+  obtain ⟨ss', rfl, hss⟩ := h.2 proc md ss opq hd hb
+  exact ⟨ss', rfl, fun ht => ⟨(hss ht).1.mono fun _ _ hc => hc.mono hsub, (hss ht).2⟩⟩
+
 /-- The declarations `ds` of the loop of `runProgramTyped` over `p` after `k` steps: those
     before `k` are done (`DeclDone`), the others are those of `p`. -/
 @[expose] def DeclsInv (p : Program) (tv : Std.HashSet String) (k : Nat) (ds : Decls) : Prop :=
@@ -2927,6 +2966,9 @@ theorem callElim'_decls {p p' : Program} {avoid c : Bool} {σ σ' : CoreTransfor
   replace h := bind_ok_inv _ _ h
   obtain ⟨⟨c0, q⟩, σ2, h2, h⟩ := h
   obtain ⟨i2, -, hq, hlen, hdone⟩ := runProgramTyped_spec hwf h2
+  replace hdone : ∀ (j : Nat) d, p.decls[j]? = some d → ∃ d', q.decls[j]? = some d' ∧
+      DeclDone p tv d d' := fun j d hj => (hdone j d hj).imp fun _ ⟨h1, h2⟩ =>
+    ⟨h1, DeclDone.mono h2 fun x hx => by simp [Std.HashSet.contains_insertMany_list, hx]⟩
   have hu : q.usedIdentPrefixes = p.usedIdentPrefixes :=
     (congrArg Program.usedIdentPrefixes hq).trans rfl
   replace h := bind_ok_inv _ _ h

@@ -305,6 +305,48 @@ def clashStoreKept : Bool × Bool :=
 -- dropped.
 #guard clashStoreKept == (true, false)
 
+/-! ## A program variable named like a generated label
+
+The procedure `Q` declares `$__callElimAssert_pre_2`, the label the first precondition check
+would get. It is an internal name under call elimination's prefix, so the labels avoid it
+(`CallElim.takenLabels`): the phase draws `$__callElimAssert_pre_2`, rejects it and labels the
+first check `$__callElimAssert_pre_3`. The extractor avoids the names the phase avoids, so its
+names are the phase's apart from that rejected draw, and the labels of the precondition checks
+it records are the phase's. -/
+
+/-- Two calls of `g`, whose precondition is labeled `pre`, after a variable named like the
+    label of the first precondition check. -/
+def LabelClashSrc :=
+#strata
+program Core;
+
+procedure g(x : int, out y : int)
+spec {
+  requires [pre]: int.gt(x, 0);
+  ensures [post]: (y == x);
+}
+{
+  y := x;
+};
+
+procedure Q(out r : int) {
+  var $__callElimAssert_pre_2 : int := 5;
+  call g(7, out r);
+  call g(8, out r);
+};
+#end
+
+def LabelClash : Core.Program := translate LabelClashSrc
+
+#guard extractorFreshNames LabelClash ==
+  (phaseGeneratedNames LabelClash false).erase "$__callElimAssert_pre_2"
+#guard extractorFreshNames LabelClash ==
+  (phaseGeneratedNames (withPrefixes LabelClash []) true).erase "$__callElimAssert_pre_2"
+/--
+info: [("$__callElimAssert_pre_3", "pre"), ("$__callElimAssert_pre_7", "pre")]
+-/
+#guard_msgs in #eval extractorPreTargets LabelClash
+
 /-! ## Per-site expansions
 
 Call sites of different shapes (callees, arities and output targets differ) in both branches

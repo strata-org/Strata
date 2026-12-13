@@ -28,7 +28,9 @@ public section
     call in a CFG block on a cycle are rejected by `CFG.typeCheck` (`checkNoLoopInits`) if the
     body is checked again. It claims the prefixes of its names (`Transform.withClaimedPrefixes`):
     only when the program may use them do its temporaries avoid the program's variable names
-    and its opaque types the program's type names. It records `callElimPrefix` only when it
+    and its opaque types the program's type names. The labels of the assertions and assumptions
+    it generates avoid the program's internal names under `callElimPrefix`
+    (`CallElim.takenLabels`) in any case. It records `callElimPrefix` only when it
     eliminated a call, and `callElimTyPrefix` only when it declared an opaque type, so that
     running it again on its output does not find its own prefixes recorded and warn. A program
     with a label that has the prefix of a marker, or of a precondition assumption

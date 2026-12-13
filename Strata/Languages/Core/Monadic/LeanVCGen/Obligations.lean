@@ -316,8 +316,9 @@ def smtNames (p : Core.Program) (procs : Option (List String) := none) :
           [Core.CallElim.callElimTyPrefix, Core.CallElim.callElimPrefix] q
           (fun free =>
             let taken := q.takenWithPrefix (!free) Core.CallElim.callElimTyPrefix
-            let takenVars :=
-              if free then {} else q.varNames.insertMany (q.declaredNames ++ q.funcNames)
+            let takenVars := (if free then {}
+              else q.varNames.insertMany (q.declaredNames ++ q.funcNames)).insertMany
+                (Core.CallElim.takenLabels q)
             Core.Transform.declareGeneratedTypes Core.CallElim.callElimTyPrefix taken
               (Core.Transform.runProgramTyped (recordCallElim taken takenVars) q
                 (cfgCmd := some (Core.CallElim.callElimCommand taken takenVars))))

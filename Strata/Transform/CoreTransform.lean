@@ -464,15 +464,17 @@ def createInitVars (trips : List ((Expression.Ident × Expression.Ty) × Express
   : List Statement :=
   trips.map (createInitVar · md)
 
-/-- turns a list of preconditions into assert commands with substitution -/
+/-- turns a list of preconditions into assert commands with substitution, with labels drawn by
+    `genTempIdent` so that none is in `taken` -/
 def createAssertCmds
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assert_")
+    (taken : Std.HashSet String := ∅)
     : CoreTransformM (List Command)
     := conds.mapM (fun (l, check) => do
-          let newLabel ← genIdent l (fun s => s!"{labelPrefix}{s}")
+          let newLabel ← genTempIdent taken l (fun s => s!"{labelPrefix}{s}")
           -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
           -- Use the call site as the primary file range, preserving the requires
           -- clause location as a related file range for richer diagnostics.
@@ -489,17 +491,19 @@ def createAsserts
     : CoreTransformM (List Statement)
     := (·.map .cmd) <$> createAssertCmds conds subst md labelPrefix
 
-/-- turns a list of postconditions into assume commands with substitution -/
+/-- turns a list of postconditions into assume commands with substitution, with labels drawn by
+    `genTempIdent` so that none is in `taken` -/
 def createAssumeCmds
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assume_")
     (namesCheck : Procedure.Check → Bool := fun _ => false)
+    (taken : Std.HashSet String := ∅)
     : CoreTransformM (List Command)
     :=
     conds.mapM (fun (l, check) => do
-      let newLabel ← genIdent l (fun s => s!"{labelPrefix}{s}")
+      let newLabel ← genTempIdent taken l (fun s => s!"{labelPrefix}{s}")
       -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
       -- Use the call site as the primary file range, preserving the ensures
       -- clause location as a related file range for richer diagnostics.

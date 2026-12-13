@@ -772,10 +772,12 @@ private theorem callElimPhase_names {p p' : Program} (hp : callElimPipelinePhase
     (p.takenWithPrefix avoid CallElim.callElimTyPrefix) _ p
     (runProgramTyped_procNames (CallElim.callElimCmd
         (p.takenWithPrefix avoid CallElim.callElimTyPrefix)
-        (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {})) p none
+        ((if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}).insertMany
+          (CallElim.takenLabels p))) p none
       (some (CallElim.callElimCommand
         (p.takenWithPrefix avoid CallElim.callElimTyPrefix)
-        (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}))) none)
+        ((if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames) else {}).insertMany
+          (CallElim.takenLabels p)))) none)
   rw [procNameOf_eq]
   exact hp.of_post (Q := fun q => q.decls.filterMap (fun d => match d with
       | .proc q _ => some q.header.name.1 | _ => none) = p.decls.filterMap (fun d => match d with
