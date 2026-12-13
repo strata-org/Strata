@@ -507,7 +507,8 @@ def toSMTStringWithRecFunc (e : LExpr CoreLParams.mono) (blocks : List (List (LD
       -- evaluator can inline it; the resulting axioms travel in `func.axioms`. We
       -- then register the axiom-carrying function in a fresh env, mirroring how the
       -- pipeline rebuilds the env from the obligation program's function decls.
-      match Core.generateRecursiveAxioms envWithFunc.datatypes envWithFunc.exprEval func with
+      match Core.generateRecursiveAxioms envWithFunc.datatypes
+        envWithFunc.exprEnv.config.factory envWithFunc.exprEval func with
       | .error msg => return s!"Error generating recursive axioms: {msg}"
       | .ok funcWithAxioms =>
       match baseEnv.addFactoryFunc funcWithAxioms with

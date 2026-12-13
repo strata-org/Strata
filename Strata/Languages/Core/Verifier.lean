@@ -1020,7 +1020,8 @@ private def evalProgramDeclsWithEnv (options : VerifyOptions) (program : Program
   -- With `recursiveFnsAsDefineFunRec` the definition itself is emitted, so
   -- the per-constructor axioms are not generated.
   let evalFuncs ← if options.recursiveFnsAsDefineFunRec then pure evalFuncs else
-    evalFuncs.mapM (generateRecursiveAxioms postEvalEnv.datatypes postEvalEnv.exprEval)
+    evalFuncs.mapM (generateRecursiveAxioms postEvalEnv.datatypes
+      postEvalEnv.exprEnv.config.factory postEvalEnv.exprEval)
   -- `.toFunc` drops only `concreteEval`; all other data survives into the
   -- obligation program and the SMT factory built by `buildEnv`.
   --
