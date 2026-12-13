@@ -66,7 +66,8 @@ private def arbBlock : Statement :=
 private def expansion : Statement :=
   .ite (.det (lt "a" 3)) [arbBlock, havocBlock, assumeNotGuard] [] {}
 
-private def origins : LoopOrigins := loopOriginsStmts [countLoop, tgtA 0] [expansion, tgtA 0]
+private def origins : LoopOrigins := loopOriginsStmts loopElimPrefix [countLoop, tgtA 0]
+    [expansion, tgtA 0]
 
 -- The parallel walk recovers the source loop of the expansion.
 #guard origins.map (·.1) == [arbLabel]
@@ -92,18 +93,18 @@ private def ndOuterImage : Statement :=
   expansionAt 1 .nondet
     [expansionAt 2 (.det (lt "a" 3)) [setS "a" (plus1 "a")],
      expansionAt 3 (.det (lt "a" 5)) [setS "a" (plus1 "a")]]
-private def ndOrigins : LoopOrigins := loopOriginsStmts [ndOuter] [ndOuterImage]
+private def ndOrigins : LoopOrigins := loopOriginsStmts loopElimPrefix [ndOuter] [ndOuterImage]
 #guard ndOrigins.map (·.1) == ["$__loopElim_arbitrary_iter_facts_1",
   "$__loopElim_arbitrary_iter_facts_2", "$__loopElim_arbitrary_iter_facts_3"]
 #guard ndOrigins.lookup "$__loopElim_arbitrary_iter_facts_2" == some (innerLoop 3)
 #guard ndOrigins.lookup "$__loopElim_arbitrary_iter_facts_3" == some (innerLoop 5)
 
 -- Outside expansions: the identity.
-#guard match unloopElimConfig origins (.stmts [tgtA 0] (env 1)) with
+#guard match unloopElimConfig loopElimPrefix origins (.stmts [tgtA 0] (env 1)) with
   | some (.stmts ss _) => ss == [tgtA 0]
   | _ => false
 -- At the expansion `if`: the source loop.
-#guard match unloopElimConfig origins (.stmts [expansion, tgtA 0] (env 1)) with
+#guard match unloopElimConfig loopElimPrefix origins (.stmts [expansion, tgtA 0] (env 1)) with
   | some (.stmts ss _) => ss == [countLoop, tgtA 0]
   | _ => false
 -- Inside the one iteration: the same point of an upstream iteration, continued by the loop.
@@ -113,18 +114,18 @@ private def insideIter : IConfig Expression Command :=
           (.seq (.stmt (setS "a" (plus1 "a")) (env 1)) []))
         [havocBlock, assumeNotGuard]))
     [tgtA 0]
-#guard match unloopElimConfig origins insideIter with
+#guard match unloopElimConfig loopElimPrefix origins insideIter with
   | some (.seq (.seq (.block none _ (.seq (.stmt s e) [])) [l]) rest) =>
     s == setS "a" (plus1 "a") && l == countLoop && rest == [tgtA 0] &&
       e.store.get (id "a") == some (int 1)
   | _ => false
 -- At a havoc block or a guard assumption: no upstream counterpart.
-#guard (unloopElimConfig origins
+#guard (unloopElimConfig loopElimPrefix origins
           (.seq (.block none ⟨(env 0).store, none⟩
               (.seq (.block (some arbLabel) ⟨(env 0).store, none⟩
                   (.seq (.stmt havocBlock (env 1)) [assumeGuard])) [havocBlock]))
             [tgtA 0])).isNone
-#guard (unloopElimConfig origins
+#guard (unloopElimConfig loopElimPrefix origins
           (.seq (.block none ⟨(env 0).store, none⟩
               (.seq (.block (some arbLabel) ⟨(env 0).store, none⟩
                   (.seq (.stmt assumeGuard (env 1)) [])) [havocBlock]))
@@ -243,15 +244,19 @@ private def incoming (aMid aExit : Int) : BackLinkOutcome Expression Command :=
 
 -- Mid-loop state reached at iteration 0 (`a = 0`) and exit state reached (`a = 3`): both
 -- gaps close, the claim reaches the top (`Fail`).
-#guard ((loopElimBackLink noPi tgtId origins).lift [countLoop, tgtA 0] (incoming 0 3)).isFail
+#guard
+    ((loopElimBackLink noPi tgtId loopElimPrefix origins).lift [countLoop, tgtA 0]
+    (incoming 0 3)).isFail
 -- Mid-loop state reached at iteration 2 (`a = 2`).
-#guard ((loopElimBackLink noPi tgtId origins).lift [countLoop, tgtA 0] (incoming 2 3)).isFail
+#guard
+    ((loopElimBackLink noPi tgtId loopElimPrefix origins).lift [countLoop, tgtA 0]
+    (incoming 2 3)).isFail
 -- An unreachable mid-loop state (`a = 5`) and exit state (`a = 4`), for the target
 -- `a == 3`, which the real run (exiting at `a = 3`) never fails: the gaps stay open; the
 -- exit slice's claim is inner, not `Fail`.
 private def incoming3 (aMid aExit : Int) : BackLinkOutcome Expression Command :=
   ⟨[{ cfg := .stmts [expansion, tgtA 3] (env 0), oracle := [int aMid, int aExit] }], none⟩
-private def openRun := (loopElimBackLink noPi tgtId origins).lift [countLoop, tgtA 3]
+private def openRun := (loopElimBackLink noPi tgtId loopElimPrefix origins).lift [countLoop, tgtA 3]
     (incoming3 5 4)
 #guard openRun.isFail == false
 #guard match openRun with

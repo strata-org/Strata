@@ -745,9 +745,9 @@ ping_zero: valid
 /--
 info: ping_nn: valid
 pc_zero: valid
-$__callElimAssert_ping_nn_10: valid
-insertLoopInvAssert_entry_invariant_loop_12_0: valid
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_12_0: valid
+$__callElimAssert_ping_nn_14: valid
+insertLoopInvAssert_entry_invariant_loop_16_0: valid
+insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_16_0: valid
 -/
 #guard_msgs in
 #eval verdicts pingPong { proceduresToVerify := some ["PingCfg", "PingLoop"] } (mode := .step)

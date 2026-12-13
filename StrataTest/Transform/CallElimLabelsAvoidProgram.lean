@@ -22,7 +22,7 @@ The procedure `Q` below already has assertions labeled `$__callElimAssert_pre_0`
 The labels of the assertions and assumptions it generates avoid the labels of the program
 under its prefix (`CallElim.takenLabels`), so the precondition check at the call gets a label
 of its own and no assertion label occurs twice. In `free`, the same call without
-those assertions, the check gets `$__callElimAssert_pre_3`, one of the labels `Q` has. -/
+those assertions, the check gets `$__callElimAssert_pre_2`, one of the labels `Q` has. -/
 
 open Core Strata
 
@@ -94,7 +94,7 @@ info: [Strata.Core] Type checking succeeded.
 [$__callElimAssert_pre_0, $__callElimAssert_pre_1, $__callElimAssert_pre_2, $__callElimAssert_pre_3, $__callElimAssert_pre_4]
 [Strata.Core] Type checking succeeded.
 
-[$__callElimAssert_pre_3]
+[$__callElimAssert_pre_2]
 -/
 #guard_msgs (whitespace := lax) in
 #eval do IO.println (← labels pgm); IO.println (← labels free)

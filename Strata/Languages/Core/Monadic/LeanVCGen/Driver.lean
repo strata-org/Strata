@@ -231,6 +231,17 @@ def procAsserts (p : Core.Program) (proc : Core.Procedure)
     if c.attr = .Default then some { id := ⟨l, c.md⟩, expr := c.expr, proc := name } else none
   body ++ posts
 
+/-- `programAsserts` with the labels of the `assert`s `callElim` emits taken from `names`
+(`SmtNames.callAsserts`); none when `names` is an error. -/
+def programAssertsWith (p : Core.Program) (names : Except Strata.Message SmtNames) :
+    List AssertSite :=
+  let calls := (names.toOption.map (·.callAsserts)).getD {}
+  ((procsOf p).foldl (init := ([], 0)) fun (acc, k) proc =>
+    let n := match proc.body with
+      | .structured ss _ => (stmtItems ss).countP Sum.isRight
+      | _ => 0
+    (acc ++ procAsserts p proc ((List.range n).map fun j => calls.getD (k + j) []), k + n)).1
+
 /-- The assertions of the procedures of `p` (`procAsserts`), in declaration order, with the
 call-site preconditions of a structured body reported under the labels of the `assert`s that
 `callElim` emits for them in the default SMT pipeline verifying the procedures `procs?` (all when
@@ -238,12 +249,7 @@ call-site preconditions of a structured body reported under the labels of the `a
 pipeline does not verify: their call-site preconditions are reported under their ids' labels, as
 they are when `smtNames` fails, which `obligationGoals` reports as an undecided goal. -/
 def programAsserts (p : Core.Program) (procs? : Option (List String)) : List AssertSite :=
-  let calls := ((smtNames p procs?).toOption.map (·.callAsserts)).getD {}
-  ((procsOf p).foldl (init := ([], 0)) fun (acc, k) proc =>
-    let n := match proc.body with
-      | .structured ss _ => (stmtItems ss).countP Sum.isRight
-      | _ => 0
-    (acc ++ procAsserts p proc ((List.range n).map fun j => calls.getD (k + j) []), k + n)).1
+  programAssertsWith p (smtNames p procs?)
 
 /-- The calls of a procedure body: the callee's name and the call's type arguments. -/
 def callsOf (proc : Core.Procedure) : List (String × Option (List Core.Expression.Ty)) :=
@@ -560,12 +566,13 @@ def reportedGoals (p : Core.Program) (procs? : Option (List String)) : List Goal
   let maintain := cfgMaintainGoals p
   let p := withCfgInvariantAsserts p
   let verified := verifiedProcs p procs?
-  let own := (programAsserts p procs?).flatMap fun s =>
+  let names := smtNames p procs?
+  let own := (programAssertsWith p names).flatMap fun s =>
     let g : Goal :=
       { label := s.id.label, md := s.id.md, reported := s.reported, expr := s.expr,
         property := convertMetaDataPropertyType s.id.md, owner := s.proc, check := .program }
     g :: maintain.filter g.sameId
-  let goals := (own ++ obligationGoals p procs?).foldl (init := #[]) fun acc g =>
+  let goals := (own ++ obligationGoalsWith p procs? names).foldl (init := #[]) fun acc g =>
     if acc.any (fun h => g.sameId h && h.reported == g.reported) then acc else acc.push g
   let goals := goals.toList.filter fun g => g.owner.isEmpty || verified.contains g.owner
   goals ++ unlistedCheckGoals original verified goals

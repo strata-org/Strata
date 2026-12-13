@@ -238,11 +238,11 @@ theorem uncallElimConfig_wf (origins : List CallElim.CallOrigin) :
 
 /-- `unloopElimConfig` maps a well-formed configuration (`CfgWF`: every factory and store
     it holds is well-formed) to a well-formed one. -/
-theorem unloopElimConfig_wf (origins : LoopOrigins) :
+theorem unloopElimConfig_wf (lp : String) (origins : LoopOrigins) :
     ∀ (c : IConfig Expression Command) {c' : IConfig Expression Command},
-      unloopElimConfig origins c = some c' → CfgWF c → CfgWF c' := by
+      unloopElimConfig lp origins c = some c' → CfgWF c → CfgWF c' := by
   intro c
-  fun_induction unloopElimConfig origins c <;> intro c' h hw <;>
+  fun_induction unloopElimConfig lp origins c <;> intro c' h hw <;>
     grind [CfgWF, Option.map_eq_some_iff]
 
 /-- The `callElim` slicer from a well-formed start (`CexWF`) has well-formed slices and

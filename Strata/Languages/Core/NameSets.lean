@@ -418,6 +418,12 @@ end Program.InternalNames
   -- The traversal adds internal names only; the filter states it where proofs can read it.
   (p.decls.foldl Program.InternalNames.decl {}).toList.filter Strata.Name.isInternal
 
+/-- The prefix under which a pass with the base prefix `B` generates its names in `p`: the shortest
+    extension of `B` by underscores that no internal name of `p` starts with
+    (`Strata.Name.freshPrefix` over `Program.internalNames`). -/
+@[expose] def Program.freshPrefix (p : Program) (B : String) : String :=
+  Strata.Name.freshPrefix p.internalNames B
+
 /-- The internal names a factory mentions (`Program.InternalNames.factory`): the names of its
     functions, their parameters, type parameters and lemmas, the type names of their signatures
     and of the annotations of their bodies, axioms, preconditions and measures, and the names the

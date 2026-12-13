@@ -63,11 +63,20 @@ Every transform that generates `$__` names adds their prefixes to the list of it
 list keeps covering the program's names through the pipeline (a test runs the shipped examples
 and random programs through each pipeline and checks this after every phase).
 
-A transform that already generates names avoiding the program's, such as call elimination,
-procedure inlining, `genOpaqueTypeParams`, lambda lifting, termination checking (for the type
-variables of its lemmas), precondition elimination (for the type variables of its instantiated
-preconditions), nondeterminism elimination, common subexpression elimination, loop elimination
-and the insertion of loop invariant checks, compares its prefixes with the recorded ones first:
+Four transforms choose their prefix per run, from the names of their input: nondeterminism
+elimination (guard base `$__ndelim`), the insertion of loop invariant checks (measure snapshots,
+`$__loop_measure_`), loop elimination (block labels, `$__loopElim`) and call elimination
+(temporaries, `$__callElim`, and opaque types, `$__cety`). Each takes its base prefix when no
+internal name of the input starts with it, and otherwise the shortest extension of the base by
+underscores that no internal name starts with (`Program.freshPrefix`): with the label
+`$__loopElim_havoc_loop_0` in the program, loop elimination labels its blocks under
+`$__loopElim__`. The chosen prefix is fresh by construction, so these transforms neither compare
+it with the recorded prefixes nor warn; they record it when they generate a name with it.
+
+A transform that already generates names avoiding the program's, such as procedure inlining,
+`genOpaqueTypeParams`, lambda lifting, termination checking (for the type variables of its
+lemmas), precondition elimination (for the type variables of its instantiated preconditions) and
+common subexpression elimination, compares its prefixes with the recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips
@@ -100,7 +109,8 @@ variables in scope in their lemma.
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only
 more slowly. A transform must never assume that its prefix is unused unless the recorded
-prefixes say so, since that would silently capture a name of the program.
+prefixes or a walk of the program's names say so, since that would silently capture a name of
+the program.
 
 ## Procedure Inlining (`inlineProcedures`)
 

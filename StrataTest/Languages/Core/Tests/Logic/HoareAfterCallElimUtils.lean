@@ -113,6 +113,24 @@ theorem calleeInstance_of_typeArgs_nil {p : Core.Program} {N : String} {P proc :
     ((Core.Procedure.instantiateTypes_of_typeArgs_nil (proc := { proc with body := .abstract })
       hty).2 ⟨rfl, rfl⟩) rfl
 
+/-- The body `call N(args0)` meets `CalleeFormalsNotReserved` under `callElimPrefix` when no
+    formal of the procedure `P` that `p` finds as `N` starts with `callElimPrefix`. -/
+theorem calleeFormalsNotReserved_of_singleton {p : Core.Program} {N : String}
+    {T : Option (List Core.Expression.Ty)} {args0 : List (CallArg Core.Expression)}
+    {md0 : MetaData Core.Expression} {P : Core.Procedure}
+    (hfind : p.findProcByString? N = some P)
+    (hnr : (P.header.inputs.keys ++ P.header.outputs.keys).all
+      (fun x => !Core.CallElim.callElimPrefix.toList.isPrefixOf x.name.toList) = Bool.true) :
+    Core.CallElim.CalleeFormalsNotReserved Core.CallElim.callElimPrefix p
+      [Core.Statement.call N T args0 md0] := by
+  intro n tyArgs args md hc proc hf x hx hres
+  obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
+  obtain rfl : proc = P :=
+    Option.some.inj ((Core.Program.Procedure.find?_iff_findProcByString?.1 hf).symm.trans hfind)
+  have h := List.all_eq_true.1 hnr x hx
+  rw [hres] at h
+  exact absurd h (by decide)
+
 /-- A callee instance with one integer input and one integer output meets what the gate at
     `testParams` needs of it. -/
 theorem contractEmbeddable_of_int_formals {q : Core.Procedure}
@@ -163,11 +181,12 @@ theorem entry_of_contractPre {p : Core.Program} {F : Lambda.Factory Core.CoreLPa
   ⟨hpre.2.1, fun n _ _ _ _ _ => hax n _, hpre.2.2.2.1, hpre.2.2.2.2.1, hpre.2.2.1, hpre.2.2.2.2.2⟩
 
 /-- A postcondition "the runtime functions are `F`, and `x` holds an integer meeting `P`" on a
-    variable `x` that is not a temporary of call elimination holds before the temporaries are
-    dropped when it holds after. -/
+    variable `x` that is not a temporary of call elimination under the prefix `pfx` holds before the
+    temporaries are dropped when it holds after. -/
 theorem intVar_of_extendsWith {F : Lambda.Factory Core.CoreLParams} {x : Core.Expression.Ident}
-    {P : Int → Prop} (hx : ¬ Core.CallElim.isReserved x) {ρ ρ' : Env Core.Expression}
-    (hext : Imperative.Env.ExtendsWith Core.CallElim.isReserved ρ ρ')
+    {P : Int → Prop} {pfx : String} (hx : ¬ Core.CallElim.isReserved pfx x)
+    {ρ ρ' : Env Core.Expression}
+    (hext : Imperative.Env.ExtendsWith (Core.CallElim.isReserved pfx) ρ ρ')
     (h : ρ'.factory.factory = F ∧ ∃ j, ρ'.store x = some (intOf ρ'.factory j) ∧ P j) :
     ρ.factory.factory = F ∧ ∃ j, ρ.store x = some (intOf ρ.factory j) ∧ P j := by
   obtain ⟨hp, j, hr', hj⟩ := h

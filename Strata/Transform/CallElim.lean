@@ -67,12 +67,11 @@ variables in scope at the call, `taken` the type names the callee's opaque types
 and `takenVars` the names the temporaries and the labels of the generated assertions and
 postcondition assumptions avoid: the program's internal names under `callElimPrefix`
 (`CallElim.takenLabels`), its labels among them, so that no generated label is a label of the
-program, and, when the program may use call elimination's prefixes, its variable names
-(`Program.varNames`), since a temporary named like a program variable would overwrite it, and,
-as a precaution, its declaration names, since the SMT encoding names a free variable and a
-nullary function by their own names.
+program. The temporaries are named under the prefix `pfx`, and the opaque types under the prefix
+`typfx`.
 -/
-def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes)
+def callElimCall (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : TypeSpec.TypeScopes)
     (procName : String)
     (tyArgs : Option (List Expression.Ty)) (callArgs : List (CallArg Expression))
     (md : Imperative.MetaData Expression) : CoreTransformM (List Command) := do
@@ -90,7 +89,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   -- Checks the call's type arguments against its arguments, and gives the type parameters the
   -- call does not determine fresh opaque types.
   let tySubst ←
-    callTypeSubstOrBreach "Call elimination" md callElimTyPrefix taken vt proc callArgs tyArgs
+    callTypeSubstOrBreach "Call elimination" md typfx taken vt proc callArgs tyArgs
   -- The instance of the callee the call runs when the type arguments determine it, else the
   -- instance by `tySubst` (`calleeInstance`).
   let cproc := calleeInstance proc (tyArgs.getD []) tySubst
@@ -123,13 +122,15 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   let oldVars := oldPairs.map (·.1)
 
   let genArgTrips :=
-    genArgExprIdentsTrip callElimPrefix takenVars (Lambda.LMonoTySignature.toTrivialLTy instantiatedInputs) args
+    genArgExprIdentsTrip pfx takenVars
+      (Lambda.LMonoTySignature.toTrivialLTy instantiatedInputs) args
   let argTrips
       : List ((Expression.Ident × Expression.Ty) × Expression.Expr)
       ← genArgTrips
 
   let genOutTrips :=
-    genOutExprIdentsTrip callElimPrefix takenVars (Lambda.LMonoTySignature.toTrivialLTy instantiatedOutputs) lhs
+    genOutExprIdentsTrip pfx takenVars
+      (Lambda.LMonoTySignature.toTrivialLTy instantiatedOutputs) lhs
   let outTrips
       : List ((Expression.Ident × Expression.Ty) × Expression.Ident)
       ← genOutTrips
@@ -137,7 +138,7 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
   -- Generate fresh variables for "old g" (one per modified variable in lhs).
   -- For input/output parameters, look up types from the callee's inputs.
   let oldParams := oldPairs.map (·.2)
-  let genOldIdents ← genOldExprIdents callElimPrefix takenVars oldVars
+  let genOldIdents ← genOldExprIdents pfx takenVars oldVars
   let oldTys ← oldParams.mapM fun param => do
     match instantiatedInputs.find? param with
     | some ty => pure (Lambda.LTy.forAll [] ty)
@@ -236,12 +237,12 @@ def callElimCall (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScope
 
 /-- Call elimination on a single command: a `call` is replaced by its callee's contract
     (`callElimCall`); every other command is declined (`.none`). -/
-def callElimCommand (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes)
-    (c : Command) :
+def callElimCommand (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : TypeSpec.TypeScopes) (c : Command) :
     CoreTransformM (Option (List Command)) :=
   match c with
   | .call procName tyArgs callArgs md =>
-    .some <$> callElimCall taken takenVars vt procName tyArgs callArgs md
+    .some <$> callElimCall pfx typfx taken takenVars vt procName tyArgs callArgs md
   | _ => return .none
 
 /--
@@ -251,10 +252,10 @@ the type names `taken` the opaque types of a call must avoid, and the variable n
 rewritten by `callElimCommand`; every other statement returns `.none` so that `runStmtsRecTyped`
 traverses into it.
 -/
-def callElimCmd (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes) (s : Statement)
-  : CoreTransformM (Option (List Statement)) := do
+def callElimCmd (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : TypeSpec.TypeScopes) (s : Statement) : CoreTransformM (Option (List Statement)) := do
     match s with
-      | .cmd c => return (← callElimCommand taken takenVars vt c).map (·.map .cmd)
+      | .cmd c => return (← callElimCommand pfx typfx taken takenVars vt c).map (·.map .cmd)
       | _ => return .none
 
 /-- The internal names of `p` that start with `callElimPrefix` (`Program.internalNames`), among
@@ -263,27 +264,47 @@ def callElimCmd (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes
 @[expose] def takenLabels (p : Program) : List String :=
   (namesWithPrefix p.internalNames callElimPrefix).toList
 
+/-- The prefix call elimination names the temporaries of `p` under: `callElimPrefix`, or its
+    shortest extension by underscores that no internal name of `p` starts with
+    (`Program.freshPrefix`). -/
+@[expose] def chosenPrefix (p : Program) : String := p.freshPrefix callElimPrefix
+
+/-- The prefix call elimination names the opaque types of `p` under: `callElimTyPrefix`, or its
+    shortest extension by underscores that no internal name of `p` starts with
+    (`Program.freshPrefix`). -/
+@[expose] def chosenTyPrefix (p : Program) : String := p.freshPrefix callElimTyPrefix
+
 /-- Call Elimination for an entire program by walking through all procedure
-bodies, structured ones and the blocks of CFG ones. When `avoid` is set, the temporaries avoid
-the program's variable and declaration names, and the opaque types its names with
-`callElimTyPrefix`, type parameters and type variables included (`Program.internalNames`); a
-caller that knows the program has no name with call elimination's prefixes
-(`Transform.withClaimedPrefixes`) clears it, and no names are collected. In both cases the
-labels of the generated assertions and postcondition assumptions avoid the program's internal
-names under `callElimPrefix` (`takenLabels`). -/
-def callElim' (p : Program) (avoid : Bool := true) : CoreTransformM (Bool × Program) :=
-  let taken := p.takenWithPrefix avoid callElimTyPrefix
-  let takenVars := (if avoid then p.varNames.insertMany (p.declaredNames ++ p.funcNames)
-    else {}).insertMany (takenLabels p)
-  declareGeneratedTypes callElimTyPrefix taken
-    (runProgramTyped (targetProcList := .none) (callElimCmd taken takenVars) p
-      (cfgCmd := some (callElimCommand taken takenVars)))
+bodies, structured ones and the blocks of CFG ones. The temporaries are named under the prefix
+`pfx` and the opaque types under the prefix `typfx`, by default `chosenPrefix p` and
+`chosenTyPrefix p`, which no internal name of `p` starts with, so no temporary or opaque type is
+a name of `p` and no name of `p` is collected for them to avoid. The labels of the generated
+assertions and postcondition assumptions avoid `labels`, by default the program's internal
+names under `callElimPrefix` (`takenLabels`); a caller that has walked the program already
+passes them. -/
+def callElim' (p : Program) (pfx : String := chosenPrefix p)
+    (typfx : String := chosenTyPrefix p) (labels : List String := takenLabels p) :
+    CoreTransformM (Bool × Program) :=
+  let takenVars := ({} : Std.HashSet String).insertMany labels
+  declareGeneratedTypes typfx {}
+    (runProgramTyped (targetProcList := .none) (callElimCmd pfx typfx {} takenVars) p
+      (cfgCmd := some (callElimCommand pfx typfx {} takenVars)))
+
+/-- The names under and apart from which the call elimination phase draws its names in `p`, as
+    `callElim' p (chosenPrefix p) (chosenTyPrefix p)` does: the prefix of the temporaries, the
+    prefix of the opaque types, the opaque type names to avoid (none, since no name of `p` starts
+    with that prefix) and the labels to avoid (`takenLabels`). -/
+def phaseNames (p : Program) : String × String × Std.HashSet String × Std.HashSet String :=
+  let names := p.internalNames
+  (Strata.Name.freshPrefix names callElimPrefix, Strata.Name.freshPrefix names callElimTyPrefix,
+    {}, ({} : Std.HashSet String).insertMany (namesWithPrefix names callElimPrefix).toList)
 
 end CallElim
 
 end Core
 
 -- NB: workaround for the fact that Core is both a module and a dialect.
-def coreCallElimCmd := Core.CallElim.callElimCmd
+def coreCallElimCmd :=
+  Core.CallElim.callElimCmd Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
 
 end -- public section

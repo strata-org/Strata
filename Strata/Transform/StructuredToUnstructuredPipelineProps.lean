@@ -66,6 +66,7 @@ theorem nondetElim_establishes_hoistPre (params : InitEnvWFParams) :
   subst out
   obtain ⟨⟨hnc, hlhni, hnml, huniq, hcov, hlabels⟩, ρ, hwf⟩ := hpre
   have hnogen := hwf.toBlockInitEnvWF.nondetElim_notDefinedOrModified
+    (gb := Imperative.NondetElim.basePrefix)
     (fun p hp => by simp [InitEnvWFParams.extend, hp])
   obtain ⟨bs, hproj, hemb⟩ := Core.noCalls_projectStmts hnc
   have hout : Imperative.Block.nondetElim ss =

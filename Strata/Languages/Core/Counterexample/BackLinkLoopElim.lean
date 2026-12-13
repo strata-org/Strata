@@ -65,8 +65,10 @@ open _root_.Lambda Imperative
 
 public section
 
-/-- Label prefix of the arbitrary-iteration block of an eliminated loop. -/
-def loopElimArbitraryIterPrefix : String := s!"{loopElimBlockPrefix}arbitrary_iter_facts_"
+/-- Label prefix of the arbitrary-iteration block of an eliminated loop, under the label prefix
+    `lp` of the pass. -/
+def loopElimArbitraryIterPrefix (lp : String) : String :=
+  s!"{loopElimBlockPrefix lp}arbitrary_iter_facts_"
 
 /-- The source loop of each eliminated loop, keyed by the label of its
     arbitrary-iteration block. -/
@@ -81,28 +83,30 @@ mutual
 
 /-- Walk a source statement and the statement the pass put in its place, recording each
     eliminated loop (a source `loop` whose image is an `if` headed by an
-    arbitrary-iteration block) and recursing into its body. -/
-def loopOriginsStmt : Statement → Statement → LoopOrigins
+    arbitrary-iteration block under the label prefix `lp`) and recursing into its body. -/
+def loopOriginsStmt (lp : String) : Statement → Statement → LoopOrigins
   | .loop guard measure invariants body md, .ite _ (.block label inner _ :: _) [] _ =>
-    if label.startsWith loopElimArbitraryIterPrefix then
+    if label.startsWith (loopElimArbitraryIterPrefix lp) then
       (label, .loop guard measure invariants body md) ::
-        loopOriginsStmts body (inner.drop (loopElimBodyOffset guard))
+        loopOriginsStmts lp body (inner.drop (loopElimBodyOffset guard))
     else []
-  | .block _ body _, .block _ body' _ => loopOriginsStmts body body'
+  | .block _ body _, .block _ body' _ => loopOriginsStmts lp body body'
   | .ite _ thenB elseB _, .ite _ thenB' elseB' _ =>
-    loopOriginsStmts thenB thenB' ++ loopOriginsStmts elseB elseB'
+    loopOriginsStmts lp thenB thenB' ++ loopOriginsStmts lp elseB elseB'
   | _, _ => []
 
 /-- Walk two statement lists in parallel (`loopOriginsStmt` position by position). -/
-def loopOriginsStmts : List Statement → List Statement → LoopOrigins
-  | s :: rest, s' :: rest' => loopOriginsStmt s s' ++ loopOriginsStmts rest rest'
+def loopOriginsStmts (lp : String) : List Statement → List Statement → LoopOrigins
+  | s :: rest, s' :: rest' => loopOriginsStmt lp s s' ++ loopOriginsStmts lp rest rest'
   | _, _ => []
 
 end
 
 /-- The loop origins of a whole program: every structured procedure of the phase's
-    `input`, walked in parallel with the same-named procedure of its `output`. -/
+    `input`, walked in parallel with the same-named procedure of its `output`, under the label
+    prefix the phase chose for `input` (`LoopElim.chosenPrefix`). -/
 def loopOriginsProgram (input output : Program) : LoopOrigins :=
+  let lp := LoopElim.chosenPrefix input
   input.decls.flatMap fun declaration =>
     match declaration with
     | .proc procedure _ =>
@@ -118,25 +122,25 @@ def loopOriginsProgram (input output : Program) : LoopOrigins :=
             else none
           | _ => none
         match body'? with
-        | some body' => loopOriginsStmts body body'
+        | some body' => loopOriginsStmts lp body body'
         | none => []
       | .cfg _ _ | .abstract => []
     | _ => []
 
 /-! ## Mapping a downstream configuration upstream (`unloopElimConfig`) -/
 
-/-- A statement the pass introduced inside an expansion: a block it labelled
-    (`$__loopElim_…`) or an assumption it labelled (`$__loopElimAssume_…`). -/
-def isLoopElimInternal (s : Statement) : Bool :=
+/-- A statement the pass introduced inside an expansion: a block it labelled under the label
+    prefix `lp` (`<lp>_…`) or an assumption it labelled (`$__loopElimAssume_…`). -/
+def isLoopElimInternal (lp : String) (s : Statement) : Bool :=
   match s with
-  | .block label _ _ => label.startsWith loopElimBlockPrefix
+  | .block label _ _ => label.startsWith (loopElimBlockPrefix lp)
   | .cmd (.cmd (.assume label _ _)) => label.startsWith loopElimAssumePrefix
   | _ => false
 
 /-- Whether the statement list starts with a statement the pass introduced. -/
-def headIsLoopElimInternal (ss : List Statement) : Bool :=
+def headIsLoopElimInternal (lp : String) (ss : List Statement) : Bool :=
   match ss with
-  | s :: _ => isLoopElimInternal s
+  | s :: _ => isLoopElimInternal lp s
   | [] => false
 
 mutual
@@ -174,35 +178,35 @@ end
       continued by the loop itself.
     * A position at a statement the pass introduced (a havoc block, a guard assumption,
       the start of the expansion's `then` branch) has no upstream counterpart: `none`. -/
-def unloopElimConfig (origins : LoopOrigins) :
+def unloopElimConfig (lp : String) (origins : LoopOrigins) :
     IConfig Expression Command → Option (IConfig Expression Command)
   | .stmt s env =>
-    if isLoopElimInternal s then none else some (.stmt (unloopStmt origins s) env)
+    if isLoopElimInternal lp s then none else some (.stmt (unloopStmt origins s) env)
   | .stmts ss env =>
-    if headIsLoopElimInternal ss then none else some (.stmts (unloopStmts origins ss) env)
+    if headIsLoopElimInternal lp ss then none else some (.stmts (unloopStmts origins ss) env)
   | .terminal env => some (.terminal env)
   | .exiting label env => some (.exiting label env)
   | .seq (.terminal env) rest =>
-    if headIsLoopElimInternal rest then none
+    if headIsLoopElimInternal lp rest then none
     else some (.seq (.terminal env) (unloopStmts origins rest))
   | .seq inner rest =>
-    (unloopElimConfig origins inner).map fun inner' => .seq inner' (unloopStmts origins rest)
-  | .seqs inner k => (unloopElimConfig origins inner).map fun inner' => .seqs inner' k
+    (unloopElimConfig lp origins inner).map fun inner' => .seq inner' (unloopStmts origins rest)
+  | .seqs inner k => (unloopElimConfig lp origins inner).map fun inner' => .seqs inner' k
   | .block none fr (.seq (.block (some label) fr' iter) thenRest) =>
     match origins.lookup label with
     | some loop =>
-      (unloopElimConfig origins iter).map fun iter' =>
+      (unloopElimConfig lp origins iter).map fun iter' =>
         .seq (.block none { fr' with defined := none } iter') [loop]
     | none =>
-      (unloopElimConfig origins (.seq (.block (some label) fr' iter) thenRest)).map
+      (unloopElimConfig lp origins (.seq (.block (some label) fr' iter) thenRest)).map
         fun inner' => .block none { fr with defined := none } inner'
   | .block label fr inner =>
     match label with
     | some l =>
-      if l.startsWith loopElimBlockPrefix then none
-      else (unloopElimConfig origins inner).map fun inner' =>
+      if l.startsWith (loopElimBlockPrefix lp) then none
+      else (unloopElimConfig lp origins inner).map fun inner' =>
         .block label { fr with defined := none } inner'
-    | none => (unloopElimConfig origins inner).map fun inner' =>
+    | none => (unloopElimConfig lp origins inner).map fun inner' =>
         .block label { fr with defined := none } inner'
 
 /-! ### Expansion-free statements -/

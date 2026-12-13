@@ -58,10 +58,10 @@ end
     when its statement list is expansion-free (no `if` headed by a block whose label the
     origins record, at any depth) and does not start with a block or assumption the pass
     introduced. -/
-theorem unloopElimConfig_stmts_of_free (origins : LoopOrigins) (ss : List Statement)
+theorem unloopElimConfig_stmts_of_free (lp : String) (origins : LoopOrigins) (ss : List Statement)
     (env : IEnv Expression) (hfree : loopExpansionFreeStmts origins ss)
-    (hhead : headIsLoopElimInternal ss = false) :
-    unloopElimConfig origins (.stmts ss env) = some (.stmts ss env) := by
+    (hhead : headIsLoopElimInternal lp ss = false) :
+    unloopElimConfig lp origins (.stmts ss env) = some (.stmts ss env) := by
   grind [unloopElimConfig, unloopStmts_of_free]
 
 /-! ## The top-level downstream start -/
@@ -109,10 +109,10 @@ end
     eliminated loop replaced by its expansion) not starting with a statement the pass
     introduced, maps to the top of the source unit `.stmts st env` (the pass introduces no
     variables, so the environment is unchanged). -/
-theorem unloopElimConfig_top (origins : LoopOrigins) (st st' : List Statement)
+theorem unloopElimConfig_top (lp : String) (origins : LoopOrigins) (st st' : List Statement)
     (env : IEnv Expression) (himg : LoopElimImageStmts origins st st')
-    (hhead : headIsLoopElimInternal st' = false) :
-    unloopElimConfig origins (.stmts st' env) = some (.stmts st env) := by
+    (hhead : headIsLoopElimInternal lp st' = false) :
+    unloopElimConfig lp origins (.stmts st' env) = some (.stmts st env) := by
   grind [unloopElimConfig, unloopStmts_of_image]
 
 end -- public section

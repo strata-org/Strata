@@ -255,11 +255,10 @@ def CfgThenStructured : Core.Program := translate CfgThenStructuredSrc
 
 /-! ## A program variable named like a temporary
 
-The pass draws its temporaries with `CoreGenState.genAvoiding`, which skips a name of the
-program: here the parameter `$__callElimTmp_arg_0`, so the argument's temporary is
-`$__callElimTmp_arg_1`. The generator still logs the skipped draw (`passGeneratedNames`); the
-extractor records only the names the pass used, so the call-elimination back-link keeps
-`$__callElimTmp_arg_0` in a lifted store (`RStore.dropVars`). -/
+The parameter `$__callElimTmp_arg_0` starts with call elimination's base prefix `$__callElim`, so
+the pass names its temporaries under the fresh prefix `$__callElim_` (`chosenPrefix`): the
+argument's temporary is `$__callElim_Tmp_arg_0`. The extractor records the same names, so the
+call-elimination back-link keeps `$__callElimTmp_arg_0` in a lifted store (`RStore.dropVars`). -/
 
 /-- A procedure whose parameter is named like the pass's first argument temporary. -/
 def ClashSrc :=
@@ -283,26 +282,24 @@ procedure P($__callElimTmp_arg_0 : int, out y : int) {
 def Clash : Core.Program := translate ClashSrc
 
 #guard passGeneratedNames Clash ==
-  ["$__callElimTmp_arg_0", "$__callElimTmp_arg_1", "$__callElimTmp_y_2",
-   "$__callElimAssume_inc_post_3"]
-#guard extractorFreshNames Clash ==
-  ["$__callElimTmp_arg_1", "$__callElimTmp_y_2", "$__callElimAssume_inc_post_3"]
+  ["$__callElim_Tmp_arg_0", "$__callElim_Tmp_y_1", "$__callElimAssume_inc_post_2"]
+#guard extractorFreshNames Clash == passGeneratedNames Clash
 
-/-- Whether a store binding `$__callElimTmp_arg_0` and `$__callElimTmp_arg_1` keeps each of them
+/-- Whether a store binding `$__callElimTmp_arg_0` and `$__callElim_Tmp_arg_0` keeps each of them
     once the fresh variables the extractor records for `Clash` are dropped (`RStore.dropVars`). -/
 def clashStoreKept : Bool × Bool :=
   match (runWith Clash callElimOrigin' CoreTransformState.emp).1 with
   | .ok origins =>
     let σ : Imperative.RStore Expression := fun (x : Expression.Ident) =>
-      if x.name == "$__callElimTmp_arg_0" || x.name == "$__callElimTmp_arg_1" then
+      if x.name == "$__callElimTmp_arg_0" || x.name == "$__callElim_Tmp_arg_0" then
         some Imperative.HasBool.tt
       else none
     let σ' := Imperative.RStore.dropVars (callElimFreshVars origins) σ
-    ((σ' ⟨"$__callElimTmp_arg_0", ()⟩).isSome, (σ' ⟨"$__callElimTmp_arg_1", ()⟩).isSome)
+    ((σ' ⟨"$__callElimTmp_arg_0", ()⟩).isSome, (σ' ⟨"$__callElim_Tmp_arg_0", ()⟩).isSome)
   | .error _ => (false, true)
 
--- The program's `$__callElimTmp_arg_0` survives; the pass's temporary `$__callElimTmp_arg_1` is
--- dropped.
+-- The program's `$__callElimTmp_arg_0` survives; the pass's temporary `$__callElim_Tmp_arg_0`
+-- is dropped.
 #guard clashStoreKept == (true, false)
 
 /-! ## A program variable named like a generated label

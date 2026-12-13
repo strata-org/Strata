@@ -193,7 +193,8 @@ private def ndUnit' : List Statement := Block.nondetElim ndUnit
 private def envX : IEnv Expression :=
   .ofStore (fun n => if n == id "x" then some (int 2) else none) Core.Factory
 
-private def ndLink := exactBackLink "nondetElim" (nondetElimCert 0 piUp piUp)
+private def ndLink :=
+  exactBackLink "nondetElim" (nondetElimCert Imperative.NondetElim.basePrefix 0 piUp piUp)
 
 /-- `enforcedGenuineAt` for the target `tgt2`. -/
 private def enforcedGenuine2 := enforcedGenuineAt tgt2
@@ -205,7 +206,7 @@ private def enforcedGenuine2 := enforcedGenuineAt tgt2
     s == .cmd (.cmd (.init (id "$__ndelim_ite$_0") (.forAll [] .bool) .nondet md)) &&
       g =ₘ .fvar default (id "$__ndelim_ite$_0") (some .bool) && a == assertTgt2 && m == md
   | _ => false
-#guard ndListB ndUnit' ndUnit
+#guard ndListB Imperative.NondetElim.basePrefix ndUnit' ndUnit
 
 private def ndTop : CexA Expression Command :=
   { cfg := .stmts ndUnit' envX, oracle := [HasBool.tt (P := Expression)] }
@@ -237,12 +238,13 @@ private def ndOutGaps : BackLinkOutcome Expression Command :=
 
 -- The syntactic inverse reads a fresh guard's `init` and `if` back as `if *`; on the same shape
 -- with a user variable `b` it is the identity, which `ndListB` accepts.
-#guard undoNdL ndUnit' == ndUnit
+#guard undoNdL Imperative.NondetElim.basePrefix ndUnit' == ndUnit
 private def userInitIf : List Statement :=
   [.cmd (.cmd (.init (id "b") (.forAll [] .bool) .nondet md)),
    .ite (.det (.fvar default (id "b") (some .bool))) [assertTgt2] [] md]
-#guard undoNdL userInitIf == userInitIf
-#guard ndListB userInitIf (undoNdL userInitIf)
+#guard undoNdL Imperative.NondetElim.basePrefix userInitIf == userInitIf
+#guard ndListB Imperative.NondetElim.basePrefix userInitIf
+  (undoNdL Imperative.NondetElim.basePrefix userInitIf)
 
 -- A non-top claim whose statement list holds a rewritten pair: the unit `assume pre; ite * …`
 -- and the claim at the downstream tail `init …; ite (…) …`, translated by the inverse.
@@ -432,7 +434,8 @@ private def mFree : List Statement :=
   | .ok (_, p) => bodyOf p
   | .error _ => []
 private def mLoopElimOut : BackLinkOutcome Expression Command :=
-  (loopElimBackLink piUp tgtM (loopOriginsStmts mUnit' mFree)).lift mUnit'
+  (loopElimBackLink piUp tgtM loopElimPrefix
+    (loopOriginsStmts loopElimPrefix mUnit' mFree)).lift mUnit'
     ⟨[], some ({ cfg := .stmts mFree envEmpty, oracle := [int 2] }, replayFuelGuess)⟩
 #guard summary mLoopElimOut == ([], some (some mUnit', replayFuelGuess, []))
 #guard summary (mLink.lift mUnit mLoopElimOut) == ([], some (some mUnit, replayFuelGuess, []))

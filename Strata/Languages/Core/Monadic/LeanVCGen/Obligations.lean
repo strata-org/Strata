@@ -181,10 +181,11 @@ partial def tagLoops : List Core.Statement → StateM Nat (List Core.Statement)
     return s' :: (← tagLoops ss)
 
 /-- `Core.insertInvariantAsserts` on a statement, with the loop it returns marked by
-`loopNumField` with the loop number it drew, the last name generated. -/
-def numberLoop (taken : Std.HashSet String) (s : Core.Statement) :
+`loopNumField` with the loop number it drew, the last name generated. Its measure snapshots are
+named under `mp`. -/
+def numberLoop (mp : String) (taken : Std.HashSet String) (s : Core.Statement) :
     Core.Transform.CoreTransformM (Option (List Core.Statement)) := do
-  match ← _root_.Core.insertInvariantAsserts taken s with
+  match ← _root_.Core.insertInvariantAsserts mp taken s with
   | none => return none
   | some out =>
     let some num := (← get).genState.generated.head?
@@ -243,10 +244,12 @@ partial def tagCalls : List Core.Statement → StateM Nat (List Core.Statement)
 /-- `Core.CallElim.callElimCmd` on a statement, with each `assert` and `assume` command it
 returns for a call marked by `callTagField` marked by `callOutField` with the call's position and
 by `callLabelField` with its own label. The marks are metadata only: the names drawn from the
-counter are those `callElimCmd` draws. -/
-def recordCallElim (taken takenVars : Std.HashSet String) (vt : Core.TypeSpec.TypeScopes)
-    (s : Core.Statement) : Core.Transform.CoreTransformM (Option (List Core.Statement)) := do
-  let out ← Core.CallElim.callElimCmd taken takenVars vt s
+counter are those `callElimCmd` draws, under the temporaries' prefix `pfx` and the opaque
+types' prefix `typfx`. -/
+def recordCallElim (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : Core.TypeSpec.TypeScopes) (s : Core.Statement) :
+    Core.Transform.CoreTransformM (Option (List Core.Statement)) := do
+  let out ← Core.CallElim.callElimCmd pfx typfx taken takenVars vt s
   let some { value := .msg k, .. } := match s with
       | .cmd (.call _ _ _ md) => md.findElem callTagField
       | _ => none
@@ -257,6 +260,29 @@ def recordCallElim (taken takenVars : Std.HashSet String) (vt : Core.TypeSpec.Ty
     | .cmd (.cmd (.assert l e md)) => .cmd (.cmd (.assert l e (mark l md)))
     | .cmd (.cmd (.assume l e md)) => .cmd (.cmd (.assume l e (mark l md)))
     | t => t)
+
+/-- The names among `ns`, a list `ok` rejects, that `ok` accepts alone, found by bisection. A list
+of a single name is dropped, and a list of at most 8 names is checked one name at a time. A longer
+list is split in halves: a half `ok` accepts is kept whole, and a half `ok` rejects is searched in
+the same way. When `ok` accepts a list exactly when it accepts each of its names alone, the result
+is `ns.filter (ok [·])`, and `m` rejected names among `n` cost about `2·m·log2 (n / m)` checks plus
+at most 8 for each rejected name. -/
+def bisectAccepted (ok : List String → Bool) (ns : List String) : List String :=
+  if _ : ns.length < 2 then []
+  else if ns.length ≤ 8 then ns.filter fun n => ok [n]
+  else
+    let l := ns.take (ns.length / 2)
+    let r := ns.drop (ns.length / 2)
+    match ok l, ok r with
+    | true, true => ns
+    | true, false => l ++ bisectAccepted ok r
+    | false, true => bisectAccepted ok l ++ r
+    | false, false => bisectAccepted ok l ++ bisectAccepted ok r
+termination_by ns.length
+decreasing_by
+  all_goals first
+    | (simp only [List.length_drop]; omega)
+    | (simp only [List.length_take]; omega)
 
 /-- The names the default SMT pipeline verifying some procedures draws for the obligations of a
 program (`smtNames`). -/
@@ -277,8 +303,15 @@ structure SmtNames where
 
 /-- The names the default SMT pipeline verifying the procedures `procs` (all when `none`) draws
 for the obligations of `p` (`SmtNames`). The loops that carry invariants or a measure are tagged
-(`tagLoops`), the calls of structured bodies are tagged (`tagCalls`), and every CFG body is emptied
-(a CFG body has no loop, and no SMT pipeline accepts one). The program then goes through the
+(`tagLoops`), and the calls of structured bodies are tagged (`tagCalls`). The pipeline is that of
+`--vcgen wp`, and that of `--vcgen symexec` when `p` has a CFG body: `--vcgen wp` refuses a CFG
+body of a procedure it keeps, and `--vcgen symexec` keeps it, and its call elimination draws names
+in it, which moves the numbers the loops are given after it. When these phases fail on the
+program, every CFG body is replaced by an empty body if the phases of `--vcgen symexec` fail on
+the program with every CFG body empty, and otherwise a CFG body on which they fail, run on the
+program with every other CFG body empty, is replaced by an empty body (`bisectAccepted`), so that
+the names of the other procedures are computed; the names `callElim` would draw in an emptied body
+are not drawn. The program then goes through the
 phases that pipeline (`Core.transformPipelinePhases` with `procs`) runs before
 `insertLoopInvariantAsserts`, with `recordCallElim` in place of `Core.CallElim.callElimCmd` in
 `callElim`, and then through `Core.insertLoopInvariantAsserts`'s own fixed-point iteration with
@@ -302,45 +335,65 @@ def smtNames (p : Core.Program) (procs : Option (List String) := none) :
           let (ss, calls) := (tagCalls ss).run calls
           set (stop, calls)
           pure (.structured ss o)
-        | .cfg _ o => pure (.structured [] o)
+        | .cfg g o => pure (.cfg g o)
         | .abstract => pure .abstract
       return (.proc { proc with body } md, some (proc.header.name.name, start, (← get).1))
     | d => pure (d, none)).run (0, 0)
-  let tagged : Core.Program := { decls := marked.map (·.1) }
-  let options := { Core.VerifyOptions.quiet with proceduresToVerify := procs }
-  let prefixPhases := (Core.transformPipelinePhases options).takeWhile
-    (·.phase.name != Core.insertLoopInvariantAssertsPipelinePhase.phase.name)
   let callElimName := Core.callElimPipelinePhase.phase.name
-  let run (q : Core.Program) : Core.Transform.CoreTransformM Core.Program := do
+  let run (symexec : Bool) (q : Core.Program) : Core.Transform.CoreTransformM Core.Program := do
+    -- `--vcgen wp` refuses a CFG body; `--vcgen symexec` keeps it and rewrites its calls.
+    let hasCfg := symexec || q.decls.any fun d => d.getProc?.any (·.body matches .cfg _ _)
+    let options := { Core.VerifyOptions.quiet with
+      proceduresToVerify := procs, vcgen := if hasCfg then .symexec default else .wp }
+    let prefixPhases := (Core.transformPipelinePhases options).takeWhile
+      (·.phase.name != Core.insertLoopInvariantAssertsPipelinePhase.phase.name)
     let q ← prefixPhases.foldlM (fun q ph => do
       if ph.phase.name == callElimName then
-        return (← Core.Transform.withClaimedPrefixes "callElim"
-          [Core.CallElim.callElimTyPrefix, Core.CallElim.callElimPrefix] q
-          (fun free =>
-            let taken := q.takenWithPrefix (!free) Core.CallElim.callElimTyPrefix
-            let takenVars := (if free then {}
-              else q.varNames.insertMany (q.declaredNames ++ q.funcNames)).insertMany
-                (Core.CallElim.takenLabels q)
-            Core.Transform.declareGeneratedTypes Core.CallElim.callElimTyPrefix taken
-              (Core.Transform.runProgramTyped (recordCallElim taken takenVars) q
-                (cfgCmd := some (Core.CallElim.callElimCommand taken takenVars))))
+        let (pfx, typfx, taken, takenVars) := Core.CallElim.phaseNames q
+        return (← Core.Transform.withClaimedPrefixes "callElim" [] q
+          (fun _ => Core.Transform.declareGeneratedTypes typfx taken
+            (Core.Transform.runProgramTyped (recordCallElim pfx typfx taken takenVars) q
+              (cfgCmd := some (Core.CallElim.callElimCommand pfx typfx taken takenVars))))
           (recorded := fun changed out =>
             (if changed then [Core.CallElim.callElimPrefix] else []) ++
-            (if Core.Transform.declaresWithPrefix out Core.CallElim.callElimTyPrefix then
-              [Core.CallElim.callElimTyPrefix] else []))).2
+            (if Core.Transform.declaresWithPrefix out typfx then [typfx] else []))).2
       else return (← ph.transform q).2) q
-    -- The CFG bodies of `p` of the procedures `q` keeps, which `q` has emptied.
+    -- The CFG bodies of `p` of the procedures `q` keeps, among them those `q` has emptied.
     let cfgs : Core.Program := { decls := p.decls.filter fun d => d.getProc?.any fun proc =>
       (proc.body matches .cfg _ _) && (q.findProcByString? proc.header.name.name).isSome }
-    return (← Core.Transform.withClaimedPrefixes "insertLoopInvariantAsserts"
-      [Imperative.InsertLoopInvAsserts.measurePrefix] q fun free =>
+    return (← Core.Transform.withClaimedPrefixes "insertLoopInvariantAsserts" [] q fun _ =>
+        let names := q.internalNames
+        let mp := Strata.Name.freshPrefix names Imperative.InsertLoopInvAsserts.measurePrefix
         Core.Transform.runProgramUntil
-          (numberLoop ((if free then {} else Core.InsertLoopInvAsserts.takenLoopNums q)
-            |>.insertMany (Core.InsertLoopInvAsserts.labelLoopNums q)
-            |>.insertMany (Core.InsertLoopInvAsserts.labelLoopNums cfgs))) q).2
-  let out ← Core.Transform.run tagged run
-    { Core.Transform.CoreTransformState.emp with
-      factory := Core.Factory, currentProgram := some tagged }
+          (numberLoop mp ((Core.InsertLoopInvAsserts.avoidedLoopNums names mp q).insertMany
+            (Core.InsertLoopInvAsserts.labelLoopNums cfgs))) q
+          (cfgCmd := some fun _ => pure none)).2
+  let exec (q : Core.Program) (symexec := false) := Core.Transform.run q (run symexec)
+    { Core.Transform.CoreTransformState.emp with factory := Core.Factory, currentProgram := some q }
+  -- The tagged program with the CFG bodies of the procedures not named by `keep` emptied.
+  let withCfgs (keep : String → Bool) : Core.Program :=
+    { decls := marked.map fun
+      | (.proc proc md, _) => match proc.body with
+        | .cfg _ o =>
+          if keep proc.header.name.name then .proc proc md
+          else .proc { proc with body := .structured [] o } md
+        | _ => .proc proc md
+      | (d, _) => d }
+  -- When the phases fail on the program and the phases of `--vcgen symexec` accept the program
+  -- with every CFG body emptied, the CFG procedures whose body they accept next to the structured
+  -- bodies alone keep it, found by bisection over the CFG procedures. When those phases reject the
+  -- program with every CFG body emptied, no CFG body is the cause, and every CFG body is emptied.
+  let (tagged, out) ← match exec (withCfgs fun _ => true) with
+    | .ok out => pure (withCfgs fun _ => true, out)
+    | .error _ =>
+      let empty := withCfgs fun _ => false
+      if !((exec empty (symexec := true)) matches .ok _) then pure (empty, ← exec empty) else
+      let cfgProcs := p.decls.filterMap fun d => d.getProc?.bind fun proc =>
+        if proc.body matches .cfg _ _ then some proc.header.name.name else none
+      let ok (ns : List String) := (exec (withCfgs ns.contains)) matches .ok _
+      let accepted := bisectAccepted ok cfgProcs
+      let tagged := withCfgs accepted.contains
+      pure (tagged, ← exec tagged)
   let kept := out.decls.filterMap fun d => d.getProc?.map (·.header.name.name)
   -- Whether the loop tagged `k` is in a procedure the pipeline keeps.
   let isKept (k : Nat) := marked.any fun
@@ -648,8 +701,10 @@ the SMT pipeline verifying `ps` (`Core.transformPipelinePhases`), so that the na
 generate are the same; the lemmas are those that pipeline keeps (its last `filterProcedures`,
 after `callElim`): the lemmas that a procedure or a function named in `ps` lists in its
 `lemmas`. When the filter, `termCheck` or `precondElim` fails, or `smtNames` does, one undecided
-goal reports the failure, so that its obligations are not silently missing. -/
-def obligationGoals (p : Core.Program) (procs? : Option (List String) := none) : List Goal :=
+goal reports the failure, so that its obligations are not silently missing. The names are
+`names`, which `obligationGoals` computes (`smtNames`). -/
+def obligationGoalsWith (p : Core.Program) (procs? : Option (List String))
+    (names : Except Strata.Message SmtNames) : List Goal :=
   let procs := p.decls.filterMap Core.Decl.getProc?
   let undecided (owner l : String) (e : Core.Expression.Expr) (md : MetaData Core.Expression)
       (prop : PropertyType) (why : String) : Goal :=
@@ -676,7 +731,7 @@ def obligationGoals (p : Core.Program) (procs? : Option (List String) := none) :
     covers ++ [undecided "" "precondElim" (.boolConst default true) #[] .assert
       s!"the termination and precondition obligations could not be computed: {e.message}"]
   | .ok (filtered, term, pre) =>
-  match smtNames p procs? with
+  match names with
   | .error e =>
     covers ++ [undecided "" "smtNames" (.boolConst default true) #[] .assert
       s!"the loop invariant, measure and call obligations could not be computed: {e.message}"]
@@ -736,6 +791,10 @@ def obligationGoals (p : Core.Program) (procs? : Option (List String) := none) :
           else "the Lean verification modes do not prove lemmas"))
       | _ => none
     covers ++ inserted ++ callExtras ++ measureGoals ++ lemmas
+
+/-- `obligationGoalsWith` at the names of `smtNames p procs?`. -/
+def obligationGoals (p : Core.Program) (procs? : Option (List String) := none) : List Goal :=
+  obligationGoalsWith p procs? (smtNames p procs?)
 
 end -- public section
 

@@ -54,7 +54,8 @@ namespace Strata.HoareAfterCallElimPolyTest
 open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
   procOf bodyOf testParams Pinned intLTy post_of_eq)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton contractEmbeddable_of_int_formals calleeNamesNotReserved_testParams
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton contractEmbeddable_of_int_formals
+  calleeNamesNotReserved_testParams
   axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre)
 
 private def pgm : Program :=
@@ -224,7 +225,9 @@ private theorem id_meets_contract :
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -395,8 +398,8 @@ private theorem src_triple :
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact id_meets_contract)
     ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    -- No formal of `Id` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton id_find (by decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.

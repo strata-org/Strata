@@ -26,6 +26,8 @@ the names are pairwise distinct.
 `freshNames_not_mem`, `freshNames_nodup`, `freshNames_length` and `freshNames_prefix` state
 that `freshNames` picks one distinct name per base, outside `taken`, starting with its base.
 `startsWith_internalPrefixOf` proves that an internal name starts with the prefix recorded for it.
+`freshPrefix_prefix` and `freshPrefix_free` prove that `freshPrefix names base` starts with
+`base` and that no name of `names` starts with it.
 -/
 
 public section
@@ -225,6 +227,43 @@ theorem freshNameBy_not_taken (taken : String → Bool) (fuel : Nat) (base : Str
     taken (freshNameBy taken fuel base) = false :=
   firstUntaken_not_taken taken _ (freshNameBy_cand_inj base) l hl (fuel + 1)
     (Nat.lt_succ_of_le hfuel) 0
+
+/-- Every name of `names` is at most as long as the longest (`maxLength`). -/
+private theorem length_le_maxLength {names : List String} {n : String} (h : n ∈ names) :
+    n.length ≤ maxLength names := by
+  induction names with
+  | nil => cases h
+  | cons a N ih =>
+    rcases List.mem_cons.1 h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
+
+/-- The prefix `freshPrefix` chooses starts with its base. -/
+theorem freshPrefix_prefix (names : List String) (base : String) :
+    (freshPrefix names base).startsWith base = true := by
+  obtain ⟨j, -, hj⟩ := firstUntaken_eq_cand (fun q => (names.filter (·.startsWith base)).any
+    (·.startsWith q)) (fun k => base ++ String.ofList (List.replicate k '_'))
+    (maxLength (names.filter (·.startsWith base)) + 1) 0
+  simp only [freshPrefix, hj, String.startsWith_append_self]
+
+/-- **No name of `names` starts with the prefix `freshPrefix` chooses apart from them.** -/
+theorem freshPrefix_free {names : List String} {base n : String} (hn : n ∈ names) :
+    n.startsWith (freshPrefix names base) = false := by
+  cases hb : n.startsWith base with
+  | false => exact String.startsWith_false_of_prefix (freshPrefix_prefix names base) hb
+  | true =>
+    have hc : n ∈ names.filter (·.startsWith base) := List.mem_filter.2 ⟨hn, hb⟩
+    simp only [freshPrefix]
+    rcases firstUntaken_cases (fun q => (names.filter (·.startsWith base)).any (·.startsWith q))
+      (fun k => base ++ String.ofList (List.replicate k '_'))
+      (maxLength (names.filter (·.startsWith base)) + 1) 0 with h | h
+    · simp only [List.any_eq_false, Bool.not_eq_true] at h
+      exact h n hc
+    · obtain ⟨m, hm, hms⟩ := List.any_eq_true.1 (h _ (Nat.le_refl _))
+      have h1 := String.length_le_of_startsWith hms
+      have h2 := length_le_maxLength hm
+      simp only [String.length_append, String.length_ofList, List.length_replicate] at h1
+      omega
 
 /-- `freshNameBy` extends its base. -/
 theorem freshNameBy_prefix (taken : String → Bool) (fuel : Nat) (base : String) :

@@ -15,6 +15,7 @@ import Strata.Languages.Core.Typing.Props.ProgramTypeProps
 public import Strata.Transform.LoopElimCoreProps
 public import Strata.Transform.CoreSpecification
 import Strata.Languages.Core.ProgramProps
+import Strata.Languages.Core.NameSetsProps
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.Logic.ContractToHoareTripleProps
@@ -177,11 +178,11 @@ theorem triple (params : InitEnvWFParams) {ss ss' : Statements}
 
 /-! ## The Core pass, `Core.loopElim`
 
-When `Core.loopElim p` succeeds with `p'` from a state whose generator state is well formed, each
-procedure of `p` with a structured body `ss` has, at its position in `p'`, a body `ss'`, and the
-results above hold for `ss` and `ss'` from every entry satisfying the gate at `params`, with no
-label prefix reserved: the pass rejects a loop body exiting to a label starting with
-`Core.loopElimPrefix`. They hold whichever loop numbers `taken` the pass avoids.
+When `Core.loopElim p taken lp` succeeds with `p'` from a state whose generator state is well
+formed, each procedure of `p` with a structured body `ss` has, at its position in `p'`, a body
+`ss'`, and the results above hold for `ss` and `ss'` from every entry satisfying the gate at
+`params`, with no label prefix reserved: the pass rejects a loop body exiting to a label starting
+with `lp`. They hold whichever loop numbers `taken` the pass avoids.
 
 The well-formed generator is needed only because the relation these results go through records
 the loop numbers (`LoopElim.BlockRelSome`), which typing needs: a well-formed generator never
@@ -190,6 +191,7 @@ whose generator is well formed (`CoreGenState.wf_emp`); that each phase keeps it
 stated so far only by `Specification.PhasePreservesWellTypedWhen`, for the phases it covers. -/
 
 variable {taken : Std.HashSet String}
+variable {lp : String}
 
 /-- **The Core pass over-approximates the traces of each procedure body.** When `Core.loopElim p`
     succeeds with `p'` from a state whose generator state is well formed, a procedure of `p` with a
@@ -198,7 +200,7 @@ variable {taken : Std.HashSet String}
     `BlockInitEnvWF` at `params`. -/
 theorem overapproximatesTraces_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : loopElim p taken σ = (.ok (c, p'), σ'))
+    (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -226,7 +228,7 @@ theorem overapproximatesTraces_coreProgram (params : InitEnvWFParams) {p p' : Pr
     `ss` is call-free, from every environment satisfying `BlockInitEnvWF` at `params`. -/
 theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : loopElim p taken σ = (.ok (c, p'), σ'))
+    (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
@@ -252,7 +254,7 @@ theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
     instance of a procedure. -/
 theorem triple_body_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : loopElim p taken σ = (.ok (c, p'), σ'))
+    (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     {opq : Bool} (hproc : p.decls[i]? = some (.proc proc md))
     (hbody : proc.body = .structured ss opq) (hnc : Statements.noCalls ss = Bool.true) :
@@ -285,7 +287,7 @@ theorem triple_body_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
     `BlockInitEnvWF params` is valid under `I`. -/
 theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : loopElim p taken σ = (.ok (c, p'), σ'))
+    (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
     (hnc : Statements.noCalls ss = Bool.true) :
@@ -305,31 +307,27 @@ theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Pro
 /-! ## The pipeline phase, `loopElimPipelinePhase` -/
 
 /-- **The loop-elimination phase keeps programs well typed** (`TypeSpec.ProgramWellTyped`), in
-    the same context, when no block label of a structured procedure body
-    starts with `Core.loopElimPrefix`. It ends with a well-formed generator state and the factory
-    it started with (`loopElimPipelinePhase_factory`), so the output is typed in `C`, whose
-    functions are that factory.
-
-    TODO: the premise on `loopElimPrefix` holds of every run, since the phase numbers loops apart
-    from the program's labels (`withClaimedPrefixes`, `LoopElim.takenLoopNums`); derive it from
-    the run instead of assuming it. -/
+    the same context. The generated blocks are labelled under a label prefix
+    (`LoopElim.chosenPrefix`) that no internal name of the input starts with, so no generated
+    label is a label of the input. It ends with a well-formed generator state and the factory it
+    started with (`loopElimPipelinePhase_factory`). -/
 theorem loopElimPipelinePhase_preservesWellTyped :
-    Specification.PhasePreservesWellTypedWhen (fun _ p =>
-      ∀ proc md ss opq, Decl.proc proc md ∈ p.decls → proc.body = .structured ss opq →
-        ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith loopElimPrefix = Bool.false)
-      loopElimPipelinePhase := by
-  intro C p s p' s' hwf hF hSC hKT hlab hwt hrun
+    Specification.PhasePreservesWellTypedWhen (fun _ _ => True) loopElimPipelinePhase := by
+  intro C p s p' s' hwf hF hSC hKT _ hwt hrun
   have hcore : ∀ (nm : String) (f : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some f →
       C.functions[nm]? = some f := fun nm f h => hSC ▸ hF.holdsCore nm f h
   have hfac := loopElimPipelinePhase_factory hwf hrun
-  obtain ⟨c, taken, σ, out, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
+  obtain ⟨c, σ, out, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   obtain ⟨hrel, -, hwf'⟩ := loopElim_declBodyRel_blockRelSome (hg ▸ hwf) hle
   refine ⟨?_, hwf', hfac ▸ hF⟩
   rw [hfac, ← hSC]
   refine TypeSpec.ProgramWellTyped.of_bodyRel hwt (hdecls ▸ hrel) (fun d hd => hd)
     fun C' proc md ss ss' opq hd hb ⟨D, hss⟩ hext htypes hcalls hp => ?_
   exact procWellTyped_of_blockRelSome htypes hcalls hb hss (hKT.trans hext.knownTypes)
-    (hext.functions _ _ (hcore _ _ coreFactory_boolNot)) (hlab proc md ss opq hd hb) hp
+    (hext.functions _ _ (hcore _ _ coreFactory_boolNot))
+    (fun l hl => Program.startsWith_freshPrefix_false loopElimPrefix_isInternal
+      (Program.mem_internalNames_of_body hd hb (.inr hl))) hp
+
 
 /-- **The loop-elimination phase carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`), at the same parameters: when a procedure
@@ -344,7 +342,7 @@ theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams)
       params params loopElimPipelinePhase := by
   intro C p s p' s' f hwf _ _ _ ⟨hpre, hncp⟩ _ hrun
   rw [loopElimPipelinePhase_factory hwf hrun]
-  obtain ⟨c, taken, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
+  obtain ⟨c, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   have hrel := loopElim_blockRel (hg ▸ hwf) hle
   rw [← hdecls] at hrel
   refine Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel hrel fun proc hf => ?_

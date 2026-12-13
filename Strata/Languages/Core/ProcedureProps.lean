@@ -87,7 +87,8 @@ Key results:
   `CallEntry.domIn_entryScope`: the frame binds only the callee's entry scope, whose members
   `Procedure.mem_entryScope_of_input`, `Procedure.mem_entryScope_of_output` and
   `Procedure.mkOld_mem_entryScope` name, and which depends only on the header
-  (`Procedure.entryScope_of_header_eq`, `Procedure.entryScope_eq_of_keys`).
+  (`Procedure.entryScope_of_header_eq`, `Procedure.entryScope_eq_of_keys`), and which an
+  instance of the procedure keeps (`Procedure.entryScope_of_instantiateTypes`).
 - `Procedure.Spec.updateCheckExprs_map` — replacing the expressions of checks by their images.
 -/
 
@@ -623,6 +624,17 @@ theorem Procedure.instantiateTypes_keys {proc inst : Procedure} {tys : List Expr
   · cases h
   obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
   exact ⟨ListMap.keys_map_values _ _, ListMap.keys_map_values _ _⟩
+
+/-- An instance of a procedure has the procedure's entry scope. -/
+theorem Procedure.entryScope_of_instantiateTypes {proc inst : Procedure}
+    {tys : List Expression.Ty} (h : proc.instantiateTypes tys = some inst) :
+    inst.entryScope = proc.entryScope := by
+  obtain ⟨hin, hout⟩ := Procedure.instantiateTypes_keys h
+  refine Procedure.entryScope_eq_of_keys hin hout ?_
+  have hk : ∀ q : Procedure, ListMap.keys q.header.getInoutParams =
+      (ListMap.keys q.header.inputs).filter fun x => (ListMap.keys q.header.outputs).contains x :=
+    fun q => Procedure.Header.keys_getInoutParams q.header
+  rw [hk, hk, hin, hout]
 
 /-- No parameter of an instance of a procedure is the `old` name of one of its input or in-out
     parameters when none of the procedure's is. -/

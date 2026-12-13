@@ -68,38 +68,42 @@ open Imperative
 
 public section
 
+variable {gb : String}
+
 /-! ## Fresh names and the relations -/
 
-/-- The names `nondetElim` introduces for nondeterministic `ite` guards. -/
-@[expose] def ndFresh (x : Expression.Ident) : Prop := NondetElim.prefixIte.isPrefixOf x.name = true
+/-- The names `nondetElim` introduces for nondeterministic `ite` guards, under the guard base
+    `gb`. -/
+@[expose] def ndFresh (gb : String) (x : Expression.Ident) : Prop :=
+  (NondetElim.prefixIte gb).isPrefixOf x.name = true
 
-instance : DecidablePred ndFresh := fun _ => inferInstanceAs (Decidable (_ = true))
+instance : DecidablePred (ndFresh gb) := fun _ => inferInstanceAs (Decidable (_ = true))
 
 /-- Related environments: the same factory, stores agreeing outside the fresh names. -/
-@[expose] def NdEnv (env' env : IEnv Expression) : Prop :=
-  env'.factory = env.factory ∧ StoreAgreeOutside ndFresh env'.store.get env.store.get
+@[expose] def NdEnv (gb : String) (env' env : IEnv Expression) : Prop :=
+  env'.factory = env.factory ∧ StoreAgreeOutside (ndFresh gb) env'.store.get env.store.get
 
 mutual
 /-- Downstream statement related to an upstream one: identical, mentioning no fresh
     name, with related sub-lists. -/
-inductive NdS : Statement → Statement → Prop where
-  | cmd (c : Cmd Expression) : CmdAvoids ndFresh c → NdS (.cmd (.cmd c)) (.cmd (.cmd c))
+inductive NdS (gb : String) : Statement → Statement → Prop where
+  | cmd (c : Cmd Expression) : CmdAvoids (ndFresh gb) c → NdS gb (.cmd (.cmd c)) (.cmd (.cmd c))
   | block (l : String) (md' md : MetaData Expression) {b' b : List Statement} :
-      NdL b' b → NdS (.block l b' md') (.block l b md)
+      NdL gb b' b → NdS gb (.block l b' md') (.block l b md)
   | ite (e : Expression.Expr) (md' md : MetaData Expression) {t' t f' f : List Statement} :
-      ExprAvoids ndFresh e → NdL t' t → NdL f' f → NdS (.ite (.det e) t' f' md')
+      ExprAvoids (ndFresh gb) e → NdL gb t' t → NdL gb f' f → NdS gb (.ite (.det e) t' f' md')
         (.ite (.det e) t f md)
-  | exit (l : String) (md' md : MetaData Expression) : NdS (.exit l md') (.exit l md)
+  | exit (l : String) (md' md : MetaData Expression) : NdS gb (.exit l md') (.exit l md)
 
 /-- Downstream statement list related to an upstream one. -/
-inductive NdL : List Statement → List Statement → Prop where
-  | nil : NdL [] []
-  | cons {s' s : Statement} {ds us : List Statement} : NdS s' s → NdL ds us → NdL (s' :: ds)
-      (s :: us)
+inductive NdL (gb : String) : List Statement → List Statement → Prop where
+  | nil : NdL gb [] []
+  | cons {s' s : Statement} {ds us : List Statement} :
+      NdS gb s' s → NdL gb ds us → NdL gb (s' :: ds) (s :: us)
   | nd {g : Expression.Ident} {md0 md' md : MetaData Expression} {mv : ExpressionMetadata}
       {tv : Option Lambda.LMonoTy} {t' t f' f ds us : List Statement} :
-      ndFresh g → NdL t' t → NdL f' f → NdL ds us →
-      NdL (.cmd (.cmd (.init g HasBool.boolTy .nondet md0)) ::
+      ndFresh gb g → NdL gb t' t → NdL gb f' f → NdL gb ds us →
+      NdL gb (.cmd (.cmd (.init g HasBool.boolTy .nondet md0)) ::
             .ite (.det (.fvar mv g tv)) t' f' md' :: ds)
         (.ite .nondet t f md :: us)
 end
@@ -107,34 +111,35 @@ end
 /-- Related scope frames: parent stores agreeing outside the fresh names, and either both
     frames embedded (`defined = none`) or both opened by the monadic interpreter with name lists
     that contain the same names outside the fresh names. -/
-private def NdFrame (fr' fr : ScopeFrame Expression) : Prop :=
-  StoreAgreeOutside ndFresh fr'.parent.get fr.parent.get ∧
+private def NdFrame (gb : String) (fr' fr : ScopeFrame Expression) : Prop :=
+  StoreAgreeOutside (ndFresh gb) fr'.parent.get fr.parent.get ∧
     ((fr'.defined = none ∧ fr.defined = none) ∨
       ∃ D' D, fr'.defined = some D' ∧ fr.defined = some D ∧
-        ∀ x, ¬ ndFresh x → (x ∈ D' ↔ x ∈ D))
+        ∀ x, ¬ ndFresh gb x → (x ∈ D' ↔ x ∈ D))
 
 /-- The configuration relation, on interpreter configurations: related blocks carry related
     scope frames (`NdFrame`). -/
-private inductive NdC : IConfig Expression Command → IConfig Expression Command → Prop where
+private inductive NdC (gb : String) :
+    IConfig Expression Command → IConfig Expression Command → Prop where
   | stmt {s' s : Statement} {env' env : IEnv Expression} :
-      NdS s' s → NdEnv env' env → NdC (.stmt s' env') (.stmt s env)
+      NdS gb s' s → NdEnv gb env' env → NdC gb (.stmt s' env') (.stmt s env)
   | stmts {ds us : List Statement} {env' env : IEnv Expression} :
-      NdL ds us → NdEnv env' env → NdC (.stmts ds env') (.stmts us env)
+      NdL gb ds us → NdEnv gb env' env → NdC gb (.stmts ds env') (.stmts us env)
   | terminal {env' env : IEnv Expression} :
-      NdEnv env' env → NdC (.terminal env') (.terminal env)
+      NdEnv gb env' env → NdC gb (.terminal env') (.terminal env)
   | exiting {l : String} {env' env : IEnv Expression} :
-      NdEnv env' env → NdC (.exiting l env') (.exiting l env)
+      NdEnv gb env' env → NdC gb (.exiting l env') (.exiting l env)
   | seq {i' i : IConfig Expression Command} {ds us : List Statement} :
-      NdC i' i → NdL ds us → NdC (.seq i' ds) (.seq i us)
+      NdC gb i' i → NdL gb ds us → NdC gb (.seq i' ds) (.seq i us)
   | block {l : Option String} {fr' fr : ScopeFrame Expression}
       {i' i : IConfig Expression Command} :
-      NdFrame fr' fr → NdC i' i → NdC (.block l fr' i') (.block l fr i)
+      NdFrame gb fr' fr → NdC gb i' i → NdC gb (.block l fr' i') (.block l fr i)
   /-- About to run the downstream `init $g := *`, upstream about to run `ite *`. -/
   | a1 {g : Expression.Ident} {md0 md' md : MetaData Expression} {mv : ExpressionMetadata}
       {tv : Option Lambda.LMonoTy} {t' t f' f ds us : List Statement}
       {env' env : IEnv Expression} :
-      ndFresh g → NdL t' t → NdL f' f → NdL ds us → NdEnv env' env →
-      NdC (.seq (.stmt (.cmd (.cmd (.init g HasBool.boolTy .nondet md0))) env')
+      ndFresh gb g → NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
+      NdC gb (.seq (.stmt (.cmd (.cmd (.init g HasBool.boolTy .nondet md0))) env')
             (.ite (.det (.fvar mv g tv)) t' f' md' :: ds))
         (.seq (.stmt (.ite .nondet t f md) env) us)
   /-- `$g` drawn downstream (the Boolean literal of `b`, with metadata `mb`); upstream already
@@ -142,25 +147,25 @@ private inductive NdC : IConfig Expression Command → IConfig Expression Comman
   | a2 {g : Expression.Ident} {mb : ExpressionMetadata} {b : Bool}
       {md' : MetaData Expression} {mv : ExpressionMetadata} {tv : Option Lambda.LMonoTy}
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
-      ndFresh g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
-      NdL t' t → NdL f' f → NdL ds us → NdEnv env' env →
-      NdC (.seq (.terminal env') (.ite (.det (.fvar mv g tv)) t' f' md' :: ds))
+      ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
+      NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
+      NdC gb (.seq (.terminal env') (.ite (.det (.fvar mv g tv)) t' f' md' :: ds))
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
   | a3 {g : Expression.Ident} {mb : ExpressionMetadata} {b : Bool}
       {md' : MetaData Expression} {mv : ExpressionMetadata} {tv : Option Lambda.LMonoTy}
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
-      ndFresh g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
-      NdL t' t → NdL f' f → NdL ds us → NdEnv env' env →
-      NdC (.stmts (.ite (.det (.fvar mv g tv)) t' f' md' :: ds) env')
+      ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
+      NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
+      NdC gb (.stmts (.ite (.det (.fvar mv g tv)) t' f' md' :: ds) env')
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
   | a4 {g : Expression.Ident} {mb : ExpressionMetadata} {b : Bool}
       {md' : MetaData Expression} {mv : ExpressionMetadata} {tv : Option Lambda.LMonoTy}
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
-      ndFresh g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
-      NdL t' t → NdL f' f → NdL ds us → NdEnv env' env →
-      NdC (.seq (.stmt (.ite (.det (.fvar mv g tv)) t' f' md') env') ds)
+      ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
+      NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
+      NdC gb (.seq (.stmt (.ite (.det (.fvar mv g tv)) t' f' md') env') ds)
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
 
@@ -190,16 +195,16 @@ private theorem evalBounded_fvar {k : Nat} (hk : 1 ≤ k) {F : Lambda.Factory Co
 /-- Frames opened by the monadic interpreter at stores agreeing outside the fresh names are
     related. -/
 private theorem NdFrame.opened {σ' σ : IStore Expression}
-    (h : StoreAgreeOutside ndFresh σ'.get σ.get) : NdFrame (.opened σ') (.opened σ) :=
+    (h : StoreAgreeOutside (ndFresh gb) σ'.get σ.get) : NdFrame gb (.opened σ') (.opened σ) :=
   ⟨h, .inr ⟨[], [], rfl, rfl, fun _ _ => .rfl⟩⟩
 
 /-- The frames after steps whose level commands define the same names outside the fresh names
     (`ScopeFrame.record`) are related when the frames before are. -/
-private theorem NdFrame.record {fr' fr : ScopeFrame Expression} (hf : NdFrame fr' fr)
+private theorem NdFrame.record {fr' fr : ScopeFrame Expression} (hf : NdFrame gb fr' fr)
     {c'? c? : Option Command}
-    (hc : ∀ x, ¬ ndFresh x → (x ∈ c'?.elim [] (CmdDefs.defs (P := Expression)) ↔
+    (hc : ∀ x, ¬ ndFresh gb x → (x ∈ c'?.elim [] (CmdDefs.defs (P := Expression)) ↔
       x ∈ c?.elim [] (CmdDefs.defs (P := Expression)))) :
-    NdFrame (fr'.record c'?) (fr.record c?) := by
+    NdFrame gb (fr'.record c'?) (fr.record c?) := by
   obtain ⟨hp, ⟨h1, h2⟩ | ⟨D', D, h1, h2, hD⟩⟩ := hf
   all_goals refine ⟨by simpa only [ScopeFrame.record_parent] using hp, ?_⟩
   all_goals cases c'? <;> cases c? <;> simp only [ScopeFrame.record, h1, h2]
@@ -242,10 +247,11 @@ private theorem cel_frameStepS {K : RelCtx}
 
 /-- `NdC` read through the expansion of sequence towers (`IConfig.unseqs`): the relation the
     monadic interpreter's steps preserve. -/
-private abbrev NdU (c' c : IConfig Expression Command) : Prop := NdC c'.unseqs c.unseqs
+private abbrev NdU (gb : String) (c' c : IConfig Expression Command) : Prop :=
+  NdC gb c'.unseqs c.unseqs
 
 /-- Related configurations contain no sequence tower, so they stay related after the expansion. -/
-private theorem NdC.toU {c' c : IConfig Expression Command} (h : NdC c' c) : NdU c' c := by
+private theorem NdC.toU {c' c : IConfig Expression Command} (h : NdC gb c' c) : NdU gb c' c := by
   induction h with
   | seq _ hL ih => exact .seq ih hL
   | block hfr _ ih => exact .block hfr ih
@@ -266,15 +272,15 @@ private theorem NdC.toU {c' c : IConfig Expression Command} (h : NdC c' c) : NdU
     of sequence towers) and runs no level command (`IConfig.levelCmd? = none`), so that an
     enclosing frame records nothing, or is dominated by one upstream step at fuel `m` (`RelDom`).
     Assumed: the oracle cursors agree (`K.freeOracle = false`) and events agree outside the fresh
-    names (`AgreeCtx K ndFresh`). -/
+    names (`AgreeCtx K (ndFresh gb)`). -/
 private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false)
-    (hER : AgreeCtx K ndFresh) (π' π : String → Option Procedure) (d : Nat) :
-    ∀ {c' c : IConfig Expression Command}, NdC c' c → CfgWF c' → CfgWF c →
+    (hER : AgreeCtx K (ndFresh gb)) (π' π : String → Option Procedure) (d : Nat) :
+    ∀ {c' c : IConfig Expression Command}, NdC gb c' c → CfgWF c' → CfgWF c →
       ¬ c'.Done → ∀ k m, 1 ≤ k → k ≤ m →
-      (Stutters K NdU (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c') c ∧
+      (Stutters K (NdU gb) (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c') c ∧
         c'.levelCmd? = none) ∨
       (¬ c.Done ∧ RelDom K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c')
-        (stepInterp (replayStepCmd (m := ReplayM Expression) π d) m c) NdU) := by
+        (stepInterp (replayStepCmd (m := ReplayM Expression) π d) m c) (NdU gb)) := by
   intro _ c hrel
   induction hrel <;> intro hw' hw hnd k m hk hkm
   case stmt hS hE =>
@@ -303,8 +309,8 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
       (ih hw' hw hd k m hk hkm)
   case block l fr' fr i' i hfr hi ih =>
     by_cases hd : i'.Done
-    · have hex {σ' σ : IStore Expression} (h : StoreAgreeOutside ndFresh σ'.get σ.get) :
-          StoreAgreeOutside ndFresh (fr'.exit σ').get (fr.exit σ).get := by
+    · have hex {σ' σ : IStore Expression} (h : StoreAgreeOutside (ndFresh gb) σ'.get σ.get) :
+          StoreAgreeOutside (ndFresh gb) (fr'.exit σ').get (fr.exit σ).get := by
         obtain ⟨hp, ⟨h1, h2⟩ | ⟨D', D, h1, h2, hD⟩⟩ := hfr
         · simpa [ScopeFrame.exit, h1, h2] using hp.project h
         · intro x hx
@@ -315,8 +321,8 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
         (try split) <;> exact .pure (by simp only [NdU, IConfig.unseqs]; grind [NdC, NdEnv])⟩
     obtain ⟨-, hwi'⟩ := hw'
     obtain ⟨-, hwi⟩ := hw
-    have hrec {a' a} (h : NdC a' a) :
-        NdFrame (fr'.record a'.levelCmd?) (fr.record a.levelCmd?) := by
+    have hrec {a' a} (h : NdC gb a' a) :
+        NdFrame gb (fr'.record a'.levelCmd?) (fr.record a.levelCmd?) := by
       induction h with
       | seq _ _ ih => exact ih
       | stmt hS _ => cases hS <;> exact hfr.record (by simp [IConfig.levelCmd?])
@@ -339,7 +345,7 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
     refine .inl ⟨fun _ => ?_, rfl⟩
     simp only [stepInterp, resolveGuard, InterpLang.boundedEval, evalBounded_fvar hk hg,
       boolLit?_boolConst, hE.1]
-    have hB {a b} (hL : NdL a b) :=
+    have hB {a b} (hL : NdL gb a b) :=
       NdC.seq (.block (l := none) (NdFrame.opened hE.2) (.stmts hL hE)) hds
     cases b <;> simp_all [rrun_pure, -bind_pure_comp, NdU, IConfig.unseqs]
   case a1 g _ md' _ mv tv _ _ _ _ _ _ env' env hfresh ht hf hds hE =>
@@ -372,15 +378,15 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
     dominated by one upstream step at fuel `m` (`RelDom`: every downstream outcome is matched by
     an upstream one whose result is related by `NdC` after the expansion).  Assumed: the oracle
     cursors agree (`K.freeOracle = false`) and events agree outside the fresh names
-    (`AgreeCtx K ndFresh`). -/
+    (`AgreeCtx K (ndFresh gb)`). -/
 private theorem nd_step {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false)
-    (hER : AgreeCtx K ndFresh)
+    (hER : AgreeCtx K (ndFresh gb))
     (π' π : String → Option Procedure) (d : Nat) :
-    ∀ {c' c : IConfig Expression Command}, NdC c' c → CfgWF c' → CfgWF c →
+    ∀ {c' c : IConfig Expression Command}, NdC gb c' c → CfgWF c' → CfgWF c →
       ¬ c'.Done → ∀ k m, 1 ≤ k → k ≤ m →
-      Stutters K NdU (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c') c ∨
+      Stutters K (NdU gb) (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c') c ∨
       (¬ c.Done ∧ RelDom K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c')
-        (stepInterp (replayStepCmd (m := ReplayM Expression) π d) m c) NdU) :=
+        (stepInterp (replayStepCmd (m := ReplayM Expression) π d) m c) (NdU gb)) :=
   fun hrel hw' hw hnd k m hk hkm =>
     (nd_step_gen hK hO hER π' π d hrel hw' hw hnd k m hk hkm).imp_left And.left
 
@@ -388,8 +394,8 @@ private theorem nd_step {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false)
 
 /-- The simulation relation of `nondetElim` before the expansion of sequence towers: related
     interpreter configurations, both with well-formed abstractions. -/
-private def NdR (c' c : IConfig Expression Command) : Prop :=
-  NdC c' c ∧ CfgWF c' ∧ CfgWF c
+private def NdR (gb : String) (c' c : IConfig Expression Command) : Prop :=
+  NdC gb c' c ∧ CfgWF c' ∧ CfgWF c
 
 /-- **The per-step obligation of `nondetElim`.**  For any procedure tables `π'`, `π`, the
     relation `NdR` read through the expansion of sequence towers (`IConfig.unseqs`) satisfies
@@ -398,10 +404,10 @@ private def NdR (c' c : IConfig Expression Command) : Prop :=
     tables do not matter because related configurations contain no call.  Assumed: the
     oracle cursors agree and events agree outside the fresh guard names. -/
 private theorem nd_relStepSim {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false)
-    (hER : AgreeCtx K ndFresh)
+    (hER : AgreeCtx K (ndFresh gb))
     (π' π : String → Option Procedure) (d : Nat) :
     RelStepSim K (replayStepCmd (m := ReplayM Expression) π' d)
-      (replayStepCmd (m := ReplayM Expression) π d) fun c' c => NdR c'.unseqs c.unseqs := by
+      (replayStepCmd (m := ReplayM Expression) π d) fun c' c => NdR gb c'.unseqs c.unseqs := by
   refine relStepSim_unseqs fun c' c ⟨hrel, hwf', hwf⟩ hnd k m hk hkm => ?_
   have hpost := stepInterp_cfgWF (replayStepCmd_stepWF π' d) c' k hwf'
   have hpost' : OkPost (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k c')
@@ -418,54 +424,54 @@ private theorem nd_relStepSim {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = 
 /-! ## The executable checker -/
 
 /-- An expression mentions no fresh name (executable). -/
-@[expose] def exprAvoidsB (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.LExpr.getVars e).all fun x => !decide (ndFresh x)
+@[expose] def exprAvoidsB (gb : String) (e : Expression.Expr) : Bool :=
+  (Lambda.LExpr.LExpr.getVars e).all fun x => !decide (ndFresh gb x)
 
 /-- An expression `exprAvoidsB` accepts mentions no fresh guard name
-    (`ExprAvoids ndFresh`). -/
-private theorem exprAvoidsB_spec {e : Expression.Expr} (h : exprAvoidsB e = true) :
-    ExprAvoids ndFresh e := fun _ hx => by grind [exprAvoidsB]
+    (`ExprAvoids (ndFresh gb)`). -/
+private theorem exprAvoidsB_spec {e : Expression.Expr} (h : exprAvoidsB gb e = true) :
+    ExprAvoids (ndFresh gb) e := fun _ hx => by grind [exprAvoidsB]
 
 /-- A base command mentions no fresh name (executable). -/
-@[expose] def cmdAvoidsB : Cmd Expression → Bool
-  | .init x _ (.det e) _ => !decide (ndFresh x) && exprAvoidsB e
-  | .init x _ .nondet _ => !decide (ndFresh x)
-  | .set x (.det e) _ => !decide (ndFresh x) && exprAvoidsB e
-  | .set x .nondet _ => !decide (ndFresh x)
-  | .assert _ e _ => exprAvoidsB e
-  | .assume _ e _ => exprAvoidsB e
-  | .cover _ e _ => exprAvoidsB e
+@[expose] def cmdAvoidsB (gb : String) : Cmd Expression → Bool
+  | .init x _ (.det e) _ => !decide (ndFresh gb x) && exprAvoidsB gb e
+  | .init x _ .nondet _ => !decide (ndFresh gb x)
+  | .set x (.det e) _ => !decide (ndFresh gb x) && exprAvoidsB gb e
+  | .set x .nondet _ => !decide (ndFresh gb x)
+  | .assert _ e _ => exprAvoidsB gb e
+  | .assume _ e _ => exprAvoidsB gb e
+  | .cover _ e _ => exprAvoidsB gb e
 
 /-- A base command `cmdAvoidsB` accepts mentions no fresh guard name, in the names it
-    writes or the expressions it reads (`CmdAvoids ndFresh`). -/
-private theorem cmdAvoidsB_spec {c : Cmd Expression} (h : cmdAvoidsB c = true) :
-    CmdAvoids ndFresh c := by
+    writes or the expressions it reads (`CmdAvoids (ndFresh gb)`). -/
+private theorem cmdAvoidsB_spec {c : Cmd Expression} (h : cmdAvoidsB gb c = true) :
+    CmdAvoids (ndFresh gb) c := by
   unfold cmdAvoidsB at h; split at h <;> simp_all [CmdAvoids, exprAvoidsB_spec]
 
 mutual
 /-- Executable check of `NdS`. -/
-@[expose] def ndStmtB : Statement → Statement → Bool
-  | .cmd (.cmd c'), .cmd (.cmd c) => decide (c' = c) && cmdAvoidsB c
-  | .block l' b' _, .block l b _ => decide (l' = l) && ndListB b' b
+@[expose] def ndStmtB (gb : String) : Statement → Statement → Bool
+  | .cmd (.cmd c'), .cmd (.cmd c) => decide (c' = c) && cmdAvoidsB gb c
+  | .block l' b' _, .block l b _ => decide (l' = l) && ndListB gb b' b
   | .ite (.det e') t' f' _, .ite (.det e) t f _ =>
-    decide (e' = e) && exprAvoidsB e && ndListB t' t && ndListB f' f
+    decide (e' = e) && exprAvoidsB gb e && ndListB gb t' t && ndListB gb f' f
   | .exit l' _, .exit l _ => decide (l' = l)
   | _, _ => false
   termination_by s' => sizeOf s'
 
 /-- Executable check of the `NdL.nd` pattern at the head of the lists. -/
-@[expose] def ndPairB : Statement → List Statement → Statement → List Statement → Bool
+@[expose] def ndPairB (gb : String) : Statement → List Statement → Statement → List Statement → Bool
   | .cmd (.cmd (.init g ty .nondet _)), .ite (.det (.fvar _ g' _)) t' f' _ :: ds,
     .ite .nondet t f _, us =>
-    decide (g' = g) && decide (ty = HasBool.boolTy) && decide (ndFresh g) &&
-      ndListB t' t && ndListB f' f && ndListB ds us
+    decide (g' = g) && decide (ty = HasBool.boolTy) && decide (ndFresh gb g) &&
+      ndListB gb t' t && ndListB gb f' f && ndListB gb ds us
   | _, _, _, _ => false
   termination_by s' ds' => sizeOf s' + sizeOf ds'
 
 /-- Executable check of `NdL`. -/
-@[expose] def ndListB : List Statement → List Statement → Bool
+@[expose] def ndListB (gb : String) : List Statement → List Statement → Bool
   | [], [] => true
-  | s' :: ds, s :: us => (ndStmtB s' s && ndListB ds us) || ndPairB s' ds s us
+  | s' :: ds, s :: us => (ndStmtB gb s' s && ndListB gb ds us) || ndPairB gb s' ds s us
   | _, _ => false
   termination_by ds' => sizeOf ds'
 end
@@ -475,9 +481,9 @@ end
     downstream `init $g := *; ite ($g)` standing for an upstream `ite *`) makes the whole
     lists related by `NdL`. -/
 private theorem nd_checker_spec :
-    (∀ s' s, ndStmtB s' s = true → NdS s' s) ∧
-    (∀ ds us, ndListB ds us = true → NdL ds us) ∧
-    (∀ s' ds s us, ndPairB s' ds s us = true → NdL (s' :: ds) (s :: us)) := by
+    (∀ s' s, ndStmtB gb s' s = true → NdS gb s' s) ∧
+    (∀ ds us, ndListB gb ds us = true → NdL gb ds us) ∧
+    (∀ s' ds s us, ndPairB gb s' ds s us = true → NdL gb (s' :: ds) (s :: us)) := by
   apply ndStmtB.mutual_induct <;> grind [ndStmtB, ndListB, ndPairB, NdS, NdL, cmdAvoidsB_spec,
     exprAvoidsB_spec]
 
@@ -486,81 +492,82 @@ private theorem nd_checker_spec :
 mutual
 /-- Best-effort syntactic inverse of `nondetElim` on a statement (validated afterwards by
     `ndListB`, so it needs no correctness proof). -/
-@[expose] def undoNdS : Statement → Statement
-  | .block l b md => .block l (undoNdL b) md
-  | .ite (.det e) t f md => .ite (.det e) (undoNdL t) (undoNdL f) md
+@[expose] def undoNdS (gb : String) : Statement → Statement
+  | .block l b md => .block l (undoNdL gb b) md
+  | .ite (.det e) t f md => .ite (.det e) (undoNdL gb t) (undoNdL gb f) md
   | s => s
   termination_by s => sizeOf s
 
 /-- Best-effort syntactic inverse of `nondetElim` on a statement list: a nondeterministic
     `init` of a fresh guard name (`ndFresh`) followed by an `if` on that name is read back as
     `if *`. -/
-@[expose] def undoNdL : List Statement → List Statement
+@[expose] def undoNdL (gb : String) : List Statement → List Statement
   | [] => []
   | s@(.cmd (.cmd (.init g _ .nondet _))) :: s'@(.ite (.det (.fvar _ g' _)) t f md) :: ds =>
-    if decide (ndFresh g) && decide (g' = g) then
-      .ite .nondet (undoNdL t) (undoNdL f) md :: undoNdL ds
-    else undoNdS s :: undoNdL (s' :: ds)
-  | s :: ds => undoNdS s :: undoNdL ds
+    if decide (ndFresh gb g) && decide (g' = g) then
+      .ite .nondet (undoNdL gb t) (undoNdL gb f) md :: undoNdL gb ds
+    else undoNdS gb s :: undoNdL gb (s' :: ds)
+  | s :: ds => undoNdS gb s :: undoNdL gb ds
   termination_by ss => sizeOf ss
 end
 
 /-- The phase's per-unit forward map, numbering the guards from `start`. -/
-@[expose] def nondetElimUnit (start : Nat) (st : List Statement) : Option (List Statement) :=
-  some (Block.nondetElim st start)
+@[expose] def nondetElimUnit (gb : String) (start : Nat) (st : List Statement) :
+    Option (List Statement) :=
+  some (Block.nondetElim st start gb)
 
 /-- The fresh names removed from an environment's store. -/
-@[expose] def ndDropEnv (env : IEnv Expression) : IEnv Expression :=
-  { env with store := .ofStore fun x => if ndFresh x then none else env.store.get x }
+@[expose] def ndDropEnv (gb : String) (env : IEnv Expression) : IEnv Expression :=
+  { env with store := .ofStore fun x => if ndFresh gb x then none else env.store.get x }
 
 /-- An environment is related by `NdEnv` (same factory, stores agreeing outside the fresh
     guard names) to itself with the fresh names removed from its store (`ndDropEnv`). -/
 private theorem ndDropEnv_rel (env : IEnv Expression) :
-    NdEnv env (ndDropEnv env) :=
+    NdEnv gb env (ndDropEnv gb env) :=
   ⟨rfl, fun _ hx => by simp [ndDropEnv, IStore.get_ofStore, hx]⟩
 
 /-- Removing the fresh guard names from the store (`ndDropEnv`) keeps an environment
     well-formed (`EnvWF`: a well-formed factory and a store of closed values). -/
 private theorem ndDropEnv_wf {env : IEnv Expression} (h : EnvWF env) :
-    EnvWF (ndDropEnv env) := by
+    EnvWF (ndDropEnv gb env) := by
   grind [ndDropEnv, StoreClosed, EnvWF, IStore.get_ofStore]
 
 /-- The upstream statement list a downstream one stands for, at the upstream unit `st`:
     `st` itself for the phase's output unit (its guards numbered from `start`), the syntactic
     inverse otherwise. -/
-@[expose] def ndUpList (start : Nat) (st ss : List Statement) : List Statement :=
-  if ss = Block.nondetElim st start then st else undoNdL ss
+@[expose] def ndUpList (gb : String) (start : Nat) (st ss : List Statement) : List Statement :=
+  if ss = Block.nondetElim st start gb then st else undoNdL gb ss
 
 /-- The certificate's configuration map: a `.stmts` slice start whose statement list is
     confirmed related (`ndListB`), and which is top-level upstream only if it is
     top-level downstream. -/
-@[expose] def ndBackCfg (start : Nat) (st : List Statement) : IConfig Expression Command →
-    Option (IConfig Expression Command)
+@[expose] def ndBackCfg (gb : String) (start : Nat) (st : List Statement) :
+    IConfig Expression Command → Option (IConfig Expression Command)
   | .stmts ss env =>
-    if ndListB ss (ndUpList start st ss) &&
-        (decide (ss = Block.nondetElim st start) || !decide (ndUpList start st ss = st)) then
-      some (.stmts (ndUpList start st ss) (ndDropEnv env))
+    if ndListB gb ss (ndUpList gb start st ss) &&
+        (decide (ss = Block.nondetElim st start gb) || !decide (ndUpList gb start st ss = st)) then
+      some (.stmts (ndUpList gb start st ss) (ndDropEnv gb env))
     else none
   | _ => none
 
 /-- When the certificate's configuration map `ndBackCfg st` maps `c'` to `c`, `c'` is a
-    start `.stmts ss env`, `c` is `.stmts (ndUpList st ss)` with the fresh guard names
+    start `.stmts ss env`, `c` is `.stmts (ndUpList gb st ss)` with the fresh guard names
     removed from the store, the two lists are related by `NdL`, and either `ss` is the
     phase's output unit or its upstream list is not the input unit `st`. -/
 private theorem ndBackCfg_eq_some {start : Nat} {st : List Statement}
     {c' c : IConfig Expression Command}
-    (h : ndBackCfg start st c' = some c) :
-    ∃ ss env, c' = .stmts ss env ∧ c = .stmts (ndUpList start st ss) (ndDropEnv env) ∧
-      NdL ss (ndUpList start st ss) ∧
-      (ss = Block.nondetElim st start ∨ ndUpList start st ss ≠ st) := by
+    (h : ndBackCfg gb start st c' = some c) :
+    ∃ ss env, c' = .stmts ss env ∧ c = .stmts (ndUpList gb start st ss) (ndDropEnv gb env) ∧
+      NdL gb ss (ndUpList gb start st ss) ∧
+      (ss = Block.nondetElim st start gb ∨ ndUpList gb start st ss ≠ st) := by
   cases c' <;> grind [ndBackCfg, nd_checker_spec.2.1]
 
 /-- **The `nondetElim` certificate** for the guards numbered from `start` (between tables `π'`
     downstream and `π` upstream; related configurations contain no call, so the tables are not
     consulted). -/
-@[expose] def nondetElimCert (start : Nat) (π' π : String → Option Procedure) :
-    ExactCert (nondetElimUnit start) (genuineFeasible π') (genuineFeasible π) where
-  backCfg := fun st _ c => ndBackCfg start st c
+@[expose] def nondetElimCert (gb : String) (start : Nat) (π' π : String → Option Procedure) :
+    ExactCert (nondetElimUnit gb start) (genuineFeasible π') (genuineFeasible π) where
+  backCfg := fun st _ c => ndBackCfg gb start st c
   backOracle := fun _ _ o => o
   backTarget := id
   backFuel := fun _ => id
@@ -589,24 +596,25 @@ private theorem ndBackCfg_eq_some {start : Nat} {st : List Statement}
   claim_back := by
     intro st st' _ t f _ c' c hw hg hc
     obtain ⟨ss, env, hc', rfl, hL, _⟩ := ndBackCfg_eq_some hc
-    have hwc : CfgWF (IConfig.stmts (ndUpList start st ss) (ndDropEnv env)) := by
+    have hwc : CfgWF (IConfig.stmts (ndUpList gb start st ss) (ndDropEnv gb env)) := by
       have hw' : EnvWF env := by simpa [CexWF, hc'] using hw
       exact ndDropEnv_wf hw'
-    have hR : NdR c'.cfg.unseqs
-        (IConfig.stmts (ndUpList start st ss) (ndDropEnv env)).unseqs := by
+    have hR : NdR gb c'.cfg.unseqs
+        (IConfig.stmts (ndUpList gb start st ss) (ndDropEnv gb env)).unseqs := by
       rw [hc']
       exact ⟨NdC.stmts hL (ndDropEnv_rel env),
         by simpa [CexWF, hc', IConfig.unseqs, CfgWF] using hw, hwc⟩
-    have hK := relProdCtx_compat (evAgree_transfer ndFresh t (Nat.le_refl f)) (fun _ => False)
+    have hK := relProdCtx_compat (evAgree_transfer (ndFresh gb) t (Nat.le_refl f)) (fun _ => False)
       (fun _ h => absurd h id)
-    exact claim_back_of_relSimulation (Nat.le_refl f) (evAgree_transfer ndFresh t (Nat.le_refl f))
+    exact claim_back_of_relSimulation (Nat.le_refl f)
+      (evAgree_transfer (ndFresh gb) t (Nat.le_refl f))
       (fun _ h => absurd h id) (nd_relStepSim hK rfl (fun _ _ h => h) π' π _) c' _ hR hg
 
 /-- What the configuration map of the `nondetElim` certificate reads of one pair of units, the
     phase's input unit `sIn` and its output unit `sOut`, computed once for all the slices
-    translated at that pair: whether `sOut` is `Block.nondetElim sIn start`, and whether the two
+    translated at that pair: whether `sOut` is `Block.nondetElim sIn start gb`, and whether the two
     are related (`ndListB`). -/
-structure NdUnitFacts where
+structure NdUnitFacts (gb : String) where
   /-- The number the guards are numbered from. -/
   start : Nat
   /-- The phase's input unit. -/
@@ -615,32 +623,34 @@ structure NdUnitFacts where
   sOut : List Statement
   /-- Whether `sOut` is the phase's map of `sIn`. -/
   isElim : Bool
-  isElim_eq : isElim = decide (sOut = Block.nondetElim sIn start)
+  isElim_eq : isElim = decide (sOut = Block.nondetElim sIn start gb)
   /-- Whether `sOut` and `sIn` are related. -/
   related : Bool
-  related_eq : related = ndListB sOut sIn
+  related_eq : related = ndListB gb sOut sIn
 
 /-- The `NdUnitFacts` of the input unit `sIn` and the output unit `sOut`, the guards numbered
     from `start`. -/
-@[expose] def NdUnitFacts.of (start : Nat) (sIn sOut : List Statement) : NdUnitFacts :=
+@[expose] def NdUnitFacts.of (gb : String) (start : Nat) (sIn sOut : List Statement) :
+    NdUnitFacts gb :=
   ⟨start, sIn, sOut, _, rfl, _, rfl⟩
 
 /-- `ndBackCfg` at `start` reading the facts `facts` of a pair of units: a slice start at the
     output unit `facts.sOut`, translated at the input unit `facts.sIn`, both recognized by
     pointer (`ptrFastEq`), with facts at the same `start`, is mapped from the facts without
     comparing or walking the units; any other slice start as by `ndBackCfg`. -/
-@[expose] def ndBackCfgWith (facts : Option NdUnitFacts) (start : Nat) (st : List Statement)
-    (c : IConfig Expression Command) : Option (IConfig Expression Command) :=
+@[expose] def ndBackCfgWith (gb : String) (facts : Option (NdUnitFacts gb)) (start : Nat)
+    (st : List Statement) (c : IConfig Expression Command) : Option (IConfig Expression Command) :=
   match facts, c with
   | some f, .stmts ss env =>
     if f.start == start && ptrFastEq st f.sIn && ptrFastEq ss f.sOut && f.isElim then
-      if f.related then some (.stmts st (ndDropEnv env)) else none
-    else ndBackCfg start st c
-  | _, _ => ndBackCfg start st c
+      if f.related then some (.stmts st (ndDropEnv gb env)) else none
+    else ndBackCfg gb start st c
+  | _, _ => ndBackCfg gb start st c
 
 /-- `ndBackCfgWith` is `ndBackCfg`, whatever the facts. -/
-private theorem ndBackCfgWith_eq (facts : Option NdUnitFacts) (start : Nat) (st : List Statement)
-    (c : IConfig Expression Command) : ndBackCfgWith facts start st c = ndBackCfg start st c := by
+private theorem ndBackCfgWith_eq (facts : Option (NdUnitFacts gb)) (start : Nat)
+    (st : List Statement) (c : IConfig Expression Command) :
+    ndBackCfgWith gb facts start st c = ndBackCfg gb start st c := by
   unfold ndBackCfgWith
   split
   · rename_i f ss env
@@ -651,7 +661,7 @@ private theorem ndBackCfgWith_eq (facts : Option NdUnitFacts) (start : Nat) (st 
       cases ptrFastEq_eq h1
       cases ptrFastEq_eq h2
       subst h0
-      have he : f.sOut = Block.nondetElim f.sIn f.start := by simpa [f.isElim_eq] using h3
+      have he : f.sOut = Block.nondetElim f.sIn f.start gb := by simpa [f.isElim_eq] using h3
       simp only [ndBackCfg, ndUpList, he, ↓reduceIte, decide_true, Bool.true_or, Bool.and_true]
       rw [← he, ← f.related_eq]
     · rfl
@@ -659,30 +669,30 @@ private theorem ndBackCfgWith_eq (facts : Option NdUnitFacts) (start : Nat) (st 
 
 /-- `nondetElimCert` with its configuration map reading the facts `facts` of the pair of units
     it translates at (`ndBackCfgWith`). -/
-@[expose] def nondetElimCertWith (facts : Option NdUnitFacts) (start : Nat)
+@[expose] def nondetElimCertWith (gb : String) (facts : Option (NdUnitFacts gb)) (start : Nat)
     (π' π : String → Option Procedure) :
-    ExactCert (nondetElimUnit start) (genuineFeasible π') (genuineFeasible π) where
-  backCfg := fun st _ c => ndBackCfgWith facts start st c
+    ExactCert (nondetElimUnit gb start) (genuineFeasible π') (genuineFeasible π) where
+  backCfg := fun st _ c => ndBackCfgWith gb facts start st c
   backOracle := fun _ _ o => o
   backTarget := id
   backFuel := fun _ => id
   top_back := by
     simp only [ndBackCfgWith_eq]
-    exact (nondetElimCert start π' π).top_back
+    exact (nondetElimCert gb start π' π).top_back
   nontop_back := by
     simp only [ndBackCfgWith_eq]
-    exact (nondetElimCert start π' π).nontop_back
+    exact (nondetElimCert gb start π' π).nontop_back
   wf_back := by
     simp only [ndBackCfgWith_eq]
-    exact (nondetElimCert start π' π).wf_back
+    exact (nondetElimCert gb start π' π).wf_back
   claim_back := by
     simp only [ndBackCfgWith_eq]
-    exact (nondetElimCert start π' π).claim_back
+    exact (nondetElimCert gb start π' π).claim_back
 
 /-- `nondetElimCertWith` is `nondetElimCert`, whatever the facts. -/
-theorem nondetElimCertWith_eq (facts : Option NdUnitFacts) (start : Nat)
+theorem nondetElimCertWith_eq (facts : Option (NdUnitFacts gb)) (start : Nat)
     (π' π : String → Option Procedure) :
-    nondetElimCertWith facts start π' π = nondetElimCert start π' π := by
+    nondetElimCertWith gb facts start π' π = nondetElimCert gb start π' π := by
   simp only [nondetElimCertWith, nondetElimCert, ndBackCfgWith_eq]
 
 end -- public section

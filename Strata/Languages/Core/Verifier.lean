@@ -3384,32 +3384,24 @@ def unitFactsMap {α : Type} (mk : List Statement → List Statement → α) (in
     m.insert n (mk sIn (outs.units.getD n []))
 
 /-- The facts (`NdUnitFacts`) of the input and output units of every procedure name of a
-    `nondetElim` phase's input and output programs (`unitFactsMap`), the guards numbered from
-    `start`. -/
-def nondetUnitFacts (start : Nat) (input output : Program) : Std.HashMap String NdUnitFacts :=
-  unitFactsMap (NdUnitFacts.of start) input output
+    `nondetElim` phase's input and output programs (`unitFactsMap`), the guards named under the
+    guard base `gb` and numbered from `start`. -/
+def nondetUnitFacts (gb : String) (start : Nat) (input output : Program) :
+    Std.HashMap String (NdUnitFacts gb) :=
+  unitFactsMap (NdUnitFacts.of gb start) input output
 
-/-- The number a run of the `nondetElim` phase from `input` to `output` numbered the guards from:
-    0 when every unit of `output` is the unit of `input` with its guards numbered from 0, and
-    otherwise past the input's guard numbers (`NondetElim.startAvoiding`), the only other number
-    the phase numbers from. -/
-def nondetLinkStart (input output : Program) : Nat :=
-  let outs := ProgramUnits.of output
-  if (ProgramUnits.of input).units.toList.all fun (n, sIn) =>
-      outs.units.getD n [] == Block.nondetElim sIn 0 then 0
-  else NondetElim.startAvoiding input
-
-/-- `nondetElim`: the relational certificate `nondetElimCert` at the number the guards were
-    numbered from (`nondetLinkStart`), computed as `nondetElimCertWith` from the facts of the
-    units of the obligation's procedure, computed once per phase (`nondetUnitFacts`). -/
+/-- `nondetElim`: the relational certificate `nondetElimCert` at the guard base the phase
+    computes from `input` (`NondetElim.chosenPrefix`, a function of the program alone) and the
+    number 0 the phase numbers the guards from, computed as `nondetElimCertWith` from the facts
+    of the units of the obligation's procedure, computed once per phase (`nondetUnitFacts`). -/
 def nondetElimCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
-      let start := Thunk.mk fun _ => nondetLinkStart input output
-      let facts := Thunk.mk fun _ => nondetUnitFacts start.get input output
+      let gb := Thunk.mk fun _ => NondetElim.chosenPrefix input
+      let facts := Thunk.mk fun _ => nondetUnitFacts gb.get 0 input output
       .linked fun t n π =>
         exactTargetBackLink π "nondetElim"
-          (nondetElimCertWith (n.bind facts.get.get?) start.get π π) t }
+          (nondetElimCertWith gb.get (n.bind facts.get.get?) 0 π π) t }
 
 /-- The back-link builder of a phase that only inserts asserts/assumes with the labels
     `ext` reserves (`precondElim`, `insertLoopInvariantAsserts`): the insertion
@@ -4536,9 +4528,10 @@ def loopElimCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
       let origins := Thunk.mk fun _ => loopOriginsProgram input output
+      let lp := Thunk.mk fun _ => LoopElim.chosenPrefix input
       .linked (fun t _ π =>
         match t with
-        | .assert tgt => loopElimBackLink π tgt origins.get
+        | .assert tgt => loopElimBackLink π tgt lp.get origins.get
         | t => directTargetBackLink π "loopElim" t) }
 
 /-- The runtime link of `callElimCexLink`: `callElimBackLinkT` at an assertion; at a loop VC or

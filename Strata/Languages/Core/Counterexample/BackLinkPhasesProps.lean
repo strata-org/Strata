@@ -396,13 +396,12 @@ theorem callElimBackLink_preserves (π : String → Option Procedure)
     (`BackLinkPreserves`: whenever `T` maps a unit `st` to `st'`, the link lifts every
     outcome valid at `st'` to one valid at `st`). -/
 theorem loopElimBackLink_preserves (π : String → Option Procedure)
-    (target : AssertId Expression) (origins : LoopOrigins)
+    (target : AssertId Expression) (lp : String) (origins : LoopOrigins)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
-    BackLinkPreserves π target T (loopElimBackLink π target
-        origins) :=
+    BackLinkPreserves π target T (loopElimBackLink π target lp origins) :=
   plainOrSlicedLink_preserves π target _ _ _ (fun st o hwf =>
     slicedChainOutcome_valid π target st id _ _ (fun _ => id) (loopElimSlice_wf π target)
-      (fun c _ => unloopElimConfig_wf origins c) o hwf) T
+      (fun c _ => unloopElimConfig_wf lp origins c) o hwf) T
 
 /-- `replayCandidateBase = some (cex, fuel')`: the embedded candidate validates through
     `replayCandidate` at the empty callee table, and the call-aware counterexample it

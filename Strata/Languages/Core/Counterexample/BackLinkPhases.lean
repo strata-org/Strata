@@ -309,9 +309,9 @@ def callElimConcatPieces (π : String → Option Procedure) (target : AssertId E
     downstream starts mapped by `unloopElimConfig` over the phase's loop origins
     (`loopOriginsProgram`). -/
 @[expose] def loopElimBackLink (π : String → Option Procedure) (target : AssertId Expression)
-    (origins : LoopOrigins) : BackLink Expression Command Command :=
+    (lp : String) (origins : LoopOrigins) : BackLink Expression Command Command :=
   plainOrSlicedLink π "loopElim" Block.noLoops fun st incoming =>
-    slicedChainOutcome π target st id (loopElimSlice π target) (unloopElimConfig origins)
+    slicedChainOutcome π target st id (loopElimSlice π target) (unloopElimConfig lp origins)
       incoming
 
 /-! ### Base-command (`Cmd Expression`) replay — for the `loopInitHoist` back-link

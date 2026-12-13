@@ -73,6 +73,7 @@ import Strata.Languages.Core.Monadic.LeanVCGen.StepCalls
 import Strata.Languages.Core.Monadic.LeanVCGen.CompWP
 import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
 import Strata.Languages.Core.Monadic.LeanVCGen.Obligations
+import Strata.Languages.Core.Monadic.LeanVCGen.ObligationsProps
 import Strata.Languages.Core.Monadic.LeanVCGen.Driver
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core.ToExpr

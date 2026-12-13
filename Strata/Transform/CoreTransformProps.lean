@@ -17,6 +17,7 @@ import Strata.Languages.Core.ExpressionsProps
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Util.ListUtilsProps
+import Strata.Util.StringProps
 import Strata.Languages.Core.ProgramProps
 public import Strata.Languages.Core.MarkerLabels
 import all Strata.Languages.Core.MarkerLabels

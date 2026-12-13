@@ -224,11 +224,10 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- cannot (it needs the variable unset); the CFG type checker rejects it too.
     for (l, b) in bodyBlocks do
       if let some x := (b.cmds.flatMap Command.definedVars).head? then
-        -- Call elimination names its temporaries `$__callElimTmp_…` and `$__callElimOld_…`
-        -- (`Transform.tmpVarPrefix`, `Transform.oldVarPrefix`).
+        -- Call elimination names its temporaries under a prefix that starts with
+        -- `CallElim.callElimPrefix` (`CallElim.chosenPrefix`).
         let hint :=
-          if x.name.startsWith (Transform.tmpVarPrefix CallElim.callElimPrefix "") ||
-              x.name.startsWith (Transform.oldVarPrefix CallElim.callElimPrefix "") then
+          if x.name.startsWith CallElim.callElimPrefix then
             "; if it is a call elimination temporary, run call elimination after cfgLoopElim"
           else ""
         throw s!"procedure '{procName}': block '{l}' declares '{x.name}' inside the loop \
