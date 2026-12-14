@@ -107,6 +107,9 @@ root = "StrataLaurel.Scripts.LaurelGoGen"
 [[lean_exe]]
 name = "strataLaurel"
 root = "Scripts.StrataLaurelMain"
+# The Lean verification modes (`--vcgen lean-comp|lean-step`) import a Lean environment and
+# run its initializers and tactics at runtime, which needs the interpreter.
+supportInterpreter = true
 
 # `StrataLaurel/Tests/CBMC/run_laurel_cbmc_tests.sh` runs this script with
 # `lean --run`; building it as a default target keeps it compiling.
