@@ -10,14 +10,10 @@ public import Strata.Languages.Cortex.HeapState
 /-! # The objects the Cortex interpreter allocates
 
 The initial values of a new object's fields and a new array's elements (`defaultOf`,
-`elemDefault`, `initialFields`, `newObject`, `newArrayObject`), the fields a class declares
-(`objectFields`, `declaresField`), the type tests of a reference's tag, the admission of
-`noObject` into the reference datatypes (`withNoObject`), the writes of the witnesses of
-constrained fields after an allocation (`witnessWritesPass`), and the erasure of array types that
-the interpreter's program goes through after its lowering. All are pure functions of the
-program: `Cortex.Interp` uses the defaults and field lists when it allocates on its heap
-(`HState`), and runs `witnessWritesPass`, `noObjectPass` and `eraseArrays` when it prepares the
-program.
+`elemDefault`, `initialFields`, `newObject`, `newArrayObject`), the witnesses of constrained
+types (`witnessOf`), the fields a class declares (`objectFields`, `declaresField`) and the type
+tests of a reference's tag. All are pure functions of the program: `Cortex.Interp` uses them when
+it allocates on its heap (`HState`).
 -/
 
 namespace Cortex
@@ -142,102 +138,12 @@ is not constrained have none; such a field holds its `defaultOf`. -/
 def witnessOf (prog : UnorderedProgram) (t : Core.Expression.Ty) : Option Expr :=
   witnessOfFuel prog (prog.constrained.length + 1) t
 
-/-- The writes of the witnesses (`witnessOf`) to the fields of the new object `x` of type `t`
-(`objectFields`) whose types have them. -/
-def witnessWritesOf (prog : UnorderedProgram) (x : Core.Expression.Ident) (t : LMonoTy) (md : MD) :
-    List IRCmd :=
-  (objectFields prog t).filterMap fun (r, ty) =>
-    (witnessOf prog ty).map fun w => .writeField (mkFvar x.name) r w md
-
-/-- The command `c`, and after an allocation the writes of the witnesses to the fields of the new
-object whose types have them (`witnessWritesOf`): after `new x c'` those of the class `c'`, and
-after `newArray x t len` those the array inherits from the array parents, as `newArrayObject`
-finds its fields. The elements are not written. An element type that is not a monotype gives no
-writes. -/
-def witnessWrites (prog : UnorderedProgram) : IRCmd → List IRCmd
-  | c@(.new x cls [] md) => c :: witnessWritesOf prog x (tcon cls) md
-  | c@(.newArray x ety _ md) =>
-    match LTy.toMonoType? (ety : LTy) with
-    | some et => c :: witnessWritesOf prog x (arrayTy et) md
-    | none => [c]
-  | c => [c]
-
-/-- The program with `witnessWrites` applied to every command. -/
-def withWitnessWrites (p : UnorderedProgram) : UnorderedProgram :=
-  p.mapProcedures fun pr => { pr with body := pr.body.map (mapBody (witnessWrites p) id) }
-
-/-- `withWitnessWrites` as a pass. The interpreter runs it before `LowerCTE`, which replaces the
-constrained types of fields by their base types, so that a field of a constrained type of a new
-object or array holds the type's witness, as Laurel's semantics gives it. -/
-def witnessWritesPass : Pass := Pass.onUnordered "WitnessWrites" fun p => .ok (withWitnessWrites p)
-
-/-- The commands the interpreter runs for `c`: a `new x C(f := e, …)` becomes `new x C` and the
-writes `x#f := e` in the order of its initializers, every other command stays. An initializer
-reads no heap, so evaluating it after the allocation gives the value it has before; one that
-reads `x` is refused. -/
-def splitNew : IRCmd → Except String (List IRCmd)
-  | .new x c inits@(_ :: _) md => do
-    if inits.any fun (_, e) => e.freeVars.any (·.1.name == x.name) then
-      throw s!"the initializers of a `new {c}` read the variable it writes"
-    return .new x c [] md :: inits.map fun (r, e) => .writeField (mkFvar x.name) r e md
-  | c => .ok [c]
-
-/-- `splitNew` on every command of the program. The interpreters run it first, since their heaps
-allocate an object without initializers. -/
-def splitNews (p : UnorderedProgram) : Except String UnorderedProgram := do
-  let procs ← p.procedures.mapM fun pr => do
-    match pr.body with
-    | none => pure pr
-    | some b =>
-      let blocks ← b.cfg.blocks.mapM fun (l, blk) => do
-        pure (l, { blk with cmds := (← blk.cmds.mapM splitNew).flatten })
-      pure { pr with body := some { b with cfg := { b.cfg with blocks } } }
-  return { p with procedures := procs }
-
-/-- `splitNews` as a pass, the first of `interpreterPasses`. -/
-def splitNewPass : Pass := Pass.onUnordered "SplitNew" splitNews
-
 /-- Whether the class or array type named by a reference's tag `tag` (`refTag?`) is a subtype of
 `t`, given the array types `arrays` of the program (`LowerComposites.arrayTypes`). -/
 def tagIsSubtype (prog : UnorderedProgram) (arrays : List LMonoTy) (tag : TypeName) (t : LMonoTy) :
     Bool :=
   (prog.composites.any fun c => c.name == tag && prog.isSubtypeTy (tcon c.name) t) ||
     arrays.any fun a => LowerComposites.arrayTag a == tag && prog.isSubtypeTy a t
-
-/-- The program with `noObject` admitted: `$TypeTag` gains the tag `noObjectTag`, and each class
-constraint the case of `noObject`, since the interpreter assumes a class's constraint of the
-class's values, which a reference that refers to no object is too. The constrained types of the
-array types (`Sem.isArrayName`) are dropped: the interpreter checks an array's reference where a
-command reads it (a reference to no object stops the run), and runs a type test against an array
-type on the reference's tag, which a test of the array type's constraint with the case of
-`noObject` would answer `true` for `noObject`. -/
-def withNoObject (prog : UnorderedProgram) : UnorderedProgram :=
-  let tag : LConstr Unit := { name := ⟨LowerComposites.tagCtor noObjectTag, ()⟩, args := [] }
-  let admit (c : ConstrainedDecl) : Expr :=
-    mkApp (LocExpr.ofCore (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr)
-      [Lambda.LExpr.eq Core.coreLoc (mkFvar c.binder.name) noObject, c.constraint]
-  { prog with
-    datatypes := prog.datatypes.map fun d =>
-      if d.name == LowerComposites.typeTagTy then
-        { d with constrs := d.constrs ++ [tag], constrs_ne := by simp }
-      else d
-    constrained := (prog.constrained.filter (!Sem.isArrayName ·.name)).map fun c =>
-      if (prog.findComposite? c.name).isSome then { c with constraint := admit c } else c }
-
-/-- `withNoObject` as a pass, which the interpreter runs after the composite lowering. -/
-def noObjectPass : Pass := Pass.onUnordered "NoObject" fun p => .ok (withNoObject p)
-
-/-- The type `t` with every array type erased to `$Composite`, the type of the references. -/
-partial def eraseArrayTys : LMonoTy → LMonoTy
-  | .tcons "Array" [_] => tcon LowerComposites.compositeTy
-  | .tcons n args => .tcons n (args.map eraseArrayTys)
-  | t => t
-
-/-- The program with every array type erased (`eraseArrayTys`), but for the types that the heap
-commands state: the element type of an array command and the type of a type test, which the
-interpreter reads. -/
-def eraseArrays (p : UnorderedProgram) : UnorderedProgram :=
-  p.mapMonoTys eraseArrayTys (elem := id) (test := id)
 
 end
 

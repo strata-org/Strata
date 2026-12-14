@@ -242,15 +242,9 @@ import Strata.Languages.Core.Logic.HoareWPTactic
 
 /- Strata Languages — additional -/
 import Strata.Languages.Cortex
-import Strata.Languages.Cortex.HeapFactory
-import Strata.Languages.Cortex.HeapFactoryCheck
-import Strata.Languages.Cortex.HeapFactoryDefaults
-import Strata.Languages.Cortex.HeapFactoryRefs
 import Strata.Languages.Cortex.HeapState
 import Strata.Languages.Cortex.HeapStateProps
-import Strata.Languages.Cortex.InterpreterProps
-import Strata.Languages.Cortex.InterpreterSound
-import Strata.Languages.Cortex.InterpreterSoundHeap
+import Strata.Languages.Cortex.ExpressionCallLang
 import Strata.Languages.Cortex.OldLoc
 import Strata.Languages.Cortex.TimeElab
 import Strata.Languages.Core.EntryPoint

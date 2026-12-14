@@ -648,13 +648,12 @@ procedure p() entry
     for (name, reason) in outcome.errors do IO.println s!"stopped: '{name}': {reason}"
 
 -- A datatype declared twice is refused by the type checker, on the route to Core and on the
--- interpreter route, and by the factories of the interpreter and of the direct interpreter:
+-- interpreter route, and by the interpreter's factory:
 -- `A` of `datatypeRefsEntry`, declared a second time.
 /--
 info: route to Core: TypeCheck: datatype A is declared twice
 interpreter: datatype A is declared twice
 interpreter factory: datatype A is declared twice
-direct interpreter factory: datatype A is declared twice
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -669,9 +668,6 @@ direct interpreter factory: datatype A is declared twice
   match Cortex.Interp.programFactory m with
   | .error e => IO.println s!"interpreter factory: {e.message}"
   | .ok _ => IO.println "interpreter factory: accepted"
-  match Cortex.DirectInterp.programFactory m with
-  | .error e => IO.println s!"direct interpreter factory: {e.message}"
-  | .ok _ => IO.println "direct interpreter factory: accepted"
 
 /-- A generic procedure `q` that calls the generic `f` with an argument built from its own `x : T`;
 `f`'s type variable is also named `T`. -/

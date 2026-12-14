@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Imperative.StmtCFGCallSemantics
+public import Strata.DL.Imperative.InterpreterCallSimpAttr
 public import Strata.DL.Imperative.InterpreterReplay
 public import Strata.DL.Imperative.InterpreterCFG
 import Strata.DL.Imperative.InterpreterReplayTactics
@@ -262,31 +263,40 @@ inductive CmdView (P : PureExpr) [InterpLang P] (CmdT : Type) (Hdr : Type) [Deci
   | .call procName tyArgs args md =>
     .call procName args md fun p => ProcedureTypeInstantiation.instantiate p (tyArgs.getD [])
 
-omit [ProcedureTypeInstantiation P Hdr] in
-/-- The call protocol of a call of `procName` to `p` from `env` in mode `mode`, once its fuel and
-    call-depth budget are spent: evaluate the input arguments at fuel `fuel` (`evalListE`), read
-    the `out`
-    arguments, build the callee frame (`callEntryStore`), emit the precondition events
-    (`rPreconditionEvents`: clause by clause, a non-free precondition with the call's site
-    metadata, then every precondition as an assumption), run the body (`runCallee`) over `step`
-    at driver fuel `fuel'`, emit the postcondition events at the callee's final store
-    (`rPostconditionEvents`), check that each output has the type of the value its target held
-    (`writeBackTyped`), and write the outputs back.  A
-    callee that `mode` runs as its contract (`CallMode.runsContract`) follows
-    `EvalCmdExtE.call_abstract_sem` instead of running a body: `runAbstractCallee` havocs the
-    output formals of the entry frame and emits every postcondition as an assumption at the
-    post-havoc frame. -/
-@[expose] def callBody {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (mode : CallMode) (step : StepCmdM P CmdT m)
-    (fuel fuel' : Nat)
-    (p : Procedure P CmdT Hdr) (env : IEnv P) (procName : String) (args : List (CallArg P))
-    (md : MetaData P) : m (IConfig P CmdT) := do
+/-- How a language enters, runs, reads by contract and leaves a callee, for the call protocol
+    `callBody` of the effect monad `m`: the entry frame of a call of `procName` to `p` from `env`
+    with the arguments `args` (`enter`, at fuel `fuel`), the run of a callee body over the stepper
+    `step` from its entry frame (`runBody`), the run of a callee that the call mode reads by its
+    contract (`contract`), and the store the caller goes on in once the callee ended in its final
+    store (`leave`). Core's protocol is `CallProtocol.core`; a language with more state, such as
+    globals copied in and out of a call, or with exceptions that leave a callee body, gives its
+    own. -/
+class CallProtocol (P : PureExpr) [InterpLang P] (CmdT : Type) (Hdr : Type) [DecidableEq Hdr]
+    [Inhabited Hdr] (m : Type → Type) where
+  enter : Nat → IEnv P → Procedure P CmdT Hdr → String → List (CallArg P) →
+    {α : Type} → (RStore P → m α) → m α
+  runBody : StepCmdM P CmdT m → String → Body P CmdT → InterpLang.RFactory P → Nat → RStore P →
+    m (RStore P)
+  contract : Nat → InterpLang.RFactory P → Procedure P CmdT Hdr → MetaData P → RStore P →
+    m (RStore P)
+  leave : IEnv P → Procedure P CmdT Hdr → String → List (CallArg P) → RStore P →
+    {α : Type} → (IStore P → m α) → m α
+
+section CoreProtocol
+
+omit [ProcedureTypeInstantiation P Hdr]
+
+variable {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+  [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT]
+
+/-- The entry of a call under Core's call protocol: evaluate the input arguments at fuel `fuel`,
+    read the `out` arguments and build the callee frame (`callEntryStore`). -/
+@[expose, core_protocol] def coreEnter (fuel : Nat) (env : IEnv P) (p : Procedure P CmdT Hdr)
+    (procName : String) (args : List (CallArg P)) {α : Type} (k : RStore P → m α) : m α := do
   let inArgs := getInputExprs args
   let outArgs := CallArg.getOutArgs args
-  let lhs := CallArg.getLhs args
   let inputNames := ProcedureHeader.inputParams (P := P) p.header
   let outOnlyNames := outputOnlyParams (P := P) p.header
-  let outputNames := ProcedureHeader.outputParams (P := P) p.header
   evalListE fuel env.factory env.store.get inArgs fun inputVals? => do
   let some inputVals := inputVals?
     | throw .expressionDidNotEvaluate
@@ -296,17 +306,23 @@ omit [ProcedureTypeInstantiation P Hdr] in
     | throw (.programCallLhsUndefined procName)
   if outOnlyVals.length ≠ outOnlyNames.length then
     throw (.programCallOutputArityMismatch procName)
-  let entryStore := callEntryStore p inputVals outOnlyVals
-  (rPreconditionEvents env.factory entryStore md
-      p.spec.preconditions).forM (InterpEffects.emit (P := P))
-  let finalStore ← if mode.runsContract p.body then
-      runAbstractCallee fuel' env.factory outputNames (checksAtCall md p.spec.postconditions)
-        entryStore
-    else do
-      let finalStore ← runCallee step procName p.body env.factory fuel' entryStore
-      (rPostconditionEvents env.factory finalStore md p.spec.postconditions).forM
-        (InterpEffects.emit (P := P))
-      pure finalStore
+  k (callEntryStore p inputVals outOnlyVals)
+
+/-- The contract run of a callee under Core's call protocol: `runAbstractCallee`, which havocs the
+    output formals of the entry frame and emits every postcondition as an assumption at the
+    post-havoc frame, following `EvalCmdExtE.call_abstract_sem`. -/
+@[expose, core_protocol] def coreContract (fuel : Nat) (fac : InterpLang.RFactory P)
+    (p : Procedure P CmdT Hdr) (md : MetaData P) (entryStore : RStore P) : m (RStore P) :=
+  runAbstractCallee fuel fac (ProcedureHeader.outputParams (P := P) p.header)
+    (checksAtCall md p.spec.postconditions) entryStore
+
+/-- Leaving a callee under Core's call protocol: check that each output has the type of the value
+    its target held (`writeBackTyped`) and write the outputs back. -/
+@[expose, core_protocol] def coreLeave (env : IEnv P) (p : Procedure P CmdT Hdr)
+    (procName : String) (args : List (CallArg P)) (finalStore : RStore P) {α : Type}
+    (k : IStore P → m α) : m α := do
+  let lhs := CallArg.getLhs args
+  let outputNames := ProcedureHeader.outputParams (P := P) p.header
   let some modvals := readVarList finalStore outputNames
     | throw (.programCallOutputUndefinedOnReturn procName)
   if lhs.length ≠ outputNames.length then
@@ -315,8 +331,88 @@ omit [ProcedureTypeInstantiation P Hdr] in
     | throw (.programCallLhsUndefined procName)
   if !writeBackTyped (InterpLang.ops (P := P)) env.factory oldVals modvals then
     throw .illTypedValue
-  let store' := env.store.bindPositional lhs modvals
-  return .terminal { env with store := store' }
+  k (env.store.bindPositional lhs modvals)
+
+@[expose, instance_reducible] def CallProtocol.core : CallProtocol P CmdT Hdr m where
+  enter := coreEnter
+  runBody := runCallee
+  contract := coreContract
+  leave := coreLeave
+
+end CoreProtocol
+
+omit [ProcedureTypeInstantiation P Hdr] in
+/-- Core's call protocol is the call protocol of every effect monad that does not give its own. A
+monad that gives its own gets none of Core's theorems about `callBody`, `dispatchCall` and
+`stepCmdWith`: they are stated at this instance, and at that monad they are about another stepper
+than the one that runs. A proof about such a monad has to take the protocol as an argument. -/
+instance (priority := low) instCallProtocolCore {m : Type → Type} [Monad m] [InterpEffects P m]
+    [MonadExcept StopReason m] [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] :
+    CallProtocol P CmdT Hdr m :=
+  CallProtocol.core
+
+section CoreProtocolEqs
+
+omit [ProcedureTypeInstantiation P Hdr]
+
+variable {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+  [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT]
+
+/-- The entry of a call under the default call protocol is `coreEnter`. -/
+@[core_protocol] theorem CallProtocol.enter_core (fuel : Nat) (env : IEnv P)
+    (p : Procedure P CmdT Hdr) (procName : String) (args : List (CallArg P)) {α : Type}
+    (k : RStore P → m α) :
+    @CallProtocol.enter P _ CmdT Hdr ‹_› ‹_› m _ fuel env p procName args α k =
+      coreEnter fuel env p procName args k := rfl
+
+/-- The body run of a callee under the default call protocol is `runCallee`. -/
+@[core_protocol] theorem CallProtocol.runBody_core (step : StepCmdM P CmdT m) (procName : String)
+    (body : Body P CmdT) (fac : InterpLang.RFactory P) (fuel : Nat) (σ : RStore P) :
+    @CallProtocol.runBody P _ CmdT Hdr ‹_› ‹_› m _ step procName body fac fuel σ =
+      runCallee step procName body fac fuel σ := rfl
+
+/-- The contract run of a callee under the default call protocol is `coreContract`. -/
+@[core_protocol] theorem CallProtocol.contract_core (fuel : Nat) (fac : InterpLang.RFactory P)
+    (p : Procedure P CmdT Hdr) (md : MetaData P) (σ : RStore P) :
+    @CallProtocol.contract P _ CmdT Hdr ‹_› ‹_› m _ fuel fac p md σ =
+      coreContract fuel fac p md σ := rfl
+
+/-- Leaving a callee under the default call protocol is `coreLeave`. -/
+@[core_protocol] theorem CallProtocol.leave_core (env : IEnv P) (p : Procedure P CmdT Hdr)
+    (procName : String) (args : List (CallArg P)) (σ : RStore P) {α : Type} (k : IStore P → m α) :
+    @CallProtocol.leave P _ CmdT Hdr ‹_› ‹_› m _ env p procName args σ α k =
+      coreLeave env p procName args σ k := rfl
+
+end CoreProtocolEqs
+
+omit [ProcedureTypeInstantiation P Hdr] in
+/-- The call protocol of a call of `procName` to `p` from `env` in mode `mode`, once its fuel and
+    call-depth budget are spent: enter the callee (`CallProtocol.enter`, at fuel `fuel`), emit the
+    precondition events (`rPreconditionEvents`: clause by clause, a non-free precondition with the
+    call's site metadata, then every precondition as an assumption) at the entry frame, run the
+    body (`CallProtocol.runBody`) over `step` at driver fuel `fuel'` and emit the postcondition
+    events at the callee's final store (`rPostconditionEvents`), and leave the callee
+    (`CallProtocol.leave`). A callee that `mode` runs as its contract (`CallMode.runsContract`)
+    runs `CallProtocol.contract` instead of its body; Core's follows
+    `EvalCmdExtE.call_abstract_sem`. -/
+@[expose] def callBody {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    {CmdT : Type} [CmdDefs P CmdT] [CallProtocol P CmdT Hdr m] (mode : CallMode)
+    (step : StepCmdM P CmdT m) (fuel fuel' : Nat)
+    (p : Procedure P CmdT Hdr) (env : IEnv P) (procName : String) (args : List (CallArg P))
+    (md : MetaData P) : m (IConfig P CmdT) :=
+  CallProtocol.enter fuel env p procName args fun entryStore => do
+  (rPreconditionEvents env.factory entryStore md
+      p.spec.preconditions).forM (InterpEffects.emit (P := P))
+  let finalStore ← if mode.runsContract p.body then
+      CallProtocol.contract (CmdT := CmdT) fuel' env.factory p md entryStore
+    else do
+      let finalStore ← CallProtocol.runBody (Hdr := Hdr) step procName p.body env.factory fuel'
+        entryStore
+      (rPostconditionEvents env.factory finalStore md p.spec.postconditions).forM
+        (InterpEffects.emit (P := P))
+      pure finalStore
+  CallProtocol.leave env p procName args finalStore fun store' =>
+    return .terminal { env with store := store' }
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The call dispatch of `stepCmdWith`, shared by a call and by an extension command that resolves
@@ -325,7 +421,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
     over the stepper `step` at the decremented budget and fuel. `step` takes a proof that the fuel
     decreased, so that `stepCmdWith` can pass itself. -/
 @[expose] def dispatchCall {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT]
+    [MonadExcept StopReason m] {CmdT : Type} [CmdDefs P CmdT] [CallProtocol P CmdT Hdr m]
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (fuel depth : Nat)
     (step : (d k : Nat) → k < fuel → StepCmdM P CmdT m) (env : IEnv P) (procName : String)
     (args : List (CallArg P)) (md : MetaData P)
@@ -357,7 +453,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
     in `Calls.typeInstantiatedCallee`.  An extension command that ends in a store becomes
     `.terminal` at that store. -/
 def stepCmdWith {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (view : CmdT → CmdView P CmdT Hdr m)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] [CallProtocol P CmdT Hdr m]
+    (view : CmdT → CmdView P CmdT Hdr m)
     (around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT))
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (depth : Nat)
     (fuel : Nat) (env : IEnv P) (cmd : CmdT) : m (IConfig P CmdT) :=

@@ -22,7 +22,6 @@ public import Strata.Languages.Cortex.ConcretizeHeapApi
 public import Strata.Transform.HeapLowering.ConcreteSource
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Cortex.LowerGlobals
-public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.InoutArgs
 public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Cortex.CopyAssignedInputs
@@ -38,10 +37,13 @@ namespace Cortex
 
 public section
 
+/-- The type that `p` lets escape, the join of its declared `throws` and of the exceptions that its body raises
+and does not catch: those it throws, and those that the procedures it calls throw according to `throwing`.
+A virtual call is not followed: it may dispatch to code outside the program. -/
 def thrownType (prog : UnorderedProgram) (p : Procedure) (throwing : Std.HashMap String TypeName) :
     Option TypeName :=
   match p.body with
-  | none => none
+  | none => p.throws
   | some b =>
     let declared : Std.HashMap String TypeName := b.cfg.blocks.foldl (init := {}) fun m (_, blk) =>
       blk.cmds.foldl (init := m) fun m c => match c with
@@ -56,26 +58,27 @@ def thrownType (prog : UnorderedProgram) (p : Procedure) (throwing : Std.HashMap
       | .throw _ _ => some LowerExceptions.anyExnName
       | .call _ q _ _ => throwing.get? q
       | _ => none
-    let tys := b.cfg.blocks.flatMap fun (l, blk) => blk.cmds.filterMap fun c =>
+    let tys := p.throws.toList ++ b.cfg.blocks.flatMap fun (l, blk) => blk.cmds.filterMap fun c =>
       (raised c).filter (escapes l)
     match tys with
     | [] => none
     | _ => some ((tys.find? fun t => tys.all (prog.isSubtype · t)).getD LowerExceptions.anyExnName)
 
+/-- `prog` with the `throws` clause of each procedure that marks it inferred (`Procedure.throwsInferred`)
+set to the type that it lets escape (`thrownType`), as a fixpoint over calls. A procedure without the
+mark keeps its `throws`. The mark stays, so the result is stable under another inference. -/
 def inferThrows (prog : UnorderedProgram) : UnorderedProgram := Id.run do
   let mut procs := prog.procedures
-  let declared := (prog.procedures.filter (·.throws.isSome)).map (·.name)
   for _ in [0:procs.length * (prog.composites.length + 2) + 1] do
     let throwing : Std.HashMap String TypeName := procs.foldl (init := {}) fun m p =>
       match p.throws with
       | some t => m.insert p.name t
       | none => m
-    let next := procs.map fun p => if declared.contains p.name then p else { p with throws := thrownType prog p throwing }
+    let next := procs.map fun p =>
+      if p.throwsInferred then { p with throws := thrownType prog p throwing } else p
     if next.all (fun p => procs.any fun q => q.name == p.name && q.throws == p.throws) then break
     procs := next
   return { prog with procedures := procs }
-
-def inferThrowsPass : Pass := Pass.onUnordered "InferThrows" fun p => .ok (inferThrows p)
 
 def entriesDoNotThrow : Pass := Pass.onUnordered "EntriesDoNotThrow" fun p =>
   .ok (p.mapProcedures fun q => if LowerGlobals.isEntry q then { q with throws := none } else q)
@@ -89,30 +92,12 @@ def entriesNotCalled : Pass := Pass.onUnordered "EntriesNotCalled" fun p =>
   | some q => .error s!"call of '{q}': entry procedures cannot be called"
   | none => .ok p
 
-/-- The first of the passes that both the route to Core and the Cortex interpreter run: the
-ones before the composite lowering. With `inferThrows`, the procedures that throw without
-declaring it first get a `throws` type; only the interpreter does this. -/
-def sharedFrontPasses (inferThrows : Bool) : List Pass :=
-  [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
-  [entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
-
-/-- The composite lowering that the Cortex interpreter runs (`sharedPasses`). -/
-def sharedCompositePasses : List Pass := [LowerCompositesRef.pass, ConcretizeRef.pass]
-
-/-- The passes that the Cortex interpreter runs first: they lower the Cortex features that Core
-does not have to Core commands and calls. -/
-def sharedPasses (inferThrows : Bool) : List Pass :=
-  sharedFrontPasses inferThrows ++ sharedCompositePasses
-
-/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: a `new` with
-initializers split into its allocation and its field writes (`splitNewPass`), the casts
-after field and element reads, and the typed temporaries before writes (`FieldCasts`), the witnesses
-of the constrained fields of a new object or array (`witnessWritesPass`), the admission of
-`noObject` (`noObjectPass`), then the globals. The interpreter runs the heap commands on the heap in
-its state. -/
-def interpreterPasses : List Pass :=
-  [splitNewPass, Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass,
-    LowerGlobals.pass]
+/-- The passes that the routes to Core run first, before the composite lowering: they lower the
+Cortex features that Core does not have, exceptions and virtual calls, to Core commands and
+calls. -/
+def frontPasses : List Pass :=
+  [entriesNotCalled, LowerDispatch.pass, entriesDoNotThrow, LowerExceptions.pass,
+    PruneUnreachable.pass]
 
 /-- The Cortex type checker as a pass, on Cortex before the composite lowering
 (`TypeCheck.Form.source`): it refuses a variable declared at two types, and annotates each
@@ -605,7 +590,7 @@ private def loweringFrontPasses : List Pass :=
   [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
     constrainedTypesPass, quantRangesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass,
     EntryReads.pass] ++
-    sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
+    frontPasses ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
       HeapExplicit.heapInitFirst, LowerOld.pass, LowerOld.snapshotsPass]
 
 /-- The redex `(λ ($h : Heap). g) h` of the range of a binder whose constraint reads the heap

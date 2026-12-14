@@ -16,9 +16,7 @@ with one constructor `C$TypeTag` per class and array type:
 
 - `$Composite.tag` becomes the destructor `$Composite..typeTag!`, and each tag constant `$Tag.C`
   the constructor `C$TypeTag`, distinct by construction, so the axioms of `$Composite.tag` go;
-- a class constraint is `tags`, the class constraint of `LowerComposites.run`. On the interpreter
-  route, every reference to no object is the one value `noObject` (`HeapState.lean`), which
-  `withNoObject` (`HeapDefaults.lean`) admits in each class constraint;
+- a class constraint is `tags`, the class constraint of `LowerComposites.run`;
 - the declarations of `$Tag`, `$Composite.tag`, the tag constants and the abstract type
   `$Composite` go, and the datatypes `$TypeTag` and `$Composite` come first among the program's
   datatypes.

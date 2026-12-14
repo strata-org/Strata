@@ -56,17 +56,15 @@ meta def nodeProgram : Wire.Program :=
   { composites := [{ name := "Node", extending := [], fields := [{ name := "v", ty := .int }] }], constrained := [],
     procedures := [entry "e" 1 [.init "x" (.named "Node") none (at_ 1), .init "t" .int none (at_ 1)]] }
 
-/-- Run `c` on the heap `hs`, with `x` holding the reference `r` and `t` the integer 0, in the prepared program of
+/-- Run `c` on the heap `hs`, with `x` holding the reference `r` and `t` the integer 0, in the program of
 `nodeProgram`: how it ended, and the value of `t` and of the field `v` of the object at address 7 after it. -/
 meta def runOn (hs : HState) (r : Expr) (c : IRCmd) : IO Unit := do
   let m ← IO.ofExcept ((Cortex.wireToCortex nodeProgram).mapError (s!"{·}"))
   let m ← IO.ofExcept ((Cortex.Cleanup.run m).mapError (s!"{·}"))
-  let p ← match Interp.prepare m with
-    | .ok p => pure p
-    | .error e => throw (IO.userError (cortexStopMessage e))
+  let p ← IO.ofExcept ((TypeCheck.run .source m).mapError (s!"{·}"))
   let F ← IO.ofExcept ((Interp.programFactory p).mapError (·.message))
   let σ := Interp.Store.empty.bindPositional [⟨"x", ()⟩, ⟨"t", ()⟩] [r, intLit 0]
-  let (res, st) := (((Interp.extCmd p 1000 F σ c : Interp.HostM Interp.Store).run (Interp.defaultValue p)).run).run
+  let (res, st) := (((Interp.extCmd p 1000 F σ c : Interp.HostM Interp.Store).run (Interp.HostCfg.ofProg p (Interp.defaultValue p))).run).run
     { hs }
   match res with
   | .error e => IO.println s!"stops: {cortexStopMessage e}"
@@ -127,32 +125,6 @@ info: t = (some 0), v = (some 4)
 #guard_msgs in
 #eval runOn unsetAt7 (compositeRef 7 "Node") writeV
 
-/-! `prepare` accepts only a lowered program that declares `$Composite` with `$MkComposite`, and `$TypeTag` with a
-tag for each class and array type and for `noObjectTag` (`Concretized.check`). -/
-
-meta def classAndArray : Wire.Program :=
-  { composites := [{ name := "Node", extending := [], fields := [{ name := "v", ty := .int }] }], constrained := [],
-    procedures := [entry "e" 1 [.init "x" (.named "Node") none (at_ 1), .init "a" (.array .int) none (at_ 2),
-      .newArray "a" .int (.int 2) (at_ 2)]] }
-
-/-- The prepared form of `w`, if `prepare` accepts it. -/
-meta def preparedOf (w : Wire.Program) : Option UnorderedProgram :=
-  match (Cortex.wireToCortex w).toOption.bind fun m => (Cortex.Cleanup.run m).toOption with
-  | some m => (Interp.prepare m).toOption
-  | none => none
-
-/-- `p` with `$TypeTag` declaring no tag for `noObjectTag`. -/
-meta def withoutNoObjectTag (p : UnorderedProgram) : UnorderedProgram :=
-  { p with datatypes := p.datatypes.map fun dt =>
-      if dt.name = LowerComposites.typeTagTy then
-        match dt.constrs.filter (·.name.name != LowerComposites.tagCtor noObjectTag) with
-        | [] => dt
-        | c :: cs => { dt with constrs := c :: cs, constrs_ne := by simp }
-      else dt }
-
-#guard (preparedOf classAndArray).any Concretized.check
-#guard (preparedOf classAndArray).any fun p => !Concretized.check (withoutNoObjectTag p)
-
 /-! A new object holds the default of each field that has one; a field whose type has none, such
 as a type the program does not declare, holds no value. -/
 
@@ -162,8 +134,12 @@ meta def withHolder (prog : UnorderedProgram) : UnorderedProgram :=
   { prog with composites := prog.composites ++
     [{ name := "Holder", extending := [], fields := [{ name := "p", ty := mono (tcon "Wrap") }, { name := "i", ty := mono .int }] }] }
 
-#guard (preparedOf nodeProgram).any fun p => ((newObject (withHolder p) "Holder").fields ⟨"Holder", "p"⟩).isNone
-#guard (preparedOf nodeProgram).any fun p =>
+/-- The program of `w`, after the cleanup. -/
+meta def programOf (w : Wire.Program) : Option UnorderedProgram :=
+  (Cortex.wireToCortex w).toOption.bind fun m => (Cortex.Cleanup.run m).toOption
+
+#guard (programOf nodeProgram).any fun p => ((newObject (withHolder p) "Holder").fields ⟨"Holder", "p"⟩).isNone
+#guard (programOf nodeProgram).any fun p =>
   (newObject (withHolder p) "Holder").fields ⟨"Holder", "i"⟩ == some (intLit 0)
 
 end Cortex.HeapStateTest

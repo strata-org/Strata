@@ -91,18 +91,23 @@ macro "bridge_ind " b:ident : tactic => `(tactic| first
      induction k with
      | zero =>
        intro _ _ c _ _
-       cases c <;> (rw [stepCmd, stepCmdWith]; simp only [CmdExt.view, dispatchCall, callBody]) <;>
+       cases c <;>
+         (rw [stepCmd, stepCmdWith]
+          simp only [CmdExt.view, dispatchCall, callBody, core_protocol]) <;>
          bridge_close $b
      | succ k ih =>
        intro d _ c _ _
        cases c
-       · (rw [stepCmd, stepCmdWith]; simp only [CmdExt.view, dispatchCall, callBody])
+       · (rw [stepCmd, stepCmdWith]
+          simp only [CmdExt.view, dispatchCall, callBody, core_protocol])
          bridge_close $b
        · cases d
-         · (rw [stepCmd, stepCmdWith]; simp only [CmdExt.view, dispatchCall, callBody])
+         · (rw [stepCmd, stepCmdWith]
+            simp only [CmdExt.view, dispatchCall, callBody, core_protocol])
            bridge_close $b
          · rename_i d
-           (rw [stepCmd, stepCmdWith]; simp only [CmdExt.view, dispatchCall, callBody])
+           (rw [stepCmd, stepCmdWith]
+            simp only [CmdExt.view, dispatchCall, callBody, core_protocol])
            have ih := ih d
            bridge_close $b))
 

@@ -539,6 +539,7 @@ private theorem workBridge_callBody {CmdT : Type} [CmdDefs P CmdT] (mode : CallM
     WorkBridge (callBody mode stepW fuel fuel' p env procName args md)
       (callBody mode stepM fuel fuel' p env procName args md) := by
   unfold callBody
+  simp only [core_protocol]
   wb_close
 
 /-- `stepCmd π mode` with and without metering, at every fuel and call-depth budget: a metered run

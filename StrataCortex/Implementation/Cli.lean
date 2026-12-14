@@ -326,8 +326,11 @@ def cortexWireTypeCheckBinaryCommand : Command where
   name := "cortexWireTypeCheckBinary"
   args := []
   help := "Check a Cortex program in the Cortex wire format, read as Ion from stdin, without \
-           running it or translating it to Core: lower it as the Cortex interpreter does and \
-           type-check the Cortex program. Exit with an error naming the step that rejected it."
+           running it or translating it to Core: clean it up and check it as the Cortex \
+           interpreter does (`checkProgram`: no function over a reference type, writes within \
+           `modifies`, no entry procedure called, a marked `throws` only on a procedure with a \
+           body, and type checking). Exit with an error naming the \
+           step that rejected it."
   callback := fun _ _ => do
     let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
     match Cortex.typeCheckWire program with

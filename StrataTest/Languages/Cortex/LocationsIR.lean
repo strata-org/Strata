@@ -214,7 +214,10 @@ def tagAssert : UnorderedProgram :=
 #guard match Interp.refuseRefFunctions viaAssert with | .error _ => true | .ok _ => false
 #guard match LowerCompositesRef.refuseInternalNames tagReceiver with | .error _ => true | .ok _ => false
 #guard match LowerCompositesRef.refuseInternalNames tagAssert with | .error _ => true | .ok _ => false
-#guard match Interp.prepare viaReceiver with | .error _ => true | .ok _ => false
+#guard match Interp.checkProgram viaReceiver with
+  | .error (.typeError m) =>
+    m.startsWith "function mkObj: the interpreter does not run a function over the reference type"
+  | _ => false
 
 /-! ### Allocated objects
 

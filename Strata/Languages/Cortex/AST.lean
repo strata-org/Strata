@@ -191,6 +191,12 @@ structure Procedure where
   inputs : List (Core.Expression.Ident × Core.Expression.Ty)
   outputs : List (Core.Expression.Ident × Core.Expression.Ty)
   throws : Option TypeName
+  /-- Whether `throws` is an inferred clause (Laurel's `throws (e: inferred)`, or `throws (e: T inferred)` to
+  keep the declared part `T`): a consumer that runs the program, such as the interpreter, sets it to the join of
+  `throws` and of the exception types that escape the body, following calls, not virtual calls
+  (`inferThrows`). A procedure without it means exactly its `throws`: one that is `none` lets no exception
+  escape. -/
+  throwsInferred : Bool := false
   body : Option Body
   md : MD := .empty
   requires : List Precondition := []

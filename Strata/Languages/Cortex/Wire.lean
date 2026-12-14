@@ -216,6 +216,9 @@ structure Procedure where
   /-- Whether the procedure models code that Strata does not see (`Cortex.Procedure.external`).
   A message without the field reads as `false`. -/
   external : Bool := false
+  /-- Whether `throws` is an inferred clause (`Cortex.Procedure.throwsInferred`). A message without
+  the field reads as `false`. -/
+  throwsInferred : Bool := false
   ensures : List Postcondition := []
   /-- The globals the procedure may write; every global when absent. -/
   modifies : Option (List String) := none
@@ -582,7 +585,7 @@ has one"
     return ({ label := post.label, cond := ← post.cond.toCond, free := post.free,
               md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
   return { name := p.name, inputs := params p.inputs, outputs := params p.outputs, throws := p.throws,
-           body, md, requires, ensures, external := p.external,
+           throwsInferred := p.throwsInferred, body, md, requires, ensures, external := p.external,
            modifies := p.modifies.map (·.map ident) }
 
 def Program.checkCallArities (p : Program) : Except String Unit := do

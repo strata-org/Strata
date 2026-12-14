@@ -77,10 +77,10 @@ def withInouts : Except String Cortex.UnorderedProgram := do
 interpreter. -/
 def interpretInouts : IO Unit := do
   let m ← IO.ofExcept withInouts
-  match Cortex.Interp.prepare m >>= (Cortex.Interp.runPrepared · 1000 "main") with
-  | .error _ => IO.println "the run stopped"
-  | .ok r =>
-    for e in r.trace do
+  match Cortex.Interp.runTraced m 1000 "main" with
+  | (.error _, _) => IO.println "the run stopped"
+  | (.ok _, trace) =>
+    for e in trace do
       match e with
       | .assert a | .check a =>
         if Cortex.Interp.evalsTo a false then IO.println s!"fails: {a.label}"
@@ -88,7 +88,7 @@ def interpretInouts : IO Unit := do
 
 end
 
-/-- info: fails: constraint_C_1 -/
+/-- info: fails: constraint_C -/
 #guard_msgs in
 #eval interpretInouts
 

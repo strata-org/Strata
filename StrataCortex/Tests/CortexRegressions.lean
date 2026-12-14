@@ -715,7 +715,7 @@ procedure q() throws (e: Exn)
     throw ex
 };
 
-procedure p()
+procedure p() throws (e: inferred)
   opaque
   modifies *
 {
@@ -834,8 +834,8 @@ meta def falseAssumptions (block : StrataDDM.SourcedProgram) (name : String) : I
   let (some m, _) := Cortex.toCortex defaultLaurelTestOptions.translateOptions (← translateLaurel block.program)
     | return none
   let some m := (Cortex.Cleanup.run m).toOption | return none
-  let some r := (Cortex.Interp.prepare m >>= (Cortex.Interp.runPrepared · 1000 name)).toOption | return none
-  return (r.trace.filter fun | .assume a => Cortex.Interp.evalsTo a false | _ => false).length
+  let (.ok _, trace) := Cortex.Interp.runTraced m 1000 name | return none
+  return (trace.filter fun | .assume a => Cortex.Interp.evalsTo a false | _ => false).length
 
 /-! A local starts as the reference to no object, and the interpreter assumes the constraint of the local's class of
 it: that holds, as every assumption of the run does. -/

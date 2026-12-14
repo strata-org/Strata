@@ -516,7 +516,7 @@ theorem entryCfg_S (hH : SnapHyps Γ) {p : Procedure} {fr : Frame}
 theorem snapProc_id {p : Procedure}
     (h : ∀ b, p.body = some b → (snapLabels b).isEmpty = true) : snapProc Γ p = p := by
   cases p with
-  | mk n i o t body =>
+  | mk n i o t _ body =>
     cases body with
     | none => rfl
     | some b => simp [snapProc, List.isEmpty_iff.1 (h b rfl)]

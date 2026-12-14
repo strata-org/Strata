@@ -1766,7 +1766,7 @@ private theorem call_cmd_errArm [InterpLangBool P] (obs : InterpObs P m)
   have ih := ih d
   have A := fun k => call_cmd_arm obs π hprocs hEval (F := F) k d
   rw [stepCmd, stepCmdWith] at h
-  simp only [CmdExt.view, dispatchCall, callBody, Calls.evalListE_unmetered] at h
+  simp only [CmdExt.view, dispatchCall, callBody, core_protocol, Calls.evalListE_unmetered] at h
   repeat' first
     | rw [obs_run_throw_bind] at h
     | split at h

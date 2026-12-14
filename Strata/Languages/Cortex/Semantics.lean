@@ -2593,11 +2593,10 @@ its initializer. -/
 /-- A command with the constraint checks `LowerCTE.lowerCmd` puts around it, for the constrained
 variables `vars` of the running procedure. A type test of a constrained type is the test of its
 constraint, and a cast is an assignment followed by the cast's check (`castCheckOf`). A field read
-is followed by the checks of the cast to the field's declared type that `FieldCasts` puts after it:
-the assumption of the constraint that a read of that type assumes (`readCheckOf`) on the value read.
-A type test of a composite or of an array type is always the test of the reference's type
-(`TypeTest`), even if a constrained type has the composite's name or is the array type's
-(`conTyName?`). A field write is preceded by the assertion of the constraint of the field's declared
+is followed by the checks of the cast to the field's declared type: the assumption of the
+constraint that a read of that type assumes (`readCheckOf`) on the value read. A type test of a
+composite or of an array type is always the test of the reference's type (`TypeTest`), even if a
+constrained type has the composite's name or is the array type's (`conTyName?`). A field write is preceded by the assertion of the constraint of the field's declared
 type on the value written, and an allocation by the assertions of the constraints of the fields its
 initializers list on the initializers (`newChecks`), as `HeapExplicit` checks them; the write and
 the allocation have no step for values outside those constraints. An element read is followed by the

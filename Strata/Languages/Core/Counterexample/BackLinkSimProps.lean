@@ -578,7 +578,7 @@ theorem runCallee_dom {K : RelCtx} (hK : K.EqCompat)
 local macro "cel_unfold_step" : tactic =>
   `(tactic| (unfold replayStepCmd Calls.stepCmd
              (try unfold Calls.stepCmdWith)
-             (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody])
+             (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody, core_protocol])
              (try simp only [Calls.evalListE_unmetered])
              (try dsimp only)))
 
@@ -586,7 +586,8 @@ local macro "cel_unfold_step" : tactic =>
 local macro "cel_unfold_step" h:ident : tactic =>
   `(tactic| (unfold replayStepCmd Calls.stepCmd at $h:ident ⊢
              (try unfold Calls.stepCmdWith at $h:ident ⊢)
-             (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody] at $h:ident ⊢)
+             (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody,
+               core_protocol] at $h:ident ⊢)
              (try simp only [Calls.evalListE_unmetered] at $h:ident ⊢)
              (try dsimp only at $h:ident ⊢)))
 

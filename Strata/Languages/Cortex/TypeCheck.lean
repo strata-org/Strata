@@ -42,9 +42,13 @@ structure Form where
   its declaration, ignoring that annotation. The Laurel translation annotates each occurrence of
   the binder of a constrained type with that type. -/
   dropPlaceholderVarTys : Bool := false
+  /-- Whether a constraint may read the globals, as the interpreter evaluates a constraint where
+  they are defined. -/
+  globalsInConstraints : Bool := false
 
-/-- The program of the interpreter after its lowering (`Interp.lower`): every reference type is
-`$Composite`, and a command reads a reference as a value of that type. -/
+/-- The program as the interpreter evaluates it (`Interp.eraseIRCmd`), and the lowered program of
+the routes to Core: every reference type is `$Composite`, and a command reads a reference as a
+value of that type. -/
 def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .tcons "$Composite" [] }
 
 /-- Cortex before `LowerCompositesRef`: every reference type erases to `$AnyComposite`, a `$Any…`
@@ -618,9 +622,17 @@ def checkProcedure (F : Form) (prog : UnorderedProgram) (C : Ctx) (p : Procedure
       pure (some { b with cfg := { b.cfg with blocks }, invariants })
   return { p with requires, ensures, body }
 
-def checkConstrained (F : Form) (prog : UnorderedProgram) (C : Ctx) (c : ConstrainedDecl) : Except String ConstrainedDecl := do
+/-- The globals of `prog` with their types, as a constraint reads them when `F` lets it
+(`Form.globalsInConstraints`). -/
+def constraintGlobals (F : Form) (prog : UnorderedProgram) : Gamma :=
+  if F.globalsInConstraints then
+    prog.globals.filterMap fun (x, t) => (LTy.toMonoType? (t : LTy)).map fun m => (x, eraseMono F prog m)
+  else []
+
+def checkConstrained (F : Form) (prog : UnorderedProgram) (C : Ctx) (c : ConstrainedDecl)
+    (globals : Gamma := []) : Except String ConstrainedDecl := do
   let base ← eraseTy F prog c.base
-  let Γ := [(c.binder, base)]
+  let Γ := (c.binder, base) :: globals
   let constraint ← annotate F prog C Γ c.constraint (some boolTy)
   let witness ← c.witness.mapM fun w => annotate F prog C [] w (some base)
   return { c with constraint, witness }
@@ -1135,7 +1147,7 @@ def run (F : Form) (prog : UnorderedProgram) : Except String UnorderedProgram :=
   let tysG ← prog.globals.foldlM (init := ({} : Tys)) fun acc (x, t) => do
     bindTys acc x (← eraseTy F prog t)
   let globalInit ← prog.globalInit.mapM (checkBaseCmd F prog C tysG)
-  let constrained ← prog.constrained.mapM (checkConstrained F prog C)
+  let constrained ← prog.constrained.mapM (checkConstrained F prog C (globals := constraintGlobals F prog))
   let functions ← prog.functions.mapM fun f => do
     let Γ := f.inputs.map fun (x, t) => ((⟨x.name, ()⟩ : Core.Expression.Ident), eraseMono F prog t)
     let body ← f.body.mapM fun b => ((annotate F prog C Γ (LocExpr.ofCore b)

@@ -23,7 +23,7 @@ deleted right-hand side is total; every other command stays, in order, with
 its source location.
 
 `Cleanup.pass` runs first in both routes: before the lowering passes on the
-route to Core, and before `LowerCTE` on the interpreter route.
+route to Core, and before the interpreter's checks (`checkProgram`) on the interpreter route.
 -/
 
 namespace Cortex.Cleanup
