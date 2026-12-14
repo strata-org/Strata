@@ -172,7 +172,8 @@ def verifyOptionsFlags : List Flag := [
     help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
       ++ "Default: 'off'. 'advisory' lifts only in a run that writes SARIF (--sarif, "
       ++ "--output-format sarif), whose counterexample properties report the lift. "
-      ++ "'gating' cannot be used with --vcgen usp or uwp, and reports a Python "
+      ++ "'gating' cannot be used with a --phases list that names passiveVC: use --vcgen usp or "
+      ++ "uwp without --phases. 'gating' reports a Python "
       ++ "program's deductive failures as unknown: the Python front end over-approximates and "
       ++ "rejects every model, so they stay unknown in every mode. 'gating' also reports as "
       ++ "unknown every deductive failure of a Laurel program that has a deterministic hole "
@@ -428,8 +429,9 @@ def vcgenNonLeanFlagIssues (opts : Core.VerifyOptions) : List String :=
     `--vcgen symexec:merge-above:N` sets, and for a pipeline with neither phase (such as the
     default order of `--vcgen wp`, whose WP and SSA phases keep no paths); `--vcgen symexec`
     selects how the symbolic execution phase merges, so an explicit pipeline without one never
-    reads it; `--cel-mode gating` is refused for a pipeline that runs passive VC generation,
-    which has no proved counterexample back-link (`Core.VerifyOptions.celGatingIssue?`).
+    reads it; `--cel-mode gating` is refused for a phase list whose passive VC phase has no
+    counterexample back-link, which a pipeline built in code may have
+    (`Core.VerifyOptions.celGatingIssue?`).
     Under a Lean mode the issues are `vcgenLeanFlagIssues`; under another mode they
     also include the `--lean-*` flags (`vcgenNonLeanFlagIssues`).
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,

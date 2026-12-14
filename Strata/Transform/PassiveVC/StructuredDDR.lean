@@ -942,20 +942,20 @@ private theorem checkEntryScope_ok {name : String} {p : Procedure} {u : Unit}
   refine ⟨by simpa [BracketDeclsNodup] using hbn, fun x hx => ?_⟩
   simpa using List.find?_eq_none.1 (Option.eq_none_iff_forall_ne_some.2 fun m hm => hcr m hm) x hx
 
-/-- **The structured branch of a successful `procObligations`**: no parameter or snapshot name
+/-- **The structured branch of a successful `procPassiveCFG`**: no parameter or snapshot name
     is under `s2uPrefix`, those names are distinct (`BracketDeclsNodup`), the contract reads
     only them (`ContractReadsDeclared`), the body has no call and no loop, it lowers to a CFG
     `g0`, and the bracketed `g0` converts. -/
-theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : List String}
-    {p : Procedure} {avoid : List String} {vc : PassiveVCGen.DefVC Expression}
+private theorem procPassiveCFG_structured {p : Procedure} {avoid : List String}
+    {r : Option (PassiveVCGen.PCFG Expression × PassiveVCGen.Naming)}
     {body : Statements} {o : Bool}
-    (hb : p.body = .structured body o) (h : procObligations method prefixes p avoid = .ok vc) :
+    (hb : p.body = .structured body o) (h : procPassiveCFG p avoid = .ok r) :
     (structuredParams p).find? (·.startsWith Imperative.StructuredToUnstructured.s2uPrefix) =
       none ∧ BracketDeclsNodup p.header ∧ ContractReadsDeclared p ∧
     Statements.noCalls body = true ∧ Block.noLoops body = true ∧
     ∃ g0 pcfg, lowerStructured p.header.name.name (structuredParams p) body = .ok g0 ∧
       StructuredToPassiveCFG.convert (P := Expression) (verifyCFG p g0) = .ok pcfg := by
-  unfold procObligations at h
+  unfold procPassiveCFG at h
   simp only [hb, bind, Except.bind] at h
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw] at h
@@ -985,6 +985,27 @@ theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : 
     (ensuresCmds p.spec)) = .ok pcfg
   revert hpc
   cases StructuredToPassiveCFG.convert (P := Core.Expression) _ <;> simp [Except.mapError]
+
+/-- **The structured branch of a successful `procObligations`**: when the procedure's body is
+    structured and `procObligations` succeeds, no parameter or old-value snapshot starts with
+    `s2uPrefix`, the bracket's declared names are distinct, the contract reads only declared
+    names, the body has no calls and no loops, the body lowers to a CFG `g0`, and the bracketed
+    CFG `verifyCFG p g0` converts to a passive CFG. -/
+theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : List String}
+    {p : Procedure} {avoid : List String} {vc : PassiveVCGen.DefVC Expression}
+    {body : Statements} {o : Bool}
+    (hb : p.body = .structured body o) (h : procObligations method prefixes p avoid = .ok vc) :
+    (structuredParams p).find? (·.startsWith Imperative.StructuredToUnstructured.s2uPrefix) =
+      none ∧ BracketDeclsNodup p.header ∧ ContractReadsDeclared p ∧
+    Statements.noCalls body = true ∧ Block.noLoops body = true ∧
+    ∃ g0 pcfg, lowerStructured p.header.name.name (structuredParams p) body = .ok g0 ∧
+      StructuredToPassiveCFG.convert (P := Expression) (verifyCFG p g0) = .ok pcfg := by
+  unfold procObligations at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i hr
+    exact procPassiveCFG_structured hb hr
 
 /-- **A successful `lowerStructured`** lowers the body after `uniquifyLabels` and
     `uniquifyInits`, which passes the lowering's shape checks. -/

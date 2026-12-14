@@ -604,8 +604,8 @@ info: [--path-cap applies only to a pipeline that runs symbolic evaluation: it b
 
 
 /-! `--cel-mode gating` is accepted under symbolic execution, which has a counterexample back-link
-(`symExecCexLink`), and refused under the passive generators, which have none; `--cel-mode
-advisory` and `off` are accepted. -/
+(`symExecCexLink`), and under the passive generators (`passiveVCCexLink`) with their default
+orders; `--cel-mode advisory` and `off` are accepted. -/
 
 /-- info: [] -/
 #guard_msgs in
@@ -615,15 +615,11 @@ advisory` and `off` are accepted. -/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "symexec"), ("cel-mode", "advisory")])
 
-/--
-info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.]
--/
+/-- info: [] -/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "usp"), ("cel-mode", "gating")])
 
-/--
-info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.]
--/
+/-- info: [] -/
 #guard_msgs in
 #eval do IO.println (← issuesOf [("vcgen", "uwp"), ("cel-mode", "gating")])
 
@@ -633,6 +629,51 @@ info: [--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports 
 #eval do
   IO.println (← issuesOf [("vcgen", "usp"), ("cel-mode", "advisory")])
   IO.println (← issuesOf [("vcgen", "uwp"), ("cel-mode", "off")])
+
+/-- The issues of `flags` for a phase list naming the passive VC phase as `name`, resolved from
+    the phases nameable under the options the flags parse to. -/
+private def passiveListIssues (flags : List (String × String)) (name : String) :
+    IO (List String) := do
+  let pflags := flags.foldl (fun acc (k, v) => ParsedFlags.insert acc k (some v)) {}
+  let o ← parseVerifyOptions pflags Core.VerifyOptions.quiet
+  match Strata.Core.resolvePhases (Strata.Core.nameablePhases o) [name] (options := o) with
+  | .ok ps => issuesOf flags (some ps)
+  | .error e => throw (IO.userError s!"{name}: {e}")
+
+/-! A phase list naming the passive VC phase gets it with the back-links of the orders of
+`--vcgen usp` and `uwp` (`passiveVCWired`), with either generator, so `--cel-mode gating` is
+accepted for it under those modes. Under another mode the phases around it have that mode's
+links, and gating is refused; so is a pipeline built with the bare phase, or with the phase
+wired by `noLiftCexLink`, under any mode. `--cel-mode advisory` is accepted. -/
+
+/--
+info: [--cel-mode gating cannot be used with a --phases list that names passiveVC: a --phases run takes the default --vcgen wp, whose phases do not lift the passive VC phase's counterexamples, so every failure would be reported unknown. Use --vcgen usp or uwp without --phases, or --cel-mode advisory or off.]
+[]
+[]
+[]
+[]
+-/
+#guard_msgs in
+#eval do
+  IO.println (← passiveListIssues [("vcgen", "wp"), ("cel-mode", "gating")] "passiveVC:usp")
+  IO.println (← passiveListIssues [("vcgen", "wp"), ("cel-mode", "advisory")] "passiveVC:usp")
+  IO.println (← passiveListIssues [("vcgen", "usp"), ("cel-mode", "gating")] "passiveVC")
+  IO.println (← passiveListIssues [("vcgen", "usp"), ("cel-mode", "gating")] "passiveVC:uwp")
+  IO.println (← passiveListIssues [("vcgen", "uwp"), ("cel-mode", "gating")] "passiveVC:usp")
+
+/--
+info: [--cel-mode gating cannot be used with a --phases list that names passiveVC: a --phases run takes the default --vcgen wp, whose phases do not lift the passive VC phase's counterexamples, so every failure would be reported unknown. Use --vcgen usp or uwp without --phases, or --cel-mode advisory or off.]
+[--cel-mode gating cannot be used with a --phases list that names passiveVC: a --phases run takes the default --vcgen wp, whose phases do not lift the passive VC phase's counterexamples, so every failure would be reported unknown. Use --vcgen usp or uwp without --phases, or --cel-mode advisory or off.]
+[]
+-/
+#guard_msgs in
+#eval do
+  IO.println (← issuesOf [("vcgen", "usp"), ("cel-mode", "gating")]
+    (some [Core.passiveVCPipelinePhase .usp []]))
+  IO.println (← issuesOf [("vcgen", "usp"), ("cel-mode", "gating")]
+    (some [Core.noLiftCexLink (Core.passiveVCPipelinePhase .usp [])]))
+  IO.println (← issuesOf [("vcgen", "wp"), ("cel-mode", "advisory")]
+    (some [Core.passiveVCPipelinePhase .usp []]))
 
 
 /-- The CEL mode (`celMode`) of the options `flags` parse to. -/

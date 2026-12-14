@@ -256,7 +256,8 @@ variable {P : PureExpr} [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P]
       counters := st.counters.insert label counter'
       bodies   := J.2.1.insert label ((J.2.1.getD label #[]) ++ J.2.2.2 ++ body.toArray)
       inlined  := st.inlined ++ defs
-      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs }
+      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs
+      choices  := st.choices.insert label (blockChoices J.2.2.1 b.cmds) }
 
 /-- `passifyLabel` is `blockStep` applied to the entry state `entryParts` of the label. -/
 theorem passifyLabel_eq (nm : Naming) (tys : TyMap P) (inline : P.Ty → Bool)

@@ -859,18 +859,24 @@ collideAll, merged:
       IO.println s!"{n}, {m}:"
       gatingProgram q o
 
-/-! Passive VC generation (`--vcgen usp`, `--vcgen uwp`) has no proved back-link: gating with it
-is refused (`Core.celModeGatingNoBackLinkMessage`), and `.advisory` runs. -/
+/-! Passive VC generation (`--vcgen usp`, `--vcgen uwp`) confirms the failure too
+(`passiveVCCexLink`; more cases in `CounterexamplePassiveVCTest`), and `.advisory` runs. -/
 
 /--
-error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.
+info:
+Obligation: a2
+Property: assert
+Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
   (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := .gating })
 
 /--
-error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.
+info:
+Obligation: a2
+Property: assert
+Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice

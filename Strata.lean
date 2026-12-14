@@ -504,6 +504,10 @@ import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 import Strata.Languages.Core.Counterexample.RunTargetSound
 import Strata.Languages.Core.ObligationIds
 import Strata.Languages.Core.WPBackLink
+import Strata.Languages.Core.PassiveVCBackLink
+import Strata.Languages.Core.PassiveVCCrossLink
+import Strata.Languages.Core.PassiveVCCrossLinkProps
+import Strata.Languages.Core.VerifierPassiveCFGProps
 import Strata.Languages.Core.PipelineRunRecords
 import Strata.Languages.Core.Counterexample.BackLinkCallElimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps

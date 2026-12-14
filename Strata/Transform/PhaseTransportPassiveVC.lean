@@ -61,8 +61,8 @@ theorem passiveVCGenPhases_eq (options : VerifyOptions) (moreFns : Lambda.Factor
         lambdaLiftPipelinePhase moreFns] :=
   by
     rcases h : procedureFilterPhases options with ⟨f1, f2⟩
-    exact ⟨_, by simp only [passiveVCGenPhases, passiveVCMidPhases, h, List.append_assoc,
-      List.cons_append, List.nil_append]; rfl⟩
+    exact ⟨_, by simp only [passiveVCGenPhases, passiveVCGenMiddle, passiveVCMidPhases, h,
+      List.append_assoc, List.cons_append, List.nil_append]; rfl⟩
 
 /-- **The type checking phase establishes `BracketPre` of every procedure** of its output, when
     the type checker's graph analyses are correct for the CFG bodies of its input

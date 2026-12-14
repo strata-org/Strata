@@ -43,6 +43,8 @@ public import Strata.Languages.Core.Counterexample.BackLinkExactNondet
 public import Strata.Languages.Core.Counterexample.BackLinkExactInsert
 public import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 public import Strata.Languages.Core.WPBackLink
+public import Strata.Languages.Core.PassiveVCBackLink
+public import Strata.Languages.Core.PassiveVCCrossLink
 public import Strata.Languages.Core.Counterexample.ValuationToRunProducer
 public import Strata.Languages.Core.ObligationIds
 public import Strata.Languages.Core.CFGLinks
@@ -4228,8 +4230,8 @@ def unchangedLabelBuild (unch : String → Bool) (name : String) :
 
 /-- The wiring of a phase whose counterexamples are not lifted: its link lifts every outcome to
     the empty outcome and passes the target and its procedure up unchanged, so no phase before
-    it receives a counterexample. It wires every phase of `--vcgen usp` and `--vcgen uwp`, which
-    have no proved back-link. -/
+    it receives a counterexample. It wires type checking under `--vcgen usp` and `--vcgen uwp`
+    (`coreTypeCheckPhases`), which runs before the lift's chain begins. -/
 def noLiftCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun _ _ =>
@@ -4958,10 +4960,7 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
   -- (the incarnation of each variable, `PassiveVCGen.varAtPrefix`, and the source procedure,
   -- `PassiveVC.sourceProcKey`): with those erased, it is the check of the input.
   phase.origin := some fun a =>
-    let added : Imperative.MetaDataElem Expression → Bool := fun e => match e.fld with
-      | .label l => l.startsWith PassiveVCGen.varAtPrefix || l == PassiveVC.sourceProcKey
-      | .var _ => false
-    if a.md.any added then .of ⟨a.label, a.md.filter (!added ·)⟩ else .same
+    if a.md.any PassiveVC.isCexMdEntry then .of ⟨a.label, PassiveVC.inputMd a.md⟩ else .same
   -- A result resting on a reset at a join (a variable written different lambdas
   -- on different paths) is not about the program, so it is not reported as definite.
   phase.getValidation obligation :=
@@ -4986,18 +4985,177 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
                         .onlySmtStrings, .closedFunctionBodies, .groundFunctionBodies,
                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers]
 
-/-- `celModeGatingNoBackLinkMessage` when `o` asks for `CELMode.gating` on a pipeline that runs a
-    VC generation phase without a proved counterexample back-link
-    (`VerifyOptions.celGatingNoBackLink`), the pipeline being `phases`, or the default phase
-    order of `o`'s VC generator when `phases` is `none`; `none` otherwise. -/
+/-- The error a run reports when it combines `CELMode.gating` with a phase list whose passive VC
+    phase has no counterexample back-link (`celGatingIssue?`). It speaks to the CLI, where
+    `--phases` excludes `--vcgen` (`vcgenConflict`), so a run naming `passiveVC` is under
+    `--vcgen wp`. A caller of the API with its own phase list may instead set `vcgen` to `usp`
+    or `uwp` and take the phase from `Core.nameablePhases`, or wire one it builds with
+    `passiveVCGenLink`. -/
+def celModeGatingNoBackLinkMessage : String :=
+  "--cel-mode gating cannot be used with a --phases list that names passiveVC: a --phases run \
+    takes the default --vcgen wp, whose phases do not lift the passive VC phase's \
+    counterexamples, so every failure would be reported unknown. Use --vcgen usp or uwp \
+    without --phases, or --cel-mode advisory or off."
+
+/-- `celModeGatingNoBackLinkMessage` when `o` asks for `CELMode.gating` on the phase list
+    `phases` and a passive VC phase of `phases` has no back-link: one without the passive VC
+    phase's cross carrier (`passiveVCCexLink`), such as the bare `passiveVCPipelinePhase` or one
+    wired with `noLiftCexLink`, or any passive VC phase outside `--vcgen usp` and `uwp`. A phase
+    list resolved by name gets the phase wired (`Core.passiveVCWired`), but under another mode
+    the phases around it have that mode's links: its beta reduction does not hand the model to
+    the phase's cross carrier (`passiveModelCexLink`), and under `wp` and `symbolic` the phases
+    before it have no CFG back-links, so nothing it lifts would be confirmed. `none` for the
+    default order of `o` (`phases` is `none`). -/
 def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List PipelinePhase)) :
     Option String :=
-  let runs (name : String) (default : Bool) : Bool := match phases with
-    | none => default
-    | some ps => ps.any (·.phase.name == name)
-  if o.celGatingNoBackLink
-      (runs (passiveVCPipelinePhase o.vcgen []).phase.name o.defaultRunsPassiveVC)
-  then some celModeGatingNoBackLinkMessage else none
+  let passive := o.vcgen == .usp || o.vcgen == .uwp
+  let unlinked (p : PipelinePhase) : Bool :=
+    p.phase.name == (passiveVCPipelinePhase .usp []).phase.name &&
+      (!passive || p.buildCrossLink.isNone ||
+        p.buildBackLink { decls := [] } { decls := [] } matches .unavailable _)
+  match phases with
+  | some ps => if o.celMode == .gating && ps.any unlinked then
+      some celModeGatingNoBackLinkMessage else none
+  | none => none
+
+/-- The metadata of a check of the passive VC phase's input, read off the check in the phase's
+    output: without the entries the phase adds for counterexamples (the incarnation of each
+    variable, `PassiveVCGen.varAtPrefix`, and the source procedure, `PassiveVC.sourceProcKey`),
+    as the phase's `origin` erases them. -/
+def passiveVCInputMd (md : Imperative.MetaData Expression) : Imperative.MetaData Expression :=
+  PassiveVC.inputMd md
+
+/-- The id in the passive VC phase's input of the assertion target `t` of its output
+    (`passiveVCInputMd` of its metadata); every other target is kept. -/
+def passiveVCUpstream : Target → Option String → Target
+  | .assert a, _ => .assert { a with md := passiveVCInputMd a.md }
+  | t, _ => t
+
+/-- The units of the structured procedures of the passive VC phase's input, each with the
+    phase's passification recomputed on its procedure (`PassiveVC.seedPlan`, avoiding the names
+    the phase avoids: those of the input, `PassiveVC.programNames`, and `reserved`), each
+    computed once per phase, on first use. An obligation unit, which the phase keeps as it is,
+    has none. -/
+def passiveSeedUnits (reserved : List String) (input : Program) :
+    Thunk (List (Statements × Procedure × Thunk (Option PassiveVC.SeedPlan))) :=
+  let avoid := Thunk.mk fun _ => PassiveVC.programNames input ++ reserved
+  unitEntries input fun q _ =>
+    if WP.isObligationUnit q then none else PassiveVC.seedPlan avoid.get q
+
+/-- The incoming outcome prepared for the passive VC phase's input unit `st`, for the
+    obligation `a`, given the input's units with the phase's passification recomputed on each
+    (`passiveSeedUnits`): when the head of `o` is a run of statements (`.stmts`), which the
+    phase's output gives at an obligation procedure's unit, and the phase's passification of
+    the procedure of `st` is known, the head is replaced by a
+    lone slice whose store holds the parameters' values on entry, and the `old` copies of the
+    in-out ones (`symEvalWithOlds`), and whose oracle holds the values of the procedure's
+    nondeterministic steps along the model's path to the check (`PassiveVC.passiveSeed`). The
+    model is the head's run of its unit: the values its `init`s bind (`WP.initVals`), else its
+    store. The store keeps only closed values (`closedPart`). Otherwise `o` itself.
+
+    A procedure with a CFG body has no unit here (`unitEntries`): a check it holds lifts across
+    the phase to its bracketed CFG instead, by the phase's cross carrier (`PassiveVC.crossLink`). -/
+def passiveSeedHead
+    (units : Thunk (List (Statements × Procedure × Thunk (Option PassiveVC.SeedPlan))))
+    (a : Imperative.AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
+  match o.chain.head?, unitEntryOf? units st with
+  | some h, some (proc, plan) =>
+    match h.cfg, plan.get with
+    | .stmts lay env, some plan =>
+      let vals := WP.initVals (evalBounded replayFuelGuess) env.factory lay env.store.get h.oracle
+      let val : CoreIdent → Option Expression.Expr := fun x =>
+        (vals.lookup x).orElse fun _ => env.store.get x
+      match PassiveVC.passiveSeed replayFuelGuess plan env.factory proc a val with
+      | some (pv, oracle) =>
+        seedHead (fun _ => (closedPart fun y => (symEvalWithOlds proc pv).lookup y |>.join,
+          oracle)) o
+      | none => o
+    | _, _ => o
+  | _, _ => o
+
+/-- The statement back-link of the passive VC phase named `name` (`passiveVCCexLink`), from its
+    input: the replaying link (`vcTailBuild`) with the seed `passiveSeedHead`, built at the
+    obligation's id in the phase's input (`passiveVCUpstream`). -/
+def passiveVCBuild (name : String) (reserved : List String) (input _output : Program) :
+    RuntimeBackLink :=
+  let units := passiveSeedUnits reserved input
+  .linked (fun t _ π => vcTailBuild name true (passiveSeedHead units) t π)
+    (upstreamTarget := passiveVCUpstream)
+
+/-- The passive VC phase's back-link (`--vcgen usp/uwp`), the first phase of their
+    VC-generation tail: `passiveVCBuild` for a check of a structured procedure. The phase keeps each
+    procedure's name, so the name passed up from downstream is the obligation's procedure.
+    `reserved` are the names of the functions given outside the program, which the phase's
+    names avoid (`wpReserved`).
+
+    A check of a procedure with a CFG body lifts across the phase to that procedure's bracketed
+    CFG instead, by the phase's cross carrier (`PassiveVC.crossLink`): the run the solver's model
+    gives along its path through the phase's passive form of the procedure
+    (`PassiveVC.modelRun`, from the model the phase after it puts in the head's store,
+    `passiveModelCexLink`), rerun at that CFG (`CFGSymExecLink.crossRerun`). It reads a context
+    of its own (`PassiveVC.CrossCtx.of`), and names a check at the phase's input by
+    `passiveVCInputMd` of its metadata. The work of reading the run off the model is not counted
+    in the lift's budget (`CFGCross.modelRunWorkLeft` is the default); the reruns are. -/
+def passiveVCCexLink (phase : PipelinePhase) (reserved : List String) : PipelinePhase :=
+  { phase with
+    buildBackLink := passiveVCBuild phase.phase.name reserved
+    buildCrossLink := some fun input _ =>
+      let index := Thunk.mk fun _ =>
+        symbolicEvalCexLink.holdersByLabel (symbolicEvalCexLink.unitObligationIds input)
+      let ctx := PassiveVC.CrossCtx.of input (CFGSymExecLink.inIndex index)
+        (Thunk.mk fun _ => PassiveVC.programNames input ++ reserved)
+      { link := PassiveVC.crossLink phase.phase.name
+          (fun a => { a with md := passiveVCInputMd a.md }) ctx
+        modelRun := PassiveVC.modelRun ctx
+        rerun := CFGSymExecLink.crossRerun
+        lift_eq := fun _ _ _ _ _ _ => rfl } }
+
+/-- The incoming outcome with the store of its head's environment holding the values the
+    `init`s of the head's unit bind along the head's oracle (`WP.initVals`), else the store's
+    own, keeping only closed values (`closedPart`), and the head's oracle kept. Under passive VC
+    generation those `init`s declare the obligation's incarnations, so the store then holds the
+    solver's model, as the passive VC phase's cross carrier reads it (`CFGCross.modelRun`). -/
+def passiveModelHead (_ : Imperative.AssertId Expression) (_ : Statements)
+    (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
+  match o.chain.head? with
+  | some h =>
+    match h.cfg with
+    | .stmts lay env =>
+      let vals := WP.initVals (evalBounded replayFuelGuess) env.factory lay env.store.get h.oracle
+      seedHead (fun env => (closedPart fun y => (vals.lookup y).orElse fun _ => env.store.get y,
+        h.oracle)) o
+    | _ => o
+  | none => o
+
+/-- The back-link of the phase right after the passive VC phase (`betaReduce`): the carrying
+    link of the VC-generation tail (`vcTailBuild` without replay, as `headOnlyCexLink`), with
+    the seed `passiveModelHead`, which puts the model in the head's store for the passive VC
+    phase's cross carrier. -/
+def passiveModelCexLink (phase : PipelinePhase) : PipelinePhase :=
+  { phase with
+    buildBackLink := fun _ _ =>
+      .linked (fun t _ π => vcTailBuild phase.phase.name false passiveModelHead t π) }
+
+/-- The phases of `passiveVCGenPhases` after type checking and before the passive VC phase: the
+    erasure of type ascriptions, the procedure filters, CFG loop elimination, call elimination, the termination check,
+    precondition elimination, the rewrite of checked sequence operations, the invariant and
+    measure assertions, loop elimination, opaque type parameters, monomorphization,
+    simplification and the declaration phase. -/
+def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+  let (filterPhases, postFilterPhases) := procedureFilterPhases options
+  [eraseAscriptionsPipelinePhase] ++ filterPhases ++
+    -- CFG loop elimination comes before call elimination, so that the program its
+    -- validation replays a model through still has its calls, whose callees replay runs.
+    [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
+     precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++
+    postFilterPhases ++
+    [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
+     genOpaqueTypeParamsPipelinePhase,
+     monomorphizeFunctionsPipelinePhase,
+     simplifyPhase,
+     declObligationsPipelinePhase options moreFns]
 
 /-- The phases `--vcgen uwp/usp` runs, in place of the whole default order: type
     checking and the procedure filters of `transformPipelinePhases` (the second filter
@@ -5012,20 +5170,9 @@ def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List Pip
     phase; beta reduction and lambda lifting. Structured and CFG bodies are both accepted. -/
 def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
-  let (filterPhases, postFilterPhases) := procedureFilterPhases options
   -- Every phase after `typeCheck` keeps the expressions it annotates annotated.
-  let before := [typeCheckPipelinePhase options (moreFns := moreFns),
-      eraseAscriptionsPipelinePhase] ++
-    filterPhases ++
-    -- CFG loop elimination comes before call elimination, so that the program its
-    -- validation replays a model through still has its calls, whose callees replay runs.
-    [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
-     precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++ postFilterPhases ++
-    [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
-     genOpaqueTypeParamsPipelinePhase,
-     monomorphizeFunctionsPipelinePhase,
-     simplifyPhase,
-     declObligationsPipelinePhase options moreFns]
+  let before := [typeCheckPipelinePhase options (moreFns := moreFns)] ++
+    passiveVCGenMiddle options moreFns
   before ++
     [passiveVCPipelinePhase options.vcgen (before.flatMap (·.phase.validationPrefixes)),
      betaReducePipelinePhase, lambdaLiftPipelinePhase moreFns]
@@ -5040,6 +5187,48 @@ def wpVCGenLink (moreFns : @Lambda.Factory CoreLParams) (phase : PipelinePhase) 
   else if phase.phase.name == wpPipelinePhase.phase.name then wpCexLink phase (wpReserved moreFns)
   else if phase.phase.name == ssaPipelinePhase.phase.name then ssaCexLink phase moreFns
   else if phase.phase.name == wpRewriteLoopPipelinePhase.phase.name then initErasureCexLink phase
+  else withDirectCexLink phase
+
+/-- The back-link wiring of a phase of `passiveVCGenPhases` after type checking, under the
+    factory extension `moreFns`, by its name, as under `--vcgen wp` (`wpVCGenLink`):
+    `declObligationsCexLink` for the declaration phase, `passiveVCCexLink` for the passive VC
+    phase, `passiveModelCexLink` for the phase after it (beta reduction, which puts the model in
+    the head's store for the passive VC phase's cross carrier), `headOnlyCexLink` for lambda
+    lifting. Before VC generation each phase has its link in the default orders
+    (`transformLinkedPhases`, then the segment of `preSymbolicEvalPipelinePhases`): the phases
+    that insert or rewrite checks map an inserted check back to what it checks
+    (`callElimCexLink`, a callee's precondition at a call; `precondElimCexLink`, an operator's
+    precondition; `insertLoopInvCexLink` and `loopElimCexLink`, a loop invariant);
+    `unchangedLabelCexLink` for ascription erasure, CFG loop elimination and the rewrite to
+    total sequence operations; `segmentTopCexLink` for opaque type parameters, which replays
+    at the input with its generic functions, and `segmentInnerCexLink` for monomorphization and
+    simplification, which pass the head up to it. The procedure filters and the termination
+    check have the direct link (`withDirectCexLink`), not their certificates'
+    (`filterProceduresCexLink`, `termCheckCexLink`): those are valid only at a level whose
+    phase keeps the unit (`level_filter`, `level_termCheck`), and the direct link is valid at
+    every unit pair, which is what the proof of this order uses (`levelsOKT_ofAny`). -/
+def passiveVCGenLink (moreFns : @Lambda.Factory CoreLParams) (phase : PipelinePhase) :
+    PipelinePhase :=
+  if phase.phase.name == eraseAscriptionsPipelinePhase.phase.name then unchangedLabelCexLink phase
+  else if phase.phase.name == cfgLoopElimPipelinePhase.phase.name then unchangedLabelCexLink phase
+  else if phase.phase.name == seqTotalizePipelinePhase.phase.name then unchangedLabelCexLink phase
+  else if phase.phase.name == genOpaqueTypeParamsPipelinePhase.phase.name then
+    segmentTopCexLink phase
+  else if phase.phase.name == monomorphizeFunctionsPipelinePhase.phase.name then
+    segmentInnerCexLink phase
+  else if phase.phase.name == simplifyPhase.phase.name then segmentInnerCexLink phase
+  else if phase.phase.name == callElimPipelinePhase.phase.name then callElimCexLink phase
+  else if phase.phase.name == (precondElimPipelinePhase).phase.name then precondElimCexLink phase
+  else if phase.phase.name == insertLoopInvariantAssertsPipelinePhase.phase.name then
+    insertLoopInvCexLink phase
+  else if phase.phase.name == loopElimPipelinePhase.phase.name then loopElimCexLink phase
+  else if phase.phase.name == declObligationsPipelinePhase.phase.name then
+    declObligationsCexLink phase
+  else if phase.phase.name == (passiveVCPipelinePhase .usp []).phase.name then
+    passiveVCCexLink phase ((wpReserved moreFns).map (·.name))
+  else if phase.phase.name == betaReducePipelinePhase.phase.name then passiveModelCexLink phase
+  else if phase.phase.name == (lambdaLiftPipelinePhase moreFns).phase.name then
+    headOnlyCexLink phase
   else withDirectCexLink phase
 
 /-- The phases that run between `transformPipelinePhases` and `symbolicEvalPipelinePhase`:
@@ -5119,20 +5308,23 @@ def coreTypeCheckPhases
     subexpressions introduced by partial evaluation inlining; it is model-preserving (a pipeline
     that omits it is still sound, though solver outcomes may differ on individual obligations).
     Under `--vcgen symexec` and `--vcgen wp`, contextual rewriting (`contextualRewritePhase`)
-    follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not run it. Every order ends with
-    `stringsToSmt`, after `separateVarNames`. -/
+    follows `betaReduce`; `--vcgen symbolic`, `usp` and `uwp` do not run it. Under `--vcgen usp`
+    and `uwp`, they are the passive VC order after type checking (`passiveVCGenPhases`), wired by
+    `passiveVCGenLink`: the passive VC phase replays the model's run at its input
+    (`passiveVCCexLink`), and each phase before it has its link in the other orders, but for
+    the procedure filters and the termination check, which have the direct link
+    (`withDirectCexLink`). Every order ends with `stringsToSmt`, after
+    `separateVarNames`. -/
 def coreStatementLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   -- A variable may shadow a function, but obligation extraction and the SMT encoding put
   -- both in one namespace: the last phase renames such variables apart (`varsNotFunctions`).
-  -- Under `usp` and `uwp` it lifts nothing either.
   match options.vcgen with
-  -- The passive phases carry no proved back-link: they lift nothing (`noLiftCexLink`), and
-  -- `--cel-mode gating` is refused under `--vcgen usp` and `--vcgen uwp`.
   | .usp | .uwp =>
-    ((passiveVCGenPhases options moreFns).drop 1 ++ [separateVarNamesPipelinePhase,
-      stringsToSmtPipelinePhase]).map noLiftCexLink
+    ((passiveVCGenPhases options moreFns).drop 1).map (passiveVCGenLink moreFns)
+      ++ [unchangedLabelCexLink separateVarNamesPipelinePhase,
+          stringsToSmtCexLink stringsToSmtPipelinePhase]
   -- The Lean modes run no VC generation phase (`Strata.Core.verifyProgram`).
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep =>
     transformLinkedPhases options
@@ -5233,9 +5425,12 @@ def symExecCFGFactoryExtOf (name : String) (input _output : Program) :
     callElimPipelinePhase.phase.name]
   if own.contains name then id else cfgInputReplayFactory input
 
-/-- The phase with its CFG back-link under `--vcgen symexec` (`symExecCFGLinkOf`) and the factory
-    that link reruns at (`symExecCFGFactoryExtOf`). Its statement back-link and its transform are
-    the phase's. -/
+/-- The phase with its CFG back-link under `--vcgen symexec`, `usp` and `uwp`
+    (`symExecCFGLinkOf`) and the factory that link reruns at (`symExecCFGFactoryExtOf`). Its
+    statement back-link and its transform are the phase's. Under `usp` and `uwp`, the passive VC
+    phase takes the place of symbolic execution: its cross carrier is the one the lift crosses
+    at (`splitAtCross`), so its own CFG back-link, and those of the phases after it, are never
+    used. -/
 def withSymExecCFGLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
       buildCFGBackLink := symExecCFGLinkOf phase.phase.name
@@ -5247,12 +5442,15 @@ def withSymExecCFGLink (phase : PipelinePhase) : PipelinePhase :=
     bodies (`withSymExecCFGLink`), so a check of a procedure with a CFG body lifts to that
     procedure: symbolic execution's cross carrier takes it across to the procedure's bracketed
     CFG, and the CFG back-links of the phases before it take it up to the program type checking
-    returns. Under any other VC generator no phase has a CFG back-link. -/
+    returns. Under `--vcgen usp` and `uwp` the phases have the same CFG back-links, and the
+    passive VC phase's cross carrier (`passiveVCCexLink`, `PassiveVC.crossLink`) takes a check of
+    a procedure with a CFG body across instead. Under any other VC generator no phase has a CFG
+    back-link. -/
 def coreLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   match options.vcgen with
-  | .symexec _ => (coreStatementLinkedPhases options moreFns).map withSymExecCFGLink
+  | .symexec _ | .usp | .uwp => (coreStatementLinkedPhases options moreFns).map withSymExecCFGLink
   | _ => coreStatementLinkedPhases options moreFns
 
 /-- The full pipeline phases for program-to-program transforms, including
@@ -9299,6 +9497,13 @@ def verifyPipeline (program : Program)
   -- rebuilt phase composes exactly as the one it replaces.
   let pipelinePhases := pipelinePhases.map fun p =>
     if p.phase.name == (recursiveAxiomsPhase).phase.name then recursiveAxiomsPhase options
+    -- A wired passive VC phase avoids the names of the functions given outside the program,
+    -- as the phase's transform does (`Transform.getFactory`), whatever factory it was wired
+    -- under (`Core.passiveVCWired` wires it under the default one). Every passive VC phase
+    -- with the phase's cross carrier is re-wired, so a statement link a caller put on such a
+    -- phase (`noLiftCexLink`, say) is replaced; to lift nothing, use the bare phase.
+    else if p.phase.name == (passiveVCPipelinePhase .usp []).phase.name && p.buildCrossLink.isSome
+    then passiveVCCexLink p ((wpReserved moreFns).map (·.name))
     else p
   if let some msg := options.celGatingIssue? (some pipelinePhases) then
     throw (Message.fromString s!"❌ {msg}")

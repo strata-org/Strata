@@ -528,19 +528,27 @@ private theorem stringsToSmtCexLink_linkPreservesAt
   · simp only [h, Bool.false_eq_true, ↓reduceIte]
     exact cel_lpId fun t n => stringsToSmtBuild_preserves _ _ π t n _
 
-/-- Every level of a run whose phases all lift nothing (`noLiftCexLink`) is valid for every
+/-- Every level of a run whose phases are each wired by a link valid at every unit pair (as
+    `noLiftCexLink`'s, `withDirectCexLink`'s and `passiveVCGenLink`'s are) is valid for every
     target. -/
-private theorem levelsOKT_noLift (π : String → Option Procedure) (last : List Statement)
-    (target : Target) (procName0 : Option String) :
-    ∀ (records : List PhaseRecord) (qs : List PipelinePhase),
-      records.map (·.phase) = qs.map noLiftCexLink →
-      LevelsOKT π last target procName0 (records.map (·.link))
-  | [], _, _ => trivial
-  | _ :: _, [], h => nomatch h
-  | _ :: rs, _ :: qs, h => by
-    simp only [List.map_cons, List.cons.injEq] at h
-    exact ⟨levelOKT_of_any h.1 (noLiftCexLink_linkPreservesAt _ _) _ _ _ _,
-      levelsOKT_noLift π last target procName0 rs qs h.2⟩
+private theorem levelsOKT_ofAny (π : String → Option Procedure) (last : List Statement)
+    (target : Target) (procName0 : Option String) (qs : List PipelinePhase)
+    (hall : ∀ q ∈ qs, ∀ input output a b,
+      LinkPreservesAt π ((q.buildBackLink input output).withPrograms input output) a b) :
+    ∀ (records : List PhaseRecord), records.map (·.phase) = qs →
+      LevelsOKT π last target procName0 (records.map (·.link)) := by
+  induction qs with
+  | nil => intro records h; cases records with
+    | nil => trivial
+    | cons _ _ => nomatch h
+  | cons q qs ih =>
+    intro records h
+    cases records with
+    | nil => nomatch h
+    | cons r rs =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      exact ⟨levelOKT_of_any h.1 (hall q (List.mem_cons_self ..)) _ _ _ _,
+        ih (fun q hq => hall q (List.mem_cons_of_mem _ hq)) rs h.2⟩
 
 /-- The wiring of `headOnlyCexLink` is valid at every unit pair: its link is the carrying link
     of the VC-generation tail with the identity seed. -/
@@ -740,6 +748,50 @@ private theorem declObligationsCexLink_linkPreservesAt (phase : PipelinePhase)
       exact unchangedLabelBuild_preserves _ _ π _ n _
   all_goals exact unchangedLabelBuild_preserves _ _ π _ n _
 
+/-- The outcome prepared for the passive VC phase's input keeps every slice well-formed: its
+    seeded store keeps only closed values (`closedPart`). -/
+private theorem passiveSeedHead_wf
+    (units : Thunk (List (Statements × Procedure × Thunk (Option PassiveVC.SeedPlan))))
+    (a : Imperative.AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (passiveSeedHead units a st o).chain, CexWF x := by
+  unfold passiveSeedHead
+  dsimp only
+  repeat' split
+  all_goals first
+    | exact hwf
+    | (refine seedHead_wf _ (fun _ _ => ?_) _ hwf; exact closedPart_closed _)
+
+/-- The passive VC wiring is valid at every unit pair. -/
+private theorem passiveVCCexLink_linkPreservesAt (phase : PipelinePhase)
+    (reserved : List String) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((passiveVCCexLink phase reserved).buildBackLink input output).withPrograms
+      input output) a b := by
+  show LinkPreservesAt π ((passiveVCBuild phase.phase.name reserved input output).withPrograms
+    input output) a b
+  exact cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (passiveSeedHead_wf _) π t _ _
+
+/-- The outcome with the model put in its head's store (`passiveModelHead`) keeps every slice
+    well-formed: the store keeps only closed values (`closedPart`). -/
+private theorem passiveModelHead_wf (a : Imperative.AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (passiveModelHead a st o).chain, CexWF x := by
+  unfold passiveModelHead
+  dsimp only
+  repeat' split
+  all_goals first
+    | exact hwf
+    | (refine seedHead_wf _ (fun _ _ => ?_) _ hwf; exact closedPart_closed _)
+
+/-- The wiring of the phase after the passive VC phase (`passiveModelCexLink`) is valid at
+    every unit pair: its link is the carrying link of the VC-generation tail. -/
+private theorem passiveModelCexLink_linkPreservesAt (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((passiveModelCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  cel_lpId fun t _ => vcTailBuild_preserves _ _ _ passiveModelHead_wf π t t _
+
 /-- The SSA wiring is valid at every unit pair. -/
 private theorem ssaCexLink_linkPreservesAt (phase : PipelinePhase)
     (moreFns : @Lambda.Factory CoreLParams) (π : String → Option Procedure) (input output : Program)
@@ -850,6 +902,38 @@ private theorem exactCexLinkT_id_linkPreservesAt (phase : PipelinePhase) (name :
   rw [hup]
   exact exactTransportTargetLink_preserves_of_nonempty π _ (cert π) (certT π) (hp π) (htgt π)
     (by grind [unitStep_eq_some]) t
+
+/-- The wiring of every phase of the passive VC order after type checking
+    (`passiveVCGenLink`) is valid at every unit pair. -/
+private theorem passiveVCGenLink_linkPreservesAt (moreFns : @Lambda.Factory CoreLParams)
+    (phase : PipelinePhase) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((passiveVCGenLink moreFns phase).buildBackLink input output).withPrograms
+      input output) a b := by
+  -- Case on each condition without simplifying it: `split` reduces the phase names the
+  -- conditions compare, which exceeds the step budget.
+  have ite_ok : ∀ {c : Prop} [Decidable c] {x y : PipelinePhase},
+      LinkPreservesAt π ((x.buildBackLink input output).withPrograms input output) a b →
+      LinkPreservesAt π ((y.buildBackLink input output).withPrograms input output) a b →
+      LinkPreservesAt π (((if c then x else y).buildBackLink input output).withPrograms
+        input output) a b := by
+    intro c _ x y hx hy
+    by_cases h : c
+    · rw [ite_eq_left h]; exact hx
+    · rw [ite_eq_right h]; exact hy
+  unfold passiveVCGenLink
+  iterate 3 refine ite_ok (unchangedLabelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (segmentTopCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  iterate 2 refine ite_ok (headOnlyCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (callElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (precondElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (insertLoopInvCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (loopElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (declObligationsCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (passiveVCCexLink_linkPreservesAt _ _ _ _ _ _ _) ?_
+  refine ite_ok (passiveModelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (headOnlyCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  exact withDirectCexLink_linkPreservesAt _ _ _ _ _ _
 
 /-- The `filterProcedures` wiring is valid at every unit pair whose non-empty input unit
     is unchanged. -/
@@ -1206,7 +1290,14 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
   rcases hv : options.vcgen with _ | _ | _ | _ | _
   case uwp | usp =>
     simp only [coreStatementLinkedPhases, hv] at hmap
-    exact levelsOKT_noLift π last target procName0 records _ hmap
+    refine levelsOKT_ofAny π last target procName0 _ (fun q hq => ?_) records hmap
+    rcases List.mem_append.1 hq with hq | hq
+    · obtain ⟨q0, -, rfl⟩ := List.mem_map.1 hq
+      exact passiveVCGenLink_linkPreservesAt moreFns q0 π
+    · rcases List.mem_cons.1 hq with rfl | hq
+      · exact unchangedLabelCexLink_linkPreservesAt _ π
+      · rw [List.mem_singleton.1 hq]
+        exact stringsToSmtCexLink_linkPreservesAt _ π
   all_goals
     rcases hp : options.proceduresToVerify with _ | ps <;>
       simp only [coreStatementLinkedPhases, transformLinkedPhases, procedureFilterPhases, hp, hv,
@@ -1639,8 +1730,7 @@ theorem verify_counterexample_sound_pipeline_of_source
     unfold coreTypeCheckPhases transformTypeCheckPhases at hq
     rcases hv : options.vcgen <;>
       simp_all only [passiveVCGenPhases, List.nil_append,
-        List.cons_append, List.append_assoc, List.flatMap_cons, List.flatMap_append,
-        List.flatMap_nil, List.append_nil, List.take_succ_cons, List.take_zero, List.map_cons,
+        List.cons_append, List.flatMap_cons, List.take_succ_cons, List.take_zero, List.map_cons,
         List.map_nil, List.mem_cons, List.not_mem_nil, or_false, true_or, or_true] <;>
       rcases hq with h | h <;> simp [h]
   rcases hq' with rfl | rfl
