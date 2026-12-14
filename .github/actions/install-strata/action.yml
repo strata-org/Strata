@@ -1,0 +1,134 @@
+# Copyright Strata Contributors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+name: Install strata
+description: >
+  Build the `strata` CLI from Strata-CLI at a pinned revision and put it on
+  the PATH. This lets a repository outside this organisation's Lean projects
+  depend on `strata` as a tool rather than as a git submodule — see
+  strata-org/jverify#467, which is a Gradle project and cannot express the
+  dependency through lake.
+
+  Unlike `install-z3` and `install-cvc5` this action builds from source:
+  Strata-CLI publishes no release binaries, so there is nothing to download.
+  The build is therefore slow on a cold cache; the cache key is derived from
+  `ref`, which fully determines the result.
+
+  The caller is responsible for putting any solver `strata` needs at run time
+  (z3, cvc5) on the PATH — see the `install-z3` and `install-cvc5` actions in
+  this directory. This action deliberately does not do it, so that the caller
+  controls solver versions.
+
+  Linux only: it builds via `leanprover/lean-action`, and Strata-CLI's own CI
+  is ubuntu-only, so a Lean build on other platforms is unproven.
+
+inputs:
+  ref:
+    description: >
+      Strata-CLI git revision to build: a commit SHA, tag, or branch.
+      Required, and deliberately without a default — a floating ref would
+      make the consuming repository's builds irreproducible.
+    required: true
+  repository:
+    description: Repository providing the `strata` CLI.
+    required: false
+    default: strata-org/Strata-CLI
+  checkout-path:
+    description: >
+      Path to check Strata-CLI out into, relative to the workspace. Keep it
+      outside the calling repository's own checkout, or the Lean build tree
+      appears as untracked files in that repository's working tree — which
+      breaks any "git diff is clean" check the caller runs.
+    required: false
+    default: strata-cli
+  cache:
+    description: >
+      Must be the string 'true' (default) or 'false'. When 'true', the lake
+      build directory is cached under a key derived from `ref`.
+    required: false
+    default: "true"
+
+outputs:
+  bin-dir:
+    description: The directory prepended to the PATH, containing `strata`.
+    value: ${{ steps.install.outputs.bin-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        CACHE: ${{ inputs.cache }}
+      run: |
+        set -eu
+        if [ -z "$REF" ]; then
+          echo "::error::install-strata: 'ref' is required and must name a Strata-CLI revision." >&2
+          exit 1
+        fi
+        case "$CACHE" in
+          true|false) ;;
+          *) echo "::error::install-strata: 'cache' must be 'true' or 'false', got '$CACHE'." >&2; exit 2 ;;
+        esac
+
+    - name: Check out Strata-CLI
+      uses: actions/checkout@v6
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        path: ${{ inputs.checkout-path }}
+
+    # Keyed on `ref` alone: the pinned revision determines the build, including
+    # its lake-manifest.json dependency revisions. The build below still runs
+    # on a hit, so that the Lean toolchain is always installed — a restored
+    # `.lake` alone is not enough to run the binary.
+    - name: Restore cached lake build
+      id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ inputs.checkout-path }}/.lake
+        key: install-strata-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ref }}
+
+    - name: Build strata
+      uses: leanprover/lean-action@v1
+      with:
+        lake-package-directory: ${{ inputs.checkout-path }}
+        build: true
+        test: false
+        lint: false
+        use-github-cache: false
+
+    - name: Save lake build to cache
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ inputs.checkout-path }}/.lake
+        key: install-strata-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ref }}
+
+    - name: Put strata on the PATH
+      id: install
+      shell: bash
+      env:
+        CHECKOUT_PATH: ${{ inputs.checkout-path }}
+      run: |
+        set -eu
+        BIN_DIR="$GITHUB_WORKSPACE/$CHECKOUT_PATH/.lake/build/bin"
+        if [ ! -x "$BIN_DIR/strata" ]; then
+          echo "::error::install-strata: no executable at $BIN_DIR/strata after the build." >&2
+          ls -la "$BIN_DIR" 2>/dev/null || echo "($BIN_DIR does not exist)" >&2
+          exit 1
+        fi
+        echo "$BIN_DIR" >> "$GITHUB_PATH"
+        echo "bin-dir=$BIN_DIR" >> "$GITHUB_OUTPUT"
+
+    # Fail here rather than in the caller's build: a Lean executable links
+    # against the toolchain's shared library, so being present is not the same
+    # as being runnable outside `lake exe`.
+    - name: Verify strata runs
+      shell: bash
+      env:
+        BIN_DIR: ${{ steps.install.outputs.bin-dir }}
+      run: |
+        set -eu
+        "$BIN_DIR/strata" --help > /dev/null
