@@ -1651,12 +1651,13 @@ private def stepPath {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : 
       targets.foldr (placeTarget R e b outs mkJoin rid) { s with nodes }
 
 /-- Explore depth-first with the client `cl`: step the first path on the worklist (`stepPath`) until
-    none is left, merging a fork's branches at its join when `pol` agrees. After `maxSteps` rounds
-    (each pops one path or releases the waiting ones), or once more paths exist than `scfg.maxPaths`
-    allows, the paths still pending end as `outOfWork` or `overPathLimit`. Fresh symbols come from
-    one counter for the whole run. Returns the tree, the ended paths and the obligations with their
-    client states (if `collect`; the tree does not depend on it, `exploreWith_collect_result`), and
-    the next unused symbol index; `Result.addUnreached` adds the checks no path reached. -/
+    none is left, merging a fork's branches at its join when `pol` agrees. The start's path is at
+    the tree's root, whatever its `node`. After `maxSteps` rounds (each pops one path or releases
+    the waiting ones), or once more paths exist than `scfg.maxPaths` allows, the paths still
+    pending end as `outOfWork` or `overPathLimit`. Fresh symbols come from one counter for the
+    whole run. Returns the tree, the ended paths and the obligations with their client states (if
+    `collect`; the tree does not depend on it, `exploreWith_collect_result`), and the next unused
+    symbol index; `Result.addUnreached` adds the checks no path reached. -/
 def exploreWith {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (maxSteps : Nat)
     (start : Entry C σ) (cl : ExplorerClient σ) (pol : MergePolicy := .never)
     (proc : String := "") (collect : Bool := true) : Explored σ :=
@@ -1672,7 +1673,7 @@ def exploreWith {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (m
       match s.work with
       | []        => if noneWaiting s then finish s else go fuel (releaseWaiting s)
       | e :: rest => go fuel (stepPath R { s with work := rest } e)
-  go maxSteps { work := [start], nodes := #[{ parent := none, cond := none }],
+  go maxSteps { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
                 next := start.st.next }
 
 /-- `exploreWith` with the client that keeps no state, returning only the path tree; it does not

@@ -1133,12 +1133,13 @@ theorem exploreWith_covers {sh : ProcBodyShape scfg C} {maxSteps : Nat} {start :
   have h := go_covers (R := { sh, cl, pol := .never, proc }) rfl rfl hcl
     (fun s => { result := done s, ended := s.ended, obls := s.obls, next := s.next })
     (fun _ => rfl) maxSteps
-    { work := [start], nodes := #[{ parent := none, cond := none }], next := start.st.next }
+    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
+      next := start.st.next }
     ⟨rfl, fun x hx j hjx => by
       simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hx
       subst hx; simp [hj] at hjx⟩
-    (Or.inl ⟨start, by simp [DState.live], hstart, Nat.le_refl _⟩)
+    (Or.inl ⟨{ start with node := 0 }, by simp [DState.live], hstart, Nat.le_refl _⟩)
   rcases h with ⟨en, hen, hp⟩ | hb
   · rcases hfin en hen with hf | ⟨l, hl⟩
     · exact Or.inl ⟨en, hen, hp.1 hf⟩
