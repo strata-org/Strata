@@ -49,6 +49,18 @@ name = "StrataLaurelTest"
 roots = []
 globs = ["StrataLaurel.Tests.+"]
 
+# The module `StrataLeanVCGenFingerprint` computes, when it is compiled, the fingerprint of the
+# declarations the Lean verification modes import at runtime, private ones included. Lake rebuilds
+# a module when the public part of an import changes, so this library holds that module alone and
+# makes it need the non-module file `Strata.Languages.Core.Monadic.LeanVCGen.EnvClosure`, which
+# imports the environment root: Lake builds every module the root imports, directly or not, before
+# that file, and rebuilds it, and then the fingerprint, when any of their files changes. The module
+# lies outside the root `Strata`, so this library is the only one that can build it, whatever the
+# order of the libraries.
+[[lean_lib]]
+name = "StrataLeanVCGenFingerprint"
+needs = ["+Strata.Languages.Core.Monadic.LeanVCGen.EnvClosure:leanArts"]
+
 [[lean_lib]]
 name = "StrataExamples"
 globs = ["Examples.Lean.+"]
