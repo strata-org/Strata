@@ -59,6 +59,10 @@ inductive FuncAttr where
       it, and Core's syntax cannot state it. The meaning it claims is stated, and proved for
       Core's concrete interpretation, by `Core.ArrayOpsAsSMTLIB`. -/
   | smtArrayOp (op : SmtArrayOp)
+  /-- The function's definition is trusted, not checked: well-formedness checks of its body
+      and termination checks of its recursion are not generated. A caller uses the definition
+      as for any other function. -/
+  | unverified
   deriving DecidableEq, Repr, Inhabited, BEq
 
 open Std (ToFormat Format format)
@@ -75,6 +79,7 @@ instance : ToFormat FuncAttr where
     | .smtArrayOp .select => "smtArrayOp select"
     | .smtArrayOp .store => "smtArrayOp store"
     | .smtArrayOp (.storeBool b) => f!"smtArrayOp store {b}"
+    | .unverified => "unverified"
 
 instance : ToFormat (Array FuncAttr) where
   format attrs := Format.joinSep (attrs.toList.map format) ", "
@@ -98,6 +103,10 @@ def FuncAttr.hasInlineIfAllValues (attrs : Array FuncAttr) : Bool :=
 /-- Return `true` if the attributes contain `shortCircuit`. -/
 @[expose] def FuncAttr.hasShortCircuit (attrs : Array FuncAttr) : Bool :=
   attrs.toList.any fun | .shortCircuit => true | _ => false
+
+/-- Return `true` if the attributes contain `unverified`. -/
+@[expose] def FuncAttr.hasUnverified (attrs : Array FuncAttr) : Bool :=
+  attrs.toList.any fun | .unverified => true | _ => false
 
 /-- `base` if these attributes carry `monoCopyOf base`. -/
 def FuncAttr.findMonoCopyOf (attrs : Array FuncAttr) : Option String :=

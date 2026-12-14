@@ -1838,6 +1838,33 @@ g_terminates_0: ((~Int.Lt : (arrow int (arrow int bool)))
 #guard_msgs in
 #eval termObligations (fgPgm "c" true false)
 
+/-- `f` recursive on `xs` by `@[cases]` and `g` by `decreases len(ys)`, calling each other, with
+    `g` marked `unverified` when `gUnverified` holds. -/
+private def mixedPgm (gUnverified : Bool) : Core.Program :=
+  let callTy (v : String) : Option LMonoTy := some (.arrow (listTy (.ftvar v)) .int)
+  let g := recFn "g" "a" "ys" "f" (callTy "a") true
+  { decls := [
+    .type (.data [listDt]) .empty,
+    .recFuncBlock [
+      recFn "f" "b" "xs" "g" (callTy "b") false,
+      if gUnverified then { g with attr := g.attr.push .unverified } else g] .empty] }
+
+-- A block that mixes a structural and an int-valued measure is rejected.
+/--
+info: transform failed: mutual recursive block mixes structural and int-valued termination measures; all functions in a mutual block must use the same kind of measure
+-/
+#guard_msgs in
+#eval termObligations (mixedPgm false)
+
+-- An unverified member's measure is not classified, so the block is accepted. No lemma is
+-- generated: `g`'s termination is trusted, and `f`'s only recursive call is of `g`, which has
+-- no measure the check knows.
+/--
+info:
+-/
+#guard_msgs in
+#eval termObligations (mixedPgm true)
+
 /-- `f<tv>(xs : List tv)` and `g<a, ph>(ys : List a)` calling each other at the caller's type
     variable; `g`'s measure is `len(ys)` under an `ite` on `forall z : ph :: true`. -/
 private def fgPhantomPgm (tv ph : String) : Core.Program :=

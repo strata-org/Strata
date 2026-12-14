@@ -886,7 +886,8 @@ private theorem mkTermCheckLemmas_closed {func : Function} {block : List Functio
 /-- A recursive block whose members' names differ and one of whose members has an int-valued
     measure (`intMeasureOf?`). -/
 private def IntBlock (block : List Function) : Prop :=
-  (block.map (·.name.name)).Nodup ∧ ∃ g ∈ block, (intMeasureOf? g).isSome
+  (block.map (·.name.name)).Nodup ∧ (∃ g ∈ block, (intMeasureOf? g).isSome) ∧
+    ∀ g ∈ block, Strata.DL.Util.FuncAttr.hasUnverified g.attr = false
 
 /-- `validateStructuralParam` never gives an int-valued measure. -/
 private theorem validateStructuralParam_ne_int (g : Function) (tf : @TypeFactory Unit) (idx : Nat)
@@ -1348,7 +1349,7 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
       | recFuncBlock funcs md =>
         dsimp only
         by_cases hint : IntBlock funcs
-        · obtain ⟨hnd, g₀, hg₀, hμ₀⟩ := hint
+        · obtain ⟨hnd, ⟨g₀, hg₀, hμ₀⟩, hver⟩ := hint
           refine Post.bind (Post.forIn
               (I := fun rest b => ∃ pre, funcs = pre ++ rest ∧ List.Rel₂ (KindOf tf') pre b.reverse)
               (Q := fun ks : List (String × DecreasesKind × Function) =>
@@ -1358,6 +1359,7 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
             simp only [List.append_nil] at hpre
             exact hpre ▸ hb
           · rintro x rest' b ⟨pre, rfl, hb⟩
+            simp only [hver x (by simp), Bool.false_eq_true, ite_false]
             cases hk : getDecreasesKind x tf' with
             | error msg => exact Post.bind Post.throw fun _ h => (h : False).elim
             | ok kind =>
@@ -1482,20 +1484,23 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
 
 /-- **`termCheck` emits a termination lemma for every obligation of every call site of every
     recursive block of its input with an int-valued measure** (`IntBlockLemmasIn`), or a lemma
-    `false`, when the names of the block's members differ: such a block passes the check only
-    when every member's measure is int-valued, and a block function used other than as the head
-    of a call passing all its inputs gets a lemma `false`. -/
+    `false`, when the names of the block's members differ and none is `unverified`, whose
+    termination is trusted: such a block passes the check only when every member's measure is
+    int-valued, and a block function used other than as the head of a call passing all its inputs
+    gets a lemma `false`. -/
 theorem termCheck_intLemmas (p : Program) (tyTaken : Std.HashSet String := {}) :
     Post (termCheck p tyTaken) fun (_, p') =>
       ∀ fs md, Decl.recFuncBlock fs md ∈ p.decls → (fs.map (·.name.name)).Nodup →
-        (∃ g ∈ fs, (intMeasureOf? g).isSome) → IntBlockLemmasIn fs tyTaken p'.decls ∨
+        (∃ g ∈ fs, (intMeasureOf? g).isSome) →
+        (∀ g ∈ fs, Strata.DL.Util.FuncAttr.hasUnverified g.attr = false) →
+        IntBlockLemmasIn fs tyTaken p'.decls ∨
           ∃ l lmd, Decl.lemma l lmd ∈ p'.decls ∧ l.e = LExpr.false coreLoc ∧
             ∃ ns : List (List String), ns.length = fs.length ∧
               Decl.recFuncBlock ((fs.zip ns).map fun x =>
                 { x.1 with lemmas := x.1.lemmas ++ x.2 }) md ∈ p'.decls ∧ ∃ n ∈ ns, l.name ∈ n := by
   unfold termCheck
   exact Post.bind (termCheckDecls_intLemmas _ _ _ _ _) fun _ h =>
-    Post.pure fun fs md hd hnd hex => h fs md hd ⟨hnd, hex⟩
+    Post.pure fun fs md hd hnd hex hver => h fs md hd ⟨hnd, hex, hver⟩
 
 end TermCheck
 end Core

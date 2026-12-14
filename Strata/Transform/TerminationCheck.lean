@@ -513,10 +513,11 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
       -- decrease obligation.
       let mut funcKindList : List (String × DecreasesKind × Function) := []
       for func in funcs do
-        match getDecreasesKind func tf with
-        | .error msg => throwErr msg
-        | .ok kind =>
-          funcKindList := (func.name.name, kind, func) :: funcKindList
+        unless FuncAttr.hasUnverified func.attr do
+          match getDecreasesKind func tf with
+          | .error msg => throwErr msg
+          | .ok kind =>
+            funcKindList := (func.name.name, kind, func) :: funcKindList
       let funcKindMap := funcKindList.reverse
       -- Reject mutual blocks that mix structural and int-valued measures.
       let hasStructural := funcKindMap.any fun (_, k, _) => match k with

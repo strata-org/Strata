@@ -1504,6 +1504,7 @@ def translateProcedureToFunction (options: LaurelTranslateOptions) (isRecursive:
     match casesIdx with
     | some i => #[.inlineIfConstr i]
     | none => if options.inlineFunctionsWhenPossible then #[.inline] else #[]
+  let attr := if proc.isUnverified then attr.push .unverified else attr
 
   let body ← match proc.body with
     | .Transparent bodyExpr =>
@@ -1568,7 +1569,10 @@ def translateLaurelToCore (options: LaurelTranslateOptions) (ordered : CoreWithL
         let coreFuncValues := coreFuncs.filterMap (fun d => match d with
           | .func f _ => some f
           | _ => none)
-        return [Core.Decl.recFuncBlock coreFuncValues mdWithUnknownLoc]
+        let blockMd := match coreFuncs with
+          | .func _ md :: _ => md
+          | _ => mdWithUnknownLoc
+        return [Core.Decl.recFuncBlock coreFuncValues blockMd]
       else
         return coreFuncs
     | .procedure proc => do

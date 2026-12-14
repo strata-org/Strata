@@ -262,13 +262,14 @@ def validateCasesTypes (funcs : List Function) (tf : @Lambda.TypeFactory Unit) :
 /-- Add a function to the environment. For recursive functions, checks that
     the `@[cases]` attribute was provided (which sets `inlineIfConstr`), and
     rejects cases not yet supported for SMT verification (polymorphic recursive
-    functions, missing `@[cases]` attribute). -/
+    functions, missing `@[cases]` attribute). An `unverified` function needs
+    no `@[cases]` attribute or measure, since its termination is trusted. -/
 def Env.addFactoryFunc (E : Env) (func : (Lambda.LFunc CoreLParams)) : Except Message Env := do
   if func.isRecursive && !func.typeArgs.isEmpty then
     .error (.fromFormat f!"Polymorphic recursive functions are not yet supported for SMT \
       verification: '{func.name}'. SMT solvers require monomorphic axioms.")
   if func.isRecursive && (Strata.DL.Util.FuncAttr.findInlineIfConstr func.attr).isNone
-      && func.measure.isNone then
+      && func.measure.isNone && !Strata.DL.Util.FuncAttr.hasUnverified func.attr then
     .error (.fromFormat f!"Recursive function '{func.name}' requires a @[cases] parameter or 'decreases' clause")
   -- A function the program declares is never a copy `MonomorphizeFunctions` made of a factory
   -- function (those it adds to the factory), nor one of Core's SMT array functions, so the

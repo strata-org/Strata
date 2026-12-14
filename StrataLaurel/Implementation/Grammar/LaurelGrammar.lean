@@ -42,6 +42,7 @@ module
 -- Rebuild trigger token: native arrays (Array<T>, new Array<T>(n), a[i]) 7
 -- Rebuild trigger token: implicit procedures
 -- Rebuild trigger token: frame procedures
+-- Rebuild trigger token: unverified clause on procedure
 public import Strata.Init
 public import StrataDDM.AST
 import StrataDDM.BuiltinDialects.Init

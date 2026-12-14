@@ -516,7 +516,8 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet Stri
     (taken : Std.HashSet String)
     (block : List Function) (func : Function) (md : Imperative.MetaData Expression) :
     List Decl :=
-  match mkFuncWFStmts F tyTaken func.name.name func.preconditions func.body md with
+  match mkFuncWFStmts F tyTaken func.name.name func.preconditions
+      (if Strata.DL.Util.FuncAttr.hasUnverified func.attr then none else func.body) md with
   | some stmts => mkWFLemmas taken block func.typeArgs func.inputs.toList stmts
   | none => []
 
