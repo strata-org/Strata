@@ -397,6 +397,15 @@ def litElemsToOpExpr (et : LMonoTy) (acc : Expression.Expr) : List LConst → Ex
       rest
 end
 
+/-- `acc` with the elements `ys` appended in order by `Sequence.build` at the element type `et`,
+    each node with the metadata `m`. -/
+def seqBuildExpr (m : ExprSourceLoc) (et : LMonoTy) (acc : Expression.Expr) :
+    List Expression.Expr → Expression.Expr
+  | [] => acc
+  | y :: rest =>
+    let buildTy := LMonoTy.arrow (seqTy et) (.arrow et (seqTy et))
+    seqBuildExpr m et (.app m (.app m (.op m "Sequence.build" (some buildTy)) acc) y) rest
+
 
 /- A constant `Map` constructor with type `∀k, v. v → Map k v`.
    `mapConst(d)` returns a map where every key maps to the value `d`.

@@ -14,6 +14,8 @@ public import Strata.DL.Lambda.RecursiveAxioms
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.CoreTypeCheck
 public import Strata.Languages.Core.Counterexample.Model
+public import Strata.Languages.Core.ModelSearch.SeqRecordRewrite
+public import Strata.Languages.Core.ModelSearch.ObligationEncoding
 public import Strata.Transform.SeparateVarNames
 public import Strata.Languages.Core.Counterexample.DivZero
 public import Strata.Languages.Core.Counterexample.ProbeEncode
@@ -714,9 +716,12 @@ def cvc5BackstopMs (limitMs : Nat) : Nat :=
     not count. With cvc5 1.3.4 under a 1 s limit, generated queries of 4 to 18 MB took 1.4 to
     1.5 s per megabyte on a loaded host, and up to 2.0 s per megabyte with 48 copies run at
     once; 6 s per megabyte is three times the worst rate seen. `0` when `solverWallClockLimit`
-    is set, which is the limit as given. -/
+    is set, which is the limit as given, except for a model-search query to cvc5
+    (`VerifyOptions.modelSearchQuery`), whose limit is its time limit plus one second
+    (`modelSearchOptions`) and so leaves no time for reading the file. -/
 def cvc5ReadMsPerMB (options : VerifyOptions) : Nat :=
-  if options.solverWallClockLimit > 0 then 0 else 6000
+  if options.solverWallClockLimit > 0 && !(options.modelSearchQuery && isCvc5 options.solver)
+  then 0 else 6000
 
 /-- The wall-clock limit, in milliseconds, of a solver run of the path that writes the query to
     a file (`Imperative.SMT.dischargeObligationWithRetry`); `0` for none. `solverWallClockLimit`,
@@ -2162,6 +2167,11 @@ structure VCResult where
       the time that check left over (`probeLeftoverTimeout`); `none` for a result no session
       answered. -/
   sessionCheckNanos : Option Nat := none
+  /-- The Lean export of this check (`exportObligation`), held back while the model search may
+      still decide it: `verifyPipeline` runs it after the search, with the validity answer the
+      result then reports when that one is decided (the argument), else with the first answer.
+      `none` when no export is held back. -/
+  leanExportLater : Option (Option LeanExport.Answer → IO Unit) := none
 
 /-- The fields a check of the obligation determines, of `r` (`ProbedCheck`). -/
 def VCResult.probedCheck (r : VCResult) : ProbedCheck :=
@@ -3083,6 +3093,11 @@ def VCResult.withModelsRead (r : VCResult) (reading : ModelReading) : VCResult :
     (ob : Imperative.ProofObligation Expression) : VCResult :=
   { r with obligation := ob }
 
+/-- Whether the run asks both solver checks of every obligation, whatever its property and
+    metadata: under `--check-level full`, or in `bugFindingAssumingCompleteSpec` mode. -/
+private def runAsksBothChecks (options : VerifyOptions) : Bool :=
+  options.checkLevel == .full || options.checkMode == .bugFindingAssumingCompleteSpec
+
 /-- Which of the two solver checks an obligation needs, shared by every back end so they agree on
     what a verdict means. It is asked per obligation: an obligation
     annotated for a full check always gets both, and in deductive mode a property that passes when
@@ -3090,14 +3105,14 @@ def VCResult.withModelsRead (r : VCResult) (reading : ModelReading) : VCResult :
     satisfiability. -/
 def checksFor (property : Imperative.PropertyType)
     (md : Imperative.MetaData Expression) (options : VerifyOptions) : Bool × Bool :=
-  if Imperative.MetaData.hasFullCheck md then (true, true)
+  if Imperative.MetaData.hasFullCheck md || runAsksBothChecks options then (true, true)
   else
-    match options.checkMode, options.checkLevel with
-    | _, .full => (true, true)
-    | .bugFindingAssumingCompleteSpec, _ => (true, true)
-    | .deductive, _ | .deductiveAssumingSatisfiablePaths, _ =>
+    match options.checkMode with
+    | .deductive | .deductiveAssumingSatisfiablePaths =>
       if property.passWhenUnreachable then (false, true) else (true, false)
-    | .bugFinding, _ => (true, false)
+    | .bugFinding => (true, false)
+    -- Asks both checks through `runAsksBothChecks`; listed so that every mode is matched.
+    | .bugFindingAssumingCompleteSpec => (true, true)
 
 /-- The axiom-relevance cache that `mode` needs for `prog`, or `none` when
     pruning is off. -/
@@ -6075,7 +6090,9 @@ def mkDischargeFn : MkDischargeFn := fun (options : VerifyOptions) (counter : IO
       -- concurrently with the same `counter`, and a separate `get`/`set` lets two of them
       -- read the same value, write the same file and solve each other's query.
       let counterVal ← counter.modifyGet fun n => (n, n + 1)
-      let filename := tempDir / s!"{SMT.sanitizeFilenameCapped label}_{counterVal}.smt2"
+      -- A model-search query is not the check its label names, so its file says so.
+      let kind := if options.modelSearchQuery then ".model-search" else ""
+      let filename := tempDir / s!"{SMT.sanitizeFilenameCapped label}_{counterVal}{kind}.smt2"
       SMT.dischargeObligation options vars md filename.toString
         assumptionTerms obligationTerm ctx satisfiabilityCheck validityCheck
         (label := label) (varDefinitions := varDefinitions) (varDeclarations := varDeclarations)
@@ -6145,12 +6162,14 @@ def withEvaluator (peSat? peVal? : Option SMT.Result) (o : VCOutcome) : VCOutcom
 /-- The Lean export of one check (`ExportConfig.exportCheck`), when `options.leanExport` is set.
     A cover asks whether its condition is reachable, which a validity proof does not show, and a
     check that the backend reports as an encoding error has no solver query: neither is
-    exported. -/
+    exported. With the model search on, the export of an undecided check is returned instead of
+    run (`VCResult.leanExportLater`). -/
 def exportObligation (ans : Except Imperative.SMT.SolverError (SMT.Result × SMT.Result × EncoderState))
     (assumptionTerms : List Term) (obligationTerm : Term) (ctx : SMT.Context)
     (obligation : ProofObligation Expression) (p : Program) (options : VerifyOptions)
     (validityCheck : Bool) (varDefinitions : List VarDefinition)
-    (varDeclarations : List VarDeclaration) : EIO Message Unit := do
+    (varDeclarations : List VarDeclaration) :
+    EIO Message (Option (Option LeanExport.Answer → IO Unit)) := do
   if let some config := options.leanExport then
     if validityCheck && obligation.property != .cover then
       -- `skipSolver` is honoured by the batch backend only (`mkDischargeFn`): the incremental
@@ -6165,9 +6184,13 @@ def exportObligation (ans : Except Imperative.SMT.SolverError (SMT.Result × SMT
         -- Asked only for a check in scope, so the set is not built for the others.
         let functionAmong (names : List String) : Option String :=
           names.find? (Std.HashSet.ofList p.funcNames).contains
-        IO.toEIO (fun e => Message.fromFormat f!"{e}")
-          (config.exportCheck functionAmong (if asked then answer else .notAsked)
-            ctx assumptionTerms obligationTerm varDefinitions varDeclarations obligation.label)
+        let write (final? : Option LeanExport.Answer) : IO Unit :=
+          config.exportCheck functionAmong (final?.getD (if asked then answer else .notAsked))
+            ctx assumptionTerms obligationTerm varDefinitions varDeclarations obligation.label
+        -- The model search may decide an undecided check (`VCResult.leanExportLater`).
+        if options.modelSearch != .off && answer.undecided then return some write
+        IO.toEIO (fun e => Message.fromFormat f!"{e}") (write none)
+  return none
 
 /-- The error a backend's failure is reported as. -/
 def vcErrorOf : Imperative.SMT.SolverError → VCError
@@ -6176,20 +6199,22 @@ def vcErrorOf : Imperative.SMT.SolverError → VCError
   | .crash d   => .solverCrash d
 
 /-- The debug trace of a backend failure: always for a solver failure, in debug mode only for an
-    encoding error, with the program in debug mode. -/
+    encoding error or a failure of a model-search query (whose check keeps its first answer),
+    with the program in debug mode. -/
 def traceSolverError
     (ans : Except Imperative.SMT.SolverError (SMT.Result × SMT.Result × EncoderState))
     (obligation : ProofObligation Expression) (p : Program) (options : VerifyOptions) :
     EIO Message Unit := do
   if let .error solverError := ans then
-    let traceInQuiet := match solverError with
+    let traceInQuiet := !options.modelSearchQuery && match solverError with
       | .encoding _ => false
       | _ => true
     if traceInQuiet || options.verbose >= VerboseMode.debug then
       -- Formatting the whole program is costly on a large one, so it is done only when the
       -- debug trace shows it.
       let prog : Unit → Format := fun _ => f!"\n\n[DEBUG] Evaluated program:\n{Core.formatProgram p}"
-      dbg_trace f!"\n\nObligation {obligation.label}: {vcErrorOf solverError}\
+      let query := if options.modelSearchQuery then " (model search)" else ""
+      dbg_trace f!"\n\nObligation {obligation.label}{query}: {vcErrorOf solverError}\
                    {if options.verbose >= VerboseMode.debug then prog () else ""}"
       pure ()
 
@@ -6343,12 +6368,12 @@ given proof obligation. The result depends only on the backend's answer and the 
       (fun e => Message.fromFormat f!"{e}")
       (discharge assumptionTerms obligationTerm ctx satisfiabilityCheck validityCheck
         varDefinitions varDeclarations)
-  exportObligation ans assumptionTerms obligationTerm ctx obligation p options validityCheck
-    varDefinitions varDeclarations
+  let leanExportLater ← exportObligation ans assumptionTerms obligationTerm ctx obligation p
+    options validityCheck varDefinitions varDeclarations
   traceSolverError ans obligation p options
-  return obligationResultOf ans ctx obligation options satisfiabilityCheck validityCheck
+  return { obligationResultOf ans ctx obligation options satisfiabilityCheck validityCheck
     varDefinitions prunedAxiomLabels requestedVars factory extractionLink? gatedByEvaluator
-    requestedConstants
+    requestedConstants with leanExportLater }
 
 /-- Whether the check a result's reconstruction gates (`gatedProperty`) carries a model: a result
     that can be checked again on its probed query (`VCResult.probeRequery`). -/
@@ -7122,14 +7147,19 @@ def VCResult.isPrunedSat (r : VCResult) : Bool :=
   | .ok o => o.isPrunedSat
   | .error _ => false
 
+/-- Whether a check's answer decides it: `sat` or `unsat`, not `unknown` or a solver error. -/
+def SMT.Result.isDecided : SMT.Result → Bool
+  | .sat _ | .unsat => true
+  | _ => false
+
 /-- Whether `r` decides every check `options` asks of its obligation: each came back `sat` or
     `unsat`. -/
 def VCResult.decides (options : VerifyOptions) (r : VCResult) : Bool :=
   match r.outcome with
   | .ok o =>
     let (satCheck, validCheck) := checksFor r.obligation.property r.obligation.metadata options
-    let decided (x : SMT.Result) : Bool := x matches .sat _ || x matches .unsat
-    (!satCheck || decided o.satisfiabilityProperty) && (!validCheck || decided o.validityProperty)
+    (!satCheck || o.satisfiabilityProperty.isDecided) &&
+      (!validCheck || o.validityProperty.isDecided)
   | .error _ => false
 
 /-- Discharge `obligations`, in order, against the environment `E` built for the program they
@@ -7199,8 +7229,13 @@ def dischargeObligations (E : Env) (obligations : ProofObligations Expression)
       (mkDischarge := mkDischarge) (vcCheckFactory := vcCheckFactory)
       (extractionLinks := Thunk.mk fun _ => again.map fun (i, _) => (links.get[start + i]?).join)
       (pctx := pctx)
+    -- A second answer that decides nothing leaves the pruned result, with the Lean export the
+    -- second check held back (`VCResult.leanExportLater`).
     let results := (again.zip unpruned).foldl (init := results) fun rs ((i, _), r) =>
-      if !r.decides options then rs else
+      if !r.decides options then
+        rs.modify i fun pr =>
+          { pr with leanExportLater := r.leanExportLater.orElse fun _ => pr.leanExportLater }
+      else
       rs.modify i fun prunedResult => match prunedResult.outcome, r.outcome with
         | .ok po, .ok o =>
           { r with outcome := .ok { o with solverLog := po.solverLog ++ o.solverLog } }
@@ -7301,6 +7336,20 @@ def obligationsOf (oblProgram : Program)
   | .ok obs => .ok (obs.map pruneUnusedDefinitions)
   | .error e => .error (Message.fromFormat f!"ObligationExtraction error: {e}")
 
+/-- What the default back end builds for an obligation program, kept for the model search: the
+    environment, the obligations it discharged, and the VC check's inputs. -/
+structure FirstPass where
+  env : Env
+  obligations : ProofObligations Expression
+  cel : CELInputs
+
+/-- What the default back end builds for the obligation program `oblProgram` (`FirstPass`). -/
+private def FirstPass.of (options : VerifyOptions) (oblProgram : Program)
+    (factory : @Lambda.Factory CoreLParams) : Except Message FirstPass := do
+  let E ← Core.buildEnv options oblProgram factory (registerCustomFunctions := true) |>.map (·.1)
+  let obligations ← obligationsOf oblProgram factory
+  pure { env := E, obligations, cel := CELInputs.of options oblProgram factory }
+
 private
 def verifySingleEnv (oblProgram : Program)
     (factory : @Lambda.Factory CoreLParams)
@@ -7310,21 +7359,23 @@ def verifySingleEnv (oblProgram : Program)
     (axiomNames : List String := [])
     (axiomProgram : Option Program := .none)
     (mkDischarge : MkDischargeFn := mkDischargeFn)
+    (firstPass? : Option (IO.Ref (Option FirstPass)) := none)
     (pctx : PipelineContext) :
     EIO Message (VCResults × Statistics) := do
-  -- Build SMT encoding context from the obligations program itself
-  let E ← EIO.ofExcept
-    (Core.buildEnv options oblProgram factory (registerCustomFunctions := true) |>.map (·.1))
+  -- The SMT encoding context, from the obligations program itself.
+  let fp ← EIO.ofExcept (FirstPass.of options oblProgram factory)
+  let E := fp.env
   -- The VC check evaluates each obligation with the program's own functions unfolded and a
   -- bitvector division by zero evaluated as the lift does (`CELInputs.factory`); the SMT
   -- encoding keeps using `E`, so the solver sees the functions exactly as before. That factory
   -- and the obligations' back-links are built on first use, by a result with a model. The links
   -- are those of `extractVerifiedObligations`, index for index with the discharged obligations
   -- (`extractVerifiedObligations_fst`).
-  let cel := CELInputs.of options oblProgram factory
+  let cel := fp.cel
   let extractionLinks : Thunk (Array (Option ObligationExtraction.LinkedObligation)) :=
     Thunk.mk fun _ => cel.linked.get.map fun (lob, link?) => link?.map (lob, ·)
-  let obligations ← EIO.ofExcept (obligationsOf oblProgram factory)
+  let obligations := fp.obligations
+  if let some ref := firstPass? then ref.set (some fp)
   dischargeObligations E obligations options counter tempDir axiomCache axiomNames axiomProgram
     mkDischarge (some cel.factory) extractionLinks pctx
 
@@ -7339,11 +7390,430 @@ def mkDefaultCoreSMTSolver
     (axiomNames : List String := [])
     (axiomProgram : Option Program := .none)
     (mkDischarge : MkDischargeFn := mkDischargeFn)
+    (firstPass? : Option (IO.Ref (Option FirstPass)) := none)
     (pctx : PipelineContext) :
     CoreSMTSolver :=
   fun factory oblProgram =>
     verifySingleEnv oblProgram factory options counter tempDir axiomCache
-      axiomNames axiomProgram (mkDischarge := mkDischarge) pctx
+      axiomNames axiomProgram (mkDischarge := mkDischarge) (firstPass? := firstPass?) pctx
+
+/-! ### The model search
+
+Under `--model-search after-unknown` (`ModelSearchMode`), a check the solver leaves undecided is
+asked again on its own, on its obligation under each encoding of `modelSearchEncodings` in turn,
+with the solver's model finding on. Each encoding (`ObligationEncoding`) says what its answers
+count for (`AnswerUse`), and `attemptAnswer` keeps only those. The one encoding, sequences as
+records (`seqRecordEncoding`), is for finding models: a `sat` counts once the VC check of the
+original obligation passes on its model, and an `unsat` does not count. -/
+
+/-- The options the model search asks its encoded obligations under, from the run's `options`:
+    - the array theory, so that a record's elements are an SMT array a solver can build;
+    - the batch back end, every axiom (no pruning), and no stop at the first error;
+    - no Lean export: an encoded obligation is not the check its label names;
+    - no VC check or lift of the encoded obligations themselves (`celMode := .off`);
+    - the model search's solver options (`modelSearchSolverOptions`), and no cvc5 retry with
+      `--full-saturate-quant`;
+    - the time limit `VerifyOptions.modelSearchTimeout`, by default the run's.
+    cvc5's `mbqi` may run past its time limit, so when the run asks one check per query
+    (`runAsksBothChecks` is false) and the time limit is not `0` (none), each
+    run is also stopped one second after the time limit (`VerifyOptions.solverWallClockLimit`).
+    A run whose queries may ask two checks, each with the time limit, gets no such stop. An
+    obligation whose own metadata asks both checks in a run that asks one may have its second
+    check stopped; it then keeps its first answer. -/
+private def modelSearchOptions (options : VerifyOptions) : VerifyOptions :=
+  let timeout := options.modelSearchTimeout.getD options.solverTimeout
+  let oneCheck := !runAsksBothChecks options
+  { options with modelSearchQuery := true, leanExport := none, useArrayTheory := true,
+                 incremental := false,
+                 removeIrrelevantAxioms := .Off, stopOnFirstError := false,
+                 obligationsToVerify := none, celMode := .off,
+                 solverOptions := options.solverOptions ++ modelSearchSolverOptions options.solver,
+                 cvc5RetryFullSaturateQuant := false, cvc5FullSaturateQuant := false,
+                 solverTimeout := timeout,
+                 solverWallClockLimit :=
+                   if timeout == 0 || !oneCheck then 0 else (timeout + 1) * 1000 }
+
+/-- Whether an encoding asks `r` again: the run asked it (`VCResult.notChecked` is `none`), and
+    some check `options` asks of its obligation is undecided (`VCResult.decides`), or the solver
+    ran out of time on it. -/
+private def VCResult.isUndecidedIn (options : VerifyOptions) (r : VCResult) : Bool :=
+  if r.notChecked.isSome then false else
+  match r.outcome with
+  | .ok _ => !r.decides options
+  | .error (.solverTimeout _) => true
+  | .error _ => false
+
+/-- Whether pruning may have dropped axioms from `r`'s obligation: its outcome says so
+    (`VCOutcome.axiomsDropped`), or it is an error, which carries no such mark, in a run that
+    prunes (pruning leaves covers whole). -/
+private def VCResult.mayLackAxioms (options : VerifyOptions) (r : VCResult) : Bool :=
+  match r.outcome with
+  | .ok o => o.axiomsDropped
+  | .error _ => options.removeIrrelevantAxioms != .Off && r.obligation.property != .cover
+
+/-- The answer kept for one check of the obligation `ob` (`isValidityCheck` selects which), whose
+    first query answered `first` and whose encoded obligation answered `second` under an encoding
+    whose answers count for `uses`:
+    - a decided `first` stands;
+    - a `sat`, or an `unknown` with a candidate model, counts as `sat` when `uses` finds models and
+      the model, `lifted`, passes the VC check of `ob` (`runVCCheckForResult` under `F`);
+    - an `unsat` counts when `uses` proves;
+    - otherwise `first` stands. -/
+private def attemptAnswer (uses : AnswerUse) (F : @Lambda.Factory CoreLParams)
+    (ob : ProofObligation Expression) (isValidityCheck : Bool) (first second : SMT.Result)
+    (lifted : Option FlaggedLExprModel) : SMT.Result :=
+  if first.isDecided then first else
+  match second with
+  | .sat _ | .unknown (some _) =>
+    if !uses.findsModels then first else
+    let name := if isValidityCheck then "vc.val" else "vc.sat"
+    let vc := runVCCheckForResult F vcCheckDefaultFuel ob name isValidityCheck second lifted
+    if vc.adjusted matches .sat _ then vc.adjusted else first
+  | .unsat => if uses.proves then .unsat else first
+  | _ => first
+
+/-- The result reported for `first` once its obligation, under the encoding `oe`, answered
+    `second`. When the encoded obligation decides a check `first` leaves undecided, it is `first`
+    with:
+    - each check's kept answer (`attemptAnswer`), with the encoded obligation's model lifted with
+      the constructor names `cn`, without the names `oe` owns;
+    - an `oe.name` entry in the solver log;
+    - that model as the counterexample, and each check's own model (`VCResult.checkModels`, which
+      a SARIF message prints), read at the types of `first`'s obligation
+      (`annotateFlaggedModel`), without a value that still holds a name `oe` owns, with the
+      variables each lacks;
+    - when the run lifts counterexamples, the model's replay on the original obligation through
+      its back-link `link?`;
+    - when `full?` gives the obligation as extracted, which holds every axiom of `first`'s, that
+      obligation, which the encoding and the VC check read, and the outcome not marked as
+      pruned (`VCOutcome.axiomsDropped`); without it, the mark when `first`'s obligation may lack
+      axioms (`VCResult.mayLackAxioms`).
+    Otherwise it is `first`. -/
+private def VCResult.withAttempt (oe : ObligationEncoding) (F : @Lambda.Factory CoreLParams)
+    (cn : Std.HashSet String) (options : VerifyOptions)
+    (link? : Option ObligationExtraction.LinkedObligation) (first second : VCResult)
+    (full? : Option (ProofObligation Expression) := none) : VCResult :=
+  let undecided : VCOutcome := { satisfiabilityProperty := .unknown none,
+                                 validityProperty := .unknown none }
+  let o1 := match first.outcome with | .ok o => o | .error _ => undecided
+  match second.outcome with
+  | .error _ => first
+  | .ok o2 =>
+    let ob := full?.getD first.obligation
+    let (satCheck, valCheck) := checksFor ob.property ob.metadata options
+    let lifted (r : SMT.Result) : Option FlaggedLExprModel := (r.liftModel? cn).map
+      (·.filter fun (id, _, _) => !oe.ownsName id.name)
+    let answer (check isVal : Bool) (a b : SMT.Result) : SMT.Result :=
+      if check then attemptAnswer oe.uses F ob isVal a b (lifted b) else a
+    let sat := answer satCheck false o1.satisfiabilityProperty o2.satisfiabilityProperty
+    let val := answer valCheck true o1.validityProperty o2.validityProperty
+    let decidedMore := (satCheck && !o1.satisfiabilityProperty.isDecided && sat.isDecided) ||
+      (valCheck && !o1.validityProperty.isDecided && val.isDecided)
+    if !decidedMore then first else
+    let log : Array SolverPhaseLog :=
+      (if satCheck then #[{ phase := s!"{oe.name}.sat", result := sat }] else #[]) ++
+      (if valCheck then #[{ phase := s!"{oe.name}.val", result := val }] else #[])
+    -- The VC check and the replay read the model as they read any model (`checkedModel`), at the
+    -- types of `ob`.
+    let satLifted := lifted sat
+    let valLifted := lifted val
+    -- A value that does not read back as a value of the program (such as a record longer than
+    -- the read-back takes, `modelSeqElems?`) still holds a name of the encoding: its variable is
+    -- left out of the model and reported missing.
+    let ownsAny (e : Expression.Expr) : Bool :=
+      (e.getOps.map (·.name) ++ e.freeVars.map (·.1.name)).any oe.ownsName
+    let shown (m : Option FlaggedLExprModel) : LExprModel :=
+      (annotateFlaggedModel F ob (m.getD [])).filterMap fun (id, e, _) =>
+        if ownsAny e then none else some (id, e)
+    -- The counterexample reported, each check's own model, and the variables each lacks, as a
+    -- back end reports them (`VCResult.withModelsRead`, with the variables `first`'s reading
+    -- asks for), from the models read back here.
+    let (requested, keep) := match first.modelReading with
+      | some rd =>
+        let isReported := Core.SMT.isReportedName rd.definedNames
+        (rd.requested.filter fun v => isReported v && !rd.constants.contains v, isReported)
+      | none => ((obligationReadVars ob).map (·.1.name), fun _ => true)
+    let (shownSat, shownVal) := (shown satLifted, shown valLifted)
+    -- The model reported: a cover's from its satisfiability check (a model where the goal
+    -- holds), an assertion's from its validity check (a counterexample), as the reconstruction
+    -- reads them (`selectReconstructionInputs`); the other check's when that one has none.
+    let (model, report) := ModelReport.of requested keep
+      (if first.obligation.property matches .cover then
+        (if sat matches .sat _ then shownSat else if val matches .sat _ then shownVal
+          else shownSat)
+      else
+        (if val matches .sat _ then shownVal else if sat matches .sat _ then shownSat
+          else shownVal))
+      (shownSat, shownVal)
+    let atCheck m := LExprModel.atCheck ob.metadata m
+    let missingAt := LExprModel.missingAtCheck ob.metadata
+    let reconstruction : Reconstruction :=
+      if !options.liftsCounterexamples then first.reconstruction else
+      .pending (selectReconstructionInputs ob.property sat val cn F ob link?
+        satLifted valLifted)
+    -- Without `full?`, an obligation that may lack axioms keeps the mark, so that its `sat`
+    -- reports as `unknown` (`VCOutcome.withAxiomsDropped`).
+    let mayLackAxioms := full?.isNone && first.mayLackAxioms options
+    { first with
+      obligation := ob
+      outcome := .ok { o1 with satisfiabilityProperty := sat, validityProperty := val,
+                               solverLog := o1.solverLog ++ o2.solverLog ++ #[log],
+                               axiomsDropped := mayLackAxioms,
+                               prunedSat := o1.prunedSat && full?.isNone }
+      lexprModel := atCheck model, modelMissing := missingAt report.missing,
+      checkModelMissing := (missingAt report.checkMissing.1, missingAt report.checkMissing.2),
+      checkModels := (some (atCheck report.checkModels.1), some (atCheck report.checkModels.2)),
+      -- The model stays the one read back here: the solver's holds the encoded values.
+      modelReading := none,
+      reconstruction, probeTable := [], probeRequery := none }
+
+/-- The obligations `obs` of the obligation program `oblProgram` under the encoding `enc`
+    (`ModelSearchEncoding.encodeAll`), with the program the encoded obligations are asked in and
+    its factory.
+    - An operator is read as the function it names, a monomorphized copy's original
+      (`SMT.encodedOpName`), in the factory of the obligation program's environment
+      (`envFactory`); a function of the factory
+      the program does not declare whose type mentions an encoded type is `foreign`.
+    - The factory gains Core's map `select` and `update`, which a monomorphized factory may hold
+      only as copies.
+    - Only z3 is asked an obligation whose encoding quantifies over a value that holds an array:
+      its model finding builds models of such a quantifier without constant arrays. With another
+      solver, a program whose declarations have such a quantifier gets `none` before it reads
+      `envFactory`.
+    - When the encoding's answers `uses` count for models only, a declaration that does not
+      rewrite is weakened (`ModelSearchEncoding.rewriteDecls`).
+    `none` when no obligation is encoded or the declarations do not rewrite. -/
+private def encodeObligations (enc : ModelSearchEncoding) (uses : AnswerUse)
+    (options : VerifyOptions)
+    (oblProgram : Program) (factory : @Lambda.Factory CoreLParams)
+    (envFactory : Thunk (Option (@Lambda.Factory CoreLParams)))
+    (obs : Array (ProofObligation Expression)) : Option EncodedObligations := do
+  let datatypes := ContextualRewrite.programDatatypes oblProgram
+  let askArrays := solverFileName options.solver == "z3"
+  if !askArrays &&
+      (ModelSearchEncoding.declExprs oblProgram.decls).any (enc.overArrays datatypes) then
+    none
+  let F0 ← envFactory.get
+  let base (n : String) : String := SMT.encodedOpName F0 ⟨n, ()⟩
+  -- A function of `factory` (Core's and the caller's, which the program does not declare) whose
+  -- declared type mentions an encoded type: the encoding does not know its meaning.
+  let foreign (n : String) : Bool := match factory[base n]? with
+    | some f => (f.output :: f.inputs.map (·.2)).any enc.mentions
+    | none => false
+  let info : ModelSearchEncoding.ProgramInfo := { base, foreign, datatypes, wf := enc.wf datatypes }
+  let (decls, encoded) ← ModelSearchEncoding.encodeAll enc info oblProgram.decls
+    askArrays obs (weaken := !uses.proves)
+  let mapOps := #[mapSelectFunc.func, mapUpdateFunc.func].filter fun f =>
+    (factory[f.name.name]?).isNone
+  pure { program := { decls }, factory := factory.append mapOps, encoded }
+
+/-- What the answers of the sequence-record encoding count for: models only. -/
+private def seqRecordUses : AnswerUse := .models
+
+/-- Sequences as records (`SeqRecordRewrite.encoding`), for finding models: a solver can build
+    every finite list as a record, which the factory's axioms of `Sequence` do not allow. Its
+    `unsat` does not count: the encoded obligation need not be equivalent to the original. -/
+def seqRecordEncoding : ObligationEncoding where
+  name := "seqRecord"
+  uses := seqRecordUses
+  options := modelSearchOptions
+  encode := encodeObligations SeqRecordRewrite.encoding seqRecordUses
+  ownsName n := ModelSearchEncoding.isValueName n || SeqRecordRewrite.encoding.ownsName n
+
+/-- The encodings the model search asks an undecided check under, in order. -/
+def modelSearchEncodings : List ObligationEncoding := [seqRecordEncoding]
+
+/-- The assumptions and distinct facts of an obligation, in order: its path-condition entries
+    other than definitions, which a back end may keep or drop. -/
+private def obligationFacts (ob : ProofObligation Expression) :
+    List (Imperative.PathConditionEntry Expression) :=
+  ob.assumptions.flatten.filter fun e => !(e matches .varDecl ..)
+
+/-- The indices of the obligations `obs`, by label. -/
+private def obligationsByLabel (obs : Array (ProofObligation Expression)) :
+    Std.HashMap String (Array Nat) :=
+  obs.zipIdx.foldl (init := {}) fun m (ob, j) =>
+    m.alter ob.label fun js? => some ((js?.getD #[]).push j)
+
+/-- Whether the extracted obligation `c` can be the one the discharged obligation `ob` comes
+    from: the same label, metadata and goal, and the facts of `ob` among those of `c`, in order
+    (pruning only takes assumptions out; `obligationFacts`). -/
+private def extractedFits (ob c : ProofObligation Expression) : Bool :=
+  c.label == ob.label && c.metadata == ob.metadata && c.obligation == ob.obligation &&
+    (obligationFacts ob).isSublist (obligationFacts c)
+
+/-- The index, among the extracted obligations `obs` (with `byLabel`, `obligationsByLabel`), of
+    the one the discharged obligation `ob` comes from: the one of its label, metadata and goal,
+    when one obligation has them; when several do (the paths of one check, or two checks with
+    the same label and metadata), the one that fits it (`extractedFits`), when exactly one
+    does. -/
+private def extractedIndex (obs : Array (ProofObligation Expression))
+    (byLabel : Std.HashMap String (Array Nat)) (ob : ProofObligation Expression) : Option Nat :=
+  let same := ((byLabel[ob.label]?).getD #[]).filter fun j => match obs[j]? with
+    | some c => c.metadata == ob.metadata && c.obligation == ob.obligation
+    | none => false
+  let fits := if same.size ≤ 1 then same else
+    same.filter fun j => (obs[j]?).any (extractedFits ob)
+  if fits.size == 1 then fits[0]? else none
+
+/-- The results `results` of the obligation program `oblProgram` under `factory`, each one still
+    undecided (`VCResult.isUndecidedIn`) asked again on its obligation under the encoding `oe`,
+    under `oe.options` with `mkDischarge`, and reported as `VCResult.withAttempt` decides. The VC
+    check evaluates under the factory of `CELInputs.of`, as the first query's does. A
+    counterexample replays through the back-link of the result's obligation as extracted (the one
+    of its label, metadata and goal, and of its assumptions when several share those), when
+    exactly one is. A result whose obligation `oe` does not encode stays as it is. -/
+private def askUnder (oe : ObligationEncoding) (options : VerifyOptions) (counter : IO.Ref Nat)
+    (tempDir : System.FilePath) (mkDischarge : MkDischargeFn)
+    (factory : @Lambda.Factory CoreLParams) (oblProgram : Program) (results : VCResults)
+    (firstPass? : Option FirstPass) (pctx : PipelineContext) : EIO Message VCResults := do
+  let undecided := results.zipIdx.filter (·.1.isUndecidedIn options)
+  if undecided.isEmpty then return results
+  -- What the default back end built, when it ran (`FirstPass`); else each built on first use.
+  let cel := match firstPass? with
+    | some fp => fp.cel
+    | none => CELInputs.of options oblProgram factory
+  let envFactory : Thunk (Option (@Lambda.Factory CoreLParams)) := match firstPass? with
+    | some fp => Thunk.pure (some fp.env.factory)
+    | none => Thunk.mk fun _ =>
+      (Core.buildEnv options oblProgram factory (registerCustomFunctions := true)).toOption.map
+        (·.1.factory)
+  -- The program's obligations and the indices of each label's.
+  let allObs : Thunk (Array (ProofObligation Expression)) := match firstPass? with
+    | some fp => Thunk.pure fp.obligations
+    | none => Thunk.mk fun _ => (obligationsOf oblProgram factory).toOption.getD #[]
+  let byLabel : Thunk (Std.HashMap String (Array Nat)) :=
+    Thunk.mk fun _ => obligationsByLabel allObs.get
+  -- The extracted obligation a result's discharged obligation comes from (`extractedIndex`).
+  let extracted (ob : ProofObligation Expression) : Option Nat :=
+    extractedIndex allObs.get byLabel.get ob
+  -- Each undecided result's extracted obligation, found once, for the results that read it:
+  -- those whose counterexample is lifted, and those whose obligation may lack axioms.
+  let extractedAt : Std.HashMap Nat (Option Nat) := undecided.foldl (init := {}) fun m (r, i) =>
+    if options.liftsCounterexamples || r.mayLackAxioms options then
+      m.insert i (extracted r.obligation)
+    else m
+  -- The back-link is read only when the run lifts counterexamples.
+  let linkAt (i : Nat) : Option ObligationExtraction.LinkedObligation :=
+    if !options.liftsCounterexamples then none else
+    ((extractedAt[i]?).join.bind fun j => cel.linked.get[j]?).bind fun (lob, link?) =>
+      link?.map (lob, ·)
+  -- A result whose obligation may lack axioms pruning dropped is asked on its obligation as
+  -- extracted, which holds them all, so that its VC check reads them.
+  let fullAt (r : VCResult) (i : Nat) : Option (ProofObligation Expression) :=
+    if !r.mayLackAxioms options then none else (extractedAt[i]?).join.bind (allObs.get[·]?)
+  let some eo := oe.encode options oblProgram factory envFactory
+      (undecided.map fun (r, i) => (fullAt r i).getD r.obligation)
+    | return results
+  let asked := (undecided.zip eo.encoded).filterMap fun ((_, i), c) => c.map (i, ·)
+  if asked.isEmpty then return results
+  let encOptions := oe.options options
+  let .ok (E, _) := Core.buildEnv encOptions eo.program eo.factory
+    (registerCustomFunctions := true)
+    | return results
+  let (second, _, _) ← pctx.withPhase oe.name do
+    dischargeObligationsOnce E (asked.map (·.2)) encOptions counter tempDir
+      (mkDischarge := mkDischarge) (pctx := pctx)
+  let cn := (E.datatypes.allDatatypes.foldl SMT.Context.addDatatype SMT.Context.default
+    ).getConstructorNames
+  return (asked.zip second).foldl (init := results) fun rs ((i, _), r2) =>
+    rs.modify i fun r1 =>
+      r1.withAttempt oe cel.factory.get cn options (linkAt i) r2 (fullAt r1 i)
+
+/-- The model search over the results `results` of the obligation program `oblProgram`: under
+    `ModelSearchMode.afterUnknown`, each undecided result asked again under each of
+    `modelSearchEncodings` in turn, until one decides it (`askUnder`). -/
+private def modelSearchPass (options : VerifyOptions) (counter : IO.Ref Nat)
+    (tempDir : System.FilePath)
+    (mkDischarge : MkDischargeFn) (factory : @Lambda.Factory CoreLParams) (oblProgram : Program)
+    (results : VCResults) (firstPass? : Option FirstPass) (pctx : PipelineContext) :
+    EIO Message VCResults := do
+  if options.modelSearch == .off then return results
+  modelSearchEncodings.foldlM (init := results) fun rs oe =>
+    askUnder oe options counter tempDir mkDischarge factory oblProgram rs firstPass? pctx
+
+/-- Under `stopOnFirstError` with the model search on, the results `results` with the reason of
+    each obligation the run did not ask (`VCResult.notChecked`, other than one the back end
+    returned no result for) stated from the results as they stand after the model
+    search: the first result that stops the run (`VCResult.stopsRun`), or, when the search
+    decided every one that did, that the search decided the check the run stopped at. -/
+private def VCResult.restateNotChecked (options : VerifyOptions) (results : VCResults) :
+    VCResults :=
+  if !options.stopOnFirstError || options.modelSearch == .off then results else
+  let why := match results.find? (·.stopsRun) with
+    | some r => s!"the run stopped after {r.obligation.label}"
+    | none => "the run stopped at a check the model search decided after the run"
+  results.map fun r =>
+    if r.isNotChecked && !r.isMissingResult then { r with notChecked := some why } else r
+
+/-- Under `stopOnFirstError`, the results `results` after the model search, with the obligations
+    the run did not ask (`VCResult.isNotChecked`) asked once no asked result stops the run
+    (`VCResult.stopsRun`): the model search decided the check the run stopped at. Each is asked
+    on the program's obligation it stands for (`FirstPass.obligations`): the one at its position
+    when that one fits, else the one `extractedIndex` finds; a result with neither stays not
+    checked. They are discharged as the default back end discharges them (`dischargeObligations`)
+    and searched (`modelSearchPass`), in rounds, until a result stops the run or every
+    obligation found is asked, so the run reports what it reports without `stopOnFirstError` up
+    to its first error.
+    The statistics `stats` gain each round's, except its count of obligations. -/
+private def resumeAfterSearch (options : VerifyOptions) (counter : IO.Ref Nat)
+    (tempDir : System.FilePath) (axiomCache : Option IrrelevantAxioms.Cache)
+    (axiomNames : List String) (axiomProgram : Option Program) (mkDischarge : MkDischargeFn)
+    (factory : @Lambda.Factory CoreLParams) (oblProgram : Program) (fp : FirstPass)
+    (results : VCResults) (stats : Statistics) (pctx : PipelineContext) :
+    EIO Message (VCResults × Statistics) := do
+  if !options.stopOnFirstError || options.modelSearch == .off then return (results, stats)
+  -- The obligations the run asks, in the order of its results, with their indices among the
+  -- program's (`FirstPass.obligations`), for their back-links.
+  let kept := fp.obligations.zipIdx.filter fun (ob, _) => match options.obligationsToVerify with
+    | some labels => labels.contains ob.label
+    | none => true
+  let byLabel := obligationsByLabel fp.obligations
+  -- The program's obligation a result `r` at position `i` stands for: the one at its position
+  -- when it fits `r`'s (`extractedFits`), as on the default back end, else the one
+  -- `extractedIndex` finds, else none.
+  let source (r : VCResult) (i : Nat) : Option Nat :=
+    match kept[i]? with
+    | some (c, j) => if extractedFits r.obligation c then some j else
+        extractedIndex fp.obligations byLabel r.obligation
+    | none => extractedIndex fp.obligations byLabel r.obligation
+  let numKey := s!"{Evaluator.Stats.verify_numObligations}"
+  let mut results := results
+  let mut stats := stats
+  -- Each round asks at least one obligation, so `results.size` rounds are enough.
+  for _ in [0:results.size] do
+    if results.any (·.stopsRun) then break
+    -- A result whose obligation is not found stays not checked: the obligation it holds may lack
+    -- the assumptions pruning took out.
+    let unasked := (results.zipIdx.filter (·.1.isNotChecked)).filterMap fun (r, i) =>
+      (source r i).bind fun j => (fp.obligations[j]?).map fun ob => (ob, i, j)
+    if unasked.isEmpty then break
+    let links : Thunk (Array (Option ObligationExtraction.LinkedObligation)) :=
+      Thunk.mk fun _ => unasked.map fun (_, _, j) =>
+        (fp.cel.linked.get[j]?).bind fun (lob, link?) => link?.map (lob, ·)
+    let obs := unasked.map (·.1)
+    let (rs, st) ← dischargeObligations fp.env obs
+      { options with obligationsToVerify := none } counter tempDir axiomCache axiomNames
+      axiomProgram mkDischarge (some fp.cel.factory) links pctx
+    let rs ← modelSearchPass options counter tempDir mkDischarge factory oblProgram rs
+      (some fp) pctx
+    stats := stats.merge { data := st.data.erase numKey }
+    results := (unasked.zip rs).foldl (init := results) fun acc ((_, i, _), r) =>
+      acc.modify i fun _ => r
+  return (results, stats)
+
+/-- The results `results` once the Lean export each holds back (`VCResult.leanExportLater`) is
+    run, with the validity answer the result reports when that one is decided, after the model
+    validation and the reconstruction. -/
+private def VCResult.releaseLeanExports (results : VCResults) : EIO Message VCResults :=
+  results.mapM fun r => do
+    let some write := r.leanExportLater | return r
+    let final? := match r.outcome with
+      | .ok o => if o.validityProperty.isDecided then
+          some (LeanExport.Answer.ofResult o.validityProperty) else none
+      | .error _ => none
+    IO.toEIO (fun e => Message.fromFormat f!"{e}") (write final?)
+    return { r with leanExportLater := none }
 
 /-- Whether the property the reconstruction gates (`gatedProperty`) carries a model.
     Without one, `applyReconstructionVerdict` gives the same verdict for every
@@ -8898,9 +9368,31 @@ def verifyPipeline (program : Program)
           { options with obligationsToVerify := some (reportedLabelFilter
               (externalPhases ++ phases) (writtenCheckIds program) options labels
               ((obligationsOf oblProgram factory).toOption.getD #[])) }
+      -- The default back end's environment, obligations and VC-check inputs, for the model
+      -- search (`FirstPass`).
+      let firstPass ← IO.mkRef (none : Option FirstPass)
       let coreSMTSolver := solver.getD (mkDefaultCoreSMTSolver options counter tempDir
-        axiomCache? axiomNames (axiomProgram := program) (mkDischarge := mkDischarge) pctx)
+        axiomCache? axiomNames (axiomProgram := program) (mkDischarge := mkDischarge)
+        (firstPass? := if options.modelSearch == .off then none else some firstPass) pctx)
       let (results, stats) ← coreSMTSolver factory oblProgram
+      let fp? ← firstPass.get
+      let results ← modelSearchPass options counter tempDir mkDischarge factory oblProgram results
+        fp? pctx
+      -- The incremental back end hands over no `FirstPass`; the obligations its walk did not ask
+      -- are then asked as the default back end asks them. Another back end's results need not
+      -- follow the program's obligations, so they are left as they are.
+      let fp? := fp?.orElse fun _ =>
+        if options.stopOnFirstError && options.modelSearch != .off &&
+            options.usesIncrementalBackend &&
+            results.any (·.isNotChecked) then
+          (FirstPass.of options oblProgram factory).toOption
+        else none
+      let (results, stats) ← match fp? with
+        | some fp =>
+          resumeAfterSearch options counter tempDir axiomCache? axiomNames program mkDischarge
+            factory oblProgram fp results stats pctx
+        | none => pure (results, stats)
+      let results := VCResult.restateNotChecked options results
       pure [(if validating then
           results.map fun r =>
             { r.validateModels (externalPhases ++ phases ++ [externalCallsAbstractedPhase]) with
@@ -9144,6 +9636,8 @@ def verifyPipeline (program : Program)
         let _ ← ((Strata.Pipeline.emitMessage kind (factRecheckSkippedMessage skipped)).run
           pctx).toBaseIO
       pure out
+  -- The Lean exports the model search held back, with the answers the checks report.
+  let reported ← VCResult.releaseLeanExports reported
   -- No result keeps a second check, nor what it captures.
   -- One line per assertion of the input program, traced back through the phases' origin maps
   -- (`groupByOrigin`).

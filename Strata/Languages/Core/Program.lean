@@ -648,12 +648,6 @@ structure NameUnion where
 instance : Append NameUnion :=
   ⟨fun a b => ⟨b.names.fold (init := a.names) fun s n => s.insert n⟩⟩
 
-/-- A flag, joined by `||`: an accumulator for a fold over subterms. -/
-structure AnyFlag where
-  flag : Bool := false
-
-instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
-
 /-- The names of the operators `e` applies, visiting each physically distinct subterm once,
     so a term whose subterms are shared, as after symbolic evaluation, costs one walk of
     its graph rather than of its tree. -/
@@ -666,11 +660,7 @@ instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
 
 /-- Whether `e` contains an abstraction, visiting each physically distinct subterm once. -/
 @[expose] def Expression.hasAbsShared (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
-    (fun (e : Expression.Expr) => match e with
-      | .abs .. => (⟨true⟩ : AnyFlag)
-      | _ => ⟨false⟩)
-    e).flag
+  Lambda.LExpr.Traversal.anySubterm (· matches .abs ..) e
 
 /-- The expressions of `p` the SMT back end can read: every expression of a procedure,
     an axiom, a lemma and a `distinct` declaration, which make the obligations and

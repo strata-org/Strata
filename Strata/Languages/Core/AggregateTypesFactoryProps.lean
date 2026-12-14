@@ -1498,5 +1498,14 @@ private theorem opAnnots_litElemsToOpExpr_ground : ∀ (et : LMonoTy) (acc : Exp
     · exact .inr h
 end
 
+/-- `litElemsToOpExpr` is `seqBuildExpr` at the default metadata, on the expressions of the
+    constants. -/
+theorem litElemsToOpExpr_eq_seqBuildExpr (et : LMonoTy) (acc : Expression.Expr)
+    (xs : List LConst) :
+    litElemsToOpExpr et acc xs = seqBuildExpr default et acc (xs.map litToOpExpr) := by
+  induction xs generalizing acc with
+  | nil => simp [litElemsToOpExpr, seqBuildExpr]
+  | cons x rest ih => simp only [litElemsToOpExpr, seqBuildExpr, List.map_cons]; exact ih _
+
 end -- public section
 end Core

@@ -88,10 +88,14 @@ def PathConditions.getVars (ps : PathConditions Expression)
   let exprs := ps.flatMap (fun p => p.flatMap entryExprs)
   OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
 
+/-- The expressions the obligation `d` reads: its goal, then those of the entries of its path
+    condition (`entryExprs`). -/
+@[expose] def ProofObligation.exprs (d : ProofObligation Expression) : List Expression.Expr :=
+  d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
+
 def ProofObligation.getVars (d : ProofObligation Expression)
     : List (Lambda.IdentT Lambda.LMonoTy Unit) :=
-  let exprs := d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
-  OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
+  OrderedSet.eraseDups ((ProofObligation.exprs d).flatMap Lambda.LExpr.freeVars)
 
 def ProofObligation.eraseTypes (d : ProofObligation Expression) : ProofObligation Expression :=
   { label := d.label,

@@ -50,6 +50,9 @@ import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.FactoryInterp
 import Strata.Languages.Core.FactoryInterpSmtlib
 import Strata.Languages.Core.SeqModel
+import Strata.Languages.Core.ModelSearch.SeqRecordNames
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteModel
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteProps
 import Strata.Languages.Core.SMTEncoderProps
 import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps

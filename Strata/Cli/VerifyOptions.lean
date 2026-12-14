@@ -71,7 +71,8 @@ def verifyOptionsFlags : List Flag := [
       --no-solve every obligation gets a file, and a settled one has no check-sat. A \
       --phases order without contextualRewrite gives a goal that phase would prove a full \
       query. Runs may share <dir>: each verdict is the answer to its own run's query, and a \
-      file both runs name holds the last writer's. \
+      file both runs name holds the last writer's. A model-search query is written as \
+      <label>_<n>.model-search.smt2, numbered with the other files. \
       Hidden .strata-<hex>.smt2 files left by an interrupted run are safe to delete.",
     takesArg := .arg "dir" },
   { name := "no-solve",
@@ -190,7 +191,7 @@ def verifyOptionsFlags : List Flag := [
       ++ "int.div, int.mod or datatype selector is applied to an input the counterexample "
       ++ "leaves out; when the replay reads a declared constant or a function without a body; "
       ++ "when it needs a value the counterexample leaves out whose type is a declared type "
-      ++ "(with or without parameters), a Sequence or a function type; when it needs real "
+      ++ "(with or without parameters) or a function type; when it needs real "
       ++ "arithmetic; and, under --vcgen symbolic, when the failure follows a choice in a "
       ++ "branch the counterexample does not take. Under 'gating', a failure whose solver query "
       ++ "contains an axiom or distinct fact (those declared before its procedure or lemma) is "
@@ -243,6 +244,23 @@ def verifyOptionsFlags : List Flag := [
       ++ "(lean-comp), or with a loop, CFG cut points or a call read through a contract "
       ++ "(lean-step), as unknown with the reason 'unsupported'.",
     takesArg := .arg "wp|vcgen" },
+  { name := "model-search",
+    help := "Ask a check again when the solver answers unknown or runs out of time: "
+      ++ "'off' (default) or 'after-unknown'. The second query encodes the check with "
+      ++ "sequences as a length and an element map, with every axiom, the array theory and the "
+      ++ "solver's model finding on (z3's smt.mbqi, cvc5's --mbqi). It looks for models only: "
+      ++ "its counterexample, or a cover's witness, read back as sequences, is reported when its "
+      ++ "values make the check's assumptions true and its goal false; any other answer leaves "
+      ++ "the first one. With a solver other than z3, a check is not asked again when it, or a "
+      ++ "function or axiom of the program, quantifies over a type holding sequences or maps; "
+      ++ "when a function or axiom of the program applies append, take or drop (safe or not); "
+      ++ "or when the check applies one of them to arguments that read a bound variable. A "
+      ++ "quantifier whose type is not given counts as one over sequences and maps.",
+    takesArg := .arg "off|after-unknown" },
+  { name := "model-search-timeout",
+    help := "Time limit in seconds of each query of --model-search (default: the "
+      ++ "--solver-timeout).",
+    takesArg := .arg "seconds" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",
     takesArg := .arg "N" },
@@ -628,6 +646,16 @@ def parseVerifyOptions (pflags : ParsedFlags)
       base.leanGenerator with
     | .ok g => pure g
     | .error msg => exitFailure msg
+  let modelSearch ← match pflags.getString "model-search" with
+    | .none => pure base.modelSearch
+    | .some s => match Core.ModelSearchMode.ofString? s with
+      | .some m => pure m
+      | .none => exitFailure s!"Invalid model-search: '{s}'. Must be 'off' or 'after-unknown'."
+  let modelSearchTimeout ← match pflags.getString "model-search-timeout" with
+    | .none => pure base.modelSearchTimeout
+    | .some s => match s.toNat? with
+      | .some n => pure (some n)
+      | .none => exitFailure s!"Invalid model-search timeout: '{s}'"
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers
     | .some s => match s.toNat? with
@@ -750,6 +778,8 @@ def parseVerifyOptions (pflags : ParsedFlags)
     pathCap,
     vcgen,
     celMode,
+    modelSearch,
+    modelSearchTimeout,
     parallelWorkers,
     minSessions,
     splitByNode,

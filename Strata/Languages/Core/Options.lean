@@ -205,6 +205,27 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | some n => if n == 0 then none else some (.pathsAbove n)
       | none => none
     else none
+/-- Whether a check the solver leaves undecided is asked again in a search for a model
+    (`--model-search`).
+    * `off` — no second query.
+    * `afterUnknown` — a check whose query the solver answers `unknown`, or does not answer
+      within its time limit, is asked again on its own, on its obligation under the model-search
+      encoding: sequences as records of a length and an element map (`Core.SeqRecordRewrite`),
+      with every axiom, the array theory and the solver's model finding on
+      (`modelSearchSolverOptions`). The encoding is for finding models only: its `sat` counts when
+      the model, read back as sequences, makes the obligation's assumptions true and its goal
+      false (the VC check); any other answer leaves the first one. -/
+inductive ModelSearchMode where
+  | off
+  | afterUnknown
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The modes by name: `off`, `after-unknown`. -/
+def ModelSearchMode.ofString? : String → Option ModelSearchMode
+  | "off" => some .off
+  | "after-unknown" => some .afterUnknown
+  | _ => none
+
 /-- How counterexample lifting (CEL) affects verification verdicts.
     * `off` — no VC check and no counterexample reconstruction; a solver `sat` is
       adjusted only by the pipeline phases' model validation
@@ -361,7 +382,8 @@ structure VerifyOptions where
   solverWallClockLimit : Nat := 0
   /-- Directory to store generated SMT-Lib (`.smt2`) files. Concurrent runs may share it: each
       verdict answers its own run's query, and a file name both runs use holds the query of the
-      run that wrote it last. -/
+      run that wrote it last. A model-search query (`modelSearchQuery`) is written as
+      `<label>_<n>.model-search.smt2`, numbered with the run's other files. -/
   vcDirectory : Option System.FilePath
   /-- Always generate SMT-Lib files, even if the verification
       condition is trivial (i.e. resolved by symbolic evaluation
@@ -471,6 +493,15 @@ structure VerifyOptions where
   leanCloserReport : Bool := false
   /-- With a Lean mode of `vcgen`, the VC generator of the certificates (`--lean-generator`). -/
   leanGenerator : LeanGenerator := .wp
+  /-- Whether undecided checks are asked again in a search for a model (`--model-search`); see
+      `ModelSearchMode`. -/
+  modelSearch : ModelSearchMode := .off
+  /-- The time limit, in seconds, of each query of the model search (`--model-search-timeout`);
+      `none` for `solverTimeout`. -/
+  modelSearchTimeout : Option Nat := none
+  /-- Whether the obligations being discharged are the model search's encoded obligations
+      (`Core.modelSearchEncodings`). Set by the model search for its own queries only. -/
+  modelSearchQuery : Bool := false
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool

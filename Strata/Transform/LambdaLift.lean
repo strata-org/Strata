@@ -304,11 +304,7 @@ def binderMarks (dts : Std.HashSet String) (ty : Option LMonoTy) : Bool :=
 /-- Does `e` quantify over a type that contains a function type? It visits each
     physically distinct subterm once. -/
 def quantifiesOverFunctions (dts : Std.HashSet String) (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
-    (fun (e : Expression.Expr) => match e with
-      | .quant _ _ _ ty _ _ => (⟨binderMarks dts ty⟩ : AnyFlag)
-      | _ => ⟨false⟩)
-    e).flag
+  Lambda.LExpr.Traversal.quantifiesOver (binderMarks dts) e
 
 /-- Does `e` quantify over a type containing a function type, among the named types
     `dts` that do, or apply a function among `funcs`? -/

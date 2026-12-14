@@ -722,7 +722,10 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     (item : WorkItem) (satCheck validCheck removeDatatypes : Bool)
     (leanExport : Option LeanExport.ExportConfig)
     -- The names of the program's variables, whose constants the counterexample leaves out.
-    (shadowed : Std.HashSet String := {}) :
+    (shadowed : Std.HashSet String := {})
+    -- Where the export of an undecided check goes instead of being run, when the model search
+    -- may still decide it (`VCResult.leanExportLater`).
+    (holdExport : Option ((Option LeanExport.Answer → IO Unit) → IO Unit) := none) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -863,9 +866,13 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     -- program's: on the walk a variable named like a built-in function is refused as well.
     if let some config := leanExport then
       if validCheck && item.goal.property != .cover then
-        config.exportCheck (·.find? fun name => decide (name ∈ factory))
-          (.ofSessionDecision valid.1) ctx r.assumptions r.goal r.varDefs r.varDecls
-          item.goal.label
+        let answer := LeanExport.Answer.ofSessionDecision valid.1
+        let write (final? : Option LeanExport.Answer) : IO Unit :=
+          config.exportCheck (·.find? fun name => decide (name ∈ factory))
+            (final?.getD answer) ctx r.assumptions r.goal r.varDefs r.varDecls item.goal.label
+        match holdExport with
+        | some hold => if answer.undecided then hold write else write none
+        | none => write none
     -- A check the solver ran out of time on is reported as the per-obligation path reports it.
     -- The counterexample is read against `ctx`, the one place that knows every datatype
     -- constructor the goal reaches, so a constructor in it comes back as one.
@@ -977,6 +984,9 @@ structure Schedule where
   /-- Whether a goal's result stops the run under `--stop-on-first-error`: `VCResult.stopsRun`
       of the result as the run reports it, after the VC check (the `stopRule` of `run`). -/
   stops : VCResult → Bool := VCResult.stopsRun
+  /-- Per goal, the Lean export its session held back for the model search
+      (`VCResult.leanExportLater`). -/
+  heldExports : Std.HashMap Nat (Option LeanExport.Answer → IO Unit) := {}
   deriving Inhabited
 
 /-- Read and change the shared schedule under its lock, returning what `f` returns. -/
@@ -1159,8 +1169,14 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
             (IO.Error × Session τ σ × Option IO.Error)) := do
         s.encodingFailure.set none
         try
+          -- An export an earlier attempt at this goal held back is not this attempt's.
+          let holdExport ← if options.modelSearch == .off then pure none else do
+            Schedule.update shared fun st =>
+              ((), { st with heldExports := st.heldExports.erase item.id })
+            pure (some fun write => Schedule.update shared fun st =>
+              ((), { st with heldExports := st.heldExports.insert item.id write }))
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
-            options.removeIrrelevantDatatypes options.leanExport l.shadowed
+            options.removeIrrelevantDatatypes options.leanExport l.shadowed holdExport
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1497,7 +1513,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           checkModelMissing := (missingAt missing.checkMissing.1, missingAt missing.checkMissing.2),
           checkModels :=
             (some (atCheck missing.checkModels.1), some (atCheck missing.checkModels.2)),
-          sessionCheckNanos := ns }
+          sessionCheckNanos := ns, leanExportLater := st.heldExports[t.id]? }
       | .unclaimed =>
         -- No verdict was obtained, which `unknown` says.
         let outcome := match firstError with
@@ -1560,6 +1576,11 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         for (i, t, r) in rs do
           if settles options t r.outcome then
             results := results.modify i (r.withObligation ·.obligation)
+          else
+            -- The goal keeps its result, with the Lean export the retry held back
+            -- (`VCResult.leanExportLater`), as the per-obligation path keeps it.
+            results := results.modify i fun g =>
+              { g with leanExportLater := r.leanExportLater.orElse fun _ => g.leanExportLater }
     -- The run stopped at the first goal whose final result stops it, after the retries. Each goal
     -- not checked says so; and when that goal waited for its second query, the goals after it are
     -- not checked either, as on the per-obligation path.
@@ -1571,9 +1592,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         | none => false
       if let some k := results.findIdx? fun r => !r.isNotChecked && stopRule r then
         let after := results[k]?.map (·.obligation.label)
+        -- A goal reported as not checked keeps the Lean export the model search held back
+        -- (`VCResult.leanExportLater`), so it is exported with its answer, as without the search.
         results := results.mapIdx fun i r =>
           if r.isNotChecked || (i > k && waited k) then
-            VCResult.ofNotChecked r.obligation options after
+            { VCResult.ofNotChecked r.obligation options after with
+              leanExportLater := r.leanExportLater }
           else r
     return (results, (stats.increment "incremental.sentAlone" sent).increment
       "incremental.freshRetries" again.size, trace)

@@ -232,6 +232,23 @@ def visitDFSPtrCached {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
     (f : LExpr T → ω) (e : LExpr T) : ω :=
   ((visitDFSPtrCache order f e).run' PtrCache.empty).output
 
+/-- A flag, joined by `||`: an accumulator for a fold over subterms. -/
+structure AnyFlag where
+  flag : Bool := false
+
+instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
+
+/-- Whether some subterm of `e`, `e` included, satisfies `p`. It visits each physically distinct
+    subterm once, so a term with shared subterms costs one walk of its graph, not of its tree. -/
+def anySubterm {T : LExprParamsT} (p : LExpr T → Bool) (e : LExpr T) : Bool :=
+  (visitDFSPtrCached .preorder (fun (e : LExpr T) => (⟨p e⟩ : AnyFlag)) e).flag
+
+/-- Whether `e` has a quantifier whose binder's type annotation satisfies `p` (the annotation is
+    `none` for a binder without one). It visits each physically distinct subterm once. -/
+def quantifiesOver {T : LExprParamsT} (p : Option T.TypeType → Bool) (e : LExpr T) :
+    Bool :=
+  anySubterm (fun e => match e with | .quant _ _ _ ty _ _ => p ty | _ => false) e
+
 end -- public section
 
 end Traversal

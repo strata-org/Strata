@@ -26,6 +26,7 @@ Also defines interpretation structures (`OpInterp`, `IdentInterp`,
 - `LExpr.denote` — denotation function for well-typed expressions
 - `Denotes` — relational specification of `denote`
 - `denote_Denotes` / `Denotes_denote` — soundness and completeness of `Denotes` w.r.t. `denote`
+- `Den` — `Denotes` at some typing proof, for stating what a term denotes without naming one
 - `denote_boolConst` / `denote_intConst` / `denote_strConst` / `denote_bitvecConst` —
   denotations of primitive literals
 - `constVal` — the value of a literal at a sort, including map and sequence literals
@@ -853,6 +854,14 @@ theorem Denotes_denote
     apply Eq.symm
     apply decide_eq_false_iff_not.mpr
     intro ⟨w, hw⟩; have := hw.symm.trans (ih w).symm; contradiction
+
+/-- `e` has type `τ` under `Δ` and denotes `x` at the valuation `bvarVal`: `Denotes` holds at
+some typing proof. Every typing proof gives the same value (`Den.denote_eq`). -/
+def Den {T : LExprParams} (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
+    (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal) {Δ : List LMonoTy}
+    (bvarVal : BVarVal tcInterp vt Δ) (e : LExpr T.mono) (τ : LMonoTy)
+    (x : TyDenote tcInterp vt τ) : Prop :=
+  ∃ h, Denotes tcInterp opInterp fvarVal vt bvarVal e τ h x
 
 /-! ### Unfolding lemmas for `denote`
 

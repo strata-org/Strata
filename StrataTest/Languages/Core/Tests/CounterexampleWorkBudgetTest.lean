@@ -45,10 +45,11 @@ iteration run, up to where the replay stops. A result that needs more is reporte
 * `callSelfRead`: the omitted map `g` passed updated from its own entry to a callee whose
   formal is also named `g` and whose body reads it. `g` gets its default, so the argument is a
   value and the replay confirms the failure within the budget: `❌ fail`;
-* `callSelfReadSeq`: the same with a map of sequences, which has no default. The replay has no
-  value for `g` and stops before the call, `❓ unknown` with no reason; so does a map of a
-  declared type. No self-reading input reaches the work budget: one with a default is a value,
-  and one without stops the replay first;
+* `callSelfReadSeq`: the same with a map of sequences. `g` gets its default, the constant map
+  of the empty sequence, so the replay confirms the failure: `❌ fail`. A map of a declared type
+  has no default: the replay has no value for it and stops before the call. No self-reading
+  input reaches the work budget: one with a default is a value, and one without stops the
+  replay first;
 * `coverFib`: a cover that holds, then `fib(26)`. The replay stops at the reached cover, and so
   does the count: `c` is `✅ pass` with and without the lift;
 * `coverIte`, `assertIte`: `coverFib` with its cover, or a failing assertion, in the then branch
@@ -336,7 +337,8 @@ procedure P(x : int, j : int) {
 };
 #end
 
-/-- `callSelfRead` with a map of sequences, which has no default. -/
+/-- `callSelfRead` with a map of sequences, whose default is the constant map of the empty
+    sequence. -/
 private def callSelfReadSeq :=
 #strata
 program Core;
@@ -684,8 +686,8 @@ Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the lift need
 #guard_msgs in
 #eval runCFGBranchFib
 /--
-info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed) none
-Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed) none
+info: Core.VCGenMode.symbolic: ❌ fail none
+Core.VCGenMode.wp: ❌ fail none
 -/
 #guard_msgs in
 #eval run fun opts => Core.verify callSelfReadSeq (options := opts)

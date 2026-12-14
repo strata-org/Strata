@@ -47,10 +47,11 @@ def datatypeDefaultDepth : Nat := 8
 /-- A default value of the monomorphic type `ty`: `defaultCanonicalValue` when it exists; else
     the first constructor of `F` producing `ty` whose argument types have defaults at
     `depth - 1`; else, at a map type `Map k v`, the constant map literal whose default is the
-    default of `v` at `depth - 1`, as the constant it stands for (`LExpr.toConst?`); `none` at
-    depth `0`. Core's factory has no constructor of a `Map`, so there a map's default is the
-    literal; a factory that declares `mapConst` a constructor (StrataPythonFrontEnd's
-    `Exec.runFactory`) keeps its constructor form, which its maps are compared in. -/
+    default of `v` at `depth - 1`, as the constant it stands for (`LExpr.toConst?`); else, at a
+    sequence type, the empty sequence literal; `none` at depth `0`. Core's factory has no
+    constructor of a `Map`, so there a map's default is the literal; a factory that declares
+    `mapConst` a constructor (StrataPythonFrontEnd's `Exec.runFactory`) keeps its constructor
+    form, which its maps are compared in. -/
 def datatypeDefault (F : @Lambda.Factory CoreLParams) :
     Nat → Lambda.LMonoTy → Option Expression.Expr
   | 0, _ => none
@@ -82,6 +83,7 @@ def datatypeDefault (F : @Lambda.Factory CoreLParams) :
           (datatypeDefault F depth v).bind fun d =>
             (d.toConst? F).bind fun c => k.toSort?.bind fun ks => v.toSort?.map fun vs =>
               .const default (.mapConst ks vs c #[])
+        | .tcons "Sequence" [e] => e.toSort?.map fun es => .const default (.sequenceConst es #[])
         | _ => none
 
 /-- The default for an unbound input or a nondeterministic choice: `defaultCanonicalValue`, else
