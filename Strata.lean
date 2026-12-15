@@ -66,6 +66,7 @@ import Strata.Languages.Core.Monadic.LeanVCGen.Claims
 import Strata.Languages.Core.Monadic.LeanVCGen.Env
 import Strata.Languages.Core.Monadic.LeanVCGen.Runtime
 import Strata.Languages.Core.Monadic.LeanVCGen.Quote
+import Strata.Languages.Core.Monadic.DenoteEquivTactic
 import Strata.Languages.Core.Monadic.LeanVCGen.EvalLemmas
 import Strata.Languages.Core.Monadic.LeanVCGen.EntryFacts
 import Strata.Languages.Core.Monadic.LeanVCGen.CheckLemmas
