@@ -20,8 +20,9 @@ fast and slow paths return a name not in `usedNames`.  `findUnique_not_mem`
 combines them into a single correctness theorem for `findUnique`, with
 `disambiguate_injective` (`disambiguate` is injective in its suffix).
 
-`freshNameBy_not_taken` proves that `freshNameBy` returns a name `taken` rejects when at most
-`fuel` names are taken, and `freshName_not_mem` that `freshName` returns a name not in `taken`.
+`freshNameBy_not_taken` and `findUniqueBy_not_taken` prove that `freshNameBy` and
+`findUniqueBy` return a name `taken` rejects when at most `fuel` names are taken, and
+`freshName_not_mem` that `freshName` returns a name not in `taken`.
 `freshNamesBy_fresh` and `freshNames_fresh` prove the same for several names at once, and that
 the names are pairwise distinct.
 `freshNames_not_mem`, `freshNames_nodup`, `freshNames_length` and `freshNames_prefix` state
@@ -136,29 +137,46 @@ theorem findUnique_not_mem (baseName : String) (startSuffix : Nat)
       exact findUniqueSlow_ne_none baseName (startSuffix + 1000000) usedNames
         usedNames.toList (fun s hs => Or.inl (Std.HashSet.mem_toList.mpr hs)) hslow
 
-/-- Suffixing `base` with `_` and a number gives distinct names for distinct numbers. -/
-theorem suffix_cand_inj (base : String) :
-    ∀ i j : Nat, base ++ "_" ++ toString i = base ++ "_" ++ toString j → i = j := by
+/-- Suffixing `base` with a separator `sep` and a number gives distinct names for distinct
+    numbers. -/
+theorem suffix_cand_inj (base sep : String) :
+    ∀ i j : Nat, base ++ sep ++ toString i = base ++ sep ++ toString j → i = j := by
   intro i j hij
   rw [String.append_assoc, String.append_assoc, String.append_right_inj,
     String.append_right_inj] at hij
   exact Nat.toString_injective hij
 
-/-- The candidates of `freshNameBy` are distinct. -/
-private theorem freshNameBy_cand_inj (base : String) (i j : Nat)
-    (h : (if i = 0 then base else base ++ "_" ++ toString i)
-      = (if j = 0 then base else base ++ "_" ++ toString j)) : i = j := by
-  have hne : ∀ k : Nat, base ≠ base ++ "_" ++ toString k := by
+/-- `base`, then `base ++ sep ++ toString k` for `k ≥ 1`, are distinct names for distinct
+    indices when the separator `sep` is not empty. -/
+private theorem sepCand_inj (base sep : String) (hsep : sep ≠ "") (i j : Nat)
+    (h : (if i = 0 then base else base ++ sep ++ toString i)
+      = (if j = 0 then base else base ++ sep ++ toString j)) : i = j := by
+  have hpos : 0 < sep.length := by
+    cases hs : sep.length with
+    | zero => exact absurd (String.length_eq_zero_iff.mp hs) hsep
+    | succ _ => omega
+  have hne : ∀ k : Nat, base ≠ base ++ sep ++ toString k := by
     intro k heq
     have hlen := congrArg String.length heq
     simp only [String.length_append] at hlen
-    have hsep : "_".length = 1 := rfl
     omega
   by_cases hi : i = 0 <;> by_cases hj : j = 0 <;> simp only [hi, hj, ite_true, ite_false] at h
   · omega
   · exact absurd h (hne j)
   · exact absurd h.symm (hne i)
-  · exact suffix_cand_inj base i j h
+  · exact suffix_cand_inj base sep i j h
+
+/-- The candidates of `freshNameBy` are distinct. -/
+private theorem freshNameBy_cand_inj (base : String) (i j : Nat)
+    (h : (if i = 0 then base else base ++ "_" ++ toString i)
+      = (if j = 0 then base else base ++ "_" ++ toString j)) : i = j :=
+  sepCand_inj base "_" (by decide) i j h
+
+/-- `disambiguate base k` is `base`, `@` and the decimal digits of `k`. -/
+private theorem disambiguate_eq (base : String) (k : Nat) :
+    disambiguate base k = base ++ "@" ++ toString k := by
+  simp only [disambiguate]
+  rfl
 
 /-- `firstUntaken` returns an untaken name, or every candidate it tried is taken. -/
 private theorem firstUntaken_cases (taken : String → Bool) (cand : Nat → String) (fuel i : Nat) :
@@ -229,6 +247,16 @@ theorem freshNameBy_not_taken (taken : String → Bool) (fuel : Nat) (base : Str
     taken (freshNameBy taken fuel base) = false :=
   firstUntaken_not_taken taken _ (freshNameBy_cand_inj base) l hl (fuel + 1)
     (Nat.lt_succ_of_le hfuel) 0
+
+/-- When `l` holds every name `taken` accepts and `fuel` is at least its length, `findUniqueBy`
+    returns a name that is not taken. -/
+theorem findUniqueBy_not_taken (taken : String → Bool) (fuel : Nat) (base : String)
+    (l : List String) (hl : ∀ n, taken n = true → n ∈ l) (hfuel : l.length ≤ fuel) :
+    taken (findUniqueBy taken fuel base) = false :=
+  firstUntaken_not_taken taken _
+    (fun i j h => sepCand_inj base "@" (by decide) i j (by
+      simpa only [disambiguate_eq] using h))
+    l hl (fuel + 1) (Nat.lt_succ_of_le hfuel) 0
 
 /-- Every name of `names` is at most as long as the longest (`maxLength`). -/
 private theorem length_le_maxLength {names : List String} {n : String} (h : n ∈ names) :

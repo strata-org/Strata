@@ -166,12 +166,31 @@ decreasing_by
   all_goals simp_wf
   all_goals (try omega) <;> (have := List.sizeOf_lt_of_mem ‹_›; omega)
 
-/-- Allocate a globally unique SMT-LIB identifier within the abstract encoder.
-    Mirrors `Encoder.uniquify` but operates on `AbstractEncoderState`. -/
-private def uniquify (baseName : String) : AbstractEncoderM τ m String := do
-  let id := findUniqueSMTName baseName (← get).base.usedNames
-  modify fun st => { st with base.usedNames := st.base.usedNames.insert id }
-  return id
+/-- Allocate a globally unique SMT-LIB identifier within the abstract encoder
+    (`EncoderState.uniquify` on `base`). -/
+private def uniquify (baseName : String) (capturable : Bool := false) :
+    AbstractEncoderM τ m String :=
+  modifyGet fun st =>
+    let (id, base) := st.base.uniquify baseName capturable
+    (id, { st with base })
+
+/-- Bring the bound variable `name` into scope and return its SMT-LIB name
+    (`EncoderState.bindName` on `base`). Handles stay keyed by the input name in
+    `varHandles`, so only the name given to the solver changes. -/
+private def bindName (name : String) : AbstractEncoderM τ m String :=
+  modifyGet fun st =>
+    let (id, base) := st.base.bindName name
+    (id, { st with base })
+
+/-- The bound-variable scope of the encoder state (`EncoderState.inScope`, `boundRenames`). -/
+private def saveScope : AbstractEncoderM τ m (Std.HashSet String × Std.HashMap String String) :=
+  return ((← get).base.inScope, (← get).base.boundRenames)
+
+/-- Ends the scope of bound variables brought in by `bindName` since `saveScope` returned
+    `outer`. -/
+private def restoreScope (outer : Std.HashSet String × Std.HashMap String String) :
+    AbstractEncoderM τ m Unit :=
+  modify fun st => { st with base.inScope := outer.1, base.boundRenames := outer.2 }
 
 def encodeUF (solver : AbstractSolver τ σ m) (uf : UF) : AbstractEncoderM τ m String := do
   if let .some enc := (← get).base.functions.get? uf then return enc
@@ -229,9 +248,10 @@ private def defineQuantifierHelper (solver : AbstractSolver τ σ m) (qk : Quant
     (encodeBody : AbstractEncoderM τ m τ)
     (encodeTriggers : AbstractEncoderM τ m (List (List τ)))
     : AbstractEncoderM τ m τ := do
+  let outer ← saveScope
   let bindings ← args.mapM fun v => do
     let s ← liftM (termTypeToSort solver v.ty)
-    return (v.id, s)
+    return (← bindName v.id, s)
   let mkQuant := match qk with
     | .all => solver.mkForall
     | .exist => solver.mkExists
@@ -241,13 +261,15 @@ private def defineQuantifierHelper (solver : AbstractSolver τ σ m) (qk : Quant
   -- to the quantifier, and free variables in the body are already declared
   -- before the quantifier is encoded.
   let st ← get
-  liftM (mkQuant bindings (fun vars => do
+  let r ← liftM (mkQuant bindings (fun vars => do
     let stWithVars := { st with
       varHandles := args.zip vars |>.foldl
         (fun m (v, h) => m.insert v.id h) st.varHandles }
     let (bodyEnc, st') ← encodeBody.run stWithVars
     let (trEncs, _) ← encodeTriggers.run st'
     return (bodyEnc, trEncs)))
+  restoreScope outer
+  return r
 
 def encodeTerm (solver : AbstractSolver τ σ m) (t : Term) : AbstractEncoderM τ m τ := do
   match t with
@@ -318,11 +340,13 @@ def encodeFunctionDef (solver : AbstractSolver τ σ m) (f : IF) : AbstractEncod
                 function definitions must be ordered callee-before-caller.")
     else
       return enc
-  let id ← uniquify (ufId (← get).base.functions.size)
+  let id ← uniquify (ufId (← get).base.functions.size) (capturable := true)
   liftM (solver.comment uf.id)
+  let scope ← saveScope
+  -- The solver is given each formal's SMT-LIB name (`bindName`); its handle stays keyed by `v.id`.
   let argPairs ← f.args.mapM fun v => do
     let s ← liftM (termTypeToSort solver v.ty)
-    return (v.id, s)
+    return (← bindName v.id, s)
   let outSort ← liftM (termTypeToSort solver uf.out)
   -- The body is written over the parameters themselves. Left to `encodeTerm`, a parameter
   -- would be declared as a global constant, which `declareNew` renames once the name is
@@ -344,10 +368,12 @@ def encodeFunctionDef (solver : AbstractSolver τ σ m) (f : IF) : AbstractEncod
       base.isFunUninterp := state.base.isFunUninterp.insert uf false }
     let bodyEnc ← encodeTerm solver f.body
     modify fun st => { st with varHandles := f.args.foldl restore st.varHandles }
+    restoreScope scope
     liftM (solver.defineFunRec id argPairs outSort bodyEnc)
     return id
   let bodyEnc ← encodeTerm solver f.body
   modify fun st => { st with varHandles := f.args.foldl restore st.varHandles }
+  restoreScope scope
   liftM (solver.defineFun id argPairs outSort bodyEnc)
   modifyGet fun state => (id, { state with
     base.functions := state.base.functions.insert uf id
