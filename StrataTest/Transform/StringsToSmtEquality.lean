@@ -21,8 +21,10 @@ strings that are not pairs nothing determines: two source functions that agree o
 `cpString` may have unequal encodings. An equality between them, translated as the equality of
 the encodings, could be proved false where the source equality is true. The phase translates an
 equality only when the type of its operands, read off their annotations, is `eqSafe`
-(`Core.StringsToSmt.eqDecided`); otherwise the equality fails closed under the marker, and so does
-`Sequence.contains` on such elements (`cmpUnsafe`) and a `distinct` declaration of such values.
+(`Core.StringsToSmt.eqDecided`); otherwise the equality is read through an uninterpreted function
+of its variables (`abstractAt`), and so is `Sequence.contains` on such elements (`cmpUnsafe`) and
+each value of a `distinct` declaration of such values. An obligation that holds one is never a
+confirmed failure: its counterexamples are validated, and read unknown.
 
 A translation of these equalities as the equality of the encodings would be unsound at the
 function types: the lambdas of `lamPgm` are equal source functions whose encodings differ at the
@@ -64,35 +66,25 @@ info: program Core;
 
 procedure L ()
 {
-  assert [lamNe]: !(StringsToSmt.FailClosed($__lam_0 == $__lam_1));
-  assert [lamEq]: StringsToSmt.FailClosed($__lam_0 == $__lam_1);
-  assert [lamNeDirect]: !(StringsToSmt.FailClosed($__lam_2 == $__lam_3));
+  assert [lamNe]: !StringsToSmt.Abs.0;
+  assert [lamEq]: StringsToSmt.Abs.1;
+  assert [lamNeDirect]: !StringsToSmt.Abs.2;
 };
 
 
 -- Errors encountered during conversion:
-Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: $__lam_0
+Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: StringsToSmt.Abs.0
 Context: Global scope:
 Scope 1:
 Scope 2:
-Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: $__lam_1
+Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: StringsToSmt.Abs.1
 Context: Global scope:
-  freeVars: [$__lam_0]
+  freeVars: [StringsToSmt.Abs.0]
 Scope 1:
 Scope 2:
-Unsupported construct in handleUnaryOps: unknown operation, rendering as generic call: StringsToSmt.FailClosed
+Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: StringsToSmt.Abs.2
 Context: Global scope:
-  freeVars: [$__lam_0, $__lam_1]
-Scope 1:
-Scope 2:
-Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: $__lam_2
-Context: Global scope:
-  freeVars: [$__lam_0, $__lam_1, StringsToSmt.FailClosed]
-Scope 1:
-Scope 2:
-Unsupported construct in handleZeroaryOps: unknown operation, rendering as generic call: $__lam_3
-Context: Global scope:
-  freeVars: [$__lam_0, $__lam_1, StringsToSmt.FailClosed, $__lam_2]
+  freeVars: [StringsToSmt.Abs.0, StringsToSmt.Abs.1]
 Scope 1:
 Scope 2:
 -/
@@ -100,9 +92,9 @@ Scope 2:
 #eval showTranslatedProc lamPgm "L"
 
 /--
-info: lamNe: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
-lamEq: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
-lamNeDirect: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: lamNe: ❓ unknown
+lamEq: ❓ unknown
+lamNeDirect: ❓ unknown
 -/
 #guard_msgs in
 #eval run lamPgm
@@ -110,7 +102,10 @@ lamNeDirect: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an exp
 /-! ## Function variables over `cpString`
 
 The assumption makes `f` and `g` equal on every `cpString`, so `havocEq` holds and `havocNe`
-does not. The encoded assumption constrains them on the pairs only. -/
+does not. The encoded assumption constrains them on the pairs only. An equality of `f` and `g`
+is not decided on the encodings, and no first-order function reads it, as `f` and `g` are of a
+function type: the phase keeps it as it is, so the SMT encoder refuses `havocNe` and `havocEq` at
+once, before any solver runs, while `pointwise` is decided. -/
 
 private def havocPgm : StrataDDM.Program :=
 #strata
@@ -136,25 +131,17 @@ procedure H ()
   var f@2 : (smtString -> int);
   var g@3 : (smtString -> int);
   assume [agree]: forall x : smtString :: str.in.re(x, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x), 2) == 0 ==> f@2(x) == g@3(x);
-  assert [havocNe]: !(StringsToSmt.FailClosed(f@2 == g@3));
-  assert [havocEq]: StringsToSmt.FailClosed(f@2 == g@3);
+  assert [havocNe]: !(f@2 == g@3);
+  assert [havocEq]: f@2 == g@3;
   assert [pointwise]: f@2("\0𐁡") == g@3("\0𐁡");
 };
-
-
--- Errors encountered during conversion:
-Unsupported construct in handleUnaryOps: unknown operation, rendering as generic call: StringsToSmt.FailClosed
-Context: Global scope:
-Scope 1:
-Scope 2:
-  boundVars: [f@2, g@3]
 -/
 #guard_msgs in
 #eval showTranslatedProc havocPgm "H"
 
 /--
-info: havocNe: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
-havocEq: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: havocNe: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+havocEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
 pointwise: ✅ pass
 -/
 #guard_msgs in
@@ -176,7 +163,7 @@ procedure V()
 #end
 
 /--
-info: fnNe: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: fnNe: ❓ unknown
 -/
 #guard_msgs in
 #eval run fnValPgm
@@ -246,10 +233,11 @@ boundEq: ✅ pass
 
 /-! ## `Sequence.contains` compares elements
 
-At `cpString -> bool` elements it fails closed in the phase, which reads the monomorphized
-`Sequence.contains` as the operation; at `cpString` it is translated, with the monomorphized
-function itself, and passes. `containsFn` is a tautology, which contextual rewriting decides
-before the encoder meets the marker; `containsFnOpen` reaches it and fails closed. -/
+At `cpString -> bool` elements the phase, which reads the monomorphized `Sequence.contains` as
+the operation, keeps it as it is: its element `f` is of a function type, which no first-order
+function reads; at `cpString` it is translated, with the monomorphized function itself, and
+passes. `containsFn` is a tautology, which contextual rewriting decides before the phase;
+`containsFnOpen` holds the function, and the SMT encoder refuses it. -/
 
 private def seqPgm : StrataDDM.Program :=
 #strata
@@ -277,33 +265,205 @@ procedure Q ()
   var f@5 : (smtString -> bool);
   var t@6 : (Sequence smtString);
   assert [containsFn]: true;
-  assert [containsFnOpen]: StringsToSmt.FailClosed(Sequence.contains(s@4, f@5));
+  assert [containsFnOpen]: Sequence.contains(s@4, f@5);
   assert [containsCp]: Sequence.contains(Sequence.build(t@6, "\0𐁡"), "\0𐁡");
 };
-
-
--- Errors encountered during conversion:
-Unsupported construct in handleUnaryOps: unknown operation, rendering as generic call: StringsToSmt.FailClosed
-Context: Global scope:
-Scope 1:
-Scope 2:
-  boundVars: [s@4, f@5, t@6]
 -/
 #guard_msgs in
 #eval showTranslatedProc seqPgm "Q"
 
 /--
 info: containsFn: ✅ pass
-containsFnOpen: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+containsFnOpen: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
 containsCp: ✅ pass
 -/
 #guard_msgs in
 #eval run seqPgm
 
+/-! ## Function-typed equalities in a function's body
+
+The SMT encoder reads a function's body through its formals, which keep no source type, so it
+would not refuse an equality of `cpString -> int` values kept as it is there: the phase keeps
+`eqfg` as it is, its signature not being first-order, and each command that calls it, so the SMT
+encoder refuses every obligation that calls it, before any solver runs, while `direct` is
+refused as in a procedure. -/
+
+private def fnBodyPgm : StrataDDM.Program :=
+#strata
+program Core;
+function eqfg(f : cpString -> int, g : cpString -> int) : bool { f == g }
+procedure P()
+{
+  var f : cpString -> int;
+  var g : cpString -> int;
+  havoc f;
+  havoc g;
+  assume [agree]: forall x : cpString :: f(x) == g(x);
+  assert [eqAgree]: eqfg(f, g);
+  assert [neAgree]: !eqfg(f, g);
+};
+procedure R()
+{
+  var f : cpString -> int;
+  var g : cpString -> int;
+  havoc f;
+  havoc g;
+  assume [ne]: !eqfg(f, g);
+  assert [vacuous]: false;
+};
+procedure D()
+{
+  var f : cpString -> int;
+  var g : cpString -> int;
+  havoc f;
+  havoc g;
+  assert [direct]: f == g;
+};
+#end
+
+/--
+info: eqAgree: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+neAgree: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+vacuous: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+direct: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+-/
+#guard_msgs in
+#eval run fnBodyPgm
+
+/-! ## Only the obligations that hold what has no translation are refused
+
+In `P`, the equality of `qfg` has no translation, so that `assert` alone is kept as it is: the
+other obligations of `P` get their verdicts. In `C`, only the `assert` that calls `eqfg`, kept as
+it is, is refused. -/
+
+private def sameProcPgm : StrataDDM.Program :=
+#strata
+program Core;
+function eqfg(f : cpString -> int, g : cpString -> int) : bool { f == g }
+procedure P(s : cpString)
+{
+  assert [qfg]: forall f : cpString -> int, g : cpString -> int :: f == g;
+  assert [exactP]: int.le(0, cpstr.len(s));
+  assert [exactFalse]: int.lt(cpstr.len(s), 0);
+};
+procedure C(s : cpString)
+{
+  var f : cpString -> int;
+  havoc f;
+  assert [exactC]: int.le(0, cpstr.len(s));
+  assert [usesEq]: eqfg(f, f);
+};
+#end
+
+/--
+info: qfg: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+exactP: ✅ pass
+exactFalse: ❓ unknown
+exactC: ✅ pass
+usesEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+-/
+#guard_msgs in
+#eval run sameProcPgm
+
+/-! ## A function with no translation and a first-order signature has no body
+
+The body of `allEq` has no translation, and its signature `cpString -> bool` is first-order, so
+the phase declares it with no body: each obligation that reads it, directly or through
+`viaAllEq`, has its counterexamples validated, and is never a confirmed failure. -/
+
+private def bodilessPgm : StrataDDM.Program :=
+#strata
+program Core;
+function allEq(s : cpString) : bool { forall f : cpString -> int, g : cpString -> int :: f == g }
+function viaAllEq(s : cpString) : bool { allEq(s) }
+procedure B(s : cpString)
+{
+  assert [exactB]: int.le(0, cpstr.len(s));
+  assert [callsAllEq]: allEq(s);
+  assert [notAllEq]: !allEq(s);
+  assert [eitherWay]: allEq(s) || !allEq(s);
+  assert [through]: viaAllEq(s);
+};
+#end
+
+/--
+info: program Core;
+
+function allEq (s : smtString) : bool;
+function viaAllEq (s : smtString) : bool {
+  allEq(s)
+}
+-/
+#guard_msgs in
+#eval showTranslatedNamed bodilessPgm ["allEq", "viaAllEq"]
+
+/--
+info: exactB: ✅ pass
+callsAllEq: ❓ unknown
+notAllEq: ❓ unknown
+eitherWay: ✅ pass
+through: ❓ unknown
+-/
+#guard_msgs in
+#eval run bodilessPgm
+
+/-! ## A function type nested in a type is not first-order either
+
+`Sequence (cpString -> bool)` and `Map int (cpString -> bool)` hold a function type below the
+top level (`LMonoTy.containsArrow`): an equality of such values is not read through a function,
+whose signature would not be first-order, but kept as it is, and the SMT encoder refuses the
+obligation holding it, while the exact obligation next to it gets its verdict. -/
+
+private def nestedFnPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure N(s : cpString)
+{
+  var q : Sequence (cpString -> bool);
+  var r : Sequence (cpString -> bool);
+  var m : Map int (cpString -> bool);
+  var n : Map int (cpString -> bool);
+  havoc q;
+  havoc r;
+  havoc m;
+  havoc n;
+  assert [seqFnEq]: q == r;
+  assert [mapFnEq]: m == n;
+  assert [exactN]: int.le(0, cpstr.len(s));
+};
+#end
+
+/--
+info: program Core;
+
+procedure N ()
+{
+  assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
+  var q@6 : (Sequence (smtString -> bool));
+  var r@7 : (Sequence (smtString -> bool));
+  var m@8 : (Map int (smtString -> bool));
+  var n@9 : (Map int (smtString -> bool));
+  assert [seqFnEq]: q@6 == r@7;
+  assert [mapFnEq]: m@8 == n@9;
+  assert [exactN]: int.le(0, int.div(str.len(s@0), 2));
+};
+-/
+#guard_msgs in
+#eval showTranslatedProc nestedFnPgm "N"
+
+/--
+info: seqFnEq: 🚨 SMT Encoding Error! SMT encoding: the type (Sequence (arrow cpString bool)) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+mapFnEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+exactN: ✅ pass
+-/
+#guard_msgs in
+#eval run nestedFnPgm
+
 /-! ## `distinct` states disequalities -/
 
--- At `cpString -> int` the declaration fails closed: it is an assumption of every obligation,
--- each of which is reported with an encoding error.
+-- At `cpString -> int` the values are of a function type, which no first-order function reads:
+-- the declaration is kept as it is, and it is an assumption of every obligation, each of which
+-- the SMT encoder refuses.
 private def distinctFnPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -317,7 +477,7 @@ procedure D(x : cpString)
 #end
 
 /--
-info: afterFs: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: afterFs: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
 -/
 #guard_msgs in
 #eval run distinctFnPgm
@@ -364,13 +524,12 @@ optOpen: 🚨 SMT Encoding Error! SMT encoding: the type (Opt cpString) holds st
 #guard_msgs in
 #eval run dataPgm
 
-/-! ## A lambda whose body fails closed
+/-! ## A lambda whose body has no exact translation
 
-The whole lambda goes under the marker, at its source type, so lambda lifting does not meet a
-body it cannot type: the run goes on and each obligation that holds the marker fails closed. In
-`wp` that includes `ok`, whose formula holds the definition of `f` as an assumption; in `usp`,
-where it does not, `ok` passes. `lam` is `f(x) == f(x)`, which symbolic evaluation and, in `wp`,
-contextual rewriting decide before the encoder. -/
+The term of the body is read through an uninterpreted function of the lambda's binder, so the
+lambda stays a lambda whose body is well typed, and each obligation is decided. `lam` is
+`f(x) == f(x)`, which symbolic evaluation and, in `wp`, contextual rewriting decide before the
+encoder. -/
 
 private def lamBodyPgm : StrataDDM.Program :=
 #strata
@@ -400,8 +559,9 @@ usp ok: ✅ pass
       IO.println s!"{n} {l}"
 
 
-/-! A lambda nested in a term that fails closed, capturing the outer binder: the marker stands
-alone, so lambda lifting does not meet the inner lambda, and the other obligation is decided. -/
+/-! A lambda nested in a term with no exact translation, capturing the outer binder: the term is
+read through an uninterpreted function of `s` and the outer binder, so the inner lambda is gone,
+`usesH` is unknown and the other obligation is decided. -/
 
 private def lamNestedPgm : StrataDDM.Program :=
 #strata
@@ -416,7 +576,7 @@ procedure L(s : Sequence (cpString -> int))
 
 /--
 info: other: ✅ pass
-usesH: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+usesH: ❓ unknown
 -/
 #guard_msgs in
 #eval run lamNestedPgm
@@ -426,14 +586,16 @@ usesH: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expressio
 
 Two different operations the phase cannot translate, on the same argument, compared equal: the
 assertion does not hold. An order that runs `simplify` and `equalitySimplification` after
-`stringsToSmt` is repaired, the phase moved last, so that no phase reads its markers. That
+`stringsToSmt` is repaired, the phase moved last, so that no phase reads its output. That
 order is then refused, since `simplify`, run after `betaReduce` and `lambdaLift`, does not keep
 `noBetaRedexes` and `noLambdas`, which the back end requires: a configuration refused, with the
 phase or without it. The order with the phase right after `monomorphizeFunctions`, which
 `simplify` and the rest of the default order follow, is repaired into the default order with the
-phase last, and runs: the assertion fails closed. Either way it does not pass. -/
+phase last, and runs: the two operations read `s`, of a type holding a function type, so they are
+kept as they are (`abstractAt`), and the SMT encoder refuses the assertion. Either way it does not
+pass. -/
 
-private def twoMarkersPgm : StrataDDM.Program :=
+private def twoOpsPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure M(s : Sequence (cpString -> int))
@@ -451,16 +613,17 @@ info: refused: phase #25 `the verification back end` requires:
 #eval do
   let early := (Core.corePipelinePhases .quiet).flatMap fun ph =>
     if Strata.Core.phaseName ph == "monomorphizeFunctions" then [ph, Core.passStringsToSmt] else [ph]
-  printVerdicts (parse twoMarkersPgm) .quiet (some (early ++ [Core.passSimplify, Core.passEqualitySimplification]))
+  printVerdicts (parse twoOpsPgm) .quiet
+    (some (early ++ [Core.passSimplify, Core.passEqualitySimplification]))
 
 /--
-info: twoOps: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: twoOps: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
 -/
 #guard_msgs in
 #eval do
   let early := (Core.corePipelinePhases .quiet).flatMap fun ph =>
     if Strata.Core.phaseName ph == "monomorphizeFunctions" then [ph, Core.passStringsToSmt] else [ph]
-  printVerdicts (parse twoMarkersPgm) .quiet (some early)
+  printVerdicts (parse twoOpsPgm) .quiet (some early)
 
 end Strata.Test.StringsToSmtEquality
 

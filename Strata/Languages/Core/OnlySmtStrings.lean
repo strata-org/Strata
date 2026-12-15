@@ -14,21 +14,13 @@ The SMT encoder encodes SMT-LIB's strings (`smtString`, the strings of `Strata.S
 and refuses the strings of every other carrier (`cpString`, `u16String`, `u8String`,
 `u32String`). The `stringsToSmt` phase (`Strata.Transform.StringsToSmt`) writes those as
 SMT-LIB strings; what it delivers is `Program.onlySmtStrings`, the check of the program fact
-`onlySmtStrings`.
-
-A subterm the phase cannot translate exactly is kept, unchanged, as the argument of the marker
-`StringsToSmt.FailClosed` (`stringsToSmtFailClosed`), which the SMT encoder refuses, so the
-obligations that reach it fail closed. The check does not look inside the marker's argument. -/
+`onlySmtStrings`. -/
 
 namespace Core
 
 public section
 
 open Lambda
-
-/-- The name of the operator `stringsToSmt` wraps around a subterm it cannot translate exactly.
-    The SMT encoder refuses it, so an obligation that still holds one fails closed. -/
-@[expose] def stringsToSmtFailClosed : String := "StringsToSmt.FailClosed"
 
 /-- Whether `n` names a string type other than SMT-LIB's. -/
 @[expose] def isNonSmtStrTyName (n : String) : Bool :=
@@ -76,12 +68,8 @@ end
     n.startsWith "U32Str." || n == "Str.WidenCp"
 
 /-- Whether an expression mentions a string of a carrier other than SMT-LIB's, in a constant,
-    in a type annotation or through an operator of such a carrier, outside the arguments of the
-    marker `StringsToSmt.FailClosed`. -/
+    in a type annotation or through an operator of such a carrier. -/
 @[expose] def exprHasNonSmtStr : Expression.Expr → Bool
-  | .app _ (.op _ o ty) a =>
-    if o.name == stringsToSmtFailClosed then false
-    else isNonSmtStrOpName o.name || ty.any tyHasNonSmtStr || exprHasNonSmtStr a
   | .const _ c => constHasNonSmtStr c
   | .op _ o ty => isNonSmtStrOpName o.name || ty.any tyHasNonSmtStr
   | .bvar _ _ => false
@@ -162,8 +150,7 @@ end
        | .abstract => false)
 
 /-- **Every string of the program is an SMT-LIB string**: no declaration mentions a string of
-    another carrier, in a type, a constant or an operator, outside the arguments of the marker
-    `StringsToSmt.FailClosed`. -/
+    another carrier, in a type, a constant or an operator. -/
 @[expose] def Program.onlySmtStrings (p : Program) : Bool :=
   !p.decls.any declHasNonSmtStr
 

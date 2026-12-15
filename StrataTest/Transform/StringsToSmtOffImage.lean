@@ -24,7 +24,7 @@ equations it emits satisfiable outside the image (`Strata.Transform.StringsToSmt
   `StringsToSmt.CastU8Off`, which the phase declares: an assertion that pins its value off the
   precondition does not pass, one that holds on it does; the translation is printed;
 * a conversion with a precondition applied to a literal off it is not evaluated: `cast_u8` is
-  read through `StringsToSmt.CastU8Off`, `cast_smt` fails closed;
+  read through `StringsToSmt.CastU8Off`, `cast_smt` through an uninterpreted function;
 * the body of a recursive function over `u8String`, whose equations have no solution at an
   SMT-LIB string outside the bytes' range (`f(xs, y) = f(xs, y) + 1` there), is guarded by the
   constraint of `y` and falls back to a declared uninterpreted function: a true property of it
@@ -89,7 +89,7 @@ procedure C ()
 
 -- `u16"\u{100}"` is not `latin1` and `cp"\u{30000}"` not `in_smt`: neither literal is evaluated.
 -- `cast_u8` is read through `StringsToSmt.CastU8Off` (`litOffPinned` does not pass), `cast_smt`
--- fails closed.
+-- through an uninterpreted function (`litOffSmt` is unknown).
 private def litPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -115,7 +115,7 @@ Result obtained during evaluation.
 assert_litOffPinned_calls_U16Str.CastU8_0: ❌ fail
 litOffPinned: ❌ fail
 assert_litOffSmt_calls_CpStr.CastSmt_0: ❌ fail
-litOffSmt: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+litOffSmt: ❓ unknown
 assert_litOn_calls_U16Str.CastU8_0: ✅ pass
 litOn: ✅ pass
 -/

@@ -257,8 +257,7 @@ inductive ProgramFact where
       does not cover them; the phase renames variables named like those too. -/
   | varsNotFunctions
   /-- Every string of the program is an SMT-LIB string (`Program.onlySmtStrings`): no type,
-      constant or operator mentions the code-point, UTF-16, byte or 32-bit unit strings, outside
-      the arguments of the marker `StringsToSmt.FailClosed`, which the SMT encoder refuses.
+      constant or operator mentions the code-point, UTF-16, byte or 32-bit unit strings.
       `stringsToSmt` writes those strings as SMT-LIB strings but does not establish the fact: it
       keeps a declaration it cannot translate as it is. The back end does not require it, as it
       does not require `varsNotFunctions`: the SMT encoder refuses the other strings per

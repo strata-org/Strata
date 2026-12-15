@@ -10,7 +10,7 @@ import all Strata.Transform.StringsToSmt
 import Strata.Languages.Core.NameManglingProps
 import Strata.Util.NameProofs
 
-/-! # The names of the fallbacks and guards of `stringsToSmt` read back in one way
+/-! # The names `stringsToSmt` generates read back in one way
 
 The phase reads a partial `Sequence` operator out of range through a fallback named after the
 operator and the element type (`seqOffName`). Two fallbacks with the same name are the fallback of
@@ -22,8 +22,12 @@ These properties of `Strata.Transform.StringsToSmt` are kept apart from
 `Strata.Transform.StringsToSmtProps`, which holds the statement of the phase's soundness and its
 proofs: the injectivity of the names needs none of the semantics.
 
+The functions the phase declares for the terms with no exact translation are numbered
+(`absName`): two with the same name have the same number, and none is named as a fallback or a
+guard.
+
 Key results: `tyTag_inj`, `seqOffName_inj`, `seqGuardName_inj`, `seqGuardName_ne_seqOffName`,
-`genRoot_fresh`. -/
+`absName_inj`, `absName_ne_seqOffName`, `absName_ne_seqGuardName`, `genRoot_fresh`. -/
 
 public section
 
@@ -109,6 +113,38 @@ theorem seqGuardName_ne_seqOffName (P n₁ n₂ : String) (a₁ a₂ : LMonoTy) 
     have hc_dig := hdig c (by rw [hc]; exact List.mem_cons_self ..)
     rw [← hl.1] at hc_dig
     revert hc_dig; decide
+
+/-- **The functions of the terms with no exact translation are named apart**: two of them with
+    the same name, under one root `P`, have the same number. -/
+theorem absName_inj {P : String} {k₁ k₂ : Nat} (h : absName P k₁ = absName P k₂) : k₁ = k₂ := by
+  have hl := congrArg String.toList h
+  simp only [absName, String.toList_append] at hl
+  exact toString_toList_inj (List.append_cancel_left hl)
+
+/-- After the root `P`, the name of a function of a term with no exact translation continues with
+    `.A`, and a name under `seqOffPrefix P` with `.S`: the two differ. -/
+private theorem absName_ne_seqOff (P : String) (k : Nat) (s : String) :
+    absName P k ≠ seqOffPrefix P ++ s := by
+  intro h
+  have hl := congrArg String.toList h
+  simp only [absName, seqOffPrefix, String.toList_append, List.append_assoc] at hl
+  have hl := List.append_cancel_left hl
+  have ha : (".Abs." : String).toList = ['.', 'A', 'b', 's', '.'] := rfl
+  have hs : (".SeqOff." : String).toList = ['.', 'S', 'e', 'q', 'O', 'f', 'f', '.'] := rfl
+  rw [ha, hs] at hl
+  simp at hl
+
+/-- **A function of a term with no exact translation is no fallback**: its name is not the name
+    of the fallback of any partial `Sequence` operator (`seqOffName`) under the same root. -/
+theorem absName_ne_seqOffName (P : String) (k : Nat) (n : String) (a : LMonoTy) :
+    absName P k ≠ seqOffName P n a := by
+  simpa only [seqOffName, String.append_assoc] using absName_ne_seqOff P k _
+
+/-- **A function of a term with no exact translation is no guard**: its name is not the name of
+    the guard of any partial `Sequence` operator (`seqGuardName`) under the same root. -/
+theorem absName_ne_seqGuardName (P : String) (k : Nat) (n : String) (a : LMonoTy) :
+    absName P k ≠ seqGuardName P n a := by
+  simpa only [seqGuardName, seqGuardPrefix, String.append_assoc] using absName_ne_seqOff P k _
 
 /-- **The generated names avoid the program's**: no name of `names` starts with `genRoot names`,
     so no name built from it (`castU8OffName`, `seqOffName`, `seqGuardName`) is one of them

@@ -263,8 +263,8 @@ def Core.passStringsToSmt : Core.PipelinePhase :=
   Core.stringsToSmtCexLink Core.stringsToSmtPipelinePhase
 
 /-- `phases` with `passStringsToSmt` appended: it runs last, right before the verification back
-    end, so that no phase rewrites the SMT-LIB strings it writes or reads the terms it keeps
-    under its fail-closed marker (`validatePipelineFromRepairing` moves it last in any order).
+    end, so that no phase rewrites the SMT-LIB strings it writes or the uninterpreted functions
+    it reads terms through (`validatePipelineFromRepairing` moves it last in any order).
     Refused when `phases` has no `monomorphizeFunctions`, whose facts the phase requires. -/
 def Core.withStringsToSmt (phases : List Core.PipelinePhase) :
     Except String (List Core.PipelinePhase) :=
@@ -548,8 +548,9 @@ def Core.remonomorphizeAfterTermCheck (entryFacts : Core.ProgramFactSet)
 
 /-- `phases` with `stringsToSmt` moved last when a phase follows it, and a warning saying so.
     The phase runs right before the verification back end: a later phase could rewrite the
-    SMT-LIB strings it writes, or the terms it keeps under its fail-closed marker (simplification
-    folding two markers into one equality, say). The order is repaired rather than refused. -/
+    SMT-LIB strings it writes, or the applications of the uninterpreted functions it reads terms
+    through (simplification folding two of them into one equality, say). The order is repaired
+    rather than refused. -/
 def Core.stringsToSmtLast (phases : List Core.PipelinePhase) :
     List Core.PipelinePhase × List String :=
   let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name

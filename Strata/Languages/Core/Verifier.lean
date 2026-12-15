@@ -5171,8 +5171,8 @@ def coreStatementLinkedPhases
       -- direct link on a unit it renamed.
       ++ [unchangedLabelCexLink separateVarNamesPipelinePhase,
           -- Every string of a carrier other than SMT-LIB's written as an SMT-LIB string, last, so
-          -- that no phase rewrites the strings it writes or reads the terms it keeps under its
-          -- fail-closed marker. On a program with no such string it changes nothing.
+          -- that no phase rewrites the strings it writes or the uninterpreted functions it reads
+          -- terms through. On a program with no such string it changes nothing.
           stringsToSmtCexLink stringsToSmtPipelinePhase]
 
 /-- The factory a CFG rerun uses for the incoming head's factory `F`: `F` extended by the
@@ -5295,9 +5295,9 @@ def corePipelinePhases
     `onlySmtStrings` is absent although the SMT encoder encodes only SMT-LIB's strings: every
     default order ends with `stringsToSmt`, which writes the strings of the other carriers as
     SMT-LIB strings (`corePipelinePhases`), and on a pipeline that does not run it the encoder
-    refuses each obligation over another carrier's string (`noStrEncoding`), or holding an
-    expression the phase keeps under its marker, so such an obligation gets an encoding error,
-    never a verdict. Requiring the fact would refuse every pipeline that does not end with the
+    refuses each obligation over another carrier's string (`noStrEncoding`), among them those
+    holding a term the phase keeps as it is, so such an obligation gets an encoding error, never
+    a verdict. Requiring the fact would refuse every pipeline that does not end with the
     phase, those built outside this package included. -/
 def backEndRequiredFacts : ProgramFactSet :=
   factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,

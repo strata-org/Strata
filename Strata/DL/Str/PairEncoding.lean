@@ -33,8 +33,8 @@ proves that each encoding is faithful.
   `fromCodeE`). Concatenation, `str.contains`, `str.prefixof`, `str.suffixof`, `str.replace`,
   `str.<` and `str.<=` are SMT-LIB's on the encodings. No other operation is: `str.to_int` and
   `str.from_int` read and write one character per digit, which the encoding splits in two, so
-  they have no encoded form here (the `stringsToSmt` phase keeps them under its fail-closed
-  marker), and `str.is_digit` and `str.replace_all` are not operations of these carriers.
+  they have no encoded form here (the `stringsToSmt` phase reads them through uninterpreted
+  functions), and `str.is_digit` and `str.replace_all` are not operations of these carriers.
 
 `Rx` is a regular-expression language over lists of naturals, its meaning at a carrier given by
 `Rx.den`. `PairCarrier.tr` and `RangeCarrier.tr` translate a regex over a carrier into one over

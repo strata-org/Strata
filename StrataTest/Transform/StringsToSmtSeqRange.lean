@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core
 meta import Strata.Transform.StringsToSmt
+import Strata.Transform.StringsToSmtNames
 import StrataDDM.Integration.Lean.HashCommands
 meta import StrataTest.Transform.StringsToSmtTestUtil
 
@@ -457,10 +458,8 @@ procedure Forge ()
 #guard_msgs in
 #eval showTranslated forgeCastPgm
 
--- `StringsToSmt.FailClosed` is reserved in a program the phase translates. Here the program's
--- only non-SMT string is in the argument of a call of it, which the phase's check does not look
--- into (`Program.onlySmtStrings`): the phase leaves the program as it is, and the SMT encoder
--- refuses the name in every obligation that holds it (below).
+-- The phase reserves no fixed name: a program function named `StringsToSmt.FailClosed` is a
+-- function like any other, and the program is translated.
 private def forgeMarkerCpPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -477,15 +476,15 @@ info: program Core;
 function StringsToSmt.FailClosed (x : int) : int;
 procedure Forge ()
 {
-  assert [a]: int.le(0, StringsToSmt.FailClosed(cpstr.len(s@0)));
+  assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
+  assert [a]: int.le(0, StringsToSmt.FailClosed(int.div(str.len(s@0), 2)));
 };
 -/
 #guard_msgs in
 #eval showTranslated forgeMarkerCpPgm
 
--- The encoder refuses the name even when a function of that name is in the factory it encodes
--- with (here the program's declaration puts it there) and the phase does not run: an
--- obligation that holds the marker fails closed in every order.
+-- Nor does the encoder: an obligation applying that function is decided, here a failure, since
+-- the function is uninterpreted.
 private def forgeMarkerPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -497,10 +496,141 @@ procedure Forge(x : int)
 #end
 
 /--
-info: pos: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: pos: ❌ fail
 -/
 #guard_msgs in
 #eval printVerdicts (parse forgeMarkerPgm) .quiet (Core.corePipelinePhases .quiet)
+
+-- A term with no exact translation is read through an uninterpreted function the phase declares
+-- first, `StringsToSmt.Abs.<k>`, of the term's variables. Here the `exists` over a
+-- `Sequence cpString` has none: a function of no argument. A binder named like that function
+-- moves the root, so the binder hides no function of the phase: the assertion, false of the
+-- binder `true` whatever the `exists` is, is not proved.
+private def shadowPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Q(s : cpString)
+{
+  assert [shadowFalse]: forall |StringsToSmt.Abs.0| : bool :: !|StringsToSmt.Abs.0| ||
+    (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
+};
+#end
+
+/--
+info: program Core;
+
+function StringsToSmt_.Abs.0 () : bool;
+procedure Q ()
+{
+  assert [shadowFalse]: forall StringsToSmt.Abs.0 : bool :: !StringsToSmt.Abs.0 || StringsToSmt_.Abs.0;
+};
+-/
+#guard_msgs in
+#eval showTranslated shadowPgm
+
+/--
+info: shadowFalse: ❓ unknown
+-/
+#guard_msgs in
+#eval printVerdicts (parse shadowPgm) .quiet (Core.corePipelinePhases .quiet)
+
+-- The same with a variable named like the function the term is read through, and with a binder
+-- named under the padded root: each moves the root once more.
+private def shadowVarPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Q(s : cpString, |StringsToSmt.Abs.0| : bool)
+{
+  assert [shadowVar]: !|StringsToSmt.Abs.0| ||
+    (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
+  assert [shadowPadded]: forall |StringsToSmt_.Abs.0| : bool :: !|StringsToSmt_.Abs.0| ||
+    (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
+};
+#end
+
+/--
+info: program Core;
+
+function StringsToSmt__.Abs.0 () : bool;
+function StringsToSmt__.Abs.1 () : bool;
+procedure Q ()
+{
+  assert [shadowVar]: !StringsToSmt.Abs.0@1 || StringsToSmt__.Abs.0;
+  assert [shadowPadded]: forall StringsToSmt_.Abs.0 : bool :: !StringsToSmt_.Abs.0 || StringsToSmt__.Abs.1;
+};
+-/
+#guard_msgs in
+#eval showTranslated shadowVarPgm
+
+/--
+info: shadowVar: ❓ unknown
+shadowPadded: ❓ unknown
+-/
+#guard_msgs in
+#eval printVerdicts (parse shadowVarPgm) .quiet (Core.corePipelinePhases .quiet)
+
+-- A function's parameter is a variable of the query too: the SMT encoder writes it as a formal
+-- of the function's `define-fun`, where it would hide a generated function of its name. The
+-- parameter `StringsToSmt.Abs.0`, which the body does not read, moves the root, so `kFalse`,
+-- false since `1 ≠ 2` and every sequence has a length of at least 0, is not proved.
+private def paramPgm : StrataDDM.Program :=
+#strata
+program Core;
+function k(a : int, |StringsToSmt.Abs.0| : bool, b : int) : bool {
+  a == b || !(forall m : Sequence u8String :: int.ge(Sequence.length(m), 0))
+}
+procedure P()
+{
+  assert [kFalse]: k(1, false, 2);
+};
+#end
+
+/--
+info: program Core;
+
+function StringsToSmt_.Abs.0 () : bool;
+function k (a : int, StringsToSmt.Abs.0 : bool, b : int) : bool {
+  a == b || !StringsToSmt_.Abs.0
+}
+procedure P ()
+{
+  assert [kFalse]: k(1, false, 2);
+};
+-/
+#guard_msgs in
+#eval showTranslated paramPgm
+
+/--
+info: kFalse: ❓ unknown
+-/
+#guard_msgs in
+#eval printVerdicts (parse paramPgm) .quiet (Core.corePipelinePhases .quiet)
+
+-- A term read through such a function is applied to its free variables and to the bound
+-- variables it reads from outside it, at their translated types: `cpstr.to_int(s)` to `s`, and
+-- `cpstr.to_int(t)` to the bound `t`, whose range constraint the quantifier keeps.
+private def absArgsPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure A(s : cpString, n : int)
+{
+  assert [args]: forall t : cpString :: int.le(n, int.add(cpstr.to_int(s), cpstr.to_int(t)));
+};
+#end
+
+/--
+info: program Core;
+
+function StringsToSmt.Abs.0 (x0 : smtString) : int;
+function StringsToSmt.Abs.1 (x0 : smtString) : int;
+procedure A ()
+{
+  assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
+  assert [args]: forall t : smtString :: str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> int.le(n@1, int.add(StringsToSmt.Abs.0(s@0), StringsToSmt.Abs.1(t)));
+};
+-/
+#guard_msgs in
+#eval showTranslated absArgsPgm
 
 -- A program using an undeclared operator named with the prefix is translated too: the fallback
 -- the phase adds takes the padded root, so the operator keeps its one meaning.
@@ -842,5 +972,38 @@ info: [nestedLen: ✅ pass], under 8000 bytes: true
   nestedQuery (.tcons "cpString" []) 48 false 8000
   nestedQuery (.tcons "cpString" []) 48 true 8000
   nestedQuery .int 48 false 8000
+
+/-! The names the phase generates read back in one way, with Lean's standard axioms only. -/
+
+/--
+info: 'Core.StringsToSmt.absName_inj' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.StringsToSmt.absName_inj
+
+/--
+info: 'Core.StringsToSmt.absName_ne_seqOffName' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.StringsToSmt.absName_ne_seqOffName
+
+/--
+info: 'Core.StringsToSmt.absName_ne_seqGuardName' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.StringsToSmt.absName_ne_seqGuardName
+
+/--
+info: 'Core.StringsToSmt.genRoot_fresh' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.StringsToSmt.genRoot_fresh
+
+-- The numbering of the uninterpreted functions keeps its table consistent (`AbsTable.Ok`).
+/--
+info: 'Core.StringsToSmt.absNum' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.StringsToSmt.absNum
 
 end Strata.Test.StringsToSmtSeqRange

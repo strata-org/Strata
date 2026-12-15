@@ -32,8 +32,9 @@ carrier through a pipeline with the phase, with cvc5:
   function type, a map, a sequence and a set applied to `cpString`, a recursive function whose
   output type is not `eqSafe` or with a parameter of a type holding a non-SMT string other than
   a string type, and a function axiom with a free variable of such a type;
-* a construct with no exact translation fails closed: its obligation is listed, with an encoding
-  error, and the program's other obligations get their verdicts;
+* a construct with no exact translation is read through an uninterpreted function the phase
+  declares: its obligation is decided, its counterexamples validated, and the program's other
+  obligations get their verdicts;
 * a string literal outside SMT-LIB's alphabet is a parse error unless it is a `cpString` literal,
   which the phase translates;
 * a counterexample that depends on an uninterpreted function over `cpString` is demoted to
@@ -311,9 +312,11 @@ justOpen: 🚨 SMT Encoding Error! SMT encoding: the type (Opt cpString) holds s
 /-! ## Recursive functions and function axioms the encoding cannot cover
 
 A recursive function whose output type is not `eqSafe`, or one of whose parameters has a type
-holding a non-SMT string without being a string type, is kept as it is, and so is a function with
-an axiom with a free variable of such a type (`recFuncRefusal?`, `axiomRefusal?`). The phase is run on the declarations directly (an axiom of a function has
-no surface syntax). -/
+holding a non-SMT string without being a string type, has no translation (`recFuncRefusal?`),
+and neither has a function with an axiom with a free variable of such a type (`axiomRefusal?`).
+Such a function is declared with no body when its translated signature is first-order and its
+axioms translate (`bodilessDecl`), and kept as it is otherwise. The phase is run on the
+declarations directly (an axiom of a function has no surface syntax). -/
 
 /-- The metadata of the expressions built here. -/
 private def tm : ExprSourceLoc := ExprSourceLoc.synthesized "test"
@@ -353,9 +356,10 @@ info: kept
 #eval IO.println (keptOrTranslated
   { decls := (parse boxPgm).decls ++ [recOut (.tcons "Box" [.arrow cpTy .int])] })
 
--- A member of a recursive block, with a parameter of type `Sequence cpString`.
+-- A member of a recursive block, with a parameter of type `Sequence cpString`: declared with no
+-- body, at the first-order signature `Sequence smtString -> int -> int`.
 /--
-info: kept
+info: translated
 -/
 #guard_msgs in
 #eval IO.println (keptOrTranslated { decls := [.recFuncBlock
@@ -375,14 +379,15 @@ info: kept
 #eval IO.println (keptOrTranslated { decls := [.func
   { name := ⟨"h", ()⟩, inputs := [(⟨"y", ()⟩, u8Ty)], output := .int, axioms := [mapAx] } #[]] })
 
-/-! ## What has no exact translation fails closed -/
+/-! ## What has no exact translation is read through an uninterpreted function -/
 
--- `cpstr.encode_utf8` and `cpstr.to_int` of a variable have no exact translation: their
--- obligations are listed with an encoding error, in the goal (`utf8`) or in an assumption
--- (`afterAssume`), and the other obligation is decided. The precondition of
+-- `cpstr.encode_utf8` and `cpstr.to_int` of a variable have no exact translation: each is read
+-- through an uninterpreted function of `s`, in the goal (`utf8`) or in an assumption
+-- (`afterAssume`), and every obligation is decided: `utf8` holds of any string the function
+-- returns, and `afterAssume` does not read the assumption. The precondition of
 -- `cpstr.encode_utf8`, `cpstr.scalar(s)`, is translated (a regex over the pairs) and fails:
 -- `s` may hold a surrogate.
-private def failClosedPgm : StrataDDM.Program :=
+private def abstractedPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure F(s : cpString)
@@ -396,12 +401,12 @@ procedure F(s : cpString)
 
 /--
 info: assert_utf8_calls_CpStr.EncodeUtf8_0: ❌ fail
-utf8: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+utf8: ✅ pass
 decided: ✅ pass
-afterAssume: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+afterAssume: ✅ pass
 -/
 #guard_msgs in
-#eval run failClosedPgm
+#eval run abstractedPgm
 
 /-! ## A string literal outside SMT-LIB's alphabet
 

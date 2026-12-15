@@ -523,7 +523,7 @@ First mismatch: cpString with u16String.
 -- alphabet, and `0xFF` starts no UTF-8 sequence, where CPython's `surrogatepass` raises, so the
 -- preconditions of `outside` and `passBad` fail, and each call, which the evaluator does not
 -- fold outside its precondition, leaves the conversion in the assertion. Neither does
--- `stringsToSmt`, which keeps the call under its fail-closed marker: both get an encoding error.
+-- `stringsToSmt`, which reads the call through an uninterpreted function: both are unknown.
 /--
 info:
 
@@ -571,7 +571,7 @@ Result: ❌ fail
 
 Obligation: outside
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+Result: ❓ unknown
 
 Obligation: assert_passSurrogate_calls_U8Str.DecodeUtf8Pass_0
 Property: assert
@@ -587,7 +587,7 @@ Result: ❌ fail
 
 Obligation: passBad
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+Result: ❓ unknown
 
 Obligation: plain
 Property: assert
