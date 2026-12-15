@@ -114,7 +114,15 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.FiltersSeqTotalize
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ObligationsTyped
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypedOverStatePhases
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypedOverStateLate
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.StandardModelExists
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SeparateVarNamesTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SimplifyTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SSATypingProgram
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypeCheckTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.EraseAscriptionsTyping
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.Denote.LConstDataProps

@@ -17,7 +17,8 @@ import Strata.Util.ListUtilsProps
 
 `findUniqueFast_not_mem` and `findUniqueSlow_not_mem` prove that both the
 fast and slow paths return a name not in `usedNames`.  `findUnique_not_mem`
-combines them into a single correctness theorem for `findUnique`.
+combines them into a single correctness theorem for `findUnique`, with
+`disambiguate_injective` (`disambiguate` is injective in its suffix).
 
 `freshNameBy_not_taken` proves that `freshNameBy` returns a name `taken` rejects when at most
 `fuel` names are taken, and `freshName_not_mem` that `freshName` returns a name not in `taken`.
@@ -34,11 +35,17 @@ public section
 
 namespace Strata.Name
 
-/-- `disambiguate` is injective in its suffix when the base name is fixed.
-    This follows from `Nat.repr` injectivity, which is not yet available in our
-    Lean toolchain. -/
+/-- `disambiguate` is injective in its suffix when the base name is fixed
+    (`disambiguate_injective`). -/
 def DisambiguateInjective : Prop :=
   ∀ (baseName : String) (m n : Nat), disambiguate baseName m = disambiguate baseName n → m = n
+
+/-- **`disambiguate` is injective in its suffix**, from the injectivity of `toString` on `Nat`
+    (`Nat.toString_injective`). -/
+theorem disambiguate_injective (x : String) (i j : Nat)
+    (h : disambiguate x i = disambiguate x j) : i = j := by
+  simp only [disambiguate, String.append_assoc, String.append_right_inj] at h
+  exact Nat.toString_injective h
 
 /-- When `findUniqueFast` returns `some result`, the result is not in `usedNames`. -/
 theorem findUniqueFast_not_mem (baseName candidate : String) (suffix : Nat)
@@ -79,12 +86,9 @@ theorem findUniqueSlow_not_mem (baseName candidate : String) (suffix : Nat)
         exact ih _ (by omega) _ _ _ h rfl
       · simp at h
 
-/-- The slow path never returns `none` when `remaining` covers `usedSet` and
-    `disambiguate` is injective. The invariant tracks that every member of `usedSet`
+/-- The slow path never returns `none` when `remaining` covers `usedSet`. The invariant tracks that every member of `usedSet`
     is either still in `remaining` or was a previously tried candidate. -/
-private theorem findUniqueSlow_ne_none
-    (h_inj : DisambiguateInjective)
-    (baseName : String) (suffix : Nat)
+private theorem findUniqueSlow_ne_none (baseName : String) (suffix : Nat)
     (usedSet : Std.HashSet String) (remaining : List String)
     (h_covers : ∀ s, s ∈ usedSet → s ∈ remaining ∨
       ∃ k, k < suffix ∧ s = disambiguate baseName k) :
@@ -102,7 +106,7 @@ private theorem findUniqueSlow_ne_none
       have h_in_rem : disambiguate baseName suffix ∈ remaining := by
         rcases h_covers _ h_in_set with h | ⟨k, hk, heq⟩
         · exact h
-        · exact absurd (h_inj _ _ _ heq) (by omega)
+        · exact absurd (disambiguate_injective _ _ _ heq) (by omega)
       split
       · have h_len : (remaining.erase (disambiguate baseName suffix)).length <
             remaining.length := by grind
@@ -116,10 +120,8 @@ private theorem findUniqueSlow_ne_none
         · exact Or.inr ⟨k, by omega, heq⟩
       · exact absurd (List.contains_iff_mem.mpr h_in_rem) ‹_›
 
-/-- `findUnique` returns a name not in `usedNames`, given that `disambiguate` is
-    injective in its suffix argument. -/
-theorem findUnique_not_mem (h_inj : DisambiguateInjective)
-    (baseName : String) (startSuffix : Nat)
+/-- `findUnique` returns a name not in `usedNames`. -/
+theorem findUnique_not_mem (baseName : String) (startSuffix : Nat)
     (usedNames : Std.HashSet String) :
     findUnique baseName startSuffix usedNames ∉ usedNames := by
   unfold findUnique
@@ -131,7 +133,7 @@ theorem findUnique_not_mem (h_inj : DisambiguateInjective)
     · next hslow => exact findUniqueSlow_not_mem _ _ _ _ _ _ hslow
     · next hslow =>
       exfalso
-      exact findUniqueSlow_ne_none h_inj baseName (startSuffix + 1000000) usedNames
+      exact findUniqueSlow_ne_none baseName (startSuffix + 1000000) usedNames
         usedNames.toList (fun s hs => Or.inl (Std.HashSet.mem_toList.mpr hs)) hslow
 
 /-- Suffixing `base` with `_` and a number gives distinct names for distinct numbers. -/

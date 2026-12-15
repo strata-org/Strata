@@ -858,23 +858,25 @@ theorem Step.denote_preserved
     (fun x e ty hx hty => hEnv vt x e ty hx hty) hOps hOps₂ hFwf hcwf hConstrIC htfwf hEnvLC hEnvTy
     hAnnot
 
-/-- A single step preserves well-typedness.
-
-Assumptions:
-- `hFwt`: factory function bodies are well-typed.
-- `hFeval`: factory concrete evaluators produce well-typed results.
-- `hOps`: every op referenced in `e₁` has a corresponding factory entry.
-- `hFwf`: the factory is well-formed (arities, types match declarations).
-- `hEnvLC`: environment values are locally closed.
-- `hEnvTy`: environment values are well-typed (type map, consistency, coverage).
-- `hAnnot`: free variable annotations in `e₁` match `hEnvTy.tyMap`. -/
-theorem Step.type_preserved
+/-- A single step preserves well-typedness, when the factory's function bodies are well-typed
+(`hFwt`) and every concrete evaluator, called at an instance of its function's type on
+`OpsConsistent` arguments well-typed at the instantiated input types, returns a result
+well-typed at the instantiated output type (`hFeval`). The expression is `OpsConsistent`
+(`hOps`), the environment's values are locally closed (`hEnvLC`) and typed by a type map
+(`hEnvTy`), and the free-variable annotations of the expression agree with that map (`hAnnot`). -/
+theorem Step.type_preservedWith
     {F : @Factory T} {env : Env T}
     {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (hFwt : Factory.WellTyped F)
-    (hFeval : Factory.EvalWellTyped F)
+    (hFeval : ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
+      ∀ (md : T.Metadata) (args : List (LExpr T.mono)) (result : LExpr T.mono) (tySubst : Subst),
+        ceval md (some ((F[f]).instTy tySubst)) args = some result →
+        (∀ a ∈ args, OpsConsistent F a) →
+        List.Rel₂ (LExpr.HasTypeA []) args
+          ((F[f]).inputs.map Prod.snd |>.map (LMonoTy.subst tySubst)) →
+        LExpr.HasTypeA [] result (LMonoTy.subst tySubst (F[f]).output))
     (hOps : OpsConsistent F e₁)
     (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
@@ -1024,10 +1026,10 @@ theorem Step.type_preserved
     rw [h_callee_eq] at h_callee_op; cases h_callee_op
     have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
     have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
-    -- Apply EvalWellTyped
     rw [h_callee_eq, hty_op] at hresult
     subst h_fn_eq
-    exact hFeval name.name h_fn_mem denotefn heval _ args e' tySubst hresult.symm h_args
+    exact hFeval name.name h_fn_mem denotefn heval _ args e' tySubst hresult.symm
+      (OpsConsistent_callOfLFunc_args hOps hcall) h_args
   | abs_subst_fvars body x hfv =>
     cases h₁ with
     | abs h_body =>
@@ -1046,6 +1048,33 @@ theorem Step.type_preserved
       exact LExpr.HasTypeA.quant
         (substFvarsFromEnv_type_preserved h_tr hEnvLC hEnvTy h_annot_tr)
         h_body
+
+/-- A single step preserves well-typedness.
+
+Assumptions:
+- `hFwt`: factory function bodies are well-typed.
+- `hFeval`: factory concrete evaluators produce well-typed results.
+- `hOps`: every op referenced in `e₁` has a corresponding factory entry.
+- `hFwf`: the factory is well-formed (arities, types match declarations).
+- `hEnvLC`: environment values are locally closed.
+- `hEnvTy`: environment values are well-typed (type map, consistency, coverage).
+- `hAnnot`: free variable annotations in `e₁` match `hEnvTy.tyMap`. -/
+theorem Step.type_preserved
+    {F : @Factory T} {env : Env T}
+    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    (hstep : Step F env e₁ e₂)
+    (h₁ : LExpr.HasTypeA [] e₁ τ)
+    (hFwt : Factory.WellTyped F)
+    (hFeval : Factory.EvalWellTyped F)
+    (hOps : OpsConsistent F e₁)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvTy : Env.Typed env)
+    (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
+    : LExpr.HasTypeA [] e₂ τ :=
+  Step.type_preservedWith hstep h₁ hFwt
+    (fun f hf ceval hc md args result tySubst hr _ hargs =>
+      hFeval f hf ceval hc md args result tySubst hr hargs)
+    hOps hEnvLC hEnvTy hAnnot
 
 omit [Inhabited T.mono.base.IDMeta] [DecidableEq T.IDMeta] in
 /-- `substFvarsFromEnv` preserves `fvars_annotated_by`, provided all environment
@@ -1116,17 +1145,20 @@ private theorem substFvarsFromEnv_OpsConsistent
     exact ⟨ih1 hOps.1, ih2 hOps.2⟩
 
 /-- A single step preserves `OpsConsistent`, when function bodies are `OpsConsistent` at the
-type substitutions inlining computes (`Factory.BodyOpsConsistentOn`) and the factory's concrete
-evaluators return `OpsConsistent` results on `OpsConsistent` arguments
-(`Factory.EvalOpsConsistentOn`). -/
-theorem Step.OpsConsistent_preservedOn
+type substitutions inlining computes (`Factory.BodyOpsConsistentOn`) and every evaluation of a
+call the step rule `eval_fn` performs keeps `OpsConsistent` (`hFEvalOps`): for an
+`OpsConsistent` call `e` of `fn` with callee `callee` and arguments `args`, a result `e'` of
+`fn`'s concrete evaluator at `callee`'s operator type is `OpsConsistent`. -/
+theorem Step.OpsConsistent_preservedWith
     {F : @Factory T} {env : Env T}
     {e₁ e₂ : LExpr T.mono}
     (hstep : Step F env e₁ e₂)
     (hOps : OpsConsistent F e₁)
     (hEnvOps : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → OpsConsistent F e)
     (hFBodyOps : Factory.BodyOpsConsistentOn F)
-    (hFEvalOps : Factory.EvalOpsConsistentOn F)
+    (hFEvalOps : ∀ (e callee e' : LExpr T.mono) args fn ceval (md : T.Metadata),
+      F.callOfLFunc e = some (callee, args, fn) → fn.concreteEval = some ceval →
+      some e' = ceval md callee.opTy? args → OpsConsistent F e → OpsConsistent F e')
     : OpsConsistent F e₂ := by
   induction hstep with
   | expand_fvar x e henv => exact OpsConsistent_replaceMetadata1 _ (hEnvOps x e henv)
@@ -1178,18 +1210,34 @@ theorem Step.OpsConsistent_preservedOn
       exact h_args_ops v h_in_args
     exact OpsConsistent_substFvarsLifting h_body_ops h_sm_ops
   | eval_fn e callee e' args fn denotefn hcall heval hresult =>
-    obtain ⟨_, name, _, _, h_get⟩ := Factory.callOfLFunc_getElem? hcall
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
-    have h_eval_eq : (F[name.name]).concreteEval = some denotefn := by rw [h_fn_eq]; exact heval
-    exact hFEvalOps name.name h_fn_mem denotefn _ _ args e' h_eval_eq hresult
-      (OpsConsistent_callOfLFunc_args hOps hcall)
+    exact hFEvalOps e callee e' args fn denotefn _ hcall heval hresult hOps
   | abs_subst_fvars body x hfv =>
     exact substFvarsFromEnv_OpsConsistent hOps hEnvOps
   | quant_subst_fvars_body tr body x hfv =>
     exact ⟨hOps.1, substFvarsFromEnv_OpsConsistent hOps.2 hEnvOps⟩
   | quant_subst_fvars_trigger tr body x hfv =>
     exact ⟨substFvarsFromEnv_OpsConsistent hOps.1 hEnvOps, hOps.2⟩
+
+/-- A single step preserves `OpsConsistent`, when function bodies are `OpsConsistent` at the
+type substitutions inlining computes (`Factory.BodyOpsConsistentOn`) and the factory's concrete
+evaluators return `OpsConsistent` results on `OpsConsistent` arguments
+(`Factory.EvalOpsConsistentOn`). -/
+theorem Step.OpsConsistent_preservedOn
+    {F : @Factory T} {env : Env T}
+    {e₁ e₂ : LExpr T.mono}
+    (hstep : Step F env e₁ e₂)
+    (hOps : OpsConsistent F e₁)
+    (hEnvOps : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → OpsConsistent F e)
+    (hFBodyOps : Factory.BodyOpsConsistentOn F)
+    (hFEvalOps : Factory.EvalOpsConsistentOn F)
+    : OpsConsistent F e₂ :=
+  Step.OpsConsistent_preservedWith hstep hOps hEnvOps hFBodyOps
+    fun _ _ e' args fn ceval _ hcall heval hresult hOpsE => by
+      obtain ⟨_, name, _, _, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+      have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
+      have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+      exact hFEvalOps name.name h_fn_mem ceval _ _ args e' (h_fn_eq ▸ heval) hresult
+        (OpsConsistent_callOfLFunc_args hOpsE hcall)
 
 /-- A single step preserves `OpsConsistent`. -/
 theorem Step.OpsConsistent_preserved

@@ -27,12 +27,10 @@ Generated names:
 namespace Lambda
 open Strata
 
-/-- `NameSupply.fresh` returns a name not in use, given that `disambiguate` is injective in
-    its suffix. -/
-theorem NameSupply.fresh_not_mem (h_inj : Strata.Name.DisambiguateInjective)
-    (x : String) (s : NameSupply) : (s.fresh x).1 ∉ s.usedNames := by
+/-- `NameSupply.fresh` returns a name not in use. -/
+theorem NameSupply.fresh_not_mem (x : String) (s : NameSupply) : (s.fresh x).1 ∉ s.usedNames := by
   simp only [NameSupply.fresh]
-  exact Strata.Name.findUnique_not_mem h_inj _ _ _
+  exact Strata.Name.findUnique_not_mem _ _ _
 
 /-- After `NameSupply.fresh`, the name it returns is in use. -/
 theorem NameSupply.fresh_mem (x : String) (s : NameSupply) :
