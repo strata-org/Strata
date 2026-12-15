@@ -488,7 +488,7 @@ partial def translateLMonoTy (bindings : TransBindings) (arg : Arg) :
   | .ident _ q`Core.smtString #[] => pure .string
   | .ident _ i argst =>
       let argst' ← translateLMonoTys bindings (argst.map ArgF.type)
-      pure <| (.tcons i.name argst'.toList.reverse)
+      pure <| (.tcons i.name argst'.toList)
   | .fvar _ i argst =>
     assert! i < bindings.freeVars.size
     let decl := bindings.freeVars[i]!
@@ -527,7 +527,7 @@ partial def translateLMonoTy (bindings : TransBindings) (arg : Arg) :
       let argst' ← translateLMonoTys bindings (argst.map ArgF.type)
       match ty_core with
       -- (TODO) Is ignoring the args of `.tcons` safe here?
-      | .tcons name _ => return (.tcons name argst'.toList.reverse)
+      | .tcons name _ => return (.tcons name argst'.toList)
       | _ => TransM.error s!"translateLMonoTy not yet implemented {repr tp}"
   | .bvar _ i =>
     assert! i < bindings.boundTypeVars.size
