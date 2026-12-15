@@ -106,7 +106,8 @@ private theorem typeOldSnapshots_of_rhsTyped {Γ : VarTyping Expression} :
     · rename_i hcm
       cases hcm
       obtain ⟨_, -, -, ha, -⟩ := hc
-      obtain ⟨_, h, -⟩ := ha _ none (List.mem_singleton_self _)
+      obtain ⟨_, h, -⟩ := ha _ none (by
+        rw [Lambda.LExpr.freeVars_read_identifier]; exact List.mem_singleton_self _)
       cases h
     · rfl
 
@@ -114,7 +115,7 @@ private theorem typeOldSnapshots_of_rhsTyped {Γ : VarTyping Expression} :
 private theorem typeOldSnapshots_oldInits (h : Procedure.Header) :
     typeOldSnapshots (ProcBodyVerify.oldInits h) = h.getInoutParams.toList.map fun q =>
       Statement.init (CoreIdent.mkOld q.1.name) (LTy.forAll [] q.2)
-        (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[] := by
+        (.det (LExpr.read (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[] := by
   simp only [typeOldSnapshots, ProcBodyVerify.oldInits, List.map_map, Function.comp_def]
   exact List.map_congr_left fun q _ => by simp [Command.typeOldSnapshot]
 
@@ -147,7 +148,7 @@ private theorem wt_snapshots {Γ : VarTyping Expression} {G : List (CoreIdent ×
       ∀ q' ∈ G, CoreIdent.mkOld q'.1.name ≠ q.1)
     (hr : WT (extAll Γ (G.map fun q => (CoreIdent.mkOld q.1.name, q.2))) rest) :
     WT Γ (G.map (fun q => Statement.init (CoreIdent.mkOld q.1.name) (LTy.forAll [] q.2)
-      (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[]) ++
+      (.det (LExpr.read (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[]) ++
       rest) := by
   induction G generalizing Γ with
   | nil => exact hr
@@ -158,13 +159,18 @@ private theorem wt_snapshots {Γ : VarTyping Expression} {G : List (CoreIdent ×
       refine ⟨hg', ?_, fun q'' h'' => hn q'' (List.mem_cons_of_mem _ h'')⟩
       rw [VarTyping.extend_singleton]
       simp [Ne.symm (hn q List.mem_cons_self), hq']) hr
-    refine ⟨⟨⟨q.2, rfl, hg, fun x τ? hx => ⟨q.2, ?_, hg⟩, .fvar⟩, ih.1⟩, ⟨trivial, ih.2.1⟩,
+    refine ⟨⟨⟨q.2, rfl, hg, fun x τ? hx => ⟨q.2, ?_, hg⟩, .read (fun c hc => by simp at hc)⟩, ih.1⟩, ⟨trivial, ih.2.1⟩,
       ⟨fun x ty hx => ?_, ih.2.2.1⟩,
       ⟨⟨fun _ => trivial, fun _ => ⟨q.2, rfl, hg⟩⟩, ih.2.2.2⟩⟩
-    · simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    · simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
       exact hx.2
-    · change (x, ty) ∈ [(q.1, LTy.forAll [] q.2)] at hx
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.1 hx)
+    · simp only [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
+        ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars,
+        LExpr.freeVars_read, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+        List.map_nil, LocShape.children_identifier, List.flatMap_nil, List.append_nil,
+        Option.map_some, Option.some.injEq, List.filterMap_cons_some, List.filterMap_nil,
+        List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+      obtain ⟨rfl, rfl⟩ := hx
       exact hq
 
 /-- A well-typed statement declares in its scope only names in scope at its end. -/

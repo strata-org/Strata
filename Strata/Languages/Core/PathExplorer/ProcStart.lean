@@ -200,7 +200,9 @@ private theorem procStartStore_typed {q : Procedure}
       split at hz
       · rename_i hzy
         cases hz
-        exact ⟨y, hfs y List.mem_cons_self, hzy, by rw [mkSym_eq]; exact .fvar⟩
+        exact ⟨y, hfs y List.mem_cons_self, hzy, by
+          rw [mkSym_eq]
+          exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)⟩
       · exact h z v hz
   have h1 := hf (procFormals q) (fun _ h => h) (IStore.ofStore (fun _ => none)) 0
     (fun _ _ h => by rw [IStore.get_ofStore] at h; cases h)
@@ -409,7 +411,7 @@ private theorem entry_listTy {q : Procedure} (hwf : ProcFormalsOK q)
       exact ⟨tx, rfl, (hlk _ hxf).1⟩
     · have hd : Stmt.typedDefinedVars (P := Expression) (C := Command)
           (Statement.init (CoreIdent.mkOld x.name) (Lambda.LTy.forAll [] tx)
-            (.det (Lambda.LExpr.fvar (ExprSourceLoc.synthesized "transform") x none)) #[]) =
+            (.det (Lambda.LExpr.read (ExprSourceLoc.synthesized "transform") x none)) #[]) =
           [(CoreIdent.mkOld x.name, Lambda.LTy.forAll [] tx)] := rfl
       rw [hd, List.mem_singleton, Prod.mk.injEq] at hm
       obtain ⟨rfl, rfl⟩ := hm

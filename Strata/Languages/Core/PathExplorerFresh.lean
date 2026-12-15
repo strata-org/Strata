@@ -134,7 +134,7 @@ private theorem symsBelow_iff_getVars {pre : String} {n : Nat} {e : Expression.E
 theorem symsBelow_mkSym (pre : String) {k n : Nat} (ty : LMonoTy) (name : String)
     (hk : k < n) : SymsBelow pre n (mkSym pre k ty name) := by
   intro p hp
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp
   subst hp
   exact ⟨k, hk, name, rfl⟩
 
@@ -375,7 +375,8 @@ private theorem fr_forM {α : Type} {Pre : Nat → Prop} (f : α → ForkM PUnit
 private theorem symsBelow_negate {pre : String} {n : Nat} {g : Expression.Expr}
     (h : SymsBelow pre n g) : SymsBelow pre n (negate g) := by
   intro p hp
-  simp only [negate, LExpr.freeVars, Core.false, Core.true, List.append_nil] at hp
+  simp only [negate, Core.false, Core.true, LExpr.boolConst, LExpr.freeVars_ite,
+    LExpr.freeVars_const, List.append_nil] at hp
   exact h p hp
 
 /-- An `if` mentions only symbols below `n` when its parts do. -/
@@ -392,7 +393,7 @@ private theorem symsBelow_ite {pre : String} {n : Nat} {m : ExpressionMetadata}
 /-- `true` mentions no symbol. -/
 private theorem symsBelow_true {pre : String} {n : Nat} : SymsBelow pre n Core.true := by
   intro p hp
-  simp [LExpr.freeVars] at hp
+  simp [Core.true, LExpr.boolConst] at hp
 
 /-- `choose` gives the symbol at the counter and moves the counter past it. -/
 private theorem fr_choose {Pre : Nat → Prop} (hPre : MonoN Pre) (name : String)
@@ -455,21 +456,21 @@ private theorem Replaced.symsBelow {pre : String} {n : Nat} {defs : List Def}
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iha (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
+    · exact iha (fun q hq => he q (by simp [hq])) p hp
   | ite _ _ _ ihc iht ihf =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with (hp | hp) | hp
-    · exact ihc (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iht (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihc (fun q hq => he q (by simp [hq])) p hp
+    · exact iht (fun q hq => he q (by simp [hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
   | eq _ _ ihx ihy =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihx (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihy (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihx (fun q hq => he q (by simp [hq])) p hp
+    · exact ihy (fun q hq => he q (by simp [hq])) p hp
 
 /-- The rewrite over a path's named values (`Memo.rewrite`) keeps a term below the counter. -/
 private theorem PathBelow.rewrite {pre : String} {n : Nat} {st : PathState}
@@ -1811,7 +1812,8 @@ private theorem posts_noSym {pre : String} {p : Procedure}
   intro c hc
   obtain ⟨⟨l, ch⟩, hx, rfl⟩ := List.mem_map.1 hc
   cases h : ch.attr with
-  | Free => simp only [h]; rfl
+  | Free =>
+    simp [h, cmdNoSym, exprNoSym, HasPassiveCmds.assume, HasBool.tt, Core.true, LExpr.boolConst]
   | Default => simp only [h]; exact hpost _ hx
 
 /-- No formal of `p`, nor its `old` name, is a symbol of its run. -/
@@ -1847,7 +1849,8 @@ private theorem wrapCFG_noSym {pre : String} {g : Core.DetCFG} {pres posts : Lis
     (hg : CFGNoSym pre g) (hpres : ∀ c ∈ pres, cmdNoSym pre c = true)
     (hposts : ∀ c ∈ posts, cmdNoSym pre c = true) : CFGNoSym pre (wrapCFG g pres posts) := by
   have hgoto : ∀ (l : String) (md : MetaData Expression),
-      transferNoSym pre (TransferCmd.jump (P := Expression) l md) = true := fun _ _ => rfl
+      transferNoSym pre (TransferCmd.jump (P := Expression) l md) = true := fun _ _ => by
+    simp [transferNoSym, TransferCmd.jump, exprNoSym, HasBool.tt, Core.true, LExpr.boolConst]
   intro lb hlb
   unfold wrapCFG at hlb
   simp only [List.cons_append, List.mem_cons, List.mem_append, List.mem_map,

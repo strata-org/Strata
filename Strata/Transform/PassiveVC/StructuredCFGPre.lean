@@ -121,7 +121,7 @@ private theorem freeVars_cmd_cons (c : Cmd Core.Expression)
   | set x e md =>
     cases e <;> simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, Cmd.getVars,
       Cmd.modifiedVars, ExprOrNondet.getVars, Cmd.definedVars, List.mem_append, List.mem_cons,
-      List.nil_append, List.not_mem_nil,
+      List.nil_append, List.not_mem_nil, Core.Expression.locUses_eq, Core.Expression.locVars_eq, List.singleton_append,
       exprFV, Strata.Util.OrderedSet.mem_eraseDups] <;> grind
   | assert l e md | assume l e md | cover l e md =>
     simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, Cmd.getVars,
@@ -600,8 +600,8 @@ private theorem bracket_rw {p : Procedure} {body : Statements} {o : Bool}
     · rcases bracket_transfer lb hlb' with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
         rw [ht] at hxg
       · exact (hlb lb' hlb').2.1 x hxg
-      · cases hxg
-      · cases hxg
+      · simp [TransferCmd.guardFvars, ExprOrNondet.getVars] at hxg
+      · simp [TransferCmd.guardFvars] at hxg
     · rcases bracket_md lb hlb' with ⟨lb', hlb', hm⟩ | hm
       · rw [hm, (hlb lb' hlb').2.2] at he
         simp [MetaData.loopInvariantValues, MetaData.empty] at he

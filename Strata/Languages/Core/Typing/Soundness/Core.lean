@@ -237,7 +237,7 @@ private theorem default_dealias_FindEq :
 private theorem addFactoryFunction_of_tryPush {C : Expression.TyContext}
     {f : LFunc CoreLParams} {F : Lambda.Factory CoreLParams}
     (h : C.functions.tryPush f = .ok F) : C.addFactoryFunction f = { C with functions := F } := by
-  unfold Lambda.Factory.tryPush at h
+  unfold Lambda.FactoryG.tryPush at h
   unfold LContext.addFactoryFunction
   split at h
   · nomatch h
@@ -430,10 +430,10 @@ private theorem checkThenAddIn_init_sound (base : Lambda.Factory CoreLParams)
     intro C scope func F' renamed f' ⟨F, hC, hWF, hKn⟩ htc hpush
     subst hC
     refine ⟨F', rfl, ⟨fun lf hlf => ?_⟩, hKn.1, fun lf hlf => ?_⟩
-    · rcases Lambda.Factory.mem_tryPush hpush lf hlf with hold | rfl
+    · rcases Lambda.FactoryG.mem_tryPush hpush lf hlf with hold | rfl
       · exact hWF.lfuncs_wf lf hold
       · exact lfuncSigWF_typeCheckIn _ _ func renamed f' htc
-    · rcases Lambda.Factory.mem_tryPush hpush lf hlf with hold | rfl
+    · rcases Lambda.FactoryG.mem_tryPush hpush lf hlf with hold | rfl
       · exact hKn.2 lf hold
       · have hknown := Function.typeCheckIn_declaredSigKnown_of_aliases_nil _ _ _ _ htc rfl
         exact hknown
@@ -602,9 +602,9 @@ The output typing theorems assume `Program.CFGAnalysesCorrect` of the input. -/
 
 /-- With no extra functions, the check-then-add fold returns the context it starts from. -/
 private theorem checkThenAdd_default (C : Expression.TyContext) (Env : Expression.TyEnv) :
-    Factory.checkThenAdd C Env (Lambda.Factory.default : Lambda.Factory CoreLParams).toArray
+    Factory.checkThenAdd C Env (Lambda.FactoryG.default : Lambda.Factory CoreLParams).toArray
       = .ok C := by
-  rw [show (Lambda.Factory.default : Lambda.Factory CoreLParams).toArray = #[] from rfl]
+  rw [show (Lambda.FactoryG.default : Lambda.Factory CoreLParams).toArray = #[] from rfl]
   rfl
 
 /-- Input soundness: a program `Core.typeCheck` accepts satisfies the typechecker spec
@@ -614,7 +614,7 @@ theorem typeCheck_sound
     (h : Core.typeCheck options program = .ok program') :
     ProgramHasType initTyContext (Lambda.TEnv.default (IDMeta := Unit)).context program := by
   obtain ⟨C, hC, hprog, -⟩ :=
-    typeCheck_sound_extraFunctions options program program' none Lambda.Factory.default h
+    typeCheck_sound_extraFunctions options program program' none Lambda.FactoryG.default h
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
 
@@ -631,7 +631,7 @@ theorem typeCheck_sound_output
     ProgramNamesWF initTyContext program' := by
   obtain ⟨C, hC, -, hprog, -⟩ :=
     typeCheck_sound_output_extraFunctions options program program' none
-      Lambda.Factory.default h hana
+      Lambda.FactoryG.default h hana
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
 

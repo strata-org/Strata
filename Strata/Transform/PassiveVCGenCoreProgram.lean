@@ -130,7 +130,7 @@ abbrev Renames := Std.HashMap String (Expression.Ident × Option Lambda.LMonoTy)
 def Renames.expr (env : Renames) (e : Expression.Expr) : Expression.Expr :=
   if env.isEmpty then e else
   Lambda.LExpr.substFvarsBy e fun x =>
-    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.fvar passiveVCLoc x' ty
+    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.read passiveVCLoc x' ty
 
 /-- A written variable of `env`, renamed. -/
 def Renames.ident (env : Renames) (x : Expression.Ident) : Expression.Ident :=

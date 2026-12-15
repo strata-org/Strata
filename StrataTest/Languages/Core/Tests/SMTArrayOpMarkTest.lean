@@ -33,7 +33,7 @@ private def toCore (p : StrataDDM.Program) : Core.Program :=
     obligation's label and outcome, and the text of all queries, concatenated; or the error the
     verifier reports. -/
 private def verifyWithQueries (p : Core.Program) (options : Core.VerifyOptions)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     IO (Except String (List (String × String) × String)) :=
   IO.FS.withTempDir fun dir => do
     let options := { options with vcDirectory := some dir }
@@ -76,17 +76,17 @@ private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 private def setIntTy : LMonoTy := Core.setTy .int
 
 /-- `op(s, x)` for a set operation `op` of type `Set int → int → ty`. -/
-private def setOpApp (op : String) (ty : LMonoTy) : LExpr Core.CoreLParams.mono :=
+private def setOpApp (op : String) (ty : LMonoTy) : Core.CoreExpr :=
   .app testLoc (.app testLoc (.op testLoc ⟨op, ()⟩ (.some (.arrow setIntTy (.arrow .int ty))))
-    (.fvar testLoc ⟨"s", ()⟩ (.some setIntTy)))
-    (.fvar testLoc ⟨"x", ()⟩ (.some .int))
+    (.read testLoc ⟨"s", ()⟩ (.some setIntTy)))
+    (.read testLoc ⟨"x", ()⟩ (.some .int))
 
 /-- `Set.contains(op(s, x), x)`. -/
-private def containsAfter (op : String) : LExpr Core.CoreLParams.mono :=
+private def containsAfter (op : String) : Core.CoreExpr :=
   .app testLoc (.app testLoc
     (.op testLoc ⟨"Set.contains", ()⟩ (.some (.arrow setIntTy (.arrow .int .bool))))
     (setOpApp op setIntTy))
-    (.fvar testLoc ⟨"x", ()⟩ (.some .int))
+    (.read testLoc ⟨"x", ()⟩ (.some .int))
 
 private def arrayCtx : Core.SMT.Context := { Core.SMT.Context.default with useArrayTheory := true }
 
@@ -114,11 +114,11 @@ info: "; s\n(declare-const s (Array Int Bool))\n; x\n(declare-const x Int)\n(ass
 /-- The mark, not the name, decides: a function named `Set.insert` that is not marked (here,
     Core's `Set.insert` with its mark removed) is declared, even under the array theory. -/
 private def unmarkedFactory : @Lambda.Factory Core.CoreLParams :=
-  Lambda.Factory.ofArray (Core.Factory.toArray.map fun f =>
+  Lambda.FactoryG.ofArray (Core.Factory.toArray.map fun f =>
     { f with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks f.attr })
 
 /-- Whether the encoding of `e` with `factory` under the array theory declares `name`. -/
-private def declares (factory : @Lambda.Factory Core.CoreLParams) (e : LExpr Core.CoreLParams.mono)
+private def declares (factory : @Lambda.Factory Core.CoreLParams) (e : Core.CoreExpr)
     (name : String) : IO Bool := do
   let out ← toSMTCommandsWithAssert e (ctx := arrayCtx) (factory := factory)
   return mentions out s!"(declare-fun {name} "
@@ -136,31 +136,31 @@ factory as with the factory without the marks. -/
 
 /-- `e` evaluated with `factory`. -/
 private def evalWith (factory : @Lambda.Factory Core.CoreLParams)
-    (e : LExpr Core.CoreLParams.mono) : String :=
-  toString (Std.format (LExpr.eval 100 factory default e).1)
+    (e : Core.CoreExpr) : String :=
+  toString (Std.format (LExpr.eval 100 factory (default : Lambda.Env CoreLParams) e).1)
 
 /-- `m[1 := 5][1]` on a map literal, and `Set.contains(Set.remove(Set.insert(s, x), x), x)`. -/
-private def evalSamples : List (LExpr Core.CoreLParams.mono) :=
+private def evalSamples : List (Core.CoreExpr) :=
   let mapTy := Core.mapTy .int .int
-  let lit : LExpr Core.CoreLParams.mono :=
+  let lit : Core.CoreExpr :=
     .const testLoc (.mapConst .int .int (.intConst 0) #[(.intConst 2, .intConst 3)])
-  let upd : LExpr Core.CoreLParams.mono :=
+  let upd : Core.CoreExpr :=
     .app testLoc (.app testLoc (.app testLoc
       (.op testLoc ⟨"update", ()⟩ (.some (.arrow mapTy (.arrow .int (.arrow .int mapTy))))) lit)
       (.intConst testLoc 1)) (.intConst testLoc 5)
-  let sel : LExpr Core.CoreLParams.mono :=
+  let sel : Core.CoreExpr :=
     .app testLoc (.app testLoc
       (.op testLoc ⟨"select", ()⟩ (.some (.arrow mapTy (.arrow .int .int)))) upd)
       (.intConst testLoc 1)
   let ins := setOpApp "Set.insert" setIntTy
-  let rem : LExpr Core.CoreLParams.mono :=
+  let rem : Core.CoreExpr :=
     .app testLoc (.app testLoc
       (.op testLoc ⟨"Set.remove", ()⟩ (.some (.arrow setIntTy (.arrow .int setIntTy)))) ins)
-      (.fvar testLoc ⟨"x", ()⟩ (.some .int))
-  let mem : LExpr Core.CoreLParams.mono :=
+      (.read testLoc ⟨"x", ()⟩ (.some .int))
+  let mem : Core.CoreExpr :=
     .app testLoc (.app testLoc
       (.op testLoc ⟨"Set.contains", ()⟩ (.some (.arrow setIntTy (.arrow .int .bool)))) rem)
-      (.fvar testLoc ⟨"x", ()⟩ (.some .int))
+      (.read testLoc ⟨"x", ()⟩ (.some .int))
   [sel, mem]
 
 /-- info: [5, Set.contains(Set.remove(Set.insert(s, x), x), x)] -/
@@ -217,7 +217,7 @@ spec {
 /-- Verify `p` with `options`, keeping the SMT queries, then print each verdict, which map and
     set operations the queries declare, and whether they use `select` and `store`. -/
 private def runQueries (p : Core.Program) (options : Core.VerifyOptions)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) : IO Unit := do
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) : IO Unit := do
   match ← verifyWithQueries p options moreFns with
   | .error e => IO.println s!"verify error: {e}"
   | .ok (rs, queries) =>
@@ -323,7 +323,7 @@ private def callerMarked : Core.Program × Lambda.Factory Core.CoreLParams :=
         Lambda.LFunc Core.CoreLParams)
     | _ => none
   ({ decls := p.decls.filter fun | .func _ _ => false | _ => true },
-   Lambda.Factory.ofArray fs.toArray)
+   Lambda.FactoryG.ofArray fs.toArray)
 
 /--
 info: ownDefinition: ✅ pass

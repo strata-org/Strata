@@ -89,14 +89,14 @@ private def FormulaLeaves (fs : List Function) (f : Function) (e : Expression.Ex
 /-- The free variables of an expression are collected from its leaves. -/
 private theorem collectsLeaves_freeVars :
     LExpr.CollectsLeaves (LExpr.freeVars (T := CoreLParams.mono.base) (GenericTy := LMonoTy)) :=
-  ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
-    fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩
+  ⟨fun _ _ => by simp, fun _ _ _ _ => by simp, fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
+    fun _ _ _ _ => by simp, fun _ _ _ => by simp, fun _ e => by cases e <;> simp [LExpr.replaceMetadata1]⟩
 
 /-- The annotated operators of an expression are collected from its leaves. -/
 private theorem collectsLeaves_opAnnots :
     LExpr.CollectsLeaves (LExpr.opAnnots (T := CoreLParams.mono)) :=
-  ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
-    fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩
+  ⟨fun _ _ => by simp, fun _ _ _ _ => by simp, fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
+    fun _ _ _ _ => by simp, fun _ _ _ => by simp, fun _ e => by cases e <;> simp [LExpr.replaceMetadata1]⟩
 
 /-- Leaves are kept by an expression whose leaves are among those of another. -/
 private theorem BodyLeaves.mono {fs : List Function} {f : Function} {e e' : Expression.Expr}
@@ -191,8 +191,11 @@ private def CondOK (fs : List Function) (f : Function) (Δ : List LMonoTy) (c : 
 private theorem CondOK.neg {fs : List Function} {f : Function} {Δ : List LMonoTy}
     (hnot : ∀ g ∈ fs, g.name.name ≠ "Bool.Not") {c : Expression.Expr} (h : CondOK fs f Δ c) :
     CondOK fs f Δ (negCond c) := by
-  refine ⟨.app .op h.1, h.2.1, fun q hq => ?_⟩
-  have hq : q ∈ [((⟨"Bool.Not", ()⟩ : CoreIdent), LMonoTy.arrow .bool .bool)] ++ c.opAnnots := hq
+  have hc : negCond c = .app coreLoc (.op (default : ExpressionMetadata)
+      (⟨"Bool.Not", ()⟩ : CoreIdent) (some (LMonoTy.arrow .bool .bool))) c := rfl
+  refine ⟨.app .op h.1, fun p hp => h.2.1 p (by simpa [hc] using hp), fun q hq => ?_⟩
+  have hq : q ∈ [((⟨"Bool.Not", ()⟩ : CoreIdent), LMonoTy.arrow .bool .bool)] ++ c.opAnnots := by
+    simpa [hc] using hq
   rcases List.mem_append.mp hq with hq | hq
   · obtain rfl := List.mem_singleton.mp hq
     exact ⟨fun g hg => absurd (by simpa using List.find?_some hg)
@@ -251,7 +254,7 @@ private theorem operandConds_ok {fs : List Function} {f : Function}
       rcases hr with _ | ⟨hlhs, _ | ⟨hx, _ | _⟩⟩
       have hty := HasTypeA.op_inv_opt hop
       subst hty
-      have hann := (hleaves.2 _ List.mem_cons_self).2 hn
+      have hann := (hleaves.2 _ (by simp only [LExpr.opAnnots_op]; exact List.mem_cons_self)).2 hn
       simp only [LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_nil, LMonoTy.arrow, LMonoTy.tcons.injEq,
         List.cons.injEq, true_and, and_true] at hann
       obtain ⟨rfl, -⟩ := hann
@@ -313,14 +316,14 @@ private theorem at_props {fs : List Function} {f : Function}
     refine ⟨[], rfl, hc, τ, tys, HasTypeA.op_inv_opt hop, hr, (hl.getLFuncCall hc').2, ?_⟩
     have hops := (hl.getLFuncCall hc').1.2
     rw [HasTypeA.op_inv_opt hop] at hops
-    exact (hops (g, _) (by simp [LExpr.opAnnots])).1
+    exact (hops (g, _) (by simp)).1
   | @op _ g _ _ _ =>
     intro Δ τ h hl hc
     have hty := HasTypeA.op_inv_opt h
     refine ⟨[], rfl, hc, τ, [], by rw [LMonoTy.mkArrow'_nil]; exact hty, .nil, nofun, ?_⟩
     rw [hty] at hl
     rw [LMonoTy.mkArrow'_nil]
-    exact (hl.2 (g, τ) (by simp [LExpr.opAnnots])).1
+    exact (hl.2 (g, τ) (by simp)).1
   | fn _ _ _ ih =>
     intro Δ τ h hl hc
     obtain ⟨_, hf, _⟩ := HasTypeA.app_inv h
@@ -419,13 +422,15 @@ private theorem measure_props {C : LContext CoreLParams} {ts : TypeScopes}
     rw [hm] at h
     have hmt := hwt.measureTyped e hm
     cases e with
-    | fvar m id ty =>
+    | read m id ty =>
       simp only at h
       split at h
       · rename_i j hf
         cases h
-        refine ⟨.fvar, fun p hp ann hann => ?_, fun q hq => by simp [LExpr.opAnnots] at hq⟩
-        simp only [LExpr.freeVars, List.mem_singleton] at hp
+        refine ⟨.read (fun c hc => by simp at hc), fun p hp ann hann => ?_, fun q hq => by simp at hq⟩
+        simp only [LExpr.freeVars_read, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+          List.map_nil, LocShape.children_identifier, List.flatMap_nil, List.append_nil, List.mem_cons,
+          List.not_mem_nil, or_false] at hp
         subst hp
         cases hann
         exact formalsScope_find?_of_mem _ hwt.inputsNodup (ListMap.mem_of_findWithIdx? hf)
@@ -458,16 +463,17 @@ private theorem annotAs_of_typed {f : Function} {x : CoreIdent} {τx : LMonoTy}
       AnnotAs x τx e := by
   intro Δ e τ h
   induction h with
-  | @fvar _ _ y ty =>
+  | @read y _ _ ty _ =>
     intro hf
     simp only [AnnotAs]
     intro hy
     subst hy
-    have hty := (hf (y, some ty) (by simp [LExpr.freeVars]) ty rfl).symm.trans hx
+    have hty := (hf (y, some ty) (by simp) ty rfl).symm.trans hx
     simp only [Option.some.injEq, LTy.forAll.injEq, true_and] at hty
     rw [hty]
   | const | op | bvar => intro; simp [AnnotAs]
-  | abs _ ih => exact fun hf => by simp only [AnnotAs]; exact ih hf
+  | abs _ ih =>
+    exact fun hf => by simp only [AnnotAs]; exact ih fun p hp => hf p (by simpa using hp)
   | quant _ _ ih₁ ih₂ | app _ _ ih₁ ih₂ | eq _ _ ih₁ ih₂ =>
     exact fun hf => by
       simp only [AnnotAs]
@@ -490,9 +496,10 @@ private theorem callsAnnotated_of_typed {fs : List Function} :
     intro hf
     simp only [CallsAnnotated]
     intro g hg
-    exact ⟨ty, rfl, hf (o, ty) (by simp [LExpr.opAnnots]) g hg⟩
-  | const | fvar | bvar => intro; simp [CallsAnnotated]
-  | abs _ ih => exact fun hf => by simp only [CallsAnnotated]; exact ih hf
+    exact ⟨ty, rfl, hf (o, ty) (by simp) g hg⟩
+  | const | read | bvar => intro; simp [CallsAnnotated]
+  | abs _ ih =>
+    exact fun hf => by simp only [CallsAnnotated]; exact ih fun q hq => hf q (by simpa using hq)
   | quant _ _ ih₁ ih₂ | app _ _ ih₁ ih₂ | eq _ _ ih₁ ih₂ =>
     exact fun hf => by
       simp only [CallsAnnotated]
@@ -513,14 +520,15 @@ private theorem freeVars_annotated :
       ∀ p ∈ e.freeVars, p.2.isSome := by
   intro Δ e τ h
   induction h <;> intro p hp <;> simp only [LExpr.freeVars, List.mem_append,
-    List.mem_singleton, List.not_mem_nil] at hp <;> grind
+    List.not_mem_nil, LocShape.children_identifier, LocShape.toVar?_identifier] at hp <;> grind
 
 /-- A type substitution keeps the names of the free variables. -/
 private theorem freeVars_applyTypeSubst (S : Subst) (e : Expression.Expr) :
     ∀ p ∈ (e.applyTypeSubst S).freeVars, ∃ ty, (p.1, ty) ∈ e.freeVars := by
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
   induction e <;> intro p hp <;> simp only [LExpr.replaceUserProvidedType, LExpr.freeVars,
-    List.mem_append, List.mem_singleton, List.not_mem_nil] at hp ⊢ <;> grind
+    List.mem_append, List.not_mem_nil, LocShape.children_identifier, LocShape.toVar?_identifier,
+    LocShape.mapChildren_identifier, List.attach_nil, List.flatMap_nil] at hp ⊢ <;> grind
 
 /-- Substituting for every free variable of `e`, at any depth, leaves only free variables of the
     substituted values. -/
@@ -530,35 +538,40 @@ private theorem freeVars_substFvarsLifting_go (sm : Map CoreIdent Expression.Exp
         ∃ k v, Map.find? sm k = some v ∧ p ∈ v.freeVars := by
   intro e
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro d hk p hp
-    simp only [LExpr.substFvarsLifting.go] at hp
+    have := hk (x, ty) (by simp)
+    simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier] at hp
     split at hp
     · rename_i v hv
       rw [collectsLeaves_freeVars.replaceMetadata1, collectsLeaves_freeVars.liftBVars] at hp
       exact ⟨x, v, hv, hp⟩
-    · rename_i hv
-      have := hk (x, ty) (by simp [LExpr.freeVars])
-      simp [hv] at this
-  | const | op | bvar => intro d _ p hp; simp [LExpr.substFvarsLifting.go, LExpr.freeVars] at hp
-  | abs m n ty b ih => intro d hk p hp; exact ih (d + 1) hk p hp
+    · simp_all
+  | const | op | bvar => intro d _ p hp; simp at hp
+  | abs m n ty b ih =>
+    intro d hk p hp
+    simp only [LExpr.substFvarsLifting.go] at hp
+    exact ih (d + 1) (fun q hq => hk q (by simpa using hq)) p (by simpa using hp)
   | quant m k n ty tr b ih₁ ih₂ =>
     intro d hk p hp
-    rcases List.mem_append.mp hp with hp | hp
-    · exact ih₁ (d + 1) (fun q hq => hk q (List.mem_append_left _ hq)) p hp
-    · exact ih₂ (d + 1) (fun q hq => hk q (List.mem_append_right _ hq)) p hp
+    simp only [LExpr.substFvarsLifting_go_quant, LExpr.freeVars_quant, List.mem_append] at hp
+    rcases hp with hp | hp
+    · exact ih₁ (d + 1) (fun q hq => hk q (by simp [hq])) p hp
+    · exact ih₂ (d + 1) (fun q hq => hk q (by simp [hq])) p hp
   | app m a b ih₁ ih₂ | eq m a b ih₁ ih₂ =>
     intro d hk p hp
-    rcases List.mem_append.mp hp with hp | hp
-    · exact ih₁ d (fun q hq => hk q (List.mem_append_left _ hq)) p hp
-    · exact ih₂ d (fun q hq => hk q (List.mem_append_right _ hq)) p hp
+    simp only [LExpr.substFvarsLifting_go_app, LExpr.freeVars_app, List.mem_append,
+      LExpr.substFvarsLifting_go_eq, LExpr.freeVars_eq] at hp
+    rcases hp with hp | hp
+    · exact ih₁ d (fun q hq => hk q (by simp [hq])) p hp
+    · exact ih₂ d (fun q hq => hk q (by simp [hq])) p hp
   | ite m c t e ih₁ ih₂ ih₃ =>
     intro d hk p hp
     simp only [LExpr.substFvarsLifting.go, LExpr.freeVars, List.mem_append] at hp
     rcases hp with (hp | hp) | hp
-    · exact ih₁ d (fun q hq => hk q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ih₂ d (fun q hq => hk q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ih₃ d (fun q hq => hk q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ih₁ d (fun q hq => hk q (by simp [hq])) p hp
+    · exact ih₂ d (fun q hq => hk q (by simp [hq])) p hp
+    · exact ih₃ d (fun q hq => hk q (by simp [hq])) p hp
 
 /-- Substituting for every free variable of `e` leaves only free variables of the values. -/
 private theorem freeVars_substFvarsLifting {e : Expression.Expr} {ks : List CoreIdent}
@@ -590,13 +603,13 @@ private theorem annotatedBy_of_typed {g : Function} (hnd : g.inputs.keys.Nodup) 
       fvars_annotated_by (T := CoreLParams) g.inputs e := by
   intro Δ e τ h
   induction h with
-  | @fvar _ _ y ty =>
+  | @read y _ _ ty _ =>
     intro hf ty' hy
-    have := (hf (y, some ty) (by simp [LExpr.freeVars]) ty rfl).symm.trans
+    have := (hf (y, some ty) (by simp) ty rfl).symm.trans
       (formalsScope_find?_of_mem _ hnd (Map.find?_mem _ _ _ hy))
     simpa using this
   | const | op | bvar => intro; trivial
-  | abs _ ih => exact fun hf => ih hf
+  | abs _ ih => exact fun hf => ih fun p hp => hf p (by simpa using hp)
   | quant _ _ ih₁ ih₂ | app _ _ ih₁ ih₂ | eq _ _ ih₁ ih₂ =>
     exact fun hf => ⟨ih₁ fun p hp => hf p (by grind [LExpr.freeVars]),
       ih₂ fun p hp => hf p (by grind [LExpr.freeVars])⟩
@@ -701,11 +714,12 @@ private theorem good_binop {fs : List Function} {f : Function} {n : String}
     (hla : FormulaLeaves fs f a) (hlb : FormulaLeaves fs f b) :
     Good fs f Δ (.app md (.app md' (.op mo ⟨n, ()⟩ (some (.arrow τ₁ (.arrow τ₂ .bool)))) a) b) := by
   refine ⟨.app (.app .op ha) hb, fun p hp => ?_, fun q hq => ?_⟩
-  · rcases List.mem_append.mp (show p ∈ a.freeVars ++ b.freeVars from hp) with hp | hp
+  · simp only [LExpr.freeVars_app, LExpr.freeVars_op, List.nil_append, List.mem_append] at hp
+    rcases hp with hp | hp
     · exact hla.1 p hp
     · exact hlb.1 p hp
   · have hq : q ∈ [((⟨n, ()⟩ : CoreIdent), LMonoTy.arrow τ₁ (.arrow τ₂ .bool))] ++ a.opAnnots ++
-        b.opAnnots := hq
+        b.opAnnots := by simpa using hq
     simp only [List.mem_append, List.mem_singleton] at hq
     rcases hq with (rfl | hq) | hq
     · exact opMono_of_ne hn _
@@ -816,7 +830,7 @@ theorem termFormula_wellFormed {C : LContext CoreLParams} {ts : TypeScopes}
             (by rw [← heq]; exact List.mem_map_of_mem (f := (·.name.name)) hg')) _⟩
         obtain ⟨hμt, hμl⟩ := measure_props hts hC hsc hwf hμ
         have hzero : FormulaLeaves fs f (LExpr.intConst coreLoc 0 : Expression.Expr) :=
-          ⟨fun _ hp => absurd hp List.not_mem_nil, fun _ hq => absurd hq List.not_mem_nil⟩
+          ⟨fun _ hp => by simp [LExpr.intConst] at hp, fun _ hq => by simp [LExpr.intConst] at hq⟩
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hob
         rcases hob with rfl | rfl
         · exact good_binop (names_ne hcore (by simp)) (.const rfl) hmt hzero hml
@@ -885,7 +899,7 @@ theorem intBlockLemma_obligation_of_wellTyped
 /-- A function name of a context is one of every context extending it. -/
 private theorem ContextExtends.mem {C C' : LContext CoreLParams} (h : ContextExtends C C')
     {nm : String} (hm : nm ∈ C.functions) : nm ∈ C'.functions := by
-  rw [Factory.mem_iff_getElem?_isSome] at hm ⊢
+  rw [FactoryG.mem_iff_getElem?_isSome] at hm ⊢
   obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 hm
   rw [h.functions nm g hg]; rfl
 
@@ -914,12 +928,12 @@ private theorem stub_type {C : LContext CoreLParams} {ts : TypeScopes} {g : Func
     (hwt : FuncWellTyped C ts g) (harrow : C.knownTypes["arrow"]? = some 2) :
     (stubOf g).type = .ok (.forAll g.typeArgs (LMonoTy.mkArrow' g.output g.inputs.values)) := by
   have hok : ∃ ty, (stubOf g).type = .ok ty := by
-    simp only [stubOf, LFunc.type, LFuncDefined.type]
+    simp only [stubOf, LFuncG.type, LFuncDefined.type]
     simp only [hwt.inputsNodup, hwt.typeArgsNodup, decide_true, Bool.not_true, Bool.false_eq_true,
       ite_false]
     split <;> exact ⟨_, rfl⟩
   obtain ⟨ty, hty⟩ := hok
-  rw [hty, LFunc.type_eq_mkArrow' harrow hty ((LMonoTy.knownInstance_iff_wellKinded _ _).2
+  rw [hty, LFuncG.type_eq_mkArrow' harrow hty ((LMonoTy.knownInstance_iff_wellKinded _ _).2
     (hwt.signatureWellKinded _ (List.mem_cons_self ..))), ← ListMap.values_eq_map_snd]
   rfl
 
@@ -964,11 +978,11 @@ private theorem checkThenAdd_contextExtends {C C' : Expression.TyContext}
     refine (checkThenAddIn_ok_inv (ContextExtends C) Env ?_ fns C r.1 _ r.2 (.refl _)
       (scopeTyNameThunk_cover C Env) hin).1
     intro C₁ _ func F _ _ hI _ hpush
-    unfold Factory.tryPush at hpush
+    unfold FactoryG.tryPush at hpush
     split at hpush
     · cases hpush
     · cases hpush
-      exact hI.trans ⟨fun _ _ hg => Factory.push_getElem?_of_mem ‹_› hg, fun _ _ h => h⟩
+      exact hI.trans ⟨fun _ _ hg => FactoryG.push_getElem?_of_mem ‹_› hg, fun _ _ h => h⟩
 
 /-- **A recursive block type checking returns meets the typing premises of
     `intBlockLemma_obligation_of_wellTyped`, and its members' names differ.** When
@@ -998,7 +1012,7 @@ theorem typeCheck_recFuncBlock_premises {options : VerifyOptions} {program progr
   have hmem (n : String) (wf : LFunc CoreLParams) (hwf : Core.Factory[n]? = some wf) :
       n ∈ C₀.functions :=
     ContextExtends.mem (checkThenAdd_contextExtends hC₀) (nm := n) (by
-      rw [Factory.mem_iff_getElem?_isSome]; exact hwf ▸ rfl)
+      rw [FactoryG.mem_iff_getElem?_isSome]; exact hwf ▸ rfl)
   obtain ⟨C, h1, h2, h3, h4⟩ := recFuncBlock_premises (he := he)
     ((checkThenAdd_contextExtends hC₀).knownTypes _ _ initTyContext_arrow_bool.1)
     ⟨(checkThenAdd_contextExtends hC₀).functions _ _ coreFactory_boolAnd,
@@ -1032,7 +1046,7 @@ private theorem getConsts_eraseAscriptions_subset (e : Expression.Expr) :
   | app m f a ihf iha =>
     simp only [LExpr.eraseAscriptions]
     split <;> simp only [LExpr.getConsts] at * <;> grind [List.Subset]
-  | _ => simp_all [LExpr.eraseAscriptions, LExpr.getConsts] <;> grind [List.Subset]
+  | _ => simp_all [LExpr.eraseAscriptions] <;> grind [List.Subset]
 
 /-- Erasing the ascriptions of a well-typed expression keeps it well typed. -/
 theorem exprWellTyped_eraseAscriptions {C : LContext CoreLParams} {ts : TypeScopes}
@@ -1066,23 +1080,23 @@ private theorem funcWellTyped_eraseAscriptions {C : LContext CoreLParams} {ts : 
     obtain ⟨m₀, hm₀, rfl⟩ := Option.map_eq_some_iff.1 hm
     have h₀ := hwt.measureTyped m₀ hm₀
     have h₁ : ExprWellTyped C (funcScopes ts g) m₀.eraseAscriptions .int ∨
-        ∃ mx x ty, m₀ = .fvar mx x ty := by
+        ∃ mx x ty, m₀ = .read mx x ty := by
       cases m₀ <;>
         first | exact .inr ⟨_, _, _, rfl⟩ | exact .inl (exprWellTyped_eraseAscriptions h₀)
     rcases h₁ with h₁ | ⟨mx, x, ty, rfl⟩
     · generalize m₀.eraseAscriptions = m at h₁ ⊢
       cases m with
-      | fvar mx x ty =>
+      | read mx x ty =>
         obtain ⟨hty, hk, hs⟩ := h₁
         cases hty
-        have hf := hs.fvarsDeclared x .int (by simp [LExpr.freeVars])
+        have hf := hs.fvarsDeclared x .int (by simp)
         rw [funcScopes_find? hts] at hf
         have hx : x ∈ g.inputs.keys := Classical.byContradiction fun hx => by
           rw [formalsScope_find?_of_not_mem _ hx] at hf
           cases hf
         obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hx
         obtain ⟨t, ht⟩ := ListMap.toList_getElem?_of_keys hi
-        exact ⟨t, ListMap.find?_of_toList_getElem? hwt.inputsNodup ht, .inl ⟨.fvar, hk, hs⟩⟩
+        exact ⟨t, ListMap.find?_of_toList_getElem? hwt.inputsNodup ht, .inl ⟨.read (fun c hc => by simp at hc), hk, hs⟩⟩
       | _ => exact h₁
     · exact h₀
   preconditionsTyped p hp := by

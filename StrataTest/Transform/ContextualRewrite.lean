@@ -593,7 +593,7 @@ procedure Block()
 
 /-- `p` with the axiom `x == 3` on the free variable `x` declared first. -/
 private def withAxiomOnX (p : Core.Program) : Core.Program :=
-  let x : Core.Expression.Expr := .fvar Core.valueLoc ⟨"x", ()⟩ (some .int)
+  let x : Core.Expression.Expr := .read Core.valueLoc ⟨"x", ()⟩ (some .int)
   let ax : Core.Axiom := { name := "ax", e := .eq Core.valueLoc x (.intConst Core.valueLoc 3) }
   { p with decls := .ax ax .empty :: p.decls }
 
@@ -660,7 +660,7 @@ private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 
 /-- `x` doubled `k` times: `x + x`, then that sum plus itself, and so on, each copy shared. -/
 private def doubled : Nat → Core.Expression.Expr
-  | 0 => .fvar testLoc ⟨"x", ()⟩ none
+  | 0 => .read testLoc ⟨"x", ()⟩ none
   | k + 1 =>
     let r := doubled k
     .app testLoc (.app testLoc Core.intAddOp r) r

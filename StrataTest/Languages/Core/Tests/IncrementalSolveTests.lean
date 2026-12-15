@@ -2686,7 +2686,7 @@ nosuch: wrong 🚨 SMT Solver Crash, lo1 🚨 SMT Solver Crash, hi1 🚨 SMT Sol
     if seen[0]! == seen[1]! then IO.println s!"{head}: {", ".intercalate seen[0]!.toList}"
     else IO.println s!"{head} differs:\n  per-obligation: {seen[0]!}\n  incremental: {seen[1]!}"
 
-private def cParam : Core.Expression.Expr := .fvar Core.coreLoc "c" (some .int)
+private def cParam : Core.Expression.Expr := .read Core.coreLoc "c" (some .int)
 
 /-- `function c() : int`, `axiom [ax]: c() == 5`, and a procedure `P` whose
     parameter `c` is named like the function and which asserts `c == 5` twice,
@@ -3545,9 +3545,9 @@ spec {
 
 /-- The constructors and variables a counterexample value is built from, each with what it was
     read as, since a constructor and a variable of the same name print alike. -/
-private def headsOf : Lambda.LExpr Core.CoreLParams.mono → List String
+private def headsOf : Core.CoreExpr → List String
   | .op _ o _ => [s!"constructor {o.name}"]
-  | .fvar _ v _ => [s!"variable {v.name}"]
+  | .read _ v _ => [s!"variable {v.name}"]
   | .app _ f a => headsOf f ++ headsOf a
   | _ => []
 

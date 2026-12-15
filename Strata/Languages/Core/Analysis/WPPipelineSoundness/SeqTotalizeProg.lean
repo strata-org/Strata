@@ -149,8 +149,8 @@ private theorem toLFunc_totFn (hag : SeqAgree tc op) (f : Function)
     them related**, when the declaration's functions annotate the checked operations. -/
 private theorem addToRuntimeFactory_tot (hag : SeqAgree tc op) {F F' : Lambda.Factory CoreLParams}
     {d : Decl} (hd : d.kind ≠ .proc → ∀ e ∈ d.ownExprs, CheckedAnn e)
-    (h : List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) F.toArray.toList F'.toArray.toList) :
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) (d.addToRuntimeFactory F).toArray.toList
+    (h : List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) F.toArray.toList F'.toArray.toList) :
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) (d.addToRuntimeFactory F).toArray.toList
       ((totDecl d).addToRuntimeFactory F').toArray.toList := by
   cases d with
   | type t md =>
@@ -158,12 +158,12 @@ private theorem addToRuntimeFactory_tot (hag : SeqAgree tc op) {F F' : Lambda.Fa
     | data block =>
       simp only [totDecl, Decl.addToRuntimeFactory]
       split
-      · simp only [Factory.append, ← Array.foldl_toList]
-        exact Factory.forall₂_foldl_pushIfNew reframesAt_name (LFunc.ReframesAt.refl (T := CoreLParams) tc op) _ h
+      · simp only [FactoryG.append, ← Array.foldl_toList]
+        exact FactoryG.forall₂_foldl_pushIfNew reframesAt_name (LFuncG.ReframesAt.refl (T := CoreLParams) tc op) _ h
       · exact h
     | _ => exact h
   | func f md =>
-    exact Factory.forall₂_pushIfNew reframesAt_name h
+    exact FactoryG.forall₂_pushIfNew reframesAt_name h
       (toLFunc_totFn hag f (hd (by simp [Decl.kind])))
   | recFuncBlock fs md =>
     simp only [totDecl, Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
@@ -174,7 +174,7 @@ private theorem addToRuntimeFactory_tot (hag : SeqAgree tc op) {F F' : Lambda.Fa
     | nil => exact h
     | cons f fs ih =>
       simp only [List.foldl_cons, List.map_cons]
-      exact ih (Factory.forall₂_pushIfNew reframesAt_name h
+      exact ih (FactoryG.forall₂_pushIfNew reframesAt_name h
         (toLFunc_totFn hag f (hfs f List.mem_cons_self)))
         (fun g hg => hfs g (List.mem_cons_of_mem _ hg))
   | _ => exact h
@@ -184,8 +184,8 @@ private theorem addToRuntimeFactory_tot (hag : SeqAgree tc op) {F F' : Lambda.Fa
     the checked operations. -/
 private theorem runtimeFactoryOf_tot (hag : SeqAgree tc op) {F F' : Lambda.Factory CoreLParams} :
     ∀ {ds : List Decl}, (∀ d ∈ ds, d.kind ≠ .proc → ∀ e ∈ d.ownExprs, CheckedAnn e) →
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) F.toArray.toList F'.toArray.toList →
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) (runtimeFactoryOf F ds).toArray.toList
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) F.toArray.toList F'.toArray.toList →
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) (runtimeFactoryOf F ds).toArray.toList
       (runtimeFactoryOf F' (ds.map totDecl)).toArray.toList
   | [], _, h => h
   | d :: ds, hds, h => by
@@ -198,10 +198,10 @@ private theorem runtimeFactoryOf_tot (hag : SeqAgree tc op) {F F' : Lambda.Facto
 private theorem totalizeFactory_rel (hag : SeqAgree tc op) (F : Lambda.Factory CoreLParams)
     (hF : ∀ f ∈ F.toArray, f.name.name ∉ Core.Factory →
       (∀ b, f.body = some b → CheckedAnn b) ∧ ∀ ax ∈ f.axioms, CheckedAnn ax) :
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) F.toArray.toList (totalizeFactory F).toArray.toList := by
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) F.toArray.toList (totalizeFactory F).toArray.toList := by
   rw [totalizeFactory_toArray, Array.toList_map]
   have key : ∀ l : List (LFunc CoreLParams), (∀ f ∈ l, f ∈ F.toArray) →
-      List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) l (l.map totLF) := by
+      List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) l (l.map totLF) := by
     intro l hl
     induction l with
     | nil => exact .nil
@@ -224,9 +224,9 @@ private theorem toLFunc_totFn_rev (hag : SeqAgree tc op) (f : Function)
 private theorem addToRuntimeFactory_tot_rev (hag : SeqAgree tc op)
     {F F' : Lambda.Factory CoreLParams} {d : Decl}
     (hd : d.kind ≠ .proc → ∀ e ∈ d.ownExprs, CheckedAnn e)
-    (h : List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) F'.toArray.toList
+    (h : List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) F'.toArray.toList
       F.toArray.toList) :
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op)
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op)
       ((totDecl d).addToRuntimeFactory F').toArray.toList
       (d.addToRuntimeFactory F).toArray.toList := by
   cases d with
@@ -235,13 +235,13 @@ private theorem addToRuntimeFactory_tot_rev (hag : SeqAgree tc op)
     | data block =>
       simp only [totDecl, Decl.addToRuntimeFactory]
       split
-      · simp only [Factory.append, ← Array.foldl_toList]
-        exact Factory.forall₂_foldl_pushIfNew reframesAt_name
-          (LFunc.ReframesAt.refl (T := CoreLParams) tc op) _ h
+      · simp only [FactoryG.append, ← Array.foldl_toList]
+        exact FactoryG.forall₂_foldl_pushIfNew reframesAt_name
+          (LFuncG.ReframesAt.refl (T := CoreLParams) tc op) _ h
       · exact h
     | _ => exact h
   | func f md =>
-    exact Factory.forall₂_pushIfNew reframesAt_name h
+    exact FactoryG.forall₂_pushIfNew reframesAt_name h
       (toLFunc_totFn_rev hag f (hd (by simp [Decl.kind])))
   | recFuncBlock fs md =>
     simp only [totDecl, Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
@@ -253,7 +253,7 @@ private theorem addToRuntimeFactory_tot_rev (hag : SeqAgree tc op)
     | nil => exact h
     | cons f fs ih =>
       simp only [List.foldl_cons, List.map_cons]
-      exact ih (Factory.forall₂_pushIfNew reframesAt_name h
+      exact ih (FactoryG.forall₂_pushIfNew reframesAt_name h
         (toLFunc_totFn_rev hag f (hfs f List.mem_cons_self)))
         (fun g hg => hfs g (List.mem_cons_of_mem _ hg))
   | _ => exact h
@@ -262,8 +262,8 @@ private theorem addToRuntimeFactory_tot_rev (hag : SeqAgree tc op)
     related function by function**, the converse of `runtimeFactoryOf_tot`. -/
 theorem runtimeFactoryOf_tot_rev (hag : SeqAgree tc op) {F F' : Lambda.Factory CoreLParams} :
     ∀ {ds : List Decl}, (∀ d ∈ ds, d.kind ≠ .proc → ∀ e ∈ d.ownExprs, CheckedAnn e) →
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) F'.toArray.toList F.toArray.toList →
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op)
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) F'.toArray.toList F.toArray.toList →
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op)
       (runtimeFactoryOf F' (ds.map totDecl)).toArray.toList (runtimeFactoryOf F ds).toArray.toList
   | [], _, h => h
   | d :: ds, hds, h => by
@@ -276,11 +276,11 @@ theorem runtimeFactoryOf_tot_rev (hag : SeqAgree tc op) {F F' : Lambda.Factory C
 theorem totalizeFactory_rel_rev (hag : SeqAgree tc op) (F : Lambda.Factory CoreLParams)
     (hF : ∀ f ∈ F.toArray, f.name.name ∉ Core.Factory →
       (∀ b, f.body = some b → CheckedAnn b) ∧ ∀ ax ∈ f.axioms, CheckedAnn ax) :
-    List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) (totalizeFactory F).toArray.toList
+    List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) (totalizeFactory F).toArray.toList
       F.toArray.toList := by
   rw [totalizeFactory_toArray, Array.toList_map]
   have key : ∀ l : List (LFunc CoreLParams), (∀ f ∈ l, f ∈ F.toArray) →
-      List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) tc op) (l.map totLF) l := by
+      List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) tc op) (l.map totLF) l := by
     intro l hl
     induction l with
     | nil => exact .nil
@@ -305,8 +305,8 @@ theorem mapExprTys_tot (f : LMonoTy → LMonoTy) (e : Expression.Expr) :
   induction e with
   | op m o ty =>
     simp only [tot, mapExprTys, LExpr.replaceUserProvidedType]
-    split <;> rfl
-  | _ => simp_all [tot, mapExprTys, LExpr.replaceUserProvidedType]
+    split <;> simp
+  | _ => simp_all [tot, mapExprTys]
 
 /-- An instance of a checked operation's signature stays one under a type substitution. -/
 private theorem sigOK_subst (S : Subst) {n : String} {τ : LMonoTy} (hn : ∃ t, twin? n = some t)
@@ -322,10 +322,11 @@ private theorem checkedAnn_mapExprTys (S : Subst) {e : Expression.Expr} (h : Che
     CheckedAnn (mapExprTys (LMonoTy.subst S) e) := by
   induction e with
   | op m o ty =>
+    simp only [mapExprTys, LExpr.replaceUserProvidedType]
     intro t ht
     obtain ⟨τ, rfl, hs⟩ := h t ht
     exact ⟨_, rfl, sigOK_subst S ⟨t, ht⟩ hs⟩
-  | _ => simp_all [CheckedAnn, mapExprTys, LExpr.replaceUserProvidedType]
+  | _ => simp_all [CheckedAnn, mapExprTys]
 
 /-- A command and its counterpart stay related under a type substitution. -/
 private theorem CmdTot.mapTys (S : Subst) {c c' : Command} (h : CmdTot c c') :

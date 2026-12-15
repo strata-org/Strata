@@ -50,7 +50,7 @@ private def rsig (s : ListMap Core.Expression.Ident Lambda.LMonoTy) :
   s.map fun p => (rx p.1, p.2)
 
 private def rc (c : Core.Procedure.Check) : Core.Procedure.Check :=
-  { c with expr := Lambda.LExpr.substFvar c.expr ⟨"x", ()⟩ (.fvar default ⟨"$_", ()⟩ (some .int)) }
+  { c with expr := Lambda.LExpr.substFvar c.expr ⟨"x", ()⟩ (.read default ⟨"$_", ()⟩ (some .int)) }
 
 private def renD : Core.Decl → Core.Decl
   | .lemma l md => if l.name == "L" then .lemma { l with name := "$_" } md else .lemma l md

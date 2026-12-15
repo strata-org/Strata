@@ -117,7 +117,7 @@ private theorem opsInstantiated_op {fns F : Lambda.Factory CoreLParams} (hag : F
   | none => simp [opsInstantiated, hfn]
   | some fn =>
     obtain ⟨hta, hin, hout, hins, houtv, ks, harrow, hk⟩ := hag _ _ _ hf hfn
-    have hb := LFunc.type_eq_mkArrow' harrow hty hk
+    have hb := LFuncG.type_eq_mkArrow' harrow hty hk
     simp only [LTy.forAll.injEq] at hb
     obtain ⟨-, rfl⟩ := hb
     refine opsInstantiated_op_of_opsConsistent
@@ -135,33 +135,36 @@ private theorem opsInstantiated_of_hasTypeA {F : Lambda.Factory CoreLParams} {Δ
   induction h with
   | const =>
     intro _ hc
-    exact LConst.ctorsIn_of_hasData_false F (hc _ (by simp [LExpr.getConsts]))
-  | op => intro hop _; exact hop _ _ (by simp [LExpr.opAnnots]) _
-  | fvar | bvar => intro _ _; rfl
-  | abs _ ih => intro hop hc; exact ih hop hc
+    exact LConst.ctorsIn_of_hasData_false F (hc _ (by simp))
+  | op => intro hop _; exact hop _ _ (by simp) _
+  | read _ | bvar _ => intro _ _; rfl
+  | abs _ ih =>
+    intro hop hc
+    exact ih (fun o ty ho => hop o ty (by rw [LExpr.opAnnots_abs]; exact ho))
+      (fun c h => hc c (by rw [LExpr.getConsts_abs]; exact h))
   | quant _ _ ih1 ih2 =>
     intro hop hc
     simp only [opsInstantiated, Bool.and_eq_true]
-    exact ⟨ih1 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h])),
-      ih2 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h]))⟩
+    exact ⟨ih1 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h])),
+      ih2 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h]))⟩
   | app _ _ ih1 ih2 | eq _ _ ih1 ih2 =>
     intro hop hc
     simp only [opsInstantiated, Bool.and_eq_true]
-    exact ⟨ih1 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h])),
-      ih2 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h]))⟩
+    exact ⟨ih1 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h])),
+      ih2 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h]))⟩
   | ite _ _ _ ih1 ih2 ih3 =>
     intro hop hc
     simp only [opsInstantiated, Bool.and_eq_true]
-    exact ⟨⟨ih1 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h])),
-      ih2 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h]))⟩,
-      ih3 (fun o ty ho => hop o ty (by simp [LExpr.opAnnots, ho]))
-        (fun c h => hc c (by simp [LExpr.getConsts, h]))⟩
+    exact ⟨⟨ih1 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h])),
+      ih2 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h]))⟩,
+      ih3 (fun o ty ho => hop o ty (by simp [ho]))
+        (fun c h => hc c (by simp [h]))⟩
 
 /-- **A well-typed expression passes `opsInstantiated F`** when its context's functions agree
     with `F` (`FnsAgree`) and no constant of it holds a datatype value. -/
@@ -183,7 +186,7 @@ private def stmtOpsIfNoData (F : Lambda.Factory CoreLParams) (s : Statement) : B
 /-- An expression typed in a context with the functions `fns`, or an unannotated variable. -/
 private def TypedIn (fns : Lambda.Factory CoreLParams) (e : Expression.Expr) : Prop :=
   (∃ (C : LContext CoreLParams) (ts : TypeSpec.TypeScopes) (τ : LMonoTy), C.functions = fns ∧
-    TypeSpec.ExprWellTyped C ts e τ) ∨ ∃ m x, e = .fvar m x none
+    TypeSpec.ExprWellTyped C ts e τ) ∨ ∃ m x, e = .read m x none
 
 /-- An expression `TypedIn` a table agreeing with `F` passes `opsInstantiated F` when it holds no
     datatype value in a constant. -/
@@ -332,9 +335,9 @@ private theorem ChainCtx.extendedBy {p : Program} {C C' : LContext CoreLParams}
   core nm f hf := hext.preserves_old nm f (h.core nm f hf)
   known := by rw [hext.knownTypes_eq]; exact h.known
   src nm f hf := by
-    rcases hext.no_other nm (Lambda.Factory.getElem?_some_implies_mem hf) with hold | hn
+    rcases hext.no_other nm (Lambda.FactoryG.getElem?_some_implies_mem hf) with hold | hn
     · obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1
-        ((Lambda.Factory.mem_iff_getElem?_isSome _ _).1 hold)
+        ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).1 hold)
       have hg' := hext.preserves_old nm g hg
       rw [hf] at hg'
       cases hg'
@@ -445,7 +448,7 @@ private theorem funcs_unique {p : Program}
 private theorem fnsAgree_of_chain {options : VerifyOptions} {p : Program} {E : Env}
     {ts0 : TypeSpec.TypeScopes} (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
-    (hE : symExecDeclEnv options p Lambda.Factory.default = some E) {C : LContext CoreLParams}
+    (hE : symExecDeclEnv options p Lambda.FactoryG.default = some E) {C : LContext CoreLParams}
     (hC : ChainCtx p C) : FnsAgree C.functions E.exprEnv.config.factory := by
   obtain ⟨hnd, C', hds⟩ := hpwt
   obtain ⟨-, hfns⟩ := declsChain hdt hds (fun _ h => h) (ChainCtx.init p)
@@ -455,7 +458,7 @@ private theorem fnsAgree_of_chain {options : VerifyOptions} {p : Program} {E : E
     obtain ⟨Ck, -, hk, -, hn, -⟩ := hfns d hd g hg
     cases h : initTyContext.functions[g.name.name]? with
     | none => rfl
-    | some f => exact absurd (Lambda.Factory.getElem?_some_implies_mem (hk.core _ _ h)) hn
+    | some f => exact absurd (Lambda.FactoryG.getElem?_some_implies_mem (hk.core _ _ h)) hn
   have hsigD : ∀ d ∈ p.decls, ∀ g ∈ d.funcs,
       (∀ t ∈ g.inputs.values, t.freeVars ⊆ g.typeArgs) ∧ g.output.freeVars ⊆ g.typeArgs ∧
       ∃ ks : Lambda.KnownTypes, ks["arrow"]? = some 2 ∧ g.output.knownInstance ks = true := by
@@ -475,12 +478,12 @@ private theorem fnsAgree_of_chain {options : VerifyOptions} {p : Program} {E : E
       fun v hv => hwf.output_typevars_in_typeArgs hv, initTyContext.knownTypes,
       initTyContext_arrow_bool.1, factorySigsKnown_init.2 f hf _ List.mem_cons_self⟩
   intro nm f fn hf hfn
-  have hfnm := Lambda.Factory.getElem?_name hfn
-  have hfm := Lambda.Factory.getElem?_name hf
-  rcases symExecDeclEnv_factory_mem hE hdt fn (Lambda.Factory.getElem?_is_some_implies_mem hfn)
+  have hfnm := Lambda.FactoryG.getElem?_name hfn
+  have hfm := Lambda.FactoryG.getElem?_name hf
+  rcases symExecDeclEnv_factory_mem hE hdt fn (Lambda.FactoryG.getElem?_is_some_implies_mem hfn)
     with hcore | ⟨g', a, rfl, hg'⟩
   · have hcF : initTyContext.functions[nm]? = some fn := by
-      rw [hinit, ← hfnm]; exact Lambda.Factory.getElem?_of_mem_toArray _ fn hcore
+      rw [hinit, ← hfnm]; exact Lambda.FactoryG.getElem?_of_mem_toArray _ fn hcore
     rcases hC.src nm f hf with hcf | ⟨d, hd, g, hg, hsame⟩
     · rw [hcF] at hcf
       cases hcf
@@ -534,7 +537,7 @@ private theorem cmds_opsIfNoData {fns F : Lambda.Factory CoreLParams} (hag : Fns
 theorem symExecDeclEnv_stmtOpsOK_of_typed {options : VerifyOptions} {p : Program} {E : Env}
     {ts0 : TypeSpec.TypeScopes} (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
-    (hE : symExecDeclEnv options p Lambda.Factory.default = some E)
+    (hE : symExecDeclEnv options p Lambda.FactoryG.default = some E)
     {q : Procedure} {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
     {body : List Statement} {opq : Bool} (hb : q.body = .structured body opq)
     (hlit : Block.allSubstmts stmtNoDataLits (q.contractWrapped body) = true) :
@@ -592,7 +595,7 @@ theorem symExecDeclEnv_stmtOpsOK_of_typed {options : VerifyOptions} {p : Program
 theorem symExecDeclEnv_explorerFactoryOK_of_typed {options : VerifyOptions} {p : Program}
     {E : Env} {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
-    (hE : symExecDeclEnv options p Lambda.Factory.default = some E)
+    (hE : symExecDeclEnv options p Lambda.FactoryG.default = some E)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
     (hmono : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.typeArgs = [])
     (hlit : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, ∀ body, f.body = some body →

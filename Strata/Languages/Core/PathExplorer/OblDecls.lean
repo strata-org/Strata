@@ -63,7 +63,7 @@ private theorem mem_entryCmds {pc : List PCEntry} {a : Nat} {defs : List Def}
 
 /-- A definition's command declares its symbol at its value. -/
 private theorem mem_defCmds {d : Def} {c : Command} (h : c ∈ defCmds d) :
-    ∃ m x ty, d.sym = .fvar m x (some ty) ∧
+    ∃ m x ty, d.sym = .read m x (some ty) ∧
       c = CmdExt.cmd (Cmd.init x (Lambda.LTy.forAll [] ty) (.det d.value) #[]) := by
   unfold defCmds at h
   split at h
@@ -213,7 +213,7 @@ public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
             simp [CmdExt.definedVars, Cmd.definedVars] at hx⟩
           simp only [Statement.cmdExprs, Cmd.readExprs, List.mem_singleton] at he
           subst he
-          simp [LExpr.freeVars] at hp
+          simp [Core.false, LExpr.boolConst] at hp
     · obtain ⟨blk, hblk, hc⟩ := deepIn_flatten hc
       obtain ⟨o, ho, rfl⟩ := List.mem_map.1 hblk
       obtain ⟨d1, d2, d3⟩ := (hdead o ho).deadG G Dg

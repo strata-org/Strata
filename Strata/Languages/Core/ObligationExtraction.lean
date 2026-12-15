@@ -240,7 +240,7 @@ private def extractDecl :
     apart (`Program.renameShadowingBinders`), as the verification pipeline's last phase
     (`separateVarNames`) does with the factory of the run: the obligations read variables and
     functions under one namespace. A program that phase has run on is unchanged. -/
-def separated (p : Program) (factory : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+def separated (p : Program) (factory : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Program :=
   (p.renameShadowingBinders (fun n => decide (n ∈ factory)) factory.toArray.size).getD p
 

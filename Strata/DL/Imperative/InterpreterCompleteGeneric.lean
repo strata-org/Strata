@@ -1305,7 +1305,7 @@ theorem runInterp_complete_follows_param {CmdT : Type} [CmdDefs P CmdT] (obs : I
 @[expose] def OracleCmdEngE (R : ChoiceRecord P) : OracleCmdParamRel P (Cmd P) :=
   fun f σ c σ' evs o o' => EvalCmdEngE P R f σ c σ' evs ∧
     ((CmdDeterministic c = true ∧ o' = o) ∨ ∃ x v, o = v :: o' ∧ σ' x = some v ∧
-      ((∃ ty md, c = .init x ty .nondet md) ∨ ∃ md, c = .set x .nondet md))
+      ((∃ ty md, c = .init x ty .nondet md) ∨ ∃ md, c = .set (P.ofIdent x) .nondet md))
 
 omit [HasBoolOps P] in
 /-- An oracle-reading base-command evaluation whose events satisfy `Q` is performed by
@@ -1361,14 +1361,20 @@ theorem oracleCmdEngE_follows (obs : InterpObs P m) (cfgr : obs.Cfg) {F : P.Fact
       refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
         by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
       simp [stepBaseCmdStore, hn x hx0, h1]
-    · cases he with | eval_set_nondet hx0 hty hR _ hok =>
-      obtain rfl : _ = v := by simpa [SemanticStore.update] using hx
-      obtain ⟨ro, hro, -⟩ := hs _ _ hx0
-      obtain ⟨r, s, h1, hr, -, -, h2, h3⟩ := hf.choose σ.get _ _ _ _ st hsd hst hR
-      obtain ⟨hv, ht⟩ := hok σ.get ro r hsd hro hr
-      refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
-        by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
-      simp [stepBaseCmdStore, hro, hty σ.get ro hsd hro, h1, hv, ht]
+    · generalize hcmd : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at he
+      cases he with
+      | eval_set_nondet hx0 hty hR _ hok =>
+        simp only [Cmd.set.injEq] at hcmd
+        obtain ⟨hl, -, rfl⟩ := hcmd
+        obtain rfl := P.ofIdent_inj hl
+        obtain rfl : _ = v := by simpa [SemanticStore.update] using hx
+        obtain ⟨ro, hro, -⟩ := hs _ _ hx0
+        obtain ⟨r, s, h1, hr, -, -, h2, h3⟩ := hf.choose σ.get _ _ _ _ st hsd hst hR
+        obtain ⟨hv, ht⟩ := hok σ.get ro r hsd hro hr
+        refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
+          by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
+        simp [stepBaseCmdStore, hro, hty σ.get ro hsd hro, h1, hv, ht]
+      | _ => simp at hcmd
 
 /-- **Whole-run completeness along a choice sequence, for base commands.**  If an oracle-reading run
     of the base-command semantics from the abstraction of a tracked configuration `start` resolves

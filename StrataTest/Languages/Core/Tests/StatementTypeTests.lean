@@ -321,7 +321,7 @@ private def procVerdict (ss : List Statement) : Format :=
 /-- Solves the type variable `b` to `T` through `y`. -/
 private def solveToTStmts : List Statement :=
   [ Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
-    Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.fvar Core.coreLoc "x" none)) .empty ]
+    Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.read Core.coreLoc "x" none)) .empty ]
 
 /-- `solveToTStmts` as a block. -/
 private def blockSolvingTyVarStmts : List Statement :=
@@ -340,7 +340,7 @@ private def assignAfterBlockStmts : List Statement :=
   [ Statement.init "y" (.forAll [] (.ftvar "b")) .nondet .empty,
     .block "blk" [
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
-      Statement.set "y" (LExpr.fvar Core.coreLoc "x" none) .empty
+      Statement.set "y" (LExpr.read Core.coreLoc "x" none) .empty
     ] .empty,
     Statement.set "y" (LExpr.intConst Core.coreLoc 1) .empty ]
 
@@ -353,7 +353,7 @@ private def siblingBlocksSolvingTyVarStmts : List Statement :=
 private def outerTypeInnerSolveBody : List Statement :=
   [ .block "inner" [
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
-      Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.fvar Core.coreLoc "x" none)) .empty
+      Statement.init "y" (.forAll [] (.ftvar "b")) (.det (LExpr.read Core.coreLoc "x" none)) .empty
     ] .empty,
     Statement.init "z" (.forAll [] (.ftvar "b")) .nondet .empty ]
 
@@ -396,7 +396,7 @@ private def blockTypeOnlyGeneratedStmts : List Statement :=
         (LExpr.app Core.coreLoc (LExpr.abs Core.coreLoc "z" none
                                  (LExpr.eq Core.coreLoc (LExpr.bvar Core.coreLoc 0)
                                    (LExpr.bvar Core.coreLoc 0)))
-          (LExpr.fvar Core.coreLoc "x" none)) .empty
+          (LExpr.read Core.coreLoc "x" none)) .empty
     ] .empty ]
 
 /--
@@ -538,7 +538,7 @@ private def outerTyVarToBlockTypeStmts : List Statement :=
 private def annotationAfterBlockStmts : List Statement :=
   [ declInit "w" (.tcons "bool" []) (LExpr.boolConst Core.coreLoc true),
     .block "blk" [declInit "y" tyB (LExpr.intConst Core.coreLoc 1)] .empty,
-    Statement.assert "a" (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "w" (some tyB))
+    Statement.assert "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "w" (some tyB))
                           (LExpr.boolConst Core.coreLoc true))
       .empty ]
 
@@ -794,7 +794,7 @@ info: ACCEPTED: {
 }, annotations [[int]], substitution []
 -/
 #guard_msgs in
-#eval verdict Core.initTyContext [Core.Statement.set "x" (.fvar Core.coreLoc "x" none) .empty]
+#eval verdict Core.initTyContext [Core.Statement.set "x" (.read Core.coreLoc "x" none) .empty]
 
 /-! `x := z; var y : b := *` with `MyInt` also registered as a type: `b` is solved to `int`. -/
 
@@ -806,7 +806,7 @@ info: ACCEPTED: {
 -/
 #guard_msgs in
 #eval verdict ctxReg
-  [Core.Statement.set "x" (.fvar Core.coreLoc "z" none) .empty,
+  [Core.Statement.set "x" (.read Core.coreLoc "z" none) .empty,
    Core.Statement.init "y" (.forAll [] (.ftvar "b")) .nondet .empty]
 
 end Strata.SetAliasTests
@@ -1134,7 +1134,7 @@ private def generatingAssert : Statement :=
 
 /-- An assertion that `y`, annotated with `ty`, equals `0`. -/
 private def annotatedAssert (ty : LMonoTy) : Statement :=
-  .assert "a" (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "y" (some ty))
+  .assert "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "y" (some ty))
                (LExpr.intConst Core.coreLoc 0)) .empty
 
 /--
@@ -1318,7 +1318,7 @@ info: {
 #eval storedStmts
   [declNondet "y" (.ftvar "b"),
    .assert "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
-                (.eq Core.coreLoc (.fvar Core.coreLoc "y" none) (.bvar Core.coreLoc 0)))
+                (.eq Core.coreLoc (.read Core.coreLoc "y" none) (.bvar Core.coreLoc 0)))
     .empty]
 
 -- The binder has no annotation; its generated type is unified with `y`'s `b`.
@@ -1332,7 +1332,7 @@ info: {
 #eval storedStmts
   [declNondet "y" (.ftvar "b"),
    .assert "a" (LExpr.all Core.coreLoc "q" none
-                (.eq Core.coreLoc (.fvar Core.coreLoc "y" none) (.bvar Core.coreLoc 0))) .empty]
+                (.eq Core.coreLoc (.read Core.coreLoc "y" none) (.bvar Core.coreLoc 0))) .empty]
 
 -- `f`'s type is solved through a lambda over `b` and a comparison with an unannotated lambda.
 /--
@@ -1347,7 +1347,7 @@ info: {
   [declNondet "y" (.ftvar "b"),
    .init "f" (.forAll [] (.ftvar "c"))
        (.det (.abs Core.coreLoc "z" (some (.ftvar "b")) (.bvar Core.coreLoc 0))) .empty,
-   .assert "a" (.eq Core.coreLoc (.fvar Core.coreLoc "f" none)
+   .assert "a" (.eq Core.coreLoc (.read Core.coreLoc "f" none)
                 (.abs Core.coreLoc "z" none (.bvar Core.coreLoc 0))) .empty]
 
 -- The later `b` is not the block's, so `y2` and the binder store it as `b_1`.
@@ -1366,7 +1366,7 @@ info: {
   [.block "blk" [declNondet "y" (.ftvar "b")] .empty,
    declNondet "y2" (.ftvar "b"),
    .assert "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
-                (.eq Core.coreLoc (.fvar Core.coreLoc "y2" none) (.bvar Core.coreLoc 0)))
+                (.eq Core.coreLoc (.read Core.coreLoc "y2" none) (.bvar Core.coreLoc 0)))
     .empty]
 
 end BinderAnnotationTests
@@ -1382,7 +1382,7 @@ open Core.TestUtil (Env0 declNondet printEach stmtEnv tv var verdictOf)
 
 private def assertE (e : Expression.Expr) : Statement := Statement.assert "a" e .empty
 
-private def annot (x : String) (ty : LMonoTy) : Expression.Expr := LExpr.fvar Core.coreLoc x
+private def annot (x : String) (ty : LMonoTy) : Expression.Expr := LExpr.read Core.coreLoc x
     (some ty)
 
 /-- `storedStmts` in the initial typing context and a statement environment. -/
@@ -1462,13 +1462,13 @@ open Strata.Util (HMaps)
 private def solvedPrefix (value : Core.Expression.Expr) : List Statement :=
   [ declNondet "seed" (.ftvar "a"),
     Statement.assert "solveA"
-      (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "seed" none) value) .empty,
+      (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "seed" none) value) .empty,
     declNondet "x" .int ]
 
 /-- An assertion annotating `x` with `a`. -/
 private def annotatedXAssertion : Statement :=
   Statement.assert "xAtA"
-    (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "x" (some (.ftvar "a")))
+    (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "x" (some (.ftvar "a")))
       (LExpr.intConst Core.coreLoc 0)) .empty
 
 /-- The solution of `a` after checking `ss`, or the rejection. -/
@@ -1513,7 +1513,7 @@ private def solveAnnotationAfterOccurrence (value : Core.Expression.Expr) : List
     [ annotatedXAssertion,
       declNondet "later" (.ftvar "a"),
       Statement.assert "solveLater"
-        (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "later" none) value) .empty ]
+        (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "later" none) value) .empty ]
 
 private def annotationSolvedLater (value : Core.Expression.Expr) : Std.Format :=
   verdictOf (Statement.typeCheckAux initTyContext stmtEnv Program.init none
@@ -1534,7 +1534,7 @@ REJECTED: type variable `a` is not in scope
 
 /-- A polymorphic identity function. -/
 private def annotationIdentity : LFunc CoreLParams :=
-  LFunc.mk (⟨"annotationIdentity", ()⟩ : CoreIdent)
+  LFuncG.mk (⟨"annotationIdentity", ()⟩ : CoreIdent)
     (typeArgs := ["t"])
     (inputs := [(⟨"value", ()⟩, .ftvar "t")])
     (output := .ftvar "t")
@@ -1566,7 +1566,7 @@ private def expressionBeforeLaterSolution
     [ Statement.assert "source" e .empty,
       declNondet "later" (.ftvar "a"),
       Statement.assert "solveLater"
-          (LExpr.eq Core.coreLoc (LExpr.fvar Core.coreLoc "later" none) value) .empty ])
+          (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "later" none) value) .empty ])
 
 /-- The verdict on `e`, checked after `boolSolvedPrefix` solved `a` to `bool`. -/
 private def expressionAfterExistingSolution

@@ -1376,9 +1376,12 @@ private theorem checkExprFacts {df : Expression.Ident → Bool}
     fun _ h => h ▸ hfd _ boolNot_isNameInFactory
   have hlt : ∀ o, o = (⟨"Int.Lt", ()⟩ : Expression.Ident) → df o = Bool.true :=
     fun _ h => h ▸ hfd _ intLt_isNameInFactory
-  have hzFv : HasFvars.getFvars (HasInt.zero (P := Expression)) = [] := rfl
-  have hzTy : HasFvars.getTypedFvars (HasInt.zero (P := Expression)) = [] := rfl
-  have hzOps : HasOps.getOps (HasInt.zero (P := Expression)) = [] := rfl
+  have hzFv : HasFvars.getFvars (HasInt.zero (P := Expression)) = [] := by
+    simp [HasFvars.getFvars, HasInt.zero, Lambda.LExpr.intConst]
+  have hzTy : HasFvars.getTypedFvars (HasInt.zero (P := Expression)) = [] := by
+    simp [HasFvars.getTypedFvars, HasInt.zero, Expression.typedFvars, Lambda.LExpr.intConst]
+  have hzOps : HasOps.getOps (HasInt.zero (P := Expression)) = [] := by
+    simp [HasOps.getOps, HasInt.zero, Lambda.LExpr.intConst]
   have hmFv : ∀ (n : String) x, x ∈ HasFvars.getFvars
       (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) →
       x = measureIdent mp n := fun n x hx =>
@@ -2101,7 +2104,15 @@ private theorem PassiveOver.collect {R : Expression.Expr → Prop} :
 /-- A snapshot variable annotated with the integer type has no annotation type variable. -/
 private theorem annotTyVars_snapshot (n : String) :
     Lambda.annotTyVars (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) =
-      [] := rfl
+      [] := by
+  have hty : (HasInt.intTy (P := Expression)).toMonoType? = some (.tcons "int" []) := rfl
+  simp [HasFvar.mkTypedFvar, hty, Lambda.annotTyVars]
+  rfl
+
+/-- The integer literal `0` has no annotation type variable. -/
+private theorem annotTyVars_zero :
+    Lambda.annotTyVars (HasInt.zero (P := Expression)) = [] := by
+  simp [HasInt.zero, Lambda.LExpr.intConst, Lambda.annotTyVars]
 
 mutual
 /-- The statements with the checks of a statement's loops inserted have no annotation type
@@ -2147,7 +2158,7 @@ private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statemen
           Core.not_annotTyVars _ w hw⟩))
       · rcases Core.lt_annotTyVars _ _ w (Core.not_annotTyVars _ w hw) with hw | hw
         · rw [annotTyVars_snapshot] at hw; cases hw
-        · cases hw
+        · rw [annotTyVars_zero] at hw; cases hw
       · rcases Core.lt_annotTyVars _ _ w hw with hw | hw
         · exact .inl (.inl (.inr ⟨_, by simp [hm'], hw⟩))
         · rw [annotTyVars_snapshot] at hw; cases hw
@@ -2416,7 +2427,8 @@ private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNonde
     simp only [HasInt.intTy, mapLTyTys]
     exact congrArg _ (LMonoTy.subst_int S)
   have hzero : mapExprTys (LMonoTy.subst S) (HasInt.zero (P := Expression)) =
-      HasInt.zero (P := Expression) := rfl
+      HasInt.zero (P := Expression) := by
+    simp [HasInt.zero, Lambda.LExpr.intConst, mapExprTys]
   simp only [Stmt.invChecked, entryAsserts, entryAssumes, exitAssumes, loopBody, midAssumes,
     maintainAsserts, mapStmtsTys_append,
     mapStmtsTys_mapIdx _ _ _ (hasrt (fun i l => entryAssertLabel n i l) fun i _ =>

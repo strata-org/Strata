@@ -1029,7 +1029,7 @@ generated `Expr` type includes:
 ```
 inductive Expr (α : Type) : Type where
   -- Builtin constructors (always present for Init.Expr)
-  | fvar  (ann : α) (idx : Nat) : Expr α
+  | read  (ann : α) (idx : Nat) : Expr α
   | bvar  (ann : α) (idx : Nat) : Expr α
   | app   (ann : α) (fn : Expr α) (arg : Expr α) : Expr α
   -- Dialect-defined constructors
@@ -1092,7 +1092,7 @@ def testRoundTrip (e : Expr Unit) : Bool :=
   | .ok g => e == g
 
 #guard testRoundTrip <| Expr.btrue ()
-#guard testRoundTrip <| Expr.app () (.fvar () 0) (.btrue ())
+#guard testRoundTrip <| Expr.app () (.read () 0) (.btrue ())
 ```
 
 #### Dependent Dialects

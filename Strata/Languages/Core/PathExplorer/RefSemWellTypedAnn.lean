@@ -47,7 +47,7 @@ private theorem stmt_ann_of :
   | .cmd (.cmd (.init x ty (.det e) md)), _, hr, _ => by
     rw [Stmt.allSubstmts_cmd]; exact exprAnn_of_exprTyped hr
   | .cmd (.cmd (.set x (.det e) md)), _, hr, _ => by
-    rw [Stmt.allSubstmts_cmd]; obtain ⟨T, -, he⟩ := hr; exact exprAnn_of_exprTyped he
+    rw [Stmt.allSubstmts_cmd]; obtain ⟨T, -, he⟩ := hr x (by simp); exact exprAnn_of_exprTyped he
   | .cmd (.cmd (.init _ _ .nondet _)), _, _, _ | .cmd (.cmd (.set _ .nondet _)), _, _, _
   | .cmd (.call _ _ _ _), _, _, _ => by rw [Stmt.allSubstmts_cmd]; rfl
   | .cmd (.cmd (.assert l e md)), _, _, hc | .cmd (.cmd (.assume l e md)), _, _, hc

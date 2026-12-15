@@ -748,7 +748,7 @@ theorem havoc_defUseWellFormed {P : PureExpr} [HasFvars P] [HasOps P]
     Stmt.defUseWellFormed defined declared
       (.cmd (HasHavoc.havoc (P := P) (CmdT := Cmd P) x md)) = defined x := by
   change Stmt.defUseWellFormed defined declared
-    (.cmd (Cmd.set x .nondet md)) = defined x
+    (.cmd (Cmd.set (P.ofIdent x) .nondet md)) = defined x
   simp [Stmt.defUseWellFormed, HasVarsImp.readVars, HasVarsImp.modifiedVars,
     HasVarsImp.definedVars, HasOpsImp.getOps, Cmd.getVars, Cmd.modifiedVars,
     Cmd.definedVars, Cmd.getOps, ExprOrNondet.getVars]
@@ -2006,8 +2006,10 @@ theorem Stmt.namesFreshInRhsExprs_of_namesFreshInExprs {P : PureExpr} [HasFvars 
   match s with
   | .cmd (.init _ _ rhs _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
-  | .cmd (.set _ rhs _) => simpa only [Stmt.namesFreshInRhsExprs] using
-      (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
+  | .cmd (.set _ rhs _) =>
+      simp only [Stmt.namesFreshInRhsExprs]
+      simp only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] at h
+      exact fun a ha hmem => h ha (List.mem_append.mpr (Or.inr hmem))
   | .cmd (.assert _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
   | .cmd (.assume _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
@@ -2204,7 +2206,7 @@ theorem Stmt.namesFreshInRhsExprs_cmd_havoc {P : PureExpr}
     Stmt.namesFreshInRhsExprs (P := P) names
       (Stmt.cmd (HasHavoc.havoc ident md)) := by
   show Stmt.namesFreshInRhsExprs (P := P) names
-    (Stmt.cmd (Cmd.set ident ExprOrNondet.nondet md))
+    (Stmt.cmd (Cmd.set (P.ofIdent ident) ExprOrNondet.nondet md))
   simp only [Stmt.namesFreshInRhsExprs, ExprOrNondet.getVars]
   intro z _ hz; simp only [List.not_mem_nil] at hz
 
@@ -2346,9 +2348,9 @@ theorem Stmt.exprsShapeFree_cmd_havoc {P : PureExpr} [HasIdent P]
     [HasFvars P] {Q : String → Prop} (ident : P.Ident)
     (md : MetaData P) :
     Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (HasHavoc.havoc ident md)) := by
-  show Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (Cmd.set ident ExprOrNondet.nondet md))
+  show Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (Cmd.set (P.ofIdent ident) ExprOrNondet.nondet md))
   rw [Stmt.exprsShapeFree_cmd]
-  simp only [Cmd.getVars, ExprOrNondet.getVars]
+  simp only [Cmd.getVars, ExprOrNondet.getVars, P.locFvars_ofIdent, List.append_nil]
   exact fun str _ hmem => absurd hmem List.not_mem_nil
 
 theorem Stmt.exprsShapeFree_block {P : PureExpr} [HasIdent P] [HasFvars P]
@@ -2965,12 +2967,13 @@ theorem Stmt.idents_subset_vars :
         ExprOrNondet.getVars, List.mem_singleton, List.not_mem_nil, false_or] <;>
       rcases hx with h | h <;> simp_all
   | .cmd (.cmd (.set y e _)), x, hx => by
-    cases e <;> simp only [Stmt.idents, List.mem_cons] at hx <;>
+    cases e <;> simp only [Stmt.idents, List.mem_append] at hx <;>
       simp only [Stmt.getVars, Stmt.modifiedVars, Stmt.definedVars, HasVarsImp.readVars,
         HasVarsImp.modifiedVars, HasVarsImp.definedVars, CmdExt.readVars, CmdExt.modifiedVars,
         CmdExt.definedVars, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
-        ExprOrNondet.getVars, List.mem_singleton, List.not_mem_nil, or_false] <;>
-      rcases hx with h | h <;> simp_all
+        ExprOrNondet.getVars, List.not_mem_nil, or_false] <;>
+      (simp only [PureExpr.locVars, PureExpr.locUses,
+        List.mem_append] at hx ⊢ <;> grind)
   | .cmd (.cmd (.assert _ _ _)), x, hx | .cmd (.cmd (.assume _ _ _)), x, hx
   | .cmd (.cmd (.cover _ _ _)), x, hx => by
     simp_all [Stmt.idents, Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars]
@@ -3143,7 +3146,7 @@ theorem Stmt.mem_idents_of_mem_freeVars :
   | .cmd (.cmd (.set _ (.det _) _)), _, h
   | .cmd (.cmd (.assume _ _ _)), _, h | .cmd (.cmd (.assert _ _ _)), _, h
   | .cmd (.cmd (.cover _ _ _)), _, h => by
-    simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, mem_exprFV] at h ⊢
+    simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, List.mem_append, mem_exprFV] at h ⊢
     first | exact h | exact .inr h
   | .cmd (.cmd (.init _ _ .nondet _)), _, h | .cmd (.call _ _ _ _), _, h
   | .exit _ _, _, h => by simp [Stmt.freeVars] at h

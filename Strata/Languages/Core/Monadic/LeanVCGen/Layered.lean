@@ -846,7 +846,7 @@ meta def lwpCasesSubst (g : MVarId) : MetaM (Option MVarId) := do
       let some (_, a, b) := (← instantiateMVars d.type).eq? | continue
       let isVar (e : Expr) : MetaM Bool := do
         if !e.isFVar then return false
-        return !(← whnfR (← inferType e)).isAppOf ``Lambda.Factory
+        return !(← whnfR (← inferType e)).isAppOf ``Lambda.FactoryG
       if (← isVar b) || (← isVar a) then
         try g ← g.withContext (subst g d.fvarId) catch _ => pure ()
     return some g
@@ -1003,17 +1003,17 @@ meta def lwpEvalEqs (t : Expr) : MetaM (Option (Expr × Expr)) := do
   let ctx ← Simp.mkContext { decide := true } #[st] (← getSimpCongrTheorems)
   let evals ← IO.mkRef (#[] : Array Expr)
   forEachExpr t fun e => do
-    if e.isAppOfArity ``Lambda.LExpr.denoteEval 5 && (e.getArg! 4).isAppOfArity ``Lambda.LExpr.eq 4
+    if e.isAppOfArity ``Lambda.LExpr.denoteEval 11 && (e.getArg! 10).isAppOfArity ``Lambda.LExpr.eq 5
         && !e.hasLooseBVars then evals.modify (·.push e)
   let mut cur := t
   let mut pf? : Option Expr := none
   for e in ← evals.get do
-    let q := e.getArg! 4
-    let hx ← mkFreshExprMVar (← mkAppM ``Lambda.LExpr.AnnGround #[q.getArg! 2])
+    let q := e.getArg! 10
+    let hx ← mkFreshExprMVar (← mkAppM ``Lambda.LExpr.AnnGround #[q.getArg! 3])
     let some (t', p) ← observing? (do
         let (none, _) ← simpGoal hx.mvarId! ctx | failure
         let pe ← mkAppOptM ``lwp_eval_eq
-          #[e.getArg! 2, e.getArg! 3, q.getArg! 1, q.getArg! 2, q.getArg! 3, hx]
+          #[e.getArg! 8, e.getArg! 9, q.getArg! 2, q.getArg! 3, q.getArg! 4, hx]
         let abs ← kabstract cur e
         unless abs.hasLooseBVars do failure
         let some (_, _, rhs) := (← inferType pe).eq? | failure

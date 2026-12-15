@@ -26,10 +26,10 @@ private def arr (a b : LMonoTy) : LMonoTy := .tcons "arrow" [a, b]
 private def lit (n : Int) : Expression.Expr := .const Core.valueLoc (.intConst n)
 private def bin (o : String) (a r : LMonoTy) (x y : Expression.Expr) : Expression.Expr :=
   .app Core.valueLoc (.app Core.valueLoc (.op Core.valueLoc ⟨o, ()⟩ (some (arr a (arr a r)))) x) y
-private def x : Expression.Expr := .fvar Core.valueLoc ⟨"x@0", ()⟩ (some intT)
-private def xBare : Expression.Expr := .fvar Core.valueLoc ⟨"x@0", ()⟩ none
-private def c : Expression.Expr := .fvar Core.valueLoc ⟨"c@0", ()⟩ (some boolT)
-private def cBare : Expression.Expr := .fvar Core.valueLoc ⟨"c@0", ()⟩ none
+private def x : Expression.Expr := .read Core.valueLoc ⟨"x@0", ()⟩ (some intT)
+private def xBare : Expression.Expr := .read Core.valueLoc ⟨"x@0", ()⟩ none
+private def c : Expression.Expr := .read Core.valueLoc ⟨"c@0", ()⟩ (some boolT)
+private def cBare : Expression.Expr := .read Core.valueLoc ⟨"c@0", ()⟩ none
 private def rw : Expression.Expr → Expression.Expr := rwAll Core.Factory fun _ => none
 
 -- Decided equality of an annotated variable and of a typed operator application.
@@ -67,7 +67,7 @@ private def bv : Expression.Expr := .bvar Core.valueLoc 0
   == bin "Int.Add" intT intT (bin "Int.Add" intT intT x (lit 1)) (lit 1)
 
 -- An expression the substitution puts in is not rewritten again; the other parts are.
-private def y : Expression.Expr := .fvar Core.valueLoc ⟨"y@0", ()⟩ (some boolT)
+private def y : Expression.Expr := .read Core.valueLoc ⟨"y@0", ()⟩ (some boolT)
 private def g5 (z : Expression.Ident) : Option Expression.Expr :=
   if z.name = "y@0" then some (.eq Core.valueLoc (lit 5) (lit 5)) else none
 #guard rwAll Core.Factory g5 y == .eq Core.valueLoc (lit 5) (lit 5)

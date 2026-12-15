@@ -17,7 +17,7 @@ import all Strata.DL.Lambda.Factory
 /-! # Totalized functions are rewrites of the originals in a model
 
 A model of `F` is a model of a factory `G` whose functions are those of `F`, one by one, with
-their definitions rewritten so that they hold in that model (`LFunc.ReframesAt`,
+their definitions rewritten so that they hold in that model (`LFuncG.ReframesAt`,
 `Interp.reframeAt` and `ModeledFactory.reframeAt` in `FactorySwap.lean`). Totalized functions
 are such rewrites in every model identifying the checked sequence operations with their twins
 (`totFn_reframesAt`, `totLF_reframesAt`), and the originals are such rewrites of the totalized
@@ -68,7 +68,7 @@ theorem totLF_reframesAt {tc : TyConstrInterp} {op : OpInterp tc} (hag : SeqAgre
 theorem totFn_reframesAt_rev {tc : TyConstrInterp} {op : OpInterp tc} (hag : SeqAgree tc op)
     (f : LFunc CoreLParams) (hb : ∀ b, f.body = some b → CheckedAnn b)
     (hax : ∀ ax ∈ f.axioms, CheckedAnn ax) :
-    LFunc.ReframesAt tc op { f with toFunc := totFn f.toFunc } f := by
+    LFuncG.ReframesAt tc op { f with toFunc := totFn f.toFunc } f := by
   have ht : ∀ {Δ e τ}, LExpr.HasTypeA Δ e τ → LExpr.HasTypeA Δ (totalize e) τ :=
     fun h => totalize_eq _ ▸ HasTypeA_tot h
   refine ⟨⟨f.body, f.axioms, f.preconditions, f.measure, rfl⟩,

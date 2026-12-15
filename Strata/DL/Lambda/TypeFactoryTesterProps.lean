@@ -64,7 +64,7 @@ section Closed
 /-- The values of terms without free variables do not depend on the free variables' values. -/
 private theorem denoteArgs_closed {tc : TyConstrInterp} {op : OpInterp tc} {vt : TyVarVal}
     (fv₁ fv₂ : FreeVarVal T tc) :
-    ∀ {es : List (LExpr T.mono)} {tys : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) es tys),
+    ∀ {es : List (LExprM T)} {tys : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) es tys),
       (∀ e ∈ es, LExpr.freeVars e = []) →
       denoteArgs tc op fv₁ vt .nil es tys h = denoteArgs tc op fv₂ vt .nil es tys h
   | [], [], .nil, _ => rfl
@@ -78,9 +78,9 @@ private theorem denoteArgs_closed {tc : TyConstrInterp} {op : OpInterp tc} {vt :
 /-- A function of constant value has no free variables. -/
 private theorem freeVars_absMulti_const (m mb : T.Metadata) (b : Bool) :
     ∀ tys : List LMonoTy,
-      LExpr.freeVars (LExpr.absMulti m tys (.const mb (.boolConst b)) : LExpr T.mono) = []
-  | [] => rfl
-  | _ :: tys => freeVars_absMulti_const m mb b tys
+      LExpr.freeVars (LExpr.absMulti m tys (.const mb (.boolConst b)) : LExprM T) = []
+  | [] => by simp [LExpr.absMulti]
+  | _ :: tys => by simpa [LExpr.absMulti] using freeVars_absMulti_const m mb b tys
 
 /-- The tester's case functions have no free variables. -/
 private theorem testerCases_closed (block : MutualDatatype T.IDMeta) (c : LConstr T.IDMeta)
@@ -115,14 +115,14 @@ private theorem rel₂_imp_mem {α β : Type} {R S : α → β → Prop} :
     case. -/
 theorem testerFunc_interp_ctorApp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     {tc : TyConstrInterp} {op : OpInterp tc} {F : Factory T}
-    (hI : Factory.InterpConsistent tc op F) {block : MutualDatatype T.IDMeta}
+    (hI : FactoryG.InterpConsistent tc op F) {block : MutualDatatype T.IDMeta}
     (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block)
     (hfresh : ElimRetTyVarsFresh block) {m : T.Metadata} {i : Nat} {d : LDatatype T.IDMeta}
     (hi : block[i]? = some d) {c : LConstr T.IDMeta}
     (ht : F[c.testerName]? = some (testerFunc block d c m))
     {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe) (he : F[fe.name.name]? = some fe)
     {cj : Nat} {c₁ : LConstr T.IDMeta} (hcj : d.constrs[cj]? = some c₁) (mo mc : T.Metadata)
-    {ys : List (LExpr T.mono)}
+    {ys : List (LExprM T)}
     (hys : List.Rel₂ (LExpr.HasTypeA []) ys (c₁.args.map Prod.snd)) :
     let x := (LExpr.op mo c₁.name
       (some (LMonoTy.mkArrow' (dataDefault d) (c₁.args.map Prod.snd)))).mkApp mc ys
@@ -134,9 +134,9 @@ theorem testerFunc_interp_ctorApp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
   -- The eliminator and its evaluator.
   obtain ⟨d', hd', hname, hev, hout, -⟩ := getElem?_elimFuncs hfe
   rw [hi] at hd'; cases hd'
-  have hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m) := by
-    have hmem := Factory.getElem?_some_implies_mem he
-    have hget := Factory.getElem?_some_getElem he
+  have hIC : LFuncG.InterpConsistentEval tc op F fe (elimConcreteEval block i m) := by
+    have hmem := FactoryG.getElem?_some_implies_mem he
+    have hget := FactoryG.getElem?_some_getElem he
     have h := hI.2 _ hmem _ (by rw [hget, hev])
     rwa [hget] at h
   -- The constructor's annotation and field types are their own instances at `elimBoolSubst`.
@@ -180,30 +180,31 @@ theorem testerFunc_interp_ctorApp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
   rename_i t₀ rest
   obtain rfl : t₀ = dataDefault d := HasTypeA_unique hx0 hx
   -- The tester's body is the eliminator at that instance.
-  let B : LExpr T.mono := (LExpr.op m (elimFuncName d)
+  let B : LExprM T := (LExpr.op m (elimFuncName d)
     (some (LMonoTy.mkArrow' .bool (dataDefault d :: rest)))).mkApp m
-    (.fvar m genArgName (some (dataDefault d)) :: testerCases block c m)
-  have hmemt := Factory.getElem?_some_implies_mem ht
-  have hgett := Factory.getElem?_some_getElem ht
+    (.read m genArgName (some (dataDefault d)) :: testerCases block c m)
+  have hmemt := FactoryG.getElem?_some_implies_mem ht
+  have hgett := FactoryG.getElem?_some_getElem ht
   have hIB := hI.1 _ hmemt B (by
     rw [hgett]
     simp only [testerFunc, B, testerFuncBody_eq, elimInstTy_elimBoolSubst hi, hinst'])
   rw [hgett] at hIB
-  have hbody : LExpr.HasTypeA [] B .bool := HasTypeA_mkApp m .op (.cons .fvar hcases)
+  have hbody : LExpr.HasTypeA [] B .bool := HasTypeA_mkApp m .op (.cons (.read (fun c hc => by simp at hc)) hcases)
   let v := LExpr.denote tc op fvarVal vt .nil x _ hx
   have hb1 := hIB vt fvarVal hbody (.cons v .nil)
   simp only [testerFunc] at hb1
   refine hb1.trans ?_
   rw [denote_app_chain tc op _ vt hbody (getLFuncCall_mkApp_op _ _ _ _ _) .op
-    (.cons .fvar hcases)]
+    (.cons (.read (fun c hc => by simp at hc)) hcases)]
   refine Eq.trans ?_ (eq_of_heq ((hden vt fvarVal)))
   rw [← hname]
   congr 1
-  · rw [denote_op]
+  · rw [denote_op (T := T) (L := Identifier T.IDMeta) (I := T.IDMeta)]
     grind
   show HList.cons _ _ = HList.cons _ _
   congr 1
-  · exact IdentInterp.withArgs_cons_self _ _ _ _ _ _
+  · rw [denote_fvar]
+    exact IdentInterp.withArgs_cons_self (T := T) _ _ _ _ _ _
   · exact denoteArgs_closed _ _ hcases (testerCases_closed block c m)
 
 end Tester
@@ -223,7 +224,7 @@ theorem genBlockFactory_toArray_toList [Inhabited T.Metadata] [Inhabited T.IDMet
         ++ block.flatMap (fun d => d.constrs.flatMap (fun c => unsafeDestructorFuncs d c)) := by
   rcases genBlockFactory_ok_inv block G hG with ⟨rfl, -⟩ | h
   · exact absurd rfl hb
-  · rw [Factory.toList_toArray_foldlM_tryPush _ _ G h]; simp [Lambda.Factory.default]
+  · rw [FactoryG.toList_toArray_foldlM_tryPush _ _ G h]; simp [Lambda.FactoryG.default]
 
 /-- Mapping `g` over the constructors of each datatype of `block`, in order, maps `g` over the
     constructors of `blockConstrs block`. -/
@@ -241,7 +242,7 @@ private theorem constrNamesUnique_of_genBlockFactory [Inhabited T.Metadata] [Inh
     [ToFormat T.IDMeta] [BEq T.Identifier] {block : MutualDatatype T.IDMeta} {G : Factory T}
     (hG : genBlockFactory block = .ok G) : ConstrNamesUnique block := by
   have hnd : ((blockConstrs block).map (fun p => p.2.name.name)).Nodup := by
-    have h := Factory.name_nodup G
+    have h := FactoryG.name_nodup G
     rw [genBlockFactory_names hG, MutualDatatype.generatedFuncNames] at h
     rw [← flatMap_constrs_eq block (fun c => c.name.name)]
     exact (((h.sublist (List.sublist_append_left _ _)).sublist
@@ -281,13 +282,13 @@ private theorem elimRetTyVarsFresh_of_checks {IDMeta : Type} {block : MutualData
     constructor `c` of `d` is whether `c₁` is `c`. -/
 theorem genBlockFactory_tester_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     [Inhabited T.Metadata] [ToFormat T.IDMeta] {tc : TyConstrInterp} {op : OpInterp tc}
-    {F : Factory T} (hI : Factory.InterpConsistent tc op F) {block : MutualDatatype T.IDMeta}
+    {F : Factory T} (hI : FactoryG.InterpConsistent tc op F) {block : MutualDatatype T.IDMeta}
     {G : Factory T} (hG : genBlockFactory block = .ok G)
     (hgen : ∀ g ∈ G.toArray.toList, F[g.name.name]? = some g)
     (hval : validateMutualBlock block = .ok ())
     (hscope : checkConstructorArgVarsScoped block = .ok ()) (hna : NoArrowDatatype block)
     {d : LDatatype T.IDMeta} (hd : d ∈ block) {c c₁ : LConstr T.IDMeta} (hc : c ∈ d.constrs)
-    (hc₁ : c₁ ∈ d.constrs) (mo mc : T.Metadata) {ys : List (LExpr T.mono)}
+    (hc₁ : c₁ ∈ d.constrs) (mo mc : T.Metadata) {ys : List (LExprM T)}
     (hys : List.Rel₂ (LExpr.HasTypeA []) ys (c₁.args.map Prod.snd)) :
     let x := (LExpr.op mo c₁.name
       (some (LMonoTy.mkArrow' (dataDefault d) (c₁.args.map Prod.snd)))).mkApp mc ys
@@ -320,12 +321,12 @@ theorem genBlockFactory_tester_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta
     `genBlockFactory_tester_interp` applies with no further condition on the block. -/
 theorem LContext.addMutualBlock_tester_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     [Inhabited T.Metadata] [ToFormat T.IDMeta] {tc : TyConstrInterp} {op : OpInterp tc}
-    {F : Factory T} (hI : Factory.InterpConsistent tc op F) {C C' : LContext T}
+    {F : Factory T} (hI : FactoryG.InterpConsistent tc op F) {C C' : LContext T}
     {block : MutualDatatype T.IDMeta} (h : C.addMutualBlock block = .ok C')
     (harrow : C.knownTypes.containsName "arrow" = true)
     (hgen : ∀ g ∈ C'.functions.toArray.toList, F[g.name.name]? = some g)
     {d : LDatatype T.IDMeta} (hd : d ∈ block) {c c₁ : LConstr T.IDMeta} (hc : c ∈ d.constrs)
-    (hc₁ : c₁ ∈ d.constrs) (mo mc : T.Metadata) {ys : List (LExpr T.mono)}
+    (hc₁ : c₁ ∈ d.constrs) (mo mc : T.Metadata) {ys : List (LExprM T)}
     (hys : List.Rel₂ (LExpr.HasTypeA []) ys (c₁.args.map Prod.snd)) :
     let x := (LExpr.op mo c₁.name
       (some (LMonoTy.mkArrow' (dataDefault d) (c₁.args.map Prod.snd)))).mkApp mc ys

@@ -58,45 +58,45 @@ theorem GoodE.mono {e : Expression.Expr} (h : GoodE nm S e) (hS : ∀ y ∈ S, y
 /-- The conjunction of two `GoodE` expressions is `GoodE`. -/
 theorem GoodE.and {a b : Expression.Expr} (ha : GoodE nm S a) (hb : GoodE nm S b) :
     GoodE nm S (HasBoolOps.and a b) := fun ya hy => by
-  simp only [HasBoolOps.and, Lambda.LExpr.freeVars, List.mem_append] at hy
+  simp only [HasBoolOps.and, Lambda.LExpr.freeVars_app, List.mem_append] at hy
   rcases hy with (hy | hy) | hy
-  · simp [Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr,
-      Lambda.LExpr.freeVars] at hy
+  · simp [Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr,
+      Lambda.LExpr.freeVars_op] at hy
   · exact ha ya hy
   · exact hb ya hy
 
 /-- The disjunction of two `GoodE` expressions is `GoodE`. -/
 theorem GoodE.or {a b : Expression.Expr} (ha : GoodE nm S a) (hb : GoodE nm S b) :
     GoodE nm S (HasBoolOps.or a b) := fun ya hy => by
-  simp only [HasBoolOps.or, Lambda.LExpr.freeVars, List.mem_append] at hy
+  simp only [HasBoolOps.or, Lambda.LExpr.freeVars_app, List.mem_append] at hy
   rcases hy with (hy | hy) | hy
-  · simp [Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr,
-      Lambda.LExpr.freeVars] at hy
+  · simp [Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr,
+      Lambda.LExpr.freeVars_op] at hy
   · exact ha ya hy
   · exact hb ya hy
 
 /-- The implication of two `GoodE` expressions is `GoodE`. -/
 theorem GoodE.imp {a b : Expression.Expr} (ha : GoodE nm S a) (hb : GoodE nm S b) :
     GoodE nm S (HasBoolOps.imp a b) := fun ya hy => by
-  simp only [HasBoolOps.imp, Lambda.LExpr.freeVars, List.mem_append] at hy
+  simp only [HasBoolOps.imp, Lambda.LExpr.freeVars_app, List.mem_append] at hy
   rcases hy with (hy | hy) | hy
-  · simp [Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr,
-      Lambda.LExpr.freeVars] at hy
+  · simp [Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr,
+      Lambda.LExpr.freeVars_op] at hy
   · exact ha ya hy
   · exact hb ya hy
 
 /-- `true` is `GoodE`. -/
 private theorem goodE_tt : GoodE nm S (HasBool.tt (P := Expression)) := fun ya hy => by
-  simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars] at hy
+  simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars_const] at hy
 
 /-- `false` is `GoodE`. -/
 private theorem goodE_ff : GoodE nm S (HasBool.ff (P := Expression)) := fun ya hy => by
-  simp [HasBool.ff, Core.false, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars] at hy
+  simp [HasBool.ff, Core.false, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars_const] at hy
 
 /-- A Boolean variable of a name of `S` is `GoodE` over `S`. -/
 private theorem goodE_boolVar {x : Expression.Ident} (hx : x ∈ S) :
     GoodE nm S (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) := fun ya hy => by
-  simp only [HasFvar.mkTypedFvar, Lambda.LExpr.freeVars, List.mem_singleton] at hy
+  simp only [HasFvar.mkTypedFvar, Lambda.LExpr.freeVars_read_identifier, List.mem_singleton] at hy
   subst hy
   exact .inr ⟨hx, Core.boolTy_toMonoType⟩
 
@@ -235,7 +235,7 @@ private theorem incE_incFvar (tys : TyMap Expression) (x : Expression.Ident) (n 
   rw [mem_getFvars_iff] at hz
   obtain ⟨a, hz⟩ := hz
   unfold incFvar at hz
-  split at hz <;> simp only [HasFvar.mkTypedFvar, HasFvar.mkFvar, Lambda.LExpr.freeVars,
+  split at hz <;> simp only [HasFvar.mkTypedFvar, HasFvar.mkFvar, Lambda.LExpr.freeVars_read_identifier,
     List.mem_singleton, Prod.mk.injEq] at hz <;> exact ⟨x, n, hz.1⟩
 
 /-- The equality of two expressions reading only incarnations reads only incarnations. -/
@@ -243,7 +243,7 @@ theorem IncE.eq {a b : Expression.Expr} (ha : IncE nm a) (hb : IncE nm b) :
     IncE nm (HasIntOps.eq a b) := fun z hz => by
   rw [mem_getFvars_iff] at hz
   obtain ⟨t, hz⟩ := hz
-  simp only [HasIntOps.eq, Lambda.LExpr.freeVars, List.mem_append] at hz
+  simp only [HasIntOps.eq, Lambda.LExpr.freeVars_eq, List.mem_append] at hz
   exact hz.elim (fun h => ha z (mem_getFvars_iff.2 ⟨t, h⟩))
     (fun h => hb z (mem_getFvars_iff.2 ⟨t, h⟩))
 
@@ -251,7 +251,7 @@ theorem IncE.eq {a b : Expression.Expr} (ha : IncE nm a) (hb : IncE nm b) :
 private theorem incE_tt : IncE nm (HasBool.tt (P := Expression)) := fun z hz => by
   rw [mem_getFvars_iff] at hz
   obtain ⟨t, hz⟩ := hz
-  simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars] at hz
+  simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst, Lambda.LExpr.freeVars_const] at hz
 
 /-- The commands and definitions of `processCmd` read incarnations. -/
 private theorem processCmd_inc (tys : TyMap Expression) (inline : Expression.Ty → Bool) (k : Nat)
@@ -401,13 +401,13 @@ theorem IncE.subst {e : Expression.Expr} (he : IncE nm e)
     have hz' : z ∈ (Lambda.LExpr.freeVars (Lambda.LExpr.substFvars e
         ((HasFvars.getFvars (P := Expression) e).filterMap fun x =>
           (sm.get? (toString x)).map (x, ·)))).map (·.1) := by
-      rw [← Lambda.getVars_eq_freeVars_idents]; exact hz
+      rw [← Lambda.getVars_eq_freeVars_idents (T := CoreLParams)]; exact hz
     rcases Lambda.LExpr.freeVars_substFvars _ e z hz' with ⟨h1, -⟩ | ⟨x, v, -, hv, h3⟩
-    · rw [← Lambda.getVars_eq_freeVars_idents] at h1; exact he z h1
+    · rw [← Lambda.getVars_eq_freeVars_idents (T := CoreLParams)] at h1; exact he z h1
     · obtain ⟨x', -, hx'⟩ := List.mem_filterMap.1 (Map.find?_mem _ _ _ hv)
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hx'
       obtain ⟨w, hw, rfl, rfl⟩ := hx'
-      rw [← Lambda.getVars_eq_freeVars_idents] at h3
+      rw [← Lambda.getVars_eq_freeVars_idents (T := CoreLParams)] at h3
       exact hsm _ _ hw z h3
 end
 

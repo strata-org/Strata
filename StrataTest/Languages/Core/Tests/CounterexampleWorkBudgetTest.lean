@@ -513,7 +513,7 @@ procedure P(inout g : Map int (Sequence int), x : int) {
 #end
 
 /-- The free variable named `n`, annotated `int`. -/
-private def iv (n : String) : Expression.Expr := .fvar coreLoc n (some .int)
+private def iv (n : String) : Expression.Expr := .read coreLoc n (some .int)
 
 /-- The integer operator `op`, of type `int → int → τ`, applied to `a` and `b`. -/
 private def iop (op : String) (τ : Lambda.LMonoTy) (a b : Expression.Expr) : Expression.Expr :=

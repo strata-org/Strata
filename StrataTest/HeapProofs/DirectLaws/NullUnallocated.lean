@@ -49,20 +49,20 @@ open Lambda
 /-- The body of the generated `$__heap.Alloc.allocated`:
     `!(r == Ref.null) && selExpr`, where `selExpr` is the (opaque) allocation-table
     read `select($__heapAlloc..members!(a), r)`. -/
-def allocAllocatedBody (selExpr : LExpr CoreLParams.mono)
-    (z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def allocAllocatedBody (selExpr : LExprM CoreLParams)
+    (z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata) : LExprM CoreLParams :=
   .app z₁
     (.app z₂
       (.op z₃ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
       (.app z₄
         (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-        (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
+        (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
     selExpr
 
 /-- The generated `$__heap.Alloc.allocated` factory entry. -/
-def allocAllocatedFn (selExpr : LExpr CoreLParams.mono)
+def allocAllocatedFn (selExpr : LExprM CoreLParams)
     (z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata) : LFunc CoreLParams :=
-  LFunc.mk ⟨"$__heap.Alloc.allocated", ()⟩ [] false false
+  LFuncG.mk ⟨"$__heap.Alloc.allocated", ()⟩ [] false false
     [(⟨"a", ()⟩, allocTy), (⟨"r", ()⟩, refTy)] .bool
     (some (allocAllocatedBody selExpr z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈))
 
@@ -81,10 +81,10 @@ structure HeapNullUnallocatedFacts (F : Factory CoreLParams) : Prop where
       "Heap..alloc!" ⟨"h", ()⟩ ⟨"r", ()⟩ heapTy refTy allocTy .bool u₁ u₂ u₃ u₄ u₅ u₆ u₇)
   /-- `$__heap.Alloc.allocated` is the generated null-guarded table read, for some
       metadata and some well-typed boolean table-read expression. -/
-  allocAllocated_get : ∃ (selExpr : LExpr CoreLParams.mono)
+  allocAllocated_get : ∃ (selExpr : LExprM CoreLParams)
       (z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata),
     F["$__heap.Alloc.allocated"]? = some (allocAllocatedFn selExpr z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈) ∧
-    LExpr.HasTypeA (T := CoreLParams) [] selExpr .bool
+    LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] selExpr .bool
 
 /-! ## The law -/
 
@@ -94,7 +94,7 @@ structure HeapNullUnallocatedFacts (F : Factory CoreLParams) : Prop where
     with the trigger built from `Triggers.addGroup`, `TriggerGroup.addTrigger`
     (at `bool`), `TriggerGroup.empty` and `Triggers.empty`. Expression metadata is
     a parameter: the semantics never reads it. -/
-def lawNullUnallocated (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawNullUnallocated (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h" (some heapTy)
     -- trigger: Triggers.addGroup (TriggerGroup.addTrigger (Heap.allocated h Ref.null)
     --            TriggerGroup.empty) Triggers.empty
@@ -151,36 +151,36 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
     fun h => absurd (congrArg Identifier.name h) (by decide)
   -- Pin the `$__heap.Alloc.allocated` body at `r = Ref.null`: the null guard forces
   -- `false`, absorbing the opaque table read.
-  have t_fvr : LExpr.HasTypeA (T := CoreLParams) []
-      (.fvar z₇ ⟨"r", ()⟩ (some refTy)) refTy := .fvar
-  have t_nullz : LExpr.HasTypeA (T := CoreLParams) []
+  have t_fvr : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
+      (.read z₇ ⟨"r", ()⟩ (some refTy)) refTy := .read (fun _ hc => by simp at hc)
+  have t_nullz : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)) refTy := .op
-  have t_eqz : LExpr.HasTypeA (T := CoreLParams) []
-      (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))
+  have t_eqz : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
+      (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))
       .bool := .eq t_fvr t_nullz
-  have t_notz : LExpr.HasTypeA (T := CoreLParams) []
+  have t_notz : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-        (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy))))
+        (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy))))
       .bool := .app .op t_eqz
-  have t_and1z : LExpr.HasTypeA (T := CoreLParams) []
+  have t_and1z : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-          (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
+          (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
       (.arrow .bool .bool) := .app .op t_notz
-  have t_aaBody : LExpr.HasTypeA (T := CoreLParams) []
+  have t_aaBody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app z₁
         (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-            (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
+            (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
         selExpr) .bool := .app t_and1z t_sel
-  have haa_mem : "$__heap.Alloc.allocated" ∈ F := Factory.getElem?_some_implies_mem haa_get
+  have haa_mem : "$__heap.Alloc.allocated" ∈ F := FactoryG.getElem?_some_implies_mem haa_get
   have haa_elem : F["$__heap.Alloc.allocated"]'haa_mem
       = allocAllocatedFn selExpr z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ :=
-    Factory.getElem?_some_getElem haa_get
+    FactoryG.getElem?_some_getElem haa_get
   have h_aa_ic := I.interpConsistent.1 "$__heap.Alloc.allocated" haa_mem
     (allocAllocatedBody selExpr z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈) (by rw [haa_elem]; rfl)
   rw [haa_elem] at h_aa_ic
-  unfold LFunc.InterpConsistentBody at h_aa_ic
+  unfold LFuncG.InterpConsistentBody at h_aa_ic
   have h_aa : ∀ (A : SortDenote I.tcInterp (LMonoTy.substTyVars vt allocTy)),
       I.opInterp "$__heap.Alloc.allocated"
         (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool))) A
@@ -191,7 +191,7 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
     have h' : I.opInterp "$__heap.Alloc.allocated"
         (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool))) A
         (I.opInterp "Ref.null" (LMonoTy.substTyVars vt refTy))
-        = LExpr.denote I.tcInterp I.opInterp
+        = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs
               [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                (⟨"r", ()⟩, LMonoTy.substTyVars vt refTy)]
@@ -200,15 +200,15 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
             (.app z₁
               (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
                 (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-                  (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy))
+                  (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy))
                     (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
               selExpr) .bool t_aaBody := h
-    have hRread : LExpr.denote I.tcInterp I.opInterp
+    have hRread : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
         (fvarVal.withArgs
           [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
            (⟨"r", ()⟩, LMonoTy.substTyVars vt refTy)]
           (.cons A (.cons (I.opInterp "Ref.null" (LMonoTy.substTyVars vt refTy)) .nil)))
-        vt .nil (.fvar z₇ ⟨"r", ()⟩ (some refTy)) refTy t_fvr
+        vt .nil (.read z₇ ⟨"r", ()⟩ (some refTy)) refTy t_fvr
         = I.opInterp "Ref.null" (LMonoTy.substTyVars vt refTy) := by
       rw [denote_fvar]
       show (fvarVal.withArgs
@@ -220,13 +220,13 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
       rw [IdentInterp.withArgs_cons_of_ne (T := CoreLParams) _ _ _ _ _ hne_ra]
       exact IdentInterp.withArgs_cons_self fvarVal ⟨"r", ()⟩ (LMonoTy.substTyVars vt refTy)
         [] (I.opInterp "Ref.null" (LMonoTy.substTyVars vt refTy)) .nil
-    have h_eq_true : LExpr.denote I.tcInterp I.opInterp
+    have h_eq_true : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
         (fvarVal.withArgs
           [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
            (⟨"r", ()⟩, LMonoTy.substTyVars vt refTy)]
           (.cons A (.cons (I.opInterp "Ref.null" (LMonoTy.substTyVars vt refTy)) .nil)))
         vt .nil
-        (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))
+        (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))
         .bool t_eqz = true := by
       apply denote_eq_true _ t_fvr t_nullz t_eqz
       rw [hRread, denote_op]
@@ -234,7 +234,7 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
         denote_op, denote_op, h_eq_true]
     show I.opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool)))
         (I.opInterp "Bool.Not" (LMonoTy.substTyVars vt (.arrow .bool .bool)) true)
-        (LExpr.denote I.tcInterp I.opInterp
+        (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
           (fvarVal.withArgs
             [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
              (⟨"r", ()⟩, LMonoTy.substTyVars vt refTy)]
@@ -243,19 +243,19 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
     rw [h_not_eq true]
     exact h_and_eq _ _
   -- Typing of the law components in the single-binder context.
-  have t_haop : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_haop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
       (.arrow heapTy (.arrow refTy .bool)) := .op
-  have t_nullL : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_nullL : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.op md ⟨"Ref.null", ()⟩ (some refTy)) refTy := .op
-  have t_h1 : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_h1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.app md (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
         (.bvar md 0)) (.arrow refTy .bool) := .app t_haop (.bvar rfl)
-  have t_h2 : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_h2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
         (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 0))
         (.op md ⟨"Ref.null", ()⟩ (some refTy))) .bool := .app t_h1 t_nullL
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
           (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 0))
@@ -264,7 +264,8 @@ theorem heapNullUnallocated_valid {F : Factory CoreLParams}
   unfold lawNullUnallocated
   apply denote_quant_all_true .nil t_body
   intro hv
-  have h_call : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons hv .nil)
+  have h_call : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons hv .nil)
       (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
         (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 0))
         (.op md ⟨"Ref.null", ()⟩ (some refTy))) .bool t_h2 = false := by

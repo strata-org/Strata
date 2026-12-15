@@ -163,8 +163,8 @@ inductive EvalCompleteFragment : Expression.Expr → Prop where
   /-- A literal. -/
   | const (m : ExpressionMetadata) (c : Lambda.LConst) : EvalCompleteFragment (.const m c)
   /-- A variable, with any annotation. -/
-  | fvar (m : ExpressionMetadata) (x : CoreIdent) (ty : Option Lambda.LMonoTy) :
-      EvalCompleteFragment (.fvar m x ty)
+  | read (m : ExpressionMetadata) (x : CoreIdent) (ty : Option Lambda.LMonoTy) :
+      EvalCompleteFragment (.read m x ty)
 
 /-- Core's bounded evaluator reaches, at some fuel, a value expression denoting every
     `Expression.eval` value of a literal or a variable (`EvalCompleteFragment`), on a runtime
@@ -188,17 +188,17 @@ theorem boundedEvalComplete_core (f : Expression.Factory) (σr : RStore Expressi
     have hcg := Lambda.LExpr.ctorsIn_const.1 hg
     exact ⟨0, _, evalBounded_const 0 _ σr m c hw hcg, Option.some.inj (hc.symm.trans hv) ▸
       denotes_literal (Lambda.LExpr.denoteEval_const hw) hcg⟩
-  | fvar m x ty =>
+  | read m x ty =>
     obtain ⟨w, hw, htc⟩ := Lambda.LExpr.denoteEval_defines hv x
-      (by simp [Lambda.getVars_eq_freeVars_idents, Lambda.LExpr.freeVars])
+      (by simp)
     obtain rfl := Option.some.inj ((Lambda.LExpr.denoteEval_fvar hw htc).symm.trans hv)
     obtain ⟨r, hr⟩ := Option.ne_none_iff_exists'.1 fun h => by simp [(hσ.1 x).2 h] at hw
     refine ⟨1, Lambda.LExpr.replaceMetadata1 m r, ?_, Denotes_replaceMetadata1 m (hσ.2 x r w hr hw)⟩
-    have hnv : Lambda.LExpr.isValue f.factory (.fvar m x ty : Expression.Expr) = false := by
-      simp [Lambda.LExpr.isValue.eq_def, Lambda.Factory.callOfLFunc, Lambda.getLFuncCall,
+    have hnv : Lambda.LExpr.isValue f.factory (.read m x ty : Expression.Expr) = false := by
+      simp [Lambda.LExpr.isValue.eq_def, Lambda.FactoryG.callOfLFunc, Lambda.getLFuncCall,
         Lambda.getLFuncCall.go]
-    have hnc : f.factory.callOfLFunc (.fvar m x ty : Expression.Expr) = none := by
-      simp [Lambda.Factory.callOfLFunc, Lambda.getLFuncCall, Lambda.getLFuncCall.go]
+    have hnc : f.factory.callOfLFunc (.read m x ty : Expression.Expr) = none := by
+      simp [Lambda.FactoryG.callOfLFunc, Lambda.getLFuncCall, Lambda.getLFuncCall.go]
     have hdom := evalTypedDomain_fvar (m := m) (ty := ty) hr (by
       simpa [denotes_typeCheck (hσ.2 x r w hr hw), isGroundTy_iff] using
         Lambda.LSort.toMonoTy_isGround w.sort)
@@ -206,8 +206,10 @@ theorem boundedEvalComplete_core (f : Expression.Factory) (σr : RStore Expressi
     refine evalBounded_eq_some_iff.2 ⟨hdom, ?_,
       (by rw [Lambda.LExpr.typeCheckWith_replaceMetadata1]; exact (denotes_iff.1 (hσ.2 x r w hr hw)).2.1),
       evalOpsChecked_fvar hr (hops x r hr)⟩
-    simp only [Lambda.LExpr.eval, hnv, hnc, Lambda.LExpr.evalCore, hr, Lambda.isValue_replaceMetadata1,
-      hval x r hr, ↓reduceIte, Bool.false_eq_true]
+    have hiv : Lambda.LExpr.isValue f.factory (Lambda.LExpr.replaceMetadata1 m r) = true := by
+      rw [Lambda.isValue_replaceMetadata1 (Tbase := CoreLParams)]; exact hval x r hr
+    unfold Lambda.LExpr.eval Lambda.LExpr.evalCore
+    simp only [hnv, hnc, Lambda.LocEnv.read, hr, hiv, ↓reduceIte, Bool.false_eq_true]
 
 end CoreLang
 end

@@ -198,7 +198,7 @@ private theorem nondetInits_terminal {π : String → Option Procedure} :
     `ProcBodyVerify.oldInits` writes it. -/
 private abbrev oldInit (p : CoreIdent × Lambda.LMonoTy) : Statement :=
   Statement.init (CoreIdent.mkOld p.1.name) (Lambda.LTy.forAll [] p.2)
-    (.det (Lambda.LExpr.fvar (ExprSourceLoc.synthesized "transform") p.1 none)) #[]
+    (.det (Lambda.LExpr.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[]
 
 /-- **A terminating run of snapshot declarations** from a store that binds each parameter to a
     value of the factory's model keeps the factory and every binding, binds each snapshot name to

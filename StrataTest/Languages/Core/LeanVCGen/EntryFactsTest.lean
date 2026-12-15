@@ -29,10 +29,10 @@ open Core Core.Monadic Core.Specification Imperative Imperative.Monadic Strata.S
 def incrBody : List Statement :=
   [Statement.set ⟨"y", ()⟩ (.app default (.app default (.op default ⟨"Int.Add", ()⟩
       (some (.tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "int" [], .tcons "int" []]])))
-      (.fvar default ⟨"x", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 1))) #[],
+      (.read default ⟨"x", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 1))) #[],
    Statement.assert "a" (.app default (.app default (.op default ⟨"Int.Gt", ()⟩
       (some (.tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "int" [], .tcons "bool" []]])))
-      (.fvar default ⟨"y", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 0))) #[]]
+      (.read default ⟨"y", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 0))) #[]]
 
 /-- The header of `incr`: input `x : int`, output `y : int`. -/
 def incrHeader : Procedure.Header where
@@ -45,7 +45,7 @@ def incrHeader : Procedure.Header where
 def incrPre : Expression.Expr :=
   .app default (.app default (.op default ⟨"Int.Ge", ()⟩
       (some (.tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "int" [], .tcons "bool" []]])))
-      (.fvar default ⟨"x", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 0))
+      (.read default ⟨"x", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 0))
 
 /-- The procedure `incr`. -/
 def incrProc : Procedure where
@@ -76,7 +76,7 @@ theorem incr_entry (params : Core.Logic.InitEnvWFParams) (ρ₀ : Imperative.Env
 abbrev F : Lambda.Factory CoreLParams := pIncr.factoryBeforeProcedure "incr"
 
 /-- `x` as an integer variable. -/
-abbrev xI : Expression.Expr := .fvar default ⟨"x", ()⟩ (some (.tcons "int" []))
+abbrev xI : Expression.Expr := .read default ⟨"x", ()⟩ (some (.tcons "int" []))
 
 /-- The integer literal `i`. -/
 abbrev iL (i : Int) : Expression.Expr := .const default (.intConst i)
@@ -113,7 +113,7 @@ theorem invOf_le (F : Lambda.Factory CoreLParams) (hops : CoreOpsResolve F)
     (g : ExprOrNondet Expression) (body : List Statement) (ρ : REnv Expression Ref)
     (pend : List (Event Expression))
     (h : invOf F (.loop g none [("le", app2 "Int.Le" intIntBoolTy
-      (.fvar default ⟨"i", ()⟩ (some (.tcons "int" []))) (.fvar default ⟨"n", ()⟩ (some (.tcons "int" []))))]
+      (.read default ⟨"i", ()⟩ (some (.tcons "int" []))) (.read default ⟨"n", ()⟩ (some (.tcons "int" []))))]
       body #[]) ρ pend) :
     ρ.factory.factory = F ∧ ∃ a b,
       ρ.store ⟨"i", ()⟩ = some (SemValue.ofInt ρ.factory.model.tcInterp a) ∧

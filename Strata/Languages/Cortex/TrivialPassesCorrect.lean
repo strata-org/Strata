@@ -168,8 +168,8 @@ theorem eraseMono_procs : eraseMono { Γ with procedures := ps } = eraseMono Γ 
   HeapExplicit.eraseMono_congr rfl rfl
 
 /-- The erasure of expressions reads no procedure. -/
-theorem eraseExpr_procs : eraseExpr { Γ with procedures := ps } = eraseExpr Γ := by
-  funext e; unfold eraseExpr; rw [eraseMono_procs]
+theorem eraseExpr_procs : eraseExpr { Γ with procedures := ps } = eraseExpr Γ :=
+  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl))
 
 /-- The erasure of type schemes reads no procedure. -/
 theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
@@ -177,7 +177,9 @@ theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
 
 /-- The erasure of base commands reads no procedure. -/
 theorem eraseCmd_procs : eraseCmd { Γ with procedures := ps } = eraseCmd Γ := by
-  funext c; simp only [eraseCmd, eraseExpr_procs, eraseTy_procs]
+  have hr : eraseRhs { Γ with procedures := ps } = eraseRhs Γ := by
+    funext e; cases e <;> simp only [eraseRhs, eraseExpr_procs]
+  funext c; simp only [eraseCmd, hr, eraseExpr_procs, eraseTy_procs]
 
 /-- Evaluation reads no procedure. -/
 theorem ceval_procs : ceval { Γ with procedures := ps } = ceval Γ := by
@@ -331,7 +333,7 @@ theorem cortexGrows_procs (harr : ArrayTysKept Γ ps) :
 /-- The events of checks, each in the store it reads, read no procedure. -/
 theorem stateCheckEvents_procs :
     stateCheckEvents { Γ with procedures := ps } = stateCheckEvents Γ := by
-  funext; simp only [stateCheckEvents, checkEvents_procs]
+  funext; simp only [stateCheckEvents, checkEvents_procs, eraseCmd_procs]
 
 /-- The postcondition events of a normal return read no procedure. -/
 theorem ensuresEvents_procs :
@@ -463,24 +465,22 @@ private theorem runs_procs {Good : ProcName → Prop}
         CfgOk Γ Good c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ h hc).1
-  · intro s c s' evs hev hw hr _
+  · intro s c s' evs hev hw hr hn hh _
     exact .baseState (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hev)
-      hw hr
+      hw (by rw [eraseCmd_procs]; exact hr) hn hh
   · intro s c σ evs hr hev _
-    exact .check (Γ := { Γ with procedures := ps }) hr (by rw [eraseCmd_procs]; exact hev)
+    exact .check (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hr)
+      (by rw [eraseCmd_procs]; exact hev)
+  · intro s c σ' evs hc hn hev hw hl hr _
+    exact .baseHeap (Γ := { Γ with procedures := ps }) hc hn (by rw [eraseCmd_procs]; exact hev)
+      hw hl (by rw [eraseCmd_procs]; exact hr)
+  · intro s loc rhs md s' hn hl _
+    exact .setLoc hn (EvalCLoc.congr ceval_procs.symm rfl fieldMonoTy_procs.symm
+      checkedConstraint_procs.symm hn hl)
   · intro s x ty inits md cd v h₁ h' σ' hc hn hw hv hu hov _
     exact .new (Γ := { Γ with procedures := ps }) hc hn
       (by rw [newWrites_procs, listedFields_procs]; exact hw) hv hu
       (by rw [objConstrained_procs]; exact hov)
-  · intro s x obj fld md v d w σ' ho ha hd hr hv hu _
-    rw [← readEvents_procs]
-    exact .readField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) ha hd
-      (by rw [fieldMonoTy_procs]; exact hr) hv hu
-  · intro s obj fld rhs md v w d h' ho ha hw hs hd ht hwr hcc _
-    exact .writeField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) ha
-      (by rw [ceval_procs]; exact hw) hs hd
-      (by rw [fieldMonoTy_procs]; exact ht) (by rw [fieldMonoTy_procs]; exact hwr)
-      (by rw [checkedConstraint_procs]; exact hcc)
   · intro s x obj ty md v mty b σ' hm ho htt hv hu _
     exact .instanceOf (Γ := { Γ with procedures := ps }) hm (by rw [ceval_procs]; exact ho)
       (by rw [typeTest_procs]; exact htt) hv hu

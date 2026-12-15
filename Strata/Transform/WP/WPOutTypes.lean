@@ -362,6 +362,11 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
   rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact ⟨hi, tyOut_nil rfl rfl⟩
+  all_goals try
     rw [wpStmt_init_run] at h
     split at h
     rotate_left
@@ -371,6 +376,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     clear hc f
     simp only [wpStmt, keepInit, pure_bind] at h
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try cases h
   all_goals (try cases f) <;> ty_inv h
   all_goals try (obtain ⟨rfl, rfl⟩ := h; exact ⟨hi, tyOut_nil rfl rfl⟩)
@@ -392,7 +398,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     obtain ⟨⟨n, s1⟩, h1, rfl, rfl⟩ := h
     exact ⟨TyInv.tys_live _ (wDecl_ty h1 hi) (getElem?_insert_or hθ), tyOut_noA (by
       simp [Rope.toList_one, wTyRefs, RefOK, hθ]) rfl⟩
-  case' set.det.true =>
+  case' set.det.inl.true =>
     obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, ⟨n, s2⟩, h2, h⟩ := h
     obtain ⟨i2, hn⟩ := wName_ty h2 (wRen_ty h1 hi)
     have hx : n ∈ K → n ∈ V :=
@@ -403,7 +409,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
         ⟨by simp [Rope.toList_one, wTyRefs], single_ok hx⟩⟩
     · obtain ⟨⟨u, s3⟩, h3, ⟨u', s4⟩, h4, rfl, rfl⟩ := h
       exact ⟨liveAdd_ty h4 (liveAdd_ty h3 i2), ⟨by simp [Rope.toList_one, wTyRefs], single_ok hx⟩⟩
-  case' set.nondet.true =>
+  case' set.nondet.inl.true =>
     obtain ⟨⟨n, s1⟩, h1, ⟨y, s2⟩, h2, h⟩ := h
     obtain ⟨i1, hn⟩ := wName_ty h1 hi
     have hx : n ∈ K → n ∈ V :=

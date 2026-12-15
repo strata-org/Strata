@@ -433,8 +433,9 @@ private theorem swap_callEntry {ρ₀ : Env Core.Expression} (hF : ρ₀.factory
     (.eval_some ?_ (eval_succ hF hj) (.eval_some ?_ (Core.eval_fvar _ hh rfl)
       .eval_none)), .read_none, ?_⟩
   · intro y hy
-    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
-      or_false] at hy
+    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars.eq_4, Lambda.LocShape.vars_identifier,
+        Lambda.LocShape.children_identifier, List.attach_nil, List.flatMap_nil, List.append_nil,
+        List.mem_cons, List.not_mem_nil, or_false] at hy
     subst hy; simp [hj]
   · intro y hy
     have hy' : y = jId := by
@@ -443,8 +444,9 @@ private theorem swap_callEntry {ρ₀ : Env Core.Expression} (hF : ρ₀.factory
       simpa using hy
     subst hy'; simp [hj]
   · intro y hy
-    simp only [HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars, List.mem_cons,
-      List.not_mem_nil, or_false] at hy
+    simp only [HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars.eq_4,
+        Lambda.LocShape.vars_identifier, Lambda.LocShape.children_identifier, List.attach_nil,
+        List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at hy
     subst hy; simp [hh]
   · exact Calls.initCallFrame_callEntryStore _ _ _ (by rw [swap_inputParams]; rfl)
       (by rw [swap_outOnly]; rfl) (by rw [swap_inputParams, swap_outOnly]; decide)
@@ -581,6 +583,7 @@ private theorem swapped_old (ty : Option Lambda.LMonoTy)
   simp only [bne_self_eq_false, Bool.false_or, beq_iff_eq] at h
   exact h
 
+unseal Lambda.LExpr.lcAt in
 /-- **A call to `Swap` is a local action**: from a fragment that allocates the cells at the
     address `jv` that `j` holds and at `jv + 1`, `call Swap(j, int.add(j, 1), inout h)` runs,
     `Swap`'s precondition holds on the whole heap, and the call swaps these two cells of the
@@ -781,6 +784,7 @@ private theorem swap_call_local {P Q : HAssn Int}
     · exact .cons (Core.valueOfStoredTy_ground (V := heapTy) rfl hh _) .nil
 
 
+unseal Lambda.LExpr.lcAt in
 /-- **A call to `Swap` is a local action**, under partial correctness: from a fragment that
     allocates the cells at the address `jv` that `j` holds and at `jv + 1`, `Swap`'s
     precondition holds on the whole heap at `call Swap(j, int.add(j, 1), inout h)`, and a call
@@ -1738,8 +1742,8 @@ theorem sort_meets_sep_contract_total :
       · exact absurd hfac hne
     obtain ⟨ul, hul, htyl⟩ := hin loId .int (by rw [sort_inputs]; simp)
     obtain ⟨un, hun, htyn⟩ := hin nId .int (by rw [sort_inputs]; simp)
-    obtain ⟨lo, hl⟩ := int_of_eval hev (by decide) hul htyl
-    obtain ⟨n, hn⟩ := int_of_eval hev (by decide) hun htyn
+    obtain ⟨lo, hl⟩ := int_of_eval hev (by decide +kernel) hul htyl
+    obtain ⟨n, hn⟩ := int_of_eval hev (by decide +kernel) hun htyn
     have hcells := (cells_iff_eval hops (hfac' ▸ dt_intLe) (hfac' ▸ dt_intLt)
       (hfac' ▸ dt_intAdd) withHeapMaps_store_self hl hn).mp hev
     rw [withHeapMaps_other hna hoa] at hl
@@ -1939,8 +1943,8 @@ theorem sort_meets_sep_contract :
       · exact absurd hfac hne
     obtain ⟨ul, hul, htyl⟩ := hin loId .int (by rw [sort_inputs]; simp)
     obtain ⟨un, hun, htyn⟩ := hin nId .int (by rw [sort_inputs]; simp)
-    obtain ⟨lo, hl⟩ := int_of_eval hev (by decide) hul htyl
-    obtain ⟨n, hn⟩ := int_of_eval hev (by decide) hun htyn
+    obtain ⟨lo, hl⟩ := int_of_eval hev (by decide +kernel) hul htyl
+    obtain ⟨n, hn⟩ := int_of_eval hev (by decide +kernel) hun htyn
     have hcells := (cells_iff_eval hops (hfac' ▸ dt_intLe) (hfac' ▸ dt_intLt)
       (hfac' ▸ dt_intAdd) withHeapMaps_store_self hl hn).mp hev
     rw [withHeapMaps_other hna hoa] at hl

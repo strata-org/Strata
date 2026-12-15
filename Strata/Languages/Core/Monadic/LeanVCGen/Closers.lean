@@ -84,7 +84,9 @@ attribute [lean_wp] closeBlock Outcome.env REnv.ofEnv REnv.toEnv Monadic.RStore.
   Bool.and_true Bool.true_and Bool.and_false Bool.false_and Bool.and_self Bool.and_eq_true
   Bool.or_eq_true Bool.or_eq_false_iff Bool.not_true Bool.not_false Bool.not_eq_true'
   decide_eq_decide
-  Lambda.LExpr.LExpr.getVars Lambda.ValStore.Defines List.forall_mem_append List.append_nil
+  Lambda.LExpr.LExpr.getVars Lambda.LocShape.vars_identifier Lambda.LocShape.children_identifier
+  Lambda.LocShape.toVar?_identifier List.attach_nil Lambda.ValStore.Defines List.forall_mem_append
+  List.append_nil
   List.nil_append List.cons_append
 
 attribute [lean_wp] preEvents postEvents assertThenAssumeEventsR Calls.checksAtCall storedTys RStore.withOld
@@ -261,7 +263,7 @@ meta def vcSubst (g : MVarId) : MetaM MVarId := g.withContext do
     let some (_, a, b) := (← instantiateMVars d.type).eq? | continue
     let isVar (e : Expr) : MetaM Bool := do
       if !e.isFVar then return false
-      return !(← whnfR (← inferType e)).isAppOf ``Lambda.Factory
+      return !(← whnfR (← inferType e)).isAppOf ``Lambda.FactoryG
     if (← isVar b) || (← isVar a) then
       try g ← g.withContext (subst g d.fvarId) catch _ => pure ()
   return g

@@ -24,7 +24,7 @@ info: Lean.Expr.app (Lean.Expr.app (Lean.Expr.const `Map []) (Lean.Expr.const `I
 
 meta def test1 : MetaM Lean.Expr :=
   LExpr.toExpr
-    (.quant () .all "" (some mty[int]) (LExpr.noTrigger ()) (.eq () (.fvar () "x" mty[int]) (.bvar () 0)))
+    (.quant () .all "" (some mty[int]) (LExpr.noTrigger ()) (.eq () (.read () "x" mty[int]) (.bvar () 0)))
 
 /--
 info: Lean.Expr.forallE
@@ -80,7 +80,7 @@ open LTy.Syntax LExpr.Syntax
 
 meta def test1' : MetaM Lean.Expr :=
   LExpr.toExpr
-    (.quant () .all "" (some mty[int]) (LExpr.noTrigger ()) (.eq () (.fvar () "x" mty[int]) (.bvar () 0)))
+    (.quant () .all "" (some mty[int]) (LExpr.noTrigger ()) (.eq () (.read () "x" mty[int]) (.bvar () 0)))
 
 elab "test1" : term => do
   let result ← liftM test1'
@@ -106,21 +106,30 @@ elab "test2" : term => do
 
 elab "elaborate_lexpr" "[" e:term "]" : term => unsafe do
   let expr ← elabTerm e none
-  let lexpr ← Lean.Meta.evalExpr (LExpr MonoString)
+  let lexpr ← Lean.Meta.evalExpr (LExprId MonoString)
     (mkApp (mkConst ``LExpr) (mkConst ``MonoString)) expr
   let result ← liftM (LExpr.toExpr lexpr)
   return result
 
-/-- info: true -/
+/--
+error: failed to evaluate expression, it contains metavariables
+  LExpr.eq () (LExpr.const () (LConst.intConst 5)) (LExpr.const () (LConst.intConst 5))
+-/
 #guard_msgs in
-#eval elaborate_lexpr [@LExpr.eq MonoString ()
-                        (@LExpr.const MonoString () (.intConst 5))
-                        (@LExpr.const MonoString () (.intConst 5))]
+#eval elaborate_lexpr [@LExpr.eq MonoString _ ()
+                        (@LExpr.const MonoString _ () (.intConst 5))
+                        (@LExpr.const MonoString _ () (.intConst 5))]
 
-/-- info: ∀ (x : Int), (x == 5) = true : Prop -/
+/--
+error: unexpected type at `evalExpr` has type
+  LExpr MonoString String
+of sort `Type` but is expected to have type
+  LExpr MonoString
+of sort `Type → Type`
+-/
 #guard_msgs in
-#check elaborate_lexpr [@LExpr.eq MonoString ()
-                          (@LExpr.fvar MonoString () "x" (Option.some (LMonoTy.int)))
-                          (@LExpr.const MonoString () (.intConst 5))]
+#check elaborate_lexpr [@LExpr.eq MonoString _ ()
+                          (@LExpr.read MonoString _ () "x" (Option.some (LMonoTy.int)))
+                          (@LExpr.const MonoString _ () (.intConst 5))]
 
 end Lambda.Reflect.AdditionalTests

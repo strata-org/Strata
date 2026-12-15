@@ -1070,14 +1070,14 @@ info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed)]
     `d40` would give a term of about 2^40 nodes, so `inlineDefs` gives up at its node budget, and
     inlines `d3` in full, visiting 36 nodes. -/
 private def chainDefs : Std.HashMap String Core.Expression.Expr :=
-  let v (i : Nat) : Core.Expression.Expr := .fvar default ⟨s!"d{i}", ()⟩ none
+  let v (i : Nat) : Core.Expression.Expr := .read default ⟨s!"d{i}", ()⟩ none
   let g : Core.Expression.Expr := .op default ⟨"g", ()⟩ none
   (List.range 40).foldl (fun m i => m.insert s!"d{i+1}" (.app default (.app default g (v i)) (v i)))
     {}
 
-#guard ((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d40", ()⟩ none)).run
+#guard ((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d40", ()⟩ none)).run
   Core.maxProbeNodes).isNone
-#guard (((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d3", ()⟩ none)).run
+#guard (((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d3", ()⟩ none)).run
   Core.maxProbeNodes).map (·.2)) == some (Core.maxProbeNodes - 36)
 
 /-! No model names a probe constant; under `advisory` and `off` nothing is probed. -/

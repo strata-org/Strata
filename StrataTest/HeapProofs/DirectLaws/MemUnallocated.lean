@@ -49,7 +49,7 @@ open Lambda
 /-- The body of the generated `$__heap.Alloc.unallocated`:
     `$__heap.mkFootprint(λ o. λ k. !$__heap.Alloc.allocated(a, o))`. -/
 def allocUnallocBody (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ : CoreExprMetadata) :
-    LExpr CoreLParams.mono :=
+    LExprM CoreLParams :=
   .app w₁
     (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
     (.abs w₃ "o" (some refTy)
@@ -60,13 +60,13 @@ def allocUnallocBody (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁�
             (.app w₈
               (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
                 (some (.arrow allocTy (.arrow refTy .bool))))
-              (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+              (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
             (.bvar w₁₁ 1)))))
 
 /-- The generated `$__heap.Alloc.unallocated` factory entry. -/
 def allocUnallocFn (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ : CoreExprMetadata) :
     LFunc CoreLParams :=
-  LFunc.mk ⟨"$__heap.Alloc.unallocated", ()⟩ [] false false [(⟨"a", ()⟩, allocTy)] locsTy
+  LFuncG.mk ⟨"$__heap.Alloc.unallocated", ()⟩ [] false false [(⟨"a", ()⟩, allocTy)] locsTy
     (some (allocUnallocBody w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁))
 
 /-! ## The factory facts the law needs -/
@@ -84,7 +84,7 @@ structure LocsMemUnallocatedFacts (F : Factory CoreLParams) : Prop where
       (ce : ConcreteEval CoreLParams),
     F["Locs..bits!"]? = some (bitsFnShape xname battr ce) ∧
     ∀ (md : CoreExprMetadata) (oty : Option LMonoTy) (m₁ m₂ : CoreExprMetadata)
-      (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono),
+      (ann : Option LMonoTy) (arg : LExprM CoreLParams),
       ce md oty [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg
   /-- `Locs.unallocated` is the generated wrapper
       `Locs.unallocated(h) := $__heap.Alloc.unallocated(Heap..alloc!(h))`. -/
@@ -113,7 +113,7 @@ structure LocsMemUnallocatedFacts (F : Factory CoreLParams) : Prop where
     `TriggerGroup.addTrigger` (at `bool`), `TriggerGroup.empty` and `Triggers.empty`,
     and the outer quantifiers carrying the no-trigger placeholder `bvar 0`.
     Expression metadata is a parameter: the semantics never reads it. -/
-def lawMemUnallocated (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawMemUnallocated (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h" (some heapTy) (.bvar md 0)
     (.quant md .all "o" (some refTy) (.bvar md 0)
       (.quant md .all "k" (some fieldIdTy)
@@ -196,51 +196,51 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
   have h_ha := interp_wrapFn2 I hne_rh hha_get vt
   -- Pin the `$__heap.Alloc.unallocated` body: it denotes the footprint of
   -- non-allocated locations.
-  have t_fva : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)) allocTy := .fvar
-  have t_alop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_fva : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.read w₁₀ ⟨"a", ()⟩ (some allocTy)) allocTy := .read (fun _ hc => by simp at hc)
+  have t_alop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩ (some (.arrow allocTy (.arrow refTy .bool))))
       (.arrow allocTy (.arrow refTy .bool)) := .op
-  have t_a1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_a1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-        (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+        (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
       (.arrow refTy .bool) := .app t_alop t_fva
-  have t_a2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_a2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-        (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+        (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
         (.bvar w₁₁ 1)) .bool := .app t_a1 (.bvar rfl)
-  have t_not : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_not : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-          (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+          (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
           (.bvar w₁₁ 1))) .bool := .app .op t_a2
-  have t_absk : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_absk : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.abs w₄ "k" (some fieldIdTy)
         (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-            (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+            (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
             (.bvar w₁₁ 1)))) (.arrow fieldIdTy .bool) := .abs t_not
-  have t_abso : LExpr.HasTypeA (T := CoreLParams) []
+  have t_abso : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
         (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-            (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+            (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
             (.bvar w₁₁ 1))))) (.arrow refTy (.arrow fieldIdTy .bool)) := .abs t_absk
-  have t_auBody : LExpr.HasTypeA (T := CoreLParams) []
+  have t_auBody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
         (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
           (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-              (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+              (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
               (.bvar w₁₁ 1)))))) locsTy := .app .op t_abso
-  have hau_mem : "$__heap.Alloc.unallocated" ∈ F := Factory.getElem?_some_implies_mem hau_get
+  have hau_mem : "$__heap.Alloc.unallocated" ∈ F := FactoryG.getElem?_some_implies_mem hau_get
   have hau_elem : F["$__heap.Alloc.unallocated"]'hau_mem
       = allocUnallocFn w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ :=
-    Factory.getElem?_some_getElem hau_get
+    FactoryG.getElem?_some_getElem hau_get
   have h_au_ic := I.interpConsistent.1 "$__heap.Alloc.unallocated" hau_mem
     (allocUnallocBody w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁) (by rw [hau_elem]; rfl)
   rw [hau_elem] at h_au_ic
-  unfold LFunc.InterpConsistentBody at h_au_ic
+  unfold LFuncG.InterpConsistentBody at h_au_ic
   have h_au : ∀ a : SortDenote I.tcInterp (LMonoTy.substTyVars vt allocTy),
       I.opInterp "$__heap.Alloc.unallocated" (LMonoTy.substTyVars vt (.arrow allocTy locsTy)) a
         = I.opInterp "$__heap.mkFootprint" (LMonoTy.substTyVars vt (.arrow bitsTy locsTy))
@@ -251,7 +251,7 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
     have h := h_au_ic vt fvarVal t_auBody (.cons a .nil)
     have h' : I.opInterp "$__heap.Alloc.unallocated"
         (LMonoTy.substTyVars vt (.arrow allocTy locsTy)) a
-        = LExpr.denote I.tcInterp I.opInterp
+        = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy)] (.cons a .nil))
             vt .nil
             (.app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
@@ -259,17 +259,17 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
                 (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
                   (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
                     (some (.arrow allocTy (.arrow refTy .bool))))
-                    (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+                    (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
                     (.bvar w₁₁ 1))))))
             locsTy t_auBody := h
     rw [h', denote_app .nil .op t_abso, denote_op]
-    have habs : LExpr.denote I.tcInterp I.opInterp
+    have habs : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
         (fvarVal.withArgs [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy)] (.cons a .nil))
         vt .nil
         (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
           (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
-              (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy)))
+              (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₀ ⟨"a", ()⟩ (some allocTy)))
               (.bvar w₁₁ 1)))))
         (.arrow refTy (.arrow fieldIdTy .bool)) t_abso
         = (fun ov _kv => I.opInterp "Bool.Not" (LMonoTy.substTyVars vt (.arrow .bool .bool))
@@ -293,42 +293,53 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
         [] a .nil]
     rw [habs]
   -- Typing of the law components in the triple-binder context.
-  have t_luop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_luop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy)))
       (.arrow heapTy locsTy) := .op
-  have t_lu_call : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_lu_call : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy,
+      refTy, heapTy]
       (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2))
       locsTy := .app t_luop (.bvar rfl)
-  have t_memop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_memop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.arrow locsTy bitsTy) := .op
-  have t_m1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_m1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2)))
       bitsTy := .app t_memop t_lu_call
-  have t_m2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_m2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2)))
         (.bvar md 1)) (.arrow fieldIdTy .bool) := .app t_m1 (.bvar rfl)
-  have t_lhs : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_lhs : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2)))
         (.bvar md 1)) (.bvar md 0)) .bool := .app t_m2 (.bvar rfl)
-  have t_haop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_haop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
       (.arrow heapTy (.arrow refTy .bool)) := .op
-  have t_h1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_h1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
         (.bvar md 2)) (.arrow refTy .bool) := .app t_haop (.bvar rfl)
-  have t_h2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_h2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
         (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 2)) (.bvar md 1))
       .bool := .app t_h1 (.bvar rfl)
-  have t_rhs : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_rhs : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
           (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 2)) (.bvar md 1)))
       .bool := .app .op t_h2
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      heapTy]
       (.eq md
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2)))
@@ -337,7 +348,8 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
           (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
             (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 2)) (.bvar md 1))))
       .bool := .eq t_lhs t_rhs
-  have t_trigger : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, heapTy]
+  have t_trigger : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy,
+      refTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -363,7 +375,7 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
             (.app (.app (.app .op (.app .op (.bvar rfl))) (.bvar rfl)) (.bvar rfl)))
           .op))
       .op
-  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) [refTy, heapTy]
+  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, heapTy]
       (.quant md .all "k" (some fieldIdTy)
         (.app md
           (.app md
@@ -400,7 +412,7 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
   apply denote_quant_all_true (.cons ov (.cons hv .nil)) t_body
   intro kv
   -- Both sides denote !$__heap.Alloc.allocated(Heap..alloc!(h), o).
-  have h_lhs_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_lhs_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons hv .nil)))
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.unallocated", ()⟩ (some (.arrow heapTy locsTy))) (.bvar md 2)))
@@ -419,7 +431,7 @@ theorem locsMemUnallocated_valid {F : Factory CoreLParams}
     rw [h_mem_eq, h_lu hv,
         h_au (I.opInterp "Heap..alloc!" (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv)]
     exact h_sel_eq _ ov kv
-  have h_rhs_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_rhs_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons hv .nil)))
       (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩

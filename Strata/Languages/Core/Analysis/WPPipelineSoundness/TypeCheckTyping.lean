@@ -94,7 +94,7 @@ theorem allStructured_of_typeCheck {o : VerifyOptions} {p p' : Program}
     none. -/
 theorem typeCheck_typedOverState {o : VerifyOptions} {p p' : Program}
     {s' : Transform.CoreTransformState}
-    (hr : (typeCheckPipelinePhase o (moreFns := Lambda.Factory.default)).Runs
+    (hr : (typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)).Runs
       (wpStart Core.Factory p) p s' p')
     (hn : o.proceduresToVerify = none → ProgramFact.noCFGBodies.holds p')
     (hn' : o.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) :

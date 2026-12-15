@@ -567,7 +567,6 @@ spec {
     $c0 := |Heap.read|($heap, c, Cell.v);
     assume [constraint_nat_1]: int.ge($c0, 0);
     y := $c0;
-    assume [allocated]: |Heap.allocated|($heap, |Heap.read|($heap, c, Cell.n));
     m := |Heap.read|($heap, c, Cell.n);
     assume [constraint_Node_2]: !(m == |Ref.null|) && |Ref.tag|(m) == Node$Tag && |Heap.allocated|($heap, m);
     goto $return;

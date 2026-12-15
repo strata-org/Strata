@@ -18,16 +18,16 @@ expression cannot occur; these functions move between the two forms, and compare
   application of its operator to its arguments.
 - `LExpr.toConst?` — the constant an expression stands for: a constant, or a full application of
   a constructor of a factory, at a ground signature, to expressions that stand for constants.
-- `Factory.isGroundConstr` — whether a name is a constructor of a factory at a given ground
+- `FactoryG.isGroundConstr` — whether a name is a constructor of a factory at a given ground
   signature.
 - `LConst.ctorsIn` — whether every datatype value in a constant names such a constructor.
 - `LConst.tyRefs` — the type constructor names in the sorts a constant carries.
 - `LExpr.CtorsIn` — every datatype value in a constant of an expression names such a
   constructor; `LExpr.ctorsIn` decides it. The evaluator-consistency condition of a model
-  (`LFunc.InterpConsistentEval`) constrains a concrete evaluator only on such arguments and
+  (`LFuncG.InterpConsistentEval`) constrains a concrete evaluator only on such arguments and
   results.
-- `LFunc.EvalKeepsCtorsIn` — the concrete evaluator of a function keeps `LExpr.CtorsIn` at every
-  factory; `Factory.EvalKeepsCtorsIn` — the concrete evaluators of a factory keep it at the
+- `LFuncG.EvalKeepsCtorsIn` — the concrete evaluator of a function keeps `LExpr.CtorsIn` at every
+  factory; `FactoryG.EvalKeepsCtorsIn` — the concrete evaluators of a factory keep it at the
   factory itself.
 - `LConst.eqlIn` — the equality of two constants, deciding datatype values whose operators are
   such constructors by the disjointness and injectivity of constructors.
@@ -49,7 +49,7 @@ variable {T : LExprParams}
 
 /-- Whether `n` names a constructor of `F` whose signature is the ground signature `as → s`: its
     input types name the sorts `as` and its output type names `s`. -/
-@[expose] def Factory.isGroundConstr (F : Factory T) (n : String) (as : List LSort) (s : LSort) :
+@[expose] def FactoryG.isGroundConstr (F : Factory T) (n : String) (as : List LSort) (s : LSort) :
     Bool :=
   match F[n]? with
   | some f =>
@@ -60,7 +60,7 @@ mutual
 /-- The expression a constant stands for, with metadata `md`: a datatype value is the application
     of its operator, annotated with its signature, to the expressions of its arguments; any other
     constant is itself. -/
-@[expose] def LConst.toLExpr [Inhabited T.IDMeta] (md : T.Metadata) : LConst → LExpr T.mono
+@[expose] def LConst.toLExpr [Inhabited T.IDMeta] (md : T.Metadata) : LConst → LExprM T
   | .dataConst n as s ⟨es⟩ =>
     LConst.toLExprApp md
       (.op md ⟨n, default⟩ (some (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))))) es
@@ -72,15 +72,15 @@ mutual
   | .mapConst k v d es => .const md (.mapConst k v d es)
   | .sequenceConst a es => .const md (.sequenceConst a es)
 /-- `f` applied to the expressions of the constants `es`, in order. -/
-@[expose] def LConst.toLExprApp [Inhabited T.IDMeta] (md : T.Metadata) (f : LExpr T.mono) :
-    List LConst → LExpr T.mono
+@[expose] def LConst.toLExprApp [Inhabited T.IDMeta] (md : T.Metadata) (f : LExprM T) :
+    List LConst → LExprM T
   | [] => f
   | e :: r => LConst.toLExprApp md (.app md f (LConst.toLExpr md e)) r
 end
 
 /-- The datatype value the operator `n`, annotated with `ty`, applied to the constants `cs` stands
     for: when `ty` is the ground signature from the sorts of `cs` to a datatype sort `r`, at which
-    `n` is a constructor of `F` (`Factory.isGroundConstr`), and the constants of `cs` are well
+    `n` is a constructor of `F` (`FactoryG.isGroundConstr`), and the constants of `cs` are well
     typed. -/
 @[expose] def LConst.dataOf? (F : Factory T) (n : String) (ty : LMonoTy) (cs : List LConst) :
     Option LConst :=
@@ -97,8 +97,8 @@ end
 /-- The constant an expression stands for (first component), and, for an application of an
     annotated operator to expressions that stand for constants, the operator's name, its
     annotation and those constants (second component). -/
-@[expose] def LExpr.toConstAux (F : Factory T) :
-    LExpr T.mono → Option LConst × Option (String × LMonoTy × List LConst)
+@[expose] def LExpr.toConstAux {L : Type} (F : Factory T) :
+    LExpr T.mono L → Option LConst × Option (String × LMonoTy × List LConst)
   | .const _ c => (some c, none)
   | .op _ o (some ty) => (LConst.dataOf? F o.name ty [], some (o.name, ty, []))
   | .app _ f a =>
@@ -110,12 +110,12 @@ end
 /-- The constant an expression stands for: a constant is itself, and a full application of a
     constructor of `F`, annotated at a ground signature, to expressions that stand for constants
     is the datatype value of that constructor and those constants (`LConst.dataOf?`). -/
-@[expose] def LExpr.toConst? (F : Factory T) (e : LExpr T.mono) : Option LConst :=
+@[expose] def LExpr.toConst? {L : Type} (F : Factory T) (e : LExpr T.mono L) : Option LConst :=
   (LExpr.toConstAux F e).1
 
 mutual
 /-- Whether every datatype value in a constant names a constructor of `F` at its ground signature
-    (`Factory.isGroundConstr`). -/
+    (`FactoryG.isGroundConstr`). -/
 @[expose] def LConst.ctorsIn (F : Factory T) : LConst → Bool
   | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => true
   | .mapConst _ _ d ⟨es⟩ => d.ctorsIn F && LConst.ctorsInEntries F es
@@ -156,7 +156,7 @@ end
 mutual
 /-- The equality of two constants of one sort, knowing the constructors of `F`: two datatype
     values whose operators are constructors of `F` at their ground signatures
-    (`Factory.isGroundConstr`) are different when their constructors differ, and otherwise
+    (`FactoryG.isGroundConstr`) are different when their constructors differ, and otherwise
     compare as their arguments (`LConst.eqlInArgs`). Any other two constants compare by
     `LConst.eql`: equal when they are equal, and different when they differ and are both
     `LConst.eqDecidable`. `none` when undecided. -/
@@ -185,23 +185,23 @@ section CtorsIn
 
 /-- Every datatype value in a constant of `e` names a constructor of `F` at its ground signature
     (`LConst.ctorsIn`). -/
-@[expose] def LExpr.CtorsIn (F : Factory T) (e : LExpr T.mono) : Prop :=
+@[expose] def LExpr.CtorsIn {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] (F : Factory T) (e : LExpr T.mono L) : Prop :=
   ∀ c ∈ e.getConsts, c.ctorsIn F = true
 
 /-- The decided form of `LExpr.CtorsIn`. -/
-@[expose] def LExpr.ctorsIn (F : Factory T) (e : LExpr T.mono) : Bool :=
+@[expose] def LExpr.ctorsIn {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] (F : Factory T) (e : LExpr T.mono L) : Bool :=
   e.getConsts.all (·.ctorsIn F)
 
 /-- The concrete evaluator of `fn`, if any, keeps `LExpr.CtorsIn` at every factory `G`: on
     arguments whose datatype values name constructors of `G`, its result has the same property. -/
-@[expose] def LFunc.EvalKeepsCtorsIn (fn : LFunc T) : Prop :=
+@[expose] def LFuncG.EvalKeepsCtorsIn (fn : LFunc T) : Prop :=
   ∀ (G : Factory T) ceval, fn.concreteEval = some ceval →
     ∀ md opTy args r, ceval md opTy args = some r →
       (∀ a ∈ args, LExpr.CtorsIn G a) → LExpr.CtorsIn G r
 
 /-- Every concrete evaluator of `F` keeps `LExpr.CtorsIn` at `F` itself: on arguments whose
     datatype values name constructors of `F`, its result has the same property. -/
-@[expose] def Factory.EvalKeepsCtorsIn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+@[expose] def FactoryG.EvalKeepsCtorsIn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   ∀ (f : String), (hf : f ∈ F) → ∀ ceval md opTy args result, (F[f]).concreteEval = some ceval →
     .some result = ceval md opTy args → (∀ a ∈ args, LExpr.CtorsIn F a) →
       LExpr.CtorsIn F result

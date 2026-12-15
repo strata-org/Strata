@@ -34,8 +34,8 @@ public abbrev strTy : LMonoTy := .tcons "string" []
 public abbrev boolTy : LMonoTy := .tcons "bool" []
 public abbrev arr (a b : LMonoTy) : LMonoTy := .tcons "arrow" [a, b]
 
-public abbrev n : Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ (some intTy)
-public abbrev s : Expression.Expr := .fvar Core.coreLoc ⟨"s", ()⟩ (some strTy)
+public abbrev n : Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ (some intTy)
+public abbrev s : Expression.Expr := .read Core.coreLoc ⟨"s", ()⟩ (some strTy)
 
 /-- `int.gt(int.add(n, 1), 3)`, as type checking annotates it. -/
 public abbrev intGoal : Expression.Expr :=
@@ -81,18 +81,23 @@ theorem literal_goalsDefined {l₁ l₂ l₃ l₄ : String} {m₁ m₂ m₃ m₄
     simp [ValStore.ann, hs, hss, LSort.toMonoTy, LSort.toMonoTy.map]
   have hint : ∃ v, Expression.eval Fs σ intGoal = some v := by
     refine has_value (fun x hx => ?_) ?_
-    · simp only [LExpr.LExpr.getVars, List.nil_append, List.append_nil,
-      List.mem_cons, List.not_mem_nil, or_false] at hx
+    · simp only [intGoal, LExpr.intConst, LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3,
+        LExpr.LExpr.getVars.eq_4, LocShape.vars_identifier, LocShape.children_identifier,
+        List.attach_nil, List.flatMap_nil, List.append_nil, List.nil_append,
+        LExpr.LExpr.getVars.eq_1, List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx; exact ⟨_, hn, hvn⟩
-    · simp only [LExpr.annotateFvars, hann_n]
-      exact .app (.app .op (.app (.app .op .fvar) (.const rfl))) (.const rfl)
+    · simp only [LExpr.intConst, Lambda.LocShape.children_identifier, Lambda.LocShape.toVar?_identifier, LExpr.annotateFvars_const, LExpr.annotateFvars_op, LExpr.annotateFvars_read, LExpr.annotateFvars_app, hann_n]
+      exact .app (.app .op (.app (.app .op (.read (fun c hc => by simp at hc))) (.const rfl))) (.const rfl)
   have hstr : ∃ v, Expression.eval Fs σ strGoal = some v := by
     refine has_value (fun x hx => ?_) ?_
-    · simp only [LExpr.strConst!, LExpr.LExpr.getVars, List.nil_append, List.append_nil,
-      List.mem_cons, List.not_mem_nil, or_false] at hx
+    · simp only [strGoal, LExpr.strConst!, LExpr.intConst, LExpr.LExpr.getVars.eq_9,
+        LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3, LExpr.LExpr.getVars.eq_4,
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.nil_append, LExpr.LExpr.getVars.eq_1, List.mem_cons,
+        List.not_mem_nil, or_false] at hx
       subst hx; exact ⟨_, hs, hvs⟩
-    · simp only [LExpr.annotateFvars, hann_s]
-      exact .eq (.app .op (.app (.app .op .fvar) (.const rfl))) (.const rfl)
+    · simp only [LExpr.strConst!, LExpr.intConst, Lambda.LocShape.children_identifier, Lambda.LocShape.toVar?_identifier, LExpr.annotateFvars_const, LExpr.annotateFvars_op, LExpr.annotateFvars_read, LExpr.annotateFvars_app, LExpr.annotateFvars_eq, hann_s]
+      exact .eq (.app .op (.app (.app .op (.read (fun c hc => by simp at hc))) (.const rfl))) (.const rfl)
   -- Each statement is a command, and the commands keep the store, so every event of a
   -- reach is an assumption or an assertion of one of the two goals, in `σ`.
   have hev : ∀ L, BReach Fs (body l₁ l₂ l₃ l₄ m₁ m₂ m₃ m₄) σ L → ∀ x ∈ L,
@@ -166,14 +171,14 @@ public theorem wrongArg_no_value (Fs : Expression.Factory) (σ : SemanticStore E
   apply Option.eq_none_iff_forall_ne_some.mpr
   intro v h
   obtain ⟨-, τ, hτ, -⟩ := (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).mp h
-  simp only [LExpr.annotateFvars] at hτ
+  simp only [LExpr.intConst, LExpr.boolConst, LExpr.annotateFvars_const, LExpr.annotateFvars_op, LExpr.annotateFvars_app] at hτ
   cases hτ with
   | app hfn _ =>
     cases hfn with
     | app hop harg =>
       cases hop
       have htc := (LExpr.HasTypeA_iff_typeCheck _ _ _).mp harg
-      simp [LExpr.typeCheck, LConst.ty, intTy, LMonoTy.bool] at htc
+      simp [LConst.ty, intTy, LMonoTy.bool] at htc
 
 /-- `wrongBeta` has no value in any runtime factory and store: `3` is no Boolean. -/
 public theorem wrongBeta_no_value (Fs : Expression.Factory) (σ : SemanticStore Expression) :
@@ -181,11 +186,11 @@ public theorem wrongBeta_no_value (Fs : Expression.Factory) (σ : SemanticStore 
   apply Option.eq_none_iff_forall_ne_some.mpr
   intro v h
   obtain ⟨-, τ, hτ, -⟩ := (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).mp h
-  simp only [LExpr.annotateFvars] at hτ
+  simp only [LExpr.intConst, LExpr.annotateFvars_const, LExpr.annotateFvars_bvar, LExpr.annotateFvars_abs, LExpr.annotateFvars_app] at hτ
   cases hτ with
   | app hfn harg =>
     cases hfn
     have htc := (LExpr.HasTypeA_iff_typeCheck _ _ _).mp harg
-    simp [LExpr.typeCheck, LConst.ty, boolTy, LMonoTy.int] at htc
+    simp [LConst.ty, boolTy, LMonoTy.int] at htc
 
 end Core.EqualitySimplification.GoalsDefinedTest

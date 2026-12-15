@@ -279,7 +279,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   let unused : Program := { poly with decls := poly.decls.map fun (d : Core.Decl) => match d with
     | Core.Decl.func f md => if f.name.name == "enumerate" then
         let t := f.inputs.values.head!
-        let x : Core.Expression.Expr := Lambda.LExpr.fvar heapLoc f.inputs.keys.head! (some t)
+        let x : Core.Expression.Expr := Lambda.LExpr.read heapLoc f.inputs.keys.head! (some t)
         let only : Core.Expression.Expr := Lambda.LExpr.quant heapLoc .all "y" (some t)
           (Lambda.LExpr.noTrigger heapLoc)
           (.eq heapLoc (.bvar heapLoc 0) x)

@@ -53,8 +53,8 @@ private theorem opTypeSubst_congr {f g : LFunc CoreLParams} (h1 : g.typeArgs = f
     g.opTypeSubst (.op m' o' ty) = f.opTypeSubst (.op m o ty) := by
   have hi : g.instanceSubst = f.instanceSubst := by
     funext σ
-    simp only [LFunc.instanceSubst, h1]
-  simp only [LFunc.opTypeSubst, LFuncDefined.opInstance?, hi]
+    simp only [LFuncG.instanceSubst, h1]
+  simp only [LFuncG.opTypeSubst, LFuncDefined.opInstance?, hi]
   rw [show g.toFunc.typeArgs = f.toFunc.typeArgs from h1,
     show g.toFunc.inputs = f.toFunc.inputs from h2, show g.toFunc.output = f.toFunc.output from h3]
 
@@ -66,7 +66,7 @@ private theorem opsConsistent_totLF {F G : Lambda.Factory CoreLParams}
     (hG : ∀ n : String, G[n]? = (F[n]?).map totLF) {e : Expression.Expr} :
     OpsConsistent F e ↔ OpsConsistent G e := by
   have hgc : ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s :=
-    Factory.isGroundConstr_congr fun n => by
+    FactoryG.isGroundConstr_congr fun n => by
       rw [hG n]
       cases F[n]? with
       | none => rfl
@@ -154,7 +154,7 @@ theorem coreFactory_twinBuiltins : TwinBuiltins Core.Factory :=
 private theorem totLF_core {n : String} {f : LFunc CoreLParams} (h : Core.Factory[n]? = some f) :
     totLF f = f := by
   have hn : f.name.name ∈ Core.Factory :=
-    (Factory.getElem?_name h) ▸ Factory.getElem?_some_implies_mem h
+    (FactoryG.getElem?_name h) ▸ FactoryG.getElem?_some_implies_mem h
   simp [totLF, hn]
 
 /-- **`totalizeFactory` keeps the checked sequence operations.** -/
@@ -162,7 +162,10 @@ theorem seqBuiltins_totalizeFactory {F : Lambda.Factory CoreLParams} (h : SeqBui
     SeqBuiltins (totalizeFactory F) := by
   obtain ⟨c1, c2, c3, c4⟩ := coreFactory_seqBuiltins
   obtain ⟨h1, h2, h3, h4⟩ := h
-  simp only [SeqBuiltins, totalizeFactory_getElem?, h1, h2, h3, h4, Option.map_some,
+  simp only [SeqBuiltins]
+  rw [totalizeFactory_getElem?, totalizeFactory_getElem?, totalizeFactory_getElem?,
+    totalizeFactory_getElem?]
+  simp only [h1, h2, h3, h4, Option.map_some,
     totLF_core c1, totLF_core c2, totLF_core c3, totLF_core c4, and_self]
 
 /-- **`totalizeFactory` keeps the total twins.** -/
@@ -170,7 +173,10 @@ theorem twinBuiltins_totalizeFactory {F : Lambda.Factory CoreLParams} (h : TwinB
     TwinBuiltins (totalizeFactory F) := by
   obtain ⟨c1, c2, c3, c4⟩ := coreFactory_twinBuiltins
   obtain ⟨h1, h2, h3, h4⟩ := h
-  simp only [TwinBuiltins, totalizeFactory_getElem?, h1, h2, h3, h4, Option.map_some,
+  simp only [TwinBuiltins]
+  rw [totalizeFactory_getElem?, totalizeFactory_getElem?, totalizeFactory_getElem?,
+    totalizeFactory_getElem?]
+  simp only [h1, h2, h3, h4, Option.map_some,
     totLF_core c1, totLF_core c2, totLF_core c3, totLF_core c4, and_self]
 
 /-! ## Expressions after totalization -/
@@ -201,8 +207,8 @@ private theorem fvars_annotated_go_tot (m : Map CoreLParams.Identifier LMonoTy)
   | op m' o ty =>
     intro d
     simp only [tot]
-    split <;> exact Iff.rfl
-  | _ => simp_all [tot, LExpr.substFvarsLifting.go, fvars_annotated_by]
+    split <;> simp [fvars_annotated_by]
+  | _ => simp_all [tot, fvars_annotated_by]
 
 /-- **Substituting the free variables keeps the annotations alike in `tot e` and `e`.** -/
 theorem fvars_annotated_substFvarsLifting_tot (m : Map CoreLParams.Identifier LMonoTy)
@@ -281,11 +287,11 @@ private theorem lfuncWF_totLF {g : LFunc CoreLParams} (h : LFuncWF g) : LFuncWF 
 /-- A name of the totalized factory names its function rewritten by `totLF`. -/
 private theorem tot_mem {F : Lambda.Factory CoreLParams} {n : String}
     (h : n ∈ totalizeFactory F) : ∃ hn : n ∈ F, (totalizeFactory F)[n]'h = totLF (F[n]'hn) := by
-  have h1 := Factory.getElem?_of_mem h
+  have h1 := FactoryG.getElem?_of_mem h
   rw [totalizeFactory_getElem?] at h1
   obtain ⟨g, hg, hgeq⟩ := Option.map_eq_some_iff.1 h1
-  refine ⟨Factory.getElem?_some_implies_mem hg, ?_⟩
-  rw [Factory.getElem?_some_getElem hg]
+  refine ⟨FactoryG.getElem?_some_implies_mem hg, ?_⟩
+  rw [FactoryG.getElem?_some_getElem hg]
   exact hgeq.symm
 
 /-! ## The totalized factory evaluates as it denotes -/
@@ -295,8 +301,8 @@ private theorem tot_mem {F : Lambda.Factory CoreLParams} {n : String}
     keep their types, annotations and consistent operator annotations, evaluators are kept, and
     constructors are unchanged. -/
 theorem evalSoundWF_totalizeFactory {F : Lambda.Factory CoreLParams}
-    (hF : Factory.EvalSoundWF F) (hB : SeqBuiltins F) (hT : TwinBuiltins F) :
-    Factory.EvalSoundWF (totalizeFactory F) := by
+    (hF : FactoryG.EvalSoundWF F) (hB : SeqBuiltins F) (hT : TwinBuiltins F) :
+    FactoryG.EvalSoundWF (totalizeFactory F) := by
   obtain ⟨⟨tf, hwf⟩, hstep⟩ := hF
   have hG : ∀ n : String, (totalizeFactory F)[n]? = (F[n]?).map totLF := totalizeFactory_getElem? F
   have hB' := seqBuiltins_totalizeFactory hB
@@ -373,14 +379,14 @@ theorem isGroundConstr_congr_of_rel₂ {R : LFunc CoreLParams → LFunc CoreLPar
     (h : List.Rel₂ R F.toArray.toList G.toArray.toList) :
     ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s := by
   have hname : ∀ f g, R f g → g.name.name = f.name.name := fun f g r => (hR f g r).1.1
-  refine Factory.isGroundConstr_congr fun n => ?_
+  refine FactoryG.isGroundConstr_congr fun n => ?_
   rcases hG : G[n]? with _ | g
   · rcases hF : F[n]? with _ | f
     · rfl
-    · have hm := (Factory.mem_of_forall₂ hname h n).2 (Factory.getElem?_some_implies_mem hF)
-      rw [Factory.getElem?_of_mem hm] at hG
+    · have hm := (FactoryG.mem_of_forall₂ hname h n).2 (FactoryG.getElem?_some_implies_mem hF)
+      rw [FactoryG.getElem?_of_mem hm] at hG
       cases hG
-  · obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ hname h hG
+  · obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ hname h hG
     obtain ⟨⟨-, -, h2, h3⟩, h4⟩ := hR f g hr
     simp only [hf, Option.map_some, h2, h3, h4]
 
@@ -398,7 +404,7 @@ theorem opsConsistent_sameSigC {F G : Lambda.Factory CoreLParams}
     simp only [OpsConsistent] at he ⊢
     rcases hg : G[o.name]? with _ | g
     · trivial
-    · obtain ⟨f, hf, h0, h1, h2, h3⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.1) h hg
+    · obtain ⟨f, hf, h0, h1, h2, h3⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.1) h hg
       rw [hf] at he
       simp only at he ⊢
       rw [opTypeSubst_congr h1 h2 h3 m m o o ty, h2, h3]
@@ -420,18 +426,18 @@ private theorem addToRuntimeFactory_sameSig {F F' : Lambda.Factory CoreLParams} 
     | data block =>
       simp only [totDecl, Decl.addToRuntimeFactory]
       split
-      · simp only [Factory.append, ← Array.foldl_toList]
-        exact Factory.forall₂_foldl_pushIfNew (fun _ _ r => r.1) sameSig_refl _ h
+      · simp only [FactoryG.append, ← Array.foldl_toList]
+        exact FactoryG.forall₂_foldl_pushIfNew (fun _ _ r => r.1) sameSig_refl _ h
       · exact h
     | _ => exact h
-  | func f md => exact Factory.forall₂_pushIfNew (fun _ _ r => r.1) h ⟨rfl, rfl, rfl, rfl⟩
+  | func f md => exact FactoryG.forall₂_pushIfNew (fun _ _ r => r.1) h ⟨rfl, rfl, rfl, rfl⟩
   | recFuncBlock fs md =>
     simp only [totDecl, Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
     induction fs generalizing F F' with
     | nil => exact h
     | cons f fs ih =>
       simp only [List.foldl_cons, List.map_cons]
-      exact ih (Factory.forall₂_pushIfNew (fun _ _ r => r.1) h ⟨rfl, rfl, rfl, rfl⟩)
+      exact ih (FactoryG.forall₂_pushIfNew (fun _ _ r => r.1) h ⟨rfl, rfl, rfl, rfl⟩)
   | _ => exact h
 
 /-- **The runtime factory of the totalized declarations over the totalized factory has the
@@ -475,18 +481,18 @@ private theorem addToRuntimeFactory_sameSigC {F F' : Lambda.Factory CoreLParams}
     | data block =>
       simp only [totDecl, Decl.addToRuntimeFactory]
       split
-      · simp only [Factory.append, ← Array.foldl_toList]
-        exact Factory.forall₂_foldl_pushIfNew hn hr _ h
+      · simp only [FactoryG.append, ← Array.foldl_toList]
+        exact FactoryG.forall₂_foldl_pushIfNew hn hr _ h
       · exact h
     | _ => exact h
-  | func f md => exact Factory.forall₂_pushIfNew hn h (hr _)
+  | func f md => exact FactoryG.forall₂_pushIfNew hn h (hr _)
   | recFuncBlock fs md =>
     simp only [totDecl, Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
     induction fs generalizing F F' with
     | nil => exact h
     | cons f fs ih =>
       simp only [List.foldl_cons, List.map_cons]
-      exact ih (Factory.forall₂_pushIfNew hn h (hr _))
+      exact ih (FactoryG.forall₂_pushIfNew hn h (hr _))
   | _ => exact h
 
 /-- **The runtime factory of the totalized declarations over the totalized factory has the

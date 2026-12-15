@@ -302,7 +302,7 @@ inductive CmdRun (C : LContext CoreLParams) (Env : TEnv Unit) (P : Program) :
   | call {nm : String} {tyArgs : Option (List Expression.Ty)}
       {callArgs : List (CallArg Expression)} {md : MetaData Expression}
       {proc : Procedure} {lhs_tys : LMonoTys} {io_sig : @LMonoTySignature Unit}
-      {argsa : List (LExprT CoreLParams.mono)} {Env1 Env2 Env3 : TEnv Unit} {Suni : SubstInfo}
+      {argsa : List (Core.CoreExprT)} {Env1 Env2 Env3 : TEnv Unit} {Suni : SubstInfo}
       {instTys : LMonoTys} {EnvA : TEnv Unit}
       (hproc : Program.Procedure.find? P nm = some proc)
       (hlhsSome : ∀ l ∈ CallArg.getLhs callArgs, (Env.context.types.find? l).isSome = true)
@@ -496,10 +496,10 @@ theorem CmdRun.rel {C : LContext CoreLParams} {Env Env' : TEnv Unit} {P : Progra
     (run : CmdRun C Env P c c' Env')
     (htrans : ∀ {E1 E2 E3 : TEnv Unit}, R E1 E2 → R E2 E3 → R E1 E3)
     (hgen : ∀ {E E' : TEnv Unit}, SourceExpr.GenOnly E E' → R E E')
-    (hresolve : ∀ {E' : TEnv Unit} {e : Expression.Expr} {et : LExprT CoreLParams.mono},
+    (hresolve : ∀ {E' : TEnv Unit} {e : Expression.Expr} {et : Core.CoreExprT},
       SourceExpr.resolve C Env e = .ok (et, E') → R Env E')
     (hresolves : ∀ {E E' : TEnv Unit} {es : List Expression.Expr}
-      {ets : List (LExprT CoreLParams.mono)}, SourceExpr.GenOnly Env E →
+      {ets : List (Core.CoreExprT)}, SourceExpr.GenOnly Env E →
       SourceExpr.resolves C E es = .ok (ets, E') → R E E')
     (hunify : ∀ {E : TEnv Unit} {cs : Constraints} {Sx : SubstInfo},
       Constraints.unify cs E.stateSubstInfo = .ok Sx → R E (E.updateSubst Sx))
@@ -574,7 +574,7 @@ private theorem ContextTailPreserved.update
 
 /-- Resolving one Core source expression preserves the context tail. -/
 private theorem resolveSource_context_tail
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env')) :
     ContextTailPreserved Env Env' := by
@@ -584,7 +584,7 @@ private theorem resolveSource_context_tail
 /-- Resolving a list of Core source expressions preserves the context tail. -/
 private theorem resolveSources_context_tail
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (es : List Expression.Expr) (ets : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (ets : List (Core.CoreExprT))
     (h : SourceExpr.resolves C Env es = .ok (ets, Env')) :
     ContextTailPreserved Env Env' := by
   change SourceExpr.resolves C Env es = .ok (ets, Env') at h

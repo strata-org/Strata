@@ -199,10 +199,10 @@ theorem Function.rigidNames_consts (scope : Thunk (Std.HashSet String))
 /-- A measure that is not a bare variable is checked at `int`. -/
 theorem Function.measureTy_of_ne_fvar (C : Core.Expression.TyContext)
     (sig : @LMonoTySignature Unit) (m : Core.Expression.Expr)
-    (h : ∀ mid x ann, m ≠ .fvar mid x ann) :
+    (h : ∀ mid x ann, m ≠ .read mid x ann) :
     Function.measureTy C sig m = .int := by
   cases m
-  case fvar mid x ann => exact absurd rfl (h mid x ann)
+  case read mid x ann => exact absurd rfl (h mid x ann)
   all_goals rfl
 
 /-- A measure is checked at `int` or at the type of a formal. -/
@@ -254,7 +254,7 @@ theorem Function.deskolemizeTy_skolemizeTy_measureTy (C : Core.Expression.TyCont
 /-- The variables of an elaborated expression that reads only formals of `sig` are named like
     formals of `sig`. -/
 theorem getVars_names_subset_of_nonInputVars_nil {sig : @LMonoTySignature Unit}
-    {eT : LExprT CoreLParams.mono} (hnil : Function.nonInputVars sig eT = []) :
+    {eT : Core.CoreExprT} (hnil : Function.nonInputVars sig eT = []) :
     (LExpr.LExpr.getVars eT).map (fun x => x.name) ⊆ sig.map (fun p => p.1.name) := by
   intro n hn
   have hkeep := List.filter_eq_nil_iff.mp hnil n hn
@@ -295,7 +295,7 @@ theorem FuncHasTypeExact_transport {C : LContext CoreLParams}
     have hfc : TContext.FindEq (T := CoreLParams) (funcContext Ξ func) (funcContext Γ func) :=
       push_FindEq _ _ _ hR
     cases m
-    case fvar =>
+    case read =>
       obtain ⟨ty, hty, hint | ⟨n, args, hc, hdt, ht⟩⟩ := hmt
       · exact ⟨ty, hty, Or.inl (HasType_FindEq C _ _ _ _ hfc hint)⟩
       · exact ⟨ty, hty, Or.inr ⟨n, args, hR.aliases ▸ hc, hdt,
@@ -835,7 +835,7 @@ theorem TypeSpec.FuncHasTypeExact_idents_irrel
     intro m hm
     have hmt := h.measureTyped m hm
     cases m
-    case fvar =>
+    case read =>
       obtain ⟨ty, hty, hint | ⟨n, args, hc, hdt, ht⟩⟩ := hmt
       · exact ⟨ty, hty, Or.inl (HasType_idents_irrel C j _ _ _ hint)⟩
       · exact ⟨ty, hty, Or.inr ⟨n, args, hc, hdt,
@@ -873,7 +873,7 @@ theorem TypeSpec.FuncWellTyped.withIdents {C : Expression.TyContext} {j : Identi
     intro m hm
     have hmt := h.measureTyped m hm
     cases m
-    case fvar =>
+    case read =>
       obtain ⟨ty, hty, hint | ⟨n, args, hc, hdt, ht⟩⟩ := hmt
       · exact ⟨ty, hty, Or.inl hint.withIdents⟩
       · exact ⟨ty, hty, Or.inr ⟨n, args, hc, hdt, ht.withIdents⟩⟩

@@ -343,11 +343,12 @@ private theorem checkVar_congr {Γ : UnorderedProgram} {v v' : List (String × S
 /-- The checks around a command read the constrained variables only through their lookups. -/
 private theorem checkedCmd_congr {Γ : UnorderedProgram} {v v' : List (String × String)}
     (h : ∀ n, v'.lookup n = v.lookup n) : checkedCmd Γ v' = checkedCmd Γ v := by
-  funext c
   have hc := checkVar_congr (Γ := Γ) h
-  cases c with
-  | cmd c => cases c <;> simp only [checkedCmd, checkedBaseCmd, hc] <;> (try split) <;> rfl
-  | _ => simp only [checkedCmd, callPostChecks, hc, h]
+  have hb : checkedBaseCmd Γ v' = checkedBaseCmd Γ v := by
+    funext c; unfold checkedBaseCmd; split <;> simp only [hc]
+  funext c
+  unfold checkedCmd
+  split <;> simp [hb, hc, h, callPostChecks]
 
 /-- The constrained variables of a procedure whose body passes `Body.Prunable` look each name up
 as those of the procedure with its body pruned. -/
@@ -547,21 +548,19 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
         (EvalIRCmd { Γ with procedures := Γ.procedures.map pruneProc }) d evs d' ∧ CRel Γ c' d')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ h d hd
-  · intro s c s' evs hev hw hr
-    exact .baseState (by rw [eraseCmd_procs]; exact hev) hw hr
+  · intro s c s' evs hev hw hr hn hh
+    exact .baseState (by rw [eraseCmd_procs]; exact hev) hw (by rw [eraseCmd_procs]; exact hr) hn hh
   · intro s c σ evs hr hev
-    exact .check hr (by rw [eraseCmd_procs]; exact hev)
+    exact .check (by rw [eraseCmd_procs]; exact hr) (by rw [eraseCmd_procs]; exact hev)
+  · intro s c σ' evs hc hn hev hw hl hr
+    exact .baseHeap hc hn (by rw [eraseCmd_procs]; exact hev) hw hl
+      (by rw [eraseCmd_procs]; exact hr)
+  · intro s loc rhs md s' hn hl
+    exact .setLoc hn (EvalCLoc.congr ceval_procs.symm rfl fieldMonoTy_procs.symm
+      checkedConstraint_procs.symm hn hl)
   · intro s x ty inits md cd v h₁ h' σ' hc hn hw hv hu hov
     exact .new hc hn (by rw [newWrites_procs, listedFields_procs]; exact hw) hv hu
       (by rw [objConstrained_procs]; exact hov)
-  · intro s x obj fld md v d w σ' ho ha hd hr hv hu
-    rw [← readEvents_procs]
-    exact .readField (by rw [ceval_procs]; exact ho) ha hd
-      (by rw [fieldMonoTy_procs]; exact hr) hv hu
-  · intro s obj fld rhs md v w d h' ho ha hw hs hd ht hwr hcc
-    exact .writeField (by rw [ceval_procs]; exact ho) ha (by rw [ceval_procs]; exact hw) hs
-      hd (by rw [fieldMonoTy_procs]; exact ht) (by rw [fieldMonoTy_procs]; exact hwr)
-      (by rw [checkedConstraint_procs]; exact hcc)
   · intro s x obj ty md v mty b σ' hm ho htt hv hu
     exact .instanceOf hm (by rw [ceval_procs]; exact ho) (by rw [typeTest_procs]; exact htt) hv hu
   · intro s x ety len md t n v h' σ' hty hat hinh hl hint hnew hv hu

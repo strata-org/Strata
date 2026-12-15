@@ -27,7 +27,7 @@ import Strata.DL.Imperative.CmdProps
 
 Simplify rewrites a body's expressions and records variables' values to substitute later. Its
 output is def-use well-formed, and its free-variable annotations agree with the typing in scope,
-when the body's are and the factory brings in only its own operators (`Factory.OpsClosed`):
+when the body's are and the factory brings in only its own operators (`FactoryG.OpsClosed`):
 
 * a rewrite of an expression is a reduction under the fold factory, in an environment holding
   some of the recorded values, and a reduction mentions only operators of the expression, of the
@@ -107,7 +107,7 @@ private def valueVarNames (ctx : Ctx) : List CoreIdent :=
 /-- A reduction under the fold factory, in an environment holding some of the recorded values,
     keeps an expression passing the output check when the recorded values pass it. -/
 private theorem reach_outExprOK {ctx : Ctx} (hok : ctx.FactoriesOK)
-    (hcl : ctx.foldFactory.OpsClosed) (hstep : ∀ tyMap, Factory.StepWFOn ctx.foldFactory tyMap)
+    (hcl : ctx.foldFactory.OpsClosed) (hstep : ∀ tyMap, FactoryG.StepWFOn ctx.foldFactory tyMap)
     {fs D : CoreIdent → Bool} {Γ : VarTyping Expression}
     (hfs : ∀ o : CoreIdent, o.name ∈ ctx.foldFactory → fs o = true)
     (hV : ∀ x r, (x, r) ∈ ctx.values.toList → OutExprOK fs D Γ r)
@@ -155,7 +155,7 @@ private theorem reach_outExprOK {ctx : Ctx} (hok : ctx.FactoriesOK)
 /-- **Simplifying an expression keeps it passing the output check**, when the recorded values
     pass it, the fold factory brings in only its own operators and those are declared. -/
 theorem simplifyExpr_outExprOK {ctx : Ctx} (hok : ctx.FactoriesOK)
-    (hcl : ctx.foldFactory.OpsClosed) (hstep : ∀ tyMap, Factory.StepWFOn ctx.foldFactory tyMap)
+    (hcl : ctx.foldFactory.OpsClosed) (hstep : ∀ tyMap, FactoryG.StepWFOn ctx.foldFactory tyMap)
     {fs D : CoreIdent → Bool} {Γ : VarTyping Expression}
     (hfs : ∀ o : CoreIdent, o.name ∈ ctx.foldFactory → fs o = true)
     (hV : ∀ x r, (x, r) ∈ ctx.values.toList → OutExprOK fs D Γ r)
@@ -210,7 +210,7 @@ private theorem OutExprOK.annotates {fs D : CoreIdent → Bool} {Γ : VarTyping 
 structure WFSetup (base : Ctx) (fs : CoreIdent → Bool) : Prop where
   factories : base.FactoriesOK
   closed : base.foldFactory.OpsClosed
-  step : ∀ tyMap, Factory.StepWFOn base.foldFactory tyMap
+  step : ∀ tyMap, FactoryG.StepWFOn base.foldFactory tyMap
   declared : ∀ o : CoreIdent, o.name ∈ base.foldFactory → fs o = true
 
 /-- Every value `ctx` records has declared operators, and each of its free-variable occurrences

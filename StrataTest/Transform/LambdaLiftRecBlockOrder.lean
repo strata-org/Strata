@@ -116,7 +116,7 @@ type checks: true
 #guard_msgs in
 #eval show IO Unit from do
   let (_, p') ← lifted clashPgm
-    (Core.LambdaLift.liftTaken false Core.Factory Lambda.Factory.default)
+    (Core.LambdaLift.liftTaken false Core.Factory Lambda.FactoryG.default)
   IO.println (p'.decls.map (·.name.name))
   IO.println s!"type checks: {(Core.typeCheck .quiet p').isOk}"
 

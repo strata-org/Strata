@@ -98,10 +98,10 @@ private theorem MonoRunBase.contributed_nodup (hR : MonoRunBase C ts p F F' st c
   | zero =>
     intro _
     simp only [List.take_zero, contributed, List.flatMap_nil, List.append_nil]
-    refine ⟨Lambda.Factory.name_nodup F, fun lf hlf => ?_⟩
+    refine ⟨Lambda.FactoryG.name_nodup F, fun lf hlf => ?_⟩
     rw [hR.ctx0]
-    exact Lambda.Factory.getElem?_some_implies_mem
-      (hR.FC _ _ (Lambda.Factory.getElem?_of_mem_toArray F lf (Array.mem_toList_iff.mp hlf)))
+    exact Lambda.FactoryG.getElem?_some_implies_mem
+      (hR.FC _ _ (Lambda.FactoryG.getElem?_of_mem_toArray F lf (Array.mem_toList_iff.mp hlf)))
   | succ j ih =>
     intro hj
     obtain ⟨hnd, hmem⟩ := ih (by omega)
@@ -112,8 +112,8 @@ private theorem MonoRunBase.contributed_nodup (hR : MonoRunBase C ts p F F' st c
     have hgrow := (hR.grows (Nat.le_succ j) hj).ext.functions
     have hold : ∀ n ∈ (cx j).functions, n ∈ (cx (j + 1)).functions := fun n hn => by
       obtain ⟨g0, hg0⟩ := Option.isSome_iff_exists.mp
-        ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hn)
-      exact Lambda.Factory.getElem?_some_implies_mem (hgrow _ _ hg0)
+        ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hn)
+      exact Lambda.FactoryG.getElem?_some_implies_mem (hgrow _ _ hg0)
     have hdin : p.decls[j] ∈ p.decls := List.getElem_mem hjl
     have key : ((declFns p.decls[j]).map (·.name.name)).Nodup ∧
         (∀ lf ∈ declFns p.decls[j], lf.name.name ∉ (cx j).functions) ∧
@@ -128,7 +128,7 @@ private theorem MonoRunBase.contributed_nodup (hR : MonoRunBase C ts p F F' st c
             fun lf h => h ▸ hfresh, fun lf h => ?_⟩
           subst h
           obtain ⟨g0, hg0, -⟩ := hext.contains_new f.toLFunc List.mem_cons_self
-          exact Lambda.Factory.getElem?_some_implies_mem hg0
+          exact Lambda.FactoryG.getElem?_some_implies_mem hg0
       | recFuncBlock fs md =>
         cases hstep with
         | recFuncBlock _ _ _ _ _ _ _ _ hfresh _ _ hfull _ hext _ _ =>
@@ -145,7 +145,7 @@ private theorem MonoRunBase.contributed_nodup (hR : MonoRunBase C ts p F F' st c
             exact hfresh f hf
           · rintro lf ⟨f, hf, rfl⟩
             obtain ⟨g0, hg0, -⟩ := hext.contains_new f.toLFunc (List.mem_map_of_mem hf)
-            exact Lambda.Factory.getElem?_some_implies_mem hg0
+            exact Lambda.FactoryG.getElem?_some_implies_mem hg0
       | type t md =>
         cases t with
         | data block =>
@@ -154,13 +154,13 @@ private theorem MonoRunBase.contributed_nodup (hR : MonoRunBase C ts p F F' st c
             obtain ⟨fgen, hfgen, hlist⟩ :=
               LContext.addMutualBlock_functions_toList (T := CoreLParams) hadd
             simp only [declFns, hfgen]
-            have hn := Lambda.Factory.name_nodup (cx (j + 1)).functions
+            have hn := Lambda.FactoryG.name_nodup (cx (j + 1)).functions
             rw [hlist, List.map_append, List.nodup_append] at hn
             refine ⟨hn.2.1, fun lf hlf hc => ?_, fun lf hlf => ?_⟩
-            · rw [Lambda.Factory.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map]
+            · rw [Lambda.FactoryG.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map]
                 at hc
               exact hn.2.2 _ hc _ (List.mem_map_of_mem hlf) rfl
-            · rw [Lambda.Factory.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map,
+            · rw [Lambda.FactoryG.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map,
                 hlist]
               exact List.mem_map_of_mem (List.mem_append_right _ hlf)
         | _ => simp [declFns]
@@ -215,11 +215,8 @@ private theorem getOps_mkApp (m : ExpressionMetadata) :
 private theorem getOps_absMulti_const (m : ExpressionMetadata) (b : Bool) :
     ∀ tys : List LMonoTy,
       (LExpr.absMulti m tys (.const m (.boolConst b)) : Expression.Expr).getOps = []
-  | [] => rfl
-  | t :: ts => by
-    show (LExpr.abs m "" (some t) (LExpr.absMulti m ts (.const m (.boolConst b)))).getOps = []
-    simp only [LExpr.getOps]
-    exact getOps_absMulti_const m b ts
+  | [] => by simp [LExpr.absMulti]
+  | t :: ts => by simpa [LExpr.absMulti] using getOps_absMulti_const m b ts
 
 /-- **The bodies and axioms of the functions a datatype block generates** name only functions
     the block generates and hold no datatype value: only the testers have a body, which applies
@@ -247,13 +244,15 @@ private theorem genBlockFactory_exprs {block : MutualDatatype Unit}
         subst ho
         exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
           (List.mem_append_left _ (List.mem_map.mpr ⟨d, hd, rfl⟩))))
-      simp only [List.flatMap_cons, LExpr.getOps, List.nil_append, List.mem_flatMap] at ho
+      simp only [List.flatMap_cons, LExpr.getOps, LocShape.children_identifier, List.attach_nil,
+        List.flatMap_nil, List.nil_append, List.mem_flatMap] at ho
       obtain ⟨e, he, hoe⟩ := ho
       obtain ⟨q, -, rfl⟩ := List.mem_map.mp he
       rw [getOps_absMulti_const] at hoe
       cases hoe
     · rw [Lambda.getConsts_mkApp (T := CoreLParams)] at hk
-      simp only [LExpr.getConsts, List.flatMap_cons, List.nil_append, List.mem_flatMap] at hk
+      simp only [LExpr.getConsts, List.flatMap_cons, LocShape.children_identifier, List.attach_nil,
+        List.flatMap_nil, List.nil_append, List.mem_flatMap] at hk
       obtain ⟨e, he, hke⟩ := hk
       obtain ⟨q, -, rfl⟩ := List.mem_map.mp he
       rw [Lambda.getConsts_absMulti_const (T := CoreLParams), List.mem_singleton] at hke
@@ -321,7 +320,7 @@ private theorem MonoRunBase.monoRen_ctor {F : Lambda.Factory CoreLParams}
       have h1 := (hR.grows (Nat.zero_le j) hj).ext.functions _ _ h0
       rw [hf0] at h1
       cases h1
-      rw [hnc f0 (Lambda.Factory.getElem?_is_some_implies_mem hlf)] at hc
+      rw [hnc f0 (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)] at hc
       cases hc
     · exact hR.not_polyName_of_constr hj hf0 hc ⟨i, d, hd, fdef, hmem, hta, hname⟩
 
@@ -339,13 +338,13 @@ private theorem MonoRunBase.dataOps_kept {s : Transform.CoreTransformState}
   have hj : j ≤ p.decls.length := Nat.le_of_lt (List.getElem?_eq_some_iff.mp hd).1
   obtain ⟨C0, hct, hsub⟩ := hR.exprCtors hd he
   obtain ⟨as, s0, hg0⟩ := LConst.isGroundConstr_of_mem_dataOps c (hct c hc) q hq
-  obtain ⟨f0, hf0, hcon, -⟩ := Lambda.Factory.exists_of_isGroundConstr (hsub _ _ _ hg0)
+  obtain ⟨f0, hf0, hcon, -⟩ := Lambda.FactoryG.exists_of_isGroundConstr (hsub _ _ _ hg0)
   refine ⟨?_, ?_⟩
-  · have hm := hR.ctx_mem_runtime hSC j hj q.1 (Lambda.Factory.getElem?_some_implies_mem hf0)
+  · have hm := hR.ctx_mem_runtime hSC j hj q.1 (Lambda.FactoryG.getElem?_some_implies_mem hf0)
     obtain ⟨g0, hg⟩ := Option.isSome_iff_exists.mp
-      ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hm)
-    have hname := Lambda.Factory.getElem?_name hg
-    have hgc := mem_contributed_of_runtimeFactoryOf (Lambda.Factory.getElem?_is_some_implies_mem hg)
+      ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hm)
+    have hname := Lambda.FactoryG.getElem?_name hg
+    have hgc := mem_contributed_of_runtimeFactoryOf (Lambda.FactoryG.getElem?_is_some_implies_mem hg)
     rw [← hname]
     exact contributed_notCopy g0 ((contributed_take_sublist _ _ j).subset hgc)
   · simp only [dataRen]
@@ -364,13 +363,13 @@ private theorem MonoRunBase.monoSrc {s : Transform.CoreTransformState}
       have hex : e ∈ lf.toFunc.exprs := by
         unfold Strata.DL.Util.Func.exprs
         exact List.mem_append_left _ (List.mem_append_left _ he)
-      have hcl := hF.exprsClosed lf.name.name lf (Lambda.Factory.getElem?_of_mem_toArray _ lf hlfF)
+      have hcl := hF.exprsClosed lf.name.name lf (Lambda.FactoryG.getElem?_of_mem_toArray _ lf hlfF)
         e hex
       refine ⟨fun o ho => ?_, fun c hc q hq => ?_⟩
       · obtain ⟨g0, hg⟩ := Option.isSome_iff_exists.mp
-          ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp (hcl.1 o ho))
-        rw [← Lambda.Factory.getElem?_name hg]
-        exact notCopyName_of_mem_factory (Lambda.Factory.getElem?_is_some_implies_mem hg)
+          ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp (hcl.1 o ho))
+        rw [← Lambda.FactoryG.getElem?_name hg]
+        exact notCopyName_of_mem_factory (Lambda.FactoryG.getElem?_is_some_implies_mem hg)
       · simp [LConst.dataOps_eq_nil c (hF.noDataLits lf hlfF e he c hc)] at hq
     · obtain ⟨d, hd, hfd⟩ := List.mem_flatMap.mp hdl
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd
@@ -443,7 +442,7 @@ private theorem evalsCommute {s : Transform.CoreTransformState}
     ConcreteEvalsCommuteDemangle (copyPrefixOf s p)
       (Core.Specification.Analysis.runtimeFactoryOf s.factory (p.decls.take k)) := by
   intro o ho c hc md opTy args res hdata h
-  have hmem := mem_contributed_of_runtimeFactoryOf (Lambda.Factory.getElem_mem_toArray _ o ho)
+  have hmem := mem_contributed_of_runtimeFactoryOf (Lambda.FactoryG.getElem_mem_toArray _ o ho)
   generalize (Core.Specification.Analysis.runtimeFactoryOf s.factory (p.decls.take k))[o]'ho = f
     at hmem hc
   let keep : String → Prop := fun n => demangleName (copyPrefixOf s p) n = n
@@ -674,8 +673,12 @@ private theorem contractChecksTyped_of_renameOpNodes {g : CoreIdent → Option L
           (lc.1, { lc.2 with expr := lc.2.expr.renameOpNodes g }) :=
     fun _ _ hx => List.mem_map_of_mem hx
   refine ⟨List.all_eq_true.mpr fun x hx => ?_, List.all_eq_true.mpr fun x hx => ?_⟩
-  · simpa [LExpr.typeCheck_renameOpNodes] using List.all_eq_true.mp h1 _ (hm _ x hx)
-  · simpa [LExpr.typeCheck_renameOpNodes] using List.all_eq_true.mp h2 _ (hm _ x hx)
+  · have := List.all_eq_true.mp h1 _ (hm _ x hx)
+    simp only [decide_eq_true_eq] at this ⊢
+    rwa [LExpr.typeCheck_renameOpNodes] at this
+  · have := List.all_eq_true.mp h2 _ (hm _ x hx)
+    simp only [decide_eq_true_eq] at this ⊢
+    rwa [LExpr.typeCheck_renameOpNodes] at this
 
 /-- **The pipeline phase carries contract triples back**: on a program without calls or
     polymorphic procedures or lemmas, well typed with no variable in scope in a context whose
@@ -781,17 +784,17 @@ theorem pipelinePhase_contractTriple {C : LContext CoreLParams} {p out : Program
         FnInstance (copyPrefixOf s p) ((runtimeFactoryOf s.factory (p.decls.take k))[o]'ho)
           (_[n]'hn) := by
     intro n hn
-    obtain ⟨lf, hlf, hinst, -, -⟩ := hsrc _ (Lambda.Factory.getElem_mem_toArray _ n hn)
+    obtain ⟨lf, hlf, hinst, -, -⟩ := hsrc _ (Lambda.FactoryG.getElem_mem_toArray _ n hn)
     have hget := getElem?_runtimeFactoryOf_of_contributed hdist hlf
-    exact ⟨lf.name.name, Lambda.Factory.getElem?_some_implies_mem hget, by
-      rw [Lambda.Factory.getElem?_some_getElem hget]; exact hinst⟩
+    exact ⟨lf.name.name, Lambda.FactoryG.getElem?_some_implies_mem hget, by
+      rw [Lambda.FactoryG.getElem?_some_getElem hget]; exact hinst⟩
   have hconstr : ∀ f' ∈ (runtimeFactoryOf s'.factory D').toArray, f'.isConstr = true →
       f' ∈ (runtimeFactoryOf s.factory (p.decls.take k)).toArray ∧
         demangleName (copyPrefixOf s p) f'.name.name = f'.name.name := by
     intro f' hf' hc
     obtain ⟨lf, hlf, -, heq, -⟩ := hsrc f' hf'
     rw [heq hc]
-    exact ⟨Lambda.Factory.getElem?_is_some_implies_mem
+    exact ⟨Lambda.FactoryG.getElem?_is_some_implies_mem
         (getElem?_runtimeFactoryOf_of_contributed hdist hlf),
       demangleName_of_not_prefix ((hR.monoSrc hSC hF).names lf
         ((contributed_take_sublist _ _ k).subset hlf))⟩
@@ -857,10 +860,10 @@ theorem pipelinePhase_contractTriple {C : LContext CoreLParams} {p out : Program
         (declareCopies params).declaredFuncs fn = Bool.true := by
     intro h fn hfn
     obtain ⟨g0, hg0⟩ := Option.isSome_iff_exists.mp
-      ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hfn)
-    have hname := Lambda.Factory.getElem?_name hg0
+      ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hfn)
+    have hname := Lambda.FactoryG.getElem?_name hg0
     obtain ⟨lf, hlf, ⟨S, r', hdm, -⟩, -⟩ :=
-      hsrc g0 (Lambda.Factory.getElem?_is_some_implies_mem hg0)
+      hsrc g0 (Lambda.FactoryG.getElem?_is_some_implies_mem hg0)
     simp only [declareCopies, Bool.or_eq_true]
     by_cases hm : monoPrefix.toList <+: g0.name.name.toList
     · right
@@ -871,7 +874,7 @@ theorem pipelinePhase_contractTriple {C : LContext CoreLParams} {p out : Program
         notCopyName_of_not_monoPrefix (N := avoidNames p s.factory) hm
       rw [demangleName_of_not_prefix hnc'] at hdm
       have hlfin : lf.name.name ∈ runtimeFactoryOf s.factory (p.decls.take k) :=
-        Lambda.Factory.getElem?_some_implies_mem
+        Lambda.FactoryG.getElem?_some_implies_mem
           (getElem?_runtimeFactoryOf_of_contributed hdist hlf)
       have h1 := h ⟨lf.name.name, ()⟩ hlfin
       rw [coreIdent_eta fn, ← hname, hdm]

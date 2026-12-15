@@ -270,7 +270,7 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     refine ⟨isValue_const_true _ m c, ?_⟩
     simp only [InterpLang.ops, replayValueOps, valueHasType, hτ, valueHasMonoType,
       Bool.and_eq_true, beq_iff_eq, isGroundTy_iff]
-    exact ⟨by simp [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck,
+    exact ⟨by simp [LExpr.typeCheckWith, LExpr.opsConsistent,
       LConst.wt_of_isPrimitive hcd, LConst.ctorsIn_of_isPrimitive _ hcd], LConst.ty_isGround c⟩
   | eval_init_unconstrained i hty hwf =>
     obtain ⟨hx, rfl⟩ := i.eq_update

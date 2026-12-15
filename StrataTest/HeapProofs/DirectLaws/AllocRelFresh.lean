@@ -52,7 +52,7 @@ open Lambda
 /-- The freshness-hypothesis application
     `$__heap.Alloc.freshFor(Heap..alloc!(h), t, r)` at de Bruijn depth 3
     (`h ↦ bvar 2`, `t ↦ bvar 1`, `r ↦ bvar 0`), as the checker annotates it. -/
-def ffApp (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def ffApp (md : CoreExprMetadata) : LExprM CoreLParams :=
   .app md
     (.app md
       (.app md
@@ -74,8 +74,8 @@ theorem ffApp_ty (md : CoreExprMetadata) :
     `TriggerGroup.addTrigger` (at `bool`), `TriggerGroup.empty` and
     `Triggers.empty`, and the outer quantifiers carrying the no-trigger
     placeholder `bvar 0` — exactly as the type checker produces it. -/
-def allocRelLaw (md : CoreExprMetadata) (concl : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def allocRelLaw (md : CoreExprMetadata) (concl : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   .quant md .all "h" (some heapTy) (.bvar md 0)
     (.quant md .all "t" (some tagTyP) (.bvar md 0)
       (.quant md .all "r" (some refTy)
@@ -96,7 +96,7 @@ def allocRelLaw (md : CoreExprMetadata) (concl : LExpr CoreLParams.mono) :
           concl)))
 
 /-- Typing of `allocRelLaw` from the conclusion's typing. -/
-theorem allocRelLaw_ty (md : CoreExprMetadata) {concl : LExpr CoreLParams.mono}
+theorem allocRelLaw_ty (md : CoreExprMetadata) {concl : LExprM CoreLParams}
     (t_concl : LExpr.HasTypeA [refTy, tagTyP, heapTy] concl .bool) :
     LExpr.HasTypeA [] (allocRelLaw md concl) .bool :=
   .quant (.bvar rfl)
@@ -109,27 +109,32 @@ theorem allocRelLaw_ty (md : CoreExprMetadata) {concl : LExpr CoreLParams.mono}
     `true` whenever the freshness hypothesis does, at every binder valuation. -/
 theorem allocRelLaw_valid {F : Lambda.Factory CoreLParams}
     (himp_get : F["Bool.Implies"]? = some (Lambda.boolImpliesFunc (T := CoreLParams)).func)
-    (md : CoreExprMetadata) {concl : LExpr CoreLParams.mono}
+    (md : CoreExprMetadata) {concl : LExprM CoreLParams}
     (t_concl : LExpr.HasTypeA [refTy, tagTyP, heapTy] concl .bool)
     (hmain : ∀ (I : Interp F) (vt : TyVarVal) (fvarVal : FreeVarVal CoreLParams I.tcInterp)
       (hv : TyDenote I.tcInterp vt heapTy) (tv : TyDenote I.tcInterp vt tagTyP)
       (rv : TyDenote I.tcInterp vt refTy),
-      LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+      LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+          (.cons tv (.cons hv .nil)))
         (ffApp md) .bool (ffApp_ty md) = true →
-      LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+      LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+          (.cons tv (.cons hv .nil)))
         concl .bool t_concl = true) :
     Valid F (allocRelLaw md concl) (allocRelLaw_ty md t_concl) := by
   intro I vt fvarVal
   have h_imp := interp_boolImplies I himp_get md vt
-  have t_imp1 : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_imp1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (ffApp md)) (.arrow .bool .bool) := .app .op (ffApp_ty md)
-  have t_bodyq : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_bodyq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (ffApp md))
         concl) .bool := .app t_imp1 t_concl
-  have t_trigger : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_trigger : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -141,7 +146,7 @@ theorem allocRelLaw_valid {F : Lambda.Factory CoreLParams}
             (.op md ⟨"TriggerGroup.empty", ()⟩ (some tgTy))))
         (.op md ⟨"Triggers.empty", ()⟩ (some trsTy))) trsTy :=
     .app (.app .op (.app (.app .op (ffApp_ty md)) .op)) .op
-  have t_quant_r : LExpr.HasTypeA (T := CoreLParams) [tagTyP, heapTy]
+  have t_quant_r : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [tagTyP, heapTy]
       (.quant md .all "r" (some refTy)
         (.app md
           (.app md
@@ -167,20 +172,25 @@ theorem allocRelLaw_valid {F : Lambda.Factory CoreLParams}
   intro rv
   rw [denote_app _ t_imp1 t_concl, denote_app _ .op (ffApp_ty md), denote_op]
   show I.opInterp "Bool.Implies" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool)))
-      (LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+      (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+          (.cons tv (.cons hv .nil)))
         (ffApp md) .bool (ffApp_ty md))
-      (LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+      (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+          (.cons tv (.cons hv .nil)))
         concl .bool t_concl) = true
   refine (h_imp _ _).trans ?_
-  rcases Bool.eq_false_or_eq_true (LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  rcases Bool.eq_false_or_eq_true (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp
+      I.opInterp fvarVal vt
       (.cons rv (.cons tv (.cons hv .nil))) (ffApp md) .bool (ffApp_ty md)) with hffv | hffv
   · exact (congrArg
-      (fun x => (!x || LExpr.denote I.tcInterp I.opInterp fvarVal vt
+      (fun x => (!x || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
+          fvarVal vt
         (.cons rv (.cons tv (.cons hv .nil))) concl .bool t_concl))
       hffv).trans
       ((congrArg (fun y => (!true || y)) (hmain I vt fvarVal hv tv rv hffv)).trans rfl)
   · exact (congrArg
-      (fun x => (!x || LExpr.denote I.tcInterp I.opInterp fvarVal vt
+      (fun x => (!x || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
+          fvarVal vt
         (.cons rv (.cons tv (.cons hv .nil))) concl .bool t_concl))
       hffv).trans rfl
 
@@ -194,7 +204,8 @@ theorem denote_ffApp {F : Lambda.Factory CoreLParams} (I : Interp F)
     (md : CoreExprMetadata) (vt : TyVarVal) (fvarVal : FreeVarVal CoreLParams I.tcInterp)
     (hv : TyDenote I.tcInterp vt heapTy) (tv : TyDenote I.tcInterp vt tagTyP)
     (rv : TyDenote I.tcInterp vt refTy) :
-    LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+    LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+        (.cons tv (.cons hv .nil)))
       (ffApp md) .bool (ffApp_ty md)
       = I.opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool)))
           (I.opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool)))
@@ -207,23 +218,26 @@ theorem denote_ffApp {F : Lambda.Factory CoreLParams} (I : Interp F)
               (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool)))
               (I.opInterp "Heap..alloc!" (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv)
               rv)) := by
-  have t_al : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_al : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP, heapTy]
       (.app md (.op md ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy))) (.bvar md 2))
       allocTy := .app .op (.bvar rfl)
-  have t_ff1 : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_ff1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.op md ⟨"$__heap.Alloc.freshFor", ()⟩
           (some (.arrow allocTy (.arrow tagTyP (.arrow refTy .bool)))))
         (.app md (.op md ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy))) (.bvar md 2)))
       (.arrow tagTyP (.arrow refTy .bool)) := .app .op t_al
-  have t_ff2 : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_ff2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.app md
           (.op md ⟨"$__heap.Alloc.freshFor", ()⟩
             (some (.arrow allocTy (.arrow tagTyP (.arrow refTy .bool)))))
           (.app md (.op md ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy))) (.bvar md 2)))
         (.bvar md 1)) (.arrow refTy .bool) := .app t_ff1 (.bvar rfl)
-  show LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+  show LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+      (.cons tv (.cons hv .nil)))
       _ .bool (t_ff2.app (.bvar rfl)) = _
   rw [denote_app _ t_ff2 (.bvar rfl), denote_app _ t_ff1 (.bvar rfl),
       denote_app _ .op t_al, denote_app _ .op (.bvar rfl),
@@ -295,7 +309,7 @@ structure AllocRelFreshFacts (F : Lambda.Factory CoreLParams) : Prop where
 /-! ## L1: `Heap.fresh_unallocated_rel` -/
 
 /-- L1's conclusion `!Heap.allocated(h, r)` at depth 3. -/
-def conclFreshUnallocated (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def conclFreshUnallocated (md : CoreExprMetadata) : LExprM CoreLParams :=
   .app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
     (.app md
       (.app md
@@ -311,7 +325,7 @@ theorem conclFreshUnallocated_ty (md : CoreExprMetadata) :
 /-- The law `Heap.fresh_unallocated_rel`, exactly as translated and checked:
     `∀ h t r :: { freshFor(Heap..alloc!(h), t, r) }
        freshFor(Heap..alloc!(h), t, r) ==> !Heap.allocated(h, r)`. -/
-def lawFreshUnallocatedRel (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawFreshUnallocatedRel (md : CoreExprMetadata) : LExprM CoreLParams :=
   allocRelLaw md (conclFreshUnallocated md)
 
 /-- `lawFreshUnallocatedRel` is a well-typed boolean formula. -/
@@ -336,17 +350,20 @@ theorem freshUnallocatedRel_valid {F : Lambda.Factory CoreLParams}
     fun h => absurd (congrArg Identifier.name h) (by decide)
   have h_ha := interp_wrapFn2 I hne_rh hha_get vt
   have h_not := interp_boolNot I hF.boolNot_get md vt
-  have t_ha1 : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_ha1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
         (.bvar md 2)) (.arrow refTy .bool) := .app .op (.bvar rfl)
-  have t_ha2 : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_ha2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md
         (.app md
           (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
           (.bvar md 2))
         (.bvar md 0)) .bool := .app t_ha1 (.bvar rfl)
-  show LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+  show LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+      (.cons tv (.cons hv .nil)))
       _ .bool (LExpr.HasTypeA.app .op t_ha2) = true
   rw [denote_app _ .op t_ha2, denote_op, denote_app _ t_ha1 (.bvar rfl),
       denote_app _ .op (.bvar rfl), denote_op, denote_bvar, denote_bvar]
@@ -359,7 +376,7 @@ theorem freshUnallocatedRel_valid {F : Lambda.Factory CoreLParams}
 /-! ## L2: `Heap.fresh_not_null_rel` -/
 
 /-- L2's conclusion `!(r == Ref.null)` at depth 3. -/
-def conclFreshNotNull (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def conclFreshNotNull (md : CoreExprMetadata) : LExprM CoreLParams :=
   .app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
     (.eq md (.bvar md 0) (.op md ⟨"Ref.null", ()⟩ (some refTy)))
 
@@ -371,7 +388,7 @@ theorem conclFreshNotNull_ty (md : CoreExprMetadata) :
 /-- The law `Heap.fresh_not_null_rel`, exactly as translated and checked:
     `∀ h t r :: { freshFor(Heap..alloc!(h), t, r) }
        freshFor(Heap..alloc!(h), t, r) ==> !(r == Ref.null)`. -/
-def lawFreshNotNullRel (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawFreshNotNullRel (md : CoreExprMetadata) : LExprM CoreLParams :=
   allocRelLaw md (conclFreshNotNull md)
 
 /-- `lawFreshNotNullRel` is a well-typed boolean formula. -/
@@ -391,9 +408,10 @@ theorem freshNotNullRel_valid {F : Lambda.Factory CoreLParams}
   rw [denote_ffApp I hff_get md vt fvarVal hv tv rv] at hffv
   obtain ⟨hc1, _hc2, _hc3⟩ := ffApp_components I hF.boolAnd_get hF.boolNot_get md vt hffv
   have h_not := interp_boolNot I hF.boolNot_get md vt
-  have t_eq : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_eq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP, heapTy]
       (.eq md (.bvar md 0) (.op md ⟨"Ref.null", ()⟩ (some refTy))) .bool := .eq (.bvar rfl) .op
-  show LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+  show LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+      (.cons tv (.cons hv .nil)))
       _ .bool (LExpr.HasTypeA.app .op t_eq) = true
   rw [denote_app _ .op t_eq, denote_op,
       denote_eq_cdec _ (.bvar rfl) .op t_eq, denote_bvar, denote_op]
@@ -405,7 +423,7 @@ theorem freshNotNullRel_valid {F : Lambda.Factory CoreLParams}
 /-! ## L3: `Heap.fresh_tag_rel` -/
 
 /-- L3's conclusion `Ref.tag(r) == t` at depth 3. -/
-def conclFreshTag (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def conclFreshTag (md : CoreExprMetadata) : LExprM CoreLParams :=
   .eq md
     (.app md (.op md ⟨"Ref.tag", ()⟩ (some (.arrow refTy tagTyP))) (.bvar md 0))
     (.bvar md 1)
@@ -418,7 +436,7 @@ theorem conclFreshTag_ty (md : CoreExprMetadata) :
 /-- The law `Heap.fresh_tag_rel`, exactly as translated and checked:
     `∀ h t r :: { freshFor(Heap..alloc!(h), t, r) }
        freshFor(Heap..alloc!(h), t, r) ==> Ref.tag(r) == t`. -/
-def lawFreshTagRel (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawFreshTagRel (md : CoreExprMetadata) : LExprM CoreLParams :=
   allocRelLaw md (conclFreshTag md)
 
 /-- `lawFreshTagRel` is a well-typed boolean formula. -/
@@ -437,10 +455,12 @@ theorem freshTagRel_valid {F : Lambda.Factory CoreLParams}
   intro I vt fvarVal hv tv rv hffv
   rw [denote_ffApp I hff_get md vt fvarVal hv tv rv] at hffv
   obtain ⟨_hc1, hc2, _hc3⟩ := ffApp_components I hF.boolAnd_get hF.boolNot_get md vt hffv
-  have t_tag : LExpr.HasTypeA (T := CoreLParams) [refTy, tagTyP, heapTy]
+  have t_tag : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, tagTyP,
+      heapTy]
       (.app md (.op md ⟨"Ref.tag", ()⟩ (some (.arrow refTy tagTyP))) (.bvar md 0))
       tagTyP := .app .op (.bvar rfl)
-  show LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons rv (.cons tv (.cons hv .nil)))
+  show LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt (.cons rv
+      (.cons tv (.cons hv .nil)))
       _ .bool (LExpr.HasTypeA.eq t_tag (.bvar rfl)) = true
   rw [denote_eq_cdec _ t_tag (.bvar rfl) (LExpr.HasTypeA.eq t_tag (.bvar rfl)),
       denote_app _ .op (.bvar rfl), denote_op, denote_bvar, denote_bvar]

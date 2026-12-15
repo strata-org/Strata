@@ -24,6 +24,25 @@ import all Strata.Languages.Cortex.AST
 import all StrataTest.Languages.Cortex.HeapModelHelpers
 import all Strata.Languages.Cortex.SafeRefsProps
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # The initial-environment well-formedness of Cortex is satisfiable
 
 `CortexInitEnvWF` is the premise of every Cortex trace-inclusion theorem. This file builds a
@@ -168,7 +187,7 @@ theorem nullable_null (t : LMonoTy) (ht : isNullableTy t = true) :
 private theorem arrayTag_eval (t : LMonoTy) :
     apiEval fac [] (arrayTagT t) =
       some ⟨carrier, tagTy.substTyVars fun _ => .bool, (arrayTagName t : String)⟩ :=
-  apiEval_of_Denotes (fun x hx => by simp [arrayTagT, LExpr.LExpr.getVars] at hx)
+  apiEval_of_Denotes (fun x hx => by simp [arrayTagT] at hx)
     (LExpr.typeCheck_to_HasTypeA rfl) rfl Denotes.op_ann
 
 /-- The model satisfies the tag laws of a program whose composites are all `Box`. -/
@@ -272,6 +291,7 @@ private theorem noElems {Γ : UnorderedProgram}
     (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) {t : LMonoTy} : t ∉ elemTys Γ := by
   simp [elemTys, noArrays hn]
 
+set_option maxHeartbeats 4000000 in
 /-- The model satisfies the heap laws of a program whose fields are all `Box.v` of type `int`. -/
 private theorem heapApi {Γ : UnorderedProgram}
     (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames)
@@ -478,8 +498,7 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
   procsWF := hp
   entryHandlers := rfl
   entryReadsDefined x hx := by
-    simp [mainFrame, mainBody, oneBlock, Body.used, IRCmd.exprs, IRCmd.updated,
-      HasFvars.getFvars, LExpr.LExpr.getVars] at hx
+    simp [mainFrame, mainBody, oneBlock, Body.used, IRCmd.usedVars, LocExpr.fvs, IRCmd.exprs, IRCmd.updated, LExpr.intConst] at hx
   entryDeclaredUndefined x hx := by
     simp only [env₀]
     split

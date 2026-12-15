@@ -62,7 +62,7 @@ def genuineAt (ss : Statements) (t : AssertId Expression) (env : IEnv Expression
   | _ => false
 
 /-- The annotated variable `x : int`. -/
-def xv : Expression.Expr := .fvar default ⟨"x", ()⟩ (some .int)
+def xv : Expression.Expr := .read default ⟨"x", ()⟩ (some .int)
 
 /-- The obligation `x > 0`. -/
 def obl : Expression.Expr :=
@@ -118,9 +118,9 @@ def tgt : AssertId Expression := { label := "a", md := #[] }
 
 /-- The non-recursive function `dbl(n) = n + n`, inlined by the evaluator. -/
 def dbl : LFunc CoreLParams :=
-  LFunc.mk ⟨"dbl", ()⟩ [] false false [(⟨"n", ()⟩, .int)] .int
-    (some (bin "Int.Add" (.fvar default ⟨"n", ()⟩ (some .int))
-      (.fvar default ⟨"n", ()⟩ (some .int))))
+  LFuncG.mk ⟨"dbl", ()⟩ [] false false [(⟨"n", ()⟩, .int)] .int
+    (some (bin "Int.Add" (.read default ⟨"n", ()⟩ (some .int))
+      (.read default ⟨"n", ()⟩ (some .int))))
     #[.inline]
 
 /-- The environment binding `x` to `v`, over the factory `F`. -/
@@ -213,7 +213,7 @@ def liftedGenuine (o : BackLinkOutcome Expression Command) : Bool :=
 /-- An input with a erased `z : bool := *` inside a block, then a kept `k : int := *` and
     the obligation `k > 0`. -/
 def stBlock : Statements :=
-  let kv : Expression.Expr := .fvar default ⟨"k", ()⟩ (some .int)
+  let kv : Expression.Expr := .read default ⟨"k", ()⟩ (some .int)
   typeChecked
     [Imperative.Stmt.block "b" [Statement.init ⟨"z", ()⟩ (.forAll [] .bool) .nondet #[]] #[],
      Statement.init ⟨"k", ()⟩ (.forAll [] .int) .nondet #[],
@@ -236,8 +236,8 @@ def stBlock : Statements :=
 /-- An assertion reading `x`, an erased `z : int := *` that an assumption `z == x + 1` defines,
     then a kept `k : int := *` and the obligation `k > 0`. -/
 def stDef : Statements := typeChecked <|
-  let zv : Expression.Expr := .fvar default ⟨"z", ()⟩ (some .int)
-  let kv : Expression.Expr := .fvar default ⟨"k", ()⟩ (some .int)
+  let zv : Expression.Expr := .read default ⟨"z", ()⟩ (some .int)
+  let kv : Expression.Expr := .read default ⟨"k", ()⟩ (some .int)
   [Statement.assert "xin" (bin "Int.Gt" xv (.intConst default 0)) #[],
    Statement.init ⟨"z", ()⟩ (.forAll [] .int) .nondet #[],
    Statement.assume "zdef" (.eq default zv (bin "Int.Add" xv (.intConst default 1))) #[],
@@ -259,7 +259,7 @@ def stDef : Statements := typeChecked <|
 def stSib : Statements :=
   [Statement.init ⟨"c@1", ()⟩ (.forAll [] .int) .nondet #[],
    Statement.init ⟨"c@2", ()⟩ (.forAll [] .int) .nondet #[],
-   Statement.assert "a" (bin "Int.Gt" (.fvar default ⟨"c@2", ()⟩ (some .int))
+   Statement.assert "a" (bin "Int.Gt" (.read default ⟨"c@2", ()⟩ (some .int))
      (.intConst default 0)) #[]]
 
 -- The erased `c@1` gets the output's choice for its kept version `c@2` (`7`), not the default.
@@ -274,7 +274,7 @@ def stSib : Statements :=
 /-- The input `y : int := x + 1; assert y > 0`, whose definition the rewrite loop inlines. -/
 def stInl : Statements := typeChecked
   [Statement.init ⟨"y", ()⟩ (.forAll [] .int) (.det (bin "Int.Add" xv (.intConst default 1))) #[],
-   Statement.assert "a" (bin "Int.Gt" (.fvar default ⟨"y", ()⟩ (some .int)) (.intConst default 0))
+   Statement.assert "a" (bin "Int.Gt" (.read default ⟨"y", ()⟩ (some .int)) (.intConst default 0))
      #[]]
 
 -- The rewrite loop erases the definition of `y`: its output is the obligation alone, which the
@@ -288,7 +288,7 @@ def stInl : Statements := typeChecked
     the obligation. -/
 def stMany (n : Nat) : Statements := typeChecked <|
   (List.range n).map (fun i => Statement.init ⟨s!"d{i}", ()⟩ (.forAll [] .int)
-    (.det (bin "Int.Add" xv (.fvar default ⟨s!"y{i}", ()⟩ (some .int)))) #[]) ++
+    (.det (bin "Int.Add" xv (.read default ⟨s!"y{i}", ()⟩ (some .int)))) #[]) ++
   [Statement.assert "a" obl #[]]
 
 -- 24 erased right-hand sides reading 24 unbound inputs: confirmed within 10 s.

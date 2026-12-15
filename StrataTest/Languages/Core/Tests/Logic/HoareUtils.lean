@@ -206,7 +206,7 @@ abbrev intLTy : Lambda.LTy := .forAll [] intMono
 
 /-- An integer-annotated variable. -/
 abbrev v (x : Core.Expression.Ident) : Core.Expression.Expr :=
-  .fvar Core.valueLoc x (some intMono)
+  .read Core.valueLoc x (some intMono)
 
 /-! ## Store and contract facts -/
 
@@ -287,7 +287,7 @@ theorem post_eqInt {proc : Core.Procedure} {ρ : Env Core.Expression} {x : Core.
 theorem post_of_eq {F : Lambda.Factory Core.CoreLParams} {c : Core.Procedure}
     {a b : Core.Expression.Ident} {T : Lambda.LMonoTy}
     (hpost : ∀ lc ∈ c.spec.postconditions.toList, lc.2.expr =
-      .eq Core.valueLoc (.fvar Core.valueLoc a (some T)) (.fvar Core.valueLoc b (some T)))
+      .eq Core.valueLoc (.read Core.valueLoc a (some T)) (.read Core.valueLoc b (some T)))
     {ρ : Env Core.Expression} (hpin : ρ.factory.factory = F) {v : Core.Expression.Val}
     (ha : ρ.store a = some v) (hb : ρ.store b = some v) (hv : HasVal.value ρ.factory v) :
     Core.Logic.Hoare.Procedure.contractPost F c ρ := by
@@ -401,7 +401,7 @@ theorem setBlockWF (x : Core.Expression.Ident) (e : Core.Expression.Expr)
     · intro n hn; exact hreads n hn
     · intro n hn
       simp only [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-        List.mem_singleton] at hn
+        Core.Expression.locVars_eq, List.mem_singleton] at hn
       subst hn; exact hres
     · intro n _; trivial
 

@@ -319,7 +319,7 @@ procedure test(x : int, y : int) {
 /-- The source ranges of the `$__cse.0` references in `p`'s first procedure. -/
 private def cseVarRanges (p : Core.Program) : List (Nat × Nat) :=
   let rec go : Expression.Expr → List (Nat × Nat)
-    | .fvar m x _ => if x.name == "$__cse.0" then [(m.range.start.byteIdx,
+    | .read m x _ => if x.name == "$__cse.0" then [(m.range.start.byteIdx,
         m.range.stop.byteIdx)] else []
     | .app _ f a => go f ++ go a
     | .ite _ c t e => go c ++ go t ++ go e
@@ -354,7 +354,7 @@ the *same* location is still unequal (so unrelated terms are never merged). -/
 
 private def mdA : ExprSourceLoc := ExprSourceLoc.synthesized "A"
 private def mdB : ExprSourceLoc := ExprSourceLoc.synthesized "B"
-private def vx : Expression.Expr := .fvar mdA ⟨"x", ()⟩ none
+private def vx : Expression.Expr := .read mdA ⟨"x", ()⟩ none
 /-- `int.add(x, x)`, with the shared child `vx` under both arguments, rooted at
     location A. -/
 private def addA : Expression.Expr :=
@@ -450,11 +450,11 @@ need an exponentially long program text. -/
 private def mT : ExprSourceLoc := ExprSourceLoc.synthesized "T"
 private def mU : ExprSourceLoc := ExprSourceLoc.synthesized "U"
 /-- An `int` variable. -/
-private def vI (n : String) : Expression.Expr := .fvar mT ⟨n, ()⟩ (some .int)
+private def vI (n : String) : Expression.Expr := .read mT ⟨n, ()⟩ (some .int)
 /-- A `bool` variable. -/
-private def vB (n : String) : Expression.Expr := .fvar mT ⟨n, ()⟩ (some .bool)
+private def vB (n : String) : Expression.Expr := .read mT ⟨n, ()⟩ (some .bool)
 /-- A variable without a type: every expression containing it is untyped. -/
-private def vU (n : String) : Expression.Expr := .fvar mT ⟨n, ()⟩ none
+private def vU (n : String) : Expression.Expr := .read mT ⟨n, ()⟩ none
 /-- An integer constant. -/
 private def cI (i : Int) : Expression.Expr := .intConst mT i
 /-- A binary `int` operator. -/

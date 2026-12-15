@@ -169,7 +169,7 @@ theorem CallArg.getInputExprs_cons_inArg (e : Expression.Expr)
 theorem CallArg.getInputExprs_cons_inoutArg (id : Expression.Ident)
     (rest : List (CallArg Expression)) :
     CallArg.getInputExprs (.inoutArg id :: rest)
-      = LExpr.fvar Core.coreLoc id none :: CallArg.getInputExprs rest := by
+      = LExpr.read Core.coreLoc id none :: CallArg.getInputExprs rest := by
   rfl
 
 /-- An output argument contributes no expression to the call inputs. -/
@@ -228,7 +228,7 @@ theorem CallArg.mem_getInputExprs_replaceInArgs :
     ∀ (args : List (CallArg Expression)) (es : List Expression.Expr),
       (CallArg.getInputExprs args).length ≤ es.length →
       ∀ e ∈ CallArg.getInputExprs (CallArg.replaceInArgs args es),
-        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.fvar Core.coreLoc id none := by
+        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.read Core.coreLoc id none := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -278,9 +278,9 @@ theorem CallArg.getInputExprs_replaceInArgs_getElem? :
       newExprs.length = (CallArg.getInputExprs args).length →
       ∀ i : Nat, (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]? = newExprs[i]? ∨
         ∃ id, (CallArg.getInputExprs args)[i]? = some
-            (LExpr.fvar Core.coreLoc id none : Expression.Expr) ∧
+            (LExpr.read Core.coreLoc id none : Expression.Expr) ∧
           (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]?
-            = some (LExpr.fvar Core.coreLoc id none : Expression.Expr) := by
+            = some (LExpr.read Core.coreLoc id none : Expression.Expr) := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -939,7 +939,7 @@ theorem CallArg.getInputExprs_map_types (f : LMonoTy → LMonoTy)
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inArg, ih]
     | inoutArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inoutArg, ih]
-      rw [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none]
+      simp [mapExprTys, LocShape.mapChildren_identifier]
     | outArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_outArg, ih]
 
@@ -1012,7 +1012,7 @@ theorem CallArg.getInputExprs_annotations {A : LMonoTy → Bool}
       | .inoutArg _ => true
       | .outArg _ => true) :
     ∀ e ∈ CallArg.getInputExprs args,
-      (∃ m x, e = LExpr.fvar m x none) ∨ allExprTys A e = true := by
+      (∃ m x, e = LExpr.read m x none) ∨ allExprTys A e = true := by
   induction args with
   | nil =>
     intro e he

@@ -209,7 +209,7 @@ def assumeCond (env : Env Theories) (fs : Facts) (c : ExprOrNondet Expression) (
 def defineVar (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Expression.Ty)
     (e : Expression.Expr) : WalkM Facts :=
   if e.hasBVar || (HasFvars.getFvars (P := Expression) e).contains x then pure fs
-  else assumeFact env fs (.eq valueLoc (.fvar valueLoc x ty.toMonoType?) e)
+  else assumeFact env fs (.eq valueLoc (.read valueLoc x ty.toMonoType?) e)
 
 /-- The command `c` with its goal rewritten if it is an `assert`, and the facts after it. -/
 def stepCmd (env : Env Theories) (fs : Facts) (c : Command) : WalkM (Command × Facts) :=

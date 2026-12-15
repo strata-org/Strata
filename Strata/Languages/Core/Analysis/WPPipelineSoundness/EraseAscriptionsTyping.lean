@@ -53,7 +53,7 @@ open Lambda Imperative
 /-- Mapping the `in` arguments of a call by a map that sends a free variable to itself maps the
     expressions the call passes. -/
 private theorem getInputExprs_map_mapInput {f : Expression.Expr → Expression.Expr}
-    (hf : ∀ md x ty, f (.fvar md x ty) = .fvar md x ty) (args : List (CallArg Expression)) :
+    (hf : ∀ md x ty, f (.read md x ty) = .read md x ty) (args : List (CallArg Expression)) :
     CallArg.getInputExprs (args.map (CallArg.mapInput f)) =
       (CallArg.getInputExprs args).map f := by
   induction args with
@@ -396,7 +396,7 @@ theorem eraseAscriptionsPipelinePhase_preservesWellTyped :
 /-- **`eraseAscriptions` keeps the program well typed over the state** from `Inv .typed`, on
     programs without control-flow graph bodies. -/
 theorem eraseAscriptions_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .typed s p) (hn : ProgramFact.noCFGBodies.holds p)
+    (hi : Inv Lambda.FactoryG.default .typed s p) (hn : ProgramFact.noCFGBodies.holds p)
     (hr : eraseAscriptionsPipelinePhase.Runs s p s' p') : TypedOverState s' p' :=
   (TypedOverState.of_preservesWellTyped eraseAscriptionsPipelinePhase_preservesWellTyped
     (hi.typedOverState ⟨nofun, nofun, nofun⟩) hi.genWF (fun _ _ _ _ => hn) hr).1

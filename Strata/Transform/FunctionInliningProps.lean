@@ -45,8 +45,8 @@ theorem FunctionInlining.mapProgramExprs_id (pgm : Program) :
 open Lambda
 
 /-- `inlineFuncDefs.go` with its children rewritten. -/
-private def rebuild (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+private def rebuild (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   match e with
   | .app m f a => .app m (Strata.inlineFuncDefs.go F id fuel f) (Strata.inlineFuncDefs.go F id fuel a)
   | .ite m c t el => .ite m (Strata.inlineFuncDefs.go F id fuel c) (Strata.inlineFuncDefs.go F id fuel t)
@@ -59,7 +59,7 @@ private def rebuild (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : LExpr Cor
 
 /-- One unfolding of `inlineFuncDefs.go`: rewrite the children, then inline the call at the
     node if its function has a body, re-inlining the result while fuel remains. -/
-private theorem go_eq (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : LExpr CoreLParams.mono) :
+private theorem go_eq (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : Core.CoreExpr) :
     Strata.inlineFuncDefs.go F id fuel e =
       match Strata.tryInlineCall F (rebuild F fuel e) with
       | some inl => (match fuel with | 0 => inl | f + 1 => Strata.inlineFuncDefs.go F id f inl)
@@ -69,12 +69,12 @@ private theorem go_eq (F : Lambda.Factory CoreLParams) (fuel : Nat) (e : LExpr C
 
 /-- The flagged inliner computes what `inlineFuncDefs.go` does. -/
 private theorem inlineFuncDefsC_fst_go (F : Lambda.Factory CoreLParams) :
-    ∀ (fuel : Nat) (e : LExpr CoreLParams.mono),
+    ∀ (fuel : Nat) (e : Core.CoreExpr),
       (Strata.inlineFuncDefsC F fuel e).1 = Strata.inlineFuncDefs.go F id fuel e := by
   intro fuel
   induction fuel using Nat.strongRecOn with
   | ind fuel IH =>
-  have hnode : ∀ (e : LExpr CoreLParams.mono) (r : LExpr CoreLParams.mono × Bool),
+  have hnode : ∀ (e : Core.CoreExpr) (r : Core.CoreExpr × Bool),
       r.1 = rebuild F fuel e →
       (match Strata.tryInlineCall F r.1 with
         | some inlined => (match fuel with
@@ -112,20 +112,20 @@ private theorem inlineFuncDefsC_fst_go (F : Lambda.Factory CoreLParams) :
     rw [Strata.inlineFuncDefsC]
     · exact hnode (.bvar m i) (.bvar m i, false) rfl
     all_goals (intros; contradiction)
-  | fvar m x ty =>
+  | read m x ty =>
     rw [Strata.inlineFuncDefsC]
-    · exact hnode (.fvar m x ty) (.fvar m x ty, false) rfl
+    · exact hnode (.read m x ty) (.read m x ty, false) rfl
     all_goals (intros; contradiction)
 
 /-- **The flagged inliner computes what `inlineFuncDefs` does**, with the identity hook. -/
 theorem inlineFuncDefsC_fst (F : Lambda.Factory CoreLParams) (fuel : Nat)
-    (e : LExpr CoreLParams.mono) :
+    (e : Core.CoreExpr) :
     (Strata.inlineFuncDefsC F fuel e).1 = Strata.inlineFuncDefs F id e fuel :=
   inlineFuncDefsC_fst_go F fuel e
 
 /-- **When the flagged inliner reports no change, it returns its input.** -/
 theorem inlineFuncDefsC_unchanged (F : Lambda.Factory CoreLParams) :
-    ∀ (fuel : Nat) (e : LExpr CoreLParams.mono),
+    ∀ (fuel : Nat) (e : Core.CoreExpr),
       (Strata.inlineFuncDefsC F fuel e).2 = false → (Strata.inlineFuncDefsC F fuel e).1 = e := by
   intro fuel e
   induction e with
@@ -166,14 +166,14 @@ theorem inlineFuncDefsC_unchanged (F : Lambda.Factory CoreLParams) :
     rw [Strata.inlineFuncDefsC]
     · split <;> intro h <;> (try cases fuel) <;> simp_all
     all_goals (intros; contradiction)
-  | fvar m x ty =>
+  | read m x ty =>
     rw [Strata.inlineFuncDefsC]
     · split <;> intro h <;> (try cases fuel) <;> simp_all
     all_goals (intros; contradiction)
 
 /-- The program `mapProgramExprsC` returns is the one `mapProgramExprs` returns. -/
 theorem FunctionInlining.mapProgramExprsC_fst
-    (f : LExpr CoreLParams.mono → LExpr CoreLParams.mono × Bool) (p : Program) :
+    (f : Core.CoreExpr → Core.CoreExpr × Bool) (p : Program) :
     (FunctionInlining.mapProgramExprsC f p).1 =
       FunctionInlining.mapProgramExprs (fun e => (f e).1) p := by
   unfold FunctionInlining.mapProgramExprsC FunctionInlining.mapProgramExprs
@@ -189,7 +189,7 @@ theorem FunctionInlining.mapProgramExprsC_fst
 /-- **When the flagged mapper reports no change, it returns its input**, for a transform whose
     own flag is false only on an unchanged expression. -/
 theorem FunctionInlining.mapProgramExprsC_unchanged
-    (f : LExpr CoreLParams.mono → LExpr CoreLParams.mono × Bool)
+    (f : Core.CoreExpr → Core.CoreExpr × Bool)
     (hf : ∀ e, (f e).2 = false → (f e).1 = e) (p : Program) :
     (FunctionInlining.mapProgramExprsC f p).2 = false →
       (FunctionInlining.mapProgramExprsC f p).1 = p := by

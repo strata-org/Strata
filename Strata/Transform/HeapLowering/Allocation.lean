@@ -104,7 +104,7 @@ private def freshLocal (ordinal : Nat) (role : String) : CoreIdent :=
 def chooseFresh (h : CoreIdent) (t : Expr) (r : CoreIdent) (md : MetaData Expression)
     (ordinal : Nat) (allocOf : Expr → Expr) (setAlloc : Expr → Expr → Expr) : List Command :=
   let tag := freshLocal ordinal "tag"
-  let var (v : CoreIdent) : Expr := .fvar heapLoc v none
+  let var (v : CoreIdent) : Expr := .read heapLoc v none
   let alloc := allocOf (var h)
   [.cmd (.init tag (.forAll [] tagTy) (.det t) md),
    .cmd (.set r .nondet md),

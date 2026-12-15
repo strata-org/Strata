@@ -61,8 +61,8 @@ def markWritten : Function :=
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"update", ()⟩ none)
             (.app heapLoc (.op heapLoc ⟨"$__heapAlloc..members!", ()⟩ none)
-              (.fvar heapLoc ⟨"a", ()⟩ none)))
-          (.fvar heapLoc ⟨"r", ()⟩ none))
+              (.read heapLoc ⟨"a", ()⟩ none)))
+          (.read heapLoc ⟨"r", ()⟩ none))
         (.const heapLoc (.boolConst true)))) }
 
 /-- `$__heap.Alloc.mark` sits at position 7 of the support block. -/
@@ -89,16 +89,16 @@ def freshForWritten : Function :=
               (some (.arrow .bool (.arrow .bool .bool))))
             (.app heapLoc
               (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-              (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
+              (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
           (.eq heapLoc
-            (.app heapLoc (.op heapLoc ⟨"Ref.tag", ()⟩ none) (.fvar heapLoc ⟨"r", ()⟩ none))
-            (.fvar heapLoc ⟨"t", ()⟩ none))))
+            (.app heapLoc (.op heapLoc ⟨"Ref.tag", ()⟩ none) (.read heapLoc ⟨"r", ()⟩ none))
+            (.read heapLoc ⟨"t", ()⟩ none))))
       (.app heapLoc
         (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-            (.fvar heapLoc ⟨"a", ()⟩ none))
-          (.fvar heapLoc ⟨"r", ()⟩ none)))) }
+            (.read heapLoc ⟨"a", ()⟩ none))
+          (.read heapLoc ⟨"r", ()⟩ none)))) }
 
 /-- `$__heap.Alloc.freshFor` sits at position 8 of the support block. -/
 theorem supportDeclsBeforeHeap_freshFor_split (info : HeapInfo) :
@@ -125,18 +125,18 @@ def allocExactlyWritten : Function :=
               (some (.arrow .bool (.arrow .bool .bool))))
             (.app heapLoc
               (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-              (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
+              (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
           (.app heapLoc
             (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app heapLoc
               (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar heapLoc ⟨"a", ()⟩ none))
-              (.fvar heapLoc ⟨"r", ()⟩ none)))))
+                (.read heapLoc ⟨"a", ()⟩ none))
+              (.read heapLoc ⟨"r", ()⟩ none)))))
       (.quant heapLoc .all "p" (some refTy) (.bvar heapLoc 0)
         (.eq heapLoc
           (.app heapLoc
             (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-              (.fvar heapLoc ⟨"b", ()⟩ none))
+              (.read heapLoc ⟨"b", ()⟩ none))
             (.bvar heapLoc 0))
           (.app heapLoc
             (.app heapLoc
@@ -144,9 +144,9 @@ def allocExactlyWritten : Function :=
                 (some (.arrow .bool (.arrow .bool .bool))))
               (.app heapLoc
                 (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                  (.fvar heapLoc ⟨"a", ()⟩ none))
+                  (.read heapLoc ⟨"a", ()⟩ none))
                 (.bvar heapLoc 0)))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"r", ()⟩ none)))))) }
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"r", ()⟩ none)))))) }
 
 /-- `$__heap.Alloc.allocatesExactly` sits at position 10 of the support block. -/
 theorem supportDeclsBeforeHeap_allocExactly_split (info : HeapInfo) :
@@ -168,10 +168,10 @@ def heapAllocExWritten : Function :=
       (.app heapLoc
         (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocatesExactly", ()⟩ none)
           (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-            (.fvar heapLoc ⟨"h0", ()⟩ none)))
+            (.read heapLoc ⟨"h0", ()⟩ none)))
         (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-          (.fvar heapLoc ⟨"h1", ()⟩ none)))
-      (.fvar heapLoc ⟨"r", ()⟩ none)) }
+          (.read heapLoc ⟨"h1", ()⟩ none)))
+      (.read heapLoc ⟨"r", ()⟩ none)) }
 
 /-- The filtered after-heap block splits at `Heap.allocatesExactly` (index 2). -/
 theorem afterHeap_split2 (b : Bool) :
@@ -193,10 +193,10 @@ def markHeapWritten : Function :=
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.mark", ()⟩ none)
             (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-              (.fvar heapLoc ⟨"h", ()⟩ none)))
-          (.fvar heapLoc ⟨"r", ()⟩ none)))
+              (.read heapLoc ⟨"h", ()⟩ none)))
+          (.read heapLoc ⟨"r", ()⟩ none)))
       (.app heapLoc (.op heapLoc ⟨"Heap..rows!", ()⟩ none)
-        (.fvar heapLoc ⟨"h", ()⟩ none))) }
+        (.read heapLoc ⟨"h", ()⟩ none))) }
 
 /-- The filtered after-heap block splits at `$__heap.markHeap` (index 5). -/
 theorem afterHeap_split5 (b : Bool) :
@@ -278,7 +278,7 @@ def allocGenList : List (LFunc CoreLParams) :=
     generated entry list (definitional). -/
 theorem genBlockFactory_allocBlock_eq {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) allocBlock = .ok fgen) :
-    (Lambda.Factory.default (T := CoreLParams)).tryAddAll allocGenList.toArray = .ok fgen := h
+    (Lambda.FactoryG.default (T := CoreLParams)).tryAddAll allocGenList.toArray = .ok fgen := h
 
 /-- The generated factory of the `$__heapAlloc` block holds exactly the
     generated entry list, in order. -/
@@ -286,9 +286,9 @@ theorem genBlockFactory_alloc_toList {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) allocBlock = .ok fgen) :
     fgen.toArray.toList = allocGenList := by
   have h' := genBlockFactory_allocBlock_eq h
-  unfold Lambda.Factory.tryAddAll at h'
+  unfold Lambda.FactoryG.tryAddAll at h'
   rw [← Array.foldlM_toList] at h'
-  have h2 := Lambda.Factory.toList_toArray_foldlM_tryPush _ _ _ h'
+  have h2 := Lambda.FactoryG.toList_toArray_foldlM_tryPush _ _ _ h'
   simpa using h2
 
 /-- The generated unsafe destructor `$__heapAlloc..members!`, projecting the
@@ -330,7 +330,7 @@ theorem allocMembersDtor_type :
 /-- The members evaluator projects the constructor argument out of any syntactic
     one-argument `$__heap.MkAlloc` application. -/
 theorem alloc_members_selector (md : CoreExprMetadata) (oty : Option LMonoTy)
-    (m₁ m₂ : CoreExprMetadata) (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono) :
+    (m₁ m₂ : CoreExprMetadata) (ann : Option LMonoTy) (arg : LExprM CoreLParams) :
     (fun (_ : CoreExprMetadata) (_ : Option LMonoTy) =>
         destructorConcreteEval (T := CoreLParams) allocDt allocCtor 0) md oty
       [.app m₁ (.op m₂ ⟨"$__heap.MkAlloc", ()⟩ ann) arg] = some arg := by
@@ -357,9 +357,9 @@ theorem genBlockFactory_heap_toList {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) heapBlock = .ok fgen) :
     fgen.toArray.toList = heapGenList := by
   have h' := genBlockFactory_heap_eq h
-  unfold Lambda.Factory.tryAddAll at h'
+  unfold Lambda.FactoryG.tryAddAll at h'
   rw [← Array.foldlM_toList] at h'
-  have h2 := Lambda.Factory.toList_toArray_foldlM_tryPush _ _ _ h'
+  have h2 := Lambda.FactoryG.toList_toArray_foldlM_tryPush _ _ _ h'
   simpa using h2
 
 /-- The `Heap` constructor's scheme is monomorphic and ground. -/
@@ -380,7 +380,7 @@ theorem heapAllocDtor_shape :
     two-argument `$__heap.MkHeap` application. -/
 theorem heap_alloc_selector (md : CoreExprMetadata) (oty : Option LMonoTy)
     (m₁ m₂ m₃ : CoreExprMetadata) (ann : Option LMonoTy)
-    (arg₁ arg₂ : LExpr CoreLParams.mono) :
+    (arg₁ arg₂ : LExprM CoreLParams) :
     (fun (_ : CoreExprMetadata) (_ : Option LMonoTy) =>
         destructorConcreteEval (T := CoreLParams) heapDt heapCtor 0) md oty
       [.app m₁ (.app m₂ (.op m₃ ⟨"$__heap.MkHeap", ()⟩ ann) arg₁) arg₂] = some arg₁ := by
@@ -581,7 +581,7 @@ theorem checked_prefix_allocatedEntry {P' : Program} {info : HeapInfo}
 
 /-- The pinned `$__heap.Alloc.allocated` entry's scheme is monomorphic and
     ground, whatever the selector. -/
-theorem allocAllocatedFn_type (sel : LExpr CoreLParams.mono)
+theorem allocAllocatedFn_type (sel : LExprM CoreLParams)
     (z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata) :
     (allocAllocatedFn sel z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈).type
       = .ok (.forAll [] (.arrow allocTy (.arrow refTy .bool))) := by
@@ -635,23 +635,35 @@ theorem freshForFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
           (.app heapLoc
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
               (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
-                (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none)
+                (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none)
                   (.op heapLoc ⟨"Ref.null", ()⟩ none))))
             (.eq heapLoc
               (.app heapLoc (.op heapLoc ⟨"Ref.tag", ()⟩ none)
-                (.fvar heapLoc ⟨"r", ()⟩ none))
-              (.fvar heapLoc ⟨"t", ()⟩ none))))
+                (.read heapLoc ⟨"r", ()⟩ none))
+              (.read heapLoc ⟨"t", ()⟩ none))))
         (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
           (.app heapLoc
             (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-              (.fvar heapLoc ⟨"a", ()⟩ none))
-            (.fvar heapLoc ⟨"r", ()⟩ none))) := by
+              (.read heapLoc ⟨"a", ()⟩ none))
+            (.read heapLoc ⟨"r", ()⟩ none))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [freshForWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, freshForWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -736,15 +748,27 @@ theorem markFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
           (.app heapLoc
             (.app heapLoc (.op heapLoc ⟨"update", ()⟩ none)
               (.app heapLoc (.op heapLoc ⟨"$__heapAlloc..members!", ()⟩ none)
-                (.fvar heapLoc ⟨"a", ()⟩ none)))
-            (.fvar heapLoc ⟨"r", ()⟩ none))
+                (.read heapLoc ⟨"a", ()⟩ none)))
+            (.read heapLoc ⟨"r", ()⟩ none))
           (.const heapLoc (.boolConst true))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [markWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, markWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -821,18 +845,30 @@ theorem allocatedFullFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPar
       b.eraseTypes = .app heapLoc
         (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
           (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
-            (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
+            (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
             (.app heapLoc (.op heapLoc ⟨"$__heapAlloc..members!", ()⟩ none)
-              (.fvar heapLoc ⟨"a", ()⟩ none)))
-          (.fvar heapLoc ⟨"r", ()⟩ none)) := by
+              (.read heapLoc ⟨"a", ()⟩ none)))
+          (.read heapLoc ⟨"r", ()⟩ none)) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [allocatedWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, allocatedWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -883,7 +919,7 @@ theorem allocExactlyFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPara
     (hnotC : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (handC : C.functions["Bool.And"]? = some (Lambda.boolAndFunc (T := CoreLParams)).func)
     (horC : C.functions["Bool.Or"]? = some (Lambda.boolOrFunc (T := CoreLParams)).func)
-    {sel : LExpr CoreLParams.mono} {y₁ y₂ y₃ y₄ y₅ y₆ y₇ y₈ : CoreExprMetadata}
+    {sel : LExprM CoreLParams} {y₁ y₂ y₃ y₄ y₅ y₆ y₇ y₈ : CoreExprMetadata}
     (hallocC : C.functions["$__heap.Alloc.allocated"]?
       = some (allocAllocatedFn sel y₁ y₂ y₃ y₄ y₅ y₆ y₇ y₈)) :
     f'.toLFunc = allocExactlyFn heapLoc heapLoc (default : CoreExprMetadata) heapLoc heapLoc
@@ -922,32 +958,44 @@ theorem allocExactlyFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPara
           (.app heapLoc
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
               (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
-                (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none)
+                (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none)
                   (.op heapLoc ⟨"Ref.null", ()⟩ none))))
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
               (.app heapLoc
                 (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                  (.fvar heapLoc ⟨"a", ()⟩ none))
-                (.fvar heapLoc ⟨"r", ()⟩ none)))))
+                  (.read heapLoc ⟨"a", ()⟩ none))
+                (.read heapLoc ⟨"r", ()⟩ none)))))
         (.quant heapLoc .all "p" none (.bvar heapLoc 0)
           (.eq heapLoc
             (.app heapLoc
               (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar heapLoc ⟨"b", ()⟩ none))
+                (.read heapLoc ⟨"b", ()⟩ none))
               (.bvar heapLoc 0))
             (.app heapLoc
               (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Or", ()⟩ none)
                 (.app heapLoc
                   (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                    (.fvar heapLoc ⟨"a", ()⟩ none))
+                    (.read heapLoc ⟨"a", ()⟩ none))
                   (.bvar heapLoc 0)))
-              (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"r", ()⟩ none))))) := by
+              (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"r", ()⟩ none))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [allocExactlyWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, allocExactlyWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -1040,16 +1088,28 @@ theorem markHeapFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
           (.app heapLoc
             (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.mark", ()⟩ none)
               (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-                (.fvar heapLoc ⟨"h", ()⟩ none)))
-            (.fvar heapLoc ⟨"r", ()⟩ none)))
+                (.read heapLoc ⟨"h", ()⟩ none)))
+            (.read heapLoc ⟨"r", ()⟩ none)))
         (.app heapLoc (.op heapLoc ⟨"Heap..rows!", ()⟩ none)
-          (.fvar heapLoc ⟨"h", ()⟩ none)) := by
+          (.read heapLoc ⟨"h", ()⟩ none)) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [markHeapWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, markHeapWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -1127,16 +1187,28 @@ theorem heapAllocExFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParam
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocatesExactly", ()⟩ none)
             (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-              (.fvar heapLoc ⟨"h0", ()⟩ none)))
+              (.read heapLoc ⟨"h0", ()⟩ none)))
           (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-            (.fvar heapLoc ⟨"h1", ()⟩ none)))
-        (.fvar heapLoc ⟨"r", ()⟩ none) := by
+            (.read heapLoc ⟨"h1", ()⟩ none)))
+        (.read heapLoc ⟨"r", ()⟩ none) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [heapAllocExWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, heapAllocExWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -1153,10 +1225,10 @@ theorem heapAllocExFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParam
         (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocatesExactly", ()⟩
           (some (.arrow allocTy (.arrow allocTy (.arrow refTy .bool)))))
           (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy)))
-            (.fvar heapLoc ⟨"h0", ()⟩ (some heapTy))))
+            (.read heapLoc ⟨"h0", ()⟩ (some heapTy))))
         (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy)))
-          (.fvar heapLoc ⟨"h1", ()⟩ (some heapTy))))
-      (.fvar heapLoc ⟨"r", ()⟩ (some refTy))) := by
+          (.read heapLoc ⟨"h1", ()⟩ (some heapTy))))
+      (.read heapLoc ⟨"r", ()⟩ (some refTy))) := by
     rw [hb, hforced]
     rfl
   have hf' : f' = (wrap3Fn "Heap.allocatesExactly" "$__heap.Alloc.allocatesExactly"

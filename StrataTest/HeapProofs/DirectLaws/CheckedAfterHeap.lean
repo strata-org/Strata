@@ -89,8 +89,8 @@ def heapAllocatedWritten : Function :=
     inputs := [(⟨"h", ()⟩, heapTy), (⟨"r", ()⟩, refTy)], output := .bool,
     body := some (.app heapLoc
       (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-        (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.fvar heapLoc ⟨"h", ()⟩ none)))
-      (.fvar heapLoc ⟨"r", ()⟩ none)) }
+        (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.read heapLoc ⟨"h", ()⟩ none)))
+      (.read heapLoc ⟨"r", ()⟩ none)) }
 
 /-- The shipped `Locs.unallocated`:
     `Locs.unallocated(h : Heap) : Locs := $__heap.Alloc.unallocated(Heap..alloc!(h))`. -/
@@ -98,7 +98,7 @@ def locsUnallocWritten : Function :=
   { name := ⟨"Locs.unallocated", ()⟩, typeArgs := [],
     inputs := [(⟨"h", ()⟩, heapTy)], output := locsTy,
     body := some (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.unallocated", ()⟩ none)
-      (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.fvar heapLoc ⟨"h", ()⟩ none))) }
+      (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.read heapLoc ⟨"h", ()⟩ none))) }
 
 /-- The shipped `Locs.unallocatedAt`:
     `Locs.unallocatedAt(h : Heap, k : FieldId) : Locs
@@ -108,8 +108,8 @@ def locsUnallocAtWritten : Function :=
     inputs := [(⟨"h", ()⟩, heapTy), (⟨"k", ()⟩, fieldIdTy)], output := locsTy,
     body := some (.app heapLoc
       (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.unallocatedAt", ()⟩ none)
-        (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.fvar heapLoc ⟨"h", ()⟩ none)))
-      (.fvar heapLoc ⟨"k", ()⟩ none)) }
+        (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none) (.read heapLoc ⟨"h", ()⟩ none)))
+      (.read heapLoc ⟨"k", ()⟩ none)) }
 
 /-! ## The filtered after-heap block splits at each wrapper
 
@@ -204,7 +204,7 @@ def heapGenList : List (LFunc CoreLParams) :=
     list (definitional). -/
 theorem genBlockFactory_heap_eq {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) heapBlock = .ok fgen) :
-    (Lambda.Factory.default (T := CoreLParams)).tryAddAll heapGenList.toArray = .ok fgen := h
+    (Lambda.FactoryG.default (T := CoreLParams)).tryAddAll heapGenList.toArray = .ok fgen := h
 
 /-- The generated unsafe destructor `Heap..alloc!`, projecting the allocation
     state out of the Heap record (argument index 0). -/
@@ -888,13 +888,25 @@ theorem locsUnallocFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParam
   obtain ⟨b, hb, hberase⟩ : ∃ b, f'.body = some b ∧
       b.eraseTypes = .app heapLoc (.op heapLoc ⟨"$__heap.Alloc.unallocated", ()⟩ none)
         (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-          (.fvar heapLoc ⟨"h", ()⟩ none)) := by
+          (.read heapLoc ⟨"h", ()⟩ none)) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [locsUnallocWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, locsUnallocWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -903,7 +915,7 @@ theorem locsUnallocFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParam
   have hbody' : f'.body = some (.app heapLoc
       (.op heapLoc ⟨"$__heap.Alloc.unallocated", ()⟩ (some (.arrow allocTy locsTy)))
       (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy)))
-        (.fvar heapLoc ⟨"h", ()⟩ (some heapTy)))) := by
+        (.read heapLoc ⟨"h", ()⟩ (some heapTy)))) := by
     rw [hb, hforced]
     rfl
   have hf' : f' = (wrapFn1 "Locs.unallocated" "$__heap.Alloc.unallocated" "Heap..alloc!"
@@ -964,14 +976,26 @@ theorem heapAllocatedFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPar
       b.eraseTypes = .app heapLoc
         (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
           (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-            (.fvar heapLoc ⟨"h", ()⟩ none)))
-        (.fvar heapLoc ⟨"r", ()⟩ none) := by
+            (.read heapLoc ⟨"h", ()⟩ none)))
+        (.read heapLoc ⟨"r", ()⟩ none) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [heapAllocatedWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, heapAllocatedWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -988,8 +1012,8 @@ theorem heapAllocatedFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPar
         (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩
           (some (.arrow allocTy (.arrow refTy .bool))))
         (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy)))
-          (.fvar heapLoc ⟨"h", ()⟩ (some heapTy))))
-      (.fvar heapLoc ⟨"r", ()⟩ (some refTy))) := by
+          (.read heapLoc ⟨"h", ()⟩ (some heapTy))))
+      (.read heapLoc ⟨"r", ()⟩ (some refTy))) := by
     rw [hb, hforced]
     rfl
   have hf' : f' = (wrapFn2 "Heap.allocated" "$__heap.Alloc.allocated" "Heap..alloc!"
@@ -1048,14 +1072,26 @@ theorem locsUnallocAtFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPar
       b.eraseTypes = .app heapLoc
         (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.unallocatedAt", ()⟩ none)
           (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ none)
-            (.fvar heapLoc ⟨"h", ()⟩ none)))
-        (.fvar heapLoc ⟨"k", ()⟩ none) := by
+            (.read heapLoc ⟨"h", ()⟩ none)))
+        (.read heapLoc ⟨"k", ()⟩ none) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [locsUnallocAtWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, locsUnallocAtWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -1072,8 +1108,8 @@ theorem locsUnallocAtFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLPar
         (.op heapLoc ⟨"$__heap.Alloc.unallocatedAt", ()⟩
           (some (.arrow allocTy (.arrow fieldIdTy locsTy))))
         (.app heapLoc (.op heapLoc ⟨"Heap..alloc!", ()⟩ (some (.arrow heapTy allocTy)))
-          (.fvar heapLoc ⟨"h", ()⟩ (some heapTy))))
-      (.fvar heapLoc ⟨"k", ()⟩ (some fieldIdTy))) := by
+          (.read heapLoc ⟨"h", ()⟩ (some heapTy))))
+      (.read heapLoc ⟨"k", ()⟩ (some fieldIdTy))) := by
     rw [hb, hforced]
     rfl
   have hf' : f' = (wrapFn2 "Locs.unallocatedAt" "$__heap.Alloc.unallocatedAt" "Heap..alloc!"
@@ -1143,7 +1179,7 @@ theorem heapAllocated_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (wrapFn2 "Heap.allocated" "$__heap.Alloc.allocated" "Heap..alloc!"
       ⟨"h", ()⟩ ⟨"r", ()⟩ heapTy refTy allocTy .bool
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Heap.allocated" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -1205,7 +1241,7 @@ theorem locsUnalloc_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hentry := locsUnallocFn_of_rel hfrel hfresh7 hfwt hallocEntry
   have hf' : f' = (wrapFn1 "Locs.unallocated" "$__heap.Alloc.unallocated" "Heap..alloc!"
       ⟨"h", ()⟩ heapTy allocTy locsTy heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.unallocated" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -1266,7 +1302,7 @@ theorem locsUnallocAt_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (wrapFn2 "Locs.unallocatedAt" "$__heap.Alloc.unallocatedAt" "Heap..alloc!"
       ⟨"h", ()⟩ ⟨"k", ()⟩ heapTy fieldIdTy allocTy locsTy
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.unallocatedAt" ∉ C₁.functions := by
     rw [hf'] at hmem

@@ -75,19 +75,25 @@ theorem run_eq {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
     exact h2 c hc
 
 /-- A call the pass does not refuse has no target of `copyPositions` that is a target of the call
-more than once, and no argument of `snapPositions` of a class type. -/
+more than once, no argument of `snapPositions` of a class type, and no argument that is a field
+read if it has a position of `copyPositions`. -/
 theorem callRefusal_none {Γ : UnorderedProgram} {lhs : List Core.Expression.Ident} {q : ProcName}
     {args : List Expr} {md : MD} {p : Procedure} (h : callRefusal? Γ (.call lhs q args md) = none)
     (hp : Γ.findProcedure? q = some p) :
-    targetRepeats p lhs args = false ∧ ∀ s ∈ snapPositions p lhs args,
-      (Sem.eraseTy (Program.unordered Γ).ctx s.2.2).toMonoType? ≠ some Sem.compositeTy := by
+    targetRepeats p lhs args = false ∧ (∀ s ∈ snapPositions p lhs args,
+      (Sem.eraseTy (Program.unordered Γ).ctx s.2.2).toMonoType? ≠ some Sem.compositeTy) ∧
+    ((copyPositions p lhs args).isEmpty = true ∨ ∀ e ∈ args, isFieldRead e = false) := by
   simp only [callRefusal?, hp] at h
   split at h
   · cases h
   · split at h
     · cases h
-    · rename_i h1 h2
-      refine ⟨by simpa using h1, fun s hs he => h2 (List.any_eq_true.2 ⟨s, hs, by simp [he]⟩)⟩
+    · split at h
+      · cases h
+      · rename_i h1 h2 h3
+        refine ⟨by simpa using h1, fun s hs he => h2 (List.any_eq_true.2 ⟨s, hs, by simp [he]⟩),
+          ?_⟩
+        simpa [List.any_eq_true, Decidable.or_iff_not_imp_left] using h3
 
 /-- A position of `copyPositions`: input index, output index, argument, target, input type. -/
 abbrev Pt := Nat × Nat × Expr × Core.Expression.Ident × LTy

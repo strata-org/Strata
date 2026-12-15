@@ -33,7 +33,7 @@ public section
 def typeCheckPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (factory : Option (@Lambda.Factory CoreLParams) := none)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   -- Type checking annotates expressions and leaves every statement where it
   -- is, so it carries all facts across. Annotation does not change which
   -- constructor an expression is, so a redex-free program stays redex-free.

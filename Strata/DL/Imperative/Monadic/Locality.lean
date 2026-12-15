@@ -258,10 +258,14 @@ theorem Local.baseStep (c : Cmd P) (ρ : REnv P R) : Local (baseStep R scope c �
       Local.pure _
   · exact Local.bind (Local.require _) fun _ => Local.bind (Local.pick _ _ _) fun _ =>
       Local.pure _
-  · exact Local.bind (Local.ofOption _) fun _ => Local.bind (Local.ofOption _) fun _ =>
-      Local.bind (Local.require _) fun _ => Local.pure _
-  · exact Local.bind (Local.ofOption _) fun _ => Local.bind (Local.pick _ _ _) fun _ =>
-      Local.pure _
+  · split
+    · exact Local.bind (Local.ofOption _) fun _ => Local.bind (Local.ofOption _) fun _ =>
+        Local.bind (Local.require _) fun _ => Local.pure _
+    · exact Local.throw _
+  · split
+    · exact Local.bind (Local.ofOption _) fun _ => Local.bind (Local.pick _ _ _) fun _ =>
+        Local.pure _
+    · exact Local.throw _
   all_goals exact Local.pure _
 
 omit [ProcedureTypeInstantiation P Hdr] in

@@ -49,7 +49,7 @@ private def opsOK (pgm : StrataDDM.Program) : Bool :=
   match progOf pgm with
   | none => false
   | some p =>
-    match symExecDeclEnv VerifyOptions.default p Lambda.Factory.default,
+    match symExecDeclEnv VerifyOptions.default p Lambda.FactoryG.default,
         p.findProcByString? "P" with
     | some E, some q =>
       match q.body with

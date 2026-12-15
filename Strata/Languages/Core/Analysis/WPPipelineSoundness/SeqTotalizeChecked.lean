@@ -59,7 +59,7 @@ private theorem opsConsistent_opNode {F : Lambda.Factory CoreLParams} {e : Expre
     simp only [opNodes, List.mem_singleton] at hx
     subst hx
     unfold OpsConsistent at h ⊢
-    simpa only [LFunc.opTypeSubst] using h
+    simpa only [LFuncG.opTypeSubst] using h
   | abs _ _ _ b ih => exact ih h
   | quant _ _ _ _ tr b ih₁ ih₂ =>
     intro x hx
@@ -398,10 +398,10 @@ private theorem twin_mem_core {n t : String} (h : twin? n = some t) : t ∈ Core
   obtain ⟨c1, c2, c3, c4⟩ := coreFactory_twinBuiltins
   unfold twin? at h
   split at h <;> cases h
-  · exact Factory.getElem?_some_implies_mem c1
-  · exact Factory.getElem?_some_implies_mem c2
-  · exact Factory.getElem?_some_implies_mem c3
-  · exact Factory.getElem?_some_implies_mem c4
+  · exact FactoryG.getElem?_some_implies_mem c1
+  · exact FactoryG.getElem?_some_implies_mem c2
+  · exact FactoryG.getElem?_some_implies_mem c3
+  · exact FactoryG.getElem?_some_implies_mem c4
 
 /-- A function declaration of the totalized program is the totalization of one of the program. -/
 private theorem func_mem_tot {ds : List Decl} {f : Function} {md : MetaData Expression}
@@ -484,8 +484,8 @@ theorem seqTotalize_checkedKept : SeqTotalizeCheckedKept := by
     rw [← List.map_take]
     refine getOps_totalize_declared (seqFuncs_kept fun n g hg => runtimeFactoryOf_extends _ _ _ _
       (hcore n g hg (core_name_mem hg))) (fun o ho => ?_) o ho
-    rw [← Factory.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
-      Factory.mem_iff_getElem?_isSome]
+    rw [← FactoryG.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
+      FactoryG.mem_iff_getElem?_isSome]
     exact hC.measureOpsDeclared i d₀ hd₀ f₀ hf₀ m₀ hm₀ o ho
   refine ⟨⟨⟨⟨?_, ?_, programConstsNoData_tot
  hR hC.constsNoData, stateKeepsCtors_tot hC.stateKeepsCtors, hMO⟩,

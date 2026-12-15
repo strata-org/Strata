@@ -222,23 +222,28 @@ theorem cmd_sim (hE : EvCongr F) {c : Cmd P} {σ σ1 σ' : SemanticStore P}
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_init_unconstrained (.init (hx.trans h0) hU1 hU2) hty hwf, .nil,
           agree_def hA' hC (LawfulHasVal.valueOfTy_isVal _ _ _ hty) h1 hfr⟩
-  | set x e md =>
-    have hx : σ' x = σ x := hA.1 x (by cases e <;> simp [Stmt.idents])
-    have hA' : Agree (x :: N) σ σ' := hA.mono fun y hy => by
-      rcases List.mem_cons.1 hy with rfl | hy
-      · cases e <;> simp [Stmt.idents]
-      · exact List.mem_append_right _ hy
+  | set loc e md =>
     cases e with
     | det e =>
       match h with
-      | .eval_set (v := v) hv (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+      | .eval_set (x := x) (v := v) hv (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+        have hx : σ' x = σ x := hA.1 x (by simp [Stmt.idents])
+        have hA' : Agree (x :: N) σ σ' := hA.mono fun y hy => by
+          rcases List.mem_cons.1 hy with rfl | hy
+          · simp [Stmt.idents]
+          · exact List.mem_append_right _ hy
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_set ((hev e fun y hy => by simp [Stmt.idents, hy]).trans hv)
           (.update (hx.trans h0) hU1 hU2) ⟨p, ty, hx.trans hp, hpt, hvt⟩ hwf, .nil,
           agree_def hA' hC (LawfulHasVal.valueOfTy_isVal _ _ _ hvt) h1 hfr⟩
     | nondet =>
       match h with
-      | .eval_set_nondet (v := v) (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+      | .eval_set_nondet (x := x) (v := v) (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+        have hx : σ' x = σ x := hA.1 x (by simp [Stmt.idents])
+        have hA' : Agree (x :: N) σ σ' := hA.mono fun y hy => by
+          rcases List.mem_cons.1 hy with rfl | hy
+          · simp [Stmt.idents]
+          · exact List.mem_append_right _ hy
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_set_nondet (.update (hx.trans h0) hU1 hU2)
           ⟨p, ty, hx.trans hp, hpt, hvt⟩ hwf, .nil,

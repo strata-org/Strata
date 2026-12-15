@@ -50,7 +50,7 @@ def thrownType (prog : UnorderedProgram) (p : Procedure) (throwing : Std.HashMap
     let escapes := fun (l : Label) (ty : TypeName) =>
       !b.handlers.any fun h => h.covered.contains l && h.catches prog (tcon ty)
     let raised : IRCmd → Option TypeName := fun c => match c with
-      | .throw (.fvar _ x _) _ => some ((declared.get? x.name).getD LowerExceptions.anyExnName)
+      | .throw (.read _ (.var x) _) _ => some ((declared.get? x.name).getD LowerExceptions.anyExnName)
       | .throw _ _ => some LowerExceptions.anyExnName
       | .call _ q _ _ => throwing.get? q
       | _ => none
@@ -185,21 +185,30 @@ private def constNamesElems : List Lambda.LConst → List String
   | a :: rest => constNames a ++ constNamesElems rest
 end
 
+mutual
 /-- The names that the constants of an expression state (`constNames`). -/
 private def exprConstNames : Expr → List String
   | .const _ c => constNames c
+  | .read _ l _ => locConstNames l
   | .abs _ _ _ b => exprConstNames b
   | .quant _ _ _ _ tr b => exprConstNames tr ++ exprConstNames b
   | .app _ a b | .eq _ a b => exprConstNames a ++ exprConstNames b
   | .ite _ c t e => exprConstNames c ++ exprConstNames t ++ exprConstNames e
   | _ => []
 
+/-- `exprConstNames` of the receiver, array and index of a location. -/
+private def locConstNames : Location → List String
+  | .var _ => []
+  | .field r _ => exprConstNames r
+  | .elem a i => exprConstNames a ++ exprConstNames i
+end
+
 /-- The expressions of a program that `ProgramNames.used` reads: of its constrained types, its
 global initialization, its functions, its contracts and its bodies. -/
 private def programExprs (p : UnorderedProgram) : List Expr :=
   p.constrained.flatMap (fun c => c.constraint :: c.witness.toList) ++
     p.globalInit.flatMap (ProgramNames.cmdExprs ∘ .cmd) ++
-    p.functions.flatMap (·.toFunc.exprs) ++
+    p.functions.flatMap (·.toFunc.exprs.map LocExpr.ofCore) ++
     p.procedures.flatMap fun pr =>
       pr.requires.map (·.cond) ++ pr.ensures.map (·.cond) ++
         ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) =>
@@ -286,8 +295,8 @@ handlers. -/
   b.cfg.blocks.map Prod.fst ++ b.handlers.flatMap fun h => h.target :: h.covered
 
 /-- The variables a command of the global initialization reads, writes or declares. -/
-private def globalInitNames (c : Cmd Core.Expression) : List String :=
-  ((IRCmd.cmd c).exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++
+private def globalInitNames (c : Cmd CortexExpression) : List String :=
+  ((IRCmd.cmd c).exprs.flatMap (HasFvars.getFvars (P := CortexExpression)) ++
     (IRCmd.cmd c).updated ++ (IRCmd.cmd c).declared).map (·.name)
 
 /-- The names of a program that `reservedNamesPass` reads: the variables of its procedures (their
@@ -655,14 +664,15 @@ that grows keeps the allocated references). -/
 def heapApiAxiomaticPrelude : List Core.Decl :=
   let toRef : Lambda.LMonoTy → Lambda.LMonoTy := mapMonoTy fun n =>
     if n == LowerComposites.compositeTy then some LowerCompositesRef.apiRefTy else none
-  let refE := fun e => ExposeRef.renameTagExpr (mapExprMonoTys toRef e)
+  let refC := fun e => ExposeRef.renameTagExpr (mapExprMonoTys toRef e)
+  let refE := viaLoc refC
   let refPs := fun (ps : List (Core.Expression.Ident × Lambda.LTy)) =>
     ps.map fun (x, t) => (x, Lambda.mapLTyTys toRef t)
   let hn := HeapExplicit.heapNew
   let hn : Procedure := { hn with
     inputs := refPs hn.inputs
     outputs := refPs hn.outputs
-    ensures := hn.ensures.map fun e => { e with cond := refE e.cond } }
+    ensures := hn.ensures.map fun e => { e with cond := refC e.cond } }
   let heapNew : List Core.Decl :=
     match ToCore.procedureToCore {} hn with
     | .ok p => [.proc p .empty]
@@ -670,9 +680,9 @@ def heapApiAxiomaticPrelude : List Core.Decl :=
   let m := Core.coreLoc
   let alloc := Sem.apiCall "Heap.allocated" [Sem.heapTy, Sem.refTy] .bool
     [.bvar m 0, Sem.nullRef]
-  let trigger : Expr := .app m (.app m Core.addTriggerGroupOp
+  let trigger : Core.CoreExpr := .app m (.app m Core.addTriggerGroupOp
     (.app m (.app m Core.addTriggerOp alloc) Core.emptyTriggerGroupOp)) Core.emptyTriggersOp
-  let nullNotAllocated : Expr := .quant m .all "h" (some Sem.heapTy) trigger (Sem.notT alloc)
+  let nullNotAllocated : Core.CoreExpr := .quant m .all "h" (some Sem.heapTy) trigger (Sem.notT alloc)
   Core.Heap.publicApiDecls.filter (!·.getProc?.any Core.Heap.isHeapNew) ++
     [.ax { name := "Heap.nullNotAllocated", e := nullNotAllocated } .empty,
      .ax { name := "Heap.growsKeepsAllocated", e := refE HeapExplicit.growsKeepsAllocated }

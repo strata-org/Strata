@@ -53,8 +53,8 @@ public section
     an unannotated variable and `c'` is that declaration with the read of `x` annotated `T`. The
     annotation does not change the value the read evaluates to. -/
 @[expose] def CmdAnn (c c' : Command) : Prop :=
-  c' = c ∨ ∃ y τ m x md, c = .cmd (.init y (.forAll [] τ) (.det (.fvar m x none)) md) ∧
-    c' = .cmd (.init y (.forAll [] τ) (.det (.fvar m x (some τ))) md)
+  c' = c ∨ ∃ y τ m x md, c = .cmd (.init y (.forAll [] τ) (.det (.read m x none)) md) ∧
+    c' = .cmd (.init y (.forAll [] τ) (.det (.read m x (some τ))) md)
 
 /-- **A well-typed Core CFG up to annotations of bare reads**: `CFGWellTyped` with the commands
     of each block well typed once some declarations `init y : T := x` reading an unannotated
@@ -69,7 +69,7 @@ public section
     ∀ g lt lf md, lb.2.transfer = .condGoto g lt lf md →
       (Expression.Typed g HasBool.boolTy ∧
         ∀ x τ, (x, some τ) ∈ Lambda.LExpr.freeVars g → Γ x = some (.forAll [] τ)) ∨
-      ∃ m x, g = .fvar m x none ∧ Γ x = some HasBool.boolTy
+      ∃ m x, g = .read m x none ∧ Γ x = some HasBool.boolTy
 
 /-- `CFGPre` with the typing of `CFGWellTypedN`: what the passive typing of a CFG rests on. -/
 @[expose] def CFGPreN (cfg : DetCFG) : Prop :=
@@ -118,14 +118,14 @@ public section
 theorem _root_.Lambda.LExpr.denoteEval_fvar_ann {T : Lambda.LExprParams} [DecidableEq T.IDMeta]
     {M : Lambda.ModeledFactory T} {σ : Lambda.ValStore T} (m : T.Metadata)
     (x : Lambda.Identifier T.IDMeta) (ty ty' : Option Lambda.LMonoTy) :
-    (Lambda.LExpr.fvar m x ty : Lambda.LExpr T.mono).denoteEval M σ =
-      (Lambda.LExpr.fvar m x ty').denoteEval M σ := by
+    (Lambda.LExpr.read m x ty : Lambda.LExprM T).denoteEval M σ =
+      (Lambda.LExpr.read m x ty').denoteEval M σ := by
   have key : ∀ ty₁ ty₂ v,
-      (Lambda.LExpr.fvar m x ty₁ : Lambda.LExpr T.mono).denoteEval M σ = some v →
-      (Lambda.LExpr.fvar m x ty₂ : Lambda.LExpr T.mono).denoteEval M σ = some v :=
+      (Lambda.LExpr.read m x ty₁ : Lambda.LExprM T).denoteEval M σ = some v →
+      (Lambda.LExpr.read m x ty₂ : Lambda.LExprM T).denoteEval M σ = some v :=
     fun ty₁ ty₂ v h => by
       obtain ⟨w, hw, htc⟩ := Lambda.LExpr.denoteEval_defines h x
-        (by simp [Lambda.getVars_eq_freeVars_idents, Lambda.LExpr.freeVars])
+        (by simp [Lambda.LocShape.vars])
       exact (Lambda.LExpr.denoteEval_fvar hw htc).trans
         ((Lambda.LExpr.denoteEval_fvar hw htc).symm.trans h)
   exact Option.ext fun v => ⟨key ty ty' v, key ty' ty v⟩
@@ -196,23 +196,49 @@ theorem TyOf.det {tys : TyMap Expression} {x : Expression.Ident} {τ τ' : LMono
   | .assume _ e _ | .assert _ e _ | .cover _ e _ => PT nm tys e .bool
   | _ => True
 
+/-- Substitution of a free variable by a list of bindings, for a read of a variable. -/
+private theorem substAux_read_l (m) (x : Lambda.Identifier Unit) (ty : Option LMonoTy)
+    (sm : List (Lambda.Identifier Unit × Expression.Expr)) :
+    Lambda.LExpr.substFvars.substFvarsAux (I := Unit) (.read m x ty : Expression.Expr) sm =
+      match Map.find? sm x with
+      | some to => Lambda.LExpr.replaceMetadata1 m to
+      | none => .read m x ty := by
+  cases h : Map.find? sm x <;>
+    simp [Lambda.LExpr.substFvarsAux_read_identifier (T := CoreLParams) (GenericTy := LMonoTy)
+      (I := Unit) m x ty sm, h]
+
+/-- Substitution by a list of bindings keeps an operator. -/
+private theorem substAux_op_l (m) (o : Lambda.Identifier Unit) (ty : Option LMonoTy)
+    (sm : List (Lambda.Identifier Unit × Expression.Expr)) :
+    Lambda.LExpr.substFvars.substFvarsAux (I := Unit) (.op m o ty : Expression.Expr) sm =
+      .op m o ty :=
+  Lambda.LExpr.substFvarsAux_op m o ty sm
+
+/-- Substitution by a list of bindings goes through an application. -/
+private theorem substAux_app_l (m) (a b : Expression.Expr)
+    (sm : List (Lambda.Identifier Unit × Expression.Expr)) :
+    Lambda.LExpr.substFvars.substFvarsAux (I := Unit) (.app m a b : Expression.Expr) sm =
+      .app m (Lambda.LExpr.substFvars.substFvarsAux (I := Unit) a sm)
+        (Lambda.LExpr.substFvars.substFvarsAux (I := Unit) b sm) :=
+  Lambda.LExpr.substFvarsAux_app m a b sm
+
 /-- An incarnation of a typed variable is a typed passive expression. -/
 private theorem pt_incFvar {nm : Naming} {tys : TyMap Expression} {x : Expression.Ident}
     {τ : LMonoTy} (h : TyOf tys x τ) (n : Nat) : PT nm tys (incFvar nm tys x n) τ := by
   obtain ⟨ty, hty, hm, hg⟩ := h
-  have he : incFvar nm tys x n = .fvar coreLoc (incarnate (P := Expression) nm x n) (some τ) := by
+  have he : incFvar nm tys x n = .read coreLoc (incarnate (P := Expression) nm x n) (some τ) := by
     simp only [incFvar, hty, HasFvar.mkTypedFvar, hm]
   rw [he]
-  refine ⟨⟨τ, rfl, hg, fun y τ? hy => ?_, .fvar⟩, fun y τ' hy => ?_⟩
-  · simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hy
+  refine ⟨⟨τ, rfl, hg, fun y τ? hy => ?_, .read (fun c hc => by simp at hc)⟩, fun y τ' hy => ?_⟩
+  · simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hy
     exact ⟨τ, hy.2, hg⟩
-  · simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy
+  · simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy
     exact ⟨x, n, hy.1, ⟨ty, hty, hm.trans (congrArg some hy.2.symm), hy.2 ▸ hg⟩⟩
 
 /-- `true` is a typed passive Boolean expression. -/
 theorem pt_tt (nm : Naming) (tys : TyMap Expression) :
     PT nm tys (HasBool.tt (P := Expression)) .bool :=
-  ⟨Expression.Typed_tt, fun _ _ h => by simp [LExpr.freeVars, HasBool.tt, Core.true] at h⟩
+  ⟨Expression.Typed_tt, fun _ _ h => by simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst] at h⟩
 
 /-- An equality of two typed passive expressions of one type is a typed passive Boolean. -/
 private theorem pt_eq {nm : Naming} {tys : TyMap Expression} {a b : Expression.Expr} {τ : LMonoTy}
@@ -223,9 +249,9 @@ private theorem pt_eq {nm : Naming} {tys : TyMap Expression} {a b : Expression.E
   cases hτa
   cases hτb
   refine ⟨⟨.bool, rfl, by decide, fun y τ? hy => ?_, .eq hTa hTb⟩, fun y τ' hy => ?_⟩
-  · simp only [HasIntOps.eq, LExpr.freeVars, List.mem_append] at hy
+  · simp only [HasIntOps.eq, Lambda.LExpr.freeVars_eq, List.mem_append] at hy
     exact hy.elim (haa y τ?) (hab y τ?)
-  · simp only [HasIntOps.eq, LExpr.freeVars, List.mem_append] at hy
+  · simp only [HasIntOps.eq, Lambda.LExpr.freeVars_eq, List.mem_append] at hy
     exact hy.elim (hpa y τ') (hpb y τ')
 
 /-- **Renaming a typed source expression gives a typed passive expression.** -/
@@ -825,10 +851,12 @@ theorem EvalCmdE.tyStore {F : Expression.Factory} {tys : TyMap Expression}
       exact hI x ty _ hc.1 hx hv hfr
   | set x rhs md =>
     cases h with
-    | eval_set _ hu hst _ =>
+    | eval_set hev hu hst hvar =>
+      rename_i x
       obtain ⟨-, hx, hfr⟩ := hu
       exact hU x _ hx hst hfr
-    | eval_set_nondet hu hst _ =>
+    | eval_set_nondet hu hst hvar =>
+      rename_i x _
       obtain ⟨-, hx, hfr⟩ := hu
       exact hU x _ hx hst hfr
   | assume => cases h; exact hσ
@@ -1169,8 +1197,8 @@ private theorem wellTyped_cmds_ann {Γ : VarTyping Expression} {cs : List Comman
     reads. -/
 private theorem cmdAnn_cmd {c0 : Cmd Expression} {c : Command} (h : CmdAnn (.cmd c0) c) :
     ∃ c1, c = .cmd c1 ∧ (c1 = c0 ∨ ∃ y τ m x md,
-      c0 = .init y (.forAll [] τ) (.det (.fvar m x none)) md ∧
-      c1 = .init y (.forAll [] τ) (.det (.fvar m x (some τ))) md) := by
+      c0 = .init y (.forAll [] τ) (.det (.read m x none)) md ∧
+      c1 = .init y (.forAll [] τ) (.det (.read m x (some τ))) md) := by
   rcases h with rfl | ⟨y, τ, m, x, md, he, rfl⟩
   · exact ⟨c0, rfl, .inl rfl⟩
   · cases he
@@ -1209,8 +1237,8 @@ private theorem srcT_of {e : Expression.Expr} {ty : Expression.Ty} {τ : LMonoTy
     the variables it reads and writes have types in `tys` and `tys` agrees with `Γ`. -/
 private theorem cmdSrc_of_typed {N : Expression.Ident → Prop} {c0 c1 : Cmd Expression}
     (hc : CmdTyped Γ N (.cmd c1))
-    (hrel : c1 = c0 ∨ ∃ y τ m x md, c0 = .init y (.forAll [] τ) (.det (.fvar m x none)) md ∧
-      c1 = .init y (.forAll [] τ) (.det (.fvar m x (some τ))) md)
+    (hrel : c1 = c0 ∨ ∃ y τ m x md, c0 = .init y (.forAll [] τ) (.det (.read m x none)) md ∧
+      c1 = .init y (.forAll [] τ) (.det (.read m x (some τ))) md)
     (hinit : ∀ x ty e md, c0 = .init x ty e md → Γ x = some ty)
     (hr : ∀ y ∈ Cmd.getVars c0 ++ Cmd.modifiedVars c0 ++ Cmd.definedVars c0,
       ∃ ty, tys.get? (toString y) = some ty) :
@@ -1239,7 +1267,7 @@ private theorem cmdSrc_of_typed {N : Expression.Ident → Prop} {c0 c1 : Cmd Exp
       obtain ⟨hΓ, τ, hτ, hg⟩ := hT1 x ty0 h0
       refine ⟨τ, ⟨_, h0, hτ, hg⟩, fun e he => ?_⟩
       subst he
-      obtain ⟨T, hT, hTe⟩ := hrt
+      obtain ⟨T, hT, hTe⟩ := hrt x (by simp)
       cases Option.some.inj (hΓ.symm.trans hT)
       exact srcT_of hT1 hTe hτ hat (hrr e fun _ h => h)
   · obtain ⟨ty0, h0⟩ := hr y (by simp [Cmd.definedVars])
@@ -1249,14 +1277,13 @@ private theorem cmdSrc_of_typed {N : Expression.Ident → Prop} {c0 c1 : Cmd Exp
     refine ⟨h0, τ, ⟨_, h0, rfl, hg⟩, fun e he => ?_⟩
     cases he
     obtain ⟨tyx, hx⟩ := hr x (by simp [Cmd.getVars, ExprOrNondet.getVars, HasFvars.getFvars,
-      LExpr.LExpr.getVars])
-    refine ⟨.fvar m x (some τ), fun _ _ => ?_, hrt, fun z τz hz => ?_⟩
-    · simp [renameExpr, HasSubstFvar.substFvars, LExpr.substFvars, LExpr.substFvars.substFvarsAux,
-        HasFvars.getFvars, LExpr.LExpr.getVars, Map.find?, Map.isEmpty]
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hz
+      ])
+    refine ⟨.read m x (some τ), fun _ _ => ?_, hrt, fun z τz hz => ?_⟩
+    · simp [renameExpr, HasSubstFvar.substFvars, LExpr.substFvars, substAux_read_l, HasFvars.getFvars, Map.find?, Map.isEmpty]
+    simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hz
     obtain ⟨rfl, rfl⟩ := hz
     exact tyOf_of hT1 hx (hat _ _ (by simp [CmdExt.typedReadVars, Cmd.getTypedVars,
-      ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars]))
+      ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars]))
 
 end
 
@@ -1264,8 +1291,8 @@ end
     `init`. -/
 private theorem typeOldSnapshot_rel (c0 : Cmd Expression) :
     ∃ c1, Command.typeOldSnapshot (.cmd c0) = .cmd c1 ∧ (c1 = c0 ∨ ∃ y τ m x md,
-      c0 = .init y (.forAll [] τ) (.det (.fvar m x none)) md ∧
-      c1 = .init y (.forAll [] τ) (.det (.fvar m x (some τ))) md) := by
+      c0 = .init y (.forAll [] τ) (.det (.read m x none)) md ∧
+      c1 = .init y (.forAll [] τ) (.det (.read m x (some τ))) md) := by
   unfold Command.typeOldSnapshot
   split
   · rename_i y τ m x md heq
@@ -1292,14 +1319,14 @@ private theorem typed_not {gd : Expression.Expr} (hg : Expression.Typed gd HasBo
   cases hτ
   rcases key with ⟨m, b, rfl, he⟩ | he
   · rw [he]
-    exact ⟨⟨_, rfl, hgr, fun _ _ h => by simp [LExpr.freeVars] at h, .const rfl⟩,
-      fun _ h => by simp [LExpr.freeVars] at h⟩
+    exact ⟨⟨_, rfl, hgr, fun _ _ h => by simp [] at h, .const rfl⟩,
+      fun _ h => by simp [] at h⟩
   · obtain ⟨m, hm⟩ := hop
     rw [he, hm]
     refine ⟨⟨_, rfl, hgr, fun x τ? h => ?_, .app .op hA⟩, fun p h => ?_⟩
-    · simp only [LExpr.freeVars, List.nil_append] at h
+    · simp only [Lambda.LExpr.freeVars_op, Lambda.LExpr.freeVars_app, List.nil_append] at h
       exact ha x τ? h
-    · simpa [LExpr.freeVars] using h
+    · simpa [] using h
 
 /-- **The assumptions of a branch's bridges are typed source commands.** -/
 private theorem cmdSrc_bridge {tys : TyMap Expression} {Γ : VarTyping Expression}
@@ -1333,37 +1360,37 @@ private theorem cmdSrc_bridge_var {tys : TyMap Expression} {Γ : VarTyping Expre
     {m : ExpressionMetadata} {x : Expression.Ident}
     (hΓ : Γ x = some HasBool.boolTy)
     (hr : ∃ ty, tys.get? (toString x) = some ty) :
-    CmdSrc tys (.assume "" (.fvar m x none) .empty) ∧
-      CmdSrc tys (.assume "" (HasBoolOps.not (P := Expression) (.fvar m x none)) .empty) := by
+    CmdSrc tys (.assume "" (.read m x none) .empty) ∧
+      CmdSrc tys (.assume "" (HasBoolOps.not (P := Expression) (.read m x none)) .empty) := by
   obtain ⟨ty, hty⟩ := hr
   have hx : TyOf tys x .bool := tyOf_of hT1 hty hΓ
   obtain ⟨ty', hty', hm, hg⟩ := hx
   have hb : ty' = HasBool.boolTy := Option.some.inj (((hT1 x ty' hty').1).symm.trans hΓ)
   subst hb
-  have hT : Expression.Typed (.fvar m x (some .bool)) HasBool.boolTy :=
+  have hT : Expression.Typed (.read m x (some .bool)) HasBool.boolTy :=
     ⟨.bool, hm, hg, fun y τ? h => by
-      simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at h
-      exact ⟨_, h.2, hg⟩, .fvar⟩
-  have h1 : ∀ nm m', renameExpr nm tys m' (.fvar m x none) =
-      renameExpr nm tys m' (.fvar m x (some .bool)) := fun nm m' => by
-    simp [renameExpr, HasFvars.getFvars, HasSubstFvar.substFvars, LExpr.substFvars,
-      LExpr.substFvars.substFvarsAux, LExpr.LExpr.getVars, Map.isEmpty, Map.find?]
+      simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at h
+      exact ⟨_, h.2, hg⟩, .read (fun c hc => by simp at hc)⟩
+  have h1 : ∀ nm m', renameExpr nm tys m' (.read m x none) =
+      renameExpr nm tys m' (.read m x (some .bool)) := fun nm m' => by
+    simp [renameExpr, HasFvars.getFvars, HasSubstFvar.substFvars, LExpr.substFvars, substAux_read_l,
+      Map.isEmpty, Map.find?]
   obtain ⟨hn, hsub⟩ := typed_not hT
-  have h2 : ∀ nm m', renameExpr nm tys m' (HasBoolOps.not (P := Expression) (.fvar m x none)) =
-      renameExpr nm tys m' (HasBoolOps.not (P := Expression) (.fvar m x (some .bool))) :=
+  have h2 : ∀ nm m', renameExpr nm tys m' (HasBoolOps.not (P := Expression) (.read m x none)) =
+      renameExpr nm tys m' (HasBoolOps.not (P := Expression) (.read m x (some .bool))) :=
     fun nm m' => by
       obtain ⟨mo, hmo⟩ : ∃ mo, (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
           .op mo (Lambda.boolNotFunc (T := CoreLParams)).name (some (.arrow .bool .bool)) :=
         ⟨_, rfl⟩
-      simp [hmo, renameExpr, HasFvars.getFvars, HasSubstFvar.substFvars, LExpr.substFvars,
-        LExpr.substFvars.substFvarsAux, LExpr.LExpr.getVars, Map.isEmpty, Map.find?,
+      simp [hmo, renameExpr, HasFvars.getFvars, HasSubstFvar.substFvars, LExpr.substFvars, substAux_read_l, substAux_op_l, substAux_app_l,
+        Map.isEmpty, Map.find?,
         HasBoolOps.not]
   refine ⟨⟨_, h1, hT, fun y τ' hy => ?_⟩, ⟨_, h2, hn, fun y τ' hy => ?_⟩⟩
-  · simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy
+  · simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy
     obtain ⟨rfl, rfl⟩ := hy
     exact ⟨_, hty', hm, hg⟩
   · have hy' := hsub _ hy
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy'
+    simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq, Option.some.injEq] at hy'
     obtain ⟨rfl, rfl⟩ := hy'
     exact ⟨_, hty', hm, hg⟩
 
@@ -1494,10 +1521,10 @@ theorem ofSplit_blocksSrc {g : DetCFG} {p' : PCFG Expression} (hconv : convert g
       rcases (hty lb0 hlb0).2.2 gd lt lf md ht with ⟨hg, hgann⟩ | ⟨m, x, rfl, hΓ⟩
     · exact (cmdSrc_bridge hT1 hg hgann hgr).1
     · exact (cmdSrc_bridge_var hT1 hΓ (hgr x (by simp [HasFvars.getFvars,
-        Lambda.LExpr.LExpr.getVars]))).1
+        ]))).1
     · exact (cmdSrc_bridge hT1 hg hgann hgr).2
     · exact (cmdSrc_bridge_var hT1 hΓ (hgr x (by simp [HasFvars.getFvars,
-        Lambda.LExpr.LExpr.getVars]))).2
+        ]))).2
   · obtain ⟨ty, hty', hm, -⟩ := hx
     obtain ⟨lb0, hlb0, x', rhs, md, hm0, hk⟩ := hI _ ty hty'
     cases toString_ident_inj hk

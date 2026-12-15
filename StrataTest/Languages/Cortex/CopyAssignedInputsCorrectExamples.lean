@@ -44,7 +44,7 @@ private def yVar : Core.Expression.Ident := ⟨"y", ()⟩
 /-- The body of `main`: one block that sets `y` to `1` and returns. -/
 private def mainBody : Body :=
   { cfg := { entry := "b0", blocks := [("b0",
-      { cmds := [.cmd (.set yVar (.det (.intConst Core.coreLoc 1)) .empty)],
+      { cmds := [.cmd (.set (.var yVar) (.det (.intConst Core.coreLoc 1)) .empty)],
         transfer := .finish .empty })] },
     handlers := [] }
 
@@ -124,11 +124,12 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
     exact ⟨by decide, .nil, rfl⟩
   entryHandlers := rfl
   entryReadsDefined x hx _ := by
-    simp only [Body.used, HasFvars.getFvars, IRCmd.exprs, IRCmd.updated, frame, mainBody,
-      List.flatMap_cons, LExpr.LExpr.getVars, List.flatMap_nil, List.append_nil, List.nil_append,
-      List.mem_cons, List.not_mem_nil, or_false] at hx
-    subst hx
-    simp [env, Ne.symm entryHeap_ne_y]
+    simp only [Body.used, IRCmd.usedVars, IRCmd.exprs, Location.exprs, IRCmd.updated,
+      Location.assigned, frame, mainBody, List.flatMap_cons, List.nil_append, List.flatMap_nil,
+      List.append_nil, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with hx | rfl
+    · simpa [LocExpr.hfvs, LExpr.intConst] using LocExpr.fvs_sub_hfvs _ x hx
+    · simp [env, Ne.symm entryHeap_ne_y]
   entryDeclaredUndefined x hx := by
     simp [frame, mainBody, Body.declared, IRCmd.declared] at hx
   globalsTyped := nofun
@@ -190,8 +191,9 @@ theorem copyAssignedInputs_nonvacuous (params : Core.Logic.InitEnvWFParams)
       mainBody]
   have hnames : copyNamesFree (Program.ordered prog).ctx = true := by
     simp [copyNamesFree, IsCopyName, Program.ctx, OrderedProgram.procedures, prog, mainProc,
-      mainBody, Body.used, Body.declared, IRCmd.exprs, IRCmd.updated, IRCmd.declared,
-      HasFvars.getFvars, LExpr.LExpr.getVars, yVar, y_notCopy, readHeapVar, copiedInputs]
+      mainBody, Body.used, Body.declared, IRCmd.usedVars, IRCmd.exprs, Location.exprs, IRCmd.updated,
+      Location.assigned, IRCmd.declared, yVar, y_notCopy, readHeapVar, copiedInputs, LocExpr.fvs,
+      LExpr.intConst]
   have hdecl : inputsUndeclared (Program.ordered prog).ctx = true := by
     simp [inputsUndeclared, Program.ctx, OrderedProgram.procedures, prog, mainProc, mainBody,
       Body.declared, IRCmd.declared]

@@ -154,7 +154,7 @@ private def WFCtx.name (c : WFCtx) (x : CoreIdent) : String :=
 /-- `e` as written: each opened binder by its name. -/
 private def WFCtx.fmt (c : WFCtx) (e : Expr) : String :=
   toString (Std.format
-    (e.substFvars (c.binders.map fun b => (b.var, .fvar heapLoc ⟨b.name, ()⟩ none))))
+    (e.substFvars (c.binders.map fun b => (b.var, .read heapLoc ⟨b.name, ()⟩ none))))
 
 /-- Does `t` mention `Heap` or `Field`? Such a type may not be stored. -/
 private def mentionsHeapOrField (t : LMonoTy) : Bool := t.mentionsTyCon [tyName heapTy, fieldTyName]
@@ -203,7 +203,7 @@ private def WFCtx.observe (c : WFCtx) (e : Expr) : List WFError :=
       heapErr s!"generic instantiation at Heap outside a declared heap parameter: `{c.fmt e}`"
     else c.args ps.reverse e
   | none => match e with
-    | .fvar _ x ty =>
+    | .read _ x ty =>
       if (c.heap? e).isSome || ty.any (·.mentionsTyCon [tyName heapTy]) then
         heapErr s!"the heap {c.name x} is used outside the heap API"
       else []
@@ -872,7 +872,7 @@ private def footprintExprIssue (funcs : Std.HashMap String Function) (e : Expr)
   | .ite _ c a b => footprintExprIssue funcs c 0 <|> footprintExprIssue funcs a applied <|>
                       footprintExprIssue funcs b applied
   | .eq _ a b => footprintExprIssue funcs a 0 <|> footprintExprIssue funcs b 0
-  | .fvar _ n ty =>
+  | .read _ n ty =>
     if ty.any nestedFootprint then some s!"{n.name} has a type containing footprints" else none
   | .const _ k =>
     if nestedFootprint k.ty then some "a constant has a type containing footprints" else none

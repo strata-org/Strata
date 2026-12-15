@@ -84,7 +84,7 @@ private theorem iteView?_eval_core {F : Expression.Factory} {σ : Imperative.Sem
   case ite m a b c' =>
     obtain ⟨rfl, rfl, rfl⟩ := h
     apply Option.ext; intro v
-    simp only [Lambda.LExpr.denoteEval_ite_iff]
+    rw [Lambda.LExpr.denoteEval_ite_iff (T := CoreLParams), Lambda.LExpr.denoteEval_ite_iff (T := CoreLParams)]
   all_goals exact absurd h (by simp)
 
 /-- A conditional recognized by `iteView?` has the free variables of the canonical conditional of
@@ -95,7 +95,7 @@ private theorem iteView?_getFvars_core {e c t f : Expression.Expr} (y : Expressi
   cases e <;> simp only [iteView?] at h
   case ite m a b c' =>
     obtain ⟨rfl, rfl, rfl⟩ := h
-    simp [HasFvars.getFvars, LExpr.LExpr.getVars]
+    simp [HasFvars.getFvars]
   all_goals exact absurd h (by simp)
 
 /-- The annotated free-variable occurrences of a conditional recognized by `iteView?` are those
@@ -105,18 +105,18 @@ private theorem typedFvars_iteView_core {e c t f : Expression.Expr} (p)
     (p ∈ HasFvars.getTypedFvars e ↔
       p ∈ HasFvars.getTypedFvars (.ite valueLoc c t f : Expression.Expr)) := by
   cases e <;> cases h
-  simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars]
+  simp [HasFvars.getTypedFvars, Expression.typedFvars]
 
 /-- The operators of a conditional recognized by `iteView?` are those of its parts. -/
 theorem iteView?_getOps {e c t f : Expression.Expr} (h : iteView? e = some (c, t, f)) :
     HasOps.getOps e = HasOps.getOps c ++ HasOps.getOps t ++ HasOps.getOps f := by
-  cases e <;> cases h <;> rfl
+  cases e <;> cases h <;> simp [HasOps.getOps]
 
 /-- A Core expression that `boolLit?` reads as a Boolean literal has no operator. -/
 theorem boolLit?_getOps {e : Expression.Expr} {b : Bool} (h : LExpr.denoteBool e = some b) :
     HasOps.getOps e = [] := by
   unfold LExpr.denoteBool at h
-  split at h <;> first | rfl | cases h
+  split at h <;> first | (simp [HasOps.getOps]; done) | cases h
 
 /-- A Core expression that `boolLit?` reads as `b` evaluates like the literal `b`. -/
 private theorem boolLit?_eval_core {F : Expression.Factory} {σ : Imperative.SemanticStore Expression}
@@ -128,8 +128,8 @@ private theorem boolLit?_eval_core {F : Expression.Factory} {σ : Imperative.Sem
   · rename_i m b0
     rw [Option.some.injEq] at h; subst h
     cases b0 <;>
-      simp [HasBool.tt, HasBool.ff, Core.true, Core.false, Lambda.LExpr.boolConst,
-        Lambda.LExpr.denoteEval_boolConst]
+      simp only [HasBool.tt, HasBool.ff, Core.true, Core.false, Lambda.LExpr.boolConst, Bool.false_eq_true, ↓reduceIte] <;>
+      first | rfl | (rw [Lambda.LExpr.denoteEval_boolConst (T := CoreLParams), Lambda.LExpr.denoteEval_boolConst (T := CoreLParams)])
   · exact absurd h (by simp)
 
 /-- The constant `constFold` gives an equality whose sides fold to `ca` and `cb`: the Boolean
@@ -264,7 +264,7 @@ private theorem closedFold_of_concreteFold {fac : Lambda.Factory CoreLParams}
   rename_i hc
   rw [ite_eq_left ⟨hc.1, hc.2.1, List.all_eq_true.2 fun a ha => by
     have hca := List.all_eq_true.1 hc.2.2.1 a ha
-    cases a <;> simp_all [LExpr.isConst, LExpr.freeVars], hc.2.2.2⟩]
+    cases a <;> simp_all [LExpr.isConst], hc.2.2.2⟩]
   exact h
 
 /-- An expression `concreteFold` folds to the literal `c` type checks at `c`'s type. -/
@@ -305,7 +305,7 @@ theorem opFold_wt {fac : Lambda.Factory CoreLParams} {e : Expression.Expr} {c : 
   | .app _ f a => bvarUses k f + bvarUses k a
   | .ite _ c t f => bvarUses k c + bvarUses k t + bvarUses k f
   | .eq _ a b => bvarUses k a + bvarUses k b
-  | .const .. | .op .. | .fvar .. => 0
+  | .const .. | .op .. | .read .. => 0
 
 /-- Does every abstraction of the Core expression read its bound variable at most once? -/
 @[expose] def affine : Expression.Expr → Bool
@@ -314,7 +314,7 @@ theorem opFold_wt {fac : Lambda.Factory CoreLParams} {e : Expression.Expr} {c : 
   | .app _ f a => affine f && affine a
   | .ite _ c t f => affine c && affine t && affine f
   | .eq _ a b => affine a && affine b
-  | .const .. | .op .. | .bvar .. | .fvar .. => true
+  | .const .. | .op .. | .bvar .. | .read .. => true
 
 /-- Does the Core expression contain an abstraction? -/
 @[expose] def hasAbs : Expression.Expr → Bool
@@ -323,7 +323,7 @@ theorem opFold_wt {fac : Lambda.Factory CoreLParams} {e : Expression.Expr} {c : 
   | .app _ f a => hasAbs f || hasAbs a
   | .ite _ c t f => hasAbs c || hasAbs t || hasAbs f
   | .eq _ a b => hasAbs a || hasAbs b
-  | .const .. | .op .. | .bvar .. | .fvar .. => false
+  | .const .. | .op .. | .bvar .. | .read .. => false
 
 /-- Is the Core expression an abstraction each of whose abstractions reads its bound variable at
     most once (`affine`), or one whose body holds no abstraction? -/
@@ -335,15 +335,15 @@ theorem opFold_wt {fac : Lambda.Factory CoreLParams} {e : Expression.Expr} {c : 
     a beta reduction may copy without growing the term by more than the copies of one node? -/
 @[expose] def atomArg (atom : Expression.Ident → Bool) : Expression.Expr → Bool
   | .const .. | .op .. => true
-  | .fvar _ y _ => atom y
+  | .read _ y _ => atom y
   | _ => false
 
 /-- Is every occurrence of the free variable `x` in the Core expression the operator of an
     application to an argument `atomArg atom` accepts? -/
 @[expose] def appliedToAtoms (x : Expression.Ident) (atom : Expression.Ident → Bool) :
     Expression.Expr → Bool
-  | .app _ (.fvar _ y _) a => (y != x || atomArg atom a) && appliedToAtoms x atom a
-  | .fvar _ y _ => y != x
+  | .app _ (.read _ y _) a => (y != x || atomArg atom a) && appliedToAtoms x atom a
+  | .read _ y _ => y != x
   | .app _ f a => appliedToAtoms x atom f && appliedToAtoms x atom a
   | .abs _ _ _ b => appliedToAtoms x atom b
   | .quant _ _ _ _ tr b => appliedToAtoms x atom tr && appliedToAtoms x atom b
@@ -398,16 +398,18 @@ instance : Imperative.WP.WPOps Expression where
 
 /-- The laws of the operations of the WP and SSA phases on Core expressions. -/
 instance : Imperative.WP.WPLang Expression where
-  getFvars_tt := rfl
-  getFvars_ff := rfl
+  getFvars_tt := by
+    simp [HasFvars.getFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst]
+  getFvars_ff := by
+    simp [HasFvars.getFvars, HasBool.ff, Core.false, Lambda.LExpr.boolConst]
   getFvars_ite c t e y := by
     change y ∈ LExpr.LExpr.getVars (LExpr.ite valueLoc c t e) ↔ _
-    simp [HasFvars.getFvars, LExpr.LExpr.getVars]
+    simp [HasFvars.getFvars]
   getFvars_substFvars e sm y h := by
-    simp only [HasFvars.getFvars, getVars_eq_freeVars_idents] at h ⊢
+    simp only [HasFvars.getFvars, Core.getVars_core_eq] at h ⊢
     exact LExpr.freeVars_substFvars sm e y h
   getFvar_getFvars {e} {y} h := by
-    cases e <;> simp_all [HasFvar.getFvar, HasFvars.getFvars, LExpr.LExpr.getVars]
+    cases e <;> simp_all [HasFvar.getFvar, HasFvars.getFvars]
   ev_ite_congr {F σ σ' c t e c' t' e' v} h hc ht he := by
     obtain ⟨b, vt, ve, h1, h2, h3, hs, rfl⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).mp h
     exact (LExpr.denoteEval_ite_iff (T := CoreLParams)).mpr
@@ -422,9 +424,9 @@ instance : Imperative.WP.WPLang Expression where
   typedFvars_iteView p h := by exact typedFvars_iteView_core p h
   boolLit?_eval h := by exact boolLit?_eval_core h
   substFn_eq e look sm h := by
-    simp only [HasSubstFvar.substFvars, LExpr.substFvars_eq_substFvarsBy]
-    refine LExpr.substFvarsBy_congr e _ _ fun x hx => h x ?_
-    simpa [HasFvars.getFvars, getVars_eq_freeVars_idents] using hx
+    refine (LExpr.substFvarsBy_congr e look sm.find? fun x hx => h x ?_).trans
+      (LExpr.substFvars_eq_substFvarsBy e sm).symm
+    simpa [HasFvars.getFvars, Core.getVars_core_eq] using hx
   substFvars_nil e := by
     change Lambda.LExpr.substFvars e [] = e
     unfold Lambda.LExpr.substFvars
@@ -448,10 +450,10 @@ instance : Imperative.WP.WPLang Expression where
   sameLit_eval h := by exact sameLit_eval h
   getFvars_evalOp? {_ e r} h y hy := by
     obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 h
-    nomatch hy
+    simp [HasFvars.getFvars] at hy
   getTypedFvars_evalOp? {_ e r} h p hp := by
     obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 h
-    nomatch hp
+    simp [HasFvars.getTypedFvars, Expression.typedFvars] at hp
 
 /-! ## The evaluation of operator applications on constants -/
 
@@ -488,7 +490,7 @@ private theorem eval_boolNot {F : Expression.Factory}
       (.boolConst valueLoc b)) = some (SemValue.ofBool F.model.tcInterp b) :=
     (LExpr.denoteEval_ite_iff (T := CoreLParams)).2 ⟨b, _, _, LExpr.denoteEval_const,
       LExpr.denoteEval_const, LExpr.denoteEval_const, rfl, by cases b <;> rfl⟩
-  have hn : Expression.eval F σ (.app m (Lambda.boolNotFunc (T := CoreLParams)).opExpr
+  have hn : Expression.eval F σ (.app coreLoc (Lambda.boolNotFunc (T := CoreLParams)).opExpr
       (.ite valueLoc (.boolConst valueLoc b) (.boolConst valueLoc b) (.boolConst valueLoc b))) =
       some (SemValue.ofBool F.model.tcInterp !b) := by
     cases b <;> first | exact ((hB σ _).2.1 hite :) | exact ((hB σ _).1.1 hite :)
@@ -530,7 +532,7 @@ private theorem constFold_eval {F : Expression.Factory}
     subst f
     split at h <;> try cases h
     exact eval_boolNot hB (constFold_eval hB σ ‹_›)
-  | .op .., _, h | .bvar .., _, h | .fvar .., _, h | .abs .., _, h | .quant .., _, h
+  | .op .., _, h | .bvar .., _, h | .read .., _, h | .abs .., _, h | .quant .., _, h
   | .ite .., _, h => by cases h
 
 /-- A free variable of `e` is one of the operator or of an argument `getLFuncCall.go e acc`
@@ -566,9 +568,9 @@ theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLPara
   have hcl : ∀ y, y ∉ LExpr.LExpr.getVars e := by
     intro y hy
     rcases hgl ▸ (getLFuncCall_go_getVars e []).2 y hy with h2 | ⟨a, ha, hya⟩
-    · simp [LExpr.LExpr.getVars] at h2
+    · simp at h2
     · have hca := List.all_eq_true.1 hargs a ha
-      simp_all [getVars_eq_freeVars_idents]
+      simp_all [Core.getVars_core_eq]
   have hann : ∀ e' : Expression.Expr, (∀ y, y ∉ LExpr.LExpr.getVars e') →
       e'.annotateFvars (ValStore.ann (T := CoreLParams) σ) = e' := fun e' h' =>
     LExpr.annotateFvars_eq_self e' fun x ty hx =>
@@ -578,26 +580,27 @@ theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLPara
       ValStore.Defines (T := CoreLParams) σ F.model.tcInterp e' :=
     fun e' h' y hy => (h' y hy).elim
   have hcc : ∀ y, y ∉ LExpr.LExpr.getVars (LExpr.const valueLoc c : Expression.Expr) :=
-    fun _ => nofun
+    fun _ hy => by simp at hy
   show LExpr.denoteEval (T := CoreLParams) F σ e = LExpr.denoteEval F σ (.const valueLoc c)
   rw [LExpr.denoteEval_of_hasTypeA (hd e hcl) ((hann e hcl).symm ▸ hT) hg,
     LExpr.denoteEval_of_hasTypeA (hd _ hcc) ((hann _ hcc).symm ▸ .const hcw) hg]
   unfold LExpr.denoteEvalResult
+  try simp only
   refine congrArg some (SemValue.mk_eq_mk rfl ?_)
-  obtain ⟨m0, nm, ty0, ⟨⟩, hlook⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m0, nm, ty0, ⟨⟩, hlook⟩ := FactoryG.callOfLFunc_getElem? hcall
   obtain ⟨argTys, ty_op, mo, name, h_args, hty_op, ⟨⟩, hden⟩ :=
     callOfLFunc_denote F.model.tcInterp F.model.opInterp
-      (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal hcall hT
+      (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal hcall hT
   obtain ⟨hout, hins⟩ := LMonoTy.mkArrow'_injective ((h_args.length_eq.symm.trans
-    (Factory.callOfLFunc_arity hcall)).trans ((List.length_map _).trans (List.length_map _)).symm)
+    (FactoryG.callOfLFunc_arity hcall)).trans ((List.length_map _).trans (List.length_map _)).symm)
     (hty_op.symm.trans hty.symm)
   subst hins
   have hcongr : ∀ {e1 e2 : Expression.Expr} {τ1 τ2 : LMonoTy} (_ : e1 = e2) (_ : τ1 = τ2)
       (h1 : e1.HasTypeA [] τ1) (h2 : e2.HasTypeA [] τ2),
       HEq (LExpr.denote F.model.tcInterp F.model.opInterp
-        (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal .nil e1 τ1 h1)
+        (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal .nil e1 τ1 h1)
         (LExpr.denote F.model.tcInterp F.model.opInterp
-        (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal .nil e2 τ2 h2) :=
+        (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal .nil e2 τ2 h2) :=
     fun he hτ _ _ => by subst he hτ; rfl
   have hres : (LExpr.const m' c : Expression.Expr).HasTypeA [] (fn.output.subst S) :=
     hout ▸ .const hcw
@@ -605,10 +608,12 @@ theorem closedFold_eval {F : Expression.Factory} {fac : Lambda.Factory CoreLPara
       (h1 : (LExpr.const m1 c : Expression.Expr).HasTypeA [] τ1)
       (h2 : (LExpr.const m2 c : Expression.Expr).HasTypeA [] τ2),
       HEq (LExpr.denote F.model.tcInterp F.model.opInterp
-        (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal .nil _ τ1 h1)
+        (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal .nil _ τ1 h1)
         (LExpr.denote F.model.tcInterp F.model.opInterp
-        (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal .nil _ τ2 h2) :=
-    fun hτ h1 h2 => by subst hτ; cases h1; cases h2; rfl
+        (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal .nil _ τ2 h2) :=
+    fun hτ h1 h2 => by
+      subst hτ
+      exact heq_of_eq (by rw [denote_const, denote_const])
   have hci := opInterp_of_concreteEval_subst F.model hlook hn S (hty ▸ hce) F.tyVarVal
     (ValStore.fvarVal F.model.tcInterp σ) h_args hres
     (fun a ha => (LExpr.ctorsIn_iff _ a).1 (List.all_eq_true.1 hgen a ha))

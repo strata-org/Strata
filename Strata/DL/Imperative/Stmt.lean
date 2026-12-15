@@ -1492,9 +1492,10 @@ restricts *which* statements occur, says nothing about their order or about scop
 mutual
 /-- Every identifier occurring in a statement (binders and free variables). -/
 @[expose] def Stmt.idents {P : PureExpr} [HasFvars P] : Stmt P (CmdExt P) → List P.Ident
-  | .cmd (.cmd (.init x _ (.det e) _)) | .cmd (.cmd (.set x (.det e) _)) =>
-    x :: HasFvars.getFvars e
-  | .cmd (.cmd (.init x _ .nondet _)) | .cmd (.cmd (.set x .nondet _)) => [x]
+  | .cmd (.cmd (.init x _ (.det e) _)) => x :: HasFvars.getFvars e
+  | .cmd (.cmd (.set loc (.det e) _)) => P.locUses loc ++ HasFvars.getFvars e
+  | .cmd (.cmd (.init x _ .nondet _)) => [x]
+  | .cmd (.cmd (.set loc .nondet _)) => P.locUses loc
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     HasFvars.getFvars e
   | .cmd (.call _ _ args _) =>
@@ -1641,8 +1642,8 @@ mutual
 @[expose] def Stmt.freeVars : Stmt P (CmdExt P) → List P.Ident
   | .cmd (.cmd (.init _ _ (.det e) _)) => exprFV e
   | .cmd (.cmd (.init _ _ .nondet _)) => []
-  | .cmd (.cmd (.set x (.det e) _)) => x :: exprFV e
-  | .cmd (.cmd (.set x .nondet _)) => [x]
+  | .cmd (.cmd (.set loc (.det e) _)) => P.locUses loc ++ exprFV e
+  | .cmd (.cmd (.set loc .nondet _)) => P.locUses loc
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     exprFV e
   | .cmd (.call _ _ _ _) => []
@@ -1660,7 +1661,8 @@ mutual
   | s :: rest => Stmt.assignedVars s ++ Block.assignedVars rest
 /-- Variables assigned (by `init` or `set`) anywhere in a statement. -/
 @[expose] def Stmt.assignedVars : Stmt P (CmdExt P) → List P.Ident
-  | .cmd (.cmd (.init x _ _ _)) | .cmd (.cmd (.set x _ _)) => [x]
+  | .cmd (.cmd (.init x _ _ _)) => [x]
+  | .cmd (.cmd (.set loc _ _)) => P.locVars loc
   | .block _ ss _ => Block.assignedVars ss
   | .ite _ tss ess _ => Block.assignedVars tss ++ Block.assignedVars ess
   | .loop _ _ _ body _ => Block.assignedVars body
@@ -1718,7 +1720,8 @@ mutual
   | s :: rest, acc => Stmt.assignedVarsAcc s (Block.assignedVarsAcc rest acc)
 /-- `Stmt.assignedVars s ++ acc`, with an accumulator. -/
 @[expose] def Stmt.assignedVarsAcc : Stmt P (CmdExt P) → List P.Ident → List P.Ident
-  | .cmd (.cmd (.init x _ _ _)), acc | .cmd (.cmd (.set x _ _)), acc => x :: acc
+  | .cmd (.cmd (.init x _ _ _)), acc => x :: acc
+  | .cmd (.cmd (.set loc _ _)), acc => P.locVars loc ++ acc
   | .block _ ss _, acc => Block.assignedVarsAcc ss acc
   | .ite _ tss ess _, acc => Block.assignedVarsAcc tss (Block.assignedVarsAcc ess acc)
   | .loop _ _ _ body _, acc => Block.assignedVarsAcc body acc
@@ -1771,8 +1774,8 @@ mutual
     Stmt P (CmdExt P) → ScopeCount P × List P.Ident
   | .cmd (.cmd (.init _ _ (.det e) _)) => (b, ScopeCount.emitFree b (exprFV e) acc)
   | .cmd (.cmd (.init _ _ .nondet _)) => (b, acc)
-  | .cmd (.cmd (.set x (.det e) _)) => (b, ScopeCount.emitFree b (x :: exprFV e) acc)
-  | .cmd (.cmd (.set x .nondet _)) => (b, ScopeCount.emitFree b [x] acc)
+  | .cmd (.cmd (.set loc (.det e) _)) => (b, ScopeCount.emitFree b (P.locUses loc ++ exprFV e) acc)
+  | .cmd (.cmd (.set loc .nondet _)) => (b, ScopeCount.emitFree b (P.locUses loc) acc)
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     (b, ScopeCount.emitFree b (exprFV e) acc)
   | .cmd (.call _ _ _ _) => (b, acc)
@@ -1823,8 +1826,8 @@ mutual
 @[expose] def Stmt.WellScoped (Lc : List P.Ident) (S : List P.Ident) : Stmt P (CmdExt P) → Prop
   | .cmd (.cmd (.init x _ (.det e) _)) => x ∉ S ∧ x ∈ Lc ∧ ∀ y ∈ exprFV e, y ∈ S
   | .cmd (.cmd (.init x _ .nondet _)) => x ∉ S ∧ x ∈ Lc
-  | .cmd (.cmd (.set x (.det e) _)) => x ∈ S ∧ ∀ y ∈ exprFV e, y ∈ S
-  | .cmd (.cmd (.set x .nondet _)) => x ∈ S
+  | .cmd (.cmd (.set loc (.det e) _)) => (∀ x ∈ P.locUses loc, x ∈ S) ∧ ∀ y ∈ exprFV e, y ∈ S
+  | .cmd (.cmd (.set loc .nondet _)) => ∀ x ∈ P.locUses loc, x ∈ S
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     ∀ y ∈ exprFV e, y ∈ S
   | .ite (.det c) tss ess _ =>
@@ -1846,8 +1849,8 @@ mutual
   | .cmd (.cmd (.init x _ (.det e) _)) =>
     !S.contains x && Lc.contains x && (exprFV e).all S.contains
   | .cmd (.cmd (.init x _ .nondet _)) => !S.contains x && Lc.contains x
-  | .cmd (.cmd (.set x (.det e) _)) => S.contains x && (exprFV e).all S.contains
-  | .cmd (.cmd (.set x .nondet _)) => S.contains x
+  | .cmd (.cmd (.set loc (.det e) _)) => (P.locUses loc).all S.contains && (exprFV e).all S.contains
+  | .cmd (.cmd (.set loc .nondet _)) => (P.locUses loc).all S.contains
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     (exprFV e).all S.contains
   | .ite (.det c) tss ess _ =>
@@ -1884,9 +1887,9 @@ mutual
 /-- `Stmt.wellScopedB` of a statement that is not an `init` (see `Block.wellScopedHWalk`). -/
 @[expose] def Stmt.wellScopedHWalk (lc : Std.HashSet P.Ident) (b : ScopeCount P) :
     Stmt P (CmdExt P) → Option (ScopeCount P)
-  | .cmd (.cmd (.set x (.det e) _)) =>
-    if b.contains x && (exprFV e).all b.contains then some b else none
-  | .cmd (.cmd (.set x .nondet _)) => if b.contains x then some b else none
+  | .cmd (.cmd (.set loc (.det e) _)) =>
+    if (P.locUses loc).all b.contains && (exprFV e).all b.contains then some b else none
+  | .cmd (.cmd (.set loc .nondet _)) => if (P.locUses loc).all b.contains then some b else none
   | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
     if (exprFV e).all b.contains then some b else none
   | .ite (.det c) tss ess _ =>

@@ -102,9 +102,9 @@ private theorem getVars_eraseAscriptions (e : Expression.Expr) :
     split
     · rename_i hf
       match f, hf with
-      | .abs _ _ (some _) (.bvar _ 0), _ => simp [Lambda.LExpr.LExpr.getVars, iha]
-    · simp [Lambda.LExpr.LExpr.getVars, ihf, iha]
-  | _ => simp_all [Lambda.LExpr.eraseAscriptions, Lambda.LExpr.LExpr.getVars]
+      | .abs _ _ (some _) (.bvar _ 0), _ => simp [iha]
+    · simp [ihf, iha]
+  | _ => simp_all [Lambda.LExpr.eraseAscriptions]
 
 /-- **Erasing the type ascriptions keeps `BracketPre`**: it rewrites the expressions of
     contracts and CFG bodies only, keeping their free variables, and keeps every header and

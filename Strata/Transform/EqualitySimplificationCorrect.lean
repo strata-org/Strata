@@ -161,8 +161,8 @@ abbrev EqHolds (F : Expression.Factory) (σ : SemanticStore Expression)
 @[expose] def Facts.Holds (F : Expression.Factory) (σ : SemanticStore Expression) (fs : Facts) :
     Prop :=
   WellFormedStore σ F ∧
-  (∀ x v, fs.vars.get? x = some (some v) → ∀ ty, EqHolds F σ (.fvar Core.coreLoc x ty) v) ∧
-  (∀ x v, fs.defs.get? x = some v → ∀ ty, EqHolds F σ (.fvar Core.coreLoc x ty) v) ∧
+  (∀ x v, fs.vars.get? x = some (some v) → ∀ ty, EqHolds F σ (.read Core.coreLoc x ty) v) ∧
+  (∀ x v, fs.defs.get? x = some v → ∀ ty, EqHolds F σ (.read Core.coreLoc x ty) v) ∧
   (∀ h b, fs.terms.get? h = some b → ∀ t v, (t, some v) ∈ b → EqHolds F σ t v)
 
 /-- An equation keeps holding in a store that agrees on its free variables. -/
@@ -173,7 +173,8 @@ private theorem eqHolds_congr {F : Expression.Factory}
       σ x = σ' x)
     (h : EqHolds F σ lhs rhs) : EqHolds F σ' lhs rhs := by
   unfold EqHolds at h ⊢
-  rw [← coreEvaluator_WellFormedSemanticEvalExprCongr F _ σ σ' hσ hσ' hag]
+  rw [← coreEvaluator_WellFormedSemanticEvalExprCongr F _ σ σ' hσ hσ'
+    (fun x hx => hag x (by simpa [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars] using hx))]
   exact h
 
 /-- If no name of `ys` is in the hash set built from `xs`, then no name of `ys` is in
@@ -192,13 +193,13 @@ private theorem eqHolds_keep {F : Expression.Factory}
     (hk : (!(Std.HashSet.ofList xs).contains x && !(Option.map (fun e =>
       (HasFvars.getFvars (P := Expression) e).any fun x => (Std.HashSet.ofList xs).contains x)
       (some v)).getD false) = true)
-    (h : EqHolds F σ (.fvar Core.coreLoc x ty) v) : EqHolds F σ' (.fvar Core.coreLoc x ty) v := by
+    (h : EqHolds F σ (.read Core.coreLoc x ty) v) : EqHolds F σ' (.read Core.coreLoc x ty) v := by
   simp only [Bool.and_eq_true, Bool.not_eq_true', Option.map_some, Option.getD_some] at hk
   obtain ⟨hx, hm⟩ := hk
   refine eqHolds_congr hσ hσ' (fun y hy => hag y ?_) h
   simp only [List.mem_append] at hy
   rcases hy with hy | hy
-  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_singleton] at hy
+  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
     subst hy
     simpa [Std.HashSet.contains_ofList] using hx
   · exact not_mentions hm y hy
@@ -329,28 +330,24 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     cases hi with
     | init _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false, or_true]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, h]))
   | eval_init_unconstrained hi hty _ =>
     cases hi with
     | init _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false, or_true]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, h]))
   | eval_set _ hu hty _ =>
     obtain ⟨_, _, _, _, hty⟩ := hty
     cases hu with
     | update _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars, h]))
   | eval_set_nondet hu hty _ =>
     obtain ⟨_, _, _, _, hty⟩ := hty
     cases hu with
     | update _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars, h]))
   | eval_assert | eval_assume | eval_cover => exact ⟨hσ, fun _ _ => rfl⟩
 
 /-! ## The phase's walk is sound -/
@@ -425,7 +422,7 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     value. -/
 @[expose] def CacheOk (Fs : Expression.Factory) (σ : SemanticStore Expression)
     (c : DefCache) : Prop :=
-  ∀ x d v, c.get? (x, d) = some (some v) → ∀ ty, EqHolds Fs σ (.fvar Core.coreLoc x ty) v
+  ∀ x d v, c.get? (x, d) = some (some v) → ∀ ty, EqHolds Fs σ (.read Core.coreLoc x ty) v
 
 /-- Every replacement the cache records has operators consistent with `F`. -/
 @[expose] def CacheOps (F : Lambda.Factory CoreLParams) (c : DefCache) : Prop :=
@@ -510,7 +507,7 @@ private theorem eqHolds_init {Fs : Expression.Factory} {σ σ' : SemanticStore E
     (he : Expression.eval Fs σ e = some v)
     (hx0 : σ x = none) (hx : σ' x = some v) (hy : ∀ y, x ≠ y → σ' y = σ y)
     (hσ' : WellFormedStore σ' Fs) (ty : Option Lambda.LMonoTy) :
-    EqHolds Fs σ' (.fvar Core.coreLoc x ty) e := by
+    EqHolds Fs σ' (.read Core.coreLoc x ty) e := by
   have hext : ∀ y w, σ y = some w → σ' y = some w := by
     intro y w hw
     by_cases h : x = y
@@ -518,7 +515,7 @@ private theorem eqHolds_init {Fs : Expression.Factory} {σ σ' : SemanticStore E
     · rw [hy y h]; exact hw
   have he' : Expression.eval Fs σ' e = some v :=
     coreEvaluator_WellFormedSemanticEvalMono Fs e v σ σ' hext he
-  have hfx : Expression.eval Fs σ' (.fvar Core.coreLoc x ty) = some v := by
+  have hfx : Expression.eval Fs σ' (.read Core.coreLoc x ty) = some v := by
     rw [coreEvaluator_WellFormedSemanticEvalVar Fs _ x σ' hσ' rfl]; exact hx
   exact Lambda.LExpr.denoteEval_eq_true hfx he'
 
@@ -602,7 +599,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
         simpa [Cmd.modifiedVars, Cmd.definedVars] using hy')).symm), Facts.ops_forget h.2 _⟩
     | eval_set | eval_set_nondet =>
       exact ⟨Facts.holds_forget h.1 _ hσ' (fun y hy' => (hfr y (by
-        simpa [Cmd.modifiedVars, Cmd.definedVars] using hy')).symm), Facts.ops_forget h.2 _⟩
+        simpa [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars] using hy')).symm), Facts.ops_forget h.2 _⟩
   forget_post fs s σ evs σ' h hr := by
     have hσ' := (brunS_typed hr h.1.1).1
     have hfr := brunS_frame_modifiedOrDefined hr

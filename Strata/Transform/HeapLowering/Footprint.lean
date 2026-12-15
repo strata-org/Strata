@@ -176,7 +176,7 @@ private def initTable (cmd : Command) : List Command := Id.run do
   let .cmd (.init x ty (.det rhs) md) := cmd | return [cmd]
   unless ty.toMonoType? == some locsTy && totalConstructor rhs &&
       !(LExpr.freeVars rhs).any (fun (v, _) => v == x) do return [cmd]
-  let table := LExpr.fvar heapLoc x (some locsTy)
+  let table := LExpr.read heapLoc x (some locsTy)
   return [.cmd (.init x ty .nondet md),
     .cmd (.assume (genName ["footprint", x.name]) (sameMembers table rhs) md)]
 
@@ -194,7 +194,7 @@ def materialize (cmd : Command) : StateM Nat (List Command) := do
       let n ← get
       set (n + 1)
       let x : CoreIdent := ⟨genName ["table", toString n], ()⟩
-      let table := LExpr.fvar heapLoc x (some locsTy)
+      let table := LExpr.read heapLoc x (some locsTy)
       let init := initTable (.cmd (.init x (.forAll [] locsTy) (.det sub) md))
       return (some table, init)) e
   let transform (e : Expr) : StateM (Nat × List Command) Expr := do

@@ -70,7 +70,7 @@ def replaceTypesByFTV (expr: Core.Expression.Expr) (to_replace: List String): Co
   match expr with
     | .const m c => .const m c
     | .op m o oty => .op m o (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
-    | .fvar m name oty => .fvar m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
+    | .read m name oty => .read m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
     | .bvar m i => .bvar m i
     | .abs m name oty e => .abs m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace)) (replaceTypesByFTV e to_replace)
     | .quant m k name oty tr e => .quant m k name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace)) (replaceTypesByFTV tr to_replace) (replaceTypesByFTV e to_replace)

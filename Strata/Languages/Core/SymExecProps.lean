@@ -136,7 +136,7 @@ theorem choosePrefix_startsWith (names : List String) (base : String := defaultS
     caller's tag) is a typed free variable whose name starts with `defaultSymPrefix`. -/
 theorem mkSym_startsWith (names : List String) (tag : String) (k : Nat) (ty : LMonoTy)
     (name : String) :
-    ∃ x : CoreIdent, mkSym (choosePrefix names ++ tag) k ty name = .fvar symExecLoc x (some ty) ∧
+    ∃ x : CoreIdent, mkSym (choosePrefix names ++ tag) k ty name = .read symExecLoc x (some ty) ∧
       x.name.startsWith defaultSymPrefix = true := by
   have h := String.startsWith_append_of_startsWith tag (choosePrefix_startsWith names)
   refine ⟨_, rfl, ?_⟩
@@ -163,8 +163,8 @@ private theorem symEval_eq_some {cfg : ExploreCfg} {F : Lambda.Factory CoreLPara
 def EvalSoundHyps (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal CoreLParams tc)
     (vt : TyVarVal) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
     (e : Expression.Expr) : Prop :=
-  ∃ hEnvWF : Env.StepWF F σ, Factory.StepWFOn F hEnvWF.typed.tyMap ∧
-    (∃ tf : @TypeFactory CoreLParams.IDMeta, Factory.WF F tf) ∧
+  ∃ hEnvWF : Env.StepWF F σ, FactoryG.StepWFOn F hEnvWF.typed.tyMap ∧
+    (∃ tf : @TypeFactory CoreLParams.IDMeta, FactoryG.WF F tf) ∧
     Env.InterpConsistentAt tc op fv vt σ ∧ OpsConsistent F e ∧
     fvars_annotated_by hEnvWF.typed.tyMap e
 
@@ -174,7 +174,7 @@ def EvalSoundHyps (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal Core
 private theorem eval_denote_of_hyps {tc : TyConstrInterp} {op : OpInterp tc}
     {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {F : Lambda.Factory CoreLParams}
     {σ : RStore Expression} {e : Expression.Expr} {τ : LMonoTy} (n : Nat)
-    (h₁ : LExpr.HasTypeA [] e τ) (hF : Factory.InterpConsistent tc op F)
+    (h₁ : LExpr.HasTypeA [] e τ) (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F) (hW : EvalSoundHyps tc op fv vt F σ e) :
     ∃ h₂ : LExpr.HasTypeA [] (LExpr.eval n F σ e).fst τ,
       LExpr.denote tc op fv vt .nil e τ h₁ =
@@ -190,7 +190,7 @@ theorem symEval_denote (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal
     {e t : Expression.Expr} {τ : LMonoTy}
     (h : symEval cfg F σ e = some t)
     (h₁ : LExpr.HasTypeA [] e τ)
-    (hF : Factory.InterpConsistent tc op F)
+    (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F)
     (hW : EvalSoundHyps tc op fv vt F σ e) :
     ∃ h₂ : LExpr.HasTypeA [] t τ,
@@ -208,7 +208,7 @@ theorem symEval_agrees_concrete (tc : TyConstrInterp) (op : OpInterp tc)
     (h : symEval cfg F σs e = some t)
     (hc : (LExpr.eval n F σc e).fst = v)
     (h₁ : LExpr.HasTypeA [] e τ)
-    (hF : Factory.InterpConsistent tc op F)
+    (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F)
     (hs : EvalSoundHyps tc op fv vt F σs e)
     (hcW : EvalSoundHyps tc op fv vt F σc e) :
@@ -1108,7 +1108,7 @@ theorem Memo.rewriteGo_replaced {m : Memo} {defs : List Def} (hm : MemoSound m d
   | .eq md x y => by
     unfold Memo.rewriteGo
     exact Memo.rewriteAt_replaced hm (.eq (m.rewriteGo_replaced hm x) (m.rewriteGo_replaced hm y))
-  | .const .. | .op .. | .bvar .. | .fvar .. | .abs .. | .quant .. => by
+  | .const .. | .op .. | .bvar .. | .read .. | .abs .. | .quant .. => by
     unfold Memo.rewriteGo; exact .refl _
 
 /-- Under the memo invariant, rewriting over the path's named values only replaces subterms by

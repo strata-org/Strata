@@ -689,7 +689,7 @@ def translateExpr (expr : StmtExprMd)
       | none =>
         match model.get name with
         | .field _ f => return .op loc ⟨f.name.text, ()⟩ none
-        | astNode => return .fvar loc ⟨name.text, ()⟩ (some (← translateType astNode.getType))
+        | astNode => return .read loc ⟨name.text, ()⟩ (some (← translateType astNode.getType))
   | .Var (.Declare _) =>
       emitExprDiagnostic $ md.toDiagnostic "variable declaration in expression context should have been lowered" MessageKind.strataBug
   | .Var (.Stack _) =>
@@ -991,7 +991,7 @@ def translateExpr (expr : StmtExprMd)
               MessageKind.strataBug
           else
             let coreTy ← translateType (model.get name).getType
-            return .fvar loc (Core.CoreIdent.mkOld name.text) (some coreTy)
+            return .read loc (Core.CoreIdent.mkOld name.text) (some coreTy)
       | _ =>
           emitExprDiagnostic $ diagnosticFromSource expr.source
             "old(...) should have been pushed inward to a variable reference. \
@@ -1055,7 +1055,7 @@ def defaultExprForType (ty : HighTypeMd) : TranslateM Core.Expression.Expr := do
     -- use a fresh free variable. This is only used when the value is
     -- immediately overwritten by a procedure call.
     let coreTy ← translateType ty
-    return .fvar laurelLoc (⟨"$default", ()⟩) (some coreTy)
+    return .read laurelLoc (⟨"$default", ()⟩) (some coreTy)
 
 /--
 Translate an expression in statement position into a `var $unused_N := expr` init.
@@ -1101,7 +1101,7 @@ private def buildCallArgs (calleeId : Identifier) (coreArgs : List Core.Expressi
   for (arg, i) in coreArgs.zipIdx do
     if inoutInputIndices.contains i then
       match arg with
-      | .fvar _ ident _ => callArgs := callArgs ++ [.inoutArg ident]
+      | .read _ ident _ => callArgs := callArgs ++ [.inoutArg ident]
       | _ =>
         -- Non-fvar inout arg can't be wired as `.inoutArg`; flag it.
         emitDiagnostic $ md.toDiagnostic
@@ -1233,7 +1233,7 @@ def translateStmt (stmt : StmtExprMd)
           let temp : Core.CoreIdent := ⟨s!"$inout_{← freshId}", ()⟩
           tempInits := tempInits ++ [Core.Statement.init temp (LTy.forAll [] coreTy) (.det initial) md]
           callArgs := callArgs.set i (.inoutArg temp)
-          copyBacks := copyBacks ++ [Core.Statement.set target (.fvar laurelLoc temp (some coreTy))
+          copyBacks := copyBacks ++ [Core.Statement.set target (.read laurelLoc temp (some coreTy))
               md]
         return inits ++ tempInits ++ [Core.Statement.call calleeId.text none (callArgs ++ outArgs) md] ++ copyBacks
       -- Match on the value to decide how to translate

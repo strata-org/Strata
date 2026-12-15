@@ -97,22 +97,22 @@ theorem typedLaws :
     cases e <;> simp only [HasFvar.getFvar, reduceCtorEq, Option.some.injEq] at hy
     subst hy
     rename_i m ann
-    obtain ⟨τx, rfl, -⟩ := ha m ann (by simp [LExpr.freeVars])
+    obtain ⟨τx, rfl, -⟩ := ha m ann (by simp)
     cases hT
     cases ty with
     | forAll vs t =>
       cases vs with
       | nil =>
         cases hτ
-        exact List.mem_filterMap.2 ⟨(_, some _), by simp [LExpr.freeVars], rfl⟩
+        exact List.mem_filterMap.2 ⟨(_, some _), by simp, rfl⟩
       | cons => simp [LTy.toMonoType?] at hτ
   var {e ty p} y he hp := by
     obtain ⟨⟨x, τ?⟩, hx, hp⟩ := List.mem_filterMap.1 hp
     obtain ⟨-, -, -, ha, -⟩ := he
     obtain ⟨τx, rfl, hg⟩ := ha x τ? hx
     cases hp
-    refine ⟨τx, rfl, hg, fun z τz hz => ?_, .fvar⟩
-    simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, LTy.toMonoType?, LExpr.freeVars,
+    refine ⟨τx, rfl, hg, fun z τz hz => ?_, .read (fun c hc => by simp at hc)⟩
+    simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, LTy.toMonoType?, LExpr.freeVars_read_identifier,
       List.mem_singleton, Prod.mk.injEq] at hz
     exact ⟨τx, hz.2, hg⟩
 
@@ -130,7 +130,7 @@ private theorem constFold_ty : ∀ {e : Expression.Expr} {c : LConst} {τ : LMon
 
 /-- **`true` is a Boolean Core expression** (`Core.Expression.Typed` at the Boolean type). -/
 theorem Expression.Typed_tt : Expression.Typed (HasBool.tt (P := Expression)) HasBool.boolTy :=
-  ⟨.bool, rfl, by decide, fun _ _ h => by simp [LExpr.freeVars, HasBool.tt, Core.true] at h,
+  ⟨.bool, rfl, by decide, fun _ _ h => by simp [HasBool.tt, Core.true, LExpr.boolConst] at h,
     .const rfl⟩
 
 /-- **The typing laws of Core expressions under a factory** `fac`: the `TypedOpLaws` of
@@ -147,7 +147,7 @@ theorem typedOpLaws (fac : Lambda.Factory CoreLParams) :
       · exact constFold_ty ‹_› hT
       · exact Option.some.inj
           ((concreteFold_typeCheck hc).symm.trans (LExpr.HasTypeA_to_typeCheck hT))
-    exact ⟨τ, hτ, hgr, fun _ _ hx => by simp [LExpr.freeVars] at hx, hty ▸ .const (opFold_wt hc)⟩
+    exact ⟨τ, hτ, hgr, fun _ _ hx => by simp at hx, hty ▸ .const (opFold_wt hc)⟩
 
 /-- **A typed expression evaluates.**  A Core expression typed at `ty` evaluates, in a store
     binding the variable of each annotated free-variable occurrence to a value of the annotated

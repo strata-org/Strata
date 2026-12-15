@@ -19,9 +19,9 @@ On a store that binds every free variable of `e` to an expression without free v
 `LExpr.eval` returns the same result on `e` and on `e` with its free variables re-annotated
 (`LExpr.annotateFvars`): it replaces every such variable by its binding before the annotation
 could matter. The concrete evaluators of `shortCircuit` functions receive arguments
-unevaluated, so they must commute with the re-annotation (`Factory.ShortCircuitAnnotates`).
+unevaluated, so they must commute with the re-annotation (`FactoryG.ShortCircuitAnnotates`).
 
-Key definitions: `Factory.ShortCircuitAnnotates`, `Factory.EvalAnnotates`. Key theorems: `eval_annotateFvars`.
+Key definitions: `FactoryG.ShortCircuitAnnotates`, `FactoryG.EvalAnnotates`. Key theorems: `eval_annotateFvars`.
 -/
 
 namespace Lambda
@@ -33,14 +33,14 @@ variable {Tbase : LExprParams}
     the arguments after the first unevaluated, commutes with re-annotating the free variables of
     those arguments. The interpreter needs this equation because it binds every free variable
     before calling any other evaluator; folding under no variable values needs
-    `Factory.EvalAnnotates` instead. -/
-@[expose] def Factory.ShortCircuitAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) :
+    `FactoryG.EvalAnnotates` instead. -/
+@[expose] def FactoryG.ShortCircuitAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) :
     Prop :=
   ∀ (lf : LFunc Tbase), lf ∈ F.toArray →
     Strata.DL.Util.FuncAttr.hasShortCircuit lf.attr = true →
     ∀ ceval, lf.concreteEval = some ceval →
-    ∀ (md : Tbase.Metadata) (opTy : Option LMonoTy) (a : LExpr Tbase.mono)
-      (rest : List (LExpr Tbase.mono)) (A : Identifier Tbase.IDMeta → Option LMonoTy),
+    ∀ (md : Tbase.Metadata) (opTy : Option LMonoTy) (a : LExprM Tbase)
+      (rest : List (LExprM Tbase)) (A : Identifier Tbase.IDMeta → Option LMonoTy),
       ceval md opTy (a :: rest.map (LExpr.annotateFvars A)) =
         (ceval md opTy (a :: rest)).map (LExpr.annotateFvars A)
 
@@ -50,45 +50,45 @@ variable {Tbase : LExprParams}
     evaluator arguments that may still contain free variables, while the denotational
     evaluation re-annotates each free variable with the sort of its stored value; this lets a
     reduction step commute with that re-annotation. It is an implication, over every function
-    and all of its arguments, while `Factory.ShortCircuitAnnotates` is an equation over the
+    and all of its arguments, while `FactoryG.ShortCircuitAnnotates` is an equation over the
     arguments after the first of a short-circuit function: neither implies the other. -/
-@[expose] def Factory.EvalAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) : Prop :=
+@[expose] def FactoryG.EvalAnnotates [DecidableEq Tbase.IDMeta] (F : @Factory Tbase) : Prop :=
   ∀ lf ∈ F.toArray, ∀ ceval, lf.concreteEval = some ceval →
-    ∀ (md : Tbase.Metadata) (opTy : Option LMonoTy) (args : List (LExpr Tbase.mono))
-      (r : LExpr Tbase.mono) (A : Identifier Tbase.IDMeta → Option LMonoTy),
+    ∀ (md : Tbase.Metadata) (opTy : Option LMonoTy) (args : List (LExprM Tbase))
+      (r : LExprM Tbase) (A : Identifier Tbase.IDMeta → Option LMonoTy),
       ceval md opTy args = some r →
         ceval md opTy (args.map (LExpr.annotateFvars A)) = some (r.annotateFvars A)
 
 /-- Re-annotating free variables keeps the free variables. -/
 private theorem getVars_annotateFvars (A : Identifier Tbase.IDMeta → Option LMonoTy)
-    (e : LExpr Tbase.mono) :
+    (e : LExprM Tbase) :
     LExpr.LExpr.getVars (e.annotateFvars A) = LExpr.LExpr.getVars e := by
-  induction e <;> simp_all [LExpr.annotateFvars, LExpr.LExpr.getVars]
+  induction e <;> simp_all
 
 /-- Re-annotating an expression without free variables leaves it unchanged. -/
 private theorem annotateFvars_of_getVars_nil (A : Identifier Tbase.IDMeta → Option LMonoTy)
-    {e : LExpr Tbase.mono} (h : LExpr.LExpr.getVars e = []) : e.annotateFvars A = e := by
-  induction e <;> simp_all [LExpr.annotateFvars, LExpr.LExpr.getVars]
+    {e : LExprM Tbase} (h : LExpr.LExpr.getVars e = []) : e.annotateFvars A = e := by
+  induction e <;> simp_all
 
 /-- Re-annotating free variables keeps the top-level metadata. -/
 private theorem metadata_annotateFvars (A : Identifier Tbase.IDMeta → Option LMonoTy)
-    (e : LExpr Tbase.mono) : (e.annotateFvars A).metadata = e.metadata := by
-  cases e <;> rfl
+    (e : LExprM Tbase) : (e.annotateFvars A).metadata = e.metadata := by
+  cases e <;> simp [LExpr.metadata]
 
 /-- Substituting a store that binds every free variable ignores their annotations. -/
 private theorem substFvarsFromEnv_annotateFvars (env : Env Tbase)
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExpr Tbase.mono)
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExprM Tbase)
     (hb : ∀ x ∈ LExpr.LExpr.getVars e, (env x).isSome = true) :
     LExpr.substFvarsFromEnv env (e.annotateFvars A) = LExpr.substFvarsFromEnv env e := by
   induction e with
-  | fvar m x ty =>
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hb x (by simp [LExpr.LExpr.getVars]))
-    simp [LExpr.annotateFvars, LExpr.substFvarsFromEnv, hv]
-  | _ => simp_all [LExpr.annotateFvars, LExpr.substFvarsFromEnv, LExpr.LExpr.getVars]
+  | read m x ty =>
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hb x (by simp))
+    simp [LExpr.substFvarsFromEnv_read_identifier, hv]
+  | _ => simp_all [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op, LExpr.substFvarsFromEnv_bvar, LExpr.substFvarsFromEnv_abs, LExpr.substFvarsFromEnv_quant, LExpr.substFvarsFromEnv_app, LExpr.substFvarsFromEnv_ite, LExpr.substFvarsFromEnv_eq]
 
 /-- Splitting a re-annotated application spine gives the re-annotated head and arguments. -/
 private theorem getLFuncCall_go_annotateFvars (A : Identifier Tbase.IDMeta → Option LMonoTy)
-    (e : LExpr Tbase.mono) (acc : List (LExpr Tbase.mono)) :
+    (e : LExprM Tbase) (acc : List (LExprM Tbase)) :
     getLFuncCall.go (e.annotateFvars A) (acc.map (·.annotateFvars A)) =
       ((getLFuncCall.go e acc).1.annotateFvars A,
         (getLFuncCall.go e acc).2.map (·.annotateFvars A)) := by
@@ -97,21 +97,21 @@ private theorem getLFuncCall_go_annotateFvars (A : Identifier Tbase.IDMeta → O
     have h := getLFuncCall_go_annotateFvars A e' ([a1, a2] ++ acc)
     simp only [List.map_append, List.map_cons, List.map_nil] at h
     simp only [LExpr.annotateFvars, getLFuncCall.go, h]
-  | .app _ (.op _ _ _) _ => rfl
-  | .app _ (.const _ _) _ | .app _ (.bvar _ _) _ | .app _ (.fvar _ _ _) _ => rfl
-  | .app _ (.abs _ _ _ _) _ | .app _ (.quant _ _ _ _ _ _) _ => rfl
-  | .app _ (.ite _ _ _ _) _ | .app _ (.eq _ _ _) _ => rfl
-  | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ | .abs _ _ _ _ => rfl
-  | .quant _ _ _ _ _ _ | .ite _ _ _ _ | .eq _ _ _ => rfl
+  | .app _ (.op _ _ _) _ => simp [getLFuncCall.go]
+  | .app _ (.const _ _) _ | .app _ (.bvar _ _) _ | .app _ (.read _ _ _) _ => simp [getLFuncCall.go]
+  | .app _ (.abs _ _ _ _) _ | .app _ (.quant _ _ _ _ _ _) _ => simp [getLFuncCall.go]
+  | .app _ (.ite _ _ _ _) _ | .app _ (.eq _ _ _) _ => simp [getLFuncCall.go]
+  | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ | .abs _ _ _ _ => simp [getLFuncCall.go]
+  | .quant _ _ _ _ _ _ | .ite _ _ _ _ | .eq _ _ _ => simp [getLFuncCall.go]
 
 /-- A re-annotated expression is a call of the same function on the re-annotated arguments. -/
 private theorem callOfLFunc_annotateFvars (F : @Factory Tbase)
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExpr Tbase.mono) (b : Bool) :
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExprM Tbase) (b : Bool) :
     F.callOfLFunc (e.annotateFvars A) b =
       (F.callOfLFunc e b).map fun p => (p.1, p.2.1.map (·.annotateFvars A), p.2.2) := by
   have h := getLFuncCall_go_annotateFvars A e []
   simp only [List.map_nil] at h
-  simp only [Factory.callOfLFunc, getLFuncCall, h]
+  simp only [FactoryG.callOfLFunc, getLFuncCall, h]
   rcases getLFuncCall.go e [] with ⟨op, args⟩
   cases op
   case op m name ty =>
@@ -119,11 +119,11 @@ private theorem callOfLFunc_annotateFvars (F : @Factory Tbase)
     split
     · rfl
     · split <;> rfl
-  all_goals rfl
+  all_goals simp
 
 /-- Mapping the arguments of a short-circuit call maps its first and remaining arguments. -/
 private theorem shortCircuitCall?_map (lf : LFunc Tbase)
-    (g : LExpr Tbase.mono → LExpr Tbase.mono) (args : List (LExpr Tbase.mono)) :
+    (g : LExprM Tbase → LExprM Tbase) (args : List (LExprM Tbase)) :
     LExpr.shortCircuitCall? lf (args.map g) =
       (LExpr.shortCircuitCall? lf args).map fun p => (g p.1, p.2.1.map g, p.2.2) := by
   unfold LExpr.shortCircuitCall?
@@ -131,7 +131,7 @@ private theorem shortCircuitCall?_map (lf : LFunc Tbase)
 
 /-- Re-annotation does not change whether an expression is a value. -/
 private theorem isValue_annotateFvars (F : @Factory Tbase)
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExpr Tbase.mono) :
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExprM Tbase) :
     LExpr.isValue F (e.annotateFvars A) = LExpr.isValue F e := by
   by_cases h : LExpr.LExpr.getVars e = []
   · rw [annotateFvars_of_getVars_nil A h]
@@ -151,7 +151,7 @@ variable [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
 private theorem eval_getVars_nil
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (hWF : FactoryWF F)
-    (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = []) (e : LExpr Tbase.mono)
+    (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = []) (e : LExprM Tbase)
     (hbound : ∀ x ∈ LExpr.LExpr.getVars e, (env x).isSome = true) :
     LExpr.LExpr.getVars (LExpr.eval n F env e).fst = [] := by
   refine List.eq_nil_iff_forall_not_mem.2 fun y hy => ?_
@@ -166,10 +166,10 @@ private theorem eval_getVars_nil
 private theorem evalShortCircuit_annotateFvars
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (hWF : FactoryWF F)
-    (hSC : Factory.ShortCircuitAnnotates F)
+    (hSC : FactoryG.ShortCircuitAnnotates F)
     (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = [])
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e op a : LExpr Tbase.mono)
-    (rest : List (LExpr Tbase.mono)) (lf : LFunc Tbase) (hmem : lf ∈ F.toArray)
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e op a : LExprM Tbase)
+    (rest : List (LExprM Tbase)) (lf : LFunc Tbase) (hmem : lf ∈ F.toArray)
     (hsc : Strata.DL.Util.FuncAttr.hasShortCircuit lf.attr = true)
     (ceval : ConcreteEval Tbase)
     (hce : lf.concreteEval = some ceval)
@@ -207,7 +207,7 @@ private theorem evalCore_annotateFvars
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (hWF : FactoryWF F)
     (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = [])
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExpr Tbase.mono)
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExprM Tbase)
     (hbound : ∀ x ∈ LExpr.LExpr.getVars e, (env x).isSome = true)
     (h0 : LExpr.LExpr.getVars e ≠ [])
     (ih : ∀ e', (∀ x ∈ LExpr.LExpr.getVars e', (env x).isSome = true) →
@@ -220,15 +220,15 @@ private theorem evalCore_annotateFvars
       LExpr.LExpr.getVars (LExpr.eval n' F env e').fst = [] :=
     fun e' h => eval_getVars_nil hIdent n' F env hWF henv e' fun x hx => hbound x (h x hx)
   have h0' : LExpr.LExpr.getVars (e.annotateFvars A) ≠ [] := (getVars_annotateFvars A e).symm ▸ h0
-  have hne : ∀ X Y : LExpr Tbase.mono, LExpr.LExpr.getVars X ≠ [] →
+  have hne : ∀ X Y : LExprM Tbase, LExpr.LExpr.getVars X ≠ [] →
       LExpr.LExpr.getVars Y = [] → LExpr.eqModuloMeta X Y = false :=
     fun X Y hX hY => Bool.eq_false_iff.2 fun h => hX ((gv_eq_of_eqModuloMeta X Y h).trans hY)
   have hsubst := substFvarsFromEnv_annotateFvars env A e hbound
   cases e with
-  | const _ _ | op _ _ _ | bvar _ _ => exact absurd rfl h0
-  | fvar m x ty =>
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hbound x (by simp [LExpr.LExpr.getVars]))
-    simp only [LExpr.annotateFvars, LExpr.evalCore, hv]
+  | const _ _ | op _ _ _ | bvar _ _ => exact absurd (by simp) h0
+  | read m x ty =>
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hbound x (by simp))
+    simp only [LExpr.annotateFvars_read_identifier, LExpr.evalCore, LocEnv.read, hv]
   | abs m nm ty body =>
     simp only [LExpr.annotateFvars] at hsubst
     simp only [LExpr.annotateFvars, LExpr.evalCore, hsubst]
@@ -237,19 +237,19 @@ private theorem evalCore_annotateFvars
     simp only [LExpr.annotateFvars, LExpr.evalCore, hsubst]
   | app m e1 e2 =>
     simp only [LExpr.annotateFvars] at h0'
-    have h1 := hsub e1 fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have h2 := hsub e2 fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have hn1 := hnil e1 fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have hn2 := hnil e2 fun x hx => by simp [LExpr.LExpr.getVars, hx]
+    have h1 := hsub e1 fun x hx => by simp [hx]
+    have h2 := hsub e2 fun x hx => by simp [hx]
+    have hn1 := hnil e1 fun x hx => by simp [hx]
+    have hn2 := hnil e2 fun x hx => by simp [hx]
     simp only [LExpr.annotateFvars, LExpr.evalCore, LExpr.evalApp, h1, h2]
     split
     · rename_i mAbs nm ty body heq
       rw [heq] at hn1
-      have hY : ∀ s : Tbase.Metadata → LExpr Tbase.mono,
+      have hY : ∀ s : Tbase.Metadata → LExprM Tbase,
           (∀ md, LExpr.LExpr.getVars (s md) = []) → LExpr.LExpr.getVars (LExpr.subst s body) = [] :=
         fun s hs => List.eq_nil_iff_forall_not_mem.2 fun y hy => by
           rcases getVars_substK_mem 0 s body y hy with hb | ⟨md, hmd⟩
-          · exact absurd hb ((show LExpr.LExpr.getVars body = [] from hn1) ▸ List.not_mem_nil)
+          · exact absurd hb ((show LExpr.LExpr.getVars body = [] by simpa [LExpr.LExpr.getVars] using hn1) ▸ List.not_mem_nil)
           · exact absurd hmd ((hs md) ▸ List.not_mem_nil)
       rw [hne _ _ h0' (hY _ ?_), hne _ _ h0 (hY _ ?_)]
       · rfl
@@ -258,13 +258,13 @@ private theorem evalCore_annotateFvars
       · rfl
       all_goals simp only [LExpr.LExpr.getVars, hn1, hn2, List.append_nil]
   | eq m e1 e2 =>
-    have h1 := hsub e1 fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have h2 := hsub e2 fun x hx => by simp [LExpr.LExpr.getVars, hx]
+    have h1 := hsub e1 fun x hx => by simp [hx]
+    have h2 := hsub e2 fun x hx => by simp [hx]
     simp only [LExpr.annotateFvars, LExpr.evalCore, LExpr.evalEq, h1, h2]
   | ite m c t f =>
-    have h1 := hsub c fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have h2 := hsub t fun x hx => by simp [LExpr.LExpr.getVars, hx]
-    have h3 := hsub f fun x hx => by simp [LExpr.LExpr.getVars, hx]
+    have h1 := hsub c fun x hx => by simp [hx]
+    have h2 := hsub t fun x hx => by simp [hx]
+    have h3 := hsub f fun x hx => by simp [hx]
     simp only [LExpr.annotateFvars, LExpr.evalCore, LExpr.evalIte, h1, h2, h3]
 
 end
@@ -279,9 +279,9 @@ variable [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
 theorem eval_annotateFvars
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (hWF : FactoryWF F)
-    (hSC : Factory.ShortCircuitAnnotates F)
+    (hSC : FactoryG.ShortCircuitAnnotates F)
     (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = [])
-    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExpr Tbase.mono)
+    (A : Identifier Tbase.IDMeta → Option LMonoTy) (e : LExprM Tbase)
     (hbound : ∀ x ∈ LExpr.LExpr.getVars e, (env x).isSome = true) :
     LExpr.eval n F env (e.annotateFvars A) = LExpr.eval n F env e := by
   induction n generalizing e with

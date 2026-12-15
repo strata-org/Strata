@@ -74,7 +74,7 @@ theorem Env.addFactoryFunc_constrsNotBool {E E' : Env} {func : Lambda.LFunc Core
   rename_i hv
   split at hv <;> cases hv
   rename_i ht
-  exact fun g hg => (Lambda.Factory.mem_tryPush ht g hg).elim (hE g) fun h => h ▸ hfn
+  exact fun g hg => (Lambda.FactoryG.mem_tryPush ht g hg).elim (hE g) fun h => h ▸ hfn
 
 end -- public section
 

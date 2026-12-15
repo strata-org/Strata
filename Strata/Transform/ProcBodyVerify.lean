@@ -64,7 +64,7 @@ open Core Imperative Transform
 @[expose] def oldInits (header : Procedure.Header) : List Statement :=
   header.getInoutParams.toList.map fun (id, ty) =>
     Statement.init (CoreIdent.mkOld id.name) (Lambda.LTy.forAll [] ty)
-      (.det (Lambda.LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[]
+      (.det (Lambda.LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[]
 
 /-- Main transformation: convert a procedure to a verification statement -/
 @[expose] def procToVerifyStmt (proc : Procedure) : CoreTransformM Statement := do

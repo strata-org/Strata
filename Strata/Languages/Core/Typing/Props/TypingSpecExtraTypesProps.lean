@@ -226,7 +226,7 @@ theorem ProcWellTyped.extra {X : String → Prop} {P P' : Program} {C D : LConte
       | cfg _ R Γ _ hcfg =>
         refine .cfg _ R Γ _ (hcfg.map (fun t b hlk c hc ts ts' hct => ?_)
           (fun _ _ he => he.of_contextExtends hD.contextExtends) hD.contextExtends.knownTypes
-          (Factory.isGroundConstr_mono hD.contextExtends.functions))
+          (FactoryG.isGroundConstr_mono hD.contextExtends.functions))
         obtain ⟨c', rfl⟩ := hncg g o hb t b hlk c hc
         cases hct with
         | cmd _ _ hc' => exact .cmd _ _ _ (hc'.extra hD)
@@ -246,7 +246,7 @@ theorem FuncWellTyped.extra {X : String → Prop} {C D : LContext CoreLParams} {
   measureTyped m hm := by
     have hmt := h.measureTyped m hm
     cases m with
-    | fvar md x ty =>
+    | read md x ty =>
       obtain ⟨ty', hfind, hor⟩ := hmt
       refine ⟨ty', hfind, ?_⟩
       rcases hor with hint | ⟨n, args, hty, hdt, he⟩

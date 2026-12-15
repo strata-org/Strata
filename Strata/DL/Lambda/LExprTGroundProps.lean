@@ -41,11 +41,11 @@ namespace LExpr
 variable {T : LExprParams}
 
 /-- `e` with the annotation of every free variable dropped. -/
-@[expose] def eraseFvarTys : LExpr T.mono → LExpr T.mono
+@[expose] def eraseFvarTys : LExprM T → LExprM T
   | .const m c => .const m c
   | .op m o ty => .op m o ty
   | .bvar m i => .bvar m i
-  | .fvar m x _ => .fvar m x none
+  | .read m x _ => .read m x none
   | .abs m n ty e => .abs m n ty (eraseFvarTys e)
   | .quant m k n ty tr e => .quant m k n ty (eraseFvarTys tr) (eraseFvarTys e)
   | .app m f a => .app m (eraseFvarTys f) (eraseFvarTys a)
@@ -58,8 +58,8 @@ variable {T : LExprParams}
 
 /-- Every operator and binder of `e` is annotated with a type that has no type variable and no
 alias among `aliases` (`GroundAnnot`). -/
-@[expose] def AnnotsGround (aliases : List TypeAlias) : LExpr T.mono → Prop
-  | .const .. | .bvar .. | .fvar .. => True
+@[expose] def AnnotsGround (aliases : List TypeAlias) : LExprM T → Prop
+  | .const .. | .bvar .. | .read .. => True
   | .op _ _ ty => GroundAnnot aliases ty
   | .abs _ _ ty e => GroundAnnot aliases ty ∧ AnnotsGround aliases e
   | .quant _ _ _ ty tr e => GroundAnnot aliases ty ∧ AnnotsGround aliases tr ∧
@@ -70,23 +70,23 @@ alias among `aliases` (`GroundAnnot`). -/
 
 /-- Opening a bound variable keeps the annotations of operators and binders. -/
 private theorem AnnotsGround_varOpen {aliases : List TypeAlias} (k : Nat)
-    (x : IdentT LMonoTy T.IDMeta) (e : LExpr T.mono) (h : e.AnnotsGround aliases) :
+    (x : IdentT LMonoTy T.IDMeta) (e : LExprM T) (h : e.AnnotsGround aliases) :
     (LExpr.varOpen k x e).AnnotsGround aliases := by
   induction e generalizing k with
   | bvar m i =>
     simp only [LExpr.varOpen, LExpr.substK]
     split <;> trivial
-  | _ => simp_all [LExpr.varOpen, LExpr.substK, AnnotsGround]
+  | _ => simp_all [LExpr.varOpen, AnnotsGround]
 
 /-- Dropping free-variable annotations commutes with opening a bound variable. -/
 private theorem eraseFvarTys_varOpen (k : Nat) (x : T.Identifier) (t : LMonoTy)
-    (e : LExpr T.mono) :
+    (e : LExprM T) :
     (LExpr.varOpen k (x, some t) e).eraseFvarTys = LExpr.varOpen k (x, none) e.eraseFvarTys := by
   induction e generalizing k with
   | bvar m i =>
     simp only [LExpr.varOpen, LExpr.substK, eraseFvarTys]
     split <;> rfl
-  | _ => simp_all [LExpr.varOpen, LExpr.substK, eraseFvarTys]
+  | _ => simp_all [LExpr.varOpen, eraseFvarTys]
 
 /-- Closing a variable of a resolved expression, then dropping free-variable annotations, is
 dropping them, then closing the unannotated variable. -/
@@ -95,7 +95,7 @@ private theorem eraseFvarTys_unresolved_varCloseT [DecidableEq T.IDMeta] (k : Na
     (LExpr.unresolved (LExpr.varCloseT k x et)).eraseFvarTys =
       LExpr.varClose k (x, none) (LExpr.unresolved et).eraseFvarTys := by
   induction et generalizing k with
-  | fvar m y ty =>
+  | read m y ty =>
     simp only [LExpr.varCloseT]
     split <;> rename_i hxy <;>
       simp_all [LExpr.unresolved, eraseFvarTys, LExpr.varClose]
@@ -105,14 +105,14 @@ private theorem eraseFvarTys_unresolved_varCloseT [DecidableEq T.IDMeta] (k : Na
   | _ => simp_all [LExpr.varCloseT, LExpr.unresolved, eraseFvarTys, LExpr.varClose]
 
 /-- Dropping free-variable annotations keeps the variables. -/
-theorem getVars_eraseFvarTys (e : LExpr T.mono) :
+theorem getVars_eraseFvarTys (e : LExprM T) :
     LExpr.getVars e.eraseFvarTys = LExpr.getVars e := by
   induction e <;> simp only [eraseFvarTys, LExpr.getVars, *]
 
 /-- Closing the binder variable after opening with it gives back the expression with its
 free-variable annotations dropped, when the variable is not free in it. -/
 private theorem varClose_varOpen_eraseFvarTys [DecidableEq T.IDMeta] (k : Nat)
-    (x : T.Identifier) (e : LExpr T.mono) (hx : x ∉ LExpr.getVars e) :
+    (x : T.Identifier) (e : LExprM T) (hx : x ∉ LExpr.getVars e) :
     LExpr.varClose k (x, none) (LExpr.varOpen k (x, none) e.eraseFvarTys) = e.eraseFvarTys := by
   refine LExpr.varClose_of_varOpen fun hmem => hx ?_
   rw [← getVars_eraseFvarTys, getVars_eq_freeVars_idents]
@@ -200,7 +200,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- `resolveAux` keeps the ground annotations of its input, under every substitution that
 absorbs its final one. -/
 private theorem resolveAux_unresolved_eraseFvarTys (C : LContext T) (Env Env' : TEnv T.IDMeta)
-    (e : LExpr T.mono) (et : LExprT T.mono) (h_res : resolveAux C Env e = .ok (et, Env'))
+    (e : LExprM T) (et : LExprT T.mono) (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     e.AnnotsGround Env.context.aliases → ∀ S, Subst.absorbs S Env'.stateSubstInfo.subst →
       (unresolved (applySubstT et S)).eraseFvarTys = e.eraseFvarTys := by
@@ -286,7 +286,7 @@ private theorem resolveAux_unresolved_eraseFvarTys (C : LContext T) (Env Env' : 
     subst hty
     cases hτ
     have hS' : Subst.absorbs S substInfo.subst := hS
-    have hgv : ∀ g : LExpr T.mono, xv ∉ List.map (fun x => x.fst) g.freeVars →
+    have hgv : ∀ g : LExprM T, xv ∉ List.map (fun x => x.fst) g.freeVars →
         xv ∉ LExpr.getVars g := fun g h => by rw [getVars_eq_freeVars_idents]; exact h
     rw [unresolved_applySubstT_quant, LMonoTy.subst_absorbs S _ _ hS',
       LMonoTy.subst_ground S _ hv]
@@ -326,7 +326,7 @@ with a type that has no type variable and no alias of the context (`AnnotsGround
 `LExpr.resolve`, under every substitution that absorbs the resolver's final one, is `e` up to
 the annotations of its free variables. -/
 theorem resolve_unresolved_eraseFvarTys {C : LContext T} {Env Env' : TEnv T.IDMeta}
-    {e : LExpr T.mono} {et : LExprT T.mono}
+    {e : LExprM T} {et : LExprT T.mono}
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env)
     (h_fwf : FactorySigWF C.functions)

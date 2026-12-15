@@ -49,7 +49,7 @@ def chain (origin : Label) (lhs : List Core.Expression.Ident) (owner : TypeName)
     return test
 
 @[expose] def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : Array IRCmd) :
-    List IRCmd → TransferCmd Label Core.Expression → M Unit
+    List IRCmd → TransferCmd Label CortexExpression → M Unit
   | [], tr => addBlock label { cmds := pre.toList, transfer := tr }
   | c :: cs, tr =>
     match c with

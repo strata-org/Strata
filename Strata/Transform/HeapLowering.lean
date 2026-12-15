@@ -34,7 +34,7 @@ def defineFunc (prelude : List Decl) (f : String) (body : List Expr → Expr) : 
     | .func g md => if g.name.name == f then some (g, md) else none
     | _ => none with
   | some (g, md) =>
-    pure (.func { g with body := some (body (g.inputs.keys.map (.fvar heapLoc · none))) } md)
+    pure (.func { g with body := some (body (g.inputs.keys.map (.read heapLoc · none))) } md)
   | none => throw s!"the model's prelude declares no function {f}"
 
 /-- `prelude` with each declaration that `generated` declares replaced by `generated`'s. -/

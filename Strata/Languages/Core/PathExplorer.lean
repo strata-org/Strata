@@ -1123,7 +1123,7 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
 
 /-- The type annotation of a symbol, if `e` is an annotated free variable. -/
 def symType? : Expression.Expr → Option LMonoTy
-  | .fvar _ _ ty => ty
+  | .read _ _ ty => ty
   | _ => none
 
 /-- The state `nameJoinValues` threads through a join's merged values: the store, the

@@ -84,7 +84,7 @@ structure LocsMemNoneFacts (F : Factory CoreLParams) : Prop where
       (ce : ConcreteEval CoreLParams),
     F["Locs..bits!"]? = some (bitsFnShape xname battr ce) ∧
     ∀ (md : CoreExprMetadata) (oty : Option LMonoTy) (m₁ m₂ : CoreExprMetadata)
-      (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono),
+      (ann : Option LMonoTy) (arg : LExprM CoreLParams),
       ce md oty [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg
 
 /-! ## The law -/
@@ -96,7 +96,7 @@ structure LocsMemNoneFacts (F : Factory CoreLParams) : Prop where
     `TriggerGroup.addTrigger` (at `bool`), `TriggerGroup.empty` and `Triggers.empty`,
     and the outer quantifier carrying the no-trigger placeholder `bvar 0`.
     Expression metadata is a parameter: the semantics never reads it. -/
-def lawMemNone (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawMemNone (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "o" (some refTy) (.bvar md 0)
     (.quant md .all "k" (some fieldIdTy)
       -- trigger: Triggers.addGroup (TriggerGroup.addTrigger (Locs.mem (Locs.none) o k)
@@ -151,40 +151,42 @@ theorem locsMemNone_valid {F : Factory CoreLParams} (hF : LocsMemNoneFacts F)
   obtain ⟨n₁, n₂, n₃, n₄, n₅, hnone_get⟩ := hF.none_get
   obtain ⟨xname, battr, ce, hbits_get, hceval⟩ := hF.bits_get
   -- Typing of the generated `Locs.none` body, as literal derivations.
-  have t_nop : LExpr.HasTypeA (T := CoreLParams) []
+  have t_nop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.op n₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
       (.arrow bitsTy locsTy) := .op
-  have t_nc : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_nc : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.const n₅ (.boolConst false)) .bool := .const rfl
-  have t_nk : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_nk : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.abs n₄ "k" (some fieldIdTy) (.const n₅ (.boolConst false)))
       (.arrow fieldIdTy .bool) := .abs t_nc
-  have t_no : LExpr.HasTypeA (T := CoreLParams) []
+  have t_no : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.abs n₃ "o" (some refTy) (.abs n₄ "k" (some fieldIdTy) (.const n₅ (.boolConst false))))
       (.arrow refTy (.arrow fieldIdTy .bool)) := .abs t_nk
-  have t_noneBody : LExpr.HasTypeA (T := CoreLParams) []
+  have t_noneBody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app n₁ (.op n₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
         (.abs n₃ "o" (some refTy) (.abs n₄ "k" (some fieldIdTy)
           (.const n₅ (.boolConst false))))) locsTy := .app t_nop t_no
   -- Pin `Locs.none`: it denotes the constructor applied to the all-false function.
-  have hnone_mem : "Locs.none" ∈ F := Factory.getElem?_some_implies_mem hnone_get
+  have hnone_mem : "Locs.none" ∈ F := FactoryG.getElem?_some_implies_mem hnone_get
   have hnone_elem : F["Locs.none"]'hnone_mem = noneFn n₁ n₂ n₃ n₄ n₅ :=
-    Factory.getElem?_some_getElem hnone_get
+    FactoryG.getElem?_some_getElem hnone_get
   have h_none_ic := I.interpConsistent.1 "Locs.none" hnone_mem (noneBody n₁ n₂ n₃ n₄ n₅)
     (by rw [hnone_elem]; rfl)
   rw [hnone_elem] at h_none_ic
-  unfold LFunc.InterpConsistentBody at h_none_ic
+  unfold LFuncG.InterpConsistentBody at h_none_ic
   have h_none_eq : I.opInterp "Locs.none" (LMonoTy.substTyVars vt locsTy)
       = I.opInterp "$__heap.mkFootprint" (LMonoTy.substTyVars vt (.arrow bitsTy locsTy))
           (fun _ _ => false) := by
     have h := h_none_ic vt fvarVal t_noneBody .nil
     have h' : I.opInterp "Locs.none" (LMonoTy.substTyVars vt locsTy)
-        = LExpr.denote I.tcInterp I.opInterp (fvarVal.withArgs [] .nil) vt .nil
+        = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp (fvarVal.withArgs
+            [] .nil) vt .nil
             (.app n₁ (.op n₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
               (.abs n₃ "o" (some refTy) (.abs n₄ "k" (some fieldIdTy)
                 (.const n₅ (.boolConst false))))) locsTy t_noneBody := h
     rw [h', denote_app .nil t_nop t_no, denote_op]
-    have habs : LExpr.denote I.tcInterp I.opInterp (fvarVal.withArgs [] .nil) vt .nil
+    have habs : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
+        (fvarVal.withArgs [] .nil) vt .nil
         (.abs n₃ "o" (some refTy) (.abs n₄ "k" (some fieldIdTy)
           (.const n₅ (.boolConst false))))
         (.arrow refTy (.arrow fieldIdTy .bool)) t_no
@@ -201,27 +203,27 @@ theorem locsMemNone_valid {F : Factory CoreLParams} (hF : LocsMemNoneFacts F)
   have h_sel_eq := interp_bits_selector I hbits_get hceval md vt
   have h_not_eq := interp_boolNot I hF.not_get md vt
   -- Unfold the law and evaluate.
-  have t_memop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_memop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.arrow locsTy bitsTy) := .op
-  have t_noneop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_noneop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.op md ⟨"Locs.none", ()⟩ (some locsTy)) locsTy := .op
-  have t_c1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_c1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.op md ⟨"Locs.none", ()⟩ (some locsTy))) bitsTy := .app t_memop t_noneop
-  have t_c2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_c2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.op md ⟨"Locs.none", ()⟩ (some locsTy))) (.bvar md 1))
       (.arrow fieldIdTy .bool) := .app t_c1 (.bvar rfl)
-  have t_call : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_call : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.op md ⟨"Locs.none", ()⟩ (some locsTy))) (.bvar md 1)) (.bvar md 0))
       .bool := .app t_c2 (.bvar rfl)
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.op md ⟨"Locs.none", ()⟩ (some locsTy))) (.bvar md 1)) (.bvar md 0)))
       .bool := .app .op t_call
-  have t_trigger : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_trigger : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -239,7 +241,7 @@ theorem locsMemNone_valid {F : Factory CoreLParams} (hF : LocsMemNoneFacts F)
         (.op md ⟨"Triggers.empty", ()⟩ (some trsTy)))
       trsTy :=
     .app (.app .op (.app (.app .op (.app (.app (.app .op .op) (.bvar rfl)) (.bvar rfl))) .op)) .op
-  have t_inner : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_inner : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.quant md .all "k" (some fieldIdTy)
         (.app md
           (.app md
@@ -265,7 +267,8 @@ theorem locsMemNone_valid {F : Factory CoreLParams} (hF : LocsMemNoneFacts F)
   intro o
   apply denote_quant_all_true (.cons o .nil) t_body
   intro k
-  have h_call : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons k (.cons o .nil))
+  have h_call : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons k (.cons o .nil))
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.op md ⟨"Locs.none", ()⟩ (some locsTy))) (.bvar md 1)) (.bvar md 0))
       .bool t_call = false := by

@@ -2301,7 +2301,7 @@ procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     match ← (Strata.Core.verifyProgram p { Core.VerifyOptions.quiet with vcgen := m }
         (moreFns := moreFns)).toBaseIO with
@@ -2384,7 +2384,7 @@ built by hand, without them, still gives `moreFnsClash`'s `bad` a failure. -/
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     let options := { Core.VerifyOptions.quiet with vcgen := m }
     -- `passiveVCGenPhases` with its passive VC phase rebuilt by hand, which takes no
@@ -2588,7 +2588,7 @@ take another name. The names have spaces, which the parser rejects, so the proce
 built as an AST. Each block sets `y$u` to an arbitrary value, so `post` fails; were the
 renamed local read as the snapshot, `post` would hold. -/
 
-private def snapInt (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+private def snapInt (x : String) : Core.Expression.Expr := .read Core.coreLoc ⟨x, ()⟩ (some .int)
 
 /-- `{ var old y : int; y$u := old y; }` under the label `l`. -/
 private def snapshotBlock (l : String) : Core.Statement :=

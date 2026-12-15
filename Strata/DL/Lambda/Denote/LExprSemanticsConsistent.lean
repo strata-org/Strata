@@ -39,14 +39,14 @@ evaluation steps preserve denotation, type, and structural invariants.
 ### At one type-variable valuation, under weaker factory conditions
 The results above follow from versions that ask the environment to be consistent at the one
 type-variable valuation `vt` of the run (`Env.InterpConsistentAt`) and ask the factory
-conditions only where a step uses them (`Factory.StepWFOn`): concrete evaluators on arguments
-that satisfy the condition (`Factory.EvalOpsConsistentOn`, `Factory.EvalAnnotatedOn`), function
-bodies at the type substitutions inlining computes (`Factory.BodyOpsConsistentOn`), and inlined
+conditions only where a step uses them (`FactoryG.StepWFOn`): concrete evaluators on arguments
+that satisfy the condition (`FactoryG.EvalOpsConsistentOn`, `FactoryG.EvalAnnotatedOn`), function
+bodies at the type substitutions inlining computes (`FactoryG.BodyOpsConsistentOn`), and inlined
 bodies, whose parameters are replaced by the arguments, rather than bodies
-(`Factory.BodyInlineAnnotated`).
+(`FactoryG.BodyInlineAnnotated`).
 - `Step.denote_preservedAt`, `Step.OpsConsistent_preservedOn`, `Step.fvars_annotated_preservedOn`
 - `StepStar.type_preservedOn`, `StepStar.denote_preservedAt`
-- `eval_denote_soundAt` — `LExpr.eval` preserves denotation at `vt`; `Factory.EvalSoundWF` bundles
+- `eval_denote_soundAt` — `LExpr.eval` preserves denotation at `vt`; `FactoryG.EvalSoundWF` bundles
   its factory conditions
 -/
 
@@ -61,28 +61,28 @@ variable (vt : TyVarVal)
 /-- A free-variable valuation `fvarVal` is consistent with an environment `env`
 when every binding `env x = some e` that is well-typed at `ty` denotes to the
 same value as `fvarVal x (substTyVars vt ty)`. -/
-def Env.InterpConsistent (env : T.Identifier → Option (LExpr T.mono)) (fvarVal : FreeVarVal T tcInterp) : Prop :=
-  ∀ (vt : TyVarVal) (x : T.Identifier) (e : LExpr T.mono) (ty : LMonoTy),
+def Env.InterpConsistent (env : T.Identifier → Option (LExprM T)) (fvarVal : FreeVarVal T tcInterp) : Prop :=
+  ∀ (vt : TyVarVal) (x : T.Identifier) (e : LExprM T) (ty : LMonoTy),
     env x = some e →
     ∀ (h : LExpr.HasTypeA [] e ty),
       LExpr.denote tcInterp opInterp fvarVal vt .nil e ty h = fvarVal x (ty.substTyVars vt)
 
 /-- Bundled interpretation consistency assumptions.
-- `factory` : `Factory.InterpConsistent tcInterp opInterp F` — factory bodies/evals are interp-consistent
+- `factory` : `FactoryG.InterpConsistent tcInterp opInterp F` — factory bodies/evals are interp-consistent
 - `constr` : `ConstrInterpConsistent tcInterp opInterp F` — constructor interp consistency
 - `env` : `Env.InterpConsistent tcInterp opInterp env fvarVal` — env values denote as fvarVal
 -/
 structure InterpConsistent [DecidableEq T.IDMeta] (F : @Factory T)
     (env : Env T) where
-  factory : Factory.InterpConsistent tcInterp opInterp F
+  factory : FactoryG.InterpConsistent tcInterp opInterp F
   constr : ConstrInterpConsistent tcInterp opInterp F
   env : Env.InterpConsistent tcInterp opInterp env fvarVal
 
 /-- The free-variable valuation `fvarVal` is consistent with the environment `env` at the
 type-variable valuation `vt`: every binding `env x = some e` that is well-typed at `ty` denotes,
 under `vt`, the value `fvarVal` gives `x` at the sort `ty` denotes under `vt`. -/
-def Env.InterpConsistentAt (env : T.Identifier → Option (LExpr T.mono)) : Prop :=
-  ∀ (x : T.Identifier) (e : LExpr T.mono) (ty : LMonoTy),
+def Env.InterpConsistentAt (env : T.Identifier → Option (LExprM T)) : Prop :=
+  ∀ (x : T.Identifier) (e : LExprM T) (ty : LMonoTy),
     env x = some e →
     ∀ (h : LExpr.HasTypeA [] e ty),
       LExpr.denote tcInterp opInterp fvarVal vt .nil e ty h = fvarVal x (ty.substTyVars vt)
@@ -114,13 +114,13 @@ theorem InterpConsistent.restrict [DecidableEq T.IDMeta] {tcInterp : TyConstrInt
 
 /-- Every concrete evaluator of the factory returns an `OpsConsistent` result on arguments that
 are `OpsConsistent`. -/
-def Factory.EvalOpsConsistentOn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+def FactoryG.EvalOpsConsistentOn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   ∀ (f : String), (hf : f ∈ F) → ∀ ceval md opTy args result, (F[f]).concreteEval = some ceval →
     .some result = ceval md opTy args → (∀ a ∈ args, OpsConsistent F a) → OpsConsistent F result
 
 /-- Every concrete evaluator of the factory returns a result whose free variables are annotated
 by `tyMap` on arguments whose free variables are. -/
-def Factory.EvalAnnotatedOn [DecidableEq T.IDMeta] (F : @Factory T)
+def FactoryG.EvalAnnotatedOn [DecidableEq T.IDMeta] (F : @Factory T)
     (tyMap : Map T.Identifier LMonoTy) : Prop :=
   ∀ (f : String), (hf : f ∈ F) → ∀ ceval md opTy args result, (F[f]).concreteEval = some ceval →
     .some result = ceval md opTy args → (∀ a ∈ args, fvars_annotated_by tyMap a) →
@@ -128,16 +128,16 @@ def Factory.EvalAnnotatedOn [DecidableEq T.IDMeta] (F : @Factory T)
 
 /-- Every function body of the factory satisfies `OpsConsistent` after instantiation at every
 type substitution `computeTypeSubst` computes for a call, the substitutions inlining uses. -/
-def Factory.BodyOpsConsistentOn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+def FactoryG.BodyOpsConsistentOn [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   ∀ (f : String), (hf : f ∈ F) → ∀ body callee args S, (F[f]).body = some body →
     (F[f]).computeTypeSubst callee args = some S → OpsConsistent F (body.applyTypeSubst S)
 
 /-- Inlining a function body keeps free-variable annotations: the body, instantiated at any type
 substitution, with its parameters replaced by arguments whose free variables are annotated by
 `tyMap`, has its free variables annotated by `tyMap`. -/
-def Factory.BodyInlineAnnotated [DecidableEq T.IDMeta] (F : @Factory T)
+def FactoryG.BodyInlineAnnotated [DecidableEq T.IDMeta] (F : @Factory T)
     (tyMap : Map T.Identifier LMonoTy) : Prop :=
-  ∀ (f : String), (hf : f ∈ F) → ∀ body S (args : List (LExpr T.mono)),
+  ∀ (f : String), (hf : f ∈ F) → ∀ body S (args : List (LExprM T)),
     (F[f]).body = some body → args.length = (F[f]).inputs.length →
     (∀ a ∈ args, fvars_annotated_by tyMap a) →
     fvars_annotated_by tyMap
@@ -148,57 +148,57 @@ free-variable annotations at the type map `tyMap` (`StepStar.type_preservedOn`):
 and concrete evaluators are well typed, function bodies satisfy `OpsConsistent` at the type
 substitutions inlining uses, inlined bodies are annotated by `tyMap`, and concrete evaluators
 return `OpsConsistent` and annotated results on arguments that are. -/
-structure Factory.StepWFOn [DecidableEq T.IDMeta] (F : @Factory T)
+structure FactoryG.StepWFOn [DecidableEq T.IDMeta] (F : @Factory T)
     (tyMap : Map T.Identifier LMonoTy) : Prop where
-  wt : Factory.WellTyped F
-  evalWt : Factory.EvalWellTyped F
-  bodyOps : Factory.BodyOpsConsistentOn F
-  evalOps : Factory.EvalOpsConsistentOn F
-  bodyAnnot : Factory.BodyInlineAnnotated F tyMap
-  evalAnnot : Factory.EvalAnnotatedOn F tyMap
+  wt : FactoryG.WellTyped F
+  evalWt : FactoryG.EvalWellTyped F
+  bodyOps : FactoryG.BodyOpsConsistentOn F
+  evalOps : FactoryG.EvalOpsConsistentOn F
+  bodyAnnot : FactoryG.BodyInlineAnnotated F tyMap
+  evalAnnot : FactoryG.EvalAnnotatedOn F tyMap
 
 /-- The factory conditions under which `LExpr.eval` preserves denotation
 (`eval_denote_soundAt`): the factory and a type factory are well formed, and the conditions of
-`Factory.StepWFOn` hold at every type map. -/
-structure Factory.EvalSoundWFS [DecidableEq T.IDMeta] (F : @Factory T) : Prop where
-  wf : ∃ tf, Factory.WF F tf
-  step : ∀ tyMap, Factory.StepWFOn F tyMap
+`FactoryG.StepWFOn` hold at every type map. -/
+structure FactoryG.EvalSoundWFS [DecidableEq T.IDMeta] (F : @Factory T) : Prop where
+  wf : ∃ tf, FactoryG.WF F tf
+  step : ∀ tyMap, FactoryG.StepWFOn F tyMap
 
-/-- The factory conditions of `Factory.EvalSoundWFS`, under which `LExpr.eval` preserves
-denotation: the factory and a type factory are well formed (`Factory.WF`), function bodies and
-concrete evaluators preserve typing (`Factory.WellTyped`, `Factory.EvalWellTyped`), operator
+/-- The factory conditions of `FactoryG.EvalSoundWFS`, under which `LExpr.eval` preserves
+denotation: the factory and a type factory are well formed (`FactoryG.WF`), function bodies and
+concrete evaluators preserve typing (`FactoryG.WellTyped`, `FactoryG.EvalWellTyped`), operator
 annotations (`OpsConsistent`) and free-variable annotations (`fvars_annotated_by`), function
 bodies at the type substitutions inlining uses and once inlined, the evaluators on arguments that
 have them. -/
-public def Factory.EvalSoundWF [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
-  Factory.EvalSoundWFS F
+public def FactoryG.EvalSoundWF [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+  FactoryG.EvalSoundWFS F
 
-/-- `Factory.EvalOpsConsistent` implies its form on `OpsConsistent` arguments. -/
-theorem Factory.EvalOpsConsistent.on [DecidableEq T.IDMeta] {F : @Factory T}
-    (h : Factory.EvalOpsConsistent F) : Factory.EvalOpsConsistentOn F :=
+/-- `FactoryG.EvalOpsConsistent` implies its form on `OpsConsistent` arguments. -/
+theorem FactoryG.EvalOpsConsistent.on [DecidableEq T.IDMeta] {F : @Factory T}
+    (h : FactoryG.EvalOpsConsistent F) : FactoryG.EvalOpsConsistentOn F :=
   fun f hf ceval md opTy args result hc hr _ => h f hf ceval md opTy args result hc hr
 
-/-- `Factory.EvalAnnotated` implies its form on annotated arguments. -/
-theorem Factory.EvalAnnotated.on [DecidableEq T.IDMeta] {F : @Factory T}
-    {tyMap : Map T.Identifier LMonoTy} (h : Factory.EvalAnnotated F tyMap) :
-    Factory.EvalAnnotatedOn F tyMap :=
+/-- `FactoryG.EvalAnnotated` implies its form on annotated arguments. -/
+theorem FactoryG.EvalAnnotated.on [DecidableEq T.IDMeta] {F : @Factory T}
+    {tyMap : Map T.Identifier LMonoTy} (h : FactoryG.EvalAnnotated F tyMap) :
+    FactoryG.EvalAnnotatedOn F tyMap :=
   fun f hf ceval md opTy args result hc hr _ => h f hf ceval md opTy args result hc hr
 
-/-- `Factory.BodyOpsConsistent` implies its form at the substitutions inlining uses. -/
-theorem Factory.BodyOpsConsistent.on [DecidableEq T.IDMeta] {F : @Factory T}
-    (h : Factory.BodyOpsConsistent F) : Factory.BodyOpsConsistentOn F :=
+/-- `FactoryG.BodyOpsConsistent` implies its form at the substitutions inlining uses. -/
+theorem FactoryG.BodyOpsConsistent.on [DecidableEq T.IDMeta] {F : @Factory T}
+    (h : FactoryG.BodyOpsConsistent F) : FactoryG.BodyOpsConsistentOn F :=
   fun f hf body _ _ S hb _ => h f hf body S hb
 
 /-- Bodies annotated by `tyMap` stay annotated once inlined with annotated arguments. -/
-theorem Factory.BodyAnnotated.inline [DecidableEq T.IDMeta] {F : @Factory T}
-    {tyMap : Map T.Identifier LMonoTy} (h : Factory.BodyAnnotated F tyMap) :
-    Factory.BodyInlineAnnotated F tyMap :=
+theorem FactoryG.BodyAnnotated.inline [DecidableEq T.IDMeta] {F : @Factory T}
+    {tyMap : Map T.Identifier LMonoTy} (h : FactoryG.BodyAnnotated F tyMap) :
+    FactoryG.BodyInlineAnnotated F tyMap :=
   fun f hf body S _ hb _ hargs => fvars_annotated_by_substFvarsLifting (h f hf body S hb)
     fun _ v hv => hargs v (List.of_mem_zip (Map.find?_mem _ _ _ hv)).2
 
-/-- `Factory.StepWF` implies `Factory.StepWFOn`. -/
-theorem Factory.StepWF.toOn [DecidableEq T.IDMeta] {F : @Factory T}
-    {tyMap : Map T.Identifier LMonoTy} (h : Factory.StepWF F tyMap) : Factory.StepWFOn F tyMap :=
+/-- `FactoryG.StepWF` implies `FactoryG.StepWFOn`. -/
+theorem FactoryG.StepWF.toOn [DecidableEq T.IDMeta] {F : @Factory T}
+    {tyMap : Map T.Identifier LMonoTy} (h : FactoryG.StepWF F tyMap) : FactoryG.StepWFOn F tyMap :=
   ⟨h.wt, h.evalWt, h.bodyOps.on, h.evalOps.on, h.bodyAnnot.inline, h.evalAnnot.on⟩
 
 /-! ### State substitution and denotation -/
@@ -211,12 +211,12 @@ omit [Inhabited T.mono.base.IDMeta] in
 weakened to any binder context `Δ`. -/
 private theorem state_map_forall₂_hasTypeA
     {Δ : List LMonoTy}
-    (entries : List (T.Identifier × LExpr T.mono))
-    {env : T.Identifier → Option (LExpr T.mono)}
-    (h_in_env : ∀ (k : T.Identifier) (v : LExpr T.mono),
+    (entries : List (T.Identifier × LExprM T))
+    {env : T.Identifier → Option (LExprM T)}
+    (h_in_env : ∀ (k : T.Identifier) (v : LExprM T),
       (k, v) ∈ entries → env k = some v)
     (hEnvTy : Env.Typed env)
-    (hEnvLC : ∀ (x : T.Identifier) (v : LExpr T.mono),
+    (hEnvLC : ∀ (x : T.Identifier) (v : LExprM T),
       env x = some v → LExpr.lcAt 0 v = true)
     : List.Rel₂ (LExpr.HasTypeA Δ) (entries.map Prod.snd)
         (entries.map (fun (k, _) =>
@@ -242,10 +242,10 @@ omit [Inhabited T.mono.base.IDMeta] in
 /-- If every key in `ks` is in `env`, and every env value has a type in `envTys`,
 then the annotation map derived from `ks` and `envTys` is a sub-annotation of `envTys`. -/
 private theorem fvars_annotated_by_keySet
-    (ks : List (T.Identifier × LExpr T.mono))
-    {env : T.Identifier → Option (LExpr T.mono)}
-    (e : LExpr T.mono)
-    (h_in_env : ∀ (k : T.Identifier) (v : LExpr T.mono),
+    (ks : List (T.Identifier × LExprM T))
+    {env : T.Identifier → Option (LExprM T)}
+    (e : LExprM T)
+    (h_in_env : ∀ (k : T.Identifier) (v : LExprM T),
       (k, v) ∈ ks → env k = some v)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e)
@@ -285,52 +285,61 @@ private theorem fvars_annotated_by_keySet
 omit [Inhabited T.mono.base.IDMeta] in
 /-- Substituting free variables from an environment preserves typing. -/
 private theorem substFvarsFromEnv_type_preserved
-    {env : Env T} {e : LExpr T.mono} {τ : LMonoTy} {Δ : List LMonoTy}
+    {env : Env T} {e : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy}
     (h : LExpr.HasTypeA Δ e τ)
-    (hEnvLC : ∀ (x : T.Identifier) (v : LExpr T.mono), env x = some v → LExpr.lcAt 0 v = true)
+    (hEnvLC : ∀ (x : T.Identifier) (v : LExprM T), env x = some v → LExpr.lcAt 0 v = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e)
     : LExpr.HasTypeA Δ (LExpr.substFvarsFromEnv env e) τ := by
   induction e generalizing τ Δ with
-  | const => exact h
-  | op => exact h
-  | bvar => exact h
-  | fvar m name ty =>
-    simp only [LExpr.substFvarsFromEnv]
+  | const => rw [LExpr.substFvarsFromEnv_const]; exact h
+  | op => rw [LExpr.substFvarsFromEnv_op]; exact h
+  | bvar => rw [LExpr.substFvarsFromEnv_bvar]; exact h
+  | read m name ty =>
+    simp only [LExpr.substFvarsFromEnv_read_identifier]
     cases henv : env name with
     | none => exact h
     | some v =>
       cases h with
-      | fvar =>
+      | read =>
         obtain ⟨ty', h_ty'⟩ := hEnvTy.cover name v henv
         have h_annot_eq : τ = ty' := hAnnot ty' h_ty'
         rw [h_annot_eq]
         exact HasTypeA_replaceMetadata1 m
           (HasTypeA_weaken (hEnvTy.wt name v ty' henv h_ty') (hEnvLC name v henv))
   | abs m nm aty body ih =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_abs]
     cases h with
     | abs h_body => exact .abs (ih h_body hAnnot)
   | quant m qk nm qty tr body ih_tr ih_body =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_quant]
     cases h with
     | quant h_tr h_body =>
       exact .quant (ih_tr h_tr hAnnot.1) (ih_body h_body hAnnot.2)
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_app]
     cases h with
     | app h_fn h_arg =>
       exact .app (ih_fn h_fn hAnnot.1) (ih_arg h_arg hAnnot.2)
   | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_ite]
     cases h with
     | ite h_c h_t h_f =>
       exact .ite (ihc h_c hAnnot.1) (iht h_t hAnnot.2.1) (ihf h_f hAnnot.2.2)
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_eq]
     cases h with
     | eq h1 h2 =>
       exact .eq (ih1 h1 hAnnot.1) (ih2 h2 hAnnot.2)
+
+omit [Inhabited T.mono.base.IDMeta] [DecidableEq T.IDMeta] in
+/-- Denotations of equal expressions at one type are equal. -/
+private theorem denote_congr_expr {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy} (he : e₁ = e₂) (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (h₂ : LExpr.HasTypeA Δ e₂ τ) :
+    LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₁ τ h₁ =
+      LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₂ τ h₂ := by
+  subst he; rfl
 
 omit [Inhabited T.mono.base.IDMeta] in
 /-- Substituting free variables from an environment preserves denotation.
@@ -341,12 +350,12 @@ Requires that the environment is:
 - well-typed (`hEnvTy`): env values are well-typed at the types given by `hEnvTy.tyMap`,
 - annotated (`hAnnot`): fvar annotations in `e` match `hEnvTy.tyMap`. -/
 private theorem substFvarsFromEnv_denote_preservedAt
-    {env : Env T} {e : LExpr T.mono} {τ : LMonoTy}
+    {env : Env T} {e : LExprM T} {τ : LMonoTy}
     {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
     (h₁ : LExpr.HasTypeA Δ e τ)
     (h₂ : LExpr.HasTypeA Δ (LExpr.substFvarsFromEnv env e) τ)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
-    (hEnvLC : ∀ (x : T.Identifier) (v : LExpr T.mono),
+    (hEnvLC : ∀ (x : T.Identifier) (v : LExprM T),
       env x = some v → LExpr.lcAt 0 v = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e)
@@ -354,16 +363,17 @@ private theorem substFvarsFromEnv_denote_preservedAt
       LExpr.denote tcInterp opInterp fvarVal vt bvarVal
         (LExpr.substFvarsFromEnv env e) τ h₂ := by
   induction e generalizing τ Δ bvarVal with
-  | const => rfl
-  | op => rfl
-  | bvar => rfl
-  | fvar m name ty =>
+  | const => exact denote_congr_expr (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) (he := (LExpr.substFvarsFromEnv_const _ _ _).symm) _ _
+  | op => exact denote_congr_expr (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) (he := (LExpr.substFvarsFromEnv_op _ _ _ _).symm) _ _
+  | bvar => exact denote_congr_expr (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) (he := (LExpr.substFvarsFromEnv_bvar _ _ _).symm) _ _
+  | read m name ty =>
     cases h₁ with
-    | fvar =>
-      simp only [LExpr.substFvarsFromEnv] at h₂
+    | read =>
+      simp only [LExpr.substFvarsFromEnv_read_identifier] at h₂
       split at h₂
       · rename_i v henv
-        simp only [LExpr.substFvarsFromEnv, henv, LExpr.denote]
+        simp only [LExpr.substFvarsFromEnv_read_identifier, henv]
+        rw [denote_fvar]
         have ⟨ty', h_ty'⟩ := hEnvTy.cover name v henv
         have h_annot_eq : τ = ty' := hAnnot ty' h_ty'
         subst h_annot_eq
@@ -373,9 +383,9 @@ private theorem substFvarsFromEnv_denote_preservedAt
         exact denote_irrel_of_lcAt tcInterp opInterp fvarVal vt h_lc h_wt
           (HasTypeA_of_replaceMetadata1 m h₂) .nil bvarVal
       · rename_i henv
-        simp only [LExpr.substFvarsFromEnv, henv]
+        simp only [LExpr.substFvarsFromEnv_read_identifier, henv]
   | abs m nm aty body ih =>
-    simp only [LExpr.substFvarsFromEnv] at h₂ ⊢
+    simp only [LExpr.substFvarsFromEnv_abs] at h₂ ⊢
     cases h₁ with
     | abs h_body =>
       cases h₂ with
@@ -384,7 +394,7 @@ private theorem substFvarsFromEnv_denote_preservedAt
         funext v
         exact ih h_body h_subst_body hAnnot
   | quant m qk nm qty tr body ih_tr ih_body =>
-    simp only [LExpr.substFvarsFromEnv] at h₂ ⊢
+    simp only [LExpr.substFvarsFromEnv_quant] at h₂ ⊢
     cases h₁ with
     | quant h_tr h_body =>
       cases h₂ with
@@ -392,7 +402,7 @@ private theorem substFvarsFromEnv_denote_preservedAt
         exact denote_quant_congr h_body h_subst_body _ _ fun v =>
           ih_body h_body h_subst_body hAnnot.2
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsFromEnv] at h₂ ⊢
+    simp only [LExpr.substFvarsFromEnv_app] at h₂ ⊢
     cases h₁ with
     | app h_fn h_arg =>
       cases h₂ with
@@ -407,7 +417,7 @@ private theorem substFvarsFromEnv_denote_preservedAt
             denote_app bvarVal h_fn' h_arg']
         rw [ih_fn h_fn h_fn' hAnnot.1, ih_arg h_arg h_arg' hAnnot.2]
   | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv] at h₂ ⊢
+    simp only [LExpr.substFvarsFromEnv_ite] at h₂ ⊢
     cases h₁ with
     | ite h_c h_t h_f =>
       cases h₂ with
@@ -419,7 +429,7 @@ private theorem substFvarsFromEnv_denote_preservedAt
             denote_ite bvarVal h_c' h_t' h_f',
             ihc_eq, iht_eq, ihf_eq]
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv] at h₂ ⊢
+    simp only [LExpr.substFvarsFromEnv_eq] at h₂ ⊢
     cases h₁ with
     | eq h_1 h_2 =>
       cases h₂ with
@@ -449,12 +459,12 @@ Requires that the environment is:
 - well-typed (`hEnvTy`): env values are well-typed at the types given by `hEnvTy.tyMap`,
 - annotated (`hAnnot`): fvar annotations in `e` match `hEnvTy.tyMap`. -/
 private theorem substFvarsFromEnv_denote_preserved
-    {env : Env T} {e : LExpr T.mono} {τ : LMonoTy}
+    {env : Env T} {e : LExprM T} {τ : LMonoTy}
     {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
     (h₁ : LExpr.HasTypeA Δ e τ)
     (h₂ : LExpr.HasTypeA Δ (LExpr.substFvarsFromEnv env e) τ)
     (hEnv : Env.InterpConsistent tcInterp opInterp env fvarVal)
-    (hEnvLC : ∀ (x : T.Identifier) (v : LExpr T.mono),
+    (hEnvLC : ∀ (x : T.Identifier) (v : LExprM T),
       env x = some v → LExpr.lcAt 0 v = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e)
@@ -485,20 +495,20 @@ Assumptions:
 - `hAnnot`: free variable annotations in `e₁` match `hEnvTy.tyMap`. -/
 theorem Step.denote_preservedAt
     {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
-    (hF : Factory.InterpConsistent tcInterp opInterp F)
-    (hFwt : Factory.WellTyped F)
+    (hF : FactoryG.InterpConsistent tcInterp opInterp F)
+    (hFwt : FactoryG.WellTyped F)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
     (hOps : OpsConsistent F e₁)
     (hOps₂ : OpsConsistent F e₂)
     (hFwf : FactoryWF F)
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     (htfwf : TypeFactoryWF tf)
-    (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
@@ -506,9 +516,8 @@ theorem Step.denote_preservedAt
   induction hstep generalizing τ with
   | expand_fvar x e henv =>
     cases h₁ with
-    | fvar =>
-      simp only [LExpr.denote]
-      rw [denote_replaceMetadata1]
+    | read =>
+      rw [denote_fvar, denote_replaceMetadata1]
       exact (hEnv x _ _ henv (HasTypeA_of_replaceMetadata1 _ h₂)).symm
   | beta e1 v2 eres heq =>
     subst heq
@@ -548,14 +557,14 @@ theorem Step.denote_preservedAt
     | ite h_c h_t h_e =>
       rw [denote_ite .nil h_c h_t h_e]
       have hc: LExpr.denote tcInterp opInterp fvarVal vt .nil
-          (.const _ (.boolConst true)) .bool h_c = true := by rfl
+          (.const _ (.boolConst true)) .bool h_c = true := denote_boolConst _ _ _ _ _ _
       rw [hc]; rfl
   | ite_reduce_else ethen eelse =>
     cases h₁ with
     | ite h_c h_t h_e =>
       rw [denote_ite .nil h_c h_t h_e]
       have hc : LExpr.denote tcInterp opInterp fvarVal vt .nil
-          (.const _ (.boolConst false)) .bool h_c = false := by rfl
+          (.const _ (.boolConst false)) .bool h_c = false := denote_boolConst _ _ _ _ _ _
       rw [hc]; rfl
   | ite_reduce_cond econd econd' ethen eelse hstep' ih =>
     cases h₁ with
@@ -587,14 +596,14 @@ theorem Step.denote_preservedAt
       rw [denote_eq_true .nil h_1 h_2 _
           (eql_true_implies_denote_eq tcInterp opInterp fvarVal vt h_1 h_2
             hOps.1 hOps.2 hFwf hcwf heql)]
-      rfl
+      exact (denote_boolConst _ _ _ _ _ _).symm
   | eq_reduce_false e1 e2 heql =>
     cases h₁ with
     | eq h_1 h_2 =>
       rw [denote_eq_false .nil h_1 h_2 _
           (eql_false_implies_denote_ne tcInterp opInterp fvarVal vt h_1 h_2
             hOps.1 hOps.2 hFwf hcwf htfwf heql hConstrIC)]
-      rfl
+      exact (denote_boolConst _ _ _ _ _ _).symm
   | eq_reduce_lhs e1 e1' e2 hstep' ih =>
     cases h₁ with
     | eq h_1 h_2 =>
@@ -659,7 +668,7 @@ theorem Step.denote_preservedAt
     -- Step 2: Extract from OpsConsistent
     obtain ⟨tySubst', htySubst', h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
     rw [h_callee_eq] at htySubst htySubst'
-    have htySubst'_ct := LFunc.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
+    have htySubst'_ct := LFuncG.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
     have h_tySubst_eq : tySubst' = tySubst := Option.some.inj (htySubst'_ct.symm.trans htySubst)
     subst h_tySubst_eq
     have h_ty_op_val := h_ty_op_eq m name ty_op h_callee_eq
@@ -669,7 +678,7 @@ theorem Step.denote_preservedAt
     rw [hty_op] at h_ty_op_val
     have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst')).length := by
       simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)).trans (List.length_map _).symm
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
     have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
     -- Step 4: Define vt'
     let vt' : TyVarVal := fun x => match tySubst'.find? x with
@@ -680,11 +689,11 @@ theorem Step.denote_preservedAt
       rw [h_argTys_eq]; simp only [List.map_map (l := fn.inputs)]
       exact List.map_congr_left fun x _ => substTyVars_subst vt tySubst' x.snd
     -- Step 7: Factory consistency
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
     rw [h_callee_eq] at h_callee_op; cases h_callee_op
     -- h_get : F[name.name]? = some fn
-    have h_fn_mem_str : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have h_body_wt := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).1
     have h_annot := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).2
     have h_icb := h_fn_eq ▸ hF.1 name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)
@@ -692,7 +701,7 @@ theorem Step.denote_preservedAt
     let da := denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args
     have h_icb_inst := h_icb vt' fvarVal h_body_wt (HList.cast (h_fn_eq ▸ h_sorts_eq) da)
     -- Step 8: Connect the two applyArgs calls
-    have h_fn_name : fn.name.name = name.name := Factory.getElem?_name h_get
+    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
     let inputSorts_vt' := bindings_vt'.map Prod.snd
     let fullSort_vt' := LSort.mkArrow (LMonoTy.substTyVars vt' fn.output) inputSorts_vt'
     have h_sort_connect : LMonoTy.substTyVars vt ty_op = fullSort_vt' := by
@@ -745,7 +754,7 @@ theorem Step.denote_preservedAt
     subst h_τ_eq heq
     simp only [cast_eq]
     -- Part C: use substFvarsLifting_denote
-    have h_arity := Factory.callOfLFunc_arity hcall
+    have h_arity := FactoryG.callOfLFunc_arity hcall
     have h_keys_len : fn.inputs.keys.length = args.length := by
       rw [ListMap.keys_eq_map_fst]; exact (List.length_map _).trans h_arity.symm
     have h_zip_fst : (fn.inputs.keys.zip args).map Prod.fst = fn.inputs.keys :=
@@ -794,13 +803,13 @@ theorem Step.denote_preservedAt
     rw [hty_op] at h_ty_op_val
     have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst)).length := by
       simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)).trans (List.length_map _).symm
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
     have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
-    -- Step 4: Get InterpConsistentEval from Factory.InterpConsistent
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+    -- Step 4: Get InterpConsistentEval from FactoryG.InterpConsistent
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
     rw [h_callee_eq] at h_callee_op; cases h_callee_op
-    have h_fn_mem_str : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have h_ice := h_fn_eq ▸ hF.2 name.name h_fn_mem_str denotefn (h_fn_eq ▸ heval)
     -- Step 5: Instantiate InterpConsistentEval
     subst h_τ_eq h_argTys_eq
@@ -810,7 +819,7 @@ theorem Step.denote_preservedAt
       (fun a ha => (OpsConsistent_callOfLFunc_args hOps hcall a ha).ctorsIn)
       hOps₂.ctorsIn h_args h₂
     -- Step 6-7: Connect and conclude
-    have h_fn_name : fn.name.name = name.name := Factory.getElem?_name h_get
+    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
     rw [h_denote_e, h_ice_inst, h_fn_name]
     congr 1
     subst hty_op
@@ -836,20 +845,20 @@ Assumptions:
 - `hAnnot`: free variable annotations in `e₁` match `hEnvTy.tyMap`. -/
 theorem Step.denote_preserved
     {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
-    (hF : Factory.InterpConsistent tcInterp opInterp F)
-    (hFwt : Factory.WellTyped F)
+    (hF : FactoryG.InterpConsistent tcInterp opInterp F)
+    (hFwt : FactoryG.WellTyped F)
     (hEnv : Env.InterpConsistent tcInterp opInterp env fvarVal)
     (hOps : OpsConsistent F e₁)
     (hOps₂ : OpsConsistent F e₂)
     (hFwf : FactoryWF F)
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     (htfwf : TypeFactoryWF tf)
-    (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
@@ -866,26 +875,26 @@ well-typed at the instantiated output type (`hFeval`). The expression is `OpsCon
 (`hEnvTy`), and the free-variable annotations of the expression agree with that map (`hAnnot`). -/
 theorem Step.type_preservedWith
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
-    (hFwt : Factory.WellTyped F)
+    (hFwt : FactoryG.WellTyped F)
     (hFeval : ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
-      ∀ (md : T.Metadata) (args : List (LExpr T.mono)) (result : LExpr T.mono) (tySubst : Subst),
+      ∀ (md : T.Metadata) (args : List (LExprM T)) (result : LExprM T) (tySubst : Subst),
         ceval md (some ((F[f]).instTy tySubst)) args = some result →
         (∀ a ∈ args, OpsConsistent F a) →
         List.Rel₂ (LExpr.HasTypeA []) args
           ((F[f]).inputs.map Prod.snd |>.map (LMonoTy.subst tySubst)) →
         LExpr.HasTypeA [] result (LMonoTy.subst tySubst (F[f]).output))
     (hOps : OpsConsistent F e₁)
-    (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
     : LExpr.HasTypeA [] e₂ τ := by
   induction hstep generalizing τ with
   | expand_fvar x e henv =>
     cases h₁ with
-    | fvar =>
+    | read =>
       have ⟨ty, hty⟩ := hEnvTy.cover x e henv
       have hty_eq : τ = ty := hAnnot ty hty
       subst hty_eq
@@ -954,7 +963,7 @@ theorem Step.type_preservedWith
     -- Get tySubst' from OpsConsistent, then unify with tySubst
     obtain ⟨tySubst', htySubst', h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
     have h_ts_eq : tySubst' = tySubst := by
-      have h_ct := LFunc.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
+      have h_ct := LFuncG.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
       rw [h_ct] at htysubst; cases htysubst; rfl
     subst h_ts_eq
     -- Get argTys and callee info from typing
@@ -966,14 +975,14 @@ theorem Step.type_preservedWith
     rw [hty_op] at h_ty_op_val
     have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst')).length := by
       simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)).trans (List.length_map _).symm
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
     have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
     subst h_τ_eq h_argTys_eq
-    -- Get body typing from Factory.WellTyped
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+    -- Get body typing from FactoryG.WellTyped
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
     rw [h_callee_eq] at h_callee_op; cases h_callee_op
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have ⟨h_body_wt, h_body_annot⟩ := h_fn_eq ▸ hFwt name.name h_fn_mem fnbody (h_fn_eq ▸ hbody)
     -- applyTypeSubst preserves typing
     have h_applyTypeSubst_wt : LExpr.HasTypeA [] (fnbody.applyTypeSubst tySubst') (LMonoTy.subst tySubst' fn.output) :=
@@ -987,7 +996,7 @@ theorem Step.type_preservedWith
       | cons h t ih => simp [ih]
     rw [h_map_eq] at h_annot_subst
     -- Connect bindings structure
-    have h_arity := Factory.callOfLFunc_arity hcall
+    have h_arity := FactoryG.callOfLFunc_arity hcall
     have h_keys_len : fn.inputs.keys.length = args.length := by
       rw [ListMap.keys_eq_map_fst]; exact (List.length_map _).trans h_arity.symm
     have h_zip_fst : (fn.inputs.keys.zip args).map Prod.fst = fn.inputs.keys :=
@@ -1018,14 +1027,14 @@ theorem Step.type_preservedWith
     rw [hty_op] at h_ty_op_val
     have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst)).length := by
       simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)).trans (List.length_map _).symm
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
     have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
     subst h_τ_eq h_argTys_eq
     -- Get fn membership
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
     rw [h_callee_eq] at h_callee_op; cases h_callee_op
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     rw [h_callee_eq, hty_op] at hresult
     subst h_fn_eq
     exact hFeval name.name h_fn_mem denotefn heval _ args e' tySubst hresult.symm
@@ -1061,13 +1070,13 @@ Assumptions:
 - `hAnnot`: free variable annotations in `e₁` match `hEnvTy.tyMap`. -/
 theorem Step.type_preserved
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
-    (hFwt : Factory.WellTyped F)
-    (hFeval : Factory.EvalWellTyped F)
+    (hFwt : FactoryG.WellTyped F)
+    (hFeval : FactoryG.EvalWellTyped F)
     (hOps : OpsConsistent F e₁)
-    (hEnvLC : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
     : LExpr.HasTypeA [] e₂ τ :=
@@ -1080,35 +1089,37 @@ omit [Inhabited T.mono.base.IDMeta] [DecidableEq T.IDMeta] in
 /-- `substFvarsFromEnv` preserves `fvars_annotated_by`, provided all environment
 values satisfy `fvars_annotated_by`. -/
 private theorem substFvarsFromEnv_fvars_annotated [DecidableEq T.IDMeta]
-    {e : LExpr T.mono}
+    {e : LExprM T}
     {env : Env T} {tyMap : Map T.Identifier LMonoTy}
     (h : fvars_annotated_by tyMap e)
-    (hEnvAnnot : ∀ (x : T.Identifier) (v : LExpr T.mono), env x = some v → fvars_annotated_by tyMap v)
+    (hEnvAnnot : ∀ (x : T.Identifier) (v : LExprM T), env x = some v → fvars_annotated_by tyMap v)
     : fvars_annotated_by tyMap (LExpr.substFvarsFromEnv env e) := by
   induction e with
-  | const | bvar | op => exact h
-  | fvar m name ty =>
-    simp only [LExpr.substFvarsFromEnv]
+  | const m c => rw [LExpr.substFvarsFromEnv_const]; exact h
+  | bvar m i => rw [LExpr.substFvarsFromEnv_bvar]; exact h
+  | op m o ty => rw [LExpr.substFvarsFromEnv_op]; exact h
+  | read m name ty =>
+    simp only [LExpr.substFvarsFromEnv_read_identifier]
     cases henv : env name with
     | none => exact h
     | some v => exact fvars_annotated_by_replaceMetadata1 m (hEnvAnnot name v henv)
   | abs m nm ty body ih =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_abs]
     exact ih h
   | quant m qk nm ty tr body ih_tr ih_body =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_quant]
     simp only [fvars_annotated_by] at h ⊢
     exact ⟨ih_tr h.1, ih_body h.2⟩
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_app]
     simp only [fvars_annotated_by] at h ⊢
     exact ⟨ih_fn h.1, ih_arg h.2⟩
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_eq]
     simp only [fvars_annotated_by] at h ⊢
     exact ⟨ih1 h.1, ih2 h.2⟩
   | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_ite]
     simp only [fvars_annotated_by] at h ⊢
     exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
 
@@ -1116,47 +1127,49 @@ omit [Inhabited T.mono.base.IDMeta] [DecidableEq T.IDMeta] in
 /-- `substFvarsFromEnv` preserves `OpsConsistent`, provided all environment
 values satisfy `OpsConsistent`. -/
 private theorem substFvarsFromEnv_OpsConsistent
-    {F : @Factory T} {e : LExpr T.mono}
+    {F : @Factory T} {e : LExprM T}
     {env : Env T}
     (hOps : OpsConsistent F e)
-    (hEnvOps : ∀ (x : T.Identifier) (v : LExpr T.mono), env x = some v → OpsConsistent F v)
+    (hEnvOps : ∀ (x : T.Identifier) (v : LExprM T), env x = some v → OpsConsistent F v)
     : OpsConsistent F (LExpr.substFvarsFromEnv env e) := by
   induction e with
-  | const | bvar | op => exact hOps
-  | fvar m name ty =>
-    simp only [LExpr.substFvarsFromEnv]
+  | const m c => rw [LExpr.substFvarsFromEnv_const]; exact hOps
+  | bvar m i => rw [LExpr.substFvarsFromEnv_bvar]; exact hOps
+  | op m o ty => rw [LExpr.substFvarsFromEnv_op]; exact hOps
+  | read m name ty =>
+    simp only [LExpr.substFvarsFromEnv_read_identifier]
     cases henv : env name with
     | none => exact hOps
     | some v => exact OpsConsistent_replaceMetadata1 m (hEnvOps name v henv)
   | abs m nm ty body ih =>
-    simp only [LExpr.substFvarsFromEnv, OpsConsistent]
+    simp only [LExpr.substFvarsFromEnv_abs, OpsConsistent]
     exact ih hOps
   | quant m qk nm ty tr body ih_tr ih_body =>
-    simp only [LExpr.substFvarsFromEnv, OpsConsistent]
+    simp only [LExpr.substFvarsFromEnv_quant, OpsConsistent]
     exact ⟨ih_tr hOps.1, ih_body hOps.2⟩
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsFromEnv, OpsConsistent]
+    simp only [LExpr.substFvarsFromEnv_app, OpsConsistent]
     exact ⟨ih_fn hOps.1, ih_arg hOps.2⟩
   | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv, OpsConsistent]
+    simp only [LExpr.substFvarsFromEnv_ite, OpsConsistent]
     exact ⟨ihc hOps.1, iht hOps.2.1, ihf hOps.2.2⟩
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv, OpsConsistent]
+    simp only [LExpr.substFvarsFromEnv_eq, OpsConsistent]
     exact ⟨ih1 hOps.1, ih2 hOps.2⟩
 
 /-- A single step preserves `OpsConsistent`, when function bodies are `OpsConsistent` at the
-type substitutions inlining computes (`Factory.BodyOpsConsistentOn`) and every evaluation of a
+type substitutions inlining computes (`FactoryG.BodyOpsConsistentOn`) and every evaluation of a
 call the step rule `eval_fn` performs keeps `OpsConsistent` (`hFEvalOps`): for an
 `OpsConsistent` call `e` of `fn` with callee `callee` and arguments `args`, a result `e'` of
 `fn`'s concrete evaluator at `callee`'s operator type is `OpsConsistent`. -/
 theorem Step.OpsConsistent_preservedWith
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono}
+    {e₁ e₂ : LExprM T}
     (hstep : Step F env e₁ e₂)
     (hOps : OpsConsistent F e₁)
-    (hEnvOps : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → OpsConsistent F e)
-    (hFBodyOps : Factory.BodyOpsConsistentOn F)
-    (hFEvalOps : ∀ (e callee e' : LExpr T.mono) args fn ceval (md : T.Metadata),
+    (hEnvOps : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → OpsConsistent F e)
+    (hFBodyOps : FactoryG.BodyOpsConsistentOn F)
+    (hFEvalOps : ∀ (e callee e' : LExprM T) args fn ceval (md : T.Metadata),
       F.callOfLFunc e = some (callee, args, fn) → fn.concreteEval = some ceval →
       some e' = ceval md callee.opTy? args → OpsConsistent F e → OpsConsistent F e')
     : OpsConsistent F e₂ := by
@@ -1191,9 +1204,9 @@ theorem Step.OpsConsistent_preservedWith
   | expand_fn e callee fnbody new_body args fn tySubst hcall hbody htysubst heq =>
     subst heq
     -- Get fn membership and name
-    obtain ⟨md, name, ty_callee, h_callee_op, h_get⟩ := Factory.callOfLFunc_getElem? hcall
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    obtain ⟨md, name, ty_callee, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+    have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     -- Body satisfies OpsConsistent after applyTypeSubst
     have h_body_eq : (F[name.name]).body = some fnbody := by rw [h_fn_eq]; exact hbody
     have h_body_ops : OpsConsistent F (fnbody.applyTypeSubst tySubst) :=
@@ -1219,50 +1232,50 @@ theorem Step.OpsConsistent_preservedWith
     exact ⟨substFvarsFromEnv_OpsConsistent hOps.1 hEnvOps, hOps.2⟩
 
 /-- A single step preserves `OpsConsistent`, when function bodies are `OpsConsistent` at the
-type substitutions inlining computes (`Factory.BodyOpsConsistentOn`) and the factory's concrete
+type substitutions inlining computes (`FactoryG.BodyOpsConsistentOn`) and the factory's concrete
 evaluators return `OpsConsistent` results on `OpsConsistent` arguments
-(`Factory.EvalOpsConsistentOn`). -/
+(`FactoryG.EvalOpsConsistentOn`). -/
 theorem Step.OpsConsistent_preservedOn
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono}
+    {e₁ e₂ : LExprM T}
     (hstep : Step F env e₁ e₂)
     (hOps : OpsConsistent F e₁)
-    (hEnvOps : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → OpsConsistent F e)
-    (hFBodyOps : Factory.BodyOpsConsistentOn F)
-    (hFEvalOps : Factory.EvalOpsConsistentOn F)
+    (hEnvOps : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → OpsConsistent F e)
+    (hFBodyOps : FactoryG.BodyOpsConsistentOn F)
+    (hFEvalOps : FactoryG.EvalOpsConsistentOn F)
     : OpsConsistent F e₂ :=
   Step.OpsConsistent_preservedWith hstep hOps hEnvOps hFBodyOps
     fun _ _ e' args fn ceval _ hcall heval hresult hOpsE => by
-      obtain ⟨_, name, _, _, h_get⟩ := Factory.callOfLFunc_getElem? hcall
-      have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-      have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+      obtain ⟨_, name, _, _, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+      have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+      have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
       exact hFEvalOps name.name h_fn_mem ceval _ _ args e' (h_fn_eq ▸ heval) hresult
         (OpsConsistent_callOfLFunc_args hOpsE hcall)
 
 /-- A single step preserves `OpsConsistent`. -/
 theorem Step.OpsConsistent_preserved
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono}
+    {e₁ e₂ : LExprM T}
     (hstep : Step F env e₁ e₂)
     (hOps : OpsConsistent F e₁)
-    (hEnvOps : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e → OpsConsistent F e)
-    (hFBodyOps : Factory.BodyOpsConsistent F)
-    (hFEvalOps : Factory.EvalOpsConsistent F)
+    (hEnvOps : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → OpsConsistent F e)
+    (hFBodyOps : FactoryG.BodyOpsConsistent F)
+    (hFEvalOps : FactoryG.EvalOpsConsistent F)
     : OpsConsistent F e₂ :=
   Step.OpsConsistent_preservedOn hstep hOps hEnvOps hFBodyOps.on hFEvalOps.on
 
 /-- A single step preserves `fvars_annotated_by`, when inlined function bodies are annotated
-(`Factory.BodyInlineAnnotated`) and the factory's concrete evaluators return annotated results on
-annotated arguments (`Factory.EvalAnnotatedOn`). -/
+(`FactoryG.BodyInlineAnnotated`) and the factory's concrete evaluators return annotated results on
+annotated arguments (`FactoryG.EvalAnnotatedOn`). -/
 theorem Step.fvars_annotated_preservedOn
     {F : @Factory T} {env : Env T} {tyMap : Map T.Identifier LMonoTy}
-    {e₁ e₂ : LExpr T.mono}
+    {e₁ e₂ : LExprM T}
     (hstep : Step F env e₁ e₂)
     (hAnnot : fvars_annotated_by tyMap e₁)
-    (hEnvAnnot : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e →
+    (hEnvAnnot : ∀ (x : T.Identifier) (e : LExprM T), env x = some e →
         fvars_annotated_by tyMap e)
-    (hFBodyAnnot : Factory.BodyInlineAnnotated F tyMap)
-    (hFEvalAnnot : Factory.EvalAnnotatedOn F tyMap)
+    (hFBodyAnnot : FactoryG.BodyInlineAnnotated F tyMap)
+    (hFEvalAnnot : FactoryG.EvalAnnotatedOn F tyMap)
     : fvars_annotated_by tyMap e₂ := by
   induction hstep with
   | expand_fvar x e henv => exact fvars_annotated_by_replaceMetadata1 _ (hEnvAnnot x e henv)
@@ -1286,17 +1299,17 @@ theorem Step.fvars_annotated_preservedOn
   | eq_reduce_rhs e1 e2 e2' hstep ih => exact ⟨hAnnot.1, ih hAnnot.2⟩
   | expand_fn e callee fnbody new_body args fn tySubst hcall hbody htysubst heq =>
     subst heq
-    obtain ⟨_, name, _, _, h_get⟩ := Factory.callOfLFunc_getElem? hcall
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    obtain ⟨_, name, _, _, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+    have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have h := hFBodyAnnot name.name h_fn_mem fnbody tySubst args (by rw [h_fn_eq]; exact hbody)
-      (by rw [h_fn_eq]; exact Factory.callOfLFunc_arity hcall)
+      (by rw [h_fn_eq]; exact FactoryG.callOfLFunc_arity hcall)
       (fvars_annotated_by_callOfLFunc_args hAnnot hcall)
     rwa [h_fn_eq] at h
   | eval_fn e callee e' args fn denotefn hcall heval hresult =>
-    obtain ⟨_, name, _, _, h_get⟩ := Factory.callOfLFunc_getElem? hcall
-    have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+    obtain ⟨_, name, _, _, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+    have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have h_eval_eq : (F[name.name]).concreteEval = some denotefn := by rw [h_fn_eq]; exact heval
     exact hFEvalAnnot name.name h_fn_mem denotefn _ _ args e' h_eval_eq hresult
       (fvars_annotated_by_callOfLFunc_args hAnnot hcall)
@@ -1310,26 +1323,26 @@ theorem Step.fvars_annotated_preservedOn
 /-- A single step preserves `fvars_annotated_by`. -/
 theorem Step.fvars_annotated_preserved
     {F : @Factory T} {env : Env T} {tyMap : Map T.Identifier LMonoTy}
-    {e₁ e₂ : LExpr T.mono}
+    {e₁ e₂ : LExprM T}
     (hstep : Step F env e₁ e₂)
     (hAnnot : fvars_annotated_by tyMap e₁)
-    (hEnvAnnot : ∀ (x : T.Identifier) (e : LExpr T.mono), env x = some e →
+    (hEnvAnnot : ∀ (x : T.Identifier) (e : LExprM T), env x = some e →
         fvars_annotated_by tyMap e)
-    (hFBodyAnnot : Factory.BodyAnnotated F tyMap)
-    (hFEvalAnnot : Factory.EvalAnnotated F tyMap)
+    (hFBodyAnnot : FactoryG.BodyAnnotated F tyMap)
+    (hFEvalAnnot : FactoryG.EvalAnnotated F tyMap)
     : fvars_annotated_by tyMap e₂ :=
   Step.fvars_annotated_preservedOn hstep hAnnot hEnvAnnot hFBodyAnnot.inline hFEvalAnnot.on
 
 /-- Multi-step version of `Step.type_preserved`, `Step.OpsConsistent_preservedOn` and
 `Step.fvars_annotated_preservedOn`: `StepStar` preserves `HasTypeA`, `OpsConsistent` and
-`fvars_annotated_by` under `Factory.StepWFOn`. -/
+`fvars_annotated_by` under `FactoryG.StepWFOn`. -/
 theorem StepStar.type_preservedOn
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hsteps : StepStar F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWFOn F hEnvWF.typed.tyMap)
+    (hFWF : FactoryG.StepWFOn F hEnvWF.typed.tyMap)
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
     : LExpr.HasTypeA [] e₂ τ ∧ OpsConsistent F e₂ ∧ fvars_annotated_by hEnvWF.typed.tyMap e₂ := by
@@ -1343,17 +1356,17 @@ theorem StepStar.type_preservedOn
 
 /-- Multi-step version of `Step.denote_preservedAt`: if `e₁` reduces to `e₂` and both are
 well-typed at `τ`, they have the same denotation at `vt`, when the environment is consistent with
-`fvarVal` at `vt` and the factory meets `Factory.StepWFOn`. -/
+`fvarVal` at `vt` and the factory meets `FactoryG.StepWFOn`. -/
 theorem StepStar.denote_preservedAt
     {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hsteps : StepStar F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWFOn F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf)
-    (hF : Factory.InterpConsistent tcInterp opInterp F)
+    (hFWF : FactoryG.StepWFOn F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf)
+    (hF : FactoryG.InterpConsistent tcInterp opInterp F)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
     (hOps : OpsConsistent F e₁)
@@ -1383,11 +1396,11 @@ Assumptions:
 - `hAnnot`: free variable annotations in `e₁` match the environment type map. -/
 theorem StepStar.type_preserved
     {F : @Factory T} {env : Env T}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hsteps : StepStar F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWF F hEnvWF.typed.tyMap)
+    (hFWF : FactoryG.StepWF F hEnvWF.typed.tyMap)
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
     : LExpr.HasTypeA [] e₂ τ :=
@@ -1405,13 +1418,13 @@ Assumptions:
 - `hAnnot`: free variable annotations in `e₁` match the environment type map. -/
 theorem StepStar.denote_preserved
     {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hsteps : StepStar F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWF F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf)
+    (hFWF : FactoryG.StepWF F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf)
     (hIC : InterpConsistent tcInterp opInterp fvarVal F env)
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
@@ -1424,12 +1437,12 @@ theorem StepStar.denote_preserved
 on`e₂`. It derives the typing proof for `e₂` via `StepStar.type_preserved`. -/
 theorem StepStar.denote_preserved'
     {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hsteps : StepStar F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWF F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf)
+    (hFWF : FactoryG.StepWF F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf)
     (hIC : InterpConsistent tcInterp opInterp fvarVal F env)
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
@@ -1448,18 +1461,18 @@ variable [DecidableEq T.IDMeta]
 /-- **Evaluator soundness at one type-variable valuation.** If `e₂` is the result of `LExpr.eval`
 on `e`, `e` is well-typed at `τ`, and the environment is consistent with `fvarVal` at `vt`, then
 `e₂` is well-typed at `τ` and has the denotation of `e` at `vt`, under a factory satisfying
-`Factory.StepWFOn` and `Factory.WF` and interpretations consistent with it. -/
+`FactoryG.StepWFOn` and `FactoryG.WF` and interpretations consistent with it. -/
 theorem eval_denote_soundAt
     [DecidableEq T.Metadata] [Inhabited T.IDMeta]
     [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta]
     [Traceable LExpr.EvalProvenance T.Metadata]
-    {F : @Factory T} {env : Env T} {e : LExpr T.mono} {τ : LMonoTy} {n : Nat}
+    {F : @Factory T} {env : Env T} {e : LExprM T} {τ : LMonoTy} {n : Nat}
     {tf : @TypeFactory T.IDMeta}
     (h₁ : LExpr.HasTypeA [] e τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWFOn F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf)
-    (hF : Factory.InterpConsistent tcInterp opInterp F)
+    (hFWF : FactoryG.StepWFOn F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf)
+    (hF : FactoryG.InterpConsistent tcInterp opInterp F)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
     (hOps : OpsConsistent F e)
@@ -1489,14 +1502,14 @@ theorem eval_denote_sound
     [DecidableEq T.Metadata] [Inhabited T.IDMeta]
     [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta]
     [Traceable LExpr.EvalProvenance T.Metadata]
-    {F : @Factory T} {env : Env T} {e e₂ : LExpr T.mono} {τ : LMonoTy} {n : Nat}
+    {F : @Factory T} {env : Env T} {e e₂ : LExprM T} {τ : LMonoTy} {n : Nat}
     {tf : @TypeFactory T.IDMeta}
     (hEval : e₂ = (LExpr.eval n F env e).fst)
     (h₁ : LExpr.HasTypeA [] e τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
     (hEnvWF : Env.StepWF F env)
-    (hFWF : Factory.StepWF F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf)
+    (hFWF : FactoryG.StepWF F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf)
     (hIC : InterpConsistent tcInterp opInterp fvarVal F env)
     (hOps : OpsConsistent F e)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e)

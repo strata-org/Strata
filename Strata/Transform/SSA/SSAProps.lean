@@ -219,10 +219,10 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
       Q (.cmd (.cmd (.init x ty .nondet md)) :: rest) s (mkInit x' ty .nondet :: out) s')
     (setDet : ∀ {x e md rest s ty o v s1 out s'}, curTy x s = .ok (ty, s) →
       assignVal oe x ty e s = .ok ((o, v), s1) → Q rest (s1.bound x v) out s' →
-      Q (.cmd (.cmd (.set x (.det e) md)) :: rest) s (o ++ out) s')
+      Q (.cmd (.cmd (.set (P.ofIdent x) (.det e) md)) :: rest) s (o ++ out) s')
     (setNondet : ∀ {x md rest s ty x' s1 out s'}, curTy x s = .ok (ty, s) →
       sFresh x s = .ok (x', s1) → Q rest (s1.bound x (.name x' (some ty))) out s' →
-      Q (.cmd (.cmd (.set x .nondet md)) :: rest) s (mkInit x' ty .nondet :: out) s')
+      Q (.cmd (.cmd (.set (P.ofIdent x) .nondet md)) :: rest) s (mkInit x' ty .nondet :: out) s')
     (assume : ∀ {l a md rest s out s'}, Q rest s out s' →
       Q (.cmd (.cmd (.assume l a md)) :: rest) s (if WPOps.boolLit? (foldE oe s.ρ a) == some true &&
         !WPOps.keepsTrueAssume (P := P) l then out
@@ -244,21 +244,27 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
   case case2 _ _ _ _ _ ih | case3 _ _ _ _ ih =>
     obtain ⟨p, s1, h1, r, _, hr, rfl, rfl⟩ := h
     first | exact initDet h1 (ih hr) | exact initNondet h1 (ih hr)
-  case case4 _ _ _ _ ih | case5 _ _ _ ih =>
+  case case4 _ _ _ _ _ hx ih | case6 _ _ _ _ hx ih =>
+    obtain rfl := P.ofIdent_of_toIdent? _ _ hx
+    simp only [hx, SM.bind_iff, SM.modify_bind, SM.pure_iff] at h
     obtain ⟨ty, s1, hT, p, s2, hA, r, _, hr, rfl, rfl⟩ := h
     obtain rfl := (curTy_ok hT).1
     first | exact setDet hT hA (ih hr) | exact setNondet hT hA (ih hr)
-  case case6 _ l a md ih =>
+  case case5 loc _ _ hx | case7 loc _ hx =>
+    cases hl : P.toIdent? loc with
+    | some x => exact (hx x hl).elim
+    | none => first | nomatch h | (simp only [hl] at h; nomatch h) | simp_all
+  case case8 _ l a md ih =>
     obtain ⟨r, _, hr, h⟩ := h
     split at h <;> rename_i hb <;> obtain ⟨rfl, rfl⟩ := SM.pure_iff.1 h <;>
       simpa [hb] using assume (l := l) (a := a) (md := md) (ih hr)
-  case case7 _ _ _ _ ih | case8 _ _ _ _ ih =>
+  case case9 _ _ _ _ ih | case10 _ _ _ _ ih =>
     obtain ⟨r, _, hr, rfl, rfl⟩ := h
     exact check (by simp) hr (ih hr)
-  case case9 _ _ _ _ hr _ _ =>
+  case case11 _ _ _ _ hr _ _ =>
     rw [ite_eq_left hr] at h
     nomatch h
-  case case10 rest tss ess md hr ihT ihE =>
+  case case12 rest tss ess md hr ihT ihE =>
     obtain rfl : rest = [] := by simpa using hr
     simp only [ite_eq_right hr, SM.bind_iff, SM.get_bind] at h
     obtain ⟨t, sT, hT, _, sU, hU, e, _, hE, h⟩ := h

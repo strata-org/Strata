@@ -34,12 +34,12 @@ public theorem Factory_wf : Lambda.FactoryWF Factory := by simp [Factory]
 
 /-- No function of the Core factory is a constructor, so no constructor produces
 a Boolean. -/
-public theorem Factory_constrsNotBool : Lambda.Factory.ConstrsNotBool Factory := by
+public theorem Factory_constrsNotBool : Lambda.FactoryG.ConstrsNotBool Factory := by
   have hall : (WFFactoryArray.toList.all fun w => !w.func.isConstr) = true := by
     simp only [WFFactoryArray, Array.toList_appendList]
     decide +kernel
   intro fn hmem hc
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hmem)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem hmem)
   have hw' := List.all_eq_true.mp hall w (Array.mem_toList_iff.mpr hw)
   simp [hc] at hw'
 
@@ -53,7 +53,7 @@ private theorem freeVars_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
   have hv := Strata.Util.HMap.mem_values_ofList _ _ (Strata.Util.HMap.find?_mem_values _ hf)
   simp only [List.map_cons, List.map_nil, List.mem_singleton] at hv
   subst hv
-  rfl
+  simp
 
 /-- Renaming an operator into another keeps the constants. -/
 private theorem getConsts_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
@@ -73,9 +73,9 @@ private theorem getConsts_substOps_rename (e : Expression.Expr) (k o : CoreIdent
       · simpa [beq_false_of_ne hx] using hx
     simp only [Lambda.LExpr.substOps.substOpsAux, hf]
     by_cases hx : k = x
-    · subst hx; simp only [beq_self_eq_true, ↓reduceIte]; rfl
+    · subst hx; simp
     · simp only [beq_false_of_ne hx, Bool.false_eq_true, ↓reduceIte]
-  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.getConsts]
+  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux]
 
 /-- Renaming the operator `k` into `o` renames it in the list of operators. -/
 private theorem getOps_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
@@ -101,13 +101,11 @@ private theorem getOps_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
     by_cases hx : k = x
     · subst hx
       simp only [beq_self_eq_true, ↓reduceIte]
-      show [o] = [if (k.name == k.name) = true then o else k]
       simp
     · simp only [beq_false_of_ne hx, Bool.false_eq_true, ↓reduceIte]
       have hn : x.name ≠ k.name := fun h => hx (by cases k; cases x; simp_all)
-      show [x] = [if (x.name == k.name) = true then o else x]
-      simp only [beq_false_of_ne hn, Bool.false_eq_true, ↓reduceIte]
-  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.getOps]
+      simp [hn]
+  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux]
 
 /-- Renaming the operator `k` into `o` keeps the annotations of the operators, renaming `k`. -/
 private theorem opAnnots_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
@@ -132,11 +130,11 @@ private theorem opAnnots_substOps_rename (e : Expression.Expr) (k o : CoreIdent)
     simp only [Lambda.LExpr.substOps.substOpsAux, hf]
     by_cases hx : k = x
     · subst hx
-      cases ty <;> simp [Lambda.LExpr.opAnnots]
+      cases ty <;> simp
     · simp only [beq_false_of_ne hx, Bool.false_eq_true, ↓reduceIte]
       have hn : x.name ≠ k.name := fun h => hx (by cases k; cases x; simp_all)
-      cases ty <;> simp [Lambda.LExpr.opAnnots, hn]
-  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.opAnnots]
+      cases ty <;> simp [hn]
+  | _ => simp_all [Lambda.LExpr.substOps.substOpsAux]
 
 /-- Splits a check over the list `WFFactoryArray.toList` into one goal per built-in. -/
 local macro "split_per_builtin" : tactic => `(tactic| (
@@ -170,7 +168,7 @@ public theorem Factory_axioms_closed :
     split_per_builtin
     all_goals decide_builtin [freeVars_substOps_rename]
   intro fn hmem ax hax
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hmem)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem hmem)
   have hw' := List.all_eq_true.mp (hall w (Array.mem_toList_iff.mpr hw)) ax hax
   simpa using hw'
 
@@ -178,7 +176,7 @@ public theorem Factory_axioms_closed :
 /-- The name of a function of the built-in array is in `Core.Factory`. -/
 public theorem Factory_mem_of_mem_WFFactoryArray {wf : Lambda.WFLFunc CoreLParams}
     (h : wf ∈ WFFactoryArray.toList) : wf.func.name.name ∈ Factory :=
-  Lambda.Factory.getElem?_some_implies_mem (Lambda.Factory.get?_ofArray_of_mem
+  Lambda.FactoryG.getElem?_some_implies_mem (Lambda.FactoryG.get?_ofArray_of_mem
     (Array.mem_map_of_mem (f := (·.func)) (Array.mem_toList_iff.mp h))
     WFFactoryArray_func_name_nodup)
 
@@ -190,7 +188,7 @@ public theorem Factory_axioms_noDataLits :
     split_per_builtin
     all_goals decide_builtin [getConsts_substOps_rename]
   intro fn hmem ax hax c hc
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hmem)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem hmem)
   have hw' := List.all_eq_true.mp
     (List.all_eq_true.mp (hall w (Array.mem_toList_iff.mpr hw)) ax hax) c hc
   simpa using hw'
@@ -213,11 +211,11 @@ private theorem factory_exprsClosed_check : ∀ w ∈ WFFactoryArray.toList,
     decide_builtin [Strata.DL.Util.Func.exprs, getOps_substOps_rename, getConsts_substOps_rename]
 
 /-- **The expressions of the Core factory name only its own functions**
-    (`Lambda.Factory.ExprsClosed`): every operator, and every constructor of a datatype value,
+    (`Lambda.FactoryG.ExprsClosed`): every operator, and every constructor of a datatype value,
     in the body, axioms, preconditions and measure of a built-in is a built-in. Checked by the
     kernel on the built-in array; the axioms built with hash maps are read through
     `getOps_substOps_rename` and `getConsts_substOps_rename` (`decide_builtin`). -/
-public theorem Factory_exprsClosed : Lambda.Factory.ExprsClosed Factory := by
+public theorem Factory_exprsClosed : Lambda.FactoryG.ExprsClosed Factory := by
   have hname : ∀ n, (WFFactoryArray.toList.map (·.func.name.name)).contains n = true →
       n ∈ Factory := by
     intro n hn
@@ -225,7 +223,7 @@ public theorem Factory_exprsClosed : Lambda.Factory.ExprsClosed Factory := by
     exact Factory_mem_of_mem_WFFactoryArray hw
   intro n f hf e he
   obtain ⟨w, hw, rfl⟩ :=
-    Array.mem_map.mp (Lambda.Factory.ofArray_mem (Lambda.Factory.getElem?_is_some_implies_mem hf))
+    Array.mem_map.mp (Lambda.FactoryG.ofArray_mem (Lambda.FactoryG.getElem?_is_some_implies_mem hf))
   have h := List.all_eq_true.mp (factory_exprsClosed_check w (Array.mem_toList_iff.mpr hw)) e he
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨fun o ho => hname _ (h.1 o ho), fun c hc d hd => hname _ (h.2 c hc d hd)⟩
@@ -244,12 +242,12 @@ private theorem factory_typeParamsScoped_check : ∀ w ∈ WFFactoryArray.toList
   all_goals decide_builtin [Strata.DL.Util.Func.exprs, opAnnots_substOps_rename]
 
 /-- **The type variables of the Core factory's functions are their type parameters**
-    (`Lambda.Factory.TypeParamsScoped`): each type parameter of a built-in occurs in its
+    (`Lambda.FactoryG.TypeParamsScoped`): each type parameter of a built-in occurs in its
     signature, and each operator annotation in its body, axioms, preconditions and measure
     mentions only its type parameters. Checked by the kernel on the built-in array. -/
-public theorem Factory_typeParamsScoped : Lambda.Factory.TypeParamsScoped Factory := by
+public theorem Factory_typeParamsScoped : Lambda.FactoryG.TypeParamsScoped Factory := by
   intro f hf
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hf)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem hf)
   have h := factory_typeParamsScoped_check w (Array.mem_toList_iff.mpr hw)
   simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq] at h
   exact ⟨fun a ha => h.1 a ha, fun e he ot hot v hv => h.2 e he ot hot v hv⟩

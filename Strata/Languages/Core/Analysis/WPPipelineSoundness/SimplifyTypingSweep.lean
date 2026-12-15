@@ -103,7 +103,8 @@ theorem StatementWellTyped.removeFresh {P : Program} {C : LContext CoreLParams}
         ExprOrNondet.getVars, Stmt.modifiedOrDefinedVars, Stmt.modifiedVars, Stmt.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.definedVars, CmdExt.modifiedVars,
         CmdExt.definedVars, Cmd.modifiedVars, Cmd.definedVars, List.append_nil,
-        List.mem_append, List.mem_singleton, not_or] at hx
+        List.mem_append, Expression.locVars_eq, List.mem_singleton, List.not_mem_nil,
+        not_false_eq_true, true_and, not_or] at hx
       have hyx : y ≠ x := fun he => hx.2 he.symm
       exact ⟨_, .cmd _ _ _ _ _ (.cmd _ _ _ (.set_det _ y mty e md _
           (by rw [hadd.agree hyx]; exact hy) (he.of_addFresh hadd hx.1)
@@ -112,7 +113,7 @@ theorem StatementWellTyped.removeFresh {P : Program} {C : LContext CoreLParams}
       simp only [Stmt.modifiedOrDefinedVars, Stmt.modifiedVars, Stmt.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.definedVars, CmdExt.modifiedVars,
         CmdExt.definedVars, Cmd.modifiedVars, Cmd.definedVars, List.append_nil,
-        List.mem_append, List.mem_singleton, not_or] at hx
+        List.mem_append, Expression.locVars_eq, List.mem_singleton, not_or] at hx
       have hyx : y ≠ x := fun he => hx.2 he.symm
       exact ⟨_, .cmd _ _ _ _ _ (.cmd _ _ _ (.set_nondet _ y mty md _
           (by rw [hadd.agree hyx]; exact hy) (Strata.Util.HMaps.Equiv.refl _))),

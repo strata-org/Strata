@@ -95,14 +95,14 @@ public theorem monomorphizeFunctions_reflectsLemmas :
       ∃ o, ∃ ho : o ∈ runtimeFactoryOf s.factory p.decls,
         FnInstance (copyPrefixOf s p) ((runtimeFactoryOf s.factory p.decls)[o]'ho) (_[n]'hn) := by
     intro n hn
-    obtain ⟨lf, hlf, hinst, -, -⟩ := hsrc _ (Lambda.Factory.getElem_mem_toArray _ n hn)
+    obtain ⟨lf, hlf, hinst, -, -⟩ := hsrc _ (Lambda.FactoryG.getElem_mem_toArray _ n hn)
     have hget := getElem?_runtimeFactoryOf_of_contributed hdist hlf
-    exact ⟨lf.name.name, Lambda.Factory.getElem?_some_implies_mem hget, by
-      rw [Lambda.Factory.getElem?_some_getElem hget]; exact hinst⟩
+    exact ⟨lf.name.name, Lambda.FactoryG.getElem?_some_implies_mem hget, by
+      rw [Lambda.FactoryG.getElem?_some_getElem hget]; exact hinst⟩
   have hnat : ConcreteEvalsCommuteDemangle (copyPrefixOf s p) (runtimeFactoryOf s.factory p.decls) := by
     intro o ho c hc md opTy args res _ h
     exact hpre.evals _
-      (mem_contributed_of_runtimeFactoryOf (Lambda.Factory.getElem_mem_toArray _ o ho)) c hc md
+      (mem_contributed_of_runtimeFactoryOf (Lambda.FactoryG.getElem_mem_toArray _ o ho)) c hc md
       opTy args res h
   have hconstr : ∀ f' ∈ (runtimeFactoryOf s'.factory p'.decls).toArray, f'.isConstr = true →
       f' ∈ (runtimeFactoryOf s.factory p.decls).toArray ∧
@@ -110,7 +110,7 @@ public theorem monomorphizeFunctions_reflectsLemmas :
     intro f' hf' hc
     obtain ⟨lf, hlf, -, heq, -⟩ := hsrc f' hf'
     rw [heq hc]
-    exact ⟨Lambda.Factory.getElem?_is_some_implies_mem
+    exact ⟨Lambda.FactoryG.getElem?_is_some_implies_mem
         (getElem?_runtimeFactoryOf_of_contributed hdist hlf),
       demangleName_of_not_prefix (hpre.unmangled lf hlf).1⟩
   have hcover := runtime_constr_cover (D' := p'.decls) (k := p.decls.length) (hpre.toSrc g)

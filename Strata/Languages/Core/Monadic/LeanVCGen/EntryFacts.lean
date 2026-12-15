@@ -40,12 +40,12 @@ public section
 /-- Adding a function with `pushIfNew` keeps every function the factory already resolves. -/
 private theorem getElem?_pushIfNew {T : LExprParams} {F : Lambda.Factory T} {g fn : LFunc T}
     {n : String} (h : F[n]? = some fn) : (F.pushIfNew g)[n]? = some fn := by
-  unfold Factory.pushIfNew
+  unfold FactoryG.pushIfNew
   split
   · exact h
   · rename_i hnew
-    rw [Factory.push_mem_match]
-    have hne : n ≠ g.name.name := fun he => hnew (he ▸ Factory.getElem?_some_implies_mem h)
+    rw [FactoryG.push_mem_match]
+    have hne : n ≠ g.name.name := fun he => hnew (he ▸ FactoryG.getElem?_some_implies_mem h)
     simp only [hne, ↓reduceIte, h]
 
 /-- Adding the functions of a declaration keeps every function the factory already resolves. -/
@@ -64,7 +64,7 @@ private theorem getElem?_addFunctionsToFactory {F : Lambda.Factory CoreLParams} 
 /-- Folding `pushIfNew` keeps every function the factory already resolves. -/
 private theorem getElem?_foldl_pushIfNew {T : LExprParams} {F : Lambda.Factory T} {fn : LFunc T}
     {n : String} (l : List (LFunc T)) (h : F[n]? = some fn) :
-    (l.foldl Factory.pushIfNew F)[n]? = some fn := by
+    (l.foldl FactoryG.pushIfNew F)[n]? = some fn := by
   induction l generalizing F with
   | nil => exact h
   | cons g l ih => exact ih (getElem?_pushIfNew h)
@@ -77,7 +77,7 @@ private theorem getElem?_addToRuntimeFactory {F : Lambda.Factory CoreLParams} {d
   unfold Decl.addToRuntimeFactory
   split
   · split
-    · simp only [Factory.append]
+    · simp only [FactoryG.append]
       exact (Array.foldl_toList ..).symm ▸ getElem?_foldl_pushIfNew _ h
     · exact h
   · exact getElem?_addFunctionsToFactory h
@@ -96,9 +96,9 @@ theorem factoryBeforeProcedure_getElem? (p : Program) (q : String) {fn : LFunc C
 /-- A built-in function is found in `Core.Factory` under its name. -/
 private theorem coreFactory_getElem? {wf : WFLFunc CoreLParams}
     (h : wf ∈ Core.WFFactoryArray.toList) : Core.Factory[wf.func.name.name]? = some wf.func := by
-  have hCore : Core.Factory = Lambda.Factory.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
+  have hCore : Core.Factory = Lambda.FactoryG.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
   rw [hCore]
-  exact Lambda.Factory.get?_ofArray_of_mem (Array.mem_map.mpr ⟨wf, Array.mem_def.mpr h, rfl⟩)
+  exact Lambda.FactoryG.get?_ofArray_of_mem (Array.mem_map.mpr ⟨wf, Array.mem_def.mpr h, rfl⟩)
     Core.WFFactoryArray_func_name_nodup
 
 /-- Proves that a built-in function is a member of `Core.WFFactoryArray`. -/

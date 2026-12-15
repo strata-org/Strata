@@ -32,8 +32,8 @@ open Imperative Liveness
 
 public section
 
-private def isSelfCopy (x : Core.Expression.Ident) : ExprOrNondet Core.Expression → Bool
-  | .det (.fvar _ y _) => y.name == x.name
+private def isSelfCopy (x : Core.Expression.Ident) : ExprOrNondet CortexExpression → Bool
+  | .det (.read _ (.var y) _) => y.name == x.name
   | _ => false
 
 /-- `blk` without its dead stores, and how many were deleted. -/
@@ -41,7 +41,7 @@ private def sweepBlock (vs : Vars) (hl out : VarSet) (blk : LBlock) : LBlock × 
   let (cmds, _, deleted) := blk.cmds.foldr (init := (([] : List IRCmd), liveBeforeTransfer out blk, 0))
     fun c (cmds, live, deleted) =>
       match c with
-      | .cmd (.set x rhs _) =>
+      | .cmd (.set (.var x) rhs _) =>
         if vs.isPlain x.name && rhsIsTotal rhs && (!live.contains x.name || isSelfCopy x rhs) then (cmds, live, deleted + 1)
         else (c :: cmds, liveBeforeCmd hl c live, deleted)
       | c => (c :: cmds, liveBeforeCmd hl c live, deleted)

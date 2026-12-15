@@ -91,8 +91,7 @@ private theorem fvarsAnnotated_of_items {Δ : List LMonoTy} {e : Expression.Expr
     fvars_annotated_by [(x, aty)] e := by
   induction hty with
   | const | op | bvar => trivial
-  | fvar =>
-    rename_i y ty
+  | @read _ _ _ ty _ =>
     intro ty' hf
     simp only [Map.find?] at hf
     split at hf

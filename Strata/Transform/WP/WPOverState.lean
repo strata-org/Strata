@@ -85,6 +85,19 @@ theorem wpStmt_init_run (κ : RE P) (d : Nat) (f : Bool) (x : P.Ident) (ty : P.T
   cases e <;> cases f <;> cases h : readLater s x <;>
     simp [wpStmt, keepInit, StateT.run_bind, StateT.run_get, h] <;> rfl
 
+include iW in
+/-- A run of the walk of a `set` to a location that is not a variable succeeds only when no
+    obligation follows, returning the empty result and keeping the state. -/
+theorem wpStmt_set_none {loc : P.Location} (hl : P.toIdent? loc = none) {κ : RE P} {d : Nat}
+    {f : Bool} {rhs : ExprOrNondet P} {md : MetaData P} {s s' : WSt P} {a : WRes P}
+    (h : (wpStmt κ d f (.cmd (.cmd (.set loc rhs md)))).run s = .ok (a, s')) :
+    f = false ∧ a = {} ∧ s' = s := by
+  cases f
+  · cases rhs <;> simp only [wpStmt, Bool.not_false, ↓reduceIte] at h <;>
+      obtain ⟨rfl, rfl⟩ := wm_run_pure_ok h <;> exact ⟨rfl, rfl, rfl⟩
+  · cases rhs <;> simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hl] at h <;>
+      nomatch h
+
 /-- A run of `wFresh b` returns the name `freshIn` picks and advances the counter. -/
 theorem wFresh_run (b : String) (st : WSt P) :
     (wFresh b).run st =

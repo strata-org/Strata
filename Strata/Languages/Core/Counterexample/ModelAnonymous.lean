@@ -80,7 +80,7 @@ public section
 
 /-- The anonymous values occurring in `e`, with their sorts: every operator whose name
     is a solver element name and whose annotation is a monomorphic type. -/
-@[expose] def anonElems : LExpr CoreLParams.mono → List (String × LMonoTy)
+@[expose] def anonElems : Core.CoreExpr → List (String × LMonoTy)
   | .op _ n (some ty) =>
     if isSolverElementName n.name && LMonoTy.freeVars ty == [] then [(n.name, ty)] else []
   | .app _ f a => anonElems f ++ anonElems a
@@ -88,8 +88,8 @@ public section
 
 /-- Whether `e` contains a free variable named like a solver's element of an
     uninterpreted sort: the form a lifted model gives one before annotation. -/
-@[expose] def hasSolverElementFvar : LExpr CoreLParams.mono → Bool
-  | .fvar _ n _ => isSolverElementName n.name
+@[expose] def hasSolverElementFvar : Core.CoreExpr → Bool
+  | .read _ n _ => isSolverElementName n.name
   | .app _ f a => hasSolverElementFvar f || hasSolverElementFvar a
   | _ => false
 
@@ -100,7 +100,7 @@ public section
   if LMonoTy.freeVars x.2 = [] then F.pushIfNew (anonConstr x.1 x.2) else F
 
 /-- `F` extended with a constructor for every anonymous value occurring in `vals`. -/
-@[expose] def extendAnon (F : @Lambda.Factory CoreLParams) (vals : List (LExpr CoreLParams.mono)) :
+@[expose] def extendAnon (F : @Lambda.Factory CoreLParams) (vals : List (Core.CoreExpr)) :
     @Lambda.Factory CoreLParams :=
   (vals.flatMap anonElems).foldl pushAnon F
 

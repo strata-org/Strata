@@ -875,7 +875,7 @@ theorem foldl_addFactoryFunction_toList {T : LExprParams} {α : Type}
     split
     · exact ⟨fs, rfl⟩
     · refine ⟨gf a :: fs, ?_⟩
-      simp only [Factory.push, Array.toList_push, List.append_assoc, List.singleton_append]
+      simp only [FactoryG.push, Array.toList_push, List.append_assoc, List.singleton_append]
 
 /-- A function of `C.addFactoryFunction fn` is `fn` or a function of `C`. -/
 theorem mem_addFactoryFunction {T : LExprParams} (C : LContext T)
@@ -885,7 +885,7 @@ theorem mem_addFactoryFunction {T : LExprParams} (C : LContext T)
   unfold LContext.addFactoryFunction at hlf
   split at hlf
   · exact .inl hlf
-  · simp only [Factory.push] at hlf
+  · simp only [FactoryG.push] at hlf
     rw [Array.mem_push] at hlf
     exact hlf
 

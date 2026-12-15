@@ -49,11 +49,11 @@ open _root_.Lambda Imperative
 public section
 
 /-- Unfiltered model used for replay reconstruction. -/
-abbrev LExprModel := List (CoreIdent × Lambda.LExpr CoreLParams.mono)
+abbrev LExprModel := List (CoreIdent × Core.CoreExpr)
 
 /-- Lifted model before the per-binding value flag is checked. -/
 abbrev FlaggedLExprModel :=
-  List (CoreIdent × Lambda.LExpr CoreLParams.mono × Bool)
+  List (CoreIdent × Core.CoreExpr × Bool)
 
 /-- Every type-annotated free variable the obligation reads (`ProofObligation.getVars`): the
     goal's, plus each path-condition entry's (assumption bodies, `.det` varDecl right-hand
@@ -101,8 +101,8 @@ private inductive ModelArrayTerm where
 /-- The outermost step of the solver's array term `e` (`ModelArrayTerm`); `none` for any other
     term. -/
 private def modelArrayTerm? : Expression.Expr → Option ModelArrayTerm
-  | .app m (.fvar _ c _) d => if c.name == "const" then some (.const m d) else none
-  | .app m (.app _ (.app _ (.fvar _ s _) a) i) x =>
+  | .app m (.read _ c _) d => if c.name == "const" then some (.const m d) else none
+  | .app m (.app _ (.app _ (.read _ s _) a) i) x =>
     if s.name == "store" then some (.store m a i x) else none
   | _ => none
 
@@ -143,7 +143,7 @@ private def modelSeqEvalFuel : Nat := modelMapEvalFuel + 8 * modelSeqMaxLength
 /-- Whether `f` is the head of a sequence record (`SeqRecordRewrite.ctorName`) as a model lifts
     it. -/
 private def isSeqRecordHead : Expression.Expr → Bool
-  | .op _ c _ | .fvar _ c _ => c.name == SeqRecordRewrite.ctorName
+  | .op _ c _ | .read _ c _ => c.name == SeqRecordRewrite.ctorName
   | _ => false
 
 /-- The elements a solver's record term `$__mkSeq(n, a)` (`SeqRecordRewrite`) holds: those `a`
@@ -230,7 +230,7 @@ partial def annotateConstrValue (F : @Lambda.Factory CoreLParams) (G : ModelMapF
   | .tcons "Sequence" [et], _ => (modelSeqLiteral? F G (annotateConstrValue F G et) et e).getD e
   | _, _ =>
   match e with
-  | .fvar m n _ =>
+  | .read m n _ =>
     -- A solver's element of an uninterpreted sort becomes an anonymous value of that
     -- sort, named by the element and the sort (`Counterexample.ModelAnonymous`).
     if isSolverElementName n.name && isUninterpretedSort F expected &&
@@ -238,7 +238,7 @@ partial def annotateConstrValue (F : @Lambda.Factory CoreLParams) (G : ModelMapF
       .op m ⟨anonName n.name expected, n.metadata⟩ (some expected)
     else e
   | _ =>
-  match Lambda.Factory.callOfLFunc F e false with
+  match Lambda.FactoryG.callOfLFunc F e false with
   | some (.op m name _, args, f) =>
     if !f.isConstr then e else
     let generic := Lambda.LMonoTy.mkArrow' f.output f.inputs.values
@@ -260,8 +260,8 @@ end
 /-- Does a lifted model value hold a solver's array term: an application of `const` or
     `store` (the lift of `(as const …)` and `store`, `smtTermToLExpr`)? -/
 def hasArrayModelTerm : Expression.Expr → Bool
-  | .app _ (.fvar _ c _) a => c.name == "const" || hasArrayModelTerm a
-  | .app _ (.app _ (.app _ (.fvar _ s _) a) i) x =>
+  | .app _ (.read _ c _) a => c.name == "const" || hasArrayModelTerm a
+  | .app _ (.app _ (.app _ (.read _ s _) a) i) x =>
     s.name == "store" || hasArrayModelTerm a || hasArrayModelTerm i || hasArrayModelTerm x
   | .app _ f a => hasArrayModelTerm f || hasArrayModelTerm a
   | _ => false
@@ -305,7 +305,7 @@ def checkedModel (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation
   gateModelTypes F obligation (annotateFlaggedModel F obligation model)
 
 /-- Values for uninterpreted constants, by constant name. -/
-abbrev ConstInterp := List (String × LExpr CoreLParams.mono)
+abbrev ConstInterp := List (String × Core.CoreExpr)
 
 /-- Whether `f` is an uninterpreted constant: a monomorphic nullary operator that is
     not a constructor and has no body, no concrete evaluator and no axioms. -/

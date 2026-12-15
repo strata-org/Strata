@@ -79,7 +79,8 @@ info: refused: 'p': the receiver of a field access, the target of a `new` or a t
 -/
 #guard_msgs in
 #eval heRun (mapCmds fun
-    | .readField x _ r md => .readField x (intE 0) r md
+    | .cmd (.set (.var x) (.det (.read m (.field _ r) ty)) md) =>
+      .cmd (.set (.var x) (.det (.read m (.field (intE 0) r) ty)) md)
     | c => c) <| #strata program Laurel;
 composite Cell { var v: int }
 procedure p()

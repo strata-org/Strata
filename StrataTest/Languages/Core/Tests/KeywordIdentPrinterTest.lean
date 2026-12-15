@@ -20,7 +20,7 @@ namespace Strata.Test.KeywordIdentPrinter
 
 private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 
-private def var (name : String) : Expression.Expr := .fvar testLoc ⟨name, ()⟩ none
+private def var (name : String) : Expression.Expr := .read testLoc ⟨name, ()⟩ none
 
 private def intLit (i : Int) : Expression.Expr := .const testLoc (.intConst i)
 

@@ -29,7 +29,7 @@ namespace GuardFwdTest
 open Core Lambda Imperative Imperative.GuardFwd Imperative.DeadDefElim Imperative.WP Core.WP
   ObligationProgramTestUtils
 
-def bv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .bool)
+def bv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .bool)
 def ite (c t f : Expression.Expr) : Expression.Expr := .ite Core.valueLoc c t f
 def initT (x : String) (ty : LMonoTy) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] ty) (.det e) md))

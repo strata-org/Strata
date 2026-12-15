@@ -158,7 +158,7 @@ private def zId : Core.Expression.Ident := ⟨"z", ()⟩
 
 /-- The variable `x`, annotated with the type `T`. -/
 private abbrev tv (x : Core.Expression.Ident) (T : Lambda.LMonoTy) : Core.Expression.Expr :=
-  .fvar Core.valueLoc x (some T)
+  .read Core.valueLoc x (some T)
 
 /-- `x == y`, at the type `T`. -/
 private abbrev eqE (x y : Core.Expression.Ident) (T : Lambda.LMonoTy) : Core.Expression.Expr :=
@@ -206,7 +206,7 @@ private def cfgCmdMdOf (n : String) : MetaData Core.Expression :=
     expressions. -/
 private def cfgRhsMdOf (n : String) : Core.ExpressionMetadata :=
   match entryBlockOf n with
-  | some (.cmd (.set _ (.det (.fvar m _ _)) _) :: _, _) => m
+  | some (.cmd (.set _ (.det (.read m _ _)) _) :: _, _) => m
   | _ => Core.valueLoc
 
 /-- The metadata of the transfer of the entry block of the procedure `n`. -/
@@ -232,7 +232,7 @@ private def copyProc (n : String) (T : Lambda.LMonoTy) : Core.Procedure where
 
 /-- The command `r := x` of the CFG body of the procedure `n` at the type `T`. -/
 private abbrev cfgSet (n : String) (T : Lambda.LMonoTy) : Core.Command :=
-  .cmd (.set rId (.det (.fvar (cfgRhsMdOf n) xId (some T))) (cfgCmdMdOf n))
+  .cmd (.set rId (.det (.read (cfgRhsMdOf n) xId (some T))) (cfgCmdMdOf n))
 
 /-- The CFG body of the procedure `n` at the type `T`: one block `r := x; return`. -/
 private def copyCfg (n : String) (T : Lambda.LMonoTy) : Core.DetCFG :=
@@ -321,7 +321,7 @@ private theorem callFirst_find : π "CallFirst" =
 private theorem copyProc_mapTys (n : String) (T : Lambda.LMonoTy)
     (f : Lambda.LMonoTy → Lambda.LMonoTy) : (copyProc n T).mapTys f [] = copyProc n (f T) := by
   simp [Core.Procedure.mapTys, copyProc, copyHeader, copySpec, Core.mapStmtsTys,
-    Core.mapCmdTys, Core.mapCmdWith, Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType,
+    Core.mapCmdTys, Core.mapCmdWith, Lambda.mapExprTys,
     Imperative.Block.mapExpr, Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map]
 
 /-- Mapping the types of `copyCfgProc n T` maps `T`. -/
@@ -329,8 +329,7 @@ private theorem copyCfgProc_mapTys (n : String) (T : Lambda.LMonoTy)
     (f : Lambda.LMonoTy → Lambda.LMonoTy) :
     (copyCfgProc n T).mapTys f [] = copyCfgProc n (f T) := by
   simp [Core.Procedure.mapTys, copyCfgProc, copyCfg, copyHeader, copySpec,
-    Core.DetCFG.mapCmdsGuards, Core.mapCmdTys, Core.mapCmdWith, Lambda.mapExprTys,
-    Lambda.LExpr.replaceUserProvidedType, Imperative.ExprOrNondet.map,
+    Core.DetCFG.mapCmdsGuards, Core.mapCmdTys, Core.mapCmdWith, Lambda.mapExprTys, Imperative.ExprOrNondet.map,
     Imperative.MetaData.mapExprs_empty]
 
 /-- Mapping the types of `relayProc n extra T callee tyArgs` maps `extra`, `T` and
@@ -343,7 +342,7 @@ private theorem relayProc_mapTys (n : String)
       relayProc n (extra.map fun p => (p.1, f p.2)) (f T) callee
         (tyArgs.map (·.map (Lambda.mapLTyTys f))) := by
   simp [Core.Procedure.mapTys, relayProc, Core.mapStmtsTys, Core.mapCmdTys, Core.mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.CallArg.mapInput]
 
 /-- Substituting in the types of `callFirstProc T` substitutes in `T`. -/
@@ -351,7 +350,7 @@ private theorem callFirstProc_mapTys (T : Lambda.LMonoTy) (S : Lambda.Subst) :
     (callFirstProc T).mapTys (Lambda.LMonoTy.subst S) [] =
       callFirstProc (Lambda.LMonoTy.subst S T) := by
   simp [Core.Procedure.mapTys, callFirstProc, Core.mapStmtsTys, Core.mapCmdTys,
-    Core.mapCmdWith, Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType,
+    Core.mapCmdWith, Lambda.mapExprTys,
     Imperative.Block.mapExpr, Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map,
     Lambda.LMonoTy.arrow, Lambda.LMonoTy.subst_tcons, Lambda.LMonoTys.subst_eq_map, firstE, tv]
 
@@ -441,13 +440,13 @@ private theorem eq_of_post {F : Lambda.Factory Core.CoreLParams} {c : Core.Proce
 private theorem copyProc_checks (n : String) (T : Lambda.LMonoTy) :
     Core.Logic.Hoare.Procedure.contractChecksTyped (copyProc n T) := by
   simp [Core.Logic.Hoare.Procedure.contractChecksTyped, copyProc, copySpec, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard]
+    guard]
 
 /-- The clauses of `copyCfgProc n T` type-check. -/
 private theorem copyCfgProc_checks (n : String) (T : Lambda.LMonoTy) :
     Core.Logic.Hoare.Procedure.contractChecksTyped (copyCfgProc n T) := by
   simp [Core.Logic.Hoare.Procedure.contractChecksTyped, copyCfgProc, copySpec, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard]
+    guard]
 
 /-- At an entry meeting the contract precondition of a procedure with the signature
     `copyHeader n T`, `x` holds a value of type `T`. -/
@@ -581,15 +580,15 @@ private theorem copyCfg_lookup (n : String) (T : Lambda.LMonoTy) :
 private theorem copySet_inv {π' : String → Option Core.Procedure} {m : Core.ExpressionMetadata}
     {ty : Option Lambda.LMonoTy} {md : MetaData Core.Expression} {fac : Core.Expression.Factory}
     {σ σ' : Core.CoreStore} {emitted : Trace Core.Expression}
-    (h : Core.EvalCommandE π' fac σ (.cmd (.set rId (.det (.fvar m xId ty)) md)) σ' emitted) :
+    (h : Core.EvalCommandE π' fac σ (.cmd (.set rId (.det (.read m xId ty)) md)) σ' emitted) :
     (σ rId).isSome = true ∧ σ' rId = σ xId ∧ (∀ k, rId ≠ k → σ' k = σ k) ∧ emitted = [] := by
   obtain ⟨v, heval, ⟨old, _, hold, -⟩, hres, hother, rfl⟩ :=
     EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp h)
   obtain ⟨w, hw, hwtc⟩ := Lambda.LExpr.denoteEval_defines heval xId
-    (by simp [Lambda.LExpr.LExpr.getVars])
+    (by simp)
   have hv : v = w := Option.some.inj (heval.symm.trans (Core.eval_fvar fac hw hwtc))
   subst hv
-  exact ⟨by rw [hold]; rfl, hres.trans hw.symm, hother, rfl⟩
+  exact ⟨Option.isSome_iff_exists.2 ⟨old, hold⟩, hres.trans hw.symm, hother, rfl⟩
 
 /-- One step of a run of `copyCfg n T` keeps `CfgInv` and emits no event. -/
 private theorem cfgInv_step {π' : String → Option Core.Procedure} {n : String}
@@ -693,7 +692,7 @@ private theorem copyCfg_terminates (n : String) (T : Lambda.LMonoTy)
     rw [copyCfg_lookup] at hlookup
     cases hlookup
     have hev : Core.Expression.eval f m
-        (.fvar (cfgRhsMdOf n) xId (some T)) = some vx :=
+        (.read (cfgRhsMdOf n) xId (some T)) = some vx :=
       (Core.eval_fvar_of_wellFormedStore hwf).trans hx
     refine .step ⟨_, _, .step_cmd (.cmd_sem (.eval_set hev (UpdateState.of_update hr)
       ⟨vr, .forAll [] T, hr,
@@ -907,7 +906,9 @@ private theorem callEntry_of {c : Core.Procedure} {cn : String} {T : Lambda.LMon
     ((Core.eval_fvar_of_wellFormedStore hwf).trans hy) .eval_none,
     .read_some hs (hwf _ _ hs) .read_none, SemanticStore.update emptyStore xId vy,
     entryStore vy vs, ?_, ?_, ?_⟩
-  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_singleton] at hk
+  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars.eq_4, Lambda.LocShape.vars_identifier,
+      Lambda.LocShape.children_identifier, List.attach_nil, List.flatMap_nil, List.append_nil,
+      List.mem_cons, List.not_mem_nil, or_false] at hk
     subst hk; rw [hy]; rfl
   · rw [show ProcedureHeader.inputParams (P := Core.Expression) c.header = [xId] by
       rw [hh]; rfl]
@@ -1157,9 +1158,12 @@ private theorem copyProc_gate {n : String} {T : Lambda.LMonoTy} {fac : Core.Expr
       [Stmt.block "" [Core.Statement.set rId (tv xId T) (cmdMdOf n)] #[]]
       ⟨entryStore vy vs, fac⟩ := by
   have hreads : HasVarsImp.readVars (P := Core.Expression)
-      (CmdExt.cmd (Cmd.set rId (.det (tv xId T)) (cmdMdOf n))) = [xId] := rfl
+      (CmdExt.cmd (Cmd.set rId (.det (tv xId T)) (cmdMdOf n))) = [xId] := by
+    simp [HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, ExprOrNondet.getVars, HasFvars.getFvars]
   have htyped : HasTypedVarsImp.typedReadVars (P := Core.Expression)
-      (CmdExt.cmd (Cmd.set rId (.det (tv xId T)) (cmdMdOf n))) = [(xId, .forAll [] T)] := rfl
+      (CmdExt.cmd (Cmd.set rId (.det (tv xId T)) (cmdMdOf n))) = [(xId, .forAll [] T)] := by
+    simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
+      ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Core.Expression.typedFvars, tv]
   refine setBlockWF rId (tv xId T) (cmdMdOf n) _ hfac (entryStore_wf hvy hvs) (fun k hk => ?_)
     (show (entryStore vy vs rId).isSome = true by rw [entryStore_r]; rfl)
     ⟨fun k => if k = xId then some (.forAll [] T) else none, fun k ty hk => ?_,
@@ -1208,7 +1212,11 @@ private theorem copyCfg_gate {n : String} {T : Lambda.LMonoTy} {fac : Core.Expre
     intro k hk _
     have hvars : HasVarsImp.modifiedVars (P := Core.Expression) (copyCfg n T) ++
         HasVarsImp.definedVars (P := Core.Expression) (copyCfg n T) false ++
-        HasVarsImp.readVars (P := Core.Expression) (copyCfg n T) = [rId, xId] := rfl
+        HasVarsImp.readVars (P := Core.Expression) (copyCfg n T) = [rId, xId] := by
+      simp [copyCfg, cfgSet, HasVarsImp.modifiedVars, HasVarsImp.definedVars, HasVarsImp.readVars,
+        CmdExt.modifiedVars, CmdExt.definedVars, CmdExt.readVars, Cmd.modifiedVars, Cmd.definedVars,
+        Cmd.getVars, ExprOrNondet.getVars, HasFvars.getFvars, PureExpr.locVars, MetaData.empty,
+        MetaData.loopInvariantValues]
     rw [hvars] at hk
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl
@@ -1348,7 +1356,7 @@ private theorem relayProc_checks (n : String)
     (T : Lambda.LMonoTy) (callee : String) (tyArgs : Option (List Core.Expression.Ty)) :
     Core.Logic.Hoare.Procedure.contractChecksTyped (relayProc n extra T callee tyArgs) := by
   simp [Core.Logic.Hoare.Procedure.contractChecksTyped, relayProc, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard]
+    guard]
 
 /-- **The body of a caller `relayProc n extra T cn tyArgs` meets its contract** when its call
     runs a copying callee: the call ends with `s == y`. -/
@@ -1459,7 +1467,7 @@ which `r := first(x, y)` leaves unchanged. -/
 private theorem callFirstProc_checks (T : Lambda.LMonoTy) :
     Core.Logic.Hoare.Procedure.contractChecksTyped (callFirstProc T) := by
   simp [Core.Logic.Hoare.Procedure.contractChecksTyped, callFirstProc, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard, Lambda.LMonoTy.arrow, Lambda.LMonoTy.isArrow]
+    guard, Lambda.LMonoTy.arrow, Lambda.LMonoTy.isArrow]
 
 /-- `r := first(x, y)`, from an entry with a well-formed store pinned to a factory over `F`,
     ends in `CallFirst`'s postcondition `r == first(x, y)`. -/
@@ -1483,7 +1491,8 @@ private theorem callFirst_post_of_set {F : Lambda.Factory Core.CoreLParams} {T :
       rw [← hev]
       refine (Core.coreEvaluator_WellFormedSemanticEvalExprCongr _ _ _ _ hwf' hwf
         fun k hk => hother k ?_)
-      have hvars : HasFvars.getFvars (P := Core.Expression) (firstE T) = [xId, yId] := rfl
+      have hvars : HasFvars.getFvars (P := Core.Expression) (firstE T) = [xId, yId] := by
+        simp [HasFvars.getFvars]
       rw [hvars] at hk
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> decide

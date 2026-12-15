@@ -71,7 +71,7 @@ open Lambda Imperative ShadowingBinders
 /-- `Expression.mapFvarNames` is `LExpr.mapFvarNames`. -/
 private theorem Expression.mapFvarNames_eq (g : CoreIdent → CoreIdent) (e : Expression.Expr) :
     Expression.mapFvarNames g e = LExpr.mapFvarNames g e := by
-  induction e <;> simp_all [Expression.mapFvarNames, LExpr.mapFvarNames]
+  induction e <;> simp_all [Expression.mapFvarNames]
 
 section MapFvarNames
 
@@ -81,25 +81,25 @@ variable (g : CoreIdent → CoreIdent) (e : Expression.Expr)
 private theorem binderAnnotations_mapFvarNames :
     LExpr.binderAnnotations (Expression.mapFvarNames g e) = LExpr.binderAnnotations e := by
   rw [Expression.mapFvarNames_eq]
-  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.binderAnnotations]
+  induction e <;> simp_all
 
 /-- Renaming free variables keeps the operator annotations. -/
 private theorem opAnnots_mapFvarNames :
     LExpr.opAnnots (Expression.mapFvarNames g e) = LExpr.opAnnots e := by
   rw [Expression.mapFvarNames_eq]
-  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.opAnnots]
+  induction e <;> simp_all
 
 /-- Renaming free variables keeps the operators. -/
 private theorem getOps_mapFvarNames :
     LExpr.getOps (Expression.mapFvarNames g e) = LExpr.getOps e := by
   rw [Expression.mapFvarNames_eq]
-  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.getOps]
+  induction e <;> simp_all
 
 /-- Renaming free variables keeps the constants. -/
 private theorem getConsts_mapFvarNames :
     LExpr.getConsts (Expression.mapFvarNames g e) = LExpr.getConsts e := by
   rw [Expression.mapFvarNames_eq]
-  induction e <;> simp_all [LExpr.mapFvarNames, LExpr.getConsts]
+  induction e <;> simp_all
 
 /-- Renaming free variables keeps the annotation type variables. -/
 private theorem annotTyVars_mapFvarNames :
@@ -107,7 +107,7 @@ private theorem annotTyVars_mapFvarNames :
   rw [Expression.mapFvarNames_eq]
   unfold annotTyVars
   congr 1
-  induction e <;> simp_all [LExpr.mapFvarNames, exprAnnotTys]
+  induction e <;> simp_all
 
 /-- The free variables of a renamed expression are the renamed ones. -/
 private theorem getFvars_mapFvarNames :
@@ -135,7 +135,7 @@ private theorem type_ok_of_vsig {f g : LFunc CoreLParams} (h : vsig g = vsig f) 
     (hf : f.type = .ok ty) : g.type = .ok ty := by
   simp only [vsig, Prod.mk.injEq] at h
   obtain ⟨-, h2, h3, h4, -, h6⟩ := h
-  simp only [LFunc.type, LFuncDefined.type, h2, h3, h4, h6] at hf ⊢
+  simp only [LFuncG.type, LFuncDefined.type, h2, h3, h4, h6] at hf ⊢
   revert hf
   split <;> (try split) <;> simp_all [bind, Except.bind]
 
@@ -158,7 +158,7 @@ private theorem VSigCtx.get {C : LContext CoreLParams} {F : Lambda.Factory CoreL
 private theorem VSigCtx.groundConstr {C : LContext CoreLParams} {F : Lambda.Factory CoreLParams}
     (hR : VSigCtx C F) (n : String) (as : List LSort) (s : LSort) :
     C.functions.isGroundConstr n as s = F.isGroundConstr n as s :=
-  Factory.isGroundConstr_congr (fun n => by
+  Lambda.FactoryG.isGroundConstr_congr (fun n => by
     have h := congrArg (Option.map fun x => (x.2.2.2.2.1, x.2.2.2.1, x.2.2.1)) (hR n)
     simpa only [Option.map_map, Function.comp_def, vsig] using h) n as s
 
@@ -167,7 +167,7 @@ private theorem VSigCtx.mem_iff {C : LContext CoreLParams} {F : Lambda.Factory C
     (hR : VSigCtx C F) (n : String) : n ∈ C.functions ↔ n ∈ F := by
   have h := congrArg Option.isSome (hR n)
   simp only [Option.isSome_map] at h
-  rw [Factory.mem_iff_getElem?_isSome, Factory.mem_iff_getElem?_isSome, h]
+  rw [Lambda.FactoryG.mem_iff_getElem?_isSome, Lambda.FactoryG.mem_iff_getElem?_isSome, h]
 
 /-- **Registering a type keeps the relation**, with the same functions. -/
 private theorem VSigCtx.addKnownTypeWithError {C C' : LContext CoreLParams}
@@ -191,8 +191,8 @@ private theorem VSigCtx.addMutualBlock {C C' : LContext CoreLParams} {F : Lambda
       .ok { C' with functions := F' } ∧ VSigCtx C' F' := by
   obtain ⟨hfresh, ds, fgen, fs, ks, hds, hfgen, hfs, hks, rfl⟩ :=
     LContext.addMutualBlock_ok_eq C C' block h
-  have hfr := Factory.addFactory_fresh hfs
-  obtain ⟨fs', hfs'⟩ := Factory.addFactory_ok (F := F) (G := fgen) fun g hg hmem =>
+  have hfr := Lambda.FactoryG.addFactory_fresh hfs
+  obtain ⟨fs', hfs'⟩ := Lambda.FactoryG.addFactory_ok (F := F) (G := fgen) fun g hg hmem =>
     hfr g hg ((hR.mem_iff _).2 hmem)
   refine ⟨fs', ?_, fun n => ?_⟩
   · simp only [LContext.addMutualBlock, bind, Except.bind, hds, hfgen, hfs', hks]
@@ -205,7 +205,7 @@ private theorem VSigCtx.addMutualBlock {C C' : LContext CoreLParams} {F : Lambda
     simp only [hnot, Bool.false_eq_true, reduceIte]
     rfl
   · show (fs[n]?).map vsig = (fs'[n]?).map vsig
-    rw [Factory.getElem?_addFactory hfs, Factory.getElem?_addFactory hfs']
+    rw [Lambda.FactoryG.getElem?_addFactory hfs, Lambda.FactoryG.getElem?_addFactory hfs']
     have hs := hR n
     cases hc : C.functions[n]? <;> cases hf : F[n]? <;> simp_all
 
@@ -224,15 +224,15 @@ private theorem VSigCtx.extend {C C' : LContext CoreLParams} {F : Lambda.Factory
     simp only [vsig] at this
     rw [this]
   have hnone : ∀ n, n ∉ C.functions → F[n]? = none := fun n hn =>
-    Factory.getElem?_eq_none_of_not_mem fun hF => hn ((hR.mem_iff n).2 hF)
-  obtain ⟨F', hF'⟩ := Factory.addFactory_ok (F := F) (G := Factory.ofArray (L.map φ).toArray)
+    Lambda.FactoryG.getElem?_eq_none_of_not_mem fun hF => hn ((hR.mem_iff n).2 hF)
+  obtain ⟨F', hF'⟩ := Lambda.FactoryG.addFactory_ok (F := F) (G := Lambda.FactoryG.ofArray (L.map φ).toArray)
     fun g hg hmem => by
-      obtain ⟨f, hf, rfl⟩ := List.mem_map.1 (Array.mem_toList_iff.2 (Factory.ofArray_mem hg))
+      obtain ⟨f, hf, rfl⟩ := List.mem_map.1 (Array.mem_toList_iff.2 (Lambda.FactoryG.ofArray_mem hg))
       have hn := hfresh f hf
       rw [hφn] at hmem
-      exact absurd (hnone _ hn) ((Factory.mem_iff_getElem?_ne_none).1 hmem)
+      exact absurd (hnone _ hn) ((Lambda.FactoryG.mem_iff_getElem?_ne_none).1 hmem)
   have hget : ∀ n, F'[n]? = (F[n]?).or ((L.map φ).find? (fun f => f.name.name == n)) := fun n => by
-    rw [Factory.getElem?_addFactory hF', Factory.getElem?_ofArray, List.toList_toArray]
+    rw [Lambda.FactoryG.getElem?_addFactory hF', Lambda.FactoryG.getElem?_ofArray, List.toList_toArray]
   have hnew : ∀ n, n ∉ C.functions → F'[n]? = (C'.functions[n]?).map φ := fun n hn => by
     rw [hget, hnone n hn, SeqTotalize.find?_map_of_extended hφn h hn]
     rfl
@@ -245,17 +245,17 @@ private theorem VSigCtx.extend {C C' : LContext CoreLParams} {F : Lambda.Factory
     refine ⟨φ g, ?_, rfl⟩
     rw [hφn, hnew _ (hfresh g hf), hg]
     rfl
-  · obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hnm)
+  · obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).1 hnm)
     rw [hget] at hg
     cases hf : F[nm]? with
-    | some _ => exact .inl ((Factory.mem_iff_getElem?_isSome _ _).2 (by simp [hf]))
+    | some _ => exact .inl ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).2 (by simp [hf]))
     | none =>
       rw [hf] at hg
       have hx := List.find?_some hg
       simp only [beq_iff_eq] at hx
       exact .inr (List.mem_map.2 ⟨g, List.mem_of_find?_eq_some hg, hx⟩)
   · by_cases hn : n ∈ C.functions
-    · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hn)
+    · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).1 hn)
       obtain ⟨g, hg, hgs⟩ := hR.get hc
       rw [h.preserves_old n c hc, hold hg]
       simp [hgs]
@@ -1045,7 +1045,7 @@ theorem FuncWellTyped.renameFvars {ren : List (String × String)} {N : String �
     have hmt := h.measureTyped m0 hm0
     have hmem : m0 ∈ f.exprs := by simp [Strata.DL.Util.Func.exprs, hm0]
     cases m0 with
-    | fvar md x ty =>
+    | read md x ty =>
       obtain ⟨ty', hfind, hor⟩ := hmt
       have hx : N x.name := by
         obtain ⟨p, hp, rfl⟩ := mem_keys_list (ListMap.find?_mem_keys _ hfind)
@@ -1075,7 +1075,7 @@ theorem FuncWellTyped.renameFvars {ren : List (String × String)} {N : String �
 /-- Renaming free variables by the identity keeps an expression. -/
 private theorem Expression.mapFvarNames_id (e : Expression.Expr) : Expression.mapFvarNames id e = e := by
   rw [Expression.mapFvarNames_eq]
-  induction e <;> simp_all [LExpr.mapFvarNames]
+  induction e <;> simp_all
 
 /-- **An expression typed in `C` is typed in `C` with functions of the same type signatures.** -/
 private theorem ExprWellTyped.vsig {C : LContext CoreLParams} {F : Lambda.Factory CoreLParams}
@@ -1305,7 +1305,7 @@ theorem DeclWellTyped.renameDecl {isFunc taken : String → Bool} {fuel : Thunk 
       obtain ⟨g, hg, hgf⟩ := hfe.contains_new f.toLFunc (List.mem_map_of_mem hf)
       obtain ⟨g', hg', hgf'⟩ := hfe.contains_new f'.toLFunc (List.mem_map_of_mem hf')
       have hgg : g = g' := Option.some.inj (hg.symm.trans (hn ▸ hg'))
-      exact congrArg LFunc.toFunc (hgf.symm.trans (hgg.trans hgf'))
+      exact congrArg LFuncG.toFunc (hgf.symm.trans (hgg.trans hgf'))
     let ψs : LFunc CoreLParams → LFunc CoreLParams := fun g =>
       if hg : ∃ f ∈ funcs, stubOf f = g then stubOf (renameFormalsD taken fuel isFunc hg.choose)
       else g
@@ -1591,7 +1591,7 @@ theorem programWellTyped_renameDecl_closed {isFunc taken : String → Bool} {fue
     does; the proof closes each procedure over the renamed variables among those it is closed
     over in the input (`programWellTyped_renameDecl_closed`). -/
 theorem separateVarNames_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .lifted s p)
+    (hi : Inv Lambda.FactoryG.default .lifted s p)
     (hr : separateVarNamesPipelinePhase.Runs s p s' p') :
     ∃ vs, TypedOverState s' (closeProcs vs p') := by
   obtain ⟨vs, ⟨C, hK, hO, hD, hW⟩, hF⟩ := hi.closedTyped
@@ -1623,8 +1623,8 @@ theorem separateVarNames_typedOverState {s s' : Transform.CoreTransformState} {p
       · rcases Bool.or_eq_true_iff.1 hn with hn | hn
         · have hm : n ∈ s.factory := of_decide_eq_true hn
           exact List.mem_append_left _ (List.mem_map.2 ⟨_, Array.mem_toList_iff.2
-            (Factory.getElem_mem_toArray _ _ hm),
-            Factory.getElem?_name (Factory.getElem?_of_mem hm)⟩)
+            (Lambda.FactoryG.getElem_mem_toArray _ _ hm),
+            Lambda.FactoryG.getElem?_name (Lambda.FactoryG.getElem?_of_mem hm)⟩)
         · exact List.mem_append_right _
             (Std.HashSet.mem_toList.2 (Std.HashSet.contains_iff_mem.1 hn))
       · show _ ≤ s.factory.toArray.size + (Std.HashSet.ofList p.takenNamesAndFuncs).size

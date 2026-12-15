@@ -83,8 +83,8 @@ theorem fvars_renameExpr (nm : Naming) (tys : TyMap Expression) (m : IncMap Expr
   · rw [(hf y).2 r h2] at h3
     refine ⟨y, ?_⟩
     unfold incFvar at h3
-    split at h3 <;> simp only [HasFvar.mkTypedFvar, HasFvar.mkFvar, Lambda.LExpr.freeVars,
-      List.mem_singleton, Prod.mk.injEq] at h3 <;> exact h3.1
+    split at h3 <;> simp only [HasFvar.mkTypedFvar, HasFvar.mkFvar,
+      Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at h3 <;> exact h3.1
 
 /-- The incarnation of a key is the number of its entry, if any. -/
 theorem incGetKey_of_byVar {m : IncMap Expression} {k : String} {y : Expression.Ident} {n : Nat}

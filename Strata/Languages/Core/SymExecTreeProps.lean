@@ -88,7 +88,7 @@ def NoCont (nodes : Array Node) : Prop :=
 /-- The `init` command that defines the symbol of the definition `d`, at its annotated type. -/
 def defCmds (d : Def) : List Command :=
   match d.sym with
-  | .fvar _ x (some ty) => [CmdExt.cmd (Cmd.init x (.forAll [] ty) (.det d.value) #[])]
+  | .read _ x (some ty) => [CmdExt.cmd (Cmd.init x (.forAll [] ty) (.det d.value) #[])]
   | _ => []
 
 /-- The commands a point adds to the one before: an `init` for each definition beyond the `kd`
@@ -111,7 +111,7 @@ theorem newEntries_eq (pc : List PCEntry) (k : Nat) (defs : List Def)
     intro d
     unfold defStmts defCmds
     cases d.sym with
-    | fvar m x ty => cases ty <;> rfl
+    | read m x ty => cases ty <;> rfl
     | _ => rfl
   have hd' : defStmts = fun d => (defCmds d).map Stmt.cmd := funext hd
   simp only [newEntries, entryCmds, List.map_append, List.map_flatMap, hd', List.map_reverse,

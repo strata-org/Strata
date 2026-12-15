@@ -66,27 +66,30 @@ instance {α β : Type} [ToExpr α] [ToExpr β] : ToExpr (ListMap α β) where
 /-- `CoreLParams.mono`, the parameters of Core's expressions. -/
 private def coreParamsE : Expr := mkApp (mkConst ``LExprParams.mono) (mkConst ``Core.CoreLParams)
 
+/-- `Identifier Unit`, the location type of Core's expressions. -/
+private def coreLocE : Expr := mkApp (mkConst ``Lambda.Identifier) (mkConst ``Unit)
+
 /-- A Core expression as a Lean term, constructor by constructor, metadata included. -/
-private def exprToExpr : LExpr Core.CoreLParams.mono → Expr
-  | .const m c => mkApp3 (mkConst ``LExpr.const) coreParamsE (toExpr m) (toExpr c)
-  | .op m o ty => mkApp4 (mkConst ``LExpr.op) coreParamsE (toExpr m) (toExpr o) (toExpr ty)
-  | .bvar m i => mkApp3 (mkConst ``LExpr.bvar) coreParamsE (toExpr m) (toExpr i)
-  | .fvar m x ty => mkApp4 (mkConst ``LExpr.fvar) coreParamsE (toExpr m) (toExpr x) (toExpr ty)
+private def exprToExpr : Core.CoreExpr → Expr
+  | .const m c => mkApp4 (mkConst ``LExpr.const) coreParamsE coreLocE (toExpr m) (toExpr c)
+  | .op m o ty => mkApp5 (mkConst ``LExpr.op) coreParamsE coreLocE (toExpr m) (toExpr o) (toExpr ty)
+  | .bvar m i => mkApp4 (mkConst ``LExpr.bvar) coreParamsE coreLocE (toExpr m) (toExpr i)
+  | .read m x ty => mkApp5 (mkConst ``LExpr.read) coreParamsE coreLocE (toExpr m) (toExpr x) (toExpr ty)
   | .abs m n ty e =>
-    mkApp5 (mkConst ``LExpr.abs) coreParamsE (toExpr m) (toExpr n) (toExpr ty) (exprToExpr e)
+    mkApp6 (mkConst ``LExpr.abs) coreParamsE coreLocE (toExpr m) (toExpr n) (toExpr ty) (exprToExpr e)
   | .quant m k n ty tr e =>
-    mkApp7 (mkConst ``LExpr.quant) coreParamsE (toExpr m) (toExpr k) (toExpr n) (toExpr ty)
+    mkApp8 (mkConst ``LExpr.quant) coreParamsE coreLocE (toExpr m) (toExpr k) (toExpr n) (toExpr ty)
       (exprToExpr tr) (exprToExpr e)
   | .app m f a =>
-    mkApp4 (mkConst ``LExpr.app) coreParamsE (toExpr m) (exprToExpr f) (exprToExpr a)
+    mkApp5 (mkConst ``LExpr.app) coreParamsE coreLocE (toExpr m) (exprToExpr f) (exprToExpr a)
   | .ite m c t e =>
-    mkApp5 (mkConst ``LExpr.ite) coreParamsE (toExpr m) (exprToExpr c) (exprToExpr t)
+    mkApp6 (mkConst ``LExpr.ite) coreParamsE coreLocE (toExpr m) (exprToExpr c) (exprToExpr t)
       (exprToExpr e)
   | .eq m a b =>
-    mkApp4 (mkConst ``LExpr.eq) coreParamsE (toExpr m) (exprToExpr a) (exprToExpr b)
+    mkApp5 (mkConst ``LExpr.eq) coreParamsE coreLocE (toExpr m) (exprToExpr a) (exprToExpr b)
 
-instance : ToExpr (LExpr Core.CoreLParams.mono) where
-  toTypeExpr := private mkApp (mkConst ``LExpr) coreParamsE
+instance : ToExpr (Core.CoreExpr) where
+  toTypeExpr := private mkApp2 (mkConst ``LExpr) coreParamsE coreLocE
   toExpr := private exprToExpr
 
 deriving instance ToExpr for Strata.DL.Util.SmtArrayOp

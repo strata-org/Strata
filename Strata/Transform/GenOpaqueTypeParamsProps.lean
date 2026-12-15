@@ -107,7 +107,7 @@ procedure's body (`Core.Statement.Statement.subst S`).
 - `Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core` — `Core.Factory` meets
   `FactoryHasNoOpaquePrefix`. A well-typed program's factory before a procedure that meets
   `FactoryHasNoOpaquePrefix` meets the conditions under which a model read through a
-  substitution of opaque types is a model (`Lambda.Factory.SubstOpaqueOK`;
+  substitution of opaque types is a model (`Lambda.FactoryG.SubstOpaqueOK`;
   `Core.TypeSpec.factoryBeforeProcedure_constr` and its companions)
 - `Core.GenOpaqueTypeParams.pipelinePhase_wellTyped` — a run of the pipeline phase keeps
   programs well typed (section *`GenOpaqueTypeParams` keeps programs well typed*), from what
@@ -687,8 +687,9 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
       simp only [Core.Statement.Cmd.subst, Core.Statement.substExprOrNondet,
         ExprOrNondet.map] at h ⊢
       cases h with
-      | eval_set hev hupd hstored _ =>
-        obtain ⟨T₀, hΓx, hT₀⟩ := hr
+      | eval_set hev hupd hstored hvarx =>
+        rename_i x
+        obtain ⟨T₀, hΓx, hT₀⟩ := hr x (by simp)
         obtain ⟨w, hw, hwty, hwv⟩ := eval_sim hP hst hwft hσt hσs hA (hTyp _ _ hT₀) hev
         obtain ⟨h1, -, -⟩ := id hupd
         obtain ⟨w₀, hw₀, -⟩ := hst.of_some h1
@@ -700,7 +701,8 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
       simp only [Core.Statement.Cmd.subst, Core.Statement.substExprOrNondet,
         ExprOrNondet.map] at h ⊢
       cases h with
-      | eval_set_nondet hupd hstored _ =>
+      | eval_set_nondet hupd hstored hvarx =>
+        rename_i x _
         obtain ⟨h1, -, -⟩ := id hupd
         obtain ⟨w₀, hw₀, hw₀v₀⟩ := hst.of_some h1
         obtain ⟨p, ty, hp, hpty, hvty⟩ := id hstored
@@ -1298,7 +1300,7 @@ private noncomputable def typedSort (Γ : VarTyping Expression) (S : Subst) (vt 
   | _ => none
 
 /-- **A corresponding entry of the first world.**  For an entry of the second world over a
-    factory meeting `Lambda.Factory.SubstOpaqueOK` at every substitution of opaque-prefixed
+    factory meeting `Lambda.FactoryG.SubstOpaqueOK` at every substitution of opaque-prefixed
     names, whose store conforms to the instance by `S_s` of a typing `Γ`
     giving monotypes without opaque-prefixed names, there is an entry of the first world over the
     same factory, with a model read through a substitution of opaque-prefixed names, and a
@@ -1473,7 +1475,7 @@ private theorem OTyped.pTyped {σ : OpaqueTypeSubst} (hσq : ∀ n s, σ n = som
 
 open Strata.Logic in
 /-- **A Hoare triple carried from the first instance of a statement list to the second.**
-    A triple for the first instance over a factory meeting `Lambda.Factory.SubstOpaqueOK` at
+    A triple for the first instance over a factory meeting `Lambda.FactoryG.SubstOpaqueOK` at
     every substitution of opaque-prefixed names gives the triple for the
     second, for preconditions whose entries conform to the instance by `S_s` of a typing `Γ`
     the list's annotations agree with, when the first precondition holds at the corresponding
@@ -1759,7 +1761,7 @@ open Core.Logic.Hoare in
 /-- **A contract triple carried to an instance of a procedure.**  For a procedure `proc₀` with a
     structured body `ss`, the contract triple of `substProc S_o proc₀` (its body `ss` with each
     type parameter replaced by an opaque type) gives the contract triple of its instance
-    `proc₀.mapTys (LMonoTy.subst S_T) []`, over a factory meeting `Lambda.Factory.SubstOpaqueOK`
+    `proc₀.mapTys (LMonoTy.subst S_T) []`, over a factory meeting `Lambda.FactoryG.SubstOpaqueOK`
     at every substitution of opaque-prefixed names. -/
 private theorem contract_pullBack {πt πs : String → Option Procedure}
     {params : Core.Logic.InitEnvWFParams} {F : Lambda.Factory CoreLParams}
@@ -2761,7 +2763,7 @@ private theorem cmdWT_typed {C : LContext CoreLParams} {ts ts' : TypeScopes}
   | set_det x mty e md _ hx he heq =>
     have ho := (exprWT_oTyped he (hsimp e (by simp [Statement.cmdExprs, Cmd.readExprs,
       ExprOrNondet.toList])) hΓ).1
-    exact ⟨⟨_, hΓ _ _ hx, ho⟩, trivial, hnodecl _ rfl, hsame heq⟩
+    exact ⟨fun z hz => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hΓ _ _ hx, ho⟩, trivial, hnodecl _ rfl, hsame heq⟩
   | set_nondet x mty md _ hx heq =>
     exact ⟨trivial, trivial, hnodecl _ rfl, hsame heq⟩
   | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
@@ -3205,7 +3207,7 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
 private theorem coreFactory_mem {f : Lambda.LFunc CoreLParams} (hf : f ∈ Core.Factory.toArray) :
     ∃ wf ∈ Core.WFFactoryArray.toList, f = wf.func := by
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp
-    (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf)
+    (Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf)
   exact ⟨wf, Array.mem_def.mp hwf, rfl⟩
 
 /-- **`Core.Factory` has no opaque-prefixed type name** (`FactoryHasNoOpaquePrefix`), when its

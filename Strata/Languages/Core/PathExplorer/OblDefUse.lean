@@ -142,7 +142,7 @@ private theorem defCmds_reads {Base : CoreIdent → Prop} :
         hv (d :: newer) d' older (by rw [List.cons_append, he]; rfl) (List.mem_cons_of_mem _ hd')⟩
     obtain ⟨h1, h2⟩ := defCmds_reads ds old D hD hv'
     obtain ⟨x, hx0⟩ := hf d List.mem_cons_self
-    obtain ⟨m, ty, hsym⟩ : ∃ m ty, d.sym = .fvar m x (some ty) := by
+    obtain ⟨m, ty, hsym⟩ : ∃ m ty, d.sym = .read m x (some ty) := by
       unfold Def.symName? at hx0
       split at hx0
       · cases hx0; exact ⟨_, _, ‹_›⟩
@@ -391,7 +391,7 @@ private theorem nodeStmts_reads {Base : CoreIdent → Prop} {r : Result} (hs : T
     intro i n W D hn _ _
     rw [nodeStmts.eq_def, hn]
     refine ⟨?_, ?_, ?_⟩ <;> simp [Block.readsDefined, Block.treeForm, Block.passiveForm,
-      HasFvars.getFvars, Core.false, LExpr.LExpr.getVars]
+      HasFvars.getFvars, Core.false, LExpr.boolConst]
   | succ fuel ih =>
     intro i n W D hn hW hD
     have hcont : n.cont = none := hnc i n hn
@@ -894,7 +894,7 @@ private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
           rcases hY with ⟨j, n, o, hj, ho, rfl⟩ | ⟨j, n, p, hj, -, rfl⟩
           · exact ⟨j, n, hj, Or.inr ⟨o, ho, hd⟩⟩
           · exact ⟨j, n, hj, Or.inl hd⟩
-        exact ⟨τ, rfl, hgd d hTD (x, some τ) (by simp [hs, LExpr.freeVars])⟩
+        exact ⟨τ, rfl, hgd d hTD (x, some τ) (by simp [hs])⟩
       · cases hq
     rw [hss] at hc
     rcases CmdDeepIn.append_iff.1 hc with hc | hc

@@ -29,6 +29,10 @@ deriving DecidableEq
 /-- The pure expression language: `Bool` expressions, one type, the values `V`. -/
 abbrev Toy : PureExpr where
   Ident := String
+  Location := String
+  ofIdent := fun x => x
+  toIdent? := some
+  renameLoc := fun f x => f x
   EqIdent := inferInstance
   Expr := Bool
   Ty := Unit

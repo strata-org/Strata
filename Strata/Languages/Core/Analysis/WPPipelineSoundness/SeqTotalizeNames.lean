@@ -52,7 +52,7 @@ open Program.InternalNames in
     which are not internal names. -/
 private theorem exprNames_tot :
     ∀ (e : Expression.Expr) (x : String), x ∈ exprNames (tot e) → x ∈ exprNames e
-  | .const .., _, h | .bvar .., _, h | .fvar .., _, h => h
+  | .const .., _, h | .bvar .., _, h | .read .., _, h => h
   | .op m o ty, x, h => by
     simp only [tot] at h
     split at h

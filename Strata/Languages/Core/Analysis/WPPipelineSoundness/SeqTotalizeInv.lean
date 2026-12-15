@@ -243,11 +243,12 @@ theorem core_kept {moreFns : Lambda.Factory CoreLParams} {tot spec : Bool}
   obtain ⟨F₀, hF₀, hk⟩ := h
   intro n f hf hn
   refine hk n f ?_ (.inl hspec)
-  have h₀ := Factory.getElem?_addFactory hF₀ n
+  have h₀ := FactoryG.getElem?_addFactory hF₀ n
   cases tot
   · simp only [Bool.false_eq_true, ↓reduceIte, h₀, hf, Option.some_or]
-  · simp only [↓reduceIte, totalizeFactory_getElem?, h₀, hf, Option.some_or, Option.map_some,
-      totLF, hn]
+  · simp only [↓reduceIte]
+    rw [totalizeFactory_getElem?]
+    simp only [h₀, hf, Option.some_or, Option.map_some, totLF, hn, ite_true]
 
 /-- `totLF` keeps a function's name. -/
 theorem totLF_name (f : LFunc CoreLParams) : (totLF f).name.name = f.name.name := by
@@ -261,7 +262,8 @@ theorem startFactoryKept_tot {moreFns : Lambda.Factory CoreLParams}
       { s with factory := totalizeFactory s.factory } := by
   obtain ⟨F₀, hF₀, hk⟩ := h
   refine ⟨F₀, hF₀, fun n f hf _ => ?_⟩
-  simp only [↓reduceIte, totalizeFactory_getElem?] at hf ⊢
+  simp only [↓reduceIte] at hf ⊢
+  rw [totalizeFactory_getElem?] at hf ⊢
   obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hf
   rw [hk n g hg (.inl rfl)]
   rfl
@@ -274,7 +276,8 @@ theorem startFactoryBounded_tot {moreFns : Lambda.Factory CoreLParams}
       { s with factory := totalizeFactory s.factory } := by
   obtain ⟨F₀, hF₀, hk⟩ := h
   refine ⟨F₀, hF₀, fun n f hf => ?_⟩
-  simp only [↓reduceIte, Bool.false_eq_true, totalizeFactory_getElem?] at hk hf ⊢
+  simp only [↓reduceIte, Bool.false_eq_true] at hk hf ⊢
+  rw [totalizeFactory_getElem?] at hf ⊢
   obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hf
   rw [hk n g hg]
   rfl
@@ -295,8 +298,8 @@ theorem exprAnnotTys_tot (e : Expression.Expr) : exprAnnotTys (tot e) = exprAnno
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> rfl
-  | _ => simp_all [tot, exprAnnotTys]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- `totalize` keeps every type annotation. -/
 theorem exprAnnotTys_totalize (e : Expression.Expr) :
@@ -344,18 +347,18 @@ private theorem addToRuntimeFactory_shape {F F' : Lambda.Factory CoreLParams} (d
     | data block =>
       simp only [totDecl, Decl.addToRuntimeFactory]
       split
-      · simp only [Factory.append, ← Array.foldl_toList]
-        exact Factory.forall₂_foldl_pushIfNew Shape.name Shape.refl _ h
+      · simp only [FactoryG.append, ← Array.foldl_toList]
+        exact FactoryG.forall₂_foldl_pushIfNew Shape.name Shape.refl _ h
       · exact h
     | _ => exact h
-  | func f md => exact Factory.forall₂_pushIfNew Shape.name h ⟨_, _, _, _, rfl⟩
+  | func f md => exact FactoryG.forall₂_pushIfNew Shape.name h ⟨_, _, _, _, rfl⟩
   | recFuncBlock fs md =>
     simp only [totDecl, Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
     induction fs generalizing F F' with
     | nil => exact h
     | cons f fs ih =>
       simp only [List.foldl_cons, List.map_cons]
-      exact ih (Factory.forall₂_pushIfNew Shape.name h ⟨_, _, _, _, rfl⟩)
+      exact ih (FactoryG.forall₂_pushIfNew Shape.name h ⟨_, _, _, _, rfl⟩)
   | _ => exact h
 
 /-- **The runtime factories of declarations and of their totalizations have the same shape.** -/
@@ -372,7 +375,7 @@ theorem runtimeFactoryOf_shape {F F' : Lambda.Factory CoreLParams} :
     the original.** -/
 theorem runtimeFactoryOf_mem_tot (F : Lambda.Factory CoreLParams) (ds : List Decl) (n : String) :
     n ∈ runtimeFactoryOf (totalizeFactory F) (ds.map totDecl) ↔ n ∈ runtimeFactoryOf F ds :=
-  Factory.mem_of_forall₂ Shape.name (runtimeFactoryOf_shape (totalizeFactory_shape F)) n
+  FactoryG.mem_of_forall₂ Shape.name (runtimeFactoryOf_shape (totalizeFactory_shape F)) n
 
 /-- A function of the first of two lists related one by one is related to one of the second. -/
 private theorem rel₂_mem_left {R : LFunc CoreLParams → LFunc CoreLParams → Prop}
@@ -392,7 +395,7 @@ private theorem isDatatypeSort_shape {F G : Lambda.Factory CoreLParams}
     G.IsDatatypeSort s ↔ F.IsDatatypeSort s := by
   constructor
   · rintro ⟨g, hg, hc, vt, hs⟩
-    obtain ⟨f, hf, ⟨_, _, _, _, rfl⟩⟩ := Factory.forall₂_mem_right h (Array.mem_toList_iff.2 hg)
+    obtain ⟨f, hf, ⟨_, _, _, _, rfl⟩⟩ := FactoryG.forall₂_mem_right h (Array.mem_toList_iff.2 hg)
     exact ⟨f, Array.mem_toList_iff.1 hf, hc, vt, hs⟩
   · rintro ⟨f, hf, hc, vt, hs⟩
     obtain ⟨g, hg, ⟨_, _, _, _, rfl⟩⟩ := rel₂_mem_left h (Array.mem_toList_iff.2 hf)
@@ -404,14 +407,14 @@ theorem constrSortsKept_tot {F : Lambda.Factory CoreLParams} {ds : List Decl}
     (h : ConstrSortsKept F (runtimeFactoryOf F ds)) :
     ConstrSortsKept (totalizeFactory F) (runtimeFactoryOf (totalizeFactory F) (ds.map totDecl)) := by
   intro f' hf' hc vt hs
-  obtain ⟨f, hf, ⟨b, ax, pc, m, rfl⟩⟩ := Factory.forall₂_mem_right
+  obtain ⟨f, hf, ⟨b, ax, pc, m, rfl⟩⟩ := FactoryG.forall₂_mem_right
     (runtimeFactoryOf_shape (totalizeFactory_shape F)) (Array.mem_toList_iff.2 hf')
   have hfF := h f (Array.mem_toList_iff.1 hf) hc vt ((isDatatypeSort_shape (totalizeFactory_shape F) _).1 hs)
   have hk : (totalizeFactory F)[f.name.name]? = some (totLF f) := by
-    rw [totalizeFactory_getElem?, Factory.getElem?_of_mem_toArray F f hfF]
+    rw [totalizeFactory_getElem?, FactoryG.getElem?_of_mem_toArray F f hfF]
     rfl
   have hR := runtimeFactoryOf_extends _ (ds.map totDecl) _ _ hk
-  have hR' := Factory.getElem?_of_mem_toArray _ _ hf'
+  have hR' := FactoryG.getElem?_of_mem_toArray _ _ hf'
   have he : f.withDef b ax pc m = totLF f := Option.some.inj (hR'.symm.trans hR)
   rw [he, totalizeFactory_toArray]
   exact Array.mem_map.2 ⟨f, hfF, rfl⟩
@@ -469,7 +472,7 @@ theorem fullyAnnotated_tot (e : Expression.Expr) :
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> rfl
+    split <;> simp [LExpr.fullyAnnotated]
   | _ => simp_all [tot, LExpr.fullyAnnotated]
 
 /-! ## Expressions of the totalized program -/

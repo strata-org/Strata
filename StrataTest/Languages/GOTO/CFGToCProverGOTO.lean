@@ -26,14 +26,18 @@ private abbrev TestParams : Lambda.LExprParams := ⟨Unit, Unit⟩
 
 private abbrev LExprTP : Imperative.PureExpr :=
    { Ident := TestParams.Identifier,
-     Expr := Lambda.LExprT TestParams.mono,
+     Location := TestParams.Identifier,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
+     Expr := Lambda.LExprTM TestParams,
      Ty := Lambda.LMonoTy,
      ExprMetadata := TestParams.Metadata,
      TyEnv := @Lambda.TEnv TestParams.IDMeta inferInstance inferInstance,
      TyContext := @Lambda.LContext TestParams,
      EqIdent := inferInstanceAs (DecidableEq TestParams.Identifier)
      Factory := Unit,
-     Val := Lambda.LExprT TestParams.mono,
+     Val := Lambda.LExprTM TestParams,
      eval := fun _f _σ e => some e }
 
 private def lookupType (T : LExprTP.TyEnv) (i : LExprTP.Ident) : Except Format CProverGOTO.Ty :=
@@ -85,10 +89,10 @@ instance : Imperative.HasIdent LExprTP where
 private abbrev md : Lambda.Typed Unit := { underlying := (), type := mty[bool] }
 
 instance : Imperative.HasFvar LExprTP where
-  mkFvar := (.fvar md · none)
-  mkTypedFvar := fun v ty => .fvar md v (some ty)
+  mkFvar := (.read md · none)
+  mkTypedFvar := fun v ty => .read md v (some ty)
   getFvar
-  | .fvar _ v _ => some v
+  | .read _ v _ => some v
   | _ => none
 
 instance : Imperative.HasInt LExprTP where
@@ -206,7 +210,7 @@ private def nondetCfg : Imperative.CFG String
 
 /-! ### Test: loop -/
 
-private def addBV32 (op1 op2 : Lambda.LExprT TestParams.mono) : Lambda.LExprT TestParams.mono :=
+private def addBV32 (op1 op2 : Lambda.LExprTM TestParams) : Lambda.LExprTM TestParams :=
   (Lambda.LExpr.app { underlying := (), type := mty[bv32] }
     (Lambda.LExpr.app { underlying := (), type := mty[bv32 → bv32] }
       (.op { underlying := (), type := mty[bv32 → bv32 → bv32] }
@@ -221,7 +225,7 @@ private def loopCmds : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :
      none
      []
      [.cmd (.set (Lambda.Identifier.mk "i" ()) (.det (addBV32
-       (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
+       (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
        (.const { underlying := (), type := mty[bv32] } (.bitvecConst 32 1)))) {})]
      {}]
 
@@ -377,14 +381,14 @@ private inductive CallCmd where
   /-- An ordinary command. -/
   | cmd (c : Imperative.Cmd LExprTP)
   /-- `lhs := callee(args)`, or `callee(args)` without a left-hand side. -/
-  | call (lhs : Option String) (callee : String) (args : List (Lambda.LExprT TestParams.mono))
+  | call (lhs : Option String) (callee : String) (args : List (Lambda.LExprTM TestParams))
 
 private def callCmdToGoto (c : CallCmd) (trans : Imperative.GotoTransform LExprTP.TyEnv) :
     Except Format (Imperative.GotoTransform LExprTP.TyEnv) :=
   match c with
   | .cmd c => Imperative.Cmd.toGotoInstructions trans.T "test" c trans
   | .call lhs callee args => do
-    let args ← args.mapM fun (a : Lambda.LExprT TestParams.mono) => a.toGotoExpr
+    let args ← args.mapM fun (a : Lambda.LExprTM TestParams) => Lambda.LExprT.toGotoExpr (TBase := TestParams.mono) a
     let lhs : CProverGOTO.Expr := match lhs with
       | some x => .symbol x (.UnsignedBV 32)
       | none => .nil
@@ -395,7 +399,7 @@ private def callCmdToGoto (c : CallCmd) (trans : Imperative.GotoTransform LExprT
 /-- `x := 0; x := f(7); if true then g()`, as three blocks: the entry block
     holds the call to `f` and branches, and both branches `finish`. -/
 private def callCfg : Imperative.CFG String (Imperative.BasicBlock String CallCmd LExprTP) :=
-  let bv32 (n : BitVec 32) : Lambda.LExprT TestParams.mono :=
+  let bv32 (n : BitVec 32) : Lambda.LExprTM TestParams :=
     .const { underlying := (), type := mty[bv32] } (.bitvecConst 32 n)
   let trueExpr : LExprTP.Expr :=
     .const { underlying := (), type := mty[bool] } (.boolConst true)
@@ -430,7 +434,9 @@ info: ok: #[LOCATION 0,
   return format ans.instructions
 
 -- Every instruction, the calls included, takes the next location number.
-/-- info: ok: #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] -/
+/--
+info: ok: #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+-/
 #guard_msgs in
 #eval do
   let ans ← Imperative.detCFGToGotoTransformWith Lambda.TEnv.default "test" callCmdToGoto callCfg

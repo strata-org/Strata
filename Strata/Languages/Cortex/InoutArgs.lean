@@ -18,7 +18,8 @@ The write changes the target before the call. Every other argument `b` that read
 is read first into a fresh temporary `t` of its input's type, declared at the body's entry, and
 the call passes `t`: `call x := p(a, b)` becomes `t := b; x := a; call x := p(x, t)`. The pass
 refuses a call where such a `b` has a class type, as a temporary of that type has no value at the
-entry, or where such a target is the target of two positions (`targetRepeats`). A callee that
+entry, where such a target is the target of two positions (`targetRepeats`), or where an argument
+is a field read (`isFieldRead`), whose write would take the checks of a field read. A callee that
 raises would leave the written value in its target, where Cortex keeps the target's value: the
 pass runs after `LowerExceptions`, after which no procedure has `throws`, so no callee raises.
 
@@ -41,7 +42,7 @@ def inoutPositions (p : Procedure) : List (Nat × Nat) :=
 
 def inPlace (lhs : List Core.Expression.Ident) (args : List Expr) (i j : Nat) : Bool :=
   match args[i]?, lhs[j]? with
-  | some (.fvar _ y _), some x => y == x && lhs.count x == 1
+  | some (.read _ (.var y) _), some x => y == x && lhs.count x == 1
   | _, _ => false
 
 def withDecls (b : Body) (decls : List IRCmd) : Body :=
@@ -65,9 +66,17 @@ def copyPositions (p : Procedure) (lhs : List Core.Expression.Ident) (args : Lis
     | some a, some x, some (_, ty) => if inPlace lhs args i j then none else some (i, j, a, x, ty)
     | _, _, _ => none
 
-/-- The expression `e` reads a variable named `x`. -/
+/-- The erasure of the expression `e` reads a variable named `x`: one of its variables, or `$heap`
+for a read of a field or an element. -/
 def reads (e : Expr) (x : Core.Expression.Ident) : Bool :=
-  (HasFvars.getFvars (P := Core.Expression) e).any (·.name == x.name)
+  (LocExpr.hfvs e).any (·.name == x.name)
+
+/-- The expression `e` is a read of a field `o.f`. On the route to Core the pass runs after
+`HeapExplicit.pass`, which lowers every read of a field location to a `Heap.read` term, so no
+argument of its input is one. -/
+def isFieldRead : Expr → Bool
+  | .read _ (.field _ _) _ => true
+  | _ => false
 
 /-- A position of `copyPositions` whose target is a target of the call more than once. -/
 def targetRepeats (p : Procedure) (lhs : List Core.Expression.Ident) (args : List Expr) : Bool :=
@@ -100,7 +109,7 @@ def snapDecls (sts : List ((Nat × Expr × LTy) × String)) : List IRCmd :=
 
 /-- The reads of the arguments of `sts` into their temporaries. -/
 def snapPre (sts : List ((Nat × Expr × LTy) × String)) (md : MD) : List IRCmd :=
-  sts.map fun st => .cmd (.set (ident st.2) (.det st.1.2.1) md)
+  sts.map fun st => .cmd (.set (.var (ident st.2)) (.det st.1.2.1) md)
 
 /-- The arguments `args` with the temporary of each element of `sts` at its index. -/
 def snapArgs (args : List Expr) (sts : List ((Nat × Expr × LTy) × String)) : List Expr :=
@@ -114,7 +123,7 @@ def copyArgs (args : List Expr) (ps : List (Nat × Nat × Expr × Core.Expressio
 /-- The writes of the arguments of the positions `ps` to their targets. -/
 def groupPre (ps : List (Nat × Nat × Expr × Core.Expression.Ident × LTy)) (md : MD) :
     List IRCmd :=
-  ps.map fun pt => .cmd (.set pt.2.2.2.1 (.det pt.2.2.1) md)
+  ps.map fun pt => .cmd (.set (.var pt.2.2.2.1) (.det pt.2.2.1) md)
 
 /-- The arguments `args` with the target of each position of `ps` at its input index. -/
 def groupArgs (args : List Expr) (ps : List (Nat × Nat × Expr × Core.Expression.Ident × LTy)) :
@@ -184,6 +193,9 @@ def callRefusal? (prog : UnorderedProgram) : IRCmd → Option String
           (Sem.eraseTy (Program.unordered prog).ctx s.2.2).toMonoType? == some Sem.compositeTy then
         some s!"call of '{q}': an in-out position passes another argument than its target, \
           which another argument of a class type reads"
+      else if !(copyPositions p lhs args).isEmpty && args.any isFieldRead then
+        some s!"call of '{q}': an in-out position passes another argument than its target, \
+          and an argument is a field read"
       else none
     | none => none
   | _ => none

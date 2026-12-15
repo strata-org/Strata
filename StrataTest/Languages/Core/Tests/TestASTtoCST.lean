@@ -1176,7 +1176,7 @@ private def constAstPgm : Core.Program := { decls := [
   Core.Decl.const "opaque" .int,
   Core.Decl.const "five" .int (value := some (.intConst testLoc 5)),
   Core.Decl.const "seven" .int
-    (value := some (.app testLoc (.app testLoc Core.intAddOp (.fvar testLoc "five" none))
+    (value := some (.app testLoc (.app testLoc Core.intAddOp (.read testLoc "five" none))
         (.intConst testLoc 2)))
     (attr := #[.inline])
 ]}

@@ -33,21 +33,21 @@ private def unitTy : LMonoTy := .tcons "Unit0" []
 
 /-- The constructor `Unit0.mk : Unit0`. -/
 private def mkU : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨"Unit0.mk", ()⟩ (isConstr := true) (inputs := []) (output := unitTy)
+  LFuncG.mk ⟨"Unit0.mk", ()⟩ (isConstr := true) (inputs := []) (output := unitTy)
 
 /-- The factory of `Unit0.mk`. -/
-private def unitFactory : Factory Core.CoreLParams := Factory.ofArray #[mkU]
+private def unitFactory : Factory Core.CoreLParams := FactoryG.ofArray #[mkU]
 
 /-- A function of the factory is `Unit0.mk`. -/
 private theorem mem_unit {g : LFunc Core.CoreLParams} (h : g ∈ unitFactory.toArray) : g = mkU := by
-  simpa using Factory.ofArray_mem h
+  simpa using FactoryG.ofArray_mem h
 
 /-- `Unit0.mk` is a function of the factory. -/
 private theorem mkU_mem : mkU ∈ unitFactory.toArray := by
   have hg : unitFactory[mkU.name.name]? = some mkU :=
-    Factory.get?_ofArray_of_mem (by simp) (by decide)
-  have he := Factory.getElem_mem_toArray _ _ (Factory.getElem?_some_implies_mem hg)
-  rwa [Factory.getElem?_some_getElem hg] at he
+    FactoryG.get?_ofArray_of_mem (by simp) (by decide)
+  have he := FactoryG.getElem_mem_toArray _ _ (FactoryG.getElem?_some_implies_mem hg)
+  rwa [FactoryG.getElem?_some_getElem hg] at he
 
 /-- The carriers: an object is an integer, and every other sort has one value. -/
 private def carrier : String → List LSort → Type
@@ -79,12 +79,12 @@ private noncomputable def model : Lambda.Interp unitFactory where
   allInhabited := inferInstance
   interpConsistent := by
     refine ⟨fun g hg body hb => ?_, fun g hg ceval hc => ?_⟩
-    · rw [mem_unit (Factory.getElem_mem_toArray _ _ hg)] at hb
+    · rw [mem_unit (FactoryG.getElem_mem_toArray _ _ hg)] at hb
       cases hb
-    · rw [mem_unit (Factory.getElem_mem_toArray _ _ hg)] at hc
+    · rw [mem_unit (FactoryG.getElem_mem_toArray _ _ hg)] at hc
       cases hc
   axiomsSatisfied g hg ax hax := by
-    rw [mem_unit (Factory.getElem_mem_toArray _ _ hg)] at hax
+    rw [mem_unit (FactoryG.getElem_mem_toArray _ _ hg)] at hax
     cases hax
   constrConsistent := by
     refine ⟨fun f1 f2 h1 h2 _ _ hn => ?_, fun g hg _ vt a1 a2 _ => ?_, fun P hP s v hs => ?_⟩

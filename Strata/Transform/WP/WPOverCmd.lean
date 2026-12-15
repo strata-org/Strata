@@ -487,7 +487,7 @@ private theorem initD_run (hF : WellFormedSemanticEvalBase F) (hev : P.eval F σ
 private theorem setD_run (hF : WellFormedSemanticEvalBase F) {w : P.Val}
     (hev : P.eval F σ e = some v)
     (hw : σ n = some w) (hv : HasVal.valueOfStoredTy (P := P) F σ n v) :
-    EvalE F σ (.cmd (.set n (.det e) .empty)) (σ.update n v) [] :=
+    EvalE F σ (.cmd (.set (P.ofIdent n) (.det e) .empty)) (σ.update n v) [] :=
   .eval_set hev (.update hw (update_facts σ n v).1 (update_facts σ n v).2) hv hF.var
 
 end
@@ -503,16 +503,17 @@ include iFs iIL in
     simulation property. -/
 private theorem spec_setDet (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ident) (κ : RE P)
     (d : Nat) (x : P.Ident) (e : P.Expr) (md : MetaData P) :
-    StmtSpec F tE Lc κ d true (.cmd (.cmd (.set x (.det e) md))) := by
+    StmtSpec F tE Lc κ d true (.cmd (.cmd (.set (P.ofIdent x) (.det e) md))) := by
   intro st r st' hwf hrun T Y hfin items hres S hwfS Γ hΓ hwt hav Ex _ k _ _ hκv _ _ _
+  have hxS : x ∈ S := hwfS.1 x (by simp)
   have hW := wpStmt_walkOK hrun
   have hwf' := hW.wf hwf (by simp [stmtsInits])
   have hname := fun z m => hW.names z m (by simp [stmtsInits])
   have hav' := fun z hz => hW.avoid ▸ hav z (List.mem_append_left _ hz)
-  have hV' := fv_contFV (s := .cmd (.cmd (.set x (.det e) md))) (k := k) fun _ => .tail _
-  have hxV : x ∈ contFV ([Stmt.cmd (.cmd (.set x (.det e) md))] :: k) :=
-    mem_contFV_cons.2 (.inl (List.mem_append_left _ (List.mem_cons_self ..)))
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ite_false] at hrun
+  have hV' := fv_contFV (s := .cmd (.cmd (.set (P.ofIdent x) (.det e) md))) (k := k) (e := e) fun _ hy => by simp [Stmt.freeVars, hy]
+  have hxV : x ∈ contFV ([Stmt.cmd (.cmd (.set (P.ofIdent x) (.det e) md))] :: k) :=
+    mem_contFV_cons.2 (.inl (List.mem_append_left _ (by simp [Stmt.freeVars])))
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ite_false, P.toIdent?_ofIdent] at hrun
   obtain ⟨⟨we, rd⟩, s1, h1, hrun⟩ := wm_run_bind_ok hrun
   obtain ⟨n, s2, h2, hrun⟩ := wm_run_bind_ok hrun
   obtain ⟨⟨ren, rfl, hren, hrd, -⟩, -, hs1, -⟩ := wRen_run h1
@@ -549,10 +550,10 @@ private theorem spec_setDet (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ide
       fun _ σ σL X evs o hOn hR _ => ?_, fun _ σs σL K hOff hK => ?_⟩
     · obtain ⟨σ1, rfl, hE⟩ := hR.cmd_inv
       obtain ⟨v, hv, ⟨prev, ty0, hprev, hpty, hvty0⟩, h1x, h1o, rfl⟩ := EvalCmdE.set_det_inv hE
-      obtain ⟨w', hw'⟩ := Option.isSome_iff_exists.1 ((hOn.defd x hwfS.1 hxV).2 n hxn')
-      have hxav := hav x (List.mem_append_left _ hwfS.1)
+      obtain ⟨w', hw'⟩ := Option.isSome_iff_exists.1 ((hOn.defd x hxS hxV).2 n hxn')
+      have hxav := hav x (List.mem_append_left _ hxS)
       have hY := noTyRef hfin hwf' (hW.avoid ▸ hxav) hxn'
-      obtain ⟨hst, hvty⟩ := storedTy hOn hwfS.1 hxV hxn' hprev hpty hvty0 hw' hw' hY
+      obtain ⟨hst, hvty⟩ := storedTy hOn hxS hxV hxn' hprev hpty hvty0 hw' hw' hY
       obtain ⟨w0, ty1, hw0, hw0ty, hvty1⟩ := hst
       have hev := ev_kIte_holds (e := .var n) (v := v) hF hOn.canonL hOn.reach he''
         (fun _ h => (ev_ren_onInv hF hOn hOn.canonL (fun _ _ => rfl) hren' hrd' hwfS.2 hV' h).trans
@@ -560,7 +561,7 @@ private theorem spec_setDet (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ide
       have hst : HasVal.valueOfStoredTy (P := P) F σL n v := ⟨w0, ty1, hw0, hw0ty, hvty1⟩
       have hval := LawfulHasVal.valueOfTy_isVal F v ty0 hvty0
       refine .inr ⟨[], _, .plain (setD_run hF hev hw' hst) .nil, nofun,
-        onInv_upd hOn (fun z => ⟨.inr, (·.elim (· ▸ hwfS.1) id)⟩)
+        onInv_upd hOn (fun z => ⟨.inr, (·.elim (· ▸ hxS) id)⟩)
           (fun m h => Option.some.inj ((hname x m h).symm.trans hxn')) (.inr ⟨notin_vars hκv hW.nm
             hxav hxn', fun z hz h => curName_inj (nmWF hwf') (hav' z hz) (hW.avoid ▸ hxav) h hxn'⟩)
           (fun z m _ => hname z m) hlive h1x h1o hval (fun _ _ => rfl) hOn.canonL hvty hOn.gtyped
@@ -568,19 +569,19 @@ private theorem spec_setDet (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ide
             (by simp [hw'])).elim id id), regsNil_run⟩
     · first
         | exact hOff.reach.elim
-        | obtain ⟨w, hw, hwty⟩ := hOff.defd x hwfS.1 hxV n hxn'
+        | obtain ⟨w, hw, hwty⟩ := hOff.defd x hxS hxV n hxn'
           obtain ⟨ty, hty⟩ := resolveE_kIte_var he'' ‹_›
           have hev : P.eval F σL e'' = some w :=
             ev_kIte_fails hF hOff.canonL hOff.reach he'' (fun _ => ev_res_var hF hOff.canonL hw)
               (hwty ty hty)
               (by
-                obtain ⟨T', hT', he⟩ := hwt.1.1
-                cases Except.ok.inj ((hΓ (.inl rfl) x hwfS.1 T' hT' n hxn').symm.trans hty)
+                obtain ⟨T', hT', he⟩ := (hwt.1.1 x (by simp))
+                cases Except.ok.inj ((hΓ (.inl rfl) x hxS T' hT' n hxn').symm.trans hty)
                 exact OffInv.resTy hF hOff hOff.canonL (fun _ _ => id) (hΓ (.inl rfl)) he hwt.2.2.1
                   (fun p hp => ⟨(hren' p hp).1, (hren' p hp).2.1⟩)
                   (fun y hy => (hrd' y hy).imp fun _ h => ⟨h.1, h.2.2⟩) hwfS.2 hV')
               hOff.bools
-          exact ⟨[], σL, .plain (c := .cmd (.set n (.det e'') .empty)) (EvalCmdE.eval_set hev
+          exact ⟨[], σL, .plain (c := .cmd (.set (P.ofIdent n) (.det e'') .empty)) (EvalCmdE.eval_set hev
             (.update hw hw fun _ _ => rfl) ⟨w, ty, hw, hwty ty hty, hwty ty hty⟩ hF.var) .nil,
             nofun, { hOff with
               defd := fun z hz hzV m hm => hOff.defd z hz (contFV_tail_sub hzV) m (hname z m hm)
@@ -604,10 +605,11 @@ include iIL in
 private theorem spec_setNondet (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ident) (κ : RE P)
     (d : Nat)
     (x : P.Ident) (md : MetaData P) :
-    StmtSpec F tE Lc κ d true (.cmd (.cmd (.set x .nondet md))) := by
-  intro st r st' hWF0 h T Y hFin items hres S hxS Γ hΓ hwt hav Ex hEx k _ _ hsep _ _ _
+    StmtSpec F tE Lc κ d true (.cmd (.cmd (.set (P.ofIdent x) .nondet md))) := by
+  intro st r st' hWF0 h T Y hFin items hres S hxS0 Γ hΓ hwt hav Ex hEx k _ _ hsep _ _ _
+  have hxS : x ∈ S := hxS0 x (by simp)
   have hW := wpStmt_walkOK h
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind, P.toIdent?_ofIdent] at h
   obtain ⟨n, s1, h1, h⟩ := wm_run_bind_ok h
   obtain ⟨hh, s2, h2, h⟩ := wm_run_bind_ok h
   cases (wFreshLike_run n s1).symm.trans h2
@@ -634,8 +636,8 @@ private theorem spec_setNondet (hF : WellFormedSemanticEvalBase F) (Lc : List P.
   have hname : ∀ z m, curName st z = some m → curName s1 z = some m := wName_curName_keep h1
   have hlive := fun m hm hl => hlv m hm ((congrArg WSt.live (wName_state h1).2 :) ▸ hl)
   have hxav := hav x (List.mem_append_left _ hxS)
-  have hxV : x ∈ contFV ([.cmd (.cmd (.set x .nondet md))] :: k) :=
-    mem_contFV_cons.2 (.inl (Block.freeVars_cons_sub x List.mem_cons_self))
+  have hxV : x ∈ contFV ([.cmd (.cmd (.set (P.ofIdent x) .nondet md))] :: k) :=
+    mem_contFV_cons.2 (.inl (Block.freeVars_cons_sub x (by simp [Stmt.freeVars])))
   have hinj : ∀ z ∈ S, curName s1 z = some n → z = x := fun z hz hzn =>
     curName_inj hw (fun b j hj => hav1 ▸ hav z (List.mem_append_left _ hz) b j hj)
       (hav1 ▸ hxav) hzn hxn
@@ -1012,8 +1014,17 @@ theorem stmtSpec_cmd {F : P.Factory} (hF : WellFormedSemanticEvalBase F) (Lc : L
   match c, f with
   | .cmd (.init x ty (.det e) md), true => spec_initDet hF Lc κ d x ty e md
   | .cmd (.init x ty .nondet md), true => spec_initNondet hF Lc κ d x ty md
-  | .cmd (.set x (.det e) md), true => spec_setDet hF Lc κ d x e md
-  | .cmd (.set x .nondet md), true => spec_setNondet hF Lc κ d x md
+  | .cmd (.set loc rhs md), true => by
+    cases hl : P.toIdent? loc with
+    | some x =>
+      obtain rfl := P.ofIdent_of_toIdent? _ _ hl
+      cases rhs with
+      | det e => exact spec_setDet hF Lc κ d x e md
+      | nondet => exact spec_setNondet hF Lc κ d x md
+    | none =>
+      intro _ _ _ _ h
+      cases rhs <;> simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hl] at h <;>
+        nomatch h
   | .cmd (.assume l a md), true => spec_check hF Lc κ d _ l a md _ (.inl ⟨rfl, rfl⟩)
   | .cmd (.assert l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inl rfl))
   | .cmd (.cover l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inr rfl))

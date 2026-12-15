@@ -32,6 +32,8 @@ upstream table also resolves `Other` (a procedure the filter removed).  The unit
 
 meta section
 
+set_option synthInstance.maxSize 512
+
 namespace ExactBackLinkTest
 
 local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
@@ -40,7 +42,7 @@ open Core Lambda Imperative
 open Core.CexTestUtils
 
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
-private def yVar : Expression.Expr := .fvar default (id "y") (some .int)
+private def yVar : Expression.Expr := .read default (id "y") (some .int)
 
 /-- `Copy(n : int, out result : int) { result := n; }`. -/
 private def copyProc : Procedure := {
@@ -49,7 +51,7 @@ private def copyProc : Procedure := {
               outputs := [(id "result", (.int : Lambda.LMonoTy))] }
   spec := { preconditions := [], postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "result") (.det (.fvar default (id "n") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "result") (.det (.read default (id "n") (some .int))) md)) ] false }
 
 /-- A procedure only the upstream program has. -/
 private def otherProc : Procedure :=
@@ -188,7 +190,7 @@ Upstream unit: `ite * { assert tgt2 (x == 1) } {}` with `x = 2`.  Downstream:
 `init $__ndelim_ite$_0 := *; ite ($__ndelim_ite$_0) { assert tgt2 (x == 1) } {}`.  The
 oracle `[tt]` takes the then-branch on both sides. -/
 
-private def xVar : Expression.Expr := .fvar default (id "x") (some .int)
+private def xVar : Expression.Expr := .read default (id "x") (some .int)
 private def assertTgt2 : Statement := .cmd (.cmd (.assert "tgt2" (.eq default xVar (int 1)) md))
 private def tgt2 : AssertId Expression := { label := "tgt2", md := md }
 private def ndUnit : List Statement := [.ite .nondet [assertTgt2] [] md]
@@ -207,7 +209,7 @@ private def enforcedGenuine2 := enforcedGenuineAt tgt2
 #guard match ndUnit' with
   | [s, .ite (.det g) [a] [] m] =>
     s == .cmd (.cmd (.init (id "$__ndelim_ite$_0") (.forAll [] .bool) .nondet md)) &&
-      g =ₘ .fvar default (id "$__ndelim_ite$_0") (some .bool) && a == assertTgt2 && m == md
+      g =ₘ .read default (id "$__ndelim_ite$_0") (some .bool) && a == assertTgt2 && m == md
   | _ => false
 #guard ndListB Imperative.NondetElim.basePrefix ndUnit' ndUnit
 
@@ -244,7 +246,7 @@ private def ndOutGaps : BackLinkOutcome Expression Command :=
 #guard undoNdL Imperative.NondetElim.basePrefix ndUnit' == ndUnit
 private def userInitIf : List Statement :=
   [.cmd (.cmd (.init (id "b") (.forAll [] .bool) .nondet md)),
-   .ite (.det (.fvar default (id "b") (some .bool))) [assertTgt2] [] md]
+   .ite (.det (.read default (id "b") (some .bool))) [assertTgt2] [] md]
 #guard undoNdL Imperative.NondetElim.basePrefix userInitIf == userInitIf
 #guard ndListB Imperative.NondetElim.basePrefix userInitIf
   (undoNdL Imperative.NondetElim.basePrefix userInitIf)
@@ -282,7 +284,7 @@ private def bodyOf (p : Program) : List Statement :=
   | [.proc proc _] => match proc.body with | .structured ss _ => ss | _ => []
   | _ => []
 
-private def iVar : Expression.Expr := .fvar default (id "i") (some .int)
+private def iVar : Expression.Expr := .read default (id "i") (some .int)
 private def intTy : Expression.Ty := .forAll [] .int
 
 /-! #### `insertLoopInvariantAsserts` (a loop with an invariant, no measure)
@@ -454,7 +456,7 @@ private def mLoopElimOut : BackLinkOutcome Expression Command :=
 `z := Int.SafeDiv(7, 1); assert tgt4 (z == 3)`; the phase inserts the division-by-zero
 check before the `init`. -/
 
-private def zVar : Expression.Expr := .fvar default (id "z") (some .int)
+private def zVar : Expression.Expr := .read default (id "z") (some .int)
 private def peUnit : List Statement :=
   [ .cmd (.cmd (.init (id "z") intTy
       (.det (.app default (.app default Core.intSafeDivOp (int 7)) (int 1))) md)),

@@ -1155,7 +1155,7 @@ info: Cortex lowering failed: ReservedNames: a body declares the variable 'x' at
 
 /-- The operators of an expression, each with its type annotation. -/
 meta partial def annotatedOps :
-    Lambda.LExpr Core.CoreLParams.mono → List (String × Option Lambda.LMonoTy)
+    LocExpr → List (String × Option Lambda.LMonoTy)
   | .op _ o ty => [(o.name, ty)]
   | .app _ a b | .eq _ a b => annotatedOps a ++ annotatedOps b
   | .ite _ c t e => annotatedOps c ++ annotatedOps t ++ annotatedOps e
@@ -1217,8 +1217,10 @@ info: below: Int.Lt : (arrow int (arrow int bool))
 
 /-- The variables and operators of an expression, each with its type annotation. -/
 meta partial def annotatedNames :
-    Lambda.LExpr Core.CoreLParams.mono → List (String × Option Lambda.LMonoTy)
-  | .op _ o ty | .fvar _ o ty => [(o.name, ty)]
+    LocExpr → List (String × Option Lambda.LMonoTy)
+  | .op _ o ty | .read _ (.var o) ty => [(o.name, ty)]
+  | .read _ (.field r _) _ => annotatedNames r
+  | .read _ (.elem a i) _ => annotatedNames a ++ annotatedNames i
   | .app _ a b | .eq _ a b => annotatedNames a ++ annotatedNames b
   | .ite _ c t e => annotatedNames c ++ annotatedNames t ++ annotatedNames e
   | .abs _ _ _ b => annotatedNames b
@@ -1308,7 +1310,7 @@ type `t`, without the cleanup, which would substitute `x`'s value for it. -/
 meta def annotatedXAt (t : Lambda.LMonoTy) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex annotatedX)
   let m := ConcretizeRef.mapProgramExprs (mapExpr fun
-    | .fvar md x none => if x.name == "x" then some (.fvar md x (some t)) else none
+    | .read md (.var x) none => if x.name == "x" then some (.read md (.var x) (some t)) else none
     | _ => none) m
   match toCoreProgram m (cleanup := false) with
   | .ok _ => IO.println "accepted"
@@ -1356,7 +1358,7 @@ info: Cortex lowering failed: ReservedNames: the program names '$Null': names st
 `allRefs(n : int) : bool := ∀ o : t. o == o`. -/
 meta def allRefsAt (t : Lambda.LMonoTy) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex annotatedX)
-  let body : Expr := .quant Core.coreLoc .all "o" (some t) (.bvar Core.coreLoc 0)
+  let body : Core.CoreExpr := .quant Core.coreLoc .all "o" (some t) (.bvar Core.coreLoc 0)
     (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"allRefs", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool, body := some body,
@@ -1394,7 +1396,7 @@ the constrained type `int32` and a function `same(c : t) : bool := c == c`: the 
 meta def sameSigAt (t : Lambda.LMonoTy) (route : HeapRoute := .monolithic) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex { annotatedX with
     composites := [{ name := "Box", extending := [], fields := [] }], constrained := [int32] })
-  let c : Expr := .fvar Core.coreLoc ⟨"c", ()⟩ none
+  let c : Core.CoreExpr := .read Core.coreLoc ⟨"c", ()⟩ none
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, t)], output := .bool,
       body := some (.eq Core.coreLoc c c), isRecursive := true }
@@ -1461,7 +1463,7 @@ Core type checking succeeded.
 meta def preAt (route : HeapRoute) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex annotatedX)
   let any : Lambda.LMonoTy := .tcons "$AnyComposite" []
-  let pre : Expr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
+  let pre : Core.CoreExpr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
     (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0))
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"pos", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool,
@@ -1494,7 +1496,7 @@ the Core program's functions named `Null…`, the operators that the preconditio
 call, and Core's type check. -/
 meta def userNullCallsAt (route : HeapRoute) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex annotatedX)
-  let callNull : Expr := .op Core.coreLoc ⟨"Null", ()⟩ none
+  let callNull : Core.CoreExpr := .op Core.coreLoc ⟨"Null", ()⟩ none
   let null : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"Null", ()⟩, inputs := [], output := .int,
       body := some (.const Core.valueLoc (.intConst 0)) }
@@ -1505,7 +1507,7 @@ meta def userNullCallsAt (route : HeapRoute) : IO Unit := do
                           md := default }] }
   let down : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"down", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .int,
-      body := some (.fvar Core.coreLoc ⟨"n", ()⟩ none), isRecursive := true,
+      body := some (.read Core.coreLoc ⟨"n", ()⟩ none), isRecursive := true,
       measure := some callNull }
   match toCoreProgram { m with functions := m.functions ++ [null, pos, down] } (route := route) with
   | .error e => IO.println e
@@ -1514,8 +1516,8 @@ meta def userNullCallsAt (route : HeapRoute) : IO Unit := do
       | .func f _ => [f]
       | .recFuncBlock fs _ => fs
       | _ => []
-    let calls (n : String) (es : Core.Function → List Expr) :=
-      (fns.filter (·.name.name == n)).flatMap fun f => (es f).flatMap ProgramNames.opsOfExpr
+    let calls (n : String) (es : Core.Function → List Core.CoreExpr) :=
+      (fns.filter (·.name.name == n)).flatMap fun f => ((es f).map LocExpr.ofCore).flatMap ProgramNames.opsOfExpr
     let nulls := (fns.map (·.name.name)).filter (·.startsWith "Null")
     IO.println s!"functions {nulls}"
     IO.println s!"the precondition of pos calls {calls "pos" (·.preconditions.map (·.expr))}"
@@ -1554,7 +1556,7 @@ meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit :
         [.init "b" (.named "Box") none (at_ 241), .new "b" "Box" (at_ 242),
          .assert "a" (if calls then .op "same" [.var "b"] else .bool true) none (at_ 243)]] }
   let m ← IO.ofExcept (wireToCortex boxSame)
-  let c : Expr := .fvar Core.coreLoc ⟨"c", ()⟩ none
+  let c : Core.CoreExpr := .read Core.coreLoc ⟨"c", ()⟩ none
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, t)], output := .bool,
       body := some (.eq Core.coreLoc c c) }
@@ -1598,7 +1600,7 @@ meta def interpretInc : IO Unit := do
         [.init "y" i32 (some (.int 1)) (at_ 251),
          .assert "a" (.eq (.op "inc" [.var "y"]) (.var "y")) none (at_ 252)]] }
   let m ← IO.ofExcept (wireToCortex incProgram)
-  let v : Expr := .fvar Core.coreLoc ⟨"v", ()⟩ none
+  let v : Core.CoreExpr := .read Core.coreLoc ⟨"v", ()⟩ none
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"inc", ()⟩, inputs := [(⟨"v", ()⟩, .tcons "int32" [])],
       output := .tcons "int32" [], body := some v, attr := #[.inlineIfAllValues] }
@@ -1616,7 +1618,7 @@ meta def interpretInc : IO Unit := do
 
 /-- A function `inc(v : int32) : int32 := v + 1` that the interpreter inlines at values. -/
 meta def incSucc : Lambda.LFunc Core.CoreLParams :=
-  let v : Expr := .fvar Core.coreLoc ⟨"v", ()⟩ none
+  let v : Core.CoreExpr := .read Core.coreLoc ⟨"v", ()⟩ none
   { name := ⟨"inc", ()⟩, inputs := [(⟨"v", ()⟩, .tcons "int32" [])], output := .tcons "int32" [],
     body := some (.app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"Int.Add", ()⟩ none) v)
       (.const Core.valueLoc (.intConst 1))),
@@ -1691,7 +1693,7 @@ meta def interpretWrap : IO Unit := do
   let any : Lambda.LMonoTy := .tcons "$AnyComposite" []
   let same : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, any)], output := .bool, body := none }
-  let body : Expr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
+  let body : Core.CoreExpr := .quant Core.coreLoc .all "o" (some any) (.bvar Core.coreLoc 0)
     (.app Core.coreLoc (.op Core.coreLoc ⟨"same", ()⟩ none) (.bvar Core.coreLoc 0))
   let wrap : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"wrap", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool, body := some body }
@@ -3240,5 +3242,66 @@ afterFalse: ❓ unknown
 -/
 #guard_msgs in
 #eval verifyAt .heapApi lengthIntoPos
+
+/-- A field read as an expression of the wire format, a location form: `t := x.v`, then
+`t == 7` holds and `t == 8` does not. -/
+meta def fieldExprProgram : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 }] }],
+    constrained := [int32],
+    procedures := [proc "main" (at_ 300)
+      [.init "x" (.named "Box") none (at_ 301), .new "x" "Box" (at_ 301),
+       .writeField (.var "x") "Box" "v" (.int 7) (at_ 302),
+       .init "t" i32 none (at_ 303),
+       .set "t" (some (.field (.var "x") "Box" "v")) (at_ 303),
+       .assert "seven" (.eq (.var "t") (.int 7)) none (at_ 304),
+       .assert "eight" (.eq (.var "t") (.int 8)) none (at_ 305)]] }
+
+/--
+info: 305: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret fieldExprProgram
+
+/-- The error of decoding a program whose assignment `t := e` has the right-hand side `e`, or
+that it decodes. -/
+meta def decodeFieldRhs (e : Wire.Expr) : IO Unit :=
+  match wireToCortex
+    { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 },
+        { name := "next", ty := .named "Box" }] }],
+      constrained := [int32],
+      procedures := [proc "main" (at_ 400)
+        [.init "x" (.named "Box") none (at_ 401), .init "t" i32 none (at_ 402),
+         .set "t" (some e) (at_ 403)]] } with
+  | .ok _ => IO.println "decoded"
+  | .error m => IO.println m
+
+/-- info: decoded -/
+#guard_msgs in
+#eval decodeFieldRhs (.field (.var "x") "Box" "v")
+
+/--
+info: a read of the field Box.next that is not the whole right-hand side of an assignment is not supported; assign it to a variable first
+-/
+#guard_msgs in
+#eval decodeFieldRhs (.field (.field (.var "x") "Box" "next") "Box" "v")
+
+/--
+info: a read of the field Box.v that is not the whole right-hand side of an assignment is not supported; assign it to a variable first
+-/
+#guard_msgs in
+#eval decodeFieldRhs (.op "Int.Add" [.field (.var "x") "Box" "v", .int 1])
+
+/--
+info: a read of the field Box.v that is not the whole right-hand side of an assignment is not supported; assign it to a variable first
+-/
+#guard_msgs in
+#eval match wireToCortex
+    { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 }] }],
+      constrained := [int32],
+      procedures := [proc "main" (at_ 410)
+        [.init "x" (.named "Box") none (at_ 411),
+         .assert "a" (.eq (.field (.var "x") "Box" "v") (.int 7)) none (at_ 412)]] } with
+  | .ok _ => IO.println "decoded"
+  | .error m => IO.println m
 
 end Cortex.WireTest

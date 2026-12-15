@@ -86,7 +86,7 @@ theorem SValOK.mono {C : LContext CoreLParams} {ts ts' : TypeScopes} {T : LMonoT
 theorem HasTypeA.fvars_annotated {Δ : List LMonoTy} {e : Expression.Expr} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) : ∀ x ty, Item.fvar x ty ∈ items e → ty.isSome := by
   induction h with
-  | fvar => intro x ty hx; simp only [items, List.mem_singleton, Item.fvar.injEq] at hx; simp [hx]
+  | read => intro x ty hx; simp only [items, List.mem_singleton, Item.fvar.injEq] at hx; simp [hx]
   | const | op | bvar => intro x ty hx; simp [items] at hx
   | abs _ ih => intro x ty hx; simp only [items, List.mem_append] at hx; grind
   | quant _ _ ih1 ih2 => intro x ty hx; simp only [items, List.mem_append] at hx; grind
@@ -101,9 +101,9 @@ theorem items_substFvarsBy (e : Expression.Expr) (look : CoreIdent → Option Ex
       (i ∈ items e ∧ ∀ x ty, i = .fvar x ty → look x = none) ∨
         ∃ x ty v, Item.fvar x ty ∈ items e ∧ look x = some v ∧ i ∈ items v := by
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro i hi
-    simp only [LExpr.substFvarsBy] at hi
+    simp only [LExpr.substFvarsBy_read, LocShape.toVar?_identifier] at hi
     split at hi
     · rename_i v hv
       rw [items_replaceMetadata1] at hi
@@ -112,10 +112,21 @@ theorem items_substFvarsBy (e : Expression.Expr) (look : CoreIdent → Option Ex
       refine .inl ⟨hi, fun y ty' hy => ?_⟩
       simp only [items, List.mem_singleton] at hi
       rw [hi] at hy; cases hy; exact hv
-  | const | op | bvar =>
+  | const =>
     intro i hi
+    rw [LExpr.substFvarsBy_const] at hi
     refine .inl ⟨hi, fun y ty' hy => ?_⟩
-    subst hy; simp [LExpr.substFvarsBy, items] at hi
+    subst hy; simp [items] at hi
+  | op =>
+    intro i hi
+    rw [LExpr.substFvarsBy_op] at hi
+    refine .inl ⟨hi, fun y ty' hy => ?_⟩
+    subst hy; simp [items] at hi
+  | bvar =>
+    intro i hi
+    rw [LExpr.substFvarsBy_bvar] at hi
+    refine .inl ⟨hi, fun y ty' hy => ?_⟩
+    subst hy; simp [items] at hi
   | abs _ _ ty b ih =>
     intro i hi
     simp only [LExpr.substFvarsBy, items, List.mem_append] at hi ⊢
@@ -270,7 +281,7 @@ theorem constFold_item : ∀ {e : Expression.Expr} {c : LConst}, Core.WP.constFo
     simp only [Core.WP.constFold, Core.WP.constFoldApp] at h
     (repeat' split at h) <;> cases h
     exact .inl ⟨_, rfl⟩
-  | .op .., _, h | .fvar .., _, h | .bvar .., _, h | .abs .., _, h | .quant .., _, h
+  | .op .., _, h | .read .., _, h | .bvar .., _, h | .abs .., _, h | .quant .., _, h
   | .ite .., _, h => by simp [Core.WP.constFold] at h
 
 /-- A constant `concreteFold` folds to names only constructors of the factory. -/

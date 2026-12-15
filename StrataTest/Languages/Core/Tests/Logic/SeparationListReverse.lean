@@ -147,7 +147,7 @@ included (`preludeProcs`), and each call is a local action (`load_call_local`, `
 `lseg` says that the part left has `k` nodes.
 
 The proofs need, in every model of the factory, the facts the functions' definitions give:
-the bodies of `lseg` and `revOnto` (`Factory.InterpConsistent`), the concrete evaluators of the
+the bodies of `lseg` and `revOnto` (`FactoryG.InterpConsistent`), the concrete evaluators of the
 destructors (`Destrs`), the prelude's `pointsTo` (`pointsTo_iff_at`), and that `Some(w)` is not
 `None()` (`some_ne_none`, from constructor
 disjointness).

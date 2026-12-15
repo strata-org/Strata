@@ -11,6 +11,21 @@ import all Strata.Languages.Core.Statement
 import all Strata.Languages.Core.Procedure
 import all Strata.Util.ListMap
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-!
 # Core call-semantics tests
 
@@ -81,7 +96,7 @@ private def oldCalleeY : Expression.Ident := CoreIdent.mkOld calleeY.name
 
 private def oldYIs7 : Expression.Expr :=
   Lambda.LExpr.eq Core.coreLoc
-    (Lambda.LExpr.fvar Core.coreLoc oldCalleeY (some .int)) (intVal 7)
+    (Lambda.LExpr.read Core.coreLoc oldCalleeY (some .int)) (intVal 7)
 
 private def oneInoutOldProc : Procedure :=
   { oneInoutProc calleeY .int with
@@ -156,9 +171,9 @@ private theorem initCallFrame_oneInout (v : Expression.Val) :
 private theorem evalExpressions_inout
     (fac : Expression.Factory) (v : Expression.Val) (hv : HasVal.value fac v) :
     EvalExpressions fac (calleeFrame v)
-      [Lambda.LExpr.fvar Core.coreLoc calleeY none] [v] := by
+      [Lambda.LExpr.read Core.coreLoc calleeY none] [v] := by
   apply EvalExpressions.eval_some
-  · simp [SemanticStore.varsDefined, HasFvars.getFvars, Lambda.LExpr.LExpr.getVars,
+  · simp [SemanticStore.varsDefined, HasFvars.getFvars,
       calleeFrame, updatedState]
   · exact Lambda.LExpr.denoteEval_fvar (T := CoreLParams)
       (by simp [calleeFrame, updatedState]) hv
@@ -170,7 +185,7 @@ private theorem evalExpressions_intVal
     (fac : Expression.Factory) (σ : CoreStore) (n : Int) :
     EvalExpressions fac σ [intVal n] [intV fac n] := by
   apply EvalExpressions.eval_some
-  · simp [SemanticStore.varsDefined, intVal, HasFvars.getFvars, Lambda.LExpr.LExpr.getVars]
+  · simp [SemanticStore.varsDefined, intVal, HasFvars.getFvars, Lambda.LExpr.intConst]
   · exact Lambda.LExpr.denoteEval_intConst (T := CoreLParams)
   · exact EvalExpressions.eval_none
 
@@ -1082,7 +1097,7 @@ private theorem intV_not_bool (fac : Expression.Factory) (n : Int) (b : Bool)
 example (fac : Expression.Factory) :
     ¬ ∃ Γ, StoreHasTyping fac (updatedState emptyStore callerResult (intV fac 0)) Γ ∧
       Block.fvarTypesWellAnnotated Γ
-        [Statement.assert "p" (.fvar Core.coreLoc callerResult (some .bool)) #[]] := by
+        [Statement.assert "p" (.read Core.coreLoc callerResult (some .bool)) #[]] := by
   rintro ⟨Γ, hσ, hw, -⟩
   have hx : Γ callerResult = some (.forAll [] .bool) :=
     hw _ _ List.mem_cons_self

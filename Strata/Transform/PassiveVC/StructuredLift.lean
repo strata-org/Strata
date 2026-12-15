@@ -90,11 +90,12 @@ private theorem names_of_freeVars (sc : Expression.Ident → Prop) :
       simp only [namesS, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars, HasVarsImp.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.readVars, CmdExt.definedVars, CmdExt.modifiedVars,
         CmdExt.readVars, Cmd.definedVars, Cmd.modifiedVars, Cmd.getVars, List.mem_append,
-        List.mem_singleton, List.not_mem_nil, false_or] at hx
+        List.not_mem_nil, false_or] at hx
       cases e with
       | det e =>
         simp only [ExprOrNondet.getVars] at hx
-        rcases hx with h | h <;> simp [h, exprFV, Strata.Util.OrderedSet.mem_eraseDups]
+        rcases hx with h | h <;>
+          simp_all [exprFV, Strata.Util.OrderedSet.mem_eraseDups, Expression.locVars_eq]
       | nondet => simp_all [ExprOrNondet.getVars]
     | .cmd (.cmd (.assert l e md)), _, _, hf, _ | .cmd (.cmd (.assume l e md)), _, _, hf, _
     | .cmd (.cmd (.cover l e md)), _, _, hf, _ =>

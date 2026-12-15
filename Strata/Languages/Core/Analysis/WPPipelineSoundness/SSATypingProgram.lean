@@ -101,7 +101,7 @@ private theorem names_sublist (k : DeclKind) {ds : List Decl} {os : List (Option
     to `Cf`, under any program. -/
 private theorem decls_closed {fac : Lambda.Factory CoreLParams} {G : IdSet Expression}
     {vs : CoreIdent → @LMonoTySignature Unit} {p P'' : Program} {C₀ : LContext CoreLParams}
-    (hfac : wpFactory Lambda.Factory.default p = .ok fac)
+    (hfac : wpFactory Lambda.FactoryG.default p = .ok fac)
     (hdbp : DatatypesBeforeProcs p) (hent : ObligationExtraction.WPPipelineEntryWellTyped p)
     (hta : ∀ q md, Decl.proc q md ∈ p.decls → q.header.typeArgs = [])
     (hvs : ∀ q md lay o, Decl.proc q md ∈ p.decls → q.body = .structured lay o →
@@ -174,8 +174,8 @@ private theorem decls_closed {fac : Lambda.Factory CoreLParams} {G : IdSet Expre
     `Inv .passive` does; the proof closes each obligation procedure over the entry names of the
     procedure it comes from (`entrySig`). -/
 theorem ssa_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .contractFree s p)
-    (hr : (Core.ssaPipelinePhase Lambda.Factory.default).Runs s p s' p') :
+    (hi : Inv Lambda.FactoryG.default .contractFree s p)
+    (hr : (Core.ssaPipelinePhase Lambda.FactoryG.default).Runs s p s' p') :
     ∃ vs, TypedOverState s' (closeProcs vs p') := by
   obtain ⟨-, -, -, -, -, -, ⟨hpoly, -⟩, ⟨-, hdbp⟩, -, hent, -, -, -, -, hT⟩ := hi
   obtain ⟨⟨C, hK, hO, hD, hnames, Cf, hdecls⟩, hwf⟩ := hT

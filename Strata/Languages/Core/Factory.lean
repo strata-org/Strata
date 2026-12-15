@@ -222,7 +222,7 @@ elab "ExpandBVSafeOpFuncDefs" "[" sizes:num,* "]" : command => do
               (preconditions := [⟨.app default
                 (Lambda.boolNotFunc (T := CoreLParams)).func.opExpr
                 (.app default ($overflowFuncName).opExpr
-                  (.fvar default $xParam (some (.bitvec $sizeNum)))),
+                  (.read default $xParam (some (.bitvec $sizeNum)))),
                 default⟩])
               (h_precond := by
                 intro p hp; simp at hp; subst hp
@@ -235,8 +235,8 @@ elab "ExpandBVSafeOpFuncDefs" "[" sizes:num,* "]" : command => do
                 (Lambda.boolNotFunc (T := CoreLParams)).func.opExpr
                 (.app default
                   (.app default ($overflowFuncName).opExpr
-                    (.fvar default $xParam (some (.bitvec $sizeNum))))
-                  (.fvar default $yParam (some (.bitvec $sizeNum)))),
+                    (.read default $xParam (some (.bitvec $sizeNum))))
+                  (.read default $yParam (some (.bitvec $sizeNum)))),
                 default⟩])
               (h_precond := by
                 intro p hp; simp at hp; subst hp
@@ -264,7 +264,7 @@ elab "ExpandBVSafeDivOpFuncDefs" "[" sizes:num,* "]" : command => do
               ⟨.app default
                 (Lambda.boolNotFunc (T := CoreLParams)).func.opExpr
                 (.eq default
-                  (.fvar default $yParam (some (.bitvec $sizeNum)))
+                  (.read default $yParam (some (.bitvec $sizeNum)))
                   (LExpr.bitvecConst default $sizeNum (0 : BitVec $sizeNum))),
                 default⟩,
               -- Precondition 2: ¬ SDivOverflow(x, y)
@@ -272,8 +272,8 @@ elab "ExpandBVSafeDivOpFuncDefs" "[" sizes:num,* "]" : command => do
                 (Lambda.boolNotFunc (T := CoreLParams)).func.opExpr
                 (.app default
                   (.app default ($overflowFuncName).opExpr
-                    (.fvar default $xParam (some (.bitvec $sizeNum))))
-                  (.fvar default $yParam (some (.bitvec $sizeNum)))),
+                    (.read default $xParam (some (.bitvec $sizeNum))))
+                  (.read default $yParam (some (.bitvec $sizeNum)))),
                 default⟩])
             (h_precond := by
               intro p hp
@@ -498,7 +498,7 @@ elab "ExpandStrExtraFuncDefs" : command => do
           $opName $(mkIdent fn)
           (guard := fun s => $(mkIdent preFn) (Strata.Str.StrOf.val s))
           (preconditions := [⟨.app default ($preFunc).func.opExpr
-            (.fvar default $xParam (some $(mkIdent cs.ty))), default⟩])
+            (.read default $xParam (some $(mkIdent cs.ty))), default⟩])
           (h_precond := by
             intro p hp; simp at hp; subst hp
             cbv; grind)))

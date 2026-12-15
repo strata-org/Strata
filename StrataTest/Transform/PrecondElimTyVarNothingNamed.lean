@@ -59,7 +59,7 @@ private def dollarDecl : Option Bool → List Core.Decl
 /-- `k`, `ph`, `dollarDecl proc` and `procedure P<t>(x : t)` asserting `ph(x)`. -/
 private def pgm (proc : Option Bool) : Core.Program :=
   let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar "t"))]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar "t"))]
   { decls := [.func kFunc .empty, .func phFunc .empty] ++ dollarDecl proc ++ [
     .proc { header := { name := ⟨"P", ()⟩, typeArgs := ["t"], inputs := [(⟨"x", ()⟩, .ftvar "t")],
                         outputs := [] }

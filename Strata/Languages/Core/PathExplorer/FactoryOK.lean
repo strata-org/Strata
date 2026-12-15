@@ -66,45 +66,52 @@ public section
 private theorem replaceUserProvidedType_subst_nil {S : Subst} :
     ∀ {e : Expression.Expr}, (∀ τ ∈ exprAnnotTys e, LMonoTy.freeVars τ = []) →
       LExpr.replaceUserProvidedType e (LMonoTy.subst S) = e
-  | .const .., _ | .bvar .., _ => rfl
-  | .op _ _ ty, h | .fvar _ _ ty, h => by
+  | .const .., _ | .bvar .., _ => by simp only [LExpr.replaceUserProvidedType]
+  | .op _ _ ty, h => by
     cases ty with
-    | none => rfl
+    | none => simp only [LExpr.replaceUserProvidedType, Option.map_none]
     | some τ =>
       simp only [LExpr.replaceUserProvidedType, Option.map_some,
-        LMonoTy.subst_ground S τ (h τ (by simp [exprAnnotTys]))]
+        LMonoTy.subst_ground S τ (h τ (by simp))]
+  | .read _ _ ty, h => by
+    cases ty with
+    | none =>
+      simp only [LExpr.replaceUserProvidedType, Option.map_none, LocShape.mapChildren_identifier]
+    | some τ =>
+      simp only [LExpr.replaceUserProvidedType, Option.map_some, LocShape.mapChildren_identifier,
+        LMonoTy.subst_ground S τ (h τ (by simp))]
   | .abs _ _ ty b, h => by
     have hb := replaceUserProvidedType_subst_nil (S := S) (e := b)
-      fun τ hτ => h τ (by simp [exprAnnotTys, hτ])
+      fun τ hτ => h τ (by simp [hτ])
     cases ty with
     | none => simp only [LExpr.replaceUserProvidedType, Option.map_none, hb]
     | some τ =>
       simp only [LExpr.replaceUserProvidedType, Option.map_some, hb,
-        LMonoTy.subst_ground S τ (h τ (by simp [exprAnnotTys]))]
+        LMonoTy.subst_ground S τ (h τ (by simp))]
   | .quant _ _ _ ty tr b, h => by
     have htr := replaceUserProvidedType_subst_nil (S := S) (e := tr)
-      fun τ hτ => h τ (by simp [exprAnnotTys, hτ])
+      fun τ hτ => h τ (by simp [hτ])
     have hb := replaceUserProvidedType_subst_nil (S := S) (e := b)
-      fun τ hτ => h τ (by simp [exprAnnotTys, hτ])
+      fun τ hτ => h τ (by simp [hτ])
     cases ty with
     | none => simp only [LExpr.replaceUserProvidedType, Option.map_none, htr, hb]
     | some τ =>
       simp only [LExpr.replaceUserProvidedType, Option.map_some, htr, hb,
-        LMonoTy.subst_ground S τ (h τ (by simp [exprAnnotTys]))]
+        LMonoTy.subst_ground S τ (h τ (by simp))]
   | .app _ a b, h | .eq _ a b, h => by
     simp only [LExpr.replaceUserProvidedType,
       replaceUserProvidedType_subst_nil (S := S) (e := a)
-        fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+        fun τ hτ => h τ (by simp [hτ]),
       replaceUserProvidedType_subst_nil (S := S) (e := b)
-        fun τ hτ => h τ (by simp [exprAnnotTys, hτ])]
+        fun τ hτ => h τ (by simp [hτ])]
   | .ite _ c t f, h => by
     simp only [LExpr.replaceUserProvidedType,
       replaceUserProvidedType_subst_nil (S := S) (e := c)
-        fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+        fun τ hτ => h τ (by simp [hτ]),
       replaceUserProvidedType_subst_nil (S := S) (e := t)
-        fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+        fun τ hτ => h τ (by simp [hτ]),
       replaceUserProvidedType_subst_nil (S := S) (e := f)
-        fun τ hτ => h τ (by simp [exprAnnotTys, hτ])]
+        fun τ hτ => h τ (by simp [hτ])]
 
 /-- A type substitution leaves a term none of whose annotations has a type variable as it is. -/
 private theorem applyTypeSubst_of_annotTyVars_nil {S : Subst} {e : Expression.Expr}
@@ -135,7 +142,7 @@ theorem programFactory_keepsAnnGround (F : Lambda.Factory CoreLParams)
       F.callOfLFunc e = some (callee, args, fn) → fn ∈ F.toArray := by
     intro e callee args fn hcall
     obtain ⟨m, name, ty, -, hf, -⟩ := Lambda.callOfLFunc_eq_some hcall
-    exact (Lambda.Factory.getElem?_eq_some_iff'.1 hf).1
+    exact (Lambda.FactoryG.getElem?_eq_some_iff'.1 hf).1
   refine ⟨fun e callee fnbody args fn tySubst hcall hb _ he _ => ?_,
     fun e callee e' args fn denotefn m hcall hce h he _ => ?_⟩
   · rcases hfns fn (hmem hcall) with hc | ⟨-, hg⟩
@@ -169,22 +176,24 @@ private theorem fvars_annotated_by_of_freeVars {tyMap : Map CoreIdent LMonoTy} :
     ∀ {e : Expression.Expr}, (∀ p ∈ LExpr.freeVars e, ∃ ty, p.2 = some ty ∧
       ∀ ty', Map.find? tyMap p.1 = some ty' → ty = ty') → fvars_annotated_by tyMap e
   | .const .., _ | .bvar .., _ | .op .., _ => trivial
-  | .fvar _ x ty, h => by
-    obtain ⟨t, ht, hm⟩ := h (x, ty) (by simp [LExpr.freeVars])
+  | .read _ x ty, h => by
+    obtain ⟨t, ht, hm⟩ := h (x, ty) (by simp)
     simp only at ht
     subst ht
     exact hm
-  | .abs _ _ _ b, h => fvars_annotated_by_of_freeVars (e := b) fun p hp => h p hp
+  | .abs _ _ _ b, h =>
+    fvars_annotated_by_of_freeVars (e := b) fun p hp =>
+      h p (by rw [LExpr.freeVars_abs_gen]; exact hp)
   | .quant _ _ _ _ tr b, h =>
-    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp]),
-      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp])⟩
+    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp]),
+      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp])⟩
   | .app _ a b, h | .eq _ a b, h =>
-    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp]),
-      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp])⟩
+    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp]),
+      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp])⟩
   | .ite _ c t f, h =>
-    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp]),
-      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp]),
-      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [LExpr.freeVars, hp])⟩
+    ⟨fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp]),
+      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp]),
+      fvars_annotated_by_of_freeVars fun p hp => h p (by simp [hp])⟩
 
 /-- **A well-typed user function without type parameters meets `UserFuncGround`**, when it has
     no concrete evaluator, is not a constructor, and its body annotates its operators at
@@ -213,7 +222,7 @@ theorem userFuncGround_of_typed {F : Lambda.Factory CoreLParams} {fn : Lambda.LF
     rw [hd] at hpush
     cases hpush
     rfl
-  · simp only [LFunc.computeTypeSubst, hmono, List.isEmpty_nil, ↓reduceIte,
+  · simp only [LFuncG.computeTypeSubst, hmono, List.isEmpty_nil, ↓reduceIte,
       Option.some.injEq] at hS
     subst hS
     simp only [LExpr.applyTypeSubst, Subst.hasEmptyScopes_empty, ↓reduceIte]
@@ -234,7 +243,7 @@ private def isInlineAttr : Strata.DL.Util.FuncAttr → Bool
 private theorem core_not_inline : ∀ f ∈ Core.Factory.toArray, f.attr.contains .inline = false := by
   intro f hf
   have hmem : f ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
   rw [Array.mem_def] at hwf
   simp only [Core.WFFactoryArray, Array.toList_appendList] at hwf
@@ -274,7 +283,7 @@ private theorem addFactoryFunc_mem {E E' : Env} {func : Lambda.LFunc CoreLParams
   rename_i hv
   split at hv <;> cases hv
   rename_i ht
-  exact fun g hg => (Lambda.Factory.mem_tryPush ht g hg).imp id fun h => ⟨_, h⟩
+  exact fun g hg => (Lambda.FactoryG.mem_tryPush ht g hg).imp id fun h => ⟨_, h⟩
 
 /-- Opening a lemma's `forall`s leaves the environment's factory as it is. -/
 private theorem openForalls_go_factory :
@@ -405,11 +414,11 @@ private theorem buildEnv_mem {options : VerifyOptions} {program : Program}
   rename_i F1 hF1
   obtain rfl := Except.ok.inj hF0
   have hl : factory.toArray.toList.foldlM
-      (fun (F : Lambda.Factory CoreLParams) fn => Lambda.Factory.tryPush F fn)
+      (fun (F : Lambda.Factory CoreLParams) fn => Lambda.FactoryG.tryPush F fn)
       (Lambda.LState.init (T := CoreLParams)).config.factory = .ok F1 := by
     rw [Array.foldlM_toList]; exact hF1
-  rcases Lambda.Factory.mem_foldlM_tryPush _ _ _ hl g hg with h0 | h1
-  · simp [Lambda.LState.init, Lambda.EvalConfig.init, Lambda.Factory.default] at h0
+  rcases Lambda.FactoryG.mem_foldlM_tryPush _ _ _ hl g hg with h0 | h1
+  · simp [Lambda.LState.init, Lambda.EvalConfig.init, Lambda.FactoryG.default] at h0
   · exact Array.mem_toList_iff.1 h1
 
 /-- A declaration the declaration evaluation (`Program.eval.go`) walks for the symexec phase, `p`'s
@@ -492,12 +501,12 @@ theorem symExecDeclEnv_factory_mem {options : VerifyOptions} {p : Program}
         obtain ⟨d0, -, hne, -, -⟩ := hdecl _ hm
         exact hne q md rfl) _ (List.mem_singleton_self _) fn hfn with
       hfn | ⟨d, hd, f, hf, a, rfl⟩
-    · obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 (Lambda.Factory.ofArray_mem (hbm fn hfn))
+    · obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 (Lambda.FactoryG.ofArray_mem (hbm fn hfn))
       have hl : moreFns.toArray.toList.foldlM
-          (fun (F : Lambda.Factory CoreLParams) fn => Lambda.Factory.tryPush F fn)
+          (fun (F : Lambda.Factory CoreLParams) fn => Lambda.FactoryG.tryPush F fn)
           Core.Factory = .ok factory := by
         rw [Array.foldlM_toList]; exact hfac
-      rcases Lambda.Factory.mem_foldlM_tryPush _ _ _ hl g hg with hcore | hmore
+      rcases Lambda.FactoryG.mem_foldlM_tryPush _ _ _ hl g hg with hcore | hmore
       · exact .inl ((stripInline_core c hcore).symm ▸ hcore)
       · obtain ⟨a, ha⟩ := stripInlineFunc_attr c g.toFunc
         refine .inr ⟨g, a, ?_, .inl (Array.mem_toList_iff.1 hmore)⟩
@@ -556,7 +565,7 @@ theorem factory_explorerFactoryOK : ExplorerFactoryOK Core.Factory :=
     declares no function and no datatype**, run without extra functions: its functions are
     `Core.Factory`'s. -/
 theorem symExecDeclEnv_explorerFactoryOK_of_noFuncs {options : VerifyOptions} {p : Program}
-    {E : Env} (hE : symExecDeclEnv options p Lambda.Factory.default = some E)
+    {E : Env} (hE : symExecDeclEnv options p Lambda.FactoryG.default = some E)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls) (hnf : ∀ d ∈ p.decls, d.funcs = []) :
     ExplorerFactoryOK E.exprEnv.config.factory := by
   refine symExecDeclEnv_explorerFactoryOK hE hdt fun g hg => ?_

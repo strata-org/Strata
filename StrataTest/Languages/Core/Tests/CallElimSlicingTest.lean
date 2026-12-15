@@ -55,7 +55,7 @@ private def calleeProc (withPre : Bool := false) : Procedure := {
               else [],
             postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 /-- `nondetCallee(x : int, out r : int) { var t : int := *; r := x; }`: draws one value,
     then is deterministic. -/
@@ -66,7 +66,7 @@ private def nondetCalleeProc : Procedure := {
   spec := { preconditions := [], postconditions := [] }
   body := .structured
     [ .cmd (.cmd (.init (id "t") (.forAll [] .int) .nondet md)),
-      .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+      .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 /-- The procedure table resolving `callee` to `p`. -/
 private def piOf (p : Procedure) : String → Option Procedure :=

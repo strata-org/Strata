@@ -365,12 +365,12 @@ info: translated
 #eval IO.println (keptOrTranslated { decls := [.recFuncBlock
   [{ name := ⟨"g", ()⟩, isRecursive := true,
      inputs := [(⟨"s", ()⟩, .tcons "Sequence" [cpTy]), (⟨"n", ()⟩, .int)], output := .int,
-     body := some (.fvar tm ⟨"n", ()⟩ (some .int)) }] #[]] })
+     body := some (.read tm ⟨"n", ()⟩ (some .int)) }] #[]] })
 
 /-- `m == m`, `m : Map int u8String` free. -/
 private def mapAx : Core.Expression.Expr :=
-  .eq tm (.fvar tm ⟨"m", ()⟩ (some (.tcons "Map" [.int, u8Ty])))
-    (.fvar tm ⟨"m", ()⟩ (some (.tcons "Map" [.int, u8Ty])))
+  .eq tm (.read tm ⟨"m", ()⟩ (some (.tcons "Map" [.int, u8Ty])))
+    (.read tm ⟨"m", ()⟩ (some (.tcons "Map" [.int, u8Ty])))
 
 /--
 info: kept

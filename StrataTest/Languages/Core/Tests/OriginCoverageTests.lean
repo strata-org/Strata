@@ -362,7 +362,7 @@ private def markerLabelProgram : Core.Program :=
   let md : Imperative.MetaData Core.Expression := #[]
   let b : Core.CoreIdent := ⟨"b", ()⟩
   procOf [.cmd (.cmd (.init b (.forAll [] .bool) .nondet md)),
-    .cmd (.cmd (.assume Core.Statement.deadAfterExitLabel (.fvar Core.valueLoc b (some .bool)) md)),
+    .cmd (.cmd (.assume Core.Statement.deadAfterExitLabel (.read Core.valueLoc b (some .bool)) md)),
     assertFalse "a" md]
 
 -- The reachable `twin` fails, in either VC generator; its twin after the `exit` gets no line.

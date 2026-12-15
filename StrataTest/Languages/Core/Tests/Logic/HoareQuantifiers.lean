@@ -23,6 +23,25 @@ import Strata.DL.Lambda.IntBoolFactory
 import Strata.DL.Imperative.StmtSemanticsProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 set_option linter.unusedVariables false
 
 /-! # Core procedure contracts over quantifier/branch bodies, via `Procedure.contractTriple`
@@ -154,7 +173,7 @@ private def pReqBody : Core.Statements :=
 /-- The expected inferred identifier and expression shapes used by the
 operational and denotational proofs. -/
 private abbrev xIdent : Core.Expression.Ident := ⟨"x", ()⟩
-private abbrev xExpr : Core.Expression.Expr := .fvar Core.valueLoc xIdent (some Lambda.LMonoTy.bool)
+private abbrev xExpr : Core.Expression.Expr := .read Core.valueLoc xIdent (some Lambda.LMonoTy.bool)
 private abbrev ff0 : Core.Expression.Expr :=
   Lambda.LExpr.const Core.valueLoc (Lambda.LConst.boolConst false)
 private abbrev forallExpr : Core.Expression.Expr :=
@@ -365,7 +384,7 @@ end
 private theorem forallExpr_eval (f : Core.Expression.Factory) (σ : SemanticStore Core.Expression) :
     Core.Expression.eval f σ forallExpr = some (HasBool.ttVal f) := by
   refine Lambda.LExpr.denoteEval_eq_ofBool_iff (T := Core.CoreLParams) |>.mpr
-    ⟨fun x hx => by simp [Lambda.LExpr.LExpr.getVars] at hx, forallExpr_ty, ?_⟩
+    ⟨fun x hx => by simp at hx, forallExpr_ty, ?_⟩
   have hbody : Lambda.LExpr.HasTypeA [Lambda.LMonoTy.bool]
       ((.eq Core.valueLoc (.bvar Core.valueLoc 0) (.bvar Core.valueLoc 0) : Core.Expression.Expr)) .bool :=
     .eq (.bvar (by rfl)) (.bvar (by rfl))

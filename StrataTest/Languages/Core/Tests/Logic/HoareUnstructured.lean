@@ -129,10 +129,10 @@ private def resultId : Core.Expression.Ident := ⟨"result", ()⟩
 
 private def intTy : Option Lambda.LMonoTy := some .int
 private def intLTy : Lambda.LTy := .forAll [] .int
-private def iExpr : Core.Expression.Expr := .fvar Core.valueLoc iId intTy
-private def sExpr : Core.Expression.Expr := .fvar Core.valueLoc sId intTy
-private def nExpr : Core.Expression.Expr := .fvar Core.valueLoc nId intTy
-private def resultExpr : Core.Expression.Expr := .fvar Core.valueLoc resultId intTy
+private def iExpr : Core.Expression.Expr := .read Core.valueLoc iId intTy
+private def sExpr : Core.Expression.Expr := .read Core.valueLoc sId intTy
+private def nExpr : Core.Expression.Expr := .read Core.valueLoc nId intTy
+private def resultExpr : Core.Expression.Expr := .read Core.valueLoc resultId intTy
 private def zeroExpr : Core.Expression.Expr := .const Core.valueLoc (.intConst 0)
 private def oneExpr : Core.Expression.Expr := .const Core.valueLoc (.intConst 1)
 private def trueExpr : Core.Expression.Expr := .const Core.valueLoc (.boolConst true)
@@ -223,7 +223,7 @@ private abbrev intV (F : Core.Expression.Factory) (k : Int) : Core.Expression.Va
 /-- A free variable that evaluates reads its store binding. -/
 private theorem eval_fvar_inv {F : Core.Expression.Factory} {σ : SemanticStore Core.Expression}
     {x : Core.Expression.Ident} {ty : Option Lambda.LMonoTy} {v w : Core.Expression.Val}
-    (hx : σ x = some w) (h : Core.Expression.eval F σ (.fvar Core.valueLoc x ty) = some v) : v = w := by
+    (hx : σ x = some w) (h : Core.Expression.eval F σ (.read Core.valueLoc x ty) = some v) : v = w := by
   obtain ⟨w', hw', htc⟩ := Lambda.LExpr.denoteEval_defines h x
     (by simp [Lambda.LExpr.LExpr.getVars])
   rw [hx] at hw'
@@ -940,7 +940,7 @@ private def aIdC : Core.Expression.Ident := ⟨"a", ()⟩
 /-- The caller output variable `z`. -/
 private def zIdC : Core.Expression.Ident := ⟨"z", ()⟩
 /-- `x` as an expression. -/
-private def xExprC : Core.Expression.Expr := .fvar Core.valueLoc xIdC intTy
+private def xExprC : Core.Expression.Expr := .read Core.valueLoc xIdC intTy
 /-- `result == x`, the callee's `ensures`. -/
 private def ensExprC : Core.Expression.Expr := Lambda.LExpr.eq Core.valueLoc resultExpr xExprC
 
@@ -1071,7 +1071,7 @@ private theorem checkAsPredicate_eq_of_binds (ρ : Imperative.Env Core.Expressio
     (x y : Core.Expression.Ident) (tyx tyy : Option Lambda.LMonoTy) (v : Core.Expression.Val)
     (hfac : ρ.factory.factory = Core.Factory)
     (hexpr : check.expr =
-      Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc x tyx) (.fvar Core.valueLoc y tyy))
+      Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc x tyx) (.read Core.valueLoc y tyy))
     (hx : ρ.store x = some v) (hy : ρ.store y = some v)
     (hv : v.tc = ρ.factory.model.tcInterp) :
     Core.Logic.Hoare.Procedure.checkAsPredicate Core.Factory ρ lbl check := by
@@ -1343,7 +1343,7 @@ private theorem copy_body_outputs_typed :
 
 /-- The call `call copy(a, out z)`. -/
 private def copyCall : List (Imperative.CallArg Core.Expression) :=
-  [.inArg (Lambda.LExpr.fvar Core.valueLoc aIdC intTy), .outArg zIdC]
+  [.inArg (Lambda.LExpr.read Core.valueLoc aIdC intTy), .outArg zIdC]
 
 /-- Caller precondition: the runtime factory is over `Core.Factory`, and `a` and `z` hold
     integers of it. -/
@@ -1358,7 +1358,7 @@ private def CopyCallPre (ρ : Env Core.Expression) : Prop :=
 private def CopyCallPost (ρ : Env Core.Expression) : Prop :=
   ρ.factory.factory = Core.Factory ∧
     Core.Expression.eval ρ.factory ρ.store
-      (Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc zIdC intTy) (Lambda.LExpr.fvar Core.valueLoc aIdC intTy))
+      (Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc zIdC intTy) (Lambda.LExpr.read Core.valueLoc aIdC intTy))
       = some (Imperative.HasBool.ttVal ρ.factory)
 
 /-- When `result` and `x` hold values of the same sort, holding their equality in one
@@ -1393,7 +1393,7 @@ private theorem copy_callentry_facts
       (∃ vz, σAO resultId = some vz ∧ ρ₀.store zIdC = some vz ∧ HasVal.value ρ₀.factory vz) ∧
       Imperative.WellFormedStore σAO ρ₀.factory := by
   obtain ⟨inputVals, outOnlyVals, hEE, hRV, σA, σIO, hIA, hIO, hSnap⟩ := h
-  rw [show Imperative.Calls.getInputExprs copyCall = [Lambda.LExpr.fvar Core.valueLoc aIdC intTy] from rfl]
+  rw [show Imperative.Calls.getInputExprs copyCall = [Lambda.LExpr.read Core.valueLoc aIdC intTy] from rfl]
     at hEE
   rw [show Imperative.CallArg.getOutArgs copyCall = [zIdC] from rfl] at hRV
   rw [show Imperative.ProcedureHeader.inputParams (P := Core.Expression) copyProc.header = [xIdC]

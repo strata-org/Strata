@@ -264,7 +264,7 @@ private theorem eval_app2_inv {f : Expression.Factory} {σ : CoreStore}
   obtain ⟨rfl, rfl, -⟩ := hty
   refine ⟨⟨_, LExpr.denoteEval_of_hasTypeA (hd.mono fun z ty hz => ⟨ty, ?_⟩) hx ha, rfl⟩,
     _, LExpr.denoteEval_of_hasTypeA (hd.mono fun z ty hz => ⟨ty, ?_⟩) hy hb, rfl⟩ <;>
-    simp [LExpr.freeVars, hz]
+    simp [hz]
 
 /-- An operator annotated `int → int → c` applied to `x` and `y` evaluates to `res a b` when `x`
     and `y` evaluate to the integers `a` and `b`, and has no value otherwise, given that
@@ -334,15 +334,20 @@ private theorem intGuarded_opInterp_of_lookup {factory : Lambda.Factory CoreLPar
     (hlookup : factory[name]? = some (Lambda.binaryOp (T := CoreLParams) (InValTy := Int)
       (OutValTy := Int) ⟨name, ()⟩ op (· != 0)).func)
     (a b : Int) (hb : b ≠ 0) :
-    (model.opInterp name (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) = op a b :=
-  (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
+    (model.opInterp name (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) = op a b := by
+  have key := opInterp_of_concreteEval model hlookup rfl
+    (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .intConst coreLoc (op a b)) (by
       show (if (b != 0) = Bool.true then
         some (LExpr.intConst (T := CoreLParams.mono) coreLoc (op a b)) else none) = _
       simp [hb]) (fun _ => .int)
     (fun _ s => @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn]) (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn]) (LExpr.ctorsIn_const.2 rfl)
+  simp only [LExpr.intConst, denote_const] at key
+  repeat erw [denoteArgs] at key
+  simp only [denote_const] at key
+  exact key.symm
 
 /-- `Int.Div` is interpreted as `/` at every nonzero divisor in a model of a factory resolving it
     to Core's built-in division. -/
@@ -371,13 +376,18 @@ private theorem shortCircuit_opInterp_of_lookup {factory : Lambda.Factory CoreLP
       (Lambda.shortCircuitOp (T := CoreLParams) ⟨name, ()⟩ absorb decided).func)
     (a b : Bool) :
     (model.opInterp name (Lambda.LSort.mkArrow .bool [.bool, .bool]) a b : Bool) =
-      if a = absorb then decided else b :=
-  (opInterp_of_concreteEval model hlookup rfl (args := [.boolConst coreLoc a, .boolConst coreLoc b])
+      if a = absorb then decided else b := by
+  have key := opInterp_of_concreteEval model hlookup rfl
+    (args := [.boolConst coreLoc a, .boolConst coreLoc b])
     (res := .boolConst coreLoc (if a = absorb then decided else b))
     (by cases a <;> cases absorb <;> rfl) (fun _ => .int)
     (fun _ s => @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn]) (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn]) (LExpr.ctorsIn_const.2 rfl)
+  simp only [LExpr.boolConst, denote_const] at key
+  repeat erw [denoteArgs] at key
+  simp only [denote_const] at key
+  exact key.symm
 
 /-- `Bool.And` is interpreted as `&&` in a model of a factory resolving it to Core's built-in
     conjunction. -/
@@ -584,7 +594,7 @@ theorem eval_boolNot_eq {f : Expression.Factory} (h : CoreOpsResolve f.factory)
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at hty
     obtain ⟨rfl, -⟩ := hty
     have hxe := LExpr.denoteEval_of_hasTypeA (T := CoreLParams)
-      (LExpr.denoteEval_defines hv |>.mono fun z ty hz => ⟨ty, by simp [LExpr.freeVars, hz]⟩)
+      (LExpr.denoteEval_defines hv |>.mono fun z ty hz => ⟨ty, by simp [hz]⟩)
       hx rfl
     obtain ⟨b, hb⟩ := ofBool_of_eval hxe rfl
     rw [hb] at hxe
@@ -592,16 +602,22 @@ theorem eval_boolNot_eq {f : Expression.Factory} (h : CoreOpsResolve f.factory)
   · rintro ⟨b, ⟨_, hx, rfl⟩, rfl⟩
     exact hfwd b hx
 
+/-! The equations of the simp set `lean_wp` below do not index the store type `S` of
+`LExpr.denoteEval` (`no_index`): goals spell it both as `CoreIdent → Option SemValue` and as
+`Expression.Ident → Option Expression.Val`, whose discrimination-tree keys differ. -/
+
 /-- An integer literal evaluates to its integer. -/
 theorem eval_intLit_eq (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMetadata)
     (i : Int) :
-    LExpr.denoteEval f σ (.const m (.intConst i)) = some (SemValue.ofInt f.model.tcInterp i) :=
+    LExpr.denoteEval (S := no_index _) f σ (.const m (.intConst i) : Expression.Expr) =
+      some (SemValue.ofInt f.model.tcInterp i) :=
   LExpr.denoteEval_intConst
 
 /-- A Boolean literal evaluates to its Boolean. -/
 theorem eval_boolLit_eq (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMetadata)
     (b : Bool) :
-    LExpr.denoteEval f σ (.const m (.boolConst b)) = some (SemValue.ofBool f.model.tcInterp b) :=
+    LExpr.denoteEval (S := no_index _) f σ (.const m (.boolConst b) : Expression.Expr) =
+      some (SemValue.ofBool f.model.tcInterp b) :=
   LExpr.denoteEval_boolConst
 
 open Classical in
@@ -609,7 +625,7 @@ open Classical in
     the factory's interpretation, and has no value otherwise. -/
 theorem eval_fvar_eq (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMetadata)
     (x : CoreIdent) (ty : Option LMonoTy) :
-    LExpr.denoteEval f σ (.fvar m x ty) =
+    LExpr.denoteEval (S := no_index _) f σ (.read m x ty : Expression.Expr) =
       (σ x).bind fun v => if v.tc = f.model.tcInterp then some v else none := by
   rcases hx : σ x with _ | v
   · exact LExpr.denoteEval_fvar_none (T := CoreLParams) hx
@@ -619,7 +635,7 @@ theorem eval_fvar_eq (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMe
     · simp only [hv, Option.bind_some, ↓reduceIte]
       refine Option.eq_none_iff_forall_ne_some.mpr fun w hw => hv ?_
       obtain ⟨w', hw', htc⟩ := LExpr.denoteEval_defines (T := CoreLParams) hw x
-        (by simp [getVars_eq_freeVars_idents, LExpr.freeVars])
+        (by simp)
       exact (Option.some.inj (hx.symm.trans hw')) ▸ htc
 
 open Classical in
@@ -627,7 +643,7 @@ open Classical in
     and both branches evaluate to values of one sort, and has no value otherwise. -/
 theorem eval_ite_eq (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMetadata)
     (c t e : Expression.Expr) :
-    LExpr.denoteEval f σ (.ite m c t e) =
+    LExpr.denoteEval (S := no_index _) f σ (.ite m c t e) =
       ((LExpr.denoteEval f σ c).bind (Ref.asBool f)).bind fun b =>
         (LExpr.denoteEval f σ t).bind fun vt => (LExpr.denoteEval f σ e).bind fun ve =>
           if vt.sort = ve.sort then some (if b then vt else ve) else none := by
@@ -697,7 +713,7 @@ theorem ofBool_sort_eq (tc : Lambda.TyConstrInterp) (b : Bool) :
     semantic values. -/
 theorem denoteEval_eq_some_ref {f : Expression.Factory} {σ : CoreStore} {e : Expression.Expr}
     {v : Ref.Val} :
-    @Eq (Option Ref.Val) (Lambda.LExpr.denoteEval f σ e) (some v) ↔
+    @Eq (Option Ref.Val) (Lambda.LExpr.denoteEval (S := no_index _) f σ e) (some v) ↔
       @Eq (Option Lambda.SemValue) (Lambda.LExpr.denoteEval f σ e) (some v) :=
   Iff.rfl
 

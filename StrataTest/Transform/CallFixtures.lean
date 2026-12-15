@@ -26,7 +26,7 @@ namespace Core.CallFixtures
 open Lambda Core.TestUtil Core.Transform ProcedureInlining
 
 /-- The variable `x` annotated with type `ty`. -/
-def v (x : String) (ty : LMonoTy) : Expression.Expr := .fvar Core.coreLoc x (some ty)
+def v (x : String) (ty : LMonoTy) : Expression.Expr := .read Core.coreLoc x (some ty)
 
 /-- The integer literal `7`. -/
 def int7 : Expression.Expr := .intConst Core.coreLoc 7

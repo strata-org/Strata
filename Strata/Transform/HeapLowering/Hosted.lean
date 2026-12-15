@@ -155,7 +155,7 @@ where
 def renExpr : Expr → Expr
   | .const m c => .const m (renConst c)
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x (ty.map renTy)
+  | .read m x ty => .read m x (ty.map renTy)
   | .op m o ty => .op m { o with name := renOpName o.name } (ty.map renTy)
   | .abs m n ty e => .abs m n (ty.map renTy) (renExpr e)
   | .quant m k n ty tr e => .quant m k n (ty.map renTy) (renExpr tr) (renExpr e)
@@ -227,7 +227,7 @@ def touchesLayout (isOutputOp : String → Bool) (tys : List String)
       | .op _ f ty => [nameHit f.name || tyHit ty]
       | .const _ c => [c.sort.toMonoTy.mentionsTyCon tys || c.dataOps.any fun (name, sort) =>
           nameHit name || sort.toMonoTy.mentionsTyCon tys]
-      | .fvar _ x ty => [nameHit x.name || tyHit ty]
+      | .read _ x ty => [nameHit x.name || tyHit ty]
       | .quant _ _ _ ty _ _ => [tyHit ty]
       | .abs _ _ ty _ => [tyHit ty]
       | _ => []) e).any id

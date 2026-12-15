@@ -37,6 +37,9 @@ import all Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.InterpreterDomainProps
 
 open Imperative.StmtLift hiding CexValidity
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
 
 /-! # Engine-independent support lemmas for the `(b)→(a)` replay, part 1
 
@@ -98,7 +101,7 @@ private theorem defaultCanonicalValue_hasMonoType
     valueHasMonoType F v ty = true := by
   unfold defaultCanonicalValue at h
   split at h <;> cases h <;> exact Bool.and_eq_true_iff.2
-    ⟨by first | rfl | simp! [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck],
+    ⟨by (first | rfl | (simp! [LExpr.typeCheckWith, LExpr.opsConsistent]; done) | simp! [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.bitvecConst, Lambda.LConst.ty]),
       isGroundTy_iff.2 rfl⟩
 
 /-- Any value `defaultValueIn F ty` produces is canonical in `F`: a primitive default
@@ -459,7 +462,7 @@ theorem readsDefined_toWellScopedObl {σ : RStore Expression}
     WellScopedObl σ ss := by
   have hfv (e : Expression.Expr) :
       HasFvars.getFvars (P := Expression) e = (Lambda.LExpr.freeVars e).unzip.fst := by
-    simp [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents]
+    simp [HasFvars.getFvars, Core.getVars_core_eq, List.unzip_fst]
   induction defined, ss using Block.readsDefined.induct (P := Expression) generalizing σ <;>
     grind [Block.readsDefined, WellScopedObl, RStore.isDefined, RStore.update,
       Option.isSome_iff_ne_none]

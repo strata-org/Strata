@@ -160,7 +160,7 @@ factory, so the caller's entry assumption gives the callee's at every call. -/
 /-- **Closed axioms hold by the factory alone.** If every declaration formula of `p` reads
     no variable (`Analysis.Program.formulasTypedB`), the axioms and `distinct` declarations
     before `entryProcName` hold in an environment once they hold in one with the same
-    factory. Only `.fvar` nodes read the store; constants and functions are `.op` nodes,
+    factory. Only `.read` nodes read the store; constants and functions are `.op` nodes,
     which read the factory. -/
 theorem AxiomsBeforeProcedureDecl.of_closed {entryProcName : String} {p : Program}
     {ρ ρ' : Imperative.Env Expression}

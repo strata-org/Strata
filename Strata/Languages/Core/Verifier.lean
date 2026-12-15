@@ -1006,7 +1006,7 @@ def buildEnv (options : VerifyOptions) (program : Program)
     evaluation deferred, each recording among its assumptions the `distinct` groups declared
     before its lemma or procedure, the statistics, and the environment after evaluation. -/
 private def evalProgramDeclsWithEnv (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (List Decl × List (List Expression.Expr) ×
       Imperative.ProofObligations Expression × Statistics × Env) := do
   let factory ← Core.Factory.addFactory moreFns
@@ -1066,7 +1066,7 @@ private def evalProgramDeclsWithEnv (options : VerifyOptions) (program : Program
 
 /-- `evalProgramDeclsWithEnv` without the post-evaluation environment. -/
 def evalProgramDecls (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (List Decl × List (List Expression.Expr) ×
       Imperative.ProofObligations Expression × Statistics) := do
   let (decls, distincts, deferred, stats, _) ← evalProgramDeclsWithEnv options program moreFns
@@ -1193,7 +1193,7 @@ private def scopedObligationProgram (program : Program) (named : Bool) (decls : 
     Runs symbolic execution and converts obligations to a program
     suitable for downstream phases (CSE, SMT encoding). -/
 def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   -- Preconditions: every procedure body is structured, and nondeterministic
   -- `if *` / `while *` guards have been eliminated (by `nondetElim`).
@@ -1240,7 +1240,7 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
     after their binders (`Program.eval`), and binder names are not internal names of the input
     (`Program.internalNames`). -/
 private def declObligationsProgramWithPrefixes (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics × List String) := do
   let lemmaSource : Program :=
     { decls := program.decls.filter fun d => match d with | .proc _ _ => false | _ => true }
@@ -1255,14 +1255,14 @@ private def declObligationsProgramWithPrefixes (options : VerifyOptions) (progra
 
 /-- `declObligationsProgramWithPrefixes` without the prefixes of the obligation units. -/
 def declObligationsProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let (p, stats, _) ← declObligationsProgramWithPrefixes options program moreFns
   return (p, stats)
 
 /-- The declaration phase of a program, then its WP phase, then its SSA phase. -/
 def wpSSAProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let (decl, stats) ← declObligationsProgram options program moreFns
   let mid ← wpProgram decl moreFns
@@ -1462,7 +1462,7 @@ def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory Co
     gives the symbols VC generation gives them whenever its claim that no program name starts
     with the explorer's prefix holds. -/
 def symExecRuns (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) :
     Except Message (Lambda.Factory CoreLParams × Std.HashMap String (Thunk SymExec.Result)) := do
   let declProgram := symExecDeclProgram program
@@ -1507,14 +1507,14 @@ def symExecRuns (options : VerifyOptions) (program : Program)
     (`Program.internalNames`). Every other name of the output is the input's or a symbol
     `exploreProc` makes (`SymExec.mkSym`), and every other type variable the input's or one under
     `Lambda.callTyVarPrefix`, which the evaluator gives a type parameter a call does not determine
-    when it unfolds a function's body (`LFunc.instanceSubst`). So these prefixes, the input's,
+    when it unfolds a function's body (`LFuncG.instanceSubst`). So these prefixes, the input's,
     `SymExec.defaultSymPrefix` and `Lambda.callTyVarPrefix` cover the output, given that no
     factory function brings in a `$__` name of its own.
 
     With `procNamesFree`, no name of the program starts with `SymExec.defaultSymPrefix`, so each
     procedure's symbol prefix is chosen against the factory's names alone (`exploreProc`). -/
 private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) (procNamesFree : Bool := false) :
     Except Message (Program × Statistics × List String) := do
   match SymExec.failedRequires program with
@@ -1598,7 +1598,7 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
 
 /-- `symExecObligationProgramWithPrefixes` without the prefixes of the lemma blocks. -/
 def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) :
     Except Message (Program × Statistics) := do
   let (p, stats, _) ← symExecObligationProgramWithPrefixes options program moreFns policy
@@ -1607,7 +1607,7 @@ def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
 /-- Convenience: type check then build obligation program. The program's lemmas keep their
     type parameters; the verification pipeline's opaque-type phase closes them. -/
 def typeCheckAndBuildObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let program ← typeCheck options program (moreFns := moreFns)
   toCoreProofObligationProgram options program moreFns
@@ -1616,7 +1616,7 @@ def typeCheckAndBuildObligationProgram (options : VerifyOptions) (program : Prog
     evaluation environments and statistics. The program's lemmas keep their type parameters;
     the verification pipeline's opaque-type phase closes them. -/
 def typeCheckAndEval (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message ((List Env) × Statistics) := do
   let factory ← Core.Factory.addFactory moreFns
   let program ← typeCheck options program (moreFns := moreFns)
@@ -1649,7 +1649,7 @@ def markerGuardOps : List String :=
 /-- Whether `modelFalsifies` may evaluate `e`: it is built from literals, variables,
     conditionals, equalities and applications of the operators `markerGuardOps`. -/
 def markerGuardEvaluable : Expression.Expr → Bool
-  | .const _ _ | .fvar _ _ _ => true
+  | .const _ _ | .read _ _ _ => true
   | .op _ o _ => markerGuardOps.contains o.name
   | .app _ f a => markerGuardEvaluable f && markerGuardEvaluable a
   | .ite _ c t f => markerGuardEvaluable c && markerGuardEvaluable t && markerGuardEvaluable f
@@ -2046,7 +2046,7 @@ def VCOutcome.merge (a b : VCOutcome) : VCOutcome :=
 /-- Format a model value using the Core DDM formatter.
     Renders constructors, applications, and primitives with Core syntax
     (e.g. `Cons(0, Nil)`, `Right(true)`). -/
-private def formatModelValue (e : Lambda.LExpr CoreLParams.mono) : Format :=
+private def formatModelValue (e : Core.CoreExpr) : Format :=
   Core.formatExprs [e]
 
 def LExprModel.format (model : LExprModel) : Format :=
@@ -4878,7 +4878,7 @@ def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × Li
     confirmed on that program. The soundness theorems are about the type-checked program. -/
 @[nospecialize]
 def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     List PipelinePhase :=
   [unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns))]
 
@@ -4953,7 +4953,7 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
     With `heapApi` enabled, the source elaborator has already supplied the concrete heap
     datatype and operation bodies. They go through ordinary Core type checking. -/
 def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     List PipelinePhase :=
   transformTypeCheckPhases options moreFns ++ transformLinkedPhases options
 
@@ -4967,7 +4967,7 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     `precondElim` guards by the functions' preconditions (`PrecondElim.guardRecBody`). -/
 def symbolicEvalPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   -- `noBetaRedexes` is the one fact this phase cannot claim: partial-evaluation
   -- inlining introduces redexes. It requires `noLoops`, so the loop facts it
   -- carries forward were established upstream; it preserves rather than
@@ -5011,7 +5011,7 @@ def symbolicEvalPipelinePhase
     functions' axioms from their bodies, so it requires `noPrecondsFromFuncs`. -/
 def declObligationsPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   modelPreservingPipelinePhase "declObligations" (maintainsIdentPrefixes := true)
     (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
     (establishes := factSet![])
@@ -5027,7 +5027,7 @@ def declObligationsPipelinePhase
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
     -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
     -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
-    -- call does not determine when it unfolds a function's body (`LFunc.instanceSubst`), as in
+    -- call does not determine when it unfolds a function's body (`LFuncG.instanceSubst`), as in
     -- the recursive axioms of the functions it emits.
     fun prog => do
       let (prog', stats, unitPrefixes) ← Transform.liftDiag
@@ -5042,7 +5042,7 @@ def declObligationsPipelinePhase
     inlining of single-use definitions, the erasure of unread definitions, guard propagation and
     the constructor fold until a round changes nothing (`wpRewriteLoopPipelinePhase`). -/
 def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   [declObligationsPipelinePhase options moreFns, wpPipelinePhase moreFns, ssaPipelinePhase moreFns,
     wpRewriteLoopPipelinePhase moreFns]
 
@@ -5057,7 +5057,7 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     (`SymExec.newEntries`), so it does not establish `noInits`. -/
 def symExecPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
   -- Its output's procedures are obligation procedures, whose bodies are structured, so it
   -- establishes `noCFGBodies` for the CFG bodies it accepts.
@@ -5159,7 +5159,7 @@ def SymExecLinkCtx.of (options : VerifyOptions) (moreFns : @Lambda.Factory CoreL
     (`symExecInputId`). It takes no check with a lemma's id (`symExecLemmaId`, `Holders.isLemma`):
     such a check, a lemma's obligation or one that shares its id, takes the statement lift. -/
 def symExecCexLink (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
   let phase := symExecPipelinePhase options moreFns policy
   { phase with
@@ -5418,7 +5418,7 @@ def passiveModelCexLink (phase : PipelinePhase) : PipelinePhase :=
     measure assertions, loop elimination, opaque type parameters, monomorphization,
     simplification and the declaration phase. -/
 def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
   [eraseAscriptionsPipelinePhase] ++ filterPhases ++
     -- CFG loop elimination comes before call elimination, so that the program its
@@ -5444,7 +5444,7 @@ def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
     the declaration phase, which builds the lemmas' obligation units; the passive VC
     phase; beta reduction and lambda lifting. Structured and CFG bodies are both accepted. -/
 def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   -- Every phase after `typeCheck` keeps the expressions it annotates annotated.
   let before := [typeCheckPipelinePhase options (moreFns := moreFns)] ++
     passiveVCGenMiddle options moreFns
@@ -5557,7 +5557,7 @@ def stringsToSmtCexLink (phase : PipelinePhase) : PipelinePhase :=
     and `uwp`, the first passive phase (type checking), otherwise `transformTypeCheckPhases`. -/
 def coreTypeCheckPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   match options.vcgen with
   | .usp | .uwp => ((passiveVCGenPhases options moreFns).take 1).map noLiftCexLink
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep => transformTypeCheckPhases options moreFns
@@ -5584,7 +5584,7 @@ def coreTypeCheckPhases
 @[nospecialize]
 def coreStatementLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   -- A variable may shadow a function, but obligation extraction and the SMT encoding put
   -- both in one namespace: the last phase renames such variables apart (`varsNotFunctions`).
   match options.vcgen with
@@ -5699,7 +5699,7 @@ def withSymExecCFGLink (phase : PipelinePhase) : PipelinePhase :=
     back-link. -/
 def coreLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   match options.vcgen with
   | .symexec _ | .usp | .uwp => (coreStatementLinkedPhases options moreFns).map withSymExecCFGLink
   | _ => coreStatementLinkedPhases options moreFns
@@ -5720,7 +5720,7 @@ abbrev VerifyOptions.vcCheckWork (options : VerifyOptions) (label : String) : Li
     type checking (`coreTypeCheckPhases`), then the linked phases (`coreLinkedPhases`). -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   coreTypeCheckPhases options moreFns ++ coreLinkedPhases options moreFns
 
 
@@ -5820,7 +5820,7 @@ def withSeparateVarNamesHint (σ : ProgramFactSet) (phases : List PipelinePhase)
     result to `verify`. -/
 def coreValidatedPipeline
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except String (ValidatedPipeline ProgramFactSet.empty) :=
   (ValidatedPipeline.ofListDelivering "the verification back end" backEndRequiredFacts
     (corePipelinePhases options moreFns)).mapError
@@ -5846,7 +5846,7 @@ def externalCallsAbstractedPhase : AbstractedPhase where
     with different options describes phases that did not actually run. -/
 def coreAbstractedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List AbstractedPhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List AbstractedPhase :=
   (corePipelinePhases options moreFns).map (·.phase) ++ [externalCallsAbstractedPhase]
 
 /-- Build the solver log entry of the back end's raw results. -/
@@ -6032,13 +6032,13 @@ def vcCheckDefaultFuel : Nat := 20000
     than `modelValueNodeLimit` term nodes replaced by an unbound name (`convertModelWithValues`).
     Returns `none` when the result carries no model. -/
 def SMT.Result.liftModel? (r : SMT.Result) (constructorNames : Std.HashSet String)
-    : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :=
+    : Option (List (Expression.Ident × Core.CoreExpr × Bool)) :=
   r.model?.map fun m =>
     convertModelWithValues m constructorNames (limit := some modelValueNodeLimit)
 
 /-- The model the result `shown` reports, with no node limit, as every mode reports it. -/
 def SMT.Result.shownModel? (shown : SMT.Result) (constructorNames : Std.HashSet String) :
-    Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :=
+    Option (List (Expression.Ident × Core.CoreExpr × Bool)) :=
   shown.model?.map fun m => convertModelWithValues m constructorNames
 
 /-- The `(c) → (b)` back-link: convert a level-`(c)` solver result into the
@@ -6111,7 +6111,7 @@ def VCResult.ownStageStart (vc : Option VCCheckOutcome) (hasModel : Bool)
 def runVCCheckForResult [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     (obligation : ProofObligation Expression) (checkName : String)
     (isValidityCheck : Bool) (r : SMT.Result)
-    (liftedModel : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)))
+    (liftedModel : Option (List (Expression.Ident × Core.CoreExpr × Bool)))
     : VCCheckOutcome :=
   match liftedModel with
   | none => { adjusted := r, logEntry := none }
@@ -6383,7 +6383,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     -- The VC check runs on the check the reconstruction gate reads: not under `off`; under
     -- `advisory` with SARIF output, logging its verdict only; under `gating`, adjusting it.
     let vcCheck (checkName : String) (isValidityCheck : Bool) (r : SMT.Result)
-        (lifted : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))) :
+        (lifted : Option (List (Expression.Ident × Core.CoreExpr × Bool))) :
         VCCheckOutcome :=
       let gated := isValidityCheck == (obligation.property != .cover)
       match options.celMode, lifted with
@@ -7446,7 +7446,7 @@ def CELInputs.of (options : VerifyOptions) (oblProgram : Program)
     end directly may still have a variable named like a function; such variables are renamed
     apart first, as the pipeline's last phase does, so no program is refused for it. -/
 def obligationsOf (oblProgram : Program)
-    (factory : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (factory : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (ProofObligations Expression) :=
   match Core.ObligationExtraction.extractObligations
       (Core.ObligationExtraction.separated oblProgram factory) with
@@ -9308,7 +9308,7 @@ program or genuine elaboration output. -/
 def verifyPipeline (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List AbstractedPhase := [])
     (entryFacts : ProgramFactSet := ProgramFactSet.empty)
     (pipeline : Option (ValidatedPipeline entryFacts) := none)
@@ -9356,7 +9356,7 @@ def verifyPipeline (program : Program)
   -- factory marks a function as an SMT-LIB array operation (`FuncAttr.smtArrayOp`), so these
   -- marks on a function the caller supplies are dropped, as `Env.addFactoryFunc` drops them
   -- from a program's.
-  let moreFns := Lambda.Factory.ofArray (moreFns.toArray.map fun f =>
+  let moreFns := Lambda.FactoryG.ofArray (moreFns.toArray.map fun f =>
     { f with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks f.attr })
   let factory ← EIO.ofExcept (Core.Factory.addFactory moreFns)
   -- The transforms that run, the phases that adjust solver results and the
@@ -9965,7 +9965,7 @@ def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi 
     factory. -/
 def Core.getProgram
     (p : StrataDDM.Program) (ictx : InputContext := Inhabited.default) (heapApi : Bool := false)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.Program × Array String :=
   let (raw, source) := Core.translateSource p ictx heapApi moreFns
   match source with
@@ -9975,7 +9975,7 @@ def Core.getProgram
 
 def typeCheck (ictx : InputContext) (env : Program)
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message Core.Program := do
   let (_, source) := Core.translateSource env ictx options.heapApi moreFns
   let program ← source.mapError fun

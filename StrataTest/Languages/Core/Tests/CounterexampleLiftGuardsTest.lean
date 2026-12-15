@@ -234,7 +234,7 @@ goal unbound, so a claim made without replay from it is demoted. -/
 
 open _root_.Core _root_.Imperative _root_.Lambda in
 /-- The free variable `x`, annotated `int`. -/
-private def xInt : Expression.Expr := .fvar coreLoc "x" (some .int)
+private def xInt : Expression.Expr := .read coreLoc "x" (some .int)
 
 open _root_.Core _root_.Imperative in
 /-- The goal `x == 6`. -/
@@ -309,7 +309,7 @@ open _root_.Core _root_.Imperative _root_.Lambda in
 private def gtZero (v : String) : ProofObligation Expression :=
   { label := "l", property := .assert, assumptions := [],
     obligation := .app coreLoc (.app coreLoc (.op coreLoc "Int.Gt"
-        (some (.arrow .int (.arrow .int .bool)))) (.fvar coreLoc ⟨v, ()⟩ (some .int)))
+        (some (.arrow .int (.arrow .int .bool)))) (.read coreLoc ⟨v, ()⟩ (some .int)))
       (.intConst coreLoc 0),
     metadata := .empty }
 

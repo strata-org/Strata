@@ -36,7 +36,7 @@ private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst testLoc n
 private def md : MetaData Expression := #[]
-private def v (name : String) : Expression.Expr := .fvar testLoc (id name) (some .int)
+private def v (name : String) : Expression.Expr := .read testLoc (id name) (some .int)
 private def bin (op : Expression.Expr) (a b : Expression.Expr) : Expression.Expr :=
   .app testLoc (.app testLoc op a) b
 private def gt (a b : Expression.Expr) := bin intGtOp a b
@@ -602,7 +602,7 @@ procedure P(x : int, out r : int) {
 /-- The equation `x == v` a declaration `init x : ty := v` stands for. -/
 private def declEq (x : CoreIdent) (ty : Expression.Ty) (v : Expression.Expr) : Expression.Expr :=
   match ty with
-  | .forAll _ mty => LExpr.eq symExecLoc (.fvar symExecLoc x (some mty)) v
+  | .forAll _ mty => LExpr.eq symExecLoc (.read symExecLoc x (some mty)) v
 /-- (label, assumptions, goal) per obligation, from extraction of `treeStmts`, under merge
     policy `pol`; a declaration counts as its equation (`declEq`). -/
 private def viaTree (p : Option Procedure) (pol : MergePolicy := .never) :
@@ -1183,7 +1183,7 @@ procedure P ()
 -- naming the procedure and the variable: here an axiom, which every block of the procedure
 -- assumes, reads `g`. Type checking rules this out, so the program is a syntax tree.
 private def unannotatedPgm : Program :=
-  { decls := [.ax { name := "ax", e := gt (.fvar testLoc (id "g") none) (int 0) } md,
+  { decls := [.ax { name := "ax", e := gt (.read testLoc (id "g") none) (int 0) } md,
       .proc { header := { name := id "P", typeArgs := [], inputs := [(id "x", .int)],
                           outputs := [] }
               spec := { preconditions := [], postconditions := [] }
@@ -1716,7 +1716,7 @@ info: some (Core.SymExec.Completeness.notAnalyzed ["a path exited to unmatched l
 private def joinDefs (r : Option Result) : Option (List String) :=
   r.bind fun r => r.obligations.head?.map fun o =>
     o.defs.reverse.map fun d => match d.sym with
-      | .fvar _ s (some ty) => s!"{s.name} : {Std.format ty}"
+      | .read _ s (some ty) => s!"{s.name} : {Std.format ty}"
       | e => s!"unexpected: {Std.format e}"
 
 -- Merged values of every kind of type get a symbol of their variable's declared type: a
@@ -1800,7 +1800,7 @@ private def stepDefs (ty : LMonoTy) : List String :=
   let r := nameJoinStep (scfg := {}) (tyMap (some ty)) (tyMap (some ty))
     (IStore.ofStore (fun _ => none), [], 0, 0, []) (x, v)
   r.2.1.map fun d => match d.sym with
-    | .fvar _ s _ => s.name
+    | .read _ s _ => s.name
     | _ => "unexpected"
 #guard stepDefs .int == ["$__symf_0"]
 -- A value already named at this join by a symbol of another type gets a fresh symbol of its own
@@ -1813,7 +1813,7 @@ private def stepDefs (ty : LMonoTy) : List String :=
   let r := nameJoinStep (scfg := {}) (tyMap (some .int)) (tyMap (some .int))
     (IStore.ofStore (fun _ => none), [], 1, 0, [(v, mkSym defaultSymPrefix 0 .bool "y")]) (x, v)
   (r.2.1.map fun d => match d.sym with
-    | .fvar _ s _ => s.name
+    | .read _ s _ => s.name
     | _ => "unexpected") == ["$__symf_1"]
 
 -- The tree program writes the new definitions, oldest first, each as an `init`, then the new

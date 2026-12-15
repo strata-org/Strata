@@ -72,7 +72,7 @@ Returns a pair `(havocs, body')`:
     List (Cmd P) × List (Stmt P (Cmd P)) :=
   match s with
   | .cmd (.init y ty rhs md) =>
-      ([.init y ty .nondet md], [.cmd (.set y rhs md)])
+      ([.init y ty .nondet md], [.cmd (.set (P.ofIdent y) rhs md)])
   | .cmd c => ([], [.cmd c])
   | .block lbl bss md =>
       let (hs, bss') := Block.liftInitsInLoopBody bss

@@ -95,14 +95,110 @@ variable (a b : String) (on : String → String)
 /-- The signature map on type schemes. -/
 @[expose] def sigLTy : LTy → LTy := mapLTyTys (sigTy a b)
 
+mutual
+/-- The Cortex expression `e` with the sort `a` read as `b` in its annotations and its constants,
+and each operator `o` read as `on o`, in the receivers, arrays and indices of the locations it
+reads too. -/
+@[expose] def _root_.Cortex.Expr.renSig (a b : String) (on : String → String) :
+    Expr → Expr
+  | .const m c => .const m (c.renCon a b on)
+  | .op m o ty => .op m ⟨on o.name, o.metadata⟩ (ty.map (LMonoTy.renCon a b))
+  | .bvar m i => .bvar m i
+  | .read m l ty => .read m (Location.renSig a b on l) (ty.map (LMonoTy.renCon a b))
+  | .abs m n ty e => .abs m n (ty.map (LMonoTy.renCon a b)) (Expr.renSig a b on e)
+  | .quant m k n ty tr e =>
+    .quant m k n (ty.map (LMonoTy.renCon a b)) (Expr.renSig a b on tr) (Expr.renSig a b on e)
+  | .app m f x => .app m (Expr.renSig a b on f) (Expr.renSig a b on x)
+  | .ite m c t e =>
+    .ite m (Expr.renSig a b on c) (Expr.renSig a b on t) (Expr.renSig a b on e)
+  | .eq m x y => .eq m (Expr.renSig a b on x) (Expr.renSig a b on y)
+/-- `Expr.renSig` on the receiver, the array and the index of a location. -/
+@[expose] def _root_.Cortex.Location.renSig (a b : String) (on : String → String) :
+    Location → Location
+  | .var x => .var x
+  | .field r f => .field (Expr.renSig a b on r) f
+  | .elem x i => .elem (Expr.renSig a b on x) (Expr.renSig a b on i)
+end
+
+mutual
+/-- An annotation or a constant of the Cortex expression `e`, in the locations it reads too,
+mentions the sort `b`. -/
+@[expose] def _root_.Cortex.Expr.hasCon (b : String) : Expr → Bool
+  | .const _ c => c.hasCon b
+  | .op _ _ ty => ty.any (LMonoTy.hasCon b)
+  | .read _ l ty => ty.any (LMonoTy.hasCon b) || Location.hasCon b l
+  | .bvar _ _ => false
+  | .abs _ _ ty e => ty.any (LMonoTy.hasCon b) || Expr.hasCon b e
+  | .quant _ _ _ ty tr e => ty.any (LMonoTy.hasCon b) || Expr.hasCon b tr || Expr.hasCon b e
+  | .app _ f x => Expr.hasCon b f || Expr.hasCon b x
+  | .eq _ f x => Expr.hasCon b f || Expr.hasCon b x
+  | .ite _ c t e => Expr.hasCon b c || Expr.hasCon b t || Expr.hasCon b e
+/-- `Expr.hasCon` of the receiver, the array and the index of a location. -/
+@[expose] def _root_.Cortex.Location.hasCon (b : String) : Location → Bool
+  | .var _ => false
+  | .field r _ => Expr.hasCon b r
+  | .elem x i => Expr.hasCon b x || Expr.hasCon b i
+end
+
+mutual
+/-- The names of the operators of the Cortex expression `e`, those of the datatype values of its
+constants and those in the locations it reads included. -/
+@[expose] def _root_.Cortex.Expr.opNames : Expr → List String
+  | .const _ c => c.dataNames
+  | .op _ o _ => [o.name]
+  | .bvar _ _ => []
+  | .read _ l _ => Location.opNames l
+  | .abs _ _ _ e => Expr.opNames e
+  | .quant _ _ _ _ tr e => Expr.opNames tr ++ Expr.opNames e
+  | .app _ f x => Expr.opNames f ++ Expr.opNames x
+  | .eq _ f x => Expr.opNames f ++ Expr.opNames x
+  | .ite _ c t e => Expr.opNames c ++ Expr.opNames t ++ Expr.opNames e
+/-- `Expr.opNames` of the receiver, the array and the index of a location. -/
+@[expose] def _root_.Cortex.Location.opNames : Location → List String
+  | .var _ => []
+  | .field r _ => Expr.opNames r
+  | .elem x i => Expr.opNames x ++ Expr.opNames i
+end
+
+mutual
+/-- The Cortex expression `e` with every metadata, in the locations it reads too, set to
+`Core.coreLoc`. -/
+@[expose] def _root_.Cortex.Expr.coreMd : Expr → Expr
+  | .const _ c => .const Core.coreLoc c
+  | .op _ o ty => .op Core.coreLoc o ty
+  | .bvar _ i => .bvar Core.coreLoc i
+  | .read _ l ty => .read Core.coreLoc (Location.coreMd l) ty
+  | .abs _ n ty e => .abs Core.coreLoc n ty (Expr.coreMd e)
+  | .quant _ k n ty tr e => .quant Core.coreLoc k n ty (Expr.coreMd tr) (Expr.coreMd e)
+  | .app _ f x => .app Core.coreLoc (Expr.coreMd f) (Expr.coreMd x)
+  | .ite _ c t e => .ite Core.coreLoc (Expr.coreMd c) (Expr.coreMd t) (Expr.coreMd e)
+  | .eq _ x y => .eq Core.coreLoc (Expr.coreMd x) (Expr.coreMd y)
+/-- `Expr.coreMd` on the receiver, the array and the index of a location. -/
+@[expose] def _root_.Cortex.Location.coreMd : Location → Location
+  | .var x => .var x
+  | .field r f => .field (Expr.coreMd r) f
+  | .elem x i => .elem (Expr.coreMd x) (Expr.coreMd i)
+end
+
 /-- The signature map on expressions: the sort `a` read as `b`, each operator `n` as `on n`,
 and every metadata set to `Core.coreLoc`. -/
-@[expose] def sigExpr (e : Expr) : Expr :=
+@[expose] def sigExpr (e : Expr) : Expr := Expr.coreMd (Expr.renSig a b on e)
+
+/-- The signature map on Core expressions, the erasures of expressions. -/
+@[expose] def sigCExpr (e : CExpr) : CExpr :=
   (e.renSig a b on).replaceMetadata fun _ => Core.coreLoc
 
 /-- The signature map on base commands. -/
-@[expose] def sigCmd : Cmd Core.Expression → Cmd Core.Expression :=
+@[expose] def sigCmd : Cmd CortexExpression → Cmd CortexExpression :=
   mapBaseCmd (sigExpr a b on) (sigLTy a b)
+
+/-- The signature map on Core base commands, the erasures of base commands. -/
+@[expose] def sigCCmd : Cmd Core.Expression → Cmd Core.Expression
+  | .init x ty e md => .init x (sigLTy a b ty) (e.map (sigCExpr a b on)) md
+  | .set x e md => .set x (e.map (sigCExpr a b on)) md
+  | .assert l e md => .assert l (sigCExpr a b on e) md
+  | .assume l e md => .assume l (sigCExpr a b on e) md
+  | .cover l e md => .cover l (sigCExpr a b on e) md
 
 /-- The signature map on commands. -/
 @[expose] def sigIRCmd : IRCmd → IRCmd := mapCmd (sigExpr a b on) (sigLTy a b) (sigLTy a b)
@@ -132,16 +228,58 @@ of the fields, the constrained types, the globals and the procedures. -/
 
 /-! ## Expressions -/
 
+mutual
+/-- Renaming keeps the variables an expression reads. -/
+theorem fvs_renSig : ∀ e : Expr, LocExpr.fvs (Expr.renSig a b on e) = LocExpr.fvs e
+  | .const .. | .op .. | .bvar .. => by simp [Expr.renSig]
+  | .read m l ty => fvs_renSig_read m ty l
+  | .abs _ _ _ e => by simp only [Expr.renSig, LExpr.getVars_abs]; exact fvs_renSig e
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [Expr.renSig, LExpr.getVars_quant, LExpr.getVars_app, LExpr.getVars_eq,
+      fvs_renSig x, fvs_renSig y]
+  | .ite _ c x y => by
+    simp only [Expr.renSig, LExpr.getVars_ite, fvs_renSig c, fvs_renSig x, fvs_renSig y]
+/-- `fvs_renSig` for a read. -/
+theorem fvs_renSig_read (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, LocExpr.fvs (Expr.renSig a b on (.read m l ty)) =
+      LocExpr.fvs (.read m l ty)
+  | .var x => by simp [Expr.renSig, Location.renSig, LocExpr.fvs]
+  | .field r f => by
+    simp only [Expr.renSig, Location.renSig, LocExpr.fvs_read_field]; exact fvs_renSig r
+  | .elem x i => by
+    simp only [Expr.renSig, Location.renSig, LocExpr.fvs_read_elem, fvs_renSig x, fvs_renSig i]
+end
+
+mutual
+/-- Setting the metadata keeps the variables an expression reads. -/
+theorem fvs_coreMd : ∀ e : Expr, LocExpr.fvs (Expr.coreMd e) = LocExpr.fvs e
+  | .const .. | .op .. | .bvar .. => by simp [Expr.coreMd]
+  | .read m l ty => fvs_coreMd_read m ty l
+  | .abs _ _ _ e => by simp only [Expr.coreMd, LExpr.getVars_abs]; exact fvs_coreMd e
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [Expr.coreMd, LExpr.getVars_quant, LExpr.getVars_app, LExpr.getVars_eq,
+      fvs_coreMd x, fvs_coreMd y]
+  | .ite _ c x y => by
+    simp only [Expr.coreMd, LExpr.getVars_ite, fvs_coreMd c, fvs_coreMd x, fvs_coreMd y]
+/-- `fvs_coreMd` for a read. -/
+theorem fvs_coreMd_read (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, LocExpr.fvs (Expr.coreMd (.read m l ty)) = LocExpr.fvs (.read m l ty)
+  | .var x => by simp [Expr.coreMd, Location.coreMd, LocExpr.fvs]
+  | .field r f => by
+    simp only [Expr.coreMd, Location.coreMd, LocExpr.fvs_read_field]; exact fvs_coreMd r
+  | .elem x i => by
+    simp only [Expr.coreMd, Location.coreMd, LocExpr.fvs_read_elem, fvs_coreMd x, fvs_coreMd i]
+end
+
 /-- A signature map keeps the free variables. -/
 theorem getFvars_sigExpr (e : Expr) :
-    HasFvars.getFvars (P := Core.Expression) (sigExpr a b on e) =
-      HasFvars.getFvars (P := Core.Expression) e := by
-  simp only [HasFvars.getFvars]
-  induction e <;> simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata, LExpr.LExpr.getVars]
+    HasFvars.getFvars (P := CortexExpression) (sigExpr a b on e) =
+      HasFvars.getFvars (P := CortexExpression) e :=
+  (fvs_coreMd _).trans (fvs_renSig a b on e)
 
 /-- A signature map keeps a bare variable. -/
 theorem sigExpr_mkFvar (x : String) : sigExpr a b on (mkFvar x) = mkFvar x := by
-  simp [sigExpr, mkFvar, LExpr.renSig, LExpr.replaceMetadata]
+  simp [sigExpr, mkFvar, Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd]
 
 /-- A signature map of an application of an operator without annotation applies the renamed
 operator to the mapped arguments. -/
@@ -155,54 +293,244 @@ theorem sigExpr_mkCall (n : String) (args : List Expr) :
   intro f args
   induction args generalizing f with
   | nil => rfl
-  | cons x xs ih => simp only [List.foldl_cons, List.map_cons, ih]; rfl
+  | cons x xs ih => simp only [List.foldl_cons, List.map_cons]; exact ih _
 
+mutual
 /-- A signature map commutes with substituting expressions for free variables. -/
-theorem sigExpr_substFvars (σ : List (String × Expr)) (e : Expr) :
+theorem sigExpr_substFvars (σ : List (String × Expr)) : ∀ e : Expr,
     sigExpr a b on (substFvars σ e) =
-      substFvars (σ.map fun (n, r) => (n, sigExpr a b on r)) (sigExpr a b on e) := by
-  have hl : ∀ n : String, (σ.map fun (n, r) => (n, sigExpr a b on r)).lookup n =
-      (σ.lookup n).map (sigExpr a b on) := by
-    intro n
-    induction σ with
-    | nil => rfl
-    | cons p σ ih =>
-      obtain ⟨k, r⟩ := p
-      simp only [List.map_cons, List.lookup_cons]
-      split <;> simp_all
-  induction e with
-  | fvar m x ty =>
-    simp only [substFvars]
-    conv => lhs; rw [mapExpr.eq_def]
-    conv => rhs; rw [mapExpr.eq_def]
-    simp only [sigExpr, LExpr.renSig, LExpr.replaceMetadata] at hl ⊢
-    rw [hl]
-    cases σ.lookup x.name <;> rfl
-  | const | op | bvar => rfl
-  | abs m n ty e ih =>
+      substFvars (σ.map fun (n, r) => (n, sigExpr a b on r)) (sigExpr a b on e)
+  | .const .. | .op .. | .bvar .. => rfl
+  | .read m l ty => sigExpr_substFvars_read σ m ty l
+  | .abs m n ty e => by
+    have ih := sigExpr_substFvars σ e
     simp only [substFvars] at ih ⊢
     conv => lhs; rw [mapExpr.eq_def]
     conv => rhs; rw [mapExpr.eq_def]
-    simp only [sigExpr, LExpr.renSig, LExpr.replaceMetadata] at ih ⊢
+    simp only [sigExpr, Expr.renSig, Expr.coreMd] at ih ⊢
     rw [ih]
-  | quant m k n ty tr e ih1 ih2 =>
+  | .quant m k n ty tr e => by
+    have ih1 := sigExpr_substFvars σ tr
+    have ih2 := sigExpr_substFvars σ e
     simp only [substFvars] at ih1 ih2 ⊢
     conv => lhs; rw [mapExpr.eq_def]
     conv => rhs; rw [mapExpr.eq_def]
-    simp only [sigExpr, LExpr.renSig, LExpr.replaceMetadata] at ih1 ih2 ⊢
+    simp only [sigExpr, Expr.renSig, Expr.coreMd] at ih1 ih2 ⊢
     rw [ih1, ih2]
-  | app m f x ih1 ih2 | eq m f x ih1 ih2 =>
+  | .app m f x => by
+    have ih1 := sigExpr_substFvars σ f
+    have ih2 := sigExpr_substFvars σ x
     simp only [substFvars] at ih1 ih2 ⊢
     conv => lhs; rw [mapExpr.eq_def]
     conv => rhs; rw [mapExpr.eq_def]
-    simp only [sigExpr, LExpr.renSig, LExpr.replaceMetadata] at ih1 ih2 ⊢
+    simp only [sigExpr, Expr.renSig, Expr.coreMd] at ih1 ih2 ⊢
     rw [ih1, ih2]
-  | ite m c t e ih1 ih2 ih3 =>
+  | .eq m f x => by
+    have ih1 := sigExpr_substFvars σ f
+    have ih2 := sigExpr_substFvars σ x
+    simp only [substFvars] at ih1 ih2 ⊢
+    conv => lhs; rw [mapExpr.eq_def]
+    conv => rhs; rw [mapExpr.eq_def]
+    simp only [sigExpr, Expr.renSig, Expr.coreMd] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+  | .ite m c t e => by
+    have ih1 := sigExpr_substFvars σ c
+    have ih2 := sigExpr_substFvars σ t
+    have ih3 := sigExpr_substFvars σ e
     simp only [substFvars] at ih1 ih2 ih3 ⊢
     conv => lhs; rw [mapExpr.eq_def]
     conv => rhs; rw [mapExpr.eq_def]
-    simp only [sigExpr, LExpr.renSig, LExpr.replaceMetadata] at ih1 ih2 ih3 ⊢
+    simp only [sigExpr, Expr.renSig, Expr.coreMd] at ih1 ih2 ih3 ⊢
     rw [ih1, ih2, ih3]
+/-- `sigExpr_substFvars` for a read. -/
+theorem sigExpr_substFvars_read (σ : List (String × Expr)) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) : ∀ l : Location,
+    sigExpr a b on (substFvars σ (.read m l ty)) =
+      substFvars (σ.map fun (n, r) => (n, sigExpr a b on r)) (sigExpr a b on (.read m l ty))
+  | .var x => by
+    have hl : (σ.map fun (n, r) => (n, sigExpr a b on r)).lookup x.name =
+        (σ.lookup x.name).map (sigExpr a b on) := by
+      induction σ with
+      | nil => rfl
+      | cons p σ ih =>
+        obtain ⟨k, r⟩ := p
+        simp only [List.map_cons, List.lookup_cons]
+        split <;> simp_all
+    simp only [substFvars]
+    conv => lhs; rw [mapExpr.eq_def]
+    conv => rhs; rw [mapExpr.eq_def]
+    simp only [sigExpr, Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd] at hl ⊢
+    rw [hl]
+    cases σ.lookup x.name <;> rfl
+  | .field r f => by
+    have ih := sigExpr_substFvars σ r
+    simp only [substFvars] at ih ⊢
+    conv => lhs; rw [mapExpr.eq_def]
+    conv => rhs; rw [mapExpr.eq_def]
+    simp only [sigExpr, Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd,
+      mapLocExprsIn] at ih ⊢
+    rw [ih]
+  | .elem x i => by
+    have ih1 := sigExpr_substFvars σ x
+    have ih2 := sigExpr_substFvars σ i
+    simp only [substFvars] at ih1 ih2 ⊢
+    conv => lhs; rw [mapExpr.eq_def]
+    conv => rhs; rw [mapExpr.eq_def]
+    simp only [sigExpr, Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd,
+      mapLocExprsIn] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+end
+
+/-! ### Renaming Cortex expressions -/
+
+mutual
+/-- Renaming the sort `a` to itself and keeping the operators keeps an expression. -/
+theorem _root_.Cortex.Expr.renSig_self (a : String) : ∀ e : Expr, Expr.renSig a a id e = e
+  | .const _ c => by simp [Expr.renSig, LConst.renCon_self]
+  | .op _ _ ty => by cases ty <;> simp [Expr.renSig, LMonoTy.renCon_self']
+  | .bvar _ _ => rfl
+  | .read m l ty => by
+    simp [Expr.renSig, LMonoTy.renCon_self', Location.renSig_self a l]
+  | .abs _ _ _ e => by
+    simp [Expr.renSig, LMonoTy.renCon_self', Expr.renSig_self a e]
+  | .quant _ _ _ _ x y => by
+    simp [Expr.renSig, LMonoTy.renCon_self', Expr.renSig_self a x,
+      Expr.renSig_self a y]
+  | .app _ x y | .eq _ x y => by simp only [Expr.renSig, Expr.renSig_self a x, Expr.renSig_self a y]
+  | .ite _ c x y => by
+    simp only [Expr.renSig, Expr.renSig_self a c, Expr.renSig_self a x, Expr.renSig_self a y]
+/-- `Expr.renSig_self` for a location. -/
+theorem _root_.Cortex.Location.renSig_self (a : String) : ∀ l : Location, Location.renSig a a id l = l
+  | .var _ => rfl
+  | .field r _ => by simp only [Location.renSig, Expr.renSig_self a r]
+  | .elem x i => by simp only [Location.renSig, Expr.renSig_self a x, Expr.renSig_self a i]
+end
+
+mutual
+/-- Setting the metadata twice is setting it once. -/
+theorem _root_.Cortex.Expr.coreMd_coreMd : ∀ e : Expr, Expr.coreMd (Expr.coreMd e) = Expr.coreMd e
+  | .const .. | .op .. | .bvar .. => rfl
+  | .read _ l _ => by simp only [Expr.coreMd, Location.coreMd_coreMd l]
+  | .abs _ _ _ e => by simp only [Expr.coreMd, Expr.coreMd_coreMd e]
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [Expr.coreMd, Expr.coreMd_coreMd x, Expr.coreMd_coreMd y]
+  | .ite _ c x y => by
+    simp only [Expr.coreMd, Expr.coreMd_coreMd c, Expr.coreMd_coreMd x, Expr.coreMd_coreMd y]
+/-- `Expr.coreMd_coreMd` for a location. -/
+theorem _root_.Cortex.Location.coreMd_coreMd : ∀ l : Location,
+    Location.coreMd (Location.coreMd l) = Location.coreMd l
+  | .var _ => rfl
+  | .field r _ => by simp only [Location.coreMd, Expr.coreMd_coreMd r]
+  | .elem x i => by simp only [Location.coreMd, Expr.coreMd_coreMd x, Expr.coreMd_coreMd i]
+end
+
+mutual
+/-- Renaming `a` to `b`, keeping the operators, and back gives the expression back, when it
+mentions no `b` and `on` keeps the names of its operators. -/
+theorem _root_.Cortex.Expr.renSig_renSig {a b : String} (on : String → String) :
+    ∀ e : Expr, e.hasCon b = false → (∀ n ∈ e.opNames, on n = n) →
+      (e.renSig a b id).renSig b a on = e
+  | .const m c, he, hn => by
+    simp only [Expr.hasCon] at he
+    simp only [Expr.opNames] at hn
+    simp only [Expr.renSig, LConst.renCon_renCon on c he hn]
+  | .op m o ty, he, hn => by
+    simp only [Expr.opNames, List.mem_singleton, forall_eq] at hn
+    simp only [Expr.hasCon] at he
+    cases ty with
+    | none => simp [Expr.renSig, hn]
+    | some t =>
+      simp only [Option.any_some] at he
+      simp [Expr.renSig, hn, LMonoTy.renCon_renCon t he]
+  | .bvar _ _, _, _ => rfl
+  | .read m l ty, he, hn => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Expr.opNames] at hn
+    have hl := Location.renSig_renSig (a := a) on l he.2 hn
+    cases ty with
+    | none => simp [Expr.renSig, hl]
+    | some t =>
+      have := he.1
+      simp only [Option.any_some] at this
+      simp [Expr.renSig, hl, LMonoTy.renCon_renCon t this]
+  | .abs m n ty e, he, hn => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Expr.opNames] at hn
+    have ih := Expr.renSig_renSig (a := a) on e he.2 hn
+    cases ty with
+    | none => simp [Expr.renSig, ih]
+    | some t =>
+      have := he.1
+      simp only [Option.any_some] at this
+      simp [Expr.renSig, ih, LMonoTy.renCon_renCon t this]
+  | .quant m k n ty tr e, he, hn => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Expr.opNames, List.mem_append] at hn
+    have h1 := Expr.renSig_renSig (a := a) on tr he.1.2 fun n h => hn n (.inl h)
+    have h2 := Expr.renSig_renSig (a := a) on e he.2 fun n h => hn n (.inr h)
+    cases ty with
+    | none => simp [Expr.renSig, h1, h2]
+    | some t =>
+      have := he.1.1
+      simp only [Option.any_some] at this
+      simp [Expr.renSig, h1, h2, LMonoTy.renCon_renCon t this]
+  | .app m f x, he, hn | .eq m f x, he, hn => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Expr.opNames, List.mem_append] at hn
+    simp [Expr.renSig, Expr.renSig_renSig (a := a) on f he.1 fun n h => hn n (.inl h),
+      Expr.renSig_renSig (a := a) on x he.2 fun n h => hn n (.inr h)]
+  | .ite m c t e, he, hn => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Expr.opNames, List.mem_append] at hn
+    simp [Expr.renSig, Expr.renSig_renSig (a := a) on c he.1.1 fun n h => hn n (.inl (.inl h)),
+      Expr.renSig_renSig (a := a) on t he.1.2 fun n h => hn n (.inl (.inr h)),
+      Expr.renSig_renSig (a := a) on e he.2 fun n h => hn n (.inr h)]
+/-- `Expr.renSig_renSig` for a location. -/
+theorem _root_.Cortex.Location.renSig_renSig {a b : String} (on : String → String) :
+    ∀ l : Location, l.hasCon b = false → (∀ n ∈ l.opNames, on n = n) →
+      (l.renSig a b id).renSig b a on = l
+  | .var _, _, _ => rfl
+  | .field r _, he, hn => by
+    simp only [Location.hasCon] at he
+    simp only [Location.opNames] at hn
+    simp only [Location.renSig, Expr.renSig_renSig (a := a) on r he hn]
+  | .elem x i, he, hn => by
+    simp only [Location.hasCon, Bool.or_eq_false_iff] at he
+    simp only [Location.opNames, List.mem_append] at hn
+    simp only [Location.renSig, Expr.renSig_renSig (a := a) on x he.1 fun n h => hn n (.inl h),
+      Expr.renSig_renSig (a := a) on i he.2 fun n h => hn n (.inr h)]
+end
+
+mutual
+/-- Renaming `a` to a different `b` gives an expression that mentions no `a`. -/
+theorem _root_.Cortex.Expr.hasCon_renSig {a b : String} (hab : a ≠ b) (on : String → String) :
+    ∀ e : Expr, (e.renSig a b on).hasCon a = false
+  | .const _ c => LConst.hasCon_renCon hab on c
+  | .op _ _ ty => by cases ty <;> simp [Expr.renSig, Expr.hasCon, LMonoTy.hasCon_renCon hab]
+  | .bvar _ _ => rfl
+  | .read _ l ty => by
+    cases ty <;> simp [Expr.renSig, Expr.hasCon, LMonoTy.hasCon_renCon hab,
+      Location.hasCon_renSig hab on l]
+  | .abs _ _ ty e => by
+    cases ty <;> simp [Expr.renSig, Expr.hasCon, LMonoTy.hasCon_renCon hab,
+      Expr.hasCon_renSig hab on e]
+  | .quant _ _ _ ty x y => by
+    cases ty <;> simp [Expr.renSig, Expr.hasCon, LMonoTy.hasCon_renCon hab,
+      Expr.hasCon_renSig hab on x, Expr.hasCon_renSig hab on y]
+  | .app _ x y | .eq _ x y => by
+    simp [Expr.renSig, Expr.hasCon, Expr.hasCon_renSig hab on x, Expr.hasCon_renSig hab on y]
+  | .ite _ c x y => by
+    simp [Expr.renSig, Expr.hasCon, Expr.hasCon_renSig hab on c, Expr.hasCon_renSig hab on x,
+      Expr.hasCon_renSig hab on y]
+/-- `Expr.hasCon_renSig` for a location. -/
+theorem _root_.Cortex.Location.hasCon_renSig {a b : String} (hab : a ≠ b) (on : String → String) :
+    ∀ l : Location, (l.renSig a b on).hasCon a = false
+  | .var _ => rfl
+  | .field r _ => by simp only [Location.renSig, Location.hasCon, Expr.hasCon_renSig hab on r]
+  | .elem x i => by
+    simp only [Location.renSig, Location.hasCon, Expr.hasCon_renSig hab on x,
+      Expr.hasCon_renSig hab on i, Bool.or_false]
+end
 
 /-! ## Types -/
 
@@ -578,80 +906,245 @@ theorem eraseTy_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : Mangl
   simp only [ltyHasCon] at ht
   simp [eraseTy, sigLTy, mapLTyTys, eraseMono_sig on hΓ hm hbs m ht]
 
-/-- Replacing the type annotations of an expression commutes with a signature map whose type
-map commutes with the replacement. -/
-theorem sigExpr_replaceUserProvidedType {f g : LMonoTy → LMonoTy}
-    (hfg : ∀ t, sigTy a b (f t) = g (sigTy a b t)) (e : Expr) :
-    sigExpr a b on (e.replaceUserProvidedType f) =
-      (sigExpr a b on e).replaceUserProvidedType g := by
-  induction e with
-  | const | bvar => rfl
-  | op _ _ ty | fvar _ _ ty =>
-    cases ty
-    · rfl
-    · simp only [sigExpr, LExpr.replaceUserProvidedType, Option.map_some, LExpr.renSig,
-        LExpr.replaceMetadata]
-      rw [← sigTy, hfg]
-  | abs _ _ ty _ ih =>
-    cases ty <;> simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata,
-      LExpr.replaceUserProvidedType, sigTy]
-  | quant _ _ _ ty _ _ ih1 ih2 =>
-    cases ty <;> simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata,
-      LExpr.replaceUserProvidedType, sigTy]
-  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | ite _ _ _ _ ih1 ih2 _ =>
-    simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata, LExpr.replaceUserProvidedType]
+/-- The field declarations of a context after a signature map. -/
+@[expose] def sigField (d : FieldDecl) : FieldDecl := { d with ty := sigLTy a b d.ty }
 
-/-- Replacing the type annotations of an expression that mentions no `b` commutes with a
-signature map whose type map commutes with the replacement at the types that mention no `b`. -/
-theorem sigExpr_replaceUserProvidedType_of {f g : LMonoTy → LMonoTy}
-    (hfg : ∀ t, t.hasCon b = false → sigTy a b (f t) = g (sigTy a b t)) (e : Expr)
-    (he : e.hasCon b = false) :
-    sigExpr a b on (e.replaceUserProvidedType f) =
-      (sigExpr a b on e).replaceUserProvidedType g := by
-  induction e with
-  | const | bvar => rfl
-  | op _ _ ty | fvar _ _ ty =>
-    cases ty
-    · rfl
-    · simp only [LExpr.hasCon, Option.any_some] at he
-      simp only [sigExpr, LExpr.replaceUserProvidedType, Option.map_some, LExpr.renSig,
-        LExpr.replaceMetadata]
-      rw [← sigTy, hfg _ he]
-  | abs _ _ ty _ ih =>
-    cases ty <;> simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata,
-      LExpr.replaceUserProvidedType, sigTy, LExpr.hasCon]
-  | quant _ _ _ ty _ _ ih1 ih2 =>
-    cases ty <;> simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata,
-      LExpr.replaceUserProvidedType, sigTy, LExpr.hasCon]
-  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | ite _ _ _ _ ih1 ih2 _ =>
-    simp_all [sigExpr, LExpr.renSig, LExpr.replaceMetadata, LExpr.replaceUserProvidedType,
-      LExpr.hasCon]
+/-- The fields of a context after a signature map. -/
+theorem findField_sig (Γ : UnorderedProgram) (r : FieldRef) :
+    (sigCtx a b on Γ).findField? r = (Γ.findField? r).map (sigField a b) := by
+  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, sigCtx, List.find?_map,
+    Function.comp_def]
+  cases Γ.composites.find? (·.name == r.owner) with
+  | none => rfl
+  | some c =>
+    simp only [Option.map_some, Option.bind_some, List.find?_map, Function.comp_def]
+    rfl
+
+/-- The declared type of a field after a signature map. -/
+theorem fieldDeclTy_sig (d : FieldDecl) : fieldDeclTy (sigField a b d) = sigTy a b (fieldDeclTy d) := by
+  rcases d with ⟨n, ⟨vs, t⟩⟩; rfl
+
+/-- A field of a context is a field of one of its composites. -/
+theorem findField_owner {Γ : UnorderedProgram} {r : FieldRef} {d : FieldDecl}
+    (h : Γ.findField? r = some d) : ∃ c ∈ Γ.composites, c.name = r.owner := by
+  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?,
+    Option.bind_eq_some_iff] at h
+  obtain ⟨c, hc, -⟩ := h
+  exact ⟨c, List.mem_of_find?_eq_some hc, by simpa using List.find?_some hc⟩
+
+/-- The operators the erasure of a read of a location names, kept by `on`: `Heap.read`,
+the unsupported term, and the field constant of each field of `Γ`. -/
+@[expose] def ReadOpsKept (Γ : UnorderedProgram) : Prop :=
+  on "Heap.read" = "Heap.read" ∧ on "$unsupported" = "$unsupported" ∧
+    ∀ r d, Γ.findField? r = some d → on (fieldConstName r) = fieldConstName r
+
+/-- The identity keeps the operators of the erasure of reads. -/
+theorem readOpsKept_id (Γ : UnorderedProgram) : ReadOpsKept id Γ :=
+  ⟨rfl, rfl, fun _ _ _ => rfl⟩
+
+/-- A signature map of a function type is the function type of the mapped types. -/
+theorem sigTy_foldr_arrow (args : List LMonoTy) (res : LMonoTy) :
+    sigTy a b (args.foldr LMonoTy.arrow res) = (args.map (sigTy a b)).foldr LMonoTy.arrow
+      (sigTy a b res) := by
+  induction args with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.foldr_cons, List.map_cons, LMonoTy.arrow]
+    rw [sigTy_tcons_cons _ _ _ (List.cons_ne_nil _ _)]
+    simp [ih]
+
+/-- A signature map of an application of an operator of the heap API. -/
+theorem sigCExpr_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List CExpr) :
+    sigCExpr a b on (apiCall n args res es) =
+      apiCall (on n) (args.map (sigTy a b)) (sigTy a b res) (es.map (sigCExpr a b on)) := by
+  simp only [apiCall]
+  suffices h : ∀ (f : CExpr) (es : List CExpr), sigCExpr a b on (LExpr.mkApp Core.coreLoc f es) =
+      LExpr.mkApp Core.coreLoc (sigCExpr a b on f) (es.map (sigCExpr a b on)) by
+    rw [h]
+    simp only [sigCExpr, LExpr.renSig, LExpr.replaceMetadata, Option.map_some]
+    rw [← sigTy, sigTy_foldr_arrow]
+  intro f es
+  induction es generalizing f with
+  | nil => rfl
+  | cons x xs ih => simp only [LExpr.mkApp, List.map_cons]; exact ih _
+
+/-- A signature map of the term of an unsupported read. -/
+theorem sigCExpr_unsupportedRead (hon : on "$unsupported" = "$unsupported")
+    (m : Core.ExpressionMetadata) (e : CExpr) :
+    sigCExpr a b on (unsupportedRead m e) = unsupportedRead Core.coreLoc (sigCExpr a b on e) := by
+  simp [sigCExpr, unsupportedRead, unsupportedTerm, LExpr.renSig, LExpr.replaceMetadata, hon]
 
 variable {a b} in
-/-- **Erasing an expression that mentions no `b` commutes with signature maps.** -/
+/-- A signature map keeps the types of the heap API. -/
+theorem sigTy_api {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) :
+    sigTy a b heapTy = heapTy ∧ sigTy a b refTy = refTy ∧ ∀ t, sigTy a b (fieldTy t) =
+      fieldTy (sigTy a b t) := by
+  have := hΓ.api.1
+  simp only [heapApiTypeNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at this
+  refine ⟨?_, ?_, fun t => ?_⟩
+  · rw [heapTy, sigTy_tcon]; simp [sigName, Ne.symm this.2.2.2.1]
+  · rw [refTy, sigTy_tcon]; simp [sigName, Ne.symm this.1]
+  · rw [fieldTy, sigTy_tcons_cons _ _ _ (List.cons_ne_nil _ _)]; rfl
+
+variable {a b} in
+/-- A type is `Composite` after a signature map exactly when it is `Composite`. -/
+theorem sigTy_eq_compositeTy {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (t : LMonoTy) :
+    sigTy a b t = compositeTy ↔ t = compositeTy := by
+  obtain ⟨ha, hb⟩ := hΓ.api
+  simp only [heapApiTypeNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at ha hb
+  cases t with
+  | tcons n args =>
+    cases args with
+    | nil =>
+      rw [sigTy_tcon]
+      simp only [compositeTy, sigName, LMonoTy.tcons.injEq, and_true]
+      split <;> simp_all
+    | cons x xs =>
+      rw [sigTy_tcons_cons _ _ _ (List.cons_ne_nil x xs)]
+      simp [compositeTy]
+  | _ => simp [sigTy, LMonoTy.renCon, compositeTy]
+
+variable {a b} in
+/-- The erased type of a field, after a signature map. -/
+theorem fieldMonoTy_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : MangleStable a b Γ)
+    (hbs : SigStable a b Γ) {d : FieldDecl} (hd : (fieldDeclTy d).hasCon b = false) :
+    fieldMonoTy (sigCtx a b on Γ) (sigField a b d) = sigTy a b (fieldMonoTy Γ d) := by
+  rcases d with ⟨n, ⟨vs, t⟩⟩
+  exact eraseMono_sig on hΓ hm hbs t hd
+
+mutual
+/-- **Erasing an expression that mentions no `b` commutes with signature maps**, for a context
+whose field types mention no `b` and whose field constants `on` keeps. -/
+theorem lower_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : MangleStable a b Γ)
+    (hbs : SigStable a b Γ) (hon : ReadOpsKept on Γ)
+    (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon b = false) :
+    ∀ e : Expr, e.hasCon b = false →
+      sigCExpr a b on (LocExpr.lower Γ e) = LocExpr.lower (sigCtx a b on Γ) (sigExpr a b on e)
+  | .const _ _, _ | .bvar _ _, _ => rfl
+  | .op _ _ ty, he => by
+    have hE : ∀ t, t.hasCon b = false → eraseMono (sigCtx a b on Γ) (t.renCon a b) =
+        (eraseMono Γ t).renCon a b := eraseMono_sig on hΓ hm hbs
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata, Expr.hasCon]
+  | .read m l ty, he => lower_sig_read hΓ hm hbs hon hfd m ty l he
+  | .abs _ _ ty e, he => by
+    have hE : ∀ t, t.hasCon b = false → eraseMono (sigCtx a b on Γ) (t.renCon a b) =
+        (eraseMono Γ t).renCon a b := eraseMono_sig on hΓ hm hbs
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    have ih := lower_sig hΓ hm hbs hon hfd e he.2
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata]
+  | .quant _ _ _ ty tr e, he => by
+    have hE : ∀ t, t.hasCon b = false → eraseMono (sigCtx a b on Γ) (t.renCon a b) =
+        (eraseMono Γ t).renCon a b := eraseMono_sig on hΓ hm hbs
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    have ih1 := lower_sig hΓ hm hbs hon hfd tr he.1.2
+    have ih2 := lower_sig hΓ hm hbs hon hfd e he.2
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata]
+  | .app _ f x, he | .eq _ f x, he => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    have ih1 := lower_sig hΓ hm hbs hon hfd f he.1
+    have ih2 := lower_sig hΓ hm hbs hon hfd x he.2
+    simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig, Expr.coreMd,
+      LExpr.replaceMetadata]
+  | .ite _ c t f, he => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at he
+    have ih1 := lower_sig hΓ hm hbs hon hfd c he.1.1
+    have ih2 := lower_sig hΓ hm hbs hon hfd t he.1.2
+    have ih3 := lower_sig hΓ hm hbs hon hfd f he.2
+    simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig, Expr.coreMd,
+      LExpr.replaceMetadata]
+/-- `lower_sig` for a read. -/
+theorem lower_sig_read {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : MangleStable a b Γ)
+    (hbs : SigStable a b Γ) (hon : ReadOpsKept on Γ)
+    (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon b = false)
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, Expr.hasCon b (.read m l ty) = false →
+      sigCExpr a b on (LocExpr.lower Γ (.read m l ty)) =
+        LocExpr.lower (sigCtx a b on Γ) (sigExpr a b on (.read m l ty))
+  | .var x, he => by
+    have hE : ∀ t, t.hasCon b = false → eraseMono (sigCtx a b on Γ) (t.renCon a b) =
+        (eraseMono Γ t).renCon a b := eraseMono_sig on hΓ hm hbs
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, Location.lower, LExpr.renSig,
+      Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd, LExpr.replaceMetadata,
+      Expr.hasCon]
+  | .field r f, he => by
+    simp only [Expr.hasCon, Location.hasCon, Bool.or_eq_false_iff] at he
+    have ih := lower_sig hΓ hm hbs hon hfd r he.2
+    simp only [sigExpr, Expr.renSig, Expr.coreMd, Location.renSig, Location.coreMd,
+      LocExpr.lower, Location.lower, findField_sig] at ih ⊢
+    cases hd : Γ.findField? f with
+    | none =>
+      simp only [Option.map_none]
+      rw [sigCExpr_unsupportedRead a b on hon.2.1, ih]
+    | some d =>
+      simp only [Option.map_some, readT, sigCExpr_apiCall, List.map_cons, List.map_nil,
+        hon.1, (sigTy_api hΓ).1, sigTy_compositeTy hΓ, (sigTy_api hΓ).2.2,
+        fieldMonoTy_sig on hΓ hm hbs (hfd f d hd), ih]
+      have hfT : ∀ t, LMonoTy.renCon a b (fieldTy t) = fieldTy (sigTy a b t) := (sigTy_api hΓ).2.2
+      simp [sigCExpr, fieldConst, LExpr.renSig, LExpr.replaceMetadata, hon.2.2 f d hd, hfT,
+        heapIdent]
+  | .elem x i, he => by
+    simp only [Expr.hasCon, Location.hasCon, Bool.or_eq_false_iff] at he
+    have ih1 := lower_sig hΓ hm hbs hon hfd x he.2.1
+    have ih2 := lower_sig hΓ hm hbs hon hfd i he.2.2
+    simp only [sigExpr, Expr.renSig, Expr.coreMd, Location.renSig, Location.coreMd,
+      LocExpr.lower, Location.lower] at ih1 ih2 ⊢
+    rw [sigCExpr_unsupportedRead a b on hon.2.1]
+    simp only [sigCExpr, LExpr.renSig, LExpr.replaceMetadata] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+end
+
+variable {a b} in
+/-- **Erasing an expression that mentions no `b` commutes with signature maps**, for a context
+whose field types mention no `b` and whose field constants `on` keeps. -/
 theorem eraseExpr_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : MangleStable a b Γ)
-    (hbs : SigStable a b Γ) (e : Expr)
+    (hbs : SigStable a b Γ) (hon : ReadOpsKept on Γ)
+    (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon b = false) (e : Expr)
     (he : e.hasCon b = false) :
-    sigExpr a b on (eraseExpr Γ e) = eraseExpr (sigCtx a b on Γ) (sigExpr a b on e) :=
-  sigExpr_replaceUserProvidedType_of a b on
-    (fun t ht => (eraseMono_sig on hΓ hm hbs t ht).symm) e he
+    sigCExpr a b on (eraseExpr Γ e) = eraseExpr (sigCtx a b on Γ) (sigExpr a b on e) :=
+  lower_sig a b on hΓ hm hbs hon hfd e he
 
 /-- The base command `c` mentions no type `b`. -/
-@[expose] def BaseHasNoCon (b : String) : Cmd Core.Expression → Prop
-  | .init _ t (.det e) _ => ltyHasCon b t = false ∧ e.hasCon b = false
+@[expose] def BaseHasNoCon (b : String) : Cmd CortexExpression → Prop
+  | .init _ t (.det e) _ => ltyHasCon b t = false ∧ Expr.hasCon b e = false
   | .init _ t .nondet _ => ltyHasCon b t = false
-  | .set _ (.det e) _ | .assert _ e _ | .assume _ e _ | .cover _ e _ => e.hasCon b = false
-  | .set _ .nondet _ => True
+  | .set l (.det e) _ => (∀ x ∈ l.exprs, Expr.hasCon b x = false) ∧ Expr.hasCon b e = false
+  | .set l .nondet _ => ∀ x ∈ l.exprs, Expr.hasCon b x = false
+  | .assert _ e _ | .assume _ e _ | .cover _ e _ => Expr.hasCon b e = false
 
 variable {a b} in
-/-- Erasing a base command that mentions no `b` commutes with signature maps. -/
+/-- Erasing a base command that mentions no `b` and writes no location that is not a variable
+commutes with signature maps. -/
 theorem eraseCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hm : MangleStable a b Γ)
-    (hbs : SigStable a b Γ) (c : Cmd Core.Expression)
-    (hc : BaseHasNoCon b c) :
-    sigCmd a b on (eraseCmd Γ c) = eraseCmd (sigCtx a b on Γ) (sigCmd a b on c) := by
-  cases c <;> rename_i e _ <;> try cases e
-  all_goals simp_all [BaseHasNoCon, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet,
-    eraseExpr_sig on hΓ hm hbs, eraseTy_sig on hΓ hm hbs]
+    (hbs : SigStable a b Γ) (hon : ReadOpsKept on Γ)
+    (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon b = false)
+    (c : Cmd CortexExpression) (hc : BaseHasNoCon b c) (hw : NoLocWrite c) :
+    sigCCmd a b on (eraseCmd Γ c) = eraseCmd (sigCtx a b on Γ) (sigCmd a b on c) := by
+  have hE := fun e he => eraseExpr_sig on hΓ hm hbs hon hfd e he
+  cases c with
+  | set l e md =>
+    obtain ⟨x, rfl⟩ := hw.set_var
+    cases e with
+    | det e =>
+      simp only [BaseHasNoCon] at hc
+      simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
+        ExprOrNondet.map, mapLocExprs, hE e hc.2]
+    | nondet => rfl
+  | init x t e md =>
+    cases e with
+    | det e =>
+      simp only [BaseHasNoCon] at hc
+      simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
+        ExprOrNondet.map, hE e hc.2, eraseTy_sig on hΓ hm hbs t hc.1]
+    | nondet =>
+      simp only [BaseHasNoCon] at hc
+      simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
+        ExprOrNondet.map, eraseTy_sig on hΓ hm hbs t hc]
+  | assert l e md | assume l e md | cover l e md =>
+    simp only [BaseHasNoCon] at hc
+    simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, hE e hc]
 
 /-! ### Signature maps that keep the types -/
 
@@ -696,21 +1189,97 @@ theorem eraseMono_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (t : LMo
   simp only [sigTy_self] at this
   simp only [eraseMono, constrainedValueTy_self on hΓ, this]
 
-variable {b} in
-/-- Erasing an expression commutes with a signature map of `b` to itself. -/
-theorem eraseExpr_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (e : Expr) :
-    sigExpr b b on (eraseExpr Γ e) = eraseExpr (sigCtx b b on Γ) (sigExpr b b on e) :=
-  sigExpr_replaceUserProvidedType b b on (fun t => by simp [sigTy_self, eraseMono_self on hΓ]) e
+mutual
+/-- Erasing an expression commutes with a signature map of `b` to itself whose operator map
+keeps the operators of the erasure of reads. -/
+theorem lower_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (hon : ReadOpsKept on Γ) :
+    ∀ e : Expr,
+      sigCExpr b b on (LocExpr.lower Γ e) = LocExpr.lower (sigCtx b b on Γ) (sigExpr b b on e)
+  | .const _ _ | .bvar _ _ => rfl
+  | .op _ _ ty => by
+    cases ty <;> simp [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata, LMonoTy.renCon_self, eraseMono_self on hΓ]
+  | .read m l ty => lower_self_read hΓ hon m ty l
+  | .abs _ _ ty e => by
+    have ih := lower_self hΓ hon e
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata, LMonoTy.renCon_self, eraseMono_self on hΓ]
+  | .quant _ _ _ ty tr e => by
+    have ih1 := lower_self hΓ hon tr
+    have ih2 := lower_self hΓ hon e
+    cases ty <;> simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig,
+      Expr.coreMd, LExpr.replaceMetadata, LMonoTy.renCon_self, eraseMono_self on hΓ]
+  | .app _ f x | .eq _ f x => by
+    have ih1 := lower_self hΓ hon f
+    have ih2 := lower_self hΓ hon x
+    simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig, Expr.coreMd,
+      LExpr.replaceMetadata]
+  | .ite _ c t f => by
+    have ih1 := lower_self hΓ hon c
+    have ih2 := lower_self hΓ hon t
+    have ih3 := lower_self hΓ hon f
+    simp_all [sigCExpr, sigExpr, LocExpr.lower, LExpr.renSig, Expr.renSig, Expr.coreMd,
+      LExpr.replaceMetadata]
+/-- `lower_self` for a read. -/
+theorem lower_self_read {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (hon : ReadOpsKept on Γ)
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) : ∀ l : Location,
+      sigCExpr b b on (LocExpr.lower Γ (.read m l ty)) =
+        LocExpr.lower (sigCtx b b on Γ) (sigExpr b b on (.read m l ty))
+  | .var x => by
+    cases ty <;> simp [sigCExpr, sigExpr, LocExpr.lower, Location.lower, LExpr.renSig,
+      Expr.renSig, Location.renSig, Expr.coreMd, Location.coreMd, LExpr.replaceMetadata,
+      LMonoTy.renCon_self, eraseMono_self on hΓ]
+  | .field r f => by
+    have ih := lower_self hΓ hon r
+    simp only [sigExpr, Expr.renSig, Expr.coreMd, Location.renSig, Location.coreMd,
+      LocExpr.lower, Location.lower, findField_sig] at ih ⊢
+    cases hd : Γ.findField? f with
+    | none =>
+      simp only [Option.map_none]
+      rw [sigCExpr_unsupportedRead b b on hon.2.1, ih]
+    | some d =>
+      have hft : fieldMonoTy (sigCtx b b on Γ) (sigField b b d) = fieldMonoTy Γ d := by
+        rcases d with ⟨n, ⟨vs, t⟩⟩
+        simp [fieldMonoTy, sigField, sigLTy, mapLTyTys, sigTy_self, eraseMono_self on hΓ]
+      simp only [Option.map_some, readT, sigCExpr_apiCall, List.map_cons, List.map_nil, hon.1,
+        sigTy_self, hft, ih]
+      simp [sigCExpr, fieldConst, LExpr.renSig, LExpr.replaceMetadata, hon.2.2 f d hd,
+        LMonoTy.renCon_self, heapIdent]
+  | .elem x i => by
+    have ih1 := lower_self hΓ hon x
+    have ih2 := lower_self hΓ hon i
+    simp only [sigExpr, Expr.renSig, Expr.coreMd, Location.renSig, Location.coreMd,
+      LocExpr.lower, Location.lower] at ih1 ih2 ⊢
+    rw [sigCExpr_unsupportedRead b b on hon.2.1]
+    simp only [sigCExpr, LExpr.renSig, LExpr.replaceMetadata] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+end
 
 variable {b} in
-/-- Erasing a base command commutes with a signature map of `b` to itself. -/
-theorem eraseCmd_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (c : Cmd Core.Expression) :
-    sigCmd b b on (eraseCmd Γ c) = eraseCmd (sigCtx b b on Γ) (sigCmd b b on c) := by
+/-- Erasing an expression commutes with a signature map of `b` to itself. -/
+theorem eraseExpr_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (hon : ReadOpsKept on Γ)
+    (e : Expr) :
+    sigCExpr b b on (eraseExpr Γ e) = eraseExpr (sigCtx b b on Γ) (sigExpr b b on e) :=
+  lower_self b on hΓ hon e
+
+variable {b} in
+/-- Erasing a base command that writes no location that is not a variable commutes with a
+signature map of `b` to itself. -/
+theorem eraseCmd_self {Γ : UnorderedProgram} (hΓ : NamesFree b b Γ) (hon : ReadOpsKept on Γ)
+    (c : Cmd CortexExpression) (hw : NoLocWrite c) :
+    sigCCmd b b on (eraseCmd Γ c) = eraseCmd (sigCtx b b on Γ) (sigCmd b b on c) := by
   have ht : ∀ t, eraseTy (sigCtx b b on Γ) (sigLTy b b t) = sigLTy b b (eraseTy Γ t) := by
     rintro ⟨vs, m⟩
     simp [eraseTy, sigLTy, mapLTyTys, sigTy_self, eraseMono_self on hΓ]
-  cases c <;> rename_i e _ <;> try cases e
-  all_goals simp [sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseExpr_self on hΓ, ht]
+  cases c with
+  | set l e md =>
+    obtain ⟨x, rfl⟩ := hw.set_var
+    cases e <;> simp [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
+      ExprOrNondet.map, mapLocExprs, eraseExpr_self on hΓ hon]
+  | init x t e md =>
+    cases e <;> simp [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
+      ExprOrNondet.map, eraseExpr_self on hΓ hon, ht]
+  | _ => simp [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, eraseExpr_self on hΓ hon]
 
 /-! ## Constraint checks -/
 
@@ -889,7 +1458,7 @@ theorem conjoin_sig (ha : a ≠ "bool") (hon : on "Bool.And" = "Bool.And") (l : 
     | cons x xs ih =>
       simp only [List.map_cons, List.foldl_cons, ← ih]
       congr 1
-      simp [sigExpr, mkAnd, boolOpTy, mkApp, LExpr.renSig, LExpr.replaceMetadata, LMonoTy.arrow,
+      simp [sigExpr, mkAnd, boolOpTy, mkApp, Expr.renSig, Expr.coreMd, LMonoTy.arrow,
         LMonoTy.bool, LMonoTy.renCon_tcons, Ne.symm ha, hon]
 
 variable {a b} in
@@ -931,7 +1500,7 @@ no sort and no operator. -/
 @[expose] def resetExpr : Expr → Expr := sigExpr "" "" id
 
 /-- A base command with every metadata of its expressions set to `Core.coreLoc`. -/
-@[expose] def resetCmd : Cmd Core.Expression → Cmd Core.Expression := sigCmd "" "" id
+@[expose] def resetCmd : Cmd CortexExpression → Cmd CortexExpression := sigCmd "" "" id
 
 /-- A command with every metadata of its expressions set to `Core.coreLoc`. -/
 @[expose] def resetIRCmd : IRCmd → IRCmd := sigIRCmd "" "" id
@@ -942,9 +1511,7 @@ no sort and no operator. -/
 
 /-- Resetting the metadata of the result of a signature map keeps it. -/
 theorem resetExpr_sigExpr (e : Expr) : resetExpr (sigExpr a b on e) = sigExpr a b on e := by
-  simp only [resetExpr, sigExpr, LExpr.renSig_self]
-  generalize e.renSig a b on = e
-  induction e <;> simp_all [LExpr.replaceMetadata]
+  simp only [resetExpr, sigExpr, Expr.renSig_self, Expr.coreMd_coreMd]
 
 /-- The signature map that renames nothing keeps every type scheme. -/
 theorem sigLTy_self (t : LTy) : sigLTy "" "" t = t := by
@@ -952,11 +1519,11 @@ theorem sigLTy_self (t : LTy) : sigLTy "" "" t = t := by
   simp only [sigLTy, sigTy, mapLTyTys, LMonoTy.renCon_self]
 
 /-- Resetting the metadata of a base command after a signature map keeps it. -/
-theorem resetCmd_sigCmd (c : Cmd Core.Expression) : resetCmd (sigCmd a b on c) = sigCmd a b on c := by
+theorem resetCmd_sigCmd (c : Cmd CortexExpression) : resetCmd (sigCmd a b on c) = sigCmd a b on c := by
   cases c with
   | init x t e md => cases e <;> simp [resetCmd, sigCmd, mapBaseCmd, mapExprOrNondet,
       ← resetExpr.eq_def, resetExpr_sigExpr, sigLTy_self]
-  | set x e md => cases e <;> simp [resetCmd, sigCmd, mapBaseCmd, mapExprOrNondet,
+  | set x e md => cases x <;> cases e <;> simp [mapLocExprs, resetCmd, sigCmd, mapBaseCmd, mapExprOrNondet,
       ← resetExpr.eq_def, resetExpr_sigExpr]
   | _ => simp [resetCmd, sigCmd, mapBaseCmd, ← resetExpr.eq_def, resetExpr_sigExpr]
 
@@ -1018,8 +1585,8 @@ theorem sigExpr_compositeAllocT {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
   simp only [heapApiTypeNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at hapi
   have hbool : ¬ "bool" = a := fun h => hΓ.reserved.1 (h ▸ (by decide : "bool" ∈ reservedSortNames))
   rcases t with ⟨vs, m⟩
-  simp [compositeAllocT, sigLTy, sigTy, mapLTyTys, apiCall, mkApp, mkFvar, sigExpr,
-    LExpr.renSig, LExpr.replaceMetadata, hon.2.2.1, heapTy, LMonoTy.arrow,
+  simp [compositeAllocT, sigLTy, sigTy, mapLTyTys, apiCall, mkFvar, sigExpr, Expr.renSig,
+    Expr.coreMd, LExpr.mkApp, Location.renSig, Location.coreMd, hon.2.2.1, heapTy, LMonoTy.arrow,
     LMonoTy.bool, LMonoTy.renCon_tcons, Ne.symm hapi.2.2.2.1, hbool]
 
 variable {a b} in
@@ -1038,9 +1605,9 @@ theorem andAlloc_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hon : Ops
     fun _ _ => rfl
   have hra : ∀ m (f z : Expr), resetExpr (.app m f z) =
       .app Core.coreLoc (resetExpr f) (resetExpr z) := by
-    intro m f z; simp [resetExpr, sigExpr, LExpr.renSig, LExpr.replaceMetadata]
+    intro m f z; simp [resetExpr, sigExpr, Expr.renSig, Expr.coreMd]
   rw [← hc, hop, hop, hra, hra, resetExpr_sigExpr, resetExpr_sigExpr]
-  simp [resetExpr, sigExpr, LExpr.renSig, LExpr.replaceMetadata, hon.1, LMonoTy.arrow,
+  simp [resetExpr, sigExpr, Expr.renSig, Expr.coreMd, hon.1, LMonoTy.arrow,
     LMonoTy.bool, LMonoTy.renCon_tcons, hbool]
 
 variable {a b} in
@@ -1254,17 +1821,17 @@ theorem checkVar_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : Sig
 the maps. -/
 theorem sigExpr_mkOr (ha : a ≠ "bool") (hon : on "Bool.Or" = "Bool.Or") (x y : Expr) :
     sigExpr a b on (mkOr x y) = mkOr (sigExpr a b on x) (sigExpr a b on y) := by
-  simp [sigExpr, mkOr, boolOpTy, mkApp, LExpr.renSig, LExpr.replaceMetadata,
+  simp [sigExpr, mkOr, boolOpTy, mkApp, Expr.renSig, Expr.coreMd,
     LMonoTy.arrow, LMonoTy.bool, LMonoTy.renCon_tcons, Ne.symm ha, hon]
 
 /-- A guarded check commutes with signature maps that keep `bool`. -/
 theorem guardCheck_sig (ha : a ≠ "bool") (hon : OpsKept on) (v : String)
-    (c : Cmd Core.Expression) :
+    (c : Cmd CortexExpression) :
     sigCmd a b on (guardCheck v c) = guardCheck v (sigCmd a b on c) := by
   cases c <;> simp [guardCheck, sigCmd, mapBaseCmd, sigExpr_mkOr a b on ha hon.2.1, sigExpr_mkFvar]
 
 /-- Resetting the metadata of a guarded check is guarding the reset check. -/
-theorem resetCmd_guardCheck (v : String) (c : Cmd Core.Expression) :
+theorem resetCmd_guardCheck (v : String) (c : Cmd CortexExpression) :
     resetCmd (guardCheck v c) = guardCheck v (resetCmd c) :=
   guardCheck_sig "" "" id (by decide) ⟨rfl, rfl, rfl, rfl⟩ v c
 
@@ -1322,7 +1889,7 @@ theorem callPostChecks_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs
       (callPostChecks Γ vars lhs q md).map (sigCmd a b on) := by
   simp only [callPostChecks, procConstrained_sig on hΓ hbs]
   generalize (procConstrained Γ q).2.zip lhs = l
-  have hpost : ∀ (F' F G' G : Option String × Core.Expression.Ident → List (Cmd Core.Expression)),
+  have hpost : ∀ (F' F G' G : Option String × Core.Expression.Ident → List (Cmd CortexExpression)),
       (∀ x, (F' x).map resetCmd = (F x).map (sigCmd a b on)) →
       (∀ x, (G' x).map resetCmd = (G x).map (sigCmd a b on)) →
       (l.flatMap fun x => F' x ++ G' x).map resetCmd =
@@ -1368,7 +1935,7 @@ variable {a b} in
 /-- A base command with its check commutes with signature maps, once its metadata is reset. -/
 theorem checkedBaseCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : SigStable a b Γ)
     (hon : OpsKept on)
-    (vars : List (String × String)) (c : Cmd Core.Expression) :
+    (vars : List (String × String)) (c : Cmd CortexExpression) :
     (checkedBaseCmd (sigCtx a b on Γ) vars (sigCmd a b on c)).map resetCmd =
       (checkedBaseCmd Γ vars c).map (sigCmd a b on) := by
   have hv := checkVar_sig on hΓ hbs hon vars
@@ -1383,37 +1950,27 @@ theorem checkedBaseCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs
       show (sigCmd a b on (.init x t .nondet md) :: checkVar (sigCtx a b on Γ) vars false x md).map
         resetCmd = (Cmd.init x t .nondet md :: checkVar Γ vars false x md).map (sigCmd a b on)
       rw [List.map_cons, List.map_cons, resetCmd_sigCmd, hv]
-  | set x e md =>
-    cases e with
-    | det e =>
-      show (sigCmd a b on (.set x (.det e) md) :: checkVar (sigCtx a b on Γ) vars true x md).map
-        resetCmd = (Cmd.set x (.det e) md :: checkVar Γ vars true x md).map (sigCmd a b on)
-      rw [List.map_cons, List.map_cons, resetCmd_sigCmd, hv]
-    | nondet =>
-      show (sigCmd a b on (.set x .nondet md) :: checkVar (sigCtx a b on Γ) vars false x md).map
-        resetCmd = (Cmd.set x .nondet md :: checkVar Γ vars false x md).map (sigCmd a b on)
-      rw [List.map_cons, List.map_cons, resetCmd_sigCmd, hv]
+  | set l e md =>
+    cases l with
+    | var x =>
+      cases e with
+      | det e =>
+        show (sigCmd a b on (.set (Location.var x) (.det e) md) ::
+          checkVar (sigCtx a b on Γ) vars true x md).map resetCmd =
+            (Cmd.set (Location.var x) (.det e) md :: checkVar Γ vars true x md).map (sigCmd a b on)
+        rw [List.map_cons, List.map_cons, resetCmd_sigCmd, hv]
+      | nondet =>
+        show (sigCmd a b on (.set (Location.var x) .nondet md) ::
+          checkVar (sigCtx a b on Γ) vars false x md).map resetCmd =
+            (Cmd.set (Location.var x) .nondet md :: checkVar Γ vars false x md).map (sigCmd a b on)
+        rw [List.map_cons, List.map_cons, resetCmd_sigCmd, hv]
+    | field r f =>
+      cases e <;> exact congrArg ([·]) (resetCmd_sigCmd a b on (.set (Location.field r f) _ md))
+    | elem r i =>
+      cases e <;> exact congrArg ([·]) (resetCmd_sigCmd a b on (.set (Location.elem r i) _ md))
   | assert l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.assert l e md))
   | assume l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.assume l e md))
   | cover l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.cover l e md))
-
-/-- The field declarations of a context after a signature map. -/
-@[expose] def sigField (d : FieldDecl) : FieldDecl := { d with ty := sigLTy a b d.ty }
-
-/-- The fields of a context after a signature map. -/
-theorem findField_sig (Γ : UnorderedProgram) (r : FieldRef) :
-    (sigCtx a b on Γ).findField? r = (Γ.findField? r).map (sigField a b) := by
-  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, sigCtx, List.find?_map,
-    Function.comp_def]
-  cases Γ.composites.find? (·.name == r.owner) with
-  | none => rfl
-  | some c =>
-    simp only [Option.map_some, Option.bind_some, List.find?_map, Function.comp_def]
-    rfl
-
-/-- The declared type of a field after a signature map. -/
-theorem fieldDeclTy_sig (d : FieldDecl) : fieldDeclTy (sigField a b d) = sigTy a b (fieldDeclTy d) := by
-  rcases d with ⟨n, ⟨vs, t⟩⟩; rfl
 
 /-- The constrained variables `vars` give only constrained types of `Γ`. -/
 @[expose] def VarsConstrained (Γ : UnorderedProgram) (vars : List (String × String)) : Prop :=
@@ -1468,7 +2025,7 @@ theorem resetIRCmd_sigIRCmd (c : IRCmd) : resetIRCmd (sigIRCmd a b on c) = sigIR
   | _ => simp [resetIRCmd, sigIRCmd, mapCmd, he, sigLTy_self, List.map_map, Function.comp_def]
 
 /-- Commands of lists of base commands whose maps are equal have equal maps. -/
-theorem map_cmd_eq {l l' : List (Cmd Core.Expression)}
+theorem map_cmd_eq {l l' : List (Cmd CortexExpression)}
     (h : l.map resetCmd = l'.map (sigCmd a b on)) :
     (l.map IRCmd.cmd).map resetIRCmd = (l'.map IRCmd.cmd).map (sigIRCmd a b on) := by
   have h' := congrArg (List.map IRCmd.cmd) h
@@ -1660,6 +2217,53 @@ private theorem newChecks_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
         ↓reduceIte, List.flatMap_cons, List.map_append, fieldDeclTy_sig]
       rw [checkOf_sigTy on hΓ hbs hon (hm cd hcd d hd), ih']
 
+/-- A base command that is a read of a field into a variable. -/
+theorem fieldRead?_cmd_some {k : Cmd CortexExpression} {x : Core.Expression.Ident} {o : Expr}
+    {r : FieldRef} {md : MD} (h : (IRCmd.cmd k).fieldRead? = some (x, o, r, md)) :
+    ∃ m ty, k = .set (Location.var x) (.det (.read m (Location.field o r) ty)) md := by
+  rcases k with _ | ⟨l, e, md'⟩ | _ | _ | _ <;> try (simp [IRCmd.fieldRead?] at h; done)
+  cases l <;> try (simp [IRCmd.fieldRead?] at h; done)
+  cases e <;> try (simp [IRCmd.fieldRead?] at h; done)
+  rename_i p
+  cases p <;> try (simp [IRCmd.fieldRead?] at h; done)
+  rename_i m loc ty
+  cases loc <;> try (simp [IRCmd.fieldRead?] at h; done)
+  simp only [IRCmd.fieldRead?, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+  exact ⟨_, _, rfl⟩
+
+/-- A signature map of a base command that is no field read is no field read. -/
+theorem fieldRead?_sigCmd {k : Cmd CortexExpression} (h : (IRCmd.cmd k).fieldRead? = none) :
+    (IRCmd.cmd (sigCmd a b on k)).fieldRead? = none := by
+  rcases k with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try rfl
+  cases l <;> try rfl
+  cases e <;> try rfl
+  rename_i p
+  cases p <;> try rfl
+  rename_i m loc ty
+  cases loc <;> try rfl
+  simp [IRCmd.fieldRead?] at h
+
+/-- The checked form of a base command that is no field read and no field write of an expression
+is the checked form of the base command. -/
+private theorem checkedCmd_base {Γ : UnorderedProgram} {vars : List (String × String)}
+    {c : Cmd CortexExpression} (h : (IRCmd.cmd c).fieldRead? = none)
+    (hw : ∀ o r v md, c ≠ .set (.field o r) (.det v) md) :
+    checkedCmd Γ vars (.cmd c) = (checkedBaseCmd Γ vars c).map .cmd := by
+  rcases c with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try (simp [checkedCmd]; done)
+  cases l with
+  | field o r => cases e with
+    | det v => exact (hw _ _ _ _ rfl).elim
+    | nondet => simp [checkedCmd]
+  | elem => simp [checkedCmd]
+  | var x =>
+    cases e <;> try (simp [checkedCmd]; done)
+    rename_i p
+    cases p <;> try (simp [checkedCmd]; done)
+    rename_i m loc ty
+    cases loc <;> try (simp [checkedCmd]; done)
+    simp [IRCmd.fieldRead?] at h
+
 variable {a b} in
 /-- **The checks the relation puts around a command commute with signature maps**, once their
 metadata is reset, when the names of the field types and of the element type a read states are
@@ -1674,7 +2278,80 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
   have hone : ∀ c : IRCmd, [sigIRCmd a b on c].map resetIRCmd = [c].map (sigIRCmd a b on) :=
     fun c => by simp only [List.map_cons, List.map_nil, resetIRCmd_sigIRCmd]
   cases c with
-  | cmd k => exact map_cmd_eq a b on (checkedBaseCmd_sig on hΓ hbs hon vars k)
+  | cmd k =>
+    by_cases hw : ∃ o r v md, k = .set (.field o r) (.det v) md
+    · obtain ⟨o, r, v, md, rfl⟩ := hw
+      cases hfd : Γ.findField? r with
+      | none =>
+        have hfd' : (sigCtx a b on Γ).findField? r = none := by rw [findField_sig, hfd]; rfl
+        show (match (sigCtx a b on Γ).findField? r with
+          | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
+              md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
+          | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
+          (match Γ.findField? r with
+          | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
+              [IRCmd.writeField o r v md]
+          | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
+        rw [hfd, hfd']
+        exact hone _
+      | some d =>
+        have hfd' : (sigCtx a b on Γ).findField? r = some (sigField a b d) := by
+          rw [findField_sig, hfd]; rfl
+        have hd : ∃ c ∈ Γ.composites, d ∈ c.fields := by
+          simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hfd
+          obtain ⟨c, hc, hd⟩ := hfd
+          exact ⟨c, List.mem_of_find?_eq_some hc, List.mem_of_find?_eq_some hd⟩
+        obtain ⟨cd, hcd, hdc⟩ := hd
+        show (match (sigCtx a b on Γ).findField? r with
+          | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
+              md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
+          | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
+          (match Γ.findField? r with
+          | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
+              [IRCmd.writeField o r v md]
+          | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
+        rw [hfd, hfd']
+        dsimp only
+        rw [fieldDeclTy_sig, List.map_append, List.map_append, hone,
+          map_cmd_eq a b on (checkOf_sigTy on hΓ hbs hon (hm cd hcd d hdc) true v md)]
+    have hw' : ∀ o r v md, sigCmd a b on k ≠ .set (.field o r) (.det v) md := by
+      rcases k with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try (simp [sigCmd, mapBaseCmd]; done)
+      cases l <;> cases e <;> simp_all [sigCmd, mapBaseCmd, mapLocExprs, mapExprOrNondet]
+    have hw : ∀ o r v md, k ≠ .set (.field o r) (.det v) md := fun o r v md h => hw ⟨o, r, v, md, h⟩
+    cases hk : (IRCmd.cmd k).fieldRead? with
+    | none =>
+      show (checkedCmd (sigCtx a b on Γ) vars (.cmd (sigCmd a b on k))).map resetIRCmd = _
+      rw [checkedCmd_base (fieldRead?_sigCmd a b on hk) hw', checkedCmd_base hk hw]
+      exact map_cmd_eq a b on (checkedBaseCmd_sig on hΓ hbs hon vars k)
+    | some p =>
+      obtain ⟨x, o, r, md⟩ := p
+      obtain ⟨m, ty, rfl⟩ := fieldRead?_cmd_some hk
+      show (match (sigCtx a b on Γ).findField? r with
+        | some d => sigIRCmd a b on (.cmd (.set (Location.var x) (.det (.read m (Location.field o r) ty)) md)) ::
+            (checkOf (sigCtx a b on Γ) false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
+              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
+                else checkVar (sigCtx a b on Γ) vars true x md)).map IRCmd.cmd
+        | none => [sigIRCmd a b on (.cmd (.set (Location.var x) (.det (.read m (Location.field o r) ty)) md))]).map
+          resetIRCmd =
+        (match Γ.findField? r with
+        | some d => IRCmd.cmd (.set (Location.var x) (.det (.read m (Location.field o r) ty)) md) ::
+            (checkOf Γ false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
+              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
+                else checkVar Γ vars true x md)).map IRCmd.cmd
+        | none => [IRCmd.cmd (.set (Location.var x) (.det (.read m (Location.field o r) ty)) md)]).map
+          (sigIRCmd a b on)
+      rw [findField_sig]
+      cases hfd : Γ.findField? r with
+      | none => exact hone _
+      | some d =>
+        have hd : ∃ c ∈ Γ.composites, d ∈ c.fields := by
+          simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hfd
+          obtain ⟨c, hc, hd⟩ := hfd
+          exact ⟨c, List.mem_of_find?_eq_some hc, List.mem_of_find?_eq_some hd⟩
+        obtain ⟨cd, hcd, hdc⟩ := hd
+        dsimp only [Option.map_some]
+        rw [fieldDeclTy_sig, List.map_cons, List.map_cons, resetIRCmd_sigIRCmd]
+        exact congrArg _ (map_cmd_eq a b on (readChecks_sig on hΓ hbs hon hv x md (hm cd hcd d hdc)))
   | instanceOf x o t md =>
     have hs : ((conTyName? (sigLTy a b t)).filter fun n =>
           ((sigCtx a b on Γ).findComposite? n).isNone &&
@@ -1701,13 +2378,14 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
           ((sigCtx a b on Γ).findComposite? n).isNone &&
             (LTy.toMonoType? (sigLTy a b t) >>= arrayElem?).isNone) >>=
         (fun n => pred (sigCtx a b on Γ).constrained n (sigExpr a b on o)) with
-      | some test => IRCmd.cmd (.set x (.det test) md) ::
+      | some test => IRCmd.cmd (.set (Location.var x) (.det test) md) ::
           (checkVar (sigCtx a b on Γ) vars true x md).map IRCmd.cmd
       | none => [IRCmd.instanceOf x (sigExpr a b on o) (sigLTy a b t) md]).map resetIRCmd =
       (match ((conTyName? t).filter fun n => (Γ.findComposite? n).isNone &&
             (LTy.toMonoType? t >>= arrayElem?).isNone) >>=
           (fun n => pred Γ.constrained n o) with
-      | some test => IRCmd.cmd (.set x (.det test) md) :: (checkVar Γ vars true x md).map IRCmd.cmd
+      | some test => IRCmd.cmd (.set (Location.var x) (.det test) md) ::
+          (checkVar Γ vars true x md).map IRCmd.cmd
       | none => [IRCmd.instanceOf x o t md]).map (sigIRCmd a b on)
     rw [hs]
     cases ((conTyName? t).filter fun n => (Γ.findComposite? n).isNone &&
@@ -1716,7 +2394,8 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
     | none => exact hone (.instanceOf x o t md)
     | some test =>
       simp only [Option.map_some, List.map_cons]
-      exact congr (congrArg List.cons (resetIRCmd_sigIRCmd a b on (.cmd (.set x (.det test) md))))
+      exact congr (congrArg List.cons
+        (resetIRCmd_sigIRCmd a b on (.cmd (.set (Location.var x) (.det test) md))))
         (map_cmd_eq a b on (checkVar_sig on hΓ hbs hon vars true x md))
   | call lhs q args md =>
     show ((callPreChecks (sigCtx a b on Γ) q (args.map (sigExpr a b on)) md).map IRCmd.cmd ++
@@ -1735,11 +2414,11 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
     rw [List.map_cons, List.map_cons, resetIRCmd_sigIRCmd,
       map_cmd_eq a b on (callPostChecks_sig on hΓ hbs hon vars lhs (implName o m) md)]
   | cast x t e mode md =>
-    show (sigIRCmd a b on (.cmd (.set x (.det e) md)) ::
+    show (sigIRCmd a b on (.cmd (.set (Location.var x) (.det e) md)) ::
         (checkOf (sigCtx a b on Γ) (mode == .check) t (mkFvar x.name) md ++
           (if vars.lookup x.name == some t then []
             else checkVar (sigCtx a b on Γ) vars true x md)).map IRCmd.cmd).map resetIRCmd =
-      (IRCmd.cmd (.set x (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
+      (IRCmd.cmd (.set (Location.var x) (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
         (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map
           IRCmd.cmd).map (sigIRCmd a b on)
     rw [List.map_cons, List.map_cons, resetIRCmd_sigIRCmd]
@@ -1751,48 +2430,6 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
     split
     · rfl
     · rw [checkVar_sig on hΓ hbs hon]
-  | readField x o r md =>
-    cases hfd : Γ.findField? r with
-    | none =>
-      have hfd' : (sigCtx a b on Γ).findField? r = none := by rw [findField_sig, hfd]; rfl
-      show (match (sigCtx a b on Γ).findField? r with
-        | some d => sigIRCmd a b on (.readField x o r md) ::
-            (checkOf (sigCtx a b on Γ) false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
-              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
-                else checkVar (sigCtx a b on Γ) vars true x md)).map IRCmd.cmd
-        | none => [sigIRCmd a b on (.readField x o r md)]).map resetIRCmd =
-        (match Γ.findField? r with
-        | some d => IRCmd.readField x o r md ::
-            (checkOf Γ false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
-              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
-                else checkVar Γ vars true x md)).map IRCmd.cmd
-        | none => [IRCmd.readField x o r md]).map (sigIRCmd a b on)
-      rw [hfd, hfd']
-      exact hone _
-    | some d =>
-      have hfd' : (sigCtx a b on Γ).findField? r = some (sigField a b d) := by
-        rw [findField_sig, hfd]; rfl
-      have hd : ∃ c ∈ Γ.composites, d ∈ c.fields := by
-        simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hfd
-        obtain ⟨c, hc, hd⟩ := hfd
-        exact ⟨c, List.mem_of_find?_eq_some hc, List.mem_of_find?_eq_some hd⟩
-      obtain ⟨cd, hcd, hdc⟩ := hd
-      show (match (sigCtx a b on Γ).findField? r with
-        | some d => sigIRCmd a b on (.readField x o r md) ::
-            (checkOf (sigCtx a b on Γ) false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
-              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
-                else checkVar (sigCtx a b on Γ) vars true x md)).map IRCmd.cmd
-        | none => [sigIRCmd a b on (.readField x o r md)]).map resetIRCmd =
-        (match Γ.findField? r with
-        | some d => IRCmd.readField x o r md ::
-            (checkOf Γ false (mangle (fieldDeclTy d)) (mkFvar x.name) md ++
-              (if vars.lookup x.name == some (mangle (fieldDeclTy d)) then []
-                else checkVar Γ vars true x md)).map IRCmd.cmd
-        | none => [IRCmd.readField x o r md]).map (sigIRCmd a b on)
-      rw [hfd, hfd']
-      dsimp only
-      rw [fieldDeclTy_sig, List.map_cons, List.map_cons, resetIRCmd_sigIRCmd]
-      exact congrArg _ (map_cmd_eq a b on (readChecks_sig on hΓ hbs hon hv x md (hm cd hcd d hdc)))
   | readElem x arr i ty md =>
     rcases ty with ⟨vs, m⟩
     show (sigIRCmd a b on (.readElem x arr i (.forAll vs m) md) ::
@@ -1826,40 +2463,6 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
       ((newChecks Γ t is md).map IRCmd.cmd ++ [IRCmd.new x t is md]).map (sigIRCmd a b on)
     rw [List.map_append, List.map_append, hone,
       map_cmd_eq a b on (newChecks_sig on hΓ hbs hon hm t is md)]
-  | writeField o r v md =>
-    cases hfd : Γ.findField? r with
-    | none =>
-      have hfd' : (sigCtx a b on Γ).findField? r = none := by rw [findField_sig, hfd]; rfl
-      show (match (sigCtx a b on Γ).findField? r with
-        | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
-            md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
-        | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
-        (match Γ.findField? r with
-        | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
-            [IRCmd.writeField o r v md]
-        | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
-      rw [hfd, hfd']
-      exact hone _
-    | some d =>
-      have hfd' : (sigCtx a b on Γ).findField? r = some (sigField a b d) := by
-        rw [findField_sig, hfd]; rfl
-      have hd : ∃ c ∈ Γ.composites, d ∈ c.fields := by
-        simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hfd
-        obtain ⟨c, hc, hd⟩ := hfd
-        exact ⟨c, List.mem_of_find?_eq_some hc, List.mem_of_find?_eq_some hd⟩
-      obtain ⟨cd, hcd, hdc⟩ := hd
-      show (match (sigCtx a b on Γ).findField? r with
-        | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
-            md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
-        | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
-        (match Γ.findField? r with
-        | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
-            [IRCmd.writeField o r v md]
-        | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
-      rw [hfd, hfd']
-      dsimp only
-      rw [fieldDeclTy_sig, List.map_append, List.map_append, hone,
-        map_cmd_eq a b on (checkOf_sigTy on hΓ hbs hon (hm cd hcd d hdc) true v md)]
   | newArray x t len md => exact hone _
   | writeElem arr i v t md => exact hone _
   | throw e md => exact hone _
@@ -1926,12 +2529,30 @@ theorem mapConstSortsElems_renCon : ∀ es : List LConst,
       mapConstSortsElems_renCon rest]
 end
 
+mutual
 /-- Mapping the types of an expression by a renaming is renaming the expression, keeping its
 operators. -/
-theorem mapExprMonoTys_renCon (e : Expr) :
-    mapExprMonoTys (LMonoTy.renCon a b) e = e.renSig a b id := by
-  have hs : mapSort (LMonoTy.renCon a b) = LSort.renCon a b := funext (mapSort_renCon a b)
-  induction e <;> simp_all [mapExprMonoTys, LExpr.renSig, mapConstSorts_renCon]
+theorem mapExprMonoTys_renCon : ∀ e : Expr, mapExprMonoTys (LMonoTy.renCon a b) e = e.renSig a b id
+  | .const _ c => by
+    have hs : mapSort (LMonoTy.renCon a b) = LSort.renCon a b := funext (mapSort_renCon a b)
+    simp only [mapExprMonoTys, Expr.renSig, hs, mapConstSorts_renCon]
+  | .op _ _ _ | .bvar _ _ => by simp [mapExprMonoTys, Expr.renSig]
+  | .read _ l _ => by simp only [mapExprMonoTys, Expr.renSig, mapLocExprMonoTys_renCon l]
+  | .abs _ _ _ e => by simp only [mapExprMonoTys, Expr.renSig, mapExprMonoTys_renCon e]
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [mapExprMonoTys, Expr.renSig, mapExprMonoTys_renCon x, mapExprMonoTys_renCon y]
+  | .ite _ c x y => by
+    simp only [mapExprMonoTys, Expr.renSig, mapExprMonoTys_renCon c, mapExprMonoTys_renCon x,
+      mapExprMonoTys_renCon y]
+/-- `mapExprMonoTys_renCon` for a location. -/
+theorem mapLocExprMonoTys_renCon : ∀ l : Location,
+    mapLocExprMonoTys (LMonoTy.renCon a b) l = l.renSig a b id
+  | .var _ => rfl
+  | .field r _ => by simp only [mapLocExprMonoTys, Location.renSig, mapExprMonoTys_renCon r]
+  | .elem x i => by
+    simp only [mapLocExprMonoTys, Location.renSig, mapExprMonoTys_renCon x,
+      mapExprMonoTys_renCon i]
+end
 
 /-- The renaming that `LowerDynamic` applies to the types of its output. -/
 theorem mapMonoTy_dyn :
@@ -2063,17 +2684,26 @@ theorem boxSwapTy_eq_renCon : ∀ t : LMonoTy, t.hasCon dynamicTy = false →
       | cons => simp
     · exact List.map_congr_left ih
   | .bitvec _, _ | .ftvar _, _ => rfl
+mutual
 /-- Every `$toDynamic` of `e` annotated with a function type boxes into `$Dynamic`, and every
 `$fromDynamic` annotated with a function type unboxes from `$Dynamic`. -/
 @[expose] def dynAnnotated : Expr → Bool
   | .op _ o (some (.tcons n [x, y])) =>
     n != "arrow" || (o.name != toDynamicOp || y == tcon dynamicTy) &&
       (o.name != fromDynamicOp || x == tcon dynamicTy)
+  | .read _ l _ => dynAnnotatedLoc l
   | .abs _ _ _ e => dynAnnotated e
   | .quant _ _ _ _ tr e => dynAnnotated tr && dynAnnotated e
-  | .app _ f x | .eq _ f x => dynAnnotated f && dynAnnotated x
+  | .app _ f x => dynAnnotated f && dynAnnotated x
+  | .eq _ f x => dynAnnotated f && dynAnnotated x
   | .ite _ c t e => dynAnnotated c && dynAnnotated t && dynAnnotated e
   | _ => true
+/-- `dynAnnotated` of the receiver, the array and the index of a location. -/
+@[expose] def dynAnnotatedLoc : Location → Bool
+  | .var _ => true
+  | .field r _ => dynAnnotated r
+  | .elem x i => dynAnnotated x && dynAnnotated i
+end
 
 /-- The expression `e` reads back after `LowerDynamic`: it mentions no `$Box`, its operators
 and datatype values have no name with the prefix of a box operator (`boxOp` keeps them), and its
@@ -2085,6 +2715,7 @@ and datatype values have no name with the prefix of a box operator (`boxOp` keep
 lowers its subexpressions. -/
 private theorem lowerExpr_none {e : Expr} (h : dynamicOp? e = none) :
     lowerExpr e = match e with
+      | .read m l ty => .read m (mapLocExprs lowerExpr l) ty
       | .abs m n ty b => .abs m n ty (lowerExpr b)
       | .quant m k n ty tr b => .quant m k n ty (lowerExpr tr) (lowerExpr b)
       | .app m a b => .app m (lowerExpr a) (lowerExpr b)
@@ -2095,7 +2726,9 @@ private theorem lowerExpr_none {e : Expr} (h : dynamicOp? e = none) :
   rw [mapExpr.eq_def]
   dsimp only
   rw [h, Option.map_none]
-  cases e <;> rfl
+  cases e <;> try rfl
+  rename_i l _
+  cases l <;> rfl
 
 /-- `dynamicOp?` recognizes an operator annotated with a function type, named `$toDynamic` (the
 boxing of its argument type) or `$fromDynamic` (the unboxing to its result type). -/
@@ -2131,41 +2764,46 @@ private theorem dynAnnotated_op {m nm x y}
   exact ⟨fun hn => h.1.resolve_left (not_not_intro hn),
     fun hn => h.2.resolve_left (not_not_intro hn)⟩
 
-/-- **A lowered expression reads back as the expression**, up to metadata. -/
-theorem sigExpr_lowerExpr : ∀ e : Expr, BoxReady e →
-    sigExpr boxTy dynamicTy boxOp (mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr e)) =
-      sigExpr boxTy boxTy id e := by
-  intro e he
-  simp only [sigExpr, mapExprMonoTys_renCon, LExpr.renSig_self]
-  obtain ⟨hc, hn, ha⟩ := he
-  induction e with
-  | const m c =>
-    simp only [LExpr.hasCon] at hc
-    simp only [LExpr.opNames] at hn
+mutual
+/-- A lowered expression that mentions no `$Box`, whose operators `boxOp` keeps and whose
+`$toDynamic`/`$fromDynamic` are annotated with `$Dynamic` reads back as the expression, up to
+metadata. -/
+private theorem lowerExpr_readBack : ∀ e : Expr, e.hasCon boxTy = false →
+    (∀ n ∈ e.opNames, boxOp n = n) → dynAnnotated e = true →
+    Expr.coreMd (((lowerExpr e).renSig dynamicTy boxTy id).renSig boxTy dynamicTy boxOp) =
+      Expr.coreMd e
+  | .const m c, hc, hn, _ => by
+    simp only [Expr.hasCon] at hc
+    simp only [Expr.opNames] at hn
     rw [lowerExpr_none (by simp [dynamicOp?])]
-    simp [LExpr.renSig, LExpr.replaceMetadata, LConst.renCon_renCon boxOp c hc hn]
-  | bvar m i =>
+    simp [Expr.renSig, Expr.coreMd, LConst.renCon_renCon boxOp c hc hn]
+  | .bvar m i, _, _, _ => by
     rw [lowerExpr_none (by simp [dynamicOp?])]
     rfl
-  | fvar m x ty =>
+  | .read m l ty, hc, hn, ha => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Expr.opNames] at hn
+    simp only [dynAnnotated] at ha
     rw [lowerExpr_none (by simp [dynamicOp?])]
+    have hl := lowerLoc_readBack l hc.2 hn ha
     cases ty with
-    | none => rfl
+    | none => simp [Expr.renSig, Expr.coreMd, hl]
     | some t =>
-      simp only [LExpr.hasCon, Option.any_some] at hc
-      simp [LExpr.renSig, LExpr.replaceMetadata, LMonoTy.renCon_renCon t hc]
-  | op m o ty =>
+      have := hc.1
+      simp only [Option.any_some] at this
+      simp [Expr.renSig, Expr.coreMd, hl, LMonoTy.renCon_renCon t this]
+  | .op m o ty, hc, hn, ha => by
     obtain ⟨nm, ⟨⟩⟩ := o
-    simp only [LExpr.hasCon] at hc
-    simp only [LExpr.opNames, List.mem_singleton, forall_eq] at hn
+    simp only [Expr.hasCon] at hc
+    simp only [Expr.opNames, List.mem_singleton, forall_eq] at hn
     cases hd : dynamicOp? (.op m ⟨nm, ()⟩ ty) with
     | none =>
       rw [lowerExpr_none hd]
       cases ty with
-      | none => simp [LExpr.renSig, LExpr.replaceMetadata, hn]
+      | none => simp [Expr.renSig, Expr.coreMd, hn]
       | some t =>
         simp only [Option.any_some] at hc
-        simp [LExpr.renSig, LExpr.replaceMetadata, hn, LMonoTy.renCon_renCon t hc]
+        simp [Expr.renSig, Expr.coreMd, hn, LMonoTy.renCon_renCon t hc]
     | some p =>
       obtain ⟨k, t⟩ := p
       obtain ⟨x, y, rfl, hk⟩ := dynamicOp?_eq_some hd
@@ -2187,7 +2825,7 @@ theorem sigExpr_lowerExpr : ∀ e : Expr, BoxReady e →
         rw [hl]
         have hr := LMonoTy.renCon_renCon (a := dynamicTy) t hc.2.1
         simp only [boxTy, dynamicTy] at hr
-        simp [mkOpAt, LExpr.renSig, LExpr.replaceMetadata, boxOp_boxCtor, LMonoTy.arrow,
+        simp [mkOpAt, Expr.renSig, Expr.coreMd, boxOp_boxCtor, LMonoTy.arrow,
           LMonoTy.renCon_tcons, hr, tcon, boxTy, dynamicTy]
       · subst hy
         obtain rfl : x = tcon dynamicTy := ha.2 ho2
@@ -2204,46 +2842,76 @@ theorem sigExpr_lowerExpr : ∀ e : Expr, BoxReady e →
         rw [hl]
         have hr := LMonoTy.renCon_renCon (a := dynamicTy) t hc.2.2
         simp only [boxTy, dynamicTy] at hr
-        simp [mkOpAt, LExpr.renSig, LExpr.replaceMetadata, boxOp_boxDtor, LMonoTy.arrow,
+        simp [mkOpAt, Expr.renSig, Expr.coreMd, boxOp_boxDtor, LMonoTy.arrow,
           LMonoTy.renCon_tcons, hr, tcon, boxTy, dynamicTy]
-  | abs m n ty b ih =>
-    simp only [LExpr.hasCon, Bool.or_eq_false_iff] at hc
-    simp only [LExpr.opNames] at hn
+  | .abs m n ty b, hc, hn, ha => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Expr.opNames] at hn
     simp only [dynAnnotated] at ha
     rw [lowerExpr_none (by simp [dynamicOp?])]
+    have ih := lowerExpr_readBack b hc.2 hn ha
     cases ty with
-    | none => simp [LExpr.renSig, LExpr.replaceMetadata, ih hc.2 hn ha]
+    | none => simp [Expr.renSig, Expr.coreMd, ih]
     | some t =>
-      simp only [Option.any_some] at hc
-      simp [LExpr.renSig, LExpr.replaceMetadata, ih hc.2 hn ha, LMonoTy.renCon_renCon t hc.1]
-  | quant m k n ty tr b ih1 ih2 =>
-    simp only [LExpr.hasCon, Bool.or_eq_false_iff] at hc
-    simp only [LExpr.opNames, List.mem_append] at hn
+      have := hc.1
+      simp only [Option.any_some] at this
+      simp [Expr.renSig, Expr.coreMd, ih, LMonoTy.renCon_renCon t this]
+  | .quant m k n ty tr b, hc, hn, ha => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Expr.opNames, List.mem_append] at hn
     simp only [dynAnnotated, Bool.and_eq_true] at ha
     rw [lowerExpr_none (by simp [dynamicOp?])]
-    have h1 := ih1 hc.1.2 (fun n h => hn n (.inl h)) ha.1
-    have h2 := ih2 hc.2 (fun n h => hn n (.inr h)) ha.2
+    have h1 := lowerExpr_readBack tr hc.1.2 (fun n h => hn n (.inl h)) ha.1
+    have h2 := lowerExpr_readBack b hc.2 (fun n h => hn n (.inr h)) ha.2
     cases ty with
-    | none => simp [LExpr.renSig, LExpr.replaceMetadata, h1, h2]
+    | none => simp [Expr.renSig, Expr.coreMd, h1, h2]
     | some t =>
       have ht := hc.1.1
       simp only [Option.any_some] at ht
-      simp [LExpr.renSig, LExpr.replaceMetadata, h1, h2, LMonoTy.renCon_renCon t ht]
-  | app m f x ih1 ih2 | eq m f x ih1 ih2 =>
-    simp only [LExpr.hasCon, Bool.or_eq_false_iff] at hc
-    simp only [LExpr.opNames, List.mem_append] at hn
+      simp [Expr.renSig, Expr.coreMd, h1, h2, LMonoTy.renCon_renCon t ht]
+  | .app m f x, hc, hn, ha | .eq m f x, hc, hn, ha => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Expr.opNames, List.mem_append] at hn
     simp only [dynAnnotated, Bool.and_eq_true] at ha
     rw [lowerExpr_none (by simp [dynamicOp?])]
-    simp [LExpr.renSig, LExpr.replaceMetadata, ih1 hc.1 (fun n h => hn n (.inl h)) ha.1,
-      ih2 hc.2 (fun n h => hn n (.inr h)) ha.2]
-  | ite m c t f ih1 ih2 ih3 =>
-    simp only [LExpr.hasCon, Bool.or_eq_false_iff] at hc
-    simp only [LExpr.opNames, List.mem_append] at hn
+    simp [Expr.renSig, Expr.coreMd,
+      lowerExpr_readBack f hc.1 (fun n h => hn n (.inl h)) ha.1,
+      lowerExpr_readBack x hc.2 (fun n h => hn n (.inr h)) ha.2]
+  | .ite m c t f, hc, hn, ha => by
+    simp only [Expr.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Expr.opNames, List.mem_append] at hn
     simp only [dynAnnotated, Bool.and_eq_true] at ha
     rw [lowerExpr_none (by simp [dynamicOp?])]
-    simp [LExpr.renSig, LExpr.replaceMetadata, ih1 hc.1.1 (fun n h => hn n (.inl (.inl h))) ha.1.1,
-      ih2 hc.1.2 (fun n h => hn n (.inl (.inr h))) ha.1.2,
-      ih3 hc.2 (fun n h => hn n (.inr h)) ha.2]
+    simp [Expr.renSig, Expr.coreMd,
+      lowerExpr_readBack c hc.1.1 (fun n h => hn n (.inl (.inl h))) ha.1.1,
+      lowerExpr_readBack t hc.1.2 (fun n h => hn n (.inl (.inr h))) ha.1.2,
+      lowerExpr_readBack f hc.2 (fun n h => hn n (.inr h)) ha.2]
+/-- `lowerExpr_readBack` for the receiver, the array and the index of a location. -/
+private theorem lowerLoc_readBack : ∀ l : Location, l.hasCon boxTy = false →
+    (∀ n ∈ l.opNames, boxOp n = n) → dynAnnotatedLoc l = true →
+    Location.coreMd (((mapLocExprs lowerExpr l).renSig dynamicTy boxTy id).renSig boxTy
+      dynamicTy boxOp) = Location.coreMd l
+  | .var _, _, _, _ => rfl
+  | .field r _, hc, hn, ha => by
+    simp only [Location.hasCon] at hc
+    simp only [Location.opNames] at hn
+    simp only [dynAnnotatedLoc] at ha
+    simp only [mapLocExprs, Location.renSig, Location.coreMd, lowerExpr_readBack r hc hn ha]
+  | .elem x i, hc, hn, ha => by
+    simp only [Location.hasCon, Bool.or_eq_false_iff] at hc
+    simp only [Location.opNames, List.mem_append] at hn
+    simp only [dynAnnotatedLoc, Bool.and_eq_true] at ha
+    simp only [mapLocExprs, Location.renSig, Location.coreMd,
+      lowerExpr_readBack x hc.1 (fun n h => hn n (.inl h)) ha.1,
+      lowerExpr_readBack i hc.2 (fun n h => hn n (.inr h)) ha.2]
+end
+
+/-- **A lowered expression reads back as the expression**, up to metadata. -/
+theorem sigExpr_lowerExpr (e : Expr) (he : BoxReady e) :
+    sigExpr boxTy dynamicTy boxOp (mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr e)) =
+      sigExpr boxTy boxTy id e := by
+  simp only [sigExpr, mapExprMonoTys_renCon, Expr.renSig_self]
+  exact lowerExpr_readBack e he.1 he.2.1 he.2.2
 
 /-- **An expression the pass does not lower reads back as itself**, up to metadata: the
 conditions of contracts and constraints, whose types the pass renames. -/
@@ -2251,14 +2919,14 @@ theorem sigExpr_renamed {e : Expr} (hc : e.hasCon boxTy = false)
     (hn : ∀ n ∈ e.opNames, boxOp n = n) :
     sigExpr boxTy dynamicTy boxOp (mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) e) =
       sigExpr boxTy boxTy id e := by
-  simp only [sigExpr, mapExprMonoTys_renCon, LExpr.renSig_self, LExpr.renSig_renSig boxOp e hc hn]
+  simp only [sigExpr, mapExprMonoTys_renCon, Expr.renSig_self, Expr.renSig_renSig boxOp e hc hn]
 
 /-- The output of `LowerDynamic` never mentions `$Dynamic`: an expression after the renaming of
 `$Dynamic` to `$Box`. -/
 theorem hasCon_dyn_renamed (e : Expr) :
     (mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) e).hasCon dynamicTy = false := by
   rw [mapExprMonoTys_renCon]
-  exact LExpr.hasCon_renSig (by decide) id e
+  exact Expr.hasCon_renSig (by decide) id e
 
 /-- A type scheme of the output of `LowerDynamic` never mentions `$Dynamic`. -/
 theorem ltyHasCon_dyn_renamed (t : LTy) :
@@ -2278,15 +2946,25 @@ the element type of an array command, and the types of an `opaque` command and o
 
 /-- Mapping the expression of an `init`'s or a `set`'s right side twice is mapping it once by
 the composition. -/
-theorem mapExprOrNondet_comp (g g' : Expr → Expr) (e : ExprOrNondet Core.Expression) :
+theorem mapExprOrNondet_comp (g g' : Expr → Expr) (e : ExprOrNondet CortexExpression) :
     mapExprOrNondet g (mapExprOrNondet g' e) = mapExprOrNondet (g ∘ g') e := by
   cases e <;> rfl
+
+/-- Mapping the expressions of a location twice is mapping them once by the composition. -/
+theorem mapLocExprs_comp (g g' : Expr → Expr) (l : Location) :
+    mapLocExprs g (mapLocExprs g' l) = mapLocExprs (g ∘ g') l := by
+  cases l <;> rfl
+
+/-- Mapping the expressions of a location depends only on the map at them. -/
+theorem mapLocExprs_congr {g g' : Expr → Expr} {l : Location} (h : ∀ e ∈ l.exprs, g e = g' e) :
+    mapLocExprs g l = mapLocExprs g' l := by
+  cases l <;> simp_all [mapLocExprs, Location.exprs]
 
 /-- Mapping a command twice is mapping it once by the compositions. -/
 theorem mapCmd_mapCmd (g g' : Expr → Expr) (t t' : LTy → LTy) (c : IRCmd) :
     mapCmd g t t t (mapCmd g' t' t' t' c) = mapCmd (g ∘ g') (t ∘ t') (t ∘ t') (t ∘ t') c := by
   cases c with
-  | cmd c => cases c <;> simp [mapCmd, mapBaseCmd, mapExprOrNondet_comp]
+  | cmd c => cases c <;> simp [mapCmd, mapBaseCmd, mapExprOrNondet_comp, mapLocExprs_comp]
   | _ => simp [mapCmd, List.map_map]
 
 /-- Mapping a command depends only on the maps at its expressions and its types. -/
@@ -2300,6 +2978,8 @@ theorem mapCmd_congr {g g' : Expr → Expr} {t t' : LTy → LTy} {c : IRCmd}
       cases e <;> simp_all [mapCmd, mapBaseCmd, mapExprOrNondet, LowerGlobals.cmdExprs,
         LowerGlobals.eOrN, cmdTys]
     | set x e md =>
+      have hx : mapLocExprs g x = mapLocExprs g' x :=
+        mapLocExprs_congr fun y hy => hg y (by simp [LowerGlobals.cmdExprs, hy])
       cases e <;> simp_all [mapCmd, mapBaseCmd, mapExprOrNondet, LowerGlobals.cmdExprs,
         LowerGlobals.eOrN]
     | _ => simp_all [mapCmd, mapBaseCmd, LowerGlobals.cmdExprs]
@@ -2340,7 +3020,7 @@ theorem flatMap_singleton_map {α β : Type} (f : α → β) (l : List α) :
 /-- Mapping the expressions of metadata twice is mapping them once by a map that agrees with
 the composition on them. -/
 theorem MetaData.mapExprs_mapExprs_congr {f g h : Expr → Expr}
-    {md : Imperative.MetaData Core.Expression}
+    {md : Imperative.MetaData CortexExpression}
     (hgf : ∀ e ∈ md.exprs, g (f e) = h e) : (md.mapExprs f).mapExprs g = md.mapExprs h := by
   rcases md with ⟨l⟩
   simp only [Imperative.MetaData.exprs, List.mem_filterMap] at hgf

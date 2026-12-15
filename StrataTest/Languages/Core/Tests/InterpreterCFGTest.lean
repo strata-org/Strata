@@ -25,7 +25,7 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def xVar : Expression.Expr := .fvar default (id "x") (some .int)
+private def xVar : Expression.Expr := .read default (id "x") (some .int)
 
 /-- A `CmdExt`-wrapped base command. -/
 private def setX (v : Int) : Command := .cmd (.set (id "x") (.det (int v)) md)

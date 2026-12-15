@@ -115,20 +115,47 @@ def constrainedDeclOk (cs : List ConstrainedDecl) (c : ConstrainedDecl) : Bool :
 def constrainedOk (prog : UnorderedProgram) : Bool :=
   prog.constrained.all (constrainedDeclOk prog.constrained)
 
-/-- Every operator and binder of `e` has a type annotation. -/
+mutual
+/-- Every operator and binder of `e` has a type annotation, in the receivers, arrays and indices
+of the locations it reads too. -/
 @[expose] def annotsPresent : Expr → Bool
   | .op _ _ ty => ty.isSome
+  | .read _ l _ => annotsPresentLoc l
   | .abs _ _ ty b => ty.isSome && annotsPresent b
   | .quant _ _ _ ty tr b => ty.isSome && annotsPresent tr && annotsPresent b
   | .app _ a b | .eq _ a b => annotsPresent a && annotsPresent b
   | .ite _ c t e => annotsPresent c && annotsPresent t && annotsPresent e
   | _ => true
 
+/-- `annotsPresent` on the receiver, the array and the index of a location. -/
+@[expose] def annotsPresentLoc : Location → Bool
+  | .var _ => true
+  | .field r _ => annotsPresent r
+  | .elem a i => annotsPresent a && annotsPresent i
+end
+
+/-- The name of the operator that stands for the read of the field `r` while an expression is
+typed. -/
+def readOpName (r : FieldRef) : String := s!"$read.{r.owner}.{r.field}"
+
+/-- The declared type `t` has no type variable once the checker reads it (`eraseMono .source`). -/
+def closedTy (prog : UnorderedProgram) (t : Core.Expression.Ty) : Bool :=
+  match LTy.toMonoType? (t : LTy) with
+  | some m => (eraseMono .source prog m).freeVars.isEmpty
+  | none => true
+
 /-- Every operator and binder of `e` is annotated (`annotsPresent`), with a type that has no type
-variable once the checker reads it (`eraseMono .source`), so that the checker keeps it. -/
+variable once the checker reads it (`eraseMono .source`), so that the checker keeps it; no
+operator is named with the prefix `$read.` of the operators that stand for field reads
+(`readOpName`); two fields that `e` reads have distinct such operators, and each field it reads
+is declared at a type that has no type variable once the checker reads it. -/
 def annotsGround (prog : UnorderedProgram) (e : Expr) : Bool :=
-  annotsPresent e && e.opAnnots.all (fun (_, t) => (eraseMono .source prog t).freeVars.isEmpty) &&
-    e.binderAnnotations.all fun t => (eraseMono .source prog t).freeVars.isEmpty
+  annotsPresent e &&
+    e.opAnnots.all (fun (o, t) => !"$read.".isPrefixOf o.name &&
+      (eraseMono .source prog t).freeVars.isEmpty) &&
+    e.binderAnnotations.all (fun t => (eraseMono .source prog t).freeVars.isEmpty) &&
+    e.fieldRefs.all fun r => (prog.findField? r).all (closedTy prog ·.ty) &&
+      e.fieldRefs.all fun r' => r' == r || readOpName r' != readOpName r
 
 /-- Every expression the checker annotates satisfies `annotsGround`: the constraints and
 witnesses of the constrained types, the global initialization, the function bodies, the
@@ -137,7 +164,7 @@ def programAnnotsGround (prog : UnorderedProgram) : Bool :=
   let g := annotsGround prog
   prog.constrained.all (fun c => g c.constraint && c.witness.all g) &&
     prog.globalInit.all (fun c => (IRCmd.cmd c).exprs.all g) &&
-    prog.functions.all (fun f => f.body.all g) &&
+    prog.functions.all (fun f => f.body.all (g <| LocExpr.ofCore ·)) &&
     prog.procedures.all fun p => p.requires.all (g ·.cond) && p.ensures.all (g ·.cond) &&
       p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
@@ -199,18 +226,28 @@ constrained type, which `tys` types by the constrained type's base. Every other 
 kept, so a variable annotated at a type other than its declared one is refused. -/
 def dropPlaceholderVarTys (tys : Tys) : Expr → Expr :=
   mapExpr fun
-    | .fvar m x (some (.tcons "LaurelResolutionErrorPlaceholder" [])) =>
-      if tys.contains x.name then some (.fvar m x none) else none
+    | .read m (.var x) (some (.tcons "LaurelResolutionErrorPlaceholder" [])) =>
+      if tys.contains x.name then some (.read m (.var x) none) else none
     | _ => none
 
+mutual
 /-- The free variables of `e` with their type annotations. -/
 @[expose] def annotatedVars : Expr → List (Core.Expression.Ident × LMonoTy)
-  | .fvar _ x (some t) => [(x, t)]
+  | .read _ l ty => annotatedVarsLoc ty l
   | .abs _ _ _ b => annotatedVars b
   | .quant _ _ _ _ tr b => annotatedVars tr ++ annotatedVars b
   | .app _ a b | .eq _ a b => annotatedVars a ++ annotatedVars b
   | .ite _ c t e => annotatedVars c ++ annotatedVars t ++ annotatedVars e
   | _ => []
+
+/-- `annotatedVars` of a read of the location `l` annotated `ty`: the variable with `ty`, or the
+annotated variables of the receiver, array and index. -/
+@[expose] def annotatedVarsLoc (ty : Option LMonoTy) :
+    Location → List (Core.Expression.Ident × LMonoTy)
+  | .var x => match ty with | some t => [(x, t)] | none => []
+  | .field o _ => annotatedVars o
+  | .elem a i => annotatedVars a ++ annotatedVars i
+end
 
 /-- Refuses an occurrence of a declared variable annotated at a ground type other than its
 declared one: the resolution of `e` would replace the annotation by the declared type. An
@@ -223,6 +260,10 @@ def checkVarTys (tys : Tys) (e : Expr) : Except String Unit := do
         throw s!"variable {x.name} is declared with the type {Std.format t'} and annotated \
           {Std.format t}"
 
+/-- The operator that stands for the read of a field of type `t`, from the receiver's type. -/
+def readOpFunc (F : Form) (r : FieldRef) (t : LMonoTy) : LFunc Core.CoreLParams :=
+  LFuncG.mk ⟨readOpName r, ()⟩ (inputs := [(⟨"o", ()⟩, F.handle)]) (output := t)
+
 /-- `e` with its operators annotated by their types, its variables typed by `tys`, at the type
 `expected` when it is given. The type environment holds only the variables of `e`, so that the
 cost of an annotation does not grow with the frame. Unification binds a type variable of the
@@ -230,9 +271,17 @@ first side of a pair first: with `expectedFirst`, the expected type comes first,
 variables of a callee's input type are bound to the caller's types and not the reverse. -/
 def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : Expr)
     (expected : Option LMonoTy) (expectedFirst : Bool := false) : Except String Expr := do
+  let rs := (e.fieldRefs).eraseDups
+  let tbl ← rs.mapM fun r => do
+    match prog.findField? r with
+    | some d => return (r, ← eraseTy F prog d.ty)
+    | none => throw s!"unknown field {r.owner}.{r.field}"
+  let C := tbl.foldl (init := C) fun C (r, t) => C.addFactoryFunction (readOpFunc F r t)
+  let e ← LocExpr.encodeReads readOpName e
   let e := eraseExpr F prog e
   let e := if F.dropPlaceholderVarTys then dropPlaceholderVarTys tys e else e
   if F.dropPlaceholderVarTys then checkVarTys tys e
+  let e ← LocExpr.toCore e
   let env := envOf ((Imperative.HasFvars.getFvars (P := Core.Expression) e).filterMap fun x =>
     (tys[x.name]?).map (x, ·))
   let (et, env) ← (LExpr.resolve C env e).mapError fun f => s!"{f}"
@@ -242,7 +291,8 @@ def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : E
       (Constraints.unify [c] env.stateSubstInfo).mapError fun f =>
         s!"expression {Std.format e} has type {Std.format et.toLMonoTy}, expected {Std.format t}: {Std.format f}"
     | none => pure env.stateSubstInfo
-  return (LExpr.applySubstT et S.subst).unresolved
+  return LocExpr.decodeReads (fun n => (tbl.find? fun (r, _) => readOpName r == n))
+    (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved)
 
 /-- `annotateIn` in the type environment of the variables of `Γ`. -/
 def annotate (F : Form) (prog : UnorderedProgram) (C : Ctx) (Γ : Gamma) (e : Expr)
@@ -304,10 +354,17 @@ def checkTargets (F : Form) (prog : UnorderedProgram) (tys : Tys) (n : ProcName)
       | none => throw s!"the target {x.name} of the call of {n} is not declared"
 
 def checkBaseCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
-    Cmd Core.Expression → Except String (Cmd Core.Expression)
+    Cmd CortexExpression → Except String (Cmd CortexExpression)
   | .init x ty (.det e) md => do return .init x ty (.det (← annotateIn F prog C tys e (some (← eraseTy F prog ty)))) md
   | .init x ty .nondet md => return .init x ty .nondet md
-  | .set x (.det e) md => do return .set x (.det (← annotateIn F prog C tys e (tys[x.name]?))) md
+  | .set (.field o f) (.det e) md => do
+    let fty ← match prog.findField? f with
+      | some d => pure (some (← eraseTy F prog d.ty))
+      | none => pure none
+    return .set (.field (← annotateIn F prog C tys o (some F.handle)) f)
+      (.det (← annotateIn F prog C tys e fty)) md
+  | .set x (.det e) md => do
+      return .set x (.det (← annotateIn F prog C tys e (x.toIdent?.bind fun v => tys[v.name]?))) md
   | .set x .nondet md => return .set x .nondet md
   | .assert l e md => do return .assert l (← annotateIn F prog C tys e (some boolTy)) md
   | .assume l e md => do return .assume l (← annotateIn F prog C tys e (some boolTy)) md
@@ -323,12 +380,6 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
         | none => pure none
       return (r, ← annotateIn F prog C tys e fty)
     return .new x t is md
-  | .readField x o f md => do return .readField x (← annotateIn F prog C tys o (some F.handle)) f md
-  | .writeField o f v md => do
-    let fty ← match prog.findField? f with
-      | some d => pure (some (← eraseTy F prog d.ty))
-      | none => pure none
-    return .writeField (← annotateIn F prog C tys o (some F.handle)) f (← annotateIn F prog C tys v fty) md
   | .instanceOf x o t md => do
     -- A test against a constrained type over a type other than a reference reads a value of
     -- that base type, which `LowerCTE` tests against the constraint.
@@ -357,7 +408,7 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
     return .opaque x ty tag keys md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
-    Imperative.TransferCmd Label Core.Expression → Except String (Imperative.TransferCmd Label Core.Expression)
+    Imperative.TransferCmd Label CortexExpression → Except String (Imperative.TransferCmd Label CortexExpression)
   | .condGoto e lt lf md => do return .condGoto (← annotateIn F prog C tys e (some boolTy)) lt lf md
   | .finish md => return .finish md
   | .nondetGoto lt lf md => return .nondetGoto lt lf md
@@ -402,12 +453,6 @@ def checkConstrained (F : Form) (prog : UnorderedProgram) (C : Ctx) (c : Constra
   let witness ← c.witness.mapM fun w => annotate F prog C [] w (some base)
   return { c with constraint, witness }
 
-/-- The declared type `t` has no type variable once the checker reads it (`eraseMono .source`). -/
-def closedTy (prog : UnorderedProgram) (t : Core.Expression.Ty) : Bool :=
-  match LTy.toMonoType? (t : LTy) with
-  | some m => (eraseMono .source prog m).freeVars.isEmpty
-  | none => true
-
 /-- Every type the checker declares a variable at has no type variable once it reads it: the
 globals, the parameters and the declared variables of the procedures, the bases of the
 constrained types and the inputs of the functions. -/
@@ -421,14 +466,23 @@ def frameTysClosed (prog : UnorderedProgram) : Bool :=
         | .cmd (.init _ ty _ _) => closedTy prog ty
         | _ => true
 
-/-- The constants of `e`. -/
+mutual
+/-- The constants of `e`, in the receivers, arrays and indices of the locations it reads too. -/
 @[expose] def constsOf : Expr → List LConst
   | .const _ c => [c]
+  | .read _ l _ => constsOfLoc l
   | .abs _ _ _ b => constsOf b
   | .quant _ _ _ _ tr b => constsOf tr ++ constsOf b
   | .app _ a b | .eq _ a b => constsOf a ++ constsOf b
   | .ite _ c t e => constsOf c ++ constsOf t ++ constsOf e
   | _ => []
+
+/-- `constsOf` on the receiver, the array and the index of a location. -/
+@[expose] def constsOfLoc : Location → List LConst
+  | .var _ => []
+  | .field r _ => constsOf r
+  | .elem a i => constsOf a ++ constsOf i
+end
 
 /-- Every constant of `e` keeps its sorts when the checker reads its types (`eraseMono .source`),
 as the relation reads constants unchanged. -/
@@ -441,7 +495,7 @@ def programConstSortsFixed (prog : UnorderedProgram) : Bool :=
   let g := constSortsFixed prog
   prog.constrained.all (fun c => g c.constraint && c.witness.all g) &&
     prog.globalInit.all (fun c => (IRCmd.cmd c).exprs.all g) &&
-    prog.functions.all (fun f => f.body.all g) &&
+    prog.functions.all (fun f => f.body.all (g <| LocExpr.ofCore ·)) &&
     prog.procedures.all fun p => p.requires.all (g ·.cond) && p.ensures.all (g ·.cond) &&
       p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
@@ -450,7 +504,7 @@ def programConstSortsFixed (prog : UnorderedProgram) : Bool :=
 
 /-- The checker's inputs are well formed: its frame types are closed (`frameTysClosed`), its
 constants keep their sorts (`programConstSortsFixed`) and the functions of its context have
-well-formed signatures (`Factory.sigWFb`). -/
+well-formed signatures (`FactoryG.sigWFb`). -/
 def inputsOk (prog : UnorderedProgram) : Bool :=
   frameTysClosed prog && programConstSortsFixed prog && match context .source prog with
     | .ok C => C.functions.sigWFb
@@ -464,7 +518,8 @@ def run (F : Form) (prog : UnorderedProgram) : Except String UnorderedProgram :=
   let constrained ← prog.constrained.mapM (checkConstrained F prog C)
   let functions ← prog.functions.mapM fun f => do
     let Γ := f.inputs.map fun (x, t) => ((⟨x.name, ()⟩ : Core.Expression.Ident), eraseMono F prog t)
-    let body ← f.body.mapM fun b => (annotate F prog C Γ b (some (eraseMono F prog f.output))).mapError
+    let body ← f.body.mapM fun b => ((annotate F prog C Γ (LocExpr.ofCore b)
+      (some (eraseMono F prog f.output))).bind LocExpr.toCore).mapError
       fun e => s!"function {f.name.name}: {e}"
     return { f with body }
   let procedures ← prog.procedures.mapM fun p =>
@@ -473,10 +528,12 @@ def run (F : Form) (prog : UnorderedProgram) : Except String UnorderedProgram :=
 
 /-! ## Annotating operators -/
 
+mutual
 /-- `e` with each operator and binder that has no annotation annotated as in `e'`, the checker's
 annotation of `e` (`run`), which has the shape of `e`. -/
 def fillAnnots : Expr → Expr → Expr
   | .op m o none, .op _ _ ty => .op m o ty
+  | .read m l ty, .read _ l' _ => .read m (fillAnnotsLoc l l') ty
   | .abs m n ty b, .abs _ _ ty' b' => .abs m n (ty <|> ty') (fillAnnots b b')
   | .quant m k n ty tr b, .quant _ _ _ ty' tr' b' =>
     .quant m k n (ty <|> ty') (fillAnnots tr tr') (fillAnnots b b')
@@ -485,9 +542,18 @@ def fillAnnots : Expr → Expr → Expr
   | .eq m a b, .eq _ a' b' => .eq m (fillAnnots a a') (fillAnnots b b')
   | e, _ => e
 
+/-- `fillAnnots` on the receiver, array and index of a location and of its annotation. -/
+def fillAnnotsLoc : Location → Location → Location
+  | .field o f, .field o' _ => .field (fillAnnots o o') f
+  | .elem a i, .elem a' i' => .elem (fillAnnots a a') (fillAnnots i i')
+  | l, _ => l
+end
+
 /-- `fillAnnots` on the expressions of a base command and of its annotation. -/
-def fillBaseCmd : Cmd Core.Expression → Cmd Core.Expression → Cmd Core.Expression
+def fillBaseCmd : Cmd CortexExpression → Cmd CortexExpression → Cmd CortexExpression
   | .init x ty (.det e) md, .init _ _ (.det e') _ => .init x ty (.det (fillAnnots e e')) md
+  | .set (.field o f) (.det e) md, .set (.field o' _) (.det e') _ =>
+    .set (.field (fillAnnots o o') f) (.det (fillAnnots e e')) md
   | .set x (.det e) md, .set _ (.det e') _ => .set x (.det (fillAnnots e e')) md
   | .assert l e md, .assert _ e' _ => .assert l (fillAnnots e e') md
   | .assume l e md, .assume _ e' _ => .assume l (fillAnnots e e') md
@@ -505,8 +571,6 @@ def fillCmd : IRCmd → IRCmd → IRCmd
   | .new x t is md, .new _ _ is' _ =>
     .new x t (if is.length == is'.length then (is.zip is').map fun ((r, e), (_, e')) =>
       (r, fillAnnots e e') else is) md
-  | .readField x o f md, .readField _ o' _ _ => .readField x (fillAnnots o o') f md
-  | .writeField o f v md, .writeField o' _ v' _ => .writeField (fillAnnots o o') f (fillAnnots v v') md
   | .instanceOf x o t md, .instanceOf _ o' _ _ => .instanceOf x (fillAnnots o o') t md
   | .newArray x t l md, .newArray _ _ l' _ => .newArray x t (fillAnnots l l') md
   | .readElem x a i t md, .readElem _ a' i' _ _ =>
@@ -566,7 +630,9 @@ def annotateOps (prog : UnorderedProgram) : UnorderedProgram :=
     let fillC (c c' : ConstrainedDecl) : ConstrainedDecl :=
       { c with constraint := fillAnnots c.constraint c'.constraint
                witness := fillOpt c.witness c'.witness }
-    let functions := zipFill (fun f f' => { f with body := fillOpt f.body f'.body })
+    let functions := zipFill (fun f f' => { f with body := match f.body, f'.body with
+        | some b, some b' => some (viaLoc (fillAnnots · (LocExpr.ofCore b')) b)
+        | b, _ => b })
       prog.functions p'.functions
     { prog with
       globalInit := zipFill fillBaseCmd prog.globalInit p'.globalInit

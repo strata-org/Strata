@@ -47,7 +47,8 @@ public section
 /-- **The syntax laws of guard propagation hold for Core.** -/
 theorem coreGuardPropSynLaws : GuardPropSynLaws Expression where
   ops_substFn_mem e g o ho := LExpr.getOps_substFvarsBy_mem e g o ho
-  ops_ff := rfl
+  ops_ff := by
+    simp [HasOps.getOps, HasBool.ff, Core.false, Lambda.LExpr.boolConst]
 
 /-- **The output of guard propagation is well formed from every environment the input is**: on
     a list in passive form, the gate `BlockInitEnvWF` of the input gives that of the output. -/
@@ -196,10 +197,11 @@ theorem guardProp_condsTyped {ss : Statements} (hp : Block.passiveForm ss = true
     (hc : Block.condsTyped Core.Expression.Typed ss) :
     Block.condsTyped Core.Expression.Typed (guardProp ss) :=
   Imperative.GuardProp.guardProp_condsTyped coreGuardFwdSynLaws coreGuardPropSynLaws
-    (typedOpLaws Lambda.Factory.default)
+    (typedOpLaws Lambda.FactoryG.default)
     (fun b => by
       cases b <;> exact ⟨.bool, rfl, rfl, fun _ _ h => by
-        simp [Imperative.GuardProp.boolE, HasBool.tt, HasBool.ff, LExpr.freeVars] at h, .const rfl⟩)
+        simp [Imperative.GuardProp.boolE, HasBool.tt, HasBool.ff, Core.true, Core.false,
+          LExpr.boolConst] at h, .const rfl⟩)
     hp hd hw hi hc
 
 end -- public section

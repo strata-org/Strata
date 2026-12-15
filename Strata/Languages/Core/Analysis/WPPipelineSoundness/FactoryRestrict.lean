@@ -21,10 +21,10 @@ by function, and the datatype induction of `G` is that of `F` restricted to the 
 original does, since evaluation reads only the interpretation (`ModeledFactory.restrictPart`).
 
 The functions of a factory `W` that another factory `A` holds under their names form a part of
-`A` (`Factory.agreeing`, `Factory.agreeing_restricts`).
+`A` (`FactoryG.agreeing`, `FactoryG.agreeing_restricts`).
 
 Key definitions: `FactoryRestricts`, `Interp.restrictPart`, `ModeledFactory.restrictPart`,
-`Factory.agreeing`. -/
+`FactoryG.agreeing`. -/
 
 public section
 
@@ -47,21 +47,21 @@ omit [DecidableEq T.IDMeta] in
 private theorem FactoryRestricts.get {G F : @Lambda.Factory T} (h : FactoryRestricts G F)
     {n : String}
     (hn : n ∈ G) : ∃ hF : n ∈ F, F[n]'hF = G[n]'hn := by
-  obtain ⟨hm, hname⟩ := Factory.getElem?_eq_some_iff'.1 (Factory.getElem?_of_mem hn)
-  have hF := Factory.getElem?_eq_some_iff'.2 ⟨h.sub _ hm, hname⟩
-  exact ⟨Factory.getElem?_some_implies_mem hF, Factory.getElem?_some_getElem hF⟩
+  obtain ⟨hm, hname⟩ := FactoryG.getElem?_eq_some_iff'.1 (FactoryG.getElem?_of_mem hn)
+  have hF := FactoryG.getElem?_eq_some_iff'.2 ⟨h.sub _ hm, hname⟩
+  exact ⟨FactoryG.getElem?_some_implies_mem hF, FactoryG.getElem?_some_getElem hF⟩
 
 omit [DecidableEq T.IDMeta] in
 /-- A ground constructor of a part `G` of `F` (`FactoryRestricts`) is one of `F`. -/
 private theorem FactoryRestricts.isGroundConstr {G F : @Lambda.Factory T}
     (h : FactoryRestricts G F) (n : String) (as : List LSort) (s : LSort)
     (hG : G.isGroundConstr n as s = true) : F.isGroundConstr n as s = true := by
-  simp only [Factory.isGroundConstr] at hG ⊢
+  simp only [FactoryG.isGroundConstr] at hG ⊢
   cases hg : G[n]? with
   | none => simp [hg] at hG
   | some g =>
-    obtain ⟨hF, he⟩ := h.get (Factory.getElem?_some_implies_mem hg)
-    rw [Factory.getElem?_of_mem hF, he, Factory.getElem?_some_getElem hg]
+    obtain ⟨hF, he⟩ := h.get (FactoryG.getElem?_some_implies_mem hg)
+    rw [FactoryG.getElem?_of_mem hF, he, FactoryG.getElem?_some_getElem hg]
     simpa [hg] using hG
 
 /-- **A consistent interpretation of `F` is one of a part `G` of it** (`FactoryRestricts`), with
@@ -76,7 +76,7 @@ private theorem FactoryRestricts.isGroundConstr {G F : @Lambda.Factory T}
     · obtain ⟨hF, he⟩ := h.get hf
       exact he ▸ I.interpConsistent.1 f hF body (he ▸ hb)
     · obtain ⟨hF, he⟩ := h.get hf
-      exact LFunc.InterpConsistentEval.mono (F := F)
+      exact LFuncG.InterpConsistentEval.mono (F := F)
         (fun _ he' => LExpr.ctorsIn_mono (h.isGroundConstr) he')
         (he ▸ I.interpConsistent.2 f hF ce (he ▸ hc))
   axiomsSatisfied := by
@@ -105,41 +105,41 @@ private theorem FactoryRestricts.isGroundConstr {G F : @Lambda.Factory T}
 
 open Classical in
 /-- **The functions of `W` that `A` holds under their names**, as a factory. -/
-noncomputable def Factory.agreeing (W A : @Lambda.Factory T) : @Lambda.Factory T :=
-  Factory.ofArray (W.toArray.filter fun f => decide (A[f.name.name]? = some f))
+noncomputable def FactoryG.agreeing (W A : @Lambda.Factory T) : @Lambda.Factory T :=
+  FactoryG.ofArray (W.toArray.filter fun f => decide (A[f.name.name]? = some f))
 
 open Classical in
 omit [DecidableEq T.IDMeta] in
-/-- A function `Factory.agreeing W A` holds is one `A` and `W` hold under the same name. -/
-theorem Factory.agreeing_sub {W A : @Lambda.Factory T} {n : String} {g : LFunc T}
+/-- A function `FactoryG.agreeing W A` holds is one `A` and `W` hold under the same name. -/
+theorem FactoryG.agreeing_sub {W A : @Lambda.Factory T} {n : String} {g : LFunc T}
     (h : (W.agreeing A)[n]? = some g) : A[n]? = some g ∧ W[n]? = some g := by
-  obtain ⟨hm, rfl⟩ := Factory.getElem?_eq_some_iff'.1 h
-  obtain ⟨hw, hA⟩ := Array.mem_filter.1 (Factory.ofArray_mem hm)
-  exact ⟨of_decide_eq_true hA, Factory.getElem?_of_mem_toArray W g hw⟩
+  obtain ⟨hm, rfl⟩ := FactoryG.getElem?_eq_some_iff'.1 h
+  obtain ⟨hw, hA⟩ := Array.mem_filter.1 (FactoryG.ofArray_mem hm)
+  exact ⟨of_decide_eq_true hA, FactoryG.getElem?_of_mem_toArray W g hw⟩
 
 open Classical in
 omit [DecidableEq T.IDMeta] in
-/-- `Factory.agreeing W A` holds every function `W` and `A` hold under the same name. -/
-theorem Factory.agreeing_of {W A : @Lambda.Factory T} {n : String} {g : LFunc T}
+/-- `FactoryG.agreeing W A` holds every function `W` and `A` hold under the same name. -/
+theorem FactoryG.agreeing_of {W A : @Lambda.Factory T} {n : String} {g : LFunc T}
     (hW : W[n]? = some g) (hA : A[n]? = some g) : (W.agreeing A)[n]? = some g := by
-  obtain ⟨hm, rfl⟩ := Factory.getElem?_eq_some_iff'.1 hW
-  refine Factory.get?_ofArray_of_mem (Array.mem_filter.2 ⟨hm, decide_eq_true hA⟩) ?_
-  exact (Factory.name_nodup W).sublist
+  obtain ⟨hm, rfl⟩ := FactoryG.getElem?_eq_some_iff'.1 hW
+  refine FactoryG.get?_ofArray_of_mem (Array.mem_filter.2 ⟨hm, decide_eq_true hA⟩) ?_
+  exact (FactoryG.name_nodup W).sublist
     (by simpa only [Array.toList_filter] using List.filter_sublist.map _)
 
 omit [DecidableEq T.IDMeta] in
-/-- **`Factory.agreeing W A` is a part of `A`** closed under the constructors of its datatype
+/-- **`FactoryG.agreeing W A` is a part of `A`** closed under the constructors of its datatype
     sorts, when every constructor of `A` whose output is such a sort is held by `W` under its
     name. -/
-theorem Factory.agreeing_restricts {W A : @Lambda.Factory T}
+theorem FactoryG.agreeing_restricts {W A : @Lambda.Factory T}
     (hc : ∀ f ∈ A.toArray, f.isConstr = true → ∀ vt : TyVarVal,
       (W.agreeing A).IsDatatypeSort (LMonoTy.substTyVars vt f.output) →
         W[f.name.name]? = some f) :
     FactoryRestricts (W.agreeing A) A where
-  sub g hg := (Factory.getElem?_eq_some_iff'.1
-    (Factory.agreeing_sub (Factory.getElem?_of_mem_toArray _ g hg)).1).1
-  ctorClosed f hf hcf vt hs := (Factory.getElem?_eq_some_iff'.1 (Factory.agreeing_of
-    (hc f hf hcf vt hs) (Factory.getElem?_of_mem_toArray A f hf))).1
+  sub g hg := (FactoryG.getElem?_eq_some_iff'.1
+    (FactoryG.agreeing_sub (FactoryG.getElem?_of_mem_toArray _ g hg)).1).1
+  ctorClosed f hf hcf vt hs := (FactoryG.getElem?_eq_some_iff'.1 (FactoryG.agreeing_of
+    (hc f hf hcf vt hs) (FactoryG.getElem?_of_mem_toArray A f hf))).1
 
 end Lambda
 

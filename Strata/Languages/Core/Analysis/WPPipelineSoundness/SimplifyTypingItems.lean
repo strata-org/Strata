@@ -47,7 +47,7 @@ inductive Item where
   | .const _ c => [.const c]
   | .op _ o ty => .opName o :: ty.toList.map (.opAnn o)
   | .bvar _ _ => []
-  | .fvar _ x ty => [.fvar x ty]
+  | .read _ x ty => [.fvar x ty]
   | .abs _ _ ty b => ty.toList.map .binder ++ items b
   | .quant _ _ _ ty tr b => ty.toList.map .binder ++ items tr ++ items b
   | .app _ f a => items f ++ items a
@@ -77,27 +77,27 @@ inductive Item where
 /-- A binder annotation of `e` is a binder item. -/
 theorem mem_binderAnnotations_iff (e : Expression.Expr) (t : LMonoTy) :
     t ∈ LExpr.binderAnnotations e ↔ Item.binder t ∈ items e := by
-  induction e <;> simp_all [items, LExpr.binderAnnotations]
+  induction e <;> simp_all [items]
 
 /-- An operator annotation of `e` is an operator-annotation item. -/
 theorem mem_opAnnots_iff (e : Expression.Expr) (o : CoreIdent) (t : LMonoTy) :
     (o, t) ∈ LExpr.opAnnots e ↔ Item.opAnn o t ∈ items e := by
-  induction e <;> simp_all [items, LExpr.opAnnots]
+  induction e <;> simp_all [items]
 
 /-- A free variable of `e`, with its annotation, is a free-variable item. -/
 theorem mem_freeVars_iff (e : Expression.Expr) (x : CoreIdent) (ty : Option LMonoTy) :
     (x, ty) ∈ LExpr.freeVars e ↔ Item.fvar x ty ∈ items e := by
-  induction e <;> simp_all [items, LExpr.freeVars]
+  induction e <;> simp_all [items]
 
 /-- An operator of `e` is an operator item. -/
 theorem mem_getOps_iff (e : Expression.Expr) (o : CoreIdent) :
     o ∈ LExpr.getOps e ↔ Item.opName o ∈ items e := by
-  induction e <;> simp_all [items, LExpr.getOps]
+  induction e <;> simp_all [items]
 
 /-- A constant of `e` is a constant item. -/
 theorem mem_getConsts_iff (e : Expression.Expr) (c : LConst) :
     c ∈ LExpr.getConsts e ↔ Item.const c ∈ items e := by
-  induction e <;> simp_all [items, LExpr.getConsts]
+  induction e <;> simp_all [items]
 
 /-- An annotation of `e` is the type of a binder, operator-annotation or annotated free-variable
     item. -/
@@ -105,11 +105,11 @@ theorem mem_exprAnnotTys_iff (e : Expression.Expr) (t : LMonoTy) :
     t ∈ exprAnnotTys e ↔ Item.binder t ∈ items e ∨ (∃ o, Item.opAnn o t ∈ items e) ∨
       ∃ x, Item.fvar x (some t) ∈ items e := by
   induction e with
-  | const | bvar => simp [items, exprAnnotTys]
-  | op _ o ty => cases ty <;> simp [items, exprAnnotTys]
-  | fvar _ x ty => cases ty <;> simp [items, exprAnnotTys]
-  | abs _ _ ty b ih => cases ty <;> simp [items, exprAnnotTys, ih] <;> grind
-  | quant _ _ _ ty tr b ih1 ih2 => cases ty <;> simp [items, exprAnnotTys, ih1, ih2] <;> grind
+  | const | bvar => simp [items]
+  | op _ o ty => cases ty <;> simp [items]
+  | read _ x ty => cases ty <;> simp [items]
+  | abs _ _ ty b ih => cases ty <;> simp [items, ih] <;> grind
+  | quant _ _ _ ty tr b ih1 ih2 => cases ty <;> simp [items, ih1, ih2] <;> grind
   | app _ f a ih1 ih2 => simp only [items, exprAnnotTys, List.mem_append, ih1, ih2]; grind
   | eq _ f a ih1 ih2 => simp only [items, exprAnnotTys, List.mem_append, ih1, ih2]; grind
   | ite _ c t f ih1 ih2 ih3 =>
@@ -174,7 +174,11 @@ theorem items_substK (k : Nat) (s : ExpressionMetadata → Expression.Expr) (e :
     split at hi
     · exact .inr ⟨m, hi⟩
     · exact .inl hi
-  | const | op | fvar => exact fun i hi => .inl hi
+  | const | op | read =>
+    intro i hi
+    simp only [LExpr.substK_const, LExpr.substK_op, LExpr.substK_read,
+      LocShape.mapChildren_identifier] at hi
+    exact .inl hi
   | abs _ _ ty b ih =>
     intro i hi
     simp only [LExpr.substK, items, List.mem_append] at hi ⊢
@@ -220,9 +224,9 @@ theorem items_substFvarsLifting (e : Expression.Expr) (sm : Map CoreIdent Expres
         (i ∈ items e ∧ ∀ x ty, i = .fvar x ty → Map.find? sm x = none) ∨
           ∃ x v, Map.find? sm x = some v ∧ i ∈ items v from h 0
     induction e with
-    | fvar m x ty =>
+    | read m x ty =>
       intro d i hi
-      simp only [LExpr.substFvarsLifting.go] at hi
+      simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier] at hi
       split at hi
       · rename_i v hv
         rw [items_replaceMetadata1, items_liftBVars] at hi
@@ -233,8 +237,9 @@ theorem items_substFvarsLifting (e : Expression.Expr) (sm : Map CoreIdent Expres
         rw [hi] at hy; cases hy; exact hv
     | const | op | bvar =>
       intro d i hi
+      simp only [LExpr.substFvarsLifting.go] at hi
       refine .inl ⟨hi, fun y ty' hy => ?_⟩
-      subst hy; simp [LExpr.substFvarsLifting.go, items] at hi
+      subst hy; simp [items] at hi
     | abs _ _ ty b ih =>
       intro d i hi
       simp only [LExpr.substFvarsLifting.go, items, List.mem_append] at hi ⊢
@@ -268,15 +273,19 @@ theorem items_substFvarsFromEnv (env : Lambda.Env CoreLParams) (e : Expression.E
     ∀ i ∈ items (LExpr.substFvarsFromEnv env e),
       i ∈ items e ∨ ∃ x v, env x = some v ∧ i ∈ items v := by
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro i hi
-    simp only [LExpr.substFvarsFromEnv] at hi
+    rw [LExpr.substFvarsFromEnv_read_identifier] at hi
     split at hi
     · rename_i v hv
       rw [items_replaceMetadata1] at hi
       exact .inr ⟨x, v, hv, hi⟩
     · exact .inl hi
-  | const | op | bvar => exact fun i hi => .inl hi
+  | const | op | bvar =>
+    intro i hi
+    simp only [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op,
+      LExpr.substFvarsFromEnv_bvar] at hi
+    exact .inl hi
   | abs _ _ ty b ih =>
     intro i hi
     simp only [LExpr.substFvarsFromEnv, items, List.mem_append] at hi ⊢
@@ -316,12 +325,12 @@ theorem items_applyTypeSubst (S : Subst) (e : Expression.Expr) :
     items (e.applyTypeSubst S) = (items e).map (Item.substTy S) := by
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
   induction e with
-  | op _ o ty => cases ty <;> rfl
-  | fvar _ x ty => cases ty <;> rfl
-  | abs _ _ ty b ih => cases ty <;> simp_all [LExpr.replaceUserProvidedType, items, Item.substTy]
+  | op _ o ty => cases ty <;> simp [items, Item.substTy]
+  | read _ x ty => cases ty <;> simp [items, Item.substTy]
+  | abs _ _ ty b ih => cases ty <;> simp_all [items, Item.substTy]
   | quant _ _ _ ty tr b ih1 ih2 =>
-    cases ty <;> simp_all [LExpr.replaceUserProvidedType, items, Item.substTy]
-  | _ => simp_all [LExpr.replaceUserProvidedType, items, Item.substTy]
+    cases ty <;> simp_all [items, Item.substTy]
+  | _ => simp_all [items, Item.substTy]
 
 /-- The items of an application of `f` to `args` are those of `f` and of the arguments. -/
 theorem items_mkApp (m : ExpressionMetadata) (f : Expression.Expr) (args : List Expression.Expr) :
@@ -342,7 +351,7 @@ theorem items_of_eraseMetadata_eq :
     ∀ {e e' : Expression.Expr}, e.eraseMetadata = e'.eraseMetadata → items e = items e' := by
   intro e
   induction e with
-  | const | op | bvar | fvar =>
+  | const | op | bvar | read =>
     intro e' h
     cases e' <;> simp_all [LExpr.eraseMetadata, LExpr.replaceMetadata, items]
   | abs _ _ _ b ih =>

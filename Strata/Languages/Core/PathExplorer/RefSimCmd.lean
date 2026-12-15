@@ -159,7 +159,7 @@ path when the factory does (`Factory.KeepsAnnGround`). -/
 @[expose] def Factory.KeepsAnnGround (F : Lambda.Factory CoreLParams) : Prop :=
   (∀ (e callee fnbody : Expression.Expr) args fn tySubst,
     F.callOfLFunc e = some (callee, args, fn) → fn.body = some fnbody →
-    LFunc.computeTypeSubst fn callee args = some tySubst → e.AnnGround → OpsConsistent F e →
+    LFuncG.computeTypeSubst fn callee args = some tySubst → e.AnnGround → OpsConsistent F e →
     (LExpr.substFvarsLifting (fnbody.applyTypeSubst tySubst)
       (fn.inputs.keys.zip args)).AnnGround) ∧
   (∀ (e callee e' : Expression.Expr) args fn denotefn m,
@@ -170,13 +170,13 @@ path when the factory does (`Factory.KeepsAnnGround`). -/
     of evaluator soundness (`Factory.EvalSoundWF`), and evaluation keeps ground annotations
     (`Factory.KeepsAnnGround`). -/
 structure ExplorerFactoryOK (F : Lambda.Factory CoreLParams) : Prop where
-  sound : Factory.EvalSoundWF F
+  sound : Lambda.FactoryG.EvalSoundWF F
   ground : Factory.KeepsAnnGround F
 
 /-- A factory meeting `ExplorerFactoryOK` is well formed. -/
 private theorem ExplorerFactoryOK.wf {F : Lambda.Factory CoreLParams} (h : ExplorerFactoryOK F) :
     FactoryWF F :=
-  (show Factory.EvalSoundWFS F from h.sound).wf.choose_spec.factoryWF
+  (show Lambda.FactoryG.EvalSoundWFS F from h.sound).wf.choose_spec.factoryWF
 
 /-- Every term the store `σ` holds has ground annotations. -/
 @[expose] def StoreAnnGround (σ : RStore Expression) : Prop :=
@@ -229,7 +229,7 @@ private theorem symEval_annGround {cfg : ExploreCfg} {F : Lambda.Factory CoreLPa
     (hσ : StoreAnnGround σ) (hσops : ∀ x u, σ x = some u → OpsConsistent F u)
     (he : e.AnnGround) (hops : OpsConsistent F e)
     (hsym : symEval cfg F σ e = some t) : t.AnnGround := by
-  have hFS : Factory.EvalSoundWFS F := hF.sound
+  have hFS : Lambda.FactoryG.EvalSoundWFS F := hF.sound
   have ht : t = (LExpr.eval cfg.simpFuel F σ e).fst := by
     unfold symEval at hsym
     split at hsym
@@ -259,15 +259,17 @@ private theorem freeVars_of_annotated {Γ : Map CoreIdent LMonoTy} :
       ∃ s, ty = some s ∧ ∀ s', Map.find? Γ x = some s' → s = s' := by
   intro e
   induction e with
-  | fvar m y ty =>
+  | read m y ty =>
     intro h x ty' hx
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+      List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+      List.append_nil, List.mem_singleton, Prod.mk.injEq] at hx
     obtain ⟨rfl, rfl⟩ := hx
     cases ty' with
     | none => exact h.elim
     | some s => exact ⟨s, rfl, h⟩
-  | const | op | bvar => intro _ x ty hx; simp [LExpr.freeVars] at hx
-  | abs _ _ _ _ ih => intro h x ty hx; exact ih h x ty hx
+  | const | op | bvar => intro _ x ty hx; simp at hx
+  | abs _ _ _ _ ih => intro h x ty hx; exact ih h x ty (by simpa using hx)
   | app _ _ _ ih1 ih2 =>
     intro h x ty hx
     simp only [LExpr.freeVars, List.mem_append] at hx
@@ -323,21 +325,21 @@ private theorem annotated_of_freeVars {Γ : Map CoreIdent LMonoTy} :
       ∃ s, ty = some s ∧ ∀ s', Map.find? Γ x = some s' → s = s') → fvars_annotated_by Γ e := by
   intro e
   induction e with
-  | fvar m y ty =>
+  | read m y ty =>
     intro h
-    obtain ⟨s, rfl, hs⟩ := h y ty (by simp [LExpr.freeVars])
+    obtain ⟨s, rfl, hs⟩ := h y ty (by simp)
     exact hs
   | const | op | bvar => intro _; trivial
-  | abs _ _ _ _ ih => exact fun h => ih h
+  | abs _ _ _ _ ih => exact fun h => ih fun x ty hx => h x ty (by simpa using hx)
   | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
     intro h
-    exact ⟨ih1 fun x ty hx => h x ty (by simp [LExpr.freeVars, hx]),
-      ih2 fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])⟩
+    exact ⟨ih1 fun x ty hx => h x ty (by simp [hx]),
+      ih2 fun x ty hx => h x ty (by simp [hx])⟩
   | ite _ _ _ _ ih1 ih2 ih3 =>
     intro h
-    exact ⟨ih1 fun x ty hx => h x ty (by simp [LExpr.freeVars, hx]),
-      ih2 fun x ty hx => h x ty (by simp [LExpr.freeVars, hx]),
-      ih3 fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])⟩
+    exact ⟨ih1 fun x ty hx => h x ty (by simp [hx]),
+      ih2 fun x ty hx => h x ty (by simp [hx]),
+      ih3 fun x ty hx => h x ty (by simp [hx])⟩
 
 /-- Under a well-formed factory, a variable of `symEval`'s result for an expression without
     symbols, on a store below the counter `n` (`StoreBelow`) each of whose terms has a value
@@ -374,12 +376,12 @@ private theorem symEval_vars {M : ModeledFactory CoreLParams} {cfg : ExploreCfg}
     well formed for it, keeps a well-typed, consistently annotated term annotated by the store's
     type map. -/
 private theorem eval_annotated {F : Lambda.Factory CoreLParams} {σ : RStore Expression}
-    {e : Expression.Expr} {τ : LMonoTy} (n : Nat) (hF : Factory.EvalSoundWF F)
+    {e : Expression.Expr} {τ : LMonoTy} (n : Nat) (hF : Lambda.FactoryG.EvalSoundWF F)
     (hEnvWF : Lambda.Env.StepWF F σ) (h₁ : LExpr.HasTypeA [] e τ) (hOps : OpsConsistent F e)
     (hA : fvars_annotated_by hEnvWF.typed.tyMap e) :
     ∀ x ty, (x, ty) ∈ (LExpr.eval n F σ e).fst.freeVars →
       ∃ s, ty = some s ∧ ∀ s', Map.find? hEnvWF.typed.tyMap x = some s' → s = s' := by
-  have hFS : Factory.EvalSoundWFS F := hF
+  have hFS : Lambda.FactoryG.EvalSoundWFS F := hF
   obtain ⟨e', hsteps, herase⟩ := eval_StepStar F σ e _ n hFS.wf.choose_spec.factoryWF rfl
   obtain ⟨-, -, hA'⟩ := StepStar.type_preservedOn hsteps h₁ hEnvWF (hFS.step _) hOps hA
   intro x ty hx
@@ -446,7 +448,7 @@ private theorem symEval_tracks {M : ModeledFactory CoreLParams} {cfg : ExploreCf
     (hg : τ.IsGround) (hsym : symEval cfg M.factory σs e = some t) :
     t.denoteEval M V = e.denoteEval M σc := by
   letI := M.model.allInhabited
-  have hFS : Factory.EvalSoundWFS M.factory := hF.sound
+  have hFS : Lambda.FactoryG.EvalSoundWFS M.factory := hF.sound
   have hnsym : ∀ x ty, (x, ty) ∈ e.freeVars → isSymName cfg.pre x = false := fun x ty hx => by
     have := List.all_eq_true.mp hns _ hx
     simpa using this
@@ -632,7 +634,7 @@ private theorem not_denTrue_of_refutes {M : ModeledFactory CoreLParams} {V : Val
 /-- Each definition's symbol is a free variable annotated with the sort of the value the model
     `V` binds it to. -/
 @[expose] def DefsWF (V : ValStore CoreLParams) (defs : List Def) : Prop :=
-  ∀ d ∈ defs, ∃ m y s, d.sym = .fvar m y (some s) ∧ ∃ w, V y = some w ∧ w.sort.toMonoTy = s
+  ∀ d ∈ defs, ∃ m y s, d.sym = .read m y (some s) ∧ ∃ w, V y = some w ∧ w.sort.toMonoTy = s
 
 /-- Every free-variable occurrence of `e` is annotated, with the sort of the value the model `V`
     binds the variable to. -/
@@ -651,7 +653,7 @@ private theorem SortedIn.agree {pre : String} {n : Nat} {V V' : ValStore CoreLPa
 private theorem SortedIn.negate {V : ValStore CoreLParams} {g : Expression.Expr}
     (hs : SortedIn V g) : SortedIn V (negate g) := fun x ty hx => by
   have : LExpr.freeVars (SymExec.negate g) = LExpr.freeVars g := by
-    unfold SymExec.negate; simp [LExpr.freeVars]
+    unfold SymExec.negate; simp [Core.false, Core.true, LExpr.boolConst]
   rw [this] at hx
   exact hs x ty hx
 
@@ -666,25 +668,27 @@ private theorem Replaced.sortedIn {V : ValStore CoreLParams} {defs : List Def}
     simp only at hs
     rw [hs]
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+      List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+      List.append_nil, List.mem_singleton, Prod.mk.injEq] at hx
     obtain ⟨rfl, rfl⟩ := hx
     exact ⟨s, w, rfl, hVy, hsort⟩
   | _, _, .app hf ha, h => fun x ty hx => by
     simp only [LExpr.freeVars, List.mem_append] at hx
     rcases hx with hx | hx
-    · exact Replaced.sortedIn hwf hf (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx
-    · exact Replaced.sortedIn hwf ha (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx
+    · exact Replaced.sortedIn hwf hf (fun x ty hx => h x ty (by simp [hx])) x ty hx
+    · exact Replaced.sortedIn hwf ha (fun x ty hx => h x ty (by simp [hx])) x ty hx
   | _, _, .ite hc ht hf, h => fun x ty hx => by
     simp only [LExpr.freeVars, List.mem_append] at hx
     rcases hx with (hx | hx) | hx
-    · exact Replaced.sortedIn hwf hc (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx
-    · exact Replaced.sortedIn hwf ht (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx
-    · exact Replaced.sortedIn hwf hf (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx
+    · exact Replaced.sortedIn hwf hc (fun x ty hx => h x ty (by simp [hx])) x ty hx
+    · exact Replaced.sortedIn hwf ht (fun x ty hx => h x ty (by simp [hx])) x ty hx
+    · exact Replaced.sortedIn hwf hf (fun x ty hx => h x ty (by simp [hx])) x ty hx
   | _, _, .eq hx hy, h => fun x ty hx' => by
     simp only [LExpr.freeVars, List.mem_append] at hx'
     rcases hx' with hx' | hx'
-    · exact Replaced.sortedIn hwf hx (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx'
-    · exact Replaced.sortedIn hwf hy (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])) x ty hx'
+    · exact Replaced.sortedIn hwf hx (fun x ty hx => h x ty (by simp [hx])) x ty hx'
+    · exact Replaced.sortedIn hwf hy (fun x ty hx => h x ty (by simp [hx])) x ty hx'
 
 /-- The data of the path state `st` is well sorted under the model `V`: each definition's
     symbol is a free variable annotated with the sort of its value under `V` (`DefsWF`), and each
@@ -882,8 +886,8 @@ private theorem opsConsistent_of_erase {F : Lambda.Factory CoreLParams} :
     simp only [LExpr.op.injEq, true_and] at h
     obtain ⟨rfl, rfl⟩ := h
     unfold OpsConsistent at ha ⊢
-    simpa [LFunc.opTypeSubst] using ha
-  | const | bvar | fvar =>
+    simpa [LFuncG.opTypeSubst] using ha
+  | const | bvar | read =>
     intro b h _
     cases b <;> simp_all [LExpr.eraseMetadata, LExpr.replaceMetadata, OpsConsistent]
   | app m f x ih1 ih2 =>
@@ -926,12 +930,12 @@ private theorem annotated_insert_of_not_mem {Γ : Map CoreIdent LMonoTy} {x : Co
     well formed for evaluation, keeps a term of type `τ` with consistent operator annotations and
     annotated by the store's type map: the result has the same three properties. -/
 private theorem eval_wf {F : Lambda.Factory CoreLParams} {σ : RStore Expression}
-    {e : Expression.Expr} {τ : LMonoTy} (n : Nat) (hF : Factory.EvalSoundWF F)
+    {e : Expression.Expr} {τ : LMonoTy} (n : Nat) (hF : Lambda.FactoryG.EvalSoundWF F)
     (hEnvWF : Lambda.Env.StepWF F σ) (h₁ : LExpr.HasTypeA [] e τ) (hOps : OpsConsistent F e)
     (hA : fvars_annotated_by hEnvWF.typed.tyMap e) :
     LExpr.HasTypeA [] (LExpr.eval n F σ e).fst τ ∧ OpsConsistent F (LExpr.eval n F σ e).fst ∧
       fvars_annotated_by hEnvWF.typed.tyMap (LExpr.eval n F σ e).fst := by
-  have hFS : Factory.EvalSoundWFS F := hF
+  have hFS : Lambda.FactoryG.EvalSoundWFS F := hF
   obtain ⟨e', hsteps, herase⟩ := eval_StepStar F σ e _ n hFS.wf.choose_spec.factoryWF rfl
   obtain ⟨hty', hops', -⟩ := StepStar.type_preservedOn hsteps h₁ hEnvWF (hFS.step _) hOps hA
   refine ⟨?_, opsConsistent_of_erase herase hops',
@@ -1026,7 +1030,7 @@ private theorem storeTypedV_update {M : ModeledFactory CoreLParams} {cfg : Explo
     StoreTypedV M cfg.pre V (RStore.update σ x t) := by
   obtain ⟨hb, hd, ⟨hEnvWF, hΓ⟩, hag⟩ := hσ
   obtain ⟨-, hOps, hann, hdc, τ, h₁, hg⟩ := he
-  have hFS : Factory.EvalSoundWFS M.factory := hF.sound
+  have hFS : Lambda.FactoryG.EvalSoundWFS M.factory := hF.sound
   have hA := annotated_of_storeTyped hEnvWF hΓ hns hann hdc
   have ht : t = (LExpr.eval cfg.simpFuel M.factory σ e).fst := by
     unfold symEval at hsym
@@ -1200,8 +1204,10 @@ private theorem storeTypedV_havoc {M : ModeledFactory CoreLParams} {pre : String
         (symIdent pre k name) = some mty := by
       rw [Map.find?_insert_ne _ _ _ _ (Ne.symm hxs), Map.find?_insert_self]
     exact Option.some.inj (this.symm.trans hty')
-  refine ⟨stepWF_update h1 x (mkSym pre k mty name) mty (by rw [mkSym_eq]; exact .fvar)
-    (by rw [mkSym_eq]; rfl) (by rw [mkSym_eq]; trivial) hannT fun y u hy _ hxu => ?_,
+  refine ⟨stepWF_update h1 x (mkSym pre k mty name) mty (by
+      rw [mkSym_eq]
+      exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc))
+    (by rw [mkSym_eq]; simp [LExpr.lcAt]) (by rw [mkSym_eq]; trivial) hannT fun y u hy _ hxu => ?_,
     fun y w' hy => ?_⟩
   · have := (symBelow_of_getVars (hb y u hy).2 hxu).isSymName
     rw [hx] at this; cases this
@@ -1272,7 +1278,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
   | some t =>
     refine ⟨_, ?_, Or.inl ⟨Obl.mk kind l st.pc t md st.defs st.choices st.merged
       (if !c.recordVarsAt then [] else st.types.keys.filterMap fun x => match env.store.get x with
-        | some (.fvar _ s _) => if isSymName c.pre s then some (x, s) else none
+        | some (.read _ s _) => if isSymName c.pre s then some (x, s) else none
         | _ => none), rfl, rfl, rfl,
       rfl, rfl, rfl, ?_, ?_⟩⟩
     · cases kind <;>
@@ -1360,7 +1366,7 @@ private theorem assign_tracks {M : ModeledFactory CoreLParams} {cfg : ExploreCfg
     StoreOK M cfg.pre n V (RStore.update σ x t) ∧
       absStoreV M V (RStore.update σ x t) =
         fun y => if y = x then some v else absStoreV M V σ y := by
-  have hFS : Factory.EvalSoundWFS M.factory := hF.sound
+  have hFS : Lambda.FactoryG.EvalSoundWFS M.factory := hF.sound
   have htv : t.denoteEval M V = some v := (symEval_tracks_ok hF hσ hns he hsym).trans hev
   have htb : SymsBelow cfg.pre n t :=
     symEval_symsBelow hFS.wf.choose_spec.factoryWF hσ.1 hns hsym
@@ -1407,7 +1413,9 @@ private theorem havoc_tracks {M : ModeledFactory CoreLParams} {pre : String} {n 
   have hsymb : SymsBelow pre (k + 1) (mkSym pre k mty name) := by
     rw [mkSym_eq]
     intro p hp
-    simp only [LExpr.freeVars, List.mem_singleton] at hp
+    simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+      List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+      List.append_nil, List.mem_singleton] at hp
     subst hp
     exact ⟨k, by omega, name, rfl⟩
   refine ⟨⟨fun y u hy => ?_, fun y u hy => ?_, storeTypedV_havoc hσ hk hx hvtc hvs,
@@ -1491,20 +1499,22 @@ private theorem nameAssign_tracks {M : ModeledFactory CoreLParams} {c : ExploreC
     have hfresh : ∀ z u, σ z = some u → z ≠ x → x ∉ LExpr.LExpr.getVars u := fun z u hz _ hxu => by
       have := (symBelow_of_getVars (hbel z u hz).2 hxu).isSymName
       rw [hxs] at this; cases this
-    have hann : fvars_annotated_by (hEnvWF.typed.tyMap.insert x s) (LExpr.fvar m y (some s)) := by
+    have hann : fvars_annotated_by (hEnvWF.typed.tyMap.insert x s) (LExpr.read m y (some s)) := by
       intro ty' hty'
       rw [Map.find?_insert_ne _ _ _ _ hyx] at hty'
       have := hΓ y w' (by simp [mixStore, hyb.isSymName, hVy])
       rw [this] at hty'
       exact hsort.symm.trans (Option.some.inj hty')
-    have habs : absStoreV M V (RStore.update σ x (LExpr.fvar m y (some s))) = absStoreV M V σ := by
+    have habs : absStoreV M V (RStore.update σ x (LExpr.read m y (some s))) = absStoreV M V σ := by
       funext z; by_cases hzx : z = x
       · subst hzx
         simp only [absStoreV, RStore.update, ↓reduceIte, Option.bind_some, hxt]
         rw [hw2, hw]
       · simp [absStoreV, RStore.update, hzx]
     refine ⟨_, V, rfl, fun _ _ => rfl, hV, ⟨fun z u hz => ?_, fun z u hz => ?_,
-      ⟨stepWF_update hEnvWF x _ s .fvar rfl trivial hann hfresh, fun z w2 hz => ?_⟩,
+      ⟨stepWF_update hEnvWF x _ s
+        (.read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc))
+        (by simp [LExpr.lcAt]) trivial hann hfresh, fun z w2 hz => ?_⟩,
       storeAnnGround_update hag trivial⟩, habs,
       hpc, hdefs, hwf, Nat.le_refl _, rfl, rfl, rfl⟩
     · by_cases hzx : z = x
@@ -1512,7 +1522,9 @@ private theorem nameAssign_tracks {M : ModeledFactory CoreLParams} {c : ExploreC
         simp only [RStore.update, ↓reduceIte, Option.some.injEq] at hz
         subst hz
         refine ⟨hxs, fun p hp => ?_⟩
-        simp only [LExpr.freeVars, List.mem_singleton] at hp
+        simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+          List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+          List.append_nil, List.mem_singleton] at hp
         subst hp; exact hyb
       · simp only [RStore.update, hzx, ↓reduceIte] at hz; exact hbel z u hz
     · by_cases hzx : z = x
@@ -1952,7 +1964,9 @@ private theorem defsWF_sortedIn {V : ValStore CoreLParams} {defs : List Def} (hw
   obtain ⟨m, y, s, hsym, w, hVy, hsort⟩ := hwf d hd
   rw [hsym]
   intro x ty hx
-  simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+  simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+      List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+      List.append_nil, List.mem_singleton, Prod.mk.injEq] at hx
   obtain ⟨rfl, rfl⟩ := hx
   exact ⟨s, w, rfl, hVy, hsort⟩
 

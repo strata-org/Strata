@@ -45,7 +45,7 @@ private def lamFn : Lambda.LFunc Core.CoreLParams :=
 /-- One line of `label verdict` for every obligation of `p`, verified with the default
     `--vcgen wp` and the caller's functions `moreFns`. -/
 private def printVerdicts (p : StrataDDM.SourcedProgram)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) : IO Unit := do
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) : IO Unit := do
   let rs ← Strata.Core.verify p (options := Core.VerifyOptions.quiet) (moreFns := moreFns)
   let vs := rs.toList.map fun r =>
     let v := if r.isSuccess then "proved" else if r.isFailure then "failed" else "unknown"
@@ -54,14 +54,14 @@ private def printVerdicts (p : StrataDDM.SourcedProgram)
 
 /-- info: same proved, bad unknown -/
 #guard_msgs in
-#eval printVerdicts lamPgm (Lambda.Factory.ofArray #[lamFn])
+#eval printVerdicts lamPgm (Lambda.FactoryG.ofArray #[lamFn])
 
 /- The functions of the program after lambda lifting, run through the default `--vcgen wp`
    phases with the caller's function `lamFn`: the lifted function is not named `$__lam_0`. -/
 /-- info: [gi, $__lam_1] -/
 #guard_msgs in
 #eval show IO Unit from do
-  let moreFns := Lambda.Factory.ofArray #[lamFn]
+  let moreFns := Lambda.FactoryG.ofArray #[lamFn]
   let .ok F₀ := Core.Factory.addFactory moreFns | throw (IO.userError "addFactory")
   let .ok q₀ := Strata.strataProgramToCore lamPgm.program | throw (IO.userError "translate")
   let mut s : Core.Transform.CoreTransformState :=
@@ -107,14 +107,14 @@ Result obtained during evaluation.
 ilen_terminates_0 proved, ilen_body_calls_MyList..tl_0 proved, len proved, bad failed
 -/
 #guard_msgs in
-#eval printVerdicts rankPgm (Lambda.Factory.ofArray #[rankFn])
+#eval printVerdicts rankPgm (Lambda.FactoryG.ofArray #[rankFn])
 
 /- The functions of the program after termination checking, with the caller's function
    `rankFn`: the rank function of `MyList` is not named `MyList..adtRank`. -/
 /-- info: [MyList..adtRank_1, ilen] -/
 #guard_msgs in
 #eval show IO Unit from do
-  let moreFns := Lambda.Factory.ofArray #[rankFn]
+  let moreFns := Lambda.FactoryG.ofArray #[rankFn]
   let .ok F₀ := Core.Factory.addFactory moreFns | throw (IO.userError "addFactory")
   let .ok q₀ := Strata.strataProgramToCore rankPgm.program | throw (IO.userError "translate")
   let mut s : Core.Transform.CoreTransformState :=

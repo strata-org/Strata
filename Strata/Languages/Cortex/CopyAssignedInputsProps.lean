@@ -60,57 +60,141 @@ theorem ne_copyName {x y : Core.Expression.Ident} (h : copyPrefix.isPrefixOf y.n
 
 /-! ## The renaming with no names -/
 
+mutual
+/-- Substituting no variable leaves an expression unchanged. -/
+private theorem substFvarsBy_none : ∀ e : Expr,
+    LExpr.substFvarsBy (I := Unit) e (fun _ => none) = e
+  | .const _ _ | .op _ _ _ | .bvar _ _ => by simp
+  | .read m l ty => substFvarsBy_none_read m ty l
+  | .abs _ _ _ e => by simp [substFvarsBy_none e]
+  | .quant _ _ _ _ tr e => by simp [substFvarsBy_none tr, substFvarsBy_none e]
+  | .app _ f e => by simp [substFvarsBy_none f, substFvarsBy_none e]
+  | .ite _ c t e => by simp [substFvarsBy_none c, substFvarsBy_none t, substFvarsBy_none e]
+  | .eq _ a b => by simp [substFvarsBy_none a, substFvarsBy_none b]
+/-- Substituting no variable leaves a read unchanged. -/
+private theorem substFvarsBy_none_read (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, LExpr.substFvarsBy (I := Unit) (.read m l ty : Expr) (fun _ => none) =
+      .read m l ty
+  | .var _ => by simp [LocShape.toVar?, Location.toVar?]
+  | .field r _ => by
+    simp [LocShape.toVar?, Location.toVar?, LocShape.mapChildren, Location.mapExprs,
+      substFvarsBy_none r]
+  | .elem a i => by
+    simp [LocShape.toVar?, Location.toVar?, LocShape.mapChildren, Location.mapExprs,
+      substFvarsBy_none a, substFvarsBy_none i]
+end
+
 /-- Renaming no name leaves an expression unchanged. -/
 theorem renameExpr_nil (e : Expr) : renameExpr [] e = e := by
-  unfold renameExpr
-  induction e <;> simp_all [LExpr.substFvarsBy]
+  simpa [renameExpr] using substFvarsBy_none e
 
-/-- Renaming no name leaves a variable unchanged. -/
 theorem renameVar_nil (x : Core.Expression.Ident) : renameVar [] x = x := by
   simp [renameVar]
 
 /-- Renaming no name leaves a command unchanged. -/
 theorem renameCmd_nil (c : IRCmd) : renameCmd [] c = c := by
-  have hm : ∀ e : ExprOrNondet Core.Expression, mapExprOrNondet (renameExpr []) e = e := by
+  have hm : ∀ e : ExprOrNondet CortexExpression, mapExprOrNondet (renameExpr []) e = e := by
     intro e; cases e <;> simp [mapExprOrNondet, renameExpr_nil]
   have hl : ∀ l : List Core.Expression.Ident, l.map (renameVar []) = l := by
     intro l; rw [show renameVar [] = id from funext renameVar_nil, List.map_id]
   have he : ∀ l : List Expr, l.map (renameExpr []) = l := by
     intro l; rw [show renameExpr [] = id from funext renameExpr_nil, List.map_id]
   cases c with
-  | cmd c => cases c <;> simp [renameCmd, renameBaseCmd, renameVar_nil, renameExpr_nil, hm]
+  | cmd c =>
+    have hloc : ∀ l, renameLoc [] l = l := fun l => by
+      cases l <;> simp [renameLoc, renameVar_nil, renameExpr_nil]
+    cases c <;> simp [renameCmd, renameBaseCmd, renameVar_nil, renameExpr_nil, hm, hloc]
   | new x t is md => simp [renameCmd, renameVar_nil, renameExpr_nil]
   | «opaque» x t g ks md => simp [renameCmd, renameVar_nil, renameExpr_nil]
   | _ => simp only [renameCmd, renameVar_nil, renameExpr_nil, hl, he]
 
 /-- Renaming no name leaves a transfer unchanged. -/
-theorem renameTransfer_nil (tr : TransferCmd Label Core.Expression) :
+theorem renameTransfer_nil (tr : TransferCmd Label CortexExpression) :
     renameTransfer [] tr = tr := by
   cases tr <;> simp [renameTransfer, renameExpr_nil]
 
 /-! ## Evaluation of a renamed expression -/
 
-/-- The renaming of `xs` as a substitution. -/
-@[expose] def renameLook (xs : List String) (x : Core.Expression.Ident) : Option Expr :=
-  if xs.contains x.name then some (.fvar Core.coreLoc (copyName x) none) else none
+/-- The renaming of `xs` as a substitution of the erasure. -/
+@[expose] def renameLook (xs : List String) (x : Core.Expression.Ident) : Option CExpr :=
+  if xs.contains x.name then some (.read Core.coreLoc (copyName x) none) else none
 
-/-- The erasure of a renamed expression is the renamed erasure. -/
-theorem eraseExpr_renameExpr (Γ : UnorderedProgram) (xs : List String) (e : Expr) :
-    eraseExpr Γ (renameExpr xs e) = (eraseExpr Γ e).substFvarsBy (renameLook xs) := by
-  unfold eraseExpr renameExpr renameLook
-  induction e with
-  | fvar m x ty =>
+mutual
+/-- The erasure of a renamed expression is the renamed erasure, for names `xs` without the heap
+variable, which the erasure of a read of a field or an element reads. -/
+theorem eraseExpr_renameExpr (Γ : UnorderedProgram) {xs : List String}
+    (hh : heapIdent.name ∉ xs) : ∀ e : Expr,
+    eraseExpr Γ (renameExpr xs e) = (eraseExpr Γ e).substFvarsBy (renameLook xs)
+  | .const _ _ | .op _ _ _ | .bvar _ _ => by simp [renameExpr, eraseExpr, LocExpr.lower]
+  | .read m l ty => eraseExpr_renameExpr_read Γ hh m ty l
+  | .abs _ _ _ e => by
+    have ih := eraseExpr_renameExpr Γ hh e
+    simp [renameExpr, eraseExpr] at ih ⊢
+    simp [LocExpr.lower, ih]
+  | .quant _ _ _ _ tr e => by
+    have ih₁ := eraseExpr_renameExpr Γ hh tr
+    have ih₂ := eraseExpr_renameExpr Γ hh e
+    simp [renameExpr, eraseExpr] at ih₁ ih₂ ⊢
+    simp [LocExpr.lower, ih₁, ih₂]
+  | .app _ f e => by
+    have ih₁ := eraseExpr_renameExpr Γ hh f
+    have ih₂ := eraseExpr_renameExpr Γ hh e
+    simp [renameExpr, eraseExpr] at ih₁ ih₂ ⊢
+    simp [LocExpr.lower, ih₁, ih₂]
+  | .ite _ c t e => by
+    have ih₁ := eraseExpr_renameExpr Γ hh c
+    have ih₂ := eraseExpr_renameExpr Γ hh t
+    have ih₃ := eraseExpr_renameExpr Γ hh e
+    simp [renameExpr, eraseExpr] at ih₁ ih₂ ih₃ ⊢
+    simp [LocExpr.lower, ih₁, ih₂, ih₃]
+  | .eq _ a b => by
+    have ih₁ := eraseExpr_renameExpr Γ hh a
+    have ih₂ := eraseExpr_renameExpr Γ hh b
+    simp [renameExpr, eraseExpr] at ih₁ ih₂ ⊢
+    simp [LocExpr.lower, ih₁, ih₂]
+/-- The erasure of a renamed read is the renamed erasure. -/
+theorem eraseExpr_renameExpr_read (Γ : UnorderedProgram) {xs : List String}
+    (hh : heapIdent.name ∉ xs) (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, eraseExpr Γ (renameExpr xs (.read m l ty)) =
+      (eraseExpr Γ (.read m l ty)).substFvarsBy (renameLook xs)
+  | .var x => by
     by_cases hc : x.name ∈ xs <;>
-      simp [hc, LExpr.substFvarsBy, LExpr.replaceUserProvidedType, LExpr.replaceMetadata1]
-  | _ => simp_all [LExpr.substFvarsBy, LExpr.replaceUserProvidedType]
+      simp [renameExpr, eraseExpr, renameLook, hc, LocExpr.lower, Location.lower,
+        LocShape.toVar?, Location.toVar?, LExpr.replaceMetadata1]
+  | .field r f => by
+    have ih := eraseExpr_renameExpr Γ hh r
+    have hl : renameLook xs heapIdent = none := by simp [renameLook, hh]
+    simp only [eraseExpr, renameExpr, List.contains_eq_mem, decide_eq_true_eq, LExpr.substFvarsBy_read,
+      Location.children_field] at ih ⊢
+    cases hf : Γ.findField? f
+    · simp [LocExpr.lower, Location.lower, hf, LocShape.toVar?, Location.toVar?,
+        LocShape.mapChildren, Location.mapExprs, ih, unsupportedRead, unsupportedTerm, hl]
+    · simp only [LocShape.toVar?, Location.toVar?, LocShape.mapChildren, Location.mapExprs,
+        LocExpr.lower, Location.lower, hf, readT, apiCall, LExpr.mkApp, List.foldr_cons,
+        List.foldr_nil, ih, fieldConst, LExpr.substFvarsBy_app, LExpr.substFvarsBy_op,
+        LExpr.substFvarsBy_read, hl]
+  | .elem a i => by
+    have iha := eraseExpr_renameExpr Γ hh a
+    have ihi := eraseExpr_renameExpr Γ hh i
+    have hl : renameLook xs heapIdent = none := by simp [renameLook, hh]
+    simp [renameExpr, eraseExpr] at iha ihi ⊢
+    simp [LocExpr.lower, Location.lower, LocShape.toVar?, Location.toVar?, LocShape.mapChildren,
+      Location.mapExprs, iha, ihi, unsupportedRead, unsupportedTerm, hl]
+end
 
-/-- The free variables of an erased expression are those of the expression. -/
-theorem getFvars_eraseExpr (Γ : UnorderedProgram) (e : Expr) :
-    HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e) =
-      HasFvars.getFvars (P := Core.Expression) e := by
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, eraseExpr,
-    LExpr.freeVars_replaceUserProvidedType, List.map_map]
-  rfl
+/-- The free variables of an erased expression are those its erasure reads (`LocExpr.hfvs`):
+those of the expression, and the heap variable for a read of a field or an element. -/
+theorem getFvars_eraseExpr (Γ : UnorderedProgram) (e : Expr) (x : Core.Expression.Ident) :
+    x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e) ↔ x ∈ LocExpr.hfvs e := by
+  simp only [HasFvars.getFvars]
+  rw [getVars_eq_freeVars_idents]
+  constructor
+  · intro hx
+    obtain ⟨⟨y, t⟩, hy, rfl⟩ := List.mem_map.1 hx
+    exact HeapExplicit.LocExpr.freeVars_lower Γ e y t hy
+  · intro hx
+    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx
+    exact List.mem_map.2 ⟨_, ht, rfl⟩
 
 /-- A store `σ'` holds the copies of the names `xs` of the store `σ`: every name without the
 prefix of the copies that is not in `xs` has its value in `σ`, and the copy of a name in `xs`
@@ -120,19 +204,23 @@ has that name's value in `σ`. -/
     ∀ x : Core.Expression.Ident, x.name ∈ xs → σ' (copyName x) = σ x
 
 /-- **A renamed expression evaluates as the original.** In a store that holds the copies of the
-names `xs` (`Holds`), an expression whose free variables have no prefix of the copies, renamed,
-has the value the original has. -/
+names `xs` (`Holds`), without the heap variable, an expression whose free variables have no
+prefix of the copies, renamed, has the value the original has. -/
 theorem eval_renameExpr {Γ : UnorderedProgram} {f : Fac} {xs : List String} {σ σ' : Store}
-    (hσ : Holds xs σ σ') {e : Expr}
-    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, copyPrefix.isPrefixOf x.name = false) :
+    (hσ : Holds xs σ σ') (hh : heapIdent.name ∉ xs) {e : Expr}
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e,
+      copyPrefix.isPrefixOf x.name = false) :
     Core.Expression.eval f σ' (eraseExpr Γ (renameExpr xs e)) =
       Core.Expression.eval f σ (eraseExpr Γ e) := by
-  rw [eraseExpr_renameExpr]
+  rw [eraseExpr_renameExpr Γ hh]
   have hfv : ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars →
-      copyPrefix.isPrefixOf x.name = false := fun x ty hx => he x (by
-    rw [← getFvars_eraseExpr Γ]
-    simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
-    exact List.mem_map.2 ⟨_, hx, rfl⟩)
+      copyPrefix.isPrefixOf x.name = false := fun x ty hx => by
+    rcases LocExpr.hfvs_sub e x (HeapExplicit.LocExpr.freeVars_lower Γ e x ty hx) with h | rfl
+    · exact he x h
+    · refine Bool.eq_false_iff.2 fun h => ?_
+      unfold String.isPrefixOf at h
+      rw [String.startsWith_string_iff] at h
+      simp [copyPrefix, heapIdent] at h
   by_cases hd : ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars → xs.contains x.name →
       ∃ v, σ x = some v ∧ v.tc = f.model.tcInterp
   · refine LExpr.denoteEval_substFvarsBy_of_denoteEval _ _ (fun x ty r hx hl => ?_)
@@ -153,13 +241,13 @@ theorem eval_renameExpr {Γ : UnorderedProgram} {f : Fac} {xs : List String} {σ
         exact hσ.1 x (hfv x ty hx) (by simpa using hc)
   · simp only [Classical.not_forall, not_exists, not_and] at hd
     obtain ⟨x, ty, hx, hc, hn⟩ := hd
-    have hnone : ∀ (σ₁ : Store) (e₁ : Expr), (σ₁ x = σ x) →
+    have hnone : ∀ (σ₁ : Store) (e₁ : CExpr), (σ₁ x = σ x) →
         x ∈ LExpr.LExpr.getVars e₁ → Core.Expression.eval f σ₁ e₁ = none := by
       intro σ₁ e₁ hx₁ hm
       refine Option.eq_none_iff_forall_ne_some.2 fun w hw => ?_
       obtain ⟨u, hu, htc⟩ := LExpr.denoteEval_defines hw x hm
       exact hn u (hx₁ ▸ hu) htc
-    have hnone' : ∀ (e₁ : Expr), copyName x ∈ LExpr.LExpr.getVars e₁ →
+    have hnone' : ∀ (e₁ : CExpr), copyName x ∈ LExpr.LExpr.getVars e₁ →
         Core.Expression.eval f σ' e₁ = none := by
       intro e₁ hm
       refine Option.eq_none_iff_forall_ne_some.2 fun w hw => ?_
@@ -169,16 +257,16 @@ theorem eval_renameExpr {Γ : UnorderedProgram} {f : Fac} {xs : List String} {σ
     refine hnone' _ ?_
     rw [getVars_eq_freeVars_idents]
     refine List.mem_map.2 ⟨(copyName x, none), ?_, rfl⟩
-    refine (LExpr.mem_freeVars_substFvarsBy_of hx).2 (.fvar Core.coreLoc (copyName x) none) ?_ _ ?_
+    refine (LExpr.mem_freeVars_substFvarsBy_of hx).2 (.read Core.coreLoc (copyName x) none) ?_ _ ?_
     · simpa [renameLook] using hc
-    · simp [LExpr.freeVars]
+    · simp
 
 /-! ## Commands as a context without constrained types runs them -/
 
 /-- A command as the relation runs it in a context without constrained types: a cast as the
 assignment of its value, every other command as itself. -/
 @[expose] def chk : IRCmd → IRCmd
-  | .cast x _ e _ md => .cmd (.set x (.det e) md)
+  | .cast x _ e _ md => .cmd (.set (.var x) (.det e) md)
   | c => c
 
 /-- No type of a context without constrained types is constrained. -/
@@ -199,7 +287,7 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
     · cases h1
   have hpc : ∀ (lhs : List Core.Expression.Ident) q md, callPostChecks Γ [] lhs q md = [] := by
     intro lhs q md
-    have key : ∀ (g : Option String × Core.Expression.Ident → List (Cmd Core.Expression)),
+    have key : ∀ (g : Option String × Core.Expression.Ident → List (Cmd CortexExpression)),
         (∀ x, g (none, x) = []) → ((procConstrained Γ q).2.zip lhs).flatMap g = [] :=
       fun g hg => List.flatMap_eq_nil_iff.2 fun ⟨t?, x⟩ hm =>
         (hz q t? (List.of_mem_zip hm).1) ▸ hg x
@@ -227,10 +315,14 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
     simp [pred, semConstrained, h, atomsFuel, conjoin]
   cases c with
   | cmd c =>
-    cases c with
-    | init x t e md => cases e <;> rfl
-    | set x e md => cases e <;> rfl
-    | _ => rfl
+    suffices ∀ cb, cb = IRCmd.cmd c → checkedCmd Γ [] cb = [chk cb] from this _ rfl
+    intro cb hcb
+    unfold checkedCmd
+    split <;> (try (cases hcb; done))
+    all_goals first
+      | (split <;> simp [checkOf, checkVar, hsem, chk]; done)
+      | (unfold checkedBaseCmd; split <;> simp [checkVar, chk]; done)
+      | (subst hcb; rfl)
   | instanceOf x o t md =>
     simp only [checkedCmd, chk]
     split
@@ -242,20 +334,10 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
   | call lhs q args md => simp [checkedCmd, chk, hpre, hpc]
   | virtualCall lhs o m args md => simp [checkedCmd, chk, hpc]
   | cast x t e m md => simp [checkedCmd, chk, checkOf, checkVar, hsem]
-  | readField x o r md =>
-    simp only [checkedCmd, chk]
-    split
-    · simp [checkOf, checkVar, hsem]
-    · rfl
   | readElem x a i ety md =>
     obtain ⟨vs, m⟩ := ety
     simp [checkedCmd, chk, checkOf, checkVar, hsem]
   | arrayLength | instanceOfComponent => simp [checkedCmd, chk, checkVar]
-  | writeField o r e md =>
-    simp only [checkedCmd, chk]
-    split
-    · simp [checkOf, hsem]
-    · rfl
   | new x k inits md =>
     have hn : newChecks Γ k inits md = [] := List.flatMap_eq_nil_iff.2 fun ⟨r, _⟩ _ => by
       simp only [checkOf, hsem]; split <;> rfl
@@ -330,7 +412,7 @@ theorem renameBlock_nil (blk : LBlock) : renameBlock [] blk = blk := by
     List.map_id]
 
 /-- The renaming keeps the targets of a transfer. -/
-theorem targets_renameTransfer (xs : List String) (tr : TransferCmd Label Core.Expression) :
+theorem targets_renameTransfer (xs : List String) (tr : TransferCmd Label CortexExpression) :
     (renameTransfer xs tr).targets = tr.targets := by
   cases tr <;> rfl
 
@@ -581,14 +663,14 @@ theorem find_rel₂ {l l' : List Procedure} (hr : List.Rel₂ (fun p p' => copyI
 /-! ## The variables of a lowered body -/
 
 /-- The variables the condition of a transfer reads. -/
-@[expose] def trVars : TransferCmd Label Core.Expression → List Core.Expression.Ident
-  | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
+@[expose] def trVars : TransferCmd Label CortexExpression → List Core.Expression.Ident
+  | .condGoto e _ _ _ => LocExpr.hfvs e
   | .finish _ | .nondetGoto .. => []
 
 /-- The variables a body reads or updates are those of a command or a transfer of a block. -/
 theorem mem_used {b : Body} {x : Core.Expression.Ident} :
     x ∈ b.used ↔ ∃ lb ∈ b.cfg.blocks, (∃ c ∈ lb.2.cmds,
-      x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c.updated) ∨
+      x ∈ c.usedVars ++ c.updated) ∨
       x ∈ trVars lb.2.transfer := by
   simp only [Body.used, List.mem_flatMap, List.mem_append]
   constructor
@@ -604,24 +686,121 @@ theorem mem_declared {b : Body} {x : Core.Expression.Ident} :
     x ∈ b.declared ↔ ∃ lb ∈ b.cfg.blocks, ∃ c ∈ lb.2.cmds, x ∈ c.declared := by
   simp [Body.declared, List.mem_flatMap]
 
+mutual
 /-- A variable of a renamed expression is a renamed variable of the expression. -/
+theorem fvs_renameExpr {xs : List String} {x : Core.Expression.Ident} : ∀ e : Expr,
+    x ∈ LocExpr.fvs (renameExpr xs e) → ∃ y ∈ LocExpr.fvs e, x = renameVar xs y
+  | .const _ _, h | .op _ _ _, h | .bvar _ _, h => by simp [renameExpr] at h
+  | .read m l ty, h => fvs_renameExpr_read m ty l h
+  | .abs _ _ _ e, h => by
+    obtain ⟨y, hy, rfl⟩ := fvs_renameExpr e (by simpa [renameExpr] using h)
+    exact ⟨y, by simpa using hy, rfl⟩
+  | .quant _ _ _ _ a b, h | .app _ a b, h | .eq _ a b, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_quant, LExpr.substFvarsBy_app,
+      LExpr.substFvarsBy_eq, LExpr.getVars_quant, LExpr.getVars_app,
+      LExpr.getVars_eq, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr a h
+      exact ⟨y, by simp [hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr b h
+      exact ⟨y, by simp [hy], rfl⟩
+  | .ite _ c a b, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_ite, LExpr.getVars_ite,
+      List.mem_append] at h
+    rcases h with (h | h) | h
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr c h
+      exact ⟨y, by simp [hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr a h
+      exact ⟨y, by simp [hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr b h
+      exact ⟨y, by simp [hy], rfl⟩
+/-- A variable of a renamed read is a renamed variable of the read. -/
+theorem fvs_renameExpr_read {xs : List String} {x : Core.Expression.Ident}
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) : ∀ l : Location,
+    x ∈ LocExpr.fvs (renameExpr xs (.read m l ty)) →
+      ∃ y ∈ LocExpr.fvs (.read m l ty), x = renameVar xs y
+  | .var z, h => by
+    by_cases hc : z.name ∈ xs <;>
+      simp_all [renameExpr, renameVar, LocShape.toVar?, Location.toVar?, LExpr.replaceMetadata1,
+        LocShape.vars, Location.selfVars]
+  | .field r f, h => by
+    obtain ⟨y, hy, rfl⟩ := fvs_renameExpr r (by
+      simpa [renameExpr, LocShape.toVar?, Location.toVar?, LocShape.mapChildren,
+        Location.mapExprs] using h)
+    exact ⟨y, by simpa using hy, rfl⟩
+  | .elem a i, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_read, LocShape.toVar?, Location.toVar?,
+      LocShape.mapChildren, Location.mapExprs, LocExpr.fvs_read_elem, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr a h
+      exact ⟨y, by simp [hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr i h
+      exact ⟨y, by simp [hy], rfl⟩
+end
+
+/-- A variable of a renamed expression, as `Cortex.HasFvars` collects them, is a renamed variable
+of the expression. -/
 theorem fvars_renameExpr {xs : List String} {e : Expr} {x : Core.Expression.Ident}
-    (h : x ∈ HasFvars.getFvars (P := Core.Expression) (renameExpr xs e)) :
-    ∃ y ∈ HasFvars.getFvars (P := Core.Expression) e, x = renameVar xs y := by
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, List.mem_map] at h ⊢
-  obtain ⟨⟨x', ty⟩, hx, rfl⟩ := h
-  rcases LExpr.mem_freeVars_substFvarsBy hx with ⟨hx', hl⟩ | ⟨y, tyy, r, hy, hl, hr⟩
-  · refine ⟨x', ⟨_, hx', rfl⟩, ?_⟩
-    have hn : x'.name ∉ xs := by
-      intro hm; simp [hm] at hl
-    simp [renameVar, hn]
-  · have hm : y.name ∈ xs := Classical.byContradiction fun hn => by simp [hn] at hl
-    have hc : xs.contains y.name = true := by simpa using hm
-    simp only [hc, ↓reduceIte, Option.some.injEq] at hl
-    subst hl
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hr
-    refine ⟨y, ⟨_, hy, rfl⟩, ?_⟩
-    simp [renameVar, hm, hr.1]
+    (h : x ∈ HasFvars.getFvars (P := CortexExpression) (renameExpr xs e)) :
+    ∃ y ∈ HasFvars.getFvars (P := CortexExpression) e, x = renameVar xs y :=
+  fvs_renameExpr e h
+
+mutual
+/-- A variable the erasure of a renamed expression reads is a renamed variable the erasure of the
+expression reads, for names `xs` without the heap variable. -/
+theorem hfvs_renameExpr {xs : List String} (hh : heapIdent.name ∉ xs)
+    {x : Core.Expression.Ident} : ∀ e : Expr,
+    x ∈ LocExpr.hfvs (renameExpr xs e) → ∃ y ∈ LocExpr.hfvs e, x = renameVar xs y
+  | .const _ _, h | .op _ _ _, h | .bvar _ _, h => by simp [renameExpr, LocExpr.hfvs] at h
+  | .read m l ty, h => hfvs_renameExpr_read hh m ty l h
+  | .abs _ _ _ e, h => by
+    obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh e (by simpa [renameExpr, LocExpr.hfvs] using h)
+    exact ⟨y, by simpa [LocExpr.hfvs] using hy, rfl⟩
+  | .quant _ _ _ _ a b, h | .app _ a b, h | .eq _ a b, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_quant, LExpr.substFvarsBy_app,
+      LExpr.substFvarsBy_eq, LocExpr.hfvs, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh a h
+      exact ⟨y, by simp [LocExpr.hfvs, hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh b h
+      exact ⟨y, by simp [LocExpr.hfvs, hy], rfl⟩
+  | .ite _ c a b, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_ite, LocExpr.hfvs, List.mem_append] at h
+    rcases h with (h | h) | h
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh c h
+      exact ⟨y, by simp [LocExpr.hfvs, hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh a h
+      exact ⟨y, by simp [LocExpr.hfvs, hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh b h
+      exact ⟨y, by simp [LocExpr.hfvs, hy], rfl⟩
+/-- A variable the erasure of a renamed read reads is a renamed variable the erasure of the read
+reads. -/
+theorem hfvs_renameExpr_read {xs : List String} (hh : heapIdent.name ∉ xs)
+    {x : Core.Expression.Ident} (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, x ∈ LocExpr.hfvs (renameExpr xs (.read m l ty)) →
+      ∃ y ∈ LocExpr.hfvs (.read m l ty), x = renameVar xs y
+  | .var z, h => by
+    by_cases hc : z.name ∈ xs <;>
+      simp_all [renameExpr, renameVar, LocShape.toVar?, Location.toVar?, LExpr.replaceMetadata1,
+        LocExpr.hfvs, Location.hfvs]
+  | .field r f, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_read, LocShape.toVar?, Location.toVar?,
+      LocShape.mapChildren, Location.mapExprs, LocExpr.hfvs, Location.hfvs, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact ⟨heapIdent, by simp [LocExpr.hfvs, Location.hfvs], by simp [renameVar, hh]⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh r h
+      exact ⟨y, by simp [LocExpr.hfvs, Location.hfvs, hy], rfl⟩
+  | .elem a i, h => by
+    simp only [renameExpr, LExpr.substFvarsBy_read, LocShape.toVar?, Location.toVar?,
+      LocShape.mapChildren, Location.mapExprs, LocExpr.hfvs, Location.hfvs, List.mem_cons,
+      List.mem_append] at h
+    rcases h with rfl | h | h
+    · exact ⟨heapIdent, by simp [LocExpr.hfvs, Location.hfvs], by simp [renameVar, hh]⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh a h
+      exact ⟨y, by simp [LocExpr.hfvs, Location.hfvs, hy], rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh i h
+      exact ⟨y, by simp [LocExpr.hfvs, Location.hfvs, hy], rfl⟩
+end
 
 /-- The expressions, updated and declared variables of a renamed command are the renamed ones. -/
 theorem renameCmd_vars (xs : List String) (c : IRCmd) :
@@ -632,7 +811,7 @@ theorem renameCmd_vars (xs : List String) (c : IRCmd) :
   | cmd c =>
     cases c with
     | init x t e md => cases e <;> exact ⟨rfl, rfl, rfl⟩
-    | set x e md => cases e <;> exact ⟨rfl, rfl, rfl⟩
+    | set x e md => cases x <;> cases e <;> exact ⟨rfl, rfl, rfl⟩
     | _ => exact ⟨rfl, rfl, rfl⟩
   | new x t is md =>
     exact ⟨by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def], rfl, rfl⟩
@@ -640,27 +819,47 @@ theorem renameCmd_vars (xs : List String) (c : IRCmd) :
     exact ⟨by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def], rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl⟩
 
-/-- A variable a renamed body reads or updates is a renamed variable the body reads or updates. -/
-theorem used_renameBody {xs : List String} {b : Body} {x : Core.Expression.Ident}
+/-- A variable a renamed command reads is a renamed variable the command reads, for names `xs`
+without the heap variable. -/
+theorem usedVars_renameCmd {xs : List String} (hh : heapIdent.name ∉ xs) {c : IRCmd}
+    {x : Core.Expression.Ident} (h : x ∈ (renameCmd xs c).usedVars) :
+    ∃ y ∈ c.usedVars, x = renameVar xs y := by
+  have key : (c.usedVars = c.exprs.flatMap LocExpr.fvs ∧
+      (renameCmd xs c).usedVars = (renameCmd xs c).exprs.flatMap LocExpr.fvs) ∨
+      (c.usedVars = c.exprs.flatMap LocExpr.hfvs ∧
+        (renameCmd xs c).usedVars = (renameCmd xs c).exprs.flatMap LocExpr.hfvs) := by
+    cases c with
+    | cmd b =>
+      cases b with
+      | set l e md => cases l <;> first | exact .inl ⟨rfl, rfl⟩ | exact .inr ⟨rfl, rfl⟩
+      | _ => exact .inl ⟨rfl, rfl⟩
+    | _ => exact .inr ⟨rfl, rfl⟩
+  rcases key with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩ <;> rw [h₂, (renameCmd_vars xs c).1] at h <;> rw [h₁] <;>
+    obtain ⟨e, he, hx⟩ := List.mem_flatMap.1 h <;> obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.1 he
+  · obtain ⟨y, hy, rfl⟩ := fvs_renameExpr e₀ hx
+    exact ⟨y, List.mem_flatMap.2 ⟨e₀, he₀, hy⟩, rfl⟩
+  · obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh e₀ hx
+    exact ⟨y, List.mem_flatMap.2 ⟨e₀, he₀, hy⟩, rfl⟩
+
+/-- A variable a renamed body reads or updates is a renamed variable the body reads or updates, for
+names `xs` without the heap variable. -/
+theorem used_renameBody {xs : List String} (hh : heapIdent.name ∉ xs) {b : Body}
+    {x : Core.Expression.Ident}
     (h : x ∈ (renameBody xs b).used) : ∃ y ∈ b.used, x = renameVar xs y := by
   obtain ⟨lb, hlb, hx⟩ := mem_used.1 h
   obtain ⟨⟨l, blk⟩, hm, rfl⟩ := List.mem_map.1 hlb
   rcases hx with ⟨c, hc, hx⟩ | hx
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hc
-    obtain ⟨he, hu, -⟩ := renameCmd_vars xs c₀
-    rw [he, hu, List.mem_append] at hx
+    rw [(renameCmd_vars xs c₀).2.1, List.mem_append] at hx
     rcases hx with hx | hx
-    · obtain ⟨e, he', hx⟩ := List.mem_flatMap.1 hx
-      obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.1 he'
-      obtain ⟨y, hy, rfl⟩ := fvars_renameExpr hx
-      exact ⟨y, mem_used.2 ⟨_, hm, .inl ⟨c₀, hc₀, List.mem_append_left _
-        (List.mem_flatMap.2 ⟨e₀, he₀, hy⟩)⟩⟩, rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := usedVars_renameCmd hh hx
+      exact ⟨y, mem_used.2 ⟨_, hm, .inl ⟨c₀, hc₀, List.mem_append_left _ hy⟩⟩, rfl⟩
     · obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
       exact ⟨y, mem_used.2 ⟨_, hm, .inl ⟨c₀, hc₀, List.mem_append_right _ hy⟩⟩, rfl⟩
   · cases ht : blk.transfer with
     | condGoto e lt lf md =>
-      simp only [ht, renameTransfer, trVars] at hx
-      obtain ⟨y, hy, rfl⟩ := fvars_renameExpr hx
+      simp only [ht, renameTransfer, TransferCmd.mapGuard_condGoto, trVars] at hx
+      obtain ⟨y, hy, rfl⟩ := hfvs_renameExpr hh e hx
       exact ⟨y, mem_used.2 ⟨_, hm, .inr (by simpa [ht, trVars] using hy)⟩, rfl⟩
     | finish md => simp [ht, renameTransfer, trVars] at hx
     | nondetGoto lt lf md => simp [ht, renameTransfer, trVars] at hx
@@ -718,28 +917,27 @@ theorem withCopies_blocks (b : Body) (cs : List IRCmd) :
 
 /-- A variable the lowered body reads or updates is a renamed variable of the body or a copied
 input. -/
-theorem used_lowered {xs : List String} {b : Body}
+theorem used_lowered {xs : List String} (hh : heapIdent.name ∉ xs) {b : Body}
     {ins : List (Core.Expression.Ident × Core.Expression.Ty)} {x : Core.Expression.Ident}
     (h : x ∈ (withCopies (renameBody xs b) (copyCmds ins)).used) :
     (∃ y ∈ b.used, x = renameVar xs y) ∨ ∃ xt ∈ ins, x = xt.1 := by
   obtain ⟨lb, hlb, hx⟩ := mem_used.1 h
-  have hcopy : ∀ c ∈ copyCmds ins, x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression))
-      ++ c.updated → ∃ xt ∈ ins, x = xt.1 := by
+  have hcopy : ∀ c ∈ copyCmds ins, x ∈ c.usedVars ++ c.updated → ∃ xt ∈ ins, x = xt.1 := by
     intro c hc hx
     obtain ⟨⟨y, t⟩, hy, rfl⟩ := List.mem_map.1 hc
-    simp only [HasFvars.getFvars, IRCmd.exprs, List.flatMap_cons, LExpr.LExpr.getVars,
-      List.flatMap_nil, List.append_nil, IRCmd.updated, List.mem_cons, List.not_mem_nil,
-      or_false] at hx
+    simp only [IRCmd.usedVars, IRCmd.exprs, List.flatMap_cons, LExpr.LExpr.getVars.eq_4, Location.vars_var,
+      Location.children_var, List.attach_nil, List.flatMap_nil, List.append_nil, IRCmd.updated,
+      List.mem_cons, List.not_mem_nil, or_false] at hx
     exact ⟨_, hy, hx⟩
   rcases (withCopies_blocks _ _).1 lb hlb with h₁ | ⟨lb₀, hlb₀, hc, ht⟩ | ⟨hc, ht⟩
-  · exact .inl (used_renameBody (mem_used.2 ⟨lb, h₁, hx⟩))
+  · exact .inl (used_renameBody hh (mem_used.2 ⟨lb, h₁, hx⟩))
   · rcases hx with ⟨c, hcm, hx⟩ | hx
     · rw [hc] at hcm
       rcases List.mem_append.1 hcm with hcm | hcm
       · exact .inr (hcopy c hcm hx)
-      · exact .inl (used_renameBody (mem_used.2 ⟨lb₀, hlb₀, .inl ⟨c, hcm, hx⟩⟩))
+      · exact .inl (used_renameBody hh (mem_used.2 ⟨lb₀, hlb₀, .inl ⟨c, hcm, hx⟩⟩))
     · rw [ht] at hx
-      exact .inl (used_renameBody (mem_used.2 ⟨lb₀, hlb₀, .inr hx⟩))
+      exact .inl (used_renameBody hh (mem_used.2 ⟨lb₀, hlb₀, .inr hx⟩))
   · rcases hx with ⟨c, hcm, hx⟩ | hx
     · rw [hc] at hcm
       exact .inr (hcopy c hcm hx)

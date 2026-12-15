@@ -28,7 +28,7 @@ structure WFObligation (T : LExprParams) where
   /-- Name of the function whose precondition must be satisfied -/
   funcName : String
   /-- The precondition with actual arguments substituted for formal parameters -/
-  obligation : LExpr T.mono
+  obligation : LExprM T
   /-- Metadata from the call site for error reporting -/
   callSiteMetadata : T.Metadata
   /-- Metadata from the precondition definition -/
@@ -47,10 +47,10 @@ formal parameter names, and a list of actual argument expressions,
 returns the precondition with formals replaced by actuals.
 -/
 def substitutePrecondition
-    (precond : LExpr T.mono)
+    (precond : LExprM T)
     (formals : List (Identifier T.IDMeta × LMonoTy))
-    (actuals : List (LExpr T.mono))
-    : LExpr T.mono :=
+    (actuals : List (LExprM T))
+    : LExprM T :=
   let substitution := formals.zip actuals |>.map fun ((name, _), actual) => (name, actual)
   LExpr.substFvarsLifting precond substitution
 
@@ -59,8 +59,8 @@ def substitutePrecondition
     `tyTaken`, and so is every argument when the matching fails. On a type-checked program the
     matching cannot fail; the fallback serves callers that pass a program that was not
     type-checked. -/
-private def callInstance (tyTaken : Std.HashSet String) (fn : LFunc T) (callee : LExpr T.mono)
-    (args : List (LExpr T.mono)) : SubstOne :=
+private def callInstance (tyTaken : Std.HashSet String) (fn : LFunc T) (callee : LExprM T)
+    (args : List (LExprM T)) : SubstOne :=
   -- TODO: prove that the transformations preserve typing; then this branch is provably
   -- unreachable on pipeline input.
   SubstOne.completeParams fn.typeArgs precondTyVarPrefix
@@ -71,7 +71,7 @@ Type substitution instantiating a polymorphic precondition at a call site.
 Returns `Subst.empty` for monomorphic functions.
 -/
 private def callSiteTypeSubst (tyTaken : Std.HashSet String) (fn : LFunc T)
-    (callee : LExpr T.mono) (args : List (LExpr T.mono)) : Subst :=
+    (callee : LExprM T) (args : List (LExprM T)) : Subst :=
   if fn.typeArgs.isEmpty then Subst.empty
   else [callInstance tyTaken fn callee args]
 
@@ -89,14 +89,14 @@ A type parameter of a callee that a call does not determine is named with
 `precondTyVarPrefix`, apart from the names in `tyTaken` (`callInstance`).
 -/
 def collectWFObligations [Coe String (T.Identifier)] [Inhabited T.Metadata] (F : Factory T)
-    (e : LExpr T.mono) (tyTaken : Std.HashSet String := {}) : List (WFObligation T) :=
+    (e : LExprM T) (tyTaken : Std.HashSet String := {}) : List (WFObligation T) :=
   go F e []
 where
-  go (F : Factory T) (e : LExpr T.mono)
-      (implications : List (T.Metadata × LExpr T.mono)) : List (WFObligation T) :=
+  go (F : Factory T) (e : LExprM T)
+      (implications : List (T.Metadata × LExprM T)) : List (WFObligation T) :=
     -- A function call generates an obligation that the precondition is
     -- satisfied under the current assumptions
-    let callObligations := match Factory.callOfLFunc F e with
+    let callObligations := match FactoryG.callOfLFunc F e with
       | some (op, args, func) =>
         if func.preconditions.isEmpty then []
         else
@@ -113,7 +113,7 @@ where
               precondMetadata := precond.md : WFObligation T }
       | none => []
     let subObligations := match e with
-      | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => []
+      | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ => []
       -- Need to quantify over bound variable
       -- e.g. λ x => 2 / x gives precondition ∀ x, x != 0
       | .abs md name ty body =>

@@ -156,12 +156,13 @@ theorem lowered_lookup {Γ : UnorderedProgram}
 /-- A guarded check names, of the names with the prefix `$heap`, only `$heap` when the check
 does and the guard has no such prefix. -/
 theorem guardCheck_chk {Γ : UnorderedProgram} {v : String} (hv : ¬ pfx.isPrefixOf v)
-    {c : Cmd Core.Expression} (hc : ChkCmd Γ (.cmd c)) : ChkCmd Γ (.cmd (guardCheck v c)) := by
+    {c : Cmd CortexExpression} (hc : ChkCmd Γ (.cmd c)) : ChkCmd Γ (.cmd (guardCheck v c)) := by
   obtain ⟨l, e, md, he, hoff⟩ := hc
   have hg : ExprHeapRead (eraseExpr Γ (mkOr (mkFvar v) e)) := by
     intro y ty hy
-    simp only [eraseExpr, mkOr, mkApp, mkFvar, List.foldl, LExpr.replaceUserProvidedType,
-      LExpr.freeVars, List.nil_append, List.mem_append, List.mem_singleton, Prod.mk.injEq] at hy
+    simp only [eraseExpr, mkOr, mkApp, mkFvar, List.foldl, LocExpr.lower,
+      Location.lower, LExpr.freeVars_read_identifier, LExpr.freeVars_op, LExpr.freeVars_app,
+      List.nil_append, List.mem_append, List.mem_singleton, Prod.mk.injEq] at hy
     rcases hy with ⟨rfl, -⟩ | hy
     · exact .inl hv
     · exact hoff y ty hy
@@ -207,7 +208,7 @@ type-check at `$Composite` with them, and the variable an allocation writes is d
 `$Composite`. -/
 @[expose] def HeapCmdTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) :
     IRCmd → Prop
-  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ =>
+  | .writeField o _ _ _ | .throw o _ =>
     (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o), (ann x).isSome) ∧
       LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars ann) = some compositeTy
   | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ =>
@@ -278,7 +279,12 @@ theorem run_heapInputOK {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : 
   intro p hp b hb c hcb
   obtain ⟨ht, ho, -⟩ := inputError_none (run_inputError hrun) p hp b hb c hcb
   refine ⟨?_, ?_⟩
-  · cases c <;> simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
+  · cases c with
+    | cmd b =>
+      cases b with
+      | set l r md => cases l <;> cases r <;> simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
+      | _ => simp_all [heapCmdTyped, HeapCmdTyped]
+    | _ => simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
   · cases c with
     | new x k inits md =>
       intro rd hrd e he y ty hy
@@ -300,7 +306,7 @@ theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × St
 
 /-- Assertions keep their form under the checks of `checkedCmd`. -/
 private theorem asserts_checked {Γ : UnorderedProgram} {vars : List (String × String)} :
-    ∀ {l : List (Cmd Core.Expression)}, (∀ c ∈ l, ∃ lab e m, c = .assert lab e m) →
+    ∀ {l : List (Cmd CortexExpression)}, (∀ c ∈ l, ∃ lab e m, c = .assert lab e m) →
       (l.map IRCmd.cmd).flatMap (checkedCmd Γ vars) = l.map IRCmd.cmd
   | [], _ => rfl
   | c :: l, h => by
@@ -400,16 +406,21 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         (fun _ _ _ h => nomatch h) ih
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
       exact callPostChecks_chk hp hl c₀ hc₀
-    | writeField o r e md =>
+    | cmd b =>
+      by_cases hw : ∃ o r e md, b = .set (.field o r) (.det e) md
+      case neg => exact hlocal (by unfold LocalCmd; split <;> simp_all)
+      obtain ⟨o, r, e, md, rfl⟩ := hw
       obtain ⟨d, hd⟩ : ∃ d, Γ.findField? r = some d := by
         cases hd : Γ.findField? r with
         | none => simp [lowerCmd, hd] at hc
         | some d => exact ⟨d, rfl⟩
       simp only [lowerCmd, hd, Except.ok.injEq] at hc
       subst hc
-      have he : ExprOffHeap (eraseExpr Γ e) := hoff.1 _ (by simp [IRCmd.exprs])
-      have hcc : checkedCmd (Program.unordered Γ).ctx fr.vars (.writeField o r e md) =
-          (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++ [.writeField o r e md] := by
+      have he : ExprOffHeap (eraseExpr Γ e) := hoff.exprOff nofun (by simp [IRCmd.exprs])
+      have hcc :
+          checkedCmd (Program.unordered Γ).ctx fr.vars (.cmd (.set (.field o r) (.det e) md)) =
+          (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++
+            [.cmd (.set (.field o r) (.det e) md)] := by
         simp only [checkedCmd, show (Program.unordered Γ).ctx.findField? r = some d from hd,
           checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl]
       rw [hcc, writeCmds, List.flatMap_append, asserts_checked checkOf_assert, List.append_assoc,
@@ -426,10 +437,10 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
           (newChecks Γ k inits md).map .cmd ++ [.new x k inits md] := by
         simp only [checkedCmd, newChecks_ctx]
       rw [hcc, List.append_assoc, List.singleton_append]
-      refine Rest.checks (Rest.new hK (hoff.2 x.name (by simp [assignedNames])) hoff hc
+      refine Rest.checks (Rest.new hK (hoff.assigned x.name (by simp [assignedNames])) hoff hc
         (hok.newInits _ hK) ih) _ fun c hc => ?_
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-      exact newChecks_chk hp (fun r e hl => hoff.1 e
+      exact newChecks_chk hp (fun r e hl => hoff.exprOff nofun
         (List.mem_map.mpr ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩)) c₀ hc₀
     | throw e md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
@@ -437,8 +448,8 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       exact .throw hK hoff ih
     | newArray x ety n md =>
       simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
-        Rest.newArray hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps]))
-          hoff hc ih
+        Rest.newArray hK (hoff.assigned x.name (by simp [assignedNames]))
+          (htemps _ (by simp [temps])) hoff hc ih
     | _ => exact hlocal trivial
 
 /-- The commands the relation runs for a block of the running frame are related to those it runs

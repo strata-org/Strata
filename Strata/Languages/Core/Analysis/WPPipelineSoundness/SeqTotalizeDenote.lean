@@ -41,6 +41,10 @@ Key theorems: `totalize_eq`, `denote_tot`, `eval_tot`, `seqAgree_of_interp`,
 
 public section
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 namespace Core.SeqTotalize
 
 open _root_.Lambda
@@ -53,8 +57,8 @@ private theorem seqUpdateBang_eq {F : Lambda.Factory CoreLParams} (model : Lambd
       [.tcons "Sequence" [a], .int, a]) =
     model.opInterp "Sequence.update" (LSort.mkArrow (.tcons "Sequence" [a])
       [.tcons "Sequence" [a], .int, a]) := by
-  have hax := model.axiomsSatisfied "Sequence.update" (Factory.getElem?_some_implies_mem hf)
-  rw [Factory.getElem?_some_getElem hf] at hax
+  have hax := model.axiomsSatisfied "Sequence.update" (FactoryG.getElem?_some_implies_mem hf)
+  rw [FactoryG.getElem?_some_getElem hf] at hax
   simp only [seqUpdateFunc, polyLitOp] at hax
   let fv : FreeVarVal CoreLParams model.tcInterp :=
     fun _ s => @default _ (@SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -79,8 +83,8 @@ private theorem seqTakeBang_eq {F : Lambda.Factory CoreLParams} (model : Lambda.
       [.tcons "Sequence" [a], .int]) =
     model.opInterp "Sequence.take" (LSort.mkArrow (.tcons "Sequence" [a])
       [.tcons "Sequence" [a], .int]) := by
-  have hax := model.axiomsSatisfied "Sequence.take" (Factory.getElem?_some_implies_mem hf)
-  rw [Factory.getElem?_some_getElem hf] at hax
+  have hax := model.axiomsSatisfied "Sequence.take" (FactoryG.getElem?_some_implies_mem hf)
+  rw [FactoryG.getElem?_some_getElem hf] at hax
   simp only [seqTakeFunc, polyLitOp] at hax
   let fv : FreeVarVal CoreLParams model.tcInterp :=
     fun _ s => @default _ (@SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -103,8 +107,8 @@ private theorem seqDropBang_eq {F : Lambda.Factory CoreLParams} (model : Lambda.
       [.tcons "Sequence" [a], .int]) =
     model.opInterp "Sequence.drop" (LSort.mkArrow (.tcons "Sequence" [a])
       [.tcons "Sequence" [a], .int]) := by
-  have hax := model.axiomsSatisfied "Sequence.drop" (Factory.getElem?_some_implies_mem hf)
-  rw [Factory.getElem?_some_getElem hf] at hax
+  have hax := model.axiomsSatisfied "Sequence.drop" (FactoryG.getElem?_some_implies_mem hf)
+  rw [FactoryG.getElem?_some_getElem hf] at hax
   simp only [seqDropFunc, polyLitOp] at hax
   let fv : FreeVarVal CoreLParams model.tcInterp :=
     fun _ s => @default _ (@SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -206,7 +210,7 @@ theorem HasTypeA_tot {Δ : List LMonoTy} {e : Expression.Expr} {τ : LMonoTy}
     rw [he]
     exact .op
   | const hw => exact .const hw
-  | fvar => exact .fvar
+  | read hc => exact .read hc
   | bvar hl => exact .bvar hl
   | abs _ ih => exact .abs ih
   | quant _ _ ihtr ihbody => exact .quant ihtr ihbody
@@ -304,7 +308,7 @@ private theorem Denotes_tot {tc : TyConstrInterp} {op : OpInterp tc}
     · obtain ⟨_, ⟨⟩, hs⟩ := ha t ht
       rw [← hag _ _ ht ty hs vt, ← hn]
       exact .op bv
-  | fvar => exact .fvar _
+  | @read _ bv _ _ _ _ _ _ _ hch _ => (simp only [tot]; exact .read bv hch)
   | bvar => exact .bvar _
   | @abs _ bv _ _ _ _ _ h_body _ _ _ ih =>
     exact .abs bv (h_body := HasTypeA_tot h_body) fun x => ih x ha _
@@ -364,8 +368,8 @@ theorem getVars_tot (e : Expression.Expr) : LExpr.LExpr.getVars (tot e) = LExpr.
   | op m o ty =>
     obtain ⟨m', o', he, -⟩ := tot_op m o ty
     rw [he]
-    rfl
-  | _ => simp_all [tot, LExpr.LExpr.getVars]
+    simp
+  | _ => simp_all [tot]
 
 /-- `tot` commutes with annotating the free variables. -/
 theorem annotateFvars_tot (ann : CoreLParams.Identifier → Option LMonoTy) (e : Expression.Expr) :
@@ -373,15 +377,15 @@ theorem annotateFvars_tot (ann : CoreLParams.Identifier → Option LMonoTy) (e :
   induction e with
   | op m o ty =>
     simp only [tot, LExpr.annotateFvars]
-    split <;> rfl
-  | _ => simp_all [tot, LExpr.annotateFvars]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- Annotating the free variables keeps the annotations of the checked operations. -/
 private theorem checkedAnn_annotateFvars (ann : CoreLParams.Identifier → Option LMonoTy)
     {e : Expression.Expr} (h : CheckedAnn e) : CheckedAnn (LExpr.annotateFvars ann e) := by
   induction e with
-  | op => exact h
-  | _ => simp_all [CheckedAnn, LExpr.annotateFvars]
+  | op => simpa [LExpr.annotateFvars] using h
+  | _ => simp_all [CheckedAnn]
 
 /-- **`totalize` keeps denotations**, as `denote_tot`. -/
 theorem denote_totalize {tc : TyConstrInterp} {op : OpInterp tc}
@@ -414,12 +418,12 @@ theorem eval_tot {M : Lambda.ModeledFactory CoreLParams}
     {e : Expression.Expr} (ha : CheckedAnn e) :
     Expression.eval M σ (tot e) = Expression.eval M σ e := by
   show LExpr.denoteEval M σ (tot e) = LExpr.denoteEval M σ e
-  have htc : LExpr.typeCheck [] (LExpr.annotateFvars (ValStore.ann σ) (tot e)) =
-      LExpr.typeCheck [] (LExpr.annotateFvars (ValStore.ann σ) e) := by
+  have htc : LExpr.typeCheck [] (LExpr.annotateFvars (ValStore.ann (T := CoreLParams) σ) (tot e)) =
+      LExpr.typeCheck [] (LExpr.annotateFvars (ValStore.ann (T := CoreLParams) σ) e) := by
     rw [annotateFvars_tot, typeCheck_tot]
-  unfold LExpr.denoteEval
-  by_cases hd : ValStore.Defines σ M.model.tcInterp e
-  · have hd' : ValStore.Defines σ M.model.tcInterp (tot e) := fun x hx =>
+  rw [LExpr.denoteEval_core (T := CoreLParams) M σ, LExpr.denoteEval_core (T := CoreLParams) M σ]
+  by_cases hd : ValStore.Defines (T := CoreLParams) σ M.model.tcInterp e
+  · have hd' : ValStore.Defines (T := CoreLParams) σ M.model.tcInterp (tot e) := fun x hx =>
       hd x (getVars_tot e ▸ hx)
     simp only [hd', hd, ↓reduceIte]
     have hden : ∀ τ h h', LExpr.denoteEvalResult M σ (tot e) τ h =
@@ -454,7 +458,7 @@ theorem eval_tot {M : Lambda.ModeledFactory CoreLParams}
       · rename_i τ' h3
         exact absurd ((htc ▸ h1).symm.trans h3) nofun
       · rfl
-  · have hd' : ¬ ValStore.Defines σ M.model.tcInterp (tot e) := fun h => hd fun x hx =>
+  · have hd' : ¬ ValStore.Defines (T := CoreLParams) σ M.model.tcInterp (tot e) := fun h => hd fun x hx =>
       h x ((getVars_tot e).symm ▸ hx)
     simp only [hd', hd, ↓reduceIte]
 

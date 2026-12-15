@@ -371,7 +371,7 @@ private theorem countedDistinctLiterals_some {F : @Lambda.Factory CoreLParams} {
     store on which `distinctLiteralsAt` holds. -/
 private theorem runVCCheck_genuine_spec [LiftWorkBudget] {F : @Lambda.Factory CoreLParams}
     {fuel : Nat}
-    {liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)}
+    {liftedModel : List (Expression.Ident × Core.CoreExpr × Bool)}
     {obligation : ProofObligation Expression} {isValidityCheck : Bool}
     (h : runVCCheck F fuel liftedModel obligation isValidityCheck =
       Imperative.CEValidationVerdict.genuine) :
@@ -411,7 +411,7 @@ private theorem runVCCheck_genuine_spec [LiftWorkBudget] {F : @Lambda.Factory Co
     (`modelValuation`) reports it `genuine` too. -/
 theorem runVCCheck_genuine_fixpoint [LiftWorkBudget]
     (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (h : runVCCheck F fuel liftedModel obligation true =
       Imperative.CEValidationVerdict.genuine) :
@@ -639,7 +639,7 @@ theorem runVCCheck_genuine_isValuationObligationCex [LiftWorkBudget]
     (M : Expression.Factory) (F : @Lambda.Factory CoreLParams) (hM : InterpLang.rfactory M = F)
     (hEval : BoundedEvalSoundAt Expression M)
     (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression) (σ : SemanticStore Expression)
     (hσ : StoreDenotes M (modelValuation (valuationDefaults F obligation) liftedModel) σ)
     (hdist : ∀ s, obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·)
@@ -666,7 +666,7 @@ theorem runVCCheck_genuine_isValuationObligationCex_of_evalFactoryWF [LiftWorkBu
     (hM : InterpLang.rfactory M = F)
     (hEvalF : EvalFactoryWF M.factory)
     (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (σ : SemanticStore Expression)
     (hσ : StoreDenotes M (modelValuation (valuationDefaults F obligation) liftedModel) σ)
@@ -696,42 +696,43 @@ theorem withConsts_getElem? (F : @Lambda.Factory CoreLParams) (I : ConstInterp) 
   · rename_i hI
     cases h : F[n]? <;> simp [interpretConst, List.isEmpty_iff.mp hI]
   · have hnodup : ((F.toArray.map (interpretConst I)).toList.map (·.name.name)).Nodup := by
-      simpa [Function.comp_def, interpretConst_name] using Factory.name_nodup F
+      simpa [Function.comp_def, interpretConst_name] using FactoryG.name_nodup F
     cases h : F[n]? with
     | some f =>
       have hm := Array.mem_map_of_mem (f := interpretConst I)
-        (Factory.getElem?_is_some_implies_mem h)
-      have hget := Factory.get?_ofArray_of_mem hm hnodup
-      simpa [interpretConst_name, Factory.getElem?_name h] using hget
+        (FactoryG.getElem?_is_some_implies_mem h)
+      have hget := FactoryG.get?_ofArray_of_mem hm hnodup
+      simpa [interpretConst_name, FactoryG.getElem?_name h] using hget
     | none =>
-      cases h' : (Factory.ofArray (F.toArray.map (interpretConst I)))[n]? with
+      cases h' : (FactoryG.ofArray (F.toArray.map (interpretConst I)))[n]? with
       | none => rfl
       | some g =>
         obtain ⟨f, hf, rfl⟩ := Array.mem_map.mp
-          (Factory.ofArray_mem (Factory.getElem?_is_some_implies_mem h'))
-        have hn := interpretConst_name I f ▸ Factory.getElem?_name h'
-        obtain ⟨hs, -⟩ := Factory.mem_name_eq_getElem hf hn
-        simp [Factory.getElem?_of_mem hs] at h
+          (FactoryG.ofArray_mem (FactoryG.getElem?_is_some_implies_mem h'))
+        have hn := interpretConst_name I f ▸ FactoryG.getElem?_name h'
+        obtain ⟨hs, -⟩ := FactoryG.mem_name_eq_getElem hf hn
+        simp [FactoryG.getElem?_of_mem hs] at h
 
 /-- An interpretation of the operators consistent with `withConsts F I` (every bodied
     function and every concrete evaluator agrees with it) is consistent with `F`. -/
 theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     (F : @Lambda.Factory CoreLParams) (I : ConstInterp)
-    (h : Factory.InterpConsistent tcInterp opInterp (withConsts F I)) :
-    Factory.InterpConsistent tcInterp opInterp F := by
+    (h : FactoryG.InterpConsistent tcInterp opInterp (withConsts F I)) :
+    FactoryG.InterpConsistent tcInterp opInterp F := by
   have hget (f : String) (hf : f ∈ F) (hc : isUninterpretedConst (F[f]) = false) :
       ∃ hf' : f ∈ withConsts F I, (withConsts F I)[f]'hf' = F[f] := by
     have he : (withConsts F I)[f]? = some (F[f]) := by
-      simp only [withConsts_getElem?, Factory.getElem?_of_mem hf, Option.map_some, interpretConst]
+      rw [withConsts_getElem?, FactoryG.getElem?_of_mem hf]
+      simp only [Option.map_some, interpretConst]
       split <;> simp [hc]
-    exact ⟨Factory.getElem?_some_implies_mem he, Factory.getElem?_some_getElem he⟩
-  unfold Factory.InterpConsistent at h ⊢
+    exact ⟨FactoryG.getElem?_some_implies_mem he, FactoryG.getElem?_some_getElem he⟩
+  unfold FactoryG.InterpConsistent at h ⊢
   refine ⟨fun f hf body hb => ?_, fun f hf ceval hc => ?_⟩
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hb])
     exact he ▸ h.1 f hf' body (he ▸ hb)
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hc])
     have hG : ∀ n as s, (withConsts F I).isGroundConstr n as s = F.isGroundConstr n as s :=
-      Factory.isGroundConstr_congr fun n => by
+      FactoryG.isGroundConstr_congr fun n => by
         rw [withConsts_getElem?]
         cases F[n]? with
         | none => rfl
@@ -740,7 +741,7 @@ theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpIn
           split
           · split <;> rfl
           · rfl
-    exact LFunc.InterpConsistentEval.mono (fun e => (LExpr.ctorsIn_congr hG e).2)
+    exact LFuncG.InterpConsistentEval.mono (fun e => (LExpr.ctorsIn_congr hG e).2)
       (he ▸ h.2 f hf' ceval (he ▸ hc))
 
 /-- **The `(c) → (b)` bridge with interpreted constants.** A `genuine` validity verdict of
@@ -753,7 +754,7 @@ theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpIn
 theorem runVCCheck_genuine_isValuationObligationCexWith [LiftWorkBudget]
     (F : @Lambda.Factory CoreLParams)
     (I : ConstInterp) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (hEval : ∀ M : Expression.Factory, InterpLang.rfactory M = withConsts F I →
       BoundedEvalSoundAt Expression M)
@@ -780,7 +781,7 @@ theorem runVCCheck_genuine_isValuationObligationCexWith [LiftWorkBudget]
 theorem runVCCheck_genuine_isValuationObligationCexWith_of_evalFactoryWF [LiftWorkBudget]
     (F : @Lambda.Factory CoreLParams)
     (I : ConstInterp) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (hEvalF : EvalFactoryWF (withConsts F I))
     (hdist : ∀ s, obligation.assumptions.foldlM

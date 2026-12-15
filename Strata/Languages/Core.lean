@@ -98,7 +98,7 @@ meaningless, so callers with real source should pass theirs.
 -/
 def strataProgramToCore (p : StrataDDM.Program)
     (ictx : Lean.Parser.InputContext := Inhabited.default) (heapApi : Bool := false)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except String Core.Program :=
   let (_, source) := Core.translateSource p ictx heapApi moreFns
   source.mapError fun
@@ -130,7 +130,7 @@ first elaborated (`elaborateSource`), so the result is the elaborated program, n
 an annotation of the input.
 -/
 def Core.typeCheck (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message Core.Program := do
   _root_.Core.typeCheck options (← elaborateSource options program moreFns) (moreFns := moreFns)
 
@@ -140,7 +140,7 @@ post-evaluation environments and accumulated statistics. Under `options.heapApi`
 the program is first elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndEval (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message ((List Core.Env) × Statistics) := do
   _root_.Core.typeCheckAndEval options (← elaborateSource options program moreFns) moreFns
 
@@ -151,7 +151,7 @@ downstream phases (Common subexpression elimination, SMT encoding). Under
 -/
 def Core.typeCheckAndBuildObligationProgram
     (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message (Core.Program × Statistics) := do
   _root_.Core.typeCheckAndBuildObligationProgram options
     (← elaborateSource options program moreFns) moreFns
@@ -313,14 +313,14 @@ def Core.passBetaReduce : Core.PipelinePhase :=
 
 /-- Replace every abstraction by a function applied to what it captures, the lifted functions
     named apart from the functions of `moreFns`, the caller's factory extension. -/
-def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.headOnlyCexLink (Core.lambdaLiftPipelinePhase moreFns)
 
 /-- `passLambdaLift`, run only on a program it has work to do on; every other program is
     returned unchanged. -/
 def Core.passLambdaLiftIfNeeded
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.headOnlyCexLink (Core.lambdaLiftIfNeededPipelinePhase moreFns)
 
@@ -345,26 +345,26 @@ def Core.transformPrefix : List Core.PipelinePhase :=
 
 /-- Partially evaluate the program into the passive form obligation extraction consumes. -/
 def Core.passSymbolicEval (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.symbolicEvalCexLink (_root_.Core.symbolicEvalPipelinePhase options moreFns)
 
 /-- Build the program-level declarations and the lemmas' obligation units, keeping every
     procedure, the first phase that `--vcgen wp` runs in place of `passSymbolicEval`. -/
 def Core.passDeclObligations (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.declObligationsCexLink (_root_.Core.declObligationsPipelinePhase options moreFns)
 
 /-- Build the guarded program of the WP phase, the phase that `--vcgen wp` runs after
     `passDeclObligations`. -/
-def Core.passWP (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passWP (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.wpCexLink (_root_.Core.wpPipelinePhase moreFns) (_root_.Core.wpReserved moreFns)
 
 /-- Build the obligation program of the SSA phase from a guarded program, the phase that
     `--vcgen wp` runs after `passWP`. -/
-def Core.passSSA (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passSSA (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.ssaCexLink (_root_.Core.ssaPipelinePhase moreFns) moreFns
 
@@ -387,14 +387,14 @@ def Core.passDeadDefElim : Core.PipelinePhase :=
     `passSymbolicEval`, merging where `policy` says (default: the preset `options.symExecMode`
     names), with the explorer's back-link (`Core.symExecCexLink`). -/
 def Core.passSymExec (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (policy : Option _root_.Core.SymExec.MergePolicy := none) : Core.PipelinePhase :=
   Core.symExecCexLink options moreFns policy
 
 /-- Repeat beta reduction, guard forwarding, the inlining of single-use definitions, the erasure
     of unread definitions, guard propagation and the constructor fold on an obligation program
     until a round changes nothing, the phase that `--vcgen wp` runs after `passSSA`. -/
-def Core.passWPLoop (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passWPLoop (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.initErasureCexLink (_root_.Core.wpRewriteLoopPipelinePhase moreFns)
 
@@ -407,7 +407,7 @@ def Core.passGuardProp : Core.PipelinePhase :=
 /-- Collapse a chain of conditionals over the testers of a name an obligation program defines as
     a constructor application, so the arms the chain does not take, and the functions only they
     name, are gone before axiom pruning reads the obligation; a component of `passWPLoop`. -/
-def Core.passCtorFold (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passCtorFold (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.ctorFoldPipelinePhase moreFns
 
@@ -446,7 +446,7 @@ def Core.heapApiPhases : List Core.PipelinePhase := [Core.passPerFieldModel]
     another mode the phases around it have that mode's links, and `--cel-mode gating` is
     refused (`VerifyOptions.celGatingIssue?`). -/
 def Core.passiveVCWired (p : Core.PipelinePhase) : Core.PipelinePhase :=
-  _root_.Core.withSymExecCFGLink (_root_.Core.passiveVCGenLink Lambda.Factory.default p)
+  _root_.Core.withSymExecCFGLink (_root_.Core.passiveVCGenLink Lambda.FactoryG.default p)
 
 /-- Every phase a caller may name: the default order, plus the phases outside it that a caller
     may still ask for. A vocabulary rather than an order, so where a phase sits here says
@@ -500,7 +500,7 @@ only the abstracted view (names and assertion descriptions) used for diagnostics
 /-- The program-to-program transform phases that start the verification pipeline, from type
     checking through loop elimination. See the underlying definition for ordering rationale. -/
 def Core.transformPipelinePhases (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.PipelinePhase :=
   _root_.Core.transformPipelinePhases options moreFns
 
@@ -508,14 +508,14 @@ def Core.transformPipelinePhases (options : Core.VerifyOptions := Core.VerifyOpt
     type checking, symbolic evaluation, and common subexpression elim. -/
 def Core.corePipelinePhases
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.PipelinePhase :=
   _root_.Core.corePipelinePhases options moreFns
 
 /-- The abstracted phases derived from the Core pipeline phases. -/
 def Core.coreAbstractedPhases
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.AbstractedPhase :=
   _root_.Core.coreAbstractedPhases options moreFns
 
@@ -668,7 +668,7 @@ def Core.splicePhasesAfter (after : String) (extra : List Core.PipelinePhase)
     goal reaches what it tests as the VC generator writes it. -/
 def Core.pipelineWithoutContextualRewrite
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
   Core.validatePipeline ((Core.corePipelinePhases options moreFns).filter
     (Core.phaseName · != "contextualRewrite"))
@@ -850,7 +850,7 @@ verification is timed as the phase `leanVerification` of `pipelineCtx`.
 def Core.verifyProgram
     (program : Core.Program)
     (options : Core.VerifyOptions := .default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List Core.AbstractedPhase := [])
     (entryFacts : Core.ProgramFactSet := Core.ProgramFactSet.empty)
     (pipeline : Option (Core.ValidatedPipeline entryFacts) := none)
@@ -921,7 +921,7 @@ def Core.verify
     (env : StrataDDM.Program)
     (ictx : Lean.Parser.InputContext := Inhabited.default)
     (options : Core.VerifyOptions := .default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List Core.AbstractedPhase := [])
     (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none)
     (mkDischarge : Option Core.MkDischargeFn := none)

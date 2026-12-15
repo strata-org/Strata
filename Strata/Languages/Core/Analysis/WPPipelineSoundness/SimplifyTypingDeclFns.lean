@@ -81,8 +81,8 @@ theorem ctxSub_recStubs {C Cstub C' : LContext CoreLParams} {funcs : List Functi
   refine ⟨by rw [hs.knownTypes_eq, hf.knownTypes_eq]; exact KnownTypesExtends.refl _,
     fun o g hg => ?_⟩
   rcases hC : C.functions[o]? with _ | g0
-  · rcases hs.no_other o (Factory.getElem?_some_implies_mem hg) with h1 | h1
-    · exact absurd hC (Factory.mem_iff_getElem?_ne_none.mp h1)
+  · rcases hs.no_other o (Lambda.FactoryG.getElem?_some_implies_mem hg) with h1 | h1
+    · exact absurd hC (Lambda.FactoryG.mem_iff_getElem?_ne_none.mp h1)
     · subst hstubs
       obtain ⟨st, hst, rfl⟩ := List.mem_map.1 h1
       obtain ⟨f, hfm, rfl⟩ := List.mem_map.1 hst

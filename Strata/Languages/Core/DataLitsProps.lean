@@ -32,7 +32,7 @@ interpretation whose constructors are disjoint and injective (`ConstrInterpConsi
 argument passed as the constant it stands for denotes what it denotes, and a result transformed
 by `dataLitsPost` keeps its type and denotation. So the models of `F` and of `extendDataLits F`
 are the same interpretations. The extension keeps a well-formed factory well-formed, and keeps the
-conditions under which evaluation preserves denotation (`Factory.EvalSoundWF`).
+conditions under which evaluation preserves denotation (`FactoryG.EvalSoundWF`).
 
 Key theorems: `dataLitsResult_denote`, `dataLitsPost_denote`, `dataLitsPost_hasTypeA`,
 `interpConsistentEval_dataLitsEval`, `dataLitsFunc_wf`, `extendDataLits_wf`,
@@ -51,16 +51,17 @@ variable {F : @Lambda.Factory CoreLParams} {tc : TyConstrInterp} {op : OpInterp 
 /-- The value of a constant at the sort of the type of a constant expression holding it is the
     expression's denotation. -/
 private theorem constVal_denote {m : CoreExprMetadata} {c : LConst} {τ : LMonoTy}
-    (h : LExpr.HasTypeA [] (.const m c : LExpr CoreLParams.mono) τ) (fv : FreeVarVal CoreLParams tc)
+    (h : LExpr.HasTypeA [] (.const m c : LExprM CoreLParams) τ) (fv : FreeVarVal CoreLParams tc)
     (vt : TyVarVal) :
     constVal tc op (τ.substTyVars vt) c =
-      some (LExpr.denote tc op fv vt .nil (.const m c) τ h) := by
+      some (LExpr.denote (T := CoreLParams) tc op fv vt .nil (.const m c) τ h) := by
   obtain rfl := HasTypeA.const_inv h
+  rw [denote_const]
   exact constVal_denoteConst vt (HasTypeA.const_wt h)
 
 /-- The arguments passed as the constants they stand for (`dataLitsArg`) keep their types and
     denotations. -/
-private theorem dataLitsArg_denote : ∀ {args : List (LExpr CoreLParams.mono)} {tys : List LMonoTy}
+private theorem dataLitsArg_denote : ∀ {args : List (LExprM CoreLParams)} {tys : List LMonoTy}
     (h : List.Rel₂ (LExpr.HasTypeA []) args tys),
     ∃ h' : List.Rel₂ (LExpr.HasTypeA []) (args.map (dataLitsArg F)) tys,
       ∀ (fv : FreeVarVal CoreLParams tc) vt,
@@ -71,13 +72,13 @@ private theorem dataLitsArg_denote : ∀ {args : List (LExpr CoreLParams.mono)} 
     obtain ⟨hs', hd⟩ := dataLitsArg_denote hs
     obtain ⟨ha', hda⟩ : ∃ ha' : LExpr.HasTypeA [] (dataLitsArg F a) ty,
         ∀ (fv : FreeVarVal CoreLParams tc) vt,
-          LExpr.denote tc op fv vt .nil (dataLitsArg F a) ty ha' =
-          LExpr.denote tc op fv vt .nil a ty ha := by
+          LExpr.denote (T := CoreLParams) tc op fv vt .nil (dataLitsArg F a) ty ha' =
+          LExpr.denote (T := CoreLParams) tc op fv vt .nil a ty ha := by
       unfold dataLitsArg
       split
       · rename_i c hc
         obtain ⟨hw, hty, hden⟩ := LExpr.toConst?_sound hc ha
-        have hc' : LExpr.HasTypeA [] (.const a.metadata c : LExpr CoreLParams.mono) ty :=
+        have hc' : LExpr.HasTypeA [] (.const a.metadata c : LExprM CoreLParams) ty :=
           hty ▸ .const hw
         exact ⟨hc', fun fv vt => hden tc op fv vt _ hc'⟩
       · exact ⟨ha, fun _ _ => rfl⟩
@@ -87,15 +88,16 @@ private theorem dataLitsArg_denote : ∀ {args : List (LExpr CoreLParams.mono)} 
 
 /-- `dataLitsConst` keeps the type and denotation of a constant expression. -/
 private theorem dataLitsConst_denote {m : CoreExprMetadata} {c : LConst} {τ : LMonoTy}
-    (h : LExpr.HasTypeA [] (.const m c : LExpr CoreLParams.mono) τ) (fv : FreeVarVal CoreLParams tc)
+    (h : LExpr.HasTypeA [] (.const m c : LExprM CoreLParams) τ) (fv : FreeVarVal CoreLParams tc)
     (vt : TyVarVal) :
     ∃ h' : LExpr.HasTypeA [] (dataLitsConst F m c) τ,
-      LExpr.denote tc op fv vt .nil (dataLitsConst F m c) τ h' =
-        LExpr.denote tc op fv vt .nil (.const m c) τ h := by
+      LExpr.denote (T := CoreLParams) tc op fv vt .nil (dataLitsConst F m c) τ h' =
+        LExpr.denote (T := CoreLParams) tc op fv vt .nil (.const m c) τ h := by
   unfold dataLitsConst
   split
   · split
     · obtain rfl := HasTypeA.const_inv h
+      rw [denote_const]
       exact LConst.denote_toLExpr tc op fv vt m _ (HasTypeA.const_wt h)
     · exact ⟨h, rfl⟩
   · exact ⟨h, rfl⟩
@@ -177,11 +179,11 @@ private theorem constVal_dedupeFront (hF : ConstrInterpConsistent tc op F) {s k 
 /-- The branch `decideChain F` selects in an `ite` chain has the chain's type and denotation, in
     an interpretation consistent with the constructors of `F`. -/
 private theorem decideChain_denote (hF : ConstrInterpConsistent tc op F)
-    (e : LExpr CoreLParams.mono) :
-    ∀ {r : LExpr CoreLParams.mono}, decideChain F e = some r → ∀ {τ : LMonoTy}
+    (e : LExprM CoreLParams) :
+    ∀ {r : LExprM CoreLParams}, decideChain F e = some r → ∀ {τ : LMonoTy}
       (h : LExpr.HasTypeA [] e τ) (fv : FreeVarVal CoreLParams tc) (vt : TyVarVal),
       ∃ h' : LExpr.HasTypeA [] r τ,
-        LExpr.denote tc op fv vt .nil r τ h' = LExpr.denote tc op fv vt .nil e τ h := by
+        LExpr.denote (T := CoreLParams) tc op fv vt .nil r τ h' = LExpr.denote (T := CoreLParams) tc op fv vt .nil e τ h := by
   fun_induction decideChain F e with
   | case1 m m' mk key mk' k t f hq ih | case2 m m' mk key mk' k t f hq ih =>
     intro r hr τ h fv vt
@@ -206,9 +208,9 @@ private theorem decideChain_denote (hF : ConstrInterpConsistent tc op F)
 /-- `dedupeFront F` keeps the type of a map literal. -/
 private theorem hasTypeA_dedupeFront {m : CoreExprMetadata} {k v : LSort} {d : LConst}
     {es : List (LConst × LConst)} {τ : LMonoTy}
-    (h : LExpr.HasTypeA [] (.const m (.mapConst k v d ⟨es⟩) : LExpr CoreLParams.mono) τ) :
+    (h : LExpr.HasTypeA [] (.const m (.mapConst k v d ⟨es⟩) : LExprM CoreLParams) τ) :
     LExpr.HasTypeA [] (.const m (.mapConst k v d ⟨dedupeFront F es⟩) :
-      LExpr CoreLParams.mono) τ := by
+      LExprM CoreLParams) τ := by
   have hw := HasTypeA.const_wt h
   have hw' : (LConst.mapConst k v d ⟨dedupeFront F es⟩).wt = true := by
     simp only [LConst.wt, Bool.and_eq_true] at hw ⊢
@@ -226,15 +228,15 @@ private theorem hasTypeA_dedupeFront {m : CoreExprMetadata} {k v : LSort} {d : L
     with the constructors of `F`, `dataLitsResult F upd r` has every type `r` has, and there the
     denotation of `r`. -/
 theorem dataLitsResult_denote (hF : ConstrInterpConsistent tc op F) (upd : Bool)
-    {r : LExpr CoreLParams.mono} {τ : LMonoTy} (h : LExpr.HasTypeA [] r τ)
+    {r : LExprM CoreLParams} {τ : LMonoTy} (h : LExpr.HasTypeA [] r τ)
     (fv : FreeVarVal CoreLParams tc) (vt : TyVarVal) :
     ∃ h' : LExpr.HasTypeA [] (dataLitsResult F upd r) τ,
-      LExpr.denote tc op fv vt .nil (dataLitsResult F upd r) τ h' =
-        LExpr.denote tc op fv vt .nil r τ h := by
-  have hite : ∀ {e : LExpr CoreLParams.mono} (h : LExpr.HasTypeA [] e τ),
+      LExpr.denote (T := CoreLParams) tc op fv vt .nil (dataLitsResult F upd r) τ h' =
+        LExpr.denote (T := CoreLParams) tc op fv vt .nil r τ h := by
+  have hite : ∀ {e : LExprM CoreLParams} (h : LExpr.HasTypeA [] e τ),
       ∃ h' : LExpr.HasTypeA [] ((decideChain F e).getD e) τ,
-        LExpr.denote tc op fv vt .nil ((decideChain F e).getD e) τ h' =
-          LExpr.denote tc op fv vt .nil e τ h := by
+        LExpr.denote (T := CoreLParams) tc op fv vt .nil ((decideChain F e).getD e) τ h' =
+          LExpr.denote (T := CoreLParams) tc op fv vt .nil e τ h := by
     intro e h
     cases hd : decideChain F e with
     | none => exact ⟨h, rfl⟩
@@ -254,11 +256,11 @@ theorem dataLitsResult_denote (hF : ConstrInterpConsistent tc op F) (upd : Bool)
 /-- **`dataLitsPost` keeps the type and denotation of a result**, in an interpretation consistent
     with the constructors of `F`. -/
 theorem dataLitsPost_denote (hF : ConstrInterpConsistent tc op F) (upd : Bool)
-    (ty : Option LMonoTy) (n : Nat) {r : LExpr CoreLParams.mono} {τ : LMonoTy}
+    (ty : Option LMonoTy) (n : Nat) {r : LExprM CoreLParams} {τ : LMonoTy}
     (h : LExpr.HasTypeA [] r τ) (fv : FreeVarVal CoreLParams tc) (vt : TyVarVal) :
     ∃ h' : LExpr.HasTypeA [] (dataLitsPost F upd ty n r) τ,
-      LExpr.denote tc op fv vt .nil (dataLitsPost F upd ty n r) τ h' =
-        LExpr.denote tc op fv vt .nil r τ h := by
+      LExpr.denote (T := CoreLParams) tc op fv vt .nil (dataLitsPost F upd ty n r) τ h' =
+        LExpr.denote (T := CoreLParams) tc op fv vt .nil r τ h := by
   unfold dataLitsPost
   split
   · exact dataLitsResult_denote hF upd h fv vt
@@ -267,7 +269,7 @@ theorem dataLitsPost_denote (hF : ConstrInterpConsistent tc op F) (upd : Bool)
 /-- A result whose image under `dataLitsPost` has the result type `τ` of the annotation `ty`
     after `n` arguments has type `τ`. -/
 private theorem hasTypeA_of_dataLitsPost {upd : Bool} {ty : LMonoTy} {n : Nat}
-    {r : LExpr CoreLParams.mono} {τ : LMonoTy} (hτ : ty.arrowResult n = τ)
+    {r : LExprM CoreLParams} {τ : LMonoTy} (hτ : ty.arrowResult n = τ)
     (h : LExpr.HasTypeA [] (dataLitsPost F upd (some ty) n r) τ) : LExpr.HasTypeA [] r τ := by
   unfold dataLitsPost at h
   split at h
@@ -288,7 +290,7 @@ private theorem arrowResult_instTy (f : LFunc CoreLParams) (S : Subst) :
 
 /-- An argument passed as the constant it stands for (`dataLitsArg`) is `ctorsIn` when the
     argument is: the constant a `ctorsIn` expression stands for is `ctorsIn`. -/
-private theorem dataLitsArg_ctorsIn {a : LExpr CoreLParams.mono} (he : a.CtorsIn F) :
+private theorem dataLitsArg_ctorsIn {a : Core.CoreExpr} (he : a.CtorsIn F) :
     (dataLitsArg F a).CtorsIn F := by
   unfold dataLitsArg
   split
@@ -301,10 +303,10 @@ private theorem dataLitsArg_ctorsIn {a : LExpr CoreLParams.mono} (he : a.CtorsIn
     `F`. -/
 theorem interpConsistentEval_dataLitsEval (hF : ConstrInterpConsistent tc op F) (upd : Bool)
     {f : LFunc CoreLParams} {ce : ConcreteEval CoreLParams}
-    (h : LFunc.InterpConsistentEval tc op F f ce)
+    (h : LFuncG.InterpConsistentEval tc op F f ce)
     (hce : ∀ md opTy args r, ce md opTy args = some r → (∀ a ∈ args, a.CtorsIn F) →
       r.CtorsIn F) :
-    LFunc.InterpConsistentEval tc op F f (dataLitsEval F upd f.inputs.length ce) := by
+    LFuncG.InterpConsistentEval tc op F f (dataLitsEval F upd f.inputs.length ce) := by
   intro vt fv md S args r' _ _ hr hgen _ _ _ _ h_args h_res
   obtain ⟨r, hr0, rfl⟩ := Option.map_eq_some_iff.1 hr
   have hr := hasTypeA_of_dataLitsPost (arrowResult_instTy f S) h_res
@@ -333,14 +335,14 @@ private def unitVal : IdentInterp CoreLParams unitTc :=
   fun _ s => (SortDenote.inhabited unitTc (fun _ _ => ⟨()⟩) s).default
 
 /-- The arguments passed as the constants they stand for (`dataLitsArg`) keep their types. -/
-private theorem dataLitsArg_hasTypeA {args : List (LExpr CoreLParams.mono)} {tys : List LMonoTy}
+private theorem dataLitsArg_hasTypeA {args : List (LExprM CoreLParams)} {tys : List LMonoTy}
     (h : List.Rel₂ (LExpr.HasTypeA []) args tys) :
     List.Rel₂ (LExpr.HasTypeA []) (args.map (dataLitsArg F)) tys :=
   (dataLitsArg_denote (tc := unitTc) (op := fun n => unitVal ⟨n, ()⟩) h).1
 
 /-- The branch `decideChain F` selects in an `ite` chain has the chain's type. -/
-private theorem decideChain_hasTypeA (e : LExpr CoreLParams.mono) :
-    ∀ {r : LExpr CoreLParams.mono}, decideChain F e = some r → ∀ {τ : LMonoTy},
+private theorem decideChain_hasTypeA (e : LExprM CoreLParams) :
+    ∀ {r : LExprM CoreLParams}, decideChain F e = some r → ∀ {τ : LMonoTy},
       LExpr.HasTypeA [] e τ → LExpr.HasTypeA [] r τ := by
   fun_induction decideChain F e with
   | case1 _ _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ _ t f _ ih =>
@@ -355,7 +357,7 @@ private theorem decideChain_hasTypeA (e : LExpr CoreLParams.mono) :
   | case5 => intro _ h; cases h
 
 /-- `dataLitsResult F upd r` has every type `r` has. -/
-private theorem dataLitsResult_hasTypeA (upd : Bool) {r : LExpr CoreLParams.mono} {τ : LMonoTy}
+private theorem dataLitsResult_hasTypeA (upd : Bool) {r : LExprM CoreLParams} {τ : LMonoTy}
     (h : LExpr.HasTypeA [] r τ) : LExpr.HasTypeA [] (dataLitsResult F upd r) τ := by
   unfold dataLitsResult
   split
@@ -370,7 +372,7 @@ private theorem dataLitsResult_hasTypeA (upd : Bool) {r : LExpr CoreLParams.mono
 
 /-- `dataLitsPost F upd ty n r` has every type `r` has. -/
 theorem dataLitsPost_hasTypeA (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    {r : LExpr CoreLParams.mono} {τ : LMonoTy} (h : LExpr.HasTypeA [] r τ) :
+    {r : LExprM CoreLParams} {τ : LMonoTy} (h : LExpr.HasTypeA [] r τ) :
     LExpr.HasTypeA [] (dataLitsPost F upd ty n r) τ := by
   unfold dataLitsPost
   split
@@ -412,25 +414,25 @@ private theorem getElem_extendDataLits {n : String} (h : n ∈ extendDataLits F)
 /-- `extendDataLits F` and `F` have the same constructors at every ground signature. -/
 private theorem isGroundConstr_extendDataLits :
     ∀ n as s, (extendDataLits F).isGroundConstr n as s = F.isGroundConstr n as s :=
-  Factory.isGroundConstr_congr fun n => by
+  FactoryG.isGroundConstr_congr fun n => by
     by_cases hn : n ∈ F
-    · rw [Factory.getElem?_of_mem (F := extendDataLits F) hn, Factory.getElem?_of_mem hn,
+    · rw [FactoryG.getElem?_of_mem (F := extendDataLits F) hn, FactoryG.getElem?_of_mem hn,
         getElem_extendDataLits (F := F) hn, Option.map_some, Option.map_some, dataLitsFunc_eq]
     · have h₁ : ¬ ((extendDataLits F)[n]?).isSome = true :=
-        fun h => hn ((Factory.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
-      have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((Factory.mem_iff_getElem?_isSome _ n).2 h)
+        fun h => hn ((FactoryG.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
+      have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((FactoryG.mem_iff_getElem?_isSome _ n).2 h)
       simp only [Option.not_isSome_iff_eq_none] at h₁ h₂
       rw [h₁, h₂]
 
 /-- The expressions `ctorsIn` in `extendDataLits F` are those `ctorsIn` in `F`. -/
-private theorem ctorsIn_extendDataLits (e : LExpr CoreLParams.mono) :
+private theorem ctorsIn_extendDataLits (e : Core.CoreExpr) :
     e.CtorsIn (extendDataLits F) ↔ e.CtorsIn F :=
   LExpr.ctorsIn_congr isGroundConstr_extendDataLits e
 
 /-- The datatype sorts of `extendDataLits F` are those of `F`. -/
 private theorem isDatatypeSort_extendDataLits {s : LSort} :
     (extendDataLits F).IsDatatypeSort s ↔ F.IsDatatypeSort s := by
-  simp only [Factory.IsDatatypeSort, extendDataLits, Factory.map, Array.mem_map]
+  simp only [FactoryG.IsDatatypeSort, extendDataLits, FactoryG.map, Array.mem_map]
   constructor
   · rintro ⟨_, ⟨g, hg, rfl⟩, hc, vt, hs⟩
     rw [dataLitsFunc_isConstr] at hc
@@ -441,7 +443,7 @@ private theorem isDatatypeSort_extendDataLits {s : LSort} :
 /-- The constructors of `extendDataLits F` are those of `F`. -/
 private theorem constr_mem_extendDataLits {f : LFunc CoreLParams} (hc : f.isConstr = true) :
     f ∈ (extendDataLits F).toArray ↔ f ∈ F.toArray := by
-  simp only [extendDataLits, Factory.map, Array.mem_map]
+  simp only [extendDataLits, FactoryG.map, Array.mem_map]
   constructor
   · rintro ⟨g, hg, rfl⟩
     rwa [dataLitsFunc_of_isConstr (dataLitsFunc_isConstr g ▸ hc)]
@@ -472,7 +474,7 @@ private theorem constrInterpConsistent_extendDataLits :
 /-- An interpretation satisfies the axioms of `extendDataLits F` exactly when it satisfies those
     of `F`. -/
 private theorem axiomsSatisfied_extendDataLits :
-    Factory.AxiomsSatisfied tc op (extendDataLits F) ↔ Factory.AxiomsSatisfied tc op F := by
+    FactoryG.AxiomsSatisfied tc op (extendDataLits F) ↔ FactoryG.AxiomsSatisfied tc op F := by
   refine ⟨fun h n hn => ?_, fun h n hn => ?_⟩
   · have hax := h n hn
     rwa [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq] at hax
@@ -483,7 +485,7 @@ mutual
 /-- The expression of a constant whose datatype values name ground constructors of `F`
     (`LConst.ctorsIn`) is `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 private theorem ctorsIn_toLExpr (m : CoreExprMetadata) :
-    ∀ c : LConst, c.ctorsIn F = true → (c.toLExpr m : LExpr CoreLParams.mono).CtorsIn F
+    ∀ c : LConst, c.ctorsIn F = true → (c.toLExpr m : Core.CoreExpr).CtorsIn F
   | .dataConst _ _ _ ⟨es⟩, h => by
     simp only [LConst.ctorsIn, Bool.and_eq_true] at h
     exact ctorsIn_toLExprApp m es _ h.2 LExpr.ctorsIn_op
@@ -492,7 +494,7 @@ private theorem ctorsIn_toLExpr (m : CoreExprMetadata) :
 /-- `LConst.toLExprApp` applied to constants `ctorsIn` in `F` keeps an expression `ctorsIn` in
     `F`. -/
 private theorem ctorsIn_toLExprApp (m : CoreExprMetadata) :
-    ∀ (es : List LConst) (f : LExpr CoreLParams.mono), LConst.ctorsInElems F es = true →
+    ∀ (es : List LConst) (f : Core.CoreExpr), LConst.ctorsInElems F es = true →
       f.CtorsIn F → (LConst.toLExprApp m f es).CtorsIn F
   | [], _, _, h => h
   | e :: es, _, he, h => by
@@ -503,7 +505,7 @@ end
 
 /-- `dataLitsPost F upd ty n` keeps expressions `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 private theorem ctorsIn_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    {r : LExpr CoreLParams.mono} (h : r.CtorsIn F) :
+    {r : Core.CoreExpr} (h : r.CtorsIn F) :
     (dataLitsPost F upd ty n r).CtorsIn F := by
   have hconst : ∀ m c, c.ctorsIn F = true → (dataLitsConst F m c).CtorsIn F := by
     intro m c hc
@@ -550,29 +552,29 @@ private theorem ctorsIn_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n : Nat
 /-- An interpretation consistent with the function bodies and concrete evaluators of `F` and
     with its constructors is consistent with the function bodies and concrete evaluators of
     `extendDataLits F`, when the evaluators of `F` return `ctorsIn` results on `ctorsIn` arguments
-    (`Factory.EvalKeepsCtorsIn`). -/
-private theorem interpConsistent_extendDataLits (h : Factory.InterpConsistent tc op F)
-    (hF : ConstrInterpConsistent tc op F) (hG : Factory.EvalKeepsCtorsIn F) :
-    Factory.InterpConsistent tc op (extendDataLits F) := by
+    (`FactoryG.EvalKeepsCtorsIn`). -/
+private theorem interpConsistent_extendDataLits (h : FactoryG.InterpConsistent tc op F)
+    (hF : ConstrInterpConsistent tc op F) (hG : FactoryG.EvalKeepsCtorsIn F) :
+    FactoryG.InterpConsistent tc op (extendDataLits F) := by
   refine ⟨fun n hn body hb => ?_, fun n hn ce' hce' => ?_⟩
   · rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq] at hb ⊢
     exact h.1 n hn body hb
   · rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_concreteEval] at hce'
     obtain ⟨ce, hce, rfl⟩ := Option.map_eq_some_iff.1 hce'
     rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq]
-    have hext : ∀ e : LExpr CoreLParams.mono, e.CtorsIn (extendDataLits F) →
+    have hext : ∀ e : Core.CoreExpr, e.CtorsIn (extendDataLits F) →
         e.CtorsIn F := fun e he => (ctorsIn_extendDataLits e).1 he
     split
-    · exact LFunc.InterpConsistentEval.mono hext (interpConsistentEval_dataLitsEval hF _
+    · exact LFuncG.InterpConsistentEval.mono hext (interpConsistentEval_dataLitsEval hF _
         (h.2 n hn ce hce) fun md opTy args r hr ha => hG n hn ce md opTy args r hce hr.symm ha)
-    · exact LFunc.InterpConsistentEval.mono hext (h.2 n hn ce hce)
+    · exact LFuncG.InterpConsistentEval.mono hext (h.2 n hn ce hce)
 
 /-- An interpretation consistent with the function bodies, concrete evaluators and constructors
     of `extendDataLits F` is consistent with the function bodies and concrete evaluators of
     `F`. -/
 private theorem interpConsistent_of_extendDataLits
-    (h : Factory.InterpConsistent tc op (extendDataLits F))
-    (hF : ConstrInterpConsistent tc op F) : Factory.InterpConsistent tc op F := by
+    (h : FactoryG.InterpConsistent tc op (extendDataLits F))
+    (hF : ConstrInterpConsistent tc op F) : FactoryG.InterpConsistent tc op F := by
   refine ⟨fun n hn body hb => ?_, fun n hn ce hce => ?_⟩
   · have hc := h.1 n hn body
       (by rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq]; exact hb)
@@ -581,7 +583,7 @@ private theorem interpConsistent_of_extendDataLits
       rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_concreteEval, hce]
       rfl)
     rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq] at hc
-    have hext : ∀ e : LExpr CoreLParams.mono, e.CtorsIn F →
+    have hext : ∀ e : Core.CoreExpr, e.CtorsIn F →
         e.CtorsIn (extendDataLits F) := fun e he => (ctorsIn_extendDataLits e).2 he
     split at hc
     · intro vt fv md S args r _ _ hr hgen hrg _ _ _ h_args h_res
@@ -592,14 +594,14 @@ private theorem interpConsistent_of_extendDataLits
       show Option.map _ ((ce md (some ((F[n]'hn).instTy S)) args).orElse _) = _
       rw [hr]
       rfl
-    · exact LFunc.InterpConsistentEval.mono hext hc
+    · exact LFuncG.InterpConsistentEval.mono hext hc
 
 /-- **A model of `F` is a model of `extendDataLits F`**, with the same interpretation: the
     evaluators extended to datatype values are consistent with every model of `F`, when the
     evaluators of `F` return `ctorsIn` results on `ctorsIn` arguments
-    (`Factory.EvalKeepsCtorsIn`), and
+    (`FactoryG.EvalKeepsCtorsIn`), and
     the function bodies, axioms and constructors are those of `F`. -/
-def Interp.extendDataLits (M : Interp F) (hG : Factory.EvalKeepsCtorsIn F) :
+def Interp.extendDataLits (M : Interp F) (hG : FactoryG.EvalKeepsCtorsIn F) :
     Interp (extendDataLits F) where
   tcInterp := M.tcInterp
   opInterp := M.opInterp
@@ -624,7 +626,7 @@ def Interp.ofExtendDataLits (M : Interp (Core.extendDataLits F)) : Interp F wher
 
 /-- `LExpr.toConstAux F` gives the same result on expressions equal up to metadata. -/
 private theorem toConstAux_eraseMetadata :
-    ∀ {e₁ e₂ : LExpr CoreLParams.mono}, e₁.eraseMetadata = e₂.eraseMetadata →
+    ∀ {e₁ e₂ : LExprM CoreLParams}, e₁.eraseMetadata = e₂.eraseMetadata →
       LExpr.toConstAux F e₁ = LExpr.toConstAux F e₂ := by
   intro e₁
   induction e₁ with
@@ -646,37 +648,36 @@ private theorem toConstAux_eraseMetadata :
 mutual
 /-- The expression of a constant does not depend on its metadata, up to metadata. -/
 private theorem eraseMetadata_toLExpr (m₁ m₂ : CoreExprMetadata) :
-    ∀ c : LConst, (c.toLExpr m₁ : LExpr CoreLParams.mono).eraseMetadata =
-      (c.toLExpr m₂ : LExpr CoreLParams.mono).eraseMetadata
+    ∀ c : LConst, (c.toLExpr m₁ : LExprM CoreLParams).eraseMetadata =
+      (c.toLExpr m₂ : LExprM CoreLParams).eraseMetadata
   | .dataConst _ _ _ ⟨es⟩ => eraseMetadata_toLExprApp m₁ m₂ es _ _ rfl
   | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
   | .mapConst .. | .sequenceConst .. => rfl
 /-- `LConst.toLExprApp` keeps the equality of expressions up to metadata. -/
 private theorem eraseMetadata_toLExprApp (m₁ m₂ : CoreExprMetadata) :
-    ∀ (es : List LConst) (f₁ f₂ : LExpr CoreLParams.mono), f₁.eraseMetadata = f₂.eraseMetadata →
+    ∀ (es : List LConst) (f₁ f₂ : LExprM CoreLParams), f₁.eraseMetadata = f₂.eraseMetadata →
       (LConst.toLExprApp m₁ f₁ es).eraseMetadata = (LConst.toLExprApp m₂ f₂ es).eraseMetadata
   | [], _, _, h => h
   | e :: es, f₁, f₂, h => eraseMetadata_toLExprApp m₁ m₂ es _ _ (by
-      show LExpr.app () f₁.eraseMetadata (e.toLExpr m₁ : LExpr CoreLParams.mono).eraseMetadata =
-        LExpr.app () f₂.eraseMetadata (e.toLExpr m₂ : LExpr CoreLParams.mono).eraseMetadata
+      show LExpr.app () f₁.eraseMetadata (e.toLExpr m₁ : LExprM CoreLParams).eraseMetadata =
+        LExpr.app () f₂.eraseMetadata (e.toLExpr m₂ : LExprM CoreLParams).eraseMetadata
       rw [h, eraseMetadata_toLExpr m₁ m₂ e])
 end
 
 mutual
 /-- The expression of a constant has no free variables. -/
 private theorem getVars_toLExpr (m : CoreExprMetadata) :
-    ∀ c : LConst, LExpr.LExpr.getVars (c.toLExpr m : LExpr CoreLParams.mono) = []
-  | .dataConst _ _ _ ⟨es⟩ => getVars_toLExprApp m es _ rfl
+    ∀ c : LConst, LExpr.LExpr.getVars (c.toLExpr m : LExprM CoreLParams) = []
+  | .dataConst _ _ _ ⟨es⟩ => getVars_toLExprApp m es _ (by simp)
   | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _
-  | .mapConst .. | .sequenceConst .. => rfl
+  | .mapConst .. | .sequenceConst .. => by simp [LConst.toLExpr]
 /-- `LConst.toLExprApp` adds no free variables. -/
 private theorem getVars_toLExprApp (m : CoreExprMetadata) :
-    ∀ (es : List LConst) (f : LExpr CoreLParams.mono), LExpr.LExpr.getVars f = [] →
+    ∀ (es : List LConst) (f : LExprM CoreLParams), LExpr.LExpr.getVars f = [] →
       LExpr.LExpr.getVars (LConst.toLExprApp m f es) = []
   | [], _, h => h
   | e :: es, f, h => getVars_toLExprApp m es _ (by
-      show LExpr.LExpr.getVars f ++ LExpr.LExpr.getVars (e.toLExpr m : LExpr CoreLParams.mono) = []
-      rw [h, getVars_toLExpr m e]; rfl)
+      simp [h, getVars_toLExpr m e])
 end
 
 /-- `dataLitsConst F` does not depend on its metadata, up to metadata. -/
@@ -691,8 +692,8 @@ private theorem eraseMetadata_dataLitsConst (m₁ m₂ : CoreExprMetadata) (c : 
 
 /-- `decideChain F` decides expressions equal up to metadata alike, with results equal up to
     metadata. -/
-private theorem decideChain_eraseMetadata (e₁ : LExpr CoreLParams.mono) :
-    ∀ {e₂ : LExpr CoreLParams.mono}, e₁.eraseMetadata = e₂.eraseMetadata →
+private theorem decideChain_eraseMetadata (e₁ : LExprM CoreLParams) :
+    ∀ {e₂ : LExprM CoreLParams}, e₁.eraseMetadata = e₂.eraseMetadata →
       ∀ {r₁}, decideChain F e₁ = some r₁ →
         ∃ r₂, decideChain F e₂ = some r₂ ∧ r₁.eraseMetadata = r₂.eraseMetadata := by
   fun_induction decideChain F e₁ with
@@ -723,7 +724,7 @@ private theorem decideChain_eraseMetadata (e₁ : LExpr CoreLParams.mono) :
   | case5 => intro _ _ _ h; cases h
 
 /-- `dataLitsResult F upd` keeps the equality of results up to metadata. -/
-private theorem eraseMetadata_dataLitsResult (upd : Bool) {r₁ r₂ : LExpr CoreLParams.mono}
+private theorem eraseMetadata_dataLitsResult (upd : Bool) {r₁ r₂ : LExprM CoreLParams}
     (h : r₁.eraseMetadata = r₂.eraseMetadata) :
     (dataLitsResult F upd r₁).eraseMetadata = (dataLitsResult F upd r₂).eraseMetadata := by
   have h₀ := h
@@ -754,7 +755,7 @@ private theorem eraseMetadata_dataLitsResult (upd : Bool) {r₁ r₂ : LExpr Cor
 
 /-- `dataLitsPost F upd ty n` keeps the equality of results up to metadata. -/
 private theorem eraseMetadata_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    {r₁ r₂ : LExpr CoreLParams.mono} (h : r₁.eraseMetadata = r₂.eraseMetadata) :
+    {r₁ r₂ : LExprM CoreLParams} (h : r₁.eraseMetadata = r₂.eraseMetadata) :
     (dataLitsPost F upd ty n r₁).eraseMetadata = (dataLitsPost F upd ty n r₂).eraseMetadata := by
   have ht : LExpr.typeCheck [] r₁ = LExpr.typeCheck [] r₂ := by
     rw [replaceMetadata_typeCheck (e := r₁) fun _ => (),
@@ -767,7 +768,7 @@ private theorem eraseMetadata_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n
 
 /-- `dataLitsArg F` keeps the equality of arguments up to metadata. -/
 private theorem eraseMetadata_dataLitsArg :
-    ∀ {args₁ args₂ : List (LExpr CoreLParams.mono)},
+    ∀ {args₁ args₂ : List (LExprM CoreLParams)},
       args₁.map LExpr.eraseMetadata = args₂.map LExpr.eraseMetadata →
       (args₁.map (dataLitsArg F)).map LExpr.eraseMetadata =
         (args₂.map (dataLitsArg F)).map LExpr.eraseMetadata
@@ -784,7 +785,7 @@ private theorem eraseMetadata_dataLitsArg :
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
 /-- The free variables of `decideChain F e` are free in `e`. -/
-private theorem getVars_decideChain (e : LExpr CoreLParams.mono) :
+private theorem getVars_decideChain (e : LExprM CoreLParams) :
     ∀ {r}, decideChain F e = some r → ∀ z ∈ LExpr.LExpr.getVars r, z ∈ LExpr.LExpr.getVars e := by
   fun_induction decideChain F e with
   | case1 m m' mk key mk' k t f hq ih | case2 m m' mk key mk' k t f hq ih =>
@@ -798,21 +799,21 @@ private theorem getVars_decideChain (e : LExpr CoreLParams.mono) :
     unfold dataLitsConst at hz
     split at hz
     · split at hz
-      · simp [getVars_toLExpr] at hz
+      · exact absurd hz (by rw [getVars_toLExpr]; exact List.not_mem_nil)
       · exact hz
     · exact hz
   | case5 => intro _ h; cases h
 
 /-- The free variables of `dataLitsPost F upd ty n r` are free in `r`. -/
 private theorem getVars_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    (r : LExpr CoreLParams.mono) :
+    (r : LExprM CoreLParams) :
     ∀ z ∈ LExpr.LExpr.getVars (dataLitsPost F upd ty n r), z ∈ LExpr.LExpr.getVars r := by
   intro z hz
   unfold dataLitsPost dataLitsResult at hz
   split at hz
   · split at hz
     · split at hz
-      · simp [LExpr.LExpr.getVars] at hz
+      · simp at hz
       · exact hz
     · exact getVars_decideChain _ rfl z hz
     · simp only [Option.getD] at hz
@@ -894,7 +895,7 @@ theorem dataLitsFunc_wf {f : LFunc CoreLParams} (h : LFuncWF f) : LFuncWF (dataL
             refine ⟨a₀, ha₀, ?_⟩
             unfold dataLitsArg at hza
             split at hza
-            · simp [LExpr.LExpr.getVars] at hza
+            · simp at hza
             · exact hza
         shortCircuit_substFvars := by intro hs; simp [hsc] at hs }
     · exact h
@@ -903,7 +904,7 @@ theorem dataLitsFunc_wf {f : LFunc CoreLParams} (h : LFuncWF f) : LFuncWF (dataL
 /-- **Extending a well-formed factory to datatype values keeps it well-formed.** -/
 theorem extendDataLits_wf (h : FactoryWF F) : FactoryWF (extendDataLits F) :=
   ⟨fun lf hlf => by
-    simp only [extendDataLits, Factory.map] at hlf
+    simp only [extendDataLits, FactoryG.map] at hlf
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hlf
     exact dataLitsFunc_wf (h.lfuncs_wf g hg)⟩
 
@@ -920,18 +921,18 @@ theorem extendDataLits_constrsNotBool (h : F.ConstrsNotBool) :
 private theorem getElem?_extendDataLits (n : String) :
     (extendDataLits F)[n]? = (F[n]?).map (dataLitsFunc F) := by
   by_cases hn : n ∈ F
-  · rw [Factory.getElem?_of_mem (F := extendDataLits F) hn, Factory.getElem?_of_mem hn]
+  · rw [FactoryG.getElem?_of_mem (F := extendDataLits F) hn, FactoryG.getElem?_of_mem hn]
     exact congrArg some (getElem_extendDataLits (F := F) hn)
   · have h₁ : ¬ ((extendDataLits F)[n]?).isSome = true :=
-      fun h => hn ((Factory.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
-    have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((Factory.mem_iff_getElem?_isSome _ n).2 h)
+      fun h => hn ((FactoryG.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
+    have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((FactoryG.mem_iff_getElem?_isSome _ n).2 h)
     simp only [Option.not_isSome_iff_eq_none] at h₁ h₂
     rw [h₁, h₂]
     rfl
 
 /-- The operator annotations of an expression are consistent with `extendDataLits F` exactly
     when they are consistent with `F`. -/
-private theorem opsConsistent_extendDataLits (e : LExpr CoreLParams.mono) :
+private theorem opsConsistent_extendDataLits (e : LExprM CoreLParams) :
     OpsConsistent (extendDataLits F) e ↔ OpsConsistent F e := by
   induction e with
   | op m o ty =>
@@ -940,7 +941,7 @@ private theorem opsConsistent_extendDataLits (e : LExpr CoreLParams.mono) :
     cases F[o.name]? with
     | none => exact Iff.rfl
     | some fn =>
-      show (match LFunc.opTypeSubst (dataLitsFunc F fn) _ with
+      show (match LFuncG.opTypeSubst (dataLitsFunc F fn) _ with
         | some S => _ | none => False) ↔ _
       rw [dataLitsFunc_eq]
       exact Iff.rfl
@@ -948,18 +949,18 @@ private theorem opsConsistent_extendDataLits (e : LExpr CoreLParams.mono) :
   | _ => simp_all only [OpsConsistent]
 
 /-- A ground constructor of a factory whose constructors come from a type factory
-    (`Factory.ConstrWellFormed`) has no type arguments, and its signature is the ground one. -/
+    (`FactoryG.ConstrWellFormed`) has no type arguments, and its signature is the ground one. -/
 private theorem isGroundConstr_mono {tf : @TypeFactory CoreLParams.IDMeta}
     (hc : F.ConstrWellFormed tf) {n : String} {as : List LSort} {s : LSort}
     (h : F.isGroundConstr n as s = true) :
     ∃ fn, F[n]? = some fn ∧ fn.typeArgs = [] ∧ fn.output = s.toMonoTy ∧
       fn.inputs.map Prod.snd = as.map (·.toMonoTy) := by
-  unfold Factory.isGroundConstr at h
+  unfold FactoryG.isGroundConstr at h
   split at h
   · rename_i fn hfn
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨hcon, hout⟩, hin⟩ := h
-    obtain ⟨d, -, c, -, rfl⟩ := hc fn (Factory.getElem?_is_some_implies_mem hfn) hcon
+    obtain ⟨d, -, c, -, rfl⟩ := hc fn (FactoryG.getElem?_is_some_implies_mem hfn) hcon
     refine ⟨_, hfn, ?_, hout, (ListMap.values_eq_map_snd _).symm.trans hin⟩
     simp only [constrFunc, dataDefault, data] at hout ⊢
     cases s with
@@ -983,13 +984,13 @@ mutual
     come from a type factory. -/
 private theorem opsConsistent_toLExpr {tf : @TypeFactory CoreLParams.IDMeta}
     (hc : F.ConstrWellFormed tf) (m : CoreExprMetadata) :
-    ∀ c : LConst, c.ctorsIn F = true → OpsConsistent F (c.toLExpr m : LExpr CoreLParams.mono)
+    ∀ c : LConst, c.ctorsIn F = true → OpsConsistent F (c.toLExpr m : LExprM CoreLParams)
   | .dataConst _ _ _ ⟨es⟩, h => by
     simp only [LConst.ctorsIn, Bool.and_eq_true] at h
     obtain ⟨fn, hfn, hta, hout, hin⟩ := isGroundConstr_mono hc h.1
     refine opsConsistent_toLExprApp hc m es _ h.2
       (OpsConsistent.op_in (tySubst := Subst.empty) hfn ?_ ?_)
-    · simp [LFunc.opTypeSubst, hta]
+    · simp [LFuncG.opTypeSubst, hta]
     · rw [hout, hin]
       rfl
   | .intConst _, h | .strConst _ _, h | .rationalConst _, h | .bitvecConst _ _, h
@@ -997,7 +998,7 @@ private theorem opsConsistent_toLExpr {tf : @TypeFactory CoreLParams.IDMeta}
 /-- `LConst.toLExprApp` keeps operator annotations consistent with `F`. -/
 private theorem opsConsistent_toLExprApp {tf : @TypeFactory CoreLParams.IDMeta}
     (hc : F.ConstrWellFormed tf) (m : CoreExprMetadata) :
-    ∀ (es : List LConst) (f : LExpr CoreLParams.mono), LConst.ctorsInElems F es = true →
+    ∀ (es : List LConst) (f : LExprM CoreLParams), LConst.ctorsInElems F es = true →
       OpsConsistent F f → OpsConsistent F (LConst.toLExprApp m f es)
   | [], _, _, h => h
   | e :: es, _, he, h => by
@@ -1010,7 +1011,7 @@ end
     constructors of `F` come from a type factory. -/
 private theorem opsConsistent_dataLitsPost {tf : @TypeFactory CoreLParams.IDMeta}
     (hc : F.ConstrWellFormed tf) (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    {r : LExpr CoreLParams.mono} (h : OpsConsistent F r) :
+    {r : LExprM CoreLParams} (h : OpsConsistent F r) :
     OpsConsistent F (dataLitsPost F upd ty n r) := by
   have hconst : ∀ m c, c.ctorsIn F = true → OpsConsistent F (dataLitsConst F m c) := by
     intro m c hcc
@@ -1056,13 +1057,13 @@ private theorem opsConsistent_dataLitsPost {tf : @TypeFactory CoreLParams.IDMeta
 
 /-- An expression without free variables has its free variables annotated by every map. -/
 private theorem fvars_annotated_by_of_getVars (tyMap : Map CoreLParams.Identifier LMonoTy) :
-    ∀ e : LExpr CoreLParams.mono, LExpr.LExpr.getVars e = [] → fvars_annotated_by tyMap e := by
+    ∀ e : LExprM CoreLParams, LExpr.LExpr.getVars e = [] → fvars_annotated_by tyMap e := by
   intro e
-  induction e <;> simp_all [LExpr.LExpr.getVars, fvars_annotated_by]
+  induction e <;> simp_all [fvars_annotated_by]
 
 /-- `dataLitsPost F upd ty n` keeps free variables annotated by `tyMap`. -/
 private theorem fvars_annotated_by_dataLitsPost (tyMap : Map CoreLParams.Identifier LMonoTy)
-    (upd : Bool) (ty : Option LMonoTy) (n : Nat) {r : LExpr CoreLParams.mono}
+    (upd : Bool) (ty : Option LMonoTy) (n : Nat) {r : LExprM CoreLParams}
     (h : fvars_annotated_by tyMap r) : fvars_annotated_by tyMap (dataLitsPost F upd ty n r) := by
   have hconst : ∀ m c, fvars_annotated_by tyMap (dataLitsConst F m c) := fun m c =>
     fvars_annotated_by_of_getVars tyMap _ (List.eq_nil_iff_forall_not_mem.2 fun z hz =>
@@ -1095,20 +1096,20 @@ private theorem fvars_annotated_by_dataLitsPost (tyMap : Map CoreLParams.Identif
   · exact h
 
 /-- **Extending a factory to datatype values keeps the conditions under which evaluation
-    preserves denotation** (`Factory.EvalSoundWF`): the extended evaluators return results well
+    preserves denotation** (`FactoryG.EvalSoundWF`): the extended evaluators return results well
     typed at the instantiated output type, with operator annotations consistent with the factory
     (the constructor applications they build name ground constructors of `F`, which have no type
     arguments since the constructors of `F` come from a type factory) and without new free
     variables. -/
-theorem extendDataLits_evalSoundWF (h : Factory.EvalSoundWF F) :
-    Factory.EvalSoundWF (extendDataLits F) := by
-  obtain ⟨⟨tf, hwf⟩, hstep⟩ : Lambda.Factory.EvalSoundWFS F := h
+theorem extendDataLits_evalSoundWF (h : FactoryG.EvalSoundWF F) :
+    FactoryG.EvalSoundWF (extendDataLits F) := by
+  obtain ⟨⟨tf, hwf⟩, hstep⟩ : Lambda.FactoryG.EvalSoundWFS F := h
   refine ⟨⟨tf, extendDataLits_wf hwf.factoryWF,
     fun f hf hc => hwf.constrWF f ((constr_mem_extendDataLits hc).1 hf) hc, hwf.tfWF⟩,
     fun tyMap => ?_⟩
   obtain ⟨hwt, hewt, hbops, heops, hbann, heann⟩ := hstep tyMap
-  have hargs : ∀ {P : LExpr CoreLParams.mono → Prop}, (∀ m c, P (.const m c)) →
-      ∀ {args : List (LExpr CoreLParams.mono)}, (∀ a ∈ args, P a) →
+  have hargs : ∀ {P : LExprM CoreLParams → Prop}, (∀ m c, P (.const m c)) →
+      ∀ {args : List (LExprM CoreLParams)}, (∀ a ∈ args, P a) →
         ∀ a ∈ args.map (dataLitsArg F), P a := by
     intro P hP args ha a hm
     obtain ⟨a₀, ha₀, rfl⟩ := List.mem_map.1 hm

@@ -330,7 +330,10 @@ def processCmd [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubs
   | .init x _ty rhs md =>
     let (counter', m', cs, ds) := processWrite nm tys inline counter m x rhs md
     (counter', { m' with declAt := m'.declAt.insert (toString x) (incGet m' x) }, cs, ds)
-  | .set  x rhs md     => processWrite nm tys inline counter m x rhs md
+  | .set  loc rhs md   =>
+    match P.toIdent? loc with
+    | some x => processWrite nm tys inline counter m x rhs md
+    | none => (counter, m, [], #[])
 
 def processCmds [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubstFvar P]
     [HasBool P] [HasInt P] [HasIntOps P]
@@ -432,8 +435,16 @@ structure PState (P : PureExpr) where
 def blockChoices (counter : Nat) (cmds : List (Cmd P)) : Array (P.Ident × Nat) :=
   (cmds.foldl (init := (counter, (#[] : Array (P.Ident × Nat)))) fun (c, acc) cmd =>
     match cmd with
-    | .init x _ .nondet _ | .set x .nondet _ => (c + 1, acc.push (x, c))
-    | .init .. | .set .. => (c + 1, acc)
+    | .init x _ .nondet _ => (c + 1, acc.push (x, c))
+    | .set loc .nondet _ =>
+      match P.toIdent? loc with
+      | some x => (c + 1, acc.push (x, c))
+      | none => (c, acc)
+    | .init .. => (c + 1, acc)
+    | .set loc _ _ =>
+      match P.toIdent? loc with
+      | some _ => (c + 1, acc)
+      | none => (c, acc)
     | _ => (c, acc)).2
 
 /-- Passify one block (`label`), given the state of the blocks before it: take its

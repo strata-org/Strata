@@ -15,6 +15,10 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataTest.Languages.Core.Tests.Logic.HoareAfterCallElimUtils
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # A caller's contract, proved on its call-eliminated form
 
 ```
@@ -251,17 +255,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [add_one_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [add_one_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])
@@ -613,8 +616,8 @@ private theorem fv_inc1 : Fv["inc1"]? = some incFn.toLFunc := by
   have hnew : incFn.toLFunc.name.name ∉ Core.Factory := by
     rw [hname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   simp only [hname.symm, ↓reduceIte]
 
 /-- `Fv` finds Core's functions. -/
@@ -625,21 +628,21 @@ private theorem fv_core {n : String} {fn : Lambda.LFunc Core.CoreLParams}
 /-- Every model of `Fv` interprets `inc1` as `a ↦ a + 1`. -/
 private theorem inc1_opInterp (model : Lambda.Interp Fv) (a : Int) :
     (model.opInterp "inc1" (Lambda.LSort.mkArrow .int [.int]) a : Int) = a + 1 := by
-  have hmem : "inc1" ∈ Fv := Lambda.Factory.getElem?_some_implies_mem fv_inc1
-  have hget : Fv["inc1"]'hmem = incFn.toLFunc := Lambda.Factory.getElem?_some_getElem fv_inc1
+  have hmem : "inc1" ∈ Fv := Lambda.FactoryG.getElem?_some_implies_mem fv_inc1
+  have hget : Fv["inc1"]'hmem = incFn.toLFunc := Lambda.FactoryG.getElem?_some_getElem fv_inc1
   have hbody : (Fv["inc1"]'hmem).body = some addE := by
     rw [hget, incFn_shape]
     rfl
-  have hc : Lambda.LFunc.InterpConsistentBody model.tcInterp model.opInterp incFn.toLFunc
+  have hc : Lambda.LFuncG.InterpConsistentBody model.tcInterp model.opInterp incFn.toLFunc
       addE := by
     rw [← hget]
     exact model.interpConsistent.1 "inc1" hmem addE hbody
   rw [incFn_shape] at hc
   simp only [Lambda.LFuncDefined.toLFunc] at hc
-  have hbodyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] addE .int :=
+  have hbodyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] addE .int :=
     Lambda.LExpr.typeCheck_to_HasTypeA (by decide +kernel)
-  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] (v xI) .int := .fvar
-  have h1Ty : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) []
+  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] (v xI) .int := .read (fun c hc => by simp at hc)
+  have h1Ty : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) []
       (.intConst Core.valueLoc 1) .int := Lambda.LExpr.typeCheck_to_HasTypeA (by decide +kernel)
   let fv : Lambda.FreeVarVal Core.CoreLParams model.tcInterp := fun _ s =>
     @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -650,7 +653,7 @@ private theorem inc1_opInterp (model : Lambda.Interp Fv) (a : Int) :
       (Lambda.IdentInterp.withArgs fv [(xI, .int)] (.cons a .nil)) vt .nil addE .int hbodyTy
     at heq
   refine heq.trans (Core.denote_intAdd_of_lookup model (fv_core Core.coreFactory_intAdd) _ vt
-    .nil hbodyTy hxTy h1Ty (Lambda.IdentInterp.withArgs_cons_self fv xI .int [] a .nil)
+    .nil hbodyTy hxTy h1Ty (by erw [Lambda.denote_fvar]; exact Lambda.IdentInterp.withArgs_cons_self fv xI .int [] a .nil)
     (Lambda.denote_intConst _ _ _ vt .nil h1Ty))
 
 /-! ## Value facts over `Fv` -/
@@ -727,17 +730,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [callE_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups fv_core hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [callE_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups fv_core hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])
@@ -1172,17 +1174,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [add_one_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [add_one_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])

@@ -50,12 +50,17 @@ open Lambda Core Core.TypeSpec
 /-- Quant-node erasure inversion (the one node `CheckedRigidity` never met):
     an expression whose erasure is a quantifier is a quantifier with a free
     binder-annotation slot and erased trigger/body. -/
-private theorem eraseTypes_eq_quant {T : LExprParamsT} {b : LExpr T} {m} {k} {n} {a0}
-    {tr body : LExpr T}
+private theorem eraseTypes_eq_quant {b : LExprM CoreLParams} {m} {k} {n} {a0}
+    {tr body : LExprM CoreLParams}
     (h : b.eraseTypes = .quant m k n a0 tr body) :
     ∃ oty tr' body', b = .quant m k n oty tr' body' ∧ tr'.eraseTypes = tr
       ∧ body'.eraseTypes = body := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.quant.injEq, reduceCtorEq] at h
+  cases b <;>
+    first
+    | rw [er_const] at h | rw [er_op] at h | rw [er_read] at h
+    | rw [er_bvar] at h | rw [er_abs] at h | rw [er_quant] at h
+    | rw [er_app] at h | rw [er_ite] at h | rw [er_eq] at h
+  all_goals simp only [LExpr.quant.injEq, reduceCtorEq] at h
   next oty tr' body' =>
     obtain ⟨rfl, rfl, rfl, -, htr, hbody⟩ := h
     exact ⟨oty, tr', body', rfl, htr, hbody⟩
@@ -70,7 +75,7 @@ theorem freshForBody_annots_forced {ts : TypeScopes}
     (ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
     (ht : ts.find? ⟨"t", ()⟩ = some (.forAll [] tagTyP))
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {n₁ n₂ n₃ n₄ n₅ n₆ n₇ n₈ n₉ n₁₀ n₁₁ n₁₂ n₁₃ n₁₄ n₁₅ n₁₆ n₁₇ n₁₈ n₁₉ n₂₀ n₂₁ n₂₂
       n₂₃ : CoreExprMetadata}
     (herase : b.eraseTypes = .app n₁
@@ -78,15 +83,15 @@ theorem freshForBody_annots_forced {ts : TypeScopes}
         (.app n₄
           (.app n₅ (.op n₆ ⟨"Bool.And", ()⟩ none)
             (.app n₇ (.op n₈ ⟨"Bool.Not", ()⟩ none)
-              (.eq n₉ (.fvar n₁₀ ⟨"r", ()⟩ none) (.op n₁₁ ⟨"Ref.null", ()⟩ none))))
+              (.eq n₉ (.read n₁₀ ⟨"r", ()⟩ none) (.op n₁₁ ⟨"Ref.null", ()⟩ none))))
           (.eq n₁₂
-            (.app n₁₃ (.op n₁₄ ⟨"Ref.tag", ()⟩ none) (.fvar n₁₅ ⟨"r", ()⟩ none))
-            (.fvar n₁₆ ⟨"t", ()⟩ none))))
+            (.app n₁₃ (.op n₁₄ ⟨"Ref.tag", ()⟩ none) (.read n₁₅ ⟨"r", ()⟩ none))
+            (.read n₁₆ ⟨"t", ()⟩ none))))
       (.app n₁₇ (.op n₁₈ ⟨"Bool.Not", ()⟩ none)
         (.app n₁₉
           (.app n₂₀ (.op n₂₁ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-            (.fvar n₂₂ ⟨"a", ()⟩ none))
-          (.fvar n₂₃ ⟨"r", ()⟩ none))))
+            (.read n₂₂ ⟨"a", ()⟩ none))
+          (.read n₂₃ ⟨"r", ()⟩ none))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
     (hnot : ∀ ty, (⟨"Bool.Not", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow .bool .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -193,15 +198,15 @@ theorem freshForBody_annots_forced {ts : TypeScopes}
 theorem markBody_annots_forced {ts : TypeScopes}
     (_ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {m₁ m₂ m₃ m₄ m₅ m₆ m₇ m₈ m₉ m₁₀ m₁₁ : CoreExprMetadata}
     (herase : b.eraseTypes = .app m₁ (.op m₂ ⟨"$__heap.MkAlloc", ()⟩ none)
       (.app m₃
         (.app m₄
           (.app m₅ (.op m₆ ⟨"update", ()⟩ none)
             (.app m₇ (.op m₈ ⟨"$__heapAlloc..members!", ()⟩ none)
-              (.fvar m₉ ⟨"a", ()⟩ none)))
-          (.fvar m₁₀ ⟨"r", ()⟩ none))
+              (.read m₉ ⟨"a", ()⟩ none)))
+          (.read m₁₀ ⟨"r", ()⟩ none))
         (.const m₁₁ (.boolConst true))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b allocTy)
     (hmk : ∀ ty, (⟨"$__heap.MkAlloc", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -261,17 +266,17 @@ theorem markBody_annots_forced {ts : TypeScopes}
 theorem allocatedFullBody_annots_forced {ts : TypeScopes}
     (_ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ z₉ z₁₀ z₁₁ z₁₂ z₁₃ z₁₄ z₁₅ : CoreExprMetadata}
     (herase : b.eraseTypes = .app z₁
       (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ none)
         (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ none)
-          (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ none) (.op z₈ ⟨"Ref.null", ()⟩ none))))
+          (.eq z₆ (.read z₇ ⟨"r", ()⟩ none) (.op z₈ ⟨"Ref.null", ()⟩ none))))
       (.app z₉
         (.app z₁₀ (.op z₁₁ ⟨"select", ()⟩ none)
           (.app z₁₂ (.op z₁₃ ⟨"$__heapAlloc..members!", ()⟩ none)
-            (.fvar z₁₄ ⟨"a", ()⟩ none)))
-        (.fvar z₁₅ ⟨"r", ()⟩ none)))
+            (.read z₁₄ ⟨"a", ()⟩ none)))
+        (.read z₁₅ ⟨"r", ()⟩ none)))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
     (hnot : ∀ ty, (⟨"Bool.Not", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow .bool .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -347,7 +352,7 @@ theorem allocExactlyBody_annots_forced {ts : TypeScopes}
     (_ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
     (_hb : ts.find? ⟨"b", ()⟩ = some (.forAll [] allocTy))
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ w₁₈ w₁₉ w₂₀ w₂₁ w₂₂ w₂₃ w₂₄
       w₂₅ w₂₆ w₂₇ w₂₈ w₂₉ w₃₀ w₃₁ w₃₂ w₃₃ w₃₄ w₃₅ w₃₆ w₃₇ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁
@@ -355,25 +360,25 @@ theorem allocExactlyBody_annots_forced {ts : TypeScopes}
         (.app w₄
           (.app w₅ (.op w₆ ⟨"Bool.And", ()⟩ none)
             (.app w₇ (.op w₈ ⟨"Bool.Not", ()⟩ none)
-              (.eq w₉ (.fvar w₁₀ ⟨"r", ()⟩ none) (.op w₁₁ ⟨"Ref.null", ()⟩ none))))
+              (.eq w₉ (.read w₁₀ ⟨"r", ()⟩ none) (.op w₁₁ ⟨"Ref.null", ()⟩ none))))
           (.app w₁₂ (.op w₁₃ ⟨"Bool.Not", ()⟩ none)
             (.app w₁₄
               (.app w₁₅ (.op w₁₆ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar w₁₇ ⟨"a", ()⟩ none))
-              (.fvar w₁₈ ⟨"r", ()⟩ none)))))
+                (.read w₁₇ ⟨"a", ()⟩ none))
+              (.read w₁₈ ⟨"r", ()⟩ none)))))
       (.quant w₁₉ .all "p" none (.bvar w₂₀ 0)
         (.eq w₂₁
           (.app w₂₂
             (.app w₂₃ (.op w₂₄ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-              (.fvar w₂₅ ⟨"b", ()⟩ none))
+              (.read w₂₅ ⟨"b", ()⟩ none))
             (.bvar w₂₆ 0))
           (.app w₂₇
             (.app w₂₈ (.op w₂₉ ⟨"Bool.Or", ()⟩ none)
               (.app w₃₀
                 (.app w₃₁ (.op w₃₂ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                  (.fvar w₃₃ ⟨"a", ()⟩ none))
+                  (.read w₃₃ ⟨"a", ()⟩ none))
                 (.bvar w₃₄ 0)))
-            (.eq w₃₅ (.bvar w₃₆ 0) (.fvar w₃₇ ⟨"r", ()⟩ none))))))
+            (.eq w₃₅ (.bvar w₃₆ 0) (.read w₃₇ ⟨"r", ()⟩ none))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
     (hnot : ∀ ty, (⟨"Bool.Not", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow .bool .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -520,17 +525,17 @@ theorem allocExactlyBody_annots_forced {ts : TypeScopes}
 theorem markHeapBody_annots_forced {ts : TypeScopes}
     (hh : ts.find? ⟨"h", ()⟩ = some (.forAll [] heapTy))
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {k₁ k₂ k₃ k₄ k₅ k₆ k₇ k₈ k₉ k₁₀ k₁₁ k₁₂ k₁₃ : CoreExprMetadata}
     (herase : b.eraseTypes = .app k₁
       (.app k₂ (.op k₃ ⟨"$__heap.MkHeap", ()⟩ none)
         (.app k₄
           (.app k₅ (.op k₆ ⟨"$__heap.Alloc.mark", ()⟩ none)
             (.app k₇ (.op k₈ ⟨"Heap..alloc!", ()⟩ none)
-              (.fvar k₉ ⟨"h", ()⟩ none)))
-          (.fvar k₁₀ ⟨"r", ()⟩ none)))
+              (.read k₉ ⟨"h", ()⟩ none)))
+          (.read k₁₀ ⟨"r", ()⟩ none)))
       (.app k₁₁ (.op k₁₂ ⟨"Heap..rows!", ()⟩ none)
-        (.fvar k₁₃ ⟨"h", ()⟩ none)))
+        (.read k₁₃ ⟨"h", ()⟩ none)))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b heapTy)
     (hmkh : ∀ ty, (⟨"$__heap.MkHeap", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow allocTy (.arrow rowMapTy heapTy))
@@ -594,23 +599,23 @@ theorem markHeapBody_annots_forced {ts : TypeScopes}
 theorem wrap3Body_annots_forced {ts : TypeScopes} {gname sname : String}
     {xname yname zname : CoreIdent} {xty zty σ τ : LMonoTy}
     (hz : ts.find? zname = some (.forAll [] zty))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {u₁ u₂ u₃ u₄ u₅ u₆ u₇ u₈ u₉ u₁₀ u₁₁ : CoreExprMetadata}
     (herase : b.eraseTypes = .app u₁
       (.app u₂
         (.app u₃ (.op u₄ ⟨gname, ()⟩ none)
-          (.app u₅ (.op u₆ ⟨sname, ()⟩ none) (.fvar u₇ xname none)))
-        (.app u₈ (.op u₉ ⟨sname, ()⟩ none) (.fvar u₁₀ yname none)))
-      (.fvar u₁₁ zname none))
+          (.app u₅ (.op u₆ ⟨sname, ()⟩ none) (.read u₇ xname none)))
+        (.app u₈ (.op u₉ ⟨sname, ()⟩ none) (.read u₁₀ yname none)))
+      (.read u₁₁ zname none))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b τ)
     (hs : ∀ ty, (⟨sname, ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow xty σ)
     (hfv : ∀ x ann, (x, some ann) ∈ LExpr.freeVars b → ts.find? x = some (.forAll [] ann)) :
     b = .app u₁
       (.app u₂
         (.app u₃ (.op u₄ ⟨gname, ()⟩ (some (.arrow σ (.arrow σ (.arrow zty τ)))))
-          (.app u₅ (.op u₆ ⟨sname, ()⟩ (some (.arrow xty σ))) (.fvar u₇ xname (some xty))))
-        (.app u₈ (.op u₉ ⟨sname, ()⟩ (some (.arrow xty σ))) (.fvar u₁₀ yname (some xty))))
-      (.fvar u₁₁ zname (some zty)) := by
+          (.app u₅ (.op u₆ ⟨sname, ()⟩ (some (.arrow xty σ))) (.read u₇ xname (some xty))))
+        (.app u₈ (.op u₉ ⟨sname, ()⟩ (some (.arrow xty σ))) (.read u₁₀ yname (some xty))))
+      (.read u₁₁ zname (some zty)) := by
   obtain ⟨bf, bz, rfl, hbf, hbz⟩ := eraseTypes_eq_app herase
   obtain ⟨bgf2, bys, rfl, hbgf2, hbys⟩ := eraseTypes_eq_app hbf
   obtain ⟨bgf1, bxs, rfl, hbgf1, hbxs⟩ := eraseTypes_eq_app hbgf2

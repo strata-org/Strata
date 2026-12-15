@@ -156,16 +156,16 @@ private def mapsTo (coreName gotoName : String) : Bool :=
   | .ok _ => false
 
 open LTy.Syntax in
-private def strOp (name : String) (ty : LMonoTy) : LExpr TestParams.mono :=
+private def strOp (name : String) (ty : LMonoTy) : LExprM TestParams :=
   .op () (Lambda.Identifier.mk name ()) (some ty)
 
-private def strLit (x : String) : LExpr TestParams.mono := LExpr.strConst! () x
+private def strLit (x : String) : LExprM TestParams := LExpr.strConst! () x
 
 open LTy.Syntax in
-private def strVar (x : String) : LExpr TestParams.mono :=
-  .fvar () (Lambda.Identifier.mk x ()) (some mty[string])
+private def strVar (x : String) : LExprM TestParams :=
+  .read () (Lambda.Identifier.mk x ()) (some mty[string])
 
-private def toGoto (e : LExpr TestParams.mono) : Except String CProverGOTO.Expr :=
+private def toGoto (e : LExprM TestParams) : Except String CProverGOTO.Expr :=
   (LExpr.toGotoExprCtx (TBase := TestParams) [] e).mapError toString
 
 private def nonAsciiStringError : String :=
@@ -198,7 +198,7 @@ open LTy.Syntax in
   | .ok _ => false
 
 open LTy.Syntax in
-private def testQuantifier (kind : QuantifierKind) (ty : LMonoTy) : LExpr TestParams.mono :=
+private def testQuantifier (kind : QuantifierKind) (ty : LMonoTy) : LExprM TestParams :=
   .quant () kind "x" (some ty) (LExpr.noTrigger ()) (.const () (.boolConst true))
 
 open LTy.Syntax in
@@ -261,21 +261,21 @@ open LTy.Syntax in
 
 -- `Re.Loop(r, lo, hi)` translates only when both bounds are natural-number literals.
 open LTy.Syntax in
-private def reLoopApp (lo hi : LExpr TestParams.mono) : LExpr TestParams.mono :=
-  let loopOp : LExpr TestParams.mono :=
+private def reLoopApp (lo hi : LExprM TestParams) : LExprM TestParams :=
+  let loopOp : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "Re.Loop" ()) (some mty[regex → int → int → regex])
-  let r : LExpr TestParams.mono :=
+  let r : LExprM TestParams :=
     .app () (.op () (Lambda.Identifier.mk "Str.ToRegEx" ()) (some mty[string → regex]))
       (LExpr.strConst! () "a")
   .app () (.app () (.app () loopOp r) lo) hi
 
-private def intLit (n : Int) : LExpr TestParams.mono := .const () (.intConst n)
+private def intLit (n : Int) : LExprM TestParams := .const () (.intConst n)
 
 open LTy.Syntax in
-private def intVar (x : String) : LExpr TestParams.mono :=
-  .fvar () (Lambda.Identifier.mk x ()) (some mty[int])
+private def intVar (x : String) : LExprM TestParams :=
+  .read () (Lambda.Identifier.mk x ()) (some mty[int])
 
-private def reLoopResult (lo hi : LExpr TestParams.mono) : Except String CProverGOTO.Expr :=
+private def reLoopResult (lo hi : LExprM TestParams) : Except String CProverGOTO.Expr :=
   (LExpr.toGotoExprCtx (TBase := TestParams) [] (reLoopApp lo hi)).mapError toString
 
 #guard match reLoopResult (intLit 1) (intLit 3) with
@@ -318,7 +318,7 @@ open LTy.Syntax in
   let loopOp : LExprT TestParams.mono :=
     .op ⟨(), mty[regex → int → int → regex]⟩ (Lambda.Identifier.mk "Re.Loop" ()) none
   let r : LExprT TestParams.mono := .op ⟨(), mty[regex]⟩ (Lambda.Identifier.mk "Re.All" ()) none
-  let n : LExprT TestParams.mono := .fvar ⟨(), mty[int]⟩ (Lambda.Identifier.mk "n" ()) none
+  let n : LExprT TestParams.mono := .read ⟨(), mty[int]⟩ (Lambda.Identifier.mk "n" ()) none
   let one : LExprT TestParams.mono := .const ⟨(), mty[int]⟩ (.intConst 1)
   let e : LExprT TestParams.mono :=
     .app ⟨(), mty[regex]⟩
@@ -332,9 +332,9 @@ open LTy.Syntax in
 -- diagnostic, and accepts literal bounds in the solver's range.
 open LTy.Syntax in
 #guard
-  let inRe : LExpr TestParams.mono :=
+  let inRe : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "Str.InRegEx" ()) (some mty[string → regex → bool])
-  let wrap (re : LExpr TestParams.mono) : LExpr TestParams.mono :=
+  let wrap (re : LExprM TestParams) : LExprM TestParams :=
     .app () (.app () inRe (LExpr.strConst! () "aa")) re
   let rejected := reLoopApp (intLit 1) (intVar "n")
   (match LExpr.findCbmcRejected? (wrap rejected) with
@@ -348,10 +348,10 @@ open LTy.Syntax in
 -- only as a trigger does not reject the expression.
 open LTy.Syntax in
 #guard
-  let idx : LExpr TestParams.mono := .app () (.app () (.app ()
+  let idx : LExprM TestParams := .app () (.app () (.app ()
     (strOp "Str.IndexOf" mty[string → string → int → int]) (strVar "s")) (strLit "a"))
     (intLit 0)
-  let q : LExpr TestParams.mono :=
+  let q : LExprM TestParams :=
     .quant () .all "i" (some mty[int]) idx (.const () (.boolConst true))
   (LExpr.findCbmcRejected? q).isNone
 
@@ -360,14 +360,14 @@ open LTy.Syntax in
 -- existential binders remain errors.
 open LTy.Syntax in
 #guard
-  let truth : LExpr TestParams.mono := .const () (.boolConst true)
-  let universal : LExpr TestParams.mono :=
+  let truth : LExprM TestParams := .const () (.boolConst true)
+  let universal : LExprM TestParams :=
     .quant () .all "s" (some mty[string]) truth truth
-  let existential : LExpr TestParams.mono :=
+  let existential : LExprM TestParams :=
     .quant () .exist "s" (some mty[string]) truth truth
-  let badBody : LExpr TestParams.mono :=
+  let badBody : LExprM TestParams :=
     .eq () (LExpr.strConst! () "é") (LExpr.strConst! () "é")
-  let universalWithBadBody : LExpr TestParams.mono :=
+  let universalWithBadBody : LExprM TestParams :=
     .quant () .all "s" (some mty[string]) truth badBody
   (LExpr.findCbmcRejected? universal).isSome &&
   (LExpr.findCbmcRejected? universal (allowUnsupportedUniversal := true)).isNone &&
@@ -377,7 +377,7 @@ open LTy.Syntax in
 -- `findCbmcRejected?` finds `Str.Contains`.
 open LTy.Syntax in
 #guard
-  let contains : LExpr TestParams.mono := .app () (.app ()
+  let contains : LExprM TestParams := .app () (.app ()
     (strOp "Str.Contains" mty[string → string → bool]) (strVar "s")) (strLit "a")
   match LExpr.findCbmcRejected? contains with
   | some (actual, msg) => actual == contains && toString msg == toString strContainsError
@@ -386,7 +386,7 @@ open LTy.Syntax in
 -- `findCbmcRejected?` finds `Str.IndexOf`.
 open LTy.Syntax in
 #guard
-  let idx : LExpr TestParams.mono := .app () (.app () (.app ()
+  let idx : LExprM TestParams := .app () (.app () (.app ()
     (strOp "Str.IndexOf" mty[string → string → int → int]) (strVar "s")) (strLit "a")) (intLit 0)
   match LExpr.findCbmcRejected? (.eq () idx (intLit 0)) with
   | some (_, msg) => toString msg == toString strIndexOfError
@@ -418,11 +418,11 @@ open LTy.Syntax in
 #eval do
   -- old(x) where x : int
   -- old is polymorphic: ∀a. a → a, so after type application it's: app (app (op "old" ty) type_arg) x
-  let oldOp : LExpr TestParams.mono :=
+  let oldOp : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "old" ()) (some mty[int → int → int])
-  let typeArg : LExpr TestParams.mono := .const () (.intConst 0)
-  let xVar : LExpr TestParams.mono := .fvar () (Lambda.Identifier.mk "x" ()) (some mty[int])
-  let oldExpr : LExpr TestParams.mono := .app () (.app () oldOp typeArg) xVar
+  let typeArg : LExprM TestParams := .const () (.intConst 0)
+  let xVar : LExprM TestParams := .read () (Lambda.Identifier.mk "x" ()) (some mty[int])
+  let oldExpr : LExprM TestParams := .app () (.app () oldOp typeArg) xVar
   let .ok r := LExpr.toGotoExprCtx (TBase := TestParams) [] oldExpr | Lean.IO.throwServerError "old(x) failed"
   assert! r.id == CProverGOTO.Expr.Identifier.unary .Old
   assert! r.operands.length == 1
@@ -431,19 +431,19 @@ open LTy.Syntax in
 -- goto-instrument to snapshot after string-assignment lowering has run.
 open LTy.Syntax in
 #guard
-  let oldOp : LExpr TestParams.mono :=
+  let oldOp : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "old" ()) (some mty[int → int → int])
-  let typeArg : LExpr TestParams.mono := .const () (.intConst 0)
-  let addOp : LExpr TestParams.mono :=
+  let typeArg : LExprM TestParams := .const () (.intConst 0)
+  let addOp : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "Int.Add" ()) (some mty[int → int → int])
-  let xVar : LExpr TestParams.mono :=
-    .fvar () (Lambda.Identifier.mk "x" ()) (some mty[int])
-  let one : LExpr TestParams.mono := .const () (.intConst 1)
-  let sum : LExpr TestParams.mono := .app () (.app () addOp xVar) one
-  let oldExpr : LExpr TestParams.mono := .app () (.app () oldOp typeArg) sum
-  let alreadyOldVar : LExpr TestParams.mono :=
-    .fvar () (Lambda.Identifier.mk "old x" ()) (some mty[int])
-  let nestedOldExpr : LExpr TestParams.mono :=
+  let xVar : LExprM TestParams :=
+    .read () (Lambda.Identifier.mk "x" ()) (some mty[int])
+  let one : LExprM TestParams := .const () (.intConst 1)
+  let sum : LExprM TestParams := .app () (.app () addOp xVar) one
+  let oldExpr : LExprM TestParams := .app () (.app () oldOp typeArg) sum
+  let alreadyOldVar : LExprM TestParams :=
+    .read () (Lambda.Identifier.mk "old x" ()) (some mty[int])
+  let nestedOldExpr : LExprM TestParams :=
     .app () (.app () oldOp typeArg) alreadyOldVar
   match LExpr.findCbmcRejected? oldExpr,
       LExpr.toGotoExprCtx (TBase := TestParams) [] oldExpr,
@@ -499,10 +499,10 @@ open LTy.Syntax in
 -- Test BV Extract expression translation (unary in Core → binary in GOTO)
 open LTy.Syntax in
 #eval do
-  let extractOp : LExpr TestParams.mono :=
+  let extractOp : LExprM TestParams :=
     .op () (Lambda.Identifier.mk "Bv32.Extract_7_0" ()) (some mty[bv32 → bv8])
-  let xVar : LExpr TestParams.mono := .fvar () (Lambda.Identifier.mk "x" ()) (some mty[bv32])
-  let extractExpr : LExpr TestParams.mono := .app () extractOp xVar
+  let xVar : LExprM TestParams := .read () (Lambda.Identifier.mk "x" ()) (some mty[bv32])
+  let extractExpr : LExprM TestParams := .app () extractOp xVar
   let .ok r := LExpr.toGotoExprCtx (TBase := TestParams) [] extractExpr | Lean.IO.throwServerError "extract failed"
   assert! r.id == CProverGOTO.Expr.Identifier.binary .Extractbits
   assert! r.operands.length == 2
@@ -523,7 +523,7 @@ they pin the rounding of every link in the chain. -/
 open LTy.Syntax in
 /-- Translate `opName a b` to a GOTO expression and concretely evaluate it. -/
 private def evalGotoIntOp (opName : String) (a b : Int) : Option Int :=
-  let op : LExpr TestParams.mono :=
+  let op : LExprM TestParams :=
     .op () (Lambda.Identifier.mk opName ()) (some mty[int → int → int])
   let e := .app () (.app () op (.const () (.intConst a))) (.const () (.intConst b))
   match LExpr.toGotoExprCtx (TBase := TestParams) [] e with

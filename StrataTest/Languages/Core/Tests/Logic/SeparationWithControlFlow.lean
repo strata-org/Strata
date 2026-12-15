@@ -624,8 +624,8 @@ private theorem sort_entry (H₀ : Heap Int Lambda.SemValue) (ρ : Env Core.Expr
     · exact absurd hfac hne
   obtain ⟨ua, hua, htya⟩ := hin aId .int (by native_decide)
   obtain ⟨ub, hub, htyb⟩ := hin bId .int (by native_decide)
-  obtain ⟨ia, ha⟩ := int_of_eval hev (by decide) hua htya
-  obtain ⟨ib, hb⟩ := int_of_eval hev (by decide) hub htyb
+  obtain ⟨ia, ha⟩ := int_of_eval hev (by decide +kernel) hua htya
+  obtain ⟨ib, hb⟩ := int_of_eval hev (by decide +kernel) hub htyb
   have hna : aId ≠ hId := by decide
   have hoa : aId ≠ hOldId := by simp [aId, hOldId, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr]
   have hnb : bId ≠ hId := by decide

@@ -55,7 +55,7 @@ theorem interpretableConsts_spec {F : @Lambda.Factory CoreLParams}
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨f, ⟨n, -, hF, hc⟩, hex, rfl, rfl⟩ := h
     simp only [List.contains_iff_mem, List.mem_append, List.mem_flatMap, List.mem_map] at hex
-    exact ⟨f, by rw [Factory.getElem?_name hF]; exact hF, rfl, rfl, hc,
+    exact ⟨f, by rw [FactoryG.getElem?_name hF]; exact hF, rfl, rfl, hc,
       fun g hg a ha hm => hex (.inl ⟨g, by simpa using hg, a, ha, List.mem_map.mp hm⟩),
       fun hm => hex (.inr (by simpa using hm))⟩
 

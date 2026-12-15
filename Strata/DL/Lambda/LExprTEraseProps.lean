@@ -44,16 +44,16 @@ variable {T : LExprParams}
     annotated free variable is opening with the unannotated one after
     erasure. -/
 private theorem eraseTypes_varOpen (k : Nat) (x : T.Identifier) (t : LMonoTy)
-    (e : LExpr T.mono) :
+    (e : LExprM T) :
     (LExpr.varOpen k (x, some t) e).eraseTypes =
       LExpr.varOpen k (x, none) e.eraseTypes := by
   induction e generalizing k with
   | const m c => simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes]
   | op m o ty => simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes]
-  | fvar m y ty => simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes]
+  | read m y ty => simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes, LocShape.mapChildren_identifier]
   | bvar m i =>
     simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes]
-    split <;> simp only [LExpr.eraseTypes]
+    split <;> simp only [LExpr.eraseTypes, LocShape.mapChildren_identifier, LocShape.ofVar_identifier]
   | abs m name ty b ih =>
     simp only [LExpr.varOpen, LExpr.substK, LExpr.eraseTypes] at ih ⊢
     rw [ih]
@@ -73,7 +73,7 @@ private theorem eraseTypes_varOpen (k : Nat) (x : T.Identifier) (t : LMonoTy)
 /-- Opening a bound variable adds no free variable other than the one it opens
     with. -/
 private theorem getVars_varOpen_subset (k : Nat) (x : T.Identifier)
-    (o : Option LMonoTy) (e : LExpr T.mono) (id : T.Identifier)
+    (o : Option LMonoTy) (e : LExprM T) (id : T.Identifier)
     (h : id ∈ LExpr.getVars (LExpr.varOpen k (x, o) e)) :
     id = x ∨ id ∈ LExpr.getVars e := by
   induction e generalizing k with
@@ -83,13 +83,15 @@ private theorem getVars_varOpen_subset (k : Nat) (x : T.Identifier)
   | op m o' ty =>
     simp only [LExpr.varOpen, LExpr.substK, LExpr.getVars] at h
     exact absurd h List.not_mem_nil
-  | fvar m y ty =>
+  | read m y ty =>
     simp only [LExpr.varOpen, LExpr.substK] at h
     exact Or.inr h
   | bvar m i =>
     simp only [LExpr.varOpen, LExpr.substK] at h
     split at h
-    · simp only [LExpr.getVars, List.mem_singleton] at h
+    · simp only [LExpr.getVars, LocShape.vars_identifier, LocShape.children_identifier,
+        List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
+        or_false] at h
       exact Or.inl h
     · simp only [LExpr.getVars] at h
       exact absurd h (List.not_mem_nil)
@@ -143,7 +145,7 @@ private theorem getVars_varOpen_subset (k : Nat) (x : T.Identifier)
 /-- Closing a variable of a resolved expression, then erasing, is erasing, then
     closing the unannotated variable. -/
 private theorem eraseTypes_unresolved_varCloseT [DecidableEq T.IDMeta] (k : Nat)
-    (x : T.Identifier) (et : LExprT T.mono) :
+    (x : T.Identifier) (et : LExprTM T) :
     (LExpr.unresolved (LExpr.varCloseT k x et)).eraseTypes =
       LExpr.varClose k (x, none) (LExpr.unresolved et).eraseTypes := by
   induction et generalizing k with
@@ -156,14 +158,16 @@ private theorem eraseTypes_unresolved_varCloseT [DecidableEq T.IDMeta] (k : Nat)
   | bvar m i =>
     simp only [LExpr.varCloseT, LExpr.unresolved, LExpr.eraseTypes,
       LExpr.varClose]
-  | fvar m y ty =>
+  | read m y ty =>
     simp only [LExpr.varCloseT]
     split
     · rename_i hxy
       simp only [LExpr.unresolved, LExpr.eraseTypes, LExpr.varClose, hxy,
-        Bool.true_and, beq_self_eq_true, ↓reduceIte]
+        Bool.true_and, beq_self_eq_true, ↓reduceIte, LocShape.mapChildren_identifier,
+        LocShape.toVar?_identifier]
     · rename_i hxy
-      simp only [LExpr.unresolved, LExpr.eraseTypes, LExpr.varClose]
+      simp only [LExpr.unresolved, LExpr.eraseTypes, LExpr.varClose,
+        LocShape.mapChildren_identifier, LocShape.toVar?_identifier]
       simp only [Bool.not_eq_true] at hxy
       simp only [hxy, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   | abs m name ty b ih =>
@@ -185,7 +189,7 @@ private theorem eraseTypes_unresolved_varCloseT [DecidableEq T.IDMeta] (k : Nat)
 
 /-- Applying a type substitution to the stored types of a resolved expression
     does not change its erased `unresolved` form. -/
-theorem eraseTypes_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem eraseTypes_unresolved_applySubstT (et : LExprTM T) (S : Subst) :
     (LExpr.unresolved (LExpr.applySubstT et S)).eraseTypes =
       (LExpr.unresolved et).eraseTypes := by
   induction et with
@@ -196,7 +200,7 @@ theorem eraseTypes_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
       LExpr.eraseTypes]
   | bvar m i =>
     simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]
-  | fvar m y ty =>
+  | read m y ty =>
     simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
       LExpr.eraseTypes]
   | abs m name ty b ih =>
@@ -221,15 +225,16 @@ theorem eraseTypes_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
     rw [iha, ihb]
 
 /-- The variables of an erased expression are those of the expression. -/
-private theorem getVars_eraseTypes (e : LExpr T.mono) :
+private theorem getVars_eraseTypes (e : LExprM T) :
     LExpr.getVars e.eraseTypes = LExpr.getVars e := by
-  induction e <;> simp only [LExpr.eraseTypes, LExpr.getVars, *]
+  induction e <;> simp only [LExpr.eraseTypes, LExpr.getVars, LocShape.mapChildren_identifier,
+    LocShape.children_identifier, LocShape.vars_identifier, *]
 
 /-- Closing the binder variable after opening the erased expression with it
     gives back the erased expression, when the variable is not free in the
     expression. -/
 private theorem varClose_varOpen_eraseTypes [DecidableEq T.IDMeta] (k : Nat)
-    (x : T.Identifier) (e : LExpr T.mono) (hx : x ∉ LExpr.getVars e) :
+    (x : T.Identifier) (e : LExprM T) (hx : x ∉ LExpr.getVars e) :
     LExpr.varClose k (x, none) (LExpr.varOpen k (x, none) e.eraseTypes) =
       e.eraseTypes := by
   have hfresh : LExpr.fresh (x, none) e.eraseTypes := by
@@ -244,7 +249,7 @@ private theorem varClose_varOpen_eraseTypes [DecidableEq T.IDMeta] (k : Nat)
 /-- Rewriting the user-provided type annotations of an expression, with any
     choice of operator annotation, leaves its erasure unchanged. -/
 theorem eraseTypes_replaceUserProvidedType {T : LExprParamsT}
-    (f : T.TypeType → T.TypeType) (e : LExpr T)
+    (f : T.TypeType → T.TypeType) (e : LExprId T)
     (opAnnot : Identifier T.base.IDMeta → Option T.TypeType →
       Option T.TypeType := fun _ => Option.map f) :
     (LExpr.replaceUserProvidedType e f opAnnot).eraseTypes = e.eraseTypes := by
@@ -252,7 +257,8 @@ theorem eraseTypes_replaceUserProvidedType {T : LExprParamsT}
   | const m c => simp only [LExpr.replaceUserProvidedType, LExpr.eraseTypes]
   | op m o ty => simp only [LExpr.replaceUserProvidedType, LExpr.eraseTypes]
   | bvar m i => simp only [LExpr.replaceUserProvidedType, LExpr.eraseTypes]
-  | fvar m x ty => simp only [LExpr.replaceUserProvidedType, LExpr.eraseTypes]
+  | read m x ty => simp only [LExpr.replaceUserProvidedType, LExpr.eraseTypes,
+      LocShape.mapChildren_identifier]
   | abs m name ty b ih => simp only [LExpr.replaceUserProvidedType,
       LExpr.eraseTypes, ih]
   | quant m qk name ty tr b ihtr ihb =>
@@ -266,7 +272,7 @@ theorem eraseTypes_replaceUserProvidedType {T : LExprParamsT}
 
 /-- Applying a type substitution to the annotations of an expression leaves its
     erasure unchanged. -/
-theorem eraseTypes_applyTypeSubst (e : LExpr T.mono) (S : Subst) :
+theorem eraseTypes_applyTypeSubst (e : LExprM T) (S : Subst) :
     (LExpr.applyTypeSubst e S).eraseTypes = e.eraseTypes := by
   simp only [LExpr.applyTypeSubst]
   split
@@ -274,7 +280,7 @@ theorem eraseTypes_applyTypeSubst (e : LExpr T.mono) (S : Subst) :
   · exact eraseTypes_replaceUserProvidedType _ e
 
 /-- Mapping the annotations of an expression leaves its erasure unchanged. -/
-theorem eraseTypes_mapExprTys (f : LMonoTy → LMonoTy) (e : LExpr T.mono) :
+theorem eraseTypes_mapExprTys (f : LMonoTy → LMonoTy) (e : LExprM T) :
     (mapExprTys f e).eraseTypes = e.eraseTypes := by
   simp only [mapExprTys]
   exact eraseTypes_replaceUserProvidedType f e
@@ -287,7 +293,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- A successful `resolveAux` keeps the context nonempty and keeps every known
     variable known. -/
 private theorem resolveAux_scoped_after (C : LContext T)
-    (Env Env1 : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (Env Env1 : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (L : List T.Identifier)
     (h : resolveAux C Env e = .ok (et, Env1)) (hne : Env.context.types ≠ [])
     (hL : ∀ id ∈ L, id ∈ TContext.knownVars Env.context) :
@@ -317,8 +323,8 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
     generated variable and closes it again, so the assumption is needed: an
     input free variable with the generated name would be closed too. -/
 private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
-    ∀ (n : Nat) (e : LExpr T.mono), e.sizeOf = n →
-      ∀ (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (n : Nat) (e : LExprM T), e.sizeOf = n →
+      ∀ (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
         resolveAux C Env e = .ok (et, Env') → Env.context.types ≠ [] →
         (∀ id ∈ LExpr.getVars e, id ∈ TContext.knownVars Env.context) →
         (LExpr.unresolved et).eraseTypes = e.eraseTypes := by
@@ -346,7 +352,7 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
   | bvar m i =>
     simp only [resolveAux] at h
     simp only [reduceCtorEq] at h
-  | fvar m x fty =>
+  | read m x fty =>
     simp only [resolveAux, Bind.bind, Except.bind] at h
     split at h
     · simp only [reduceCtorEq] at h
@@ -367,9 +373,9 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hsz2 : e2.sizeOf < n := by
       subst hn; simp only [LExpr.sizeOf, Nat.lt_add_left_iff_pos]; omega
     have hsc1 : ∀ id ∈ LExpr.getVars e1, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_left _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hsc2 : ∀ id ∈ LExpr.getVars e2, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_right _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hstep := resolveAux_scoped_after C Env Env1 e1 e1t _ h1 hne hsc2
     have ih1 := ih e1.sizeOf hsz1 e1 rfl Env Env1 e1t h1 hne hsc1
     have ih2 := ih e2.sizeOf hsz2 e2 rfl Env1 Env2 e2t h2 hstep.1 hstep.2
@@ -387,9 +393,9 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hsz2 : e2.sizeOf < n := by
       subst hn; simp only [LExpr.sizeOf, Nat.lt_add_left_iff_pos]; omega
     have hsc1 : ∀ id ∈ LExpr.getVars e1, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_left _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hsc2 : ∀ id ∈ LExpr.getVars e2, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_right _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hstep := resolveAux_scoped_after C Env Env1 e1 e1t _ h1 hne hsc2
     have ih1 := ih e1.sizeOf hsz1 e1 rfl Env Env1 e1t h1 hne hsc1
     have ih2 := ih e2.sizeOf hsz2 e2 rfl Env1 Env2 e2t h2 hstep.1 hstep.2
@@ -409,12 +415,12 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hsz3 : el.sizeOf < n := by
       subst hn; simp only [LExpr.sizeOf, Nat.lt_add_left_iff_pos]; omega
     have hsc1 : ∀ id ∈ LExpr.getVars c, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_left _ (List.mem_append_left _ hid))
+      fun id hid => hsc id (by simp [hid])
     have hsc2 : ∀ id ∈ LExpr.getVars th, id ∈ TContext.knownVars Env.context :=
       fun id hid =>
-        hsc id (List.mem_append_left _ (List.mem_append_right _ hid))
+        hsc id (by simp [hid])
     have hsc3 : ∀ id ∈ LExpr.getVars el, id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_right _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hrest : ∀ id ∈ LExpr.getVars th ++ LExpr.getVars el,
         id ∈ TContext.knownVars Env.context := by
       intro id hid
@@ -447,7 +453,7 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hne1 := typeBoundVar_context_types_ne_nil C Env bty xv xty Env1 h1
     have hsc_body : ∀ id ∈ LExpr.getVars body,
         id ∈ TContext.knownVars Env.context :=
-      hsc
+      fun id hid => hsc id (by simp [hid])
     have hbody_not : xv ∉ LExpr.getVars body :=
       fun hmem => hxv (hsc_body xv hmem)
     have hsc' : ∀ id ∈ LExpr.getVars (LExpr.varOpen 0 (xv, some xty) body),
@@ -465,9 +471,8 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hclose := varClose_varOpen_eraseTypes 0 xv body hbody_not
     simp only [LExpr.unresolved]
     split <;>
-      simp only [LExpr.eraseTypes, eraseTypes_unresolved_varCloseT, ih',
-          eraseTypes_varOpen,
-        hclose]
+      (simp only [LExpr.eraseTypes]
+       rw [eraseTypes_unresolved_varCloseT, ih', eraseTypes_varOpen, hclose])
   | quant m qk name bty trig body =>
     simp only [resolveAux, Bind.bind, Except.bind] at h
     elim_errs h
@@ -483,15 +488,15 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have hne1 := typeBoundVar_context_types_ne_nil C Env bty xv xty Env1 h1
     have hsc_trig : ∀ id ∈ LExpr.getVars trig,
         id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_left _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hsc_body : ∀ id ∈ LExpr.getVars body,
         id ∈ TContext.knownVars Env.context :=
-      fun id hid => hsc id (List.mem_append_right _ hid)
+      fun id hid => hsc id (by simp [hid])
     have hbody_not : xv ∉ LExpr.getVars body :=
       fun hmem => hxv (hsc_body xv hmem)
     have htrig_not : xv ∉ LExpr.getVars trig :=
       fun hmem => hxv (hsc_trig xv hmem)
-    have hopen : ∀ (g : LExpr T.mono),
+    have hopen : ∀ (g : LExprM T),
         (∀ id ∈ LExpr.getVars g, id ∈ TContext.knownVars Env.context) →
         ∀ id ∈ LExpr.getVars (LExpr.varOpen 0 (xv, some xty) g),
           id ∈ TContext.knownVars Env1.context := by
@@ -512,9 +517,9 @@ private theorem resolveAux_unresolved_eraseTypes (C : LContext T) :
     have iht := ih _ hsz_trig _ rfl Env2 Env3 tt h3 hstep.1 hstep.2
     have hclose_b := varClose_varOpen_eraseTypes 0 xv body hbody_not
     have hclose_t := varClose_varOpen_eraseTypes 0 xv trig htrig_not
-    simp only [LExpr.unresolved, LExpr.eraseTypes,
-        eraseTypes_unresolved_varCloseT, ihb, iht,
-      eraseTypes_varOpen, hclose_b, hclose_t]
+    simp only [LExpr.unresolved, LExpr.eraseTypes]
+    rw [eraseTypes_unresolved_varCloseT, eraseTypes_unresolved_varCloseT, ihb, iht,
+      eraseTypes_varOpen, eraseTypes_varOpen, hclose_b, hclose_t]
 
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Resolving an expression whose free variables are bound in the context only
@@ -523,7 +528,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
     variable named like the variable `resolve` generates for a binder is closed
     together with it. -/
 theorem resolve_unresolved_eraseTypes (C : LContext T)
-    (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (hsc : ∀ id ∈ LExpr.getVars e,
       id ∈ TContext.knownVars Env.context) :

@@ -1580,7 +1580,7 @@ private theorem genCmd_assumeConst (d : CutData) (h lab : String) (b : Bool)
     GenCmd d h (.cmd (.assume lab (Lambda.LExpr.boolConst cfgLoopElimLoc b) md)) := by
   refine ⟨rfl, rfl, fun x hx => ?_, fun x hx => ?_⟩
   · simp [HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, HasFvars.getFvars,
-      Lambda.LExpr.LExpr.getVars] at hx
+      Lambda.LExpr.boolConst] at hx
   · simp [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars] at hx
 
 /-- The pre-header commands of `h` are commands `cutLoops` adds for `h`. -/
@@ -1597,7 +1597,7 @@ private theorem genCmd_pre (d : CutData) (h : String) :
     · simp [Transform.createHavocCmd, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
         ExprOrNondet.getVars] at hy
     · simp only [Transform.createHavocCmd, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
-        Cmd.modifiedVars, List.mem_singleton] at hy
+        Cmd.modifiedVars, Expression.locVars_eq, List.mem_singleton] at hy
       exact hy ▸ hx
   · exact genCmd_assumes d h _ _ c hc
 
@@ -1620,7 +1620,8 @@ private theorem cutLoops_initEnvWF {procName : String} {g g' : DetCFG} {c : Bool
     · refine .inl ⟨blk, hm, hc, ?_, hmd⟩
       rw [ht]
       cases blk.transfer <;> rfl
-    · exact .inr ⟨h, hh, hc ▸ genCmd_pre d h, by rw [ht]; rfl, hmd⟩
+    · exact .inr ⟨h, hh, hc ▸ genCmd_pre d h, by rw [ht]; simp [TransferCmd.guardFvars,
+        ExprOrNondet.getVars, LawfulHasBool.tt_getFvars], hmd⟩
     · refine .inr ⟨h, hh, fun c' hc' => ?_, by rw [ht]; rfl, hmd⟩
       rw [hc, List.mem_append, List.mem_singleton] at hc'
       rcases hc' with hc' | rfl

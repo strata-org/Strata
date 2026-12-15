@@ -98,13 +98,13 @@ abbrev noneEAt (K D : Lambda.LMonoTy) : Expression.Expr :=
   .op valueLoc ⟨"None", ()⟩ (some (cellTyAt K D))
 /-- A variable holding an address of type `K`. -/
 abbrev keyVarE (K : Lambda.LMonoTy) (x : Expression.Ident) : Expression.Expr :=
-  .fvar valueLoc x (some K)
+  .read valueLoc x (some K)
 /-- A variable holding a heap with addresses of type `K` and data of type `D`. -/
 abbrev mvAt (K D : Lambda.LMonoTy) (x : Expression.Ident) : Expression.Expr :=
-  .fvar valueLoc x (some (heapTyAt K D))
+  .read valueLoc x (some (heapTyAt K D))
 /-- A variable holding a cell with addresses of type `K` and data of type `D`. -/
 abbrev cvAt (K D : Lambda.LMonoTy) (x : Expression.Ident) : Expression.Expr :=
-  .fvar valueLoc x (some (cellTyAt K D))
+  .read valueLoc x (some (cellTyAt K D))
 /-- `x[e]`, for a heap `x` with addresses of type `K` and data of type `D`. -/
 abbrev rdAt (K D : Lambda.LMonoTy) (x : Expression.Ident) (e : Expression.Expr) :
     Expression.Expr :=
@@ -286,7 +286,7 @@ theorem loadShape_mapTys (K D : Lambda.LMonoTy) (md : ShapeMd) (S : Lambda.Subst
   have hb : Lambda.LMonoTy.subst S .bool = .bool := Lambda.LMonoTy.subst_ground S _ rfl
   simp [hb, cellTyAt, heapTyAt, alAt, rdAt, cvAt, mvAt, noneEAt, keyVarE,
     Procedure.mapTys, loadShape, mapStmtsTys, mapCmdTys, mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map, Lambda.LMonoTy.subst_tcons,
     Lambda.LMonoTys.subst_eq_map, keyMapTy, keySelectTy, Lambda.LMonoTy.arrow]
 
@@ -297,7 +297,7 @@ theorem storeShape_mapTys (K D : Lambda.LMonoTy) (md : ShapeMd) (S : Lambda.Subs
   have hb : Lambda.LMonoTy.subst S .bool = .bool := Lambda.LMonoTy.subst_ground S _ rfl
   simp [hb, cellTyAt, heapTyAt, alAt, rdAt, cvAt, wrAt, mvAt, noneEAt, keyVarE,
     Procedure.mapTys, storeShape, mapStmtsTys, mapCmdTys, mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map, Lambda.LMonoTy.subst_tcons,
     Lambda.LMonoTys.subst_eq_map, keyMapTy, keySelectTy, keyUpdateTy, Lambda.LMonoTy.arrow]
 
@@ -320,7 +320,7 @@ theorem freeShape_mapTys (K D : Lambda.LMonoTy) (md : ShapeMd) (S : Lambda.Subst
   have hb : Lambda.LMonoTy.subst S .bool = .bool := Lambda.LMonoTy.subst_ground S _ rfl
   simp [hb, cellTyAt, heapTyAt, alAt, rdAt, wrAt, mvAt, noneEAt, keyVarE,
     Procedure.mapTys, freeShape, mapStmtsTys, mapCmdTys, mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map, Lambda.LMonoTy.subst_tcons,
     Lambda.LMonoTys.subst_eq_map, keyMapTy, keySelectTy, keyUpdateTy, Lambda.LMonoTy.arrow]
 
@@ -331,7 +331,7 @@ theorem allocShape_mapTys (K D : Lambda.LMonoTy) (md : AllocMd) (S : Lambda.Subs
   have hb : Lambda.LMonoTy.subst S .bool = .bool := Lambda.LMonoTy.subst_ground S _ rfl
   simp [hb, cellTyAt, heapTyAt, unallocAt, hasFreeAt, rdAt, cvAt, wrAt, mvAt, noneEAt, keyVarE,
     Procedure.mapTys, allocShape, mapStmtsTys, mapCmdTys, mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map, Lambda.LMonoTy.subst_tcons,
     Lambda.LMonoTys.subst_eq_map, keyMapTy, keySelectTy, keyUpdateTy, Lambda.LMonoTy.arrow]
 
@@ -415,28 +415,28 @@ theorem ground_of_input {proc : Procedure} {ρ : Imperative.Env Expression}
 theorem loadShape_checks (K D : Lambda.LMonoTy) (md : ShapeMd) :
     Hoare.Procedure.contractChecksTyped (loadShape K D md) := by
   simp [Hoare.Procedure.contractChecksTyped, loadShape, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard, keySelectTy, keyMapTy, Lambda.LMonoTy.isArrow,
+    guard, keySelectTy, keyMapTy, Lambda.LMonoTy.isArrow,
     cellTyAt, heapTyAt, Lambda.LMonoTy.arrow]
 
 /-- The clauses of `storeShape K D` type-check. -/
 theorem storeShape_checks (K D : Lambda.LMonoTy) (md : ShapeMd) :
     Hoare.Procedure.contractChecksTyped (storeShape K D md) := by
   simp [Hoare.Procedure.contractChecksTyped, storeShape, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard, keyUpdateTy, keySelectTy, keyMapTy,
+    guard, keyUpdateTy, keySelectTy, keyMapTy,
     Lambda.LMonoTy.isArrow, cellTyAt, heapTyAt, Lambda.LMonoTy.arrow]
 
 /-- The clauses of `freeShape K D` type-check. -/
 theorem freeShape_checks (K D : Lambda.LMonoTy) (md : ShapeMd) :
     Hoare.Procedure.contractChecksTyped (freeShape K D md) := by
   simp [Hoare.Procedure.contractChecksTyped, freeShape, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard, keyUpdateTy, keySelectTy, keyMapTy,
+    guard, keyUpdateTy, keySelectTy, keyMapTy,
     Lambda.LMonoTy.isArrow, cellTyAt, heapTyAt, Lambda.LMonoTy.arrow]
 
 /-- The clauses of `allocShape K D` type-check. -/
 theorem allocShape_checks (K D : Lambda.LMonoTy) (md : AllocMd) :
     Hoare.Procedure.contractChecksTyped (allocShape K D md) := by
   simp [Hoare.Procedure.contractChecksTyped, allocShape, hasFreeAt, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard, keyUpdateTy, keySelectTy, keyMapTy,
+    guard, keyUpdateTy, keySelectTy, keyMapTy,
     Lambda.LMonoTy.isArrow, cellTyAt, heapTyAt, Lambda.LMonoTy.arrow]
 
 /-- **`loadShape K D`'s body meets its total-correctness contract**: `x := h[a]` runs and ends
@@ -1027,11 +1027,11 @@ theorem load_callEntry {K D : Lambda.LMonoTy} {md : ShapeMd} {fac : Expression.F
   refine ⟨[va, vh], [vx], .eval_some ?_ hva (.eval_some ?_ hvh .eval_none),
     .read_some hvx hvxv .read_none, ?_⟩
   · intro y hy
-    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
+    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hy
     subst hy; exact hdefa
   · intro y hy
-    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
+    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hy
     subst hy; exact hdefh
   · exact Calls.initCallFrame_callEntryStore _ _ _ (by rw [loadShape_inputParams]; rfl)
@@ -1201,15 +1201,15 @@ theorem store_callEntry {K D : Lambda.LMonoTy} {md : ShapeMd} {ρ₀ : Imperativ
     (.eval_some ?_ (eval_fvar _ hb rfl) (.eval_some ?_ (eval_fvar _ hh rfl)
       .eval_none)), .read_none, ?_⟩
   · intro y hy
-    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
+    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hy
     subst hy; simp [ha]
   · intro y hy
-    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
+    simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hy
     subst hy; simp [hb]
   · intro y hy
-    simp only [HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars, List.mem_cons,
+    simp only [HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons,
       List.not_mem_nil, or_false] at hy
     subst hy; simp [hh]
   · exact Calls.initCallFrame_callEntryStore _ _ _ (by rw [storeShape_inputParams]; rfl)
@@ -1258,7 +1258,11 @@ theorem load_blockWF {K D : Lambda.LMonoTy} (hK : K.IsGround) (hD : D.IsGround) 
         (cellVal K D f j) n).isSome) params.declaredFuncs [Stmt.block "" (loadBodyAt K D md) #[]] =
           true
       rw [hdef, hdecl]
-      rfl)
+      simp [Block.defUseWellFormed, Stmt.defUseWellFormed, rdAt, mvAt, keyVarE,
+        HasVarsImp.readVars, HasVarsImp.modifiedVars, HasVarsImp.definedVars, HasOpsImp.getOps,
+        CmdExt.readVars, CmdExt.modifiedVars, CmdExt.definedVars, CmdExt.getOps, Cmd.getVars,
+        Cmd.modifiedVars, Cmd.definedVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars,
+        xId, hId, aId])
     (fun _ _ => S.declaredFuncs _) (fun _ _ => S.declaredFuncs _) (fun ty hty => ?_)
     ⟨loadTyping K D, fun x ty hx => ?_, ?_⟩ (fun e he => ?_)
   · change loadEntry K D md _ _ _ n = some w at hn
@@ -1293,8 +1297,10 @@ theorem load_blockWF {K D : Lambda.LMonoTy} (hK : K.IsGround) (hD : D.IsGround) 
     intro q hq
     simp only [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
       ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars,
-      Lambda.LExpr.freeVars, List.filterMap_cons, List.filterMap_nil, Option.map_some,
-      List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil, or_false] at hq
+      Lambda.LExpr.freeVars_read_identifier, Lambda.LExpr.freeVars_app, Lambda.LExpr.freeVars_op,
+      List.filterMap_cons, List.filterMap_nil,
+      Option.map_some, List.nil_append, List.cons_append, List.mem_cons,
+      List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl <;> simp [loadTyping, aId, hId]
   · cases he
 
@@ -1337,9 +1343,9 @@ theorem load_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.IsG
     refine Hoare.Procedure.bodyOutputsTyped_of_assign _ (loadShape_body α.K D _)
       (loadShape_outputs α.K D _) fun σ fac w _ hin hev => ?_
     obtain ⟨wa, hwa, htca⟩ := Lambda.LExpr.denoteEval_defines hev aId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     obtain ⟨wh, hwh, htch⟩ := Lambda.LExpr.denoteEval_defines hev hId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     obtain ⟨wa', hwa', htya⟩ := hin aId α.K (by simp [loadShape, ListMap.toList])
     obtain ⟨wh', hwh', htyh⟩ := hin hId (heapTyAt α.K D) (by simp [loadShape, ListMap.toList])
     change σ aId = _ at hwa'
@@ -1416,7 +1422,7 @@ theorem load_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.IsG
     · change Expression.eval ρ₀.factory σρ _ = some (HasBool.ttVal ρ₀.factory) at hex
       rw [loadShape_post_expr _ _ _ _ (List.mem_singleton_self _)] at hex
       obtain ⟨w, hw, hwtc⟩ := Lambda.LExpr.denoteEval_defines hex xId
-        (by simp [Lambda.LExpr.LExpr.getVars])
+        (by simp)
       obtain ⟨w', hw', hwty⟩ := hout xId (cellTyAt α.K D) (by rw [loadShape_outputs]; simp)
       cases hw'.symm.trans hw
       -- `x` holds what `MapHeap.Load` read, the cell the owned fragment holds at `ia`.
@@ -1523,7 +1529,11 @@ theorem store_blockWF {K D : Lambda.LMonoTy} (hK : K.IsGround) (hD : D.IsGround)
         (heapVal K D f m) n).isSome) params.declaredFuncs
         [Stmt.block "" (storeBodyAt K D md) #[]] = true
       rw [hdef, hdecl]
-      rfl)
+      simp [Block.defUseWellFormed, Stmt.defUseWellFormed, wrAt, cvAt, mvAt, keyVarE,
+        HasVarsImp.readVars, HasVarsImp.modifiedVars, HasVarsImp.definedVars, HasOpsImp.getOps,
+        CmdExt.readVars, CmdExt.modifiedVars, CmdExt.definedVars, CmdExt.getOps, Cmd.getVars,
+        Cmd.modifiedVars, Cmd.definedVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars,
+        hOldId, hId, vId, aId])
     (fun _ _ => S.declaredFuncs _) (fun _ _ => S.declaredFuncs _) (fun ty hty => ?_)
     ⟨storeTyping K D, fun x ty hx => ?_, ?_⟩ (fun e he => ?_)
   · change storeEntry K D md _ _ _ n = some w at hn
@@ -1557,8 +1567,10 @@ theorem store_blockWF {K D : Lambda.LMonoTy} (hK : K.IsGround) (hD : D.IsGround)
     intro q hq
     simp only [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
       ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars,
-      Lambda.LExpr.freeVars, List.filterMap_cons, List.filterMap_nil, Option.map_some,
-      List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil, or_false] at hq
+      Lambda.LExpr.freeVars_read_identifier, Lambda.LExpr.freeVars_app, Lambda.LExpr.freeVars_op,
+      List.filterMap_cons, List.filterMap_nil,
+      Option.map_some, List.nil_append, List.cons_append, List.mem_cons,
+      List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl | rfl <;> simp [storeTyping, aId, hId, vId]
   · cases he
 
@@ -1603,11 +1615,11 @@ theorem store_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.Is
     refine Hoare.Procedure.bodyOutputsTyped_of_assign _ (storeShape_body α.K D _)
       (storeShape_outputs α.K D _) fun σ fac u _ hin hev => ?_
     obtain ⟨wa, hwa, htca⟩ := Lambda.LExpr.denoteEval_defines hev aId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     obtain ⟨wb, hwb, htcb⟩ := Lambda.LExpr.denoteEval_defines hev vId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     obtain ⟨wh, hwh, htch⟩ := Lambda.LExpr.denoteEval_defines hev hId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     obtain ⟨wa', hwa', htya⟩ := hin aId α.K (by simp [storeShape, ListMap.toList])
     obtain ⟨wb', hwb', htyb⟩ := hin vId (cellTyAt α.K D) (by simp [storeShape, ListMap.toList])
     obtain ⟨wh', hwh', htyh⟩ := hin hId (heapTyAt α.K D) (by simp [storeShape, ListMap.toList])
@@ -1699,7 +1711,7 @@ theorem store_call_local_partial {α : AddrKind} {D : Lambda.LMonoTy} (hD : D.Is
     · change Expression.eval ρ₀.factory σρ _ = some (HasBool.ttVal ρ₀.factory) at hex
       rw [storeShape_post_expr _ _ _ _ (List.mem_singleton_self _)] at hex
       obtain ⟨u, hu, hutc⟩ := Lambda.LExpr.denoteEval_defines hex hId
-        (by simp [Lambda.LExpr.LExpr.getVars])
+        (by simp)
       obtain ⟨u', hu', huty⟩ := hout hId (heapTyAt α.K D) (by rw [storeShape_outputs]; simp)
       cases hu'.symm.trans hu
       obtain ⟨m₂, hm₂⟩ := val_of_typed (s := (heapTyAt α.K D).substTyVars ρ₀.factory.tyVarVal) hu

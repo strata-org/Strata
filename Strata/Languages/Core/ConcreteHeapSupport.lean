@@ -159,8 +159,8 @@ private def fn (name : String) (inputs : List (String × LMonoTy)) (output : LMo
   .func { name := ⟨name, ()⟩, typeArgs,
           inputs := inputs.map fun (n, t) => (⟨n, ()⟩, t), output, body } .empty
 
-private def fv (n : String) : Expr := .fvar heapLoc ⟨n, ()⟩ none
-private def fvOld (n : String) : Expr := .fvar heapLoc (CoreIdent.mkOld n) none
+private def fv (n : String) : Expr := .read heapLoc ⟨n, ()⟩ none
+private def fvOld (n : String) : Expr := .read heapLoc (CoreIdent.mkOld n) none
 private def bv (i : Nat) : Expr := .bvar heapLoc i
 private def band (a b : Expr) : Expr := LExpr.mkApp heapLoc boolAndOp [a, b]
 private def bor (a b : Expr) : Expr := LExpr.mkApp heapLoc boolOrOp [a, b]

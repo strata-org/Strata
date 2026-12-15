@@ -25,7 +25,7 @@ open Imperative Lambda
     would be left out, which only weakens the obligations that read it. -/
 def defStmts (d : Def) : List Statement :=
   match d.sym with
-  | .fvar _ x (some ty) => [Statement.init x (.forAll [] ty) (.det d.value) #[]]
+  | .read _ x (some ty) => [Statement.init x (.forAll [] ty) (.det d.value) #[]]
   | _ => []
 
 /-- The statements for the definitions `defs` (newest first) beyond their oldest `kd`, then for

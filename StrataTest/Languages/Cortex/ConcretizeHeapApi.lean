@@ -30,8 +30,8 @@ meta def fmtTy (t : LTy) : String := toString (Std.format t)
 meta def describe : IRCmd → String
   | .cmd (.init x t .nondet _) => s!"init {x.name} : {fmtTy t} := *"
   | .cmd (.init x t (.det e) _) => s!"init {x.name} : {fmtTy t} := {fmt e}"
-  | .cmd (.set x .nondet _) => s!"{x.name} := *"
-  | .cmd (.set x (.det e) _) => s!"{x.name} := {fmt e}"
+  | .cmd (.set (.var x) .nondet _) => s!"{x.name} := *"
+  | .cmd (.set (.var x) (.det e) _) => s!"{x.name} := {fmt e}"
   | .cmd (.assert l e _) => s!"assert [{l}] {fmt e}"
   | .cmd (.assume l e _) => s!"assume [{l}] {fmt e}"
   | .cast x t e _ _ => s!"{x.name} := ({fmt e} : {t})"
@@ -63,19 +63,20 @@ meta def p : Procedure :=
 meta def q : Procedure :=
   { name := "q", inputs := [(⟨"a", ()⟩, .forAll [] .int)],
     outputs := [(⟨"b", ()⟩, .forAll [] .int)], throws := none, modifies := some [],
-    body := body [.cmd (.set ⟨"b", ()⟩ (.det (mkFvar "a")) .empty)] }
+    body := body [.cmd (.set (.var ⟨"b", ()⟩) (.det (mkFvar "a")) .empty)] }
 
 /-- The program of `C`, `p` and `q`, with the procedures `extra`. -/
 meta def prog (extra : List Procedure := []) : UnorderedProgram :=
   { composites := [cls], procedures := [p, q] ++ extra }
 
 /-- The output of `ConcretizeHeapApi` on the variant `v`, after `LowerCompositesRef.heapApiPass`
-and `HeapExplicit` and then `post`: its globals, global initialization, declarations, the
-constraint of `C`, and each procedure's `modifies` clause, contract and blocks; or the error of
-the first pass that refuses. -/
+and `HeapExplicit` (`run`, then `lowerReads`, as `HeapExplicit.pass`) and then `post`: its
+globals, global initialization, declarations, the constraint of `C`, and each procedure's
+`modifies` clause, contract and blocks; or the error of the first pass that refuses. -/
 meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
     (post : UnorderedProgram → UnorderedProgram := id) : List String :=
-  match (LowerCompositesRef.run Γ true >>= HeapExplicit.run).map post >>=
+  match (LowerCompositesRef.run Γ true >>= HeapExplicit.run).map
+      (post ∘ HeapExplicit.lowerReads) >>=
       ConcretizeHeapApi.run v with
   | .error e => [e]
   | .ok Γ =>
@@ -111,8 +112,6 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "init x : C := *",
    "x := $MkComposite($Heap..nextReference!($heap), C$TypeTag)",
    "$heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1))",
-   "assume [allocated] int.lt($Composite..ref!($fromDynamic((($Heap..data!($heap))[$Composite..ref!\
-    (o)])[$field$C.n])), $Heap..nextReference!($heap))",
    "x := ($fromDynamic((($Heap..data!($heap))[$Composite..ref!(o)])[$field$C.n]) : C)",
    "procedure q modifies [$heap]",
    "$heap$entry:",
@@ -136,7 +135,6 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "init x : C := *",
    "x := $MkComposite($heapNext, C$TypeTag)",
    "$heapNext := int.add($heapNext, 1)",
-   "assume [allocated] int.lt($Composite..ref!($heap$C.n[$Composite..ref!(o)]), $heapNext)",
    "x := ($heap$C.n[$Composite..ref!(o)] : C)",
    "procedure q modifies [$heapNext, $heap$C.f, $heap$C.n]",
    "$heap$entry:",

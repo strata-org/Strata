@@ -223,7 +223,7 @@ namespace DefInline
 theorem addFactory_get {F G fac : Lambda.Factory CoreLParams} {n : String}
     {fn : Lambda.LFunc CoreLParams} (h : F.addFactory G = .ok fac)
     (hn : F[n]? = some fn) : fac[n]? = some fn := by
-  rw [Lambda.Factory.getElem?_addFactory h, hn, Option.some_or]
+  rw [Lambda.FactoryG.getElem?_addFactory h, hn, Option.some_or]
 
 end DefInline
 

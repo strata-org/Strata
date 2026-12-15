@@ -932,7 +932,8 @@ private theorem havocs_modifiedVars (M : List P.Ident) (md : MetaData P) :
   | nil => rfl
   | cons _ _ ih =>
     simp only [List.map_cons, Block.modifiedVars, ih]
-    rfl
+    simp [Stmt.modifiedVars, HasHavoc.havoc, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
+      Cmd.modifiedVars]
 
 mutual
 /-- A statement with some loops eliminated modifies only variables the statement modifies. -/
@@ -1320,7 +1321,9 @@ theorem blockInitEnvWF_of_blockRel {params : InitEnvWFParams} {L : List String}
     (Core.not_getOps g o ho).imp_right fun h => by
       subst h
       exact hwf.factoryDeclared _ boolNot_isNameInFactory
-  have hdu' := hrel.defUseWellFormed Core.not_getFvars hnotOps rfl rfl hwf.defUseOk
+  have hdu' := hrel.defUseWellFormed Core.not_getFvars hnotOps
+    (by simp [HasFvars.getFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst])
+    (by simp [HasOps.getOps, HasBool.tt, Core.true, Lambda.LExpr.boolConst]) hwf.defUseOk
   exact { hwf with
     readWritesDefined := fun _ hn hnd =>
       Imperative.Block.defined_of_mem_touchedVars (fun _ _ h => h) hdu' hn hnd
@@ -1333,7 +1336,7 @@ theorem blockInitEnvWF_of_blockRel {params : InitEnvWFParams} {L : List String}
     initTypesInhabited := fun ty hty => hwf.initTypesInhabited ty (hrel.initTypes ty hty)
     fvarTypesOk := by
       obtain ⟨Γ, hσ, hw⟩ := hwf.fvarTypesOk
-      exact ⟨Γ, hσ, hrel.fvarTypesWellAnnotated Core.not_getTypedFvars rfl hw⟩
+      exact ⟨Γ, hσ, hrel.fvarTypesWellAnnotated Core.not_getTypedFvars Core.true_getTypedFvars hw⟩
     measuresTyped := fun m hm => hwf.measuresTyped m (hrel.measures ▸ hm) }
 
 /-! ## The typing of the encoding
@@ -1574,7 +1577,7 @@ private theorem StmtRelSome.collect_subset {D : String → Prop} {E : List Strin
       · exact .inr (BlockRelSome.collect_subset hb hv)
       · rw [havocs_collect] at hv; cases hv
       · exact .inl (Core.not_annotTyVars _ _ hv)
-    · have htt : Lambda.annotTyVars (Core.true : Expression.Expr) = [] := rfl
+    · have htt : Lambda.annotTyVars (Core.true : Expression.Expr) = [] := Core.true_annotTyVars
       rw [htt, havocs_collect] at hv
       simp only [List.not_mem_nil, false_or, or_false] at hv
       exact BlockRelSome.collect_subset hb hv
@@ -1657,7 +1660,7 @@ private theorem mapStmtTys_loopPassive (S : Subst) (n : String) (g : ExprOrNonde
     simp only [Stmt.loopPassive, LoopElim.enterAssume,
       LoopElim.exitAssume, mapStmtTys_ite, mapStmtTys_block, mapStmtsTys_cons, mapStmtsTys_nil,
       mapStmtTys_havocBlock, mapStmtTys_cmd, ExprOrNondet.map,
-      HasPassiveCmds.assume, mapCmdTys_assume, Core.mapExprTys_subst_not,
+      HasPassiveCmds.assume, mapCmdTys_assume, Core.mapExprTys_subst_not, Core.mapExprTys_subst_true,
       List.cons_append, List.nil_append] <;> rfl
 
 mutual

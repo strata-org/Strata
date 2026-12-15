@@ -21,7 +21,7 @@ open Imperative Lambda Cortex
 /-- `g := 1`, then the end of the procedure. -/
 meta def setG : Body :=
   let blk : LBlock :=
-    { cmds := [.cmd (.set ⟨"g", ()⟩ (.det (.intConst Core.coreLoc 1)) .empty)],
+    { cmds := [.cmd (.set (.var ⟨"g", ()⟩) (.det (.intConst Core.coreLoc 1)) .empty)],
       transfer := .finish .empty }
   { cfg := { entry := "b", blocks := [("b", blk)] }, handlers := [] }
 
@@ -95,14 +95,14 @@ meta def paramsHeap (p : Procedure) : String :=
 /-- `$heap := $heap`, then the end of the procedure. -/
 meta def setHeap : Body :=
   let blk : LBlock :=
-    { cmds := [.cmd (.set ⟨"$heap", ()⟩ (.det (.fvar Core.coreLoc ⟨"$heap", ()⟩ none)) .empty)],
+    { cmds := [.cmd (.set (.var ⟨"$heap", ()⟩) (.det (.read Core.coreLoc (.var ⟨"$heap", ()⟩) none)) .empty)],
       transfer := .finish .empty }
   { cfg := { entry := "b", blocks := [("b", blk)] }, handlers := [] }
 
 /-- `assert g == 0`, then the end of the procedure. -/
 meta def readG : Body :=
   let blk : LBlock :=
-    { cmds := [.cmd (.assert "r" (.eq Core.coreLoc (.fvar Core.coreLoc ⟨"g", ()⟩ none)
+    { cmds := [.cmd (.assert "r" (.eq Core.coreLoc (.read Core.coreLoc (.var ⟨"g", ()⟩) none)
         (.intConst Core.coreLoc 0)) .empty)],
       transfer := .finish .empty }
   { cfg := { entry := "b", blocks := [("b", blk)] }, handlers := [] }

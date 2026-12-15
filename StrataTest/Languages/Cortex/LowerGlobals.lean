@@ -29,7 +29,7 @@ def globalsProgram : UnorderedProgram :=
       { name := "bump", inputs := [], outputs := [], throws := none,
         ensures := [{ label := "grew", cond := mkCall "Int.Gt" [mkFvar "g", mkFvar "old g"] }],
         body := some { handlers := [], cfg := { entry := "E", blocks := [("E", blk
-          [.cmd (.set (idn "g") (.det (mkCall "Int.Add" [mkFvar "g", intLit 1])) .empty)] fin)] } } },
+          [.cmd (.set (.var (idn "g")) (.det (mkCall "Int.Add" [mkFvar "g", intLit 1])) .empty)] fin)] } } },
       { name := "peek", inputs := [], outputs := [(idn "r", mono .int)], throws := none,
         ensures := [{ label := "same", cond := .eq Core.coreLoc (mkFvar "r") (mkFvar "old g") }],
         body := some { handlers := [], cfg := { entry := "E", blocks := [("E", blk

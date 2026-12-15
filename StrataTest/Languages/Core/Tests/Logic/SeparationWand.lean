@@ -515,8 +515,8 @@ theorem put_meets_sep_contract_total :
     obtain ⟨hsome, hram⟩ := and_of_eval hops hev
     obtain ⟨ua, hua, htya⟩ := hin aId .int (by native_decide)
     obtain ⟨uv, huv, htyv⟩ := hin svId cellTy (by native_decide)
-    obtain ⟨ia, ha⟩ := int_of_eval hram (by decide) hua htya
-    obtain ⟨w, hv⟩ := cell_of_eval hsome (by decide) huv htyv
+    obtain ⟨ia, ha⟩ := int_of_eval hram (by decide +kernel) hua htya
+    obtain ⟨w, hv⟩ := cell_of_eval hsome (by decide +kernel) huv htyv
     have hw := ne_none_of_eval hops hv hsome
     obtain ⟨m₁, m₂, hs, hsa, hown, hwand⟩ := ramified_of_eval hops (hfac' ▸ dt_mapSepConj)
       (hfac' ▸ dt_mapSepImp) (dt_singleton hfac') (dt_pointsTo hfac') withHeapMaps_h ha hv hram

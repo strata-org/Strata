@@ -257,7 +257,7 @@ private theorem exprTree_keeps (e : Expression.Expr) :
   | const _ c => exact fun h hx => step_keeps h (const_keeps _ c _ hx)
   | bvar => exact fun h hx => step_keeps h hx
   | op _ o t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
-  | fvar _ v t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
+  | read _ v t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
   | abs _ _ t e ih =>
     intro acc acc' fuel fuel' x h hx
     simp only [exprTree, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -583,16 +583,19 @@ private theorem sub_union_right (a b : Acc) : Sub b (a ∪ b) :=
 /-- The internal names of an expression's free variables are among its names. -/
 private theorem mem_exprNames : ∀ (e : Expression.Expr) (x : CoreIdent),
     x ∈ LExpr.LExpr.getVars e → Strata.Name.isInternal x.name = true → x.name ∈ exprNames e
-  | .const _ _, _, h, _ => by cases h
-  | .bvar _ _, _, h, _ => by cases h
-  | .op _ _ _, _, h, _ => by cases h
-  | .fvar _ y t, x, h, hi => by
-    simp only [LExpr.LExpr.getVars, List.mem_singleton] at h
+  | .const _ _, _, h, _ => by simp at h
+  | .bvar _ _, _, h, _ => by simp at h
+  | .op _ _ _, _, h, _ => by simp at h
+  | .read _ y t, x, h, hi => by
+    simp only [LExpr.LExpr.getVars.eq_4, LocShape.vars_identifier, LocShape.children_identifier,
+      List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
+      or_false] at h
     subst h
     unfold exprNames
     exact sub_optTy _ _ _ (mem_add hi)
   | .abs _ _ t e, x, h, hi => by
     unfold exprNames
+    rw [LExpr.LExpr.getVars] at h
     exact sub_union_right _ _ _ (mem_exprNames e x h hi)
   | .quant _ _ _ t tr e, x, h, hi => by
     unfold exprNames
@@ -722,7 +725,7 @@ private theorem exprTree_sub :
     obtain rfl := step_eq h
     exact ⟨(sub_add _ _).trans (sub_optTy _ _), by
       unfold exprNames; exact optTy_mono (add_mono (sub_empty _) _) _⟩
-  | .fvar _ x t, acc, fuel, acc', f, h => by
+  | .read _ x t, acc, fuel, acc', f, h => by
     unfold exprTree at h
     obtain rfl := step_eq h
     exact ⟨(sub_add _ _).trans (sub_optTy _ _), by
@@ -837,7 +840,7 @@ private theorem mem_command (acc : Acc) : ∀ (c : Command) (x : CoreIdent),
     simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
       CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, Cmd.definedVars,
       Cmd.modifiedVars, Cmd.getVars, List.nil_append, List.mem_append,
-      List.mem_singleton] at h
+      Expression.locVars_eq, List.mem_singleton] at h
     rcases h with rfl | h
     · exact sub_exprOrNondet _ _ _ (mem_add hi)
     · exact mem_exprOrNondet h hi

@@ -43,7 +43,7 @@ theorem DeclsWellTyped.getElem?_functions {P : Program} {C C' : LContext CoreLPa
   | nil => simp
   | cons C C₁ C₂ ts d ds hd _ ih =>
     rw [ih, declWellTyped_getElem?_functions hd, Decl.addToRuntimeFactory_eq,
-      Factory.getElem?_foldl_pushIfNew, List.flatMap_cons, List.find?_append, Option.or_assoc]
+      Lambda.FactoryG.getElem?_foldl_pushIfNew, List.flatMap_cons, List.find?_append, Option.or_assoc]
 
 /-- A typed declaration contributes functions named apart from each other and from the functions
     of its context, when the members of a recursive block are named apart. -/
@@ -56,20 +56,20 @@ private theorem DeclWellTyped.declFns_fresh {P : Program} {C C' : LContext CoreL
     refine ⟨by simp [declFns], fun g hg => ?_⟩
     simp only [declFns, List.mem_singleton] at hg
     subst hg
-    exact Option.not_isSome_iff_eq_none.1 fun hs => hn ((Factory.mem_iff_getElem?_isSome _ _).2 hs)
+    exact Option.not_isSome_iff_eq_none.1 fun hs => hn ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).2 hs)
   | recFuncBlock _ _ _ fs md _ _ _ hn _ _ _ _ _ _ _ =>
     refine ⟨by simp only [declFns, List.map_map]; exact hrec fs md rfl, fun g hg => ?_⟩
     simp only [declFns, List.mem_map] at hg
     obtain ⟨f, hf, rfl⟩ := hg
     exact Option.not_isSome_iff_eq_none.1 fun hs =>
-      hn f hf ((Factory.mem_iff_getElem?_isSome _ _).2 hs)
+      hn f hf ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).2 hs)
   | type_data _ _ block md hadd =>
     obtain ⟨fgen, hfgen, hl⟩ := LContext.addMutualBlock_functions_toList hadd
-    have hnd := Factory.name_nodup C'.functions
+    have hnd := Lambda.FactoryG.name_nodup C'.functions
     rw [hl, List.map_append, List.nodup_append] at hnd
     simp only [declFns, hfgen]
     refine ⟨hnd.2.1, fun g hg => ?_⟩
-    rw [Factory.getElem?_eq_find?, List.find?_eq_none]
+    rw [Lambda.FactoryG.getElem?_eq_find?, List.find?_eq_none]
     intro x hx hxn
     exact hnd.2.2 _ (List.mem_map_of_mem hx) _ (List.mem_map_of_mem hg) (by simpa using hxn)
   | _ => exact ⟨List.nodup_nil, fun _ h => nomatch h⟩
@@ -90,7 +90,7 @@ theorem DeclsWellTyped.declFns_fresh {P : Program} {C C' : LContext CoreLParams}
     obtain ⟨hnd', hnone'⟩ := ih fun fs md hm => hrec fs md (List.mem_cons_of_mem _ hm)
     have hsome : ∀ g ∈ declFns d, (C₁.functions[g.name.name]?).isSome := fun g hg => by
       rw [declWellTyped_getElem?_functions hd, Decl.addToRuntimeFactory_eq,
-        Factory.getElem?_foldl_pushIfNew]
+        Lambda.FactoryG.getElem?_foldl_pushIfNew]
       cases C.functions[g.name.name]? with
       | some _ => rfl
       | none => exact List.find?_isSome.2 ⟨g, hg, by simp⟩
@@ -145,7 +145,7 @@ theorem foldlM_dtAdd_getElem? (n : String) : ∀ (ds : List Decl) {F H : Lambda.
           cases hd
         rw [hb] at hd
         simp only [dtFns, hb]
-        rw [Factory.getElem?_addFactory hd, Factory.getElem?_eq_find? B]
+        rw [Lambda.FactoryG.getElem?_addFactory hd, Lambda.FactoryG.getElem?_eq_find? B]
       all_goals (cases hd; simp [dtFns])
     all_goals (cases hd; simp [dtFns])
 
@@ -155,7 +155,7 @@ theorem pfFinal_getElem? (ds : List Decl) (H : Lambda.Factory CoreLParams) (n : 
     (pfFinal ds H)[n]? = ((H[n]?).map (overrideBy (declaredOf ds))).or
       ((declaredOf ds).find? (·.name.name == n)) := by
   unfold pfFinal
-  rw [Factory.getElem?_foldl_pushIfNew, Factory.getElem?_ofArray_map _ _ (overrideBy_name _)]
+  rw [Lambda.FactoryG.getElem?_foldl_pushIfNew, Lambda.FactoryG.getElem?_ofArray_map _ _ (overrideBy_name _)]
 
 /-- A function a declaration contributes is generated for its datatype block or declared. -/
 theorem mem_declFns_iff (d : Decl) (g : LFunc CoreLParams) :
@@ -248,7 +248,7 @@ theorem programFactory_getElem?_of_functions {C0 : LContext CoreLParams}
         rfl
   · rw [hs, Option.some_or] at hf
     cases hf
-    have hfn := Factory.getElem?_name hs
+    have hfn := Lambda.FactoryG.getElem?_name hs
     have hovr : overrideBy (declaredOf p.decls) f = f := by
       unfold overrideBy
       rw [List.find?_eq_none.2 fun g hg hgn => ?_]

@@ -134,14 +134,14 @@ theorem annGroundWith_eq {fl : Expression.Ident → Bool}
     ∀ e : Expression.Expr, annGroundWith fl e = annGround (e.substFvarsBy g) := by
   intro e
   induction e with
-  | fvar _ x _ =>
+  | read _ x _ =>
     rw [annGroundWith, hfl]
     cases hg : g x with
-    | none => simp [LExpr.substFvarsBy, hg, annGround]
+    | none => simp [hg, annGround]
     | some v =>
-      simp only [Option.all_some, LExpr.substFvarsBy, hg]
+      simp only [Option.all_some, LExpr.substFvarsBy_read_identifier, hg]
       cases v <;> rfl
-  | _ => simp_all [annGroundWith, LExpr.substFvarsBy, annGround]
+  | _ => simp_all [annGroundWith, annGround]
 
 /-- A self-typed expression is typed at its ground type (`Core.Expression.Typed`). -/
 private theorem selfTyped_typed {e : Expression.Expr} {τ : LMonoTy} (h : selfTyped e = some τ) :
@@ -212,7 +212,7 @@ theorem decEq_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac decEq where
     obtain ⟨rfl, hs⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
     obtain ⟨v, hv, -⟩ := selfTyped_eval hτ (storeTypes_of_freeVars hσ fun p hp => by
-      simp [LExpr.freeVars, hp])
+      simp [hp])
     exact (LExpr.denoteEval_boolConst (T := CoreLParams)).trans
       (LExpr.denoteEval_eq_true (T := CoreLParams) hv hv).symm
   ground {e} hg := by
@@ -221,11 +221,11 @@ theorem decEq_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac decEq where
   fvars {e p} hp := by
     unfold decEq at hp
     (repeat' split at hp) <;>
-      first | exact hp | simp [HasBool.tt, Core.true, LExpr.boolConst, LExpr.freeVars] at hp
+      first | exact hp | simp [HasBool.tt, Core.true, LExpr.boolConst] at hp
   ops {e o} ho := by
     unfold decEq at ho
     (repeat' split at ho) <;>
-      first | exact ho | simp [HasBool.tt, Core.true, LExpr.boolConst, LExpr.getOps] at ho
+      first | exact ho | simp [HasBool.tt, Core.true, LExpr.boolConst] at ho
   typed {e τ} _ _ hT := by
     unfold decEq
     (repeat' split) <;> first | exact hT | (cases hT; exact .const rfl)
@@ -254,9 +254,9 @@ theorem foldOp_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (foldOp fa
       | some r => exact coreEvaluator_WellFormedSemanticEvalOp F fac hF hB hC h
   ground {e} hg := (foldOp_cases fac e).elim (fun h => by rwa [h]) fun ⟨_, h⟩ => by rw [h]; trivial
   fvars {e p} hp := (foldOp_cases fac e).elim (fun h => by rwa [h] at hp) fun ⟨_, h⟩ => by
-    simp [h, LExpr.freeVars] at hp
+    simp [h] at hp
   ops {e o} ho := (foldOp_cases fac e).elim (fun h => by rwa [h] at ho) fun ⟨_, h⟩ => by
-    simp [h, LExpr.getOps] at ho
+    simp [h] at ho
   typed {e τ} hg hfv hT := by
     unfold foldOp
     split
@@ -281,7 +281,7 @@ theorem iteSame_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac iteSame w
     rename_i m c t f h
     obtain ⟨rfl, hc⟩ := h
     obtain ⟨v, hv, hvt⟩ := selfTyped_eval hc (storeTypes_of_freeVars hσ fun p hp => by
-      simp [LExpr.freeVars, hp])
+      simp [hp])
     obtain ⟨b, rfl⟩ : ∃ b, v = SemValue.ofBool F.model.tcInterp b :=
       (valueOfTy_bool F v hvt).elim (fun h => ⟨true, h⟩) fun h => ⟨false, h⟩
     refine Option.ext fun w => ?_
@@ -295,10 +295,10 @@ theorem iteSame_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac iteSame w
     (repeat' split) <;> first | exact hg | exact hg.2.1
   fvars {e p} hp := by
     unfold iteSame at hp
-    (repeat' split at hp) <;> first | exact hp | simp [LExpr.freeVars, hp]
+    (repeat' split at hp) <;> first | exact hp | simp [hp]
   ops {e o} ho := by
     unfold iteSame at ho
-    (repeat' split at ho) <;> first | exact ho | simp [LExpr.getOps, ho]
+    (repeat' split at ho) <;> first | exact ho | simp [ho]
   typed {e τ} _ _ hT := by
     unfold iteSame
     (repeat' split) <;> first | exact hT | exact (HasTypeA.ite_inv hT).2.1
@@ -319,9 +319,9 @@ theorem iteLit_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac iteLit whe
         obtain ⟨heq, hsome⟩ := h
         obtain ⟨τ, ht⟩ := Option.isSome_iff_exists.1 hsome
         obtain ⟨vt, hvt, -, hvtt⟩ := selfTyped_eval ht
-          (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp])
+          (storeTypes_of_freeVars hσ fun p hp => by simp [hp])
         obtain ⟨vf, hvf, -, hvft⟩ := selfTyped_eval (heq ▸ ht)
-          (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp])
+          (storeTypes_of_freeVars hσ fun p hp => by simp [hp])
         have hs : vt.sort = vf.sort := Lambda.LSort.toMonoTy_injective (by simp_all)
         have hc : Expression.eval F σ (LExpr.const mc (.boolConst bv)) =
             some (SemValue.ofBool F.model.tcInterp bv) := by
@@ -337,10 +337,10 @@ theorem iteLit_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac iteLit whe
     (repeat' split) <;> first | exact hg | exact hg.2.1 | exact hg.2.2
   fvars {e p} hp := by
     unfold iteLit at hp
-    (repeat' split at hp) <;> first | exact hp | simp_all [LExpr.freeVars]
+    (repeat' split at hp) <;> first | exact hp | simp_all
   ops {e o} ho := by
     unfold iteLit at ho
-    (repeat' split at ho) <;> first | exact ho | simp_all [LExpr.getOps]
+    (repeat' split at ho) <;> first | exact ho | simp_all
   typed {e τ} hgnd hfv hT := by
     clear hgnd hfv
     unfold iteLit
@@ -413,8 +413,8 @@ private theorem findIte_spec : ∀ {e s : Expression.Expr} {C : Expression.Expr 
         fun _ _ h => .inr h, fun _ _ _ _ _ h => h, fun _ _ _ _ h => ⟨_, h⟩,
         fun τ h => ⟨τ, h, fun _ h => h⟩⟩
     · obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩ := findIte_spec hf
-      refine ⟨by simp [e1], fun p hp => by simp [LExpr.freeVars, e2 p hp],
-        fun o ho => by simp [LExpr.getOps, e3 o ho], fun hg => e4 hg.1,
+      refine ⟨by simp [e1], fun p hp => by simp [e2 p hp],
+        fun o ho => by simp [e3 o ho], fun hg => e4 hg.1,
         fun s' hg hs' => ⟨e5 s' hg.1 hs', hg.2⟩, fun s' p hp => ?_, fun s' o ho => ?_,
         fun F σ s' hg hs' hv => app_congr hg.1 (e5 s' hg.1 hs') (e8 F σ s' hg.1 hs' hv) rfl,
         fun F σ w hg hw => (LExpr.denoteEval_app_parts hg.1 hw).1.elim fun w h =>
@@ -427,8 +427,8 @@ private theorem findIte_spec : ∀ {e s : Expression.Expr} {C : Expression.Expr 
         obtain ⟨τs, hs, hC⟩ := e10 _ hfT
         exact ⟨τs, hs, fun s' h => .app (hC s' h) haT⟩
     · obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩ := findIte_spec ha
-      refine ⟨by simp [e1], fun p hp => by simp [LExpr.freeVars, e2 p hp],
-        fun o ho => by simp [LExpr.getOps, e3 o ho], fun hg => e4 hg.2,
+      refine ⟨by simp [e1], fun p hp => by simp [e2 p hp],
+        fun o ho => by simp [e3 o ho], fun hg => e4 hg.2,
         fun s' hg hs' => ⟨hg.1, e5 s' hg.2 hs'⟩, fun s' p hp => ?_, fun s' o ho => ?_,
         fun F σ s' hg hs' hv => app_congr hg.1 hg.1 rfl (e8 F σ s' hg.2 hs' hv),
         fun F σ w hg hw => (LExpr.denoteEval_app_parts hg.1 hw).2.elim fun w h =>
@@ -441,8 +441,8 @@ private theorem findIte_spec : ∀ {e s : Expression.Expr} {C : Expression.Expr 
         obtain ⟨τs, hs, hC⟩ := e10 _ haT
         exact ⟨τs, hs, fun s' h => .app hfT (hC s' h)⟩
     · obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩ := findIte_spec ha
-      refine ⟨by simp [e1], fun p hp => by simp [LExpr.freeVars, e2 p hp],
-        fun o ho => by simp [LExpr.getOps, e3 o ho], fun hg => e4 hg.1,
+      refine ⟨by simp [e1], fun p hp => by simp [e2 p hp],
+        fun o ho => by simp [e3 o ho], fun hg => e4 hg.1,
         fun s' hg hs' => ⟨e5 s' hg.1 hs', hg.2⟩, fun s' p hp => ?_, fun s' o ho => ?_,
         fun F σ s' hg hs' hv => eq_congr hg.1 (e5 s' hg.1 hs') (e8 F σ s' hg.1 hs' hv) rfl,
         fun F σ w hg hw => (LExpr.denoteEval_eq_parts hg.1 hw).1.elim fun w h =>
@@ -456,8 +456,8 @@ private theorem findIte_spec : ∀ {e s : Expression.Expr} {C : Expression.Expr 
           obtain ⟨τs, hs, hC⟩ := e10 _ haT
           exact ⟨τs, hs, fun s' h => .eq (hC s' h) hbT⟩
     · obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩ := findIte_spec hb
-      refine ⟨by simp [e1], fun p hp => by simp [LExpr.freeVars, e2 p hp],
-        fun o ho => by simp [LExpr.getOps, e3 o ho], fun hg => e4 hg.2,
+      refine ⟨by simp [e1], fun p hp => by simp [e2 p hp],
+        fun o ho => by simp [e3 o ho], fun hg => e4 hg.2,
         fun s' hg hs' => ⟨hg.1, e5 s' hg.2 hs'⟩, fun s' p hp => ?_, fun s' o ho => ?_,
         fun F σ s' hg hs' hv => eq_congr hg.1 hg.1 rfl (e8 F σ s' hg.2 hs' hv),
         fun F σ w hg hw => (LExpr.denoteEval_eq_parts hg.1 hw).2.elim fun w h =>
@@ -666,7 +666,7 @@ theorem liftIte_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (liftIte 
         (LExpr.const mi r : Expression.Expr).HasTypeA [] τ := by
       have hfv' : ∀ x τ?, (x, τ?) ∈ (C (.const mi k)).freeVars →
           ∃ τx, τ? = some τx ∧ τx.IsGround := fun x τ? hx =>
-        (e6 _ _ hx).elim (hfv x τ?) fun h => by simp [LExpr.freeVars] at h
+        (e6 _ _ hx).elim (hfv x τ?) fun h => by simp at h
       obtain ⟨τ', hτ', -, -, hT'⟩ := (typedOpLaws fac).evalOp (r := .const valueLoc r)
         (by simp [WPOps.evalOp?, hr]) (ty := .forAll [] τ)
         ⟨τ, rfl, hasTypeA_ground hg hfv hT, hfv', hCt _ hk⟩
@@ -688,7 +688,7 @@ theorem betaNG_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac betaNG whe
     rename_i m ma n aty b a h
     obtain ⟨-, hs, -⟩ := h
     obtain ⟨w, hw, -, hwt⟩ := selfTyped_eval hs (storeTypes_of_freeVars hσ fun p hp => by
-      simp [LExpr.freeVars, hp])
+      simp [hp])
     exact LExpr.denoteEval_subst_beta (T := CoreLParams) hw (Option.some.inj (hwt.symm.trans rfl))
   ground {e} hg := by
     unfold betaNG
@@ -732,6 +732,8 @@ private theorem constRedex_denote {tc : TyConstrInterp} {op : OpInterp tc}
   | .const m c, n, k, hr, Δ, bv, τ, h => by
     cases hr
     cases h
+    rw [denote_const]
+    simp only [ConstVal]
     exact HEq.rfl
   | .abs m nm (some aty) b, n, k, hr, Δ, bv, τ, h => by
     obtain ⟨⟨n', k'⟩, hb, ⟨⟩⟩ := Option.map_eq_some_iff.1 hr
@@ -795,11 +797,11 @@ private theorem bodyFold_spec {fac : Lambda.Factory CoreLParams} {e : Expression
   obtain ⟨hname2, hS, hgen⟩ := hc2
   obtain ⟨heT, hrT, hrg⟩ := hc3
   refine ⟨heT, hann, fun model fv vt τ hT => ?_, constRedex_wt hk hrT⟩
-  have hmem := Lambda.Factory.getElem?_some_implies_mem htf
-  have hget := Lambda.Factory.getElem?_some_getElem htf
+  have hmem := Lambda.FactoryG.getElem?_some_implies_mem htf
+  have hget := Lambda.FactoryG.getElem?_some_getElem htf
   have hIC := model.interpConsistent.1 t.name hmem body (by rw [hget]; exact hb)
   rw [hget] at hIC
-  unfold LFunc.InterpConsistentBody at hIC
+  unfold LFuncG.InterpConsistentBody at hIC
   generalize hI : tf.inputs = ins at hIC
   obtain rfl : ins = [(x, xty)] := hI ▸ hin
   rw [hname] at hIC
@@ -846,12 +848,12 @@ private theorem bodyFold_spec {fac : Lambda.Factory CoreLParams} {e : Expression
   obtain ⟨argTys, ty_op, m', name, h_args, hty_op, hcallee, hden⟩ :=
     callOfLFunc_denote model.tcInterp model.opInterp fv vt hcall hB'
   cases hcallee
-  obtain ⟨m0, nm, ty0, hcl0, hlook⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m0, nm, ty0, hcl0, hlook⟩ := FactoryG.callOfLFunc_getElem? hcall
   cases hcl0
   obtain ⟨S, hS'⟩ := Option.isSome_iff_exists.1 hS
   have hty := (subst_mkArrow' S _ _).symm.trans (tyInst?_subst hS')
   have hlen : argTys.length = ef.inputs.length :=
-    h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)
+    h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)
   obtain ⟨hout, hins⟩ := LMonoTy.mkArrow'_injective
     (hlen.trans ((List.length_map _).trans (List.length_map _)).symm) (hty_op.symm.trans hty.symm)
   subst hins
@@ -905,10 +907,11 @@ theorem testCtor_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (testCto
       rw [LExpr.denoteEval_const (T := CoreLParams) hkw,
         LExpr.denoteEval_of_hasTypeA hd (hself.symm ▸ hT) hg]
       unfold LExpr.denoteEvalResult
+      try simp only
       letI := F.model.allInhabited
-      have hkey : ∀ e' (he : e' = e) (h' : e'.HasTypeA [] k.ty),
+      have hkey : ∀ (e' : Expression.Expr) (he : e' = e) (h' : e'.HasTypeA [] k.ty),
           HEq (LExpr.denote F.model.tcInterp F.model.opInterp
-            (ValStore.fvarVal F.model.tcInterp σ) F.tyVarVal .nil e' k.ty h')
+            (ValStore.fvarVal (T := CoreLParams) F.model.tcInterp σ) F.tyVarVal .nil e' k.ty h')
             (denoteConst F.model.tcInterp F.model.opInterp F.tyVarVal k) := by
         rintro _ rfl h'
         exact hD F.model _ F.tyVarVal h'
@@ -923,10 +926,10 @@ theorem testCtor_laws (fac : Lambda.Factory CoreLParams) : RootLaws fac (testCto
     split <;> first | exact hg | trivial
   fvars {e p} hp := by
     unfold testCtor at hp
-    split at hp <;> first | exact hp | simp [LExpr.freeVars] at hp
+    split at hp <;> first | exact hp | simp at hp
   ops {e o} ho := by
     unfold testCtor at ho
-    split at ho <;> first | exact ho | simp [LExpr.getOps] at ho
+    split at ho <;> first | exact ho | simp at ho
   typed {e τ} _ _ hT := by
     unfold testCtor
     split
@@ -979,8 +982,11 @@ theorem RelLaws.replaceMetadata1 {fac : Lambda.Factory CoreLParams} (m : Express
     (v : Expression.Expr) : RelLaws fac (LExpr.replaceMetadata1 m v) v where
   value _ _ _ _ _ := (LExpr.denoteEval_replaceMetadata1 _ _ m v).symm
   ground hg := by cases v <;> exact hg
-  fvars hp := by cases v <;> exact hp
-  ops ho := by cases v <;> exact ho
+  fvars hp := by rw [LExpr.freeVars_replaceMetadata1]; exact hp
+  ops ho := by
+    cases v <;> first
+      | (simp at ho; done)
+      | simpa [LExpr.replaceMetadata1, LExpr.getOps] using ho
   typed _ _ hT := by cases v <;> cases hT <;> constructor <;> assumption
 
 /-- Two rewrites in turn. -/
@@ -1000,8 +1006,8 @@ theorem RelLaws.app {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
     (hf : RelLaws fac f f') (ha : RelLaws fac a a') :
     RelLaws fac (.app m f a) (.app m f' a') where
   value hF hB hC hg hσ := app_congr hg.1 (hf.ground hg.1)
-    (hf.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
-    (ha.value hF hB hC hg.2 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
+    (hf.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
+    (ha.value hF hB hC hg.2 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
   ground hg := ⟨hf.ground hg.1, ha.ground hg.2⟩
   fvars hp := by
     simp only [LExpr.freeVars, List.mem_append] at hp ⊢
@@ -1012,17 +1018,17 @@ theorem RelLaws.app {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
   typed hg hfv hT := by
     cases hT with
     | app hfT haT =>
-      exact .app (hf.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) hfT)
-        (ha.typed hg.2 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) haT)
+      exact .app (hf.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [hz])) hfT)
+        (ha.typed hg.2 (fun z τ? hz => hfv z τ? (by simp [hz])) haT)
 
 /-- The parts of a conditional rewritten. -/
 theorem RelLaws.ite {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
     {c c' t t' e e' : Expression.Expr} (hc : RelLaws fac c c') (ht : RelLaws fac t t')
     (he : RelLaws fac e e') : RelLaws fac (.ite m c t e) (.ite m c' t' e') where
   value hF hB hC hg hσ := LExpr.denoteEval_ite_congr
-    (hc.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
-    (ht.value hF hB hC hg.2.1 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
-    (he.value hF hB hC hg.2.2 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
+    (hc.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
+    (ht.value hF hB hC hg.2.1 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
+    (he.value hF hB hC hg.2.2 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
   ground hg := ⟨hc.ground hg.1, ht.ground hg.2.1, he.ground hg.2.2⟩
   fvars hp := by
     simp only [LExpr.freeVars, List.mem_append] at hp ⊢
@@ -1032,9 +1038,9 @@ theorem RelLaws.ite {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
     exact ho.imp (·.imp hc.ops ht.ops) he.ops
   typed hg hfv hT := by
     obtain ⟨hcT, htT, heT⟩ := HasTypeA.ite_inv hT
-    exact .ite (hc.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) hcT)
-      (ht.typed hg.2.1 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) htT)
-      (he.typed hg.2.2 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) heT)
+    exact .ite (hc.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [hz])) hcT)
+      (ht.typed hg.2.1 (fun z τ? hz => hfv z τ? (by simp [hz])) htT)
+      (he.typed hg.2.2 (fun z τ? hz => hfv z τ? (by simp [hz])) heT)
 
 /-- The sides of an equality rewritten. -/
 theorem RelLaws.eq {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
@@ -1042,8 +1048,8 @@ theorem RelLaws.eq {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
     (ha : RelLaws fac a a') (hb : RelLaws fac b b') :
     RelLaws fac (.eq m a b) (.eq m a' b') where
   value hF hB hC hg hσ := eq_congr hg.1 (ha.ground hg.1)
-    (ha.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
-    (hb.value hF hB hC hg.2 (storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]))
+    (ha.value hF hB hC hg.1 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
+    (hb.value hF hB hC hg.2 (storeTypes_of_freeVars hσ fun p hp => by simp [hp]))
   ground hg := ⟨ha.ground hg.1, hb.ground hg.2⟩
   fvars hp := by
     simp only [LExpr.freeVars, List.mem_append] at hp ⊢
@@ -1054,8 +1060,8 @@ theorem RelLaws.eq {fac : Lambda.Factory CoreLParams} {m : ExpressionMetadata}
   typed hg hfv hT := by
     cases hT with
     | eq haT hbT =>
-      exact .eq (ha.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) haT)
-        (hb.typed hg.2 (fun z τ? hz => hfv z τ? (by simp [LExpr.freeVars, hz])) hbT)
+      exact .eq (ha.typed hg.1 (fun z τ? hz => hfv z τ? (by simp [hz])) haT)
+        (hb.typed hg.2 (fun z τ? hz => hfv z τ? (by simp [hz])) hbT)
 
 /-- **The bottom-up rewrite at a root rewrite satisfying the root laws satisfies them** at `e`
     with `g` substituted: the leaves `g` substitutes are left as they are, every other node is
@@ -1064,14 +1070,19 @@ theorem rwBelowWith_rel {fac : Lambda.Factory CoreLParams}
     {root : Expression.Expr → Expression.Expr} (hr : RootLaws fac root)
     (g : Expression.Ident → Option Expression.Expr) :
     ∀ e : Expression.Expr, RelLaws fac (e.substFvarsBy g) (rwBelowWith root g e)
-  | .app _ f a => ((rwBelowWith_rel hr g f).app (rwBelowWith_rel hr g a)).trans (hr.rel _)
-  | .ite _ c t e =>
-    ((rwBelowWith_rel hr g c).ite (rwBelowWith_rel hr g t) (rwBelowWith_rel hr g e)).trans
+  | .app _ f a => by
+    rw [LExpr.substFvarsBy_app]
+    exact ((rwBelowWith_rel hr g f).app (rwBelowWith_rel hr g a)).trans (hr.rel _)
+  | .ite _ c t e => by
+    rw [LExpr.substFvarsBy_ite]
+    exact ((rwBelowWith_rel hr g c).ite (rwBelowWith_rel hr g t) (rwBelowWith_rel hr g e)).trans
       (hr.rel _)
-  | .eq _ a b => ((rwBelowWith_rel hr g a).eq (rwBelowWith_rel hr g b)).trans (hr.rel _)
-  | .fvar m x ty => by
-    show RelLaws fac _ (leafRwWith root g (.fvar m x ty))
-    cases hx : g x <;> simp only [leafRwWith, LExpr.substFvarsBy, hx, Option.getD]
+  | .eq _ a b => by
+    rw [LExpr.substFvarsBy_eq]
+    exact ((rwBelowWith_rel hr g a).eq (rwBelowWith_rel hr g b)).trans (hr.rel _)
+  | .read m x ty => by
+    show RelLaws fac _ (leafRwWith root g (.read m x ty))
+    cases hx : g x <;> simp only [leafRwWith, LExpr.substFvarsBy_read_identifier, hx, Option.getD]
     · exact hr.rel _
     · exact RelLaws.replaceMetadata1 m _
   | .const .. | .op .. | .bvar .. | .abs .. | .quant .. => hr.rel _
@@ -1098,7 +1109,7 @@ private theorem ctorApart_spec {fac : Lambda.Factory CoreLParams} {a b : Express
     split at h
     · refine ⟨t, _, _, ?_, hg, ‹_›, ‹_›, by simpa using h⟩
       unfold testerOp at ht
-      split at ht <;> (try split at ht) <;> cases ht <;> rfl
+      split at ht <;> (try split at ht) <;> cases ht <;> first | rfl | simp
     · simp at h
 
 /-- An operator that `fieldsApart fac a b` finds tells `a` and `b` apart. -/
@@ -1116,7 +1127,7 @@ private theorem fieldsApart_spec {fac : Lambda.Factory CoreLParams} {a b : Expre
     · simp only [Bool.and_eq_true, beq_iff_eq] at h
       refine ⟨t, _, _, ?_, hg, ‹_›, ‹_›, h.1, h.2⟩
       unfold evalOp at ht
-      split at ht <;> (try split at ht) <;> cases ht <;> rfl
+      split at ht <;> (try split at ht) <;> cases ht <;> first | rfl | simp
     · simp at h
 
 /-- Two constructor applications that `ctorsApart fac` tells apart are told apart by a ground
@@ -1177,9 +1188,9 @@ private theorem eqFalseWhen_laws {fac : Lambda.Factory CoreLParams}
         obtain ⟨heq, hsome, hap⟩ := h
         obtain ⟨τ, ha⟩ := Option.isSome_iff_exists.1 hsome
         have hσa : StoreTypes F σ a :=
-          storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]
+          storeTypes_of_freeVars hσ fun p hp => by simp [hp]
         have hσb : StoreTypes F σ b :=
-          storeTypes_of_freeVars hσ fun p hp => by simp [LExpr.freeVars, hp]
+          storeTypes_of_freeVars hσ fun p hp => by simp [hp]
         obtain ⟨va, hva, -, hvat⟩ := selfTyped_eval ha hσa
         obtain ⟨vb, hvb, -, hvbt⟩ := selfTyped_eval (heq ▸ ha) hσb
         obtain ⟨t, hT, hne⟩ := hsep hF hB hC hgnd.1 hgnd.2 hσa hσb hap
@@ -1196,10 +1207,10 @@ private theorem eqFalseWhen_laws {fac : Lambda.Factory CoreLParams}
     (repeat' split) <;> first | exact hg | trivial
   fvars {e p} hp := by
     unfold eqFalseWhen at hp
-    (repeat' split at hp) <;> first | exact hp | simp [LExpr.freeVars] at hp
+    (repeat' split at hp) <;> first | exact hp | simp at hp
   ops {e o} ho := by
     unfold eqFalseWhen at ho
-    (repeat' split at ho) <;> first | exact ho | simp [LExpr.getOps] at ho
+    (repeat' split at ho) <;> first | exact ho | simp at ho
   typed {e τ} _ _ hT := by
     unfold eqFalseWhen
     (repeat' split) <;> first | exact hT | (cases hT; exact .const rfl)

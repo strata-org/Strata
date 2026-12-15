@@ -26,14 +26,14 @@ substitution and unification); `knownInstance_congr` (tables that record the
 same arities, `TableAgree`, have the same registered instances);
 `KnownTypesAll_addKnownTypeWithError` and `KnownTypesAll_addMutualBlock`
 (registering types keeps a property of every registered name);
-`LFunc.type_eq_mkArrow'` (the type scheme of a function with a registered output
+`LFuncG.type_eq_mkArrow'` (the type scheme of a function with a registered output
 type is the arrow from its inputs to its output, and `LFunc.type_eq_mkArrow'_of_mono` for a
 monomorphic one with distinct inputs); `LMonoTy.knownInstance_mkArrow'_output` (the output of a
 registered arrow is registered); `FactorySigsKnown.tryAddAll`
 (adding functions keeps signatures registered);
 `tablesKnown_foldl_addFactoryFunction` (adding functions with registered
 signature types keeps every signature and datatype registered);
-`LFunc.body_knownInstance` (the body of such a function's type scheme is a
+`LFuncG.body_knownInstance` (the body of such a function's type scheme is a
 registered instance); `genBlockFactory_sigsKnown` (every signature a block
 generates uses only registered constructors); and `knownTypes_foldlM_add_mem` and
 `datatypesKnown_addMutualBlock`
@@ -517,15 +517,15 @@ private theorem LMonoTy.mkArrow_append_destructArrow {ks : KnownTypes}
 
 /-- When `ks` registers `arrow` with two arguments and `f`'s output type uses
     only constructors `ks` registers at their arities, the type scheme
-    `LFunc.type` computes for `f` quantifies `f`'s type parameters over the
+    `LFuncG.type` computes for `f` quantifies `f`'s type parameters over the
     arrow from its input types to its output type. -/
-theorem LFunc.type_eq_mkArrow' {T : LExprParams} [DecidableEq T.IDMeta]
+theorem LFuncG.type_eq_mkArrow' {T : LExprParams} [DecidableEq T.IDMeta]
     {ks : KnownTypes} (h_arrow : ks["arrow"]? = some 2) {f : LFunc T}
     {ty : LTy} (h : f.type = .ok ty)
     (hout : LMonoTy.knownInstance f.output ks = true) :
     ty = .forAll f.typeArgs
       (LMonoTy.mkArrow' f.output (f.inputs.map Prod.snd)) := by
-  unfold LFunc.type LFuncDefined.type at h
+  unfold LFuncG.type LFuncDefined.type at h
   simp only [Bind.bind, Except.bind] at h
   elim_errs h
   rw [← ListMap.values_eq_map_snd]
@@ -571,9 +571,9 @@ theorem FactorySigsKnown.tryAddAll {T : LExprParams} [Inhabited T.Metadata]
       LMonoTy.knownInstance ty ks = true) :
     FactorySigsKnown ks F' := by
   refine ⟨hF.1, fun g hg => ?_⟩
-  simp only [Factory.tryAddAll] at h
+  simp only [FactoryG.tryAddAll] at h
   rw [← Array.foldlM_toList] at h
-  rcases Factory.mem_foldlM_tryPush fs.toList F F' h g hg with hold | hnew
+  rcases FactoryG.mem_foldlM_tryPush fs.toList F F' h g hg with hold | hnew
   · exact hF.2 g hold
   · exact hfs g (Array.mem_toList_iff.mp hnew)
 
@@ -713,13 +713,13 @@ theorem tablesKnown_foldl_addFactoryFunction {T : LExprParams} {α : Type} (l : 
 
 /-- When `ks` registers `arrow` at arity 2 and every input and output type of `f` is a registered
     instance, so is the body of `f`'s type scheme. -/
-theorem LFunc.body_knownInstance {T : LExprParams} [DecidableEq T.IDMeta]
+theorem LFuncG.body_knownInstance {T : LExprParams} [DecidableEq T.IDMeta]
     {ks : KnownTypes} {f : LFunc T} (harrow : ks["arrow"]? = some 2)
     (hsigf : ∀ ty ∈ f.output :: f.inputs.values, LMonoTy.knownInstance ty ks = true)
     {xs : List TyIdentifier} {body : LMonoTy}
     (hty : f.type = .ok (.forAll xs body)) : LMonoTy.knownInstance body ks = true := by
   have hout := hsigf f.output List.mem_cons_self
-  have hbody := LFunc.type_eq_mkArrow' harrow hty hout
+  have hbody := LFuncG.type_eq_mkArrow' harrow hty hout
   simp only [LTy.forAll.injEq] at hbody
   rw [hbody.2]
   refine knownInstance_mkArrow' harrow _ _ hout fun t ht => ?_
@@ -748,12 +748,12 @@ theorem LFunc.type_eq_mkArrow'_of_mono {T : LExprParams} [DecidableEq T.IDMeta]
     (hout : LMonoTy.knownInstance lf.output ks = true) :
     lf.type = .ok (.forAll [] (LMonoTy.mkArrow' lf.output lf.inputs.values)) := by
   have hok : ∃ ty, lf.type = .ok ty := by
-    unfold LFunc.type LFuncDefined.type
+    unfold LFuncG.type LFuncDefined.type
     simp only [hnd, hta, List.nodup_nil, decide_true, Bool.not_true, Bool.false_eq_true,
       ↓reduceIte]
     split <;> exact ⟨_, rfl⟩
   obtain ⟨ty, hty⟩ := hok
-  have := LFunc.type_eq_mkArrow' harrow hty hout
+  have := LFuncG.type_eq_mkArrow' harrow hty hout
   rw [hty, this, hta, ← ListMap.values_eq_map_snd]
 
 end -- public section

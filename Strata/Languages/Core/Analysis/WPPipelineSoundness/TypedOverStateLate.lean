@@ -72,9 +72,11 @@ open Core Lambda TypeSpec ContextualRewrite
 /-- `true` is a well-typed boolean in every context and scopes. -/
 private theorem exprWellTyped_true (C : LContext CoreLParams) (ts : TypeScopes)
     (m : ExpressionMetadata) : ExprWellTyped C ts (LExpr.true m) .bool := by
-  refine ⟨.const rfl, ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩,
-    ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps], ?_⟩⟩
-  simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn]
+  refine ⟨.const rfl,
+    ⟨by simp [LExpr.true, LExpr.boolConst], by simp [LExpr.true, LExpr.boolConst]⟩,
+    ⟨by simp [LExpr.true, LExpr.boolConst], by simp [LExpr.true, LExpr.boolConst],
+      by simp [LExpr.true, LExpr.boolConst], ?_⟩⟩
+  simp [LExpr.CtorsIn, LConst.ctorsIn, LExpr.true, LExpr.boolConst]
 
 mutual
 /-- Replacing goals by `true` keeps a statement well typed, with the same scopes after it. -/
@@ -118,7 +120,7 @@ private theorem StmtGoalsReplaced.vars : ∀ {s s' : Statement}, StmtGoalsReplac
   | _, _, .cmd .assert => ⟨rfl, fun _ => rfl, by
       simp [stmtCollect_cmd, cmdCollect, Statement.cmdExprs, Imperative.Cmd.readExprs,
         Imperative.CmdExt.initTypes, Imperative.Cmd.initTypes, Statement.cmdTyArgs, annotTyVars,
-        exprAnnotTys, LExpr.true]⟩
+        LExpr.true, LExpr.boolConst]⟩
   | _, _, .block h => by
     obtain ⟨h1, h2, h3⟩ := StmtsGoalsReplaced.vars h
     exact ⟨by simp [h1], fun b => by simp [h2], by simpa [stmtCollect_block] using h3⟩
@@ -172,7 +174,7 @@ private theorem contextualRewrite_factory {s s' : Transform.CoreTransformState} 
     state's factory as it is, so the output closed over the same variables (`closeProcs`) is well
     typed. -/
 theorem contextualRewrite_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .passive s p)
+    (hi : Inv Lambda.FactoryG.default .passive s p)
     (hr : Core.contextualRewritePhase.Runs s p s' p') :
     ∃ vs, TypedOverState s' (closeProcs vs p') := by
   obtain ⟨vs, ⟨C, hK, hO, hD, hW⟩, hF⟩ := hi.closedTyped
@@ -230,9 +232,9 @@ private theorem betaReduceProgram_eq {p : Program}
 
 /-- Beta reduction leaves a free variable as it is. -/
 private theorem reduceExpr_fvar (md : ExpressionMetadata) (x : Expression.Ident)
-    (ty : Option LMonoTy) : reduceExpr (.fvar md x ty) = .fvar md x ty := by
+    (ty : Option LMonoTy) : reduceExpr (.read md x ty) = .read md x ty := by
   have h : ∀ n, LExpr.betaReduceRedexesFuel? (T := CoreLParams.mono) LExpr.mergeMetadataForSubst
-      false n (.fvar md x ty : Expression.Expr) = none := fun n => by cases n <;> rfl
+      false n (.read md x ty : Expression.Expr) = none := fun n => by cases n <;> rfl
   simp only [reduceExpr, LExpr.betaReduceRedexesWith, LExpr.betaReduceRedexesFuel, h,
     Option.getD_none]
 
@@ -298,7 +300,7 @@ private theorem betaReduceProgram_closeProcs (vs : CoreIdent → @LMonoTySignatu
     have no control-flow graph body, and reducing commutes with closing the procedures
     (`closeProcs`). -/
 theorem betaReduce_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .passive s p)
+    (hi : Inv Lambda.FactoryG.default .passive s p)
     (hr : Core.betaReducePipelinePhase.Runs s p s' p') :
     ∃ vs, TypedOverState s' (closeProcs vs p') := by
   obtain ⟨vs, ⟨C, hK, hO, hD, hW⟩, hF⟩ := hi.closedTyped
@@ -498,15 +500,17 @@ private theorem Stmt.nondetElimM_ndOut (gb : String) : ∀ (s : Statement) (σ :
         simpa [Block.definedVars_append, HasHavoc.havoc, HasVarsImp.definedVars,
           CmdExt.definedVars, Cmd.definedVars] using h
       · simp only [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-          List.mem_singleton] at hy
+          Expression.locVars_eq, List.mem_singleton] at hy
         subst hy
         exact .inr (by simp [HasInit.init, HasVarsImp.definedVars, CmdExt.definedVars,
           Cmd.definedVars])
       · nomatch hy
       · nomatch hy
-    · exact hA.collect v (by simpa [stmtsCollect, stmtCollect_loop, stmtsCollect_append,
+    · have hc := hA.collect v (by simpa [stmtsCollect, stmtCollect_loop, stmtsCollect_append,
         HasHavoc.havoc, stmtCollect_cmd, cmdCollect, CmdExt.initTypes, Cmd.initTypes,
         Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs] using hv)
+      simpa [stmtCollect_loop, Statement.loopExprs, annotTyVars, HasFvar.mkTypedFvar,
+        HasBool.boolTy, boolTy_toMonoType, LMonoTy.freeVars, LMonoTys.freeVars] using hc
 
 
 
@@ -574,15 +578,17 @@ private theorem guardName_gen {pfx : String} (hp : pfx ∈ NondetElim.prefixesRe
 private theorem exprWellTyped_boolFvar {C : LContext CoreLParams} {ts : TypeScopes}
     {x : Expression.Ident} (hx : ts.find? x = some (.forAll [] .bool)) :
     ExprWellTyped C ts (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) .bool :=
-  ⟨.fvar, ⟨by simp [HasFvar.mkTypedFvar, LExpr.binderAnnotations],
-    by simp [HasFvar.mkTypedFvar, LExpr.opAnnots]⟩,
+  ⟨.read (by intro c hc; simp [LocShape.children_identifier] at hc),
+    ⟨by simp [HasFvar.mkTypedFvar],
+    by simp [HasFvar.mkTypedFvar]⟩,
     ⟨fun y ann hy => by
-      simp only [HasFvar.mkTypedFvar, HasBool.boolTy, boolTy_toMonoType, LExpr.freeVars,
+      simp only [HasFvar.mkTypedFvar, HasBool.boolTy, boolTy_toMonoType,
+        LExpr.freeVars_read_identifier,
         List.mem_cons, Prod.mk.injEq, Option.some.injEq, List.not_mem_nil, or_false] at hy
       obtain ⟨rfl, rfl⟩ := hy
       exact hx,
-     by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps],
-     LExpr.ctorsIn_fvar⟩⟩
+     by simp [HasFvar.mkTypedFvar], by simp [HasFvar.mkTypedFvar],
+     LExpr.ctorsIn_readVar⟩⟩
 
 /-- **Declaring a fresh guard**: the guard the generator draws at a prefix of `nondetElim` is
     not in scopes that hold no undrawn guard name, and its `bool` declaration adds it to them. -/
@@ -869,7 +875,7 @@ private theorem nondetElim_run {p out : Program} {start : Nat} {gb : String}
     prefix that no internal name of the program starts with (`NondetElim.chosenPrefix`), so no
     variable in scope or declared by the program has a guard's name. -/
 theorem nondetElim_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .specialized s p)
+    (hi : Inv Lambda.FactoryG.default .specialized s p)
     (hr : NondetElim.nondetElimPipelinePhase.Runs s p s' p') : TypedOverState s' p' := by
   obtain ⟨⟨C, hK, hO, hD, hW⟩, hF⟩ := hi.typedOverState ⟨nofun, nofun, nofun⟩
   obtain ⟨b, h⟩ := hr

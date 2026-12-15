@@ -1102,7 +1102,7 @@ def lopToExpr {M} [Inhabited M]
 mutual
 /-- Convert `Lambda.LExpr` to Core `Expr` -/
 partial def lexprToExpr {M} [Inhabited M]
-    (e : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (e : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let ctx ← get
   match e with
@@ -1117,7 +1117,7 @@ partial def lexprToExpr {M} [Inhabited M]
     else
       ToCSTM.logError "lexprToExpr" "bvar index out of bounds" (toString idx)
       pure (.bvar default idx)
-  | .fvar _ id oty =>
+  | .read _ id oty =>
     -- We first look for Lambda .fvars in the boundVars context, before checking
     -- the freeVars context. Lambda .fvars can come from formals of a function
     -- or procedure (which are .bvars in DDM), but also from top-level
@@ -1185,7 +1185,7 @@ partial def lexprToExpr {M} [Inhabited M]
 
 /-- Extract trigger patterns from Lambda's trigger expression representation -/
 partial def extractTriggerPatterns {M} [Inhabited M]
-    (trigger : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (trigger : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (Array (CoreDDM.Expr M)) := do
   match trigger with
   | .bvar _ 0 => pure #[]  -- noTrigger
@@ -1219,7 +1219,7 @@ partial def extractTriggerPatterns {M} [Inhabited M]
     prettyName stored in the `abs` constructor as the bound variable name. -/
 partial def labsToExpr {M} [Inhabited M]
     (prettyName : String) (ty : Option Lambda.LMonoTy)
-    (body : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (body : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let varName := if prettyName.isEmpty then mkQuantVarName (qLevel - 1) else prettyName
   let name : Ann String M := ⟨default, varName⟩
@@ -1237,7 +1237,7 @@ partial def labsToExpr {M} [Inhabited M]
 partial def lquantToExpr {M} [Inhabited M]
     (qkind : Lambda.QuantifierKind) (prettyName : String)
     (ty : Option Lambda.LMonoTy)
-    (trigger : Lambda.LExpr CoreLParams.mono) (body : Lambda.LExpr CoreLParams.mono)
+    (trigger : Core.CoreExpr) (body : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let varName := if prettyName.isEmpty then mkQuantVarName (qLevel - 1) else prettyName
@@ -1269,7 +1269,7 @@ partial def lquantToExpr {M} [Inhabited M]
   pure result
 
 partial def liteToExpr {M} [Inhabited M]
-    (c t f : Lambda.LExpr CoreLParams.mono)
+    (c t f : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let cExpr ← lexprToExpr c qLevel
@@ -1279,7 +1279,7 @@ partial def liteToExpr {M} [Inhabited M]
   pure (.if default ty cExpr tExpr fExpr)
 
 partial def leqToExpr {M} [Inhabited M]
-    (e1 e2 : Lambda.LExpr CoreLParams.mono)
+    (e1 e2 : Core.CoreExpr)
     (qLevel : Nat) :
     ToCSTM M (CoreDDM.Expr M) := do
   let e1Expr ← lexprToExpr e1 qLevel
@@ -1288,7 +1288,7 @@ partial def leqToExpr {M} [Inhabited M]
   pure (.equal default ty e1Expr e2Expr)
 
 partial def lappToExpr {M} [Inhabited M]
-    (e : Lambda.LExpr CoreLParams.mono)
+    (e : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   if let some (inner, ty) := e.ascription? then
@@ -1381,7 +1381,7 @@ def metadataToAnn {M} [Inhabited M]
 /-- Convert preconditions to CST spec elements -/
 def precondsToSpecElts {M} [Inhabited M]
     (preconds : List (DL.Util.FuncPrecondition
-      (Lambda.LExpr CoreLParams.mono) CoreLParams.Metadata))
+      (Core.CoreExpr) CoreLParams.Metadata))
     : ToCSTM M (Ann (Array (SpecElt M)) M) := do
   let specElts ← preconds.toArray.mapM fun precond => do
     let labelAnn : Ann (Option (Label M)) M := ⟨default, none⟩
@@ -1405,14 +1405,14 @@ def mkTypeArgsAnn {M} [Inhabited M] (typeArgs : List String) : Ann (Option (Type
     with) an fvar matching `varName`. Returns `(indices, innerVal)` with indices
     in left-to-right order, or `none` if the expression is not this pattern. -/
 private def decomposeMapUpdate (baseOf : String → String) (varName : String)
-    (e : Lambda.LExpr CoreLParams.mono)
-    : Option (List (Lambda.LExpr CoreLParams.mono) × Lambda.LExpr CoreLParams.mono) :=
+    (e : Core.CoreExpr)
+    : Option (List (Core.CoreExpr) × Core.CoreExpr) :=
   let (head, args) := Lambda.getLFuncCall e
   match head, args with
   | .op _ opName _, [base, idx, val] =>
     if baseOf opName.name == "update" then
       match base with
-      | .fvar _ ident _ =>
+      | .read _ ident _ =>
         if ident.name == varName then some ([idx], val)
         else none
       | _ => none
@@ -1543,7 +1543,7 @@ partial def elseToCST {M} [Inhabited M] (stmts : List Core.Statement)
     pure (.else1 default blockCST)
 
 partial def invariantsToCST {M} [Inhabited M]
-    (inv : List (String × Lambda.LExpr CoreLParams.mono)) : ToCSTM M (Invariants M) :=
+    (inv : List (String × Core.CoreExpr)) : ToCSTM M (Invariants M) :=
   match inv with
   | [] => pure (.nilInvariants default)
   | (label, expr) :: rest => do
@@ -1557,7 +1557,7 @@ partial def invariantsToCST {M} [Inhabited M]
     pure (.consInvariants default labelAnn exprCST restCST)
 
 partial def measureToCST {M} [Inhabited M]
-    (measure : Option (Lambda.LExpr CoreLParams.mono)) :
+    (measure : Option (Core.CoreExpr)) :
     ToCSTM M (Ann (Option (Measure M)) M) := do
   match measure with
   | none => pure ⟨default, none⟩
@@ -1865,7 +1865,7 @@ private partial def extractNames (exprs : List Core.Expression.Expr) :
       let opNames := if name.name ∈ builtinFunctions then #[] else #[name.name]
       let tyNames := match ty with | some ty => extractFromType ty | none => #[]
       opNames ++ tyNames
-    | .fvar _ id ty =>
+    | .read _ id ty =>
       #[id.name] ++ (match ty with | some ty => extractFromType ty | none => #[])
     | .app _ f arg => extractFromExpr f ++ extractFromExpr arg
     | .abs _ _ _ body => extractFromExpr body

@@ -1687,7 +1687,7 @@ theorem mem_freeVars_createTypedFvars {xs : List Expression.Ident} {tys : List E
   obtain ⟨⟨a, ty⟩, hm, rfl⟩ := List.mem_map.1 hr
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hm
   obtain ⟨ha, hty⟩ := List.getElem?_zip_eq_some.1 hi
-  simp only [createFvar, Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+  simp only [createFvar, Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
   obtain ⟨rfl, rfl⟩ := hx
   exact ⟨i, ty, ha, hty, rfl⟩
 
@@ -1695,7 +1695,7 @@ theorem mem_freeVars_createTypedFvars {xs : List Expression.Ident} {tys : List E
 theorem getOps_createTypedFvars {vs : List (Expression.Ident × Expression.Ty)}
     {r : Expression.Expr} (hr : r ∈ createTypedFvars vs) : Lambda.LExpr.getOps r = [] := by
   obtain ⟨⟨a, ty⟩, -, rfl⟩ := List.mem_map.1 hr
-  rfl
+  simp [createFvar]
 
 /-- The `init`s of variables from variables are the `init`s from references to them. -/
 theorem createInitVarCmds_eq

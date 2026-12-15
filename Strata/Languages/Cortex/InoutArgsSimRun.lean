@@ -79,6 +79,17 @@ theorem callFrame_arg {Γ₀ : UnorderedProgram} {f : Fac} {σ σ₀ : Store} {p
   have hI := initStates_get hii i xt.1 v (by rw [List.getElem?_map, hx]; rfl) hv
   rw [HeapExplicit.initStates_keepBound hio (by simp [hI]), hI]
 
+/-- The store of a call frame binds the variables of the erasure of each argument. -/
+theorem callFrame_arg_defined {Γ₀ : UnorderedProgram} {f : Fac} {σ σ₀ : Store} {p : Procedure}
+    {args : List Expr} {lhs : List Core.Expression.Ident} (h : CallFrame Γ₀ f σ p args lhs σ₀)
+    {a : Expr} (ha : a ∈ args) :
+    SemanticStore.varsDefined (· ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ₀ a)) σ := by
+  obtain ⟨_, _, _, _, _, _, _, hev, _, _, _⟩ := h
+  rw [evalExpressions_iff] at hev
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ha
+  obtain ⟨-, -, hd, -⟩ := hev.getElem?_some (by rw [List.getElem?_map, hi]; rfl)
+  exact hd
+
 /-- Two lists have, at a common position, a pair of their zip. -/
 theorem mem_zip_of_getElem? {α β : Type _} :
     ∀ {l : List α} {l' : List β} {n : Nat} {a : α} {b : β}, l[n]? = some a → l'[n]? = some b →
@@ -138,12 +149,15 @@ theorem callFrame_length {Γ₀ : UnorderedProgram} {f : Fac} {σ σ₀ : Store}
   simp only [List.length_map] at h1 h2
   omega
 
+/-- The variables the erasure of a temporary reads: the temporary. -/
+private theorem hfvs_mkFvar (t : String) : LocExpr.hfvs (mkFvar t) = [ident t] := (rfl)
+
 /-- **A call of the input that ends normally is simulated by its lowering.** The output runs the
 reads of arguments into their temporaries and the writes of the arguments to the targets, without
 events, then the lowered call, to the state the call reaches from a related state (`CmdGoal`),
 with the temporaries' values of the reads, with related events. -/
 theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
-    {rest' : List IRCmd} {tr : TransferCmd Label Core.Expression}
+    {rest' : List IRCmd} {tr : TransferCmd Label CortexExpression}
     {s s₁ s' : CState} {lhs : List Core.Expression.Ident} {q : ProcName} {args : List Expr}
     {md : MD} {p : Procedure} {sts : List St} {pts : List Pt} {evs : Trace Core.Expression}
     {ann : Core.Expression.Ident → Option LMonoTy}
@@ -162,7 +176,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
         (.inBlock cfg t (groupCmds sts pts lhs q args md ++ rest') tr s') evs'
         (.inBlock cfg t rest' tr s₅) ∧ EvRel evs evs' ∧ StRel tt s₁ s₅ := by
   have hl : ∀ x ∈ lhs, IsTemp x = false := fun x hx => hok.2.1 x hx
-  have ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false :=
+  have ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false :=
     fun e he => hok.1 e he
   obtain ⟨s₃, evs', hE, hrel, hst₃⟩ := ih tt s' ann htt hok hty hts hwf hsv hm hsf hst
   have hcall : CallProc (Cx' Γ) s' lhs q args md s₃ evs' := by cases hE; assumption
@@ -206,10 +220,26 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
   have heval : ∀ e ∈ args, Core.Expression.eval s.env.factory s'.env.store
       (eraseExpr (Cx' Γ) e) = Core.Expression.eval s.env.factory s.env.store (eraseExpr (Cx Γ) e) :=
     fun e he => by rw [SimCtx.eraseExpr_eq]; exact eval_agree hst.agree (ha e he)
+  have hfvT : ∀ e ∈ args, ∀ x ∈ LocExpr.hfvs e, IsTemp x = false := fun e he x hx => by
+    rcases LocExpr.hfvs_sub e x hx with hx | rfl
+    · exact ha e he x hx
+    · exact heap_notTemp
+  have hrdL : ∀ (L : List (Core.Expression.Ident × Expr)) (σ : Store),
+      σ heapIdent = s'.env.store heapIdent →
+      (∀ xe ∈ L, xe.2.hasRead = true → ∃ e ∈ args, e.hasRead = true) →
+      (∀ xe ∈ L, xe.2.hasRead = false) ∨ σ heapIdent ≠ none := fun L σ hσ hL => by
+    by_cases hr : ∃ xe ∈ L, xe.2.hasRead = true
+    · obtain ⟨xe, hxe, hxr⟩ := hr
+      obtain ⟨e, he, her⟩ := hL xe hxe hxr
+      have hm := (CopyAssignedInputs.getFvars_eraseExpr (Cx Γ) e heapIdent).2
+        (LocExpr.heapIdent_mem_hfvs_of_hasRead _ her)
+      rw [hσ, hst.agree _ heap_notTemp]
+      exact .inr (Option.isSome_iff_ne_none.1 (callFrame_arg_defined hcf₀ he _ hm))
+    · exact .inl fun xe hxe => Bool.eq_false_iff.2 fun h => hr ⟨xe, hxe, h⟩
   -- the reads into the temporaries
   let L₀ := sts.map fun st => (ident st.2, st.1.2.1)
   have hL₀ : L₀.map Prod.fst = sts.map fun st => ident st.2 := by simp [L₀, List.map_map]
-  have hpre₀ : snapPre sts md = L₀.map fun xe => .cmd (.set xe.1 (.det xe.2) md) := by
+  have hpre₀ : snapPre sts md = L₀.map fun xe => .cmd (.set (.var xe.1) (.det xe.2) md) := by
     simp [L₀, snapPre, List.map_map]
   have hmem₀ : ∀ y, y ∈ L₀.map Prod.fst → IsTemp y = true := fun y hy => by
     rw [hL₀] at hy
@@ -223,9 +253,12 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
     (List.pairwise_of_forall_mem_list fun xe hxe xe' hxe' y hy he => by
       obtain ⟨st', hst', rfl⟩ := List.mem_map.1 hxe'
       rw [CopyAssignedInputs.getFvars_eraseExpr] at hy
-      have hy' := ha _ (List.mem_of_getElem? (hsf' st' hst').1) y hy
+      have hy' := hfvT _ (List.mem_of_getElem? (hsf' st' hst').1) y hy
       rw [he, hmem₀ _ (List.mem_map_of_mem hxe)] at hy'
       cases hy')
+    (hrdL L₀ _ rfl fun xe hxe hr => by
+      obtain ⟨st, hsm, rfl⟩ := List.mem_map.1 hxe
+      exact ⟨_, List.mem_of_getElem? (hsf' st hsm).1, hr⟩)
     (fun xe hxe => by
       obtain ⟨st, hsm, rfl⟩ := List.mem_map.1 hxe
       obtain ⟨he, ⟨n, hn⟩, -⟩ := hsf' st hsm
@@ -252,11 +285,11 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
     fun k e he => by
       rcases snapArgs_getElem? args sts k with ⟨st, -, -, hge⟩ | ⟨-, hge⟩ <;> rw [hge, he] <;> simp
   have hR : ∀ (k : Nat) e₁, (snapArgs args sts)[k]? = some e₁ → ∀ pt ∈ pts,
-      ∀ y ∈ HasFvars.getFvars (P := Core.Expression) e₁, y = pt.2.2.2.1 →
+      ∀ y ∈ LocExpr.hfvs e₁, y = pt.2.2.2.1 →
         pt.1 = k ∧ ∀ pt' ∈ pts, pt'.1 = k → pt'.2.1 = pt.2.1 := by
     intro k e₁ he₁ pt hpt y hy hyx
     obtain ⟨e, he, ⟨st, hsm, -, rfl⟩ | ⟨rfl, hno⟩⟩ := hA₁ k e₁ he₁
-    · rw [getFvars_mkFvar, List.mem_singleton] at hy
+    · rw [hfvs_mkFvar, List.mem_singleton] at hy
       subst hy
       have h1 := hxt pt hpt
       rw [← hyx, (hsf' st hsm).2.2] at h1
@@ -275,7 +308,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
         rw [hwA' st hsm, hse, heval _ (List.mem_of_getElem? he), hv]
       rw [eraseExpr_mkFvar]
       exact eval_mkFvar hσ (LExpr.denoteEval_tc hv)
-    · rw [eval_congr_on fun x hx => hkA' x (ha _ (List.mem_of_getElem? he) x hx)]
+    · rw [eval_congr_on fun x hx => hkA' x (hfvT _ (List.mem_of_getElem? he) x hx)]
       exact (heval _ (List.mem_of_getElem? he)).trans hv
   -- the writes of the arguments to the targets
   let ex : Pt → Expr := fun pt => ((snapArgs args sts)[pt.1]?).getD pt.2.2.1
@@ -290,7 +323,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
   let L₁ := pts.map fun pt => (pt.2.2.2.1, ex pt)
   have hL₁ : L₁.map Prod.fst = pts.map (·.2.2.2.1) := by simp [L₁, List.map_map]
   have hpre₁ : groupPre (copyArgs (snapArgs args sts) pts) md =
-      L₁.map fun xe => .cmd (.set xe.1 (.det xe.2) md) := by
+      L₁.map fun xe => .cmd (.set (.var xe.1) (.det xe.2) md) := by
     simp [L₁, ex, groupPre, copyArgs, List.map_map]
   obtain ⟨σp, hrun₁, hk₁, hw₁⟩ := sets_run (Γ₀ := Cx' Γ) hwf.var md L₁
     { s' with env := { s'.env with store := σA } } hst.factory
@@ -301,6 +334,12 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
       refine hj.imp_of_mem fun {a b} ha' hb hab y hy he => ?_
       rw [CopyAssignedInputs.getFvars_eraseExpr] at hy
       exact hab ((hR _ _ (hex b hb) a ha' y hy he).2 b hb rfl).symm)
+    (hrdL L₁ σA (hkA' _ heap_notTemp) fun xe hxe hr => by
+      obtain ⟨pt, hpt, rfl⟩ := List.mem_map.1 hxe
+      change (ex pt).hasRead = true at hr
+      obtain ⟨e, he, ⟨st, -, -, h⟩ | ⟨h, -⟩⟩ := hA₁ _ _ (hex pt hpt)
+      · rw [h] at hr; cases hr
+      · exact ⟨e, List.mem_of_getElem? he, h ▸ hr⟩)
     (fun xe hxe => by
       obtain ⟨pt, hpt, rfl⟩ := List.mem_map.1 hxe
       obtain ⟨τ, v, hv, hsv', hvτ, hax⟩ := hexv pt hpt
@@ -339,20 +378,20 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
           subst hx; simp [hσ]
         · rw [eraseExpr_mkFvar]
           exact eval_mkFvar hσ (LExpr.denoteEval_tc hv)
-      · have hc' : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e₂, σp x = σA x := fun x hx =>
+      · have hc' : ∀ x ∈ LocExpr.hfvs e₂, σp x = σA x := fun x hx =>
           hkp x fun pt hpt hxe => hno pt hpt (hR _ _ h₂ pt hpt x hx hxe).1
         refine ⟨fun x hx => ?_, (eval_congr_on hc').trans (hVA _ _ _ _ h₂ he hv')⟩
-        rw [CopyAssignedInputs.getFvars_eraseExpr] at hx
+        replace hx := (CopyAssignedInputs.getFvars_eraseExpr _ _ x).1 hx
         rw [hc' x hx]
         obtain ⟨e', he', h⟩ := hA₁ _ _ h₂
         rw [he] at he'
         cases he'
         rcases h with ⟨st, hsm, hse, rfl⟩ | ⟨rfl, -⟩
-        · rw [getFvars_mkFvar, List.mem_singleton] at hx
+        · rw [hfvs_mkFvar, List.mem_singleton] at hx
           subst hx
           rw [hwA' st hsm, hse, heval _ (List.mem_of_getElem? he), hv']; rfl
-        · rw [hkA' x (ha _ (List.mem_of_getElem? he) x hx)]
-          exact hd x (by rwa [CopyAssignedInputs.getFvars_eraseExpr]))
+        · rw [hkA' x (hfvT _ (List.mem_of_getElem? he) x hx)]
+          exact hd x ((CopyAssignedInputs.getFvars_eraseExpr _ _ x).2 hx))
     (fun y hy => by
       have hyt : IsTemp y = false := by
         cases h : IsTemp y
@@ -522,7 +561,7 @@ theorem fetch_goal {cfg : CFG Label IBlock} {t : Label} {s : CState} {blk : IBlo
 /-- A command step of the input in a block, to a state that records no exception, is simulated,
 when the command is (`CmdGoal`). -/
 theorem stepCmd_goal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s r : CState}
+    {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s r : CState}
     {evs : Trace Core.Expression} (hin : EvalIRCmd (Cx Γ) s c r evs) (hr : r.exn = none)
     (ih : CmdGoal Γ s c r evs) :
     CfgGoal Γ (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
@@ -559,13 +598,13 @@ theorem atBlock_rel {tt : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr
 
 /-- The condition of a transfer of a block of a body reads variables of the body. -/
 private theorem cond_vars {b : Body} {lb : Label × LBlock} (hlb : lb ∈ b.cfg.blocks) {c : Expr}
-    {lt lf : Label} {md : MetaData Core.Expression} (ht : lb.2.transfer = .condGoto c lt lf md) :
-    ∀ x ∈ HasFvars.getFvars (P := Core.Expression) c, x ∈ b.used := fun x hx =>
-  List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [ht]; exact hx)⟩
+    {lt lf : Label} {md : MetaData CortexExpression} (ht : lb.2.transfer = .condGoto c lt lf md) :
+    ∀ x ∈ HasFvars.getFvars (P := CortexExpression) c, x ∈ b.used := fun x hx =>
+  List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [ht]; exact LocExpr.fvs_sub_hfvs c x hx)⟩
 
 /-- A jump of the input is simulated. -/
 theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf l : Label}
-    {md : MetaData Core.Expression} {s : CState} {v : Bool}
+    {md : MetaData CortexExpression} {s : CState} {v : Bool}
     (hcond : ceval (Cx Γ) s.env.factory s.env.store c =
       some (cond v (HasBool.ttVal (P := Core.Expression) s.env.factory)
         (HasBool.ffVal (P := Core.Expression) s.env.factory)))
@@ -594,7 +633,7 @@ theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf l : Lab
   | _ => simp only [CfgRel] at hrel
 
 /-- A nondeterministic jump of the input is simulated. -/
-theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf l : Label} {md : MetaData Core.Expression}
+theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf l : Label} {md : MetaData CortexExpression}
     {s : CState} (v : Bool) (hl : l = if v then lt else lf) :
     CfgGoal Γ (.inBlock cfg t [] (.nondetGoto lt lf md) s) [] (.atBlock cfg l s) := by
   intro tt fr fr' f ann hfr _ _ _ hn _ _ c' hrel
@@ -613,7 +652,7 @@ theorem nondet_goal {cfg : CFG Label IBlock} {t lt lf l : Label} {md : MetaData 
   | _ => simp only [CfgRel] at hrel
 
 /-- A `finish` of the input is simulated. -/
-theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MetaData Core.Expression}
+theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MetaData CortexExpression}
     {s : CState} : CfgGoal Γ (.inBlock cfg t [] (.finish md) s) [] (.returned s) := by
   intro tt fr fr' f ann hfr _ _ _ hn _ _ c' hrel
   cases c' <;> simp only [CfgRel] at hrel
@@ -623,7 +662,7 @@ theorem finish_goal {cfg : CFG Label IBlock} {t : Label} {md : MetaData Core.Exp
 
 /-- No exception of the input is caught: a block of a frame of the input has no handlers. -/
 theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : TransferCmd Label Core.Expression} {s : CState} {ty : LMonoTy} {h : Handler}
+    {tr : TransferCmd Label CortexExpression} {s : CState} {ty : LMonoTy} {h : Handler}
     {blk : IBlock} {evs : Trace Core.Expression} {c₂ : CConfig}
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? (Cx Γ) ty = some h) :
     CfgGoal Γ (.inBlock cfg t (c :: cs) tr s) evs c₂ := by
@@ -641,7 +680,7 @@ private theorem raise_sim (hc : SimCtx Γ) {tt : Core.Expression.Ident → Optio
     {fr fr' : Fr} (hfr : FrRel Γ tt fr fr') {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f) (hsv : SafeValues f)
     (hm : HeapApiModel (Cx Γ) f) {t : Label} {c : IRCmd} {cs : List IRCmd}
-    {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} (hn : s.exn = none) (hx : s₁.exn = some v)
     (hdt : semDynTy (Cx Γ) s.env.factory v = some ty) (hin : EvalIRCmd (Cx Γ) s c s₁ evs)
     (ih : CmdGoal Γ s c s₁ evs)
@@ -675,7 +714,7 @@ private theorem raise_sim (hc : SimCtx Γ) {tt : Core.Expression.Ident → Optio
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
 command is (`CmdGoal`). -/
 theorem throws_goal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (hin : EvalIRCmd (Cx Γ) s c s₁ evs) (hx : s₁.exn = some v)
     (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
@@ -702,12 +741,12 @@ private theorem uncaught_rel {tt : Core.Expression.Ident → Option LMonoTy} {s 
   unfold EvRel uncaughtEvents
   rw [hr, hmd, hst.factory]
   refine .cons ⟨rfl, rfl, trivial, rfl, rfl, ?_⟩ (.cons ⟨rfl, rfl, trivial, rfl, rfl, ?_⟩ .nil) <;>
-    exact LExpr.denoteEval_congr _ fun _ _ hx => by simp [LExpr.freeVars, Cortex.ff] at hx
+    exact LExpr.denoteEval_congr _ fun _ _ hx => by simp at hx
 
 /-- An exception of the input that escapes a procedure without `throws` is simulated, when its
 command is (`CmdGoal`). -/
 theorem nothrows_goal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label} {c : IRCmd}
-    {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState} {v : SemValue}
+    {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (hin : EvalIRCmd (Cx Γ) s c s₁ evs) (hx : s₁.exn = some v)
     (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
@@ -731,7 +770,7 @@ simulated: the output reaches the same call, which fails the same precondition o
 argument and writes the same value to the same target. -/
 theorem unwrap_goal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
     {lhs : List Core.Expression.Ident} {args : List Expr}
-    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
+    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s : CState}
     {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
     (hfp : (Cx Γ).findProcedure? nullableValueName = some p) (hpi : p.inputs = [(x, ty)])
@@ -815,7 +854,7 @@ theorem find?_key {α β : Type _} [BEq β] [LawfulBEq β] (g : α → β) :
 
 /-- A declaration of `D`, whose names are distinct, gives its name its erased type. -/
 theorem declTy_of_mem {D : List IRCmd} (hnd : (D.map declName).Nodup) {x : Core.Expression.Ident}
-    {ty : LTy} {e : ExprOrNondet Core.Expression} {md : MD}
+    {ty : LTy} {e : ExprOrNondet CortexExpression} {md : MD}
     (h : IRCmd.cmd (.init x ty e md) ∈ D) : declTy Γ D x = (eraseTy (Cx Γ) ty).toMonoType? := by
   unfold declTy
   rw [show x.name = declName (.cmd (.init x ty e md)) from rfl, find?_key declName hnd h]
@@ -847,19 +886,31 @@ theorem SimCtx.checkedCmd_call (hc : SimCtx Γ) (lhs : List Core.Expression.Iden
   simp only [checkedCmd, hc.callPreChecks_nil, hc.callPostChecks_nil, List.map_nil,
     List.nil_append, List.append_nil]
 
-/-- The group of a lowered call runs, in a frame of the output without constrained variables,
-without checks. -/
+/-- The group of a lowered call whose reads into temporaries and writes to targets write no field
+read runs, in a frame of the output without constrained variables, without checks. -/
 theorem SimCtx.groupCmds_checked (hc : SimCtx Γ) (sts : List St) (pts : List Pt)
-    (lhs : List Core.Expression.Ident) (q : ProcName) (args : List Expr) (md : MD) :
+    (lhs : List Core.Expression.Ident) (q : ProcName) (args : List Expr) (md : MD)
+    (h1 : ∀ st ∈ sts, isFieldRead st.1.2.1 = false)
+    (h2 : ∀ pt ∈ copyArgs (snapArgs args sts) pts, isFieldRead pt.2.2.1 = false) :
     (groupCmds sts pts lhs q args md).flatMap (checkedCmd (Cx' Γ) []) =
         groupCmds sts pts lhs q args md := by
   rw [SimCtx.checkedCmd_eq]
-  have hset : ∀ (x : Core.Expression.Ident) (e : Expr),
-      checkedCmd (Cx Γ) [] (.cmd (.set x (.det e) md)) = [.cmd (.set x (.det e) md)] :=
-    fun _ _ => rfl
-  simp only [groupCmds, snapPre, groupPre, List.flatMap_append, List.flatMap_map, hset,
-    List.flatMap_cons, List.flatMap_nil, hc.checkedCmd_call, List.append_nil,
-    ← List.map_eq_flatMap]
+  have hset : ∀ (x : Core.Expression.Ident) (e : Expr), isFieldRead e = false →
+      checkedCmd (Cx Γ) [] (.cmd (.set (.var x) (.det e) md)) =
+        [.cmd (.set (.var x) (.det e) md)] := fun x e he => by
+    rcases e with _ | _ | _ | ⟨m, _ | ⟨r, f⟩ | ⟨a, i⟩, ty⟩ <;> first | rfl | cases he
+  have hfm : ∀ {α : Type} (l : List α) (g : α → IRCmd),
+      (∀ a ∈ l, checkedCmd (Cx Γ) [] (g a) = [g a]) →
+        (l.map g).flatMap (checkedCmd (Cx Γ) []) = l.map g := fun l g h => by
+    induction l with
+    | nil => rfl
+    | cons a l ih => simp [h a (.head _), ih fun b hb => h b (.tail _ hb)]
+  simp only [groupCmds, snapPre, groupPre, List.flatMap_append, List.flatMap_cons,
+    List.flatMap_nil, hc.checkedCmd_call, List.append_nil]
+  rw [hfm sts (fun st => .cmd (.set (.var (ident st.2)) (.det st.1.2.1) md))
+      fun st hst => hset _ _ (h1 st hst),
+    hfm _ (fun pt => .cmd (.set (.var pt.2.2.2.1) (.det pt.2.2.1) md))
+      fun pt hpt => hset _ _ (h2 pt hpt)]
 
 /-- **A block's commands and their lowering are related.** Commands that name no temporary and
 whose calls the pass does not refuse, with their checks in a frame without constrained variables,
@@ -886,7 +937,23 @@ theorem SimCtx.rest_block (hc : SimCtx Γ) {D : List IRCmd} (hnd : (D.map declNa
       rw [show checkedCmd (Cx' Γ) [] c = checkedCmd (Cx Γ) [] c by rw [SimCtx.checkedCmd_eq]]
       exact ih.same_append _ (hc.checkedCmd_ok (hok c (.head _)))
     · rw [h] at ih hD ⊢
-      rw [hc.checkedCmd_call, hc.groupCmds_checked]
+      obtain ⟨-, -, hfr⟩ := callRefusal_none (hr _ (.head _)) hp
+      have hnf : (∀ st ∈ callTemps p u lhs args, isFieldRead st.1.2.1 = false) ∧
+          ∀ pt ∈ copyArgs (snapArgs args (callTemps p u lhs args)) (copyPositions p lhs args),
+            isFieldRead pt.2.2.1 = false := by
+        rcases hfr with he | he
+        · have hcp : copyPositions p lhs args = [] := List.isEmpty_iff.1 he
+          have hsp : snapPositions p lhs args = [] := by simp [snapPositions, hcp, needsSnap]
+          simp [callTemps, hsp, copyArgs, hcp]
+        refine ⟨fun ⟨⟨k, b, ty⟩, t⟩ hst => ?_, fun pt hpt => ?_⟩
+        · exact he b (List.mem_of_getElem? (mem_snapPositions (List.of_mem_zip hst).1).1)
+        · obtain ⟨⟨i, j, a, x, ty⟩, hpc, rfl⟩ := List.mem_map.1 hpt
+          have ha := (mem_copyPositions hpc).2.1
+          rcases snapArgs_getElem? args (callTemps p u lhs args) i with ⟨st, -, -, hge⟩ | ⟨-, hge⟩ <;>
+            simp only [hge, ha, Option.map_some, Option.getD_some]
+          · rfl
+          · exact he _ (List.mem_of_getElem? ha)
+      rw [hc.checkedCmd_call, hc.groupCmds_checked _ _ _ _ _ _ hnf.1 hnf.2]
       obtain ⟨hlen, hndt, -, hpfx⟩ := freshTemps_spec u (snapPositions p lhs args)
       refine .group hp ⟨rfl, List.map_fst_zip (Nat.le_of_eq hlen.symm), by
           rw [callTemps, List.map_snd_zip (Nat.le_of_eq hlen)]; exact hndt,
@@ -955,7 +1022,7 @@ theorem SimCtx.decls_typed (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.proce
   obtain ⟨ha, -⟩ := mem_snapPositions hs
   obtain ⟨τ, hτ, hg, -⟩ :=
     ((hcalls lb hlb _ hm).2.1 p' hp').1 e (n, ty) (mem_zip_of_getElem? ha hn)
-  have hr := (callRefusal_none (hc.calls p hp b hb lb hlb _ hm) hp').2 _ hs
+  have hr := (callRefusal_none (hc.calls p hp b hb lb hlb _ hm) hp').2.1 _ hs
   exact ⟨t, ty, τ, rfl, hτ, hg, fun he => hr (he ▸ hτ)⟩
 
 /-- A type scheme with a monotype is that monotype. -/
@@ -988,11 +1055,12 @@ theorem decls_run {f : Fac} (hwf : WellFormedSemanticEval (P := Core.Expression)
     have hn := hfr _ (.head _)
     have hstep : EvalIRCmd (Cx' Γ) s (.cmd (.init (ident t) ty .nondet .empty))
         { s with env := { s.env with store := s.env.store.update (ident t) v } } [] := by
-      refine .baseState (evs := []) (evalCState_iff.2 ⟨_, ?_, rfl⟩) (fun z w hz hzn => ?_) ?_
+      refine .baseState (evs := []) (evalCState_iff.2 ⟨_, ?_, rfl⟩) (fun z w hz hzn => ?_) rfl
+        (fun _ _ _ h => by cases h) (.inl rfl)
       · subst hf
         have hte : eraseTy (Cx' Γ) ty = .forAll [] τ := by
           rw [SimCtx.eraseTy_eq]; exact eq_of_toMonoType? hτ
-        simp only [eraseCmd, mapBaseCmd, hte]
+        simp only [eraseCmd, hte]
         exact .eval_init_unconstrained (initState_update v hn) hv hwf.var
       · by_cases hzx : z = ident t
         · subst hzx
@@ -1001,7 +1069,6 @@ theorem decls_run {f : Fac} (hwf : WellFormedSemanticEval (P := Core.Expression)
           exact hf ▸ hvs
         · simp only [SemanticStore.update, hzx, ↓reduceIte] at hz
           exact absurd hz hzn
-      · rfl
     have hne : ∀ c' ∈ D', ident (declName c') ≠ ident t := fun c' hc' he => by
       have h1 : declName c' = t := congrArg (fun i : Core.Expression.Ident => i.name) he
       refine hnd.1 ?_
@@ -1101,7 +1168,7 @@ theorem SimCtx.frame_start (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.proce
       have hl₁ : List.lookup fr.body.cfg.entry (fr'.cfg (Cx' Γ)).blocks = some _ :=
         lookup_frCfg.2 ⟨_, by rw [hfb']; exact hB.2, rfl⟩
       have hs := stepFetch (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ)) hl₀ hs₀
-      have htt : ceval (Cx' Γ) s₀.env.factory σ₁ HasBool.tt =
+      have htt : ceval (Cx' Γ) s₀.env.factory σ₁ (HasBool.tt (P := CortexExpression)) =
           some (HasBool.ttVal (P := Core.Expression) s₀.env.factory) := hwf.val.eval_tt σ₁
       have hs₂ := stepFetch (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ))
         (s := { s₀ with env := { s₀.env with store := σ₁ } }) hl₁ hs₀
@@ -1215,11 +1282,11 @@ theorem SimCtx.trace_sim {Γ : UnorderedProgram} (hc : SimCtx Γ) {c c' : CConfi
     (motive_6 := fun c evs c' _ => CfgGoal Γ c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ h
-  · exact fun hev hsafe hr => cmdGoal_base hev hsafe hr
+  · exact fun hev hsafe hr hn hrd => cmdGoal_base hev hsafe hr hn hrd
   · exact fun hr hev => cmdGoal_check hr hev
+  · exact fun hrd hnone hev hsafe hn hr => cmdGoal_baseHeap hrd hnone hev hsafe hn hr
+  · exact fun hn hev => cmdGoal_setLoc hn hev
   · exact fun hcd hn hw hst hu hov => cmdGoal_new hc hcd hn hw hst hu hov
-  · exact fun hv ha hfd hrd hst hu => cmdGoal_readField hv ha hfd hrd hst hu
-  · exact fun hv ha hw hs hfd hty hwr hcc => cmdGoal_writeField hv ha hw hs hfd hty hwr hcc
   · exact fun hm hv htt hst hu => cmdGoal_instanceOf hm hv htt hst hu
   · exact fun hm hat hin hl hn hna hst hu => cmdGoal_newArray hm hat hin hl hn hna hst hu
   · exact fun ha hal hi hit hm hat hrd hst hu =>

@@ -400,12 +400,12 @@ theorem EvalCmdE.written {F : Expression.Factory} {σs σs' : SemanticStore Expr
   | eval_set _ hu _ _ =>
     obtain ⟨-, hs, -⟩ := hu
     simp only [cmdWrites, Cmd.definedVars, Cmd.modifiedVars, List.nil_append,
-      List.mem_singleton] at hx
+      Expression.locVars_eq, List.mem_singleton] at hx
     rw [hx, hs]; rfl
   | eval_set_nondet hu _ _ =>
     obtain ⟨-, hs, -⟩ := hu
     simp only [cmdWrites, Cmd.definedVars, Cmd.modifiedVars, List.nil_append,
-      List.mem_singleton] at hx
+      Expression.locVars_eq, List.mem_singleton] at hx
     rw [hx, hs]; rfl
   | eval_assert | eval_assume | eval_cover => simp [cmdWrites, Cmd.definedVars,
       Cmd.modifiedVars] at hx

@@ -53,7 +53,7 @@ def mkAdtRankFunc {T : LExprParams} [Inhabited T.IDMeta] (dt : LDatatype T.IDMet
     `D` is named `rankName D`. -/
 def mkAdtRankPerConstrAxioms {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta] [DecidableEq T.IDMeta]
     (dt : LDatatype T.IDMeta) (block : MutualDatatype T.IDMeta)
-    (m : T.Metadata) (rankName : String → String := adtRankFuncName) : List (LExpr T.mono) :=
+    (m : T.Metadata) (rankName : String → String := adtRankFuncName) : List (LExprM T) :=
   let dtTy := dataDefault dt
   dt.constrs.flatMap fun c =>
     let numFields := c.args.length
@@ -62,7 +62,7 @@ def mkAdtRankPerConstrAxioms {T : LExprParams} [Inhabited T.Metadata] [Inhabited
       .app m acc (.bvar m (numFields - 1 - i))
     ) (.op m c.name (.some constrTy))
     let adtRankTy := .arrow dtTy .int
-    let adtRankConstr : LExpr T.mono :=
+    let adtRankConstr : LExprM T :=
       .app m (.op m (rankName dt.name) (.some adtRankTy)) constrApp
     let fields := (c.args.map (fun (id, ty) => (id.name, ty))).reverse
     (c.args.foldlIdxVal (init := []) fun acc i (_, fieldTy) =>
@@ -89,7 +89,7 @@ def mkAdtRankPerConstrAxioms {T : LExprParams} [Inhabited T.Metadata] [Inhabited
     Trigger: `adtRank(x)` — fires only when adtRank terms already exist. -/
 def mkAdtRankNonNegAxiom {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta]
     (dt : LDatatype T.IDMeta) (m : T.Metadata) (rankName : String → String := adtRankFuncName) :
-    LExpr T.mono :=
+    LExprM T :=
   let dtTy := dataDefault dt
   let rankTy := .arrow dtTy .int
   let rankX := .app m (.op m (rankName dt.name) (.some rankTy))
@@ -115,10 +115,10 @@ def LConstr.hasBlockField (block : MutualDatatype IDMeta) (c : LConstr IDMeta) :
 def mkAdtRankPosAxiom {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta]
     [DecidableEq T.IDMeta]
     (dt : LDatatype T.IDMeta) (block : MutualDatatype T.IDMeta) (m : T.Metadata)
-    (rankName : String → String := adtRankFuncName) : List (LExpr T.mono) :=
+    (rankName : String → String := adtRankFuncName) : List (LExprM T) :=
   let dtTy := dataDefault dt
   if dt.constrs.all (!·.hasBlockField block) then [] else
-  let testers : List (LExpr T.mono) := (dt.constrs.filter (!·.hasBlockField block)).map fun c =>
+  let testers : List (LExprM T) := (dt.constrs.filter (!·.hasBlockField block)).map fun c =>
     .app m (.op m c.testerName (.some (.arrow dtTy .bool))) (.bvar m 0)
   let rankX := .app m (.op m (rankName dt.name) (.some (.arrow dtTy .int))) (.bvar m 0)
   let geOne := .mkApp m (@intGeFunc T).opExpr [rankX, .intConst m 1]
@@ -133,7 +133,7 @@ def mkAdtRankPosAxiom {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMe
     a datatype `D` being named `rankName D`. -/
 def mkAdtRankAxioms {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta] [DecidableEq T.IDMeta]
     (dt : LDatatype T.IDMeta) (block : MutualDatatype T.IDMeta)
-    (m : T.Metadata) (rankName : String → String := adtRankFuncName) : List (LExpr T.mono) :=
+    (m : T.Metadata) (rankName : String → String := adtRankFuncName) : List (LExprM T) :=
   mkAdtRankNonNegAxiom dt m rankName :: mkAdtRankPerConstrAxioms dt block m rankName ++
     mkAdtRankPosAxiom dt block m rankName
 
@@ -141,7 +141,7 @@ def mkAdtRankAxioms {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta
 def mkAdtRankDeclsForBlock {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta]
     [DecidableEq T.IDMeta]
     (block : MutualDatatype T.IDMeta) (m : T.Metadata)
-    : List (LFunc T) × List (LExpr T.mono) :=
+    : List (LFunc T) × List (LExprM T) :=
   let funcs := block.map fun dt => mkAdtRankFunc dt
   let axioms := block.flatMap fun dt => mkAdtRankAxioms dt block m
   (funcs, axioms)

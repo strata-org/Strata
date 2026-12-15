@@ -35,7 +35,7 @@ def iC (i : Int) : Expression.Expr := .intConst default i
 def bC (b : Bool) : Expression.Expr := .boolConst default b
 
 /-- The variable named `n`. -/
-def fv (n : String) : Expression.Expr := .fvar default (v n) none
+def fv (n : String) : Expression.Expr := .read default (v n) none
 
 /-- The binary operator `op` applied to `a` and `b`. -/
 def bin (op a b : Expression.Expr) : Expression.Expr := .app default (.app default op a) b
@@ -315,7 +315,7 @@ example (F : Expression.Factory) (σ : CoreStore) :
   | none => rfl
   | some w =>
     obtain ⟨-, τ, ht, -⟩ := (Lambda.LExpr.denoteEval_eq_some_iff (T := CoreLParams)).1 h
-    simp only [Lambda.LExpr.annotateFvars, iC, bC] at ht
+    simp only [Lambda.LExpr.annotateFvars, iC, bC, Lambda.LExpr.intConst, Lambda.LExpr.boolConst] at ht
     cases ht with
     | eq h1 h2 =>
       cases h1

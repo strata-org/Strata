@@ -52,7 +52,7 @@ open Lambda
     `$__heap.mkFootprint(λ o. λ k. !$__heap.Alloc.allocated(a, o) && k == j)`. -/
 def allocUnallocAtBody
     (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ : CoreExprMetadata) :
-    LExpr CoreLParams.mono :=
+    LExprM CoreLParams :=
   .app w₁
     (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
     (.abs w₃ "o" (some refTy)
@@ -66,15 +66,15 @@ def allocUnallocAtBody
                 (.app w₁₁
                   (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
                     (some (.arrow allocTy (.arrow refTy .bool))))
-                  (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+                  (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
                 (.bvar w₁₄ 1))))
-          (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
+          (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
 
 /-- The generated `$__heap.Alloc.unallocatedAt` factory entry. -/
 def allocUnallocAtFn
     (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ : CoreExprMetadata) :
     LFunc CoreLParams :=
-  LFunc.mk ⟨"$__heap.Alloc.unallocatedAt", ()⟩ [] false false
+  LFuncG.mk ⟨"$__heap.Alloc.unallocatedAt", ()⟩ [] false false
     [(⟨"a", ()⟩, allocTy), (⟨"j", ()⟩, fieldIdTy)] locsTy
     (some (allocUnallocAtBody w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇))
 
@@ -93,7 +93,7 @@ structure LocsMemUnallocatedAtFacts (F : Factory CoreLParams) : Prop where
       (ce : ConcreteEval CoreLParams),
     F["Locs..bits!"]? = some (bitsFnShape xname battr ce) ∧
     ∀ (md : CoreExprMetadata) (oty : Option LMonoTy) (m₁ m₂ : CoreExprMetadata)
-      (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono),
+      (ann : Option LMonoTy) (arg : LExprM CoreLParams),
       ce md oty [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg
   /-- `Locs.unallocatedAt` is the generated wrapper
       `Locs.unallocatedAt(h, k) := $__heap.Alloc.unallocatedAt(Heap..alloc!(h), k)`. -/
@@ -123,7 +123,7 @@ structure LocsMemUnallocatedAtFacts (F : Factory CoreLParams) : Prop where
     `TriggerGroup.addTrigger` (at `bool`), `TriggerGroup.empty` and `Triggers.empty`,
     and the outer quantifiers carrying the no-trigger placeholder `bvar 0`.
     Expression metadata is a parameter: the semantics never reads it. -/
-def lawMemUnallocatedAt (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawMemUnallocatedAt (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h" (some heapTy) (.bvar md 0)
     (.quant md .all "j" (some fieldIdTy) (.bvar md 0)
       (.quant md .all "o" (some refTy) (.bvar md 0)
@@ -232,65 +232,65 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
     fun h => absurd (congrArg Identifier.name h) (by decide)
   -- Pin the `$__heap.Alloc.unallocatedAt` body. The generated `k == j` is kept as
   -- its (unreduced) denotation; it is identified with the law's `k == j` below.
-  have t_fva : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)) allocTy := .fvar
-  have t_fvj : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)) fieldIdTy := .fvar
-  have t_k1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_fva : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.read w₁₃ ⟨"a", ()⟩ (some allocTy)) allocTy := .read (fun _ hc => by simp at hc)
+  have t_fvj : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)) fieldIdTy := .read (fun _ hc => by simp at hc)
+  have t_k1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.bvar w₁₆ 0) fieldIdTy := .bvar rfl
-  have t_eqw : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy))) .bool := .eq t_k1 t_fvj
-  have t_alop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_eqw : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy))) .bool := .eq t_k1 t_fvj
+  have t_alop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩ (some (.arrow allocTy (.arrow refTy .bool))))
       (.arrow allocTy (.arrow refTy .bool)) := .op
-  have t_a1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_a1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
-        (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+        (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
       (.arrow refTy .bool) := .app t_alop t_fva
-  have t_a2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_a2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
-        (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+        (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
         (.bvar w₁₄ 1)) .bool := .app t_a1 (.bvar rfl)
-  have t_not : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_not : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
-          (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+          (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
           (.bvar w₁₄ 1))) .bool := .app .op t_a2
-  have t_and1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_and1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
-            (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+            (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
             (.bvar w₁₄ 1)))) (.arrow .bool .bool) := .app .op t_not
-  have t_andfull : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_andfull : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app w₅ (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
-            (some (.arrow allocTy (.arrow refTy .bool)))) (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+            (some (.arrow allocTy (.arrow refTy .bool)))) (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
             (.bvar w₁₄ 1))))
-        (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))) .bool :=
+        (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))) .bool :=
     .app t_and1 t_eqw
-  have t_absk : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_absk : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.abs w₄ "k" (some fieldIdTy)
         (.app w₅ (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
               (some (.arrow allocTy (.arrow refTy .bool))))
-              (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+              (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
               (.bvar w₁₄ 1))))
-          (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))
+          (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))
       (.arrow fieldIdTy .bool) := .abs t_andfull
-  have t_abso : LExpr.HasTypeA (T := CoreLParams) []
+  have t_abso : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
         (.app w₅ (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
               (some (.arrow allocTy (.arrow refTy .bool))))
-              (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+              (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
               (.bvar w₁₄ 1))))
-          (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
+          (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
       (.arrow refTy (.arrow fieldIdTy .bool)) := .abs t_absk
-  have t_auBody : LExpr.HasTypeA (T := CoreLParams) []
+  have t_auBody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
         (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
           (.app w₅ (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩
@@ -298,19 +298,19 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
             (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
               (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
                 (some (.arrow allocTy (.arrow refTy .bool))))
-                (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+                (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
                 (.bvar w₁₄ 1))))
-            (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))))
+            (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))))
       locsTy := .app .op t_abso
-  have hau_mem : "$__heap.Alloc.unallocatedAt" ∈ F := Factory.getElem?_some_implies_mem hau_get
+  have hau_mem : "$__heap.Alloc.unallocatedAt" ∈ F := FactoryG.getElem?_some_implies_mem hau_get
   have hau_elem : F["$__heap.Alloc.unallocatedAt"]'hau_mem
       = allocUnallocAtFn w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ :=
-    Factory.getElem?_some_getElem hau_get
+    FactoryG.getElem?_some_getElem hau_get
   have h_au_ic := I.interpConsistent.1 "$__heap.Alloc.unallocatedAt" hau_mem
     (allocUnallocAtBody w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇)
     (by rw [hau_elem]; rfl)
   rw [hau_elem] at h_au_ic
-  unfold LFunc.InterpConsistentBody at h_au_ic
+  unfold LFuncG.InterpConsistentBody at h_au_ic
   have h_auAt : ∀ (a : SortDenote I.tcInterp (LMonoTy.substTyVars vt allocTy))
       (j : SortDenote I.tcInterp (LMonoTy.substTyVars vt fieldIdTy)),
       I.opInterp "$__heap.Alloc.unallocatedAt"
@@ -321,19 +321,19 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
                 (I.opInterp "Bool.Not" (LMonoTy.substTyVars vt (.arrow .bool .bool))
                   (I.opInterp "$__heap.Alloc.allocated"
                     (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool))) a ov))
-                (LExpr.denote I.tcInterp I.opInterp
+                (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
                   (fvarVal.withArgs
                     [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                      (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
                     (.cons a (.cons j .nil)))
                   vt (.cons kv (.cons ov .nil))
-                  (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
+                  (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
                   .bool t_eqw)) := by
     intro a j
     have h := h_au_ic vt fvarVal t_auBody (.cons a (.cons j .nil))
     have h' : I.opInterp "$__heap.Alloc.unallocatedAt"
         (LMonoTy.substTyVars vt (.arrow allocTy (.arrow fieldIdTy locsTy))) a j
-        = LExpr.denote I.tcInterp I.opInterp
+        = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs
               [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
@@ -346,12 +346,12 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
                   (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
                     (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
                       (some (.arrow allocTy (.arrow refTy .bool))))
-                      (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+                      (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
                       (.bvar w₁₄ 1))))
-                  (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))))
+                  (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))))
             locsTy t_auBody := h
     rw [h', denote_app .nil .op t_abso, denote_op]
-    have habs : LExpr.denote I.tcInterp I.opInterp
+    have habs : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
         (fvarVal.withArgs
           [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
            (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
@@ -363,22 +363,22 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
             (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
               (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
                 (some (.arrow allocTy (.arrow refTy .bool))))
-                (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy)))
+                (.read w₁₃ ⟨"a", ()⟩ (some allocTy)))
                 (.bvar w₁₄ 1))))
-            (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
+            (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy))))))
         (.arrow refTy (.arrow fieldIdTy .bool)) t_abso
         = (fun ov kv =>
             I.opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool)))
               (I.opInterp "Bool.Not" (LMonoTy.substTyVars vt (.arrow .bool .bool))
                 (I.opInterp "$__heap.Alloc.allocated"
                   (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool))) a ov))
-              (LExpr.denote I.tcInterp I.opInterp
+              (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
                 (fvarVal.withArgs
                   [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                    (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
                   (.cons a (.cons j .nil)))
                 vt (.cons kv (.cons ov .nil))
-                (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
+                (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
                 .bool t_eqw)) := by
       rw [denote_abs .nil t_absk t_abso]
       funext ov
@@ -395,80 +395,97 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
                 [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                  (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
                 (.cons a (.cons j .nil))) ⟨"a", ()⟩ (LMonoTy.substTyVars vt allocTy)) ov))
-          (LExpr.denote I.tcInterp I.opInterp
+          (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs
               [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
               (.cons a (.cons j .nil)))
             vt (.cons kv (.cons ov .nil))
-            (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
+            (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
             .bool t_eqw) = _
       rw [IdentInterp.withArgs_cons_self fvarVal ⟨"a", ()⟩ (LMonoTy.substTyVars vt allocTy)
         [(⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)] a (.cons j .nil)]
     rw [habs]
   -- Typing of the law components in the quadruple-binder context.
-  have t_luAtop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_luAtop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.op md ⟨"Locs.unallocatedAt", ()⟩ (some (.arrow heapTy (.arrow fieldIdTy locsTy))))
       (.arrow heapTy (.arrow fieldIdTy locsTy)) := .op
-  have t_lu1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_lu1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
         (some (.arrow heapTy (.arrow fieldIdTy locsTy)))) (.bvar md 3))
       (.arrow fieldIdTy locsTy) := .app t_luAtop (.bvar rfl)
-  have t_lu2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_lu2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
         (some (.arrow heapTy (.arrow fieldIdTy locsTy)))) (.bvar md 3)) (.bvar md 2))
       locsTy := .app t_lu1 (.bvar rfl)
-  have t_memop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_memop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.arrow locsTy bitsTy) := .op
-  have t_m1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_m1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
           (some (.arrow heapTy (.arrow fieldIdTy locsTy)))) (.bvar md 3)) (.bvar md 2)))
       bitsTy := .app t_memop t_lu2
-  have t_m2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_m2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
           (some (.arrow heapTy (.arrow fieldIdTy locsTy)))) (.bvar md 3)) (.bvar md 2)))
         (.bvar md 1)) (.arrow fieldIdTy .bool) := .app t_m1 (.bvar rfl)
-  have t_lhs : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_lhs : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
           (some (.arrow heapTy (.arrow fieldIdTy locsTy)))) (.bvar md 3)) (.bvar md 2)))
         (.bvar md 1)) (.bvar md 0)) .bool := .app t_m2 (.bvar rfl)
-  have t_haop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_haop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
       (.arrow heapTy (.arrow refTy .bool)) := .op
-  have t_h1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_h1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.op md ⟨"Heap.allocated", ()⟩ (some (.arrow heapTy (.arrow refTy .bool))))
         (.bvar md 3)) (.arrow refTy .bool) := .app t_haop (.bvar rfl)
-  have t_h2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_h2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
         (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 3)) (.bvar md 1))
       .bool := .app t_h1 (.bvar rfl)
-  have t_notL : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_notL : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
         (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
           (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 3)) (.bvar md 1)))
       .bool := .app .op t_h2
-  have t_k2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_k2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.bvar md 0) fieldIdTy := .bvar rfl
-  have t_j2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_j2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.bvar md 2) fieldIdTy := .bvar rfl
-  have t_eqL : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_eqL : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.eq md (.bvar md 0) (.bvar md 2)) .bool := .eq t_k2 t_j2
-  have t_and1L : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_and1L : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.op md ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
             (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 3)) (.bvar md 1))))
       (.arrow .bool .bool) := .app .op t_notL
-  have t_rhs : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_rhs : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.app md (.app md (.op md ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
             (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 3)) (.bvar md 1))))
         (.eq md (.bvar md 0) (.bvar md 2))) .bool := .app t_and1L t_eqL
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      fieldIdTy, heapTy]
       (.eq md
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
@@ -479,7 +496,8 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
             (.app md (.app md (.op md ⟨"Heap.allocated", ()⟩
               (some (.arrow heapTy (.arrow refTy .bool)))) (.bvar md 3)) (.bvar md 1))))
           (.eq md (.bvar md 0) (.bvar md 2)))) .bool := .eq t_lhs t_rhs
-  have t_trigger : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, fieldIdTy, heapTy]
+  have t_trigger : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy,
+      refTy, fieldIdTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -509,7 +527,8 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
               (.bvar rfl)))
           .op))
       .op
-  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) [refTy, fieldIdTy, heapTy]
+  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy,
+      fieldIdTy, heapTy]
       (.quant md .all "k" (some fieldIdTy)
         (.app md
           (.app md
@@ -555,7 +574,7 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
   apply denote_quant_all_true (.cons ov (.cons jv (.cons hv .nil))) t_body
   intro kv
   -- The left side denotes the generated footprint predicate at (o, k).
-  have h_lhs_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_lhs_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.app md (.op md ⟨"Locs.unallocatedAt", ()⟩
@@ -567,14 +586,14 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
               (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool)))
               (I.opInterp "Heap..alloc!" (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv)
               ov))
-          (LExpr.denote I.tcInterp I.opInterp
+          (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs
               [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
                (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
               (.cons (I.opInterp "Heap..alloc!"
                 (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv) (.cons jv .nil)))
             vt (.cons kv (.cons ov .nil))
-            (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
+            (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))
             .bool t_eqw) := by
     rw [denote_app _ t_m2 (.bvar rfl), denote_app _ t_m1 (.bvar rfl),
         denote_app _ t_memop t_lu2, denote_app _ t_lu1 (.bvar rfl),
@@ -589,7 +608,7 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
           jv]
     exact h_sel_eq _ ov kv
   -- The right side denotes the same conjunction, with the law's `k == j`.
-  have h_rhs_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_rhs_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
       (.app md (.app md (.op md ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app md (.op md ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
@@ -602,7 +621,7 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
               (LMonoTy.substTyVars vt (.arrow allocTy (.arrow refTy .bool)))
               (I.opInterp "Heap..alloc!" (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv)
               ov))
-          (LExpr.denote I.tcInterp I.opInterp fvarVal vt
+          (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
             (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
             (.eq md (.bvar md 0) (.bvar md 2)) .bool t_eqL) := by
     rw [denote_app _ t_and1L t_eqL, denote_app _ .op t_notL, denote_app _ .op t_h2,
@@ -612,13 +631,13 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
         (I.opInterp "Bool.Not" (LMonoTy.substTyVars vt (.arrow .bool .bool))
           (I.opInterp "Heap.allocated"
             (LMonoTy.substTyVars vt (.arrow heapTy (.arrow refTy .bool))) hv ov))
-        (LExpr.denote I.tcInterp I.opInterp fvarVal vt
+        (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
           (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
           (.eq md (.bvar md 0) (.bvar md 2)) .bool t_eqL) = _
     rw [h_ha hv ov]
   -- The two `k == j` expressions have the same operand values, hence the same
   -- denotation (classical case split).
-  have hkv1 : LExpr.denote I.tcInterp I.opInterp
+  have hkv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
          (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
@@ -626,14 +645,14 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
           (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv) (.cons jv .nil)))
       vt (.cons kv (.cons ov .nil)) (.bvar w₁₆ 0) fieldIdTy t_k1 = kv := by
     rw [denote_bvar]; rfl
-  have hjv1 : LExpr.denote I.tcInterp I.opInterp
+  have hjv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
          (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
         (.cons (I.opInterp "Heap..alloc!"
           (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv) (.cons jv .nil)))
       vt (.cons kv (.cons ov .nil))
-      (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)) fieldIdTy t_fvj = jv := by
+      (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)) fieldIdTy t_fvj = jv := by
     rw [denote_fvar]
     show (fvarVal.withArgs
         [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
@@ -644,23 +663,23 @@ theorem locsMemUnallocatedAt_valid {F : Factory CoreLParams}
     rw [IdentInterp.withArgs_cons_of_ne (T := CoreLParams) _ _ _ _ _ hne_ja]
     exact IdentInterp.withArgs_cons_self fvarVal ⟨"j", ()⟩
       (LMonoTy.substTyVars vt fieldIdTy) [] jv .nil
-  have hkv2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hkv2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
       (.bvar md 0) fieldIdTy t_k2 = kv := by
     rw [denote_bvar]; rfl
-  have hjv2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hjv2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
       (.bvar md 2) fieldIdTy t_j2 = jv := by
     rw [denote_bvar]; rfl
-  have hE : LExpr.denote I.tcInterp I.opInterp
+  have hE : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"a", ()⟩, LMonoTy.substTyVars vt allocTy),
          (⟨"j", ()⟩, LMonoTy.substTyVars vt fieldIdTy)]
         (.cons (I.opInterp "Heap..alloc!"
           (LMonoTy.substTyVars vt (.arrow heapTy allocTy)) hv) (.cons jv .nil)))
       vt (.cons kv (.cons ov .nil))
-      (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy))) .bool t_eqw
-      = LExpr.denote I.tcInterp I.opInterp fvarVal vt
+      (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy))) .bool t_eqw
+      = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
           (.cons kv (.cons ov (.cons jv (.cons hv .nil))))
           (.eq md (.bvar md 0) (.bvar md 2)) .bool t_eqL := by
     rcases Classical.em (kv = jv) with hkj | hkj

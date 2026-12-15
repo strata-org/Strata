@@ -543,7 +543,7 @@ open Imperative.Specification.Transform Specification.Analysis in
 private theorem checks_every_structured_procedure_of_typed_bodies {options : VerifyOptions}
     {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hrun : (symExecPipelinePhase options Lambda.Factory.default policy).Runs s p s' p')
+    (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
     (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
@@ -558,7 +558,7 @@ private theorem checks_every_structured_procedure_of_typed_bodies {options : Ver
     (hlit : Block.allSubstmts stmtNoDataLits (q.contractWrapped body) = true)
     (htrust : IdentPrefixTrustSound s p)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
-    ∃ E, symExecDeclEnv options p Lambda.Factory.default = some E ∧
+    ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecks p p' q E body (fun _ => True) π params := by
   obtain ⟨E, hE, h⟩ :=
     symExecPhase_checks_every_structured_procedure hrun hpol hpwt hts0 hmem hb hio
@@ -585,7 +585,7 @@ open Imperative.Specification.Transform Specification.Analysis in
 theorem symExecPhase_checks_every_structured_procedure_of_typed {options : VerifyOptions}
     {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hrun : (symExecPipelinePhase options Lambda.Factory.default policy).Runs s p s' p')
+    (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
     (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
@@ -599,7 +599,7 @@ theorem symExecPhase_checks_every_structured_procedure_of_typed {options : Verif
     (hlit : Block.allSubstmts stmtNoDataLits (q.contractWrapped body) = true)
     (htrust : IdentPrefixTrustSound s p)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
-    ∃ E, symExecDeclEnv options p Lambda.Factory.default = some E ∧
+    ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecks p p' q E body (fun _ => True) π params :=
   checks_every_structured_procedure_of_typed_bodies hrun hpol hpwt hts0 hdt hfmono
     (funcBodies_noDataLits hflit) hmem hb hio hlit htrust π params
@@ -612,7 +612,7 @@ open Imperative.Specification.Transform Specification.Analysis in
 theorem symExecPhase_checks_every_structured_procedure_of_noFuncs {options : VerifyOptions}
     {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hrun : (symExecPipelinePhase options Lambda.Factory.default policy).Runs s p s' p')
+    (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
     (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
@@ -624,7 +624,7 @@ theorem symExecPhase_checks_every_structured_procedure_of_noFuncs {options : Ver
     (hlit : Block.allSubstmts stmtNoDataLits (q.contractWrapped body) = true)
     (htrust : IdentPrefixTrustSound s p)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
-    ∃ E, symExecDeclEnv options p Lambda.Factory.default = some E ∧
+    ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecks p p' q E body (fun _ => True) π params :=
   checks_every_structured_procedure_of_typed_bodies hrun hpol hpwt hts0 hdt
     (fun d hd f hf => by rw [hnf d hd] at hf; cases hf)
@@ -645,7 +645,7 @@ theorem symExecPhase_checks_every_structured_procedure_of_typeCheck
     {options tcOptions : VerifyOptions} {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {program p p' : Program}
     (htc : Core.typeCheck tcOptions program = .ok p) (hana : program.CFGAnalysesCorrect)
-    (hrun : (symExecPipelinePhase options Lambda.Factory.default policy).Runs s p s' p')
+    (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
     (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
     (hfmono : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.typeArgs = [])
@@ -656,7 +656,7 @@ theorem symExecPhase_checks_every_structured_procedure_of_typeCheck
     (hlit : Block.allSubstmts stmtNoDataLits (q.contractWrapped body) = true)
     (htrust : IdentPrefixTrustSound s p)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
-    ∃ E, symExecDeclEnv options p Lambda.Factory.default = some E ∧
+    ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecks p p' q E body (fun _ => True) π params :=
   symExecPhase_checks_every_structured_procedure_of_typed hrun hpol
     (typeCheck_sound_output tcOptions program p htc hana).1 default_types_find? hdt hfmono hflit

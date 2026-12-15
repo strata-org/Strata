@@ -90,11 +90,11 @@ open Lambda Core Imperative
 @[expose] def forcedB (x : CoreIdent) (τ : LMonoTy) : Expression.Expr → Bool
   | .app _ f a =>
     (match a with
-      | .fvar _ y _ => y == x && domOf? (spineTy? f) == some τ
+      | .read _ y _ => y == x && domOf? (spineTy? f) == some τ
       | _ => false) || forcedB x τ f || forcedB x τ a
   | .ite _ c t e =>
     (match c with
-      | .fvar _ y _ => y == x && τ == .bool
+      | .read _ y _ => y == x && τ == .bool
       | _ => false) || forcedB x τ c || forcedB x τ t || forcedB x τ e
   | .eq _ a b => forcedB x τ a || forcedB x τ b
   | _ => false
@@ -174,7 +174,7 @@ structure Sized where
 
 /-- The number of occurrences of the variable `x` in `e`. -/
 @[expose] def fvarCount (x : CoreIdent) : Expression.Expr → Nat
-  | .fvar _ y _ => if y == x then 1 else 0
+  | .read _ y _ => if y == x then 1 else 0
   | .app _ f a => fvarCount x f + fvarCount x a
   | .eq _ a b => fvarCount x a + fvarCount x b
   | .ite _ c t f => fvarCount x c + fvarCount x t + fvarCount x f

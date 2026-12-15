@@ -52,9 +52,12 @@ private theorem CmdGoalReplaced.cmdSame {c c' : Command} (h : CmdGoalReplaced c 
   cases h with
   | same => exact ⟨fun _ => rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h, rfl, rfl⟩
   | assert =>
-    have h1 : HasFvars.getFvars (P := Expression) (.true valueLoc) = [] := rfl
-    have h2 : HasOps.getOps (P := Expression) (.true valueLoc) = [] := rfl
-    have h3 : HasFvars.getTypedFvars (P := Expression) (.true valueLoc) = [] := rfl
+    have h1 : HasFvars.getFvars (P := Expression) (.true valueLoc) = [] := by
+      simp [HasFvars.getFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst]
+    have h2 : HasOps.getOps (P := Expression) (.true valueLoc) = [] := by
+      simp [HasOps.getOps, Lambda.LExpr.true, Lambda.LExpr.boolConst]
+    have h3 : HasFvars.getTypedFvars (P := Expression) (.true valueLoc) = [] := by
+      simp [HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst]
     refine ⟨fun _ => rfl, rfl, fun x hx => ?_, fun o ho => ?_, fun p hp => ?_, rfl, rfl⟩ <;>
       simp_all [HasVarsImp.readVars, HasOpsImp.getOps, HasTypedVarsImp.typedReadVars,
         CmdExt.readVars, CmdExt.getOps, CmdExt.typedReadVars, Cmd.getVars, Cmd.getOps,

@@ -680,7 +680,7 @@ private abbrev testLoc : _root_.ExprSourceLoc := _root_.ExprSourceLoc.synthesize
 
 open _root_.Core Lambda Imperative in
 /-- The integer variable `n`. -/
-private def rv (n : String) : Expression.Expr := .fvar testLoc ⟨n, ()⟩ (some .int)
+private def rv (n : String) : Expression.Expr := .read testLoc ⟨n, ()⟩ (some .int)
 
 open _root_.Core Lambda Imperative in
 /-- The integer literal `k`. -/

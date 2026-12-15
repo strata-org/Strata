@@ -224,7 +224,7 @@ def exprNames : Expression.Expr → Acc
   | .const _ c => const {} c
   | .bvar _ _ => {}
   | .op _ o t => optTy (add {} o.name) t
-  | .fvar _ x t => optTy (add {} x.name) t
+  | .read _ x t => optTy (add {} x.name) t
   | .abs _ _ t e => optTy {} t ∪ exprNames e
   | .quant _ _ _ t tr e => optTy {} t ∪ exprNames tr ∪ exprNames e
   | .app _ f a => exprNames f ∪ exprNames a
@@ -240,7 +240,7 @@ def exprNamesPtrCache : (e : Expression.Expr) → PtrCacheM exprNames e
   | .const _ c => pure ⟨const {} c, by simp only [exprNames]⟩
   | .bvar _ _ => pure ⟨{}, by simp only [exprNames]⟩
   | .op _ o t => pure ⟨optTy (add {} o.name) t, by simp only [exprNames]⟩
-  | .fvar _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
+  | .read _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
   | .abs _ _ t e => do
     let r ← evalPtrCache e (exprNamesPtrCache e)
     pure ⟨optTy {} t ∪ r.output, by simp only [exprNames, r.h]⟩
@@ -270,7 +270,7 @@ def exprTree (acc : Acc) (fuel : Nat) : Expression.Expr → Option (Acc × Nat)
   | .const _ c => step (const acc c)
   | .bvar _ _ => step acc
   | .op _ o t => step (optTy (add acc o.name) t)
-  | .fvar _ x t => step (optTy (add acc x.name) t)
+  | .read _ x t => step (optTy (add acc x.name) t)
   | .abs _ _ t e => do let (acc, fuel) ← step (optTy acc t); exprTree acc fuel e
   | .quant _ _ _ t tr e => do
     let (acc, fuel) ← step (optTy acc t)

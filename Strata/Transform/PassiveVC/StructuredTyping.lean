@@ -47,8 +47,8 @@ public section
 /-- The declaration `init y : T := x` reading an unannotated variable, with the read annotated
     `T`; every other command unchanged. -/
 @[expose] def annBare : Command → Command
-  | .cmd (.init y (.forAll [] τ) (.det (.fvar m x none)) md) =>
-    .cmd (.init y (.forAll [] τ) (.det (.fvar m x (some τ))) md)
+  | .cmd (.init y (.forAll [] τ) (.det (.read m x none)) md) =>
+    .cmd (.init y (.forAll [] τ) (.det (.read m x (some τ))) md)
   | c => c
 
 /-- `annBare` annotates bare reads only (`CmdAnn`). -/
@@ -62,7 +62,7 @@ private theorem annBare_ann (c : Command) : CmdAnn c (annBare c) := by
     `Γ`. -/
 @[expose] def NondetOK (Γ : VarTyping Expression) : Command → Prop
   | .cmd (.init _ ty .nondet _) => GroundTy ty
-  | .cmd (.set x .nondet _) => ∃ T, Γ x = some T ∧ GroundTy T
+  | .cmd (.set x .nondet _) => ∀ z ∈ Expression.locVars x, ∃ T, Γ z = some T ∧ GroundTy T
   | _ => True
 
 /-- **A command typed under the typing `Γ`**: its right-hand side and condition are typed, its
@@ -132,10 +132,15 @@ private theorem wellTyped_of_cmdOK {Γ : VarTyping Expression} : ∀ (cs : List 
       cases rhs with
       | nondet => exact hn
       | det e => obtain ⟨τ, h1, h2, -⟩ := hr; exact ⟨τ, h1, h2⟩
-    · refine ⟨fun _ => ?_, id⟩
+    · refine ⟨fun _ => ?_, fun _ _ h => h⟩
       cases rhs with
       | nondet => exact hn
-      | det e => obtain ⟨T, hT, τ, h1, h2, -⟩ := hr; exact ⟨T, hT, τ, h1, h2⟩
+      | det e =>
+        obtain ⟨T, hT, τ, h1, h2, -⟩ := hr x (by simp)
+        intro z hz
+        simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz
+        subst hz
+        exact ⟨T, hT, τ, h1, h2⟩
     all_goals trivial
 
 /-- The annotations of the expression `e` agree with the typing `Γ`. -/
@@ -155,10 +160,10 @@ private theorem annotates_iff {Γ : VarTyping Expression} {e : Expression.Expr} 
 
 /-- A variable annotated with a ground type is typed at that type. -/
 private theorem typed_fvar {m : ExpressionMetadata} {x : Expression.Ident} {τ : Lambda.LMonoTy}
-    (hg : τ.IsGround) : Expression.Typed (.fvar m x (some τ)) (.forAll [] τ) :=
+    (hg : τ.IsGround) : Expression.Typed (.read m x (some τ)) (.forAll [] τ) :=
   ⟨τ, rfl, hg, fun _ _ h => by
-    simp only [Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at h
-    exact ⟨τ, h.2, hg⟩, .fvar⟩
+    simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at h
+    exact ⟨τ, h.2, hg⟩, .read (fun c hc => by simp at hc)⟩
 
 /-- A renaming with none in effect is the identity. -/
 private theorem Renames.ident_of_isEmpty {R : Renames} (h : R.isEmpty = true)
@@ -184,8 +189,8 @@ private theorem rename_typed {Γ Γs : VarTyping Expression} {R : Renames}
       rwa [Renames.ident_of_none (Renames.ident_of_isEmpty hem x)] at h⟩
   · have ⟨_, _, _, hgr, _⟩ := he
     have hlook : ∀ y v, (R.get? y.name).map (fun (p : Expression.Ident × Option Lambda.LMonoTy) =>
-        (Lambda.LExpr.fvar passiveVCLoc p.1 p.2 : Expression.Expr)) = some v →
-        ∀ τ, Γs y = some (.forAll [] τ) → v = .fvar passiveVCLoc (R.ident y) (some τ) := by
+        (Lambda.LExpr.read passiveVCLoc p.1 p.2 : Expression.Expr)) = some v →
+        ∀ τ, Γs y = some (.forAll [] τ) → v = .read passiveVCLoc (R.ident y) (some τ) := by
       intro y v hv τ hτ
       obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hv
       rw [Std.HashMap.get?_eq_getElem?] at hp
@@ -206,7 +211,7 @@ private theorem rename_typed {Γ Γs : VarTyping Expression} {R : Renames}
       · obtain ⟨τy, hτy, -⟩ := hgr y tyy hy
         subst hτy
         rw [hlook y r hr τy (ha y τy hy)] at hx
-        simp only [Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+        simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
         obtain ⟨rfl, h⟩ := hx
         cases h
         exact h1 y _ (ha y _ hy)
@@ -295,20 +300,21 @@ private theorem annBare_typed {x : Expression.Ident} {ty : Expression.Ty} {e : E
     simp only [CmdExt.cmd.injEq, Cmd.init.injEq, ExprOrNondet.det.injEq] at h
     obtain ⟨rfl, rfl, rfl, rfl⟩ := h
     obtain ⟨_, _, _, ha, _⟩ := he
-    obtain ⟨_, h, _⟩ := ha _ none (List.mem_singleton_self _)
+    obtain ⟨_, h, _⟩ := ha _ none (by
+      rw [Lambda.LExpr.freeVars_read_identifier]; exact List.mem_singleton_self _)
     cases h
   · rfl
 
 /-- Renaming a bare read gives the renaming of the annotated read, or leaves both unchanged. -/
 private theorem rexpr_bare (R : Renames) (m : ExpressionMetadata) (z : Expression.Ident)
     (τ : Lambda.LMonoTy) :
-    R.expr (.fvar m z none) = R.expr (.fvar m z (some τ)) ∨
-      (R.expr (.fvar m z none) = .fvar m z none ∧
-        R.expr (.fvar m z (some τ)) = .fvar m z (some τ)) := by
+    R.expr (.read m z none) = R.expr (.read m z (some τ)) ∨
+      (R.expr (.read m z none) = .read m z none ∧
+        R.expr (.read m z (some τ)) = .read m z (some τ)) := by
   unfold Renames.expr
   split
   · exact .inr ⟨rfl, rfl⟩
-  · simp only [Lambda.LExpr.substFvarsBy]
+  · simp only [Lambda.LExpr.substFvarsBy_read, Lambda.LocShape.toVar?_identifier]
     split
     · exact .inl rfl
     · exact .inr ⟨rfl, rfl⟩
@@ -322,8 +328,8 @@ private theorem cmdOK_init {Γ Γs : VarTyping Expression} {R : Renames} {N : Ex
       p.2 = T.toMonoType?)
     {x x' : Expression.Ident} {ty : Expression.Ty} {e e_t : ExprOrNondet Expression}
     {md : MetaData Expression}
-    (hrel : e_t = e ∨ ∃ m z τ, ty = .forAll [] τ ∧ e = .det (.fvar m z none) ∧
-      e_t = .det (.fvar m z (some τ)))
+    (hrel : e_t = e ∨ ∃ m z τ, ty = .forAll [] τ ∧ e = .det (.read m z none) ∧
+      e_t = .det (.read m z (some τ)))
     (hr : CmdExt.rhsTyped Expression.Typed Γs (.cmd (.init x ty e_t md)))
     (ha : Γs.annotates (HasTypedVarsImp.typedReadVars (P := Expression)
       (CmdExt.cmd (.init x ty e_t md))))
@@ -356,7 +362,7 @@ private theorem cmdAnn_init {x : Expression.Ident} {ty : Expression.Ty}
     {e : ExprOrNondet Expression}
     {md : MetaData Expression} {c_t : Command} (h : CmdAnn (.cmd (.init x ty e md)) c_t) :
     ∃ e_t, c_t = .cmd (.init x ty e_t md) ∧ (e_t = e ∨ ∃ m z τ, ty = .forAll [] τ ∧
-      e = .det (.fvar m z none) ∧ e_t = .det (.fvar m z (some τ))) := by
+      e = .det (.read m z none) ∧ e_t = .det (.read m z (some τ))) := by
   rcases h with rfl | ⟨y, τ, m, z, md', heq, rfl⟩
   · exact ⟨e, rfl, .inl rfl⟩
   · simp only [CmdExt.cmd.injEq, Cmd.init.injEq] at heq
@@ -474,19 +480,26 @@ private theorem stmtRelI_typed {F : String → Prop} {Γ Γs : VarTyping Express
     obtain rfl := cmdAnn_eq hann fun _ _ _ _ h => by simp at h
     refine ⟨fun c hc => ?_, nofun, hwf₁, h1, h2, h3⟩
     rcases List.mem_singleton.1 hc with rfl
-    obtain ⟨T, hT, he⟩ := hwt.1
+    obtain ⟨T, hT, he⟩ := hwt.1 _ (List.mem_singleton_self _)
     obtain ⟨he', ha'⟩ := rename_typed h1 h2 he (annotates_iff.1 hwt.2.2.1)
-    exact ⟨⟨T, h1 _ T hT, he'⟩, trivial, annotates_iff.2 ha', trivial⟩
+    exact ⟨fun z hz => by
+      simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz
+      subst hz
+      exact ⟨T, h1 _ T hT, he'⟩, trivial, annotates_iff.2 ha', trivial⟩
   | havoc =>
     cases hs with
     | cmd hann =>
     obtain rfl := cmdAnn_eq hann fun _ _ _ _ h => by simp at h
     refine ⟨fun c hc => ?_, nofun, hwf₁, h1, h2, h3⟩
     rcases List.mem_singleton.1 hc with rfl
-    obtain ⟨T, hT, hg⟩ := hwt.2.2.2.2 (hwt.2.2.2.1 trivial)
+    obtain ⟨T, hT, hg⟩ := hwt.2.2.2.2 _ (List.mem_singleton_self _)
+      (hwt.2.2.2.1 trivial _ (List.mem_singleton_self _))
     exact ⟨trivial, trivial, fun _ _ h => by
       simp [annBare, HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
-        ExprOrNondet.getTypedVars] at h, T, h1 _ T hT, hg⟩
+        ExprOrNondet.getTypedVars] at h, fun z hz => by
+      simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz
+      subst hz
+      exact ⟨T, h1 _ T hT, hg⟩⟩
   | assert | assume | cover =>
     cases hs with
     | cmd hann =>
@@ -1020,13 +1033,15 @@ private theorem cmdOK_of_local {Γ Γs : VarTyping Expression} {N : Expression.I
   refine ⟨?_, hk, VarTyping.annotates_mono hle ha, ?_⟩
   · rcases c with (⟨x, ty, (_ | _), md⟩ | ⟨x, (_ | _), md⟩ | _ | _ | _) | _
     all_goals first | exact hr | trivial | skip
-    obtain ⟨T, hT, he⟩ := hr
-    exact ⟨T, hle x T hT, he⟩
+    exact fun z hz => by
+      obtain ⟨T, hT, he⟩ := hr z hz
+      exact ⟨T, hle z T hT, he⟩
   · rcases c with (⟨x, ty, (_ | _), md⟩ | ⟨x, (_ | _), md⟩ | _ | _ | _) | _
     all_goals first | trivial | skip
     · exact hn.2 (hn.1 trivial)
-    · obtain ⟨T, hT, hg⟩ := hn.2 (hn.1 trivial)
-      exact ⟨T, hle x T hT, hg⟩
+    · exact fun z hz => by
+        obtain ⟨T, hT, hg⟩ := hn.2 z hz (hn.1 trivial z hz)
+        exact ⟨T, hle z T hT, hg⟩
 
 /-- **A flat list of commands typed in scope is typed under one typing**: when the scoped typing
     of `cs` is at its start below `Γ`, and `Γ` types each declaration of `cs` at its type,
@@ -1420,7 +1435,7 @@ theorem structured_cfgWellTypedN {p : Procedure} {body : Statements} {o : Bool}
         obtain ⟨e', rfl⟩ := annBare_init he
         exact (hG _ hc0).2 x ty e' md rfl)⟩, fun c hc => (hG c hc).2⟩
   have htt : GuardOK Γ HasBool.tt := ⟨Expression.Typed_tt, fun x τ h => by
-    simp [HasBool.tt, Core.true, Lambda.LExpr.freeVars] at h⟩
+    simp [HasBool.tt, Core.true, Lambda.LExpr.boolConst] at h⟩
   refine ⟨Γ, ?_⟩
   unfold verifyCFG
   rw [hreqs]

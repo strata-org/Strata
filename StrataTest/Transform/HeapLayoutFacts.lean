@@ -338,7 +338,7 @@ procedure check(h : Heap) { assert [bad]: |Heap..probe|(true); };
     name := "genericProbe", typeArgs := ["a"], inputs := [("x", .ftvar "a")] }
   let singleton : Expr := .quant heapLoc .all "y" (some (.ftvar "a"))
     (Lambda.LExpr.noTrigger heapLoc)
-    (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc "x" (some (.ftvar "a"))))
+    (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc "x" (some (.ftvar "a"))))
   let inspectSyntax := { scalar with
     name := "inspectSyntax", body := none,
     concreteEval := some fun md _ args =>
@@ -349,7 +349,7 @@ procedure check(h : Heap) { assert [bad]: |Heap..probe|(true); };
     (inspectSyntax, some "external evaluator"),
     ({ generic with axioms := [singleton] }, some "polymorphic axioms")]
   for (fn, rejection) in cases do
-    let factory := Lambda.Factory.ofArray #[fn]
+    let factory := Lambda.FactoryG.ofArray #[fn]
     for heap in [true, false] do
       if !heap && (fn.concreteEval.isSome || !fn.axioms.isEmpty) then continue
       let client : List Core.Decl := parsed.decls.filterMap fun d => match d with

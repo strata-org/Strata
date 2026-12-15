@@ -30,7 +30,7 @@ private def report (annotated plain : Program) : IO Unit := do
 
 /-- The expression `x == 1`, with `x` annotated by `ty`. -/
 private def eqOne (ty : Option LMonoTy) : Expression.Expr :=
-  .eq coreLoc (.fvar coreLoc x ty) one
+  .eq coreLoc (.read coreLoc x ty) one
 
 /-- A lambda `λ (b : ty). b` applied to `1`. -/
 private def lam (ty : Option LMonoTy) : Expression.Expr :=
@@ -94,7 +94,7 @@ private def constProg (n : Int) : Program :=
     [ .proc { header := { name := p, typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured
-                [Statement.assert "a" (.eq coreLoc (.fvar coreLoc x none)
+                [Statement.assert "a" (.eq coreLoc (.read coreLoc x none)
                   (.const coreLoc (.intConst n))) #[]] false } #[] ] }
 
 -- A change to a constant is not an annotation change.

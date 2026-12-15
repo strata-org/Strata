@@ -25,8 +25,8 @@ import Strata.Util.ListMapProps
 On a runtime store denoting a semantic store, every value Core's bounded evaluator `evalBounded`
 commits to denotes the value of the reference evaluator `Lambda.LExpr.denoteEval`
 (`BoundedEvalSoundAt`), at every modeled factory whose factory meets the conditions of
-evaluator soundness (`Lambda.Factory.EvalSoundWF`) and whose short-circuit evaluators commute
-with re-annotating free variables (`Lambda.Factory.ShortCircuitAnnotates`): at every modeled
+evaluator soundness (`Lambda.FactoryG.EvalSoundWF`) and whose short-circuit evaluators commute
+with re-annotating free variables (`Lambda.FactoryG.ShortCircuitAnnotates`): at every modeled
 factory over a well-formed factory each of whose functions is a function of `Core.Factory` or a
 user function meeting `UserFuncWF`, which `userFuncChecked` decides for monomorphic user
 functions; in particular at every modeled factory over `Core.Factory`.
@@ -73,13 +73,13 @@ private theorem opsConsistent_of_opsInstantiated {F : Lambda.Factory CoreLParams
     intro h
     simp only [opsInstantiated, Bool.and_eq_true] at h
     exact ⟨ih1 h.1, ih2 h.2⟩
-  | const | bvar | fvar => intro _; trivial
+  | const | bvar | read => intro _; trivial
 
 /-- Re-annotating free variables leaves `opsInstantiated` unchanged. -/
 private theorem opsInstantiated_annotateFvars (F : Lambda.Factory CoreLParams)
     (A : CoreIdent → Option LMonoTy) (e : Expression.Expr) :
     opsInstantiated F (e.annotateFvars A) = opsInstantiated F e := by
-  induction e <;> simp_all [opsInstantiated, LExpr.annotateFvars]
+  induction e <;> simp_all [opsInstantiated]
 
 /-- The type map listing the variables `xs` with the types `f` gives them finds `f x` at every
     `x ∈ xs`. -/
@@ -97,41 +97,53 @@ private theorem fvars_annotated_by_annotate (A : CoreIdent → Option LMonoTy)
       fvars_annotated_by tyMap (e.annotateFvars A) := by
   intro e
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro h
-    obtain ⟨t, hA, hf⟩ := h x (by simp [LExpr.LExpr.getVars])
-    simp only [LExpr.annotateFvars, hA, fvars_annotated_by]
+    obtain ⟨t, hA, hf⟩ := h x (by simp)
+    simp only [LExpr.annotateFvars_read_identifier, hA, fvars_annotated_by]
     intro t' ht'
     rw [hf] at ht'
     exact Option.some.inj ht'
-  | const | op | bvar => intro _; trivial
-  | abs _ _ _ _ ih => exact fun h => ih h
+  | const | op | bvar =>
+    intro _
+    first
+      | (rw [LExpr.annotateFvars_const]; trivial)
+      | (rw [LExpr.annotateFvars_op]; trivial)
+      | (rw [LExpr.annotateFvars_bvar]; trivial)
+  | abs _ _ _ _ ih =>
+    intro h
+    rw [LExpr.annotateFvars_abs]
+    exact ih fun x hx => h x (by simpa [LExpr.LExpr.getVars] using hx)
   | app _ _ _ ih1 ih2 =>
     intro h
-    exact ⟨ih1 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx]),
-      ih2 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx])⟩
+    rw [LExpr.annotateFvars_app]
+    exact ⟨ih1 fun x hx => h x (by simp [hx]),
+      ih2 fun x hx => h x (by simp [hx])⟩
   | ite _ _ _ _ ih1 ih2 ih3 =>
     intro h
-    exact ⟨ih1 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx]),
-      ih2 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx]),
-      ih3 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx])⟩
+    rw [LExpr.annotateFvars_ite]
+    exact ⟨ih1 fun x hx => h x (by simp [hx]),
+      ih2 fun x hx => h x (by simp [hx]),
+      ih3 fun x hx => h x (by simp [hx])⟩
   | eq _ _ _ ih1 ih2 =>
     intro h
-    exact ⟨ih1 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx]),
-      ih2 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx])⟩
+    rw [LExpr.annotateFvars_eq]
+    exact ⟨ih1 fun x hx => h x (by simp [hx]),
+      ih2 fun x hx => h x (by simp [hx])⟩
   | quant _ _ _ _ _ _ ih1 ih2 =>
     intro h
-    exact ⟨ih1 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx]),
-      ih2 fun x hx => h x (by simp [LExpr.LExpr.getVars, hx])⟩
+    rw [LExpr.annotateFvars_quant]
+    exact ⟨ih1 fun x hx => h x (by simp [hx]),
+      ih2 fun x hx => h x (by simp [hx])⟩
 
 /-- An expression without free variables is annotated by every type map. -/
 private theorem fvars_annotated_by_of_getVars_nil (tyMap : Map CoreIdent LMonoTy) :
     ∀ (e : Expression.Expr), LExpr.LExpr.getVars e = [] → fvars_annotated_by tyMap e := by
   intro e
   induction e with
-  | fvar => intro h; simp [LExpr.LExpr.getVars] at h
+  | read => intro h; simp at h
   | const | op | bvar => intro _; trivial
-  | abs _ _ _ _ ih => exact fun h => ih h
+  | abs _ _ _ _ ih => exact fun h => ih (by simpa [LExpr.LExpr.getVars] using h)
   | app _ _ _ ih1 ih2 =>
     intro h
     simp only [LExpr.LExpr.getVars, List.append_eq_nil_iff] at h
@@ -152,7 +164,7 @@ private theorem fvars_annotated_by_of_getVars_nil (tyMap : Map CoreIdent LMonoTy
 /-- Annotating no free variable leaves an expression unchanged. -/
 private theorem annotateFvars_none (e : Expression.Expr) :
     e.annotateFvars (fun _ => none) = e := by
-  induction e <;> simp_all [LExpr.annotateFvars]
+  induction e <;> simp_all
 
 /-- Equal expressions without free variables have equal denotations under any two free-variable
     valuations. -/
@@ -167,16 +179,16 @@ private theorem denote_closed_eq {tc : TyConstrInterp} {op : OpInterp tc}
   simp [LExpr.closed, hc]
 
 /-- **Core's bounded evaluator is sound** at a modeled factory `F` whose factory meets the
-    conditions of evaluator soundness (`Lambda.Factory.EvalSoundWF`) and whose short-circuit
+    conditions of evaluator soundness (`Lambda.FactoryG.EvalSoundWF`) and whose short-circuit
     evaluators commute with re-annotating free variables: on a runtime store denoting a semantic
     store `σ`, every value `evalBounded` commits to denotes the value `denoteEval` gives the
     expression on `σ`. -/
 theorem boundedEvalSoundAt_of_evalSoundWF (F : Expression.Factory)
-    (hF : Lambda.Factory.EvalSoundWF F.factory)
-    (hSC : Lambda.Factory.ShortCircuitAnnotates F.factory) :
+    (hF : Lambda.FactoryG.EvalSoundWF F.factory)
+    (hSC : Lambda.FactoryG.ShortCircuitAnnotates F.factory) :
     BoundedEvalSoundAt Expression F := by
   intro n σr σ e r hS hev
-  have hFS : Factory.EvalSoundWFS F.factory := hF
+  have hFS : FactoryG.EvalSoundWFS F.factory := hF
   have hWF : FactoryWF F.factory := hFS.wf.choose_spec.factoryWF
   have hIdent : ∀ a b : CoreLParams.Identifier, a.name = b.name → a = b :=
     fun ⟨_, _⟩ ⟨_, _⟩ h => by cases h; rfl
@@ -248,7 +260,7 @@ theorem boundedEvalSoundAt_of_evalSoundWF (F : Expression.Factory)
       annotateFvars_none v
     have hτ_eq : τv = ty := HasTypeA_unique hτv (by rw [hann]; exact hty)
     subst hτ_eq
-    simp only [ValStore.fvarVal, hw, Option.bind_some, LExpr.denoteEvalResult]
+    simp only [LExpr.denoteEvalResult_core (T := CoreLParams), ValStore.fvarVal, hw, Option.bind_some]
     rw [SemValue.read_self ⟨F.model.tcInterp, _, _⟩, Option.getD_some]
     exact (denote_closed_eq hann (hσ'closed x v h) hty hτv).symm
   have h₁ : LExpr.HasTypeA [] (e.annotateFvars A) τ := LExpr.typeCheck_to_HasTypeA hτ
@@ -275,20 +287,20 @@ theorem boundedEvalSoundAt_of_evalSoundWF (F : Expression.Factory)
     have h₂' : LExpr.HasTypeA [] r τ := hr ▸ h₂
     refine (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).2
       ⟨fun x hx => by simp [hrc] at hx, τ, by rw [hann]; exact h₂', hgr, ?_⟩
-    simp only [LExpr.denoteEvalResult]
+    simp only [LExpr.denoteEvalResult_core (T := CoreLParams)]
     congr 1
     rw [hdeq]
     exact (denote_closed_eq (hann.trans hr.symm) (hr.symm ▸ hrc) h₂ _).symm
 
 /-- The conditions on a Core factory under which Core's bounded evaluator is sound at every model
     of it (`boundedEvalSoundAt_of_evalFactoryWF`): the factory meets the conditions of evaluator
-    soundness (`Lambda.Factory.EvalSoundWF`: it and a type factory are well formed, and function
+    soundness (`Lambda.FactoryG.EvalSoundWF`: it and a type factory are well formed, and function
     bodies, at the type substitutions inlining uses and once inlined, and concrete evaluators
     preserve typing, operator annotations and free-variable annotations), and its short-circuit
     evaluators commute with re-annotating free variables
-    (`Lambda.Factory.ShortCircuitAnnotates`). -/
+    (`Lambda.FactoryG.ShortCircuitAnnotates`). -/
 @[expose] def EvalFactoryWF (f : Lambda.Factory CoreLParams) : Prop :=
-  Lambda.Factory.EvalSoundWF f ∧ Lambda.Factory.ShortCircuitAnnotates f
+  Lambda.FactoryG.EvalSoundWF f ∧ Lambda.FactoryG.ShortCircuitAnnotates f
 
 /-- `Core.Factory` meets `EvalFactoryWF`. -/
 theorem evalFactoryWF_coreFactory : EvalFactoryWF Core.Factory :=
@@ -310,8 +322,8 @@ theorem boundedEvalSoundAt_coreFactory (F : Expression.Factory) (hF : F.factory 
 /-- Whether every free variable of `e` is annotated, with the type `tyMap` gives it when `tyMap`
     gives it one (the decided form of `Lambda.fvars_annotated_by`). -/
 @[expose] def fvarsAnnotatedBy (tyMap : Map CoreIdent LMonoTy) : Expression.Expr → Bool
-  | .fvar _ x (some ty) => (Map.find? tyMap x).all fun ty' => decide (ty = ty')
-  | .fvar _ _ none => false
+  | .read _ x (some ty) => (Map.find? tyMap x).all fun ty' => decide (ty = ty')
+  | .read _ _ none => false
   | .app _ f a => fvarsAnnotatedBy tyMap f && fvarsAnnotatedBy tyMap a
   | .abs _ _ _ body => fvarsAnnotatedBy tyMap body
   | .ite _ c t f => fvarsAnnotatedBy tyMap c && fvarsAnnotatedBy tyMap t && fvarsAnnotatedBy tyMap f
@@ -324,7 +336,7 @@ private theorem fvars_annotated_by_of_fvarsAnnotatedBy (tyMap : Map CoreIdent LM
     ∀ {e : Expression.Expr}, fvarsAnnotatedBy tyMap e = true → fvars_annotated_by tyMap e := by
   intro e
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro h
     cases ty with
     | none => simp [fvarsAnnotatedBy] at h
@@ -376,7 +388,7 @@ theorem userFuncWF_of_userFuncChecked {F : Lambda.Factory CoreLParams}
   obtain ⟨⟨hty, hann⟩, hops⟩ := hb
   refine ⟨LExpr.typeCheck_to_HasTypeA hty, fvars_annotated_by_of_fvarsAnnotatedBy _ hann,
     fun callee args S hS => ?_⟩
-  simp only [LFunc.computeTypeSubst, hta, List.isEmpty_nil, ↓reduceIte,
+  simp only [LFuncG.computeTypeSubst, hta, List.isEmpty_nil, ↓reduceIte,
     Option.some.injEq] at hS
   subst hS
   simp only [LExpr.applyTypeSubst, Subst.hasEmptyScopes_empty, ↓reduceIte]

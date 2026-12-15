@@ -86,8 +86,10 @@ variable [Hashable P.Ident]
 
 /-- Insert the identifiers of a kept command (`Stmt.idents` of the command). -/
 @[expose] def insertCmd (h : Std.HashSet P.Ident) : CmdExt P → Std.HashSet P.Ident
-  | .cmd (.init x _ (.det e) _) | .cmd (.set x (.det e) _) => insertFV (h.insert x) e
-  | .cmd (.init x _ .nondet _) | .cmd (.set x .nondet _) => h.insert x
+  | .cmd (.init x _ (.det e) _) => insertFV (h.insert x) e
+  | .cmd (.set loc (.det e) _) => insertFV ((P.locUses loc).foldl (fun h x => h.insert x) h) e
+  | .cmd (.init x _ .nondet _) => h.insert x
+  | .cmd (.set loc .nondet _) => (P.locUses loc).foldl (fun h x => h.insert x) h
   | .cmd (.assume _ e _) | .cmd (.assert _ e _) | .cmd (.cover _ e _) => insertFV h e
   | .call _ _ args _ => args.foldl insertCallArg h
 

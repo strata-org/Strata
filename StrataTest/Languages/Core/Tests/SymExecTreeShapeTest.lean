@@ -267,7 +267,7 @@ private def twoRoots : Array Node :=
 -- not define, and accepts it once the point defines the name.
 /-- The defined name `d`. -/
 private def dVar : Expression.Expr :=
-  .fvar (ExprSourceLoc.synthesized "test") ⟨"d", ()⟩ (some .int)
+  .read (ExprSourceLoc.synthesized "test") ⟨"d", ()⟩ (some .int)
 /-- A definition of `d`. -/
 private def dDef : Def :=
   { sym := dVar, value := .intConst (ExprSourceLoc.synthesized "test") 1, idx := 0 }

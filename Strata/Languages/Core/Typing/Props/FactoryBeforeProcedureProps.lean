@@ -43,7 +43,7 @@ functions of a base factory (Core's built-ins by default), the functions the pro
 before the procedure, and the functions generated for the datatypes it declares before the
 procedure. When the program is well typed
 (`ProgramWellTyped`), every one of them meets the conditions of reading a model through a
-substitution of sorts for opaque types (`Lambda.Factory.SubstOpaqueOK`) that do not mention the
+substitution of sorts for opaque types (`Lambda.FactoryG.SubstOpaqueOK`) that do not mention the
 substitution:
 
 * `factoryBeforeProcedure_constr`: a constructor returns its datatype applied to its type
@@ -232,7 +232,7 @@ theorem coreFactory_notConstr : ∀ f ∈ Core.Factory.toArray, f.isConstr = fal
 theorem coreFactory_axioms_hasTypeA :
     ∀ f ∈ Core.Factory.toArray, ∀ ax ∈ f.axioms, ax.HasTypeA [] .bool := by
   intro f hf ax hax
-  obtain ⟨hmem, heq⟩ := Lambda.Factory.mem_name_eq_getElem hf rfl
+  obtain ⟨hmem, heq⟩ := Lambda.FactoryG.mem_name_eq_getElem hf rfl
   exact Core.factory_axioms_wellTyped _ hmem ax (by rw [heq]; exact hax)
 
 /-- **`Core.Factory` is a `BuiltinLikeFactory`**: none of its functions has a body, their axioms
@@ -346,7 +346,7 @@ theorem factoryBeforeProcedure_eval (hW : ProgramWellTyped C ts p)
 /-! ## Reading a model through a substitution -/
 
 /-- **The factory visible at a procedure meets the premises of reading a model through `σ`**
-    (`Lambda.Factory.SubstOpaqueOK`), for a program well typed in empty variable scopes, in a
+    (`Lambda.FactoryG.SubstOpaqueOK`), for a program well typed in empty variable scopes, in a
     context registering `arrow`, when `σ` maps no type name that the factory's signatures,
     bodies and axioms mention: every name they mention satisfies `q`, and `σ` maps no name
     satisfying `q`. The typing gives the facts that do not mention `σ`

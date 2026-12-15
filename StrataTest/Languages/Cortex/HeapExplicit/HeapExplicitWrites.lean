@@ -25,7 +25,7 @@ open Imperative Lambda Cortex
 meta def describe : IRCmd → String
   | .cmd (.init x _ .nondet _) => s!"init {x.name} := *"
   | .cmd (.init x _ (.det _) _) => s!"init {x.name}"
-  | .cmd (.set x _ _) => s!"set {x.name}"
+  | .cmd (.set x _ _) => s!"set {x.identOf.name}"
   | .cmd (.assert l _ _) => s!"assert {l}"
   | .cmd (.assume l _ _) => s!"assume {l}"
   | _ => "other"

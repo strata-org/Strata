@@ -47,9 +47,9 @@ theorem addMutualBlock_mem_functions {C C' : LContext CoreLParams}
     (hn : n ∈ C.functions ∨ n ∈ MutualDatatype.generatedFuncNames block) :
     n ∈ C'.functions := by
   obtain ⟨fgen, hfgen, hlist⟩ := LContext.addMutualBlock_functions_toList h
-  rw [Factory.mem_iff_mem_names]
+  rw [FactoryG.mem_iff_mem_names]
   rcases hn with hold | hnew
-  · rw [Factory.mem_iff_mem_names] at hold
+  · rw [FactoryG.mem_iff_mem_names] at hold
     obtain ⟨g, hg, hgn⟩ := Array.mem_map.mp hold
     refine Array.mem_map.mpr ⟨g, ?_, hgn⟩
     rw [Array.mem_def, hlist]

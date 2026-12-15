@@ -60,21 +60,21 @@ theorem fnOK_of_core {C : LContext CoreLParams} {f : LFunc CoreLParams} (hb : f.
 /-- Without caller functions, totalizing Core's factory keeps it. -/
 private theorem totalizeFactory_core :
     Core.SeqTotalize.totalizeFactory Core.Factory = Core.Factory :=
-  Factory.map_eq_self _ _ _ fun f hf => by
+  Lambda.FactoryG.map_eq_self _ _ _ fun f hf => by
     have hn : f.name.name ∈ Core.Factory :=
-      Factory.getElem?_some_implies_mem (Factory.getElem?_of_mem_toArray _ _ hf)
+      Lambda.FactoryG.getElem?_some_implies_mem (Lambda.FactoryG.getElem?_of_mem_toArray _ _ hf)
     simp only [hn, ↓reduceIte]
 
 /-- A function a factory finds under a name belongs to its array. -/
 private theorem mem_toArray_of_getElem? {F : Lambda.Factory CoreLParams} {n : String}
     {f : LFunc CoreLParams} (h : F[n]? = some f) : f ∈ F.toArray :=
-  Array.mem_def.2 (List.mem_of_find?_eq_some ((Factory.getElem?_eq_find? F n).symm.trans h))
+  Array.mem_def.2 (List.mem_of_find?_eq_some ((Lambda.FactoryG.getElem?_eq_find? F n).symm.trans h))
 
 /-- **Every function of the state's factory is `FnOK` in every context** when, without caller
     functions, the state's factory from monomorphization on holds only what Core's factory
     gives (`StartFactoryBounded`). -/
 theorem stateFn_fnOK {s : Transform.CoreTransformState}
-    (hB : StartFactoryBounded Lambda.Factory.default Bool.true Bool.true s)
+    (hB : StartFactoryBounded Lambda.FactoryG.default Bool.true Bool.true s)
     (C : LContext CoreLParams) {n : String} {f : LFunc CoreLParams}
     (hf : s.factory[n]? = some f) : FnOK C f := by
   obtain ⟨F₀, hF₀, hb⟩ := hB

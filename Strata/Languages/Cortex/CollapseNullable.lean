@@ -90,12 +90,7 @@ def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → 
     globalInit := Γ.globalInit.map (mapBaseCmd g id)
     constrained := Γ.constrained.map fun (c : ConstrainedDecl) =>
       { c with constraint := g c.constraint }
-    functions := Γ.functions.map fun (f : LFunc Core.CoreLParams) =>
-      { f with body := f.body.map g, axioms := f.axioms.map g,
-               preconditions := f.preconditions.map
-                 fun (pre : Strata.DL.Util.FuncPrecondition Expr Core.CoreLParams.Metadata) =>
-                   { pre with expr := g pre.expr },
-               measure := f.measure.map g }
+    functions := Γ.functions.map (mapFunctionExprs (viaLoc g))
     procedures := Γ.procedures.map fun (pr : Procedure) =>
       { pr with
         requires := pr.requires.map fun (pre : Precondition) => { pre with cond := g pre.cond }

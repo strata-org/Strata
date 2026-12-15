@@ -25,6 +25,9 @@ import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
 
 /-! # ValuationToRunDrive, continued from `ValuationToRunDriveA`
 
@@ -269,7 +272,7 @@ private theorem drive_walk
         ∧ RWellFormedStore σRun factory := by
   have hfv : ∀ {e : Expression.Expr} {y}, y ∈ HasFvars.getFvars e →
       y ∈ (Lambda.LExpr.freeVars e).unzip.fst := by
-    simp [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents]
+    simp [HasFvars.getFvars, Core.getVars_core_eq]
   have hprepend : ∀ pc e y, y ∈ allVarNames (RevPathConditions.prepend pc e).consume ↔
       y ∈ allEntry e ∨ y ∈ allVarNames pc.consume := fun pc e y => by
     rw [show (pc.prepend e).consume = _ from consume_foldl_prepend [e] pc]
@@ -463,7 +466,7 @@ private theorem driveRecordsResolved_holds_strong
   refine ⟨σRun, pre, by rwa [runCoreInterp_eq],
     fun hassm => hfeas (assumesHold_of_assumptionsHold _ _ _ _ hassm) (pathFeasible_nil _), hwfRun,
     storeAgreesThreaded_pointwise _ _ _ hagreeRun (fun x hx => ?_) hdefRun⟩
-  simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map, Prod.exists,
+  simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map, Prod.exists,
     exists_and_right, exists_eq_right] at hx
   obtain ⟨_, hfvMem⟩ := hx
   exact extendWithVarDecls'_foldlM_domain_mono _ _ _ _ _ _ hthread
@@ -624,7 +627,7 @@ theorem reconstructAssertionFromCexValuationW_valid_of_cex
     (obligation : ProofObligation Expression)
     (link : ObligationExtraction.ExtractBackLink) (defaultFuel work : Nat)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (cex : CexValuation) (hcexb : CexValuationValid factory obligation cex)
     (H_modelBinds : ∀ fb, cex.fuel = some fb → ModelBinds link obligation factory cex.valuation)
     (H_scoped : ∀ fb env oracle, cex.fuel = some fb →
@@ -686,7 +689,7 @@ theorem reconstructAssertionFromCexValuationW_satisfies_valid_full
     (obligation : ProofObligation Expression)
     (link : ObligationExtraction.ExtractBackLink) (defaultFuel work : Nat)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (H_modelBinds : ∀ (cex : CexValuation) fb, cex.fuel = some fb →
       CexValuationValid factory obligation cex →
       ModelBinds link obligation factory cex.valuation)

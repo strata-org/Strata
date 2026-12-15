@@ -225,41 +225,75 @@ private theorem arrayProcs_body {Γ : UnorderedProgram} {q : Procedure} (hq : q 
 
 /-! ## The variables a lowered body reads -/
 
-/-- The free variables of an application are those of the function and of the arguments. -/
-theorem mkApp_freeVars : ∀ (es : List Expr) (g : Expr),
-    (mkApp g es).freeVars = g.freeVars ++ es.flatMap LExpr.freeVars
+/-- The variables the erasure of an application reads are those of the function and of the
+arguments. -/
+theorem mkApp_hfvs : ∀ (es : List Expr) (g : Expr),
+    LocExpr.hfvs (mkApp g es) = LocExpr.hfvs g ++ es.flatMap LocExpr.hfvs
   | [], g => by simp [mkApp]
   | e :: es, g => by
-    have hq2 := mkApp_freeVars es (.app Core.coreLoc g e)
+    have hq2 := mkApp_hfvs es (.app Core.coreLoc g e)
     simp only [mkApp, List.foldl_cons] at hq2 ⊢
-    rw [hq2]; simp [LExpr.freeVars]
+    rw [hq2]; simp [LocExpr.hfvs]
+
+/-- The predicate of a constrained type of the relation (`semConstrained`) on `e`, the constraints
+of `Γ` closed, reads only what `e` reads and `$heap`. -/
+theorem semPred_hfvs {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n : String}
+    {e p : Expr} {b : Bool} (h : pred (semConstrained Γ) n e b = some p) :
+    ∀ x ∈ LocExpr.hfvs p, x ∈ LocExpr.hfvs e ∨ x = ident heapVar := by
+  intro x hx
+  have hheap : x = heapIdent → x = ident heapVar := fun h =>
+    h.trans (by simp [heapIdent, ident, heapVar, readHeapVar])
+  obtain ⟨a, ha, hxa⟩ := conjoin_hfvs _ h x hx
+  obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+  obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
+  simp only at hae
+  subst hae
+  rcases substFvars_hfvs' _ _ x hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+    have hcl : x ∈ LocExpr.hfvs c₀.constraint → x.name = c₀.binder.name := (hclosed c₀ hc₀).1 x
+    rcases hl with hl | hl
+    · exact .inr (hheap hl)
+    split at hm
+    · rename_i hk
+      rcases hfvs_classAlloc _ _ _ _ hm with h | h | h
+      · simp [hk, List.lookup, hcl h] at hl
+      · exact .inr h
+      · simp [hk, List.lookup, h] at hl
+    · rename_i hk
+      simp [hk, List.lookup, hcl hm] at hl
+  · simp only [List.mem_singleton] at hq
+    subst hq
+    exact .inl hx'
 
 /-- The variables a command reads or updates, as `Body.used` collects them. -/
 @[expose] def cmdReads (c : IRCmd) : List Core.Expression.Ident :=
-  c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c.updated
+  c.usedVars ++ c.updated
 
-/-- A variable of an expression is a name of its free variables. -/
-theorem mem_getFvars {e : Expr} {z : Core.Expression.Ident} :
-    z ∈ HasFvars.getFvars (P := Core.Expression) e ↔ ∃ ty, (z, ty) ∈ e.freeVars := by
-  simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-  exact ⟨fun ⟨⟨a, t⟩, h, he⟩ => ⟨t, he ▸ h⟩, fun ⟨t, h⟩ => ⟨(z, t), h, rfl⟩⟩
+/-- The variables the erasure of an application reads are those of the function and of the
+arguments. -/
+theorem lmkApp_hfvs (m : Core.ExpressionMetadata) : ∀ (es : List Expr) (g : Expr),
+    LocExpr.hfvs (LExpr.mkApp m g es) = LocExpr.hfvs g ++ es.flatMap LocExpr.hfvs
+  | [], g => by simp [LExpr.mkApp]
+  | e :: es, g => by simp [LExpr.mkApp, lmkApp_hfvs m es, LocExpr.hfvs]
 
-/-- The free variables of an API call are those of its arguments. -/
-theorem apiCall_fv {n : String} {args : List LMonoTy} {res : LMonoTy} {es : List Expr} :
-    (apiCall n args res es).freeVars = es.flatMap LExpr.freeVars := by
-  simp [apiCall, mkApp_freeVars, LExpr.freeVars]
+/-- The variables the erasure of an API call reads are those of its arguments. -/
+theorem apiCall_hfvs {n : String} {args : List LMonoTy} {res : LMonoTy} {es : List Expr} :
+    LocExpr.hfvs (apiCall n args res es) = es.flatMap LocExpr.hfvs := by
+  simp [apiCall, lmkApp_hfvs, LocExpr.hfvs]
 
-/-- The free variables of the safety fact of `e` in `h` are those of `h` and of `e`. -/
-theorem safeT_fv {t : LMonoTy} {h e : Expr} {p} :
-    p ∈ (safeT t h e).freeVars ↔ p ∈ h.freeVars ∨ p ∈ e.freeVars := by
-  unfold safeT
-  split
-  · simp only [orT, WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr, isNullT, allocatedT,
-      nullableValueT, mkApp_freeVars, LExpr.freeVars, List.flatMap_cons, apiCall_fv,
-      List.flatMap_nil, List.append_nil, List.nil_append, List.mem_append, or_iff_right_iff_imp]
-    exact fun hp => .inr hp
-  · simp only [allocatedT, apiCall_fv, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-      List.mem_append]
+/-- The operators of `and` and `or` read no variable. -/
+private theorem hfvs_andOrOp :
+    LocExpr.hfvs ((Lambda.boolAndFunc (T := Core.CoreLParams)).opExprL (L := Location)) = [] ∧
+      LocExpr.hfvs ((Lambda.boolOrFunc (T := Core.CoreLParams)).opExprL (L := Location)) = [] :=
+  ⟨rfl, rfl⟩
+
+/-- The variables the erasure of the safety fact of `e` in `h` reads are those of `h` and of
+`e`. -/
+theorem safeT_hfvs {t : LMonoTy} {h e : Expr} {z : Core.Expression.Ident}
+    (hz : z ∈ LocExpr.hfvs (safeT t h e)) : z ∈ LocExpr.hfvs h ∨ z ∈ LocExpr.hfvs e := by
+  unfold safeT at hz
+  split at hz <;> simp [orT, isNullT, allocatedT, nullableValueT, lmkApp_hfvs, apiCall_hfvs,
+    hfvs_andOrOp.2] at hz <;> grind
 
 /-- The value a list of initializers gives a field is one of its values. -/
 private theorem lookup_mem_snd {a : FieldRef} {b : Expr} :
@@ -272,23 +306,23 @@ private theorem lookup_mem_snd {a : FieldRef} {b : Expr} :
       exact .head _
     · exact .tail _ (lookup_mem_snd h)
 
-/-- The reads of a command satisfy `P` when the free variables of its expressions and the
-variables it updates do. -/
+/-- The reads of a command satisfy `P` when the variables the erasures of its expressions read
+and the variables it updates do. -/
 private theorem reads_of {y : IRCmd} {P : Core.Expression.Ident → Prop}
-    (he : ∀ e ∈ y.exprs, ∀ p ∈ e.freeVars, P p.1) (hu : ∀ z ∈ y.updated, P z) :
+    (he : ∀ e ∈ y.exprs, ∀ z ∈ LocExpr.hfvs e, P z) (hu : ∀ z ∈ y.updated, P z) :
     ∀ z ∈ cmdReads y, P z := by
   intro z hz
   rcases List.mem_append.mp hz with hz | hz
-  · obtain ⟨e, he', hz⟩ := List.mem_flatMap.mp hz
-    obtain ⟨ty, h⟩ := mem_getFvars.mp hz
-    exact he e he' _ h
+  · unfold IRCmd.usedVars at hz
+    split at hz <;> obtain ⟨e, he', hz⟩ := List.mem_flatMap.mp hz
+    all_goals first | exact he e he' z hz | exact he e he' z (LocExpr.fvs_sub_hfvs e z hz)
   · exact hu z hz
 
 /-- The checks of the constraint of `e` read what `e` reads and `$heap`, its constraints
 closed. -/
 private theorem checkOf_reads {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {a : Bool}
     {n : String} {e : Expr} {md : MD} {P : Core.Expression.Ident → Prop}
-    (he : ∀ p ∈ e.freeVars, P p.1) (hh : P (ident heapVar)) :
+    (he : ∀ z ∈ LocExpr.hfvs e, P z) (hh : P (ident heapVar)) :
     ∀ y ∈ (checkOf Γ a n e md).map IRCmd.cmd, ∀ z ∈ cmdReads y, P z := by
   intro y hy
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hy
@@ -296,16 +330,16 @@ private theorem checkOf_reads {Γ : UnorderedProgram} (hclosed : ConstraintsClos
   split at hc
   · cases hc
   · rename_i q hq
-    have hq' : ∀ p ∈ q.freeVars, P p.1 := fun p hp =>
-      (semPred_freeVars hclosed hq p hp).elim (he p) fun h => by rw [h]; exact hh
+    have hq' : ∀ z ∈ LocExpr.hfvs q, P z := fun z hz =>
+      (semPred_hfvs hclosed hq z hz).elim (he z) fun h => h ▸ hh
     split at hc <;> obtain rfl := List.mem_singleton.mp hc <;>
       exact reads_of (by simpa [IRCmd.exprs] using hq') (by simp [IRCmd.updated])
 
 /-- The safety fact of `e` in `h` reads what `h` and `e` read. -/
 private theorem safe_reads {t : LMonoTy} {h e : Expr} {P : Core.Expression.Ident → Prop}
-    (hh : ∀ p ∈ h.freeVars, P p.1) (he : ∀ p ∈ e.freeVars, P p.1) :
-    ∀ p ∈ (safeT t h e).freeVars, P p.1 :=
-  fun p hp => (safeT_fv.mp hp).elim (hh p) (he p)
+    (hh : ∀ z ∈ LocExpr.hfvs h, P z) (he : ∀ z ∈ LocExpr.hfvs e, P z) :
+    ∀ z ∈ LocExpr.hfvs (safeT t h e), P z :=
+  fun z hz => (safeT_hfvs hz).elim (hh z) (he z)
 
 set_option hygiene false in
 /-- Closes the goals that a variable of an expression or command the lowering builds satisfies
@@ -313,11 +347,11 @@ set_option hygiene false in
 local macro "fv_close" : tactic => `(tactic| (
   try simp only [readT, writeT, elemAtT, elemPutT, selectT, updateT, lengthT, inBoundsT, andT,
     intLeT, intLtT, intLitT, trueT, closedT, nonNegT, elemsField, fieldConst, tagConst, arrayTagT,
-    apiCall_fv, mkApp_freeVars, mkFvar, LExpr.freeVars, List.flatMap_cons, List.flatMap_nil,
-    List.append_nil, List.nil_append, List.mem_append, or_imp, forall_and, WFLFunc.opExpr,
-    LFunc.opExpr, LFuncDefined.opExpr, List.mem_cons, List.not_mem_nil, or_false,
+    apiCall_hfvs, mkApp_hfvs, lmkApp_hfvs, mkFvar, LocExpr.hfvs, Location.hfvs, List.flatMap_cons,
+    List.flatMap_nil, List.append_nil, List.nil_append, List.mem_append, or_imp, forall_and,
+    hfvs_andOrOp.1, hfvs_andOrOp.2, List.mem_cons, List.not_mem_nil, or_false,
     forall_eq_or_imp, forall_eq, false_implies, implies_true, and_true, true_and, IRCmd.exprs,
-    IRCmd.updated, setTo]
+    IRCmd.updated, setTo, Location.exprs, Location.assigned]
   all_goals (repeat' apply And.intro)
   all_goals first
     | exact hPh
@@ -332,12 +366,12 @@ local macro "fv_close" : tactic => `(tactic| (
 reads of the lowering satisfy every `P` that these satisfy. -/
 private theorem lowered_reads_of {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
     {rv : List (String × LMonoTy)} {c₀ : IRCmd} {l : List IRCmd} (h : lowerCmd Γ rv c₀ = .ok l)
-    {P : Core.Expression.Ident → Prop} (hP0 : ∀ e ∈ c₀.exprs, ∀ p ∈ e.freeVars, P p.1)
+    {P : Core.Expression.Ident → Prop} (hP0 : ∀ e ∈ c₀.exprs, ∀ z ∈ LocExpr.hfvs e, P z)
     (hPu : ∀ z ∈ c₀.updated, P z) (hPd : ∀ z ∈ c₀.declared, P z) (hPh : P (ident heapVar))
     (hPt : ∀ q ∈ temps Γ c₀, P (ident q.1)) :
     ∀ y ∈ l, ∀ z ∈ cmdReads y, P z := by
   intro y hy
-  rcases lower_shape h with ⟨b, rfl, rfl⟩ | ⟨x, o, r, md, d, rfl, -, rfl⟩ |
+  rcases lower_shape h with ⟨b, rfl, rfl⟩ | ⟨x, m, o, r, ty, md, d, rfl, -, rfl⟩ |
     ⟨o, r, e, md, d, rfl, -, rfl⟩ | ⟨x, k, inits, md, tl, rfl, -⟩ | ⟨x, a, i, m, md, rfl, rfl⟩ |
     ⟨a, i, v, m, md, rfl, rfl⟩ | ⟨x, a, md, rfl, rfl⟩ | ⟨x, m, n, md, rfl, rfl⟩ | ⟨rfl, -⟩
   · rcases List.mem_cons.mp hy with rfl | hy
@@ -358,25 +392,20 @@ private theorem lowered_reads_of {Γ : UnorderedProgram} (hclosed : ConstraintsC
             · exact hx _ x md' (hPd x (by simp [IRCmd.declared])) (List.mem_singleton.mp hy)
           · cases hy
       | set x e md' =>
-        cases e <;> simp only [nondetAssume] at hy
+        cases x <;> cases e <;> simp only [nondetAssume, List.not_mem_nil] at hy
+        split at hy
+        · exact hx _ _ md' (hPu _ (by simp [IRCmd.updated, Location.assigned]))
+            (List.mem_singleton.mp hy)
         · cases hy
-        · split at hy
-          · exact hx _ x md' (hPu x (by simp [IRCmd.updated])) (List.mem_singleton.mp hy)
-          · cases hy
       | _ => simp only [nondetAssume] at hy; cases hy
   · -- a field read
-    simp only [readFieldCmds, List.mem_append, List.mem_singleton] at hy
-    rcases hy with hy | rfl
-    · split at hy <;> simp only [List.mem_singleton, List.not_mem_nil] at hy
-      subst hy
-      refine reads_of ?_ (by simp [IRCmd.updated])
-      simp only [IRCmd.exprs, List.mem_singleton, forall_eq, readSafeT]
-      exact safe_reads (by fv_close) (by fv_close)
-    · exact reads_of (by fv_close) (by fv_close)
+    obtain rfl := List.mem_singleton.mp hy
+    exact reads_of (fun e he => hP0 e (by simpa [IRCmd.exprs, Location.exprs] using he))
+      (fun z hz => hPu z (by simpa [IRCmd.updated, Location.assigned] using hz))
   · -- a field write
     simp only [writeCmds, writeSet, List.mem_append, List.mem_singleton] at hy
     rcases hy with hy | rfl
-    · exact checkOf_reads hclosed (hP0 e (by simp [IRCmd.exprs])) hPh y hy
+    · exact checkOf_reads hclosed (hP0 e (by simp [IRCmd.exprs, Location.exprs])) hPh y hy
     · exact reads_of (by fv_close) (by fv_close)
   · -- an allocation
     obtain ⟨wss, hw, rfl⟩ := lowerCmd_new h
@@ -432,8 +461,9 @@ theorem lowered_reads {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
     ∀ y ∈ l, ∀ z ∈ cmdReads y, z ∈ cmdReads c₀ ∨ z ∈ c₀.declared ∨ z = ident heapVar ∨
       ∃ q ∈ temps Γ c₀, z = ident q.1 :=
   lowered_reads_of hclosed h
-    (fun e he p hp => .inl (List.mem_append_left _ (List.mem_flatMap.mpr
-      ⟨e, he, mem_getFvars.mpr ⟨p.2, hp⟩⟩)))
+    (fun e he z hz => (LocExpr.hfvs_sub e z hz).elim
+      (fun h => .inl (List.mem_append_left _ (IRCmd.fvs_mem_usedVars he h)))
+      fun h => .inr (.inr (.inl h)))
     (fun _ hz => .inl (List.mem_append_right _ hz)) (fun _ hz => .inr (.inl hz))
     (.inr (.inr (.inl rfl))) fun q hq => .inr (.inr (.inr ⟨q, hq, rfl⟩))
 
@@ -476,7 +506,7 @@ theorem declared_lowered {Γ : UnorderedProgram}
   obtain ⟨cs, hcs, hlow⟩ := hcss.exists_of_mem_left hc₀
   match c₀, hx with
   | .cmd (.init y t e md), hx =>
-    rw [lowerCmd_cmd] at hlow
+    rw [lowerCmd_cmd _ _ (c := .init y t e md) rfl (fun _ _ _ h => nomatch h)] at hlow
     cases hlow
     simp only [Body.declared, List.flatMap_cons, List.mem_append, List.mem_flatMap]
     refine .inr ⟨lb', hlb', .cmd (.init y t e md), ?_, hx⟩
@@ -502,11 +532,11 @@ theorem lowered_used {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
       rcases hc with ⟨⟨y, t⟩, hy, rfl⟩ | ⟨q, -, rfl⟩
       · replace hx : x ∈ cmdReads (assumeSafe t y .empty) := hx
         have hr := reads_of (y := assumeSafe t y .empty) (P := fun z => z = y ∨ z = ident heapVar)
-          (fun e he p hp => by
+          (fun e he z hz => by
             simp only [assumeSafe, entryAllocatedT, IRCmd.exprs, List.mem_singleton] at he
             subst he
-            rcases safeT_fv.mp hp with hp | hp <;>
-              simp only [mkFvar, LExpr.freeVars, List.mem_singleton] at hp <;> subst hp
+            rcases safeT_hfvs hz with hz | hz <;>
+              simp only [mkFvar, LocExpr.hfvs, Location.hfvs, List.mem_singleton] at hz <;> subst hz
             · exact .inr rfl
             · exact .inl rfl)
           (by simp [assumeSafe, IRCmd.updated]) x hx
@@ -515,8 +545,7 @@ theorem lowered_used {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
         · exact .inr (.inr (.inl rfl))
       · cases hx
     · -- the entry block's jump
-      obtain ⟨ty, hty⟩ := mem_getFvars.mp hx
-      simp [HasBool.tt, LExpr.freeVars] at hty
+      simp [HasBool.tt, LocExpr.hfvs] at hx
   · rcases List.mem_append.mp hx with hx | hx
     · obtain ⟨c, hc, hx⟩ := List.mem_flatMap.mp hx
       replace hx : x ∈ cmdReads c := hx

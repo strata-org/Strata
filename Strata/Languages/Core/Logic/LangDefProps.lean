@@ -865,7 +865,7 @@ private theorem getTypedFvars_ren (g : CoreIdent → Option LMonoTy → CoreIden
     HasFvars.getTypedFvars (P := Expression) (e.renameOpNodes g) =
       HasFvars.getTypedFvars (P := Expression) e := by
   show Expression.typedFvars _ = Expression.typedFvars _
-  simp only [Expression.typedFvars, LExpr.freeVars_renameOpNodes]
+  simp only [Expression.typedFvars]; rw [LExpr.freeVars_renameOpNodes]
 
 /-- Every operator of a renamed expression is declared when every operator of the expression
     is declared, for declarations related by the renaming. -/
@@ -881,7 +881,7 @@ private theorem getOps_ren {g : CoreIdent → Option LMonoTy → CoreIdent} {d d
 private theorem annotateFvars_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
     (ann : CoreIdent → Option LMonoTy) (e : Expression.Expr) :
     (e.renameOpNodes g).annotateFvars ann = (e.annotateFvars ann).renameOpNodes g := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.annotateFvars]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 /-- Renaming the operator nodes keeps the typing of the annotations. -/
 private theorem annotationTyping_ren (g : CoreIdent → Option LMonoTy → CoreIdent)

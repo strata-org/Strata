@@ -180,7 +180,7 @@ private def arms : KleeneStmt Expression Command := .choice (kcmd "arms" 0) (kcm
   (let refLoc : ExprSourceLoc := .synthesized "ref"
    let env : Lambda.Env CoreLParams :=
      fun y => if y == id "x" then some (.intConst (.synthesized "val") 7) else none
-   ((LExpr.evalCore 1 Core.Factory env (.fvar refLoc (id "x") (some .int))).fst).metadata == refLoc)
+   ((LExpr.evalCore 1 Core.Factory env (.read refLoc (id "x") (some .int))).fst).metadata == refLoc)
 
 /-! ## A CFG back-edge -/
 

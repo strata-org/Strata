@@ -21,7 +21,7 @@ Defines the `denote` function and the relational `Denotes` predicate mapping
 well-typed lambda expressions to Lean values. `Denotes` is used to prove
 correct unfolding lemmas for `denote` that minimize exposure to dependent types.
 Also defines interpretation structures (`OpInterp`, `IdentInterp`,
-`Factory.InterpConsistent`, etc.) and satisfaction/validity.
+`FactoryG.InterpConsistent`, etc.) and satisfaction/validity.
 
 - `LExpr.denote` — denotation function for well-typed expressions
 - `Denotes` — relational specification of `denote`
@@ -37,7 +37,7 @@ Also defines interpretation structures (`OpInterp`, `IdentInterp`,
 - `ConstrInterpConsistent` — the datatype properties assumed of constructor interpretations:
   disjointness, injectivity and induction (`constr_induction`), with inversion
   derived as `ConstrInterpConsistent.constr_inversion`;
-  stated with `constrApp` (a constructor applied to arguments) and `Factory.IsDatatypeSort`
+  stated with `constrApp` (a constructor applied to arguments) and `FactoryG.IsDatatypeSort`
   (a sort that a constructor of the factory returns)
 - `Interp` / `Satisfiable` / `Valid` / `LogConseq` — semantic notions over consistent interpretations
 -/
@@ -88,7 +88,7 @@ A `TyConstrInterp` is total, so every constructor name is interpreted. Three
 kinds of type constructors may be encountered:
 1. Defined type constructors (ADTs in the `TypeFactory`): their interpretation
    is constrained by `Factory.ConstrInterpConsistent` together with
-   `Factory.ConstrWellFormed` (see `Assumptions.lean`).
+   `FactoryG.ConstrWellFormed` (see `Assumptions.lean`).
 2. Uninterpreted type constructors: their interpretation is arbitrary; proofs
    must hold for any interpretation.
 3. Type constructors not appearing in any Core program: by typing, these never
@@ -198,7 +198,7 @@ public abbrev BVarVal (tcInterp : TyConstrInterp)
 /-- Maps each identifier and sort to a semantic value of that sort.
 Used for both operator interpretations (`OpInterp`) and free-variable
 valuations (`FreeVarVal`). -/
-@[expose] public def IdentInterp (T : LExprParams)
+@[expose, reducible] public def IdentInterp (T : LExprParams)
     (tcInterp : TyConstrInterp) :=
   Identifier T.IDMeta → (s : LSort) → SortDenote tcInterp s
 
@@ -211,6 +211,22 @@ Need because Factory lookup only depends on the name -/
   String → (s : LSort) → SortDenote tcInterp s
 /-- Free-variable valuation: maps each free variable to its value. -/
 public abbrev FreeVarVal := IdentInterp
+
+/-- How a valuation `V` gives meaning to the locations `L` of an expression: the value of a location
+at a sort, from the values of its children, each paired with its sort. -/
+public class LocValuation (tcInterp : TyConstrInterp) (L : outParam Type) (V : Type) where
+  val : V → L → List (Σ s : LSort, SortDenote tcInterp s) → (s : LSort) → SortDenote tcInterp s
+
+/-- A variable valuation gives each variable its value and ignores the children of a location. -/
+public instance LocValuation.ofIdentInterp {I : Type} {tcInterp : TyConstrInterp} :
+    LocValuation tcInterp (Identifier I) (Identifier I → (s : LSort) → SortDenote tcInterp s) where
+  val fv x _ s := fv x s
+
+/-- The value of a variable is its entry in the valuation, whatever its children. -/
+@[simp] public theorem LocValuation.val_identInterp {I : Type} {tcInterp : TyConstrInterp}
+    (fv : Identifier I → (s : LSort) → SortDenote tcInterp s) (x : Identifier I)
+    (cs : List (Σ s : LSort, SortDenote tcInterp s)) (s : LSort) :
+    LocValuation.val fv x cs s = fv x s := rfl
 
 /-- Update an identifier interpretation so that the names in `bindings` map to
 the corresponding values from `vals`. Names not in `bindings` keep their
@@ -527,14 +543,15 @@ cleanly separates interpretations (fixed for a theory) from valuations
 Noncomputable due to `Classical.propDecidable` in the `eq` and `quant`
 cases; used only for reasoning, not computation. -/
 public noncomputable def LExpr.denote
-    {T : LExprParams}
-    (tcInterp : TyConstrInterp)
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+    {V : Type} (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V]
+    (fvarVal : V)
     (vt : TyVarVal)
     {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (e : LExpr T.mono) (τ : LMonoTy)
+    (e : LExpr T.mono L) (τ : LMonoTy)
     (h : HasTypeA Δ e τ)
     : TyDenote tcInterp vt τ :=
   match e with
@@ -542,17 +559,24 @@ public noncomputable def LExpr.denote
     HasTypeA.const_inv h ▸ denoteConst tcInterp opInterp vt c
   | .op _ o (some ty) =>
     HasTypeA.op_inv h ▸ opInterp o.name (ty.substTyVars vt)
-  | .op _ _ none => absurd (HasTypeA_to_typeCheck h) (by simp [typeCheck])
-  | .fvar _ x (some ty) =>
-    HasTypeA.fvar_inv h ▸ fvarVal x (ty.substTyVars vt)
-  | .fvar _ _ none => absurd (HasTypeA_to_typeCheck h) (by simp [typeCheck])
+  | .op _ _ none => absurd (HasTypeA_to_typeCheck h) (by simp)
+  | .read m l (some ty) =>
+    HasTypeA.fvar_inv h ▸ LocValuation.val fvarVal l
+      ((LocShape.children (T := T.mono) (I := I) l).attach.map fun (p : {c // c ∈ LocShape.children (T := T.mono) (I := I) l}) =>
+        have hc : (typeCheck Δ p.1).isSome = true := HasTypeA.read_children h p.1 p.2
+        have hr := LExpr.rank_lt_read m l (some ty) p
+        ⟨((typeCheck Δ p.1).get hc).substTyVars vt,
+          denote tcInterp opInterp fvarVal vt bvarVal p.1 ((typeCheck Δ p.1).get hc)
+            (LExpr.typeCheck_to_HasTypeA (Option.some_get hc).symm)⟩)
+      (ty.substTyVars vt)
+  | .read _ _ none => absurd (HasTypeA_to_typeCheck h) (by simp)
   | .bvar _ i =>
     bvarVal.get i (HasTypeA.bvar_inv h)
   | .abs _ _ (some aty) body =>
     let ⟨rty, h_eq, h_body⟩ := HasTypeA.abs_inv h
     h_eq ▸ fun (x : TyDenote tcInterp vt aty) =>
       denote tcInterp opInterp fvarVal vt (.cons x bvarVal) body rty h_body
-  | .abs _ _ none _ => absurd (HasTypeA_to_typeCheck h) (by simp [typeCheck])
+  | .abs _ _ none _ => absurd (HasTypeA_to_typeCheck h) (by simp)
   | .app _ fn arg =>
     let ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h
     (denote tcInterp opInterp fvarVal vt bvarVal fn (.arrow aty τ) h_fn)
@@ -576,7 +600,9 @@ public noncomputable def LExpr.denote
       (match k with | .all => ∀ x, pred x | .exist => ∃ x, pred x)
       |>.decide)
   | .quant _ _ _ none _ _ =>
-    absurd (HasTypeA_to_typeCheck h) (by simp [typeCheck])
+    absurd (HasTypeA_to_typeCheck h) (by simp)
+termination_by e.rank
+decreasing_by all_goals (simp only [LExpr.rank] at *; omega)
 
 /-! ### Relational Denotational Semantics
 
@@ -588,20 +614,30 @@ and `eq`/`quant` state their conditions propositionally. -/
 /-- `Denotes tcInterp opInterp fvarVal vt bvarVal e τ h v` holds when the
 well-typed expression `e` (of type `τ` in context `Δ`) denotes the value `v`. -/
 inductive Denotes
-    {T : LExprParams}
-    (tcInterp : TyConstrInterp)
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+    {V : Type} (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V]
+    (fvarVal : V)
     (vt : TyVarVal)
     : {Δ : List LMonoTy} → (bvarVal : BVarVal tcInterp vt Δ) →
-      (e : LExpr T.mono) → (τ : LMonoTy) → LExpr.HasTypeA Δ e τ →
+      (e : LExpr T.mono L) → (τ : LMonoTy) → LExpr.HasTypeA Δ e τ →
       TyDenote tcInterp vt τ → Prop where
   | const : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m c h},
       Denotes tcInterp opInterp fvarVal vt bvarVal (.const m c) c.ty h (denoteConst tcInterp opInterp vt c)
   | op : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m o ty h},
       Denotes tcInterp opInterp fvarVal vt bvarVal (.op m o (some ty)) ty h (opInterp o.name (ty.substTyVars vt))
-  | fvar : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m x ty h},
-      Denotes tcInterp opInterp fvarVal vt bvarVal (.fvar m x (some ty)) ty h (fvarVal x (ty.substTyVars vt))
+  | read : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m l ty h}
+      {τs : ∀ c, c ∈ LocShape.children (T := T.mono) (I := I) l → LMonoTy}
+      {hs : ∀ c hc, LExpr.HasTypeA Δ c (τs c hc)}
+      {vs : ∀ c hc, TyDenote tcInterp vt (τs c hc)},
+      (∀ c hc, Denotes tcInterp opInterp fvarVal vt bvarVal c (τs c hc) (hs c hc) (vs c hc)) →
+      Denotes tcInterp opInterp fvarVal vt bvarVal (.read m l (some ty)) ty h
+        (LocValuation.val fvarVal l
+          ((LocShape.children (T := T.mono) (I := I) l).attach.map
+            fun (p : {c // c ∈ LocShape.children (T := T.mono) (I := I) l}) =>
+              (⟨(τs p.1 p.2).substTyVars vt, vs p.1 p.2⟩ : Σ s : LSort, SortDenote tcInterp s))
+          (ty.substTyVars vt))
   | bvar : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m i τ} {h_lookup : Δ[i]? = some τ} {h},
       Denotes tcInterp opInterp fvarVal vt bvarVal (.bvar m i) τ h (bvarVal.get i h_lookup)
   | abs : ∀ {Δ} (bvarVal : BVarVal tcInterp vt Δ) {m name aty rty body h_body h}
@@ -653,34 +689,54 @@ inductive Denotes
         Denotes tcInterp opInterp fvarVal vt (.cons x bvarVal) body .bool h_body false) →
       Denotes tcInterp opInterp fvarVal vt bvarVal (.quant m .exist name (some qty) tr body) .bool h false
 
+/-- A variable has no children, so it denotes its value at the sort of its annotation. -/
+theorem Denotes.read_var {T : LExprParams} {tcInterp : TyConstrInterp}
+    {opInterp : OpInterp tcInterp} {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
+    {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ) {m : T.Metadata} {x : T.Identifier}
+    {ty : LMonoTy} {h : @LExpr.HasTypeA T (Identifier T.IDMeta) T.IDMeta _ _ Δ (.read m x (some ty)) ty} :
+    Denotes tcInterp opInterp fvarVal vt bvarVal (.read m x (some ty) : LExprM T) ty h
+      (fvarVal x (ty.substTyVars vt)) :=
+  Denotes.read bvarVal (τs := fun _ hc => absurd hc (by simp)) (hs := fun _ hc => absurd hc (by simp))
+    (vs := fun _ hc => absurd hc (by simp)) (fun _ hc => absurd hc (by simp))
+
 /-! ### Equivalence between functional and relational semantics -/
 
 theorem denote_Denotes
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (e : LExpr T.mono) (τ : LMonoTy)
+    (e : LExpr T.mono L) (τ : LMonoTy)
     (h : LExpr.HasTypeA Δ e τ)
     : Denotes tcInterp opInterp fvarVal vt bvarVal e τ h
         (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h) := by
   match e with
   | .const _ c =>
     have heq := HasTypeA.const_inv h
-    subst heq; exact .const bvarVal
+    subst heq; unfold LExpr.denote; exact .const bvarVal
   | .op _ _ (some ty) =>
     have heq := HasTypeA.op_inv h
-    subst heq; exact .op bvarVal
-  | .op _ _ none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
-  | .fvar _ _ (some ty) =>
+    subst heq; unfold LExpr.denote; exact .op bvarVal
+  | .op _ _ none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
+  | .read m l (some ty) =>
     have heq := HasTypeA.fvar_inv h
-    subst heq; exact .fvar bvarVal
-  | .fvar _ _ none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    subst heq
+    unfold LExpr.denote
+    exact .read bvarVal
+      (τs := fun c hc => (LExpr.typeCheck Δ c).get (HasTypeA.read_children h c hc))
+      (hs := fun c hc => LExpr.typeCheck_to_HasTypeA (Option.some_get (HasTypeA.read_children h c hc)).symm)
+      (vs := fun c hc => LExpr.denote tcInterp opInterp fvarVal vt bvarVal c
+        ((LExpr.typeCheck Δ c).get (HasTypeA.read_children h c hc))
+        (LExpr.typeCheck_to_HasTypeA (Option.some_get (HasTypeA.read_children h c hc)).symm))
+      (fun c hc =>
+        have _hr := LExpr.rank_lt_read m l (some τ) ⟨c, hc⟩
+        denote_Denotes tcInterp opInterp fvarVal vt bvarVal c _ _)
+  | .read _ _ none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
   | .bvar _ i =>
-    exact .bvar bvarVal
+    unfold LExpr.denote; exact .bvar bvarVal
   | .abs _ _ (some aty) body =>
     let ⟨rty, h_eq, h_body⟩ := HasTypeA.abs_inv h
     subst h_eq
@@ -689,7 +745,7 @@ theorem denote_Denotes
     rename_i x rty' h_eq' h_body' heq
     cases h_eq'
     exact .abs bvarVal fun x => denote_Denotes tcInterp opInterp fvarVal vt (.cons x bvarVal) body _ h_body'
-  | .abs _ _ none _ => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+  | .abs _ _ none _ => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
   | .app _ fn arg =>
     let ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h
     unfold LExpr.denote
@@ -768,17 +824,36 @@ theorem denote_Denotes
           Bool.eq_false_iff.mpr (fun hp => hv ⟨x, hp⟩)
         hf ▸ denote_Denotes tcInterp opInterp fvarVal vt (.cons x bvarVal) body _ h_body'
   | .quant _ _ _ none _ _ =>
-    exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
+termination_by e.rank
+decreasing_by all_goals (first | (simp only [LExpr.rank] at *; omega) | omega)
+
+/-- Sorted values of equal types with heterogeneously equal values are equal. -/
+theorem sigma_sort_eq_of_ty {tcInterp : TyConstrInterp} {vt : TyVarVal} {τ₁ τ₂ : LMonoTy}
+    {v₁ : TyDenote tcInterp vt τ₁} {v₂ : TyDenote tcInterp vt τ₂} (hτ : τ₁ = τ₂) (hv : HEq v₁ v₂) :
+    (⟨τ₁.substTyVars vt, v₁⟩ : Σ s : LSort, SortDenote tcInterp s) = ⟨τ₂.substTyVars vt, v₂⟩ := by
+  subst hτ; cases hv; rfl
+
+/-- The denotation of an expression does not depend on the proof that it has a type. -/
+theorem denote_heq_of_ty
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
+    {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V} {vt : TyVarVal} {Δ : List LMonoTy}
+    {bvarVal : BVarVal tcInterp vt Δ} {e : LExpr T.mono L} {τ₁ τ₂ : LMonoTy}
+    (hτ : τ₁ = τ₂) (h₁ : LExpr.HasTypeA Δ e τ₁) (h₂ : LExpr.HasTypeA Δ e τ₂) :
+    HEq (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ₁ h₁)
+      (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ₂ h₂) := by
+  subst hτ; rfl
 
 theorem Denotes_denote
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
     {Δ : List LMonoTy}
     {bvarVal : BVarVal tcInterp vt Δ}
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExpr T.mono L} {τ : LMonoTy}
     {h : LExpr.HasTypeA Δ e τ}
     {v : TyDenote tcInterp vt τ}
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e τ h v)
@@ -786,7 +861,17 @@ theorem Denotes_denote
   induction hd with
   | const => unfold LExpr.denote; simp
   | op => unfold LExpr.denote; simp
-  | fvar => unfold LExpr.denote; simp
+  | read _ hch ih =>
+    rename_i m l ty h τs hs vs
+    unfold LExpr.denote
+    refine congrArg (fun xs => LocValuation.val fvarVal l xs (ty.substTyVars vt)) ?_
+    apply List.map_congr_left
+    intro p _
+    have hc := HasTypeA.read_children h p.1 p.2
+    have h2 := LExpr.typeCheck_to_HasTypeA (Option.some_get hc).symm
+    apply sigma_sort_eq_of_ty (HasTypeA_unique (hs p.1 p.2) h2)
+    rw [ih p.1 p.2]
+    exact denote_heq_of_ty (HasTypeA_unique (hs p.1 p.2) h2) _ _
   | bvar => unfold LExpr.denote; simp
   | abs _ hbody ih =>
     unfold LExpr.denote
@@ -859,7 +944,7 @@ theorem Denotes_denote
 some typing proof. Every typing proof gives the same value (`Den.denote_eq`). -/
 def Den {T : LExprParams} (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal) {Δ : List LMonoTy}
-    (bvarVal : BVarVal tcInterp vt Δ) (e : LExpr T.mono) (τ : LMonoTy)
+    (bvarVal : BVarVal tcInterp vt Δ) (e : LExprM T) (τ : LMonoTy)
     (x : TyDenote tcInterp vt τ) : Prop :=
   ∃ h, Denotes tcInterp opInterp fvarVal vt bvarVal e τ h x
 
@@ -870,95 +955,95 @@ proved via `Denotes` to avoid dependent-type casts from the `_inv` lemmas. -/
 
 /-- Unfolding lemma for `denote` of a constant. -/
 public theorem denote_const
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {c : LConst} {τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m c) τ)
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m c) τ)
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.const m c) τ h =
-      HasTypeA.const_inv h ▸ denoteConst tcInterp opInterp vt c := by rfl
+      HasTypeA.const_inv h ▸ denoteConst tcInterp opInterp vt c := by rw [LExpr.denote]
 
 public theorem denote_intConst
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {i : Int} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.intConst i)) (.tcons "int" []))
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m (.intConst i)) (.tcons "int" []))
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.const m (.intConst i)) (.tcons "int" []) h = i := by
   rw [denote_const]; rfl
 
 public theorem denote_boolConst
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {b : Bool} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.boolConst b)) (.tcons "bool" []))
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m (.boolConst b)) (.tcons "bool" []))
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.const m (.boolConst b)) (.tcons "bool" []) h = b := by
   rw [denote_const]; rfl
 
 /-- A string literal denotes to its string value. -/
 public theorem denote_strConst
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.Metadata} {s : Strata.SmtStr} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.strConst .smt s)) .string) :
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m (.strConst .smt s)) .string) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal
       (.const m (.strConst .smt s)) .string h = s := by
   rw [denote_const]; rfl
 
 /-- A string literal of carrier `c` denotes its string, as a value of the sort `LSort.strOf c`. -/
 public theorem denote_strConstOf
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.Metadata} {c : Strata.Str.Carrier} {s : Strata.Str.StrOf c} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.strConst c s)) (.strOf c)) :
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m (.strConst c s)) (.strOf c)) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal
       (.const m (.strConst c s)) (.strOf c) h = SortDenote.ofStrOf tcInterp c s := by
   rw [denote_const]; rfl
 
 /-- A bitvector literal denotes to its bitvector value. -/
 public theorem denote_bitvecConst
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.Metadata} {n : Nat} {b : BitVec n} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.const m (.bitvecConst n b)) (.bitvec n)) :
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m (.bitvecConst n b)) (.bitvec n)) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal
       (.const m (.bitvecConst n b)) (.bitvec n) h = b := by
   rw [denote_const]; rfl
 
 /-- Unfolding lemma for `denote` of an operator. -/
 public theorem denote_op
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {o : T.Identifier} {ty : LMonoTy} {τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.op m o (some ty)) τ)
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.op m o (some ty)) τ)
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.op m o (some ty)) τ h =
-      HasTypeA.op_inv h ▸ opInterp o.name (ty.substTyVars vt) := by rfl
+      HasTypeA.op_inv h ▸ opInterp o.name (ty.substTyVars vt) := by rw [LExpr.denote]
 
 /-- Unfolding lemma for `denote` of a free variable. -/
 public theorem denote_fvar
@@ -969,31 +1054,31 @@ public theorem denote_fvar
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {name : T.Identifier} {ty : LMonoTy} {τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.fvar m name (some ty)) τ)
-    : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.fvar m name (some ty)) τ h =
-      HasTypeA.fvar_inv h ▸ fvarVal name (ty.substTyVars vt) := by rfl
+    (h : LExpr.HasTypeA Δ (.read m name (some ty)) τ)
+    : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.read m name (some ty)) τ h =
+      HasTypeA.fvar_inv h ▸ fvarVal name (ty.substTyVars vt) := by rw [LExpr.denote]; rfl
 
 /-- Unfolding lemma for `denote` of a bound variable. -/
 public theorem denote_bvar
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     (tcInterp : TyConstrInterp)
     (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp)
+    [LocValuation tcInterp L V] (fvarVal : V)
     (vt : TyVarVal)
     {m : T.mono.base.Metadata} {i : Nat} {τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
-    (h : LExpr.HasTypeA Δ (.bvar m i) τ)
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.bvar m i) τ)
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal (.bvar m i) τ h =
-      bvarVal.get i (HasTypeA.bvar_inv h) := by rfl
+      bvarVal.get i (HasTypeA.bvar_inv h) := by rw [LExpr.denote]
 
 /-- Unfolding lemma for `denote` of an application. -/
 public theorem denote_app
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {fn arg : LExpr T.mono} {aty τ : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {fn arg : LExpr T.mono L} {aty τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_fn : LExpr.HasTypeA Δ fn (.arrow aty τ))
     (h_arg : LExpr.HasTypeA Δ arg aty)
@@ -1008,12 +1093,12 @@ public theorem denote_app
 
 /-- Unfolding lemma for `denote` of an abstraction. -/
 public theorem denote_abs
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {body : LExpr T.mono} {aty rty : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {name : String} {body : LExpr T.mono L} {aty rty : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (aty :: Δ) body rty)
     (h_abs : LExpr.HasTypeA Δ (.abs m name (some aty) body) (.arrow aty rty))
@@ -1028,12 +1113,12 @@ public theorem denote_abs
 
 /-- Unfolding lemma for `denote` of `eq` when operands are equal. -/
 public theorem denote_eq_true
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {ty' : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExpr T.mono L} {ty' : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_1 : LExpr.HasTypeA Δ e1 ty')
     (h_2 : LExpr.HasTypeA Δ e2 ty')
@@ -1048,12 +1133,12 @@ public theorem denote_eq_true
 
 /-- Unfolding lemma for `denote` of `eq` when operands are not equal. -/
 public theorem denote_eq_false
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {ty' : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExpr T.mono L} {ty' : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_1 : LExpr.HasTypeA Δ e1 ty')
     (h_2 : LExpr.HasTypeA Δ e2 ty')
@@ -1067,12 +1152,12 @@ public theorem denote_eq_false
 
 /-- If an equality denotes `true`, its operands have equal denotations. -/
 public theorem denote_eq_true_implies_eq
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {ty' : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExpr T.mono L} {ty' : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_1 : LExpr.HasTypeA Δ e1 ty')
     (h_2 : LExpr.HasTypeA Δ e2 ty')
@@ -1099,12 +1184,12 @@ public theorem denote_eq_true_implies_eq
 
 /-- Unfolding lemma for `denote` of an `ite`. -/
 public theorem denote_ite
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {c t e : LExpr T.mono} {τ : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {c t e : LExpr T.mono L} {τ : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_c : LExpr.HasTypeA Δ c .bool)
     (h_t : LExpr.HasTypeA Δ t τ)
@@ -1132,12 +1217,12 @@ public theorem denote_ite
 
 /-- Unfolding lemma for `denote` of `quant .all` when the body is true for all values. -/
 public theorem denote_quant_all_true
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExpr T.mono L} {qty : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
     (h_quant : LExpr.HasTypeA Δ (.quant m .all name (some qty) tr body) .bool)
@@ -1151,12 +1236,12 @@ public theorem denote_quant_all_true
 
 /-- Unfolding lemma for `denote` of `quant .all` when the body is false for some value. -/
 public theorem denote_quant_all_false
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExpr T.mono L} {qty : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
     (h_quant : LExpr.HasTypeA Δ (.quant m .all name (some qty) tr body) .bool)
@@ -1170,12 +1255,12 @@ public theorem denote_quant_all_false
 
 /-- Unfolding lemma for `denote` of `quant .exist` when the body is true for some value. -/
 public theorem denote_quant_exist_true
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExpr T.mono L} {qty : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
     (h_quant : LExpr.HasTypeA Δ (.quant m .exist name (some qty) tr body) .bool)
@@ -1189,12 +1274,12 @@ public theorem denote_quant_exist_true
 
 /-- Unfolding lemma for `denote` of `quant .exist` when the body is false for all values. -/
 public theorem denote_quant_exist_false
-    {T : LExprParams}
+    {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {V : Type}
     {tcInterp : TyConstrInterp}
     {opInterp : OpInterp tcInterp}
-    {fvarVal : FreeVarVal T tcInterp}
+    [LocValuation tcInterp L V] {fvarVal : V}
     {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExpr T.mono L} {qty : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
     (h_quant : LExpr.HasTypeA Δ (.quant m .exist name (some qty) tr body) .bool)
@@ -1223,8 +1308,8 @@ variable (opInterp : OpInterp tcInterp)
 `body`: for every choice of argument values, the interpretation of the op
 applied to those arguments equals the denotation of the body under the
 valuation that maps the formal parameters to those arguments. -/
-public def LFunc.InterpConsistentBody [DecidableEq T.IDMeta]
-    (f : LFunc T) (body : LExpr T.mono) : Prop :=
+public def LFuncG.InterpConsistentBody [DecidableEq T.IDMeta]
+    (f : LFunc T) (body : LExprM T) : Prop :=
   ∀ (vt : TyVarVal)
     (fvarVal : FreeVarVal T tcInterp),
   let bindings : List (Identifier T.IDMeta × LSort) :=
@@ -1243,7 +1328,7 @@ public def LFunc.InterpConsistentBody [DecidableEq T.IDMeta]
 public noncomputable def denoteArgs
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
     {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ) :
-    (argExprs : List (LExpr T.mono)) → (tys : List LMonoTy)  →
+    (argExprs : List (LExprM T)) → (tys : List LMonoTy)  →
       List.Rel₂ (LExpr.HasTypeA Δ) argExprs tys →
       HList (SortDenote tcInterp) (tys.map (LMonoTy.substTyVars vt))
   | [], [], _ => .nil
@@ -1254,18 +1339,18 @@ public noncomputable def denoteArgs
 /-- An `opInterp` is consistent with an `LFunc` whose definition is given by
 a `concreteEval` function: whenever `ceval md opTy argExprs = some resultExpr`,
 where `opTy` is the function's type instantiated by a type substitution
-`tySubst` (`LFunc.instTy`), every datatype value in the constants of the arguments and of the
+`tySubst` (`LFuncG.instTy`), every datatype value in the constants of the arguments and of the
 result names a constructor of the factory `F` (`LExpr.CtorsIn`), and all expressions are
 well-typed at the instantiated types, the denotation of the result equals the interpretation of
 the op applied to the denotations of the arguments. -/
-public def LFunc.InterpConsistentEval [DecidableEq T.IDMeta]
+public def LFuncG.InterpConsistentEval [DecidableEq T.IDMeta]
     (F : @Factory T) (f : LFunc T) (ceval : ConcreteEval T) : Prop :=
   ∀ (vt : TyVarVal)
     (fvarVal : FreeVarVal T tcInterp)
     (md : T.Metadata)
     (tySubst : Subst)
-    (argExprs : List (LExpr T.mono))
-    (resultExpr : LExpr T.mono),
+    (argExprs : List (LExprM T))
+    (resultExpr : LExprM T),
   let instInputTys := (List.map Prod.snd f.inputs).map (LMonoTy.subst tySubst)
   let instOutputTy := LMonoTy.subst tySubst f.output
   ceval md (some (f.instTy tySubst)) argExprs = some resultExpr →
@@ -1290,18 +1375,18 @@ variable (opInterp : OpInterp tcInterp)
 /-- A factory is consistent with an `opInterp` when every function with a body
 is `InterpConsistentBody` and every function with a `concreteEval` is
 `InterpConsistentEval` on the expressions whose datatype values are constructors of `F`. -/
-public def Factory.InterpConsistent [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+public def FactoryG.InterpConsistent [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   (∀ (f : String), (hf : f ∈ F) → ∀ body, (F[f]).body = some body →
-    LFunc.InterpConsistentBody tcInterp opInterp (F[f]) body) ∧
+    LFuncG.InterpConsistentBody tcInterp opInterp (F[f]) body) ∧
   (∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
-    LFunc.InterpConsistentEval tcInterp opInterp F (F[f]) ceval)
+    LFuncG.InterpConsistentEval tcInterp opInterp F (F[f]) ceval)
 
 /-- An interpretation satisfies the axioms of a factory when every well-typed
 axiom of every function denotes `true` for every type-variable valuation and
 free-variable valuation. The SMT encoder sends these axioms to the solver along
 with the definitions that use their functions, so a model of the factory must
 satisfy them. -/
-public def Factory.AxiomsSatisfied [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+public def FactoryG.AxiomsSatisfied [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   ∀ (f : String), (hf : f ∈ F) → ∀ ax ∈ (F[f]).axioms,
     ∀ (vt : TyVarVal) (fvarVal : FreeVarVal T tcInterp) (h : LExpr.HasTypeA [] ax .bool),
       (LExpr.denote tcInterp opInterp fvarVal vt .nil ax .bool h : Bool) = true
@@ -1339,7 +1424,7 @@ public noncomputable def constrApp (f : LFunc T) (vt : TyVarVal)
 /-- A sort is a datatype sort of `F` when some constructor of `F` has it as
 its result sort under some type-variable valuation. Datatype instances such as
 `List int` and `List (List int)` are distinct datatype sorts. -/
-public def Factory.IsDatatypeSort (F : @Factory T) (s : LSort) : Prop :=
+public def FactoryG.IsDatatypeSort (F : @Factory T) (s : LSort) : Prop :=
   ∃ f ∈ F.toArray, f.isConstr = true ∧ ∃ vt : TyVarVal, LMonoTy.substTyVars vt f.output = s
 
 /-- Datatype properties of an interpretation of the factory's constructors:
@@ -1425,8 +1510,8 @@ public structure Interp {T : LExprParams} (F : @Factory T) [DecidableEq T.IDMeta
   tcInterp : TyConstrInterp
   opInterp : OpInterp tcInterp
   allInhabited : TyConstrInterp.AllInhabited tcInterp
-  interpConsistent : Factory.InterpConsistent tcInterp opInterp F
-  axiomsSatisfied : Factory.AxiomsSatisfied tcInterp opInterp F
+  interpConsistent : FactoryG.InterpConsistent tcInterp opInterp F
+  axiomsSatisfied : FactoryG.AxiomsSatisfied tcInterp opInterp F
   constrConsistent : ConstrInterpConsistent tcInterp opInterp F
 
 section Satisfaction
@@ -1439,7 +1524,7 @@ variable {F : @Factory T}
 Non-closed formulas are treated as universally quantified (universal
 closure over both type and term variables). -/
 def Interp.satisfies (I : Interp F)
-    (e : LExpr T.mono)
+    (e : LExprM T)
     (h : LExpr.HasTypeA [] e .bool)
     : Prop :=
   ∀ (vt : TyVarVal) (fvarVal : FreeVarVal T I.tcInterp),
@@ -1448,7 +1533,7 @@ def Interp.satisfies (I : Interp F)
 /-- A formula is *satisfiable* if there exists a consistent interpretation
 that satisfies it. -/
 def Satisfiable (F : @Factory T)
-    (e : LExpr T.mono)
+    (e : LExprM T)
     (h : LExpr.HasTypeA [] e .bool)
     : Prop :=
   ∃ (I : Interp F),
@@ -1456,7 +1541,7 @@ def Satisfiable (F : @Factory T)
 
 /-- A formula is *valid* if every consistent interpretation satisfies it. -/
 def Valid (F : @Factory T)
-    (e : LExpr T.mono)
+    (e : LExprM T)
     (h : LExpr.HasTypeA [] e .bool)
     : Prop :=
   ∀ (I : Interp F),
@@ -1465,9 +1550,9 @@ def Valid (F : @Factory T)
 /-- Logical consequence: `e` is a consequence of `Δ` when every consistent
 interpretation that satisfies all formulas in `Δ` also satisfies `e`. -/
 def LogConseq (F : @Factory T)
-    (Δ : List (LExpr T.mono))
+    (Δ : List (LExprM T))
     (hΔ : ∀ d ∈ Δ, LExpr.HasTypeA [] d .bool)
-    (e : LExpr T.mono)
+    (e : LExprM T)
     (h : LExpr.HasTypeA [] e .bool)
     : Prop :=
   ∀ (I : Interp F),

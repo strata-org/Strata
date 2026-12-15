@@ -81,7 +81,7 @@ theorem resolveItems_cons_ok {a : WItem P} {l : List (WItem P)} {items : List (I
 /-- A resolved `set` item is the `set` of the resolved value. -/
 theorem resolveItem_set {x : P.Ident} {e : WExpr P} {i : Item P}
     (h : resolveItem T Y (.set x (some e)) = .ok i) :
-    ∃ e', resolveE T Y e = .ok e' ∧ i = .plain (.cmd (.cmd (.set x (.det e') .empty))) := by
+    ∃ e', resolveE T Y e = .ok e' ∧ i = .plain (.cmd (.cmd (.set (P.ofIdent x) (.det e') .empty))) := by
   grind [resolveItem, resolveOE, Except.bind_is_ok, Except.pure_is_ok]
 
 /-- A resolved deterministic `init` item of known type is the `init` of the resolved value. -/
@@ -121,7 +121,7 @@ theorem set_run (hF : WellFormedSemanticEvalBase F) {σ : SemanticStore P} {v : 
     (hev : P.eval F σ e' = some w)
     (h0 : σ v = some (HasBool.ttVal F) ∨ σ v = some (HasBool.ffVal F))
     (hb : w = HasBool.ttVal F ∨ w = HasBool.ffVal F) :
-    MainRun F [.plain (.cmd (.cmd (.set v (.det e') .empty)))] σ [] (σ.update v w) := by
+    MainRun F [.plain (.cmd (.cmd (.set (P.ofIdent v) (.det e') .empty)))] σ [] (σ.update v w) := by
   rcases h0 with h0 | h0 <;>
     exact .plain (evs1 := []) (evs2 := []) (.eval_set hev (.update h0 (update_facts σ v w).1
       (update_facts σ v w).2) ⟨_, _, h0, bool_valueOfTy (by simp), bool_valueOfTy hb⟩ hF.var) .nil

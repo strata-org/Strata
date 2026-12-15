@@ -92,13 +92,13 @@ private theorem coreIdent_eq_of_name {a b : CoreIdent} (h : a.name = b.name) : a
   cases a; cases b; cases h; rfl
 
 /-- **Folding an axiom is sound** with a folding factory `F` that meets the conditions of
-    evaluator soundness (`Lambda.Factory.EvalSoundWF`), whose evaluators do not read the
-    annotations of free variables (`Lambda.Factory.EvalAnnotates`), and that the model of the
+    evaluator soundness (`Lambda.FactoryG.EvalSoundWF`), whose evaluators do not read the
+    annotations of free variables (`Lambda.FactoryG.EvalAnnotates`), and that the model of the
     runtime factory `Fs` interprets consistently: its function bodies and concrete evaluators,
     and its constructors, denote under the model of `Fs` what they compute. -/
 theorem axiomFoldSound_of {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory}
-    {fuel : Nat} (hlaws : Lambda.Factory.EvalSoundWF F) (hEA : Lambda.Factory.EvalAnnotates F)
-    (hIC : Lambda.Factory.InterpConsistent Fs.model.tcInterp Fs.model.opInterp F)
+    {fuel : Nat} (hlaws : Lambda.FactoryG.EvalSoundWF F) (hEA : Lambda.FactoryG.EvalAnnotates F)
+    (hIC : Lambda.FactoryG.InterpConsistent Fs.model.tcInterp Fs.model.opInterp F)
     (hCC : Lambda.ConstrInterpConsistent Fs.model.tcInterp Fs.model.opInterp F) :
     AxiomFoldSound F Fs fuel := by
   obtain ⟨⟨tf, hwf⟩, hstep⟩ := hlaws
@@ -112,8 +112,8 @@ theorem axiomFoldSound_of {F : Lambda.Factory CoreLParams} {Fs : Expression.Fact
     annotations, for every runtime factory over `F0`. The folding factory is `F0` with its
     `inline` attributes weakened, which keeps both conditions and the models of `F0`. -/
 theorem axiomFoldSound_runCtx (program : Program) {F0 : Lambda.Factory CoreLParams}
-    {Fs : Expression.Factory} (hFs : Fs.factory = F0) (hlaws : Lambda.Factory.EvalSoundWF F0)
-    (hEA : Lambda.Factory.EvalAnnotates F0) :
+    {Fs : Expression.Factory} (hFs : Fs.factory = F0) (hlaws : Lambda.FactoryG.EvalSoundWF F0)
+    (hEA : Lambda.FactoryG.EvalAnnotates F0) :
     AxiomFoldSound (runCtx program F0).foldFactory Fs (runCtx program F0).evalFuel := by
   subst hFs
   exact axiomFoldSound_of (Simplify.evalSoundWF_withoutInline hlaws)
@@ -184,8 +184,10 @@ theorem fold_mistyped (Fs : Expression.Factory) (σ : SemanticStore Expression) 
     ∃ v, Expression.eval Fs σ mistypedSum = some v ∧
       v ≠ Lambda.SemValue.ofInt Fs.model.tcInterp 3 := by
   refine ⟨_, (Lambda.LExpr.denoteEval_eq_some_iff (T := CoreLParams)).mpr
-    ⟨fun x hx => by simp [mistypedSum, Lambda.LExpr.LExpr.getVars] at hx, .bool,
-      .app (.app .op (.const rfl)) (.const rfl), rfl, rfl⟩, fun h => ?_⟩
+    ⟨fun x hx => by simp [mistypedSum, Lambda.LExpr.intConst] at hx, .bool,
+      by simp only [mistypedSum, Lambda.LExpr.intConst, Lambda.LExpr.annotateFvars_app,
+          Lambda.LExpr.annotateFvars_op, Lambda.LExpr.annotateFvars_const]; exact .app (.app .op (.const rfl)) (.const rfl),
+        rfl, rfl⟩, fun h => ?_⟩
   have hsort := congrArg Lambda.SemValue.sort h
   unfold Lambda.LExpr.denoteEvalResult at hsort
   simp [Lambda.SemValue.ofInt, Lambda.LMonoTy.substTyVars, Lambda.LMonoTy.substTyVars.map] at hsort

@@ -1209,13 +1209,13 @@ marked sarif messages: 0 of 1
   let noTr := Lambda.LExpr.noTrigger heapLoc
   let bound : Expr := .quant heapLoc .all "x" (some .int) noTr
     (.quant heapLoc .all "j" (some heapTy) noTr (dead (.bvar heapLoc 0)))
-  for ax in [dead (.fvar heapLoc "h" none), bound] do
+  for ax in [dead (.read heapLoc "h" none), bound] do
     match Concrete.elaborate (attach ax) with
     | .error msg =>
       unless msg.message.contains "function Dead: an attached axiom may not range over Heap" do
         throw (IO.userError s!"unexpected diagnostic: {msg.message}")
     | .ok _ => throw (IO.userError "elaboration admitted the heap-ranging axiom")
-  let r : Expr := .fvar heapLoc "r" none
+  let r : Expr := .read heapLoc "r" none
   let p := attach (.eq heapLoc r r)
   let typed ← prepare p
   let (_, lowered) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel typed)

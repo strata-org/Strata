@@ -232,16 +232,16 @@ private theorem ptb_tt : PTB nm tys B (HasBool.tt (P := Expression)) :=
 
 /-- `false` is a Boolean definition. -/
 private theorem ptb_ff : PTB nm tys B (HasBool.ff (P := Expression)) :=
-  ⟨⟨.bool, rfl, by decide, fun _ _ h => by simp [LExpr.freeVars, HasBool.ff, Core.false] at h,
-    .const rfl⟩, fun _ _ h => by simp [LExpr.freeVars, HasBool.ff, Core.false] at h⟩
+  ⟨⟨.bool, rfl, by decide, fun _ _ h => by simp [HasBool.ff, Core.false, Lambda.LExpr.boolConst] at h,
+    .const rfl⟩, fun _ _ h => by simp [HasBool.ff, Core.false, Lambda.LExpr.boolConst] at h⟩
 
 /-- A Boolean variable of `B` is a Boolean definition over `B`. -/
 private theorem ptb_var {y : Expression.Ident} (hy : y ∈ B) : PTB nm tys B (boolVar y) := by
-  refine ⟨⟨.bool, rfl, by decide, fun z τ? h => ?_, .fvar⟩, fun z τ h => ?_⟩
-  · simp only [boolVar, HasFvar.mkTypedFvar, LExpr.freeVars, List.mem_singleton,
+  refine ⟨⟨.bool, rfl, by decide, fun z τ? h => ?_, .read (fun c hc => by simp at hc)⟩, fun z τ h => ?_⟩
+  · simp only [boolVar, HasFvar.mkTypedFvar, Lambda.LExpr.freeVars_read_identifier, List.mem_singleton,
       Prod.mk.injEq] at h
     exact ⟨.bool, h.2.trans rfl, by decide⟩
-  · simp only [boolVar, HasFvar.mkTypedFvar, LExpr.freeVars, List.mem_singleton,
+  · simp only [boolVar, HasFvar.mkTypedFvar, Lambda.LExpr.freeVars_read_identifier, List.mem_singleton,
       Prod.mk.injEq] at h
     exact .inr ⟨h.1 ▸ hy, Option.some.inj (h.2.trans rfl)⟩
 
@@ -256,9 +256,9 @@ private theorem ptb_bin {o : Expression.Expr} {m : ExpressionMetadata} {n : Expr
   cases hτb
   subst ho
   refine ⟨⟨.bool, rfl, by decide, fun y τ? hy => ?_, .app (.app .op hTa) hTb⟩, fun y τ hy => ?_⟩
-  · simp only [LExpr.freeVars, List.nil_append, List.mem_append] at hy
+  · simp only [Lambda.LExpr.freeVars_op, Lambda.LExpr.freeVars_app, List.nil_append, List.mem_append] at hy
     exact hy.elim (haa y τ?) (hab y τ?)
-  · simp only [LExpr.freeVars, List.nil_append, List.mem_append] at hy
+  · simp only [Lambda.LExpr.freeVars_op, Lambda.LExpr.freeVars_app, List.nil_append, List.mem_append] at hy
     exact hy.elim (hpa y τ) (hpb y τ)
 
 /-- The conjunction of two Boolean definitions is one. -/

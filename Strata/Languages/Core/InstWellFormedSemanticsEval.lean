@@ -54,7 +54,7 @@ values to its interpretation at them; `eval_app2_op_of_sort` says that any opera
 For a function defined by a body whose formals and output have ground types,
 `eval_call_of_interpConsistentBody` evaluates a saturated call to what the body evaluates to with
 each formal bound to its actual's value; for a factory member and its stored body,
-`Lambda.Factory.InterpConsistent.interpConsistentBody` supplies its consistency premise.
+`Lambda.FactoryG.InterpConsistent.interpConsistentBody` supplies its consistency premise.
 -/
 
 ---------------------------------------------------------------------
@@ -93,10 +93,10 @@ theorem coreEvaluator_WellFormedSemanticEvalVar (f : Expression.Factory) :
     WellFormedSemanticEvalVar (P := Expression) f := by
   intro e v σ hwfs hget
   cases e with
-  | fvar m x ty =>
+  | read m x ty =>
     simp only [HasFvar.getFvar, Option.some.injEq] at hget
     subst hget
-    show Lambda.LExpr.denoteEval f σ (.fvar m x ty) = σ x
+    show Lambda.LExpr.denoteEval f σ (.read m x ty) = σ x
     cases hx : σ x with
     | none => exact Lambda.LExpr.denoteEval_fvar_none hx
     | some w => exact Lambda.LExpr.denoteEval_fvar hx (hwfs x w hx)
@@ -126,7 +126,7 @@ theorem coreEvaluator_WellFormedSemanticEvalRename (f : Expression.Factory) :
   refine Lambda.LExpr.denoteEval_substFvarsBy _ e (fun x _ r _ hr => ?_) (fun x _ _ hn => ?_)
   · obtain ⟨y, hy, -⟩ := hVarsDef x r hr
     cases r with
-    | fvar m z ty =>
+    | read m z ty =>
       simp only [HasFvar.getFvar, Option.some.injEq] at hy
       subst hy
       refine .inl ⟨m, z, ty, rfl, ?_⟩
@@ -142,7 +142,7 @@ theorem coreEvaluator_WellFormedSemanticEvalRenameFvars (f : Expression.Factory)
   have hmap : ∀ g (e : Expression.Expr),
       Expression.mapFvarNames g e = Lambda.LExpr.mapFvarNames g e := by
     intro g e
-    induction e <;> simp_all [Expression.mapFvarNames, Lambda.LExpr.mapFvarNames]
+    induction e <;> simp_all [Expression.mapFvarNames]
   show Lambda.LExpr.denoteEval f σ' (Expression.renameFvars e subst) = _
   rw [Expression.renameFvars, hmap, Lambda.LExpr.denoteEval_mapFvarNames (T := CoreLParams)]
   rfl
@@ -182,14 +182,14 @@ theorem boolNot_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     (b : Bool) :
     (model.opInterp "Bool.Not" (Lambda.LSort.mkArrow .bool [.bool]) b : Bool) = !b := by
   have hmem : "Bool.Not" ∈ factory :=
-    Lambda.Factory.getElem?_some_implies_mem hlookup
+    Lambda.FactoryG.getElem?_some_implies_mem hlookup
   have hget : factory["Bool.Not"]'hmem = (Lambda.boolNotFunc (T := CoreLParams)).func :=
-    Lambda.Factory.getElem?_some_getElem hlookup
+    Lambda.FactoryG.getElem?_some_getElem hlookup
   have hsome : (factory["Bool.Not"]'hmem).concreteEval.isSome = true := by rw [hget]; rfl
   obtain ⟨ceval, h_ceval_eq⟩ := Option.isSome_iff_exists.mp hsome
   have h_ic := model.interpConsistent.2 "Bool.Not" hmem ceval h_ceval_eq
   rw [hget] at h_ic h_ceval_eq
-  unfold Lambda.LFunc.InterpConsistentEval at h_ic
+  unfold Lambda.LFuncG.InterpConsistentEval at h_ic
   have h_eval : ∀ opTy, ceval coreLoc opTy [.boolConst coreLoc b] = some (.boolConst coreLoc (!b)) := by
     intro opTy
     have key : (Lambda.boolNotFunc (T := CoreLParams)).func.concreteEval.bind
@@ -202,13 +202,25 @@ theorem boolNot_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
   have h_inst :=
     h_ic vt fv coreLoc Lambda.Subst.empty [.boolConst coreLoc b] (.boolConst coreLoc (!b)) (h_eval _)
-  have h_args : List.Rel₂ (Lambda.LExpr.HasTypeA (T := CoreLParams) [])
+  have h_args : List.Rel₂ (Lambda.LExpr.HasTypeA (T := CoreLParams) (L := Lambda.Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) [])
       [.boolConst coreLoc b] [Lambda.LMonoTy.bool] := .cons (.const rfl) .nil
-  have h_result : Lambda.LExpr.HasTypeA (T := CoreLParams) [] (.boolConst coreLoc (!b)) .bool :=
+  have h_result : Lambda.LExpr.HasTypeA (T := CoreLParams) (L := Lambda.Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) [] (.boolConst coreLoc (!b)) .bool :=
     .const rfl
-  have h_eq := h_inst (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl) h_args h_result
-  change (!b) = model.opInterp "Bool.Not" (Lambda.LSort.mkArrow .bool [.bool]) b at h_eq
+  have h_eq := h_inst (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, Lambda.LExpr.boolConst, Lambda.LConst.ctorsIn]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn, Lambda.LExpr.boolConst, Lambda.LConst.ctorsIn])) h_args h_result
+  have e1 : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc (!b))
+      (Lambda.LMonoTy.subst Lambda.Subst.empty (Lambda.boolNotFunc (T := CoreLParams)).func.output)
+      h_result = !b :=
+    Lambda.denote_boolConst _ _ _ _ _ _
+  rw [e1] at h_eq
+  change (!b) = model.opInterp "Bool.Not" (Lambda.LSort.mkArrow .bool [.bool])
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc b) Lambda.LMonoTy.bool (.const rfl)) at h_eq
+  have e2 : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc b) Lambda.LMonoTy.bool (.const rfl) = b :=
+    Lambda.denote_boolConst _ _ _ _ _ _
+  rw [e2] at h_eq
   exact h_eq.symm
 
 /-- `boolNotFunc`'s operator expression is the `Bool.Not` operator at `bool → bool`. -/
@@ -283,7 +295,7 @@ theorem coreEvaluator_WellFormedSemanticEvalBool (f : Expression.Factory)
     | dataConst n as s es => exact hApp _
   | op m o ty => exact hApp _
   | bvar m i => exact hApp _
-  | fvar m x ty => exact hApp _
+  | read m x ty => exact hApp _
   | abs m pn ty b => exact hApp _
   | quant m k pn ty tr b => exact hApp _
   | app m fn arg => exact hApp _
@@ -295,7 +307,7 @@ theorem coreFactory_boolNot :
     (Core.Factory)["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func := by
   have hname : (Lambda.boolNotFunc (T := CoreLParams)).func.name.name = "Bool.Not" := rfl
   have hCoreFactory : Core.Factory
-      = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   have hmem : (Lambda.boolNotFunc (T := CoreLParams)).func ∈ WFFactoryArray.map (·.func) := by
     refine Array.mem_map.mpr ⟨Lambda.boolNotFunc (T := CoreLParams), ?_, rfl⟩
     rw [Array.mem_def]
@@ -305,7 +317,7 @@ theorem coreFactory_boolNot :
   have hnodup : List.Nodup ((WFFactoryArray.map (·.func)).toList.map (·.name.name)) :=
     WFFactoryArray_func_name_nodup
   rw [hCoreFactory, ← hname]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem hnodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem hnodup
 
 
 /-!
@@ -356,11 +368,11 @@ private theorem coreFactory_get?_of_mem {wf : Lambda.WFLFunc CoreLParams}
     (hmem : wf.func ∈ WFFactoryArray.map (·.func)) :
     (Core.Factory)[wf.func.name.name]? = some wf.func := by
   have hCoreFactory : Core.Factory
-      = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   have hnodup : List.Nodup ((WFFactoryArray.map (·.func)).toList.map (·.name.name)) :=
     WFFactoryArray_func_name_nodup
   rw [hCoreFactory]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem hnodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem hnodup
 
 /-- `Int.Lt` resolves in the concrete `Core.Factory` to `intLtFunc`. -/
 theorem coreFactory_intLt :
@@ -607,8 +619,8 @@ theorem opInterp_of_concreteEval_subst {factory : Lambda.Factory CoreLParams}
             (Lambda.LMonoTy.substTyVars vt))))
         (Lambda.denoteArgs model.tcInterp model.opInterp fv vt .nil args _ h_args) := by
   obtain ⟨ceval, hce, heval⟩ := Option.bind_eq_some_iff.1 heval
-  have hget := Lambda.Factory.getElem?_some_getElem hlookup
-  have h_ic := model.interpConsistent.2 name (Lambda.Factory.getElem?_some_implies_mem hlookup)
+  have hget := Lambda.FactoryG.getElem?_some_getElem hlookup
+  have h_ic := model.interpConsistent.2 name (Lambda.FactoryG.getElem?_some_implies_mem hlookup)
     ceval (by rw [hget]; exact hce)
   rw [hget] at h_ic
   rw [← hname]
@@ -689,7 +701,7 @@ theorem eval_app2_op {f : Expression.Factory} (name : String) {m m' m'' : Expres
   exact LExpr.denoteEval_app2_op_val (T := CoreLParams) ha hb hc hx hy
 
 /-- **Evaluation of a call of a defined function.**  Where the model interprets the function
-    `g` as its body `body` (`LFunc.InterpConsistentBody`), `g`'s formals and output have ground
+    `g` as its body `body` (`LFuncG.InterpConsistentBody`), `g`'s formals and output have ground
     types (its output no free type variable), the body is typed at `g`'s output, its free
     variables are formals of `g`, each named once and annotated at its type, and the actuals `us`
     evaluate to values of the formals' types: the saturated application of `g`, annotated at its
@@ -698,7 +710,7 @@ theorem eval_app2_op {f : Expression.Factory} (name : String) {m m' m'' : Expres
 theorem eval_call_of_interpConsistentBody (F : Expression.Factory) (σ : CoreStore)
     (g : LFunc CoreLParams) (body : Expression.Expr) (us : List Expression.Expr)
     (m m' : ExpressionMetadata) (w : Expression.Val)
-    (hc : LFunc.InterpConsistentBody F.model.tcInterp F.model.opInterp g body)
+    (hc : LFuncG.InterpConsistentBody F.model.tcInterp F.model.opInterp g body)
     (ht : LExpr.HasTypeA [] body g.output) (ground : g.output.freeVars = [])
     (hn : (g.inputs.map (·.1)).Nodup)
     (hb : ∀ x ty, (x, ty) ∈ body.freeVars → ∃ τ, (x, τ) ∈ g.inputs.toList ∧ ty = some τ)

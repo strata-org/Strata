@@ -24,10 +24,10 @@ import Strata.Util.ListUtilsProps
 ## Evaluating a call of a defined function
 
 A saturated application of an operator whose interpretation is consistent with a body
-(`LFunc.InterpConsistentBody`), for a function whose formals and output have ground types,
+(`LFuncG.InterpConsistentBody`), for a function whose formals and output have ground types,
 evaluates to what the body evaluates to with the function's formals bound to the values of the
 actuals (`LExpr.denoteEval_call_of_interpConsistentBody`).  For a member of the model's factory
-and its stored body, `Factory.InterpConsistent.interpConsistentBody` supplies the consistency
+and its stored body, `FactoryG.InterpConsistent.interpConsistentBody` supplies the consistency
 premise.
 
 The law is kept apart from `LExprDenoteEvalProps` so that the general properties of evaluation do
@@ -42,16 +42,16 @@ variable {T : LExprParams}
 
 /-- An interpretation consistent with a factory interprets each of the factory's functions that
 has a body consistently with that body. -/
-theorem Factory.InterpConsistent.interpConsistentBody [DecidableEq T.IDMeta]
+theorem FactoryG.InterpConsistent.interpConsistentBody [DecidableEq T.IDMeta]
     {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp} {F : @Factory T}
-    (h : Factory.InterpConsistent tcInterp opInterp F) {f : String} (hf : f ∈ F)
-    {body : LExpr T.mono} (hb : (F[f]).body = some body) :
+    (h : FactoryG.InterpConsistent tcInterp opInterp F) {f : String} (hf : f ∈ F)
+    {body : LExprM T} (hb : (F[f]).body = some body) :
     (F[f]).InterpConsistentBody tcInterp opInterp body :=
   h.1 f hf body hb
 
 /-- An application chain applies its function to its arguments from the first. -/
 theorem LExpr.mkApp_eq_foldl (m : T.Metadata) :
-    ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
+    ∀ (f : LExprM T) (args : List (LExprM T)),
       LExpr.mkApp m f args = args.foldl (.app m · ·) f
   | _, [] => rfl
   | f, a :: rest => LExpr.mkApp_eq_foldl m (.app m f a) rest
@@ -60,13 +60,13 @@ theorem LExpr.mkApp_eq_foldl (m : T.Metadata) :
 its arguments. -/
 private theorem LExpr.annotateFvars_mkApp (ann : Identifier T.IDMeta → Option LMonoTy)
     (m : T.Metadata) :
-    ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
+    ∀ (f : LExprM T) (args : List (LExprM T)),
       (LExpr.mkApp m f args).annotateFvars ann =
         LExpr.mkApp m (f.annotateFvars ann) (args.map (·.annotateFvars ann))
   | _, [] => rfl
   | f, a :: rest => by
     simp only [LExpr.mkApp, List.map_cons]
-    exact LExpr.annotateFvars_mkApp ann m (.app m f a) rest
+    rw [LExpr.annotateFvars_mkApp ann m (.app m f a) rest, LExpr.annotateFvars_app]
 
 end
 
@@ -75,10 +75,10 @@ section Call
 variable {T : LExprParams} [DecidableEq T.IDMeta]
 
 /-- The denotations of the expressions `es` at the types of the formals `ins`, as the values of
-the formals' bindings at the type-variable valuation `vt` (`LFunc.InterpConsistentBody`'s). -/
+the formals' bindings at the type-variable valuation `vt` (`LFuncG.InterpConsistentBody`'s). -/
 private noncomputable def formalArgs (tc : TyConstrInterp) (op : OpInterp tc)
     (fv : FreeVarVal T tc) (vt : TyVarVal) :
-    (ins : List (Identifier T.IDMeta × LMonoTy)) → (es : List (LExpr T.mono)) →
+    (ins : List (Identifier T.IDMeta × LMonoTy)) → (es : List (LExprM T)) →
       List.Rel₂ (LExpr.HasTypeA []) es (ins.map (·.2)) →
       HList (SortDenote tc)
         ((ins.map (fun (id, ty) => (id, LMonoTy.substTyVars vt ty))).map Prod.snd)
@@ -98,7 +98,7 @@ omit [DecidableEq T.IDMeta] in
 /-- The formals' values are the arguments' denotations (`denoteArgs`). -/
 private theorem formalArgs_heq (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc)
     (vt : TyVarVal) :
-    ∀ (ins : List (Identifier T.IDMeta × LMonoTy)) (es : List (LExpr T.mono))
+    ∀ (ins : List (Identifier T.IDMeta × LMonoTy)) (es : List (LExprM T))
       (h : List.Rel₂ (LExpr.HasTypeA []) es (ins.map (·.2))),
       HEq (formalArgs tc op fv vt ins es h) (denoteArgs tc op fv vt .nil es (ins.map (·.2)) h)
   | [], [], _ => HEq.rfl
@@ -108,8 +108,8 @@ private theorem formalArgs_heq (tc : TyConstrInterp) (op : OpInterp tc) (fv : Fr
 /-- The binding of a formal among formals bound to their actuals' denotations, unfolded once. -/
 private theorem withArgs_formalArgs_cons {tc : TyConstrInterp}
     {op : OpInterp tc} {fv fv' : FreeVarVal T tc} {vt : TyVarVal} {y : Identifier T.IDMeta}
-    {τ' : LMonoTy} {ins : List (Identifier T.IDMeta × LMonoTy)} {e : LExpr T.mono}
-    {es : List (LExpr T.mono)}
+    {τ' : LMonoTy} {ins : List (Identifier T.IDMeta × LMonoTy)} {e : LExprM T}
+    {es : List (LExprM T)}
     (h : List.Rel₂ (LExpr.HasTypeA []) (e :: es) (((y, τ') :: ins).map (·.2)))
     (x : Identifier T.IDMeta) (s : LSort) :
     fv'.withArgs (((y, τ') :: ins).map (fun (id, ty) => (id, LMonoTy.substTyVars vt ty)))
@@ -127,7 +127,7 @@ actuals' denotations binds each formal, at its type's sort, to the value its act
 to. -/
 private theorem withArgs_formalArgs {M : ModeledFactory T} {σ : ValStore T}
     (fv' : FreeVarVal T M.model.tcInterp) :
-    ∀ (ins : List (Identifier T.IDMeta × LMonoTy)) (us : List (LExpr T.mono))
+    ∀ (ins : List (Identifier T.IDMeta × LMonoTy)) (us : List (LExprM T))
       (h : List.Rel₂ (LExpr.HasTypeA []) (us.map (·.annotateFvars σ.ann)) (ins.map (·.2))),
       (ins.map (·.1)).Nodup →
       List.Rel₂ (fun u (p : Identifier T.IDMeta × LMonoTy) => ∃ v, u.denoteEval M σ = some v ∧
@@ -177,7 +177,7 @@ private theorem withArgs_formalArgs {M : ModeledFactory T} {σ : ValStore T}
 /-- **Actuals that evaluate are typed**: each, annotated by the store, at the type of its
 value, and the store binds each of its free variables. -/
 private theorem actuals_typed {M : ModeledFactory T} {σ : ValStore T} :
-    ∀ {us : List (LExpr T.mono)} {ins : List (Identifier T.IDMeta × LMonoTy)},
+    ∀ {us : List (LExprM T)} {ins : List (Identifier T.IDMeta × LMonoTy)},
       List.Rel₂ (fun u (p : Identifier T.IDMeta × LMonoTy) => ∃ v, u.denoteEval M σ = some v ∧
         v.tc = M.model.tcInterp ∧ v.sort.toMonoTy = p.2) us ins →
       List.Rel₂ (LExpr.HasTypeA []) (us.map (·.annotateFvars σ.ann)) (ins.map (·.2)) ∧
@@ -196,21 +196,21 @@ private theorem actuals_typed {M : ModeledFactory T} {σ : ValStore T} :
 omit [DecidableEq T.IDMeta] in
 /-- Denotations of equal expressions at one type are equal. -/
 private theorem denote_expr_congr {tc : TyConstrInterp} {op : OpInterp tc}
-    {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExpr T.mono} {τ : LMonoTy} (he : e₁ = e₂)
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExprM T} {τ : LMonoTy} (he : e₁ = e₂)
     (h₁ : e₁.HasTypeA [] τ) (h₂ : e₂.HasTypeA [] τ) :
     LExpr.denote tc op fv vt .nil e₁ τ h₁ = LExpr.denote tc op fv vt .nil e₂ τ h₂ := by
   subst he
   rfl
 
 /-- **Evaluation of a call of a defined function.**  Where the model interprets the operator
-`g.name` as its body `body` (`LFunc.InterpConsistentBody`), `g`'s formals and output have ground
+`g.name` as its body `body` (`LFuncG.InterpConsistentBody`), `g`'s formals and output have ground
 types, the body is typed at `g.output`, its free variables are formals of `g`, each named once
 and annotated at its type, and the actuals `us` evaluate to values of the model at the formals'
 types: the saturated application of the operator, annotated at `g`'s type, evaluates to what the
 body evaluates to with each formal bound to the value of its actual. -/
 public theorem LExpr.denoteEval_call_of_interpConsistentBody {M : ModeledFactory T}
     {σ : ValStore T}
-    {g : LFunc T} {body : LExpr T.mono} {us : List (LExpr T.mono)} {m m' : T.Metadata}
+    {g : LFunc T} {body : LExprM T} {us : List (LExprM T)} {m m' : T.Metadata}
     {w : SemValue}
     (hc : g.InterpConsistentBody M.model.tcInterp M.model.opInterp body)
     (ht : body.HasTypeA [] g.output) (hg : g.output.IsGround)
@@ -257,8 +257,9 @@ public theorem LExpr.denoteEval_call_of_interpConsistentBody {M : ModeledFactory
   -- The call is typed at the output and evaluates to its denotation.
   have hmk := LExpr.annotateFvars_mkApp σ.ann m
     (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2))))) us
+  rw [LExpr.annotateFvars_op] at hmk
   have hop : LExpr.HasTypeA [] (LExpr.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2)))) :
-      LExpr T.mono) (g.output.mkArrow' (g.inputs.map (·.2))) := .op
+      LExprM T) (g.output.mkArrow' (g.inputs.map (·.2))) := .op
   have hT₀ : (LExpr.mkApp m (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2)))))
       (us.map (·.annotateFvars σ.ann))).HasTypeA [] g.output := HasTypeA_mkApp m hop hargs
   have hT : ((LExpr.mkApp m (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2)))))
@@ -267,10 +268,11 @@ public theorem LExpr.denoteEval_call_of_interpConsistentBody {M : ModeledFactory
       (LExpr.mkApp m (.op m' g.name (some (g.output.mkArrow' (g.inputs.map (·.2))))) us) := by
     intro y hy
     rcases getVars_mkApp m _ us y hy with hy | ⟨a, ha', hy⟩
-    · simp [LExpr.LExpr.getVars] at hy
+    · simp at hy
     · exact hdefs a ha' y hy
   rw [LExpr.denoteEval_of_hasTypeA hD hT hg]
   unfold LExpr.denoteEvalResult
+  try simp only [LocState.ann_valStore, LocState.valuation_valStore]
   congr 2
   have hL : (g.inputs.map (fun (id, ty) => (id, LMonoTy.substTyVars M.tyVarVal ty))).map Prod.snd =
       (g.inputs.map (·.2)).map (LMonoTy.substTyVars M.tyVarVal) := by

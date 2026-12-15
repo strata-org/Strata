@@ -142,7 +142,10 @@ private theorem run_var_head (hF : WellFormedSemanticEvalBase F) {it : WItem P} 
     cases hm with | plain hc hm => ?_
     refine ⟨_, _, _, hr, hm, ?_⟩
     unfold EvalE at hc
-    cases hc <;> grind [cases InitState, cases UpdateState]
+    first
+      | (obtain ⟨v, hev, -, hx, hoth, -⟩ := EvalCmdE.set_det_inv hc
+         exact ⟨hx.trans (hev.symm.trans hv), hoth⟩)
+      | (cases hc <;> grind [cases InitState, cases UpdateState])
 
 omit iBE iHF iSF iHa iHFs iWL in
 /-- A store that changes one name to the value of another name of a value-valued store stays

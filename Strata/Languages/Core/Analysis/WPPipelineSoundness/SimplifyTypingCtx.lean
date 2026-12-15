@@ -66,7 +66,7 @@ theorem CtxSub.of_contextExtends {C C' : LContext CoreLParams} (h : ContextExten
 private theorem CtxSub.isGroundConstr {C C' : LContext CoreLParams} (h : CtxSub C C')
     (n : String) (as : List LSort) (s : LSort) :
     C.functions.isGroundConstr n as s = true → C'.functions.isGroundConstr n as s = true := by
-  unfold Factory.isGroundConstr
+  unfold Lambda.FactoryG.isGroundConstr
   rcases hg : C.functions[n]? with _ | g
   · intro h; cases h
   · obtain ⟨g', hg', -, e2, e3, e4⟩ := h.functions n g hg
@@ -144,7 +144,7 @@ private theorem call_annot {F : Lambda.Factory CoreLParams} {e callee : Expressi
     {args : List Expression.Expr} {fn : LFunc CoreLParams}
     (hcall : F.callOfLFunc e = some (callee, args, fn)) (h : OpsConsistent F e) :
     ∃ m o S, callee = .op m o (some (sigAt fn S)) ∧ fn.opTypeSubst callee = some S := by
-  obtain ⟨m, o, ty, rfl, hfo⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m, o, ty, rfl, hfo⟩ := Lambda.FactoryG.callOfLFunc_getElem? hcall
   have hc := opsConsistent_callee hcall h
   unfold OpsConsistent at hc
   rw [hfo] at hc
@@ -172,7 +172,7 @@ private theorem withoutInline_getElem'_eq (c : List String) (F : Lambda.Factory 
     the factory itself.** -/
 private theorem fold_of_simplifyEvalSoundWF {c : List String} {F : Lambda.Factory CoreLParams}
     (h : SimplifyEvalSoundWF F) :
-    Lambda.Factory.WellTyped (withoutInline c F) ∧ EvalWellTypedAtCalls (withoutInline c F) ∧
+    Lambda.FactoryG.WellTyped (withoutInline c F) ∧ EvalWellTypedAtCalls (withoutInline c F) ∧
       (∀ (f : String), (hf : f ∈ withoutInline c F) → ∀ body callee args S,
         ((withoutInline c F)[f]).body = some body →
         ((withoutInline c F)[f]).computeTypeSubst callee args = some S →
@@ -230,7 +230,7 @@ private theorem stepItemsOK_of_fns {C : LContext CoreLParams} {c : List String}
     have hops' := (opsConsistent_withoutInline c F e).1 hops
     obtain ⟨m, o, S, rfl, hS⟩ := call_annot hg hops'
     obtain ⟨hic, hia⟩ := items_callOfLFunc hg
-    obtain ⟨m', o', ty', ho, hgo⟩ := Factory.callOfLFunc_getElem? hg
+    obtain ⟨m', o', ty', ho, hgo⟩ := Lambda.FactoryG.callOfLFunc_getElem? hg
     injection ho with _ ho _
     subst ho
     have hon : ItemOK C ts (.opName o) := hit _ (hic _ (by simp [items]))
@@ -245,7 +245,7 @@ private theorem stepItemsOK_of_fns {C : LContext CoreLParams} {c : List String}
   · obtain ⟨g, S', rfl, hg, -, -, hS', hgr, hkn, -⟩ := hcall e callee args fn h hops hit
     rw [stripInline_computeTypeSubst] at hS
     rw [stripInline_body] at hb
-    obtain rfl := Option.some.inj (hS.symm.trans (LFunc.computeTypeSubst_of_opTypeSubst hS'))
+    obtain rfl := Option.some.inj (hS.symm.trans (LFuncG.computeTypeSubst_of_opTypeSubst hS'))
     intro i hi
     rcases hg.body C (.refl C) b hb S hgr hkn i hi with ⟨x, ty, hx, hxi⟩ | h'
     · exact .inl ⟨x, ty, hx, by rwa [stripInline_inputs]⟩

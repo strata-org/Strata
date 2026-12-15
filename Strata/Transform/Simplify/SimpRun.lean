@@ -143,8 +143,8 @@ private theorem Ctx.Fixed.join {base ctx : Ctx} (h : ctx.Fixed base) (live : Lis
 structure Setup (base : Ctx) (M : Expression.Factory) : Prop where
   fold : base.foldFactory = withoutInline base.carriers base.factory
   model : M.factory = base.factory
-  wf : ∃ tf, Factory.WF base.foldFactory tf
-  step : ∀ tyMap : Map CoreIdent LMonoTy, Factory.StepWFOn base.foldFactory tyMap
+  wf : ∃ tf, FactoryG.WF base.foldFactory tf
+  step : ∀ tyMap : Map CoreIdent LMonoTy, FactoryG.StepWFOn base.foldFactory tyMap
 
 /-- What holds at every point of a run: the context records sound values over names among
     `T`, the store gives the names among `T` their `Γ` types, holds values of the model, and

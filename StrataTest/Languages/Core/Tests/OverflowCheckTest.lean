@@ -37,25 +37,25 @@ example := Core.bv32SNegOverflowOp
 -- Verify WF obligations are generated for safe add (1 precondition)
 #guard (collectWFObligations Core.Factory
   (LExpr.mkApp testLoc Core.bv32SafeAddOp [
-    .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
-    .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 1
+    .read testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
+    .read testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 1
 
 -- Verify WF obligations are generated for safe neg (1 precondition)
 #guard (collectWFObligations Core.Factory
   (.app testLoc Core.bv8SafeNegOp
-    (.fvar testLoc ⟨"x", ()⟩ (some (.bitvec 8))))).length == 1
+    (.read testLoc ⟨"x", ()⟩ (some (.bitvec 8))))).length == 1
 
 -- Verify no WF obligations for unsafe add (no precondition)
 #guard (collectWFObligations Core.Factory
   (LExpr.mkApp testLoc Core.bv32AddOp [
-    .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
-    .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 0
+    .read testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
+    .read testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 0
 
 -- Verify SafeSDiv has 2 preconditions (div-by-zero + overflow)
 #guard (collectWFObligations Core.Factory
   (LExpr.mkApp testLoc Core.bv32SafeSDivOp [
-    .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
-    .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 2
+    .read testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
+    .read testLoc ⟨"y", ()⟩ (some (.bitvec 32))])).length == 2
 
 -- Verify SDivOverflow predicate and SafeSDiv/SafeSMod exist
 example := Core.bv32SDivOverflowOp
@@ -65,8 +65,8 @@ example := Core.bv32SafeSModOp
 -- Verify SafeUAdd has 1 precondition (unsigned overflow)
 #guard (collectWFObligations Core.Factory
   (LExpr.mkApp testLoc Core.bv8SafeUAddOp [
-    .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 8)),
-    .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 8))])).length == 1
+    .read testLoc ⟨"x", ()⟩ (some (.bitvec 8)),
+    .read testLoc ⟨"y", ()⟩ (some (.bitvec 8))])).length == 1
 
 -- Verify unsigned overflow predicates and safe ops exist
 example := Core.bv32UAddOverflowOp
@@ -83,8 +83,8 @@ open Strata Core Lambda Core.PrecondElim Imperative in
 private def sdivStmts :=
   collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp testLoc Core.bv32SafeSDivOp [
-      .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
-      .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))]) "test" #[]
+      .read testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
+      .read testLoc ⟨"y", ()⟩ (some (.bitvec 32))]) "test" #[]
 
 #guard sdivStmts.length == 2
 -- First is divisionByZero, second is arithmeticOverflow.
@@ -101,9 +101,9 @@ private def nestedStmts :=
   collectPrecondAsserts Core.Factory {}
     (LExpr.mkApp testLoc Core.bv32SafeSDivOp [
       LExpr.mkApp testLoc Core.bv32SafeSDivOp [
-        .fvar testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
-        .fvar testLoc ⟨"y", ()⟩ (some (.bitvec 32))],
-      .fvar testLoc ⟨"z", ()⟩ (some (.bitvec 32))]) "test" #[]
+        .read testLoc ⟨"x", ()⟩ (some (.bitvec 32)),
+        .read testLoc ⟨"y", ()⟩ (some (.bitvec 32))],
+      .read testLoc ⟨"z", ()⟩ (some (.bitvec 32))]) "test" #[]
 
 #guard nestedStmts.length == 4
 -- Inner call: precond 0 = divisionByZero, precond 1 = arithmeticOverflow;

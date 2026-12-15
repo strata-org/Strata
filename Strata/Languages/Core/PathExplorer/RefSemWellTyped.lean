@@ -303,7 +303,7 @@ private theorem nextOK_of_runTy {pre : String} {M : ModeledFactory CoreLParams} 
       simp only [stmtTextOK, stmtNoSym, cmdNoSym, guardNoSym, stmtOwnCollect, cmdCollect,
         Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList, Bool.and_eq_true,
         List.all_eq_true] at ht
-      obtain ⟨T, -, he⟩ := hr
+      obtain ⟨T, -, he⟩ := hr x (by simp)
       exact ⟨ht.1, exprOK_of_typed he hf hσ (by simp_all) (by simp_all)⟩
     | .cmd (.cmd (.set x .nondet md)), _, _, _, _ => trivial
     | .cmd (.cmd (.assert l e md)), _, hc, hf, ht

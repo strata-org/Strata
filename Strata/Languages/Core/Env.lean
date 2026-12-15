@@ -26,7 +26,7 @@ instance : ToFormat ExpressionMetadata :=
 
 -- ToFormat instance for Expression.Expr
 instance : ToFormat Expression.Expr := by
-  show ToFormat (Lambda.LExpr CoreLParams.mono)
+  show ToFormat (Core.CoreExpr)
   infer_instance
 
 -- Custom ToFormat instance for our specific Scope type to get the desired formatting
@@ -47,8 +47,8 @@ instance : ToFormat (Map CoreIdent (Option Lambda.LMonoTy × Expression.Expr)) w
 instance : Inhabited ExpressionMetadata :=
   show Inhabited ExprSourceLoc from inferInstance
 
-instance : Inhabited (Lambda.LExpr ⟨⟨ExpressionMetadata, CoreIdent⟩, LMonoTy⟩) :=
-  show Inhabited (Lambda.LExpr ⟨⟨ExprSourceLoc, CoreIdent⟩, LMonoTy⟩) from inferInstance
+instance : Inhabited (Lambda.LExprId ⟨⟨ExpressionMetadata, CoreIdent⟩, LMonoTy⟩) :=
+  show Inhabited (Lambda.LExprId ⟨⟨ExprSourceLoc, CoreIdent⟩, LMonoTy⟩) from inferInstance
 
 ---------------------------------------------------------------------
 
@@ -324,8 +324,8 @@ def Env.genFVar (E : Env) (xt : (Lambda.IdentT Lambda.LMonoTy Unit)) :
   Expression.Expr × Env :=
   let (xid, E) := E.genVar xt.ident
   let xe := match xt.ty? with
-            | none => .fvar envLoc xid none
-            | some xty => .fvar envLoc xid (some xty)
+            | none => .read envLoc xid none
+            | some xty => .read envLoc xid (some xty)
   (xe, E)
 
 /--

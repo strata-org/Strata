@@ -73,8 +73,8 @@ theorem evalCmdE_set_nondet_bool_typed
     subst hprev
     have hvBool := LawfulHasVal.valueOfTy_congr f (HasBool.ttVal f) _ HasBool.boolTy ty
       (HasBool.boolIsValOfTy f).1 hpTy hvTy
-    cases hupdate with
-    | update _ hx _ => exact ⟨_, hx, hvBool⟩
+    exact match hupdate with
+      | .update _ hx _ => ⟨_, hx, hvBool⟩
 
 /-- Event semantics also rejects an integer choice for a Boolean slot. -/
 theorem evalCmdE_set_nondet_bool_not_int

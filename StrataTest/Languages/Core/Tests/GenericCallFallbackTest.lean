@@ -30,7 +30,7 @@ private def mkOp (name : String) : Core.Expression.Expr :=
   LExpr.op testLoc ⟨name, ()⟩ none
 
 private def mkFvar (name : String) : Core.Expression.Expr :=
-  LExpr.fvar testLoc ⟨name, ()⟩ none
+  LExpr.read testLoc ⟨name, ()⟩ none
 
 private def mkApp (fn arg : Core.Expression.Expr) : Core.Expression.Expr :=
   LExpr.app testLoc fn arg

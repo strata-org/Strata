@@ -606,9 +606,10 @@ private theorem good_marks {A : List Expression.Ident} :
   | [], _, hG => good_nil hG
   | l :: ls, Γ, hG => by
     have hfv : HasFvars.getFvars (P := Expression)
-        (Lambda.LExpr.boolConst passiveVCLoc true : Expression.Expr) = [] := rfl
+        (Lambda.LExpr.boolConst passiveVCLoc true : Expression.Expr) = [] := by
+      simp [HasFvars.getFvars, Lambda.LExpr.boolConst]
     refine good_cons (good_cmd hG ⟨l, .empty, .inl rfl⟩ (by simp [hfv])
-      (fun y t h => by simp [Lambda.LExpr.freeVars] at h)) (A' := A)
+      (fun y t h => by simp [Lambda.LExpr.boolConst] at h)) (A' := A)
       (fun x => by simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars,
         CmdExt.definedVars, Cmd.definedVars]) fun hG' => good_marks ls _ hG'
 

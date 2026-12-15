@@ -675,7 +675,7 @@ public structure PathIn (pre : String) (B : NameSet) (st : PathState) : Prop whe
   kfun : KnownFunctional (KnownNames B st.choices st.defs)
   below : ∀ p, KnownNames B st.choices st.defs p → ∃ k < st.next, ∃ nm, p.1 = symIdent pre k nm
   types : ∀ (x : CoreIdent) (τ : LMonoTy), st.types[x]? = some τ → τ.IsGround
-  defFv : ∀ d ∈ st.defs, ∃ m x ty, d.sym = .fvar m x (some ty)
+  defFv : ∀ d ∈ st.defs, ∃ m x ty, d.sym = .read m x (some ty)
 
 /-- The names `st` knows. -/
 public abbrev PathKnown (B : NameSet) (st : PathState) : NameSet := KnownNames B st.choices st.defs
@@ -705,21 +705,21 @@ private theorem Replaced.varsIn {pre : String} {n : NameSet} {defs : List Def}
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iha (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
+    · exact iha (fun q hq => he q (by simp [hq])) p hp
   | ite _ _ _ ihc iht ihf =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with (hp | hp) | hp
-    · exact ihc (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iht (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihc (fun q hq => he q (by simp [hq])) p hp
+    · exact iht (fun q hq => he q (by simp [hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
   | eq _ _ ihx ihy =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihx (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihy (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihx (fun q hq => he q (by simp [hq])) p hp
+    · exact ihy (fun q hq => he q (by simp [hq])) p hp
 
 /-- The symbols of a path's definitions are known and have the form of symbol names. -/
 private theorem PathIn.defSyms {pre : String} {B : NameSet} {st : PathState}
@@ -802,7 +802,7 @@ private theorem find?_single (x z : CoreIdent) (s : LMonoTy) :
 /-- Evaluation steps keep a term annotated by `tm` when the store's terms are, under a factory
     meeting the conditions of evaluator soundness. -/
 private theorem stepStar_annotated {F : Lambda.Factory CoreLParams} {σ : RStore Expression}
-    {tm : Map CoreIdent LMonoTy} (hFS : Factory.EvalSoundWFS F)
+    {tm : Map CoreIdent LMonoTy} (hFS : Lambda.FactoryG.EvalSoundWFS F)
     (hA_env : ∀ z u, σ z = some u → fvars_annotated_by tm u) {a b : Expression.Expr}
     (h : Lambda.StepStar F σ a b) : fvars_annotated_by tm a → fvars_annotated_by tm b := by
   induction h with
@@ -817,7 +817,7 @@ private theorem stepStar_annotated {F : Lambda.Factory CoreLParams} {σ : RStore
     every name of the value comes from a stored term (`eval_getVars_origin`), with the
     annotation it has there (`Step.fvars_annotated_preservedOn`). -/
 private theorem symEval_varsIn {cfg : ExploreCfg} {F : Lambda.Factory CoreLParams}
-    (hF : Factory.EvalSoundWF F) {n : NameSet} {σ : RStore Expression} {e v : Expression.Expr}
+    (hF : Lambda.FactoryG.EvalSoundWF F) {n : NameSet} {σ : RStore Expression} {e v : Expression.Expr}
     (hσ : StoreIn cfg.pre n σ) (hk : KnownFunctional n) (heo : exprOKA cfg.pre F e = true)
     (h : symEval cfg F σ e = some v) : VarsIn cfg.pre n v := by
   obtain ⟨hfun, hann⟩ := hk
@@ -825,7 +825,7 @@ private theorem symEval_varsIn {cfg : ExploreCfg} {F : Lambda.Factory CoreLParam
   obtain ⟨⟨⟨he, hea'⟩, -⟩, -⟩ := heo
   have hea : ∀ p ∈ LExpr.freeVars e, p.2.isSome = true := fun p hp =>
     List.all_eq_true.1 hea' p hp
-  have hFS : Factory.EvalSoundWFS F := hF
+  have hFS : Lambda.FactoryG.EvalSoundWFS F := hF
   have hWF : FactoryWF F := hFS.wf.choose_spec.factoryWF
   unfold symEval at h
   split at h
@@ -935,16 +935,16 @@ private theorem fk_choose {Pre : NameSet → Prop} (hPre : MonoK Pre) (name : St
       · exact Or.inl (Or.inl hp)
       · rcases List.mem_cons.1 he with he | he
         · cases he
-          simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hv
+          simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hv
           exact Or.inr hv
         · exact Or.inl (Or.inr (Or.inl ⟨e, he, hv⟩))
       · exact Or.inl (Or.inr (Or.inr hp))
   refine ⟨⟨fun p hp => (hs.pc p hp).mono hsub, hs.segment,
     hs.defs.choices fun _ h => List.mem_cons_of_mem _ h, hs.memo, hkf, hbel, hs.types,
     hs.defFv⟩, hsub, ⟨fun p hp' => ?_, st.next, mty, name, rfl⟩, hPre _ _ hsub hkf hp⟩
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp'
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp'
   subst hp'
-  exact ⟨Or.inr (Or.inl ⟨_, List.mem_cons_self .., by simp [mkSym_eq, LExpr.freeVars]⟩),
+  exact ⟨Or.inr (Or.inl ⟨_, List.mem_cons_self .., by simp [mkSym_eq]⟩),
     isSymName_symIdent _ _ _⟩
 
 /-- The condition of an event mentions no name with the symbol prefix, and is evaluated on a
@@ -952,7 +952,7 @@ private theorem fk_choose {Pre : NameSet → Prop} (hPre : MonoK Pre) (name : St
 private def ArgIn (c : ExploreCfg) (n : NameSet)
     (arg : REventArg Expression (Lambda.Factory CoreLParams)) : Prop :=
   StoreIn c.pre n arg.store ∧ exprOKA c.pre arg.factory arg.expr = true ∧
-    Factory.EvalSoundWF arg.factory ∧ KnownFunctional n
+    Lambda.FactoryG.EvalSoundWF arg.factory ∧ KnownFunctional n
 
 /-- `evalCond` gives a value the path knows. -/
 private theorem fk_evalCond {Pre : NameSet → Prop}
@@ -995,11 +995,17 @@ private theorem fk_emit {Pre : NameSet → Prop} (name : String)
   | assert arg => exact (fk_evalCond arg harg).bind fun v => fk_record _ arg v
   | cover arg => exact (fk_evalCond arg harg).bind fun v => fk_record _ arg v
 
+private theorem freeVars_core_false : LExpr.freeVars Core.false = [] := by
+  simp [Core.false, LExpr.boolConst]
+
+private theorem freeVars_core_true : LExpr.freeVars Core.true = [] := by
+  simp [Core.true, LExpr.boolConst]
+
 /-- `negate g` has the free variables of `g`. -/
 private theorem varsIn_negate {pre : String} {n : NameSet} {g : Expression.Expr}
     (h : VarsIn pre n g) : VarsIn pre n (negate g) := by
   intro p hp
-  simp only [negate, LExpr.freeVars, Core.false, Core.true, List.append_nil] at hp
+  simp only [negate, LExpr.freeVars, freeVars_core_false, freeVars_core_true, List.append_nil] at hp
   exact h p hp
 
 /-- `branch` on a known guard keeps the path condition known. -/
@@ -1038,17 +1044,17 @@ private theorem fk_nameValue {Pre : NameSet → Prop} (hPre : MonoK Pre) (x : Co
     have hsym : VarsIn c.pre (KnownNames B st.choices (d :: st.defs))
         (mkSym c.pre st.next ty x.name) := by
       intro p hp'
-      simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp'
+      simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp'
       subst hp'
       exact ⟨Or.inr (Or.inr ⟨d, List.mem_cons_self .., by
-        simp [d, mkSym_eq, LExpr.freeVars]⟩), isSymName_symIdent _ _ _⟩
+        simp [d, mkSym_eq]⟩), isSymName_symIdent _ _ _⟩
     obtain ⟨hkf, hbel⟩ := kn_add (n' := KnownNames B st.choices (d :: st.defs)) (name := x.name)
       (ty := ty) hs (hs.types _ _ hty) fun p hp => by
         rcases hp with hp | hp | ⟨d', hd', hv⟩
         · exact Or.inl (Or.inl hp)
         · exact Or.inl (Or.inr (Or.inl hp))
         · rcases List.mem_cons.1 hd' with rfl | hd'
-          · simp only [d, mkSym_eq, LExpr.freeVars, List.mem_singleton] at hv
+          · simp only [d, mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hv
             exact Or.inr hv
           · exact Or.inl (Or.inr (Or.inr ⟨d', hd', hv⟩))
     refine ⟨⟨fun p hp' => (hs.pc p hp').mono hsub, hs.segment, fun newer d' older he => ?_,
@@ -1060,7 +1066,7 @@ private theorem fk_nameValue {Pre : NameSet → Prop} (hPre : MonoK Pre) (x : Co
         simp only [List.nil_append, List.cons.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hp.2.1, fun p hp' => ?_⟩
-        simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp'
+        simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp'
         subst hp'
         exact isSymName_symIdent _ _ _
       | cons d0 newer =>
@@ -1088,7 +1094,7 @@ private theorem fk_nameValue {Pre : NameSet → Prop} (hPre : MonoK Pre) (x : Co
 
 /-- An environment's factory meets the conditions of evaluator soundness. -/
 theorem EnvIn.sound {n : NameSet} {ρ : @IEnv Expression (symLang c)} (h : EnvIn c F n ρ) :
-    Factory.EvalSoundWF (@IEnv.factory _ (symLang c) ρ) := h.2.2.2.1 ▸ h.2.1.sound
+    Lambda.FactoryG.EvalSoundWF (@IEnv.factory _ (symLang c) ρ) := h.2.2.2.1 ▸ h.2.1.sound
 
 /-- `EnvIn` holds for every larger set that gives each name one annotation. -/
 theorem EnvIn.mono {n m : NameSet} {ρ : @IEnv Expression (symLang c)} (h : EnvIn c F n ρ)
@@ -1109,7 +1115,7 @@ private theorem valsG_update {F : Lambda.Factory CoreLParams} {σ : RStore Expre
 /-- Evaluation steps keep a term consistently operator-annotated when the store's terms are,
     under a factory meeting the conditions of evaluator soundness. -/
 private theorem stepStar_ops {F : Lambda.Factory CoreLParams} {σ : RStore Expression}
-    (hFS : Factory.EvalSoundWFS F) (hσ : ∀ z u, σ z = some u → OpsConsistent F u)
+    (hFS : Lambda.FactoryG.EvalSoundWFS F) (hσ : ∀ z u, σ z = some u → OpsConsistent F u)
     {a b : Expression.Expr} (h : Lambda.StepStar F σ a b) : OpsConsistent F a →
     OpsConsistent F b := by
   induction h with
@@ -1126,7 +1132,7 @@ private theorem symEval_vals {cfg : ExploreCfg} {F : Lambda.Factory CoreLParams}
     (h : symEval cfg F σ e = some v) : v.AnnGround ∧ OpsConsistent F v := by
   refine ⟨symEval_annGround hF (fun x u hu => (hσ x u hu).1) (fun x u hu => (hσ x u hu).2) he
     hops h, ?_⟩
-  have hFS : Factory.EvalSoundWFS F := hF.sound
+  have hFS : Lambda.FactoryG.EvalSoundWFS F := hF.sound
   have hv : v = (LExpr.eval cfg.simpFuel F σ e).fst := by
     unfold symEval at h
     split at h
@@ -1620,7 +1626,7 @@ private theorem DefForm.suffix {pre : String} {N : Nat} {defs defs' : List Def}
 private theorem freeVars_mkSym {pre : String} {k : Nat} {ty : LMonoTy} {name : String}
     {p : CoreIdent × Option LMonoTy} (h : p ∈ LExpr.freeVars (mkSym pre k ty name)) :
     p.1 = symIdent pre k name := by
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at h
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at h
   subst h; rfl
 
 /-- What a step creates, from `st` with definitions `DefForm` its counter: the definitions of
@@ -2829,8 +2835,8 @@ private theorem deadBranchObls_form {scfg : ExploreCfg} (c : StmtConfig scfg)
     · simp only [List.mem_flatMap, List.mem_append, List.mem_map] at ho
       obtain ⟨_, -, ho⟩ := ho
       rcases ho with ⟨_, -, rfl⟩ | ⟨_, -, rfl⟩ <;>
-        refine ⟨fun q hq => ?_, rfl, rfl⟩ <;>
-        rcases List.mem_singleton.1 hq with rfl <;> rfl
+        refine ⟨fun q hq => ?_, by simp [Core.false, Core.true, LExpr.boolConst], rfl⟩ <;>
+        rcases List.mem_singleton.1 hq with rfl <;> exact freeVars_core_false
   · cases ho
 
 /-- Opening a join keeps the dead-branch obligations. -/
@@ -3638,9 +3644,9 @@ private theorem stmtCheckObls_closed (ss : List Statement) :
     intro k l md
     refine ⟨fun q hq => ?_, ?_, rfl⟩
     · simp only [unreachedObl, List.mem_singleton] at hq
-      subst hq; rfl
+      subst hq; exact freeVars_core_false
     · simp only [unreachedObl]
-      split <;> rfl
+      split <;> first | exact freeVars_core_false | exact freeVars_core_true
   have h := block_mapExprM_inv (fun (arr : Array Obl) => ∀ o ∈ arr, ClosedObl o) collect
     (fun c arr harr => by
       cases c with
@@ -3963,8 +3969,8 @@ private def StoreSyms (pre : String) (n : Nat) (σ : RStore Expression) : Prop :
     equal indices and types. -/
 private theorem mkSym_inj {pre : String} {k k' : Nat} {ty ty' : LMonoTy} {name name' : String}
     (h : mkSym pre k ty name = mkSym pre k' ty' name') : k = k' ∧ ty = ty' := by
-  simp only [mkSym_eq, LExpr.fvar.injEq, Option.some.injEq] at h
-  exact ⟨symIdent_index_inj _ _ _ _ _ h.2.1, h.2.2⟩
+  simp only [mkSym_eq, LExpr.read.injEq, Option.some.injEq, true_and] at h
+  exact ⟨symIdent_index_inj _ _ _ _ _ h.1, h.2⟩
 
 /-- Binding a name to the symbol at the counter keeps `StoreSyms` past it. -/
 private theorem storeSyms_fresh {pre : String} {n : Nat} {σ : RStore Expression}
@@ -4180,21 +4186,21 @@ public theorem exploreProcWith_structured_typed {σ : Type} (cfg : ExploreCfg)
       ∀ x' v' ty' name', σ0 x' = some v' → v' = mkSym c.pre k ty' name' → ty' = ty := by
     intro q ⟨x, v, hv, hq⟩
     obtain ⟨k, hk, ty, name, rfl, hu⟩ := hss x v hv
-    simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hq
+    simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hq
     exact ⟨k, hk, ty, name, hq, hu⟩
   have hB : KnownFunctional B := by
     refine ⟨fun x t t' h1 h2 => ?_, fun q hq => ?_⟩
     · obtain ⟨k, -, ty, name, he, hu⟩ := hBv _ h1
       obtain ⟨x2, v2, hv2, hq2⟩ := h2
       obtain ⟨k2, -, ty2, name2, rfl, -⟩ := hss x2 v2 hv2
-      simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hq2
+      simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hq2
       simp only [Prod.mk.injEq] at he
       have hkk := symIdent_index_inj _ _ _ _ _ (he.1.symm.trans hq2.1)
       subst hkk
       rw [he.2, hq2.2, hu x2 _ ty2 name2 hv2 rfl]
     · obtain ⟨x, v, hv, hq'⟩ := hq
       obtain ⟨k, ty, name, rfl, hg⟩ := procStartStore_ground c p hsig x v hv
-      simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hq'
+      simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hq'
       subst hq'
       exact ⟨ty, rfl, hg⟩
   have hKB : ∀ q, KnownNames B [] [] q → B q := by

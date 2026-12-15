@@ -78,47 +78,60 @@ private theorem renameExpr_facts (m : ScopeMap) :
         (LExpr.binderAnnotations e).map (renameTy (annotName m)) := by
   intro e
   induction e with
-  | const md c => exact ⟨.const md c, rfl, rfl, rfl⟩
-  | op md o ty => exact ⟨.op md o ty, rfl, rfl, rfl⟩
-  | bvar md i => exact ⟨.bvar md i, rfl, rfl, rfl⟩
-  | fvar md x ty =>
-    exact ⟨.fvar md x (annotInstantiates_renameAnnot m ty), rfl, toList_renameAnnot m ty, rfl⟩
+  | const md c =>
+    rw [renameExpr_const]
+    exact ⟨.const md c, by simp, by simp, by simp⟩
+  | op md o ty =>
+    rw [renameExpr_op]
+    exact ⟨.op md o ty, by simp, by simp, by simp⟩
+  | bvar md i =>
+    rw [renameExpr_bvar]
+    exact ⟨.bvar md i, by simp, by simp, by simp⟩
+  | read md x ty =>
+    rw [renameExpr_fvar]
+    exact ⟨.read md x (annotInstantiates_renameAnnot m ty), by simp,
+      by simpa using toList_renameAnnot m ty, by simp⟩
   | abs md name ty b ih =>
     obtain ⟨h1, h2, h3, h4⟩ := ih
+    rw [renameExpr_abs]
     refine ⟨.abs md name (annotInstantiates_renameAnnot m ty) h1, ?_, ?_, ?_⟩
-    · simp only [renameExpr_abs, Lambda.LExpr.LExpr.getVars, h2]
-    · simp only [renameExpr_abs, LExpr.fvarAnnotations, h3]
-    · simp only [renameExpr_abs, LExpr.binderAnnotations, h4, toList_renameAnnot, List.map_append]
+    · simp only [Lambda.LExpr.LExpr.getVars, h2]
+    · simp only [LExpr.fvarAnnotations, h3]
+    · simp only [LExpr.binderAnnotations, h4, toList_renameAnnot, List.map_append]
   | quant md k name ty tr b ihtr ihb =>
     obtain ⟨t1, t2, t3, t4⟩ := ihtr
     obtain ⟨b1, b2, b3, b4⟩ := ihb
+    rw [renameExpr_quant]
     refine ⟨.quant md k name (annotInstantiates_renameAnnot m ty) t1 b1, ?_, ?_, ?_⟩
-    · simp only [renameExpr_quant, Lambda.LExpr.LExpr.getVars, t2, b2]
-    · simp only [renameExpr_quant, LExpr.fvarAnnotations, t3, b3, List.map_append]
-    · simp only [renameExpr_quant, LExpr.binderAnnotations, t4, b4, toList_renameAnnot,
+    · simp only [Lambda.LExpr.LExpr.getVars, t2, b2]
+    · simp only [LExpr.fvarAnnotations, t3, b3, List.map_append]
+    · simp only [LExpr.binderAnnotations, t4, b4, toList_renameAnnot,
         List.map_append]
   | app md f a ihf iha =>
     obtain ⟨f1, f2, f3, f4⟩ := ihf
     obtain ⟨a1, a2, a3, a4⟩ := iha
+    rw [renameExpr_app]
     refine ⟨.app md f1 a1, ?_, ?_, ?_⟩
-    · simp only [renameExpr_app, Lambda.LExpr.LExpr.getVars, f2, a2]
-    · simp only [renameExpr_app, LExpr.fvarAnnotations, f3, a3, List.map_append]
-    · simp only [renameExpr_app, LExpr.binderAnnotations, f4, a4, List.map_append]
+    · simp only [Lambda.LExpr.LExpr.getVars, f2, a2]
+    · simp only [LExpr.fvarAnnotations, f3, a3, List.map_append]
+    · simp only [LExpr.binderAnnotations, f4, a4, List.map_append]
   | ite md c t e ihc iht ihe =>
     obtain ⟨c1, c2, c3, c4⟩ := ihc
     obtain ⟨t1, t2, t3, t4⟩ := iht
     obtain ⟨e1, e2, e3, e4⟩ := ihe
+    rw [renameExpr_ite]
     refine ⟨.ite md c1 t1 e1, ?_, ?_, ?_⟩
-    · simp only [renameExpr_ite, Lambda.LExpr.LExpr.getVars, c2, t2, e2]
-    · simp only [renameExpr_ite, LExpr.fvarAnnotations, c3, t3, e3, List.map_append]
-    · simp only [renameExpr_ite, LExpr.binderAnnotations, c4, t4, e4, List.map_append]
+    · simp only [Lambda.LExpr.LExpr.getVars, c2, t2, e2]
+    · simp only [LExpr.fvarAnnotations, c3, t3, e3, List.map_append]
+    · simp only [LExpr.binderAnnotations, c4, t4, e4, List.map_append]
   | eq md a b iha ihb =>
     obtain ⟨a1, a2, a3, a4⟩ := iha
     obtain ⟨b1, b2, b3, b4⟩ := ihb
+    rw [renameExpr_eq]
     refine ⟨.eq md a1 b1, ?_, ?_, ?_⟩
-    · simp only [renameExpr_eq, Lambda.LExpr.LExpr.getVars, a2, b2]
-    · simp only [renameExpr_eq, LExpr.fvarAnnotations, a3, b3, List.map_append]
-    · simp only [renameExpr_eq, LExpr.binderAnnotations, a4, b4, List.map_append]
+    · simp only [Lambda.LExpr.LExpr.getVars, a2, b2]
+    · simp only [LExpr.fvarAnnotations, a3, b3, List.map_append]
+    · simp only [LExpr.binderAnnotations, a4, b4, List.map_append]
 
 /-- In the typechecker spec, an expression meets the written-annotation requirement whenever its
     annotation renaming does. -/
@@ -170,7 +183,7 @@ private theorem getInputExprs_renameCallArgs (m : ScopeMap) :
   | .inoutArg id :: args => by
     simp only [renameCallArgs, CallArg.mapInput, CallArg.getInputExprs, Calls.getInputExprs,
       List.filterMap_cons, List.map_cons, List.cons.injEq]
-    exact ⟨rfl, getInputExprs_renameCallArgs m args⟩
+    exact ⟨by simp [HasFvar.mkFvar, renameExpr_fvar, renameAnnot], getInputExprs_renameCallArgs m args⟩
   | .outArg id :: args => by
     simp only [renameCallArgs, List.map_cons, CallArg.mapInput, CallArg.getInputExprs,
       Calls.getInputExprs, List.filterMap_cons]
@@ -193,7 +206,10 @@ theorem calledProcedureNames_renameCmd (rigid : List TyIdentifier) (m : ScopeMap
 theorem getConsts_renameExpr (m : ScopeMap) (e : Expression.Expr) :
     LExpr.getConsts (renameExpr m e) = LExpr.getConsts e := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const md c => rw [renameExpr_const]
+  | op md o ty => rw [renameExpr_op]
+  | bvar md i => rw [renameExpr_bvar]
+  | read => simp [renameExpr]
   | abs _ _ _ _ ih =>
     simp only [renameExpr_abs, LExpr.getConsts]
     exact ih
@@ -371,8 +387,10 @@ private theorem instAnnots_renameExpr_eq (m : ScopeMap) (Δ₁ Δ₂ : WrittenEn
       exact hty t (List.mem_singleton.mpr rfl)
   intro e
   induction e
-  case const | op | bvar => intro _; rfl
-  case' fvar md x ty =>
+  case const md c => intro _; rw [renameExpr_const] <;> rfl
+  case op md o ty => intro _; rw [renameExpr_op] <;> rfl
+  case bvar md i => intro _; rw [renameExpr_bvar] <;> rfl
+  case' read md x ty =>
     intro h
     simp only [renameExpr_fvar, instAnnots]
     rw [hopt ty ?_]
@@ -593,15 +611,18 @@ private theorem TypeSpec.CmdExtHasType.of_rename_call {C : LContext CoreLParams}
       generalize (CallArg.getInputExprs args)[i] = e at hmatch hsc ⊢
       have hread := instAnnots_substEnv_renameExpr htr hfix e hsc
       cases e with
-      | fvar fmd x ann =>
+      | read fmd x ann =>
         cases ann with
         | none => simpa only [renameExpr_fvar, renameAnnot, Option.map_none] using hmatch
         | some t =>
-          show LExpr.HasType C Γ (instAnnots Δ (.fvar fmd x (some t))) _
+          show LExpr.HasType C Γ (instAnnots Δ (.read fmd x (some t))) _
+          rw [renameExpr_fvar] at hmatch hread
           rw [← hread]
           exact hmatch
       | const | op | bvar | abs | quant | app | ite | eq =>
         show LExpr.HasType C Γ (instAnnots Δ _) _
+        simp only [renameExpr_const, renameExpr_op, renameExpr_bvar, renameExpr_abs,
+          renameExpr_quant, renameExpr_app, renameExpr_ite, renameExpr_eq] at hmatch hread
         rw [← hread]
         exact hmatch
     · intro e he

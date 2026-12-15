@@ -911,7 +911,7 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
     `Triggers.addGroup` spine, or `LExpr.noTrigger`)? If not, the trigger is a bare
     pattern term supplied directly and forms a single `:pattern` group. The trigger operators
     are matched by name: `MonomorphizeFunctions` never copies them (`isTriggerMetaOp`). -/
-def isCoreTriggerListExpr (tr : LExpr CoreLParams.mono) : Bool :=
+def isCoreTriggerListExpr (tr : Core.CoreExpr) : Bool :=
   match tr with
   | .bvar _ _ => true  -- LExpr.noTrigger
   | .op _ opId _ =>
@@ -979,8 +979,8 @@ def fvarToUF (f : CoreIdent) (ty : LMonoTy) (ctx : SMT.Context) :
 
 /-- Is `e` a free variable whose function value is an opaque constant (`fvarToUF`), or a
     conditional with such a branch? Decided from the types, without encoding `e`. -/
-def hasOpaqueFunctionValue (useArrayTheory : Bool) : LExpr CoreLParams.mono → Bool
-  | .fvar _ _ (some ty) => isFunctionType ty && hasArrayIndexedByArray useArrayTheory ty
+def hasOpaqueFunctionValue (useArrayTheory : Bool) : Core.CoreExpr → Bool
+  | .read _ _ (some ty) => isFunctionType ty && hasArrayIndexedByArray useArrayTheory ty
   | .ite _ _ t f => hasOpaqueFunctionValue useArrayTheory t ||
       hasOpaqueFunctionValue useArrayTheory f
   | _ => false
@@ -1095,7 +1095,7 @@ end
 mutual
 
 @[expose]
-def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : LExpr CoreLParams.mono) (ctx : SMT.Context)
+def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : Core.CoreExpr) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
   match e with
@@ -1126,7 +1126,7 @@ def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : LEx
       .ok ((TermVar.mk var.fst var.snd), ctx, pending)
     else .error f!"Bound variable index is out of bounds: {i}"
 
-  | .fvar _ f ty =>
+  | .read _ f ty =>
     match ty with
     | none => .error f!"Cannot encode unannotated free variable {e}"
     | some ty =>
@@ -1208,7 +1208,7 @@ decreasing_by
     is no "not an application" fallthrough to handle. The head of the spine is
     reached by recursing on `fn`; `acc` accumulates the encoded arguments from
     right to left as the spine is peeled. -/
-def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn arg : LExpr CoreLParams.mono)
+def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn arg : Core.CoreExpr)
   (acc : List Term) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue) :
   Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
@@ -1252,7 +1252,7 @@ def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn a
       else
         let (direct, extra) := args.splitAt arity
         .ok (selectAll (op direct retty) extra, ctx, pending)
-  | .fvar _ fn (.some fnty), e1 => do
+  | .read _ fn (.some fnty), e1 => do
     let (uf, ctx) ← fvarToUF fn fnty ctx
     let (e1t, ctx, pending) ← toSMTTerm factory bvs e1 ctx pending
     let allArgs := e1t :: acc
@@ -1301,7 +1301,7 @@ decreasing_by
     in `TriggerGroup.empty` (as produced by `Core.Factory.mkTriggerGroup`) — into
     the list of encoded SMT pattern terms it holds, in source order. -/
 def encodeTriggerGroup (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars)
-  (g : LExpr CoreLParams.mono) (acc : List Term) (ctx : SMT.Context)
+  (g : Core.CoreExpr) (acc : List Term) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (List Term × SMT.Context × SMT.PendingFnQueue) := do
   match g with
@@ -1326,7 +1326,7 @@ decreasing_by
     source order. Direct (unstructured) pattern-term triggers are handled by the
     caller, not here. -/
 def encodeTriggerGroups (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars)
-  (tr : LExpr CoreLParams.mono) (acc : List (List Term)) (ctx : SMT.Context)
+  (tr : Core.CoreExpr) (acc : List (List Term)) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (List (List Term) × SMT.Context × SMT.PendingFnQueue) := do
   match tr with
@@ -1408,7 +1408,7 @@ def resolveOnePendingFnDef (factory : @Lambda.Factory CoreLParams)
   -- substitution is needed to encode them.
   let (axiomTermsRev, ctx, pending) ← func.axioms.foldlM
     (init := (([] : List Term), ctx, pending))
-    (fun (axs, ctx, pending) (ax : LExpr CoreLParams.mono) => do
+    (fun (axs, ctx, pending) (ax : Core.CoreExpr) => do
       let (axiom_term, ctx, pending) ← toSMTTerm factory [] ax ctx pending
       .ok (axiom_term :: axs, ctx, pending))
   .ok ({ id := p.uf.id, args, out := p.uf.out, body?, axioms := axiomTermsRev.reverse,
@@ -1458,13 +1458,13 @@ def processPendingFnDefs (factory : @Lambda.Factory CoreLParams)
   ctx.checkMonomorphic
   processPendingFnDefsAux factory (factory.toArray.size + pending.size) ctx {} pending.toList
 
-def toSMTTerms (factory : @Lambda.Factory CoreLParams) (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context)
+def toSMTTerms (factory : @Lambda.Factory CoreLParams) (es : List (Core.CoreExpr)) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue) :
   Except Format ((List Term) × SMT.Context × SMT.PendingFnQueue) := do
   ctx.checkMonomorphic
   go es ctx pending #[]
 where
-  go (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue)
+  go (es : List (Core.CoreExpr)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue)
      (acc : Array Term) :
      Except Format ((List Term) × SMT.Context × SMT.PendingFnQueue) := do
     match es with
@@ -1498,7 +1498,7 @@ structure VarDeclaration where
     pipeline phase; a redex reaching `appToSMTTerm`'s catch-all here would
     fail with "Cannot encode .app expression". -/
 def SMT.encodeAssumptionItem (factory : @Lambda.Factory CoreLParams)
-    (e : LExpr CoreLParams.mono) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
+    (e : Core.CoreExpr) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) :=
   Core.toSMTTerm factory [] e ctx pending
 
@@ -1506,7 +1506,7 @@ def SMT.encodeAssumptionItem (factory : @Lambda.Factory CoreLParams)
     `distinct` takes two or more terms, so a group of fewer expressions, which holds
     trivially, is encoded as `true`. -/
 def SMT.encodeDistinctItem (factory : @Lambda.Factory CoreLParams)
-    (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
+    (es : List (Core.CoreExpr)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
   let (ts, ctx, pending) ← Core.toSMTTerms factory es ctx pending
   match ts with
@@ -1516,7 +1516,7 @@ def SMT.encodeDistinctItem (factory : @Lambda.Factory CoreLParams)
 /-- Encode one variable-definition entry (`init name ty (.det e)`), emitted by
     callers as `define-fun`. -/
 def SMT.encodeVarDefItem (factory : @Lambda.Factory CoreLParams)
-    (item : CoreIdent × Expression.Ty × LExpr CoreLParams.mono)
+    (item : CoreIdent × Expression.Ty × Core.CoreExpr)
     (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (VarDefinition × SMT.Context × SMT.PendingFnQueue) := do
   let (name, ty, rhs) := item
@@ -1543,7 +1543,7 @@ def SMT.encodeVarDeclItem (item : CoreIdent × Expression.Ty) (ctx : SMT.Context
 
 /-- Convert an expression of type LExpr to a String representation in SMT-Lib syntax, for testing.
     Outputs variable declarations followed by the assertion of the encoded term. -/
-def toSMTCommandsWithAssert (e : LExpr CoreLParams.mono)
+def toSMTCommandsWithAssert (e : Core.CoreExpr)
   (factory : @Lambda.Factory CoreLParams := Core.Factory) (ctx : SMT.Context := SMT.Context.default)
   : IO String := do
   let smtctx := toSMTTerm factory [] e ctx {}
@@ -1601,12 +1601,12 @@ for any unsupported term shape.
 
 `constructorNames` is the set of known datatype constructor names.  When a
 bare `SMT.Term.var` matches a constructor name (zero-argument constructor
-such as `Nil`), the result uses `.op` instead of `.fvar` so that the
+such as `Nil`), the result uses `.op` instead of `.read` so that the
 counterexample formatter can distinguish constructors from plain variables
 and render them with the correct Core data structure.
 -/
 def smtTermToLExpr (t : Strata.SMT.Term)
-    (constructorNames : Std.HashSet String := {}) : LExpr CoreLParams.mono :=
+    (constructorNames : Std.HashSet String := {}) : Core.CoreExpr :=
   match t with
   | .prim (.bool b)       => .boolConst smtModelLoc b
   | .prim (.int i)        => .intConst smtModelLoc i
@@ -1619,19 +1619,19 @@ def smtTermToLExpr (t : Strata.SMT.Term)
     if constructorNames.contains v.id then
       .op smtModelLoc v.id none
     else
-      .fvar smtModelLoc (coreValueName v.id) none
+      .read smtModelLoc (coreValueName v.id) none
   | .app (.core (.uf uf)) args _retTy =>
     match smtTermRational? t with
     | some r => .rationalConst smtModelLoc r
     | none =>
     -- Constructor names use `.op` so the formatter can distinguish them
-    -- from plain variables (e.g., `Nil` constructor must not be .fvar).
+    -- from plain variables (e.g., `Nil` constructor must not be .read).
     --
     -- The model parser folds `(- <literal>)` into a negative literal, so a
     -- unary `-` reaches here only over a non-literal argument. Core has no `-`
     -- production, so map it to `Int.Neg`/`Real.Neg` to keep models
     -- re-parseable; such a term is not a value (see `smtTermIsValue`).
-    let fnExpr : LExpr CoreLParams.mono :=
+    let fnExpr : Core.CoreExpr :=
       match uf.id, args with
       | "-", [arg] => .op smtModelLoc (if smtTermIsReal arg then "Real.Neg" else "Int.Neg") none
       | _, _ =>
@@ -1639,15 +1639,15 @@ def smtTermToLExpr (t : Strata.SMT.Term)
           .op smtModelLoc uf.id none
         else
           -- An abstract value arrives as a zero-argument UF named after its sort.
-          .fvar smtModelLoc (coreValueName uf.id) none
+          .read smtModelLoc (coreValueName uf.id) none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .app (.datatype_op _kind name) args _retTy =>
-    let fnExpr : LExpr CoreLParams.mono := .op smtModelLoc name none
+    let fnExpr : Core.CoreExpr := .op smtModelLoc name none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .app op args _ =>
     -- Generic fallback for other ops: render as op name applied to args
     let opName := op.mkName
-    let fnExpr : LExpr CoreLParams.mono := .op smtModelLoc opName none
+    let fnExpr : Core.CoreExpr := .op smtModelLoc opName none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .none _ty             => .op smtModelLoc "none" none
   | .some inner           => .app smtModelLoc (.op smtModelLoc "some" none) (smtTermToLExpr inner
@@ -1656,7 +1656,7 @@ def smtTermToLExpr (t : Strata.SMT.Term)
     -- Quantifiers in model values are unusual; fall back to string repr
     let s := match Strata.SMTDDM.termToString t with
              | .ok s => s | .error _ => repr t |>.pretty
-    .fvar smtModelLoc s none
+    .read smtModelLoc s none
 
 /--
 Extract the set of datatype constructor names from an `SMT.Context`.
@@ -1738,26 +1738,26 @@ named `modelValueTooLarge`, flagged as no value. The `Bool` is `true` iff the so
 is a recognized value, and is computed in the same traversal.
 
 `constructorNames` allows zero-argument constructors (which the SMT solver
-returns as plain variables) to be distinguished from ordinary variables (.fvar)
+returns as plain variables) to be distinguished from ordinary variables (.read)
 -/
 def convertModelWithValues (model : Imperative.SMT.Model Expression.Ident)
     (constructorNames : Std.HashSet String := {}) (limit : Option Nat := none)
-    : List (Expression.Ident × LExpr CoreLParams.mono × Bool) :=
+    : List (Expression.Ident × Core.CoreExpr × Bool) :=
   model.map fun (id, t) =>
     if limit.all (smtTermFitsIn · t) then
       (id, smtTermToLExpr t constructorNames, smtTermIsValue t constructorNames)
-    else (id, .fvar smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
+    else (id, .read smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
 
 /--
 Convert a model map from `SMT.Term` values to `LExpr` values,
 so that model values can be displayed using Core's expression formatter.
 
 `constructorNames` allows zero-argument constructors (which the SMT solver
-returns as plain variables) to be distinguished from ordinary variables (.fvar)
+returns as plain variables) to be distinguished from ordinary variables (.read)
 -/
 def convertModel (model : Imperative.SMT.Model Expression.Ident)
     (constructorNames : Std.HashSet String := {})
-    : List (Expression.Ident × LExpr CoreLParams.mono) :=
+    : List (Expression.Ident × Core.CoreExpr) :=
   model.map fun (id, t) => (id, smtTermToLExpr t constructorNames)
 
 /-- The names the SMT context `ctx` declares as uninterpreted constants (functions with no

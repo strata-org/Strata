@@ -96,23 +96,28 @@ theorem cmd_widen [DecidableEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) {c : C
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_init_unconstrained (.init (hx.trans h0) hU1 hU2) hty hwf, rfl,
           wide_def hW' (LawfulHasVal.valueOfTy_isVal _ _ _ hty) h1 hfr⟩
-  | set x e md =>
-    have hW' : Wide F (x :: N) σ σ' := hW.mono fun y hy => by
-      rcases List.mem_cons.1 hy with rfl | hy
-      · cases e <;> simp [Stmt.idents]
-      · exact List.mem_append_right _ hy
-    have hx : σ' x = σ x := hW'.1 x List.mem_cons_self
+  | set loc e md =>
     cases e with
     | det e =>
       match h with
-      | .eval_set (v := v) hv (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+      | .eval_set (x := x) (v := v) hv (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+        have hW' : Wide F (x :: N) σ σ' := hW.mono fun y hy => by
+          rcases List.mem_cons.1 hy with rfl | hy
+          · simp [Stmt.idents]
+          · exact List.mem_append_right _ hy
+        have hx : σ' x = σ x := hW'.1 x List.mem_cons_self
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_set (hev e (fun y hy => by simp [Stmt.idents, hy]) _ hv)
           (.update (hx.trans h0) hU1 hU2) ⟨p, ty, hx.trans hp, hpt, hvt⟩ hwf, rfl,
           wide_def hW' (LawfulHasVal.valueOfTy_isVal _ _ _ hvt) h1 hfr⟩
     | nondet =>
       match h with
-      | .eval_set_nondet (v := v) (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+      | .eval_set_nondet (x := x) (v := v) (.update h0 h1 hfr) ⟨p, ty, hp, hpt, hvt⟩ hwf =>
+        have hW' : Wide F (x :: N) σ σ' := hW.mono fun y hy => by
+          rcases List.mem_cons.1 hy with rfl | hy
+          · simp [Stmt.idents]
+          · exact List.mem_append_right _ hy
+        have hx : σ' x = σ x := hW'.1 x List.mem_cons_self
         obtain ⟨hU1, hU2⟩ := update_facts σ' x v
         exact ⟨_, [], .eval_set_nondet (.update (hx.trans h0) hU1 hU2)
           ⟨p, ty, hx.trans hp, hpt, hvt⟩ hwf, rfl,

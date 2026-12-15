@@ -45,16 +45,16 @@ open Lambda
 
 /-- The body of the generated `Locs.object`:
     `$__heap.mkFootprint(λ o. λ k. o == p)`. -/
-def locsObjectBody (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def locsObjectBody (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : CoreExprMetadata) : LExprM CoreLParams :=
   .app w₁
     (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
     (.abs w₃ "o" (some refTy)
       (.abs w₄ "k" (some fieldIdTy)
-        (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))))
+        (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))))
 
 /-- The generated `Locs.object` factory entry. -/
 def locsObjectFn (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : CoreExprMetadata) : LFunc CoreLParams :=
-  LFunc.mk ⟨"Locs.object", ()⟩ [] false false [(⟨"p", ()⟩, refTy)] locsTy
+  LFuncG.mk ⟨"Locs.object", ()⟩ [] false false [(⟨"p", ()⟩, refTy)] locsTy
     (some (locsObjectBody w₁ w₂ w₃ w₄ w₅ w₆ w₇))
 
 /-! ## The factory facts the law needs -/
@@ -72,7 +72,7 @@ structure LocsMemObjectFacts (F : Factory CoreLParams) : Prop where
       (ce : ConcreteEval CoreLParams),
     F["Locs..bits!"]? = some (bitsFnShape xname battr ce) ∧
     ∀ (md : CoreExprMetadata) (oty : Option LMonoTy) (m₁ m₂ : CoreExprMetadata)
-      (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono),
+      (ann : Option LMonoTy) (arg : LExprM CoreLParams),
       ce md oty [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg
   /-- `Locs.object` is the generated whole-object footprint, for some metadata. -/
   object_get : ∃ w₁ w₂ w₃ w₄ w₅ w₆ w₇,
@@ -89,7 +89,7 @@ structure LocsMemObjectFacts (F : Factory CoreLParams) : Prop where
     `TriggerGroup.addTrigger` (at `bool`), `TriggerGroup.empty` and `Triggers.empty`,
     and the outer quantifiers carrying the no-trigger placeholder `bvar 0`.
     Expression metadata is a parameter: the semantics never reads it. -/
-def lawMemObject (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawMemObject (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "p" (some refTy) (.bvar md 0)
     (.quant md .all "o" (some refTy) (.bvar md 0)
       (.quant md .all "k" (some fieldIdTy)
@@ -161,103 +161,114 @@ theorem locsMemObject_valid {F : Factory CoreLParams}
   have h_sel_eq := interp_bits_selector I hbits_get hceval md vt
   -- Pin the `Locs.object` body. The generated `o == p` is kept as its
   -- (unreduced) denotation; it is identified with the law's `o == p` below.
-  have t_fvp : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.fvar w₇ ⟨"p", ()⟩ (some refTy)) refTy := .fvar
-  have t_o1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_fvp : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.read w₇ ⟨"p", ()⟩ (some refTy)) refTy := .read (fun _ hc => by simp at hc)
+  have t_o1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.bvar w₆ 1) refTy := .bvar rfl
-  have t_eqw : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
-      (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy))) .bool := .eq t_o1 t_fvp
-  have t_absk : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_eqw : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
+      (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy))) .bool := .eq t_o1 t_fvp
+  have t_absk : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.abs w₄ "k" (some fieldIdTy)
-        (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy))))
+        (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy))))
       (.arrow fieldIdTy .bool) := .abs t_eqw
-  have t_abso : LExpr.HasTypeA (T := CoreLParams) []
+  have t_abso : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
-        (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))))
+        (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))))
       (.arrow refTy (.arrow fieldIdTy .bool)) := .abs t_absk
-  have t_obBody : LExpr.HasTypeA (T := CoreLParams) []
+  have t_obBody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
         (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
-          (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy))))))
+          (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy))))))
       locsTy := .app .op t_abso
-  have hob_mem : "Locs.object" ∈ F := Factory.getElem?_some_implies_mem hob_get
+  have hob_mem : "Locs.object" ∈ F := FactoryG.getElem?_some_implies_mem hob_get
   have hob_elem : F["Locs.object"]'hob_mem = locsObjectFn w₁ w₂ w₃ w₄ w₅ w₆ w₇ :=
-    Factory.getElem?_some_getElem hob_get
+    FactoryG.getElem?_some_getElem hob_get
   have h_ob_ic := I.interpConsistent.1 "Locs.object" hob_mem
     (locsObjectBody w₁ w₂ w₃ w₄ w₅ w₆ w₇)
     (by rw [hob_elem]; rfl)
   rw [hob_elem] at h_ob_ic
-  unfold LFunc.InterpConsistentBody at h_ob_ic
+  unfold LFuncG.InterpConsistentBody at h_ob_ic
   have h_obj : ∀ (p : SortDenote I.tcInterp (LMonoTy.substTyVars vt refTy)),
       I.opInterp "Locs.object" (LMonoTy.substTyVars vt (.arrow refTy locsTy)) p
         = I.opInterp "$__heap.mkFootprint" (LMonoTy.substTyVars vt (.arrow bitsTy locsTy))
             (fun ov kv =>
-              LExpr.denote I.tcInterp I.opInterp
+              LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
                 (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons p .nil))
                 vt (.cons kv (.cons ov .nil))
-                (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))
+                (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))
                 .bool t_eqw) := by
     intro p
     have h := h_ob_ic vt fvarVal t_obBody (.cons p .nil)
     have h' : I.opInterp "Locs.object" (LMonoTy.substTyVars vt (.arrow refTy locsTy)) p
-        = LExpr.denote I.tcInterp I.opInterp
+        = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
             (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons p .nil))
             vt .nil
             (.app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ (some (.arrow bitsTy locsTy)))
               (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
-                (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy))))))
+                (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy))))))
             locsTy t_obBody := h
     rw [h', denote_app .nil .op t_abso, denote_op]
-    have habs : LExpr.denote I.tcInterp I.opInterp
+    have habs : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
         (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons p .nil))
         vt .nil
         (.abs w₃ "o" (some refTy) (.abs w₄ "k" (some fieldIdTy)
-          (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))))
+          (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))))
         (.arrow refTy (.arrow fieldIdTy .bool)) t_abso
         = (fun ov kv =>
-            LExpr.denote I.tcInterp I.opInterp
+            LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
               (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons p .nil))
               vt (.cons kv (.cons ov .nil))
-              (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))
+              (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))
               .bool t_eqw) := by
       rw [denote_abs .nil t_absk t_abso]
       funext ov
       rw [denote_abs (.cons ov .nil) t_eqw t_absk]
     rw [habs]
   -- Typing of the law components in the triple-binder context.
-  have t_obop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_obop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy)))
       (.arrow refTy locsTy) := .op
-  have t_ob1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_ob1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2))
       locsTy := .app t_obop (.bvar rfl)
-  have t_memop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_memop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.arrow locsTy bitsTy) := .op
-  have t_m1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_m1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2)))
       bitsTy := .app t_memop t_ob1
-  have t_m2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_m2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2)))
         (.bvar md 1)) (.arrow fieldIdTy .bool) := .app t_m1 (.bvar rfl)
-  have t_lhs : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_lhs : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2)))
         (.bvar md 1)) (.bvar md 0)) .bool := .app t_m2 (.bvar rfl)
-  have t_o2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_o2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.bvar md 1) refTy := .bvar rfl
-  have t_p2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_p2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.bvar md 2) refTy := .bvar rfl
-  have t_eqL : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_eqL : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.eq md (.bvar md 1) (.bvar md 2)) .bool := .eq t_o2 t_p2
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      refTy]
       (.eq md
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2)))
           (.bvar md 1)) (.bvar md 0))
         (.eq md (.bvar md 1) (.bvar md 2))) .bool := .eq t_lhs t_eqL
-  have t_trigger : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, refTy]
+  have t_trigger : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy,
+      refTy, refTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -283,7 +294,7 @@ theorem locsMemObject_valid {F : Factory CoreLParams}
             (.app (.app (.app .op (.app .op (.bvar rfl))) (.bvar rfl)) (.bvar rfl)))
           .op))
       .op
-  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) [refTy, refTy]
+  have t_inner_k : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, refTy]
       (.quant md .all "k" (some fieldIdTy)
         (.app md
           (.app md
@@ -318,15 +329,15 @@ theorem locsMemObject_valid {F : Factory CoreLParams}
   apply denote_quant_all_true (.cons ov (.cons pv .nil)) t_body
   intro kv
   -- The left side denotes the generated footprint predicate at (o, k).
-  have h_lhs_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_lhs_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons pv .nil)))
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.app md (.op md ⟨"Locs.object", ()⟩ (some (.arrow refTy locsTy))) (.bvar md 2)))
         (.bvar md 1)) (.bvar md 0)) .bool t_lhs
-      = LExpr.denote I.tcInterp I.opInterp
+      = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
           (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons pv .nil))
           vt (.cons kv (.cons ov .nil))
-          (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy)))
+          (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy)))
           .bool t_eqw := by
     rw [denote_app _ t_m2 (.bvar rfl), denote_app _ t_m1 (.bvar rfl),
         denote_app _ t_memop t_ob1, denote_app _ t_obop (.bvar rfl),
@@ -338,32 +349,32 @@ theorem locsMemObject_valid {F : Factory CoreLParams}
     exact h_sel_eq _ ov kv
   -- The two `o == p` expressions have the same operand values, hence the same
   -- denotation (classical case split).
-  have hov1 : LExpr.denote I.tcInterp I.opInterp
+  have hov1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons pv .nil))
       vt (.cons kv (.cons ov .nil)) (.bvar w₆ 1) refTy t_o1 = ov := by
     rw [denote_bvar]; rfl
-  have hpv1 : LExpr.denote I.tcInterp I.opInterp
+  have hpv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons pv .nil))
       vt (.cons kv (.cons ov .nil))
-      (.fvar w₇ ⟨"p", ()⟩ (some refTy)) refTy t_fvp = pv := by
+      (.read w₇ ⟨"p", ()⟩ (some refTy)) refTy t_fvp = pv := by
     rw [denote_fvar]
     show (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons pv .nil))
         ⟨"p", ()⟩ (LMonoTy.substTyVars vt refTy) = pv
     exact IdentInterp.withArgs_cons_self fvarVal ⟨"p", ()⟩ (LMonoTy.substTyVars vt refTy)
       [] pv .nil
-  have hov2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hov2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons pv .nil)))
       (.bvar md 1) refTy t_o2 = ov := by
     rw [denote_bvar]; rfl
-  have hpv2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hpv2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons kv (.cons ov (.cons pv .nil)))
       (.bvar md 2) refTy t_p2 = pv := by
     rw [denote_bvar]; rfl
-  have hE : LExpr.denote I.tcInterp I.opInterp
+  have hE : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs [(⟨"p", ()⟩, LMonoTy.substTyVars vt refTy)] (.cons pv .nil))
       vt (.cons kv (.cons ov .nil))
-      (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ (some refTy))) .bool t_eqw
-      = LExpr.denote I.tcInterp I.opInterp fvarVal vt
+      (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ (some refTy))) .bool t_eqw
+      = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
           (.cons kv (.cons ov (.cons pv .nil)))
           (.eq md (.bvar md 1) (.bvar md 2)) .bool t_eqL := by
     rcases Classical.em (ov = pv) with hop | hop

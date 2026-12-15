@@ -668,9 +668,9 @@ private def intSiteObligations (kinds : List (String × DecreasesKind × Functio
     without one, or whose clause names a parameter of another type or no parameter. -/
 @[expose] def intMeasureOf? (func : Function) : Option Expression.Expr :=
   match func.measure with
-  | some (.fvar _ id _) =>
+  | some (.read _ id _) =>
     match func.inputs.findWithIdx? id with
-    | some (_, .int) => some (.fvar coreLoc id (.some .int))
+    | some (_, .int) => some (.read coreLoc id (.some .int))
     | _ => none
   | some measure => some measure
   | none => none
@@ -711,7 +711,8 @@ private theorem getOps_of_containsOpCall {names : List String} :
     ∀ e : Expression.Expr, containsOpCall e names = false → ∀ o ∈ e.getOps, o.name ∉ names := by
   intro e
   induction e <;> simp only [containsOpCall, LExpr.getOps, Bool.or_eq_false_iff,
-    List.mem_append, List.mem_singleton, List.not_mem_nil, decide_eq_false_iff_not] <;> grind
+    List.mem_append, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+    List.mem_singleton, List.not_mem_nil, decide_eq_false_iff_not] <;> grind
 
 /-- The measure kind list `termCheck` builds for a block of int-valued measures. -/
 private def intKinds (block : List Function) : List (String × DecreasesKind × Function) :=
@@ -734,7 +735,7 @@ private theorem getDecreasesKind_of_int {g : Function} {μ : Expression.Expr}
   | some e =>
     rw [hm] at h
     cases e with
-    | fvar m id ty =>
+    | read m id ty =>
       simp only at h ⊢
       split at h
       · rename_i hf; cases h; simp [hf]
@@ -913,7 +914,7 @@ private theorem intMeasureOf?_of_getDecreasesKind {g : Function} {tf : @TypeFact
   | some e =>
     simp only [hm] at h
     cases e with
-    | fvar m id ty =>
+    | read m id ty =>
       simp only at h ⊢
       split at h
       · rename_i hf; cases h; simp [hf]

@@ -852,11 +852,10 @@ theorem havocVarList_sound (obs : InterpObs P m) (hEval : BoundedEvalSoundAt P F
       obtain ⟨H, hd', henv', t⟩ := havocVarList_sound obs hEval hfac fuel xs st1 st' cfgr s1 s'
         h hd1 henv1
       generalize hR : revs.map (REvent.abs F) = R at hstep
-      cases hstep with
-      | eval_set_nondet hupd hty _ =>
-        refine ⟨.update_some hupd hty H, hd', henv', ?_⟩
-        rw [t, t1, List.map_eq_nil_iff.1 hR]
-        rfl
+      obtain ⟨_, hupd, hty, _, rfl⟩ := EvalCmdE.set_nondet_upd hstep
+      refine ⟨.update_some hupd hty H, hd', henv', ?_⟩
+      rw [t, t1, List.map_eq_nil_iff.1 hR]
+      rfl
     · simp at h
 
 omit [HasOldIdent P] in

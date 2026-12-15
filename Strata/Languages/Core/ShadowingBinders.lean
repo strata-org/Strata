@@ -13,7 +13,7 @@ import Strata.Util.Name
 
 A function formal, a procedure parameter or a local variable may have the name of a function
 or constant. The expressions of a program tell the two apart: a function or constant is an
-operator (`.op`), a variable a free variable (`.fvar`), so the variable shadows the function in
+operator (`.op`), a variable a free variable (`.read`), so the variable shadows the function in
 its scope, and a use of the function's name outside that scope is an operator that stays as it
 is. Obligation extraction and the SMT encoding put variables and functions in one namespace,
 so before them the back end renames such variables apart.

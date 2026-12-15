@@ -26,7 +26,7 @@ def shadowCfg : DetCFG :=
   { entry := "entry", blocks := [("entry", {
       cmds := [.cmd (.init "x" (.forAll [] .int) (.det (.intConst Core.coreLoc 0)) .empty),
         .cmd (.assert "a"
-          (.eq Core.coreLoc (.fvar Core.coreLoc "x" (some .int)) (.intConst Core.coreLoc 0))
+          (.eq Core.coreLoc (.read Core.coreLoc "x" (some .int)) (.intConst Core.coreLoc 0))
           .empty)],
       transfer := .finish .empty })] }
 

@@ -620,8 +620,8 @@ theorem opAxioms_hold : ∀ p ∈ opAxioms a, Den tc I fv vt bv p.2 .bool true :
     I ctorName ((arr [.int, mapTy .int a] (recTy a)).substTyVars vt) (0 : Int) J
   have bv1 : ∀ {σ : LMonoTy} (w1 : TyDenote tc vt (recTy a)) (w0 : TyDenote tc vt σ),
       RecDen tc I fv vt a (.cons w0 (.cons w1 bv)) (.bvar loc 1) (recRead tc I vt a w1) :=
-    fun w1 w0 => ⟨w1, (Den.bvar_zero (opInterp := I) (fvarVal := fv) (bvarVal := bv) (m := loc)
-      w1).liftBVars_one w0, rfl⟩
+    fun w1 w0 => ⟨w1, by simpa [LExpr.liftBVars] using (Den.bvar_zero (opInterp := I)
+      (fvarVal := fv) (bvarVal := bv) (m := loc) w1).liftBVars_one w0, rfl⟩
   intro p hp
   simp only [opAxioms, Helper.all, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     List.mem_append, List.mem_map] at hp

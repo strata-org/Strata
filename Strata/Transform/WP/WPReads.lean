@@ -213,7 +213,8 @@ theorem resolveItems_fv :
       obtain ⟨cs', hcs, rfl⟩ := ha
       rcases rc with _ | (_ | _ | _ | _) <;> grind [itemsFV, wFV, mem_stmtsFV_append,
         resolveObls_fv cs cs' hcs, fv_RE_expr, reachPre, Block.freeVars, Stmt.freeVars]
-    all_goals grind [itemsFV, wFV, Stmt.freeVars, mkInit, Stmt.topInits, resolveE_fv, oreads]
+    all_goals grind [itemsFV, wFV, Stmt.freeVars, PureExpr.locVars_ofIdent, PureExpr.locUses_ofIdent, mkInit, Stmt.topInits,
+      resolveE_fv, oreads]
   termination_by l => sizeOf l
   decreasing_by all_goals subst_vars; simp_wf; omega
 
@@ -413,6 +414,11 @@ theorem stmtReads_cmd (Lc : List P.Ident) (κ : RE P) (d : Nat) (f : Bool) (c : 
   rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact readsOK_nil rfl rfl
+  all_goals try
     rw [wpStmt_init_run] at h
     split at h
     rotate_left
@@ -420,13 +426,14 @@ theorem stmtReads_cmd (Lc : List P.Ident) (κ : RE P) (d : Nat) (f : Bool) (c : 
       exact readsOK_nil rfl rfl
     simp only [wpStmt, keepInit, pure_bind] at h
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try first | cases h | (cases f; cases h; exact readsOK_nil rfl rfl)
   all_goals wp_inv h
   · split at h <;> wp_inv h <;> obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, ⟨n, s2⟩, h2, rfl, hst⟩ := h
     all_goals
       obtain ⟨-, -, hcur, -⟩ := wDecl_spec h2
       rd_ok hst st' s2
-      grind [wRen_reads h1, Block.freeVars, Stmt.freeVars, Stmt.WellScoped, RE.vars, wreads,
+      grind [wRen_reads h1, Block.freeVars, Stmt.freeVars, Stmt.WellScoped, PureExpr.locVars_ofIdent, PureExpr.locUses_ofIdent, RE.vars, wreads,
         → wreads_kIte]
   · obtain ⟨⟨n, s2⟩, h2, rfl, hst⟩ := h
     rd_ok hst st' s2
@@ -434,12 +441,12 @@ theorem stmtReads_cmd (Lc : List P.Ident) (κ : RE P) (d : Nat) (f : Bool) (c : 
     all_goals
       rd_ok hst st' s2
       grind [wRen_reads h1, wName_curName_keep h2, wName_curName h2, Block.freeVars,
-        Stmt.freeVars, Stmt.WellScoped, RE.vars, wreads, → wreads_kIte]
+        Stmt.freeVars, Stmt.WellScoped, PureExpr.locVars_ofIdent, PureExpr.locUses_ofIdent, RE.vars, wreads, → wreads_kIte]
   · split at h <;> wp_inv h <;> obtain ⟨⟨n, s2⟩, h2, ⟨hv, s3⟩, h3, rfl, hst⟩ := h
     all_goals
       rd_ok hst st' s3
       grind [(wFreshLike_walk h3).names x n nofun (wName_curName h2), Block.freeVars,
-        Stmt.freeVars, Stmt.WellScoped, RE.vars, wreads, → wreads_kIte]
+        Stmt.freeVars, Stmt.WellScoped, PureExpr.locVars_ofIdent, PureExpr.locUses_ofIdent, RE.vars, wreads, → wreads_kIte]
   all_goals obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, rfl, hst⟩ := h
   all_goals
     rd_ok hst st' s1

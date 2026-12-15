@@ -39,7 +39,7 @@ open Imperative Lambda
     definition's value mentions names in `D` only among the older definitions' symbols, and each
     path-condition entry only among the point's definitions' symbols. -/
 structure PtScoped (D : CoreIdent → Prop) (Y : Snap) : Prop where
-  defSym : ∀ d ∈ Y.2, ∃ m x ty, d.sym = .fvar m x (some ty) ∧ D x
+  defSym : ∀ d ∈ Y.2, ∃ m x ty, d.sym = .read m x (some ty) ∧ D x
   defsNodup : (Y.2.filterMap Def.symName?).Nodup
   defVals : ∀ (newer older : List Def) (d : Def), Y.2 = newer ++ d :: older →
     ∀ x ty, (x, ty) ∈ d.value.freeVars → D x → x ∈ older.filterMap Def.symName?
@@ -77,7 +77,7 @@ private theorem mem_filterMap_cons {d : Def} {S : List Def} {x y : CoreIdent}
     `DefsAgree`s with the definition added. -/
 private theorem def_run {D : CoreIdent → Prop} [DecidablePred D] {V σ0 σ : SemanticStore Expression}
     {F : Expression.Factory} {S : List Def} {d : Def}
-    (hσ : DefsAgree D V σ0 S σ) (hsym : ∃ m x ty, d.sym = .fvar m x (some ty) ∧ D x)
+    (hσ : DefsAgree D V σ0 S σ) (hsym : ∃ m x ty, d.sym = .read m x (some ty) ∧ D x)
     (hnew : ∀ x, d.symName? = some x → x ∉ S.filterMap Def.symName?)
     (hval : ∀ x ty, (x, ty) ∈ d.value.freeVars → D x → x ∈ S.filterMap Def.symName?)
     (h0 : ∀ x ty, (x, ty) ∈ d.value.freeVars → ¬ D x → σ0 x = V x)
@@ -89,7 +89,7 @@ private theorem def_run {D : CoreIdent → Prop} [DecidablePred D] {V σ0 σ : S
   obtain ⟨m, x, ty, hs, hDx⟩ := hsym
   obtain ⟨w, hv, hsy⟩ := htrue
   have hname : d.symName? = some x := by simp [Def.symName?, hs]
-  obtain ⟨s', w', hty, hVx, htc, hsort⟩ := hsorted x (some ty) (by simp [hs, LExpr.freeVars])
+  obtain ⟨s', w', hty, hVx, htc, hsort⟩ := hsorted x (some ty) (by simp [hs])
   have hst : s' = ty := (Option.some.inj hty).symm
   subst hst
   have hw : w = w' := by

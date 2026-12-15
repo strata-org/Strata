@@ -54,7 +54,7 @@ theorem step_hasTypeA
     {e₁ e₂ : Expression.Expr} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
     (h₁ : LExpr.HasTypeA [] e₁ τ)
-    (hFwt : Lambda.Factory.WellTyped F)
+    (hFwt : FactoryG.WellTyped F)
     (hFeval : EvalWellTypedAtCalls F)
     (hOps : OpsConsistent F e₁)
     (hEnvLC : ∀ (x : CoreIdent) (e : Expression.Expr), env x = some e → LExpr.lcAt 0 e = true)
@@ -80,7 +80,7 @@ theorem step_opsConsistent
     : OpsConsistent F e₂ :=
   Step.OpsConsistent_preservedWith hstep hOps hEnvOps hFBodyOps
     fun e _ e' args fn ceval _ hcall heval hresult hOpsE => by
-      obtain ⟨md, name, ty, h_callee, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+      obtain ⟨md, name, ty, h_callee, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
       have h_callee_ops := getLFuncCall_go_OpsConsistent_callee (acc := []) hOpsE
       rw [show getLFuncCall.go e [] = getLFuncCall e from rfl,
         callOfLFunc_getLFuncCall hcall] at h_callee_ops
@@ -256,7 +256,7 @@ theorem step_itemsOK {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     have hargs := (items_callOfLFunc hcall).2
     have hlen : fn.inputs.keys.length = args.length := by
       rw [ListMap.keys_eq_map_fst]
-      exact (List.length_map _).trans (Factory.callOfLFunc_arity hcall).symm
+      exact (List.length_map _).trans (FactoryG.callOfLFunc_arity hcall).symm
     intro i hi
     rcases items_substFvarsLifting _ _ i hi with ⟨hi, hnot⟩ | ⟨x, v, hv, hi⟩
     · rcases hF.body e callee fnbody args fn tySubst τ hcall hbody htysubst h₁ hOps hI i hi with
@@ -313,7 +313,7 @@ theorem step_itemsOK {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     the evaluators at the calls a simplification makes keep typing and operator consistency, and
     bodies and evaluators bring in only OK items, in every scope. -/
 structure FoldOK (C : LContext CoreLParams) (F : Lambda.Factory CoreLParams) : Prop where
-  wt : Lambda.Factory.WellTyped F
+  wt : FactoryG.WellTyped F
   evalWt : EvalWellTypedAtCalls F
   bodyOps : ∀ (f : String), (hf : f ∈ F) → ∀ body callee args S, (F[f]).body = some body →
     (F[f]).computeTypeSubst callee args = some S → OpsConsistent F (body.applyTypeSubst S)
@@ -323,7 +323,7 @@ structure FoldOK (C : LContext CoreLParams) (F : Lambda.Factory CoreLParams) : P
 /-- A typed expression annotates every free variable. -/
 private theorem freeVars_isSome_of_hasTypeA {Δ : List LMonoTy} {e : Expression.Expr}
     {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : ∀ x ty, (x, ty) ∈ LExpr.freeVars e → ty.isSome := by
-  induction h <;> simp_all [LExpr.freeVars] <;> grind
+  induction h <;> simp_all <;> grind
 
 /-- **A step keeps an expression `Good`** when the environment's values are `Good` at the types
     `ts` gives their variables, all of them among `ks`, and the factory is `FoldOK`. -/

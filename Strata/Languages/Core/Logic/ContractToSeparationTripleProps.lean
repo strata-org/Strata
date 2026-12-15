@@ -170,13 +170,13 @@ theorem frag_of_eval_preWrap {f : Core.Expression.Factory}
   obtain ⟨-, hTu, hdu⟩ :=
     (LExpr.denoteEval_eq_mk_iff (T := CoreLParams) κ.ground).mp (κ.eval_u f σ)
   have hshape : (preWrap m h κ.K κ.V κ.u P).annotateFvars (ValStore.ann (T := CoreLParams) σ) =
-      sepConjE m κ.K κ.V (.fvar m h (some (heapTy κ.K κ.V)))
+      sepConjE m κ.K κ.V (.read m h (some (heapTy κ.K κ.V)))
         (.abs m (preHeapBinder h κ.K κ.V P) (some (heapTy κ.K κ.V))
           ((LExpr.varClose 0 (heapVarT h κ.K κ.V) P).annotateFvars
           (ValStore.ann (T := CoreLParams) σ)))
         (.abs m "r" (some (heapTy κ.K κ.V)) (.const m (.boolConst true)))
         (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ)) := by
-    simp [preWrap, sepConjE, LExpr.annotateFvars, hannh]
+    simp [preWrap, sepConjE, hannh, LExpr.boolConst]
   have hT' := hshape ▸ hT
   obtain ⟨hA⟩ : Nonempty (((LExpr.varClose 0 (heapVarT h κ.K κ.V) P).annotateFvars
       (ValStore.ann (T := CoreLParams) σ)).HasTypeA [heapTy κ.K κ.V] .bool) := by
@@ -189,7 +189,7 @@ theorem frag_of_eval_preWrap {f : Core.Expression.Factory}
             cases ha with
             | abs hb => exact ⟨hb⟩
   have hden' := (denote_congr_expr _ _ _ _ hshape hT hT').symm.trans hden
-  rw [denote_sepConjE .fvar (.abs hA) (.abs (.const rfl)) hTu hT', denote_abs .nil hA,
+  rw [denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs hA) (.abs (.const rfl)) hTu hT', denote_abs .nil hA,
     denote_fvar, hdu] at hden'
   have hfh : ValStore.fvarVal (T := CoreLParams) f.model.tcInterp σ h
       ((heapTy κ.K κ.V).substTyVars f.tyVarVal) = mv := ValStore.fvarVal_of_eq hh
@@ -199,7 +199,7 @@ theorem frag_of_eval_preWrap {f : Core.Expression.Factory}
   refine ⟨m₁, m₂, hs, fun σ' hσ'h hagree => ?_⟩
   have hdef : ValStore.Defines (T := CoreLParams) σ f.model.tcInterp
       (LExpr.varClose 0 (h, some (heapTy κ.K κ.V)) P) :=
-    hD.mono fun y ty hy => ⟨ty, by simp [preWrap, sepConjE, heapVarT, LExpr.freeVars, hy]⟩
+    hD.mono fun y ty hy => ⟨ty, by simp [preWrap, sepConjE, heapVarT, hy]⟩
   rw [eval_eq_of_varClose (mv := m₁) hτg hlc hann hannh hσ'h hagree hdef hA]
   exact congrArg (fun b => some (SemValue.ofBool f.model.tcInterp b)) hp₁
 
@@ -402,37 +402,37 @@ theorem eval_postWrap_of_frag {f : Core.Expression.Factory}
               (.quant m .all n.k (some κ.K) (.bvar m 0)
                 (.eq m (selE m κ.K κ.V (.bvar m 1) (.bvar m 0))
                   (selE m κ.K κ.V (.bvar m 2) (.bvar m 0))))))
-          (sepConjE m κ.K κ.V (.fvar m h (some (heapTy κ.K κ.V)))
+          (sepConjE m κ.K κ.V (.read m h (some (heapTy κ.K κ.V)))
             (.abs m n.h' (some (heapTy κ.K κ.V)) (LExpr.varClose 1
               (Core.CoreIdent.mkOld h.name, some (heapTy κ.K κ.V)) (LExpr.varClose 0
                 (h, some (heapTy κ.K κ.V)) (Q.annotateFvars (ValStore.ann (T := CoreLParams) σ)))))
             (.abs m n.r (some (heapTy κ.K κ.V))
-              (sepConjE m κ.K κ.V (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+              (sepConjE m κ.K κ.V (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
                 (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
                 (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
                 (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))))
             (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ)))) := by
     rw [← hcomm, ← hcommP]
-    simp [n, postWrap, boolAndE, selE, sepConjE, LExpr.annotateFvars, hannh, hanno']
+    simp [n, postWrap, boolAndE, selE, sepConjE, hannh, hanno']
   have hu1 := HasTypeA_weaken (Δ := [heapTy κ.K κ.V]) hTu hlcu
   have hu2 := HasTypeA_weaken (Δ := [heapTy κ.K κ.V, heapTy κ.K κ.V]) hTu hlcu
   have hInner : LExpr.HasTypeA [heapTy κ.K κ.V, heapTy κ.K κ.V]
-      (sepConjE m κ.K κ.V (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+      (sepConjE m κ.K κ.V (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
         (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
         (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
         (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))) .bool :=
-    sepConjE_hasTypeA .fvar (.abs (.eq (.bvar rfl) (.bvar rfl)))
+    sepConjE_hasTypeA (.read (fun c hc => by simp at hc)) (.abs (.eq (.bvar rfl) (.bvar rfl)))
       (.abs (.eq (.bvar rfl) (.bvar rfl))) hu2
-  have hS := sepConjE_hasTypeA (m := m) (hE := .fvar m h (some (heapTy κ.K κ.V)))
+  have hS := sepConjE_hasTypeA (m := m) (hE := .read m h (some (heapTy κ.K κ.V)))
     (P1 := .abs m n.h' (some (heapTy κ.K κ.V)) (LExpr.varClose 1
       (Core.CoreIdent.mkOld h.name, some (heapTy κ.K κ.V)) (LExpr.varClose 0
         (h, some (heapTy κ.K κ.V)) (Q.annotateFvars (ValStore.ann (T := CoreLParams) σ)))))
     (P2 := .abs m n.r (some (heapTy κ.K κ.V)) (sepConjE m κ.K κ.V
-      (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+      (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
       (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
       (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
       (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))))
-    .fvar (.abs hC2) (.abs hInner) hu1
+    (.read (fun c hc => by simp at hc)) (.abs hC2) (.abs hInner) hu1
   have hEq : LExpr.HasTypeA [κ.K, heapTy κ.K κ.V, heapTy κ.K κ.V]
       (.eq m (selE m κ.K κ.V (.bvar m 1) (.bvar m 0)) (selE m κ.K κ.V (.bvar m 2) (.bvar m 0)) :
         Core.Expression.Expr) .bool :=
@@ -478,7 +478,10 @@ theorem eval_postWrap_of_frag {f : Core.Expression.Factory}
       rw [← hagreeP _ _ h1 hyh]; exact hDp y' (LExpr.mem_getVars_of_mem_freeVars h1)
     have hU : ∀ ty, (y', ty) ∈ κ.u.freeVars → ∃ v, σ y' = some v ∧ v.tc = f.model.tcInterp :=
       fun ty hu => hDu y' (LExpr.mem_getVars_of_mem_freeVars hu)
-    simp only [postWrap, boolAndE, selE, sepConjE, heapVarT, LExpr.freeVars, List.mem_append,
+    simp only [postWrap, boolAndE, selE, sepConjE, heapVarT,
+      LExpr.freeVars_op, LExpr.freeVars_bvar,
+      LExpr.freeVars_read_identifier, LExpr.freeVars_abs_gen, LExpr.freeVars_app, LExpr.freeVars_eq,
+      LExpr.freeVars_quant, List.mem_append,
       List.mem_singleton, List.nil_append, List.append_nil, or_assoc] at hmem
     rcases hmem with hm | hm | hm | hm | hm | hm
     all_goals first
@@ -522,12 +525,13 @@ theorem eval_postWrap_of_frag {f : Core.Expression.Factory}
       refine denote_eq_true _ (selE_hasTypeA (.bvar rfl) (.bvar rfl))
         (selE_hasTypeA (.bvar rfl) (.bvar rfl)) hEq ?_
       rw [denote_selE (.bvar rfl) (.bvar rfl), denote_selE (.bvar rfl) (.bvar rfl)]
+      simp only [denote_bvar]
       exact select_eq_of_heapOf_eq hcells x
   · -- The heap is a fragment satisfying `Q` and the rest the entry heap held besides `m₀`.
     have hdu1 := (denote_irrel_of_lcAt _ _ _ _ hlcu hu1 hTu (.cons m₀ .nil) .nil).trans hdu
     have hdu2 := (denote_irrel_of_lcAt _ _ _ _ hlcu hu2 hTu (.cons m₂ (.cons m₀ .nil))
       .nil).trans hdu
-    rw [denote_sepConjE .fvar (.abs hC2) (.abs hInner) hu1 _, denote_abs _ hC2,
+    rw [denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs hC2) (.abs hInner) hu1 _, denote_abs _ hC2,
       denote_abs _ hInner, denote_fvar, hdu1]
     refine (mapSepConj_opInterp f.model hsep hsplit hand (κ.keySort f) (κ.sort f) (κ.key f)
         (κ.key_surj f) _ _ _ _).mpr
@@ -553,13 +557,13 @@ theorem eval_postWrap_of_frag {f : Core.Expression.Factory}
       exact e2.symm.trans (e1.symm.trans hdq')
     · -- The rest is what the entry heap held besides `m₀`.
       show LExpr.denote _ _ _ _ _ _ _ hInner = Bool.true
-      rw [denote_sepConjE .fvar (.abs (.eq (.bvar rfl) (.bvar rfl)))
+      rw [denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs (.eq (.bvar rfl) (.bvar rfl)))
         (.abs (.eq (.bvar rfl) (.bvar rfl))) hu2 _, denote_abs _ (.eq (.bvar rfl) (.bvar rfl)),
         denote_abs _ (.eq (.bvar rfl) (.bvar rfl)), denote_fvar, hdu2]
       exact (mapSepConj_opInterp f.model hsep hsplit hand (κ.keySort f) (κ.sort f) (κ.key f)
         (κ.key_surj f) _ _ _ _).mpr
-        ⟨m₀, m₂, hfo ▸ hs₀, denote_eq_true _ (.bvar rfl) (.bvar rfl) _ rfl,
-          denote_eq_true _ (.bvar rfl) (.bvar rfl) _ rfl⟩
+        ⟨m₀, m₂, hfo ▸ hs₀, denote_eq_true _ (.bvar rfl) (.bvar rfl) _ (by simp only [denote_bvar]; try rfl),
+          denote_eq_true _ (.bvar rfl) (.bvar rfl) _ (by simp only [denote_bvar]; try rfl)⟩
 
 /-! ## A caller's reading of a separation specification -/
 
@@ -612,23 +616,26 @@ theorem eval_preWrap_of_frag {f : Core.Expression.Factory}
         (P.annotateFvars (ValStore.ann (T := CoreLParams) σ)) :=
     LExpr.annotateFvars_varClose hann hannh
   have hshape : (preWrap m h κ.K κ.V κ.u P).annotateFvars (ValStore.ann (T := CoreLParams) σ) =
-      sepConjE m κ.K κ.V (.fvar m h (some (heapTy κ.K κ.V)))
+      sepConjE m κ.K κ.V (.read m h (some (heapTy κ.K κ.V)))
         (.abs m (preHeapBinder h κ.K κ.V P) (some (heapTy κ.K κ.V))
           (LExpr.varClose 0 (h, some (heapTy κ.K κ.V))
             (P.annotateFvars (ValStore.ann (T := CoreLParams) σ))))
         (.abs m "r" (some (heapTy κ.K κ.V)) (.const m (.boolConst true)))
         (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ)) := by
     rw [← hcomm]
-    simp [preWrap, sepConjE, LExpr.annotateFvars, hannh]
+    simp [preWrap, sepConjE, hannh, LExpr.boolConst]
   have hW : ((preWrap m h κ.K κ.V κ.u P).annotateFvars
       (ValStore.ann (T := CoreLParams) σ)).HasTypeA [] .bool := by
-    rw [hshape]; exact sepConjE_hasTypeA .fvar (.abs hC1) (.abs (.const rfl)) hTu
+    rw [hshape]; exact sepConjE_hasTypeA (.read (fun c hc => by simp at hc)) (.abs hC1) (.abs (.const rfl)) hTu
   have hdef : ValStore.Defines (T := CoreLParams) σ f.model.tcInterp
       (preWrap m h κ.K κ.V κ.u P) := by
     intro y hy
     rw [getVars_eq_freeVars_idents] at hy
     obtain ⟨⟨y', ty⟩, hmem, rfl⟩ := List.mem_map.mp hy
-    simp only [preWrap, sepConjE, heapVarT, LExpr.freeVars, List.mem_append,
+    simp only [preWrap, sepConjE, heapVarT, LExpr.boolConst,
+      LExpr.freeVars_const, LExpr.freeVars_op,
+      LExpr.freeVars_read_identifier, LExpr.freeVars_abs_gen, LExpr.freeVars_app,
+      List.mem_append,
       List.mem_singleton, List.nil_append, List.append_nil] at hmem
     by_cases hyh : y' = h
     · subst hyh; exact ⟨_, hh, rfl⟩
@@ -640,13 +647,13 @@ theorem eval_preWrap_of_frag {f : Core.Expression.Factory}
   show LExpr.denoteEval f σ _ = _
   refine (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr ⟨hdef, hW, ?_⟩
   rw [denote_congr_expr _ _ _ _ hshape hW (hshape ▸ hW),
-    denote_sepConjE .fvar (.abs hC1) (.abs (.const rfl)) hTu _, denote_abs .nil hC1,
+    denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs hC1) (.abs (.const rfl)) hTu _, denote_abs .nil hC1,
     denote_fvar, hdu]
   have hfh : ValStore.fvarVal (T := CoreLParams) f.model.tcInterp σ h
       ((heapTy κ.K κ.V).substTyVars f.tyVarVal) = mv := ValStore.fvarVal_of_eq hh
   refine (mapSepConj_opInterp f.model hsep hsplit hand (κ.keySort f) (κ.sort f) (κ.key f)
       (κ.key_surj f) _ _ _ _).mpr
-    ⟨m₁, m₂, hfh ▸ hs, ?_, by rw [denote_abs (rty := .bool) .nil (.const rfl)]; rfl⟩
+    ⟨m₁, m₂, hfh ▸ hs, ?_, by rw [denote_abs (rty := .bool) .nil (.const rfl)]; exact denote_boolConst ..⟩
   have hdp' := (denote_congr_expr _ _ _ _ hPa hTp hTP).symm.trans hdp
   refine (denote_varClose_of_agree f.model.tcInterp f.model.opInterp
     (ValStore.fvarVal (T := CoreLParams) f.model.tcInterp σ) f.tyVarVal
@@ -730,18 +737,18 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
             (.quant m .all n.k (some κ.K) (.bvar m 0)
               (.eq m (selE m κ.K κ.V (.bvar m 1) (.bvar m 0))
                 (selE m κ.K κ.V (.bvar m 2) (.bvar m 0))))))
-        (sepConjE m κ.K κ.V (.fvar m h (some (heapTy κ.K κ.V)))
+        (sepConjE m κ.K κ.V (.read m h (some (heapTy κ.K κ.V)))
           (.abs m n.h' (some (heapTy κ.K κ.V)) (LExpr.varClose 1
             (Core.CoreIdent.mkOld h.name, some (heapTy κ.K κ.V)) (LExpr.varClose 0
               (h, some (heapTy κ.K κ.V)) (Q.annotateFvars (ValStore.ann (T := CoreLParams) σ)))))
           (.abs m n.r (some (heapTy κ.K κ.V))
-            (sepConjE m κ.K κ.V (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+            (sepConjE m κ.K κ.V (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
               (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
               (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
               (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))))
           (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ)))) := by
     rw [← hcomm]
-    simp [n, postWrap, boolAndE, selE, sepConjE, LExpr.annotateFvars, hannh, hanno']
+    simp [n, postWrap, boolAndE, selE, sepConjE, hannh, hanno']
   have hT' := hshape ▸ hT
   -- The typing of the closed `Q`, read off that of the postcondition.
   obtain ⟨hC2⟩ : Nonempty ((LExpr.varClose 1 (Core.CoreIdent.mkOld h.name, some (heapTy κ.K κ.V))
@@ -788,24 +795,24 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
   have hu1 := HasTypeA_weaken (Δ := [heapTy κ.K κ.V]) hTu hlcu
   have hu2 := HasTypeA_weaken (Δ := [heapTy κ.K κ.V, heapTy κ.K κ.V]) hTu hlcu
   have hInner : LExpr.HasTypeA [heapTy κ.K κ.V, heapTy κ.K κ.V]
-      (sepConjE m κ.K κ.V (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+      (sepConjE m κ.K κ.V (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
         (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
         (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
         (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))) .bool :=
-    sepConjE_hasTypeA .fvar (.abs (.eq (.bvar rfl) (.bvar rfl)))
+    sepConjE_hasTypeA (.read (fun c hc => by simp at hc)) (.abs (.eq (.bvar rfl) (.bvar rfl)))
       (.abs (.eq (.bvar rfl) (.bvar rfl))) hu2
   have hBody : LExpr.HasTypeA [heapTy κ.K κ.V]
-      (sepConjE m κ.K κ.V (.fvar m h (some (heapTy κ.K κ.V)))
+      (sepConjE m κ.K κ.V (.read m h (some (heapTy κ.K κ.V)))
           (.abs m n.h' (some (heapTy κ.K κ.V)) (LExpr.varClose 1
             (Core.CoreIdent.mkOld h.name, some (heapTy κ.K κ.V)) (LExpr.varClose 0
               (h, some (heapTy κ.K κ.V)) (Q.annotateFvars (ValStore.ann (T := CoreLParams) σ)))))
           (.abs m n.r (some (heapTy κ.K κ.V))
-            (sepConjE m κ.K κ.V (.fvar m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
+            (sepConjE m κ.K κ.V (.read m (Core.CoreIdent.mkOld h.name) (some (heapTy κ.K κ.V)))
               (.abs m n.f (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 2)))
               (.abs m n.r' (some (heapTy κ.K κ.V)) (.eq m (.bvar m 0) (.bvar m 1)))
               (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))))
           (κ.u.annotateFvars (ValStore.ann (T := CoreLParams) σ))) .bool :=
-    sepConjE_hasTypeA .fvar (.abs hC2) (.abs hInner) hu1
+    sepConjE_hasTypeA (.read (fun c hc => by simp at hc)) (.abs hC2) (.abs hInner) hu1
   have hden' := (denote_congr_expr _ _ _ _ hshape hT hT').symm.trans hden
   rw [denote_eq_of_Denotes (Denotes.exist_denote (boolAndE_hasTypeA (m := m) hA hBody)) rfl]
     at hden'
@@ -846,6 +853,7 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
     · have hk := denote_eq_true_implies_eq _ (selE_hasTypeA (.bvar rfl) (.bvar rfl))
         (selE_hasTypeA (.bvar rfl) (.bvar rfl)) hEq (hsel (κ.key f a))
       rw [denote_selE (.bvar rfl) (.bvar rfl), denote_selE (.bvar rfl) (.bvar rfl)] at hk
+      simp only [denote_bvar] at hk
       unfold heapOf
       exact congrArg _ hk
     · have hlcC : ((LExpr.varClose 0 (heapVarT h κ.K κ.V) P).annotateFvars
@@ -862,7 +870,7 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
         rw [getVars_eq_freeVars_idents] at hy
         obtain ⟨⟨y', ty⟩, hmem, rfl⟩ := List.mem_map.mp hy
         refine hD y' (LExpr.mem_getVars_of_mem_freeVars (ty := ty) ?_)
-        simp [postWrap, boolAndE, sepConjE, heapVarT, LExpr.freeVars, hmem]
+        simp [postWrap, boolAndE, sepConjE, heapVarT, hmem]
       have hd : LExpr.denote f.model.tcInterp f.model.opInterp
           (ValStore.fvarVal (T := CoreLParams) f.model.tcInterp σ) f.tyVarVal (.cons p0 .nil) _
           .bool hPC1 = Bool.true :=
@@ -876,7 +884,7 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
       (Core.CoreIdent.mkOld h.name) ((heapTy κ.K κ.V).substTyVars f.tyVarVal) = mo :=
     ValStore.fvarVal_of_eq ho
   have hdu1 := (denote_irrel_of_lcAt _ _ _ _ hlcu hu1 hTu (.cons f0 .nil) .nil).trans hdu
-  rw [denote_sepConjE .fvar (.abs hC2) (.abs hInner) hu1 _, denote_abs _ hC2,
+  rw [denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs hC2) (.abs hInner) hu1 _, denote_abs _ hC2,
     denote_abs _ hInner, denote_fvar, hdu1, hfh] at hb
   obtain ⟨mF, r, hs, hP1, hP2⟩ :=
     (mapSepConj_opInterp f.model hsep hsplit hand (κ.keySort f) (κ.sort f) (κ.key f)
@@ -884,16 +892,20 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
   have hdu2 := (denote_irrel_of_lcAt _ _ _ _ hlcu hu2 hTu (.cons r (.cons f0 .nil))
     .nil).trans hdu
   have hP2' : LExpr.denote _ _ _ _ _ _ _ hInner = Bool.true := hP2
-  rw [denote_sepConjE .fvar (.abs (.eq (.bvar rfl) (.bvar rfl)))
+  rw [denote_sepConjE (.read (fun c hc => by simp at hc)) (.abs (.eq (.bvar rfl) (.bvar rfl)))
     (.abs (.eq (.bvar rfl) (.bvar rfl))) hu2 _, denote_abs _ (.eq (.bvar rfl) (.bvar rfl)),
     denote_abs _ (.eq (.bvar rfl) (.bvar rfl)), denote_fvar, hdu2, hfo] at hP2'
   obtain ⟨g1, g2, hs₀, hq1, hq2⟩ :=
     (mapSepConj_opInterp f.model hsep hsplit hand (κ.keySort f) (κ.sort f) (κ.key f)
       (κ.key_surj f) _ _ _ _).mp hP2'
-  have hg1 : g1 = f0 :=
-    denote_eq_true_implies_eq (ty' := heapTy κ.K κ.V) _ (.bvar rfl) (.bvar rfl) _ hq1
-  have hg2 : g2 = r :=
-    denote_eq_true_implies_eq (ty' := heapTy κ.K κ.V) _ (.bvar rfl) (.bvar rfl) _ hq2
+  have hg1 : g1 = f0 := by
+    have h' := denote_eq_true_implies_eq (ty' := heapTy κ.K κ.V) _ (.bvar rfl) (.bvar rfl) _ hq1
+    simp only [denote_bvar] at h'
+    exact h'
+  have hg2 : g2 = r := by
+    have h' := denote_eq_true_implies_eq (ty' := heapTy κ.K κ.V) _ (.bvar rfl) (.bvar rfl) _ hq2
+    simp only [denote_bvar] at h'
+    exact h'
   subst hg1 hg2
   refine ⟨mF, g1, g2, hs, hs₀, fun σ' hσ'h hσ'o hagree => ?_, hPre⟩
   have hQa : Q.annotateFvars (ValStore.ann (T := CoreLParams) σ') =
@@ -921,7 +933,7 @@ theorem frag_of_eval_postWrap {f : Core.Expression.Factory}
         ⟨(LExpr.mem_freeVars_varClose (T := CoreLParams)).mpr ⟨hmem, fun h' => hyh h'.1⟩,
           fun h' => hyo h'.1⟩
     refine hD y' (LExpr.mem_getVars_of_mem_freeVars (ty := ty) ?_)
-    simp [postWrap, boolAndE, sepConjE, heapVarT, LExpr.freeVars, hc]
+    simp [postWrap, boolAndE, sepConjE, heapVarT, hc]
   show LExpr.denoteEval f σ' Q = _
   refine (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr
     ⟨hdefQ, hQa ▸ hTQ, ?_⟩
@@ -1085,7 +1097,7 @@ private theorem mem_freeVars_readAtEntry {m : ExpressionMetadata}
   rcases LExpr.mem_freeVars_substFvarsBy hy with ⟨hP, hl⟩ | ⟨x, tx, r, -, hl, hr⟩
   · exact .inl ⟨hP, not_mem_map_fst_of_lookup_eq_none (by simpa [oldLook] using hl)⟩
   · obtain ⟨t, hlt, rfl⟩ := Option.map_eq_some_iff.mp (show (olds.lookup x).map _ = _ from hl)
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hr
+    simp only [LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hr
     exact .inr ⟨(x, t), List.mem_of_lookup_eq_some hlt, hr.1⟩
 
 /-- A joined clause is not `free`. -/
@@ -1363,7 +1375,7 @@ private theorem pre_reads_of_mem {κ : HeapKind} {h : Expression.Ident}
   have hc : (y, ty) ∈ (LExpr.varClose 0 (heapVarT h κ.K κ.V)
       (joinClauses s!"{procName}_requires_0" m reqs).2.expr).freeVars :=
     (LExpr.mem_freeVars_varClose (T := CoreLParams)).mpr ⟨hmem, fun he => hyh he.1⟩
-  simp [wrapClause, preWrap, sepConjE, LExpr.freeVars, hc]
+  simp [wrapClause, preWrap, sepConjE, hc]
 
 /-- A variable other than `h` that the requires clause reads at the entry values of `olds` is
     not `old h`. -/

@@ -247,7 +247,7 @@ def fullKinds (q : Procedure) : List String :=
     q.spec.postconditions.map (clause "postcondition")
   let covers := (bodyCmds q.body).filterMap fun | .cmd (.cover ..) => some "cover" | _ => none
   let selfUpdates := (bodyCmds q.body).filterMap fun
-    | .cmd (.set x (.det e@(.app _ (.app _ (.app _ u (.fvar _ y _)) _) _)) _) =>
+    | .cmd (.set x (.det e@(.app _ (.app _ (.app _ u (.read _ y _)) _) _)) _) =>
       if y == x && u == coreOpExpr (.map .Update) then some e else none
     | _ => none
   let lookupKeyed (e : Expression.Expr) : Option String :=

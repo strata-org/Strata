@@ -28,30 +28,30 @@ instance : IdentToStr String where
   toStr := id
 
 class HasLExpr (P : Imperative.PureExpr) (I : Lambda.LExprParams) where
-  expr_eq : P.Expr = Lambda.LExpr I.mono
+  expr_eq : P.Expr = Lambda.LExprM I
 
 instance : HasLExpr Core.Expression CoreLParams where
   expr_eq := rfl
 
-def exprToJson (I : Lambda.LExprParams) [IdentToStr (Lambda.Identifier I.IDMeta)] (e : Lambda.LExpr I.mono) (loc: SourceLoc) : Except String Json :=
+def exprToJson (I : Lambda.LExprParams) [IdentToStr (Lambda.Identifier I.IDMeta)] (e : Lambda.LExprM I) (loc: SourceLoc) : Except String Json :=
   match e with
   | .app _ (.app _ (.op _ op _) left) right => do
     let leftJson ← match left with
-      | .fvar _ varName _ =>
+      | .read _ varName _ =>
         if IdentToStr.toStr varName == "z" then
           pure (mkLvalueSymbol s!"{loc.functionName}::1::z" loc.lineNum loc.functionName)
         else
           pure (mkLvalueSymbol s!"{loc.functionName}::{IdentToStr.toStr varName}" loc.lineNum loc.functionName)
       | _ => exprToJson (I:=I) left loc
     let rightJson ← match right with
-      | .fvar _ varName _ => pure (mkLvalueSymbol s!"{loc.functionName}::{IdentToStr.toStr varName}" loc.lineNum loc.functionName)
+      | .read _ varName _ => pure (mkLvalueSymbol s!"{loc.functionName}::{IdentToStr.toStr varName}" loc.lineNum loc.functionName)
       | .intConst _ value => mkConstant (toString value) "10" (mkSourceLocation "ex_prog.c" loc.functionName loc.lineNum)
       | _ => exprToJson (I:=I) right loc
     mkBinaryOp (← opToStr (IdentToStr.toStr op)) loc.lineNum loc.functionName leftJson rightJson
   | .true _ => mkConstantTrue (mkSourceLocation "ex_prog.c" loc.functionName "3")
   | .intConst _ n =>
     mkConstant (toString n) "10" (mkSourceLocation "ex_prog.c" loc.functionName "14")
-  | .fvar _ name _ =>
+  | .read _ name _ =>
     return (mkLvalueSymbol s!"{loc.functionName}::{IdentToStr.toStr name}" loc.lineNum loc.functionName)
   | _ => throw "exprToJson: Unimplemented"
 
@@ -163,7 +163,7 @@ def stmtToJson {P : Imperative.PureExpr} (I : Lambda.LExprParams) [IdentToStr (L
   match e with
   | .cmd cmd => cmdToJson cmd loc
   | .ite (.det cond) thenb elseb _ => do
-    let converted_cond : Lambda.LExpr I.mono := @HasLExpr.expr_eq P (I:=I) _ ▸ cond
+    let converted_cond : Lambda.LExprM I := @HasLExpr.expr_eq P (I:=I) _ ▸ cond
     return Json.mkObj [
       ("id", "code"),
       ("namedSub", Json.mkObj [

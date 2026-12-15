@@ -40,7 +40,7 @@ example : LowerComposites.arrayTysIn (.tcons "Array" [mapTy]) = [.tcons "Array" 
 example : valueTy [] mapTy = mapTy := rfl
 
 example (prog : UnorderedProgram) (l : Label)
-    (tr : Imperative.TransferCmd Label Core.Expression) :
+    (tr : Imperative.TransferCmd Label CortexExpression) :
     LowerDispatch.splitBlock prog l l #[] [] tr =
       LowerDispatch.addBlock l { cmds := [], transfer := tr } :=
   rfl
@@ -54,7 +54,8 @@ def boxOp : Expr := mkOpAt "$Box$int" (.arrow (.tcons "int" []) (.tcons "$Box" [
 
 #guard LowerDynamic.lowerExpr boxed == .app Core.coreLoc boxOp (mkFvar "x")
 
-example : LExpr.typeCheck [] boxOp = some (.arrow (.tcons "int" []) (.tcons "$Box" [])) := rfl
+example : LExpr.typeCheck [] boxOp = some (.arrow (.tcons "int" []) (.tcons "$Box" [])) := by
+  simp [boxOp, mkOpAt]
 
 -- The box destructor that `LowerDynamic` puts for `$fromDynamic` at `int`, of type `$Box → int`.
 #guard LowerDynamic.lowerExpr (LowerDynamic.fromDynamic (.tcons "int" []) (mkFvar "x")) ==
@@ -62,7 +63,7 @@ example : LExpr.typeCheck [] boxOp = some (.arrow (.tcons "int" []) (.tcons "$Bo
     (mkFvar "x")
 
 /-- A class variable `x` of sort `$Composite`. -/
-def refVar : Expr := .fvar Core.coreLoc ⟨"x", ()⟩ (some (.tcons "$Composite" []))
+def refVar : Expr := .read Core.coreLoc (.var ⟨"x", ()⟩) (some (.tcons "$Composite" []))
 
 /-- A program with the class `A`. -/
 def classProg : UnorderedProgram :=

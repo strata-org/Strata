@@ -140,12 +140,12 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
   entryReadsDefined x hx hnd := by
     simp only [Body.used, Body.declared, IRCmd.declared, frame, mainBody, List.flatMap_cons,
       List.flatMap_nil, List.append_nil, List.mem_singleton] at hx hnd
-    simp only [IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar,
-      List.flatMap_cons, List.flatMap_nil, List.append_nil, List.nil_append, List.mem_append,
-      List.mem_cons, List.not_mem_nil, or_false] at hx
-    rcases hx with hx | hx
-    · subst hx
-      simp [env, entryHeapVar, yVar]
+    simp only [IRCmd.usedVars, IRCmd.exprs, LExpr.intConst, List.flatMap_cons,
+      LExpr.LExpr.getVars.eq_1, List.flatMap_nil, List.append_nil, IRCmd.updated, mkFvar,
+      LocExpr.hfvs, Location.hfvs, List.cons_append, List.nil_append, List.mem_cons,
+      List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | hx
+    · simp [env, entryHeapVar, yVar]
     · exact absurd hx hnd
   entryDeclaredUndefined x hx := by
     simp only [Body.declared, frame, mainBody, List.flatMap_cons, IRCmd.declared, List.flatMap_nil,
@@ -203,17 +203,18 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
     have hsn : snapPositions qProc [xVar] [mkFvar "y"] = [] := by
       simp only [snapPositions, hcp, show qProc.inputs = [(aVar, .forAll [] .int)] from rfl,
         List.zip_cons_cons, List.zip_nil_left, List.zipIdx_cons, List.zipIdx_nil]
-      simp [needsSnap, reads, getFvars_mkFvar, ident, xVar]
+      simp [needsSnap, reads, xVar]
     have htr : targetRepeats qProc [xVar] [mkFvar "y"] = false := by simp [targetRepeats, hcp]
     rw [show prog.procedures.findSome? (procRefusal? prog) = none by
       simp [prog, mainProc, mainBody, procRefusal?, callRefusal?, UnorderedProgram.findProcedure?,
-        hsn, htr, show qProc.name = "q" from rfl, show qProc.body = none from rfl]]
+        hsn, htr, show isFieldRead (mkFvar "y") = false from rfl, show qProc.name = "q" from rfl,
+        show qProc.body = none from rfl]]
     exact ⟨_, rfl⟩
   obtain ⟨st', hst⟩ : ∃ st', lowerFrame prog entry = some st' := ⟨_, rfl⟩
   have hann : ∀ (ann : Core.Expression.Ident → Option LMonoTy) (n : String),
-      (mkFvar n).annotateFvars ann = .fvar Core.coreLoc ⟨n, ()⟩ (ann ⟨n, ()⟩) := fun ann n => by
-    simp only [mkFvar, LExpr.annotateFvars]
-    cases ann ⟨n, ()⟩ <;> rfl
+      (LExpr.read Core.coreLoc ⟨n, ()⟩ none : Core.Expression.Expr).annotateFvars ann =
+        .read Core.coreLoc ⟨n, ()⟩ (ann ⟨n, ()⟩) := fun ann n => by
+    cases h : ann ⟨n, ()⟩ <;> simp [h]
   have hty : ProgTyped (Program.unordered prog).ctx = true := by
     simp only [ProgTyped, Program.ctx, prog, qProc, aVar, mainProc, yVar, mainBody, xVar,
       HeapExplicit.namesTyped, List.append_nil, HeapExplicit.declAgrees, HeapExplicit.declTyOf,
@@ -224,16 +225,18 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
       Bool.true_and, Option.all_none, List.find?_nil, Option.or_none, List.flatMap_cons,
       List.flatMap_nil, List.head?_filterMap, String.reduceEq, Option.isSome_some,
       List.findSome?_cons_of_isSome, BEq.rfl, List.find?_cons_of_pos, List.zip_cons_cons,
-      List.zip_nil_right, eraseExpr_mkFvar, getFvars_mkFvar, ident, Option.bind_some, hann,
+      List.zip_nil_right, eraseExpr_mkFvar, ident, HasFvars.getFvars, LExpr.getVars_read,
+      LocShape.vars_identifier, LocShape.children_identifier, Option.bind_some, hann,
       Bool.and_true, Option.any_some, Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨by decide, by decide⟩
+    exact ⟨⟨by decide, by simp⟩, by decide⟩
   have hio : inoutTypesAgree prog = true := by
     simp [inoutTypesAgree, inoutPositions, prog, qProc, mainProc, aVar]
   have hnames : tempNamesFree prog = true := by
     simp [tempNamesFree, HeapExplicit.procVarNames, HeapExplicit.constraintVarNames,
       HeapExplicit.witnessVarNames, prog, qProc,
       mainProc, mainBody, Body.used, Body.declared, IRCmd.exprs, IRCmd.updated, IRCmd.declared,
-      HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, aVar, xVar, yVar, notTemp]
+      HasFvars.getFvars, mkFvar, aVar, xVar, yVar, notTemp, IRCmd.usedVars,
+      LocExpr.hfvs, Location.hfvs, LExpr.intConst]
   have hpre : InoutPre prog :=
     ⟨hty, hio, hnames, rfl, rfl, rfl, by decide, by decide⟩
   have hfp : FramePre prog entry :=

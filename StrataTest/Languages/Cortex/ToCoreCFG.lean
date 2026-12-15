@@ -144,10 +144,10 @@ def constrainedContract : UnorderedProgram :=
       { name := "keep", inputs := [(idn "x", mono (.tcons "int32" []))],
         outputs := [(idn "r", mono (.tcons "int32" []))], throws := none,
         requires := [{ cond := mkCall "Int.Le"
-                         [intLit 0, .fvar Core.coreLoc (idn "x") (some (.tcons "int32" []))] }],
+                         [intLit 0, .read Core.coreLoc (.var (idn "x")) (some (.tcons "int32" []))] }],
         ensures := [{ label := "kept",
-                      cond := .eq Core.coreLoc (.fvar Core.coreLoc (idn "r") (some (.tcons "int32" [])))
-                        (.fvar Core.coreLoc (idn "x") (some (.tcons "int32" []))) }],
+                      cond := .eq Core.coreLoc (.read Core.coreLoc (.var (idn "r")) (some (.tcons "int32" [])))
+                        (.read Core.coreLoc (.var (idn "x")) (some (.tcons "int32" []))) }],
         body := some { handlers := [],
                        cfg := { entry := "E", blocks := [("E", blk [setV "r" "x"] fin)] } } }] }
 

@@ -99,7 +99,7 @@ private def accessor : Program :=
       proc "P" (inputs := [(ident "m", .tcons "Inner" [])])
         [Statement.assert "x_zero"
           (.eq Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc (ident "Inner..x") none)
-                             (.fvar Core.coreLoc (ident "m") none))
+                             (.read Core.coreLoc (ident "m") none))
             (intConst 0)) md]] }
 
 /--
@@ -180,8 +180,8 @@ private def identity : Program :=
   { decls := [
       proc "id" [] (typeArgs := ["a"]) (inputs := [(ident "x", .ftvar "a")])
         (outputs := [(ident "r", .ftvar "a")])
-        (post := [.eq Core.coreLoc (.fvar Core.coreLoc (ident "r") none)
-                  (.fvar Core.coreLoc (ident "x") none)]),
+        (post := [.eq Core.coreLoc (.read Core.coreLoc (ident "r") none)
+                  (.read Core.coreLoc (ident "x") none)]),
       proc "caller"
         [Statement.init (ident "z") (.forAll [] .int) .nondet md,
          Statement.call "id" none [.inArg (intConst 5), .outArg (ident "z")] md]] }
@@ -374,7 +374,7 @@ bodies included. -/
 
 /-- The checker's output has only well-formed calls. -/
 example (p p' : Program) (h : Core.typeCheck .quiet p = .ok p') : p'.callsWellFormed :=
-  typeCheck_callsWellFormed .quiet p p' none Lambda.Factory.default h
+  typeCheck_callsWellFormed .quiet p p' none Lambda.FactoryG.default h
 
 /-! ## Output soundness for a program without control-flow graph bodies
 

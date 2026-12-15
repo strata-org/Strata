@@ -13,6 +13,25 @@ import all Strata.Languages.Core.Identifiers
 meta import Strata.Languages.Core.Verifier
 import StrataDDM.Integration.Lean.HashCommands
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # The typing premise of the WP phase holds of a type-checked procedure
 
 The over-approximation theorems of the WP phase (`Core.WP.wpLoopFree_runsOverapproximate`) take
@@ -30,7 +49,7 @@ public section
 /-- A Core identifier. -/
 def id' (name : String) : CoreIdent := ⟨name, ()⟩
 /-- An integer variable, annotated with its type. -/
-def iv (x : String) : Expression.Expr := .fvar Core.valueLoc (id' x) (some .int)
+def iv (x : String) : Expression.Expr := .read Core.valueLoc (id' x) (some .int)
 /-- A binary integer operator with the result type `τ`. -/
 def binOp (name : String) (τ : LMonoTy) (a b : Expression.Expr) : Expression.Expr :=
   .app Core.valueLoc (.app Core.valueLoc (.op Core.valueLoc (id' name) (some (.arrow .int (.arrow .int τ)))) a) b
@@ -72,7 +91,9 @@ theorem inc_wellTyped :
     List.map, Statements.WellTyped,
     Block.WellTyped, Block.ExprsTyped, Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated,
     HasPassiveCmds.assume, HasPassiveCmds.assert, List.cons_append, List.nil_append]
-  refine ⟨⟨⟨⟨⟩, ⟨_, by decide, typed rfl (by decide) rfl⟩, ⟨⟩, ⟨⟩⟩,
+  refine ⟨⟨⟨⟨⟩, fun _ hx => by
+      simp only [Core.Expression.locVars_eq, List.mem_singleton] at hx
+      subst hx; exact ⟨_, by decide, typed rfl (by decide) rfl⟩, ⟨⟩, ⟨⟩⟩,
     ⟨typed rfl (by decide) rfl, ⟨⟩, typed rfl (by decide) rfl, ⟨⟩⟩, ?_⟩, fun _ => False, ?_⟩
   · repeat' apply And.intro
     all_goals first | trivial | exact annotates_of (by decide)

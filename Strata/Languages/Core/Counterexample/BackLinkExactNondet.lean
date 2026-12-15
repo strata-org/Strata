@@ -104,7 +104,7 @@ inductive NdL (gb : String) : List Statement → List Statement → Prop where
       {tv : Option Lambda.LMonoTy} {t' t f' f ds us : List Statement} :
       ndFresh gb g → NdL gb t' t → NdL gb f' f → NdL gb ds us →
       NdL gb (.cmd (.cmd (.init g HasBool.boolTy .nondet md0)) ::
-            .ite (.det (.fvar mv g tv)) t' f' md' :: ds)
+            .ite (.det (.read mv g tv)) t' f' md' :: ds)
         (.ite .nondet t f md :: us)
 end
 
@@ -140,7 +140,7 @@ private inductive NdC (gb : String) :
       {env' env : IEnv Expression} :
       ndFresh gb g → NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
       NdC gb (.seq (.stmt (.cmd (.cmd (.init g HasBool.boolTy .nondet md0))) env')
-            (.ite (.det (.fvar mv g tv)) t' f' md' :: ds))
+            (.ite (.det (.read mv g tv)) t' f' md' :: ds))
         (.seq (.stmt (.ite .nondet t f md) env) us)
   /-- `$g` drawn downstream (the Boolean literal of `b`, with metadata `mb`); upstream already
       in the branch `b` chooses. -/
@@ -149,7 +149,7 @@ private inductive NdC (gb : String) :
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
       ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
       NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
-      NdC gb (.seq (.terminal env') (.ite (.det (.fvar mv g tv)) t' f' md' :: ds))
+      NdC gb (.seq (.terminal env') (.ite (.det (.read mv g tv)) t' f' md' :: ds))
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
   | a3 {g : Expression.Ident} {mb : ExpressionMetadata} {b : Bool}
@@ -157,7 +157,7 @@ private inductive NdC (gb : String) :
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
       ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
       NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
-      NdC gb (.stmts (.ite (.det (.fvar mv g tv)) t' f' md' :: ds) env')
+      NdC gb (.stmts (.ite (.det (.read mv g tv)) t' f' md' :: ds) env')
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
   | a4 {g : Expression.Ident} {mb : ExpressionMetadata} {b : Bool}
@@ -165,7 +165,7 @@ private inductive NdC (gb : String) :
       {t' t f' f ds us : List Statement} {env' env : IEnv Expression} :
       ndFresh gb g → env'.store.get g = some (Lambda.LExpr.boolConst mb b) →
       NdL gb t' t → NdL gb f' f → NdL gb ds us → NdEnv gb env' env →
-      NdC gb (.seq (.stmt (.ite (.det (.fvar mv g tv)) t' f' md') env') ds)
+      NdC gb (.seq (.stmt (.ite (.det (.read mv g tv)) t' f' md') env') ds)
         (.seq (.block .none (.opened env.store)
           (.stmts (if b then t else f) env)) us)
 
@@ -177,16 +177,18 @@ private theorem evalBounded_fvar {k : Nat} (hk : 1 ≤ k) {F : Lambda.Factory Co
     {σ : RStore Expression} {mv : ExpressionMetadata} {g : Expression.Ident}
     {tv : Option Lambda.LMonoTy} {mb : ExpressionMetadata} {b : Bool}
     (hg : σ g = some (Lambda.LExpr.boolConst mb b)) :
-    evalBounded k F σ (.fvar mv g tv) = some (Lambda.LExpr.boolConst mv b) := by
+    evalBounded k F σ (.read mv g tv) = some (Lambda.LExpr.boolConst mv b) := by
   have hc : Lambda.LExpr.isValue F (Lambda.LExpr.boolConst mv b) = true :=
     Lambda.isValue_const_true ..
   refine evalBounded_eq_some_iff.2 ⟨evalTypedDomain_fvar hg ?_, ?_, ?_⟩
-  · exact isGroundTy_iff.2 rfl
+  · simp only [Lambda.LExpr.boolConst, Lambda.LExpr.typeCheck_const, show (Lambda.LConst.boolConst
+      b).wt = true from rfl, ↓reduceIte, Option.any_some]
+    exact isGroundTy_iff.2 rfl
   · obtain ⟨n, rfl⟩ : ∃ n, k = n + 1 := ⟨k - 1, by omega⟩
-    have hn (c : Bool) : F.callOfLFunc (.fvar mv g tv) c = none := by
-      simp [Lambda.Factory.callOfLFunc, Lambda.getLFuncCall, Lambda.getLFuncCall.go]
-    simp only [Lambda.LExpr.eval, Lambda.LExpr.isValue, hn, Lambda.LExpr.evalCore, hg,
-      Lambda.LExpr.replaceMetadata1]
+    have hn (c : Bool) : F.callOfLFunc (.read mv g tv) c = none := by
+      simp [Lambda.FactoryG.callOfLFunc, Lambda.getLFuncCall, Lambda.getLFuncCall.go]
+    unfold Lambda.LExpr.eval Lambda.LExpr.evalCore
+    simp only [Lambda.LExpr.isValue, hn, Lambda.LocEnv.read, hg, Lambda.LExpr.replaceMetadata1]
     split <;> simp_all [Lambda.LExpr.boolConst]
   · exact ⟨typeCheckWith_const (hc := rfl) (hg := rfl) .., evalOpsChecked_fvar hg rfl⟩
 
@@ -463,7 +465,7 @@ mutual
 
 /-- Executable check of the `NdL.nd` pattern at the head of the lists. -/
 @[expose] def ndPairB (gb : String) : Statement → List Statement → Statement → List Statement → Bool
-  | .cmd (.cmd (.init g ty .nondet _)), .ite (.det (.fvar _ g' _)) t' f' _ :: ds,
+  | .cmd (.cmd (.init g ty .nondet _)), .ite (.det (.read _ g' _)) t' f' _ :: ds,
     .ite .nondet t f _, us =>
     decide (g' = g) && decide (ty = HasBool.boolTy) && decide (ndFresh gb g) &&
       ndListB gb t' t && ndListB gb f' f && ndListB gb ds us
@@ -505,7 +507,7 @@ mutual
     `if *`. -/
 @[expose] def undoNdL (gb : String) : List Statement → List Statement
   | [] => []
-  | s@(.cmd (.cmd (.init g _ .nondet _))) :: s'@(.ite (.det (.fvar _ g' _)) t f md) :: ds =>
+  | s@(.cmd (.cmd (.init g _ .nondet _))) :: s'@(.ite (.det (.read _ g' _)) t f md) :: ds =>
     if decide (ndFresh gb g) && decide (g' = g) then
       .ite .nondet (undoNdL gb t) (undoNdL gb f) md :: undoNdL gb ds
     else undoNdS gb s :: undoNdL gb (s' :: ds)

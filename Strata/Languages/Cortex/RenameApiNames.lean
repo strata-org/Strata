@@ -216,17 +216,17 @@ private partial def renMonoTy (ren : List (String × String)) : LMonoTy → LMon
   | .tcons n args => .tcons (renName ren n) (args.map (renMonoTy ren))
   | t => t
 
-/-- The expression `e` with its type annotations, and the selectors `D..f` of the datatypes, renamed
-by `ren`. -/
-private def renExpr (owners : Std.HashSet String) (ren : List (String × String)) (e : Expr) :
-    Expr :=
-  mapExpr (fun
-    | .op md o ty => some (.op md ⟨renPrefixed owners ren ".." o.name, o.metadata⟩ ty)
-    | _ => none) (mapExprMonoTys (renMonoTy ren) e)
-
 /-- A field reference whose composite is renamed by `ren`. -/
 private def renField (ren : List (String × String)) (r : FieldRef) : FieldRef :=
   { r with owner := renName ren r.owner }
+
+/-- The expression `e` with its type annotations, the selectors `D..f` of the datatypes and the
+composites of the fields it reads renamed by `ren`. -/
+private def renExpr (owners : Std.HashSet String) (ren : List (String × String)) (e : Expr) :
+    Expr :=
+  LocExpr.mapFieldRefs (renField ren) (mapExpr (fun
+    | .op md o ty => some (.op md ⟨renPrefixed owners ren ".." o.name, o.metadata⟩ ty)
+    | _ => none) (mapExprMonoTys (renMonoTy ren) e))
 
 /-- The command `c` with its types, type names, field references and expressions renamed by
 `ren`, and its callee by `procs`. -/
@@ -237,8 +237,7 @@ private def renCmd (owners : Std.HashSet String) (ren procs : List (String × St
   match mapCmd g t t t c with
   | .cast x ty e m md => .cast x (renName ren ty) e m md
   | .new x ty is md => .new x (renName ren ty) (is.map fun (r, e) => (renField ren r, e)) md
-  | .readField x o f md => .readField x o (renField ren f) md
-  | .writeField o f v md => .writeField o (renField ren f) v md
+  | .cmd (.set (.field o f) v md) => .cmd (.set (.field o (renField ren f)) v md)
   | .call lhs q args md => .call lhs (renName procs q) args md
   | .virtualCall lhs o m args md => .virtualCall lhs (renName ren o) m args md
   | c => c
@@ -274,7 +273,7 @@ def renameTypes (ren procs : List (String × String)) (p : UnorderedProgram) : U
                 constrs_ne := by simpa using d'.constrs_ne }
     opaqueTypes := p.opaqueTypes.map fun o => { o with name := renName ren o.name }
     functions := p.functions.map fun f =>
-      { mapFunctionExprs g f with
+      { mapFunctionExprs (viaLoc g) f with
         inputs := f.inputs.map fun (x, ty) => (x, m ty), output := m f.output }
     procedures := p.procedures.map fun pr =>
       { pr with
@@ -422,16 +421,16 @@ private def renId (ren : List (String × String)) (x : Core.Expression.Ident) :
 /-- The expression `e` with its free variables and its operators renamed by `ren`. -/
 private def renValExpr (ren : List (String × String)) (e : Expr) : Expr :=
   mapExpr (fun
-    | .fvar md x ty => some (.fvar md (renId ren x) ty)
+    | .read md (.var x) ty => some (.read md (.var (renId ren x)) ty)
     | .op md o ty => some (.op md ⟨renName ren o.name, o.metadata⟩ ty)
     | _ => none) e
 
 /-- A base command with its variables renamed by `ren`. -/
-private def renValBaseCmd (ren : List (String × String)) (c : Imperative.Cmd Core.Expression) :
-    Imperative.Cmd Core.Expression :=
+private def renValBaseCmd (ren : List (String × String)) (c : Imperative.Cmd CortexExpression) :
+    Imperative.Cmd CortexExpression :=
   match mapBaseCmd (renValExpr ren) id c with
   | .init x t e md => .init (renId ren x) t e md
-  | .set x e md => .set (renId ren x) e md
+  | .set (.var x) e md => .set (.var (renId ren x)) e md
   | c => c
 
 /-- The command `c` with its variables, its callee and its expressions renamed by `ren`, and the
@@ -442,7 +441,6 @@ private def renValCmd (ren methods : List (String × String)) (c : IRCmd) : IRCm
   | .cmd c => .cmd (renValBaseCmd ren c)
   | .cast x ty e m md => .cast (x' x) ty e m md
   | .new x ty is md => .new (x' x) ty is md
-  | .readField x o f md => .readField (x' x) o f md
   | .instanceOf x o ty md => .instanceOf (x' x) o ty md
   | .newArray x ty n md => .newArray (x' x) ty n md
   | .readElem x a i ty md => .readElem (x' x) a i ty md
@@ -477,8 +475,8 @@ def renameValues (ren : List (String × String)) (methods : List (String × Stri
                    testerName := renName ren c.testerName }
         constrs_ne := by simpa using d.constrs_ne }
     functions := p.functions.map fun f =>
-      { mapFunctionExprs g f with name := ⟨renName ren f.name.name, f.name.metadata⟩
-                                  inputs := f.inputs.map fun (x, ty) => (renId ren x, ty) }
+      { mapFunctionExprs (viaLoc g) f with name := ⟨renName ren f.name.name, f.name.metadata⟩
+                                           inputs := f.inputs.map fun (x, ty) => (renId ren x, ty) }
     procedures := p.procedures.map fun pr =>
       { pr with
         name := renName ren pr.name
@@ -514,15 +512,15 @@ def renameDottedFields (p : UnorderedProgram) : UnorderedProgram :=
   if rens.isEmpty then p else
   let cmd : IRCmd → IRCmd
     | .new x ty is md => .new x ty (is.map fun (r, e) => (renDotted rens r, e)) md
-    | .readField x o f md => .readField x o (renDotted rens f) md
-    | .writeField o f v md => .writeField o (renDotted rens f) v md
+    | .cmd (.set (.field o f) v md) => .cmd (.set (.field o (renDotted rens f)) v md)
     | c => c
-  { p with
-    composites := p.composites.map fun c => match rens.lookup c.name with
+  let q := p.mapExprs (LocExpr.mapFieldRefs (renDotted rens))
+  { q with
+    composites := q.composites.map fun c => match rens.lookup c.name with
       | some ren =>
         { c with fields := c.fields.map fun fd => { fd with name := renName ren fd.name } }
       | none => c
-    procedures := p.procedures.map fun pr =>
+    procedures := q.procedures.map fun pr =>
       { pr with body := pr.body.map (mapBody (fun c => [cmd c]) id) } }
 
 /-- `p` with its names that the routes to Core refuse as names of the heap API renamed to fresh

@@ -83,7 +83,7 @@ abbrev heapTy (K V : LMonoTy) : LMonoTy := .tcons "Map" [K, V]
 @[expose] def printedNames : Expression.Expr → List String
   | .const _ _ | .bvar _ _ => []
   | .op _ o _ => [o.name]
-  | .fvar _ x _ => [x.name]
+  | .read _ x _ => [x.name]
   | .abs _ n _ e => n :: printedNames e
   | .quant _ _ n _ tr e => n :: (printedNames tr ++ printedNames e)
   | .app _ e₁ e₂ => printedNames e₁ ++ printedNames e₂
@@ -115,7 +115,7 @@ abbrev heapTy (K V : LMonoTy) : LMonoTy := .tcons "Map" [K, V]
     `preHeapBinder`. -/
 @[expose] def preWrap (m : ExpressionMetadata) (h : Expression.Ident) (K V : LMonoTy)
     (d P : Expression.Expr) : Expression.Expr :=
-  sepConjE m K V (.fvar m h (some (heapTy K V)))
+  sepConjE m K V (.read m h (some (heapTy K V)))
     (.abs m (preHeapBinder h K V P) (some (heapTy K V)) (LExpr.varClose 0 (heapVarT h K V) P))
     (.abs m "r" (some (heapTy K V)) (.boolConst m true)) d
 
@@ -168,12 +168,12 @@ structure PostNames where
         (boolAndE m (LExpr.varClose 0 (heapVarT h K V) P)
           (.quant m .all n.k (some K) (.bvar m 0)
             (.eq m (selE m K V (.bvar m 1) (.bvar m 0)) (selE m K V (.bvar m 2) (.bvar m 0))))))
-      (sepConjE m K V (.fvar m h (some (heapTy K V)))
+      (sepConjE m K V (.read m h (some (heapTy K V)))
         (.abs m n.h' (some (heapTy K V))
           (LExpr.varClose 1 (heapVarT (CoreIdent.mkOld h.name) K V)
             (LExpr.varClose 0 (heapVarT h K V) Q)))
         (.abs m n.r (some (heapTy K V))
-          (sepConjE m K V (.fvar m (CoreIdent.mkOld h.name) (some (heapTy K V)))
+          (sepConjE m K V (.read m (CoreIdent.mkOld h.name) (some (heapTy K V)))
             (.abs m n.f (some (heapTy K V)) (.eq m (.bvar m 0) (.bvar m 2)))
             (.abs m n.r' (some (heapTy K V)) (.eq m (.bvar m 0) (.bvar m 1))) d)) d))
 
@@ -181,7 +181,7 @@ structure PostNames where
     whose entry values the restated precondition reads, with their types. -/
 @[expose] def oldLook (m : ExpressionMetadata) (olds : List (Expression.Ident × LMonoTy))
     (x : Expression.Ident) : Option Expression.Expr :=
-  (olds.lookup x).map fun ty => .fvar m (CoreIdent.mkOld x.name) (some ty)
+  (olds.lookup x).map fun ty => .read m (CoreIdent.mkOld x.name) (some ty)
 
 /-- The precondition `P` read at the entry by a postcondition: every variable `x` of `olds`, an
     inout parameter the body may modify, read as `old(x)`. -/
@@ -272,7 +272,7 @@ generated shape, for example one edited in Lean or given another clause, prints 
 @[expose] def fragmentOf? (pre post : Expression.Expr) :
     Option (Expression.Ident × Expression.Expr × Expression.Expr) :=
   match pre, post with
-  | .app _ (.app _ (.app _ (.app _ (.op _ ⟨"Map.sepConj", ()⟩ _) (.fvar _ h (some hty)))
+  | .app _ (.app _ (.app _ (.app _ (.op _ ⟨"Map.sepConj", ()⟩ _) (.read _ h (some hty)))
         (.abs _ _ _ pc)) _) _,
     .quant _ .exist _ _ _ (.app _ (.app _ (.op _ ⟨"Bool.And", ()⟩ _) _)
         (.app _ (.app _ (.app _ (.app _ (.op _ ⟨"Map.sepConj", ()⟩ _) _) (.abs _ _ _ qc)) _) _)) =>

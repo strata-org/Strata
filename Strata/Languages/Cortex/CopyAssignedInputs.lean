@@ -76,12 +76,19 @@ def renameVar (xs : List String) (x : Core.Expression.Ident) : Core.Expression.I
 /-- `e` with every free variable whose name is in `xs` renamed to its copy. -/
 def renameExpr (xs : List String) (e : Expr) : Expr :=
   e.substFvarsBy fun x =>
-    if xs.contains x.name then some (.fvar Core.coreLoc (copyName x) none) else none
+    if xs.contains x.name then some (.read Core.coreLoc (.var (copyName x)) none) else none
+
+/-- A location with the variables named in `xs` renamed to their copies: the variable it is,
+and the variables its receiver, array and index read. -/
+def renameLoc (xs : List String) : Location → Location
+  | .var x => .var (renameVar xs x)
+  | .field o f => .field (renameExpr xs o) f
+  | .elem a i => .elem (renameExpr xs a) (renameExpr xs i)
 
 /-- A base command with the variables named in `xs` renamed to their copies. -/
-def renameBaseCmd (xs : List String) : Cmd Core.Expression → Cmd Core.Expression
+def renameBaseCmd (xs : List String) : Cmd CortexExpression → Cmd CortexExpression
   | .init x ty e md => .init (renameVar xs x) ty (mapExprOrNondet (renameExpr xs) e) md
-  | .set x e md => .set (renameVar xs x) (mapExprOrNondet (renameExpr xs) e) md
+  | .set x e md => .set (renameLoc xs x) (mapExprOrNondet (renameExpr xs) e) md
   | .assert l b md => .assert l (renameExpr xs b) md
   | .assume l b md => .assume l (renameExpr xs b) md
   | .cover l b md => .cover l (renameExpr xs b) md
@@ -92,8 +99,6 @@ def renameCmd (xs : List String) : IRCmd → IRCmd
   | .cmd c => .cmd (renameBaseCmd xs c)
   | .cast x t e m md => .cast (renameVar xs x) t (renameExpr xs e) m md
   | .new x t is md => .new (renameVar xs x) t (is.map fun (r, e) => (r, renameExpr xs e)) md
-  | .readField x o f md => .readField (renameVar xs x) (renameExpr xs o) f md
-  | .writeField o f v md => .writeField (renameExpr xs o) f (renameExpr xs v) md
   | .instanceOf x o t md => .instanceOf (renameVar xs x) (renameExpr xs o) t md
   | .newArray x t l md => .newArray (renameVar xs x) t (renameExpr xs l) md
   | .readElem x a i t md => .readElem (renameVar xs x) (renameExpr xs a) (renameExpr xs i) t md
@@ -110,8 +115,8 @@ def renameCmd (xs : List String) : IRCmd → IRCmd
     .opaque (renameVar xs x) ty tag (keys.map fun (k, t) => (renameExpr xs k, t)) md
 
 /-- A transfer with the variables named in `xs` renamed to their copies. -/
-def renameTransfer (xs : List String) (tr : TransferCmd Label Core.Expression) :
-    TransferCmd Label Core.Expression :=
+def renameTransfer (xs : List String) (tr : TransferCmd Label CortexExpression) :
+    TransferCmd Label CortexExpression :=
   tr.mapGuard (renameExpr xs)
 
 /-- A body with the variables named in `xs` renamed to their copies in its commands, its
@@ -131,7 +136,7 @@ def copiedInputs (p : Procedure) (b : Body) : List (Core.Expression.Ident × Cor
 
 /-- The initialization of the copy of each input of `ins`. -/
 def copyCmds (ins : List (Core.Expression.Ident × Core.Expression.Ty)) : List IRCmd :=
-  ins.map fun (x, t) => .cmd (.init (copyName x) t (.det (.fvar Core.coreLoc x none)) .empty)
+  ins.map fun (x, t) => .cmd (.init (copyName x) t (.det (.read Core.coreLoc (.var x) none)) .empty)
 
 /-- `p` with a local copy of each input that its body assigns and that is not an output. -/
 def copyInputs (p : Procedure) : Except String Procedure := do

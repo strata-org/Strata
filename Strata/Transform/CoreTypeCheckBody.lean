@@ -30,7 +30,7 @@ public section
     functions. -/
 def typeCheck (options : VerifyOptions) (program : Program)
     (factory : Option (Lambda.Factory CoreLParams) := none)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message Program := do
   let T := Lambda.TEnv.default
   let C := { initTyContext with functions := factory.getD Core.Factory }

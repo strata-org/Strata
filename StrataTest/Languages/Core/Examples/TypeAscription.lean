@@ -148,7 +148,7 @@ private def checkedByPhase (p : Core.Program) : IO Unit := do
     IO.println s!"output noBetaRedexes: {Core.Program.allExprs Lambda.LExpr.noBetaRedex q}"
     for d in q.decls do
       match d with
-      | .ax a _ => IO.println (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono |>.format a.e)
+      | .ax a _ => IO.println (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono _ |>.format a.e)
       | _ => pure ()
 
 /--
@@ -444,7 +444,7 @@ private def eraseKeeps (p : Core.Program) : Bool :=
 
 /-- A CFG procedure whose entry block asserts `x == x` and branches on `x == 0`. -/
 private def cfgPgm : Core.Program :=
-  let x : Core.Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ none
+  let x : Core.Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ none
   { decls := [Core.TestUtil.cfgProc "C" [(⟨"x", ()⟩, .int)] []
       [("entry", { cmds := [.cmd (.assert "a" (.eq Core.coreLoc x x) .empty)],
                    transfer := .condGoto (.eq Core.coreLoc x (.intConst Core.coreLoc 0))

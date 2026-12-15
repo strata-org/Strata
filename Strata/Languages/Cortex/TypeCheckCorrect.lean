@@ -62,31 +62,81 @@ private theorem cmdRel_exprs {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel 
     case init.init _ _ e _ _ _ e' _ =>
       cases e <;> cases e' <;> simp only [RhsRel, and_false] at h <;> first | exact .nil |
         exact .cons h.2.2.2 .nil
-    case set.set _ e _ _ e' _ =>
-      cases e <;> cases e' <;> simp only [RhsRel, and_false] at h <;> first | exact .nil |
-        exact .cons h.2.2 .nil
+    case set.set l e _ l' e' _ =>
+      obtain ⟨hl, -, he⟩ := h
+      have hx : List.Rel₂ (ExprRel Γ) l.exprs l'.exprs := by
+        cases l <;> cases l' <;> simp only [LocRel] at hl <;> (try exact hl.elim)
+        · exact .nil
+        · exact .cons hl.2 .nil
+        · obtain ⟨rfl, rfl⟩ := hl
+          exact .cons (ExprRel.refl _ _) (.cons (ExprRel.refl _ _) .nil)
+      cases e <;> cases e' <;> simp only [RhsRel] at he <;> (try exact he.elim)
+      · exact hx.append (.cons he .nil)
+      · exact hx
     all_goals exact .cons h.2.2 .nil
   all_goals repeat (have := h.1; replace h := h.2)
   all_goals simp only [IRCmd.exprs]
   all_goals first
     | exact rel₂_map (fun _ _ h => And.right h) h
-    | repeat' (first | assumption | exact .nil | apply List.Rel₂.cons)
+    | repeat' (first | assumption | exact .nil | exact ⟨by assumption, by assumption⟩ |
+        apply List.Rel₂.cons)
 
 /-- Related commands update and declare the same variables. -/
 private theorem cmdRel_vars {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel Γ c c') :
     c'.updated = c.updated ∧ c'.declared = c.declared := by
   cases c <;> cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   case cmd.cmd b b' =>
-    cases b <;> cases b' <;> simp only [BaseRel] at h <;> (try exact h.elim) <;>
-      (obtain ⟨rfl, -⟩ := h; exact ⟨rfl, rfl⟩)
+    cases b <;> cases b' <;> simp only [BaseRel] at h <;> (try exact h.elim)
+    case set.set l _ _ l' _ _ =>
+      cases l <;> cases l' <;> simp only [LocRel, false_and] at h
+      · obtain ⟨rfl, -⟩ := h
+        exact ⟨rfl, rfl⟩
+      all_goals exact ⟨rfl, rfl⟩
+    all_goals (obtain ⟨rfl, -⟩ := h; exact ⟨rfl, rfl⟩)
   all_goals repeat (have := h.1; replace h := h.2)
   all_goals subst_vars; exact ⟨rfl, rfl⟩
 
-/-- Related commands read the same free variables. -/
-private theorem cmdRel_fvars {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel Γ c c') :
-    c'.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) =
-      c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) :=
-  ((cmdRel_exprs h).flatMap_eq fun _ _ h => h.getFvars.symm).symm
+mutual
+/-- Dropping the type annotations keeps the variables the erasure of an expression reads. -/
+private theorem hfvs_stripTys : ∀ e : Expr, LocExpr.hfvs (stripTys e) = LocExpr.hfvs e
+  | .const .. | .op .. | .bvar .. => by simp [stripTys, LocExpr.hfvs]
+  | .read m l ty => hfvs_stripTys_read m ty l
+  | .abs _ _ _ e => by simp only [stripTys, LocExpr.hfvs]; exact hfvs_stripTys e
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys x, hfvs_stripTys y]
+  | .ite _ c x y => by
+    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys c, hfvs_stripTys x, hfvs_stripTys y]
+/-- Dropping the type annotations of a read keeps the variables its erasure reads. -/
+private theorem hfvs_stripTys_read (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, LocExpr.hfvs (stripTys (.read m l ty)) = LocExpr.hfvs (.read m l ty)
+  | .var x => by simp [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs]
+  | .field r f => by
+    simp only [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs, hfvs_stripTys r]
+  | .elem a i => by
+    simp only [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs, hfvs_stripTys a,
+      hfvs_stripTys i]
+end
+
+/-- The erasures of related expressions read the same variables. -/
+private theorem ExprRel.hfvs {Γ : UnorderedProgram} {e e' : Expr} (h : ExprRel Γ e e') :
+    LocExpr.hfvs e' = LocExpr.hfvs e := by
+  rw [← hfvs_stripTys e', h.2, hfvs_stripTys]
+
+/-- Related commands read the same variables. -/
+private theorem cmdRel_usedVars {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel Γ c c') :
+    c'.usedVars = c.usedVars := by
+  have hf : c'.exprs.flatMap LocExpr.fvs = c.exprs.flatMap LocExpr.fvs :=
+    ((cmdRel_exprs h).flatMap_eq fun _ _ h => h.fvs.symm).symm
+  have hh : c'.exprs.flatMap LocExpr.hfvs = c.exprs.flatMap LocExpr.hfvs :=
+    ((cmdRel_exprs h).flatMap_eq fun a b h => (ExprRel.hfvs (e := a) (e' := b) h).symm).symm
+  cases c <;> cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
+  case cmd.cmd b b' =>
+    cases b <;> cases b' <;> simp only [BaseRel] at h <;> (try exact h.elim)
+    case set.set l _ _ l' _ _ =>
+      cases l <;> cases l' <;> simp only [LocRel, false_and] at h
+      all_goals first | exact hf | exact hh
+    all_goals exact hf
+  all_goals exact hh
 
 /-- Related bodies use and declare the same variables. -/
 private theorem bodyRel_vars {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel Γ b b') :
@@ -96,11 +146,11 @@ private theorem bodyRel_vars {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel 
   obtain ⟨-, hc, ht⟩ := hb
   dsimp only at hc ht ⊢
   congr 1
-  · exact hc.flatMap_eq fun c c' hcc => by rw [cmdRel_fvars hcc, (cmdRel_vars hcc).1]
+  · exact hc.flatMap_eq fun c c' hcc => by rw [cmdRel_usedVars hcc, (cmdRel_vars hcc).1]
   generalize blk.transfer = t at ht ⊢
   generalize blk'.transfer = t' at ht ⊢
   cases t <;> cases t' <;> simp only [TransRel] at ht <;> (try exact ht.elim)
-  · exact ht.2.2.2.getFvars.symm
+  · exact (ExprRel.hfvs ht.2.2.2).symm
   · rfl
   · rfl
 
@@ -127,8 +177,10 @@ private theorem cmdRel_congr : CmdRel Γ₁ = CmdRel Γ₂ := by
   have hx := exprRel_congr he
   have hr : RhsRel Γ₁ = RhsRel Γ₂ := by
     funext a b; cases a <;> cases b <;> simp only [RhsRel, hx]
+  have hl : LocRel Γ₁ = LocRel Γ₂ := by
+    funext a b; cases a <;> cases b <;> simp only [LocRel, hx]
   have hb : BaseRel Γ₁ = BaseRel Γ₂ := by
-    funext a b; cases a <;> cases b <;> simp only [BaseRel, hr, hx]
+    funext a b; cases a <;> cases b <;> simp only [BaseRel, hr, hx, hl]
   funext a b; cases a <;> cases b <;> simp only [CmdRel, hb, hx]
 
 /-- Programs that erase expressions alike relate procedures alike. -/
@@ -157,7 +209,9 @@ end congr
 private theorem progRel_cx {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') :
     ProgRel (cx Γ) (cx Γ') := by
   have he : Sem.eraseExpr (cx Γ) = Sem.eraseExpr Γ := by
-    funext e; unfold Sem.eraseExpr; rw [HeapExplicit.eraseMono_congr (Γ₁ := cx Γ) (Γ₂ := Γ) rfl rfl]
+    funext e
+    exact LocExpr.lower_congr (Γ := Γ) (Γ' := cx Γ) (HeapExplicit.eraseMono_congr rfl rfl)
+      (fun _ => rfl) e
   refine ⟨?_, consRel_congr he ▸ hc.cons, procRel_congr he ▸ hc.procs⟩
   simp only [cx, Program.ctx, hc.composites_eq, hc.globals_eq]
 

@@ -36,7 +36,7 @@ def md : MetaData Expression := #[]
 def ident (name : String) : CoreIdent := ⟨name, ()⟩
 
 /-- An `int`-annotated variable. -/
-def v (n : String) : Expression.Expr := .fvar default (ident n) (some .int)
+def v (n : String) : Expression.Expr := .read default (ident n) (some .int)
 
 /-- The assignment `x := e`, with metadata `m` (empty by default). -/
 def setS (x : String) (e : Expression.Expr) (m : MetaData Expression := md) : Statement :=

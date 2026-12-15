@@ -163,7 +163,7 @@ theorem TypedOverState.of_preservesWellTyped {Pre : LContext CoreLParams → Pro
 /-- **`insertLoopInvariantAsserts` keeps the program well typed over the state** from
     `Inv .totalized`. -/
 theorem insertLoopInvariantAsserts_typedOverState {s s' : Transform.CoreTransformState}
-    {p p' : Program} (hi : Inv Lambda.Factory.default .totalized s p)
+    {p p' : Program} (hi : Inv Lambda.FactoryG.default .totalized s p)
     (hr : insertLoopInvariantAssertsPipelinePhase.Runs s p s' p') : TypedOverState s' p' :=
   (TypedOverState.of_preservesWellTyped
     InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
@@ -171,7 +171,7 @@ theorem insertLoopInvariantAsserts_typedOverState {s s' : Transform.CoreTransfor
 
 /-- **`loopElim` keeps the program well typed over the state** from `Inv .totalized`. -/
 theorem loopElim_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .totalized s p)
+    (hi : Inv Lambda.FactoryG.default .totalized s p)
     (hr : loopElimPipelinePhase.Runs s p s' p') : TypedOverState s' p' :=
   (TypedOverState.of_preservesWellTyped LoopElim.loopElimPipelinePhase_preservesWellTyped
     (hi.typedOverState ⟨nofun, nofun, nofun⟩) hi.genWF (fun _ _ _ _ => trivial) hr).1
@@ -181,7 +181,7 @@ theorem loopElim_typedOverState {s s' : Transform.CoreTransformState} {p p' : Pr
     generates (`CheckedToLoopFree.typeNamesNotOpaque`); the context typing the program over the
     state registers no such name (`TypedOverState`). -/
 theorem genOpaqueTypeParams_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .loopFree s p)
+    (hi : Inv Lambda.FactoryG.default .loopFree s p)
     (hr : genOpaqueTypeParamsPipelinePhase.Runs s p s' p') : TypedOverState s' p' := by
   have ⟨hnc, htn⟩ : ProgramFact.noCalls.holds p ∧ TypeNamesNotOpaque p := by
     obtain ⟨-, -, -, -, -, -, hnc, -, -, -, hc, -⟩ := hi
@@ -194,7 +194,7 @@ theorem genOpaqueTypeParams_typedOverState {s s' : Transform.CoreTransformState}
 /-- **`monomorphizeFunctions` keeps the program well typed over the state** from
     `Inv .monomorphic`, which carries that no procedure and no lemma is polymorphic. -/
 theorem monomorphizeFunctions_typedOverState {s s' : Transform.CoreTransformState}
-    {p p' : Program} (hi : Inv Lambda.Factory.default .monomorphic s p)
+    {p p' : Program} (hi : Inv Lambda.FactoryG.default .monomorphic s p)
     (hr : monomorphizeFunctionsPipelinePhase.Runs s p s' p') : TypedOverState s' p' := by
   have hnc : ProgramFact.noCalls.holds p ∧ ProgramFact.noPolymorphicProcedures.holds p ∧
       ProgramFact.noPolymorphicLemmas.holds p := by

@@ -81,8 +81,8 @@ private def gFunc : LFunc CoreLParams :=
 private def factory : Lambda.Factory CoreLParams :=
   let parts : List (Except _ (Lambda.Factory CoreLParams)) :=
     [genBlockFactory (T := CoreLParams) [dtT], genBlockFactory (T := CoreLParams) [dtU],
-      genBlockFactory (T := CoreLParams) [dtRes], .ok (Lambda.Factory.ofArray monoFuncs),
-      .ok (Lambda.Factory.ofArray #[gFunc])]
+      genBlockFactory (T := CoreLParams) [dtRes], .ok (Lambda.FactoryG.ofArray monoFuncs),
+      .ok (Lambda.FactoryG.ofArray #[gFunc])]
   parts.foldl (init := Core.Factory) fun F p =>
     match p with
     | .ok f => match F.addFactory f with
@@ -97,7 +97,7 @@ private def env : Env Theories := Env.ofFactory factory [dtT, dtU, dtRes]
 
 /-! ## Building terms -/
 
-private def var (n : String) (ty : LMonoTy) : Expression.Expr := .fvar m ⟨n, ()⟩ (some ty)
+private def var (n : String) (ty : LMonoTy) : Expression.Expr := .read m ⟨n, ()⟩ (some ty)
 private def op (n : String) (ty : LMonoTy) : Expression.Expr := .op m ⟨n, ()⟩ (some ty)
 private def app1 (f a : Expression.Expr) : Expression.Expr := .app m f a
 private def app2 (f a b : Expression.Expr) : Expression.Expr := .app m (.app m f a) b
@@ -267,7 +267,7 @@ private def testerCopy (c : String) (ty : LMonoTy) (marked : Bool := true)
     attr := if marked then #[.monoCopyOf s!"T..is{c}"] else #[] }
 private def copySiblings (marked : Bool := true) (pfx : String := "$__mono") :
     Option (List String × Bool) :=
-  let F := Lambda.Factory.ofArray #[testerCopy "A" tTInt marked pfx,
+  let F := Lambda.FactoryG.ofArray #[testerCopy "A" tTInt marked pfx,
     testerCopy "B" tU marked pfx, testerCopy "C" tTInt marked pfx]
   ((DatatypeEnv.ofFactory F [dtT]).testers.get? s!"{pfx}#T..isA#int").map
     fun i => (i.siblings, i.complete)
@@ -277,7 +277,7 @@ private def copySiblings (marked : Bool := true) (pfx : String := "$__mono") :
 -- A function named like a copy but not marked as one is not a tester.
 #guard copySiblings (marked := false) == none
 -- Nor is one marked as the copy of another function.
-#guard ((DatatypeEnv.ofFactory (Lambda.Factory.ofArray
+#guard ((DatatypeEnv.ofFactory (Lambda.FactoryG.ofArray
     #[{ testerCopy "A" tTInt with attr := #[.monoCopyOf "T..isC"] }]) [dtT]).testers.get?
       "$__mono#T..isA#int").isNone
 
@@ -344,9 +344,9 @@ private def s2 := var "s2" tT
 -- A read and an update of different families are not related.
 #guard !proved (eq (sel "" (upd mono mk y v) y) v)
 -- A function named like a copy is read as one only when it is marked as one.
-#guard (MapEnv.ofFactory (Lambda.Factory.ofArray monoFuncs)).ops.get? "$__mono#select#int#int"
+#guard (MapEnv.ofFactory (Lambda.FactoryG.ofArray monoFuncs)).ops.get? "$__mono#select#int#int"
   == some .select
-#guard ((MapEnv.ofFactory (Lambda.Factory.ofArray (monoFuncs.map ({ · with attr := #[] })))).ops
+#guard ((MapEnv.ofFactory (Lambda.FactoryG.ofArray (monoFuncs.map ({ · with attr := #[] })))).ops
   |>.get? "$__mono#select#int#int").isNone
 -- Different literal keys, or different constructors.
 #guard proved (eq (sel "" (upd "" mk (int 1) v) (int 2)) (sel "" mk (int 2)))

@@ -405,7 +405,8 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       simp [hρ.1.2, SemanticStore.update, hne]
     exact ⟨_, _, StepProc.run_done (cortex_entryCfg_run (.trans _ htr₀ htr₂)),
       heapTraceRel_of_HTrace ((hall.append (HTrace.pre ht₀ ht₂)).append
-        (ensuresEvents_htrace_of hrun hins hfr.1.2 hσ₀ hc₂.1.rel.factory hc₂.1.rel.offHeap)),
+        (ensuresEvents_htrace_of hrun hins hfr.1.2 hσ₀ hc₂.1.rel.factory hc₂.1.rel.offHeap
+          (hc₂.1.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (heapIdent_eq ▸ hc₂.1.rel.heap))),
       fun _ h => ⟨_, rfl, (ProcConfig.done.inj h) ▸ hc₂.1.agree⟩⟩
 
 end -- public section

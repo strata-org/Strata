@@ -24,19 +24,19 @@ abbrev Params (M : Type) : LExprParams := ⟨M, Unit⟩
 
 /-- `opPair(x, y)` with `opPair : a → b → bool`, `x : a` and `y : b`, every node
 carrying metadata `m`. -/
-def opPairCall {M : Type} (m : M) (a b : LMonoTy) : LExpr (Params M).mono :=
+def opPairCall {M : Type} (m : M) (a b : LMonoTy) : LExprId (Params M).mono :=
   .app m (.app m (.op m ⟨"opPair", ()⟩ (some (.arrow a (.arrow b .bool))))
-    (.fvar m ⟨"x", ()⟩ (some a))) (.fvar m ⟨"y", ()⟩ (some b))
+    (.read m ⟨"x", ()⟩ (some a))) (.read m ⟨"y", ()⟩ (some b))
 
 /-- `opPair<a, b>(x : a, y : b) : bool`, without a body. -/
 def opPair {M : Type} : LFunc (Params M) :=
-  LFunc.mk (name := ⟨"opPair", ()⟩) (typeArgs := ["a", "b"])
+  LFuncG.mk (name := ⟨"opPair", ()⟩) (typeArgs := ["a", "b"])
     (inputs := [(⟨"x", ()⟩, .ftvar "a"), (⟨"y", ()⟩, .ftvar "b")]) (output := .bool)
 
 /-- The inline function `name<a, b>(x : a, y : b) : bool { opPair(x, y) }`. -/
 def wrapPair {M : Type} (m : M) (name : String := "wrapPair") (a : TyIdentifier := "a")
     (b : TyIdentifier := "b") : LFunc (Params M) :=
-  LFunc.mk (name := ⟨name, ()⟩) (typeArgs := [a, b])
+  LFuncG.mk (name := ⟨name, ()⟩) (typeArgs := [a, b])
     (inputs := [(⟨"x", ()⟩, .ftvar a), (⟨"y", ()⟩, .ftvar b)]) (output := .bool)
     (attr := #[.inline]) (body := some (opPairCall m (.ftvar a) (.ftvar b)))
 

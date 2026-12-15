@@ -221,7 +221,7 @@ Extract function calls from an expression. We ignore builtin functions
 -/
 def extractFunctionCallsFromExpr (expr : Expression.Expr) : List String :=
   match expr with
-  | .fvar _ _ _ => []
+  | .read _ _ _ => []
   | .bvar _ _ => []
   | .op _ fname _ =>
     let fname := CoreIdent.toPretty fname

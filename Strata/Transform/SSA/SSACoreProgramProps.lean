@@ -79,24 +79,30 @@ private theorem substFn_ops {O : List Expression.Ident}
   change ∀ o ∈ Lambda.LExpr.getOps (Lambda.LExpr.substFvarsBy e look),
     o ∈ Lambda.LExpr.getOps e ∨ o ∈ O
   induction e <;> intro o ho
-  case fvar m x ty =>
-    simp only [Lambda.LExpr.substFvarsBy] at ho
+  case read m x ty =>
+    rw [Lambda.LExpr.substFvarsBy_read_identifier] at ho
     split at ho
     · rename_i to hto
       -- the substituted expression keeps its operators under its new root location
       have hr : Lambda.LExpr.getOps (Lambda.LExpr.replaceMetadata1 m to) =
           Lambda.LExpr.getOps to := by
-        cases to <;> rfl
+        cases to <;> simp [Lambda.LExpr.replaceMetadata1]
       exact .inr (hl _ _ hto o (show o ∈ Lambda.LExpr.getOps to from hr ▸ ho))
     · exact .inl ho
-  case const | op | bvar => exact .inl ho
-  all_goals simp only [Lambda.LExpr.substFvarsBy, Lambda.LExpr.getOps, List.mem_append] at ho ⊢
+  case const | op | bvar =>
+    simp only [Lambda.LExpr.substFvarsBy_const, Lambda.LExpr.substFvarsBy_op,
+      Lambda.LExpr.substFvarsBy_bvar] at ho
+    exact .inl ho
+  all_goals simp only [Lambda.LExpr.substFvarsBy_abs, Lambda.LExpr.substFvarsBy_quant,
+    Lambda.LExpr.substFvarsBy_app, Lambda.LExpr.substFvarsBy_ite, Lambda.LExpr.substFvarsBy_eq,
+    Lambda.LExpr.getOps_abs, Lambda.LExpr.getOps_quant, Lambda.LExpr.getOps_app,
+    Lambda.LExpr.getOps_ite, Lambda.LExpr.getOps_eq, List.mem_append] at ho ⊢
   all_goals grind
 
 /-- A variable reference has no operator. -/
 private theorem var_ops (y : Expression.Ident) (ty : Option Expression.Ty) :
     HasOps.getOps (HasFvar.mkVar y ty) = [] := by
-  cases ty <;> rfl
+  cases ty <;> simp [HasOps.getOps, HasFvar.mkVar, HasFvar.mkFvar, HasFvar.mkTypedFvar]
 
 /-- The operators of the current values of `ρ` are in `O`. -/
 private def ValOps (O : List Expression.Ident)
@@ -110,7 +116,8 @@ private theorem foldE_ops {O : List Expression.Ident}
     (hρ : ValOps O ρ) (e : Expression.Expr) :
     ∀ o ∈ HasOps.getOps (foldE fac ρ e), o ∈ HasOps.getOps e ∨ o ∈ O := by
   have hite (c t f : Expression.Expr) : HasOps.getOps (WPOps.ite c t f) =
-      HasOps.getOps c ++ HasOps.getOps t ++ HasOps.getOps f := rfl
+      HasOps.getOps c ++ HasOps.getOps t ++ HasOps.getOps f := by
+    simp [HasOps.getOps, WPOps.ite]
   fun_induction foldE fac ρ e <;> intro o ho <;> (try rw [Core.WP.iteView?_getOps ‹_›])
   case case5 e _ =>
     simp only [evalM] at ho
@@ -118,13 +125,13 @@ private theorem foldE_ops {O : List Expression.Ident}
     | some r =>
       obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 hr
       simp only [hr, Option.getD] at ho
-      nomatch ho
+      simp [HasOps.getOps] at ho
     | none =>
       simp only [hr, Option.getD] at ho
       refine substFn_ops (look := fun x => ρ[x]?.map (substVal ρ e x)) (fun x v h => ?_) e o ho
       obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.1 h
       rcases w with _ | ⟨_, _, _ | _⟩ <;> simp only [substVal] <;> (try split) <;>
-        first | exact hρ x _ hw | exact nofun
+        first | exact hρ x _ hw | (intro o ho; simp [HasOps.getOps, HasFvar.mkVar, HasFvar.mkTypedFvar] at ho)
   all_goals grind
 
 /-- The operators of the value an assignment's output defines are operators of the assigned
@@ -134,8 +141,8 @@ private theorem assignOps {O : List Expression.Ident}
     (hρ : ValOps O ρ) {e e' : Expression.Expr} (he : e' = tt ∨ e' = ff ∨ e' = foldE fac ρ e) :
     ∀ o ∈ HasOps.getOps e', o ∈ HasOps.getOps e ∨ o ∈ O := by
   rcases he with rfl | rfl | rfl
-  · exact nofun
-  · exact nofun
+  · intro o ho; simp [HasOps.getOps, tt, HasBool.tt, Core.true, Lambda.LExpr.boolConst] at ho
+  · intro o ho; simp [HasOps.getOps, ff, HasBool.ff, Core.false, Lambda.LExpr.boolConst] at ho
   · exact foldE_ops ρ hρ e
 
 /-- The facts the gate needs of an SSA output `out` of the statement list `ss` from the counter

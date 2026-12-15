@@ -22,23 +22,24 @@ def lowerBody (p : UnorderedProgram) (b : Body) : Except String Body := do
   for (l, blk) in b.cfg.blocks do
     let mut cmds : List IRCmd := []
     for c in blk.cmds do
-      match c with
-      | .readField x _ f md =>
+      if let some (x, _, f, md) := c.fieldRead? then
         let t ← fieldMono p f
         cmds := cmds ++ [c, .cast x (mangle t) (mkFvar x.name) .assume md]
-      | .writeField o f v md =>
-        let tmp := fieldValueVar n
-        n := n + 1
-        tmps := tmps ++ [(tmp, ← fieldMono p f)]
-        cmds := cmds ++ [.cmd (.set (ident tmp) (.det v) md), .writeField o f (mkFvar tmp) md]
-      | .readElem x _ _ ty md =>
-        cmds := cmds ++ [c, .cast x (mangle (← elemMono ty)) (mkFvar x.name) .assume md]
-      | .writeElem a i v ty md =>
-        let tmp := fieldValueVar n
-        n := n + 1
-        tmps := tmps ++ [(tmp, ← elemMono ty)]
-        cmds := cmds ++ [.cmd (.set (ident tmp) (.det v) md), .writeElem a i (mkFvar tmp) ty md]
-      | c => cmds := cmds ++ [c]
+      else
+        match c with
+        | .writeField o f v md =>
+          let tmp := fieldValueVar n
+          n := n + 1
+          tmps := tmps ++ [(tmp, ← fieldMono p f)]
+          cmds := cmds ++ [.cmd (.set (.var (ident tmp)) (.det v) md), .writeField o f (mkFvar tmp) md]
+        | .readElem x _ _ ty md =>
+          cmds := cmds ++ [c, .cast x (mangle (← elemMono ty)) (mkFvar x.name) .assume md]
+        | .writeElem a i v ty md =>
+          let tmp := fieldValueVar n
+          n := n + 1
+          tmps := tmps ++ [(tmp, ← elemMono ty)]
+          cmds := cmds ++ [.cmd (.set (.var (ident tmp)) (.det v) md), .writeElem a i (mkFvar tmp) ty md]
+        | c => cmds := cmds ++ [c]
     let blk' : LBlock := { blk with cmds }
     blocks := blocks ++ [(l, blk')]
   if tmps.isEmpty then return { b with cfg := { b.cfg with blocks } }

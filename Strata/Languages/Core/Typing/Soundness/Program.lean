@@ -135,7 +135,7 @@ private theorem AmbientClear.type_syn_step {a : TypeAlias} {C : Expression.TyCon
 /-- An axiom or lemma step, resolved and unified at `bool` in a pushed substitution scope that is
     then popped, keeps the substitution clear. -/
 private theorem AmbientClear.prop_step {C : Expression.TyContext} {Env EnvR : Expression.TyEnv}
-    {e : Expression.Expr} {et : LExprT CoreLParams.mono} {S : SubstInfo}
+    {e : Expression.Expr} {et : Core.CoreExprT} {S : SubstInfo}
     (hres : SourceExpr.resolve C Env.pushEmptySubstScope e = .ok (et, EnvR))
     (hunify : Constraints.unify [(et.toLMonoTy, LMonoTy.bool)] EnvR.stateSubstInfo = .ok S)
     (h : AmbientClear Env) : AmbientClear (EnvR.updateSubst S).popSubstScope :=
@@ -962,7 +962,7 @@ private theorem Distinct.typeCheck_success
 /-- Successful shared-type unification gives every resolved expression in the group the same
     substituted monotype. -/
 private theorem Distinct.sharedTypeConstraints_sound
-    (ets : List (LExprT CoreLParams.mono)) (old new : SubstInfo)
+    (ets : List (Core.CoreExprT)) (old new : SubstInfo)
     (h : Constraints.unify (Distinct.sharedTypeConstraints ets) old = .ok new) :
     ∃ mty, ∀ et ∈ ets, LMonoTy.subst new.subst et.toLMonoTy = mty := by
   cases ets with
@@ -994,7 +994,7 @@ private theorem NoSkolemAmbient.of_prop {C : Expression.TyContext} {i : Identifi
     annotation type variable of the result is a type parameter. -/
 private structure TypeCheckPropFacts (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
     (typeArgs : List TyIdentifier) (e e' : Expression.Expr) (σ : RigidNames)
-    (et : LExprT CoreLParams.mono) : Prop where
+    (et : Core.CoreExprT) : Prop where
   /-- Every rigid constant carries the reserved prefix. -/
   prefixed : RigidNamesPrefixed σ
   /-- The rigid constants are distinct. -/
@@ -1045,7 +1045,7 @@ private theorem typeCheckProp_success (scope : Thunk (Std.HashSet String))
       = .ok (e', Env'))
     (hcov : typeArgs ≠ [] → ∀ n ∈ scopeTyNames C Env, n ∈ scope.get)
     (htn : typeArgs ≠ [] → ∀ n ∈ exprTyNames e, n ∈ tyNames ()) :
-    ∃ (σ : RigidNames) (et : LExprT CoreLParams.mono),
+    ∃ (σ : RigidNames) (et : Core.CoreExprT),
       TypeCheckPropFacts C Env Env' typeArgs e e' σ et := by
   unfold typeCheckProp at h
   simp only [bind, Except.bind] at h
@@ -1257,7 +1257,7 @@ private theorem Decl.propCheck?_kind_ne_proc {d : Decl} {C : Expression.TyContex
     the scope gives a well-formed, closed environment finding the same variables as the input. -/
 private theorem prop_resolve_facts
     (C : Expression.TyContext) (Env EnvA : Expression.TyEnv) (i : Identifiers Unit)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_closed : LExpr.checkContextTypesClosed (T := CoreLParams) Env)
     (hresolveWith : resolveWithType { C with idents := i } Env.pushEmptySubstScope e LMonoTy.bool
@@ -1432,7 +1432,7 @@ private theorem DeclHasType_checkedProp (P : Program)
     then popped, preserves the input loop invariant. -/
 private theorem TypeCheckLoopInvariant.prop_step {C D : Expression.TyContext}
     {Env EnvR : Expression.TyEnv} {i idents : Identifiers Unit} {l : List Expression.Ident}
-    {f : Expression.Ident → Strata.Message} {e : Expression.Expr} {et : LExprT CoreLParams.mono}
+    {f : Expression.Ident → Strata.Message} {e : Expression.Expr} {et : Core.CoreExprT}
     {S : SubstInfo} (hinv : TypeCheckLoopInvariant Q C Env i)
     (hidents : Identifiers.addListWithError i l f = .ok idents)
     (hresolve : SourceExpr.resolve D Env.pushEmptySubstScope e = .ok (et, EnvR))
@@ -1590,7 +1590,7 @@ private theorem Program.typeCheck.stepThen_distinct_inversion
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h : Program.typeCheck.stepThen program PS TS { C with idents := i } Env
           (Decl.distinct l es md) k = .ok res) :
-    ∃ (idents : Identifiers Unit) (ets : List (LExprT CoreLParams.mono))
+    ∃ (idents : Identifiers Unit) (ets : List (Core.CoreExprT))
       (EnvR : Expression.TyEnv) (S : SubstInfo) (sharedTy : LMonoTy),
       (∃ f, Identifiers.addListWithError i (Decl.distinct l es md).names f = .ok idents)
       ∧ (∀ e ∈ es, WrittenTyVarScope.unboundAnnotVar? false [] [] e = none)
@@ -1667,7 +1667,7 @@ private theorem Program.typeCheck.stepThen_distinct_inversion
 private theorem TypeCheckLoopInvariant.distinct_step [hQ : WalkFactoryClosed Q]
     {C : Expression.TyContext} {Env EnvR : Expression.TyEnv} {i idents : Identifiers Unit}
     {l : Expression.Ident} {es : List Expression.Expr} {md : MetaData Expression}
-    {ets : List (LExprT CoreLParams.mono)} (hinv : TypeCheckLoopInvariant Q C Env i)
+    {ets : List (Core.CoreExprT)} (hinv : TypeCheckLoopInvariant Q C Env i)
     (hidents : ∃ f, Identifiers.addListWithError i (Decl.distinct l es md).names f = .ok idents)
     (hsource : SourceExpr.resolves { C with idents := i }
       Env.pushEmptyContext.pushEmptySubstScope es = .ok (ets, EnvR))
@@ -2036,9 +2036,9 @@ private theorem factoryExtendedBy_stubContext
     (hstubs : stubs.map (·.name) = ref.map (·.name)) (hgs : gs.map (·.name) = ref.map (·.name))
     (hnodup : (ref.map (·.name.name)).Nodup) (hfresh : ∀ f ∈ ref, f.name.name ∉ C.functions)
     (hagree : ∀ f ∈ gs, ∃ e ∈ stubs, e.name = f.name ∧
-      agrees (LFunc.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)) e) :
+      agrees (LFuncG.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)) e) :
     FactoryExtendedBy agrees C (RecFuncBlock.stubContext C stubs)
-      (gs.map (fun f => LFunc.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output))) := by
+      (gs.map (fun f => LFuncG.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output))) := by
   have hext : FactoryExtendedBy (fun f e => e = f) C (RecFuncBlock.stubContext C stubs) stubs := by
     unfold RecFuncBlock.stubContext
     simpa using factoryExtendedBy_foldl_of_names C stubs id ref hstubs hnodup hfresh
@@ -2333,7 +2333,7 @@ private theorem recFuncBlock_declHasType
       (RecFuncBlock.fullContext C funcs')
       Env.context funcs renamed md
       (renamed.map
-        (fun f => LFunc.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)))
+        (fun f => LFuncG.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)))
       (renamed.map (·.toLFunc none))
       (RecFuncBlock.typeCheckIn_nonempty _ _ _ _ _ _ _ _ htc) hfresh
       hnoinline ?_ rfl rfl ?_ ?_ ?_ (RecFuncBlock.typeCheckIn_recursive _ _ _ _ _ _ _ _ htc)
@@ -2354,7 +2354,7 @@ private theorem recFuncBlock_declHasType
       have hag := Function.typeCheckIn_funcSigAgree _ _ _ g _ f' htcf
       rw [TEnv.pushEmptySubstScope_context_eq Env] at hag
       obtain ⟨hname, hta, hkeys, hins, hout⟩ := hag
-      have hstub : LFunc.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) ∈
+      have hstub : LFuncG.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) ∈
           (RecFuncBlock.signatureStubs funcs') := by
         exact (RecFuncBlock.mem_signatureStubs _ _).mpr ⟨f', hf', rfl⟩
       exact ⟨_, hstub, hname.symm, ⟨hname, hta, hkeys, hins, hout⟩,
@@ -2710,7 +2710,7 @@ private theorem typeCheckProp_annotAgree (C : Expression.TyContext) (Env Env' : 
     (i : Identifiers Unit) {σ : RigidNames}
     (hamb : ∀ (nm : String) (f : LFunc CoreLParams) (ty : LTy),
       C.functions[nm]? = some f → f.type = .ok ty → mapLTyTys (deskolemizeTy σ) ty = ty)
-    (hfresh : RigidNamesFresh C.knownTypes σ) (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (hfresh : RigidNamesFresh C.knownTypes σ) (e : Expression.Expr) (et : Core.CoreExprT)
     (hresolveWith : resolveWithType (addSkolemTypes { C with idents := i } σ)
       Env.pushEmptySubstScope e LMonoTy.bool = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
@@ -3054,7 +3054,7 @@ private theorem prop_declWellTyped_output
 /-- The shared-type constraints of a distinct group relate only registered types when every
     resolved member's type is registered. -/
 private theorem Distinct.sharedTypeConstraints_Known (ks : Lambda.KnownTypes)
-    (ets : List (LExprT CoreLParams.mono))
+    (ets : List (Core.CoreExprT))
     (h : ∀ et ∈ ets, LMonoTy.knownInstance et.toLMonoTy ks = true) :
     Constraints.Known (Distinct.sharedTypeConstraints ets) ks := by
   cases ets with
@@ -3314,11 +3314,11 @@ private theorem recFuncBlock_declWellTyped_output
   have hstubExt : FactoryExtendedBy (fun f g => g = f) C (RecFuncBlock.stubContext C
       (RecFuncBlock.signatureStubs funcs'))
       (funcs'.map fun f =>
-        LFunc.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)) := by
+        LFuncG.mk f.name f.typeArgs (inputs := f.inputs) (output := f.output)) := by
     refine factoryExtendedBy_stubContext C (RecFuncBlock.signatureStubs funcs') funcs' funcs
         hstubNames hnames hnodup hfresh ?_
     intro f' hf'
-    have hstub : LFunc.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) ∈
+    have hstub : LFuncG.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) ∈
         (RecFuncBlock.signatureStubs funcs') := by
       exact (RecFuncBlock.mem_signatureStubs _ _).mpr ⟨f', hf', rfl⟩
     exact ⟨_, hstub, rfl, rfl⟩

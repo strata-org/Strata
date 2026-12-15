@@ -6,6 +6,8 @@
 module
 
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
+public import Strata.DL.Lambda.LExprWF
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LExprTypedBeta
@@ -58,7 +60,7 @@ private theorem HList.get_append_insert {α : Type} {f : α → Type} {xs ys : L
 
 section Fuel
 
-variable {T : LExprParamsT}
+variable {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
   (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
   (keep : Bool)
 
@@ -67,7 +69,7 @@ variable {T : LExprParamsT}
     unused and constant redexes are kept (`keep`), and otherwise the contraction of the
     substitution of the contracted argument into the body of the contracted function. -/
 private theorem LExpr.betaReduceRedexesFuel_app (fuel : Nat) (m : T.base.Metadata)
-    (fn arg : LExpr T) :
+    (fn arg : LExpr T L) :
     LExpr.betaReduceRedexesFuel merge keep (fuel + 1) (.app m fn arg) =
       match LExpr.betaReduceRedexesFuel merge keep fuel fn with
       | .abs mAbs n ty body =>
@@ -87,7 +89,7 @@ private theorem LExpr.betaReduceRedexesFuel_app (fuel : Nat) (m : T.base.Metadat
 /-- The contraction of the redexes of an abstraction is the abstraction of the contraction of
     its body. -/
 private theorem LExpr.betaReduceRedexesFuel_abs (fuel : Nat) (m : T.base.Metadata) (n : String)
-    (ty : Option T.TypeType) (b : LExpr T) :
+    (ty : Option T.TypeType) (b : LExpr T L) :
     LExpr.betaReduceRedexesFuel merge keep (fuel + 1) (.abs m n ty b) =
       .abs m n ty (LExpr.betaReduceRedexesFuel merge keep fuel b) := by
   simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
@@ -96,7 +98,7 @@ private theorem LExpr.betaReduceRedexesFuel_abs (fuel : Nat) (m : T.base.Metadat
 /-- The contraction of the redexes of a quantifier is the quantifier of the contractions of its
     trigger and body. -/
 private theorem LExpr.betaReduceRedexesFuel_quant (fuel : Nat) (m : T.base.Metadata)
-    (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr b : LExpr T) :
+    (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr b : LExpr T L) :
     LExpr.betaReduceRedexesFuel merge keep (fuel + 1) (.quant m k n ty tr b) =
       .quant m k n ty (LExpr.betaReduceRedexesFuel merge keep fuel tr)
         (LExpr.betaReduceRedexesFuel merge keep fuel b) := by
@@ -107,7 +109,7 @@ private theorem LExpr.betaReduceRedexesFuel_quant (fuel : Nat) (m : T.base.Metad
 /-- The contraction of the redexes of a conditional is the conditional of the contractions of
     its parts. -/
 private theorem LExpr.betaReduceRedexesFuel_ite (fuel : Nat) (m : T.base.Metadata)
-    (c t f : LExpr T) :
+    (c t f : LExpr T L) :
     LExpr.betaReduceRedexesFuel merge keep (fuel + 1) (.ite m c t f) =
       .ite m (LExpr.betaReduceRedexesFuel merge keep fuel c)
         (LExpr.betaReduceRedexesFuel merge keep fuel t)
@@ -119,7 +121,7 @@ private theorem LExpr.betaReduceRedexesFuel_ite (fuel : Nat) (m : T.base.Metadat
 
 /-- The contraction of the redexes of an equality is the equality of the contractions of its
     sides. -/
-private theorem LExpr.betaReduceRedexesFuel_eq (fuel : Nat) (m : T.base.Metadata) (a b : LExpr T) :
+private theorem LExpr.betaReduceRedexesFuel_eq (fuel : Nat) (m : T.base.Metadata) (a b : LExpr T L) :
     LExpr.betaReduceRedexesFuel merge keep (fuel + 1) (.eq m a b) =
       .eq m (LExpr.betaReduceRedexesFuel merge keep fuel a)
         (LExpr.betaReduceRedexesFuel merge keep fuel b) := by
@@ -131,15 +133,22 @@ end Fuel
 
 variable (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal)
 
+/-- Equal expressions have equal denotations in any context of bound variables. -/
+private theorem denote_eqB {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e₁ e₂ : LExprM T}
+    {τ : LMonoTy} (he : e₁ = e₂) (h₁ : e₁.HasTypeA Δ τ) (h₂ : e₂.HasTypeA Δ τ) :
+    LExpr.denote tc op fv vt bv e₁ τ h₁ = LExpr.denote tc op fv vt bv e₂ τ h₂ := by
+  subst he
+  rfl
+
 /-- **Substituting for a bound variable keeps the denotation.**  When every `s m` has the type
     `aty` in the context `Δ` and denotes `val` there, replacing the bound variable of index
     `Δa.length` of an expression of the context `Δa ++ aty :: Δ` by `s m` (lifted past `Δa`)
     gives an expression whose denotation is that of the original one with `val` for that bound
     variable. -/
-private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExpr T.mono} {aty : LMonoTy}
+private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
     {Δ : List LMonoTy} (bvΔ : BVarVal tc vt Δ) {val : TyDenote tc vt aty}
     (ha : ∀ m, (s m).HasTypeA Δ aty)
-    (hval : ∀ m, LExpr.denote tc op fv vt bvΔ (s m) aty (ha m) = val) (e : LExpr T.mono) :
+    (hval : ∀ m, LExpr.denote tc op fv vt bvΔ (s m) aty (ha m) = val) (e : LExprM T) :
     ∀ {Δa : List LMonoTy} (bva : BVarVal tc vt Δa) {τ : LMonoTy}
       (he : e.HasTypeA (Δa ++ aty :: Δ) τ)
       (hr : (LExpr.betaReduceK Δa.length s e).HasTypeA (Δa ++ Δ) τ),
@@ -149,21 +158,28 @@ private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExpr T.mono} {
   | const m c =>
     intro Δa bva τ he hr
     cases HasTypeA.const_inv he
-    exact (Denotes_denote (Denotes.const _)).symm.trans (Denotes_denote (Denotes.const _))
+    have hr' : (LExpr.const m c : LExprM T).HasTypeA (Δa ++ Δ) c.ty := by simpa using hr
+    exact (denote_eqB tc op fv vt (bva.append bvΔ) (by simp) hr hr').trans
+      ((Denotes_denote (Denotes.const _)).symm.trans (Denotes_denote (Denotes.const _)))
   | op m o ty =>
     intro Δa bva τ he hr
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp)
     | some ty =>
       cases HasTypeA.op_inv he
-      exact (Denotes_denote (Denotes.op _)).symm.trans (Denotes_denote (Denotes.op _))
-  | fvar m x ty =>
+      have hr' : (LExpr.op m o (some τ) : LExprM T).HasTypeA (Δa ++ Δ) τ := by simpa using hr
+      exact (denote_eqB tc op fv vt (bva.append bvΔ) (by simp) hr hr').trans
+        ((Denotes_denote (Denotes.op _)).symm.trans (Denotes_denote (Denotes.op _)))
+  | read m x ty =>
     intro Δa bva τ he hr
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp)
     | some ty =>
       cases HasTypeA.fvar_inv he
-      exact (Denotes_denote (Denotes.fvar _)).symm.trans (Denotes_denote (Denotes.fvar _))
+      have hr' : (LExpr.read m x (some τ) : LExprM T).HasTypeA (Δa ++ Δ) τ := by
+        simpa [LocShape.mapChildren_identifier] using hr
+      exact (denote_eqB tc op fv vt (bva.append bvΔ) (by simp [LocShape.mapChildren_identifier]) hr hr').trans
+        ((Denotes_denote (Denotes.read_var _)).symm.trans (Denotes_denote (Denotes.read_var _)))
   | bvar m i =>
     intro Δa bva τ he hr
     have hi := HasTypeA.bvar_inv he
@@ -192,7 +208,7 @@ private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExpr T.mono} {
   | abs m n ty b ih =>
     intro Δa bva τ he hr
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp)
     | some aty' =>
       obtain ⟨rty, rfl, hb⟩ := HasTypeA.abs_inv he
       have hb' : (LExpr.betaReduceK (Δa.length + 1) s b).HasTypeA (aty' :: Δa ++ Δ) rty :=
@@ -204,7 +220,7 @@ private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExpr T.mono} {
   | quant m k n ty tr b ihtr ihb =>
     intro Δa bva τ he hr
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck he) (by simp)
     | some qty =>
       obtain ⟨_, rfl, htr, hb⟩ := HasTypeA.quant_inv he
       have hb' : (LExpr.betaReduceK (Δa.length + 1) s b).HasTypeA (qty :: Δa ++ Δ) .bool :=
@@ -242,7 +258,7 @@ private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExpr T.mono} {
 
 
 /-- Equal expressions have equal denotations. -/
-private theorem denote_eqE {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e₁ e₂ : LExpr T.mono}
+private theorem denote_eqE {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e₁ e₂ : LExprM T}
     {τ : LMonoTy} (he : e₁ = e₂) (h₁ : e₁.HasTypeA Δ τ) (h₂ : e₂.HasTypeA Δ τ) :
     LExpr.denote tc op fv vt bv e₁ τ h₁ = LExpr.denote tc op fv vt bv e₂ τ h₂ := by
   subst he
@@ -253,7 +269,7 @@ private theorem denote_eqE {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e₁ e�
 theorem denote_betaReduceRedexesFuel
     (merge : T.mono.base.Metadata → T.mono.base.Metadata → T.mono.base.Metadata →
       T.mono.base.Metadata) (keep : Bool) (fuel : Nat) :
-    ∀ {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) (e : LExpr T.mono) {τ : LMonoTy}
+    ∀ {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) (e : LExprM T) {τ : LMonoTy}
       (h : e.HasTypeA Δ τ) (h' : (LExpr.betaReduceRedexesFuel merge keep fuel e).HasTypeA Δ τ),
       LExpr.denote tc op fv vt bv (LExpr.betaReduceRedexesFuel merge keep fuel e) τ h' =
         LExpr.denote tc op fv vt bv e τ h := by
@@ -263,10 +279,10 @@ theorem denote_betaReduceRedexesFuel
     have hT := @LExpr.HasTypeA_betaReduceRedexesFuel T merge keep fuel
     intro Δ bv e τ h h'
     cases e with
-    | const | op | bvar | fvar => rfl
+    | const | op | bvar | read => rfl
     | abs m n ty b =>
       cases ty with
-      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
       | some aty =>
         obtain ⟨rty, rfl, hb⟩ := HasTypeA.abs_inv h
         rw [denote_eqE tc op fv vt bv (LExpr.betaReduceRedexesFuel_abs merge keep fuel m n _ b) h'
@@ -275,7 +291,7 @@ theorem denote_betaReduceRedexesFuel
         exact ih _ b hb (hT hb)
     | quant m k n ty tr b =>
       cases ty with
-      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
       | some qty =>
         obtain ⟨_, rfl, htr, hb⟩ := HasTypeA.quant_inv h
         rw [denote_eqE tc op fv vt bv
@@ -306,7 +322,7 @@ theorem denote_betaReduceRedexesFuel
       cases fn' with
       | abs mAbs n ty body =>
         cases ty with
-        | none => exact absurd (LExpr.HasTypeA_to_typeCheck hf') (by simp [LExpr.typeCheck])
+        | none => exact absurd (LExpr.HasTypeA_to_typeCheck hf') (by simp)
         | some aty' =>
           simp only at hk
           split at hk
@@ -328,14 +344,14 @@ theorem denote_betaReduceRedexesFuel
 
 /-- **The contraction that keeps the arguments keeps the denotation.** -/
 theorem denote_betaReduceRedexesPreservingArgs {Δ : List LMonoTy} (bv : BVarVal tc vt Δ)
-    (e : LExpr T.mono) {τ : LMonoTy} (h : e.HasTypeA Δ τ)
+    (e : LExprM T) {τ : LMonoTy} (h : e.HasTypeA Δ τ)
     (h' : (LExpr.betaReduceRedexesPreservingArgs e).HasTypeA Δ τ) :
     LExpr.denote tc op fv vt bv (LExpr.betaReduceRedexesPreservingArgs e) τ h' =
       LExpr.denote tc op fv vt bv e τ h :=
   denote_betaReduceRedexesFuel tc op fv vt _ true _ bv e h h'
 
 /-- Contracting the redexes, constant redexes kept, keeps the annotated typing. -/
-theorem HasTypeA_betaReduceRedexesPreservingArgs {Δ : List LMonoTy} {e : LExpr T.mono}
+theorem HasTypeA_betaReduceRedexesPreservingArgs {Δ : List LMonoTy} {e : LExprM T}
     {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
     (LExpr.betaReduceRedexesPreservingArgs e).HasTypeA Δ τ :=
   LExpr.HasTypeA_betaReduceRedexesFuel _ true _ h
@@ -347,50 +363,51 @@ section Annotate
 variable {T : LExprParams} (ann : Identifier T.IDMeta → Option LMonoTy)
 
 /-- Annotating the free variables keeps the root metadata. -/
-private theorem metadata_annotateFvars (e : LExpr T.mono) :
+private theorem metadata_annotateFvars (e : LExprM T) :
     (e.annotateFvars ann).metadata = e.metadata := by
-  cases e <;> rfl
+  cases e <;> simp [LExpr.metadata]
 
 /-- Annotating the free variables commutes with replacing the root metadata. -/
-private theorem annotateFvars_replaceMetadata1 (r : T.mono.base.Metadata) (e : LExpr T.mono) :
+private theorem annotateFvars_replaceMetadata1 (r : T.mono.base.Metadata) (e : LExprM T) :
     (LExpr.replaceMetadata1 r e).annotateFvars ann =
       LExpr.replaceMetadata1 r (e.annotateFvars ann) := by
-  cases e <;> rfl
+  cases e <;> simp [LExpr.replaceMetadata1]
 
 /-- Annotating the free variables commutes with lifting the bound variables. -/
 private theorem annotateFvars_liftBVars (n : Nat) :
-    ∀ (e : LExpr T.mono) (c : Nat),
+    ∀ (e : LExprM T) (c : Nat),
       (LExpr.liftBVars n e c).annotateFvars ann = LExpr.liftBVars n (e.annotateFvars ann) c := by
   intro e
-  induction e <;> intro c <;> simp_all [LExpr.liftBVars, LExpr.annotateFvars] <;> split <;> rfl
+  induction e <;> intro c <;> simp_all [LExpr.liftBVars] <;> split <;> simp
 
 /-- Annotating the free variables commutes with substituting for a bound variable. -/
-private theorem annotateFvars_betaReduceK (s : T.mono.base.Metadata → LExpr T.mono) :
-    ∀ (e : LExpr T.mono) (k : Nat),
+private theorem annotateFvars_betaReduceK (s : T.mono.base.Metadata → LExprM T) :
+    ∀ (e : LExprM T) (k : Nat),
       (LExpr.betaReduceK k s e).annotateFvars ann =
         LExpr.betaReduceK k (fun m => (s m).annotateFvars ann) (e.annotateFvars ann) := by
   intro e
   induction e with
   | bvar m i =>
     intro k
-    simp only [LExpr.betaReduceK, LExpr.annotateFvars]
+    simp only [LExpr.betaReduceK_bvar, LExpr.annotateFvars_bvar]
     split
     · exact annotateFvars_liftBVars ann k _ 0
-    · split <;> rfl
-  | _ => intro k; simp_all [LExpr.betaReduceK, LExpr.annotateFvars]
+    · split <;> simp
+  | _ => intro k; simp_all
 
 /-- **Annotating the free variables commutes with contracting the redexes**, at any fuel. -/
 private theorem annotateFvars_betaReduceRedexesFuel
     (merge : T.mono.base.Metadata → T.mono.base.Metadata → T.mono.base.Metadata →
       T.mono.base.Metadata) (fuel : Nat) :
-    ∀ e : LExpr T.mono, (LExpr.betaReduceRedexesFuel merge false fuel e).annotateFvars ann =
+    ∀ e : LExprM T, (LExpr.betaReduceRedexesFuel merge false fuel e).annotateFvars ann =
       LExpr.betaReduceRedexesFuel merge false fuel (e.annotateFvars ann) := by
   induction fuel with
   | zero => intro e; rfl
   | succ fuel ih =>
     intro e
     cases e with
-    | const | op | bvar | fvar => rfl
+    | const | op | bvar | read =>
+      simp [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
     | abs m n ty b =>
       simp only [LExpr.annotateFvars, LExpr.betaReduceRedexesFuel_abs, ih]
     | quant m k n ty tr b =>
@@ -415,7 +432,7 @@ end Annotate
 theorem LExpr.denoteEval_betaReduceRedexesFuel [DecidableEq T.IDMeta] {M : ModeledFactory T}
     {σ : ValStore T}
     (merge : T.mono.base.Metadata → T.mono.base.Metadata → T.mono.base.Metadata →
-      T.mono.base.Metadata) (fuel : Nat) {e : LExpr T.mono} {v : SemValue}
+      T.mono.base.Metadata) (fuel : Nat) {e : LExprM T} {v : SemValue}
     (hv : e.denoteEval M σ = some v)
     (hvars : LExpr.LExpr.getVars (LExpr.betaReduceRedexesFuel merge false fuel e) ⊆
       LExpr.LExpr.getVars e) :
@@ -426,6 +443,7 @@ theorem LExpr.denoteEval_betaReduceRedexesFuel [DecidableEq T.IDMeta] {M : Model
     hann ▸ LExpr.HasTypeA_betaReduceRedexesFuel merge false fuel hT
   refine LExpr.denoteEval_eq_some_iff.mpr ⟨fun x hx => hd x (hvars hx), τ, hT', hg, ?_⟩
   unfold LExpr.denoteEvalResult
+  try simp only [LocState.ann_valStore, LocState.valuation_valStore]
   congr 1
   letI := M.model.allInhabited
   exact ((denote_eqE _ _ _ _ _ hann hT'
@@ -437,7 +455,7 @@ theorem LExpr.denoteEval_betaReduceRedexesFuel [DecidableEq T.IDMeta] {M : Model
 theorem LExpr.denoteEval_betaReduceRedexesWith [DecidableEq T.IDMeta] {M : ModeledFactory T}
     {σ : ValStore T}
     (merge : T.mono.base.Metadata → T.mono.base.Metadata → T.mono.base.Metadata →
-      T.mono.base.Metadata) {e : LExpr T.mono} {v : SemValue}
+      T.mono.base.Metadata) {e : LExprM T} {v : SemValue}
     (hv : e.denoteEval M σ = some v) :
     (LExpr.betaReduceRedexesWith merge e).denoteEval M σ = some v :=
   LExpr.denoteEval_betaReduceRedexesFuel merge _ hv (getVars_betaReduceRedexesWith_subset merge e)

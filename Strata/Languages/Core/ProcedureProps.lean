@@ -1348,7 +1348,9 @@ theorem Transform.typedInputArgExpr_fvars {a : CallArg Expression} {ty : Lambda.
       HasFvars.getFvars (P := Expression) e = HasFvars.getFvars (P := Expression) ge := by
   cases a with
   | inArg e' => cases h; exact ⟨_, rfl, rfl⟩
-  | inoutArg x => cases h; exact ⟨_, rfl, rfl⟩
+  | inoutArg x =>
+    cases h
+    exact ⟨_, rfl, by simp [HasFvars.getFvars, HasFvar.mkFvar, createFvar]⟩
   | outArg => cases h
 
 /-- **The input formals in the callee's entry frame.**  The input formal `x` at position `i`, of

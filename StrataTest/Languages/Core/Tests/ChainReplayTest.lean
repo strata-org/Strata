@@ -21,6 +21,8 @@ the final re-validation rejects. -/
 
 meta section
 
+set_option synthInstance.maxSize 512
+
 namespace ChainReplayTest
 
 local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
@@ -141,7 +143,7 @@ private def calleeProc : Procedure := {
               outputs := [(id "r", (.int : Lambda.LMonoTy))] }
   spec := { preconditions := [], postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 private def piCallee : String → Option Procedure :=
   fun n => if n == "callee" then some calleeProc else none

@@ -127,7 +127,7 @@ private def checkClient (client : Program) (moreFns : Lambda.Factory CoreLParams
     grammar admits — the spellings remain grammar tokens, so declarations quote
     them (`|Ref.null|`) and calls keep the API arities. A program that never mentions
     the vocabulary passes through unchanged. -/
-def elaborate (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+def elaborate (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Strata.Message Program := do
   if isConcreteProgram p then return p
   -- Check every name a declaration introduces, datatype constructors and the
@@ -142,7 +142,7 @@ def elaborate (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Fact
 
 /-- Recover public field syntax for the optional representation pass. Authenticate both
     generated segments and their original lexical positions before removing declarations. -/
-def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except String (Option Program) := do
   if !isConcreteProgram p then return none
   let info := HeapInfo.ofDecls p.decls
@@ -177,9 +177,9 @@ private def allocatorHasExactPostconditions : Bool := Id.run do
   let .proc q _ := normDecl (.proc q #[]) | return false
   let .structured [.cmd (.cmd (.set r .nondet _)), .cmd (.cmd (.assume _ guard _)),
       .cmd (.cmd (.set h (.det mark) _))] false := q.body | return false
-  let oldHeap := LExpr.fvar valueLoc (CoreIdent.mkOld h.name) none
+  let oldHeap := LExpr.read valueLoc (CoreIdent.mkOld h.name) none
   let atEntry (e : Expr) := e.substFvars [(h, oldHeap)]
-  let v (id : CoreIdent) := LExpr.fvar valueLoc id none
+  let v (id : CoreIdent) := LExpr.read valueLoc id none
   return q.header.typeArgs.isEmpty && q.header.lemmas.isEmpty &&
     q.header.inputs == [(h, heapTy), ("t", tagTy)] &&
     q.header.outputs == [(h, heapTy), (r, refTy)] &&

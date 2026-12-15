@@ -175,32 +175,32 @@ private abbrev Γk : VarTyping Core.Expression := Γ.extend [(kId, intLTy)]
 /-- `Core.Factory` resolves `Int.Add` at its annotation with the empty substitution. -/
 private theorem intAddOp_consistent : Lambda.OpsConsistent Core.Factory Core.intAddOp :=
   .op_in (tySubst := Lambda.Subst.empty) Core.coreFactory_intAdd
-    (by simp [Lambda.LFunc.opTypeSubst, Lambda.intAddFunc, Lambda.binaryOp])
+    (by simp [Lambda.LFuncG.opTypeSubst, Lambda.intAddFunc, Lambda.binaryOp])
     (by simp [Lambda.intAddFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
 /-- `Core.Factory` resolves `Int.Lt` at its annotation with the empty substitution. -/
 private theorem intLtOp_consistent : Lambda.OpsConsistent Core.Factory Core.intLtOp :=
   .op_in (tySubst := Lambda.Subst.empty) Core.coreFactory_intLt
-    (by simp [Lambda.LFunc.opTypeSubst, Lambda.intLtFunc, Lambda.binaryOp])
+    (by simp [Lambda.LFuncG.opTypeSubst, Lambda.intLtFunc, Lambda.binaryOp])
     (by simp [Lambda.intLtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
 /-- `int.add(1, 2)` is a well-typed `int` under `Γ`. -/
 private theorem k_ok : Core.Simplify.ExprOK Core.Factory Γ (addE (cI 1) (cI 2)) intLTy :=
-  ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+  ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
     .app (.app intAddOp_consistent (.const rfl)) (.const rfl), by native_decide⟩
 
 /-- **The body of `Test` meets the precondition of the Simplify theorem.** -/
 private theorem test_wf : Core.Simplify.BodyWF Core.Factory Γ testBody := by
   refine ⟨⟨by native_decide, by native_decide⟩, ?_⟩
   have hd : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (cI 1)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) (.const rfl), by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) (.const rfl), by native_decide⟩
   have hm : Core.Simplify.ExprOK Core.Factory (Γk.extend [(dId, intLTy)])
       (addE (v dId) (v kId)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) .read, by native_decide⟩
   simp only [Core.Simplify.Block.exprsOKIn, Core.Simplify.Stmt.exprsOKIn,
     Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, CmdExt.typedDefinedVars,
     Cmd.typedDefinedVars, and_true]
@@ -211,14 +211,14 @@ private theorem testIte_wf : Core.Simplify.BodyWF Core.Factory Γ testIteBody :=
   refine ⟨⟨by native_decide, by native_decide⟩, ?_⟩
   have hg : Core.Simplify.ExprOK Core.Factory Γk (ltE (cI 0) (v kId))
       (HasBool.boolTy (P := Core.Expression)) :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intLtOp_consistent (.const rfl)) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intLtOp_consistent (.const rfl)) .read, by native_decide⟩
   have ht : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (v kId)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) .read, by native_decide⟩
   have he : Core.Simplify.ExprOK Core.Factory Γk (v aId) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .read, by native_decide⟩
   simp only [Core.Simplify.Block.exprsOKIn, Core.Simplify.Stmt.exprsOKIn,
     Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, CmdExt.typedDefinedVars,
     Cmd.typedDefinedVars, and_true]

@@ -215,7 +215,7 @@ theorem outputParams_eq (h : Procedure.Header) :
 
 /-- A Core variable expression is the free variable of its identifier. -/
 theorem mkFvar_eq (x : Expression.Ident) :
-    HasFvar.mkFvar (P := Expression) x = .fvar coreLoc x none := rfl
+    HasFvar.mkFvar (P := Expression) x = .read coreLoc x none := rfl
 
 /-- The free variables of a Core expression are its variables. -/
 theorem getFvars_eq (e : Expression.Expr) :

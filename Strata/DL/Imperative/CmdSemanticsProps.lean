@@ -720,21 +720,84 @@ theorem EvalCmdE.init_storeFresh {Γ Γ' : VarTyping P} {x : P.Ident} {ty : P.Ty
   rw [hother y (Ne.symm hyx)]
   exact hs y hΓy
 
+/-- A `set` emits no events. -/
+theorem EvalCmdE.set_evs_nil {loc : P.Location} {rhs : ExprOrNondet P}
+    (h : EvalCmdE P F σ (.set loc rhs md) σ' evs) : evs = [] := by
+  generalize hc : Cmd.set loc rhs md = c at h
+  cases h <;> first | rfl | cases hc
+
 /-- A deterministic `set x := e` step evaluates `e` to a value `v` of the type stored at `x`,
 writes `v` to `x`, keeps every other variable and emits no event. -/
 theorem EvalCmdE.set_det_inv {x : P.Ident} {e : P.Expr}
-    (h : EvalCmdE P F σ (.set x (.det e) md) σ' evs) :
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) (.det e) md) σ' evs) :
     ∃ v, P.eval F σ e = some v ∧ HasVal.valueOfStoredTy (P := P) F σ x v ∧ σ' x = some v ∧
-      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] :=
-  match h with | .eval_set hev (.update _ h1 hfr) hty _ => ⟨_, hev, hty, h1, hfr, rfl⟩
+      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) (ExprOrNondet.det e) md = c at h
+  cases h with
+  | eval_set hev hup hty _ =>
+    simp only [Cmd.set.injEq, ExprOrNondet.det.injEq] at hc
+    obtain ⟨hl, rfl, rfl⟩ := hc
+    obtain rfl := Option.some.inj (by simpa [P.toIdent?_ofIdent] using congrArg P.toIdent? hl)
+    cases hup with | update _ h1 hfr => exact ⟨_, hev, hty, h1, hfr, rfl⟩
+  | _ => simp at hc
 
 /-- A nondeterministic `set x` step writes to `x` some value `v` of the type stored there,
 keeps every other variable and emits no event. -/
 theorem EvalCmdE.set_nondet_inv {x : P.Ident}
-    (h : EvalCmdE P F σ (.set x .nondet md) σ' evs) :
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) .nondet md) σ' evs) :
     ∃ v, HasVal.valueOfStoredTy (P := P) F σ x v ∧ σ' x = some v ∧
-      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] :=
-  match h with | .eval_set_nondet (.update _ h1 hfr) hty _ => ⟨_, hty, h1, hfr, rfl⟩
+      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at h
+  cases h with
+  | eval_set_nondet hup hty _ =>
+    simp only [Cmd.set.injEq] at hc
+    obtain ⟨hl, -, rfl⟩ := hc
+    obtain rfl := Option.some.inj (by simpa [P.toIdent?_ofIdent] using congrArg P.toIdent? hl)
+    cases hup with | update _ h1 hfr => exact ⟨_, hty, h1, hfr, rfl⟩
+  | _ => simp at hc
+
+/-- A nondeterministic `set x` step is an update of `x`, with the stored-type and evaluator
+premises of the rule. -/
+theorem EvalCmdE.set_nondet_upd {x : P.Ident}
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) .nondet md) σ' evs) :
+    ∃ v, UpdateState P σ x v σ' ∧ HasVal.valueOfStoredTy (P := P) F σ x v ∧
+      WellFormedSemanticEvalVar (P := P) F ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at h
+  cases h with
+  | eval_set_nondet hup hty hvar =>
+    simp only [Cmd.set.injEq] at hc
+    obtain ⟨hl, -, rfl⟩ := hc
+    obtain rfl := P.ofIdent_inj hl
+    exact ⟨_, hup, hty, hvar, rfl⟩
+  | _ => simp at hc
+
+/-- A deterministic `set` to a location that is not a variable evaluates the right-hand side and
+writes the value with the state's `Write`. -/
+theorem EvalCmdLocStateE.set_loc_inv {P : PureExpr} [HasFvar P] [HasBool P] {S : Type _}
+    {store : S → SemanticStore P} {eval : P.Factory → S → P.Expr → Option P.Val}
+    {Init Update : S → P.Ident → P.Val → S → Prop}
+    {Write : P.Factory → S → P.Location → P.Val → S → Prop} {f : P.Factory} {σ σ' : S}
+    {loc : P.Location} {e : P.Expr} {md : MetaData P} {evs : Trace P}
+    (hn : P.toIdent? loc = none)
+    (h : EvalCmdLocStateE P store eval Init Update Write f σ (.set loc (.det e) md) σ' evs) :
+    ∃ v, eval f σ e = some v ∧ Write f σ loc v σ' ∧ evs = [] := by
+  generalize hc : Cmd.set loc (ExprOrNondet.det e) md = c at h
+  cases h with
+  | base hb =>
+    subst hc
+    exact (EvalCmdStateE.not_set_loc hn hb).elim
+  | eval_set_loc _ he hw _ =>
+    simp only [Cmd.set.injEq, ExprOrNondet.det.injEq] at hc
+    obtain ⟨rfl, rfl, -⟩ := hc
+    exact ⟨_, he, hw, rfl⟩
+  | eval_set_loc_nondet _ _ _ => simp at hc
+
+/-- A `set` of `x` leaves every other variable unchanged. -/
+theorem EvalCmdE.set_frame {x : P.Ident} {rhs : ExprOrNondet P}
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) rhs md) σ' evs) : ∀ y, x ≠ y → σ' y = σ y := by
+  cases rhs with
+  | det e => exact (EvalCmdE.set_det_inv h).choose_spec.2.2.2.1
+  | nondet => exact (EvalCmdE.set_nondet_inv h).choose_spec.2.2.1
 
 /-- An `assume` step keeps the store and emits its assumption event. -/
 theorem EvalCmdE.assume_inv {l : String} {e : P.Expr}
@@ -1895,7 +1958,7 @@ theorem EvalCmdE.set_progress [HasTyping P] [LawfulHasTyping P] {f : P.Factory} 
     (hx : Γ x = some ty) (he : HasTyping.HasType f Γ e ty) (hσ : StoreHasTyping f σ Γ)
     (hvar : WellFormedSemanticEvalVar (P := P) f) :
     ∃ v, P.eval f σ e = some v ∧ HasVal.valueOfTy f v ty ∧
-      EvalCmdE P f σ (.set x (.det e) md) (σ.update x v) [] := by
+      EvalCmdE P f σ (.set (P.ofIdent x) (.det e) md) (σ.update x v) [] := by
   obtain ⟨v, hv, hty⟩ := LawfulHasTyping.eval_of_hasType f Γ σ e ty he hσ
   obtain ⟨prev, hprev, hprev_ty⟩ := hσ x ty hx
   refine ⟨v, hv, hty, .eval_set hv ?_ ⟨prev, ty, hprev, hprev_ty, hty⟩ hvar⟩

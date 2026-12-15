@@ -7,6 +7,9 @@ module
 
 import Strata.Languages.Cortex.SafeRefsProps
 import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import Strata.Languages.Cortex.SemanticsProps
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
 import all Strata.DL.Lambda.LTy
 import all Strata.DL.Lambda.Identifiers
 import all Strata.Languages.Cortex.Module
@@ -48,7 +51,7 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handle
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hσ₀ : StoreSafe s.env.factory s.heap σ₀)
     (hun : n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
-      Core.Expression.eval s.env.factory σ₀ (eraseExpr Γ pre.cond) ≠
+      Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory))
     (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v))
     (hnd : lhs.Nodup)
@@ -56,7 +59,7 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handle
     (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
     (hh : blk.handlerFor? Γ ty = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
-      (requiresEvents Γ p md s.env.factory σ₀ ++
+      (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
       (.atBlock cfg h.target
         ⟨{ s.env with store := σG.update h.binder v }, sE.heap, none⟩) :=
@@ -95,27 +98,88 @@ example {Γ lhs r rs md s v s' evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m"
       (stateCheckEvents Γ (callPreChecks Γ (implName "A" "m") (r :: rs) md) s ++ evs) :=
   .virtualCall hr hty (hd ▸ hc)
 
-/-- In a lawful heap model, a field write followed by a read of the same field of the
-same object, into a variable of the field's type, reads the written value. -/
-example {Γ s x obj rhs f md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
-    (hd : (f, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
-    (hv : IsOfTy s.env.factory v compositeTy)
-    (hw : EvalIRCmd Γ s (.writeField obj f rhs md₁) ⟨s.env, h', s.exn⟩ [])
-    (hobj : ceval Γ s.env.factory s.env.store obj = some v)
-    (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
-    (hfd : Γ.findField? f = some d)
-    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", v)]
-      (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
-    (hx : UpdateState Core.Expression s.env.store x w σ') :
-    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readField x obj f md₂) ⟨{ s.env with store := σ' }, h', s.exn⟩
-      (readEvents Γ s.env.factory s.env.store h' obj f d md₂) := by
-  cases hw with
-  | writeField hobj' _ hrhs' _ hfd' hty hwr =>
-    cases hobj.symm.trans hobj'
-    cases hrhs.symm.trans hrhs'
-    cases hfd.symm.trans hfd'
-    exact .readField hobj halloc hfd (hm.readWriteSame f d hd _ _ _ _ hheap hv hty hwr) hxty hx
+/-- In a lawful heap model, after a field write the read `x := obj.f` of the same field of the
+same object steps by `baseHeap`, running its erasure in the view of the state, and binds `x` to the
+written value. -/
+example {Γ s s' x obj rhs f md₁ md₂ m ty v w d} (hm : HeapApiModel Γ s.env.factory)
+    (hheap : IsOfTy s.env.factory s.heap heapTy) (hv : IsOfTy s.env.factory v compositeTy)
+    (hw : EvalIRCmd Γ s (.writeField obj f rhs md₁) s' [])
+    (hobj : ceval Γ s.env.factory s.view obj = some v)
+    (hobj' : ceval Γ s.env.factory s'.view obj = some v)
+    (hrhs : ceval Γ s.env.factory s.view rhs = some w)
+    (hfd : Γ.findField? f = some d) (hx : x ≠ heapIdent) (hh : s.env.store heapIdent = none)
+    (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s'.view x w) :
+    EvalIRCmd Γ s' (.cmd (.set (.var x) (.det (.read m (.field obj f) ty)) md₂))
+      { s' with env := { s'.env with store := s'.env.store.update x w } } [] := by
+  obtain ⟨_, _, _, h', hobj₀, -, hrhs₀, hsw, hfd₀, hty, hwr, -, rfl, -⟩ :=
+    EvalIRCmd.writeField_inv hw
+  cases hobj.symm.trans hobj₀
+  cases hrhs.symm.trans hrhs₀
+  cases hfd.symm.trans hfd₀
+  have hr := hm.readWriteSame f d (findField?_mem hfd) _ _ _ _ hheap hv hty hwr
+  obtain ⟨old, ty', hold, hto, htv⟩ := hxty
+  have hu : CState.unview { s with heap := h' } ((CState.view { s with heap := h' }).update x w) =
+      s.env.store.update x w := by
+    funext z
+    by_cases hz : z = heapIdent
+    · subst hz; simp [CState.unview, SemanticStore.update, Ne.symm hx]
+    · simp [CState.unview, CState.view, SemanticStore.update, hz]
+  rw [← hu]
+  refine .baseHeap rfl hh ?_ (fun z u hz hne => ?_) (NoLocWrite.setVar _ _ _) ?_
+  · simp only [eraseCmd, eraseRhs, eraseExpr, LocExpr.lower, Location.lower, hfd]
+    refine EvalCmdE.eval_set ?_ (UpdateState.of_update hold) ⟨old, ty', hold, hto, htv⟩
+      (Core.coreEvaluator_WellFormedSemanticEvalVar _)
+    rw [← hr]
+    let look : Core.Expression.Ident → Option CExpr := fun z =>
+      if z = ⟨"$h", ()⟩ then some (.read Core.coreLoc heapIdent none)
+      else if z = ⟨"$o", ()⟩ then some (LocExpr.lower Γ obj) else none
+    have hs := Lambda.LExpr.denoteEval_substFvarsBy_of_denoteEval (M := s.env.factory)
+      (σ := bindStore [("$h", h'), ("$o", v)]) (σ' := CState.view { s with heap := h' }) look
+      (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst f (fieldMonoTy Γ d)))
+      ?_ ?_
+    · refine (Lambda.LExpr.denoteEval_eqModuloMeta (T := Core.CoreLParams)
+        (Lambda.LExpr.eqModuloMeta_iff (T := Core.CoreLParams) |>.2 ?_)).trans hs
+      have he : ∀ e : CExpr, (Lambda.LExpr.replaceMetadata1 Core.coreLoc e).eraseMetadata =
+          e.eraseMetadata := by
+        intro e
+        cases e <;> simp [Lambda.LExpr.replaceMetadata1, Lambda.LExpr.eraseMetadata,
+          Lambda.LExpr.replaceMetadata]
+      simp only [Lambda.LExpr.eraseMetadata] at he ⊢
+      simp [readT, apiCall, Lambda.LExpr.mkApp, apiVar, fieldConst, look,
+        Lambda.LExpr.replaceMetadata, he]
+    · intro z _ r hz hl
+      simp only [readT, apiCall, Lambda.LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        fieldConst, Lambda.LExpr.freeVars_app, Lambda.LExpr.freeVars_op,
+        Lambda.LExpr.freeVars_read, Lambda.LocShape.toVar?_identifier, Option.toList_some,
+        List.map_cons, List.map_nil, Lambda.LExpr.freeVars, Lambda.LocShape.children_identifier,
+        List.attach_nil, List.flatMap_nil, List.append_nil, List.append_assoc, List.nil_append,
+        List.cons_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hz
+      rcases hz with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · simp only [look, ↓reduceIte, Option.some.injEq] at hl
+        subst hl
+        simp only [bindStore, List.lookup]
+        exact ⟨rfl, Lambda.LExpr.denoteEval_fvar (by simp [CState.view])
+          (Lambda.LExpr.denoteEval_tc hwr)⟩
+      · simp only [Lambda.Identifier.mk.injEq, String.reduceEq, and_true, ↓reduceIte,
+          Option.some.injEq, look] at hl
+        subst hl
+        simp only [bindStore, List.lookup]
+        exact ⟨rfl, hobj'⟩
+    · intro z _ hz hl
+      simp only [readT, apiCall, Lambda.LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        fieldConst, Lambda.LExpr.freeVars_app, Lambda.LExpr.freeVars_op,
+        Lambda.LExpr.freeVars_read, Lambda.LocShape.toVar?_identifier, Option.toList_some,
+        List.map_cons, List.map_nil, Lambda.LExpr.freeVars, Lambda.LocShape.children_identifier,
+        List.attach_nil, List.flatMap_nil, List.append_nil, List.append_assoc, List.nil_append,
+        List.cons_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hz
+      rcases hz with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp [look] at hl
+  · by_cases hzy : z = x
+    · subst hzy
+      simp only [SemanticStore.update, ↓reduceIte, Option.some.injEq] at hz
+      exact hz ▸ hsw.mono (allocGrows_write hm hfd hheap hv hty hwr)
+    · simp only [SemanticStore.update, hzy, ↓reduceIte] at hz
+      exact absurd hz hne
+  · simp [eraseCmd, Cmd.readsHeap]
 
 /-! ## An input that is also an output -/
 
@@ -218,7 +282,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     EvalIRCmd int32Ctx s (.cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md))
       ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_initState hσ (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩
-    (by decide) (by decide) (by decide))) rfl
+    (by decide) (by decide) (by decide))) (fun _ _ _ h => nomatch h) rfl
   exact .eval_init Lambda.LExpr.denoteEval_intConst hσ ⟨rfl, by rw [int32_erase]; rfl⟩ hvar
 
 /-- `i := 1` steps on a variable `i` that holds an `int`. -/
@@ -226,10 +290,11 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     (hi : s.env.store iId = some (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 0))
     (hσ : UpdateState Core.Expression s.env.store iId
       (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 1) σ') :
-    EvalIRCmd int32Ctx s (.cmd (.set iId (.det (.intConst Core.coreLoc 1)) md))
+    EvalIRCmd int32Ctx s (.cmd (.set (.var iId) (.det (.intConst Core.coreLoc 1)) md))
       ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_updateState hσ
-    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide))) rfl
+    (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)))
+    (NoLocWrite.setVar _ _ _) rfl
   exact .eval_set Lambda.LExpr.denoteEval_intConst hσ ⟨_, intTy, hi, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩ hvar
 
 /-- The block `init i : int32 := 0` runs its declaration followed by the check of the

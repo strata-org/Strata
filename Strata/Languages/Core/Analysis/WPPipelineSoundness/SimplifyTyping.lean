@@ -54,7 +54,7 @@ private theorem opsConsistent_of_getElem?_eq {F G : Lambda.Factory CoreLParams}
     (h : ∀ n : String, G[n]? = F[n]?) : ∀ {e : Expression.Expr}, OpsConsistent F e →
       OpsConsistent G e := by
   have hc : ∀ n as s, F.isGroundConstr n as s = true → G.isGroundConstr n as s = true :=
-    fun n as s => by unfold Factory.isGroundConstr; rw [h]; exact id
+    fun n as s => by unfold Lambda.FactoryG.isGroundConstr; rw [h]; exact id
   intro e
   induction e with
   | const m c => exact LConst.ctorsIn_mono hc c
@@ -75,7 +75,7 @@ private theorem runtimeFactoryOf_getElem?_eq (n : String) :
   | d :: ds, F => by
     change (runtimeFactoryOf (d.addToRuntimeFactory F) ds)[n]? = _
     rw [runtimeFactoryOf_getElem?_eq n ds, Decl.addToRuntimeFactory_eq,
-      Factory.getElem?_foldl_pushIfNew, List.flatMap_cons, List.find?_append, Option.or_assoc]
+      Lambda.FactoryG.getElem?_foldl_pushIfNew, List.flatMap_cons, List.find?_append, Option.or_assoc]
 
 /-- **Simplify's program factory finds every name where the runtime factory of the program
     does**, for a program well typed from a context whose functions are the state's factory. -/
@@ -126,8 +126,8 @@ private theorem fnOK_of_extendedBy {C C' : LContext CoreLParams} {L : List (LFun
     (hold : ∀ (n : String) f, C.functions[n]? = some f → FnOK C' f)
     (hnew : ∀ g ∈ L, FnOK C' g) : ∀ (n : String) f, C'.functions[n]? = some f → FnOK C' f := by
   intro n f hf
-  rcases hE.no_other n (Factory.getElem?_some_implies_mem hf) with h | h
-  · obtain ⟨g, hg⟩ := Option.ne_none_iff_exists'.1 (Factory.mem_iff_getElem?_ne_none.1 h)
+  rcases hE.no_other n (Lambda.FactoryG.getElem?_some_implies_mem hf) with h | h
+  · obtain ⟨g, hg⟩ := Option.ne_none_iff_exists'.1 (Lambda.FactoryG.mem_iff_getElem?_ne_none.1 h)
     exact Option.some.inj ((hE.preserves_old n g hg).symm.trans hf) ▸ hold n g hg
   · obtain ⟨g, hgL, rfl⟩ := List.mem_map.1 h
     obtain ⟨_, hg', hgg⟩ := hE.contains_new g hgL
@@ -187,7 +187,7 @@ theorem DeclsFnsOK.of_declsWellTyped {P : Program} {C C' : LContext CoreLParams}
 
 /-- **Simplify keeps the program well typed over the state** from `Inv .specialized`. -/
 theorem simplify_typedOverState {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .specialized s p) (hr : simplifyPhase.Runs s p s' p') :
+    (hi : Inv Lambda.FactoryG.default .specialized s p) (hr : simplifyPhase.Runs s p s' p') :
     TypedOverState s' p' := by
   obtain ⟨hBM, ⟨-, hSB, -, -⟩, -, -, hPF, hSR, hcfg, hnc, hnl, ⟨hpp, hltv, hftv, -⟩, hCS, -,
     ⟨C, hK, hO, hD, hW⟩, hF⟩ := hi
@@ -214,7 +214,7 @@ theorem simplify_typedOverState {s s' : Transform.CoreTransformState} {p p' : Pr
       (fun _ _ hf => programFactory_getElem?_of_functions hrun hW hsplit hpre hf)
       (DeclsFnsOK.of_declsWellTyped hpre rfl hC0
         (fun d hd f hf b hb => hftv d (hsplit ▸ List.mem_append_left _ hd) f hf b
-          (by simp [LFunc.exprs, Strata.DL.Util.Func.exprs, LFuncDefined.toLFunc, hb]))
+          (by simp [LFuncG.exprs, Strata.DL.Util.Func.exprs, LFuncDefined.toLFunc, hb]))
         fun d hd f hf => (hPF d (hsplit ▸ List.mem_append_left _ hd) f hf).2.1).fns)
     (fun q md hq => ⟨?_, ?_, fun c hc => hops _ (hCS.contractOpsAnnotated q md hq c.expr ?_),
       fun ss opq hb => ⟨(hSR F s hrun).2 q md ss opq hq hb, Program.allStatements_of_proc hnl hq hb,

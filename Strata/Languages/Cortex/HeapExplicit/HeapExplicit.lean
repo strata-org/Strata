@@ -18,10 +18,11 @@ objects, values of the sort `$Composite`. A value has a safety fact (`Sem.safeT`
 object, which is allocated in `$heap`, or a nullable reference, which is null or whose object is
 allocated in `$heap`.
 
-- `x := o.f` becomes `x := Heap.read($heap, o, C.f)`, a cast to the field's declared type `T`
-  that assumes `T`'s constraint. For a field whose values have a safety fact, the cast follows
-  the assumption of that fact on the value read, which reads `o` before `x` is written. The
-  default route reads a field with the same assumptions;
+- `x := o.f` becomes a cast of the read `o.f` to the field's declared type `T` that assumes
+  `T`'s constraint, as the relation's `checkedCmd` assumes it after the read. A read of a field in
+  an expression stays a read of its location, which the relation's erasure reads in `$heap`;
+  `pass` then replaces each by its explicit `Heap.read($heap, o, C.f)` (`lowerReads`). That a
+  value read is safe is not assumed: the heap is closed (`$Heap.closed`);
 - `o.f := e` becomes `assert T(e); $heap := Heap.write($heap, o, C.f, e)`, where `assert T(e)`
   asserts the constraint of the field's declared type `T` on `e`, as the default route checks
   the value written, and is absent when `T` has no constraint to check;
@@ -107,7 +108,7 @@ def heapNewName : String := "Heap.new"
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
 /-- `x := e`. -/
-def setTo (x : String) (e : Expr) (md : MD) : IRCmd := .cmd (.set (ident x) (.det e) md)
+def setTo (x : String) (e : Expr) (md : MD) : IRCmd := .cmd (.set (.var (ident x)) (.det e) md)
 
 /-- The type `ty` erases to a type whose values have a safety fact (`safeMono?`). -/
 def isSafeTy (Γ : UnorderedProgram) (ty : Core.Expression.Ty) : Bool := (safeMono? Γ ty).isSome
@@ -126,11 +127,11 @@ def assumeSafe (t : LMonoTy) (x : Core.Expression.Ident) (md : MD) : IRCmd :=
 whose constraint, which the relation assumes after the `init`, states that the object is
 allocated, and after a `set` of a variable of `refVars`, with its erased type. -/
 def nondetAssume (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
-    Cmd Core.Expression → List IRCmd
+    Cmd CortexExpression → List IRCmd
   | .init x ty .nondet md => match safeMono? Γ ty with
     | some t => if isCompositeTy Γ ty then [] else [assumeSafe t x md]
     | none => []
-  | .set x .nondet md => match refVars.lookup x.name with
+  | .set (.var x) .nondet md => match refVars.lookup x.name with
     | some t => [assumeSafe t x md]
     | none => []
   | _ => []
@@ -158,12 +159,8 @@ value it chooses is safe where the pass assumes it (`nondetAssume`), with the er
 variables `refVars`; other commands are kept. -/
 def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
     IRCmd → Except String (List IRCmd)
-  | .readField x o r md => match Γ.findField? r with
-    | some d =>
-      let t := fieldMonoTy Γ d
-      let read := readT t (mkFvar heapVar) o (fieldConst r t)
-      .ok ((if hasSafeT t then [.cmd (.assume "allocated" (readSafeT t o r) md)] else []) ++
-        [.cast x (mangle (fieldDeclTy d)) read .assume md])
+  | .cmd (.set (.var x) (.det e@(.read _ (.field _ r) _)) md) => match Γ.findField? r with
+    | some d => .ok [.cast x (mangle (fieldDeclTy d)) e .assume md]
     | none => .error s!"unknown field {r.owner}.{r.field}"
   | .writeField o r e md => match Γ.findField? r with
     | some d => .ok (writeCmds Γ r d o e md)
@@ -188,7 +185,7 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
           .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
       (checkOf Γ true (mangle m) v md).map .cmd ++
       [setTo heapVar (elemPutT t (mkFvar heapVar) a i v) md])
-  | .arrayLength x a md => .ok [.cmd (.set x (.det (lengthT a)) md)]
+  | .arrayLength x a md => .ok [.cmd (.set (.var x) (.det (lengthT a)) md)]
   | .newArray x (.forAll [] m) n md =>
     .ok [setTo lenVar n md, .cmd (.assert "negative-array-length" nonNegT md),
       .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
@@ -196,6 +193,8 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
       .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)]
   | .readElem .. | .writeElem .. | .newArray .. => .error "an element type has type variables"
   | .instanceOfComponent .. => .error "array component tests are not lowered onto the heap API"
+  | .cmd (.set (.field _ _) .nondet _) | .cmd (.set (.elem _ _) _ _) =>
+    .error "a nondeterministic field write and an element write are not lowered onto the heap API"
   | .cmd c => .ok (.cmd c :: nondetAssume Γ refVars c)
   | c => .ok [c]
 
@@ -250,7 +249,7 @@ def refParams (Γ : UnorderedProgram) (p : Procedure) : List (Core.Expression.Id
 /-- A function without a body. -/
 def opaqueFunc (name : String) (typeArgs : List String)
     (inputs : List (String × LMonoTy)) (output : LMonoTy) : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨name, ()⟩ (typeArgs := typeArgs) (inputs := inputs.map fun (x, t) => (ident x, t))
+  LFuncG.mk ⟨name, ()⟩ (typeArgs := typeArgs) (inputs := inputs.map fun (x, t) => (ident x, t))
     (output := output)
 
 /-- The heap API's opaque types. -/
@@ -261,9 +260,9 @@ def apiTypes : List TypeConstructor :=
 /-- The axiom of `Heap.grows`, the half of its meaning a caller uses:
 `forall h0 : Heap, h1 : Heap, o : $Composite :: Heap.grows(h0, h1) ==> Heap.allocated(h0, o) ==>
 Heap.allocated(h1, o)`. -/
-def growsKeepsAllocated : Expr :=
+def growsKeepsAllocated : CExpr :=
   let m := Core.coreLoc
-  let (h0, h1, o) : Expr × Expr × Expr := (.bvar m 2, .bvar m 1, .bvar m 0)
+  let (h0, h1, o) : CExpr × CExpr × CExpr := (.bvar m 2, .bvar m 1, .bvar m 0)
   .quant m .all "h0" (some heapTy) (LExpr.noTrigger m) <|
     .quant m .all "h1" (some heapTy) (LExpr.noTrigger m) <|
       .quant m .all "o" (some compositeTy) (LExpr.noTrigger m) <|
@@ -278,23 +277,23 @@ quantifier over `$Composite` is guarded by `Heap.allocated`, as Core's heap API 
 heap satisfies it (`HeapApiModel.closed`). -/
 def closedFunc (Γ : UnorderedProgram) : LFunc Core.CoreLParams :=
   let m := Core.coreLoc
-  let h : Expr := .fvar m ⟨"h", ()⟩ (some heapTy)
-  let fieldC (r : FieldRef) (t : LMonoTy) : Expr :=
+  let h : CExpr := .read m ⟨"h", ()⟩ (some heapTy)
+  let fieldC (r : FieldRef) (t : LMonoTy) : CExpr :=
     safeT t h (readT t h (.bvar m 0) (fieldConst r t))
-  let elemC (t : LMonoTy) : Expr := .quant m .all "i" (some .int) (LExpr.noTrigger m)
+  let elemC (t : LMonoTy) : CExpr := .quant m .all "i" (some .int) (LExpr.noTrigger m)
     (safeT t h (elemAtT t h (.bvar m 1) (.bvar m 0)))
   let cs := ((programFields Γ).filterMap fun (r, d) =>
       if hasSafeT (fieldMonoTy Γ d) then some (fieldC r (fieldMonoTy Γ d)) else none) ++
     ((elemTys Γ).filter hasSafeT).map elemC
-  let body : Expr := match cs with
+  let body : CExpr := match cs with
     | [] => .const m (.boolConst true)
     | c :: cs => .quant m .all "o" (some compositeTy) (LExpr.noTrigger m)
         (impliesT (allocatedT h (.bvar m 0)) (cs.foldl andT c))
-  LFunc.mk ⟨closedName, ()⟩ (inputs := [(⟨"h", ()⟩, heapTy)]) (output := .bool) (body := some body)
+  LFuncG.mk ⟨closedName, ()⟩ (inputs := [(⟨"h", ()⟩, heapTy)]) (output := .bool) (body := some body)
 
 /-- The name of `closedFunc`. -/
 @[simp] theorem closedFunc_name (Γ : UnorderedProgram) : (closedFunc Γ).name.name = closedName :=
-  by simp only [closedFunc, LFunc.mk]
+  by simp only [closedFunc, LFuncG.mk]
 
 /-- The heap API's functions, without bodies. -/
 def apiFuncs : List (LFunc Core.CoreLParams) :=
@@ -418,8 +417,8 @@ its handlers bind, and the free variables of its pre- and postconditions. -/
 def procVarNames (p : Procedure) : List String :=
   (p.inputs ++ p.outputs).map (·.1.name) ++
     ((p.body.map fun b => b.used ++ b.declared ++ b.handlers.map (·.binder)).getD []).map (·.name) ++
-    (p.requires.flatMap (HasFvars.getFvars (P := Core.Expression) ·.cond) ++
-      p.ensures.flatMap (HasFvars.getFvars (P := Core.Expression) ·.cond)).map (·.name)
+    (p.requires.flatMap (LocExpr.fvs ·.cond) ++
+      p.ensures.flatMap (LocExpr.fvs ·.cond)).map (·.name)
 
 /-- The names the pass reserves: those with the prefix `$heap`, and `old $heap`, the entry value
 of `$heap` that a postcondition of the output reads. The refusal is a contract with the front ends,
@@ -432,13 +431,13 @@ def reservedName (n : String) : Bool :=
 free variables of their predicates. -/
 def constraintVarNames (Γ : UnorderedProgram) : List String :=
   Γ.constrained.flatMap fun c =>
-    (c.binder :: HasFvars.getFvars (P := Core.Expression) c.constraint).map (·.name)
+    (c.binder :: LocExpr.hfvs c.constraint).map (·.name)
 
 /-- The free variable names of the witnesses of `Γ`'s constrained types, which a `new` and a
 `newArray` evaluate as the defaults of fields and elements. -/
 def witnessVarNames (Γ : UnorderedProgram) : List String :=
   Γ.constrained.flatMap fun c =>
-    (c.witness.map fun w => (HasFvars.getFvars (P := Core.Expression) w).map (·.name)).getD []
+    (c.witness.map fun w => (HasFvars.getFvars (P := CortexExpression) w).map (·.name)).getD []
 
 /-- The relation's erasure keeps `int`, `$Composite`, `Tag`, `bool`, the erased type of each field,
 each erased element type (`elemTys`) and the two nullable reference types, the types of the lowered
@@ -688,7 +687,7 @@ def dottedField? (Γ : UnorderedProgram) : Option String :=
 `constraintsClosed`. -/
 def openConstraint? (Γ : UnorderedProgram) : Option ConstrainedDecl :=
   Γ.constrained.find? fun c =>
-    !(HasFvars.getFvars (P := Core.Expression) c.constraint).all (·.name == c.binder.name)
+    !(LocExpr.hfvs c.constraint).all (·.name == c.binder.name)
 
 /-- No parameter of a procedure and no global has the prefix `old `, the prefix of the names under
 which a postcondition reads entry values (`Core.CoreIdent.mkOld`): such a variable would be read as
@@ -747,7 +746,7 @@ def declCheckError (Γ : UnorderedProgram) : String :=
 and then each global without an initial value of a type whose values the pass assumes safe
 (`safeMono?`) is assumed safe in it, as the relation's initial stores are (`SafeEntry`), so
 the output justifies the free contracts of its procedures. -/
-def heapInit (Γ : UnorderedProgram) : List (Cmd Core.Expression) :=
+def heapInit (Γ : UnorderedProgram) : List (Cmd CortexExpression) :=
   .init (ident heapVar) (mono heapTy) .nondet .empty :: Γ.globalInit.filterMap fun
     | .init x ty .nondet md =>
       (safeMono? Γ ty).map fun t => .assume "allocated" (entryAllocatedT x t) md
@@ -763,7 +762,7 @@ def badInit? (Γ : UnorderedProgram) : Option (ProcName × TypeName) :=
       | .new x c inits _ =>
         let fs := (newFields Γ c).map Prod.fst
         if inits.all (fs.contains ·.1) && (inits.map Prod.fst).eraseDups.length == inits.length &&
-            inits.all (fun (_, e) => !(HasFvars.getFvars (P := Core.Expression) e).contains x)
+            inits.all (fun (_, e) => !(HasFvars.getFvars (P := CortexExpression) e).contains x)
         then none else some (p.name, c)
       | _ => none
 
@@ -774,11 +773,12 @@ def refTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) (o : Expr) : Boo
     (declAnn Γ p b x).isSome) &&
   decide (LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars (declAnn Γ p b)) = some compositeTy)
 
-/-- The heap command `c` of the body `b` of `p` is over objects: the receiver of a field access
-and a thrown value type-check at `$Composite` (`refTyped`), and the variable a `new` writes is
-declared at `$Composite`. -/
+/-- The heap command `c` of the body `b` of `p` is over objects: the receiver of a field write or
+of a field read `x := o.f` and a thrown value type-check at `$Composite` (`refTyped`), and the
+variable a `new` writes is declared at `$Composite`. -/
 def heapCmdTyped (Γ : UnorderedProgram) (p : Procedure) (b : Body) : IRCmd → Bool
-  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ => refTyped Γ p b o
+  | .writeField o _ _ _ | .throw o _ | .cmd (.set (.var _) (.det (.read _ (.field o _) _)) _) =>
+    refTyped Γ p b o
   | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ => refTyped Γ p b a
   | .new x _ _ _ | .newArray x _ _ _ => decide (declAnn Γ p b x = some compositeTy)
   | _ => true
@@ -827,7 +827,8 @@ def inputError? (Γ : UnorderedProgram) : Option String :=
 
 /-- `heapCmdTyped` with the declared types `dt`. -/
 def heapCmdTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) : IRCmd → Bool
-  | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ => refTypedBy Γ dt o
+  | .writeField o _ _ _ | .throw o _ | .cmd (.set (.var _) (.det (.read _ (.field o _) _)) _) =>
+    refTypedBy Γ dt o
   | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ => refTypedBy Γ dt a
   | .new x _ _ _ | .newArray x _ _ _ => decide (declAnnBy Γ dt x = some compositeTy)
   | _ => true
@@ -894,7 +895,28 @@ def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
     procedures := procs.map (fun p => (addRefContract Γ p).addModifies [ident heapVar]) ++
       arrayProcs Γ ++ [heapNew] }
 
-def pass : Pass := Pass.onUnordered "HeapExplicit" run
+/-- The explicit heap read of the field `f` of the object `o`, in a program that declares the
+field: the term that the relation's erasure gives the read of a location. -/
+def readExplicit (Γ : UnorderedProgram) (f : FieldRef) (o : Expr) : Option Expr := do
+  let d ← Γ.findField? f
+  let oc ← o.toCore?
+  pure (LocExpr.ofCore (readT (fieldMonoTy Γ d) (.read Core.coreLoc heapIdent none) oc
+    (fieldConst f (fieldMonoTy Γ d))))
+
+/-- The guard of the body of a quantifier over objects: the bound object is allocated. -/
+def quantGuard (Γ : UnorderedProgram) (ty : Option LMonoTy) :
+    Option (Lambda.QuantifierKind → Core.ExpressionMetadata → LocExpr → LocExpr) :=
+  if isObjBinder Γ ty then
+    some fun k m body =>
+      guardBody k (allocatedT (.read Core.coreLoc (.var heapIdent) none) (.bvar m 0)) body
+  else none
+
+/-- The program with each read of a field in an expression replaced by its explicit heap read,
+and the body of each quantifier over objects guarded to the allocated objects. -/
+def lowerReads (Γ : UnorderedProgram) : UnorderedProgram :=
+  Γ.mapExprs (LocExpr.lowerReads (readExplicit Γ) (quantGuard Γ))
+
+def pass : Pass := Pass.onUnordered "HeapExplicit" fun Γ => do return lowerReads (← run Γ)
 
 /-- The program with the initialization of `$heap` first in its global initialization, before
 the checks of the class constraints of the globals read it. The composites stay, for the relation;

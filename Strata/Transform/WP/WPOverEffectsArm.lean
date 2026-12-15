@@ -189,9 +189,10 @@ private theorem init_nondet_a {ty : P.Ty} {md : MetaData P}
     (fun it hit => by grind [Rope.toList_one, NewIn.up]) rfl
 /-- The arm facts of the walk of a deterministic `set` with an obligation following it. -/
 private theorem set_det_a {e : P.Expr} {md : MetaData P}
-    (h : (wpStmt κ d true (.cmd (.cmd (.set x (.det e) md)))).run s = .ok (r, s')) :
+    (h : (wpStmt κ d true (.cmd (.cmd (.set (P.ofIdent x) (.det e) md)))).run s = .ok (r, s')) :
     ArmW d [] s s' r := by
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+    P.toIdent?_ofIdent] at h
   peel h ⟨⟨we, rd⟩, s1, h1⟩ ⟨n, s2, h2⟩
   have k1 := wRen_keep h1
   have k2 := wName_keep h2
@@ -206,9 +207,10 @@ private theorem set_det_a {e : P.Expr} {md : MetaData P}
       fun k _ => ⟨[], by grind, nofun⟩, fun k q hq hq' => absurd (by grind) hq'⟩
 /-- The arm facts of the walk of a nondeterministic `set` with an obligation following it. -/
 private theorem set_nondet_a {md : MetaData P}
-    (h : (wpStmt κ d true (.cmd (.cmd (.set x .nondet md)))).run s = .ok (r, s')) :
+    (h : (wpStmt κ d true (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))).run s = .ok (r, s')) :
     ArmW d [] s s' r := by
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+    P.toIdent?_ofIdent] at h
   peel h ⟨n, s2, h2⟩ ⟨xh, s3, h3⟩
   obtain ⟨ht2, hc2⟩ := wName_keep h2
   obtain ⟨-, -, ht3, -, -, -, hc3, -⟩ := wFreshLike_laidSame h3
@@ -562,8 +564,12 @@ theorem wpStmt_arm {κ : RE P} (hκ : κ ≠ .top) (d : Nat) :
     (init_det_a hκ h).congrI (by simp [stmtsInits])
   | .cmd (.cmd (.init x ty .nondet md)), _, _, _, h =>
     (init_nondet_a h).congrI (by simp [stmtsInits])
-  | .cmd (.cmd (.set x (.det e) md)), _, _, _, h => (set_det_a h).congrI (by simp [stmtsInits])
-  | .cmd (.cmd (.set x .nondet md)), _, _, _, h => (set_nondet_a h).congrI (by simp [stmtsInits])
+  | .cmd (.cmd (.set loc rhs md)), _, _, _, h => by
+    rcases P.loc_cases loc with ⟨x, rfl⟩ | hnone
+    · cases rhs
+      · exact (set_det_a h).congrI (by simp [stmtsInits])
+      · exact (set_nondet_a h).congrI (by simp [stmtsInits])
+    · nomatch (wpStmt_set_none hnone h).1
   | .cmd (.cmd (.assume ..)), _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, h
   | .cmd (.cmd (.cover ..)), _, _, _, h | .cmd (.call ..), _, _, _, h
   | .loop .., _, _, _, h | .ite .nondet .., _, _, _, h => by

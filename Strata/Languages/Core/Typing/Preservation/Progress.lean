@@ -127,7 +127,7 @@ private theorem inputArg_evaluable_typed {C : LContext CoreLParams} {ts : TypeSc
     {e : Expression.Expr}
     {mty : LMonoTy} {f : Expression.Factory} {σ : CoreStore} (S : Subst)
     (he : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] mty)
+      | .read _ x none => ts.find? x = some (.forAll [] mty)
       | e => ExprWellTyped C ts e mty)
     (hground : (LMonoTy.subst S mty).IsGround) (hs : StoreHasTyping f σ (ts.instVarTyping S)) :
     SemanticStore.varsDefined
@@ -173,7 +173,7 @@ private theorem CmdExtWellTyped.call_inv_inst {C : LContext CoreLParams} {P : Pr
            (hj : i < proc.header.inputs.values.length),
         ∃ e0, (CallArg.getInputExprs callArgs')[i] = mapExprTys (LMonoTy.subst S) e0 ∧
           match e0 with
-          | .fvar _ x none => ts.find? x =
+          | .read _ x none => ts.find? x =
               some (.forAll [] (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ])
                 (proc.header.inputs.values[i])))
           | e => ExprWellTyped C ts e
@@ -466,7 +466,7 @@ private theorem callEntry_conforms {C : LContext CoreLParams} {ts0 ts : TypeScop
       ∃ e0 τ, (CallArg.getInputExprs callArgs)[i] = mapExprTys (LMonoTy.subst S) e0 ∧
         LMonoTy.subst S τ = p.header.inputs.values[i] ∧
         match e0 with
-        | .fvar _ x none => ts.find? x = some (.forAll [] τ)
+        | .read _ x none => ts.find? x = some (.forAll [] τ)
         | e => ExprWellTyped C ts e τ)
     (hout : ∀ i (hi : i < (CallArg.getLhs callArgs).length)
         (hj : i < p.header.outputs.values.length),
@@ -1053,7 +1053,7 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
       ∃ e0 τ, (CallArg.getInputExprs callArgs)[i] = mapExprTys (LMonoTy.subst S) e0 ∧
         LMonoTy.subst S τ = p.header.inputs.values[i] ∧
         match e0 with
-        | .fvar _ x none => ts.find? x = some (.forAll [] τ)
+        | .read _ x none => ts.find? x = some (.forAll [] τ)
         | e => ExprWellTyped C ts e τ := by
     intro i hi hj
     obtain ⟨hj', hv⟩ := List.getElem_of_eq_map hinV hj

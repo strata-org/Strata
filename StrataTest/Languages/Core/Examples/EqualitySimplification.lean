@@ -569,7 +569,7 @@ discharge calls: 2
 The axiom constrains the constant `g`, and `P` declares a parameter also named `g`. The
 phase runs directly on the program and leaves `P`'s assertion about the parameter as it is. -/
 
-private def gInt : Core.Expression.Expr := .fvar Core.coreLoc "g" (some .int)
+private def gInt : Core.Expression.Expr := .read Core.coreLoc "g" (some .int)
 
 private def shadowProg : Core.Program := { decls := [
   .func { name := "g", typeArgs := [], inputs := [], output := .int } .empty,
@@ -1520,7 +1520,7 @@ procedure P (a : |bv| W32)
 builtin `and` has none, so it is not absorbed. Surface syntax cannot declare
 one, so the factory is built here. -/
 
-private def varA : Core.Expression.Expr := .fvar Core.coreLoc ⟨"a", ()⟩ none
+private def varA : Core.Expression.Expr := .read Core.coreLoc ⟨"a", ()⟩ none
 
 /-- The builtin `and` at width `n` applied to `a` and `b`. -/
 private def bvAndAt (n : Nat) (a b : Core.Expression.Expr) :
@@ -1532,7 +1532,7 @@ private def andZero : Core.Expression.Expr :=
   bvAndAt 32 varA (.const Core.coreLoc (.bitvecConst 32 0))
 
 private def shadowedAnd : Lambda.Factory Core.CoreLParams :=
-  Lambda.Factory.ofArray (Core.Factory.toArray.map fun fn =>
+  Lambda.FactoryG.ofArray (Core.Factory.toArray.map fun fn =>
     if fn.name.name == toString (Core.CoreOp.bv ⟨32, .And⟩) then
       { fn with concreteEval := none }
     else fn)
@@ -3295,14 +3295,14 @@ open Core.EqualitySimplification.GoalsDefinedTest in
 /-- Learning `assume f(x)`, with `x : bool` and `f : bool → bool`, records the candidate `x`,
     which `LExpr.typeCheck []` types at `bool` by its annotation. -/
 private def varCandidate : Option (List Core.Expression.Expr) :=
-  let x : Core.Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ (some boolTy)
+  let x : Core.Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ (some boolTy)
   let fs := Core.EqualitySimplification.addAssumption Core.Factory {}
     Core.EqualitySimplification.defDepth (.app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ (some (arr boolTy boolTy))) x)
   fs.hints.get? ("f", arr boolTy boolTy)
 
 open Core.EqualitySimplification.GoalsDefinedTest in
-#guard varCandidate == some [.fvar Core.coreLoc ⟨"x", ()⟩ (some boolTy)] &&
-  Lambda.LExpr.typeCheck [] (.fvar Core.coreLoc ⟨"x", ()⟩ (some boolTy) : Core.Expression.Expr) == some boolTy
+#guard varCandidate == some [.read Core.coreLoc ⟨"x", ()⟩ (some boolTy)] &&
+  Lambda.LExpr.typeCheck [] (.read Core.coreLoc ⟨"x", ()⟩ (some boolTy) : Core.Expression.Expr) == some boolTy
 
 /-! ## Assumptions and ground axioms are typed by their own annotations
 
@@ -3341,12 +3341,12 @@ open Core.EqualitySimplification.GoalsDefinedTest in
     `true`. -/
 private def mistypedAssume : Core.Expression.Expr :=
   .eq Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"Bool.Not", ()⟩ (some (arr boolTy boolTy)))
-    (.fvar Core.coreLoc ⟨"x", ()⟩ (some intTy))) (.boolConst Core.valueLoc true)
+    (.read Core.coreLoc ⟨"x", ()⟩ (some intTy))) (.boolConst Core.valueLoc true)
 
 open Core.EqualitySimplification.GoalsDefinedTest in
 #guard (Core.EqualitySimplification.addAssumption Core.Factory {}
     Core.EqualitySimplification.defDepth mistypedAssume).hints.get? ("Bool.Not", arr boolTy boolTy)
-    == some [.fvar Core.coreLoc ⟨"x", ()⟩ (some intTy)] &&
+    == some [.read Core.coreLoc ⟨"x", ()⟩ (some intTy)] &&
   Lambda.LExpr.typeCheck [] mistypedAssume == none
 
 /-! ## Loop bodies

@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.HeapDefaults
 public import Strata.Languages.Cortex.HeapFactoryCheck
+public import Strata.Languages.Cortex.ExpressionInterp
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Cortex.Pipeline
@@ -33,8 +34,6 @@ open Imperative.Calls (CmdView stepCmdWith)
 public section
 
 abbrev LFactory := Lambda.Factory Core.CoreLParams
-
-abbrev CortexExpression : Imperative.PureExpr := Core.Expression
 
 @[expose] def exprFuel : Nat := 1000
 
@@ -123,7 +122,7 @@ def stopKinds : List String :=
 that starts with a kind of stop. Any other `assert false` is an ordinary check, as Strata's exception lowerings use
 it for an uncaught exception. -/
 @[expose] def stopSummary? (e : Expr) (md : MD) : Option String :=
-  if Core.eraseLocs e = HasBool.ff (P := Core.Expression) then
+  if (LocExpr.toCore? e).map Core.eraseLocs = some (HasBool.ff (P := Core.Expression)) then
     md.getPropertySummary.filter fun s => stopKinds.any fun k => s.startsWith s!"{k}: "
   else none
 
@@ -153,34 +152,34 @@ def datatypeDefault (prog : UnorderedProgram) (n : String) (args : List LMonoTy 
   if n == LowerComposites.compositeTy && args.isEmpty then some noObject else
   prog.datatypes.find? (·.name == n) >>= fun d =>
     if d.typeArgs.length == args.length then
-      (d.constrs.find? (·.args.isEmpty)).map fun c => (constrFunc (T := Core.CoreLParams) c d).opExpr
+      (d.constrs.find? (·.args.isEmpty)).map fun c => LocExpr.ofCore (constrFunc (T := Core.CoreLParams) c d).opExpr
     else none
 
 /-- The default value of `ty` if its values are literals. -/
 @[expose] def literalDefault (ty : Core.Expression.Ty) : Option Expr :=
   match (ty : LTy) with
-  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
-  | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
+  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : LocExpr)
+  | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : LocExpr)
   | .forAll [] (.tcons "string" []) =>
-    some (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty) : LocExpr)
   | .forAll [] (.tcons "cpString" []) =>
-    some (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)) : LocExpr)
   | .forAll [] (.tcons "u16String" []) =>
-    some (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)) : LocExpr)
   | .forAll [] (.tcons "u8String" []) =>
-    some (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)) : LocExpr)
   | .forAll [] (.tcons "u32String" []) =>
-    some (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
-  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
-  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)) : LocExpr)
+  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : LocExpr)
+  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : LocExpr)
   | _ => none
 
 /-- One if `ty` is `int`, `real` or a bitvector type, a divisor where the default is not; else the default. -/
 @[expose] def literalOne (ty : Core.Expression.Ty) : Option Expr :=
   match (ty : LTy) with
-  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 1) : Core.Expression.Expr)
-  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 1) : Core.Expression.Expr)
-  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 1) : Core.Expression.Expr)
+  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 1) : LocExpr)
+  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 1) : LocExpr)
+  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 1) : LocExpr)
   | _ => literalDefault ty
 
 def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression.Ty) (_n : Nat) : Option Expr :=
@@ -281,12 +280,14 @@ and does not evaluate under a binder. -/
 /-- The free variables of `e` whose values in `σ` are unspecified, each with its value's tag. -/
 @[expose] def unspecifiedIn (σ : Core.Expression.Ident → Option Expr) (e : Expr) :
     List (Core.Expression.Ident × String) :=
-  (Imperative.HasFvars.getFvars (P := Core.Expression) e).filterMap fun x => (σ x >>= opaqueTag?).map (x, ·)
+  (Imperative.HasFvars.getFvars (P := CortexExpression) e).filterMap fun x => (σ x >>= opaqueTag?).map (x, ·)
 
 /-- The operands of each `==` in `e`, outer ones first. -/
-@[expose] def comparisons : Expr → List (Expr × Expr)
+@[expose] partial def comparisons : Expr → List (Expr × Expr)
   | .eq _ a b => (a, b) :: comparisons a ++ comparisons b
   | .app _ f a => comparisons f ++ comparisons a
+  | .read _ (.field o _) _ => comparisons o
+  | .read _ (.elem a i) _ => comparisons a ++ comparisons i
   | .ite _ c t e => comparisons c ++ comparisons t ++ comparisons e
   | _ => []
 
@@ -334,7 +335,8 @@ such as an index. -/
 
 /-- The expressions that the step of an extension command evaluates, in order (`stopAtUnspecified`). -/
 @[expose] def extExprs : IRCmd → List Expr
-  | .cast _ _ e _ _ | .readField _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _ | .arrayLength _ e _ => [e]
+  | .cmd (.set (.var _) (.det (.read _ (.field e _) _)) _) => [e]
+  | .cast _ _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _ | .arrayLength _ e _ => [e]
   | .writeField o _ v _ => [o, v]
   | .readElem _ arr idx _ _ => [arr, idx]
   | .writeElem arr idx v _ _ => [arr, idx, v]
@@ -353,13 +355,7 @@ an object at its address, and only a reference to no object (a negative address)
 `instanceOfComponent` looks up the array, to learn its element type. -/
 @[expose] def extCmd [HeapEffects m] (prog : UnorderedProgram) (fuel : Nat) (f : LFactory)
     (σ : Store) : IRCmd → m Store
-  | .cast x _ e _ _ => do
-    setVar σ x (← evalExpr fuel f σ e)
-  | .new x c [] _ => do
-    if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
-    allocTo σ x c (newObject prog c)
-  | .new _ _ (_ :: _) _ => throwThe StopReason (.notLowered "new with initializers")
-  | .readField x o r _ => do
+  | .cmd (.set (.var x) (.det (.read _ (.field o r) _)) _) => do
     let hs ← HeapEffects.getHeap
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)
     match hs.readField? a r with
@@ -367,7 +363,7 @@ an object at its address, and only a reference to no object (a negative address)
     | none =>
       if declaresField prog ob.type r then throwThe StopReason (.uninitializedField r)
       else throwThe StopReason (.missingField r)
-  | .writeField o r v _ => do
+  | .cmd (.set (.field o r) (.det v) _) => do
     let hs ← HeapEffects.getHeap
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)
     let w ← evalExpr fuel f σ v
@@ -376,6 +372,12 @@ an object at its address, and only a reference to no object (a negative address)
       | some hs' => HeapEffects.setHeap hs'; pure σ
       | none => throwThe StopReason (.missingField r)
     else throwThe StopReason (.missingField r)
+  | .cast x _ e _ _ => do
+    setVar σ x (← evalExpr fuel f σ e)
+  | .new x c [] _ => do
+    if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
+    allocTo σ x c (newObject prog c)
+  | .new _ _ (_ :: _) _ => throwThe StopReason (.notLowered "new with initializers")
   | .instanceOf x o ty _ =>
     match testedTy? prog ty with
     | none => throwThe StopReason (.notLowered "instanceOf")
@@ -456,7 +458,7 @@ where
       match os.findIdx? (·.1 == n) with
       | some j =>
         match os.drop j, a with
-        | (_, x) :: after, .fvar _ y _ =>
+        | (_, x) :: after, .read _ (.var y) _ =>
           if x == y then
             (merge is after).map fun rest =>
               ((os.take j).map fun (_, z) => CallArg.outArg (P := CortexExpression) z) ++
@@ -470,6 +472,10 @@ where
   p.body.isNone && (p.requires.findSome? fun pre => stopSummary? pre.cond pre.md).isNone
 
 @[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
+  | c@(.cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _)) | c@(.cmd (.set (.field _ _) (.det _) _)) =>
+    .ext fun fuel env => do
+      pure (.done (← stopAtUnspecified fuel env.factory env.store.get (extExprs c)
+        (extCmd prog fuel env.factory env.store c)))
   | .cmd c =>
     -- A stop ends the run here, rather than continuing on values a frontend invented.
     match c with
@@ -538,7 +544,7 @@ precondition a `Default` one. -/
 and jumps without one, as the prologue of an entry, which runs before its first command. A jump without a location
 to one block is followed there, at most `n` blocks deep. -/
 @[expose] def firstLocated (g : Cortex.LCFG) :
-    Nat → List IRCmd → Imperative.TransferCmd Label Core.Expression → MD
+    Nat → List IRCmd → Imperative.TransferCmd Label CortexExpression → MD
   | n, cmds, tr =>
     match cmds.find? (fun c => (Imperative.getFileRange (IRCmd.md c)).isSome) with
     | some c => IRCmd.md c
@@ -626,11 +632,11 @@ recursive ones (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` regist
 the eliminator of a datatype has the same type in the checker and in the evaluator, and a datatype
 name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
-  let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
+  let F ← Lambda.FactoryG.addFactory Core.Factory FloatFactory.factory
   let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
   let F ← gs.foldlM (init := F) fun F g => do
-    Lambda.Factory.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
-  Lambda.Factory.addFactory F (Lambda.Factory.ofArray prog.functions.toArray)
+    Lambda.FactoryG.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
+  Lambda.FactoryG.addFactory F (Lambda.FactoryG.ofArray prog.functions.toArray)
 
 def isEntry (p : Procedure) : Bool :=
   match p.md.findElem Imperative.MetaData.interpretEntry with
@@ -641,7 +647,7 @@ def isEntry (p : Procedure) : Bool :=
 entry block in front, which runs the `globalInit` commands and then jumps to the body's entry;
 otherwise the body's CFG unchanged. -/
 @[expose] def entryCfg (prog : UnorderedProgram) (body : Body) :
-    Imperative.DetCFG Core.Expression IRCmd :=
+    Imperative.DetCFG CortexExpression IRCmd :=
   if prog.globalInit.isEmpty then body.cfg else
     let entry := freshLabel "$globalsEntry" (body.cfg.blocks.map (·.1))
     let initBlock : Cortex.LBlock :=
@@ -676,7 +682,7 @@ def withOpaqueValues (prog : UnorderedProgram) : Except String UnorderedProgram 
   let lowerCmd : IRCmd → Except String IRCmd
     | .opaque x ty tag keys md => do
       let keys ← keys.mapM fun (k, t) => return (k, ← erase t)
-      return .cmd (.set x (.det (opaqueValue (← erase ty) tag keys)) md)
+      return .cmd (.set (.var x) (.det (opaqueValue (← erase ty) tag keys)) md)
     | c => pure c
   let procedures ← prog.procedures.mapM fun p => do
     let some b := p.body | return p
@@ -684,9 +690,9 @@ def withOpaqueValues (prog : UnorderedProgram) : Except String UnorderedProgram 
     return { p with body := some { b with cfg := { b.cfg with blocks } } }
   let sigs ← (opaqueSigs prog.procedures).mapM fun (tag, kts, ty) => return (tag, ← kts.mapM erase, ← erase ty)
   let fns := sigs.map (fun (tag, kts, _) =>
-      LFunc.mk ⟨opaqueKeys tag, ()⟩ (inputs := kts.zipIdx.map fun (t, i) => (⟨s!"k{i}", ()⟩, t)) (output := .bool)) ++
+      LFuncG.mk ⟨opaqueKeys tag, ()⟩ (inputs := kts.zipIdx.map fun (t, i) => (⟨s!"k{i}", ()⟩, t)) (output := .bool)) ++
     (sigs.map (·.2.2)).eraseDups.map fun ty =>
-      LFunc.mk ⟨opaqueCtor ty, ()⟩ (isConstr := true) (inputs := [(⟨"keys", ()⟩, .arrow .int .bool)]) (output := ty)
+      LFuncG.mk ⟨opaqueCtor ty, ()⟩ (isConstr := true) (inputs := [(⟨"keys", ()⟩, .arrow .int .bool)]) (output := ty)
   return { prog with procedures, functions := prog.functions ++ fns }
 
 /-- Whether `prog`, lowered, can hold values of `opaque` commands: whether it has the functions they apply. -/
@@ -698,14 +704,14 @@ declares. The step of a command stops the run where it uses an unspecified value
 does not, and Core's call rule takes a callee's jumps itself. A condition that is a variable or a literal stays: a
 variable holds a value, and no unspecified value is a Boolean (`UnorderedProgram.checkOpaque`). -/
 def hoistJumpConditions (b : Body) : Body :=
-  let hoisted : Imperative.TransferCmd Label Core.Expression → Bool
-    | .condGoto (.fvar ..) .. | .condGoto (.const ..) .. | .finish _ | .nondetGoto .. => false
+  let hoisted : Imperative.TransferCmd Label CortexExpression → Bool
+    | .condGoto (.read ..) .. | .condGoto (.const ..) .. | .finish _ | .nondetGoto .. => false
     | .condGoto .. => true
   let cond (i : Nat) := s!"$jumpCond{i}"
   let blocks := b.cfg.blocks.zipIdx.map fun ((l, blk), i) => match blk.transfer with
     | .condGoto e lt lf md =>
       if hoisted blk.transfer then
-        (l, { blk with cmds := blk.cmds ++ [.cmd (.set ⟨cond i, ()⟩ (.det e) md)],
+        (l, { blk with cmds := blk.cmds ++ [.cmd (.set (.var ⟨cond i, ()⟩) (.det e) md)],
                        transfer := .condGoto (mkFvar (cond i)) lt lf md })
       else (l, blk)
     | _ => (l, blk)
@@ -733,7 +739,7 @@ measure of such a function names, transitively. A worklist over the names: each 
 set once and is expanded once, so the time is linear in the size of `prog`. -/
 def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
   let callees : Std.HashMap String (List String) := prog.functions.foldl (init := {}) fun m f =>
-    m.insert f.name.name (f.toFunc.exprs.flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
+    m.insert f.name.name ((f.toFunc.exprs.map LocExpr.ofCore).flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
   let push (ns : List String) (acc : List String × Std.HashSet String) :=
     ns.foldl (init := acc) fun (w, s) n => if s.contains n then (w, s) else (n :: w, s.insert n)
   let roots := ProgramNames.usedOps { prog with functions := [] }

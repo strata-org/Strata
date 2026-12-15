@@ -87,13 +87,13 @@ private theorem finishes_else {F : Expression.Factory} {t e : List Statement}
     (σ0 : SemanticStore Expression)
     (S : List Def) (σ : SemanticStore Expression) : Prop :=
   (∀ y, ¬ D y → σ y = σ0 y) ∧ (∀ y, D y → y ∉ S.filterMap Def.symName? → σ y = none) ∧
-    ∀ d ∈ S, ∀ m y τ, d.sym = .fvar m y (some τ) →
+    ∀ d ∈ S, ∀ m y τ, d.sym = .read m y (some τ) →
       ∃ v, σ y = some v ∧ HasVal.valueOfTy (P := Expression) F v (.forAll [] τ)
 
 /-- A definition is typed: its symbol is an annotated free variable whose annotation is ground,
     and its value has that type, with ground annotations. -/
 private def DefOK (d : Def) : Prop :=
-  ∃ m x τ, d.sym = .fvar m x (some τ) ∧ LExpr.HasTypeA [] d.value τ ∧ τ.IsGround ∧
+  ∃ m x τ, d.sym = .read m x (some τ) ∧ LExpr.HasTypeA [] d.value τ ∧ τ.IsGround ∧
     ∀ y τ?, (y, τ?) ∈ d.value.freeVars → ∃ τy, τ? = some τy ∧ τy.IsGround
 
 /-- The `init` of a typed definition whose symbol is a name in `D` not yet defined runs from a
@@ -165,7 +165,7 @@ private theorem defs_run_typed {D : CoreIdent → Prop} {F : Expression.Factory}
     have hdY : d ∈ Y.2 := by rw [hY2']; simp
     have hdok : DefOK d := by
       obtain ⟨m, x, τ, hs, hty⟩ := (hok d hdY).1
-      obtain ⟨τ', h1, h2⟩ := hK.2 _ ((hok d hdY).2 (x, some τ) (by simp [hs, LExpr.freeVars]))
+      obtain ⟨τ', h1, h2⟩ := hK.2 _ ((hok d hdY).2 (x, some τ) (by simp [hs]))
       cases h1
       exact ⟨m, x, τ, hs, hty, h2, fun y τ? hy => hK.2 _ (hv d (by simp) _ hy).1⟩
     obtain ⟨σ2, hr2, hσ2⟩ := def_run_typed (d := d) hσ1 hdok
@@ -189,7 +189,7 @@ private theorem defs_run_typed {D : CoreIdent → Prop} {F : Expression.Factory}
             obtain ⟨v, hv1, hv2⟩ := hσ1.2.2 d' hd' m y τ' hs'
             have hd'Y : d' ∈ Y.2 := by rw [hY2']; simp [hd']
             have hg' : Good (y, some τ') :=
-              (hok d' hd'Y).2 (y, some τ') (by simp [hs', LExpr.freeVars])
+              (hok d' hd'Y).2 (y, some τ') (by simp [hs'])
             obtain rfl : τy = τ' := Option.some.inj (hK.1 y _ _ hgy hg')
             exact ⟨v, hv1, hv2⟩
           · cases hsn

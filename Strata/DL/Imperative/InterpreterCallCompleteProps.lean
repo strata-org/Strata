@@ -140,6 +140,13 @@ private theorem follows_forM_emitG {F : P.Factory} {R : ChoiceRecord P} {Q : Eve
     simp only [List.forM_eq_forM, List.forM_cons, obs.run_bind, hs] at h1 ⊢
     exact h1
 
+omit [HasFvars P] [DecidableEq P.Expr] [HasOldIdent P] in
+/-- An engine `set` emits no events. -/
+private theorem EvalCmdEngE.set_evs_nil {R : ChoiceRecord P} {f : P.Factory}
+    {σ σ' : SemanticStore P} {loc : P.Location} {rhs : ExprOrNondet P} {md : MetaData P}
+    {evs : List (Event P)} (h : EvalCmdEngE P R f σ (.set loc rhs md) σ' evs) : evs = [] := by
+  cases h <;> rfl
+
 omit [HasFvars P] [HasOldIdent P] in
 /-- An oracle-reading base-command evaluation from a denoting store whose events satisfy `Q` is
     performed by `stepBaseCmdStore` at the runtime factory of `F` at every large enough fuel from
@@ -164,7 +171,7 @@ private theorem oracleCmdEngE_followsG {F : P.Factory} {R : ChoiceRecord P} {Q :
   · exact oracleCmdEngE_follows obs cfgr (Q := fun _ => False) Pending (fun _ _ _ h => h.elim) hf
       hMono hd h nofun st hst
   obtain ⟨he, ⟨-, rfl⟩ | ⟨_, _, _, _, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩⟩ := h
-  all_goals cases he
+  all_goals first | cases he | exact absurd (EvalCmdEngE.set_evs_nil he) (by simp)
   all_goals
     obtain ⟨s, h1⟩ := (by first
       | exact hemit (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
@@ -1171,7 +1178,7 @@ omit [HasFvars P] [DecidableEq P.Expr] [HasOldIdent P] in
     bound slot to a value of its stored type passes the engine's value checks (`hhavoc`). -/
 private theorem havocOracle_of_havocVars
     (hhavoc : ∀ f σ x v σ', UpdateState P σ x v σ' → HasVal.valueOfStoredTy (P := P) f σ x v →
-      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set x .nondet MetaData.empty) σ' [])
+      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set (P.ofIdent x) .nondet MetaData.empty) σ' [])
     {f : P.Factory} {σ σ' : SemanticStore P} {xs : List P.Ident} (h : HavocVars f σ xs σ') :
     ∃ cs, ∀ rest, HavocOracle f σ xs σ' (cs ++ rest) rest := by
   induction h with
@@ -1198,7 +1205,7 @@ theorem runChoices_of_stepStmtExtStarE
     (hchk : ∀ f σ c σ' evs, EvalCmdE (P := P) f σ c σ' evs →
       EvalCmdEngE P (ChoiceRecord.typed P) f σ c σ' evs)
     (hhavoc : ∀ f σ x v σ', UpdateState P σ x v σ' → HasVal.valueOfStoredTy (P := P) f σ x v →
-      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set x .nondet MetaData.empty) σ' [])
+      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set (P.ofIdent x) .nondet MetaData.empty) σ' [])
     {c c' : Config P (CmdExt P)} {evs : List (Event P)}
     (h : StepStmtExtStarE π c evs c') :
     ∃ cs, RunChoices π c evs c' cs := by
@@ -1218,7 +1225,7 @@ theorem runChoices_of_stepStmtExtStarE
         exact ⟨[_], 0, fun _ => ⟨_, rfl,
           hchk _ _ _ _ _ (.eval_set_nondet (.update ‹_› hx ‹_›) ‹_› ‹_›),
           .inr ⟨_, _, rfl, hx, .inr ⟨_, rfl⟩⟩⟩⟩
-      | _ => exact ⟨[], 0, fun _ => ⟨_, rfl, hchk _ _ _ _ _ (by constructor <;> assumption),
+      | _ => exact ⟨[], 0, fun _ => ⟨_, rfl, hchk _ _ _ _ _ (by constructor! <;> assumption),
           .inl ⟨rfl, rfl⟩⟩⟩
     | call_sem hπ hno he _ hx ih =>
       obtain ⟨ss, ρ', o, hss, rfl, hr⟩ | ⟨g, ρE, o, hg, rfl, hr⟩ := ih

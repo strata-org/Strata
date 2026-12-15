@@ -881,7 +881,7 @@ theorem nameJoinValues_spec {scfg : ExploreCfg} (next : Nat)
 
 /-- `mkSym` is the free variable named `symIdent`, annotated with its type. -/
 theorem mkSym_eq (pre : String) (k : Nat) (ty : LMonoTy) (name : String) :
-    mkSym pre k ty name = .fvar symExecLoc (symIdent pre k name) (some ty) := rfl
+    mkSym pre k ty name = .read symExecLoc (symIdent pre k name) (some ty) := rfl
 
 /-- `takeWhile p` takes a list whose elements all pass `p` whole, then what it takes of the
     rest. -/
@@ -972,7 +972,7 @@ private theorem denoteEval_of_beqIgnoringMetadata {M : ModeledFactory CoreLParam
 private theorem noSymFrom_mkSym {pre : String} {j k : Nat} (hjk : j < k)
     (ty : LMonoTy) (name : String) : NoSymFrom pre k (mkSym pre j ty name) := by
   intro p hp ⟨k', hk', name', he⟩
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp
   subst hp
   have := symIdent_index_inj pre _ _ _ _ he
   omega

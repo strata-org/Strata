@@ -123,7 +123,7 @@ phase's own route), and its invariant post. The invariant
 `Inv moreFns` is parameterized by the caller's functions, so that a phase built from `moreFns`
 reads them as the state's factory does (`StartFactoryKept`); it is
 indexed by the segment of the pipeline (`Segment`). Every obligation instantiates it at the empty
-factory `Lambda.Factory.default` (no caller functions). The phases are those `corePipelinePhases`
+factory `Lambda.FactoryG.default` (no caller functions). The phases are those `corePipelinePhases`
 builds for `vcgen := .wp`, up to `RunsAlike`: the verifier wraps each phase in a counterexample
 back-link, which changes no run (`wpPhaseListWith`, `coreTypeCheckPhases_alike`,
 `coreLinkedPhases_alike`; runs carried across by `PhasesRunRecording.of_rel₂`).
@@ -352,7 +352,7 @@ the output of `typeCheck`.
   calls and mutually recursive procedures, and programs with them are outside the statement's
   scope.
 - It is stated without caller functions: `moreFns` is the empty factory
-  (`Lambda.Factory.default`, the pipeline's default), so the start factory is Core's
+  (`Lambda.FactoryG.default`, the pipeline's default), so the start factory is Core's
   (`addFactory_default`), and so are the per-phase obligations. The invariant stays parameterized
   by `moreFns`; its caller trust (`Base.callerTrusted`, `CallerFunctionsTrusted`) holds of the
   empty factory given that Core's built-ins are ready for Simplify
@@ -717,7 +717,7 @@ structure RegexLangs {tc : Lambda.TyConstrInterp} (op : Lambda.OpInterp tc)
 @[expose] def EvaluatorSoundStd (F : Lambda.Factory CoreLParams) (f : Lambda.LFunc CoreLParams)
     (ceval : Lambda.ConcreteEval CoreLParams) : Prop :=
   ∀ (tc : Lambda.TyConstrInterp) (op : Lambda.OpInterp tc), StandardMaps op →
-    StandardContains op → StandardRegex op → Lambda.LFunc.InterpConsistentEval tc op F f ceval
+    StandardContains op → StandardRegex op → Lambda.LFuncG.InterpConsistentEval tc op F f ceval
 
 /-- **Every occurrence of a formal in the body of `f` is annotated at the formal's type.** -/
 @[expose] def FormalsAnnotatedAtType (f : Lambda.LFunc CoreLParams) : Prop :=
@@ -727,7 +727,7 @@ structure RegexLangs {tc : Lambda.TyConstrInterp} (op : Lambda.OpInterp tc)
     the types of abstractions too. -/
 @[expose] def annotB : Expression.Expr → Bool
   | .op _ _ ty => ty.isSome
-  | .fvar _ _ ty => ty.isSome
+  | .read _ _ ty => ty.isSome
   | .quant _ _ _ ty tr b => ty.isSome && annotB tr && annotB b
   | .abs _ _ ty b => ty.isSome && annotB b
   | .app _ f a => annotB f && annotB a
@@ -817,8 +817,8 @@ end PrecondElimFacts
     `true`. -/
 @[expose] def FuncDefHolds (F : Lambda.Factory CoreLParams) (tc : Lambda.TyConstrInterp)
     (op : Lambda.OpInterp tc) (f : Lambda.LFunc CoreLParams) : Prop :=
-  (∀ b, f.body = some b → Lambda.LFunc.InterpConsistentBody tc op f b) ∧
-  (∀ ce, f.concreteEval = some ce → Lambda.LFunc.InterpConsistentEval tc op F f ce) ∧
+  (∀ b, f.body = some b → Lambda.LFuncG.InterpConsistentBody tc op f b) ∧
+  (∀ ce, f.concreteEval = some ce → Lambda.LFuncG.InterpConsistentEval tc op F f ce) ∧
   (∀ ax ∈ f.axioms, ∀ (vt : Lambda.TyVarVal) (fv : Lambda.FreeVarVal CoreLParams tc)
     (h : Lambda.LExpr.HasTypeA [] ax .bool),
     (Lambda.LExpr.denote tc op fv vt .nil ax .bool h : Bool) = Bool.true)
@@ -871,9 +871,9 @@ end CallerTrust
     (`FuncFvarsAnnotatedOnce`); every constructor of `moreFns` has as output its type
     constructor applied to distinct type variables (`ConstrOutputShaped`); every concrete
     evaluator of `moreFns` commutes with substituting sorts for opaque types on well-typed calls
-    (`Lambda.LFunc.ConcreteEvalNatural`) or agrees with every model with standard maps
+    (`Lambda.LFuncG.ConcreteEvalNatural`) or agrees with every model with standard maps
     (`EvaluatorSoundStd`), and commutes with renaming free variables
-    (`EvaluatorFvarRenaming`, `Lambda.LFunc.ConcreteEvalRenames`);
+    (`EvaluatorFvarRenaming`, `Lambda.LFuncG.ConcreteEvalRenames`);
     every precondition of a function of `moreFns` is typed at its formals
     (`PrecondTypedAtFormals`); the body of every function of `moreFns` annotates each formal
     at its type (`FormalsAnnotatedAtType`); with `F₁` the factory `seqTotalize` makes of `F₀`
@@ -888,18 +888,18 @@ end CallerTrust
     arity (`CallerPrecondsKnown`); and no function of `moreFns` is named like a copy
     monomorphization makes or a rank function (`NotGeneratedFuncName`). Every concrete evaluator
     of `F₀` returns, on arguments typed at an instance of its function's inputs, a result typed at
-    that instance of its output (`Lambda.Factory.EvalWellTyped`, part of `EvalSoundWF`). `F₀` is
+    that instance of its output (`Lambda.FactoryG.EvalWellTyped`, part of `EvalSoundWF`). `F₀` is
     ready for Simplify (`FactoryReady`) in every context whose registered types extend Core's.
     Every concrete evaluator of `moreFns` returns, on arguments whose datatype values name
-    constructors of a factory, a result with the same property (`LFunc.EvalKeepsCtorsIn`). The
+    constructors of a factory, a result with the same property (`LFuncG.EvalKeepsCtorsIn`). The
     evaluators, bodies and axioms of `moreFns` do not read the names of operators outside any
     factory that finds every function of `F₀` under its name (`CallerDefsIgnoreFresh`). Every
     function of `moreFns` has its type parameters in its signature and annotates its
     preconditions over them (`CallerFnsOver`). No constant of the body of a function of
     `moreFns` holds a datatype value (`CallerFnBodiesNoData`). -/
 @[expose] def CallerFunctionsTrusted (moreFns : Lambda.Factory CoreLParams) : Prop :=
-  ∃ F₀, Core.Factory.addFactory moreFns = .ok F₀ ∧ Lambda.Factory.EvalSoundWF F₀ ∧
-    Lambda.Factory.OpsClosed F₀ ∧ FactoryTyNamesClean moreFns ∧
+  ∃ F₀, Core.Factory.addFactory moreFns = .ok F₀ ∧ Lambda.FactoryG.EvalSoundWF F₀ ∧
+    Lambda.FactoryG.OpsClosed F₀ ∧ FactoryTyNamesClean moreFns ∧
     (∀ f ∈ moreFns.toArray, PrecondsScoped F₀ f) ∧
     (∀ f ∈ moreFns.toArray, FuncFvarsAnnotatedOnce f) ∧
     (∀ f ∈ moreFns.toArray, ∀ e ∈ f.body.toList ++ f.axioms ++ f.preconditions.map (·.expr),
@@ -922,7 +922,7 @@ end CallerTrust
     (∀ f ∈ moreFns.toArray, NotGeneratedFuncName f.name.name) ∧
     (∀ C : Lambda.LContext CoreLParams, Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes →
       FactoryReady F₀ C) ∧
-    (∀ f ∈ moreFns.toArray, Lambda.LFunc.EvalKeepsCtorsIn f) ∧
+    (∀ f ∈ moreFns.toArray, Lambda.LFuncG.EvalKeepsCtorsIn f) ∧
     CallerDefsIgnoreFresh F₀ moreFns ∧ CallerFnsOver moreFns ∧ CallerFnBodiesNoData moreFns
 
 /-- **Core's built-ins mention only Core's functions, and in their measures only monomorphic
@@ -937,7 +937,7 @@ end CallerTrust
     EvaluatorAnnotsKept Core.Factory ce
 
 /-- **Core's built-in evaluators and those of generated datatype functions commute with
-    substituting sorts for opaque types on well-typed calls** (`Lambda.LFunc.ConcreteEvalNatural`;
+    substituting sorts for opaque types on well-typed calls** (`Lambda.LFuncG.ConcreteEvalNatural`;
     proved, `builtinEvaluatorsNatural_holds`): every function of `Core.Factory`, and every
     function `genBlockFactory` generates for a datatype block no datatype of which is named like
     the type of functions (`Lambda.NoArrowDatatype`). -/
@@ -954,7 +954,7 @@ theorem builtinEvaluatorsNatural_holds : BuiltinEvaluatorsNaturalObligation :=
     (Lambda.genBlockFactory_eval hg hna f hf).1⟩
 
 /-- **Core's built-in evaluators and those of generated datatype functions commute with renaming
-    free variables** (`Lambda.LFunc.ConcreteEvalRenames`; proved,
+    free variables** (`Lambda.LFuncG.ConcreteEvalRenames`; proved,
     `builtinEvaluatorsRenames_holds`): every function of `Core.Factory`, and every function
     `genBlockFactory` generates for a datatype block no datatype of which is named like the type
     of functions (`Lambda.NoArrowDatatype`). -/
@@ -1040,11 +1040,11 @@ theorem builtinEvaluatorsRenames_holds : BuiltinEvaluatorsRenamesObligation :=
     and those about the start factory, Core's built-ins, are `factory_evalSoundWF`,
     `factory_opsClosed` and `BuiltinFactoryReadyObligation`. -/
 theorem callerFunctionsTrusted_default (h : BuiltinFactoryReadyObligation) :
-    CallerFunctionsTrusted Lambda.Factory.default := by
+    CallerFunctionsTrusted Lambda.FactoryG.default := by
   refine ⟨Core.Factory, addFactory_default, factory_evalSoundWF, factory_opsClosed,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun n _ hn => absurd ((Lambda.Factory.mem_iff_getElem?_isSome _ n).2 hn)
-      (Lambda.Factory.default_empty n),
+    fun n _ hn => absurd ((Lambda.FactoryG.mem_iff_getElem?_isSome _ n).2 hn)
+      (Lambda.FactoryG.default_empty n),
     ?_, ?_, ?_, h, ?_, fun _ _ => ?_, ?_, ?_⟩
   all_goals exact fun f hf => absurd hf (Array.not_mem_empty f)
 
@@ -1215,7 +1215,7 @@ structure PolyBodiesTypeSpec (p : Program) : Prop where
 /-- **The concrete evaluators of `F` return typed results at the calls Simplify makes**: called at
     an instance of its function's type, on operator-consistent arguments typed at the instantiated
     inputs, an evaluator returns a result typed at the instantiated output
-    (`Lambda.Factory.EvalWellTyped`, asked only on operator-consistent arguments, as
+    (`Lambda.FactoryG.EvalWellTyped`, asked only on operator-consistent arguments, as
     `EvalOpsConsistentAtCalls` asks). An argument whose operator is annotated at a type that is no
     instance of its signature, such as a constructor applied at the wrong type, which a
     generated destructor matches by name only, is not one Simplify passes. -/
@@ -1229,13 +1229,13 @@ structure PolyBodiesTypeSpec (p : Program) : Prop where
       Lambda.LExpr.HasTypeA [] result (Lambda.LMonoTy.subst tySubst (F[f]).output)
 
 /-- **Simplify's factory evaluates as it denotes, at the calls Simplify makes**: the conditions
-    of `Lambda.Factory.EvalSoundWF` (the factory and a type factory are well formed, bodies and
+    of `Lambda.FactoryG.EvalSoundWF` (the factory and a type factory are well formed, bodies and
     evaluators keep typing and free-variable annotations, bodies keep operator annotations), with
     the typing and the operator consistency of the evaluators' results asked only at the calls
     Simplify makes (`EvalWellTypedAtCalls`, `EvalOpsConsistentAtCalls`). -/
 structure SimplifyEvalSoundWF (F : Lambda.Factory CoreLParams) : Prop where
-  wf : ∃ tf, Lambda.Factory.WF F tf
-  wt : Lambda.Factory.WellTyped F
+  wf : ∃ tf, Lambda.FactoryG.WF F tf
+  wt : Lambda.FactoryG.WellTyped F
   evalWt : EvalWellTypedAtCalls F
   bodyOps : ∀ (f : String), (hf : f ∈ F) → ∀ body callee args S, (F[f]).body = some body →
     (F[f]).computeTypeSubst callee args = some S →
@@ -1516,7 +1516,7 @@ end TermCheckFacts
     formals**: Boolean typing at `int` in the empty context, every formal annotated at its type,
     and every free variable a formal. -/
 @[expose] def FuncMeasuresTypedFact (p : Program) : Prop :=
-  ∀ d ∈ p.decls, ∀ f ∈ d.funcs, ∀ m, f.measure = some m → (∀ md x ty, m ≠ .fvar md x ty) →
+  ∀ d ∈ p.decls, ∀ f ∈ d.funcs, ∀ m, f.measure = some m → (∀ md x ty, m ≠ .read md x ty) →
     LExpr.HasTypeA [] m .int ∧ fvars_annotated_by (T := CoreLParams) f.inputs m ∧
       ∀ q ∈ LExpr.freeVars m, q.1 ∈ f.inputs.keys
 
@@ -1716,7 +1716,7 @@ end InsertLoopPhaseFacts
 
 /-- **The functions of the state's factory keep constructor-built values**: every concrete
     evaluator of every function of the state's factory keeps `LExpr.CtorsIn` at every factory
-    (`LFunc.EvalKeepsCtorsIn`), and no constant of its body holds a datatype value. Core's
+    (`LFuncG.EvalKeepsCtorsIn`), and no constant of its body holds a datatype value. Core's
     built-ins and the caller's functions (caller trust, `CallerFunctionsTrusted`) give it at type
     checking, and the copies monomorphization adds to the state keep it. -/
 @[expose] def StateFactoryKeepsCtors (s : Transform.CoreTransformState) : Prop :=
@@ -1850,7 +1850,7 @@ end
     (`LConst.hasData`). Precondition elimination asserts these preconditions in the program, so
     the program keeps `ProgramConstsNoData`. Core's built-ins and the caller's functions give it
     at type checking, which rejects every datatype-valued constant of the caller's functions
-    (`Factory.checkThenAdd`), and each phase that adds functions to the state keeps it. -/
+    (`FactoryG.checkThenAdd`), and each phase that adds functions to the state keeps it. -/
 @[expose] def StateFnPrecondsNoData (s : Transform.CoreTransformState) : Prop :=
   ∀ f ∈ s.factory.toArray, ∀ pc ∈ f.preconditions, ∀ c ∈ LExpr.getConsts pc.expr,
     c.hasData = Bool.false
@@ -2151,7 +2151,7 @@ structure Base (moreFns : Lambda.Factory CoreLParams) (s : Transform.CoreTransfo
   framesOK : ∀ q md, Decl.proc q md ∈ p.decls →
     ∀ v ∈ Imperative.HasVarsImp.modifiedVars (P := Expression) q.body,
       v ∈ q.header.outputs.keys ++ Imperative.HasVarsImp.definedVars (P := Expression) q.body false
-  factorySound : Lambda.Factory.EvalSoundWF s.factory
+  factorySound : Lambda.FactoryG.EvalSoundWF s.factory
   postScoped : ∀ q md, Decl.proc q md ∈ p.decls → ∀ lc ∈ q.spec.postconditions.toList,
     ∀ x ∈ HasFvars.getFvars (P := Expression) lc.2.expr, x ∈ q.entryScope
   distinctsTyped : ∀ n es md, Decl.distinct n es md ∈ p.decls → ∃ τ : Lambda.LMonoTy, τ.IsGround ∧
@@ -2161,7 +2161,7 @@ structure Base (moreFns : Lambda.Factory CoreLParams) (s : Transform.CoreTransfo
   callerTrusted : CallerFunctionsTrusted moreFns
   funcNamesNotInState : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, s.factory[f.name.name]? = none
   funcNamesNotDatatype : FuncNamesNotDatatype p
-  stateOpsClosed : Lambda.Factory.OpsClosed s.factory
+  stateOpsClosed : Lambda.FactoryG.OpsClosed s.factory
   procNamesNodup : (p.decls.filterMap fun d => match d with
     | .proc q _ => some q.header.name.name
     | _ => none).Nodup
@@ -2218,7 +2218,7 @@ structure BaseNoOrder (moreFns : Lambda.Factory CoreLParams) (s : Transform.Core
   framesOK : ∀ q md, Decl.proc q md ∈ p.decls →
     ∀ v ∈ Imperative.HasVarsImp.modifiedVars (P := Expression) q.body,
       v ∈ q.header.outputs.keys ++ Imperative.HasVarsImp.definedVars (P := Expression) q.body false
-  factorySound : Lambda.Factory.EvalSoundWF s.factory
+  factorySound : Lambda.FactoryG.EvalSoundWF s.factory
   postScoped : ∀ q md, Decl.proc q md ∈ p.decls → ∀ lc ∈ q.spec.postconditions.toList,
     ∀ x ∈ HasFvars.getFvars (P := Expression) lc.2.expr, x ∈ q.entryScope
   distinctsTyped : ∀ n es md, Decl.distinct n es md ∈ p.decls → ∃ τ : Lambda.LMonoTy, τ.IsGround ∧
@@ -2228,7 +2228,7 @@ structure BaseNoOrder (moreFns : Lambda.Factory CoreLParams) (s : Transform.Core
   callerTrusted : CallerFunctionsTrusted moreFns
   funcNamesNotInState : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, s.factory[f.name.name]? = none
   funcNamesNotDatatype : FuncNamesNotDatatype p
-  stateOpsClosed : Lambda.Factory.OpsClosed s.factory
+  stateOpsClosed : Lambda.FactoryG.OpsClosed s.factory
   procNamesNodup : (p.decls.filterMap fun d => match d with
     | .proc q _ => some q.header.name.name
     | _ => none).Nodup
@@ -2589,7 +2589,7 @@ structure ProgOpsOver (N : String → Prop) (p : Program) : Prop where
   names : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, N f.name.name
 
 /-- **No function `p` declares has a type variable in its annotations** (`Lambda.annotTyVars`):
-    the body, axioms, preconditions and measure (`LFunc.exprs`) of every function of every
+    the body, axioms, preconditions and measure (`LFuncG.exprs`) of every function of every
     declaration of `p` (`Decl.funcs`), the members of a recursive block included, annotate at
     ground types only, as the lemmas do from `monomorphic` on (`LemmasTyVarFree`). -/
 @[expose] def ProgFuncsTyVarFree (p : Program) : Prop :=
@@ -2852,7 +2852,7 @@ end GroundAnnots
     `funcNamesFresh`), as `contextualRewritePhase_overapproximates` asks (`FactoryFacts`). -/
 @[expose] def RewriteFactoryFactsObligation : Prop :=
   ∀ (k : Segment) (s : Transform.CoreTransformState) (p : Program),
-    Inv Lambda.Factory.default k s p →
+    Inv Lambda.FactoryG.default k s p →
     ∀ F s₁, (Core.Simplify.programFactory (Core.ContextualRewrite.withoutCopyMarks p)).run s =
         (.ok F, s₁) →
       Core.ContextualRewrite.FactoryFacts F p
@@ -3146,17 +3146,17 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     correctness of its graph analyses (`Program.CFGAnalysesCorrect`). -/
 @[expose] def TypeCheckSound (o : VerifyOptions) : Prop :=
   ∀ p s' p', ProgramNamesNotGenerated p → MarkedProcsCallFree p →
-    (typeCheckPipelinePhase o (moreFns := Lambda.Factory.default)).Runs
+    (typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)).Runs
       (wpStart Core.Factory p) p s' p' →
     (o.proceduresToVerify = none → ProgramFact.noCFGBodies.holds p') →
     (o.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) →
-    Inv Lambda.Factory.default .typed s' p' ∧ s'.factory = Core.Factory
+    Inv Lambda.FactoryG.default .typed s' p' ∧ s'.factory = Core.Factory
 
 /-- **No phase changes whether the state trusts the record of the claimed name prefixes** (to
     prove): a run of a phase of the default `--vcgen wp` order ends in a state whose
     `identPrefixesTrusted` is that of the state it started from. -/
 @[expose] def TrustFlagKeptObligation : Prop :=
-  ∀ (o : VerifyOptions), ∀ φ ∈ wpPhaseListWith o Lambda.Factory.default,
+  ∀ (o : VerifyOptions), ∀ φ ∈ wpPhaseListWith o Lambda.FactoryG.default,
     ∀ s p s' p', φ.Runs s p s' p' → s'.identPrefixesTrusted = s.identPrefixesTrusted
 
 /-- `eraseAscriptions`: within `.typed`, on programs without CFG bodies. It also carries
@@ -3168,11 +3168,11 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     nothing, so the assertion fails, while its erasure `5 == 5` holds. -/
 @[expose] def EraseAscriptionsSound : Prop :=
   PhaseSound
-    (fun s p => Inv Lambda.Factory.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
-    (fun s p => Inv Lambda.Factory.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
+    (fun s p => Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
+    (fun s p => Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
     (fun _ _ => idRoute) (fun _ _ _ _ => True) eraseAscriptionsPipelinePhase ∧
   ∀ s p s' p',
-    Inv Lambda.Factory.default .typed s p ∧ ProgramFact.noCFGBodies.holds p →
+    Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p →
     eraseAscriptionsPipelinePhase.Runs s p s' p' →
     (FreeRequiresHold s.factory p → FreeRequiresHold s'.factory p') ∧
     ∀ n, EntrySpecHolds (fun _ => True) s.factory p (.proc n) →
@@ -3181,40 +3181,40 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 /-- `assertNoCFGBodies`: from `.typed` to `.structured`. Proved as `assertNoCFGBodies_holds` in
     `WPPipelineSoundness/AssertNoCFGBodies.lean`. -/
 @[expose] def AssertNoCFGBodiesSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .typed)
-    (Inv Lambda.Factory.default .structured) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .typed)
+    (Inv Lambda.FactoryG.default .structured) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     (ProgramFact.assertPhase .noCFGBodies)
 
 /-- `termCheck`: within `.callFree`. -/
 @[expose] def TermCheckSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .callFree)
-    (Inv Lambda.Factory.default .callFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .callFree)
+    (Inv Lambda.FactoryG.default .callFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     termCheckPipelinePhase
 
 /-- `precondElim`, with the contract well-formedness mode of the options: within `.callFree`. -/
 @[expose] def PrecondElimSound (o : VerifyOptions) : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .callFree)
-    (Inv Lambda.Factory.default .callFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .callFree)
+    (Inv Lambda.FactoryG.default .callFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     (precondElimPipelinePhase o.effectiveContractWF)
 
 /-- `seqTotalize`: from `.callFree`, on a program whose standard models expand
     (`ProcModelsExpand`, trusted of the output of `precondElim`), to `.totalized`. -/
 @[expose] def SeqTotalizeSound : Prop :=
   PhaseSound
-    (fun s p => Inv Lambda.Factory.default .callFree s p ∧ ProcModelsExpand s.factory p)
-    (Inv Lambda.Factory.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+    (fun s p => Inv Lambda.FactoryG.default .callFree s p ∧ ProcModelsExpand s.factory p)
+    (Inv Lambda.FactoryG.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     seqTotalizePipelinePhase
 
 /-- `insertLoopInvariantAsserts`: from `.totalized` to `.totalized`. -/
 @[expose] def InsertLoopInvariantAssertsSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .totalized)
-    (Inv Lambda.Factory.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .totalized)
+    (Inv Lambda.FactoryG.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     insertLoopInvariantAssertsPipelinePhase
 
 /-- `loopElim`: from `.totalized` to `.loopFree`. -/
 @[expose] def LoopElimSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .totalized)
-    (Inv Lambda.Factory.default .loopFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .totalized)
+    (Inv Lambda.FactoryG.default .loopFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     loopElimPipelinePhase
 
 /-- `genOpaqueTypeParams`: from `.loopFree` to `.monomorphic`; and, from what `Inv .loopFree`
@@ -3225,10 +3225,10 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     phase chooses the opaque and closing types it generates apart from the type names of the
     state's factory. -/
 @[expose] def GenOpaqueTypeParamsSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .loopFree)
-    (Inv Lambda.Factory.default .monomorphic) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .loopFree)
+    (Inv Lambda.FactoryG.default .monomorphic) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     genOpaqueTypeParamsPipelinePhase ∧
-  ∀ s p s' p', Inv Lambda.Factory.default .loopFree s p →
+  ∀ s p s' p', Inv Lambda.FactoryG.default .loopFree s p →
     genOpaqueTypeParamsPipelinePhase.Runs s p s' p' →
     ∀ tc md, Decl.type (.con tc) md ∈ p'.decls → (∀ md', Decl.type (.con tc) md' ∉ p.decls) →
       ∀ f ∈ s.factory.toArray, (∀ ty ∈ funcTys f, tc.name ∉ Lambda.getTypeRefs ty) ∧
@@ -3281,65 +3281,65 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     so a model with `g = false` has no expansion. -/
 @[expose] def MonomorphizeFunctionsSound : Prop :=
   PhaseSound
-    (fun s p => Inv Lambda.Factory.default .monomorphic s p ∧ MonoCopiesPlacedBeforeAt s p)
-    (fun s p => ProcModelsExpand s.factory p → Inv Lambda.Factory.default .specialized s p)
+    (fun s p => Inv Lambda.FactoryG.default .monomorphic s p ∧ MonoCopiesPlacedBeforeAt s p)
+    (fun s p => ProcModelsExpand s.factory p → Inv Lambda.FactoryG.default .specialized s p)
     (fun _ _ => idRoute) (fun _ _ _ _ => True)
     monomorphizeFunctionsPipelinePhase
 
 /-- `simplify`: within `.specialized`. -/
 @[expose] def SimplifySound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .specialized)
-    (Inv Lambda.Factory.default .specialized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .specialized)
+    (Inv Lambda.FactoryG.default .specialized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     simplifyPhase
 
 /-- `nondetElim`: from `.specialized` to `.simplified`. -/
 @[expose] def NondetElimSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .specialized)
-    (Inv Lambda.Factory.default .simplified) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .specialized)
+    (Inv Lambda.FactoryG.default .simplified) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     NondetElim.nondetElimPipelinePhase
 
 /-- `wp`: from `.lemmaFree` to `.contractFree`. Its specification conjunct is where each
     postcondition, assumed nowhere and asserted at the end of the contract-wrapped body, becomes
     an assertion. -/
 @[expose] def WPSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .lemmaFree)
-    (Inv Lambda.Factory.default .contractFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
-    (wpPipelinePhase Lambda.Factory.default)
+  PhaseSound (Inv Lambda.FactoryG.default .lemmaFree)
+    (Inv Lambda.FactoryG.default .contractFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+    (wpPipelinePhase Lambda.FactoryG.default)
 
 /-- `ssa`: from `.contractFree` to `.passive`. -/
 @[expose] def SSASound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .contractFree)
-    (Inv Lambda.Factory.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
-    (ssaPipelinePhase Lambda.Factory.default)
+  PhaseSound (Inv Lambda.FactoryG.default .contractFree)
+    (Inv Lambda.FactoryG.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+    (ssaPipelinePhase Lambda.FactoryG.default)
 
 /-- `wpLoop`, the rewrite loop: within `.passive`. -/
 @[expose] def WPLoopSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .passive)
-    (Inv Lambda.Factory.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
-    (wpRewriteLoopPipelinePhase Lambda.Factory.default)
+  PhaseSound (Inv Lambda.FactoryG.default .passive)
+    (Inv Lambda.FactoryG.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+    (wpRewriteLoopPipelinePhase Lambda.FactoryG.default)
 
 /-- `betaReduce`: within `.passive`. -/
 @[expose] def BetaReduceSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .passive)
-    (Inv Lambda.Factory.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .passive)
+    (Inv Lambda.FactoryG.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     betaReducePipelinePhase
 
 /-- `contextualRewrite`: within `.passive`. -/
 @[expose] def ContextualRewriteSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .passive)
-    (Inv Lambda.Factory.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .passive)
+    (Inv Lambda.FactoryG.default .passive) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     contextualRewritePhase
 
 /-- `lambdaLift`: from `.passive` to `.lifted`. -/
 @[expose] def LambdaLiftSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .passive)
-    (Inv Lambda.Factory.default .lifted) (fun _ _ => idRoute) (fun _ _ _ _ => True)
-    (lambdaLiftPipelinePhase Lambda.Factory.default)
+  PhaseSound (Inv Lambda.FactoryG.default .passive)
+    (Inv Lambda.FactoryG.default .lifted) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+    (lambdaLiftPipelinePhase Lambda.FactoryG.default)
 
 /-- `separateVarNames`: from `.lifted` to `.final`. -/
 @[expose] def SeparateVarNamesSound : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .lifted)
-    (Inv Lambda.Factory.default .final) (fun _ _ => idRoute) (fun _ _ _ _ => True)
+  PhaseSound (Inv Lambda.FactoryG.default .lifted)
+    (Inv Lambda.FactoryG.default .final) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     separateVarNamesPipelinePhase
 
 /-- **The route of a procedure filter from `p` to `p'`**: a procedure `p'` keeps is covered by
@@ -3367,12 +3367,12 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     preconditions of every reached call holding (`FreeRequiresHold`), and the contract of each
     procedure name. -/
 @[expose] def FilterProceduresFirstSound (ps : List String) : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .typed)
-    (Inv Lambda.Factory.default .typed) filterRoute filterKeep
+  PhaseSound (Inv Lambda.FactoryG.default .typed)
+    (Inv Lambda.FactoryG.default .typed) filterRoute filterKeep
     (filterProceduresPipelinePhase ps) ∧
   FilterKeepsListed ps Bool.true ∧
   ∀ s p s' p',
-    Inv Lambda.Factory.default .typed s p → (filterProceduresPipelinePhase ps).Runs s p s' p' →
+    Inv Lambda.FactoryG.default .typed s p → (filterProceduresPipelinePhase ps).Runs s p s' p' →
     (FreeRequiresHold s.factory p → FreeRequiresHold s'.factory p') ∧
     ∀ n, EntrySpecHolds (fun _ => True) s.factory p (.proc n) →
       EntrySpecHolds (fun _ => True) s'.factory p' (.proc n)
@@ -3381,8 +3381,8 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     declaration lists: within `.totalized`; and it keeps the procedures `ps` names
     (`FilterKeepsListed`). -/
 @[expose] def FilterProceduresSecondSound (ps : List String) : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .totalized)
-    (Inv Lambda.Factory.default .totalized) filterRoute filterKeep
+  PhaseSound (Inv Lambda.FactoryG.default .totalized)
+    (Inv Lambda.FactoryG.default .totalized) filterRoute filterKeep
     (filterProceduresPipelinePhase ps (keepUnlistedLemmas := false)) ∧
   FilterKeepsListed ps Bool.false
 
@@ -3395,9 +3395,9 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 
 /-- `declObligations`: from `.simplified` to `.lemmaFree`, keeping every assertion. -/
 @[expose] def DeclObligationsSound (o : VerifyOptions) : Prop :=
-  PhaseSound (Inv Lambda.Factory.default .simplified)
-    (Inv Lambda.Factory.default .lemmaFree) declObligationsRoute
-    (fun _ _ _ _ => True) (declObligationsPipelinePhase o Lambda.Factory.default)
+  PhaseSound (Inv Lambda.FactoryG.default .simplified)
+    (Inv Lambda.FactoryG.default .lemmaFree) declObligationsRoute
+    (fun _ _ _ _ => True) (declObligationsPipelinePhase o Lambda.FactoryG.default)
 
 /-! ## `callElim` -/
 
@@ -3413,7 +3413,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     inline call semantics (`EvalCommandE`, rule `call_sem`); and the specification of the
     declarations entry, which `callElim` does not change, carries back. -/
 @[expose] def CallElimModularSound : Prop :=
-  ∀ s p s' p', Inv Lambda.Factory.default .structured s p → CalleesDeclaredBefore p →
+  ∀ s p s' p', Inv Lambda.FactoryG.default .structured s p → CalleesDeclaredBefore p →
     callElimPipelinePhase.Runs s p s' p' → FreeRequiresHold s.factory p →
     (∀ V : List String,
       (∀ n ∈ V, EntrySpecHolds (fun _ => True) s'.factory p' (.proc n)) →
@@ -3426,8 +3426,8 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     procedures they call (`CalleesDeclaredBefore`), ends in a state and program `Inv .callFree`
     admits. -/
 @[expose] def CallElimInvariantSound : Prop :=
-  ∀ s p s' p', Inv Lambda.Factory.default .structured s p → CalleesDeclaredBefore p →
-    callElimPipelinePhase.Runs s p s' p' → Inv Lambda.Factory.default .callFree s' p'
+  ∀ s p s' p', Inv Lambda.FactoryG.default .structured s p → CalleesDeclaredBefore p →
+    callElimPipelinePhase.Runs s p s' p' → Inv Lambda.FactoryG.default .callFree s' p'
 
 /-! ## Verification conditions -/
 
@@ -3480,7 +3480,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     those to one over all of them. -/
 @[expose] def ObligationExtractionRuntimeSound : Prop :=
   ∀ (s : Transform.CoreTransformState) (q : Program) obs,
-    Inv Lambda.Factory.default .final s q →
+    Inv Lambda.FactoryG.default .final s q →
     obligationsOf q s.factory = .ok obs →
     (∀ ob ∈ obs, ob.property ≠ .cover →
       ObligationValidOver (runtimeFactoryOf s.factory q.decls) ob) →
@@ -3504,7 +3504,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     `ObligationExtractionRuntimeSound` reads (`ObligationValidOver`). -/
 @[expose] def ExtractedObligationsWellTypedObligation : Prop :=
   ∀ (s : Transform.CoreTransformState) (q : Program) obs,
-    Inv Lambda.Factory.default .final s q →
+    Inv Lambda.FactoryG.default .final s q →
     obligationsOf q s.factory = .ok obs →
     ∀ ob ∈ obs, ob.property ≠ .cover → ObligationWellTyped (runtimeFactoryOf s.factory q.decls) ob
 
@@ -3518,7 +3518,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     expands a model of the input to the output's fresh functions (`<root>.Abs.<k>`). -/
 @[expose] def StringsToSmtObligationsSound : Prop :=
   ∀ (s s' : Transform.CoreTransformState) (p p' : Program) obs',
-    Inv Lambda.Factory.default .final s p → stringsToSmtPipelinePhase.Runs s p s' p' →
+    Inv Lambda.FactoryG.default .final s p → stringsToSmtPipelinePhase.Runs s p s' p' →
     obligationsOf p' s'.factory = .ok obs' →
     (∀ ob' ∈ obs', ob'.property ≠ .cover →
       ObligationNoCexOver (runtimeFactoryOf s'.factory p'.decls) ob') →
@@ -3558,7 +3558,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 @[expose] def KeepFilteredRecordingObligation : Prop :=
   ∀ (o : VerifyOptions) (ps : List String), o.proceduresToVerify = some ps →
   ∀ (F₀ : Lambda.Factory CoreLParams) (p : Program) s₁ p₁ sₑ pₑ s₂ p₂ s₅ p₅ s₆ p₆,
-    PhasesRunRecording [typeCheckPipelinePhase o (moreFns := Lambda.Factory.default)]
+    PhasesRunRecording [typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)]
       (wpStart F₀ p) p s₁ p₁ →
     PhasesRunRecording [eraseAscriptionsPipelinePhase]
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ sₑ pₑ →
@@ -3594,7 +3594,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     declarations with the callees of every procedure it keeps, and `assertNoCFGBodies` changes
     nothing. -/
 @[expose] def CalleesDeclaredBeforeKeptObligation : Prop :=
-  ∀ (o : VerifyOptions) s p s' p', Inv Lambda.Factory.default .typed s p → CalleesDeclaredBefore p →
+  ∀ (o : VerifyOptions) s p s' p', Inv Lambda.FactoryG.default .typed s p → CalleesDeclaredBefore p →
     PhasesRunRecording (wpCallElimInputPrefix o) s p s' p' → CalleesDeclaredBefore p'
 
 /-- The phases of the default `--vcgen wp` order after type checking and before
@@ -3621,7 +3621,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
       monomorphizeFunctionsPipelinePhase])
 
 /-- **The default `--vcgen wp` pipeline is sound.** For options in scope and no caller
-    functions (the empty factory `Lambda.Factory.default`, the pipeline's default `moreFns`, so
+    functions (the empty factory `Lambda.FactoryG.default`, the pipeline's default `moreFns`, so
     that the start factory is Core's, `addFactory_default`): on every program `p` that uses no
     name the pipeline generates (`ProgramNamesNotGenerated`), marks no well-formedness procedure
     that calls (`MarkedProcsCallFree`) and, under `--procedures`, has no CFG body (`noCFGBodies`,
@@ -3685,9 +3685,9 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     (options.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) →
   ∀ (s₁ : Transform.CoreTransformState) (p₁ : Program)
     (s' : Transform.CoreTransformState) (q : Program),
-    PhasesRunRecording (coreTypeCheckPhases options Lambda.Factory.default)
+    PhasesRunRecording (coreTypeCheckPhases options Lambda.FactoryG.default)
       (wpStart Core.Factory p) p s₁ p₁ →
-    PhasesRunRecording (coreLinkedPhases options Lambda.Factory.default)
+    PhasesRunRecording (coreLinkedPhases options Lambda.FactoryG.default)
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s' q →
     (∀ s₄ p₄, PhasesRunRecording (wpPrecondElimPrefix options)
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s₄ p₄ →

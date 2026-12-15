@@ -66,7 +66,7 @@ Key results:
   leaves functions alone proves those facts with.
 * `Program.TypesWellKindedAtDeclared.of` — `typesWellKinded` implies
   `typesWellKindedAtDeclared`.
-* `MonomorphizeFunctions.typeParamsScoped_iff` — `Lambda.Factory.TypeParamsScoped` is the factory
+* `MonomorphizeFunctions.typeParamsScoped_iff` — `Lambda.FactoryG.TypeParamsScoped` is the factory
   half of the Boolean checks `sigTypeArgsB` and `groundInstantiationsB`. -/
 
 namespace Core
@@ -349,7 +349,7 @@ theorem opResolves_of_opResolvesB {F : Lambda.Factory CoreLParams} {o : String}
   split at h
   · rename_i f hf
     obtain ⟨S, hS⟩ := Option.isSome_iff_exists.mp h
-    exact ⟨f, hf, S, by rw [Lambda.LFunc.instTy_eq]; exact (Lambda.LMonoTy.matchSubst_sound hS).symm⟩
+    exact ⟨f, hf, S, by rw [Lambda.LFuncG.instTy_eq]; exact (Lambda.LMonoTy.matchSubst_sound hS).symm⟩
   · cases h
 
 /-- **A program with no violation of `opsCoreOrMonotyped` has the fact**: an occurrence that
@@ -465,15 +465,15 @@ namespace MonomorphizeFunctions
 
 open Lambda in
 /-- **The type parameters of a factory's functions scope their annotations exactly when the
-    factory passes the pass's Boolean checks**: `Lambda.Factory.TypeParamsScoped F` holds exactly
+    factory passes the pass's Boolean checks**: `Lambda.FactoryG.TypeParamsScoped F` holds exactly
     when every function of `F` has its type parameters in its signature (`sigVarsB`) and only
     them in its annotations (`fnAnnotsWithin`), the factory halves of `sigTypeArgsB` and
     `groundInstantiationsB`. -/
 theorem typeParamsScoped_iff (F : Lambda.Factory CoreLParams) :
     F.TypeParamsScoped ↔
       (F.toArray.toList.all sigVarsB && F.toArray.toList.all fnAnnotsWithin) = true := by
-  simp only [Lambda.Factory.TypeParamsScoped, sigVarsB, fnAnnotsWithin, opAnnotsWithin,
-    Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Array.mem_toList_iff, LFunc.exprs,
+  simp only [Lambda.FactoryG.TypeParamsScoped, sigVarsB, fnAnnotsWithin, opAnnotsWithin,
+    Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Array.mem_toList_iff, LFuncG.exprs,
     ListMap.values_eq_map_snd]
   constructor
   · intro h

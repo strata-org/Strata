@@ -14,8 +14,8 @@ import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
 
 The concrete evaluators the builders of `IntBoolFactory` (`unaryOp`, `binaryOp`,
 `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp`) give commute with substituting sorts for
-opaque types (`LFunc.ConcreteEvalNatural`) and with renaming free variables
-(`LFunc.ConcreteEvalRenames`) and with renaming operators (`LFunc.ConcreteEvalRenamesOps`): they
+opaque types (`LFuncG.ConcreteEvalNatural`) and with renaming free variables
+(`LFuncG.ConcreteEvalRenames`) and with renaming operators (`LFuncG.ConcreteEvalRenamesOps`): they
 read literals through `LambdaLeanType.cevalTy` and build literals with `LambdaLeanType.mkConst`,
 which none of these changes.
 
@@ -323,7 +323,7 @@ theorem shortCircuitOp_concreteEvalRenames {n : T.Identifier} {absorb decided : 
 
 The builders read literals through `LambdaLeanType.cevalTy` and build them with
 `LambdaLeanType.mkConst`, which renaming operators changes neither of, so they commute with it
-(`LFunc.ConcreteEvalRenamesOps`) for any kept names. -/
+(`LFuncG.ConcreteEvalRenamesOps`) for any kept names. -/
 
 /-- The concrete evaluator of `unaryOp` commutes with `LExpr.renameOps`. -/
 theorem unaryOp_concreteEvalRenamesOps {n : T.Identifier}

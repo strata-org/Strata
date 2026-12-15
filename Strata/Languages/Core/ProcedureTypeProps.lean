@@ -403,7 +403,7 @@ private theorem SourceExpr.resolve_getFvars_known {C : Expression.TyContext}
     ∀ x ∈ HasFvars.getFvars e, x ∈ E.context.knownVars := by
   intro x hx
   have hx' : x ∈ (LExpr.freeVars e).map Prod.fst := by
-    rw [← Lambda.getVars_eq_freeVars_idents]
+    rw [← Core.getVars_core_eq]
     exact hx
   obtain ⟨⟨y, ann⟩, hmem, rfl⟩ := List.mem_map.mp hx'
   exact SourceExpr.resolve_WellScoped C E E' e et h _ hmem

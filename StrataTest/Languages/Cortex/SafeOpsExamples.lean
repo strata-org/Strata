@@ -33,9 +33,9 @@ meta def boxTy : LMonoTy := .tcons "Box" []
 
 /-- `Holder.mk` and `Holder..n`, at the types the relation reads them, `Box` read as `Composite`. -/
 meta def holderFuncs : Array (LFunc Core.CoreLParams) :=
-  #[LFunc.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, compositeTy)])
+  #[LFuncG.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, compositeTy)])
       (output := holderTy),
-    LFunc.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := compositeTy)]
+    LFuncG.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := compositeTy)]
 
 /-- The variable `n`. -/
 meta def var (n : String) : Core.Expression.Ident := ⟨n, ()⟩
@@ -71,13 +71,13 @@ meta def holderProg : UnorderedProgram :=
 -- `NullableRef..value!(n)` has no object that the model fixes when `n` is null: refused.
 #guard !(prog [.cmd (.init (var "x") (.forAll [] boxTy) .nondet .empty),
     .cmd (.init (var "n") (.forAll [] (.tcons nullableName [boxTy])) .nondet .empty),
-    .cmd (.set (var "x")
+    .cmd (.set (.var (var "x"))
       (.det (nullableValueT (.tcons nullableName [boxTy]) (mkFvar "n"))) .empty)]).safeOps
   holderFuncs
 
 -- `mkRef(5)`, with `mkRef` annotated `int → Box` and no constructor or destructor: refused.
 #guard !(prog [.cmd (.init (var "x") (.forAll [] boxTy) .nondet .empty),
-    .cmd (.set (var "x")
+    .cmd (.set (.var (var "x"))
       (.det (apiCall "mkRef" [.int] boxTy [.intConst Core.coreLoc 5])) .empty)]).safeOps
   holderFuncs
 
@@ -125,10 +125,10 @@ meta def optTy : LMonoTy := .tcons "Opt" []
 /-- The constructors of `Opt = None | Some(r : NullableRef<Box>)` and the destructor `Opt..r`, at
 the types the relation reads them. -/
 meta def optFuncs : Array (LFunc Core.CoreLParams) :=
-  #[LFunc.mk ⟨"Opt.None", ()⟩ (isConstr := true) (inputs := []) (output := optTy),
-    LFunc.mk ⟨"Opt.Some", ()⟩ (isConstr := true) (inputs := [(⟨"r", ()⟩, nullTy)])
+  #[LFuncG.mk ⟨"Opt.None", ()⟩ (isConstr := true) (inputs := []) (output := optTy),
+    LFuncG.mk ⟨"Opt.Some", ()⟩ (isConstr := true) (inputs := [(⟨"r", ()⟩, nullTy)])
       (output := optTy),
-    LFunc.mk ⟨"Opt..r", ()⟩ (inputs := [(⟨"x", ()⟩, optTy)]) (output := nullTy)]
+    LFuncG.mk ⟨"Opt..r", ()⟩ (inputs := [(⟨"x", ()⟩, optTy)]) (output := nullTy)]
 
 -- The destructor of a datatype with two constructors: refused, since `Opt..r(None)` has no value
 -- that the model fixes.

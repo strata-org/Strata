@@ -40,7 +40,7 @@ open Lambda
 
 /-- **Every free occurrence of `x` in `e` carries the type `τ`.** -/
 def Lemma.AbstractCalls.AnnotAs (x : CoreIdent) (τ : LMonoTy) : Expression.Expr → Prop
-  | .fvar _ y ty => y = x → ty = some τ
+  | .read _ y ty => y = x → ty = some τ
   | .abs _ _ _ e => AnnotAs x τ e
   | .quant _ _ _ _ tr e => AnnotAs x τ tr ∧ AnnotAs x τ e
   | .app _ a b | .eq _ a b => AnnotAs x τ a ∧ AnnotAs x τ b
@@ -55,7 +55,7 @@ private theorem closeVarByName_eq {x : CoreIdent} {τ : LMonoTy} :
       closeVarByName k x e = LExpr.varClose k (x, some τ) e := by
   intro k e
   induction e generalizing k with
-  | fvar m y ty =>
+  | read m y ty =>
     intro h
     simp only [AnnotAs] at h
     by_cases hy : y = x
@@ -68,7 +68,7 @@ private theorem AnnotAs_closeVarByName {x y : CoreIdent} {τ : LMonoTy} :
     ∀ (k : Nat) (e : Expression.Expr), AnnotAs x τ e → AnnotAs x τ (closeVarByName k y e) := by
   intro k e
   induction e generalizing k with
-  | fvar m z ty =>
+  | read m z ty =>
     intro h
     simp only [closeVarByName]
     split <;> simp_all [AnnotAs]
@@ -151,13 +151,13 @@ private inductive Abstracts (σ : String → Option String) (ρ : String → Opt
     Expression.Expr → Expression.Expr → Prop where
   | call {m : ExpressionMetadata} {f x : CoreIdent} {ty : LMonoTy} :
       σ x.name = some f.name → ρ x.name = some ty →
-      Abstracts σ ρ (.op m f (some ty)) (.fvar coreLoc x (some ty))
+      Abstracts σ ρ (.op m f (some ty)) (.read coreLoc x (some ty))
   | op {m : ExpressionMetadata} {f : CoreIdent} {ty : Option LMonoTy} :
       Abstracts σ ρ (.op m f ty) (.op m f ty)
   | const {m : ExpressionMetadata} {c} : Abstracts σ ρ (.const m c) (.const m c)
   | bvar {m : ExpressionMetadata} {i : Nat} : Abstracts σ ρ (.bvar m i) (.bvar m i)
-  | fvar {m : ExpressionMetadata} {y : CoreIdent} {ty : Option LMonoTy} :
-      Abstracts σ ρ (.fvar m y ty) (.fvar m y ty)
+  | read {m : ExpressionMetadata} {y : CoreIdent} {ty : Option LMonoTy} :
+      Abstracts σ ρ (.read m y ty) (.read m y ty)
   | abs {m n ty b b'} : Abstracts σ ρ b b' → Abstracts σ ρ (.abs m n ty b) (.abs m n ty b')
   | quant {m k n ty tr tr' b b'} : Abstracts σ ρ tr tr' → Abstracts σ ρ b b' →
       Abstracts σ ρ (.quant m k n ty tr b) (.quant m k n ty tr' b')
@@ -172,8 +172,8 @@ private inductive Abstracts (σ : String → Option String) (ρ : String → Opt
 private theorem Abstracts.hasTypeA {σ ρ} {e e' : Expression.Expr} (hab : Abstracts σ ρ e e') :
     ∀ {Δ τ}, e.HasTypeA Δ τ → e'.HasTypeA Δ τ := by
   induction hab with
-  | call => intro _ _ h; cases HasTypeA.op_inv h; exact .fvar
-  | op | const | bvar | fvar => exact id
+  | call => intro _ _ h; cases HasTypeA.op_inv h; exact .read (fun c hc => by simp at hc)
+  | op | const | bvar | read => exact id
   | abs _ ih => intro _ _ h; cases h; exact .abs (ih ‹_›)
   | quant _ _ ih1 ih2 => intro _ _ h; cases h; exact .quant (ih1 ‹_›) (ih2 ‹_›)
   | app _ _ ih1 ih2 => intro _ _ h; cases h; exact .app (ih1 ‹_›) (ih2 ‹_›)
@@ -196,9 +196,9 @@ private theorem Abstracts.denote_eq {σ ρ} {fv' : FreeVarVal CoreLParams tc}
     rw [denote_fvar, denote_op, hσ _ _ hs]
   | op | const | bvar =>
     intro _ _ _ bv h h'
-    exact denote_ext tc vt (fun _ _ _ => rfl) (by simp [LExpr.freeVars])
+    exact denote_ext tc vt (fun _ _ _ => rfl) (by simp)
       (fun _ _ _ _ _ => rfl) (fun _ _ _ _ => rfl) h' h
-  | fvar =>
+  | read =>
     intro hfv _ _ bv h h'
     exact denote_ext tc vt (fun _ _ _ => rfl) (fun n ty hn => hfv n ty hn _)
       (fun _ _ _ _ _ => rfl) (fun _ _ _ _ => rfl) h' h
@@ -212,25 +212,25 @@ private theorem Abstracts.denote_eq {σ ρ} {fv' : FreeVarVal CoreLParams tc}
     intro hfv _ _ bv h h'
     cases h with | quant _ h =>
     exact denote_quant_congr (hb.hasTypeA h) h h' _ fun x =>
-      ih (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])) (.cons x bv) _ _
+      ih (fun n ty hn => hfv n ty (by simp [hn])) (.cons x bv) _ _
   | app ha hb iha ihb =>
     intro hfv _ _ bv h h'
     cases h with | app h1 h2 =>
     rw [denote_app bv (ha.hasTypeA h1) (hb.hasTypeA h2) h', denote_app bv h1 h2,
-      iha (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])),
-      ihb (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn]))]
+      iha (fun n ty hn => hfv n ty (by simp [hn])),
+      ihb (fun n ty hn => hfv n ty (by simp [hn]))]
   | ite hc ht hf ihc iht ihf =>
     intro hfv _ _ bv h h'
     cases h with | ite h1 h2 h3 =>
     rw [denote_ite bv (hc.hasTypeA h1) (ht.hasTypeA h2) (hf.hasTypeA h3) h',
-      denote_ite bv h1 h2 h3, ihc (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])),
-      iht (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])),
-      ihf (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn]))]
+      denote_ite bv h1 h2 h3, ihc (fun n ty hn => hfv n ty (by simp [hn])),
+      iht (fun n ty hn => hfv n ty (by simp [hn])),
+      ihf (fun n ty hn => hfv n ty (by simp [hn]))]
   | eq ha hb iha ihb =>
     intro hfv _ _ bv h h'
     cases h with | eq h1 h2 =>
-    have e1 := iha (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])) bv h1 (ha.hasTypeA h1)
-    have e2 := ihb (fun n ty hn => hfv n ty (by simp [LExpr.freeVars, hn])) bv h2 (hb.hasTypeA h2)
+    have e1 := iha (fun n ty hn => hfv n ty (by simp [hn])) bv h1 (ha.hasTypeA h1)
+    have e2 := ihb (fun n ty hn => hfv n ty (by simp [hn])) bv h2 (hb.hasTypeA h2)
     by_cases hq : LExpr.denote tc op fv vt bv _ _ h1 = LExpr.denote tc op fv vt bv _ _ h2
     · rw [denote_eq_true bv _ _ h' (by rw [e1, e2, hq]), denote_eq_true bv h1 h2 _ hq]
     · rw [denote_eq_false bv _ _ h' (by rw [e1, e2]; exact hq), denote_eq_false bv h1 h2 _ hq]
@@ -254,8 +254,8 @@ private theorem Abstracts.annotAs_of_some {σ ρ} {e e' : Expression.Expr}
     (∀ ty, (y, ty) ∉ e.freeVars) → AnnotAs y τ e' := by
   induction hab with
   | call _ hr => intro _ hx; subst hx; simp_all
-  | fvar => intro h hx; subst hx; simp [LExpr.freeVars] at h
-  | _ => simp_all [AnnotAs, LExpr.freeVars]
+  | read => intro h hx; subst hx; simp at h
+  | _ => simp_all [AnnotAs]
 
 /-- `σ'` and `ρ'` extend `σ` and `ρ`. -/
 private def Extends (σ σ' : String → Option String) (ρ ρ' : String → Option LMonoTy) : Prop :=
@@ -277,7 +277,7 @@ private theorem Abstracts.mono {σ ρ σ' ρ'} (hx : Extends σ σ' ρ ρ') {e e
   | op => exact .op
   | const => exact .const
   | bvar => exact .bvar
-  | fvar => exact .fvar
+  | read => exact .read
   | abs _ ih => exact .abs ih
   | quant _ _ ih1 ih2 => exact .quant ih1 ih2
   | app _ _ ih1 ih2 => exact .app ih1 ih2
@@ -321,7 +321,7 @@ private theorem varFor_run_some {func : Function} {t : LMonoTy} (st : AbstractSt
     (ht : func.typeArgs.isEmpty → t = LMonoTy.mkArrow' func.output func.inputs.values)
     {x : CoreIdent}
     (hl : (if func.typeArgs.isEmpty then st.shared.lookup func.name.name else none) = some x) :
-    (varFor func (some t)).run st = pure (.fvar coreLoc x (some t), st) := by
+    (varFor func (some t)).run st = pure (.read coreLoc x (some t), st) := by
   simp only [List.isEmpty_iff] at hl
   simp [varFor, functionType_run st ht, hl]
 
@@ -331,7 +331,7 @@ private theorem varFor_run_none {func : Function} {t : LMonoTy} (st : AbstractSt
     (ht : func.typeArgs.isEmpty → t = LMonoTy.mkArrow' func.output func.inputs.values)
     (hl : (if func.typeArgs.isEmpty then st.shared.lookup func.name.name else none) = none) :
     let x : CoreIdent := ⟨Strata.Name.freshName st.used s!"{func.name.name}_fn", ()⟩
-    (varFor func (some t)).run st = pure (.fvar coreLoc x (some t),
+    (varFor func (some t)).run st = pure (.read coreLoc x (some t),
       { st with shared := (func.name.name, x) :: st.shared, vars := (x, t) :: st.vars,
                 used := st.used.insert x.name }) := by
   simp only [List.isEmpty_iff] at hl
@@ -425,7 +425,7 @@ private theorem abstractFunctions_spec (fns : List Function) (U₀ : String → 
     exact ⟨σ1, ρ1, hx1, hI1, .abs ha1⟩
   | const => exact fun _ σ ρ _ hI => ⟨σ, ρ, .refl, hI, .const⟩
   | bvar => exact fun _ σ ρ _ hI => ⟨σ, ρ, .refl, hI, .bvar⟩
-  | fvar => exact fun _ σ ρ _ hI => ⟨σ, ρ, .refl, hI, .fvar⟩
+  | read => exact fun _ σ ρ _ hI => ⟨σ, ρ, .refl, hI, .read⟩
 
 /-- The run of `abstractFunctions` in `Lemma.forallAbstractingCalls fns typeArgs binders e`
     abstracts the calls of `e` under maps `σ` and `ρ` that give no binder and no free variable of

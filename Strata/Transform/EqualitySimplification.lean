@@ -96,7 +96,7 @@ def addAssumption (fs : Facts) (n : Nat) (e : Expression.Expr) : Facts :=
       let a' := fs.seeThrough defDepth a
       if a'.beqIgnoringMetadata a then fs else fs.insert a' (.false valueLoc)
     else fs.insert e (.true valueLoc)
-  | .fvar _ x _ =>
+  | .read _ x _ =>
     let fs := fs.insert e (.true valueLoc)
     match n, fs.defOf? x with
     | n + 1, some d => addAssumption fs n d
@@ -277,8 +277,8 @@ def substAux (fs : Facts) (fuel : Nat) (depth : Nat) (e : Expression.Expr) :
     match fs.lookupTerm e h.val with
     | some v => pure (v, true, h)
     | none => pure (e, false, h)
-  | .fvar m x ty => do
-    let h : HashOf (.fvar m x ty) :=
+  | .read m x ty => do
+    let h : HashOf (.read m x ty) :=
       ⟨LExpr.hashFVar (hash x.name) (LExpr.hashOptTy ty), by simp only [LExpr.hashExpr]⟩
     match fs.vars.get? x, depth, fs.defOf? x with
     | some (some v), _, _ => pure (v, true, h)

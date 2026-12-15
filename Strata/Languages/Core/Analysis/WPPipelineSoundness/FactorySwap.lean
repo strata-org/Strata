@@ -21,16 +21,16 @@ public import Strata.Languages.Core.StmtExtendCallBridgeProps
 
 A factory `G` whose functions correspond one by one to those of `F`, each with the same name,
 signature, evaluator and constructor flag, and with definitions that hold wherever `F`'s do
-(`LFunc.Reframes`), has every model of `F` as a model, with the same interpretations of type
+(`LFuncG.Reframes`), has every model of `F` as a model, with the same interpretations of type
 constructors and operators (`Interp.reframe`). A runtime factory over `F` so carries over to one
 over `G` that evaluates every expression as it does (`ModeledFactory.reframe`). The same holds
-when the definitions of `G` hold only in the model's interpretation (`LFunc.ReframesAt`,
-`Interp.reframeAt`, `ModeledFactory.reframeAt`); the forms for `LFunc.Reframes` are this one
+when the definitions of `G` hold only in the model's interpretation (`LFuncG.ReframesAt`,
+`Interp.reframeAt`, `ModeledFactory.reframeAt`); the forms for `LFuncG.Reframes` are this one
 specialized.
 
 ## Key definitions
 
-`LFunc.DefHolds`, `LFunc.Reframes`, `LFunc.ReframesAt`, `Interp.reframeAt`,
+`LFuncG.DefHolds`, `LFuncG.Reframes`, `LFuncG.ReframesAt`, `Interp.reframeAt`,
 `ModeledFactory.reframeAt`, `Interp.reframe`, `ModeledFactory.reframe`, `SwapEnv`, `SwapTrace`.
 
 ## Key theorems
@@ -45,42 +45,42 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 
 /-- The definition of `f` holds in the interpretation `op` of operators of the factory `F`: its
     body and its evaluator are consistent with `op`, and its axioms denote `true`. -/
-@[expose] def LFunc.DefHolds (F : Factory T) (tc : TyConstrInterp) (op : OpInterp tc)
+@[expose] def LFuncG.DefHolds (F : Factory T) (tc : TyConstrInterp) (op : OpInterp tc)
     (f : LFunc T) : Prop :=
-  (∀ b, f.body = some b → LFunc.InterpConsistentBody tc op f b) ∧
-  (∀ ce, f.concreteEval = some ce → LFunc.InterpConsistentEval tc op F f ce) ∧
+  (∀ b, f.body = some b → LFuncG.InterpConsistentBody tc op f b) ∧
+  (∀ ce, f.concreteEval = some ce → LFuncG.InterpConsistentEval tc op F f ce) ∧
   (∀ ax ∈ f.axioms, ∀ (vt : TyVarVal) (fv : FreeVarVal T tc) (h : LExpr.HasTypeA [] ax .bool),
     (LExpr.denote tc op fv vt .nil ax .bool h : Bool) = true)
 
 /-- **A function with its definition replaced and its signature kept**: the rewritten functions
-    of `LFunc.Reframes` differ from the originals only here. -/
-@[expose] def LFunc.withDef (f : LFunc T) (b : Option (LExpr T.mono)) (ax : List (LExpr T.mono))
-    (pc : List (Strata.DL.Util.FuncPrecondition (LExpr T.mono) T.Metadata))
-    (m : Option (LExpr T.mono)) :
+    of `LFuncG.Reframes` differ from the originals only here. -/
+@[expose] def LFuncG.withDef (f : LFunc T) (b : Option (LExprM T)) (ax : List (LExprM T))
+    (pc : List (Strata.DL.Util.FuncPrecondition (LExprM T) T.Metadata))
+    (m : Option (LExprM T)) :
     LFunc T :=
   { f with body := b, axioms := ax, preconditions := pc, measure := m }
 
 /-- **`g` is `f` with its definition rewritten**: `g` is `f` but for its body, axioms,
     preconditions and measure, and its definition holds in every interpretation of every
     factory where `f`'s does. -/
-structure LFunc.Reframes (f g : LFunc T) : Prop where
+structure LFuncG.Reframes (f g : LFunc T) : Prop where
   shape : ∃ b ax pc m, g = f.withDef b ax pc m
   holds : ∀ F tc op, f.DefHolds F tc op → g.DefHolds F tc op
 
 /-- A rewritten definition keeps the function's name. -/
-theorem LFunc.Reframes.name {f g : LFunc T} (h : f.Reframes g) : g.name.name = f.name.name := by
+theorem LFuncG.Reframes.name {f g : LFunc T} (h : f.Reframes g) : g.name.name = f.name.name := by
   obtain ⟨_, _, _, _, rfl⟩ := h.shape
   rfl
 
 /-- Every function is a rewrite of itself. -/
-theorem LFunc.Reframes.refl (f : LFunc T) : f.Reframes f :=
+theorem LFuncG.Reframes.refl (f : LFunc T) : f.Reframes f :=
   ⟨⟨f.body, f.axioms, f.preconditions, f.measure, rfl⟩, fun _ _ _ h => h⟩
 
 /-- The definition of a function a model's factory finds holds in the model. -/
 theorem Interp.defHolds {F : Factory T} (I : Interp F) {n : String} {f : LFunc T}
     (hf : F[n]? = some f) : f.DefHolds F I.tcInterp I.opInterp := by
-  have hn : n ∈ F := Factory.getElem?_some_implies_mem hf
-  have he : F[n]'hn = f := Factory.getElem?_some_getElem hf
+  have hn : n ∈ F := FactoryG.getElem?_some_implies_mem hf
+  have he : F[n]'hn = f := FactoryG.getElem?_some_getElem hf
   exact ⟨fun b hb => he ▸ I.interpConsistent.1 n hn b (he ▸ hb),
     fun ce hc => he ▸ I.interpConsistent.2 n hn ce (he ▸ hc),
     fun ax hax => I.axiomsSatisfied n hn ax (he ▸ hax)⟩
@@ -88,23 +88,23 @@ theorem Interp.defHolds {F : Factory T} (I : Interp F) {n : String} {f : LFunc T
 /-- **`g` is `f` with its definition rewritten, in the interpretation `op`**: `g` is `f` but for
     its body, axioms, preconditions and measure, and its definition holds in `op`, at every
     factory, where `f`'s does. -/
-structure LFunc.ReframesAt (tc : TyConstrInterp) (op : OpInterp tc) (f g : LFunc T) : Prop where
+structure LFuncG.ReframesAt (tc : TyConstrInterp) (op : OpInterp tc) (f g : LFunc T) : Prop where
   shape : ∃ b ax pc m, g = f.withDef b ax pc m
   holds : ∀ F, f.DefHolds F tc op → g.DefHolds F tc op
 
 /-- A rewritten definition keeps the function's name. -/
-theorem LFunc.ReframesAt.name {tc : TyConstrInterp} {op : OpInterp tc} {f g : LFunc T}
+theorem LFuncG.ReframesAt.name {tc : TyConstrInterp} {op : OpInterp tc} {f g : LFunc T}
     (h : f.ReframesAt tc op g) : g.name.name = f.name.name := by
   obtain ⟨_, _, _, _, rfl⟩ := h.shape
   rfl
 
 /-- Every function is a rewrite of itself. -/
-theorem LFunc.ReframesAt.refl (tc : TyConstrInterp) (op : OpInterp tc) (f : LFunc T) :
+theorem LFuncG.ReframesAt.refl (tc : TyConstrInterp) (op : OpInterp tc) (f : LFunc T) :
     f.ReframesAt tc op f :=
   ⟨⟨f.body, f.axioms, f.preconditions, f.measure, rfl⟩, fun _ => id⟩
 
 /-- A rewrite in every interpretation is one in each. -/
-theorem LFunc.Reframes.at {f g : LFunc T} (h : f.Reframes g) (tc : TyConstrInterp)
+theorem LFuncG.Reframes.at {f g : LFunc T} (h : f.Reframes g) (tc : TyConstrInterp)
     (op : OpInterp tc) : f.ReframesAt tc op g :=
   ⟨h.shape, fun F => h.holds F tc op⟩
 
@@ -135,24 +135,24 @@ omit [DecidableEq T.IDMeta] in
 private theorem rel₂_mem_right {R : LFunc T → LFunc T → Prop}
     (h : List.Rel₂ R F.toArray.toList G.toArray.toList) {g : LFunc T} (hg : g ∈ G.toArray) :
     ∃ f ∈ F.toArray, R f g := by
-  obtain ⟨f, hf, hr⟩ := Factory.forall₂_mem_right h (Array.mem_toList_iff.mpr hg)
+  obtain ⟨f, hf, hr⟩ := FactoryG.forall₂_mem_right h (Array.mem_toList_iff.mpr hg)
   exact ⟨f, Array.mem_toList_iff.mp hf, hr⟩
 
 variable {tc : TyConstrInterp} {op : OpInterp tc}
-  (h : List.Rel₂ (LFunc.ReframesAt tc op) F.toArray.toList G.toArray.toList)
+  (h : List.Rel₂ (LFuncG.ReframesAt tc op) F.toArray.toList G.toArray.toList)
 include h
 
 /-- A ground constructor of the second of two factories with functions related one by one is one
     of the first. -/
 private theorem isGroundConstr_of_right (n : String) (as : List LSort) (s : LSort)
     (hG : G.isGroundConstr n as s = true) : F.isGroundConstr n as s = true := by
-  simp only [Factory.isGroundConstr] at hG ⊢
+  simp only [FactoryG.isGroundConstr] at hG ⊢
   cases hg : G[n]? with
   | none => simp [hg] at hG
   | some g =>
     obtain ⟨f, hf, ⟨⟨_, _, _, _, rfl⟩, -⟩⟩ :=
-      Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h hg
-    simpa [hf, hg, LFunc.withDef] using hG
+      FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h hg
+    simpa [hf, hg, LFuncG.withDef] using hG
 
 /-- Factories with functions related one by one have the same datatype sorts. -/
 private theorem isDatatypeSort_iff (s : LSort) : G.IsDatatypeSort s ↔ F.IsDatatypeSort s := by
@@ -165,7 +165,7 @@ private theorem isDatatypeSort_iff (s : LSort) : G.IsDatatypeSort s ↔ F.IsData
     exact ⟨_, hg, hc, vt, hs⟩
 
 /-- **A model of `F` is a model of `G`**, when the functions of `G` are those of `F` with their
-    definitions rewritten in the model's interpretation (`LFunc.ReframesAt`), one by one: the
+    definitions rewritten in the model's interpretation (`LFuncG.ReframesAt`), one by one: the
     same interpretations of type constructors and operators. -/
 @[expose] noncomputable def Interp.reframeAt (I : Interp F) (hI : tc = I.tcInterp)
     (hop : HEq op I.opInterp) : Interp G where
@@ -176,20 +176,20 @@ private theorem isDatatypeSort_iff (s : LSort) : G.IsDatatypeSort s ↔ F.IsData
     subst hI
     cases hop
     refine ⟨fun n hn b hb => ?_, fun n hn ce hc => ?_⟩
-    · obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-        (Factory.getElem?_of_mem hn)
+    · obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+        (FactoryG.getElem?_of_mem hn)
       exact (hr.holds _ (I.defHolds hf)).1 b hb
-    · obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-        (Factory.getElem?_of_mem hn)
-      exact LFunc.InterpConsistentEval.mono (F := F)
+    · obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+        (FactoryG.getElem?_of_mem hn)
+      exact LFuncG.InterpConsistentEval.mono (F := F)
         (fun _ he => LExpr.ctorsIn_mono (isGroundConstr_of_right h) he)
         ((hr.holds _ (I.defHolds hf)).2.1 ce hc)
   axiomsSatisfied := by
     subst hI
     cases hop
     intro n hn ax hax
-    obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-      (Factory.getElem?_of_mem hn)
+    obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+      (FactoryG.getElem?_of_mem hn)
     exact (hr.holds _ (I.defHolds hf)).2.2 ax hax
   constrConsistent := by
     have hC := I.constrConsistent
@@ -209,21 +209,21 @@ end ReframeAt
 /-- **A runtime factory carried to a factory with its definitions rewritten in its model**
     (`Interp.reframeAt`), with the same sorts of residual type variables. -/
 @[expose] noncomputable def ModeledFactory.reframeAt (M : ModeledFactory T) {G : Factory T}
-    (h : List.Rel₂ (LFunc.ReframesAt M.model.tcInterp M.model.opInterp) M.factory.toArray.toList
+    (h : List.Rel₂ (LFuncG.ReframesAt M.model.tcInterp M.model.opInterp) M.factory.toArray.toList
       G.toArray.toList) : ModeledFactory T :=
   ⟨G, M.model.reframeAt h rfl HEq.rfl, M.tyVarVal⟩
 
 /-- **A model of `F` is a model of `G`**, when the functions of `G` are those of `F` with their
-    definitions rewritten (`LFunc.Reframes`), one by one: `Interp.reframeAt`, every rewrite in
+    definitions rewritten (`LFuncG.Reframes`), one by one: `Interp.reframeAt`, every rewrite in
     every interpretation being one in the model's. -/
 @[expose] noncomputable def Interp.reframe {F G : Factory T}
-    (h : List.Rel₂ LFunc.Reframes F.toArray.toList G.toArray.toList) (I : Interp F) : Interp G :=
+    (h : List.Rel₂ LFuncG.Reframes F.toArray.toList G.toArray.toList) (I : Interp F) : Interp G :=
   I.reframeAt (h.imp fun _ _ r => r.at I.tcInterp I.opInterp) rfl HEq.rfl
 
 /-- **A runtime factory carried to a factory with rewritten definitions** (`Interp.reframe`), with
     the same sorts of residual type variables. -/
 @[expose] noncomputable def ModeledFactory.reframe (M : ModeledFactory T) {G : Factory T}
-    (h : List.Rel₂ LFunc.Reframes M.factory.toArray.toList G.toArray.toList) :
+    (h : List.Rel₂ LFuncG.Reframes M.factory.toArray.toList G.toArray.toList) :
     ModeledFactory T :=
   ⟨G, M.model.reframe h, M.tyVarVal⟩
 
@@ -373,7 +373,7 @@ open Lambda Imperative
     the model's interpretation. -/
 abbrev FactoryReframesAt (M : Lambda.ModeledFactory CoreLParams) (G : Lambda.Factory CoreLParams) :
     Prop :=
-  List.Rel₂ (LFunc.ReframesAt (T := CoreLParams) M.model.tcInterp M.model.opInterp)
+  List.Rel₂ (LFuncG.ReframesAt (T := CoreLParams) M.model.tcInterp M.model.opInterp)
     M.factory.toArray.toList
     G.toArray.toList
 
@@ -405,14 +405,14 @@ theorem blockInitEnvWF_reframeAt {M : Lambda.ModeledFactory CoreLParams}
   exact { hwf with
     toWellFormedSemanticEval := wellFormedSemanticEval_reframeAt h hwf.toWellFormedSemanticEval
     runtimeFactoryDeclared := fun f hf =>
-      hwf.runtimeFactoryDeclared f ((Factory.mem_of_forall₂ (fun _ _ r => r.name) h _).1 hf) }
+      hwf.runtimeFactoryDeclared f ((FactoryG.mem_of_forall₂ (fun _ _ r => r.name) h _).1 hf) }
 
 /-- A model of the factory of `M` and the definitions of `G` related function by function. -/
 abbrev FactoryReframes (M : Lambda.ModeledFactory CoreLParams) (G : Lambda.Factory CoreLParams) :
     Prop :=
-  List.Rel₂ (LFunc.Reframes (T := CoreLParams)) M.factory.toArray.toList G.toArray.toList
+  List.Rel₂ (LFuncG.Reframes (T := CoreLParams)) M.factory.toArray.toList G.toArray.toList
 
-/-- A rewrite in every interpretation is one in the model's (`LFunc.Reframes.at`). -/
+/-- A rewrite in every interpretation is one in the model's (`LFuncG.Reframes.at`). -/
 theorem FactoryReframes.at {M : Lambda.ModeledFactory CoreLParams}
     {G : Lambda.Factory CoreLParams} (h : FactoryReframes M G) : FactoryReframesAt M G :=
   h.imp fun _ _ r => r.at _ _
@@ -455,7 +455,7 @@ theorem blockInitEnvWF_reframe {M : Lambda.ModeledFactory CoreLParams}
   exact { hwf with
     toWellFormedSemanticEval := wellFormedSemanticEval_reframe h hwf.toWellFormedSemanticEval
     runtimeFactoryDeclared := fun f hf =>
-      hwf.runtimeFactoryDeclared f ((Factory.mem_of_forall₂ (fun _ _ r => r.name) h _).1 hf) }
+      hwf.runtimeFactoryDeclared f ((FactoryG.mem_of_forall₂ (fun _ _ r => r.name) h _).1 hf) }
 
 /-- **Carrying the runtime factory to one with rewritten definitions over-approximates the
     traces of a call-free statement list**: from an entry whose runtime factory is `M`, every

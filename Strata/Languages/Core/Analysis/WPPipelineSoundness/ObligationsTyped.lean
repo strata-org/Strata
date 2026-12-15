@@ -56,14 +56,14 @@ open Core Lambda Imperative TypeSpec ObligationExtraction
 private theorem addToRuntimeFactory_getElem? {F : Lambda.Factory CoreLParams} {n : String}
     {g : LFunc CoreLParams} (d : Decl) (h : F[n]? = some g) :
     (d.addToRuntimeFactory F)[n]? = some g := by
-  rw [Decl.addToRuntimeFactory_eq, Factory.getElem?_foldl_pushIfNew, h]; rfl
+  rw [Decl.addToRuntimeFactory_eq, FactoryG.getElem?_foldl_pushIfNew, h]; rfl
 
 /-- A declaration adds the same functions to factories that find the same functions. -/
 private theorem addToRuntimeFactory_congr {F G : Lambda.Factory CoreLParams}
     (h : ∀ n : String, F[n]? = G[n]?) (d : Decl) (n : String) :
     (d.addToRuntimeFactory F)[n]? = (d.addToRuntimeFactory G)[n]? := by
-  rw [Decl.addToRuntimeFactory_eq, Decl.addToRuntimeFactory_eq, Factory.getElem?_foldl_pushIfNew,
-    Factory.getElem?_foldl_pushIfNew, h]
+  rw [Decl.addToRuntimeFactory_eq, Decl.addToRuntimeFactory_eq, FactoryG.getElem?_foldl_pushIfNew,
+    FactoryG.getElem?_foldl_pushIfNew, h]
 
 /-- The runtime factory of declarations keeps every function its base finds. -/
 private theorem runtimeFactoryOf_getElem? {n : String} {g : LFunc CoreLParams} :
@@ -76,8 +76,8 @@ private theorem runtimeFactoryOf_getElem? {n : String} {g : LFunc CoreLParams} :
     does. -/
 private theorem factoryExtendedBy_getElem? {C C' : LContext CoreLParams}
     {L : List (LFunc CoreLParams)} (h : FactoryExtendedBy (fun f g => g = f) C C' L)
-    (n : String) : C'.functions[n]? = (L.foldl Factory.pushIfNew C.functions)[n]? := by
-  rw [Factory.getElem?_foldl_pushIfNew]
+    (n : String) : C'.functions[n]? = (L.foldl FactoryG.pushIfNew C.functions)[n]? := by
+  rw [FactoryG.getElem?_foldl_pushIfNew]
   cases hC : C.functions[n]? with
   | some g => exact h.preserves_old n g hC
   | none =>
@@ -91,8 +91,8 @@ private theorem factoryExtendedBy_getElem? {C C' : LContext CoreLParams}
       cases hC' : C'.functions[n]? with
       | none => rfl
       | some g =>
-        rcases h.no_other n ((Factory.mem_iff_getElem?_isSome _ _).2 (by simp [hC'])) with hm | hm
-        · have hs := (Factory.mem_iff_getElem?_isSome _ _).1 hm
+        rcases h.no_other n ((FactoryG.mem_iff_getElem?_isSome _ _).2 (by simp [hC'])) with hm | hm
+        · have hs := (FactoryG.mem_iff_getElem?_isSome _ _).1 hm
           rw [hC] at hs
           cases hs
         · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 hm
@@ -109,9 +109,9 @@ theorem declWellTyped_getElem?_functions {P : Program} {C C' : LContext CoreLPar
   | type_data =>
     rename_i hadd
     obtain ⟨fgen, hfgen, hl⟩ := LContext.addMutualBlock_functions_toList hadd
-    simp only [Decl.addToRuntimeFactory, hfgen, Factory.append, ← Array.foldl_toList,
-      Factory.getElem?_foldl_pushIfNew, Factory.getElem?_eq_find? C'.functions, hl,
-      List.find?_append, Factory.getElem?_eq_find? C.functions]
+    simp only [Decl.addToRuntimeFactory, hfgen, FactoryG.append, ← Array.foldl_toList,
+      FactoryG.getElem?_eq_find? C'.functions, hl, List.find?_append]
+    rw [FactoryG.getElem?_foldl_pushIfNew, FactoryG.getElem?_eq_find? C.functions]
   | func =>
     rename_i hext
     exact factoryExtendedBy_getElem? hext n

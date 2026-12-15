@@ -181,7 +181,8 @@ theorem lazyGuard_denote {tc : TyConstrInterp} {op : OpInterp tc}
     (h' : LExpr.HasTypeA Δ (lazyGuard pre) .bool) :
     LExpr.denote tc op fv vt bv (lazyGuard pre) .bool h' =
       LExpr.denote tc op fv vt bv pre .bool h := by
-  have hq : @LExpr.HasTypeA CoreLParams Δ (.quant default .all LExpr.lazyGuardBinder (some .bool)
+  have hq : LExpr.HasTypeA (T := CoreLParams) Δ
+      (.quant default .all LExpr.lazyGuardBinder (some .bool)
       (.bvar default 0) (LExpr.liftBVars 1 pre)) .bool := h'
   have hb := (HasTypeA.quant_inv hq).2.2.2
   have key x := liftBVars_denote tc op fv vt (Δ₁ := []) (Δ_insert := [.bool]) h hb .nil

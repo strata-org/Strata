@@ -409,7 +409,7 @@ def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet 
   let inouts := proc.header.getInoutParams.toList
   let atEntry (e : Expression.Expr) : Expression.Expr :=
     inouts.foldl (init := e) fun e (x, ty) =>
-      LExpr.substFvar e x (.fvar coreLoc (CoreIdent.mkOld x.name) (some ty))
+      LExpr.substFvar e x (.read coreLoc (CoreIdent.mkOld x.name) (some ty))
   let binders := proc.header.inputs.toList ++ proc.header.getOutputOnlyParams.toList ++
     inouts.map fun (x, ty) => (CoreIdent.mkOld x.name, ty)
   mkWFLemmas taken [] proc.header.typeArgs binders (contractCondStmts F tyTaken proc atEntry id)
@@ -449,7 +449,7 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
     (inouts.zip olds).map fun ((x, ty), n) => (x, ty, ⟨n, ()⟩)
   let subst (from_ : Expression.Ident → Expression.Ident) (e : Expression.Expr) :=
     entry.foldl (init := e) fun e (x, ty, x₀) =>
-      LExpr.substFvar e (from_ x) (.fvar coreLoc x₀ (some ty))
+      LExpr.substFvar e (from_ x) (.read coreLoc x₀ (some ty))
   let stmts := contractCondStmts F tyTaken proc (subst id) (subst fun x => CoreIdent.mkOld x.name)
   if !hasAssert stmts then none else
   -- Each check is named as `mkWFLemmas` names its lemma, and is not marked as inserted, so
@@ -528,7 +528,7 @@ def selectorsOf (F : @Lambda.Factory CoreLParams) (x : String) : Expression.Expr
   | .app _ (.op _ s _) a =>
     (F[s.name]?.bind (Strata.DL.Util.FuncAttr.findEvalIfConstr ·.attr)).isSome &&
       match a with
-      | .fvar _ y _ => y.name == x
+      | .read _ y _ => y.name == x
       | a => selectorsOf F x a
   | _ => false
 
@@ -541,7 +541,7 @@ def casesParam (h : Function) : Option String :=
 def isOwnParams (caller : Function) (args : List Expression.Expr) : Bool :=
   args.length == caller.inputs.length &&
     (args.zip caller.inputs.toList).all fun
-      | (.fvar _ y _, (x, _)) => y.name == x.name
+      | (.read _ y _, (x, _)) => y.name == x.name
       | _ => false
 
 /-- The full calls of functions of `block` in `e`, an expression of `caller`, each with
@@ -643,7 +643,7 @@ def guardRecBody (lazy : Expression.Expr → Bool) (name : String) (func : Funct
                   axioms := [], preconditions := [], measure := none, lemmas := [] }
     let pre := qs.foldl (fun acc q => Imperative.HasBoolOps.and (P := Expression) acc q) q
     let guard := if lazy pre then lazyGuard pre else pre
-    let args := func.inputs.toList.map fun (x, ty) => LExpr.fvar default x (some ty)
+    let args := func.inputs.toList.map fun (x, ty) => LExpr.read default x (some ty)
     let body' : Expression.Expr := .ite default guard body (LExpr.mkApp default u.opExpr args)
     some (u, { func with body := some body' })
   | _, _ => none

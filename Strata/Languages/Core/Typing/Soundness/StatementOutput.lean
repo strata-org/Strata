@@ -438,10 +438,10 @@ attribute [local simp] CallArg.getInputExprs_cons_inArg CallArg.getInputExprs_co
 /-- An annotated typing of the resolver's output with its annotations erased, at the inferred
     monotype, satisfies the `call` rule's input premise. -/
 private theorem inputMatch_of_unresolved (Γ : TContext Unit)
-    (et : LExprT CoreLParams.mono)
+    (et : Core.CoreExprT)
     (h : Lambda.LExpr.HasTypeA (T := CoreLParams) [] (LExpr.unresolved et) et.toLMonoTy) :
     match (LExpr.unresolved et : Expression.Expr) with
-    | .fvar _ x none => Γ.types.find? x = some (.forAll [] et.toLMonoTy)
+    | .read _ x none => Γ.types.find? x = some (.forAll [] et.toLMonoTy)
     | e => Lambda.LExpr.HasTypeA (T := CoreLParams) [] e et.toLMonoTy := by
   cases et
   case abs mm n ty b =>
@@ -677,11 +677,11 @@ private theorem typeCheckCmd_call_sound_output_subst
           exact inputMatch_subst C Env.context.dealias S _ _
             (inputMatch_of_unresolved Env.context.dealias argsa[i]
               (resolveSource_HasTypeA _ _ C Ei Ei' hri hwfi h_fac hresolvedEi)) hBi hag
-        · have hgiOrig : (CallArg.getInputExprs callArgs)[i] = LExpr.fvar Core.coreLoc idb none :=
+        · have hgiOrig : (CallArg.getInputExprs callArgs)[i] = LExpr.read Core.coreLoc idb none :=
             (List.getElem_eq_iff hic).mpr hB1
           have hgi : (CallArg.getInputExprs
               (CallArg.replaceInArgs callArgs (argsa.map LExpr.unresolved)))[i]
-              = LExpr.fvar Core.coreLoc idb none := (List.getElem_eq_iff hrv).mpr hB2
+              = LExpr.read Core.coreLoc idb none := (List.getElem_eq_iff hrv).mpr hB2
           have hidMem : idb ∈ CallArg.getLhs callArgs := by
             have hmemAny := CallArg.mem_getInputExprs_replaceInArgs callArgs
               (argsa.map LExpr.unresolved) (Nat.le_of_eq hnewLen.symm) _
@@ -689,7 +689,7 @@ private theorem typeCheckCmd_call_sound_output_subst
             rcases hmemAny with hmem | ⟨idc, hidc, heqc⟩
             · obtain ⟨et, -, het⟩ := List.mem_map.mp hmem
               exact absurd het (LExpr.Proofs.unresolved_ne_fvar_none et Core.coreLoc idb)
-            · rw [LExpr.fvar.injEq] at heqc
+            · rw [LExpr.read.injEq] at heqc
               obtain ⟨-, rfl, -⟩ := heqc
               exact hidc
           obtain ⟨tyb, hfindb⟩ := Option.isSome_iff_exists.mp (hlhsSome idb hidMem)

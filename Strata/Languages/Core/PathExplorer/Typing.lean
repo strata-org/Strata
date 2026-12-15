@@ -42,7 +42,7 @@ public section
     consistent operator annotations, annotated by the store's type map, gives a term with the
     same three properties. -/
 private theorem symEval_wf {c : ExploreCfg} {F : Lambda.Factory CoreLParams} {σ : RStore Expression}
-    {e v : Expression.Expr} {τ : LMonoTy} (hF : Factory.EvalSoundWF F)
+    {e v : Expression.Expr} {τ : LMonoTy} (hF : Lambda.FactoryG.EvalSoundWF F)
     (hEnvWF : Lambda.Env.StepWF F σ) (h₁ : LExpr.HasTypeA [] e τ) (hOps : OpsConsistent F e)
     (hA : fvars_annotated_by hEnvWF.typed.tyMap e) (hv : symEval c F σ e = some v) :
     LExpr.HasTypeA [] v τ ∧ OpsConsistent F v ∧ fvars_annotated_by hEnvWF.typed.tyMap v := by
@@ -57,7 +57,7 @@ private theorem symEval_wf {c : ExploreCfg} {F : Lambda.Factory CoreLParams} {σ
 /-- A definition whose symbol is an annotated free variable and whose value has the symbol's
     annotated type. -/
 @[expose] def DefTy (d : Def) : Prop :=
-  ∃ m x τ, d.sym = .fvar m x (some τ) ∧ LExpr.HasTypeA [] d.value τ
+  ∃ m x τ, d.sym = .read m x (some τ) ∧ LExpr.HasTypeA [] d.value τ
 
 /-- Every symbol the memo records for a type has that type. -/
 private def MemoTy (m : Memo) : Prop :=
@@ -114,7 +114,7 @@ private theorem ft_choose (name : String) (F : Lambda.Factory CoreLParams) (σ :
     Ft c T (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty)
       (fun a => ∃ mty, ty.toMonoType? = some mty ∧ LExpr.HasTypeA [] a mty) :=
   Triple.choose _ _ _ _ fun _ _ ⟨ht, hs⟩ mty hmty =>
-    ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, mty, hmty, by rw [mkSym_eq]; exact .fvar⟩
+    ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, mty, hmty, by rw [mkSym_eq]; exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)⟩
 
 /-- Emitting an event keeps the types and `PathT`. -/
 private theorem ft_emit (name : String) (ev : @IEvent Expression (symLang c)) :
@@ -155,7 +155,7 @@ private theorem ft_nameValue (x : CoreIdent) (v : Expression.Expr)
     exact hs.memo.find? hf
   · subst ht
     have hvt := hv ty hty
-    refine ⟨⟨rfl, fun d hd => ?_, hs.segment, hs.memo.insert (by rw [mkSym_eq]; exact .fvar)⟩,
+    refine ⟨⟨rfl, fun d hd => ?_, hs.segment, hs.memo.insert (by rw [mkSym_eq]; exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc))⟩,
       trivial, fun τ hτ => ?_⟩
     · rcases List.mem_cons.1 hd with rfl | hd
       · exact ⟨_, _, _, mkSym_eq _ _ _ _, hvt⟩
@@ -163,7 +163,7 @@ private theorem ft_nameValue (x : CoreIdent) (v : Expression.Expr)
     · rw [hty] at hτ
       cases hτ
       rw [mkSym_eq]
-      exact .fvar
+      exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)
 
 end Typed
 
@@ -653,7 +653,7 @@ private theorem ft_cmdLeaf {n : NameSet} {T0 : Std.TreeMap CoreIdent LMonoTy ide
     | set x e md =>
       cases e with
       | det e =>
-        obtain ⟨ty, hΓx, τ, hτ, -, hann, h1⟩ := hrhs
+        obtain ⟨ty, hΓx, τ, hτ, -, hann, h1⟩ := hrhs x (by simp)
         obtain ⟨τ', hτ', hTx⟩ := hcT x ty hΓx
         rw [hτ] at hτ'; cases hτ'
         exact ⟨τ, hTx, h1, annT_of_annotates hcT hfv fun y τ? hy => by
@@ -1337,21 +1337,21 @@ theorem exploreProcWith_structured_nodesT {σ : Type} (cfg : ExploreCfg)
       ∀ x' v' ty' name', σ0 x' = some v' → v' = mkSym c.pre k ty' name' → ty' = ty := by
     intro q ⟨x, v, hv, hq⟩
     obtain ⟨k, hk, ty, name, rfl, hu⟩ := hss x v hv
-    simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hq
+    simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hq
     exact ⟨k, hk, ty, name, hq, hu⟩
   have hB : KnownFunctional B := by
     refine ⟨fun x t t' h1 h2 => ?_, fun q hq => ?_⟩
     · obtain ⟨k, -, ty, name, he, hu⟩ := hBv _ h1
       obtain ⟨x2, v2, hv2, hq2⟩ := h2
       obtain ⟨k2, -, ty2, name2, rfl, -⟩ := hss x2 v2 hv2
-      simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hq2
+      simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hq2
       simp only [Prod.mk.injEq] at he
       have hkk := symIdent_index_inj _ _ _ _ _ (he.1.symm.trans hq2.1)
       subst hkk
       rw [he.2, hq2.2, hu x2 _ ty2 name2 hv2 rfl]
     · obtain ⟨x, v, hv, hq'⟩ := hq
       obtain ⟨k, ty, name, rfl, hg⟩ := procStartStore_ground c p hsig x v hv
-      simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hq'
+      simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hq'
       subst hq'
       exact ⟨ty, rfl, hg⟩
   have hKB : ∀ q, KnownNames B [] [] q → B q := by

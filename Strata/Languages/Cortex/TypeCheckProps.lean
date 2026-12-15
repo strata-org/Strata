@@ -15,6 +15,16 @@ import all Strata.Languages.Cortex.Module
 import Strata.Languages.Cortex.LowerDynamicProps
 import Strata.DL.Lambda.LExprTypeSpecProps
 public import Strata.DL.Lambda.LExprTGroundProps
+import all Strata.DL.Lambda.LExprTGroundProps
+import Strata.Util.Tactics
+import Strata.Util.ExceptProps
+import all Strata.DL.Lambda.LExprT
+import all Strata.DL.Lambda.LExprWF
+import all Strata.DL.Lambda.LExpr
+import all Strata.DL.Lambda.LExprTProps
+import all Strata.DL.Lambda.LExprTypeSpec
+import all Strata.DL.Lambda.LExprTypeSpecProps
+import all Strata.DL.Lambda.LTyUnify
 public import Strata.Transform.Specification
 import all Strata.DL.Lambda.LExprTypeEnv
 import Strata.DL.Lambda.LTyUnifyProps
@@ -445,7 +455,7 @@ accepts the program. -/
 theorem context_sigWF {Γ : UnorderedProgram} {C : Ctx} (h : inputsOk Γ = true)
     (hC : context .source Γ = .ok C) : FactorySigWF C.functions := by
   simp only [inputsOk, hC, Bool.and_eq_true] at h
-  exact Factory.sigWFb_sound h.2
+  exact FactoryG.sigWFb_sound h.2
 
 /-- **The type environment of variables at closed types is well formed.** -/
 theorem envOf_TEnvWF {G : Gamma} (h : ∀ p ∈ G, p.2.freeVars = []) :
@@ -458,19 +468,295 @@ theorem envOf_TEnvWF {G : Gamma} (h : ∀ p ∈ G, p.2.freeVars = []) :
   exact ⟨by simp [LTy.freeVars, h p hp], rfl⟩
 
 
+/-! ## Resolution of expressions with unannotated operators -/
+
+section ReadOps
+
+variable {T : LExprParams}
+
+/-- `e` with the annotation of every operator whose name `N` accepts dropped. -/
+private def dropOps (N : String → Bool) : LExprM T → LExprM T
+  | .const m c => .const m c
+  | .op m o ty => .op m o (if N o.name then none else ty)
+  | .bvar m i => .bvar m i
+  | .read m x ty => .read m x ty
+  | .abs m n ty e => .abs m n ty (dropOps N e)
+  | .quant m k n ty tr e => .quant m k n ty (dropOps N tr) (dropOps N e)
+  | .app m f a => .app m (dropOps N f) (dropOps N a)
+  | .ite m c t e => .ite m (dropOps N c) (dropOps N t) (dropOps N e)
+  | .eq m a b => .eq m (dropOps N a) (dropOps N b)
+
+/-- Every operator whose name `N` does not accept, and every binder, of `e` is annotated with a
+type that has no type variable and no alias among `aliases` (`LExpr.GroundAnnot`). -/
+private def AnnotsGroundBut (N : String → Bool) (aliases : List TypeAlias) :
+    LExprM T → Prop
+  | .const .. | .bvar .. | .read .. => True
+  | .op _ o ty => N o.name = true ∨ LExpr.GroundAnnot aliases ty
+  | .abs _ _ ty e => LExpr.GroundAnnot aliases ty ∧ AnnotsGroundBut N aliases e
+  | .quant _ _ _ ty tr e => LExpr.GroundAnnot aliases ty ∧ AnnotsGroundBut N aliases tr ∧
+      AnnotsGroundBut N aliases e
+  | .app _ f a => AnnotsGroundBut N aliases f ∧ AnnotsGroundBut N aliases a
+  | .ite _ c t e => AnnotsGroundBut N aliases c ∧ AnnotsGroundBut N aliases t ∧
+      AnnotsGroundBut N aliases e
+  | .eq _ a b => AnnotsGroundBut N aliases a ∧ AnnotsGroundBut N aliases b
+
+/-- Opening a bound variable keeps `AnnotsGroundBut`. -/
+private theorem annotsGroundBut_varOpen {N : String → Bool} {aliases : List TypeAlias} (k : Nat)
+    (x : IdentT LMonoTy T.IDMeta) (e : LExprM T) (h : AnnotsGroundBut N aliases e) :
+    AnnotsGroundBut N aliases (LExpr.varOpen k x e) := by
+  induction e generalizing k with
+  | bvar m i =>
+    simp only [LExpr.varOpen, LExpr.substK]
+    split <;> trivial
+  | _ => simp_all [LExpr.varOpen, AnnotsGroundBut]
+
+/-- Dropping operator annotations commutes with opening a bound variable. -/
+private theorem dropOps_varOpen (N : String → Bool) (k : Nat) (x : IdentT LMonoTy T.IDMeta)
+    (e : LExprM T) :
+    dropOps N (LExpr.varOpen k x e) = LExpr.varOpen k x (dropOps N e) := by
+  induction e generalizing k with
+  | bvar m i =>
+    simp only [LExpr.varOpen, LExpr.substK, dropOps]
+    split <;> rfl
+  | _ => simp_all [LExpr.varOpen, dropOps]
+
+/-- Dropping operator annotations commutes with closing a variable. -/
+private theorem dropOps_varClose [DecidableEq T.IDMeta] (N : String → Bool) (k : Nat)
+    (x : IdentT LMonoTy T.IDMeta)
+    (e : LExprM T) :
+    dropOps N (LExpr.varClose k x e) = LExpr.varClose k x (dropOps N e) := by
+  induction e generalizing k with
+  | read m y ty =>
+    show _ = LExpr.varClose k x (.read m y ty)
+    unfold LExpr.varClose
+    split <;> (try split) <;> rfl
+  | _ => simp_all [LExpr.varClose, dropOps]
+
+/-- Dropping operator annotations keeps the variables. -/
+private theorem getVars_dropOps (N : String → Bool) (e : LExprM T) :
+    LExpr.LExpr.getVars (dropOps N e) = LExpr.LExpr.getVars e := by
+  induction e <;> simp only [dropOps, LExpr.LExpr.getVars, *]
+
+variable [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+  [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)]
+  [Std.ToFormat T.Metadata]
+
+omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
+/-- `resolveAux` keeps the ground annotations of its input up to the annotations of the operators
+whose name `N` accepts, under every substitution that absorbs its final one. -/
+private theorem resolveAux_dropOps (N : String → Bool) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprT T.mono)
+    (h_res : LExpr.resolveAux C Env e = .ok (et, Env')) (h_envwf : LExpr.TEnvWF Env)
+    (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
+    AnnotsGroundBut N Env.context.aliases e → ∀ S, Subst.absorbs S Env'.stateSubstInfo.subst →
+      dropOps N (LExpr.unresolved (LExpr.applySubstT et S)).eraseFvarTys =
+        dropOps N e.eraseFvarTys := by
+  apply LExpr.resolveAux_ind
+    (P := fun e et _ Env Env' => AnnotsGroundBut N Env.context.aliases e →
+      ∀ S, Subst.absorbs S Env'.stateSubstInfo.subst →
+        dropOps N (LExpr.unresolved (LExpr.applySubstT et S)).eraseFvarTys =
+          dropOps N e.eraseFvarTys)
+    (e := e) (et := et) (C := C) (Env := Env) (Env' := Env')
+    (h_res := h_res) (h_envwf := h_envwf) (h_ne := h_ne) (h_fwf := h_fwf)
+  case h_const =>
+    intro m c et C Env Env' h_res _ _ _ _ S _
+    obtain ⟨-, -, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h_res
+    rfl
+  case h_op =>
+    intro m o oty et C Env Env' h_res _ _ _ hg S hS
+    rcases hg with hn | hg
+    · obtain ⟨-, -, ty, -, -, -, -, rfl, -⟩ := LExpr.resolveAux_op_shape C Env Env' m o oty et h_res
+      show dropOps N (.op m o (some (LMonoTy.subst S ty))) = _
+      simp [dropOps, LExpr.eraseFvarTys, hn]
+    obtain ⟨τ, rfl, hv, ha⟩ := hg
+    simp only [LExpr.resolveAux, Bind.bind, Except.bind] at h_res
+    elim_err h_res with func hfunc
+    elim_err h_res with scheme htype
+    elim_err h_res with pr hinst
+    obtain ⟨ty, Env1⟩ := pr
+    dsimp only at h_res
+    elim_err h_res with v2 hinst2
+    obtain ⟨ann', Env2⟩ := v2
+    dsimp only at h_res
+    elim_err h_res with S1 hmap
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h_res
+    obtain ⟨rfl, rfl⟩ := h_res
+    have hc := LExpr.LTy_instantiateWithCheck_context' _ _ _ _ _ hinst
+    rw [LExpr.instantiateWithCheck_ground hv (hc ▸ ha) hinst2] at hmap
+    have hu := Constraints.unify_sound _ _ _ (LExpr.unify_of_mapError hmap) _
+      (List.mem_singleton_self _)
+    rw [LExpr.unresolved_applySubstT_op, LExpr.subst_eq_of_unify hS hu hv]
+  case h_fvar =>
+    intro m x fty et C Env Env' h_res _ _ _ _ S _
+    obtain ⟨ty, -, rfl⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
+    rfl
+  case h_app =>
+    intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 fresh EnvG substInfo
+      _ _ _ _ _ hEt hEnv' hab1 hab2 _ _ _ _ _ _ _ h_ctx1 _ h_ctx2 ih1 ih2 hg S hS
+    subst hEt
+    rw [hEnv'] at hS
+    simp only [AnnotsGroundBut] at hg
+    have ih1 := ih1 hg.1 S (Subst.absorbs_trans _ _ _ hab1 hS)
+    have ih2 := ih2 (h_ctx1.2 ▸ hg.2) S (Subst.absorbs_trans _ _ _ hab2 hS)
+    simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.eraseFvarTys,
+      dropOps] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+  case h_abs =>
+    intro m name bty body et C Env Env' xv xty Env1 et_body Env2
+      _ hBound _ hEt hEnv' _ _ _ _ _ h_aliases ih hg S hS
+    subst hEt hEnv'
+    simp only [AnnotsGroundBut] at hg
+    have hty := LExpr.typeBoundVar_ground hg.1 hBound
+    have hxv := LExpr.typeBoundVar_xv_not_mem_avoid C Env bty xv xty Env1 hBound
+    have ih := ih (h_aliases ▸ annotsGroundBut_varOpen 0 _ body hg.2) S hS
+    obtain ⟨τ, hτ, hv, -⟩ := hg.1
+    subst hty
+    cases hτ
+    have hS' : Subst.absorbs S Env2.stateSubstInfo.subst := hS
+    rw [LExpr.unresolved_applySubstT_abs (a := xty)
+      (r := LMonoTy.subst S (LExpr.toLMonoTy (LExpr.varCloseT 0 xv et_body))) (h := by
+      simp only [LMonoTy.subst_tcons_pair, LMonoTy.subst_absorbs S _ _ hS',
+        LMonoTy.subst_ground S _ hv])]
+    simp only [LExpr.eraseFvarTys, dropOps]
+    rw [LExpr.applySubstT_varCloseT_comm , LExpr.eraseFvarTys_unresolved_varCloseT,
+      dropOps_varClose, ih, LExpr.eraseFvarTys_varOpen, dropOps_varOpen]
+    refine congrArg (LExpr.abs m name (some xty)) (LExpr.varClose_of_varOpen fun hmem => hxv ?_)
+    rw [← getVars_eq_freeVars_idents, ← LExpr.getVars_eraseFvarTys, ← getVars_dropOps N,
+      getVars_eq_freeVars_idents]
+    exact List.mem_map.mpr ⟨(xv, none), hmem, rfl⟩
+  case h_quant =>
+    intro m qk name bty triggers body et C Env Env' xv xty Env1 et_body Env2 et_tr Env3 substInfo
+      _ hBound _ _ hUnify hEt hEnv' hab32 _ _ _ _ _ h_aliases _ h_ctx2 ihBody ihTr hg S hS
+    subst hEt hEnv'
+    have hS3 : Subst.absorbs S Env3.stateSubstInfo.subst :=
+      Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hUnify) hS
+    simp only [AnnotsGroundBut] at hg
+    have hty := LExpr.typeBoundVar_ground hg.1 hBound
+    have hxv := LExpr.typeBoundVar_xv_not_mem_avoid C Env bty xv xty Env1 hBound
+    simp only [List.map_append, List.mem_append, not_or] at hxv
+    have ihB := ihBody (h_aliases ▸ annotsGroundBut_varOpen 0 _ body hg.2.2) S
+      (Subst.absorbs_trans _ _ _ hab32 hS3)
+    have ihT := ihTr (h_ctx2.2 ▸ h_aliases ▸ annotsGroundBut_varOpen 0 _ triggers hg.2.1) S hS3
+    obtain ⟨τ, hτ, hv, -⟩ := hg.1
+    subst hty
+    cases hτ
+    have hS' : Subst.absorbs S substInfo.subst := hS
+    have hcl : ∀ g : LExprM T, xv ∉ List.map (fun x => x.fst) g.freeVars →
+        LExpr.varClose 0 (xv, none) (LExpr.varOpen 0 (xv, none) (dropOps N g.eraseFvarTys)) =
+          dropOps N g.eraseFvarTys := fun g h =>
+      LExpr.varClose_of_varOpen fun hmem => h (by
+        rw [← getVars_eq_freeVars_idents, ← LExpr.getVars_eraseFvarTys, ← getVars_dropOps N,
+          getVars_eq_freeVars_idents]
+        exact List.mem_map.mpr ⟨(xv, none), hmem, rfl⟩)
+    rw [LExpr.unresolved_applySubstT_quant, LMonoTy.subst_absorbs S _ _ hS',
+      LMonoTy.subst_ground S _ hv]
+    simp only [LExpr.eraseFvarTys, dropOps]
+    rw [LExpr.applySubstT_varCloseT_comm , LExpr.eraseFvarTys_unresolved_varCloseT,
+      dropOps_varClose, ihT, LExpr.eraseFvarTys_varOpen, dropOps_varOpen, hcl _ hxv.1,
+      LExpr.applySubstT_varCloseT_comm , LExpr.eraseFvarTys_unresolved_varCloseT, dropOps_varClose,
+      ihB, LExpr.eraseFvarTys_varOpen, dropOps_varOpen, hcl _ hxv.2]
+  case h_eq =>
+    intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 substInfo
+      _ _ _ hUnify hEt hEnv' _ hab21 _ _ _ _ h_ctx1 _ h_ctx2 ih1 ih2 hg S hS
+    subst hEt
+    rw [hEnv'] at hS
+    have hS2 := Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hUnify) hS
+    simp only [AnnotsGroundBut] at hg
+    have ih1 := ih1 hg.1 S (Subst.absorbs_trans _ _ _ hab21 hS2)
+    have ih2 := ih2 (h_ctx1.2 ▸ hg.2) S hS2
+    simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.eraseFvarTys,
+      dropOps] at ih1 ih2 ⊢
+    rw [ih1, ih2]
+  case h_ite =>
+    intro m c th el et C Env Env' ct Env1 tht Env2 elt Env3 substInfo
+      _ _ _ _ hUnify hEt hEnv' hab21 hab32 _ _ _ _ h_ctx1 _ h_ctx2 _ h_ctx3 ihc iht ihe hg S hS
+    subst hEt
+    rw [hEnv'] at hS
+    have hS3 := Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ hUnify) hS
+    have hS2 := Subst.absorbs_trans _ _ _ hab32 hS3
+    simp only [AnnotsGroundBut] at hg
+    have ihc := ihc hg.1 S (Subst.absorbs_trans _ _ _ hab21 hS2)
+    have iht := iht (h_ctx1.2 ▸ hg.2.1) S hS2
+    have ihe := ihe (h_ctx2.2 ▸ hg.2.2) S hS3
+    simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.eraseFvarTys,
+      dropOps] at ihc iht ihe ⊢
+    rw [ihc, iht, ihe]
+
+omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
+/-- **Resolution keeps ground annotations up to the operators `N` accepts**: when every operator
+whose name `N` does not accept, and every binder, of `e` is annotated with a type that has no
+type variable and no alias of the context (`AnnotsGroundBut`), the output of `LExpr.resolve`,
+under every substitution that absorbs the resolver's final one, is `e` up to the annotations of
+its free variables and of the operators `N` accepts. -/
+private theorem resolve_dropOps (N : String → Bool) {C : LContext T} {Env Env' : TEnv T.IDMeta}
+    {e : LExprM T} {et : LExprT T.mono}
+    (h : LExpr.resolve C Env e = .ok (et, Env')) (h_envwf : LExpr.TEnvWF Env)
+    (h_fwf : FactorySigWF C.functions) (hg : AnnotsGroundBut N Env.context.aliases e) (S : Subst)
+    (hS : Subst.absorbs S Env'.stateSubstInfo.subst) :
+    dropOps N (LExpr.unresolved (LExpr.applySubstT et S)).eraseFvarTys =
+      dropOps N e.eraseFvarTys := by
+  obtain ⟨Env0, etAux, haux, hsub, hwf, hne0, -, h0⟩ :=
+    LExpr.resolve_resolveAux_init e et C Env Env' h
+  have hal : Env0.context.aliases = Env.context.aliases := by
+    subst h0
+    split <;> rfl
+  rw [← hsub, LExpr.applySubstT_absorbs S _ hS]
+  exact resolveAux_dropOps N C Env0 Env' e etAux haux (hwf h_envwf) hne0 h_fwf (hal ▸ hg) S hS
+
+end ReadOps
+
 /-! ## The annotation of an expression -/
+
+mutual
+/-- `sem_eraseExpr_source` by recursion on the expression. -/
+private theorem lower_source {Γ : UnorderedProgram}
+    (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ) :
+    (e : Expr) → constSortsFixed Γ e = true →
+      LocExpr.lower Γ (mapExprMonoTys (eraseMono .source Γ) e) = LocExpr.lower Γ e
+  | .const m c, hk => by simp_all [constSortsFixed, constsOf, mapExprMonoTys]
+  | .op m o ty, _ => by simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf]
+  | .bvar m i, _ => rfl
+  | .read m l ty, hk => by
+    simp only [mapExprMonoTys, LocExpr.lower]
+    exact lowerLoc_source hf m ty l hk
+  | .abs m n ty b, hk => by
+    simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf, lower_source hf b hk]
+  | .quant m k n ty tr b, hk => by
+    simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
+    simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf, lower_source hf tr hk.1,
+      lower_source hf b hk.2]
+  | .app m a b, hk => by
+    simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
+    simp [mapExprMonoTys, LocExpr.lower, lower_source hf a hk.1, lower_source hf b hk.2]
+  | .ite m c t e, hk => by
+    simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
+    simp [mapExprMonoTys, LocExpr.lower, lower_source hf c hk.1.1, lower_source hf t hk.1.2,
+      lower_source hf e hk.2]
+  | .eq m a b, hk => by
+    simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
+    simp [mapExprMonoTys, LocExpr.lower, lower_source hf a hk.1, lower_source hf b hk.2]
+/-- `lower_source` on a read of a location. -/
+private theorem lowerLoc_source {Γ : UnorderedProgram}
+    (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    (l : Location) → constSortsFixed Γ (.read m l ty) = true →
+      Location.lower Γ m (ty.map (eraseMono .source Γ)) (mapLocExprMonoTys (eraseMono .source Γ) l) =
+        Location.lower Γ m ty l
+  | .var x, _ => by simp [mapLocExprMonoTys, Location.lower, Option.map_map, hf]
+  | .field r f, hk => by
+    simp [mapLocExprMonoTys, Location.lower, lower_source hf r hk]
+  | .elem a i, hk => by
+    simp only [constSortsFixed, constsOf, constsOfLoc, List.all_append, Bool.and_eq_true] at hk
+    simp [mapLocExprMonoTys, Location.lower, lower_source hf a hk.1, lower_source hf i hk.2]
+end
 
 /-- The relation reads an expression the checker reads as it reads the expression, when its
 constants keep their sorts (`constSortsFixed`) and the check `constrainedOk` accepts the
 program. -/
 theorem sem_eraseExpr_source {Γ : UnorderedProgram} (hok : constrainedOk Γ = true) (e : Expr)
     (hk : constSortsFixed Γ e = true) :
-    Sem.eraseExpr Γ (eraseExpr .source Γ e) = Sem.eraseExpr Γ e := by
-  have hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ :=
-    funext (eraseMono_source_of_ok hok)
-  induction e <;>
-    simp_all [constSortsFixed, constsOf, eraseExpr, mapExprMonoTys, Sem.eraseExpr,
-      LExpr.replaceUserProvidedType]
+    Sem.eraseExpr Γ (eraseExpr .source Γ e) = Sem.eraseExpr Γ e :=
+  lower_source (funext (eraseMono_source_of_ok hok)) e hk
 
 mutual
 /-- Every type is free of the aliases of an empty list. -/
@@ -484,121 +770,418 @@ private theorem aliasFrees_nil : (ts : List LMonoTy) → LMonoTys.aliasFree [] t
   | t :: ts => ⟨aliasFree_nil t, aliasFrees_nil ts⟩
 end
 
-/-- The checker's reading of an expression whose operators and binders are annotated, at types
-without type variables once the checker reads them, has ground annotations. -/
-private theorem annotsGround_source {Γ : UnorderedProgram} (e : Expr)
-    (hp : annotsPresent e = true)
-    (ho : ∀ p ∈ e.opAnnots, (eraseMono .source Γ p.2).freeVars = [])
-    (hb : ∀ t ∈ e.binderAnnotations, (eraseMono .source Γ t).freeVars = []) :
-    (eraseExpr .source Γ e).AnnotsGround [] := by
-  have hg : ∀ ty : Option LMonoTy, ty.isSome = true →
-      (∀ t, ty = some t → (eraseMono .source Γ t).freeVars = []) →
-      LExpr.GroundAnnot [] (ty.map (eraseMono .source Γ)) := by
-    rintro (_ | t) hs ht
-    · cases hs
-    · exact ⟨_, rfl, ht t rfl, aliasFree_nil _⟩
-  induction e with
-  | op m o ty =>
-    exact hg ty hp fun t h => ho (o, t) (by simp [LExpr.opAnnots, h])
-  | abs m n ty b ih =>
-    simp only [annotsPresent, Bool.and_eq_true, LExpr.opAnnots, LExpr.binderAnnotations,
-      List.mem_append] at hp ho hb
-    exact ⟨hg ty hp.1 fun t h => hb t (.inl (by simp [h])), ih hp.2 ho fun t h => hb t (.inr h)⟩
-  | quant m k n ty tr b iht ihb =>
-    simp only [annotsPresent, Bool.and_eq_true, LExpr.opAnnots, LExpr.binderAnnotations,
-      List.mem_append] at hp ho hb
-    exact ⟨hg ty hp.1.1 fun t h => hb t (.inl (.inl (by simp [h]))),
-      iht hp.1.2 (fun p h => ho p (.inl h)) fun t h => hb t (.inl (.inr h)),
-      ihb hp.2 (fun p h => ho p (.inr h)) fun t h => hb t (.inr h)⟩
-  | app m a b iha ihb | eq m a b iha ihb =>
-    simp only [annotsPresent, Bool.and_eq_true, LExpr.opAnnots, LExpr.binderAnnotations,
-      List.mem_append] at hp ho hb
-    exact ⟨iha hp.1 (fun p h => ho p (.inl h)) fun t h => hb t (.inl h),
-      ihb hp.2 (fun p h => ho p (.inr h)) fun t h => hb t (.inr h)⟩
-  | ite m c t f ihc iht ihf =>
-    simp only [annotsPresent, Bool.and_eq_true, LExpr.opAnnots, LExpr.binderAnnotations,
-      List.mem_append] at hp ho hb
-    exact ⟨ihc hp.1.1 (fun p h => ho p (.inl (.inl h))) fun t h => hb t (.inl (.inl h)),
-      iht hp.1.2 (fun p h => ho p (.inl (.inr h))) fun t h => hb t (.inl (.inr h)),
-      ihf hp.2 (fun p h => ho p (.inr h)) fun t h => hb t (.inr h)⟩
-  | _ => trivial
+/-- The operators that stand for field reads while an expression is typed have the prefix
+`$read.`. -/
+private theorem readOpName_pfx (r : FieldRef) : "$read.".isPrefixOf (readOpName r) = true := by
+  unfold String.isPrefixOf
+  rw [String.startsWith_string_iff]
+  exact ⟨(r.owner ++ "." ++ r.field).toList, by simp [readOpName, toString, String.toList_append]⟩
 
-/-- Dropping the placeholder annotations of variables keeps ground annotations. -/
-private theorem annotsGround_drop (tys : Tys) {e : Expr} (h : e.AnnotsGround []) :
-    (dropPlaceholderVarTys tys e).AnnotsGround [] := by
-  induction e with
-  | fvar m x ty =>
-    simp only [dropPlaceholderVarTys, mapExpr]
-    split
-    · rename_i hm
-      split at hm
-      · rename_i heq
-        cases heq
-        split at hm <;> cases hm
-        trivial
-      · cases hm
-    · trivial
-  | _ => simp_all [dropPlaceholderVarTys, mapExpr, LExpr.AnnotsGround]
+/-- Decoding the reads of an application whose function is no operator that the table names. -/
+private theorem decode_app {tbl : String → Option (FieldRef × LMonoTy)} {m : Core.ExpressionMetadata}
+    {F E : Expr} (hF : ∀ m' o ty, F = .op m' o ty → tbl o.name = none) :
+    LocExpr.decodeReads tbl (.app m F E) =
+      .app m (LocExpr.decodeReads tbl F) (LocExpr.decodeReads tbl E) := by
+  cases F <;> simp only [LocExpr.decodeReads]
+  rename_i m' o ty
+  simp [hF m' o ty rfl]
+
+/-- A read of a field lowers to the same term, up to the annotations of free variables, for
+receivers that do. -/
+private theorem lower_field_erase {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
+    {ty ty' : Option LMonoTy} {f : FieldRef} {X Y : Expr}
+    (h : (LocExpr.lower Γ X).eraseFvarTys = (LocExpr.lower Γ Y).eraseFvarTys) :
+    (Location.lower Γ m ty (.field X f)).eraseFvarTys =
+      (Location.lower Γ m ty' (.field Y f)).eraseFvarTys := by
+  simp only [Location.lower]
+  split <;> simp [readT, apiCall, LExpr.mkApp, unsupportedRead, LExpr.eraseFvarTys, h]
+
+/-- The name filter of the operators that stand for field reads. -/
+private abbrev isReadOp (n : String) : Bool := "$read.".isPrefixOf n
+
+@[local simp] private theorem drop_const (tys : Tys) m c :
+    dropPlaceholderVarTys tys (.const m c) = .const m c := rfl
+@[local simp] private theorem drop_op (tys : Tys) m o ty :
+    dropPlaceholderVarTys tys (.op m o ty) = .op m o ty := rfl
+@[local simp] private theorem drop_bvar (tys : Tys) m i :
+    dropPlaceholderVarTys tys (.bvar m i) = .bvar m i := rfl
+@[local simp] private theorem drop_abs (tys : Tys) m n ty (b : Expr) :
+    dropPlaceholderVarTys tys (.abs m n ty b) = .abs m n ty (dropPlaceholderVarTys tys b) := rfl
+@[local simp] private theorem drop_quant (tys : Tys) m k n ty (tr b : Expr) :
+    dropPlaceholderVarTys tys (.quant m k n ty tr b) =
+      .quant m k n ty (dropPlaceholderVarTys tys tr) (dropPlaceholderVarTys tys b) := rfl
+@[local simp] private theorem drop_app (tys : Tys) m (a b : Expr) :
+    dropPlaceholderVarTys tys (.app m a b) =
+      .app m (dropPlaceholderVarTys tys a) (dropPlaceholderVarTys tys b) := rfl
+@[local simp] private theorem drop_ite (tys : Tys) m (c t e : Expr) :
+    dropPlaceholderVarTys tys (.ite m c t e) = .ite m (dropPlaceholderVarTys tys c)
+      (dropPlaceholderVarTys tys t) (dropPlaceholderVarTys tys e) := rfl
+@[local simp] private theorem drop_eq (tys : Tys) m (a b : Expr) :
+    dropPlaceholderVarTys tys (.eq m a b) =
+      .eq m (dropPlaceholderVarTys tys a) (dropPlaceholderVarTys tys b) := rfl
+
+/-- `dropPlaceholderVarTys` changes only the annotation of a read of a variable. -/
+private theorem drop_var (tys : Tys) (m : Core.ExpressionMetadata) (x : Core.CoreIdent)
+    (ty : Option LMonoTy) : ∃ ty', dropPlaceholderVarTys tys (.read m (.var x) ty) =
+      .read m (.var x) ty' := by
+  simp only [dropPlaceholderVarTys, mapExpr]
+  split
+  · rename_i e' hm
+    split at hm <;> simp_all only [reduceCtorEq, LExpr.read.injEq, Location.var.injEq,
+        Std.HashMap.contains_iff_mem,
+                        Option.ite_none_right_eq_some, Option.some.injEq]
+    exact ⟨_, hm.2.symm⟩
+  · exact ⟨_, rfl⟩
+
+/-- The premises of `enc_rel` on an expression: its operators and binders are annotated at types
+the checker keeps, no operator is a read operator, its constants keep their sorts, and `tbl`
+decodes each field read it reads. -/
+private def EncOk (Γ : UnorderedProgram) (tbl : String → Option (FieldRef × LMonoTy))
+    (e : Expr) : Bool :=
+  annotsPresent e &&
+    e.opAnnots.all (fun (o, t) => !isReadOp o.name && (eraseMono .source Γ t).freeVars.isEmpty) &&
+    e.binderAnnotations.all (fun t => (eraseMono .source Γ t).freeVars.isEmpty) &&
+    (constsOf e).all (fun c => decide (mapConstSorts (mapSort (eraseMono .source Γ)) c = c)) &&
+    e.fieldRefs.all fun f => (tbl (readOpName f)).any (·.1 == f)
+
+/-- The conclusion of `enc_rel`: the Core term `V` of the encoding of `e` has ground annotations
+but at the read operators, is no read operator, and every term equal to it up to the annotations
+of free variables and of read operators decodes to an expression that the relation reads as `e`,
+up to the annotations of free variables. -/
+private def EncRel (Γ : UnorderedProgram) (tbl : String → Option (FieldRef × LMonoTy))
+    (e : Expr) (V : Core.CoreExpr) : Prop :=
+  AnnotsGroundBut isReadOp [] V ∧ (∀ m o ty, V = .op m o ty → isReadOp o.name = false) ∧
+    ∀ U : Core.CoreExpr, dropOps isReadOp U.eraseFvarTys = dropOps isReadOp V.eraseFvarTys →
+      (LocExpr.lower Γ (LocExpr.decodeReads tbl (LocExpr.ofCore U))).eraseFvarTys =
+        (LocExpr.lower Γ e).eraseFvarTys
+
+mutual
+/-- **The relation of an expression to the checker's annotation of its encoding**
+(`EncRel`), for an expression that satisfies `EncOk`. -/
+private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys}
+    {tbl : String → Option (FieldRef × LMonoTy)}
+    (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
+    (hN : ∀ n, isReadOp n = false → tbl n = none) :
+    (e e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ tbl e = true →
+    LocExpr.encodeReads readOpName e = .ok e1 →
+    LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
+      some V → EncRel Γ tbl e V
+  | .const m c, e1, V, hok, he, hv => by
+    simp [EncOk, constsOf] at hok
+    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    subst he
+    simp only [mapExprMonoTys, hok, drop_const, LocExpr.toCore?, Option.some.injEq] at hv
+    subst hv
+    refine ⟨trivial, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.const.injEq] at hU
+    obtain ⟨rfl, rfl⟩ := hU
+    rfl
+  | .op m o ty, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    subst he
+    simp only [mapExprMonoTys, drop_op, LocExpr.toCore?, Option.some.injEq] at hv
+    subst hv
+    simp only [EncOk, annotsPresent, LExpr.opAnnots_op, List.all_map, LExpr.binderAnnotations_op,
+        List.all_nil,
+        Bool.and_true, Bool.and_eq_true, List.all_eq_true, Option.mem_toList, Function.comp_apply,
+        Bool.not_eq_eq_eq_not,
+        Bool.not_true, List.isEmpty_iff, decide_eq_true_eq] at hok
+    obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hok.1.1.1
+    obtain ⟨hr, hg⟩ := hok.1.1.2 t rfl
+    refine ⟨.inr ⟨_, rfl, hg, aliasFree_nil _⟩, fun _ _ _ h => by cases h; exact hr,
+      fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, Option.map_some,
+        LExpr.op.injEq] at hU
+    obtain ⟨rfl, rfl, hU⟩ := hU
+    simp only [hr] at hU
+    subst hU
+    have ht := congrFun hf t
+    simp only [Function.comp_apply] at ht
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, LExpr.eraseFvarTys, ht]
+  | .bvar m i, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    subst he
+    simp only [mapExprMonoTys, drop_bvar, LocExpr.toCore?, Option.some.injEq] at hv
+    subst hv
+    refine ⟨trivial, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.bvar.injEq] at hU
+    obtain ⟨rfl, rfl⟩ := hU
+    rfl
+  | .read m l ty, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads] at he
+    exact encLoc_rel hf hN m ty l e1 V hok he hv
+  | .abs m n ty b, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨b1, hb1, rfl⟩ := he
+    simp only [mapExprMonoTys, drop_abs, LocExpr.toCore?, Option.map_eq_some_iff] at hv
+    obtain ⟨Vb, hvb, rfl⟩ := hv
+    have hb : EncOk Γ tbl b = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    simp only [EncOk, annotsPresent, LExpr.opAnnots_abs, LExpr.binderAnnotations_abs,
+        List.all_append,
+        Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_iff,
+        Prod.forall,
+        Option.mem_toList, decide_eq_true_eq] at hok
+    obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hok.1.1.1.1.1
+    have hg := hok.1.1.2.1 t rfl
+    obtain ⟨ihg, -, ihU⟩ := enc_rel hf hN b b1 Vb hb hb1 hvb
+    refine ⟨⟨⟨_, rfl, hg, aliasFree_nil _⟩, ihg⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, Option.map_some,
+        LExpr.abs.injEq] at hU
+    obtain ⟨rfl, rfl, rfl, hU⟩ := hU
+    have ht := congrFun hf t
+    simp only [Function.comp_apply] at ht
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, LExpr.eraseFvarTys, ht, ihU _ hU]
+  | .quant m k n ty tr b, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨tr1, htr1, b1, hb1, rfl⟩ := he
+    simp only [mapExprMonoTys, drop_quant, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
+        Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Vt, hvt, Vb, hvb, rfl⟩ := hv
+    have htr : EncOk Γ tbl tr = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have hb : EncOk Γ tbl b = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have hg : ∃ t, ty = some t ∧ (eraseMono .source Γ t).freeVars = [] := by
+      simp only [EncOk, annotsPresent, LExpr.opAnnots_quant, List.all_append,
+          LExpr.binderAnnotations_quant,
+          List.append_assoc, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not,
+          Bool.not_true, List.isEmpty_iff,
+          Prod.forall, Option.mem_toList, decide_eq_true_eq] at hok
+      obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hok.1.1.1.1.1.1
+      exact ⟨t, rfl, by simp_all⟩
+    obtain ⟨t, rfl, hg⟩ := hg
+    obtain ⟨igt, -, iut⟩ := enc_rel hf hN tr tr1 Vt htr htr1 hvt
+    obtain ⟨igb, -, iub⟩ := enc_rel hf hN b b1 Vb hb hb1 hvb
+    refine ⟨⟨⟨_, rfl, hg, aliasFree_nil _⟩, igt, igb⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, Option.map_some,
+        LExpr.quant.injEq] at hU
+    obtain ⟨rfl, rfl, rfl, rfl, hUt, hUb⟩ := hU
+    have ht := congrFun hf t
+    simp only [Function.comp_apply] at ht
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, LExpr.eraseFvarTys, ht, iut _ hUt,
+      iub _ hUb]
+  | .app m a b, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
+    simp only [mapExprMonoTys, drop_app, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
+        Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Va, hva, Vb, hvb, rfl⟩ := hv
+    have ha : EncOk Γ tbl a = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have hb : EncOk Γ tbl b = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    obtain ⟨iga, hoa, iua⟩ := enc_rel hf hN a a1 Va ha ha1 hva
+    obtain ⟨igb, -, iub⟩ := enc_rel hf hN b b1 Vb hb hb1 hvb
+    refine ⟨⟨iga, igb⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.app.injEq] at hU
+    rename_i Ua Ub
+    obtain ⟨rfl, hUa, hUb⟩ := hU
+    rw [LocExpr.ofCore, decode_app]
+    · simp [LocExpr.lower, LExpr.eraseFvarTys, iua _ hUa, iub _ hUb]
+    · intro m' o ty h
+      cases Ua <;> simp only [reduceCtorEq, LocExpr.ofCore, LExpr.op.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      cases Va <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hUa
+      obtain ⟨-, rfl, -⟩ := hUa
+      exact hN _ (hoa _ _ _ rfl)
+  | .ite m c t f, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨c1, hc1, t1, ht1, f1, hf1, rfl⟩ := he
+    simp only [mapExprMonoTys, drop_ite, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
+        Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Vc, hvc, Vt, hvt, Vf, hvf, rfl⟩ := hv
+    have hc : EncOk Γ tbl c = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have ht : EncOk Γ tbl t = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have hfe : EncOk Γ tbl f = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    obtain ⟨igc, -, iuc⟩ := enc_rel hf hN c c1 Vc hc hc1 hvc
+    obtain ⟨igt, -, iut⟩ := enc_rel hf hN t t1 Vt ht ht1 hvt
+    obtain ⟨igf, -, iuf⟩ := enc_rel hf hN f f1 Vf hfe hf1 hvf
+    refine ⟨⟨igc, igt, igf⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.ite.injEq] at hU
+    obtain ⟨rfl, hUc, hUt, hUf⟩ := hU
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, LExpr.eraseFvarTys, iuc _ hUc,
+      iut _ hUt, iuf _ hUf]
+  | .eq m a b, e1, V, hok, he, hv => by
+    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
+    simp only [mapExprMonoTys, drop_eq, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
+        Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Va, hva, Vb, hvb, rfl⟩ := hv
+    have ha : EncOk Γ tbl a = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    have hb : EncOk Γ tbl b = true := by
+      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+      grind
+    obtain ⟨iga, -, iua⟩ := enc_rel hf hN a a1 Va ha ha1 hva
+    obtain ⟨igb, -, iub⟩ := enc_rel hf hN b b1 Vb hb hb1 hvb
+    refine ⟨⟨iga, igb⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.eq.injEq] at hU
+    obtain ⟨rfl, hUa, hUb⟩ := hU
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, LExpr.eraseFvarTys, iua _ hUa,
+      iub _ hUb]
+/-- `enc_rel` on a read of a location. -/
+private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys}
+    {tbl : String → Option (FieldRef × LMonoTy)}
+    (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
+    (hN : ∀ n, isReadOp n = false → tbl n = none) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) :
+    (l : Location) → (e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ tbl (.read m l ty) = true →
+    Location.encodeReads readOpName m ty l = .ok e1 →
+    LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
+      some V → EncRel Γ tbl (.read m l ty) V
+  | .var x, e1, V, hok, he, hv => by
+    simp only [Location.encodeReads, Except.ok.injEq] at he
+    subst he
+    obtain ⟨ty', hd⟩ := drop_var tys m x (ty.map (eraseMono .source Γ))
+    simp only [mapExprMonoTys, mapLocExprMonoTys, hd, LocExpr.toCore?, Option.some.injEq] at hv
+    subst hv
+    refine ⟨trivial, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.read.injEq,
+        and_true] at hU
+    obtain ⟨rfl, rfl⟩ := hU
+    simp [LocExpr.ofCore, LocExpr.decodeReads, LocExpr.lower, Location.lower, LExpr.eraseFvarTys]
+  | .field r f, e1, V, hok, he, hv => by
+    simp only [Location.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨r1, hr1, rfl⟩ := he
+    simp only [mapExprMonoTys, Option.map_none, drop_app, drop_op, LocExpr.toCore?, Option.pure_def,
+        Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Vr, hvr, rfl⟩ := hv
+    have hr : EncOk Γ tbl r = true := by
+      simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc, LocExpr.fieldRefs,
+        Location.fieldRefs] at hok ⊢
+      grind
+    have hany : (tbl (readOpName f)).any (·.1 == f) = true := by
+      simp_all [EncOk, LocExpr.fieldRefs, Location.fieldRefs]
+    rcases htf : tbl (readOpName f) with _ | ⟨f', t⟩ <;> simp only [htf, Option.any_none,
+        Option.any_some, beq_iff_eq, Bool.false_eq_true] at hany
+    subst hany
+    obtain ⟨igr, -, iur⟩ := enc_rel hf hN r r1 Vr hr hr1 hvr
+    refine ⟨⟨.inl (readOpName_pfx f'), igr⟩, by simp, fun U hU => ?_⟩
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, ite_self,
+        LExpr.app.injEq] at hU
+    rename_i Uf Ur
+    obtain ⟨rfl, hUf, hUr⟩ := hU
+    cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq,
+        ite_eq_left_iff, Bool.not_eq_true] at hUf
+    obtain ⟨rfl, rfl, -⟩ := hUf
+    simp only [LocExpr.ofCore, LocExpr.decodeReads, htf, LocExpr.lower]
+    exact lower_field_erase (iur _ hUr)
+  | .elem a i, e1, V, hok, he, hv => by simp [Location.encodeReads] at he
+end
+
+/-- A read operator has a well-formed signature when the field's type has no type variable. -/
+private theorem readOpFunc_sigWF (r : FieldRef) {t : LMonoTy} (ht : t.freeVars = []) :
+    LFuncSigWF (readOpFunc .source r t) :=
+  ⟨List.nodup_nil, fun _ h => (nomatch h), by
+    simp [readOpFunc, LFuncG.mk, Form.source, ListMap.values, LMonoTy.freeVars,
+      LMonoTys.freeVars],
+    by simp [readOpFunc, LFuncG.mk, ht]⟩
+
+/-- Declaring the read operators of fields of types without type variables keeps
+`FactorySigWF`. -/
+private theorem sigWF_foldl : (tbl : List (FieldRef × LMonoTy)) → (C : Ctx) →
+    FactorySigWF C.functions → (∀ p ∈ tbl, p.2.freeVars = []) →
+    FactorySigWF (tbl.foldl (fun C p => C.addFactoryFunction (readOpFunc .source p.1 p.2))
+      C).functions
+  | [], _, h, _ => h
+  | p :: tbl, C, h, ht => sigWF_foldl tbl _
+    (factorySigWF_addFactoryFunction C _ h (readOpFunc_sigWF p.1 (ht p (.head _))))
+    fun q hq => ht q (.tail _ hq)
 
 /-- A successful `mapError` is a success. -/
 private theorem mapError_ok {ε ε' α : Type} {f : ε → ε'} {x : Except ε α} {v : α}
     (h : x.mapError f = .ok v) : x = .ok v := by
   cases x <;> simp_all [Except.mapError]
 
-/-- A successful annotation is the resolution of the input read by the checker, without the
-placeholder annotations of its variables, under a substitution that absorbs the resolver's. -/
+/-- A successful annotation encodes the field reads of the input as operators of a table of the
+fields it reads at their declared types, resolves the encoding read by the checker without the
+placeholder annotations of its variables, and decodes the resolution, under a substitution that
+absorbs the resolver's. -/
 private theorem annotateIn_inv {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e e' : Expr}
     {expected : Option LMonoTy} {ef : Bool}
     (h : annotateIn .source Γ C tys e expected ef = .ok e') :
-    ∃ et env' S, LExpr.resolve C (envOf ((Imperative.HasFvars.getFvars (P := Core.Expression)
-        (dropPlaceholderVarTys tys (eraseExpr .source Γ e))).filterMap fun x =>
-          (tys[x.name]?).map (x, ·))) (dropPlaceholderVarTys tys (eraseExpr .source Γ e)) =
-        .ok (et, env') ∧ Subst.absorbs S env'.stateSubstInfo.subst ∧
-      e' = (LExpr.applySubstT et S).unresolved := by
-  simp only [annotateIn, Form.source, ↓reduceIte, bind, Except.bind] at h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  rename_i v hr
-  obtain ⟨et, env'⟩ := v
-  have hr' := mapError_ok hr
-  refine ⟨et, env', ?_⟩
-  cases expected with
-  | none =>
-    cases h
-    exact ⟨_, hr', Subst.absorbs_refl _ env'.stateSubstInfo.isWF, rfl⟩
-  | some t =>
-    simp only at h
-    split at h
-    · cases h
-    rename_i S hu
-    have hu' := mapError_ok hu
-    cases h
-    exact ⟨_, hr', Constraints.unify_absorbs _ _ _ hu', rfl⟩
+    ∃ (tbl : List (FieldRef × LMonoTy)) (e1 : Expr) (V : Core.CoreExpr)
+      (et : LExprT Core.CoreLParams.mono) (env' : Env) (S : Subst),
+      (∀ p ∈ tbl, ∃ d, Γ.findField? p.1 = some d ∧ eraseTy .source Γ d.ty = .ok p.2 ∧
+        p.1 ∈ e.fieldRefs) ∧ (∀ f ∈ e.fieldRefs, ∃ t, (f, t) ∈ tbl) ∧
+      LocExpr.encodeReads readOpName e = .ok e1 ∧
+      LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
+        some V ∧
+      LExpr.resolve (tbl.foldl (fun C p => C.addFactoryFunction (readOpFunc .source p.1 p.2)) C)
+        (envOf ((Imperative.HasFvars.getFvars (P := Core.Expression) V).filterMap fun x =>
+          (tys[x.name]?).map (x, ·))) V = .ok (et, env') ∧
+      Subst.absorbs S env'.stateSubstInfo.subst ∧
+      e' = LocExpr.decodeReads (fun n => tbl.find? fun p => readOpName p.1 == n)
+        (LocExpr.ofCore (LExpr.applySubstT et S).unresolved) := by
+  have hd : Form.source.dropPlaceholderVarTys = true := rfl
+  simp only [annotateIn, hd, ↓reduceIte, Except.bind_is_ok] at h
+  obtain ⟨tbl, htbl, e1, he1, -, -, V, hV, ⟨et, env'⟩, hr, h⟩ := h
+  have hV' : LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
+      some V := by
+    unfold LocExpr.toCore at hV
+    split at hV
+    · rename_i c hc
+      cases hV
+      exact hc
+    · cases hV
+  have hS : ∃ S : SubstInfo, Subst.absorbs S.subst env'.stateSubstInfo.subst ∧
+      e' = LocExpr.decodeReads (fun n => tbl.find? fun p => readOpName p.1 == n)
+        (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved) := by
+    cases expected with
+    | none =>
+      simp only [Except.bind_is_ok, Except.pure_is_ok] at h
+      obtain ⟨S, rfl, h⟩ := h
+      exact ⟨_, Subst.absorbs_refl _ env'.stateSubstInfo.isWF, h.symm⟩
+    | some t =>
+      simp only at h
+      cases hu : Constraints.unify
+          [if ef = true then (t, LExpr.toLMonoTy et) else (LExpr.toLMonoTy et, t)]
+          env'.stateSubstInfo with
+      | error => simp [hu, Except.mapError, Functor.map, Except.map] at h
+      | ok S =>
+        simp [hu, Except.mapError, Functor.map, Except.map] at h
+        exact ⟨S, Constraints.unify_absorbs _ _ _ hu, h.symm⟩
+  obtain ⟨S, hS, rfl⟩ := hS
+  refine ⟨tbl, e1, V, et, env', S.subst, fun p hp => ?_, fun f hf => ?_, he1, hV',
+    mapError_ok hr, hS, rfl⟩
+  · obtain ⟨r, hr, hp⟩ := mapM_except_mem_right _ _ _ htbl p hp
+    split at hp
+    · rename_i d hd
+      cases ht : eraseTy .source Γ d.ty with
+      | error => simp [ht, Functor.map, Except.map] at hp
+      | ok t =>
+        simp only [ht, bind_pure_comp, Functor.map, Except.map, Except.ok.injEq] at hp
+        subst hp
+        exact ⟨d, hd, ht, List.mem_eraseDups.1 hr⟩
+    · simp [throw, throwThe, MonadExceptOf.throw] at hp
+  · obtain ⟨p, hp, hfp⟩ := mapM_except_mem_left _ _ _ htbl f (List.mem_eraseDups.2 hf)
+    split at hfp
+    · rename_i d hd
+      cases ht : eraseTy .source Γ d.ty with
+      | error => simp [ht, Functor.map, Except.map] at hfp
+      | ok t =>
+        simp only [ht, bind_pure_comp, Functor.map, Except.map, Except.ok.injEq] at hfp
+        subst hfp
+        exact ⟨t, hp⟩
+    · simp [throw, throwThe, MonadExceptOf.throw] at hfp
 
 /-- Dropping the annotations of free variables commutes with a map of the annotations. -/
-theorem eraseFvarTys_replace (f : LMonoTy → LMonoTy) (e : Expr) :
+theorem eraseFvarTys_replace (f : LMonoTy → LMonoTy) (e : Core.Expression.Expr) :
     (e.replaceUserProvidedType f).eraseFvarTys = e.eraseFvarTys.replaceUserProvidedType f := by
-  induction e <;> simp_all [LExpr.replaceUserProvidedType, LExpr.eraseFvarTys]
-
-/-- Dropping the placeholder annotations of variables changes no annotation but those of free
-variables. -/
-private theorem eraseFvarTys_drop (tys : Tys) (e : Expr) :
-    (dropPlaceholderVarTys tys e).eraseFvarTys = e.eraseFvarTys := by
-  induction e with
-  | fvar m x ty =>
-    simp only [dropPlaceholderVarTys, mapExpr]
-    split
-    · rename_i hm
-      split at hm
-      · rename_i heq
-        cases heq
-        split at hm <;> cases hm
-        rfl
-      · cases hm
-    · rfl
-  | _ => simp_all [dropPlaceholderVarTys, mapExpr, LExpr.eraseFvarTys]
+  induction e <;> simp_all [LExpr.eraseFvarTys]
 
 /-- **The checker's annotation of an expression is the expression up to the annotations of its
 free variables, as the relation reads both** (`Sem.eraseExpr`): for a program whose
@@ -613,21 +1196,42 @@ theorem annotateIn_rel {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e e' : Exp
     (htys : ∀ (x : String) (t : LMonoTy), tys[x]? = some t → t.freeVars = [])
     (h : annotateIn .source Γ C tys e expected ef = .ok e') :
     (Sem.eraseExpr Γ e').eraseFvarTys = (Sem.eraseExpr Γ e).eraseFvarTys := by
-  obtain ⟨et, env', S, hr, hS, rfl⟩ := annotateIn_inv h
-  simp only [annotsGround, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at hg
-  have hwf := envOf_TEnvWF (G := ((Imperative.HasFvars.getFvars (P := Core.Expression)
-      (dropPlaceholderVarTys tys (eraseExpr .source Γ e))).filterMap fun x =>
-        (tys[x.name]?).map (x, ·))) fun p hp => by
+  obtain ⟨tbl, e1, V, et, env', S, hT1, hT2, he1, hV, hr, hS, rfl⟩ := annotateIn_inv h
+  simp only [annotsGround, Bool.and_eq_true, List.all_eq_true] at hg
+  obtain ⟨⟨⟨hp, ho⟩, hb⟩, hfld⟩ := hg
+  have hN : ∀ n, isReadOp n = false →
+      (tbl.find? fun p => readOpName p.1 == n) = none := fun n hn =>
+    List.find?_eq_none.2 fun p _ hpn => by
+      simp only [beq_iff_eq] at hpn
+      simp [← hpn, readOpName_pfx] at hn
+  have hE : EncOk Γ (fun n => tbl.find? fun p => readOpName p.1 == n) e = true := by
+    simp only [EncOk, Bool.and_eq_true, List.all_eq_true]
+    refine ⟨⟨⟨⟨hp, ho⟩, hb⟩, by simpa [constSortsFixed] using hk⟩, fun f hf => ?_⟩
+    obtain ⟨t, hft⟩ := hT2 f hf
+    obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1
+      (List.find?_isSome.2 ⟨(f, t), hft, beq_self_eq_true _⟩ :
+        (tbl.find? fun p => readOpName p.1 == readOpName f).isSome)
+    have hpe := List.find?_some hp
+    obtain ⟨d, -, -, hp1⟩ := hT1 p (List.mem_of_find?_eq_some hp)
+    have hinj := (hfld f hf).2 p.1 hp1
+    simp only [beq_iff_eq] at hpe
+    simp [hpe] at hinj
+    simp [hp, hinj]
+  have hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ :=
+    funext (eraseMono_source_of_ok hok)
+  obtain ⟨hgV, -, hU⟩ := enc_rel hf hN e e1 V hE he1 hV
+  have hsig := sigWF_foldl tbl C (context_sigWF hin hC) fun p hp => by
+    obtain ⟨d, hd, ht, hpe⟩ := hT1 p hp
+    have hc := (hfld p.1 hpe).1
+    simp only [hd, Option.all_some, closedTy] at hc
+    unfold eraseTy at ht
+    split at ht <;> simp_all
+  have hwf := envOf_TEnvWF (G := ((Imperative.HasFvars.getFvars (P := Core.Expression) V).filterMap
+      fun x => (tys[x.name]?).map (x, ·))) fun p hp => by
     obtain ⟨x, -, hx⟩ := List.mem_filterMap.1 hp
     obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.1 hx
     exact htys _ _ ht
-  have hu := LExpr.resolve_unresolved_eraseFvarTys hr hwf (context_sigWF hin hC)
-    (annotsGround_drop tys (annotsGround_source e hg.1.1 (fun p hp => hg.1.2 p hp) hg.2)) S hS
-  change (LExpr.replaceUserProvidedType _ _).eraseFvarTys =
-    (LExpr.replaceUserProvidedType _ _).eraseFvarTys
-  rw [eraseFvarTys_replace, hu, eraseFvarTys_drop, ← eraseFvarTys_replace]
-  exact congrArg LExpr.eraseFvarTys (sem_eraseExpr_source hok e hk)
-
+  exact hU _ (resolve_dropOps isReadOp hr hwf hsig hgV S hS)
 
 end
 

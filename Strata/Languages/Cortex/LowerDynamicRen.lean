@@ -94,15 +94,15 @@ variable {a b : String} {on : String → String}
 evaluates under the pulled-back factory to a value related to the one its renaming has under the
 original factory, or both have no value. -/
 theorem eval_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) {f f' : Fac}
-    (hf : FacRen a b on f f') {σ σ' : Store} (hσ : StoreRen a b f σ σ') {e : Expr}
+    (hf : FacRen a b on f f') {σ σ' : Store} (hσ : StoreRen a b f σ σ') {e : CExpr}
     (he : e.hasCon b = false) :
     Option.Rel (ValRen a b f.model.tcInterp) (Core.Expression.eval f σ (e.renSig a b on))
       (Core.Expression.eval f' σ' e) :=
   denoteEval_renSig hab on hf.model hσ he
 
 /-- Evaluation ignores metadata, so a signature map evaluates as the renaming. -/
-theorem eval_sigExpr (f : Fac) (σ : Store) (e : Expr) :
-    Core.Expression.eval f σ (sigExpr a b on e) = Core.Expression.eval f σ (e.renSig a b on) :=
+theorem eval_sigExpr (f : Fac) (σ : Store) (e : CExpr) :
+    Core.Expression.eval f σ (sigCExpr a b on e) = Core.Expression.eval f σ (e.renSig a b on) :=
   LExpr.denoteEval_replaceMetadata f σ _ _
 
 /-- Related bindings give related stores. -/
@@ -192,15 +192,15 @@ theorem rel_ofBool_iff (ha : a ∉ reservedSortNames) (hb : b ∉ reservedSortNa
 /-! ## The heap API's terms -/
 
 /-- The renaming of an operator applied to arguments. -/
-theorem renSig_mkApp (f : Expr) (es : List Expr) :
-    (mkApp f es).renSig a b on = mkApp (f.renSig a b on) (es.map (·.renSig a b on)) := by
-  simp only [mkApp]
+theorem renSig_mkApp (f : CExpr) (es : List CExpr) :
+    (LExpr.mkApp Core.coreLoc f es).renSig a b on =
+      LExpr.mkApp Core.coreLoc (f.renSig a b on) (es.map (·.renSig a b on)) := by
   induction es generalizing f with
   | nil => rfl
-  | cons x xs ih => simp only [List.foldl_cons, List.map_cons, ih]; rfl
+  | cons x xs ih => simp only [LExpr.mkApp, List.map_cons, ih]; rfl
 
 /-- The renaming of an API call renames its operator and its types and its arguments. -/
-theorem renSig_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List Expr) :
+theorem renSig_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List CExpr) :
     (apiCall n args res es).renSig a b on =
       apiCall (on n) (args.map (·.renCon a b)) (res.renCon a b) (es.map (·.renSig a b on)) := by
   have h : (args.foldr LMonoTy.arrow res).renCon a b =
@@ -212,12 +212,12 @@ theorem renSig_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : 
   simp [LExpr.renSig, h]
 
 /-- An API call mentions `b` only in its types or its arguments. -/
-theorem hasCon_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List Expr)
+theorem hasCon_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List CExpr)
     (ht : (args.foldr LMonoTy.arrow res).hasCon b = false) (he : ∀ e ∈ es, e.hasCon b = false) :
     (apiCall n args res es).hasCon b = false := by
-  simp only [apiCall, mkApp]
-  suffices hs : ∀ f : Expr, f.hasCon b = false →
-      (es.foldl (fun acc a => .app Core.coreLoc acc a) f).hasCon b = false by
+  simp only [apiCall]
+  suffices hs : ∀ f : CExpr, f.hasCon b = false →
+      (LExpr.mkApp Core.coreLoc f es).hasCon b = false by
     exact hs _ (by simp [LExpr.hasCon, ht])
   induction es with
   | nil => exact fun _ h => h
@@ -229,7 +229,7 @@ theorem hasCon_apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : 
 factories and bindings. -/
 theorem apiEval_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) {f f' : Fac}
     (hf : FacRen a b on f f') {bs bs' : List (String × SemValue)} (hbs : BindsRen a b f bs bs')
-    {e : Expr} (he : e.hasCon b = false) :
+    {e : CExpr} (he : e.hasCon b = false) :
     Option.Rel (ValRen a b f.model.tcInterp) (apiEval f bs (e.renSig a b on)) (apiEval f' bs' e) :=
   eval_ren hab hf hbs.store he
 
@@ -237,7 +237,7 @@ theorem apiEval_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) 
 holds under the original ones. -/
 theorem apiHolds_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) {f f' : Fac}
     (hf : FacRen a b on f f') {bs bs' : List (String × SemValue)} (hbs : BindsRen a b f bs bs')
-    {e : Expr} (he : e.hasCon b = false) :
+    {e : CExpr} (he : e.hasCon b = false) :
     apiHolds f bs (e.renSig a b on) ↔ apiHolds f' bs' e := by
   show _ = some (SemValue.ofBool _ true) ↔ _ = some (SemValue.ofBool _ true)
   rw [hf.model.tc]
@@ -247,7 +247,7 @@ theorem apiHolds_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames)
 fails under the original ones. -/
 theorem apiFails_ren (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) {f f' : Fac}
     (hf : FacRen a b on f f') {bs bs' : List (String × SemValue)} (hbs : BindsRen a b f bs bs')
-    {e : Expr} (he : e.hasCon b = false) :
+    {e : CExpr} (he : e.hasCon b = false) :
     apiFails f bs (e.renSig a b on) ↔ apiFails f' bs' e := by
   show _ = some (SemValue.ofBool _ false) ↔ _ = some (SemValue.ofBool _ false)
   rw [hf.model.tc]
@@ -334,20 +334,20 @@ theorem renCon_fieldTy (t : LMonoTy) :
 
 /-- The renaming keeps a variable without annotation. -/
 theorem renSig_apiVar (n : String) : (apiVar n).renSig a b on = apiVar n := by
-  simp [apiVar, mkFvar, LExpr.renSig]
+  simp [apiVar, LExpr.renSig]
 
 attribute [local simp] renCon_refTy renCon_compositeTy renCon_heapTy renCon_tagTy renCon_fieldIdTy renCon_locsTy
   renCon_boolTy renCon_fieldTy renSig_apiVar renSig_apiCall renCon_intTy
 
 /-- The renaming keeps `Null`. -/
-theorem renSig_nullRef : nullRef.renSig boxTy dynamicTy boxOp = nullRef := by
+theorem renSig_nullRef : (nullRef : CExpr).renSig boxTy dynamicTy boxOp = nullRef := by
   simp (disch := decide) [nullRef, LExpr.renSig, boxOp_eq_self]
 
 /-- The renaming keeps `Locs.none()`. -/
-theorem renSig_locsNoneT : locsNoneT.renSig boxTy dynamicTy boxOp = locsNoneT := by
+theorem renSig_locsNoneT : (locsNoneT : CExpr).renSig boxTy dynamicTy boxOp = locsNoneT := by
   simp (disch := decide) [locsNoneT, LExpr.renSig, boxOp_eq_self]
 
-variable (x y z w : Expr) (t : LMonoTy)
+variable (x y z w : CExpr) (t : LMonoTy)
 
 /-- The renaming of `Composite.tag(x)`. -/
 theorem renSig_tagOfT : (tagOfT x).renSig boxTy dynamicTy boxOp =
@@ -420,7 +420,7 @@ theorem renSig_nullableValueT : (nullableValueT t x).renSig boxTy dynamicTy boxO
   simp (disch := decide) [nullableValueT, nullableName, boxOp_eq_self]
 
 /-- The renaming of the element field `Array$elems$…` of the element type `t`. -/
-theorem renSig_elemsField : (elemsField t).renSig boxTy dynamicTy boxOp =
+theorem renSig_elemsField : (elemsField t : CExpr).renSig boxTy dynamicTy boxOp =
     elemsField (t.renCon boxTy dynamicTy) := by
   simp only [elemsField, LExpr.renSig, boxOp_elemsName, fieldTy, Option.map_some]
   rw [← renCon_elemMapTy]; simp [LMonoTy.renCon_tcons, boxTy]
@@ -444,7 +444,7 @@ theorem renSig_lengthT : (lengthT x).renSig boxTy dynamicTy boxOp =
 
 /-- The renaming of the tag of the arrays of `t` is the tag of the arrays of `t` with `$Box` and
 `$Dynamic` exchanged. -/
-theorem renSig_arrayTagT : (arrayTagT t).renSig boxTy dynamicTy boxOp = arrayTagT (boxSwapTy t) := by
+theorem renSig_arrayTagT : (arrayTagT t : CExpr).renSig boxTy dynamicTy boxOp = arrayTagT (boxSwapTy t) := by
   simp [arrayTagT, LExpr.renSig, boxOp_arrayTagName]
 
 /-- The renaming of an equation. -/
@@ -453,12 +453,12 @@ theorem renSig_eq (m : Core.ExpressionMetadata) : (LExpr.eq m x y).renSig boxTy 
 
 /-- The renaming of a tag constant whose name reads back as itself. -/
 theorem renSig_tagConst {c : TypeName} (h : boxOp s!"{c}$Tag" = s!"{c}$Tag") :
-    (tagConst c).renSig boxTy dynamicTy boxOp = tagConst c := by
+    (tagConst c : CExpr).renSig boxTy dynamicTy boxOp = tagConst c := by
   simp [tagConst, LExpr.renSig, h]
 
 /-- The renaming of a field constant whose name reads back as itself. -/
 theorem renSig_fieldConst {r : FieldRef} (h : boxOp (fieldConstName r) = fieldConstName r) :
-    (fieldConst r t).renSig boxTy dynamicTy boxOp = fieldConst r (t.renCon boxTy dynamicTy) := by
+    (fieldConst r t : CExpr).renSig boxTy dynamicTy boxOp = fieldConst r (t.renCon boxTy dynamicTy) := by
   simp [fieldConst, LExpr.renSig, h]
 
 attribute [local simp] renSig_nullRef renSig_locsNoneT renSig_tagOfT renSig_isNullT
@@ -1145,15 +1145,15 @@ theorem allocated_typed {f : Fac} {h v w : SemValue}
     IsOfTy f h heapTy ∧ IsOfTy f v compositeTy := by
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).1 he
   obtain ⟨h₁, hh₁, ht₁⟩ := hd ⟨"$h", ()⟩ (by
-    simp [allocatedT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars])
+    simp [allocatedT, apiCall, LExpr.mkApp, apiVar])
   obtain ⟨v₁, hv₁, ht₂⟩ := hd ⟨"$o", ()⟩ (by
-    simp [allocatedT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars])
+    simp [allocatedT, apiCall, LExpr.mkApp, apiVar])
   have e1 : h₁ = h := by simpa [bindStore, List.lookup] using hh₁.symm
   have e2 : v₁ = v := by simpa [bindStore, List.lookup] using hv₁.symm
 
   subst e1 e2
   simp only [IsOfTy, HasVal.valueOfTy, LTy.toMonoType?, Option.some.injEq, ht₁, ht₂, true_and]
-  simp only [allocatedT, apiCall, mkApp, apiVar, mkFvar, List.foldl, List.foldr,
+  simp only [allocatedT, apiCall, LExpr.mkApp, apiVar, List.foldr,
     LExpr.annotateFvars, ValStore.ann, bindStore] at hτ
   cases hτ with
   | app h1 h2 =>
@@ -1162,28 +1162,30 @@ theorem allocated_typed {f : Fac} {h v w : SemValue}
       simp only [List.lookup] at h2 h4
 
       have e3 := HasTypeA_unique h3 .op
-      rw [HasTypeA_unique h4 .fvar, HasTypeA_unique h2 .fvar] at e3
+      rw [HasTypeA_unique h4 (.read (fun _ hc => by simp at hc)),
+        HasTypeA_unique h2 (.read (fun _ hc => by simp at hc))] at e3
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq] at e3
       exact ⟨e3.2.1.symm, e3.2.2.1.2.1.symm⟩
 
 /-- A value whose tag an equation that holds mentions is an object. -/
-theorem tagEq_typed {f : Fac} {v : SemValue} {e : Expr}
+theorem tagEq_typed {f : Fac} {v : SemValue} {e : CExpr}
     (he : apiHolds f [("$o", v)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e)) :
     IsOfTy f v compositeTy := by
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).1 he
   obtain ⟨v₁, hv₁, ht₁⟩ := hd ⟨"$o", ()⟩ (by
-    simp [tagOfT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars])
+    simp [tagOfT, apiCall, LExpr.mkApp, apiVar])
   have e1 : v₁ = v := by simpa [bindStore, List.lookup] using hv₁.symm
   subst e1
   simp only [IsOfTy, HasVal.valueOfTy, LTy.toMonoType?, Option.some.injEq, ht₁, true_and]
+  rw [LExpr.annotateFvars_eq] at hτ
   obtain ⟨ty, -, ha, -⟩ := HasTypeA.eq_inv hτ
-  simp only [tagOfT, apiCall, mkApp, apiVar, mkFvar, List.foldl, List.foldr,
+  simp only [tagOfT, apiCall, LExpr.mkApp, apiVar, List.foldr,
     LExpr.annotateFvars, ValStore.ann, bindStore] at ha
   cases ha with
   | app h1 h2 =>
     simp only [List.lookup] at h2
     have e2 := HasTypeA_unique h1 .op
-    rw [HasTypeA_unique h2 .fvar] at e2
+    rw [HasTypeA_unique h2 (.read (fun _ hc => by simp at hc))] at e2
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq] at e2
     exact e2.2.1.symm
 
@@ -1245,7 +1247,7 @@ theorem newObj_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h₀
   · refine (apiHolds_ren hab hf (.one "$o" hv)
       (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst ty)) ?_).1
       (by simpa [renSig_tagConst htag] using n3)
-    simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, compositeTy,
+    simp [LExpr.hasCon, tagOfT, apiCall, LExpr.mkApp, apiVar, tagConst, tagTy, compositeTy,
       LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
   · obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
     rw [renCon_compositeTy] at ho₀
@@ -1272,13 +1274,13 @@ private theorem find?_congr {α : Type _} {p q : α → Bool} :
 
 /-- An object has the tag `e` read back exactly when a related object has the tag `e`. -/
 theorem refTag_iff {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v v' : SemValue}
-    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') {e e₀ : Expr}
+    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') {e e₀ : CExpr}
     (he : e.hasCon dynamicTy = false) (he₀ : e.renSig boxTy dynamicTy boxOp = e₀) :
     apiHolds f [("$o", v)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e₀) ↔
       apiHolds f' [("$o", v')] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e) := by
   have h := apiHolds_ren box_reserved hf (.one "$o" hv)
     (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) e)
-    (by simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagTy, compositeTy,
+    (by simp [LExpr.hasCon, tagOfT, apiCall, LExpr.mkApp, apiVar, tagTy, compositeTy,
       LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]; simpa [dynamicTy] using he)
   simpa only [renSig_eq, renSig_apiVar, renSig_tagOfT, he₀] using h
 
@@ -1309,7 +1311,7 @@ theorem semDynType_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
 
 /-- The value of the tag of the arrays of `t`, in every store. -/
 private theorem arrayTag_eval (f : Fac) (t : LMonoTy) (σ : Store) :
-    (arrayTagT t).denoteEval f σ = some ⟨f.model.tcInterp, tagTy.substTyVars f.tyVarVal,
+    (arrayTagT t : CExpr).denoteEval f σ = some ⟨f.model.tcInterp, tagTy.substTyVars f.tyVarVal,
       f.model.opInterp (arrayTagName t) (tagTy.substTyVars f.tyVarVal)⟩ :=
   LExpr.denoteEval_op_val (LMonoTy.IsGround.of_freeVars_eq_nil rfl)
 
@@ -1317,7 +1319,7 @@ private theorem arrayTag_eval (f : Fac) (t : LMonoTy) (σ : Store) :
 the tag of `r` the value of that tag. -/
 private theorem tag_of_holds {f : Fac} {r : SemValue} (hr : IsOfTy f r compositeTy) {t : LMonoTy}
     (h : apiHolds f [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t))) :
-    apiEval f [("$o", r)] (tagOfT (apiVar "$o")) = (arrayTagT t).denoteEval f (bindStore []) := by
+    apiEval f [("$o", r)] (tagOfT (apiVar "$o")) = (arrayTagT t : CExpr).denoteEval f (bindStore []) := by
   obtain ⟨x, hx, hxt⟩ := apiCall_typed (f := f) (bs := [("$o", r)])
     (n := "Composite.tag") (ts := [compositeTy]) (res := tagTy) (es := [apiVar "$o"])
     (.cons ⟨r, LExpr.denoteEval_fvar (by simp [bindStore]) hr.1, hr⟩ .nil)
@@ -1393,13 +1395,13 @@ private theorem mem_names {Γ Γ' : UnorderedProgram}
 /-- A tag equation mentions no `$Dynamic`. -/
 private theorem hasCon_tagEq (n : String) :
     (LExpr.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst n)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, compositeTy,
+  simp [LExpr.hasCon, tagOfT, apiCall, LExpr.mkApp, apiVar, tagConst, tagTy, compositeTy,
     LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
 
 /-- An equation of a tag with the tag of the arrays of `t` mentions no `$Dynamic`. -/
 private theorem hasCon_arrayTagEq (t : LMonoTy) :
     (LExpr.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, arrayTagT, tagTy, compositeTy,
+  simp [LExpr.hasCon, tagOfT, apiCall, LExpr.mkApp, apiVar, arrayTagT, tagTy, compositeTy,
     LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
 
 /-- A heap whose allocated objects have the tag of a composite or of arrays is related to
@@ -1427,7 +1429,7 @@ theorem wellTagged_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
 /-- A field read of a field type that mentions no `$Dynamic` mentions no `$Dynamic`. -/
 theorem hasCon_readT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) (r : FieldRef) :
     (readT t (apiVar "$h") (apiVar "$o") (fieldConst r t)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, readT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
+  simp [LExpr.hasCon, readT, apiCall, LExpr.mkApp, apiVar, fieldConst, fieldTy, heapTy,
     compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
@@ -1435,8 +1437,8 @@ theorem hasCon_readT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) (r : FieldR
 /-- A read of an element of a type that mentions no `$Dynamic` mentions no `$Dynamic`. -/
 theorem hasCon_elemReadT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     (elemReadT t).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, elemReadT, elemAtT, selectT, readT, elemsField, elemMapTy, apiCall, mkApp,
-    apiVar, mkFvar, fieldTy, heapTy, compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
+  simp [LExpr.hasCon, elemReadT, elemAtT, selectT, readT, elemsField, elemMapTy, apiCall,
+    LExpr.mkApp, apiVar, fieldTy, heapTy, compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
     LMonoTy.arrow]
   simpa [dynamicTy] using ht
 

@@ -57,7 +57,7 @@ open Lambda
 
 /-- `Heap.onlyModifies(bvar i, bvar j, bvar k)`, with the operator annotated at
     its full arrow type. -/
-abbrev lawOMApp (md : CoreExprMetadata) (i j k : Nat) : LExpr CoreLParams.mono :=
+abbrev lawOMApp (md : CoreExprMetadata) (i j k : Nat) : LExprM CoreLParams :=
   .app md
     (.app md
       (.app md
@@ -69,13 +69,13 @@ abbrev lawOMApp (md : CoreExprMetadata) (i j k : Nat) : LExpr CoreLParams.mono :
 
 /-- A one-trigger group chain at the `bool` instance (the checker's pin for law
     triggers). -/
-abbrev lawTrigE (md : CoreExprMetadata) (t : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+abbrev lawTrigE (md : CoreExprMetadata) (t : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   omTrigE md md .bool t
 
 /-- The documented law `Heap.onlyModifies_refl`, exactly as the heap API's law
     text translates and the type checker annotates it. -/
-def lawOMRefl (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawOMRefl (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h" (some heapTy) (.bvar md 0)
     (.quant md .all "L" (some locsTy)
       (lawTrigE md (lawOMApp md 1 1 0))
@@ -83,7 +83,7 @@ def lawOMRefl (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
 
 /-- The documented law `Heap.onlyModifies_sym`, exactly as the heap API's law
     text translates and the type checker annotates it. -/
-def lawOMSym (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawOMSym (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h0" (some heapTy) (.bvar md 0)
     (.quant md .all "h1" (some heapTy) (.bvar md 0)
       (.quant md .all "L" (some locsTy)
@@ -99,7 +99,7 @@ def lawOMSym (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
     first): `h0, h1, h2 : Heap`, `L, M : Locs`; the innermost quantifier carries
     both source trigger groups, left-folded with the second source group
     (`{oM(h0,h1,L), oM(h1,h2,M)}`) outermost. -/
-def lawOMTrans (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawOMTrans (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "h0" (some heapTy) (.bvar md 0)
     (.quant md .all "h1" (some heapTy) (.bvar md 0)
       (.quant md .all "h2" (some heapTy) (.bvar md 0)
@@ -223,10 +223,10 @@ theorem heapOMRefl_valid {F : Factory CoreLParams}
   intro I vt fvarVal
   obtain ⟨m, mo, otherIdTy, restTy, tr, descs, hom, htrs, htrRes⟩ := hF.om_get
   have hIff := interp_om_iff I hom htrs htrRes hF.or_get hF.and_get vt
-  have t_om : LExpr.HasTypeA (T := CoreLParams) [locsTy, heapTy]
+  have t_om : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, heapTy]
       (lawOMApp md 1 1 0) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_inner : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_inner : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.quant md .all "L" (some locsTy) (lawTrigE md (lawOMApp md 1 1 0))
         (lawOMApp md 1 1 0)) .bool := by
     refine .quant (τ_tr := trsTy) ?_ t_om
@@ -236,15 +236,18 @@ theorem heapOMRefl_valid {F : Factory CoreLParams}
   intro hv
   apply denote_quant_all_true (.cons hv .nil) t_om
   intro Lv
-  have hbv1 : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Lv (.cons hv .nil))
-      ((.bvar md 1 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = hv := by
+  have hbv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons Lv (.cons hv .nil))
+      ((.bvar md 1 : LExprM CoreLParams)) heapTy (.bvar rfl) = hv := by
     rw [denote_bvar]
     rfl
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Lv (.cons hv .nil))
-      ((.bvar md 0 : LExpr CoreLParams.mono)) locsTy (.bvar rfl) = Lv := by
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons Lv (.cons hv .nil))
+      ((.bvar md 0 : LExprM CoreLParams)) locsTy (.bvar rfl) = Lv := by
     rw [denote_bvar]
     rfl
-  have hval : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Lv (.cons hv .nil))
+  have hval : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons Lv (.cons hv .nil))
       (lawOMApp md 1 1 0) .bool t_om
       = I.opInterp "Heap.onlyModifies"
           (LMonoTy.substTyVars vt (.arrow heapTy (.arrow heapTy (.arrow locsTy .bool))))
@@ -265,20 +268,23 @@ theorem heapOMSym_valid {F : Factory CoreLParams}
   obtain ⟨m, mo, otherIdTy, restTy, tr, descs, hom, htrs, htrRes⟩ := hF.om_get
   have hIff := interp_om_iff I hom htrs htrRes hF.or_get hF.and_get vt
   have hImp := interp_boolImplies I hF.implies_get md vt
-  have t_om1 : LExpr.HasTypeA (T := CoreLParams) [locsTy, heapTy, heapTy]
+  have t_om1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, heapTy,
+      heapTy]
       (lawOMApp md 2 1 0) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_om2 : LExpr.HasTypeA (T := CoreLParams) [locsTy, heapTy, heapTy]
+  have t_om2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, heapTy,
+      heapTy]
       (lawOMApp md 1 2 0) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [locsTy, heapTy, heapTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, heapTy,
+      heapTy]
       (.app md
         (.app md
           (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (lawOMApp md 2 1 0))
         (lawOMApp md 1 2 0)) .bool :=
     .app (.app .op t_om1) t_om2
-  have t_l2 : LExpr.HasTypeA (T := CoreLParams) [heapTy, heapTy]
+  have t_l2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy, heapTy]
       (.quant md .all "L" (some locsTy) (lawTrigE md (lawOMApp md 2 1 0))
         (.app md
           (.app md
@@ -287,7 +293,7 @@ theorem heapOMSym_valid {F : Factory CoreLParams}
           (lawOMApp md 1 2 0))) .bool := by
     refine .quant (τ_tr := trsTy) ?_ t_body
     exact .app (.app .op (.app (.app .op t_om1) .op)) .op
-  have t_l1 : LExpr.HasTypeA (T := CoreLParams) [heapTy]
+  have t_l1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy]
       (.quant md .all "h1" (some heapTy) (.bvar md 0)
         (.quant md .all "L" (some locsTy) (lawTrigE md (lawOMApp md 2 1 0))
           (.app md
@@ -302,22 +308,22 @@ theorem heapOMSym_valid {F : Factory CoreLParams}
   intro h1v
   apply denote_quant_all_true (.cons h1v (.cons h0v .nil)) t_body
   intro Lv
-  have hbv2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil)))
-      ((.bvar md 2 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = h0v := by
+      ((.bvar md 2 : LExprM CoreLParams)) heapTy (.bvar rfl) = h0v := by
     rw [denote_bvar]
     rfl
-  have hbv1 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil)))
-      ((.bvar md 1 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = h1v := by
+      ((.bvar md 1 : LExprM CoreLParams)) heapTy (.bvar rfl) = h1v := by
     rw [denote_bvar]
     rfl
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil)))
-      ((.bvar md 0 : LExpr CoreLParams.mono)) locsTy (.bvar rfl) = Lv := by
+      ((.bvar md 0 : LExprM CoreLParams)) locsTy (.bvar rfl) = Lv := by
     rw [denote_bvar]
     rfl
-  have hom1 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hom1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil))) (lawOMApp md 2 1 0) .bool t_om1
       = I.opInterp "Heap.onlyModifies"
           (LMonoTy.substTyVars vt (.arrow heapTy (.arrow heapTy (.arrow locsTy .bool))))
@@ -326,7 +332,7 @@ theorem heapOMSym_valid {F : Factory CoreLParams}
         denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv2, hbv1, hbv0]
-  have hom2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hom2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil))) (lawOMApp md 1 2 0) .bool t_om2
       = I.opInterp "Heap.onlyModifies"
           (LMonoTy.substTyVars vt (.arrow heapTy (.arrow heapTy (.arrow locsTy .bool))))
@@ -335,7 +341,7 @@ theorem heapOMSym_valid {F : Factory CoreLParams}
         denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv1, hbv2, hbv0]
-  have hval : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hval : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Lv (.cons h1v (.cons h0v .nil)))
       (.app md
         (.app md
@@ -373,30 +379,36 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
   have hIff := interp_om_iff I hom htrs htrRes hF.or_get hF.and_get vt
   have hImp := interp_boolImplies I hF.implies_get md vt
   have hAnd := interp_boolAnd I hF.and_get md vt
-  have t_om431 : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_om431 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (lawOMApp md 4 3 1) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_om320 : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_om320 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (lawOMApp md 3 2 0) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_om421 : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_om421 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (lawOMApp md 4 2 1) .bool :=
     .app (.app (.app .op (.bvar rfl)) (.bvar rfl)) (.bvar rfl)
-  have t_sub : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_sub : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Locs.subset", ()⟩ (some (.arrow locsTy (.arrow locsTy .bool))))
           (.bvar md 0))
         (.bvar md 1)) .bool :=
     .app (.app .op (.bvar rfl)) (.bvar rfl)
-  have t_and1 : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_and1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (lawOMApp md 4 3 1))
         (lawOMApp md 3 2 0)) .bool :=
     .app (.app .op t_om431) t_om320
-  have t_ante : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_ante : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
@@ -411,7 +423,8 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
             (.bvar md 0))
           (.bvar md 1))) .bool :=
     .app (.app .op t_and1) t_sub
-  have t_body : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_body : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
@@ -430,7 +443,8 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
               (.bvar md 1))))
         (lawOMApp md 4 2 1)) .bool :=
     .app (.app .op t_ante) t_om421
-  have t_trig : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy, heapTy, heapTy, heapTy]
+  have t_trig : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy,
+      heapTy, heapTy, heapTy]
       (.app md
         (.app md
           (.op md ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
@@ -462,12 +476,14 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
     .app
       (.app .op (.app (.app .op t_om320) (.app (.app .op t_om431) .op)))
       (.app (.app .op (.app (.app .op t_om421) (.app (.app .op t_om320) .op))) .op)
-  have t_tr3 : LExpr.HasTypeA (T := CoreLParams) [locsTy, heapTy, heapTy, heapTy]
-      ((.bvar md 0 : LExpr CoreLParams.mono)) locsTy := .bvar rfl
-  have t_tr2 : LExpr.HasTypeA (T := CoreLParams) [heapTy, heapTy, heapTy]
-      ((.bvar md 0 : LExpr CoreLParams.mono)) heapTy := .bvar rfl
-  have t_tr1 : LExpr.HasTypeA (T := CoreLParams) [heapTy, heapTy]
-      ((.bvar md 0 : LExpr CoreLParams.mono)) heapTy := .bvar rfl
+  have t_tr3 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, heapTy,
+      heapTy, heapTy]
+      ((.bvar md 0 : LExprM CoreLParams)) locsTy := .bvar rfl
+  have t_tr2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy, heapTy,
+      heapTy]
+      ((.bvar md 0 : LExprM CoreLParams)) heapTy := .bvar rfl
+  have t_tr1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [heapTy, heapTy]
+      ((.bvar md 0 : LExprM CoreLParams)) heapTy := .bvar rfl
   have t_l4 := LExpr.HasTypeA.quant (m := md) (k := .all) (name := "M") t_trig t_body
   have t_l3 := LExpr.HasTypeA.quant (m := md) (k := .all) (name := "L") t_tr3 t_l4
   have t_l2 := LExpr.HasTypeA.quant (m := md) (k := .all) (name := "h2") t_tr2 t_l3
@@ -483,32 +499,32 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
   intro Lv
   apply denote_quant_all_true (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))) t_body
   intro Mv
-  have hbv4 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv4 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
-      ((.bvar md 4 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = h0v := by
+      ((.bvar md 4 : LExprM CoreLParams)) heapTy (.bvar rfl) = h0v := by
     rw [denote_bvar]
     rfl
-  have hbv3 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv3 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
-      ((.bvar md 3 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = h1v := by
+      ((.bvar md 3 : LExprM CoreLParams)) heapTy (.bvar rfl) = h1v := by
     rw [denote_bvar]
     rfl
-  have hbv2 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv2 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
-      ((.bvar md 2 : LExpr CoreLParams.mono)) heapTy (.bvar rfl) = h2v := by
+      ((.bvar md 2 : LExprM CoreLParams)) heapTy (.bvar rfl) = h2v := by
     rw [denote_bvar]
     rfl
-  have hbv1 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
-      ((.bvar md 1 : LExpr CoreLParams.mono)) locsTy (.bvar rfl) = Lv := by
+      ((.bvar md 1 : LExprM CoreLParams)) locsTy (.bvar rfl) = Lv := by
     rw [denote_bvar]
     rfl
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
-      ((.bvar md 0 : LExpr CoreLParams.mono)) locsTy (.bvar rfl) = Mv := by
+      ((.bvar md 0 : LExprM CoreLParams)) locsTy (.bvar rfl) = Mv := by
     rw [denote_bvar]
     rfl
-  have hom01 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hom01 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (lawOMApp md 4 3 1) .bool t_om431
       = I.opInterp "Heap.onlyModifies"
@@ -518,7 +534,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
         denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv4, hbv3, hbv1]
-  have hom12 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hom12 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (lawOMApp md 3 2 0) .bool t_om320
       = I.opInterp "Heap.onlyModifies"
@@ -528,7 +544,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
         denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv3, hbv2, hbv0]
-  have hom02 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hom02 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (lawOMApp md 4 2 1) .bool t_om421
       = I.opInterp "Heap.onlyModifies"
@@ -538,7 +554,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
         denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv4, hbv2, hbv1]
-  have hsubv : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hsubv : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (.app md
         (.app md
@@ -550,7 +566,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
     rw [denote_app _ (.app .op (.bvar rfl)) (.bvar rfl),
         denote_app _ .op (.bvar rfl),
         denote_op, hbv0, hbv1]
-  have hand1 : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hand1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (.app md
         (.app md
@@ -566,7 +582,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
     rw [denote_app _ (.app .op t_om431) t_om320, denote_app _ .op t_om431, denote_op,
         hom01, hom12]
     exact hAnd _ _
-  have hante : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hante : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (.app md
         (.app md
@@ -592,7 +608,7 @@ theorem heapOMTrans_valid {F : Factory CoreLParams}
     rw [denote_app _ (.app .op t_and1) t_sub, denote_app _ .op t_and1, denote_op,
         hand1, hsubv]
     exact hAnd _ _
-  have hval : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have hval : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Mv (.cons Lv (.cons h2v (.cons h1v (.cons h0v .nil)))))
       (.app md
         (.app md

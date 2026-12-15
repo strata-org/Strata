@@ -51,21 +51,15 @@ theorem ceval_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
   simp only [ceval, hee]
   rw [show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]]
+    exact ctx_eraseExpr _]
   exact eval_offHeap he hσ
 
 /-- A command checked by the relation is never empty. -/
 theorem checkedCmd_ne_nil (Γ : UnorderedProgram) (vars : List (String × String)) (c : IRCmd) :
     checkedCmd Γ vars c ≠ [] := by
-  cases c with
-  | cmd b =>
-    cases b with
-    | init x t e md => cases e <;> simp [checkedCmd, checkedBaseCmd]
-    | set x e md => cases e <;> simp [checkedCmd, checkedBaseCmd]
-    | _ => simp [checkedCmd, checkedBaseCmd]
-  | instanceOf => simp only [checkedCmd]; split <;> simp
-  | readField | writeField => simp only [checkedCmd]; split <;> simp
-  | _ => simp [checkedCmd]
+  unfold checkedCmd
+  split <;> (try split) <;> simp [checkedBaseCmd]
+  split <;> simp
 
 /-- No command of the output is related to no command of the input. -/
 theorem Rest.nil_inv {Γ Γ' : UnorderedProgram} {vars vars' : List (String × String)}
@@ -189,7 +183,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     {refIns refPars : List (Core.Expression.Ident × LMonoTy)}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr}
     (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {t : Label}
-    {tr : TransferCmd Label Core.Expression} {s s' s₁ : CState}
+    {tr : TransferCmd Label CortexExpression} {s s' s₁ : CState}
     {tl post rest rest' cs : List IRCmd} {c : IRCmd} {evs : Trace Core.Expression}
     (hs : SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s')
     (hse : s.exn = none)
@@ -285,7 +279,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
         newArray_step hrun hwf hm hrt (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hlt
-          hlow hx (hoff.1 n (by simp [IRCmd.exprs])) h hse hs
+          hlow hx (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])) h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
         nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
@@ -309,13 +303,14 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
         refine ⟨nofun, fun v' ho => ?_⟩
         cases ho
         have hv' : ceval (Program.unordered Γ').ctx s'.env.factory s'.env.store e = some v := by
-          rw [ceval_lowered hrun (hoff.1 e (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hv
+          rw [ceval_lowered hrun (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs]))
+            hs.rel.offHeap, hf]
+          exact hv
         have hsv' : SafeRef s'.env.factory s'.heap v :=
           hf ▸ hsv.mono fun o ho ha => (hs.rel.outAlloc o ho).mpr ha
         have hty := hok.heapTyped _ hK
         have hv₀ : Core.Expression.eval s.env.factory s.env.store (eraseExpr Γ e) = some v := by
-          rw [← (show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
-            funext e; unfold eraseExpr; rw [ctx_eraseMono])]
+          rw [← ctx_eraseExpr Γ]
           exact hv
         exact ⟨s', evp, rest₁', _, [], by simpa using hfl, hhp, .throw hv' hsv', .nil,
           hs.setExn (some v), ⟨hsf ▸ hsv, eval_annTyped hty.1 hty.2 hs.typed (hsf ▸ hv₀)⟩,
@@ -354,7 +349,7 @@ theorem CfgGoal.trans {Γ Γ' : UnorderedProgram} {f : Fac} {c c₁ c₂ : CConf
 theorem cfgRel_inBlock {Γ Γ' : UnorderedProgram} {f : Fac}
     {refPars : List (Core.Expression.Ident × LMonoTy)}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
-    {t : Label} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
+    {t : Label} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s : CState}
     {c' : CConfig} (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t cs tr s) c') :
     cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' tl post rest rest',
       c' = .inBlock (fr'.cfg (Program.unordered Γ').ctx) t (tl ++ post ++ rest') tr s' ∧
@@ -400,7 +395,7 @@ theorem normal_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f)
     (hrt : RefTagModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState}
     {evs : Trace Core.Expression} (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hn : s₁.exn = none) (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr s₁) := by
@@ -463,8 +458,10 @@ theorem uncaught_htrace {Γ Γ' : UnorderedProgram} {f : Fac} {σ σ' : Store} (
     {c : IRCmd} (hsum : raiseSummary Γ' c = raiseSummary Γ c) :
     HTrace (uncaughtEvents Γ f σ c) (uncaughtEvents Γ' f σ' c) := by
   rw [uncaughtEvents, uncaughtEvents, hsum]
-  have hv : Core.Expression.eval f σ' ff = Core.Expression.eval f σ ff :=
-    eval_offHeap (fun x ty hx => by simp [ff, LExpr.freeVars] at hx) hσ
+  have hv : Core.Expression.eval f σ'
+        (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr) =
+      Core.Expression.eval f σ (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr) :=
+    eval_offHeap (e := .const Core.valueLoc (.boolConst false)) (fun x ty hx => by simp at hx) hσ
   exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ (.keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ .nil)
 
 /-- An exception of a command of a block that a handler of the frame catches is simulated. -/
@@ -472,7 +469,7 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f)
     (hrt : RefTagModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {hd : Handler} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -510,7 +507,7 @@ theorem throws_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f)
     (hrt : RefTagModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -543,7 +540,7 @@ theorem nothrows_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
     (hm : HeapApiModel (Program.unordered Γ).ctx f)
     (hrt : RefTagModel (Program.unordered Γ).ctx f) {cfg : CFG Label IBlock} {t : Label}
-    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s s₁ : CState}
+    {c : IRCmd} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s s₁ : CState}
     {v : SemValue} {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hx : s₁.exn = some v)
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
@@ -582,7 +579,7 @@ assertions. -/
 theorem cfgRel_end {Γ Γ' : UnorderedProgram} {f : Fac}
     {refPars : List (Core.Expression.Ident × LMonoTy)}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr} {cfg : CFG Label IBlock}
-    {t : Label} {tr : TransferCmd Label Core.Expression} {s : CState} {c' : CConfig}
+    {t : Label} {tr : TransferCmd Label CortexExpression} {s : CState} {c' : CConfig}
     (h : CfgRel Γ Γ' f refPars ann fr fr' (.inBlock cfg t [] tr s) c') :
     cfg = fr.cfg (Program.unordered Γ).ctx ∧ TrOff Γ tr ∧ ∃ s' evp,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
@@ -656,7 +653,7 @@ followed by related commands, and are the same when the call is one of the unwra
 reference. -/
 theorem call_head {Γ Γ' : UnorderedProgram} {refPars : List (Core.Expression.Ident × LMonoTy)}
     {fr fr' : Fr}
-    (t : Label) (tr : TransferCmd Label Core.Expression) {s' : CState}
+    (t : Label) (tr : TransferCmd Label CortexExpression) {s' : CState}
     {tl post rest rest' cs : List IRCmd} {c : IRCmd} (hcc : CallCmd c) (hcs : c :: cs = tl ++ rest)
     (htl : ∀ c ∈ tl, ChkCmd Γ c) (hpost : PostOK Γ' post s') (hse' : s'.exn = none)
     (hr : Rest Γ Γ' fr.vars fr'.vars (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body)
@@ -687,7 +684,8 @@ theorem call_head {Γ Γ' : UnorderedProgram} {refPars : List (Core.Expression.I
       | cons c' tail =>
         rw [hck, List.cons_append, List.cons.injEq] at hcs
         exact absurd (hcs.1 ▸ hcc) (checked_head_noCall hk hck)
-    | write | new => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
+    | write => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd, IRCmd.writeField] at hcc
+    | new => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
     | newArray => obtain ⟨rfl, -⟩ := List.cons.inj hcs; simp [CallCmd] at hcc
     | @call _ post₁ post₁' rest₁ rest₁' _ _ hoff hpc _ hnu hr' =>
       simp only [List.cons_append, List.cons.injEq] at hcs
@@ -700,7 +698,7 @@ simulated: the output reaches the same call, which fails the same precondition o
 argument, and writes the same value to the same target. -/
 theorem unwrapNull_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident} {args : List Expr}
-    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label Core.Expression} {s : CState}
+    {md : MD} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression} {s : CState}
     {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
     (hp : (Program.unordered Γ).ctx.findProcedure? nullableValueName = some p)
@@ -725,7 +723,8 @@ theorem unwrapNull_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
   have hf : s'.env.factory = s.env.factory := hs.rel.factory
   have hyo : ¬ pfx.isPrefixOf y.name := (callOff hoff).1 y (.head _)
   have hn' : ceval (Program.unordered Γ').ctx s'.env.factory s'.env.store a = some n := by
-    rw [ceval_lowered hrun (hoff.1 a (by simp [IRCmd.exprs])) hs.rel.offHeap, hf]; exact hn
+    rw [ceval_lowered hrun (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])) hs.rel.offHeap,
+      hf]; exact hn
   have hfl' : UnwrapFails (Program.unordered Γ').ctx s'.env.factory x n pre := by
     rw [hf]; simpa only [UnwrapFails, hee] using hfl
   obtain ⟨hu', hσ₁, hk₁⟩ := updateState_offHeap hu hyo hs.rel.offHeap

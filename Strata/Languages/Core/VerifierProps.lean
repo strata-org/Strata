@@ -726,7 +726,7 @@ private theorem extendReplayFactory_ok (fs : List (Lambda.LFunc CoreLParams)) :
     split
     · rename_i hok
       have hmem : ∀ g, g ∈ (F.pushIfNew f).toArray → g ∈ F.toArray ∨ g = f := by
-        grind [Lambda.Factory.pushIfNew, Lambda.Factory.push]
+        grind [Lambda.FactoryG.pushIfNew, Lambda.FactoryG.push]
       obtain ⟨hc, he, h1, h2, h3, h4, h5, h6, h7⟩ := hok
       refine ⟨⟨fun g hg => ?_⟩, fun g hg hcg => ?_⟩ <;> rcases hmem g hg with h | rfl
       · exact hF.1.lfuncs_wf g h
@@ -745,7 +745,7 @@ private theorem extendReplayFactory_ok (fs : List (Lambda.LFunc CoreLParams)) :
     name keeps it well formed (`FactoryOK`). -/
 private theorem append_factoryOK {G : @Lambda.Factory CoreLParams} (hG : FactoryOK G)
     {F : @Lambda.Factory CoreLParams} (hF : FactoryOK F) : FactoryOK (F.append G.toArray) := by
-  unfold Lambda.Factory.append
+  unfold Lambda.FactoryG.append
   rw [← Array.foldl_toList]
   have hl : ∀ g ∈ G.toArray.toList, g ∈ G.toArray := fun _ h => Array.mem_toList_iff.mp h
   revert hl hF F
@@ -755,7 +755,7 @@ private theorem append_factoryOK {G : @Lambda.Factory CoreLParams} (hG : Factory
   | cons g l ih =>
     intro F hF hl
     refine ih ⟨⟨fun f hf => ?_⟩, fun f hf hcf => ?_⟩ fun x hx => hl x (.tail _ hx) <;>
-      rcases Lambda.Factory.mem_pushIfNew hf with h | rfl
+      rcases Lambda.FactoryG.mem_pushIfNew hf with h | rfl
     · exact hF.1.lfuncs_wf f h
     · exact hG.1.lfuncs_wf f (hl f (.head _))
     · exact hF.2 f h hcf
@@ -2119,7 +2119,7 @@ theorem verify_counterexample_sound_pipeline_divZero
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
-    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
@@ -2187,7 +2187,7 @@ theorem verify_counterexample_sound_pipeline_lift
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
-    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
@@ -2249,7 +2249,7 @@ theorem verify_counterexample_sound_pipeline_probes
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
-    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
@@ -2304,7 +2304,7 @@ theorem verify_counterexample_sound_pipeline_probes_dataLits
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
-    (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
+    (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx w st w', runTransformsWithBackLinks p
@@ -2470,9 +2470,9 @@ theorem buildEnv_constrsNotBool {options : VerifyOptions} {program : Program}
         · cases hF0
         · rename_i v hv
           cases hF0
-          exact Lambda.Factory.ConstrsNotBool.addFactory
+          exact Lambda.FactoryG.ConstrsNotBool.addFactory
             (fun _ hfn => absurd hfn (by simp [Lambda.LState.init, Lambda.EvalConfig.init,
-              Lambda.Factory.default])) hF hv
+              Lambda.FactoryG.default])) hF hv
       · obtain ⟨decl, hdecl, hb⟩ := List.mem_filterMap.mp hb
         split at hb
         · cases hb

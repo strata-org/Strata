@@ -71,8 +71,8 @@ theorem totalizeFactory_toArray (F : Lambda.Factory CoreLParams) :
 /-- `totalizeFactory` gives each name the rewrite of the function it had. -/
 theorem totalizeFactory_getElem? (F : Lambda.Factory CoreLParams) (n : String) :
     (totalizeFactory F)[n]? = (F[n]?).map totLF := by
-  show Factory.get? _ n = (Factory.get? F n).map totLF
-  unfold Factory.get?
+  show FactoryG.get? _ n = (FactoryG.get? F n).map totLF
+  unfold FactoryG.get?
   split
   · rename_i h
     split
@@ -124,7 +124,7 @@ theorem seqTotalize_runs {s s' : Transform.CoreTransformState} {p p' : Program}
       refine Classical.byContradiction fun hne => hc (Array.any_eq_true'.2 ⟨g, hg, ?_⟩)
       simp [hn, hne]
     have hid : totalizeFactory s.factory = s.factory := by
-      refine Factory.map_eq_self _ _ _ fun f hf => ?_
+      refine FactoryG.map_eq_self _ _ _ fun f hf => ?_
       by_cases hn : f.name.name ∈ Core.Factory <;> simp only [hn, ↓reduceIte]
       rw [hc' f hf hn]
     rw [hid]

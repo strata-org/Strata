@@ -20,7 +20,7 @@ namespace Distinct
 
 /-- Constraints equating every expression's type with the first expression's type. -/
 def sharedTypeConstraints :
-    List (LExprT CoreLParams.mono) → Constraints
+    List (Core.CoreExprT) → Constraints
   | [] => []
   | et :: ets => ets.map fun et' => (et'.toLMonoTy, et.toLMonoTy)
 
@@ -39,14 +39,14 @@ def firstMismatch (S : SubstInfo) (t0 : LMonoTy) :
     expression as formatted. -/
 def exprLabel : Expression.Expr → Format
   | .op _ c _ => format c
-  | .fvar _ x _ => format x
+  | .read _ x _ => format x
   | e => format e
 
 /-- The error for expressions of differing types: the first expression whose type differs
     from the first expression's type, with both types. Generated type names are hidden
     unless `known` registers them. -/
 def mismatchMsg (known : KnownTypes) (name : Expression.Ident)
-    (es : List Expression.Expr) (ets : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (ets : List (Core.CoreExprT))
     (S : SubstInfo) : Format :=
   let generic := f!"Distinct '{name}' expressions must have the same type"
   match es, ets with

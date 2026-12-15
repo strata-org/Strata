@@ -36,16 +36,16 @@ private theorem eval_StepStar_factory_terminal
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (n : Nat)
-    (op_expr : LExpr Tbase.mono)
-    (args : List (LExpr Tbase.mono))
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (n : Nat)
+    (op_expr : LExprM Tbase)
+    (args : List (LExprM Tbase))
     (lfunc : LFunc Tbase)
     (h_call : F.callOfLFunc e = some (op_expr, args, lfunc))
-    (ih : ∀ (e : LExpr Tbase.mono),
-      ∃ (e' : LExpr Tbase.mono),
+    (ih : ∀ (e : LExprM Tbase),
+      ∃ (e' : LExprM Tbase),
         StepStar F env e e' ∧
         e'.eraseMetadata = (LExpr.eval n F env e).fst.eraseMetadata) :
-    ∃ (e' : LExpr Tbase.mono),
+    ∃ (e' : LExprM Tbase),
       StepStar F env e e' ∧
       e'.eraseMetadata =
         (LExpr.mkApp e.metadata op_expr (args.map (fun a => (LExpr.eval n F env a).fst))).eraseMetadata := by
@@ -92,26 +92,26 @@ private theorem eval_StepStar_factory_ceval_of_stepped
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (n : Nat)
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (n : Nat)
     (hWF : FactoryWF F)
-    (op_expr : LExpr Tbase.mono)
-    (args : List (LExpr Tbase.mono))
+    (op_expr : LExprM Tbase)
+    (args : List (LExprM Tbase))
     (lfunc : LFunc Tbase)
     (h_call : F.callOfLFunc e = some (op_expr, args, lfunc))
     (ceval : ConcreteEval Tbase)
     (h_ceval : lfunc.concreteEval = some ceval)
-    (md : Tbase.Metadata) (vals stepped_args : List (LExpr Tbase.mono))
-    (e'_ceval : LExpr Tbase.mono)
+    (md : Tbase.Metadata) (vals stepped_args : List (LExprM Tbase))
+    (e'_ceval : LExprM Tbase)
     (h_ceval_succ : ceval md op_expr.opTy? vals = some e'_ceval)
     (h_stepped_len : args.length = stepped_args.length)
     (h_per_step : ∀ i (hi : i < args.length),
       StepStar F env (args.get ⟨i, hi⟩) (stepped_args.get ⟨i, h_stepped_len ▸ hi⟩))
     (h_args_eM : stepped_args.map LExpr.eraseMetadata = vals.map LExpr.eraseMetadata)
-    (ih : ∀ (e : LExpr Tbase.mono),
-      ∃ (e' : LExpr Tbase.mono),
+    (ih : ∀ (e : LExprM Tbase),
+      ∃ (e' : LExprM Tbase),
         StepStar F env e e' ∧
         e'.eraseMetadata = (LExpr.eval n F env e).fst.eraseMetadata) :
-    ∃ (e' : LExpr Tbase.mono),
+    ∃ (e' : LExprM Tbase),
       StepStar F env e e' ∧
       e'.eraseMetadata = (LExpr.eval n F env e'_ceval).fst.eraseMetadata := by
   obtain ⟨h_get, m_op, name_op, ty_op, h_op_eq⟩ := callOfLFunc_getLFuncCall_op h_call
@@ -125,7 +125,7 @@ private theorem eval_StepStar_factory_ceval_of_stepped
   have h_call_mkApp : F.callOfLFunc
       (LExpr.mkApp e.metadata op_expr args) = some (op_expr, args, lfunc) := by
     subst h_op_eq
-    simp only [Factory.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
+    simp only [FactoryG.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
     simp only [h_get] at h_call
     exact h_call
   have h_call_eval : F.callOfLFunc (LExpr.mkApp e.metadata op_expr vals) =
@@ -158,23 +158,23 @@ private theorem eval_StepStar_factory_ceval
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (n : Nat)
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (n : Nat)
     (hWF : FactoryWF F)
-    (op_expr : LExpr Tbase.mono)
-    (args : List (LExpr Tbase.mono))
+    (op_expr : LExprM Tbase)
+    (args : List (LExprM Tbase))
     (lfunc : LFunc Tbase)
     (h_call : F.callOfLFunc e = some (op_expr, args, lfunc))
     (ceval : ConcreteEval Tbase)
     (h_ceval : lfunc.concreteEval = some ceval)
-    (e'_ceval : LExpr Tbase.mono)
+    (e'_ceval : LExprM Tbase)
     (h_ceval_succ : ceval (LExpr.mkApp e.metadata op_expr
         (args.map (fun a => (LExpr.eval n F env a).fst))).metadata op_expr.opTy?
         (args.map (fun a => (LExpr.eval n F env a).fst)) = some e'_ceval)
-    (ih : ∀ (e : LExpr Tbase.mono),
-      ∃ (e' : LExpr Tbase.mono),
+    (ih : ∀ (e : LExprM Tbase),
+      ∃ (e' : LExprM Tbase),
         StepStar F env e e' ∧
         e'.eraseMetadata = (LExpr.eval n F env e).fst.eraseMetadata) :
-    ∃ (e' : LExpr Tbase.mono),
+    ∃ (e' : LExprM Tbase),
       StepStar F env e e' ∧
       e'.eraseMetadata = (LExpr.eval n F env e'_ceval).fst.eraseMetadata := by
   let stepped_args := args.map (fun a => (ih a).choose)
@@ -204,20 +204,20 @@ private theorem eval_StepStar_shortCircuit
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (n : Nat)
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (n : Nat)
     (hWF : FactoryWF F)
-    (op_expr : LExpr Tbase.mono)
-    (args : List (LExpr Tbase.mono))
+    (op_expr : LExprM Tbase)
+    (args : List (LExprM Tbase))
     (lfunc : LFunc Tbase)
     (h_call : F.callOfLFunc e = some (op_expr, args, lfunc))
-    (a : LExpr Tbase.mono) (rest : List (LExpr Tbase.mono))
+    (a : LExprM Tbase) (rest : List (LExprM Tbase))
     (ceval : ConcreteEval Tbase)
     (h_sc : LExpr.shortCircuitCall? lfunc args = some (a, rest, ceval))
-    (ih : ∀ (e : LExpr Tbase.mono),
-      ∃ (e' : LExpr Tbase.mono),
+    (ih : ∀ (e : LExprM Tbase),
+      ∃ (e' : LExprM Tbase),
         StepStar F env e e' ∧
         e'.eraseMetadata = (LExpr.eval n F env e).fst.eraseMetadata) :
-    ∃ (e' : LExpr Tbase.mono),
+    ∃ (e' : LExprM Tbase),
       StepStar F env e e' ∧
       e'.eraseMetadata = (LExpr.evalShortCircuit n F env e op_expr a rest ceval).fst.eraseMetadata := by
   obtain ⟨h_args, h_ceval⟩ := LExpr.shortCircuitCall?_some h_sc
@@ -253,10 +253,10 @@ theorem eval_StepStar
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (e2 : LExpr Tbase.mono) (fuel : Nat)
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (e2 : LExprM Tbase) (fuel : Nat)
     (hWF : FactoryWF F)
     (hEval : e2 = (LExpr.eval fuel F env e).fst) :
-    ∃ (e' : LExpr Tbase.mono),
+    ∃ (e' : LExprM Tbase),
       StepStar F env e e' ∧
       e'.eraseMetadata = e2.eraseMetadata := by
   subst hEval
@@ -299,7 +299,7 @@ theorem eval_StepStar
           split
           · -- instantiateBody? = some new_e
             rename_i new_e h_inst
-            obtain ⟨tySubst, h_tySubst, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_inst
+            obtain ⟨tySubst, h_tySubst, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_inst
             obtain ⟨h_get, m_op, name_op, ty_op, h_op_eq⟩ := callOfLFunc_getLFuncCall_op h_call
             let stepped_args := args.map (fun a => (ih a).choose)
             have h_stepped_len : args.length = stepped_args.length := by simp [stepped_args]
@@ -314,7 +314,7 @@ theorem eval_StepStar
               apply callOfLFunc_mkApp_op F e.metadata op_expr args stepped_args lfunc
                 ⟨m_op, name_op, ty_op, h_op_eq⟩ _ h_stepped_len.symm
               subst h_op_eq
-              simp only [Factory.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
+              simp only [FactoryG.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
               simp only [h_get] at h_call
               exact h_call
             have h_ref_eM : e_stepped.eraseMetadata =
@@ -338,7 +338,7 @@ theorem eval_StepStar
               have hi_args : i < args.length := by simp only [List.map_map, List.length_map, stepped_args] at hi1; exact hi1
               exact h_per_eM i hi_args
             have h_tySubst_stepped :
-                LFunc.computeTypeSubst lfunc op' stepped_args' = some tySubst := by
+                LFuncG.computeTypeSubst lfunc op' stepped_args' = some tySubst := by
               rw [← h_tySubst]
               exact computeTypeSubst_eraseMetadata_congr lfunc op' op_expr _ _
                 h_op'_eM.symm h_vals_eM
@@ -403,13 +403,13 @@ theorem eval_StepStar
         | .bvar m i, _, _ =>
           refine ⟨_, ReflTrans.refl _, ?_⟩
           simp only [LExpr.evalCore]
-        | .fvar m x ty, _, _ =>
-          simp only [LExpr.evalCore]
+        | .read m x ty, _, _ =>
+          simp only [LExpr.evalCore, LocEnv.read]
           cases h_env : env x with
           | none =>
             exact ⟨_, ReflTrans.refl _, rfl⟩
           | some v =>
-            have h_step : Step F env (.fvar m x ty) (LExpr.replaceMetadata1 m v) :=
+            have h_step : Step F env (.read m x ty) (LExpr.replaceMetadata1 m v) :=
               Step.expand_fvar x v h_env
             exact ⟨LExpr.replaceMetadata1 m v, ReflTrans.step _ _ _ h_step (ReflTrans.refl _), rfl⟩
         | .abs m name ty body, _, _ =>
@@ -467,7 +467,7 @@ theorem eval_StepStar
                 exact substK_eraseMetadata_congr₂ body_s1 body_e1' 0 _ _
                   h_eM_body
                   (fun m₁ m₂ => by
-                    have h_rp1 : ∀ (m' : Tbase.Metadata) (e' : LExpr Tbase.mono),
+                    have h_rp1 : ∀ (m' : Tbase.Metadata) (e' : LExprM Tbase),
                         (LExpr.replaceMetadata1 m' e').eraseMetadata = e'.eraseMetadata := by
                       intro m' e'; cases e' <;> simp [LExpr.replaceMetadata1, LExpr.eraseMetadata, LExpr.replaceMetadata]
                     rw [h_rp1]
@@ -486,12 +486,12 @@ theorem eval_StepStar
               obtain ⟨e'', hstep'', hve''⟩ := ih (.app m s1 s2)
               refine ⟨e'', ReflTrans_Transitive _ _ _ _ h_step_app hstep'', ?_⟩
               have h_app_eM : (LExpr.app m s1 s2).eraseMetadata =
-                  (LExpr.app (LExpr.app m e1 e2 : LExpr Tbase.mono).metadata ((LExpr.eval fuel F env e1).fst) ((LExpr.eval fuel F env e2).fst)).eraseMetadata := by
+                  (LExpr.app (LExpr.app m e1 e2 : LExprM Tbase).metadata ((LExpr.eval fuel F env e1).fst) ((LExpr.eval fuel F env e2).fst)).eraseMetadata := by
                 simp only [LExpr.eraseMetadata]
                 exact eraseMetadata_app_congr hv1 hv2
               have h_eval_eM := eval_eraseMetadata_invariant F env
                 (LExpr.app m s1 s2)
-                (LExpr.app (LExpr.app m e1 e2 : LExpr Tbase.mono).metadata ((LExpr.eval fuel F env e1).fst) ((LExpr.eval fuel F env e2).fst))
+                (LExpr.app (LExpr.app m e1 e2 : LExprM Tbase).metadata ((LExpr.eval fuel F env e1).fst) ((LExpr.eval fuel F env e2).fst))
                 fuel hWF h_app_eM
               exact hve''.trans h_eval_eM
         | .eq m e1 e2, _, _ =>

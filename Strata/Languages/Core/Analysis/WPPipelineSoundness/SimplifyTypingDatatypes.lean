@@ -171,9 +171,9 @@ theorem blockAdded_of_addMutualBlock {C C₁ : LContext CoreLParams} {block : Mu
   refine ⟨G, ⟨hG, fun g hg => ?_, hGG ▸ hlwf,genBlockFactory_sigsKnown block G (hext _ _ harrow)
     (hext _ _ hbool) hblock hargs hG, hext _ _ harrow, hext _ _ hbool, hwf.typeArgsAgree,
     fun d hd hn => hwf.namesFresh d hd ?_, hwf.argVarsScoped⟩⟩
-  · rw [Factory.getElem?_addFactory hfs, Factory.getElem?_of_mem_toArray G g hg]
-    have hfr := Factory.addFactory_fresh hfs g hg
-    rw [Factory.mem_iff_getElem?_ne_none, ne_eq, Classical.not_not] at hfr
+  · rw [Lambda.FactoryG.getElem?_addFactory hfs, Lambda.FactoryG.getElem?_of_mem_toArray G g hg]
+    have hfr := Lambda.FactoryG.addFactory_fresh hfs g hg
+    rw [Lambda.FactoryG.mem_iff_getElem?_ne_none, ne_eq, Classical.not_not] at hfr
     rw [hfr, Option.none_or]
   · rw [hn, KnownTypes.containsName_eq_true_iff_mem]
     exact Std.HashMap.mem_iff_isSome_getElem?.2 (by rw [harrow]; rfl)
@@ -246,11 +246,11 @@ theorem type_of_lfuncWF {ks : Lambda.KnownTypes} (harrow : ks["arrow"]? = some 2
     rw [ListMap.keys_eq_map_fst]
     exact nodup_fst_of_nodup_name h
   obtain ⟨ty, hty⟩ : ∃ ty, f.type = .ok ty := by
-    unfold LFunc.type LFuncDefined.type
+    unfold LFuncG.type LFuncDefined.type
     simp only [hnd, hwf.typeArgs_nodup, decide_true, Bool.not_true, Bool.false_eq_true,
       ↓reduceIte]
     split <;> exact ⟨_, rfl⟩
-  rw [hty, LFunc.type_eq_mkArrow' harrow hty hout]
+  rw [hty, LFuncG.type_eq_mkArrow' harrow hty hout]
 
 /-- The type parameters of the `i`th generated eliminator are the result type variables
     followed by those of the `i`th datatype. -/
@@ -300,7 +300,7 @@ theorem elimAt_of_blockAdded {C₁ : LContext CoreLParams} {block : MutualDataty
   have hsk := hB.sigs fe hmem
   have hty := type_of_lfuncWF hB.arrow hwf (hsk _ List.mem_cons_self)
   rw [hsig] at hty
-  refine ⟨fe, hfe, hmem, hname, heval, hsig, hty, LFunc.body_knownInstance hB.arrow hsk hty, ?_⟩
+  refine ⟨fe, hfe, hmem, hname, heval, hsig, hty, LFuncG.body_knownInstance hB.arrow hsk hty, ?_⟩
   rw [← hsig, ← elimFuncs_typeArgs hfe hi]
   refine freeVars_mkArrow'_subset _ _ _ hwf.output_typevars_in_typeArgs fun t ht => ?_
   rw [← ListMap.values_eq_map_snd] at ht
@@ -579,7 +579,7 @@ theorem fnOK_of_blockAdded {C₁ : LContext CoreLParams} {block : MutualDatatype
     simp only [genBlockFactory, List.isEmpty_nil, ↓reduceIte, pure, Except.pure,
       Except.ok.injEq] at h
     subst h
-    simp [Lambda.Factory.default] at hg
+    simp [Lambda.FactoryG.default] at hg
   rw [← Array.mem_toList_iff, genBlockFactory_toArray_toList hB.gen (List.cons_ne_nil _ _)] at hg
   simp only [List.mem_append, List.mem_flatMap, List.mem_map] at hg
   rcases hg with (((hg | ⟨d, -, c, -, rfl⟩) | ⟨d, hd, c, -, rfl⟩) | ⟨d, -, c, -, hg⟩) |
@@ -608,10 +608,10 @@ theorem fnOK_addMutualBlock {C C₁ : LContext CoreLParams} {block : MutualDatat
   obtain ⟨-, _, G', fs, _, -, hG', hfs, -, rfl⟩ := LContext.addMutualBlock_ok_eq C _ block h
   cases Except.ok.inj (hG'.symm.trans hB.gen)
   intro n f hf
-  rw [Factory.getElem?_addFactory hfs] at hf
+  rw [Lambda.FactoryG.getElem?_addFactory hfs] at hf
   rcases hc : C.functions[n]? with _ | f'
   · rw [hc, Option.none_or] at hf
-    exact fnOK_of_blockAdded hB f (Factory.getElem?_is_some_implies_mem hf)
+    exact fnOK_of_blockAdded hB f (Lambda.FactoryG.getElem?_is_some_implies_mem hf)
   · rw [hc, Option.some_or] at hf
     cases hf
     exact (hfn n f hc).mono hsub

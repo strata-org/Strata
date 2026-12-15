@@ -79,6 +79,10 @@ def BExpr.subst (m : List (String × BExpr)) : BExpr → BExpr
 
 abbrev BPure : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := BExpr,
     -- Values are the closed expressions the truth-table evaluator returns.

@@ -53,9 +53,9 @@ def memWritten : Function :=
     output := .bool,
     body := some (.app heapLoc
       (.app heapLoc
-        (.app heapLoc (.op heapLoc ⟨"Locs..bits!", ()⟩ none) (.fvar heapLoc ⟨"L", ()⟩ none))
-        (.fvar heapLoc ⟨"o", ()⟩ none))
-      (.fvar heapLoc ⟨"k", ()⟩ none)) }
+        (.app heapLoc (.op heapLoc ⟨"Locs..bits!", ()⟩ none) (.read heapLoc ⟨"L", ()⟩ none))
+        (.read heapLoc ⟨"o", ()⟩ none))
+      (.read heapLoc ⟨"k", ()⟩ none)) }
 
 /-- `Locs.mem` sits in the support block before the heap, after the schema's
     field-id datatype and the `Locs` datatype. -/
@@ -190,7 +190,12 @@ theorem memFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams} {f' :
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, memWritten, Option.map_some, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody, memBody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)])
   -- the body is typed over the formals' scope
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
@@ -269,7 +274,7 @@ theorem checked_mem_entry {options : VerifyOptions} {q P' : Program} {rest : Lis
   have hentry : f'.toLFunc = memFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc :=
     memFn_of_rel hfrel (by intro a ha; simp at ha) hfwt
   have hf' : f' = (memFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc := by
-    have h := congrArg LFunc.toFunc hentry
+    have h := congrArg LFuncG.toFunc hentry
     exact h
   rw [hentry] at hext
   rw [hf'] at hP'
@@ -371,7 +376,7 @@ def locsGenList : List (LFunc CoreLParams) :=
     list (the block is nonempty, so the guard falls through; definitional). -/
 theorem genBlockFactory_locs_eq {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) locsBlock = .ok fgen) :
-    (Lambda.Factory.default (T := CoreLParams)).tryAddAll locsGenList.toArray = .ok fgen := h
+    (Lambda.FactoryG.default (T := CoreLParams)).tryAddAll locsGenList.toArray = .ok fgen := h
 
 /-- The generated factory of the `Locs` block holds exactly the generated entry
     list, in order. -/
@@ -379,9 +384,9 @@ theorem genBlockFactory_locs_toList {fgen : Lambda.Factory CoreLParams}
     (h : genBlockFactory (T := CoreLParams) locsBlock = .ok fgen) :
     fgen.toArray.toList = locsGenList := by
   have h' := genBlockFactory_locs_eq h
-  unfold Lambda.Factory.tryAddAll at h'
+  unfold Lambda.FactoryG.tryAddAll at h'
   rw [← Array.foldlM_toList] at h'
-  have h2 := Lambda.Factory.toList_toArray_foldlM_tryPush _ _ _ h'
+  have h2 := Lambda.FactoryG.toList_toArray_foldlM_tryPush _ _ _ h'
   simpa using h2
 
 /-- The generated factory binds the constructor name to the constructor entry. -/
@@ -413,7 +418,7 @@ theorem locs_bits_shape :
     syntactic `$__heap.mkFootprint` application, whatever the metadata and
     annotation (structural computation on the call spine). -/
 theorem locs_bits_selector (md : CoreExprMetadata) (oty : Option LMonoTy)
-    (m₁ m₂ : CoreExprMetadata) (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono) :
+    (m₁ m₂ : CoreExprMetadata) (ann : Option LMonoTy) (arg : LExprM CoreLParams) :
     (fun (_ : CoreExprMetadata) (_ : Option LMonoTy) =>
         destructorConcreteEval (T := CoreLParams) locsDt locsCtor 0) md oty
       [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg := by
@@ -585,7 +590,13 @@ theorem noneFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams} {f' 
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, noneWritten, Option.map_some, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody, noneBody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   -- the body is typed; the constructor's scheme instance collapses
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
@@ -686,7 +697,7 @@ theorem checked_locs_entries {options : VerifyOptions} {q P' : Program} {rest : 
   have hentry : f'.toLFunc = noneFn heapLoc heapLoc heapLoc heapLoc heapLoc :=
     noneFn_of_rel hfrel (by intro a ha; simp at ha) hfwt hC₁ctor
   have hf' : f' = (noneFn heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   constructor
   · -- the `Locs.none` lookup: first occurrence binds at the target declaration
     rw [hP', hf']

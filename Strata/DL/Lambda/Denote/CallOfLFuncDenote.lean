@@ -4,6 +4,8 @@
   SPDX-License-Identifier: Apache-2.0 OR MIT
 -/
 module
+public import Strata.DL.Lambda.LExprWF
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LTyProps
 
 import all Strata.DL.Lambda.Denote.LExprDenote
@@ -44,15 +46,15 @@ theorem applyArgs_cast_eq
 provided the substituted expressions satisfy `OpsConsistent`. -/
 theorem OpsConsistent_substK
     {F : @Factory T} {k : Nat}
-    {s : T.mono.base.Metadata → LExpr T.mono}
-    {e : LExpr T.mono}
+    {s : T.mono.base.Metadata → LExprM T}
+    {e : LExprM T}
     (h : OpsConsistent F e)
     (hs : ∀ m, OpsConsistent F (s m))
     : OpsConsistent F (LExpr.substK k s e) := by
   induction e generalizing k with
   | const => simp only [LExpr.substK]; exact h
   | op => simp only [LExpr.substK]; exact h
-  | fvar => simp only [LExpr.substK]; exact h
+  | read => simp only [LExpr.substK]; exact h
   | bvar m i =>
     simp only [LExpr.substK]
     split
@@ -78,16 +80,16 @@ theorem OpsConsistent_substK
 theorem OpsConsistent_substK_fvar
     {F : @Factory T} {k : Nat}
     {x : Identifier T.IDMeta × Option T.mono.TypeType}
-    {e : LExpr T.mono}
+    {e : LExprM T}
     (h : OpsConsistent F e)
-    : OpsConsistent F (LExpr.substK k (fun m => .fvar m x.fst x.snd) e) :=
+    : OpsConsistent F (LExpr.substK k (fun m => .read m x.fst x.snd) e) :=
   OpsConsistent_substK h (fun _ => trivial)
 
 /-- `OpsConsistent` is preserved by `varOpen`. -/
 theorem OpsConsistent_varOpen
     {F : @Factory T} {k : Nat}
     {x : Identifier T.IDMeta × Option T.mono.TypeType}
-    {e : LExpr T.mono}
+    {e : LExprM T}
     (h : OpsConsistent F e)
     : OpsConsistent F (LExpr.varOpen k x e) := by
   unfold LExpr.varOpen
@@ -97,19 +99,19 @@ theorem OpsConsistent_varOpen
     consistency: it rewrites only variable occurrences. -/
 theorem OpsConsistentR_varOpen {T : LExprParams} {F : @Factory T}
     (x : IdentT LMonoTy T.IDMeta) :
-    ∀ (k : Nat) (e : LExpr T.mono),
+    ∀ (k : Nat) (e : LExprM T),
       OpsConsistentR F e → OpsConsistentR F (LExpr.varOpen k x e) := by
   intro k e
   unfold LExpr.varOpen
   induction e generalizing k with
-  | const _ _ => intro h; exact h
-  | op _ _ _ => intro h; exact h
-  | fvar _ _ _ => intro _; exact .fvar
+  | const _ _ => intro h; simpa using h
+  | op _ _ _ => intro h; simpa using h
+  | read _ _ _ => intro _; simp only [LExpr.substK_read, LocShape.mapChildren_identifier]; exact .read
   | bvar _ i =>
     intro _
     simp only [LExpr.substK]
     split
-    · exact .fvar
+    · exact .read
     · exact .bvar
   | abs _ _ _ _ ih =>
     intro h
@@ -137,14 +139,14 @@ theorem OpsConsistentR_varOpen {T : LExprParams} {F : @Factory T}
     exact .eq (ih1 k h1) (ih2 k h2)
 
 /-- `OpsConsistent` does not depend on the root metadata. -/
-theorem OpsConsistent_replaceMetadata1 {F : @Factory T} (m : T.Metadata) {e : LExpr T.mono}
+theorem OpsConsistent_replaceMetadata1 {F : @Factory T} (m : T.Metadata) {e : LExprM T}
     (h : OpsConsistent F e) : OpsConsistent F (LExpr.replaceMetadata1 m e) := by
   cases e with
   | op m' o ty =>
-    -- `LFunc.opTypeSubst` reads only the operator's type annotation.
-    have hsub : ∀ fn : LFunc T, LFunc.opTypeSubst fn (.op m o ty) = LFunc.opTypeSubst fn (.op m' o
+    -- `LFuncG.opTypeSubst` reads only the operator's type annotation.
+    have hsub : ∀ fn : LFunc T, LFuncG.opTypeSubst fn (.op m o ty) = LFuncG.opTypeSubst fn (.op m' o
         ty) := by
-      intro fn; unfold LFunc.opTypeSubst; cases ty <;> rfl
+      intro fn; unfold LFuncG.opTypeSubst; cases ty <;> rfl
     simp only [LExpr.replaceMetadata1]
     unfold OpsConsistent at h ⊢
     simp only [hsub]
@@ -153,17 +155,17 @@ theorem OpsConsistent_replaceMetadata1 {F : @Factory T} (m : T.Metadata) {e : LE
 
 /-- `fvars_annotated_by` does not depend on the root metadata. -/
 theorem fvars_annotated_by_replaceMetadata1 {T : LExprParams} [DecidableEq T.IDMeta]
-    {tyMap : Map T.Identifier LMonoTy} (m : T.Metadata) {e : LExpr T.mono}
+    {tyMap : Map T.Identifier LMonoTy} (m : T.Metadata) {e : LExprM T}
     (h : fvars_annotated_by tyMap e) : fvars_annotated_by tyMap (LExpr.replaceMetadata1 m e) := by
   cases e with
-  | fvar _ _ ty => cases ty <;> exact h
+  | read _ _ ty => cases ty <;> exact h
   | _ => exact h
 
 /-- `OpsConsistent` is preserved by `substFvars`, provided all substituted
 values satisfy `OpsConsistent`. -/
 theorem OpsConsistent_substFvars
     {F : @Factory T} [DecidableEq T.IDMeta]
-    {e : LExpr T.mono} {sm : Map T.Identifier (LExpr T.mono)}
+    {e : LExprM T} {sm : Map T.Identifier (LExprM T)}
     (h : OpsConsistent F e)
     (hsm : ∀ k v, Map.find? sm k = some v → OpsConsistent F v)
     : OpsConsistent F (LExpr.substFvars e sm) := by
@@ -176,11 +178,11 @@ theorem OpsConsistent_substFvars
         OpsConsistent F (LExpr.substFvars.substFvarsAux e sm) from this e h
     intro e' h'
     induction e' with
-    | const => exact h'
-    | op => exact h'
-    | bvar => exact h'
-    | fvar m name ty =>
-      simp only [LExpr.substFvars.substFvarsAux]
+    | const => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | op => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | bvar => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | read m name ty =>
+      simp only [LExpr.substFvars.substFvarsAux, LocShape.toVar?_identifier]
       split
       · next v hfind => exact OpsConsistent_replaceMetadata1 m (hsm name v hfind)
       · exact h'
@@ -203,13 +205,13 @@ theorem OpsConsistent_substFvars
 /-- `OpsConsistent` is preserved by `liftBVars`. -/
 theorem OpsConsistent_liftBVars
     {F : @Factory T}
-    {e : LExpr T.mono} {n cutoff : Nat}
+    {e : LExprM T} {n cutoff : Nat}
     (h : OpsConsistent F e)
     : OpsConsistent F (LExpr.liftBVars n e cutoff) := by
   induction e generalizing cutoff with
-  | const => exact h
-  | op => exact h
-  | fvar => exact h
+  | const => first | (simp only [LExpr.liftBVars]; exact h) | exact h
+  | op => first | (simp only [LExpr.liftBVars]; exact h) | exact h
+  | read => first | (simp only [LExpr.liftBVars, LocShape.mapChildren_identifier]; exact h) | exact h
   | bvar m i => simp only [LExpr.liftBVars]; split <;> trivial
   | app m e1 e2 ih1 ih2 =>
     simp only [LExpr.liftBVars, OpsConsistent]
@@ -231,7 +233,7 @@ theorem OpsConsistent_liftBVars
 values satisfy `OpsConsistent`. -/
 theorem OpsConsistent_substFvarsLifting
     {F : @Factory T} [DecidableEq T.IDMeta]
-    {e : LExpr T.mono} {sm : Map T.Identifier (LExpr T.mono)}
+    {e : LExprM T} {sm : Map T.Identifier (LExprM T)}
     (h : OpsConsistent F e)
     (hsm : ∀ k v, Map.find? sm k = some v → OpsConsistent F v)
     : OpsConsistent F (LExpr.substFvarsLifting e sm) := by
@@ -243,11 +245,11 @@ theorem OpsConsistent_substFvarsLifting
         OpsConsistent F (LExpr.substFvarsLifting.go sm e depth) from this e 0 h
     intro e' depth h'
     induction e' generalizing depth with
-    | const => exact h'
-    | op => exact h'
-    | bvar => exact h'
-    | fvar m name ty =>
-      simp only [LExpr.substFvarsLifting.go]
+    | const => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | op => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | bvar => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | read m name ty =>
+      simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
       split
       · next v hfind => exact OpsConsistent_replaceMetadata1 m (OpsConsistent_liftBVars (hsm name v
           hfind))
@@ -271,7 +273,7 @@ theorem OpsConsistent_substFvarsLifting
 /-- Every element of the args list returned by `getLFuncCall.go` inherits `OpsConsistent`
 from the input expression and accumulator. -/
 private theorem getLFuncCall_go_OpsConsistent
-    {F : @Factory T} {e : LExpr T.mono} {acc : List (LExpr T.mono)}
+    {F : @Factory T} {e : LExprM T} {acc : List (LExprM T)}
     (hOps : OpsConsistent F e)
     (hacc : ∀ a ∈ acc, OpsConsistent F a)
     : ∀ a ∈ (getLFuncCall.go e acc).2, OpsConsistent F a := by
@@ -300,10 +302,10 @@ private theorem getLFuncCall_go_OpsConsistent
 
 /-- Every argument of a `callOfLFunc` call inherits `OpsConsistent`. -/
 theorem OpsConsistent_callOfLFunc_args
-    {F : @Factory T} {e callee : LExpr T.mono}
-    {args : List (LExpr T.mono)} {fn : LFunc T}
+    {F : @Factory T} {e callee : LExprM T}
+    {args : List (LExprM T)} {fn : LFunc T}
     (hOps : OpsConsistent F e)
-    (hcall : Factory.callOfLFunc F e = some (callee, args, fn))
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
     : ∀ a ∈ args, OpsConsistent F a := by
   have hgl := callOfLFunc_getLFuncCall hcall
   have hargs : args = (getLFuncCall.go e []).2 := by
@@ -317,15 +319,15 @@ theorem OpsConsistent_callOfLFunc_args
 provided the substituted expressions satisfy `fvars_annotated_by`. -/
 theorem fvars_annotated_by_substK {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy} {k : Nat}
-    {s : T.mono.base.Metadata → LExpr T.mono}
-    {e : LExpr T.mono}
+    {s : T.mono.base.Metadata → LExprM T}
+    {e : LExprM T}
     (h : fvars_annotated_by tyMap e)
     (hs : ∀ m, fvars_annotated_by tyMap (s m))
     : fvars_annotated_by tyMap (LExpr.substK k s e) := by
   induction e generalizing k with
   | const => simp only [LExpr.substK]; exact h
   | op => simp only [LExpr.substK]; exact h
-  | fvar => simp only [LExpr.substK]; exact h
+  | read => simp only [LExpr.substK]; exact h
   | bvar m i =>
     simp only [LExpr.substK]
     split
@@ -351,7 +353,7 @@ theorem fvars_annotated_by_substK {T : LExprParams} [DecidableEq T.IDMeta]
 values satisfy `fvars_annotated_by`. -/
 theorem fvars_annotated_by_substFvars {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy}
-    {e : LExpr T.mono} {sm : Map T.Identifier (LExpr T.mono)}
+    {e : LExprM T} {sm : Map T.Identifier (LExprM T)}
     (h : fvars_annotated_by tyMap e)
     (hsm : ∀ k v, Map.find? sm k = some v → fvars_annotated_by tyMap v)
     : fvars_annotated_by tyMap (LExpr.substFvars e sm) := by
@@ -363,11 +365,11 @@ theorem fvars_annotated_by_substFvars {T : LExprParams} [DecidableEq T.IDMeta]
         fvars_annotated_by tyMap (LExpr.substFvars.substFvarsAux e sm) from this e h
     intro e' h'
     induction e' with
-    | const => exact h'
-    | op => exact h'
-    | bvar => exact h'
-    | fvar m name ty =>
-      simp only [LExpr.substFvars.substFvarsAux]
+    | const => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | op => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | bvar => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | read m name ty =>
+      simp only [LExpr.substFvars.substFvarsAux, LocShape.toVar?_identifier]
       split
       · next v hfind => exact fvars_annotated_by_replaceMetadata1 m (hsm name v hfind)
       · exact h'
@@ -390,13 +392,13 @@ theorem fvars_annotated_by_substFvars {T : LExprParams} [DecidableEq T.IDMeta]
 /-- `fvars_annotated_by` is preserved by `liftBVars`. -/
 theorem fvars_annotated_by_liftBVars {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy}
-    {e : LExpr T.mono} {n cutoff : Nat}
+    {e : LExprM T} {n cutoff : Nat}
     (h : fvars_annotated_by tyMap e)
     : fvars_annotated_by tyMap (LExpr.liftBVars n e cutoff) := by
   induction e generalizing cutoff with
-  | const => exact h
-  | op => exact h
-  | fvar => exact h
+  | const => first | (simp only [LExpr.liftBVars]; exact h) | exact h
+  | op => first | (simp only [LExpr.liftBVars]; exact h) | exact h
+  | read => first | (simp only [LExpr.liftBVars, LocShape.mapChildren_identifier]; exact h) | exact h
   | bvar m i => simp only [LExpr.liftBVars]; split <;> trivial
   | app m e1 e2 ih1 ih2 =>
     simp only [LExpr.liftBVars, fvars_annotated_by]
@@ -418,7 +420,7 @@ theorem fvars_annotated_by_liftBVars {T : LExprParams} [DecidableEq T.IDMeta]
 values satisfy `fvars_annotated_by`. -/
 theorem fvars_annotated_by_substFvarsLifting {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy}
-    {e : LExpr T.mono} {sm : Map T.Identifier (LExpr T.mono)}
+    {e : LExprM T} {sm : Map T.Identifier (LExprM T)}
     (h : fvars_annotated_by tyMap e)
     (hsm : ∀ k v, Map.find? sm k = some v → fvars_annotated_by tyMap v)
     : fvars_annotated_by tyMap (LExpr.substFvarsLifting e sm) := by
@@ -430,11 +432,11 @@ theorem fvars_annotated_by_substFvarsLifting {T : LExprParams} [DecidableEq T.ID
         fvars_annotated_by tyMap (LExpr.substFvarsLifting.go sm e depth) from this e 0 h
     intro e' depth h'
     induction e' generalizing depth with
-    | const => exact h'
-    | op => exact h'
-    | bvar => exact h'
-    | fvar m name ty =>
-      simp only [LExpr.substFvarsLifting.go]
+    | const => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | op => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | bvar => first | (simp only [LExpr.substFvars.substFvarsAux]; exact h') | (simp only [LExpr.substFvarsLifting.go]; exact h')
+    | read m name ty =>
+      simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
       split
       · next v hfind => exact fvars_annotated_by_replaceMetadata1 m (fvars_annotated_by_liftBVars
           (hsm name v hfind))
@@ -459,7 +461,7 @@ theorem fvars_annotated_by_substFvarsLifting {T : LExprParams} [DecidableEq T.ID
 `fvars_annotated_by` from the input expression and accumulator. -/
 private theorem getLFuncCall_go_fvars_annotated {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy}
-    {e : LExpr T.mono} {acc : List (LExpr T.mono)}
+    {e : LExprM T} {acc : List (LExprM T)}
     (hAnnot : fvars_annotated_by tyMap e)
     (hacc : ∀ a ∈ acc, fvars_annotated_by tyMap a)
     : ∀ a ∈ (getLFuncCall.go e acc).2, fvars_annotated_by tyMap a := by
@@ -487,10 +489,10 @@ private theorem getLFuncCall_go_fvars_annotated {T : LExprParams} [DecidableEq T
 /-- Every argument of a `callOfLFunc` call inherits `fvars_annotated_by`. -/
 theorem fvars_annotated_by_callOfLFunc_args {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy}
-    {F : @Factory T} {e callee : LExpr T.mono}
-    {args : List (LExpr T.mono)} {fn : LFunc T}
+    {F : @Factory T} {e callee : LExprM T}
+    {args : List (LExprM T)} {fn : LFunc T}
     (hAnnot : fvars_annotated_by tyMap e)
-    (hcall : Factory.callOfLFunc F e = some (callee, args, fn))
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
     : ∀ a ∈ args, fvars_annotated_by tyMap a := by
   have hgl := callOfLFunc_getLFuncCall hcall
   have hargs : args = (getLFuncCall.go e []).2 := by
@@ -502,8 +504,8 @@ theorem fvars_annotated_by_callOfLFunc_args {T : LExprParams} [DecidableEq T.IDM
 
 private theorem getLFuncCall_go_spec
     {T : LExprParams}
-    {e : LExpr T.mono} {τ : LMonoTy}
-    {acc : List (LExpr T.mono)} {accTys : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
+    {acc : List (LExprM T)} {accTys : List LMonoTy}
     (h_e : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ accTys))
     (h_acc : List.Rel₂ (LExpr.HasTypeA []) acc accTys)
     : let (op, allArgs) := getLFuncCall.go e acc
@@ -525,7 +527,7 @@ private theorem getLFuncCall_go_spec
 
 theorem getLFuncCall_spec
     {T : LExprParams}
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA [] e τ)
     : let (op, args) := getLFuncCall e
       ∃ argTys,
@@ -550,7 +552,7 @@ private theorem applyArgs_cons {ret : LSort} {s : LSort} {ss : List LSort}
 
 private theorem denoteArgs_cons
     {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ)
-    {e : LExpr T.mono} {es : List (LExpr T.mono)}
+    {e : LExprM T} {es : List (LExprM T)}
     {ty : LMonoTy} {tys : List LMonoTy}
     (h : List.Rel₂ (LExpr.HasTypeA Δ) (e :: es) (ty :: tys))
     : denoteArgs tcInterp opInterp fvarVal vt bv (e :: es) (ty :: tys) h =
@@ -603,11 +605,11 @@ private theorem applyArgs_cast_peel_one
   rfl
 
 private theorem denote_app_chain_go
-    {e : LExpr T.mono} {τ : LMonoTy}
-    {acc : List (LExpr T.mono)} {accTys : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
+    {acc : List (LExprM T)} {accTys : List LMonoTy}
     (h_e : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ accTys))
     (h_acc : List.Rel₂ (LExpr.HasTypeA []) acc accTys)
-    {op : LExpr T.mono} {allArgs : List (LExpr T.mono)}
+    {op : LExprM T} {allArgs : List (LExprM T)}
     (h_go : getLFuncCall.go e acc = (op, allArgs))
     {opArgTys : List LMonoTy}
     (h_op : LExpr.HasTypeA [] op (LMonoTy.mkArrow' τ opArgTys))
@@ -698,8 +700,8 @@ set_option backward.isDefEq.respectTransparency false in
 applied to `args`: the denotation of `op`, at the arrow from the arguments' types, applied to the
 arguments' denotations. -/
 theorem denote_app_chain
-    {e : LExpr T.mono} {τ : LMonoTy}
-    {op : LExpr T.mono} {args : List (LExpr T.mono)}
+    {e : LExprM T} {τ : LMonoTy}
+    {op : LExprM T} {args : List (LExprM T)}
     {argTys : List LMonoTy}
     (h_e : LExpr.HasTypeA [] e τ)
     (h_chain : getLFuncCall e = (op, args))
@@ -726,7 +728,7 @@ theorem denote_app_chain
 
 /-- The `.op` node found by `getLFuncCall.go` inherits `OpsConsistent` from the expression. -/
 private theorem getLFuncCall_go_OpsConsistent_callee
-    {F : @Factory T} {e : LExpr T.mono} {acc : List (LExpr T.mono)}
+    {F : @Factory T} {e : LExprM T} {acc : List (LExprM T)}
     (hOps : OpsConsistent F e)
     : OpsConsistent F (getLFuncCall.go e acc).1 := by
   fun_induction getLFuncCall.go e acc with
@@ -738,11 +740,11 @@ private theorem getLFuncCall_go_OpsConsistent_callee
 
 /-- Extract the top-level `callOfLFunc` consistency from `OpsConsistent`. -/
 theorem OpsConsistent_callOfLFunc
-    {F : @Factory T} {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    {F : @Factory T} {e callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     (hOps : OpsConsistent F e)
-    (hcall : Factory.callOfLFunc F e = some (callee, args, fn))
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
     : ∃ tySubst,
-        LFunc.opTypeSubst fn callee = some tySubst ∧
+        LFuncG.opTypeSubst fn callee = some tySubst ∧
         ∀ m name ty_op, callee = .op m name (some ty_op) →
           ty_op = (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)).subst tySubst := by
   -- callee is an .op node found by getLFuncCall
@@ -772,16 +774,16 @@ theorem OpsConsistent_callOfLFunc
 
 theorem callOfLFunc_output_type
     {F : @Factory T}
-    {e : LExpr T.mono} {τ : LMonoTy}
-    {callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
-    (hcall : Factory.callOfLFunc F e = some (callee, args, fn))
+    {e : LExprM T} {τ : LMonoTy}
+    {callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
     (h : LExpr.HasTypeA [] e τ)
     : ∃ argTys ty_op m name,
         callee = .op m name (some ty_op) ∧
         List.Rel₂ (LExpr.HasTypeA []) args argTys ∧
         ty_op = LMonoTy.mkArrow' τ argTys ∧
         args.length = fn.inputs.length := by
-  obtain ⟨m, name, ty, h_callee, h_get⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m, name, ty, h_callee, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
   have h_chain := callOfLFunc_getLFuncCall hcall
   have h_spec := getLFuncCall_spec h
   rw [h_chain] at h_spec
@@ -792,16 +794,16 @@ theorem callOfLFunc_output_type
   | none => exact absurd h_op (by intro h; cases h)
   | some ty_op =>
     have h_inv := HasTypeA.op_inv h_op
-    exact ⟨argTys, ty_op, m, name, rfl, h_args, h_inv.symm, Factory.callOfLFunc_arity hcall⟩
+    exact ⟨argTys, ty_op, m, name, rfl, h_args, h_inv.symm, FactoryG.callOfLFunc_arity hcall⟩
 
 /-- The denotation of a factory function call equals `opInterp` applied to the
 denotations of the arguments. The `name` here is the identifier from the `.op`
 node (not `fn.name`), matching what `denote_op` produces. -/
 theorem callOfLFunc_denote
     {F : @Factory T}
-    {e : LExpr T.mono} {τ : LMonoTy}
-    {callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
-    (hcall : Factory.callOfLFunc F e = some (callee, args, fn))
+    {e : LExprM T} {τ : LMonoTy}
+    {callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
     (h : LExpr.HasTypeA [] e τ)
     : ∃ (argTys : List LMonoTy) (ty_op : LMonoTy) (m : T.mono.base.Metadata)
         (name : Identifier T.IDMeta)

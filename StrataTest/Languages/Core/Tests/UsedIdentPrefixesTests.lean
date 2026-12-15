@@ -464,7 +464,7 @@ $__lam_0: proved
 -/
 #guard_msgs in
 #eval show IO Unit from do
-  let F ← IO.ofExcept (Core.Factory.addFactory (Lambda.Factory.ofArray #[liftExternalFunc]))
+  let F ← IO.ofExcept (Core.Factory.addFactory (Lambda.FactoryG.ofArray #[liftExternalFunc]))
   match ← (Core.runTransforms (Core.getProgram liftLabelClashPgm).fst
       [Core.typeCheckPipelinePhase .quiet, Core.lambdaLiftPipelinePhase]
       (initState := { Core.Transform.CoreTransformState.emp with factory := F })).toBaseIO with
@@ -474,7 +474,7 @@ $__lam_0: proved
     IO.println s!"functions: {p'.decls.filterMap fun d =>
       match d with | .func f _ => some f.name.name | _ => none}"
   let rs ← (Core.verifyProgram (Core.getProgram liftLabelClashPgm).fst .quiet
-    (Lambda.Factory.ofArray #[liftExternalFunc])).toIO fun e => IO.userError e
+    (Lambda.FactoryG.ofArray #[liftExternalFunc])).toIO fun e => IO.userError e
   for r in rs do
     IO.println s!"{r.obligation.label}: {if r.isSuccess then "proved" else "not proved"}"
 

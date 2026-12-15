@@ -887,7 +887,7 @@ private def buildOf (s v : Core.Expression.Expr) : Core.Expression.Expr :=
 -- A value that reads a bound variable cannot be named: a quantifier over a sequence built from
 -- its variable in 14 steps rewrites to a tree above `maxRewrittenSize`, which `run` refuses.
 #guard
-  let s : Core.Expression.Expr := .fvar loc ⟨"s", ()⟩ (some (.tcons "Sequence" [.int]))
+  let s : Core.Expression.Expr := .read loc ⟨"s", ()⟩ (some (.tcons "Sequence" [.int]))
   let body := (List.range 14).foldl (fun acc _ => buildOf acc (.bvar loc 0)) s
   let len := app (op "Sequence.length" (arr [.tcons "Sequence" [.int]] .int)) [body]
   let e : Core.Expression.Expr :=
@@ -900,7 +900,7 @@ private def buildOf (s v : Core.Expression.Expr) : Core.Expression.Expr :=
 -- A rule that lifts an argument under a binder does not fire on an argument over the bound: a
 -- `contains` over a sequence built from a quantifier's variable in 12 steps is refused at once.
 #guard
-  let s : Core.Expression.Expr := .fvar loc ⟨"s", ()⟩ (some (.tcons "Sequence" [.int]))
+  let s : Core.Expression.Expr := .read loc ⟨"s", ()⟩ (some (.tcons "Sequence" [.int]))
   let built := (List.range 12).foldl (fun acc _ => buildOf acc (.bvar loc 0)) s
   let has := app (op "Sequence.contains" (arr [.tcons "Sequence" [.int], .int] .bool))
     [built, int 0]
@@ -990,8 +990,8 @@ private def selectOf (s i : Core.Expression.Expr) : Core.Expression.Expr :=
 
 /-- An obligation that reads `s[s[i]]` in an assumption and in its goal. -/
 private def twiceRead : Imperative.ProofObligation Core.Expression :=
-  let s : Core.Expression.Expr := .fvar loc ⟨"s", ()⟩ (some seqInt)
-  let i : Core.Expression.Expr := .fvar loc ⟨"i", ()⟩ (some .int)
+  let s : Core.Expression.Expr := .read loc ⟨"s", ()⟩ (some seqInt)
+  let i : Core.Expression.Expr := .read loc ⟨"i", ()⟩ (some .int)
   let inner := selectOf s (selectOf s i)
   { label := "t", property := .assert, metadata := default,
     assumptions := [[.assumption "a" (.eq loc inner (int 1)) default]],
@@ -1024,8 +1024,8 @@ private def namedDefs (ob : Imperative.ProofObligation Core.Expression) :
     | _ => none
   rest.length == 1 &&
     LExpr.beqIgnoringMetadata (rest.headD (int 0)) (.eq loc (selectOf
-      (.fvar loc ⟨"s", ()⟩ (some seqInt)) (selectOf (.fvar loc ⟨"s", ()⟩ (some seqInt))
-        (.fvar loc ⟨"i", ()⟩ (some .int)))) (int 1)) &&
+      (.read loc ⟨"s", ()⟩ (some seqInt)) (selectOf (.read loc ⟨"s", ()⟩ (some seqInt))
+        (.read loc ⟨"i", ()⟩ (some .int)))) (int 1)) &&
     LExpr.beqIgnoringMetadata (unname named.obligation) twiceRead.obligation
 
 end Naming

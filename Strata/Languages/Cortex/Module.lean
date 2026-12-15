@@ -14,8 +14,8 @@ public section
 
 open Imperative Lambda
 
-abbrev LBlock := BasicBlock Label IRCmd Core.Expression
-abbrev LCFG := DetCFG Core.Expression IRCmd
+abbrev LBlock := BasicBlock Label IRCmd CortexExpression
+abbrev LCFG := DetCFG CortexExpression IRCmd
 
 structure Pass where
   name : String
@@ -27,7 +27,7 @@ def Pass.onUnordered (name : String) (run : UnorderedProgram → Except String U
     | .unordered p => .unordered <$> run p
     | .ordered _ => .error s!"Internal error: pass '{name}' cannot run on an ordered Cortex program"
 
-def mkFvar (n : String) : Expr := .fvar Core.coreLoc ⟨n, ()⟩ none
+def mkFvar (n : String) : Expr := .read Core.coreLoc (.var ⟨n, ()⟩) none
 def mkOp (n : String) : Expr := .op Core.coreLoc ⟨n, ()⟩ none
 def mkApp (f : Expr) (args : List Expr) : Expr := args.foldl (fun acc a => .app Core.coreLoc acc a) f
 def mkCall (n : String) (args : List Expr) : Expr := mkApp (mkOp n) args
@@ -189,34 +189,66 @@ constant and in the constants it is built from. -/
   | a :: rest => mapConstSorts g a :: mapConstSortsElems g rest
 end
 
-/-- Applies `m` to every type annotation of an expression and, through `mapSort`, to every sort
-its constants state. -/
+mutual
+/-- Applies `m` to every type annotation of an expression, in the receivers, arrays and indices of
+the locations it reads too, and, through `mapSort`, to every sort its constants state. -/
 @[expose] def mapExprMonoTys (m : LMonoTy → LMonoTy) : Expr → Expr
   | .const md c => .const md (mapConstSorts (mapSort m) c)
   | .op md o ty => .op md o (ty.map m)
-  | .fvar md n ty => .fvar md n (ty.map m)
+  | .read md l ty => .read md (mapLocExprMonoTys m l) (ty.map m)
   | .abs md n ty e => .abs md n (ty.map m) (mapExprMonoTys m e)
   | .quant md k n ty tr e => .quant md k n (ty.map m) (mapExprMonoTys m tr) (mapExprMonoTys m e)
   | .app md a b => .app md (mapExprMonoTys m a) (mapExprMonoTys m b)
   | .ite md c t e => .ite md (mapExprMonoTys m c) (mapExprMonoTys m t) (mapExprMonoTys m e)
   | .eq md a b => .eq md (mapExprMonoTys m a) (mapExprMonoTys m b)
   | e => e
+/-- `mapExprMonoTys` on the receiver, the array and the index of a location. -/
+@[expose] def mapLocExprMonoTys (m : LMonoTy → LMonoTy) : Location → Location
+  | .var x => .var x
+  | .field r f => .field (mapExprMonoTys m r) f
+  | .elem a i => .elem (mapExprMonoTys m a) (mapExprMonoTys m i)
+end
 
-def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
+/-- The Core expression `e` mapped by `f` as a Cortex expression, and `e` itself when the result
+is not a Core expression. -/
+@[expose] def viaLoc (f : Expr → Expr) (e : Core.CoreExpr) : Core.CoreExpr :=
+  (LocExpr.toCore? (f (LocExpr.ofCore e))).getD e
+
+/-- Applies `m` to every type annotation of the expressions of a location, and to its element
+type. -/
+@[expose] def mapLocMonoTys (m : LMonoTy → LMonoTy) (l : Location) : Location := Location.mapTys m l
+
+mutual
+/-- Applies `f` to every subexpression, top down, and keeps the subexpressions that `f` leaves. -/
+@[expose] def mapExpr (f : Expr → Option Expr) (e : Expr) : Expr :=
   match f e with
   | some e' => e'
   | none =>
     match e with
+    | .read m l ty => .read m (mapLocExprsIn f l) ty
     | .abs m n ty b => .abs m n ty (mapExpr f b)
     | .quant m k n ty tr b => .quant m k n ty (mapExpr f tr) (mapExpr f b)
     | .app m a b => .app m (mapExpr f a) (mapExpr f b)
     | .ite m c t e => .ite m (mapExpr f c) (mapExpr f t) (mapExpr f e)
     | .eq m a b => .eq m (mapExpr f a) (mapExpr f b)
     | e => e
+/-- Applies `mapExpr f` to the receiver, the array and the index of a location. -/
+@[expose] def mapLocExprsIn (f : Expr → Option Expr) : Location → Location
+  | .var x => .var x
+  | .field r fl => .field (mapExpr f r) fl
+  | .elem a i => .elem (mapExpr f a) (mapExpr f i)
+end
 
-def substFvars (σ : List (String × Expr)) (e : Expr) : Expr :=
+/-- Applies `g` to the receiver, the array and the index of a location. -/
+@[expose] def mapLocExprs (g : Expr → Expr) : Location → Location
+  | .var x => .var x
+  | .field r f => .field (g r) f
+  | .elem a i => .elem (g a) (g i)
+
+/-- The expression `e` with the variables of `σ` replaced by their expressions. -/
+@[expose] def substFvars (σ : List (String × Expr)) (e : Expr) : Expr :=
   mapExpr (fun
-    | .fvar _ n _ => σ.lookup n.name
+    | .read _ (.var n) _ => σ.lookup n.name
     | _ => none) e
 
 def atomsFuel (cs : List ConstrainedDecl) (name : String) (e : Expr) :
@@ -237,13 +269,133 @@ def pred (cs : List ConstrainedDecl) (name : String) (e : Expr)
     (checkedOnly : Bool := false) : Option Expr :=
   conjoin ((atomsFuel cs name e (cs.length + 1)).filter (fun a => !checkedOnly || !a.1) |>.map (·.2))
 
-def mapExprOrNondet (g : Expr → Expr) : ExprOrNondet Core.Expression → ExprOrNondet Core.Expression
+theorem hasRead_mkApp (f : Expr) (args : List Expr) (hf : f.hasRead = false)
+    (ha : ∀ a ∈ args, a.hasRead = false) : (mkApp f args).hasRead = false := by
+  unfold mkApp
+  induction args generalizing f with
+  | nil => exact hf
+  | cons a rest ih =>
+    simp only [List.foldl_cons]
+    exact ih _ (by simp [LocExpr.hasRead, hf, ha a (List.mem_cons_self ..)])
+      (fun b hb => ha b (List.mem_cons_of_mem _ hb))
+
+theorem hasRead_mkCall (n : String) (args : List Expr) (ha : ∀ a ∈ args, a.hasRead = false) :
+    (mkCall n args).hasRead = false :=
+  hasRead_mkApp _ _ rfl ha
+
+theorem hasRead_mapExpr (f : Expr → Option Expr) (hf : ∀ e r, f e = some r → r.hasRead = false) :
+    ∀ e : Expr, e.hasRead = false → (mapExpr f e).hasRead = false
+  | e, h => by
+    cases hfe : f e with
+    | some r =>
+      have h1 : mapExpr f e = r := by
+        unfold mapExpr
+        simp [hfe]
+      rw [h1]
+      exact hf e r hfe
+    | none =>
+      cases e with
+      | read m l ty =>
+        cases l with
+        | var x => simp [mapExpr, hfe, mapLocExprsIn, LocExpr.hasRead]
+        | field r fl => simp [LocExpr.hasRead] at h
+        | elem a i => simp [LocExpr.hasRead] at h
+      | abs m n ty b =>
+        simp only [LocExpr.hasRead] at h
+        simpa [mapExpr, hfe, LocExpr.hasRead] using hasRead_mapExpr f hf b h
+      | quant m k n ty tr b =>
+        simp only [LocExpr.hasRead, Bool.or_eq_false_iff] at h
+        simp [mapExpr, hfe, LocExpr.hasRead, hasRead_mapExpr f hf tr h.1,
+          hasRead_mapExpr f hf b h.2]
+      | app m a b =>
+        simp only [LocExpr.hasRead, Bool.or_eq_false_iff] at h
+        simp [mapExpr, hfe, LocExpr.hasRead, hasRead_mapExpr f hf a h.1,
+          hasRead_mapExpr f hf b h.2]
+      | ite m c t e =>
+        simp only [LocExpr.hasRead, Bool.or_eq_false_iff] at h
+        simp [mapExpr, hfe, LocExpr.hasRead, hasRead_mapExpr f hf c h.1.1,
+          hasRead_mapExpr f hf t h.1.2, hasRead_mapExpr f hf e h.2]
+      | eq m a b =>
+        simp only [LocExpr.hasRead, Bool.or_eq_false_iff] at h
+        simp [mapExpr, hfe, LocExpr.hasRead, hasRead_mapExpr f hf a h.1,
+          hasRead_mapExpr f hf b h.2]
+      | const _ _ => simpa [mapExpr, hfe] using h
+      | op _ _ _ => simpa [mapExpr, hfe] using h
+      | bvar _ _ => simpa [mapExpr, hfe] using h
+
+theorem hasRead_substFvars (σ : List (String × Expr)) (hσ : ∀ p ∈ σ, p.2.hasRead = false)
+    (e : Expr) (h : e.hasRead = false) : (substFvars σ e).hasRead = false := by
+  refine hasRead_mapExpr _ ?_ e h
+  intro e' r hr
+  cases e' with
+  | read m l ty =>
+    cases l with
+    | var n =>
+      exact hσ _ (List.mem_of_lookup_eq_some (by simpa using hr))
+    | field a b => simp at hr
+    | elem a b => simp at hr
+  | _ => simp at hr
+
+theorem hasRead_conjoin {es : List Expr} {r : Expr} (h : conjoin es = some r)
+    (ha : ∀ a ∈ es, a.hasRead = false) : r.hasRead = false := by
+  cases es with
+  | nil => simp [conjoin] at h
+  | cons e es =>
+    simp only [conjoin, Option.some.injEq] at h
+    subst h
+    have key : ∀ (acc : Expr), acc.hasRead = false → ∀ (l : List Expr),
+        (∀ a ∈ l, a.hasRead = false) →
+        (l.foldl mkAnd acc).hasRead = false := by
+      intro acc hacc l
+      induction l generalizing acc with
+      | nil => intro _; exact hacc
+      | cons x rest ih =>
+        intro hl
+        exact ih _ (hasRead_mkApp _ _ rfl (by
+          intro a ha'
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at ha'
+          rcases ha' with rfl | rfl
+          · exact hacc
+          · exact hl _ (List.mem_cons_self ..)))
+          (fun a ha' => hl a (List.mem_cons_of_mem _ ha'))
+    exact key e (ha e (List.mem_cons_self ..)) es (fun a h' => ha a (List.mem_cons_of_mem _ h'))
+
+theorem hasRead_atomsFuel (cs : List ConstrainedDecl) (e : Expr)
+    (hc : ∀ c ∈ cs, c.constraint.hasRead = false) (he : e.hasRead = false) :
+    ∀ (fuel : Nat) (name : String) (a : Bool × Expr), a ∈ atomsFuel cs name e fuel →
+      a.2.hasRead = false
+  | 0, name, a, h => by simp [atomsFuel] at h
+  | fuel + 1, name, a, h => by
+    simp only [atomsFuel] at h
+    split at h
+    · simp at h
+    · rename_i c hfind
+      simp only [List.mem_append, List.mem_singleton] at h
+      rcases h with h | h
+      · cases hb : conTyName? c.base with
+        | none => simp [hb] at h
+        | some b =>
+          simp only [hb, Option.map_some, Option.getD_some] at h
+          exact hasRead_atomsFuel cs e hc he fuel b a h
+      · subst h
+        exact hasRead_substFvars _ (by simpa using he) _ (hc c (List.mem_of_find?_eq_some hfind))
+
+theorem hasRead_pred (cs : List ConstrainedDecl) (name : String) (e : Expr) (co : Bool)
+    (hc : ∀ c ∈ cs, c.constraint.hasRead = false) (he : e.hasRead = false) {r : Expr}
+    (h : pred cs name e (checkedOnly := co) = some r) : r.hasRead = false := by
+  refine hasRead_conjoin h ?_
+  intro a ha
+  simp only [List.mem_map, List.mem_filter] at ha
+  obtain ⟨a', ⟨ha', -⟩, rfl⟩ := ha
+  exact hasRead_atomsFuel cs e hc he _ name a' ha'
+
+def mapExprOrNondet (g : Expr → Expr) : ExprOrNondet CortexExpression → ExprOrNondet CortexExpression
   | .det e => .det (g e)
   | .nondet => .nondet
 
-def mapBaseCmd (g : Expr → Expr) (t : LTy → LTy) : Cmd Core.Expression → Cmd Core.Expression
+def mapBaseCmd (g : Expr → Expr) (t : LTy → LTy) : Cmd CortexExpression → Cmd CortexExpression
   | .init x ty e md => .init x (t ty) (mapExprOrNondet g e) md
-  | .set x e md => .set x (mapExprOrNondet g e) md
+  | .set x e md => .set (mapLocExprs g x) (mapExprOrNondet g e) md
   | .assert l b md => .assert l (g b) md
   | .assume l b md => .assume l (g b) md
   | .cover l b md => .cover l (g b) md
@@ -254,8 +406,6 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) 
   | .cmd c => .cmd (mapBaseCmd g t c)
   | .cast x ty e m md => .cast x ty (g e) m md
   | .new x ty is md => .new x ty (is.map fun (r, e) => (r, g e)) md
-  | .readField x o f md => .readField x (g o) f md
-  | .writeField o f v md => .writeField (g o) f (g v) md
   | .instanceOf x o ty md => .instanceOf x (g o) (test ty) md
   | .newArray x ty len md => .newArray x (elem ty) (g len) md
   | .readElem x a i ty md => .readElem x (g a) (g i) (elem ty) md
@@ -269,6 +419,11 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) 
 
 def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t t
 
+/-- Applies `g` to the condition of a transfer (`TransferCmd.mapGuard`). -/
+abbrev mapTransfer (g : Expr → Expr) (t : TransferCmd Label CortexExpression) :
+    TransferCmd Label CortexExpression :=
+  t.mapGuard g
+
 def mapBlock (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : LBlock) : LBlock :=
   { b with cmds := b.cmds.flatMap h, transfer := b.transfer.mapGuard g,
            md := b.md.mapExprs g }
@@ -279,7 +434,7 @@ def mapBody (h : IRCmd → List IRCmd) (g : Expr → Expr) (b : Body) : Body :=
     invariants := b.invariants.map fun inv => { inv with invariants := inv.invariants.map fun (n, e) => (n, g e) } }
 
 /-- `f` with `g` applied to each of its expressions: its body, axioms, preconditions and measure. -/
-def mapFunctionExprs (g : Expr → Expr) (f : LFunc Core.CoreLParams) : LFunc Core.CoreLParams :=
+def mapFunctionExprs (g : Core.CoreExpr → Core.CoreExpr) (f : LFunc Core.CoreLParams) : LFunc Core.CoreLParams :=
   { f with body := f.body.map g, axioms := f.axioms.map g,
            preconditions := f.preconditions.map fun pre => { pre with expr := g pre.expr },
            measure := f.measure.map g }
@@ -307,8 +462,20 @@ def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy)
         ensures := pr.ensures.map fun post => { post with cond := g post.cond }
         body := pr.body.map (mapBody (fun c => [mapCmd g t (mapLTyTys elem) (mapLTyTys test) c]) g) }
     functions := p.functions.map fun f =>
-      { mapFunctionExprs g f with
+      { mapFunctionExprs (viaLoc g) f with
         inputs := f.inputs.map fun (x, ty) => (x, m ty), output := m f.output } }
+
+/-- Applies `g` to every expression of the procedures of the program, of its constrained types and
+of its global initializers. -/
+def UnorderedProgram.mapExprs (g : Expr → Expr) (p : UnorderedProgram) : UnorderedProgram :=
+  { p with
+    constrained := p.constrained.map fun c => { c with constraint := g c.constraint }
+    globalInit := p.globalInit.map (mapBaseCmd g id)
+    procedures := p.procedures.map fun pr =>
+      { pr with
+        requires := pr.requires.map fun pre => { pre with cond := g pre.cond }
+        ensures := pr.ensures.map fun post => { post with cond := g post.cond }
+        body := pr.body.map (mapBody (fun c => [mapCmdExprs g id c]) g) } }
 
 def mapConstrTys (m : LMonoTy → LMonoTy) (c : LConstr Unit) : LConstr Unit :=
   { c with args := c.args.map fun (n, ty) => (n, m ty) }
@@ -341,9 +508,10 @@ def Body.refuseHandlers (b : Body) (stage : String) : Except String Unit :=
 
 /-- The variables that a command declares or assigns. -/
 def assignedNames : IRCmd → List String
-  | .cmd (.init x ..) | .cmd (.set x ..) | .cast x .. => [x.name]
+  | .cmd (.init x ..) | .cast x .. => [x.name]
+  | .cmd (.set x ..) => x.assigned.map (·.name)
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
-  | .new x .. | .readField x .. | .instanceOf x .. => [x.name]
+  | .new x .. | .instanceOf x .. => [x.name]
   | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
   | _ => []
 
@@ -368,7 +536,7 @@ needs besides those of the clause. -/
   let conds := p.requires.map (·.cond) ++ p.ensures.map (·.cond)
   let params := (p.inputs ++ p.outputs).map (·.1.name)
   gs.filter fun g => !params.contains g && conds.any fun e =>
-    let vs := (HasFvars.getFvars (P := Core.Expression) e).map (·.name)
+    let vs := (HasFvars.getFvars (P := CortexExpression) e).map (·.name)
     vs.contains g || vs.contains (Core.CoreIdent.mkOld g).name
 
 /-- The globals among `gs` that `p` may write by its `modifies` clause: all of them when it has
@@ -424,24 +592,33 @@ end
 def ofTy : LTy → List String
   | .forAll _ m => ofMono m
 
+mutual
 /-- The operator names of an expression and the type names of its annotations. -/
 @[expose] def ofExpr : Expr → List String
   | .op _ o ty => o.name :: (ty.map ofMono).getD []
-  | .fvar _ _ ty => (ty.map ofMono).getD []
+  | .read _ l ty => ofLocation l ((ty.map ofMono).getD [])
   | .abs _ _ ty b => (ty.map ofMono).getD [] ++ ofExpr b
   | .quant _ _ _ ty tr b => (ty.map ofMono).getD [] ++ ofExpr tr ++ ofExpr b
   | .app _ a b | .eq _ a b => ofExpr a ++ ofExpr b
   | .ite _ c t e => ofExpr c ++ ofExpr t ++ ofExpr e
   | _ => []
+/-- The names of a read of the location `l`, after the type names `tys` of its annotation. -/
+@[expose] def ofLocation : Location → List String → List String
+  | .field o r, tys => r.owner :: (tys ++ ofExpr o)
+  | .elem a i, tys => tys ++ ofExpr a ++ ofExpr i
+  | .var _, tys => tys
+end
 
 /-- The expressions of a command. -/
 def cmdExprs : IRCmd → List Expr
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
-  | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
+  | .cmd (.init _ _ (.det e) _) => [e]
+  | .cmd (.set l (.det e) _) => l.exprs ++ [e]
+  | .cmd (.init _ _ .nondet _) => []
+  | .cmd (.set l .nondet _) => l.exprs
   | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
-  | .cast _ _ e _ _ | .readField _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _
+  | .cast _ _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _
   | .arrayLength _ e _ | .throw e _ => [e]
-  | .writeField a _ b _ | .readElem _ a b _ _ | .instanceOfComponent _ a b _ => [a, b]
+  | .readElem _ a b _ _ | .instanceOfComponent _ a b _ => [a, b]
   | .writeElem a i v _ _ => [a, i, v]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .new _ _ is _ => is.map Prod.snd
@@ -453,7 +630,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .cmd (.init _ ty _ _) | .instanceOf _ _ ty _ | .newArray _ ty _ _ | .readElem _ _ _ ty _
     | .writeElem _ _ _ ty _ => ofTy ty
     | .cast _ t _ _ _ | .new _ t _ _ | .virtualCall _ t _ _ _ => [t]
-    | .readField _ _ r _ | .writeField _ r _ _ => [r.owner]
+    | .writeField _ r _ _ => [r.owner]
     | .opaque _ ty _ keys _ => ofTy ty ++ keys.flatMap (ofTy ·.2)
     | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
     | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
@@ -467,7 +644,7 @@ def used (p : UnorderedProgram) : List String :=
     p.globals.flatMap (ofTy ·.2) ++ p.globalInit.flatMap (ofCmd ∘ .cmd) ++
     p.datatypes.flatMap (fun d => d.constrs.flatMap fun k => k.args.flatMap (ofMono ·.2)) ++
     p.functions.flatMap (fun f => f.inputs.flatMap (ofMono ·.2) ++ ofMono f.output ++
-      f.toFunc.exprs.flatMap ofExpr) ++
+      (f.toFunc.exprs.map LocExpr.ofCore).flatMap ofExpr) ++
     p.procedures.flatMap fun pr =>
       (pr.inputs ++ pr.outputs).flatMap (ofTy ·.2) ++ pr.throws.toList ++
         pr.requires.flatMap (ofExpr ·.cond) ++ pr.ensures.flatMap (ofExpr ·.cond) ++
@@ -482,21 +659,29 @@ def declaredOps (p : UnorderedProgram) : List String :=
   p.datatypes.flatMap (fun d => d.constrs.flatMap fun c => [c.name.name, c.testerName]) ++
     p.functions.map (·.name.name)
 
+mutual
 /-- The operator names of an expression. -/
 @[expose] def opsOfExpr : Expr → List String
   | .op _ o _ => [o.name]
+  | .read _ l _ => opsOfLocation l
   | .abs _ _ _ b => opsOfExpr b
   | .quant _ _ _ _ tr b => opsOfExpr tr ++ opsOfExpr b
   | .app _ a b | .eq _ a b => opsOfExpr a ++ opsOfExpr b
   | .ite _ c t e => opsOfExpr c ++ opsOfExpr t ++ opsOfExpr e
   | _ => []
+/-- The operator names of the receiver, the array and the index of a location. -/
+@[expose] def opsOfLocation : Location → List String
+  | .field o _ => opsOfExpr o
+  | .elem a i => opsOfExpr a ++ opsOfExpr i
+  | .var _ => []
+end
 
 /-- The operator names a program uses: those of the expressions `used` reads. -/
 def usedOps (p : UnorderedProgram) : List String :=
   let ofCmd (c : IRCmd) := (cmdExprs c).flatMap opsOfExpr
   p.constrained.flatMap (fun c => opsOfExpr c.constraint ++ (c.witness.map opsOfExpr).getD []) ++
     p.globalInit.flatMap (ofCmd ∘ .cmd) ++
-    p.functions.flatMap (fun f => f.toFunc.exprs.flatMap opsOfExpr) ++
+    p.functions.flatMap (fun f => (f.toFunc.exprs.map LocExpr.ofCore).flatMap opsOfExpr) ++
     p.procedures.flatMap fun pr =>
       pr.requires.flatMap (opsOfExpr ·.cond) ++ pr.ensures.flatMap (opsOfExpr ·.cond) ++
         ((pr.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap ofCmd ++

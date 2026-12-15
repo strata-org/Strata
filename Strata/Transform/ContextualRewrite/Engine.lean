@@ -257,7 +257,7 @@ def isBoolNode (e : Expression.Expr) : Bool :=
 
 /-- Whether `e` is a variable annotated `bool`. -/
 def isBoolVar : Expression.Expr → Bool
-  | .fvar _ _ (some ty) => ty == LMonoTy.bool
+  | .read _ _ (some ty) => ty == LMonoTy.bool
   | _ => false
 
 /-! ## Connectives -/
@@ -430,7 +430,7 @@ structure Definition where
     visits at most `n` nodes, however much `e` shares. -/
 def expandedLeft (defs : Std.HashMap CoreIdent Definition) : Nat → Expression.Expr → Nat
   | 0, _ => 0
-  | n + 1, .fvar _ x _ =>
+  | n + 1, .read _ x _ =>
     match defs.get? x with
     | some df => (n + 1) - df.expandedSize
     | none => n
@@ -813,7 +813,7 @@ def literalsFast (env : Env σ) (e : Expression.Expr) (polarity : Bool) :
 
 /-- The variable of a literal `x ↦ true` or `x ↦ false`, with the value. -/
 def boolVarLit? : Expression.Expr × Expression.Expr → Option (CoreIdent × Bool)
-  | (.fvar _ x _, .const _ (.boolConst b)) => some (x, b)
+  | (.read _ x _, .const _ (.boolConst b)) => some (x, b)
   | _ => none
 
 /-! ## The rewriter -/
@@ -853,7 +853,7 @@ def definedOperand (ctx : Context) (e : Expression.Expr) (ps : List Nat) :
   let ops := operands e
   ps.findSome? fun i =>
     match (ops[i]? : Option Expression.Expr) with
-    | some (.fvar _ x _) => (ctx.facts.defs.get? x).map (·, setOperand e i)
+    | some (.read _ x _) => (ctx.facts.defs.get? x).map (·, setOperand e i)
     | _ => none
 
 /-- The terms of `known` rewritten under the condition `c` having the value `polarity`, with
@@ -894,7 +894,7 @@ def rw (env : Env σ) : Nat → Nat → List Expression.Expr → Context → Exp
     match e with
     | .const .. | .bvar .. => return HExpr.of e
     | .op .. => node env n d ctx (HExpr.of e) none
-    | .fvar _ x _ => var env n d ctx e x
+    | .read _ x _ => var env n d ctx e x
     | .abs m name ty body => do
       let b ← rw env n d known ctx.underBinder body
       return HExpr.abs m name ty b
@@ -1107,19 +1107,19 @@ def definition? (env : Env σ) (fs : Facts) (e : Expression.Expr) :
         match fs.defs.get? c with
         | some df =>
           match df.written with
-          | .fvar _ z _ => (some z, false)
+          | .read _ z _ => (some z, false)
           | w => (none, mentions w x)
         | none => (none, false)
       | none => (none, false)) |>.2
   let side (lhs d : Expression.Expr) (right : Bool) : Option (CoreIdent × Expression.Expr × Bool) :=
     match lhs with
-    | .fvar _ x _ =>
+    | .read _ x _ =>
       if free x && !d.hasBVar && !EqualitySimplification.isReplacement env.functions d
           && !mentions d x then some (x, d, right)
       else none
     | _ => none
   match e with
-  | .eq _ l@(.fvar _ x _) r@(.fvar _ y _) =>
+  | .eq _ l@(.read _ x _) r@(.read _ y _) =>
     if x == y then none else
     if free x && !reaches y x then some (x, r, true)
     else if free y && !reaches x y then some (y, l, false)

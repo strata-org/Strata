@@ -188,11 +188,11 @@ private theorem assign_step {fac : Lambda.Factory CoreLParams} {C : LContext Cor
       rfl, rfl, rfl⟩
     generalize foldE fac s.ρ e = e' at hy hany hfe
     cases e' with
-    | fvar m z ty' =>
+    | read m z ty' =>
       simp only [HasFvar.getFvar, Option.some.injEq] at hy
       subst hy
       cases ty' with
-      | none => simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars] at hany
+      | none => simp [HasFvars.getTypedFvars, Expression.typedFvars] at hany
       | some τ =>
         have hτ : τ = mty := by
           simpa [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars, WPOps.tyBEq,

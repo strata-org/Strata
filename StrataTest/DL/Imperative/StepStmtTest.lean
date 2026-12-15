@@ -53,6 +53,10 @@ def Expr.normBool : Expr → Expr
 
 abbrev MiniPureExpr : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := Expr,
     Ty := Ty,
@@ -312,6 +316,10 @@ inductive Expr2 where
 
 abbrev MiniPureExpr2 : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := Expr2,
     Ty := Ty,

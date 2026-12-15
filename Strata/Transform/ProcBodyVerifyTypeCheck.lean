@@ -110,11 +110,12 @@ private theorem stmt_closed {P : Program} {C : LContext CoreLParams} {ts ts' : T
         exact fv_declared hwt (by simpa [Stmt.freeVars] using hy)
       | set_det =>
         rename_i hx hwt _
-        simp only [Stmt.freeVars, List.mem_cons] at hy
+        simp only [Stmt.freeVars, Expression.locUses_eq, List.singleton_append,
+          List.mem_cons] at hy
         exact hy.elim (fun h => h ▸ by simp [hx]) (fv_declared hwt)
       | set_nondet =>
         rename_i hx _
-        simp only [Stmt.freeVars, List.mem_singleton] at hy
+        simp only [Stmt.freeVars, Expression.locUses_eq, List.mem_singleton] at hy
         exact hy ▸ by simp [hx]
       | assert | assume | cover =>
         rename_i hwt _
@@ -264,7 +265,7 @@ theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLPa
       refine ⟨l, HasBool.tt, _, .inl rfl, fun _ h => ?_⟩
       simp only [exprFV, Strata.Util.OrderedSet.mem_eraseDups] at h
       change _ ∈ LExpr.LExpr.getVars _ at h
-      simp [getVars_eq_freeVars_idents, LExpr.freeVars, HasBool.tt, Core.true] at h
+      simp [HasBool.tt, Core.true, LExpr.boolConst] at h
     | Default =>
       refine ⟨l, e, md', .inr rfl, fun x hx => ?_⟩
       obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1
@@ -296,7 +297,9 @@ theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLPa
     rcases freeVars_inits hO hy with ⟨s, hs, hy'⟩ | ⟨hy, hnO⟩
     · obtain ⟨⟨g, t⟩, hg, rfl⟩ := List.mem_map.1 hs
       simp only [Stmt.freeVars, exprFV, HasFvars.getFvars, LExpr.LExpr.getVars,
-        Strata.Util.OrderedSet.mem_eraseDups, List.mem_cons, List.not_mem_nil, or_false] at hy'
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil,
+        List.flatMap_nil, List.append_nil, Strata.Util.OrderedSet.mem_eraseDups,
+        List.mem_cons, List.not_mem_nil, or_false] at hy'
       exact hinP (g, t) (List.mem_append_left _ (List.mem_filter.1 hg).1) hy'
     obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1 (hcw y hy)
     rcases procBodyScopes_find?_some (hts y) hproc.inputsNodup hproc.outputsNodup

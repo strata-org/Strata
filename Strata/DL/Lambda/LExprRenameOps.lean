@@ -165,11 +165,11 @@ end
 private theorem denote_const_renameData {fv : FreeVarVal T tc} {vt : TyVarVal} {Δ : List LMonoTy}
     (bv : BVarVal tc vt Δ) {m : T.Metadata} {c : LConst} {τ : LMonoTy}
     (hd : ∀ p ∈ c.dataOps, op' (f p.1 p.2) p.2 = op p.1 p.2)
-    (h : LExpr.HasTypeA Δ (.const m c : LExpr T.mono) τ)
-    (h' : LExpr.HasTypeA Δ (.const m (c.renameData f) : LExpr T.mono) τ) :
+    (h : LExpr.HasTypeA Δ (.const m c : LExprM T) τ)
+    (h' : LExpr.HasTypeA Δ (.const m (c.renameData f) : LExprM T) τ) :
     LExpr.denote tc op' fv vt bv (.const m (c.renameData f)) τ h' =
       LExpr.denote tc op fv vt bv (.const m c) τ h := by
-  have key : ∀ {o : OpInterp tc} {c : LConst} (h : LExpr.HasTypeA Δ (.const m c : LExpr T.mono) τ),
+  have key : ∀ {o : OpInterp tc} {c : LConst} (h : LExpr.HasTypeA Δ (.const m c : LExprM T) τ),
       constVal tc o (τ.substTyVars vt) c = some (LExpr.denote tc o fv vt bv (.const m c) τ h) := by
     intro o c h
     cases h with
@@ -216,11 +216,11 @@ private theorem LConst.renameData_of_hasData (f : String → LSort → String) (
     constants. -/
 @[expose] def LExpr.renameOpNodes
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    LExpr T.mono → LExpr T.mono
+    LExprM T → LExprM T
   | .const m c => .const m c
   | .op m o ty => .op m (g o ty) ty
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x ty
+  | .read m x ty => .read m x ty
   | .abs m n ty e => .abs m n ty (renameOpNodes g e)
   | .quant m k n ty tr e => .quant m k n ty (renameOpNodes g tr) (renameOpNodes g e)
   | .app m f a => .app m (renameOpNodes g f) (renameOpNodes g a)
@@ -231,76 +231,76 @@ private theorem LConst.renameData_of_hasData (f : String → LSort → String) (
     expression. -/
 theorem LExpr.renameOpNodes_eq_self
     {g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} :
-    ∀ {e : LExpr T.mono}, (∀ o ∈ e.getOps, ∀ ty, g o ty = o) → e.renameOpNodes g = e
-  | .const .., _ | .bvar .., _ | .fvar .., _ => rfl
+    ∀ {e : LExprM T}, (∀ o ∈ e.getOps, ∀ ty, g o ty = o) → e.renameOpNodes g = e
+  | .const .., _ | .bvar .., _ | .read .., _ => rfl
   | .op m o ty, h => by
     simp only [LExpr.renameOpNodes]
-    rw [h o (by simp [LExpr.getOps]) ty]
+    rw [h o (by simp ) ty]
   | .abs m n ty b, h => by
     simp only [LExpr.renameOpNodes]
     rw [LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simpa [LExpr.getOps] using ho))]
   | .quant m k n ty tr b, h => by
     simp only [LExpr.renameOpNodes]
-    rw [LExpr.renameOpNodes_eq_self (e := tr) (fun o ho => h o (by simp [LExpr.getOps, ho])),
-      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [LExpr.getOps, ho]))]
+    rw [LExpr.renameOpNodes_eq_self (e := tr) (fun o ho => h o (by simp [ho])),
+      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [ho]))]
   | .app m a b, h => by
     simp only [LExpr.renameOpNodes]
-    rw [LExpr.renameOpNodes_eq_self (e := a) (fun o ho => h o (by simp [LExpr.getOps, ho])),
-      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [LExpr.getOps, ho]))]
+    rw [LExpr.renameOpNodes_eq_self (e := a) (fun o ho => h o (by simp [ho])),
+      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [ho]))]
   | .eq m a b, h => by
     simp only [LExpr.renameOpNodes]
-    rw [LExpr.renameOpNodes_eq_self (e := a) (fun o ho => h o (by simp [LExpr.getOps, ho])),
-      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [LExpr.getOps, ho]))]
+    rw [LExpr.renameOpNodes_eq_self (e := a) (fun o ho => h o (by simp [ho])),
+      LExpr.renameOpNodes_eq_self (e := b) (fun o ho => h o (by simp [ho]))]
   | .ite m c t f, h => by
     simp only [LExpr.renameOpNodes]
-    rw [LExpr.renameOpNodes_eq_self (e := c) (fun o ho => h o (by simp [LExpr.getOps, ho])),
-      LExpr.renameOpNodes_eq_self (e := t) (fun o ho => h o (by simp [LExpr.getOps, ho])),
-      LExpr.renameOpNodes_eq_self (e := f) (fun o ho => h o (by simp [LExpr.getOps, ho]))]
+    rw [LExpr.renameOpNodes_eq_self (e := c) (fun o ho => h o (by simp [ho])),
+      LExpr.renameOpNodes_eq_self (e := t) (fun o ho => h o (by simp [ho])),
+      LExpr.renameOpNodes_eq_self (e := f) (fun o ho => h o (by simp [ho]))]
 
 variable [Inhabited T.IDMeta]
 
 /-- On an expression none of whose constants holds a datatype value (`LConst.hasData`),
     renaming the operator nodes is renaming every operator. -/
 theorem LExpr.renameOpNodes_eq_renameOps
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono)
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T)
     (h : ∀ c ∈ e.getConsts, c.hasData = false) : e.renameOpNodes g = e.renameOps g := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.renameOps, LExpr.getConsts,
+  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.renameOps,
     LConst.renameData_of_hasData]
 
 /-- Renaming operators does not change the result of type checking. -/
 theorem LExpr.typeCheck_renameOps
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    (Δ : List LMonoTy) (e : LExpr T.mono) :
+    (Δ : List LMonoTy) (e : LExprM T) :
     LExpr.typeCheck Δ (e.renameOps g) = LExpr.typeCheck Δ e := by
   induction e generalizing Δ with
   | const _ c =>
     simp only [LExpr.renameOps, LExpr.typeCheck, (LConst.renameData_sort_wt (dataRen g) c).2,
       LConst.renameData_ty]
-  | bvar | fvar => rfl
-  | op _ _ ty => cases ty <;> rfl
-  | abs _ _ ty _ ih => cases ty <;> simp [LExpr.renameOps, LExpr.typeCheck, ih]
-  | quant _ _ _ ty _ _ ih1 ih2 => cases ty <;> simp [LExpr.renameOps, LExpr.typeCheck, ih1, ih2]
-  | app _ _ _ ih1 ih2 => simp [LExpr.renameOps, LExpr.typeCheck, ih1, ih2]
-  | ite _ _ _ _ ih1 ih2 ih3 => simp [LExpr.renameOps, LExpr.typeCheck, ih1, ih2, ih3]
-  | eq _ _ _ ih1 ih2 => simp [LExpr.renameOps, LExpr.typeCheck, ih1, ih2]
+  | bvar | read => simp [LExpr.renameOps]
+  | op _ _ ty => cases ty <;> simp [LExpr.renameOps]
+  | abs _ _ ty _ ih => cases ty <;> simp [LExpr.renameOps, ih]
+  | quant _ _ _ ty _ _ ih1 ih2 => cases ty <;> simp [LExpr.renameOps, ih1, ih2]
+  | app _ _ _ ih1 ih2 => simp [LExpr.renameOps, ih1, ih2]
+  | ite _ _ _ _ ih1 ih2 ih3 => simp [LExpr.renameOps, ih1, ih2, ih3]
+  | eq _ _ _ ih1 ih2 => simp [LExpr.renameOps, ih1, ih2]
 
 /-- A renamed expression has exactly the types of the original. -/
 theorem LExpr.HasTypeA_renameOps_iff
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy} :
+    {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy} :
     (e.renameOps g).HasTypeA Δ τ ↔ e.HasTypeA Δ τ := by
   rw [LExpr.HasTypeA_iff_typeCheck, LExpr.HasTypeA_iff_typeCheck, LExpr.typeCheck_renameOps]
 
 /-- Renaming preserves a typing derivation. -/
 theorem LExpr.HasTypeA_renameOps
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
+    {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
     (e.renameOps g).HasTypeA Δ τ :=
   (LExpr.HasTypeA_renameOps_iff g).mpr h
 
 /-- Every annotated operator of `e`, renamed by `g`, is read by `op'` as `op` reads it. -/
 @[expose] def LExpr.OpsReadAs {tc : TyConstrInterp} (op op' : OpInterp tc)
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) : Prop :=
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) : Prop :=
   ∀ p ∈ e.opAnnots, op' (g p.1 (some p.2)).name = op p.1.name
 
 /-- A denotation of `e` under `op` is a denotation of `e` with operators renamed by `g` under
@@ -309,7 +309,7 @@ theorem LExpr.HasTypeA_renameOps
 private theorem Denotes.renameOps {tc : TyConstrInterp} {op op' : OpInterp tc}
     {fv : FreeVarVal T tc} {vt : TyVarVal}
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    {Δ : List LMonoTy} {bv : BVarVal tc vt Δ} {e : LExpr T.mono} {τ : LMonoTy}
+    {Δ : List LMonoTy} {bv : BVarVal tc vt Δ} {e : LExprM T} {τ : LMonoTy}
     {h : e.HasTypeA Δ τ} {v : TyDenote tc vt τ}
     (hd : Denotes tc op fv vt bv e τ h v) (hops : LExpr.OpsReadAs op op' g e)
     (hdata : ∀ c ∈ e.getConsts, ∀ p ∈ c.dataOps, op' (dataRen g p.1 p.2) p.2 = op p.1 p.2) :
@@ -319,58 +319,58 @@ private theorem Denotes.renameOps {tc : TyConstrInterp} {op op' : OpInterp tc}
     rename_i bv' m c hc
     have hr := denote_Denotes tc op' fv vt bv' (.const m (c.renameData (dataRen g))) c.ty
       (LExpr.HasTypeA_renameOps g hc)
-    have e := denote_const_renameData (fv := fv) bv' (hdata c (List.mem_singleton_self c)) hc
+    have e := denote_const_renameData (fv := fv) bv' (hdata c (by simp)) hc
       (LExpr.HasTypeA_renameOps g hc)
-    rw [e] at hr
+    rw [e, denote_const] at hr
     exact hr
   | op _ =>
     rename_i o ty _
     have hro : op' (g o (some ty)).name = op o.name :=
-      hops (o, ty) (by simp [LExpr.opAnnots])
+      hops (o, ty) (by simp)
     show Denotes tc op' fv vt _ (.op _ (g o (some ty)) (some ty)) ty _ (op o.name _)
     rw [← hro]
     exact .op _
-  | fvar => exact .fvar _
+  | read => exact .read _ (hs := fun c hc => absurd hc (by simp)) (fun c hc => absurd hc (by simp))
   | bvar => exact .bvar _
   | abs _ _ ih => exact .abs _ (fun x => ih x (fun p hp => hops p (by simpa [LExpr.opAnnots] using
       hp)) (fun c hc => hdata c (by simpa [LExpr.getConsts] using hc)))
   | app _ _ _ ih1 ih2 =>
-    exact .app _ (ih1 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
-      (ih2 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .app _ (ih1 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
+      (ih2 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | ite_true _ _ _ ih1 ih2 =>
-    exact .ite_true _ (ih1 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
-      (ih2 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .ite_true _ (ih1 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
+      (ih2 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | ite_false _ _ _ ih1 ih2 =>
-    exact .ite_false _ (ih1 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
-      (ih2 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .ite_false _ (ih1 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
+      (ih2 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | eq_true _ _ _ ih1 ih2 =>
-    exact .eq_true _ (ih1 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
-      (ih2 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .eq_true _ (ih1 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
+      (ih2 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | eq_false _ _ _ hne ih1 ih2 =>
-    exact .eq_false _ (ih1 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
-      (ih2 (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc]))) hne
+    exact .eq_false _ (ih1 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
+      (ih2 (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc]))) hne
   | quant_all_true _ _ ih =>
-    exact .quant_all_true _ (fun x => ih x (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .quant_all_true _ (fun x => ih x (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | quant_all_false _ w _ ih =>
-    exact .quant_all_false _ w (ih (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .quant_all_false _ w (ih (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | quant_exist_true _ w _ ih =>
-    exact .quant_exist_true _ w (ih (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .quant_exist_true _ w (ih (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
   | quant_exist_false _ _ ih =>
-    exact .quant_exist_false _ (fun x => ih x (fun p hp => hops p (by simp [LExpr.opAnnots, hp]))
-      (fun c hc => hdata c (by simp [LExpr.getConsts, hc])))
+    exact .quant_exist_false _ (fun x => ih x (fun p hp => hops p (by simp [hp]))
+      (fun c hc => hdata c (by simp [hc])))
 
 /-- **Renaming law for denotation.** A renamed expression denotes under `op'` what the
     original denotes under `op`, when `op'` reads each renamed operator as `op` reads the
@@ -378,7 +378,7 @@ private theorem Denotes.renameOps {tc : TyConstrInterp} {op op' : OpInterp tc}
     reads it. -/
 theorem denote_renameOps {tc : TyConstrInterp} {op op' : OpInterp tc} {fv : FreeVarVal T tc}
     {vt : TyVarVal} (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e : LExpr T.mono} {τ : LMonoTy}
+    {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e : LExprM T} {τ : LMonoTy}
     (h : e.HasTypeA Δ τ) (h' : (e.renameOps g).HasTypeA Δ τ)
     (hops : LExpr.OpsReadAs op op' g e)
     (hdata : ∀ c ∈ e.getConsts, ∀ p ∈ c.dataOps, op' (dataRen g p.1 p.2) p.2 = op p.1 p.2) :
@@ -389,53 +389,53 @@ theorem denote_renameOps {tc : TyConstrInterp} {op op' : OpInterp tc} {fv : Free
     expression. -/
 private theorem LExpr.annotateFvars_renameOps
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExpr T.mono) :
+    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExprM T) :
     (e.renameOps g).annotateFvars ann = (e.annotateFvars ann).renameOps g := by
-  induction e <;> simp_all [LExpr.renameOps, LExpr.annotateFvars]
+  induction e <;> simp_all [LExpr.renameOps]
 
 /-- Renaming operators keeps the free variables. -/
 theorem LExpr.getVars_renameOps
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     LExpr.LExpr.getVars (e.renameOps g) = LExpr.LExpr.getVars e := by
-  induction e <;> simp_all [LExpr.renameOps, LExpr.LExpr.getVars]
+  induction e <;> simp_all [LExpr.renameOps]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes does not change the result of type checking. -/
 theorem LExpr.typeCheck_renameOpNodes
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    (Δ : List LMonoTy) (e : LExpr T.mono) :
+    (Δ : List LMonoTy) (e : LExprM T) :
     LExpr.typeCheck Δ (e.renameOpNodes g) = LExpr.typeCheck Δ e := by
   induction e generalizing Δ with
-  | const | bvar | fvar => rfl
-  | op _ _ ty => cases ty <;> rfl
-  | abs _ _ ty _ ih => cases ty <;> simp [LExpr.renameOpNodes, LExpr.typeCheck, ih]
+  | const | bvar | read => simp [LExpr.renameOpNodes]
+  | op _ _ ty => cases ty <;> simp [LExpr.renameOpNodes]
+  | abs _ _ ty _ ih => cases ty <;> simp [LExpr.renameOpNodes, ih]
   | quant _ _ _ ty _ _ ih1 ih2 =>
-    cases ty <;> simp [LExpr.renameOpNodes, LExpr.typeCheck, ih1, ih2]
-  | app _ _ _ ih1 ih2 => simp [LExpr.renameOpNodes, LExpr.typeCheck, ih1, ih2]
-  | ite _ _ _ _ ih1 ih2 ih3 => simp [LExpr.renameOpNodes, LExpr.typeCheck, ih1, ih2, ih3]
-  | eq _ _ _ ih1 ih2 => simp [LExpr.renameOpNodes, LExpr.typeCheck, ih1, ih2]
+    cases ty <;> simp [LExpr.renameOpNodes, ih1, ih2]
+  | app _ _ _ ih1 ih2 => simp [LExpr.renameOpNodes, ih1, ih2]
+  | ite _ _ _ _ ih1 ih2 ih3 => simp [LExpr.renameOpNodes, ih1, ih2, ih3]
+  | eq _ _ _ ih1 ih2 => simp [LExpr.renameOpNodes, ih1, ih2]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps a typing derivation. -/
 theorem LExpr.HasTypeA_renameOpNodes
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
+    {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
     (e.renameOpNodes g).HasTypeA Δ τ := by
   rw [LExpr.HasTypeA_iff_typeCheck, LExpr.typeCheck_renameOpNodes]
   exact (LExpr.HasTypeA_iff_typeCheck _ _ _).mp h
 
 omit [Inhabited T.IDMeta] in
 /-- Every operator of an expression typed by its annotations is annotated. -/
-theorem LExpr.exists_opAnnots_of_HasTypeA {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+theorem LExpr.exists_opAnnots_of_HasTypeA {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : e.HasTypeA Δ τ) : ∀ o ∈ LExpr.getOps e, ∃ ty, (o, ty) ∈ e.opAnnots := by
   induction h with
-  | const => intro o ho; simp [LExpr.getOps] at ho
+  | const => intro o ho; simp  at ho
   | @op _ m o' ty =>
     intro o ho
     simp only [LExpr.getOps, List.mem_singleton] at ho
     subst ho
-    exact ⟨ty, by simp [LExpr.opAnnots]⟩
-  | fvar | bvar => intro o ho; simp [LExpr.getOps] at ho
+    exact ⟨ty, by simp ⟩
+  | read | bvar => intro o ho; simp  at ho
   | abs _ ih =>
     intro o ho
     obtain ⟨ty, hty⟩ := ih o (by simpa [LExpr.getOps] using ho)
@@ -444,48 +444,48 @@ theorem LExpr.exists_opAnnots_of_HasTypeA {Δ : List LMonoTy} {e : LExpr T.mono}
     intro o ho
     simp only [LExpr.getOps, List.mem_append] at ho
     rcases ho with ho | ho
-    · obtain ⟨ty, hty⟩ := ih1 o ho; exact ⟨ty, by simp [LExpr.opAnnots, hty]⟩
-    · obtain ⟨ty, hty⟩ := ih2 o ho; exact ⟨ty, by simp [LExpr.opAnnots, hty]⟩
+    · obtain ⟨ty, hty⟩ := ih1 o ho; exact ⟨ty, by simp [hty]⟩
+    · obtain ⟨ty, hty⟩ := ih2 o ho; exact ⟨ty, by simp [hty]⟩
   | ite _ _ _ ih1 ih2 ih3 =>
     intro o ho
     simp only [LExpr.getOps, List.mem_append] at ho
     rcases ho with (ho | ho) | ho
-    · obtain ⟨ty, hty⟩ := ih1 o ho; exact ⟨ty, by simp [LExpr.opAnnots, hty]⟩
-    · obtain ⟨ty, hty⟩ := ih2 o ho; exact ⟨ty, by simp [LExpr.opAnnots, hty]⟩
-    · obtain ⟨ty, hty⟩ := ih3 o ho; exact ⟨ty, by simp [LExpr.opAnnots, hty]⟩
+    · obtain ⟨ty, hty⟩ := ih1 o ho; exact ⟨ty, by simp [hty]⟩
+    · obtain ⟨ty, hty⟩ := ih2 o ho; exact ⟨ty, by simp [hty]⟩
+    · obtain ⟨ty, hty⟩ := ih3 o ho; exact ⟨ty, by simp [hty]⟩
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps the free variables. -/
 theorem LExpr.freeVars_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     LExpr.freeVars (e.renameOpNodes g) = LExpr.freeVars e := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.freeVars]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps the free variables, as `getVars` lists them. -/
 theorem LExpr.getVars_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     LExpr.LExpr.getVars (e.renameOpNodes g) = LExpr.LExpr.getVars e := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.LExpr.getVars]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps the binder annotations. -/
 theorem LExpr.binderAnnotations_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     LExpr.binderAnnotations (e.renameOpNodes g) = LExpr.binderAnnotations e := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.binderAnnotations]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps the type annotations. -/
 theorem exprAnnotTys_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     exprAnnotTys (e.renameOpNodes g) = exprAnnotTys e := by
-  induction e <;> simp_all [LExpr.renameOpNodes, exprAnnotTys]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming the operator nodes keeps the annotation type variables. -/
 theorem annotTyVars_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     annotTyVars (e.renameOpNodes g) = annotTyVars e := by
   simp only [annotTyVars, exprAnnotTys_renameOpNodes]
 
@@ -493,102 +493,102 @@ omit [Inhabited T.IDMeta] in
 /-- An annotated operator of a renamed expression is the renaming of an annotated operator of the
     expression. -/
 theorem LExpr.mem_opAnnots_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) {e : LExpr T.mono}
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) {e : LExprM T}
     {o' : Identifier T.IDMeta} {ty : LMonoTy} (h : (o', ty) ∈ (e.renameOpNodes g).opAnnots) :
     ∃ o, (o, ty) ∈ e.opAnnots ∧ o' = g o (some ty) := by
   induction e with
-  | const | bvar | fvar => simp [LExpr.renameOpNodes, LExpr.opAnnots] at h
+  | const | bvar | read => simp [LExpr.renameOpNodes] at h
   | op _ o oty =>
     cases oty with
-    | none => simp [LExpr.renameOpNodes, LExpr.opAnnots] at h
+    | none => simp [LExpr.renameOpNodes] at h
     | some t =>
       simp only [LExpr.renameOpNodes, LExpr.opAnnots, Option.toList_some, List.map_cons,
         List.map_nil, List.mem_singleton, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨o, by simp [LExpr.opAnnots], rfl⟩
+      exact ⟨o, by simp, rfl⟩
   | abs _ _ _ _ ih =>
-    obtain ⟨o, ho, he⟩ := ih h
+    obtain ⟨o, ho, he⟩ := ih (by simpa [LExpr.renameOpNodes] using h)
     exact ⟨o, by simpa [LExpr.opAnnots] using ho, he⟩
   | quant _ _ _ _ _ _ ih1 ih2 | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 =>
     simp only [LExpr.renameOpNodes, LExpr.opAnnots, List.mem_append] at h
     rcases h with h | h
     · obtain ⟨o, ho, he⟩ := ih1 h
-      exact ⟨o, by simp [LExpr.opAnnots, ho], he⟩
+      exact ⟨o, by simp [ho], he⟩
     · obtain ⟨o, ho, he⟩ := ih2 h
-      exact ⟨o, by simp [LExpr.opAnnots, ho], he⟩
+      exact ⟨o, by simp [ho], he⟩
   | ite _ _ _ _ ih1 ih2 ih3 =>
     simp only [LExpr.renameOpNodes, LExpr.opAnnots, List.mem_append] at h
     rcases h with (h | h) | h
     · obtain ⟨o, ho, he⟩ := ih1 h
-      exact ⟨o, by simp [LExpr.opAnnots, ho], he⟩
+      exact ⟨o, by simp [ho], he⟩
     · obtain ⟨o, ho, he⟩ := ih2 h
-      exact ⟨o, by simp [LExpr.opAnnots, ho], he⟩
+      exact ⟨o, by simp [ho], he⟩
     · obtain ⟨o, ho, he⟩ := ih3 h
-      exact ⟨o, by simp [LExpr.opAnnots, ho], he⟩
+      exact ⟨o, by simp [ho], he⟩
 
 omit [Inhabited T.IDMeta] in
 /-- Renaming operators keeps the constants. -/
 theorem LExpr.getConsts_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExpr T.mono) :
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (e : LExprM T) :
     (e.renameOpNodes g).getConsts = e.getConsts := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.getConsts]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 omit [Inhabited T.IDMeta] in
 /-- An operator of a renamed expression is the renaming of an operator of the expression at its
     annotation, which the expression's annotated operators list when there is one. -/
 theorem LExpr.mem_getOps_renameOpNodes
-    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) {e : LExpr T.mono}
+    (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) {e : LExprM T}
     {o' : Identifier T.IDMeta} (h : o' ∈ (e.renameOpNodes g).getOps) :
     ∃ o ∈ e.getOps, ∃ oty : Option LMonoTy, (∀ ty, oty = some ty → (o, ty) ∈ e.opAnnots) ∧
       o' = g o oty := by
   induction e with
-  | const | bvar | fvar => simp [LExpr.renameOpNodes, LExpr.getOps] at h
+  | const | bvar | read => simp [LExpr.renameOpNodes] at h
   | op _ o oty =>
     simp only [LExpr.renameOpNodes, LExpr.getOps, List.mem_singleton] at h
     subst h
-    exact ⟨o, by simp [LExpr.getOps], oty, fun ty hty => by subst hty; simp [LExpr.opAnnots], rfl⟩
+    exact ⟨o, by simp, oty, fun ty hty => by subst hty; simp, rfl⟩
   | abs _ _ _ _ ih =>
-    obtain ⟨o, ho, oty, hann, he⟩ := ih h
-    exact ⟨o, ho, oty, fun ty hty => by simpa [LExpr.opAnnots] using hann ty hty, he⟩
+    obtain ⟨o, ho, oty, hann, he⟩ := ih (by simpa [LExpr.renameOpNodes] using h)
+    exact ⟨o, by simpa using ho, oty, fun ty hty => by simpa [LExpr.opAnnots] using hann ty hty, he⟩
   | quant _ _ _ _ _ _ ih1 ih2 | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 =>
     simp only [LExpr.renameOpNodes, LExpr.getOps, List.mem_append] at h
     rcases h with h | h
     · obtain ⟨o, ho, oty, hann, he⟩ := ih1 h
-      exact ⟨o, by simp [LExpr.getOps, ho], oty,
-        fun ty hty => by simp [LExpr.opAnnots, hann ty hty], he⟩
+      exact ⟨o, by simp [ho], oty,
+        fun ty hty => by simp [hann ty hty], he⟩
     · obtain ⟨o, ho, oty, hann, he⟩ := ih2 h
-      exact ⟨o, by simp [LExpr.getOps, ho], oty,
-        fun ty hty => by simp [LExpr.opAnnots, hann ty hty], he⟩
+      exact ⟨o, by simp [ho], oty,
+        fun ty hty => by simp [hann ty hty], he⟩
   | ite _ _ _ _ ih1 ih2 ih3 =>
     simp only [LExpr.renameOpNodes, LExpr.getOps, List.mem_append] at h
     rcases h with (h | h) | h
     · obtain ⟨o, ho, oty, hann, he⟩ := ih1 h
-      exact ⟨o, by simp [LExpr.getOps, ho], oty,
-        fun ty hty => by simp [LExpr.opAnnots, hann ty hty], he⟩
+      exact ⟨o, by simp [ho], oty,
+        fun ty hty => by simp [hann ty hty], he⟩
     · obtain ⟨o, ho, oty, hann, he⟩ := ih2 h
-      exact ⟨o, by simp [LExpr.getOps, ho], oty,
-        fun ty hty => by simp [LExpr.opAnnots, hann ty hty], he⟩
+      exact ⟨o, by simp [ho], oty,
+        fun ty hty => by simp [hann ty hty], he⟩
     · obtain ⟨o, ho, oty, hann, he⟩ := ih3 h
-      exact ⟨o, by simp [LExpr.getOps, ho], oty,
-        fun ty hty => by simp [LExpr.opAnnots, hann ty hty], he⟩
+      exact ⟨o, by simp [ho], oty,
+        fun ty hty => by simp [hann ty hty], he⟩
 
 omit [Inhabited T.IDMeta] in
 /-- Annotating free variables keeps the annotated operators. -/
 private theorem LExpr.opAnnots_annotateFvars (ann : Identifier T.IDMeta → Option LMonoTy)
-    (e : LExpr T.mono) : (e.annotateFvars ann).opAnnots = e.opAnnots := by
-  induction e <;> simp_all [LExpr.annotateFvars, LExpr.opAnnots]
+    (e : LExprM T) : (e.annotateFvars ann).opAnnots = e.opAnnots := by
+  induction e <;> simp_all
 
 omit [Inhabited T.IDMeta] in
 /-- Annotating free variables keeps the constants. -/
 private theorem LExpr.getConsts_annotateFvars (ann : Identifier T.IDMeta → Option LMonoTy)
-    (e : LExpr T.mono) : (e.annotateFvars ann).getConsts = e.getConsts := by
-  induction e <;> simp_all [LExpr.annotateFvars, LExpr.getConsts]
+    (e : LExprM T) : (e.annotateFvars ann).getConsts = e.getConsts := by
+  induction e <;> simp_all
 
 omit [Inhabited T.IDMeta] in
 /-- Denotations of two equal expressions are heterogeneously equal, whatever their typing
     derivations. -/
 private theorem denote_heq_of_eq' {tc : TyConstrInterp} {op : OpInterp tc}
-    {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExpr T.mono} {τ : LMonoTy} (he : e₁ = e₂)
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExprM T} {τ : LMonoTy} (he : e₁ = e₂)
     (h₁ : e₁.HasTypeA [] τ) (h₂ : e₂.HasTypeA [] τ) :
     HEq (LExpr.denote tc op fv vt .nil e₁ τ h₁) (LExpr.denote tc op fv vt .nil e₂ τ h₂) := by
   subst he; rfl
@@ -599,7 +599,7 @@ private theorem denote_heq_of_eq' {tc : TyConstrInterp} {op : OpInterp tc}
     gives what evaluating the original in `M` gives. -/
 theorem LExpr.denoteEval_renameOps [DecidableEq T.IDMeta] {M M' : ModeledFactory T}
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (σ : ValStore T)
-    (e : LExpr T.mono)
+    (e : LExprM T)
     (htc : M'.model.tcInterp = M.model.tcInterp)
     (hinh : HEq M'.model.allInhabited M.model.allInhabited)
     (htv : M'.tyVarVal = M.tyVarVal)
@@ -633,6 +633,7 @@ theorem LExpr.denoteEval_renameOps [DecidableEq T.IDMeta] {M M' : ModeledFactory
       (LExpr.HasTypeA_renameOps_iff g).mp (hann ▸ hτ)
     refine ⟨τ, hτ', hg, ?_⟩
     unfold LExpr.denoteEvalResult
+    try simp only [LocState.ann_valStore, LocState.valuation_valStore]
     congr 1
     refine eq_of_heq ((denote_heq_of_eq' hann hτ (LExpr.HasTypeA_renameOps g hτ')).trans ?_)
     rw [denote_renameOps g .nil hτ' _ hops' hdata']
@@ -641,6 +642,7 @@ theorem LExpr.denoteEval_renameOps [DecidableEq T.IDMeta] {M M' : ModeledFactory
       hann ▸ LExpr.HasTypeA_renameOps g hτ
     refine ⟨τ, hτ', hg, ?_⟩
     unfold LExpr.denoteEvalResult
+    try simp only [LocState.ann_valStore, LocState.valuation_valStore]
     congr 1
     refine eq_of_heq (HEq.symm ((denote_heq_of_eq' hann hτ' (LExpr.HasTypeA_renameOps g hτ)).trans
         ?_))
@@ -678,8 +680,8 @@ theorem opsConsistent_op_of_instance {T : LExprParams} {F : Factory T}
   rw [hfn]
   simp only
   by_cases hpoly : fn.typeArgs = []
-  · have hts : LFunc.opTypeSubst fn (.op m o (some ty)) = some Subst.empty := by
-      unfold LFunc.opTypeSubst
+  · have hts : LFuncG.opTypeSubst fn (.op m o (some ty)) = some Subst.empty := by
+      unfold LFuncG.opTypeSubst
       simp only [hpoly, List.isEmpty_nil, ↓reduceIte]
     rw [hts, hσ]
     apply agree_on_freeVars_implies_subst_eq
@@ -694,13 +696,13 @@ theorem opsConsistent_op_of_instance {T : LExprParams} {F : Factory T}
       cases h
     obtain ⟨si, hm, -, -, hbound⟩ :=
       LMonoTy.matchTy?_subst_complete fn.typeArgs σ _ hdecl _ hempty
-    have hts : LFunc.opTypeSubst fn (.op m o (some ty)) =
+    have hts : LFuncG.opTypeSubst fn (.op m o (some ty)) =
         some (fn.instanceSubst si) := by
       have hmv : LMonoTy.matchTy? fn.typeArgs Strata.Util.HMap.empty
           (LMonoTy.mkArrow' fn.output fn.inputs.values) ty = some si := by
         rw [hv, hσ]
         exact hm
-      unfold LFunc.opTypeSubst LFuncDefined.opInstance?
+      unfold LFuncG.opTypeSubst LFuncDefined.opInstance?
       simp only [List.isEmpty_iff, hpoly, ↓reduceIte, Option.bind_eq_bind,
         Option.bind_some, hmv, Option.map_some]
     rw [hts, hσ]
@@ -710,8 +712,8 @@ theorem opsConsistent_op_of_instance {T : LExprParams} {F : Factory T}
         (SubstOne.completeParams fn.typeArgs callTyVarPrefix si).find? v =
           some (LMonoTy.subst σ (.ftvar v)) :=
       SubstOne.completeParams_find?_of_find? _ _ _ _ _ (hbound v hvd)
-    rw [LMonoTy.subst_unfold (LFunc.instanceSubst fn si)]
-    simp only [LFunc.instanceSubst, Strata.Util.HMaps.find?_single_scope, hfind]
+    rw [LMonoTy.subst_unfold (LFuncG.instanceSubst fn si)]
+    simp only [LFuncG.instanceSubst, Strata.Util.HMaps.find?_single_scope, hfind]
 
 /-- **An operator of a monomorphic function annotated with its signature is
     `OpsConsistent`.** -/
@@ -721,9 +723,9 @@ theorem opsConsistent_op_of_mono {T : LExprParams} {F : Factory T} {m : T.mono.b
   unfold OpsConsistent
   rw [hfn]
   simp only
-  have hts : LFunc.opTypeSubst fn (.op m o (some (LMonoTy.mkArrow' fn.output
+  have hts : LFuncG.opTypeSubst fn (.op m o (some (LMonoTy.mkArrow' fn.output
       (fn.inputs.map Prod.snd)))) = some Subst.empty := by
-    unfold LFunc.opTypeSubst
+    unfold LFuncG.opTypeSubst
     simp [hmono]
   rw [hts]
   simp only [Subst.empty]; exact (LMonoTy.subst_nil _).symm

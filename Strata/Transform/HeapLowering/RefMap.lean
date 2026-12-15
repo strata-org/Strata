@@ -29,8 +29,8 @@ private def isBinder (i : Nat) : Expr → Bool
 private def uniqueMap? : Expr → Option CoreIdent
   | .quant _ .all _ (some (.tcons "Ref" [])) _ (.quant _ .all _ (some (.tcons "Ref" [])) _
     (.app _ (.app _ (.op _ imp _) (.app _ (.app _ (.op _ andOp _)
-      (.app _ (.app _ (.op _ sel1 _) (.fvar _ m1 _)) x))
-      (.app _ (.app _ (.op _ sel2 _) (.fvar _ m2 _)) y))) (.eq _ x' y'))) =>
+      (.app _ (.app _ (.op _ sel1 _) (.read _ m1 _)) x))
+      (.app _ (.app _ (.op _ sel2 _) (.read _ m2 _)) y))) (.eq _ x' y'))) =>
     if imp.name == "Bool.Implies" && andOp.name == "Bool.And" && sel1.name == "select" &&
       sel2.name == "select" && m1 == m2 && isBinder 1 x && isBinder 0 y &&
       isBinder 1 x' && isBinder 0 y' then some m1 else none
@@ -46,7 +46,7 @@ def instantiatePostconditions (p : Procedure) : Procedure :=
     if ty == refTy then some id else none).eraseDups
   let expand (e : Expr) := Id.run do
     let some m := uniqueMap? e | return e
-    let var (id : CoreIdent) : Expr := .fvar heapLoc id none
+    let var (id : CoreIdent) : Expr := .read heapLoc id none
     let marked (r : CoreIdent) := mkCall "select" [var m, var r]
     let mut instances := []
     for (r,i) in refs.zipIdx do

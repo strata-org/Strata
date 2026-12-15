@@ -128,25 +128,25 @@ private theorem StoreAnnotated.fvars_annotated_by {σ : ValStore CoreLParams} {N
     fvars_annotated_by (storeTyMap σ N) e := by
   induction e with
   | const | op | bvar => trivial
-  | fvar m y ty =>
-    obtain ⟨v, hv, rfl⟩ := h y ty (by simp [LExpr.freeVars])
+  | read m y ty =>
+    obtain ⟨v, hv, rfl⟩ := h y ty (by simp)
     intro t ht
     obtain ⟨-, w, hw, rfl⟩ := find?_storeTyMap_eq_some ht
     rw [hv] at hw; cases hw; rfl
-  | abs _ _ _ _ ih => exact ih (fun y ty hy => h y ty hy)
+  | abs _ _ _ _ ih => exact ih (fun y ty hy => h y ty (by rw [LExpr.freeVars_abs]; exact hy))
   | quant _ _ _ _ _ _ ih₁ ih₂ =>
-    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])),
-      ih₂ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy]))⟩
+    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [hy])),
+      ih₂ (fun y ty hy => h y ty (by simp [hy]))⟩
   | app _ _ _ ih₁ ih₂ =>
-    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])),
-      ih₂ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy]))⟩
+    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [hy])),
+      ih₂ (fun y ty hy => h y ty (by simp [hy]))⟩
   | eq _ _ _ ih₁ ih₂ =>
-    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])),
-      ih₂ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy]))⟩
+    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [hy])),
+      ih₂ (fun y ty hy => h y ty (by simp [hy]))⟩
   | ite _ _ _ _ ih₁ ih₂ ih₃ =>
-    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])),
-      ih₂ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])),
-      ih₃ (fun y ty hy => h y ty (by simp [LExpr.freeVars, hy]))⟩
+    exact ⟨ih₁ (fun y ty hy => h y ty (by simp [hy])),
+      ih₂ (fun y ty hy => h y ty (by simp [hy])),
+      ih₃ (fun y ty hy => h y ty (by simp [hy]))⟩
 
 
 /-- A sound recorded value is well-typed at the sort of its variable's value, which is
@@ -167,7 +167,7 @@ private theorem ValueGood.denote {F : Lambda.Factory CoreLParams} {M : ModeledFa
   have he := hann.annotate_eq
   have hsort : (τ.substTyVars M.tyVarVal).toMonoTy = τ := by
     rw [hg.substTyVars_eq M.tyVarVal refTyVarVal]; exact hg
-  simp only [LExpr.denoteEvalResult] at hx ⊢
+  simp only [LExpr.denoteEvalResult_core (T := CoreLParams)] at hx ⊢
   refine ⟨_, hx, rfl, ?_, fun ht => ?_⟩
   · rw [hsort]; exact he ▸ hτ
   · simp only [ValStore.fvarVal, hx, Option.bind_some]
@@ -189,9 +189,9 @@ def CtxSound.ofValues {ctx : Ctx} {M : ModeledFactory CoreLParams} {σ : ValStor
     {tf : @Lambda.TypeFactory CoreLParams.IDMeta} (N : List CoreIdent)
     (hok : ctx.FactoriesOK) (hV : ValuesSound ctx M σ)
     (hN : ∀ x r, Map.find? ctx.values x = some r → x ∈ N ∧ r.NamesIn (fun y : CoreIdent => y ∈ N))
-    (hfac : Factory.WF ctx.foldFactory tf)
-    (hstep : Factory.StepWFOn ctx.foldFactory (storeTyMap σ N))
-    (hfic : Factory.InterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory)
+    (hfac : FactoryG.WF ctx.foldFactory tf)
+    (hstep : FactoryG.StepWFOn ctx.foldFactory (storeTyMap σ N))
+    (hfic : FactoryG.InterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory)
     (hcic : ConstrInterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory) :
     CtxSound ctx tf M.model.tcInterp M.model.opInterp
       (@ValStore.fvarVal CoreLParams M.model.tcInterp M.model.allInhabited σ) M.tyVarVal where
@@ -279,10 +279,10 @@ theorem simplifyExpr_eval {ctx : Ctx} {M : ModeledFactory CoreLParams}
     {A : CoreIdent → Prop} (hok : ctx.FactoriesOK) (hV : ValuesSound ctx M σ)
     (hσ : ∀ y v, σ y = some v → v.tc = M.model.tcInterp)
     (hAV : ∀ x r, Map.find? ctx.values x = some r → A x ∧ r.NamesIn A)
-    (hfac : Factory.WF ctx.foldFactory tf)
+    (hfac : FactoryG.WF ctx.foldFactory tf)
     (hstep : ∀ N : List CoreIdent, (∀ y ∈ N, A y) →
-      Factory.StepWFOn ctx.foldFactory (storeTyMap σ N))
-    (hfic : Factory.InterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory)
+      FactoryG.StepWFOn ctx.foldFactory (storeTyMap σ N))
+    (hfic : FactoryG.InterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory)
     (hcic : ConstrInterpConsistent M.model.tcInterp M.model.opInterp ctx.foldFactory)
     {e : Expression.Expr} (he : ExprGood ctx.foldFactory M σ A e) :
     ExprGood ctx.foldFactory M σ A (simplifyExpr ctx e) ∧

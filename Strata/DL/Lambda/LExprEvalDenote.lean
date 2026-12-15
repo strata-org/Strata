@@ -38,7 +38,7 @@ the sort of its stored value and taking the denotation. `LExpr.eval` under no va
 as `Simplify.fold` runs it, reduces the expression as written, free variables and their
 annotations included. Each reduction step commutes with re-annotating free variables: the
 equality check `eql` keeps its conclusions, substitutions commute, and the factory's concrete
-evaluators do not read the annotations (`Factory.EvalAnnotates`). So the reduction of the
+evaluators do not read the annotations (`FactoryG.EvalAnnotates`). So the reduction of the
 re-annotated expression is the re-annotated reduction, and the reducer's soundness for the
 denotation (`eval_denote_soundAt`) gives that `LExpr.eval` keeps the value an expression has in
 every store.
@@ -63,9 +63,9 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 
 omit [DecidableEq T.IDMeta] in
 /-- Substituting from an environment with no bindings is the identity. -/
-private theorem substFvarsFromEnv_none (e : LExpr T.mono) :
-    LExpr.substFvarsFromEnv (fun _ => none) e = e := by
-  induction e <;> simp_all [LExpr.substFvarsFromEnv]
+private theorem substFvarsFromEnv_none (e : LExprM T) :
+    LExpr.substFvarsFromEnv (fun _ => none : Env T) e = e := by
+  induction e <;> simp_all
 
 end LExpr
 
@@ -73,7 +73,7 @@ end -- public section
 
 /-! ## Evaluation keeps values
 
-The step conditions on factories (`Factory.StepWFOn`, `Env.StepWF`) are not public, so
+The step conditions on factories (`FactoryG.StepWFOn`, `Env.StepWF`) are not public, so
 neither are the results that assume them. -/
 
 namespace LExpr
@@ -89,12 +89,12 @@ def noValuesStepWF (F : @Factory T) : Env.StepWF F (fun _ => none) where
 
 /-- An expression is annotated by the empty type map exactly when each of its free variables
     carries an annotation. -/
-private theorem fvars_annotated_by_nil_iff {e : LExpr T.mono} :
+private theorem fvars_annotated_by_nil_iff {e : LExprM T} :
     fvars_annotated_by ([] : Map T.Identifier LMonoTy) e ↔
       ∀ y ∈ LExpr.freeVars e, y.2.isSome := by
   induction e with
-  | fvar m x ty => cases ty <;> simp [fvars_annotated_by, LExpr.freeVars, Map.find?]
-  | const | op | bvar => simp [fvars_annotated_by, LExpr.freeVars]
+  | read m x ty => cases ty <;> simp [fvars_annotated_by, Map.find?]
+  | const | op | bvar => simp [fvars_annotated_by]
   | abs _ _ _ _ ih => simpa [fvars_annotated_by, LExpr.freeVars] using ih
   | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
     simp only [fvars_annotated_by, LExpr.freeVars, List.mem_append, ih1, ih2]
@@ -118,13 +118,13 @@ omit [DecidableEq T.IDMeta] in
 /-- **The declarative operator consistency gives the computed one** over a factory whose
     functions have well-formed signatures: an operator annotated with some instance of its
     function's signature is annotated with the instance `opTypeSubst` finds. -/
-theorem OpsConsistent.of_R {F : @Factory T} (hsig : FactorySigWF F) {e : LExpr T.mono}
+theorem OpsConsistent.of_R {F : @Factory T} (hsig : FactorySigWF F) {e : LExprM T}
     (h : OpsConsistentR F e) : OpsConsistent F e := by
   induction h with
-  | const | bvar | fvar => unfold OpsConsistent; trivial
+  | const | bvar | read => unfold OpsConsistent; trivial
   | op_notin hn => unfold OpsConsistent; rw [hn]; trivial
   | op_in hfn hty =>
-    have hwf := hsig.lfuncs_wf _ (Factory.getElem?_is_some_implies_mem hfn)
+    have hwf := hsig.lfuncs_wf _ (FactoryG.getElem?_is_some_implies_mem hfn)
     exact opsConsistent_op_of_instance hfn hwf.inputs_typevars_in_typeArgs
       hwf.output_typevars_in_typeArgs ⟨_, hty⟩
   | app _ _ ih1 ih2 | eq _ _ ih1 ih2 | quant _ _ ih1 ih2 =>
@@ -139,14 +139,14 @@ section Annotate
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating free variables keeps equality up to metadata. -/
 private theorem eraseMetadata_annotateFvars_congr (A : Identifier T.IDMeta → Option LMonoTy)
-    {a b : LExpr T.mono} (h : a.eraseMetadata = b.eraseMetadata) :
+    {a b : LExprM T} (h : a.eraseMetadata = b.eraseMetadata) :
     (a.annotateFvars A).eraseMetadata = (b.annotateFvars A).eraseMetadata := by
   induction a generalizing b <;> cases b <;>
-    simp_all [LExpr.annotateFvars, LExpr.eraseMetadata, LExpr.replaceMetadata] <;> grind
+    simp_all [LExpr.eraseMetadata, LExpr.replaceMetadata] <;> grind
 
 /-- Syntactic equality up to metadata survives re-annotating free variables. -/
 private theorem eqModuloMeta_annotateFvars (A : Identifier T.IDMeta → Option LMonoTy)
-    {a b : LExpr T.mono} (h : LExpr.eqModuloMeta a b = true) :
+    {a b : LExprM T} (h : LExpr.eqModuloMeta a b = true) :
     LExpr.eqModuloMeta (a.annotateFvars A) (b.annotateFvars A) = true := by
   rw [LExpr.eqModuloMeta_iff] at h ⊢
   exact eraseMetadata_annotateFvars_congr A h
@@ -154,7 +154,7 @@ private theorem eqModuloMeta_annotateFvars (A : Identifier T.IDMeta → Option L
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating the free variables of a closed expression leaves it unchanged. -/
 theorem annotateFvars_of_closed (A : Identifier T.IDMeta → Option LMonoTy)
-    {e : LExpr T.mono} (h : e.closed = true) : e.annotateFvars A = e := by
+    {e : LExprM T} (h : e.closed = true) : e.annotateFvars A = e := by
   apply annotateFvars_of_getVars_nil
   rw [getVars_eq_freeVars_idents]
   simp only [LExpr.closed, List.isEmpty_iff] at h
@@ -189,7 +189,7 @@ private theorem foldl_eqlCombine_ne_false {α : Type} (g : α → Option Bool) :
 /-- **Expressions that agree once their free variables are re-annotated are never checked
     unequal**: re-annotation can only make `eql` see more terms equal. -/
 theorem eql_ne_false_of_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
-    (A : Identifier T.IDMeta → Option LMonoTy) (a b : LExpr T.mono) :
+    (A : Identifier T.IDMeta → Option LMonoTy) (a b : LExprM T) :
     LExpr.eqModuloMeta (a.annotateFvars A) (b.annotateFvars A) = true →
       LExpr.eql F a b ≠ some false := by
   fun_induction LExpr.eql F a b
@@ -198,7 +198,7 @@ theorem eql_ne_false_of_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
   case case3 hty _ =>
     intro hA
     rw [LExpr.eqModuloMeta_iff] at hA
-    simp [LExpr.annotateFvars, LExpr.eraseMetadata, LExpr.replaceMetadata] at hA
+    simp [LExpr.eraseMetadata, LExpr.replaceMetadata] at hA
     simp_all
   case case4 hcl h _ =>
     intro hA
@@ -207,10 +207,10 @@ theorem eql_ne_false_of_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
       annotateFvars_of_closed A hcl.2] at hA
     exact absurd hA h
   case case5 => simp
-  case case6 => intro hA; rw [LExpr.eqModuloMeta_iff] at hA; simp [LExpr.annotateFvars,
-    LExpr.eraseMetadata, LExpr.replaceMetadata] at hA
-  case case7 => intro hA; rw [LExpr.eqModuloMeta_iff] at hA; simp [LExpr.annotateFvars,
-    LExpr.eraseMetadata, LExpr.replaceMetadata] at hA
+  case case6 => intro hA; rw [LExpr.eqModuloMeta_iff] at hA; simp [LExpr.eraseMetadata,
+    LExpr.replaceMetadata] at hA
+  case case7 => intro hA; rw [LExpr.eqModuloMeta_iff] at hA; simp [LExpr.eraseMetadata,
+    LExpr.replaceMetadata] at hA
   case case8 e1 e2 _ _ _ _ _ _ _ h1 h2 hnc _ _ _ _ =>
     intro _; rw [h1, h2]; simp [hnc]
   case case9 e1 e2 _ _ _ _ _ _ _ h1 h2 hnc hnd _ _ _ _ =>
@@ -228,7 +228,7 @@ theorem eql_ne_false_of_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
     rw [callOfLFunc_annotateFvars, callOfLFunc_annotateFvars, h1, h2] at hc
     simp only [Option.map_some, List.map_map] at hc
     rw [foldl_attach_zip_eq_eql]
-    refine foldl_eqlCombine_ne_false (fun x : LExpr T.mono × LExpr T.mono => LExpr.eql F x.1 x.2)
+    refine foldl_eqlCombine_ne_false (fun x : LExprM T × LExprM T => LExpr.eql F x.1 x.2)
       _ (some true) (by simp) ?_
     rintro ⟨a1, a2⟩ hm
     refine ih a1 (List.of_mem_zip hm).1 a2 ?_
@@ -243,22 +243,22 @@ theorem eql_ne_false_of_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
 omit [DecidableEq T.IDMeta] in
 /-- Only a constant re-annotates to a constant. -/
 private theorem annotateFvars_eq_const {A : Identifier T.IDMeta → Option LMonoTy}
-    {e : LExpr T.mono} {m c} (h : e.annotateFvars A = .const m c) : e = .const m c := by
-  cases e <;> simp_all [LExpr.annotateFvars]
+    {e : LExprM T} {m c} (h : e.annotateFvars A = .const m c) : e = .const m c := by
+  cases e <;> simp_all
 
 omit [DecidableEq T.IDMeta] in
 /-- Only an abstraction re-annotates to an abstraction, of the same binder. -/
 private theorem annotateFvars_eq_abs {A : Identifier T.IDMeta → Option LMonoTy}
-    {e : LExpr T.mono} {m n ty b} (h : e.annotateFvars A = .abs m n ty b) :
+    {e : LExprM T} {m n ty b} (h : e.annotateFvars A = .abs m n ty b) :
     ∃ b', e = .abs m n ty b' := by
-  cases e <;> simp_all [LExpr.annotateFvars]
+  cases e <;> simp_all
 
 /-- `eql` on re-annotated calls whose originals are neither constants nor abstractions in
     the same position, and are not equal up to metadata once re-annotated, compares the
     calls' re-annotated arguments. -/
 private theorem eql_annotateFvars_call [Inhabited T.IDMeta] (F : @Factory T)
-    (A : Identifier T.IDMeta → Option LMonoTy) {e1 e2 o1 o2 : LExpr T.mono}
-    {args1 args2 : List (LExpr T.mono)} {f1 f2 : LFunc T}
+    (A : Identifier T.IDMeta → Option LMonoTy) {e1 e2 o1 o2 : LExprM T}
+    {args1 args2 : List (LExprM T)} {f1 f2 : LFunc T}
     (h1 : F.callOfLFunc e1 false = some (o1, args1, f1))
     (h2 : F.callOfLFunc e2 false = some (o2, args2, f2))
     (hcc : ∀ m c1 m' c2, e1 = .const m c1 → e2 = .const m' c2 → False)
@@ -317,7 +317,7 @@ private theorem foldl_eqlCombine_mono {α : Type} (g g' : α → Option Bool) :
 
 /-- **Re-annotating free variables keeps every conclusion of `eql`.** -/
 theorem eql_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
-    (A : Identifier T.IDMeta → Option LMonoTy) (a b : LExpr T.mono) :
+    (A : Identifier T.IDMeta → Option LMonoTy) (a b : LExprM T) :
     ∀ {r : Bool}, LExpr.eql F a b = some r →
       LExpr.eql F (a.annotateFvars A) (b.annotateFvars A) = some r := by
   intro r h
@@ -360,7 +360,7 @@ theorem eql_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
     rw [foldl_attach_zip_eq_eql] at h
     rw [eql_annotateFvars_call F A h1 h2 hcc haa hca hac hA]
     simp only [hnc, hnd, ↓reduceIte, Bool.false_eq_true, List.foldl_map]
-    refine foldl_eqlCombine_mono (fun x : LExpr T.mono × LExpr T.mono => LExpr.eql F x.1 x.2)
+    refine foldl_eqlCombine_mono (fun x : LExprM T × LExprM T => LExpr.eql F x.1 x.2)
       _ _ ?_ _ _ (fun _ h => h) r h
     rintro ⟨a1, a2⟩ hm b hb
     by_cases hA' : LExpr.eqModuloMeta (a1.annotateFvars A) (a2.annotateFvars A) = true
@@ -378,19 +378,17 @@ theorem eql_annotateFvars [Inhabited T.IDMeta] (F : @Factory T)
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating free variables commutes with replacing the root metadata. -/
 private theorem annotateFvars_replaceMetadata1 (A : Identifier T.IDMeta → Option LMonoTy)
-    (m : T.Metadata) (e : LExpr T.mono) :
+    (m : T.Metadata) (e : LExprM T) :
     (LExpr.replaceMetadata1 m e).annotateFvars A =
       LExpr.replaceMetadata1 m (e.annotateFvars A) := by
-  cases e <;> rfl
+  cases e <;> simp [LExpr.replaceMetadata1]
 
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating free variables commutes with lifting bound variables. -/
 private theorem annotateFvars_liftBVars (A : Identifier T.IDMeta → Option LMonoTy) (n : Nat)
-    (e : LExpr T.mono) (c : Nat) :
+    (e : LExprM T) (c : Nat) :
     (LExpr.liftBVars n e c).annotateFvars A = LExpr.liftBVars n (e.annotateFvars A) c := by
-  induction e generalizing c with
-  | bvar m i => simp only [LExpr.liftBVars, LExpr.annotateFvars]; split <;> rfl
-  | _ => simp_all [LExpr.liftBVars, LExpr.annotateFvars]
+  induction e generalizing c <;> simp_all [LExpr.liftBVars] <;> split <;> simp
 
 /-- Looking up a key in a map with mapped values maps the value found. -/
 private theorem find?_map_snd {α β : Type} [DecidableEq α] (g : β → β) :
@@ -404,21 +402,25 @@ private theorem find?_map_snd {α β : Type} [DecidableEq α] (g : β → β) :
 /-- Substituting a map that binds every free variable of `e` and then re-annotating gives the
     substitution of the re-annotated values. -/
 private theorem annotateFvars_substFvarsLifting_go (A : Identifier T.IDMeta → Option LMonoTy)
-    (sm : Map T.Identifier (LExpr T.mono)) (e : LExpr T.mono) (d : Nat)
+    (sm : Map T.Identifier (LExprM T)) (e : LExprM T) (d : Nat)
     (hb : ∀ x ∈ LExpr.LExpr.getVars e, (sm.find? x).isSome = true) :
     (LExpr.substFvarsLifting.go sm e d).annotateFvars A =
       LExpr.substFvarsLifting.go (sm.map fun p => (p.1, p.2.annotateFvars A)) e d := by
+  obtain ⟨sm', hsm'⟩ : ∃ sm' : Map T.Identifier (LExprM T),
+      sm' = sm.map fun p => (p.1, p.2.annotateFvars A) := ⟨_, rfl⟩
+  have hfind := find?_map_snd (LExpr.annotateFvars A) sm
+  rw [← hsm'] at hfind ⊢
+  clear hsm'
   induction e generalizing d with
-  | fvar m x ty =>
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hb x (by simp [LExpr.LExpr.getVars]))
-    simp [LExpr.substFvarsLifting.go, hv, find?_map_snd, annotateFvars_replaceMetadata1,
-      annotateFvars_liftBVars]
-  | _ => simp_all [LExpr.substFvarsLifting.go, LExpr.annotateFvars, LExpr.LExpr.getVars]
+  | read m x ty =>
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (hb x (by simp))
+    simp [hv, hfind, annotateFvars_replaceMetadata1, annotateFvars_liftBVars]
+  | _ => simp_all
 
 /-- Re-annotating free variables commutes with substituting a map that binds every free
     variable of `e`, whose values are re-annotated in turn. -/
 private theorem annotateFvars_substFvarsLifting (A : Identifier T.IDMeta → Option LMonoTy)
-    (sm : Map T.Identifier (LExpr T.mono)) (e : LExpr T.mono)
+    (sm : Map T.Identifier (LExprM T)) (e : LExprM T)
     (hb : ∀ x ∈ LExpr.LExpr.getVars e, (sm.find? x).isSome = true) :
     (LExpr.substFvarsLifting e sm).annotateFvars A =
       LExpr.substFvarsLifting e (sm.map fun p => (p.1, p.2.annotateFvars A)) := by
@@ -437,7 +439,7 @@ private theorem annotateFvars_substFvarsLifting (A : Identifier T.IDMeta → Opt
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating free variables keeps their names. -/
 private theorem annotateFvars_getVars_names (A : Identifier T.IDMeta → Option LMonoTy)
-    (e : LExpr T.mono) :
+    (e : LExprM T) :
     (LExpr.freeVars (e.annotateFvars A)).map Prod.fst = (LExpr.freeVars e).map Prod.fst := by
   rw [← getVars_eq_freeVars_idents, ← getVars_eq_freeVars_idents, getVars_annotateFvars]
 
@@ -447,30 +449,44 @@ private theorem annotateFvars_getVars_names (A : Identifier T.IDMeta → Option 
 theorem Step.annotateFvars [Inhabited T.IDMeta] {F : @Factory T}
     (hIdent : ∀ a b : T.Identifier, a.name = b.name → a = b) (hWF : FactoryWF F)
     (hEA : F.EvalAnnotates) (A : Identifier T.IDMeta → Option LMonoTy)
-    {e₁ e₂ : LExpr T.mono} (hstep : Step F (fun _ => none) e₁ e₂)
+    {e₁ e₂ : LExprM T} (hstep : Step F (fun _ => none) e₁ e₂)
     (hOps : OpsConsistent F e₁) :
     Step F (fun _ => none) (e₁.annotateFvars A) (e₂.annotateFvars A) := by
   induction hstep with
   | expand_fvar _ _ h => exact nomatch h
   | beta e1 e2 eres heq =>
     subst heq
-    rw [LExpr.subst, LExpr.annotateFvars_substK]
+    simp only [LExpr.subst, LExpr.annotateFvars_substK, LExpr.annotateFvars_app,
+      LExpr.annotateFvars_abs]
     exact .beta _ _ _ rfl
-  | reduce_2 _ _ _ _ ih => exact .reduce_2 _ _ _ (ih hOps.2)
-  | reduce_1 _ _ _ _ ih => exact .reduce_1 _ _ _ (ih hOps.1)
-  | ite_reduce_then => exact .ite_reduce_then _ _
-  | ite_reduce_else => exact .ite_reduce_else _ _
-  | ite_reduce_cond _ _ _ _ _ ih => exact .ite_reduce_cond _ _ _ _ (ih hOps.1)
-  | ite_reduce_then_branch _ _ _ _ _ ih => exact .ite_reduce_then_branch _ _ _ _ (ih hOps.2.1)
-  | ite_reduce_else_branch _ _ _ _ _ ih => exact .ite_reduce_else_branch _ _ _ _ (ih hOps.2.2)
-  | eq_reduce_true _ _ h => exact .eq_reduce_true _ _ (eql_annotateFvars F A _ _ h)
-  | eq_reduce_false _ _ h => exact .eq_reduce_false _ _ (eql_annotateFvars F A _ _ h)
-  | eq_reduce_lhs _ _ _ _ ih => exact .eq_reduce_lhs _ _ _ (ih hOps.1)
-  | eq_reduce_rhs _ _ _ _ ih => exact .eq_reduce_rhs _ _ _ (ih hOps.2)
+  | reduce_2 _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_app]; exact .reduce_2 _ _ _ (ih hOps.2)
+  | reduce_1 _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_app]; exact .reduce_1 _ _ _ (ih hOps.1)
+  | ite_reduce_then =>
+    simp only [LExpr.annotateFvars_ite, LExpr.annotateFvars_const]; exact .ite_reduce_then _ _
+  | ite_reduce_else =>
+    simp only [LExpr.annotateFvars_ite, LExpr.annotateFvars_const]; exact .ite_reduce_else _ _
+  | ite_reduce_cond _ _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_ite]; exact .ite_reduce_cond _ _ _ _ (ih hOps.1)
+  | ite_reduce_then_branch _ _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_ite]; exact .ite_reduce_then_branch _ _ _ _ (ih hOps.2.1)
+  | ite_reduce_else_branch _ _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_ite]; exact .ite_reduce_else_branch _ _ _ _ (ih hOps.2.2)
+  | eq_reduce_true _ _ h =>
+    simp only [LExpr.annotateFvars_eq, LExpr.annotateFvars_const]
+    exact .eq_reduce_true _ _ (eql_annotateFvars F A _ _ h)
+  | eq_reduce_false _ _ h =>
+    simp only [LExpr.annotateFvars_eq, LExpr.annotateFvars_const]
+    exact .eq_reduce_false _ _ (eql_annotateFvars F A _ _ h)
+  | eq_reduce_lhs _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_eq]; exact .eq_reduce_lhs _ _ _ (ih hOps.1)
+  | eq_reduce_rhs _ _ _ _ ih =>
+    simp only [LExpr.annotateFvars_eq]; exact .eq_reduce_rhs _ _ _ (ih hOps.2)
   | expand_fn e callee fnbody new_body args fn tySubst hcall hbody hts hnew =>
     subst hnew
     obtain ⟨S, hS, -⟩ := OpsConsistent_callOfLFunc hOps hcall
-    have hts' := LFunc.computeTypeSubst_of_opTypeSubst (args := args) hS
+    have hts' := LFuncG.computeTypeSubst_of_opTypeSubst (args := args) hS
     rw [hts] at hts'; cases hts'
     obtain ⟨_, _, _, -, -, hlen⟩ := callOfLFunc_eq_some hcall
     have hmem := callOfLFunc_func_mem F e callee args fn false hcall
@@ -478,7 +494,7 @@ theorem Step.annotateFvars [Inhabited T.IDMeta] {F : @Factory T}
         some (callee, args.map (·.annotateFvars A), fn) := by
       rw [callOfLFunc_annotateFvars, hcall]; rfl
     refine .expand_fn _ _ _ _ _ _ tySubst hcall' hbody
-      (LFunc.computeTypeSubst_of_opTypeSubst hS) ?_
+      (LFuncG.computeTypeSubst_of_opTypeSubst hS) ?_
     erw [annotateFvars_substFvarsLifting]
     · rw [List.zip_map_right]; rfl
     · intro x hx
@@ -511,36 +527,41 @@ theorem Step.annotateFvars [Inhabited T.IDMeta] {F : @Factory T}
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating free variables keeps operator consistency. -/
 private theorem OpsConsistent_annotateFvars {F : @Factory T} (A : Identifier T.IDMeta → Option LMonoTy)
-    {e : LExpr T.mono} (h : OpsConsistent F e) : OpsConsistent F (e.annotateFvars A) := by
+    {e : LExprM T} (h : OpsConsistent F e) : OpsConsistent F (e.annotateFvars A) := by
   induction e with
-  | fvar => unfold OpsConsistent; trivial
-  | const | op | bvar => exact h
-  | abs _ _ _ _ ih => unfold OpsConsistent at h ⊢; exact ih h
-  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
-    unfold OpsConsistent at h ⊢; exact ⟨ih1 h.1, ih2 h.2⟩
+  | read => simp only [LExpr.annotateFvars_read_identifier]; exact OpsConsistent.read
+  | const | op | bvar => simpa using h
+  | abs _ _ _ _ ih => simp only [LExpr.annotateFvars_abs]; unfold OpsConsistent at h ⊢; exact ih h
+  | app _ _ _ ih1 ih2 =>
+    simp only [LExpr.annotateFvars_app]; unfold OpsConsistent at h ⊢; exact ⟨ih1 h.1, ih2 h.2⟩
+  | eq _ _ _ ih1 ih2 =>
+    simp only [LExpr.annotateFvars_eq]; unfold OpsConsistent at h ⊢; exact ⟨ih1 h.1, ih2 h.2⟩
+  | quant _ _ _ _ _ _ ih1 ih2 =>
+    simp only [LExpr.annotateFvars_quant]; unfold OpsConsistent at h ⊢; exact ⟨ih1 h.1, ih2 h.2⟩
   | ite _ _ _ _ ih1 ih2 ih3 =>
-    unfold OpsConsistent at h ⊢; exact ⟨ih1 h.1, ih2 h.2.1, ih3 h.2.2⟩
+    simp only [LExpr.annotateFvars_ite]; unfold OpsConsistent at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2.1, ih3 h.2.2⟩
 
 omit [DecidableEq T.IDMeta] in
 /-- Re-annotating by a map that annotates every free variable annotates them all. -/
-private theorem annotateFvars_annotated (A : Identifier T.IDMeta → Option LMonoTy) {e : LExpr T.mono}
+private theorem annotateFvars_annotated (A : Identifier T.IDMeta → Option LMonoTy) {e : LExprM T}
     (h : ∀ x ∈ LExpr.LExpr.getVars e, (A x).isSome = true) :
     ∀ y ∈ LExpr.freeVars (e.annotateFvars A), y.2.isSome = true := by
   induction e with
-  | fvar m x ty =>
-    have hx := h x (by simp [LExpr.LExpr.getVars])
+  | read m x ty =>
+    have hx := h x (by simp)
     obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 hx
-    simp [LExpr.annotateFvars, LExpr.freeVars, ht]
-  | const | op | bvar => simp [LExpr.annotateFvars, LExpr.freeVars]
-  | abs _ _ _ _ ih => simpa [LExpr.annotateFvars, LExpr.freeVars, LExpr.LExpr.getVars] using ih h
-  | _ => simp_all [LExpr.annotateFvars, LExpr.freeVars, LExpr.LExpr.getVars]; grind
+    simp [ht]
+  | const | op | bvar => simp
+  | abs _ _ _ _ ih => simpa using ih (by simpa using h)
+  | _ => simp_all; grind
 
 /-- **Reduction steps under no variable values commute with re-annotating free variables.** -/
 theorem StepStar.annotateFvars [Inhabited T.IDMeta] {F : @Factory T}
     (hIdent : ∀ a b : T.Identifier, a.name = b.name → a = b) (hWF : FactoryWF F)
-    (hEA : F.EvalAnnotates) (hBody : Factory.BodyOpsConsistentOn F)
-    (hEval : Factory.EvalOpsConsistentOn F) (A : Identifier T.IDMeta → Option LMonoTy)
-    {e₁ e₂ : LExpr T.mono} (hsteps : StepStar F (fun _ => none) e₁ e₂)
+    (hEA : F.EvalAnnotates) (hBody : FactoryG.BodyOpsConsistentOn F)
+    (hEval : FactoryG.EvalOpsConsistentOn F) (A : Identifier T.IDMeta → Option LMonoTy)
+    {e₁ e₂ : LExprM T} (hsteps : StepStar F (fun _ => none) e₁ e₂)
     (hOps : OpsConsistent F e₁) :
     StepStar F (fun _ => none) (e₁.annotateFvars A) (e₂.annotateFvars A) := by
   induction hsteps with
@@ -553,7 +574,7 @@ end Annotate
 
 omit [DecidableEq T.IDMeta] in
 /-- Typing carries over between expressions equal up to metadata. -/
-private theorem HasTypeA_of_eraseMetadata_eq' {Δ : List LMonoTy} {τ : LMonoTy} {e e' : LExpr T.mono}
+private theorem HasTypeA_of_eraseMetadata_eq' {Δ : List LMonoTy} {τ : LMonoTy} {e e' : LExprM T}
     (h : e.eraseMetadata = e'.eraseMetadata) (ht : LExpr.HasTypeA Δ e τ) :
     LExpr.HasTypeA Δ e' τ := by
   rw [LExpr.HasTypeA_iff_typeCheck] at ht ⊢
@@ -565,7 +586,7 @@ omit [DecidableEq T.IDMeta] in
 /-- Denotations agree between expressions equal up to metadata. -/
 private theorem denote_eq_of_eraseMetadata_eq [Inhabited T.IDMeta] (tc : TyConstrInterp)
     (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal) {τ : LMonoTy}
-    {e e' : LExpr T.mono} (h : e.eraseMetadata = e'.eraseMetadata)
+    {e e' : LExprM T} (h : e.eraseMetadata = e'.eraseMetadata)
     (ht : LExpr.HasTypeA [] e τ) (ht' : LExpr.HasTypeA [] e' τ) :
     LExpr.denote tc op fv vt .nil e τ ht = LExpr.denote tc op fv vt .nil e' τ ht' := by
   rw [denote_replaceMetadata tc op fv vt .nil (fun _ => ()) ht,
@@ -576,7 +597,7 @@ private theorem denote_eq_of_eraseMetadata_eq [Inhabited T.IDMeta] (tc : TyConst
 /-- **`LExpr.eval` under no variable values keeps the value an expression has in a store**,
     in a model that interprets the factory's functions and constructors as the factory computes
     them, when the factory is well formed, its reduction steps keep operators consistent, and its
-    evaluators do not read free-variable annotations (`Factory.EvalAnnotates`), for identifiers
+    evaluators do not read free-variable annotations (`FactoryG.EvalAnnotates`), for identifiers
     their names determine: if `e`
     has a value in `σ`, its evaluation has the same one. The evaluation re-annotates free
     variables from `σ`, and reduction commutes with that re-annotation
@@ -585,15 +606,15 @@ theorem denoteEval_eval_noValues [DecidableEq T.Metadata] [Inhabited T.IDMeta]
     [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta] [Traceable LExpr.EvalProvenance T.Metadata]
     {M : ModeledFactory T} {F : @Factory T} {tf : @TypeFactory T.IDMeta} {fuel : Nat}
     (hIdent : ∀ a b : T.Identifier, a.name = b.name → a = b)
-    (hWF : Factory.WF F tf) (hSWF : Factory.StepWFOn F [])
-    (hIC : Factory.InterpConsistent M.model.tcInterp M.model.opInterp F)
+    (hWF : FactoryG.WF F tf) (hSWF : FactoryG.StepWFOn F [])
+    (hIC : FactoryG.InterpConsistent M.model.tcInterp M.model.opInterp F)
     (hCC : ConstrInterpConsistent M.model.tcInterp M.model.opInterp F)
-    (hEA : F.EvalAnnotates) {σ : ValStore T} {e : LExpr T.mono}
+    (hEA : F.EvalAnnotates) {σ : ValStore T} {e : LExprM T}
     (hOps : OpsConsistent F e) {v : SemValue} (h : e.denoteEval M σ = some v) :
-    (LExpr.eval fuel F (fun _ => none) e).fst.denoteEval M σ = some v := by
+    (LExpr.eval fuel F (fun _ => none : Env T) e).fst.denoteEval M σ = some v := by
   obtain ⟨hdef, τ, hτ, hg, rfl⟩ := LExpr.denoteEval_eq_some_iff.mp h
   letI := M.model.allInhabited
-  generalize he₂ : (LExpr.eval fuel F (fun _ => none) e).fst = e₂
+  generalize he₂ : (LExpr.eval fuel F (fun _ => none : Env T) e).fst = e₂
   obtain ⟨e'', hsteps, herase⟩ := eval_StepStar F (fun _ => none) e _ fuel hWF.factoryWF he₂.symm
   have hsA := StepStar.annotateFvars hIdent hWF.factoryWF hEA hSWF.bodyOps hSWF.evalOps σ.ann hsteps hOps
   have hOpsA := OpsConsistent_annotateFvars σ.ann hOps
@@ -612,7 +633,7 @@ theorem denoteEval_eval_noValues [DecidableEq T.Metadata] [Inhabited T.IDMeta]
       (he₂ ▸ hx))
   rw [LExpr.denoteEval_of_hasTypeA hdef₂ hτ₂ hg]
   congr 1
-  unfold LExpr.denoteEvalResult
+  rw [LExpr.denoteEvalResult_core, LExpr.denoteEvalResult_core]
   congr 1
   rw [hden, denote_eq_of_eraseMetadata_eq _ _ _ _ herA hτ'' hτ₂]
 
