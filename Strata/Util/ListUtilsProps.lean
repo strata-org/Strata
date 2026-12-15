@@ -27,6 +27,7 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
+* `List.two_le_length_of_mem_of_ne` — a list with two distinct members has at least two elements
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
 * `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
@@ -680,6 +681,16 @@ public theorem List.sum_size_le (f : α → Nat) {l : List α} {x : α} (x_in : 
 
 public section
 namespace List
+
+/-- A list with two distinct members has at least two elements. -/
+theorem two_le_length_of_mem_of_ne {α} {l : List α} {a b : α} (ha : a ∈ l) (hb : b ∈ l)
+    (hab : a ≠ b) : 2 ≤ l.length := by
+  match l, ha, hb with
+  | [], ha, _ => simp at ha
+  | [c], ha, hb =>
+    simp only [List.mem_singleton] at ha hb
+    exact absurd (ha.trans hb.symm) hab
+  | _ :: _ :: _, _, _ => simp
 
 /-- Monotonicity of list `⊆` under `++`. -/
 theorem append_subset_append {α} {a a' b b' : List α}

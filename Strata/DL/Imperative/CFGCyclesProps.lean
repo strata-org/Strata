@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.CFGOrderProps
 public import Strata.DL.Imperative.CFGReachProps
 import all Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.CFGProps
+import Strata.Util.ListUtilsProps
 
 /-! # Correctness of the cycle analysis
 
@@ -39,8 +40,6 @@ steps.
 * `KInv.finish`: finishing a node keeps the invariant of the search from several roots.
 * `reversePostorderFrom_nodup_mem`, `reversePostorderFrom_order`: the search from several roots
   lists each reachable key once; the order of components in it.
-* `mem_predsOf`, `pushStep_foldl_spec`: the reversed edges; pushing a node's unassigned
-  predecessors.
 * `FloodInv.final`: the flood returns the nodes with a walk to its start outside the assigned set.
 * `OuterInv.step`: each step of the outer loop keeps its invariant (each flood returns exactly one
   component).
@@ -48,6 +47,8 @@ steps.
   a self-loop, or all of them if it has at least two nodes.
 * `cycleLabelsWith_correct`, `cycleLabelsComplete`, `cycleLabelsCorrect_holds`: the nodes listed
   are those the search from the labels reaches that lie on a cycle, so `CycleLabelsCorrect` holds.
+* `Kosaraju.acyclic_of_cycleLabelsWith`: when `cycleLabelsWith` marks no node from the root, no
+  node reachable from the root lies on a cycle.
 -/
 
 namespace Imperative
@@ -61,7 +62,7 @@ section walks
 variable {succs : Std.HashMap String (List String)}
 
 /-- An edge is a walk. -/
-theorem Reaches.of_edge {a b : String} (h : Edge succs a b) : Reaches succs a b :=
+private theorem Reaches.of_edge {a b : String} (h : Edge succs a b) : Reaches succs a b :=
   (Reaches.refl a).tail h
 
 /-- A walk starts at its end or at a key. -/
@@ -70,11 +71,6 @@ private theorem Reaches.eq_or_key {a b : String} (h : Reaches succs a b) :
   rcases h.head with e | ⟨_, he, -⟩
   · exact .inl e
   · exact .inr (contains_of_edge he)
-
-/-- A walk between two different nodes starts with an edge. -/
-theorem Reaches.first_edge {a b : String} (h : Reaches succs a b) (hab : a ≠ b) :
-    ∃ s, Edge succs a s ∧ Reaches succs s b :=
-  h.head.resolve_left hab
 
 /-- A node of a walk is reached from its start and reaches its end. -/
 theorem Walk.mem_reaches {a b z : String} {ls : List String} (h : Walk (Edge succs) a b ls)
@@ -335,8 +331,8 @@ private theorem KInv.expand {l : String} {rest : List (String × Bool)}
   have hm0 : markers ((l, false) :: rest) = markers rest := by simp [markers]
   have hlr : l ∉ rpo ∧ (l, true) ∉ (l, false) :: rest := by
     refine not_or.mp fun h' => ?_
-    have := (h.visited_iff l).mpr h'
-    rw [hl] at this; cases this
+    have hvl := (h.visited_iff l).mpr h'
+    rw [hl] at hvl; cases hvl
   have hlrest : (l, true) ∉ rest := fun e => hlr.2 (List.mem_cons_of_mem _ e)
   have hlm : l ∉ markers rest := fun e => hlrest (mem_markers.mp e)
   have hkid : ∀ s ∈ dfsKids succs visited l,
@@ -376,7 +372,7 @@ private theorem KInv.expand {l : String} {rest : List (String × Bool)}
   · rw [AllBelow.append]
     refine ⟨?_, fun a ha => h.anc.1 a ha, h.anc.2⟩
     -- The kids: `l` is below each, and the markers below `l` reach `l`.
-    have : ∀ (ks : List String), (∀ s ∈ ks, Edge succs l s) →
+    have hkidsBelow : ∀ (ks : List String), (∀ s ∈ ks, Edge succs l s) →
         AllBelow (fun e t => ∀ a, (a, true) ∈ t ++ (l, true) :: rest → Reaches succs a e.1)
           (ks.map (·, false)) := by
       intro ks
@@ -391,7 +387,7 @@ private theorem KInv.expand {l : String} {rest : List (String × Bool)}
         rcases ha with ⟨rfl, -⟩ | ha
         · exact .of_edge hk
         · exact (h.anc.1 a ha).trans (.of_edge hk)
-    exact this _ fun s hs => (hkid s hs).1
+    exact hkidsBelow _ fun s hs => (hkid s hs).1
   · rw [above_pending]
     rcases (hmem a).mp ha with rfl | ha'
     · rw [above_cons]
@@ -443,8 +439,8 @@ private theorem reversePostorderGo_kinv :
   induction fuel with
   | zero =>
     intro st visited rpo h hle
-    have : st = [] := List.eq_nil_of_length_eq_zero (by omega)
-    subst this
+    have hst : st = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hst
     exact ⟨visited, h⟩
   | succ fuel ih =>
     intro st visited rpo h hle
@@ -478,20 +474,20 @@ private theorem kinv_init (R : List String) :
     fun r hr => (nomatch hr)⟩
   · simp only [Std.HashSet.contains_empty, Bool.false_eq_true, List.not_mem_nil, false_or]
     exact ⟨fun h => (nomatch h), fun h => absurd h (hnomark x)⟩
-  · have : markers ((R.filter succs.contains).map (·, false)) = [] := by
+  · have hm0 : markers ((R.filter succs.contains).map (·, false)) = [] := by
       rw [markers, List.filterMap_eq_nil_iff]; simp
-    rw [this]; exact List.nodup_nil
+    rw [hm0]; exact List.nodup_nil
   · simp only [List.mem_map, List.mem_filter] at he
     obtain ⟨r, ⟨hr, hk⟩, rfl⟩ := he
     exact ⟨hk, r, hr, .refl r⟩
   · exact .inr (List.mem_map.mpr ⟨r, List.mem_filter.mpr ⟨hr, hk⟩, rfl⟩)
-  · have : ∀ (ks : List String),
+  · have hpend : ∀ (ks : List String),
         AllBelow (fun e t => ∀ a, (a, true) ∈ t → Reaches succs a e.1) (ks.map (·, false)) := by
       intro ks
       induction ks with
       | nil => trivial
       | cons k ks ih => exact ⟨fun a ha => by simp at ha, ih⟩
-    exact this _
+    exact hpend _
 
 /-- The search from the roots `R` ends in a state with an empty stack that meets the
 invariant. -/
@@ -549,161 +545,16 @@ theorem reversePostorderFrom_order (R : List String) {r w : String}
 
 end krun
 
-/-! ## The reversed edges -/
+/-! ## Lists without repeats -/
 
-section preds
-variable {succs : Std.HashMap String (List String)}
-
-/-- Folding the insertions of one node `l` over the targets `ts`: `p` is in `u`'s list
-exactly when it was before, or `p` is `l` and `u` is a target. -/
-private theorem push_targets_mem (l p u : String) : ∀ (ts : List String)
-    (m : Std.HashMap String (List String)),
-    p ∈ (ts.foldl (fun m s => m.insert s (l :: m.getD s [])) m).getD u [] ↔
-      p ∈ m.getD u [] ∨ (l = p ∧ u ∈ ts) := by
-  intro ts
-  induction ts with
-  | nil => intro m; simp
-  | cons t ts ih =>
-    intro m
-    rw [List.foldl_cons, ih, Std.HashMap.getD_insert]
-    by_cases htu : t = u
-    · subst htu
-      simp only [beq_self_eq_true, ↓reduceIte, List.mem_cons, true_or, and_true]
-      constructor
-      · rintro ((rfl | h) | ⟨rfl, -⟩) <;> simp_all
-      · rintro (h | ⟨rfl, -⟩) <;> simp_all
-    · have : (t == u) = false := by simpa using htu
-      simp only [this, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
-      constructor
-      · rintro (h | ⟨rfl, h⟩)
-        · exact .inl h
-        · exact .inr ⟨rfl, .inr h⟩
-      · rintro (h | ⟨rfl, h | h⟩)
-        · exact .inl h
-        · exact absurd h.symm htu
-        · exact .inr ⟨rfl, h⟩
-
-/-- `Kosaraju.predsOf succs L` lists, for each node, its predecessors in `L`. -/
-theorem mem_predsOf (L : List String) (p u : String) :
-    p ∈ (Kosaraju.predsOf succs L).getD u [] ↔ p ∈ L ∧ Edge succs p u := by
-  unfold Kosaraju.predsOf
-  suffices ∀ (L : List String) (m : Std.HashMap String (List String)),
-      p ∈ (L.foldl (fun preds l => (succs.getD l []).foldl
-        (fun preds s => preds.insert s (l :: preds.getD s [])) preds) m).getD u [] ↔
-        p ∈ m.getD u [] ∨ (p ∈ L ∧ Edge succs p u) by
-    rw [this]; simp
-  intro L
-  induction L with
-  | nil => intro m; simp
-  | cons l L ih =>
-    intro m
-    rw [List.foldl_cons, ih, push_targets_mem]
-    unfold Edge
-    constructor
-    · rintro ((h | ⟨rfl, h⟩) | ⟨h1, h2⟩)
-      · exact .inl h
-      · exact .inr ⟨List.mem_cons_self, h⟩
-      · exact .inr ⟨List.mem_cons_of_mem _ h1, h2⟩
-    · rintro (h | ⟨h1, h2⟩)
-      · exact .inl (.inl h)
-      · rcases List.mem_cons.mp h1 with rfl | h1
-        · exact .inl (.inr ⟨rfl, h2⟩)
-        · exact .inr ⟨h1, h2⟩
-
-end preds
-
-/-! ## Pushing predecessors -/
-
-section push
+section nodup
 
 /-- A list without repeats whose members all lie in another list is no longer than it. -/
 private theorem length_le_of_nodup_subset {l₁ l₂ : List String} (h : l₁.Nodup)
     (hs : ∀ x ∈ l₁, x ∈ l₂) : l₁.length ≤ l₂.length :=
   List.Nodup.length_le_of_subset h fun _ hx => hs _ hx
 
-/-- Folding `pushStep` over `p :: ps` skips `p` if it is assigned, and otherwise assigns it and
-pushes it on the work list, then folds over `ps`. -/
-private theorem pushStep_foldl_cons (p : String) (ps work : List String)
-    (assigned : Std.HashSet String) :
-    (p :: ps).foldl Kosaraju.pushStep (assigned, work) =
-      if assigned.contains p then ps.foldl Kosaraju.pushStep (assigned, work)
-      else ps.foldl Kosaraju.pushStep (assigned.insert p, p :: work) := by
-  rw [List.foldl_cons]
-  cases h : assigned.contains p <;> simp [Kosaraju.pushStep, h]
-
-/-- Pushing the predecessors `ps`: the new work items are the unassigned ones, and they become
-assigned. -/
-theorem pushStep_foldl_spec : ∀ (ps work : List String) (assigned : Std.HashSet String),
-    ∃ new, (ps.foldl Kosaraju.pushStep (assigned, work)).2 = new ++ work ∧ new.Nodup ∧
-      (∀ x, x ∈ new ↔ x ∈ ps ∧ assigned.contains x = false) ∧
-      ∀ x, (ps.foldl Kosaraju.pushStep (assigned, work)).1.contains x = true ↔
-        assigned.contains x = true ∨ x ∈ ps := by
-  intro ps
-  induction ps with
-  | nil =>
-    intro work assigned
-    exact ⟨[], rfl, List.nodup_nil, by simp, fun x => by simp⟩
-  | cons p ps ih =>
-    intro work assigned
-    rw [pushStep_foldl_cons]
-    cases hp : assigned.contains p with
-    | true =>
-      simp only [↓reduceIte]
-      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih work assigned
-      refine ⟨new, e, hnd, fun x => ?_, fun x => ?_⟩
-      · rw [hnew, List.mem_cons]
-        constructor
-        · rintro ⟨h1, h2⟩; exact ⟨.inr h1, h2⟩
-        · rintro ⟨rfl | h1, h2⟩
-          · rw [hp] at h2; cases h2
-          · exact ⟨h1, h2⟩
-      · rw [hasg, List.mem_cons]
-        constructor
-        · rintro (h | h)
-          · exact .inl h
-          · exact .inr (.inr h)
-        · rintro (h | rfl | h)
-          · exact .inl h
-          · exact .inl hp
-          · exact .inr h
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih (p :: work) (assigned.insert p)
-      have hins : ∀ x, (assigned.insert p).contains x = true ↔
-          p = x ∨ assigned.contains x = true := by
-        intro x; rw [Std.HashSet.contains_insert]; simp
-      have hpn : p ∉ new := fun h => by
-        have := ((hnew p).mp h).2
-        rw [Std.HashSet.contains_insert] at this; simp at this
-      refine ⟨new ++ [p], by rw [e]; simp, ?_, fun x => ?_, fun x => ?_⟩
-      · refine List.nodup_append.mpr ⟨hnd, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩,
-          fun a ha b hb e => ?_⟩
-        rw [List.mem_singleton.mp hb] at e; exact hpn (e ▸ ha)
-      · rw [List.mem_append, hnew, List.mem_singleton, List.mem_cons]
-        have hx : (assigned.insert p).contains x = false ↔ p ≠ x ∧ assigned.contains x = false := by
-          rw [Std.HashSet.contains_insert]; simp
-        rw [hx]
-        constructor
-        · rintro (⟨h1, h2, h3⟩ | rfl)
-          · exact ⟨.inr h1, h3⟩
-          · exact ⟨.inl rfl, hp⟩
-        · rintro ⟨rfl | h1, h2⟩
-          · exact .inr rfl
-          · by_cases hpx : p = x
-            · subst hpx; exact .inr rfl
-            · exact .inl ⟨h1, hpx, h2⟩
-      · rw [hasg, hins, List.mem_cons]
-        constructor
-        · rintro ((rfl | h) | h)
-          · exact .inr (.inl rfl)
-          · exact .inl h
-          · exact .inr (.inr h)
-        · rintro (h | rfl | h)
-          · exact .inl (.inr h)
-          · exact .inl (.inl rfl)
-          · exact .inr h
-
-end push
+end nodup
 
 /-! ## The flood -/
 
@@ -735,7 +586,7 @@ private theorem FloodInv.step (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈
     (h : FloodInv succs preds L A₀ r (u :: rest) assigned comp) :
     FloodInv succs preds L A₀ r ((preds.getD u []).foldl Kosaraju.pushStep (assigned, rest)).2
       ((preds.getD u []).foldl Kosaraju.pushStep (assigned, rest)).1 (u :: comp) := by
-  obtain ⟨new, e, hnd, hnew, hasg⟩ := pushStep_foldl_spec (preds.getD u []) rest assigned
+  obtain ⟨new, e, hnd, hnew, hasg⟩ := Kosaraju.pushStep_foldl_spec (preds.getD u []) rest assigned
   generalize (preds.getD u []).foldl Kosaraju.pushStep (assigned, rest) = st at e hasg ⊢
   obtain ⟨a', w'⟩ := st
   simp only at e hasg ⊢
@@ -794,9 +645,9 @@ private theorem FloodInv.step (hpreds : ∀ p u, p ∈ preds.getD u [] ↔ p ∈
     rcases List.mem_cons.mp hv with rfl | hv
     · exact .inr hp
     · exact .inl (h.closed v hv p hp)
-  · have := h.root
-    simp only [List.mem_append, List.mem_cons] at this ⊢
-    rcases this with h1 | rfl | h1
+  · have hroot := h.root
+    simp only [List.mem_append, List.mem_cons] at hroot ⊢
+    rcases hroot with h1 | rfl | h1
     · exact .inl (.inr h1)
     · exact .inl (.inl rfl)
     · exact .inr (.inr h1)
@@ -881,7 +732,7 @@ private theorem onCycle_iff {v : String} : OnCycle succs v ↔
     · exact .inr ⟨s, hsv, .of_edge he, hr⟩
   · rintro (h | ⟨u, hne, hvu, huv⟩)
     · exact ⟨v, h, .refl v⟩
-    · obtain ⟨s, he, hsu⟩ := hvu.first_edge (Ne.symm hne)
+    · obtain ⟨s, he, hsu⟩ := hvu.head.resolve_left (Ne.symm hne)
       exact ⟨s, he, hsu.trans huv⟩
 
 /-- Marking the component `comp` (the fold of `Kosaraju.markStep` over it) adds the nodes of
@@ -953,19 +804,15 @@ structure OuterInv (L P : List String) (st : Std.HashSet String × Std.HashSet S
     x ∈ L ∧ ∃ y ∈ P, Reaches succs x y ∧ Reaches succs y x
   cyc : ∀ x, st.2.contains x = true ↔ st.1.contains x = true ∧ OnCycle succs x
 
-/-- A list that holds two distinct nodes has at least two members. -/
-private theorem two_le_length {l : List String} {x u : String} (hx : x ∈ l) (hu : u ∈ l)
-    (hne : u ≠ x) : 2 ≤ l.length :=
-  length_le_of_nodup_subset (l₁ := [u, x]) (by simp [hne]) (by simp [hx, hu])
-
 /-- A list without repeats and with at least two members holds a member other than `x`. -/
 private theorem exists_ne_of_two_le {l : List String} (hnd : l.Nodup) (x : String)
     (h2 : 2 ≤ l.length) : ∃ u ∈ l, u ≠ x := by
   refine Classical.byContradiction fun hno => ?_
   have hsub : ∀ u ∈ l, u ∈ [x] := fun u hu =>
     List.mem_singleton.mpr (Classical.byContradiction fun h => hno ⟨u, hu, h⟩)
-  have := length_le_of_nodup_subset hnd hsub
-  simp at this; omega
+  have hle := length_le_of_nodup_subset hnd hsub
+  simp only [List.length_singleton] at hle
+  omega
 
 /-- In a list without repeats `L = P ++ r :: rest`, a node before `r` lies in `P`. -/
 private theorem mem_prefix_of_idx {P rest L : List String} {r y : String}
@@ -1066,7 +913,7 @@ theorem OuterInv.step {preds : Std.HashMap String (List String)} {L P rest : Lis
         · exact .inr h2
         · have hu : u ∈ comp :=
             (hscc u).mpr ⟨hcl x hxL u hxu hux', hux'.trans hxr, hrx.trans hxu⟩
-          exact .inl (two_le_length hx hu hux)
+          exact .inl (List.two_le_length_of_mem_of_ne hu hx hux)
     constructor
     · rintro (⟨h1, h2⟩ | ⟨h1, h2⟩)
       · exact ⟨.inl h1, h2⟩
@@ -1138,7 +985,7 @@ theorem cycleLabelsWith_correct (labels : List String) (x : String) :
     intro st e h
     rw [List.foldl_cons]
     exact ih (P ++ [r]) _ (by rw [e]; simp)
-      (h.step hnd hcl hord (mem_predsOf L) hfuel e)
+      (h.step hnd hcl hord (Kosaraju.mem_predsOf L) hfuel e)
 
 /-- **`cycleLabelsWith` finds every cycle through a label** (`CycleLabelsComplete`). -/
 theorem cycleLabelsComplete (succs : Std.HashMap String (List String)) (labels : List String) :
@@ -1151,6 +998,17 @@ theorem cycleLabelsComplete (succs : Std.HashMap String (List String)) (labels :
 /-- **`CycleLabelsCorrect` holds**: for every graph and labels, `cycleLabelsWith` lists every label
 that lies on a cycle (an edge leaves it and a walk leads back). -/
 theorem cycleLabelsCorrect_holds : CycleLabelsCorrect := cycleLabelsComplete
+
+/-- **`cycleLabelsWith` is sound**: when it marks no node from the root `r`, no node reachable
+from `r` lies on a cycle. -/
+theorem Kosaraju.acyclic_of_cycleLabelsWith {succs : Std.HashMap String (List String)} {r : String}
+    (h : ∀ x, (cycleLabelsWith succs [r]).contains x = false) : Acyclic succs r := by
+  intro x y hrx hxy hyx
+  have hx := ((reversePostorderFrom_nodup_mem (succs := succs) [r]).2 x).mpr
+    ⟨contains_of_edge hxy, r, List.mem_singleton.mpr rfl, hrx⟩
+  have hc := (cycleLabelsWith_correct (succs := succs) [r] x).mpr ⟨hx, y, hxy, hyx⟩
+  rw [h x] at hc
+  cases hc
 
 end main
 

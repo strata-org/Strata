@@ -13,6 +13,7 @@ import all Strata.DL.Imperative.BasicBlock
 import all Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.PassiveVCGen
 public import Strata.DL.Imperative.CFGOrderProps
+import Strata.DL.Imperative.CFGCyclesProps
 public import Strata.DL.Imperative.CFGDominatorsDagProps
 public import Strata.Transform.PassiveVC.ObligationsProps
 public import Strata.Util.Relations
@@ -56,18 +57,7 @@ private theorem edgeFold_mem {B : Type} (f : B → List String) :
         m).getD s [] ↔ u ∈ m.getD s [] ∨ ∃ b, (u, b) ∈ blocks ∧ s ∈ f b
   | [], m, u, s => by simp
   | x :: blocks, m, u, s => by
-    rw [List.foldl_cons, edgeFold_mem f blocks _ u s]
-    have inner : ∀ (L : List String) (m : Std.HashMap String (List String)),
-        u ∈ (L.foldl (fun m s => m.insert s (x.1 :: m.getD s [])) m).getD s [] ↔
-          u ∈ m.getD s [] ∨ (u = x.1 ∧ s ∈ L) := by
-      intro L
-      induction L with
-      | nil => intro m; simp
-      | cons a L ih =>
-        intro m
-        rw [List.foldl_cons, ih, Std.HashMap.getD_insert]
-        grind
-    rw [inner]
+    rw [List.foldl_cons, edgeFold_mem f blocks _ u s, CFG.targets_mem]
     grind
 
 /-- **The predecessor map holds exactly the edges**: `u` is listed as a predecessor of `s`
@@ -558,110 +548,15 @@ theorem split_acyclic (hnd : (p.blocks.map (·.1)).Nodup)
 end split
 
 section marks
-open CFG.Kosaraju
-
-/-- A reversed neighbour in `predsOf succs rpo` is a node of `rpo`. -/
-private theorem predsOf_sub (succs : Std.HashMap String (List String)) (rpo : List String)
-    {u s : String} (h : u ∈ (predsOf succs rpo).getD s []) : u ∈ rpo := by
-  unfold predsOf at h
-  have hm := (edgeFold_mem (fun l => succs.getD l []) (rpo.map fun l => (l, l)) ∅ u s).1
-    (by rw [List.foldl_map]; exact h)
-  rcases hm with h | ⟨b, hb, -⟩
-  · simp at h
-  · obtain ⟨l, hl, he⟩ := List.mem_map.1 hb
-    cases he; exact hl
-
-/-- Pushing neighbours that satisfy `S` onto a work list that does keeps a work list whose
-    nodes satisfy `S`. -/
-private theorem pushStep_fold_sub (S : String → Prop) :
-    ∀ (L : List String) (st : Std.HashSet String × List String), (∀ x ∈ L, S x) →
-      (∀ x ∈ st.2, S x) → ∀ x ∈ (L.foldl pushStep st).2, S x
-  | [], _, _, h => h
-  | a :: L, st, hL, h => by
-    rw [List.foldl_cons]
-    refine pushStep_fold_sub S L _ (fun x hx => hL x (by simp [hx])) ?_
-    unfold pushStep
-    split
-    · intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · exact hL _ (by simp)
-      · exact h x hx
-    · exact h
-
-/-- The flood adds to a component only nodes satisfying `S`, when every reversed neighbour
-    satisfies `S` and so do the component and the work list it starts from. -/
-private theorem floodGo_sub (preds : Std.HashMap String (List String)) (S : String → Prop)
-    (hp : ∀ u v, v ∈ preds.getD u [] → S v) :
-    ∀ (n : Nat) (st : Std.HashSet String × List String × List String),
-      (∀ x ∈ st.2.1, S x) → (∀ x ∈ st.2.2, S x) → ∀ x ∈ (floodGo preds n st).2.1, S x
-  | 0, _, h, _ => h
-  | _ + 1, (_, _, []), h, _ => h
-  | n + 1, (a, c, u :: rest), h1, h2 => by
-    simp only [floodGo]
-    refine floodGo_sub preds S hp n _ (fun x hx => ?_)
-      (pushStep_fold_sub S _ _ (fun v hv => hp u v hv) fun x hx => h2 x (by simp [hx]))
-    rcases List.mem_cons.1 hx with rfl | hx
-    · exact h2 _ (by simp)
-    · exact h1 x hx
-
-/-- A node marked after marking over `L` was marked before or is a node of `L`. -/
-private theorem markStep_fold_sub (succs : Std.HashMap String (List String)) (comp : List String) :
-    ∀ (L : List String) (oc : Std.HashSet String) (x : String),
-      (L.foldl (markStep succs comp) oc).contains x = true → oc.contains x = true ∨ x ∈ L
-  | [], _, _, h => .inl h
-  | u :: L, oc, x, h => by
-    rw [List.foldl_cons] at h
-    rcases markStep_fold_sub succs comp L _ x h with h | h
-    · by_cases hc : u = x
-      · exact .inr (by simp [hc])
-      · refine .inl ?_
-        unfold markStep at h
-        rw [apply_ite (fun s : Std.HashSet String => s.contains x),
-          Std.HashSet.contains_insert] at h
-        simpa [hc] using h
-    · exact .inr (by simp [h])
-
-/-- A node marked after the component pass over roots satisfying `S` was marked before or
-    satisfies `S`, when every reversed neighbour satisfies `S`. -/
-private theorem rootStep_fold_sub (succs preds : Std.HashMap String (List String)) (fuel : Nat)
-    (S : String → Prop) (hp : ∀ u v, v ∈ preds.getD u [] → S v) :
-    ∀ (L : List String) (st : Std.HashSet String × Std.HashSet String) (x : String),
-      (∀ y ∈ L, S y) → (L.foldl (rootStep succs preds fuel) st).2.contains x = true →
-      st.2.contains x = true ∨ S x
-  | [], _, _, _, h => .inl h
-  | r :: L, st, x, hL, h => by
-    rw [List.foldl_cons] at h
-    rcases rootStep_fold_sub succs preds fuel S hp L _ x (fun y hy => hL y (by simp [hy])) h with
-      h | h
-    · unfold rootStep at h
-      split at h
-      · exact .inl h
-      · rcases markStep_fold_sub succs _ _ _ x h with h | h
-        · exact .inl h
-        · exact .inr (floodGo_sub preds S hp fuel _ (by simp)
-            (by simpa using hL r (by simp)) x h)
-    · exact .inr h
-
-/-- A label `cycleLabelsWith` marks from `r` is a key of `succs`. -/
-private theorem cycleLabelsWith_key {succs : Std.HashMap String (List String)} {r x : String}
-    (h : (CFG.cycleLabelsWith succs [r]).contains x = true) : succs.contains x = true := by
-  rw [cycleLabelsWith_eq] at h
-  by_cases hr : succs.contains r = true
-  · have hmem := CFG.reversePostorderFrom_mem_iff hr
-    rcases rootStep_fold_sub succs _ _ (· ∈ CFG.reversePostorderFrom succs [r])
-      (fun _ _ hv => predsOf_sub succs _ hv) _ (∅, ∅) x (fun _ h => h) h with h | h
-    · simp at h
-    · exact ((hmem x).1 h).1
-  · rw [CFG.reversePostorderFrom_of_not_contains (by simpa using hr)] at h
-    simp at h
 
 /-- **`cycleLabelsWith` is sound**, keys only: when it marks no key of `succs` from the root
     `r`, no node reachable from `r` lies on a cycle. -/
 theorem acyclic_of_cycleLabelsWith_keys {succs : Std.HashMap String (List String)} {r : String}
     (h : ∀ x, succs.contains x = true → (CFG.cycleLabelsWith succs [r]).contains x = false) :
     CFG.Acyclic succs r :=
-  acyclic_of_cycleLabelsWith fun x => Bool.eq_false_iff.2 fun hc =>
-    absurd (h x (cycleLabelsWith_key hc)) (by simp [hc])
+  CFG.Kosaraju.acyclic_of_cycleLabelsWith fun x => Bool.eq_false_iff.2 fun hc =>
+    absurd (h x (((CFG.reversePostorderFrom_nodup_mem [r]).2 x).mp
+      ((CFG.cycleLabelsWith_correct [r] x).mp hc).1).1) (by simp [hc])
 
 end marks
 

@@ -505,16 +505,6 @@ private theorem initsNotReachableB_search {ds : List (Expression.Ident × String
     search_spec succs ((ds.groupValuesByKey reachable.contains).getD x [])
   exact ⟨_, ok.nodup, seeded, cl, hnone hn _ hmem hlen⟩
 
-/-- Two distinct members make a list at least two long. -/
-private theorem two_le_length_of_ne {l : List String} {a b : String} (ha : a ∈ l) (hb : b ∈ l)
-    (hab : a ≠ b) : 2 ≤ l.length := by
-  match l, ha, hb with
-  | [], ha, _ => simp at ha
-  | [c], ha, hb =>
-    simp only [List.mem_singleton] at ha hb
-    exact absurd (ha.trans hb.symm) hab
-  | _ :: _ :: _, _, _ => simp
-
 /-- A node covered for `s` passes the cover to each successor. -/
 private theorem Covered.step {tags : Tags} {succs : Succs}
     (hnd : ∀ t, (tags.getD t []).Nodup)
@@ -533,7 +523,7 @@ private theorem Covered.step {tags : Tags} {succs : Succs}
       right
       rcases ha with ha | ha
       · rcases hb with hb | hb
-        · exact two_le_length_of_ne ha hb hab
+        · exact List.two_le_length_of_mem_of_ne ha hb hab
         · exact hb
       · exact ha
 
@@ -556,7 +546,7 @@ theorem initsNotReachableSound_holds (ds : List (Expression.Ident × String))
   have m1 := List.mem_groupValuesByKey (keep := reachable.contains) h1 hr1
   have m2 := List.mem_groupValuesByKey (keep := reachable.contains) h2 hr2
   obtain ⟨tags, hnd, hinit, hcl, hown⟩ :=
-    initsNotReachableB_search h x (two_le_length_of_ne m1 m2 hne)
+    initsNotReachableB_search h x (List.two_le_length_of_mem_of_ne m1 m2 hne)
   have hc := Covered.walk hnd hcl hw (hinit d1 m1 v he)
   have hall := hown d2 m2
   rcases hc with hd | h2l

@@ -17,7 +17,8 @@ Two traversals of `Strata.DL.Imperative.CFG` over a successor map `succs`:
 `cycleLabelsWith` (Kosaraju's strongly connected components, marking the nodes that lie on a
 cycle). `Strata.DL.Imperative.CFGProps` proves which nodes the reverse postorder lists, with the
 search invariant `DFSInv` and the reachability `CFG.Reaches`; this file adds the order it lists
-them in on an acyclic graph, and what the cycle check computes.
+them in on an acyclic graph, and the cycle check as a fold, with facts about its pieces;
+`Strata.DL.Imperative.CFGCyclesProps` proves what the cycle check computes.
 
 Key definitions: `Acyclic` (no node reachable from the root lies on a cycle), `TopoInv` (`DFSInv`
 with the order's topological facts).
@@ -28,8 +29,10 @@ Key theorems:
 * `reversePostorderFrom_topo`: on an acyclic graph, the reverse postorder from a key lists every
   edge's source before its target.
 * `cycleLabelsWith_eq`: `cycleLabelsWith` unfolded, as the fold of `Kosaraju.rootStep`.
-* `acyclic_of_cycleLabelsWith`: when `cycleLabelsWith` marks no node from the root, no node
-  reachable from the root lies on a cycle. -/
+* `Kosaraju.mem_predsOf`: the reversed edges `Kosaraju.predsOf succs L` list, for each node, its
+  predecessors in `L`.
+* `Kosaraju.pushStep_foldl_spec`: pushing the predecessors `ps` puts exactly the unassigned ones
+  on the work list, once each, and assigns them. -/
 
 namespace Imperative.CFG
 public section
@@ -316,274 +319,114 @@ theorem cycleLabelsWith_eq (succs : Std.HashMap String (List String)) (labels : 
   unfold cycleLabelsWith
   rfl
 
-/-- The fold that builds the reversed edges lists `l` as a reversed neighbour of `s` when `s`
-    is a successor of a node `l` of the fold's list, or when the initial map already did. -/
-private theorem predsOf_mem (succs : Std.HashMap String (List String)) :
-    ∀ (rpo : List String) (m : Std.HashMap String (List String)) (l s : String),
-      (l ∈ rpo ∧ s ∈ succs.getD l [] ∨ l ∈ m.getD s []) →
-      l ∈ (rpo.foldl (fun m l => (succs.getD l []).foldl (fun m s => m.insert s (l :: m.getD s []))
-        m) m).getD s []
-  | [], m, l, s, h => by simpa using h
-  | l' :: rpo, m, l, s, h => by
-    rw [List.foldl_cons]
-    refine predsOf_mem succs rpo _ l s ?_
-    have inner : ∀ (L : List String) (m : Std.HashMap String (List String)),
-        (l = l' ∧ s ∈ L ∨ l ∈ m.getD s []) →
-        l ∈ (L.foldl (fun m s => m.insert s (l' :: m.getD s [])) m).getD s [] := by
-      intro L
-      induction L with
-      | nil => intro m h; simpa using h
-      | cons a L ih => exact fun m h => ih _ (by grind)
-    grind
+/-- `Kosaraju.predsOf succs L` lists, for each node, its predecessors in `L`. -/
+theorem mem_predsOf {succs : Std.HashMap String (List String)} (L : List String) (p u : String) :
+    p ∈ (predsOf succs L).getD u [] ↔ p ∈ L ∧ Edge succs p u := by
+  unfold predsOf
+  suffices ∀ (L : List String) (m : Std.HashMap String (List String)),
+      p ∈ (L.foldl (fun preds l => (succs.getD l []).foldl
+        (fun preds s => preds.insert s (l :: preds.getD s [])) preds) m).getD u [] ↔
+        p ∈ m.getD u [] ∨ (p ∈ L ∧ Edge succs p u) by
+    rw [this]; simp
+  intro L
+  induction L with
+  | nil => intro m; simp
+  | cons l L ih =>
+    intro m
+    rw [List.foldl_cons, ih, CFG.targets_mem]
+    unfold Edge
+    constructor
+    · rintro ((h | ⟨rfl, h⟩) | ⟨h1, h2⟩)
+      · exact .inl h
+      · exact .inr ⟨List.mem_cons_self, h⟩
+      · exact .inr ⟨List.mem_cons_of_mem _ h1, h2⟩
+    · rintro (h | ⟨h1, h2⟩)
+      · exact .inl (.inl h)
+      · rcases List.mem_cons.mp h1 with rfl | h1
+        · exact .inl (.inr ⟨rfl, h2⟩)
+        · exact .inr ⟨h1, h2⟩
 
-/-- The flood only adds to the component. -/
-private theorem floodGo_comp (preds : Std.HashMap String (List String)) :
-    ∀ (n : Nat) (st : Std.HashSet String × List String × List String),
-      ∃ X, (floodGo preds n st).2.1 = X ++ st.2.1
-  | 0, _ => ⟨[], rfl⟩
-  | _ + 1, (_, _, []) => ⟨[], rfl⟩
-  | n + 1, (a, c, u :: rest) => by
-    obtain ⟨X, hX⟩ := floodGo_comp preds n (((preds.getD u []).foldl pushStep (a, rest)).1, u :: c,
-      ((preds.getD u []).foldl pushStep (a, rest)).2)
-    exact ⟨X ++ [u], by simp [floodGo, hX]⟩
+/-- Folding `pushStep` over `p :: ps` skips `p` if it is assigned, and otherwise assigns it and
+pushes it on the work list, then folds over `ps`. -/
+private theorem pushStep_foldl_cons (p : String) (ps work : List String)
+    (assigned : Std.HashSet String) :
+    (p :: ps).foldl pushStep (assigned, work) =
+      if assigned.contains p then ps.foldl pushStep (assigned, work)
+      else ps.foldl pushStep (assigned.insert p, p :: work) := by
+  rw [List.foldl_cons]
+  cases h : assigned.contains p <;> simp [pushStep, h]
 
-/-- Pushing neighbours that are all assigned changes nothing. -/
-private theorem pushStep_fold_none (a : Std.HashSet String) (w : List String) :
-    ∀ (ps : List String), (∀ p ∈ ps, a.contains p = true) → ps.foldl pushStep (a, w) = (a, w)
-  | [], _ => rfl
-  | p :: ps, h => by
-    rw [List.foldl_cons]
-    simp only [pushStep, h p (by simp), Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    exact pushStep_fold_none a w ps fun q hq => h q (List.mem_cons_of_mem _ hq)
-
-/-- Pushing neighbours of which one is unassigned leaves a non-empty work list. -/
-private theorem pushStep_fold_some (a : Std.HashSet String) :
-    ∀ (ps : List String) (w : List String), (∃ p ∈ ps, a.contains p = false) →
-      (ps.foldl pushStep (a, w)).2 ≠ []
-  | [], _, ⟨_, h, _⟩ => by simp at h
-  | p :: ps, w, ⟨q, hq, hc⟩ => by
-    rw [List.foldl_cons]
-    by_cases hp : a.contains p = true
-    · simp only [pushStep, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      refine pushStep_fold_some a ps w ⟨q, ?_, hc⟩
-      rcases List.mem_cons.1 hq with rfl | hq
-      · simp [hc] at hp
-      · exact hq
-    · simp only [pushStep, hp, Bool.not_false, ↓reduceIte]
-      have key : ∀ (ps : List String) (st : Std.HashSet String × List String), st.2 ≠ [] →
-          (ps.foldl pushStep st).2 ≠ [] := by
-        intro ps
-        induction ps with
-        | nil => exact fun _ h => h
-        | cons x ps ih => exact fun st h => ih _ (by simp only [pushStep]; split <;> simp_all)
-      exact key ps _ (by simp)
-
-/-- **The flood from a root**: with fuel at least two, the component is the root alone and the
-    assigned set the root added, or the component has at least two nodes. -/
-private theorem floodGo_root (preds : Std.HashMap String (List String)) (a : Std.HashSet String)
-    (root : String) (n : Nat) (hn : 2 ≤ n) :
-    let f := floodGo preds n (a.insert root, [], [root])
-    (f.2.1 = [root] ∧ f.1 = a.insert root ∧
-      ∀ p ∈ preds.getD root [], (a.insert root).contains p = true) ∨ 2 ≤ f.2.1.length := by
-  obtain ⟨m, rfl⟩ : ∃ m, n = m + 2 := ⟨n - 2, by omega⟩
-  simp only [floodGo]
-  by_cases hall : ∀ p ∈ preds.getD root [], (a.insert root).contains p = true
-  · rw [pushStep_fold_none _ _ _ hall]
-    exact .inl ⟨rfl, rfl, hall⟩
-  · refine .inr ?_
-    have hex : ∃ p ∈ preds.getD root [], (a.insert root).contains p = false := by
-      simpa using hall
-    have hw := pushStep_fold_some _ _ [] hex
-    generalize (preds.getD root []).foldl pushStep (a.insert root, []) = r at hw
-    rcases r with ⟨a', _ | ⟨v, w'⟩⟩
-    · exact absurd rfl hw
-    · simp only [floodGo]
-      obtain ⟨X, hX⟩ := floodGo_comp preds m (((preds.getD v []).foldl pushStep (a', w')).1,
-        [v, root],
-        ((preds.getD v []).foldl pushStep (a', w')).2)
-      rw [hX]; simp
-
-/-- Marking keeps the nodes already marked. -/
-private theorem markStep_fold_mono (succs : Std.HashMap String (List String)) (comp : List String) :
-    ∀ (L : List String) (oc : Std.HashSet String) (x : String), oc.contains x = true →
-      (L.foldl (markStep succs comp) oc).contains x = true
-  | [], _, _, h => h
-  | u :: L, oc, x, h => by
-    rw [List.foldl_cons]
-    refine markStep_fold_mono succs comp L _ x ?_
-    simp only [markStep]
-    rw [apply_ite (fun s : Std.HashSet String => s.contains x)]
-    simp [h]
-
-/-- Marking over the nodes `L` marks each of them when the component `comp` has two nodes or
-    more, or when the node has a self-loop. -/
-theorem markStep_fold_mem (succs : Std.HashMap String (List String)) (comp : List String) :
-    ∀ (L : List String) (oc : Std.HashSet String) (u : String), u ∈ L →
-      ((match comp with | _ :: _ :: _ => true | _ => false)
-        || (succs.getD u []).contains u) = true →
-      (L.foldl (markStep succs comp) oc).contains u = true
-  | [], _, _, h, _ => by simp at h
-  | v :: L, oc, u, hu, hc => by
-    rw [List.foldl_cons]
-    rcases List.mem_cons.1 hu with rfl | hu
-    · refine markStep_fold_mono succs comp L _ u ?_
-      unfold markStep
-      rcases comp with _ | ⟨a, _ | ⟨b, c⟩⟩ <;> simp_all
-    · exact markStep_fold_mem succs comp L _ u hu hc
-
-/-- No element. -/
-@[expose] def Empty (oc : Std.HashSet String) : Prop := ∀ x, oc.contains x = false
-
-/-- The component pass keeps the nodes already marked. -/
-private theorem rootStep_persist (succs preds : Std.HashMap String (List String)) (fuel : Nat) :
-    ∀ (L : List String) (st : Std.HashSet String × Std.HashSet String) (x : String),
-      st.2.contains x = true → (L.foldl (rootStep succs preds fuel) st).2.contains x = true
-  | [], _, _, h => h
-  | r' :: L, st, x, h => by
-    rw [List.foldl_cons]
-    refine rootStep_persist succs preds fuel L _ x ?_
-    simp only [rootStep]
-    split
-    · exact h
-    · exact markStep_fold_mono succs _ _ _ x h
-
-/-- **The component pass with no node marked assigns exactly the roots processed**: over the
-    roots `L` (none assigned before, no repeat), if no node ends marked, every root's flood
-    assigned nothing else, and the roots processed are the assigned nodes. -/
-private theorem rootStep_fold (succs preds : Std.HashMap String (List String)) (fuel : Nat)
-    (hf : 2 ≤ fuel) :
-    ∀ (L : List String) (st : Std.HashSet String × Std.HashSet String) (D : List String),
-      (∀ x, st.1.contains x = true ↔ x ∈ D) → (D ++ L).Nodup →
-      Empty (L.foldl (rootStep succs preds fuel) st).2 →
-      Empty st.2 ∧ ∀ x, (L.foldl (rootStep succs preds fuel) st).1.contains x = true ↔ x ∈ D ++ L
-  | [], st, D, hD, _, he => ⟨by simpa using he, by simpa using hD⟩
-  | root :: L, st, D, hD, hnd, he => by
-    rw [List.foldl_cons] at he ⊢
-    have hroot : st.1.contains root = false := by
-      cases h : st.1.contains root
-      · rfl
-      · exact absurd ((hD root).1 h)
-          fun hr => (List.nodup_append.1 hnd).2.2 root hr root (by simp) rfl
-    have hstep : rootStep succs preds fuel st root =
-        ((floodGo preds fuel (st.1.insert root, [], [root])).1,
-          (floodGo preds fuel (st.1.insert root, [], [root])).2.1.foldl
-            (markStep succs (floodGo preds fuel (st.1.insert root, [], [root])).2.1) st.2) := by
-      simp [rootStep, hroot]
-    rcases floodGo_root preds st.1 root fuel hf with ⟨hc, ha, -⟩ | hlen
-    · have hD' : ∀ x, (rootStep succs preds fuel st root).1.contains x = true
-          ↔ x ∈ D ++ [root] := by
-        intro x
-        rw [hstep, ha, Std.HashSet.contains_insert, Bool.or_eq_true, hD, beq_iff_eq]
-        simp [or_comm, eq_comm]
-      obtain ⟨he1, he2⟩ := rootStep_fold succs preds fuel hf L _ (D ++ [root]) hD'
-        (by simpa using hnd) he
-      refine ⟨fun x => ?_, fun x => by simpa using he2 x⟩
-      cases h : st.2.contains x
-      · rfl
-      · have hfact := he1 x; rw [hstep] at hfact
-        rw [markStep_fold_mono succs _ _ _ x h] at hfact; cases hfact
-    · exfalso
-      obtain ⟨u, hu⟩ : ∃ u, u ∈ (floodGo preds fuel (st.1.insert root, [], [root])).2.1 := by
-        generalize (floodGo preds fuel (st.1.insert root, [], [root])).2.1 = c at hlen
-        rcases c with _ | ⟨u, c⟩
-        · simp at hlen
-        · exact ⟨u, by simp⟩
-      have hm := markStep_fold_mem succs (floodGo preds fuel (st.1.insert root, [], [root])).2.1
-        _ st.2 u hu
-        (by
-          generalize (floodGo preds fuel (st.1.insert root, [], [root])).2.1 = c at hlen ⊢
-          rcases c with _ | ⟨a, _ | ⟨b, c⟩⟩ <;> simp at hlen ⊢)
-      have hfact := he u
-      rw [rootStep_persist succs preds fuel L _ u (by rw [hstep]; exact hm)] at hfact
-      cases hfact
-
-/-- **`cycleLabelsWith` is sound**: when it marks no node from the root `r`, no node reachable
-    from `r` lies on a cycle. -/
-theorem acyclic_of_cycleLabelsWith {succs : Std.HashMap String (List String)} {r : String}
-    (h : ∀ x, (cycleLabelsWith succs [r]).contains x = false) : Acyclic succs r := by
-  intro x y hrx hxy hyx
-  have hct : ∀ {z}, Reaches succs z x → succs.contains z = true := fun h2 =>
-    (Reaches.head h2).elim (fun e => e ▸ contains_of_edge hxy) fun ⟨_, hc, _⟩ => contains_of_edge hc
-  have hnd := reversePostorderFrom_nodup (hct hrx)
-  have hmem := reversePostorderFrom_mem_iff (hct hrx)
-  rw [cycleLabelsWith_eq] at h
-  generalize hR : reversePostorderFrom succs [r] = rpo at hnd hmem h
-  let OnC := fun z => Reaches succs y z ∧ Reaches succs z x
-  have hkey : ∀ z, OnC z → z ∈ rpo := by
-    intro z ⟨h1, h2⟩
-    exact (hmem z).2 ⟨hct h2, hrx.trans ((Reaches.refl _).tail hxy) |>.trans h1⟩
-  have hpred : ∀ z, OnC z → ∃ w, OnC w ∧ Edge succs w z := by
-    intro z ⟨h1, h2⟩
-    induction h1 using Reaches.rec_tail with
-    | refl => exact ⟨x, ⟨hyx, .refl _⟩, hxy⟩
-    | @tail w _ h1 he _ => exact ⟨w, ⟨h1, ((Reaches.refl _).tail he).trans h2⟩, he⟩
-  have hfuel : 2 ≤ [r].length + succMapSize succs + 1 := by simp
-  generalize [r].length + succMapSize succs + 1 = fuel at hfuel h
-  generalize hpd : predsOf succs rpo = preds at h
-  -- The final marks are empty, so are those after any prefix.
-  have hfin : ∀ (P L : List String), P ++ L = rpo → ∀ u,
-      (P.foldl (rootStep succs preds fuel) (∅, ∅)).2.contains u = false := by
-    intro P L hPL u
-    cases hc : (P.foldl (rootStep succs preds fuel) (∅, ∅)).2.contains u
-    · rfl
-    · have hfact := h u
-      rw [← hPL, List.foldl_append, rootStep_persist succs preds fuel L _ u hc] at hfact
-      cases hfact
-  suffices hind : ∀ n z, OnC z → rpo.idxOf z = n → False from hind _ x ⟨hyx, .refl _⟩ rfl
-  intro n
-  induction n using Nat.strongRecOn with
-  | ind n ih =>
-  intro z hz hzn
-  obtain ⟨w, hw, hwz⟩ := hpred z hz
-  obtain ⟨P, rest, hrpo⟩ := List.append_of_mem (hkey z hz)
-  have hnd' := hrpo ▸ hnd
-  have hzP : z ∉ P := fun hp => (List.nodup_append.1 hnd').2.2 z hp z (by simp) rfl
-  have hzi : rpo.idxOf z = P.length := by rw [hrpo, List.idxOf_append]; simp [hzP]
-  by_cases hwP : w ∈ P
-  · refine ih (rpo.idxOf w) ?_ w hw rfl
-    rw [← hzn, hzi, hrpo, List.idxOf_append, ite_eq_left hwP]
-    exact List.idxOf_lt_length_of_mem hwP
-  · have hP := rootStep_fold succs preds fuel hfuel P (∅, ∅) [] (fun x => by simp) (by
-      simpa using (List.nodup_append.1 hnd').1) (fun u => hfin P (z :: rest) hrpo.symm u)
-    obtain ⟨-, hA⟩ := hP
-    have hz2 := hfin (P ++ [z]) rest (by simp [hrpo])
-    rw [List.foldl_append, List.foldl_cons, List.foldl_nil] at hz2
-    generalize P.foldl (rootStep succs preds fuel) (∅, ∅) = stP at hA hz2
-    have hzA : stP.1.contains z = false := by
-      cases hc : stP.1.contains z
-      · rfl
-      · exact absurd ((hA z).1 hc) (by simpa using hzP)
-    simp only [rootStep, hzA, Bool.false_eq_true, ↓reduceIte] at hz2
-    generalize hF : floodGo preds fuel (stP.1.insert z, [], [z]) = F at hz2
-    have hzc : z ∈ F.2.1 := by
-      obtain ⟨m, rfl⟩ : ∃ m, fuel = m + 1 := ⟨fuel - 1, by omega⟩
-      rw [← hF]
-      simp only [floodGo]
-      obtain ⟨X, hX⟩ := floodGo_comp preds m (
-        ((preds.getD z []).foldl pushStep (stP.1.insert z, [])).1,
-        [z], ((preds.getD z []).foldl pushStep (stP.1.insert z, [])).2)
-      rw [hX]; simp
-    by_cases hwz' : w = z
-    · subst hwz'
-      have hm := markStep_fold_mem succs F.2.1 F.2.1 stP.2 w hzc (by
-        simp only [Bool.or_eq_true]; exact .inr (List.elem_iff.2 hwz))
-      rw [hz2 w] at hm; cases hm
-    · have hwpre : w ∈ preds.getD z [] := by
-        rw [← hpd]
-        exact predsOf_mem succs rpo ∅ w z (.inl ⟨hkey w hw, hwz⟩)
-      have hwA : (stP.1.insert z).contains w = false := by
-        rw [Std.HashSet.contains_insert]
-        cases hc : stP.1.contains w
-        · simp [Ne.symm hwz']
-        · exact absurd ((hA w).1 hc) (by simpa using hwP)
-      rcases floodGo_root preds stP.1 z fuel hfuel with ⟨-, -, hall⟩ | hlen
-      · rw [hall w hwpre] at hwA; cases hwA
-      · rw [hF] at hlen
-        obtain ⟨u, hu⟩ : ∃ u, u ∈ F.2.1 := ⟨z, hzc⟩
-        have hm := markStep_fold_mem succs F.2.1 F.2.1 stP.2 u hu (by
-          generalize F.2.1 = c at hlen
-          rcases c with _ | ⟨a, _ | ⟨b, c⟩⟩ <;> simp at hlen ⊢)
-        rw [hz2 u] at hm; cases hm
+/-- Pushing the predecessors `ps`: the new work items are the unassigned ones, and they become
+assigned. -/
+theorem pushStep_foldl_spec : ∀ (ps work : List String) (assigned : Std.HashSet String),
+    ∃ new, (ps.foldl pushStep (assigned, work)).2 = new ++ work ∧ new.Nodup ∧
+      (∀ x, x ∈ new ↔ x ∈ ps ∧ assigned.contains x = false) ∧
+      ∀ x, (ps.foldl pushStep (assigned, work)).1.contains x = true ↔
+        assigned.contains x = true ∨ x ∈ ps := by
+  intro ps
+  induction ps with
+  | nil =>
+    intro work assigned
+    exact ⟨[], rfl, List.nodup_nil, by simp, fun x => by simp⟩
+  | cons p ps ih =>
+    intro work assigned
+    rw [pushStep_foldl_cons]
+    cases hp : assigned.contains p with
+    | true =>
+      simp only [↓reduceIte]
+      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih work assigned
+      refine ⟨new, e, hnd, fun x => ?_, fun x => ?_⟩
+      · rw [hnew, List.mem_cons]
+        constructor
+        · rintro ⟨h1, h2⟩; exact ⟨.inr h1, h2⟩
+        · rintro ⟨rfl | h1, h2⟩
+          · rw [hp] at h2; cases h2
+          · exact ⟨h1, h2⟩
+      · rw [hasg, List.mem_cons]
+        constructor
+        · rintro (h | h)
+          · exact .inl h
+          · exact .inr (.inr h)
+        · rintro (h | rfl | h)
+          · exact .inl h
+          · exact .inl hp
+          · exact .inr h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      obtain ⟨new, e, hnd, hnew, hasg⟩ := ih (p :: work) (assigned.insert p)
+      have hins : ∀ x, (assigned.insert p).contains x = true ↔
+          p = x ∨ assigned.contains x = true := by
+        intro x; rw [Std.HashSet.contains_insert]; simp
+      have hpn : p ∉ new := fun h => by
+        have := ((hnew p).mp h).2
+        rw [Std.HashSet.contains_insert] at this; simp at this
+      refine ⟨new ++ [p], by rw [e]; simp, ?_, fun x => ?_, fun x => ?_⟩
+      · refine List.nodup_append.mpr ⟨hnd, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩,
+          fun a ha b hb e => ?_⟩
+        rw [List.mem_singleton.mp hb] at e; exact hpn (e ▸ ha)
+      · rw [List.mem_append, hnew, List.mem_singleton, List.mem_cons]
+        have hx : (assigned.insert p).contains x = false ↔ p ≠ x ∧ assigned.contains x = false := by
+          rw [Std.HashSet.contains_insert]; simp
+        rw [hx]
+        constructor
+        · rintro (⟨h1, h2, h3⟩ | rfl)
+          · exact ⟨.inr h1, h3⟩
+          · exact ⟨.inl rfl, hp⟩
+        · rintro ⟨rfl | h1, h2⟩
+          · exact .inr rfl
+          · by_cases hpx : p = x
+            · subst hpx; exact .inr rfl
+            · exact .inl ⟨h1, hpx, h2⟩
+      · rw [hasg, hins, List.mem_cons]
+        constructor
+        · rintro ((rfl | h) | h)
+          · exact .inr (.inl rfl)
+          · exact .inl h
+          · exact .inr (.inr h)
+        · rintro (h | rfl | h)
+          · exact .inl (.inr h)
+          · exact .inl (.inl rfl)
+          · exact .inr h
 
 end
 end Imperative.CFG.Kosaraju

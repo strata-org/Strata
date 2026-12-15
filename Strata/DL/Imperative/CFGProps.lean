@@ -38,7 +38,8 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `predMap_complete'`: the predecessor map has every edge.
 * `succMap_getD_of_mem`, `succMap_contains_iff`: the same, by a block's membership and as an iff
   with `labels`; `predMap_iff`: with unique labels, `predMap` is the reverse of `succMap`.
-* `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it.
+* `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it;
+  `targets_mem`, its step: one block's insertions add its label to exactly its targets' lists.
 * `predMap_contains_of_mem`: every label of the graph is a key of the predecessor map.
 
 A loop over a list ends with its invariant when each step keeps the invariant and lowers a
@@ -851,7 +852,7 @@ private theorem first_getD : ∀ (L : List (String × BasicBlock String CmdT P))
 
 /-- Prepending `l` at each of the targets `ts` adds `l` to `v`'s list exactly when `v` is one of
 them. -/
-private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
+theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
     (m : Std.HashMap String (List String)),
     p ∈ (ts.foldl (fun m s => m.insert s (l :: m.getD s [])) m).getD v [] ↔
       p ∈ m.getD v [] ∨ (l = p ∧ v ∈ ts) := by
@@ -867,8 +868,8 @@ private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
       constructor
       · rintro ((rfl | h) | ⟨rfl, -⟩) <;> simp_all
       · rintro (h | ⟨rfl, -⟩) <;> simp_all
-    · have : (t == v) = false := by simpa using htv
-      simp only [this, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
+    · have hne : (t == v) = false := by simpa using htv
+      simp only [hne, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
       constructor
       · rintro (h | ⟨rfl, h⟩)
         · exact .inl h

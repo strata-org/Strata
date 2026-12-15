@@ -13,6 +13,7 @@ import all Strata.Transform.PassiveVCGenCoreProgram
 import all Strata.Languages.Core.Statement
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Imperative.CFGOrderProps
+import Strata.DL.Imperative.CFGCyclesProps
 import Strata.Transform.PassiveVC.SplitEdgesProps
 import all Strata.DL.Imperative.CFG
 import all Strata.DL.Imperative.MetaData
