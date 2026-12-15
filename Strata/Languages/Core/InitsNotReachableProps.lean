@@ -121,7 +121,7 @@ private theorem sum_map_le {A : List String} {f g : String → Nat} (h : ∀ u, 
     (A.map f).sum ≤ (A.map g).sum := by
   induction A with
   | nil => simp
-  | cons a A ih => simp only [List.map_cons, List.sum_cons]; have := h a; omega
+  | cons a A ih => simp only [List.map_cons, List.sum_cons]; have ha := h a; omega
 
 /-- A sum over a list grows strictly when one term of the list does. -/
 private theorem sum_map_lt {A : List String} {f g : String → Nat} (h : ∀ u, f u ≤ g u)
@@ -131,8 +131,8 @@ private theorem sum_map_lt {A : List String} {f g : String → Nat} (h : ∀ u, 
   | cons a A ih =>
     simp only [List.map_cons, List.sum_cons]
     rcases List.mem_cons.mp ht with rfl | ht
-    · have := sum_map_le (A := A) h; omega
-    · have := ih ht; have := h a; omega
+    · have hle := sum_map_le (A := A) h; omega
+    · have hsum := ih ht; have ha := h a; omega
 
 /-- One push of `s` to `t`, with `t` in `A`: it keeps `TagsOK`, extends the tags and the work
 list, covers `t` for `s`, puts each new tag on the work list, and doesn't raise the measure. -/
@@ -174,8 +174,9 @@ private theorem push_spec (A : List String) (s t : String) (st : SearchState) (h
       · left; exact hs'
     · unfold measure
       simp only [List.length_cons]
-      have : (A.map fun u => 2 - ((st.1.insert t (s :: st.1.getD t [])).getD u []).length).sum <
-          (A.map fun u => 2 - (st.1.getD u []).length).sum := by
+      have hsum :
+          (A.map fun u => 2 - ((st.1.insert t (s :: st.1.getD t [])).getD u []).length).sum <
+            (A.map fun u => 2 - (st.1.getD u []).length).sum := by
         apply sum_map_lt _ htA
         · simp only [gi, ↓reduceIte, List.length_cons]; omega
         · intro u; rw [gi]; split
@@ -262,7 +263,7 @@ private theorem two_targets_le (succs : Succs) :
   | cons kv L ih =>
     intro acc
     simp only [List.flatMap_cons, List.length_append, List.foldl_cons]
-    have := ih (acc + 1 + 2 * kv.2.length)
+    have hih := ih (acc + 1 + 2 * kv.2.length)
     omega
 
 /-- With no tags and no work, the measure is two per node of `A`. -/
@@ -273,7 +274,7 @@ private theorem measure_empty (A : List String) :
   | nil => simp
   | cons a A ih =>
     simp only [List.map_cons, List.sum_cons, List.length_cons] at ih ⊢
-    simp at ih ⊢
+    simp only [Std.HashMap.getD_empty, List.length_nil, Nat.sub_zero, Nat.add_zero] at ih ⊢
     omega
 
 /-- The work loop's invariant, for the declarers `srcs`: `TagsOK`; each declarer's successors are
@@ -314,7 +315,7 @@ private theorem round_step (succs : Succs) (srcs : List String) (n : Nat) (b : S
           · exact Or.inl (w _ h)
         · exact Or.inr fun t he => (h t he).mono g
       · exact Or.inl h
-    · have : measure (targets succs) (tags, rest) + 1 =
+    · have hm : measure (targets succs) (tags, rest) + 1 =
           measure (targets succs) (tags, (u, s) :: rest) := by
         unfold measure; simp only [List.length_cons]; omega
       omega
@@ -398,7 +399,7 @@ private theorem check_loop (tags : Tags) : ∀ l : List String,
     by_cases ha : ((tags.getD t []).any fun x => x != t) = true
     · have hf : forIn (t :: l) ((none, ()) : Option Bool × Unit) (check tags) =
           ((some false, ()) : Option Bool × Unit) := by
-        rw [List.forIn_cons]; simp [check, ha]; rfl
+        rw [List.forIn_cons]; simp only [check, ha, ↓reduceIte, pure_bind]; rfl
       rw [hf]
       exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
     · have hf : forIn (t :: l) ((none, ()) : Option Bool × Unit) (check tags) =
