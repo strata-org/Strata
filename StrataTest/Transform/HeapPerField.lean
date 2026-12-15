@@ -260,6 +260,178 @@ procedure guarded(h : Heap, enabled : bool) {
   unless (opsIn comparison).contains "chooseRef" do
     throw (IO.userError "footprint reflexivity erased the partial client call")
 
+-- In typed Core the same spelling `pick(h)` can denote different instances.
+-- A frame between writes of `tag<bool>(...)` and `tag<int>(...)` can fail
+-- even when both writes use the same field and address.
+#eval show IO Unit from do
+  let client ← textClient "instantiatedHeapCalls" "
+    const f : Field int;
+    function otherwise<a>() : a;
+    function pick<a>(h : Heap) : a { otherwise() }
+    function tag<a>(x : a) : int;
+    function score<a>(h : Heap, x : a) : int { tag(x) }
+    function addr(h : Heap) : Ref { Ref.null }
+    procedure probe(h : Heap) {
+      assert [frame]: Heap.onlyModifies(
+        Heap.write(h, addr(h), f, score(h, (have x:bool = pick(h) in x))),
+        Heap.write(h, addr(h), f, score(h, (have x:int = pick(h) in x))),
+        Locs.none());
+    };
+  "
+  let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
+  let typed ← IO.ofExcept ((Concrete.typeCheckProgram mono Lambda.FactoryG.default).mapError (·.message))
+  -- Reducing the identity bindings leaves their types on the two `pick` heads.
+  let (_, reduced) ← IO.ofExcept (phaseOn Strata.Core.passBetaReduce typed)
+  let (true, split) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel reduced)
+    | throw (IO.userError "expected the per-field phase to run")
+  let some proc := split.findProcByString? "probe" | throw (IO.userError "missing probe")
+  let [.cmd (.assert _ (.eq _ left right) _)] := Core.stmtsCmds proc.body.statements
+    | throw (IO.userError "the frame between distinct type instances was dropped")
+  let pickTypes (e : Core.Expression.Expr) : List Lambda.LMonoTy :=
+    Lambda.LExpr.Traversal.visitDFS .preorder (fun n => match n with
+      | .op _ id (some ty) => if id.name == "pick" then ty.destructArrow.getLast?.toList else []
+      | _ => []) e
+  unless ([pickTypes left, pickTypes right] : List (List Lambda.LMonoTy)).isPerm [[.bool], [.int]] do
+    throw (IO.userError "the two heap calls lost their original instantiations")
+
+-- A recursive equation at every result type can restrict the private residual map.
+-- A ground recursive declaration permits a split on the same heap client.
+#eval show IO Unit from do
+  let useHeap := "const f : Field int;
+procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
+  let cases := [
+    ("rec function force<a>(n : int) : a -> bool decreases n { fun x : a => if int.gt(n, 0) then (force(int.sub(n, 1)))(x) else true };", false),
+    ("rec function force(n : int) : bool decreases n { if int.gt(n, 0) then force(int.sub(n, 1)) else true };", true)]
+  for (fn, split) in cases do
+    let p ← textClient "recursiveResult" (fn ++ "\n" ++ useHeap)
+    let concrete ← IO.ofExcept ((Concrete.elaborate p).mapError (·.message))
+    let checked ← IO.ofExcept ((Core.typeCheck .quiet concrete).mapError (·.message))
+    let (_, reduced) ← IO.ofExcept (phaseOn Strata.Core.passBetaReduce checked)
+    let (changed, result) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel reduced)
+    unless changed == split && (split || result == reduced) do
+      throw (IO.userError "unexpected layout for a recursive definition")
+
+-- An already-typed program can annotate an operator at a type alias. The evaluator
+-- interprets `anyValue` at `Alias` and at `int` separately, so the lemma below can fail,
+-- but the split's output check would expand `Alias` and merge the two instances.
+-- The split keeps the concrete layout for that program, and splits it without the alias.
+#eval show IO Unit from do
+  let client ← textClient "aliasInstance" "
+    type Alias := int;
+    const f : Field int;
+    function anyValue<a>() : a;
+    function observe<a>(x : a) : bool;
+    lemma [Index]: true;
+    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+  let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
+  let checked ← IO.ofExcept
+    ((Concrete.typeCheckProgram mono Lambda.FactoryG.default).mapError (·.message))
+  let call (ty : Lambda.LMonoTy) : Core.Expression.Expr :=
+    .app default (.op default ⟨"observe", ()⟩ (some (ty.arrow .bool)))
+      (.op default ⟨"anyValue", ()⟩ (some ty))
+  let withLemma (e : Core.Expression.Expr) : Core.Program := { checked with
+    decls := checked.decls.map fun
+      | .lemma l md => .lemma { l with e } md
+      | d => d }
+  let aliased := withLemma (.eq default (call (.tcons "Alias" [])) (call .int))
+  let plain := withLemma (.eq default (call .int) (call .int))
+  unless Concrete.hasAliasOperatorInstance aliased && !Concrete.hasAliasOperatorInstance plain do
+    throw (IO.userError "the alias instance was not detected")
+  let (false, kept) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel aliased)
+    | throw (IO.userError "the split merged two operator instances")
+  unless kept == aliased do throw (IO.userError "the declined split changed the program")
+  let (true, _) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel plain)
+    | throw (IO.userError "expected the program without the alias instance to split")
+
+-- The lowering keeps the instantiated type of a call with heap arguments. Core's checker
+-- refuses an annotation that does not take the call's arguments, so the phase reports a
+-- type error; the lowering itself refuses it rather than drop the call's instance.
+#eval show IO Unit from do
+  let client ← textClient "callAnnotation" "
+    const f : Field int;
+    function addr(h : Heap) : Ref { Ref.null }
+    procedure probe(h : Heap) { assert [A]: Heap.read(h, addr(h), f) == 0; };"
+  let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
+  let checked ← IO.ofExcept
+    ((Concrete.typeCheckProgram mono Lambda.FactoryG.default).mapError (·.message))
+  let rec retype (e : Core.Expression.Expr) : Core.Expression.Expr := match e with
+    | .op m id (some _) => if id.name == "addr" then .op m id (some (.tcons "Ref" [])) else e
+    | .app m f a => .app m (retype f) (retype a)
+    | .eq m a b => .eq m (retype a) (retype b)
+    | e => e
+  let malformed (p : Core.Program) : Core.Program := { p with decls := p.decls.map fun
+    | .proc q md => .proc (q.mapExprs retype) md
+    | d => d }
+  let .error msg := phaseOn Strata.Core.passPerFieldModel (malformed checked)
+    | throw (IO.userError "the phase accepted a malformed call annotation")
+  unless msg.contains "Impossible to unify" do throw (IO.userError msg)
+  let some view ← IO.ofExcept (Concrete.clientView checked)
+    | throw (IO.userError "expected a client view")
+  let view := malformed view
+  let info := HeapInfo.ofDecls (.proc heapNewProc .empty :: view.decls)
+  match view.decls.mapM (PerField.lowerDecl info (PerField.layouts info)) with
+  | .error msg =>
+    unless msg.contains "annotated on a call to addr does not take its 1 arguments" do
+      throw (IO.userError msg)
+  | .ok _ => throw (IO.userError "the lowering dropped a malformed call annotation")
+
+-- Recovery can be called on a typed concrete AST independently of the surface frontend.
+-- A client axiom at a private API name must not acquire the API's admission exemption.
+#eval show IO Unit from do
+  let client ← textClient "recoveredNames" "
+    const f : Field int;
+    function force<a>(anchor : a) : bool {
+      forall u : Map Ref (Map FieldId a), v : Map Ref (Map FieldId a), key : FieldId ::
+        exists m : Map Ref bool :: forall r : Ref ::
+          mapConst<Ref>(true)[r] ==> (m[r] == (u[r][key] == v[r][key]))
+    }
+    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+  let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
+  let check (p : Core.Program) := (Concrete.typeCheckProgram p Lambda.FactoryG.default).mapError (·.message)
+  let checked ← IO.ofExcept (check mono)
+  let (true,split) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel checked)
+    | throw (IO.userError "expected the ordinary field and procedure to split")
+  unless (split.findProcByString? "probe").isSome do throw (IO.userError "missing split probe")
+  for name in [freshOpName, allocateOpName] do
+    let forged : Core.Program := { mono with decls := mono.decls.map fun
+      | .func f md => if f.name.name == "force" then
+          .func { f with name := ⟨name, ()⟩, body := none, axioms := f.body.toList } md
+        else .func f md
+      | d => d }
+    let candidate ← IO.ofExcept (check forged)
+    let .error msg := phaseOn Strata.Core.passPerFieldModel candidate
+      | throw (IO.userError s!"the split accepted a client axiom on {name}")
+    unless msg.contains s!"{name} collides with the hosted heap API" do throw (IO.userError msg)
+
+-- Like a polymorphic recursive equation, an axiom on a polymorphic client function holds at
+-- every type, the private residual type included. Admission refuses it (Rule 10 of
+-- `HeapWellFormed`), and recovery runs admission on the typed concrete AST, so the split
+-- refuses it too. The surface grammar cannot attach an axiom, so the test adds one.
+#eval show IO Unit from do
+  let client ← textClient "polymorphicAxiom" "
+    const f : Field int;
+    function enumerate<t>(x : t) : bool;
+    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+  let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
+  let withAxiom : Core.Program := { mono with decls := mono.decls.map fun
+    | .func fn md => if fn.name.name == "enumerate" then
+        let t := fn.inputs.values.head!
+        let x : Core.Expression.Expr := .read heapLoc fn.inputs.keys.head! (some t)
+        let only : Core.Expression.Expr := .quant heapLoc .all "y" (some t)
+          (Lambda.LExpr.noTrigger heapLoc) (.eq heapLoc (.bvar heapLoc 0) x)
+        .func { fn with axioms := [only] } md
+      else .func fn md
+    | d => d }
+  let check (p : Core.Program) :=
+    (Concrete.typeCheckProgram p Lambda.FactoryG.default).mapError (·.message)
+  let (true, _) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel (← IO.ofExcept (check mono)))
+    | throw (IO.userError "expected the client without the axiom to split")
+  let .error msg := phaseOn Strata.Core.passPerFieldModel (← IO.ofExcept (check withAxiom))
+    | throw (IO.userError "the split accepted an axiom on a polymorphic client function")
+  unless msg.contains "the axiom on enumerate ranges implicitly over footprint or polymorphic \
+      values" do
+    throw (IO.userError msg)
+
 -- A caller-supplied factory can still conflict with the new private accessor.
 #eval show IO Unit from do
   let p ← fixture "AllocationLaws"

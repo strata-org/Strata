@@ -417,6 +417,17 @@ def Ctx.rewriteTriggerTerm (c : Ctx) (t : Expr) : Expr :=
     | none => t
   | none => t
 
+/-- Translate the instantiated type on a client function call. A heap formal
+    expands to the same component types as in `lowerFunc`. Ordinary formals
+    retain their instantiation, including when the result is itself a function. -/
+private def Ctx.splitCallType (c : Ctx) (formals : List LMonoTy) (ty : LMonoTy) :
+    Option LMonoTy := do
+  let (domains, result) := ty.splitArrows formals.length
+  guard (domains.length == formals.length)
+  let inputs := (formals.zip domains).flatMap fun (formal, actual) =>
+    if isHeapTy formal then c.comps.map (·.ty) else [actual]
+  return result.mkArrow' inputs
+
 /-- Rewrite one node whose children are rewritten. A heap expression is left as it is: the
     operation or call that consumes it rewrites it. -/
 def Ctx.rewriteNode (c : Ctx) (e : Expr) : Except String Expr := do
@@ -447,8 +458,17 @@ def Ctx.rewriteNode (c : Ctx) (e : Expr) : Except String Expr := do
   | none =>
     match c.info.heapCall? e with
     | some (fn, args) =>
-      pure (mkCall fn (← args.flatMapM fun (a, t) => do
-        if isHeapTy t then return c.comps.map (c.compVal (← c.heap a)) else return [a]))
+      -- A checked annotation always takes the call's arguments. One that does not would
+      -- lose the call's instance if it were dropped, so refuse it.
+      let ty ← match (getLFuncCall e).1 with
+        | .op _ _ (some ty) => match c.splitCallType (args.map Prod.snd) ty with
+          | some split => pure (some split)
+          | none => throw s!"per-field lowering: the type {ty} annotated on a call to {fn} \
+              does not take its {args.length} arguments"
+        | _ => pure none
+      let actuals ← args.flatMapM fun (a, t) => do
+        if isHeapTy t then return c.comps.map (c.compVal (← c.heap a)) else return [a]
+      pure (LExpr.mkApp heapLoc (.op heapLoc ⟨fn, ()⟩ ty) actuals)
     | none => match getLFuncCall e with
       | (.op m id _ty, [t, g]) =>
         -- Rebuilt only when the trigger term changes: a declaration both models keep must

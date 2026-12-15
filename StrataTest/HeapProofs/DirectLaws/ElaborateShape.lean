@@ -14,13 +14,17 @@ import all Strata.Languages.Core.ConcreteHeapSupport
 
 /-! # Direct heap laws: the declaration shape of a hosted elaboration
 
-The laws' layer-2 subject is the runtime factory of the checked program, and the
-checked program is `Core.typeCheck` of `Concrete.elaborate`'s output. This module
-pins the declaration-list shape of that output on the hosted path: the generated
-head (`supportDeclsBeforeHeap`), the client's hoisted schema types, the storage
-block, the filtered after-heap support functions, and the client tail — together
-with the two facts `elaborate` establishes on the way out: the output passed
+The laws' layer-2 subject is the runtime factory of the checked program. This module
+pins the declaration-list shape of `Concrete.elaborate`'s output on the hosted path:
+the generated head (`supportDeclsBeforeHeap`), the client's hoisted schema types, the
+storage block, the filtered after-heap support functions, and the client tail —
+together with the two facts `elaborate` establishes on the way out: the output passed
 `outputNameConflict?`, and no client declaration bears a reserved API name.
+
+`elaborate` assembles from the client as written. The frontend and the verifier use
+`Concrete.elaborateForPipeline`, which applies the same `assemble` to the client that
+the public checker returns and then type checks the result. The shape is stated here
+for `elaborate` only.
 
 `assemble` and `fieldsBlock` are private to the elaborator's module. Their
 unfolding lemmas are generated below by reflexivity against the environment's
@@ -85,8 +89,8 @@ theorem elaborate_hosted_shape (p q : Program) (moreFns : Lambda.Factory CoreLPa
   simp only [reduceIte, bind, Except.bind] at helab
   rw [ite_eq_right (by decide)] at helab
   split at helab
-  next d n => simp [throw, throwThe, MonadExceptOf.throw] at helab
-  next x hne =>
+  next e he => contradiction
+  next x names =>
   have hfind : List.findSome?
       (fun d => Option.map (fun x => (d, x))
         (List.find? (declaredNames apiDecls).contains (declaredNames [d]))) p.decls = none := by
@@ -94,7 +98,11 @@ theorem elaborate_hosted_shape (p q : Program) (moreFns : Lambda.Factory CoreLPa
         (fun d => Option.map (fun x => (d, x))
           (List.find? (declaredNames apiDecls).contains (declaredNames [d]))) p.decls with
     | none => rfl
-    | some dn => exact (hne dn.1 dn.2 hfs).elim
+    | some dn =>
+      rcases dn with ⟨d, n⟩
+      unfold checkClientNames at names
+      simp only [hfs, throw, throwThe, MonadExceptOf.throw] at names
+      contradiction
   split at helab
   next e heqcheck => exact absurd helab (by simp)
   next u heqcheck =>

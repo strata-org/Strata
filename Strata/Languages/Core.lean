@@ -132,7 +132,7 @@ def Core.defaultFactory : Lambda.Factory Core.CoreLParams := Core.Factory
 
 private def elaborateSource (options : Core.VerifyOptions) (program : Core.Program)
     (moreFns : Lambda.Factory Core.CoreLParams) : Except Message Core.Program :=
-  if options.heapApi then Core.Heap.Concrete.elaborate program moreFns
+  if options.heapApi then Core.Heap.Concrete.assembleForPipeline program moreFns
   else pure program
 
 /--
@@ -444,9 +444,9 @@ def Core.passFunctionInlining : Core.PipelinePhase :=
 def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
   Core.withDirectCexLink _root_.Core.unrollBoundedQuantifiersPipelinePhase
 
-/-- Optional layout that splits the concrete source heap into separately threaded
-    typed field maps. Select it before `typeCheck` while the source definitions and
-    client calls still have their canonical form. -/
+/-- Optional layout that splits the checked concrete source heap into separately
+    threaded field maps. Select it before transformations that rewrite the generated
+    definitions or the client calls that its source view recovers. -/
 def Core.passPerFieldModel : Core.PipelinePhase :=
   Core.Heap.Concrete.perFieldModelPhase
 
@@ -878,6 +878,7 @@ def Core.verifyProgram
     (fileMap : Option Lean.FileMap := none)
     (solver : Option Core.CoreSMTSolver := none)
     (mkSession : Option Core.IncrementalSolve.SessionFactory := none)
+    (heapPreparation : Core.HeapPreparation program moreFns := .needed)
     : EIO String Core.VCResults := do
   -- `--vcgen` dispatch: `Core.corePipelinePhases` returns the phases of the
   -- chosen generator, and all generators reach the same back end.
@@ -922,7 +923,8 @@ def Core.verifyProgram
       (_root_.Core.verify program tempDir options moreFns externalPhases
         (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
         (solver := solver) (mkDischarge := mkDischarge) (mkSession := mkSession)
-        (pipelineCtx := pipelineCtx) (fileMap := fileMap))
+        (pipelineCtx := pipelineCtx) (fileMap := fileMap)
+        (heapPreparation := heapPreparation))
   let ioAction := match options.vcDirectory with
     | .some vcDir => IO.FS.createDirAll vcDir *> runVerification vcDir
     | .none => IO.FS.withTempDir runVerification
@@ -948,19 +950,30 @@ def Core.verify
     : IO Core.VCResults := do
   -- Run the translation within a pure phase so that we can capture the timing
   -- properly, and unwrap the error outside of it.
+  let translate (_ : Unit) :
+      Except String (Σ p, Core.HeapPreparation p moreFns) × List Message :=
+    match h : strataProgramToCoreWithWarnings env ictx options.heapApi moreFns options with
+    | (.error msg, warnings) => (.error msg, warnings)
+    | (.ok p, warnings) =>
+      if enabled : options.heapApi then
+        have checked : (strataProgramToCoreWithWarnings env ictx true moreFns options).1 = .ok p :=
+          enabled ▸ congrArg Prod.fst h
+        (.ok ⟨p, .prepared (Core.translateSourceWithWarnings_heapPrepared
+          (Except.mapError_ok_h' checked))⟩, warnings)
+      else (.ok ⟨p, .needed⟩, warnings)
   let (translated, warnings) ← show BaseIO _ from match pipelineCtx with
-    | some pctx => pctx.withPhasePure "ddmToCore" fun _ =>
-        strataProgramToCoreWithWarnings env ictx options.heapApi moreFns options
-    | none => pure (strataProgramToCoreWithWarnings env ictx options.heapApi moreFns options)
+    | some pctx => pctx.withPhasePure "ddmToCore" translate
+    | none => pure (translate ())
   -- A heap source is migrated at translation (`--migrate-decl-order`); its warnings are
   -- reported as `Core.verifyPipeline` reports those of the migration it runs itself.
   Core.reportMigrationWarnings pipelineCtx (some ictx.fileMap) warnings
-  let program ← match translated with
+  let ⟨program, prepared⟩ ← match translated with
     | .ok p => pure p
     | .error msg => throw (IO.userError msg)
   -- The caller-supplied `pipeline` (when present) assumes nothing at entry: a
   -- command line cannot prove entry facts, so this path is always empty-indexed.
   Core.verifyProgram program options moreFns
+    (heapPreparation := prepared)
     (externalPhases := externalPhases)
     (pipeline := pipeline)
     (mkDischarge := mkDischarge)

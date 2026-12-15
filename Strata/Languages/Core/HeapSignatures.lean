@@ -13,8 +13,8 @@ import Strata.DL.Lambda.LExprTraversal
 The Core grammar parses the heap vocabulary natively (`DDMTransform/Grammar.lean`),
 like `Map` and `Set`. These are the matching Core declarations: the operator heads
 the DDM translation emits, and the typing environment the admission check reads.
-The concrete source elaboration (`Heap.Concrete.elaborate`) installs per-program
-definitions for every public name declared here. -/
+The concrete source elaboration (`Heap.Concrete.elaborateForPipeline`) installs
+per-program definitions for every public name declared here. -/
 
 namespace Core
 public section

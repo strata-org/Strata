@@ -11,9 +11,9 @@ public import Strata.Transform.HeapLowering
 public import Strata.Transform.HeapLowering.Hosted
 import Strata.Transform.CFGLoopElim
 
-/-! Source elaboration of the opt-in Core heap API. The declaration list returned here
-    enters the verifier pipeline as the source program; the pipeline's own type check
-    annotates it before any phase or semantics consumes type information. -/
+/-! Source elaboration of the opt-in Core heap API. Admission checks the public client.
+    Pipeline preparation checks the concrete program after assembly, when both the
+    generated definitions and the rewritten client declarations are in scope. -/
 
 namespace Core.Heap.Concrete
 public section
@@ -109,15 +109,25 @@ def typeCheckProgram (p : Program) (moreFns : Lambda.Factory CoreLParams) :
   (Core.typeCheck .quiet p (moreFns := moreFns)).mapError fun err =>
     { err with message := s!"❌ Type checking error.\n{err.message}" }
 
-private def checkClient (client : Program) (moreFns : Lambda.Factory CoreLParams) :
-    Except Strata.Message Unit := do
+/-- Authenticate all names introduced by the client, including constructors and recursive
+    block members. The concrete program also carries generated names outside the client. -/
+private def checkClientNames (p : Program) : Except Strata.Message Unit := do
+  let reserved := declaredNames apiDecls
+  if let some (d, n) := p.decls.findSome? fun d =>
+      ((declaredNames [d]).find? reserved.contains).map (d, ·) then
+    throw (d.metadata.toDiagnosticF f!"heap source: {n} collides with the hosted heap API")
+
+private def checkClientTyping (client : Program) (moreFns : Lambda.Factory CoreLParams) :
+    Except Strata.Message Program := do
   let surface ← typeCheckProgram { decls := publicApiDecls ++ client.decls } moreFns
   unless surface.decls.length == publicApiDecls.length + client.decls.length do
     throw (Strata.Message.fromString
       "heap source: internal: type checking changed the number of declarations")
-  let errors := concreteClientErrors { decls := surface.decls.drop publicApiDecls.length }
+  let checked : Program := { decls := surface.decls.drop publicApiDecls.length }
+  let errors := concreteClientErrors checked
   if let (md, _) :: _ := errors then
     throw (md.toDiagnosticF ("\n".intercalate (errors.map Prod.snd)))
+  return checked
 
 /-- Admit the surface language using the public signatures only. In particular the
     checker cannot supply a heap law as a premise to an entry in the resulting Core program.
@@ -126,24 +136,25 @@ private def checkClient (client : Program) (moreFns : Lambda.Factory CoreLParams
     Verifying without the flag lets the program own the names, within what the
     grammar admits — the spellings remain grammar tokens, so declarations quote
     them (`|Ref.null|`) and calls keep the API arities. A program that never mentions
-    the vocabulary passes through unchanged. -/
+    the vocabulary passes through unchanged.
+
+    The result assembles storage from the client as written and is not type checked.
+    The frontend and the verifier use `elaborateForPipeline`, which assembles from the
+    checked client and checks the result. -/
 def elaborate (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Strata.Message Program := do
   if isConcreteProgram p then return p
-  -- Check every name a declaration introduces, datatype constructors and the
-  -- members of a recursive block included — not just the head name.
-  let reserved := declaredNames apiDecls
-  if let some (d, n) := p.decls.findSome? fun d =>
-      ((declaredNames [d]).find? reserved.contains).map (d, ·) then
-    throw (d.metadata.toDiagnosticF f!"heap source: {n} collides with the hosted heap API")
+  checkClientNames p
   unless Hosting.hostedDetect p do return p
-  checkClient p moreFns
+  let _ ← checkClientTyping p moreFns
   assemble p
 
 /-- Recover public field syntax for the optional representation pass. Authenticate both
-    generated segments and their original lexical positions before removing declarations. -/
-def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
-    Except String (Option Program) := do
+    generated segments and their original lexical positions before removing declarations.
+    Return the recovered client and the public checker's annotated form of it. -/
+private def recoverCheckedClient (p : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
+    Except String (Option (Program × Program)) := do
   if !isConcreteProgram p then return none
   let info := HeapInfo.ofDecls p.decls
   let pre := supportDeclsBeforeHeap info
@@ -162,11 +173,77 @@ def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Fac
     unless startsWithDecls (ds.drop cut) (checked.decls.drop schemaDecls.length) do throw failMsg
   let own := ds.take cut ++ ds.drop (cut + block.length)
   let client : Program := { decls := own.map (mapDeclExprs (restoreFieldAccess info.fields)) }
-  (checkClient client moreFns).mapError toString
+  (checkClientNames client).mapError toString
+  let checked ← (checkClientTyping client moreFns).mapError toString
   let rebuilt ← (assemble client).mapError toString
   -- In particular an intervening change to client scope cannot relocate a type or a body.
   unless (rebuilt.decls.map (·.name)) == (p.decls.map (·.name)) do throw failMsg
-  return some client
+  return some (client, checked)
+
+/-- The client that `recoverCheckedClient` recovers, as written. -/
+private def recoverClient (p : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
+    Except String (Option Program) :=
+  return (← recoverCheckedClient p moreFns).map Prod.fst
+
+/-- A raw concrete heap can hoist a field's written type aliases ahead of storage.
+    Checking expands those aliases, so recover their authenticated positions first. -/
+private def hasHoistedAlias (p : Program) : Bool :=
+  let schema := (p.decls.drop (supportDeclsBeforeHeap (HeapInfo.ofDecls p.decls)).length).takeWhile
+    (fun d => d.name.name != restTyName)
+  schema.any (fun | .type (.syn _) _ => true | _ => false)
+
+/-- Install storage for the admitted, annotated client. Entry points that run their
+    own concrete type checker can use this step directly. -/
+def assembleForPipeline (p : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
+    Except Strata.Message Program := do
+  if isConcreteProgram p then
+    if hasHoistedAlias p then
+      -- A raw heap whose client cannot be recovered is refused here: checking it as written
+      -- would expand the hoisted aliases without their authenticated positions.
+      if let some (_, checked) ←
+          (recoverCheckedClient p moreFns).mapError Strata.Message.fromString then
+        return ← assemble checked
+    return p
+  checkClientNames p
+  unless Hosting.hostedDetect p do return p
+  assemble (← checkClientTyping p moreFns)
+
+/-- Assemble from the public checker's client declarations, so storage and client use
+    the same field types. Check the result once the generated operations are in scope. -/
+def elaborateForPipeline (p : Program)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
+    Except Strata.Message Program := do
+  let mono ← assembleForPipeline p moreFns
+  if isConcreteProgram mono then typeCheckProgram mono moreFns else pure mono
+
+/-- A polymorphic recursive equation holds at every type, including the split layout's
+    private residual value type. It can therefore constrain the residual maps even when
+    no client expression calls the function. Keep the concrete layout for these programs. -/
+def hasPolymorphicRecursion (p : Program) : Bool :=
+  p.decls.any fun d => match d with
+    | .recFuncBlock fs _ => fs.any fun f => !f.typeArgs.isEmpty
+    | _ => false
+
+/-- The evaluator indexes an operator interpretation by its annotated type. Output
+    type checking expands aliases, which can merge two distinct indices of an
+    already-typed input. Ordinary frontend output already uses the expanded types. -/
+def hasAliasOperatorInstance (p : Program) : Bool :=
+  let aliases := p.decls.filterMap fun d => match d with
+    | .type (.syn s) _ => some s.name
+    | _ => none
+  let mentionsAlias (e : Expr) : Bool := LExpr.Traversal.anySubterm (fun node => match node with
+    | .op _ _ (some t) => t.mentionsTyCon aliases
+    | _ => false) e
+  !aliases.isEmpty && !p.allExprs (!mentionsAlias ·)
+
+/-- Offer an authenticated client when splitting preserves the types used by its
+    recursive equations and existing operator interpretations. -/
+def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
+    Except String (Option Program) := do
+  let view ← recoverClient p moreFns
+  return if hasPolymorphicRecursion p || hasAliasOperatorInstance p then none else view
 
 /-- In the prescribed allocator, a call's full transition from `old h` to `(h,r)`
     is exactly its two postconditions. Keep this check tied to the generated code:

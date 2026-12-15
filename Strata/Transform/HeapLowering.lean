@@ -10,8 +10,8 @@ public import Strata.Languages.Core.PipelinePhase
 
 /-! # Shared helpers for the heap layouts
 
-`Heap.Concrete.elaborate` (`HeapLowering/ConcreteSource.lean`) installs the heap API
-definitionally in the source; the optional per-field split
+`Heap.Concrete.elaborateForPipeline` (`HeapLowering/ConcreteSource.lean`) installs the
+heap API definitionally in the source and checks the result; the optional per-field split
 (`HeapLowering/ConcretePerField.lean`) is the only representation-changing pass.
 This file holds the helpers they share: assembling generated declarations
 (`defineFunc`, `withGenerated`, `dropForwardRefs`), name hygiene on the emitted

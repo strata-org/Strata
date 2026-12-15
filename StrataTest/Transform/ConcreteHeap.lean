@@ -100,9 +100,7 @@ private def requireConcreteSource (p : Program) (entry : String)
     throw (IO.userError "The source program must declare a concrete Heap datatype.")
   if p.decls.any (· matches .ax ..) || (p.decls.flatMap Decl.functions).any (!·.axioms.isEmpty) then
     throw (IO.userError "Heap elaboration inserted axioms into the source program.")
-  -- The pipeline's ordinary type check supplies the annotations the semantics reads;
-  -- the generated bodies must carry their denotational types after it.
-  let p ← IO.ofExcept ((typeCheckProgram p FactoryG.default).mapError toString)
+  -- Inspect exactly what the frontend hands to the pipeline, including generated bodies.
   let factory := p.factoryBeforeProcedure entry
   for n in [Op.onlyModifies.name, Op.allocated.name, "Locs.mem"] ++
       fields.flatMap (fun f => [readName f, writeName f]) do
@@ -183,17 +181,28 @@ procedure stale(inout h : Heap, o : Ref) {
     | throw (IO.userError "missing staleRead")
   unless r.isFailure do throw (IO.userError s!"staleRead: {r.formatOutcome}")
 
--- The reader preserves a field's declared alias, while Core annotates the generated
--- accessor with its expanded type. Both layouts must agree about that same accessor.
+-- The public checker expands field aliases before storage is assembled. Direct callers
+-- may also supply a raw concrete heap that hoisted the aliases ahead of storage.
 #eval show IO Unit from do
-  let source ← readSource "
+  let client := "
     type Id (T : Type) := T;
     type Amount := Id int;
     const balance : Field Amount;
     procedure deposit(inout h : Heap, r : Ref) {
       h := Heap.write(h,r,balance,7);
       assert [balanceAfter]: Heap.read(h,r,balance) == 7;
-    };" true
+    };"
+  let source ← readSource client true
+  let surface ← readSource client false
+  let checked ← IO.ofExcept ((Strata.Core.typeCheck {VerifyOptions.quiet with heapApi := true} surface).mapError (·.message))
+  let raw ← IO.ofExcept ((elaborate surface).mapError (·.message))
+  let prepared ← IO.ofExcept ((elaborateForPipeline raw).mapError (·.message))
+  for p in [source, checked, prepared] do
+    let state := { Transform.CoreTransformState.emp with factory := Core.Factory }
+    match (Strata.Core.passPerFieldModel.transform p).run.run state with
+    | (.ok (true, _), _) => pure ()
+    | (.error msg, _) => throw (IO.userError msg.message)
+    | _ => throw (IO.userError "The aliased field did not split.")
   for layout in StrataTest.CounterFixtures.layouts do
     let rs ← StrataTest.CounterFixtures.verifyLayout source layout
       { VerifyOptions.quiet with solver := "z3" }
@@ -207,6 +216,55 @@ procedure stale(inout h : Heap, o : Ref) {
     | _ => d
   if (clientView { decls := altered }).isOk then
     throw (IO.userError "The optional split accepted a changed definition for an aliased field.")
+  -- Pipeline preparation refuses a raw heap with hoisted aliases whose client it cannot
+  -- recover, and does not go on with the program as written.
+  let alteredRaw := raw.decls.map fun d => match d with
+    | .func f md => if f.name.name == readName field then
+        .func { f with body := some (.const heapLoc (.intConst 0)) } md else d
+    | _ => d
+  if alteredRaw == raw.decls then throw (IO.userError "The raw heap was not altered.")
+  if (elaborateForPipeline { decls := alteredRaw }).isOk then
+    throw (IO.userError "Pipeline preparation accepted a raw aliased heap it could not recover.")
+
+/-! Entry facts must hold of the program the pipeline runs. Without `.prepared` evidence the
+verifier prepares a heap program again, and refuses entry facts when that changes it. -/
+
+private def entryFactsClient : IO Program := StrataTest.CounterFixtures.textClient "entryFacts" "
+  const f : Field int;
+  procedure probe(inout h : Heap, r : Ref) {
+    h := Heap.write(h, r, f, 1);
+    assert [A]: Heap.read(h, r, f) == 1;
+  };"
+
+/-- Verify `p` under `--heap-api` with the entry fact `noCFGBodies`, and print each result or
+    the refusal. -/
+private def verifyWithEntryFacts (p : Program)
+    (preparation : HeapPreparation p FactoryG.default := .needed) : IO Unit := do
+  if h : p.allStructured then
+    match ← (Strata.Core.verifyProgram p { VerifyOptions.quiet with heapApi := true }
+        (entryFacts := factSet![.noCFGBodies])
+        (entryFactsHold := fun f hf => by cases f <;> first | exact h | exact absurd hf (by decide))
+        (heapPreparation := preparation)).toBaseIO with
+    | .ok rs => for r in rs do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+    | .error e => IO.println e
+  else throw (IO.userError "expected structured bodies")
+
+-- Raw `elaborate` output is not type checked, so preparing it again changes it: the verifier
+-- refuses the run before any solver call.
+/-- info: Pass `Heap.Concrete.elaborateForPipeline` output with `.prepared` evidence when supplying pipeline entry facts about a heap program. -/
+#guard_msgs in
+#eval show IO Unit from do
+  let client ← entryFactsClient
+  verifyWithEntryFacts (← IO.ofExcept ((elaborate client).mapError (·.message)))
+
+-- The same facts about `elaborateForPipeline` output, with the evidence, are accepted.
+/-- info: A: ✅ pass -/
+#guard_msgs in
+#eval show IO Unit from do
+  let client ← entryFactsClient
+  match h : elaborateForPipeline client with
+  | .ok prepared => verifyWithEntryFacts prepared (.prepared ⟨client, h⟩)
+  | .error e => throw (IO.userError e.message)
 
 -- A verifier inspecting every procedure need only handle the allocator when it is called.
 #eval show IO Unit from do

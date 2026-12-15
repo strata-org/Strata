@@ -741,10 +741,10 @@ def heapApiAxiomaticVerifyOptions (opts : Core.VerifyOptions) : Core.VerifyOptio
     { opts with solverOptions := opts.solverOptions.push ("finite-model-find", "true") }
   else opts
 
-/-- The type check of a program over Core's heap API: after the API's elaboration
-(`Core.Heap.Concrete.elaborate`), which admits the program and installs the API's definitions. -/
+/-- Check the public heap client, install its concrete definitions, and return
+the Core checker's annotated program. -/
 def typeCheckHeapApi (prog : Core.Program) : Except String Core.Program := do
-  let p ← (Core.Heap.Concrete.elaborate prog).mapError (·.message)
+  let p ← (Core.Heap.Concrete.assembleForPipeline prog).mapError (·.message)
   (Core.typeCheck .quiet p).mapError toString
 
 /-- A program over Core's heap API, printed with the API's functions known to the printer. -/

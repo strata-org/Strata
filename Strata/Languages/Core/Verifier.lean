@@ -10002,6 +10002,15 @@ def VCResults.decideUndefinedRecursive (options : VerifyOptions) (program oblPro
         | none => if !pre.recDefsDecided second then undecided := undecided + 1
   return results
 
+/-- Whether `program` still needs heap preparation, or is already the result of
+    `Heap.Concrete.elaborateForPipeline` with the factory `moreFns`, so that
+    `verifyPipeline` skips that step. The evidence is about `program` as passed in:
+    under `options.splitFuncBlocks` or `options.migrateDeclOrder` the pipeline splits or
+    migrates it first and still skips. -/
+inductive HeapPreparation (program : Program) (moreFns : Lambda.Factory CoreLParams) where
+  | needed
+  | prepared (result : ∃ source, Heap.Concrete.elaborateForPipeline source moreFns = .ok program)
+
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
 `solver` when given, else on the back end `solverOf` builds from the options the run
@@ -10019,12 +10028,15 @@ drives all profiling output. Callers that want profiling should supply a context
 `showsProfiling`; `options.profile` only decides the `outputMode` of the
 context created internally when `pipelineCtx` is `none`.
 
-Trust note, under `options.heapApi`: a `program` that already carries the private
-`$__heap.MkHeap` constructor is taken as an elaborated heap source and passes
-through unchecked (`isConcreteProgram` short-circuits `elaborate`, admission
-rules included). The file boundary refuses such input outright (`translateSource`):
-only a direct API caller may supply it, and is trusted to pass either a surface
-program or genuine elaboration output.
+Under `options.heapApi`, the pipeline receives the checked concrete heap. A direct
+API caller that supplies the private `$__heap.MkHeap` constructor is trusted to
+supply genuine elaboration output. This skips surface admission and still checks
+the concrete declarations. The file boundary refuses that constructor.
+Entry facts must hold of the program the pipeline runs: with entry facts, pass
+`Heap.Concrete.elaborateForPipeline` output with `.prepared` evidence, as `Core.verify` does.
+Under `.needed` the program is prepared again, and the call is refused when that changes its
+declarations, so raw `Heap.Concrete.elaborate` output of a heap client, which is not type
+checked, is refused.
 
 Under `options.splitFuncBlocks` (`--split-func-blocks`) the recursive function blocks of the
 program are first split (`Program.splitFuncBlocks`), which is refused if that changes the program
@@ -10046,6 +10058,7 @@ def verifyPipeline (program : Program)
     (pipelineCtx : Option PipelineContext := none)
     (solverOf : Option (VerifyOptions → CoreSMTSolver) := none)
     (fileMap : Option Lean.FileMap := none)
+    (heapPreparation : HeapPreparation program moreFns := .needed)
     : EIO Message VCResults := do
   let pctx ← match pipelineCtx with
     | some ctx => pure ctx
@@ -10070,13 +10083,15 @@ def verifyPipeline (program : Program)
     else pure program
   -- Direct callers may supply the same surface program a frontend would elaborate.
   -- A pipeline assuming facts about its input must already hold them on the concrete AST.
-  let program ← if options.heapApi then do
-    let concrete ← EIO.ofExcept (Heap.Concrete.elaborate program moreFns)
+  let program ← match options.heapApi, heapPreparation with
+  | true, .needed => do
+    let concrete ← EIO.ofExcept (Heap.Concrete.elaborateForPipeline program moreFns)
     if !(Strata.Pipeline.factsOf entryFacts).isEmpty && concrete.decls != program.decls then
       throw (Message.fromString
-        "Elaborate the heap source before supplying pipeline entry facts about it.")
+        "Pass `Heap.Concrete.elaborateForPipeline` output with `.prepared` evidence when \
+          supplying pipeline entry facts about a heap program.")
     pure concrete
-    else pure program
+  | _, _ => pure program
   -- `entryFactsHold` is the caller's proof that `entryFacts` holds of `program`.
   -- It carries the soundness obligation for an assumed-facts pipeline and has no
   -- runtime role, so it is not referenced below.
@@ -10872,7 +10887,8 @@ def Core.translateSourceWithWarnings (p : StrataDDM.Program) (ictx : InputContex
       let split := program.splitFuncBlocksIf options
       let (migrated, warnings) :=
         if options.migrateDeclOrder then split.blockForwardCalls else (split, [])
-      (program, (Core.Heap.Concrete.elaborate migrated moreFns).mapError Sum.inr, warnings)
+      (program, (Core.Heap.Concrete.elaborateForPipeline migrated moreFns).mapError Sum.inr,
+        warnings)
 
 /-- `Core.translateSourceWithWarnings`, printing each migration warning
     (`migrationWarningLine`). -/
@@ -10882,6 +10898,19 @@ def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi 
   let (program, result, warnings) := Core.translateSourceWithWarnings p ictx heapApi moreFns options
   warnings.foldl (fun r w => dbg_trace Core.migrationWarningLine ictx.fileMap w; r)
     (program, result)
+
+/-- The heap-enabled translation can only return a program prepared with the
+    same external factory. -/
+theorem Core.translateSourceWithWarnings_heapPrepared {input : StrataDDM.Program}
+    {ctx : InputContext} {extra} {options : Core.VerifyOptions} {p : Core.Program}
+    (h : (Core.translateSourceWithWarnings input ctx true extra options).2.1 = .ok p) :
+    ∃ raw, Core.Heap.Concrete.elaborateForPipeline raw extra = .ok p := by
+  unfold Core.translateSourceWithWarnings at h
+  generalize TransM.run ctx (translateProgram input) (heapApi := true) = parsed at h
+  obtain ⟨raw, errors⟩ := parsed
+  dsimp only at h
+  repeat' first | split at h | contradiction
+  all_goals exact ⟨_, Except.mapError_ok_h' h⟩
 
 /-- Translate a generic Strata program to Core, collecting translation errors as
     strings. With `heapApi` the opt-in heap is also elaborated to ordinary Core

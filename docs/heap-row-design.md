@@ -40,9 +40,10 @@ quantifier instantiation.
 Each field keeps its own type, so the shape of the `Heap` datatype depends on which fields
 the program declares. The definitions are therefore generated per program, after the
 declarations are seen, rather than shipped as a fixed prelude. The generation step is
-`Heap.Concrete.elaborate` (`Strata/Transform/HeapLowering/ConcreteSource.lean`). It also
-runs the admission rules: the program may observe the heap only through the API, which
-keeps verdicts independent of the representation.
+`Heap.Concrete.elaborateForPipeline` (`Strata/Transform/HeapLowering/ConcreteSource.lean`).
+It first runs the admission rules: the program may observe the heap only through the API,
+which keeps verdicts independent of the representation. It then installs the definitions
+for the checked client and type checks the result.
 
 ## The per-field layout
 

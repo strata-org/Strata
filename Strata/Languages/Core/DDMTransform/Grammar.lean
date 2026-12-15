@@ -97,8 +97,8 @@ type Map (dom : Type, range : Type);
 type Sequence (elem : Type);
 type Set (elem : Type);
 // The heap API's types (--heap-api). The vocabulary has no meaning of its own:
-// `Heap.Concrete.elaborate` installs the concrete definitions for the program's
-// declared fields.
+// `Heap.Concrete.elaborateForPipeline` installs the concrete definitions for the
+// program's declared fields.
 type Heap;
 type Tag;
 type Ref;

@@ -2188,6 +2188,7 @@ def verify (program : Program)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (mkSession : Option IncrementalSolve.SessionFactory := none)
     (fileMap : Option Lean.FileMap := none)
+    (heapPreparation : HeapPreparation program moreFns := .needed)
     : EIO Strata.Pipeline.Message VCResults := do
   let options := if options.vcDirectory.isSome then { options with incremental := false }
     else options
@@ -2204,6 +2205,7 @@ def verify (program : Program)
     (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
     (solver := solver) (mkDischarge := mkDischarge) (pipelineCtx := pipelineCtx)
     (solverOf := solverOf) (fileMap := fileMap)
+    (heapPreparation := heapPreparation)
 
 end -- public section
 
