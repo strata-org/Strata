@@ -24,6 +24,35 @@ inductive Stats where
 
 #derive_prefixed_toString Stats "FilterProcedures"
 
+/-- The names of the recursive functions of `prog` that the declarations a filter keeps reach:
+    those the procedures `keepProc` keeps and the lemmas `keepLemma` keeps, any axiom or any
+    `distinct` declaration mention, the functions named in `extra`, and those that the body,
+    axioms, preconditions or measure of a function they reach mention, transitively. -/
+@[expose] def reachedRecFunctions (prog : Program)
+    (keepProc : Procedure → Imperative.MetaData Expression → Bool)
+    (keepLemma : String → Imperative.MetaData Expression → Bool)
+    (extra : List String := []) : Std.HashSet String :=
+  let mentioned := extra ++ prog.decls.flatMap fun
+    | .proc p md =>
+      if keepProc p md then procCollect extractFunctionCallsFromExpr (fun _ => []) p else []
+    | .lemma l md => if keepLemma l.name md then extractFunctionCallsFromExpr l.e else []
+    | .ax a _ => extractFunctionCallsFromExpr a.e
+    | .distinct _ es _ => es.flatMap extractFunctionCallsFromExpr
+    | _ => []
+  -- Every expression of a function counts, its measure and preconditions included: the
+  -- function's termination checks mention the one and assume the others.
+  let usesOf (f : Function) := (CoreIdent.toPretty f.name, f.exprs.flatMap extractFunctionCallsFromExpr)
+  let fcg := buildCallGraph <| prog.decls.flatMap fun
+    | .func f _ => [usesOf f]
+    | .recFuncBlock fs _ => fs.map usesOf
+    | _ => []
+  let mentioned := (Std.HashSet.ofList mentioned).toList
+  let reached := Std.HashSet.ofList (mentioned ++ fcg.getAllCalleesClosure mentioned)
+  Std.HashSet.ofList <| prog.decls.flatMap fun
+    | .recFuncBlock fs _ =>
+      (fs.filter fun f => reached.contains (CoreIdent.toPretty f.name)).map (·.name.name)
+    | _ => []
+
 /--
 Filter program to keep only target procedures, applying the specified transform
 to them and pruning away all other procedures.
@@ -38,10 +67,15 @@ marked as generated (`Procedure.isMarkedWFProc`) under a name `Procedure.isWFPro
 recognizes. Another procedure listed there is kept only when it is needed anyway.
 A lemma marked as a termination refusal (`Imperative.MetaData.isTerminationRefusal`) is
 always kept, so that a recursive function that fails its termination check is still refused.
+So is every termination check (`Imperative.MetaData.terminationObligation?`) of a recursive
+function that the kept declarations reach (`reachedRecFunctions`). A program is verified against all of its
+axioms, and a recursive function's definitional axioms are consistent only when it terminates,
+so a run whose goals can see those axioms keeps the checks that would flag them.
 Any other lemma, such as one the user wrote, is kept only when `keepUnlistedLemmas` is
 true. Selective verification therefore checks only the requested procedures and
-functions and their lemmas: its second pass, which sets `keepUnlistedLemmas` to false,
-drops every other lemma.
+functions, their lemmas, the termination refusals and the termination checks of the recursive
+functions they reach: its second pass, which sets `keepUnlistedLemmas` to false, drops every
+other lemma.
 -/
 def run (prog : Program) (targetProcs : List String)
     (keepUnlistedLemmas : Bool := true) :
@@ -75,11 +109,18 @@ def run (prog : Program) (targetProcs : List String)
     | .func f _ => funcLemmas f
     | .recFuncBlock fs _ => fs.flatMap funcLemmas
     | _ => []
+  let keepLemma (name : String) (md : Imperative.MetaData Expression) :=
+    keptLemmas.contains name || md.isTerminationRefusal ||
+      (keepUnlistedLemmas && !procLemmas.contains name)
+  let reachedRecFns := reachedRecFunctions prog keepProc keepLemma
+  let checksReachedTermination (md : Imperative.MetaData Expression) :=
+    match md.terminationObligation? with
+    | some (f, _, _) => reachedRecFns.contains f
+    | none => false
   let prunedDecls := prog.decls.filter (fun decl =>
     match decl with
     | .proc p md => keepProc p md
-    | .lemma l md => keptLemmas.contains l.name || md.isTerminationRefusal ||
-        (keepUnlistedLemmas && !procLemmas.contains l.name)
+    | .lemma l md => keepLemma l.name md || checksReachedTermination md
     | _ => true) -- Keep all other declarations
   let numProcsAfter := prunedDecls.countP (fun | .proc _ _ => true | _ => false)
   incrementStat s!"{Stats.visitedProcedures}" numProcsBefore

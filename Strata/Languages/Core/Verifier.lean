@@ -4902,7 +4902,9 @@ def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
     their contracts have been inlined; it names the requested procedures and
     drops the lemmas no declaration lists. The well-formedness and termination lemmas of a
     requested procedure or function survive because it lists them in its
-    `lemmas`; those of other functions are pruned.
+    `lemmas`. So do the termination lemmas of every recursive function the kept declarations
+    reach (`FilterProcedures.reachedRecFunctions`), whose definitional axioms the kept goals can
+    use; the well-formedness lemmas of other functions are pruned.
 
     A single filter would suffice if the first pass kept each callee as its
     contract alone, with the body removed: `CallElim` would consume those

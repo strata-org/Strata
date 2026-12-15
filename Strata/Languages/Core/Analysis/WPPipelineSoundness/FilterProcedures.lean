@@ -95,10 +95,10 @@ open Core Imperative
     | _ => []
   isNeeded q || (listedByNeeded.contains q.header.name.name && Procedure.isMarkedWFProc md)
 
-/-- Whether the filter keeps the lemma named `name` with metadata `md`: a kept procedure or a
-    target function lists it, it is marked as a termination refusal, or unlisted lemmas are kept
-    and no procedure lists it. -/
-@[expose] def filterKeepLemma (cg : CallGraph) (prog : Program) (targetProcs : List String)
+/-- Whether the filter keeps the lemma named `name` with metadata `md` as a goal of its own: a
+    kept procedure or a target function lists it, it is marked as a termination refusal, or
+    unlisted lemmas are kept and no procedure lists it. -/
+@[expose] def filterKeepGoalLemma (cg : CallGraph) (prog : Program) (targetProcs : List String)
     (keepUnlistedLemmas : Bool) (name : String) (md : Imperative.MetaData Expression) : Bool :=
   let procLemmas := prog.decls.flatMap fun | .proc p _ => p.header.lemmas | _ => []
   let funcLemmas (f : Function) := if targetProcs.contains f.name.name then f.lemmas else []
@@ -109,6 +109,18 @@ open Core Imperative
     | _ => []
   keptLemmas.contains name || md.isTerminationRefusal ||
     (keepUnlistedLemmas && !procLemmas.contains name)
+
+/-- Whether the filter keeps the lemma named `name` with metadata `md`: as a goal of its own
+    (`filterKeepGoalLemma`), or as a termination check of a recursive function the kept
+    declarations reach (`FilterProcedures.reachedRecFunctions`). -/
+@[expose] def filterKeepLemma (cg : CallGraph) (prog : Program) (targetProcs : List String)
+    (keepUnlistedLemmas : Bool) (name : String) (md : Imperative.MetaData Expression) : Bool :=
+  let reachedRecFns := FilterProcedures.reachedRecFunctions prog
+    (filterKeepProc cg prog targetProcs) (filterKeepGoalLemma cg prog targetProcs keepUnlistedLemmas)
+  filterKeepGoalLemma cg prog targetProcs keepUnlistedLemmas name md ||
+    match md.terminationObligation? with
+    | some (f, _, _) => reachedRecFns.contains f
+    | none => false
 
 /-- **The declarations a filter run keeps**: procedures and lemmas as decided above, every
     other declaration. -/

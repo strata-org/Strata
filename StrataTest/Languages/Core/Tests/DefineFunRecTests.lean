@@ -276,7 +276,17 @@ spec { requires listLen(xs) == 0; requires xss == LCons(Nil(), LNil()); }
       recursiveFnsAsDefineFunRec := true, proceduresToVerify := some ["P"] }
   "onlyOuter"
 
+-- A run of only some procedures keeps the termination checks of the recursive functions they
+-- reach, so each run below checks them too.
 /-- info:
+Obligation: listLen_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: sumLens_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: onlyOuter
 Property: assert
 Result: ✅ pass-/
@@ -287,6 +297,14 @@ Result: ✅ pass-/
                   proceduresToVerify := some ["P"] })
 
 /-- info:
+Obligation: listLen_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: sumLens_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: both
 Property: assert
 Result: ✅ pass-/
@@ -323,6 +341,14 @@ spec { requires n == Succ(Succ(Zero())); }
 #end
 
 /-- info:
+Obligation: isEven_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: isOdd_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: twoEven
 Property: assert
 Result: 🚨 SMT Encoding Error! recursiveFnsAsDefineFunRec: 'isOdd' and 'isEven' are mutually recursive; define-funs-rec is not supported yet.-/

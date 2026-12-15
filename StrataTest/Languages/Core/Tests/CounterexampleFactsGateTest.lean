@@ -299,11 +299,11 @@ Core.VCGenMode.wp: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_te
 #guard_msgs in
 #eval gated usedFib
 
--- The same program verifying only `P` (`--procedures P`): the run does not prove `fib`'s
--- termination, and the query of `t` includes `fib`, so `t` is not confirmed.
+-- The same program verifying only `P` (`--procedures P`): `P` reaches `fib`, so the run keeps
+-- `fib`'s termination checks, proves them, and confirms `t`.
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
-Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+info: Core.VCGenMode.symbolic: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_terminates_2 ✅ pass, fib_terminates_3 ✅ pass, t ❌ fail]
+Core.VCGenMode.wp: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_terminates_2 ✅ pass, fib_terminates_3 ✅ pass, t ❌ fail]
 -/
 #guard_msgs in
 #eval gated usedFib { Core.VerifyOptions.quiet with proceduresToVerify := some ["P"] }

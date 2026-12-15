@@ -360,6 +360,358 @@ info: [all] safeDiv_body_calls_Int.SafeDiv_0, two_pos, p_post_p_ensures_1_calls_
 #guard_msgs in
 #eval verdicts (tc lemmaPgm) { proceduresToVerify := some ["q"] }
 
+/-! Verifying some procedures keeps the termination lemmas of the recursive functions they reach,
+as the SMT pipeline's filter does: `P` reaches `g` through `f`'s measure, and nothing `P` reaches
+mentions `unused`, so verifying `P` keeps the termination lemmas of `f` and `g` only. -/
+
+def termReachPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function g (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(g(MyNat..pred(n)), 1)
+};
+rec function f (n : MyNat) : int
+  decreases g(n)
+{
+  if MyNat..isZero(n) then 0 else f(MyNat..pred(n))
+};
+rec function unused (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else unused(MyNat..pred(n))
+};
+procedure P()
+{
+  assert [p]: f(Zero()) == 0;
+};
+#end
+
+/-- Print the lemma goals `obligationGoals` gives verifying `P` in `p`, sorted, and whether they
+are the lemmas of the SMT pipeline (`lemmaLabels`). -/
+def printParity (name : String) (p : Core.Program) : IO Unit := do
+  let (lean, smt) ← lemmaLabels p (some ["P"])
+  let sort (ls : List String) := ls.toArray.qsort (· < ·) |>.toList
+  IO.println s!"{name} [P] {", ".intercalate (sort lean)}; same as the SMT pipeline: \
+    {sort lean == sort smt}"
+
+/-! `P` reaches `g` only through the contract of its callee `R`, which call elimination inlines
+into `P` before the SMT pipeline's second filter, so verifying `P` keeps `g_terminates_0`. `R`'s
+own callee `S` has a contract that mentions `k`, which call elimination inlines only into `R`, so
+`k_terminates_0` is not kept. -/
+
+def calleeContractPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function g (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(g(MyNat..pred(n)), 1)
+};
+rec function k (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else k(MyNat..pred(n))
+};
+procedure S(out s : int)
+spec { ensures [spos]: int.ge(s, k(Zero())); }
+{
+  s := 0;
+};
+procedure R(out r : int)
+spec { ensures [rpos]: int.ge(r, g(Zero())); }
+{
+  call S(out r);
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+/-- info: calleeContract [P] g_terminates_0; same as the SMT pipeline: true -/
+#guard_msgs in
+#eval printParity "calleeContract" (tc calleeContractPgm)
+
+/-! `P` reaches `h` only through the precondition of `safe`, which its callee `R`'s contract
+applies: the SMT pipeline eliminates `R`'s call before preconditions, so `safe`'s precondition is
+checked in `P`, and verifying `P` keeps `h_terminates_0`. -/
+
+def calleeContractPrecondPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+function safe(n : MyNat) : int
+  requires int.ge(h(n), 0);
+{ 0 }
+procedure R(out r : int)
+spec { ensures [rpos]: int.ge(r, safe(Zero())); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+/-- info: calleeContractPrecond [P] h_terminates_0; same as the SMT pipeline: true -/
+#guard_msgs in
+#eval printParity "calleeContractPrecond" (tc calleeContractPrecondPgm)
+
+/-! The SMT pipeline checks in `P` only the preconditions of the functions an inlined callee
+contract applies directly, and it reaches a function through an axiom only by what the axiom
+applies after precondition elimination. In each program below, `h` is reached only beyond that,
+so verifying `P` keeps no lemma on either side: through a function `safe2` whose body
+applies `safe` (`throughBody`), through a precondition of a precondition (`nestedPre`), and
+through an axiom over a function with a precondition (`axiomOverPre`). -/
+
+def throughBodyPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+function safe(n : MyNat) : int
+  requires int.ge(h(n), 0);
+{ 0 }
+function safe2(n : MyNat) : int
+{ safe(n) }
+procedure R(out r : int)
+spec { ensures [rpos]: int.ge(r, safe2(Zero())); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+def nestedPrePgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+function inner(n : MyNat) : int
+  requires int.ge(h(n), 0);
+{ 0 }
+function safe(n : MyNat) : int
+  requires int.ge(inner(n), 0);
+{ 0 }
+procedure R(out r : int)
+spec { requires [rq]: int.ge(safe(Zero()), 0); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+def axiomOverPrePgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+function f(n : MyNat) : int
+  requires int.ge(h(n), 0);
+{ 0 }
+axiom [ax]: f(Zero()) == 0;
+procedure P(z : int)
+{
+  assert [a]: int.le(z, z);
+};
+#end
+
+/-- A callee's free precondition is assumed at the call, not checked, so the SMT pipeline checks
+no precondition of the functions it applies: `freeReq` keeps no termination lemma. The assumption
+still applies its functions in `P`, so in `freeReqDirect`, whose free precondition applies `h`
+itself, `h_terminates_0` is kept, and in `freeReqRec`, whose free precondition applies the
+recursive `k`, whose precondition applies `h`, both termination lemmas are kept. -/
+def freeReqPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+function safe(n : MyNat) : int
+  requires int.ge(h(n), 0);
+{ 0 }
+procedure R(out r : int)
+spec { free requires [fr]: int.ge(safe(Zero()), 0); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+def freeReqDirectPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+procedure R(out r : int)
+spec { free requires [fr]: int.ge(h(Zero()), 0); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+def freeReqRecPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function h (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(h(MyNat..pred(n)), 1)
+};
+rec function k (@[cases] n : MyNat) : int
+  requires int.ge(h(n), 0);
+{
+  if MyNat..isZero(n) then 0 else k(MyNat..pred(n))
+};
+procedure R(out r : int)
+spec { free requires [fr]: int.ge(k(Zero()), 0); }
+{
+  r := 0;
+};
+procedure P(out x : int)
+{
+  call R(out x);
+};
+#end
+
+/--
+info: throughBody [P] ; same as the SMT pipeline: true
+nestedPre [P] ; same as the SMT pipeline: true
+axiomOverPre [P] ; same as the SMT pipeline: true
+freeReq [P] ; same as the SMT pipeline: true
+freeReqDirect [P] h_terminates_0; same as the SMT pipeline: true
+freeReqRec [P] h_terminates_0, k_terminates_0; same as the SMT pipeline: true
+-/
+#guard_msgs in
+#eval do
+  for (name, p) in [("throughBody", tc throughBodyPgm), ("nestedPre", tc nestedPrePgm),
+      ("axiomOverPre", tc axiomOverPrePgm), ("freeReq", tc freeReqPgm),
+      ("freeReqDirect", tc freeReqDirectPgm), ("freeReqRec", tc freeReqRecPgm)] do
+    printParity name p
+
+/--
+info: [all] f_body_calls_MyNat..pred_0, f_terminates_0, f_terminates_1, g_body_calls_MyNat..pred_0, g_terminates_0, unused_body_calls_MyNat..pred_0, unused_terminates_0; same as the SMT pipeline: true
+[P] f_terminates_0, f_terminates_1, g_terminates_0; same as the SMT pipeline: true
+-/
+#guard_msgs in
+#eval do
+  for procs in [none, some ["P"]] do
+    let (lean, smt) ← lemmaLabels (tc termReachPgm) procs
+    let sort (ls : List String) := ls.toArray.qsort (· < ·) |>.toList
+    IO.println s!"{procs.getD ["all"]} {", ".intercalate (sort lean)}; same as the SMT pipeline: \
+      {sort lean == sort smt}"
+
+/-! The termination checks a run keeps cover every recursive function whose definitions the SMT
+back end may emit for it: for each recursive function that `Program.liveExprs` of the program
+the default pipeline produces before loop elimination applies, every termination lemma the
+unfiltered run has for it is in the run. A change to what the back end reads, such as a new
+source of axioms, that `FilterProcedures.reachedRecFunctions` does not follow fails here. `Q`
+reaches `h` only through the axiom `ax_h`. -/
+
+def axiomReachPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then int.add(h(xs), 1) else 0
+};
+axiom [ax_h]: int.ge(h(Nil()), 0);
+procedure Q(z : int)
+{
+  assert [q]: int.le(z, z);
+};
+#end
+
+/-- `g` appears only in the precondition of the non-recursive `f`, which `h` calls: precondition
+elimination turns it into a lemma of `h`, which a run of `P` does not check. -/
+def preconditionReachPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function g (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(g(MyNat..pred(n)), 1)
+};
+function f(x : int) : int
+  requires g(Zero()) == 0;
+{ x }
+function h(x : int) : int
+{ f(x) }
+procedure P(x : int)
+{
+  assert [p]: h(x) == x;
+};
+#end
+
+/-- The termination lemmas of the recursive functions `Program.liveExprs` reaches in the program
+the default pipeline produces for `p` verifying `procs`, before loop elimination, that this
+program lacks, though the unfiltered run has them. -/
+def missingLiveTermination (p : Core.Program) (procs : List String) : IO (List String) := do
+  let run (procs : Option (List String)) : IO Core.Program := do
+    let options := { Core.VerifyOptions.quiet with proceduresToVerify := procs }
+    let phases := (Core.transformPipelinePhases options).takeWhile
+      (·.phase.name != Core.loopElimPipelinePhase.phase.name)
+    let (q, _) ← (Core.runTransforms p phases
+      { Core.Transform.CoreTransformState.emp with factory := Core.Factory }).toIO
+      (fun e => IO.userError e.message)
+    return q
+  let termLemmas (q : Core.Program) := q.decls.filterMap fun
+    | .lemma l md => md.terminationObligation?.map (·.1, l.name)
+    | _ => none
+  let full ← run none
+  let filtered ← run (some procs)
+  let live : Std.HashSet String :=
+    filtered.liveExprs.foldl (fun s e => s.union (Core.Expression.opNames e)) {}
+  let kept := (termLemmas filtered).map (·.2)
+  return (termLemmas full).filterMap fun (f, n) =>
+    if live.contains f && !kept.contains n then some n else none
+
+/--
+info: termReachPgm [P]: []
+axiomReachPgm [Q]: []
+calleeContractPgm [P]: []
+preconditionReachPgm [P]: []
+-/
+#guard_msgs in
+#eval do
+  for (name, p, procs) in [("termReachPgm", tc termReachPgm, ["P"]),
+      ("axiomReachPgm", tc axiomReachPgm, ["Q"]), ("calleeContractPgm", tc calleeContractPgm, ["P"]),
+      ("preconditionReachPgm", tc preconditionReachPgm, ["P"])] do
+    IO.println s!"{name} {procs}: {← missingLiveTermination p procs}"
+
 /-! Verifying some procedures, `termCheck` and `precondElim` run after the procedure filter, as in
 the SMT pipeline, so a generated lemma is named as the SMT pipeline names it. The procedure
 `q_post_q_ensures_1_calls_safeDiv_0` takes the name `precondElim` gives the well-formedness lemma

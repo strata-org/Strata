@@ -700,7 +700,8 @@ on the program its first `filterProcedures` keeps (the procedures `ps` and their
 the SMT pipeline verifying `ps` (`Core.transformPipelinePhases`), so that the names they
 generate are the same; the lemmas are those that pipeline keeps (its last `filterProcedures`,
 after `callElim`): the lemmas that a procedure or a function named in `ps` lists in its
-`lemmas`. When the filter, `termCheck` or `precondElim` fails, or `smtNames` does, one undecided
+`lemmas`, the termination refusals, and the termination lemmas of the recursive functions the
+kept declarations reach. When the filter, `termCheck` or `precondElim` fails, or `smtNames` does, one undecided
 goal reports the failure, so that its obligations are not silently missing. The names are
 `names`, which `obligationGoals` computes (`smtNames`). -/
 def obligationGoalsWith (p : Core.Program) (procs? : Option (List String))
@@ -787,8 +788,46 @@ def obligationGoalsWith (p : Core.Program) (procs? : Option (List String))
       | .func f _ => listed n ps f.name.name f.lemmas
       | .recFuncBlock fs _ => fs.any fun f => listed n ps f.name.name f.lemmas
       | _ => false
+    -- It also keeps the termination lemmas of the recursive functions the kept declarations
+    -- reach (`FilterProcedures.reachedRecFunctions`). `pre` still has its calls, which the SMT
+    -- pipeline eliminates before its second filter by inlining the contract of each callee into
+    -- its caller, so the functions the contracts of the procedures `ps` call directly mention
+    -- are reached too; the callees' bodies, and their own callees, are not. The SMT pipeline
+    -- eliminates preconditions after calls, so in the caller it also checks the preconditions of
+    -- the functions an inlined contract applies directly, but for those in a free precondition,
+    -- which call elimination assumes without checking, and not the preconditions they lead to. Those
+    -- preconditions are read from `filtered`, before precondition elimination removes them, and
+    -- everything is walked in `pre`, as the SMT pipeline's filter walks its program.
+    let reachedRecFns := procs?.map fun ps =>
+      let isTarget (q : Core.Procedure) := ps.contains q.header.name.name
+      let directCallees := filtered.decls.flatMap fun
+        | .proc q _ => if isTarget q then q.calledProcedureNames else []
+        | _ => []
+      let contractsOf (checked : Bool) := filtered.decls.flatMap fun
+        | .proc q _ =>
+          if directCallees.contains q.header.name.name then
+            ((q.spec.preconditions.values.filter (!checked || ·.attr != .Free)) ++
+              q.spec.postconditions.values).flatMap (extractFunctionCallsFromExpr ·.expr)
+          else []
+        | _ => []
+      let calleeContracts := contractsOf false
+      let checkedContracts := contractsOf true
+      let preconditionsOf (f : Core.Function) :=
+        if checkedContracts.contains (CoreIdent.toPretty f.name) then
+          f.preconditions.flatMap (extractFunctionCallsFromExpr ·.expr)
+        else []
+      let directPreconditions := filtered.decls.flatMap fun
+        | .func f _ => preconditionsOf f
+        | .recFuncBlock fs _ => fs.flatMap preconditionsOf
+        | _ => []
+      FilterProcedures.reachedRecFunctions pre (fun q _ => isTarget q) kept
+        (calleeContracts ++ directPreconditions)
+    let keptOrReached (n : String) (md : Imperative.MetaData Expression) :=
+      kept n md || match reachedRecFns, md.terminationObligation? with
+        | some fs, some (f, _, _) => fs.contains f
+        | _, _ => false
     let lemmas := pre.decls.filterMap fun
-      | .lemma l md => if !kept l.name md then none else some (undecided "" l.name l.e md .assert
+      | .lemma l md => if !keptOrReached l.name md then none else some (undecided "" l.name l.e md .assert
           (if termNames.contains l.name then "the Lean verification modes do not prove termination"
           else "the Lean verification modes do not prove lemmas"))
       | _ => none
