@@ -5,18 +5,18 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsCall
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitSim
-import all Strata.Languages.Cortex.HeapExplicitNew
-import all Strata.Languages.Cortex.HeapExplicitCallsProc
-import all Strata.Languages.Cortex.HeapExplicitCallsStep
-import all Strata.Languages.Cortex.HeapExplicitCallsEvents
-import all Strata.Languages.Cortex.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEvents
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
 
 /-! # The entry of a call in the output
 

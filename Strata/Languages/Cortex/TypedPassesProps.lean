@@ -10,7 +10,7 @@ public import Strata.Languages.Cortex.Pipeline
 import all Strata.Languages.Cortex.AST
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.Semantics
-import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.Pipeline
 import all Strata.Languages.Cortex.TrivialPassesCorrect

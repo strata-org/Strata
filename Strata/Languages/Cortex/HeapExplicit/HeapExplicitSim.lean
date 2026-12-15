@@ -5,12 +5,12 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitProps
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.DL.Lambda.IntBoolFactory
 
 /-! # The lowered local commands simulate the input's

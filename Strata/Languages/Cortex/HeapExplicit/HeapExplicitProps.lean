@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 public import Strata.Languages.Cortex.LangDefProps
 public import Strata.DL.Imperative.Logic.TraceRelations
 public import Strata.Languages.Cortex.SafeRefsProps
@@ -13,7 +13,7 @@ public import Strata.Languages.Cortex.SemanticsProps
 import all Strata.Languages.Cortex.Module
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Cortex.Semantics
-import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory

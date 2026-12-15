@@ -14,7 +14,7 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.InoutArgsSim
 import all Strata.Languages.Cortex.CopyAssignedInputsProps
-import Strata.Languages.Cortex.HeapExplicitCallsRel
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # The runs of a frame of the input of `LowerDispatch` simulated by the output's

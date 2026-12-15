@@ -6,8 +6,8 @@
 module
 
 import all Strata.Languages.Cortex.SafeRefsProps
-import Strata.Languages.Cortex.HeapExplicitCorrect
-import all Strata.Languages.Cortex.HeapExplicit
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCorrect
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Imperative.CmdSemanticsProps

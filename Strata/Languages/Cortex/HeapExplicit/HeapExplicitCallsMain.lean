@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsRun
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRun
 import Strata.Languages.Cortex.HeapProps
 import Strata.Util.ListUtilsProps
 import all Init.Data.String.TakeDrop
@@ -15,24 +15,24 @@ import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.LangDefProps
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitSim
-import all Strata.Languages.Cortex.HeapExplicitNew
-import all Strata.Languages.Cortex.HeapExplicitCallsProc
-import all Strata.Languages.Cortex.HeapExplicitCallsRel
-import all Strata.Languages.Cortex.HeapExplicitCallsStep
-import all Strata.Languages.Cortex.HeapExplicitCallsEvents
-import all Strata.Languages.Cortex.HeapExplicitCallsCall
-import all Strata.Languages.Cortex.HeapExplicitCallsEntry
-import all Strata.Languages.Cortex.HeapExplicitCallsCallSim
-import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
-import all Strata.Languages.Cortex.HeapExplicitCallsCmd
-import all Strata.Languages.Cortex.HeapExplicitCallsFrame
-import all Strata.Languages.Cortex.HeapExplicitCallsSteps
-import all Strata.Languages.Cortex.HeapExplicitCallsBody
-import all Strata.Languages.Cortex.HeapExplicitCallsFrameOK
-import all Strata.Languages.Cortex.HeapExplicitCallsRun
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEvents
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCallSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCmd
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrame
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsSteps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsBody
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRun
 
 /-! # The entry frame of the simulation
 

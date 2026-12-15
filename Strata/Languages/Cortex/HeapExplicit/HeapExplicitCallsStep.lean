@@ -5,15 +5,15 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsRel
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitSim
-import all Strata.Languages.Cortex.HeapExplicitNew
-import all Strata.Languages.Cortex.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
 
 /-! # Steps of the input simulated by the output's within a block
 

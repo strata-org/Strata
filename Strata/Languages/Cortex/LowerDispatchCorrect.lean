@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.LowerDispatchRun
-public import Strata.Languages.Cortex.HeapExplicitProps
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 public import Strata.Transform.Specification
 import all Strata.Languages.Cortex.LowerDispatch
 import all Strata.Languages.Cortex.LowerDispatchProps
@@ -17,7 +17,7 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.InoutArgsSim
 import all Strata.Languages.Cortex.TrivialPassesCorrect
-import Strata.Languages.Cortex.HeapExplicitCallsInitWF
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsInitWF
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # Correctness of `LowerDispatch`

@@ -15,13 +15,13 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.SafeRefsProps
-import all Strata.Languages.Cortex.HeapExplicit
-import Strata.Languages.Cortex.HeapExplicitSim
-import Strata.Languages.Cortex.HeapExplicitCallsCallSim
-import Strata.Languages.Cortex.HeapExplicitCallsSteps
-import Strata.Languages.Cortex.HeapExplicitCallsMain
-import Strata.Languages.Cortex.HeapExplicitCallsBody
-import Strata.Languages.Cortex.HeapExplicitCallsInitWF
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCallSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsSteps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsBody
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsInitWF
 public import Strata.Languages.Cortex.TrivialPassesCorrect
 import all Strata.Languages.Cortex.PruneUnreachableCorrect
 import Strata.Languages.Cortex.CopyAssignedInputsProps

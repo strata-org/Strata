@@ -8,7 +8,7 @@ module
 public import Strata.Languages.Cortex.TypeCheckRelProps
 import all Strata.Languages.Cortex.TypeCheckRel
 import all Strata.Languages.Cortex.Semantics
-import Strata.Languages.Cortex.HeapExplicitCallsSteps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsSteps
 import Strata.Languages.Cortex.SemanticsProps
 
 /-! # The runs of the input of the type checker simulated by the output's

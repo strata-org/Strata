@@ -19,7 +19,7 @@ import all Strata.Languages.Cortex.LowerDynamicProps
 import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
-import Strata.Languages.Cortex.HeapExplicitProps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 
 /-! # The Cortex relation under a signature renaming
 

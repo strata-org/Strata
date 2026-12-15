@@ -5,20 +5,20 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsCmd
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCmd
 public import Strata.Languages.Cortex.ProgTyped
 import all Strata.Languages.Cortex.ProgTyped
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitCallsStep
-import all Strata.Languages.Cortex.HeapExplicitCallsCall
-import all Strata.Languages.Cortex.HeapExplicitCallsEntry
-import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
-import all Strata.Languages.Cortex.HeapExplicitCallsFrameOK
-import Strata.Languages.Cortex.HeapExplicitCallsMain
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # Every variable of a Cortex run holds a value of its declared type

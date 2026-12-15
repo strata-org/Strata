@@ -5,7 +5,7 @@
 -/
 module
 
-meta import Strata.Languages.Cortex.HeapExplicit
+meta import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 meta import Strata.Languages.Cortex.ExposeRef
 meta import Strata.Languages.Cortex.LowerCompositesRef
 meta import Strata.Languages.Cortex.ToCore

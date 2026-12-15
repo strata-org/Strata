@@ -5,14 +5,14 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitSim
-public import Strata.Languages.Cortex.HeapExplicitNew
-public import Strata.Languages.Cortex.HeapExplicitCallsInitWF
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsInitWF
 import all Strata.Languages.Cortex.Semantics
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitCallsMain
-import all Strata.Languages.Cortex.HeapExplicitCallsInitWF
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsInitWF
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # The runs of the output simulate the input's

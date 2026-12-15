@@ -10,7 +10,7 @@ public import Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.CopyAssignedInputs
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.Module
-import Strata.Languages.Cortex.HeapExplicitSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Util.ExceptProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst

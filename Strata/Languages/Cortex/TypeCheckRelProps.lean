@@ -11,10 +11,10 @@ import all Strata.Languages.Cortex.TypeCheckRel
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
-import all Strata.Languages.Cortex.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
 import Strata.Languages.Cortex.CopyAssignedInputsProps
 import Strata.Languages.Cortex.LowerDynamicProps
-import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalResolve
 
 /-! # Properties of the relations between the input and the output of the type checker

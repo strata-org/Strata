@@ -21,9 +21,9 @@ import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicit
-import Strata.Languages.Cortex.HeapExplicitCorrect
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCorrect
 
 /-! # A lawful heap model with arrays, and the array commands on it
 

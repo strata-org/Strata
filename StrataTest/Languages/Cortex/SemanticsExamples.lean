@@ -6,7 +6,7 @@
 module
 
 import Strata.Languages.Cortex.SafeRefsProps
-import Strata.Languages.Cortex.HeapExplicitProps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.DL.Lambda.LTy
 import all Strata.DL.Lambda.Identifiers
 import all Strata.Languages.Cortex.Module

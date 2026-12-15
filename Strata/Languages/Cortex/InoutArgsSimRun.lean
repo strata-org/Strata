@@ -14,11 +14,11 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.SafeRefsProps
-import Strata.Languages.Cortex.HeapExplicitSim
-import Strata.Languages.Cortex.HeapExplicitCallsCallSim
-import Strata.Languages.Cortex.HeapExplicitCallsSteps
-import Strata.Languages.Cortex.HeapExplicitCallsMain
-import Strata.Languages.Cortex.HeapExplicitCallsBody
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCallSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsSteps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsBody
 import Strata.Languages.Cortex.TrivialPassesCorrect
 import Strata.Languages.Cortex.CopyAssignedInputsProps
 import all Strata.Languages.Cortex.CopyAssignedInputsSim

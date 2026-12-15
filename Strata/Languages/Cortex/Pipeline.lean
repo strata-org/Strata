@@ -16,7 +16,7 @@ public import Strata.Languages.Cortex.LowerHeapPerField
 public import Strata.Languages.Cortex.LowerDynamic
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
-public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 public import Strata.Languages.Cortex.ExposeRef
 public import Strata.Languages.Cortex.ConcretizeHeapApi
 public import Strata.Transform.HeapLowering.ConcreteSource

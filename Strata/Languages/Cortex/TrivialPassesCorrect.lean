@@ -12,8 +12,8 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Pipeline
-import all Strata.Languages.Cortex.HeapExplicitSim
-import Strata.Languages.Cortex.HeapExplicitCallsFrameOK
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
 
 /-! # Correctness of the front checks of the route to Core
 

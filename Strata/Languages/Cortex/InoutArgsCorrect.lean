@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.InoutArgsSimRun
-public import Strata.Languages.Cortex.HeapExplicitProps
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 public import Strata.Languages.Cortex.CopyAssignedInputsCorrect
 public import Strata.Transform.Specification
 import all Strata.Languages.Cortex.InoutArgs
@@ -18,10 +18,10 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.SafeRefsProps
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.CopyAssignedInputsCorrect
-import Strata.Languages.Cortex.HeapExplicitCallsMain
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.HeapProps
 import Strata.Languages.Cortex.TrivialPassesCorrect
 import all Strata.Languages.Cortex.PruneUnreachableCorrect

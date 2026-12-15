@@ -15,10 +15,10 @@ import all Strata.Languages.Cortex.CopyAssignedInputsSim
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.TypedRunProps
-import all Strata.Languages.Cortex.HeapExplicit
-import Strata.Languages.Cortex.HeapExplicitCallsMain
-import Strata.Languages.Cortex.HeapExplicitNew
-import Strata.Languages.Cortex.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
 import Strata.Languages.Cortex.TrivialPassesCorrect
 import Strata.Languages.Cortex.LangDefProps
 import all Init.Data.String.TakeDrop

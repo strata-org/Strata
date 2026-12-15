@@ -11,8 +11,8 @@ import StrataDDM.Integration.Lean.HashCommands
 /-! # The heap API declarations of the Cortex route over the heap API verify
 
 The declarations below are those the Cortex route over the heap API emits
-(`StrataCortex/Tests/CortexHeapApi.lean`): the axiom `Heap.nullNotAllocated`, an axiom of its
-own with the trigger `Heap.allocated(h, Null)`, and `Heap.new` with free postconditions.
+(`StrataCortex/Tests/HeapApi/CortexHeapApi.lean`): the axiom `Heap.nullNotAllocated`, an axiom of
+its own with the trigger `Heap.allocated(h, Null)`, and `Heap.new` with free postconditions.
 
 - `!Heap.allocated(h, Null)` is proved from the axiom alone, with no `Heap.grows` in play.
 - `Heap.new`'s free postconditions give no obligation of their own, and a caller assumes them:

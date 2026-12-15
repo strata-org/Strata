@@ -5,7 +5,7 @@
 -/
 module
 
-meta import Strata.Languages.Cortex.HeapExplicit
+meta import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 
 /-!
 # The object assumptions `HeapExplicit` emits

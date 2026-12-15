@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCalls
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCalls
 
 /-! # The heap made explicit over-approximates its input
 

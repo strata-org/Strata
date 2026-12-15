@@ -12,7 +12,7 @@ import all Strata.Languages.Cortex.LowerDispatchProps
 import all Strata.Languages.Cortex.LowerDispatch
 import Strata.Languages.Cortex.LangDef
 import Strata.Languages.Cortex.HeapProps
-import Strata.Languages.Cortex.HeapExplicitProps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.Ordering
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps

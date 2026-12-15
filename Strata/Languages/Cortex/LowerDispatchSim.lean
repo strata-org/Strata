@@ -18,11 +18,11 @@ import all Strata.Languages.Cortex.CopyAssignedInputsProps
 import all Strata.Languages.Cortex.TrivialPassesCorrect
 public import Strata.Languages.Cortex.PruneUnreachableCorrect
 import all Strata.Languages.Cortex.PruneUnreachableCorrect
-import all Strata.Languages.Cortex.HeapExplicit
-import Strata.Languages.Cortex.HeapExplicitCallsCall
-import Strata.Languages.Cortex.HeapExplicitCallsCmd
-import Strata.Languages.Cortex.HeapExplicitCallsRel
-import Strata.Languages.Cortex.HeapExplicitCallsInitWF
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCmd
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsInitWF
 
 /-! # The commands and calls of the input of `LowerDispatch` simulated by the output's
 

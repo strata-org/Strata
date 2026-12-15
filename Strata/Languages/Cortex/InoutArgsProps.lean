@@ -9,7 +9,7 @@ public import Strata.Languages.Cortex.InoutArgs
 public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.InoutArgs
 import all Strata.Languages.Cortex.Module
-import Strata.Languages.Cortex.HeapExplicitCallsFrame
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrame
 import Strata.Languages.Cortex.CopyAssignedInputsProps
 import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String

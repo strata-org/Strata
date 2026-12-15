@@ -5,7 +5,7 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 public import Strata.Languages.Cortex.LowerHeapPerField
 
 /-! # The heap API made concrete in Cortex

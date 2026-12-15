@@ -5,25 +5,25 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsFrame
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrame
 import Strata.Util.ListUtilsProps
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitSim
-import all Strata.Languages.Cortex.HeapExplicitNew
-import all Strata.Languages.Cortex.HeapExplicitCallsProc
-import all Strata.Languages.Cortex.HeapExplicitCallsRel
-import all Strata.Languages.Cortex.HeapExplicitCallsStep
-import all Strata.Languages.Cortex.HeapExplicitCallsEvents
-import all Strata.Languages.Cortex.HeapExplicitCallsCall
-import all Strata.Languages.Cortex.HeapExplicitCallsEntry
-import all Strata.Languages.Cortex.HeapExplicitCallsCallSim
-import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
-import all Strata.Languages.Cortex.HeapExplicitCallsCmd
-import all Strata.Languages.Cortex.HeapExplicitCallsFrame
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEvents
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCallSim
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCmd
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrame
 
 /-! # The steps of the input simulated by the output's
 

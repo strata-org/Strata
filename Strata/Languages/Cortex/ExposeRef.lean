@@ -8,7 +8,7 @@ module
 public import Strata.Languages.Cortex.ConcretizeRef
 public import Strata.Languages.Cortex.Semantics
 public import Strata.Languages.Core.HeapSignatures
-public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 
 /-! # Class values as references
 
