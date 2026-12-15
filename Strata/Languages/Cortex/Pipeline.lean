@@ -18,6 +18,7 @@ public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.ConcretizeRef
 public import Strata.Languages.Cortex.HeapExplicit
 public import Strata.Languages.Cortex.ExposeRef
+public import Strata.Languages.Cortex.ConcretizeHeapApi
 public import Strata.Transform.HeapLowering.ConcreteSource
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Cortex.LowerGlobals
@@ -93,13 +94,11 @@ def sharedFrontPasses (inferThrows : Bool) : List Pass :=
   [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
   [entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
 
-/-- The composite lowering that the Cortex interpreter runs (`sharedPasses`), and that the
-monolithic route to Core runs split across `loweringFrontPasses` and
-`heapRoutePasses .monolithic`. -/
+/-- The composite lowering that the Cortex interpreter runs (`sharedPasses`). -/
 def sharedCompositePasses : List Pass := [LowerCompositesRef.pass, ConcretizeRef.pass]
 
-/-- The passes that the Cortex interpreter runs first, and the monolithic route to Core also runs:
-they lower the Cortex features that Core does not have to Core commands and calls. -/
+/-- The passes that the Cortex interpreter runs first: they lower the Cortex features that Core
+does not have to Core commands and calls. -/
 def sharedPasses (inferThrows : Bool) : List Pass :=
   sharedFrontPasses inferThrows ++ sharedCompositePasses
 
@@ -479,15 +478,15 @@ def reservedNamesPass : Pass := Pass.onUnordered "ReservedNames" fun p =>
 
 end EarlyChecks
 
-/-- How the route to Core lowers references and the heap, after `LowerCompositesRef` has lowered
-composites to references over its internal vocabulary. -/
+/-- How the route to Core represents objects and the heap, after `HeapExplicit` has made the heap
+explicit over the heap API. -/
 inductive HeapRoute where
-  /-- Concretize references, then lower the implicit heap to one concrete global. -/
+  /-- Make the heap API concrete over one boxed global heap (`ConcretizeHeapApi.monoPass`). -/
   | monolithic
-  /-- Concretize references, then lower the implicit heap to one typed map per field. -/
+  /-- Make the heap API concrete over one typed map per field
+  (`ConcretizeHeapApi.perFieldPass`). -/
   | perField
-  /-- Expose the reference vocabulary under the heap API's names, then make the heap explicit while
-  leaving its representation abstract. -/
+  /-- Keep the heap API abstract, and make objects and nullable references Core's references. -/
   | heapApi
   deriving Repr
 
@@ -495,19 +494,42 @@ inductive HeapRoute where
 the reserved names and checks the static facts the later passes read (`reservedNamesPass`). The
 checks of names and the type checker run before the first pass that changes the program
 (`LowerDispatch`), so that every later pass receives a program whose operators carry their types;
-the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. On the
-route over the heap API, a program that declares or uses a name of the heap API is refused
-(`ExposeRef.refuseApiNames`), and `LowerCompositesRef` names the tags as Core's heap API does
-(`LowerCompositesRef.heapApiPass`). -/
-private def loweringFrontPasses : HeapRoute → List Pass
-  | .heapApi =>
-      [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
-        constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass] ++
-        sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass]
-  | .monolithic | .perField =>
-      [reservedNamesPass, internalNamesPass, copyNamesPass, boxNamesPass, constrainedTypesPass,
-        groundAnnotsPass, checkerInputsPass, typeCheckPass] ++ sharedFrontPasses false ++
-        [LowerCompositesRef.pass]
+the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. A program
+that declares or uses a name of the heap API is refused (`ExposeRef.refuseApiNames`).
+`LowerCompositesRef` names the tags as Core's heap API does (`LowerCompositesRef.heapApiPass`),
+and the heap is made explicit over objects (`HeapExplicit`). Every route runs these passes; each
+then drops the array types (`HeapExplicit.dropArrayTypes`, `dropArrayTypesToRef`). -/
+private def loweringFrontPasses : List Pass :=
+  [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
+    constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass] ++
+    sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
+      HeapExplicit.heapInitFirst]
+
+/-- On the route over the heap API, the tag of each new array named as the heap API's vocabulary
+names it (`LowerCompositesRef.heapApiVocab`). `HeapExplicit` gives a new array of `e` the tag
+`Sem.arrayTagName e`, and the vocabulary declares the tag of the final element type
+(`LowerCompositesRef.heapApiElemTy`): the arrays of `NullableRef` take the tag of the arrays of
+`Ref`, as `ExposeRef`'s type tests, which run after `LowerNullable`, name it. -/
+def heapApiArrayTagsPass : Pass := Pass.onUnordered "HeapApiArrayTags" fun p =>
+  let ren : Std.HashMap String String := (LowerComposites.arrayTypes p).foldl (fun m a =>
+    match arrayElem? a with
+    | some e =>
+      let n' := Sem.arrayTagName (LowerCompositesRef.heapApiElemTy p e)
+      if n' == Sem.arrayTagName e then m else m.insert (Sem.arrayTagName e) n'
+    | none => m) {}
+  if ren.isEmpty then .ok p else
+  .ok (ConcretizeRef.mapProgramExprs (mapExpr fun
+    | .op md n ty => ren[n.name]?.map fun n' => .op md ⟨n', n.metadata⟩ ty
+    | _ => none) p)
+
+/-- `HeapExplicit.dropArrayTypes` after `ExposeRef`, which gives objects the sort `Ref`: every
+array type becomes `Ref`. `ExposeRef` lowers the type tests over the array types of the program
+(`ExposeRef.arrayTagsBelow`), so the route over the heap API drops them after it. -/
+def dropArrayTypesToRef : Pass := Pass.onUnordered "DropArrayTypes" fun Γ =>
+  .ok ({ Γ with procedures := Γ.procedures.filter (·.name != HeapExplicit.arrayTypesName) }
+    |>.mapMonoTys
+    fun t => mapMonoTy (fun n => if n == LowerComposites.compositeTy then
+      some LowerCompositesRef.apiRefTy else none) (HeapExplicit.arrayToRef t))
 
 /-- `LowerGlobals` on the route over the heap API: an entry procedure takes the heap `$heap` as an
 in-out parameter, as Core's heap API has no heap local. -/
@@ -544,13 +566,13 @@ def progTypedCheck : Pass where
 then the in-out arguments passed in place (`InoutArgs`). On every route the classes stay declared,
 and the translation to Core skips them. -/
 private def heapRoutePasses : HeapRoute → List Pass
-  | .monolithic => [ConcretizeRef.pass, LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass,
-      progTypedCheck, InoutArgs.pass]
-  | .perField => [ConcretizeRef.pass, LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass,
-      progTypedCheck, InoutArgs.pass]
-  | .heapApi => [LowerCompositesRef.nullablePass, ExposeRef.pass, HeapExplicit.pass,
-      HeapExplicit.heapInitFirst, HeapExplicit.dropArrayTypes, heapApiGlobalsPass,
-      lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass]
+  | .monolithic => [HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass,
+      LowerCTE.pass, progTypedCheck, InoutArgs.pass]
+  | .perField => [HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass, LowerGlobals.pass,
+      LowerCTE.pass, progTypedCheck, InoutArgs.pass]
+  | .heapApi => [heapApiArrayTagsPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
+      dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck,
+      InoutArgs.pass]
 
 /-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
 field types, so that route introduces no dynamic values to lower. -/
@@ -567,7 +589,7 @@ private def loweringBackPasses (route : HeapRoute) : List Pass :=
 The public entry points may preprocess their input differently: `toCoreProgram` removes external
 procedure bodies, while `toCoreProgramHeapApi` keeps them. -/
 def routeLoweringPasses (route : HeapRoute) : List Pass :=
-  loweringFrontPasses route ++ heapRoutePasses route ++ loweringBackPasses route
+  loweringFrontPasses ++ heapRoutePasses route ++ loweringBackPasses route
 
 /-- The default route to Core, with references and the monolithic heap concretized in Cortex. -/
 def loweringPasses : List Pass := routeLoweringPasses .monolithic
@@ -631,13 +653,30 @@ Core's heap API off: the API's sorts and functions without bodies (`Core.Heap.pu
 `Heap.nullNotAllocated` (`Ref.null` is never allocated) and `Heap.growsKeepsAllocated` (a heap
 that grows keeps the allocated references). -/
 def heapApiAxiomaticPrelude : List Core.Decl :=
+  let toRef : Lambda.LMonoTy → Lambda.LMonoTy := mapMonoTy fun n =>
+    if n == LowerComposites.compositeTy then some LowerCompositesRef.apiRefTy else none
+  let refE := fun e => ExposeRef.renameTagExpr (mapExprMonoTys toRef e)
+  let refPs := fun (ps : List (Core.Expression.Ident × Lambda.LTy)) =>
+    ps.map fun (x, t) => (x, Lambda.mapLTyTys toRef t)
+  let hn := HeapExplicit.heapNew
+  let hn : Procedure := { hn with
+    inputs := refPs hn.inputs
+    outputs := refPs hn.outputs
+    ensures := hn.ensures.map fun e => { e with cond := refE e.cond } }
   let heapNew : List Core.Decl :=
-    match ToCore.procedureToCore {} HeapExplicit.heapNew with
+    match ToCore.procedureToCore {} hn with
     | .ok p => [.proc p .empty]
     | .error _ => []
+  let m := Core.coreLoc
+  let alloc := Sem.apiCall "Heap.allocated" [Sem.heapTy, Sem.refTy] .bool
+    [.bvar m 0, Sem.nullRef]
+  let trigger : Expr := .app m (.app m Core.addTriggerGroupOp
+    (.app m (.app m Core.addTriggerOp alloc) Core.emptyTriggerGroupOp)) Core.emptyTriggersOp
+  let nullNotAllocated : Expr := .quant m .all "h" (some Sem.heapTy) trigger (Sem.notT alloc)
   Core.Heap.publicApiDecls.filter (!·.getProc?.any Core.Heap.isHeapNew) ++
-    [.ax { name := "Heap.nullNotAllocated", e := HeapExplicit.nullNotAllocated } .empty,
-     .ax { name := "Heap.growsKeepsAllocated", e := HeapExplicit.growsKeepsAllocated } .empty] ++
+    [.ax { name := "Heap.nullNotAllocated", e := nullNotAllocated } .empty,
+     .ax { name := "Heap.growsKeepsAllocated", e := refE HeapExplicit.growsKeepsAllocated }
+       .empty] ++
     heapNew
 
 /-- The Core program of `toCoreProgramHeapApi` over the axiomatic heap: the same program after

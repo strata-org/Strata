@@ -60,7 +60,7 @@ def generatedReferenceOpsTyped (p : UnorderedProgram) : Bool :=
       n.name == compositeTagName && ty == .arrow (tcon compositeTy) (tcon tagTy)
   | _ => false
 
-#guard allOpsTyped (tagConstraint hierarchy [] "A")
+#guard allOpsTyped (tagConstraint hierarchy [] (subclassesRev hierarchy) "A")
 #guard (distinctTags ["A", "B", "C"]).all allOpsTyped
 
 #guard match LowerCompositesRef.run hierarchy with

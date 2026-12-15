@@ -9,6 +9,7 @@ public import Strata.DL.Imperative.Procedure
 public import Strata.Languages.Core.Expressions
 public import Strata.DL.Lambda.TypeConstructor
 public import Strata.DL.Lambda.TypeFactory
+public import Std.Data.HashMap
 
 namespace Cortex
 
@@ -240,6 +241,61 @@ where
     | 0, _ => false
     | _, [] => false
     | fuel + 1, frontier => frontier.contains sup || go fuel (frontier.flatMap p.parents).eraseDups
+
+/-- The parents of each composite of `p` in a hash map, as `UnorderedProgram.parents` gives them:
+the first composite of a name gives its parents. -/
+def UnorderedProgram.parentsMap (p : UnorderedProgram) : Std.HashMap TypeName (List TypeName) :=
+  p.composites.foldr (fun c m => m.insert c.name c.extending) {}
+
+/-- `UnorderedProgram.isSubtype.go` with the parents of a composite read from `pm`. -/
+def isSubtypeBy (pm : Std.HashMap TypeName (List TypeName)) (sup : TypeName) :
+    Nat → List TypeName → Bool
+  | 0, _ => false
+  | _, [] => false
+  | fuel + 1, frontier => frontier.contains sup ||
+      isSubtypeBy pm sup fuel (frontier.flatMap fun n => pm[n]?.getD []).eraseDups
+
+/-- The types that the search of `isSubtypeBy pm _ fuel frontier` visits, each frontier in turn:
+the supertypes it can find. -/
+def reachBy (pm : Std.HashMap TypeName (List TypeName)) : Nat → List TypeName → List TypeName
+  | 0, _ => []
+  | _, [] => []
+  | fuel + 1, frontier =>
+    frontier ++ reachBy pm fuel (frontier.flatMap fun n => pm[n]?.getD []).eraseDups
+
+/-- The search of `isSubtypeBy` finds `sup` exactly when `sup` is a type it visits
+(`reachBy`), so the visited types, computed once, answer the search for every `sup`. -/
+theorem isSubtypeBy_eq_reach (pm : Std.HashMap TypeName (List TypeName)) (sup : TypeName) :
+    ∀ fuel frontier, isSubtypeBy pm sup fuel frontier = (reachBy pm fuel frontier).contains sup
+  | 0, _ => rfl
+  | _ + 1, [] => rfl
+  | fuel + 1, n :: ns => by
+    simp only [isSubtypeBy, reachBy, List.contains_append, isSubtypeBy_eq_reach pm sup fuel]
+
+/-- `parentsMap` gives the parents of `UnorderedProgram.parents`. -/
+private theorem parentsMap_getD (p : UnorderedProgram) (n : TypeName) :
+    p.parentsMap[n]?.getD [] = p.parents n := by
+  unfold UnorderedProgram.parentsMap UnorderedProgram.parents UnorderedProgram.findComposite?
+  induction p.composites with
+  | nil => simp
+  | cons c cs ih =>
+    simp only [List.foldr_cons, Std.HashMap.getElem?_insert, List.find?_cons]
+    by_cases h : c.name = n
+    · simp [h]
+    · simp [beq_eq_false_iff_ne.2 h, ih]
+
+/-- Subtyping between composites is `isSubtypeBy` over `parentsMap`, which reads the parents of a
+composite in a time independent of the number of composites. -/
+theorem UnorderedProgram.isSubtype_eq_by (p : UnorderedProgram) (sub sup : TypeName) :
+    p.isSubtype sub sup = isSubtypeBy p.parentsMap sup (p.composites.length + 1) [sub] := by
+  suffices h : ∀ n l, isSubtypeBy p.parentsMap sup n l = UnorderedProgram.isSubtype.go p sup n l
+    from (h _ _).symm
+  intro n
+  induction n with
+  | zero => intro l; rfl
+  | succ n ih =>
+    intro l
+    cases l <;> simp only [isSubtypeBy, UnorderedProgram.isSubtype.go, ih, parentsMap_getD]
 
 /-- The base type and the `component` of the constrained type that `t` names, when it has a
 component. -/

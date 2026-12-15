@@ -551,33 +551,35 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
     exact .baseState (by rw [eraseCmd_procs]; exact hev) hw hr
   · intro s c σ evs hr hev
     exact .check hr (by rw [eraseCmd_procs]; exact hev)
-  · intro s x ty inits md cd v r h₁ h' σ' hc hn hw hv hu
+  · intro s x ty inits md cd v h₁ h' σ' hc hn hw hv hu hov
     exact .new hc hn (by rw [newWrites_procs, listedFields_procs]; exact hw) hv hu
-  · intro s x obj fld md v r d w σ' ho href ha hd hr hv hu
+      (by rw [objConstrained_procs]; exact hov)
+  · intro s x obj fld md v d w σ' ho ha hd hr hv hu
     rw [← readEvents_procs]
-    exact .readField (by rw [ceval_procs]; exact ho) href ha hd
+    exact .readField (by rw [ceval_procs]; exact ho) ha hd
       (by rw [fieldMonoTy_procs]; exact hr) hv hu
-  · intro s obj fld rhs md v r w d h' ho href ha hw hs hd ht hwr
-    exact .writeField (by rw [ceval_procs]; exact ho) href ha (by rw [ceval_procs]; exact hw) hs
+  · intro s obj fld rhs md v w d h' ho ha hw hs hd ht hwr hcc
+    exact .writeField (by rw [ceval_procs]; exact ho) ha (by rw [ceval_procs]; exact hw) hs
       hd (by rw [fieldMonoTy_procs]; exact ht) (by rw [fieldMonoTy_procs]; exact hwr)
+      (by rw [checkedConstraint_procs]; exact hcc)
   · intro s x obj ty md v mty b σ' hm ho htt hv hu
     exact .instanceOf hm (by rw [ceval_procs]; exact ho) (by rw [typeTest_procs]; exact htt) hv hu
-  · intro s x ety len md t n v r h' σ' hty hat hinh hl hint hnew hv hu
+  · intro s x ety len md t n v h' σ' hty hat hinh hl hint hnew hv hu
     rw [← negLenEvents_procs]
     exact .newArray hty ((arrayTys_prune hP _).2 hat) (by rw [elemInhabited_procs]; exact hinh)
       (by rw [ceval_procs]; exact hl) hint (by rw [newArr_procs (arrayTys_prune hP)]; exact hnew)
       hv hu
-  · intro s x arr idx ety md a r i t w σ' ha href hal hi hint hty hat hw hv hu
+  · intro s x arr idx ety md a i t w σ' ha hal hi hint hty hat hw hv hu
     rw [← boundsEvents_procs]
-    exact .readElem (by rw [ceval_procs]; exact ha) href hal (by rw [ceval_procs]; exact hi) hint
+    exact .readElem (by rw [ceval_procs]; exact ha) hal (by rw [ceval_procs]; exact hi) hint
       hty ((arrayTys_prune hP _).2 hat) (by rw [eraseMono_procs]; exact hw) hv hu
-  · intro s arr idx rhs ety md a r i w t h' ha href hal hi hint hw hs hty hat hwt hwr
+  · intro s arr idx rhs ety md a i w t h' ha hal hi hint hw hs hty hat hwt hwr
     rw [← boundsEvents_procs, ← checkEvents_procs, ← checkOf_procs]
-    exact .writeElem (by rw [ceval_procs]; exact ha) href hal (by rw [ceval_procs]; exact hi)
+    exact .writeElem (by rw [ceval_procs]; exact ha) hal (by rw [ceval_procs]; exact hi)
       hint (by rw [ceval_procs]; exact hw) hs hty ((arrayTys_prune hP _).2 hat)
       (by rw [eraseMono_procs]; exact hwt) (by rw [eraseMono_procs]; exact hwr)
-  · intro s x arr md a r n σ' ha href hal hn hv hu
-    exact .arrayLength (by rw [ceval_procs]; exact ha) href hal hn hv hu
+  · intro s x arr md a n σ' ha hal hn hv hu
+    exact .arrayLength (by rw [ceval_procs]; exact ha) hal hn hv hu
   · intro s x obj arr md v a b σ' ho ha hct hv hu
     exact .instanceOfComponent (by rw [ceval_procs]; exact ho) (by rw [ceval_procs]; exact ha)
       (by rw [componentTest_procs]; exact hct) hv hu
@@ -609,15 +611,15 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
       (by rw [callFrame_procs]; unfold CallFrame; rw [callGlobals_pruneProc]; exact hcf) hs₀
       (by rw [eraseExpr_procs]; exact hnu)
       (ih hp) hnd (by unfold GlobalsBack; rw [callGlobals_pruneProc]; exact hgb)
-  · intro s lhs n args md p σ₀ σ₁ outs σG σ' _ hfp habs hcf hs₀ hhav hh hwt hgr hs₁ hcl hnd hrd
-      hgb hrel hup
+  · intro s lhs n args md p σ₀ σ₁ outs σG σ' _ hfp habs hcf hs₀ hhav hh hgr hs₁ hnd hrd hgb hrel
+      hup
     have hp := List.mem_of_find?_eq_some hfp
     rw [← entryChecks_pruneProc Γ (hP p hp), ← checkEvents_procs, ← requiresEvents_procs,
       ← assumeEnsuresEvents_procs]
     refine .abstract (p := pruneProc p) (by rw [findProcedure_prune, hfp]; rfl)
       (by rw [isAbstract_pruneProc]; exact habs)
       (by rw [callFrame_procs]; unfold CallFrame; rw [callGlobals_pruneProc]; exact hcf) hs₀ hhav
-      hh hwt hgr hs₁ (by rw [heapClosed_procs (arrayTys_prune hP)]; exact hcl) hnd hrd
+      hh (by rw [cortexGrows_procs (arrayTys_prune hP)]; exact hgr) hs₁ hnd hrd
       (by unfold GlobalsBack; rw [callGlobals_pruneProc]; exact hgb) hrel hup
   · intro p b s₀ evs sE hb _ ih hp
     obtain ⟨d', htr, hd'⟩ := ih (.atBlock
@@ -791,7 +793,7 @@ private theorem initEnvWF_prune {Γ : UnorderedProgram} (hP : Γ.bodiesPrunable)
     obtain ⟨q, hq', rfl⟩ := Option.map_eq_some_iff.1 hq
     have hr : refInputs { Γ with procedures := Γ.procedures.map pruneProc } (pruneProc q) =
         refInputs Γ q := by
-      simp only [refInputs, eraseTy_procs]
+      simp only [refInputs, safeMono?, eraseTy_procs]
       rfl
     exact h.entryRefsBound q hq' hin x (hr ▸ hx)
   reservedFresh := h.reservedFresh

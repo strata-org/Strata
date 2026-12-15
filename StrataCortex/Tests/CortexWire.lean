@@ -7,6 +7,7 @@ module
 meta import StrataCortex.Implementation.Pipeline
 meta import StrataCortex.Implementation.Cli
 meta import StrataCortex.Tests.Util.TestCortex
+meta import Strata.Languages.Cortex.CopyAssignedInputsCorrect
 meta import StrataDDM.Util.Ion
 
 open Strata Cortex.Wire
@@ -1774,9 +1775,23 @@ Core type checking succeeded.
 #guard_msgs in
 #eval typeCheckBoth modifiesProgram
 
+/-! On every route, the program that `CopyAssignedInputs`, the last pass, receives satisfies
+`copyNamesFree`, the premise of its correctness theorem, though `LowerGlobals` has made the heap
+`$heap` a parameter of `wr` on the monolithic route: `$heap` is no input that `wr` assigns. -/
+
+#guard [Cortex.HeapRoute.monolithic, .perField, .heapApi].all fun r =>
+  let ps := Cortex.Cleanup.pass :: Cortex.routeLoweringPasses r
+  ps.getLast?.map (·.name) == some "CopyAssignedInputs" &&
+  match Cortex.wireToCortex modifiesProgram with
+  | .ok m => match Cortex.runPasses ps.dropLast (.unordered m) with
+    | .ok q => Cortex.CopyAssignedInputs.copyNamesFree q.ctx
+    | .error _ => false
+  | .error _ => false
+
 /-- A procedure named like the field constant `Box.v` of the field `v` of `Box`, called by a
-procedure that writes that field: the route over the heap API refuses the program
-(`ExposeRef.refuseApiNames`), the monolithic route accepts it. -/
+procedure that writes that field: the translation renames the procedure (`renameApiNames`), as
+every route refuses the heap API's names (`ExposeRef.apiNamesPass`), so both routes accept the
+program. -/
 meta def fieldNamedProc : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
     constrained := [],
@@ -1788,7 +1803,7 @@ meta def fieldNamedProc : Wire.Program :=
 
 /--
 info: Core type checking succeeded.
-Cortex lowering failed: ExposeRef: the program declares 'Box.v', a name of the heap API
+Core type checking succeeded.
 -/
 #guard_msgs in
 #eval typeCheckBoth fieldNamedProc
@@ -1799,8 +1814,9 @@ meta def nullPost : Wire.Postcondition :=
 
 /-- Variables named like names of the route over the heap API: a parameter `Box.v`, like the field
 constant of the field `v` of `Box`, and a local `Box$Tag`, like the tag constant of `Box`, besides
-a parameter `Null`, which a postcondition reads. The route over the heap API refuses the program
-(`ExposeRef.refuseApiNames`), the monolithic route accepts it. -/
+a parameter `Null`, which a postcondition reads. The translation renames `Box.v` and `Box$Tag`
+(`renameApiNames`), as every route refuses the heap API's names (`ExposeRef.apiNamesPass`), so
+both routes accept the program. -/
 meta def varNamedProcs : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := .int }] }],
     constrained := [],
@@ -1812,10 +1828,411 @@ meta def varNamedProcs : Wire.Program :=
 
 /--
 info: Core type checking succeeded.
-Cortex lowering failed: ExposeRef: the program declares 'Box.v', a name of the heap API
+Core type checking succeeded.
 -/
 #guard_msgs in
 #eval typeCheckBoth varNamedProcs
+
+/-! The renamings of `fieldNamedProc` and `varNamedProcs`, and the checks of `apiRenamingOk`: the
+renamed program declares and uses no name of the heap API (`ExposeRef.refuseApiNames`), which the
+program before the renaming does, and the new names are pairwise distinct and no name of the
+program. -/
+
+#guard (Cortex.TestCortex.wireUnrenamed fieldNamedProc).toOption.map
+  Cortex.TestCortex.apiRenamings == some ([("Box.v", "Box.v_1")], true)
+#guard (Cortex.TestCortex.wireUnrenamed varNamedProcs).toOption.map
+  Cortex.TestCortex.apiRenamings == some ([("Box.v", "Box.v_1"), ("Box$Tag", "Box$Tag_1")], true)
+#guard [fieldNamedProc, varNamedProcs].all fun p =>
+  match Cortex.TestCortex.wireUnrenamed p with
+  | .ok m => (Cortex.ExposeRef.refuseApiNames m matches .error _)
+  | .error _ => false
+
+
+/-- A method `Tag` of a class `C` and of its subclass `D`, called virtually: its implementations
+`C$Tag` and `D$Tag` are named like the tag constants of `C` and `D`. The translation renames the
+method, the implementations with it (`apiMethodRenaming`), so the virtual call still dispatches to
+`D$Tag_1` and the assertion `r >= 8` holds. -/
+meta def methodTag : Wire.Program :=
+  let impl (c : String) (r : Int) (n : Nat) : Wire.Procedure :=
+    { name := s!"{c}$Tag", inputs := [{ name := "this", ty := .named c }],
+      outputs := [{ name := "r", ty := .int }], throws := none, requires := [], entry := false,
+      source := at_ n,
+      body := some { entry := "b0", handlers := [], blocks := [
+        blk "b0" [.set "r" (some (.int r)) (at_ n)] (.finish (at_ n))] } }
+  { composites := [{ name := "C", extending := [], fields := [] },
+                   { name := "D", extending := ["C"], fields := [] }],
+    constrained := [],
+    procedures := [impl "C" 7 103, impl "D" 8 104,
+      proc "main" (at_ 105) [.init "o" (.named "C") none (at_ 106), .new "o" "D" (at_ 106),
+        .init "r" .int none (at_ 107), .virtualCall ["r"] "C" "Tag" [.var "o"] (at_ 107),
+        .assert "eight" (.op "Int.Ge" [.var "r", .int 8]) none (at_ 108)]] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth methodTag
+
+#guard_msgs in
+#eval interpret methodTag
+
+#guard (Cortex.TestCortex.wireUnrenamed methodTag).toOption.map
+  Cortex.TestCortex.apiRenamings ==
+    some ([("C$Tag", "C$Tag_1"), ("D$Tag", "D$Tag_1")], true)
+#guard (Cortex.wireToCortex methodTag).toOption.map (·.dispatchTargets "C" "Tag_1") ==
+  some [("D", "D$Tag_1")]
+
+/-- A class `Foo$Tag`, named like the tag constant of the class `Foo`. The translation renames the
+class (`apiTypeRenaming`), so both routes accept the program. -/
+meta def fooTag : Wire.Program :=
+  { composites := [{ name := "Foo", extending := [], fields := [] },
+                   { name := "Foo$Tag", extending := [], fields := [{ name := "v", ty := .int }] }],
+    constrained := [],
+    procedures := [proc "main" (at_ 109) [.init "o" (.named "Foo$Tag") none (at_ 110),
+      .new "o" "Foo$Tag" (at_ 110), .writeField (.var "o") "Foo$Tag" "v" (.int 1) (at_ 111)]] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth fooTag
+
+#guard (Cortex.TestCortex.wireUnrenamed fooTag).toOption.map
+  Cortex.TestCortex.apiRenamings == some ([("Foo$Tag", "Foo$Tag_1")], true)
+#guard [methodTag, fooTag].all fun p =>
+  match Cortex.TestCortex.wireUnrenamed p with
+  | .ok m => (Cortex.ExposeRef.refuseApiNames m matches .error _)
+  | .error _ => false
+
+/-- A field named `a.b`, which every route to Core refuses (`HeapExplicit.fieldsDotFree`): the
+translation renames it to `a_b` (`renameDottedFields`), so both routes accept the program, and the
+interpreter runs it under its own names. -/
+meta def dotField : Wire.Program :=
+  { composites := [{ name := "Box", extending := [], fields := [{ name := "a.b", ty := .int }] }],
+    constrained := [],
+    procedures := [proc "main" (at_ 112) [.init "o" (.named "Box") none (at_ 113),
+      .new "o" "Box" (at_ 113), .writeField (.var "o") "Box" "a.b" (.int 1) (at_ 114),
+      .init "r" .int none (at_ 115), .readField "r" (.var "o") "Box" "a.b" (at_ 115),
+      .assert "one" (.eq (.var "r") (.int 1)) none (at_ 116)]] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth dotField
+
+#guard_msgs in
+#eval interpret dotField
+
+#guard (Cortex.TestCortex.wireUnrenamed dotField).toOption.map
+  Cortex.TestCortex.apiRenamings == some ([("a.b", "a_b")], true)
+
+/-- An entry procedure `Heap`, named like the heap API's type, whose assertion fails. The
+interpreter runs the program under its own names (`wireToCortexForRun`), so it reports the failed
+entry as `Heap`, while the routes to Core rename it. -/
+meta def heapEntry : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [proc "Heap" (at_ 117) [.init "x" .int (some (.int 1)) (at_ 118),
+      .assert "two" (.eq (.var "x") (.int 2)) none (at_ 119)]] }
+
+#guard (Cortex.interpretWire heapEntry 1000).toOption.map (·.failed) == some #["Heap"]
+#guard (Cortex.wireToCortex heapEntry).toOption.map (·.procedures.map (·.name)) ==
+  some ["Heap_1"]
+
+/-- A class `Heap`, named like the heap API's type, and a class `Heap$Node` that overrides the
+method `get` of `Base`. The translation renames `Heap` to `Heap_1` and keeps `Heap$Node` and its
+method `Heap$Node$get`: a procedure `X$m` is renamed with its longest composite `X`. The virtual
+call still dispatches to `Heap$Node$get`, and the assertion `r == 2` holds. -/
+meta def innerOfHeap : Wire.Program :=
+  let impl (c : String) (r : Int) (n : Nat) : Wire.Procedure :=
+    { name := s!"{c}$get", inputs := [{ name := "this", ty := .named c }],
+      outputs := [{ name := "r", ty := .int }], throws := none, requires := [], entry := false,
+      source := at_ n,
+      body := some { entry := "b0", handlers := [], blocks := [
+        blk "b0" [.set "r" (some (.int r)) (at_ n)] (.finish (at_ n))] } }
+  { composites := [{ name := "Base", extending := [], fields := [] },
+                   { name := "Heap", extending := ["Base"], fields := [] },
+                   { name := "Heap$Node", extending := ["Base"], fields := [] }],
+    constrained := [],
+    procedures := [impl "Base" 1 120, impl "Heap$Node" 2 121,
+      proc "main" (at_ 122) [.init "o" (.named "Base") none (at_ 123),
+        .new "o" "Heap$Node" (at_ 123), .init "r" .int none (at_ 124),
+        .virtualCall ["r"] "Base" "get" [.var "o"] (at_ 124),
+        .assert "two" (.eq (.var "r") (.int 2)) none (at_ 125)]] }
+
+/--
+info: Core type checking succeeded.
+Core type checking succeeded.
+-/
+#guard_msgs in
+#eval typeCheckBoth innerOfHeap
+
+#guard (Cortex.wireToCortex innerOfHeap).toOption.map (fun m =>
+    (m.composites.map (·.name), m.procedures.map (·.name), m.dispatchTargets "Base" "get")) ==
+  some (["Base", "Heap_1", "Heap$Node"], ["Base$get", "Heap$Node$get", "main"],
+    [("Heap$Node", "Heap$Node$get")])
+#guard (Cortex.wireToCortexForRun innerOfHeap).toOption.map (·.dispatchTargets "Base" "get") ==
+  some [("Heap$Node", "Heap$Node$get")]
+#guard (Cortex.TestCortex.wireUnrenamed innerOfHeap).toOption.map
+  Cortex.TestCortex.apiRenamings == some ([("Heap", "Heap_1")], true)
+
+/-- Classes `Base`, `outer` and `outer$Node`, which overrides `Base$get`. `Base$get` ensures
+`r == 1` and `outer$Node$get` ensures `r == 2`; `main` calls `get` on a new `outer$Node` and
+asserts `r_is_1`, which is false, as the override runs. -/
+meta def nestedOverride (outer : String) : Wire.Program :=
+  let impl (c : String) (r : Int) (n : Nat) : Wire.Procedure :=
+    { name := s!"{c}$get", inputs := [{ name := "this", ty := .named c }],
+      outputs := [{ name := "r", ty := .int }], throws := none, requires := [], entry := false,
+      source := at_ n,
+      ensures := [{ label := s!"returns_{r}", cond := .eq (.var "r") (.int r), summary := none,
+                    source := at_ n }],
+      body := some { entry := "b0", handlers := [], blocks := [
+        blk "b0" [.set "r" (some (.int r)) (at_ n)] (.finish (at_ n))] } }
+  { composites := [{ name := "Base", extending := [], fields := [] },
+                   { name := outer, extending := ["Base"], fields := [] },
+                   { name := s!"{outer}$Node", extending := ["Base"], fields := [] }],
+    constrained := [],
+    procedures := [impl "Base" 1 132, impl s!"{outer}$Node" 2 133,
+      proc "main" (at_ 134) [.init "o" (.named "Base") none (at_ 135),
+        .new "o" s!"{outer}$Node" (at_ 135), .init "r" .int none (at_ 136),
+        .virtualCall ["r"] "Base" "get" [.var "o"] (at_ 136),
+        .assert "r_is_1" (.eq (.var "r") (.int 1)) none (at_ 137)]] }
+
+/-- The outcome of the assertion `r_is_1` of `main` on each route to Core. -/
+meta def rIs1OnRoutes (p : Wire.Program) : IO Unit := do
+  for route in [HeapRoute.monolithic, .perField, .heapApi] do
+    match ← verifyWireProgram p Core.VerifyOptions.quiet route with
+    | .ok rs =>
+      for r in rs do
+        if r.obligation.label == "r_is_1" then IO.println s!"{repr route}: {r.formatOutcome}"
+    | .error e => IO.println e
+
+-- The false assertion is not verified on any route, with the outer class `Heap` renamed to
+-- `Heap_1` as with an outer class `Outer` that keeps its name. When the renaming moved
+-- `Heap$Node$get` to `Heap_1$Node$get`, the call ran `Base$get` and every route verified it.
+/--
+info: Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+-/
+#guard_msgs in
+#eval rIs1OnRoutes (nestedOverride "Heap")
+
+/--
+info: Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+-/
+#guard_msgs in
+#eval rIs1OnRoutes (nestedOverride "Outer")
+
+/-- Classes `classes` (each with the composites it extends) and constrained types `types` over
+`int`. `base$method` ensures `r == 1` and `sub$method` ensures `r == 2`; `main` calls `method`
+of `base` on a new `sub` and asserts `r_is_1`, which is false, as the override runs. -/
+meta def dispatchProg (classes : List (String × List String)) (types : List String)
+    (base sub method : String) : Wire.Program :=
+  let impl (c : String) (r : Int) (n : Nat) : Wire.Procedure :=
+    { name := s!"{c}${method}", inputs := [{ name := "this", ty := .named c }],
+      outputs := [{ name := "r", ty := .int }], throws := none, requires := [], entry := false,
+      source := at_ n,
+      ensures := [{ label := s!"returns_{r}", cond := .eq (.var "r") (.int r), summary := none,
+                    source := at_ n }],
+      body := some { entry := "b0", handlers := [], blocks := [
+        blk "b0" [.set "r" (some (.int r)) (at_ n)] (.finish (at_ n))] } }
+  { composites := classes.map fun (c, ext) => { name := c, extending := ext, fields := [] },
+    constrained := types.map fun t =>
+      { name := t, base := .int, binder := "x", constraint := .bool true,
+        witness := some (.int 0) },
+    procedures := [impl base 1 250, impl sub 2 251,
+      proc "main" (at_ 252) [.init "o" (.named base) none (at_ 253),
+        .new "o" sub (at_ 253), .init "r" .int none (at_ 254),
+        .virtualCall ["r"] base method [.var "o"] (at_ 254),
+        .assert "r_is_1" (.eq (.var "r") (.int 1)) none (at_ 255)]] }
+
+/-! A procedure name `A$B$c` reads both as the method `B$c` of a composite `A` and as the method
+`c` of a composite `A$B`. The renaming gives it the new name of the reading that dispatch uses (a
+virtual call names the method and the composite or one of its ancestors), and refuses the program
+when two such readings would give it different names. Each program below keeps its dispatch
+(`apiRenamingOk`), and its false assertion `r_is_1` is not verified on any route. -/
+
+/-- Shape 1: the class `outer` renamed, which overrides `Node$val` of `Root`, next to a class or a
+constrained type `outer$Node`. -/
+meta def overrideNextToType (outer : String) (asClass : Bool) : Wire.Program :=
+  dispatchProg
+    ([("Root", []), (outer, ["Root"])] ++ if asClass then [(s!"{outer}$Node", [])] else [])
+    (if asClass then [] else [s!"{outer}$Node"]) "Root" outer "Node$val"
+
+/-- Shape 2: the class `Foo`, kept, which overrides `Tag$get` of `Root`, next to a class `Foo$Tag`,
+renamed as it is named like the tag constant of `Foo`. -/
+meta def fooOverridesTagGet : Wire.Program :=
+  dispatchProg [("Root", []), ("Foo", ["Root"]), ("Foo$Tag", [])] [] "Root" "Foo" "Tag$get"
+
+/-- Shape 3: classes `X` and `X$Y`, `X` overriding the method `Y$Tag` of `Root`: the procedure
+`X$Y$Tag` is named like the tag constant of `X$Y`, and the method `Y$Tag` is renamed. -/
+meta def overrideNamedLikeTag : Wire.Program :=
+  dispatchProg [("Root", []), ("X", ["Root"]), ("X$Y", [])] [] "Root" "X" "Y$Tag"
+
+/-- Shape 5: the class `Ref`, renamed, which overrides `A$B$get` of `Root`, next to a class
+`inner`. -/
+meta def refOverride (inner : String) : Wire.Program :=
+  dispatchProg [("Root", []), ("Ref", ["Root"]), (inner, [])] [] "Root" "Ref" "A$B$get"
+
+/-- Shape 4: the class `Heap`, renamed, which overrides `Box$get` of `Root`, next to a
+constrained type `Heap$Box`, which has no methods. -/
+meta def heapBoxWire : Wire.Program :=
+  dispatchProg [("Root", []), ("Heap", ["Root"])] ["Heap$Box"] "Root" "Heap" "Box$get"
+
+/-- The renamed class `Heap` next to a class `Heap$Leaf` that overrides `val` of `Root`. -/
+meta def heapLeaf : Wire.Program :=
+  dispatchProg [("Root", []), ("Heap", ["Root"]), ("Heap$Leaf", ["Root"])] []
+    "Root" "Heap$Leaf" "val"
+
+/-- The programs of shapes 1 to 5 and `heapLeaf`. -/
+meta def readingPrograms : List Wire.Program :=
+  [overrideNextToType "Heap" true, overrideNextToType "Heap" false,
+   overrideNextToType "Tag" true, overrideNextToType "Tag" false, fooOverridesTagGet,
+   overrideNamedLikeTag, refOverride "Ref$A", refOverride "Ref$A$B", heapBoxWire, heapLeaf]
+
+/-- The renamings of `p` and the checks of `apiRenamingOk` (`apiRenamings`), and the procedures
+after the renaming. -/
+meta def printRenamings (p : Wire.Program) : IO Unit :=
+  match Cortex.TestCortex.wireUnrenamed p, Cortex.wireToCortex p with
+  | .ok m, .ok r => IO.println s!"{Cortex.TestCortex.apiRenamings m} {r.procedures.map (·.name)}"
+  | .error e, _ | _, .error e => IO.println e
+
+-- Each program fails `r_is_1` in the interpreter, which runs it under its own names.
+#guard readingPrograms.all fun p =>
+  (Cortex.interpretWire p 1000).toOption.map (·.failed) == some #["main"]
+
+/--
+info: ([(Heap, Heap_1)], true) [Root$Node$val, Heap_1$Node$val, main]
+([(Heap, Heap_1)], true) [Root$Node$val, Heap_1$Node$val, main]
+([(Tag, Tag_1)], true) [Root$Node$val, Tag_1$Node$val, main]
+([(Tag, Tag_1)], true) [Root$Node$val, Tag_1$Node$val, main]
+([(Foo$Tag, Foo$Tag_1)], true) [Root$Tag$get, Foo$Tag$get, main]
+([(Root$Y$Tag, Root$Y$Tag_1), (X$Y$Tag, X$Y$Tag_1)], true) [Root$Y$Tag_1, X$Y$Tag_1, main]
+([(Ref, Ref_1)], true) [Root$A$B$get, Ref_1$A$B$get, main]
+([(Ref, Ref_1)], true) [Root$A$B$get, Ref_1$A$B$get, main]
+([(Heap, Heap_1)], true) [Root$Box$get, Heap_1$Box$get, main]
+([(Heap, Heap_1)], true) [Root$val, Heap$Leaf$val, main]
+-/
+#guard_msgs in
+#eval readingPrograms.forM printRenamings
+
+/--
+info: Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+Cortex.HeapRoute.monolithic: ❓ unknown
+Cortex.HeapRoute.perField: ❓ unknown
+Cortex.HeapRoute.heapApi: ❓ unknown
+-/
+#guard_msgs in
+#eval readingPrograms.forM rIs1OnRoutes
+
+/-- `heapBoxWire` with `Heap$Box` of each kind: constrained, opaque or a datatype. -/
+meta def heapBox (kind : Nat) : Option UnorderedProgram :=
+  let p := if kind == 0 then heapBoxWire else
+    dispatchProg [("Root", []), ("Heap", ["Root"])] [] "Root" "Heap" "Box$get"
+  (Cortex.TestCortex.wireUnrenamed p).toOption.map fun m =>
+    if kind == 1 then { m with opaqueTypes := [{ name := "Heap$Box", params := [] }] }
+    else if kind == 2 then
+      let c : Lambda.LConstr Unit := { name := ⟨"Heap$Box.mk", ()⟩, args := [] }
+      { m with datatypes := [{ name := "Heap$Box", typeArgs := [], constrs := [c],
+                               constrs_ne := rfl }] }
+    else m
+
+#guard [0, 1, 2].all fun k => (heapBox k).map (fun m =>
+  (Cortex.TestCortex.apiRenamings m, (Cortex.renameApiNames m).toOption.map fun r =>
+    (r.procedures.map (·.name), r.dispatchTargets "Root" "Box$get"))) ==
+  some (([("Heap", "Heap_1")], true),
+    some (["Root$Box$get", "Heap_1$Box$get", "main"], [("Heap_1", "Heap_1$Box$get")]))
+
+/-- Shape 1 with both readings of `Heap$Node$val` used by dispatch: the class `Heap$Node` extends
+`Node`, and `main` also calls `val` of `Node`. The renaming of `Heap` would name the procedure
+`Heap_1$Node$val` as the method `Node$val` of `Heap`, and keep `Heap$Node$val` as the method `val`
+of `Heap$Node`: the program is refused. -/
+meta def twoReadings : Wire.Program :=
+  let p := dispatchProg [("Root", []), ("Heap", ["Root"]), ("Node", []), ("Heap$Node", ["Node"])]
+    [] "Root" "Heap" "Node$val"
+  { p with procedures := p.procedures.map fun q =>
+    if q.name != "main" then q else
+    { q with body := q.body.map fun b => { b with blocks := b.blocks.map fun blk =>
+      { blk with cmds := blk.cmds ++ [.init "n" (.named "Node") none (at_ 256),
+        .new "n" "Heap$Node" (at_ 256), .init "s" .int none (at_ 257),
+        .virtualCall ["s"] "Node" "val" [.var "n"] (at_ 257)] } } } }
+
+#guard (Cortex.TestCortex.wireUnrenamed twoReadings).toOption.map
+  Cortex.TestCortex.apiRenamingError == some (some ("cannot rename the names of the heap API: " ++
+    "the procedure 'Heap$Node$val' implements both the method 'Node$val' of 'Heap' and the " ++
+    "method 'val' of 'Heap$Node', which need the different new names 'Heap_1$Node$val' and " ++
+    "'Heap$Node$val'; rename the procedure or one of the two types"))
+
+/--
+info: invalid Cortex program: cannot rename the names of the heap API: the procedure 'Heap$Node$val' implements both the method 'Node$val' of 'Heap' and the method 'val' of 'Heap$Node', which need the different new names 'Heap_1$Node$val' and 'Heap$Node$val'; rename the procedure or one of the two types
+invalid Cortex program: cannot rename the names of the heap API: the procedure 'Heap$Node$val' implements both the method 'Node$val' of 'Heap' and the method 'val' of 'Heap$Node', which need the different new names 'Heap_1$Node$val' and 'Heap$Node$val'; rename the procedure or one of the two types
+invalid Cortex program: cannot rename the names of the heap API: the procedure 'Heap$Node$val' implements both the method 'Node$val' of 'Heap' and the method 'val' of 'Heap$Node', which need the different new names 'Heap_1$Node$val' and 'Heap$Node$val'; rename the procedure or one of the two types
+-/
+#guard_msgs in
+#eval rIs1OnRoutes twoReadings
+
+/-- The Core program of `p` on the route over the heap API, printed. -/
+meta def heapApiCore (p : Wire.Program) : String :=
+  match Cortex.wireToCortex p >>= Cortex.toCoreProgramHeapApi with
+  | .ok c => toString (Cortex.formatHeapApi c)
+  | .error e => e
+
+/-- An array of `int`, tested against its own type and against the class `Object` it extends
+(`arrayParents`). On the route over the heap API `ExposeRef` lowers the tests over the program's
+array types, before they are dropped (`dropArrayTypesToRef`): each test reads the array's tag. -/
+meta def arrayTests : Wire.Program :=
+  { composites := [{ name := "Object", extending := [], fields := [] }],
+    arrayParents := ["Object"], constrained := [],
+    procedures := [proc "main" (at_ 126) [.init "a" (.array .int) none (at_ 127),
+      .newArray "a" .int (.int 2) (at_ 127), .init "ok" .bool none (at_ 128),
+      .instanceOf "ok" (.var "a") (.array .int) (at_ 128),
+      .assert "array" (.var "ok") none (at_ 129),
+      .instanceOf "ok" (.var "a") (.named "Object") (at_ 130),
+      .assert "object" (.var "ok") none (at_ 131)]] }
+
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval typeCheckHeapApi arrayTests
+
+#guard_msgs in
+#eval interpret arrayTests
+
+#guard (heapApiCore arrayTests).contains
+  "ok := !(a == |Ref.null|) && |Ref.tag|(a) == |Array$Tag$c\\\\i\\\\n\\\\t.)|;"
+#guard (heapApiCore arrayTests).contains <| "ok := !(a == |Ref.null|) && (|Ref.tag|(a) == " ++
+  "Object$Tag || |Ref.tag|(a) == |Array$Tag$c\\\\i\\\\n\\\\t.)|);"
 
 /-- A parameter `Null` of `p` and a local `Null$user` of `q`. Neither is a name of the heap API,
 whose null reference is `Ref.null`, so the route over the heap API, which refuses the heap API's
@@ -2027,6 +2444,12 @@ meta def nullableArrayProgram : Wire.Program :=
 
 #guard_msgs in
 #eval interpret nullableArrayProgram
+
+-- On the route over the heap API, a new array of `NullableRef` takes the tag of the arrays of
+-- `Ref`, the one the vocabulary declares (`heapApiArrayTagsPass`).
+/-- info: Core type checking succeeded. -/
+#guard_msgs in
+#eval typeCheckHeapApi nullableArrayProgram
 
 /-- Type-check `p` as a Cortex program, without lowering it to Core. Print which step rejected
 `p`, or that the type check passed. -/
@@ -2497,19 +2920,20 @@ datatype $Heap {
   $MkHeap(data : Map int (Map $Field $Box), nextReference : int)
 };
 procedure q (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
-;
+spec {
+  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } ;
 procedure main (out x : int)
 cfg $cteEntry {
   $cteEntry: {
     goto $globalsEntry;
   }
   $globalsEntry: {
-    var $heapData$init : (Map int (Map $Field $Box));
-    var $heap : $Heap := $MkHeap($heapData$init, 0);
-    goto $heapEntry;
+    var $heap : $Heap;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $heapNextSnap : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -2533,11 +2957,8 @@ cfg $cteEntry {
   b0: {
     assert [a]: false;
     $callResult0 := x;
-    $heapNextSnap := $Heap..nextReference!($heap);
     call q(out $callResult0, out $callThrown, out $callExc, inout $heap);
     assume [constraint_Empty_1]: $callThrown || false;
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
-    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
@@ -2785,12 +3206,7 @@ meta def handlerNoClasses : Wire.Program :=
 -- The handler's binder `e` is a value of `$Composite` that no class constrains; the route over the
 -- heap API assumes of it only that it is not `Ref.null`, so both assertions fail on every route.
 /--
-info:
-
-Obligation alsoFalse: failed!
-
-Result obtained during evaluation.
-mustFail: ❌ fail
+info: mustFail: ❌ fail
 alsoFalse: ❌ fail
 mustFail: ❌ fail
 alsoFalse: ❌ fail

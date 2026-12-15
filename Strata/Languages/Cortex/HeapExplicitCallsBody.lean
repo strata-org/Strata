@@ -43,112 +43,45 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
-/-- `Ref.null` is a reference, safe in every heap. -/
+/-- Some value of `Ref` is safe in every heap. -/
 theorem null_safe {f : Fac} : ∃ n, IsOfTy f n refTy ∧ ∀ h, SafeRef f h n := by
-  obtain ⟨n, hn, hne⟩ := apiEval_op (f := f) (n := "Ref.null") (ty := refTy) rfl
-  exact ⟨n, hn, fun _ => safeRef_of_ref hn
-    (.inl (LExpr.denoteEval_eq_true (apiEval_var.2 ⟨rfl, hn.1⟩) (hne _)))⟩
+  obtain ⟨n, hn, -⟩ := apiEval_op (f := f) (n := "Ref.null") (ty := refTy) rfl
+  exact ⟨n, hn, fun _ => safeRef_of_isOfTy hn (by decide) (by decide) (by decide)⟩
 
-/-- A temporary is the receiver at `Ref`, an index or a length at `int`, or the value of an
-element write at a type `valTyOk` accepts. -/
+/-- A temporary is a length at `int`. -/
 theorem bodyTemps_cases {Γ : UnorderedProgram} {b : Body} {p : String × LMonoTy}
-    (hp : p ∈ bodyTemps Γ b) : p = (objVar, refTy) ∨ p = (idxVar, .int) ∨ p = (lenVar, .int) ∨
-      (p.1 = elemValVar ∧ valTyOk Γ p.2 = true) := by
+    (hp : p ∈ bodyTemps Γ b) : p = (lenVar, .int) := by
   obtain ⟨lb, -, hp⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hp)
   obtain ⟨c, -, hc⟩ := List.mem_flatMap.mp hp
   exact temps_cases hc
 
-/-- The temporary for the value of an element write has the erased type of an element write of
-the body. -/
-private theorem bodyTemps_val {Γ : UnorderedProgram} {b : Body} {t : LMonoTy}
-    (hp : (elemValVar, t) ∈ bodyTemps Γ b) : t ∈ elemWriteTys Γ b := by
-  obtain ⟨lb, hlb, hp⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hp)
-  obtain ⟨c, hc, hp⟩ := List.mem_flatMap.mp hp
-  obtain ⟨a, i, v, vs, m, md, rfl, rfl⟩ := temps_val hp
-  exact List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_filterMap.mpr
-    ⟨_, hc, rfl⟩⟩)
-
-/-- The names of the temporaries: the receiver, the index, the length and the value of an
-element write are distinct. -/
-private theorem temp_names :
-    [objVar, idxVar, lenVar, elemValVar].Nodup := by
-  simp only [objVar, readObjVar, idxVar, lenVar, elemValVar]; decide
-
-/-- The temporaries have distinct names, in a body whose element writes are at one erased
-element type. -/
-private theorem bodyTemps_nodup (Γ : UnorderedProgram) (b : Body) (hw : (elemWriteTys Γ b).length ≤ 1) :
+/-- The temporaries have distinct names. -/
+private theorem bodyTemps_nodup (Γ : UnorderedProgram) (b : Body) :
     ((bodyTemps Γ b).map Prod.fst).Nodup := by
   rw [List.Nodup, List.pairwise_map]
-  refine (eraseDups_Nodup _).imp_of_mem fun {p q} hp hq hne he => hne ?_
-  have hn := temp_names
-  simp only [List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false, not_or] at hn
-  obtain ⟨p₁, p₂⟩ := p
-  obtain ⟨q₁, q₂⟩ := q
-  simp only at he
-  subst he
-  have hval : p₁ = elemValVar → p₂ = q₂ := fun h => by
-    subst h
-    have h1 := bodyTemps_val hp
-    have h2 := bodyTemps_val hq
-    match hl : elemWriteTys Γ b, hw with
-    | [], _ => simp [hl] at h1
-    | [_], _ => simp only [hl, List.mem_singleton] at h1 h2; rw [h1, h2]
-    | _ :: _ :: _, h => simp at h
-  rcases bodyTemps_cases hp with h | h | h | ⟨h, -⟩ <;>
-    rcases bodyTemps_cases hq with h' | h' | h' | ⟨h', -⟩ <;>
-    simp only [Prod.mk.injEq] at h h' <;>
-    first
-      | (obtain ⟨rfl, rfl⟩ := h; obtain ⟨-, rfl⟩ := h'; rfl)
-      | (rw [hval h])
-      | (obtain ⟨rfl, -⟩ := h; simp_all)
-      | (obtain ⟨rfl, -⟩ := h'; simp_all)
+  refine (eraseDups_Nodup _).imp_of_mem fun {p q} hp hq hne _ => hne ?_
+  rw [bodyTemps_cases hp, bodyTemps_cases hq]
 
 /-- The type of a temporary is stable under the erasure, in a program the pass accepts. -/
 theorem temp_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {b : Body}
     {p : String × LMonoTy} (hp : p ∈ bodyTemps Γ b) : eraseMono Γ p.2 = p.2 := by
-  rcases bodyTemps_cases hp with rfl | rfl | rfl | ⟨-, hv⟩
-  · exact run_eraseMono_refTy hrun
-  · exact run_eraseMono_int hrun
-  · exact run_eraseMono_int hrun
-  · simp only [valTyOk, Bool.and_eq_true, decide_eq_true_eq] at hv; exact hv.1.2
-
-/-- The element writes of a body of a program the pass accepts are at one erased type. -/
-theorem run_elemWriteTys {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
-    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) : (elemWriteTys Γ b).length ≤ 1 := by
-  have h := inputError_none_elemWrites (run_inputError hrun)
-  simp only [elemWritesTyped, List.all_eq_true] at h
-  simpa [hb] using h p hp
+  rw [bodyTemps_cases hp]
+  exact run_eraseMono_int hrun
 
 /-- A temporary has a value of its type that is safe in every heap, and its type is stable under
 the erasure, in a program the pass accepts. -/
 private theorem temp_ok {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {b : Body}
     {p : String × LMonoTy} (hp : p ∈ bodyTemps Γ b) :
     (∃ u, IsOfTy f u p.2 ∧ ∀ h, SafeRef f h u) ∧ eraseMono Γ p.2 = p.2 := by
-  have inh : ∀ τ : LMonoTy, τ.IsGround → ∃ u, IsOfTy f u τ := fun τ hg =>
-    letI := f.model.allInhabited
-    ⟨⟨_, τ.substTyVars f.tyVarVal, default⟩, (isOfTy_iff hg).2 ⟨rfl, rfl⟩⟩
-  rcases bodyTemps_cases hp with rfl | rfl | rfl | ⟨-, hv⟩
-  · obtain ⟨n, hn, hns⟩ := null_safe (f := f)
-    exact ⟨⟨n, hn, hns⟩, run_eraseMono_refTy hrun⟩
-  · obtain ⟨u, hu⟩ := inh .int rfl
-    exact ⟨⟨u, hu, fun _ => safeRef_of_isOfTy hu (by decide) (by decide) (by decide)⟩,
-      run_eraseMono_int hrun⟩
-  · obtain ⟨u, hu⟩ := inh .int rfl
-    exact ⟨⟨u, hu, fun _ => safeRef_of_isOfTy hu (by decide) (by decide) (by decide)⟩,
-      run_eraseMono_int hrun⟩
-  · simp only [valTyOk, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
-      bne_iff_ne, ne_eq, Bool.not_eq_true'] at hv
-    obtain ⟨⟨⟨⟨hg, hs⟩, -⟩, he⟩, -⟩ := hv
-    refine ⟨?_, he⟩
-    by_cases hr : p.2 = refTy
-    · obtain ⟨n, hn, hns⟩ := null_safe (f := f)
-      exact ⟨n, hr ▸ hn, hns⟩
-    · obtain ⟨hc, hd⟩ := hs.resolve_left hr
-      obtain ⟨u, hu⟩ := inh _ hg
-      exact ⟨u, hu, fun _ => safeRef_of_isOfTy hu hr hc hd⟩
+  rw [bodyTemps_cases hp]
+  letI := f.model.allInhabited
+  have hu : IsOfTy f ⟨_, LMonoTy.int.substTyVars f.tyVarVal, default⟩ .int :=
+    (isOfTy_iff rfl).2 ⟨rfl, rfl⟩
+  exact ⟨⟨_, hu, fun _ => safeRef_of_isOfTy hu (by decide) (by decide) (by decide)⟩,
+    run_eraseMono_int hrun⟩
 
 /-- The declarations of temporaries that no variable of `vars` names and that a store leaves
-unbound bind them, to `Ref.null` and to the heap `h`, with no event. -/
+unbound bind them to values of their types, with no event. -/
 theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f) {vars : List (String × String)}
     {hp : SemValue} :
@@ -207,37 +140,39 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     · rw [hk y fun p hp => hy p (.tail _ hp)]
       simp [bind, hy _ (.head _)]
 
-/-- The assumptions that safe references are safe run with true assumptions. -/
+/-- The assumptions that variables of types with a safety fact (`hasSafeT`) holding safe values
+are safe run with true assumptions. -/
 theorem assumes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {vars : List (String × String)} {σ : Store}
     {h hp : SemValue} (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy) :
-    ∀ xs : List Core.Expression.Ident,
-      (∀ x ∈ xs, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) →
+    ∀ xs : List (Core.Expression.Ident × LMonoTy),
+      (∀ x ∈ xs, hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) →
       ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
-          ((xs.map fun x => assumeSafe x .empty).flatMap
+          ((xs.map fun (x, t) => assumeSafe t x .empty).flatMap
             (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp, none⟩ evp ∧
         HTrace [] evp
   | [], _ => ⟨[], .nil, .nil⟩
   | x :: xs, hx => by
-    obtain ⟨v, hv, hvt, hvs⟩ := hx x (.head _)
+    obtain ⟨hst, v, hv, hvt, hvs⟩ := hx x (.head _)
     obtain ⟨e₁, h₁, t₁⟩ := assumeSafe_runs hrun (vars := vars) (md := .empty) hm (hp := hp)
-      (ex := none) hh hv
-      hht hvt hvs
+      (ex := none) hst hh hv hht hvt hvs
     obtain ⟨e₂, h₂, t₂⟩ := assumes_run hrun hm hh hht xs fun y hy => hx y (.tail _ hy)
     exact ⟨e₁ ++ e₂, by simpa using h₁.append h₂, by simpa [List.flatMap_append] using t₁.append t₂⟩
 
 /-- The entry block of a lowered body runs, from a store that binds `$heap` to a heap, the
-reference inputs to safe references and no temporary, to the input's entry with true
-assumptions, the temporaries bound to values of their types and the other names kept. -/
+inputs `refIns` to safe values of their types, which have safety facts, and no temporary, to
+the input's entry with true assumptions, the temporaries bound to values of their types and the
+other names kept. -/
 theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) {refIns refPars : List Core.Expression.Ident}
-    {b : Body} (hw : (elemWriteTys Γ b).length ≤ 1) {fr' : Fr}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f)
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)} {b : Body} {fr' : Fr}
     (hl : lowerBody Γ refIns refPars b = .ok fr'.body)
     (hvars : ∀ p ∈ bodyTemps Γ b, fr'.vars.lookup p.1 = none) {σ : Store} {h hp : SemValue}
     (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy)
     (hfresh : ∀ p ∈ bodyTemps Γ b, σ (ident p.1) = none)
-    (hrefs : ∀ x ∈ refIns, ∃ v, σ x = some v ∧ IsOfTy f v refTy ∧ SafeRef f h v) :
+    (hrefs : ∀ x ∈ refIns,
+      hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) :
     ∃ σ₁ evs,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
         (.atBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry ⟨⟨σ, f⟩, hp, none⟩) evs
@@ -248,12 +183,13 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
   obtain ⟨-, -, hlk⟩ := lowered_entry hl
   obtain ⟨e₁, h₁, t₁⟩ := assumes_run hrun hm (vars := fr'.vars) (hp := hp) hh hht refIns hrefs
   obtain ⟨σ₁, h₂, ht, hk⟩ := temps_init_runs hrun hwf (vars := fr'.vars) (hp := hp)
-    (bodyTemps Γ b) σ (bodyTemps_nodup Γ b hw) (fun p hp => temp_ok hrun hp) hfresh hvars
+    (bodyTemps Γ b) σ (bodyTemps_nodup Γ b) (fun p hp => temp_ok hrun hp) hfresh hvars
   have htt : ceval (Program.unordered Γ').ctx f σ₁ HasBool.tt =
       some (HasBool.ttVal (P := Core.Expression) f) := hwf.val.eval_tt σ₁
   have hcmds : fr'.blockCmds (Program.unordered Γ').ctx
       { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry } =
-      (refIns.map fun x => assumeSafe x .empty).flatMap (checkedCmd (Program.unordered Γ').ctx fr'.vars) ++
+      (refIns.map fun (x, t) => assumeSafe t x .empty).flatMap
+        (checkedCmd (Program.unordered Γ').ctx fr'.vars) ++
         ((bodyTemps Γ b).map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
           (checkedCmd (Program.unordered Γ').ctx fr'.vars) := by
     simp [Fr.blockCmds, entryDecls, TransferCmd.jump]

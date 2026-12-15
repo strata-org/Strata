@@ -251,6 +251,15 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
     obtain ⟨vs, m⟩ := ety
     simp [checkedCmd, chk, checkOf, checkVar, hsem]
   | arrayLength | instanceOfComponent => simp [checkedCmd, chk, checkVar]
+  | writeField o r e md =>
+    simp only [checkedCmd, chk]
+    split
+    · simp [checkOf, hsem]
+    · rfl
+  | new x k inits md =>
+    have hn : newChecks Γ k inits md = [] := List.flatMap_eq_nil_iff.2 fun ⟨r, _⟩ _ => by
+      simp only [checkOf, hsem]; split <;> rfl
+    simp [checkedCmd, chk, hn]
   | _ => rfl
 
 /-- In a context without constrained types, the commands of a block of a frame with no

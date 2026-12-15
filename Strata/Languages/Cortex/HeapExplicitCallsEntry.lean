@@ -84,40 +84,48 @@ theorem outOnly_align {f : Fac} {σ : Store} (ins : List (Core.Expression.Ident 
       obtain ⟨y, hy, hyv⟩ := outOnly_align ins lhs os _ h o v hm
       exact ⟨y, .tail _ hy, hyv⟩
 
-/-- A type that erases to `Ref` erases to the monotype `Ref`. -/
-theorem isRefTy_mono {Γ : UnorderedProgram} {t : LTy} (h : isRefTy Γ t = true) :
-    (eraseTy Γ t).toMonoType? = some refTy := by
-  simp only [isRefTy] at h
-  split at h
-  · rename_i m hm
-    simp only [beq_iff_eq] at h
-    subst h
-    simp [hm, LTy.toMonoType?]
-  · cases h
+/-- A type that `safeMono?` maps to `m` erases to the monotype `m`. -/
+theorem safeMono_mono {Γ : UnorderedProgram} {t : LTy} {m : LMonoTy}
+    (h : safeMono? Γ t = some m) : (eraseTy Γ t).toMonoType? = some m := by
+  rw [(safeMono?_some h).1]
+  rfl
 
-/-- A variable of a reference type of a body of a procedure of the input is declared at `Ref`. -/
-theorem rv_declAnn {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
-    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String}
-    (hy : y ∈ bodyRefVars Γ (refParams Γ p) b) : declAnn Γ p b ⟨y, ()⟩ = some refTy := by
-  simp only [bodyRefVars, List.mem_append, List.mem_map, refParams, List.mem_filter,
-    refLocals, List.mem_flatMap, List.mem_filterMap] at hy
-  rcases hy with (⟨x, ⟨⟨x', t⟩, ⟨hxt, hr⟩, rfl⟩, rfl⟩ | ⟨lb, hlb, c, hc, hcy⟩) | ⟨⟨g, t⟩, ⟨hg, hr⟩, rfl⟩
-  · rw [show (⟨x'.name, ()⟩ : Core.Expression.Ident) = x' from rfl,
-      run_declAnn_params hrun hp hb (x', t) (List.mem_append_left _ (List.mem_append.mpr hxt))]
-    exact isRefTy_mono hr
+/-- A variable that a body of a procedure of the input assumes safe at the type `m` is declared
+at the erased type of a type that `safeMono?` maps to `m`. -/
+private theorem rv_decl {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String} {m : LMonoTy}
+    (hy : (bodyRefVars Γ (refParams Γ p) b).lookup y = some m) :
+    ∃ t, safeMono? Γ t = some m ∧ declAnn Γ p b ⟨y, ()⟩ = (eraseTy Γ t).toMonoType? := by
+  obtain ⟨hpg, hin⟩ := run_refVarsTyped hrun hp hb hy
+  have hmem := List.mem_of_lookup_eq_some hy
+  simp only [bodyRefVars, List.mem_append, List.mem_map, refParams, List.mem_filterMap,
+    refLocals, List.mem_flatMap, Option.map_eq_some_iff, Prod.mk.injEq] at hmem
+  rcases hmem with (⟨_, ⟨⟨x', ty⟩, hxt, _, -, h1⟩, h2⟩ | ⟨lb, hlb, c, hc, hcy⟩) |
+    ⟨⟨g, ty⟩, hg, _, -, h1⟩
+  · subst h1
+    obtain ⟨rfl, -⟩ := h2
+    have hm := List.mem_append_left Γ.globals (List.mem_append.mpr hxt)
+    exact ⟨ty, hpg _ hm rfl, run_declAnn_params hrun hp hb (x', ty) hm⟩
   · match c, hcy with
     | .cmd (.init x t e md), hcy =>
-      simp only at hcy
-      split at hcy
-      · rename_i hr
-        cases hcy
-        rw [show (⟨x.name, ()⟩ : Core.Expression.Ident) = x from rfl,
-          run_declAnn_inits hrun hp hb lb hlb x t e md hc]
-        exact isRefTy_mono hr
-      · cases hcy
-  · rw [show (⟨g.name, ()⟩ : Core.Expression.Ident) = g from rfl,
-      run_declAnn_params hrun hp hb (g, t) (List.mem_append_right _ hg)]
-    exact isRefTy_mono hr
+      cases hs : safeMono? Γ t with
+      | none => simp [hs] at hcy
+      | some m' =>
+        simp only [hs, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hcy
+        obtain ⟨rfl, -⟩ := hcy
+        exact ⟨t, hin lb hlb x t e md hc rfl, run_declAnn_inits hrun hp hb lb hlb x t e md hc⟩
+  · obtain ⟨rfl, -⟩ := h1
+    have hm := List.mem_append_right (p.inputs ++ p.outputs) hg
+    exact ⟨ty, hpg _ hm rfl, run_declAnn_params hrun hp hb (g, ty) hm⟩
+
+/-- A variable that a body of a procedure of the input assumes safe at the type `m` is declared
+at `m`. -/
+theorem rv_declAnn {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String} {m : LMonoTy}
+    (hy : (bodyRefVars Γ (refParams Γ p) b).lookup y = some m) :
+    declAnn Γ p b ⟨y, ()⟩ = some m := by
+  obtain ⟨t, ht, he⟩ := rv_decl hrun hp hb hy
+  exact he.trans (safeMono_mono ht)
 
 /-- The entry store of a well-typed call holds values of their declared types in the callee's
 body, from a caller's store that holds values of the caller's declared types. -/
@@ -162,18 +170,20 @@ theorem callFrame_typed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n
     obtain ⟨x, hx, hxv⟩ := outOnly_align p.inputs lhs p.outputs outs hro xt v hxt
     exact ht x v m hxv ((htyo x xt hx).trans hm)
 
-/-- In a typed store of a body, the variables of a reference type hold references. -/
+/-- In a typed store of a body, each variable the body assumes safe holds a value of the type it
+is assumed safe at, a type that has a safety fact. -/
 theorem TypedStore.refs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
     (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {f : Fac} {σ : Store}
     (ht : TypedStore f (declAnn Γ p b) σ) : RefsHold f (bodyRefVars Γ (refParams Γ p) b) σ :=
-  fun _ hy v hv => ht _ v refTy hv (rv_declAnn hrun hp hb hy)
+  fun _ m hy => have ⟨_, hs, he⟩ := rv_decl hrun hp hb hy
+    ⟨(safeMono?_some hs).2, fun v hv => ht _ v m hv (he.trans (safeMono_mono hs))⟩
 
 /-- A call of the input that runs a body, from a state related to the output's, enters a state
 related to the output's entry state (`EntryRel`); the output's call enters its lowered callee
-with the input's entry store and the heap in `$heap`, a store of safe references. -/
+with the input's entry store and the heap in `$heap`, a store of safe values. -/
 theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     {ann : Core.Expression.Ident → Option LMonoTy} {ts : List (String × LMonoTy)}
-    {rv : List String} {s s' : CState} (hs : SRel Γ f ann ts rv s s') {n : ProcName}
+    {rv : List (String × LMonoTy)} {s s' : CState} (hs : SRel Γ f ann ts rv s s') {n : ProcName}
     {p p' : Procedure} (hfp : (Program.unordered Γ).ctx.findProcedure? n = some p)
     (hl : LoweredProc Γ p p') {args : List Expr} {lhs : List Core.Expression.Ident} {σ₀ : Store}
     (hcf : CallFrame (Program.unordered Γ).ctx s.env.factory s.env.store p args lhs σ₀)
@@ -214,7 +224,7 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
             noHeap := hnone
             outHeap := hs.rel.outHeap
             outAlloc := hs.rel.outAlloc
-            safe := ⟨rfl, hss0.composite, hcl⟩
+            safe := ⟨rfl, hss0, hcl⟩
             heapTy := hs.heapTy
             refs := fun b hb => TypedStore.refs hrun hp hb (htyb b hb)
             typed := htyb
@@ -223,7 +233,8 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
               have h := (initStates_bound hii x hx).1
               show (σ₀ x).isSome
               rw [initStates_keepBound hio h]; exact h
-            exn := ⟨rfl, rfl⟩ }
+            exn := ⟨rfl, rfl⟩
+            constrained := hs.constrained }
 
 end -- public section
 

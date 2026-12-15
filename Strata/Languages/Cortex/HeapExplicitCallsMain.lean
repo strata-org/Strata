@@ -100,7 +100,36 @@ theorem declAnn_cases {Γ : UnorderedProgram} {p : Procedure} {b : Body} {y : Co
 /-- The reference inputs of a procedure read in the context of a program are the program's. -/
 theorem refInputs_ctx (Γ : UnorderedProgram) (p : Procedure) :
     refInputs (Program.unordered Γ).ctx p = refInputs Γ p := by
-  simp only [refInputs, ctx_eraseTy]
+  simp only [refInputs, safeMono?, ctx_eraseTy]
+
+/-- A variable that a body of a procedure of the input assumes safe at `m` with no parameters
+assumed safe is assumed safe at `m` with the procedure's parameters. -/
+theorem rv_lookup_nil {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String} {m : LMonoTy}
+    (hy : (bodyRefVars Γ [] b).lookup y = some m) :
+    (bodyRefVars Γ (refParams Γ p) b).lookup y = some m := by
+  have hm := List.mem_of_lookup_eq_some hy
+  simp only [bodyRefVars, List.map_nil, List.nil_append, List.mem_append] at hm
+  obtain ⟨w, hw, -⟩ := List.exists_lookup_of_mem (l := bodyRefVars Γ (refParams Γ p) b) (x := y)
+    (v := m) (by
+      simp only [bodyRefVars, List.mem_append]
+      exact hm.elim (fun h => .inl (.inr h)) .inr)
+  obtain ⟨h1, h2⟩ := run_refVarsTyped hrun hp hb hw
+  rw [hw]
+  rcases hm with h | h
+  · simp only [refLocals, List.mem_flatMap, List.mem_filterMap] at h
+    obtain ⟨lb, hlb, c, hc, hcm⟩ := h
+    split at hcm
+    · obtain ⟨t, ht, he⟩ := Option.map_eq_some_iff.mp hcm
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact (h2 lb hlb _ _ _ _ hc rfl).symm.trans ht
+    · cases hcm
+  · obtain ⟨g, hg, hgm⟩ := List.mem_filterMap.mp h
+    obtain ⟨t, ht, he⟩ := Option.map_eq_some_iff.mp hgm
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact (h1 g (List.mem_append_right _ hg) rfl).symm.trans ht
 
 /-- The initial store of a run of the input from an entry frame whose procedure is `p`, with the
 frame's body, holds values of the types the body declares. -/
@@ -146,28 +175,27 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   -- the procedure of the frame
   obtain ⟨hfresh₀, p, hfp, hb⟩ := hfr
   have hp := List.mem_of_find?_eq_some hfp
-  obtain ⟨hrp, hri⟩ : (∀ y ∈ bodyRefVars Γ (frameRefParams Γ st) st.body,
-        y ∈ bodyRefVars Γ (refParams Γ p) st.body) ∧
-      ∀ x ∈ frameRefInputs Γ st, (∃ v, ρ₀.store x = some v ∧ IsOfTy ρ₀.factory v refTy) ∧
-        x ∈ st.inputs := by
+  obtain ⟨hrp, hri⟩ : (∀ y m, (bodyRefVars Γ (frameRefParams Γ st) st.body).lookup y = some m →
+        (bodyRefVars Γ (refParams Γ p) st.body).lookup y = some m) ∧
+      ∀ x ∈ frameRefInputs Γ st, hasSafeT x.2 = true ∧
+        (∃ v, ρ₀.store x.1 = some v ∧ IsOfTy ρ₀.factory v x.2) ∧ x.1 ∈ st.inputs := by
     cases hfq : frameProc Γ st with
     | some p₀ =>
       obtain ⟨hfp₀, hd⟩ : Γ.findProcedure? st.proc = some p₀ ∧
           p₀.inputs.map Prod.fst = st.inputs := by
         simpa [frameProc, Option.filter_eq_some_iff] using hfq
       obtain rfl := Option.some.inj (hfp₀.symm.trans hfp)
-      refine ⟨fun y hy => by simpa [frameRefParams, hfq] using hy, fun x hx => ?_⟩
+      refine ⟨fun y m hy => by simpa [frameRefParams, hfq] using hy, fun x hx => ?_⟩
       simp only [frameRefInputs, hfq, Option.map_some, Option.getD_some] at hx
-      refine ⟨hwf.entryRefsBound p₀ hfp hd x (by rwa [refInputs_ctx]), ?_⟩
-      rw [← hd]
-      simp only [refInputs, List.mem_map, List.mem_filter] at hx ⊢
-      obtain ⟨xt, ⟨hxt, -⟩, rfl⟩ := hx
-      exact ⟨xt, hxt, rfl⟩
+      refine ⟨?_, hwf.entryRefsBound p₀ hfp hd x (by rwa [refInputs_ctx]), ?_⟩
+      all_goals obtain ⟨⟨x', ty⟩, hxt, hx'⟩ := List.mem_filterMap.mp hx
+      all_goals obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hx'
+      · exact (safeMono?_some ht).2
+      · rw [← hd]; exact List.mem_map_of_mem (f := Prod.fst) hxt
     | none =>
-      refine ⟨fun y hy => ?_, fun x hx => ?_⟩
-      · simp only [frameRefParams, hfq, Option.map_none, Option.getD_none, bodyRefVars,
-          List.map_nil, List.nil_append] at hy
-        rw [bodyRefVars, List.append_assoc]; exact List.mem_append_right _ hy
+      refine ⟨fun y m hy => ?_, fun x hx => ?_⟩
+      · simp only [frameRefParams, hfq, Option.map_none, Option.getD_none] at hy
+        exact rv_lookup_nil hrun hp hb hy
       · simp [frameRefInputs, hfq] at hx
   -- the lowered procedure
   obtain ⟨p', hfp', hl⟩ := lowered_proc hrun (n := st.proc) hfp
@@ -182,14 +210,14 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hinOff : NamesOff st.inputs := fun x hx => hfresh₀ x (List.mem_append_left _
     (List.mem_append_right _ hx))
   -- the initial environments
-  obtain ⟨⟨hf', hσ'⟩, hsafe, hcl⟩ := hρ
+  obtain ⟨⟨hf', hσ'⟩, hsafe, hcl, hcon⟩ := hρ
   rcases ρ₀' with ⟨σ', f'⟩
   simp only at hf' hσ'
   subst hf' hσ'
   rcases ρ₀ with ⟨σ₀, f⟩
   have hH := entryHeap_spec hwf
-  simp only at hH hsafe hcl
-  generalize hHdef : entryHeap f σ₀ = H at hH hsafe hcl
+  simp only at hH hsafe hcl hcon
+  generalize hHdef : entryHeap f σ₀ = H at hH hsafe hcl hcon
   have hne : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ ident heapVar :=
     fun x hx he => hx (he ▸ pfx_heapVar)
   have hOff : OffHeap σ₀ (σ₀.update (ident heapVar) H) := fun x hx => by
@@ -238,15 +266,15 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr
         ⟨lb, hlb, List.mem_flatMap.mpr ⟨_, hc, by simp [IRCmd.declared]⟩⟩))
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf.toWellFormedSemanticEval
-    hwf.heapApi (run_elemWriteTys hrun hp hb)
+    hwf.heapApi
     (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
     (σ := σ₀.update (ident heapVar) H) (hp := H) hlow hvars (by simp [SemanticStore.update]) hH.1
     (fun q hq => by
       simp only [SemanticStore.update, (bodyTemps_pfx q hq).2, ↓reduceIte]
       exact hnoHeap _ (bodyTemps_pfx q hq).1)
     (fun x hx => by
-      obtain ⟨⟨v, hv, hvt⟩, hxi⟩ := hri x hx
-      exact ⟨v, (hOff x (hinOff x hxi)).trans hv, hvt, hss x v hv⟩)
+      obtain ⟨hst, ⟨v, hv, hvt⟩, hxi⟩ := hri x hx
+      exact ⟨hst, v, (hOff x.1 (hinOff x.1 hxi)).trans hv, hvt, hss x.1 v hv⟩)
   have hEH : entryHeap f (σ₀.update (ident heapVar) H) = H := by
     rw [← hHdef]
     simp [entryHeap, SemanticStore.update, hne _ entryHeapVar_off]
@@ -260,9 +288,9 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       (bodyRefVars Γ (frameRefParams Γ st) st.body) ⟨⟨σ₀, f⟩, H, none⟩ ⟨⟨σ₁, f⟩, H, none⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hnt y (.inl hy))).trans (hOff y hy),
       (hkeep _ (hnt _ (.inr rfl))).trans (by simp [SemanticStore.update]), fun q hq => ?_, rfl,
-      hH, fun _ _ => Iff.rfl⟩, ⟨rfl, hss.composite, hcl⟩, hH.1,
-      fun y hy v hv => TypedStore.refs hrun hp hb (initial_typed hwf hfp) y (hrp y hy) v hv,
-      initial_typed hwf hfp, hnoHeap⟩
+      hH, fun _ _ => Iff.rfl⟩, ⟨rfl, hss, hcl⟩, hH.1,
+      fun y m hy => TypedStore.refs hrun hp hb (initial_typed hwf hfp) y m (hrp y m hy),
+      initial_typed hwf hfp, hnoHeap, hcon⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
     rw [temp_erase hrun hq]; exact hut
@@ -360,13 +388,15 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       exact ⟨_, _, StepProc.run_running hrun₁, heapTraceRel_of_HTrace (hev cs₁ fun c hc => hcs ▸
         List.mem_append_left _ hc), fun _ h => nomatch h⟩
     · obtain ⟨c₂', evs₂, htr₂, ht₂, -⟩ :=
-        trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hin h₂ _ _ _ _ _ hok c₀' hc₀
+        trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hwf.refTag hin h₂ _ _ _ _ _ hok c₀'
+          hc₀
       exact ⟨_, _, StepProc.run_running (cortex_entryCfg_run (.trans _ htr₀ htr₂)),
         heapTraceRel_of_HTrace (hall.append (HTrace.pre ht₀ ht₂)), fun _ h => nomatch h⟩
   · rcases cortex_entryCfg_split hb with ⟨_, _, _, _, hc'⟩ | ⟨τ₂, rfl, h₂⟩
     · cases hc'
     obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ :=
-      trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hin h₂ _ _ _ _ _ hok c₀' hc₀
+      trace_sim hrun hwf.toWellFormedSemanticEval hwf.heapApi hwf.refTag hin h₂ _ _ _ _ _ hok c₀'
+        hc₀
     cases c₂' <;> simp only [CfgRel] at hc₂
     have hins : NamesOff st.frame.inputs := fun x hx => hfr.1.1 x (List.mem_append_left _
       (List.mem_append_right _ hx))

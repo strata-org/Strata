@@ -83,20 +83,23 @@ theorem freshLabel_not_mem (base : String) (used : List String) :
     simp at hle; omega
 
 /-- A block's lowering: its commands lowered, its transfer kept. -/
-@[expose] def BlockLowered (Γ : UnorderedProgram) (rv : List String) (blk blk' : LBlock) : Prop :=
+@[expose] def BlockLowered (Γ : UnorderedProgram) (rv : List (String × LMonoTy))
+    (blk blk' : LBlock) : Prop :=
   blk'.transfer = blk.transfer ∧ ∃ css, List.Rel₂ (fun c cs => lowerCmd Γ rv c = .ok cs)
     blk.cmds css ∧ blk'.cmds = css.flatten
 
-/-- The commands of the entry block of the lowering of `b` with the reference inputs `refIns`:
-the assumptions that they are safe, and the declarations of the temporaries. -/
-@[expose] def entryDecls (Γ : UnorderedProgram) (refIns : List Core.Expression.Ident) (b : Body) :
-    List IRCmd :=
-  refIns.map (fun x => assumeSafe x .empty) ++
+/-- The commands of the entry block of the lowering of `b` with the inputs `refIns` assumed
+safe at their types: the assumptions that they are safe, and the declarations of the
+temporaries. -/
+@[expose] def entryDecls (Γ : UnorderedProgram) (refIns : List (Core.Expression.Ident × LMonoTy))
+    (b : Body) : List IRCmd :=
+  refIns.map (fun (x, t) => assumeSafe t x .empty) ++
     (bodyTemps Γ b).map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
 
-/-- The entry block of a lowered body, which its blocks do not label, assumes the reference
-inputs safe, declares the temporaries and jumps to the input's entry. -/
-theorem lowered_entry {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
+/-- The entry block of a lowered body, which its blocks do not label, assumes the inputs
+`refIns` safe, declares the temporaries and jumps to the input's entry. -/
+theorem lowered_entry {Γ : UnorderedProgram}
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') :
     b'.cfg.entry ∉ b.cfg.labels ∧ b'.handlers = b.handlers ∧
       List.lookup b'.cfg.entry b'.cfg.blocks = some { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry } := by
@@ -108,7 +111,8 @@ theorem lowered_entry {Γ : UnorderedProgram} {refIns refPars : List Core.Expres
   simp [List.lookup, bodyTemps, entryDecls]
 
 /-- A block of the input's body is a block of its lowering, lowered. -/
-theorem lowered_lookup {Γ : UnorderedProgram} {refIns refPars : List Core.Expression.Ident}
+theorem lowered_lookup {Γ : UnorderedProgram}
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)}
     {b b' : Body} (h : lowerBody Γ refIns refPars b = .ok b') {t : Label} {blk : LBlock}
     (ht : List.lookup t b.cfg.blocks = some blk) :
     ∃ blk', List.lookup t b'.cfg.blocks = some blk' ∧
@@ -199,16 +203,17 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
 
 /-- A heap command is well typed for the declared types `ann`: the receiver of a field access or
 of an array access and the exception a `throw` raises name only declared variables and
-type-check at `Ref` with them, and the variable an allocation writes is declared at `Ref`. -/
+type-check at `$Composite` with them, and the variable an allocation writes is declared at
+`$Composite`. -/
 @[expose] def HeapCmdTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) :
     IRCmd → Prop
   | .readField _ o _ _ | .writeField o _ _ _ | .throw o _ =>
     (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ o), (ann x).isSome) ∧
-      LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars ann) = some refTy
+      LExpr.typeCheck [] ((eraseExpr Γ o).annotateFvars ann) = some compositeTy
   | .readElem _ a _ _ _ | .writeElem a _ _ _ _ | .arrayLength _ a _ =>
     (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ a), (ann x).isSome) ∧
-      LExpr.typeCheck [] ((eraseExpr Γ a).annotateFvars ann) = some refTy
-  | .new x _ _ _ | .newArray x _ _ _ => ann x = some refTy
+      LExpr.typeCheck [] ((eraseExpr Γ a).annotateFvars ann) = some compositeTy
+  | .new x _ _ _ | .newArray x _ _ _ => ann x = some compositeTy
   | _ => True
 
 /-- The initializers of an allocation `x := new k(inits)` name no variable with the prefix `$heap`
@@ -219,13 +224,16 @@ and do not read `x`. -/
   | _ => True
 
 /-- The facts about the running frame `fr` and its lowering `fr'` that the simulation of their
-steps reads, for the reference inputs `refIns`, reference parameters `refPars` and declared
-types `ann`: the frames are related (`FrameRel`), the temporaries of the body have the prefix
-`$heap` and are not `$heap`, the globals of a reference type are the body's variables of a
-reference type, `ann` gives each global its erased type, each call of the body is well typed,
-each `init` of the body declares its variable at the type `ann` gives it, and `ann` gives a
-handler's binder only the type `Ref`. -/
-structure FrameOK (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expression.Ident)
+steps reads, for the inputs `refIns` and parameters `refPars` assumed safe, with their types, and
+the declared types `ann`: the frames are related (`FrameRel`), the temporaries of the body have
+the prefix `$heap` and are not `$heap`, the globals that `safeMono?` maps to a type are assumed
+safe by the body at that type, `ann` gives each global its erased type, each call of the body is
+well typed, each `init` of the body declares its variable at the type `ann` gives it, `ann`
+gives a handler's binder only the type `$Composite` and each variable the body assumes safe the
+type it is assumed safe at, and each heap command is well typed and each allocation's
+initializers off the heap's names. -/
+structure FrameOK (Γ Γ' : UnorderedProgram)
+    (refIns refPars : List (Core.Expression.Ident × LMonoTy))
     (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : Prop where
   rel : FrameRel Γ Γ' refIns refPars fr fr'
   temps : ∀ p ∈ bodyTemps Γ fr.body, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar
@@ -234,84 +242,93 @@ structure FrameOK (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expres
   typed : ∀ c ∈ bodyCmds fr.body, CallCmdTyped Γ ann c
   inits : ∀ c ∈ bodyCmds fr.body, ∀ x t e md, c = .cmd (.init x t e md) → ∀ m, ann x = some m →
     (eraseTy (Program.unordered Γ).ctx t).toMonoType? = some m
-  binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = refTy
+  binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = compositeTy
+  rvAnn : ∀ y m, (bodyRefVars Γ refPars fr.body).lookup y = some m → ann ⟨y, ()⟩ = some m
   heapTyped : ∀ c ∈ bodyCmds fr.body, HeapCmdTyped Γ ann c
   newInits : ∀ c ∈ bodyCmds fr.body, NewInitsOff Γ c
-  fieldsNoComposite : FieldsNoComposite Γ
 
 /-- The facts about the input program that the simulation reads and that the checks of `run`
 establish (`run_heapInputOK`): every heap command of a body is well typed for the types the body
-declares (`HeapCmdTyped`), the initializers of every allocation, its default values included, name
-no variable with the prefix `$heap` and do not read the variable it writes (`NewInitsOff`), and no
-field has a type that erases to `Composite` (`FieldsNoComposite`). -/
+declares (`HeapCmdTyped`), and the initializers of every allocation, its default values included,
+name no variable with the prefix `$heap` and do not read the variable it writes
+(`NewInitsOff`). -/
 @[expose] def HeapInputOK (Γ : UnorderedProgram) : Prop :=
-  (∀ p ∈ Γ.procedures, ∀ b, p.body = some b → ∀ c ∈ bodyCmds b,
-    HeapCmdTyped Γ (declAnn Γ p b) c ∧ NewInitsOff Γ c) ∧
-  FieldsNoComposite Γ
+  ∀ p ∈ Γ.procedures, ∀ b, p.body = some b → ∀ c ∈ bodyCmds b,
+    HeapCmdTyped Γ (declAnn Γ p b) c ∧ NewInitsOff Γ c
 
-/-- A program without a refusal of `inputError?` has no field of a type that erases to `Composite`,
-and every command of its bodies passes
+/-- Every command of the bodies of a program without a refusal of `inputError?` passes
 `heapCmdTyped`, `newInitsOff` and `newCanon`. -/
 theorem inputError_none {Γ : UnorderedProgram} (h : inputError? Γ = none) :
-    fieldsNoComposite Γ = true ∧
-      ∀ p ∈ Γ.procedures, ∀ b, p.body = some b →
-        ∀ c ∈ bodyCmds b, heapCmdTyped Γ p b c = true ∧ newInitsOff Γ c = true ∧
-          newCanon Γ c = true := by
+    ∀ p ∈ Γ.procedures, ∀ b, p.body = some b →
+      ∀ c ∈ bodyCmds b, heapCmdTyped Γ p b c = true ∧ newInitsOff Γ c = true ∧
+        newCanon Γ c = true := by
   unfold inputError? at h
   split at h
   · cases h
-  split at h
-  · cases h
-  rename_i hf
-  split at h
-  · cases h
-  split at h
-  · cases h
-  refine ⟨by simpa using hf, fun p hp b hb c hc => ?_⟩
+  intro p hp b hb c hc
   have h1 := List.findSome?_eq_none_iff.1 h p hp
   rw [hb] at h1
   have h2 := List.findSome?_eq_none_iff.1 h1 c hc
   revert h2
   (repeat' split) <;> simp_all
 
-/-- A program without a refusal of `inputError?` writes, in each body, elements of one erased
-element type at most. -/
-theorem inputError_none_elemWrites {Γ : UnorderedProgram} (h : inputError? Γ = none) :
-    elemWritesTyped Γ = true := by
-  unfold inputError? at h
-  repeat (split at h; · cases h)
-  rename_i hw
-  simpa using hw
-
 /-- **The checks of `run` establish `HeapInputOK`**: a program the pass accepts has its heap
-commands over references, the values of its `new`s off the heap's names and the target, and no
-field of a type that erases to `Composite`. -/
+commands over objects, and the values of its `new`s off the heap's names and the target. -/
 theorem run_heapInputOK {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : HeapInputOK Γ := by
-  obtain ⟨hf, hc⟩ := inputError_none (run_inputError hrun)
-  refine ⟨fun p hp b hb c hcb => ?_, fun r d hd => ?_⟩
-  · obtain ⟨ht, ho, -⟩ := hc p hp b hb c hcb
-    refine ⟨?_, ?_⟩
-    · cases c <;> simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
-    · cases c with
-      | new x k inits md =>
-        intro rd hrd e he y ty hy
-        simp only [newInitsOff, List.all_eq_true] at ho
-        have h := ho rd hrd
-        rw [he] at h
-        simp only [Option.all_some, List.all_eq_true] at h
-        simpa using h _ hy
-      | _ => trivial
-  · have hm := findField?_mem hd
-    simp only [fieldsNoComposite, List.all_eq_true, decide_eq_true_eq] at hf
-    exact hf _ hm
+  intro p hp b hb c hcb
+  obtain ⟨ht, ho, -⟩ := inputError_none (run_inputError hrun) p hp b hb c hcb
+  refine ⟨?_, ?_⟩
+  · cases c <;> simp_all [heapCmdTyped, refTyped, HeapCmdTyped]
+  · cases c with
+    | new x k inits md =>
+      intro rd hrd e he y ty hy
+      simp only [newInitsOff, List.all_eq_true] at ho
+      have h := ho rd hrd
+      rw [he] at h
+      simp only [Option.all_some, List.all_eq_true] at h
+      simpa using h _ hy
+    | _ => trivial
 
 /-- Checks of the input that the output runs too relate the commands before others related. -/
 theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × String)}
-    {ts : List (String × LMonoTy)} {rv : List String} {K : IRCmd → Prop} {rest rest' : List IRCmd}
+    {ts : List (String × LMonoTy)} {rv : List (String × LMonoTy)} {K : IRCmd → Prop}
+    {rest rest' : List IRCmd}
     (h : Rest Γ Γ' vars vars' ts rv K rest rest') :
     ∀ cs : List IRCmd, (∀ c ∈ cs, ChkCmd Γ c) → Rest Γ Γ' vars vars' ts rv K (cs ++ rest) (cs ++ rest')
   | [], _ => h
   | c :: cs, hc => .check (hc c (.head _)) (Rest.checks h cs fun c' h' => hc c' (.tail _ h'))
+
+/-- Assertions keep their form under the checks of `checkedCmd`. -/
+private theorem asserts_checked {Γ : UnorderedProgram} {vars : List (String × String)} :
+    ∀ {l : List (Cmd Core.Expression)}, (∀ c ∈ l, ∃ lab e m, c = .assert lab e m) →
+      (l.map IRCmd.cmd).flatMap (checkedCmd Γ vars) = l.map IRCmd.cmd
+  | [], _ => rfl
+  | c :: l, h => by
+    obtain ⟨lab, e, m, rfl⟩ := h c (.head _)
+    simp only [List.map_cons, List.flatMap_cons, asserts_checked fun c hc => h c (.tail _ hc)]
+    rfl
+
+/-- The checks before an allocation are the same in the part of a program the relation reads. -/
+private theorem newChecks_ctx (Γ : UnorderedProgram) (c : TypeName)
+    (inits : List (FieldRef × Expr)) (md : MD) :
+    newChecks (Program.unordered Γ).ctx c inits md = newChecks Γ c inits md := by
+  simp only [newChecks, listedFields_ctx, checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx)
+    rfl rfl]
+
+/-- The checks before an allocation whose initializers name no variable with the prefix `$heap`
+are checks that name none. -/
+private theorem newChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {c : TypeName}
+    {inits : List (FieldRef × Expr)} {md : MD}
+    (he : ∀ r e, inits.lookup r = some e → ExprOffHeap (eraseExpr Γ e)) :
+    ∀ b ∈ newChecks Γ c inits md, ChkCmd Γ (.cmd b) := by
+  intro b hb
+  obtain ⟨⟨r, d⟩, -, hb⟩ := List.mem_flatMap.mp hb
+  cases hl : inits.lookup r with
+  | none => simp [hl] at hb
+  | some e =>
+    simp only [hl] at hb
+    exact checkOf_chk hp (he r e hl) b
+      (checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl ▸ hb)
 
 /-- A call that runs has a callee. -/
 theorem evalCall_found {Γ : UnorderedProgram} {s s₁ : CState} {lhs : List Core.Expression.Ident}
@@ -322,7 +339,8 @@ theorem evalCall_found {Γ : UnorderedProgram} {s s₁ : CState} {lhs : List Cor
 
 /-- The commands of a block of the running frame, each with its checks, are related to those of
 its lowering, before commands related. -/
-theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns refPars : List Core.Expression.Ident}
+theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)}
     {ann : Core.Expression.Ident → Option LMonoTy} {fr fr' : Fr}
     (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {lb : Label × LBlock}
     (hlb : lb ∈ fr.body.cfg.blocks) :
@@ -382,9 +400,37 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
         (fun _ _ _ h => nomatch h) ih
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
       exact callPostChecks_chk hp hl c₀ hc₀
+    | writeField o r e md =>
+      obtain ⟨d, hd⟩ : ∃ d, Γ.findField? r = some d := by
+        cases hd : Γ.findField? r with
+        | none => simp [lowerCmd, hd] at hc
+        | some d => exact ⟨d, rfl⟩
+      simp only [lowerCmd, hd, Except.ok.injEq] at hc
+      subst hc
+      have he : ExprOffHeap (eraseExpr Γ e) := hoff.1 _ (by simp [IRCmd.exprs])
+      have hcc : checkedCmd (Program.unordered Γ).ctx fr.vars (.writeField o r e md) =
+          (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++ [.writeField o r e md] := by
+        simp only [checkedCmd, show (Program.unordered Γ).ctx.findField? r = some d from hd,
+          checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl]
+      rw [hcc, writeCmds, List.flatMap_append, asserts_checked checkOf_assert, List.append_assoc,
+        List.append_assoc, List.singleton_append, List.flatMap_singleton]
+      refine Rest.checks (.write hK hoff hd ih) _ fun c hc => ?_
+      obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+      exact checkOf_chk hp he c₀
+        (checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl ▸ hc₀)
     | new x k inits md =>
-      simpa only [checkedCmd, List.flatMap_append, List.append_assoc, List.singleton_append] using
-        Rest.new hK (hoff.2 x.name (by simp [assignedNames])) (htemps _ (by simp [temps])) hoff hc (hok.newInits _ hK) ih
+      obtain ⟨wss, -, hcs⟩ := lowerCmd_new hc
+      subst hcs
+      rw [List.flatMap_append, asserts_checked newChecks_assert, List.append_assoc]
+      have hcc : checkedCmd (Program.unordered Γ).ctx fr.vars (.new x k inits md) =
+          (newChecks Γ k inits md).map .cmd ++ [.new x k inits md] := by
+        simp only [checkedCmd, newChecks_ctx]
+      rw [hcc, List.append_assoc, List.singleton_append]
+      refine Rest.checks (Rest.new hK (hoff.2 x.name (by simp [assignedNames])) hoff hc
+        (hok.newInits _ hK) ih) _ fun c hc => ?_
+      obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+      exact newChecks_chk hp (fun r e hl => hoff.1 e
+        (List.mem_map.mpr ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩)) c₀ hc₀
     | throw e md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc
@@ -398,7 +444,8 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {refIns
 /-- The commands the relation runs for a block of the running frame are related to those it runs
 for the block's lowering. -/
 theorem fetch_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {refIns refPars : List Core.Expression.Ident} {ann : Core.Expression.Ident → Option LMonoTy}
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)}
+    {ann : Core.Expression.Ident → Option LMonoTy}
     {fr fr' : Fr} (hok : FrameOK Γ Γ' refIns refPars ann fr fr') {t : Label} {blk blk' : LBlock}
     (hl : List.lookup t fr.body.cfg.blocks = some blk)
     (hbl : BlockLowered Γ (bodyRefVars Γ refPars fr.body) blk blk') :

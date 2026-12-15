@@ -87,7 +87,7 @@ theorem procFrame_ok {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p'
     FrameOK Γ Γ' (entryRefInputs Γ p) (refParams Γ p) (declAnn Γ p b)
       (procFrame (Program.unordered Γ).ctx p b) (procFrame (Program.unordered Γ').ctx p' b') := by
   refine frameOK_of hrun hp hb rfl hlow hl.throws ?_ ?_ (fun c hc => exitChecks_chk hrun hp c hc)
-    (run_bodyNames hrun hp hb) (fun _ h => h) hin
+    (run_bodyNames hrun hp hb) (fun _ _ h => h) hin
   · exact procVars_lowered hrun hl.inputs hl.outputs hb hb' hlow
   · exact exitChecks_lowered hrun hl.inputs hl.outputs hl.md hb hb' hlow hp
 
@@ -131,28 +131,21 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       · exact hpo.2.1 _ (List.mem_map_of_mem (f := Prod.fst) (a := xt) h)
     · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr
         ⟨lb, hlb, List.mem_flatMap.mpr ⟨_, hc, by simp [IRCmd.declared]⟩⟩))
-  have hrefs : ∀ x ∈ entryRefInputs Γ p, ∃ v, s₀'.env.store x = some v ∧ IsOfTy f v refTy ∧
-      SafeRef f s₀.heap v := by
+  have hrefs : ∀ x ∈ entryRefInputs Γ p, hasSafeT x.2 = true ∧ ∃ v, s₀'.env.store x.1 = some v ∧
+      IsOfTy f v x.2 ∧ SafeRef f s₀.heap v := by
     intro x hx
     simp only [entryRefInputs] at hx
     split at hx
-    · have hxi : x ∈ p.inputs.map Prod.fst := by
-        simp only [refInputs, List.mem_map, List.mem_filter] at hx ⊢
-        obtain ⟨xt, ⟨hxt, -⟩, rfl⟩ := hx
-        exact ⟨xt, hxt, rfl⟩
-      have hxr : x.name ∈ bodyRefVars Γ (refParams Γ p) b := by
-        simp only [refInputs, List.mem_map, List.mem_filter] at hx
-        obtain ⟨⟨x', t⟩, ⟨hxt, hr⟩, rfl⟩ := hx
-        refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨x', ?_, rfl⟩))
-        simp only [refParams, List.mem_map, List.mem_filter]
-        refine ⟨(x', t), ⟨List.mem_append_left _ hxt, ?_⟩, rfl⟩
-        unfold isRefTy
-        revert hr
-        cases eraseTy Γ t with
-        | forAll vs m => cases vs <;> simp
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (he.inputs x hxi)
-      refine ⟨v, (he.offHeap x (hpo.1 x hxi)).trans hv, he.refs b hb x.name hxr v hv,
-        (he.safe.2.1 x v hv).ref (he.refs b hb x.name hxr v hv)⟩
+    · obtain ⟨⟨x', ty⟩, hxt, hx⟩ := List.mem_filterMap.mp hx
+      obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hx
+      obtain ⟨he₁, hst⟩ := safeMono?_some ht
+      have hxi : x' ∈ p.inputs.map Prod.fst := List.mem_map_of_mem (f := Prod.fst) hxt
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (he.inputs x' hxi)
+      have hd := run_declAnn_params hrun hp hb (x', ty)
+        (List.mem_append_left _ (List.mem_append_left _ hxt))
+      rw [he₁] at hd
+      exact ⟨hst, v, (he.offHeap x' (hpo.1 x' hxi)).trans hv, he.typed b hb x' v t hv hd,
+        he.safe.2.1 x' v hv⟩
     · cases hx
   rcases s₀' with ⟨⟨σ', f₀⟩, hpv, e'⟩
   rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀, e₀⟩
@@ -160,7 +153,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   simp only at hf hf' he₀ he'
   subst hf hf' he₀ he'
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf hm
-    (run_elemWriteTys hrun hp hb) (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv)
+    (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv)
     hlow hvars he.heap
     he.heapTy (fun q hq => he.fresh (ident q.1) (bodyTemps_pfx q hq).1 (bodyTemps_pfx q hq).2)
     hrefs
@@ -174,7 +167,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       ⟨⟨σ₀, f₀⟩, h₀, none⟩ ⟨⟨σ₁, f₀⟩, hpv, none⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hne y (.inl hy))).trans (he.offHeap y hy),
       (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc⟩,
-      he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap⟩
+      he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap, he.constrained⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
     rw [temp_erase hrun hq]; exact hut
@@ -235,7 +228,8 @@ through blocks, calls and handlers, is simulated by a run of the output in the f
 (`CfgGoal`): by mutual induction over commands, calls and bodies. -/
 theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hwf : WellFormedSemanticEval (P := Core.Expression) f)
-    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hin : HeapInputOK Γ) {c c' : CConfig}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f) (hrt : RefTagModel (Program.unordered Γ).ctx f)
+    (hin : HeapInputOK Γ) {c c' : CConfig}
     {evs : Trace Core.Expression}
     (h : ReflTransTrace (StepCortex (Program.unordered Γ).ctx (EvalIRCmd (Program.unordered Γ).ctx))
       c evs c') : CfgGoal Γ Γ' f c evs c' := by
@@ -256,20 +250,20 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       callNormal_sim hrun hm hfp habs hcf hss0 hnu hnd hrd hgb hrel hup ih
   · exact fun hfp habs hcf hss0 hnu _ hnd hgb ih =>
       callRaised_sim hrun hm hfp habs hcf hss0 hnu hnd hgb ih
-  · exact fun hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hgb hrel hup =>
-      callAbstract_sim hrun hm hfp habs hcf hss0 hhav hh't hwt hgr hss1 hcl hnd hrd hgb hrel hup
+  · exact fun hfp habs hcf hss0 hhav hh't hgr hss1 hnd hrd hgb hrel hup =>
+      callAbstract_sim hrun hm hfp habs hcf hss0 hhav hh't hgr hss1 hnd hrd hgb hrel hup
   · exact fun hb htr ih => body_returned hrun hwf hm hin hb htr ih
   · exact fun hb htr ih => body_raised hrun hwf hm hin hb htr ih
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ _ _ ih ih' => ih.trans ih'
   · exact fun _ ih => ih
-  · exact fun h hx hty hl hh ih => caught_goal hrun hwf hm h hx hty hl hh ih
-  · exact fun h hx hty hl hh hth ih => throws_goal hrun hwf hm h hx hty hl hh hth ih
-  · exact fun h hx hty hl hh hth ih => nothrows_goal hrun hwf hm h hx hty hl hh hth ih
+  · exact fun h hx hty hl hh ih => caught_goal hrun hwf hm hrt h hx hty hl hh ih
+  · exact fun h hx hty hl hh hth ih => throws_goal hrun hwf hm hrt h hx hty hl hh hth ih
+  · exact fun h hx hty hl hh hth ih => nothrows_goal hrun hwf hm hrt h hx hty hl hh hth ih
   · exact fun hp hi ha hn hpre hfl hy hst hw hu =>
       unwrapNull_goal hrun hp hi ha hn hpre hfl hy hst hw hu
   · exact fun hl => fetch_goal hrun hl
-  · exact fun h ih => normal_goal hrun hwf hm h rfl ih
+  · exact fun h ih => normal_goal hrun hwf hm hrt h rfl ih
   · exact fun hc => goto_goal hrun (b := true) hc
   · exact fun hc => goto_goal hrun (b := false) hc
   · exact nondet_goal true

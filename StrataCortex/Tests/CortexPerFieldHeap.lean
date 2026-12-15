@@ -170,14 +170,15 @@ datatype $Composite {
   $MkComposite(ref : int, typeTag : $TypeTag)
 };
 procedure deposit (a : $Composite, v : int, $heapNext : int, inout $heap$Account.balance : Map int int)
-cfg $cteEntry {
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
+  free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
+  } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $fieldValue2 : int;
-    assume [allocated]: int.lt($Composite..ref!(a), $heapNext);
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -186,21 +187,22 @@ cfg $cteEntry {
   b0: {
     var b : int;
     b := $heap$Account.balance[$Composite..ref!(a)];
-    $fieldValue2 := int.add(b, v);
-    $heap$Account.balance[$Composite..ref!(a)] := $fieldValue2;
+    $heap$Account.balance[$Composite..ref!(a)] := int.add(b, v);
     return;
   }
 };
 procedure client (a : $Composite, b : $Composite, $heapNext : int, inout $heap$Account.balance : Map int int, $heap$Account.count : Map int int)
-cfg $cteEntry {
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
+  free requires [requires_1]: int.lt($Composite..ref!(b), $heapNext);
+  free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
+  } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
     assume [constraint_Account_1]: $Composite..typeTag!(b) == Account$TypeTag;
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    assume [allocated]: int.lt($Composite..ref!(a), $heapNext);
-    assume [allocated]: int.lt($Composite..ref!(b), $heapNext);
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -653,7 +655,9 @@ def reservedAssignedName : Wire.Program :=
     .init "c" account none (at_ 1), .new "c" "Account" (at_ 1),
     .set "$heapNext" (some (.int 0)) (at_ 2)]]
 
-/-- `A.b` has a field `c` and `A` a field `b.c`: both maps would be `$heap$A.b.c`. -/
+/-- `A.b` has a field `c` and `A` a field `b.c`: both maps would be `$heap$A.b.c`. The translation
+renames the field `b.c` to `b_c` (`renameDottedFields`), since `HeapExplicit` refuses a field name
+with a `.`, so the two maps are `$heap$A.b.c` and `$heap$A.b_c`. -/
 def sharedMap : Wire.Program :=
   { composites := [{ name := "A.b", extending := [], fields := [{ name := "c", ty := .int }] },
                    { name := "A", extending := [], fields := [{ name := "b.c", ty := .int }] }],
@@ -674,7 +678,39 @@ info: error: ReservedNames: the program names '$heapNext': names starting with '
 #guard_msgs in
 #eval showCore reservedAssignedName .perField
 /--
-info: error: LowerHeapPerField: field b.c of A and field c of A.b would share the map $heap$A.b.c
+info: program Core;
+
+datatype $TypeTag {
+  A.b$TypeTag(),
+  A$TypeTag()
+};
+datatype $Composite {
+  $MkComposite(ref : int, typeTag : $TypeTag)
+};
+procedure p (x : $Composite, y : $Composite, $heapNext : int, $heap$A.b.c : Map int int, $heap$A.b_c : Map int int)
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(x), $heapNext);
+  free requires [requires_1]: int.lt($Composite..ref!(y), $heapNext);
+  } cfg $cteEntry {
+  $cteEntry: {
+    assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag;
+    assume [constraint_A_1]: $Composite..typeTag!(y) == A$TypeTag;
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto b0;
+  }
+  b0: {
+    var u : int;
+    u := $heap$A.b.c[$Composite..ref!(x)];
+    var v : int;
+    v := $heap$A.b_c[$Composite..ref!(y)];
+    return;
+  }
+};
 -/
 #guard_msgs in
 #eval showCore sharedMap .perField

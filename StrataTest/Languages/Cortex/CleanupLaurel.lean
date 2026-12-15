@@ -20,8 +20,8 @@ open Strata
 
 /--
 info: procedure deadDivision (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -39,8 +39,8 @@ cfg $heapEntry {
   }
 };
 procedure overwrittenModulus (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -58,8 +58,8 @@ cfg $heapEntry {
   }
 };
 procedure guardedDivision (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {

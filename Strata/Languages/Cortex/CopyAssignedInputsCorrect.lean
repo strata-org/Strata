@@ -60,7 +60,10 @@ public section
 @[expose] def IsCopyName (x : Core.Expression.Ident) : Bool := copyPrefix.isPrefixOf x.name
 
 /-- No name of a procedure of `Γ` has the prefix of the local copies: no parameter, no variable
-its body uses or declares, and no variable its preconditions or postconditions read. -/
+its body uses or declares, and no variable its preconditions or postconditions read; and no input
+that the pass copies (`copiedInputs`) is named `$heap` (`readHeapVar`), the heap that the checks
+of the relation read. The heap parameter that `LowerGlobals` gives a procedure is an in-out one,
+which is not copied. -/
 def copyNamesFree (Γ : UnorderedProgram) : Bool :=
   Γ.procedures.all fun p =>
     (p.inputs ++ p.outputs).all (fun xt => !IsCopyName xt.1) &&
@@ -68,7 +71,8 @@ def copyNamesFree (Γ : UnorderedProgram) : Bool :=
       (HasFvars.getFvars (P := Core.Expression) pre.cond).all fun x => !IsCopyName x) &&
     p.ensures.all (fun post =>
       (HasFvars.getFvars (P := Core.Expression) post.cond).all fun x => !IsCopyName x) &&
-    p.body.all fun b => (b.used ++ b.declared).all fun x => !IsCopyName x
+    p.body.all fun b => (b.used ++ b.declared).all (fun x => !IsCopyName x) &&
+      (copiedInputs p b).all fun xt => xt.1.name != readHeapVar
 
 /-- No body of a procedure of `Γ` declares one of the procedure's inputs. -/
 def inputsUndeclared (Γ : UnorderedProgram) : Bool :=
@@ -241,7 +245,8 @@ private theorem simCtx_of {q q' : OrderedProgram} (hrun : run (.ordered q) = .ok
   refine ⟨by simp only [Program.ctx, run_ordered_composites hrun], rfl, rfl, rfl, rfl,
     run_ordered_rel₂ hrun, arrayTysKept_of_rel (run_ordered_rel₂ hrun), hty,
     fun p hp xt hxt => ⟨?_, ?_⟩,
-    fun p hp post hpost x hx => ?_, fun p hp b hb x hx => ?_, fun p hp b hb xt hxt => ?_, hnd⟩
+    fun p hp post hpost x hx => ?_, fun p hp b hb x hx => ?_, fun p hp b hb xt hxt => ?_, hnd,
+    fun p hp b hb xt hxt => ?_⟩
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true] at h
     simpa [IsCopyName] using h.1.1.1 xt hxt
@@ -251,13 +256,16 @@ private theorem simCtx_of {q q' : OrderedProgram} (hrun : run (.ordered q) = .ok
     simpa [IsCopyName] using h.1.2 post hpost x hx
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true, hb, Option.all_some] at h
-    simpa [IsCopyName] using h.2 x hx
+    simpa [IsCopyName] using h.2.1 x hx
   · have h := List.all_eq_true.1 hdecl p hp
     simp only [hb, Option.all_some, List.all_eq_true, Bool.not_eq_true'] at h
     intro hm
     have h2 := h xt hxt
     rw [List.contains_iff_mem.2 hm] at h2
     cases h2
+  · have h := hn p hp
+    simp only [Bool.and_eq_true, List.all_eq_true, hb, Option.all_some, bne_iff_ne] at h
+    exact h.2.2 xt hxt
 
 /-- A body without handlers checks its handlers. -/
 private theorem checkHandlers_nil {Γ : UnorderedProgram} {b : Body} (h : b.handlers = []) :
@@ -397,7 +405,8 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
     (fr' := ({ st.frame with body := b' } : Frame).toFr (Program.ordered q').ctx) rfl
     hfr.vars' hfr.exits' (s₀ := ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) rfl rfl
     ((hc.nodup p hp _ hpb).sublist (List.filter_sublist.map Prod.fst)) hins
-    (fun xt hxt => (hc.params p hp xt (List.mem_append_left _ (copied_spec hxt).1)).1) hfree
+    (fun xt hxt => (hc.params p hp xt (List.mem_append_left _ (copied_spec hxt).1)).1)
+    (fun xt hxt => hc.heapIn p hp _ hpb xt hxt) hfree
   have hE := entryChecks_nil hc.cons (st.frame.procOf (Program.ordered q).ctx)
   have hE' := entryChecks_nil hc.cons' (({ st.frame with body := b' } : Frame).procOf
     (Program.ordered q').ctx)
@@ -521,7 +530,7 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
   · obtain ⟨p₂, hp₂, hcp₂⟩ := out_find hc hp₂'
     obtain ⟨-, hin, -⟩ := copyInputs_same hcp₂
     have hr : refInputs (Program.ordered q').ctx p₂' = refInputs (Program.ordered q).ctx p₂ := by
-      simp only [refInputs, hin, hc.eraseTy_eq]
+      simp only [refInputs, safeMono?, hin, hc.eraseTy_eq]
     rw [hr] at hx
     exact hwf.entryRefsBound p₂ hp₂ (hin ▸ hin₂) x hx
 

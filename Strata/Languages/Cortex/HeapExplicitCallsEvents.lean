@@ -166,23 +166,26 @@ theorem run_contractOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p
       (List.mem_flatMap.2 ⟨p, hp, List.mem_append_right _ (List.mem_map.2
         ⟨x, List.mem_append_right _ (List.mem_flatMap.2 ⟨post, hpost, hx⟩), rfl⟩)⟩)))
 
-/-- The erasure in the output keeps the inserted assumption that a reference is null or
-allocated. -/
+/-- The erasure in the output keeps the inserted safety fact of `x` at a type `t` that has one
+(`hasSafeT`). -/
 theorem ctx_eraseExpr_entryAllocated {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    (x : Core.Expression.Ident) :
-    eraseExpr (Program.unordered Γ').ctx (entryAllocatedT x) = entryAllocatedT x := by
+    (x : Core.Expression.Ident) {t : LMonoTy} (ht : hasSafeT t = true) :
+    eraseExpr (Program.unordered Γ').ctx (entryAllocatedT x t) = entryAllocatedT x t := by
   obtain ⟨hm, -, -⟩ := ctx_erase hrun
   have h := ctx_eraseMono Γ
   exact eraseExpr_entryAllocated (by rw [hm, h]; exact run_eraseMono_heapTy hrun)
-    (by rw [hm, h]; exact run_eraseMono_refTy hrun) (by rw [hm, h]; exact run_eraseMono_bool hrun) x
+    (by rw [hm, h]; exact run_eraseMono_compositeTy hrun)
+    (by rw [hm, h]; exact run_eraseMono_bool hrun) (by rw [hm, h]; exact run_eraseMono_safe hrun ht)
+    x
 
 /-- The precondition events of a call of the output's procedure are the input's, followed by the
 assumptions of the free preconditions `addRefContract` adds, which hold. -/
 theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
     (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {md : MD} {f : Fac} {σ₀ σ₀' : Store}
     (hσ : OffHeap σ₀ σ₀')
-    (hx : LowerGlobals.isEntry p = false → ∀ x ∈ refInputs Γ p,
-      Core.Expression.eval f σ₀' (entryAllocatedT x) = some (HasBool.ttVal (P := Core.Expression) f)) :
+    (hx : LowerGlobals.isEntry p = false → ∀ x t, (x, t) ∈ refInputs Γ p →
+      Core.Expression.eval f σ₀' (entryAllocatedT x t) =
+        some (HasBool.ttVal (P := Core.Expression) f)) :
     HTrace (requiresEvents (Program.unordered Γ).ctx p md f σ₀)
       (requiresEvents (Program.unordered Γ').ctx p' md f σ₀') := by
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
@@ -233,10 +236,11 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     · rename_i he
       refine hfree _ fun q hq => ?_
       simp only [refRequires, List.mem_map] at hq
-      obtain ⟨x, hx', rfl⟩ := hq
+      obtain ⟨⟨x, t⟩, hx', rfl⟩ := hq
       refine ⟨rfl, ?_⟩
-      simp only [ctx_eraseExpr_entryAllocated hrun]
-      exact hx (Bool.eq_false_iff.2 he) x hx'
+      obtain ⟨_, -, hst⟩ := mem_refInputs hx'
+      rw [ctx_eraseExpr_entryAllocated hrun x (safeMono?_some hst).2]
+      exact hx (Bool.eq_false_iff.2 he) x t hx'
 
 /-- The globals of the input have no prefix `$heap`. -/
 theorem run_globalsOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -366,7 +370,7 @@ theorem assumeEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
 theorem eval_growsT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {P : Store}
     {h h' : SemValue} (hP0 : P (Core.CoreIdent.mkOld heapVar) = some h)
     (hP1 : P (ident heapVar) = some h') (hh : IsOfTy f h heapTy) (hh' : IsOfTy f h' heapTy)
-    (hg : ∀ o, IsOfTy f o refTy →
+    (hg : ∀ o, IsOfTy f o compositeTy →
       apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
       apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
     Core.Expression.eval f P (growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar)) =
@@ -455,12 +459,13 @@ theorem refEnsures_hold {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p
     {σ₀' σ₁ σ₁' : Store} {h h' : SemValue} (hσ₁ : OffHeap σ₁ σ₁')
     (hh0 : σ₀' (ident heapVar) = some h) (hh1 : σ₁' (ident heapVar) = some h')
     (hht : IsOfTy f h heapTy) (hht' : IsOfTy f h' heapTy)
-    (hg : ∀ o, IsOfTy f o refTy →
+    (hg : ∀ o, IsOfTy f o compositeTy →
       apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
       apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
     (hcl : HeapClosed (Program.unordered Γ).ctx f h') (hss : StoreSafe f h' σ₁)
-    (hres : ∀ y ∈ refResults Γ p, ∃ v, σ₁ y = some v ∧ IsOfTy f v refTy)
-    (hnin : ∀ y ∈ refResults Γ p, y ∉ p.inputs.map Prod.fst ∨ y ∈ p.outputs.map Prod.fst) :
+    (hres : ∀ y t, (y, t) ∈ refResults Γ p → ∃ v, σ₁ y = some v ∧ IsOfTy f v t)
+    (hnin : ∀ y t, (y, t) ∈ refResults Γ p →
+      y ∉ p.inputs.map Prod.fst ∨ y ∈ p.outputs.map Prod.fst) :
     ∀ q ∈ refEnsures Γ p, Core.Expression.eval f (postStore (entryOld (Program.unordered Γ').ctx
         (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀') σ₁')
         (eraseExpr (Program.unordered Γ').ctx q.cond) =
@@ -474,16 +479,17 @@ theorem refEnsures_hold {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p
   have hc : q.cond ∈ (refEnsures Γ p).map (·.cond) := List.mem_map_of_mem hq
   rw [refEnsures_conds, List.mem_append] at hc
   rcases hc with hc | hc
-  · obtain ⟨y, hy, hyc⟩ := List.mem_map.mp hc
-    rw [← hyc, ctx_eraseExpr_entryAllocated hrun]
-    obtain ⟨v, hv, hvt⟩ := hres y hy
+  · obtain ⟨⟨y, t⟩, hy, hyc⟩ := List.mem_map.mp hc
+    obtain ⟨ty, hyt, hst⟩ := mem_refResults hy
+    have hts := (safeMono?_some hst).2
+    rw [← hyc, ctx_eraseExpr_entryAllocated hrun y hts]
+    obtain ⟨v, hv, hvt⟩ := hres y t hy
     have hyp : (∃ p ∈ Γ.procedures, y.name ∈ (p.inputs ++ p.outputs).map (·.1.name)) ∨
         y.name ∈ Γ.globals.map (·.1.name) := by
-      simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hy
-      obtain ⟨⟨y', t⟩, ⟨hy' | hy', -⟩, rfl⟩ := hy
-      · exact .inl ⟨p, hp, List.mem_map.mpr ⟨(y', t), List.mem_append_right _ hy', rfl⟩⟩
+      rcases List.mem_append.mp hyt with hy' | hy'
+      · exact .inl ⟨p, hp, List.mem_map.mpr ⟨(y, ty), List.mem_append_right _ hy', rfl⟩⟩
       · simp only [writtenGlobals, List.mem_filter] at hy'
-        exact .inr (List.mem_map.mpr ⟨(y', t), hy'.1, rfl⟩)
+        exact .inr (List.mem_map.mpr ⟨(y, ty), hy'.1, rfl⟩)
     have hyo : ¬ pfx.isPrefixOf y.name := by
       rcases hyp with ⟨p₁, hp₁, hy₁⟩ | hy₁
       · obtain ⟨⟨z, t⟩, hz, he⟩ := List.mem_map.mp hy₁
@@ -498,8 +504,8 @@ theorem refEnsures_hold {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p
     have hPy : postStore (entryOld (Program.unordered Γ').ctx (p.inputs.map Prod.fst)
         (p.outputs.map Prod.fst) σ₀') σ₁' y = some v := by
       simp only [postStore, entryOld_none (fun g e => run_oldClean hrun hyp g
-        (congrArg (·.name) e).symm) (hnin y hy), Option.none_or, hσ₁ y hyo, hv]
-    exact eval_entryAllocated hm hP1 hPy hht' hvt (hss y v hv)
+        (congrArg (·.name) e).symm) (hnin y t hy), Option.none_or, hσ₁ y hyo, hv]
+    exact eval_entryAllocated hm hP1 hPy hts hht' hvt (hss y v hv)
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     obtain ⟨hG, hC⟩ := ctx_eraseExpr_growsClosed hrun (Core.CoreIdent.mkOld heapVar).name heapVar
     rcases hc with hc | hc <;> rw [hc]

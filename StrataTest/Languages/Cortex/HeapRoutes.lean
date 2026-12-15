@@ -11,7 +11,7 @@ import all Strata.Languages.Cortex.Pipeline
 # The Cortex routes to Core
 
 These checks pin the exact pass sequence of each `HeapRoute`, including pass order and the
-shared prefix and suffix.
+shared prefix, which ends with `HeapExplicit`, and suffix.
 -/
 
 namespace Cortex.HeapRoutesTest
@@ -19,28 +19,32 @@ namespace Cortex.HeapRoutesTest
 open Cortex
 
 example : routeLoweringPasses .monolithic =
-    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
-      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
-      sharedFrontPasses false ++ sharedCompositePasses ++
-      [LowerHeap.pass, LowerGlobals.pass, LowerCTE.pass, progTypedCheck, InoutArgs.pass,
-        LowerDynamic.pass, Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
+    reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
+      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
+      typeCheckPass :: sharedFrontPasses false ++
+      [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
+        HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass, LowerCTE.pass,
+        progTypedCheck, InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
+        CopyAssignedInputs.pass] := by
   rfl
 
 example : routeLoweringPasses .perField =
-    reservedNamesPass :: internalNamesPass :: copyNamesPass :: boxNamesPass ::
-      constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass :: typeCheckPass ::
-      sharedFrontPasses false ++ sharedCompositePasses ++
-      [LowerHeapPerField.pass, LowerGlobals.pass, LowerCTE.pass, progTypedCheck, InoutArgs.pass,
-        Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
+    reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
+      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
+      typeCheckPass :: sharedFrontPasses false ++
+      [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
+        HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass, LowerGlobals.pass,
+        LowerCTE.pass, progTypedCheck, InoutArgs.pass, Ordering.pass, progTypedCheck,
+        CopyAssignedInputs.pass] := by
   rfl
 
 example : routeLoweringPasses .heapApi =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
       boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
       typeCheckPass :: sharedFrontPasses false ++
-      [LowerCompositesRef.heapApiPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
-        HeapExplicit.pass, HeapExplicit.heapInitFirst, HeapExplicit.dropArrayTypes,
-        heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass,
+      [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
+        heapApiArrayTagsPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
+        dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass,
         LowerDynamic.pass, Ordering.pass, progTypedCheck, CopyAssignedInputs.pass] := by
   rfl
 

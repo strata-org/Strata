@@ -14,15 +14,14 @@ import all Strata.Languages.Cortex.LowerDynamic
 
 /-! # Values that `SafeValues` asks for
 
-`SafeValues` asks of a factory that every ground type has a value that, in every heap, is safe
-(`SafeRef`) or is an object. This file gives a factory with the datatype `Unit0 = Unit0.mk`, a
-model of it, and such a value at `Unit0`, `int`, `bool` and `Composite`: the constructor
-`Unit0.mk`, which has no argument, `0`, `true` and any object.
+`SafeValues` asks of a factory that every ground type but `$Composite` has a value that is safe
+(`SafeRef`) in every heap. This file gives a factory with the datatype `Unit0 = Unit0.mk`, a
+model of it, and such a value at `Unit0`, `int` and `bool`: the constructor `Unit0.mk`, which has
+no argument, `0` and `true`.
 
 ## Key results
 
-- `safeValue_unit0`, `safeValue_int`, `safeValue_bool`, `safeValue_composite`: the value at each
-  of the four types.
+- `safeValue_unit0`, `safeValue_int`, `safeValue_bool`: the value at each of the three types.
 -/
 
 namespace Cortex.Sem.SafeValuesExamples
@@ -52,7 +51,7 @@ private theorem mkU_mem : mkU ∈ unitFactory.toArray := by
 
 /-- The carriers: an object is an integer, and every other sort has one value. -/
 private def carrier : String → List LSort → Type
-  | "Composite", [] => Int
+  | "$Composite", [] => Int
   | _, _ => Unit
 
 private instance carrier_inhabited : TyConstrInterp.AllInhabited carrier where
@@ -100,12 +99,12 @@ private noncomputable def model : Lambda.Interp unitFactory where
 /-- The modeled factory, with every type variable read as `bool`. -/
 private noncomputable def unitF : Fac := ⟨unitFactory, model, fun _ => .bool⟩
 
-/-- A value that is no constructor application and has a sort other than `Ref` and `Composite`
-is safe in every heap. -/
+/-- A value that is no constructor application, no object and of no nullable type is safe in
+every heap. -/
 private theorem safe_atom {v : SemValue} (hc : ∀ as, ¬ ConstrOf unitF v as)
-    (hr : ¬ IsOfTy unitF v refTy) (ho : ¬ IsOfTy unitF v compositeTy) (h : SemValue) :
-    SafeRef unitF h v :=
-  .atom hc (fun h => absurd h hr) (fun h => absurd h ho)
+    (ho : ¬ IsOfTy unitF v compositeTy) (hr : ∀ t, isNullableTy t = true → ¬ IsOfTy unitF v t)
+    (h : SemValue) : SafeRef unitF h v :=
+  .atom hc (fun h => absurd h ho) (fun t ht h => absurd h (hr t ht))
 
 /-- A value of the sort `s`, where `s` is no datatype sort and not `$Dynamic`, is no
 constructor application. -/
@@ -116,34 +115,34 @@ private theorem not_constrOf {s : LSort} (x : SortDenote carrier s) (hs : IsData
   · exact absurd hds (by simp [hs])
   · exact hd (congrArg SemValue.sort he)
 
+/-- The nullable types are `NullableRef` and `NullableRef<$Composite>`. -/
+private theorem nullable_cases {t : LMonoTy} (ht : isNullableTy t = true) :
+    t = .tcons nullableName [] ∨ t = .tcons nullableName [compositeTy] := by
+  match t, ht with
+  | .tcons n [], h => exact .inl (by simp_all [isNullableTy])
+  | .tcons n [a], h => exact .inr (by simp_all [isNullableTy])
+
 /-- `Unit0` has the value `Unit0.mk`, a constructor application without arguments, safe in
 every heap. -/
 theorem safeValue_unit0 :
-    ∃ v, IsOfTy unitF v unitTy ∧ ∀ h, SafeRef unitF h v ∨ IsOfTy unitF v compositeTy :=
+    ∃ v, IsOfTy unitF v unitTy ∧ ∀ h, SafeRef unitF h v :=
   ⟨⟨carrier, mkU.output.substTyVars (fun _ => .bool),
       constrApp carrier opI mkU (fun _ => .bool) .nil⟩, ⟨rfl, rfl⟩,
-    fun _ => .inl (.constr (as := []) (.inl ⟨by decide, mkU, mkU_mem, rfl, fun _ => .bool, .nil,
-      rfl, rfl⟩) nofun)⟩
+    fun _ => .constr (as := []) (.inl ⟨by decide, mkU, mkU_mem, rfl, fun _ => .bool, .nil,
+      rfl, rfl⟩) nofun⟩
 
 /-- `int` has the value `0`, safe in every heap. -/
 theorem safeValue_int :
-    ∃ v, IsOfTy unitF v .int ∧ ∀ h, SafeRef unitF h v ∨ IsOfTy unitF v compositeTy :=
-  ⟨⟨carrier, .int, (0 : Int)⟩, ⟨rfl, rfl⟩, fun h => .inl (safe_atom
+    ∃ v, IsOfTy unitF v .int ∧ ∀ h, SafeRef unitF h v :=
+  ⟨⟨carrier, .int, (0 : Int)⟩, ⟨rfl, rfl⟩, fun h => (safe_atom
     (not_constrOf _ (by decide) (by simp [LowerDynamic.dynamicTy])) (fun ⟨_, he⟩ => nomatch he)
-    (fun ⟨_, he⟩ => nomatch he) h)⟩
+    (fun t ht ⟨_, he⟩ => by rcases nullable_cases ht with rfl | rfl <;> nomatch he) h)⟩
 
 /-- `bool` has the value `true`, safe in every heap. -/
 theorem safeValue_bool :
-    ∃ v, IsOfTy unitF v .bool ∧ ∀ h, SafeRef unitF h v ∨ IsOfTy unitF v compositeTy :=
-  ⟨⟨carrier, .bool, true⟩, ⟨rfl, rfl⟩, fun h => .inl (safe_atom
+    ∃ v, IsOfTy unitF v .bool ∧ ∀ h, SafeRef unitF h v :=
+  ⟨⟨carrier, .bool, true⟩, ⟨rfl, rfl⟩, fun h => (safe_atom
     (not_constrOf _ (by decide) (by simp [LowerDynamic.dynamicTy])) (fun ⟨_, he⟩ => nomatch he)
-    (fun ⟨_, he⟩ => nomatch he) h)⟩
-
-/-- `Composite` has a value in every heap: any object, here `0`, which is safe only in a heap
-that allocates its reference. -/
-theorem safeValue_composite :
-    ∃ v, IsOfTy unitF v compositeTy ∧ ∀ h, SafeRef unitF h v ∨ IsOfTy unitF v compositeTy :=
-  ⟨⟨carrier, compositeTy.substTyVars fun _ => .bool, (0 : Int)⟩, ⟨rfl, rfl⟩,
-    fun _ => .inr ⟨rfl, rfl⟩⟩
+    (fun t ht ⟨_, he⟩ => by rcases nullable_cases ht with rfl | rfl <;> nomatch he) h)⟩
 
 end Cortex.Sem.SafeValuesExamples

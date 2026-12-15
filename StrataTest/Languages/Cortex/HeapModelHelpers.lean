@@ -243,7 +243,7 @@ macro "api_eval" : tactic => `(tactic| (
     try and_intros
     all_goals rfl
   case hw =>
-    dsimp (config := {decide := true}) only [refOfCompositeT, refCompositeT, tagOfT, compositeTagT,
+    dsimp (config := {decide := true}) only [tagOfT,
       nullRef,
       locsNoneT, readT, writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT,
       fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT, elemIdT, elemAtT, elemPutT,
@@ -270,5 +270,14 @@ theorem holds_iff {b : Bool} :
         some (HasBool.ttVal (P := Core.Expression) (fac names carrier opI hnot))
       ↔ b = true :=
   ⟨bool_inj, fun h => h ▸ rfl⟩
+
+/-- In a program without constrained types, every object meets the constraints of its fields. -/
+theorem objConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)
+    (h o : SemValue) : ObjConstrained Γ f h o := fun _ _ _ _ _ _ _ _ _ p hp => by
+  rw [hk] at hp; cases hp
+
+/-- In a program without constrained types, every heap meets the constraints of its fields. -/
+theorem heapConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)
+    (h : SemValue) : HeapConstrained Γ f h := fun o _ _ => objConstrained_of_nil hk f h o
 
 end Cortex.Sem.HeapModel

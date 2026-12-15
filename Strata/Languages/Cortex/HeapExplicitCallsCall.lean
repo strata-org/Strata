@@ -19,7 +19,7 @@ import all Strata.Languages.Cortex.HeapExplicitCallsEvents
 
 /-! # Calls of the input simulated by the output's
 
-A call of the input enters its callee with an entry store whose references are safe, and the
+A call of the input enters its callee with an entry store whose values are safe, and the
 output's call of the lowered callee enters with the same store and the heap in `$heap`. A callee
 that runs a body is simulated by the body's lowering (`EntryRel`, `ResRel`); an abstract callee
 by its contract, the output's assumptions of its free contract holding.
@@ -27,8 +27,8 @@ by its contract, the output's assumptions of its free contract holding.
 ## Key definitions
 
 - `EntryRel`, `ResRel`: the entry states and the results of a callee's body.
-- `GlobalsRef`: a variable of a reference type of a body named like a global is one of a global
-  of a reference type.
+- `GlobalsRef`: a variable a body assumes safe named like a global is assumed safe at the type
+  of that global.
 -/
 
 namespace Cortex.HeapExplicit
@@ -95,19 +95,14 @@ theorem initStates_typed {α : Type} {R : α → SemValue → Prop} {σ σ' : St
       · exact .inl ((hrest y hxy).symm.trans h1)
     · exact .inr ⟨b, .tail _ hb, hby, hbv⟩
 
-/-- A value of a type that erases to `Ref` is a reference. -/
-theorem isRefTy_val {Γ : UnorderedProgram} {f : Fac} {t : LTy} {v : SemValue} (ht : isRefTy Γ t)
+/-- A value of the erased type of a type that `safeMono?` maps to `m` is a value of `m`. -/
+theorem safeMono_val {Γ : UnorderedProgram} {f : Fac} {t : LTy} {m : LMonoTy} {v : SemValue}
+    (ht : safeMono? Γ t = some m)
     (hv : HasVal.valueOfTy (P := Core.Expression) f v (eraseTy (Program.unordered Γ).ctx t)) :
-    IsOfTy f v refTy := by
-  simp only [isRefTy] at ht
-  split at ht
-  · rename_i m hm
-    simp only [beq_iff_eq] at ht
-    subst ht
-    rw [show eraseTy (Program.unordered Γ).ctx t = eraseTy Γ t by
-      cases t; simp only [eraseTy, ctx_eraseMono], hm] at hv
-    exact hv
-  · cases ht
+    IsOfTy f v m := by
+  rw [show eraseTy (Program.unordered Γ).ctx t = eraseTy Γ t by
+      cases t; simp only [eraseTy, ctx_eraseMono], (safeMono?_some ht).1] at hv
+  exact hv
 
 /-- Values read are related to their names by the store. -/
 theorem readValues_rel₂ {f : Fac} {σ : Store} {xs : List Core.Expression.Ident}
@@ -186,31 +181,28 @@ theorem callFrame_facts {Γ : UnorderedProgram} {f : Fac} {σ σ₀ : Store} {p 
       · exact .inr (.inl ⟨xt, hxv, rfl⟩)
     · exact .inr (.inr ⟨xt, hxv, rfl⟩)
 
-/-- A variable of a reference type of a body of a procedure of the input is a parameter or a
-global only of a type that erases to `Ref`, and is declared only at such a type. -/
+/-- A variable that a body of a procedure of the input assumes safe at the type `m` after a
+nondeterministic write is a parameter or a global only of a type that `safeMono?` maps to `m`,
+and is declared only at such a type. -/
 theorem run_refVarsTyped {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
-    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String}
-    (hy : y ∈ bodyRefVars Γ (refParams Γ p) b) :
-    (∀ xt ∈ p.inputs ++ p.outputs ++ Γ.globals, xt.1.name = y → isRefTy Γ xt.2) ∧
+    (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b) {y : String} {m : LMonoTy}
+    (hy : (bodyRefVars Γ (refParams Γ p) b).lookup y = some m) :
+    (∀ xt ∈ p.inputs ++ p.outputs ++ Γ.globals, xt.1.name = y → safeMono? Γ xt.2 = some m) ∧
     ∀ lb ∈ b.cfg.blocks, ∀ x t e md, IRCmd.cmd (.init x t e md) ∈ lb.2.cmds → x.name = y →
-      isRefTy Γ t := by
+      safeMono? Γ t = some m := by
   have h := List.all_eq_true.mp (run_refChecks hrun).1 p hp
   rw [hb] at h
   simp only [Option.all_some, Bool.and_eq_true] at h
   have h := h.1.1
   simp only [refVarsTyped, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨h1, h2⟩ := h
-  refine ⟨fun xt hxt he => ?_, fun lb hlb x t e md hc he => ?_⟩
-  · have hq1 := h1 xt hxt
-    simp only [Bool.or_eq_true, Bool.not_eq_true'] at hq1
-    rcases hq1 with h3 | h3
-    · exact absurd (he ▸ hy) (by simpa using h3)
-    · exact h3
+  refine ⟨fun ⟨x, t⟩ hxt he => ?_, fun lb hlb x t e md hc he => ?_⟩
+  · have hq1 := h1 (x, t) hxt
+    simp only [show x.name = y from he, hy, Option.all_some, beq_iff_eq] at hq1
+    exact hq1
   · have hq2 := h2 lb hlb _ hc
-    simp only [Bool.or_eq_true, Bool.not_eq_true'] at hq2
-    rcases hq2 with h3 | h3
-    · exact absurd (he ▸ hy) (by simpa using h3)
-    · exact h3
+    simp only [he, hy, Option.all_some, beq_iff_eq] at hq2
+    exact hq2
 
 /-! ## Updates -/
 
@@ -282,11 +274,12 @@ theorem updateStates_keepsTy {f : Fac} {σ σ' : Store} {xs : List Core.Expressi
 
 /-! ## Entries and results of callees -/
 
-/-- The variables `rv` of a reference type of a body include the globals of a reference type, and
-name a global only of a reference type. -/
-@[expose] def GlobalsRef (Γ : UnorderedProgram) (rv : List String) : Prop :=
-  (∀ g ∈ Γ.globals, isRefTy Γ g.2 → g.1.name ∈ rv) ∧
-    ∀ y ∈ rv, ∀ g ∈ Γ.globals, g.1.name = y → isRefTy Γ g.2
+/-- The variables `rv` assumed safe after a nondeterministic write, with their types, include
+each global that `safeMono?` maps to a type, at that type, and give a global's name only the
+type that `safeMono?` maps the global's type to. -/
+@[expose] def GlobalsRef (Γ : UnorderedProgram) (rv : List (String × LMonoTy)) : Prop :=
+  (∀ g ∈ Γ.globals, ∀ m, safeMono? Γ g.2 = some m → (g.1.name, m) ∈ rv) ∧
+    ∀ y m, rv.lookup y = some m → ∀ g ∈ Γ.globals, g.1.name = y → safeMono? Γ g.2 = some m
 
 /-- The declared types `ann` give each global its erased type. -/
 @[expose] def GlobalsAnn (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) :
@@ -295,9 +288,9 @@ name a global only of a reference type. -/
 
 /-- The output's state `s₀'` enters the lowering of the body of `p` from the input's entry state
 `s₀` in the factory `f`: the input's store with the input's heap in `$heap` and no other name of
-the heap, the input's state safe, its heap a heap, the variables of a reference type of the
-body references, every variable typed, every input bound, and neither state records an
-exception. -/
+the heap, the input's state safe, its heap a heap, the variables the body assumes safe holding
+values of their types, every variable typed, every input bound, neither state records an
+exception, and the fields of the objects the input's heap allocates meet their constraints. -/
 structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀' : CState) : Prop where
   factory : s₀'.env.factory = s₀.env.factory
   offHeap : OffHeap s₀.env.store s₀'.env.store
@@ -306,7 +299,7 @@ structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀'
     s₀'.env.store y = none
   noHeap : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → s₀.env.store y = none
   outHeap : IsOfTy f s₀'.heap heapTy ∧ WellTagged Γ f s₀'.heap
-  outAlloc : ∀ o, IsOfTy f o refTy →
+  outAlloc : ∀ o, IsOfTy f o compositeTy →
     (apiHolds f [("$h", s₀'.heap), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) ↔
       apiHolds f [("$h", s₀.heap), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
   safe : s₀.Safe (Program.unordered Γ).ctx f
@@ -315,11 +308,11 @@ structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀'
   typed : ∀ b, p.body = some b → TypedStore f (declAnn Γ p b) s₀.env.store
   inputs : ∀ x ∈ p.inputs.map Prod.fst, (s₀.env.store x).isSome
   exn : s₀.exn = none ∧ s₀'.exn = none
+  constrained : HeapConstrained (Program.unordered Γ).ctx f s₀.heap
 
 /-- The output's result `r'` of the lowering of the body of `p` is related to the input's `r`: the
-same kind and exception, related states for the body's temporaries and variables of a reference
-type, a safe exception, and a final heap that keeps the references the entry heap `h₀`
-allocates. -/
+same kind and exception, related states for the body's temporaries and variables assumed safe,
+a safe exception, and a final heap that keeps the objects the entry heap `h₀` allocates. -/
 @[expose] def ResRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (h₀ : SemValue) :
     RunResult → RunResult → Prop
   | .returned sE, .returned sE' => ∃ b, p.body = some b ∧
@@ -327,7 +320,7 @@ allocates. -/
         AllocGrows f h₀ sE.heap
   | .raised sE v, .raised sE' v' => v' = v ∧ ∃ b, p.body = some b ∧
       SRel Γ f (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b) sE sE' ∧
-        (SafeRef f sE.heap v ∧ IsOfTy f v refTy) ∧
+        (SafeRef f sE.heap v ∧ IsOfTy f v compositeTy) ∧
         AllocGrows f h₀ sE.heap
   | _, _ => False
 
@@ -352,8 +345,8 @@ monotype, and each target has its output's erased type. -/
     ∀ x xt, (x, xt) ∈ lhs.zip q.outputs → ann x = (eraseTy Γ xt.2).toMonoType?
 
 /-- A call of the input from `s`, a state with no exception, is simulated by the same call in
-the output from a related state, for the caller's temporaries `ts` and variables of a reference
-type `rv`, to a related state, with a safe exception. -/
+the output from a related state, for the caller's temporaries `ts` and variables assumed safe
+`rv`, to a related state, with a safe exception. -/
 @[expose] def CallGoal (Γ Γ' : UnorderedProgram) (f : Fac) (s : CState)
     (lhs : List Core.Expression.Ident) (n : ProcName) (args : List Expr) (md : MD) (s₁ : CState)
     (evs : Trace Core.Expression) : Prop :=
@@ -363,7 +356,7 @@ type `rv`, to a related state, with a safe exception. -/
     CallArgsTyped Γ ann lhs n args →
     ∃ s₁' evs', CallProc (Program.unordered Γ').ctx s' lhs n args md s₁' evs' ∧
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
-      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v refTy
+      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v compositeTy
 
 /-! ## Typed arguments -/
 

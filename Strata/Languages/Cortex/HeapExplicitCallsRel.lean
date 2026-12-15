@@ -131,12 +131,13 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
 
 
 /-- The output's frame `fr'` runs the lowering of the body of the input's frame `fr`, with the
-reference inputs `refIns` and reference parameters `refPars`: it has the input's `throws`
-clause and checks of a normal return, and constrained variables that agree with the input's off
-the heap's names. The input's body names no variable with the prefix `$heap`, and gives a
-variable of a reference type of the body (`bodyRefVars`) only a type that erases to `Ref`. -/
-structure FrameRel (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expression.Ident)
-    (fr fr' : Fr) : Prop where
+inputs `refIns` assumed safe at entry and the parameters `refPars` with safety facts, at their
+erased types: it has the input's `throws` clause and checks of a normal return, and constrained
+variables that agree with the input's off the heap's names. The input's body names no variable
+with the prefix `$heap`, and declares a variable that has a safety fact in the body
+(`bodyRefVars`) only at a type that erases to the type the body gives it there. -/
+structure FrameRel (Γ Γ' : UnorderedProgram)
+    (refIns refPars : List (Core.Expression.Ident × LMonoTy)) (fr fr' : Fr) : Prop where
   lower : lowerBody Γ refIns refPars fr.body = .ok fr'.body
   throws : fr'.throws = fr.throws
   vars : VarsAgree fr'.vars fr.vars
@@ -147,7 +148,7 @@ structure FrameRel (Γ Γ' : UnorderedProgram) (refIns refPars : List Core.Expre
     ExprOffHeap (eraseExpr Γ e)
   bindersOff : ∀ h ∈ fr.body.handlers, ¬ pfx.isPrefixOf h.binder.name
   initsTyped : ∀ lb ∈ fr.body.cfg.blocks, ∀ x t e md, IRCmd.cmd (.init x t e md) ∈ lb.2.cmds →
-    x.name ∈ bodyRefVars Γ refPars fr.body → isRefTy Γ t
+    ∀ m, (bodyRefVars Γ refPars fr.body).lookup x.name = some m → safeMono? Γ t = some m
 
 /-- Every variable that the store `σ` binds and that `ann` gives a type holds a value of that
 type. -/
@@ -156,18 +157,21 @@ type. -/
   ∀ x v m, σ x = some v → ann x = some m → IsOfTy f v m
 
 /-- The input's state `s` is related to the output's `s'` for the running body's temporaries `ts`,
-variables of a reference type `rv` and declared types `ann`: `StateRel`, the input's state is safe
-in the factory `f` and its heap is a heap, the variables of `rv` hold references, every declared
-variable holds a value of its type, and the input's store binds no name with the prefix
-`$heap`. -/
+variables with safety facts `rv` and declared types `ann`: `StateRel`, the input's state is safe
+in the factory `f` and its heap is a heap, each variable of `rv` holds a value of the first type
+`rv` gives it, one with a safety fact (`hasSafeT`), every declared variable holds a value of its
+type, the input's store binds no name with the prefix `$heap`, and the fields of the objects of
+the input's heap meet their constraints (`HeapConstrained`). -/
 structure SRel (Γ : UnorderedProgram) (f : Fac) (ann : Core.Expression.Ident → Option LMonoTy)
-    (ts : List (String × LMonoTy)) (rv : List String) (s s' : CState) : Prop where
+    (ts : List (String × LMonoTy)) (rv : List (String × LMonoTy)) (s s' : CState) : Prop where
   rel : StateRel Γ ts s s'
   safe : s.Safe (Program.unordered Γ).ctx f
   heapTy : IsOfTy f s.heap heapTy
-  refs : ∀ y ∈ rv, ∀ v, s.env.store (ident y) = some v → IsOfTy f v refTy
+  refs : ∀ y m, rv.lookup y = some m → hasSafeT m = true ∧
+    ∀ v, s.env.store (ident y) = some v → IsOfTy f v m
   typed : TypedStore f ann s.env.store
   noHeap : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → s.env.store y = none
+  constrained : HeapConstrained (Program.unordered Γ).ctx f s.heap
 
 /-- The output's commands `post` run from `s'` back to `s'`, their events assumptions that hold
 and assertions. -/
@@ -184,9 +188,11 @@ and assertions. -/
 of the input with its checks for the constrained variables `vars`, and its lowering with the
 checks for `vars'`, a call followed by checks the output shares once the call steps, or once a call
 of the unwrap of a nullable reference fails its precondition; each lowered command, allocation of
-an object or an array, call and throw of the input satisfies `K`. -/
+an object or an array, call and throw of the input satisfies `K`. A field write and an
+allocation of an object follow their checks, which the output shares, and are related to their
+lowerings without these checks. -/
 inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String))
-    (ts : List (String × LMonoTy)) (rv : List String) (K : IRCmd → Prop) :
+    (ts : List (String × LMonoTy)) (rv : List (String × LMonoTy)) (K : IRCmd → Prop) :
     List IRCmd → List IRCmd → Prop where
   | nil : Rest Γ Γ' vars vars' ts rv K [] []
   | check {c rest rest'} : ChkCmd Γ c → Rest Γ Γ' vars vars' ts rv K rest rest' →
@@ -195,9 +201,13 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
       lowerCmd Γ rv c₀ = .ok cs → Rest Γ Γ' vars vars' ts rv K rest rest' →
       Rest Γ Γ' vars vars' ts rv K (checkedCmd (Program.unordered Γ).ctx vars c₀ ++ rest)
         (cs.flatMap (checkedCmd (Program.unordered Γ').ctx vars') ++ rest')
+  | write {o r e md d rest rest'} : K (.writeField o r e md) → CmdOff Γ (.writeField o r e md) →
+      Γ.findField? r = some d → Rest Γ Γ' vars vars' ts rv K rest rest' →
+      Rest Γ Γ' vars vars' ts rv K (.writeField o r e md :: rest)
+        (checkedCmd (Program.unordered Γ').ctx vars' (writeSet Γ r d o e md) ++ rest')
   | new {x c inits md cs rest rest'} : K (.new x c inits md) → ¬ pfx.isPrefixOf x.name →
-      (objVar, refTy) ∈ ts → CmdOff Γ (.new x c inits md) →
-      lowerCmd Γ rv (.new x c inits md) = .ok cs →
+      CmdOff Γ (.new x c inits md) →
+      lowerCmd Γ rv (.new x c inits md) = .ok ((newChecks Γ c inits md).map .cmd ++ cs) →
       (∀ rd ∈ newFields Γ c, ∀ e, inits.lookup rd.1 = some e →
         ∀ y ty, (y, ty) ∈ (eraseExpr Γ e).freeVars → ¬ pfx.isPrefixOf y.name ∧ y ≠ x) →
       Rest Γ Γ' vars vars' ts rv K rest rest' →
@@ -229,8 +239,9 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
 its lowering `fr'`: the CFGs of the frames (`Fr.cfg`), the same block, related states (`SRel`)
 whose input state records no exception but in a `raised` configuration, and in a block the
 remaining commands related (`Rest`), after checks of the input that the output runs too (`tl`)
-and before the output's commands `post` that follow them; the same exception, a reference. -/
-@[expose] def CfgRel (Γ Γ' : UnorderedProgram) (f : Fac) (refPars : List Core.Expression.Ident)
+and before the output's commands `post` that follow them; the same exception, a safe object. -/
+@[expose] def CfgRel (Γ Γ' : UnorderedProgram) (f : Fac)
+    (refPars : List (Core.Expression.Ident × LMonoTy))
     (ann : Core.Expression.Ident → Option LMonoTy) (fr fr' : Fr) : CConfig → CConfig → Prop
   | .atBlock cfg t s, .atBlock cfg' t' s' => cfg = fr.cfg (Program.unordered Γ).ctx ∧
       cfg' = fr'.cfg (Program.unordered Γ').ctx ∧ t' = t ∧
@@ -248,7 +259,7 @@ and before the output's commands `post` that follow them; the same exception, a 
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧ s.exn = none
   | .raised s v, .raised s' v' => v' = v ∧
       SRel Γ f ann (bodyTemps Γ fr.body) (bodyRefVars Γ refPars fr.body) s s' ∧
-        SafeRef f s.heap v ∧ IsOfTy f v refTy
+        SafeRef f s.heap v ∧ IsOfTy f v compositeTy
   | _, _ => False
 
 end -- public section

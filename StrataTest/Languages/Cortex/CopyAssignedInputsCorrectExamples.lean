@@ -82,11 +82,10 @@ private theorem eraseTy_int :
   simp [eraseTy, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedBase,
     isRefName, UnorderedProgram.findComposite?, Program.ctx, LMonoTy.int, prog, arrayElem?]
 
-/-- `main` has no input of a reference type. -/
+/-- `main` has no input whose type has a safety fact. -/
 private theorem refInputs_main : refInputs (Program.ordered prog).ctx mainProc = [] := by
-  simp [refInputs, mainProc, eraseTy, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy,
-    constrainedBase, isRefName, UnorderedProgram.findComposite?, Program.ctx, LMonoTy.int, refTy,
-    prog, arrayElem?]
+  simp [refInputs, mainProc, safeMono?, eraseTy_int, hasSafeT]
+  simp [compositeTy, isNullableTy, LMonoTy.int, nullableName]
 
 /-- `y` has no prefix of the copies. -/
 private theorem y_notCopy : copyPrefix.isPrefixOf "y" = false := by
@@ -192,7 +191,7 @@ theorem copyAssignedInputs_nonvacuous (params : Core.Logic.InitEnvWFParams)
   have hnames : copyNamesFree (Program.ordered prog).ctx = true := by
     simp [copyNamesFree, IsCopyName, Program.ctx, OrderedProgram.procedures, prog, mainProc,
       mainBody, Body.used, Body.declared, IRCmd.exprs, IRCmd.updated, IRCmd.declared,
-      HasFvars.getFvars, LExpr.LExpr.getVars, yVar, y_notCopy]
+      HasFvars.getFvars, LExpr.LExpr.getVars, yVar, y_notCopy, readHeapVar, copiedInputs]
   have hdecl : inputsUndeclared (Program.ordered prog).ctx = true := by
     simp [inputsUndeclared, Program.ctx, OrderedProgram.procedures, prog, mainProc, mainBody,
       Body.declared, IRCmd.declared]
@@ -205,7 +204,7 @@ theorem copyAssignedInputs_nonvacuous (params : Core.Logic.InitEnvWFParams)
     simp only [env, hx, ↓reduceIte] at h
     split at h
     · cases h
-      exact safeRef_of_isOfTy y_int (by simp [refTy, LMonoTy.int]) (by decide) (by decide)
+      exact safeRef_of_isOfTy y_int (by decide) (by decide) (by decide)
     · cases h
   have hwf := initEnvWF_input (params.extend [copyPrefix]) fun p hp => by
     rcases List.mem_append.1 hp with hp | hp

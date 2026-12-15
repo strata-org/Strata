@@ -296,6 +296,14 @@ def laurelToCortexForRun (program : LaurelProgram)
     | throw s!"Laurel to Cortex translation failed: {diags.map (·.message)}"
   pure m
 
+/-- `laurelToCortexForRun` for a consumer that lowers the program to Core: with its names that are
+names of the heap API renamed (`renameApiNames`), as `toCortex` renames them, since every route to
+Core refuses them. -/
+def laurelToCortexForCore (program : LaurelProgram)
+    (options : LaurelTranslateOptions := {}) (reachableOnly : Bool := true) :
+    Except String Cortex.UnorderedProgram :=
+  laurelToCortexForRun program options reachableOnly >>= renameApiNames
+
 /-- Run every `entry` procedure of a Laurel program on the Cortex interpreter,
 as `interpretProgram` does. The error is the reason the program could not be
 run at all: it does not resolve, Cortex does not accept it, or it has no
@@ -323,7 +331,7 @@ def interpretLaurel (program : LaurelProgram) (fuel : Nat := 10000) :
 `interpretProgram` does. The error is the reason the wire program is not a
 Cortex program. -/
 def interpretWire (program : Wire.Program) (fuel : Nat) : Except String InterpretOutcome := do
-  let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
+  let m ← (wireToCortexForRun program).mapError (s!"invalid Cortex program: {·}")
   interpretProgram m fuel
 
 /-- Check a wire program without running it or translating it to Core: translate it to
@@ -331,7 +339,7 @@ Cortex, lower it as `interpretProgram` does and type-check the Cortex program. F
 of the Cortex program, which accepts what the route to Core does not, such as arrays. The error
 names the step that rejected the program. -/
 def typeCheckWire (program : Wire.Program) : Except String Unit := do
-  let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
+  let m ← (wireToCortexForRun program).mapError (s!"invalid Cortex program: {·}")
   let m ← (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}")
   match prepare m with
   | .ok _ => pure ()

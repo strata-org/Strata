@@ -366,14 +366,34 @@ theorem CtxRen.valueOfTy_erase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') 
     ← hc.eraseMono (LMonoTy.hasCon_renCon (a := dynamicTy) (b := boxTy) (by decide) m),
     LMonoTy.renCon_renCon m ht]
 
-/-- The reference inputs of a procedure of the input are those of the procedure the output gives
-it. -/
+/-- `filterMap` of two functions that agree on the list. -/
+private theorem filterMap_congr {α β : Type _} {f g : α → Option β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g
+  | [], _ => rfl
+  | x :: l, h => by
+    rw [List.filterMap_cons, List.filterMap_cons, h x (.head _),
+      filterMap_congr fun y hy => h y (.tail _ hy)]
+
+/-- An input with a safety fact has a type with a safety fact. -/
+private theorem hasSafeT_of_mem_refInputs {Γ : UnorderedProgram} {p : Procedure}
+    {xt : Core.Expression.Ident × LMonoTy} (h : xt ∈ Sem.refInputs Γ p) : hasSafeT xt.2 = true := by
+  obtain ⟨_, -, h⟩ := List.mem_filterMap.1 h
+  obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
+  unfold safeMono? at hm
+  split at hm
+  · split at hm
+    · cases hm
+      assumption
+    · cases hm
+  · cases hm
+
+/-- The inputs with a safety fact of a procedure of the input are those of the procedure the
+output gives it. -/
 theorem CtxRen.refInputs {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {pr : Procedure}
     (hp : ∀ xt ∈ pr.inputs ++ pr.outputs, ltyHasCon boxTy xt.2 = false) :
     Sem.refInputs Γ' (renProc pr) = Sem.refInputs Γ pr := by
-  simp only [Sem.refInputs, renProc, List.filter_map, List.map_map]
-  congr 1
-  refine List.filter_congr fun xt hxt => ?_
+  simp only [Sem.refInputs, renProc, List.filterMap_map]
+  refine filterMap_congr fun xt hxt => ?_
   obtain ⟨x, vs, m⟩ := xt
   have hm : m.hasCon boxTy = false := hp (x, .forAll vs m) (List.mem_append_left _ hxt)
   have hd : (Sem.eraseMono Γ' (m.renCon dynamicTy boxTy)).hasCon dynamicTy = false :=
@@ -383,8 +403,11 @@ theorem CtxRen.refInputs {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {pr : 
     rw [← hc.eraseMono (LMonoTy.hasCon_renCon (a := dynamicTy) (b := boxTy) (by decide) m),
       LMonoTy.renCon_renCon m hm]
   rcases vs with _ | ⟨y, ys⟩
-  · simp only [Function.comp_apply, eraseTy, mapLTyTys, he]
-    exact Bool.eq_iff_iff.2 (by rw [beq_iff_eq, beq_iff_eq, renCon_eq_refTy hd])
+  · simp only [Function.comp_apply, safeMono?, eraseTy, mapLTyTys, he, hasSafeT_renCon hd]
+    split
+    · rename_i hs
+      rw [(fixed_of_hasSafeT hs).2]
+    · rfl
   · rfl
 
 /-- The output's initial environment is well formed for a frame of a procedure `pr` with its body
@@ -487,11 +510,12 @@ theorem initEnvWF_out {p p' : UnorderedProgram} (h : run p = .ok p')
     have hin' : pr.inputs.map Prod.fst = st.inputs := by
       simpa [renProc, List.map_map, Function.comp_def] using hin
     obtain ⟨v, hv, hty⟩ := hwf.entryRefsBound pr hfp hin' x hx
-    rcases option_rel_cases (hσ x) with ⟨h1, -⟩ | ⟨v₁, v', h1, h2, hr'⟩
+    rcases option_rel_cases (hσ x.1) with ⟨h1, -⟩ | ⟨v₁, v', h1, h2, hr'⟩
     · rw [hv] at h1; cases h1
     rw [hv] at h1
     cases h1
-    exact ⟨v', h2, (isOfTy_ren hf hr' (t := refTy) (by decide)).1 (renCon_refTy ▸ hty)⟩
+    obtain ⟨hx₁, hx₂⟩ := fixed_of_hasSafeT (hasSafeT_of_mem_refInputs hx)
+    exact ⟨v', h2, (isOfTy_ren hf hr' hx₁).1 (by rwa [hx₂])⟩
 
 /-- **`LowerDynamic` overapproximates its input.** For an input that reads back after the pass
 (`CtxReady`), in which `$Box` and `$Dynamic` name no type (`NamesFree`), no constrained type is

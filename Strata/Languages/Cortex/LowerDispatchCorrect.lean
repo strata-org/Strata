@@ -261,7 +261,7 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
         obtain ⟨q, hq, rfl⟩ :=
           Option.map_eq_some_iff.1 ((findProcedure_eq (Γ := Γ) _).symm.trans hq')
         have hr : refInputs (Cx' Γ) (lowerProc Γ q) = refInputs (Cx Γ) q := by
-          simp only [refInputs, eraseTy_eq]; rfl
+          simp only [refInputs, safeMono?, eraseTy_eq]; rfl
         have hx' : x ∈ refInputs (Cx' Γ) (lowerProc Γ q) := hx
         rw [hr] at hx'
         exact hwf.entryRefsBound q hq hin x hx'

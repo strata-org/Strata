@@ -12,27 +12,23 @@ public import Strata.Languages.Cortex.HeapExplicit
 
 /-! # Class values as references
 
-On the route over the heap API, after `LowerCompositesRef` (`heapApiPass`) and `LowerNullable`,
-in place of `ConcretizeRef`, which have declared the reference vocabulary under the names of
-Core's heap API (`Ref`, `Ref.null`, `Tag`, `Ref.tag`, the tag constants `C$Tag` and
-`Array$Tag$…`). The pass changes the sort of class values: the sort `$Composite` is erased
-through the isomorphism `Ref ≅ Ref.null | $Ref.ofComposite($Composite)`. `$Composite` becomes
-`Ref` and `$Ref.ofComposite(x)` becomes `x`, so that a value of a class type becomes a reference
-that is not `Ref.null`, and `Ref.tag`, the tag of a class value, becomes the tag of its reference.
-The constrained type of an array type whose element type changes is renamed with it
-(`moveArrayVocab`), so that `conTyName?` still names it. The unwraps stay functions, over `Ref`:
-`$Ref.composite(x)` is `x` when `x` is not `Ref.null`, and a constant `$Ref.composite$null` that
-is not `Ref.null` otherwise (`compositeDecls`), so that the unsafe unwrap of `Ref.null` is an
-unknown object, and `$Ref.value(x)` keeps its precondition that `x` is not `Ref.null`. Each class
-constraint and each constraint of an array type states that its value is not `Ref.null`: it
-becomes `!(o == Ref.null) && tags`. The relation assumes a class or array constraint where a
-value of the type enters a procedure (`entryChecks`, `callPostChecks`, the checks after a
-nondeterministic write and after a field or element read, `checkedCmd`), so these assumptions
-are the free `!= Ref.null` facts of the output, which the isomorphism justifies. A value of the
-type `$Composite` itself, such as a thrown value, has no constraint: the output states only that
-it is not `Ref.null` (`compositeT`), as free preconditions, free postconditions and assumptions
-after its nondeterministic writes (`assumeComposite`), since the relation gives such a value no
-tag of the program (a nondeterministic write chooses any object, allocated or not).
+On the route over the heap API, after `HeapExplicit` and `LowerNullable`, in place of
+`ConcretizeRef`, which have declared the heap API over objects and the reference vocabulary under
+the names of Core's heap API (`Ref`, `Ref.null`, `Tag`, the tag constants `C$Tag` and
+`Array$Tag$…`). The pass changes the sort of objects: `$Composite` becomes `Ref`, so that a value
+of a class type becomes a reference that is not `Ref.null`; the tag of an object `Composite.tag`
+becomes `Ref.tag`, the tag of its reference, and the element field of the arrays of objects is
+named after `Ref` (`renameTag`). The constrained type of an array type whose element type changes
+is renamed with it (`moveArrayVocab`), so that `conTyName?` still names it. Each class constraint
+and each constraint of an array type states that its value is not `Ref.null`: it becomes
+`!(o == Ref.null) && tags`. The relation assumes a class or array constraint where a value of the
+type enters a procedure (`entryChecks`, `callPostChecks`, the checks after a nondeterministic write
+and after a field or element read, `checkedCmd`), so these assumptions are the free
+`!= Ref.null` facts of the output, as no object is `Ref.null`. A value of the type `$Composite`
+itself, such as a thrown value, has no constraint: the output states only that it is not
+`Ref.null` (`compositeT`), as free preconditions, free postconditions and assumptions after its
+nondeterministic writes (`assumeComposite`), since the relation gives such a value no tag of the
+program (a nondeterministic write chooses any object, allocated or not).
 
 A type test against a class `C` becomes the test that the reference is not `Ref.null` and that
 its tag is the tag of a subtype of `C`, the class constraint `!(o == Ref.null) && tags`. A type
@@ -67,8 +63,8 @@ def varNames (p : UnorderedProgram) : List String :=
 (`Sem.heapApiTypeNames`) and of Core's (`Core.Heap.publicTypeNames`). -/
 def apiTypeNames : List String := Sem.heapApiTypeNames ++ Core.Heap.publicTypeNames
 
-/-- The name `n` is a name the route over the heap API introduces for the program `p`, besides
-the type names (`apiTypeNames`): an operation of the relation's heap API or of Core's
+/-- The test that a name is a name the route over the heap API introduces for the program `p`,
+besides the type names (`apiTypeNames`): an operation of the relation's heap API or of Core's
 (`Sem.heapApiFuncNames`, `Core.Heap.publicOpNames`), a field constant `C.f` of a field of `p`
 (`Sem.fieldConstName`), a tag constant `C$Tag` of a class of `p` (`Sem.refTagNames`) or
 `Array$Tag$…` of an array type (`Sem.arrayTagName`), the closedness predicate `$Heap.closed`
@@ -76,22 +72,35 @@ the type names (`apiTypeNames`): an operation of the relation's heap API or of C
 `Array$elems$…` of an array (`Sem.elemsName`), the two prefixes reserving every name of that form,
 not only those of the array types of `p`; the procedure `Heap.arrayTypes` that mentions the array
 types (`HeapExplicit.arrayTypesProc`); or a private function of Core's heap API
-(`Core.Heap.privateApiFuncs`). -/
-def isApiName (p : UnorderedProgram) (n : String) : Bool :=
-  Sem.heapApiFuncNames.contains n || Core.Heap.publicOpNames.contains n ||
-    (Sem.programFields p).any (fun (r, _) => Sem.fieldConstName r == n) ||
-    (Sem.refTagNames p).contains n || n.startsWith "Array$Tag$" ||
-    n == Sem.closedName || n == Sem.lengthName || n.startsWith "Array$elems$" ||
-    n == HeapExplicit.arrayTypesName || Core.Heap.privateApiFuncs.any (·.name.name == n)
+(`Core.Heap.privateApiFuncs`): one of the names of `apiNameSet p`, or a name with one of the two
+prefixes. A caller that tests many names builds the set once and tests each name in a time
+independent of the size of `p`. -/
+def isApiNameIn (names : Std.HashSet String) (n : String) : Bool :=
+  names.contains n || n.startsWith "Array$Tag$" || n.startsWith "Array$elems$"
+
+/-- The names, besides those of the two prefixes, that `isApiNameIn` reserves for the program `p`,
+in a hash set. -/
+def apiNameSet (p : UnorderedProgram) : Std.HashSet String :=
+  Std.HashSet.ofList (Sem.heapApiFuncNames ++ Core.Heap.publicOpNames ++
+    (Sem.programFields p).map (fun (r, _) => Sem.fieldConstName r) ++ Sem.refTagNames p ++
+    [Sem.closedName, Sem.lengthName, HeapExplicit.arrayTypesName] ++
+    Core.Heap.privateApiFuncs.map (·.name.name))
+
+/-- The name `n` is a name the route over the heap API introduces for the program `p`, besides the
+type names (`isApiNameIn`). -/
+def isApiName (p : UnorderedProgram) (n : String) : Bool := isApiNameIn (apiNameSet p) n
 
 /-- The route over the heap API refuses a program that declares or uses a name of the heap API
 (`apiTypeNames`, `isApiName`), as a type, an operator, a procedure or a variable. This is a
 contract of the route with the front ends, as `LowerCompositesRef.refuseInternalNames`: the route
-introduces each name of the heap API once, with Core's spelling, and renames none. -/
+introduces each name of the heap API once, with Core's spelling, and renames none. The
+translations from Laurel and from wire programs rename the names a program declares so
+(`Cortex.renameApiNames`). -/
 def refuseApiNames (p : UnorderedProgram) : Except String Unit := do
   let refuse (what : String) (n : String) : Except String Unit :=
     throw s!"the program {what} '{n}', a name of the heap API"
-  let api (n : String) : Bool := apiTypeNames.contains n || isApiName p n
+  let isApi := isApiNameIn (apiNameSet p)
+  let api (n : String) : Bool := apiTypeNames.contains n || isApi n
   if let some n := (ProgramNames.declared p ++ varNames p).find? api then refuse "declares" n
   if let some n := (ProgramNames.used p).find? api then refuse "uses" n
 
@@ -116,59 +125,25 @@ def typeTest (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) (o : 
   tagIn o ((p.composites.filter fun d => p.isSubtype d.name c).map (Sem.tagConst ·.name) ++
     arrayTagsBelow p arrays (tcon c))
 
-/-- `e` with `$Ref.ofComposite(x)` as `x`: the isomorphism
-`Ref ≅ Ref.null | $Ref.ofComposite($Composite)` read as an identity on the non-null
-references. -/
-partial def eraseCompositeExpr (e : Expr) : Expr :=
-  mapExpr (fun
-    | .app _ (.op _ n _) a =>
-      if n.name == LowerCompositesRef.refOfCompositeName then some (eraseCompositeExpr a)
-      else none
-    | _ => none) e
-
-/-- The name of the value of the unsafe unwrap `$Ref.composite` at `Ref.null`. -/
-def compositeNullName : String := s!"{LowerCompositesRef.refCompositeName}$null"
-
-/-- The unsafe unwrap of class values once `$Composite` is `Ref`, in place of the function `f`,
-`$Ref.composite`: a constant `$Ref.composite$null` with the axiom that it is not `Ref.null`, and
-`f` defined as `if r == Ref.null then $Ref.composite$null else r`. Its value is a reference that
-is not `Ref.null`, and `r` when `r` is not `Ref.null`. -/
-def compositeDecls (f : LFunc Core.CoreLParams) : List (LFunc Core.CoreLParams) :=
-  let m := Core.coreLoc
-  let refT := LowerCompositesRef.apiRefTy
-  let null := LowerCompositesRef.apiNull
-  let c : Expr := LowerCompositesRef.typedOp compositeNullName refT
-  let x : Expr := .fvar m ⟨"r", ()⟩ (some refT)
-  [LowerCompositesRef.opaqueFunc compositeNullName [] refT [Sem.notT (.eq m c null)],
-   LFunc.mk f.name (inputs := [(⟨"r", ()⟩, refT)]) (output := refT)
-     (body := some (.ite m (.eq m x null) c x))]
-
-/-- `p` with `eraseCompositeExpr` applied to every expression, the functions' bodies and axioms
-included, and `$Ref.composite` replaced by `compositeDecls`. -/
-def eraseComposite (p : UnorderedProgram) : UnorderedProgram :=
-  let q := mapProgramExprs eraseCompositeExpr p
-  { q with functions := q.functions.flatMap fun fn =>
-      if fn.name.name == LowerCompositesRef.refCompositeName then compositeDecls fn
-      else [{ fn with body := fn.body.map eraseCompositeExpr,
-                      axioms := fn.axioms.map eraseCompositeExpr }] }
-
 /-- The type `$Composite` itself, the type of class values that no class constrains, such as
 the thrown values of `LowerExceptions` (`$AnyComposite`). -/
 def isCompositeTy (t : LTy) : Bool := t == .forAll [] (tcon LowerComposites.compositeTy)
 
 /-- The fact that the sort `$Composite` gives a value `o` that `ExposeRef` erases to `Ref` and
-that no class constrains: `o` is not `Ref.null` (`CompositeIso`). No tag is assumed: the relation
+that no class constrains: `o` is not `Ref.null`, as no object is. No tag is assumed: the relation
 gives a value of `$Composite` written nondeterministically any object, allocated or not, of any
 tag, and an allocated one the tag of a class or of arrays of any element type (`WellTagged`). -/
 def compositeT (o : Expr) : Expr := Sem.notT (Lambda.LExpr.eq Core.coreLoc o Sem.nullRef)
 
 /-- The variables of `pr` declared at `$Composite` (`isCompositeTy`): its parameters and the
-variables its body initializes. -/
+variables its body initializes, but the temporaries of `HeapExplicit`, whose names have the prefix
+`$heap`; none for `Heap.new`, which the translation to Core drops. -/
 def compositeVars (pr : Procedure) : List String :=
-  ((pr.inputs ++ pr.outputs).filter (isCompositeTy ·.2)).map (·.1.name) ++
+  if pr.name == HeapExplicit.heapNewName then [] else
+  (((pr.inputs ++ pr.outputs).filter (isCompositeTy ·.2)).map (·.1.name) ++
     (pr.body.toList.flatMap fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun
       | .cmd (.init x t _ _) => if isCompositeTy t then some x.name else none
-      | _ => none)
+      | _ => none)).filter (!HeapExplicit.pfx.isPrefixOf ·)
 
 /-- `pr`, whose variables `vars` were declared at `$Composite`, with the facts `compositeT` of
 each of them where its value is arbitrary: a free precondition for each input, a free
@@ -194,12 +169,35 @@ def assumeComposite (vars : List String) (pr : Procedure) : Procedure :=
       { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
         (l, { blk with cmds := blk.cmds.flatMap after }) } } }
 
+/-- `e` with the tag of an object, `Composite.tag` (`Sem.tagOfT`), renamed `Ref.tag`, Core's tag of
+a reference, and the element field of the arrays of objects renamed after `Ref`. -/
+def renameTagExpr (e : Expr) : Expr :=
+  mapExpr (fun
+    | .op m n ty => if n.name == "Composite.tag" then some (.op m ⟨"Ref.tag", ()⟩ ty)
+      else if n.name == Sem.elemsName Sem.compositeTy then
+        some (.op m ⟨Sem.elemsName Sem.refTy, ()⟩ ty)
+      else none
+    | _ => none) e
+
+/-- `p` with `renameTagExpr` applied to every expression, the functions' included, the function
+`Composite.tag` renamed `Ref.tag` and the element field of the arrays of objects renamed after
+`Ref`. -/
+def renameTag (p : UnorderedProgram) : UnorderedProgram :=
+  let q := mapProgramExprs renameTagExpr p
+  { q with functions := q.functions.map fun fn =>
+      let fn := mapFunctionExprs renameTagExpr fn
+      if fn.name.name == "Composite.tag" then { fn with name := ⟨"Ref.tag", ()⟩ }
+      else if fn.name.name == Sem.elemsName Sem.compositeTy then
+        { fn with name := ⟨Sem.elemsName Sem.refTy, ()⟩ }
+      else fn }
+
+/-- The back end of the route over the heap API, after `HeapExplicit` and `LowerNullable`: the sort
+of objects `$Composite` becomes `Ref` and its tag `Composite.tag` becomes `Ref.tag`; type tests,
+class and array constraints and the facts of `assumeComposite` are stated first, over objects. -/
 def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let vars := p.procedures.map fun pr => (pr.name, compositeVars pr)
   let compositeToRef (n : String) : Option LMonoTy :=
     if n == LowerComposites.compositeTy then some LowerCompositesRef.apiRefTy else none
-  let p := LowerCompositesRef.moveArrayVocab (arrayTypes p) (mapMonoTy compositeToRef) p
-  let p := (eraseComposite p).mapTys compositeToRef
   let arrays := arrayTypes p
   let cmd : IRCmd → IRCmd
     | .instanceOf x o (.forAll [] (.tcons c [])) md =>
@@ -209,19 +207,20 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
       .cmd (.set x (.det (tagIn o (arrayTagsBelow p arrays a))) md)
     | c => c
   let classes := p.composites.map (·.name)
-  .ok { p with
+  let q : UnorderedProgram := { p with
     constrained := p.constrained.map (fun c =>
       if classes.contains c.name || Sem.isArrayName c.name then
         let nn := Sem.notT (Lambda.LExpr.eq Core.coreLoc (mkFvar c.binder.name) Sem.nullRef)
         { c with constraint := Sem.andT nn c.constraint }
       else c)
-    functions := p.functions.filter (·.name.name != LowerCompositesRef.refOfCompositeName)
     opaqueTypes := p.opaqueTypes.filter (·.name != LowerComposites.compositeTy)
     procedures := p.procedures.map fun pr =>
       assumeComposite ((vars.lookup pr.name).getD [])
         { pr with body := pr.body.map fun b =>
           { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
             (l, { blk with cmds := blk.cmds.map cmd }) } } } }
+  let q := LowerCompositesRef.moveArrayVocab arrays (mapMonoTy compositeToRef) q
+  .ok ((renameTag q).mapTys compositeToRef)
 
 def pass : Pass := Pass.onUnordered "ExposeRef" run
 

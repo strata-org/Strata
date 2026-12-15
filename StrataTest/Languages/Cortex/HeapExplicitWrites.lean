@@ -10,12 +10,11 @@ meta import Strata.Languages.Cortex.HeapExplicit
 /-!
 # The field writes `HeapExplicit` emits
 
-`HeapExplicit` lowers a field write `o.f := e` to `$heap$obj := o`, the assertion of the
-constraint of the field's declared type on `e`, and `$heap := Heap.write($heap, $heap$obj, C.f,
-e)`. It declares no temporary for the value, so a write whose value has no default, such as a
-value of a type variable or of a constrained type whose constraint no value meets, costs nothing
-until it runs, and a write in a loop runs on every iteration. The new entry block declares only
-the receiver temporary `$heap$obj`.
+`HeapExplicit` lowers a field write `o.f := e` to the assertion of the constraint of the field's
+declared type on `e` and `$heap := Heap.write($heap, o, C.f, e)`. It declares no temporary, so a
+write whose value has no default, such as a value of a type variable or of a constrained type
+whose constraint no value meets, costs nothing until it runs, and a write in a loop runs on every
+iteration. The new entry block declares nothing.
 -/
 
 namespace Cortex.HeapExplicitWritesTest
@@ -47,23 +46,18 @@ meta def oneWrite : List (String × LBlock) :=
 meta def cls (t : LMonoTy) : CompositeDecl :=
   { name := "C", extending := [], fields := [{ name := "f", ty := .forAll [] t }] }
 
-/-- The constrained type `C` over `Ref`, the class `C` after `ExposeRef`. -/
-meta def refC : ConstrainedDecl :=
-  { name := "C", base := .forAll [] Sem.refTy, binder := ⟨"x", ()⟩,
-    constraint := .boolConst Core.coreLoc true }
-
 /-- The commands of each block of the lowered `p`, the new entry block first, or the pass's
-error, with the class `C` erasing to `Ref` as after `ExposeRef`. -/
+error. -/
 meta def lowered (Γ : UnorderedProgram) : List (List String) :=
-  match HeapExplicit.run { Γ with constrained := refC :: Γ.constrained } with
+  match HeapExplicit.run Γ with
   | .ok Γ' => match (Γ'.procedures.find? (·.name == "p")).bind (·.body) with
     | some b => b.cfg.blocks.map fun (_, blk) => blk.cmds.map describe
     | none => [["no body"]]
   | .error e => [[e]]
 
--- A field of a type variable: the write has no value temporary to declare, and no constraint.
+-- A field of a type variable: the write has no temporary to declare, and no constraint.
 #guard lowered { composites := [cls (.ftvar "a")], procedures := [proc oneWrite] } ==
-  [["init $heap$obj := *"], ["set $heap$obj", "set $heap"]]
+  [[], ["set $heap"]]
 
 /-- The constrained type `N` over itself, whose constraint no value meets. -/
 meta def selfBased : ConstrainedDecl :=
@@ -75,7 +69,7 @@ meta def selfBased : ConstrainedDecl :=
 #guard lowered
     { composites := [cls (.tcons "N" [])], constrained := [selfBased],
       procedures := [proc oneWrite] } ==
-  [["init $heap$obj := *"], ["set $heap$obj", "assert constraint_N", "set $heap"]]
+  [[], ["assert constraint_N", "set $heap"]]
 
 /-- The block `l` of one write, which jumps back to itself or ends. -/
 meta def loop : List (String × LBlock) :=
@@ -84,6 +78,6 @@ meta def loop : List (String × LBlock) :=
 
 -- A write in a loop: the loop's block declares nothing, so it runs on every iteration.
 #guard lowered { composites := [cls .int], procedures := [proc loop] } ==
-  [["init $heap$obj := *"], ["set $heap$obj", "set $heap"], []]
+  [[], ["set $heap"], []]
 
 end Cortex.HeapExplicitWritesTest

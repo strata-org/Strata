@@ -28,14 +28,14 @@ import all StrataTest.Languages.Cortex.InitEnvWFExamples
 
 The program `prog` has an abstract procedure `q (a : int) returns (a : int)`, whose input `a` is
 also its output, and a procedure `main (y : int)` that declares `x : int` and calls
-`x := q(y)`: the argument `y` is not the target `x`, so `InoutArgs` passes it through a
-temporary. The model of the references and of the heap API is the one of `InitEnvWFExamples`.
+`x := q(y)`: the argument `y` is not the target `x`, so `InoutArgs` writes `y` to `x` before the
+call. The model of the references and of the heap API is the one of `InitEnvWFExamples`.
 
 ## Key results
 
 - `inoutArgs_nonvacuous`: the premises of `inoutArgs_overapproximates` hold together on `prog`,
   with an entry of `main` and an initial environment that binds `y`, the call of `main`
-  gets a temporary, and the theorem gives the initial environment's well-formedness for the
+  has a position to copy, and the theorem gives the initial environment's well-formedness for the
   output.
 -/
 
@@ -170,9 +170,8 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
     absurd ha (not_holds_of_fails (InitEnvWFExamples.allocated_fails ⟨rfl, rfl⟩ ho))⟩
   entryRefsBound p hp _ x hx := by
     cases hp
-    simp [refInputs, mainProc, eraseTy, eraseMono, eraseRefs, eraseRefsList,
-      constrainedValueTy, constrainedBase, isRefName, UnorderedProgram.findComposite?,
-      Program.ctx, LMonoTy.int, refTy, prog, arrayElem?] at hx
+    simp [refInputs, mainProc, safeMono?, eraseTy_int, hasSafeT] at hx
+    simp [compositeTy, isNullableTy, LMonoTy.int, nullableName] at hx
   reservedFresh n hn h := by
     simp only [env, hn, ↓reduceIte] at h
     split at h
@@ -183,7 +182,7 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
 
 /-- **The premises of `inoutArgs_overapproximates` hold together.** On `prog`, whose procedure
 `main` calls `x := q(y)` with the in-out parameter of `q` given another argument than its
-target: the pass succeeds and gives that call a temporary; the program satisfies the static
+target: the pass succeeds and copies that argument to the target; the program satisfies the static
 premises (`InoutPre`); the entry of `main` satisfies `FramePre` and has a lowering; `env`
 holds only safe references in a closed heap, its factory, which has no constructor, has a value
 safe in every heap at every ground type (`InoutRin`), and `env` is well formed for the input's
@@ -191,12 +190,25 @@ gate. The theorem then gives that `env` is well formed for the output's lowered 
 theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
     (hy : ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf "y".toList) :
     ∃ Γ' st', run prog = .ok Γ' ∧
-      (tempPositions qProc [xVar] [mkFvar "y"]).isEmpty = false ∧
+      (copyPositions qProc [xVar] [mkFvar "y"]).isEmpty = false ∧
       InoutPre prog ∧ lowerFrame prog entry = some st' ∧ FramePre prog entry ∧
       InoutRin prog env env ∧
       (EventLang.cortex (.unordered prog)).initEnvWF (params.extend [tempPfx]) entry env ∧
       (EventLang.cortex (.unordered Γ')).initEnvWF params st' env := by
-  obtain ⟨Γ', hrun⟩ : ∃ Γ', run prog = .ok Γ' := ⟨_, rfl⟩
+  obtain ⟨Γ', hrun⟩ : ∃ Γ', run prog = .ok Γ' := by
+    unfold run
+    have hcp : copyPositions qProc [xVar] [mkFvar "y"] =
+        [(0, 0, mkFvar "y", xVar, .forAll [] .int)] := by
+      simp [copyPositions, inoutPositions, inPlace, qProc, aVar, xVar, mkFvar]
+    have hsn : snapPositions qProc [xVar] [mkFvar "y"] = [] := by
+      simp only [snapPositions, hcp, show qProc.inputs = [(aVar, .forAll [] .int)] from rfl,
+        List.zip_cons_cons, List.zip_nil_left, List.zipIdx_cons, List.zipIdx_nil]
+      simp [needsSnap, reads, getFvars_mkFvar, ident, xVar]
+    have htr : targetRepeats qProc [xVar] [mkFvar "y"] = false := by simp [targetRepeats, hcp]
+    rw [show prog.procedures.findSome? (procRefusal? prog) = none by
+      simp [prog, mainProc, mainBody, procRefusal?, callRefusal?, UnorderedProgram.findProcedure?,
+        hsn, htr, show qProc.name = "q" from rfl, show qProc.body = none from rfl]]
+    exact ⟨_, rfl⟩
   obtain ⟨st', hst⟩ : ∃ st', lowerFrame prog entry = some st' := ⟨_, rfl⟩
   have hann : ∀ (ann : Core.Expression.Ident → Option LMonoTy) (n : String),
       (mkFvar n).annotateFvars ann = .fvar Core.coreLoc ⟨n, ()⟩ (ann ⟨n, ()⟩) := fun ann n => by
@@ -223,16 +235,17 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
       mainProc, mainBody, Body.used, Body.declared, IRCmd.exprs, IRCmd.updated, IRCmd.declared,
       HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, aVar, xVar, yVar, notTemp]
   have hpre : InoutPre prog :=
-    ⟨hty, hio, hnames, rfl, rfl, by decide, by decide⟩
+    ⟨hty, hio, hnames, rfl, rfl, rfl, by decide, by decide⟩
   have hfp : FramePre prog entry :=
     ⟨⟨mainProc, rfl, rfl, rfl, rfl⟩, nofun, rfl⟩
   have hρ : InoutRin prog env env := by
     refine ⟨⟨rfl, fun x v hx h => ?_⟩, ⟨fun r d hd => ?_, fun t ht => ?_⟩,
-      safeValues_of_nullary fun c hc hcon => by simp [(funcs_shape (mem_funcs hc)).1] at hcon⟩
+      safeValues_of_nullary (fun c hc hcon => by simp [(funcs_shape (mem_funcs hc)).1] at hcon)
+        InitEnvWFExamples.nullable_null⟩
     · simp only [env, hx, ↓reduceIte] at h
       split at h
       · cases h
-        exact safeRef_of_isOfTy y_int (by simp [refTy, LMonoTy.int]) (by decide) (by decide)
+        exact safeRef_of_isOfTy y_int (by decide) (by decide) (by decide)
       · cases h
     · simp [UnorderedProgram.findField?, UnorderedProgram.findComposite?, Program.ctx, prog] at hd
     · have ha : arrayTys (Program.unordered prog).ctx = [] := by decide
@@ -245,8 +258,8 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
     · exact hy p hp
   obtain ⟨-, -, -, hwf'⟩ := inoutArgs_overapproximates hrun hpre params entry st' hst hfp env env
     hρ hwf
-  have hpos : (tempPositions qProc [xVar] [mkFvar "y"]).isEmpty = false := by
-    simp [tempPositions, inoutPositions, inPlace, qProc, aVar, xVar, mkFvar]
+  have hpos : (copyPositions qProc [xVar] [mkFvar "y"]).isEmpty = false := by
+    simp [copyPositions, inoutPositions, inPlace, qProc, aVar, xVar, mkFvar]
   exact ⟨Γ', st', hrun, hpos, hpre, hst, hfp, hρ, hwf, hwf'⟩
 
 end Cortex.InoutArgs.Examples

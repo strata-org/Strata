@@ -15,16 +15,16 @@ meta import Strata.Languages.Core.HeapWellFormed
 /-!
 # Programs `HeapExplicit` refuses
 
-`HeapExplicit` refuses a program whose erasure of types changes `Ref`, `Tag`, `bool` or the
-erased type of a field when applied again, one that declares a constrained type `Ref` or `Tag` or a global
-`old h`, which clash with `Heap.new`, one whose constraints, handlers or procedure contracts
-name a variable with the prefix `$heap` or the variable `old $heap`, one that binds a
-variable at two types, one with a call whose arguments or targets do not have the types of the
-callee's parameters, one with a parameter or a
-global with the prefix `old `, one with two outputs of the same name, one with a field name
-containing `.`, and one with a constraint that reads a variable other than its binder. `ExposeRef`, before it, refuses a program in which its renaming repeats a
-type name or a function name, and keeps the two namespaces apart; it renames a generic type
-named after the heap API at every use.
+`HeapExplicit` refuses a program whose erasure of types changes `$Composite`, `Tag`, `bool` or the
+erased type of a field when applied again, one that declares a constrained type `$Composite`,
+`Tag` or `int` or a global `old h`, which clash with `Heap.new`, one whose constraints, handlers
+or procedure contracts name a variable with the prefix `$heap` or the variable `old $heap`, one
+that binds a variable at two types, one with a call whose arguments or targets do not have the
+types of the callee's parameters, one with a parameter or a global with the prefix `old `, one
+with two outputs of the same name, one with a field name containing `.`, and one with a constraint
+that reads a variable other than its binder. `ExposeRef`, before it, refuses a program in which
+its renaming repeats a type name or a function name, and keeps the two namespaces apart; it
+renames a generic type named after the heap API at every use.
 -/
 
 namespace Cortex.HeapExplicitRefusalsTest
@@ -44,7 +44,7 @@ meta def result (p : UnorderedProgram) : String :=
 
 /-- The error of a program that clashes with `Heap.new`. -/
 meta def clash : String :=
-  "a constrained type `Ref` or `Tag`, or a global `old h`, clashes with " ++
+  "a constrained type `$Composite`, `Tag` or `int`, or a global `old h`, clashes with " ++
     "`Heap.new`"
 
 -- A program without heap commands is accepted.
@@ -52,16 +52,16 @@ meta def clash : String :=
 #guard_msgs in
 #eval result { composites := [], procedures := [] }
 
--- A constrained type `Ref` over `int` changes the erasure of `Ref`.
+-- A constrained type `$Composite` over `int` changes the erasure of `$Composite`.
 /--
-info: "the erasure of the type of a field, of `Ref`, of `Tag` or of `bool` is not stable"
+info: "the erasure of the type of a field, of `$Composite`, of `Tag` or of `bool` is not stable"
 -/
 #guard_msgs in
-#eval result { composites := [], procedures := [], constrained := [con "Ref" .int] }
+#eval result { composites := [], procedures := [], constrained := [con "$Composite" .int] }
 
 -- A constrained type `bool` over `int` changes the erasure of `bool`.
 /--
-info: "the erasure of the type of a field, of `Ref`, of `Tag` or of `bool` is not stable"
+info: "the erasure of the type of a field, of `$Composite`, of `Tag` or of `bool` is not stable"
 -/
 #guard_msgs in
 #eval result { composites := [], procedures := [], constrained := [con "bool" .int] }
@@ -147,16 +147,14 @@ meta def twoInits (t : Lambda.LMonoTy) : Procedure :=
       [("a", { cmds := [initX0, .cmd (.set ⟨"x", ()⟩ .nondet .empty)], transfer := .finish .empty }),
        ("b", { cmds := [initX t], transfer := .finish .empty })] }, [], false, []⟩ }
 
-/-- The program with the class `C`, which erases to `Ref` as after `ExposeRef`, and the procedure
-`p`. -/
+/-- The program with the class `C`, which erases to `$Composite`, and the procedure `p`. -/
 meta def withClass (p : Procedure) : UnorderedProgram :=
-  { composites := [{ name := "C", extending := [], fields := [] }], procedures := [p],
-    constrained := [con "C" Sem.refTy] }
+  { composites := [{ name := "C", extending := [], fields := [] }], procedures := [p] }
 
--- A variable declared at a class type and at `int` is refused: its arbitrary value need not be a
--- reference.
+-- A variable declared at a class type and at `int` is refused: its arbitrary value need not be an
+-- object.
 /--
-info: "'p': a variable that holds a reference is declared at a type that does not erase to `Ref`"
+info: "'p': a variable that holds a nullable reference is declared at two erased types"
 -/
 #guard_msgs in
 #eval result (withClass (twoInits (.tcons "C" [])))
@@ -195,7 +193,7 @@ meta def withGlobal (p : Procedure) : UnorderedProgram :=
 /-- A program with a composite `A` whose one field is named `f`. -/
 meta def withField (f : String) : UnorderedProgram :=
   { composites := [{ name := "A", extending := [], fields := [{ name := f, ty := .forAll [] .int }] }],
-    procedures := [], constrained := [con "A" Sem.refTy] }
+    procedures := [] }
 
 /-- info: "the name of the field 'A.b.c' contains `.`" -/
 #guard_msgs in
@@ -258,11 +256,11 @@ meta def boxOnly : UnorderedProgram :=
 
 -- One list of the heap API's names: the API declarations `HeapExplicit` emits, the names
 -- the route declares for them, and the names of the functions the relation reads.
-#guard ["Ref", "Composite", "Tag"] ++ HeapExplicit.apiTypes.map (·.name) == Sem.heapApiTypeNames
-#guard ["Ref.null", "Ref.ofComposite", "Ref.composite", "Ref.tag"] ++
+#guard ["Ref", "$Composite", "Tag"] ++ HeapExplicit.apiTypes.map (·.name) == Sem.heapApiTypeNames
+#guard ["Ref.null", "Ref.tag", "Composite.tag"] ++
   HeapExplicit.apiFuncs.map (·.name.name) ++ [Sem.closedName, HeapExplicit.heapNewName] |>.all
   Sem.heapApiFuncNames.contains
-#guard Sem.heapApiFuncNames.length == 4 + HeapExplicit.apiFuncs.length + 2
+#guard Sem.heapApiFuncNames.length == 3 + HeapExplicit.apiFuncs.length + 2
 #guard (Sem.heapApiNames { composites := [], procedures := [] }).all Sem.heapApiFuncNames.contains
 #guard (Sem.refTagNames { composites := [], procedures := [] }).all fun n =>
   Sem.heapApiFuncNames.contains n || n == "Obj" || n == "Ref..isObj"
@@ -368,7 +366,8 @@ meta def exposeDeclNames (p : UnorderedProgram) : String :=
   | .error e => e
 
 -- The route names the reference vocabulary once, in Core's spelling: `Ref`, `Tag`, `Ref.null`,
--- `Ref.tag` and the tag constant `Box$Tag`.
+-- `Ref.tag` and the tag constant `Box$Tag`, and the unwrap `$Ref.composite` of `value!` with its
+-- value `$Ref.composite$null` at `Ref.null`.
 /--
 info: "([Ref, Tag], [Ref.null, $Ref.composite$null, $Ref.composite, $Ref.value, Box$Tag, Ref.tag])"
 -/
@@ -459,13 +458,14 @@ meta def matchesCore : OrderedDecl → Bool
   | .datatypes _ => false
 
 -- The functions and the types of the heap API `HeapExplicit` declares, and its `Heap.new`, are
--- dropped and have Core's signatures, and so has every declaration of the lowering of
--- `boxAndArray` that is dropped, `Ref`, `Tag`, `Ref.null` and `Ref.tag` among them.
-#guard HeapExplicit.apiFuncs.all fun f => droppedByToCore (.function f) && matchesCore (.function f)
+-- dropped; its types have Core's signatures. Its functions and `Heap.new` take `$Composite`
+-- receivers, which `ExposeRef` maps to `Ref`: every declaration of the lowering of
+-- `boxAndArray` that is dropped has Core's signature, `Ref`, `Tag`, `Ref.null` and `Ref.tag`
+-- among them.
+#guard HeapExplicit.apiFuncs.all fun f => droppedByToCore (.function f)
 #guard HeapExplicit.apiTypes.all fun t =>
   droppedByToCore (.opaqueType t) && matchesCore (.opaqueType t)
-#guard droppedByToCore (.procedure HeapExplicit.heapNew) &&
-  matchesCore (.procedure HeapExplicit.heapNew)
+#guard droppedByToCore (.procedure HeapExplicit.heapNew)
 #guard ["Ref", "Tag", "Ref.null", "Ref.tag", "Heap.new"].all fun n =>
   ((heapApiLowered boxAndArray).filter droppedByToCore).any (declName · == n)
 #guard ((heapApiLowered boxAndArray).filter droppedByToCore).all matchesCore

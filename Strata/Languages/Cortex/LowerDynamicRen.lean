@@ -349,7 +349,7 @@ theorem renSig_locsNoneT : locsNoneT.renSig boxTy dynamicTy boxOp = locsNoneT :=
 
 variable (x y z w : Expr) (t : LMonoTy)
 
-/-- The renaming of `Ref.tag(x)`. -/
+/-- The renaming of `Composite.tag(x)`. -/
 theorem renSig_tagOfT : (tagOfT x).renSig boxTy dynamicTy boxOp =
     tagOfT (x.renSig boxTy dynamicTy boxOp) := by
   simp (disch := decide) [tagOfT, boxOp_eq_self]
@@ -409,15 +409,15 @@ theorem renSig_writeT : (writeT t x y z w).renSig boxTy dynamicTy boxOp =
       (w.renSig boxTy dynamicTy boxOp) := by
   simp (disch := decide) [writeT, boxOp_eq_self]
 
-/-- The renaming of `obj(x)`. -/
-theorem renSig_refOfCompositeT : (refOfCompositeT x).renSig boxTy dynamicTy boxOp =
-    refOfCompositeT (x.renSig boxTy dynamicTy boxOp) := by
-  simp (disch := decide) [refOfCompositeT, boxOp_eq_self]
+/-- The renaming of `NullableRef..isNull(x)` at the nullable type `t`. -/
+theorem renSig_isNullT : (isNullT t x).renSig boxTy dynamicTy boxOp =
+    isNullT (t.renCon boxTy dynamicTy) (x.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [isNullT, nullableName, boxOp_eq_self]
 
-/-- The renaming of `Ref.obj(x)`. -/
-theorem renSig_refCompositeT : (refCompositeT x).renSig boxTy dynamicTy boxOp =
-    refCompositeT (x.renSig boxTy dynamicTy boxOp) := by
-  simp (disch := decide) [refCompositeT, boxOp_eq_self]
+/-- The renaming of `NullableRef..value!(x)` at the nullable type `t`. -/
+theorem renSig_nullableValueT : (nullableValueT t x).renSig boxTy dynamicTy boxOp =
+    nullableValueT (t.renCon boxTy dynamicTy) (x.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [nullableValueT, nullableName, boxOp_eq_self]
 
 /-- The renaming of the element field `Array$elems$…` of the element type `t`. -/
 theorem renSig_elemsField : (elemsField t).renSig boxTy dynamicTy boxOp =
@@ -461,7 +461,8 @@ theorem renSig_fieldConst {r : FieldRef} (h : boxOp (fieldConstName r) = fieldCo
     (fieldConst r t).renSig boxTy dynamicTy boxOp = fieldConst r (t.renCon boxTy dynamicTy) := by
   simp [fieldConst, LExpr.renSig, h]
 
-attribute [local simp] renSig_nullRef renSig_locsNoneT renSig_tagOfT renSig_refOfCompositeT renSig_refCompositeT
+attribute [local simp] renSig_nullRef renSig_locsNoneT renSig_tagOfT renSig_isNullT
+  renSig_nullableValueT
   renSig_elemsField renSig_selectT renSig_updateT renSig_lengthT renSig_arrayTagT
   renSig_allocatedT renSig_growsT renSig_closedT renSig_onlyModifiesT renSig_locsMemT
   renSig_locsAtT renSig_locsObjectT renSig_fieldIdT renSig_readT renSig_writeT renSig_eq
@@ -596,7 +597,7 @@ theorem isDataSort_renCon (s : LSort) : IsDataSort (s.renCon boxTy dynamicTy) = 
     have h := LSort.isDataSort_renCon box_reserved (.tcons n args)
     simp only [LSort.renCon] at h ⊢
     simp only [IsDataSort, h]
-    split <;> simp_all [heapApiTypeNames, boxTy, dynamicTy]
+    split <;> simp_all [heapApiTypeNames, boxTy, dynamicTy, nullableName]
 
 /-- Values of the pulled-back interpretation at the sorts `ss` are related to values of the
 interpretation at their renamings. -/
@@ -962,27 +963,7 @@ theorem constrOf_right {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v 
         exact .cons ⟨rfl, rfl, hsb, hsr.symm, (cast_heq _ _).symm⟩ .nil
     all_goals exact absurd hpre (by rw [not_prefix_of_boxOp hon]; decide)
 
-/-- A value that is no reference or `Null` or allocated in a heap is so exactly when a related
-value is in a related heap. -/
-private theorem refCond_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
-    {h h' v v' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
-    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
-    (IsOfTy f v refTy →
-        apiHolds f [("$o", v)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
-          apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))) ↔
-      (IsOfTy f' v' refTy →
-        apiHolds f' [("$o", v')] (.eq Core.coreLoc (apiVar "$o") nullRef) ∨
-          apiHolds f' [("$h", h'), ("$o", v')] (allocatedT (apiVar "$h") (apiVar "$o"))) := by
-  have i1 := isOfTy_ren hf hv (t := refTy) (by decide)
-  have a1 := apiHolds_ren box_reserved hf (bs := [("$o", v)]) (bs' := [("$o", v')])
-    (.one "$o" hv) (e := .eq Core.coreLoc (apiVar "$o") nullRef) (by decide)
-  have a2 := apiHolds_ren box_reserved hf (bs := [("$h", h), ("$o", v)])
-    (bs' := [("$h", h'), ("$o", v')]) (.two "$h" "$o" hh hv)
-    (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)
-  simp only [renCon_refTy, renSig_eq, renSig_apiVar, renSig_nullRef, renSig_allocatedT] at i1 a1 a2
-  exact imp_congr i1 (or_congr a1 a2)
-
-/-- A reference is allocated in a heap exactly when a related reference is in a related heap. -/
+/-- An object is allocated in a heap exactly when a related object is in a related heap. -/
 private theorem allocated_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     {h h' r r' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
     (hr : ValRen boxTy dynamicTy f.model.tcInterp r r') :
@@ -993,29 +974,50 @@ private theorem allocated_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f 
     (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)
   simpa only [renSig_allocatedT, renSig_apiVar] using a
 
-/-- A value that is no object or has a reference allocated in a heap is so exactly when a related
-value is in a related heap. -/
-private theorem compositeCond_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
+/-- A value that is no nullable reference or is null or holds an object allocated in a heap is so
+exactly when a related value is in a related heap. -/
+private theorem nullableCond_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     {h h' v v' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
     (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
-    (IsOfTy f v compositeTy → ∃ r, CompositeRef f v r ∧
-        apiHolds f [("$h", h), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o"))) ↔
-      (IsOfTy f' v' compositeTy → ∃ r, CompositeRef f' v' r ∧
-        apiHolds f' [("$h", h'), ("$o", r)] (allocatedT (apiVar "$h") (apiVar "$o"))) := by
-  have i1 := isOfTy_ren hf hv (t := compositeTy) (by decide)
-  have e1 := apiEval_ren box_reserved hf (bs := [("$o", v)]) (bs' := [("$o", v')])
-    (.one "$o" hv) (e := refOfCompositeT (apiVar "$o")) (by decide)
-  simp only [renCon_compositeTy, renSig_refOfCompositeT, renSig_apiVar] at i1 e1
+    (∀ t, isNullableTy t = true → IsOfTy f v t →
+        apiHolds f [("$o", v)] (isNullT t (apiVar "$o")) ∨
+          ∃ o, apiEval f [("$o", v)] (nullableValueT t (apiVar "$o")) = some o ∧
+            apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) ↔
+      (∀ t, isNullableTy t = true → IsOfTy f' v' t →
+        apiHolds f' [("$o", v')] (isNullT t (apiVar "$o")) ∨
+          ∃ o, apiEval f' [("$o", v')] (nullableValueT t (apiVar "$o")) = some o ∧
+            apiHolds f' [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) := by
+  refine forall_congr' fun t => imp_congr_right fun hn => ?_
+  obtain ⟨h1, h2, h3, h4⟩ : t.hasCon dynamicTy = false ∧ t.renCon boxTy dynamicTy = t ∧
+      (isNullT t (apiVar "$o")).hasCon dynamicTy = false ∧
+      (nullableValueT t (apiVar "$o")).hasCon dynamicTy = false := by
+    rcases isNullableTy_cases hn with rfl | rfl <;> decide
+  have i1 := isOfTy_ren hf hv h1
+  have a1 := apiHolds_ren box_reserved hf (.one "$o" hv) h3
+  have e1 := apiEval_ren box_reserved hf (.one "$o" hv) h4
+  simp only [renSig_isNullT, renSig_nullableValueT, renSig_apiVar, h2] at i1 a1 e1
   rw [i1]
-  refine imp_congr_right fun _ => ?_
-  unfold CompositeRef
-  generalize apiEval f [("$o", v)] (refOfCompositeT (apiVar "$o")) = x at e1 ⊢
-  generalize apiEval f' [("$o", v')] (refOfCompositeT (apiVar "$o")) = x' at e1 ⊢
+  refine imp_congr_right fun _ => or_congr a1 ?_
+  generalize apiEval f [("$o", v)] (nullableValueT t (apiVar "$o")) = x at e1 ⊢
+  generalize apiEval f' [("$o", v')] (nullableValueT t (apiVar "$o")) = x' at e1 ⊢
   cases e1 with
   | none => simp
   | some hr =>
     simp only [Option.some.injEq, exists_eq_left']
     exact allocated_ren hf hh hr
+
+/-- A value that is no object or is allocated in a heap is so exactly when a related value is in a
+related heap. -/
+private theorem compositeCond_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
+    {h h' v v' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
+    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
+    (IsOfTy f v compositeTy →
+        apiHolds f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o"))) ↔
+      (IsOfTy f' v' compositeTy →
+        apiHolds f' [("$h", h'), ("$o", v')] (allocatedT (apiVar "$h") (apiVar "$o"))) := by
+  have i1 := isOfTy_ren hf hv (t := compositeTy) (by decide)
+  simp only [renCon_compositeTy] at i1
+  exact imp_congr i1 (allocated_ren hf hh hv)
 
 /-- **A value holds only safe references in a heap exactly when a related value does in a related
 heap**: constructor applications, `$toDynamic` at the sorts of the box constructors among them,
@@ -1027,14 +1029,14 @@ theorem safeRef_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h' 
   constructor
   · intro hs
     induction hs generalizing v' with
-    | atom hn hr ho =>
+    | atom hn ho hl =>
       by_cases hd : ∃ as', ConstrOf f' v' as'
       · obtain ⟨as', hc⟩ := hd
         rcases constrOf_left hf hv hc with ⟨as, hc', -⟩ | ⟨rfl, -, -⟩
         · exact (hn as hc').elim
         · exact .constr hc nofun
-      · exact .atom (fun as' hc => hd ⟨as', hc⟩) ((refCond_ren hf hh hv).1 hr)
-          ((compositeCond_ren hf hh hv).1 ho)
+      · exact .atom (fun as' hc => hd ⟨as', hc⟩) ((compositeCond_ren hf hh hv).1 ho)
+          ((nullableCond_ren hf hh hv).1 hl)
     | constr hc _ ih =>
       obtain ⟨as', hc', hrel⟩ := constrOf_right hf hv hc
       refine .constr hc' fun a' ha' => ?_
@@ -1042,8 +1044,9 @@ theorem safeRef_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h' 
       exact ih a ha hr
   · intro hs
     induction hs generalizing v with
-    | atom hn hr ho =>
-      refine .atom (fun as hc => ?_) ((refCond_ren hf hh hv).2 hr) ((compositeCond_ren hf hh hv).2 ho)
+    | atom hn ho hl =>
+      refine .atom (fun as hc => ?_) ((compositeCond_ren hf hh hv).2 ho)
+        ((nullableCond_ren hf hh hv).2 hl)
       obtain ⟨as', hc', -⟩ := constrOf_right hf hv hc
       exact hn as' hc'
     | constr hc _ ih =>
@@ -1051,10 +1054,10 @@ theorem safeRef_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h' 
       · refine .constr hc' fun a ha => ?_
         obtain ⟨a', ha', hr⟩ := rel₂_mem_left hrel a ha
         exact ih a' ha' hr
-      · refine .atom hn (fun hr => absurd hr.2 ?_) fun ho => absurd ho.2 ?_
-        · simp [LTy.toMonoType?, hsd, LSort.toMonoTy, LSort.toMonoTy.map, refTy, dynamicTy]
+      · refine .atom hn (fun ho => absurd ho.2 ?_) fun t ht hl => absurd hl.2 ?_
         · simp [LTy.toMonoType?, hsd, LSort.toMonoTy, LSort.toMonoTy.map, compositeTy, dynamicTy]
-
+        · rcases isNullableTy_cases ht with rfl | rfl <;>
+            simp [LTy.toMonoType?, hsd, LSort.toMonoTy, LSort.toMonoTy.map, nullableName, dynamicTy]
 /-- A value has the type of the value stored at `x` exactly when it has its sort, both under
 the factory. -/
 theorem valueOfStoredTy_iff {f : Fac} {σ : Store} {x : Core.Expression.Ident} {v : SemValue} :
@@ -1136,10 +1139,10 @@ theorem sort_of_toMonoTy {s : LSort} {n : String} (h : s.toMonoTy = .tcons n [])
   LSort.toMonoTy_injective (h.trans rfl)
 
 /-- A value bound at `$h` and one bound at `$o` for which `Heap.allocated($h, $o)` has a value are
-a heap and a reference. -/
+a heap and an object. -/
 theorem allocated_typed {f : Fac} {h v w : SemValue}
     (he : apiEval f [("$h", h), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o")) = some w) :
-    IsOfTy f h heapTy ∧ IsOfTy f v refTy := by
+    IsOfTy f h heapTy ∧ IsOfTy f v compositeTy := by
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).1 he
   obtain ⟨h₁, hh₁, ht₁⟩ := hd ⟨"$h", ()⟩ (by
     simp [allocatedT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars])
@@ -1162,6 +1165,27 @@ theorem allocated_typed {f : Fac} {h v w : SemValue}
       rw [HasTypeA_unique h4 .fvar, HasTypeA_unique h2 .fvar] at e3
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq] at e3
       exact ⟨e3.2.1.symm, e3.2.2.1.2.1.symm⟩
+
+/-- A value whose tag an equation that holds mentions is an object. -/
+theorem tagEq_typed {f : Fac} {v : SemValue} {e : Expr}
+    (he : apiHolds f [("$o", v)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e)) :
+    IsOfTy f v compositeTy := by
+  obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).1 he
+  obtain ⟨v₁, hv₁, ht₁⟩ := hd ⟨"$o", ()⟩ (by
+    simp [tagOfT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars])
+  have e1 : v₁ = v := by simpa [bindStore, List.lookup] using hv₁.symm
+  subst e1
+  simp only [IsOfTy, HasVal.valueOfTy, LTy.toMonoType?, Option.some.injEq, ht₁, true_and]
+  obtain ⟨ty, -, ha, -⟩ := HasTypeA.eq_inv hτ
+  simp only [tagOfT, apiCall, mkApp, apiVar, mkFvar, List.foldl, List.foldr,
+    LExpr.annotateFvars, ValStore.ann, bindStore] at ha
+  cases ha with
+  | app h1 h2 =>
+    simp only [List.lookup] at h2
+    have e2 := HasTypeA_unique h1 .op
+    rw [HasTypeA_unique h2 .fvar] at e2
+    simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq] at e2
+    exact e2.2.1.symm
 
 
 /-! ## Allocation -/
@@ -1199,39 +1223,21 @@ theorem isOfTy_exists_left {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     (show v'.sort.toMonoTy.hasCon dynamicTy = false from hs ▸ ht)
   exact ⟨v, hv', (isOfTy_ren hf hv' ht).2 hv⟩
 
-/-- A value that denotes a reference (`RefOf`) is related to a value that denotes a related
-reference. -/
-theorem refOf_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v r r₀ : SemValue}
-    (hr : ValRen boxTy dynamicTy f.model.tcInterp r r₀) (hr₀ : IsOfTy f' r₀ refTy)
-    (h : RefOf f v r) : ∃ v₀, ValRen boxTy dynamicTy f.model.tcInterp v v₀ ∧ RefOf f' v₀ r₀ := by
-  rcases h with ho | ⟨-, rfl⟩
-  · obtain ⟨v₀, hvv, -⟩ :=
-      isOfTy_exists_right hf (t := compositeTy) (by decide) (renCon_compositeTy ▸ HeapExplicit.compositeRef_isComposite ho)
-    have e1 := apiEval_ren box_reserved hf (.one "$o" hvv) (e := refOfCompositeT (apiVar "$o")) (by decide)
-    simp only [renSig_refOfCompositeT, renSig_apiVar] at e1
-    rw [show apiEval f [("$o", v)] (refOfCompositeT (apiVar "$o")) = some r from ho] at e1
-    rcases option_rel_cases e1 with ⟨h1, -⟩ | ⟨w, w₁, h1, h2, hw⟩
-    · cases h1
-    · cases h1
-      exact ⟨v₀, hvv, .inl (h2.trans (congrArg some ((valRen_inj hw hr).1 rfl)))⟩
-  · exact ⟨r₀, hr, .inr ⟨hr₀, rfl⟩⟩
-
 /-- **Allocation under related factories**: an allocation of the original factory from a heap
-has one of the pulled-back factory from a related heap, of a related value and reference to a
-related heap, when the tag of the class reads back as itself. -/
+has one of the pulled-back factory from a related heap, of a related object to a related heap,
+when the tag of the class reads back as itself. -/
 theorem newObj_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h₀ : SemValue}
     (hh : ValRen boxTy dynamicTy f.model.tcInterp h h₀) {ty : TypeName}
-    (htag : boxOp s!"{ty}$Tag" = s!"{ty}$Tag") {v r h' : SemValue} (hn : NewObj f h ty v r h') :
-    ∃ v₀ r₀ h₀', NewObj f' h₀ ty v₀ r₀ h₀' ∧ ValRen boxTy dynamicTy f.model.tcInterp v v₀ ∧
-      ValRen boxTy dynamicTy f.model.tcInterp r r₀ ∧
+    (htag : boxOp s!"{ty}$Tag" = s!"{ty}$Tag") {v h' : SemValue} (hn : NewObj f h ty v h') :
+    ∃ v₀ h₀', NewObj f' h₀ ty v₀ h₀' ∧ ValRen boxTy dynamicTy f.model.tcInterp v v₀ ∧
       ValRen boxTy dynamicTy f.model.tcInterp h' h₀' := by
-  obtain ⟨n0, n1, n2, n3, n4, n5, n6⟩ := hn
+  obtain ⟨n1, n2, n3, n4, n5, n6⟩ := hn
   obtain ⟨ht₁, ht₂⟩ := allocated_typed n2
   obtain ⟨h₀', hh', -⟩ := isOfTy_exists_right hf (t := heapTy) (by decide) (renCon_heapTy ▸ ht₁)
-  obtain ⟨r₀, hv, hv₀⟩ := isOfTy_exists_right hf (t := refTy) (by decide) (renCon_refTy ▸ ht₂)
-  obtain ⟨v₀, hvv, hr₀⟩ := refOf_ren hf hv hv₀ n0
+  obtain ⟨v₀, hv, -⟩ := isOfTy_exists_right hf (t := compositeTy) (by decide)
+    (renCon_compositeTy ▸ ht₂)
   have hab := box_reserved
-  refine ⟨v₀, r₀, h₀', ⟨hr₀, ?_, ?_, ?_, fun o' ho' ha' => ?_, ?_, ?_⟩, hvv, hv, hh'⟩
+  refine ⟨v₀, h₀', ⟨?_, ?_, ?_, fun o' ho' ha' => ?_, ?_, ?_⟩, hv, hh'⟩
   · exact (apiFails_ren hab hf (.two "$h" "$o" hh hv)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1 (by simpa using n1)
   · exact (apiHolds_ren hab hf (.two "$h" "$o" hh' hv)
@@ -1239,10 +1245,10 @@ theorem newObj_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {h h₀
   · refine (apiHolds_ren hab hf (.one "$o" hv)
       (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst ty)) ?_).1
       (by simpa [renSig_tagConst htag] using n3)
-    simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, refTy,
+    simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, compositeTy,
       LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
-  · obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := refTy) (by decide) ho'
-    rw [renCon_refTy] at ho₀
+  · obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
+    rw [renCon_compositeTy] at ho₀
     have ha := (apiHolds_ren hab hf (.two "$h" "$o" hh' ho)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).2 ha'
     simp only [renSig_allocatedT, renSig_apiVar] at ha
@@ -1264,60 +1270,17 @@ private theorem find?_congr {α : Type _} {p q : α → Bool} :
   | x :: xs, h => by
     simp only [List.find?_cons, h x (.head _), find?_congr fun y hy => h y (.tail _ hy)]
 
-/-- A value denotes a reference exactly when a related value denotes a related reference. -/
-theorem refOf_rel {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v v' : SemValue}
-    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
-    (∀ r, RefOf f v r → ∃ r', ValRen boxTy dynamicTy f.model.tcInterp r r' ∧ RefOf f' v' r') ∧
-      ∀ r', RefOf f' v' r' → ∃ r, ValRen boxTy dynamicTy f.model.tcInterp r r' ∧ RefOf f v r := by
-  have e1 := apiEval_ren box_reserved hf (.one "$o" hv) (e := refOfCompositeT (apiVar "$o")) (by decide)
-  have i1 := isOfTy_ren hf hv (t := refTy) (by decide)
-  simp only [renSig_refOfCompositeT, renSig_apiVar, renCon_refTy] at e1 i1
-  constructor
-  · rintro r (ho | ⟨hr, rfl⟩)
-    · rw [show apiEval f [("$o", v)] (refOfCompositeT (apiVar "$o")) = some r from ho] at e1
-      rcases option_rel_cases e1 with ⟨h1, -⟩ | ⟨w, w₁, h1, h2, hw⟩
-      · cases h1
-      · cases h1
-        exact ⟨w₁, hw, .inl h2⟩
-    · exact ⟨v', hv, .inr ⟨i1.1 hr, rfl⟩⟩
-  · rintro r' (ho | ⟨hr, rfl⟩)
-    · rw [show apiEval f' [("$o", v')] (refOfCompositeT (apiVar "$o")) = some r' from ho] at e1
-      rcases option_rel_cases e1 with ⟨-, h1⟩ | ⟨w, w₁, h1, h2, hw⟩
-      · cases h1
-      · cases h2
-        exact ⟨w, hw, .inl h1⟩
-    · exact ⟨v, hv, .inr ⟨i1.2 hr, rfl⟩⟩
-
-/-- A value denotes a reference that is not `Null` and whose tag is `e` read back exactly when a
-related value denotes one whose tag is `e`. -/
+/-- An object has the tag `e` read back exactly when a related object has the tag `e`. -/
 theorem refTag_iff {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v v' : SemValue}
     (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') {e e₀ : Expr}
     (he : e.hasCon dynamicTy = false) (he₀ : e.renSig boxTy dynamicTy boxOp = e₀) :
-    (∃ r, RefOf f v r ∧ ¬ apiHolds f [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds f [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e₀)) ↔
-      ∃ r', RefOf f' v' r' ∧ ¬ apiHolds f' [("$o", r')] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds f' [("$o", r')] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e) := by
-  have hab := box_reserved
-  have facts : ∀ {r r'}, ValRen boxTy dynamicTy f.model.tcInterp r r' →
-      ((¬ apiHolds f [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds f [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e₀)) ↔
-      (¬ apiHolds f' [("$o", r')] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds f' [("$o", r')] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e))) := by
-    intro r r' hr
-    have h1 := apiHolds_ren hab hf (.one "$o" hr) (e := .eq Core.coreLoc (apiVar "$o") nullRef)
-      (by decide)
-    have h2 := apiHolds_ren hab hf (.one "$o" hr) (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) e)
-      (by simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagTy, refTy,
-        LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]; simpa [dynamicTy] using he)
-    simp only [renSig_eq, renSig_apiVar, renSig_nullRef, renSig_tagOfT, he₀] at h1 h2
-    rw [h1, h2]
-  constructor
-  · rintro ⟨r, hr, hf'⟩
-    obtain ⟨r', hrr, hr'⟩ := (refOf_rel hf hv).1 r hr
-    exact ⟨r', hr', (facts hrr).1 hf'⟩
-  · rintro ⟨r', hr', hf'⟩
-    obtain ⟨r, hrr, hr⟩ := (refOf_rel hf hv).2 r' hr'
-    exact ⟨r, hr, (facts hrr).2 hf'⟩
+    apiHolds f [("$o", v)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e₀) ↔
+      apiHolds f' [("$o", v')] (.eq Core.coreLoc (tagOfT (apiVar "$o")) e) := by
+  have h := apiHolds_ren box_reserved hf (.one "$o" hv)
+    (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) e)
+    (by simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagTy, compositeTy,
+      LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]; simpa [dynamicTy] using he)
+  simpa only [renSig_eq, renSig_apiVar, renSig_tagOfT, he₀] using h
 
 /-- The class of a value is the class of a related value, in contexts whose composites have the
 same names, with tags that read back as themselves. -/
@@ -1326,15 +1289,13 @@ theorem semDynType_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     (htag : ∀ c ∈ Γ.composites, boxOp s!"{c.name}$Tag" = s!"{c.name}$Tag") {v v' : SemValue}
     (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
     semDynType Γ' f' v' = semDynType Γ f v := by
-  have hab := box_reserved
   simp only [semDynType]
   open Classical in
   have key : ∀ (C : UnorderedProgram) (g : Fac) (u : SemValue), (C.composites.find? fun c =>
-      decide (∃ r, RefOf g u r ∧ ¬ apiHolds g [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds g [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst c.name)))).map
+      decide (apiHolds g [("$o", u)]
+        (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst c.name)))).map
         (·.name) = (C.composites.map (·.name)).find? fun n =>
-      decide (∃ r, RefOf g u r ∧ ¬ apiHolds g [("$o", r)] (.eq Core.coreLoc (apiVar "$o") nullRef) ∧
-        apiHolds g [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst n))) := by
+      decide (apiHolds g [("$o", u)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst n))) := by
     intro C g u
     rw [List.find?_map]
     rfl
@@ -1345,14 +1306,6 @@ theorem semDynType_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
   · simp [LExpr.hasCon, tagConst, tagTy, LMonoTy.hasCon, LMonoTy.hasCon.list, dynamicTy]
   · exact renSig_tagConst (htag c hc)
 
-/-- A value denotes one reference at most. -/
-theorem refOf_unique {f : Fac} {v r r' : SemValue} (h : RefOf f v r) (h' : RefOf f v r') :
-    r = r' := by
-  rcases h with h | ⟨hv, rfl⟩
-  · rcases h' with h' | ⟨hv, rfl⟩
-    · exact Option.some.inj (h.symm.trans h')
-    · exact HeapExplicit.refOf_ref (.inl h) hv
-  · exact (HeapExplicit.refOf_ref h' hv).symm
 
 /-- The value of the tag of the arrays of `t`, in every store. -/
 private theorem arrayTag_eval (f : Fac) (t : LMonoTy) (σ : Store) :
@@ -1360,13 +1313,13 @@ private theorem arrayTag_eval (f : Fac) (t : LMonoTy) (σ : Store) :
       f.model.opInterp (arrayTagName t) (tagTy.substTyVars f.tyVarVal)⟩ :=
   LExpr.denoteEval_op_val (LMonoTy.IsGround.of_freeVars_eq_nil rfl)
 
-/-- An equation of the tag of a reference `r` with the tag of the arrays of `t` that holds makes
+/-- An equation of the tag of an object `r` with the tag of the arrays of `t` that holds makes
 the tag of `r` the value of that tag. -/
-private theorem tag_of_holds {f : Fac} {r : SemValue} (hr : IsOfTy f r refTy) {t : LMonoTy}
+private theorem tag_of_holds {f : Fac} {r : SemValue} (hr : IsOfTy f r compositeTy) {t : LMonoTy}
     (h : apiHolds f [("$o", r)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t))) :
     apiEval f [("$o", r)] (tagOfT (apiVar "$o")) = (arrayTagT t).denoteEval f (bindStore []) := by
   obtain ⟨x, hx, hxt⟩ := apiCall_typed (f := f) (bs := [("$o", r)])
-    (n := "Ref.tag") (ts := [refTy]) (res := tagTy) (es := [apiVar "$o"])
+    (n := "Composite.tag") (ts := [compositeTy]) (res := tagTy) (es := [apiVar "$o"])
     (.cons ⟨r, LExpr.denoteEval_fvar (by simp [bindStore]) hr.1, hr⟩ .nil)
     (LMonoTy.IsGround.of_freeVars_eq_nil rfl)
   have hs : x.sort = tagTy.substTyVars f.tyVarVal := by
@@ -1381,18 +1334,9 @@ private theorem tag_of_holds {f : Fac} {r : SemValue} (hr : IsOfTy f r refTy) {t
 distinct (`RefTagModel.arrayTagsDistinct`). -/
 theorem isArrayOf_unique {f : Fac}
     (hm : ∀ t t', t ≠ t' → apiFails f [] (.eq Core.coreLoc (arrayTagT t) (arrayTagT t')))
-    {v : SemValue}
-    {t t' : LMonoTy} (h : IsArrayOf f v t) (h' : IsArrayOf f v t') : t = t' := by
-  obtain ⟨r, hr, -, ht⟩ := h
-  obtain ⟨r', hr', -, ht'⟩ := h'
-  obtain rfl := refOf_unique hr hr'
-  have hrt : IsOfTy f r refTy := by
-    rcases hr with hr | ⟨hv, rfl⟩
-    · exact (apiCall_inv (f := f) hr (fun t ht => by
-        simp only [List.mem_singleton] at ht; subst ht
-        exact LMonoTy.IsGround.of_freeVars_eq_nil rfl) rfl).2
-    · exact hv
-  have e := (tag_of_holds hrt ht).symm.trans (tag_of_holds hrt ht')
+    {v : SemValue} {t t' : LMonoTy} (h : IsArrayOf f v t) (h' : IsArrayOf f v t') : t = t' := by
+  have hrt := tagEq_typed h
+  have e := (tag_of_holds hrt h).symm.trans (tag_of_holds hrt h')
   refine Classical.byContradiction fun hne => ?_
   exact HasBool.ttVal_ne_ffVal (P := Core.Expression) f (Option.some.inj
     ((LExpr.denoteEval_eq_true (arrayTag_eval f t _) (e.symm.trans (arrayTag_eval f t _))).symm.trans
@@ -1449,16 +1393,16 @@ private theorem mem_names {Γ Γ' : UnorderedProgram}
 /-- A tag equation mentions no `$Dynamic`. -/
 private theorem hasCon_tagEq (n : String) :
     (LExpr.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst n)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, refTy,
+  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, tagConst, tagTy, compositeTy,
     LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
 
 /-- An equation of a tag with the tag of the arrays of `t` mentions no `$Dynamic`. -/
 private theorem hasCon_arrayTagEq (t : LMonoTy) :
     (LExpr.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, arrayTagT, tagTy, refTy,
+  simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, arrayTagT, tagTy, compositeTy,
     LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
 
-/-- A heap whose allocated references have the tag of a composite or of arrays is related to
+/-- A heap whose allocated objects have the tag of a composite or of arrays is related to
 such a heap, in
 contexts whose composites have the same names, with tags that read back as themselves. -/
 theorem wellTagged_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
@@ -1468,8 +1412,8 @@ theorem wellTagged_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     WellTagged Γ' f' h' := by
   have hab := box_reserved
   intro o' ho' ha'
-  obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := refTy) (by decide) ho'
-  rw [renCon_refTy] at ho₀
+  obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
+  rw [renCon_compositeTy] at ho₀
   have ha := (apiHolds_ren hab hf (.two "$h" "$o" hh ho)
     (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).2 ha'
   simp only [renSig_allocatedT, renSig_apiVar] at ha
@@ -1483,8 +1427,8 @@ theorem wellTagged_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
 /-- A field read of a field type that mentions no `$Dynamic` mentions no `$Dynamic`. -/
 theorem hasCon_readT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) (r : FieldRef) :
     (readT t (apiVar "$h") (apiVar "$o") (fieldConst r t)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, readT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy, refTy,
-    LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+  simp [LExpr.hasCon, readT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
+    compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 
@@ -1492,7 +1436,8 @@ theorem hasCon_readT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) (r : FieldR
 theorem hasCon_elemReadT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     (elemReadT t).hasCon dynamicTy = false := by
   simp [LExpr.hasCon, elemReadT, elemAtT, selectT, readT, elemsField, elemMapTy, apiCall, mkApp,
-    apiVar, mkFvar, fieldTy, heapTy, refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+    apiVar, mkFvar, fieldTy, heapTy, compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
+    LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 /-- A closed heap is related to a closed heap, when each field of the second context is one of
@@ -1510,9 +1455,9 @@ theorem heapClosed_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
   refine ⟨fun r d' hr o' w' ho' hw' => ?_, fun t' ht' o' i' w' ho' hi' hw' => ?_⟩
   rotate_left
   · obtain ⟨hnd, hmem⟩ := hel t' ht'
-    obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := refTy) (by decide) ho'
+    obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
     obtain ⟨i, hi, hi₀⟩ := isOfTy_exists_left hf (t := .int) (by decide) hi'
-    rw [renCon_refTy] at ho₀
+    rw [renCon_compositeTy] at ho₀
     rw [renCon_intTy] at hi₀
     have hrel := apiEval_ren box_reserved hf (bs := [("$h", h), ("$o", o), ("$i", i)])
       (bs' := [("$h", h'), ("$o", o'), ("$i", i')])
@@ -1525,8 +1470,8 @@ theorem heapClosed_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
     · cases h2
       exact (safeRef_ren hf hh hw).1 (hc.2 _ hmem o i w ho₀ hi₀ h1)
   obtain ⟨d, hd, hty, hnd, hnm⟩ := hfd r d' hr
-  obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := refTy) (by decide) ho'
-  rw [renCon_refTy] at ho₀
+  obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
+  rw [renCon_compositeTy] at ho₀
   have hrel := apiEval_ren box_reserved hf (.two "$h" "$o" hh ho) (hasCon_readT hnd r)
   rw [hw'] at hrel
   simp only [renSig_readT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty] at hrel

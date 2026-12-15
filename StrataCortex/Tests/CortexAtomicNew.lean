@@ -319,12 +319,12 @@ procedure assumeBetween()
 };
 #end
 
--- The same over the heap API: the check of the first write stays before `assume false` and is
--- not proved; the solver reports it unknown rather than failed.
+-- The same over the heap API: the check of the first write stays before `assume false`, before
+-- the allocation, and fails.
 /--
 info: Heap.new_freshFor: ✅ pass
 Heap.new_mark: ✅ pass
-constraint_pos_0: ❓ unknown
+constraint_pos_0: ❌ fail
 -/
 #guard_msgs in
 #eval verifyAtomic true <| #strata program Laurel;

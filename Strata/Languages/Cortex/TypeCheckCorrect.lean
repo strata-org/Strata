@@ -262,7 +262,7 @@ theorem typeCheck_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run .sour
       entryRefsBound := fun p₂ hp₂ hin₂ x hx => by
         obtain rfl := Option.some.inj (hp₂.symm.trans hfp')
         have hr : refInputs (cx Γ') p₂ = refInputs (cx Γ) p := by
-          simp only [refInputs, hp.same.2.1, hc.eraseTy_eq]
+          simp only [refInputs, safeMono?, hp.same.2.1, hc.eraseTy_eq]
         rw [hr] at hx
         exact hwf.entryRefsBound p hfp (hp.same.2.1 ▸ hin₂) x hx
       reservedFresh := hwf.reservedFresh }

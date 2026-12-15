@@ -91,20 +91,9 @@ theorem body_off {Γ : UnorderedProgram} {b : Body}
 theorem bodyTemps_pfx {Γ : UnorderedProgram} {b : Body} :
     ∀ p ∈ bodyTemps Γ b, pfx.isPrefixOf p.1 ∧ ident p.1 ≠ ident heapVar := by
   intro p hp
-  have key : ∀ s : String, s = idxVar ∨ s = lenVar ∨ s = elemValVar →
-      pfx.isPrefixOf s ∧ ident s ≠ ident heapVar := by
-    rintro s (rfl | rfl | rfl)
-    · exact ⟨by simpa [pfx, idxVar] using pfx_isPrefixOf "$idx",
-        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
-    · exact ⟨by simpa [pfx, lenVar] using pfx_isPrefixOf "$len",
-        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
-    · exact ⟨by simpa [pfx, elemValVar] using pfx_isPrefixOf "$val",
-        fun h => absurd (congrArg Identifier.name h) (by decide)⟩
-  rcases bodyTemps_cases hp with rfl | rfl | rfl | ⟨h, -⟩
-  · exact ⟨pfx_isPrefixOf "$obj", objVar_ne_heapVar⟩
-  · exact key _ (.inl rfl)
-  · exact key _ (.inr (.inl rfl))
-  · exact key _ (.inr (.inr h))
+  rw [bodyTemps_cases hp]
+  exact ⟨by simpa [pfx, lenVar] using pfx_isPrefixOf "$len",
+    fun h => absurd (congrArg Identifier.name h) (by decide)⟩
 
 /-- The erasure of a type in the context of a program is the program's. -/
 theorem ctx_eraseTy (Γ : UnorderedProgram) : eraseTy (Program.unordered Γ).ctx = eraseTy Γ := by
@@ -137,26 +126,29 @@ variables of a reference type are among those of `p`'s body, satisfies `FrameOK`
 `p`'s body declares. -/
 theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
     (hp : p ∈ Γ.procedures) {b : Body} (hb : p.body = some b)
-    {refIns refPars : List Core.Expression.Ident} {fr fr' : Fr} (hfb : fr.body = b)
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)} {fr fr' : Fr} (hfb : fr.body = b)
     (hlower : lowerBody Γ refIns refPars fr.body = .ok fr'.body) (hthrows : fr'.throws = fr.throws)
     (hvars : VarsAgree fr'.vars fr.vars) (hexits : fr'.exits = fr.exits)
     (hexitsChk : ∀ c ∈ fr.exits, ChkCmd Γ (.cmd c))
     (hoff : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name)
-    (hrp : ∀ y ∈ bodyRefVars Γ refPars b, y ∈ bodyRefVars Γ (refParams Γ p) b)
+    (hrp : ∀ y m, (bodyRefVars Γ refPars b).lookup y = some m →
+      (bodyRefVars Γ (refParams Γ p) b).lookup y = some m)
     (hin : HeapInputOK Γ) :
     FrameOK Γ Γ' refIns refPars (declAnn Γ p b) fr fr' := by
   subst hfb
   obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) hoff
   obtain ⟨-, hnt, hct⟩ := run_bodyChecks hrun hp hb
   refine ⟨⟨hlower, hthrows, hvars, hexits, hexitsChk, hco, hgo, hbo,
-    fun lb hlb x t e md hc hx => (run_refVarsTyped hrun hp hb (hrp _ hx)).2 lb hlb x t e md hc rfl⟩,
-    bodyTemps_pfx, ⟨fun g hg hr => ?_, fun y hy g hg he =>
-      (run_refVarsTyped hrun hp hb (hrp y hy)).1 g (List.mem_append_right _ hg) he⟩,
+    fun lb hlb x t e md hc m hm =>
+      (run_refVarsTyped hrun hp hb (hrp _ _ hm)).2 lb hlb x t e md hc rfl⟩,
+    bodyTemps_pfx, ⟨fun g hg m hr => ?_, fun y m hy g hg he =>
+      (run_refVarsTyped hrun hp hb (hrp y m hy)).1 g (List.mem_append_right _ hg) he⟩,
     fun g hg => run_declAnn_params hrun hp hb g (List.mem_append_right _ hg),
     fun c hc => ?_, fun c hc x t e md he m hm => ?_, fun hd hh m hm => ?_,
-    fun c hc => (hin.1 p hp _ hb c hc).1, fun c hc => (hin.1 p hp _ hb c hc).2, hin.2⟩
-  · simp only [bodyRefVars, List.mem_append, List.mem_map, List.mem_filter]
-    exact .inr ⟨g, ⟨hg, hr⟩, rfl⟩
+    fun y m hy => rv_declAnn hrun hp hb (hrp y m hy),
+    fun c hc => (hin p hp _ hb c hc).1, fun c hc => (hin p hp _ hb c hc).2⟩
+  · simp only [bodyRefVars, List.mem_append, List.mem_filterMap]
+    exact .inr ⟨g, hg, by simp [hr]⟩
   · obtain ⟨lb, hlb, hc⟩ := List.mem_flatMap.mp hc
     simp only [callsTyped, List.all_eq_true] at hct
     have h := hct lb hlb c hc
@@ -176,9 +168,9 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
     cases hdt : declTyOf Γ p fr.body hd.binder.name with
     | none => simp [hdt] at hm
     | some t =>
-      simp only [hdt, Option.all_some] at h
-      simp only [hdt, Option.bind_some, isRefTy_mono h, Option.some.injEq] at hm
-      exact hm.symm
+      simp only [hdt, Option.all_some, isObjTy, beq_iff_eq] at h
+      simp only [hdt, Option.bind_some, h] at hm
+      exact (Option.some.inj hm).symm
 
 /-! ## The temporaries are not constrained -/
 
@@ -242,7 +234,8 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
   exact hbs _ _ hb (hp ps [] hps rfl)
 
 /-- The lowering of a command declares only what the command declares. -/
-theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} {cs : List IRCmd}
+theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c₀ : IRCmd}
+    {cs : List IRCmd}
     (h : lowerCmd Γ rv c₀ = .ok cs) {x : Core.Expression.Ident} {t : LTy}
     {e : ExprOrNondet Core.Expression} {md : MD} (hx : IRCmd.cmd (.init x t e md) ∈ cs) :
     c₀ = .cmd (.init x t e md) := by
@@ -258,30 +251,27 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
   | readField y o r md' =>
     obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
     simp only [List.mem_append, List.mem_singleton] at hx
-    rcases hx with (hx | hx) | hx
-    · simp [setTo] at hx
+    rcases hx with hx | hx
     · split at hx <;> simp at hx
     · cases hx
   | writeField o r w md' =>
     obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
     simp only [List.mem_append, List.mem_singleton] at hx
-    rcases hx with (hx | hx) | hx
-    · simp [setTo] at hx
+    rcases hx with hx | hx
     · exact absurd hx (hchk _ _ _ _)
     · simp [setTo] at hx
   | new y k inits md' =>
     obtain ⟨wss, hwss, rfl⟩ := lowerCmd_new h
     exfalso
-    simp only [List.mem_cons] at hx
+    simp only [List.mem_append, List.mem_cons] at hx
     rcases hx with hx | hx | hx
-    · cases hx
+    · obtain ⟨c, hc, he⟩ := List.mem_map.mp hx
+      obtain ⟨_, _, _, rfl⟩ := newChecks_assert c hc
+      cases he
     · cases hx
     · obtain ⟨ws, hws, hx⟩ := List.mem_flatten.1 hx
       obtain ⟨rd, -, e₁, -, rfl⟩ := hwss.mem_right hws
-      simp only [writeCmds, List.mem_append, List.mem_singleton, setTo] at hx
-      rcases hx with hx | hx
-      · exact hchk _ _ _ _ hx
-      · cases hx
+      simp [writeSet, setTo] at hx
   | cmd c =>
     rw [lowerCmd_cmd] at h
     cases h
@@ -303,7 +293,7 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
     | cons => simp [lowerCmd] at h
     | nil =>
       simp only [lowerCmd] at h
-      (repeat' split at h) <;> simp only [Except.ok.injEq, reduceCtorEq] at h <;> subst h <;>
+      (repeat' split at h) <;> simp only [Except.ok.injEq] at h <;> subst h <;>
         simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, setTo,
           IRCmd.cmd.injEq, reduceCtorEq] at hx <;>
         (try split at hx) <;>
@@ -311,12 +301,12 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List String} {c₀ : IRCmd} 
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first
-      | (subst h; simp [setTo] at hx)
+      | (subst h; simp at hx)
       | cases h
 
-/-- `Ref` and `Heap` are no constrained type of the output. -/
+/-- `$Composite` and `Heap` are no constrained type of the output. -/
 theorem constrainedName_api {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
-    constrainedName? (Program.unordered Γ').ctx (mono refTy) = none ∧
+    constrainedName? (Program.unordered Γ').ctx (mono compositeTy) = none ∧
       constrainedName? (Program.unordered Γ').ctx (mono heapTy) = none := by
   have hc := run_heapNewClean hrun
   have hH := run_not_declares hrun "Heap" (by simp [declaredNames, apiTypes])
@@ -326,8 +316,8 @@ theorem constrainedName_api {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
   have hHc : ∀ c ∈ Γ.constrained, c.name ≠ "Heap" := fun c hc' he =>
     hH (by simp only [programNames, List.mem_append, List.mem_map]; exact
       Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inr ⟨c, hc', he⟩)))))))
-  simp only [constrainedName?, Program.ctx, hk, mono, refTy, heapTy, conTyName?, Option.filter,
-    List.any_eq_true, beq_iff_eq]
+  simp only [constrainedName?, Program.ctx, hk, mono, compositeTy, heapTy, conTyName?,
+    Option.filter, List.any_eq_true, beq_iff_eq]
   constructor
   · split
     · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hc.1 c hc').1.1
@@ -349,19 +339,10 @@ private theorem constrainedName_int {Γ Γ' : UnorderedProgram} (hrun : run Γ =
   · rename_i h; obtain ⟨c, hc', he⟩ := h; exact absurd he (hc.1 c hc').2
   · rfl
 
-/-- The type of the temporary for the value of an element write is no constrained type of the
-output. -/
-private theorem constrainedName_val {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {t : LMonoTy}
-    (hv : valTyOk Γ t = true) : constrainedName? (Program.unordered Γ').ctx (mono t) = none := by
-  have hk := (run_keeps hrun).2
-  simp only [valTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
-  have h := hv.1.1.2
-  simpa only [constrainedName?, Program.ctx, hk, mono] using h
-
 /-- The temporaries of a lowered body are no constrained variable of it, for parameters and
 `init`s of the input's body without the prefix `$heap`. -/
 theorem lowered_temps_none {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {refIns refPars : List Core.Expression.Ident} {b b' : Body}
+    {refIns refPars : List (Core.Expression.Ident × LMonoTy)} {b b' : Body}
     (hl : lowerBody Γ refIns refPars b = .ok b') {ps : List (Core.Expression.Ident × LTy)}
     (hps : ∀ xt ∈ ps, ¬ pfx.isPrefixOf xt.1.name)
     (hb : ∀ lb ∈ b.cfg.blocks, ∀ x t e md, IRCmd.cmd (.init x t e md) ∈ lb.2.cmds →
@@ -370,7 +351,6 @@ theorem lowered_temps_none {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       none := by
   intro q hq
   have hqp := (bodyTemps_pfx q hq).1
-  obtain ⟨hR, hH⟩ := constrainedName_api hrun
   obtain ⟨blocks, hr, -, -, htl, -⟩ := lowerBody_ok hl
   have hhd : ∀ lb ∈ b'.cfg.blocks, lb ∈ blocks ∨ lb.2.cmds = entryDecls Γ refIns b := by
     unfold lowerBody at hl
@@ -398,11 +378,7 @@ theorem lowered_temps_none {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · simp [assumeSafe] at hy
     · simp only [IRCmd.cmd.injEq, Cmd.init.injEq] at hy
       obtain ⟨-, rfl, -, -⟩ := hy
-      rcases bodyTemps_cases hzu with h | h | h | ⟨-, hv⟩
-      · cases h; exact hR
-      · cases h; exact constrainedName_int hrun
-      · cases h; exact constrainedName_int hrun
-      · exact constrainedName_val hrun hv
+      cases bodyTemps_cases hzu; exact constrainedName_int hrun
 
 end -- public section
 

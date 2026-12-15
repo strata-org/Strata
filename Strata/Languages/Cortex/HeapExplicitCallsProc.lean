@@ -84,16 +84,18 @@ theorem lowered_proc {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n : 
       by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl,
       by simp only [he', Bool.false_eq_true, ↓reduceIte]; rfl, hn, hb⟩
 
-/-- The variables of `x == Ref.null || Heap.allocated($heap, x)` are `$heap` and `x`. -/
-theorem fvars_entryAllocated (x : Core.Expression.Ident) :
-    ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (entryAllocatedT x),
+/-- The variables of the safety fact of `x` at `t` (`entryAllocatedT`) are `$heap` and `x`. -/
+theorem fvars_entryAllocated (x : Core.Expression.Ident) (t : LMonoTy) :
+    ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (entryAllocatedT x t),
       y = ident heapVar ∨ y = x := by
   intro y hy
-  simp only [entryAllocatedT, nullOrAllocatedT, orT, WFLFunc.opExpr, LFunc.opExpr,
+  simp only [entryAllocatedT, safeT] at hy
+  split at hy <;>
+  simp only [orT, isNullT, nullableValueT, WFLFunc.opExpr, LFunc.opExpr,
     LFuncDefined.opExpr, allocatedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, mkFvar,
-    nullRef, List.foldl_cons, List.foldl_nil, HasFvars.getFvars, LExpr.LExpr.getVars,
-    List.nil_append, List.cons_append, List.append_nil, List.mem_cons, List.not_mem_nil,
-    or_false] at hy
+    List.foldl_cons, List.foldl_nil, HasFvars.getFvars, LExpr.LExpr.getVars,
+    List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil,
+    or_false] at hy <;>
   rcases hy with rfl | rfl | rfl <;> simp [ident, heapVar, readHeapVar]
 
 /-- The variables of `Heap.grows(old $heap, $heap)` are `old $heap` and `$heap`, and that of
@@ -128,12 +130,30 @@ private theorem foldl_conds {α : Type _} (f : List Postcondition → α × Expr
 /-- The conditions of the free postconditions `refEnsures` adds. -/
 theorem refEnsures_conds (Γ : UnorderedProgram) (p : Procedure) :
     (refEnsures Γ p).map (·.cond) =
-      (refResults Γ p).map entryAllocatedT ++
+      (refResults Γ p).map (fun xt => entryAllocatedT xt.1 xt.2) ++
         [growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar),
           closedT (mkFvar heapVar)] := by
   simp only [refEnsures]
   rw [foldl_conds _ (fun _ _ => rfl)]
   simp
+
+/-- An input of `p` with a safety fact (`refInputs`), at the erased type `t`, is an input of `p`
+whose type erases to `t`, which has one (`safeMono?`). -/
+theorem mem_refInputs {Γ : UnorderedProgram} {p : Procedure} {x : Core.Expression.Ident}
+    {t : LMonoTy} (h : (x, t) ∈ refInputs Γ p) :
+    ∃ ty, (x, ty) ∈ p.inputs ∧ safeMono? Γ ty = some t := by
+  simp only [refInputs, List.mem_filterMap, Option.map_eq_some_iff, Prod.mk.injEq] at h
+  obtain ⟨⟨x', ty⟩, hx, t', ht, rfl, rfl⟩ := h
+  exact ⟨ty, hx, ht⟩
+
+/-- A result of `p` with a safety fact (`refResults`), at the erased type `t`, is an output or a
+global `p` may write whose type erases to `t`, which has one (`safeMono?`). -/
+theorem mem_refResults {Γ : UnorderedProgram} {p : Procedure} {x : Core.Expression.Ident}
+    {t : LMonoTy} (h : (x, t) ∈ refResults Γ p) :
+    ∃ ty, (x, ty) ∈ p.outputs ++ writtenGlobals Γ p ∧ safeMono? Γ ty = some t := by
+  simp only [refResults, List.mem_filterMap, Option.map_eq_some_iff, Prod.mk.injEq] at h
+  obtain ⟨⟨x', ty⟩, hx, t', ht, rfl, rfl⟩ := h
+  exact ⟨ty, hx, ht⟩
 
 /-- No parameter of a procedure of the input and no global is named `old g`. -/
 theorem run_oldClean {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {x : String}
@@ -196,25 +216,26 @@ theorem contractReads_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     · rw [refEnsures_conds, List.mem_append] at he
       rcases he with he | he
       · simp only [refRequires, List.map_map, List.mem_map, Function.comp_def] at he
-        obtain ⟨x, hx, rfl⟩ := he
-        rcases fvars_entryAllocated x y hy with h1 | h1
+        obtain ⟨⟨x, t⟩, hx, rfl⟩ := he
+        rcases fvars_entryAllocated x t y hy with h1 | h1
         · exact hhv h1
         · refine hpv x ?_ h1
-          simp only [refInputs, List.mem_map, List.mem_filter] at hx
-          obtain ⟨⟨x', t⟩, ⟨hx', -⟩, rfl⟩ := hx
-          exact List.mem_map.mpr ⟨(x', t), List.mem_append_left _ hx', rfl⟩
+          simp only [refInputs, List.mem_filterMap, Option.map_eq_some_iff, Prod.mk.injEq] at hx
+          obtain ⟨⟨x', ty⟩, hx', -, -, rfl, -⟩ := hx
+          exact List.mem_map.mpr ⟨(x', ty), List.mem_append_left _ hx', rfl⟩
       · rw [List.mem_append] at he
         rcases he with he | he
-        · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp he
-          rcases fvars_entryAllocated x y hy with h1 | h1
+        · obtain ⟨⟨x, t⟩, hx, rfl⟩ := List.mem_map.mp he
+          rcases fvars_entryAllocated x t y hy with h1 | h1
           · exact hhv h1
           · subst h1
-            simp only [refResults, List.mem_map, List.mem_filter, List.mem_append] at hx
-            obtain ⟨⟨x', t⟩, ⟨hx' | hx', -⟩, rfl⟩ := hx
-            · exact hpv _ (List.mem_map.mpr ⟨(x', t), List.mem_append_right _ hx', rfl⟩) rfl
-            · refine ⟨fun e => hw (e ▸ List.mem_map.mpr ⟨(x', t), hx', rfl⟩), hgl _ ?_⟩
+            simp only [refResults, List.mem_filterMap, List.mem_append, Option.map_eq_some_iff,
+              Prod.mk.injEq] at hx
+            obtain ⟨⟨x', ty⟩, hx' | hx', -, -, rfl, -⟩ := hx
+            · exact hpv _ (List.mem_map.mpr ⟨(x', ty), List.mem_append_right _ hx', rfl⟩) rfl
+            · refine ⟨fun e => hw (e ▸ List.mem_map.mpr ⟨(x', ty), hx', rfl⟩), hgl _ ?_⟩
               simp only [writtenGlobals, List.mem_filter] at hx'
-              exact List.mem_map.mpr ⟨(x', t), hx'.1, rfl⟩
+              exact List.mem_map.mpr ⟨(x', ty), hx'.1, rfl⟩
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
           rcases he with rfl | rfl
           · rcases fvars_growsClosed.1 y hy with h1 | h1 <;> rw [h1]

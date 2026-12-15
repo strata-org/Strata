@@ -10,6 +10,7 @@ public import Strata.Languages.Cortex.Heap
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.ToCore
 public import Strata.Languages.Cortex.Pipeline
+public import Strata.Languages.Cortex.RenameApiNames
 public import Strata.Languages.Cortex.Interpreter
 public import Strata.Languages.Cortex.DirectInterpreter
 public import Strata.Languages.Cortex.Wire

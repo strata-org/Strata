@@ -292,17 +292,27 @@ theorem ReservedNamesOk.copyNamesFree {Γ : UnorderedProgram} (h : ReservedNames
   have hv : ∀ p ∈ Γ.procedures, ∀ x : Core.Expression.Ident,
       x.name ∈ HeapExplicit.procVarNames p → CopyAssignedInputs.IsCopyName x = false :=
     fun p hp x hx => h.not_prefix (procVarNames_mem hp hx) (by decide)
+  have hh : ∀ p ∈ Γ.procedures, ∀ x : Core.Expression.Ident,
+      x.name ∈ HeapExplicit.procVarNames p → (x.name != Sem.readHeapVar) = true := by
+    intro p hp x hx
+    have hn := h.not_prefix (procVarNames_mem hp hx) (pre := "$heap") (by decide)
+    refine bne_iff_ne.2 fun he => ?_
+    have ht : "$heap".isPrefixOf Sem.readHeapVar = true :=
+      isPrefixOf_of_toList (List.prefix_refl _)
+    rw [he, ht] at hn
+    cases hn
   simp only [CopyAssignedInputs.copyNamesFree, Bool.and_eq_true, List.all_eq_true,
     Bool.not_eq_true']
   intro p hp
-  refine ⟨⟨⟨fun xt hxt => hv p hp _ (param_var hxt), fun pre hpre x hx =>
-    hv p hp x (requires_var hpre hx)⟩, fun post hpost x hx => hv p hp x (ensures_var hpost hx)⟩,
-    ?_⟩
+  refine ⟨⟨⟨fun xt hxt => hv p hp _ (param_var hxt),
+    fun pre hpre x hx => hv p hp x (requires_var hpre hx)⟩,
+    fun post hpost x hx => hv p hp x (ensures_var hpost hx)⟩, ?_⟩
   cases hb : p.body with
   | none => rfl
   | some b =>
-    simp only [Option.all_some, List.all_eq_true, Bool.not_eq_true']
-    exact fun x hx => hv p hp x (body_var hb hx)
+    simp only [Option.all_some, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true']
+    exact ⟨fun x hx => hv p hp x (body_var hb hx), fun xt hxt =>
+      hh p hp _ (param_var (List.mem_append_left _ (List.mem_filter.1 hxt).1))⟩
 
 /-- **`CopyAssignedInputs`' premise `inputsUndeclared`** holds of a program `reservedNamesPass`
 accepts. -/

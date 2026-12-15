@@ -18,7 +18,7 @@ import all Strata.DL.Lambda.LTy
 
 /-! # Lawful models of the heap API under the renaming of `$Box` to `$Dynamic`
 
-A factory whose interpretation pulls back a lawful model of the references and of the heap API
+A factory whose interpretation pulls back a lawful model of the tags and of the heap API
 of the input of `LowerDynamic` along the renaming is a lawful model of them for the output.
 
 ## Key theorems
@@ -35,7 +35,7 @@ public section
 attribute [local simp] renSig_eq renSig_apiVar renSig_nullRef renSig_locsNoneT renSig_tagOfT
   renSig_allocatedT renSig_growsT renSig_closedT renSig_onlyModifiesT renSig_locsMemT
   renSig_locsAtT renSig_locsObjectT renSig_fieldIdT renSig_readT renSig_writeT
-  renSig_refOfCompositeT renSig_elemsField renCon_elemMapTy renCon_intTy
+  renSig_elemsField renCon_elemMapTy renCon_intTy
 
 section Fix
 
@@ -130,8 +130,8 @@ theorem hasCon_fieldIdEq :
 theorem hasCon_writeT :
     (writeT t (apiVar "$h") (apiVar "$o") (fieldConst r t) (apiVar "$w")).hasCon dynamicTy =
       false := by
-  simp [LExpr.hasCon, writeT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy, refTy,
-    LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+  simp [LExpr.hasCon, writeT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
+    compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
 /-- A membership of a field location of a type that mentions no `$Dynamic` mentions none. -/
@@ -140,7 +140,7 @@ theorem hasCon_memFid :
       false := by
   have h := hasCon_fieldId ht r
   simp only [locsMemT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, refTy, fieldIdTy, LMonoTy.hasCon,
+  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
@@ -161,7 +161,7 @@ theorem hasCon_onlyModAt :
   · rfl
   · rfl
   · simp only [locsAtT, apiCall]
-    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, refTy, fieldIdTy, LMonoTy.hasCon,
+    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
       LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]) ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl)
@@ -180,7 +180,7 @@ theorem hasCon_memElem :
     (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t)).hasCon dynamicTy = false := by
   have h := hasCon_elemId ht
   simp only [locsMemT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, refTy, fieldIdTy, LMonoTy.hasCon,
+  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
@@ -201,7 +201,7 @@ theorem hasCon_onlyModElem :
   · rfl
   · rfl
   · simp only [locsAtT, apiCall]
-    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, refTy, fieldIdTy, LMonoTy.hasCon,
+    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
       LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]) ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl)
@@ -246,7 +246,7 @@ theorem arrayTys_ne (h : arrayTys Γ' ≠ []) : arrayTys Γ ≠ [] := by
   have hm : u.renCon boxTy dynamicTy ∈ arrayTysL Γ := hc.arrayTysL_eq ▸ List.mem_map_of_mem hu
   exact List.ne_nil_of_mem (mem_arrayTys.2 hm)
 
-/-- **The references of a lawful model transfer to the output.** -/
+/-- **The tags of a lawful model transfer to the output.** -/
 theorem refTag (hm : RefTagModel Γ f) : RefTagModel Γ' f' where
   declared n hn := by
     have hn' : refTagNames Γ' = refTagNames Γ := by
@@ -317,7 +317,7 @@ theorem heapClosed_back {h h' : SemValue} (hh : ValRen boxTy dynamicTy f.model.t
     (hcl : HeapClosed Γ' f' h') : HeapClosed Γ f h := by
   refine ⟨fun r d hr o w ho hw => ?_, fun t ht o i w ho hi hw => ?_⟩
   · obtain ⟨d', hd', hty, hnd, hnm⟩ := hc.findField hr
-    obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := refTy) (by decide) (by decide) ho
+    obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := compositeTy) (by decide) (by decide) ho
     have hrel := apiEval_ren box_reserved hf (.two "$h" "$o" hh ho') (hasCon_readT hnd r)
     simp only [renSig_readT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty, hw] at hrel
     rcases option_rel_cases hrel with ⟨h1, -⟩ | ⟨w₁, w', h1, h2, hw'⟩
@@ -326,7 +326,7 @@ theorem heapClosed_back {h h' : SemValue} (hh : ValRen boxTy dynamicTy f.model.t
     exact (safeRef_ren hf hh hw').2 (hcl.1 r d' hd' o' w' ho₀' h2)
   · obtain ⟨t', ht', rfl⟩ := hc.elemTys_back t ht
     obtain ⟨hnd, -⟩ := hc.elemTys_rel t' ht'
-    obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := refTy) (by decide) (by decide) ho
+    obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := compositeTy) (by decide) (by decide) ho
     obtain ⟨i', hi', hi₀'⟩ := lift' hf (t := .int) (by decide) (by decide) hi
     have hrel := apiEval_ren box_reserved hf (.three "$h" "$o" "$i" hh ho' hi')
       (hasCon_elemReadT hnd)
@@ -370,23 +370,20 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     rw [hf.funcs]
     exact hm.declared n hn
   memNone o' k' ho' hk' := by
-    obtain ⟨o, ho, ho₀⟩ := lift hf (t := refTy) (by decide) (by decide) ho'
+    obtain ⟨o, ho, ho₀⟩ := lift hf (t := compositeTy) (by decide) (by decide) ho'
     obtain ⟨k, hk, hk₀⟩ := lift hf (t := fieldIdTy) (by decide) (by decide) hk'
     exact (fails_fix hf (.two "$o" "$k" ho hk) (by simp) (by decide)).1 (hm.memNone o k ho₀ hk₀)
-  nullNotAllocated h' hh' := by
-    obtain ⟨h, hh, hh₀⟩ := lift hf (t := heapTy) (by decide) (by decide) hh'
-    exact (fails_fix hf (.one "$h" hh) (by simp) (by decide)).1 (hm.nullNotAllocated h hh₀)
   grows h0' h1' h0t h1t := by
     obtain ⟨h0, hr0, h0₀⟩ := lift hf (t := heapTy) (by decide) (by decide) h0t
     obtain ⟨h1, hr1, h1₀⟩ := lift hf (t := heapTy) (by decide) (by decide) h1t
     rw [← holds_fix hf (.two "$h" "$h'" hr0 hr1) (by simp) (by decide), hm.grows h0 h1 h0₀ h1₀]
     constructor
     · intro hg o' ho' ha'
-      obtain ⟨o, ho, ho₀⟩ := lift hf (t := refTy) (by decide) (by decide) ho'
+      obtain ⟨o, ho, ho₀⟩ := lift hf (t := compositeTy) (by decide) (by decide) ho'
       exact (holds_fix hf (.two "$h" "$o" hr1 ho) (by simp) (by decide)).1
         (hg o ho₀ ((holds_fix hf (.two "$h" "$o" hr0 ho) (by simp) (by decide)).2 ha'))
     · intro hg o ho ha
-      obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := refTy) (by decide) (by decide) ho
+      obtain ⟨o', ho', ho₀'⟩ := lift' hf (t := compositeTy) (by decide) (by decide) ho
       exact (holds_fix hf (.two "$h" "$o" hr1 ho') (by simp) (by decide)).2
         (hg o' ho₀' ((holds_fix hf (.two "$h" "$o" hr0 ho') (by simp) (by decide)).1 ha))
   onlyModifiesRefl h' L' hh' hL' := by
@@ -405,23 +402,23 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
         ((holds_fix hf (.three "$h" "$h'" "$L" r0 r1 rL) (by simp) (by decide)).2 hA)
         ((holds_fix hf (.three "$h" "$h'" "$L" r1 r2 rM) (by simp) (by decide)).2 hB)
         fun o k ho hk hmem => ?_)
-    obtain ⟨o', ro, ho'⟩ := lift' hf (t := refTy) (by decide) (by decide) ho
+    obtain ⟨o', ro, ho'⟩ := lift' hf (t := compositeTy) (by decide) (by decide) ho
     obtain ⟨k', rk, hk'⟩ := lift' hf (t := fieldIdTy) (by decide) (by decide) hk
     exact (holds_fix hf (.three "$L" "$o" "$k" rL ro rk) (by simp) (by decide)).2
       (hsub o' k' ho' hk'
         ((holds_fix hf (.three "$L" "$o" "$k" rM ro rk) (by simp) (by decide)).1 hmem))
   memAt p' j' o' k' tp tj to tk := by
-    obtain ⟨p, rp, tp'⟩ := lift hf (t := refTy) (by decide) (by decide) tp
+    obtain ⟨p, rp, tp'⟩ := lift hf (t := compositeTy) (by decide) (by decide) tp
     obtain ⟨j, rj, tj'⟩ := lift hf (t := fieldIdTy) (by decide) (by decide) tj
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨k, rk, tk'⟩ := lift hf (t := fieldIdTy) (by decide) (by decide) tk
     rw [← holds_fix hf (BindsRen.four rp rj ro rk) (by simp) (by decide),
       ← holds_fix hf (.two "$p" "$o" rp ro) (by simp) (by decide),
       ← holds_fix hf (.two "$j" "$k" rj rk) (by simp) (by decide)]
     exact hm.memAt p j o k tp' tj' to' tk'
   memObject p' o' k' tp to tk := by
-    obtain ⟨p, rp, tp'⟩ := lift hf (t := refTy) (by decide) (by decide) tp
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨p, rp, tp'⟩ := lift hf (t := compositeTy) (by decide) (by decide) tp
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨k, rk, tk'⟩ := lift hf (t := fieldIdTy) (by decide) (by decide) tk
     rw [← holds_fix hf (.three "$p" "$o" "$k" rp ro rk) (by simp) (by decide),
       ← holds_fix hf (.two "$p" "$o" rp ro) (by simp) (by decide)]
@@ -437,7 +434,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     obtain ⟨h0, r0, t0'⟩ := lift hf (t := heapTy) (by decide) (by decide) t0
     obtain ⟨h1, r1, t1'⟩ := lift hf (t := heapTy) (by decide) (by decide) t1
     obtain ⟨L, rL, tL'⟩ := lift hf (t := locsTy) (by decide) (by decide) tL
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     have hA' := (holds_fix hf (.three "$h" "$h'" "$L" r0 r1 rL) (by simp) (by decide)).2 hA
     have hB' := (apiFails_ren box_reserved hf (.two "$L" "$o" rL ro) (hasCon_memFid hnd r)).2 hB
     simp only [renSig_locsMemT, renSig_apiVar, renSig_fieldIdT, renSig_fieldConst _ hnm,
@@ -451,7 +448,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   readWriteSame r d' hr h' o' w' h'' th to tw hw := by
     obtain ⟨d, hd, hty, hnd, hnm⟩ := hc.programField' hr
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     rw [← hty] at tw'
     have ew := apiEval_ren box_reserved hf (.three "$h" "$o" "$w" rh ro rw') (hasCon_writeT hnd r)
@@ -469,7 +466,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   writeOnlyModifies r d' hr h' o' w' h'' th to tw hw := by
     obtain ⟨d, hd, hty, hnd, hnm⟩ := hc.programField' hr
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     rw [← hty] at tw'
     have ew := apiEval_ren box_reserved hf (.three "$h" "$o" "$w" rh ro rw') (hasCon_writeT hnd r)
@@ -484,8 +481,8 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   writeKeepsAllocated r d' hr h' o' w' h'' p' th to tw tp hw := by
     obtain ⟨d, hd, hty, hnd, hnm⟩ := hc.programField' hr
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
-    obtain ⟨p, rp, tp'⟩ := lift hf (t := refTy) (by decide) (by decide) tp
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
+    obtain ⟨p, rp, tp'⟩ := lift hf (t := compositeTy) (by decide) (by decide) tp
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     rw [← hty] at tw'
     have ew := apiEval_ren box_reserved hf (.three "$h" "$o" "$w" rh ro rw') (hasCon_writeT hnd r)
@@ -506,7 +503,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     obtain ⟨h0, r0, t0'⟩ := lift hf (t := heapTy) (by decide) (by decide) t0
     obtain ⟨h1, r1, t1'⟩ := lift hf (t := heapTy) (by decide) (by decide) t1
     obtain ⟨L, rL, tL'⟩ := lift hf (t := locsTy) (by decide) (by decide) tL
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
     have hA' := (holds_fix hf (.three "$h" "$h'" "$L" r0 r1 rL) (by simp) (by decide)).2 hA
     have hB' := (apiFails_ren box_reserved hf (.two "$L" "$o" rL ro)
@@ -522,7 +519,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   elemReadWriteSame t' ht' h' o' i' w' h'' th to ti tw hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     have ew := apiEval_ren box_reserved hf
@@ -542,7 +539,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   elemReadWriteOther t' ht' h' o' i' j' w' h'' th to ti tj tw hij hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
     obtain ⟨j, rj, tj'⟩ := lift hf (t := .int) (by decide) (by decide) tj
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
@@ -563,7 +560,7 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   elemWriteOnlyModifies t' ht' h' o' i' w' h'' th to ti tw hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     have ew := apiEval_ren box_reserved hf
@@ -580,9 +577,9 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
   elemWriteKeepsAllocated t' ht' h' o' i' w' h'' p' th to ti tw tp hw := by
     obtain ⟨hnd, hmem⟩ := hc.elemTys_rel t' ht'
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
-    obtain ⟨o, ro, to'⟩ := lift hf (t := refTy) (by decide) (by decide) to
+    obtain ⟨o, ro, to'⟩ := lift hf (t := compositeTy) (by decide) (by decide) to
     obtain ⟨i, ri, ti'⟩ := lift hf (t := .int) (by decide) (by decide) ti
-    obtain ⟨p, rp, tp'⟩ := lift hf (t := refTy) (by decide) (by decide) tp
+    obtain ⟨p, rp, tp'⟩ := lift hf (t := compositeTy) (by decide) (by decide) tp
     obtain ⟨w, rw', tw'⟩ := isOfTy_exists_left hf hnd tw
     have ew := apiEval_ren box_reserved hf
       (BindsRen.four (n := "$h") (m := "$o") (k := "$i") (l := "$w") rh ro ri rw')
@@ -635,62 +632,6 @@ theorem heapApi (hm : HeapApiModel Γ f) : HeapApiModel Γ' f' where
     obtain ⟨h, rh, th'⟩ := lift hf (t := heapTy) (by decide) (by decide) th
     rw [← holds_fix hf (.one "$h" rh) (by simp) (by decide)]
     exact hm.closed h th' ((hc.heapClosed_iff hf rh).2 hcl)
-  compositeIso := by
-    have hm := hm.compositeIso
-    have ref {o : SemValue} {o' : SemValue} (ro : ValRen boxTy dynamicTy f.model.tcInterp o o') :
-        Option.Rel (ValRen boxTy dynamicTy f.model.tcInterp)
-          (apiEval f [("$o", o)] (refOfCompositeT (apiVar "$o")))
-          (apiEval f' [("$o", o')] (refOfCompositeT (apiVar "$o"))) := by
-      simpa using apiEval_ren box_reserved hf (.one "$o" ro)
-        (e := refOfCompositeT (apiVar "$o")) (by decide)
-    refine ⟨fun o' ho' => ?_, fun o₁' o₂' r' h₁ h₂ => ?_, fun r' hr' hn' => ?_,
-      fun o' r' h => ?_⟩
-    · obtain ⟨o, ro, ho₀⟩ := lift hf (t := compositeTy) (by decide) (by decide) ho'
-      obtain ⟨r, hr, hrt, hn⟩ := hm.total o ho₀
-      have e1 := ref ro
-      rw [show apiEval f [("$o", o)] (refOfCompositeT (apiVar "$o")) = some r from hr] at e1
-      rcases option_rel_cases e1 with ⟨h1, -⟩ | ⟨w, r', h1, h2, hw⟩
-      · cases h1
-      cases h1
-      exact ⟨r', h2, (isOfTy_ren hf hw (t := refTy) (by decide)).1 (by rwa [renCon_refTy]),
-        (fails_fix hf (.one "$o" hw) (by simp) (by decide)).1 hn⟩
-    · obtain ⟨o₁, r1, -⟩ := lift hf (t := compositeTy) (by decide) (by decide)
-        (HeapExplicit.compositeRef_isComposite h₁)
-      obtain ⟨o₂, r2, -⟩ := lift hf (t := compositeTy) (by decide) (by decide)
-        (HeapExplicit.compositeRef_isComposite h₂)
-      have e1 := ref r1
-      have e2 := ref r2
-      rw [show apiEval f' [("$o", o₁')] (refOfCompositeT (apiVar "$o")) = some r' from h₁] at e1
-      rw [show apiEval f' [("$o", o₂')] (refOfCompositeT (apiVar "$o")) = some r' from h₂] at e2
-      rcases option_rel_cases e1 with ⟨-, h1⟩ | ⟨w₁, _, h1, h1', hw₁⟩
-      · cases h1
-      rcases option_rel_cases e2 with ⟨-, h2⟩ | ⟨w₂, _, h2, h2', hw₂⟩
-      · cases h2
-      cases h1'
-      cases h2'
-      obtain rfl := (valRen_inj hw₁ hw₂).2 rfl
-      exact (valRen_inj r1 r2).1 (hm.inj o₁ o₂ w₁ h1 h2)
-    · obtain ⟨r, rr, hr₀⟩ := lift hf (t := refTy) (by decide) (by decide) hr'
-      obtain ⟨o, ho, hco⟩ := hm.onto r hr₀
-        ((fails_fix hf (.one "$o" rr) (by simp) (by decide)).2 hn')
-      obtain ⟨o', ro, ho'⟩ := lift' hf (t := compositeTy) (by decide) (by decide) ho
-      have e1 := ref ro
-      rw [show apiEval f [("$o", o)] (refOfCompositeT (apiVar "$o")) = some r from hco] at e1
-      rcases option_rel_cases e1 with ⟨h1, -⟩ | ⟨w, r₁, h1, h2, hw⟩
-      · cases h1
-      cases h1
-      exact ⟨o', ho', h2.trans (congrArg some ((valRen_inj hw rr).1 rfl))⟩
-    · obtain ⟨o, ro, -⟩ := lift hf (t := compositeTy) (by decide) (by decide)
-        (HeapExplicit.compositeRef_isComposite h)
-      have e1 := ref ro
-      rw [show apiEval f' [("$o", o')] (refOfCompositeT (apiVar "$o")) = some r' from h] at e1
-      rcases option_rel_cases e1 with ⟨-, h1⟩ | ⟨r, _, h1, h1', hr⟩
-      · cases h1
-      cases h1'
-      exact (holds_fix hf (.two "$o" "$r" ro hr) (by
-        simp (disch := decide) [compositeTagT, renSig_apiCall, boxOp_eq_self, renCon_compositeTy,
-          renCon_tagTy])
-        (by decide)).1 (hm.tag o r h1)
 
 end CtxRen
 

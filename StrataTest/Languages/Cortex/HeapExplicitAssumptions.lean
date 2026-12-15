@@ -8,21 +8,21 @@ module
 meta import Strata.Languages.Cortex.HeapExplicit
 
 /-!
-# The reference assumptions `HeapExplicit` emits
+# The object assumptions `HeapExplicit` emits
 
-`HeapExplicit` emits, after a nondeterministic write of a variable of a reference type, a local,
-a parameter or a global, the assumption that its value is `Null` or allocated in `$heap`, and
-gives every procedure but an entry procedure the free preconditions that its reference inputs
-are `Null` or allocated, and the free postconditions that its reference outputs are `Null` or
-allocated, that `$heap` grows `old $heap`, and that `$heap` is closed.
+`HeapExplicit` emits, after a nondeterministic write of a variable of the object type
+`$Composite`, a local, a parameter or a global, the assumption that its value is allocated in
+`$heap`, and gives every procedure but an entry procedure the free preconditions that its object
+inputs are allocated, and the free postconditions that its object outputs are allocated, that
+`$heap` grows `old $heap`, and that `$heap` is closed.
 -/
 
 namespace Cortex.HeapExplicitAssumptionsTest
 
 open Imperative Lambda Cortex
 
-/-- The type `Ref`. -/
-meta def refT : Core.Expression.Ty := .forAll [] (.tcons "Ref" [])
+/-- The type of objects, `$Composite`. -/
+meta def refT : Core.Expression.Ty := .forAll [] (.tcons "$Composite" [])
 
 /-- The type `int`. -/
 meta def intT : Core.Expression.Ty := .forAll [] .int
@@ -34,6 +34,7 @@ meta def describe : IRCmd → String
   | .cmd (.set x .nondet _) => s!"set {x.name} := *"
   | .cmd (.set x (.det _) _) => s!"set {x.name}"
   | .cmd (.assume l (.app _ (.app _ _ (.eq _ (.fvar _ x _) _)) _) _) => s!"assume {l} {x.name}"
+  | .cmd (.assume l (.app _ _ (.fvar _ x _)) _) => s!"assume {l} {x.name}"
   | .cmd (.assume l _ _) => s!"assume {l}"
   | _ => "other"
 
@@ -41,15 +42,15 @@ meta def describe : IRCmd → String
 meta def oneBlock (cmds : List IRCmd) : Body :=
   ⟨{ entry := "l", blocks := [("l", { cmds, transfer := .finish .empty })] }, [], false, []⟩
 
-/-- `p(a : Ref) returns (r : Ref)`: declares `x : Ref` and `n : int` without values, and
-gives `r` and `n` arbitrary values. -/
+/-- `p(a : $Composite) returns (r : $Composite)`: declares `x : $Composite` and `n : int` without
+values, and gives `r` and `n` arbitrary values. -/
 meta def havocs : Procedure :=
   { name := "p", inputs := [(⟨"a", ()⟩, refT)], outputs := [(⟨"r", ()⟩, refT)], throws := none,
     body := some (oneBlock [
       .cmd (.init ⟨"x", ()⟩ refT .nondet .empty), .cmd (.init ⟨"n", ()⟩ intT .nondet .empty),
       .cmd (.set ⟨"r", ()⟩ .nondet .empty), .cmd (.set ⟨"n", ()⟩ .nondet .empty)]) }
 
-/-- `q(a : Ref) returns (r : Ref, k : int)`, without a body. -/
+/-- `q(a : $Composite) returns (r : $Composite, k : int)`, without a body. -/
 meta def abstractQ : Procedure :=
   { name := "q", inputs := [(⟨"a", ()⟩, refT)],
     outputs := [(⟨"r", ()⟩, refT), (⟨"k", ()⟩, intT)], throws := none, body := none,
@@ -67,7 +68,7 @@ meta def havocsCmds : List String :=
     | none => ["no body"]
   | .error e => [e]
 
--- An arbitrary value of `x : Ref` and of the reference output `r` is assumed `Null` or
+-- An arbitrary value of `x : $Composite` and of the object output `r` is assumed
 -- allocated; one of `n : int` is not.
 #guard havocsCmds ==
   ["init x := *", "assume allocated x", "init n := *", "set r := *", "assume allocated r",
@@ -87,13 +88,13 @@ meta def requiresOf (n : String) : List Bool :=
   | .ok Γ' => ((Γ'.procedures.find? (·.name == n)).map fun q => q.requires.map (·.free)).getD []
   | .error _ => []
 
--- `q`'s reference output `r` is `Null` or allocated, `$heap` grows and is closed; `k : int`
+-- `q`'s object output `r` is allocated, `$heap` grows and is closed; `k : int`
 -- gets nothing.
 /-- info: [("Heap.safe_r", true), ("Heap.grows", true), ("Heap.closed", true)] -/
 #guard_msgs in
 #eval ensuresOf "q"
 
--- The procedure `p` with a body gets the same free postconditions for its reference output.
+-- The procedure `p` with a body gets the same free postconditions for its object output.
 /-- info: [("Heap.safe_r", true), ("Heap.grows", true), ("Heap.closed", true)] -/
 #guard_msgs in
 #eval ensuresOf "p"
@@ -108,21 +109,21 @@ meta def labelled : Procedure :=
       q.ensures.map (·.label)) == some ["Heap.grows", "Heap.safe_r", "Heap.grows1", "Heap.closed"]
   | .error _ => false
 
--- Both get one free precondition, for their reference input `a`.
+-- Both get one free precondition, for their object input `a`.
 #guard requiresOf "p" == [true] && requiresOf "q" == [true]
 
-/-- `h()`: gives the globals `g : Ref` and `m : int` arbitrary values. -/
+/-- `h()`: gives the globals `g : $Composite` and `m : int` arbitrary values. -/
 meta def havocsGlobals : Procedure :=
   { name := "h", inputs := [], outputs := [], throws := none,
     body := some (oneBlock [.cmd (.set ⟨"g", ()⟩ .nondet .empty),
       .cmd (.set ⟨"m", ()⟩ .nondet .empty)]) }
 
-/-- The program of `havocsGlobals`, with the globals `g : Ref` and `m : int`. -/
+/-- The program of `havocsGlobals`, with the globals `g : $Composite` and `m : int`. -/
 meta def globalsProg : UnorderedProgram :=
   { composites := [], procedures := [havocsGlobals],
     globals := [(⟨"g", ()⟩, refT), (⟨"m", ()⟩, intT)] }
 
--- An arbitrary value of the global `g : Ref` is assumed `Null` or allocated; one of the global
+-- An arbitrary value of the global `g : $Composite` is assumed allocated; one of the global
 -- `m : int` is not.
 #guard match HeapExplicit.run globalsProg with
   | .ok Γ' => ((Γ'.procedures.find? (·.name == "h")).bind (·.body)).map (fun b =>

@@ -5,6 +5,7 @@
 -/
 module
 meta import StrataLaurel.Tests.Util.TestLaurel
+meta import StrataCortex.Tests.Util.TestCortex
 
 /-!
 # Cortex to Core over the heap API
@@ -125,7 +126,6 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -138,10 +138,8 @@ spec {
   }
   $start: {
     call Heap.new(inout $heap, Node$Tag, out $c0);
-    $heap$obj := $c0;
-    $heap := |Heap.write|($heap, $heap$obj, Node.value, 3);
-    $heap$obj := $c0;
-    $c1 := |Heap.read|($heap, $heap$obj, Node.value);
+    $heap := |Heap.write|($heap, $c0, Node.value, 3);
+    $c1 := |Heap.read|($heap, $c0, Node.value);
     assert [assert_2]: $c1 == 3;
     goto $return;
   }
@@ -209,7 +207,7 @@ axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 axiom [Ref.tag_axiom_0]: !(A$Tag == B$Tag);
 procedure dispatch (a : Ref, out r : int, inout $heap : Heap)
 spec {
-  free requires [requires_0]: a == |Ref.null| || |Heap.allocated|($heap, a);
+  free requires [requires_0]: |Heap.allocated|($heap, a);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -218,7 +216,6 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -246,8 +243,7 @@ spec {
   }
   $start: {
     call Heap.new(inout $heap, B$Tag, out b);
-    $heap$obj := b;
-    $heap := |Heap.write|($heap, $heap$obj, A.v, 5);
+    $heap := |Heap.write|($heap, b, A.v, 5);
     goto $dispatch_test$vd3;
   }
   $dispatch_join$vd0: {
@@ -259,7 +255,7 @@ spec {
 };
 procedure A$get (self : Ref, $heap : Heap, out r : int)
 spec {
-  free requires [requires_0]: self == |Ref.null| || |Heap.allocated|($heap, self);
+  free requires [requires_0]: |Heap.allocated|($heap, self);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -286,7 +282,7 @@ spec {
 };
 procedure B$get (self : Ref, $heap : Heap, out r : int)
 spec {
-  free requires [requires_0]: self == |Ref.null| || |Heap.allocated|($heap, self);
+  free requires [requires_0]: |Heap.allocated|($heap, self);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -335,9 +331,75 @@ procedure dispatch(a: A) returns (r: int)
 };
 #end
 
--- A class named like the heap API's `Tag` is refused.
+-- A class named like the heap API's `Tag` is renamed `Tag_1` by the translation from Laurel
+-- (`renameApiTypes`).
 /--
-info: lowering failed: ExposeRef: the program declares 'Tag', a name of the heap API
+info: program Core;
+
+datatype LaurelResolutionErrorPlaceholder {
+  MkLaurelResolutionErrorPlaceholder()
+};
+datatype Float64IsNotSupportedYet {
+  MkFloat64IsNotSupportedYet()
+};
+datatype LaurelUnit {
+  MkLaurelUnit()
+};
+datatype $MapEntry (V : Type) {
+  $MapAbsent(),
+  $MapPresent(value : V)
+};
+datatype NullableRef (T : Type) {
+  Null(),
+  NonNull(value : T)
+};
+datatype $Box {
+  $NoBox()
+};
+function $Ref.composite$null () : Ref;
+function $Ref.composite (r : Ref) : Ref {
+  if r == |Ref.null| then $Ref.composite$null else r
+}
+function $Ref.value (r : Ref) : Ref requires !(r == |Ref.null|);
+   {
+  $Ref.composite(r)
+}
+function Tag_1$Tag () : Tag;
+function TaggedBox$Tag () : Tag;
+function $Heap.closed (h : Heap) : bool {
+  true
+}
+axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
+axiom [Ref.tag_axiom_0]: !(Tag_1$Tag == TaggedBox$Tag);
+procedure isTagged (a : Ref, $heap : Heap, out r : bool)
+spec {
+  free requires [requires_0]: |Heap.allocated|($heap, a);
+  free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
+  free ensures [Heap.closed]: $Heap.closed($heap);
+  } cfg $cteEntry {
+  $cteEntry: {
+    assume [constraint_Tag_1_0]: !(a == |Ref.null|) && (|Ref.tag|(a) == Tag_1$Tag || |Ref.tag|(a) == TaggedBox$Tag) && |Heap.allocated|($heap, a);
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    goto $start;
+  }
+  $start: {
+    r := !(a == |Ref.null|) && |Ref.tag|(a) == TaggedBox$Tag;
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+
+type check: ok
 -/
 #guard_msgs in
 #eval printHeapApiCore <|
@@ -394,7 +456,7 @@ function $Heap.closed (h : Heap) : bool {
 axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 procedure setNeg (c : Ref, inout $heap : Heap)
 spec {
-  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
+  free requires [requires_0]: |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -403,7 +465,6 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -413,9 +474,8 @@ spec {
     goto $start;
   }
   $start: {
-    $heap$obj := c;
     assert [constraint_nat_1]: int.ge(int.sub(0, 1), 0);
-    $heap := |Heap.write|($heap, $heap$obj, Cell.v, int.sub(0, 1));
+    $heap := |Heap.write|($heap, c, Cell.v, int.sub(0, 1));
     goto $return;
   }
   $return: {
@@ -441,7 +501,7 @@ procedure setNeg(c: Cell)
 
 -- A read of a field is a cast to the field's declared type: it assumes the constraint of a
 -- constrained type (`nat`) and of a class type (`Node`), and for a field of a class type also
--- that the value read is `Null` or allocated.
+-- that the value read is allocated.
 /--
 info: program Core;
 
@@ -478,13 +538,13 @@ function Cell$Tag () : Tag;
 function Cell.v () : Field int;
 function Cell.n () : Field Ref;
 function $Heap.closed (h : Heap) : bool {
-  forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.read|(h, o, Cell.n) == |Ref.null| || |Heap.allocated|(h, |Heap.read|(h, o, Cell.n))
+  forall o : Ref :: |Heap.allocated|(h, o) ==> |Heap.allocated|(h, |Heap.read|(h, o, Cell.n))
 }
 axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 axiom [Ref.tag_axiom_0]: !(Node$Tag == Cell$Tag);
 procedure readBoth (c : Ref, $heap : Heap, out y : int)
 spec {
-  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
+  free requires [requires_0]: |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|($heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -493,7 +553,6 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -505,13 +564,11 @@ spec {
     goto $start;
   }
   $start: {
-    $heap$obj := c;
-    $c0 := |Heap.read|($heap, $heap$obj, Cell.v);
+    $c0 := |Heap.read|($heap, c, Cell.v);
     assume [constraint_nat_1]: int.ge($c0, 0);
     y := $c0;
-    $heap$obj := c;
-    assume [allocated]: |Heap.read|($heap, $heap$obj, Cell.n) == |Ref.null| || |Heap.allocated|($heap, |Heap.read|($heap, $heap$obj, Cell.n));
-    m := |Heap.read|($heap, $heap$obj, Cell.n);
+    assume [allocated]: |Heap.allocated|($heap, |Heap.read|($heap, c, Cell.n));
+    m := |Heap.read|($heap, c, Cell.n);
     assume [constraint_Node_2]: !(m == |Ref.null|) && |Ref.tag|(m) == Node$Tag && |Heap.allocated|($heap, m);
     goto $return;
   }
@@ -540,7 +597,7 @@ procedure readBoth(c: Cell) returns (y: nat)
 
 -- `Heap.new` writes no global: a call passes it no global, so an allocation keeps `g` and a
 -- global named `h`, like `Heap.new`'s parameter, does not clash with it. `fresh` is not an
--- entry procedure, so its reference input `c` is not assumed `Null` or allocated at entry.
+-- entry procedure, so its reference input `c` is not assumed allocated at entry.
 /--
 info: program Core;
 
@@ -580,7 +637,7 @@ function $Heap.closed (h : Heap) : bool {
 axiom [$Ref.composite$null_axiom_0]: !($Ref.composite$null == |Ref.null|);
 procedure fresh (c : Ref, inout g : int, inout $heap : Heap)
 spec {
-  free requires [requires_0]: c == |Ref.null| || |Heap.allocated|($heap, c);
+  free requires [requires_0]: |Heap.allocated|($heap, c);
   free ensures [|Heap.grows|]: |Heap.grows|(old $heap, $heap);
   free ensures [Heap.closed]: $Heap.closed($heap);
   } cfg $cteEntry {
@@ -589,7 +646,6 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
-    var $heap$obj : Ref;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -602,7 +658,6 @@ spec {
   $start: {
     g := 1;
     call Heap.new(inout $heap, Node$Tag, out $c0);
-    $heap$obj := $c0;
     assert [assert_1]: g == 1;
     assert [assert_2]: !($c0 == c);
     goto $return;
@@ -710,9 +765,10 @@ procedure lie(c: Node)
 };
 #end
 
--- A datatype named like the heap API's `Locs` is refused.
+-- A datatype named like the heap API's `Locs` is renamed by the translation from Laurel, its
+-- selectors with it (`renameApiTypes`).
 /--
-info: lowering failed: ExposeRef: the program declares 'Locs', a name of the heap API
+info: type check: ok
 -/
 #guard_msgs in
 #eval checkHeapApiCore <|
@@ -727,12 +783,65 @@ procedure useLocs()
 };
 #end
 
--- A generic datatype named like the heap API's `Field` is refused.
+-- A generic datatype named like the heap API's `Field` is renamed by the translation from
+-- Laurel (`renameApiTypes`).
 /--
-info: lowering failed: ExposeRef: the program declares 'Field', a name of the heap API
+info: type check: ok
 -/
 #guard_msgs in
 #eval checkHeapApiCore <|
+#strata
+program Laurel;
+datatype Field<T> { MkField(v: T) }
+procedure useField()
+  opaque
+{
+    var x: Field<int> := MkField(3);
+    assert Field..v(x) == 3
+};
+#end
+
+-- The renamings of the programs above with a class `Tag`, a datatype `Locs` and a generic
+-- datatype `Field`, and the checks of `apiRenamingOk`: the renamed program declares and uses no
+-- name of the heap API (`ExposeRef.refuseApiNames`), and the new names are pairwise distinct and
+-- no name of the program.
+/--
+info: ([(Tag, Tag_1)], true)
+-/
+#guard_msgs in
+#eval Cortex.TestCortex.printLaurelRenamings <|
+#strata
+program Laurel;
+composite Tag {}
+composite TaggedBox extends Tag {}
+procedure isTagged(a: Tag) returns (r: bool)
+  opaque
+{
+    r := a is TaggedBox
+};
+#end
+
+/--
+info: ([(Locs, Locs_1)], true)
+-/
+#guard_msgs in
+#eval Cortex.TestCortex.printLaurelRenamings <|
+#strata
+program Laurel;
+datatype Locs { MkL(n: int) }
+procedure useLocs()
+  opaque
+{
+    var x: Locs := MkL(3);
+    assert Locs..n(x) == 3
+};
+#end
+
+/--
+info: ([(Field, Field_1)], true)
+-/
+#guard_msgs in
+#eval Cortex.TestCortex.printLaurelRenamings <|
 #strata
 program Laurel;
 datatype Field<T> { MkField(v: T) }
@@ -828,9 +937,6 @@ spec {
   }
   $heap$entry: {
     var $heap$len : int;
-    var $heap$obj : Ref;
-    var $heap$idx : int;
-    var $heap$val : int;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -848,20 +954,14 @@ spec {
     call Heap.new(inout $heap, |Array$Tag$c\\i\\n\\t.)|, out $c0);
     assume [length]: Array$length($c0) == $heap$len;
     assume [Heap.closed]: $Heap.closed($heap);
-    $heap$obj := $c0;
     assume [|Heap.elem_c\\i\\n\\t.)|]: true;
-    $heap$idx := 1;
-    assert [|index-out-of-range|]: int.le(0, $heap$idx) && int.lt($heap$idx, Array$length($heap$obj));
-    $heap$val := 7;
-    $heap := |Heap.write|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|, (|Heap.read|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|))[$heap$idx := $heap$val]);
-    $heap$obj := $c0;
+    assert [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
+    $heap := |Heap.write|($heap, $c0, |Array$elems$c\\i\\n\\t.)|, (|Heap.read|($heap, $c0, |Array$elems$c\\i\\n\\t.)|))[1 := 7]);
     assume [|Heap.elem_c\\i\\n\\t.)|]: true;
-    $heap$idx := 1;
-    assert [|index-out-of-range|]: int.le(0, $heap$idx) && int.lt($heap$idx, Array$length($heap$obj));
-    $c1 := (|Heap.read|($heap, $heap$obj, |Array$elems$c\\i\\n\\t.)|))[$heap$idx];
+    assert [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
+    $c1 := (|Heap.read|($heap, $c0, |Array$elems$c\\i\\n\\t.)|))[1];
     assert [assert_2]: $c1 == 7;
-    $heap$obj := $c0;
-    $c3 := Array$length($heap$obj);
+    $c3 := Array$length($c0);
     assert [assert_4]: $c3 == 3;
     goto $return;
   }

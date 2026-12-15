@@ -11,6 +11,7 @@ public import StrataLaurel.Implementation.TypeAliasElim
 public import StrataLaurel.Implementation.InferHoleTypes
 public import StrataCortex.Implementation.FromLaurel
 public import Strata.Languages.Cortex.Pipeline
+public import Strata.Languages.Cortex.RenameApiNames
 public import Strata.Languages.Cortex.Wire
 public import Strata.Languages.Cortex.JavaPrelude
 
@@ -89,7 +90,8 @@ def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
 
 /-- Translate a Laurel program to Cortex. There is no Cortex program when the
 Laurel program does not resolve or Cortex does not accept it; the messages say
-why. -/
+why. Its names that are names of the heap API are renamed (`renameApiNames`), or the program is
+refused when they cannot be. -/
 def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     Option UnorderedProgram × List Message :=
   match resolveLaurel options program with
@@ -99,7 +101,9 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     | (none, d) =>
       let all := ds ++ d
       (none, if all.isEmpty then [Message.fromString "Laurel to Cortex translation failed" MessageKind.strataBug] else all)
-    | (some m, d) => (some m, ds ++ d)
+    | (some m, d) => match renameApiNames m with
+      | .ok r => (some r, ds ++ d)
+      | .error e => (none, ds ++ d ++ [Message.fromString e MessageKind.userError])
 
 /-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the
 heap (`monolithic` by default). Procedure bodies are
@@ -142,10 +146,17 @@ def withJavaDefaults (prog : UnorderedProgram) : UnorderedProgram :=
 whose preludes include `java` comes from a Java front end, which relies on the JVM's default
 field values: each of its `new`s initializes the fields that have one (`withJavaDefaults`).
 Every operator and binder that the wire program leaves without a type annotation is annotated
-as the type checker annotates it (`TypeCheck.annotateOps`). -/
-def wireToCortex (program : Wire.Program) : Except String UnorderedProgram := do
+as the type checker annotates it (`TypeCheck.annotateOps`). The interpreter runs it under the
+program's own names, as `laurelToCortexForRun` gives a Laurel program. -/
+def wireToCortexForRun (program : Wire.Program) : Except String UnorderedProgram := do
   let m ← program.toCortexWithPreludes
   return TypeCheck.annotateOps (if program.preludes.contains "java" then withJavaDefaults m else m)
+
+/-- The Cortex program that the routes to Core lower from a wire program: `wireToCortexForRun`
+with its names that are names of the heap API renamed (`renameApiNames`), since every route to
+Core refuses them. -/
+def wireToCortex (program : Wire.Program) : Except String UnorderedProgram :=
+  wireToCortexForRun program >>= renameApiNames
 
 /-- Check a wire program without running it: translate it to Cortex, lower it
 to Core and type-check the Core program. The error names the step that

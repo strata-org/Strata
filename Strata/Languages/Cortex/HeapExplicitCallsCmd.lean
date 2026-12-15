@@ -55,7 +55,7 @@ the output from a related state, to a related state, with a safe exception. -/
     GlobalsRef Γ rv → GlobalsAnn Γ ann → CallCmdTyped Γ ann c →
     ∃ s₁' evs', EvalIRCmd (Program.unordered Γ').ctx s' c s₁' evs' ∧
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
-      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v refTy
+      ∀ v, s₁.exn = some v → SafeRef f s₁.heap v ∧ IsOfTy f v compositeTy
 
 /-- A virtual call dispatches to one of the procedures it may dispatch to. -/
 theorem dispatch_mem (Γ : UnorderedProgram) (o m : String) (ty : LMonoTy) :

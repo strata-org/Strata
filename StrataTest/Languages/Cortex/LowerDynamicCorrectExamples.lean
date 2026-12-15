@@ -93,7 +93,8 @@ private theorem facRen : FacRen boxTy dynamicTy boxOp fac fac' where
         simp [LSort.bool, LSort.renCon, LSort.renCon.map, boxTy] }
   funcs := rfl
   ctors c hc hcon := by simp [(funcs_shape (mem_funcs hc)).1] at hcon
-  safe := safeValues_of_nullary fun c hc hcon => by simp [(funcs_shape (mem_funcs hc)).1] at hcon
+  safe := safeValues_of_nullary (fun c hc hcon => by simp [(funcs_shape (mem_funcs hc)).1] at hcon)
+    nullable_null
 
 /-- The output's heap the runs start from: the input's, its sort read in the output. -/
 private def heap₀' : SemValue :=
@@ -291,9 +292,11 @@ private abbrev unitTc : TyConstrInterp := fun _ _ => Unit
 private instance unitTc_inhabited : TyConstrInterp.AllInhabited unitTc where
   inhabited _ _ := ⟨()⟩
 
-/-- The operators of the input: the default element of every sort. -/
-private noncomputable def unitOp : OpInterp unitTc := fun _ s =>
-  @default _ (SortDenote.inhabited unitTc unitTc_inhabited.inhabited s)
+/-- The operators of the input: `NullableRef..isNull` holds of every value, and every other
+operator is the default element of its sort. -/
+private noncomputable def unitOp : OpInterp unitTc
+  | "NullableRef..isNull", .tcons "arrow" [_, .tcons "bool" []] => fun _ => true
+  | _, s => @default _ (SortDenote.inhabited unitTc unitTc_inhabited.inhabited s)
 
 private instance unitTc'_inhabited : TyConstrInterp.AllInhabited (pullTc boxTy dynamicTy unitTc)
     where
@@ -314,6 +317,31 @@ private noncomputable def noBoxF' : Fac :=
     eq_of_heq ((cast_heq (sortDenote_box unitTc) v).symm.trans
       ((heq_of_eq rfl).trans (cast_heq (sortDenote_box unitTc) w))), fun _ => .bool⟩
 
+/-- `NullableRef..isNull` holds of the value of the nullable type `t` in the input's model. -/
+private theorem unit_isNull (t : LMonoTy) (ht : isNullableTy t = true) :
+    apiHolds noBoxF [("$o", ⟨unitTc, t.substTyVars fun _ => .bool, default⟩)]
+      (isNullT t (apiVar "$o")) := by
+  unfold apiHolds isNullT nullableName
+  apply (LExpr.denoteEval_eq_mk_iff (M := noBoxF) (τ := .bool) rfl).mpr
+  rcases nullable_cases ht with rfl | rfl
+  all_goals
+    refine ⟨defines_of (by simp [noBoxF, noBoxInterp]) (by simp [apiCall, apiVar, mkApp, mkFvar,
+      LExpr.LExpr.getVars]), LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
+    apply denote_eq_of_Denotes
+    case hd =>
+      dsimp (config := {decide := true}) only [apiCall, apiVar, mkApp, mkFvar, List.foldl,
+        List.foldr, LExpr.annotateFvars, ValStore.ann, bindStore, List.lookup, Option.map]
+      repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl |
+        exact Denotes.fvar_bind rfl rfl | denotes_step))
+    case hv =>
+      rw [show toString "NullableRef" ++ toString "..isNull" = "NullableRef..isNull" by decide]
+      rfl
+
+/-- Every nullable type has a null value in the input's model, `()`. -/
+private theorem unit_null (t : LMonoTy) (ht : isNullableTy t = true) :
+    ∃ v, IsOfTy noBoxF v t ∧ apiHolds noBoxF [("$o", v)] (isNullT t (apiVar "$o")) :=
+  ⟨_, ⟨rfl, by rcases nullable_cases ht with rfl | rfl <;> rfl⟩, unit_isNull t ht⟩
+
 /-- **`FacRen` holds of a factory that declares `$NoBox`**: `boxOp` reads `$NoBox` as itself,
 and the constant `$NoBox` is the one constructor. -/
 theorem noBox_facRen : FacRen boxTy dynamicTy boxOp noBoxF noBoxF' where
@@ -327,6 +355,6 @@ theorem noBox_facRen : FacRen boxTy dynamicTy boxOp noBoxF noBoxF' where
   ctors c hc _ := by
     obtain rfl := mem_noBox hc
     exact ⟨nofun, .inr (.inl ⟨boxOp_eq_self (by decide) (by decide) (by decide), rfl, rfl⟩)⟩
-  safe := safeValues_of_nullary fun c hc _ => by rw [mem_noBox hc]; rfl
+  safe := safeValues_of_nullary (fun c hc _ => by rw [mem_noBox hc]; rfl) unit_null
 
 end Cortex.LowerDynamic.Examples

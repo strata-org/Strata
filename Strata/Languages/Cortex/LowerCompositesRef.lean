@@ -83,13 +83,13 @@ def heapApiElemTy (p : UnorderedProgram) (t : LMonoTy) : LMonoTy :=
 /-- The names of Core's heap API, on the route over it, for the program `p` whose array types are
 `arrays`: the sort `Tag`, the tag constant `C$Tag` of a class `C` (`Sem.tagConst`), and the tag
 constant `Sem.arrayTagName e` of an array type whose final element type is `e`
-(`heapApiElemTy`), the tag the relation gives a new array of `e`; and `Ref.tag`, the tag of a
-class value, which `ExposeRef` makes the tag of its reference. Array types with one final
+(`heapApiElemTy`), the tag the relation gives a new array of `e`; and `Composite.tag`, the tag
+of a class value (`Sem.tagOfT`), which `ExposeRef` renames `Ref.tag`. Array types with one final
 element type share one tag constant. -/
 def heapApiVocab (p : UnorderedProgram) (arrays : List LMonoTy) : Vocab :=
   ⟨"Tag", fun c => match (arrays.find? (arrayTag · == c)).bind arrayElem? with
     | some e => Sem.arrayTagName (heapApiElemTy p e)
-    | none => s!"{c}$Tag", "Ref.tag"⟩
+    | none => s!"{c}$Tag", "Composite.tag"⟩
 
 /-- A typed operator of the internal vocabulary. -/
 def typedOp (name : String) (ty : LMonoTy) : Expr :=
@@ -106,18 +106,93 @@ def tagOf (c : TypeName) (v : Vocab := internal) : Expr := mkOpAt (v.tagName c) 
 def compositeTagOf (e : Expr) (v : Vocab := internal) : Expr :=
   mkCallAt v.compositeTagName (.arrow (tcon compositeTy) (tcon v.tagTy)) [e]
 
+/-- For each class `t`, the composites of `p` that are subtypes of `t`
+(`UnorderedProgram.isSubtype`), in the reverse order of `p.composites`: the supertypes of each
+composite are found once (`reachBy` over `parentsMap`), so the map takes the time of its size. -/
+def subclassesRev (p : UnorderedProgram) : Std.HashMap TypeName (List TypeName) :=
+  let pm := p.parentsMap
+  p.composites.foldl (fun m c =>
+    let sups : Std.HashSet TypeName :=
+      Std.HashSet.ofList (reachBy pm (p.composites.length + 1) [c.name])
+    sups.fold (fun m t => m.insert t (c.name :: m.getD t [])) m) {}
+
+/-- One step of `subclassesRev`: the fold over the supertypes `s` of `x` puts `x` first in the
+list of each of them and leaves the other lists as they are. -/
+theorem fold_prepend_getD (s : Std.HashSet TypeName) (x c : TypeName)
+    (m : Std.HashMap TypeName (List TypeName)) :
+    (s.fold (fun m t => m.insert t (x :: m.getD t [])) m).getD c [] =
+      if c ∈ s then x :: m.getD c [] else m.getD c [] := by
+  suffices h : ∀ (l : List TypeName) (m : Std.HashMap TypeName (List TypeName)), l.Pairwise (fun a b => (a == b) = false) →
+      (l.foldl (fun m t => m.insert t (x :: m.getD t [])) m).getD c [] =
+        if c ∈ l then x :: m.getD c [] else m.getD c [] by
+    rw [Std.HashSet.fold_eq_foldl_toList, h _ m s.distinct_toList]
+    simp only [Std.HashSet.mem_toList]
+  intro l
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    intro m hd
+    obtain ⟨ha, hl⟩ := List.pairwise_cons.1 hd
+    rw [List.foldl_cons, ih _ hl]
+    by_cases hc : c = a
+    · subst hc
+      have : c ∉ l := fun h => by simpa using ha c h
+      simp [this]
+    · have : (a == c) = false := by simpa using Ne.symm hc
+      by_cases hm : c ∈ l <;> simp [hc, hm, Std.HashMap.getD_insert, this]
+
+/-- `subclassesRev p` lists, for each class `c`, the composites of `p` that are subtypes of `c`
+(`UnorderedProgram.isSubtype`) in the reverse order of `p.composites`. -/
+theorem subclassesRev_getD (p : UnorderedProgram) (c : TypeName) :
+    ((subclassesRev p).getD c []).reverse =
+      (p.composites.filter (p.isSubtype ·.name c)).map (·.name) := by
+  suffices h : ∀ (cs : List CompositeDecl) (m : Std.HashMap TypeName (List TypeName)),
+      (cs.foldl (fun m d =>
+        (Std.HashSet.ofList (reachBy p.parentsMap (p.composites.length + 1) [d.name])).fold
+          (fun m t => m.insert t (d.name :: m.getD t [])) m) m).getD c [] =
+      ((cs.filter (p.isSubtype ·.name c)).map (·.name)).reverse ++ m.getD c [] by
+    simpa [subclassesRev] using congrArg List.reverse (h p.composites {})
+  intro cs
+  induction cs with
+  | nil => simp
+  | cons d cs ih =>
+    intro m
+    rw [List.foldl_cons, ih, fold_prepend_getD]
+    simp only [Std.HashSet.mem_ofList, ← isSubtypeBy_eq_reach, ← UnorderedProgram.isSubtype_eq_by]
+    by_cases h : p.isSubtype d.name c <;> simp [h]
+
+/-- The subtypes of the class `c`: the classes of `subs`, built by `subclassesRev`, in the order
+of `p.composites`, then the array types of `arrays` (`descendantsBy_subclassesRev`). -/
+def descendantsBy (p : UnorderedProgram) (arrays : List LMonoTy)
+    (subs : Std.HashMap TypeName (List TypeName)) (c : TypeName) : List TypeName :=
+  (subs.getD c []).reverse ++ (arrays.filter fun a => p.isSubtypeTy a (tcon c)).map arrayTag
+
+/-- Over `subclassesRev p`, `descendantsBy` lists the subtypes `LowerComposites.descendants`
+lists, in the same order. -/
+theorem descendantsBy_subclassesRev (p : UnorderedProgram) (arrays : List LMonoTy)
+    (c : TypeName) :
+    descendantsBy p arrays (subclassesRev p) c = LowerComposites.descendants p arrays c := by
+  simp only [descendantsBy, subclassesRev_getD, LowerComposites.descendants_eq]
+
 /-- The constraint of the class `c` on the class value `$composite`: its tag is the tag of a
-subtype of `c`. -/
-def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName)
-    (v : Vocab := internal) : Expr :=
-  LowerComposites.tagTest (compositeTagOf · v) (tagOf · v) p arrays c
+subtype of `c` (`descendantsBy`, over `subs` built by `subclassesRev`, which lists the subtypes
+`LowerComposites.descendants` lists: `descendantsBy_subclassesRev`), as
+`LowerComposites.tagTest` states it. -/
+def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy)
+    (subs : Std.HashMap TypeName (List TypeName)) (c : TypeName) (v : Vocab := internal) : Expr :=
+  let tag := compositeTagOf (mkFvar compositeBinder) v
+  let ds := descendantsBy p arrays subs c
+  match ds.map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagOf d v) : Expr)) with
+  | [] => ff
+  | e :: es => es.foldl mkOr e
 
 /-- The constrained type of the class `c` over class values:
 `{o : $Composite | $Composite.tag(o) ∈ subclasses(c)}`. -/
-def classConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (v : Vocab)
-    (c : CompositeDecl) : ConstrainedDecl :=
+def classConstraint (p : UnorderedProgram) (arrays : List LMonoTy)
+    (subs : Std.HashMap TypeName (List TypeName)) (v : Vocab) (c : CompositeDecl) :
+    ConstrainedDecl :=
   { name := c.name, base := mono (tcon compositeTy), binder := ⟨compositeBinder, ()⟩,
-    constraint := tagConstraint p arrays c.name v, free := true }
+    constraint := tagConstraint p arrays subs c.name v, free := true }
 
 /-- The tags of the array types of `arrays` that are subtypes of the array type `a`
 (`UnorderedProgram.isSubtypeTy`), `a` included: the array part of `LowerComposites.descendants`,
@@ -193,16 +268,14 @@ def tagDecls (tags : List TypeName) (v : Vocab := internal) :
     [opaqueFunc v.compositeTagName [(⟨"o", ()⟩, tcon compositeTy)] (tcon v.tagTy)
       (distinctTags tags v)])
 
-/-- The internal name of `$Ref.ofComposite : $Composite → Ref`, the reference of a class
-value, which `ExposeRef` erases. -/
+/-- The internal name `$Ref.ofComposite`, reserved on every route (`isInternalName`). -/
 def refOfCompositeName : String := "$Ref.ofComposite"
-/-- The internal name of `$Ref.composite : Ref → $Composite`, the inverse of
-`$Ref.ofComposite`. -/
+/-- The internal name `$Ref.composite`, reserved with every name it prefixes
+(`isInternalName`). -/
 def refCompositeName : String := "$Ref.composite"
 
-/-- The internal name of `$Ref.value : Ref → $Composite`, `$Ref.composite` with the precondition
-that the reference is not `Ref.null`, the unwrap of Laurel's safe destructor
-`NullableRef..value`. -/
+/-- The internal name of `$Ref.value : Ref → Ref`, the identity with the precondition that the
+reference is not `Ref.null`, the unwrap of Laurel's safe destructor `NullableRef..value`. -/
 def refValueName : String := "$Ref.value"
 
 /-- Core's sort of references, `Ref`. -/
@@ -211,55 +284,49 @@ def apiRefTy : LMonoTy := tcon "Ref"
 /-- Core's null reference, `Ref.null`. -/
 def apiNull : Expr := typedOp "Ref.null" apiRefTy
 
-/-- `$Ref.ofComposite(e)`. -/
-def refOfCompositeOf (e : Expr) : Expr :=
-  typedCall refOfCompositeName (.arrow (tcon compositeTy) apiRefTy) [e]
-
-/-- `$Ref.composite(e)`. -/
-def refCompositeOf (e : Expr) : Expr :=
-  typedCall refCompositeName (.arrow apiRefTy (tcon compositeTy)) [e]
-
-/-- The axioms of `$Ref.ofComposite` and `$Ref.composite`:
-`forall o : $Composite :: !($Ref.ofComposite(o) == Ref.null)`,
-`forall o : $Composite :: $Ref.composite($Ref.ofComposite(o)) == o`, and
-`forall r : Ref :: !(r == Ref.null) ==> $Ref.ofComposite($Ref.composite(r)) == r`:
-`$Ref.ofComposite` is injective and its images are exactly the references that are not
-`Ref.null`. -/
-def compositeAxioms : List Expr :=
-  let m := Core.coreLoc
-  let notE (e : Expr) : Expr := mkApp (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr [e]
-  let o : Expr := .bvar m 0
-  [.quant m .all "o" (some (tcon compositeTy)) (LExpr.noTrigger m)
-     (notE (.eq m (refOfCompositeOf o) apiNull)),
-   .quant m .all "o" (some (tcon compositeTy)) (LExpr.noTrigger m)
-     (.eq m (refCompositeOf (refOfCompositeOf o)) o),
-   .quant m .all "r" (some apiRefTy) (LExpr.noTrigger m)
-     (mkApp (Lambda.boolImpliesFunc (T := Core.CoreLParams)).opExpr
-       [notE (.eq m o apiNull), .eq m (refOfCompositeOf (refCompositeOf o)) o])]
-
 /-- `$Ref.value(e)`. -/
 def refValueOf (e : Expr) : Expr :=
   typedCall refValueName (.arrow apiRefTy (tcon compositeTy)) [e]
 
+/-- `$Ref.composite(e)`, the unsafe unwrap of Laurel's `NullableRef..value!`. -/
+def refCompositeOf (e : Expr) : Expr :=
+  typedCall refCompositeName (.arrow apiRefTy (tcon compositeTy)) [e]
+
+/-- The name of the value of the unsafe unwrap `$Ref.composite` at `Ref.null`. -/
+def compositeNullName : String := s!"{refCompositeName}$null"
+
+/-- The unsafe unwrap once `$Composite` and `NullableRef` are `Ref`: a constant
+`$Ref.composite$null` with the axiom that it is not `Ref.null`, and `$Ref.composite(r)` defined as
+`if r == Ref.null then $Ref.composite$null else r`. Its value is `r` when `r` is not `Ref.null`,
+and otherwise a reference that is not `Ref.null` and that nothing else constrains. The unwrap of
+`Null` must not be `Ref.null`: in the relation `value!(Null())` is an unknown object, and
+`Ref.null` would decide its identity and its type tests, so that assertions on it that fail in the
+source would pass. -/
+def compositeDecls : List (LFunc Core.CoreLParams) :=
+  let m := Core.coreLoc
+  let c : Expr := typedOp compositeNullName apiRefTy
+  let x : Expr := .fvar m ⟨"r", ()⟩ (some apiRefTy)
+  [opaqueFunc compositeNullName [] apiRefTy [Sem.notT (.eq m c apiNull)],
+   LFunc.mk ⟨refCompositeName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
+     (body := some (.ite m (.eq m x apiNull) c x))]
+
 /-- `$Ref.value(r) := $Ref.composite(r)`, with the precondition `!(r == Ref.null)`, whose call a
-verifier checks. -/
+verifier checks: the safe destructor of a nullable reference once `$Composite` and `NullableRef`
+are `Ref`. -/
 def refValueFunc : LFunc Core.CoreLParams :=
   let r : Expr := .fvar Core.coreLoc ⟨"r", ()⟩ (some apiRefTy)
   let notNull : Expr := mkApp (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr
     [.eq Core.coreLoc r apiNull]
-  LFunc.mk ⟨refValueName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := tcon compositeTy)
-    (body := some (refCompositeOf r)) (preconditions := [⟨notNull, default⟩])
+  LFunc.mk ⟨refValueName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
+    (body := some (typedCall refCompositeName (.arrow apiRefTy apiRefTy) [r]))
+    (preconditions := [⟨notNull, default⟩])
 
-/-- The declarations of the reference vocabulary, which the route over the heap API declares
-after `run` (`lowerNullable`): Core's sort of references `Ref` and its `Ref.null`, and the
-internal `$Ref.ofComposite` and `$Ref.composite` with their axioms (`compositeAxioms`), and
-`$Ref.value` (`refValueFunc`). -/
+/-- The declarations of the reference vocabulary, which the back end of the route over the heap
+API declares (`lowerNullable`): Core's sort of references `Ref` and its `Ref.null`, the unsafe
+unwrap `$Ref.composite` (`compositeDecls`) and `$Ref.value` (`refValueFunc`). -/
 def refDecls : List TypeConstructor × List (LFunc Core.CoreLParams) :=
   ([{ name := "Ref", params := [] }],
-   [opaqueFunc "Ref.null" [] apiRefTy,
-    opaqueFunc refOfCompositeName [(⟨"o", ()⟩, tcon compositeTy)] apiRefTy,
-    opaqueFunc refCompositeName [(⟨"r", ()⟩, apiRefTy)] (tcon compositeTy) compositeAxioms,
-    refValueFunc])
+    opaqueFunc "Ref.null" [] apiRefTy :: compositeDecls ++ [refValueFunc])
 
 /-- A name of the internal vocabulary: `$Tag`, `$Composite`, `$Composite.tag`, a tag constant
 `$Tag.C`, `$Ref`, `$Null`, or one of `$Ref.ofComposite`, `$Ref.composite`, `$Ref.composite$null`,
@@ -312,7 +379,7 @@ def run (p : UnorderedProgram) (heapApi : Bool := false) : Except String Unorder
   let v := if heapApi then heapApiVocab q arrays else internal
   let (types, funcs) := tagDecls (p.composites.map (·.name) ++ arrays.map arrayTag) v
   pure { q with
-    constrained := p.composites.map (classConstraint p arrays v) ++
+    constrained := p.composites.map (classConstraint p arrays (subclassesRev p) v) ++
       arrays.map (arrayConstraint p arrays v) ++ q.constrained
     opaqueTypes := types ++ q.opaqueTypes
     functions := funcs ++ q.functions }
@@ -322,14 +389,16 @@ def pass : Pass := Pass.onUnordered "LowerCompositesRef" run
 /-- `run` with the names of Core's heap API, on the route over it. -/
 def heapApiPass : Pass := Pass.onUnordered "LowerCompositesRef" (run · true)
 
-/-- On the route over the heap API, after `run`: the reference vocabulary `refDecls` is declared,
-and `NullableRef<C>` at a class `C` becomes `Ref`. `Null()` becomes `Ref.null`, `NonNull(o)`
-becomes `$Ref.ofComposite(o)`, `isNonNull(n)` becomes `!(n == Ref.null)`, `isNull(n)` becomes
-`n == Ref.null`, `value!(n)` becomes `$Ref.composite(n)`, and `value(n)` becomes `$Ref.value(n)`,
-which keeps its precondition that `n` is not `Ref.null` (`refValueFunc`). The constrained type of
-an array type whose element type changes moves with it (`moveArrayVocab`). -/
+/-- On the route over the heap API, after `HeapExplicit`: the reference vocabulary `refDecls` is
+declared, and `NullableRef<C>` at a class `C` becomes `Ref`. `Null()` becomes `Ref.null`,
+`NonNull(o)` becomes `o`, a value of `$Composite`, which `ExposeRef` then makes `Ref`,
+`value!(n)` becomes `$Ref.composite(n)`, not `n`, so that the unwrap of `Null` is an unknown
+reference that is not `Ref.null` (`compositeDecls`), `isNonNull(n)` becomes `!(n == Ref.null)`, `isNull(n)` becomes `n == Ref.null`, and
+`value(n)` becomes `$Ref.value(n)`, which keeps its precondition that `n` is not `Ref.null`
+(`refValueFunc`). The constrained type of an array type whose element type changes moves with it
+(`moveArrayVocab`). -/
 def lowerNullable (p : UnorderedProgram) : UnorderedProgram :=
-  let q := CollapseNullable.run p apiRefTy apiNull refOfCompositeOf refCompositeOf refValueOf
+  let q := CollapseNullable.run p apiRefTy apiNull id refCompositeOf refValueOf
   let q := moveArrayVocab (arrayTypes p) (CollapseNullable.collapseTy p apiRefTy) q
   { q with
     opaqueTypes := refDecls.1 ++ q.opaqueTypes

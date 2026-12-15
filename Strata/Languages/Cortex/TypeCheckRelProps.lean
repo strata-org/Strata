@@ -725,6 +725,28 @@ theorem heapClosed_eq : HeapClosed Γ' = HeapClosed Γ := by
   funext f h
   simp only [HeapClosed, hc.fieldMonoTy_eq, hc.elemTys_eq, hc.findField_eq]
 
+/-- Related programs check the constraints of values alike. -/
+theorem checkedConstraint_eq : CheckedConstraint Γ' = CheckedConstraint Γ := by
+  funext f t w
+  have hr := pred_rel hc.cons (ExprRel.refl Γ (mkFvar "$w")) (mangle t) true
+  simp only [CheckedConstraint, hc.eraseExpr_eq]
+  rcases hr.cases with ⟨h1, h2⟩ | ⟨p, p', h1, h2, hp⟩
+  · simp [h1, h2]
+  · simp only [h1, h2, Option.some.injEq, forall_eq']
+    unfold apiHolds apiEval; rw [hp.eval]
+
+/-- Related programs constrain the fields of objects alike. -/
+theorem objConstrained_eq : ObjConstrained Γ' = ObjConstrained Γ := by
+  funext f h o
+  simp only [ObjConstrained, hc.composites_eq, hc.findField_eq, hc.isSubtypeTy_eq,
+    hc.fieldMonoTy_eq, hc.checkedConstraint_eq]
+
+/-- Related programs bound the heaps of abstract calls alike. -/
+theorem cortexGrows_eq : CortexGrows Γ' = CortexGrows Γ := by
+  funext f h h'
+  simp only [CortexGrows, HeapConstrained, hc.wellTagged_eq, hc.heapClosed_eq,
+    hc.objConstrained_eq]
+
 /-- Related programs have the same names of the heap API. -/
 theorem heapApiNames_eq : heapApiNames Γ' = heapApiNames Γ := by
   simp only [heapApiNames, hc.programFields_eq, hc.arrayTys_eq]
@@ -888,6 +910,29 @@ theorem checkedBaseCmd_rel {c c' : Cmd Core.Expression} (h : BaseRel Γ c c')
     all_goals exact .cons h0 (hc.checkVar_rel _ _ _ _)
   all_goals exact .cons h0 .nil
 
+/-- **Related `new`s write the same fields.** -/
+theorem listedFields_rel {inits inits' : List (FieldRef × Expr)}
+    (hi : List.Rel₂ (fun a b => b.1 = a.1 ∧ ExprRel Γ a.2 b.2) inits inits') (ty : TypeName) :
+    listedFields Γ' ty inits' = listedFields Γ ty inits := by
+  simp only [listedFields, hc.newFields_eq]
+  congr 1; funext rd
+  rcases (lookup_optRel (k := rd.1) hi).cases with ⟨h1, h2⟩ | ⟨_, _, h1, h2, -⟩ <;> simp [h1, h2]
+
+/-- **Related `new`s check the same constraints.** -/
+theorem newChecks_rel {inits inits' : List (FieldRef × Expr)}
+    (hi : List.Rel₂ (fun a b => b.1 = a.1 ∧ ExprRel Γ a.2 b.2) inits inits') (ty : TypeName)
+    (md : MD) : List.Rel₂ (BaseRel Γ) (newChecks Γ ty inits md) (newChecks Γ' ty inits' md) := by
+  unfold newChecks
+  rw [hc.listedFields_rel hi]
+  induction listedFields Γ ty inits with
+  | nil => exact .nil
+  | cons rd l ih =>
+    obtain ⟨r, d⟩ := rd
+    refine List.Rel₂.append ?_ ih
+    rcases (lookup_optRel (k := r) hi).cases with ⟨h1, h2⟩ | ⟨_, _, h1, h2, hee⟩
+    · simp only [h1, h2]; exact .nil
+    · simp only [h1, h2]; exact hc.checkOf_rel hee _ _ _
+
 /-- **The checked forms of related commands are related.** -/
 theorem checkedCmd_rel {c c' : IRCmd} (h : CmdRel Γ c c') (vars : List (String × String)) :
     List.Rel₂ (CmdRel Γ) (checkedCmd Γ vars c) (checkedCmd Γ' vars c') := by
@@ -947,6 +992,16 @@ theorem checkedCmd_rel {c c' : IRCmd} (h : CmdRel Γ c c') (vars : List (String 
   case instanceOfComponent.instanceOfComponent =>
     obtain ⟨rfl, rfl, -⟩ := h
     exact .cons h0 (hv _ _ _)
+  case new.new =>
+    obtain ⟨rfl, rfl, rfl, hi⟩ := h
+    exact (BaseRel.map_cmd (hc.newChecks_rel hi _ _)).append (.cons h0 .nil)
+  case writeField.writeField _ _ _ _ _ f _ _ =>
+    obtain ⟨rfl, rfl, -, hv'⟩ := h
+    simp only [checkedCmd]
+    rw [hc.findField_eq]
+    cases Γ.findField? f with
+    | none => exact .cons h0 .nil
+    | some d => exact (BaseRel.map_cmd (hc.checkOf_rel hv' _ _ _)).append (.cons h0 .nil)
   all_goals exact .cons h0 .nil
 
 /-- **The commands run for related blocks of related frames are related.** -/
@@ -1115,14 +1170,6 @@ theorem findConstrained_rel (o : Option String) :
   cases o with
   | none => trivial
   | some n => exact find?_optRel (fun a b h => by rw [h.same.1]) hc.cons
-
-/-- **Related `new`s write the same fields.** -/
-theorem listedFields_rel {inits inits' : List (FieldRef × Expr)}
-    (hi : List.Rel₂ (fun a b => b.1 = a.1 ∧ ExprRel Γ a.2 b.2) inits inits') (ty : TypeName) :
-    listedFields Γ' ty inits' = listedFields Γ ty inits := by
-  simp only [listedFields, hc.newFields_eq]
-  congr 1; funext rd
-  rcases (lookup_optRel (k := rd.1) hi).cases with ⟨h1, h2⟩ | ⟨_, _, h1, h2, -⟩ <;> simp [h1, h2]
 
 /-- **The writes of a `new` are those of the related `new`.** -/
 theorem newWrites_rel {inits inits' : List (FieldRef × Expr)}
