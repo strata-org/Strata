@@ -390,6 +390,20 @@ private theorem annotateFvars_liftBVars (A : Identifier T.IDMeta → Option LMon
     (LExpr.liftBVars n e c).annotateFvars A = LExpr.liftBVars n (e.annotateFvars A) c := by
   induction e generalizing c <;> simp_all [LExpr.liftBVars] <;> split <;> simp
 
+omit [DecidableEq T.IDMeta] in
+/-- Re-annotating free variables commutes with beta-substituting for a bound variable. -/
+private theorem annotateFvars_betaReduceK (A : Identifier T.IDMeta → Option LMonoTy)
+    (v : LExprM T) (k : Nat) (b : LExprM T) :
+    (LExpr.betaReduceK k (fun _ => v) b).annotateFvars A =
+      LExpr.betaReduceK k (fun _ => v.annotateFvars A) (b.annotateFvars A) := by
+  induction b generalizing k with
+  | bvar m i =>
+    simp only [LExpr.annotateFvars_bvar, LExpr.betaReduceK_bvar]
+    split
+    · simp_all [annotateFvars_liftBVars]
+    · split <;> simp
+  | _ => simp_all
+
 /-- Looking up a key in a map with mapped values maps the value found. -/
 private theorem find?_map_snd {α β : Type} [DecidableEq α] (g : β → β) :
     ∀ (m : Map α β) (a : α),
@@ -456,8 +470,8 @@ theorem Step.annotateFvars [Inhabited T.IDMeta] {F : @Factory T}
   | expand_fvar _ _ h => exact nomatch h
   | beta e1 e2 eres heq =>
     subst heq
-    simp only [LExpr.subst, LExpr.annotateFvars_substK, LExpr.annotateFvars_app,
-      LExpr.annotateFvars_abs]
+    simp only [LExpr.betaReduce, LExpr.betaReduceWith, annotateFvars_betaReduceK,
+      LExpr.annotateFvars_app, LExpr.annotateFvars_abs]
     exact .beta _ _ _ rfl
   | reduce_2 _ _ _ _ ih =>
     simp only [LExpr.annotateFvars_app]; exact .reduce_2 _ _ _ (ih hOps.2)

@@ -175,6 +175,10 @@ theorem step_itemsOK {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     exact hEnv x e henv i hi
   | beta e1 v2 eres heq =>
     subst heq
+    obtain ⟨_, h_abs, h_arg⟩ := HasTypeA.app_inv h₁
+    obtain ⟨_, _, -, -, h_body⟩ := HasTypeA.abs_inv_opt h_abs
+    rw [LExpr.betaReduce_eq_subst_of_lc (by simpa using HasTypeA_lcAt h_body)
+      (HasTypeA_nil_lcAt h_arg)]
     intro i hi
     rcases items_substK 0 _ e1 i hi with h | ⟨_, h⟩
     · exact hI i (by simp only [items, List.mem_append]; exact .inl (.inr h))

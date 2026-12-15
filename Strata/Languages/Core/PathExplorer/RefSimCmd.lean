@@ -199,7 +199,7 @@ private theorem step_annGround {F : Lambda.Factory CoreLParams} {σ : RStore Exp
   intro e e' h
   induction h with
   | expand_fvar x u hx => intro _ _; exact LExpr.AnnGround.replaceMetadata1 (hσ x u hx)
-  | beta e1 e2 eres heq => intro h _; subst heq; exact LExpr.AnnGround.substK h.2 h.1.2
+  | beta e1 e2 eres heq => intro h _; subst heq; exact LExpr.AnnGround.betaReduceK h.2 h.1.2
   | reduce_2 _ _ _ _ ih => intro h ho; exact ⟨h.1, ih h.2 ho.2⟩
   | reduce_1 _ _ _ _ ih => intro h ho; exact ⟨ih h.1 ho.1, h.2⟩
   | ite_reduce_then => intro h _; exact h.2.1

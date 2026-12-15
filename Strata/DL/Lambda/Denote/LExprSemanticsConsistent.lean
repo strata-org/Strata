@@ -526,9 +526,11 @@ theorem Step.denote_preservedAt
     cases htyabs with
     | abs =>
       rename_i h_body
-      rw [denote_app .nil (.abs h_body) htyv2,
-          denote_abs .nil h_body]
-      exact (subst_denote tcInterp opInterp fvarVal vt h_body htyv2 h₂
+      have hb := LExpr.betaReduce_eq_subst_of_lc (by simpa using HasTypeA_lcAt h_body)
+        (HasTypeA_nil_lcAt htyv2)
+      rw [denote_app .nil (.abs h_body) htyv2, denote_abs .nil h_body,
+        denote_congr_expr tcInterp opInterp fvarVal vt hb h₂ (hb ▸ h₂)]
+      exact (subst_denote tcInterp opInterp fvarVal vt h_body htyv2 (hb ▸ h₂)
               (HasTypeA_nil_lcAt htyv2)).symm
   | reduce_2 v1 e2 e2' hstep' ih =>
     cases h₁ with
@@ -904,6 +906,8 @@ theorem Step.type_preservedWith
     have ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h₁
     cases h_fn with
     | abs h_body =>
+      rw [LExpr.betaReduce_eq_subst_of_lc (by simpa using HasTypeA_lcAt h_body)
+        (HasTypeA_nil_lcAt h_arg)]
       have h_tc := substK_typeCheck (e := e1) (Δ₁ := []) (fun _ => h_arg)
       simp only [List.length_nil, List.nil_append] at h_tc
       rw [LExpr.HasTypeA_iff_typeCheck] at h_body ⊢
@@ -1177,8 +1181,8 @@ theorem Step.OpsConsistent_preservedWith
   | expand_fvar x e henv => exact OpsConsistent_replaceMetadata1 _ (hEnvOps x e henv)
   | beta e1 v2 eres heq =>
     subst heq
-    simp only [LExpr.subst]
-    exact OpsConsistent_substK hOps.1 (fun _ => hOps.2)
+    simp only [LExpr.betaReduce, LExpr.betaReduceWith]
+    exact OpsConsistent_betaReduceK hOps.1 (fun _ => hOps.2)
   | reduce_1 e1 e1' e2 hstep ih =>
     exact ⟨ih hOps.1, hOps.2⟩
   | reduce_2 e1 e2 e2' hstep ih =>
@@ -1281,8 +1285,8 @@ theorem Step.fvars_annotated_preservedOn
   | expand_fvar x e henv => exact fvars_annotated_by_replaceMetadata1 _ (hEnvAnnot x e henv)
   | beta e1 v2 eres heq =>
     subst heq
-    simp only [LExpr.subst]
-    exact fvars_annotated_by_substK hAnnot.1 (fun _ => hAnnot.2)
+    simp only [LExpr.betaReduce, LExpr.betaReduceWith]
+    exact fvars_annotated_by_betaReduceK hAnnot.1 (fun _ => hAnnot.2)
   | reduce_1 e1 e1' e2 hstep ih => exact ⟨ih hAnnot.1, hAnnot.2⟩
   | reduce_2 e1 e2 e2' hstep ih => exact ⟨hAnnot.1, ih hAnnot.2⟩
   | ite_reduce_then ethen eelse => exact hAnnot.2.1

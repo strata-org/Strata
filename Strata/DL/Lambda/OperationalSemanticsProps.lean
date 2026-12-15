@@ -51,7 +51,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem LExpr.mkHave_beta (F : @Factory Tbase) (rf : Env Tbase)
     (m : Tbase.Metadata) (name : String) (ty : Option LMonoTy)
     (value body : LExprM Tbase) :
-    Step F rf (LExpr.mkHave m name ty value body) (LExpr.subst (fun _ => value) body) := by
+    Step F rf (LExpr.mkHave m name ty value body) (LExpr.betaReduce value body) := by
   unfold LExpr.mkHave
   exact Step.beta body value _ rfl
 
@@ -178,36 +178,33 @@ private theorem EMEquiv.of_eraseMetadata_eq
 
 ---------------------------------------------------------------------
 
--- Public theorem: more general version of substK_eraseMetadata_congr with different
--- substitution functions (uses EMEquiv for structural induction).
-omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
-theorem substK_eraseMetadata_congr₂
+omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta]
+  [Inhabited Tbase.IDMeta] in
+/-- `betaReduceK` respects `eraseMetadata` equality of the body and of the replacements. -/
+theorem betaReduceK_eraseMetadata_congr₂
     (e₁ : LExprM Tbase) (e₂ : LExprM Tbase) (k : Nat)
     (s₁ s₂ : Tbase.Metadata → LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
     (h_s : ∀ m₁ m₂, (s₁ m₁).eraseMetadata = (s₂ m₂).eraseMetadata) :
-    (LExpr.substK k s₁ e₁).eraseMetadata = (LExpr.substK k s₂ e₂).eraseMetadata := by
-  have hv := EMEquiv.of_eraseMetadata_eq _ _ h_eM
+    (LExpr.betaReduceK k s₁ e₁).eraseMetadata = (LExpr.betaReduceK k s₂ e₂).eraseMetadata := by
   suffices h : ∀ (e₁ e₂ : LExprM Tbase) (k : Nat),
-      EMEquiv e₁ e₂ →
-      EMEquiv
-        (LExpr.substK k s₁ e₁) (LExpr.substK k s₂ e₂) by
-    exact (h e₁ e₂ k hv).eraseMetadata_eq
+      EMEquiv e₁ e₂ → EMEquiv (LExpr.betaReduceK k s₁ e₁) (LExpr.betaReduceK k s₂ e₂) from
+    (h e₁ e₂ k (EMEquiv.of_eraseMetadata_eq _ _ h_eM)).eraseMetadata_eq
   intro e₁ e₂ k hv
   induction hv generalizing k with
-  | const => simp only [LExpr.substK]; exact .const
-  | op => simp only [LExpr.substK]; exact .op
+  | const => simp only [LExpr.betaReduceK]; exact .const
+  | op => simp only [LExpr.betaReduceK]; exact .op
   | bvar =>
-    simp only [LExpr.substK]
+    simp only [LExpr.betaReduceK]
     split
-    · exact EMEquiv.of_eraseMetadata_eq _ _ (h_s _ _)
-    · exact .bvar
-  | read => simp only [LExpr.substK, LocShape.mapChildren_identifier]; exact .read
-  | abs _ ih => simp only [LExpr.substK]; exact .abs (ih (k+1))
-  | quant _ _ ihtr ihb => simp only [LExpr.substK]; exact .quant (ihtr (k+1)) (ihb (k+1))
-  | app _ _ ihf iha => simp only [LExpr.substK]; exact .app (ihf k) (iha k)
-  | ite _ _ _ ihc iht ihf => simp only [LExpr.substK]; exact .ite (ihc k) (iht k) (ihf k)
-  | eq _ _ ihl ihr => simp only [LExpr.substK]; exact .eq (ihl k) (ihr k)
+    · exact EMEquiv.of_eraseMetadata_eq _ _ (LExpr.liftBVars_eraseMetadata_congr _ _ _ _ (h_s _ _))
+    · split <;> exact .bvar
+  | read => simp only [LExpr.betaReduceK, LocShape.mapChildren_identifier]; exact .read
+  | abs _ ih => simp only [LExpr.betaReduceK]; exact .abs (ih (k+1))
+  | quant _ _ ihtr ihb => simp only [LExpr.betaReduceK]; exact .quant (ihtr (k+1)) (ihb (k+1))
+  | app _ _ ihf iha => simp only [LExpr.betaReduceK]; exact .app (ihf k) (iha k)
+  | ite _ _ _ ihc iht ihf => simp only [LExpr.betaReduceK]; exact .ite (ihc k) (iht k) (ihf k)
+  | eq _ _ ihl ihr => simp only [LExpr.betaReduceK]; exact .eq (ihl k) (ihr k)
 
 ---------------------------------------------------------------------
 
@@ -2097,11 +2094,11 @@ private theorem evalApp_eraseMetadata_congr
   cases hv with
   | abs hv_body =>
     dsimp only
-    generalize hs₁ : (LExpr.subst (T := Tbase.mono) (L := Identifier Tbase.IDMeta) (I := Tbase.IDMeta) _ _) = s₁
-    generalize hs₂ : (LExpr.subst (T := Tbase.mono) (L := Identifier Tbase.IDMeta) (I := Tbase.IDMeta) _ _) = s₂
+    generalize hs₁ : (LExpr.betaReduceWith _ _) = s₁
+    generalize hs₂ : (LExpr.betaReduceWith _ _) = s₂
     have h_subst_eM : s₁.eraseMetadata = s₂.eraseMetadata := by
       subst hs₁; subst hs₂
-      apply substK_eraseMetadata_congr₂ _ _ 0 _ _ hv_body.eraseMetadata_eq
+      apply betaReduceK_eraseMetadata_congr₂ _ _ 0 _ _ hv_body.eraseMetadata_eq
       intro m₁ m₂
       have h_rp1 : ∀ m' (e' : LExprM Tbase),
           (LExpr.replaceMetadata1 m' e').eraseMetadata = e'.eraseMetadata :=
@@ -2289,30 +2286,6 @@ private theorem of_freeVars_nil {e : LExprM T} (h : LExpr.freeVars e = []) : e.N
       fun x ty hx => h x ty (.inr hx)⟩,
     fun ⟨h₁, h₂, h₃⟩ x ty hx => hx.elim (fun hx => hx.elim (h₁ x ty) (h₂ x ty)) (h₃ x ty)⟩
 
-/-- Substituting for a bound variable an expression whose free variables satisfy `S` keeps them in
-    `S`. -/
-theorem substK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).NamesIn S) :
-    ∀ {k : Nat} {e : LExprM T}, e.NamesIn S → (LExpr.substK k s e).NamesIn S := by
-  intro k e
-  induction e generalizing k with
-  | bvar m i =>
-    intro _
-    simp only [LExpr.substK]
-    split
-    · exact hs m
-    · exact bvar
-  | const | op => intro he; simpa only [LExpr.substK] using he
-  | read => intro he; simpa only [LExpr.substK, LocShape.mapChildren_identifier] using he
-  | abs _ _ _ _ ih => simp only [LExpr.substK, abs]; exact ih
-  | quant _ _ _ _ _ _ ihtr ihb =>
-    simp only [LExpr.substK, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
-  | app _ _ _ ihf iha =>
-    simp only [LExpr.substK, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
-  | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.substK, ite]; exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
-  | eq _ _ _ iha ihb =>
-    simp only [LExpr.substK, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
-
 /-- A predicate that the free variables satisfy can be weakened. -/
 theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExprM T}
     (he : e.NamesIn S) : e.NamesIn S' := fun x ty hx => h x (he x ty hx)
@@ -2335,6 +2308,14 @@ theorem liftBVars {n : Nat} : ∀ {e : LExprM T} {c : Nat},
     exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
   | eq _ _ _ iha ihb =>
     intro c; simp only [LExpr.liftBVars, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
+
+/-- Beta-substituting for a bound variable an expression whose free variables satisfy `S` keeps
+    the free variables in `S`. -/
+theorem betaReduceK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).NamesIn S) :
+    ∀ {k : Nat} {e : LExprM T}, e.NamesIn S → (LExpr.betaReduceK k s e).NamesIn S :=
+  fun {k _} he x ty hx =>
+    LExpr.collectsLeaves_freeVars.betaReduceK_forall (p := fun xt => S xt.1)
+      (fun m xt h => hs m xt.1 xt.2 h) (fun xt h => he xt.1 xt.2 h) k (x, ty) hx
 
 /-- Rewriting type annotations keeps the free variables. -/
 theorem replaceUserProvidedType {f : LMonoTy → LMonoTy} : ∀ {e : LExprM T},
@@ -2547,7 +2528,7 @@ theorem Step.namesIn [DecidableEq T.Metadata] [DecidableEq T.IDMeta] [Inhabited 
   | beta e1 e2 eres h =>
     subst h
     simp only [LExpr.NamesIn.app, LExpr.NamesIn.abs] at he
-    exact LExpr.NamesIn.substK (fun _ => he.2) he.1
+    exact LExpr.NamesIn.betaReduceK (fun _ => he.2) he.1
   | reduce_2 _ _ _ _ ih =>
     simp only [LExpr.NamesIn.app] at he ⊢; exact ⟨he.1, ih he.2⟩
   | reduce_1 _ _ _ _ ih =>
@@ -2676,30 +2657,6 @@ variable {S : T.Identifier → Prop}
 theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExprM T}
     (he : e.OpsIn S) : e.OpsIn S' := fun o ho => h o (he o ho)
 
-/-- Substituting for a bound variable an expression whose operators satisfy `S` keeps them in
-    `S`. -/
-theorem substK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).OpsIn S) :
-    ∀ {k : Nat} {e : LExprM T}, e.OpsIn S → (LExpr.substK k s e).OpsIn S := by
-  intro k e
-  induction e generalizing k with
-  | bvar m i =>
-    intro _
-    simp only [LExpr.substK]
-    split
-    · exact hs m
-    · exact bvar
-  | const | op => intro he; simpa only [LExpr.substK] using he
-  | read => intro he; simpa only [LExpr.substK, LocShape.mapChildren_identifier] using he
-  | abs _ _ _ _ ih => simp only [LExpr.substK, abs]; exact ih
-  | quant _ _ _ _ _ _ ihtr ihb =>
-    simp only [LExpr.substK, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
-  | app _ _ _ ihf iha =>
-    simp only [LExpr.substK, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
-  | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.substK, ite]; exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
-  | eq _ _ _ iha ihb =>
-    simp only [LExpr.substK, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
-
 /-- Shifting bound variables keeps the operators. -/
 theorem liftBVars {n : Nat} : ∀ {e : LExprM T} {c : Nat},
     e.OpsIn S → (LExpr.liftBVars n e c).OpsIn S := by
@@ -2718,6 +2675,12 @@ theorem liftBVars {n : Nat} : ∀ {e : LExprM T} {c : Nat},
     exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
   | eq _ _ _ iha ihb =>
     intro c; simp only [LExpr.liftBVars, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
+
+/-- Beta-substituting for a bound variable an expression whose operators satisfy `S` keeps the
+    operators in `S`. -/
+theorem betaReduceK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).OpsIn S) :
+    ∀ {k : Nat} {e : LExprM T}, e.OpsIn S → (LExpr.betaReduceK k s e).OpsIn S :=
+  fun {k _} he => LExpr.collectsLeaves_getOps.betaReduceK_forall hs he k
 
 /-- Instantiating type variables keeps the operators. -/
 theorem applyTypeSubst {S' : Subst} {e : LExprM T} (he : e.OpsIn S) :
@@ -2803,7 +2766,7 @@ theorem Step.opsIn [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {F : @Factory T}
   | beta e1 e2 eres h =>
     subst h
     simp only [LExpr.OpsIn.app, LExpr.OpsIn.abs] at he
-    exact LExpr.OpsIn.substK (fun _ => he.2) he.1
+    exact LExpr.OpsIn.betaReduceK (fun _ => he.2) he.1
   | reduce_2 _ _ _ _ ih =>
     simp only [LExpr.OpsIn.app] at he ⊢; exact ⟨he.1, ih he.2⟩
   | reduce_1 _ _ _ _ ih =>

@@ -584,6 +584,21 @@ theorem LExpr.AnnGround.substK {v : LExprM T} (hv : v.AnnGround) :
     exact ⟨LExpr.AnnGround.substK hv h.1, LExpr.AnnGround.substK hv h.2.1,
       LExpr.AnnGround.substK hv h.2.2⟩
 
+/-- Beta-substituting an expression with ground annotations for a bound variable keeps the
+    ground annotations. -/
+theorem LExpr.AnnGround.betaReduceK {v : LExprM T} (hv : v.AnnGround) :
+    ∀ {k : Nat} {b : LExprM T}, b.AnnGround → (LExpr.betaReduceK k (fun _ => v) b).AnnGround := by
+  intro k b
+  induction b generalizing k <;> intro h <;> simp only [LExpr.betaReduceK_abs,
+    LExpr.betaReduceK_quant, LExpr.betaReduceK_app, LExpr.betaReduceK_eq, LExpr.betaReduceK_ite]
+  case const | op | read => simpa using h
+  case bvar => simp only [LExpr.betaReduceK_bvar]; split <;> first
+    | exact LExpr.AnnGround.liftBVars hv | (split <;> trivial)
+  case abs ih => exact ⟨h.1, ih h.2⟩
+  case quant iht ihe => exact ⟨h.1, iht h.2.1, ihe h.2.2⟩
+  case app ihf iha | eq ihf iha => exact ⟨ihf h.1, iha h.2⟩
+  case ite ihc iht ihe => exact ⟨ihc h.1, iht h.2.1, ihe h.2.2⟩
+
 /-- The operators of a substitution for a bound variable are those of the body and of the
     substituted expression. -/
 theorem LExpr.mem_getOps_substK {v : LExprM T} :

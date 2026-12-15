@@ -184,7 +184,7 @@ def evalAppCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
   let subsFull := r1.isValueTrue && r2.isValueTrue
   match e1' with
   | .abs mAbs _ _ e1' =>
-    let e' := subst (fun metaReplacementVar =>
+    let e' := betaReduceWith (fun metaReplacementVar =>
       let newMeta := mergeMetadataForSubst mAbs e2'.metadata metaReplacementVar
       replaceMetadata1 newMeta e2') e1'
     if eqModuloMeta e e' then pure (e, .nonvalue, b)

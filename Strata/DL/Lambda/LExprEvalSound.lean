@@ -449,7 +449,7 @@ theorem eval_StepStar
             -- Fire beta
             have h_beta : Step F (env)
                 (.app m (.abs m2 name ty body_s1) s2)
-                (LExpr.subst (fun _ => s2) body_s1) :=
+                (LExpr.betaReduce s2 body_s1) :=
               Step.beta body_s1 s2 _ rfl
             have h_steps_to_beta := ReflTrans_Transitive _ _ _ _ h_step_app
               (ReflTrans.step _ _ _ h_beta (ReflTrans.refl _))
@@ -457,14 +457,14 @@ theorem eval_StepStar
             split
             · exact ⟨.app m e1 e2, ReflTrans.refl _, rfl⟩
             · rename_i h_not_eqmod e'_eval h_not_eqmod_bool
-              obtain ⟨e'', hstep'', hve''⟩ := ih (LExpr.subst (fun _ => s2) body_s1)
+              obtain ⟨e'', hstep'', hve''⟩ := ih (LExpr.betaReduce s2 body_s1)
               refine ⟨e'', ReflTrans_Transitive _ _ _ _ h_steps_to_beta hstep'', ?_⟩
-              have h_subst_eM : (LExpr.subst (fun _ => s2) body_s1).eraseMetadata =
-                  (LExpr.subst (fun m₂ =>
+              have h_subst_eM : (LExpr.betaReduce s2 body_s1).eraseMetadata =
+                  (LExpr.betaReduceWith (fun m₂ =>
                     LExpr.replaceMetadata1 (LExpr.mergeMetadataForSubst mAbs ((LExpr.eval fuel F env e2).fst).metadata m₂)
                       ((LExpr.eval fuel F env e2).fst)) body_e1').eraseMetadata := by
-                simp only [LExpr.subst]
-                exact substK_eraseMetadata_congr₂ body_s1 body_e1' 0 _ _
+                simp only [LExpr.betaReduce, LExpr.betaReduceWith]
+                exact betaReduceK_eraseMetadata_congr₂ body_s1 body_e1' 0 _ _
                   h_eM_body
                   (fun m₁ m₂ => by
                     have h_rp1 : ∀ (m' : Tbase.Metadata) (e' : LExprM Tbase),
@@ -473,8 +473,8 @@ theorem eval_StepStar
                     rw [h_rp1]
                     exact hv2)
               have h_eval_eM := eval_eraseMetadata_invariant F env
-                (LExpr.subst (fun _ => s2) body_s1)
-                (LExpr.subst (fun m₂ =>
+                (LExpr.betaReduce s2 body_s1)
+                (LExpr.betaReduceWith (fun m₂ =>
                     LExpr.replaceMetadata1 (LExpr.mergeMetadataForSubst mAbs ((LExpr.eval fuel F env e2).fst).metadata m₂)
                       ((LExpr.eval fuel F env e2).fst)) body_e1')
                 fuel hWF h_subst_eM

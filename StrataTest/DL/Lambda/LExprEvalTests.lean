@@ -246,6 +246,12 @@ example: stuck test7 := by
   intros e H
   contradiction
 
+-- An open redex whose body has a binder: the argument `%0` is lifted under the quantifier,
+-- so the result refers to the same variable, and the quantifier does not capture it.
+#guard (LExpr.eval 100 (LState.init : LState TestParams).config.factory
+  (fun _ => none : Env TestParams)
+  esM[((λ (∀ %1)) %0)]).fst == esM[(∀ %1)]
+
 
 /- Tests for evaluation of BuiltInFunctions. -/
 

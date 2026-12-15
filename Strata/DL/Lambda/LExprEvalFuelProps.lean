@@ -74,6 +74,17 @@ theorem getVars_liftBVars (k : Nat) (e : LExprM Tbase) (c : Nat) :
   | eq _ _ _ ih1 ih2 => simp only [LExpr.liftBVars, LExpr.LExpr.getVars]; rw [ih1 c, ih2 c]
 
 omit [DecidableEq Tbase.IDMeta] in
+/-- A free variable of a beta-substitution is one of the expression or of a substituted
+    expression. -/
+theorem getVars_betaReduceK_mem (k : Nat) (s : Tbase.Metadata → LExprM Tbase)
+    (e : LExprM Tbase) (y : Tbase.Identifier)
+    (hy : y ∈ LExpr.LExpr.getVars (LExpr.betaReduceK k s e)) :
+    y ∈ LExpr.LExpr.getVars e ∨ ∃ m, y ∈ LExpr.LExpr.getVars (s m) :=
+  (LExpr.collectsLeaves_getVars (T := Tbase.mono)).betaReduceK_forall
+    (p := fun z => z ∈ LExpr.LExpr.getVars e ∨ ∃ m, z ∈ LExpr.LExpr.getVars (s m))
+    (fun m _ h => .inr ⟨m, h⟩) (fun _ h => .inl h) k y hy
+
+omit [DecidableEq Tbase.IDMeta] in
 /-- `replaceUserProvidedType` does not change the free variables, whatever it does to operator
     annotations. -/
 theorem getVars_replaceUserProvidedType_opAnnot (e : LExprM Tbase)
@@ -510,7 +521,7 @@ private theorem evalApp_value_isValue
         subst hp
         simp only at hv
         have h_and : ∃ b0, (LExpr.eval n' F env
-            (LExpr.subst (fun metaReplacementVar =>
+            (LExpr.betaReduceWith (fun metaReplacementVar =>
               LExpr.replaceMetadata1
                 (LExpr.mergeMetadataForSubst mAbs (LExpr.eval n' F env e2).fst.metadata metaReplacementVar)
                 (LExpr.eval n' F env e2).fst) body1')).snd = .value b0 := by
@@ -887,11 +898,11 @@ private theorem evalApp_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : En
     rename_i mAbs nm ty0 body1' heq
     have key : ∀ (s : Tbase.Metadata → LExprM Tbase),
         (∀ md, LExpr.LExpr.getVars (s md) = LExpr.LExpr.getVars (LExpr.eval n' F env e2).fst) →
-        ∀ z ∈ LExpr.LExpr.getVars (LExpr.subst s body1'),
+        ∀ z ∈ LExpr.LExpr.getVars (LExpr.betaReduceWith s body1'),
           VarOrigin env (LExpr.app m e1 e2) z := by
       intro s hs z hz
-      simp only [LExpr.subst] at hz
-      rcases getVars_substK_mem 0 _ body1' z hz with hb | ⟨mv, hmv⟩
+      simp only [LExpr.betaReduceWith] at hz
+      rcases getVars_betaReduceK_mem 0 _ body1' z hz with hb | ⟨mv, hmv⟩
       · exact h1 z (by rw [heq]; simpa [LExpr.LExpr.getVars] using hb)
       · rw [hs] at hmv; exact h2 z hmv
     split at hy
@@ -1168,19 +1179,19 @@ theorem evalApp_env_congr
     split
     · rfl
     · have h_ih : LExpr.eval n' F env₁
-          (LExpr.subst (fun metaReplacementVar =>
+          (LExpr.betaReduceWith (fun metaReplacementVar =>
             LExpr.replaceMetadata1
               (LExpr.mergeMetadataForSubst mAbs (LExpr.eval n' F env₂ e2).fst.metadata metaReplacementVar)
               (LExpr.eval n' F env₂ e2).fst) body1')
           = LExpr.eval n' F env₂
-          (LExpr.subst (fun metaReplacementVar =>
+          (LExpr.betaReduceWith (fun metaReplacementVar =>
             LExpr.replaceMetadata1
               (LExpr.mergeMetadataForSubst mAbs (LExpr.eval n' F env₂ e2).fst.metadata metaReplacementVar)
               (LExpr.eval n' F env₂ e2).fst) body1') := by
         apply ih_congr
         intro x hx
-        simp only [LExpr.subst] at hx
-        rcases getVars_substK_mem 0 _ body1' x hx with hb | ⟨mv, hmv⟩
+        simp only [LExpr.betaReduceWith] at hx
+        rcases getVars_betaReduceK_mem 0 _ body1' x hx with hb | ⟨mv, hmv⟩
         · have hx1 : x ∈ LExpr.LExpr.getVars e1 := by
             apply eval_getVars_subset hIdent F env₂ hWF henv₂ n' e1 x; rw [heq]; simpa [LExpr.LExpr.getVars] using hb
           exact hag x (by simp only [LExpr.LExpr.getVars, List.mem_append]; exact Or.inl hx1)

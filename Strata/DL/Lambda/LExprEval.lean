@@ -485,7 +485,7 @@ def evalApp (n' : Nat) (F : FactoryG TBase L) (env : S) (e e1 e2 : LExpr TBase.m
   let subsFull := r1.snd.isValueTrue && r2.snd.isValueTrue
   match e1' with
   | .abs mAbs _ _ e1' =>
-    let e' := subst (fun metaReplacementVar =>
+    let e' := betaReduceWith (fun metaReplacementVar =>
       let newMeta := mergeMetadataForSubst mAbs e2'.metadata metaReplacementVar
       replaceMetadata1 newMeta e2') e1'
     if eqModuloMeta e e' then (e, .nonvalue)

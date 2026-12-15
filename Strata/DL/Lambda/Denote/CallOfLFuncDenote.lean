@@ -229,6 +229,26 @@ theorem OpsConsistent_liftBVars
     simp only [LExpr.liftBVars, OpsConsistent]
     exact ⟨ihtr h.1, ihbody h.2⟩
 
+/-- `OpsConsistent` is preserved by `betaReduceK` when the substituted expressions have it. -/
+theorem OpsConsistent_betaReduceK {F : @Factory T} {k : Nat}
+    {s : T.mono.base.Metadata → LExprM T} {e : LExprM T}
+    (h : OpsConsistent F e) (hs : ∀ m, OpsConsistent F (s m))
+    : OpsConsistent F (LExpr.betaReduceK k s e) := by
+  induction e generalizing k with
+  | const | op | read => simpa only [LExpr.betaReduceK, LocShape.mapChildren_identifier] using h
+  | bvar m i =>
+    simp only [LExpr.betaReduceK]
+    split
+    · exact OpsConsistent_liftBVars (hs m)
+    · split <;> exact h
+  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
+    simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2⟩
+  | abs _ _ _ _ ih => simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢; exact ih h
+  | ite _ _ _ _ ihc iht ihf =>
+    simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢
+    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
+
 /-- `OpsConsistent` is preserved by `substFvarsLifting`, provided all substituted
 values satisfy `OpsConsistent`. -/
 theorem OpsConsistent_substFvarsLifting
@@ -315,40 +335,6 @@ theorem OpsConsistent_callOfLFunc_args
 
 /-! ## `fvars_annotated_by` preservation -/
 
-/-- `fvars_annotated_by` is preserved by `substK` for arbitrary substitution,
-provided the substituted expressions satisfy `fvars_annotated_by`. -/
-theorem fvars_annotated_by_substK {T : LExprParams} [DecidableEq T.IDMeta]
-    {tyMap : Map T.Identifier LMonoTy} {k : Nat}
-    {s : T.mono.base.Metadata → LExprM T}
-    {e : LExprM T}
-    (h : fvars_annotated_by tyMap e)
-    (hs : ∀ m, fvars_annotated_by tyMap (s m))
-    : fvars_annotated_by tyMap (LExpr.substK k s e) := by
-  induction e generalizing k with
-  | const => simp only [LExpr.substK]; exact h
-  | op => simp only [LExpr.substK]; exact h
-  | read => simp only [LExpr.substK]; exact h
-  | bvar m i =>
-    simp only [LExpr.substK]
-    split
-    · exact hs m
-    · exact h
-  | app m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substK, fvars_annotated_by]
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | abs m name ty body ih =>
-    simp only [LExpr.substK, fvars_annotated_by]
-    exact ih h
-  | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substK, fvars_annotated_by]
-    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
-  | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substK, fvars_annotated_by]
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | quant m qk name ty tr body ihtr ihbody =>
-    simp only [LExpr.substK, fvars_annotated_by]
-    exact ⟨ihtr h.1, ihbody h.2⟩
-
 /-- `fvars_annotated_by` is preserved by `substFvars`, provided all substituted
 values satisfy `fvars_annotated_by`. -/
 theorem fvars_annotated_by_substFvars {T : LExprParams} [DecidableEq T.IDMeta]
@@ -415,6 +401,27 @@ theorem fvars_annotated_by_liftBVars {T : LExprParams} [DecidableEq T.IDMeta]
   | quant m qk name ty tr body ihtr ihbody =>
     simp only [LExpr.liftBVars, fvars_annotated_by]
     exact ⟨ihtr h.1, ihbody h.2⟩
+
+/-- `fvars_annotated_by` is preserved by `betaReduceK` when the substituted expressions have it. -/
+theorem fvars_annotated_by_betaReduceK {T : LExprParams} [DecidableEq T.IDMeta]
+    {tyMap : Map T.Identifier LMonoTy} {k : Nat}
+    {s : T.mono.base.Metadata → LExprM T} {e : LExprM T}
+    (h : fvars_annotated_by tyMap e) (hs : ∀ m, fvars_annotated_by tyMap (s m))
+    : fvars_annotated_by tyMap (LExpr.betaReduceK k s e) := by
+  induction e generalizing k with
+  | const | op | read => simpa only [LExpr.betaReduceK, LocShape.mapChildren_identifier] using h
+  | bvar m i =>
+    simp only [LExpr.betaReduceK]
+    split
+    · exact fvars_annotated_by_liftBVars (hs m)
+    · split <;> exact h
+  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
+    simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2⟩
+  | abs _ _ _ _ ih => simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢; exact ih h
+  | ite _ _ _ _ ihc iht ihf =>
+    simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢
+    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
 
 /-- `fvars_annotated_by` is preserved by `substFvarsLifting`, provided all substituted
 values satisfy `fvars_annotated_by`. -/

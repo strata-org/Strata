@@ -1712,7 +1712,7 @@ namespace LExpr
 
 /-- A function `f` collecting the leaves of an expression: bound variables contribute nothing,
     and every inner node contributes the leaves of its children, in order. -/
-private structure CollectsLeaves {T : LExprParamsT} {α : Type} (f : LExprId T → List α) : Prop where
+structure CollectsLeaves {T : LExprParamsT} {α : Type} (f : LExprId T → List α) : Prop where
   bvar : ∀ m i, f (.bvar m i) = []
   abs : ∀ m n t b, f (.abs m n t b) = f b
   quant : ∀ m qk n t tr b, f (.quant m qk n t tr b) = f tr ++ f b
@@ -1852,11 +1852,32 @@ private theorem CollectsAnnots.betaReduceRedexesFuel {T : LExprParamsT} {α : Ty
           exact List.append_subset_append (ih fn) (ih arg)
 
 /-- Substituting `a` for a bound variable collects only leaves of the body and of `a`. -/
-private theorem CollectsLeaves.betaReduceK {T : LExprParamsT} {α : Type} {f : LExprId T → List α}
+theorem CollectsLeaves.betaReduceK {T : LExprParamsT} {α : Type} {f : LExprId T → List α}
     (hf : CollectsLeaves f) (a : LExprId T) {s : T.base.Metadata → LExprId T}
     (hs : ∀ m, f (s m) ⊆ f a) :
     ∀ (e : LExprId T) (k : Nat), f (betaReduceK k s e) ⊆ f e ++ f a :=
   hf.toAnnots.betaReduceK a hs
+
+/-- Substituting for a bound variable keeps a property of every collected leaf: if every leaf of
+    the body and of every substituted expression satisfies `p`, so does every leaf of the
+    result. -/
+theorem CollectsLeaves.betaReduceK_forall {T : LExprParamsT} {α : Type} {f : LExprId T → List α}
+    (hf : CollectsLeaves f) {p : α → Prop} {s : T.base.Metadata → LExprId T}
+    (hs : ∀ m, ∀ x ∈ f (s m), p x) {e : LExprId T} (he : ∀ x ∈ f e, p x) (k : Nat) :
+    ∀ x ∈ f (LExpr.betaReduceK k s e), p x := by
+  classical
+  have hg : CollectsLeaves fun e => (f e).filter fun x => ¬ p x := by
+    constructor <;> intros <;>
+      simp only [hf.bvar, hf.abs, hf.quant, hf.app, hf.ite, hf.eq, hf.replaceMetadata1,
+        List.filter_append, List.filter_nil]
+  have hn : ∀ e', (∀ x ∈ f e', p x) → (f e').filter (fun x => ¬ p x) = [] := fun e' h =>
+    List.filter_eq_nil_iff.2 fun x hx => by simpa using h x hx
+  intro x hx
+  refine Classical.byContradiction fun hp => ?_
+  have h := hg.betaReduceK e (fun m => by rw [hn _ (hs m)]; exact List.nil_subset _) e k
+    (List.mem_filter.2 ⟨hx, decide_eq_true hp⟩)
+  rw [hn _ he] at h
+  cases h
 
 /-- Reduction at any fuel collects only leaves of its input. -/
 private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Type}
@@ -1867,7 +1888,7 @@ private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Ty
   hf.toAnnots.betaReduceRedexesFuel merge keep fuel
 
 /-- `getVars` collects leaves. -/
-private theorem collectsLeaves_getVars {T : LExprParamsT} :
+theorem collectsLeaves_getVars {T : LExprParamsT} :
     CollectsLeaves (LExpr.getVars (T := T)) :=
   ⟨fun _ _ => by simp, fun _ _ _ _ => by simp,
     fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
@@ -1876,11 +1897,17 @@ private theorem collectsLeaves_getVars {T : LExprParamsT} :
       cases e <;> simp [replaceMetadata1, LocShape.vars]⟩
 
 /-- `getOps` collects leaves. -/
-private theorem collectsLeaves_getOps {T : LExprParamsT} : CollectsLeaves (getOps (T := T)) :=
+theorem collectsLeaves_getOps {T : LExprParamsT} : CollectsLeaves (getOps (T := T)) :=
   ⟨fun _ _ => by simp, fun _ _ _ _ => by simp,
     fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
     fun _ _ _ _ => by simp, fun _ _ _ => by simp,
     fun _ e => by cases e <;> simp [replaceMetadata1]⟩
+
+/-- `freeVars` collects leaves. -/
+theorem collectsLeaves_freeVars {T : LExprParams} {G : Type} :
+    CollectsLeaves (T := ⟨T, G⟩) LExpr.freeVars :=
+  ⟨fun _ _ => by simp, fun _ _ _ _ => by simp, fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
+    fun _ _ _ _ => by simp, fun _ _ _ => by simp, fun _ e => by cases e <;> simp [replaceMetadata1]⟩
 
 /-- **Beta reduction introduces no free variable.** Every free variable of
     `betaReduceRedexes e` is one of `e`. -/

@@ -63,13 +63,16 @@ inductive Step (F:@Factory Tbase) (rf:Env Tbase)
     rf x = .some e →
     Step F rf (.read m x ty) (LExpr.replaceMetadata1 m e)
 
-/-- Beta reduction. The argument `e2` need not be a value;
+/-- Beta reduction. `LExpr.betaReduce` replaces the bound variable of the abstraction by `e2`,
+lowers the other loose bound variables of `e1` by one and lifts the loose bound variables of
+`e2` under the binders it is placed under, so the step is also correct on open terms.
+The argument `e2` need not be a value;
 this relaxation (compared to strict call-by-value) is necessary because `LExpr.eval`
 evaluates both sub-expressions before performing substitution and we want the
 semantics to be flexible enough to handle partial evaluation. -/
 | beta:
   ∀ (e1 e2 eres:LExprM Tbase),
-    eres = LExpr.subst (fun _ => e2) e1 →
+    eres = LExpr.betaReduce e2 e1 →
     Step F rf (.app m1 (.abs m2 name ty e1) e2) eres
 
 /-- Argument evaluation: reduce the argument of an application.

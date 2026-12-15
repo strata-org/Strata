@@ -246,9 +246,10 @@ private theorem evalCore_annotateFvars
     · rename_i mAbs nm ty body heq
       rw [heq] at hn1
       have hY : ∀ s : Tbase.Metadata → LExprM Tbase,
-          (∀ md, LExpr.LExpr.getVars (s md) = []) → LExpr.LExpr.getVars (LExpr.subst s body) = [] :=
+          (∀ md, LExpr.LExpr.getVars (s md) = []) →
+          LExpr.LExpr.getVars (LExpr.betaReduceWith s body) = [] :=
         fun s hs => List.eq_nil_iff_forall_not_mem.2 fun y hy => by
-          rcases getVars_substK_mem 0 s body y hy with hb | ⟨md, hmd⟩
+          rcases getVars_betaReduceK_mem 0 s body y hy with hb | ⟨md, hmd⟩
           · exact absurd hb ((show LExpr.LExpr.getVars body = [] by simpa [LExpr.LExpr.getVars] using hn1) ▸ List.not_mem_nil)
           · exact absurd hmd ((hs md) ▸ List.not_mem_nil)
       rw [hne _ _ h0' (hY _ ?_), hne _ _ h0 (hY _ ?_)]

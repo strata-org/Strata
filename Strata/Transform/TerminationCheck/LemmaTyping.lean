@@ -52,6 +52,7 @@ namespace Core
 namespace TermCheck
 
 open Lambda TypeSpec Lemma.AbstractCalls
+open Lambda.LExpr (collectsLeaves_freeVars)
 
 /-! ## Leaves -/
 
@@ -85,12 +86,6 @@ private def BodyLeaves (fs : List Function) (f : Function) (e : Expression.Expr)
     the member's declared type. -/
 private def FormulaLeaves (fs : List Function) (f : Function) (e : Expression.Expr) : Prop :=
   FvIn f e ∧ ∀ q ∈ e.opAnnots, OpMono fs q.1.name q.2
-
-/-- The free variables of an expression are collected from its leaves. -/
-private theorem collectsLeaves_freeVars :
-    LExpr.CollectsLeaves (LExpr.freeVars (T := CoreLParams.mono.base) (GenericTy := LMonoTy)) :=
-  ⟨fun _ _ => by simp, fun _ _ _ _ => by simp, fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
-    fun _ _ _ _ => by simp, fun _ _ _ => by simp, fun _ e => by cases e <;> simp [LExpr.replaceMetadata1]⟩
 
 /-- The annotated operators of an expression are collected from its leaves. -/
 private theorem collectsLeaves_opAnnots :
