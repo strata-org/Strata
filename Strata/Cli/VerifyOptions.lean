@@ -262,6 +262,18 @@ def verifyOptionsFlags : List Flag := [
     help := "Time limit in seconds of each query of --model-search (default: the "
       ++ "--solver-timeout).",
     takesArg := .arg "seconds" },
+  { name := "lift-work-budget",
+    help := "The total work B, in steps of the evaluator and the interpreter, of the lift of one "
+      ++ s!"counterexample (default: {Core.defaultLiftWorkBudget}). Each lift counts k, the "
+      ++ "linked phases whose back-links replay for its target, and gives each of its k + 1 "
+      ++ "stages B / (k + 1) steps: one per such phase, and one for the lift's own stage (the "
+      ++ "check of the counterexample against its verification condition, the replay and the "
+      ++ "checks after it). The runs of a stage share its steps in sequence. A check or replay "
+      ++ "that needs more than it has left gives no verdict, so its result is unknown. When "
+      ++ "0 < B < k + 1, every stage gets 1 step, so every lift that needs more ends unknown. "
+      ++ "Under --cel-mode gating, a failure whose replay needs more than a stage's share is "
+      ++ "reported unknown with the budget as the reason; a larger budget may confirm it.",
+    takesArg := .arg "steps" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",
     takesArg := .arg "N" },
@@ -658,6 +670,12 @@ def parseVerifyOptions (pflags : ParsedFlags)
     | .some s => match s.toNat? with
       | .some n => pure (some n)
       | .none => exitFailure s!"Invalid model-search timeout: '{s}'"
+  let liftWorkBudget ← match pflags.getString "lift-work-budget" with
+    | .none => pure base.liftWorkBudget
+    | .some s => match s.toNat? with
+      | .some n => if n == 0 then exitFailure "--lift-work-budget must be at least 1."
+                   else pure n
+      | .none => exitFailure s!"Invalid lift work budget: '{s}'. Must be a positive number."
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers
     | .some s => match s.toNat? with
@@ -782,6 +800,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
     celMode,
     modelSearch,
     modelSearchTimeout,
+    liftWorkBudget,
     parallelWorkers,
     minSessions,
     splitByNode,

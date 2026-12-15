@@ -20,9 +20,9 @@ statement lane's names (`BackLinkOutcome`, `ValidOutcomeWF`, `BackLink`, Core's
 Write these names qualified (`CexLift.Valid`), without opening `Imperative.CexLift`: some short
 names (`BackLink`, `composeStep`, `CexValidity`) are also the statement lane's.
 
-Key definitions: `Outcome`, `Valid`, `BackLink`, `composeBackLinks`,
-`composeCross`, `PreservesOf`, `TargetedBackLink`, `composeTargeted`, `SliceCert`,
-`exactBackLink`, `CexCert`, `LiftUnit`.
+Key definitions: `UnconfirmedReason`, `Claim`, `Outcome`, `Valid`, `BackLink`,
+`composeBackLinks`, `composeCross`, `PreservesOf`, `TargetedBackLink`, `composeTargeted`,
+`SliceCert`, `exactBackLink`, `CexCert`, `LiftUnit`.
 -/
 
 namespace Imperative.CexLift
@@ -46,25 +46,124 @@ class LiftUnit (U : Type) where
 
 /-! ## Outcomes and their validity -/
 
+/-- Why a lift claims no slice. -/
+inductive UnconfirmedReason where
+  /-- A replay ran out of its work budget. -/
+  | outOfWork
+  /-- No replay confirmed a slice, and none ran out of work: the reason of the empty outcome,
+      and of a level that does not replay. -/
+  | notGenuine
+  /-- A replay stopped at the assumption labelled `label`. -/
+  | stopsAt (label : String)
+  /-- The phase `phase` has no back-link: lifting stopped there. -/
+  | noBackLink (phase : String)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The rank of a reason in the precedence of `UnconfirmedReason.above`: a stop (`stopsAt`,
+    `noBackLink`), which no budget changes, ranks above the work budget (`outOfWork`), which ranks
+    above `notGenuine`, which says nothing of the cause. -/
+@[expose] def UnconfirmedReason.rank : UnconfirmedReason → Nat
+  | .notGenuine => 0
+  | .outOfWork => 1
+  | .stopsAt _ | .noBackLink _ => 2
+
+/-- The precedence of the reasons of a lift, the one place a reason meets another: in
+    `Outcome.withLower`, the back-link folds, and for the work budget of a level that ran out
+    elsewhere in the lift. The reason of a level whose own reason is `upper` above a level whose
+    reason is `lower` is the one of higher `rank`, and the lower level's of two of equal rank, so
+    a stop wins over the work budget from any level. -/
+@[expose] def UnconfirmedReason.above (lower upper : UnconfirmedReason) : UnconfirmedReason :=
+  if lower.rank < upper.rank then upper else lower
+
+/-- The reason of a metered replay that confirmed nothing and left `w` steps of work: out of work
+    when it left none (a run that runs out leaves none), else `notGenuine`. -/
+@[expose] def UnconfirmedReason.ofLeft (w : Nat) : UnconfirmedReason :=
+  if w = 0 then .outOfWork else .notGenuine
+
+/-- The reason of a metered replay that confirmed nothing, stopped at the assumption labelled
+    `l` when `stop = some l`, and left `w` steps of work: `stopsAt l` when it stopped at an
+    assumption, else `ofLeft w`. -/
+@[expose] def UnconfirmedReason.ofStop (stop : Option String) (w : Nat) : UnconfirmedReason :=
+  match stop with
+  | some l => .stopsAt l
+  | none => .ofLeft w
+
+/-- The claim of an outcome: its last slice, confirmed genuine at a fuel, or why there is none. -/
+inductive Claim (C : Type) where
+  /-- The slice `c`, genuine at fuel `fuel`. -/
+  | confirmed (c : C) (fuel : Nat)
+  /-- No slice is confirmed, for the reason `r`. -/
+  | unconfirmed (r : UnconfirmedReason)
+
+namespace Claim
+
+variable {C : Type}
+
+/-- The confirmed slice and its fuel, if any. -/
+@[expose] def get? : Claim C → Option (C × Nat)
+  | .confirmed c f => some (c, f)
+  | .unconfirmed _ => none
+
+/-- Whether a slice is confirmed. -/
+@[expose] def isSome (k : Claim C) : Bool := k.get?.isSome
+
+/-- Whether no slice is confirmed. -/
+@[expose] def isNone (k : Claim C) : Bool := k.get?.isNone
+
+/-- Why no slice is confirmed: `notGenuine` for a confirmed claim. -/
+@[expose] def reason : Claim C → UnconfirmedReason
+  | .confirmed _ _ => .notGenuine
+  | .unconfirmed r => r
+
+/-- The claim with its confirmed slice and fuel mapped by `f`; unconfirmed (`notGenuine`) where
+    `f` gives none. -/
+@[expose] def bindSome {C' : Type} (k : Claim C) (f : C → Nat → Option (C' × Nat)) : Claim C' :=
+  match k with
+  | .confirmed c n => match f c n with
+    | some (c', n') => .confirmed c' n'
+    | none => .unconfirmed .notGenuine
+  | .unconfirmed r => .unconfirmed r
+
+/-- The claim with its confirmed slice mapped by `f`. -/
+@[expose] def map {C' : Type} (f : C → C') : Claim C → Claim C'
+  | .confirmed c n => .confirmed (f c) n
+  | .unconfirmed r => .unconfirmed r
+
+end Claim
+
 /-- The result of lifting a counterexample: the slices of the counterexample being lifted, in
-    execution order, plus at most one genuineness claim on the last slice, with its fuel.
-    Nothing guarantees reachability between consecutive slices. -/
+    execution order, plus at most one genuineness claim on the last slice, with its fuel, or the
+    reason there is none. Nothing guarantees reachability between consecutive slices. -/
 structure Outcome (C : Type) where
   /-- Unconfirmed slices, in execution order; the head (if any) starts at the top. -/
   slices : List C
-  /-- The last slice, claimed genuine at the given fuel; `none` = no claim. -/
-  claim : Option (C × Nat)
+  /-- The last slice, claimed genuine at the given fuel, or why there is no claim. -/
+  claim : Claim C
 
 namespace Outcome
 
 variable {C : Type}
 
 /-- The outcome carrying no counterexample data. -/
-@[expose] def empty : Outcome C := ⟨[], none⟩
+@[expose] def empty : Outcome C := ⟨[], .unconfirmed .notGenuine⟩
 
 /-- The whole chain, claim last. -/
 @[expose] def chain (o : Outcome C) : List C :=
-  o.slices ++ o.claim.toList.map (·.1)
+  o.slices ++ o.claim.get?.toList.map (·.1)
+
+/-- Whether the outcome has no slice and no claim. -/
+@[expose] def isEmpty (o : Outcome C) : Bool :=
+  o.slices.isEmpty && o.claim.isNone
+
+/-- Why the outcome claims no slice (`notGenuine` when it claims one). -/
+@[expose] def reason (o : Outcome C) : UnconfirmedReason := o.claim.reason
+
+/-- `o` above a level whose reason is `lower`: unchanged when it claims a slice, else with the
+    reason `lower.above o.reason` (`UnconfirmedReason.above`). -/
+@[expose] def withLower (lower : UnconfirmedReason) (o : Outcome C) : Outcome C :=
+  match o.claim with
+  | .confirmed _ _ => o
+  | .unconfirmed r => ⟨o.slices, .unconfirmed (lower.above r)⟩
 
 /-- The executable `Fail` verdict: no unconfirmed slices and a claim present. -/
 @[expose] def isFail (o : Outcome C) : Bool :=
@@ -73,7 +172,7 @@ variable {C : Type}
 /-- The `Fail` verdict at the unit `u`: the outcome claims a slice that starts at the top
     of `u`. -/
 @[expose] def Fail {U : Type} (Top : U → C → Prop) (u : U) (o : Outcome C) : Prop :=
-  ∃ c f, o.claim = some (c, f) ∧ Top u c
+  ∃ c f, o.claim = .confirmed c f ∧ Top u c
 
 end Outcome
 
@@ -86,7 +185,7 @@ abbrev CexValidity (Tgt C : Type) := Tgt → Nat → C → Prop
 @[expose] def Valid {U C Tgt : Type} (Top : U → C → Prop) (WF : C → Prop)
     (V : CexValidity Tgt C) (t : Tgt) (u : U) (o : Outcome C) : Prop :=
   (∀ h, o.chain.head? = some h → Top u h) ∧
-  (∀ c f, o.claim = some (c, f) → V t f c ∧ (o.slices ≠ [] → ¬ Top u c)) ∧
+  (∀ c f, o.claim = .confirmed c f → V t f c ∧ (o.slices ≠ [] → ¬ Top u c)) ∧
   (∀ c ∈ o.chain, WF c)
 
 /-! ## Back-links and their composition -/
@@ -100,10 +199,11 @@ structure BackLink (UIn CIn COut : Type) where
   /-- Lift an outcome at the phase's output to one at the given input unit. -/
   lift : UIn → Outcome COut → Outcome CIn
 
-/-- The back-link that lifts nothing: every outcome becomes the empty one. -/
+/-- The back-link of a phase named `name` that has none: every outcome becomes one with no slice
+    and no claim, for lack of a back-link. -/
 @[expose] def BackLink.empty {UIn CIn COut : Type} (name : String) : BackLink UIn CIn COut where
   name := name
-  lift := fun _ _ => .empty
+  lift := fun _ _ => ⟨[], .unconfirmed (.noBackLink name)⟩
 
 /-- The back-link of a phase that leaves the unit unchanged: the outcome passes through. -/
 @[expose] def BackLink.id {U C : Type} (name : String) : BackLink U C C where
@@ -124,7 +224,9 @@ structure BackLink (UIn CIn COut : Type) where
     let r := primary.lift u o
     if r.chain.isEmpty && !o.chain.isEmpty then fallback.lift u o else r
 
-/-- Use `fallback`'s outcome where `primary` claims nothing and `fallback` does. -/
+/-- Use `fallback`'s outcome where `primary` claims nothing and `fallback` does; where neither
+    does, `primary`'s outcome with `fallback`'s reason above `primary`'s
+    (`UnconfirmedReason.above`). -/
 @[expose] def BackLink.preferClaim {UIn CIn COut : Type}
     (primary fallback : BackLink UIn CIn COut) : BackLink UIn CIn COut where
   name := primary.name
@@ -132,14 +234,14 @@ structure BackLink (UIn CIn COut : Type) where
     let r := primary.lift u o
     if r.claim.isNone then
       let r' := fallback.lift u o
-      if r'.claim.isSome then r' else r
+      if r'.claim.isSome then r' else ⟨r.slices, .unconfirmed (r.reason.above r'.reason)⟩
     else r
 
 /-- One step of reverse composition through a link whose two sides differ in kind (e.g.
     from statement outcomes to CFG outcomes); the empty outcome stays empty. -/
 @[expose] def composeCross {UIn CIn COut : Type} (u : UIn) (o : Outcome COut)
     (link : BackLink UIn CIn COut) : Outcome CIn :=
-  match o with | ⟨[], none⟩ => .empty | _ => link.lift u o
+  match o with | ⟨[], .unconfirmed r⟩ => ⟨[], .unconfirmed r⟩ | _ => link.lift u o
 
 /-- One step of reverse composition through a link whose two sides have the same kind
     (`composeCross` at `CIn = COut`). -/
@@ -231,17 +333,17 @@ variable {UIn UOut CIn COut TgtIn TgtOut : Type}
   match o.slices with
   | [] =>
     match o.claim with
-    | none => .empty
-    | some (c', f) =>
+    | .unconfirmed r => ⟨[], .unconfirmed r⟩
+    | .confirmed c' f =>
       match cert.backCex u true c' with
       | none => .empty
-      | some c => ⟨[], some (c, cert.backFuel u f)⟩
+      | some c => ⟨[], .confirmed c (cert.backFuel u f)⟩
   | h' :: rest =>
     match cert.backCex u true h' with
     | none => .empty
     | some h =>
       ⟨h :: rest.filterMap (cert.backCex u false),
-       o.claim.bind fun cf => (cert.backCex u false cf.1).map fun c => (c, cert.backFuel u cf.2)⟩
+       o.claim.bindSome fun c' f => (cert.backCex u false c').map fun c => (c, cert.backFuel u f)⟩
 
 end SliceCert
 

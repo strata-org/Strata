@@ -409,7 +409,7 @@ theorem assertFactPhase_output {f : ProgramFact}
 /-- An `assertFactPhase`'s recorded link (the identity lift) is valid at a pair of equal
     units (`LinkPreservesAt`: read as a targeted link, it preserves counterexample validity
     along the forward map sending exactly that unit to itself). -/
-theorem assertFactPhase_linkPreservesAt {f : ProgramFact}
+theorem assertFactPhase_linkPreservesAt [LiftWorkBudget] {f : ProgramFact}
     {hc : f.check?.isSome = true} (π : String → Option Procedure) (input output : Program)
     (a : List Statement) :
     LinkPreservesAt π (((assertFactPhase f hc).buildBackLink input output).withPrograms

@@ -254,7 +254,8 @@ def backLinksAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Un
   | .error e => IO.println e.message
   | .ok (q', _, links') =>
     let same := toString q == toString q'
-    IO.println s!"same output: {same}, carriers: {links.length} {links'.length}"
+    let n' := (links' ⟨Core.defaultLiftWorkBudget⟩).length
+    IO.println s!"same output: {same}, carriers: {links.length} {n'}"
     IO.println s!"inits: {initsIn q}"
 
 -- The pure run (`backLinksOf`) sets prefix trust as the verifier's run does: neither lets call

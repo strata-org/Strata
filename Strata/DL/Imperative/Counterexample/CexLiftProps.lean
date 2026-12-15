@@ -15,7 +15,8 @@ phase's output unit to one valid at its input unit (`PreservesOf`, in
 
 Key theorems:
 - `LiftUnit.isEmpty_list`, `LiftUnit.empty_list`: the `List` unit instance.
-- `valid_empty`: the empty outcome is valid.
+- `valid_empty`, `valid_nil`, `valid_drop`, `valid_withLower`: outcomes without a claim, and
+  outcomes whose claim is dropped, are valid.
 - `Valid.fail_iff_isFail`: on a valid outcome, `isFail` is the `Fail` verdict.
 - `composeBackLinks_cons_eq`, `composeTargeted_id`: unfolding the compositions.
 - `composeCross_sound`: a `composeCross` step through a preserving link keeps validity.
@@ -45,21 +46,75 @@ theorem valid_empty {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
     Valid Top WF W t u (Outcome.empty : Outcome C) :=
   ⟨fun _ => nofun, fun _ _ => nofun, fun _ => nofun⟩
 
+/-- A confirmed claim reads as the slice and its fuel. -/
+@[simp, grind =] theorem Claim.get?_confirmed {C : Type} (c : C) (f : Nat) :
+    (Claim.confirmed c f).get? = some (c, f) := rfl
+
+/-- An unconfirmed claim reads as no slice. -/
+@[simp, grind =] theorem Claim.get?_unconfirmed {C : Type} (r : UnconfirmedReason) :
+    (Claim.unconfirmed r : Claim C).get? = none := rfl
+
+/-- `k.bindSome f` confirms `c` at `n` exactly when `k` confirms a slice that `f` maps to `c` at
+    `n`. -/
+private theorem Claim.bindSome_eq_confirmed {C C' : Type} {k : Claim C}
+    {f : C → Nat → Option (C' × Nat)} {c : C'} {n : Nat} :
+    k.bindSome f = .confirmed c n ↔ ∃ c0 n0, k = .confirmed c0 n0 ∧ f c0 n0 = some (c, n) := by
+  constructor
+  · intro h
+    rcases k with ⟨c0, n0⟩ | r
+    · refine ⟨c0, n0, rfl, ?_⟩
+      revert h
+      simp only [Claim.bindSome]
+      split <;> simp_all
+    · simp [Claim.bindSome] at h
+  · rintro ⟨c0, n0, rfl, h⟩
+    simp [Claim.bindSome, h]
+
+/-- An outcome with no slice and no claim is valid, whatever its reason. -/
+theorem valid_nil {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
+    {W : CexValidity Tgt C} (t : Tgt) (u : U) (r : UnconfirmedReason) :
+    Valid Top WF W t u (⟨[], .unconfirmed r⟩ : Outcome C) :=
+  ⟨fun _ => nofun, fun _ _ => nofun, fun _ => nofun⟩
+
+/-- Dropping the claim of a valid outcome, for any reason, keeps it valid. -/
+theorem valid_drop {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
+    {W : CexValidity Tgt C} {t : Tgt} {u : U} {o : Outcome C} (h : Valid Top WF W t u o)
+    (r : UnconfirmedReason) : Valid Top WF W t u ⟨o.slices, .unconfirmed r⟩ := by
+  obtain ⟨sl, k⟩ := o
+  obtain ⟨hh, -, hw⟩ := h
+  cases sl with
+  | nil => exact valid_nil t u r
+  | cons s rest =>
+    have hm : ∀ x, x ∈ (⟨s :: rest, .unconfirmed r⟩ : Outcome C).chain → x ∈ s :: rest := by
+      simp [Outcome.chain, Claim.get?]
+    refine ⟨fun x hx => hh x ?_, fun _ _ => nofun,
+      fun x hx => hw x (List.mem_append_left _ (hm x hx))⟩
+    simpa [Outcome.chain, Claim.get?] using hx
+
+/-- Giving a valid outcome a lower reason (`Outcome.withLower`) keeps it valid. -/
+theorem valid_withLower {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
+    {W : CexValidity Tgt C} {t : Tgt} {u : U} {o : Outcome C} (h : Valid Top WF W t u o)
+    (r : UnconfirmedReason) : Valid Top WF W t u (o.withLower r) := by
+  unfold Outcome.withLower
+  split
+  · exact h
+  · exact valid_drop h _
+
 /-- On a valid outcome, the runtime verdict `isFail` is the `Fail` verdict: a claim with no
     unconfirmed slices before it is exactly a claim that starts at the top of the unit. -/
 theorem Valid.fail_iff_isFail {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
     {W : CexValidity Tgt C} {t : Tgt} {u : U} {o : Outcome C}
     (hv : Valid Top WF W t u o) : o.Fail Top u ↔ o.isFail = true := by
   obtain ⟨hhead, hclaim, -⟩ := hv
-  rcases o with ⟨sl, cl⟩
-  simp only [Outcome.Fail, Outcome.isFail, Bool.and_eq_true, List.isEmpty_iff,
-    Option.isSome_iff_exists]
-  constructor
-  · rintro ⟨c, f, hc, htop⟩
-    exact ⟨Classical.byContradiction fun hne => (hclaim c f hc).2 hne htop, _, hc⟩
-  · rintro ⟨rfl, ⟨c, f⟩, hc⟩
-    subst hc
-    exact ⟨c, f, rfl, hhead c rfl⟩
+  rcases o with ⟨sl, ⟨c, f⟩ | r⟩
+  · simp only [Outcome.Fail, Outcome.isFail, Claim.isSome, Claim.get?, Option.isSome_some,
+      Bool.and_true, List.isEmpty_iff, Claim.confirmed.injEq]
+    constructor
+    · rintro ⟨c, f, ⟨rfl, rfl⟩, htop⟩
+      exact Classical.byContradiction fun hne => (hclaim c f rfl).2 hne htop
+    · rintro rfl
+      exact ⟨c, f, ⟨rfl, rfl⟩, hhead c rfl⟩
+  · simp [Outcome.Fail, Outcome.isFail, Claim.isSome, Claim.get?]
 
 /-- Prepending a link (forward order) composes it as the outermost `composeStep`. -/
 theorem composeBackLinks_cons_eq {U C : Type} (link : BackLink U C C)
@@ -89,6 +144,18 @@ theorem composeTargeted_id {U C : Type} (build : List (Tgt → BackLink U C C)) 
       simp only [List.map_cons, composeTargeted, composeBackLinks_cons_eq, targetIn, targetIn_id,
         ih us (by simpa using hlen)]
 
+/-- An outcome's chain is empty exactly when it has no slice and no claim. -/
+theorem Outcome.chain_eq_nil {C : Type} {o : Outcome C} :
+    o.chain = [] ↔ ∃ r, o = ⟨[], .unconfirmed r⟩ := by
+  rcases o with ⟨_ | _, ⟨_, _⟩ | r⟩ <;> simp [Outcome.chain, Claim.get?]
+
+/-- A `composeCross` step at an outcome that is not one with no slice and no claim is the link's
+    lift. -/
+theorem composeCross_of_ne {UIn CIn COut : Type} {u : UIn} {o : Outcome COut}
+    {link : BackLink UIn CIn COut} (h : ∀ r, o ≠ ⟨[], .unconfirmed r⟩) :
+    composeCross u o link = link.lift u o := by
+  simp only [composeCross]
+
 /-- A `composeCross` step through a link that preserves validity along `T`, at units `T`
     relates, keeps the outcome valid. -/
 theorem composeCross_sound {T : UIn → Option UOut} {link : BackLink UIn CIn COut}
@@ -99,7 +166,7 @@ theorem composeCross_sound {T : UIn → Option UOut} {link : BackLink UIn CIn CO
     Valid TopIn WFIn V t' u (composeCross u o link) := by
   simp only [composeCross]
   split
-  · exact valid_empty t' u
+  · exact valid_nil t' u _
   · exact hlink u u' hT o ho
 
 /-! ## Exact phases -/
@@ -115,10 +182,10 @@ private theorem liftOutcome_chain (cert : SliceCert TopIn WFIn V TopOut WFOut V'
     ∀ x ∈ (cert.liftOutcome u o).chain,
       ∃ x' ∈ o.chain, ∃ head, cert.backCex u head x' = some x := by
   intro x hx
-  rcases o with ⟨_ | _, _ | _⟩ <;>
-    simp only [liftOutcome, Option.bind_some] at hx <;> (repeat' split at hx) <;>
-    simp_all only [Outcome.chain, Outcome.empty, Option.toList_some,
-      Option.toList_none, Option.mem_toList, Option.map_eq_some_iff, List.not_mem_nil,
+  rcases o with ⟨_ | _, ⟨_, _⟩ | _⟩ <;>
+    simp only [liftOutcome, Claim.bindSome] at hx <;> (repeat' split at hx) <;>
+    simp_all only [Outcome.chain, Outcome.empty, Claim.get?, Option.toList_some,
+      Option.toList_none, Option.map_eq_some_iff, List.not_mem_nil,
       List.mem_append, List.mem_map, List.map_nil, List.append_nil, List.nil_append,
       List.mem_cons, List.mem_filterMap] <;> grind
 
@@ -136,8 +203,9 @@ theorem exactBackLink_preserves {T : UIn → Option UOut} (name : String)
     exact cert.wf_back u u' hT head _ _ (hwf x' hx') hback
   revert hwf'
   rcases sl with _ | ⟨s, rest⟩
-  · rcases cl with _ | ⟨c', f⟩
-    · exact fun _ => valid_empty _ _
+  · rcases cl with ⟨c', f⟩ | r
+    rotate_left
+    · exact fun _ => valid_nil _ _ _
     simp only [exactBackLink, SliceCert.liftOutcome]
     split
     · exact fun _ => valid_empty _ _
@@ -155,8 +223,8 @@ theorem exactBackLink_preserves {T : UIn → Option UOut} (name : String)
   refine fun hw => ⟨fun _ hh => ?_, fun c f hc => ?_, hw⟩
   · cases hh
     exact cert.top_back u u' hT s _ (hhead s rfl) hb
-  obtain ⟨⟨c', f'⟩, rfl, hc⟩ := Option.bind_eq_some_iff.1 hc
-  obtain ⟨c0, hb', hc⟩ := Option.map_eq_some_iff.1 hc
+  obtain ⟨c', f', rfl, hm⟩ := Claim.bindSome_eq_confirmed.1 hc
+  obtain ⟨c0, hb', hc⟩ := Option.map_eq_some_iff.1 hm
   cases hc
   obtain ⟨hv, hnt⟩ := hclaim c' f' rfl
   have hw' := hwf c' (List.mem_append_right _ (.head _))
@@ -168,7 +236,7 @@ theorem exactBackLink_preserves {T : UIn → Option UOut} (name : String)
 /-- The link that lifts nothing preserves validity. -/
 theorem BackLink.empty_preserves (name : String) (t : TgtOut) (t' : TgtIn) (T : UIn → Option UOut) :
     PreservesOf TopIn WFIn V TopOut WFOut V' t t' T (BackLink.empty name) :=
-  fun u _ _ _ _ => valid_empty t' u
+  fun u _ _ _ _ => valid_nil t' u _
 
 /-- The pass-through link preserves validity along a forward map that keeps the unit, when
     output claims are valid upstream. -/
@@ -214,7 +282,7 @@ theorem preferClaim_preserves {t : TgtOut} {t' : TgtIn} {T : UIn → Option UOut
   split
   · split
     · exact hf u u' hu o ho
-    · exact hp u u' hu o ho
+    · exact valid_drop (hp u u' hu o ho) _
   · exact hp u u' hu o ho
 
 end -- public section

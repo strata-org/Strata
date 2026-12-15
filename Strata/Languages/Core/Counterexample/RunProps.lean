@@ -18,6 +18,10 @@ public import Strata.DL.Imperative.Counterexample.RunProps
 public import Strata.DL.Imperative.Counterexample.BackLinkProps
 import Strata.DL.Imperative.InterpreterConfigProps
 import Strata.DL.Imperative.InterpreterTowerProps
+import Strata.DL.Imperative.InterpreterReplayWorkProps
+import all Strata.DL.Imperative.InterpreterReplayWork
+import all Strata.DL.Imperative.Interpreter
+import all Strata.Languages.Core.InterpreterReplay
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -29,6 +33,11 @@ Key theorems:
   the `Fail` verdict.
 - `evalsFalse_iff`: `evalsFalse` holds exactly when the expression evaluates to the false
   literal, up to metadata.
+- `targetWalkW_agrees`, `loopVCRunW_agrees`, `pointRunW_agrees`: a metered walk that
+  decides `true` is a successful walk.
+- `targetWalkWork_agrees`: a metered walk from any number of work steps (`targetWalkWork`)
+  that decides `true` is a successful walk; the exact links' checks are proved from it
+  (`BackLinkTargetProps.lean`).
 -/
 
 namespace Core
@@ -188,6 +197,70 @@ theorem evalsFalse_iff {f : Nat} {env : IEnv Expression} {x : Expression.Expr} :
         InterpLang.eqModuloMeta v (HasBool.ff (P := Expression)) = true := by
   simp only [evalsFalse, Calls.evalsFalse, InterpLang.boundedEval]
   split <;> simp_all
+
+/-- A step-loop of the metered target walk (`targetWalkWork.go`) that decides `true` from a work
+    budget is a successful step-loop of `targetWalk.go` from the same configuration, replay state
+    and open iterations. -/
+private theorem targetWalkWork_go_agrees (π : String → Option Procedure)
+    (W : WalkFire) (f : Nat) :
+    ∀ (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
+      (opens : List OpenIter) (w : Nat),
+      (targetWalkWork.go π W f budget c st opens w).1 = some true →
+        targetWalk.go π W f budget c st opens = true := by
+  intro budget
+  induction budget <;> intro c st opens w h <;> unfold targetWalkWork.go at h <;>
+    unfold targetWalk.go
+  all_goals
+    split at h
+    · cases h
+    · rename_i hp
+      simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+    rename_i hp
+    simp only [Calls.PathFeasibleBWIf_agrees hp, Bool.false_eq_true, ↓reduceIte]
+    split at h
+    · cases h
+    rename_i hfin
+    simp only [hfin, Bool.false_eq_true, ↓reduceIte] at h ⊢
+  · cases h
+  split at h
+  · cases h
+  · cases h
+  rename_i c' st' w' hc'
+  rw [Calls.workBridge_stepInterpCall π .contract _ f c _ (fun _ _ _ _ h => by cases h; rfl) _ _
+    _ _ _ hc' nofun]
+  simp only []
+  split at h
+  · cases h
+  · rename_i hp
+    simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+  rename_i hp
+  simp only [Calls.PathFeasibleBWIf_agrees hp, Bool.false_eq_true, ↓reduceIte]
+  solve_by_elim
+
+/-- A metered target walk (`targetWalkWork`) that decides `true`, from any work, is a successful
+    `targetWalk`. -/
+theorem targetWalkWork_agrees (π : String → Option Procedure) (W : WalkFire)
+    (f : Nat) (cex : CexA Expression Command) (w : Nat)
+    (h : (targetWalkWork π W f cex w).1 = some true) : targetWalk π W f cex = true :=
+  targetWalkWork_go_agrees π W f _ _ _ _ _ h
+
+/-- A metered target walk (`targetWalkW`) that decides `true` is a successful `targetWalk`. -/
+theorem targetWalkW_agrees [LiftWorkBudget] (π : String → Option Procedure) (W : WalkFire)
+    (f : Nat) (cex : CexA Expression Command) (h : targetWalkW π W f cex = some true) :
+    targetWalk π W f cex = true :=
+  targetWalkWork_agrees π W f cex _ h
+
+/-- A metered loop-VC walk (`loopVCRunW`) that decides `true` is a successful `loopVCRun`. -/
+theorem loopVCRunW_agrees [LiftWorkBudget] (π : String → Option Procedure) (id : LoopVCId)
+    (f : Nat) (cex : CexA Expression Command) (h : loopVCRunW π id f cex = some true) :
+    loopVCRun π id f cex = true :=
+  targetWalkW_agrees π _ f cex h
+
+/-- A metered point-check walk (`pointRunW`) that decides `true` is a successful `pointRun`. -/
+theorem pointRunW_agrees [LiftWorkBudget] (π : String → Option Procedure) (id : PointCheckId)
+    (f : Nat) (cex : CexA Expression Command) (h : pointRunW π id f cex = some true) :
+    pointRun π id f cex = true :=
+  targetWalkW_agrees π _ f cex h
 
 end -- public section
 

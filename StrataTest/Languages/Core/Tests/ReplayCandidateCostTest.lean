@@ -6,6 +6,7 @@
 module
 
 meta import Strata.Languages.Core.Counterexample.BackLinkChainReplay
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Cost of re-validating a counterexample through a loop
 
@@ -19,6 +20,8 @@ about 0.07M heartbeats, and one whose cost doubles per iteration costs over 4M. 
 meta section
 
 namespace Core.ReplayCandidateCostTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core _root_.Lambda Imperative
 
@@ -52,7 +55,7 @@ private def check (k : Nat) : IO Unit := do
   let h0 ← IO.getNumHeartbeats
   let ok ← IO.lazyPure fun _ =>
     (replayCandidate (fun _ => none) target (fun _ _ _ => none)
-      { cfg := .stmts (program n) env0 } replayFuelGuess).isSome
+      { cfg := .stmts (program n) env0 } replayFuelGuess liftWorkBudget).1.isSome
   IO.println s!"re-validated: {ok}"
   let h1 ← IO.getNumHeartbeats
   IO.println s!"within bound: {decide (h1 - h0 ≤ maxHeartbeats)}"

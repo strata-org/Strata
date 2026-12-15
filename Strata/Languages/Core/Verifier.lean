@@ -49,7 +49,6 @@ public import Strata.Languages.Core.Counterexample.ValuationToRunProducer
 public import Strata.Languages.Core.ObligationIds
 public import Strata.Languages.Core.CFGLinks
 public import Strata.DL.Imperative.Counterexample.Valuation
-public import Strata.DL.Lambda.LExprEvalCounted
 public import Strata.Transform.HeapLowering.ConcreteSource
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
@@ -2051,7 +2050,7 @@ inductive Reconstruction where
 
 /-- The fields of a result (`VCResult`) that a check of its obligation on the probed query
     determines (`VCResult.probeRequery`): its outcome, encoder state, models, reconstruction
-    inputs and probe table. -/
+    inputs, probe table and the steps its VC check leaves the lift's own stage. -/
 structure ProbedCheck where
   outcome : Except VCError VCOutcome
   estate : EncoderState
@@ -2061,6 +2060,7 @@ structure ProbedCheck where
   checkModels : Option LExprModel × Option LExprModel
   reconstruction : Reconstruction
   probeTable : ProbeTable
+  liftStageWorkLeft : Nat
 
 /-- A second check on a probed query (`VCResult.probeRequery`): given the pipeline context, the
     temporary directory to write its query under and its solver time limit in seconds, the
@@ -2085,6 +2085,13 @@ structure VCResult where
   verbose : VerboseMode := .normal
   checkLevel : CheckLevel := .minimal
   checkMode : VerificationMode := .deductive
+  /-- The steps of work left in the lift's own stage. The stage's runs share them in sequence:
+      the VC check of the model starts from the stage's share, the lift from what the check
+      leaves, and the checks of the lift's claim from what the lift leaves. -/
+  liftStageWorkLeft : Nat := defaultLiftWorkBudget
+  /-- The steps of work each stage of the lift starts from (`liftShare`), set by the verifier
+      before it lifts a result with a gated model; `none` otherwise. -/
+  liftStageShare : Option Nat := none
   /-- model with values converted from `SMT.Term` to Core `LExpr`, in the program's variables
       where the check names them (`LExprModel.atCheck`; under `--vcgen symexec`, only when a
       counterexample is shown).
@@ -2148,12 +2155,22 @@ structure VCResult where
       (`VCResult.liftAcross?`) confirms only when the query contains no fact. Set by the lift;
       `false` until a lift confirms. -/
   liftConfirms : Bool := false
+  /-- The VC check of the statement lift's extraction (`extractedFuel`): the fuel at which it
+      finds the reconstruction inputs' valuation violating the extracted obligation, if any,
+      and the steps it leaves. Set by the lift (`VCResult.liftCounterexample`) and read by its
+      no-replay premise check (`VCResult.liftDemotion?`); `(none, 0)`, a check that ran out,
+      until then. -/
+  liftFuelCheck : Option Nat × Nat := (none, 0)
   /-- Why a `Fail` outcome of the lift is not reported as a confirmed counterexample, whatever
       confirms it (`VCResult.liftDemotion?`): set by the lift on every `Fail` outcome for which
       a premise of its soundness does not hold; `none` otherwise. Every stage that reports a
       failure or a genuine counterexample reads it (`reconstructionGate`,
       `VCResult.liftConfirmed`). -/
   liftDemotion : Option String := none
+  /-- Why the lift of this result's own model confirms nothing (`liftReason`): set by the lift
+      (`VCResult.liftCounterexample`, `VCResult.liftAcross?`) when its outcome claims no slice;
+      `none` otherwise. -/
+  liftUnconfirmed : Option CexLift.UnconfirmedReason := none
   /-- Whether, under `CELMode.advisory`, the front end's external phases reject the model of the
       check the lift gates (`VCResult.externallyRejected`), so that the SARIF counterexample
       status follows the reported verdict (`VCResult.liftConfirmed`). -/
@@ -2186,11 +2203,12 @@ def VCResult.probedCheck (r : VCResult) : ProbedCheck :=
   { outcome := r.outcome, estate := r.estate, lexprModel := r.lexprModel,
     modelMissing := r.modelMissing, checkModelMissing := r.checkModelMissing,
     checkModels := r.checkModels, reconstruction := r.reconstruction,
-    probeTable := r.probeTable }
+    probeTable := r.probeTable, liftStageWorkLeft := r.liftStageWorkLeft }
 
 /-- `r` with the answer of the check the reconstruction gates (the satisfiability check of a
     cover, the validity check otherwise) taken from the check `c`, with that check's model, and
-    `c`'s reconstruction inputs and probe table; the other check's answer and model stay `r`'s. -/
+    `c`'s reconstruction inputs, probe table and the steps its VC check leaves the lift's own
+    stage; the other check's answer and model stay `r`'s. -/
 def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
   let isCover := r.obligation.property == .cover
   let outcome := match r.outcome, c.outcome with
@@ -2206,7 +2224,8 @@ def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
   let gatedMissing := if isCover then checkModelMissing.1 else checkModelMissing.2
   { r with outcome, estate := c.estate, lexprModel := gatedModel.getD c.lexprModel,
            modelMissing := gatedMissing, checkModelMissing, checkModels,
-           reconstruction := c.reconstruction, probeTable := c.probeTable }
+           reconstruction := c.reconstruction, probeTable := c.probeTable,
+           liftStageWorkLeft := c.liftStageWorkLeft }
 
 /-- The target a result's lift starts from: the assertion of its obligation. -/
 @[expose] def VCResult.target (result : VCResult) : Target :=
@@ -2611,6 +2630,7 @@ where
              reconstruction := selected.reconstruction
              liftConfirms := selected.liftConfirms,
              liftDemotion := selected.liftDemotion,
+             liftUnconfirmed := selected.liftUnconfirmed,
              externalRejects := selected.externalRejects,
              -- The line keeps the reason a piece was not checked when that is why it is
              -- undecided: every other piece passed.
@@ -3434,8 +3454,9 @@ def nondetElimCexLink (phase : PipelinePhase) : PipelinePhase :=
     that also draws elsewhere from the oracle); an assertion target the phase generated
     keeps the direct link; any other target is carried by the certificate's checked
     translation (`exactCheckedTargetLink`). -/
-def insBuild (name : String) (ext : String → Bool) :
-    Target → (String → Option Procedure) → BackLink Expression Command Command :=
+def insBuild [LiftWorkBudget] (name : String) (ext : String → Bool) :
+    Target → (String → Option Procedure) →
+      BackLink Expression Command Command :=
   fun t π =>
     match t with
     | .assert tgt =>
@@ -3447,8 +3468,10 @@ def insBuild (name : String) (ext : String → Bool) :
 
 /-- `insBuild` with the insertion certificate reading the facts `facts` of the units of the
     obligation's procedure (`insCertWith`). -/
-def insBuildWith (name : String) (ext : String → Bool) (facts : Option (InsUnitFacts ext)) :
-    Target → (String → Option Procedure) → BackLink Expression Command Command :=
+def insBuildWith [LiftWorkBudget] (name : String) (ext : String → Bool) (facts : Option
+    (InsUnitFacts ext)) :
+    Target → (String → Option Procedure) →
+      BackLink Expression Command Command :=
   fun t π =>
     match t with
     | .assert tgt =>
@@ -3720,7 +3743,7 @@ def seedHead (seed : IEnv Expression → RStore Expression × List Expression.Ex
   | some h =>
     let env := h.cfg.getEnv
     ⟨[{ cfg := .stmts [] { env with store := .ofStore (seed env).1 }, oracle := (seed env).2 }],
-      none⟩
+      .unconfirmed o.reason⟩
 
 /-- The link of a level whose outcome the level above reads only the head's environment of:
     the top of the phase's input `st` from the environment of the incoming head
@@ -3736,7 +3759,7 @@ def topSliceBackLink (name : String) : BackLink Expression Command Command where
     | some inTop =>
       if st.isEmpty then .empty else
         ⟨[{ cfg := .stmts st (directSourceEnv st inTop.cfg.getEnv), oracle := inTop.oracle }],
-          none⟩
+          .unconfirmed incoming.reason⟩
 
 /-! ### The VC-generation tail
 
@@ -3755,16 +3778,24 @@ with `replay`, the others without. -/
     phase's seed `seed`: at an assertion `a`, the incoming outcome seeded for the phase's input
     unit (`seed a`), then, when `replay` (the tail's first phase), replayed by the direct link,
     and otherwise carried up as the lone unconfirmed top of the input unit
-    (`topSliceBackLink`); the direct link at any other target. -/
-def vcTailBuild (name : String) (replay : Bool)
-    (seed : AssertId Expression → Statements → BackLinkOutcome Expression Command →
-      BackLinkOutcome Expression Command) :
-    Target → (String → Option Procedure) → BackLink Expression Command Command
+    (`topSliceBackLink`); the direct link at any other target. The seed's evaluations run from
+    the link's work (`liftWorkBudget`; `seed a st o w` is the seeded outcome and the steps it
+    leaves) and the replay from the steps the seed leaves. When the seed leaves no step of a
+    positive share, the outcome's reason is the work budget unless a lower level gives one
+    (`Outcome.withLower`, `UnconfirmedReason.ofLeft`); a link given no share
+    (`PhaseRecord.link`) runs no metered work, so it reports no budget reason. -/
+@[irreducible] def vcTailBuild [LiftWorkBudget] (name : String) (replay : Bool)
+    (seed : AssertId Expression → Statements → BackLinkOutcome Expression Command → Nat →
+      BackLinkOutcome Expression Command × Nat) :
+    Target → (String → Option Procedure) →
+      BackLink Expression Command Command
   | .assert a, π =>
     { name := name
       lift := fun st o =>
-        if replay then (directAssertionBackLink π a name).lift st (seed a st o)
-        else (topSliceBackLink name).lift st (seed a st o) }
+        let (o', w) := seed a st o liftWorkBudget
+        (if replay then (@directAssertionBackLink ⟨w⟩ π a name).lift st o'
+        else (topSliceBackLink name).lift st o').withLower
+          (if liftWorkBudget = 0 then .notGenuine else .ofLeft w) }
   | t, π => directTargetBackLink π name t
 
 /-- What a statement's variables (`Stmt.getVars`) are read from: its expressions, whose free
@@ -4042,7 +4073,8 @@ def symbolicEvalCexLink (phase : PipelinePhase) : PipelinePhase :=
       let lemmaCheck := symbolicEvalLemmaCheck? lemmas holders checks
       .linkedRenaming
         (fun t _ =>
-          vcTailBuild phase.phase.name true (symbolicEvalSeedWith offsets byLabels paths) t)
+          vcTailBuild phase.phase.name true
+            (fun a st o w => (symbolicEvalSeedWith offsets byLabels paths a st o, w)) t)
         (fun t _ => match lemmaCheck t with | some id => id.unit | none => [])
         (fun t _ => match lemmaCheck t with | some id => .declCheck id | none => t)
         (fun t _ => sourceProcIn holders t) }
@@ -4100,40 +4132,43 @@ def closedPart (σ : RStore Expression) : RStore Expression := fun y =>
     `SymExec.checkIndex`), the obligations of the check `a` (label, and metadata as
     `symExecInputMd` reads it) are the run's paths to it. The seed takes one whose path
     condition holds under the incoming head's store, completed by its definitions
-    (`PcTrie.pick?`, `CompletedModel.pathHolds`): the paths to one check have disjoint path
+    (`PcTrie.pickW`, `CompletedModel.pathHoldsW`): the paths to one check have disjoint path
     conditions, so a model of one of them picks that one (or one of another check with the
     same label and metadata). If none holds (a condition does not evaluate under the model),
     the outcome is empty and nothing is confirmed. The seed maps the head to the start of the
     unit: each formal (and `old` name) takes the value of its entry symbol and the oracle is the
-    choices of the path (`CompletedModel.seed`, under the same completed store); the unit's
+    choices of the path (`CompletedModel.seedW`, under the same completed store); the unit's
     other variables are unbound, any other name is read from the head's store
     (`symEvalSeedStore`), and the store keeps only its closed values (`closedPart`). Elsewhere
-    the outcome is kept. -/
+    the outcome is kept. The evaluations of the search and of the seed are metered from `work`
+    steps (`PcTrie.pickW`, `CompletedModel.seedW`); the seed also returns the steps left. -/
 def symExecSeedWith (runs : Thunk (Std.HashMap String
       (Thunk (SymExec.Result × Std.HashMap String
         (Array (Imperative.MetaData Expression × SymExec.PcTrie))))))
     (units : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk Unit))))
-    (a : AssertId Expression) (st : Statements) (o : BackLinkOutcome Expression Command) :
-    BackLinkOutcome Expression Command :=
+    (a : AssertId Expression) (st : Statements) (o : BackLinkOutcome Expression Command)
+    (work : Nat) : BackLinkOutcome Expression Command × Nat :=
   match unitEntryIn? units st with
   | some (proc, _) =>
     match runs.get[proc.header.name.name]? with
     | some r =>
       match o.chain.head? with
-      | none => o
+      | none => (o, work)
       | some h =>
         let env := h.cfg.getEnv
-        let pick := ((r.get.2.getD a.label #[]).find? (fun g => decide (g.1 = a.md))).bind
-          fun g => g.2.pick? env.factory env.store.get
-        match pick with
-        | some (ob, cm) =>
-          seedHead (fun env =>
-            let s := cm.seed env.factory r.get.1 ob
+        let search : StateM Nat (Option (SymExec.Obl × SymExec.CompletedModel)) :=
+          match (r.get.2.getD a.label #[]).find? (fun g => decide (g.1 = a.md)) with
+          | some g => g.2.pickW env.factory env.store.get
+          | none => pure none
+        match search.run work with
+        | (some (ob, cm), w) =>
+          let (s, w) := (cm.seedW env.factory r.get.1 ob).run w
+          (seedHead (fun env =>
             (closedPart (symEvalSeedStore s.1 (Imperative.Block.definedVars st false)
-              env.store.get), s.2.getD [])) o
-        | none => .empty
-    | none => o
-  | none => o
+              env.store.get), s.2.getD [])) o, w)
+        | (none, w) => (.empty, w)
+    | none => (o, work)
+  | none => (o, work)
 
 /-- The metadata of each lemma of `p`, by the lemma's name. -/
 def lemmaIdsByName (p : Program) : Std.HashMap String (Array (Imperative.MetaData Expression)) :=
@@ -4206,7 +4241,8 @@ def unchangedIn (changed : Thunk (Std.HashSet String)) (n : String) : Bool :=
 
 /-- The link of a phase that left the unit unchanged, at the target `t`: the unchanged-unit
     certificates (with the direct link as fallback, `exactTransportTargetLink`). -/
-@[expose] def unchangedUnitTargetLink (π : String → Option Procedure) (name : String)
+@[expose] def unchangedUnitTargetLink [LiftWorkBudget] (π : String → Option Procedure)
+    (name : String)
     (t : Target) :
     BackLink Expression Command Command :=
   exactTransportTargetLink π name (ExactCert.ofUnchangedUnit (π' := π) (π := π)
@@ -4219,14 +4255,18 @@ def unchangedIn (changed : Thunk (Std.HashSet String)) (n : String) : Bool :=
     `exactTransportTargetLink`) where the phase left the unit of `n` unchanged (or no procedure
     is named), the direct link alone at an assertion whose procedure's unit it rewrote.  At a
     loop VC or a point check the translated claim is the incoming one, kept without running the
-    target's walk. -/
-def unchangedLabelBuild (unch : String → Bool) (name : String) :
-    Target → Option String → (String → Option Procedure) → BackLink Expression Command Command
+    target's walk. At an assertion of a unit the phase left unchanged the certificate translates
+    the chain, so the link is given no steps (`ReplaysAt.unlessUnchanged` counts no share for
+    it): its direct fallback, which such a unit does not need, cannot run metered work. -/
+def unchangedLabelBuild [LiftWorkBudget] (unch : String → Bool) (name : String) :
+    Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command
   | .assert a, n, π =>
     if n.all unch then
-      unchangedUnitTargetLink π name (.assert a)
+      @unchangedUnitTargetLink ⟨0⟩ π name (.assert a)
     else directTargetBackLink π name (.assert a)
   | t, _, π => unchangedUnitTargetLink π name t
+
 
 /-- The wiring of a phase whose counterexamples are not lifted: its link lifts every outcome to
     the empty outcome and passes the target and its procedure up unchanged, so no phase before
@@ -4235,27 +4275,31 @@ def unchangedLabelBuild (unch : String → Bool) (name : String) :
 def noLiftCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun _ _ =>
-      .linked fun _ _ _ => { name := phase.phase.name, lift := fun _ _ => .empty } }
+      .linked fun _ _ _ => { name := phase.phase.name, lift := fun _ _ => .empty }
+    replaysAt := fun _ _ => .never }
 
 /-- A phase that keeps every obligation's label and metadata and may rewrite expressions (of the
     default orders: type checking, which annotates expressions with types and writes every
     call's type arguments, `assertNoCFGBodies`, `seqTotalize` and `separateVarNames`): exact on
     units it leaves unchanged, and on a rewritten unit the direct link at the obligation's id,
     which replays the input unit.  Which units the phase changed is computed once per phase
-    (`changedUnitNames`). -/
+    (`changedUnitNames`), for the link and for where it replays (`ReplaysAt.unlessUnchanged`). -/
 def unchangedLabelCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
       let changed := Thunk.mk fun _ => changedUnitNames input output
       .linked (unchangedLabelBuild (unchangedIn changed) phase.phase.name)
-        (upstreamTarget := fun t _ => t) }
+        (upstreamTarget := fun t _ => t)
+    replaysAt := fun input output =>
+      .unlessUnchanged (Thunk.mk fun _ => changedUnitNames input output) }
 
 /-- The runtime link of `headOnlyCexLink`: the link of a phase of the VC-generation tail that
     keeps the head's store and oracle (`vcTailBuild` without replay, the identity seed):
     `topSliceBackLink` at an assertion, the direct link at any other target. -/
-def headOnlyBuild (name : String) :
-    Target → (String → Option Procedure) → BackLink Expression Command Command :=
-  vcTailBuild name false fun _ _ o => o
+def headOnlyBuild [LiftWorkBudget] (name : String) :
+    Target → (String → Option Procedure) →
+      BackLink Expression Command Command :=
+  vcTailBuild name false fun _ _ o w => (o, w)
 
 /-- The back-link of a label-keeping phase of a VC-generation tail other than its first
     (`betaReduce`, common-subexpression elimination and `lambdaLift` under `--vcgen symbolic`,
@@ -4267,10 +4311,12 @@ def headOnlyBuild (name : String) :
     returns the top of its input unit as the lone unconfirmed slice (`topSliceBackLink`),
     without replaying the unit and without comparing it with the phase's output, which on the
     obligation program can cost more than the solver.  The phases keep every obligation's
-    label and metadata, so a target is its own upstream id. -/
+    label and metadata, so a target is its own upstream id. It runs no metered work at an
+    assertion; at any other target its direct link replays. -/
 @[expose] def headOnlyCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
-    buildBackLink := fun _ _ => .linked fun t _ π => headOnlyBuild phase.phase.name t π }
+    buildBackLink := fun _ _ => .linked fun t _ π => headOnlyBuild phase.phase.name t π
+    replaysAt := fun _ _ => .notAtAssert }
 
 /-- The functions replay may add to a factory: no constructor, no evaluation hook, and the
     fields of `Lambda.LFuncWF` that such a function must meet, all decidable. -/
@@ -4309,8 +4355,8 @@ instance : DecidablePred ReplayFuncOK := fun _ => by unfold ReplayFuncOK; infer_
     { h with cfg := cfgWithFactory (g h.cfg.getEnv.factory) h.cfg }
   match o.slices, o.claim with
   | h :: rest, cl => ⟨set h :: rest, cl⟩
-  | [], some (c, f) => ⟨[], some (set c, f)⟩
-  | [], none => o
+  | [], .confirmed c f => ⟨[], .confirmed (set c) f⟩
+  | [], .unconfirmed _ => o
 
 /-! ### The segment from `genOpaqueTypeParams` to `simplify`
 
@@ -4337,9 +4383,10 @@ abbrev segmentInnerCexLink : PipelinePhase → PipelinePhase := headOnlyCexLink
     and the polymorphic built-ins such as `select` and `update`), with the map and sequence
     operations extended to datatype values (`extendDataLits`). At any other target,
     `unchangedLabelBuild`. -/
-@[expose] def segmentTopBuild (unch : String → Bool)
+@[expose] def segmentTopBuild [LiftWorkBudget] (unch : String → Bool)
     (fns : Thunk (List (Lambda.LFunc CoreLParams))) (name : String) :
-    Target → Option String → (String → Option Procedure) → BackLink Expression Command Command
+    Target → Option String → (String → Option Procedure) →
+      BackLink Expression Command Command
   | .assert a, n, π =>
     { name := name
       lift := fun st o =>
@@ -4425,26 +4472,28 @@ def wpSeedUnits (reserved : List Expression.Ident) (input : Program) :
     with the WP phase recomputed on each (`wpSeedUnits`): when the head of `o` is at the top of
     the phase's output unit and the recomputation on the procedure of `st` gives that unit,
     the head is replaced by a lone slice with its environment and the loop-free oracle read
-    off the guarded run (`WP.wpSeedOracleOf`); otherwise `o` itself. -/
+    off the guarded run (`WP.wpSeedOracleOfW` at `replayFuelGuess`, its evaluations metered
+    from `work` steps); otherwise `o` itself. Also returns the steps left. -/
 def wpSeedHead
     (units : Thunk (List (Statements × Procedure ×
       Thunk (Except String (Imperative.WP.WOut Expression)))))
-    (st : Statements) (o : BackLinkOutcome Expression Command) :
-    BackLinkOutcome Expression Command :=
+    (st : Statements) (o : BackLinkOutcome Expression Command) (work : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
   match o.chain.head?, unitEntryOf? units st with
   | some h, some (_, w) =>
     match h.cfg with
     | .stmts lay env =>
-      match WP.wpSeedOracleOf (evalBounded replayFuelGuess) w.get st lay env h.oracle with
-      | some oracle => seedHead (fun env => (env.store.get, oracle)) o
-      | none => o
-    | _ => o
-  | _, _ => o
+      match WP.wpSeedOracleOfW replayFuelGuess w.get st lay env h.oracle work with
+      | (some oracle, left) => (seedHead (fun env => (env.store.get, oracle)) o, left)
+      | (none, left) => (o, left)
+    | _ => (o, work)
+  | _, _ => (o, work)
 
 /-- The WP phase's back-link (`--vcgen wp`), the first phase of the `--vcgen wp`
     VC-generation tail: the replaying link (`vcTailBuild`) with the seed `wpSeedHead`, built at
     the obligation's id in the phase's input (`wpUpstreamT`). -/
-def wpCexLink (phase : PipelinePhase) (reserved : List Expression.Ident) : PipelinePhase :=
+def wpCexLink (phase : PipelinePhase)
+    (reserved : List Expression.Ident) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
       let units := wpSeedUnits reserved input
@@ -4487,25 +4536,26 @@ def ssaSeedUnits (moreFns : @Lambda.Factory CoreLParams) (input : Program) :
     (`ssaSeedUnits`): when the head of `o` is at the top of the phase's output unit and the
     recomputation on the procedure of `st` gives that unit, the head is replaced by a lone
     slice with the guarded entry store (`WP.ssaEntryStore`) and the guarded oracle along the
-    path to the obligation (`WP.ssaWalk`, through the SSA phase's record of values); otherwise
-    `o` itself. -/
+    path to the obligation (`WP.ssaWalk`, through the SSA phase's record of values; its
+    evaluations metered from `work` steps, `WP.ssaSeedOfW` at `replayFuelGuess`); otherwise `o`
+    itself. Also returns the steps left. -/
 def ssaSeedHead
     (units : Thunk (List (Statements × Procedure ×
       Thunk (Except String (Imperative.WP.Ren Expression × Imperative.WP.SOut Expression)))))
     (a : Imperative.AssertId Expression)
-    (st : Statements) (o : BackLinkOutcome Expression Command) :
-    BackLinkOutcome Expression Command :=
+    (st : Statements) (o : BackLinkOutcome Expression Command) (work : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
   match o.chain.head?, unitEntryOf? units st with
   | some h, some (q, r) =>
     match h.cfg with
     | .stmts lay env =>
-      match WP.ssaSeedOf (evalBounded replayFuelGuess) r.get a st lay env h.oracle with
-      | some (ρ0, oracle) =>
-        seedHead (fun env => (WP.ssaEntryStore env.factory q.paramTys ρ0
-          (Imperative.Block.definedVars st false) env.store.get, oracle)) o
-      | none => o
-    | _ => o
-  | _, _ => o
+      match WP.ssaSeedOfW replayFuelGuess r.get a st lay env h.oracle work with
+      | (some (ρ0, oracle), left) =>
+        (seedHead (fun env => (WP.ssaEntryStore env.factory q.paramTys ρ0
+          (Imperative.Block.definedVars st false) env.store.get, oracle)) o, left)
+      | (none, left) => (o, left)
+    | _ => (o, work)
+  | _, _ => (o, work)
 
 /-- The SSA phase's back-link (`--vcgen wp`), a phase of the `--vcgen wp` VC-generation tail
     after its first: the carrying link (`vcTailBuild` without replay) with the seed
@@ -4536,18 +4586,20 @@ def initErasureSeedUnits (input output : Program) :
     the input's units with the names their procedures' `init`s define in the output
     (`initErasureSeedUnits`): when `st` is a unit of the input, the head is replaced by a lone
     slice with the head's environment gap-filled (`InitErasure.fillDefaults`) and the input's
-    oracle (`InitErasure.keptOracle`: the head's choices, with a value at each erased
-    nondeterministic `init`); otherwise `o` itself. -/
+    oracle (`InitErasure.keptOracleW`: the head's choices, with a value at each erased
+    nondeterministic `init`, its evaluations metered from `work` steps); otherwise `o` itself.
+    Also returns the steps left. -/
 def initErasureSeedHead
     (units : Thunk (List (Statements × Procedure × Thunk (Std.HashSet CoreIdent))))
-    (st : Statements) (o : BackLinkOutcome Expression Command) :
-    BackLinkOutcome Expression Command :=
+    (st : Statements) (o : BackLinkOutcome Expression Command) (work : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
   match o.chain.head?, unitEntryOf? units st with
   | some h, some (_, kept) =>
     let env := InitErasure.fillDefaults st h.cfg.getEnv
-    ⟨[{ cfg := .stmts [] env,
-        oracle := InitErasure.keptOracle env.factory kept.get env.store.get st h.oracle }], none⟩
-  | _, _ => o
+    let (oracle, left) :=
+      InitErasure.keptOracleW env.factory kept.get env.store.get st h.oracle work
+    (⟨[{ cfg := .stmts [] env, oracle }], .unconfirmed o.reason⟩, left)
+  | _, _ => (o, work)
 
 /-- The back-link of a phase of the `--vcgen wp` VC-generation tail after its first that erases
     `init`s and keeps every other statement (the rewrite loop `wpRewriteLoopPipelinePhase`, and
@@ -4558,8 +4610,8 @@ def initErasureCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
       let units := initErasureSeedUnits input output
-      .linked fun t _ π => vcTailBuild phase.phase.name false (fun _ st o =>
-        initErasureSeedHead units st o) t π }
+      .linked fun t _ π => vcTailBuild phase.phase.name false (fun _ st o w =>
+        initErasureSeedHead units st o w) t π }
 
 /-- Wire the loop-elimination phase to its transform-specific back-link
     `loopElimBackLink` (proved `loopElimBackLink_preserves`, `BackLinkPhases`)
@@ -4583,7 +4635,8 @@ def loopElimCexLink (phase : PipelinePhase) : PipelinePhase :=
     incoming claim on a unit the phase left unchanged without running the target's walk, with
     the target's direct link where the phase rewrote the unit; the direct link at a declaration
     check. -/
-def callElimBuild (π : String → Option Procedure) (origins : List CallElim.CallOrigin) :
+def callElimBuild [LiftWorkBudget] (π : String → Option Procedure)
+    (origins : List CallElim.CallOrigin) :
     Target → BackLink Expression Command Command
   | .assert a => callElimBackLinkT π origins (.assert a)
   | t => unchangedUnitTargetLink π "callElim" t
@@ -4618,11 +4671,23 @@ qualifies, the link being guarded by `BackLink.guardEmptyUnit`).  A wiring that 
 a target is valid because at a rewritten target its link is built for the new target
 from the incoming outcome's shape and well-formedness alone. -/
 
+/-- A phase list split after its type-checking phase (`typeCheckPipelinePhase`, by name) when
+    that phase comes first: type checking, which the verifier runs without a back-link carrier,
+    and the rest, whose carriers the lift composes, so the lift's chain ends at the program type
+    checking returns. Any other list is linked whole, so no phase loses its back-link. -/
+def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × List PipelinePhase :=
+  match phases with
+  | p :: rest =>
+    if p.phase.name == (typeCheckPipelinePhase).phase.name then ([p], rest) else ([], phases)
+  | [] => ([], [])
+
+
 /-- The phases before the linked phases of `transformLinkedPhases`, up to and including type
     checking: type checking alone. The verifier runs it without recording a back-link carrier
     (`splitAfterTypeCheck`), so the lift's chain ends at the program type checking returns,
     whose expressions are annotated and whose overloads are resolved, and a counterexample is
     confirmed on that program. The soundness theorems are about the type-checked program. -/
+@[nospecialize]
 def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
     List PipelinePhase :=
@@ -4667,6 +4732,7 @@ def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
     after the filter, `cfgLoopElim` cuts the loops of CFG bodies at their headers; call
     elimination and precondition elimination rewrite the commands of their blocks, and the
     other phases keep them as they are. -/
+@[nospecialize]
 def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
     List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
@@ -4917,7 +4983,6 @@ def symExecCexLink (options : VerifyOptions := VerifyOptions.default)
       { link := CFGSymExecLink.crossLink phase.phase.name
           (fun a => { a with md := symExecInputMd a.md }) holders ctx.runs
         modelRun := CFGSymExecLink.crossModelRun holders ctx.runs
-        modelRunWorkLeft := CFGSymExecLink.crossModelRunWorkLeft holders ctx.runs
         rerun := CFGSymExecLink.crossRerun
         lift_eq := fun _ _ _ _ _ _ => rfl } }
 
@@ -5012,7 +5077,7 @@ def VerifyOptions.celGatingIssue? (o : VerifyOptions) (phases : Option (List Pip
   let unlinked (p : PipelinePhase) : Bool :=
     p.phase.name == (passiveVCPipelinePhase .usp []).phase.name &&
       (!passive || p.buildCrossLink.isNone ||
-        p.buildBackLink { decls := [] } { decls := [] } matches .unavailable _)
+        @PipelinePhase.buildBackLink p ⟨0⟩ { decls := [] } { decls := [] } matches .unavailable _)
   match phases with
   | some ps => if o.celMode == .gating && ps.any unlinked then
       some celModeGatingNoBackLinkMessage else none
@@ -5049,36 +5114,40 @@ def passiveSeedUnits (reserved : List String) (input : Program) :
     the procedure of `st` is known, the head is replaced by a
     lone slice whose store holds the parameters' values on entry, and the `old` copies of the
     in-out ones (`symEvalWithOlds`), and whose oracle holds the values of the procedure's
-    nondeterministic steps along the model's path to the check (`PassiveVC.passiveSeed`). The
-    model is the head's run of its unit: the values its `init`s bind (`WP.initVals`), else its
-    store. The store keeps only closed values (`closedPart`). Otherwise `o` itself.
+    nondeterministic steps along the model's path to the check (`PassiveVC.passiveSeedW`). The
+    model is the head's run of its unit: the values its `init`s bind (`WP.initValsW`), else its
+    store. The store keeps only closed values (`closedPart`). Otherwise `o` itself. The
+    evaluations are metered from `work` steps; also returns the steps left.
 
     A procedure with a CFG body has no unit here (`unitEntries`): a check it holds lifts across
     the phase to its bracketed CFG instead, by the phase's cross carrier (`PassiveVC.crossLink`). -/
 def passiveSeedHead
     (units : Thunk (List (Statements × Procedure × Thunk (Option PassiveVC.SeedPlan))))
     (a : Imperative.AssertId Expression) (st : Statements)
-    (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
+    (o : BackLinkOutcome Expression Command) (work : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
   match o.chain.head?, unitEntryOf? units st with
   | some h, some (proc, plan) =>
     match h.cfg, plan.get with
     | .stmts lay env, some plan =>
-      let vals := WP.initVals (evalBounded replayFuelGuess) env.factory lay env.store.get h.oracle
+      let (vals, work) :=
+        (WP.initValsW replayFuelGuess env.factory lay env.store.get h.oracle).run work
       let val : CoreIdent → Option Expression.Expr := fun x =>
         (vals.lookup x).orElse fun _ => env.store.get x
-      match PassiveVC.passiveSeed replayFuelGuess plan env.factory proc a val with
-      | some (pv, oracle) =>
-        seedHead (fun _ => (closedPart fun y => (symEvalWithOlds proc pv).lookup y |>.join,
-          oracle)) o
-      | none => o
-    | _, _ => o
-  | _, _ => o
+      match (PassiveVC.passiveSeedW replayFuelGuess plan env.factory proc a val).run work with
+      | (some (pv, oracle), left) =>
+        (seedHead (fun _ => (closedPart fun y => (symEvalWithOlds proc pv).lookup y |>.join,
+          oracle)) o, left)
+      | (none, left) => (o, left)
+    | _, _ => (o, work)
+  | _, _ => (o, work)
 
 /-- The statement back-link of the passive VC phase named `name` (`passiveVCCexLink`), from its
     input: the replaying link (`vcTailBuild`) with the seed `passiveSeedHead`, built at the
-    obligation's id in the phase's input (`passiveVCUpstream`). -/
-def passiveVCBuild (name : String) (reserved : List String) (input _output : Program) :
-    RuntimeBackLink :=
+    obligation's id in the phase's input (`passiveVCUpstream`). The seed and the replay share
+    the phase's share of the lift's work budget, in sequence. -/
+def passiveVCBuild [LiftWorkBudget] (name : String) (reserved : List String)
+    (input _output : Program) : RuntimeBackLink :=
   let units := passiveSeedUnits reserved input
   .linked (fun t _ π => vcTailBuild name true (passiveSeedHead units) t π)
     (upstreamTarget := passiveVCUpstream)
@@ -5087,7 +5156,7 @@ def passiveVCBuild (name : String) (reserved : List String) (input _output : Pro
     VC-generation tail: `passiveVCBuild` for a check of a structured procedure. The phase keeps each
     procedure's name, so the name passed up from downstream is the obligation's procedure.
     `reserved` are the names of the functions given outside the program, which the phase's
-    names avoid (`wpReserved`).
+    names avoid (`wpReserved`). It replays at every target (`ReplaysAt.always`).
 
     A check of a procedure with a CFG body lifts across the phase to that procedure's bracketed
     CFG instead, by the phase's cross carrier (`PassiveVC.crossLink`): the run the solver's model
@@ -5095,8 +5164,8 @@ def passiveVCBuild (name : String) (reserved : List String) (input _output : Pro
     (`PassiveVC.modelRun`, from the model the phase after it puts in the head's store,
     `passiveModelCexLink`), rerun at that CFG (`CFGSymExecLink.crossRerun`). It reads a context
     of its own (`PassiveVC.CrossCtx.of`), and names a check at the phase's input by
-    `passiveVCInputMd` of its metadata. The work of reading the run off the model is not counted
-    in the lift's budget (`CFGCross.modelRunWorkLeft` is the default); the reruns are. -/
+    `passiveVCInputMd` of its metadata. Reading the run off the model and the rerun share the
+    crossing's share of the lift's work budget, in sequence. -/
 def passiveVCCexLink (phase : PipelinePhase) (reserved : List String) : PipelinePhase :=
   { phase with
     buildBackLink := passiveVCBuild phase.phase.name reserved
@@ -5109,33 +5178,39 @@ def passiveVCCexLink (phase : PipelinePhase) (reserved : List String) : Pipeline
           (fun a => { a with md := passiveVCInputMd a.md }) ctx
         modelRun := PassiveVC.modelRun ctx
         rerun := CFGSymExecLink.crossRerun
-        lift_eq := fun _ _ _ _ _ _ => rfl } }
+        lift_eq := fun _ _ _ _ _ _ => rfl }
+    replaysAt := fun _ _ => .always }
 
 /-- The incoming outcome with the store of its head's environment holding the values the
-    `init`s of the head's unit bind along the head's oracle (`WP.initVals`), else the store's
-    own, keeping only closed values (`closedPart`), and the head's oracle kept. Under passive VC
-    generation those `init`s declare the obligation's incarnations, so the store then holds the
-    solver's model, as the passive VC phase's cross carrier reads it (`CFGCross.modelRun`). -/
+    `init`s of the head's unit bind along the head's oracle (`WP.initValsW`, metered from `work`
+    steps), else the store's own, keeping only closed values (`closedPart`), and the head's
+    oracle kept; also the steps left. Under passive VC generation those `init`s declare the
+    obligation's incarnations, so the store then holds the solver's model, as the passive VC
+    phase's cross carrier reads it (`CFGCross.modelRun`). -/
 def passiveModelHead (_ : Imperative.AssertId Expression) (_ : Statements)
-    (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
+    (o : BackLinkOutcome Expression Command) (work : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
   match o.chain.head? with
   | some h =>
     match h.cfg with
     | .stmts lay env =>
-      let vals := WP.initVals (evalBounded replayFuelGuess) env.factory lay env.store.get h.oracle
-      seedHead (fun env => (closedPart fun y => (vals.lookup y).orElse fun _ => env.store.get y,
-        h.oracle)) o
-    | _ => o
-  | none => o
+      let (vals, left) :=
+        (WP.initValsW replayFuelGuess env.factory lay env.store.get h.oracle).run work
+      (seedHead (fun env => (closedPart fun y => (vals.lookup y).orElse fun _ => env.store.get y,
+        h.oracle)) o, left)
+    | _ => (o, work)
+  | none => (o, work)
 
 /-- The back-link of the phase right after the passive VC phase (`betaReduce`): the carrying
     link of the VC-generation tail (`vcTailBuild` without replay, as `headOnlyCexLink`), with
     the seed `passiveModelHead`, which puts the model in the head's store for the passive VC
-    phase's cross carrier. -/
+    phase's cross carrier. Its seed evaluates at an assertion, so unlike `headOnlyCexLink` it
+    runs metered work at every target (`ReplaysAt.always`). -/
 def passiveModelCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun _ _ =>
-      .linked (fun t _ π => vcTailBuild phase.phase.name false passiveModelHead t π) }
+      .linked (fun t _ π => vcTailBuild phase.phase.name false passiveModelHead t π)
+    replaysAt := fun _ _ => .always }
 
 /-- The phases of `passiveVCGenPhases` after type checking and before the passive VC phase: the
     erasure of type ascriptions, the procedure filters, CFG loop elimination, call elimination, the termination check,
@@ -5181,7 +5256,8 @@ def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     its name: `declObligationsCexLink` for the declaration phase, `wpCexLink` for the WP phase,
     `ssaCexLink` for the SSA phase, `initErasureCexLink` for the rewrite loop, the direct link for
     any other phase. -/
-def wpVCGenLink (moreFns : @Lambda.Factory CoreLParams) (phase : PipelinePhase) : PipelinePhase :=
+def wpVCGenLink (moreFns : @Lambda.Factory CoreLParams)
+    (phase : PipelinePhase) : PipelinePhase :=
   if phase.phase.name == declObligationsPipelinePhase.phase.name then
     declObligationsCexLink phase
   else if phase.phase.name == wpPipelinePhase.phase.name then wpCexLink phase (wpReserved moreFns)
@@ -5240,14 +5316,13 @@ def preSymbolicEvalPipelinePhases : List PipelinePhase :=
    simplifyPhase,
    NondetElim.nondetElimPipelinePhase]
 
-/-- The runtime link of `stringsToSmtCexLink` on a program the phase rewrote, at a target of the
-    procedure `n`: the unchanged-unit certificates where `unch` reports the unit of `n` unchanged,
-    and otherwise the empty outcome. -/
-def stringsToSmtBuild (unch : String → Bool) (name : String) :
+/-- The runtime link of `stringsToSmtCexLink`, at a target of the procedure `n`: the
+    unchanged-unit certificates where `unch` reports the unit of `n` unchanged, and otherwise the
+    empty outcome. -/
+def stringsToSmtBuild [LiftWorkBudget] (unch : Option String → Bool) (name : String) :
     Target → Option String → (String → Option Procedure) → BackLink Expression Command Command
   | t, n, π =>
-    if n.any unch then unchangedUnitTargetLink π name t
-    else { name, lift := fun _ _ => .empty }
+    if !unch n then { name, lift := fun _ _ => .empty } else unchangedUnitTargetLink π name t
 
 /-- The wiring of `stringsToSmt`. On a program with no string of another carrier
     (`Program.onlySmtStrings`) the phase returns its input, so the unchanged-unit certificates
@@ -5271,20 +5346,11 @@ def stringsToSmtCexLink (phase : PipelinePhase) : PipelinePhase :=
   { phase with
     buildBackLink := fun input output =>
       if input.onlySmtStrings then
-        .linked fun t _ π => unchangedUnitTargetLink π phase.phase.name t
+        .linked (stringsToSmtBuild (fun _ => true) phase.phase.name)
       else
         let changed := Thunk.mk fun _ => changedUnitNames input output
-        .linked (stringsToSmtBuild (unchangedIn changed) phase.phase.name) }
-
-/-- A phase list split after its type-checking phase (`typeCheckPipelinePhase`, by name) when
-    that phase comes first: type checking, which the verifier runs without a back-link carrier,
-    and the rest, whose carriers the lift composes, so the lift's chain ends at the program type
-    checking returns. Any other list is linked whole, so no phase loses its back-link. -/
-def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × List PipelinePhase :=
-  match phases with
-  | p :: rest =>
-    if p.phase.name == (typeCheckPipelinePhase).phase.name then ([p], rest) else ([], phases)
-  | [] => ([], [])
+        .linked (stringsToSmtBuild (·.any (unchangedIn changed)) phase.phase.name)
+    replaysAt := fun _ _ => .notAtAssert }
 
 /-- The phases of the default order under `options` up to and including type checking, which
     run before `coreLinkedPhases` without back-link carriers (`splitAfterTypeCheck`): under `usp`
@@ -5315,6 +5381,7 @@ def coreTypeCheckPhases
     the procedure filters and the termination check, which have the direct link
     (`withDirectCexLink`). Every order ends with `stringsToSmt`, after
     `separateVarNames`. -/
+@[nospecialize]
 def coreStatementLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
@@ -5395,8 +5462,10 @@ def cfgInputReplayFactory (input : Program) :
     `cfgInputReplayFactory`), since its input may call functions the factory below it lacks,
     such as the generic functions monomorphization specializes. Symbolic execution lifts across
     to CFG bodies with its cross carrier, and the phases after it lift statement outcomes only,
-    so these phases get no CFG back-link (`unavailable`). -/
-def symExecCFGLinkOf (name : String) : Program → Program → CFGBackLink :=
+    so these phases get no CFG back-link (`unavailable`). Each rerun of a link runs within the
+    work budget of the `LiftWorkBudget` instance. -/
+@[nospecialize]
+def symExecCFGLinkOf [LiftWorkBudget] (name : String) : Program → Program → CFGBackLink :=
   let after := [(symExecPipelinePhase).phase.name, betaReducePipelinePhase.phase.name,
     contextualRewritePhase.phase.name, (lambdaLiftPipelinePhase).phase.name,
     separateVarNamesPipelinePhase.phase.name, stringsToSmtPipelinePhase.phase.name]
@@ -5410,31 +5479,13 @@ def symExecCFGLinkOf (name : String) : Program → Program → CFGBackLink :=
   else if name == callElimPipelinePhase.phase.name then CFGLinks.callElimCexLink name
   else fun input _ => CFGLinks.directCexLinkWith (cfgInputReplayFactory input) name input
 
-/-- The factory the CFG back-link of the phase named `name` reruns at under `--vcgen symexec`
-    (`symExecCFGLinkOf`), from the incoming head's factory: `cfgInputReplayFactory` of the input
-    for a phase whose link is the direct link with an extended factory, `id` for any other. -/
-def symExecCFGFactoryExtOf (name : String) (input _output : Program) :
-    @Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams :=
-  let own := [(symExecPipelinePhase).phase.name, betaReducePipelinePhase.phase.name,
-    contextualRewritePhase.phase.name, (lambdaLiftPipelinePhase).phase.name,
-    separateVarNamesPipelinePhase.phase.name, stringsToSmtPipelinePhase.phase.name,
-    (filterProceduresPipelinePhase []).phase.name,
-    loopElimPipelinePhase.phase.name, insertLoopInvariantAssertsPipelinePhase.phase.name,
-    NondetElim.nondetElimPipelinePhase.phase.name, termCheckPipelinePhase.phase.name,
-    (precondElimPipelinePhase).phase.name, cfgLoopElimPipelinePhase.phase.name,
-    callElimPipelinePhase.phase.name]
-  if own.contains name then id else cfgInputReplayFactory input
-
 /-- The phase with its CFG back-link under `--vcgen symexec`, `usp` and `uwp`
-    (`symExecCFGLinkOf`) and the factory that link reruns at (`symExecCFGFactoryExtOf`). Its
-    statement back-link and its transform are the phase's. Under `usp` and `uwp`, the passive VC
-    phase takes the place of symbolic execution: its cross carrier is the one the lift crosses
-    at (`splitAtCross`), so its own CFG back-link, and those of the phases after it, are never
-    used. -/
+    (`symExecCFGLinkOf`). Its statement back-link and its transform are the phase's. Under `usp`
+    and `uwp`, the passive VC phase takes the place of symbolic execution: its cross carrier is
+    the one the lift crosses at (`splitAtCross`), so its own CFG back-link, and those of the
+    phases after it, are never used. -/
 def withSymExecCFGLink (phase : PipelinePhase) : PipelinePhase :=
-  { phase with
-      buildCFGBackLink := symExecCFGLinkOf phase.phase.name
-      buildCFGFactoryExt := symExecCFGFactoryExtOf phase.phase.name }
+  { phase with buildCFGBackLink := symExecCFGLinkOf phase.phase.name }
 
 /-- The pipeline phases that follow the leading phases up to type checking
     (`coreTypeCheckPhases`), whose counterexample back-links the lift composes
@@ -5453,6 +5504,17 @@ def coreLinkedPhases
   | .symexec _ | .usp | .uwp => (coreStatementLinkedPhases options moreFns).map withSymExecCFGLink
   | _ => coreStatementLinkedPhases options moreFns
 
+/-- The steps the VC check of a model of the obligation labelled `label` starts from, the share
+    of its lift's own stage: `liftShare options.liftWorkBudget k`, `k` the number of linked phases
+    that lift replays at (`VerifyOptions.liftStageCounts`). For options without those counts (those
+    of a back end a caller builds before the verifier runs the pipeline, `verifyPipeline`'s
+    `solver`) and for a label the counts miss, `k` is the number of linked phases of the default
+    order (`coreLinkedPhases`), which no lift through that order exceeds. -/
+abbrev VerifyOptions.vcCheckWork (options : VerifyOptions) (label : String) : LiftWorkBudget :=
+  liftShare options.liftWorkBudget <| match options.liftStageCounts.bind (·.get[label]?) with
+    | some k => k.get
+    | none => (coreLinkedPhases options).length
+
 /-- The full pipeline phases for program-to-program transforms, including
     type checking, symbolic evaluation, and common subexpression elim: the phases up to
     type checking (`coreTypeCheckPhases`), then the linked phases (`coreLinkedPhases`). -/
@@ -5460,6 +5522,7 @@ def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
   coreTypeCheckPhases options moreFns ++ coreLinkedPhases options moreFns
+
 
 /-- What the back end needs of the program the pipeline hands it, as opposed to
     what one phase asks of another. A phase list that does not deliver these is
@@ -5761,7 +5824,7 @@ def applyReconstructionVerdict (property : PropertyType)
     tests can override.
 
     It serves two roles: the budget `runVCCheck` evaluates the obligation under, and
-    the fuel `resolveCexValuationFuel` checks the valuation at and returns when the check is
+    the fuel `resolveCexValuationFuelW` checks the valuation at and returns when the check is
     genuine. Both are guesses, not derived from the obligation. -/
 def vcCheckDefaultFuel : Nat := 20000
 
@@ -5777,408 +5840,6 @@ def SMT.Result.liftModel? (r : SMT.Result) (constructorNames : Std.HashSet Strin
 def SMT.Result.shownModel? (shown : SMT.Result) (constructorNames : Std.HashSet String) :
     Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :=
   shown.model?.map fun m => convertModelWithValues m constructorNames
-
-/-- The work the VC check and the lift may spend on one result, in steps. The VC check's work is
-    the evaluator's steps on the obligation under the valuation (`LExpr.evalCounted`, each call
-    of the evaluator one step). The lift's work is counted by a run of the replay before the
-    replay (`replayWorkLeft`): one step per statement it runs and the evaluator's steps on each
-    expression it evaluates, with each callee's body run at its call and each loop iteration
-    run, all drawn from this one budget. A result that needs more is reported unknown, not
-    replayed. The value is sized on a sample of 750 corpus programs (z3, both VC generators):
-    a million steps changes no confirmed failure, while `fib(26)` alone needs more than that
-    and is reported unknown without running it. On that sample a lift that exhausts the budget
-    stops within about 3 s, and no run with such a lift exceeds about 200 MiB peak memory. -/
-def liftWorkBudget : Nat := 1000000
-
-/-- The steps of `liftWorkBudget` left after the evaluator's work on the obligation `ob` under
-    the valuation `σ` at fuel `fuel`, in the factory `F`: each assumption and the goal evaluated
-    in order as the VC check evaluates them (`valuationObligationCheck'`), a definition's value
-    bound for the entries after it; `none` when the budget `budget` runs out. -/
-def obligationWorkLeft (F : @Lambda.Factory CoreLParams) (fuel budget : Nat)
-    (ob : ProofObligation Expression) (σ : RStore Expression) : Option Nat := do
-  let step (acc : RStore Expression × Nat) (entry : Imperative.PathConditionEntry Expression) :
-      Option (RStore Expression × Nat) :=
-    let (store, b) := acc
-    match entry with
-    | .varDecl n _ (.det e) =>
-      (Lambda.LExpr.evalCounted fuel b F store e).map fun (v, _, b) =>
-        (fun x => if x == n then some v else store x, b)
-    | .varDecl _ _ .nondet => some (store, b)
-    | .assumption _ e _ => (Lambda.LExpr.evalCounted fuel b F store e).map fun (_, _, b) => (store, b)
-    | .distinct _ es => es.foldlM (init := (store, b)) fun (st, b) e =>
-        (Lambda.LExpr.evalCounted fuel b F st e).map fun (_, _, b) => (st, b)
-  let (store, b) ← ob.assumptions.flatten.foldlM step (σ, budget)
-  let (_, _, b) ← Lambda.LExpr.evalCounted fuel b F store ob.obligation
-  pure b
-
-/-- Whether the VC check of the obligation `ob` under the valuation `σ` fits in
-    `liftWorkBudget` (in the factory `F`, at the VC check's fuel): `obligationWorkLeft`. -/
-def withinCheckWork (F : @Lambda.Factory CoreLParams) (ob : ProofObligation Expression)
-    (σ : RStore Expression) : Bool :=
-  (obligationWorkLeft F vcCheckDefaultFuel liftWorkBudget ob σ).isSome
-
-/-- The store of a counted run (`replayWorkLeft`): the values of `writes` over those of `base`,
-    an entry `none` unbinding its variable. A map keeps each lookup's cost independent of the
-    run's length. -/
-structure WorkStore where
-  /-- The store the run starts from. -/
-  base : RStore Expression
-  /-- The variables the run wrote, with their values. -/
-  writes : Std.HashMap Expression.Ident (Option Expression.Expr) := {}
-
-/-- The value of `x` in `σ`. -/
-def WorkStore.get (σ : WorkStore) (x : Expression.Ident) : Option Expression.Expr :=
-  match σ.writes.get? x with
-  | some v => v
-  | none => σ.base x
-
-/-- `σ` with `x` bound to `v` (unbound when `v` is `none`). -/
-def WorkStore.set (σ : WorkStore) (x : Expression.Ident) (v : Option Expression.Expr) :
-    WorkStore :=
-  { σ with writes := σ.writes.insert x v }
-
-/-- The store after a block whose entry store is `parent` ends in `σ`: the variables of `parent`
-    keep the values `σ` gives them, the block's own are dropped (`ScopeFrame.exit`). -/
-def WorkStore.exitTo (parent σ : WorkStore) : WorkStore :=
-  { σ with writes := σ.writes.fold (init := σ.writes) fun m x _ =>
-      if (parent.get x).isNone then m.insert x none else m }
-
-/-- The most statements one activation of a counted run (`replayWorkLeft`) runs: the fuel of the
-    contract guard's replay at the VC check's fuel (`contractGuardFuel`). The replay runs at most
-    its fuel's steps in an activation, and then stops (`replayFuelExhausted`). -/
-def liftReplayFuel : Nat := 2 * vcCheckDefaultFuel + 1000
-
-/-- What a counted run (`replayWorkLeft`) has left: the steps of the budget and the statements
-    the current activation may still run. -/
-structure WorkLeft where
-  /-- The steps left of the budget. -/
-  budget : Nat
-  /-- The statements the current activation may still run. -/
-  fuel : Nat
-
-/-- How a counted run of statements (`replayWorkLeft`) ends, with what it leaves: in the store
-    `σ`; leaving the blocks up to the one labeled `label` (an `exit`), in the store `σ`; at the
-    target, where the replay halts (a target `assert` or call precondition whose condition is
-    `false`, a target `cover` whose condition is `true`); or where the replay stops otherwise (an
-    assigned value is not a value, a call cannot run, a deterministic guard is not a Boolean, the
-    activation's fuel is spent). -/
-inductive ReplayWork where
-  | normal (σ : WorkStore) (left : WorkLeft)
-  | exiting (label : String) (σ : WorkStore) (left : WorkLeft)
-  | hit (left : WorkLeft)
-  | stopped (left : WorkLeft)
-
-instance : Inhabited ReplayWork := ⟨.stopped { budget := 0, fuel := 0 }⟩
-
-/-- What a `ReplayWork` leaves. -/
-def ReplayWork.left : ReplayWork → WorkLeft
-  | .normal _ b | .exiting _ _ b | .hit b | .stopped b => b
-
-/-- Whether a `ReplayWork` ends at the target (`ReplayWork.hit`). -/
-def ReplayWork.isHit : ReplayWork → Bool
-  | .hit _ => true
-  | _ => false
-
-/-- The steps of `budget` left after a run of the statements `ss` from the store `σ`, as the replay
-    runs them (`Calls.runCallInterp` at `CallMode.contract`), in the factory `F`, callees resolved
-    by `π`, every expression evaluated by `LExpr.evalCounted` at fuel `fuel`; `none` when the budget
-    runs out. One step per statement run, including each entry of a loop, and the evaluator's steps
-    on every expression the replay evaluates: the value of an `init` or a `set`, which is bound for
-    the statements after it; a condition; a call's arguments and its callee's pre- and
-    postconditions; a guard, whose value picks the branch, and a loop's body run again on each
-    iteration. A call to a callee with a structured body runs that body from the callee's entry
-    frame (`Calls.callEntryStore`) at `depth - 1`, and writes its outputs back; a callee the replay
-    runs as its contract (`CallMode.runsContract`) havocs its outputs. A nondeterministic value,
-    which the replay takes from its oracle, is the value `nd` gives the variable, as the oracle's
-    values come from the valuation; a variable `nd` does not give is unbound. The condition of an
-    `assert` or a `cover` is evaluated only at the target `target` (its label and metadata, as the
-    replay's halting predicate `assertFailureHalt` matches them; no statement is the target when
-    `target` is `none`), the only one whose condition the replay evaluates. A non-free
-    precondition of a callee is the target when its label and its metadata with the call's file
-    range (`MetaData.setCallSiteFileRange`) are the target's, as `rPreconditionEvents` emits its
-    check. The run halts where the replay halts (`ReplayWork.hit`): at a target `assert` or
-    precondition whose condition is `false`, and at a target `cover` whose condition is `true`.
-    It stops where the replay stops otherwise: at an `init` or a
-    `set` whose value is not a value (`isValue`, where the replay stops with `illTypedValue`), at a
-    call it cannot run or one whose outputs are not all values (where the replay stops with
-    `illTypedValue`), and at a deterministic guard that is not a Boolean. A call with an argument
-    whose value is not a value and reads a name the callee's entry frame binds runs out of the
-    budget: in the callee that name stands for the value itself, so evaluating it unfolds the value
-    into itself, with no bound on the size of the terms the unfolding builds. The run does not know
-    the branch the replay takes at a nondeterministic `ite`, so it runs both branches, each from
-    `σ`, and a nondeterministic loop's body once from `σ`; it ends where either reaches the target
-    (`ReplayWork.hit`), since the target's counterexample takes the branch that holds the target.
-    A call of a callee with a CFG body ends the run: the default pipeline orders refuse CFG bodies
-    before the back end (`assertNoCFGBodies`), and the contract guard does not confirm a replay
-    that runs one with a contract (`guardedReplay`). An activation stops after `liftReplayFuel`
-    statements, as the replay stops at its fuel. -/
-partial def replayWorkLeft (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (fuel : Nat) (nd : RStore Expression) (target : Option (Imperative.AssertId Expression))
-    (depth : Nat) (σ : WorkStore) (b : WorkLeft) (ss : List Statement) : Option ReplayWork :=
-  match ss with
-  | [] => some (.normal σ b)
-  | s :: rest => do
-    let b ← tick b
-    if b.fuel == 0 then pure (.stopped b) else
-    match ← stmt σ b s with
-    | .normal σ b => replayWorkLeft F π fuel nd target depth σ b rest
-    | r => pure r
-where
-  /-- One statement's step: one step of the budget and one of the activation's fuel; `none` when
-      the budget is spent. -/
-  tick (b : WorkLeft) : Option WorkLeft :=
-    if b.budget == 0 then none else some { b with budget := b.budget - 1, fuel := b.fuel - 1 }
-  /-- Whether the `assert` or `cover` labeled `l` with the metadata `md` is the target. -/
-  isTarget (l : String) (md : Imperative.MetaData Expression) : Bool :=
-    target.any fun t => t.label == l && decide (t.md = md)
-  /-- The run of the `assert` (`stopOn` is `false`) or `cover` (`stopOn` is `true`) labeled `l`
-      with the metadata `md` and the condition `e` from `σ`: the target's condition is evaluated,
-      and the run halts at the target (`ReplayWork.hit`) when it is `stopOn`. -/
-  check (σ : WorkStore) (b : WorkLeft) (l : String) (md : Imperative.MetaData Expression)
-      (e : Expression.Expr) (stopOn : Bool) : Option ReplayWork := do
-    if !isTarget l md then pure (.normal σ b) else
-    let (v, b) ← ev σ b e
-    pure (if InterpLang.boolLit? (P := Expression) v == some stopOn then .hit b
-      else .normal σ b)
-  /-- The value of `e` in `σ` and what is left of `b`. -/
-  ev (σ : WorkStore) (b : WorkLeft) (e : Expression.Expr) : Option (Expression.Expr × WorkLeft) :=
-    (Lambda.LExpr.evalCounted fuel b.budget F σ.get e).map fun (v, _, k) =>
-      (v, { b with budget := k })
-  /-- The values of `es` in `σ` and what is left of `b`. -/
-  evs (σ : WorkStore) (b : WorkLeft) : List Expression.Expr →
-      Option (List Expression.Expr × WorkLeft)
-    | [] => some ([], b)
-    | e :: es => do
-      let (v, b) ← ev σ b e
-      let (vs, b) ← evs σ b es
-      pure (v :: vs, b)
-  /-- A block's run from `σ`, `label` its label: an `exit` of `label` ends the block, and the
-      body's own variables are dropped at its end (`WorkStore.exitTo`). -/
-  block (label : Option String) (σ : WorkStore) (b : WorkLeft) (body : List Statement) :
-      Option ReplayWork := do
-    match ← replayWorkLeft F π fuel nd target depth σ b body with
-    | .normal σ' b => pure (.normal (σ.exitTo σ') b)
-    | .exiting l σ' b =>
-      pure (if label == some l then .normal (σ.exitTo σ') b else .exiting l (σ.exitTo σ') b)
-    | r => pure r
-  /-- The run of a loop with guard `g` and body `body` from `σ`, its entry already counted. -/
-  loop (g : Expression.Expr) (body : List Statement) (σ : WorkStore) (b : WorkLeft) :
-      Option ReplayWork := do
-    let (v, b) ← ev σ b g
-    match InterpLang.boolLit? (P := Expression) v with
-    | some true =>
-      match ← block none σ b body with
-      | .normal σ b =>
-        let b ← tick b
-        if b.fuel == 0 then pure (.stopped b) else loop g body σ b
-      | r => pure r
-    | some false => pure (.normal σ b)
-    | none => pure (.stopped b)
-  /-- The run of one statement `s` from `σ`, its step already counted. -/
-  stmt (σ : WorkStore) (b : WorkLeft) (s : Statement) : Option ReplayWork := do
-    match s with
-    | .cmd (.cmd (.init n _ (.det e) _)) | .cmd (.cmd (.set n (.det e) _)) =>
-      let (v, b) ← ev σ b e
-      pure (if (InterpLang.ops (P := Expression)).isValue F v then .normal (σ.set n (some v)) b
-        else .stopped b)
-    | .cmd (.cmd (.init n _ .nondet _)) | .cmd (.cmd (.set n .nondet _)) =>
-      pure (.normal (σ.set n (nd n)) b)
-    | .cmd (.cmd (.assert l e md)) => check σ b l md e false
-    | .cmd (.cmd (.cover l e md)) => check σ b l md e true
-    | .cmd (.cmd (.assume _ e _)) =>
-      let (_, b) ← ev σ b e
-      pure (.normal σ b)
-    | .cmd (.call procName tyArgs args md) => call σ b procName tyArgs args md
-    | .block label body _ => block (some label) σ b body
-    | .ite (.det c) t e _ =>
-      let (v, b) ← ev σ b c
-      match InterpLang.boolLit? (P := Expression) v with
-      | some true => block none σ b t
-      | some false => block none σ b e
-      | none => pure (.stopped b)
-    | .ite .nondet t e _ =>
-      let rt ← block none σ b t
-      if rt.isHit then pure rt else
-      let re ← block none σ rt.left e
-      pure (if re.isHit then re else .normal σ re.left)
-    | .loop (.det g) _ _ body _ => loop g body σ b
-    | .loop .nondet _ _ body _ =>
-      let r ← block none σ b body
-      pure (if r.isHit then r else .normal σ r.left)
-    | .exit label _ => pure (.exiting label σ b)
-  /-- The run of a call of `procName` at the type arguments `tyArgs` with the arguments `args`
-      and the metadata `md` from `σ`, as `Calls.callBody` runs it. -/
-  call (σ : WorkStore) (b : WorkLeft) (procName : String)
-      (tyArgs : Option (List Expression.Ty)) (args : List (CallArg Expression))
-      (md : Imperative.MetaData Expression) : Option ReplayWork := do
-    let stop := some (.stopped b)
-    let some p₀ := π procName | stop
-    let some p := ProcedureTypeInstantiation.instantiate p₀ (tyArgs.getD []) | stop
-    if depth == 0 then stop else
-    let (inputVals, b) ← evs σ b (Calls.getInputExprs args)
-    let stop := some (.stopped b)
-    let some outOnlyVals := (Imperative.CallArg.getOutArgs args).mapM σ.get | stop
-    let entry : WorkStore := { base := Calls.callEntryStore p inputVals outOnlyVals }
-    if inputVals.any fun v => !(InterpLang.ops (P := Expression)).isValue F v &&
-        (Lambda.LExpr.freeVars v).any fun (x, _) => (entry.base x).isSome then none
-    let b ← match ← pre entry b md p.spec.preconditions.toList with
-      | .inl b => some b
-      | .inr r => return r
-    let outputNames := ProcedureHeader.outputParams (P := Expression) p.header
-    let (final, b) ← if CallMode.contract.runsContract p.body then
-        some (outputNames.foldl (fun σ x => σ.set x (nd x)) entry, b)
-      else match p.body with
-        | .structured body _ =>
-          match ← replayWorkLeft F π fuel nd target (depth - 1) entry
-              { b with fuel := liftReplayFuel } body with
-          | .normal σ' b' => some (σ', { b with budget := b'.budget })
-          | .hit b' => return .hit { b with budget := b'.budget }
-          | r => return .stopped { b with budget := r.left.budget }
-        | _ => return .stopped b
-    let (_, b) ← evs final b (p.spec.postconditions.map (·.2.expr))
-    let some modvals := outputNames.mapM final.get | some (.stopped b)
-    if !modvals.all ((InterpLang.ops (P := Expression)).isValue F) then return .stopped b
-    let lhs := Imperative.CallArg.getLhs args
-    pure (.normal ((lhs.zip modvals).foldl (fun σ (x, v) => σ.set x (some v)) σ) b)
-  /-- The run of the preconditions `ps` of a call with the metadata `md` from the callee's entry
-      store `σ`: each condition evaluated in order; `.inr` of `ReplayWork.hit` at the first
-      non-free one that is the target (`isTarget`, its metadata with the call's file range) and
-      evaluates to `false`, `.inl` of what is left otherwise. -/
-  pre (σ : WorkStore) (b : WorkLeft) (md : Imperative.MetaData Expression) :
-      List (String × Procedure.Check) → Option (WorkLeft ⊕ ReplayWork)
-    | [] => some (.inl b)
-    | (l, c) :: ps => do
-      let (v, b) ← ev σ b c.expr
-      if decide (c.attr = .Default) && isTarget l (c.md.setCallSiteFileRange md) &&
-          InterpLang.boolLit? (P := Expression) v == some false then
-        return .inr (.hit b)
-      pre σ b md ps
-
-/-- Whether the lift of the obligation `ob` under the valuation `σ` fits in `liftWorkBudget`, in
-    the factory `F` with the callees `π`: one budget covers the evaluator's work on `ob`
-    (`obligationWorkLeft`, at the VC check's fuel) counted twice, once for the VC check and once
-    for the definitions, assumptions and goal of `ob` that the replay of the obligation's unit
-    evaluates, and the counted run of the statements `source` from `sourceStore`
-    (`replayWorkLeft`, the replay's nondeterministic values taken from `sourceStore`, the run
-    stopped at the target `target`). The replay of the unit also evaluates the assumptions of the
-    branches of an `if *` that joins before the target, which `ob` leaves out (`cfgBranchFib` in
-    `CounterexampleWorkBudgetTest`). When the lift ends at a structured procedure, `source` is
-    its body, and the counted run evaluates the guards those assumptions come from. When it ends
-    at no structured procedure, `source` is the unit itself. `source` are the topmost statements
-    the lift replays, and `sourceStore` is the valuation with the defaults the replay gives the
-    inputs it leaves out (`VCResult.liftWorkFits`). -/
-def withinLiftWork (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (target : Option (Imperative.AssertId Expression)) (ob : ProofObligation Expression)
-    (σ sourceStore : RStore Expression) (source : List Statement) : Bool :=
-  (do
-    let b ← obligationWorkLeft F vcCheckDefaultFuel liftWorkBudget ob σ
-    let b ← obligationWorkLeft F vcCheckDefaultFuel b ob σ
-    replayWorkLeft F π vcCheckDefaultFuel sourceStore target defaultMaxCallDepth
-      { base := sourceStore } { budget := b, fuel := liftReplayFuel } source).isSome
-
-/-- The steps of `liftWorkBudget` left after what `withinLiftWork` counts for a lift that ends at
-    no structured procedure, or `none` when they do not fit: the evaluator's work on the
-    extracted obligation `lob` under `valuation`, counted twice, then a counted run of the
-    obligation's unit (the entry statements of `link`) up to `target`. The run starts from the
-    valuation, with each input of the unit (`PassiveUnit.forObligation`) it leaves unbound at
-    the default of its type, as `valuationToEnv` binds it. -/
-private def unitWorkLeft (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (target : Imperative.AssertId Expression) (valuation : RStore Expression)
-    (link : ObligationExtraction.ExtractBackLink) (lob : ProofObligation Expression) :
-    Option Nat := do
-  let unitInputs := (PassiveUnit.forObligation link lob).inputs
-  let unitStore : RStore Expression := fun x =>
-    (valuation x).orElse fun _ => (unitInputs.lookup x).bind (defaultValueIn factory)
-  let b ← obligationWorkLeft factory vcCheckDefaultFuel liftWorkBudget lob valuation
-  let b ← obligationWorkLeft factory vcCheckDefaultFuel b lob valuation
-  let r ← replayWorkLeft factory π vcCheckDefaultFuel unitStore (some target) defaultMaxCallDepth
-    { base := unitStore } { budget := b, fuel := liftReplayFuel } link.entryStatements
-  pure r.left.budget
-
-/-- The steps of `budget` left after a counted run of the CFG `g` as a rerun runs it
-    (`CFGSourceReplay.decideAt` at `cfgRerunFuel`, in the factory `F`, callees resolved by
-    `π`), or `none` when the budget runs out. A rerun runs the CFG twice, to find the claim and
-    to check it (`CFGSourceReplay.boundedRun`, then `CFGSourceReplay.CFGTarget.validB`), so the
-    lift counts two such runs per rerun. The run takes at most `cfgRerunFuel` steps
-    (entering a block, a command, a transfer). It counts one step per block entered and per
-    transfer, the evaluator's steps on each branch condition, and each command as
-    `replayWorkLeft` counts it as a statement, a call with its callee's body. A
-    nondeterministic assignment, and each output of a call run as its callee's contract, takes
-    the next value of `oracle`, and is unbound once `oracle` is spent. The run ends where
-    `replayWorkLeft` stops (at `target`, for one), at a `finish`, at a label `g` does not have,
-    and at a branch condition that is not a Boolean when the next oracle value is missing or
-    not a Boolean either. A nondeterministic jump takes the next value of `oracle`, and the run
-    ends there when it is missing or not a Boolean. -/
-def cfgWorkLeft (F : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (target : Option (Imperative.AssertId Expression)) (g : DetCFG)
-    (oracle : List Expression.Expr) (budget : Nat) :
-    Option Nat :=
-  atBlock g.entry { base := fun _ => none } oracle CFGSourceReplay.cfgRerunFuel budget
-where
-  /-- The run from the start of the block labeled `l`, with `steps` steps left. -/
-  atBlock (l : String) (σ : WorkStore) (os : List Expression.Expr) :
-      (steps budget : Nat) → Option Nat
-    | 0, budget => some budget
-    | steps + 1, budget =>
-      if budget == 0 then none else
-      match g.blocks.lookup l with
-      | some b => cmds b.cmds b.transfer σ os steps (budget - 1)
-      | none => some (budget - 1)
-  termination_by steps _ => 2 * steps
-  /-- The values the command `c` draws from the oracle `os`, by variable, and the rest of it. -/
-  draws (c : Command) (os : List Expression.Expr) : RStore Expression × List Expression.Expr :=
-    let names : List Expression.Ident := match c with
-      | .cmd (.init n _ .nondet _) | .cmd (.set n .nondet _) => [n]
-      | .call procName _ _ _ =>
-        match π procName with
-        | some p => if CallMode.contract.runsContract p.body then
-            ProcedureHeader.outputParams (P := Expression) p.header else []
-        | none => []
-      | _ => []
-    let taken := names.zip os
-    (fun x => taken.lookup x, os.drop taken.length)
-  /-- The run of the commands `cs` of a block with the transfer `tr`, with `steps` steps
-      left. -/
-  cmds (cs : List Command) (tr : Imperative.TransferCmd String Expression) (σ : WorkStore)
-      (os : List Expression.Expr) : (steps budget : Nat) → Option Nat
-    | 0, budget => some budget
-    | steps + 1, budget =>
-      match cs with
-      | [] => transfer tr σ os steps budget
-      | c :: rest => do
-        let (nd, os) := draws c os
-        match ← replayWorkLeft F π CFGSourceReplay.cfgRerunFuel nd target defaultMaxCallDepth σ
-            { budget, fuel := liftReplayFuel } [.cmd c] with
-        | .normal σ b => cmds rest tr σ os steps b.budget
-        | r => pure r.left.budget
-  termination_by steps _ => 2 * steps
-  /-- The run of a block's transfer `tr`, with `steps` steps left after it. -/
-  transfer (tr : Imperative.TransferCmd String Expression) (σ : WorkStore)
-      (os : List Expression.Expr) (steps budget : Nat) : Option Nat := do
-    if budget == 0 then none else
-    match tr with
-    | .finish _ => pure (budget - 1)
-    | .nondetGoto lt lf _ =>
-      -- The rerun draws the jump's Boolean from the oracle (`stepInterpCFG`).
-      match os with
-      | o :: os' =>
-        match InterpLang.boolLit? (P := Expression) o with
-        | some b => atBlock (if b then lt else lf) σ os' steps (budget - 1)
-        | none => pure (budget - 1)
-      | [] => pure (budget - 1)
-    | .condGoto c lt lf _ =>
-      let (v, _, k) ←
-        Lambda.LExpr.evalCounted CFGSourceReplay.cfgRerunFuel (budget - 1) F σ.get c
-      match InterpLang.boolLit? (P := Expression) v with
-      | some b => atBlock (if b then lt else lf) σ os steps k
-      | none =>
-        match os with
-        | o :: os' =>
-          match InterpLang.boolLit? (P := Expression) o with
-          | some b => atBlock (if b then lt else lf) σ os' steps k
-          | none => pure k
-        | [] => pure k
-  termination_by 2 * steps + 1
 
 /-- The `(c) → (b)` back-link: convert a level-`(c)` solver result into the
     level-`(b)` counterexample it claims — a *valuation* (`SemanticStore
@@ -6198,7 +5859,7 @@ where
     `isValidityCheck`: the model it evaluated and its verdict. When that model is the
     checked model, its verdict is the verdict, and the obligation is not evaluated
     again. -/
-def SMT.Result.toValuation (r : SMT.Result) (constructorNames : Std.HashSet String)
+def SMT.Result.toValuation [LiftWorkBudget] (r : SMT.Result) (constructorNames : Std.HashSet String)
     (F : @Lambda.Factory CoreLParams) (fuel : Nat) (obligation : ProofObligation Expression)
     (isValidityCheck : Bool := true)
     (lifted : Option FlaggedLExprModel := r.liftModel? constructorNames)
@@ -6211,10 +5872,8 @@ def SMT.Result.toValuation (r : SMT.Result) (constructorNames : Std.HashSet Stri
      match checked?.filter fun (m, _) => decide (m = flagged) with
      | some (_, verdict) => verdict
      | none =>
-       let F := extendDataLits (extendAnon F (flagged.map (·.2.1)))
-       if withinCheckWork F obligation (modelValuation (valuationDefaults F obligation) flagged)
-       then runModelVCCheck F fuel flagged obligation (isValidityCheck := isValidityCheck)
-       else .cantValidate s!"the check needs more than {liftWorkBudget} steps")
+       runModelVCCheck (extendDataLits (extendAnon F (flagged.map (·.2.1)))) fuel flagged
+         obligation (isValidityCheck := isValidityCheck))
   | none => (fun _ => none, .cantValidate "no model")
 
 /-- Result of validating one SMT check's model against the obligation's P/Q. -/
@@ -6227,6 +5886,19 @@ structure VCCheckOutcome where
   /-- The model the check evaluated and its verdict. `none` when the check carried no
       model to validate. -/
   checked : Option (FlaggedLExprModel × CEValidationVerdict String) := none
+  /-- The steps of work the check leaves of the `liftWorkBudget` steps it starts from, from which
+      the lift's own stage continues; `none` when no check ran. -/
+  workLeft : Option Nat := none
+
+/-- The steps of work the lift's own stage of a result starts from: those the VC check `vc` of
+    its model leaves, else, when the lift has a model (`hasModel`), the stage's share. -/
+def VCResult.ownStageStart (vc : Option VCCheckOutcome) (hasModel : Bool)
+    (share : Unit → LiftWorkBudget) : Nat :=
+  match vc.bind (·.workLeft) with
+  | some w => w
+  | none =>
+    -- With no model no lift runs, so nothing reads this placeholder.
+    if hasModel then (share ()).steps else defaultLiftWorkBudget
 
 /-- Run the VC check for one SMT check (satisfiability or validity).
 
@@ -6234,8 +5906,9 @@ structure VCCheckOutcome where
     selects the satisfying condition. `liftedModel` is the check's own model,
     lifted once by the caller (`none` when the result carries no model, e.g.
     `.unsat`); the check evaluates it as `checkedModel` prepares it. Returns the adjusted
-    result, the log entry, and the evaluated model with its verdict. -/
-def runVCCheckForResult (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    result, the log entry, the evaluated model with its verdict, and the steps of work the check
+    leaves of the `liftWorkBudget` steps it starts from. -/
+def runVCCheckForResult [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     (obligation : ProofObligation Expression) (checkName : String)
     (isValidityCheck : Bool) (r : SMT.Result)
     (liftedModel : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)))
@@ -6245,14 +5918,12 @@ def runVCCheckForResult (F : @Lambda.Factory CoreLParams) (fuel : Nat)
   | some lm =>
     let lm := checkedModel F obligation lm
     let F := extendDataLits (extendAnon F (lm.map (·.2.1)))
-    let verdict := if withinCheckWork F obligation
-        (modelValuation (valuationDefaults F obligation) lm) then
-      runModelVCCheck F fuel lm obligation isValidityCheck
-      else .cantValidate s!"the check needs more than {liftWorkBudget} steps"
+    let (verdict, left) := runModelVCCheckW F fuel lm obligation isValidityCheck
     let adjusted := applyVCVerdict verdict r
     { adjusted,
       logEntry := some { phase := s!"{checkName}: {verdict.describe}", result := adjusted },
-      checked := some (lm, verdict) }
+      checked := some (lm, verdict)
+      workLeft := some left }
 
 /-- A discharge function encapsulates the solver backend. It takes assumption
     terms, the obligation term, the SMT context, and the satisfiability/validity
@@ -6336,7 +6007,7 @@ open CSE (isCSEGeneratedName)
     The satisfiability/display model is deliberately not an input to this choice.
     `satLifted`/`valLifted` are the checks' lifted models and `satChecked`/`valChecked`
     the VC checks already run on them (`SMT.Result.toValuation`). -/
-def selectReconstructionInputs (property : PropertyType)
+def selectReconstructionInputs [LiftWorkBudget] (property : PropertyType)
     (satResult validityResult : SMT.Result) (constructorNames : Std.HashSet String)
     (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation Expression)
     (extractionLink? : Option ObligationExtraction.LinkedObligation)
@@ -6493,6 +6164,8 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       checkMode := options.checkMode,
       lexprModel := [] }
   | .ok (satResult, validityResult, estate) =>
+    -- The share of the lift's own stage, computed only where a VC check runs or a model is lifted.
+    let share (_ : Unit) : LiftWorkBudget := options.vcCheckWork obligation.label
     let constructorNames := SMT.Context.getConstructorNames ctx
     let satLifted := satResult.liftModel? constructorNames
     let valLifted := validityResult.liftModel? constructorNames
@@ -6518,10 +6191,12 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
       match options.celMode with
       | .advisory =>
         if !options.outputSarif then { adjusted := r, logEntry := none } else
+        letI := share ()
         let vc := runVCCheckForResult factory.get vcCheckDefaultFuel obligation
           checkName isValidityCheck r lifted
         { vc with adjusted := r, logEntry := vc.logEntry.map ({ · with result := r }) }
       | _ =>
+        letI := share ()
         runVCCheckForResult (extendProbes (if isValidityCheck then valTable else satTable)
           factory.get) vcCheckDefaultFuel obligation checkName isValidityCheck r lifted
     let satVC := vcCheck "vc.sat" (isValidityCheck := false) satResult satLifted
@@ -6560,10 +6235,14 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
           (if !options.liftsCounterexamples || (!gatedByEvaluator &&
               (if obligation.property == .cover then satLifted else valLifted).isNone)
            then none else
+            letI := share ()
             selectReconstructionInputs obligation.property satResult validityResult
               constructorNames (extendProbes gatedTable factory.get) obligation
               extractionLink?.get satLifted valLifted satVC.checked valVC.checked)
-      probeTable := gatedTable }
+      probeTable := gatedTable
+      liftStageWorkLeft := VCResult.ownStageStart
+        (some (if obligation.property == .cover then satVC else valVC))
+        ((gatedProperty obligation.property outcome).model?.isSome || gatedByEvaluator) share }
 
 /--
 Invoke a backend engine and get the analysis result for a
@@ -7090,17 +6769,29 @@ private def dischargeObligationsOnce (E : Env) (obligations : ProofObligations E
           validityProperty := peVal,
           solverLog := #[peLog] }
         -- The evaluator's results carry the empty model, from which the counterexample is
-        -- reconstructed and lifted as from a solver's.
+        -- reconstructed and lifted as from a solver's. The VC check of the gated answer's model
+        -- starts the lift's own stage, which the lift continues from the steps it leaves.
+        let isCover := obligation.property == .cover
+        let gated := if isCover then peSat else peVal
+        let gatedVC? : Option VCCheckOutcome :=
+          if !options.liftsCounterexamples || gated.model?.isNone then none else
+            letI : LiftWorkBudget := options.vcCheckWork obligation.label
+            some (runVCCheckForResult vcCheckFactory.get vcCheckDefaultFuel obligation "vc"
+              (!isCover) gated (gated.liftModel? {}))
         let result : VCResult := { obligation, outcome := .ok outcome, verbose := options.verbose,
                                     checkLevel := options.checkLevel,
                                     checkMode := options.checkMode, lexprModel := [],
-                                    reconstruction := .pending
-                                      (if !options.liftsCounterexamples ||
-                                          (if obligation.property == .cover then peSat
-                                            else peVal).model?.isNone then none
-                                      else selectReconstructionInputs obligation.property peSat
+                                    reconstruction := .pending (gatedVC?.bind fun vc =>
+                                      letI : LiftWorkBudget :=
+                                        options.vcCheckWork obligation.label
+                                      selectReconstructionInputs obligation.property peSat
                                         peVal {} vcCheckFactory.get obligation
-                                        extractionLink?.get) }
+                                        extractionLink?.get
+                                        (satChecked := if isCover then vc.checked else none)
+                                        (valChecked := if isCover then none else vc.checked)),
+                                    liftStageWorkLeft := VCResult.ownStageStart gatedVC?
+                                      gated.model?.isSome
+                                      fun _ => options.vcCheckWork obligation.label }
         results := results.push result
         if result.stopsRun then
           if options.verbose >= .debug then
@@ -7684,18 +7375,18 @@ private def VCResult.mayLackAxioms (options : VerifyOptions) (r : VCResult) : Bo
       the model, `lifted`, passes the VC check of `ob` (`runVCCheckForResult` under `F`);
     - an `unsat` counts when `uses` proves;
     - otherwise `first` stands. -/
-private def attemptAnswer (uses : AnswerUse) (F : @Lambda.Factory CoreLParams)
+private def attemptAnswer [LiftWorkBudget] (uses : AnswerUse) (F : @Lambda.Factory CoreLParams)
     (ob : ProofObligation Expression) (isValidityCheck : Bool) (first second : SMT.Result)
-    (lifted : Option FlaggedLExprModel) : SMT.Result :=
-  if first.isDecided then first else
+    (lifted : Option FlaggedLExprModel) : SMT.Result × Option VCCheckOutcome :=
+  if first.isDecided then (first, none) else
   match second with
   | .sat _ | .unknown (some _) =>
-    if !uses.findsModels then first else
+    if !uses.findsModels then (first, none) else
     let name := if isValidityCheck then "vc.val" else "vc.sat"
     let vc := runVCCheckForResult F vcCheckDefaultFuel ob name isValidityCheck second lifted
-    if vc.adjusted matches .sat _ then vc.adjusted else first
-  | .unsat => if uses.proves then .unsat else first
-  | _ => first
+    if vc.adjusted matches .sat _ then (vc.adjusted, some vc) else (first, none)
+  | .unsat => (if uses.proves then .unsat else first, none)
+  | _ => (first, none)
 
 /-- The result reported for `first` once its obligation, under the encoding `oe`, answered
     `second`. When the encoded obligation decides a check `first` leaves undecided, it is `first`
@@ -7725,13 +7416,15 @@ private def VCResult.withAttempt (oe : ObligationEncoding) (F : @Lambda.Factory 
   | .error _ => first
   | .ok o2 =>
     let ob := full?.getD first.obligation
+    -- The VC check of a kept model starts the lift's own stage, as in the back end.
+    letI : LiftWorkBudget := options.vcCheckWork ob.label
     let (satCheck, valCheck) := checksFor ob.property ob.metadata options
     let lifted (r : SMT.Result) : Option FlaggedLExprModel := (r.liftModel? cn).map
       (·.filter fun (id, _, _) => !oe.ownsName id.name)
-    let answer (check isVal : Bool) (a b : SMT.Result) : SMT.Result :=
-      if check then attemptAnswer oe.uses F ob isVal a b (lifted b) else a
-    let sat := answer satCheck false o1.satisfiabilityProperty o2.satisfiabilityProperty
-    let val := answer valCheck true o1.validityProperty o2.validityProperty
+    let answer (check isVal : Bool) (a b : SMT.Result) : SMT.Result × Option VCCheckOutcome :=
+      if check then attemptAnswer oe.uses F ob isVal a b (lifted b) else (a, none)
+    let (sat, satVC) := answer satCheck false o1.satisfiabilityProperty o2.satisfiabilityProperty
+    let (val, valVC) := answer valCheck true o1.validityProperty o2.validityProperty
     let decidedMore := (satCheck && !o1.satisfiabilityProperty.isDecided && sat.isDecided) ||
       (valCheck && !o1.validityProperty.isDecided && val.isDecided)
     if !decidedMore then first else
@@ -7790,7 +7483,11 @@ private def VCResult.withAttempt (oe : ObligationEncoding) (F : @Lambda.Factory 
       checkModels := (some (atCheck report.checkModels.1), some (atCheck report.checkModels.2)),
       -- The model stays the one read back here: the solver's holds the encoded values.
       modelReading := none,
-      reconstruction, probeTable := [], probeRequery := none }
+      reconstruction, probeTable := [], probeRequery := none,
+      liftStageWorkLeft :=
+        match (if ob.property matches .cover then satVC else valVC) with
+        | some vc => VCResult.ownStageStart (some vc) true fun _ => options.vcCheckWork ob.label
+        | none => first.liftStageWorkLeft }
 
 /-- The obligations `obs` of the obligation program `oblProgram` under the encoding `enc`
     (`ModelSearchEncoding.encodeAll`), with the program the encoded obligations are asked in and
@@ -8166,81 +7863,101 @@ def VCResult.liftConfirmsFail (r : VCResult) : Bool :=
     | .ok o => (gatedProperty r.obligation.property o).isSat
     | .error _ => false)
 
-/-- Why the enforcing replay of the counterexample `c` (its oracle, callees resolved by `π`, at
-    fuel `fuel`) stops at an assumption: one the counterexample breaks, such as a callee's
-    precondition the call assumes after checking it, or one whose condition does not evaluate to
-    a Boolean literal; `none` when the replay does not stop at an assumption.  It explains a
-    lift that gives no claim, and decides nothing. -/
-def replayAssumptionStop? (π : String → Option Procedure) (fuel : Nat)
-    (c : CexA Expression Command) : Option String :=
-  -- The enforcing replay's own stop hook, with a target no assertion has (a written or generated
-  -- assertion always has a label); it records an event before stopping at it, so the last event
-  -- is the assumption it stopped at when that assumption does not hold.
-  let none' : Imperative.AssertId Expression := { label := "", md := #[] }
-  let (res, st) := Imperative.runReplayRun
-    (Imperative.Calls.runCallInterp (m := Imperative.ReplayM Expression) π .contract fuel c.cfg)
-    { oracleConfig := .strict, interruptOn := Imperative.Calls.enforceInterrupt none' fuel }
-    c.oracle
-  match res, st.traceRev with
-  | .error r, ev@(.assume a) :: _ =>
-    if Imperative.Calls.PathFeasibleB fuel [ev] then none
-    else match r with
-      | .assumptionFalseUnderReplay _ =>
-        some s!"its replay stops at the assumption '{a.label}', which the counterexample breaks"
-      | .expressionWasNotBoolean =>
-        some s!"its replay evaluates the assumption '{a.label}' to a non-Boolean value"
-      | _ => some s!"its replay cannot evaluate the assumption '{a.label}'"
-  | _, _ => none
+/-- The reason a lift reports when a replay runs out of its work budget (`liftWorkBudget`). -/
+def replayOutOfWork [LiftWorkBudget] : String :=
+  s!"the replay ran out of its work budget ({liftWorkBudget} steps)"
 
-/-- The outcome of `composeRuntimeBackLinks`, paired with the phase at which it stops the lift
-    for lack of a back-link: the same fold of `composeRuntimeBackLinks.step` over the carriers
-    `links` in lift order, which also records the phase of the first carrier that the fold
-    reaches with a non-empty outcome and that is `.unavailable`. The phase is `none` when the
-    outcome `initial` is empty, when no carrier empties the outcome, and when the first carrier
-    that empties it is linked (its lift gives the empty outcome). -/
-def composeRuntimeBackLinksNoLink (target : Target) (π : String → Option Procedure)
+/-- The text of the reason `r` a lift's outcome carries for confirming nothing: the work budget
+    with the share of a lift stage (`VCResult.liftStageShare`) when a back-link runs out of it,
+    the phase without a back-link, the label a replay stops at; `none` when the claim is not
+    genuine. -/
+def VCResult.unconfirmedText (result : VCResult) :
+    CexLift.UnconfirmedReason → Option String
+  | .outOfWork => result.liftStageShare.map fun n => @replayOutOfWork ⟨n⟩
+  | .notGenuine => none
+  | .stopsAt l => some s!"its replay stops at the assumption '{l}', which the counterexample breaks"
+  | .noBackLink p => some s!"the phase {p} has no counterexample link"
+
+/-- The outcome of `composeRuntimeBackLinks`, paired with whether a level ran out of its work: the
+    same fold of `composeRuntimeBackLinks.step` over the carriers `links` in lift order, which also
+    records whether `initial` or the outcome of some step has the reason `outOfWork`. -/
+def composeRuntimeBackLinksRanOut (target : Target) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
     (procName : Option String := none) :
-    BackLinkOutcome Expression Command × Option String :=
-  let r := links.reverse.foldl (init := ((initial, target, procName), (none : Option String)))
-    fun (acc, noLink) runtimeLink =>
-      (composeRuntimeBackLinks.step π acc runtimeLink,
-       noLink <|> match acc.1, runtimeLink with
-        | ⟨[], none⟩, _ => none
-        | _, .unavailable p => some p
-        | _, _ => none)
+    BackLinkOutcome Expression Command × Bool :=
+  let r := links.reverse.foldl
+    (init := ((initial, target, procName), (initial.reason matches .outOfWork)))
+    fun (acc, ranOut) runtimeLink =>
+      let acc' := composeRuntimeBackLinks.step π acc runtimeLink
+      (acc', ranOut || (acc'.1.reason matches .outOfWork))
   (r.1.1, r.2)
+
+/-- The reason the lift of a probed check (`VCResult.probeRequery`) that confirms nothing gives
+    the result reported instead: its work budget as is (`VCResult.unconfirmedText`) when it ran
+    out of it, else its reason (`liftDemotion`) labelled as the probed model's, since the
+    reported result shows another model. -/
+def VCResult.probedReasonText (r : VCResult) : Option String :=
+  (if r.liftUnconfirmed == some .outOfWork then r.unconfirmedText .outOfWork else none) <|>
+    r.liftDemotion.map (s!"with the probed model: {·}")
+
+/-- The reason a lift reports for its outcome `o` when some level ran out of its work (`ranOut`):
+    where `o` claims nothing, `o`'s reason combined with that level's `outOfWork`
+    (`UnconfirmedReason.above`): the work budget where `o`'s reason says nothing of the cause
+    (`notGenuine`), and `o`'s reason otherwise. -/
+def liftReason {C : Type} (o : CexLift.Outcome C) (ranOut : Bool) : CexLift.UnconfirmedReason :=
+  if ranOut && o.claim.isNone then o.reason.above .outOfWork else o.reason
+
+/-- The validation fuel of a lift from its reconstruction inputs (the valuation `valuation`, its
+    verdict `verdict` and the extracted obligation `lob`), in the factory `factory`: the VC
+    check's fuel when the verdict is `genuine` and the valuation violates the obligation there
+    (`resolveCexValuationFuelW`), else `none`; with the steps left of the `liftWorkBudget` steps
+    the check starts from (all of them when the verdict is not `genuine`, which runs no check). -/
+def extractedFuel [LiftWorkBudget] (factory : @Lambda.Factory CoreLParams)
+    (valuation : RStore Expression) (verdict : CEValidationVerdict String)
+    (lob : ProofObligation Expression) : Option Nat × Nat :=
+  match verdict with
+  | .genuine => resolveCexValuationFuelW factory lob valuation vcCheckDefaultFuel
+      (lob.property != .cover) liftWorkBudget
+  | _ => (none, liftWorkBudget)
 
 /-- The outcome the extraction gives a lift from its reconstruction inputs (the valuation
     `valuation`, its verdict `verdict`, the extraction link and the extracted obligation `lob`),
-    in the factory `factory` with the callees `π` (`reconstructAssertionFromCexValuation`), with
-    the validation fuel: the VC check's fuel when the verdict is `genuine` and the valuation
-    violates the obligation there (`resolveCexValuationFuel`), else `none`, and the producer
-    replays with a guessed fuel. -/
-def extractedOutcome (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    in the factory `factory` with the callees `π` (`reconstructAssertionFromCexValuationW`), with
+    the validation fuel (`extractedFuel`), with which the producer claims without replay, and
+    otherwise replays with a guessed fuel. The VC check of `extractedFuel` starts from the
+    `liftWorkBudget` steps, the producer's replay from the steps the check leaves; also returns
+    the check's result (the fuel and the steps it leaves) and the steps the replay leaves. -/
+def extractedOutcome [LiftWorkBudget] (factory : @Lambda.Factory CoreLParams)
+    (π : String → Option Procedure)
     (valuation : RStore Expression) (verdict : CEValidationVerdict String)
     (extractionLink : ObligationExtraction.ExtractBackLink) (lob : ProofObligation Expression) :
-    Option Nat × BackLinkOutcome Expression Command :=
-  let fb : Option Nat :=
-    match verdict with
-    | .genuine => resolveCexValuationFuel factory lob valuation vcCheckDefaultFuel
-        (isValidityCheck := lob.property != .cover)
-    | _ => none
-  (fb, reconstructAssertionFromCexValuation factory (PassiveUnit.forObligation extractionLink lob)
-    lob extractionLink π replayFuelGuess { valuation := valuation, fuel := fb })
+    (Option Nat × Nat) × BackLinkOutcome Expression Command × Nat :=
+  let fw := extractedFuel factory valuation verdict lob
+  let r := reconstructAssertionFromCexValuationW factory
+    (PassiveUnit.forObligation extractionLink lob) lob extractionLink π replayFuelGuess
+    { valuation := valuation, fuel := fw.1 } fw.2
+  (fw, r.1, r.2)
 
 /-- Reconstruct one assertion result through the back-link path: form the target
     assertion id from the failed obligation, mint the `(b) → (a)` outcome from the extracted
     obligation the pending inputs carry (the failed one with all its definitions), then thread it
     back through the exact runtime `(a) → (a)` phase carriers (`links`), instantiated at
     that `target` and the procedure environment `π` (resolving callees for `.call`
-    replay), with `composeRuntimeBackLinks` (`composeRuntimeBackLinksNoLink`, which also gives
-    the phase without a back-link at which the lift empties the outcome, the reason it reports).
+    replay), with `composeRuntimeBackLinks`. Without a claim, the reason it reports is the phase
+    without a back-link the outcome names, or else the reason the outcome carries
+    (`VCResult.unconfirmedText`): the assumption a replay stops at, or the work budget when a
+    replay runs out of it, also when a level below the one that gave up ran out of it
+    (`composeRuntimeBackLinksRanOut`, `liftReason`).
+    The lift's own runs (the VC check and the replay of `extractedOutcome`) share the steps of
+    the lift's own stage (`VCResult.liftStageWorkLeft`), each starting from the steps the one before
+    it left; the lifted result has the steps they leave (`VCResult.liftStageWorkLeft`), and the
+    result of the VC check (`VCResult.liftFuelCheck`).
     Its whole-pipeline validity is `composeRuntimeBackLinks_sound`. -/
 def VCResult.liftCounterexample (result : VCResult)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (oblProgram : Program)
     (facts : Std.HashSet String := {}) : VCResult :=
+  letI : LiftWorkBudget := ⟨result.liftStageWorkLeft⟩
   match result.reconstruction with
   | .reconstructed _ | .reconstructedCFG _ => result   -- already lifted
   | .pending none =>
@@ -8259,24 +7976,22 @@ def VCResult.liftCounterexample (result : VCResult)
     -- discharged form without some definitions: the fuel check of `extractedOutcome` evaluates
     -- every definition, so the no-replay shortcut is taken only when they all evaluate.
     let e := extractedOutcome factory π valuation verdict extractionLink lob
-    let fb := e.1
-    let extracted := e.2
+    let fb := e.1.1
+    let extracted := e.2.1
     let target : Imperative.AssertId Expression :=
       { label := result.obligation.label, md := result.obligation.metadata }
     -- The units are chosen by procedure: the lift starts at the obligation procedure the
-    -- obligation was extracted from (the one whose body is the link's entry).
-    let composed := composeRuntimeBackLinksNoLink (.assert target) π links extracted
-      (oblProgram.procNameOfBody? extractionLink.entryStatements)
-    let outcome := composed.1
+    -- obligation was extracted from, which the link names.
+    let (outcome, ranOut) := composeRuntimeBackLinksRanOut (.assert target) π links extracted
+      (some extractionLink.procName)
     let confirms := liftConfirmsOf oblProgram lob facts verdict fb.isSome
     { result with
         reconstruction := .reconstructed outcome
-        liftDemotion := result.liftDemotion <|>
-          composed.2.map (fun p => s!"the phase {p} has no counterexample link") <|>
-          (if outcome.claim.isNone then
-            outcome.slices.head?.bind (replayAssumptionStop? π replayFuelGuess)
-          else none)
+        liftDemotion := result.liftDemotion <|> result.unconfirmedText (liftReason outcome ranOut)
+        liftUnconfirmed := if outcome.claim.isNone then some (liftReason outcome ranOut) else none
         liftConfirms := confirms
+        liftFuelCheck := e.1
+        liftStageWorkLeft := e.2.2
         outcome := result.outcome.map
           (applyReconstructionVerdict result.obligation.property outcome confirms) }
 
@@ -8381,18 +8096,15 @@ structure LemmaCheck where
 /-- The lemma check that knows no version of any lemma. -/
 def LemmaCheck.none : LemmaCheck := { versions := Thunk.pure .none }
 
-/-- Why a `Fail` outcome of the lift of `result` (`VCResult.liftCounterexample` under `factory`,
-    through `links`, from `linkProgram`) is not reported as a confirmed counterexample; `none`
+/-- Why a `Fail` outcome of the lift of `result` (`VCResult.liftCounterexample`, through
+    `links`) is not reported as a confirmed counterexample; `none`
     when no reason applies. Each reason is a premise the run checks rather than proves, of the
     end-to-end soundness theorem (`verify_counterexample_sound_pipeline`) or of the claim made
     without replay; the run checks no other premise (of `ModelBinds` only its goal-variable
     half, and not `WellScopedObl`):
-    - **procedure name:** no procedure of `linkProgram` has the body the extraction link starts
-      at (`Program.procNameOfBody?`), or more than one procedure of `linkProgram` has that
-      procedure's name;
     - **no-replay claim:** the producer claims the counterexample without replaying it (the
       obligation program has the good shape, `checkObligationProgram`, and the bounded check
-      finds the valuation genuine at a fuel, `resolveCexValuationFuel`) while some free
+      finds the valuation genuine at a fuel, `resolveCexValuationFuelW`) while some free
       variable of the goal is unbound in the valuation (`modelBindsReplayAdequateB`), so the
       claim's premise `ModelBindsReplayAdequate` fails;
     - **rewritten lemma:** the lift ends at the declaration check of a lemma (`runtimeState`,
@@ -8403,43 +8115,43 @@ def LemmaCheck.none : LemmaCheck := { versions := Thunk.pure .none }
       counterexample's valuation (`declaredLemmaFalse`, in the declaring program's factory with the
       valuation's anonymous values, `VCResult.anonFactory`), or the versions are not available: the
       counterexample is then one of the lemma as the pipeline rewrote it (for example with its type
-      parameters replaced by opaque types, `genOpaqueTypeParams`), not of the lemma as declared. -/
-def VCResult.liftDemotion? (result : VCResult) (factory : @Lambda.Factory CoreLParams)
-    (links : List RuntimeBackLink) (linkProgram : Program)
-    (lemmas : LemmaCheck) : Option String :=
+      parameters replaced by opaque types, `genOpaqueTypeParams`), not of the lemma as declared.
+    The no-replay claim's bounded check is the VC check of the lift's extraction, `checked`
+    (`VCResult.liftFuelCheck`, `extractedFuel`, which ran from the result's `liftStageWorkLeft`
+    steps): the fuel it found and the steps it left. When that reason's two other conditions
+    hold and the verdict is `.genuine`, a found fuel gives the reason; otherwise, when the check
+    left no step, it may have run out, so it decided nothing and the reason is the work budget
+    (`replayOutOfWork`): a run that runs out supports no claim. -/
+def VCResult.liftDemotion? (result : VCResult) (links : List RuntimeBackLink)
+    (lemmas : LemmaCheck) (checked : Option Nat × Nat) : Option String :=
   match result.reconstruction with
   | .pending (some (valuation, verdict, extractionLink, lob)) =>
-    match linkProgram.procNameOfBody? extractionLink.entryStatements with
-    | none => some "the obligation's procedure is not found by its body"
-    | some n =>
-      if (linkProgram.decls.filter (Decl.isProcNamed n)).length > 1 then
-        some s!"more than one procedure is named {n}"
-      else if !modelBindsReplayAdequateB lob valuation &&
-          (checkObligationProgram
-            ((PassiveUnit.forObligation extractionLink lob).inputs.map (·.1))
-            extractionLink.entryStatements).isSome &&
-          (match verdict with
-            | .genuine => (resolveCexValuationFuel factory lob valuation vcCheckDefaultFuel
-                (isValidityCheck := lob.property != .cover)).isSome
-            | _ => false) then
-        some "a claim without replay leaves a free variable of the goal unbound"
-      else
-        let target : Imperative.AssertId Expression :=
-          { label := result.obligation.label, md := result.obligation.metadata }
-        match (runtimeState (.assert target) (some n) links).1 with
-        | .declCheck id =>
-          if id.kind != .lemma then none else
-          match lemmas.versions.get with
-          | some (first, declInput, declared) =>
-            match first[id.decl]? with
-            | some (l, md, k) =>
-              if some (l, md) == declInput.lemmaNamed? id.decl ||
-                  ((declared[k]?.bind (·.get)).any fun d => declaredLemmaFalse
-                    (d.1, result.anonFactory d.2) id.decl valuation lob) then none
-              else some s!"the lemma {id.decl} as declared is not shown false"
-            | none => some s!"the declaration of the lemma {id.decl} is not available"
+    let n := extractionLink.procName
+    let applies := !modelBindsReplayAdequateB lob valuation &&
+      (checkObligationProgram
+        ((PassiveUnit.forObligation extractionLink lob).inputs.map (·.1))
+        extractionLink.entryStatements).isSome && verdict matches .genuine
+    if applies && checked.1.isSome then
+      some "a claim without replay leaves a free variable of the goal unbound"
+    else if applies && checked.2 == 0 then some (@replayOutOfWork ⟨result.liftStageWorkLeft⟩)
+    else
+    let target : Imperative.AssertId Expression :=
+      { label := result.obligation.label, md := result.obligation.metadata }
+    let why : Option String := match (runtimeState (.assert target) (some n) links).1 with
+      | .declCheck id =>
+        if id.kind != .lemma then none else
+        match lemmas.versions.get with
+        | some (first, declInput, declared) =>
+          match first[id.decl]? with
+          | some (l, md, k) =>
+            if some (l, md) == declInput.lemmaNamed? id.decl ||
+                ((declared[k]?.bind (·.get)).any fun d => declaredLemmaFalse
+                  (d.1, result.anonFactory d.2) id.decl valuation lob) then none
+            else some s!"the lemma {id.decl} as declared is not shown false"
           | none => some s!"the declaration of the lemma {id.decl} is not available"
-        | _ => none
+        | none => some s!"the declaration of the lemma {id.decl} is not available"
+      | _ => none
+    why
   | _ => none
 
 /-! ## The contract guard
@@ -8685,7 +8397,8 @@ def contractGuardFuel (f : Nat) : Nat := 2 * f + 1000
 def guardedReplay (π : String → Option Procedure) : String → Option Procedure :=
   fun n => (π n).bind fun q => if q.hasCFGContract then none else some q.withContractGuards
 
-/-- Whether the claim `c` at fuel `f` for the target `t` is genuine and path-feasible when every
+/-- The run of the contract guard (`contractGuardHolds`) on the claim `c` at fuel `f` for the
+    target `t`: whether the claim is genuine and path-feasible when every
     bodied callee of `π` runs as the guard runs it (`Procedure.withContractGuards`), at the guard's
     fuel (`contractGuardFuel`), each callee with a CFG body and a contract left out (a call of
     it stops the replay, `guardedReplay`): for an assertion or a declaration check, the strict
@@ -8696,22 +8409,38 @@ def guardedReplay (π : String → Option Procedure) : String → Option Procedu
     callee that has a contract, and every other callee runs under the contract rule. Compared
     with also checking the replay with CFG callees run, it demotes at most the claims the two
     checks demoted together; that it demotes every one of them (a replay that holds with CFG
-    callees left out also holds with them run) is not proved. -/
-def contractGuardHolds (π : String → Option Procedure) (t : Target) (f : Nat)
-    (c : CexA Expression Command) : Bool :=
+    callees left out also holds with them run) is not proved.
+
+    Each replay is metered (`ReplayWM`) with a budget of `liftWorkBudget` steps, which also pays
+    for the checks of its trace, each from what the one before leaves (the failure scan, then
+    the feasibility check; `loopVCRunW`, `pointRunW` for a loop VC or a point check); `none`
+    when it runs out. -/
+def contractGuardRun [LiftWorkBudget] (π : String → Option Procedure) (t : Target) (f : Nat)
+    (c : CexA Expression Command) : Option Bool :=
   let π' := guardedReplay π
   let F := contractGuardFuel f
-  let assertHolds (a : Imperative.AssertId Expression) : Bool :=
-    let r := Imperative.runReplayRun
-      (Imperative.Calls.runCallInterp (m := Imperative.ReplayM Expression) π' .contract F c.cfg)
-      { oracleConfig := .strict, interruptOn := Imperative.Calls.enforceInterrupt a F } c.oracle
-    r.2.traceRev.any (Imperative.Calls.assertFailureHalt a F) &&
-      Imperative.Calls.PathFeasibleB F r.2.traceRev
+  let assertHolds (a : Imperative.AssertId Expression) : Option Bool :=
+    let (res, st, left) := Imperative.replayRunW
+      (Imperative.Calls.runCallInterp (m := Imperative.ReplayWM Expression) π' .contract F c.cfg)
+      (liftReplayWCfg a F .strict) { remaining := c.oracle } liftWorkBudget
+    match res with
+    | .error .outOfWork => none
+    | _ =>
+      match Imperative.anyCountedLeft (Imperative.Calls.assertFailureHaltW a F) st.traceRev
+          left with
+      | some (true, w) => (Imperative.Calls.PathFeasibleBW F st.traceRev w).map (·.1)
+      | r => r.map (·.1)
   match t with
   | .assert a => assertHolds a
   | .declCheck id => assertHolds id.check
-  | .loopVC id => loopVCRun π' id F c
-  | .atPoint id => pointRun π' id F c
+  | .loopVC id => loopVCRunW π' id F c
+  | .atPoint id => pointRunW π' id F c
+
+/-- Whether the contract guard accepts the claim `c` at fuel `f` for the target `t`: its run
+    (`contractGuardRun`) finishes within its work budget and holds. -/
+def contractGuardHolds [LiftWorkBudget] (π : String → Option Procedure) (t : Target) (f : Nat)
+    (c : CexA Expression Command) : Bool :=
+  contractGuardRun π t f c == some true
 
 /-- The reason the contract guard gives for not reporting a claim confirmed
     (`VCResult.contractDemotion?`, `cfgContractDemotion?`). -/
@@ -8720,30 +8449,38 @@ private def contractGuardDemotion : String :=
     "or meets a contract condition it cannot evaluate"
 
 /-- Why the claim of a `Fail` outcome `o` of `result`'s lift (through `links`, from the procedure
-    of `linkProgram` whose body the extraction link starts at, callees resolved by `π`) is not
+    the extraction link names, callees resolved by `π`) is not
     reported confirmed because of a call: some callee of `π` has a contract, and the claim is not
     genuine and path-feasible when each bodied callee runs as the guard runs it
     (`contractGuardHolds`: every postcondition assumed at return, every precondition required
     only for a target inside the callee's activation, a callee with a CFG body and a contract
     left out), so the replay ran a call that the verification condition's encoding of the call
     excludes or that the guard does not cover, or a condition of the contract did not evaluate;
-    `none` otherwise. -/
+    `none` otherwise. The guard's run is metered from `work` steps; when it runs out, the reason
+    is the work budget (`replayOutOfWork`, which names the steps the guard started from). -/
 def VCResult.contractDemotion? (result : VCResult) (π : String → Option Procedure)
-    (hasContracts : Bool) (links : List RuntimeBackLink) (linkProgram : Program)
-    (o : BackLinkOutcome Expression Command) : Option String :=
+    (hasContracts : Bool) (links : List RuntimeBackLink)
+    (o : BackLinkOutcome Expression Command) (work : Nat := result.liftStageWorkLeft) :
+    Option String :=
+  letI : LiftWorkBudget := ⟨work⟩
   if !hasContracts then none else
   match result.reconstruction, o.claim with
-  | .pending (some (_, _, extractionLink, _)), some (c, f) =>
+  | .pending (some (_, _, extractionLink, _)), .confirmed c f =>
     let target : Imperative.AssertId Expression :=
       { label := result.obligation.label, md := result.obligation.metadata }
-    let t := (runtimeState (.assert target) (linkProgram.procNameOfBody?
-      extractionLink.entryStatements) links).1
-    if contractGuardHolds π t f c then none
-    else some contractGuardDemotion
-
+    let t := (runtimeState (.assert target) (some extractionLink.procName) links).1
+    match contractGuardRun π t f c with
+    | some true => none
+    | some false => some contractGuardDemotion
+    | none => some replayOutOfWork
   | _, _ => none
 
-/-- `VCResult.liftCounterexampleChecked` once the lift's work fits in `liftWorkBudget`. -/
+/-- `VCResult.liftCounterexample`, with the reason `VCResult.liftDemotion?` or the contract guard
+    (`VCResult.contractDemotion?`, which runs only when `hasContracts`) gives recorded on its
+    `Fail` outcome (`VCResult.liftDemotion`): the lift `VCResult.liftCounterexampleChecked`
+    runs. `VCResult.liftDemotion?` reads the VC check the lift ran (`VCResult.liftFuelCheck`),
+    and the contract guard starts from the steps the lift leaves, so the lift stage's runs share
+    its one share in sequence. -/
 def VCResult.liftCheckedWithin (result : VCResult)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
@@ -8755,8 +8492,8 @@ def VCResult.liftCheckedWithin (result : VCResult)
     -- The soundness theorem (`verify_counterexample_sound`) assumes the obligation program
     -- contract-free (`Program.ContractFree`). A result carries reconstruction inputs only from a
     -- successful extraction, which gives it (`extractLinkedObligations_contractFree`).
-    match result.liftDemotion? factory links oblProgram lemmas <|>
-        result.contractDemotion? π hasContracts links oblProgram o with
+    match result.liftDemotion? links lemmas l.liftFuelCheck <|>
+        result.contractDemotion? π hasContracts links o l.liftStageWorkLeft with
     | none => l
     | some why =>
       { l with
@@ -8767,65 +8504,6 @@ def VCResult.liftCheckedWithin (result : VCResult)
   | .reconstructedCFG _ => l
   | .pending _ => l
 
-/-- Whether the lift of `result` fits in `liftWorkBudget` (`withinLiftWork`), in the factory
-    `factory` with the callees `π`: for a result with reconstruction inputs, the evaluator's work
-    on its extracted obligation under the valuation, twice, and the counted run of the topmost
-    statements the lift replays, all in one budget. Those statements are the structured body of
-    the source procedure the lift ends at (that of `oblProgram`'s procedure whose body the
-    extraction link starts at, through `links`), run from the valuation of its variables up to
-    the target the lift holds there (`runtimeState`). The source procedure's variables are named
-    as the obligation's are before symbolic evaluation numbered them (`freshBase`), and a
-    parameter the valuation leaves unbound starts at the default of its type (`defaultValueIn`),
-    as `WP.ssaEntryStore` binds it in the replay. When the lift ends at no structured procedure
-    (the source procedure has a CFG body, which no link lifts at, or is not resolved), the
-    topmost statements the lift replays are the obligation's unit (the extraction link's entry
-    statements), run from the valuation up to the obligation, an input of the unit the valuation
-    leaves unbound starting at the default of its type, as `valuationToEnv` binds it. `true` for
-    any other result. -/
-def VCResult.liftWorkFits (result : VCResult) (factory : @Lambda.Factory CoreLParams)
-    (π : String → Option Procedure) (links : List RuntimeBackLink) (oblProgram : Program) :
-    Bool :=
-  match result.reconstruction with
-  | .pending (some (valuation, _, link, lob)) =>
-    let target : Imperative.AssertId Expression :=
-      { label := result.obligation.label, md := result.obligation.metadata }
-    let (srcTarget, procName) := runtimeState (.assert target) (oblProgram.procNameOfBody?
-      link.entryStatements) links
-    let source := (procName.bind π).bind fun q =>
-      match q.body with | .structured ss _ => some (q.paramTys, ss) | _ => none
-    match source with
-    | some (params, ss) =>
-      let rvars := ((obligationReadVars lob).map (·.1)).eraseDups
-      let sourceStore : RStore Expression := fun x =>
-        let v : Option Expression.Expr :=
-          match rvars.filter fun r => freshBase r.name == x.name with
-          | [r] => valuation r
-          | _ => valuation x
-        v.orElse fun _ =>
-          (params.lookup x).bind fun ty => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn factory)
-      withinLiftWork factory π srcTarget.assertId? lob valuation sourceStore ss
-    | none =>
-      let unitInputs := (PassiveUnit.forObligation link lob).inputs
-      let unitStore : RStore Expression := fun x =>
-        (valuation x).orElse fun _ => (unitInputs.lookup x).bind (defaultValueIn factory)
-      withinLiftWork factory π (some target) lob valuation unitStore link.entryStatements
-  | _ => true
-
-/-- Why a lift that does not fit in `liftWorkBudget` is not run. -/
-def overWorkBudgetReason : String :=
-  s!"the lift needs more than {liftWorkBudget} steps"
-
-/-- `result` with its lift demoted because it does not fit in `liftWorkBudget`: no
-    reconstruction, the reason recorded (`VCResult.liftDemotion`) and read by the reconstruction
-    gate. -/
-def VCResult.overWorkBudget (result : VCResult) : VCResult :=
-  let why := overWorkBudgetReason
-  { result with
-      reconstruction := .reconstructed .empty
-      liftDemotion := some why
-      outcome := result.outcome.map fun v =>
-        applyReconstructionVerdict result.obligation.property .empty false v (some why) }
-
 /-- A CFG lift (`VCResult.liftAcross?`) that is not run, for the reason `why`: the empty CFG
     outcome, with that reason. -/
 def VCResult.notLiftedCFG (result : VCResult) (why : String) : VCResult :=
@@ -8835,24 +8513,16 @@ def VCResult.notLiftedCFG (result : VCResult) (why : String) : VCResult :=
       outcome := result.outcome.map fun v =>
         applyFailVerdict result.obligation.property false false v (some why) }
 
-/-- `VCResult.overWorkBudget` for a CFG lift (`VCResult.liftAcross?`): the empty CFG outcome,
-    with the same reason. -/
-def VCResult.overWorkBudgetCFG (result : VCResult) : VCResult :=
-  result.notLiftedCFG overWorkBudgetReason
-
 /-- `VCResult.liftCounterexample`, with the reason `VCResult.liftDemotion?` or the contract guard
     (`VCResult.contractDemotion?`, which runs only when `hasContracts`) gives recorded on
     its `Fail` outcome (`VCResult.liftDemotion`) and read by the reconstruction gate
     (`reconstructionGate`: a solver `sat` becomes `unknown`). The reconstruction is the
-    lift's. A lift that does not fit in `liftWorkBudget` (`VCResult.liftWorkFits`) is not run,
-    and is demoted (`VCResult.overWorkBudget`). -/
+    lift's (`VCResult.liftCheckedWithin`). -/
 def VCResult.liftCounterexampleChecked (result : VCResult)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
     (lemmas : LemmaCheck) (hasContracts : Bool := true) : VCResult :=
-  if result.liftWorkFits factory π links oblProgram then
-    result.liftCheckedWithin factory π links oblProgram facts lemmas hasContracts
-  else result.overWorkBudget
+  result.liftCheckedWithin factory π links oblProgram facts lemmas hasContracts
 
 /-- The carriers `links` of a run (in execution order) split at the first phase with a cross
     carrier (symbolic execution): the CFG back-links of the phases before it, its cross carrier,
@@ -8865,61 +8535,78 @@ def splitAtCross : List (RuntimeBackLink × CFGCarriers) →
     | some x => some ([], x, rest.map (·.1))
     | none => (splitAtCross rest).map fun (upper, x, lower) => (c.link :: upper, x, lower)
 
-/-- The assertion a CFG target names; `none` for a target decided by a walk, which no
-    assertion's failure ends. -/
-private def cfgTargetId? : CFGSourceReplay.CFGTarget → Option (Imperative.AssertId Expression)
-  | .assert a _ => some a
-  | .point .. | .loopEntry .. | .loopMaintain .. => none
+/-- The number of the statement back-links `links` (in execution order, each with whether its
+    phase replays at a target and procedure, `PipelinePhase.replaysAt`) a lift from `target` in
+    the procedure `procName` replays at: the fold of `runtimeState` from the last link upward,
+    counting each link whose phase replays at the target and procedure it is built at, up to the
+    first link without a back-link, where the lift stops. -/
+def replayingLinkCount (target : Target) (procName : Option String)
+    (links : List (RuntimeBackLink × ReplaysAt)) : Nat :=
+  let r := links.reverse.foldl (init := (target, procName, 0, false))
+    fun (t, n, k, stopped) (l, replays) =>
+      if stopped then (t, n, k, true) else
+      match l with
+      | .unavailable _ => (t, n, k, true)
+      | .linked _ su up =>
+        let t' := up t n
+        let n' := if Imperative.CexLift.LiftUnit.isEmpty (su t n) then none else n
+        (t', n', (if replays.test t' n then k + 1 else k), false)
+      | .linkedRenaming _ _ up rn =>
+        let t' := up t n
+        (t', rn t n, (if replays.test t' n then k + 1 else k), false)
+  r.2.2.1
 
-/-- The factory extensions (`CFGCarriers.factoryExt`) of the carriers `links` (in execution
-    order) before the first cross carrier: those of the CFG back-links `splitAtCross` gives. -/
-def factoryExtsBeforeCross (links : List (RuntimeBackLink × CFGCarriers)) :
-    List (@Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams) :=
-  (links.takeWhile (·.2.cross.isNone)).map (·.2.factoryExt)
+/-- The number of linked phases a lift of a counterexample of `obligation`, extracted with the
+    back-link `extractionLink`, replays at through the carriers `links` of
+    the run, `replays` giving for each phase whether it replays at a target and procedure
+    (`PipelinePhase.replaysAt`): where the lift goes across to a procedure with a CFG body (the
+    cross carrier applies, as in `VCResult.liftAcross?`), the statement back-links after the
+    cross that replay (`replayingLinkCount`), the cross, and the CFG back-links before it up to
+    the first without one; otherwise the statement back-links that replay. The count reads the
+    links' targets, units and names only, not the share they are built with, and no model. -/
+def obligationStageCount (replays : List ReplaysAt)
+    (links : List (RuntimeBackLink × CFGCarriers))
+    (obligation : ProofObligation Expression)
+    (extractionLink : ObligationExtraction.ExtractBackLink) : Nat :=
+  let target : Target := .assert { label := obligation.label, md := obligation.metadata }
+  let procName0 := some extractionLink.procName
+  let statement := replayingLinkCount target procName0 ((links.map (·.1)).zip replays)
+  match splitAtCross links with
+  | some (upper, x, lower) =>
+    let st := runtimeState target procName0 lower
+    if (x.link (obligation.property == .cover)).applies st.1 st.2 then
+      replayingLinkCount target procName0 (lower.zip (replays.drop (upper.length + 1))) + 1 +
+        (upper.reverse.takeWhile (!· matches .unavailable _)).length
+    else statement
+  | none => statement
 
-/-- The units the CFG back-links `links` (in execution order) lift at, each with the target the
-    link decides there and the factory it reruns at, from the target `t`, the procedure name `n`
-    and the head's factory `F` after the last of them: the unit and the upstream target of each
-    carrier the lift reaches (`CexLift.composeRuntime.step`), up to the first carrier with no
-    back-link, where the lift stops. Each link's factory is its extension in `exts` (one per
-    link, in the same order) of the factory of the link below it. A carrier does not say whether
-    its link reruns its unit or is the identity, so a work count over these units counts a rerun
-    at each. -/
-private def cfgRerunUnits (t : CFGSourceReplay.CFGTarget) (n : Option String)
-    (F : @Lambda.Factory CoreLParams) (links : List CFGBackLink)
-    (exts : List (@Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams)) :
-    List (DetCFG × CFGSourceReplay.CFGTarget × @Lambda.Factory CoreLParams) :=
-  let step (acc : Option (CFGSourceReplay.CFGTarget × Option String ×
-        @Lambda.Factory CoreLParams) ×
-      List (DetCFG × CFGSourceReplay.CFGTarget × @Lambda.Factory CoreLParams))
-      (le : CFGBackLink × (@Lambda.Factory CoreLParams → @Lambda.Factory CoreLParams)) :=
-    match acc.1, le.1 with
-    | none, _ | some _, .unavailable _ => (none, acc.2)
-    | some (t, n, F), .linked _ su up =>
-      let u := su t n
-      let F := le.2 F
-      (some (up t n, if CexLift.LiftUnit.isEmpty u then none else n, F), (u, up t n, F) :: acc.2)
-    | some (t, n, F), .linkedRenaming _ su up rn =>
-      let F := le.2 F
-      (some (up t n, rn t n, F), (su t n, up t n, F) :: acc.2)
-  ((links.zip exts).reverse.foldl step (some (t, n, F), [])).2
+/-- The number of linked phases the lift of `result` replays at (`obligationStageCount`), 0 for
+    a result whose lift replays nothing (no reconstruction inputs or no gated model). -/
+def VCResult.liftStageCount (result : VCResult) (replays : List ReplaysAt)
+    (links : List (RuntimeBackLink × CFGCarriers)) : Nat :=
+  match result.reconstruction with
+  | .pending (some (_, _, extractionLink, _)) =>
+    if !result.hasGatedModel then 0 else
+    obligationStageCount replays links result.obligation extractionLink
+  | _ => 0
 
 /-- The outcome of `CexLift.composeRuntime` through the CFG back-links `links` (in execution
     order) from `initial`, with what stopped the lift: the phase of the first carrier the fold
     reaches with a non-empty outcome that has no back-link (`.unavailable`), and the name of the
     first link the fold reaches with a claim that gives none (its rerun lost the claim), `"?"`
-    for a carrier without a link. Each is `none` when no carrier does so. -/
+    for a carrier without a link. Each is `none` when no carrier does so. Also whether the
+    outcome of some step has the reason `outOfWork` (a level ran out of its work). -/
 def composeCFGLinksNoLink (target : CFGSourceReplay.CFGTarget) (π : String → Option Procedure)
     (links : List CFGBackLink) (initial : Imperative.CFGLift.BackLinkOutcome Expression Command)
     (procName : Option String) :
-    Imperative.CFGLift.BackLinkOutcome Expression Command × Option String × Option String :=
+    Imperative.CFGLift.BackLinkOutcome Expression Command × Option String × Option String × Bool :=
   let r := links.reverse.foldl
-    (init := ((initial, target, procName), (none : Option String), (none : Option String)))
-    fun (acc, noLink, lost) l =>
+    (init := ((initial, target, procName), (none : Option String), (none : Option String), false))
+    fun (acc, noLink, lost, ranOut) l =>
       let acc' := CexLift.composeRuntime.step π acc l
       (acc',
        noLink <|> (match acc.1, l with
-        | ⟨[], none⟩, _ => none
+        | ⟨[], .unconfirmed _⟩, _ => none
         | _, .unavailable p => some p
         | _, _ => none),
        lost <|> (if acc.1.claim.isSome && acc'.1.claim.isNone then
@@ -8927,34 +8614,30 @@ def composeCFGLinksNoLink (target : CFGSourceReplay.CFGTarget) (π : String → 
             | .linked build _ up | .linkedRenaming build _ up _ =>
               (build (up acc.2.1 acc.2.2) acc.2.2 π).name
             | .unavailable _ => "?")
-        else none))
-  (r.1.1, r.2.1, r.2.2)
+        else none),
+       ranOut || (acc'.1.reason matches .outOfWork))
+  (r.1.1, r.2.1, r.2.2.1, r.2.2.2)
 
 /-- Why a CFG lift whose claim reaches the top (a `Fail` outcome) is not reported confirmed
     because of a call: some callee of `π` has a contract, and the claim `c` at fuel `f` for the
     target `t` at the top is not valid when each bodied callee runs as the contract guard runs
     it (`guardedReplay`, at `contractGuardFuel f`), as for a statement lift
-    (`VCResult.contractDemotion?`); `none` otherwise. -/
-private def cfgContractDemotion? (π : String → Option Procedure) (hasContracts : Bool)
-    (t : CFGSourceReplay.CFGTarget) (c : Core.CFGLift.CFGCex) (f : Nat) : Option String :=
-  if hasContracts && !t.validB (guardedReplay π) (contractGuardFuel f) c then
-    some contractGuardDemotion
-  else none
+    (`VCResult.contractDemotion?`); the work budget (`replayOutOfWork`) when that replay, metered
+    from the `liftWorkBudget` steps, runs out; `none` otherwise. -/
+private def cfgContractDemotion? [LiftWorkBudget] (π : String → Option Procedure)
+    (hasContracts : Bool) (t : CFGSourceReplay.CFGTarget) (c : Core.CFGLift.CFGCex) (f : Nat) :
+    Option String :=
+  if !hasContracts then none else
+  match t.validBW (guardedReplay π) (contractGuardFuel f) c with
+  | some true => none
+  | some false => some contractGuardDemotion
+  | none => some replayOutOfWork
 
 /-- Why a CFG lift's `Fail` outcome is not confirmed when some fact counts (`liftFactsCount`):
     the rerun at the CFG can run callees and evaluate functions the extracted obligation does
     not mention, and the values it reads there are not checked against the facts. -/
 def cfgFactsDemotion : String :=
   "the program has axioms or facts, and the CFG rerun's reads are not checked against them"
-
-/-- Why a lift from the procedure named `n` of `p` is not run: more than one procedure of `p`
-    has that name. `none` when at most one does, or when `n` is `none`. -/
-def procNameNotUnique? (p : Program) : Option String → Option String
-  | some n =>
-    if (p.decls.filter (Decl.isProcNamed n)).length > 1 then
-      some s!"more than one procedure is named {n}"
-    else none
-  | none => none
 
 /-- **The lift of a check that a procedure with a CFG body holds.** It applies to a result with
     reconstruction inputs and a gated model when the run's carriers have a cross carrier
@@ -8973,24 +8656,13 @@ def procNameNotUnique? (p : Program) : Option String → Option String
     values the extracted obligation's replay reads, not those the rerun reads, so they do not
     apply.
 
-    The lift is not run, and the result gets the empty CFG outcome (`VCResult.notLiftedCFG`),
-    when more than one procedure of `oblProgram` has the name of the procedure the extraction
-    link starts in (`Program.procNameOfBody?`, `procNameNotUnique?`), as the statement lift
-    demotes then (`VCResult.liftDemotion?`), and when its work does not fit in `liftWorkBudget`
-    (`VCResult.overWorkBudgetCFG`). That work is the work of a lift that ends at no structured
-    procedure (`unitWorkLeft`), then the evaluations that turn the solver's model into a run of
-    the CFG (`CFGCross.modelRunWorkLeft`), counted before that run is read, then two counted
-    runs (`cfgWorkLeft`) of each rerun at a CFG, the cross carrier's and one per CFG back-link
-    the lift reaches (`cfgRerunUnits`), from the values that run gives (`CFGCross.modelRun`): a
-    rerun runs the CFG once to find the claim and once more to check it
-    (`CFGSourceReplay.decideAt`). Each rerun is counted in the factory it runs at: the cross
-    carrier's in the model's, and each CFG back-link's in its extension
-    (`CFGCarriers.factoryExt`) of the factory below it.
-
     An outcome that is not `Fail` gets a reason when the lift can tell it: the phase without a
-    counterexample link that emptied the outcome, why the model gives no run of the CFG, why
-    the rerun at the holder's CFG gives no claim (`CFGCross.rerun`), or the phase whose rerun
-    lost the claim.
+    counterexample link that emptied the outcome (the outcome's reason, `noBackLink`), why the
+    model gives no run of the CFG, why the rerun at the holder's CFG gives no claim (its
+    reason, and the text `CFGCross.rerun` gives of what the reason does not say), the phase
+    whose rerun lost the claim, or else the outcome's reason, the work budget where it says
+    nothing of the cause and a level ran out of its work (`liftReason`). A reason is reported by
+    its text (`VCResult.unconfirmedText`), as the statement lift reports it.
 
     The statement lift's other checks (`VCResult.liftDemotion?`) do not apply: its
     claim-without-replay check is a premise of the extraction's claim, while the rerun decides
@@ -9000,7 +8672,9 @@ def procNameNotUnique? (p : Program) : Option String → Option String
 def VCResult.liftAcross? (result : VCResult) (factory : @Lambda.Factory CoreLParams)
     (π : String → Option Procedure) (links : List (RuntimeBackLink × CFGCarriers))
     (oblProgram : Program) (facts : Std.HashSet String := {}) (hasContracts : Bool := true) :
-    Option VCResult := do
+    Option VCResult :=
+  letI : LiftWorkBudget := ⟨result.liftStageWorkLeft⟩
+  do
   let .pending (some (valuation, verdict, extractionLink, lob)) := result.reconstruction | none
   guard result.hasGatedModel
   let (upper, x, lower) ← splitAtCross links
@@ -9008,58 +8682,50 @@ def VCResult.liftAcross? (result : VCResult) (factory : @Lambda.Factory CoreLPar
   let xl := x.link isCover
   let target : Imperative.AssertId Expression :=
     { label := result.obligation.label, md := result.obligation.metadata }
-  let procName0 := oblProgram.procNameOfBody? extractionLink.entryStatements
+  let procName0 := some extractionLink.procName
   let st := runtimeState (.assert target) procName0 lower
   guard (xl.applies st.1 st.2)
-  if let some why := procNameNotUnique? oblProgram procName0 then
-    return result.notLiftedCFG why
-  let some unitLeft := unitWorkLeft factory π target valuation extractionLink lob
-    | return result.overWorkBudgetCFG
   let e := extractedOutcome factory π valuation verdict extractionLink lob
-  let (lowered, lowerNoLink) :=
-    composeRuntimeBackLinksNoLink (.assert target) π lower e.2 procName0
+  let (lowered, lowRanOut) := composeRuntimeBackLinksRanOut (.assert target) π lower e.2.1
+    procName0
   let tC := xl.upstreamTarget st.1 st.2
   let g := xl.sourceUnit st.1 st.2
   let name := xl.rename st.1 st.2
-  let modelLeft := (lowered.chain.head?.map (·.cfg.getEnv)).elim (some unitLeft)
-    fun env => x.modelRunWorkLeft isCover tC env unitLeft
-  let some modelLeft := modelLeft | return result.overWorkBudgetCFG
   let run := x.runAt isCover tC lowered
-  if let some (env, .ok (_, _, oracle)) := run then
-    let units := (g, tC, env.factory) ::
-      cfgRerunUnits tC name env.factory upper (factoryExtsBeforeCross links)
-    let left := units.foldlM (init := modelLeft) fun b (u, t, F) => do
-      let b ← cfgWorkLeft F π (cfgTargetId? t) u oracle b
-      cfgWorkLeft F π (cfgTargetId? t) u oracle b
-    if left.isNone then return result.overWorkBudgetCFG
   -- `crossed` and `outcome` are `CexLift.composeAcrossRuntime π (.assert target) procName0 lower
-  -- xl upper e.2` computed in its steps (`composeRuntimeBackLinksNoLink`, `CFGCross.crossAt_eq`,
+  -- xl upper e.2.1` computed in its steps (`composeRuntimeBackLinksRanOut`, `CFGCross.crossAt_eq`,
   -- `composeCFGLinksNoLink_fst`).
   let rerun := x.rerunOf π g tC run
   let crossed := CFGCross.crossAt lowered rerun
-  let (outcome, upperNoLink, lostAt) := composeCFGLinksNoLink tC π upper crossed name
+  let (outcome, _, lostAt, upRanOut) := composeCFGLinksNoLink tC π upper crossed name
+  let ranOut := lowRanOut || (crossed.reason matches .outOfWork) || upRanOut
   let factsCount := liftFactsCount oblProgram lob facts
   let confirms := !factsCount
   let demotion : Option String :=
     if outcome.isFail then
       (if factsCount then some cfgFactsDemotion else none) <|>
-        outcome.claim.bind fun (c, f) =>
-          cfgContractDemotion? π hasContracts (CexLift.runtimeState tC name upper).1 c f
-    else if outcome.claim.isNone && outcome.slices.isEmpty then
-      (lowerNoLink <|> upperNoLink).map (s!"the phase {·} has no counterexample link") <|>
-        (match run with
-          | some (_, .error why) => some why
-          | _ => none)
+        outcome.claim.get?.bind fun (c, f) =>
+          @cfgContractDemotion? ⟨e.2.2⟩ π hasContracts (CexLift.runtimeState tC name upper).1 c f
     else
-      match crossed.claim, rerun with
-      | none, some (_, why) => why
-      | some _, _ => lostAt.map fun n =>
-          s!"its replay at the input of the phase {n} does not confirm it"
-      | _, _ => none
+      (if outcome.reason matches .noBackLink _ then result.unconfirmedText outcome.reason
+       else none) <|>
+      (if outcome.claim.isNone && outcome.slices.isEmpty then
+        match run with
+        | some (_, .error why, w) => if w = 0 then result.unconfirmedText .outOfWork else some why
+        | _ => none
+      else
+        match crossed.claim.get?, rerun with
+        | none, some (_, why) => result.unconfirmedText crossed.reason <|> why
+        | some _, _ => lostAt.map fun n =>
+            s!"its replay at the input of the phase {n} does not confirm it"
+        | _, _ => none) <|>
+      result.unconfirmedText (liftReason outcome ranOut)
   return { result with
     reconstruction := .reconstructedCFG outcome
     liftConfirms := confirms
     liftDemotion := result.liftDemotion <|> demotion
+    liftUnconfirmed := if outcome.claim.isNone then some (liftReason outcome ranOut) else none
+    liftStageWorkLeft := e.2.2
     outcome := result.outcome.map fun v =>
       applyFailVerdict result.obligation.property outcome.isFail confirms v demotion }
 
@@ -9222,9 +8888,11 @@ def sameObligation (a b : ProofObligation Expression) : Bool :=
     the extracted obligation the result's obligation is, as extracted, without its unused CSE
     definitions (`pruneUnusedCSEDefinitions`), or without its unused generated definitions
     (`pruneUnusedDefinitions`, as `obligationsOf` and the incremental back end send it). Any
-    other result is returned unchanged. -/
+    other result is returned unchanged. The VC check runs from the result's
+    `liftStageWorkLeft` steps, and the result keeps the steps it leaves. -/
 def VCResult.withReconstructionInputs (mode : CELMode) (cel : CELInputs) (r : VCResult) :
     VCResult :=
+  letI : LiftWorkBudget := ⟨r.liftStageWorkLeft⟩
   match r.reconstruction, r.outcome with
   | .pending none, .ok o =>
     let sat := o.satisfiabilityProperty
@@ -9251,7 +8919,8 @@ def VCResult.withReconstructionInputs (mode : CELMode) (cel : CELInputs) (r : VC
     { r with
         outcome := .ok o'
         reconstruction := .pending (selectReconstructionInputs r.obligation.property sat val cn F
-          r.obligation link? satLifted valLifted satVC.checked valVC.checked) }
+          r.obligation link? satLifted valLifted satVC.checked valVC.checked)
+        liftStageWorkLeft := ((if isCover then satVC else valVC).workLeft).getD r.liftStageWorkLeft }
   | _, _ => r
 
 /-- The reason `VCResults.demoteUnprovedTermination` gives for a failure it does not report
@@ -9399,8 +9068,10 @@ def reportedLabelFilter (phases : List AbstractedPhase)
 
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
-`solver` when given and otherwise one obligation at a time. `Core.verify` chooses
-`solver`, the obligation-tree walk under `--incremental`, and calls this.
+`solver` when given, else on the back end `solverOf` builds from the options the run
+discharges with (which carry each lift's stage count, `VerifyOptions.liftStageCounts`), and
+otherwise one obligation at a time. `Core.verify` chooses `solverOf`, the obligation-tree walk
+under `--incremental`, and calls this.
 All program-wide transformations that occur before any analyses
 (including type inference) should be placed here.
 
@@ -9430,6 +9101,7 @@ def verifyPipeline (program : Program)
     (solver : Option CoreSMTSolver := none)
     (mkDischarge : MkDischargeFn := mkDischargeFn)
     (pipelineCtx : Option PipelineContext := none)
+    (solverOf : Option (VerifyOptions → CoreSMTSolver) := none)
     : EIO Message VCResults := do
   -- Direct callers may supply the same surface program a frontend would elaborate.
   -- A pipeline assuming facts about its input must already hold them on the concrete AST.
@@ -9526,6 +9198,7 @@ def verifyPipeline (program : Program)
     else if pipelinePhases.any (·.phase.name == symExecPhase) then symExecPhase
     else (symbolicEvalPipelinePhase options moreFns).phase.name
   let (tcPhases, linkedPhases) := splitAfterTypeCheck pipelinePhases
+  let linkedCount := linkedPhases.length
   let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, dropped,
       unchangedSteps, heapLayoutApplied, lemmaRecord) ←
       pctx.withPhase "programTransformations" do
@@ -9575,6 +9248,35 @@ def verifyPipeline (program : Program)
   let axiomCache? ← pctx.withPhasePure "buildAxiomCache" fun _ =>
     axiomCacheFor options.removeIrrelevantAxioms program
   let counter ← IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.mkRef 0)
+  -- Replay evaluates datatype constructors, selectors and testers, which the pipeline's factory
+  -- does not hold, and the program's own functions: the lift's factory is the VC check's
+  -- (`CELInputs.factory`). The lift reads its factory only for a result with a gated model
+  -- (`liftCounterexample_factory_irrelevant`), so it is built on first use. Its map and
+  -- sequence operations also compute on literals holding datatype values (`extendDataLits`).
+  let cel := CELInputs.of options oblProgram factory
+  -- The carriers of the run with their links built under the share of a lift that replays at
+  -- `k` linked phases, computed once for each `k` some lift needs.
+  let budget := options.liftWorkBudget
+  let carriersAt (k : Nat) : List (RuntimeBackLink × CFGCarriers) :=
+    firstLinks.map (@PhaseRecord.carriers (liftShare budget k))
+  let carrierSets := (List.range (linkedCount + 1)).toArray.map fun k =>
+    Thunk.mk fun _ => carriersAt k
+  let carriers (k : Nat) := match carrierSets[k]? with
+    | some c => c.get
+    | none => carriersAt k
+  -- The number of linked phases the lift of each obligation replays at (`obligationStageCount`),
+  -- which reads no share and no model, so it is known before the back end runs: the VC check of
+  -- a model starts from the lift's own share (`VerifyOptions.vcCheckWork`). The obligations are
+  -- grouped by label on first use, by a result with a model, and each label's count is computed
+  -- when a result of that label first asks for it.
+  let replays := firstLinks.map (·.replaysAt)
+  let stageCounts : Thunk (Std.HashMap String (Thunk Nat)) := Thunk.mk fun _ =>
+    let byLabel := cel.linked.get.foldl (init := ({} : Std.HashMap String (List _)))
+      fun groups entry => groups.alter entry.1.label fun g? => some (entry :: g?.getD [])
+    byLabel.map fun _ group => Thunk.mk fun _ =>
+      group.foldl (init := 0) fun k (obligation, link?) =>
+        max k ((link?.map (obligationStageCount replays (carriers 0) obligation)).getD 0)
+  let options := { options with liftStageCounts := some stageCounts }
   let VCss ← pctx.withPhase "vcDischarge" do
     if options.checkOnly then
       pure []
@@ -9582,7 +9284,7 @@ def verifyPipeline (program : Program)
       -- Symbolic evaluation lists the obligations it builds (`toCoreProofObligationProgram`);
       -- the obligations of any other VC generator are listed here, at `debug` verbosity, with
       -- the definitions each reads, when the default back end discharges them.
-      if options.verbose >= .debug && solver.isNone &&
+      if options.verbose >= .debug && solver.isNone && solverOf.isNone &&
           !(externalPhases ++ phases).any (·.name == "symbolicEval") then
         if let .ok obligations := obligationsOf oblProgram factory then
           dbg_trace f!"{Std.Format.line}VCs:"
@@ -9605,9 +9307,12 @@ def verifyPipeline (program : Program)
       -- The default back end's environment, obligations and VC-check inputs, for the model
       -- search (`FirstPass`).
       let firstPass ← IO.mkRef (none : Option FirstPass)
-      let coreSMTSolver := solver.getD (mkDefaultCoreSMTSolver options counter tempDir
-        axiomCache? axiomNames (axiomProgram := program) (mkDischarge := mkDischarge)
-        (firstPass? := if options.modelSearch == .off then none else some firstPass) pctx)
+      let coreSMTSolver := match solver, solverOf with
+        | some s, _ => s
+        | none, some build => build options
+        | none, none => mkDefaultCoreSMTSolver options counter tempDir
+            axiomCache? axiomNames (axiomProgram := program) (mkDischarge := mkDischarge)
+            (firstPass? := if options.modelSearch == ModelSearchMode.off then none else some firstPass) pctx
       let (results, stats) ← coreSMTSolver factory oblProgram
       let fp? ← firstPass.get
       let results ← modelSearchPass options counter tempDir mkDischarge factory oblProgram results
@@ -9616,7 +9321,7 @@ def verifyPipeline (program : Program)
       -- are then asked as the default back end asks them. Another back end's results need not
       -- follow the program's obligations, so they are left as they are.
       let fp? := fp?.orElse fun _ =>
-        if options.stopOnFirstError && options.modelSearch != .off &&
+        if options.stopOnFirstError && options.modelSearch != ModelSearchMode.off &&
             options.usesIncrementalBackend &&
             results.any (·.isNotChecked) then
           (FirstPass.of options oblProgram factory).toOption
@@ -9739,12 +9444,6 @@ def verifyPipeline (program : Program)
   -- assume those declared before their declaration, and which the replay does not read
   -- (`liftConfirmsOf`).
   let sourceFacts := program.factLabels
-  -- Replay evaluates datatype constructors, selectors and testers, which the pipeline's factory
-  -- does not hold, and the program's own functions: the lift's factory is the VC check's
-  -- (`CELInputs.factory`). The lift reads its factory only for a result with a gated model
-  -- (`liftCounterexample_factory_irrelevant`), so it is built on first use. Its map and
-  -- sequence operations also compute on literals holding datatype values (`extendDataLits`).
-  let cel := CELInputs.of options oblProgram factory
   -- A lemma counterexample is confirmed only against the lemma as first declared
   -- (`VCResult.liftDemotion?`), from the programs the run recorded (`lemmaRecord`): the
   -- versions it is compared with are computed on first use, and the lemma as declared is
@@ -9763,14 +9462,29 @@ def verifyPipeline (program : Program)
   -- functions, the fact recheck pinning the probed values in its query instead.
   let unprobedFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
     if r.hasGatedModel then extendDataLits (r.anonFactory cel.factory.get) else factory
+  -- The steps the VC check of a model of `r`'s obligation starts from.
+  let vcShare (r : VCResult) := (options.vcCheckWork r.obligation.label).steps
+  -- A lift that replays at `k` linked phases (`VCResult.liftStageCount`) runs each stage with
+  -- `liftShare budget k`: the links with that share, and its own runs continue from that share
+  -- less the steps the VC check of the model spent from its own start.
   let lift (r : VCResult) : VCResult :=
-    r.liftWithCarriers (liftFactoryOf r) π firstLinks oblProgram sourceFacts lemmas hasContracts
+    let k := r.liftStageCount replays (carriers 0)
+    { r with
+        liftStageWorkLeft := if !r.hasGatedModel then r.liftStageWorkLeft
+          else (liftShare budget k).steps - (vcShare r - r.liftStageWorkLeft)
+        liftStageShare := if r.hasGatedModel then some (liftShare budget k).steps else none }
+      |>.liftWithCarriers (liftFactoryOf r) π (carriers k) oblProgram sourceFacts lemmas
+        hasContracts
   -- A back end passed in need not select reconstruction inputs (the tree walk selects none for
   -- a goal it checks in a shared session); they are selected here for each of its results that
   -- carries a model and has none (`VCResult.withReconstructionInputs`), as the default back end
-  -- selects them, so that its failures are lifted too.
-  let results := if solver.isSome && options.liftsCounterexamples then
-      results.map fun r => VCResult.withReconstructionInputs options.celMode cel r
+  -- selects them, so that its failures are lifted too. Its VC check starts the lift's own stage.
+  let results := if (solver.isSome || solverOf.isSome) && options.liftsCounterexamples then
+      results.map fun r =>
+        if r.reconstruction matches .pending none then
+          VCResult.withReconstructionInputs options.celMode cel
+            { r with liftStageWorkLeft := vcShare r }
+        else r
     else results
   let report (r : VCResult) : VCResult :=
     let r' := match options.celMode with
@@ -9787,11 +9501,15 @@ def verifyPipeline (program : Program)
   -- more on its probed query (`VCResult.probeRequery`); the probed result is reported instead
   -- only when the solver answers that query `sat` and the lift confirms a failure from that
   -- model, so every failure the first lift confirms stays. A probed result whose lift fails but
-  -- does not confirm is kept beside the first one for the fact recheck below.
-  let (results, reported, probedPending) ←
+  -- does not confirm is kept beside the first one for the fact recheck below. A probed lift that
+  -- confirms nothing and is not reported gives its reason (`VCResult.probedReasonText`) to the
+  -- reported result (`probedReason`), after the fact recheck, unless that result confirms or
+  -- gives a reason.
+  let (results, reported, probedPending, probedReason) ←
     if options.celMode != .gating ||
         !results.any (fun r => r.hasGatedModel && r.probeRequery.isSome) then
-      pure (results, reported, (#[] : Array (Option (VCResult × VCResult))))
+      pure (results, reported, (#[] : Array (Option (VCResult × VCResult))),
+        (#[] : Array (Option String)))
     else pctx.withPhase "probeRequery" do
       let pending := (results.zip reported).toList.zipIdx.filterMap fun ((raw, r), i) =>
         match raw.probeRequery with
@@ -9809,14 +9527,14 @@ def verifyPipeline (program : Program)
         -- A probed check whose gated answer is not `sat` has no probe table, and is not
         -- reported: its candidate model need not satisfy the program's axioms.
         | some (some c) =>
-          if c.probeTable.isEmpty then (raw, r, none) else
+          if c.probeTable.isEmpty then (raw, r, none, none) else
           let raw' := raw.withProbedCheck c
           let r' := report raw'
-          if r'.liftConfirmsFail then (raw', r', none)
-          else if r'.needsFactRecheck then (raw, r, some (raw', r'))
-          else (raw, r, none)
-        | _ => (raw, r, none)
-      pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2))
+          if r'.liftConfirmsFail then (raw', r', none, none)
+          else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
+          else (raw, r, none, r'.probedReasonText)
+        | _ => (raw, r, none, none)
+      pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2.1), out.map (·.2.2.2))
   -- The fact recheck (under `gating`) encodes its query with the factory and datatypes the back
   -- end encodes the obligations with, built once, on first use.
   let encoding : Thunk (Option (@Lambda.Factory CoreLParams × SMT.Context)) := Thunk.mk fun _ =>
@@ -9870,6 +9588,11 @@ def verifyPipeline (program : Program)
         let _ ← ((Strata.Pipeline.emitMessage kind (factRecheckSkippedMessage skipped)).run
           pctx).toBaseIO
       pure out
+  let reported := reported.zipIdx.map fun (r, i) =>
+    match probedReason[i]?.join with
+    | some why =>
+      if r.liftConfirmsFail || r.liftDemotion.isSome then r else { r with liftDemotion := some why }
+    | none => r
   -- The Lean exports the model search held back, with the answers the checks report.
   let reported ← VCResult.releaseLeanExports reported
   -- No result keeps a second check, nor what it captures.
@@ -9935,7 +9658,7 @@ def VCResult.sourceCounterexampleProperties (result : VCResult) :
   match result.reconstruction with
   | .pending _ => none
   | .reconstructed outcome =>
-    match outcome.claim, outcome.slices with
+    match outcome.claim.get?, outcome.slices with
     | some (c, _), [] =>
         some (if result.reportsGenuine then "genuine" else "unknown",
           some (counterexampleQuality c))
@@ -9943,7 +9666,7 @@ def VCResult.sourceCounterexampleProperties (result : VCResult) :
     | none, t :: _ => some ("unknown", some (counterexampleQuality t))
     | none, [] => if result.hasGatedModel then some ("unknown", none) else none
   | .reconstructedCFG outcome =>
-    match outcome.claim, outcome.slices with
+    match outcome.claim.get?, outcome.slices with
     | some (c, _), [] =>
         some (if result.reportsGenuine then "genuine" else "unknown",
           some (cfgCounterexampleQuality c))
@@ -9974,7 +9697,7 @@ def VCResult.sourceCounterexampleChain (result : VCResult) :
   | .pending _ => none
   | .reconstructed outcome =>
     some (outcome.slices.map (render · none) ++
-      outcome.claim.toList.map fun (c, f) => render c (some f))
+      outcome.claim.get?.toList.map fun (c, f) => render c (some f))
   | .reconstructedCFG outcome =>
     let renderCFG (c : Core.CFGLift.CFGCex) (fuel : Option Nat) : SourceCounterexampleSlice :=
       let names := match c.cfg with
@@ -9986,7 +9709,7 @@ def VCResult.sourceCounterexampleChain (result : VCResult) :
           values.drop names.length
         claimFuel := fuel }
     some (outcome.slices.map (renderCFG · none) ++
-      outcome.claim.toList.map fun (c, f) => renderCFG c (some f))
+      outcome.claim.get?.toList.map fun (c, f) => renderCFG c (some f))
 
 /-- Human-readable suffix added only when source reconstruction was attempted. -/
 def VCResult.sourceCounterexampleSuffix (result : VCResult) : String :=

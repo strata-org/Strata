@@ -18,14 +18,15 @@ counterexample of the phase's output is carried to its input `ss`, where the era
 are back.  Its oracle resolves the nondeterministic choices of the output; the input makes one
 more choice at each erased `init x : T := *`.
 
-* `keptOracle F kept σ ss o` is the input's oracle, given the names `kept` that the `init`s of
-  the output define: at a nondeterministic `init x` it takes the next choice of `o` when `x` is
-  in `kept`, and otherwise a guessed value (`erasedGuess`: the value of `x` in the store `σ`, the
-  value of an assumption of `ss` that defines `x`, or the value of another SSA version of the
-  same source variable), else the default value of `T` in the factory `F` (`defaultValueIn`);
-  it walks the body of a block and the
-  branch of each nondeterministic `ite` that the next choice of `o` selects.  An erased
-  deterministic `init` makes no choice: a replay evaluates its right-hand side.
+* `keptOracleW F kept σ ss o work` is the input's oracle, given the names `kept` that the
+  `init`s of the output define: at a nondeterministic `init x` it takes the next choice of `o`
+  when `x` is in `kept`, and otherwise a guessed value (`GuessTables.guessW`: the value of `x` in
+  the store `σ`, the value of an assumption of `ss` that defines `x`, or the value of another
+  SSA version of the same source variable), else the default value of `T` in the factory `F`
+  (`defaultValueIn`); it walks the body of a block and the branch of each nondeterministic `ite`
+  that the next choice of `o` selects.  The guesses' evaluations are metered from `work` steps
+  (`evalBoundedW`).  An erased deterministic `init` makes no choice: a replay evaluates its
+  right-hand side.
 * `fillDefaults ss env` binds each free variable of `ss` that the store of `env` leaves unbound
   and no `init` of `ss` defines to the default value of its annotated type: an input of the
   obligation program that the output no longer reads has no value in a counterexample of the
@@ -35,8 +36,7 @@ A counterexample of the `--vcgen wp` tail is confirmed by the tail's one replay
 (`vcTailBuild`), so a wrong choice here makes that replay fail and confirms nothing; the maps
 need no property beyond keeping the configuration well formed.
 
-Key definitions: `keptWalk`, `erasedGuess`, `keptOracle`, `fillDefaults`; `keptOracleOnce` is the
-form of `keptOracle` the compiler runs (`keptOracle_eq_once`). -/
+Key definitions: `keptWalk`, `GuessTables.guessW`, `keptOracleW`, `fillDefaults`. -/
 
 namespace Core
 namespace InitErasure
@@ -46,8 +46,8 @@ open Imperative
 public section
 
 mutual
-/-- The walk of the output's oracle `o` over a statement list that `keptOracle` and
-    `erasedGuess` read, emitting values as it goes: `onKept x v` at a nondeterministic `init x`
+/-- The walk of the output's oracle `o` over a statement list that `keptOracleW` and
+    `GuessTables.of` read, emitting values as it goes: `onKept x v` at a nondeterministic `init x`
     of a name in `kept`, which takes the next choice `v` of `o`; `onErased x ty` at one of any
     other name `x : ty`, which takes no choice; `onChoice b` at a nondeterministic `ite`, which
     takes the next choice `b` and walks the branch it selects (read up to metadata,
@@ -111,12 +111,12 @@ end
 @[expose] def ssaBase (x : CoreIdent) : String :=
   ((CoreIdent.splitVersion? x).map (·.1)).getD x.name
 
-/-- The fuel of `erasedGuess`'s evaluation (`evalBounded`) of the right-hand side assumed for
-    an erased name: an evaluation that runs out of it gives no value, and the guess moves on to
-    the name's SSA siblings. -/
+/-- The fuel of `GuessTables.guessW`'s evaluation (`evalBoundedW`) of the right-hand side
+    assumed for an erased name: an evaluation that runs out of it gives no value, and the guess
+    moves on to the name's SSA siblings. -/
 @[expose] def erasedGuessFuel : Nat := 10000
 
-/-- The tables `erasedGuess` reads, for the input `ss` and the output's oracle `o`. -/
+/-- The tables `GuessTables.guessW` reads, for the input `ss` and the output's oracle `o`. -/
 structure GuessTables where
   /-- The right-hand side assumed for each name (`assumedDefs`). -/
   defs : Std.HashMap CoreIdent Expression.Expr
@@ -135,59 +135,48 @@ structure GuessTables where
   sibs := (Imperative.Block.definedVars ss false).foldl (init := {}) fun m y =>
     m.insert (ssaBase y) (y :: m.getD (ssaBase y) [])
 
-/-- The value `erasedGuess` guesses, read from the tables `t`. -/
-@[expose] def GuessTables.guess (t : GuessTables)
-    (F : @Lambda.Factory CoreLParams)
-    (σ : RStore Expression) (x : CoreIdent) : Option Expression.Expr :=
-  (σ x).orElse fun _ =>
-    (t.defs[x]?.bind (evalBounded erasedGuessFuel F σ)).orElse fun _ =>
-      (t.sibs.getD (ssaBase x) []).findSome? fun y =>
-        if y == x then none else (t.keptVals[y]?).orElse fun _ => σ y
-
-/-- **The value guessed for an erased nondeterministic `init x`** of the input `ss`, for a
-    counterexample of the output with store `σ` and oracle `o`, the output's `init`s defining the
-    names `kept`: in order, the value of `x` in `σ`; the value under `σ` of the right-hand side of
-    an assumption of `ss` that defines `x` (`assumedDefs`); the value, in the output's choices
-    of the kept `init`s (`keptWalk`) or in `σ`, of another SSA version of the same source variable
-    (`ssaBase`), of which an erasure keeps one when the versions are joined by a call that returns
-    its input or by a merge. A wrong guess makes the tail's one replay fail, so a guess needs no
-    property. -/
-@[expose] def erasedGuess (F : @Lambda.Factory CoreLParams)
-    (kept : Std.HashSet CoreIdent)
-    (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
-    CoreIdent → Option Expression.Expr :=
-  (GuessTables.of kept ss o).guess F σ
+/-- **The value guessed for an erased nondeterministic `init x`**, read from the tables `t` of
+    the input `ss`, for a counterexample of the output with store `σ` and oracle `o`, the
+    output's `init`s defining the names `kept`: in order, the value of `x` in `σ`; the value
+    under `σ` of the right-hand side of an assumption of `ss` that defines `x` (`assumedDefs`),
+    evaluated by `evalBoundedW erasedGuessFuel` from the steps left in the state; the value, in
+    the output's choices of the kept `init`s (`keptWalk`) or in `σ`, of another SSA version of
+    the same source variable (`ssaBase`), of which an erasure keeps one when the versions are
+    joined by a call that returns its input or by a merge. A wrong guess makes the tail's one
+    replay fail, so a guess needs no property. -/
+@[expose] def GuessTables.guessW (t : GuessTables) (F : @Lambda.Factory CoreLParams)
+    (σ : RStore Expression) (x : CoreIdent) : StateM Nat (Option Expression.Expr) := do
+  match σ x with
+  | some v => return some v
+  | none =>
+    let d ← match t.defs[x]? with
+      | some e => evalBoundedW erasedGuessFuel F σ e
+      | none => pure none
+    return d.orElse fun _ => (t.sibs.getD (ssaBase x) []).findSome? fun y =>
+      if y == x then none else (t.keptVals[y]?).orElse fun _ => σ y
 
 /-- **The oracle of the input** `ss` of a phase that erases `init`s, for a counterexample of
     its output with oracle `o`, store `σ` and factory `F`, the output's `init`s defining the
     names `kept`: the choices `keptWalk` takes, with a value at each erased `init` (its guess,
-    `erasedGuess`, else its type's default), followed by the output choices it leaves. -/
-@[expose] def keptOracle (F : @Lambda.Factory CoreLParams)
-    (kept : Std.HashSet CoreIdent)
-    (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
-    List Expression.Expr :=
-  let guess := erasedGuess F kept σ ss o
-  let r := keptWalk kept (fun _ v => [v])
-    (fun x ty =>
-      ((guess x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
-    (fun b => [b]) ss o
-  r.1 ++ r.2.1
-
-/-- `keptOracle` with the tables of its guesses (`GuessTables`) built once, before the walk,
-    rather than at every erased `init` the walk guesses a value for. -/
-@[expose] def keptOracleOnce (F : @Lambda.Factory CoreLParams)
-    (kept : Std.HashSet CoreIdent)
-    (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) :
-    List Expression.Expr :=
+    `GuessTables.guessW`, else its type's default), followed by the output choices it leaves.
+    The guesses' evaluations are metered from `work` steps, each from the steps the previous one
+    left: the guess of each erased `init` the walk meets is computed first (in the walk's
+    order), then the walk reads them. Returns the oracle and the steps left. -/
+@[expose] def keptOracleW (F : @Lambda.Factory CoreLParams) (kept : Std.HashSet CoreIdent)
+    (σ : RStore Expression) (ss : Statements) (o : List Expression.Expr) (work : Nat) :
+    List Expression.Expr × Nat :=
   let t := GuessTables.of kept ss o
+  let erased := (keptWalk kept (fun _ _ => []) (fun x _ => [x]) (fun _ => []) ss o).1
+  let (g, w) := (erased.foldlM (init := ({} : Std.HashMap CoreIdent Expression.Expr))
+    fun (m : Std.HashMap CoreIdent Expression.Expr) x => do
+      match ← t.guessW F σ x with
+      | some v => pure (m.insert x v)
+      | none => pure m).run work
   let r := keptWalk kept (fun _ v => [v])
     (fun x ty =>
-      ((t.guess F σ x).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
+      ((g[x]?).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F)).toList)
     (fun b => [b]) ss o
-  r.1 ++ r.2.1
-
-/-- `keptOracle` is `keptOracleOnce`, which the compiler runs in its place. -/
-@[csimp] theorem keptOracle_eq_once : @keptOracle = @keptOracleOnce := rfl
+  (r.1 ++ r.2.1, w)
 
 /-- **The environment of the input** `ss` of a phase that erases `init`s: `env` with each
     annotated free variable of an expression of `ss` that its store leaves unbound and no

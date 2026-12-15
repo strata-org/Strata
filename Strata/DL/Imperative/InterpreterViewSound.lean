@@ -977,7 +977,7 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
   have hlhs : (CallArg.getLhs args).Nodup := by
     simp only [ArgsOk, Bool.and_eq_true, decide_eq_true_eq] at hargs
     exact hargs.2
-  simp only [callBody, ne_eq, List.forM_eq_forM, ite_not] at hrun
+  simp only [callBody, Calls.evalListE_unmetered, ne_eq, List.forM_eq_forM, ite_not] at hrun
   repeat' (first
     | split at hrun
     | simp only [InterpObs.run_bind,

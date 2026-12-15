@@ -17,14 +17,14 @@ whose variables are the incarnations `x@n` of the procedure's variables
 (`PassiveVCGen.passify`). A model of an obligation values those incarnations. To check it on
 the procedure, the phase's back-link runs the procedure from a seed read off the model: the
 parameters' values on entry and, in order, the values its nondeterministic steps choose
-(`passiveSeed`). The run decides whether the counterexample is one; the seed only decides
+(`passiveSeedW`). The run decides whether the counterexample is one; the seed only decides
 which run is tried, so nothing here needs a proof beyond the seed's values being closed,
 which the link checks.
 
 The seed is read through the phase itself, recomputed on the procedure (`seedPlan`):
 - the passive CFG, with the incarnation each nondeterministic write allocates
   (`PassiveVCGen.Passified.choices`), since a havoc leaves no passive command;
-- the path the model takes to the obligation's check (`pathTo`): from the entry, the first
+- the path the model takes to the obligation's check (`pathToW`): from the entry, the first
   successor that can reach the check and none of whose assumptions the model makes false
   (in the check's block, those before the check);
 - along the path, each choice's incarnation valued by the model (else its type's default).
@@ -103,80 +103,86 @@ where
     to `false`? An assumption that does not evaluate (an incarnation the model does not value)
     is not held against the block. The check's block is read up to the check: the obligation
     does not constrain the incarnations of the assumptions after it, which the model may value
-    arbitrarily. -/
-def assumesPossible (fuel : Nat) (F : @Lambda.Factory CoreLParams) (σ : RStore Expression)
+    arbitrarily. The evaluations are metered from the steps left in the state
+    (`evalBoundedW`); one that runs out does not evaluate. -/
+def assumesPossibleW (fuel : Nat) (F : @Lambda.Factory CoreLParams) (σ : RStore Expression)
     (b : PassiveVCGen.PBlock Expression) (stop : Cmd Expression → Bool := fun _ => false) :
-    Bool :=
-  (b.cmds.takeWhile (!stop ·)).all fun c => match c with
-    | .assume _ e _ =>
-      match evalBounded fuel F σ e with
-      | some v => InterpLang.boolLit? (P := Expression) v != some false
-      | none => true
-    | _ => true
+    StateM Nat Bool :=
+  (b.cmds.takeWhile (!stop ·)).allM fun c => match c with
+    | .assume _ e _ => do
+      match ← evalBoundedW fuel F σ e with
+      | some v => pure (InterpLang.boolLit? (P := Expression) v != some false)
+      | none => pure true
+    | _ => pure true
 
 /-- The path through the passive CFG `q` from its entry to the block `target`, as the model
     (the store `σ` under the factory `F`) takes it: a path that can reach `target` (`reach`)
-    every block of which has assumptions the model leaves possible (`assumesPossible`; in
+    every block of which has assumptions the model leaves possible (`assumesPossibleW`; in
     `target`, those before the check, the first command `check` holds of), found
     by a depth-first search over the successors in order that remembers the labels from which
     no such path goes on (`consistent`); when there is none, the walk that takes at each block
     the first such successor, else the first that can reach `target` (`greedy`). None when the
     entry cannot reach `target`. The CFG being acyclic, a path visits each block at most once.
-    Assumptions are evaluated at fuel `fuel`. -/
-def pathTo (fuel : Nat) (F : @Lambda.Factory CoreLParams) (σ : RStore Expression)
+    Assumptions are evaluated at fuel `fuel`, metered from the steps left in the state. -/
+def pathToW (fuel : Nat) (F : @Lambda.Factory CoreLParams) (σ : RStore Expression)
     (q : PassiveVCGen.PCFG Expression) (reach : Std.HashSet String) (target : String)
     (check : Cmd Expression → Bool) :
-    Option (List String) :=
-  if !reach.contains q.entry then none else
+    StateM Nat (Option (List String)) := do
+  if !reach.contains q.entry then return none
   let blocks := q.blockMap
-  ((consistent blocks (q.blocks.length + 1) q.entry {}).1).orElse fun _ =>
-    greedy blocks (q.blocks.length + 1) q.entry
+  match (← consistent blocks (q.blocks.length + 1) q.entry {}).1 with
+  | some p => return some p
+  | none => greedy blocks (q.blocks.length + 1) q.entry
 where
   /-- Are the assumptions of the block `b` labelled `l` possible, those of `target` read up to
       the check? -/
-  possible (l : String) (b : PassiveVCGen.PBlock Expression) : Bool :=
-    assumesPossible fuel F σ b (if l == target then check else fun _ => false)
+  possible (l : String) (b : PassiveVCGen.PBlock Expression) : StateM Nat Bool :=
+    assumesPossibleW fuel F σ b (if l == target then check else fun _ => false)
   /-- A path from `l` to `target` whose blocks after `l` all have possible assumptions, avoiding
       the labels of `dead`, from which none goes on; with `dead` extended by the labels found
       to have none. -/
   consistent (blocks : Std.HashMap String (PassiveVCGen.PBlock Expression)) :
-      Nat → String → Std.HashSet String → Option (List String) × Std.HashSet String
-    | 0, _, dead => (none, dead)
-    | steps + 1, l, dead =>
-      if l == target then (some [l], dead) else
+      Nat → String → Std.HashSet String →
+        StateM Nat (Option (List String) × Std.HashSet String)
+    | 0, _, dead => pure (none, dead)
+    | steps + 1, l, dead => do
+      if l == target then return (some [l], dead)
       match blocks.get? l with
-      | none => (none, dead.insert l)
+      | none => return (none, dead.insert l)
       | some b =>
-        let cands := b.succs.filter fun s => reach.contains s && !dead.contains s &&
-          match blocks.get? s with
-          | some sb => possible s sb
-          | none => false
-        let r := cands.foldl (init := ((none : Option (List String)), dead)) fun (acc, dead) s =>
+        let cands ← b.succs.filterM fun s => do
+          if reach.contains s && !dead.contains s then
+            match blocks.get? s with
+            | some sb => possible s sb
+            | none => pure false
+          else pure false
+        let r ← cands.foldlM (init := ((none : Option (List String)), dead)) fun (acc, dead) s =>
           match acc with
-          | some p => (some p, dead)
-          | none => match consistent blocks steps s dead with
-            | (some p, d) => (some (l :: p), d)
-            | (none, d) => (none, d)
+          | some p => pure (some p, dead)
+          | none => do
+            match ← consistent blocks steps s dead with
+            | (some p, d) => pure (some (l :: p), d)
+            | (none, d) => pure (none, d)
         match r with
-        | (some p, d) => (some p, d)
-        | (none, d) => (none, d.insert l)
+        | (some p, d) => return (some p, d)
+        | (none, d) => return (none, d.insert l)
   /-- The walk that takes at each block the first successor that can reach `target` and whose
       assumptions are possible, else the first that can reach it. -/
   greedy (blocks : Std.HashMap String (PassiveVCGen.PBlock Expression)) :
-      Nat → String → Option (List String)
-    | 0, _ => none
-    | steps + 1, l =>
-      if l == target then some [l] else
+      Nat → String → StateM Nat (Option (List String))
+    | 0, _ => pure none
+    | steps + 1, l => do
+      if l == target then return some [l]
       match blocks.get? l with
-      | none => none
+      | none => return none
       | some b =>
         let cands := b.succs.filter reach.contains
-        let next := (cands.find? fun s => match blocks.get? s with
+        let found ← cands.findM? fun s => match blocks.get? s with
           | some sb => possible s sb
-          | none => false).orElse fun _ => cands.head?
-        match next with
-        | some s => (l :: ·) <$> greedy blocks steps s
-        | none => none
+          | none => pure false
+        match found.orElse fun _ => cands.head? with
+        | some s => return (l :: ·) <$> (← greedy blocks steps s)
+        | none => return none
 
 /-- The two labels of each nondeterministic jump of `proc`'s CFG body (`nondetGoto lt lf`), by
     the label of its block; none for a structured or abstract body. A jump to one label
@@ -224,17 +230,18 @@ where
     value of each incarnation) under the factory `F`: the parameters' values on entry
     (the model's value of the incarnation each parameter's declaration at the entry
     allocates, else the default value of its type, else none), and the oracle, along the
-    model's path to the check (`pathTo`, under the model with those values for the choices it
+    model's path to the check (`pathToW`, under the model with those values for the choices it
     does not value, `seedSteps`): the value of each other
     nondeterministic write, its incarnation's in the model, else the default value of its
     variable's type, and the Boolean each nondeterministic jump takes; the oracle ends at the
     first write with neither value. None when the check is not found in the procedure's
-    passification CFG or the model's path to it is not found. -/
-def passiveSeed (fuel : Nat) (plan : SeedPlan) (F : @Lambda.Factory CoreLParams)
+    passification CFG or the model's path to it is not found. The evaluations of the path's
+    search are metered from the steps left in the state. -/
+def passiveSeedW (fuel : Nat) (plan : SeedPlan) (F : @Lambda.Factory CoreLParams)
     (proc : Procedure)
     (a : AssertId Expression) (val : CoreIdent → Option Expression.Expr) :
-    Option (List (CoreIdent × Option Expression.Expr) × List Expression.Expr) := do
-  let target ← targetBlock? plan.pcfg a
+    StateM Nat (Option (List (CoreIdent × Option Expression.Expr) × List Expression.Expr)) := do
+  let some target := targetBlock? plan.pcfg a | return none
   let q := plan.passified.cfg
   let params := proc.header.inputs ++ proc.header.outputs
   let tyOf (x : CoreIdent) : Option LMonoTy :=
@@ -256,10 +263,11 @@ def passiveSeed (fuel : Nat) (plan : SeedPlan) (F : @Lambda.Factory CoreLParams)
   -- The check's block is read up to the check (`checksTarget`), on the metadata of the
   -- passive check without the entries the phase adds for counterexamples (`inputMd`), as the
   -- phase's `origin` erases them.
-  let path ← pathTo fuel F σ q (reachesTarget q target) target fun c => match c with
+  let check : Cmd Expression → Bool := fun c => match c with
     | .assert l e md => checksTarget a (.assert l e (inputMd md))
     | .cover l e md => checksTarget a (.cover l e (inputMd md))
     | _ => false
+  let some path ← pathToW fuel F σ q (reachesTarget q target) target check | return none
   -- Each parameter's first write on the path is its declaration at the entry.
   let (entry, oracle, _) := (seedSteps plan proc path).foldl
     (init := ([], (#[] : Array (Option Expression.Expr)), ([] : List CoreIdent)))
@@ -274,7 +282,7 @@ def passiveSeed (fuel : Nat) (plan : SeedPlan) (F : @Lambda.Factory CoreLParams)
   let pv := params.map fun (x, ty) =>
     (x, (entry.lookup x).join.orElse fun _ => defaultValueIn F ty)
   -- The oracle ends at the first choice without a value.
-  pure (pv, (oracle.toList.takeWhile Option.isSome).filterMap id)
+  return some (pv, (oracle.toList.takeWhile Option.isSome).filterMap id)
 
 end -- public section
 

@@ -22,6 +22,7 @@ import all Strata.Languages.Core.Counterexample.Run
 import all Strata.Languages.Core.Counterexample.BackLink
 import all Strata.Languages.Core.Counterexample.ValuationToRun
 import Strata.DL.Imperative.Counterexample.Tactics
+import Strata.DL.Imperative.InterpreterReplayWorkProps
 import Strata.Languages.Core.Counterexample.BackLinkPhasesProps
 import all Strata.Languages.Core.Counterexample.BackLinkTarget
 
@@ -74,11 +75,12 @@ theorem backLinkPreservesT_assert {π : String → Option Procedure} {a : Assert
     and feasible for `a`, its chain elements are well-formed) from any incoming outcome
     whose chain elements are well-formed (`CexWF`).  The incoming claim is not trusted:
     every claim the link returns is re-validated by replay. -/
-theorem directAssertionBackLink_valid_of_wf (π : String → Option Procedure)
+theorem directAssertionBackLink_valid_of_wf [LiftWorkBudget] (π : String → Option Procedure)
     (a : AssertId Expression) (name : String) (st : List (Stmt Expression Command))
     (o : BackLinkOutcome Expression Command) (hwf : ∀ x ∈ o.chain, CexWF x) :
     ValidOutcome π a st ((directAssertionBackLink π a name).lift st o) :=
   cel_directValid _ _ _ _ _ hwf
+
 
 /-- Let `check` decide the target `t'` soundly: every counterexample it accepts at a fuel
     is a valid claim for `t'` there (`genuineFeasibleT`).  Then the direct checked
@@ -96,36 +98,127 @@ private theorem directCheckedBackLink_preserves (π : String → Option Procedur
   (repeat' split) <;>
     simp_all [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexWF, isTopLevelAt]
 
+/-! ### Back-links that share a stage's work in sequence -/
+
+/-- A `WorkLink` preserves validity from `t` to `t'` along `T` when it does from every number of
+    steps of work (`BackLinkPreservesT` of `l.at w` for every `w`). -/
+abbrev WorkLinkPreservesT (π : String → Option Procedure) (t t' : Target)
+    (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command)))
+    (l : WorkLink) : Prop :=
+  ∀ w, BackLinkPreservesT π t t' T (l.at w)
+
+/-- A back-link that preserves validity does as a `WorkLink` (`WorkLink.ofLink`). -/
+theorem WorkLink.ofLink_preserves {π : String → Option Procedure} {t t' : Target}
+    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
+    {l : BackLink Expression Command Command} (h : BackLinkPreservesT π t t' T l) :
+    WorkLinkPreservesT π t t' T (WorkLink.ofLink l) := fun _ => h
+
+/-- Guarding a `WorkLink` at an empty unit (`WorkLink.guardEmptyUnit`) keeps validity
+    preservation (`WorkLinkPreservesT`). -/
+theorem WorkLink.guardEmptyUnit_preserves {π : String → Option Procedure} {t t' : Target}
+    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
+    {l : WorkLink} (h : WorkLinkPreservesT π t t' T l) :
+    WorkLinkPreservesT π t t' T l.guardEmptyUnit := fun w st st' hT o ho => by
+  simp only [WorkLink.at, WorkLink.guardEmptyUnit]
+  split
+  · exact validOutcomeT_empty π _ st
+  · exact h w st st' hT o ho
+
+/-- If `primary` and `fallback` preserve validity (`WorkLinkPreservesT`), so does
+    `primary.orElseIfEmpty fallback`. -/
+theorem WorkLink.orElseIfEmpty_preserves {π : String → Option Procedure} {t t' : Target}
+    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
+    {primary fallback : WorkLink} (hp : WorkLinkPreservesT π t t' T primary)
+    (hf : WorkLinkPreservesT π t t' T fallback) :
+    WorkLinkPreservesT π t t' T (primary.orElseIfEmpty fallback) := fun w st st' hT o ho => by
+  simp only [WorkLink.at, WorkLink.orElseIfEmpty]
+  split
+  · exact hf _ st st' hT o ho
+  · exact hp w st st' hT o ho
+
+/-- If `primary` and `fallback` preserve validity (`WorkLinkPreservesT`), so does
+    `primary.preferClaim fallback`. -/
+theorem WorkLink.preferClaim_preserves {π : String → Option Procedure} {t t' : Target}
+    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
+    {primary fallback : WorkLink} (hp : WorkLinkPreservesT π t t' T primary)
+    (hf : WorkLinkPreservesT π t t' T fallback) :
+    WorkLinkPreservesT π t t' T (primary.preferClaim fallback) := fun w st st' hT o ho => by
+  simp only [WorkLink.at, WorkLink.preferClaim]
+  split
+  · split
+    · exact hf _ st st' hT o ho
+    · exact CexLift.valid_drop (hp w st st' hT o ho) _
+  · exact hp w st st' hT o ho
+
+/-- Let `check` decide the target `t'` soundly from any number of steps (every counterexample it
+    accepts at a fuel is a valid claim for `t'` there, `genuineFeasibleT`). Then the direct
+    checked `WorkLink` preserves validity from any target `t` to `t'` along any forward map `T`
+    (`WorkLinkPreservesT`). -/
+theorem directCheckedWorkLink_preserves (π : String → Option Procedure) (name : String)
+    (check : WorkCheck) (t t' : Target)
+    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c)
+    (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
+    WorkLinkPreservesT π t t' T (directCheckedWorkLink name check) :=
+    fun w st _ _ o ⟨_, _, hwf⟩ => by
+  simp only [WorkLink.at, directCheckedWorkLink, List.isEmpty_iff]
+  have hhead := @headEnv_wf o
+  have hc := fun f c => hcheck f c w
+  (repeat' split) <;>
+    simp_all [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexWF, isTopLevelAt]
+
+/-- The loop-VC check from any number of steps (`loopVCWorkCheck`) accepts only valid claims
+    for the loop VC `id` (`genuineFeasibleT`). -/
+theorem loopVCWorkCheck_sound (π : String → Option Procedure) (id : LoopVCId) (f : Nat)
+    (c : CexA Expression Command) (w : Nat) (h : (loopVCWorkCheck π id f c w).1 = true) :
+    genuineFeasibleT π (.loopVC id) f c := by
+  simp only [loopVCWorkCheck, beq_iff_eq] at h
+  exact targetWalkWork_agrees π _ f c w h
+
+/-- The point-check check from any number of steps (`pointWorkCheck`) accepts only valid claims
+    for the point check `id` (`genuineFeasibleT`). -/
+theorem pointWorkCheck_sound (π : String → Option Procedure) (id : PointCheckId) (f : Nat)
+    (c : CexA Expression Command) (w : Nat) (h : (pointWorkCheck π id f c w).1 = true) :
+    genuineFeasibleT π (.atPoint id) f c := by
+  simp only [pointWorkCheck, beq_iff_eq] at h
+  exact targetWalkWork_agrees π _ f c w h
+
 /-- The direct loop-VC back-link of `id` preserves validity from any target `t` to the
     loop VC `id` along any forward map `T` (`BackLinkPreservesT`: an outcome valid for `t`
     at the output unit lifts to one valid for `.loopVC id` at the input unit). -/
-theorem directLoopVCBackLink_preserves (π : String → Option Procedure) (id : LoopVCId)
+theorem directLoopVCBackLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
+    (id : LoopVCId)
     (name : String) (t : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t (.loopVC id) T (directLoopVCBackLink π id name) :=
-  directCheckedBackLink_preserves _ _ _ _ _ (by exact fun _ _ h => h) T
+  directCheckedBackLink_preserves π name _ t (.loopVC id)
+    (fun _ _ h => loopVCRunW_agrees π id _ _ (beq_iff_eq.1 h)) T
 
 /-- The direct point-check back-link of `id` preserves validity from any target `t` to
     the point check `id` along any forward map `T` (`BackLinkPreservesT`: an outcome valid
     for `t` at the output unit lifts to one valid for `.atPoint id` at the input unit). -/
-theorem directPointBackLink_preserves (π : String → Option Procedure) (id : PointCheckId)
+theorem directPointBackLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
+    (id : PointCheckId)
     (name : String) (t : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t (.atPoint id) T (directPointBackLink π id name) :=
-  directCheckedBackLink_preserves _ _ _ _ _ (by exact fun _ _ h => h) T
+  directCheckedBackLink_preserves π name _ t (.atPoint id)
+    (fun _ _ h => pointRunW_agrees π id _ _ (beq_iff_eq.1 h)) T
 
 /-- **The direct back-link of a target is valid for that target.**  For all targets `t`
     and `t'` and every forward map `T`, `directTargetBackLink π name t'` lifts an outcome
     valid for `t` at the output unit to one valid for `t'` at the input unit
     (`BackLinkPreservesT`). -/
-theorem directTargetBackLink_preserves (π : String → Option Procedure) (name : String)
+theorem directTargetBackLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
+    (name : String)
     (t t' : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
-    BackLinkPreservesT π t t' T (directTargetBackLink π name t') := fun _ _ _ _ hv@⟨_, _, hwf⟩ => by
-  cases t' <;> first
-    | apply directLoopVCBackLink_preserves <;> assumption
-    | apply directPointBackLink_preserves <;> assumption
-    | exact directAssertionBackLink_valid_of_wf _ _ _ _ _ hwf
+    BackLinkPreservesT π t t' T (directTargetBackLink π name t') :=
+  fun _ _ hT _ hv@⟨_, _, hwf⟩ => by
+  cases t' with
+  | loopVC id => exact directLoopVCBackLink_preserves π id name t T _ _ hT _ hv
+  | atPoint id => exact directPointBackLink_preserves π id name t T _ _ hT _ hv
+  | assert a => exact directAssertionBackLink_valid_of_wf _ _ _ _ _ hwf
+  | declCheck id => exact directAssertionBackLink_valid_of_wf _ _ _ _ _ hwf
 
 /-! ## Target-threading composition over `Target` -/
 
@@ -164,7 +257,7 @@ private theorem callElimUpstreamTarget_eq_of_notGenerated {origins : List CallEl
     forward map `T` (`TargetedBackLinkPreserves`): for every target `t`, the link built at
     the rewritten target lifts an outcome valid for `t` at the output unit to one valid
     for the rewritten target at the input unit. -/
-theorem callElimBackLink_targetedPreserves (π : String → Option Procedure)
+theorem callElimBackLink_targetedPreserves [LiftWorkBudget] (π : String → Option Procedure)
     (origins : List CallElim.CallOrigin)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     TargetedBackLinkPreserves π T

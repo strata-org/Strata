@@ -344,6 +344,9 @@ def LeanGenerator.flagName : LeanGenerator → String
   | .wp => "wp"
   | .vcgen => "vcgen"
 
+/-- The default of `VerifyOptions.liftWorkBudget`, in steps. -/
+def defaultLiftWorkBudget : Nat := 7000000
+
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
     `parseVerifyOptions` in StrataMain.lean in sync. -/
@@ -500,6 +503,18 @@ structure VerifyOptions where
   /-- Whether the obligations being discharged are the model search's encoded obligations
       (`Core.modelSearchEncodings`). Set by the model search for its own queries only. -/
   modelSearchQuery : Bool := false
+  /-- The total work budget `B`, in steps of the evaluator and the interpreter, of one
+      obligation's counterexample lift (`--lift-work-budget`): each of its `k + 1` stages, one per
+      linked phase whose back-link replays for the obligation's target and one for the lift's own
+      runs (the VC check of the model among them), gets `B / (k + 1)` steps (`LiftWorkBudget`).
+      A check or replay that needs more steps than it has left supports no claim, so its result
+      is unknown. See `defaultLiftWorkBudget`. -/
+  liftWorkBudget : Nat := defaultLiftWorkBudget
+  /-- For each obligation label, the number `k` of linked phases the lift of a counterexample of
+      that obligation replays at (the largest, for a label several obligations share), from which
+      the VC check of its model starts the lift's own stage of `B / (k + 1)` steps
+      (`VerifyOptions.vcCheckWork`): set by the verifier once the pipeline has run. -/
+  liftStageCounts : Option (Thunk (Std.HashMap String (Thunk Nat))) := none
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool

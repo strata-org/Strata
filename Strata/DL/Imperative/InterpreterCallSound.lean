@@ -1025,7 +1025,7 @@ private theorem obs_resolveGuard_trace (obs : InterpObs P m)
     obs.trace st' = obs.trace st := by
   cases g with
   | det c =>
-    simp only [resolveGuard] at h
+    simp only [resolveGuard, InterpMeter.evalE_unmetered] at h
     split at h
     · split at h <;> simp only [InterpObs.run_pure, InterpObs.branch_stuck, Prod.mk.injEq] at h <;>
         rw [← h.2]
@@ -1204,7 +1204,7 @@ private theorem obs_stepCmd_base_err (obs : InterpObs P m)
     all_goals try (rw [hemitStep]; rfl)
     exact .clean (StepStmtStarE.single (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor))))
   all_goals
-    simp only [stepCmd_cmd, stepBaseCmdStore] at h
+    simp only [stepCmd_cmd, stepBaseCmdStore, InterpMeter.evalE_unmetered] at h
     (repeat' first | split at h | simp only [obs.run_bind, obs.run_pure, obs.run_throw] at h)
   all_goals cases h
   all_goals
@@ -1305,7 +1305,7 @@ private theorem stepInterpCFG_err (obs : InterpObs P m) (S : StepCmdStoreM P (Cm
     (h : obs.run (stepInterpCFG S n c) cfgr st = (.error r, st')) :
     obs.trace st' = obs.trace st ∨ ∃ g t c' cs tr ρ, c = .inBlock g t (c' :: cs) tr ρ ∧
       ∃ r', obs.run (S n ρ.factory ρ.store c') cfgr st = (.error r', st') := by
-  fun_cases stepInterpCFG <;> simp only [stepInterpCFG] at h <;> first
+  fun_cases stepInterpCFG <;> simp only [stepInterpCFG, InterpMeter.evalE_unmetered] at h <;> first
     | ((repeat' first
         | split at h
         | simp only [obs.run_pure, obs.run_throw, obs.run_bind, Prod.mk.injEq, reduceCtorEq,
@@ -1766,7 +1766,7 @@ private theorem call_cmd_errArm [InterpLangBool P] (obs : InterpObs P m)
   have ih := ih d
   have A := fun k => call_cmd_arm obs π hprocs hEval (F := F) k d
   rw [stepCmd, stepCmdWith] at h
-  simp only [CmdExt.view, dispatchCall, callBody] at h
+  simp only [CmdExt.view, dispatchCall, callBody, Calls.evalListE_unmetered] at h
   repeat' first
     | rw [obs_run_throw_bind] at h
     | split at h

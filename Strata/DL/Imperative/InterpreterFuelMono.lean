@@ -68,7 +68,7 @@ private theorem obs_resolveGuard_fuel_mono (obs : InterpObs P m) (hMono : Bounde
     obs.run (resolveGuard (m := m) fuel' env g) cfgr st = (.ok b, st') := by
   cases g with
   | det c =>
-    simp only [resolveGuard] at h ⊢
+    simp only [resolveGuard, InterpMeter.evalE_unmetered] at h ⊢
     split at h
     · rename_i v hv
       rw [hMono _ _ _ _ _ _ hle hv]

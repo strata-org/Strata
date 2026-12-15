@@ -757,7 +757,7 @@ private theorem extendsPcOneConsistent_symStepCmd (c : ExploreCfg) (fuel : Nat)
         | refine extendsPcOneConsistent_bind (extendsPcOneConsistent_nameValue _ _) fun _ => ?_
         | (split <;> try dsimp only))
     unfold stepBaseCmdStore
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact extendsPcOneConsistent_pure _
       | exact extendsPcOneConsistent_throw _
@@ -770,13 +770,13 @@ private theorem extendsPcOneConsistent_symStepCmd (c : ExploreCfg) (fuel : Nat)
 /-- The guard resolution of the forking run. -/
 private abbrev rgF (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang c))
     (g : ExprOrNondet Expression) : ForkM Bool :=
-  @resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g
+  @resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g
 
 variable (holds) in
 /-- The guard resolution of the filtered run. -/
 private noncomputable abbrev rgG (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang c))
     (g : ExprOrNondet Expression) : FilterM Bool :=
-  @resolveGuard Expression FilterM _ _ (symLang c) _ (filterEffects holds c) _ fuel env g
+  @resolveGuard Expression FilterM _ _ (symLang c) _ (filterEffects holds c) _ _ fuel env g
 
 /-- Guard resolution in `ForkM` only extends the path condition, has at most one outcome
     consistent with the model, and is filtered to guard resolution in `FilterM` (`FiltersTo`). -/
@@ -786,6 +786,7 @@ private theorem filtersTo_resolveGuard (c : ExploreCfg) (hn : ∀ g, holds (nega
   cases g with
   | det e =>
     unfold rgF rgG resolveGuard
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact filtersTo_pure _
       | exact filtersTo_throw _
@@ -805,9 +806,9 @@ private theorem filtersTo_resolveGuard (c : ExploreCfg) (hn : ∀ g, holds (nega
 private theorem filtersTo_stepInterp (c : ExploreCfg) (hn : ∀ g, holds (negate g) → ¬ holds g)
     (fuel : Nat) (k : @IConfig Expression (symLang c) Command) :
     FiltersTo holds
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k)
-      (@stepInterp Expression Command FilterM _ _ _ (symLang c) _ _ (filterEffects holds c) _
+      (@stepInterp Expression Command FilterM _ _ _ (symLang c) _ _ (filterEffects holds c) _ _
         (filterStepCmd holds c) fuel k) := by
   induction k with
   | stmt stmt env =>
@@ -852,9 +853,9 @@ theorem proj_stepInterp (c : ExploreCfg)
     (hn : ∀ g, holds (negate g) → ¬ holds g)
     (fuel : Nat) (k : @IConfig Expression (symLang c) Command) :
     ProjEq holds
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k)
-      (@stepInterp Expression Command FilterM _ _ _ (symLang c) _ _ (filterEffects holds c) _
+      (@stepInterp Expression Command FilterM _ _ _ (symLang c) _ _ (filterEffects holds c) _ _
         (filterStepCmd holds c) fuel k) :=
   (filtersTo_stepInterp c hn fuel k).2
 
@@ -874,7 +875,7 @@ private theorem filtersTo_toStore (c : ExploreCfg) (fuel : Nat) (f : InterpLang.
 private abbrev cfgStepF (c : ExploreCfg) (fuel : Nat)
     (k : @ICFGConfig String Command Expression (symLang c)) :
     ForkM (@ICFGConfig String Command Expression (symLang c)) :=
-  @stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+  @stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
     (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k
 
 variable (holds) in
@@ -882,7 +883,7 @@ variable (holds) in
 private noncomputable abbrev cfgStepG (c : ExploreCfg) (fuel : Nat)
     (k : @ICFGConfig String Command Expression (symLang c)) :
     FilterM (@ICFGConfig String Command Expression (symLang c)) :=
-  @stepInterpCFG Expression String Command FilterM _ _ (symLang c) _ (filterEffects holds c) _ _
+  @stepInterpCFG Expression String Command FilterM _ _ (symLang c) _ (filterEffects holds c) _ _ _
     (@StepCmdM.toStore Expression (symLang c) Command FilterM _ (filterStepCmd holds c)) fuel k
 
 /-- One `stepInterpCFG` step in `ForkM` only extends the path condition, has at most one
@@ -905,7 +906,7 @@ private theorem filtersTo_stepInterpCFG (c : ExploreCfg) (hn : ∀ g, holds (neg
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [cfgStepF, cfgStepG, stepInterpCFG]
+        simp only [cfgStepF, cfgStepG, stepInterpCFG, InterpMeter.evalE_unmetered]
         repeat' (first
           | exact filtersTo_pure _
           | exact filtersTo_throw _
@@ -933,10 +934,10 @@ theorem proj_stepInterpCFG (c : ExploreCfg)
     (hn : ∀ g, holds (negate g) → ¬ holds g)
     (fuel : Nat) (k : @ICFGConfig String Command Expression (symLang c)) :
     ProjEq holds
-      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k)
       (@stepInterpCFG Expression String Command FilterM _ _ (symLang c) _
-        (filterEffects holds c) _ _
+        (filterEffects holds c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command FilterM _ (filterStepCmd holds c))
         fuel k) :=
   (filtersTo_stepInterpCFG c hn fuel k).2

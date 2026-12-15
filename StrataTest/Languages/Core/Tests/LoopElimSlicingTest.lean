@@ -7,6 +7,7 @@ module
 
 meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.Counterexample.BackLinkPhases
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -22,6 +23,8 @@ at iteration 0 and at iteration k, and both gaps (the claim reaches the top ⇒ 
 meta section
 
 namespace LoopElimSlicingTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Lambda Imperative
 open Core.CexTestUtils
@@ -133,19 +136,24 @@ private def insideIter : IConfig Expression Command :=
 
 /-! ## The loop cut rule -/
 
+/-- `loopElimSlice` from the file's share, without the steps left. -/
+private def cut (π : String → Option Procedure) (t : AssertId Expression)
+    (c : CexA Expression Command) : SliceResult :=
+  (loopElimSlice π t c liftWorkBudget).1
+
 private def top (a : Int) (oracle : List Expression.Expr) (st : List Statement) :
     CexA Expression Command :=
   { cfg := .stmts st (env a), oracle := oracle }
 
 -- Guard false: no cut; the target after the loop fires on the top slice.
-#guard (loopElimSlice noPi tgtId (top 5 [] [countLoop, tgtA 0])).slices.isEmpty
-#guard match (loopElimSlice noPi tgtId (top 5 [] [countLoop, tgtA 0])).claim with
+#guard (cut noPi tgtId (top 5 [] [countLoop, tgtA 0])).slices.isEmpty
+#guard match (cut noPi tgtId (top 5 [] [countLoop, tgtA 0])).claim with
   | some (c, _) => isTopLevelAtB [countLoop, tgtA 0] c.cfg
   | none => false
 
 -- Deterministic guard: three slices; the mid-loop state (`a = 1`) and the exit state
 -- (`a = 3`) come from the oracle.
-private def detRun := loopElimSlice noPi tgtId (top 0 [int 1, int 3] [countLoop, tgtA 0])
+private def detRun := cut noPi tgtId (top 0 [int 1, int 3] [countLoop, tgtA 0])
 #guard detRun.slices.length == 2
 #guard match detRun.slices with
   | [_, iter] => valueOf iter.cfg "a" == some (int 1)
@@ -156,7 +164,7 @@ private def detRun := loopElimSlice noPi tgtId (top 0 [int 1, int 3] [countLoop,
 
 -- Nondeterministic guard: the entry choice is drawn (and kept in the pre-loop slice).
 private def ndLoop : Statement := loopS .nondet [setS "a" (plus1 "a")]
-private def ndRun := loopElimSlice noPi tgtId (top 0 [tt, int 4, int 7] [ndLoop, tgtA 0])
+private def ndRun := cut noPi tgtId (top 0 [tt, int 4, int 7] [ndLoop, tgtA 0])
 #guard ndRun.slices.length == 2
 #guard match ndRun.slices with
   | [pre, iter] => pre.oracle == [tt] && valueOf iter.cfg "a" == some (int 4)
@@ -165,13 +173,13 @@ private def ndRun := loopElimSlice noPi tgtId (top 0 [tt, int 4, int 7] [ndLoop,
   | some (c, _) => valueOf c.cfg "a" == some (int 7)
   | none => false
 -- Nondeterministic guard, not entered: no cut.
-#guard (loopElimSlice noPi tgtId (top 1 [ff] [ndLoop, tgtA 0])).slices.isEmpty
+#guard (cut noPi tgtId (top 1 [ff] [ndLoop, tgtA 0])).slices.isEmpty
 
 -- A nested loop: outer entry, inner entry, inner exit, outer exit — four slices and the
 -- claim (outer exit state `a = 4`).
 private def nested : Statement := loopS .nondet [loopS .nondet [setS "a" (plus1 "a")]]
 private def nestedRun :=
-  loopElimSlice noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3, int 4] [nested, tgtA 0])
+  cut noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3, int 4] [nested, tgtA 0])
 #guard match nestedRun with
   | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _) } =>
     valueOf pre.cfg "a" == some (int 0) && pre.oracle == [tt] &&
@@ -190,7 +198,7 @@ private def nestedRun :=
 private def exitInner : Statement :=
   loopS .nondet [.block "L" [loopS .nondet [setS "a" (plus1 "a"), .exit "L" md]] md]
 private def exitRun :=
-  loopElimSlice noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3] [exitInner, tgtA 0])
+  cut noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3] [exitInner, tgtA 0])
 #guard match exitRun with
   | { slices := [pre, outerIter, innerIter], claim := some (c, _) } =>
     pre.oracle == [tt] && valueOf outerIter.cfg "a" == some (int 1) &&
@@ -199,12 +207,12 @@ private def exitRun :=
   | _ => false
 
 -- The target before the loop (VC1-like): the claim is the top slice, no cut.
-#guard match loopElimSlice noPi tgtId (top 0 [int 1, int 3] [tgtA 1, countLoop]) with
+#guard match cut noPi tgtId (top 0 [int 1, int 3] [tgtA 1, countLoop]) with
   | { slices := [], claim := some (c, _) } => isTopLevelAtB [tgtA 1, countLoop] c.cfg
   | _ => false
 -- The target inside the body (VC2-like): the claim is the iteration slice.
 private def bodyAssert : Statement := loopS (.det (lt "a" 3)) [tgtA 1, setS "a" (plus1 "a")]
-#guard match loopElimSlice noPi tgtId (top 0 [int 2, int 3] [bodyAssert]) with
+#guard match cut noPi tgtId (top 0 [int 2, int 3] [bodyAssert]) with
   | { slices := [_], claim := some (c, _) } => valueOf c.cfg "a" == some (int 2)
   | _ => false
 
@@ -214,7 +222,7 @@ private def bodyAssert : Statement := loopS (.det (lt "a" 3)) [tgtA 1, setS "a" 
 -- is the last statement of the block's list.  Slices: before the loop (`a = 0`, `b = 0`), the
 -- iteration (mid-loop `a = 1`, `b = 1`); the claim at the exit state `a = 3`.
 private def lastInBlock : Statement := .block "B" [setS "b" (int 1), countLoop] {}
-#guard match loopElimSlice noPi tgtId (top 0 [int 1, int 3] [lastInBlock, tgtA 0]) with
+#guard match cut noPi tgtId (top 0 [int 1, int 3] [lastInBlock, tgtA 0]) with
   | { slices := [pre, iter], claim := some (c, _) } =>
     valueOf pre.cfg "a" == some (int 0) && valueOf pre.cfg "b" == some (int 0) &&
       valueOf iter.cfg "a" == some (int 1) && valueOf iter.cfg "b" == some (int 1) &&
@@ -225,7 +233,7 @@ private def lastInBlock : Statement := .block "B" [setS "b" (int 1), countLoop] 
 -- statement of `block B { b := 1; nested }`: the four slices and the claim of `nestedRun`, under
 -- the block.
 private def nestedLastInBlock : Statement := .block "B" [setS "b" (int 1), nested] {}
-#guard match loopElimSlice noPi tgtId
+#guard match cut noPi tgtId
     (top 0 [tt, int 1, tt, int 2, int 3, int 4] [nestedLastInBlock, tgtA 0]) with
   | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _) } =>
     valueOf pre.cfg "a" == some (int 0) && pre.oracle == [tt] &&
@@ -240,7 +248,8 @@ private def nestedLastInBlock : Statement := .block "B" [setS "b" (int 1), neste
 /-- The downstream outcome: the top of the downstream unit, with the mid-loop and exit
     states of the counterexample in the oracle. -/
 private def incoming (aMid aExit : Int) : BackLinkOutcome Expression Command :=
-  ⟨[{ cfg := .stmts [expansion, tgtA 0] (env 0), oracle := [int aMid, int aExit] }], none⟩
+  ⟨[{ cfg := .stmts [expansion, tgtA 0] (env 0), oracle := [int aMid, int aExit] }],
+      .unconfirmed .notGenuine⟩
 
 -- Mid-loop state reached at iteration 0 (`a = 0`) and exit state reached (`a = 3`): both
 -- gaps close, the claim reaches the top (`Fail`).
@@ -255,12 +264,13 @@ private def incoming (aMid aExit : Int) : BackLinkOutcome Expression Command :=
 -- `a == 3`, which the real run (exiting at `a = 3`) never fails: the gaps stay open; the
 -- exit slice's claim is inner, not `Fail`.
 private def incoming3 (aMid aExit : Int) : BackLinkOutcome Expression Command :=
-  ⟨[{ cfg := .stmts [expansion, tgtA 3] (env 0), oracle := [int aMid, int aExit] }], none⟩
+  ⟨[{ cfg := .stmts [expansion, tgtA 3] (env 0), oracle := [int aMid, int aExit] }],
+      .unconfirmed .notGenuine⟩
 private def openRun := (loopElimBackLink noPi tgtId loopElimPrefix origins).lift [countLoop, tgtA 3]
     (incoming3 5 4)
 #guard openRun.isFail == false
 #guard match openRun with
-  | { slices := [s0], claim := some (c, _) } =>
+  | { slices := [s0], claim := .confirmed c _ } =>
     valueOf s0.cfg "a" == some (int 0) && s0.oracle == [int 5, int 4] &&
       valueOf c.cfg "a" == some (int 5) && c.oracle == []
   | _ => false

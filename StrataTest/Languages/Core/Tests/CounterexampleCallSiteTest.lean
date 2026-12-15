@@ -47,7 +47,7 @@ private def attribution (pgm : StrataDDM.Program) (vcgen : VCGenMode) : IO Unit 
     if r.obligation.label.startsWith "$__callElimAssert_" then
       match r.reconstruction with
       | .reconstructed o =>
-        match o.claim with
+        match o.claim.get? with
         | some (c, fuel) =>
           -- The source program's call carries the obligation's metadata without the mark call
           -- elimination adds to the checks it generates (`MetaData.markGenerated`).

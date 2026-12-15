@@ -14,7 +14,7 @@ Under `celMode := .gating` a counterexample is confirmed (`❌ fail`) only when 
 the check it was found for. Under passive VC generation the phase's back-link
 (`passiveVCCexLink`) reads the run to replay off the model: the parameters' values on entry and
 the values the procedure's nondeterministic steps choose along the model's path to the check
-(`PassiveVC.passiveSeed`). The phases before it have their links in the other orders
+(`PassiveVC.passiveSeedW`). The phases before it have their links in the other orders
 (`passiveVCGenLink`): those inserting checks map them back to what they check, opaque type
 parameters replay with the generic functions, and the procedure filters and the termination
 check use the direct link (`withDirectCexLink`), which rebuilds the counterexample at the
@@ -673,7 +673,7 @@ symexec:
 
 A cover's counterexample is a run that reaches it with its condition true; under `gating` a
 reached cover is `✅ pass` and one the rerun does not reach is `❓ unknown`. The seed reads the
-run to the cover off the model as it does for an assertion (`PassiveVC.passiveSeed`).
+run to the cover off the model as it does for an assertion (`PassiveVC.passiveSeedW`).
 - `coverChoice`, `cfgCoverJump`: a cover reached only with the model's value for a `havoc`,
   and only behind the model's choice at a nondeterministic `goto a, b` (`✅`);
 - `coverContract`, `cfgCoverContract`: a cover reached only through a callee's contract,

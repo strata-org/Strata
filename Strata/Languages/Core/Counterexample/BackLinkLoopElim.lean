@@ -312,31 +312,33 @@ def configDescend : Nat → IConfig Expression Command → IConfig Expression Co
   | d + 1, .block _ _ inner => configDescend d inner
   | _, c => c
 
-/-- The guard decision and cut 1 for the loop `loop` about to be stepped in `c`. -/
-def loopElimLoopEntry (π : String → Option Procedure) (target : AssertId Expression) (fuel : Nat)
+/-- The guard decision and cut 1 for the loop `loop` about to be stepped in `c`, the step run
+    from `work` steps; also returns the work left. -/
+def loopElimLoopEntry (π : String → Option Procedure)
+    (target : AssertId Expression) (fuel : Nat)
     (c : IConfig Expression Command) (st : ReplayState Expression)
     (active : ActiveLoops) (loop : Statement) (body : List Statement)
-    (env : IEnv Expression) (carried : List Expression.Ident) :
-    CutStep ActiveLoops :=
-  match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-      { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
-  | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
-  | (.ok c', st') =>
+    (env : IEnv Expression) (carried : List Expression.Ident) (work : Nat) :
+    CutStep ActiveLoops × Nat :=
+  match replayStepW π target fuel .strict c st work with
+  | none => (.stop, 0)
+  | some (.error _, st', w) => (if targetFired target fuel st' then .fire st' else .stop, w)
+  | some (.ok c', st', w) =>
     match configDescend (configNextDepth c) c' with
     | .seq _ _ =>
       -- Entered: cut 1.
-      if st'.remaining.length < carried.length then .stop
-      else if !allClosed (st'.remaining.take carried.length) then .stop
+      if st'.remaining.length < carried.length then (.stop, w)
+      else if !allClosed (st'.remaining.take carried.length) then (.stop, w)
       else
         let envMid : IEnv Expression :=
           { env with store := env.store.bindPositional carried (st'.remaining.take carried.length) }
         let iterStart : IConfig Expression Command :=
           .seq (.block .none (.opened envMid.store) (.stmts body envMid)) [loop]
-        .cut (IConfig.replaceNextStmt iterStart c) st'.usedRev.reverse
-          (st'.remaining.drop carried.length) ((loop, configNextDepth c) :: active)
+        (.cut (IConfig.replaceNextStmt iterStart c) st'.usedRev.reverse
+          (st'.remaining.drop carried.length) ((loop, configNextDepth c) :: active), w)
     | _ =>
       -- Exited (guard false): the step is taken, no cut.
-      .moved c' st' active
+      (.moved c' st' active, w)
 
 /-- The loop cut rule, consulted before every replay step.  First the stale active loops
     are popped (`pruneActiveLoops` at the configuration's depth); then:
@@ -354,9 +356,13 @@ def loopElimLoopEntry (π : String → Option Procedure) (target : AssertId Expr
       current slice (including the guard's draw), pop `|M|` values into `M` (the mid-loop
       state) and take the loop-enter step from there; the new slice starts at that
       iteration-start configuration, and the loop is pushed on the stack with its entry
-      depth. -/
-def loopElimCutHandler (π : String → Option Procedure) (target : AssertId Expression) :
-    CutHandler ActiveLoops := fun active fuel c st =>
+      depth.
+
+    A step the handler takes runs from the work `w` the slicing replay has left; the handler
+    returns the work left. -/
+def loopElimCutHandler (π : String → Option Procedure)
+    (target : AssertId Expression) :
+    CutHandler ActiveLoops := fun active fuel c st w =>
   let active' := pruneActiveLoops (configNextDepth c) active
   match IConfig.focus c with
   | some (.loop guard measure invariants body md, env, _) =>
@@ -365,31 +371,32 @@ def loopElimCutHandler (π : String → Option Procedure) (target : AssertId Exp
     match active' with
     | (top, _) :: rest =>
       if top == loop then
-        if st.remaining.length < carried.length then .stop
+        if st.remaining.length < carried.length then (.stop, w)
         -- the drawn values must be closed, so that the new slice's store is well-formed
-        else if !allClosed (st.remaining.take carried.length) then .stop
+        else if !allClosed (st.remaining.take carried.length) then (.stop, w)
         else
           let env' : IEnv Expression :=
             { env with
               store := env.store.bindPositional carried (st.remaining.take carried.length) }
-          .cut (IConfig.replaceNextStmt (.terminal env') c) st.usedRev.reverse
-            (st.remaining.drop carried.length) rest
-      else loopElimLoopEntry π target fuel c st active' loop body env carried
-    | [] => loopElimLoopEntry π target fuel c st active' loop body env carried
+          (.cut (IConfig.replaceNextStmt (.terminal env') c) st.usedRev.reverse
+            (st.remaining.drop carried.length) rest, w)
+      else loopElimLoopEntry π target fuel c st active' loop body env carried w
+    | [] => loopElimLoopEntry π target fuel c st active' loop body env carried w
   | _ =>
-    if active'.length == active.length then .step
+    if active'.length == active.length then (.step, w)
     -- the replay's own step, taken here to keep the popped stack
     else
-      match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-          { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
-      | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
-      | (.ok c', st') => .moved c' st' active'
+      match replayStepW π target fuel .strict c st w with
+      | none => (.stop, 0)
+      | some (.error _, st', w') => (if targetFired target fuel st' then .fire st' else .stop, w')
+      | some (.ok c', st', w') => (.moved c' st' active', w')
 
 /-- **The loop-elimination slicer**: the slicing replay of the source from `start`,
-    cutting at loop entries and exits, at fuel `replayFuelGuess`. -/
+    cutting at loop entries and exits, at fuel `replayFuelGuess`, from `work` steps; also
+    returns the work left. -/
 def loopElimSlice (π : String → Option Procedure) (target : AssertId Expression)
-    (start : CexA Expression Command) : SliceResult :=
-  sliceRun π target replayFuelGuess (loopElimCutHandler π target) [] start
+    (start : CexA Expression Command) (work : Nat) : SliceResult × Nat :=
+  sliceRun π target replayFuelGuess (loopElimCutHandler π target) [] start work
 
 end -- public section
 

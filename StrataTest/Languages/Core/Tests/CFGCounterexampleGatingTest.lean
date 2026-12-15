@@ -36,17 +36,20 @@ merged (`always`), and the lift's outcome: at a CFG or at a statement unit, and 
   input's functions (`Core.cfgReplayFactory`), and the failure is confirmed.
 * `cfgDiv`, `cfgCallPre`, `cfgHavoc`, `cfgCover`: the checks of a CFG body that precondition
   elimination and call elimination add, a `havoc`'s value from the model, and a cover the
-  rerun does not reach; and a procedure name more than one procedure has (see below).
+  rerun does not reach.
 * `lemmaClash`: a false lemma and a failing CFG assertion with the same label and metadata.
   A check with a lemma's id does not lift across to the CFG body (`Core.symExecLemmaId`): the
   two checks are one line, lifted by the statement lift, not by a run of the CFG procedure.
   `lemmaTrue`: the same with a true lemma: the one line fails on the assertion's path, and the
   CFG lift confirms it.
 
+A rerun at the CFG is metered as it runs, within its share of the work budget
+(`VerifyOptions.liftWorkBudget`):
+`expensiveLoop`, a loop whose body evaluates `fib(12)` on each of its three iterations, fits it,
+and the CFG lift confirms `ybig`.
+
 A lift that does not confirm says why (`Core.VCResult.notConfirmedText`). The checks of the
 statement lift that are not specific to statements apply to a CFG lift too:
-* `expensiveLoop`: the rerun of a loop whose body evaluates `fib(20)` needs more steps than the
-  lift's work budget (`Core.liftWorkBudget`), so the lift is not run;
 * `nonTerminating`: a recursive function whose termination the run does not prove, declared
   before the procedure, demotes its failure (`Core.VCResults.demoteUnprovedTermination`);
 * `externalCall`: a front end's external-call marker in a CFG body keeps the failure unknown
@@ -294,7 +297,7 @@ Core.MergeMode.always $__cfgLoopElimAssert_maintain_loop_body_0: ❌ fail; CFG, 
 #guard_msgs in
 #eval report maintainFails
 
-/-- A loop whose body evaluates `fib(20)` on each of its three iterations. -/
+/-- A loop whose body evaluates `fib(12)` on each of its three iterations. -/
 private def expensiveLoop :=
 #strata
 program Core;
@@ -307,7 +310,7 @@ cfg entry {
   entry: { y := 0; goto loop; }
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
-  body: { z := fib(20); y := int.add(y, 1); goto loop; }
+  body: { z := fib(12); y := int.add(y, 1); goto loop; }
   done: { assert [ybig]: int.gt(y, 3); return; }
 };
 #end
@@ -319,14 +322,14 @@ Core.MergeMode.never fib_terminates_2: ✅ pass; statement, Fail false
 Core.MergeMode.never fib_terminates_3: ✅ pass; statement, Fail false
 Core.MergeMode.never $__cfgLoopElimAssert_entry_loop_0: ✅ pass; statement, Fail false
 Core.MergeMode.never $__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass; statement, Fail false
-Core.MergeMode.never ybig: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps); CFG, Fail false
+Core.MergeMode.never ybig: ❌ fail; CFG, Fail true
 Core.MergeMode.always fib_terminates_0: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_1: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_2: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_3: ✅ pass; statement, Fail false
 Core.MergeMode.always $__cfgLoopElimAssert_entry_loop_0: ✅ pass; statement, Fail false
 Core.MergeMode.always $__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass; statement, Fail false
-Core.MergeMode.always ybig: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps); CFG, Fail false
+Core.MergeMode.always ybig: ❌ fail; CFG, Fail true
 -/
 #guard_msgs in
 #eval report expensiveLoop
@@ -530,9 +533,7 @@ Core.MergeMode.always Q: ❌ fail (fail on 1 path, pass on 1 path); CFG, Fail tr
   assertion on it fails;
 * `cfgCover`: a cover after a call whose contract is weaker than its body: the solver reaches
   it through the contract, the rerun with the callee's body does not, so the cover is not
-  confirmed;
-* `straight` with its procedure declared twice: a lift from `P` is not run, with the reason
-  `Core.procNameNotUnique?` gives, checked on the Core program. -/
+  confirmed. -/
 
 private def cfgDiv :=
 #strata
@@ -796,15 +797,6 @@ Core.MergeMode.always same: ❓ unknown (counterexample not confirmed: its repla
 -/
 #guard_msgs in
 #eval report cfgCover
-
-/--
-info: (some "more than one procedure is named P", none)
--/
-#guard_msgs in
-#eval
-  let p := (Strata.strataProgramToCore straight).toOption.getD default
-  (Core.procNameNotUnique? { p with decls := p.decls ++ p.decls } (some "P"),
-   Core.procNameNotUnique? p (some "P"))
 
 /-- For each result of `pgm` under `--vcgen symexec` (paths not merged) and `--cel-mode
     gating` with SARIF output: its SARIF counterexample status and quality, the chain's slices

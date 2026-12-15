@@ -44,7 +44,7 @@ private theorem headEnv?_wf {o : BackLinkOutcome Expression Command} {env : IEnv
     check kind `isCover`, target `tS` and procedure name `nS` at the phase's output: it lifts a
     statement outcome valid for `tS` at `b` to a CFG outcome valid at `g` for the CFG target it
     maps `tS` to. -/
-theorem crossLink_preserves (name : String)
+theorem crossLink_preserves [LiftWorkBudget] (name : String)
     (inputId : AssertId Expression → AssertId Expression) (ctx : CrossCtx) (isCover : Bool)
     (π : String → Option Procedure) (tS : Target) (nS : Option String) (g : DetCFG)
     (b : List Statement) :
@@ -55,11 +55,11 @@ theorem crossLink_preserves (name : String)
   simp only [crossLink]
   generalize CFGSymExecLink.crossTarget inputId isCover tS = tC
   split
-  next env r hh =>
+  next env r w hh =>
     obtain ⟨env', hh', hr⟩ := Option.bind_eq_some_iff.1 hh
     obtain ⟨_, -, he⟩ := Option.map_eq_some_iff.1 hr
     cases he
-    exact CFGSymExecLink.crossRerun_valid π (headEnv?_wf hwf hh') u _ r
+    exact CFGSymExecLink.crossRerun_valid π (headEnv?_wf hwf hh') u _ w r
   next => exact CexLift.valid_empty _ _
 
 end -- public section

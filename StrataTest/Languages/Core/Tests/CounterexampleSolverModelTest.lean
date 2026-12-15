@@ -12,6 +12,7 @@ meta import Strata.Languages.Core.Counterexample.ModelAnonymous
 meta import StrataTest.Languages.SMT.ModelTestHarness
 meta import StrataTest.Util.TimeBound
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Solver models read back as Core values
 
@@ -35,6 +36,8 @@ meta section
 open StrataDDM (Program)
 
 namespace Strata.CounterexampleSolverModelTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open _root_.Lambda _root_.Imperative _root_.Core Strata.SMT.ModelTestHarness
 
@@ -68,7 +71,7 @@ private def readBack (p : StrataDDM.Program) (stdout : String) : IO String := do
   let verdict := (runModelVCCheck F 20000 lm o true).describe
   let unit : PassiveUnit := { inputs := vars, statements := [] }
   let link : ObligationExtraction.ExtractBackLink :=
-    { entryStatements := [], targetLabel := o.label, events := [] }
+    { procName := "", entryStatements := [], targetLabel := o.label, events := [] }
   let fmt (e : Expression.Expr) : String := toString (Std.format e)
   let store := match valuationToEnv F unit o link (modelValuation (valuationDefaults F o) lm) with
     | .ok (env, oracle) =>

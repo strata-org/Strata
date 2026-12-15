@@ -33,11 +33,11 @@ namespace Core.CFGSymExecLink
 open Imperative
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
-open Core.CFGSourceReplay (CFGTarget decideAt_valid decideAt_start startEnv)
+open Core.CFGSourceReplay (CFGTarget decideAtW_valid decideAtW_start startEnv)
 
 public section
 
-/-- The environment a run of `decideAt` starts in is well-formed when its factory is. -/
+/-- The environment a run of `decideAtW` starts in is well-formed when its factory is. -/
 private theorem startEnv_wf {F : Lambda.Factory CoreLParams} (hF : FactoryOK F) :
     EnvWF (startEnv F) :=
   ⟨hF, fun x v hx => by simp [startEnv, IStore.get_ofStore] at hx⟩
@@ -56,30 +56,34 @@ private theorem headEnv?_wf {o : BackLinkOutcome Expression Command} {env : IEnv
 
 /-- **`decideOutcome` gives a valid CFG outcome** for its target at the CFG it is given, when
     the factory it decides at is well-formed (`FactoryOK`): a claim is valid and starts at the
-    top of the CFG (`decideAt_valid`), an unconfirmed slice starts there (`topCex`), and both
+    top of the CFG (`decideAtW_valid`), an unconfirmed slice starts there (`topCex`), and both
     start with an empty store and that factory. -/
-theorem decideOutcome_valid (π : String → Option Procedure) {F : Lambda.Factory CoreLParams}
+theorem decideOutcome_valid [LiftWorkBudget] (π : String → Option Procedure)
+    {F : Lambda.Factory CoreLParams}
     (hF : FactoryOK F) (g : DetCFG) (target : CFGTarget) (oracle : List Expression.Expr) :
     CFGLift.ValidOutcomeOf (CFGTarget.validity π) target g
       (decideOutcome π F g target oracle) := by
   have hstart : EnvWF (startEnv F) := startEnv_wf hF
   unfold decideOutcome rerunOutcome
+  dsimp only
   split
   next cf hd =>
     obtain ⟨c, f⟩ := cf
-    obtain ⟨hv, htop⟩ := decideAt_valid hd
-    have hc := decideAt_start hd
+    obtain ⟨hv, htop⟩ := decideAtW_valid hd
+    have hc := decideAtW_start hd
     refine ⟨?_, ?_, ?_⟩
     · intro h hh
-      simp only [CexLift.Outcome.chain, List.nil_append, Option.toList_some, List.map_cons,
+      simp only [CexLift.Outcome.chain, List.nil_append, CexLift.Claim.get?_confirmed,
+        Option.toList_some, List.map_cons,
         List.map_nil, List.head?_cons, Option.some.injEq] at hh
       exact hh ▸ htop
     · intro c' f' hcf
-      simp only [Option.some.injEq, Prod.mk.injEq] at hcf
+      simp only [CexLift.Claim.confirmed.injEq] at hcf
       obtain ⟨rfl, rfl⟩ := hcf
       exact ⟨⟨hv, F, by rw [hc]; rfl⟩, fun h => absurd rfl h⟩
     · intro x hx
-      simp only [CexLift.Outcome.chain, List.nil_append, Option.toList_some, List.map_cons,
+      simp only [CexLift.Outcome.chain, List.nil_append, CexLift.Claim.get?_confirmed,
+        Option.toList_some, List.map_cons,
         List.map_nil, List.mem_singleton] at hx
       subst hx
       rw [CFGLift.CexWF, hc]
@@ -87,13 +91,15 @@ theorem decideOutcome_valid (π : String → Option Procedure) {F : Lambda.Facto
   next =>
     refine ⟨?_, ?_, ?_⟩
     · intro h hh
-      simp only [CexLift.Outcome.chain, Option.toList_none, List.map_nil, List.append_nil,
+      simp only [CexLift.Outcome.chain, CexLift.Claim.get?_unconfirmed,
+        Option.toList_none, List.map_nil, List.append_nil,
         List.head?_cons, Option.some.injEq] at hh
       exact hh ▸ ⟨_, rfl⟩
     · intro c f hcf
       cases hcf
     · intro x hx
-      simp only [CexLift.Outcome.chain, Option.toList_none, List.map_nil, List.append_nil,
+      simp only [CexLift.Outcome.chain, CexLift.Claim.get?_unconfirmed,
+        Option.toList_none, List.map_nil, List.append_nil,
         List.mem_singleton] at hx
       subst hx
       exact hstart
@@ -102,10 +108,10 @@ theorem decideOutcome_valid (π : String → Option Procedure) {F : Lambda.Facto
     environment it reads is well-formed (`EnvWF`): its outcome is `decideOutcome`'s
     (`decideOutcome_valid`). -/
 theorem crossRerun_valid (π : String → Option Procedure) {env : IEnv Expression}
-    (henv : EnvWF env) (g : DetCFG) (target : CFGTarget)
+    (henv : EnvWF env) (g : DetCFG) (target : CFGTarget) (w : Nat)
     (r : Procedure × Bool × List Expression.Expr) :
-    CFGLift.ValidOutcomeOf (CFGTarget.validity π) target g (crossRerun π g target env r).1 :=
-  decideOutcome_valid π henv.1 g target r.2.2
+    CFGLift.ValidOutcomeOf (CFGTarget.validity π) target g (crossRerun π g target env w r).1 :=
+  @decideOutcome_valid ⟨w⟩ π _ henv.1 g target r.2.2
 
 /-- **The cross back-link at symbolic execution is valid** at every unit pair `(g, b)`, for
     every check kind `isCover`, target `tS` and procedure name `nS` at the explorer's output:
@@ -114,7 +120,7 @@ theorem crossRerun_valid (π : String → Option Procedure) {env : IEnv Expressi
     (`isTopLevelAt` of the CFG, `CFGLift.CexWF`, `CFGTarget.validity π`). It re-decides what it
     returns, so it reads of the incoming outcome only that its head's environment is
     well-formed. -/
-theorem crossLink_preserves (name : String)
+theorem crossLink_preserves [LiftWorkBudget] (name : String)
     (inputId : AssertId Expression → AssertId Expression) (holders : Thunk Holders)
     (runs : Thunk Runs) (isCover : Bool) (π : String → Option Procedure) (tS : Target)
     (nS : Option String) (g : DetCFG) (b : List Statement) :
@@ -125,11 +131,11 @@ theorem crossLink_preserves (name : String)
   simp only [crossLink]
   generalize crossTarget inputId isCover tS = tC
   split
-  next env r hh =>
+  next env r w hh =>
     obtain ⟨env', hh', hr⟩ := Option.bind_eq_some_iff.1 hh
     obtain ⟨_, -, he⟩ := Option.map_eq_some_iff.1 hr
     cases he
-    exact crossRerun_valid π (headEnv?_wf hwf hh') u _ r
+    exact crossRerun_valid π (headEnv?_wf hwf hh') u _ w r
   next => exact CexLift.valid_empty _ _
 
 end -- public section

@@ -167,7 +167,7 @@ private theorem stepBaseCmdStore_relEq {K : RelCtx} (hK : K.Compat) (hO : K.free
     (c : Cmd Expression) :
     RelDom K (stepBaseCmdStore (m := ReplayM Expression) k F σ c)
       (stepBaseCmdStore (m := ReplayM Expression) m F σ c) Eq := by
-  cases c <;> simp only [stepBaseCmdStore]
+  cases c <;> simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered]
   case init | set => with_reducible cel_relLoop (by with_unfolding_all exact ‹_›) rfl
   all_goals exact .bind (.forM_emit hK (.imp (fun _ _ h => h ▸ hER _)
     (.refl (fun _ => rfl) _))) (fun _ _ _ => .pure rfl) fun _ => by grows_tac
@@ -282,7 +282,8 @@ private theorem ins_step {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false
     case stmt h =>
       refine .inr ⟨nofun, ?_⟩
       cases h <;> (try cases ‹ExprOrNondet _›) <;>
-        simp only [stepInterp, replayStepCmd_cmd, resolveGuard, bind_assoc] <;> first
+        simp only [stepInterp, replayStepCmd_cmd, resolveGuard, InterpMeter.evalE_unmetered,
+              bind_assoc] <;> first
           | exact .bind (stepBaseCmdStore_relEq hK hO hER hkm _ _ _)
               (fun _ _ h => h ▸ .pure .terminal) fun _ => by grows_tac
           | exact .bind (.choose hK hO _ _ _ _) (fun _ _ h => by
@@ -581,7 +582,7 @@ private theorem stutRel_snap {K : RelCtx} (hK : K.Compat)
     StutRel K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k
       (.stmt (.cmd (.cmd (.init x ty (.det e) md))) env'))
       (fun c1 => ∃ env1, c1 = .terminal env1 ∧ MeasEnv env1 env) := by
-  simp only [stepInterp_stmt_cmd, replayStepCmd_cmd, stepBaseCmdStore]
+  simp only [stepInterp_stmt_cmd, replayStepCmd_cmd, stepBaseCmdStore, InterpMeter.evalE_unmetered]
   split <;> first
     | exact .bind (.throw _ _) fun _ h => absurd h id
     | split <;> (try split) <;> first
@@ -613,7 +614,8 @@ private theorem m_step {K : RelCtx} (hK : K.Compat) (hFree : K.freeOracle = true
   case stmt hs he =>
     refine .inr ⟨nofun, ?_⟩
     simp only [CfgWF] at hwf' hwf
-    cases hs <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard, he.1] <;> first
+    cases hs <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard,
+          InterpMeter.evalE_unmetered, he.1] <;> first
       | exact .bind (stepBaseCmdStore_relDet hK hER hkm hwf.1 hwf.2 he.2 _ ‹_› ‹_›)
           (fun _ _ h => .pure (.terminal ⟨rfl, h⟩)) fun _ => by grows_tac
       | cel_cmdArm ((evalBounded_agree hwf.1 hwf.2 he.2 ‹_› k).symm.trans ‹_›)

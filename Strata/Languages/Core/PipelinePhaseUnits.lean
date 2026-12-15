@@ -17,8 +17,9 @@ produced another, from some transform state), `PhasesProduce` (phases run one af
 produced a program), `PipelinePhase.KeepsRecBlocks` (a phase outputs only recursive blocks of
 its input), `Program.RecBlocksErasedFrom` (a program's recursive blocks are another's, their
 ascriptions possibly erased), `Decl.isProcNamed` (a declaration is a
-procedure of a given name), and the input-program condition `Program.ProcNamesUnique` (no
-two procedures share a name). -/
+procedure of a given name), the input-program condition `Program.ProcNamesUnique` (no
+two procedures share a name), `Decl.procOrLemmaName?` (the name of a procedure or lemma
+declaration) and `Program.ProcLemmaNamesUnique` (no two procedures or lemmas share a name). -/
 
 namespace Core
 
@@ -53,6 +54,17 @@ inductive PhasesProduce : List PipelinePhase → Program → Program → Prop
     blocks of `p`. -/
 @[expose] def PipelinePhase.KeepsRecBlocks (pp : PipelinePhase) : Prop :=
   ∀ p p', pp.Produces p p' → Program.RecBlocksFrom p p'
+
+/-- The name of a declaration that is a procedure or a lemma, `none` for any other
+    declaration. -/
+@[expose] def Decl.procOrLemmaName? : Decl → Option String
+  | .proc q _ => some q.header.name.1
+  | .lemma l _ => some l.name
+  | _ => none
+
+/-- No two declarations of `p` that are procedures or lemmas share a name. -/
+@[expose] def Program.ProcLemmaNamesUnique (p : Program) : Prop :=
+  (p.decls.filterMap Decl.procOrLemmaName?).Nodup
 
 end -- public section
 

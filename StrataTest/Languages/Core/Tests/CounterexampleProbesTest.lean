@@ -607,7 +607,7 @@ private def claimed (confirms : Bool) (claim : Bool := true) : Core.VCResult :=
                     obligation := _root_.Core.Core.false, metadata := #[] }
     outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .sat [] }
     reconstruction := .reconstructed
-      (if claim then ⟨[], some (claimCex, 1)⟩ else ⟨[claimCex], none⟩)
+      (if claim then ⟨[], .confirmed claimCex 1⟩ else ⟨[claimCex], .unconfirmed .notGenuine⟩)
     liftConfirms := confirms }
 
 #guard (claimed true).liftConfirmsFail
@@ -675,7 +675,8 @@ Core.VCGenMode.wp: [big ❌ fail] probed: true
 /-- Two false lemmas whose counterexamples need the probed `g`: under `--vcgen wp` the monomorphic
     `l_gmono` is `❌ fail`, while the pipeline rewrites the polymorphic `l_gpoly` (its type
     parameter made an opaque type), so the lift demotes its counterexample (`VCResult.liftDemotion`)
-    and no probed result is reported for it: it stays `❓ unknown`. -/
+    and no probed result is reported for it: it stays `❓ unknown`, with the probed lift's
+    reason, labelled as the probed model's (`VCResult.probedReasonText`). -/
 private def probedLemmas :=
 #strata
 program Core;
@@ -685,7 +686,7 @@ lemma [l_gmono]: forall x : int :: int.gt(g(x), 0);
 #end
 
 /--
-info: [l_gpoly ❓ unknown (counterexample not confirmed) 0, l_gmono ❌ fail 1]
+info: [l_gpoly ❓ unknown (counterexample not confirmed: with the probed model: the lemma l_gpoly as declared is not shown false) 0, l_gmono ❌ fail 1]
 -/
 #guard_msgs in
 #eval do

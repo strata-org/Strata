@@ -20,7 +20,7 @@ a run of the procedure's bracketed CFG (`CFGLoopElim.bracketed`) and reruns it t
 * the holder: the one procedure with a CFG body whose bracketed CFG has the check, when no
   structured procedure's unit has it (`holder?`);
 * the run: the seed the model gives along its path through the phase's passive form of the
-  holder (`PassiveVC.passiveSeed`, on the phase recomputed on the holder, `PassiveVC.seedPlan`),
+  holder (`PassiveVC.passiveSeedW`, on the phase recomputed on the holder, `PassiveVC.seedPlan`),
   as the oracle of a run of the bracketed CFG (`CFGSourceReplay.oracleOf`) (`modelRun`).
 
 The phase brackets a CFG body as `CFGLoopElim.bracketed` does (`PassiveVC.bracketCfgSpec`, the
@@ -84,18 +84,21 @@ def CrossCtx.of (input : Program) (inStructured : AssertId Expression → Bool)
       else m.insert p.header.name.name (Thunk.mk fun _ => seedPlan avoid.get p)
     | _ => m
 
-/-- The evaluation fuel of the seed's walk (`PassiveVC.passiveSeed`), as the replays'. -/
+/-- The evaluation fuel of the seed's walk (`PassiveVC.passiveSeedW`), as the replays'. -/
 def seedFuel : Nat := 10000
 
 /-- **The run a model gives.** For the CFG target `tC` (an assertion, by its id at the phase's
     input; a cover when `isCover`) and the environment `env` whose store is the solver's model:
     the holder (`holder?`), and the oracle of the run of its bracketed CFG
     (`CFGSourceReplay.oracleOf` at `env`'s factory) from the seed the model gives along its path
-    through the phase's passive form of the holder (`PassiveVC.passiveSeed`), with whether the
-    check is a cover. `none` for any other target and when no CFG procedure holds the check;
-    otherwise a step that gives nothing gives the reason. -/
-def modelRun (ctx : CrossCtx) (isCover : Bool) (tC : CFGTarget) (env : IEnv Expression) :
-    Option (Except String (Procedure × Bool × List Expression.Expr)) :=
+    through the phase's passive form of the holder (`PassiveVC.passiveSeedW`, its evaluations
+    metered from the phase's `liftWorkBudget` steps), with whether the check is a cover, and the
+    steps it leaves, from which the rerun (`CFGSymExecLink.crossRerun`) runs. `none` for any
+    other target and when no CFG procedure holds the check; otherwise a step that gives nothing
+    gives the reason. -/
+def modelRun [LiftWorkBudget] (ctx : CrossCtx) (isCover : Bool) (tC : CFGTarget)
+    (env : IEnv Expression) :
+    Option (Except String (Procedure × Bool × List Expression.Expr) × Nat) :=
   match tC with
   | .assert a _ =>
     match holder? ctx.byLabel.get ctx.inStructured a with
@@ -103,17 +106,18 @@ def modelRun (ctx : CrossCtx) (isCover : Bool) (tC : CFGTarget) (env : IEnv Expr
     | some p =>
       let pn := p.header.name.name
       match (ctx.plans.get[pn]?).bind (·.get) with
-      | none => some (.error s!"the passive VC phase's lowering of `{pn}` cannot be recomputed")
+      | none => some (.error s!"the passive VC phase's lowering of `{pn}` cannot be recomputed",
+          liftWorkBudget)
       | some plan =>
-        match passiveSeed seedFuel plan env.factory p a env.store.get with
-        | none => some (.error s!"the solver's model describes no path through the passive \
-            form of `{pn}` to the check")
-        | some (pv, oracle) =>
+        match (passiveSeedW seedFuel plan env.factory p a env.store.get).run liftWorkBudget with
+        | (none, w) => some (.error s!"the solver's model describes no path through the passive \
+            form of `{pn}` to the check", w)
+        | (some (pv, oracle), w) =>
           let seed : CFGSeed :=
             { entry := pv.filterMap fun (x, v) => v.map (x.name, ·), oracle }
           match CFGSourceReplay.oracleOf env.factory p seed with
-          | none => some (.error "a parameter has no entry value and its type no default value")
-          | some o => some (.ok (p, isCover, o))
+          | none => some (.error "a parameter has no entry value and its type no default value", w)
+          | some o => some (.ok (p, isCover, o), w)
   | .point .. | .loopEntry .. | .loopMaintain .. => none
 
 /-- The holder (`holder?`) of the check at the phase's input of an assertion target `t` of its
@@ -130,8 +134,10 @@ def holderOf? (inputId : AssertId Expression → AssertId Expression) (ctx : Cro
     procedure, and lifts at its bracketed CFG (`CFGSourceReplay.prepare`; the empty CFG when
     there is none), for the check as a CFG target (`CFGSymExecLink.crossTarget`). The link reads
     the run the model at the head of the outcome (`CFGSymExecLink.headEnv?`) gives
-    (`modelRun`), and reruns it at the CFG it is given (`CFGSymExecLink.crossRerun`). -/
-def crossLink (name : String) (inputId : AssertId Expression → AssertId Expression)
+    (`modelRun`, from the phase's `liftWorkBudget` steps), and reruns it at the CFG it is
+    given (`CFGSymExecLink.crossRerun`, from the steps `modelRun` left). -/
+def crossLink [LiftWorkBudget] (name : String)
+    (inputId : AssertId Expression → AssertId Expression)
     (ctx : CrossCtx) (isCover : Bool) :
     CexLift.RuntimeCrossLink (String → Option Procedure) DetCFG CFGCex CFGTarget
       (CexA Expression Command) Target where
@@ -140,7 +146,7 @@ def crossLink (name : String) (inputId : AssertId Expression → AssertId Expres
       lift := fun g o =>
         match (CFGSymExecLink.headEnv? o).bind fun env =>
             (modelRun ctx isCover tC env).map (env, ·) with
-        | some (env, .ok r) => (CFGSymExecLink.crossRerun π g tC env r).1
+        | some (env, .ok r, w) => (CFGSymExecLink.crossRerun π g tC env w r).1
         | _ => .empty }
   sourceUnit t _ :=
     match t, holderOf? inputId ctx t with

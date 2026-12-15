@@ -143,7 +143,7 @@ theorem backLinksOf_eq_nextIdentPrefixesTrusted (p : Program) (phases : List Pip
       (fun (q, _, links) => (q, links.toList)) <$>
         phases.foldlM (init := (p,
             { initState with currentProgram := .some p, identPrefixesTrusted := false },
-            (#[] : Array (StmtLift.RuntimeBackLink × CFGCarriers))))
+            (#[] : Array PhaseRecord)))
           fun (current, state, links) pp =>
             match Transform.runWith current (fun prog => do
                 let (_, next) ← pp.transform prog
@@ -151,8 +151,7 @@ theorem backLinksOf_eq_nextIdentPrefixesTrusted (p : Program) (phases : List Pip
             | (.ok next, newState) =>
               .ok (next, { newState with
                   identPrefixesTrusted := pp.nextIdentPrefixesTrusted state next },
-                links.push ((pp.buildBackLink current next).withPrograms current next,
-                  pp.cfgCarriers current next))
+                links.push ⟨pp, current, next⟩)
             | (.error e, _) => .error e := by
   simp only [backLinksOf, PipelinePhase.nextIdentPrefixesTrusted, Program.shareWith_eq]
   rfl

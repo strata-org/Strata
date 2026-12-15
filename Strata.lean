@@ -497,6 +497,7 @@ import Strata.Languages.Core.DefinitionSlicingProps
 import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 import Strata.Languages.Core.PipelineUnitChainProps
 import Strata.Languages.Core.PipelinePhaseUnitsProps
+import Strata.Languages.Core.PipelinePhaseNamesProps
 import Strata.Languages.Core.PipelineRunRecordsProps
 import Strata.Languages.Core.VerifierProps
 import Strata.Languages.Core.Counterexample.ValuationToRunDriveA

@@ -18,7 +18,7 @@ public import Strata.Languages.Core.Counterexample.CFGTarget
 A counterexample of a CFG procedure is a start configuration of the CFG interpreter and the
 values of the run's nondeterministic choices (`CFGCex`). This module decides whether one is a
 counterexample for a target: it reruns the CFG and checks that the run fails the target. The
-back-links of the counterexample pipeline supply the CFG and the target; `decideAt` gives back
+back-links of the counterexample pipeline supply the CFG and the target; `decideAtW` gives back
 the counterexample when it is valid, or why not.
 
 A target is a check of the CFG a counterexample is replayed through: the procedure's body with
@@ -41,8 +41,8 @@ replay never runs past a callee that leaves its contract.
 
 Key definitions: `CFGSeed`, `SourceCheck`, `prepare`, `genuineFeasibleCFG`,
 `failureOfKind`, `kindInterrupt`, `cfgWalk`, `CFGTarget.Valid`, `startEnv`,
-`CFGTarget.validity`, `oracleOf`, `boundedRun`, `cfgRerunFuel`, `decideAt`. Their properties are
-in `CFGSourceReplayProps.lean`. -/
+`CFGTarget.validity`, `oracleOf`, `cfgRerunFuel`, `boundedRunW`, `decideAtW`. Their
+properties are in `CFGSourceReplayProps.lean`. -/
 
 namespace Core.CFGSourceReplay
 
@@ -251,7 +251,7 @@ def CFGTarget.Valid (π : String → Option Procedure) (f : Nat) (c : CFGCex) :
   | .assert a k => genuineFeasibleCFG π a k f c
   | t => t.validB π f c = true
 
-/-- The environment a run of `decideAt` starts in: an empty store and the factory `F`. -/
+/-- The environment a run of `decideAtW` starts in: an empty store and the factory `F`. -/
 def startEnv (F : Lambda.Factory CoreLParams) : IEnv Expression :=
   { store := .ofStore (fun _ => none), factory := F }
 
@@ -286,78 +286,168 @@ def oracleOf (F : Lambda.Factory CoreLParams) (p : Procedure) (seed : CFGSeed) :
   let outputs ← p.header.getOutputOnlyParams.toList.mapM fun (x, ty) => entryValue x ty
   return inputs ++ outputs ++ seed.oracle
 
-/-- **The candidate run.** Step a CFG from `c` under `cfg` (at most `budget` steps), drawing
-    choices from the state's oracle. Returns why the run stopped before it ended (`none` when it
-    ended) and the state it stopped in. -/
-def boundedRun (π : String → Option Procedure) (fuel : Nat) (cfg : ReplayCfg Expression) :
-    Nat → ICFGConfig String Command Expression → ReplayState Expression →
-      Option StopReason × ReplayState Expression
-  | 0, c, st => (if c matches .terminal _ then none else some .replayFuelExhausted, st)
-  | budget + 1, c, st =>
-    match c with
-    | .terminal _ => (none, st)
-    | _ =>
-      match replayRun (stepInterpCFG (Calls.cfgStepCmd (m := ReplayM Expression) π
-          defaultMaxCallDepth) fuel c) cfg st with
-      | (.error r, st') => (some r, st')
-      | (.ok c', st') => boundedRun π fuel cfg budget c' st'
-
 /-- An assertion id no check has, for a run that watches for no assertion. -/
 def noTarget : AssertId Expression := { label := targetLabel, md := .empty }
 
-/-- Why the candidate run of `decideAt` for `target` does not give a claim, as far as the run
+/-- Why the candidate run of `decideAtW` for `target` does not give a claim, as far as the run
     tells (`stop`: why it stopped before it ended; `last`: its last event; `failed`: it failed an
-    assertion target; `ok`: the claim is valid). A cover target (`CFGTarget.isCover`) is met
-    when it is reached with its condition true. The reasons:
-    * the run stopped before the check: at an assumption the counterexample breaks (named), at
-      an expression it cannot evaluate, or after its step budget;
+    assertion target; `ok`: the claim is valid): the reason (`CexLift.UnconfirmedReason`), with
+    the text of what the reason does not say. A cover target (`CFGTarget.isCover`) is met when
+    it is reached with its condition true. The cases:
+    * the run stopped at an assumption the counterexample breaks: `stopsAt` its label;
+    * the run stopped at an expression it cannot evaluate, or after its step budget;
     * the run ended without failing an assertion target (or reaching a cover target with its
       condition true);
     * the run's own choices, replayed strictly, do not do so either, or the run's walk does not
-      reach the check failing. -/
+      reach the check failing.
+    The reason is `notGenuine` in every case but the first. -/
 def whyNot (target : CFGTarget) (stop : Option StopReason)
-    (last : Option (IEvent Expression)) (failed ok : Bool) : Option String :=
+    (last : Option (IEvent Expression)) (failed ok : Bool) :
+    CexLift.UnconfirmedReason × Option String :=
   let isAssert := target matches .assert _ _
   let notMet :=
     if target.isCover then "reach the cover with its condition true" else "fail the check"
   match stop, last with
   | some (.assumptionFalseUnderReplay _), some (.assume arg) =>
-    if isAssert && failed then none else
-    some s!"its replay stops at the assumption '{arg.label}', which the counterexample breaks"
+    if isAssert && failed then (.notGenuine, none) else (.stopsAt arg.label, none)
   | some .expressionDidNotEvaluate, _ | some .expressionWasNotBoolean, _ =>
-    some "its replay cannot evaluate an expression it reaches"
+    (.notGenuine, some "its replay cannot evaluate an expression it reaches")
   | some .replayFuelExhausted, _ =>
-    some "its replay does not reach the check within its step budget"
+    (.notGenuine, some "its replay does not reach the check within its step budget")
   | _, _ =>
-    if isAssert && !failed then some s!"its replay does not {notMet}"
-    else if !ok then
-      some (if isAssert then s!"its replay, with the values it took, does not {notMet} on a \
-          path whose assumptions all hold"
-        else "its replay does not reach the check failing")
-    else none
+    (.notGenuine,
+      if isAssert && !failed then some s!"its replay does not {notMet}"
+      else if !ok then
+        some (if isAssert then s!"its replay, with the values it took, does not {notMet} on a \
+            path whose assumptions all hold"
+          else "its replay does not reach the check failing")
+      else none)
 
-/-- The fuel of a rerun of a CFG (`decideAt`): the most steps the run takes, and the evaluation
+/-- The fuel of a rerun of a CFG (`decideAtW`): the most steps the run takes, and the evaluation
     fuel of each expression it evaluates. One value serves both because a claim carries one fuel,
     and its validity check (`CFGTarget.Valid`) replays with it as both the step bound and the
     evaluation fuel. A rerun that runs out of steps gives no claim, with the reason that its
     replay does not reach the check within its step budget (`whyNot`). A step's evaluation may
-    itself take many steps of the evaluator, so this does not bound the rerun's work: the lift
-    counts that work against its work budget before it reruns (`liftWorkBudget`, `cfgWorkLeft`,
-    in `Verifier.lean`). -/
+    itself take many steps of the evaluator, so this does not bound the rerun's work. -/
 def cfgRerunFuel : Nat := 10000
 
-/-- **Decide a target at a CFG.** Run `g` from its entry block, with an empty store and the
-    factory `F`, callees resolved by `π`, drawing choices from `oracle` (a choice beyond it takes
-    its type's default), at most `fuel` steps (`boundedRun`). The run stops at a false assumption
-    and at a failure of an assertion or cover target of its kind (`kindInterrupt`), but, like
-    `Calls.genuine`, not at another check that fails before it. The counterexample is the run's
-    start with the values it took. It is the claim, with the fuel, when the run failed an
-    assertion or cover target as a check of its kind (`failureOfKind`; any other target is
-    decided by its walk alone) and it is valid for `target` (`CFGTarget.validB`). Otherwise the
-    second component says why not (`whyNot`). -/
-def decideAt (π : String → Option Procedure) (F : Lambda.Factory CoreLParams) (g : DetCFG)
-    (target : CFGTarget) (oracle : List Expression.Expr)
-    (fuel : Nat := cfgRerunFuel) : Option (CFGCex × Nat) × Option String :=
+/-! ## The metered decision
+
+The decision reruns the CFG metered (`ReplayWM`) within the work budget (`LiftWorkBudget`): the
+run (its stop hook included), the check of its trace and the validity check consume one budget
+in turn. A decision whose run or check runs out of work gives no claim. -/
+
+/-- `failureOfKind` with its evaluation counted (`Calls.assertFailureHaltW`): on an event and a
+    budget, `none` when the evaluation needs more than the budget, else the decision with the
+    budget left. -/
+def failureOfKindW (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
+    IEvent Expression → Nat → Option (Bool × Nat)
+  | ev@(.assert _), w =>
+    if isCover then some (false, w) else Calls.assertFailureHaltW target fuel ev w
+  | ev@(.cover _), w =>
+    if isCover then Calls.assertFailureHaltW target fuel ev w else some (false, w)
+  | .assume _, w => some (false, w)
+
+/-- `kindInterrupt` with its evaluations counted (`WorkHook`). -/
+def kindInterruptW (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
+    WorkHook Expression
+  | ev@(.assume _), w => Calls.enforceInterruptW target fuel ev w
+  | ev, w => (failureOfKindW isCover target fuel ev w).map fun (b, w') =>
+    (if b then some (.interrupted "target failure reached") else none, w')
+
+/-- `genuineFeasibleCFGB` within the work budget: the replay (`cfgReplayRun`) metered with
+    `liftWorkBudget` steps, then its trace checked from the steps left: the failure scan, then
+    the feasibility check from what the scan leaves; `none` when the run or a check runs out. -/
+def genuineFeasibleCFGBW [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression) (isCover : Bool) (fuel : Nat) (c : CFGCex) : Option Bool :=
+  match replayRunW (runInterpCFG (StepCmdM.toStore (replayStepCmd (m := ReplayWM Expression) π
+      defaultMaxCallDepth)) fuel c.cfg)
+      { base := { oracleConfig := .strict, interruptOn := kindInterrupt isCover target fuel },
+        hook := kindInterruptW isCover target fuel } { remaining := c.oracle } liftWorkBudget with
+  | (.error .outOfWork, _) => none
+  | (_, st, w) =>
+    match anyCountedLeft (failureOfKindW isCover target fuel) st.traceRev w with
+    | none => none
+    | some (false, _) => some false
+    | some (true, w') => (Calls.PathFeasibleBW fuel st.traceRev w').map (·.1)
+
+/-- `cfgWalk` within the work budget: the walk's steps and its feasibility checks
+    (`PathFeasibleBWIf`) are metered with one budget of `liftWorkBudget` steps, which each of
+    them consumes in turn. `some b` is the walk's decision; `none` when it runs out of the
+    budget. A walk that decides `true` is a successful `cfgWalk`. -/
+def cfgWalkW [LiftWorkBudget] (π : String → Option Procedure) (W : CFGFire) (f : Nat)
+    (c : CFGCex) : Option Bool :=
+  go f c.cfg { remaining := c.oracle } liftWorkBudget
+where
+  /-- `budget` interpreter steps left, `work` steps of work left. -/
+  go : Nat → ICFGConfig String Command Expression → ReplayState Expression → Nat → Option Bool
+    | budget, cfg, st, work =>
+      match Calls.PathFeasibleBWIf (W.pre cfg) f st.traceRev work with
+      | none => none
+      | some (true, _) => some true
+      | some (false, work) =>
+        match cfg with
+        | .terminal _ => some false
+        | _ =>
+          match budget with
+          | 0 => some false
+          | budget + 1 =>
+            match replayRunW (stepInterpCFG (StepCmdM.toStore
+                (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth)) f cfg)
+                { base := { oracleConfig := .strict }, hook := fun _ w => some (none, w) } st
+                work with
+            | (.error .outOfWork, _) => none
+            | (.error _, _) => some false
+            | (.ok c', st', w) =>
+              match Calls.PathFeasibleBWIf (W.post cfg c') f st'.traceRev w with
+              | none => none
+              | some (true, _) => some true
+              | some (false, w) => go budget c' st' w
+
+/-- `CFGTarget.validB` within the work budget (`genuineFeasibleCFGBW`, `cfgWalkW`): `some b` is
+    the decision; `none` when a run or a check runs out of the budget. -/
+def CFGTarget.validBW [LiftWorkBudget] (π : String → Option Procedure) (f : Nat) (c : CFGCex) :
+    CFGTarget → Option Bool
+  | .assert a k => genuineFeasibleCFGBW π a k f c
+  | .point md atT e => cfgWalkW π ⟨pointFires md atT e f, fun _ _ => false⟩ f c
+  | .loopEntry h back inv =>
+    cfgWalkW π ⟨fun _ => false, edgeFires h (fun b => !back.contains b) inv f⟩ f c
+  | .loopMaintain h src inv => cfgWalkW π ⟨fun _ => false, edgeFires h (· == src) inv f⟩ f c
+
+/-- **The candidate run.** Step a CFG from `c` under `cfg` (at most `budget` steps), drawing
+    choices from the state's oracle, metered (`ReplayWM`) from `work` steps of work. Returns why
+    the run stopped before it ended (`none` when it ended), the state it stopped in and the work
+    left; `none` when the run runs out of work. -/
+def boundedRunW (π : String → Option Procedure) (fuel : Nat) (cfg : ReplayWCfg Expression) :
+    Nat → ICFGConfig String Command Expression → ReplayState Expression → Nat →
+      Option (Option StopReason × ReplayState Expression × Nat)
+  | 0, c, st, w => some (if c matches .terminal _ then none else some .replayFuelExhausted, st, w)
+  | budget + 1, c, st, w =>
+    match c with
+    | .terminal _ => some (none, st, w)
+    | _ =>
+      match replayRunW (stepInterpCFG (StepCmdM.toStore (replayStepCmd (m := ReplayWM Expression) π
+          defaultMaxCallDepth)) fuel c) cfg st w with
+      | (.error .outOfWork, _) => none
+      | (.error r, st', w') => some (some r, st', w')
+      | (.ok c', st', w') => boundedRunW π fuel cfg budget c' st' w'
+
+/-- **Decide a target at a CFG within the work budget.** Run `g` from its entry block, with an
+    empty store and the factory `F`, callees resolved by `π`, drawing choices from `oracle` (a
+    choice beyond it takes its type's default), at most `fuel` steps, metered with
+    `liftWorkBudget` steps of work (`boundedRunW`). The run stops at a false assumption and at a
+    failure of an assertion or cover target of its kind (`kindInterrupt`, counted as
+    `kindInterruptW`), but, like `Calls.genuine`, not at another check that fails before it. The
+    counterexample is the run's start with the values it took. It is the claim, with the fuel,
+    when the run failed an assertion or cover target as a check of its kind (`failureOfKindW`,
+    on the work the run leaves; any other target is decided by its walk alone) and it is valid
+    for `target` (`CFGTarget.validBW`, on the work that check leaves). Otherwise the second
+    component says why not, as a reason with the text of what it does not say (`whyNot`); a run
+    or check that runs out of work gives the reason `outOfWork`. -/
+def decideAtW [LiftWorkBudget] (π : String → Option Procedure) (F : Lambda.Factory CoreLParams)
+    (g : DetCFG) (target : CFGTarget) (oracle : List Expression.Expr)
+    (fuel : Nat := cfgRerunFuel) :
+    Option (CFGCex × Nat) × CexLift.UnconfirmedReason × Option String :=
   let tid := match target with
     | .assert a _ => a
     | .point .. | .loopEntry .. | .loopMaintain .. => noTarget
@@ -366,13 +456,22 @@ def decideAt (π : String → Option Procedure) (F : Lambda.Factory CoreLParams)
   let interruptOn : IEvent Expression → Option StopReason := kindInterrupt target.isCover tid fuel
   let getDefault : InterpLang.RFactory Expression → RStore Expression → Expression.Ty →
       Option Expression.Expr := fun _ _ ty => ty.toMonoType?.bind (defaultValueIn F)
-  let run := boundedRun π fuel { oracleConfig := .withDefaults getDefault, interruptOn } fuel
-    start { remaining := oracle }
-  let cex : CFGCex := { cfg := start, oracle := run.2.usedRev.reverse }
-  let failed := run.2.traceRev.any (failureOfKind target.isCover tid fuel)
-  let ok := !((target matches .assert _ _) && !failed) && target.validB π fuel cex
-  (if ok then some (cex, fuel) else none,
-   if ok then none else whyNot target run.1 run.2.traceRev.head? failed ok)
+  match boundedRunW π fuel
+      { base := { oracleConfig := .withDefaults getDefault, interruptOn },
+        hook := kindInterruptW target.isCover tid fuel } fuel start { remaining := oracle }
+      liftWorkBudget with
+  | none => (none, .outOfWork, none)
+  | some (stop, st, w) =>
+    match anyCountedLeft (failureOfKindW target.isCover tid fuel) st.traceRev w with
+    | none => (none, .outOfWork, none)
+    | some (failed, w) =>
+      let cex : CFGCex := { cfg := start, oracle := st.usedRev.reverse }
+      let reached := !((target matches .assert _ _) && !failed)
+      match if reached then @CFGTarget.validBW ⟨w⟩ π fuel cex target else some false with
+      | none => (none, .outOfWork, none)
+      | some ok =>
+        (if ok then some (cex, fuel) else none,
+         if ok then (.notGenuine, none) else whyNot target stop st.traceRev.head? failed ok)
 
 end -- public section
 

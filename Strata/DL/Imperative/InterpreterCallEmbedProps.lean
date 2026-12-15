@@ -108,7 +108,7 @@ theorem runInterp_embedIConfig
   intro b f c
   fun_induction runInterp.go <;> (try first | rw [runInterp.go.eq_3] | rw [runInterp.go.eq_4]) <;>
     simp_all only [embedIConfig, runInterp.go_terminal, map_pure, runInterp.go_exiting, imp_false,
-      stepInterp_embedIConfig, bind_map_left, map_bind] <;>
+      stepInterp_embedIConfig, bind_map_left, map_bind, InterpMeter.tick_unmetered] <;>
     cases ‹IConfig _ _› <;> simp_all only [reduceCtorEq, not_false_eq_true, implies_true,
         embedIConfig, IConfig.terminal.injEq, forall_eq', IConfig.exiting.injEq, not_and,
         forall_apply_eq_imp_iff, imp_false]

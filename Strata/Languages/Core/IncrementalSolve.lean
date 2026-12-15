@@ -2037,16 +2037,17 @@ def verify (program : Program)
     else options
   let walkable := (mkSession.isSome || mkDischarge.isNone) && options.obligationsToVerify.isNone
   let mkDischarge := mkDischarge.getD mkDischargeFn
-  let solver := match solver with
-    | some s => some s
-    | none =>
-      if options.incremental && !options.alwaysGenerateSMT && walkable then
-        some (IncrementalSolve.coreSMTSolver options.parallelWorkers options
-          (axiomProgram := some program) (session := mkSession) (mkDischarge := mkDischarge))
-      else none
+  -- The walk is built from the options the verifier discharges with, which carry each lift's
+  -- stage count (`VerifyOptions.liftStageCounts`).
+  let solverOf : Option (VerifyOptions → CoreSMTSolver) :=
+    if solver.isNone && options.incremental && !options.alwaysGenerateSMT && walkable then
+      some fun options => IncrementalSolve.coreSMTSolver options.parallelWorkers options
+        (axiomProgram := some program) (session := mkSession) (mkDischarge := mkDischarge)
+    else none
   verifyPipeline program tempDir options moreFns externalPhases
     (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
     (solver := solver) (mkDischarge := mkDischarge) (pipelineCtx := pipelineCtx)
+    (solverOf := solverOf)
 
 end -- public section
 

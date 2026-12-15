@@ -10,6 +10,7 @@ public import Strata.Languages.Core.ConfigWF
 public import Strata.Languages.Core.InterpreterReplay
 public import Strata.DL.Imperative.Counterexample.Valuation
 public import Strata.DL.Imperative.Counterexample.BackLink
+public import Strata.Languages.Core.InterpreterProps
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Imperative.InterpreterObs
 import all Strata.DL.Imperative.InterpreterCall
@@ -238,6 +239,46 @@ where
           if W.post c c' && PathFeasibleB f st.traceRev then true
           else go budget c' st' (updateOpens f opens c c')
 
+/-- `targetWalk` from `work` steps of work: the walk's steps and its feasibility checks
+    (`PathFeasibleBWIf`) are metered with one budget of `work` steps, which each of them
+    consumes in turn. The first component is the walk's decision (`some b`), or `none` when it
+    runs out of work; the second is the work it leaves (`0` when it runs out). A walk that
+    decides `true` is a successful `targetWalk` (`targetWalkWork_agrees`). -/
+@[expose] def targetWalkWork (π : String → Option Procedure) (W : WalkFire)
+    (f : Nat) (cex : CexA Expression Command) (work : Nat) : Option Bool × Nat :=
+  go f cex.cfg { remaining := cex.oracle } (initialOpens f cex.cfg 0) work
+where
+  /-- `budget` interpreter steps left, `work` steps of work left. -/
+  go (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
+      (opens : List OpenIter) (work : Nat) : Option Bool × Nat :=
+    match Calls.PathFeasibleBWIf (W.pre (opens.filter fun o => o.depth ≤ IConfig.activeDepth c) c)
+        f st.traceRev work with
+    | none => (none, 0)
+    | some (true, work) => (some true, work)
+    | some (false, work) =>
+      if c.Done then (some false, work)
+      else
+        match budget with
+        | 0 => (some false, work)
+        | budget + 1 =>
+          match replayRunW
+              (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) f c)
+              { base := { oracleConfig := .strict }, hook := fun _ w => some (none, w) } st
+              work with
+          | (.error .outOfWork, _) => (none, 0)
+          | (.error _, _, w) => (some false, w)
+          | (.ok c', st', w) =>
+            match Calls.PathFeasibleBWIf (W.post c c') f st.traceRev w with
+            | none => (none, 0)
+            | some (true, w) => (some true, w)
+            | some (false, w) => go budget c' st' (updateOpens f opens c c') w
+
+/-- `targetWalk` within the work budget: `targetWalkWork`'s decision from `liftWorkBudget`
+    steps of work. -/
+@[expose] def targetWalkW [LiftWorkBudget] (π : String → Option Procedure) (W : WalkFire)
+    (f : Nat) (cex : CexA Expression Command) : Option Bool :=
+  (targetWalkWork π W f cex liftWorkBudget).1
+
 /-- What the loop-VC walk watches for: the VC at a loop head (entry, re-entry), and the
     measure's lower bound at an iteration start. -/
 @[expose] def loopVCFire (id : LoopVCId) (f : Nat) : WalkFire where
@@ -274,6 +315,22 @@ where
     (cex : CexA Expression Command) : Bool :=
   targetWalk π { pre := fun opens c => pointFires id f c && pointArrives id opens c,
                  post := fun _ _ => false } f cex
+
+/-- The watch of the point-check walk: the point check `id` before every statement, at the
+    arrivals it belongs at (`pointArrives`). -/
+@[expose] def pointFire (id : PointCheckId) (f : Nat) : WalkFire where
+  pre := fun opens c => pointFires id f c && pointArrives id opens c
+  post := fun _ _ => false
+
+/-- `loopVCRun` within the work budget (`targetWalkW`). -/
+@[expose] def loopVCRunW [LiftWorkBudget] (π : String → Option Procedure) (id : LoopVCId)
+    (f : Nat) (cex : CexA Expression Command) : Option Bool :=
+  targetWalkW π (loopVCFire id f) f cex
+
+/-- `pointRun` within the work budget (`targetWalkW`). -/
+@[expose] def pointRunW [LiftWorkBudget] (π : String → Option Procedure) (id : PointCheckId)
+    (f : Nat) (cex : CexA Expression Command) : Option Bool :=
+  targetWalkW π (pointFire id f) f cex
 
 /-! ## Claim validity over targets -/
 

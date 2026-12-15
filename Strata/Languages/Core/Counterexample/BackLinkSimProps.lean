@@ -365,7 +365,7 @@ local macro "dom_step" hK:term "," hle:term : tactic => `(tactic| first
 theorem stepBaseCmdStore_grows (cfg : ReplayCfg Expression) (k : Nat)
     (factory : Lambda.Factory CoreLParams) (store : IStore Expression) (c : Cmd Expression) :
     Grows cfg (stepBaseCmdStore (m := ReplayM Expression) k factory store c) := by
-  cases c <;> simp only [stepBaseCmdStore] <;> grows_tac
+  cases c <;> simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered] <;> grows_tac
 
 /-- A base command at downstream fuel `k` is dominated by the same command at any
     upstream fuel `k' ≥ k`. -/
@@ -373,7 +373,8 @@ private theorem stepBaseCmdStore_dom {K : RelCtx} (hK : K.EqCompat) {k k' : Nat}
     (factory : Lambda.Factory CoreLParams) (store : IStore Expression) (c : Cmd Expression) :
     RelDom K (stepBaseCmdStore (m := ReplayM Expression) k factory store c)
       (stepBaseCmdStore (m := ReplayM Expression) k' factory store c) Eq := by
-  cases c <;> simp only [stepBaseCmdStore, InterpLang.boundedEval] <;> repeat' dom_step hK, hle
+  cases c <;> simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered,
+        InterpLang.boundedEval] <;> repeat' dom_step hK, hle
 
 /-- Havocking a list of names (`Calls.havocVarList`) grows the trace. -/
 theorem havocVarList_grows (cfg : ReplayCfg Expression) (k : Nat)
@@ -422,7 +423,8 @@ theorem stepInterp_grows {cfg : ReplayCfg Expression}
     {sc : StepCmdM Expression Command (ReplayM Expression)} (h : StepGrows cfg sc) :
     ∀ (c : IConfig Expression Command) (k : Nat), Grows cfg (stepInterp sc k c) := by
   intro c
-  induction c <;> intro k <;> simp only [stepInterp, resolveGuard.eq_def] <;> repeat' (first
+  induction c <;> intro k <;> simp only [stepInterp, resolveGuard.eq_def,
+        InterpMeter.evalE_unmetered] <;> repeat' (first
     | with_reducible exact Grows.pure _ _ | with_reducible exact h _ _ _ | split
     | (with_reducible refine .bind ?_ fun _ => ?_) | (with_reducible apply_assumption; done))
   grows_tac
@@ -432,7 +434,8 @@ theorem runInterp.go_grows {cfg : ReplayCfg Expression}
     {sc : StepCmdM Expression Command (ReplayM Expression)} (h : StepGrows cfg sc) :
     ∀ (bound n : Nat) (c : IConfig Expression Command), Grows cfg (runInterp.go sc bound n c) := by
   intro bound n
-  induction n <;> intro c <;> cases c <;> simp only [runInterp.go] <;> first
+  induction n <;> intro c <;> cases c <;> simp only [runInterp.go,
+        InterpMeter.tick_unmetered] <;> first
     | with_reducible exact .pure _ _ | with_reducible exact .throw _ _
     | with_reducible exact .bind (stepInterp_grows h _ _) ‹_›
 
@@ -450,7 +453,7 @@ theorem stepInterp_dom {K : RelCtx} (hK : K.EqCompat)
       RelDom K (stepInterp sc' k c) (stepInterp sc k' c) Eq := by
   intro c
   induction c <;> intro k k' hle <;>
-    simp only [stepInterp, resolveGuard.eq_def, InterpLang.boundedEval]
+    simp only [stepInterp, resolveGuard.eq_def, InterpMeter.evalE_unmetered, InterpLang.boundedEval]
   all_goals repeat' (first
     | with_reducible exact h _ _ _ _ hle | dom_step hK, hle | (apply_assumption <;> assumption))
 
@@ -467,7 +470,8 @@ theorem runInterp_dom {K : RelCtx} (hK : K.EqCompat)
   have hg := h.grows
   have hU := fun k b n c => Grows.bind (stepInterp_grows hg c k) (runInterp.go_grows hg b n)
   intro b b' hb n
-  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> simp only [runInterp.go] <;> first
+  induction n <;> intro n' hle c <;> cases n' <;> cases c <;> simp only [runInterp.go,
+        InterpMeter.tick_unmetered] <;> first
     | omega | with_reducible exact .pure rfl | with_reducible exact .throw hK.compat _ _
     | with_reducible exact .throw_left hK.compat _ (hU _ _ _ _)
     | exact .bind_eq (stepInterp_dom hK h _ _ _ hb) fun _ => by apply_assumption; omega
@@ -481,7 +485,7 @@ theorem stepInterpCFG_grows {cfg : ReplayCfg Expression}
     ∀ (k : Nat) (c : ICFGConfig String Command Expression),
       Grows cfg (stepInterpCFG sc k c) := by
   intro k c
-  cases c <;> simp only [stepInterpCFG] <;> repeat' (first
+  cases c <;> simp only [stepInterpCFG, InterpMeter.evalE_unmetered] <;> repeat' (first
     | with_reducible exact Grows.pure _ _ | (with_reducible refine Grows.bind ?_ (fun _ => ?_))
     | with_reducible exact h _ _ _ _ | with_reducible exact Grows.throw _ _
     | with_reducible exact Grows.branch _ _ _ _ | with_reducible exact Grows.choose _ _ _ _
@@ -515,7 +519,7 @@ theorem stepInterpCFG_dom {K : RelCtx} (hK : K.EqCompat)
     ∀ (c : ICFGConfig String Command Expression) (k k' : Nat), k ≤ k' →
       RelDom K (stepInterpCFG sc' k c) (stepInterpCFG sc k' c) Eq := by
   intro c k k' hle
-  cases c <;> simp only [stepInterpCFG, InterpLang.boundedEval]
+  cases c <;> simp only [stepInterpCFG, InterpMeter.evalE_unmetered, InterpLang.boundedEval]
   all_goals repeat' (first | with_reducible exact h _ _ _ _ _ hle | dom_step hK, hle)
 
 /-- **CFG run domination**: if the downstream store stepper at fuel `k` is dominated by the
@@ -575,6 +579,7 @@ local macro "cel_unfold_step" : tactic =>
   `(tactic| (unfold replayStepCmd Calls.stepCmd
              (try unfold Calls.stepCmdWith)
              (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody])
+             (try simp only [Calls.evalListE_unmetered])
              (try dsimp only)))
 
 /-- `cel_unfold_step` at the hypothesis `h` and at the goal. -/
@@ -582,6 +587,7 @@ local macro "cel_unfold_step" h:ident : tactic =>
   `(tactic| (unfold replayStepCmd Calls.stepCmd at $h:ident ⊢
              (try unfold Calls.stepCmdWith at $h:ident ⊢)
              (try dsimp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody] at $h:ident ⊢)
+             (try simp only [Calls.evalListE_unmetered] at $h:ident ⊢)
              (try dsimp only at $h:ident ⊢)))
 
 /-- Every run of Core's command stepper grows the trace (any procedure table, any

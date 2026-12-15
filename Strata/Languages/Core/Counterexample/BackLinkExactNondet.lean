@@ -286,7 +286,8 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
   case stmt hS hE =>
     refine .inr ⟨nofun, ?_⟩
     simp only [CfgWF] at hw' hw
-    cases hS <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard, hE.1]
+    cases hS <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard,
+          InterpMeter.evalE_unmetered, hE.1]
     all_goals first
       | exact .bind (stepBaseCmdStore_rel hK hO hER hkm hw.1 hw.2 hE.2 _ ‹_›)
           (fun _ _ h => .pure (.terminal ⟨rfl, h⟩)) fun _ => Grows.pure _ _
@@ -343,7 +344,8 @@ private theorem nd_step_gen {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = fa
       exact .inl ⟨fun _ => .inl ⟨_, rrun_pure _ _ _, .a4 hfresh hg ht hf hds0 hE⟩, rfl⟩
   case a4 _ _ b _ _ _ _ _ _ _ ds us env' env hfresh hg ht hf hds hE =>
     refine .inl ⟨fun _ => ?_, rfl⟩
-    simp only [stepInterp, resolveGuard, InterpLang.boundedEval, evalBounded_fvar hk hg,
+    simp only [stepInterp, resolveGuard, InterpMeter.evalE_unmetered, InterpLang.boundedEval,
+          evalBounded_fvar hk hg,
       boolLit?_boolConst, hE.1]
     have hB {a b} (hL : NdL gb a b) :=
       NdC.seq (.block (l := none) (NdFrame.opened hE.2) (.stmts hL hE)) hds

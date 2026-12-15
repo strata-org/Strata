@@ -26,6 +26,7 @@ import all Strata.Transform.MonomorphizeFunctions
 import all Strata.Transform.NondetElim
 import all Strata.Transform.PrecondElim
 import all Strata.Transform.SeparateVarNames
+import Strata.Languages.Core.PipelinePhaseNamesProps
 import all Strata.Transform.TerminationCheckPhase
 import all Strata.Transform.SeqTotalize
 import all Strata.Transform.Simplify
@@ -143,7 +144,7 @@ private theorem unitOf_passUp (p : Program) (n : Option String) :
     identity, precondition elimination's link, CFG loop elimination's link, call elimination's
     link, or the direct link with a factory extension that keeps a factory well formed, for the
     phase run from `input` to `output`. -/
-def AboveSymExec (l : CFGBackLink) (input output : Program) : Prop :=
+def AboveSymExec [LiftWorkBudget] (l : CFGBackLink) (input output : Program) : Prop :=
   ∃ name, l = directCexLink name input ∨ l = unchangedOrDirectCexLink name input output ∨
     l = precondElimCexLink name input output ∨ l = loopElimCexLink name input output ∨
     l = CFGLinks.callElimCexLink name input output ∨
@@ -156,7 +157,8 @@ def AboveSymExec (l : CFGBackLink) (input output : Program) : Prop :=
     the procedure `n0` in `q`, for the target `t`, is valid at every level (`CexLift.LevelsOKT`),
     and its first level lifts at the bracketed CFG, in the first record's input (`q` when there
     are no records), of the procedure the levels name there. -/
-theorem cfgLevelsOKT_above (π : String → Option Procedure) (t : CFGTarget) (n0 : Option String)
+theorem cfgLevelsOKT_above [LiftWorkBudget] (π : String → Option Procedure) (t : CFGTarget)
+    (n0 : Option String)
     (q : Program) : ∀ rs : List PhaseRecord, PhaseRecord.Chained rs →
     (∀ r ∈ rs, AboveSymExec r.cfgCarriers.link r.input r.output) →
     (∀ r ∈ rs.getLast?, r.output = q) →
@@ -406,7 +408,8 @@ private theorem holder?_mem {hs : Holders} {runs : Thunk Runs} {a : AssertId Exp
 /-- **The cross carrier lifts at the unit of the procedure it names.** For holders read off the
     explorer's input `q` (`cfgProcsByLabel q`), the unit the cross carrier lifts at is the
     bracketed CFG in `q` of the procedure it names (`CFGLinks.unitOf`). -/
-theorem crossLink_sourceUnit (name : String) (inputId : AssertId Expression → AssertId Expression)
+theorem crossLink_sourceUnit [LiftWorkBudget] (name : String)
+    (inputId : AssertId Expression → AssertId Expression)
     (q : Program) (holders : Thunk Holders) (hh : holders.get.cfgByLabel = cfgProcsByLabel q)
     (runs : Thunk Runs) (isCover : Bool) (t : Target) (n : Option String) :
     (crossLink name inputId holders runs isCover).sourceUnit t n =
@@ -433,37 +436,24 @@ end CFGSymExecLink
 
 /-! ## Splitting the carriers at symbolic execution -/
 
-/-- Carriers whose two components are those of the records `rs` are the records' carriers. -/
-private theorem links_eq_of_maps :
-    ∀ (links : List (RuntimeBackLink × CFGCarriers)) (rs : List PhaseRecord),
-      links.map (·.1) = rs.map PhaseRecord.link →
-      links.map (·.2) = rs.map PhaseRecord.cfgCarriers →
-      links = rs.map fun r => (r.link, r.cfgCarriers)
-  | [], [], _, _ => rfl
-  | [], _ :: _, h, _ => by simp at h
-  | _ :: _, [], h, _ => by simp at h
-  | l :: ls, r :: rs, h1, h2 => by
-    simp only [List.map_cons, List.cons.injEq] at h1 h2 ⊢
-    exact ⟨Prod.ext h1.1 h2.1, links_eq_of_maps ls rs h1.2 h2.2⟩
-
-/-- **The carriers split at the first cross carrier.** For carriers whose components are those
-    of the records `pre ++ s :: post` (`PhaseRecord.link`, `PhaseRecord.cfgCarriers`), where no
-    record of `pre` has a cross carrier and `s` has the cross carrier `x`, `splitAtCross` gives
-    the CFG back-links of `pre`, `x`, and the statement back-links of `post`. -/
-theorem splitAtCross_records (pre post : List PhaseRecord) (s : PhaseRecord) (x : CFGCross)
-    (links : List (RuntimeBackLink × CFGCarriers))
-    (h1 : links.map (·.1) = (pre ++ s :: post).map PhaseRecord.link)
-    (h2 : links.map (·.2) = (pre ++ s :: post).map PhaseRecord.cfgCarriers)
+/-- **The carriers split at the first cross carrier.** For the carriers of the records
+    `pre ++ s :: post` (`PhaseRecord.carriers`), where no record of `pre` has a cross carrier and
+    `s` has the cross carrier `x`, `splitAtCross` gives the CFG back-links of `pre`, `x`, and the
+    statement back-links of `post`. -/
+theorem splitAtCross_records [LiftWorkBudget] (pre post : List PhaseRecord) (s : PhaseRecord)
+    (x : CFGCross)
     (hpre : ∀ r ∈ pre, r.cfgCarriers.cross = none) (hs : s.cfgCarriers.cross = some x) :
-    splitAtCross links = some (pre.map (·.cfgCarriers.link), x, post.map PhaseRecord.link) := by
-  rw [links_eq_of_maps links _ h1 h2]
-  clear h1 h2
+    splitAtCross ((pre ++ s :: post).map PhaseRecord.carriers) =
+      some (pre.map (·.cfgCarriers.link), x, post.map PhaseRecord.link) := by
   induction pre with
-  | nil => simp [splitAtCross, hs]
+  | nil =>
+    simp only [List.nil_append, List.map_cons, splitAtCross]
+    rw [show s.carriers.2.cross = some x from hs, List.map_map]
+    rfl
   | cons r pre ih =>
-    simp only [List.cons_append, List.map_cons, splitAtCross,
-      hpre r List.mem_cons_self]
-    rw [ih fun r' hr' => hpre r' (List.mem_cons_of_mem _ hr')]
+    simp only [List.cons_append, List.map_cons, splitAtCross]
+    rw [show r.carriers.2.cross = none from hpre r List.mem_cons_self,
+      ih fun r' hr' => hpre r' (List.mem_cons_of_mem _ hr')]
     rfl
 
 /-- The names of the phases after symbolic execution, whose CFG back-link under `--vcgen
@@ -475,7 +465,8 @@ def symExecAfterNames : List String :=
 
 /-- The CFG back-link of a phase not named as one after symbolic execution is one of a phase
     before it (`CFGLinks.AboveSymExec`). -/
-private theorem symExecCFGLinkOf_above {name : String} (h : symExecAfterNames.contains name = false)
+private theorem symExecCFGLinkOf_above [LiftWorkBudget] {name : String}
+    (h : symExecAfterNames.contains name = false)
     (input output : Program) :
     CFGLinks.AboveSymExec (symExecCFGLinkOf name input output) input output := by
   unfold symExecCFGLinkOf
@@ -505,7 +496,7 @@ private theorem symExecCFGLinkOf_above {name : String} (h : symExecAfterNames.co
 
 /-- The phases of `coreStatementLinkedPhases` under `--vcgen symexec` before symbolic
     execution have no cross carrier, and none is named as a phase after it. -/
-private theorem beforeSymExec_facts (options : VerifyOptions) (m : MergeMode)
+private theorem beforeSymExec_facts [LiftWorkBudget] (options : VerifyOptions) (m : MergeMode)
     (hv : options.vcgen = .symexec m) :
     ∀ q ∈ transformLinkedPhases options ++
       preSymbolicEvalPipelinePhases.map (fun phase =>
@@ -532,20 +523,19 @@ private theorem beforeSymExec_facts (options : VerifyOptions) (m : MergeMode)
     all_goals exact ⟨rfl, by first | decide | rfl⟩
 
 /-- **Under `--vcgen symexec` the carriers split at symbolic execution.** The records of a run
-    of `coreLinkedPhases options moreFns` with carriers `links` are `pre ++ s :: post`, with `s`
-    symbolic execution's record, and `splitAtCross links` gives the CFG back-links of `pre`, the
-    cross carrier of `s` and the statement back-links of `post`. Each record of `pre` has the CFG
-    back-link of a phase before symbolic execution (`CFGLinks.AboveSymExec`), and the cross
-    carrier's link is `CFGSymExecLink.crossLink` with the holders of `s`'s input. -/
-theorem coreLinkedPhases_symExec_split (options : VerifyOptions)
+    of `coreLinkedPhases options moreFns` are `pre ++ s :: post`, with `s` symbolic execution's
+    record, and `splitAtCross` of their carriers (`PhaseRecord.carriers`) gives the CFG
+    back-links of `pre`, the cross carrier of `s` and the statement back-links of `post`. Each
+    record of `pre` has the CFG back-link of a phase before symbolic execution
+    (`CFGLinks.AboveSymExec`), and the cross carrier's link is `CFGSymExecLink.crossLink` with
+    the holders of `s`'s input. -/
+theorem coreLinkedPhases_symExec_split [LiftWorkBudget] (options : VerifyOptions)
     (moreFns : @Lambda.Factory CoreLParams) (m : MergeMode)
-    (hv : options.vcgen = .symexec m)
-    (links : List (RuntimeBackLink × CFGCarriers)) (records : List PhaseRecord)
-    (h1 : links.map (·.1) = records.map PhaseRecord.link)
-    (h2 : links.map (·.2) = records.map PhaseRecord.cfgCarriers)
+    (hv : options.vcgen = .symexec m) (records : List PhaseRecord)
     (hmap : records.map (·.phase) = coreLinkedPhases options moreFns) :
     ∃ pre s post x, records = pre ++ s :: post ∧
-      splitAtCross links = some (pre.map (·.cfgCarriers.link), x, post.map PhaseRecord.link) ∧
+      splitAtCross (records.map PhaseRecord.carriers) =
+        some (pre.map (·.cfgCarriers.link), x, post.map PhaseRecord.link) ∧
       (∀ r ∈ pre, CFGLinks.AboveSymExec r.cfgCarriers.link r.input r.output) ∧
       ∃ name inputId holders runs, holders.get.cfgByLabel = CFGSymExecLink.cfgProcsByLabel s.input ∧
         x.link = CFGSymExecLink.crossLink name inputId holders runs := by
@@ -584,7 +574,7 @@ theorem coreLinkedPhases_symExec_split (options : VerifyOptions)
     simp only [PhaseRecord.cfgCarriers, PipelinePhase.cfgCarriers, hs, withSymExecCFGLink,
       symExecCexLink, Option.map_some]
     exact ⟨_, rfl, _, _, _, _, rfl, rfl⟩
-  refine ⟨pre, s, post, x, rfl, splitAtCross_records pre post s x links h1 h2 ?_ hsx, ?_,
+  refine ⟨pre, s, post, x, rfl, splitAtCross_records pre post s x ?_ hsx, ?_,
     name, inputId, holders, runs, hhol, hxl⟩
   · intro r hr
     obtain ⟨q, hq, hc, -⟩ := hpre' r hr
@@ -605,43 +595,32 @@ theorem CFGCross.crossAt_eq (x : CFGCross) (isCover : Bool) (π : String → Opt
     (o : BackLinkOutcome Expression Command) :
     CFGCross.crossAt o (x.rerunOf π g tC (x.runAt isCover tC o)) =
       CexLift.composeCross g o ((x.link isCover).build tC n π) := by
-  by_cases he : o = ⟨[], none⟩
-  · subst he
+  by_cases he : ∃ r, o = ⟨[], .unconfirmed r⟩
+  · obtain ⟨r, rfl⟩ := he
     rfl
   have h1 : ∀ r, CFGCross.crossAt o r = (r.map (·.1)).getD .empty := by
     intro r
     unfold CFGCross.crossAt
     split
-    · exact absurd rfl he
+    · exact absurd ⟨_, rfl⟩ he
     · rfl
   have h2 : CexLift.composeCross g o ((x.link isCover).build tC n π) =
       ((x.link isCover).build tC n π).lift g o := by
     unfold CexLift.composeCross
     split
-    · exact absurd rfl he
+    · exact absurd ⟨_, rfl⟩ he
     · rfl
   rw [h1, h2, x.lift_eq]
   unfold CFGCross.runAt
   generalize (o.chain.head?.map (·.cfg.getEnv)).bind
     (fun env => (x.modelRun isCover tC env).map (env, ·)) = run
-  rcases run with _ | ⟨env, _ | r⟩ <;> rfl
-
-/-- `procNameNotUnique?` gives no reason for `n` only when at most one procedure has that
-    name. -/
-private theorem procNameNotUnique?_eq_none {p : Program} {n : String}
-    (h : procNameNotUnique? p (some n) = none) :
-    (p.decls.filter (Decl.isProcNamed n)).length ≤ 1 := by
-  simp only [procNameNotUnique?] at h
-  split at h
-  · cases h
-  · omega
+  rcases run with _ | ⟨env, _ | r, w⟩ <;> rfl
 
 /-- **What a CFG outcome of `liftAcross?` is.** If `VCResult.liftAcross?` reconstructs the CFG
     outcome `o`, the result it lifts is pending with reconstruction inputs, the carriers split at
-    a cross carrier (`splitAtCross`), and `o` is empty (a lift not run) or, when at most one
-    procedure has the name of the procedure the extraction link starts in, the extracted
+    a cross carrier (`splitAtCross`), and `o` is empty (a lift not run) or the extracted
     outcome (`extractedOutcome`) lifted across the split carriers
-    (`CexLift.composeAcrossRuntime`). -/
+    (`CexLift.composeAcrossRuntime`), starting at the procedure the extraction link names. -/
 theorem VCResult.liftAcross?_reconstructedCFG {result r : VCResult}
     {factory : @Lambda.Factory CoreLParams} {π : String → Option Procedure}
     {links : List (RuntimeBackLink × CFGCarriers)} {oblProgram : Program}
@@ -653,12 +632,12 @@ theorem VCResult.liftAcross?_reconstructedCFG {result r : VCResult}
       result.reconstruction = .pending (some (valuation, verdict, extractionLink, lob)) ∧
       splitAtCross links = some (upper, x, lower) ∧
       (o = .empty ∨
-        (∀ n, oblProgram.procNameOfBody? extractionLink.entryStatements = some n →
-          (oblProgram.decls.filter (Decl.isProcNamed n)).length ≤ 1) ∧
         o = CexLift.composeAcrossRuntime π result.target
-          (oblProgram.procNameOfBody? extractionLink.entryStatements) lower
+          (some extractionLink.procName) lower
           (x.link (result.obligation.property == .cover)) upper
-          (extractedOutcome factory π valuation verdict extractionLink lob).2) := by
+          (@extractedOutcome ⟨result.liftStageWorkLeft⟩ factory π valuation
+            verdict extractionLink lob).2.1) := by
+  letI : LiftWorkBudget := ⟨result.liftStageWorkLeft⟩
   unfold VCResult.liftAcross? at h
   split at h
   next valuation verdict extractionLink lob hpend =>
@@ -669,53 +648,25 @@ theorem VCResult.liftAcross?_reconstructedCFG {result r : VCResult}
     obtain ⟨upper, x, lower⟩ := sp
     simp only at h
     split at h <;> try cases h
-    refine ⟨valuation, verdict, extractionLink, lob, upper, x, lower, hpend, hsp, ?_⟩
-    split at h
-    · left
-      simp only [pure, Option.some.injEq] at h
-      subst h
-      simp only [VCResult.notLiftedCFG, Reconstruction.reconstructedCFG.injEq] at ho
-      exact ho.symm
-    rename_i hnu
-    have hnu' : ∀ n, oblProgram.procNameOfBody? extractionLink.entryStatements = some n →
-        (oblProgram.decls.filter (Decl.isProcNamed n)).length ≤ 1 := by
-      intro n hn
-      apply procNameNotUnique?_eq_none
-      rw [← hn]
-      cases hq : procNameNotUnique? oblProgram
-        (oblProgram.procNameOfBody? extractionLink.entryStatements) with
-      | none => rfl
-      | some w => exact absurd hq (hnu w)
-    suffices o = .empty ∨ o = CexLift.composeAcrossRuntime π result.target
-        (oblProgram.procNameOfBody? extractionLink.entryStatements) lower
-        (x.link (result.obligation.property == .cover)) upper
-        (extractedOutcome factory π valuation verdict extractionLink lob).2 by
-      rcases this with ho | ho
-      · exact .inl ho
-      · exact .inr ⟨hnu', ho⟩
+    refine ⟨valuation, verdict, extractionLink, lob, upper, x, lower, hpend, hsp, .inr ?_⟩
     repeat' (first | (injection h with h; subst h) | (subst h) | (cases h; done) |
       (simp only [pure] at h) | split at h)
-    all_goals first
-      | (left
-         simp only [VCResult.overWorkBudgetCFG, VCResult.notLiftedCFG,
-           Reconstruction.reconstructedCFG.injEq] at ho
-         exact ho.symm)
-      | (right
-         simp only [Reconstruction.reconstructedCFG.injEq] at ho
-         rw [← ho]
-         simp only [composeCFGLinksNoLink_fst, composeRuntimeBackLinksNoLink_fst,
-           CexLift.composeAcrossRuntime, VCResult.target]
-         rw [← CFGCross.crossAt_eq]
-         try rfl)
+    all_goals
+      simp only [Reconstruction.reconstructedCFG.injEq] at ho
+      rw [← ho]
+      simp only [composeCFGLinksNoLink_fst, composeRuntimeBackLinksRanOut_fst,
+        CexLift.composeAcrossRuntime, VCResult.target]
+      rw [← CFGCross.crossAt_eq]
+      try rfl
   next => cases h
 
 /-! ## End to end -/
 
 /-- **End-to-end soundness of a lifted CFG counterexample.** Under `--vcgen symexec`, take a
-    recording run of `coreLinkedPhases options moreFns` on `p` with output `pk` and carriers
-    `links`, and a verifier result that meets `LiftPremises` for that run, as for
-    `verify_counterexample_sound_pipeline` (with unique procedure names in `p` when only some
-    procedures are verified). Let `n` be the procedure of `pk` the obligation's link starts in.
+    recording run of `coreLinkedPhases options moreFns` on `p` with output `pk` and records
+    `records`, whose carriers under a share `w` are `records.map PhaseRecord.carriers`, and a
+    verifier result that meets `LiftPremises` for that run, as for
+    `verify_counterexample_sound_pipeline` (with unique procedure and lemma names in `p`).
     Every CFG outcome that `VCResult.liftAcross?` reconstructs is valid (`CFGLift.ValidOutcomeOf`
     for `CFGTarget.validity π`) for the target as the pipeline rewrites it, at the bracketed CFG
     in `p` (`CFGLinks.unitOf`) of the procedure the lift names at the top. The verifier runs
@@ -723,89 +674,92 @@ theorem VCResult.liftAcross?_reconstructedCFG {result r : VCResult}
     proved: the hoisting before type checking keeps the meaning of each nondeterministic `goto`,
     so a failing run of `p` is a failing run of the program as written.
     `pk` is contract-free because the linked extraction accepts it
-    (`extractLinkedObligations_contractFree`). The lift is not run when more than one procedure
-    of `pk` is named `n`. Proof idea: split the carriers at symbolic execution and compose the
-    validity of the three parts. -/
+    (`extractLinkedObligations_contractFree`). Proof idea: split the carriers at symbolic
+    execution and compose the validity of the three parts. -/
 theorem verify_counterexample_sound_cfg
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (m : MergeMode) (hv : options.vcgen = .symexec m)
-    (pk : Program) (links : List (RuntimeBackLink × CFGCarriers))
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (records : List PhaseRecord) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (hrun : ∃ s0 ctx pfx k lr ri ru w st ins dr lr' w', runTransformsRecording true p
       (coreLinkedPhases options moreFns) s0 ctx pfx k lr ri ru w =
-        .ok (pk, st, links, ins, dr, lr') w')
-    (h : LiftPremises p (coreLinkedPhases options moreFns) pk (links.map (·.1)) factory result
-      valuation link) :
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ∀ facts hasContracts r o,
-        result.liftAcross? factory π links pk facts hasContracts = some r →
-        r.reconstruction = .reconstructedCFG o →
-        ∃ upper x lower, splitAtCross links = some (upper, x, lower) ∧
-          let xl := x.link (result.obligation.property == .cover)
-          let st := runtimeState result.target (some n) lower
-          let top := CexLift.runtimeState (xl.upstreamTarget st.1 st.2) (xl.rename st.1 st.2)
-            upper
-          CFGLift.ValidOutcomeOf (CFGTarget.validity π) top.1 (CFGLinks.unitOf p top.2) o := by
-  obtain ⟨s0, ctx, pfx, k, lr, ri, ru, w, st, ins, dr, lr', w', hrun⟩ := hrun
-  obtain ⟨records, hrec, hcfg, hmap⟩ :=
-    runTransformsRecording_records_cfg _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrun
+        .ok (pk, st, records, ins, dr, lr') w')
+    (h : LiftPremises p (coreLinkedPhases options moreFns) pk
+      (fun v => records.map (@PhaseRecord.link v)) factory result valuation link) :
+    ∀ facts hasContracts r o,
+      result.liftAcross? factory π (records.map PhaseRecord.carriers) pk facts hasContracts =
+        some r →
+      r.reconstruction = .reconstructedCFG o →
+      ∃ upper x lower, splitAtCross (records.map PhaseRecord.carriers) = some (upper, x, lower) ∧
+        let xl := x.link (result.obligation.property == .cover)
+        let st := runtimeState result.target (some link.procName) lower
+        let top := CexLift.runtimeState (xl.upstreamTarget st.1 st.2) (xl.rename st.1 st.2)
+          upper
+        CFGLift.ValidOutcomeOf (CFGTarget.validity π) top.1 (CFGLinks.unitOf p top.2) o := by
+  obtain ⟨s0, ctx, pfx, k, lr, ri, ru, w0, st, ins, dr, lr', w', hrun⟩ := hrun
+  obtain ⟨hrec, hmap⟩ := runTransformsRecording_records _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrun
+  obtain ⟨pre, s, post, x', rfl, hsplit', hpre, name, inputId, holders, runs, hholders, hx⟩ :=
+    coreLinkedPhases_symExec_split options moreFns m hv _ hmap
+  have hall := coreLinkedPhases_levelsOKT π p options moreFns pk
+    (fun v => (pre ++ s :: post).map (@PhaseRecord.link v)) w _ hrec hmap
+    (fun _ => huniq.procNamesUnique)
+  have hu := (coreLinkedPhases_procLemmaNamesUnique (@hrec w) huniq).procNamesUnique
+  letI : LiftWorkBudget := ⟨result.liftStageWorkLeft⟩
   obtain ⟨-, hWF, hCB, ⟨verdict0, lob, hpend⟩, ⟨arr, hext, hmem, hrm⟩, hmb, hsc⟩ := h
   have hl : result.liftObligation = lob := by simp [VCResult.liftObligation, hpend]
   rw [hl] at hmem hrm hmb hsc
   obtain ⟨hlab, -, -, hmd, -⟩ := hrm
-  obtain ⟨n, hn, hvalid⟩ :=
-    reconstructAssertionFromCexValuation_valid_bodyOf_of_cex factory pk arr hext lob link hmem π
-      replayFuelGuess hWF hCB _
-      (cexValuationValid_of_lift factory lob valuation verdict0 vcCheckDefaultFuel)
+  obtain ⟨-, hvalid⟩ :=
+    reconstructAssertionFromCexValuationW_valid_bodyOf_of_cex factory pk arr hext lob link hmem hu π
+      replayFuelGuess (extractedFuel factory valuation verdict0 lob).2 hWF hCB _
+      (extractedFuel_valid factory valuation verdict0 lob)
       (fun _ _ => hmb) (fun _ e o _ => hsc e o)
   have hcf := ObligationExtraction.extractLinkedObligations_contractFree hext
-  refine ⟨n, hn, fun facts hasContracts r o hr ho => ?_⟩
+  intro facts hasContracts r o hr ho
   obtain ⟨valuation', verdict, extractionLink, lob', upper, x, lower, hpend', hsplit, hor⟩ :=
     VCResult.liftAcross?_reconstructedCFG hr ho
   rw [hpend] at hpend'
   simp only [Reconstruction.pending.injEq, Option.some.injEq, Prod.mk.injEq] at hpend'
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hpend'
-  obtain ⟨pre, s, post, x', rfl, hsplit', hpre, name, inputId, holders, runs, hholders, hx⟩ :=
-    coreLinkedPhases_symExec_split options moreFns m hv links records hrec.1 hcfg hmap
   rw [hsplit] at hsplit'
   simp only [Option.some.injEq, Prod.mk.injEq] at hsplit'
   obtain ⟨rfl, rfl, rfl⟩ := hsplit'
   refine ⟨_, _, _, hsplit, ?_⟩
   -- A lift over the work budget gives the empty outcome, which is valid.
-  rcases hor with rfl | ⟨huniqn, rfl⟩
+  rcases hor with rfl | rfl
   · intro _ _ _
     exact CexLift.valid_empty _ _
-  have huniqn := huniqn n hn
+  generalize link.procName = n at hvalid ⊢
   generalize (result.obligation.property == .cover) = k
   -- The producer: the extracted outcome is valid at the obligation procedure's unit.
   have hprod : ValidOutcomeOf (genuineFeasibleT π) result.target (pk.unitBodyOf n)
-      (extractedOutcome factory π valuation verdict0 link lob).2 := by
+      (extractedOutcome factory π valuation verdict0 link lob).2.1 := by
     simp only [extractedOutcome]
     rw [VCResult.target, hlab, hmd]
-    exact Program.unitBodyOf_of_contractFree hcf n ▸ (hvalid huniqn).2
+    exact Program.unitBodyOf_of_contractFree hcf n ▸ hvalid
   -- The lower levels: a suffix of the statement levels of the whole run.
-  have hall := coreLinkedPhases_levelsOKT π p options moreFns pk _ _ hrec hmap huniq
-    (pk.unitBodyOf n) result.target (some n)
   have hlower : LevelsOKT π (pk.unitBodyOf n) result.target (some n)
-      (post.map PhaseRecord.link) := by
-    have hlevels := hall
-    rw [hrec.1, List.map_append, List.map_cons] at hlevels
+      (post.map (@PhaseRecord.link w)) := by
+    have hlevels := hall (pk.unitBodyOf n) result.target (some n)
+    simp only [List.map_append, List.map_cons] at hlevels
     exact (CexLift.levelsOKT_append_right _ _ hlevels).2
   -- The upper levels, from the unit the cross carrier lifts at.
-  obtain ⟨hch, hhead, -, -⟩ := hrec.2
+  obtain ⟨hch, hhead, -, -⟩ := (@hrec w).2
   have hlast := PhaseRecord.Chained.last_output pre s post hch
-  have hupper := CFGLinks.cfgLevelsOKT_above π
-    ((x.link k).upstreamTarget (runtimeState result.target (some n) (post.map PhaseRecord.link)).1
-      (runtimeState result.target (some n) (post.map PhaseRecord.link)).2)
-    ((x.link k).rename (runtimeState result.target (some n) (post.map PhaseRecord.link)).1
-      (runtimeState result.target (some n) (post.map PhaseRecord.link)).2)
+  have hupper := @CFGLinks.cfgLevelsOKT_above w π
+    ((x.link k).upstreamTarget
+      (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).1
+      (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).2)
+    ((x.link k).rename (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).1
+      (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).2)
     s.input pre (PhaseRecord.Chained.append_left _ _ hch) hpre hlast
-  have hsu := hx ▸ CFGSymExecLink.crossLink_sourceUnit name inputId s.input holders hholders runs k
-    (runtimeState result.target (some n) (post.map PhaseRecord.link)).1
-    (runtimeState result.target (some n) (post.map PhaseRecord.link)).2
+  have hsu := hx ▸ @CFGSymExecLink.crossLink_sourceUnit w name
+    inputId s.input holders hholders runs k
+    (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).1
+    (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).2
   rw [← hsu] at hupper
   obtain ⟨hupper, htop⟩ := hupper
   have hp : (pre.head?.map (·.input)).getD s.input = p := by
@@ -814,11 +768,12 @@ theorem verify_counterexample_sound_cfg
     | cons r _ => exact hhead r rfl
   rw [hp] at htop
   have hsound := CexLift.composeAcrossRuntime_sound π result.target (some n) (pk.unitBodyOf n)
-    (post.map PhaseRecord.link) (x.link k) (pre.map (·.cfgCarriers.link)) hlower
-    (hx ▸ CFGSymExecLink.crossLink_preserves name inputId holders runs k π _ _ _ _) hupper
+    (post.map (@PhaseRecord.link w)) (x.link k) (pre.map (@PhaseRecord.cfgCarriers w · |>.link))
+    hlower
+    (hx ▸ @CFGSymExecLink.crossLink_preserves w name inputId
+      holders runs k π _ _ _ _) hupper
     _ hprod
   rw [htop] at hsound
-  rw [hn]
   exact hsound
 
 /-- **A claim of a valid CFG outcome is valid, and a run of the reference semantics.** If `o`
@@ -841,7 +796,7 @@ theorem verify_counterexample_sound_cfg_claim
     {t : CFGTarget} {g : DetCFG} {π : String → Option Procedure}
     {o : Imperative.CFGLift.BackLinkOutcome Expression Command}
     (hv : CFGLift.ValidOutcomeOf (CFGTarget.validity π) t g o) {c : CFGLift.CFGCex} {f : Nat}
-    (hc : o.claim = some (c, f)) :
+    (hc : o.claim = .confirmed c f) :
     t.Valid π f c ∧ (∃ Fr, c.cfg.env = CFGSourceReplay.startEnv Fr) ∧
       (o.slices = [] → Imperative.CFGLift.isTopLevelAt g c) ∧
       (∀ a k, t = .assert a k → Calls.ProcsOk π →
@@ -881,7 +836,7 @@ theorem verify_counterexample_sound_cfg_claim_callFree
     {t : CFGTarget} {g : DetCFG} {π : String → Option Procedure}
     {o : Imperative.CFGLift.BackLinkOutcome Expression Command}
     (hv : CFGLift.ValidOutcomeOf (CFGTarget.validity π) t g o) {c : CFGLift.CFGCex} {f : Nat}
-    (hc : o.claim = some (c, f)) (hs : o.slices = []) (hg : g.callFree = true)
+    (hc : o.claim = .confirmed c f) (hs : o.slices = []) (hg : g.callFree = true)
     (hprocs : Calls.ProcsOk π) (F : Expression.Factory) (hEvalF : EvalFactoryWF F.factory)
     (hfac : FactoryWF (P := Expression) F) (hFr : c.cfg.env.factory = F.factory) :
     c.cfg = .atBlock g g.entry (CFGSourceReplay.startEnv F.factory) ∧
@@ -926,53 +881,48 @@ private theorem VCResult.liftCounterexampleChecked_reconstruction (result : VCRe
       hasContracts).reconstruction = .reconstructed o) :
     o = .empty ∨
       (result.liftCounterexample factory π links oblProgram).reconstruction = .reconstructed o := by
-  unfold VCResult.liftCounterexampleChecked at h
-  split at h
-  · right
-    rw [← liftCounterexample_reconstruction_facts result factory π links oblProgram facts]
-    unfold VCResult.liftCheckedWithin at h
-    generalize result.liftCounterexample factory π links oblProgram facts = l at h ⊢
-    simp only at h
-    split at h <;> (try split at h) <;> (try split at h) <;> simp_all
-  · left
-    simp [VCResult.overWorkBudget] at h
-    exact h.symm
+  unfold VCResult.liftCounterexampleChecked VCResult.liftCheckedWithin at h
+  right
+  rw [← liftCounterexample_reconstruction_facts result factory π links oblProgram facts]
+  generalize result.liftCounterexample factory π links oblProgram facts = l at h ⊢
+  simp only at h
+  split at h <;> (try split at h) <;> (try split at h) <;> simp_all
 
 /-- **End-to-end soundness of the statement lift of a check no CFG procedure holds.** In the
-    situation of `verify_counterexample_sound_pipeline`, for a run whose carriers are `links`
-    (statement carriers `links.map (·.1)`), when `VCResult.liftAcross?` gives no result, the
+    situation of `verify_counterexample_sound_pipeline`, for a run with records `records`, whose
+    carriers under a share `w` are `records.map PhaseRecord.carriers` (statement carriers
+    `records.map PhaseRecord.link`), when `VCResult.liftAcross?` gives no result, the
     outcome `VCResult.liftWithCarriers` reconstructs is valid for the target as rewritten along
-    the pipeline, at the unit the first level lifts at, when at most one procedure of `pk` has
-    the name of the procedure the obligation's link starts in. `pk` is contract-free because the
+    the pipeline, at the unit the first level lifts at. `pk` is contract-free because the
     linked extraction accepts it (`extractLinkedObligations_contractFree`). -/
 theorem verify_counterexample_sound_statement
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List (RuntimeBackLink × CFGCarriers))
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (records : List PhaseRecord) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
-    (h : LiftPremises p (coreLinkedPhases options moreFns) pk (links.map (·.1)) factory result
-      valuation link) :
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        ∀ facts lemmas hasContracts o,
-          result.liftAcross? factory π links pk facts hasContracts = none →
-          (result.liftWithCarriers factory π links pk facts lemmas hasContracts).reconstruction =
-            .reconstructed o →
-          ValidOutcomeOf (genuineFeasibleT π)
-            (runtimeState result.target (some n) (links.map (·.1))).1
-            ((runtimeUnits result.target (some n) (links.map (·.1))).headD (pk.unitBodyOf n))
-            o) := by
-  obtain ⟨-, n, hn, hv⟩ := verify_counterexample_sound_pipeline p options moreFns pk _ huniq
+    (h : LiftPremises p (coreLinkedPhases options moreFns) pk
+      (fun v => records.map (@PhaseRecord.link v)) factory result valuation link) :
+    ∀ facts lemmas hasContracts o,
+      result.liftAcross? factory π (records.map PhaseRecord.carriers) pk facts
+          hasContracts = none →
+      (result.liftWithCarriers factory π (records.map PhaseRecord.carriers) pk facts lemmas
+          hasContracts).reconstruction = .reconstructed o →
+      ValidOutcomeOf (genuineFeasibleT π)
+        (runtimeState result.target (some link.procName) (records.map PhaseRecord.link)).1
+        ((runtimeUnits result.target (some link.procName) (records.map PhaseRecord.link)).headD
+          (pk.unitBodyOf link.procName))
+        o := by
+  obtain ⟨-, -, hv⟩ := verify_counterexample_sound_pipeline p options moreFns pk _ w huniq
     factory π result valuation link h
   obtain ⟨-, -, -, -, ⟨arr, hext, -⟩, -, -⟩ := h
   have hcf := ObligationExtraction.extractLinkedObligations_contractFree hext
-  refine ⟨n, hn, fun hu facts lemmas hasContracts o hnone ho => ?_⟩
-  rw [VCResult.liftWithCarriers_of_none _ _ _ _ _ _ _ _ hnone] at ho
+  intro facts lemmas hasContracts o hnone ho
+  rw [VCResult.liftWithCarriers_of_none _ _ _ _ _ _ _ _ hnone, List.map_map] at ho
   rcases VCResult.liftCounterexampleChecked_reconstruction _ _ _ _ _ _ _ _ ho with rfl | ho
   · exact validOutcomeT_empty ..
-  · exact (hv hu).2 hcf o ho
+  · exact hv hcf o ho
 
 end -- public section
 
