@@ -65,7 +65,9 @@ constant-lambda redex erases its argument's operators
 (`getOps_betaReduce_of_not_bvarUsed`; alias redexes preserve them,
 `getOps_body_subset_betaReduce` / `getOps_arg_subset_betaReduce`).
 The free variables and the operators of `betaReduceRedexes e` are among those of `e`
-(`getVars_betaReduceRedexes_subset`, `getOps_betaReduceRedexes_subset`).
+(`getVars_betaReduceRedexes_subset`, `getOps_betaReduceRedexes_subset`), and under any metadata
+combinator so are its binder annotations, operator annotations, constants and annotation types
+(`binderAnnotations_`, `opAnnots_`, `getConsts_`, `exprAnnotTys_betaReduceRedexesWith_subset`).
 
 ### Substitution by a lookup function (`substFvarsBy`)
 `substFvars` is `substFvarsBy` at the map's lookup (`substFvars_eq_substFvarsBy`).
@@ -1051,6 +1053,10 @@ Key results:
 - `getOps_betaReduce_of_not_bvarUsed`: the counterpoint — a constant-lambda
   redex erases its argument's operator occurrences, which is why the analogous
   preservation statement for the *erasing* reducer is provably false.
+- `binderAnnotations_betaReduceRedexesWith_subset`, `opAnnots_betaReduceRedexesWith_subset`,
+  `getConsts_betaReduceRedexesWith_subset` and `exprAnnotTys_betaReduceRedexesWith_subset`:
+  under any metadata combinator, beta reduction introduces no binder annotation, operator
+  annotation, constant or annotation type.
 - Supporting per-step lemmas: `getOps_body_subset_betaReduce`,
   `getOps_arg_subset_betaReduce`, and the fuel-induction workhorse
   `getOps_subset_betaReduceRedexesFuel`. (The K-level helpers
@@ -1697,10 +1703,39 @@ private theorem append_subset_of {α : Type} {l₁ l₂ a b c : List α} (h₁ :
     ⟨h₁.trans (List.append_subset_append (List.subset_append_left _ _) (List.Subset.refl _)),
       h₂.trans (List.append_subset_append (List.subset_append_right _ _) (List.Subset.refl _))⟩
 
-/-- Substituting `a` for a bound variable collects only leaves of the body and of `a`. -/
-private theorem CollectsLeaves.betaReduceK {T : LExprParamsT} {α : Type} {f : LExpr T → List α}
-    (hf : CollectsLeaves f) (a : LExpr T) {s : T.base.Metadata → LExpr T}
-    (hs : ∀ m, f (s m) ⊆ f a) :
+/-- A function `f` collecting the leaves of an expression and, through `g`, the annotation of
+    each binder: bound variables contribute nothing, a binder contributes `g` of its annotation
+    and then what its children contribute, and every other inner node what its children
+    contribute, in order. -/
+private structure CollectsAnnots {T : LExprParamsT} {α : Type} (g : Option T.TypeType → List α)
+    (f : LExpr T → List α) : Prop where
+  bvar : ∀ m i, f (.bvar m i) = []
+  abs : ∀ m n t b, f (.abs m n t b) = g t ++ f b
+  quant : ∀ m qk n t tr b, f (.quant m qk n t tr b) = g t ++ f tr ++ f b
+  app : ∀ m a b, f (.app m a b) = f a ++ f b
+  ite : ∀ m c t e, f (.ite m c t e) = f c ++ f t ++ f e
+  eq : ∀ m a b, f (.eq m a b) = f a ++ f b
+  replaceMetadata1 : ∀ r e, f (LExpr.replaceMetadata1 r e) = f e
+
+/-- A function collecting leaves collects the leaves and no binder annotation. -/
+private theorem CollectsLeaves.toAnnots {T : LExprParamsT} {α : Type} {f : LExpr T → List α}
+    (hf : CollectsLeaves f) : CollectsAnnots (fun _ => []) f :=
+  ⟨hf.bvar, hf.abs, hf.quant, hf.app, hf.ite, hf.eq, hf.replaceMetadata1⟩
+
+/-- Lifting bound variables keeps what a collector of leaves and binder annotations
+    collects. -/
+private theorem CollectsAnnots.liftBVars {T : LExprParamsT} {α : Type}
+    {g : Option T.TypeType → List α} {f : LExpr T → List α} (hf : CollectsAnnots g f) (d : Nat) :
+    ∀ (e : LExpr T) (c : Nat), f (liftBVars d e c) = f e := by
+  intro e
+  induction e <;> intro c <;>
+    simp only [LExpr.liftBVars, hf.abs, hf.quant, hf.app, hf.ite, hf.eq, *]
+  split <;> simp only [hf.bvar]
+
+/-- Substituting `a` for a bound variable collects only what the body and `a` give. -/
+private theorem CollectsAnnots.betaReduceK {T : LExprParamsT} {α : Type}
+    {g : Option T.TypeType → List α} {f : LExpr T → List α} (hf : CollectsAnnots g f)
+    (a : LExpr T) {s : T.base.Metadata → LExpr T} (hs : ∀ m, f (s m) ⊆ f a) :
     ∀ (e : LExpr T) (k : Nat), f (betaReduceK k s e) ⊆ f e ++ f a := by
   intro e k
   induction e generalizing k with
@@ -1712,18 +1747,22 @@ private theorem CollectsLeaves.betaReduceK {T : LExprParamsT} {α : Type} {f : L
     · split <;> simp [hf.bvar]
   | const | op | fvar => exact List.subset_append_left _ _
   | abs _ _ _ b ih =>
-    simp only [LExpr.betaReduceK, hf.abs]
-    exact ih _
-  | quant _ _ _ _ p q ihp ihq | app _ p q ihp ihq | eq _ p q ihp ihq =>
-    simp only [LExpr.betaReduceK, hf.quant, hf.app, hf.eq]
+    simp only [LExpr.betaReduceK, hf.abs, List.append_assoc]
+    exact List.append_subset_append (List.Subset.refl _) (ih _)
+  | quant _ _ _ _ p q ihp ihq =>
+    simp only [LExpr.betaReduceK, hf.quant, List.append_assoc]
+    exact List.append_subset_append (List.Subset.refl _)
+      (List.append_assoc _ _ _ ▸ append_subset_of (ihp _) (ihq _))
+  | app _ p q ihp ihq | eq _ p q ihp ihq =>
+    simp only [LExpr.betaReduceK, hf.app, hf.eq]
     exact append_subset_of (ihp _) (ihq _)
   | ite _ p q r ihp ihq ihr =>
     simp only [LExpr.betaReduceK, hf.ite]
     exact append_subset_of (append_subset_of (ihp k) (ihq k)) (ihr k)
 
-/-- Reduction at any fuel collects only leaves of its input. -/
-private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Type}
-    {f : LExpr T → List α} (hf : CollectsLeaves f)
+/-- Reduction at any fuel collects only what its input gives. -/
+private theorem CollectsAnnots.betaReduceRedexesFuel {T : LExprParamsT} {α : Type}
+    {g : Option T.TypeType → List α} {f : LExpr T → List α} (hf : CollectsAnnots g f)
     (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
     (keep : Bool) (fuel : Nat) :
     ∀ e : LExpr T, f (betaReduceRedexesFuel merge keep fuel e) ⊆ f e := by
@@ -1738,11 +1777,18 @@ private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Ty
       simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
       have hb := ih body
       cases hbv : betaReduceRedexesFuel? merge keep fuel body <;> simp_all [hf.abs]
-    | quant _ _ _ _ a b | eq _ a b =>
+    | quant _ _ _ _ a b =>
       simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
       split
       · exact List.Subset.refl _
-      · simp only [Option.getD_some, hf.quant, hf.eq]
+      · simp only [Option.getD_some, hf.quant, List.append_assoc]
+        exact List.append_subset_append (List.Subset.refl _)
+          (List.append_subset_append (ih a) (ih b))
+    | eq _ a b =>
+      simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
+      split
+      · exact List.Subset.refl _
+      · simp only [Option.getD_some, hf.eq]
         exact List.append_subset_append (ih a) (ih b)
     | ite m c t e =>
       simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
@@ -1754,20 +1800,37 @@ private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Ty
       simp only [LExpr.betaReduceRedexesFuel, LExpr.betaReduceRedexesFuel?]
       split
       · rename_i mAbs n t body hfn
-        have hfnbody : f body ⊆ f fn := by simpa only [hfn, hf.abs] using ih fn
+        have hfnabs : g t ++ f body ⊆ f fn := by
+          have h := ih fn
+          rwa [hfn, hf.abs] at h
         split
         · split
           · exact List.Subset.refl _
           · simp only [Option.getD_some, hfn, hf.app, hf.abs]
-            exact List.append_subset_append hfnbody (ih arg)
+            exact List.append_subset_append hfnabs (ih arg)
         · simp only [Option.getD_some, hf.app]
           exact (ih _).trans
             ((hf.betaReduceK _ (fun _ => by simp [hf.replaceMetadata1]) body 0).trans
-              (List.append_subset_append hfnbody (ih arg)))
+              (List.append_subset_append ((List.subset_append_right _ _).trans hfnabs) (ih arg)))
       · split
         · exact List.Subset.refl _
         · simp only [Option.getD_some, hf.app]
           exact List.append_subset_append (ih fn) (ih arg)
+
+/-- Substituting `a` for a bound variable collects only leaves of the body and of `a`. -/
+private theorem CollectsLeaves.betaReduceK {T : LExprParamsT} {α : Type} {f : LExpr T → List α}
+    (hf : CollectsLeaves f) (a : LExpr T) {s : T.base.Metadata → LExpr T}
+    (hs : ∀ m, f (s m) ⊆ f a) :
+    ∀ (e : LExpr T) (k : Nat), f (betaReduceK k s e) ⊆ f e ++ f a :=
+  hf.toAnnots.betaReduceK a hs
+
+/-- Reduction at any fuel collects only leaves of its input. -/
+private theorem CollectsLeaves.betaReduceRedexesFuel {T : LExprParamsT} {α : Type}
+    {f : LExpr T → List α} (hf : CollectsLeaves f)
+    (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
+    (keep : Bool) (fuel : Nat) :
+    ∀ e : LExpr T, f (betaReduceRedexesFuel merge keep fuel e) ⊆ f e :=
+  hf.toAnnots.betaReduceRedexesFuel merge keep fuel
 
 /-- `getVars` collects leaves. -/
 private theorem collectsLeaves_getVars {T : LExprParamsT} :
@@ -1808,7 +1871,46 @@ theorem getOps_betaReduceRedexesWith_subset {T : LExprParamsT}
     getOps (betaReduceRedexesWith merge e) ⊆ getOps e :=
   collectsLeaves_getOps.betaReduceRedexesFuel _ _ _ e
 
+/-- **Beta reduction under a metadata combinator introduces no binder annotation.** Every binder
+    annotation of `betaReduceRedexesWith merge e` is one of `e`. -/
+theorem binderAnnotations_betaReduceRedexesWith_subset {T : LExprParamsT}
+    (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
+    (e : LExpr T) :
+    binderAnnotations (betaReduceRedexesWith merge e) ⊆ binderAnnotations e :=
+  CollectsAnnots.betaReduceRedexesFuel (g := Option.toList)
+    ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩ _ _ _ e
+
+/-- **Beta reduction under a metadata combinator introduces no operator annotation.** Every
+    annotated operator occurrence of `betaReduceRedexesWith merge e` is one of `e`. -/
+theorem opAnnots_betaReduceRedexesWith_subset {T : LExprParamsT}
+    (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
+    (e : LExpr T) :
+    opAnnots (betaReduceRedexesWith merge e) ⊆ opAnnots e :=
+  CollectsLeaves.betaReduceRedexesFuel
+    ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩ _ _ _ e
+
+/-- **Beta reduction under a metadata combinator introduces no constant.** Every constant of
+    `betaReduceRedexesWith merge e` is one of `e`. -/
+theorem getConsts_betaReduceRedexesWith_subset {T : LExprParamsT}
+    (merge : T.base.Metadata → T.base.Metadata → T.base.Metadata → T.base.Metadata)
+    (e : LExpr T) :
+    getConsts (betaReduceRedexesWith merge e) ⊆ getConsts e :=
+  CollectsLeaves.betaReduceRedexesFuel
+    ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩ _ _ _ e
+
 end LExpr
+
+/-- **Beta reduction under a metadata combinator introduces no type annotation.** Every type
+    `exprAnnotTys` lists for `betaReduceRedexesWith merge e` is one it lists for `e`. -/
+theorem exprAnnotTys_betaReduceRedexesWith_subset {T : LExprParams}
+    (merge : T.Metadata → T.Metadata → T.Metadata → T.Metadata) (e : LExpr T.mono) :
+    exprAnnotTys (LExpr.betaReduceRedexesWith merge e) ⊆ exprAnnotTys e :=
+  LExpr.CollectsAnnots.betaReduceRedexesFuel (g := Option.toList)
+    ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩ _ _ _ e
 
 /-- Every user-provided annotation of `e` satisfies `p` exactly when every type
     `exprAnnotTys e` lists does: both visit the same operator, free-variable and

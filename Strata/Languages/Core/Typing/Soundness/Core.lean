@@ -175,7 +175,7 @@ private theorem factorySigsKnown_init :
     (wellKinded_of_knownArityOkB 10 ty (initFunctions_sigs_of_all _ hall f hf ty hty))
 
 /-- Every datatype of the initial context, with any function table, is registered. -/
-private theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
+theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
     ({ initTyContext with functions } : Expression.TyContext).DatatypesKnown := by
   intro d hd
   simp [initTyContext, Lambda.LContext.default, Lambda.TypeFactory.allDatatypes] at hd

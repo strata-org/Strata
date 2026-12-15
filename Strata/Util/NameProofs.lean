@@ -186,7 +186,7 @@ private theorem firstUntaken_cases (taken : String → Bool) (cand : Nat → Str
 
 /-- With distinct candidates and `fuel` larger than the length of a list `l` that holds every
     taken name, `firstUntaken` returns an untaken name. -/
-private theorem firstUntaken_not_taken (taken : String → Bool) (cand : Nat → String)
+theorem firstUntaken_not_taken (taken : String → Bool) (cand : Nat → String)
     (hinj : ∀ i j, cand i = cand j → i = j) (l : List String)
     (hl : ∀ n, taken n = true → n ∈ l) (fuel : Nat) (hfuel : l.length < fuel) (i : Nat) :
     taken (firstUntaken taken cand fuel i) = false := by

@@ -28,6 +28,11 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
 * `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
+* `List.foldr_filter_of_drop`, `List.forIn_filter_of_drop`, `List.flatMap_filter_of_drop` — a fold,
+  a `forIn` loop or a `flatMap` on which the dropped elements act as the identity is unchanged by
+  the filter
+* `List.filter_getElem?_take`, `List.filter_take_exists`, `List.filter_getElem?_take_drop` —
+  the prefixes and suffixes of a filtered list are filtered prefixes and suffixes
 -/
 
 public section
@@ -2500,5 +2505,97 @@ theorem List.foldl_grows {α β γ : Type} (Mem : γ → α → Prop) (Q : β �
     rcases List.mem_cons.mp hb' with rfl | hb'
     · exact hQ _ _ _ hQb ih1
     · exact ih2 b' hb'
+
+/-- A right fold on which every dropped element acts as the identity is unchanged by the
+    filter. -/
+theorem List.foldr_filter_of_drop {α β : Type _} {K : α → Bool} {f : α → β → β}
+    (hf : ∀ a, K a = Bool.false → ∀ y, f a y = y) (init : β) (l : List α) :
+    (l.filter K).foldr f init = l.foldr f init := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    by_cases ha : K a = Bool.true
+    · simp only [List.filter_cons, ha, ite_true, List.foldr_cons, ih]
+    · simp only [List.filter_cons, ha, Bool.false_eq_true, ite_false, List.foldr_cons, ih,
+        hf a (by simpa using ha)]
+
+/-- An element of a filtered list, with the filtered prefix up to it. -/
+theorem List.filter_getElem?_take {α : Type _} {K : α → Bool} :
+    ∀ {ds : List α} {i : Nat} {d : α}, (ds.filter K)[i]? = some d →
+      ∃ j, ds[j]? = some d ∧ (ds.filter K).take (i + 1) = (ds.take (j + 1)).filter K
+  | [], _, _, h => by simp at h
+  | e :: ds, i, d, h => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he] at h ⊢
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        exact ⟨0, rfl, by simp [he]⟩
+      | succ i =>
+        obtain ⟨j, hj, ht⟩ := filter_getElem?_take (by simpa using h)
+        exact ⟨j + 1, by simpa using hj, by simp [List.take_succ_cons, ht, he]⟩
+    · rw [List.filter_cons_of_neg he] at h ⊢
+      obtain ⟨j, hj, ht⟩ := filter_getElem?_take h
+      exact ⟨j + 1, by simpa using hj, by simp [List.take_succ_cons, ht, he]⟩
+
+/-- Every prefix of a filtered list is a filtered prefix. -/
+theorem List.filter_take_exists {α : Type _} {K : α → Bool} :
+    ∀ (ds : List α) (k : Nat), ∃ j, (ds.filter K).take k = (ds.take j).filter K
+  | [], _ => ⟨0, by simp⟩
+  | e :: ds, k => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he]
+      cases k with
+      | zero => exact ⟨0, by simp⟩
+      | succ k =>
+        exact (filter_take_exists (K := K) ds k).elim fun j hj => ⟨j + 1, by simp [hj, he]⟩
+    · rw [List.filter_cons_of_neg he]
+      exact (filter_take_exists (K := K) ds k).elim fun j hj => ⟨j + 1, by simp [hj, he]⟩
+
+/-- Every element of a filtered list, at position `i`, is an element of the list at some
+    position `j`, and the prefix and suffix of the filtered list at `i` are the prefix and suffix
+    of the list at `j`, filtered. -/
+theorem List.filter_getElem?_take_drop {α : Type _} {K : α → Bool} :
+    ∀ {ds : List α} {i : Nat} {d : α}, (ds.filter K)[i]? = some d →
+      ∃ j, ds[j]? = some d ∧ (ds.filter K).take i = (ds.take j).filter K ∧
+        (ds.filter K).drop i = (ds.drop j).filter K
+  | [], _, _, h => by simp at h
+  | e :: ds, i, d, h => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he] at h ⊢
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        exact ⟨0, rfl, by simp, by simp [List.filter_cons_of_pos he]⟩
+      | succ i =>
+        obtain ⟨j, hj, ht, hd⟩ := filter_getElem?_take_drop (by simpa using h)
+        exact ⟨j + 1, by simpa using hj, by simp [ht, he], by simp [hd]⟩
+    · rw [List.filter_cons_of_neg he] at h ⊢
+      obtain ⟨j, hj, ht, hd⟩ := filter_getElem?_take_drop h
+      exact ⟨j + 1, by simpa using hj, by simp [ht, he], by simp [hd]⟩
+
+/-- A `forIn` loop on which every dropped element continues with its state unchanged runs alike
+    over the filtered list. -/
+theorem List.forIn_filter_of_drop {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type}
+    {K : α → Bool} {f : α → β → m (ForInStep β)}
+    (hf : ∀ a, K a = Bool.false → ∀ b, f a b = pure (.yield b)) :
+    ∀ (l : List α) (b : β), forIn (l.filter K) b f = forIn l b f
+  | [], _ => rfl
+  | a :: l, b => by
+    by_cases ha : K a = Bool.true
+    · simp only [List.filter_cons_of_pos ha, List.forIn_cons, forIn_filter_of_drop hf l]
+    · rw [List.filter_cons_of_neg ha, List.forIn_cons, hf a (by simpa using ha), pure_bind]
+      exact forIn_filter_of_drop hf l b
+
+/-- A `flatMap` that maps every dropped element to `[]` is unchanged by the filter. -/
+theorem List.flatMap_filter_of_drop {α β : Type _} {K : α → Bool} {g : α → List β}
+    (hg : ∀ a, K a = Bool.false → g a = []) : ∀ l : List α, (l.filter K).flatMap g = l.flatMap g
+  | [] => rfl
+  | a :: l => by
+    by_cases ha : K a = Bool.true
+    · simp [List.filter_cons_of_pos ha, flatMap_filter_of_drop hg l]
+    · simp [List.filter_cons_of_neg ha, flatMap_filter_of_drop hg l, hg a (by simpa using ha)]
 
 end

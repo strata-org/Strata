@@ -38,6 +38,8 @@ table `F` (`Simplify.programFactory` of the program without copy marks, `without
 replaces each procedure body by the one the walk writes from the facts of the ground axioms
 declared before the procedure (`contextualRewritePhase_body`), and each lemma's goal by the
 one the engine writes; everything else is kept, in order (`contextualRewritePhase_decls`).
+On a program without lemmas and without control-flow graph bodies, it only replaces the goals
+of some `assert`s of structured bodies by `true` (`contextualRewritePhase_bodyRel`).
 
 The theorems are about one body at a time, structured or a control-flow graph, over Core's
 event semantics; the phase leaves an abstract body as it is. A structured body is taken to make no call (`StructuredOk`), which the phase's
@@ -433,6 +435,43 @@ theorem contextualRewritePhase_decls {program out : Program}
   obtain ⟨F, s1, -, rfl⟩ := contextualRewritePhase_run h
   rw [rewriteProgram_decls]
   exact walkDecls_rewritten _ _ _
+
+/-- `walkDecls` on declarations without lemmas and without control-flow graph bodies keeps each
+    declaration but for the goals of some `assert`s of structured bodies, replaced by `true`. -/
+private theorem walkDecls_bodyRel (env : Env Theories) : ∀ (ds : List Decl) (fs : Facts),
+    (∀ l md, Decl.lemma l md ∉ ds) → (∀ q md, Decl.proc q md ∈ ds → ∀ g o, q.body ≠ .cfg g o) →
+    List.Rel₂ (Decl.BodyRel StmtsGoalsReplaced) ds (walkDecls env fs ds)
+  | [], _, _, _ => .nil
+  | d :: ds, fs, hl, hc => by
+    refine .cons ?_ (walkDecls_bodyRel env ds _ (fun l md h => hl l md (.tail _ h))
+      fun q md h => hc q md (.tail _ h))
+    cases d with
+    | proc q md =>
+      simp only [rewriteDecl]
+      rw [run_bind_pure_fst, rewriteProc_run_fst]
+      rcases q with ⟨header, spec, _ | ⟨g, o⟩ | _⟩
+      · exact ⟨_, stepStmts_goalsReplaced .., rfl⟩
+      · exact (hc _ md (.head _) g o rfl).elim
+      · rfl
+    | lemma l md => exact (hl l md (.head _)).elim
+    | ax a md =>
+      simp only [rewriteDecl]
+      split <;> rfl
+    | _ => rfl
+
+/-- **The phase changes only goals of structured bodies**, on a program without lemmas and
+    without control-flow graph bodies: a successful run writes, in order, one declaration for
+    each of the program's, the same but for the goals of some `assert`s of the structured
+    procedure bodies, replaced by `true`. -/
+theorem contextualRewritePhase_bodyRel {program out : Program}
+    {s s' : Transform.CoreTransformState} {b : Bool}
+    (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
+    (hl : ∀ l md, Decl.lemma l md ∉ program.decls)
+    (hc : ∀ q md, Decl.proc q md ∈ program.decls → ∀ g o, q.body ≠ .cfg g o) :
+    List.Rel₂ (Decl.BodyRel StmtsGoalsReplaced) program.decls out.decls := by
+  obtain ⟨F, s1, -, rfl⟩ := contextualRewritePhase_run h
+  rw [rewriteProgram_decls]
+  exact walkDecls_bodyRel _ _ _ hl hc
 
 /-! ## The hypotheses -/
 

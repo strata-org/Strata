@@ -112,6 +112,7 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FiltersSeqTotalize
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.StandardModelExists
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps

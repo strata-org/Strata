@@ -118,7 +118,7 @@ private theorem getArrowArgs_dataDefault {d : LDatatype IDMeta} (h : d.name ≠ 
   · rfl
 
 /-- A datatype of the block has a first position with its type. -/
-private theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : LDatatype IDMeta}
+theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : LDatatype IDMeta}
     (hmem : d ∈ block) :
     ∃ j, block.findIdx? (dataDefault d == dataDefault ·) = some j := by
   apply Option.isSome_iff_exists.mp
@@ -128,7 +128,7 @@ private theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : L
 /-- **The shape of a recursive field type**: a field type that `findRecTy` resolves to the
     datatype `d` is `d` under arrows from its argument types, and `genRecTy` replaces `d` by
     the result type variable of `d`'s position in the block. -/
-private theorem findRecTy_spec {block : MutualDatatype IDMeta} (hna : NoArrowDatatype block) :
+theorem findRecTy_spec {block : MutualDatatype IDMeta} (hna : NoArrowDatatype block) :
     ∀ (ty : LMonoTy) (d : LDatatype IDMeta), findRecTy block ty = some d →
       d ∈ block ∧ ty = LMonoTy.mkArrow' (dataDefault d) ty.getArrowArgs ∧
       ∀ retTyVars, genRecTy block retTyVars ty =
@@ -276,7 +276,7 @@ private theorem elimCaseTypes_length (block : MutualDatatype IDMeta) :
   rw [elimCaseTypes, List.length_map, length_blockConstrs]
 
 /-- Each datatype of the block has a result type variable. -/
-private theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat}
+theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat}
     (h : i < block.length) :
     i < (elimRetTyVars block).length := by
   rw [elimRetTyVars_length]; exact h
@@ -284,7 +284,7 @@ private theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat
 /-- The type of the case function of a constructor: from the constructor's field types and
     the recursive argument types of its recursive fields to the result type variable of its
     datatype. -/
-private theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyIdentifier) (i : Nat)
+theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyIdentifier) (i : Nat)
     (c : LConstr IDMeta) :
     elimTy block retTyVars i c =
       LMonoTy.mkArrow' (.ftvar (retTyVars[i]?.getD ""))
@@ -299,7 +299,7 @@ private theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyId
 
 /-- The substitution of an eliminator call annotated with an instance of its type gives the
     eliminator's type the same instance. -/
-private theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
+theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
     (hi : block[i]? = some d) (σ : Subst) :
     ∃ S, elimCallSubst block (some ((elimFuncTy block i d).subst σ)) i = some S ∧
       (elimFuncTy block i d).subst S = (elimFuncTy block i d).subst σ := by
@@ -308,7 +308,7 @@ private theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat}
 
 /-- Two substitutions giving the eliminator's type the same instance agree on its result type
     and on every case type. -/
-private theorem elimFuncTy_subst_eq {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
+theorem elimFuncTy_subst_eq {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
     {S σ : Subst} (h : (elimFuncTy block i d).subst S = (elimFuncTy block i d).subst σ) :
     (LMonoTy.ftvar ((elimRetTyVars block)[i]?.getD "")).subst S =
         (LMonoTy.ftvar ((elimRetTyVars block)[i]?.getD "")).subst σ ∧
@@ -332,7 +332,7 @@ private theorem mem_zip_range_iff {α : Type} {l : List α} {a : α} {j : Nat} :
 
 /-- When the search for the first constructor of `l` whose name `x` applies finds `(c, i, a)`,
     `(c, i)` is in `l` and `x` is `c` applied to `a`. -/
-private theorem foldr_matchOp_spec [BEq T.Identifier] (x : LExpr T.mono)
+theorem foldr_matchOp_spec [BEq T.Identifier] (x : LExpr T.mono)
     (l : List (LConstr T.IDMeta × Nat)) :
     ∀ c i a, List.foldr (fun (c, i) acc =>
         match LExpr.matchOp x c.name with
@@ -374,7 +374,7 @@ private theorem findSome?_eq_of {α β : Type} {f : α → Option β} {v : β} :
 
 /-- What `matchConstr` returns: the position of the constructor in the block, the constructor,
     the arguments of the application, and those of them whose field type is recursive. -/
-private theorem matchConstr_spec [BEq T.Identifier] {block : MutualDatatype T.IDMeta}
+theorem matchConstr_spec [BEq T.Identifier] {block : MutualDatatype T.IDMeta}
     {x : LExpr T.mono} {i ci : Nat} {c : LConstr T.IDMeta} {as : List (LExpr T.mono)}
     {recs : List (LExpr T.mono × LMonoTy)}
     (h : matchConstr block x = some (i, ci, c, as, recs)) :

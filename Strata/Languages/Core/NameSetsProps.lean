@@ -23,6 +23,9 @@ Key results:
   starts with its base.
 - `Program.identPrefixesCovered_of_none` — a program that records no prefixes is covered by the
   prefixes collected on demand.
+- `Program.prefixesRecorded_of_sub` — a program with another's record of prefixes and only
+  internal names of the other starts each internal name with a known prefix that is the name's
+  own or has no `@`, when the other does.
 - `Program.addIdentPrefixes_decls` — recording prefixes keeps the declarations.
 - `Program.mem_varNames_of_find?` — the formals of a procedure are among the program's variable
   names.
@@ -80,6 +83,31 @@ theorem Program.identPrefixesCovered_of_none {p : Program} (h : p.usedIdentPrefi
   intro n hn
   exact List.any_eq_true.mpr ⟨_, Program.internalPrefixOf_mem_collect hn,
     Strata.Name.startsWith_internalPrefixOf (Program.isInternal_of_mem_internalNames hn)⟩
+
+/-- **A program with the record of claimed prefixes of `p` and only internal names of `p` starts
+    each internal name with a known prefix that is the name's own prefix
+    (`Strata.Name.internalPrefixOf`) or has no `@`, when `p` does**: either both record the same
+    prefixes, and the prefix `p` starts the name with serves, or `q` records none and knows the
+    prefix of each of its internal names. -/
+theorem Program.prefixesRecorded_of_sub {p q : Program}
+    (hu : q.usedIdentPrefixes = p.usedIdentPrefixes)
+    (hsub : ∀ x, x ∈ q.internalNames → x ∈ p.internalNames)
+    (hp : ∀ x ∈ p.internalNames, ∃ l ∈ p.knownIdentPrefixes,
+      x.startsWith l = true ∧ (l = Strata.Name.internalPrefixOf x ∨ '@' ∉ l.toList)) :
+    ∀ x ∈ q.internalNames, ∃ l ∈ q.knownIdentPrefixes,
+      x.startsWith l = true ∧ (l = Strata.Name.internalPrefixOf x ∨ '@' ∉ l.toList) := by
+  intro x hx
+  unfold Program.knownIdentPrefixes at hp ⊢
+  cases hq : q.usedIdentPrefixes with
+  | none =>
+    rw [Option.getD_none]
+    exact ⟨_, Program.internalPrefixOf_mem_collect hx,
+      Strata.Name.startsWith_internalPrefixOf (Program.isInternal_of_mem_internalNames hx),
+      .inl rfl⟩
+  | some l =>
+    rw [← hu, hq, Option.getD_some] at hp
+    rw [Option.getD_some]
+    exact hp x (hsub x hx)
 
 /-- When the used prefixes of `p` cover its internal names and none is comparable with `pfx`, no
     internal name of `p` starts with `pfx`: a pass may number its names with `pfx` without looking

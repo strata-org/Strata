@@ -93,8 +93,7 @@ theorem PhasesRunRecording.append_inv
   | nil => exact ⟨s, p, .nil, h⟩
   | cons phase rest ih =>
     obtain ⟨s₁, p₁, hph, hrest⟩ := h.cons_inv
-    obtain ⟨s₂, p₂, h₁, h₂⟩ := ih hrest
-    exact ⟨s₂, p₂, .cons hph h₁, h₂⟩
+    exact (ih hrest).elim fun s₂ ⟨p₂, h₁, h₂⟩ => ⟨s₂, p₂, .cons hph h₁, h₂⟩
 
 /-- **Runs of two lists of phases, the second from where the first ends, are a run of the
     appended list.** -/
@@ -157,7 +156,7 @@ private theorem forIn_dtStep {body : Decl → Lambda.Factory CoreLParams →
     · exact congrFun (congrArg ExceptT.run (forIn_dtStep hb ds G)) t
 
 /-- **Simplify's program factory reads only the state's factory and leaves the state.** -/
-private theorem programFactory_run_eq (p : Program) :
+theorem programFactory_run_eq (p : Program) :
     ∃ G : Lambda.Factory CoreLParams →
         Except Strata.Message (Lambda.Factory CoreLParams),
       ∀ t : Transform.CoreTransformState,
@@ -254,9 +253,7 @@ theorem Inv.next (hK : TrustFlagKeptObligation) {o : VerifyOptions} {φ : Pipeli
       { s₁ with identPrefixesTrusted := φ.nextIdentPrefixesTrusted s p₁ } p₁ := by
   refine hi.setTrust _ s₁.currentProgram fun hb => ?_
   simp only [PipelinePhase.nextIdentPrefixesTrusted, Bool.and_eq_true, Bool.or_eq_true] at hb
-  rcases hb.2 with h | h
-  · exact hi.base.prefixesCovered ((hK o φ hφ _ _ _ _ hr).trans h)
-  · exact h
+  exact hb.2.elim (fun h => hi.base.prefixesCovered ((hK o φ hφ _ _ _ _ hr).trans h)) id
 
 /-! ## Carrying specifications back one phase -/
 
@@ -701,9 +698,8 @@ theorem wpPipelineSoundness_of_obligations
       hce.2 _ <| hback _ _ <| filter_back_decls (hF2 ps).1 i₅ rf₂
         ((hall .decls).of_keep_imp (keep := claimedAssertions o p₀ .decls) fun _ _ => trivial)
     refine hd.of_keep_imp fun a ha => ?_
-    obtain ⟨hk₁, hk₂⟩ := hKeep o ps hp Core.Factory p _ _ _ _ _ _ _ _ _ _ htcR (.cons reR .nil)
-      hf₁R hMR hf₂R a ha
-    exact ⟨hk₁, hk₂, ha⟩
+    exact (hKeep o ps hp Core.Factory p _ _ _ _ _ _ _ _ _ _ htcR (.cons reR .nil)
+      hf₁R hMR hf₂R a ha).imp_right (⟨·, ha⟩)
 
 end Core.Specification.Analysis.WPPipeline
 
