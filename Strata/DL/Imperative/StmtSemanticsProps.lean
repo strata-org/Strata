@@ -87,6 +87,9 @@ Key results for `StepStmtE` / `StepStmtStarE`:
 - `stmts_prefix_terminal_appendE`, `stmts_prefix_exiting_appendE`, and
   `stmts_prefix_appendE` extend a traced run of a statement-list prefix to the
   whole list.
+- `wrap_prefixE` and `wrap_doneE`: a finite or finished run of a statement list is one of the
+  list wrapped in a block, with the same trace; a finished one ends with its store projected
+  through the entry store.
 
 ## Event snapshots
 
@@ -1223,6 +1226,52 @@ theorem projectStore_eq_dropVarsE [HasBoolOps P]
       simp [projectStore, dropVars, hmem, hq, hnone]
 
 end EventBlockScope
+
+/-! ### A statement list wrapped in a block -/
+
+section Wrap
+
+variable {P : PureExpr} {CmdT : Type} {EventT : Type _} [HasBool P]
+  {E : EvalCmdParamE P CmdT EventT} {ss : List (Stmt P CmdT)} {l : String}
+  {md : Imperative.MetaData P}
+  {ρ : Imperative.Env P} {tr : List EventT}
+
+/-- A finite run of a statement list is a finite run of the list wrapped in a block, with the
+    same trace. -/
+theorem wrap_prefixE {cfg : Config P CmdT} (h : StepStmtStarE P E (.stmts ss ρ) tr cfg) :
+    ∃ cfg', StepStmtStarE P E (.stmts [.block l ss md] ρ) tr cfg' :=
+  ⟨_, .step _ [] _ _ _ .step_stmts_cons (by
+    simpa using seq_inner_starE E (ss := [])
+      (.step _ [] _ _ _ .step_block (block_inner_starE (label := some l) h)))⟩
+
+/-- A finished run of a statement list gives a finished run of the list wrapped in a block, with
+    the same trace, ending in the final environment with its store projected through the entry
+    store. -/
+theorem wrap_doneE {ρ' : Imperative.Env P}
+    (h : StepStmtStarE P E (.stmts ss ρ) tr (.terminal ρ') ∨
+      ∃ lbl, StepStmtStarE P E (.stmts ss ρ) tr (.exiting lbl ρ')) :
+    StepStmtStarE P E (.stmts [.block l ss md] ρ) tr
+        (.terminal { ρ' with store := projectStore ρ.store ρ'.store }) ∨
+      ∃ lbl, StepStmtStarE P E (.stmts [.block l ss md] ρ) tr
+        (.exiting lbl { ρ' with store := projectStore ρ.store ρ'.store }) := by
+  have hfin : ∀ X Y, StepStmtStarE P E (.stmts ss ρ) tr X →
+      StepStmtE P E (.block (some l) ρ.store X) [] Y →
+      StepStmtStarE P E (.stmt (.block l ss md) ρ) tr Y := fun X Y hX hs => by
+    simpa using ReflTransTrace.step _ [] _ _ _ .step_block
+      (ReflTransTrace.trans _ (block_inner_starE (label := some l) hX)
+        (.step _ [] _ [] _ hs (.refl _)))
+  rcases h with h | ⟨lbl, h⟩
+  · exact .inl (stmtRun_to_singletonE E (hfin _ _ h .step_block_done))
+  by_cases hl : lbl = l
+  · subst hl
+    exact .inl (stmtRun_to_singletonE E (hfin _ _ h (.step_block_exit_match rfl)))
+  refine .inr ⟨lbl, .step _ [] _ _ _ .step_stmts_cons ?_⟩
+  simpa using ReflTransTrace.trans _
+    (seq_inner_starE E (ss := [])
+      (hfin _ _ h (.step_block_exit_mismatch (by simpa [eq_comm] using hl))))
+    (.step _ [] _ [] _ .step_seq_exit (.refl _))
+
+end Wrap
 
 /-! ## Type-valued traced completion inversion for the loop rule
 

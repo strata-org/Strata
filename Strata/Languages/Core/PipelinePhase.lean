@@ -938,6 +938,15 @@ private unsafe def sharedFactoryImpl (F G : @Lambda.Factory CoreLParams) : BaseI
 @[implemented_by sharedFactoryImpl]
 private opaque sharedFactory (_F _G : @Lambda.Factory CoreLParams) : BaseIO Bool := pure false
 
+/-- **Whether the phase after `φ` may trust the record of claimed `$__` prefixes**
+    (`Transform.CoreTransformState.identPrefixesTrusted`), when `φ` ran from state `s` to
+    output `p₁`: `φ` maintains the record (`PipelinePhase.maintainsIdentPrefixes`) and either
+    `s` trusted the record or `p₁`'s record covers its `$__` names
+    (`Program.identPrefixesCovered`). -/
+@[expose] def PipelinePhase.nextIdentPrefixesTrusted (φ : PipelinePhase)
+    (s : Transform.CoreTransformState) (p₁ : Program) : Bool :=
+  φ.maintainsIdentPrefixes && (s.identPrefixesTrusted || p₁.identPrefixesCovered)
+
 /-! ### Sharing the declarations a phase left unchanged
 
 A carrier lifts at the units of its phase's input and builds configurations from them, and a

@@ -15,6 +15,7 @@ public import Strata.Transform.CoreTypeCheck
 import all Strata.Transform.CoreTypeCheckBody
 public import Strata.Transform.TerminationCheckPhase
 import all Strata.Languages.Core.PipelineUnitChain
+import all Strata.DL.Imperative.Procedure
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Transform.TerminationCheck
 import all Strata.Transform.TerminationCheckPhase
@@ -84,7 +85,9 @@ Key theorems:
 * `typeCheckPhase_decls` — the type-checking phase returns the declarations `Core.typeCheck`
   returns;
 * `termCheckPhase_of_post` — what every run of `termCheck` gives holds of what the
-  termination-check phase produces. -/
+  termination-check phase produces;
+* `typeCheckPhase_noCFGBodies` — `typeCheck` keeps a program free of CFG bodies
+  (`ProgramFact.noCFGBodies`). -/
 
 namespace Core
 
@@ -694,6 +697,134 @@ theorem typeCheckPhase_procNamesUnique {options : VerifyOptions}
     (hu : p.ProcNamesUnique) : p'.ProcNamesUnique :=
   procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
     (typeCheckPhase_procNames p)) hu
+
+/-- Renaming the reserved type parameters of a procedure keeps whether its body is a CFG. -/
+private theorem renameReservedTypeArgs_isCfg (avoid : Unit → List String) (proc : Procedure)
+    (annot : Unit → List Lambda.LMonoTy) :
+    (proc.renameReservedTypeArgs avoid annot).body.isCfg = proc.body.isCfg := by
+  unfold Procedure.renameReservedTypeArgs renameReservedWith
+  dsimp only
+  split
+  · rfl
+  · simp only [Procedure.renameTypeArgs, Procedure.mapTys]
+    split <;> (rename_i h; rw [h]) <;> rfl
+
+/-- A procedure the checker proper (`typeCheckCore`) accepts with a body that is not a CFG comes
+    back with a body that is not a CFG. -/
+private theorem typeCheckCore_isCfg {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {tn : Unit → List String}
+    {r : Procedure × Expression.TyEnv}
+    (h : Procedure.typeCheckCore scope progSigs C Env p proc md tn = .ok r)
+    (hb : proc.body.isCfg = false) : r.1.body.isCfg = false := by
+  unfold Procedure.typeCheckCore at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  elim_errs h
+  split at h <;> elim_errs h <;> cases h <;>
+    simp_all [Imperative.Body.isCfg, Imperative.Body.getCfg, Except.isOk, Except.toBool]
+
+/-- A procedure the procedure checker (`Procedure.typeCheckIn`) accepts with a body that is not
+    a CFG comes back with a body that is not a CFG. -/
+private theorem typeCheckIn_isCfg {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} {r : Procedure × Expression.TyEnv}
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok r)
+    (hb : proc.body.isCfg = false) : r.1.body.isCfg = false :=
+  typeCheckCore_isCfg (Procedure.typeCheckIn_core_ok h) ((renameReservedTypeArgs_isCfg ..).trans hb)
+
+/-- The declaration the proposition check returns for `d` (`d` itself when it returns none) is
+    a procedure without a CFG body, or no procedure, when `d` is. -/
+private theorem routeProp_isStructured {d : Decl} {S : Std.HashSet String}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {fr : Strata.FileRange}
+    {r : Option Decl × Expression.TyEnv}
+    (h : d.routePropBeforeRegistration S C Env fr = .ok r) (hd : d.isStructuredOrNonProc) :
+    (r.1.getD d).isStructuredOrNonProc := by
+  unfold Decl.routePropBeforeRegistration Decl.propCheck? at h
+  cases d <;> simp only [bind, Except.bind] at h <;>
+    grind [Decl.isStructuredOrNonProc, Except.mapError]
+
+/-- A successful step of the program checker on `decl`, a procedure without a CFG body or no
+    procedure, continues with such a checked declaration. -/
+private theorem stepThen_isStructured {α : Type} {program : Program}
+    {PS : Thunk (Std.HashSet String)} {S : Std.HashSet String} {C : Expression.TyContext}
+    {Env : Expression.TyEnv} {decl : Decl}
+    {k : Decl → Expression.TyContext → Expression.TyEnv → Std.HashSet String →
+      Except Strata.Message α} {r : α} (hd : decl.isStructuredOrNonProc)
+    (h : Program.typeCheck.stepThen program PS S C Env decl k = .ok r) :
+    ∃ decl' C' Env' S', decl'.isStructuredOrNonProc ∧ k decl' C' Env' S' = .ok r := by
+  unfold Program.typeCheck.stepThen at h
+  simp only [bind, Except.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch, Except.tryCatch]
+    at h
+  repeat' (split at h <;> try (first | cases h | contradiction))
+  all_goals refine ⟨_, _, _, _, ?_, h⟩
+  all_goals clear h
+  all_goals try exact hd
+  all_goals rename_i heq
+  all_goals repeat' (split at heq <;> try (first | (cases heq; done) | contradiction))
+  all_goals try
+    cases heq
+    rename_i heq
+    repeat' (split at heq <;> try (first | (cases heq; done) | contradiction))
+    all_goals cases heq
+  all_goals try exact hd
+  all_goals grind [Decl.isStructuredOrNonProc, typeCheckIn_isCfg, routeProp_isStructured]
+
+/-- A successful run of the program checker's declaration walk over `ds` after the checked
+    declarations `acc`, all procedures without CFG bodies or no procedures, returns such
+    declarations. -/
+private theorem goWith_allStructured {program : Program} {PS : Thunk (Std.HashSet String)} :
+    ∀ (ds acc : List Decl) (S : Std.HashSet String) (C : Expression.TyContext)
+      (Env : Expression.TyEnv) (r : Decls × Expression.TyEnv),
+      Program.typeCheck.goWith program PS S C Env ds acc = .ok r →
+      acc.all Decl.isStructuredOrNonProc → ds.all Decl.isStructuredOrNonProc →
+      r.1.all Decl.isStructuredOrNonProc
+  | [], acc, S, C, Env, r, h, ha, _ => by cases h; simpa using ha
+  | d :: ds, acc, S, C, Env, r, h, ha, hd => by
+    simp only [List.all_cons, Bool.and_eq_true] at hd
+    obtain ⟨d', C', E', S', hn, h⟩ := stepThen_isStructured hd.1 h
+    exact goWith_allStructured ds (d' :: acc) S' C' E' r h (by simp_all) hd.2
+
+/-- A program without CFG bodies that the program checker accepts comes back without CFG
+    bodies. -/
+private theorem programTypeCheckIn_allStructured {S : Std.HashSet String}
+    {C : Expression.TyContext} {Env : Expression.TyEnv} {p : Program}
+    {r : Program × Expression.TyEnv}
+    (h : Program.typeCheckIn S C Env p = .ok r) (hp : p.allStructured) :
+    r.1.allStructured := by
+  unfold Program.typeCheckIn Program.typeCheck.withStart at h
+  obtain ⟨⟨ds, E⟩, hg, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  cases h
+  exact goWith_allStructured _ _ _ _ _ _ hg (by simp) hp
+
+/-- A program without CFG bodies that `Core.typeCheck` accepts comes back without CFG bodies. -/
+private theorem coreTypeCheck_allStructured {options : VerifyOptions} {p p' : Program}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    (h : Core.typeCheck options p factory moreFns = .ok p') (hp : p.allStructured) :
+    p'.allStructured := by
+  unfold Core.typeCheck at h
+  simp only [bind, Except.bind] at h
+  repeat' (split at h <;> try (first | (cases h; done) | contradiction))
+  all_goals
+    simp only [dbgTrace, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact programTypeCheckIn_allStructured ‹_› hp
+
+/-- **The type-checking phase keeps the absence of CFG bodies**: a run of it from a program
+    without CFG bodies (`ProgramFact.noCFGBodies`) ends in one. -/
+theorem typeCheckPhase_noCFGBodies {options : VerifyOptions}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    {s s' : Transform.CoreTransformState} {p p' : Program}
+    (h : (typeCheckPipelinePhase options factory moreFns).Runs s p s' p')
+    (hn : ProgramFact.noCFGBodies.holds p) : ProgramFact.noCFGBodies.holds p' := by
+  obtain ⟨_, h⟩ := h
+  simp only [typeCheckPipelinePhase, modelPreservingPipelinePhase] at h
+  split at h
+  · simp only [ProgramFact.holds] at hn ⊢
+    cases h
+    simp only [Program.withCollectedIdentPrefixes, Program.addIdentPrefixes_decls,
+      Program.allStructured] at hn ⊢
+    exact coreTypeCheck_allStructured ‹_› hn
+  · cases h
 
 /-- A successful run of the ascription-erasing phase keeps the procedure name at every position
     of the declarations: it rewrites expressions only. -/

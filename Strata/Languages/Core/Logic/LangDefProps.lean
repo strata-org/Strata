@@ -43,7 +43,9 @@ state its rules directly over `EventLang.core` / `EventLang.coreBlock`.
 
 The file also shows that a run of `EventLang.coreBlock` from a configuration without calls
 (`CallFree`) is a run over `EvalE` and back (`star_evalE`, `star_core`), which never looks up a
-procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it.
+procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it. Wrapping a statement list in a
+block keeps the block condition (`blockInitEnvWF_wrap`) and the absence of calls
+(`callFree_wrap`).
 
 Renaming the operators of a statement list or of a CFG keeps its entry condition, at parameters
 that declare the names the operators are renamed to (`blockInitEnvWF_renameOpNodes`,
@@ -686,6 +688,20 @@ theorem CFGInitEnvWF.restrictTo {params : InitEnvWFParams} {cfg : Core.DetCFG}
 
 /-! ## Call-free Core runs are runs over `EvalE` -/
 
+/-- The block condition on a statement list gives the one on the list wrapped in a block. -/
+theorem blockInitEnvWF_wrap {params : InitEnvWFParams} {ss : Statements} {l : String}
+    {md : Imperative.MetaData Expression} {ρ : Imperative.Env Expression}
+    (h : BlockInitEnvWF params ss ρ) : BlockInitEnvWF params [.block l ss md] ρ := by
+  refine BlockInitEnvWF.of_defUseOk h.toWellFormedSemanticEval h.storeWellDefined ?_ ?_
+    h.reservedFreshCore ?_ ?_ h.factoryDeclared h.runtimeFactoryDeclared ?_ ?_ ?_
+  · simpa [Block.definedVars, Stmt.definedVars] using h.defsUndefined
+  · simpa [Block.definedVars, Stmt.definedVars] using h.definedVarsNotReservedCore
+  · simpa [Block.labels, Stmt.labels] using h.exitsNotReserved
+  · simpa [Block.defUseWellFormed, Stmt.defUseWellFormed] using h.defUseOk
+  · simpa [Block.InitTypesInhabited, Block.initTypes, Stmt.initTypes] using h.initTypesInhabited
+  · simpa [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated] using h.fvarTypesOk
+  · simpa [Block.measures, Stmt.measures] using h.measuresTyped
+
 section CallFree
 
 open Imperative.BigStep
@@ -744,6 +760,13 @@ theorem star_core (π : String → Option Procedure) {c c' : Config Expression C
   | step_seq_inner _ ih => exact .step_seq_inner ih
   | step_block_body _ ih => exact .step_block_body ih
   | _ => constructor <;> assumption
+
+/-- A statement list without calls, wrapped in a block, still has no call. -/
+theorem callFree_wrap {ss : Statements} {l : String} {md : Imperative.MetaData Expression}
+    {ρ : Imperative.Env Expression} (h : Statements.noCalls ss = Bool.true) :
+    CallFree (.stmts [.block l ss md] ρ) := by
+  simpa [CallFree, Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts,
+    Statement.isNotCall] using h
 
 end CallFree
 

@@ -107,6 +107,12 @@ import Strata.Languages.Core.Analysis.ProcedureCorrectnessHoareConnection
 import Strata.Languages.Core.Analysis.DeductiveVerification
 import Strata.Languages.Core.Analysis.DeductiveVerificationProps
 import Strata.Languages.Core.Analysis.FragmentFactory
+import Strata.Languages.Core.Analysis.WPPipelineSoundness
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.StandardModelExists
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.Denote.LConstDataProps

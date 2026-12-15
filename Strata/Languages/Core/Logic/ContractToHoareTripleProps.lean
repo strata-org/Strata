@@ -52,6 +52,10 @@ procedure's contract decidable. The definitions being established live in
 - `Procedure.contractTriple_nil` and
   `Procedure.contractTriple_nil_of_ensuresAmongRequires` — an empty body meets a
   contract whose non-`free` `ensures` clauses are all among its `requires`.
+- `Procedure.contractTripleOverWhen_mono` — the contract from more entry environments gives
+  the contract from fewer.
+- `Procedure.contractTripleOver_coreFactory` — over a base factory, the contract from every
+  entry environment gives `Procedure.contractTriple` over that base.
 - `Procedure.contractTriple_singleton_cmd` — a one-command body, reduced to a single
   obligation about that command's `EvalCommandE` step.
 - `Procedure.contractTripleTotal_of_core_typed` — supplies the procedure and body of a
@@ -813,6 +817,55 @@ theorem Procedure.entryScopeAsPredicate.of_isSome {proc : Procedure}
     (hρ : ∀ x, (ρ'.store x).isSome = Bool.true →
       (ρ.store x).isSome = Bool.true ∨ x ∈ proc.entryScope) :
     Procedure.entryScopeAsPredicate proc ρ' := fun x hx => (hρ x hx).elim (h x) id
+
+/-- **A contract from more entry environments gives the contract from fewer**: the contract
+    from the environments `E` admits gives it from those `E'` admits, when `E'` admits only
+    environments `E` admits. -/
+theorem Procedure.contractTripleOverWhen_mono {E E' : Imperative.Env Expression → Prop}
+    (hE : ∀ ρ, E' ρ → E ρ) (base : Lambda.Factory CoreLParams) (p : Program)
+    (params : InitEnvWFParams) (procName : String)
+    (h : Procedure.contractTripleOverWhen E base p params procName) :
+    Procedure.contractTripleOverWhen E' base p params procName := by
+  obtain ⟨q, hq, h⟩ := h
+  refine ⟨q, hq, fun tys proc hi => ⟨(h tys proc hi).1, ?_⟩⟩
+  have hb := (h tys proc hi).2
+  revert hb
+  cases proc.body with
+  | structured bss o =>
+    exact fun hb => consequence _ params hb (fun ρ h => ⟨h.1, h.2.1, hE ρ h.2.2⟩) (fun _ h => h)
+  | cfg cfg o =>
+    exact fun hb ρE ρ₀ hpre hinit =>
+      hb ρE ρ₀ ⟨⟨hpre.1.1, hpre.1.2.1, hE ρ₀ hpre.1.2.2⟩, hpre.2⟩ hinit
+  | abstract => exact fun _ => trivial
+
+/-- **A contract's entry condition is the one `Procedure.contractTripleOverWhen` reads, with the
+    entry scope**: `Procedure.contractPre` is `Procedure.contractPreUnscoped` together with
+    `Procedure.entryScopeAsPredicate`. -/
+theorem Procedure.contractPre_iff_unscoped (factory : Lambda.Factory CoreLParams)
+    (proc : Procedure) (ρ : Imperative.Env Expression) :
+    Procedure.contractPre factory proc ρ ↔
+      Procedure.contractPreUnscoped factory proc ρ ∧ Procedure.entryScopeAsPredicate proc ρ :=
+  ⟨fun ⟨a, b, c, d, e, f⟩ => ⟨⟨a, b, c, d, e⟩, f⟩, fun ⟨⟨a, b, c, d, e⟩, f⟩ => ⟨a, b, c, d, e, f⟩⟩
+
+/-- **Over a base factory, the contract from every entry environment gives
+    `Procedure.contractTriple` over that base**, whose entries meet `Procedure.contractPre`, that
+    is `Procedure.contractPreUnscoped` and the entry scope (`Procedure.contractPre_iff_unscoped`). -/
+theorem Procedure.contractTripleOver_coreFactory {base : Lambda.Factory CoreLParams} (p : Program)
+    (params : InitEnvWFParams) (procName : String)
+    (h : Procedure.contractTripleOver base p params procName) :
+    Procedure.contractTriple p params procName base := by
+  obtain ⟨q, hq, h⟩ := h
+  refine ⟨q, hq, fun tys proc hi => ⟨(h tys proc hi).1, ?_⟩⟩
+  have hb := (h tys proc hi).2
+  revert hb
+  cases proc.body with
+  | structured bss o =>
+    exact fun hb => consequence _ params hb
+      (fun ρ h => ⟨((contractPre_iff_unscoped _ _ _).1 h.1).1, h.2, trivial⟩) (fun _ h => h)
+  | cfg cfg o =>
+    exact fun hb ρE ρ₀ hpre hinit =>
+      hb ρE ρ₀ ⟨⟨((contractPre_iff_unscoped _ _ _).1 hpre.1.1).1, hpre.1.2, trivial⟩, hpre.2⟩ hinit
+  | abstract => exact fun _ => trivial
 
 end Hoare
 

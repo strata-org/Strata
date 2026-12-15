@@ -28,6 +28,8 @@ Key results:
   structured procedure of `p` named `n`;
 * `generatedByMark_keepsIds` — the origin map of a phase that marks the checks it
   generates keeps ids;
+* `backLinksOf_eq_nextIdentPrefixesTrusted` — `backLinksOf` sets the trust flag after each
+  phase to `PipelinePhase.nextIdentPrefixesTrusted`.
 * `Program.shareWith_eq` — passing on the declarations a phase left unchanged
   (`Program.shareWith`) gives the phase's output.
 
@@ -132,6 +134,28 @@ theorem Program.shareWith_eq (prev next : Program) : prev.shareWith next = next 
     intro o b
     cases o <;> simp [Decl.shareWith_eq]
   simp [Program.shareWith, Program.shareWith.go, h]
+
+/-- **`backLinksOf` sets the trust flag after each phase to
+    `PipelinePhase.nextIdentPrefixesTrusted`**. -/
+theorem backLinksOf_eq_nextIdentPrefixesTrusted (p : Program) (phases : List PipelinePhase)
+    (initState : Transform.CoreTransformState) :
+    backLinksOf p phases initState =
+      (fun (q, _, links) => (q, links.toList)) <$>
+        phases.foldlM (init := (p,
+            { initState with currentProgram := .some p, identPrefixesTrusted := false },
+            (#[] : Array (StmtLift.RuntimeBackLink × CFGCarriers))))
+          fun (current, state, links) pp =>
+            match Transform.runWith current (fun prog => do
+                let (_, next) ← pp.transform prog
+                return next) state with
+            | (.ok next, newState) =>
+              .ok (next, { newState with
+                  identPrefixesTrusted := pp.nextIdentPrefixesTrusted state next },
+                links.push ((pp.buildBackLink current next).withPrograms current next,
+                  pp.cfgCarriers current next))
+            | (.error e, _) => .error e := by
+  simp only [backLinksOf, PipelinePhase.nextIdentPrefixesTrusted, Program.shareWith_eq]
+  rfl
 
 end -- public section
 

@@ -429,8 +429,8 @@ private def mkTermCheckLemmas
           match tf.getBlock? callerDtName with
           | some block => block.map (·.name)
           | none => [callerDtName]
-        let relevantAxioms := adtRankAxioms.filter fun (name, _) =>
-          relevantDtNames.any (fun dtName => name.startsWith (rankName dtName))
+        let relevantAxioms := adtRankAxioms.filter fun (dtName, _) =>
+          relevantDtNames.contains dtName
         let tySubst := mkTySubst tf callerAdtTy
         relevantAxioms.map fun (_, e) => e.applyTypeSubst tySubst
       | none => []
@@ -449,6 +449,7 @@ private def mkTermCheckLemmas
 /-- Result of generating adtRank declarations for a mutual datatype block. -/
 private structure AdtRankDecls where
   namedDecls : List (String × Decl)
+  /-- Each axiom with the name of the datatype whose rank it constrains. -/
   axioms : List (String × Expression.Expr)
 
 /-- Generate adtRank function declarations and axiom expressions for all
@@ -466,8 +467,7 @@ private def mkAdtRankDecls
         (dt.name, Decl.func (mkAdtRankFunc (T := CoreLParams) dt rankName).toFunc md)
       axioms := block.flatMap fun dt =>
         let axioms := mkAdtRankAxioms (T := CoreLParams) dt block coreLoc rankName
-        axioms.mapIdx fun i ax =>
-          (s!"{rankName dt.name}_{i}", ax) }
+        axioms.map fun ax => (dt.name, ax) }
 
 /-- The metadata `md` located at `loc` instead, when `loc` is a parsed source location. -/
 private def atLoc (md : Imperative.MetaData Expression) : Option ExpressionMetadata →

@@ -155,10 +155,10 @@ theorem overapproximatesTraces_coreProgram (π : String → Option Procedure)
     procedure), which `genAvoiding` gives.
 
     TODO: this theorem does not yet compose with the wp pipeline. Its obligation reads contracts
-    over `runtimeFactoryOf s.factory` in standard models (`StdModel`), while this theorem
+    over `runtimeFactoryOf s.factory` in standard models (`StandardModel`), while this theorem
     requires the contract of the output in every model. The variant that composes has
-    `StdModel` on both sides (`Interp.substOpaque` keeps `StdModel`) and freshness in place of
-    `FactoryHasNoOpaquePrefix`. -/
+    `StandardModel` on both sides (`Interp.substOpaque` keeps `StandardModel`) and freshness in
+    place of `FactoryHasNoOpaquePrefix`. -/
 theorem genOpaqueTypeParamsPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
     Core.Specification.PhasePreservesContractTripleWhen
       (fun C p f => ∃ (proc : Procedure) (ss : Statements) (opq : Bool),

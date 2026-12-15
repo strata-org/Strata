@@ -50,12 +50,15 @@ Key results:
 - `DetCFG.mapCmdsGuards_targets` — mapping a control-flow graph's commands and guards keeps
   each block's label and branch targets; `DetCFG.lookup_mapCmdsGuards` — its block at a label is
   the map of the original's.
+- `Procedure.calledProcedureNames_eraseAnnots` — erasing a procedure's annotations keeps the
+  procedures it calls.
 - `DetCFG.mapCmdsGuards_calledProcedureNames` — mapping its commands by a map that keeps each
   command's callees keeps the procedures the graph calls.
 - `DetCFG.mapCmdsGuards_eq_of_blocksRel` — control-flow graphs with related blocks agree after
   mapping their commands, guards and block metadata expressions by functions that identify
   related ones.
 - `Procedure.oldAliases_mem` — every alias `(old x, x)` has `x` among the parameters.
+- `instantiateTypes_noCalls` — instantiating a call-free procedure keeps it call-free.
 - `Procedure.instantiateTypes_of_typeArgs_nil` — a monomorphic procedure's only instance is
   itself, at `[]`, and `Procedure.instantiateTypes_of_typeArgs_singleton` (with
   `_singleton_inv`) gives the instances of a procedure with one type parameter, and
@@ -317,6 +320,15 @@ theorem DetCFG.lookup_mapCmdsGuards_isSome {g : DetCFG} {fc : Command → Comman
     (hb : g.blocks.lookup t = some b) :
     ∃ b', (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = some b' :=
   ⟨_, by rw [DetCFG.lookup_mapCmdsGuards, hb]; rfl⟩
+
+/-- Erasing a procedure's annotations keeps the procedures it calls. -/
+theorem Procedure.calledProcedureNames_eraseAnnots (q : Procedure) :
+    q.eraseAnnots.calledProcedureNames = q.calledProcedureNames := by
+  rcases q with ⟨h, sp, b⟩
+  cases b <;> simp only [Procedure.eraseAnnots, Procedure.calledProcedureNames,
+    Procedure.Body.calledProcedureNames, DetCFG.eraseAnnots]
+  · exact Statements.calledProcedureNames_eraseAnnots _
+  · exact DetCFG.mapCmdsGuards_calledProcedureNames _ _ _ Command.calledProcedureNames_eraseAnnots
 
 /-- A procedure's callees are exactly the callees of its body. -/
 @[simp] theorem Procedure.calledProcedureNames_eq_body (p : Procedure) :
@@ -1537,6 +1549,26 @@ theorem Procedure.instantiateTypes_abstract_formalTypes {proc : Procedure} {S : 
         ne_eq, not_true_eq_false, hmono, Bool.not_true, Bool.false_eq_true, hms, Option.map_some]
     · simp only [Procedure.mapTys, ListMap.values_map_snd]
       constructor <;> refine List.map_congr_left fun t ht => ?_ <;> exact hsub t (by simp [ht])
+
+/-- An instance of a procedure whose structured body is call-free has a call-free body. -/
+theorem instantiateTypes_noCalls {q qi : Procedure} {tys : List Expression.Ty}
+    (hq : ∀ ss opq, q.body = .structured ss opq → Statements.noCalls ss = Bool.true)
+    (hi : q.instantiateTypes tys = some qi) {ss : Statements} {opq : Bool}
+    (hb : qi.body = .structured ss opq) : Statements.noCalls ss = Bool.true := by
+  unfold Procedure.instantiateTypes at hi
+  split at hi
+  · split at hi <;> cases hi
+    exact hq _ _ hb
+  split at hi
+  · cases hi
+  split at hi
+  · cases hi
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 hi
+  revert hb
+  simp only [Procedure.mapTys]
+  split <;> intro hb <;> cases hb
+  rename_i ss₀ _ hb₀
+  simpa [noCalls_mapStmtsTys] using hq _ _ hb₀
 
 end Core
 
