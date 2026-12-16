@@ -29,7 +29,8 @@ merged (`always`), and the lift's outcome: at a CFG or at a statement unit, and 
   of the loop's invariant, not of the callee's body or of the loop: the rerun passes the check,
   so the failure is not confirmed.
 * `mixed`: a structured and a CFG procedure, each with a failing assertion: each is confirmed,
-  the structured one by the statement lift.
+  the structured one by the statement lift. `srcMarked`: the same with checks whose text
+  writes `@[symExecOnlyCheck]`.
 * `withCover`: a reachable cover of a CFG body.
 * `cfgPoly`: a failing assertion through a call of the generic `idf`. Below monomorphization the
   factory holds only `idf`'s instance, so the rerun at a phase's input extends it by the
@@ -242,6 +243,32 @@ Core.MergeMode.always cpos: ❌ fail; CFG, Fail true
 -/
 #guard_msgs in
 #eval report mixed
+
+-- `mixed` with checks whose text writes the mark (`@[symExecOnlyCheck]`): each is still the
+-- only check with its label and metadata, and its failure is confirmed.
+private def srcMarked :=
+#strata
+program Core;
+procedure S(x : int, out r : int)
+{
+  r := int.sub(x, 1);
+  @[symExecOnlyCheck] assert [spos]: int.gt(r, 0);
+};
+procedure C(x : int, out r : int)
+cfg entry {
+  entry: { r := int.add(x, 1); goto done; }
+  done: { @[symExecOnlyCheck] assert [cpos]: int.gt(r, 0); return; }
+};
+#end
+
+/--
+info: Core.MergeMode.never spos: ❌ fail; statement, Fail true
+Core.MergeMode.never cpos: ❌ fail; CFG, Fail true
+Core.MergeMode.always spos: ❌ fail; statement, Fail true
+Core.MergeMode.always cpos: ❌ fail; CFG, Fail true
+-/
+#guard_msgs in
+#eval report srcMarked
 
 /--
 info: Core.MergeMode.never big: ✅ pass (fail on 1 path, pass on 1 path); CFG, Fail true
@@ -531,6 +558,8 @@ Core.MergeMode.always Q: ❌ fail (fail on 1 path, pass on 1 path); CFG, Fail tr
   that fails after an iteration, and a failing precondition of a call inside a loop;
 * `cfgHavoc`: the value of a `havoc` in a CFG body comes from the solver's model, and the
   assertion on it fails;
+* `secondCfgHavoc`: the same in a CFG procedure after a structured one, whose obligation
+  procedure declares its own symbols;
 * `cfgCover`: a cover after a call whose contract is weaker than its body: the solver reaches
   it through the contract, the rerun with the callee's body does not, so the cover is not
   confirmed. -/
@@ -773,6 +802,31 @@ Core.MergeMode.always nn: ❌ fail; CFG, Fail true
 -/
 #guard_msgs in
 #eval report cfgHavoc
+
+/-- A CFG procedure after a structured one, failing at a check reading a havocked local: the
+    model of the failure is read at the head of the second procedure's obligation procedure,
+    whose leading declarations take their values from the oracle (`Core.symExecHeadEnv`). -/
+private def secondCfgHavoc :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+  assert [p]: int.gt(r, x);
+};
+procedure Q(y : int, out r : int)
+cfg entry {
+  entry: { var b : int; havoc b; r := int.add(b, y); assert [q]: int.gt(r, 100); return; }
+};
+#end
+
+/--
+info: Core.MergeMode.never p: ✅ pass; statement, Fail false
+Core.MergeMode.never q: ❌ fail; CFG, Fail true
+Core.MergeMode.always p: ✅ pass; statement, Fail false
+Core.MergeMode.always q: ❌ fail; CFG, Fail true
+-/
+#guard_msgs in
+#eval report secondCfgHavoc
 
 private def cfgCover :=
 #strata

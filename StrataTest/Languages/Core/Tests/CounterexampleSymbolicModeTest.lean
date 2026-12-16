@@ -812,7 +812,7 @@ private def withLemmaMd (md : Imperative.MetaData _root_.Core.Expression) (p : _
     | d => d }
 
 /-- Metadata holding an entry that names a variable's model key (`PassiveVCGen.varAtPrefix`),
-    which the explorer's input id drops (`symExecInputMd`). -/
+    which the explorer's key for comparing checks drops (`symExecCheckKey`). -/
 private def varAtMd : Imperative.MetaData _root_.Core.Expression :=
   Imperative.MetaData.pushElem #[] (.label s!"{Imperative.PassiveVCGen.varAtPrefix}zz") (.msg "zz")
 

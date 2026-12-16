@@ -14,8 +14,8 @@ public meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 Translating and type-checking a test program as the verifier does before VC generation
 (`progOf`, `procOf`), running a procedure with the test budgets (`run`), printing obligations
-(`oblLines`, `printObls`), replaying a model (`modelOf`, `replayObl`, `replayAt`), and verifying
-a program (`verifyLines`, which drops an error's source range with `withoutRange`).
+(`oblLines`, `printObls`), replaying a model (`modelOf`, `replayTarget`, `replayObl`, `replayAt`),
+and verifying a program (`verifyLines`, which drops an error's source range with `withoutRange`).
 -/
 
 meta section
@@ -70,6 +70,19 @@ def replayInterrupt (target : AssertId Expression) (fuel : Nat) :
     else enforceInterrupt target fuel ev
   | _ => enforceInterrupt target fuel ev
 
+/-- The id of the check obligation `o` of run `r` stands for, among the checks of the statements
+    or the CFG the run executed: the one check with `o`'s label and metadata up to the
+    message-only fields (`ObligationIds.uniqueUpTo`, `AssertId.eraseMessageOnly`), and otherwise
+    `o`'s own id. The verifier marks an obligation as the only one of its check
+    (`markOnlyObls`) but not the statements the run executed, and only when no other check of
+    the program has the same id up to those fields, so the id is the statement's either
+    way. -/
+def replayTarget (r : Result) (o : Obl) : AssertId Expression :=
+  let ids := match r.graph with
+    | none => ObligationIds.stmtsObls r.stmts
+    | some g => ObligationIds.cfgObls g
+  (ObligationIds.uniqueUpTo (·.eraseMessageOnly) ids ⟨o.label, o.md⟩).getD ⟨o.label, o.md⟩
+
 /-- Replay a model of obligation `o` of run `r` (of a procedure, under the run-time factory
     `F`), through the statements or the CFG the run executed, from the start the model gives
     (`CompletedModel.seedW` of the model completed by `o`'s definitions, `completedModelW`, from
@@ -81,8 +94,8 @@ def replayInterrupt (target : AssertId Expression) (fuel : Nat) :
       the check's condition does not evaluate: `replayInterrupt`).
 
     `none` if a formal's symbol has neither a model value nor a default, or a merge guard on the
-    path does not evaluate to a Boolean under the model. The check is identified by its label
-    and metadata. -/
+    path does not evaluate to a Boolean under the model. The check is identified exactly, by the
+    id of the statement it stands for (`replayTarget`). -/
 def replayObl (F : Lambda.Factory CoreLParams) (r : Result) (o : Obl)
     (model : CoreIdent → Option Expression.Expr) (fuel : Nat := 10000) :
     Option (CEValidationVerdict StopReason) := do
@@ -92,7 +105,7 @@ def replayObl (F : Lambda.Factory CoreLParams) (r : Result) (o : Obl)
   let oracle ← oracle?
   let σ : RStore Expression := fun y => (vals.find? (·.1 == y)).map (·.2)
   let env : IEnv Expression := { store := .ofStore σ, factory := F }
-  let target : AssertId Expression := { label := o.label, md := o.md }
+  let target := replayTarget r o
   let config : ReplayCfg Expression :=
     { oracleConfig := .strict, interruptOn := replayInterrupt target fuel }
   let run : ReplayM Expression (IConfig Expression Command) := match r.graph with

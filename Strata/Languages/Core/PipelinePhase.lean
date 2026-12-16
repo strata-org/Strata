@@ -355,22 +355,29 @@ structure CFGCross where
   rerun : (String → Option Procedure) → DetCFG → CFGSourceReplay.CFGTarget → IEnv Expression →
     Nat → Procedure × Bool × List Expression.Expr →
     Imperative.CFGLift.BackLinkOutcome Expression Command × Option String
+  /-- The environment the solver's model is read in at the head of a statement outcome: by
+      default the head's own. A phase whose output's procedures start by declaring names whose
+      values the head's oracle gives binds them there (`Core.symExecHeadEnv`). It keeps the
+      head's factory (`headEnv_factory`). -/
+  headEnv : CexA Expression Command → IEnv Expression := fun h => h.cfg.getEnv
+  /-- `headEnv` keeps the factory of the head. -/
+  headEnv_factory : ∀ h, (headEnv h).factory = h.cfg.getEnv.factory := by intros; rfl
   /-- The link's lift is the rerun of the run at the head of the outcome it is given, and
       empty when there is no such run. -/
   lift_eq : ∀ isCover tC n π g (o : BackLinkOutcome Expression Command),
     ((link isCover).build tC n π).lift g o =
-      match (o.chain.head?.map (·.cfg.getEnv)).bind fun env =>
+      match (o.chain.head?.map headEnv).bind fun env =>
           (modelRun isCover tC env).map (env, ·) with
       | some (env, .ok r, w) => (rerun π g tC env w r).1
       | _ => .empty
 
 /-- The run the cross carrier `x` reruns for a check of the kind `isCover` at the CFG target
     `tC`, read off the head of the statement outcome `o`, with the environment it was read
-    in (`CFGCross.modelRun`). -/
+    in (`CFGCross.modelRun`, `CFGCross.headEnv`). -/
 def CFGCross.runAt (x : CFGCross) (isCover : Bool) (tC : CFGSourceReplay.CFGTarget)
     (o : BackLinkOutcome Expression Command) :
     Option (IEnv Expression × Except String (Procedure × Bool × List Expression.Expr) × Nat) :=
-  (o.chain.head?.map (·.cfg.getEnv)).bind fun env => (x.modelRun isCover tC env).map (env, ·)
+  (o.chain.head?.map x.headEnv).bind fun env => (x.modelRun isCover tC env).map (env, ·)
 
 /-- The rerun (`CFGCross.rerun`) at the CFG `g` for the target `tC` of the run the model gives
     (`CFGCross.runAt`); `none` when the model gives none. -/

@@ -10,11 +10,12 @@ public import Strata.Languages.Core.Statement
 
 /-! # The obligations of a statement list and of a program
 
-The `assert`/`cover` ids (label and metadata) of a statement list, at any depth, and of a
-program's structured procedure bodies, in program order.  The back-links of the phases that
-keep labels find the statement an obligation id stands for among them (`sameId`).
+The `assert`/`cover` ids (label and metadata) of a statement list, at any depth, of a CFG's
+blocks, and of a program's structured procedure bodies, in program order.  The back-links of the
+phases that keep labels find the statement an obligation id stands for among them (`sameId`),
+exactly or up to a key (`uniqueUpTo`).
 
-Key definitions: `stmtsObls`, `programObls`, `sameId`. -/
+Key definitions: `stmtsObls`, `cfgObls`, `programObls`, `sameId`, `uniqueUpTo`. -/
 
 namespace Core
 namespace ObligationIds
@@ -40,6 +41,21 @@ mutual
   | .loop _ _ _ body _ => stmtsObls body
   | _ => []
 end
+
+/-- The `assert`/`cover` ids of the blocks of `g`, in block order. -/
+@[expose] def cfgObls (g : DetCFG) : List (AssertId Expression) :=
+  g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
+    | .cmd (.assert l _ md) | .cmd (.cover l _ md) => some { label := l, md := md }
+    | _ => none
+
+/-- **The id of `ids` that `a` stands for, up to `key`**: the one id of `ids` whose image under
+    `key` is that of `a` (`sameId`), and `none` when no id or more than one has it. -/
+@[expose] def uniqueUpTo (key : AssertId Expression → AssertId Expression)
+    (ids : List (AssertId Expression)) (a : AssertId Expression) : Option (AssertId Expression) :=
+  let k := key a
+  match ids.filter (fun i => sameId k (key i)) with
+  | [w] => some w
+  | _ => none
 
 /-- The `assert`/`cover` ids of a program's structured procedure bodies, in order. -/
 @[expose] def programObls (p : Program) : List (AssertId Expression) :=

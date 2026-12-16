@@ -1660,6 +1660,54 @@ theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a
     · exact hR _
     · exact (List.pairwise_cons.1 hp).1 a ha
 
+/-- Two lists, each a part without `c`, then `c`, then anything, have equal parts. -/
+theorem eq_of_append_cons_eq_of_not_mem {α : Type _} {c : α} :
+    ∀ {l₁ l₂ r₁ r₂ : List α}, c ∉ l₁ → c ∉ l₂ → l₁ ++ c :: r₁ = l₂ ++ c :: r₂ → l₁ = l₂
+  | [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, h₂, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₂
+  | _ :: _, [], _, _, h₁, _, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₁
+  | _ :: _, _ :: _, _, _, h₁, h₂, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    rw [eq_of_append_cons_eq_of_not_mem (fun hm => h₁ (List.mem_cons_of_mem _ hm))
+      (fun hm => h₂ (List.mem_cons_of_mem _ hm)) h]
+
+/-- Two items of a list with a duplicate-free `filterMap` that `f` maps to one value are
+    equal. -/
+theorem eq_of_mem_of_filterMap_eq_some {α β : Type _} {f : α → Option β} :
+    ∀ {l : List α} {a a' : α} {x : β}, (l.filterMap f).Nodup → a ∈ l → a' ∈ l →
+      f a = some x → f a' = some x → a = a'
+  | [], _, _, _, _, ha, _, _, _ => nomatch ha
+  | b :: l, a, a', x, hnd, ha, ha', hx, hx' => by
+    cases hb : f b with
+    | none =>
+      rw [List.filterMap_cons_none hb] at hnd
+      have hne : ∀ {c}, c = b → f c = some x → False := fun hc hcx => by
+        rw [hc, hb] at hcx; cases hcx
+      rcases List.mem_cons.1 ha with ha | ha
+      · exact (hne ha hx).elim
+      rcases List.mem_cons.1 ha' with ha' | ha'
+      · exact (hne ha' hx').elim
+      exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
+    | some y =>
+      rw [List.filterMap_cons_some hb] at hnd
+      obtain ⟨hy, hnd⟩ := List.nodup_cons.1 hnd
+      have hxy : ∀ {c}, c = b → f c = some x → x = y := fun hc hcx => by
+        rw [hc, hb] at hcx; exact (Option.some.inj hcx).symm
+      have hnot : ∀ {c}, c ∈ l → f c = some x → x = y → False := fun hc hcx h => by
+        apply hy; rw [← h]; exact List.mem_filterMap.2 ⟨_, hc, hcx⟩
+      rcases List.mem_cons.1 ha with ha | ha <;> rcases List.mem_cons.1 ha' with ha' | ha'
+      · rw [ha, ha']
+      · exact (hnot ha' hx' (hxy ha hx)).elim
+      · exact (hnot ha hx (hxy ha' hx')).elim
+      · exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by

@@ -27,8 +27,8 @@ explorer's runs (`Runs`):
   a merge guard or a choice does not evaluate;
 * the decision: the seed's run of the holder's CFG, decided at the check (`decideModel`).
 
-Checks are named by their id at the explorer's input: the label, and the metadata as
-`Core.symExecInputMd` reads it off the explorer's output.
+Checks are named by their id at the explorer's input, as `Core.symExecInputId` recovers it
+from the explorer's output.
 
 The cross back-link at symbolic execution (`crossLink`) lifts a statement outcome at the
 explorer's output to a CFG outcome at the holder's bracketed CFG: it reads the run the model at
@@ -185,9 +185,12 @@ def decideModel [LiftWorkBudget] (π : String → Option Procedure) (F : Lambda.
   | some (g, target) =>
     @CFGSourceReplay.decideAtW ⟨w⟩ π F g target oracle CFGSourceReplay.cfgRerunFuel
 
-/-- The environment of the head of a statement outcome, where the solver's model is. -/
-def headEnv? (o : BackLinkOutcome Expression Command) : Option (IEnv Expression) :=
-  o.chain.head?.map (·.cfg.getEnv)
+/-- The environment of the head of a statement outcome, where the solver's model is, as
+    `headEnv` reads it off the head (by default, the head's own environment). -/
+def headEnv? (o : BackLinkOutcome Expression Command)
+    (headEnv : CexA Expression Command → IEnv Expression := fun h => h.cfg.getEnv) :
+    Option (IEnv Expression) :=
+  o.chain.head?.map headEnv
 
 /-! ## The cross back-link -/
 
@@ -272,15 +275,17 @@ def holderOf? (inputId : AssertId Expression → AssertId Expression) (hs : Hold
     (`CFGSourceReplay.prepare`; the empty CFG when there is none), for the check as a CFG
     target (`crossTarget`). The link reads the run the model at the head of the outcome
     (`headEnv?`) gives for a check of its kind (`crossModelRun`), and reruns it at the CFG it is
-    given (`crossRerun`). -/
+    given (`crossRerun`). The model's environment at the head is the one `headEnv` reads off
+    it (`headEnv?`). -/
 def crossLink [LiftWorkBudget] (name : String) (inputId : AssertId Expression → AssertId Expression)
-    (holders : Thunk Holders) (runs : Thunk Runs) (isCover : Bool) :
+    (holders : Thunk Holders) (runs : Thunk Runs)
+    (headEnv : CexA Expression Command → IEnv Expression) (isCover : Bool) :
     CexLift.RuntimeCrossLink (String → Option Procedure) DetCFG CFGCex CFGTarget
       (CexA Expression Command) Target where
   build tC _ π :=
     { name
       lift := fun g o =>
-        match (headEnv? o).bind fun env =>
+        match (headEnv? o headEnv).bind fun env =>
             (crossModelRun holders runs isCover tC env).map (env, ·) with
         | some (env, .ok r, w) => (crossRerun π g tC env w r).1
         | _ => .empty }

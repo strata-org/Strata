@@ -372,3 +372,43 @@ theorem foldrM_check_ok {α ε : Type _} (f : α → Except ε Unit) :
     rcases List.mem_cons.mp ha with rfl | ha'
     · rw [hb]
     · exact ih hv a ha'
+
+namespace Except
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by a sublist of `g` of
+    the item they process extends it by a sublist of `g` of the items, in order. -/
+theorem foldlM_ok_sublist {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {g : D → List B} :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out →
+      (∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ List.Sublist X (g d)) →
+      ∃ X, blk out = blk acc ++ X ∧ List.Sublist X (ds.flatMap g)
+  | [], acc, out, h, _ => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    exact ⟨[], by simp, List.nil_sublist _⟩
+  | d :: ds, acc, out, h, hstep => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    obtain ⟨X, hX, hXg⟩ := hstep _ _ _ ha
+    obtain ⟨Y, hY, hYg⟩ := foldlM_ok_sublist h hstep
+    exact ⟨X ++ Y, by rw [hY, hX, List.append_assoc],
+      by rw [List.flatMap_cons]; exact hXg.append hYg⟩
+
+/-- An invariant `I n` of the state before the item numbered `n` of a successful fold over
+    `l.zipIdx n`, kept by each step, holds after the last item. -/
+theorem foldlM_zipIdx_inv {σ α ε : Type} {F : σ → α × Nat → Except ε σ}
+    (I : Nat → σ → Prop) :
+    ∀ {l : List α} {n : Nat} {s r : σ}, (l.zipIdx n).foldlM F s = .ok r → I n s →
+      (∀ n s a s', I n s → F s (a, n) = .ok s' → I (n + 1) s') → I (n + l.length) r
+  | [], n, s, r, h, hs, _ => by
+    rw [List.zipIdx_nil, List.foldlM_nil] at h
+    obtain rfl : s = r := Except.ok.inj h
+    exact hs
+  | a :: l, n, s, r, h, hs, hstep => by
+    rw [List.zipIdx_cons, List.foldlM_cons] at h
+    obtain ⟨s', hs', h⟩ := (bind_is_ok _ _ _).1 h
+    have hrec := foldlM_zipIdx_inv I h (hstep n s a s' hs hs') hstep
+    rw [List.length_cons, show n + (l.length + 1) = n + 1 + l.length by omega]
+    exact hrec
+
+end Except

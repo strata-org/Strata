@@ -1404,7 +1404,7 @@ private theorem level_nondetElim_symExec [LiftWorkBudget] (π : String → Optio
     at hnd hne ⊢
   generalize CexLift.runtimeState target procName0 rest = st at hnd hne ⊢
   obtain ⟨t1, s1⟩ := st
-  generalize symExecLemmaCheck? _ _ _ t1 = c at hnd hne ⊢
+  generalize symExecLemmaCheck? _ _ _ _ t1 = c at hnd hne ⊢
   rcases c with _ | id
   case some => exact absurd rfl (hnd id)
   have hd1 : ∀ id, t1 ≠ .declCheck id := by
@@ -1959,7 +1959,7 @@ private theorem coreLinkedPhases_keepsProcLemmaNames (options : VerifyOptions)
   have h25 : KeepsProcLemmaNames (symbolicEvalPipelinePhase options moreFns).transform :=
     fun _ _ h _ => symbolicEvalPhase_procLemmaNamesUnique h
   have h26 : KeepsProcLemmaNames (symExecPipelinePhase options moreFns).transform :=
-    fun _ _ h _ => symExecPhase_procLemmaNamesUnique h
+    fun _ _ => symExecPhase_procLemmaNamesUnique
   have h27 : KeepsProcLemmaNames stringsToSmtPipelinePhase.transform :=
     fun _ _ => stringsToSmtPhase_procLemmaNamesUnique
   unfold coreLinkedPhases coreStatementLinkedPhases transformLinkedPhases

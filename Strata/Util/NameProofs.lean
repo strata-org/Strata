@@ -27,6 +27,8 @@ combines them into a single correctness theorem for `findUnique`, with
 the names are pairwise distinct.
 `freshNames_not_mem`, `freshNames_nodup`, `freshNames_length` and `freshNames_prefix` state
 that `freshNames` picks one distinct name per base, outside `taken`, starting with its base.
+`freshName_eq_or` and `freshName_toList` give the shape of `freshName`'s result: its base, then
+nothing or `_` and a number.
 `startsWith_internalPrefixOf` proves that an internal name starts with the prefix recorded for it.
 `freshPrefix_prefix` and `freshPrefix_free` prove that `freshPrefix names base` starts with
 `base` and that no name of `names` starts with it.
@@ -323,6 +325,28 @@ theorem freshNameBy_of_taken (taken : String → Bool) (fuel : Nat) (base : Stri
   rw [hj]
   have hjne : j ≠ 0 := by omega
   simp only [hjne, ite_false]
+
+/-- `freshName taken base` is `base`, or `base_j` for some `j`. -/
+theorem freshName_eq_or (taken : Std.HashSet String) (base : String) :
+    freshName taken base = base ∨
+      ∃ j : Nat, freshName taken base = base ++ "_" ++ toString j := by
+  cases h : taken.contains base with
+  | true => exact .inr (freshNameBy_of_taken _ _ _ h)
+  | false =>
+    left
+    simp only [freshName, freshNameBy, firstUntaken, h, ↓reduceIte, Bool.false_eq_true]
+
+/-- The characters of `freshName S x`: those of `x`, then nothing, or `_` and the digits of a
+    number. -/
+theorem freshName_toList (S : Std.HashSet String) (x : String) :
+    ∃ t : List Char, (freshName S x).toList = x.toList ++ t ∧
+      (t = [] ∨ ∃ i, t = '_' :: Nat.toDigits 10 i) := by
+  rcases freshName_eq_or S x with h | ⟨i, h⟩
+  · exact ⟨[], by rw [h, List.append_nil], .inl rfl⟩
+  · refine ⟨'_' :: Nat.toDigits 10 i, ?_, .inr ⟨i, rfl⟩⟩
+    rw [h, String.toList_append, String.toList_append, show toString i = Nat.repr i from rfl,
+      Nat.toList_repr, List.append_assoc]
+    simp only [String.reduceToList, List.cons_append, List.nil_append]
 
 /-- When `l` holds every name `taken` accepts and `fuel` is at least its length,
     `freshNamesBy` picks one name per base, distinct, not taken, and each extending a base. -/
