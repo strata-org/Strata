@@ -1683,13 +1683,6 @@ private theorem mem_getVars_or_input {p : Procedure} {x : CoreIdent} {ws : List 
       subst this
       exact hf)
 
-/-- The variables of a block are those of its statements. -/
-private theorem block_getVars_eq (ss : List Statement) :
-    Block.getVars ss = ss.flatMap Stmt.getVars := by
-  induction ss with
-  | nil => rfl
-  | cons s ss ih => simp [Block.getVars, ih]
-
 /-- The contract and the body of `p` mention no name with the prefix its run picks
     (`procSymPrefix`): `choosePrefix` avoids every name of `procNames p`, which holds the
     formals, their `old` names, and every variable the contract reads and the body reads or
@@ -1726,7 +1719,7 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
       · exact hread x (List.mem_append_right _ (by
           rw [hb]; simp only [Imperative.Body.readVars]
           show x ∈ List.flatMap Stmt.getVars body
-          rw [← block_getVars_eq]; exact hx))
+          rw [← Block.getVars_eq_flatMap]; exact hx))
       · exact hdef x (by rw [hb]; exact hx)
     | cfg g o =>
       intro lb hlb

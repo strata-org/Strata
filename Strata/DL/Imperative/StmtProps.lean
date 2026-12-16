@@ -57,6 +57,7 @@ Equational theory for the boolean shape walkers defined in
   `Block.annotsAgreeB_transport` shows that a list whose annotations agree with those of a
   list well annotated for a typing (`Block.annotsAgreeB`) is well annotated for it too, which
   lets a phase check its output's annotations against its input's.
+- The variables a list reads are those its statements read (`Block.getVars_eq_flatMap`).
 - Def-use well-formedness is monotone: it survives adding defined names it does not
   redeclare (`Stmt`/`Block.defUse_grow`) and declaring more functions
   (`Stmt`/`Block.defUse_declared`); `Block.noLoops_append` splits `noLoops` over `++`, and a
@@ -3387,6 +3388,17 @@ end
 end DefUseGrow
 
 /-! ## Def-use well-formedness depends only on the declared operators -/
+
+section GetVars
+variable [HasFvars P] [HasVarsImp P C]
+
+/-- The variables a list reads are those its statements read. -/
+theorem Block.getVars_eq_flatMap :
+    ∀ ss : List (Stmt P C), Block.getVars ss = ss.flatMap Stmt.getVars
+  | [] => rfl
+  | s :: ss => by simp only [Block.getVars, List.flatMap_cons, Block.getVars_eq_flatMap ss]
+
+end GetVars
 
 section DefUseOps
 variable [HasVarsImp P C] [HasFvars P] [HasOps P] [HasOpsImp P C] [DecidableEq P.Ident]

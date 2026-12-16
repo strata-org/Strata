@@ -29,6 +29,7 @@ import Strata.Util.StateMProps
   keeps `G`-related expressions related preserves the relation.
 - `MetaData.mapExprsM_run`: a stateful expression map that maps each expression as a pure map
   does, whatever the state, maps metadata as `MetaData.mapExprs` does.
+- `MetaData.pushElem_eq_append`: pushing an entry onto metadata appends it.
 -/
 
 namespace Imperative
@@ -279,6 +280,10 @@ theorem MetaData.mapExprsM_run {P : PureExpr} {σ : Type} {h : P.Expr → StateM
   simp only [MetaData.mapExprsM, List.mapM_toArray, StateT.run_map]
   erw [hs']
   rfl
+/-- Pushing an entry onto metadata appends it. -/
+theorem MetaData.pushElem_eq_append {P : PureExpr} (md : MetaData P) (fld : MetaDataElem.Field P)
+    (v : MetaDataElem.Value P) : md.pushElem fld v = md ++ #[{ fld, value := v }] := by
+  simp [MetaData.pushElem]
 
 end -- public section
 

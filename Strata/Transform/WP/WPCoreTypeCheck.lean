@@ -378,13 +378,14 @@ private theorem checks_wt {Γ : VarTyping Expression} {cs : List Command} {rest 
     obtain ⟨l, e, md, hce | hce, ht, ha⟩ := hc c List.mem_cons_self <;> subst hce <;>
       exact ⟨⟨trivial, ih.1⟩, ⟨ht, ih.2.1⟩, ⟨ha, ih.2.2.1⟩, ⟨trivial, ih.2.2.2⟩⟩
 
-/-- **The contract-wrapped body of a well-typed procedure** without type parameters meets the
-    parts of `Statements.WellTyped` under every typing `Γ` agreeing with the scopes of its body. -/
-private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p : Procedure}
-    {body : Statements} {opq : Bool} {Γ : VarTyping Expression}
-    (hproc : ProcWellTyped P C0 (Lambda.TEnv.default (IDMeta := Unit)).context.types p)
+/-- **The contract-wrapped body of a well-typed procedure** without type parameters, in global
+    scopes `ts` that bind nothing, meets the parts of `Statements.WellTyped` under every typing
+    `Γ` agreeing with the scopes of its body. -/
+private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {ts : TypeScopes}
+    {p : Procedure} {body : Statements} {opq : Bool} {Γ : VarTyping Expression}
+    (hproc : ProcWellTyped P C0 ts p) (hts : ∀ x, ts.find? x = none)
     (hta : p.header.typeArgs = []) (hb : p.body = .structured body opq)
-    (hI0 : Inv (procBodyScopes (Lambda.TEnv.default (IDMeta := Unit)).context.types p) Γ) :
+    (hI0 : Inv (procBodyScopes ts p) Γ) :
     WT Γ (p.contractWrapped body) := by
   have hA : ∀ v ∈ procCollect annotTyVars LMonoTy.freeVars p, False := fun v hv => by
     simpa [hta] using hproc.annotTyVarsBound v hv
@@ -404,7 +405,7 @@ private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p 
       have hv := hcl _ l chk hm
       have hwe := hproc.preconditionsTyped chk hv
       refine ⟨l, chk.expr, chk.md, .inl rfl, typed_of_wt hwe ?_ rfl, annot_of_wt hwe
-        fun x T h => hI0.1 x T (procBodyScopes_of_procInputScopes default_types_find? h)⟩
+        fun x T h => hI0.1 x T (procBodyScopes_of_procInputScopes hts h)⟩
       exact List.eq_nil_iff_forall_not_mem.2 fun v hv' => hA v (by
         simp only [procCollect, List.mem_append, List.mem_flatMap]
         exact .inl (.inl ⟨chk, hv, hv'⟩))
@@ -451,7 +452,7 @@ theorem typeCheck_wpWellTyped (options : VerifyOptions) (program program' : Prog
     typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
   obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
   have hta : p.header.typeArgs = [] := by simpa using List.all_eq_true.1 hmono _ hp
-  have hW := contractWrapped_wt hproc hta hb
+  have hW := contractWrapped_wt hproc default_types_find? hta hb
     ⟨fun _ _ h => paramTys_of_procBodyScopes hproc default_types_find? h,
       fun _ _ h => ground_paramTys hproc hta h⟩
   exact ⟨⟨hW.1, hW.2.1, hW.2.2.1⟩, _, hW.2.2.2⟩

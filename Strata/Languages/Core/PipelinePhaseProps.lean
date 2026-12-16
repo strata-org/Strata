@@ -31,7 +31,12 @@ Key results:
 * `backLinksOf_eq_nextIdentPrefixesTrusted` — `backLinksOf` sets the trust flag after each
   phase to `PipelinePhase.nextIdentPrefixesTrusted`.
 * `Program.shareWith_eq` — passing on the declarations a phase left unchanged
-  (`Program.shareWith`) gives the phase's output.
+  (`Program.shareWith`) gives the phase's output;
+* `identPrefixTrustSound_update` — the trust flag the pipeline runners set after each phase
+  (`PipelinePhase.nextIdentPrefixesTrusted`) keeps the trust in the recorded `$__` prefixes sound
+  (`IdentPrefixTrustSound`) across a phase that keeps a covering record covering
+  (`PipelinePhase.KeepsIdentPrefixesCovered`); `identPrefixTrustSound_untrusted` — a state that
+  does not trust the record is sound.
 
 What the facts themselves mean on a program lives in
 `ProgramFactProps.lean` and `ProgramFactSetProps.lean`, which this module re-exports. -/
@@ -155,6 +160,42 @@ theorem backLinksOf_eq_nextIdentPrefixesTrusted (p : Program) (phases : List Pip
             | (.error e, _) => .error e := by
   simp only [backLinksOf, PipelinePhase.nextIdentPrefixesTrusted, Program.shareWith_eq]
   rfl
+
+/-! ## Trusting the recorded identifier prefixes along a pipeline
+
+A transform state trusts a program's recorded `$__` prefixes (`Program.usedIdentPrefixes`) when
+its flag `identPrefixesTrusted` is set; the pipeline runners set it after each phase to
+`PipelinePhase.nextIdentPrefixesTrusted`. -/
+
+/-- The transform state `s` trusts the recorded `$__` prefixes of `p` only when they cover the
+    `$__` names of `p`. -/
+@[expose] def IdentPrefixTrustSound (s : Transform.CoreTransformState) (p : Program) : Prop :=
+  s.identPrefixesTrusted = true → p.identPrefixesCovered = true
+
+/-- **A phase keeps a covering record covering**: every run of `pp` on a program whose recorded
+    `$__` prefixes cover its `$__` names returns a program whose recorded prefixes cover its own,
+    as `PipelinePhase.maintainsIdentPrefixes` says. -/
+@[expose] def PipelinePhase.KeepsIdentPrefixesCovered (pp : PipelinePhase) : Prop :=
+  ∀ s p s' p', pp.Runs s p s' p' → p.identPrefixesCovered = true → p'.identPrefixesCovered = true
+
+/-- A state that does not trust the record is sound for every program. -/
+theorem identPrefixTrustSound_untrusted (s : Transform.CoreTransformState) (p : Program) :
+    IdentPrefixTrustSound { s with identPrefixesTrusted := false } p := nofun
+
+/-- **The trust update keeps the trust sound**: if `pp` runs from a state whose trust is sound
+    for its input, and keeps a covering record covering when it says it maintains the record, the
+    state the pipeline runners give the next phase (`PipelinePhase.nextIdentPrefixesTrusted`) is
+    sound for the output. -/
+theorem identPrefixTrustSound_update {pp : PipelinePhase} {s s' : Transform.CoreTransformState}
+    {p p' : Program} (hs : IdentPrefixTrustSound s p) (hrun : pp.Runs s p s' p')
+    (hkeep : pp.maintainsIdentPrefixes = true → pp.KeepsIdentPrefixesCovered) :
+    IdentPrefixTrustSound
+      { s' with identPrefixesTrusted := pp.nextIdentPrefixesTrusted s p' } p' := by
+  intro ht
+  simp only [PipelinePhase.nextIdentPrefixesTrusted, Bool.and_eq_true, Bool.or_eq_true] at ht
+  obtain ⟨hm, ht | hc⟩ := ht
+  · exact hkeep hm _ _ _ _ hrun (hs ht)
+  · exact hc
 
 end -- public section
 

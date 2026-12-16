@@ -29,6 +29,7 @@ Key theorems:
 * `typeCheck_sound`: an accepted program satisfies the typechecker spec.
 * `typeCheck_sound_output`: the output is well typed with valid names.
 * `typeCheck_callsWellFormed`: the calls of the output are well formed.
+* `typeCheck_output_ioNotOld`: no parameter of an output procedure is named `old x`.
 
 The input theorems and `typeCheck_callsWellFormed` have no hypotheses. The other output theorems
 assume `Program.CFGAnalysesCorrect` of the input: the graph analyses the checker runs on each
@@ -190,7 +191,7 @@ private theorem not_mem_default_aliases (al : TypeAlias) :
   simp only [default_aliases, List.not_mem_nil, not_false_eq_true]
 
 /-- The initial environment binds no variable. -/
-private theorem default_types_find? (x : Expression.Ident) :
+theorem default_types_find? (x : Expression.Ident) :
     (Lambda.TEnv.default (IDMeta := Unit)).context.types.find? x = none := by
   simp [Lambda.TEnv.default, Lambda.TEnv.context, Strata.Util.HMaps.find?]
 
@@ -633,6 +634,17 @@ theorem typeCheck_sound_output
       Lambda.Factory.default h hana
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
+
+/-- No parameter of a procedure of a program that `Core.typeCheck` returns is named `old x`. -/
+theorem typeCheck_output_ioNotOld
+    (options : VerifyOptions) (program program' : Program)
+    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
+    (h : Core.typeCheck options program factory moreFns = .ok program') :
+    ∀ q md, Decl.proc q md ∈ program'.decls →
+      ∀ id ∈ q.header.inputs.keys ++ q.header.outputs.keys, ∀ x, id ≠ CoreIdent.mkOld x := by
+  obtain ⟨_, _, -, ⟨_, hprog⟩, -⟩ :=
+    typeCheck_extraFunctions_reduces options program program' factory moreFns h
+  exact Program.typeCheckIn_output_ioNotOld hprog
 
 /-- Every call in a program that `Core.typeCheck` returns is well formed
     (`Program.callsWellFormed`): it names a declared procedure, matches its signature, and has

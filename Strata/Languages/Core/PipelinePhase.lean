@@ -1154,18 +1154,14 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
       if recordLinks then
         records := records ++ [⟨pp, current, next⟩]
       droppedRev := (pp.phase.dropped current next).reverse ++ droppedRev
-      -- The next phase trusts the record when this phase maintains it and either trusted its
-      -- input's or produced one that covers its output (as type checking does), which is
-      -- checked only while the record is not trusted.
-      let trusted := pp.maintainsIdentPrefixes &&
-        (state.identPrefixesTrusted || next.identPrefixesCovered)
       -- A phase may occur twice. Skip validation at this occurrence only when both the
       -- output program and its interpretation of function symbols have stayed the same.
       let unchanged ← (if recordUnchanged && !changed && next == current then
         sharedFactory state.factory newState.factory else pure false : BaseIO Bool)
       let unchangedSteps := if unchanged then state.unchangedSteps ++ [i] else state.unchangedSteps
       current := next
-      state := { newState with identPrefixesTrusted := trusted, unchangedSteps }
+      state := { newState with
+        identPrefixesTrusted := pp.nextIdentPrefixesTrusted state next, unchangedSteps }
       step := step + 1
       if let some pfx := keepAllFilesPrefix then
         let path := s!"{pfx}.{step}.{pp.phase.name}.core.st"
@@ -1208,9 +1204,8 @@ def backLinksOf (p : Program) (phases : List PipelinePhase)
             return next) state with
         | (.ok next, newState) =>
           let next := current.shareWith next
-          let trusted := pp.maintainsIdentPrefixes &&
-            (state.identPrefixesTrusted || next.identPrefixesCovered)
-          .ok (next, { newState with identPrefixesTrusted := trusted },
+          .ok (next,
+            { newState with identPrefixesTrusted := pp.nextIdentPrefixesTrusted state next },
             links.push ⟨pp, current, next⟩)
         | (.error e, _) => .error e
 
@@ -1244,10 +1239,8 @@ def runTransforms (p : Program) (phases : List PipelinePhase)
       | none => pure (runPhase ())
     match result with
     | .ok next =>
-      let trusted := pp.maintainsIdentPrefixes &&
-        (state.identPrefixesTrusted || next.identPrefixesCovered)
       current := next
-      state := { newState with identPrefixesTrusted := trusted }
+      state := { newState with identPrefixesTrusted := pp.nextIdentPrefixesTrusted state next }
       step := step + 1
       if let some pfx := keepAllFilesPrefix then
         let path := s!"{pfx}.{step}.{pp.phase.name}.core.st"

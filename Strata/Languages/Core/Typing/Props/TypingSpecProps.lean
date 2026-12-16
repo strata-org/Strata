@@ -127,7 +127,9 @@ For passes that rewrite procedure bodies:
   `StatementsWellTyped.find?_of_not_defined`: a list keeps the declaration of a variable it does
   not declare, and a variable it writes is declared at a monotype.
 * `ExprWellTyped.of_scopeExtends`, `ExprWellTyped.of_contextExtends`: typing in larger scopes and
-  contexts; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the expressions passes
+  contexts; `ExprWellTyped.freeVars_eq_nil`: typed in scopes that bind nothing, an expression
+  has no free variables; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the
+  expressions passes
   build. -/
 
 namespace Core
@@ -2548,6 +2550,21 @@ theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : Type
       obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 (h.2.2.opsKnown o ho)
       rw [hext.functions _ _ hf]; rfl,
      LExpr.ctorsIn_mono (Factory.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+
+/-- An expression typed in scopes that bind nothing has no free variables. -/
+theorem ExprWellTyped.freeVars_eq_nil {C : LContext CoreLParams} {ts : TypeScopes}
+    (hts : ∀ x, ts.find? x = none) {e : Expression.Expr} {mty : LMonoTy}
+    (he : ExprWellTyped C ts e mty) : LExpr.freeVars e = [] := by
+  cases hfv : LExpr.freeVars e with
+  | nil => rfl
+  | cons xt _ =>
+    exfalso
+    obtain ⟨x, ty⟩ := xt
+    have hx : (x, ty) ∈ LExpr.freeVars e := by rw [hfv]; exact List.mem_cons_self
+    obtain ⟨s, rfl⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated x ty hx)
+    have := he.2.2.fvarsDeclared x s hx
+    rw [hts x] at this
+    cases this
 
 mutual
 

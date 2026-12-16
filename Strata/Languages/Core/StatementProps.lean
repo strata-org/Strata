@@ -33,7 +33,8 @@ call type arguments makes it ground.
 
 Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedureNames_ite`,
 `CallArg.getInputExprs_cons_*` and `CallArg.getLhs_cons_*`. `Statement.AllDeclTys.and_imp`
-combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
+combines two properties of every declared type; `Statements.AllDeclTys.append` holds of a
+concatenation; `Statement.AllDeclTys.of_mem_initTypes` carries
 a property of every declared type to the list `initTypes`, and
 `Statement.AllDeclTys.of_declaredTypes` derives one for a statement without calls from the types
 it declares variables at. `Statement.AllDeclTys.of_stmtCollect`
@@ -738,6 +739,13 @@ theorem Statements.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
     ⟨Statement.AllDeclTys.and_imp h s hp.1 hq.1, Statements.AllDeclTys.and_imp h ss hp.2 hq.2⟩
 
 end
+
+/-- Every declared type of a concatenation satisfies `p` when every one of each part does. -/
+theorem Statements.AllDeclTys.append {p : LTy → Prop} :
+    ∀ (a b : List Statement), Statements.AllDeclTys p a → Statements.AllDeclTys p b →
+      Statements.AllDeclTys p (a ++ b)
+  | [], _, _, hb => hb
+  | _ :: a, b, ha, hb => ⟨ha.1, Statements.AllDeclTys.append a b ha.2 hb⟩
 
 mutual
 

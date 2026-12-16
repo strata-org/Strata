@@ -33,6 +33,7 @@ import Strata.DL.Lambda.LExprProps
 import Strata.DL.Lambda.LSortProps
 import Strata.Util.HMapsProps
 import Strata.Util.ListMapProps
+import Strata.DL.Lambda.LTyProps
 import Strata.Languages.Core.ProgramProps
 
 /-! # The functions visible at a procedure of a well-typed program
@@ -61,7 +62,8 @@ well-typed axioms, and evaluators with the properties above. Core's built-ins ar
 constructors (`coreFactory_notConstr`) and have axioms well typed at `bool`
 (`coreFactory_axioms_hasTypeA`). A function the
 program declares is no constructor (`FuncWellTyped.notConstr`), has no evaluator, and has a
-body and axioms typed over its parameters. The functions generated for a datatype block are
+body and axioms typed over its parameters; when monomorphic and typed in global scopes that bind
+nothing, it is well formed (`lfuncWF_of_funcWellTyped`). The functions generated for a datatype block are
 covered by `Lambda.genBlockFactory_eval` and its companions, given that no datatype is named
 like the type of functions, which type checking ensures when `arrow` is a registered type.
 
@@ -378,6 +380,57 @@ theorem factoryBeforeProcedure_substOpaqueOK (hW : ProgramWellTyped C ts p)
     ⟨LExpr.substOpaque_eq_self_of_allTyNames hq ax hn,
       fun c hc => (LConst.substOpaque_eq_self_of_allTyNames hq c
         (LExpr.allTyNames_getConsts ax hn c hc)).2 (ha.1 c hc), ha.2⟩
+
+/-- **A monomorphic function typed by `FuncWellTyped` in global scopes that bind nothing is well
+    formed** (`LFuncWF`): its parameters have distinct names, its signature has no type
+    variable, and its body and preconditions read only its parameters. -/
+theorem lfuncWF_of_funcWellTyped {C : LContext CoreLParams} {ts : TypeScopes}
+    (hts : ∀ x, ts.find? x = none) {f : Function} (h : FuncWellTyped C ts f)
+    (hmono : f.typeArgs = []) : LFuncWF f.toLFunc := by
+  have hnames : (f.inputs.map fun x => x.1.name).Nodup := by
+    have hnd := h.inputsNodup
+    rw [ListMap.keys_eq_map_fst] at hnd
+    have key : ∀ l : List (CoreIdent × LMonoTy), (l.map Prod.fst).Nodup →
+        (l.map fun x => x.1.name).Nodup := by
+      intro l
+      induction l with
+      | nil => intro _; exact List.nodup_nil
+      | cons a l ih =>
+        intro hl
+        rw [List.map_cons, List.nodup_cons] at hl ⊢
+        refine ⟨fun hm => hl.1 ?_, ih hl.2⟩
+        obtain ⟨b, hb, he⟩ := List.mem_map.1 hm
+        have hba : b.1 = a.1 := by
+          obtain ⟨⟨bn, bm⟩, _⟩ := b
+          obtain ⟨⟨an, am⟩, _⟩ := a
+          simp only at he
+          subst he
+          rfl
+        exact List.mem_map.2 ⟨b, hb, hba⟩
+    exact key _ hnd
+  have hread : ∀ e mty, ExprWellTyped C (funcScopes ts f) e mty →
+      (LExpr.freeVars e).map (·.1.name) ⊆ f.inputs.map (·.1.name) := by
+    intro e mty he x hx
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hx
+    obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated q.1 q.2 hq)
+    have hin := fvar_of_funcScopes hts he (x := q.1) (ty := ty) (hty ▸ hq)
+    exact List.mem_map.2 ⟨_, hin, rfl⟩
+  exact {
+    arg_nodup := hnames
+    typeArgs_nodup := h.typeArgsNodup
+    inputs_typevars_in_typeArgs := fun ty hty v hv =>
+      h.noUndeclaredVars v (mem_freeVars_mkArrow'_input f.output v _ ty hty hv)
+    output_typevars_in_typeArgs := fun v hv =>
+      h.noUndeclaredVars v (mem_freeVars_mkArrow'_output f.output v _ hv)
+    body_freevars := fun b hb => hread b _ (h.bodyTyped b hb)
+    precond_freevars := fun q hq => hread q.expr _ (h.preconditionsTyped q hq)
+    constr_no_eval := fun hc => absurd hc (by simp [LFuncDefined.toLFunc, h.notConstr])
+    typeArgs_no_gen_prefix := fun ta hta => by simp [LFuncDefined.toLFunc, hmono] at hta
+    concreteEval_argmatch := fun _ _ _ _ _ hfn => by cases hfn
+    body_or_concreteEval := fun ⟨hc, _⟩ => by simp [LFuncDefined.toLFunc] at hc
+    concreteEval_eraseMetadata := fun _ hc => by cases hc
+    concreteEval_freeVars := fun _ hc => by cases hc
+    shortCircuit_substFvars := fun _ _ hc => by cases hc }
 
 end -- public section
 

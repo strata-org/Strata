@@ -10,6 +10,7 @@ public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.LowerDispatch
 import all Strata.Languages.Cortex.Module
 import Std.Data.String.ToNat
+import Strata.Util.ListUtilsProps
 
 /-! # Properties of `LowerDispatch`
 
@@ -68,23 +69,6 @@ theorem freshName_toList (b : String) (n : Nat) :
   rw [Nat.toList_repr]
   simp
 
-/-- Digits followed by `d` determine the digits and the rest. -/
-private theorem digits_cancel : ∀ {a₁ a₂ r₁ r₂ : List Char}, (∀ c ∈ a₁, c.isDigit = true) →
-    (∀ c ∈ a₂, c.isDigit = true) → a₁ ++ 'd' :: r₁ = a₂ ++ 'd' :: r₂ → a₁ = a₂
-  | [], [], _, _, _, _, _ => rfl
-  | [], c :: _, _, _, _, h₂, h => by
-    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact absurd (h₂ 'd' (.head _)) (by decide)
-  | c :: _, [], _, _, h₁, _, h => by
-    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact absurd (h₁ 'd' (.head _)) (by decide)
-  | c :: a₁, c' :: a₂, _, _, h₁, h₂, h => by
-    simp only [List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, h⟩ := h
-    rw [digits_cancel (fun x hx => h₁ x (.tail _ hx)) (fun x hx => h₂ x (.tail _ hx)) h]
-
 /-- The digits of a number are digits. -/
 private theorem toDigits_isDigit {n : Nat} {c : Char} (h : c ∈ (Nat.toDigits 10 n).reverse) :
     c.isDigit = true :=
@@ -96,7 +80,9 @@ theorem freshName_inj {b₁ b₂ : String} {n₁ n₂ : Nat} (h : freshName b₁
   have h' := congrArg (fun s => s.toList.reverse) h
   simp only [freshName_toList, List.reverse_append, List.reverse_cons, List.append_assoc,
     List.cons_append] at h'
-  have hd := digits_cancel (fun _ => toDigits_isDigit) (fun _ => toDigits_isDigit) h'
+  have hd := List.eq_of_append_cons_eq_of_not_mem
+    (fun h => absurd (toDigits_isDigit h) (by decide))
+    (fun h => absurd (toDigits_isDigit h) (by decide)) h'
   have hr : n₁.repr.toList = n₂.repr.toList := by
     rw [Nat.toList_repr, Nat.toList_repr, ← List.reverse_reverse (Nat.toDigits 10 n₁), hd,
       List.reverse_reverse]

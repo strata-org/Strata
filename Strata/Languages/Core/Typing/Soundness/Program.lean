@@ -4670,6 +4670,25 @@ theorem Program.typeCheckIn_cfgCallsWellFormed {S : Std.HashSet String}
       ∀ cs ∈ q.callSites, WF.WFcallProp program' cs.procName cs.args :=
   fun q md _ _ hmem _ => Program.typeCheckIn_procCallsWellFormed h q md hmem
 
+/-- No parameter of a procedure of the program `Program.typeCheckIn` returns, against any scope
+    type-name set, is named `old x`. -/
+theorem Program.typeCheckIn_output_ioNotOld {S : Std.HashSet String}
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {program program' : Program}
+    (h : Program.typeCheckIn S C Env program = .ok (program', Env')) :
+    ∀ q md, Decl.proc q md ∈ program'.decls →
+      ∀ id ∈ q.header.inputs.keys ++ q.header.outputs.keys, ∀ x, id ≠ CoreIdent.mkOld x := by
+  obtain ⟨out, hgo, rfl⟩ := Program.typeCheckIn_ok_inv S C Env Env' program program' h
+  intro q md hmem
+  have hall := Program.typeCheck.goWith_out_forall program
+    (fun d => ∀ q md, d = .proc q md →
+      ∀ id ∈ q.header.inputs.keys ++ q.header.outputs.keys, ∀ x, id ≠ CoreIdent.mkOld x)
+    (fun d hk q md hd => by subst hd; simp [Decl.kind] at hk)
+    (fun _ _ _ _ _ _ _ _ htc q md hd => by
+      cases hd
+      exact Procedure.typeCheckIn_output_ioNotOld htc)
+    _ _ C _ program.decls [] out Env' hgo (fun _ hd => absurd hd List.not_mem_nil)
+  exact hall _ hmem q md rfl
+
 /-- Every call in the program `Program.typeCheckIn` returns, against any scope type-name set, is
     well formed in that program (`Program.callsWellFormed`). -/
 theorem Program.typeCheckIn_callsWellFormed {S : Std.HashSet String}

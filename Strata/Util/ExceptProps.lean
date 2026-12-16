@@ -11,6 +11,12 @@ import Strata.Util.ListUtilsProps
 
 /-!
 ## `Except` Utilities
+
+Key results: bind inversion (`Except.bind_is_ok`); successful folds (`Except.foldlM_inv`, an
+invariant; `Except.foldlM_ok_split`, `Except.foldlM_ok_tagged`, `Except.foldlM_ok_acc`,
+`Except.foldlM_split_tagged`, `Except.foldlM_grows`, what each step adds to the accumulator);
+successful `mapM` (`mapM_except_rel₂`, `mapM_except_mem_left`, `mapM_except_mem_right`) and
+`for` loops (`forIn_except_inv`, `forIn_guard_all`).
 -/
 
 public section
@@ -97,6 +103,88 @@ theorem foldlM_inv {σ α ε : Type} (F : σ → α → Except ε σ) (I : σ �
       l.foldlM F init = .ok r → I r := fun l => by
   induction l <;> intro init r hinit hstep h
   all_goals simp only [List.foldlM_nil, List.foldlM_cons, pure_is_ok, bind_is_ok] at h; grind
+
+/-- A successful fold over `ds1 ++ d :: ds2` folds `ds1`, then `d`, then `ds2`. -/
+theorem foldlM_ok_split {ε A D : Type} {f : A → D → Except ε A} {acc out : A}
+    {ds1 ds2 : List D} {d : D} (h : (ds1 ++ d :: ds2).foldlM f acc = .ok out) :
+    ∃ a1 a2, ds1.foldlM f acc = .ok a1 ∧ f a1 d = .ok a2 ∧ ds2.foldlM f a2 = .ok out := by
+  rw [List.foldlM_append] at h
+  obtain ⟨a1, h1, h⟩ := (bind_is_ok _ _ _).1 h
+  rw [List.foldlM_cons] at h
+  obtain ⟨a2, h2, h⟩ := (bind_is_ok _ _ _).1 h
+  exact ⟨a1, a2, h1, h2, h⟩
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by items `Pt`-related to
+    the item processed extends `blk` by items each `Pt`-related to some item of the list. -/
+theorem foldlM_ok_tagged {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {Pt : D → B → Prop}
+    (hstep : ∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ ∀ b ∈ X, Pt d b) :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out →
+      ∃ X, blk out = blk acc ++ X ∧ ∀ b ∈ X, ∃ d ∈ ds, Pt d b
+  | [], acc, out, h => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    exact ⟨[], by simp, by simp⟩
+  | d :: ds, acc, out, h => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    obtain ⟨X, hX, hXt⟩ := hstep _ _ _ ha
+    obtain ⟨Y, hY, hYt⟩ := foldlM_ok_tagged hstep h
+    refine ⟨X ++ Y, by rw [hY, hX, List.append_assoc], fun b hb => ?_⟩
+    rcases List.mem_append.1 hb with hb | hb
+    · exact ⟨d, by simp, hXt b hb⟩
+    · obtain ⟨d', hd', h'⟩ := hYt b hb
+      exact ⟨d', List.mem_cons_of_mem _ hd', h'⟩
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by `g` of the item they
+    process extends it by `g` of each item, in order. -/
+theorem foldlM_ok_acc {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {g : D → List B} (hstep : ∀ a d a', f a d = .ok a' → blk a' = blk a ++ g d) :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out → blk out = blk acc ++ ds.flatMap g
+  | [], acc, out, h => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    simp
+  | d :: ds, acc, out, h => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    rw [foldlM_ok_acc hstep h, hstep _ _ _ ha, List.flatMap_cons, List.append_assoc]
+
+/-- `foldlM_ok_split` and `foldlM_ok_tagged` together: a successful fold over
+    `ds1 ++ d :: ds2` folds `ds1` to `a1`, extending `blk` by items related to items of `ds1`,
+    then `d` to `a2`, then `ds2`, extending `blk` by items related to items of `ds2`. -/
+theorem foldlM_split_tagged {ε A D B : Type} {f : A → D → Except ε A} {acc out : A}
+    {ds1 ds2 : List D} {d : D} (h : (ds1 ++ d :: ds2).foldlM f acc = .ok out)
+    {blk : A → List B} {Pt : D → B → Prop}
+    (hstep : ∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ ∀ b ∈ X, Pt d b) :
+    ∃ a1 a2 X1 X2, ds1.foldlM f acc = .ok a1 ∧ f a1 d = .ok a2 ∧ blk a1 = blk acc ++ X1 ∧
+      (∀ b ∈ X1, ∃ d ∈ ds1, Pt d b) ∧ blk out = blk a2 ++ X2 ∧ ∀ b ∈ X2, ∃ d ∈ ds2, Pt d b := by
+  obtain ⟨a1, a2, h1, h2, h3⟩ := foldlM_ok_split h
+  obtain ⟨X1, hX1, hX1t⟩ := foldlM_ok_tagged hstep h1
+  obtain ⟨X2, hX2, hX2t⟩ := foldlM_ok_tagged hstep h3
+  exact ⟨a1, a2, X1, X2, h1, h2, hX1, hX1t, hX2, hX2t⟩
+
+/-- A successful fold whose steps keep the list `blk` of the accumulator and make `Q` of the
+    item they process hold of it, with `Q` kept by growing lists, keeps the initial list and
+    makes `Q` of every item hold of the result's. -/
+theorem foldlM_grows {ε S A B : Type} {f : S → B → Except ε S} {blk : S → List A}
+    {Q : B → List A → Prop}
+    (hgrow : ∀ s x s', f s x = .ok s' → ∀ y ∈ blk s, y ∈ blk s')
+    (hadd : ∀ s x s', f s x = .ok s' → Q x (blk s'))
+    (hmono : ∀ x l l', Q x l → (∀ y ∈ l, y ∈ l') → Q x l') :
+    ∀ {L : List B} {s r : S}, L.foldlM f s = .ok r →
+      (∀ y ∈ blk s, y ∈ blk r) ∧ ∀ x ∈ L, Q x (blk r)
+  | [], s, r, heq => by
+    obtain rfl : s = r := Except.ok.inj heq
+    exact ⟨fun _ h => h, by simp⟩
+  | x :: L, s, r, heq => by
+    rw [List.foldlM_cons] at heq
+    obtain ⟨s', hs', heq⟩ := (bind_is_ok _ _ _).1 heq
+    obtain ⟨h1, h2⟩ := foldlM_grows hgrow hadd hmono heq
+    refine ⟨fun y hy => h1 y (hgrow s x s' hs' y hy), fun z hz => ?_⟩
+    rcases List.mem_cons.1 hz with rfl | hz
+    · exact hmono _ _ _ (hadd s z s' hs') h1
+    · exact h2 z hz
 
 end Except
 

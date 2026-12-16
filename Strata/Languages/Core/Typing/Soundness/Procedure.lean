@@ -3056,6 +3056,18 @@ theorem Procedure.typeCheckIn_callsWellFormed {scope progSigs : Thunk (Std.HashS
     ∀ cs ∈ proc'.callSites, WF.WFcallProp p cs.procName cs.args :=
   Procedure.typeCheckCore_callsWellFormed (Procedure.typeCheckIn_core_ok h)
 
+/-- No parameter of the procedure `Procedure.typeCheckIn` returns is named `old x`. -/
+theorem Procedure.typeCheckIn_output_ioNotOld {scope progSigs : Thunk (Std.HashSet String)}
+    {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {p : Program}
+    {proc proc' : Procedure} {md : MetaData Expression}
+    (h : Procedure.typeCheckIn scope progSigs C Env p proc md = .ok (proc', Env')) :
+    ∀ id ∈ proc'.header.inputs.keys ++ proc'.header.outputs.keys,
+      ∀ x, id ≠ CoreIdent.mkOld x := by
+  have hc := Procedure.typeCheckIn_core_ok h
+  rw [Procedure.typeCheckCore_inputsKeys_eq C Env Env' p _ proc' md hc,
+    Procedure.typeCheckCore_outputsKeys_eq C Env Env' p _ proc' md hc]
+  exact Procedure.typeCheckCore_ioNotOld hc
+
 /-- A procedure check keeps the variable context. -/
 theorem Procedure.typeCheckIn_context_eq (scope progSigs : Thunk (Std.HashSet String))
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (p : Program)
