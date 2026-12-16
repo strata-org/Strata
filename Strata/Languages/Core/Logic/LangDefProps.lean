@@ -31,7 +31,7 @@ move a condition around a derivation, in two directions:
 
 * **lowering** — from an enclosing statement (or statement list) to a
   sub-derivation: `blockInitEnvWF_cons_head`, `blockInitEnvWF_singleton`,
-  `blockInitEnvWF_append_head`, `blockInitEnvWF_of_block`,
+  `blockInitEnvWF_append_head`, `blockInitEnvWF_of_block` (and back, `blockInitEnvWF_block`),
   `blockInitEnvWF_of_ite_then` / `_else`, `blockInitEnvWF_of_loop_body`;
 * **preservation** — re-establishing a condition at the environment an
   event-trace sub-derivation terminates in: `blockInitEnvWF_cons_tailE`,
@@ -337,6 +337,27 @@ theorem blockInitEnvWF_of_block {params : InitEnvWFParams} {ss : Statements}
       simp only [Stmt.fvarTypesWellAnnotated] at hw
       exact ⟨Γ, hσ, hw⟩)
     (fun m hm => h.measuresTyped m (by simp only [Stmt.measures]; exact hm))
+
+/-- Block statement, the converse of `blockInitEnvWF_of_block`: the block condition on `ss`
+    gives the block condition on `[.block l ss md]`. -/
+theorem blockInitEnvWF_block {params : InitEnvWFParams} {ss : Statements}
+    {l : String} {md : Imperative.MetaData Expression} {ρ : Imperative.Env Expression}
+    (h : BlockInitEnvWF params ss ρ) :
+    BlockInitEnvWF params [.block l ss md] ρ := by
+  have hd : Block.definedVars [Stmt.block l ss md] false = Block.definedVars ss false := by
+    simp [Block.definedVars, Stmt.definedVars]
+  refine BlockInitEnvWF.of_defUseOk h.toWellFormedSemanticEval h.storeWellDefined
+    (fun n hn => h.defsUndefined n (hd ▸ hn))
+    (fun n hn p hp => h.definedVarsNotReservedCore n (hd ▸ hn) p hp)
+    (fun n hn p hp => h.reservedFreshCore n hn p hp)
+    (fun l' hl' => h.exitsNotReserved l' (by simpa [Block.labels, Stmt.labels] using hl'))
+    (by simpa [Block.defUseWellFormed, Stmt.defUseWellFormed] using h.defUseOk)
+    h.factoryDeclared h.runtimeFactoryDeclared
+    (fun ty hty => h.initTypesInhabited ty (by simpa [Block.initTypes, Stmt.initTypes] using hty))
+    (by
+      obtain ⟨Γ, hσ, hw⟩ := h.fvarTypesOk
+      exact ⟨Γ, hσ, by simpa [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated] using hw⟩)
+    (fun m hm => h.measuresTyped m (by simpa [Block.measures, Stmt.measures] using hm))
 
 /-- `ite`: the statement condition lowers to the block condition on the *then*
     branch. -/

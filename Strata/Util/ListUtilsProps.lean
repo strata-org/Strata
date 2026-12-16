@@ -35,6 +35,11 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
   the filter
 * `List.filter_getElem?_take`, `List.filter_take_exists`, `List.filter_getElem?_take_drop` —
   the prefixes and suffixes of a filtered list are filtered prefixes and suffixes
+* `List.eq_take_append_of_suffix` — a list is a prefix followed by its suffix;
+  `List.eq_of_length_le_one` — the members of a list of at most one element are equal
+* `List.eq_of_append_cons_eq_of_not_mem` — the parts of two lists before a first `c` are equal
+* `List.eq_of_mem_of_filterMap_eq_some` — members a duplicate-free `filterMap` maps to one value
+  are equal
 -/
 
 public section
@@ -2661,5 +2666,19 @@ theorem List.flatMap_filter_of_drop {α β : Type _} {K : α → Bool} {g : α �
     by_cases ha : K a = Bool.true
     · simp [List.filter_cons_of_pos ha, flatMap_filter_of_drop hg l]
     · simp [List.filter_cons_of_neg ha, flatMap_filter_of_drop hg l, hg a (by simpa using ha)]
+/-- A list is its first part followed by any of its suffixes. -/
+theorem List.eq_take_append_of_suffix {α : Type} {a b : List α} (h : a <:+ b) :
+    b = b.take (b.length - a.length) ++ a := by
+  conv => lhs; rw [← List.take_append_drop (b.length - a.length) b]
+  rw [← List.suffix_iff_eq_drop.mp h]
+
+/-- Two members of a list of at most one element are equal. -/
+theorem List.eq_of_length_le_one {α : Type} {l : List α} (h : l.length ≤ 1) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) : a = b := by
+  match l, h with
+  | [], _ => cases ha
+  | [x], _ =>
+    simp only [List.mem_singleton] at ha hb
+    rw [ha, hb]
 
 end

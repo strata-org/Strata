@@ -52,7 +52,8 @@ Opening a binder keeps the operators, constants and binder annotations
 at most the opened variable to `freeVars` (`varOpen_freeVars_subset`); every
 free variable of `substK` comes from the base or the substituted term
 (`freeVars_substK_mem`, `getVars_substK_mem`); some identifier is always fresh
-(`exists_notMem_getVars`, `fresh_of_notMem_getVars`).
+(`exists_notMem_getVars`, `fresh_of_notMem_getVars`); a name is a variable exactly when it
+occurs free (`mem_getVars_iff`).
 
 ### Beta reduction (`betaReduce` / `betaReduceRedexes*`)
 On a locally-closed redex, the lifting/decrementing reduction coincides with
@@ -775,6 +776,14 @@ theorem closed_implies_getVars_nil {T : LExprParams} (e : LExpr T.mono)
   rw [getVars_eq_freeVars_idents]
   simp [LExpr.closed, List.isEmpty_iff] at hc
   simp [hc]
+
+/-- A name is a variable of `e` exactly when some occurrence of it is free in `e`. -/
+public theorem mem_getVars_iff {T : LExprParams} {e : LExpr T.mono} {y : Identifier T.IDMeta} :
+    y ∈ LExpr.LExpr.getVars e ↔ ∃ t, (y, t) ∈ LExpr.freeVars e := by
+  rw [getVars_eq_freeVars_idents, List.mem_map]
+  constructor
+  · rintro ⟨⟨y', t⟩, h, rfl⟩; exact ⟨t, h⟩
+  · rintro ⟨t, h⟩; exact ⟨(y, t), h, rfl⟩
 
 /-- If every user-provided annotation of an expression satisfies `p`, so does each of its binder
     annotations. -/

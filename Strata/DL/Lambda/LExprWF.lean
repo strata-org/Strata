@@ -768,6 +768,10 @@ end LExpr
     Prop :=
   ∀ o ∈ LExpr.getOps e, S o
 
+/-- Every free variable of `e` has a type annotation. -/
+@[expose] def exprAnn {T : LExprParams} (e : LExpr T.mono) : Bool :=
+  (LExpr.freeVars e).all (·.2.isSome)
+
 /-- Apply a function to every user-provided type annotation in an expression. -/
 def mapExprTys {T : LExprParams} (f : LMonoTy → LMonoTy)
     (e : LExpr T.mono) : LExpr T.mono :=

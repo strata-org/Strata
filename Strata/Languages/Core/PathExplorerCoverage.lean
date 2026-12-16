@@ -1291,13 +1291,7 @@ private theorem ext_choose (c : ExploreCfg) (name : String) (F : Lambda.Factory 
     (σ : RStore Expression) (ty : Expression.Ty) :
     Ext (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   ext_of_pc fun cfg st o ho => by
-    have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg
-        st =
-        match ty.toMonoType? with
-        | some mty => [(.ok (mkSym cfg.pre st.next mty name),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)] := rfl
+    have he := choose_eq c name F σ ty cfg st
     rw [he] at ho
     split at ho <;> (simp only [List.mem_singleton] at ho; subst ho; rfl)
 
@@ -1490,11 +1484,7 @@ private theorem one_choose (c : ExploreCfg) (name : String) (F : Lambda.Factory 
     (σ : RStore Expression) (ty : Expression.Ty) :
     One (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   one_single fun cfg st => by
-    show ∃ o, (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)]) = [o]
+    rw [choose_eq]
     split <;> exact ⟨_, rfl⟩
 
 /-- Emitting an event has one outcome. -/
@@ -1801,11 +1791,7 @@ private theorem total_choose (c : ExploreCfg) (name : String) (F : Lambda.Factor
     Total holds
       (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   total_single fun cfg st => by
-    show ∃ o, (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)]) = [o] ∧ o.2.pc = st.pc
+    rw [choose_eq]
     split <;> exact ⟨_, rfl, rfl⟩
 
 /-- Emitting an `assert` or a `cover` has one outcome and keeps the path condition. -/

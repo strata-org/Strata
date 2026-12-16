@@ -8,6 +8,7 @@ module
 public import Strata.Transform.CommonSubexprElim
 public import Strata.Util.PtrCacheProps
 import all Strata.DL.Imperative.Cmd
+public import Strata.Util.StateMProps
 import all Strata.Transform.CommonSubexprElim
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Core.Statement
@@ -193,13 +194,7 @@ def RwInv (ρ : Expression.Expr → Option Expression.Expr) (s : RwState) : Prop
     (eraseCached c e).1 = E e :=
   ((evalPtrCache e (eraseLocsPtrCache e)).run c).1.h
 
-/-- `bind` in the state monad over `Id`, as a function of the state. -/
-@[simp] theorem stateT_bind_apply {σ α β : Type} (x : StateT σ Id α) (f : α → StateT σ Id β)
-    (s : σ) : (StateT.bind x f) s = f (x s).1 (x s).2 := rfl
-
-/-- `pure` in the state monad over `Id`, as a function of the state. -/
-@[simp] theorem stateT_pure_apply {σ α : Type} (a : α) (s : σ) :
-    (StateT.pure a : StateT σ Id α) s = (a, s) := rfl
+attribute [simp] _root_.stateT_bind_apply _root_.stateT_pure_apply
 
 /-- `pure` in `Id`. -/
 @[simp] theorem id_pure_eq {α : Type} (a : α) : (pure a : Id α) = a := rfl

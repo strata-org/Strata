@@ -231,7 +231,7 @@ abbrev forkBranch (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore
     contains `g'` takes the then-branch alone, one that refutes `g'` takes the else-branch
     alone, and otherwise the path forks into both, the path condition growing by `g'` or by
     `negate g'`. Rewriting with it turns a goal about one `branch` step into these cases. -/
-private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
+theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
     (σ : RStore Expression) (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState) :
     forkBranch c F σ g cfg st =
       let g := st.memo.rewrite g
@@ -242,6 +242,19 @@ private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
           { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
          (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
             negate g, #[]) :: st.pc })] := rfl
+
+/-- `choose` at a type `ty`, spelled out: a type with a monotype `mty` gives the symbol of `mty`
+    at the path's counter, named `name`, records it as a choice and moves the counter past it;
+    any other type stops the path (`illTypedValue`). Rewriting with it turns a goal about one
+    `choose` step into these cases. -/
+theorem choose_eq (c : ExploreCfg) (name : String) (F : Lambda.Factory CoreLParams)
+    (σ : RStore Expression) (ty : Expression.Ty) (cfg : ExploreCfg) (st : PathState) :
+    @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg st =
+      match ty.toMonoType? with
+      | some mty => [(.ok (mkSym cfg.pre st.next mty name),
+          { st with next := st.next + 1,
+                    choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
+      | none => [(.stop .illTypedValue, st)] := rfl
 
 /-- The shape of one `branch` outcome: the path condition grows by `g` (then-branch) or by
     `negate g` (else-branch), or stays when it already decides `g`; nothing else changes. -/
@@ -626,19 +639,10 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
     (F : Lambda.Factory CoreLParams) (σ : RStore Expression) (g : Expression.Expr) :
     ExtendsPcOneConsistent holds
       (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g) := by
-  have he : ∀ cfg st, @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g
-      cfg st =
-      let g := st.memo.rewrite g
-      if pcContains (pcExprs st.pc) g then [(.ok true, st)]
-      else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
-      else
-        [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
-         (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g, #[]) :: st.pc })] := fun _ _ => rfl
+  show ExtendsPcOneConsistent holds (forkBranch c F σ g)
   constructor
   · intro cfg st o ho hp
-    rw [he] at ho
+    rw [forkBranch_eq] at ho
     simp only at ho
     split at ho
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho; subst ho; exact hp
@@ -647,7 +651,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
       · simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
         rcases ho with rfl | rfl <;> exact fun q hq => hp q (List.mem_cons_of_mem _ hq)
   · intro cfg st
-    rw [he]
+    rw [forkBranch_eq]
     simp only
     split
     · simp
@@ -665,22 +669,12 @@ private theorem extendsPcOneConsistent_choose (c : ExploreCfg) (name : String)
       (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) := by
   constructor
   · intro cfg st o ho hp
-    have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg
-        st =
-        match ty.toMonoType? with
-        | some mty => [(.ok (mkSym cfg.pre st.next mty name),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)] := rfl
+    have he := choose_eq c name F σ ty cfg st
     rw [he] at ho
     split at ho <;>
       (simp only [List.mem_cons, List.not_mem_nil, or_false] at ho; subst ho; exact hp)
   · intro cfg st
-    show List.Pairwise _ (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)])
+    rw [choose_eq]
     split <;> simp
 
 /-- A computation with one outcome that only extends the path condition is

@@ -124,6 +124,17 @@ theorem forIn_except_inv {α β ε : Type} (P : List α → β → Prop)
           (fun a' b b' hm => hd a' b b' (List.mem_cons_of_mem _ hm)) h
         simpa using this
 
+/-- A loop in `Except` whose body succeeds on every element, from every state, does not fail. -/
+theorem forIn_except_ne_error {α β ε : Type} {f : α → β → Except ε (ForInStep β)} :
+    ∀ (l : List α), (∀ a ∈ l, ∀ b, ∃ r, f a b = .ok r) → ∀ b (e : ε), forIn l b f ≠ .error e
+  | [], _, _, _ => nofun
+  | a :: l, h, b, e => by
+    obtain ⟨r, hr⟩ := h a List.mem_cons_self b
+    rw [List.forIn_cons, hr]
+    cases r with
+    | done b' => exact nofun
+    | yield b' => exact forIn_except_ne_error l (fun a ha => h a (List.mem_cons_of_mem _ ha)) b' e
+
 /-- An invariant of a `for` loop in `Except` over `L` whose body never stops early, when the
     step knows its position in `L`: `I pre b` holds of the state `b` after the prefix `pre`. -/
 theorem forIn_except_inv_pos {α β ε : Type} {L : List α} (f : α → β → Except ε (ForInStep β))

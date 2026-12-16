@@ -160,6 +160,12 @@ structure Def where
       made after another has a larger one. -/
   idx : Nat
 
+/-- The name a definition's symbol binds, when the symbol is an annotated free variable. -/
+def Def.symName? (d : Def) : Option CoreIdent :=
+  match d.sym with
+  | .fvar _ x (some _) => some x
+  | _ => none
+
 /-- The path's named values, for reuse (`nameValue`): by `LExpr.hashExpr` of the value (which
     ignores metadata), the type, value and symbol of each definition with that hash. -/
 abbrev Memo : Type :=

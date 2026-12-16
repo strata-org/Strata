@@ -400,13 +400,7 @@ private theorem fr_choose {Pre : Nat → Prop} (hPre : MonoN Pre) (name : String
     Fr c Pre (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty)
       (fun a n => SymsBelow c.pre n a ∧ Pre n) := by
   intro st hp hs o ho
-  have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty c
-      st =
-      match ty.toMonoType? with
-      | some mty => [(.ok (mkSym c.pre st.next mty name),
-          { st with next := st.next + 1,
-                    choices := .sym (mkSym c.pre st.next mty name) :: st.choices })]
-      | none => [(.stop .illTypedValue, st)] := rfl
+  have he := choose_eq c name F σ ty c st
   rw [he] at ho
   split at ho
   · rename_i mty _
@@ -540,15 +534,8 @@ private theorem fr_branch {Pre : Nat → Prop} (F : Lambda.Factory CoreLParams)
     Fr c Pre (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g)
       (fun _ => Pre) := by
   intro st hp hs o ho
-  have he : @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g c st =
-      let g := st.memo.rewrite g
-      if pcContains (pcExprs st.pc) g then [(.ok true, st)]
-      else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
-      else
-        [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
-         (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g, #[]) :: st.pc })] := rfl
+  have he : @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g c st = _ :=
+      forkBranch_eq c F σ g c st
   rw [he] at ho
   dsimp only at ho
   have hg' : SymsBelow c.pre st.next (st.memo.rewrite g) := hs.rewrite (hg _ hp)

@@ -10,11 +10,12 @@ public import Strata.Init
 /-! ## `StateM` equations and soundness of folding Boolean checks
 
 Key theorems: `foldlM_and_sound`, `foldrM_and_sound`, `foldlM_or_sound` and `foldlM_option_sound`
-(a fold of sound checks is sound), and the equations `stateM_get_apply`, `stateM_bind_apply` and
-`stateM_bind_apply_of`.
+(a fold of sound checks is sound), and the equations `stateM_get_apply`, `stateM_bind_apply`,
+`stateM_bind_apply_of`, `stateT_bind_apply` and `stateT_pure_apply`.
 For loops whose steps yield and whose results do not depend on the state: `forIn_run_proj`,
 `forIn_run_proj_of_eq`, `forIn_array_eq`, `forIn_list_eq`, `mapM_run_fst` and
-`optionMapM_run_fst` (the result is a fold or a map); `forIn_state_inv`, `foldlM_state_inv`,
+`optionMapM_run_fst` (the result is a fold or a map); `mapM_run_snd` and `optionMapM_run_snd`
+(a map whose steps keep the state keeps it); `forIn_state_inv`, `foldlM_state_inv`,
 `forIn_state_inv_of_eq`, `foldlM_state_inv_of_eq`, `forIn_acc_inv` and `foldlM_acc_inv` (an
 invariant of the state or the accumulator every step keeps holds at the end).
 
@@ -35,6 +36,13 @@ theorem stateM_bind_apply {σ α β : Type _} (f : StateM σ α) (g : α → Sta
 theorem stateM_bind_apply_of {σ α β : Type _} {f : StateM σ α} {g : α → StateM σ β} {m : σ}
     {a : α} {m' : σ} (h : f m = (a, m')) : (f >>= g) m = g a m' := by
   rw [stateM_bind_apply, h]
+/-- `StateT.bind` over `Id`, as a function of the state. -/
+theorem stateT_bind_apply {σ α β : Type} (x : StateT σ Id α) (f : α → StateT σ Id β)
+    (s : σ) : (StateT.bind x f) s = f (x s).1 (x s).2 := rfl
+
+/-- `StateT.pure` over `Id`, as a function of the state. -/
+theorem stateT_pure_apply {σ α : Type} (a : α) (s : σ) :
+    (StateT.pure a : StateT σ Id α) s = (a, s) := rfl
 
 /-- If each check preserves `W` and returns `true` only for elements satisfying `P`, a left
     `&&`-fold of the checks preserves `W` and returns `true` only if `init = true` and every
@@ -230,6 +238,25 @@ theorem optionMapM_run_fst (h : α → StateM σ β) (k : α → β) (o : Option
     simp only [StateT.run] at h'
     simp only [Option.mapM, StateT.run, Functor.map, StateT.map, h', Option.map_some]
     rfl
+
+/-- `Option.mapM` of a step that keeps the state keeps it. -/
+theorem optionMapM_run_snd {σ α β : Type} (f : α → StateM σ β)
+    (hf : ∀ a st, (f a st).2 = st) (o : Option α) (st : σ) : ((o.mapM f) st).2 = st := by
+  cases o with
+  | none => rfl
+  | some a =>
+    have : ((some a).mapM f) st = (some (f a st).1, (f a st).2) := rfl
+    rw [this]
+    exact hf a st
+
+/-- `List.mapM` of a step that keeps the state keeps it. -/
+theorem mapM_run_snd {σ α β : Type} (f : α → StateM σ β)
+    (hf : ∀ a st, (f a st).2 = st) (l : List α) (st : σ) : ((l.mapM f) st).2 = st := by
+  induction l generalizing st with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.mapM_cons, bind, pure, stateT_bind_apply, stateT_pure_apply]
+    rw [ih, hf]
 
 /-- A `forIn` over a list that ends with accumulator `a`, every step of which yields and
     changes a projection `π` of the accumulator by `step`, ends with `π a` the fold of `step`

@@ -92,6 +92,8 @@ Equational theory for the boolean shape walkers defined in
   passes), `Block.fvarTypesWellAnnotated_of_append_left`, `Block.fvarTypesWellAnnotated_append`
   (the check of a concatenation, the second part under `Block.extendTyping`), and the `VarTyping`
   helpers `annotates_mono`/`extend_mono`, `annotates_congr`/`extend_congr` and `extend_of_not_mem`.
+- `Stmt`/`Block.allSubstmts_of2`: two `allSubstmts` predicates give a third that each statement
+  gets from them.
 -/
 
 /-! ### Decomposition lemmas for the structural shape predicates
@@ -3472,6 +3474,41 @@ theorem Block.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
 end
 
 end DefUseOps
+
+/-! ## Two `allSubstmts` predicates -/
+
+mutual
+/-- Every statement of a list passes `h` when every one passes `f` and `g`, and `f` and `g`
+    give `h`. -/
+theorem Block.allSubstmts_of2 {f g h : Stmt P C → Bool}
+    (hfg : ∀ s, f s = true → g s = true → h s = true) :
+    ∀ ss : List (Stmt P C), Block.allSubstmts f ss = true → Block.allSubstmts g ss = true →
+      Block.allSubstmts h ss = true
+  | [], _, _ => by simp [Block.allSubstmts]
+  | s :: ss, hf, hg => by
+    simp only [Block.allSubstmts, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨Stmt.allSubstmts_of2 hfg s hf.1 hg.1, Block.allSubstmts_of2 hfg ss hf.2 hg.2⟩
+
+/-- Every substatement passes `h` when every one passes `f` and `g`, and `f` and `g` give `h`. -/
+theorem Stmt.allSubstmts_of2 {f g h : Stmt P C → Bool}
+    (hfg : ∀ s, f s = true → g s = true → h s = true) :
+    ∀ s : Stmt P C, Stmt.allSubstmts f s = true → Stmt.allSubstmts g s = true →
+      Stmt.allSubstmts h s = true
+  | .cmd c, hf, hg => by
+    rw [Stmt.allSubstmts_cmd] at hf hg ⊢; exact hfg _ hf hg
+  | .exit l md, hf, hg => by
+    rw [Stmt.allSubstmts_exit] at hf hg ⊢; exact hfg _ hf hg
+  | .block l ss md, hf, hg => by
+    rw [Stmt.allSubstmts_block, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg ss hf.2 hg.2⟩
+  | .ite c tss ess md, hf, hg => by
+    rw [Stmt.allSubstmts_ite, Bool.and_eq_true, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg tss hf.2.1 hg.2.1,
+      Block.allSubstmts_of2 hfg ess hf.2.2 hg.2.2⟩
+  | .loop gd m inv body md, hf, hg => by
+    rw [Stmt.allSubstmts_loop, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg body hf.2 hg.2⟩
+end
 
 end -- public section
 
