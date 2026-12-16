@@ -94,35 +94,38 @@ def CallGraph.addLeafNode (cg : CallGraph) (name : String) : CallGraph :=
     callers := cg.callers.insert name {} }
 
 /-- BFS worker for transitive closure. `getNeighbors` provides the edges.
-`allNodes` is a fixed universe of node names: all keys in the graph, which include every
-neighbor `getNeighbors` returns;
+`bound` is the number of nodes of the graph, which every node reached is one of, since each
+neighbor `getNeighbors` returns is itself a node; `seen` holds the members of `visited`, and
+`count` their number, which make the membership test and the length test constant time
+instead of a scan of the list.
 termination is proved via the lexicographic measure
-`(allNodes.length - visited.length, toVisit.length)`:
-- When `head ∈ visited`: `toVisit` shrinks (second component decreases).
-- When `head ∉ visited`: `visited` grows (first component decreases). -/
+`(bound - count, toVisit.length)`:
+- When `head` is in `seen`: `toVisit` shrinks (second component decreases).
+- When `head` is not in `seen`: `visited` grows (first component decreases). -/
 private def CallGraph.closureGo (getNeighbors : String → List String)
-    (allNodes : List String) (visited : List String) (toVisit : List String)
+    (bound : Nat) (seen : Std.HashSet String) (count : Nat) (visited : List String)
+    (toVisit : List String)
     : List String :=
   match toVisit with
   | [] => visited
   | head :: tail =>
-    if visited.contains head then
-      closureGo getNeighbors allNodes visited tail
+    if seen.contains head then
+      closureGo getNeighbors bound seen count visited tail
     else
       -- This guard is needed for the termination proof: it gives Lean the fact
-      -- `visited.length < allNodes.length` in the else branch.  Semantically it
+      -- `count < bound` in the else branch.  Semantically it
       -- could be hoisted to the top of the function, but keeping it here avoids
       -- an extra comparison on every call (the guard only fires in the rare case
       -- that visited has grown to cover the entire universe).
-      if allNodes.length ≤ visited.length then visited
+      if bound ≤ count then visited
       else
-        closureGo getNeighbors allNodes (head :: visited) (getNeighbors head ++ tail)
-termination_by (allNodes.length - visited.length, toVisit.length)
+        closureGo getNeighbors bound (seen.insert head) (count + 1) (head :: visited)
+          (getNeighbors head ++ tail)
+termination_by (bound - count, toVisit.length)
 
 /-- Compute transitive closure of callees; the result does not contain `name`. -/
 def CallGraph.getCalleesClosure (cg : CallGraph) (name : String) : List String :=
-  let allNodes := cg.callees.toList.map Prod.fst
-  (closureGo cg.getCallees allNodes [] [name]).filter (· ≠ name)
+  (closureGo cg.getCallees cg.callees.size {} 0 [] [name]).filter (· ≠ name)
 
 /-- True when `name` is part of a (possibly self-referencing) cycle in the
     call graph — i.e., it can transitively reach itself through callees. -/
@@ -136,8 +139,7 @@ def CallGraph.getAllCalleesClosure (cg : CallGraph) (names : List String) : List
 
 /-- Compute transitive closure of callers; the result does not contain `name`. -/
 def CallGraph.getCallersClosure (cg : CallGraph) (name : String) : List String :=
-  let allNodes := cg.callers.toList.map Prod.fst
-  (closureGo cg.getCallers allNodes [] [name]).filter (· ≠ name)
+  (closureGo cg.getCallers cg.callers.size {} 0 [] [name]).filter (· ≠ name)
 
 
 /-- Pick the SCC representative: prefer the alphabetically smallest node
@@ -315,7 +317,7 @@ Terminates because each iteration strictly grows `discoveredAxioms`
 def computeRelevantAxioms (prog : Program) (cg : FunctionCG)
     (fmap : FuncAxMap) (allAxiomNames : List String)
     (relevantFunctions discoveredAxioms : List String) : List String :=
-  let newAxioms := relevantFunctions.flatMap (fun fn => fmap.getD fn []) |>.uniq
+  let newAxioms := relevantFunctions.flatMap (fun fn => fmap.getD fn []) |>.uniqKeepLast
   let newAxioms := newAxioms.filter (fun a => a ∉ discoveredAxioms)
   if newAxioms.isEmpty then discoveredAxioms
   else if allAxiomNames.length ≤ discoveredAxioms.length then discoveredAxioms
@@ -332,8 +334,8 @@ def computeRelevantAxioms (prog : Program) (cg : FunctionCG)
       | none => [])
     -- Expand with call graph neighbors.
     let expandedFunctions := newFunctions.flatMap (fun fn =>
-      fn :: cg.getCalleesClosure fn ++ cg.getCallersClosure fn) |>.uniq
-    let updatedRelevantFunctions := (relevantFunctions ++ expandedFunctions).uniq
+      fn :: cg.getCalleesClosure fn ++ cg.getCallersClosure fn) |>.uniqKeepLast
+    let updatedRelevantFunctions := (relevantFunctions ++ expandedFunctions).uniqKeepLast
     computeRelevantAxioms prog cg fmap allAxiomNames updatedRelevantFunctions
                           newDiscoveredAxioms
 termination_by allAxiomNames.length - discoveredAxioms.length

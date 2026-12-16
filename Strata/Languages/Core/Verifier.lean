@@ -6135,8 +6135,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     | _, .unknown (some _) => valLifted.getD []
     | _, _                 => []
   let unflag (m : FlaggedLExprModel) : LExprModel := m.map fun (id, e, _) => (id, e)
+  let definedNames := definedNameSet varDefinitions
   let isReported (n : String) :=
-    Core.SMT.isReportedName (definedNameSet varDefinitions) n && !probeNames.contains n
+    Core.SMT.isReportedName definedNames n && !probeNames.contains n
   -- A constant is never missing: the model is partial only for want of a variable's value.
   ModelReport.of ((requestedVars.map (·.1.name)).filter fun v =>
       isReported v && !constants.contains v) isReported (unflag shown)

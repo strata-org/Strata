@@ -69,7 +69,8 @@ private def pureCallees (procs : List Procedure) (globals composites : List Stri
     impure := next
   return procNames.filter (!impure.contains ·)
 
-private def LaurelProgram.pureCallee (p : LaurelProgram) : String → Bool :=
+private def LaurelProgram.pureCalleeSets (p : LaurelProgram) :
+    Std.HashSet String × Std.HashSet String :=
   let procs := p.staticProcedures ++ p.types.flatMap fun
     | .Composite ct => ct.instanceProcedures
     | _ => []
@@ -78,7 +79,7 @@ private def LaurelProgram.pureCallee (p : LaurelProgram) : String → Bool :=
     | _ => none
   let pure := pureCallees procs (p.staticFields.map (·.name.text)) composites
   let procNames : Std.HashSet String := procs.foldl (·.insert ·.name.text) {}
-  fun c => c != "$quantifierBody" && (pure.contains c || !procNames.contains c)
+  (pure, procNames)
 
 private def LaurelProgram.throwingCallee (p : LaurelProgram) : String → Bool :=
   let procs := p.staticProcedures ++ p.types.flatMap fun
@@ -1009,8 +1010,10 @@ def eliminateStack (program : LaurelProgram) (wrapOld : StmtExprMd → Bool := f
     | .Constrained ct => some (ct.name.text, ct.witness)
     | _ => none
   let globals : Std.HashSet String := program.staticFields.foldl (·.insert ·.name.text) {}
+  let (pureSet, procNames) := program.pureCalleeSets
   let (program', st) := (mapLaurelProgramProceduresM run program).run
-    { witnesses, wrapOld, heapWriters, pure := program.pureCallee, throwing := program.throwingCallee, globals }
+    { witnesses, wrapOld, heapWriters,
+      pure := fun c => c != "$quantifierBody" && (pureSet.contains c || !procNames.contains c), throwing := program.throwingCallee, globals }
   (program', st.diags)
 
 def eliminateStackPass : LaurelPass where

@@ -265,32 +265,35 @@ theorem buildCallGraph_getCallees {items : List (String × List String)}
     simp [Std.HashMap.contains_eq_isSome_getElem?, hm] at hc
 
 /-- **The breadth-first closure is closed under the edges**: started from visited nodes `V`
-    without duplicates and nodes `T` to visit, all among the nodes `all`, which hold every
-    neighbor of theirs, and with every neighbor of a visited node visited or to visit, the
-    closure holds `V` and `T` and every neighbor of each of its nodes. -/
-private theorem closureGo_closed (N : String → List String) (all : List String)
-    (hN : ∀ v ∈ all, ∀ w ∈ N v, w ∈ all) :
-    ∀ V T, V.Nodup → (∀ v ∈ V, v ∈ all) → (∀ t ∈ T, t ∈ all) →
+    without duplicates, the set `seen` of them and their number `count`, and nodes `T` to visit,
+    all among the nodes `all`, which hold every neighbor of theirs and number at most `bound`, and
+    with every neighbor of a visited node visited or to visit, the closure holds `V` and `T` and
+    every neighbor of each of its nodes. -/
+private theorem closureGo_closed (N : String → List String) (all : List String) (bound : Nat)
+    (hbound : all.length ≤ bound) (hN : ∀ v ∈ all, ∀ w ∈ N v, w ∈ all) :
+    ∀ seen count V T, (∀ x, seen.contains x = Bool.true ↔ x ∈ V) → count = V.length →
+      V.Nodup → (∀ v ∈ V, v ∈ all) → (∀ t ∈ T, t ∈ all) →
       (∀ v ∈ V, ∀ w ∈ N v, w ∈ V ∨ w ∈ T) →
-      (∀ v ∈ V, v ∈ CallGraph.closureGo N all V T) ∧
-        (∀ t ∈ T, t ∈ CallGraph.closureGo N all V T) ∧
-        ∀ v ∈ CallGraph.closureGo N all V T, ∀ w ∈ N v, w ∈ CallGraph.closureGo N all V T := by
-  intro V T
-  induction V, T using CallGraph.closureGo.induct N all with
-  | case1 V =>
-    intro _ _ _ hcl
+      (∀ v ∈ V, v ∈ CallGraph.closureGo N bound seen count V T) ∧
+        (∀ t ∈ T, t ∈ CallGraph.closureGo N bound seen count V T) ∧
+        ∀ v ∈ CallGraph.closureGo N bound seen count V T, ∀ w ∈ N v,
+          w ∈ CallGraph.closureGo N bound seen count V T := by
+  intro seen count V T
+  induction seen, count, V, T using CallGraph.closureGo.induct N bound with
+  | case1 seen count V =>
+    intro _ _ _ _ _ hcl
     unfold CallGraph.closureGo
     exact ⟨fun _ h => h, nofun, fun v hv w hw => (hcl v hv w hw).resolve_right nofun⟩
-  | case2 V head tail hc ih =>
-    intro hnd hV hT hcl
+  | case2 seen count V head tail hc ih =>
+    intro hs hn hnd hV hT hcl
     unfold CallGraph.closureGo
     simp only [hc, ↓reduceIte]
-    have hhd : head ∈ V := by simpa using hc
-    obtain ⟨h1, h2, h3⟩ := ih hnd hV (fun t ht => hT t (List.mem_cons_of_mem _ ht))
+    have hhd : head ∈ V := (hs head).1 hc
+    obtain ⟨h1, h2, h3⟩ := ih hs hn hnd hV (fun t ht => hT t (List.mem_cons_of_mem _ ht))
       (fun v hv w hw => by grind)
     exact ⟨h1, fun t ht => (List.mem_cons.1 ht).elim (fun e => e ▸ h1 _ hhd) (h2 t), h3⟩
-  | case3 V head tail hc hlen =>
-    intro hnd hV hT _
+  | case3 seen count V head tail hc hlen =>
+    intro _ hn hnd hV hT _
     unfold CallGraph.closureGo
     simp only [hc, hlen, ↓reduceIte, Bool.false_eq_true]
     have hsub : ∀ x ∈ all, x ∈ V := fun x hx => Classical.byContradiction fun hxV => by
@@ -301,13 +304,19 @@ private theorem closureGo_closed (N : String → List String) (all : List String
       omega
     exact ⟨fun _ h => h, fun t ht => hsub t (hT t ht),
       fun v hv w hw => hsub w (hN v (hV v hv) w hw)⟩
-  | case4 V head tail hc hlen ih =>
-    intro hnd hV hT hcl
+  | case4 seen count V head tail hc hlen ih =>
+    intro hs hn hnd hV hT hcl
     unfold CallGraph.closureGo
     simp only [hc, hlen, ↓reduceIte, Bool.false_eq_true]
-    have hhd : head ∉ V := by simpa using hc
+    have hhd : head ∉ V := fun h => hc ((hs head).2 h)
     have hha : head ∈ all := hT head List.mem_cons_self
-    obtain ⟨h1, h2, h3⟩ := ih (List.nodup_cons.2 ⟨hhd, hnd⟩)
+    obtain ⟨h1, h2, h3⟩ := ih
+      (fun x => by
+        rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hs x, List.mem_cons]
+        exact ⟨fun h => h.elim (fun e => .inl e.symm) .inr,
+          fun h => h.elim (fun e => .inl e.symm) .inr⟩)
+      (by rw [hn, List.length_cons])
+      (List.nodup_cons.2 ⟨hhd, hnd⟩)
       (fun v hv => (List.mem_cons.1 hv).elim (· ▸ hha) (hV v))
       (fun t ht => (List.mem_append.1 ht).elim (hN head hha t) fun ht =>
         hT t (List.mem_cons_of_mem _ ht))
@@ -326,14 +335,16 @@ theorem getCalleesClosure_closed (cg : CallGraph)
   have hall : ∀ x, x ∈ cg.callees.toList.map Prod.fst ↔ cg.callees.contains x = Bool.true := by
     intro x
     rw [Std.HashMap.map_fst_toList_eq_keys, Std.HashMap.mem_keys, Std.HashMap.mem_iff_contains]
-  have hmem : ∀ x, x ∈ CallGraph.closureGo cg.getCallees (cg.callees.toList.map Prod.fst) [] [t] →
+  have hmem : ∀ x, x ∈ CallGraph.closureGo cg.getCallees cg.callees.size {} 0 [] [t] →
       x = t ∨ x ∈ cg.getCalleesClosure t := fun x hx => by
     by_cases e : x = t
     · exact .inl e
     · exact .inr (List.mem_filter.2 ⟨hx, by simpa using e⟩)
   by_cases ht : cg.callees.contains t = Bool.true
-  · obtain ⟨-, h2, h3⟩ := closureGo_closed cg.getCallees _
-      (fun v _ w hw => (hall w).2 (hN v w hw)) [] [t] List.nodup_nil nofun
+  · obtain ⟨-, h2, h3⟩ := closureGo_closed cg.getCallees _ cg.callees.size
+      (Nat.le_of_eq (by rw [List.length_map, Std.HashMap.length_toList]))
+      (fun v _ w hw => (hall w).2 (hN v w hw)) {} 0 [] [t]
+      (fun x => by simp) rfl List.nodup_nil nofun
       (fun _ h => (List.mem_singleton.1 h) ▸ (hall t).2 ht) nofun
     have ht' := h2 t List.mem_cons_self
     exact ⟨fun w hw => hmem w (h3 t ht' w hw), fun v hv w hw =>
@@ -500,26 +511,27 @@ theorem CGReach.edge {cg : CallGraph} {a b : String} (h : b ∈ cg.getCallees a)
 
 /-- Every node of the breadth-first closure satisfies a property closed under the edges that
     the visited nodes and the nodes to visit satisfy. -/
-private theorem closureGo_sound (N : String → List String) (all : List String)
+private theorem closureGo_sound (N : String → List String) (bound : Nat)
     (P : String → Prop) (hP : ∀ v, P v → ∀ w ∈ N v, P w) :
-    ∀ V T, (∀ v ∈ V, P v) → (∀ t ∈ T, P t) → ∀ x ∈ CallGraph.closureGo N all V T, P x := by
-  intro V T
-  induction V, T using CallGraph.closureGo.induct N all with
-  | case1 V =>
+    ∀ seen count V T, (∀ v ∈ V, P v) → (∀ t ∈ T, P t) →
+      ∀ x ∈ CallGraph.closureGo N bound seen count V T, P x := by
+  intro seen count V T
+  induction seen, count, V, T using CallGraph.closureGo.induct N bound with
+  | case1 seen count V =>
     intro hV _ x hx
     unfold CallGraph.closureGo at hx
     exact hV x hx
-  | case2 V head tail hc ih =>
+  | case2 seen count V head tail hc ih =>
     intro hV hT x hx
     unfold CallGraph.closureGo at hx
     simp only [hc, ↓reduceIte] at hx
     exact ih hV (fun t ht => hT t (List.mem_cons_of_mem _ ht)) x hx
-  | case3 V head tail hc hlen =>
+  | case3 seen count V head tail hc hlen =>
     intro hV _ x hx
     unfold CallGraph.closureGo at hx
     simp only [hc, hlen, ↓reduceIte, Bool.false_eq_true] at hx
     exact hV x hx
-  | case4 V head tail hc hlen ih =>
+  | case4 seen count V head tail hc hlen ih =>
     intro hV hT x hx
     unfold CallGraph.closureGo at hx
     simp only [hc, hlen, ↓reduceIte, Bool.false_eq_true] at hx
@@ -537,7 +549,7 @@ theorem mem_getCalleesClosure_iff (cg : CallGraph)
   · intro h
     obtain ⟨hx, hne⟩ := List.mem_filter.1 h
     exact ⟨by simpa using hne, closureGo_sound _ _ (CGReach cg t)
-      (fun _ hv _ hw => hv.trans (.edge hw)) [] [t] nofun
+      (fun _ hv _ hw => hv.trans (.edge hw)) _ _ [] [t] nofun
       (fun _ h => (List.mem_singleton.1 h) ▸ .refl _) n hx⟩
   · rintro ⟨hne, hr⟩
     have hcl := getCalleesClosure_closed cg hN t
