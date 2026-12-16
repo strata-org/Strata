@@ -20,8 +20,8 @@ Runs `Imperative.stepInterp` symbolically. In reading order:
   the entry points for a procedure and a program (`exploreProc`, `symExecProgram`);
 * `SymExecTree`: the path tree as an obligation program (`Result.treeStmts`);
 * `SymExecReplay`: the path a counterexample describes and the start of its replay
-  (`PcTrie.pick?`, `CompletedModel.seed`), which the explorer's counterexample back-link reads
-  (`Core.symExecCexLink`), and a replay of one obligation (`replayObl`).
+  (`PcTrie.pickW`, `CompletedModel.seedW`), which the explorer's counterexample back-link reads
+  (`Core.symExecCexLink`).
 
 The proofs are in `SymExecProps` (this file: symbols, the evaluator, the forking monad and the
 stepper) and `PathExplorerProps` (the explorer's merge).

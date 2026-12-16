@@ -908,9 +908,10 @@ def rigidNamesOfP (C : Core.Expression.TyContext) (typeArgs : List String)
 
 /-! A call that does not determine a callee type parameter gets a fresh opaque type in a program
 that was not type-checked (type checking rejects such a call). The opaque types of call
-elimination and procedure inlining skip the caller's type parameter named like the first of
-them: the prefixes are not reserved, and the passes name their types apart from every name of
-the program, type parameters included. -/
+elimination and procedure inlining do not take the name of the caller's type parameter named like
+the first of them. Call elimination names its types under a prefix that no name of the program
+starts with, type parameters included (`$__cety__` here); procedure inlining names its types apart
+from every name of the program. -/
 
 /-- `Q<t>` called from `P<$__cety_0>`; the call determines no `t`. -/
 def undeterminedCallCety :=
@@ -938,8 +939,7 @@ def printTypeDecls (phases : List Core.PipelinePhase) (p : Core.Program) : IO Un
       | .type t _ => some (t.names.map (·.name)) | _ => none}"
 
 /--
-info: [warning] callElim: the program uses names starting with '$__cety', which overlaps the prefixes '$__cety' this pass generates; it checks its generated names against the program's (slower).
-types: [[$__cety_1]]
+info: types: [[$__cety___0]]
 -/
 #guard_msgs in
 #eval printTypeDecls [Core.callElimPipelinePhase] (Core.getProgram undeterminedCallCety).fst

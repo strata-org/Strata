@@ -85,7 +85,7 @@ private theorem stripInline_constrFunc (c : List String) (k : LConstr CoreLParam
   rw [ite_eq_left (by simp [constrFunc])]
 
 /-- The fold factory of a well-formed factory is well-formed. -/
-private theorem factoryWF_withoutInline (h : FactoryWF F) : FactoryWF (withoutInline c F) :=
+theorem factoryWF_withoutInline (h : FactoryWF F) : FactoryWF (withoutInline c F) :=
   ⟨fun lf hlf => by
     obtain ⟨g, hg, rfl⟩ := withoutInline_mem_toArray hlf
     exact lfuncWF_stripInline (h.lfuncs_wf g hg)⟩

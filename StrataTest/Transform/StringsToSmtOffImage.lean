@@ -24,7 +24,7 @@ equations it emits satisfiable outside the image (`Strata.Transform.StringsToSmt
   `StringsToSmt.CastU8Off`, which the phase declares: an assertion that pins its value off the
   precondition does not pass, one that holds on it does; the translation is printed;
 * a conversion with a precondition applied to a literal off it is not evaluated: `cast_u8` is
-  read through `StringsToSmt.CastU8Off`, `cast_smt` fails closed;
+  read through `StringsToSmt.CastU8Off`, `cast_smt` through an uninterpreted function;
 * the body of a recursive function over `u8String`, whose equations have no solution at an
   SMT-LIB string outside the bytes' range (`f(xs, y) = f(xs, y) + 1` there), is guarded by the
   constraint of `y` and falls back to a declared uninterpreted function: a true property of it
@@ -89,7 +89,7 @@ procedure C ()
 
 -- `u16"\u{100}"` is not `latin1` and `cp"\u{30000}"` not `in_smt`: neither literal is evaluated.
 -- `cast_u8` is read through `StringsToSmt.CastU8Off` (`litOffPinned` does not pass), `cast_smt`
--- fails closed.
+-- through an uninterpreted function (`litOffSmt` is unknown).
 private def litPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -115,7 +115,7 @@ Result obtained during evaluation.
 assert_litOffPinned_calls_U16Str.CastU8_0: ❌ fail
 litOffPinned: ❌ fail
 assert_litOffSmt_calls_CpStr.CastSmt_0: ❌ fail
-litOffSmt: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+litOffSmt: ❓ unknown
 assert_litOn_calls_U16Str.CastU8_0: ✅ pass
 litOn: ✅ pass
 -/
@@ -158,17 +158,25 @@ procedure R(l : IntList, x : u8String)
 -- unfolding of the unreachable branch `f(xs, y) + 1`, and cvc5, with or without model-based
 -- instantiation, gives up on `recTrue` at once (`:reason-unknown incomplete`, its quantifier
 -- instantiation being incomplete): it is not passed, a loss of completeness, and `recFalse` is
--- not passed either.
+-- not passed either. What the solver answers depends on its version and options (with full
+-- saturation of quantifiers, `recTrue` passes and `recFalse` runs to the time limit), so the pins
+-- check what holds either way: `recTrue`, true in the source, does not fail, and `recFalse`, false
+-- in the source, does not pass.
 /--
 info: f_terminates_0: ✅ pass
 f_terminates_1: ✅ pass
 f_body_calls_IntList..tl_0: ✅ pass
 assume_one_calls_IntList..tl_0: ✅ pass
-recTrue: ❓ unknown
-recFalse: ❓ unknown
 -/
 #guard_msgs in
-#eval printVerdicts (parse recPgm)
+#eval do
+  let ls ← verdictLines (parse recPgm)
+  (ls.filter fun (l : String) =>
+    !(l.startsWith "recTrue:" || l.startsWith "recFalse:")).forM IO.println
+  unless ls.any (·.startsWith "recTrue:") && ls.any (·.startsWith "recFalse:") do
+    throw (IO.userError s!"recTrue or recFalse has no verdict: {ls}")
+  if ls.any (·.startsWith "recTrue: ❌") || ls.any (·.startsWith "recFalse: ✅") then
+    throw (IO.userError s!"a wrong verdict: {ls}")
 
 /--
 info: program Core;
@@ -186,7 +194,8 @@ function f (xs : IntList, y : smtString) : int {
 #eval showTranslatedNamed recPgm ["IntList", "StringsToSmt.RecOff.f", "f"]
 
 -- The fallback's name avoids the functions a datatype generates as well as the declared names:
--- with a constructor named `StringsToSmt.RecOff.f`, the fallback is `StringsToSmt.RecOff.f_0`.
+-- with a constructor named `StringsToSmt.RecOff.f`, the root is padded and the fallback is
+-- `StringsToSmt_.RecOff.f`.
 private def recCtorPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -214,16 +223,17 @@ datatype IntList {
 datatype Tag {
   StringsToSmt.RecOff.f()
 };
-function StringsToSmt.RecOff.f_0 (xs : IntList, y : smtString) : int;
+function StringsToSmt_.RecOff.f (xs : IntList, y : smtString) : int;
 function f (xs : IntList, y : smtString) : int {
-  if str.in.re(y, re.*(re.range("\0", "ÿ"))) then if IntList..isNil(xs) then 0 else if int.lt(str.to_code(str.at(y, 0)), 256) then f(IntList..tl(xs), y) else int.add(f(xs, y), 1) else StringsToSmt.RecOff.f_0(xs, y)
+  if str.in.re(y, re.*(re.range("\0", "ÿ"))) then if IntList..isNil(xs) then 0 else if int.lt(str.to_code(str.at(y, 0)), 256) then f(IntList..tl(xs), y) else int.add(f(xs, y), 1) else StringsToSmt_.RecOff.f(xs, y)
 }
 -/
 #guard_msgs in
-#eval showTranslatedNamed recCtorPgm ["IntList", "Tag", "StringsToSmt.RecOff.f_0", "f"]
+#eval showTranslatedNamed recCtorPgm ["IntList", "Tag", "StringsToSmt_.RecOff.f", "f"]
 
 -- The fallback's name avoids the operators the program uses, declared or not: with an axiom that
--- uses an undeclared `StringsToSmt.RecOff.f`, the fallback is `StringsToSmt.RecOff.f_0`.
+-- uses an undeclared `StringsToSmt.RecOff.f`, the root is padded and the fallback is
+-- `StringsToSmt_.RecOff.f`.
 #guard
   let before := (withPhase).takeWhile (Core.phaseName · != "stringsToSmt")
   match runPhases before (parse recPgm) with
@@ -235,13 +245,13 @@ function f (xs : IntList, y : smtString) : int {
     match Core.StringsToSmt.stringsToSmtProgram q with
     | .ok (_, out) =>
       let fns := out.decls.flatMap fun d => d.names.map (·.name)
-      fns.contains "StringsToSmt.RecOff.f_0"
+      fns.contains "StringsToSmt_.RecOff.f"
     | .error _ => false
   | .error _ => false
 
--- The fallbacks of two recursive declarations get two names, also when the first one's
--- fallback takes the name the second one's would have: with `StringsToSmt.RecOff.f` declared,
--- `f`'s fallback is `StringsToSmt.RecOff.f_0`, and `f_0`'s is `StringsToSmt.RecOff.f_0_0`.
+-- The fallbacks of two recursive declarations get two names: with `StringsToSmt.RecOff.f`
+-- declared, the root is padded, and `f`'s fallback is `StringsToSmt_.RecOff.f`, `f_0`'s
+-- `StringsToSmt_.RecOff.f_0`.
 private def recTwoPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -262,7 +272,7 @@ rec function f_0 (@[cases] xs : IntList, y : u8String) : int
     let fns := out.decls.flatMap fun
       | .func f _ => [f.name.name]
       | _ => []
-    fns.contains "StringsToSmt.RecOff.f_0" && fns.contains "StringsToSmt.RecOff.f_0_0" &&
+    fns.contains "StringsToSmt_.RecOff.f" && fns.contains "StringsToSmt_.RecOff.f_0" &&
       fns.eraseDups.length == fns.length
   | .error _ => false
 
@@ -282,7 +292,7 @@ rec function SeqOff.g (@[cases] xs : IntList, y : u8String) : int
   | .ok out =>
     let fns := out.decls.flatMap fun d => d.names.map (·.name)
     fns.contains "StringsToSmt.RecOff.SeqOff.g" &&
-      !fns.any (·.startsWith Core.StringsToSmt.seqOffPrefix)
+      !fns.any (·.startsWith (Core.StringsToSmt.seqOffPrefix Core.StringsToSmt.genRootBase))
   | .error _ => false
 
 -- The translation without the guard, written over SMT-LIB strings: its axioms have no model, and

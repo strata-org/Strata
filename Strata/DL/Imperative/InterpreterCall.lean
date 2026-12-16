@@ -57,6 +57,27 @@ variable {P : PureExpr}
     | some value => (evalBoundedList fuel factory store rest).map (value :: ·)
     | none => none
 
+/-- `evalBoundedList` through `InterpMeter.evalE`: evaluate the expressions in turn, each with
+    `evalE`, stopping at the first that does not reduce, then continue `k` with the values, or
+    with `none` if one does not reduce. -/
+@[expose] def evalListE [InterpLang P] {m : Type → Type} [InterpMeter P m] {α : Type}
+    (fuel : Nat) (factory : InterpLang.RFactory P) (store : RStore P) :
+    List P.Expr → (Option (List P.Expr) → m α) → m α
+  | [], k => k (some [])
+  | expr :: rest, k => InterpMeter.evalE (P := P) fuel factory store expr fun r => match r with
+    | some value => evalListE fuel factory store rest fun vs => k (vs.map (value :: ·))
+    | none => k none
+
+/-- Under the unmetered meter, `evalListE` continues with `evalBoundedList`'s result. -/
+@[simp] theorem evalListE_unmetered [InterpLang P] {m : Type → Type} {α : Type} (fuel : Nat)
+    (factory : InterpLang.RFactory P) (store : RStore P) (es : List P.Expr)
+    (k : Option (List P.Expr) → m α) :
+    evalListE (m := m) fuel factory store es k = k (evalBoundedList fuel factory store es) := by
+  induction es generalizing k with
+  | nil => rfl
+  | cons e es ih => cases h : InterpLang.boundedEval (P := P) fuel factory store e <;>
+      simp [evalListE, evalBoundedList, h, ih]
+
 /-- A point update of a store of any value type (runtime or semantic). -/
 @[expose] def storeUpdate [DecidableEq P.Ident] {V : Type _} (σ : P.Ident → Option V) (x : P.Ident)
     (v : V) : P.Ident → Option V :=
@@ -174,7 +195,8 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     (`runAbstractCallee`), as it does for every callee its call mode runs as its contract
     (`CallMode.runsContract`). -/
 @[expose] def runCallee {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (step : StepCmdM P CmdT m) (procName : String) (body : Body P CmdT)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (step : StepCmdM P CmdT m) (procName : String)
+    (body : Body P CmdT)
     (fac : InterpLang.RFactory P) (fuel : Nat) (entryStore : RStore P) : m (RStore P) :=
   match body with
   | .structured ss _ => do
@@ -196,7 +218,7 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     through `stepBaseCmdStore` at fuel `fuel` and factory `fac`: the executable counterpart of
     `Calls.HavocVars`. -/
 @[expose] def havocVarList {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (fuel : Nat) (fac : InterpLang.RFactory P) :
+    [MonadExcept StopReason m] [InterpMeter P m] (fuel : Nat) (fac : InterpLang.RFactory P) :
     List P.Ident → IStore P → m (IStore P)
   | [], st => pure st
   | name :: names, st => do
@@ -209,7 +231,7 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     that frame.  The executable counterpart of the `HavocVars` and `assumeEvents` premises of
     `EvalCmdExtE.call_abstract_sem`. -/
 @[expose] def runAbstractCallee {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (fuel : Nat) (fac : InterpLang.RFactory P)
+    [MonadExcept StopReason m] [InterpMeter P m] (fuel : Nat) (fac : InterpLang.RFactory P)
     (outputNames : List P.Ident) (post : ListMap String (Check P)) (entryStore : RStore P) :
     m (RStore P) := do
   let havocked ← havocVarList fuel fac outputNames (.ofStore entryStore)
@@ -242,7 +264,8 @@ inductive CmdView (P : PureExpr) [InterpLang P] (CmdT : Type) (Hdr : Type) [Deci
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The call protocol of a call of `procName` to `p` from `env` in mode `mode`, once its fuel and
-    call-depth budget are spent: evaluate the input arguments at fuel `fuel`, read the `out`
+    call-depth budget are spent: evaluate the input arguments at fuel `fuel` (`evalListE`), read
+    the `out`
     arguments, build the callee frame (`callEntryStore`), emit the precondition events
     (`rPreconditionEvents`: clause by clause, a non-free precondition with the call's site
     metadata, then every precondition as an assumption), run the body (`runCallee`) over `step`
@@ -254,7 +277,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
     output formals of the entry frame and emits every postcondition as an assumption at the
     post-havoc frame. -/
 @[expose] def callBody {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (mode : CallMode) (step : StepCmdM P CmdT m) (fuel fuel' : Nat)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (mode : CallMode) (step : StepCmdM P CmdT m)
+    (fuel fuel' : Nat)
     (p : Procedure P CmdT Hdr) (env : IEnv P) (procName : String) (args : List (CallArg P))
     (md : MetaData P) : m (IConfig P CmdT) := do
   let inArgs := getInputExprs args
@@ -263,7 +287,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
   let inputNames := ProcedureHeader.inputParams (P := P) p.header
   let outOnlyNames := outputOnlyParams (P := P) p.header
   let outputNames := ProcedureHeader.outputParams (P := P) p.header
-  let some inputVals := evalBoundedList fuel env.factory env.store.get inArgs
+  evalListE fuel env.factory env.store.get inArgs fun inputVals? => do
+  let some inputVals := inputVals?
     | throw .expressionDidNotEvaluate
   if inputVals.length ≠ inputNames.length then
     throw (.programCallInputArityMismatch procName)
@@ -300,7 +325,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
     over the stepper `step` at the decremented budget and fuel. `step` takes a proof that the fuel
     decreased, so that `stepCmdWith` can pass itself. -/
 @[expose] def dispatchCall {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] {CmdT : Type} [CmdDefs P CmdT]
+    [MonadExcept StopReason m] [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT]
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (fuel depth : Nat)
     (step : (d k : Nat) → k < fuel → StepCmdM P CmdT m) (env : IEnv P) (procName : String)
     (args : List (CallArg P)) (md : MetaData P)
@@ -332,7 +357,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
     in `Calls.typeInstantiatedCallee`.  An extension command that ends in a store becomes
     `.terminal` at that store. -/
 def stepCmdWith {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (view : CmdT → CmdView P CmdT Hdr m)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (view : CmdT → CmdView P CmdT Hdr m)
     (around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT))
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (depth : Nat)
     (fuel : Nat) (env : IEnv P) (cmd : CmdT) : m (IConfig P CmdT) :=
@@ -355,14 +380,15 @@ termination_by fuel
 decreasing_by all_goals omega
 
 abbrev stepCmd {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    (π : String → Option (Procedure P (CmdExt P) Hdr)) (mode : CallMode) (depth : Nat)
+    [InterpMeter P m] (π : String → Option (Procedure P (CmdExt P) Hdr)) (mode : CallMode)
+    (depth : Nat)
     (fuel : Nat) (env : IEnv P) (cmd : CmdExt P) : m (IConfig P (CmdExt P)) :=
   stepCmdWith CmdExt.view (fun _ x => x) π mode depth fuel env cmd
 
 /-- The call-aware driver: `runInterp` over `stepCmd π mode maxCallDepth`, nesting at most
     `maxCallDepth` calls. -/
 @[expose] def runCallInterp {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (π : String → Option (Procedure P (CmdExt P) Hdr))
+    [MonadExcept StopReason m] [InterpMeter P m] (π : String → Option (Procedure P (CmdExt P) Hdr))
     (mode : CallMode) (fuel : Nat) (cfg : IConfig P (CmdExt P))
     (maxCallDepth : Nat := defaultMaxCallDepth) : m (IConfig P (CmdExt P)) :=
   runInterp (stepCmd π mode maxCallDepth) fuel cfg

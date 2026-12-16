@@ -410,7 +410,7 @@ include iDec iBool iFvar iSubst iId iLId iHash iW
 theorem stmtReads_cmd (Lc : List P.Ident) (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     StmtReads Lc κ d f (.cmd c) := by
   rintro st a st' - h S hS - - - - - -
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
     rw [wpStmt_init_run] at h

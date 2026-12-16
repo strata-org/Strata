@@ -71,7 +71,8 @@ def verifyOptionsFlags : List Flag := [
       --no-solve every obligation gets a file, and a settled one has no check-sat. A \
       --phases order without contextualRewrite gives a goal that phase would prove a full \
       query. Runs may share <dir>: each verdict is the answer to its own run's query, and a \
-      file both runs name holds the last writer's. \
+      file both runs name holds the last writer's. A model-search query is written as \
+      <label>_<n>.model-search.smt2, numbered with the other files. \
       Hidden .strata-<hex>.smt2 files left by an interrupted run are safe to delete.",
     takesArg := .arg "dir" },
   { name := "no-solve",
@@ -171,7 +172,8 @@ def verifyOptionsFlags : List Flag := [
     help := s!"Counterexample-lifting verdict mode: {Core.CELMode.options}. "
       ++ "Default: 'off'. 'advisory' lifts only in a run that writes SARIF (--sarif, "
       ++ "--output-format sarif), whose counterexample properties report the lift. "
-      ++ "'gating' cannot be used with --vcgen usp or uwp, and reports a Python "
+      ++ "'gating' cannot be used with a --phases list that names passiveVC: use --vcgen usp or "
+      ++ "uwp without --phases. 'gating' reports a Python "
       ++ "program's deductive failures as unknown: the Python front end over-approximates and "
       ++ "rejects every model, so they stay unknown in every mode. 'gating' also reports as "
       ++ "unknown every deductive failure of a Laurel program that has a deterministic hole "
@@ -190,7 +192,7 @@ def verifyOptionsFlags : List Flag := [
       ++ "int.div, int.mod or datatype selector is applied to an input the counterexample "
       ++ "leaves out; when the replay reads a declared constant or a function without a body; "
       ++ "when it needs a value the counterexample leaves out whose type is a declared type "
-      ++ "(with or without parameters), a Sequence or a function type; when it needs real "
+      ++ "(with or without parameters) or a function type; when it needs real "
       ++ "arithmetic; and, under --vcgen symbolic, when the failure follows a choice in a "
       ++ "branch the counterexample does not take. Under 'gating', a failure whose solver query "
       ++ "contains an axiom or distinct fact (those declared before its procedure or lemma) is "
@@ -243,6 +245,35 @@ def verifyOptionsFlags : List Flag := [
       ++ "(lean-comp), or with a loop, CFG cut points or a call read through a contract "
       ++ "(lean-step), as unknown with the reason 'unsupported'.",
     takesArg := .arg "wp|vcgen" },
+  { name := "model-search",
+    help := "Ask a check again when the solver answers unknown or runs out of time: "
+      ++ "'off' (default) or 'after-unknown'. The second query encodes the check with "
+      ++ "sequences as a length and an element map, with every axiom, the array theory and the "
+      ++ "solver's model finding on (z3's smt.mbqi, cvc5's --mbqi). It looks for models only: "
+      ++ "its counterexample, or a cover's witness, read back as sequences, is reported when its "
+      ++ "values make the check's assumptions true and its goal false; any other answer leaves "
+      ++ "the first one. With a solver other than z3, a check is not asked again when it, or a "
+      ++ "function or axiom of the program, quantifies over a type holding sequences or maps; "
+      ++ "when a function or axiom of the program applies append, take or drop (safe or not); "
+      ++ "or when the check applies one of them to arguments that read a bound variable. A "
+      ++ "quantifier whose type is not given counts as one over sequences and maps.",
+    takesArg := .arg "off|after-unknown" },
+  { name := "model-search-timeout",
+    help := "Time limit in seconds of each query of --model-search (default: the "
+      ++ "--solver-timeout).",
+    takesArg := .arg "seconds" },
+  { name := "lift-work-budget",
+    help := "The total work B, in steps of the evaluator and the interpreter, of the lift of one "
+      ++ s!"counterexample (default: {Core.defaultLiftWorkBudget}). Each lift counts k, the "
+      ++ "linked phases whose back-links replay for its target, and gives each of its k + 1 "
+      ++ "stages B / (k + 1) steps: one per such phase, and one for the lift's own stage (the "
+      ++ "check of the counterexample against its verification condition, the replay and the "
+      ++ "checks after it). The runs of a stage share its steps in sequence. A check or replay "
+      ++ "that needs more than it has left gives no verdict, so its result is unknown. When "
+      ++ "0 < B < k + 1, every stage gets 1 step, so every lift that needs more ends unknown. "
+      ++ "Under --cel-mode gating, a failure whose replay needs more than a stage's share is "
+      ++ "reported unknown with the budget as the reason; a larger budget may confirm it.",
+    takesArg := .arg "steps" },
   { name := "parallel",
     help := "Number of parallel solver workers (default: 1, sequential).",
     takesArg := .arg "N" },
@@ -250,7 +281,7 @@ def verifyOptionsFlags : List Flag := [
     help := "With --incremental, cut the program into at least N sessions, each checked from a fresh solver (default: the --parallel count), or with 'nodes' make every node holding goals a session of its own. Runs with the same value give the same results whatever --parallel is, except that a goal retried after its solver failed starts again from an empty solver, so under lazy pruning it may then see fewer extra axioms.",
     takesArg := .arg "N|nodes" },
   { name := "incremental-pruning",
-    help := "With --incremental and --remove-irrelevant-axioms, 'lazy' (default) lets a solver keep the axioms earlier goals needed, so a goal may see more axioms than without --incremental and may then be reported proved, or a cover unreachable, where it is refuted or unknown without --incremental; 'exact' resets the solver when a goal drops an axiom it holds, so every goal sees exactly its own, at the cost of starting a solver again whenever that happens. Laurel programs always use 'exact'.",
+    help := "With --incremental and --remove-irrelevant-axioms, 'lazy' (default) lets a solver keep the axioms earlier goals needed, never another path's assumptions, so a goal may be checked with program axioms its own pruned query leaves out: it may then be proved, or a cover found unreachable, where without --incremental pruning left out an axiom it needs and it is refuted or unknown; 'exact' resets the solver when a goal drops an axiom it holds, so every goal sees exactly its own, at the cost of starting a solver again whenever that happens. Laurel programs always use 'exact'.",
     takesArg := .arg "lazy|exact" },
   { name := "set-option",
     help := "Set an SMT solver option verbatim as NAME=VALUE (repeatable), applied after the built-in prelude so it overrides it. Option names are solver-specific (e.g. for z3, `--set-option smt.mbqi=true`). For local experimentation on the local solver invocation.",
@@ -410,8 +441,9 @@ def vcgenNonLeanFlagIssues (opts : Core.VerifyOptions) : List String :=
     `--vcgen symexec:merge-above:N` sets, and for a pipeline with neither phase (such as the
     default order of `--vcgen wp`, whose WP and SSA phases keep no paths); `--vcgen symexec`
     selects how the symbolic execution phase merges, so an explicit pipeline without one never
-    reads it; `--cel-mode gating` is refused for a pipeline that runs passive VC generation,
-    which has no proved counterexample back-link (`Core.VerifyOptions.celGatingIssue?`).
+    reads it; `--cel-mode gating` is refused for a phase list whose passive VC phase has no
+    counterexample back-link, which a pipeline built in code may have
+    (`Core.VerifyOptions.celGatingIssue?`).
     Under a Lean mode the issues are `vcgenLeanFlagIssues`; under another mode they
     also include the `--lean-*` flags (`vcgenNonLeanFlagIssues`).
     `--path-cap none` sets no cap, so it is accepted. `phases` is the pipeline the run executes,
@@ -628,6 +660,22 @@ def parseVerifyOptions (pflags : ParsedFlags)
       base.leanGenerator with
     | .ok g => pure g
     | .error msg => exitFailure msg
+  let modelSearch ← match pflags.getString "model-search" with
+    | .none => pure base.modelSearch
+    | .some s => match Core.ModelSearchMode.ofString? s with
+      | .some m => pure m
+      | .none => exitFailure s!"Invalid model-search: '{s}'. Must be 'off' or 'after-unknown'."
+  let modelSearchTimeout ← match pflags.getString "model-search-timeout" with
+    | .none => pure base.modelSearchTimeout
+    | .some s => match s.toNat? with
+      | .some n => pure (some n)
+      | .none => exitFailure s!"Invalid model-search timeout: '{s}'"
+  let liftWorkBudget ← match pflags.getString "lift-work-budget" with
+    | .none => pure base.liftWorkBudget
+    | .some s => match s.toNat? with
+      | .some n => if n == 0 then exitFailure "--lift-work-budget must be at least 1."
+                   else pure n
+      | .none => exitFailure s!"Invalid lift work budget: '{s}'. Must be a positive number."
   let parallelWorkers ← match pflags.getString "parallel" with
     | .none => pure base.parallelWorkers
     | .some s => match s.toNat? with
@@ -750,6 +798,9 @@ def parseVerifyOptions (pflags : ParsedFlags)
     pathCap,
     vcgen,
     celMode,
+    modelSearch,
+    modelSearchTimeout,
+    liftWorkBudget,
     parallelWorkers,
     minSessions,
     splitByNode,

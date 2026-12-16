@@ -1035,7 +1035,7 @@ private theorem getConsts_eraseAscriptions_subset (e : Expression.Expr) :
   | _ => simp_all [LExpr.eraseAscriptions, LExpr.getConsts] <;> grind [List.Subset]
 
 /-- Erasing the ascriptions of a well-typed expression keeps it well typed. -/
-private theorem exprWellTyped_eraseAscriptions {C : LContext CoreLParams} {ts : TypeScopes}
+theorem exprWellTyped_eraseAscriptions {C : LContext CoreLParams} {ts : TypeScopes}
     {e : Expression.Expr} {τ : LMonoTy} (h : ExprWellTyped C ts e τ) :
     ExprWellTyped C ts e.eraseAscriptions τ := by
   obtain ⟨hty, hk, hs⟩ := h

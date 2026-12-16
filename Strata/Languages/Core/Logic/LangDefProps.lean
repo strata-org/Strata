@@ -43,11 +43,17 @@ state its rules directly over `EventLang.core` / `EventLang.coreBlock`.
 
 The file also shows that a run of `EventLang.coreBlock` from a configuration without calls
 (`CallFree`) is a run over `EvalE` and back (`star_evalE`, `star_core`), which never looks up a
-procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it.
+procedure; `Core.Logic.Hoare.Triple.of_noCalls` is built on it. Wrapping a statement list in a
+block keeps the block condition (`blockInitEnvWF_wrap`) and the absence of calls
+(`callFree_wrap`).
 
 Renaming the operators of a statement list or of a CFG keeps its entry condition, at parameters
 that declare the names the operators are renamed to (`blockInitEnvWF_renameOpNodes`,
 `cfgInitEnvWF_renameOpNodes`).
+
+Reserving more prefixes admits fewer entries (`BlockInitEnvWF.of_extend`,
+`CFGInitEnvWF.of_extend`), and reserving a prefix `q` keeps an entry whose store binds no name
+starting with `q` and whose block defines none (`blockInitEnvWF_extend_of_fresh`).
 
 ## Two facts do the work
 
@@ -682,6 +688,20 @@ theorem CFGInitEnvWF.restrictTo {params : InitEnvWFParams} {cfg : Core.DetCFG}
 
 /-! ## Call-free Core runs are runs over `EvalE` -/
 
+/-- The block condition on a statement list gives the one on the list wrapped in a block. -/
+theorem blockInitEnvWF_wrap {params : InitEnvWFParams} {ss : Statements} {l : String}
+    {md : Imperative.MetaData Expression} {ρ : Imperative.Env Expression}
+    (h : BlockInitEnvWF params ss ρ) : BlockInitEnvWF params [.block l ss md] ρ := by
+  refine BlockInitEnvWF.of_defUseOk h.toWellFormedSemanticEval h.storeWellDefined ?_ ?_
+    h.reservedFreshCore ?_ ?_ h.factoryDeclared h.runtimeFactoryDeclared ?_ ?_ ?_
+  · simpa [Block.definedVars, Stmt.definedVars] using h.defsUndefined
+  · simpa [Block.definedVars, Stmt.definedVars] using h.definedVarsNotReservedCore
+  · simpa [Block.labels, Stmt.labels] using h.exitsNotReserved
+  · simpa [Block.defUseWellFormed, Stmt.defUseWellFormed] using h.defUseOk
+  · simpa [Block.InitTypesInhabited, Block.initTypes, Stmt.initTypes] using h.initTypesInhabited
+  · simpa [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated] using h.fvarTypesOk
+  · simpa [Block.measures, Stmt.measures] using h.measuresTyped
+
 section CallFree
 
 open Imperative.BigStep
@@ -741,7 +761,70 @@ theorem star_core (π : String → Option Procedure) {c c' : Config Expression C
   | step_block_body _ ih => exact .step_block_body ih
   | _ => constructor <;> assumption
 
+/-- A statement list without calls, wrapped in a block, still has no call. -/
+theorem callFree_wrap {ss : Statements} {l : String} {md : Imperative.MetaData Expression}
+    {ρ : Imperative.Env Expression} (h : Statements.noCalls ss = Bool.true) :
+    CallFree (.stmts [.block l ss md] ρ) := by
+  simpa [CallFree, Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts,
+    Statement.isNotCall] using h
+
 end CallFree
+
+/-- The gate gives the gate with a prefix `q` reserved when no name the entry store binds and no
+    variable the block defines starts with `q`. -/
+theorem blockInitEnvWF_extend_of_fresh {base : InitEnvWFParams} {q : String} {ss : Statements}
+    {ρ : Imperative.Env Expression} (h : BlockInitEnvWF base ss ρ)
+    (hstore : ∀ x, (ρ.store x).isSome → ¬ q.toList.isPrefixOf x.name.toList)
+    (hdefs : ∀ x ∈ Imperative.Block.definedVars ss false, ¬ q.toList.isPrefixOf x.name.toList) :
+    BlockInitEnvWF (base.extend [q]) ss ρ := by
+  have hres : ∀ name : String, ¬ q.toList.isPrefixOf name.toList →
+      (∀ p ∈ base.prefixIdents, ¬ p.toList.isPrefixOf name.toList) →
+      ∀ p ∈ (base.extend [q]).prefixIdents, ¬ p.toList.isPrefixOf name.toList := by
+    intro name hq hb p hp
+    rcases List.mem_cons.1 hp with rfl | hp
+    · exact hq
+    · exact hb p hp
+  exact { h with
+    definedVarsNotReserved := fun x hx name he =>
+      hres name (by subst he; exact hdefs _ hx) (h.definedVarsNotReserved x hx name he)
+    reservedFresh := fun x hx name he =>
+      hres name (by subst he; exact hstore _ hx) (h.reservedFresh x hx name he) }
+
+/-- The gate with more prefixes reserved gives the gate. -/
+theorem BlockInitEnvWF.of_extend {base : InitEnvWFParams} {R : List String} {ss : Statements}
+    {ρ : Imperative.Env Expression} (h : BlockInitEnvWF (base.extend R) ss ρ) :
+    BlockInitEnvWF base ss ρ :=
+  { h with
+    definedVarsNotReserved := fun x hx name he p hp =>
+      h.definedVarsNotReserved x hx name he p (List.mem_append_right _ hp)
+    reservedFresh := fun x hx name he p hp =>
+      h.reservedFresh x hx name he p (List.mem_append_right _ hp) }
+
+/-- The gate of a control-flow graph with more prefixes reserved gives the gate. -/
+theorem CFGInitEnvWF.of_extend {base : InitEnvWFParams} {R : List String} {cfg : Core.DetCFG}
+    {ρ : Imperative.Env Expression} (h : CFGInitEnvWF (base.extend R) cfg ρ) :
+    CFGInitEnvWF base cfg ρ :=
+  { h with
+    definedVarsNotReserved := fun x hx name he p hp =>
+      h.definedVarsNotReserved x hx name he p (List.mem_append_right _ hp)
+    reservedFresh := fun x hx name he p hp =>
+      h.reservedFresh x hx name he p (List.mem_append_right _ hp) }
+
+/-- No prefix of `base` is comparable with a prefix `mp` that starts with `q` when none is
+    comparable with `q`. -/
+theorem prefixes_apart_of_prefix {base : InitEnvWFParams} {q mp : String}
+    (hq : q.toList <+: mp.toList)
+    (hprefixes : ∀ p ∈ base.prefixIdents,
+      ¬ p.toList.isPrefixOf q.toList ∧ ¬ q.toList.isPrefixOf p.toList) :
+    ∀ p ∈ base.prefixIdents,
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList := by
+  intro p hp
+  obtain ⟨h1, h2⟩ := hprefixes p hp
+  simp only [List.isPrefixOf_iff_prefix] at h1 h2 ⊢
+  refine ⟨fun h => ?_, fun h => h2 (hq.trans h)⟩
+  rcases List.prefix_or_prefix_of_prefix h hq with h' | h'
+  · exact h1 h'
+  · exact h2 h'
 
 /-! ## Renaming operators keeps the entry gate -/
 

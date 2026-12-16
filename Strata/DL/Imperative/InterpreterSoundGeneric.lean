@@ -393,7 +393,8 @@ theorem obs_stepBaseCmdStore_sound [InterpLangTyped P] (obs : InterpObs P m)
   rcases cmd with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ <;>
     (repeat' (first
       | split at h
-      | simp only [stepBaseCmdStore, Bool.and_eq_true, List.forM_eq_forM,
+      | simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered, Bool.and_eq_true,
+            List.forM_eq_forM,
           InterpObs.run_bind, InterpObs.run_pure, InterpObs.run_throw, Prod.mk.injEq,
           Except.ok.injEq, reduceCtorEq, false_and] at h))
   all_goals obtain ⟨rfl, rfl⟩ := h
@@ -485,7 +486,7 @@ private theorem obs_resolveGuard_sound [InterpLangBool P] (obs : InterpObs P m) 
         some (if b then HasBool.ttVal F else HasBool.ffVal F) := by
   cases g with
   | det c =>
-    simp only [resolveGuard] at h
+    simp only [resolveGuard, InterpMeter.evalE_unmetered] at h
     split at h
     · rename_i r hr
       have hg := hEval.guard hds (hfac ▸ hr)

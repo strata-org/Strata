@@ -60,11 +60,10 @@ theorem entryHeap_spec {Γ : UnorderedProgram} {params : Core.Logic.InitEnvWFPar
 
 /-- An allocation of a composite of `Γ` keeps a heap well tagged: the only new object has the
 composite's tag. -/
-theorem wellTagged_newObj {Γ : UnorderedProgram} {f : Fac} {h h' v r : SemValue}
+theorem wellTagged_newObj {Γ : UnorderedProgram} {f : Fac} {h h' v : SemValue}
     {ty : TypeName} {cd : CompositeDecl} (hc : Γ.findComposite? ty = some cd)
-    (hwt : WellTagged Γ f h) (hn : NewObj f h ty v r h') : WellTagged Γ f h' := fun o ho ha => by
-  obtain ⟨-, -, -, htag, hex, -, -⟩ := hn
-
+    (hwt : WellTagged Γ f h) (hn : NewObj f h ty v h') : WellTagged Γ f h' := fun o ho ha => by
+  obtain ⟨-, -, htag, hex, -, -⟩ := hn
   rcases hex o ho ha with hold | rfl
   · exact hwt o ho hold
   · have hc' : Γ.composites.find? (·.name == ty) = some cd := hc
@@ -76,10 +75,10 @@ theorem wellTagged_newObj {Γ : UnorderedProgram} {f : Fac} {h h' v r : SemValue
 
 /-- An allocation of an array keeps a heap well tagged: the only new object has the tag of
 arrays of its element type. -/
-theorem wellTagged_newArr {Γ : UnorderedProgram} {f : Fac} {h h' n v r : SemValue}
-    {ety : LMonoTy} (hwt : WellTagged Γ f h) (hn : NewArr Γ f h ety n v r h') :
+theorem wellTagged_newArr {Γ : UnorderedProgram} {f : Fac} {h h' n v : SemValue}
+    {ety : LMonoTy} (hwt : WellTagged Γ f h) (hn : NewArr Γ f h ety n v h') :
     WellTagged Γ f h' := fun o ho ha => by
-  obtain ⟨-, -, -, htag, hex, -⟩ := hn
+  obtain ⟨-, -, htag, hex, -⟩ := hn
   rcases hex o ho ha with hold | rfl
   · exact hwt o ho hold
   · exact .inr ⟨ety, htag⟩
@@ -87,7 +86,7 @@ theorem wellTagged_newArr {Γ : UnorderedProgram} {f : Fac} {h h' n v r : SemVal
 /-- A field write keeps a heap well tagged: it allocates nothing. -/
 theorem wellTagged_write {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f)
     {r : FieldRef} {d : FieldDecl} (hrd : (r, d) ∈ programFields Γ) {h o w h' : SemValue}
-    (hh : IsOfTy f h heapTy) (ho : IsOfTy f o refTy) (hw : IsOfTy f w (fieldMonoTy Γ d))
+    (hh : IsOfTy f h heapTy) (ho : IsOfTy f o compositeTy) (hw : IsOfTy f w (fieldMonoTy Γ d))
     (hwr : apiEval f [("$h", h), ("$o", o), ("$w", w)]
       (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst r (fieldMonoTy Γ d))
         (apiVar "$w")) = some h')

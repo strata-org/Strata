@@ -46,7 +46,9 @@ Key theorems:
 * `verify_counterexample_sound` — the top-level statement;
 * `verify_counterexample_sound_levelsT` — the same from per-level validity for the lifted
   target;
-* `LiftPremises.of_obligation` — the premises for a result pending with its own obligation.
+* `LiftPremises.of_obligation` — the premises for a result pending with its own obligation;
+* `extractedFuel_valid` — the validation fuel the lift gives its extraction is valid
+  (`CexValuationValid`).
 
 Key definition: `LiftPremises`, the premises of the end-to-end theorems. They use
 `VCResult.target`, `VCResult.liftObligation` (`Verifier.lean`), `DefinitionsRemoved`
@@ -65,9 +67,11 @@ public section
     from `pk`; the result's own obligation is that one without some of its definitions, as the
     verifier discharges it. -/
 structure LiftPremises (p : Program) (phases : List PipelinePhase) (pk : Program)
-    (links : List RuntimeBackLink) (factory : @Lambda.Factory CoreLParams) (result : VCResult)
-    (valuation : RStore Expression) (link : ObligationExtraction.ExtractBackLink) : Prop where
-  /-- A run of `phases` on `p` succeeds with output program `pk` and carriers `links`. -/
+    (links : LiftWorkBudget → List RuntimeBackLink) (factory : @Lambda.Factory CoreLParams)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink) : Prop where
+  /-- A run of `phases` on `p` succeeds with output program `pk` and carriers `links`, a
+      function of the share they are built under. -/
   run : ∃ s0 ctx pfx w st w',
     runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w'
   /-- The factory is well-formed. -/
@@ -99,7 +103,8 @@ structure LiftPremises (p : Program) (phases : List PipelinePhase) (pk : Program
     `LiftPremises` then holds from the premises about the result's obligation, as for a result
     discharged with all its definitions. -/
 theorem LiftPremises.of_obligation {p : Program} {phases : List PipelinePhase} {pk : Program}
-    {links : List RuntimeBackLink} {factory : @Lambda.Factory CoreLParams} {result : VCResult}
+    {links : LiftWorkBudget → List RuntimeBackLink} {factory : @Lambda.Factory CoreLParams}
+    {result : VCResult}
     {valuation : RStore Expression} {link : ObligationExtraction.ExtractBackLink}
     (hrun : ∃ s0 ctx pfx w st w',
       runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w')
@@ -121,78 +126,97 @@ theorem LiftPremises.of_obligation {p : Program} {phases : List PipelinePhase} {
     hl ▸ hsc⟩
 
 /-- **The lift's outcome is `composeRuntimeBackLinks`'.**  The outcome of
-    `composeRuntimeBackLinksNoLink`, which `VCResult.liftCounterexample` reads, is the outcome
+    `composeRuntimeBackLinksRanOut`, which `VCResult.liftCounterexample` reads, is the outcome
     `composeRuntimeBackLinks` gives: both fold `composeRuntimeBackLinks.step`, and the first carries
-    the phase alongside. -/
-private theorem composeRuntimeBackLinksNoLink_fst (target : Target)
+    whether a level ran out alongside. -/
+private theorem composeRuntimeBackLinksRanOut_fst (target : Target)
     (π : String → Option Procedure) (links : List RuntimeBackLink)
     (initial : BackLinkOutcome Expression Command) (procName : Option String) :
-    (composeRuntimeBackLinksNoLink target π links initial procName).1 =
+    (composeRuntimeBackLinksRanOut target π links initial procName).1 =
       composeRuntimeBackLinks target π links initial procName := by
-  unfold composeRuntimeBackLinksNoLink composeRuntimeBackLinks
-  change (List.foldl (α := (_ × Target × _) × Option String) _ _ _).1.1 =
-    (List.foldl _ (((initial, target, procName), (none : Option String)).1) _).1
-  generalize ((initial, target, procName), (none : Option String)) = A
-  induction links.reverse generalizing A with
-  | nil => rfl
-  | cons _ _ ih => obtain ⟨_, _⟩ := A; exact ih _
+  have h : ∀ {α β γ : Type} (f : α × γ → β → α × γ) (g : α → β → α),
+      (∀ a b, (f a b).1 = g a.1 b) → ∀ (l : List β) (A : α × γ),
+        (l.foldl f A).1 = l.foldl g A.1 := by
+    intro _ _ _ f g hf l
+    induction l with
+    | nil => intro; rfl
+    | cons _ _ ih => intro A; simp only [List.foldl_cons, ih, hf]
+  unfold composeRuntimeBackLinksRanOut composeRuntimeBackLinks
+  exact congrArg Prod.fst (h _ _ (fun ⟨_, _⟩ _ => rfl) _ _)
+
+/-- The validation fuel the lift gives its extraction (`extractedFuel`, from the valuation
+    `valuation` with verdict `verdict` for the extracted obligation `lob`, in `factory`) is valid
+    (`CexValuationValid`): when it is a fuel, the bounded check at that fuel finds `valuation`
+    violating `lob`. -/
+theorem extractedFuel_valid [LiftWorkBudget] (factory : @Lambda.Factory CoreLParams)
+    (valuation : RStore Expression) (verdict : Imperative.CEValidationVerdict String)
+    (lob : ProofObligation Expression) :
+    CexValuationValid factory lob
+      { valuation := valuation, fuel := (extractedFuel factory valuation verdict lob).1 } := by
+  have h := cexValuationValid_of_lift factory lob valuation verdict vcCheckDefaultFuel
+    liftWorkBudget
+  cases verdict <;> exact h
 
 /-- **End-to-end soundness from per-level validity for the lifted target.**  As
     `verify_counterexample_sound`, with every level of the run valid for the target it lifts
     (`LevelsOKT`) in place of validity for every target (`LevelsOK`, which implies it:
     `levelsOKT_of_levelsOK`). -/
 theorem verify_counterexample_sound_levelsT
-    (p : Program) (phases : List PipelinePhase) (pk : Program) (links : List RuntimeBackLink)
+    (p : Program) (phases : List PipelinePhase) (pk : Program)
+    (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
-    (h : LiftPremises p phases pk links factory result valuation link) :
-    (∃ records, RunRecords p phases pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          LevelsOKT π (pk.unitBodyOf n) result.target (some n) links →
-          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) := by
-  obtain ⟨⟨_, _, _, _, _, _, hrun⟩, hWF, hCB, ⟨_, lob, hpend⟩, ⟨_, hext, hmem, hrm⟩, hmb, hsc⟩ :=
-    h
+    (h : LiftPremises p phases pk links factory result valuation link)
+    (huniq : pk.ProcNamesUnique) :
+    (∃ records, RunRecords p phases pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        LevelsOKT π (pk.unitBodyOf link.procName) result.target (some link.procName) (links w) →
+        ∀ o, (result.liftCounterexample factory π (links w) pk).reconstruction =
+            .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) := by
+  letI : LiftWorkBudget := ⟨result.liftStageWorkLeft⟩
+  obtain ⟨⟨_, _, _, _, _, _, hrun⟩, hWF, hCB, ⟨verdict, lob, hpend⟩, ⟨_, hext, hmem, hrm⟩, hmb,
+    hsc⟩ := h
   have hl : result.liftObligation = lob := by simp [VCResult.liftObligation, hpend]
   rw [hl] at hmem hrm hmb hsc
   obtain ⟨hlab, -, -, hmd, -⟩ := hrm
-  obtain ⟨n, hn, hvalid⟩ :=
-    reconstructAssertionFromCexValuation_valid_bodyOf_of_cex _ _ _ hext _ _ hmem π _ hWF hCB _
-      (cexValuationValid_of_lift ..) (fun _ _ => hmb) (fun _ e o _ => hsc e o)
-  refine ⟨runTransformsWithBackLinks_records _ _ _ _ _ _ _ _ _ _ hrun, n, hn, fun huniq =>
-    ⟨(hvalid huniq).1, fun hcf hlevels o ho => ?_⟩⟩
-  simp only [VCResult.liftCounterexample, extractedOutcome, hpend,
-    composeRuntimeBackLinksNoLink_fst] at ho
+  obtain ⟨hbody, hvalid⟩ :=
+    reconstructAssertionFromCexValuationW_valid_bodyOf_of_cex _ _ _ hext _ _ hmem huniq π _
+      (extractedFuel factory valuation verdict lob).2 hWF hCB _
+      (extractedFuel_valid ..) (fun _ _ => hmb) (fun _ e o _ => hsc e o)
+  obtain ⟨records, hrecs⟩ := runTransformsWithBackLinks_records _ _ _ _ _ _ _ _ _ _ hrun
+  refine ⟨⟨records, hrecs w⟩, hbody, fun hcf hlevels o ho => ?_⟩
+  simp only [VCResult.liftCounterexample, extractedOutcome, hpend] at ho
   split at ho <;> cases ho
   · exact validOutcomeT_empty ..
-  · rw [hn]
+  · rw [composeRuntimeBackLinksRanOut_fst]
     refine composeRuntimeBackLinks_sound_levelsT π _ _ _ _ hlevels _ ?_
     rw [VCResult.target, hlab, hmd]
-    exact Program.unitBodyOf_of_contractFree hcf n ▸ (hvalid huniq).2
+    exact Program.unitBodyOf_of_contractFree hcf _ ▸ hvalid
 
 /-- **End-to-end soundness of a lifted counterexample.**
 
     Under the premises `LiftPremises` (a run of `phases` on `p` with output program `pk` and
-    carriers `links`, a well-formed factory without Boolean constructors, and a result pending
+    carriers `links`, a function of the share they are built under, a well-formed factory
+    without Boolean constructors, and a result pending
     with the solver's `valuation` for an obligation and link the linked extraction produced
     from `pk`, adequate for that obligation and well-scoped, the result's own obligation being
-    that one without some of its definitions):
+    that one without some of its definitions), and with the procedure names of `pk` unique
+    (`Program.ProcNamesUnique`):
 
-    * the carriers are those of a chained list of successful runs of `phases` from `p` to
-      `pk` (`RunRecords`);
-    * the lift starts at the procedure `n` of `pk` named by the link's entry
-      (`procNameOfBody?`); when `pk` declares no other procedure named `n`, the body of
-      `n` is that entry, and
+    * for every share `w`, the carriers `links w` are those of a chained list of successful
+      runs of `phases` from `p` to `pk` (`RunRecords`);
+    * the lift starts at the procedure of `pk` the link names (`ExtractBackLink.procName`),
+      whose body is the link's entry, and
     * when moreover `pk` is contract-free (as every obligation program is) and the levels of
-      the run are valid at their units (`LevelsOK`, which holds outright when every link is
-      valid at every pair), the outcome the lift reconstructs is valid for the target as
+      the run under `w` are valid at their units (`LevelsOK`, which holds outright when every
+      link is valid at every pair), the outcome the lift reconstructs is valid for the target as
       rewritten along the pipeline, at the unit the first level lifts at.
 
     A result the default back end discharges is pending with the extracted obligation, and its
@@ -201,25 +225,27 @@ theorem verify_counterexample_sound_levelsT
     `DefinitionsRemoved` holds (`definitionsRemoved_discharged`); with irrelevant-axiom
     removal on it also lacks some axioms, and is not covered. -/
 theorem verify_counterexample_sound
-    (p : Program) (phases : List PipelinePhase) (pk : Program) (links : List RuntimeBackLink)
+    (p : Program) (phases : List PipelinePhase) (pk : Program)
+    (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
-    (h : LiftPremises p phases pk links factory result valuation link) :
-    (∃ records, RunRecords p phases pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          LevelsOK π (pk.unitBodyOf n) links (runtimeUnits result.target (some n) links) →
-          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) := by
-  obtain ⟨hrecs, n, hn, hv⟩ := verify_counterexample_sound_levelsT _ _ _ _ _ π _ _ _ h
-  exact ⟨hrecs, n, hn, fun hu => ⟨(hv hu).1, fun hcf hl =>
-    (hv hu).2 hcf (levelsOKT_of_levelsOK _ _ _ _ _ hl)⟩⟩
+    (h : LiftPremises p phases pk links factory result valuation link)
+    (huniq : pk.ProcNamesUnique) :
+    (∃ records, RunRecords p phases pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        LevelsOK π (pk.unitBodyOf link.procName) (links w)
+          (runtimeUnits result.target (some link.procName) (links w)) →
+        ∀ o, (result.liftCounterexample factory π (links w) pk).reconstruction =
+            .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) := by
+  obtain ⟨hrecs, hbody, hv⟩ := verify_counterexample_sound_levelsT _ _ _ _ w _ π _ _ _ h huniq
+  exact ⟨hrecs, hbody, fun hcf hl => hv hcf (levelsOKT_of_levelsOK _ _ _ _ _ hl)⟩
 
 end -- public section
 

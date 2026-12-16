@@ -1193,7 +1193,7 @@ private theorem shL_of_local :
     ∀ {ss : PStmts P}, isLocal ss = true → K (.normal σ) → ShL F ss σ K
   | [], _, hK => hK
   | s :: rest, h, hK => by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ <;>
       first | exact shL_of_local (ss := rest) h hK | nomatch h
 
 omit iBE iLB iHF iSF iHI iLI iHa iHFs iWL iOp iLF iLFs iLV in

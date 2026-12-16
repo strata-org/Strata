@@ -122,6 +122,19 @@ def freshNames (taken : Std.HashSet String) (bases : List String) :
   let names := freshNamesBy taken.contains taken.size bases
   (names, names.foldl (fun t n => t.insert n) taken)
 
+/-- The length of the longest name of `names`, or 0. -/
+@[expose] def maxLength (names : List String) : Nat :=
+  names.foldr (fun n m => max n.length m) 0
+
+/-- The shortest extension of `base` by underscores that no name of `names` starts with. Each
+candidate is checked against the names that start with `base` only, and a candidate longer than
+all of them is free, so the search ends after at most `maxLength` of them plus one candidates. -/
+@[expose] def freshPrefix (names : List String) (base : String) : String :=
+  let clash := names.filter (·.startsWith base)
+  firstUntaken (fun q => clash.any (·.startsWith q))
+    (fun k => base ++ String.ofList (List.replicate k '_'))
+    (maxLength clash + 1) 0
+
 /-! ## The namespace of generated names
 
 Names starting with `$__` (`internalMarker`) are reserved for the names Strata generates. A

@@ -36,8 +36,7 @@ private def opts (mode : Core.MergeMode := .always) : Core.VerifyOptions :=
 /-- The default order of `o` without the phase, checked to compose. -/
 private def withoutPhase (o : Core.VerifyOptions) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  Core.validatePipeline
-    ((Core.corePipelinePhases o).filter (Core.phaseName · != "contextualRewrite"))
+  Core.pipelineWithoutContextualRewrite o
 
 /-- Run `phases` on `prog` from the state `σ0` (by default, one whose factory is Core's): the
     output program, the statistics the phases recorded, and the final state, or the error. -/

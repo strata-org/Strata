@@ -79,12 +79,15 @@ Key theorems: `BlockRel.labels_measures`, `BlockRel.defs`,
 `Core.InsertLoopInvAsserts.insertLoopInvariantAsserts_body_blockRel`,
 `Core.InsertLoopInvAsserts.blockInitEnvWF_of_blockRel`,
 `Core.InsertLoopInvAsserts.BlockRel.wellTyped`,
-`Core.InsertLoopInvAsserts.procWellTyped_of_blockRel`. -/
+`Core.InsertLoopInvAsserts.procWellTyped_of_blockRel`,
+`Core.InsertLoopInvAsserts.procWellTyped_of_blockRel_prefix`. -/
 
 namespace Imperative
 namespace InsertLoopInvAsserts
 
 public section
+
+variable {mp : String}
 
 variable {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
   [HasIntOps P]
@@ -96,32 +99,34 @@ mutual
     or a measure is replaced by its checked form, numbered by some `n`, whose measure snapshot
     variable is not in `E` (the snapshot variables of the enclosing loops), with in place of
     its body a list that is its body with its loops' checks inserted. -/
-inductive StmtRel : List P.Ident → Stmt P (CmdExt P) → List (Stmt P (CmdExt P)) → Prop where
-  | cmd {E : List P.Ident} {c : CmdExt P} : StmtRel E (.cmd c) [.cmd c]
-  | exit {E : List P.Ident} {l : String} {md : MetaData P} : StmtRel E (.exit l md) [.exit l md]
+inductive StmtRel (mp : String) :
+    List P.Ident → Stmt P (CmdExt P) → List (Stmt P (CmdExt P)) → Prop where
+  | cmd {E : List P.Ident} {c : CmdExt P} : StmtRel mp E (.cmd c) [.cmd c]
+  | exit {E : List P.Ident} {l : String} {md : MetaData P} : StmtRel mp E (.exit l md) [.exit l md]
   | block {E : List P.Ident} {l : String} {bss bss' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRel E bss bss' → StmtRel E (.block l bss md) [.block l bss' md]
+      BlockRel mp E bss bss' → StmtRel mp E (.block l bss md) [.block l bss' md]
   | ite {E : List P.Ident} {c : ExprOrNondet P} {tss tss' ess ess' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRel E tss tss' → BlockRel E ess ess' →
-      StmtRel E (.ite c tss ess md) [.ite c tss' ess' md]
+      BlockRel mp E tss tss' → BlockRel mp E ess ess' →
+      StmtRel mp E (.ite c tss ess md) [.ite c tss' ess' md]
   | loopBare {E : List P.Ident} {g : ExprOrNondet P} {body body' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRel E body body' → StmtRel E (.loop g none [] body md) [.loop g none [] body' md]
+      BlockRel mp E body body' → StmtRel mp E (.loop g none [] body md) [.loop g none [] body' md]
   | loop {E : List P.Ident} {g : ExprOrNondet P} {m : Option P.Expr}
       {inv : List (String × P.Expr)} {body body' : List (Stmt P (CmdExt P))} {md : MetaData P}
       (n : String) :
-      (∀ x ∈ measureVars n m, x ∉ E) → BlockRel (measureVars n m ++ E) body body' →
-      StmtRel E (.loop g m inv body md) (Stmt.invChecked n g m inv body' md)
+      (∀ x ∈ (measureVars mp) n m, x ∉ E) → BlockRel mp (measureVars mp n m ++ E) body body' →
+      StmtRel mp E (.loop g m inv body md) (Stmt.invChecked mp n g m inv body' md)
 
 /-- `ss'` is the statement list `ss` with the checks of its loops inserted, statement by
     statement (`StmtRel`). -/
-inductive BlockRel : List P.Ident → List (Stmt P (CmdExt P)) → List (Stmt P (CmdExt P)) →
+inductive BlockRel (mp : String) :
+    List P.Ident → List (Stmt P (CmdExt P)) → List (Stmt P (CmdExt P)) →
     Prop where
-  | nil {E : List P.Ident} : BlockRel E [] []
+  | nil {E : List P.Ident} : BlockRel mp E [] []
   | cons {E : List P.Ident} {s : Stmt P (CmdExt P)} {ss rest rest' : List (Stmt P (CmdExt P))} :
-      StmtRel E s ss → BlockRel E rest rest' → BlockRel E (s :: rest) (ss ++ rest')
+      StmtRel mp E s ss → BlockRel mp E rest rest' → BlockRel mp E (s :: rest) (ss ++ rest')
 end
 
 /-! ## The inserted assertions of invariants -/
@@ -230,18 +235,18 @@ private theorem exitAssumes_passive (n : String) (g : ExprOrNondet P)
 
 /-- The condition asserted at the start of an iteration of loop `n`: its measure is not
     negative. -/
-abbrev lbExpr (n : String) : P.Expr :=
-  HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy) HasInt.zero)
+abbrev lbExpr (mp : String) (n : String) : P.Expr :=
+  HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy) HasInt.zero)
 
 /-- The condition asserted at the end of an iteration of loop `n` with measure `m`: the
     measure decreased. -/
-abbrev decExpr (n : String) (m : P.Expr) : P.Expr :=
-  HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy)
+abbrev decExpr (mp : String) (n : String) (m : P.Expr) : P.Expr :=
+  HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy)
 
 /-- The checks of the measure at the end of an iteration of loop `n` are passive over the
     decrease of the measure. -/
 private theorem measurePost_passive (n : String) (m : Option P.Expr) (md : MetaData P) :
-    PassiveOver (fun e => ∃ m', m = some m' ∧ e = decExpr n m') (measurePost n m md) := by
+    PassiveOver (fun e => ∃ m', m = some m' ∧ e = decExpr mp n m') (measurePost mp n m md) := by
   cases m with
   | none => intro s hs; cases hs
   | some m =>
@@ -270,22 +275,22 @@ private theorem PassiveOver.cmds {R : P.Expr → Prop} {ss : List (Stmt P (CmdEx
 
 /-- The measure snapshot and its check are commands. -/
 private theorem measurePre_cmds (n : String) (m : Option P.Expr) (md : MetaData P) :
-    ∀ s ∈ (measurePre n m md : List (Stmt P (CmdExt P))), ∃ c, s = .cmd c := by
+    ∀ s ∈ (measurePre mp n m md : List (Stmt P (CmdExt P))), ∃ c, s = .cmd c := by
   cases m <;> simp [measurePre]
 
 /-- The labels and measures of the checked form of a loop are those of its body. -/
 private theorem invChecked_labels_measures (n : String) (g : ExprOrNondet P)
     (m : Option P.Expr) (inv : List (String × P.Expr)) (body' : List (Stmt P (CmdExt P)))
     (md : MetaData P) :
-    Block.labels (Stmt.invChecked n g m inv body' md) = Block.labels body' ∧
-      Block.measures (Stmt.invChecked n g m inv body' md) = Block.measures body' := by
+    Block.labels (Stmt.invChecked mp n g m inv body' md) = Block.labels body' ∧
+      Block.measures (Stmt.invChecked mp n g m inv body' md) = Block.measures body' := by
   have h1 := labels_measures_of_cmds (entryAsserts_passive n inv md).cmds
   have h2 := labels_measures_of_cmds (entryAssumes_passive n inv md).cmds
   have h3 := labels_measures_of_cmds (exitAssumes_passive n g inv md).cmds
   have h4 := labels_measures_of_cmds (midAssumes_passive n inv md).cmds
-  have h5 := labels_measures_of_cmds (measurePre_cmds n m md)
+  have h5 := labels_measures_of_cmds (measurePre_cmds (mp := mp) n m md)
   have h6 := labels_measures_of_cmds (maintainAsserts_passive n inv md).cmds
-  have h7 := labels_measures_of_cmds (measurePost_passive n m md).cmds
+  have h7 := labels_measures_of_cmds (measurePost_passive (mp := mp) n m md).cmds
   simp only [Stmt.invChecked, loopBody, Block.labels_append, Block.measures_append, Block.labels,
     Block.measures, Stmt.labels, Stmt.measures, h1, h2, h3, h4, h5, h6, h7, Option.toList_none,
     List.nil_append, List.append_nil]
@@ -295,7 +300,7 @@ mutual
 /-- The statements with the checks of a statement's loops inserted have its `exit` targets and
     no loop measure. -/
 private theorem StmtRel.labels_measures {E : List P.Ident} {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRel E s ss) :
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRel mp E s ss) :
     Block.labels ss = Stmt.labels s ∧ Block.measures ss = [] := by
   match h with
   | .cmd | .exit => simp [Block.labels, Block.measures, Stmt.measures]
@@ -317,7 +322,7 @@ private theorem StmtRel.labels_measures {E : List P.Ident} {s : Stmt P (CmdExt P
 /-- The list with the checks of a list's loops inserted has its `exit` targets and no loop
     measure. -/
 theorem BlockRel.labels_measures {E : List P.Ident} {ss ss' : List (Stmt P (CmdExt P))}
-    (h : BlockRel E ss ss') : Block.labels ss' = Block.labels ss ∧ Block.measures ss' = [] := by
+    (h : BlockRel mp E ss ss') : Block.labels ss' = Block.labels ss ∧ Block.measures ss' = [] := by
   match h with
   | .nil => exact ⟨rfl, rfl⟩
   | .cons hs hr =>
@@ -342,8 +347,8 @@ private theorem PassiveOver.defs {R : P.Expr → Prop} {ss : List (Stmt P (CmdEx
 
 /-- The measure snapshot defines only the snapshot variable, of the integer type. -/
 private theorem measurePre_defs (n : String) (m : Option P.Expr) (md : MetaData P) (b : Bool) :
-    (∀ x ∈ Block.definedVars (measurePre (C := CmdExt P) n m md) b, x = measureIdent n) ∧
-      ∀ ty ∈ Block.initTypes (measurePre (C := CmdExt P) n m md), ty = HasInt.intTy := by
+    (∀ x ∈ Block.definedVars (measurePre mp (C := CmdExt P) n m md) b, x = measureIdent mp n) ∧
+      ∀ ty ∈ Block.initTypes (measurePre mp (C := CmdExt P) n m md), ty = HasInt.intTy := by
   cases m <;> simp [measurePre, Block.definedVars, Block.initTypes, Stmt.initTypes,
     HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, HasInitTypesImp.initTypes,
     CmdExt.initTypes, Cmd.initTypes, HasInit.init, HasPassiveCmds.assert]
@@ -352,18 +357,18 @@ private theorem measurePre_defs (n : String) (m : Option P.Expr) (md : MetaData 
     measure snapshot, with no new type but the integer type, and nothing at top level. -/
 private theorem invChecked_defs (n : String) (g : ExprOrNondet P) (m : Option P.Expr)
     (inv : List (String × P.Expr)) (body' : List (Stmt P (CmdExt P))) (md : MetaData P) :
-    Block.definedVars (Stmt.invChecked n g m inv body' md) true = [] ∧
-    (∀ x ∈ Block.definedVars (Stmt.invChecked n g m inv body' md) false,
-      x ∈ Block.definedVars body' false ∨ x = measureIdent n) ∧
-    ∀ ty ∈ Block.initTypes (Stmt.invChecked n g m inv body' md),
+    Block.definedVars (Stmt.invChecked mp n g m inv body' md) true = [] ∧
+    (∀ x ∈ Block.definedVars (Stmt.invChecked mp n g m inv body' md) false,
+      x ∈ Block.definedVars body' false ∨ x = measureIdent mp n) ∧
+    ∀ ty ∈ Block.initTypes (Stmt.invChecked mp n g m inv body' md),
       ty ∈ Block.initTypes body' ∨ ty = HasInt.intTy := by
   have h1 := (entryAsserts_passive n inv md).defs
   have h2 := (entryAssumes_passive n inv md).defs
   have h3 := (exitAssumes_passive n g inv md).defs
   have h4 := (midAssumes_passive n inv md).defs
   have h6 := (maintainAsserts_passive n inv md).defs
-  have h7 := (measurePost_passive n m md).defs
-  have h5 := measurePre_defs n m md false
+  have h7 := (measurePost_passive (mp := mp) n m md).defs
+  have h5 := measurePre_defs (mp := mp) n m md false
   simp only [Stmt.invChecked, loopBody, Block.definedVars_append, Block.initTypes_append,
     Block.definedVars, Block.initTypes, Stmt.definedVars, Stmt.initTypes, (h1 true).1,
     (h2 true).1, (h3 true).1, (h1 false).1, (h2 false).1, (h3 false).1, (h4 false).1,
@@ -383,9 +388,9 @@ mutual
     variables it defines, and at any depth, only those it defines and measure snapshots, with no
     new type but the integer type. -/
 private theorem StmtRel.defs {E : List P.Ident} {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRel E s ss) :
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRel mp E s ss) :
     (∀ x, x ∈ Block.definedVars ss true ↔ x ∈ Stmt.definedVars s true) ∧
-    (∀ x ∈ Block.definedVars ss false, x ∈ Stmt.definedVars s false ∨ ∃ n, x = measureIdent n) ∧
+    (∀ x ∈ Block.definedVars ss false, x ∈ Stmt.definedVars s false ∨ ∃ n, x = measureIdent mp n) ∧
     ∀ ty ∈ Block.initTypes ss, ty ∈ Stmt.initTypes s ∨ ty = HasInt.intTy := by
   match h with
   | .cmd | .exit =>
@@ -423,7 +428,7 @@ private theorem StmtRel.defs {E : List P.Ident} {s : Stmt P (CmdExt P)}
       exact hd.2.2 ty hty
   | .loop (g := g) (m := m) (inv := inv) (body' := body') (md := md) n _ hb =>
     have hd := hb.defs
-    have hc := invChecked_defs n g m inv body' md
+    have hc := invChecked_defs (mp := mp) n g m inv body' md
     refine ⟨fun x => by simp [hc.1], fun x hx => ?_, fun ty hty => ?_⟩
     · rcases hc.2.1 x hx with hx | hx
       · simpa [Stmt.definedVars] using hd.2.1 x hx
@@ -436,10 +441,10 @@ private theorem StmtRel.defs {E : List P.Ident} {s : Stmt P (CmdExt P)}
     it defines, and at any depth, only those it defines and measure snapshots, with no new type
     but the integer type. -/
 theorem BlockRel.defs {E : List P.Ident} {ss ss' : List (Stmt P (CmdExt P))}
-    (h : BlockRel E ss ss') :
+    (h : BlockRel mp E ss ss') :
     (∀ x, x ∈ Block.definedVars ss' true ↔ x ∈ Block.definedVars ss true) ∧
     (∀ x ∈ Block.definedVars ss' false,
-      x ∈ Block.definedVars ss false ∨ ∃ n, x = measureIdent n) ∧
+      x ∈ Block.definedVars ss false ∨ ∃ n, x = measureIdent mp n) ∧
     ∀ ty ∈ Block.initTypes ss', ty ∈ Block.initTypes ss ∨ ty = HasInt.intTy := by
   match h with
   | .nil => exact ⟨fun _ => Iff.rfl, fun x hx => .inl hx, fun ty hty => .inl hty⟩
@@ -470,22 +475,22 @@ variable [HasOps P]
     operators, and the decrease check of a measure reads and annotates only the measure's
     variables and the snapshot variable, and refers only to the measure's operators and the
     declared ones. -/
-structure CheckExprFacts (df : P.Ident → Bool) : Prop where
+structure CheckExprFacts (mp : String) (df : P.Ident → Bool) : Prop where
   notFv : ∀ g : P.Expr, ∀ x ∈ HasFvars.getFvars (HasBoolOps.not g), x ∈ HasFvars.getFvars g
   notOps : ∀ g : P.Expr, ∀ o ∈ HasOps.getOps (HasBoolOps.not g),
     o ∈ HasOps.getOps g ∨ df o = Bool.true
   notTy : ∀ g : P.Expr, ∀ p ∈ HasFvars.getTypedFvars (HasBoolOps.not g),
     p ∈ HasFvars.getTypedFvars g
-  lbFv : ∀ n, ∀ x ∈ HasFvars.getFvars (lbExpr (P := P) n), x = measureIdent n
-  lbOps : ∀ n, ∀ o ∈ HasOps.getOps (lbExpr (P := P) n), df o = Bool.true
-  lbTy : ∀ n, ∀ p ∈ HasFvars.getTypedFvars (lbExpr (P := P) n),
-    p = (measureIdent n, HasInt.intTy)
-  decFv : ∀ n (m : P.Expr), ∀ x ∈ HasFvars.getFvars (decExpr n m),
-    x ∈ HasFvars.getFvars m ∨ x = measureIdent n
-  decOps : ∀ n (m : P.Expr), ∀ o ∈ HasOps.getOps (decExpr n m),
+  lbFv : ∀ n, ∀ x ∈ HasFvars.getFvars (lbExpr mp (P := P) n), x = measureIdent mp n
+  lbOps : ∀ n, ∀ o ∈ HasOps.getOps (lbExpr mp (P := P) n), df o = Bool.true
+  lbTy : ∀ n, ∀ p ∈ HasFvars.getTypedFvars (lbExpr mp (P := P) n),
+    p = (measureIdent mp n, HasInt.intTy)
+  decFv : ∀ n (m : P.Expr), ∀ x ∈ HasFvars.getFvars (decExpr mp n m),
+    x ∈ HasFvars.getFvars m ∨ x = measureIdent mp n
+  decOps : ∀ n (m : P.Expr), ∀ o ∈ HasOps.getOps (decExpr mp n m),
     o ∈ HasOps.getOps m ∨ df o = Bool.true
-  decTy : ∀ n (m : P.Expr), ∀ p ∈ HasFvars.getTypedFvars (decExpr n m),
-    p ∈ HasFvars.getTypedFvars m ∨ p = (measureIdent n, HasInt.intTy)
+  decTy : ∀ n (m : P.Expr), ∀ p ∈ HasFvars.getTypedFvars (decExpr mp n m),
+    p ∈ HasFvars.getTypedFvars m ∨ p = (measureIdent mp n, HasInt.intTy)
 
 omit [HasIdent P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- Def-use well-formedness depends only on which variables the predicate marks defined. -/
@@ -532,7 +537,8 @@ omit [HasOps P] in
 /-- The top-level definitions of the measure snapshot are the snapshot variable. -/
 private theorem measurePre_topDefs (n : String) (m : Option P.Expr) (md : MetaData P)
     (x : P.Ident) :
-    x ∈ Block.definedVars (measurePre (C := CmdExt P) n m md) true ↔ x ∈ measureVars n m := by
+    x ∈ Block.definedVars (measurePre mp (C := CmdExt P) n m md) true ↔
+      x ∈ (measureVars mp) n m := by
   cases m <;> simp [measurePre, measureVars, Block.definedVars, HasVarsImp.definedVars,
     CmdExt.definedVars, Cmd.definedVars, HasInit.init, HasPassiveCmds.assert]
 
@@ -542,11 +548,11 @@ mutual
     enclosing loops `E`, which satisfy `Res`, as the snapshot variables do and no variable of the
     statement or marked by the source's predicate does. -/
 private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRel E s ss) {Res : P.Ident → Prop}
-    (hres : ∀ n, Res (measureIdent (P := P) n)) (hER : ∀ x ∈ E, Res x)
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRel mp E s ss) {Res : P.Ident → Prop}
+    (hres : ∀ n, Res (measureIdent mp (P := P) n)) (hER : ∀ x ∈ E, Res x)
     (hid : ∀ x ∈ Stmt.idents s, ¬ Res x) {D D' df : P.Ident → Bool}
     (hDD : ∀ x, D' x = true ↔ D x = true ∨ x ∈ E) (hDR : ∀ x, D x = true → ¬ Res x)
-    (hf : CheckExprFacts df) (hdu : Stmt.defUseWellFormed D df s = true) :
+    (hf : CheckExprFacts mp df) (hdu : Stmt.defUseWellFormed D df s = true) :
     Block.defUseWellFormed D' df ss = true := by
   have hmono : ∀ x, D x = true → D' x = true := fun x hx => (hDD x).2 (.inl hx)
   match h with
@@ -610,17 +616,17 @@ private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt 
     have hd2 := (entryAssumes_passive n inv md).defs true
     -- The predicates along the body of the checked loop.
     let D₁ : P.Ident → Bool := fun x =>
-      D' x || decide (x ∈ Block.definedVars (measurePre (C := CmdExt P) n m md) true)
+      D' x || decide (x ∈ Block.definedVars (measurePre mp (C := CmdExt P) n m md) true)
     let D₂ : P.Ident → Bool := fun x => D₁ x || decide (x ∈ Block.definedVars body' true)
-    have hD₁ : ∀ x, D₁ x = true ↔ D x = true ∨ x ∈ measureVars n m ++ E := fun x => by
+    have hD₁ : ∀ x, D₁ x = true ↔ D x = true ∨ x ∈ (measureVars mp) n m ++ E := fun x => by
       simp only [D₁, Bool.or_eq_true, decide_eq_true_eq, measurePre_topDefs, hDD,
         List.mem_append]
       exact or_right_comm.trans or_assoc
-    have hmold : ∀ x ∈ measureVars n m, D₁ x = true := fun x hx =>
+    have hmold : ∀ x ∈ (measureVars mp) n m, D₁ x = true := fun x hx =>
       (hD₁ x).2 (.inr (List.mem_append_left _ hx))
     have hD₁D : ∀ x, D x = true → D₂ x = true := fun x hx => by
       simp only [D₂, Bool.or_eq_true]; exact .inl ((hD₁ x).2 (.inl hx))
-    have hNB : Block.defUseWellFormed D' df (loopBody n m inv body' md) = true := by
+    have hNB : Block.defUseWellFormed D' df (loopBody mp n m inv body' md) = true := by
       simp only [loopBody, List.append_assoc]
       refine defUse_append_noDefs ((midAssumes_passive n inv md).defs true).1
         ((midAssumes_passive n inv md).defUse (hinv D' hmono)) ?_
@@ -631,8 +637,8 @@ private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt 
         | some D_m =>
           have hm1 : ∀ x ∈ HasFvars.getFvars D_m, D x = true := fun x hx => hmv x (by simpa)
           have hm2 : ∀ o ∈ HasOps.getOps D_m, df o = true := fun o ho => hmo o (by simpa)
-          have hnot : D' (measureIdent n) = false := by
-            cases hm : D' (measureIdent n)
+          have hnot : D' (measureIdent mp n) = false := by
+            cases hm : D' (measureIdent mp n)
             · rfl
             · rcases (hDD _).1 hm with h | h
               · exact absurd (hres n) (hDR _ h)
@@ -667,7 +673,7 @@ private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt 
           rcases hf.decFv n m' x hx with hx | rfl
           · exact hD₁D x (hmv x (by simpa using hx))
           · exact Bool.or_eq_true_iff.2 (.inl (hmold _ (List.mem_singleton_self _)))
-    have hL : Block.defUseWellFormed D' df [.loop g none [] (loopBody n m inv body' md) md] =
+    have hL : Block.defUseWellFormed D' df [.loop g none [] (loopBody mp n m inv body' md) md] =
         true := by
       simp only [Block.defUseWellFormed, Stmt.defUseWellFormed, Bool.and_true, Bool.and_eq_true,
         List.all_eq_true, Option.map_none, Option.getD_none, List.flatMap_nil, List.not_mem_nil,
@@ -683,10 +689,10 @@ private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt 
 /-- **The checks of a def-use well-formed list's loops keep it def-use well formed**, as
     `StmtRel.defUseWellFormed`. -/
 theorem BlockRel.defUseWellFormed {E : List P.Ident} {ss ss' : List (Stmt P (CmdExt P))}
-    (h : BlockRel E ss ss') {Res : P.Ident → Prop} (hres : ∀ n, Res (measureIdent (P := P) n))
+    (h : BlockRel mp E ss ss') {Res : P.Ident → Prop} (hres : ∀ n, Res (measureIdent mp (P := P) n))
     (hER : ∀ x ∈ E, Res x) (hid : ∀ x ∈ Block.idents ss, ¬ Res x) {D D' df : P.Ident → Bool}
     (hDD : ∀ x, D' x = true ↔ D x = true ∨ x ∈ E) (hDR : ∀ x, D x = true → ¬ Res x)
-    (hf : CheckExprFacts df) (hdu : Block.defUseWellFormed D df ss = true) :
+    (hf : CheckExprFacts mp df) (hdu : Block.defUseWellFormed D df ss = true) :
     Block.defUseWellFormed D' df ss' = true := by
   match h with
   | .nil => rfl
@@ -766,7 +772,7 @@ private theorem PassiveOver.typedDefs {R : P.Expr → Prop} {ss : List (Stmt P (
 /-- The statements with the checks of a statement's loops inserted extend a typing as the
     statement does. -/
 private theorem StmtRel.extendTyping {E : List P.Ident} {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRel E s ss) (Γ : VarTyping P) :
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRel mp E s ss) (Γ : VarTyping P) :
     Block.extendTyping Γ ss = Γ.extend (Stmt.typedDefinedVars s) := by
   match h with
   | .cmd | .exit | .block _ | .ite _ _ | .loopBare _ => rfl
@@ -790,13 +796,13 @@ mutual
     and those of `E` satisfy and no variable of the statement does. -/
 private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Ident}
     {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRel E s ss) {Res : P.Ident → Prop}
-    (hres : ∀ n, Res (measureIdent (P := P) n)) (hER : ∀ x ∈ E, Res x)
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRel mp E s ss) {Res : P.Ident → Prop}
+    (hres : ∀ n, Res (measureIdent mp (P := P) n)) (hER : ∀ x ∈ E, Res x)
     (hid : ∀ x ∈ Stmt.idents s, ¬ Res x) {D df : P.Ident → Bool}
     (hDR : ∀ x, D x = true → ¬ Res x) (hdu : Stmt.defUseWellFormed D df s = true)
     {Γ Γ' : VarTyping P} (hΓR : ∀ x ty, Γ x = some ty → ¬ Res x)
     (hΓ : ∀ x, x ∉ E → Γ' x = Γ x)
-    (hΓE : ∀ x ∈ E, Γ' x = some HasInt.intTy) (hf : CheckExprFacts df)
+    (hΓE : ∀ x ∈ E, Γ' x = some HasInt.intTy) (hf : CheckExprFacts mp df)
     (hw : Stmt.fvarTypesWellAnnotated Γ s) : Block.fvarTypesWellAnnotated Γ' ss := by
   -- An annotation the source's typing gives is given by `Γ'` as well.
   have hann : ∀ {occs : List (P.Ident × P.Ty)}, Γ.annotates occs → Γ'.annotates occs :=
@@ -843,16 +849,16 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
       · intro x ty hx
         exact hann hg x ty (by simpa [ExprOrNondet.getTypedVars] using hf.notTy g' _ hx)
     -- The typing inside the checked loop, after the measure snapshot.
-    let Γ₁ : VarTyping P := Γ'.extend ((measureVars n m).map (·, HasInt.intTy))
-    have hΓ₁ : ∀ x, x ∉ measureVars n m → Γ₁ x = Γ' x := fun x hx =>
+    let Γ₁ : VarTyping P := Γ'.extend ((measureVars mp n m).map (·, HasInt.intTy))
+    have hΓ₁ : ∀ x, x ∉ (measureVars mp) n m → Γ₁ x = Γ' x := fun x hx =>
       VarTyping.extend_of_not_mem (by cases m <;> simp_all [measureVars])
-    have hΓ₁m : ∀ x ∈ measureVars n m, Γ₁ x = some HasInt.intTy := fun x hx => by
+    have hΓ₁m : ∀ x ∈ (measureVars mp) n m, Γ₁ x = some HasInt.intTy := fun x hx => by
       cases m with
       | none => cases hx
       | some _ =>
         rw [List.mem_singleton.1 hx]
         simp [Γ₁, measureVars, VarTyping.extend]
-    have hresm : ∀ x ∈ measureVars n m, Res x := fun x hx => by
+    have hresm : ∀ x ∈ (measureVars mp) n m, Res x := fun x hx => by
       cases m with
       | none => cases hx
       | some _ => rw [List.mem_singleton.1 hx]; exact hres n
@@ -870,12 +876,12 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
           simp only [List.mem_append, not_or] at hx
           rw [hΓ₁ x hx.1, hΓ x hx.2])
         (fun x hx => by
-          by_cases hm : x ∈ measureVars n m
+          by_cases hm : x ∈ (measureVars mp) n m
           · exact hΓ₁m x hm
           · rw [hΓ₁ x hm]
             exact hΓE x ((List.mem_append.1 hx).resolve_left hm)) hf hwb
-    have hMP : Block.fvarTypesWellAnnotated Γ' (measurePre (C := CmdExt P) n m md) ∧
-        Block.extendTyping Γ' (measurePre (C := CmdExt P) n m md) = Γ₁ := by
+    have hMP : Block.fvarTypesWellAnnotated Γ' (measurePre mp (C := CmdExt P) n m md) ∧
+        Block.extendTyping Γ' (measurePre mp (C := CmdExt P) n m md) = Γ₁ := by
       cases m with
       | none => exact ⟨trivial, rfl⟩
       | some D_m =>
@@ -891,7 +897,7 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
         · rfl
     have hΓ₂ : ∀ x, D x = true → Block.extendTyping Γ₁ body' x = Γ' x := fun x hx => by
       rw [extendTyping_of_not_mem (hnd x hx), hΓ₁ x fun hm => hDR x hx (hresm x hm)]
-    have hNB : Block.fvarTypesWellAnnotated Γ' (loopBody n m inv body' md) := by
+    have hNB : Block.fvarTypesWellAnnotated Γ' (loopBody mp n m inv body' md) := by
       simp only [loopBody, List.append_assoc, Block.fvarTypesWellAnnotated_append]
       rw [extendTyping_of_noDefs (midAssumes_passive n inv md).typedDefs, hMP.2,
         extendTyping_of_noDefs (maintainAsserts_passive n inv md).typedDefs]
@@ -912,7 +918,7 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
         exact hΓ₁m _ (List.mem_singleton_self _)
     have hEE := (entryAsserts_passive n inv md).append (entryAssumes_passive n inv md)
     have hEEL : ∀ s ∈ entryAsserts n inv md ++ entryAssumes n inv md ++
-        [Stmt.loop g none [] (loopBody n m inv body' md) md], Stmt.typedDefinedVars s = [] :=
+        [Stmt.loop g none [] (loopBody mp n m inv body' md) md], Stmt.typedDefinedVars s = [] :=
       fun s hs => by
         rcases List.mem_append.1 hs with hs | hs
         · exact hEE.typedDefs s hs
@@ -928,12 +934,12 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
     `StmtRel.fvarTypesWellAnnotated`. -/
 theorem BlockRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Ident}
     {ss ss' : List (Stmt P (CmdExt P))}
-    (h : BlockRel E ss ss') {Res : P.Ident → Prop} (hres : ∀ n, Res (measureIdent (P := P) n))
+    (h : BlockRel mp E ss ss') {Res : P.Ident → Prop} (hres : ∀ n, Res (measureIdent mp (P := P) n))
     (hER : ∀ x ∈ E, Res x) (hid : ∀ x ∈ Block.idents ss, ¬ Res x) {D df : P.Ident → Bool}
     (hDR : ∀ x, D x = true → ¬ Res x) (hdu : Block.defUseWellFormed D df ss = true)
     {Γ Γ' : VarTyping P} (hΓR : ∀ x ty, Γ x = some ty → ¬ Res x)
     (hΓ : ∀ x, x ∉ E → Γ' x = Γ x)
-    (hΓE : ∀ x ∈ E, Γ' x = some HasInt.intTy) (hf : CheckExprFacts df)
+    (hΓE : ∀ x ∈ E, Γ' x = some HasInt.intTy) (hf : CheckExprFacts mp df)
     (hw : Block.fvarTypesWellAnnotated Γ ss) : Block.fvarTypesWellAnnotated Γ' ss' := by
   match h with
   | .nil => trivial
@@ -998,79 +1004,80 @@ mutual
 /-- `ss` is `s` with the checks of some loops carrying invariants or a measure inserted, their
     bodies unchanged, each numbered by a name whose snapshot variable does not satisfy `N` and
     satisfies `D`, and the loops of the other loops' bodies treated the same way. -/
-inductive StmtRelStep (N D : P.Ident → Prop) :
+inductive StmtRelStep (mp : String) (N D : P.Ident → Prop) :
     Stmt P (CmdExt P) → List (Stmt P (CmdExt P)) → Prop where
-  | cmd {c : CmdExt P} : StmtRelStep N D (.cmd c) [.cmd c]
-  | exit {l : String} {md : MetaData P} : StmtRelStep N D (.exit l md) [.exit l md]
+  | cmd {c : CmdExt P} : StmtRelStep mp N D (.cmd c) [.cmd c]
+  | exit {l : String} {md : MetaData P} : StmtRelStep mp N D (.exit l md) [.exit l md]
   | block {l : String} {bss bss' : List (Stmt P (CmdExt P))} {md : MetaData P} :
-      BlockRelStep N D bss bss' → StmtRelStep N D (.block l bss md) [.block l bss' md]
+      BlockRelStep mp N D bss bss' → StmtRelStep mp N D (.block l bss md) [.block l bss' md]
   | ite {c : ExprOrNondet P} {tss tss' ess ess' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRelStep N D tss tss' → BlockRelStep N D ess ess' →
-      StmtRelStep N D (.ite c tss ess md) [.ite c tss' ess' md]
+      BlockRelStep mp N D tss tss' → BlockRelStep mp N D ess ess' →
+      StmtRelStep mp N D (.ite c tss ess md) [.ite c tss' ess' md]
   | loopBare {g : ExprOrNondet P} {body body' : List (Stmt P (CmdExt P))} {md : MetaData P} :
-      BlockRelStep N D body body' →
-      StmtRelStep N D (.loop g none [] body md) [.loop g none [] body' md]
+      BlockRelStep mp N D body body' →
+      StmtRelStep mp N D (.loop g none [] body md) [.loop g none [] body' md]
   | loop {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
       {body : List (Stmt P (CmdExt P))} {md : MetaData P} (n : String) :
-      ¬ (inv = [] ∧ m = none) → (∀ x ∈ measureVars n m, ¬ N x ∧ D x) →
-      StmtRelStep N D (.loop g m inv body md) (Stmt.invChecked n g m inv body md)
+      ¬ (inv = [] ∧ m = none) → (∀ x ∈ (measureVars mp) n m, ¬ N x ∧ D x) →
+      StmtRelStep mp N D (.loop g m inv body md) (Stmt.invChecked mp n g m inv body md)
 
 /-- `ss'` is `ss` with the checks of some loops inserted, statement by statement
     (`StmtRelStep`). -/
-inductive BlockRelStep (N D : P.Ident → Prop) :
+inductive BlockRelStep (mp : String) (N D : P.Ident → Prop) :
     List (Stmt P (CmdExt P)) → List (Stmt P (CmdExt P)) → Prop where
-  | nil : BlockRelStep N D [] []
+  | nil : BlockRelStep mp N D [] []
   | cons {s : Stmt P (CmdExt P)} {ss rest rest' : List (Stmt P (CmdExt P))} :
-      StmtRelStep N D s ss → BlockRelStep N D rest rest' →
-      BlockRelStep N D (s :: rest) (ss ++ rest')
+      StmtRelStep mp N D s ss → BlockRelStep mp N D rest rest' →
+      BlockRelStep mp N D (s :: rest) (ss ++ rest')
 end
 
 mutual
 /-- `ss` is `s` with the checks of some loops inserted as by `StmtRel`, every snapshot variable
     satisfying `D` and none of those of the enclosing loops `E`, and the other loops kept
     unchanged, body included. -/
-inductive StmtRelSome (D : P.Ident → Prop) :
+inductive StmtRelSome (mp : String) (D : P.Ident → Prop) :
     List P.Ident → Stmt P (CmdExt P) → List (Stmt P (CmdExt P)) → Prop where
-  | keep {E : List P.Ident} {s : Stmt P (CmdExt P)} : StmtRelSome D E s [s]
+  | keep {E : List P.Ident} {s : Stmt P (CmdExt P)} : StmtRelSome mp D E s [s]
   | block {E : List P.Ident} {l : String} {bss bss' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRelSome D E bss bss' → StmtRelSome D E (.block l bss md) [.block l bss' md]
+      BlockRelSome mp D E bss bss' → StmtRelSome mp D E (.block l bss md) [.block l bss' md]
   | ite {E : List P.Ident} {c : ExprOrNondet P} {tss tss' ess ess' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRelSome D E tss tss' → BlockRelSome D E ess ess' →
-      StmtRelSome D E (.ite c tss ess md) [.ite c tss' ess' md]
+      BlockRelSome mp D E tss tss' → BlockRelSome mp D E ess ess' →
+      StmtRelSome mp D E (.ite c tss ess md) [.ite c tss' ess' md]
   | loopBare {E : List P.Ident} {g : ExprOrNondet P} {body body' : List (Stmt P (CmdExt P))}
       {md : MetaData P} :
-      BlockRelSome D E body body' →
-      StmtRelSome D E (.loop g none [] body md) [.loop g none [] body' md]
+      BlockRelSome mp D E body body' →
+      StmtRelSome mp D E (.loop g none [] body md) [.loop g none [] body' md]
   | loop {E : List P.Ident} {g : ExprOrNondet P} {m : Option P.Expr}
       {inv : List (String × P.Expr)} {body body' : List (Stmt P (CmdExt P))} {md : MetaData P}
       (n : String) :
-      (∀ x ∈ measureVars n m, D x ∧ x ∉ E) → BlockRelSome D (measureVars n m ++ E) body body' →
-      StmtRelSome D E (.loop g m inv body md) (Stmt.invChecked n g m inv body' md)
+      (∀ x ∈ (measureVars mp) n m, D x ∧ x ∉ E) →
+        BlockRelSome mp D (measureVars mp n m ++ E) body body' →
+      StmtRelSome mp D E (.loop g m inv body md) (Stmt.invChecked mp n g m inv body' md)
 
 /-- `ss'` is `ss` with the checks of some loops inserted, statement by statement
     (`StmtRelSome`). -/
-inductive BlockRelSome (D : P.Ident → Prop) :
+inductive BlockRelSome (mp : String) (D : P.Ident → Prop) :
     List P.Ident → List (Stmt P (CmdExt P)) → List (Stmt P (CmdExt P)) → Prop where
-  | nil {E : List P.Ident} : BlockRelSome D E [] []
+  | nil {E : List P.Ident} : BlockRelSome mp D E [] []
   | cons {E : List P.Ident} {s : Stmt P (CmdExt P)} {ss rest rest' : List (Stmt P (CmdExt P))} :
-      StmtRelSome D E s ss → BlockRelSome D E rest rest' →
-      BlockRelSome D E (s :: rest) (ss ++ rest')
+      StmtRelSome mp D E s ss → BlockRelSome mp D E rest rest' →
+      BlockRelSome mp D E (s :: rest) (ss ++ rest')
 end
 
 /-- Every list is itself with the checks of none of its loops inserted. -/
 private theorem BlockRelSome.refl {D : P.Ident → Prop} {E : List P.Ident} :
-    ∀ ss : List (Stmt P (CmdExt P)), BlockRelSome D E ss ss
+    ∀ ss : List (Stmt P (CmdExt P)), BlockRelSome mp D E ss ss
   | [] => .nil
   | _ :: rest => .cons .keep (BlockRelSome.refl rest)
 
 mutual
 /-- The relation keeps holding for more allowed snapshot variables. -/
 private theorem StmtRelSome.mono {D D' : P.Ident → Prop} (hD : ∀ x, D x → D' x) {E : List P.Ident}
-    {s : Stmt P (CmdExt P)} {ss : List (Stmt P (CmdExt P))} (h : StmtRelSome D E s ss) :
-    StmtRelSome D' E s ss := by
+    {s : Stmt P (CmdExt P)} {ss : List (Stmt P (CmdExt P))} (h : StmtRelSome mp D E s ss) :
+    StmtRelSome mp D' E s ss := by
   match h with
   | .keep => exact .keep
   | .block hb => exact .block (hb.mono hD)
@@ -1080,8 +1087,8 @@ private theorem StmtRelSome.mono {D D' : P.Ident → Prop} (hD : ∀ x, D x → 
 
 /-- The relation keeps holding for more allowed snapshot variables. -/
 private theorem BlockRelSome.mono {D D' : P.Ident → Prop} (hD : ∀ x, D x → D' x) {E : List P.Ident}
-    {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelSome D E ss ss') :
-    BlockRelSome D' E ss ss' := by
+    {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelSome mp D E ss ss') :
+    BlockRelSome mp D' E ss ss' := by
   match h with
   | .nil => exact .nil
   | .cons hs hr => exact .cons (hs.mono hD) (hr.mono hD)
@@ -1091,7 +1098,7 @@ mutual
 /-- The relation keeps holding for fewer forbidden and more allowed snapshot variables. -/
 private theorem StmtRelStep.mono {N N' D D' : P.Ident → Prop} (hN : ∀ x, N' x → N x)
     (hD : ∀ x, D x → D' x) {s : Stmt P (CmdExt P)} {ss : List (Stmt P (CmdExt P))}
-    (h : StmtRelStep N D s ss) : StmtRelStep N' D' s ss := by
+    (h : StmtRelStep mp N D s ss) : StmtRelStep mp N' D' s ss := by
   match h with
   | .cmd => exact .cmd
   | .exit => exact .exit
@@ -1103,8 +1110,8 @@ private theorem StmtRelStep.mono {N N' D D' : P.Ident → Prop} (hN : ∀ x, N' 
 
 /-- The relation keeps holding for fewer forbidden and more allowed snapshot variables. -/
 private theorem BlockRelStep.mono {N N' D D' : P.Ident → Prop} (hN : ∀ x, N' x → N x)
-    (hD : ∀ x, D x → D' x) {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelStep N D ss ss') :
-    BlockRelStep N' D' ss ss' := by
+    (hD : ∀ x, D x → D' x) {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelStep mp N D ss ss') :
+    BlockRelStep mp N' D' ss ss' := by
   match h with
   | .nil => exact .nil
   | .cons hs hr => exact .cons (hs.mono hN hD) (hr.mono hN hD)
@@ -1115,7 +1122,7 @@ mutual
     are among the forbidden ones. -/
 private theorem StmtRelStep.some {N D : P.Ident → Prop} {E : List P.Ident}
     (hE : ∀ x ∈ E, N x) {s : Stmt P (CmdExt P)} {ss : List (Stmt P (CmdExt P))}
-    (h : StmtRelStep N D s ss) : StmtRelSome D E s ss := by
+    (h : StmtRelStep mp N D s ss) : StmtRelSome mp D E s ss := by
   match h with
   | .cmd | .exit => exact .keep
   | .block hb => exact .block (hb.some hE)
@@ -1128,8 +1135,8 @@ private theorem StmtRelStep.some {N D : P.Ident → Prop} {E : List P.Ident}
 /-- One pass inserting checks inserts some, when the snapshot variables of the enclosing loops
     are among the forbidden ones. -/
 private theorem BlockRelStep.some {N D : P.Ident → Prop} {E : List P.Ident}
-    (hE : ∀ x ∈ E, N x) {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelStep N D ss ss') :
-    BlockRelSome D E ss ss' := by
+    (hE : ∀ x ∈ E, N x) {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelStep mp N D ss ss') :
+    BlockRelSome mp D E ss ss' := by
   match h with
   | .nil => exact .nil
   | .cons hs hr => exact .cons (hs.some hE) (hr.some hE)
@@ -1137,8 +1144,8 @@ end
 
 /-- A list related to a concatenation is the concatenation of lists related to its parts. -/
 private theorem BlockRelStep.append_inv {N D : P.Ident → Prop} :
-    ∀ {a b c : List (Stmt P (CmdExt P))}, BlockRelStep N D (a ++ b) c →
-      ∃ a' b', c = a' ++ b' ∧ BlockRelStep N D a a' ∧ BlockRelStep N D b b'
+    ∀ {a b c : List (Stmt P (CmdExt P))}, BlockRelStep mp N D (a ++ b) c →
+      ∃ a' b', c = a' ++ b' ∧ BlockRelStep mp N D a a' ∧ BlockRelStep mp N D b b'
   | [], _, _, h => ⟨[], _, rfl, .nil, h⟩
   | _ :: _, _, _, .cons hs hr =>
     have ⟨a', b', h, ha, hb⟩ := BlockRelStep.append_inv hr
@@ -1146,7 +1153,7 @@ private theorem BlockRelStep.append_inv {N D : P.Ident → Prop} :
 
 /-- A list of commands is related only to itself. -/
 private theorem BlockRelStep.cmds_inv {N D : P.Ident → Prop} :
-    ∀ {a c : List (Stmt P (CmdExt P))}, (∀ s ∈ a, ∃ c, s = .cmd c) → BlockRelStep N D a c →
+    ∀ {a c : List (Stmt P (CmdExt P))}, (∀ s ∈ a, ∃ c, s = .cmd c) → BlockRelStep mp N D a c →
       c = a
   | [], _, _, .nil => rfl
   | _ :: _, _, ha, .cons hs hr => by
@@ -1157,7 +1164,7 @@ private theorem BlockRelStep.cmds_inv {N D : P.Ident → Prop} :
 
 /-- A list related to a one-statement list is a list related to the statement. -/
 private theorem BlockRelStep.single_inv {N D : P.Ident → Prop} {s : Stmt P (CmdExt P)}
-    {c : List (Stmt P (CmdExt P))} (h : BlockRelStep N D [s] c) : StmtRelStep N D s c := by
+    {c : List (Stmt P (CmdExt P))} (h : BlockRelStep mp N D [s] c) : StmtRelStep mp N D s c := by
   cases h with
   | cons hs hr => cases hr; simpa using hs
 
@@ -1166,8 +1173,8 @@ private theorem BlockRelStep.single_inv {N D : P.Ident → Prop} {s : Stmt P (Cm
 private theorem BlockRelStep.invChecked_inv {N D : P.Ident → Prop} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body : List (Stmt P (CmdExt P))} {md : MetaData P} {c : List (Stmt P (CmdExt P))}
-    (h : BlockRelStep N D (Stmt.invChecked n g m inv body md) c) :
-    ∃ body', BlockRelStep N D body body' ∧ c = Stmt.invChecked n g m inv body' md := by
+    (h : BlockRelStep mp N D (Stmt.invChecked mp n g m inv body md) c) :
+    ∃ body', BlockRelStep mp N D body body' ∧ c = Stmt.invChecked mp n g m inv body' md := by
   simp only [Stmt.invChecked] at h ⊢
   obtain ⟨a₁, b₁, rfl, h₁, hX⟩ := h.append_inv
   obtain ⟨a₂, b₂, rfl, hAB, hL⟩ := h₁.append_inv
@@ -1194,8 +1201,9 @@ mutual
     allowed after it, and those of the enclosing loops `E` are allowed before. -/
 private theorem StmtRelSome.trans_step {D N D' : P.Ident → Prop} (hN : ∀ x, D x → N x)
     (hD : ∀ x, D x → D' x) {E : List P.Ident} (hE : ∀ x ∈ E, D x) {s : Stmt P (CmdExt P)}
-    {c c' : List (Stmt P (CmdExt P))} (h₁ : StmtRelSome D E s c) (h₂ : BlockRelStep N D' c c') :
-    StmtRelSome D' E s c' := by
+    {c c' : List (Stmt P (CmdExt P))} (h₁ : StmtRelSome mp D E s c)
+    (h₂ : BlockRelStep mp N D' c c') :
+    StmtRelSome mp D' E s c' := by
   match h₁ with
   | .keep => exact h₂.single_inv.some fun x hx => hN x (hE x hx)
   | .block hb =>
@@ -1220,8 +1228,8 @@ private theorem StmtRelSome.trans_step {D N D' : P.Ident → Prop} (hN : ∀ x, 
     some loops**, as `StmtRelSome.trans_step`. -/
 theorem BlockRelSome.trans_step {D N D' : P.Ident → Prop} (hN : ∀ x, D x → N x)
     (hD : ∀ x, D x → D' x) {E : List P.Ident} (hE : ∀ x ∈ E, D x)
-    {ss c c' : List (Stmt P (CmdExt P))} (h₁ : BlockRelSome D E ss c)
-    (h₂ : BlockRelStep N D' c c') : BlockRelSome D' E ss c' := by
+    {ss c c' : List (Stmt P (CmdExt P))} (h₁ : BlockRelSome mp D E ss c)
+    (h₂ : BlockRelStep mp N D' c c') : BlockRelSome mp D' E ss c' := by
   match h₁ with
   | .nil => cases h₂; exact .nil
   | .cons hs hr =>
@@ -1233,7 +1241,7 @@ mutual
 /-- A statement without loops carrying invariants or a measure is itself with the checks of its
     loops inserted. -/
 private theorem StmtRel.refl_of_numCheckedLoops {E : List P.Ident} :
-    ∀ s : Stmt P (CmdExt P), Stmt.numCheckedLoops s = 0 → StmtRel E s [s]
+    ∀ s : Stmt P (CmdExt P), Stmt.numCheckedLoops s = 0 → StmtRel mp E s [s]
   | .cmd _, _ => .cmd
   | .exit _ _, _ => .exit
   | .block _ bss _, h => .block (BlockRel.refl_of_numCheckedLoops bss (by
@@ -1254,7 +1262,7 @@ private theorem StmtRel.refl_of_numCheckedLoops {E : List P.Ident} :
 /-- A list without loops carrying invariants or a measure is itself with the checks of its loops
     inserted. -/
 private theorem BlockRel.refl_of_numCheckedLoops {E : List P.Ident} :
-    ∀ ss : List (Stmt P (CmdExt P)), Block.numCheckedLoops ss = 0 → BlockRel E ss ss
+    ∀ ss : List (Stmt P (CmdExt P)), Block.numCheckedLoops ss = 0 → BlockRel mp E ss ss
   | [], _ => .nil
   | s :: rest, h => by
     simp only [Block.numCheckedLoops] at h
@@ -1288,14 +1296,14 @@ private theorem numCheckedLoops_of_cmds {ss : List (Stmt P (CmdExt P))}
 private theorem _root_.Imperative.Block.numCheckedLoops_invChecked (n : String) (g : ExprOrNondet P)
     (m : Option P.Expr) (inv : List (String × P.Expr)) (body : List (Stmt P (CmdExt P)))
     (md : MetaData P) :
-    Block.numCheckedLoops (Stmt.invChecked n g m inv body md) = Block.numCheckedLoops body := by
+    Block.numCheckedLoops (Stmt.invChecked mp n g m inv body md) = Block.numCheckedLoops body := by
   have h1 := numCheckedLoops_of_cmds (entryAsserts_passive n inv md).cmds
   have h2 := numCheckedLoops_of_cmds (entryAssumes_passive n inv md).cmds
   have h3 := numCheckedLoops_of_cmds (exitAssumes_passive n g inv md).cmds
   have h4 := numCheckedLoops_of_cmds (midAssumes_passive n inv md).cmds
-  have h5 := numCheckedLoops_of_cmds (measurePre_cmds n m md)
+  have h5 := numCheckedLoops_of_cmds (measurePre_cmds (mp := mp) n m md)
   have h6 := numCheckedLoops_of_cmds (maintainAsserts_passive n inv md).cmds
-  have h7 := numCheckedLoops_of_cmds (measurePost_passive n m md).cmds
+  have h7 := numCheckedLoops_of_cmds (measurePost_passive (mp := mp) n m md).cmds
   simp [Stmt.invChecked, loopBody, Block.numCheckedLoops_append, Block.numCheckedLoops,
     Stmt.numCheckedLoops, h1, h2, h3, h4, h5, h6, h7]
 
@@ -1303,8 +1311,8 @@ mutual
 /-- **A statement with the checks of some loops inserted into one without loops carrying
     invariants or a measure has the checks of all its loops inserted.** -/
 private theorem StmtRelSome.stmtRel {D : P.Ident → Prop} {E : List P.Ident} {s : Stmt P (CmdExt P)}
-    {ss : List (Stmt P (CmdExt P))} (h : StmtRelSome D E s ss)
-    (hn : Block.numCheckedLoops ss = 0) : StmtRel E s ss := by
+    {ss : List (Stmt P (CmdExt P))} (h : StmtRelSome mp D E s ss)
+    (hn : Block.numCheckedLoops ss = 0) : StmtRel mp E s ss := by
   match h with
   | .keep => exact StmtRel.refl_of_numCheckedLoops s (by simpa [Block.numCheckedLoops] using hn)
   | .block hb =>
@@ -1321,8 +1329,8 @@ private theorem StmtRelSome.stmtRel {D : P.Ident → Prop} {E : List P.Ident} {s
 /-- **A list with the checks of some loops inserted into one without loops carrying invariants
     or a measure has the checks of all its loops inserted.** -/
 theorem BlockRelSome.blockRel {D : P.Ident → Prop} {E : List P.Ident}
-    {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelSome D E ss ss')
-    (hn : Block.numCheckedLoops ss' = 0) : BlockRel E ss ss' := by
+    {ss ss' : List (Stmt P (CmdExt P))} (h : BlockRelSome mp D E ss ss')
+    (hn : Block.numCheckedLoops ss' = 0) : BlockRel mp E ss ss' := by
   match h with
   | .nil => exact .nil
   | .cons hs hr =>
@@ -1342,9 +1350,11 @@ open Core.Transform (GenLe GenLe.refl GenLe.trans)
 
 public section
 
+variable {mp : String}
+
 /-- The measure snapshot variables of different loop numbers differ. -/
 private theorem measureIdent_inj (a b : String)
-    (h : measureIdent (P := Expression) a = measureIdent b) : a = b := by
+    (h : measureIdent mp (P := Expression) a = measureIdent mp b) : a = b := by
   have h' := congrArg (fun x : Expression.Ident => x.name.toList) h
   simp only [measureIdent, HasIdent.ident, String.toList_append,
     List.append_cancel_left_eq] at h'
@@ -1352,8 +1362,8 @@ private theorem measureIdent_inj (a b : String)
 
 /-- The name of a measure snapshot variable starts with the reserved prefix. -/
 theorem measureIdent_reserved (n : String) :
-    measurePrefix.toList.isPrefixOf
-      (measureIdent (P := Expression) n).name.toList := by
+    mp.toList.isPrefixOf
+      (measureIdent mp (P := Expression) n).name.toList := by
   rw [List.isPrefixOf_iff_prefix]
   exact ⟨n.toList, by simp [measureIdent, HasIdent.ident, String.toList_append]⟩
 
@@ -1361,7 +1371,7 @@ theorem measureIdent_reserved (n : String) :
     variables and the operators declared by a gate covering the factory's names. -/
 private theorem checkExprFacts {df : Expression.Ident → Bool}
     (hfd : ∀ s, Core.isNameInFactory s = Bool.true → df ⟨s, ()⟩ = Bool.true) :
-    CheckExprFacts (P := Expression) df := by
+    CheckExprFacts mp (P := Expression) df := by
   have hnot : ∀ o, o = (⟨"Bool.Not", ()⟩ : Expression.Ident) → df o = Bool.true :=
     fun _ h => h ▸ hfd _ boolNot_isNameInFactory
   have hlt : ∀ o, o = (⟨"Int.Lt", ()⟩ : Expression.Ident) → df o = Bool.true :=
@@ -1370,15 +1380,15 @@ private theorem checkExprFacts {df : Expression.Ident → Bool}
   have hzTy : HasFvars.getTypedFvars (HasInt.zero (P := Expression)) = [] := rfl
   have hzOps : HasOps.getOps (HasInt.zero (P := Expression)) = [] := rfl
   have hmFv : ∀ (n : String) x, x ∈ HasFvars.getFvars
-      (HasFvar.mkTypedFvar (P := Expression) (measureIdent n) HasInt.intTy) →
-      x = measureIdent n := fun n x hx =>
+      (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) →
+      x = measureIdent mp n := fun n x hx =>
     List.mem_singleton.1 (LawfulHasFvars.mkTypedFvar_getFvars _ _ hx)
   have hmTy : ∀ (n : String) p, p ∈ HasFvars.getTypedFvars
-      (HasFvar.mkTypedFvar (P := Expression) (measureIdent n) HasInt.intTy) →
-      p = (measureIdent n, HasInt.intTy) := fun n p hp =>
+      (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) →
+      p = (measureIdent mp n, HasInt.intTy) := fun n p hp =>
     List.mem_singleton.1 (LawfulHasFvars.mkTypedFvar_getTypedFvars _ _ hp)
   have hmOps : ∀ (n : String), HasOps.getOps
-      (HasFvar.mkTypedFvar (P := Expression) (measureIdent n) HasInt.intTy) = [] :=
+      (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) = [] :=
     fun _ => LawfulHasFvar.getOps_mkTypedFvar _ _
   refine ⟨Core.not_getFvars, fun g o ho => (Core.not_getOps g o ho).imp_right (hnot o),
     Core.not_getTypedFvars, fun n x hx => ?_, fun n o ho => ?_, fun n p hp => ?_,
@@ -1402,15 +1412,15 @@ private theorem checkExprFacts {df : Expression.Ident → Bool}
     · exact .inr (hlt o h)
   · exact (Core.lt_getTypedFvars _ _ p hp).imp_right (hmTy n p)
 
-/-- No variable of a list satisfying the gate with `prefixesReserved` reserved starts with the
+/-- No variable of a list satisfying the gate with `prefixesReserved mp` reserved starts with the
     reserved prefix. -/
 theorem idents_not_reserved {base : InitEnvWFParams} {ss : Statements}
     {ρ : Imperative.Env Expression}
-    (hwf : BlockInitEnvWF (base.extend prefixesReserved) ss ρ) :
+    (hwf : BlockInitEnvWF (base.extend (prefixesReserved mp)) ss ρ) :
     ∀ x ∈ Block.idents ss,
-      ¬ measurePrefix.toList.isPrefixOf x.name.toList := by
-  have hp : measurePrefix ∈
-      (base.extend prefixesReserved).prefixIdents := by
+      ¬ mp.toList.isPrefixOf x.name.toList := by
+  have hp : mp ∈
+      (base.extend (prefixesReserved mp)).prefixIdents := by
     simp [Imperative.Logic.InitEnvWFParams.extend, prefixesReserved]
   intro x hx
   rcases Block.idents_subset_vars ss x hx with h | h | h
@@ -1426,7 +1436,7 @@ theorem idents_not_reserved {base : InitEnvWFParams} {ss : Statements}
 `insertInvariantAsserts` replaces a loop carrying invariants or a measure by its checked form
 over its unchanged body (`Stmt.invChecked`), numbered by the name it draws from the generator,
 and nothing else; the generator never draws a name twice.  So a pass of
-`runStmtsRec insertInvariantAsserts` inserts the checks of some loops, numbered by names not
+`runStmtsRec (insertInvariantAsserts mp)` inserts the checks of some loops, numbered by names not
 drawn before (`BlockRelStep`), and the iteration `insertLoopInvariantAsserts` the checks of all
 loops of every procedure body (`insertLoopInvariantAsserts_blockRel`). Each holds whichever loop
 numbers `taken` the pass avoids. -/
@@ -1434,13 +1444,13 @@ numbers `taken` the pass avoids. -/
 variable {taken : Std.HashSet String}
 
 /-- The snapshot variable `x` is that of a name the generator state `γ` has drawn. -/
-private def Drawn (γ : CoreGenState) (x : Expression.Ident) : Prop :=
-  ∃ n, (⟨n, ()⟩ : CoreIdent) ∈ γ.generated ∧ x = measureIdent n
+private def Drawn (mp : String) (γ : CoreGenState) (x : Expression.Ident) : Prop :=
+  ∃ n, (⟨n, ()⟩ : CoreIdent) ∈ γ.generated ∧ x = measureIdent mp n
 
 /-- A snapshot variable of a drawn name stays one in an extending generator state. -/
 private theorem Drawn.mono {γ γ' : CoreGenState}
     (h : GenLe γ γ') {x : Expression.Ident}
-    (hx : Drawn γ x) : Drawn γ' x :=
+    (hx : Drawn mp γ x) : Drawn mp γ' x :=
   have ⟨n, hn, he⟩ := hx; ⟨n, h.2 _ hn, he⟩
 
 /-- Drawing a name avoiding `taken` extends the generator state, and from a well-formed state
@@ -1458,9 +1468,9 @@ private theorem gen_fresh {γ γ' : CoreGenState} {n : String}
     a measure, its checked form over its unchanged body, numbered by the name it draws; nothing
     when `s` is not such a loop, the generator state unchanged. -/
 private theorem insertInvariantAsserts_post (s : Statement) (γ : CoreGenState) :
-    Transform.PostGen (· = γ) (insertInvariantAsserts taken s) fun o γ' => match o with
+    Transform.PostGen (· = γ) (insertInvariantAsserts mp taken s) fun o γ' => match o with
       | some ss => ∃ g m inv bss md n, s = .loop g m inv bss md ∧ ¬ (inv = [] ∧ m = none) ∧
-          ss = Stmt.invChecked n g m inv bss md ∧
+          ss = Stmt.invChecked mp n g m inv bss md ∧
           CoreGenState.genAvoiding taken ("loop" : CoreIdent) γ = (⟨n, ()⟩, γ')
       | none => (∀ g m inv bss md, s = .loop g m inv bss md → inv = [] ∧ m = none) ∧
           γ' = γ := by
@@ -1489,31 +1499,33 @@ private theorem insertInvariantAsserts_post (s : Statement) (γ : CoreGenState) 
     exact Transform.PostGen.pure fun _ h =>
       ⟨fun g m inv bss md he => absurd he (hne g m inv bss md), h⟩
 
-/-- What one pass of `runStmtsRec insertInvariantAsserts` over `ss` from the generator state
+/-- What one pass of `runStmtsRec (insertInvariantAsserts mp)` over `ss` from the generator state
     `γ` to `γ'` returns, `r`, when `γ` is well formed: `ss` with the checks of some loops
     inserted, numbered by names drawn in the pass (`BlockRelStep`), with fewer loops carrying
     invariants or a measure when `r` reports a change; and `ss` has none when `r` reports
     none. -/
-private def PassPost (ss : List Statement) (γ : CoreGenState) (r : Bool × List Statement)
+private def PassPost (mp : String) (ss : List Statement) (γ : CoreGenState)
+    (r : Bool × List Statement)
     (γ' : CoreGenState) : Prop :=
-  γ.WF → BlockRelStep (Drawn γ) (Drawn γ') ss r.2 ∧
+  γ.WF → BlockRelStep mp (Drawn mp γ) (Drawn mp γ') ss r.2 ∧
     Block.numCheckedLoops r.2 ≤ Block.numCheckedLoops ss ∧
     (r.1 = Bool.true → Block.numCheckedLoops r.2 < Block.numCheckedLoops ss) ∧
     (r.1 = Bool.false → Block.numCheckedLoops ss = 0)
 
 /-- `PassPost` holds for any wider pair of generator states. -/
 private theorem PassPost.widen {ss : List Statement} {γ₀ γ γ' γ₁ : CoreGenState}
-    {r : Bool × List Statement} (h₀ : GenLe γ₀ γ) (h₁ : GenLe γ' γ₁) (h : PassPost ss γ r γ') :
-    PassPost ss γ₀ r γ₁ := fun hwf =>
+    {r : Bool × List Statement} (h₀ : GenLe γ₀ γ) (h₁ : GenLe γ' γ₁) (h : PassPost mp ss γ r γ') :
+    PassPost mp ss γ₀ r γ₁ := fun hwf =>
   have ⟨hs, h2⟩ := h (h₀.1 hwf)
   ⟨hs.mono (fun _ hx => Drawn.mono h₀ hx) fun _ hx => Drawn.mono h₁ hx, h2⟩
 
-/-- One pass of `runStmtsRec insertInvariantAsserts` over a list of size below `fuel` inserts the
-    checks of some of its loops, numbered by names it draws (`PassPost`). -/
+/-- One pass of `runStmtsRec (insertInvariantAsserts mp)` over a list of size below `fuel` inserts
+    the checks of some of its loops, numbered by names it draws (`PassPost`). -/
 private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) (γ : CoreGenState),
     sizeOf ss < fuel →
-    Transform.PostGen (· = γ) (Transform.runStmtsRec (insertInvariantAsserts taken) ss) fun r γ' =>
-      GenLe γ γ' ∧ PassPost ss γ r γ'
+    Transform.PostGen (· = γ)
+      (Transform.runStmtsRec (insertInvariantAsserts mp taken) ss) fun r γ' =>
+      GenLe γ γ' ∧ PassPost mp ss γ r γ'
   | 0, _, _, h => absurd h (Nat.not_lt_zero _)
   | _ + 1, [], γ, _ => by
     rw [Transform.runStmtsRec_eq]
@@ -1525,7 +1537,7 @@ private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) 
     rw [Transform.runStmtsRec_eq]
     dsimp only
     refine Transform.PostGen.bind (Q₁ := fun r γ₁ => GenLe γ γ₁ ∧ (γ.WF →
-        StmtRelStep (Drawn γ) (Drawn γ₁) s r.2 ∧
+        StmtRelStep mp (Drawn mp γ) (Drawn mp γ₁) s r.2 ∧
         Block.numCheckedLoops r.2 ≤ Stmt.numCheckedLoops s ∧
         (r.1 = Bool.true → Block.numCheckedLoops r.2 < Stmt.numCheckedLoops s) ∧
         (r.1 = Bool.false → Stmt.numCheckedLoops s = 0))) ?_ fun r => ?_
@@ -1603,11 +1615,12 @@ private theorem runStmtsRec_insert_aux : ∀ (fuel : Nat) (ss : List Statement) 
       · simp only [Block.numCheckedLoops]
         cases h₁ : r.1 <;> cases h₂ : r'.1 <;> simp_all
 
-/-- One pass of `runStmtsRec insertInvariantAsserts` inserts the checks of some loops of a list,
-    numbered by names it draws (`PassPost`). -/
+/-- One pass of `runStmtsRec (insertInvariantAsserts mp)` inserts the checks of some loops of a
+    list, numbered by names it draws (`PassPost`). -/
 private theorem runStmtsRec_insert (ss : List Statement) (γ : CoreGenState) :
-    Transform.PostGen (· = γ) (Transform.runStmtsRec (insertInvariantAsserts taken) ss) fun r γ' =>
-      GenLe γ γ' ∧ PassPost ss γ r γ' :=
+    Transform.PostGen (· = γ)
+      (Transform.runStmtsRec (insertInvariantAsserts mp taken) ss) fun r γ' =>
+      GenLe γ γ' ∧ PassPost mp ss γ r γ' :=
   runStmtsRec_insert_aux _ ss γ (Nat.lt_succ_self _)
 
 /-- The number of loops carrying invariants or a measure in the structured procedure bodies of a
@@ -1664,9 +1677,9 @@ private theorem numChecked_le (p : Program) : numChecked p ≤ numLoops p := by
     and which has no loop carrying invariants or a measure, has the procedure bodies of `p` with
     the checks of all their loops inserted. -/
 private theorem declBodyRel_blockRel {D : Expression.Ident → Prop} {p p' : Program}
-    (h : List.Rel₂ (Decl.BodyRel (BlockRelSome D [])) p.decls p'.decls)
+    (h : List.Rel₂ (Decl.BodyRel (BlockRelSome mp D [])) p.decls p'.decls)
     (hn : numChecked p' = 0) :
-    List.Rel₂ (Decl.BodyRel (BlockRel [])) p.decls p'.decls := by
+    List.Rel₂ (Decl.BodyRel (BlockRel mp [])) p.decls p'.decls := by
   unfold numChecked at hn
   generalize p.decls = ds at h
   generalize p'.decls = ds' at h hn
@@ -1697,10 +1710,11 @@ private theorem declBodyRel_blockRel {D : Expression.Ident → Prop} {p p' : Pro
     generator state is well formed. -/
 theorem insertLoopInvariantAsserts_blockRel {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ')) :
-    List.Rel₂ (Decl.BodyRel (BlockRel [])) p.decls p'.decls ∧ σ'.genState.WF := by
+    (h : insertLoopInvariantAsserts p taken mp σ = (.ok (c, p'), σ')) :
+    List.Rel₂ (Decl.BodyRel (BlockRel mp [])) p.decls p'.decls ∧ σ'.genState.WF := by
   obtain ⟨hwf', hrel, hn⟩ := Transform.runProgramUntil_bodyRel (μ := Block.numCheckedLoops)
-    (R := fun γ => BlockRelSome (Drawn γ) []) (Q := PassPost) (fun _ _ => BlockRelSome.refl _)
+    (R := fun γ => BlockRelSome mp (Drawn mp γ) []) (Q := (PassPost mp))
+        (fun _ _ => BlockRelSome.refl _)
     (fun hle h => h.mono fun _ hx => Drawn.mono hle hx) PassPost.widen runStmtsRec_insert
     (fun hwf hle hrel hq =>
       hrel.trans_step (fun _ h => h) (fun _ hx => Drawn.mono hle hx) (by simp) (hq hwf).1)
@@ -1712,11 +1726,11 @@ theorem insertLoopInvariantAsserts_blockRel {p p' : Program} {c : Bool}
     `p'`, a body `ss'` that is `ss` with the checks of its loops inserted. -/
 theorem insertLoopInvariantAsserts_body_blockRel {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (hwf : σ.genState.WF)
-    (h : insertLoopInvariantAsserts p taken σ = (.ok (c, p'), σ'))
+    (h : insertLoopInvariantAsserts p taken mp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
-      BlockRel [] ss ss' := by
+      BlockRel mp [] ss ss' := by
   obtain ⟨d', hd', hrel⟩ := (insertLoopInvariantAsserts_blockRel hwf h).1.getElem?_some hproc
   rw [Decl.BodyRel.structured_iff hbody] at hrel
   obtain ⟨ss', hrel, rfl⟩ := hrel
@@ -1725,7 +1739,8 @@ theorem insertLoopInvariantAsserts_body_blockRel {p p' : Program} {c : Bool}
 /-- `insertInvariantAsserts` keeps the factory and the well-formedness of the generator. -/
 private theorem good_insertInvariantAsserts (F : Lambda.Factory CoreLParams)
     (taken : Std.HashSet String) (s : Statement) :
-    Transform.Good (fun σ => σ.genState.WF ∧ σ.factory = F) (insertInvariantAsserts taken s) := by
+    Transform.Good (fun σ => σ.genState.WF ∧ σ.factory = F)
+      (insertInvariantAsserts mp taken s) := by
   unfold insertInvariantAsserts genLoopNumAvoiding Transform.incrementStat
   repeat' first
     | exact Transform.Good.pure _
@@ -1751,18 +1766,18 @@ theorem insertLoopInvariantAssertsPipelinePhase_factory {p out : Program}
 /-- **A run of the phase inserting loop invariant checks is a run of
     `Core.insertLoopInvariantAsserts`.** A successful run of
     `insertLoopInvariantAssertsPipelinePhase` on `p` from the state `s` runs
-    `Core.insertLoopInvariantAsserts p taken` from a state with the generator of `s`, and returns
-    its output with identifier prefixes recorded, which keeps its declarations. -/
+    `Core.insertLoopInvariantAsserts p taken (chosenPrefix p)` from a state with the generator
+    of `s`, and returns its output with identifier prefixes recorded, which keeps its
+    declarations. -/
 theorem insertLoopInvariantAsserts_of_pipelinePhase {p out : Program}
     {s s' : Transform.CoreTransformState}
     (h : insertLoopInvariantAssertsPipelinePhase.Runs s p s' out) :
-    ∃ c taken σ p', insertLoopInvariantAsserts p taken σ = (.ok (c, p'), s') ∧
+    ∃ c taken σ p', insertLoopInvariantAsserts p taken (chosenPrefix p) σ = (.ok (c, p'), s') ∧
       σ.genState = s.genState ∧ out.decls = p'.decls := by
   obtain ⟨c, h⟩ := h
   simp only [insertLoopInvariantAssertsPipelinePhase, StateT.run] at h
-  obtain ⟨_, free, σ, p', ht, hg, rfl⟩ := Transform.withClaimedPrefixes_run h
-  refine ⟨c, (if free then {} else InsertLoopInvAsserts.takenLoopNums p).insertMany
-    (InsertLoopInvAsserts.labelLoopNums p), σ, p', ?_, hg,
+  obtain ⟨_, -, σ, p', ht, hg, rfl⟩ := Transform.withClaimedPrefixes_run h
+  refine ⟨c, avoidedLoopNums p.internalNames (chosenPrefix p) p, σ, p', ?_, hg,
     Program.addIdentPrefixes_decls _ _⟩
   cases h1 : Program.labelWithPrefix? insertLoopInvAssumePrefix p <;>
     simp only [rejectMarkerLabels, h1, ExceptT.run, bind, ExceptT.bind, ExceptT.mk,
@@ -1772,26 +1787,27 @@ theorem insertLoopInvariantAsserts_of_pipelinePhase {p out : Program}
   · cases ht
 
 /-- A list with the checks of the loops of `ss` inserted satisfies the initial-environment gate
-    `BlockInitEnvWF` at `base` wherever `ss` satisfies it at `base` with `prefixesReserved`
-    reserved, when no prefix `base` reserves is a prefix of `measurePrefix` or starts with it:
+    `BlockInitEnvWF` at `base` wherever `ss` satisfies it at `base` with `prefixesReserved mp`
+    reserved, when no prefix `base` reserves is a prefix of `mp` or starts with it:
     then no measure snapshot name starts with one. -/
 theorem blockInitEnvWF_of_blockRel {base : InitEnvWFParams}
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
     {ss ss' : Statements}
-    (hrel : BlockRel [] ss ss') {ρ : Imperative.Env Expression}
-    (hwf : BlockInitEnvWF (base.extend prefixesReserved) ss ρ) : BlockInitEnvWF base ss' ρ := by
-  have hp : measurePrefix ∈
-      (base.extend prefixesReserved).prefixIdents := by
+    (hrel : BlockRel mp [] ss ss') {ρ : Imperative.Env Expression}
+    (hwf : BlockInitEnvWF (base.extend (prefixesReserved mp)) ss ρ) :
+    BlockInitEnvWF base ss' ρ := by
+  have hp : mp ∈
+      (base.extend (prefixesReserved mp)).prefixIdents := by
     simp [Imperative.Logic.InitEnvWFParams.extend, prefixesReserved]
-  have hbase : ∀ p ∈ base.prefixIdents, p ∈ (base.extend prefixesReserved).prefixIdents :=
+  have hbase : ∀ p ∈ base.prefixIdents, p ∈ (base.extend (prefixesReserved mp)).prefixIdents :=
     fun p h => List.mem_append_right _ h
   let Res : Expression.Ident → Prop := fun x =>
-    measurePrefix.toList.isPrefixOf x.name.toList
+    mp.toList.isPrefixOf x.name.toList
   have hid := idents_not_reserved hwf
   have hDR : ∀ x, (ρ.store x).isSome = Bool.true → ¬ Res x :=
     fun x hx => hwf.reservedFreshCore x hx _ hp
-  have hf := checkExprFacts (df := base.declaredFuncs) hwf.factoryDeclared
+  have hf := checkExprFacts (mp := mp) (df := base.declaredFuncs) hwf.factoryDeclared
   have hdu' := hrel.defUseWellFormed (Res := Res) measureIdent_reserved (by simp) hid
     (D' := fun x => (ρ.store x).isSome) (fun x => by simp) hDR hf hwf.defUseOk
   have hdefs := hrel.defs
@@ -1801,7 +1817,7 @@ theorem blockInitEnvWF_of_blockRel {base : InitEnvWFParams}
     defsUndefined := fun x hx => by
       rcases hdefs.2.1 x hx with hx | ⟨n, rfl⟩
       · exact hwf.defsUndefined x hx
-      · cases hs : ρ.store (measureIdent n) with
+      · cases hs : ρ.store (measureIdent mp n) with
         | none => rfl
         | some _ => exact absurd (measureIdent_reserved n) (hDR _ (by simp [hs]))
     definedVarsNotReserved := fun x hx name hname p hpb => by
@@ -1809,7 +1825,7 @@ theorem blockInitEnvWF_of_blockRel {base : InitEnvWFParams}
       · exact hwf.definedVarsNotReserved x hx name hname p (hbase p hpb)
       · rw [← LawfulHasIdent.ident_inj hname, List.isPrefixOf_iff_prefix]
         intro hp
-        have hm : measurePrefix.toList <+: (measurePrefix ++ n).toList :=
+        have hm : mp.toList <+: (mp ++ n).toList :=
           ⟨n.toList, by rw [String.toList_append]⟩
         rcases List.prefix_or_prefix_of_prefix hp hm with h | h
         · exact (hprefixes p hpb).1 (List.isPrefixOf_iff_prefix.2 h)
@@ -1836,19 +1852,31 @@ theorem blockInitEnvWF_of_blockRel {base : InitEnvWFParams}
 The type checker types the `init` of a measure snapshot only when no variable of its name is in
 scope. In scope at a loop are the variables of the scopes the body is typed in, those the
 statements before the loop declare, and the snapshots of the loops around it; no name of the first
-two starts with `measurePrefix` when the input names none so, and the snapshots around carry other
+two starts with `mp` when the input names none so, and the snapshots around carry other
 loop numbers. -/
 
 section Typing
 
 open Core.TypeSpec
 
-/-- No `old` copy of a parameter is named like a measure snapshot. -/
-private theorem mkOld_not_reserved (s : String) :
-    measurePrefix.toList.isPrefixOf (CoreIdent.mkOld s).name.toList = Bool.false := by
-  have h : measurePrefix = "$__loop_measure_" := rfl
-  rw [h]
-  simp [CoreIdent.mkOld, CoreIdent.oldStr, String.toList_append, List.isPrefixOf]
+/-- The snapshot names are internal (`Strata.Name.isInternal`): `measurePrefix` starts
+    with `$__`. -/
+theorem measurePrefix_isInternal : Strata.Name.isInternal measurePrefix = Bool.true := by
+  rw [Strata.Name.isInternal, String.startsWith_eq_isPrefixOf]; decide
+
+/-- No `old` copy of a parameter is named like a measure snapshot under a snapshot prefix `mp`
+    that starts with `measurePrefix`. -/
+private theorem mkOld_not_reserved (hmp : mp.startsWith measurePrefix = Bool.true) (s : String) :
+    mp.toList.isPrefixOf (CoreIdent.mkOld s).name.toList = Bool.false := by
+  rw [String.startsWith_eq_isPrefixOf] at hmp
+  rw [Bool.eq_false_iff]
+  intro h
+  have h2 := (List.isPrefixOf_iff_prefix.1 hmp).trans (List.isPrefixOf_iff_prefix.1 h)
+  obtain ⟨t, ht⟩ := h2
+  have hb : measurePrefix.toList.head? = some '$' := by decide
+  have ho := congrArg List.head? ht
+  rw [List.head?_append, hb] at ho
+  simp [CoreIdent.mkOld, CoreIdent.oldStr] at ho
 
 attribute [local irreducible] Core.insertLoopInvAssertPrefix Core.insertLoopInvAssumePrefix
   Core.insertLoopInvAssertReservedPrefix
@@ -1879,7 +1907,7 @@ mutual
     every variable in scope is a snapshot of a loop around (`E`) or not named like a snapshot, and
     no variable the statement declares is named like a snapshot. -/
 private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {ss : Statements}
-    (h : StmtRel E s ss) {P P' : Program}
+    (h : StmtRel mp E s ss) {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C : Lambda.LContext CoreLParams} {ts ts' ts'' : TypeScopes} {L : List String}
@@ -1888,9 +1916,9 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
     (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hscope : ∀ y, (ts.find? y).isSome = Bool.true →
-      y ∈ E ∨ measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
+      y ∈ E ∨ mp.toList.isPrefixOf y.name.toList = Bool.false)
     (hsrc : ∀ y ∈ Stmt.definedVars s false,
-      measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
+      mp.toList.isPrefixOf y.name.toList = Bool.false)
     (hs : StatementWellTyped P C ts L s ts')
     (ht : StatementsWellTyped P' C ts' L tail ts'') :
     StatementsWellTyped P' C ts L (ss ++ tail) ts'' := by
@@ -1907,7 +1935,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
           (fun y hy => hsrc y (by simpa [Stmt.definedVars] using hy)) hbody) heq) ht
   | .ite (tss := tss) (ess := ess) ht' he' =>
     have hsrc' : ∀ y ∈ Block.definedVars tss false ++ Block.definedVars ess false,
-        measurePrefix.toList.isPrefixOf y.name.toList = Bool.false :=
+        mp.toList.isPrefixOf y.name.toList = Bool.false :=
       fun y hy => hsrc y (by simpa [Stmt.definedVars] using hy)
     cases hs with
     | ite_det _ _ _ _ _ _ _ _ _ hc htt hee heq =>
@@ -1935,10 +1963,10 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
         rintro _ ⟨p, hp, rfl⟩
         exact hi p hp
       have hsrcb : ∀ y ∈ Block.definedVars body false,
-          measurePrefix.toList.isPrefixOf y.name.toList = Bool.false :=
+          mp.toList.isPrefixOf y.name.toList = Bool.false :=
         fun y hy => hsrc y (by simpa [Stmt.definedVars] using hy)
       -- The body of the checked loop is typed from `ts`.
-      have hloopBody : ∃ tsb, StatementsWellTyped P' C ts L (loopBody n m inv body' md)
+      have hloopBody : ∃ tsb, StatementsWellTyped P' C ts L (loopBody mp n m inv body' md)
           tsb := by
         simp only [loopBody, List.append_assoc]
         cases m with
@@ -1955,16 +1983,16 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
             (hbody'.append hmaint)⟩
         | some e =>
           have hme := hm e rfl
-          have hxfresh : ts.find? (measureIdent (P := Expression) n) = none := by
-            cases hx : ts.find? (measureIdent (P := Expression) n) with
+          have hxfresh : ts.find? (measureIdent mp (P := Expression) n) = none := by
+            cases hx : ts.find? (measureIdent mp (P := Expression) n) with
             | none => rfl
             | some _ =>
               rcases hscope _ (by rw [hx]; rfl) with hE | hR
               · exact absurd hE (hfresh _ (by simp [measureVars]))
               · rw [measureIdent_reserved n] at hR; cases hR
           have hadd : ScopesAddFresh ts
-              (ts.insert (measureIdent (P := Expression) n) (.forAll [] .int))
-              (measureIdent n) (.forAll [] .int) :=
+              (ts.insert (measureIdent mp (P := Expression) n) (.forAll [] .int))
+              (measureIdent mp n) (.forAll [] .int) :=
             ⟨hxfresh, Strata.Util.HMaps.find?_insert_self _ _ _,
               fun y hy => Strata.Util.HMaps.find?_insert_ne _ _ _ _ hy⟩
           obtain ⟨tsb2, hbody2, haddb⟩ := hbody.addFresh hadd fun hm' => by
@@ -1973,14 +2001,14 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
             cases hres
           have hbody' := BlockRel.wellTyped hb hnames hcalls hnot hlt hkt
             (fun y hy => by
-              by_cases hyx : y = measureIdent (P := Expression) n
+              by_cases hyx : y = measureIdent mp (P := Expression) n
               · exact .inl (by simp [measureVars, hyx])
               · rw [hadd.others y hyx] at hy
                 exact (hscope y hy).imp_left fun h => by simp [measureVars, h])
             hsrcb hbody2
           have hsc : ScopeExtends ts tsb2 := fun y yty h =>
             hbody2.scopeExtends _ _ (hadd.scopeExtends _ _ h)
-          have hpost : StatementsWellTyped P' _ tsb2 L (measurePost n (some e) md) tsb2 :=
+          have hpost : StatementsWellTyped P' _ tsb2 L (measurePost mp n (some e) md) tsb2 :=
             .cons _ _ _ _ _ _ _
               (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
                 (ExprWellTyped.lt hkt hlt
@@ -1991,8 +2019,8 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
             ((maintainAsserts_passive n inv md).mono
               fun e he => (hinv e he).of_scopeExtends hsc) hpost
           have hrest := hbody'.append hmaint
-          have hlb : StatementsWellTyped P' C ts L (measurePre n (some e) md ++
-              (body' ++ (maintainAsserts n inv md ++ measurePost n (some e) md))) tsb2 :=
+          have hlb : StatementsWellTyped P' C ts L (measurePre mp n (some e) md ++
+              (body' ++ (maintainAsserts n inv md ++ measurePost mp n (some e) md))) tsb2 :=
             .cons _ _ _ _ _ _ _
               (.cmd _ _ _ _ _ (.cmd _ _ _ (.init_det _ _ _ e .int md _ hxfresh
                 (hme.not_mem_getFvars hxfresh) rfl
@@ -2020,7 +2048,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
 /-- **Inserting the checks of a list's loops keeps it typed**, under the conditions of
     `StmtRel.wellTyped`. -/
 theorem BlockRel.wellTyped {E : List Expression.Ident} {ss ss' : Statements}
-    (h : BlockRel E ss ss') {P P' : Program}
+    (h : BlockRel mp E ss ss') {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C : Lambda.LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
@@ -2028,9 +2056,9 @@ theorem BlockRel.wellTyped {E : List Expression.Ident} {ss ss' : Statements}
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
     (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
     (hscope : ∀ y, (ts.find? y).isSome = Bool.true →
-      y ∈ E ∨ measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
+      y ∈ E ∨ mp.toList.isPrefixOf y.name.toList = Bool.false)
     (hsrc : ∀ y ∈ Block.definedVars ss false,
-      measurePrefix.toList.isPrefixOf y.name.toList = Bool.false)
+      mp.toList.isPrefixOf y.name.toList = Bool.false)
     (hs : StatementsWellTyped P C ts L ss ts') : StatementsWellTyped P' C ts L ss' ts' := by
   match h with
   | .nil =>
@@ -2072,14 +2100,14 @@ private theorem PassiveOver.collect {R : Expression.Expr → Prop} :
 
 /-- A snapshot variable annotated with the integer type has no annotation type variable. -/
 private theorem annotTyVars_snapshot (n : String) :
-    Lambda.annotTyVars (HasFvar.mkTypedFvar (P := Expression) (measureIdent n) HasInt.intTy) =
+    Lambda.annotTyVars (HasFvar.mkTypedFvar (P := Expression) (measureIdent mp n) HasInt.intTy) =
       [] := rfl
 
 mutual
 /-- The statements with the checks of a statement's loops inserted have no annotation type
     variables the statement does not have. -/
 private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statement}
-    {ss : Statements} (h : StmtRel E s ss) {v : String}
+    {ss : Statements} (h : StmtRel mp E s ss) {v : String}
     (hv : v ∈ stmtsCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars ss) :
     v ∈ stmtCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars s := by
   match h with
@@ -2103,7 +2131,8 @@ private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statemen
     -- Every condition the checks read is an invariant, the measure, the guard or its negation,
     -- or a measure check, whose type variables are those of the measure.
     have hsrc : ∀ e, (InvExpr inv e ∨ (∃ m', m = some m' ∧ e = m') ∨ (∃ g', g = .det g' ∧
-        (e = g' ∨ e = HasBoolOps.not g')) ∨ e = lbExpr n ∨ ∃ m', m = some m' ∧ e = decExpr n m') →
+        (e = g' ∨ e = HasBoolOps.not g')) ∨ e = lbExpr mp n ∨
+          ∃ m', m = some m' ∧ e = decExpr mp n m') →
         ∀ w ∈ Lambda.annotTyVars e,
           w ∈ stmtCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars (.loop g m inv body md) := by
       intro e he w hw
@@ -2129,8 +2158,8 @@ private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statemen
         exact .inr hw
     have hpass : ∀ {R : Expression.Expr → Prop} {cs : Statements}, PassiveOver R cs →
         (∀ e, R e → (InvExpr inv e ∨ (∃ m', m = some m' ∧ e = m') ∨ (∃ g', g = .det g' ∧
-          (e = g' ∨ e = HasBoolOps.not g')) ∨ e = lbExpr n ∨
-          ∃ m', m = some m' ∧ e = decExpr n m')) →
+          (e = g' ∨ e = HasBoolOps.not g')) ∨ e = lbExpr mp n ∨
+          ∃ m', m = some m' ∧ e = decExpr mp n m')) →
         ∀ w ∈ stmtsCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars cs,
           w ∈ stmtCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars (.loop g m inv body md) :=
       fun hcs hR w hw =>
@@ -2179,7 +2208,7 @@ private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statemen
 /-- The list with the checks of a list's loops inserted has no annotation type variables the
     list does not have. -/
 private theorem BlockRel.collect_subset {E : List Expression.Ident} {ss ss' : Statements}
-    (h : BlockRel E ss ss') {v : String}
+    (h : BlockRel mp E ss ss') {v : String}
     (hv : v ∈ stmtsCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars ss') :
     v ∈ stmtsCollect Lambda.annotTyVars Lambda.LMonoTy.freeVars ss := by
   match h with
@@ -2202,7 +2231,7 @@ private theorem PassiveOver.modifiedVars {R : Expression.Expr → Prop} :
 /-- The measure snapshot modifies no variable. -/
 private theorem measurePre_modifiedVars (n : String) (m : Option Expression.Expr)
     (md : MetaData Expression) :
-    Block.modifiedVars (measurePre (C := Command) n m md) = [] := by
+    Block.modifiedVars (measurePre mp (C := Command) n m md) = [] := by
   cases m <;> simp [measurePre, Block.modifiedVars, Stmt.modifiedVars, HasVarsImp.modifiedVars,
     CmdExt.modifiedVars, Cmd.modifiedVars, HasInit.init, HasPassiveCmds.assert]
 
@@ -2210,7 +2239,7 @@ mutual
 /-- The statements with the checks of a statement's loops inserted modify only variables the
     statement modifies, and define every variable it defines. -/
 private theorem StmtRel.vars {E : List Expression.Ident} {s : Statement} {ss : Statements}
-    (h : StmtRel E s ss) :
+    (h : StmtRel mp E s ss) :
     (∀ x ∈ Block.modifiedVars ss, x ∈ Stmt.modifiedVars s) ∧
       ∀ x ∈ Stmt.definedVars s false, x ∈ Block.definedVars ss false := by
   match h with
@@ -2265,7 +2294,7 @@ private theorem StmtRel.vars {E : List Expression.Ident} {s : Statement} {ss : S
 /-- The list with the checks of a list's loops inserted modifies only variables the list
     modifies, and defines every variable it defines. -/
 private theorem BlockRel.vars {E : List Expression.Ident} {ss ss' : Statements}
-    (h : BlockRel E ss ss') :
+    (h : BlockRel mp E ss ss') :
     (∀ x ∈ Block.modifiedVars ss', x ∈ Block.modifiedVars ss) ∧
       ∀ x ∈ Block.definedVars ss false, x ∈ Block.definedVars ss' false := by
   match h with
@@ -2280,23 +2309,25 @@ private theorem BlockRel.vars {E : List Expression.Ident} {ss ss' : Statements}
       exact hx.imp (h2 x) (h4 x)
 end
 
-/-- **Inserting the checks of a structured body's loops keeps its procedure typed**, in a program
-    `P'` that gives every procedure of `P` one with its signature's instances and declares only
-    type names of `P`, in a context whose `Bool.Not` and `Int.Lt` are Core's and that registers
-    the types of `Core.KnownTypes`, when no variable of the global scopes, no formal and no
-    variable the body declares is named like a measure snapshot. -/
-theorem procWellTyped_of_blockRel {P P' : Program}
+/-- **Inserting the checks of a structured body's loops under a snapshot prefix `mp` keeps its
+    procedure typed**, in a program `P'` that gives every procedure of `P` one with its
+    signature's instances and declares only type names of `P`, in a context whose `Bool.Not`
+    and `Int.Lt` are Core's and that registers the types of `Core.KnownTypes`, when no variable
+    of the global scopes, no formal and no variable the body declares starts with `mp`, and `mp`
+    starts with `measurePrefix`. -/
+theorem procWellTyped_of_blockRel_prefix {P P' : Program}
     (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
     (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
     {C : Lambda.LContext CoreLParams} {ts : TypeScopes} {proc : Procedure} {ss ss' : Statements}
-    {opq : Bool} (hbody : proc.body = .structured ss opq) (hrel : BlockRel [] ss ss')
+    {opq : Bool} (hbody : proc.body = .structured ss opq) (hrel : BlockRel mp [] ss ss')
     (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
     (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
     (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
-    (hts : ∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith measurePrefix = Bool.false)
+    (hmp : mp.startsWith measurePrefix = Bool.true)
+    (hts : ∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith mp = Bool.false)
     (hformals : ∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-      y.name.startsWith measurePrefix = Bool.false)
-    (hsrc : ∀ y ∈ Block.definedVars ss false, y.name.startsWith measurePrefix = Bool.false)
+      y.name.startsWith mp = Bool.false)
+    (hsrc : ∀ y ∈ Block.definedVars ss false, y.name.startsWith mp = Bool.false)
     (h : ProcWellTyped P C ts proc) :
     ProcWellTyped P' C ts { proc with body := .structured ss' opq } := by
   simp only [String.startsWith_eq_isPrefixOf] at hts hformals hsrc
@@ -2322,7 +2353,33 @@ theorem procWellTyped_of_blockRel {P P' : Program}
           ⟨t, hm, -⟩ | ⟨-, t, hm, -⟩ | ⟨-, -, g, t, -, rfl, -⟩
         · exact hformals y (List.mem_append_left _ (hkey hm))
         · exact hformals y (List.mem_append_right _ (hkey hm))
-        · exact mkOld_not_reserved _
+        · exact mkOld_not_reserved hmp _
+
+/-- **Inserting the checks of a structured body's loops keeps its procedure typed**, in a program
+    `P'` that gives every procedure of `P` one with its signature's instances and declares only
+    type names of `P`, in a context whose `Bool.Not` and `Int.Lt` are Core's and that registers
+    the types of `Core.KnownTypes`, when no variable of the global scopes, no formal and no
+    variable the body declares is named like a measure snapshot under `measurePrefix`. -/
+theorem procWellTyped_of_blockRel {P P' : Program}
+    (hnames : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type)
+    (hcalls : ∀ names, ProcedureCallsRel ProcSigInstOf P P' names)
+    {C : Lambda.LContext CoreLParams} {ts : TypeScopes} {proc : Procedure} {ss ss' : Statements}
+    {opq : Bool} (hbody : proc.body = .structured ss opq)
+    (hrel : BlockRel measurePrefix [] ss ss')
+    (hnot : C.functions["Bool.Not"]? = some (Lambda.boolNotFunc (T := CoreLParams)).func)
+    (hlt : C.functions["Int.Lt"]? = some (Lambda.intLtFunc (T := CoreLParams)).func)
+    (hkt : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
+    (hts : ∀ y, (ts.find? y).isSome = Bool.true → y.name.startsWith measurePrefix = Bool.false)
+    (hformals : ∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
+      y.name.startsWith measurePrefix = Bool.false)
+    (hsrc : ∀ y ∈ Block.definedVars ss false, y.name.startsWith measurePrefix = Bool.false)
+    (h : ProcWellTyped P C ts proc) :
+    ProcWellTyped P' C ts { proc with body := .structured ss' opq } :=
+  procWellTyped_of_blockRel_prefix hnames hcalls hbody hrel hnot hlt hkt
+    (by
+      rw [String.startsWith_eq_isPrefixOf]
+      exact List.isPrefixOf_iff_prefix.2 (List.prefix_refl _))
+    hts hformals hsrc h
 
 end Typing
 
@@ -2341,8 +2398,8 @@ open Lambda
 private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNondet Expression)
     (m : Option Expression.Expr) (inv : List (String × Expression.Expr)) (body : List Statement)
     (md : MetaData Expression) :
-    mapStmtsTys (LMonoTy.subst S) (Stmt.invChecked (C := Command) n g m inv body md) =
-      Stmt.invChecked n (g.map (mapExprTys (LMonoTy.subst S)))
+    mapStmtsTys (LMonoTy.subst S) (Stmt.invChecked mp (C := Command) n g m inv body md) =
+      Stmt.invChecked mp n (g.map (mapExprTys (LMonoTy.subst S)))
         (m.map (mapExprTys (LMonoTy.subst S)))
         (inv.map fun (l, e) => (l, mapExprTys (LMonoTy.subst S) e))
         (mapStmtsTys (LMonoTy.subst S) body) md := by
@@ -2383,8 +2440,8 @@ private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNonde
 mutual
 /-- Substituting types keeps a statement related to its checked output. -/
 theorem _root_.Imperative.InsertLoopInvAsserts.StmtRel.mapStmtTys_subst (S : Subst)
-    {E : List Expression.Ident} {s : Statement} {ss : List Statement} (h : StmtRel E s ss) :
-    StmtRel E (mapStmtTys (LMonoTy.subst S) s) (mapStmtsTys (LMonoTy.subst S) ss) := by
+    {E : List Expression.Ident} {s : Statement} {ss : List Statement} (h : StmtRel mp E s ss) :
+    StmtRel mp E (mapStmtTys (LMonoTy.subst S) s) (mapStmtsTys (LMonoTy.subst S) ss) := by
   match h with
   | .cmd => rw [mapStmtTys_cmd, mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd]; exact .cmd
   | .exit => rw [mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_exit]; exact .exit
@@ -2399,14 +2456,14 @@ theorem _root_.Imperative.InsertLoopInvAsserts.StmtRel.mapStmtTys_subst (S : Sub
     exact .loopBare (hb.mapStmtsTys_subst S)
   | .loop (m := m) n hfresh hb =>
     rw [mapStmtTys_loop, mapStmtsTys_invChecked]
-    have hmv : measureVars (P := Expression) n (m.map (mapExprTys (LMonoTy.subst S))) =
-        measureVars n m := by cases m <;> rfl
+    have hmv : measureVars mp (P := Expression) n (m.map (mapExprTys (LMonoTy.subst S))) =
+        measureVars mp n m := by cases m <;> rfl
     exact .loop n (hmv ▸ hfresh) (hmv ▸ hb.mapStmtsTys_subst S)
 
 /-- Substituting types keeps a list related to its checked output. -/
 theorem _root_.Imperative.InsertLoopInvAsserts.BlockRel.mapStmtsTys_subst (S : Subst)
-    {E : List Expression.Ident} {ss ss' : List Statement} (h : BlockRel E ss ss') :
-    BlockRel E (mapStmtsTys (LMonoTy.subst S) ss) (mapStmtsTys (LMonoTy.subst S) ss') := by
+    {E : List Expression.Ident} {ss ss' : List Statement} (h : BlockRel mp E ss ss') :
+    BlockRel mp E (mapStmtsTys (LMonoTy.subst S) ss) (mapStmtsTys (LMonoTy.subst S) ss') := by
   match h with
   | .nil => rw [mapStmtsTys_nil]; exact .nil
   | .cons hs hr =>

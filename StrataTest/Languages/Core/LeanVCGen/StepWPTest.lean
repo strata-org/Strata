@@ -6,7 +6,7 @@
 import StrataTest.Languages.Core.LeanVCGen.Helpers
 import StrataTest.Languages.Core.LeanVCGen.CompTest
 import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
-import Strata.Languages.Core.Monadic.LeanVCGen.Quote
+import Strata.Languages.Core.Monadic.LeanVCGen.QuoteTerm
 import Strata.Languages.Core
 import Strata.Languages.Core.DDMTransform.Translate
 import StrataDDM.Integration.Lean.HashCommands
@@ -43,13 +43,6 @@ namespace Core.Monadic.LeanVCGen.StepWPTest
 
 open Lean Strata Core.Monadic.LeanVCGen Core.Monadic.LeanVCGen.TestHelpers
 open Core.Monadic.LeanVCGen.CompTest (incrPgm badPgm countUpPgm twinPgm)
-
-open Lean Elab Term in
-/-- `quote_program% v` is the quotation of the program constant `v`, as the lean modes state
-certificates about a quoted program. -/
-elab "quote_program% " v:ident : term => do
-  let p ← unsafe evalConst Core.Program (← realizeGlobalConstNoOverload v)
-  return Lean.toExpr p
 
 /-- `incrPgm`, type-checked and quoted. -/
 def incr : Core.Program := tc incrPgm
@@ -745,9 +738,9 @@ ping_zero: valid
 /--
 info: ping_nn: valid
 pc_zero: valid
-$__callElimAssert_ping_nn_10: valid
-insertLoopInvAssert_entry_invariant_loop_12_0: valid
-insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_12_0: valid
+$__callElimAssert_ping_nn_14: valid
+insertLoopInvAssert_entry_invariant_loop_16_0: valid
+insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_16_0: valid
 -/
 #guard_msgs in
 #eval verdicts pingPong { proceduresToVerify := some ["PingCfg", "PingLoop"] } (mode := .step)

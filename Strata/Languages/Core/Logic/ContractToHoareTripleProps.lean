@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
 import all Strata.Languages.Core.Logic.ContractToHoareTriple
 import Strata.Languages.Core.ProcedureProps
+import Strata.Languages.Core.Logic.LangDefProps
 import Strata.Languages.Core.ProgramProps
 public import Strata.Languages.Core.DeclFormulas
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
@@ -37,7 +38,11 @@ procedure's contract decidable. The definitions being established live in
 - `AxiomsBeforeProcedureDecl.of_alike`: programs whose declarations differ only in procedure
   bodies assume the same axioms at entry to a procedure.
 - `Procedure.contractTriple_of_bodyRel` — a contract carried back from a program whose
-  structured procedure bodies are related to those of the original.
+  structured procedure bodies are related to those of the original;
+  `Procedure.contractTriple_of_bodyRel_entryScope` — the same where the body triples need be
+  carried back only from entries binding nothing outside the procedure's entry scope.
+- `Procedure.contractTriple_extend` — a contract holds at gate parameters with more prefixes
+  reserved.
 - `Procedure.contractTriple_of` — supplies the procedure and body, discharging the
   name lookup and the `.structured` obligation once.
 - `Procedure.contractTriple_of_core` and `Procedure.contractTriple_of_core_typed` —
@@ -47,6 +52,10 @@ procedure's contract decidable. The definitions being established live in
 - `Procedure.contractTriple_nil` and
   `Procedure.contractTriple_nil_of_ensuresAmongRequires` — an empty body meets a
   contract whose non-`free` `ensures` clauses are all among its `requires`.
+- `Procedure.contractTripleOverWhen_mono` — the contract from more entry environments gives
+  the contract from fewer.
+- `Procedure.contractTripleOver_coreFactory` — over a base factory, the contract from every
+  entry environment gives `Procedure.contractTriple` over that base.
 - `Procedure.contractTriple_singleton_cmd` — a one-command body, reduced to a single
   obligation about that command's `EvalCommandE` step.
 - `Procedure.contractTripleTotal_of_core_typed` — supplies the procedure and body of a
@@ -711,6 +720,52 @@ theorem Procedure.oldInoutAsPredicate_of_callEntry {fac : Expression.Factory}
   have hgi := ((Procedure.Header.mem_keys_getInoutParams q.header g).1 hg).1
   exact (hsnap g hg).trans (hAO g (List.mem_append_left _ hgi)).symm
 
+/-- **A contract triple carried back through a change of procedure bodies, from the entries
+    the contract admits.** Let the declarations of `p'` be those of `p` with each structured
+    procedure body replaced by an `R`-related one (`Decl.BodyRel R`), and let every procedure
+    `proc` of `p` named `f` have a structured body `ss` such that every `ss'` with `R ss ss'`
+    declares variables only at monotypes when `ss` does, and a triple on `ss'` in `p'` gives the
+    triple on `ss` in `p`, both with their types mapped by the same substitution and wrapped in
+    the procedure block, for every precondition whose environments bind only names of the entry
+    scope of `proc` (`Procedure.entryScopeAsPredicate`). Then the contract of `f` in `p'` gives
+    the contract of `f` in `p`, at every instance of its type parameters, both read over the
+    same base factory `base`: the precondition of a contract binds only the entry scope. -/
+theorem Procedure.contractTriple_of_bodyRel_entryScope {R : Statements → Statements → Prop}
+    {p p' : Core.Program} {params params' : InitEnvWFParams} {f : String}
+    {base : Lambda.Factory CoreLParams}
+    (hrel : List.Rel₂ (Decl.BodyRel R) p.decls p'.decls)
+    (hR : ∀ proc, p.findProcByString? f = some proc → ∃ ss opq,
+      proc.body = .structured ss opq ∧ ∀ ss', R ss ss' →
+      ((Imperative.Block.initTypes ss).all Lambda.LTy.isMonoType = Bool.true →
+        (Imperative.Block.initTypes ss').all Lambda.LTy.isMonoType = Bool.true) ∧
+      ∀ (S : Lambda.Subst) {F : Lambda.Factory CoreLParams}
+        {Pre Post : Imperative.Env Expression → Prop},
+        (∀ ρ, Pre ρ → ρ.factory.factory = F) →
+        (∀ ρ, Pre ρ → Procedure.entryScopeAsPredicate proc ρ) →
+        Triple p'.findProcByString? params' Pre
+          [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F →
+        Triple p.findProcByString? params Pre
+          [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F) :
+    Procedure.contractTriple p' params' f base → Procedure.contractTriple p params f base := by
+  rintro ⟨proc₀', hf', h'⟩
+  have hal : Decls.Alike p.decls p'.decls := Decls.Alike.of_rel₂ (fun _ _ h => h.alike) hrel
+  obtain ⟨proc, hf⟩ := Program.findProcByString?_of_alike hal hf'
+  obtain ⟨ss, opq, hb, hR⟩ := hR proc hf
+  obtain ⟨ss', hss, hf''⟩ := Program.findProcByString?_of_bodyRel hrel hf hb
+  rw [hf''] at hf'
+  cases hf'
+  obtain ⟨hinit, htr⟩ := hR ss' hss
+  refine ⟨proc, hf, fun tys inst hi => ?_⟩
+  obtain ⟨S, hib, hi'⟩ := Procedure.instantiateTypes_withBody hi hb hinit
+  obtain ⟨hct, hm⟩ := h' tys _ hi'
+  refine ⟨hct, ?_⟩
+  rw [hib]
+  rw [Program.factoryBeforeProcedure_of_alike hal,
+    Core.Specification.AxiomsBeforeProcedureDecl.of_alike hal] at hm
+  exact htr S (fun _ h => h.1.2.1)
+    (fun _ ⟨⟨_, _, _, _, _, hsc⟩, _⟩ x hx =>
+      Procedure.entryScope_of_instantiateTypes hi ▸ hsc x hx) hm
+
 /-- **A contract triple carried back through a change of procedure bodies.** Let the
     declarations of `p'` be those of `p` with each structured procedure body replaced by an
     `R`-related one (`Decl.BodyRel R`), and let every procedure of `p` named `f` have a
@@ -734,23 +789,24 @@ theorem Procedure.contractTriple_of_bodyRel {R : Statements → Statements → P
           [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F →
         Triple p.findProcByString? params Pre
           [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F) :
-    Procedure.contractTriple p' params' f base → Procedure.contractTriple p params f base := by
-  rintro ⟨proc₀', hf', h'⟩
-  have hal : Decls.Alike p.decls p'.decls := Decls.Alike.of_rel₂ (fun _ _ h => h.alike) hrel
-  obtain ⟨proc, hf⟩ := Program.findProcByString?_of_alike hal hf'
-  obtain ⟨ss, opq, hb, hR⟩ := hR proc hf
-  obtain ⟨ss', hss, hf''⟩ := Program.findProcByString?_of_bodyRel hrel hf hb
-  rw [hf''] at hf'
-  cases hf'
-  obtain ⟨hinit, htr⟩ := hR ss' hss
-  refine ⟨proc, hf, fun tys inst hi => ?_⟩
-  obtain ⟨S, hib, hi'⟩ := Procedure.instantiateTypes_withBody hi hb hinit
-  obtain ⟨hct, hm⟩ := h' tys _ hi'
-  refine ⟨hct, ?_⟩
-  rw [hib]
-  rw [Program.factoryBeforeProcedure_of_alike hal,
-    Core.Specification.AxiomsBeforeProcedureDecl.of_alike hal] at hm
-  exact htr S (fun _ h => h.1.2.1) hm
+    Procedure.contractTriple p' params' f base → Procedure.contractTriple p params f base :=
+  Procedure.contractTriple_of_bodyRel_entryScope hrel fun proc hf =>
+    (hR proc hf).imp fun _ ⟨opq, hb, h⟩ => ⟨opq, hb, fun ss' hss =>
+      (h ss' hss).imp_right fun htr S _ _ _ hpin _ => htr S hpin⟩
+
+/-- A contract triple at the gate parameters `params` gives the contract triple at `params` with
+    more prefixes reserved: the gate with more prefixes reserved admits fewer entries. -/
+theorem Procedure.contractTriple_extend {p : Core.Program} {params : InitEnvWFParams}
+    {f : String} {base : Lambda.Factory CoreLParams} (R : List String)
+    (h : Procedure.contractTriple p params f base) :
+    Procedure.contractTriple p (params.extend R) f base := by
+  obtain ⟨proc₀, hf, h⟩ := h
+  refine ⟨proc₀, hf, fun tys proc hi => (h tys proc hi).imp_right fun hm => ?_⟩
+  revert hm
+  cases proc.body with
+  | structured => exact fun hm ρ hpre hwf => hm ρ hpre hwf.of_extend
+  | cfg => exact fun hm ρE ρ hpre hwf => hm ρE ρ hpre hwf.of_extend
+  | abstract => exact id
 
 /-! ### The names an entry binds -/
 
@@ -761,6 +817,55 @@ theorem Procedure.entryScopeAsPredicate.of_isSome {proc : Procedure}
     (hρ : ∀ x, (ρ'.store x).isSome = Bool.true →
       (ρ.store x).isSome = Bool.true ∨ x ∈ proc.entryScope) :
     Procedure.entryScopeAsPredicate proc ρ' := fun x hx => (hρ x hx).elim (h x) id
+
+/-- **A contract from more entry environments gives the contract from fewer**: the contract
+    from the environments `E` admits gives it from those `E'` admits, when `E'` admits only
+    environments `E` admits. -/
+theorem Procedure.contractTripleOverWhen_mono {E E' : Imperative.Env Expression → Prop}
+    (hE : ∀ ρ, E' ρ → E ρ) (base : Lambda.Factory CoreLParams) (p : Program)
+    (params : InitEnvWFParams) (procName : String)
+    (h : Procedure.contractTripleOverWhen E base p params procName) :
+    Procedure.contractTripleOverWhen E' base p params procName := by
+  obtain ⟨q, hq, h⟩ := h
+  refine ⟨q, hq, fun tys proc hi => ⟨(h tys proc hi).1, ?_⟩⟩
+  have hb := (h tys proc hi).2
+  revert hb
+  cases proc.body with
+  | structured bss o =>
+    exact fun hb => consequence _ params hb (fun ρ h => ⟨h.1, h.2.1, hE ρ h.2.2⟩) (fun _ h => h)
+  | cfg cfg o =>
+    exact fun hb ρE ρ₀ hpre hinit =>
+      hb ρE ρ₀ ⟨⟨hpre.1.1, hpre.1.2.1, hE ρ₀ hpre.1.2.2⟩, hpre.2⟩ hinit
+  | abstract => exact fun _ => trivial
+
+/-- **A contract's entry condition is the one `Procedure.contractTripleOverWhen` reads, with the
+    entry scope**: `Procedure.contractPre` is `Procedure.contractPreUnscoped` together with
+    `Procedure.entryScopeAsPredicate`. -/
+theorem Procedure.contractPre_iff_unscoped (factory : Lambda.Factory CoreLParams)
+    (proc : Procedure) (ρ : Imperative.Env Expression) :
+    Procedure.contractPre factory proc ρ ↔
+      Procedure.contractPreUnscoped factory proc ρ ∧ Procedure.entryScopeAsPredicate proc ρ :=
+  ⟨fun ⟨a, b, c, d, e, f⟩ => ⟨⟨a, b, c, d, e⟩, f⟩, fun ⟨⟨a, b, c, d, e⟩, f⟩ => ⟨a, b, c, d, e, f⟩⟩
+
+/-- **Over a base factory, the contract from every entry environment gives
+    `Procedure.contractTriple` over that base**, whose entries meet `Procedure.contractPre`, that
+    is `Procedure.contractPreUnscoped` and the entry scope (`Procedure.contractPre_iff_unscoped`). -/
+theorem Procedure.contractTripleOver_coreFactory {base : Lambda.Factory CoreLParams} (p : Program)
+    (params : InitEnvWFParams) (procName : String)
+    (h : Procedure.contractTripleOver base p params procName) :
+    Procedure.contractTriple p params procName base := by
+  obtain ⟨q, hq, h⟩ := h
+  refine ⟨q, hq, fun tys proc hi => ⟨(h tys proc hi).1, ?_⟩⟩
+  have hb := (h tys proc hi).2
+  revert hb
+  cases proc.body with
+  | structured bss o =>
+    exact fun hb => consequence _ params hb
+      (fun ρ h => ⟨((contractPre_iff_unscoped _ _ _).1 h.1).1, h.2, trivial⟩) (fun _ h => h)
+  | cfg cfg o =>
+    exact fun hb ρE ρ₀ hpre hinit =>
+      hb ρE ρ₀ ⟨⟨((contractPre_iff_unscoped _ _ _).1 hpre.1.1).1, hpre.1.2, trivial⟩, hpre.2⟩ hinit
+  | abstract => exact fun _ => trivial
 
 end Hoare
 

@@ -378,7 +378,7 @@ a2: ❌ fail
       symexecGating p m
 
 /-- Merged, the second `if`'s guard reads the value merged at the first join, a defined symbol
-    the solver is not asked for; the seed computes it from its definition (`withDefValues`). -/
+    the solver is not asked for; the seed computes it from its definition (`withDefValuesW`). -/
 private def guardOnJoin :=
 #strata
 program Core;
@@ -641,7 +641,7 @@ a2: ❌ fail, SARIF genuine
 The seed gives the replay the model's values: `nonDefault` fails only away from the type
 defaults. A model that describes a passing run (every requested variable 1000, from the discharge
 `allThousand`) is not confirmed: the replay passes. Ten sequential joins, merged, are lifted in
-time linear in the joins (each defined symbol's value is computed once, `withDefValues`). With
+time linear in the joins (each defined symbol's value is computed once, `withDefValuesW`). With
 models shown, the checks also name each variable's symbol (`Obl.varsAt`), and the results are
 the same. -/
 
@@ -859,18 +859,24 @@ collideAll, merged:
       IO.println s!"{n}, {m}:"
       gatingProgram q o
 
-/-! Passive VC generation (`--vcgen usp`, `--vcgen uwp`) has no proved back-link: gating with it
-is refused (`Core.celModeGatingNoBackLinkMessage`), and `.advisory` runs. -/
+/-! Passive VC generation (`--vcgen usp`, `--vcgen uwp`) confirms the failure too
+(`passiveVCCexLink`; more cases in `CounterexamplePassiveVCTest`), and `.advisory` runs. -/
 
 /--
-error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.
+info:
+Obligation: a2
+Property: assert
+Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice
   (options := { Core.VerifyOptions.quiet with vcgen := .usp, celMode := .gating })
 
 /--
-error: ❌ --cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure only for a counterexample lifted back to the source program, and passive VC generation has no proved counterexample back-link, so every result would be reported unknown. Use --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen symbolic, symexec or wp.
+info:
+Obligation: a2
+Property: assert
+Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify unboundChoice

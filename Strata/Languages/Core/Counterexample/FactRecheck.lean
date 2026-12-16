@@ -127,7 +127,7 @@ def ProbeEntry.application (e : ProbeEntry) : Expression.Expr :=
 /-- The names of the functions the expressions of the obligation `d` apply, each once, each
     expression walked with its shared subterms visited once (`Expression.opNames`). -/
 private def obligationOpNames (d : ProofObligation Expression) : List String :=
-  ((d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)).foldl
+  ((Core.ProofObligation.exprs d).foldl
     (fun acc e => (Expression.opNames e).fold (init := acc) fun s n => s.insert n)
     ({} : Std.HashSet String)).toList
 

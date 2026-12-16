@@ -5,6 +5,7 @@
 -/
 module
 public import Strata.Languages.Core.Interpreter
+public import Strata.DL.Imperative.InterpreterReplayWork
 import all Strata.Languages.Core.Interpreter
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Lambda.LExprEvalProps
@@ -18,6 +19,7 @@ public import Strata.DL.Imperative.InterpreterSemanticsSpec
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InterpreterDomainProps
 import Strata.DL.Imperative.InterpreterCallProps
+import Strata.DL.Lambda.LExprEvalCountedProps
 
 /-! # Properties of Core's instantiation of the monadic interpreter
 
@@ -26,7 +28,8 @@ stepper and run loop, and Core's executable value checks.
 
 Key theorems:
 * `evalBounded_refines_evalFully`: a value the bounded evaluator commits to is the one the
-  fixpoint evaluator `evalFully` returns; `evalBounded_intConst`: it returns an integer literal
+  fixpoint evaluator `evalFully` returns; `evalBoundedCounted_agrees`: the counted evaluator
+  returns what it returns; `evalBounded_intConst`: it returns an integer literal
   unchanged at every fuel; `boundedEvalMono_core`, `boundedEvalComplete_core`: it is upward
   fuel-monotone and reaches every `Expression.eval` value of a literal or a variable
   (`EvalCompleteFragment`) at some fuel; `evalBounded_mono`:
@@ -49,6 +52,32 @@ theorem evalBounded_refines_evalFully
     Lambda.LExpr.evalFully F s e = some v := by
   obtain ⟨-, he, -⟩ := evalBounded_eq_some_iff.1 h
   grind [Lambda.evalFully_of_value_true]
+
+/-- **The counted evaluator agrees with the bounded one.** When `evalBoundedCounted` finishes
+    within its budget, the result it returns is the one `evalBounded` returns on the same fuel,
+    factory, store and expression. -/
+theorem evalBoundedCounted_agrees {fuel b : Nat} {F : @Lambda.Factory CoreLParams}
+    {σ : RStore Expression} {e : Expression.Expr} {r : Option Expression.Expr} {b' : Nat}
+    (h : evalBoundedCounted fuel b F σ e = some (r, b')) : evalBounded fuel F σ e = r := by
+  unfold evalBoundedCounted at h
+  unfold evalBounded
+  split at h
+  · rename_i hc
+    simp only [hc, ↓reduceIte]
+    rcases he : Lambda.LExpr.evalCounted fuel b F σ e with _ | ⟨v, res, k⟩ <;> rw [he] at h
+    · cases h
+    rw [Lambda.LExpr.evalCounted_some he]
+    rcases res with _ | (_ | _) | _
+    all_goals simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+    all_goals simp [h]
+  · rename_i hc
+    simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    exact (Prod.mk.inj (Option.some.inj h)).1
+
+/-- Core's counted evaluator is `evalBoundedCounted`. -/
+instance : InterpLangCounted Expression where
+  countedEval := evalBoundedCounted
+  countedEval_agrees _ _ _ _ _ _ _ h := evalBoundedCounted_agrees h
 
 /-- `replayStepCmd` on a base command runs `stepBaseCmdStore` and presents the
     resulting store as a `.terminal` config.  Monad-generic. -/

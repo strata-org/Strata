@@ -35,10 +35,10 @@ private def AxiomsOnlyDecl (d d' : Decl) : Prop :=
 
 /-- `withRecursiveAxioms` changes only a function's axioms. -/
 private theorem withRecursiveAxioms_ok {tf : @Lambda.TypeFactory CoreLParams.IDMeta}
-    {pe : Expression.Expr → Expression.Expr} {f f' : Function}
-    (h : RecursiveAxioms.withRecursiveAxioms tf pe f = .ok f') : AxiomsOnly f f' := by
+    {F : Lambda.Factory CoreLParams} {f f' : Function}
+    (h : RecursiveAxioms.withRecursiveAxioms tf F f = .ok f') : AxiomsOnly f f' := by
   unfold RecursiveAxioms.withRecursiveAxioms at h
-  cases hg : generateRecursiveAxioms tf pe f.toLFunc with
+  cases hg : generateRecursiveAxioms tf F _ f.toLFunc with
   | error e => rw [hg] at h; cases h
   | ok lf =>
     rw [hg] at h

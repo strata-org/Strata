@@ -143,10 +143,11 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
   tag of a composite. -/
   entryHeap : ∃ h, ρ.store entryHeapVar = some h ∧ IsOfTy ρ.factory h heapTy ∧
     WellTagged Γ ρ.factory h
-  /-- Every reference input of the entry frame, an input of a reference type of the frame's
-  procedure when its inputs are the frame's, holds a reference. -/
+  /-- Every input of the entry frame whose type has a safety fact, an input of the frame's
+  procedure of such an erased type `t` when its inputs are the frame's (`refInputs`), holds a value
+  of `t`. -/
   entryRefsBound : ∀ p, Γ.findProcedure? fr.proc = some p → p.inputs.map Prod.fst = fr.inputs →
-    ∀ x ∈ refInputs Γ p, ∃ v, ρ.store x = some v ∧ IsOfTy ρ.factory v refTy
+    ∀ xt ∈ refInputs Γ p, ∃ v, ρ.store xt.1 = some v ∧ IsOfTy ρ.factory v xt.2
   /-- The store binds no name but `$entryHeap` with a reserved prefix. -/
   reservedFresh : ∀ n, n ≠ entryHeapVar → (ρ.store n).isSome →
     ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf n.name.toList
@@ -176,25 +177,25 @@ after a normal return the entry's postconditions are asserted, reading the initi
 
 /-! ## Runs that start with safe references
 
-`cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every reference of a run, nested ones
-in datatype values included, is `Ref.null` or allocated, for a run that starts with such references
-(`SafeStart`), but an object a nondeterministic write chose, whose class constraint, checked
-after the write, assumes its reference allocated. The invariant follows from the premises of the
-relation's writes, which step only with such values. `eval_safe` (`SafeRefsProps.lean`) proves
-that those premises cut no evaluation of an expression that passes `exprSafeOps`, in a model
-whose destructors project (`DataModel`): such an expression evaluates, from a store of safe
-values, to a safe value. The check reads the factory's declarations, since evaluation types an
-operator by its annotation only. It refuses the operators that may build a reference or a class
-value out of nothing: `Ref.composite`, every other function whose result sort is `Ref`,
-`Composite` or a datatype sort and that is no constructor or destructor it admits, the
+`cortex_reachable_safe` (`SafeRefsProps.lean`) proves that every object of a run, nested ones in
+datatype values and those nullable references hold included, is allocated (`SafeRef`), for a run
+that starts with such values (`SafeStart`). The invariant follows from the premises of the
+relation's writes, which step only with such values (`WriteSafe`). `eval_safe`
+(`SafeRefsProps.lean`) proves that those premises cut no evaluation of an expression that passes
+`exprSafeOps`, in a model whose destructors project (`DataModel`): such an expression evaluates,
+from a store of safe values, to a safe value. The check reads the factory's declarations, since
+evaluation types an operator by its annotation only. It refuses the operators that may build an
+object or a nullable reference out of nothing: every function whose result sort is `$Composite`,
+a nullable reference or a datatype sort and that is no constructor or destructor it admits, the
 destructors of datatypes with several constructors, and the datatype literals. A destructor
 applied to a value built by another constructor has no value fixed by the model. -/
 
-/-- The sort `s` holds no reference that `SafeRef` checks, nor do the results of a function of sort
-`s`: after its arrows, it is neither `Ref` nor `Composite` nor a datatype sort (`IsDataSort`). -/
+/-- The sort `s` holds no value that `SafeRef` checks, nor do the results of a function of sort
+`s`: after its arrows, it is neither `$Composite` nor a nullable reference (`isNullableTy`) nor a
+datatype sort (`IsDataSort`). -/
 @[expose] def TrivSort : LSort → Bool
   | .tcons "arrow" [_, b] => TrivSort b
-  | s => !IsDataSort s && decide (s.toMonoTy ≠ refTy) && decide (s.toMonoTy ≠ compositeTy)
+  | s => !IsDataSort s && decide (s.toMonoTy ≠ compositeTy) && !isNullableTy s.toMonoTy
 
 /-- The constructor `c` annotated `ty`: `c` is a constructor whose result is a datatype sort, and
 `ty` is `c`'s type at the instance that maps `c`'s type parameters to the arguments of the result
@@ -224,7 +225,7 @@ that maps `c`'s type parameters to the arguments of `tin`, and `t` is no functio
 /-- The operator `o` annotated `ty` keeps references safe, given the function declarations `F`:
 it is `Ref.null` at `Ref`, a constructor of `F` (`constrAnn`), or, at a ground annotation, a
 destructor of a datatype with one constructor (`destrAnn`) or an operator whose results hold no
-reference (`TrivSort`). -/
+object and no nullable reference (`TrivSort`). -/
 @[expose] def safeOp (F : Array (LFunc Core.CoreLParams)) (o : String) (ty : LMonoTy) : Bool :=
   (o == "Ref.null" && decide (ty = refTy)) ||
     ((F.find? (·.name.name == o)).any fun c => constrAnn c ty) ||
@@ -278,7 +279,8 @@ structure DataModel (f : Fac) : Prop where
 /-- A run of the entry frame `st` of `prog` from `ρ` starts with safe references: every value
 the store binds, but the heap, holds only references, nested ones in datatype values included,
 that are `Ref.null` or allocated in the heap the run starts from (`SafeRef`); and that heap is
-closed. -/
+closed and its objects have fields that meet their constraints. The heap is no `CortexGrows` from
+an empty heap: the model of the heap API need not have a heap that allocates no object. -/
 structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expression) :
     Prop where
   /-- The store holds only safe references in the heap the run starts from, but the heap. -/
@@ -286,6 +288,8 @@ structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expr
     SafeRef ρ.factory (entryHeap ρ.factory ρ.store) v
   /-- The heap the run starts from is closed. -/
   heapClosed : HeapClosed prog.ctx ρ.factory (entryHeap ρ.factory ρ.store)
+  /-- The fields of the objects of the heap the run starts from meet their constraints. -/
+  heapConstrained : HeapConstrained prog.ctx ρ.factory (entryHeap ρ.factory ρ.store)
 
 /-! ## CFGs of base commands -/
 

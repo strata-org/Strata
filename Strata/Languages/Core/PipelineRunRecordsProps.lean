@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.PipelineRunRecords
 import all Strata.Languages.Core.PipelinePhase
+import Strata.Languages.Core.PipelinePhaseProps
 import all Strata.Pipeline.Context
 import all Init.System.ST
 import all Init.System.IO
@@ -23,8 +24,8 @@ Key theorems:
   chained from the input program to the returned one, each a successful run of its phase);
 * `runTransformsWithBackLinks_records_phases` — those records follow the phase list: one
   record per phase of the list, in order;
-* `runTransformsRecording_records_cfg` — the same for a recording run, whose carriers for CFG
-  bodies are those of the records (`PhaseRecord.cfgCarriers`);
+* `runTransformsRecording_records` — the same for a recording run, which returns the
+  records themselves.
 * `RunRecords.of_map` — records of a run of phases that differ from others only in what the
   statement lift does not read are records of a run of those others;
 * `RunRecords.phasesProduce` — the records of a run are a run of their phases one after the
@@ -55,18 +56,28 @@ private theorem PhaseRecord.Chained.append_single :
 
 /-- A run of `phases` from `p` that has executed no phase, has reached `p` and recorded no
     carrier, is described (`RunRecords`) by the empty record list. -/
-private theorem RunRecords.nil (p : Program) (phases : List PipelinePhase) :
+private theorem RunRecords.nil [LiftWorkBudget] (p : Program) (phases : List PipelinePhase) :
     RunRecords p phases p [] [] := ⟨rfl, trivial, nofun, rfl, nofun⟩
+
+/-- Records of a run whose carriers are the records' links under one share
+    (`PhaseRecord.link`) are records of that run with the carriers under any other share: only
+    the carriers depend on the share. -/
+private theorem RunRecords.reshare {p cur : Program} {phases : List PipelinePhase}
+    {records : List PhaseRecord} (w w' : LiftWorkBudget)
+    (h : @RunRecords w p phases cur (records.map (@PhaseRecord.link w)) records) :
+    @RunRecords w' p phases cur (records.map (@PhaseRecord.link w')) records :=
+  ⟨rfl, h.2⟩
 
 /-- If `records` describe a run of `phases` from `p` that has reached `cur` with carriers
     `links` (`RunRecords`), and a phase `pp` of `phases` runs successfully on `cur` producing
     `next` (`PipelinePhase.Produces`), then appending the record of that run and its carrier
     describes the run reaching `next`. -/
-private theorem RunRecords.snoc {p : Program} {phases : List PipelinePhase} {cur next : Program}
+private theorem RunRecords.snoc [LiftWorkBudget] {p : Program} {phases : List PipelinePhase}
+    {cur next : Program}
     {links : List RuntimeBackLink} {records : List PhaseRecord} {pp : PipelinePhase}
     (h : RunRecords p phases cur links records) (hpp : pp ∈ phases)
     (hrun : pp.Produces cur next) :
-    RunRecords p phases next (links ++ [(pp.buildBackLink cur next).withPrograms cur next])
+    RunRecords p phases next (links ++ [PhaseRecord.link ⟨pp, cur, next⟩])
       (records ++ [⟨pp, cur, next⟩]) := by
   obtain ⟨hlinks, hchain, hhead, hlast, hall⟩ := h
   refine ⟨by simp [hlinks, PhaseRecord.link],
@@ -104,17 +115,22 @@ private theorem PipelinePhase.produces_of_run {pp : PipelinePhase} {p p' : Progr
 
 /-- **The records of a run follow the phase list.**  A successful
     `runTransformsWithBackLinks` run of `phases` on `p`, returning `pk` and the carriers
-    `links`, has records (`RunRecords`: one record per executed phase, chained from `p` to
-    `pk`, each a successful run of its phase, whose links are `links`) with exactly one
-    record per phase of `phases`, in order. -/
+    `links` (a function of the share they are built under), has records (`RunRecords`: one
+    record per executed phase, chained from `p` to `pk`, each a successful run of its phase,
+    whose links under each share `v` are `links v`) with exactly one record per phase of
+    `phases`, in order. -/
 theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List PipelinePhase)
     (s0 : Transform.CoreTransformState) (ctx : Option Strata.Pipeline.PipelineContext)
     (pfx : Option String) (w w' : Void IO.RealWorld)
-    (pk : Program) (st : Transform.CoreTransformState) (links : List RuntimeBackLink)
+    (pk : Program) (st : Transform.CoreTransformState)
+    (links : LiftWorkBudget → List RuntimeBackLink)
     (h : runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w') :
-    ∃ records, RunRecords p phases pk links records ∧ records.map (·.phase) = phases := by
+    ∃ records, (∀ v : LiftWorkBudget, RunRecords p phases pk (links v) records) ∧
+      records.map (·.phase) = phases := by
   unfold runTransformsWithBackLinks runTransformsRecording at h
-  cases ctx <;> cases pfx <;> simp only [Transform.runWith, Nat.toString_eq_repr, ite_true] at h
+  cases ctx <;> cases pfx <;>
+    simp only [Transform.runWith, Nat.toString_eq_repr, ite_true, Program.shareWith_eq,
+      ite_self] at h
   all_goals
     obtain ⟨⟨_, _, _, _, _, _⟩, _, h, hpure⟩ := eio_bind_ok_inv h
     cases hpure
@@ -126,55 +142,58 @@ theorem runTransformsWithBackLinks_records_phases (p : Program) (phases : List P
   all_goals
     obtain ⟨⟨_, _, _, _, _, _, _, _⟩, _, h, hinit⟩ := eio_bind_ok_inv h
     cases hinit
+    letI : LiftWorkBudget := ⟨0⟩
     have := eio_forIn_prefix _ (fun pre b =>
-      ∃ e, RunRecords p phases b.1 (b.2.2.1.map (·.1)) e ∧ e.map (·.phase) = pre.map Prod.fst)
-      phases.zipIdx [] ?_ _ _ _ _ ⟨_, .nil _ _, rfl⟩ h
-    · obtain ⟨e, he, hm⟩ := this
-      exact ⟨e, he, by simpa using hm⟩
-    intro x hmem pre b w b' w' ⟨records, hrec, hpre⟩ hstep
+      RunRecords p phases b.1 (b.2.2.1.map PhaseRecord.link) b.2.2.1 ∧
+        b.2.2.1.map (·.phase) = pre.map Prod.fst)
+      phases.zipIdx [] ?_ _ _ _ _ ⟨.nil _ _, rfl⟩ h
+    · exact ⟨_, fun v => this.1.reshare _ v, by simpa using this.2⟩
+    intro x hmem pre b w b' w' ⟨hrec, hpre⟩ hstep
     have hmem' := List.fst_mem_of_mem_zipIdx hmem
     split at hstep <;> obtain ⟨⟨_ | ⟨_, _⟩, _⟩, _, hres, hstep⟩ := eio_bind_ok_inv hstep <;>
       injection hres with hres <;>
       (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;>
       (try obtain ⟨_, _, -, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
     all_goals first
-      | exact ⟨_, rfl, _, by
+      | exact ⟨_, rfl, by
           rw [List.map_append]; exact hrec.snoc hmem' (PipelinePhase.produces_of_run hres),
           by simp [hpre]⟩
       | cases hstep0
 
 /-- A successful `runTransformsWithBackLinks` run of `phases` on `p`, for any telemetry
-    context and file prefix, returns one carrier per executed phase: those of a chained list of
-    records from `p` to the returned program, each a successful run of one of `phases`
-    (`RunRecords`). -/
+    context and file prefix, returns one carrier per executed phase under each share `v`: those
+    of a chained list of records from `p` to the returned program, each a successful run of one
+    of `phases` (`RunRecords`). -/
 theorem runTransformsWithBackLinks_records (p : Program) (phases : List PipelinePhase)
     (s0 : Transform.CoreTransformState) (ctx : Option Strata.Pipeline.PipelineContext)
     (pfx : Option String) (w w' : Void IO.RealWorld)
-    (pk : Program) (st : Transform.CoreTransformState) (links : List RuntimeBackLink)
+    (pk : Program) (st : Transform.CoreTransformState)
+    (links : LiftWorkBudget → List RuntimeBackLink)
     (h : runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w') :
-    ∃ records, RunRecords p phases pk links records :=
+    ∃ records, ∀ v : LiftWorkBudget, RunRecords p phases pk (links v) records :=
   let ⟨records, h, _⟩ := runTransformsWithBackLinks_records_phases p phases s0 ctx pfx w w' pk st
     links h
   ⟨records, h⟩
 
-/-- **The records of a recording run, with the carriers for CFG bodies.**  A successful
-    `runTransformsRecording true` run of `phases` on `p`, returning `pk` and the carriers
-    `links`, has records (`RunRecords`, for the statement carriers `links.map (·.1)`) with one
-    record per phase of `phases`, in order, whose carriers for CFG bodies
-    (`PhaseRecord.cfgCarriers`) are `links.map (·.2)`. -/
-theorem runTransformsRecording_records_cfg (p : Program) (phases : List PipelinePhase)
+/-- **The records of a recording run.**  A successful `runTransformsRecording true` run of
+    `phases` on `p`, returning `pk` and the records `records`, describes the run under each
+    share (`RunRecords`, for the carriers of the records under that share), with one record per
+    phase of `phases`, in order. -/
+theorem runTransformsRecording_records (p : Program) (phases : List PipelinePhase)
     (s0 : Transform.CoreTransformState) (ctx : Option Strata.Pipeline.PipelineContext)
     (pfx : Option String) (k : Nat) (lr : Option LemmaRecord) (ri ru : Bool)
     (w w' : Void IO.RealWorld)
     (pk : Program) (st : Transform.CoreTransformState)
-    (links : List (RuntimeBackLink × CFGCarriers)) (ins : List (Nat × Program))
+    (records : List PhaseRecord) (ins : List (Nat × Program))
     (dr : List (Imperative.AssertId Expression)) (lr' : Option LemmaRecord)
     (h : runTransformsRecording true p phases s0 ctx pfx k lr ri ru w =
-      .ok (pk, st, links, ins, dr, lr') w') :
-    ∃ records, RunRecords p phases pk (links.map (·.1)) records ∧
-      links.map (·.2) = records.map PhaseRecord.cfgCarriers ∧ records.map (·.phase) = phases := by
+      .ok (pk, st, records, ins, dr, lr') w') :
+    (∀ [LiftWorkBudget], RunRecords p phases pk (records.map PhaseRecord.link) records) ∧
+      records.map (·.phase) = phases := by
   unfold runTransformsRecording at h
-  cases ctx <;> cases pfx <;> simp only [Transform.runWith, Nat.toString_eq_repr, ite_true] at h
+  cases ctx <;> cases pfx <;>
+    simp only [Transform.runWith, Nat.toString_eq_repr, ite_true, Program.shareWith_eq,
+      ite_self] at h
   all_goals try
     generalize System.FilePath.parent _ = parent at h
     cases parent <;> simp only at h
@@ -183,22 +202,22 @@ theorem runTransformsRecording_records_cfg (p : Program) (phases : List Pipeline
   all_goals
     obtain ⟨⟨_, _, _, _, _, _, _, _⟩, _, h, hinit⟩ := eio_bind_ok_inv h
     cases hinit
+    letI : LiftWorkBudget := ⟨0⟩
     have := eio_forIn_prefix _ (fun pre b =>
-      ∃ e, RunRecords p phases b.1 (b.2.2.1.map (·.1)) e ∧
-        b.2.2.1.map (·.2) = e.map PhaseRecord.cfgCarriers ∧ e.map (·.phase) = pre.map Prod.fst)
-      phases.zipIdx [] ?_ _ _ _ _ ⟨_, .nil _ _, rfl, rfl⟩ h
-    · obtain ⟨e, he, hc, hm⟩ := this
-      exact ⟨e, he, hc, by simpa using hm⟩
-    intro x hmem pre b w b' w' ⟨records, hrec, hcfg, hpre⟩ hstep
+      RunRecords p phases b.1 (b.2.2.1.map PhaseRecord.link) b.2.2.1 ∧
+        b.2.2.1.map (·.phase) = pre.map Prod.fst)
+      phases.zipIdx [] ?_ _ _ _ _ ⟨.nil _ _, rfl⟩ h
+    · exact ⟨fun {v} => this.1.reshare _ v, by simpa using this.2⟩
+    intro x hmem pre b w b' w' ⟨hrec, hpre⟩ hstep
     have hmem' := List.fst_mem_of_mem_zipIdx hmem
     split at hstep <;> obtain ⟨⟨_ | ⟨_, _⟩, _⟩, _, hres, hstep⟩ := eio_bind_ok_inv hstep <;>
       injection hres with hres <;>
       (try obtain ⟨_, _, hstep0, hstep⟩ := eio_bind_ok_inv hstep) <;>
       (try obtain ⟨_, _, -, hstep⟩ := eio_bind_ok_inv hstep) <;> cases hstep
     all_goals first
-      | exact ⟨_, rfl, _, by
+      | exact ⟨_, rfl, by
           rw [List.map_append]; exact hrec.snoc hmem' (PipelinePhase.produces_of_run hres),
-          by simp [hcfg, PhaseRecord.cfgCarriers], by simp [hpre]⟩
+          by simp [hpre]⟩
       | cases hstep0
 
 /-! ## Records of phases that differ only in other carriers -/
@@ -221,9 +240,11 @@ private theorem PhaseRecord.relabel_phase (f : PipelinePhase → PipelinePhase) 
     simp only [PhaseRecord.relabel, List.map_cons, PhaseRecord.relabel_phase f rs qs h.2]
 
 /-- Relabelling records whose phases are `qs` mapped by `f`, where `f` keeps a phase's
-    statement back-link, keeps their carriers. -/
-private theorem PhaseRecord.relabel_link (f : PipelinePhase → PipelinePhase)
-    (hl : ∀ q, (f q).buildBackLink = q.buildBackLink) :
+    statement back-link and where it can run metered work, keeps their carriers. -/
+private theorem PhaseRecord.relabel_link [LiftWorkBudget] (f : PipelinePhase → PipelinePhase)
+    (hl : ∀ q (w : LiftWorkBudget),
+      @PipelinePhase.buildBackLink (f q) w = @PipelinePhase.buildBackLink q w)
+    (hra : ∀ q, (f q).replaysAt = q.replaysAt) :
     ∀ (rs : List PhaseRecord) (qs : List PipelinePhase), rs.map (·.phase) = qs.map f →
       (PhaseRecord.relabel rs qs).map PhaseRecord.link = rs.map PhaseRecord.link
   | [], [], _ => rfl
@@ -231,9 +252,9 @@ private theorem PhaseRecord.relabel_link (f : PipelinePhase → PipelinePhase)
   | _ :: _, [], h => by simp at h
   | r :: rs, q :: qs, h => by
     simp only [List.map_cons, List.cons.injEq] at h
-    simp only [PhaseRecord.relabel, List.map_cons, PhaseRecord.relabel_link f hl rs qs h.2,
+    simp only [PhaseRecord.relabel, List.map_cons, PhaseRecord.relabel_link f hl hra rs qs h.2,
       List.cons.injEq, and_true]
-    simp only [PhaseRecord.link, h.1, hl]
+    simp only [PhaseRecord.link, PhaseRecord.replaysAt, h.1, hl, hra]
 
 /-- Relabelling records whose phases are `qs` mapped by `f` keeps their outputs. -/
 private theorem PhaseRecord.relabel_output (f : PipelinePhase → PipelinePhase) :
@@ -291,12 +312,15 @@ private theorem PhaseRecord.relabel_mem (f : PipelinePhase → PipelinePhase)
       exact ⟨List.mem_cons.2 (Or.inr this.1), this.2⟩
 
 /-- **Records of phases that differ only in what the lift of statement outcomes does not
-    read.** Let `f` keep each phase's statement back-link and let a run of `f q` be a run of
+    read.** Let `f` keep each phase's statement back-link and where it can run metered work
+    (`PipelinePhase.replaysAt`), and let a run of `f q` be a run of
     `q` (as when `f` sets only a phase's carriers for CFG bodies). Records of a run of
     `qs` mapped by `f` (`RunRecords`), one per phase in order, give records of a run of `qs`
     with the same carriers, one per phase in order. -/
-theorem RunRecords.of_map {f : PipelinePhase → PipelinePhase}
-    (hl : ∀ q, (f q).buildBackLink = q.buildBackLink)
+theorem RunRecords.of_map [LiftWorkBudget] {f : PipelinePhase → PipelinePhase}
+    (hl : ∀ q (w : LiftWorkBudget),
+      @PipelinePhase.buildBackLink (f q) w = @PipelinePhase.buildBackLink q w)
+    (hra : ∀ q, (f q).replaysAt = q.replaysAt)
     (hP : ∀ q i o, (f q).Produces i o → q.Produces i o)
     {p pk : Program} {qs : List PipelinePhase} {links : List RuntimeBackLink}
     {records : List PhaseRecord}
@@ -307,7 +331,7 @@ theorem RunRecords.of_map {f : PipelinePhase → PipelinePhase}
     PhaseRecord.relabel_head p records qs hhead, ?_,
     PhaseRecord.relabel_mem f hP records qs hmap fun r hr => (hall r hr).2⟩,
     PhaseRecord.relabel_phase f records qs hmap⟩
-  · rw [hlinks, PhaseRecord.relabel_link f hl records qs hmap]
+  · rw [hlinks, PhaseRecord.relabel_link f hl hra records qs hmap]
   · have hout :=
       congrArg (fun l => l.getLast?.getD p) (PhaseRecord.relabel_output f records qs hmap)
     simp only [List.getLast?_map] at hout
@@ -335,7 +359,7 @@ private theorem PhasesProduce.of_records : ∀ {p : Program} {rs : List PhaseRec
 
 /-- **The records of a pipeline run are a run of their phases** (`PhasesProduce`) from the
     input program to the one the run has reached. -/
-theorem RunRecords.phasesProduce {p cur : Program} {phases : List PipelinePhase}
+theorem RunRecords.phasesProduce [LiftWorkBudget] {p cur : Program} {phases : List PipelinePhase}
     {links : List RuntimeBackLink} {records : List PhaseRecord}
     (h : RunRecords p phases cur links records) :
     PhasesProduce (records.map (·.phase)) p cur :=

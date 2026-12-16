@@ -15,9 +15,11 @@ import all Strata.DL.Imperative.Counterexample.Valuation
 The `(c) → (b)` translation turns a lifted solver model (`FlaggedLExprModel`) into a
 level-`(b)` counterexample, a runtime valuation of the obligation's variables
 (`modelValuation`, self-completed with `valuationDefaults`), and decides it against the
-obligation with the runtime VC check `runVCCheck`.  `runVCCheck` is a thin evaluator wrapper:
-the shared genuineness implementation `Imperative.valuationObligationCheck'` instantiated with
-the fuel-bounded evaluator `Core.evalBounded`.  Its verdict is an
+obligation with the runtime VC check `runVCCheck`.  `runVCCheck` computes the verdict of the
+shared genuineness implementation `Imperative.valuationObligationCheck'` instantiated with
+the fuel-bounded evaluator `Core.evalBounded`, as one counted evaluation within a budget of
+evaluator steps (`countedObligationCheck`, `cantValidate` when the budget runs out).  Its
+verdict is an
 `Imperative.CEValidationVerdict String`, printed by `CEValidationVerdict.describe`.  The
 module has no dependency on the verification pipeline.
 
@@ -28,8 +30,8 @@ every other operator as in `F`; `IsValuationObligationCexWith` is the level-`(b)
 counterexample property under it.
 
 Key definitions: `flaggedModelToValuation`, `valuationDefaults`, `completeValuation`,
-`modelValuation`, `runVCCheck`, `runModelVCCheck`, `DistinctLiteralsAt`, `withConsts`,
-`IsValuationObligationCexWith`.
+`modelValuation`, `countedObligationCheck`, `runVCCheck`, `runModelVCCheck`, `DistinctLiteralsAt`,
+`withConsts`, `IsValuationObligationCexWith`.
 -/
 
 namespace Core
@@ -101,6 +103,131 @@ def _root_.Imperative.CEValidationVerdict.describe : CEValidationVerdict String 
   | .spurious => "spurious"
   | .cantValidate reason => s!"can't-validate: {reason}"
 
+/-! ## The counted VC check
+
+The VC check `valuationObligationCheck'` at the runtime evaluator `evalBounded fuel`, with every
+evaluation counted by `evalBoundedCounted` and one budget threaded through all of them in the
+order the check performs them. Each piece returns `none` when the budget runs out, else what the
+corresponding piece of the check returns with the steps left. -/
+
+/-- The Boolean reduction (`reduceBool'`) of the result `r` of an evaluation under the runtime
+    evaluator at fuel `fuel`: `.isTrue` or `.isFalse` for a value equal up to metadata to the
+    true or false literal, `.stuck` for any other value and for no value. -/
+def countedReduction (fuel : Nat) (F : @Lambda.Factory CoreLParams)
+    (r : Option Expression.Expr) : BReduction :=
+  r.elim .stuck fun v =>
+    if (ObligationEvaluator.runtime (P := Expression) (evalBounded fuel)).isTt F v then .isTrue
+    else if (ObligationEvaluator.runtime (P := Expression) (evalBounded fuel)).isFf F v then
+      .isFalse
+    else .stuck
+
+/-- `reduceBool'` of `e` under the store `store`, counted from the budget `b`. -/
+def countedReduceBool (F : @Lambda.Factory CoreLParams) (fuel : Nat) (store : RStore Expression)
+    (e : Expression.Expr) (b : Nat) : Option (BReduction × Nat) :=
+  (evalBoundedCounted fuel b F store e).map fun (r, b) => (countedReduction fuel F r, b)
+
+/-- `extendWithVarDecls'` of the path condition `pc` from the store `store`, counted from the
+    budget `b`: the extended store (`none` when a definition's value does not evaluate or fails
+    the value check) and the steps left. -/
+def countedExtend (F : @Lambda.Factory CoreLParams) (fuel : Nat) (store : RStore Expression) :
+    PathCondition Expression → Nat → Option (Option (RStore Expression) × Nat)
+  | [], b => some (some store, b)
+  | .varDecl name ty (.det e) :: rest, b =>
+    match evalBoundedCounted fuel b F store e with
+    | none => none
+    | some (none, b) => some (none, b)
+    | some (some v, b) =>
+      if (ObligationEvaluator.runtime (P := Expression) (evalBounded fuel)).valOk F v ty then
+        countedExtend F fuel (fun y => if y = name then some v else store y) rest b
+      else some (none, b)
+  | _ :: rest, b => countedExtend F fuel store rest b
+
+/-- The extension of the store `store` by the path conditions `pcs` in order (`countedExtend`
+    of each), counted from the budget `b`; a failed extension ends it. -/
+def countedExtendAll (F : @Lambda.Factory CoreLParams) (fuel : Nat) :
+    RStore Expression → PathConditions Expression → Nat →
+      Option (Option (RStore Expression) × Nat)
+  | store, [], b => some (some store, b)
+  | store, pc :: rest, b =>
+    match countedExtend F fuel store pc b with
+    | none => none
+    | some (none, b) => some (none, b)
+    | some (some store, b) => countedExtendAll F fuel store rest b
+
+/-- The values of `es` under the store `store` (the `mapM` of the evaluator), counted from the
+    budget `b`; the first expression with no value ends it with `none`. -/
+def countedEvalList (F : @Lambda.Factory CoreLParams) (fuel : Nat) (store : RStore Expression) :
+    List Expression.Expr → Nat → Option (Option (List Expression.Expr) × Nat)
+  | [], b => some (some [], b)
+  | e :: es, b =>
+    match evalBoundedCounted fuel b F store e with
+    | none => none
+    | some (none, b) => some (none, b)
+    | some (some v, b) =>
+      (countedEvalList F fuel store es b).map fun (r, b) => (r.map (v :: ·), b)
+
+/-- `entryHolds'` of the path-condition entry `x` under the store `store`, counted from the
+    budget `b`. -/
+def countedEntryHolds (F : @Lambda.Factory CoreLParams) (fuel : Nat) (store : RStore Expression)
+    (x : PathConditionEntry Expression) (b : Nat) : Option (BReduction × Nat) :=
+  match x with
+  | .assumption _ e _ => countedReduceBool F fuel store e b
+  | .varDecl _ _ _ => some (.isTrue, b)
+  | .distinct _ es =>
+    (countedEvalList F fuel store es b).map fun
+      | (none, b) => (.stuck, b)
+      | (some vs, b) =>
+        (if vs.Pairwise fun v w =>
+            (ObligationEvaluator.runtime (P := Expression) (evalBounded fuel)).sameVal F v w = false
+          then .isTrue else .isFalse, b)
+
+/-- The conjunction (`BReduction.and`) of `a` with `entryHolds'` of each entry of `xs` in order
+    under the store `store`, counted from the budget `b`. -/
+def countedAssumptionsHold (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (store : RStore Expression) :
+    BReduction → List (PathConditionEntry Expression) → Nat → Option (BReduction × Nat)
+  | a, [], b => some (a, b)
+  | a, x :: xs, b =>
+    match countedEntryHolds F fuel store x b with
+    | none => none
+    | some (r, b) => countedAssumptionsHold F fuel store (a.and r) xs b
+
+/-- The part of `countedObligationCheck` after the `.det` definitions are threaded into the
+    store: on the extended store `store`, the assumptions, then the goal, counted from the budget
+    `b`; the verdict with the steps left, or `none` when the budget runs out. -/
+def countedCheckOn (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (ob : ProofObligation Expression) (store : RStore Expression) (b : Nat)
+    (isValidityCheck : Bool) : Option (CEValidationVerdict String × Nat) :=
+    match countedAssumptionsHold F fuel store .isTrue ob.assumptions.flatten b with
+    | none => none
+    | some (a, b) =>
+      match countedReduceBool F fuel store ob.obligation b with
+      | none => none
+      | some (q, b) => some
+        ((match a, q with
+          | .stuck, _ => .cantValidate "path condition did not reduce to a boolean"
+          | _, .stuck => .cantValidate "goal did not reduce to a boolean"
+          | .isTrue, qb =>
+            if isValidityCheck then
+              (match qb with | .isFalse => .genuine | _ => .spurious)
+            else
+              (match qb with | .isTrue => .genuine | _ => .spurious)
+          | _, _ => .spurious), b)
+
+/-- The VC check of the obligation `ob` under the valuation `σ` in the factory `F`, as
+    `valuationObligationCheck'` at the runtime evaluator `evalBounded fuel` computes it (the
+    `.det` definitions threaded into the store, then the assumptions, then the goal), with every
+    evaluation counted by `evalBoundedCounted` from one budget `budget`: the verdict of that
+    check with the steps it leaves, or `none` when the budget runs out. `isValidityCheck`
+    selects the satisfying condition, as in `valuationObligationCheck'`. -/
+def countedObligationCheck (F : @Lambda.Factory CoreLParams) (fuel budget : Nat)
+    (ob : ProofObligation Expression) (σ : RStore Expression) (isValidityCheck : Bool) :
+    Option (CEValidationVerdict String × Nat) :=
+  match countedExtendAll F fuel σ ob.assumptions budget with
+  | none => none
+  | some (none, b) => some (.cantValidate "varDecl RHS did not reduce", b)
+  | some (some store, b) => countedCheckOn F fuel ob store b isValidityCheck
+
 /-! ## The runtime evaluator of the check -/
 
 /-- The runtime evaluator of the VC check at fuel `fuel`. -/
@@ -139,25 +266,61 @@ abbrev bcRuntime (fuel : Nat) :
     | .distinct _ _ => true
     | _ => false
 
+/-- Whether every value computed for a `.distinct` entry of `xs` under the store `store` is a
+    primitive literal (`isDistinctLiteral`), as `distinctLiteralsAt` decides it, counted from the
+    budget `b` (`countedEvalList` of each entry's expressions): the answer and the steps left,
+    `none` when the budget runs out. -/
+def countedDistinctLiterals (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (store : RStore Expression) :
+    List (PathConditionEntry Expression) → Nat → Option (Bool × Nat)
+  | [], b => some (true, b)
+  | .distinct _ es :: xs, b =>
+    match countedEvalList F fuel store es b with
+    | none => none
+    | some (r, b) =>
+      if r.all (·.all isDistinctLiteral) then countedDistinctLiterals F fuel store xs b
+      else some (false, b)
+  | _ :: xs, b => countedDistinctLiterals F fuel store xs b
+
 /-- Run the VC check for a lifted model against an obligation under the
-    fuel-bounded evaluator.  `isValidityCheck = true` asks whether the model is a
-    counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
+    fuel-bounded evaluator, from `w` steps of work.  `isValidityCheck = true` asks whether the
+    model is a counterexample (`A ∧ ¬Q` satisfiable); `false` asks whether the point is
     coverable (`A ∧ Q` satisfiable).  The check cannot validate when a `.distinct` entry
     evaluates, on the store the check threads, to a value other than a primitive literal
     (`distinctLiteralsAt`): two such other values, for example two maps stored in different
     orders, can be the same value though they differ as expressions. The store is extended
-    for this guard only when `obligation` has a `.distinct` entry (`hasDistinct`). -/
-@[expose] def runVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    once, for the guard and the check, only when `obligation` has a `.distinct` entry
+    (`hasDistinct`). The extension (`countedExtendAll`), the guard (`countedDistinctLiterals`)
+    and the check (`countedCheckOn`; `countedObligationCheck` without a `.distinct` entry) draw
+    on the `w` steps, each from what the one before leaves; a check that needs more is
+    `cantValidate`. Returns the verdict and the steps left (`0` when the check runs out). -/
+@[expose] def runVCCheckW (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) (w : Nat) : CEValidationVerdict String × Nat :=
+  let store := modelValuation (valuationDefaults F obligation) liftedModel
+  let outOfWork : CEValidationVerdict String × Nat :=
+    (.cantValidate s!"the check ran out of its work budget ({w} steps)", 0)
+  if !hasDistinct obligation then
+    (countedObligationCheck F fuel w obligation store isValidityCheck).getD outOfWork
+  else
+    match countedExtendAll F fuel store obligation.assumptions w with
+    | none => outOfWork
+    | some (none, b) => (.cantValidate "varDecl RHS did not reduce", b)
+    | some (some s, b) =>
+      match countedDistinctLiterals F fuel s obligation.assumptions.flatten b with
+      | none => outOfWork
+      | some (false, b) =>
+        (.cantValidate "a distinct fact over a value other than a primitive literal", b)
+      | some (true, b) => (countedCheckOn F fuel obligation s b isValidityCheck).getD outOfWork
+
+/-- The verdict of the VC check of a lifted model (`runVCCheckW`) from the `liftWorkBudget` steps
+    of the `LiftWorkBudget` instance. -/
+@[expose] def runVCCheck [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) : CEValidationVerdict String :=
-  let store := modelValuation (valuationDefaults F obligation) liftedModel
-  if !hasDistinct obligation ||
-      (obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·) store).all
-        (distinctLiteralsAt F fuel · obligation) then
-    Imperative.valuationObligationCheck' (.runtime (evalBounded fuel)) F store obligation
-      isValidityCheck
-  else .cantValidate "a distinct fact over a value other than a primitive literal"
+  (runVCCheckW F fuel liftedModel obligation isValidityCheck liftWorkBudget).1
 
 /-- An advisory verdict record for one obligation: its label and the validator's
     verdict. -/
@@ -186,13 +349,25 @@ def unliftedMapInputs (F : @Lambda.Factory CoreLParams) (obligation : ProofOblig
 /-- The VC check of a solver model: `runVCCheck`, except that it reports `cantValidate` when a
     variable the obligation reads has no liftable value in the model and a default holding a map
     literal (`unliftedMapInputs`), so the check gives no map input a default. -/
-def runModelVCCheck (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+def runModelVCCheck [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) : CEValidationVerdict String :=
   match unliftedMapInputs F obligation liftedModel with
   | [] => runVCCheck F fuel liftedModel obligation isValidityCheck
   | n :: _ => .cantValidate s!"the model gives {n.name} no value that reads back as a map literal"
+
+/-- `runModelVCCheck` from the `liftWorkBudget` steps, with the steps the check leaves (all of them
+    when it reports a missing map input without evaluating). -/
+def runModelVCCheckW [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
+    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (obligation : ProofObligation Expression)
+    (isValidityCheck : Bool) : CEValidationVerdict String × Nat :=
+  match unliftedMapInputs F obligation liftedModel with
+  | [] => runVCCheckW F fuel liftedModel obligation isValidityCheck liftWorkBudget
+  | n :: _ =>
+    (.cantValidate s!"the model gives {n.name} no value that reads back as a map literal",
+      liftWorkBudget)
 
 
 /-- `f` with the value `I` gives it as an inlined body, when `f` is an uninterpreted

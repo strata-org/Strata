@@ -22,7 +22,7 @@ The function below, whose body calls the partial `int.safeMod`, is renamed to `$
 not an internal name. After type checking, call elimination and termination checking the
 program has no internal name and its identifier prefixes are covered. In both contract modes
 `precondElim` names the well-formedness lemma of the body of `$_` as
-`$__body_calls_Int.SafeMod_0`, an internal name, and records its prefix `$__body`
+`$__body_calls_Int.SafeMod_0`, an internal name, and records its prefix `$__body_`
 (`Program.addedDeclPrefixes`), so the output's prefixes are covered
 (`identPrefixesCovered = true`). -/
 

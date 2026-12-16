@@ -9,6 +9,8 @@ public import Strata.Languages.Core.PipelinePhase
 public import Strata.Languages.Core.OnlySmtStrings
 public import Strata.DL.Str.PairEncoding
 public import Strata.Languages.Core.NameMangling
+public import Strata.Util.Name
+public import Strata.Transform.MonomorphizeFunctions
 import all Strata.DL.Imperative.Stmt
 
 /-! # Writing every string as an SMT-LIB string (`stringsToSmt`)
@@ -16,10 +18,12 @@ import all Strata.DL.Imperative.Stmt
 Core has five string types: SMT-LIB's own (`smtString`), and the code-point, UTF-16, byte and
 32-bit unit strings (`cpString`, `u16String`, `u8String`, `u32String`). The SMT encoder encodes
 only the first. This Core-to-Core phase rewrites every value of the other four types into an
-SMT-LIB string, with the encodings of `Strata.DL.Str.PairEncoding`. What it cannot translate it
-keeps: an expression under the marker `StringsToSmt.FailClosed`, a declaration as it is, and the
-SMT encoder refuses each obligation that reaches either, so the program it returns need not
-satisfy `Program.onlySmtStrings`. A program with no such string is returned unchanged.
+SMT-LIB string, with the encodings of `Strata.DL.Str.PairEncoding`. A term it cannot translate
+exactly it reads through an uninterpreted function it declares, so its output stays well typed. A
+function it cannot translate it declares with no body, or keeps as it is, and a command or
+declaration it cannot translate it keeps as it is; the SMT encoder refuses each obligation that
+holds one of those, so the program it returns need not satisfy `Program.onlySmtStrings`. A program
+with no such string is returned unchanged.
 
 ## The encodings
 
@@ -46,7 +50,7 @@ output (`castU8OffFunc`) when it uses it; the inner `inU8` keeps the value an en
 counterexample still decodes. A conversion or a predicate applied to a literal is evaluated, a
 conversion with a precondition only on a literal that meets it (`evalLit?`): off it, the source
 evaluator declines too, and the application is translated as one of a non-literal (`CastU8`) or
-fails closed (the others).
+has no exact translation (the others).
 
 ## Where the range constraints go
 
@@ -70,23 +74,31 @@ string type is introduced, by the kind of the binder:
   `define-fun-rec`) range over every SMT-LIB string, and the source body, which terminates on the
   encodings, may have no solution outside them (`f(y) = f(y) + 1` where `C(y)` is false).
 
-## What fails closed
+## Terms with no exact translation
 
-A construct the phase cannot translate exactly is kept, untranslated, as the argument of the
-marker `StringsToSmt.FailClosed` (`Core.stringsToSmtFailClosed`). The SMT encoder refuses the
-marker, so each obligation that still holds one, in its goal or in an assumption, is reported
-with an encoding error and is never dropped. These are: `to_int` and `from_int` of `cpString`
-and `u32String`, the
-predicates `no_pairing`, `wf_utf16` and `wf_utf8`, every conversion between carriers applied to
-a non-literal other than the two above, or to a literal off its precondition other than
-`CastU8`, a quantifier over a type holding a non-SMT string other
-than the string types themselves (a map value, a sequence element), a literal map or sequence
-holding one, an operation of such a carrier used as a value rather than applied, and every
-comparison at a type where equality is not decided on the encodings (below), and a partial
-`Sequence` operation over a type holding a non-SMT string (below) not fully applied. A marker
-already in the input (one an earlier run of the phase left) is kept as it is, its argument
-untranslated: the encoder refuses it all the same. No front end writes the marker: they refuse a
-string literal outside SMT-LIB's alphabet.
+A term the phase cannot translate exactly, of source type `T`, is written `f(v̄)`, with `f` an
+uninterpreted function the phase declares first in its output (`abstractAt`, `absDecls`): `v̄`
+are the term's free variables and the bound variables it reads from outside it (`absAtoms`), in
+order of first occurrence, and `f` takes their translated types to the translation of `T`. The
+function is `<root>.Abs.<k>` (`absName`, the root below), the `k`-th term and signature in the
+order of first use: one term, metadata and source location included, at one signature is one
+function, so its occurrences read as one value. Its parameters are `x0`, `x1`, …, and it has no
+body and no axiom. Every source value of the term is
+a value of `f` at the encodings of the variables, so a query that holds `f(v̄)` has a model
+wherever the source does: an obligation it proves holds in the source. These terms are: `to_int`
+and `from_int` of `cpString` and `u32String`, the predicates `no_pairing`, `wf_utf16` and
+`wf_utf8`, every conversion between carriers applied to a non-literal other than the two above,
+or to a literal off its precondition other than `CastU8`, a quantifier over a type holding a
+non-SMT string other than the string types themselves (a map value, a sequence element), a
+literal map or sequence holding one, an operation of such a carrier used as a value rather than
+applied, and every comparison at a type where equality is not decided on the encodings (below),
+and a partial `Sequence` operation over a type holding a non-SMT string (below) not fully
+applied. A term whose variable carries no type, or is bound under an unannotated binder, cannot
+be given a signature: what holds it is kept as it is (below). A term of a type holding a
+function type, or one reading a variable of such a type, is kept as it is, its strings of other carriers with
+it: no first-order function reads it, and the SMT encoder refuses each obligation holding it.
+A model of an obligation that reads such a function gives it any value, so its counterexamples
+are validated (below).
 
 Equality is translated only at an `eqSafe` type: a string type, a type with no non-SMT string,
 or a function, map or sequence built from those, a function or map from a type with no non-SMT
@@ -94,19 +106,25 @@ string only (so not a function or a map from a non-SMT string, nor a datatype in
 one). The encoding fixes a function from a non-SMT string
 only on the image of the encoding, so two source functions equal on every `cpString` may have
 unequal encodings. The phase reads the type of an equality's operands off their annotations
-(`annotTy?`, in the context of the binders' annotations) and fails closed when it is not
-`eqSafe` or not determined (`eqDecided`); likewise for `Sequence.contains` on such elements and
-for `Map.split` and `Map.sepConj` on a heap type that is not `eqSafe`, which compare cells with
-the default (`cmpUnsafe`), and a `distinct` declaration of such values has each of them under the marker,
-so that each obligation it is an assumption of fails closed.
+(`annotTy?`, in the context of the binders' annotations) and reads the equality through an
+uninterpreted function when that type is not `eqSafe` or not determined (`eqDecided`); likewise
+for `Sequence.contains` on such elements and for `Map.split` and `Map.sepConj` on a heap type
+that is not `eqSafe`, which compare cells with the default (`cmpUnsafe`), and a `distinct`
+declaration of such values has each of them read through one (`distinctAbstracted`), which
+validates the counterexamples of every obligation, of which it is an assumption.
 
-A declaration the phase cannot translate is kept as it is (`trDecls`), and so is every
-declaration that refers to one: their strings of other carriers stay, so the SMT encoder
-refuses each obligation that reaches them, an encoding error for that obligation, as it does
-when the phase does not run, while every other obligation gets its verdict. A program that
-declares or uses a name the phase reserves is kept as it is whole. The phase cannot translate a
-datatype with a field holding a non-SMT string
-(no membership predicates are generated for datatypes in this stage) and on a map or set whose
+What the phase cannot translate is kept as it is, its strings of other carriers with it, so the
+SMT encoder refuses each obligation holding it, an encoding error for that obligation, as it does
+when the phase does not run, while every other obligation gets its verdict (`trDecls`). In a
+procedure, that is a command or a clause (`trCmd`): an `assert` kept is refused, and so is each
+obligation after an `assume` or a definition kept. A function with no translation is declared
+with no body when its translated signature is first-order and its axioms translate
+(`bodilessDecl`), and each obligation that reads it, directly or through other functions, has
+its counterexamples validated (below); otherwise it is kept as it is, and so is each command
+that applies it. Any other declaration with no translation is kept as it is, and so is every
+declaration that refers to it. The phase cannot
+translate a datatype with a field holding a non-SMT string (no membership predicates are
+generated for datatypes in this stage) and on a map or set whose
 keys hold one: a map's encoding is not a function of the map once its keys are encoded
 (updates and constant maps disagree on the keys outside the image); nor a type
 constructor other than a function type, `Map`, `Sequence` and `Set` applied to a type holding a
@@ -126,20 +144,37 @@ such sequences: the sort of SMT-LIB strings' sequences too. The factory axioms o
 range only (`0 <= i < length(s)` for an index, `0 <= n <= length(s)` for a count), where the
 source sorts' values out of range are free of each other, and of the target's own. At a carrier
 site, where the sequence's element type holds a non-SMT string, `op(args)` is written
-`if inRange(args') then op'(args') else d(args')` (`seqGuarded`): `inRange` is that range
-condition on the translated arguments (`seqInRange`), and `d`, the fallback, an uninterpreted
-function the phase declares first in its output, shared by the sites of one operator and
-source sort and taking all their arguments: `StringsToSmt.SeqOff.<operator>.<sort>`
-(`seqOffName`, e.g. `StringsToSmt.SeqOff.16#Sequence.select!#cpString`). It is keyed by the
+`g(args')` (`seqGuarded`), where the guard `g` is a function the phase declares first in its
+output, with the body `if inRange(args) then op'(args) else d(args)` (`seqGuardFuncs`).
+`inRange` is that range condition (`seqInRange`), and `d`, the fallback, an uninterpreted
+function declared before `g`. Both are shared by the sites of one operator and source sort and
+take all their arguments: `StringsToSmt.SeqOff.<operator>.<sort>` (`seqOffName`, e.g.
+`StringsToSmt.SeqOff.16#Sequence.select!#cpString`) and `StringsToSmt.SeqOff.in.<operator>.<sort>`
+(`seqGuardName`). A site writes each translated argument once, so a guard adds a constant number
+of nodes, and `k` nested sites (`Sequence.update!(Sequence.update!(s, i, x), j, y)`) are linear in
+`k`, where writing the condition and both branches at the site would repeat the inner site three
+times at each level. Each is keyed by the
 operator's own name: a copy `monomorphizeFunctions` made (`$__mono#Sequence.select#cpString`)
 is another function of the source, whose values out of range are free of the built-in's, and gets
-its own fallback. In the target, `op'` is the copy at the translated instance
+its own fallback and guard. In the target, `op'` is the copy at the translated instance
 (`$__mono#Sequence.select#string`, `canonCopyName?`), one function for every source instance
 with that translation (the runtime factory's copies are renamed likewise,
 `stringsToSmtFactory`): in range they agree, and out of range the fallbacks keep them apart.
-A program that declares a name
-starting with `StringsToSmt.SeqOff.`, a function its datatypes generate included, is kept as it is. A program with such a site has its
-counterexamples validated (below): the fallback's results get no range constraint.
+A program with such a site has its counterexamples validated (below): the fallback's results get
+no range constraint.
+
+## The names the phase generates
+
+The names the phase declares, `StringsToSmt.CastU8Off`, the fallbacks of the partial `Sequence`
+operations and of the recursive functions, the guards, and the functions of the terms with no
+exact translation (`StringsToSmt.Abs.<k>`), start with a root chosen away from the
+program's names (`genRoot`): `StringsToSmt`, padded with `_` until no name the program declares
+or uses starts with it, a function its datatypes generate and its variables included (the SMT
+encoder writes functions and variables in one namespace), as `monomorphizeFunctions` pads its
+copies' prefix. A program using `StringsToSmt.SeqOff.f` or `StringsToSmt.CastU8Off` is thus
+translated as any other, its generated names starting with `StringsToSmt_`. No name the phase
+generates is fixed, and none is a function or a variable of the program, bound ones included: a
+binder named `StringsToSmt.Abs.0` moves the root, so it hides no function of the phase.
 
 ## Soundness, completeness and models
 
@@ -150,8 +185,9 @@ written gets the constraint through its free `requires`. Because a model may giv
 uninterpreted function a result outside the image, an obligation whose query holds such a value
 (an application of an uninterpreted function returning a non-SMT string, or of a function whose
 definition applies one, a lambda over one, a variable of a type holding one other than a string
-type, or a partial sequence operation at a carrier site), in its own expression, on its path or
-in the program's axioms (`programUnconstrained`), carries the metadata flag
+type, a partial sequence operation at a carrier site, or a term with no exact translation, read
+through a function of the phase, `abstracts`), in its own expression, on its path or in the
+program's axioms (`programUnconstrained`), carries the metadata flag
 `stringsToSmt.unconstrained`, and the phase asks for its models to be validated
 (`getValidation`), which demotes its counterexamples to `unknown`. Every other value of a
 non-SMT string type in an obligation is an encoding, so its counterexamples are genuine; they are
@@ -184,14 +220,26 @@ def unconstrainedFlag : String := "stringsToSmt.unconstrained"
     of other carriers as SMT-LIB strings. -/
 def encodedFlag : String := "stringsToSmt.encoded"
 
-/-- The uninterpreted function the phase reads the checked restriction of UTF-16 units to bytes
-    through, off its precondition (`U16Str.CastU8`, where the source evaluator declines). -/
-def castU8OffName : String := "StringsToSmt.CastU8Off"
+/-- The root of the names the phase generates when the program has none starting with it. -/
+def genRootBase : String := "StringsToSmt"
 
-/-- The declaration of `StringsToSmt.CastU8Off : string -> string`, which the phase adds to its
-    output when it uses it. -/
-def castU8OffFunc : Function :=
-  { name := ⟨castU8OffName, ()⟩, inputs := [(⟨"x", ()⟩, .string)], output := .string }
+/-- The root of the names the phase generates for a program whose declarations, operators and
+    variables are named `names`: `StringsToSmt`, padded with `_` until no name in `names` starts
+    with it (`Strata.Name.freshPrefix`), as `monomorphizeFunctions` pads its copies' prefix. Every
+    name the phase builds from it (`castU8OffName`, `seqOffName`, `seqGuardName`) then starts
+    with it, so none is a name of the program, and a program using a name such as
+    `StringsToSmt.CastU8Off` is translated as any other. -/
+def genRoot (names : List String) : String := Strata.Name.freshPrefix names genRootBase
+
+/-- The uninterpreted function the phase reads the checked restriction of UTF-16 units to bytes
+    through, off its precondition (`U16Str.CastU8`, where the source evaluator declines), under the
+    root `P` (`genRoot`): `StringsToSmt.CastU8Off` when the program has no name with the root. -/
+def castU8OffName (P : String) : String := P ++ ".CastU8Off"
+
+/-- The declaration of `StringsToSmt.CastU8Off : string -> string` (under the root `P`), which the
+    phase adds to its output when it uses it. -/
+def castU8OffFunc (P : String) : Function :=
+  { name := ⟨castU8OffName P, ()⟩, inputs := [(⟨"x", ()⟩, .string)], output := .string }
 
 /-- How the strings of a carrier are encoded. -/
 inductive Enc where
@@ -442,8 +490,8 @@ decreasing_by
 
 /-- An operation of carrier `c` (its name in the factory after the prefix, `Length` in
     `CpStr.Length`) applied to the encoded arguments `args`, encoded. `none` when it has no exact
-    translation, so that the application fails closed. -/
-def trOp? (m : ExprSourceLoc) (c : Carrier) (op : String) (args : List Expr) :
+    translation, so that the application is read through an uninterpreted function. -/
+def trOp? (P : String) (m : ExprSourceLoc) (c : Carrier) (op : String) (args : List Expr) :
     Except String (Option Expr) := do
   let a := app m
   match encOf c, op, args with
@@ -493,7 +541,7 @@ def trOp? (m : ExprSourceLoc) (c : Carrier) (op : String) (args : List Expr) :
       match c, p with
       | .bytes, "WidenU16" => return some x
       | .units, "CastU8" =>
-        let o := app m (.op m ⟨castU8OffName, ()⟩ (some (LMonoTy.arrow .string .string))) [x]
+        let o := app m (.op m ⟨castU8OffName P, ()⟩ (some (LMonoTy.arrow .string .string))) [x]
         return some (.ite m (← inRx m x (.star RangeCarrier.bytes.anyElem)) x
           (.ite m (← inRx m o (.star RangeCarrier.bytes.anyElem)) o (← smtLit m [])))
       | _, _ => return none
@@ -534,7 +582,7 @@ only: a function from `cpString` is encoded by a function from SMT-LIB strings, 
 outside the pairs nothing determines. Two source functions that agree on every `cpString` may
 so have unequal encodings, and an equality between them, translated as an equality between
 the encodings, may be false where the source one is true. Equality is translated only at the
-types where it is decided on the encodings (`eqSafe`); elsewhere it fails closed. -/
+types where it is decided on the encodings (`eqSafe`); elsewhere it has no exact translation. -/
 
 /-- The types at which equality of encodings is equality of values: the string types, the types
     with no non-SMT string, and functions, maps and sequences built from them, a function or a map
@@ -642,8 +690,9 @@ def seqSite? (name : String) (ty : Option LMonoTy) : Option (String × SeqBound 
   | _, _ => none
 
 /-- The prefix of the names of the functions the phase reads partial `Sequence` operations through
-    out of range. A program that declares a name with this prefix is kept as it is. -/
-def seqOffPrefix : String := "StringsToSmt.SeqOff."
+    out of range, under the root `P` (`genRoot`): `StringsToSmt.SeqOff.` when the program has no
+    name with the root. -/
+def seqOffPrefix (P : String) : String := P ++ ".SeqOff."
 
 /-- A type, written as a name: its mangling by `monomorphizeFunctions`
     (`Core.NameMangling.mangleTyArgs`), `cpString` for `cpString` and `Map#2#int#u8String` for
@@ -682,8 +731,21 @@ def canonOp (o : CoreIdent) (ty : Option LMonoTy) : CoreIdent :=
     (`StringsToSmt.SeqOff.32#$__mono#Sequence.select#cpString#cpString`), not by its factory
     name: the source reads each operator out of range freely, so the built-in and a copy get two
     fallbacks. -/
-def seqOffName (name : String) (a : LMonoTy) : String :=
-  seqOffPrefix ++ toString name.length ++ "#" ++ name ++ "#" ++ tyTag a
+def seqOffName (P name : String) (a : LMonoTy) : String :=
+  seqOffPrefix P ++ toString name.length ++ "#" ++ name ++ "#" ++ tyTag a
+
+/-- The prefix of the names of the guards of the partial `Sequence` operations (`seqGuardName`).
+    It extends `seqOffPrefix`, and a guard's name is never a fallback's: after `seqOffPrefix` a
+    fallback's name has a digit, a guard's an `i`. -/
+def seqGuardPrefix (P : String) : String := seqOffPrefix P ++ "in."
+
+/-- The name of the guard of the partial `Sequence` operator `name` on sequences of `a`: the
+    function a site of the operator is written as (`seqGuarded`), whose body tests the range
+    condition and reads the fallback `seqOffName name a` out of range (`seqGuardFuncs`). Named as
+    the fallback is, under `seqGuardPrefix` (`StringsToSmt.SeqOff.in.15#Sequence.select#cpString`),
+    so that it reads back in one way (`seqGuardName_inj`). -/
+def seqGuardName (P name : String) (a : LMonoTy) : String :=
+  seqGuardPrefix P ++ toString name.length ++ "#" ++ name ++ "#" ++ tyTag a
 
 /-- The name of the copy of `Sequence.length` at `a'` (a target type) beside the operator `name`
     on sequences: under the prefix of `name` when `name` is the name of a copy
@@ -712,32 +774,108 @@ def seqInRange (m : ExprSourceLoc) (name : String) (b : SeqBound) (a' : LMonoTy)
   app m boolAndOp [app m intLeOp [intLit m 0, i], app m upper [i, len]]
 
 /-- A partial `Sequence` operation at a carrier site, applied to its translated arguments
-    `args'` (the sequence first, then the index or count): `op'(args')` in range, the fallback
-    `StringsToSmt.SeqOff.<operator>.<sort>` (`seqOffName`, keyed by `o`'s own name) applied to all
-    of `args'` out of range. `op'` is `o'`, the operator `o` named for the target (`canonOp`), at
-    the translated annotation `ty'`, which the fallback takes too. -/
-def seqGuarded (m mo : ExprSourceLoc) (o o' : CoreIdent) (b : SeqBound)
-    (a : LMonoTy) (ty' : LMonoTy) (args' : List Expr) : Except String Expr := do
+    `args'` (the sequence first, then the index or count): the guard of `o` on sequences of `a`
+    (`seqGuardName`, keyed by `o`'s own name) applied to `args'`, at the translated annotation
+    `ty'`. Each argument is written once; the range condition and the two branches are in the
+    guard's body (`seqGuardFunc`). -/
+def seqGuarded (P : String) (m mo : ExprSourceLoc) (o : CoreIdent) (a : LMonoTy) (ty' : LMonoTy)
+    (args' : List Expr) : Except String Expr := do
   match args' with
-  | s :: i :: _ =>
-    let a' ← trTy a
-    let d : Expr := .op m ⟨seqOffName o.name a, ()⟩ (some ty')
-    return .ite m (seqInRange m o.name b a' s i) (LExpr.mkApp m (.op mo o' (some ty')) args')
-      (LExpr.mkApp m d args')
+  | _ :: _ :: _ => return LExpr.mkApp m (.op mo ⟨seqGuardName P o.name a, ()⟩ (some ty')) args'
   | _ => .error s!"stringsToSmt: the operator {o.name} is applied to {args'.length} arguments"
+
+/-- The parameter names of a fallback or a guard of a partial `Sequence` operation with `k`
+    inputs: `s`, then `i` (the index, or the count of `take` and `drop`), then `x` for `update`. -/
+def seqParamNames (k : Nat) : List String :=
+  (["s", "i", "x"] ++ (List.range k).map (s!"x{·}")).take k
+
+/-- The guard of the partial `Sequence` operation `o`, annotated `ty`, on sequences of `a`, with
+    range condition `b` (`seqSite?`): the function `seqGuardName o.name a`, of the translated
+    annotation, whose body is `if inRange(s, i) then op'(s, i, …) else d(s, i, …)`, with `op'` the
+    operator named for the target (`canonOp`) and `d` the fallback (`seqOffName`). `none` when the
+    operator takes fewer than two arguments. -/
+def seqGuardFunc (P : String) (o : CoreIdent) (b : SeqBound) (a ty : LMonoTy) :
+    Except String (Option Function) := do
+  let ty' ← trTy ty
+  let a' ← trTy a
+  let tys := ty'.destructArrow
+  let ins := tys.dropLast
+  let m := ExprSourceLoc.synthesized "stringsToSmt"
+  let params := (seqParamNames ins.length).zip ins
+  let vars : List Expr := params.map fun (n, t) => .fvar m ⟨n, ()⟩ (some t)
+  match vars with
+  | s :: i :: _ =>
+    let op' : Expr := .op m (canonOp o (some ty)) (some ty')
+    let d : Expr := .op m ⟨seqOffName P o.name a, ()⟩ (some ty')
+    let body : Expr := .ite m (seqInRange m o.name b a' s i) (LExpr.mkApp m op' vars)
+      (LExpr.mkApp m d vars)
+    return some { name := ⟨seqGuardName P o.name a, ()⟩,
+                  inputs := params.map fun (n, t) => (⟨n, ()⟩, t),
+                  output := tys.getLastD ty', body := some body }
+  | _ => return none
 
 /-! ## Expressions -/
 
-/-- `e`, of type `src`, kept untranslated under the marker: an expression of type `tgt` the SMT
-    encoder refuses. The marker's argument is the untranslated source term `e`, so distinct
-    terms give distinct markers: two markers are equal terms only when the terms they keep are,
-    and no later phase can fold two of them into a wrong pass (`twoMarkersPgm`). -/
-def failClosed (m : ExprSourceLoc) (src tgt : LMonoTy) (e : Expr) : Expr :=
-  .app m (.op m ⟨stringsToSmtFailClosed, ()⟩ (some (LMonoTy.arrow src tgt))) e
+/-- The name of the placeholder `trExprIn` writes a term with no exact translation under, under
+    the root `P` (`genRoot`): `StringsToSmt.Abs`. The phase replaces every placeholder before it
+    returns (`absResolve`), so no output holds it. -/
+def absMark (P : String) : String := P ++ ".Abs"
 
-/-- `e` under the marker, its type and the encoded type read off `ty`. -/
-def failClosedAt (m : ExprSourceLoc) (ty : LMonoTy) (e : Expr) : Except String Expr := do
-  return failClosed m ty (← trTy ty) e
+/-- The name of the `k`-th uninterpreted function the phase declares for the terms with no exact
+    translation, under the root `P`: `StringsToSmt.Abs.<k>`. Injective in `k` (`absName_inj`). -/
+def absName (P : String) (k : Nat) : String := P ++ ".Abs." ++ toString k
+
+/-- Whether the atoms `a` and `b` (variables, `absAtoms`) are one: bound variables of one index,
+    or free variables of one name and annotation. -/
+def sameAtom : Expr → Expr → Bool
+  | .bvar _ i, .bvar _ j => i == j
+  | .fvar _ x tx, .fvar _ y ty => x == y && tx == ty
+  | _, _ => false
+
+/-- The variables a term is read through: its free variables and its loose bound variables (a
+    bound variable by its index outside the term), each once, in order of first occurrence. -/
+def absAtoms (e : Expr) : List Expr :=
+  (go 0 e).foldl (fun acc a => if acc.any (sameAtom a) then acc else acc ++ [a]) []
+where
+  /-- The variables of `e` under `d` binders, with duplicates. -/
+  go (d : Nat) : Expr → List Expr
+    | .bvar m i => if i < d then [] else [.bvar m (i - d)]
+    | .fvar m x ty => [.fvar m x ty]
+    | .abs _ _ _ b => go (d + 1) b
+    | .quant _ _ _ _ tr b => go (d + 1) tr ++ go (d + 1) b
+    | .app _ f a | .eq _ f a => go d f ++ go d a
+    | .ite _ c t f => go d c ++ go d t ++ go d f
+    | .const .. | .op .. => []
+
+/-- `e`, of source type `ty`, with no exact translation, in the context `Δ?` of the bound
+    variables' types: an application of an uninterpreted function to the translated variables
+    of `e` (`absAtoms`), of the signature their translated types `→` the translated `ty`. It is
+    written under the placeholder `absMark P`, applied to `e` itself and then to the variables;
+    `absResolve` names the function after `e` and the signature. Refused when a variable of `e`
+    carries no type, or is bound under an unannotated binder. When the type of `e` or of a
+    variable of `e` holds a function type, at any depth (`LMonoTy.containsArrow`: a
+    `Sequence (cpString -> bool)` too), the function would not be first-order, which the solvers do not decide: `e` is
+    kept as it is, its strings of other carriers with it, so the SMT encoder refuses each
+    obligation holding it, and refused if it holds none. -/
+def abstractAt (P : String) (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (ty : LMonoTy)
+    (e : Expr) : Except String Expr := do
+  let tgt ← trTy ty
+  let args ← (absAtoms e).mapM fun
+    | .bvar m' i =>
+      match Δ?.bind (·[i]?) with
+      | some t => do pure ((.bvar m' i : Expr), ← trTy t)
+      | none => throw "stringsToSmt: a term with no exact translation reads a bound variable of \
+          no known type"
+    | .fvar m' x (some t) => do
+      let t' ← trTy t
+      pure (.fvar m' x (some t'), t')
+    | _ => throw "stringsToSmt: a term with no exact translation reads a variable of no type"
+  if (tgt :: args.map (·.2)).any LMonoTy.containsArrow then
+    if exprHasNonSmtStr e then return e
+    throw "stringsToSmt: a term with no exact translation has a value or a variable of function \
+      type"
+  let sig := args.foldr (fun (_, t) acc => LMonoTy.arrow t acc) tgt
+  return LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (.arrow ty sig))) (e :: args.map (·.1))
 
 /-- The context of the bound variables' types under one more binder, of annotation `ty`:
     `none` from an unannotated binder on. -/
@@ -746,20 +884,16 @@ def pushCtx (Δ? : Option (List LMonoTy)) (ty : Option LMonoTy) : Option (List L
   | some Δ, some t => some (t :: Δ)
   | _, _ => none
 
-/-- Whether `f`, applied, is the marker `StringsToSmt.FailClosed`. -/
-def isFailClosedHead : Expr → Bool
-  | .op _ o _ => o.name == stringsToSmtFailClosed
-  | _ => false
-
 mutual
 /-- The trigger of a quantifier, given the source trigger `tr` and its translation `tr'`: `tr'`
     when the translation applies only operators `tr` already applies, so that each term keeps its
     shape and stays a usable pattern (a factory copy renamed at its translated instance counts as
     the operator it is a copy of), and no trigger (`LExpr.noTrigger`) otherwise. A term the
     translation rewrites through an encoding (`cpstr.len(s)` becomes arithmetic over `str.len`),
-    a fallback guard (an `ite`) or the fail-closed marker is not a pattern, and a marker in a
-    trigger would make the SMT encoder refuse every obligation the quantifier is an assumption of.
-    Triggers denote nothing, so dropping one costs completeness only. -/
+    a site of a partial `Sequence` operation (its guard, an operator the source trigger does not
+    apply), a conditional, or an application of a function the phase declares for a term with no
+    exact translation (`abstractAt`) is not a pattern of the source. Triggers denote
+    nothing, so dropping one costs completeness only. -/
 def triggerOf (m : ExprSourceLoc) (tr : Expr) (tr' : Except String Expr) : Expr :=
   match tr' with
   | .ok t =>
@@ -783,48 +917,38 @@ where
 /-- An expression with every non-SMT string written as an SMT-LIB string, in a context `Δ?` of
     the types of the bound variables in scope (innermost first; `none` under an unannotated
     binder), which the equalities are typed in. -/
-def trExprIn (Δ? : Option (List LMonoTy)) (e : Expression.Expr) :
+def trExprIn (P : String) (Δ? : Option (List LMonoTy)) (e : Expression.Expr) :
     Except String Expression.Expr :=
   match e with
   | .const m c =>
     match trConst? c with
     | some c' => .ok (.const m c')
-    | none => failClosedAt m c.ty e
+    | none => abstractAt P Δ? m c.ty e
   | .op m o ty =>
     if isNonSmtStrOpName o.name then
       -- An operation of a carrier, not applied: no exact translation.
       match ty with
-      | some t => failClosedAt m t e
+      | some t => abstractAt P Δ? m t e
       | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
     else if cmpUnsafe o.name ty then
       -- A comparison at a type where equality is not decided on the encodings.
       match ty with
-      | some t => failClosedAt m t e
-      | none => .ok (failClosed m .bool .bool e)
+      | some t => abstractAt P Δ? m t e
+      | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
     else if (seqSite? o.name ty).isSome then
       -- A partial `Sequence` operation at a carrier site, not applied: no guarded translation.
       match ty with
-      | some t => failClosedAt m t e
+      | some t => abstractAt P Δ? m t e
       | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
     else do return .op m (canonOp o ty) (← trTyOpt ty)
   | .bvar m i => .ok (.bvar m i)
   | .fvar m n ty => do return .fvar m n (← trTyOpt ty)
   | .abs m n ty body => do
-    let body' ← trExprIn (pushCtx Δ? ty) body
-    -- A body the phase keeps under the marker fails closed with the whole lambda, at its type:
-    -- lambda lifting types each lambda's body, and a marker under the binder holds a source
-    -- term the target's binder type does not type.
-    if (LExpr.getOps body').any (·.name == stringsToSmtFailClosed) then
-      match ty, Δ? with
-      | some t, some Δ =>
-        match LExpr.typeCheck (T := CoreLParams) (t :: Δ) body with
-        | some r => return ← failClosedAt m (.arrow t r) e
-        | none => return .abs m n (← trTyOpt ty) body'
-      | _, _ => return .abs m n (← trTyOpt ty) body'
+    let body' ← trExprIn P (pushCtx Δ? ty) body
     return .abs m n (← trTyOpt ty) body'
   | .quant m k n ty tr body => do
-    let tr' := triggerOf m tr (trExprIn (pushCtx Δ? ty) tr)
-    let body' ← trExprIn (pushCtx Δ? ty) body
+    let tr' := triggerOf m tr (trExprIn P (pushCtx Δ? ty) tr)
+    let body' ← trExprIn P (pushCtx Δ? ty) body
     let ty' ← trTyOpt ty
     match ty with
     | some t =>
@@ -841,21 +965,18 @@ def trExprIn (Δ? : Option (List LMonoTy)) (e : Expression.Expr) :
         if tyHasNonSmtStr t then
           -- A quantifier over a type holding a non-SMT string inside: its values have no
           -- membership predicate here.
-          return failClosed m .bool .bool e
+          abstractAt P Δ? m .bool e
         else return .quant m k n ty' tr' body'
     | none => .error "stringsToSmt: a quantifier carries no type"
   | .app m f a => do
-    -- A marker already in the input (one an earlier run of the phase left) is kept as it is,
-    -- its argument not even read, so the SMT encoder still refuses it.
-    if isFailClosedHead f then return e
-    let a' ← trExprIn Δ? a
-    trAppIn Δ? m f [(a, a')]
-  | .ite m c t f => do return .ite m (← trExprIn Δ? c) (← trExprIn Δ? t) (← trExprIn Δ? f)
+    let a' ← trExprIn P Δ? a
+    trAppIn P Δ? m f [(a, a')]
+  | .ite m c t f => do return .ite m (← trExprIn P Δ? c) (← trExprIn P Δ? t) (← trExprIn P Δ? f)
   | .eq m e1 e2 => do
-    let e1' ← trExprIn Δ? e1
-    let e2' ← trExprIn Δ? e2
-    -- An equality at a type where it is not decided on the encodings fails closed.
-    if eqDecided Δ? e1 e2 then return .eq m e1' e2' else return failClosed m .bool .bool e
+    let e1' ← trExprIn P Δ? e1
+    let e2' ← trExprIn P Δ? e2
+    -- An equality at a type where it is not decided on the encodings has no exact translation.
+    if eqDecided Δ? e1 e2 then return .eq m e1' e2' else abstractAt P Δ? m .bool e
 termination_by (sizeOf e, 0)
 decreasing_by
   all_goals simp_wf
@@ -866,23 +987,20 @@ decreasing_by
 /-- The application of `f` to the arguments `args` (each the source and its translation),
     translated: an operation of a non-SMT carrier by its rule (`trOp?`), a conversion or a
     predicate of a literal by evaluation (`evalLit?`), anything else argument by argument. -/
-def trAppIn (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (f : Expression.Expr)
+def trAppIn (P : String) (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (f : Expression.Expr)
     (args : List (Expression.Expr × Expression.Expr)) : Except String Expression.Expr :=
   match _hf : f with
   | .app m' g b => do
-    let b' ← trExprIn Δ? b
-    trAppIn Δ? m' g ((b, b') :: args)
+    let b' ← trExprIn P Δ? b
+    trAppIn P Δ? m' g ((b, b') :: args)
   | .op mo o ty =>
-    if o.name == stringsToSmtFailClosed then
-      -- A marker already in the input, kept as `trExprIn` keeps one (its `.app` case).
-      .ok (LExpr.mkApp m (.op mo o ty) (args.map (·.1)))
-    else if isNonSmtStrOpName o.name then
+    if isNonSmtStrOpName o.name then
       let src := LExpr.mkApp m (.op mo o ty) (args.map (·.1))
       match ty with
       | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
       | some t =>
         let resTy := LMonoTy.arrowResult args.length t
-        if args.length != arity t then failClosedAt m resTy src
+        if args.length != arity t then abstractAt P Δ? m resTy src
         else
           let lit? : Option LConst := match foldLit? src with
             | some c => some c
@@ -894,36 +1012,36 @@ def trAppIn (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (f : Expression.Ex
           | some c' =>
             match trConst? c' with
             | some c'' => .ok (.const m c'')
-            | none => failClosedAt m resTy src
+            | none => abstractAt P Δ? m resTy src
           | none =>
             match o.name.splitOn "." with
             | [pfx, op] =>
               match carrierOfPrefix? pfx with
               | some c => do
-                match ← trOp? m c op (args.map (·.2)) with
+                match ← trOp? P m c op (args.map (·.2)) with
                 | some e' => return e'
-                | none => failClosedAt m resTy src
-              | none => failClosedAt m resTy src
-            | _ => failClosedAt m resTy src
+                | none => abstractAt P Δ? m resTy src
+              | none => abstractAt P Δ? m resTy src
+            | _ => abstractAt P Δ? m resTy src
     else if cmpUnsafe o.name ty then
       -- A comparison at a type where equality is not decided on the encodings.
       let src := LExpr.mkApp m (.op mo o ty) (args.map (·.1))
       match ty with
-      | some t => failClosedAt m (LMonoTy.arrowResult args.length t) src
-      | none => .ok (failClosed m .bool .bool src)
+      | some t => abstractAt P Δ? m (LMonoTy.arrowResult args.length t) src
+      | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
     else
       match seqSite? o.name ty, ty with
-      | some (_, b, a), some t =>
-        -- A partial `Sequence` operation at a carrier site: guarded by its range condition when
-        -- fully applied, fails closed otherwise.
+      | some (_, _, a), some t =>
+        -- A partial `Sequence` operation at a carrier site: written as its guard when
+        -- fully applied, with no exact translation otherwise.
         if args.length != arity t then
-          failClosedAt m (LMonoTy.arrowResult args.length t)
+          abstractAt P Δ? m (LMonoTy.arrowResult args.length t)
             (LExpr.mkApp m (.op mo o ty) (args.map (·.1)))
-        else do seqGuarded m mo o (canonOp o ty) b a (← trTy t) (args.map (·.2))
+        else do seqGuarded P m mo o a (← trTy t) (args.map (·.2))
       | _, _ => do
         return LExpr.mkApp m (.op mo (canonOp o ty) (← trTyOpt ty)) (args.map (·.2))
   | _ => do
-    let f' ← trExprIn Δ? f
+    let f' ← trExprIn P Δ? f
     return LExpr.mkApp m f' (args.map (·.2))
 termination_by (sizeOf f, 1)
 decreasing_by
@@ -934,7 +1052,8 @@ decreasing_by
 end
 
 /-- An expression with no bound variable in scope, translated (`trExprIn`). -/
-def trExpr (e : Expression.Expr) : Except String Expression.Expr := trExprIn (some []) e
+def trExpr (P : String) (e : Expression.Expr) : Except String Expression.Expr :=
+  trExprIn P (some []) e
 
 /-! ## Statements -/
 
@@ -984,12 +1103,28 @@ def flagsUnconstrained (q : Procedure) : Bool :=
 
 /-- What decides whether an obligation's models are validated (`programUnconstrained`): whether
     a declaration every obligation's query holds (an axiom) reaches a value the range
-    constraints do not, and whether an expression does. -/
+    constraints do not, and whether an expression does; and the functions kept as they are,
+    whose readers are kept as they are too. -/
 structure Unc where
   /-- An axiom, or another declaration every query holds, reaches such a value. -/
   global : Bool
   /-- The expression reaches such a value. -/
   reach : Expr → Bool
+  /-- The functions kept as they are (`trDecls`). -/
+  kept : Std.HashSet String := {}
+
+/-- Whether `e` applies a function kept as it is (`Unc.kept`). -/
+def Unc.readsKept (u : Unc) (e : Expr) : Bool :=
+  !u.kept.isEmpty && (LExpr.getOps e).any (u.kept.contains ·.name)
+
+/-- `e` translated (`trExpr`), or `e` itself when it has no translation or applies a function kept
+    as it is: its strings of other carriers stay, so the SMT encoder refuses each obligation
+    holding it, and only those. The Boolean is whether `e` is kept. -/
+def trExprOr (P : String) (u : Unc) (e : Expr) : Expr × Bool :=
+  if u.readsKept e then (e, true)
+  else match trExpr P e with
+    | .ok e' => (e', false)
+    | .error _ => (e, true)
 
 /-- What the path to an obligation has put in its query that the range constraints do not
     reach: whether an `assume` on it does (`seen`), and the variables an `init` or an assignment
@@ -1029,8 +1164,8 @@ def PathUnc.step (u : Unc) (env : Env) (p : PathUnc) : Command → PathUnc
     if args.any (fun | .inArg e => p.reach u e | _ => false) then { p with seen := true } else p
 
 /-- A command, translated, followed by the range constraint of what it introduces: an `init` or a
-    `havoc` of a non-SMT string variable. -/
-def trCmd (u : Unc) (path : PathUnc) (env : Env) (c : Command) :
+    `havoc` of a non-SMT string variable. Fails when an expression has no translation. -/
+def trCmdExact (P : String) (u : Unc) (path : PathUnc) (env : Env) (c : Command) :
     TrM (List Command × Env) := do
   -- An obligation's models are validated when a value the range constraints do not reach is
   -- in its query: through the program's axioms (`u.global`), an assumption on the path to it
@@ -1041,78 +1176,102 @@ def trCmd (u : Unc) (path : PathUnc) (env : Env) (c : Command) :
     let mty := ty.toMonoTypeUnsafe
     let ty' : Expression.Ty := .forAll [] (← trTy mty)
     let e' ← match e with
-      | .det e => do pure (ExprOrNondet.det (← trExpr e))
+      | .det e => do pure (ExprOrNondet.det (← trExpr P e))
       | .nondet => pure .nondet
     return ([.cmd (.init n ty' e' md)] ++ (← assumeRange n mty md), (n.name, mty) :: env)
-  | .cmd (.set n (.det e) md) => return ([.cmd (.set n (.det (← trExpr e)) md)], env)
+  | .cmd (.set n (.det e) md) => return ([.cmd (.set n (.det (← trExpr P e)) md)], env)
   | .cmd (.set n .nondet md) =>
     let extra ← match env.lookup n.name with
       | some ty => assumeRange n ty md
       | none => pure []
     return ([.cmd (.set n .nondet md)] ++ extra, env)
-  | .cmd (.assert l e md) => return ([.cmd (.assert l (← trExpr e) (flagMd (flagOf e) md))], env)
-  | .cmd (.assume l e md) => return ([.cmd (.assume l (← trExpr e) md)], env)
-  | .cmd (.cover l e md) => return ([.cmd (.cover l (← trExpr e) (flagMd (flagOf e) md))], env)
+  | .cmd (.assert l e md) => return ([.cmd (.assert l (← trExpr P e) (flagMd (flagOf e) md))], env)
+  | .cmd (.assume l e md) => return ([.cmd (.assume l (← trExpr P e) md)], env)
+  | .cmd (.cover l e md) => return ([.cmd (.cover l (← trExpr P e) (flagMd (flagOf e) md))], env)
   | .call p tys args md =>
     let args' ← args.mapM fun
-      | .inArg e => do pure (CallArg.inArg (← trExpr e))
+      | .inArg e => do pure (CallArg.inArg (← trExpr P e))
       | a => pure a
     let tys' ← tys.mapM fun ts => ts.mapM fun t => do
       pure (LTy.forAll [] (← trTy t.toMonoTypeUnsafe))
     return ([.call p tys' args' md], env)
 
-/-- A guard, translated. -/
-def trGuard : ExprOrNondet Expression → Except String (ExprOrNondet Expression)
-  | .det e => do return .det (← trExpr e)
-  | .nondet => .ok .nondet
+/-- The expressions of a command. -/
+def cmdExprs : Command → List Expr
+  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
+  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .call _ _ args _ => CallArg.getInputExprs args
+  | _ => []
+
+/-- A command, translated (`trCmdExact`), or kept as it is when one of its expressions or types
+    has no translation or it applies a function kept as it is (`Unc.readsKept`): its strings of
+    other carriers stay, so the SMT encoder refuses each obligation holding it, an `assert` or a
+    `cover` kept, or one after an `assume` or a definition kept, and every other obligation of
+    the procedure gets its verdict. A check kept carries the flag that its counterexamples are
+    validated. -/
+def trCmd (P : String) (u : Unc) (path : PathUnc) (env : Env) (c : Command) :
+    TrM (List Command × Env) := do
+  let kept : List Command × Env :=
+    match c with
+    | .cmd (.init n ty _ _) => ([c], (n.name, ty.toMonoTypeUnsafe) :: env)
+    | .cmd (.assert l e md) => ([.cmd (.assert l e (flagMd true md))], env)
+    | .cmd (.cover l e md) => ([.cmd (.cover l e (flagMd true md))], env)
+    | _ => ([c], env)
+  if (cmdExprs c).any u.readsKept then return kept
+  try trCmdExact P u path env c catch _ => return kept
+
+/-- A guard, translated, or kept as it is (`trExprOr`). -/
+def trGuard (P : String) (u : Unc) : ExprOrNondet Expression → ExprOrNondet Expression
+  | .det e => .det (trExprOr P u e).1
+  | .nondet => .nondet
 
 mutual
 /-- A statement, translated, the variables in scope after it, and the path after it
     (`PathUnc`). A nondeterministic choice's branches start from the path before it, and the
     statements after it continue from that path, as obligation extraction reads them; after a
     deterministic one, the path is either branch's (both, conservatively). -/
-def trStmt (u : Unc) (path : PathUnc) (env : Env) (s : Statement) :
+def trStmt (P : String) (u : Unc) (path : PathUnc) (env : Env) (s : Statement) :
     TrM (List Statement × Env × PathUnc) :=
   match s with
   | .cmd c => do
-    let (cs, env') ← trCmd u path env c
+    let (cs, env') ← trCmd P u path env c
     return (cs.map Stmt.cmd, env', path.step u env c)
   | .block l ss md => do
-    let (ss', path') ← trBlock u path env ss
+    let (ss', path') ← trBlock P u path env ss
     return ([.block l ss' md], env, path')
   | .ite g tss ess md => do
     let pathG := match g with
       | .det e => if path.reach u e then { path with seen := true } else path
       | .nondet => path
-    let (tss', pathT) ← trBlock u pathG env tss
-    let (ess', pathE) ← trBlock u pathG env ess
+    let (tss', pathT) ← trBlock P u pathG env tss
+    let (ess', pathE) ← trBlock P u pathG env ess
     let path' := match g with
       | .nondet => path
       | .det _ => { seen := pathT.seen || pathE.seen,
                     tainted := pathE.tainted.fold (init := pathT.tainted) fun t x => t.insert x }
-    return ([.ite (← trGuard g) tss' ess' md], env, path')
+    return ([.ite (trGuard P u g) tss' ess' md], env, path')
   | .loop g measure inv body md => do
-    let inv' ← (inv.mapM fun (l, e) => do pure (l, ← trExpr e) : Except String _)
-    let measure' ← (measure.mapM trExpr : Except String _)
+    let inv' := inv.map fun (l, e) => (l, (trExprOr P u e).1)
+    let measure' := measure.map fun e => (trExprOr P u e).1
     -- A loop's body is entered from any iteration: what it reaches, through a variable the path
     -- taints too, is on every path into it.
     let pathL := if (match g with | .det e => path.reach u e | .nondet => false) ||
         inv.any (path.reach u ·.2) || measure.any (path.reach u) ||
         (Statements.allExprs body).any (path.reach u)
       then { path with seen := true } else path
-    let (body', pathB) ← trBlock u pathL env body
-    return ([.loop (← trGuard g) measure' inv' body' md], env, pathB)
+    let (body', pathB) ← trBlock P u pathL env body
+    return ([.loop (trGuard P u g) measure' inv' body' md], env, pathB)
   | .exit l md => return ([.exit l md], env, path)
   termination_by Imperative.Stmt.sizeOf s
 
 /-- A block, translated statement by statement, and the path after it (`trStmt`). -/
-def trBlock (u : Unc) (path : PathUnc) (env : Env) (ss : List Statement) :
+def trBlock (P : String) (u : Unc) (path : PathUnc) (env : Env) (ss : List Statement) :
     TrM (List Statement × PathUnc) :=
   match ss with
   | [] => return ([], path)
   | s :: rest => do
-    let (s', env', path') ← trStmt u path env s
-    let (rest', path'') ← trBlock u path' env' rest
+    let (s', env', path') ← trStmt P u path env s
+    let (rest', path'') ← trBlock P u path' env' rest
     return (s' ++ rest', path'')
   termination_by Imperative.Block.sizeOf ss
 end
@@ -1123,11 +1282,11 @@ def cmdDecls : Command → Env
   | _ => []
 
 /-- A CFG block's commands, translated. -/
-def trCmds (u : Unc) (path : PathUnc) (env : Env) : List Command → TrM (List Command)
+def trCmds (P : String) (u : Unc) (path : PathUnc) (env : Env) : List Command → TrM (List Command)
   | [] => return []
   | c :: cs => do
-    let (c', env') ← trCmd u path env c
-    return c' ++ (← trCmds u (path.step u env c) env' cs)
+    let (c', env') ← trCmd P u path env c
+    return c' ++ (← trCmds P u (path.step u env c) env' cs)
 
 /-! ## Declarations -/
 
@@ -1182,12 +1341,12 @@ def axiomRefusal? (f : Function) (ax : Expr) : Option String :=
     names the fallback of a recursive function with parameters of a non-SMT string type, the
     translated body is guarded by their constraints, `if C(x̄) then body' else off(x̄)`, and the
     declaration of `off` (the translated signature, no body) is returned with it. -/
-def trFuncOff (off : Option Expression.Ident) (f : Function) :
+def trFuncOff (P : String) (off : Option Expression.Ident) (f : Function) :
     Except String (Option Function × Function) := do
   let m : ExprSourceLoc := ExprSourceLoc.synthesized "stringsToSmt"
   let inputs ← trSig f.inputs
   let output ← trTy f.output
-  let body ← f.body.mapM trExpr
+  let body ← f.body.mapM (trExpr P)
   let (offF, body) ← match off, body with
     | some d, some b => do
       match conj? m (← varConstraints m f.inputs) with
@@ -1200,18 +1359,18 @@ def trFuncOff (off : Option Expression.Ident) (f : Function) :
     | _, b => pure (none, b)
   let axioms ← f.axioms.mapM fun ax => do
     if let some msg := axiomRefusal? f ax then throw msg
-    return guardImp m (← varConstraints m (carrierFvars ax)) (← trExpr ax)
+    return guardImp m (← varConstraints m (carrierFvars ax)) (← trExpr P ax)
   return (offF, { f with
     inputs := inputs
     output := output
     body := body
     axioms := axioms
-    preconditions := ← f.preconditions.mapM fun pc => do pure { pc with expr := ← trExpr pc.expr }
-    measure := ← f.measure.mapM trExpr })
+    preconditions := ← f.preconditions.mapM fun pc => do pure { pc with expr := ← trExpr P pc.expr }
+    measure := ← f.measure.mapM (trExpr P) })
 
 /-- A function, translated (`trFuncOff` with no fallback). -/
-def trFunc (f : Function) : Except String Function := do
-  return (← trFuncOff none f).2
+def trFunc (P : String) (f : Function) : Except String Function := do
+  return (← trFuncOff P none f).2
 
 /-- The free specification clauses stating the range constraints of the parameters `sig`. -/
 def rangeChecks (pfx : String) (sig : List (Expression.Ident × LMonoTy)) :
@@ -1259,8 +1418,10 @@ def freeVarsOf (ss : Statements) (params : List String) :
     obligation, the former parameters among them, and stand for any value of their type, whose
     encoding is in the image. The
     outputs' constraints at the end are dropped, as there is no caller left to assume them
-    (`noCalls`): an assumption fewer, which only loses models. -/
-def trProc (u : Unc) (q : Procedure) : Except String Procedure := do
+    (`noCalls`): an assumption fewer, which only loses models. A command, a guard or a clause
+    with no translation, or one that applies a function kept as it is, is kept as it is
+    (`trCmd`, `trExprOr`); the procedure fails only when its signature has no translation. -/
+def trProc (P : String) (u : Unc) (q : Procedure) : Except String Procedure := do
   let ins := q.header.inputs
   let outs := q.header.outputs
   let env : Env := (ins ++ outs).map fun (n, t) => (n.name, t)
@@ -1270,11 +1431,13 @@ def trProc (u : Unc) (q : Procedure) : Except String Procedure := do
   let flag := u.global || (Decl.proc q #[]).allExprs.any u.reach ||
     (ins ++ outs).any fun (_, t) => tyHasNonSmtStr t && (carrierOfTy? t).isNone
   -- The checks carry the flag that the program's counterexamples are validated, as an `assert`
-  -- does: a postcondition is checked at the end of the body, and a precondition at a call.
-  let pre ← q.spec.preconditions.mapM fun (l, c) => do
-    pure (l, { c with expr := ← trExpr c.expr, md := flagMd flag c.md })
-  let post ← q.spec.postconditions.mapM fun (l, c) => do
-    pure (l, { c with expr := ← trExpr c.expr, md := flagMd flag c.md })
+  -- does: a postcondition is checked at the end of the body, and a precondition at a call. A
+  -- clause with no translation is kept as it is (`trExprOr`).
+  let clause (c : Procedure.Check) : Procedure.Check :=
+    let (e, k) := trExprOr P u c.expr
+    { c with expr := e, md := flagMd (flag || k) c.md }
+  let pre := q.spec.preconditions.map fun (l, c) => (l, clause c)
+  let post := q.spec.postconditions.map fun (l, c) => (l, clause c)
   let inBody := q.spec.preconditions.isEmpty && q.spec.postconditions.isEmpty
   let preRange ← if inBody then pure [] else rangeChecks "in" ins
   let outPre ← if inBody then pure [] else rangeChecks "out" outs
@@ -1291,19 +1454,19 @@ def trProc (u : Unc) (q : Procedure) : Except String Procedure := do
         -- A variable whose type holds a non-SMT string other than a string type has no range
         -- constraint, and is in a query only where an expression of its path mentions it
         -- (`exprUnconstrained`).
-        return entry.map Stmt.cmd ++ (← trBlock u {} env' ss).1
+        return entry.map Stmt.cmd ++ (← trBlock P u {} env' ss).1
       pure (Procedure.Body.structured ((← block.run 0).1) o)
     | .cfg g o => do
       let env' := env ++ g.blocks.flatMap fun (_, blk) => blk.cmds.flatMap cmdDecls
       let blocks ← (g.blocks.mapM (m := TrM) fun (l, blk) => do
-        let cmds ← trCmds u { seen := flag } env' blk.cmds
+        let cmds ← trCmds P u { seen := flag } env' blk.cmds
         let transfer ← match blk.transfer with
           | .condGoto p lt lf md => do
-            pure (Imperative.TransferCmd.condGoto (← trExpr p) lt lf md)
+            pure (Imperative.TransferCmd.condGoto (trExprOr P u p).1 lt lf md)
           | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
           | .finish md => pure (.finish md)
         -- The expressions of the block's metadata (a lowered loop invariant) too.
-        let md ← blk.md.mapExprsM (m := Except String) trExpr
+        let md ← blk.md.mapExprsM (m := Except String) fun e => pure (trExprOr P u e).1
         pure (l, { blk with md := md, cmds := cmds, transfer := transfer })).run' 0
       pure (Imperative.Body.cfg { g with blocks := blocks } o)
     | .abstract => pure .abstract
@@ -1350,17 +1513,17 @@ def recFuncRefusal? (f : Function) : Option String :=
         recursive functions with such parameters are not supported"
     | none => none
 
-/-- The prefix of the fallbacks of the guarded recursive functions (`trRecFuncs`). It shares no
-    name with the fallbacks of the partial `Sequence` operations (`seqOffPrefix`) or with
-    `castU8OffName`, whatever the function is named, so the phase never reads one of these as
-    another. -/
-def recOffPrefix : String := "StringsToSmt.RecOff."
+/-- The prefix of the fallbacks of the guarded recursive functions (`trRecFuncs`), under the root
+    `P` (`genRoot`), so that no program name starts with it. It shares no name with the fallbacks
+    of the partial `Sequence` operations (`seqOffPrefix`) or with `castU8OffName`, whatever the
+    function is named, so the phase never reads one of these as another. -/
+def recOffPrefix (P : String) : String := P ++ ".RecOff."
 
 /-- The recursive functions `fs`, translated, each guarded one preceded by the declaration of its
     fallback, named `StringsToSmt.RecOff.<f>` (`recOffPrefix`) away from the names in `taken` (the
-    names the program declares and the operators it uses) and from each other. A function
-    `recFuncRefusal?` refuses is a phase error naming it and the type. -/
-def trRecFuncs (taken : List String) (fs : List Function) :
+    names the program declares, the operators it uses and its variables) and from each other. A
+    function `recFuncRefusal?` refuses is a phase error naming it and the type. -/
+def trRecFuncs (P : String) (taken : List String) (fs : List Function) :
     Except String (List Function × List Function) := do
   let mut taken := taken
   let mut offs := []
@@ -1368,17 +1531,26 @@ def trRecFuncs (taken : List String) (fs : List Function) :
   for f in fs do
     if let some msg := recFuncRefusal? f then throw msg
     let off ← if recGuarded f then
-        let n := freshName taken (recOffPrefix ++ f.name.name)
+        let n := freshName taken (recOffPrefix P ++ f.name.name)
         taken := n :: taken
         pure (some (⟨n, ()⟩ : Expression.Ident))
       else pure none
-    let (o, f') ← trFuncOff off f
+    let (o, f') ← trFuncOff P off f
     offs := offs ++ o.toList
     out := out ++ [f']
   return (offs, out)
 
+/-- Whether the phase reads the values of the declaration `distinct es` through uninterpreted
+    functions (`trDecl`): there are two or more, and their type, read off their annotations
+    (`annotTy?`), is not known to be `eqSafe`. -/
+def distinctAbstracted (es : List Expr) : Bool :=
+  es.length ≥ 2 &&
+    !(match es.findSome? (annotTy? []) with
+      | some t => eqSafe t
+      | none => false)
+
 /-- A declaration, translated. A datatype with a field holding a non-SMT string is refused. -/
-def trDecl (u : Unc) : Decl → Except String Decl
+def trDecl (P : String) (u : Unc) : Decl → Except String Decl
   | .type (.syn ts) md => do return .type (.syn { ts with type := ← trTy ts.type }) md
   | .type (.data block) md =>
     if block.any fun d => d.constrs.any fun c => sigHasNonSmtStr c.args then
@@ -1386,22 +1558,23 @@ def trDecl (u : Unc) : Decl → Except String Decl
         non-SMT string; datatypes holding non-SMT strings are not supported in this stage"
     else .ok (.type (.data block) md)
   | .type t md => .ok (.type t md)
-  | .ax a md => do return .ax { a with e := ← trExpr a.e } md
-  | .lemma l md => do return .lemma { l with e := ← trExpr l.e } (flagMd (u.global || u.reach l.e) md)
+  | .ax a md => do return .ax { a with e := ← trExpr P a.e } md
+  | .lemma l md => do
+    return .lemma { l with e := ← trExpr P l.e } (flagMd (u.global || u.reach l.e) md)
   | .distinct n es md => do
     -- `distinct` states the disequality of its expressions: at a type where equality is not
-    -- decided on the encodings, each fails closed, untranslated, so that nothing in them can
-    -- refuse the program.
-    let safe := match es.findSome? (annotTy? []) with
-      | some t => eqSafe t
-      | none => false
-    if safe || es.length < 2 then return .distinct n (← es.mapM trExpr) md
-    else return .distinct n (es.map fun e =>
-      failClosed (ExprSourceLoc.synthesized "stringsToSmt") .bool .bool e) md
-  | .func f md => do return .func (← trFunc f) md
-  | .recFuncBlock fs md => do return .recFuncBlock (← fs.mapM trFunc) md
+    -- decided on the encodings, each has no exact translation, and is read through an
+    -- uninterpreted function, untranslated, so that nothing in it can refuse the program.
+    if !distinctAbstracted es then return .distinct n (← es.mapM (trExpr P)) md
+    else
+      match es.findSome? (annotTy? []) with
+      | some t =>
+        return .distinct n (← es.mapM (abstractAt P (some []) (.synthesized "stringsToSmt") t)) md
+      | none => throw "stringsToSmt: a distinct declaration of values of no known type"
+  | .func f md => do return .func (← trFunc P f) md
+  | .recFuncBlock fs md => do return .recFuncBlock (← fs.mapM (trFunc P)) md
   | .proc q md => do
-    let q' ← trProc u q
+    let q' ← trProc P u q
     -- A procedure with no non-SMT string whose checks the translation does not flag possibly
     -- unconstrained is kept as it is, without the flag `stringsToSmt.encoded`: its unit is then
     -- unchanged, so its counterexamples lift through the unchanged-unit link
@@ -1431,37 +1604,70 @@ def exprUnconstrained (bound : List String := []) : Expr → Bool
   | .op _ o ty => (seqSite? o.name ty).isSome
   | .const _ _ | .bvar _ _ => false
 
+/-- Whether the translation of `e` (`trExpr`, under the root `P`) reads a term through an
+    uninterpreted function (`abstractAt`): a term with no exact translation, whose value in a
+    model is any value of its translated type. `false` when `e` is not translated. -/
+def abstracts (P : String) (e : Expr) : Bool :=
+  match trExpr P e with
+  | .ok e' => (LExpr.getOps e').any (·.name == absMark P)
+  | .error _ => false
+
+/-- An expression as a key, compared with its metadata (`LExpr.beq`) and hashed with the
+    metadata of its root only (`LExpr.hashExpr`). -/
+structure ExprKey where
+  /-- A source expression of the program, untranslated. -/
+  e : Expr
+
+instance : BEq ExprKey := ⟨fun a b => a.e == b.e⟩
+instance : Hashable ExprKey := ⟨fun k => mixHash (LExpr.hashExpr k.e) (hash k.e.metadata)⟩
+
 /-- Whether a function is uninterpreted with a result holding a non-SMT string: its results get
     no range constraint. A function with a body is defined by its translated body, and the
     arguments of an application are encodings. -/
 def funcUnconstrained (f : Function) : Bool := f.body.isNone && tyHasNonSmtStr f.output
 
 /-- What decides whether an obligation's models are validated, for the program `p` (`Unc`). An
-    expression reaches a value the range constraints do not when it has `exprUnconstrained`, or
-    applies a function that does: an uninterpreted one with a result holding a non-SMT string
+    expression reaches a value the range constraints do not when it has `exprUnconstrained`,
+    when its translation reads a term through an uninterpreted function (`abstracts`), or when
+    it applies a function that does: an uninterpreted one with a result holding a non-SMT string
     (`funcUnconstrained`), or one whose body or axioms reach such a value, its parameters
     excepted (their values are the arguments), found to a fixpoint over the program's
     functions. An obligation's query holds its path and the program's axioms and other global
-    declarations, whose reaching sets `global`; a function's body is in a query only through the
-    applications of it, which `reach` reads. Every other value of a non-SMT string type is an
-    encoding: the variables and bound variables have their constraints, and the translated
-    operations keep the image. -/
-def programUnconstrained (p : Program) : Unc :=
+    declarations, whose reaching sets `global`, as does a `distinct` whose values are read
+    through uninterpreted functions (`distinctAbstracted`); a function's body is in a query only
+    through the applications of it, which `reach` reads. Every other value of a non-SMT string
+    type is an encoding: the variables and bound variables have their constraints, and the
+    translated operations keep the image. The functions `bodiless` are declared with no body
+    (`trDecls`), so they reach such a value too, and `kept` are the functions kept as they
+    are. -/
+def programUnconstrained (P : String) (p : Program) (bodiless kept : Std.HashSet String := {}) :
+    Unc :=
   let funcs := p.decls.flatMap fun
     | .func f _ => [f]
     | .recFuncBlock fs _ => fs
     | _ => []
-  let defReaches (bad : Std.HashSet String) (f : Function) : Bool :=
+  -- Each expression of the program is translated once to find whether it is read through an
+  -- uninterpreted function; another expression is translated when asked.
+  let absOf : Std.HashMap ExprKey Bool := p.decls.foldl (init := ∅) fun m d =>
+    d.allExprs.foldl (init := m) fun m e =>
+      if m.contains ⟨e⟩ then m else m.insert ⟨e⟩ (abstracts P e)
+  let abs (e : Expr) : Bool := match absOf.get? ⟨e⟩ with
+    | some b => b
+    | none => abstracts P e
+  -- Each function's definition is read once: whether it reaches such a value by itself, and the
+  -- operators it applies.
+  let defs := funcs.map fun f =>
     let ps := f.inputs.map (·.1.name)
-    (f.body.toList ++ f.axioms).any fun e =>
-      exprUnconstrained ps e || (LExpr.getOps e).any (bad.contains ·.name)
+    let es := f.body.toList ++ f.axioms
+    (f.name.name, funcUnconstrained f || es.any (fun e => exprUnconstrained ps e || abs e),
+      es.flatMap fun e => (LExpr.getOps e).map (·.name))
   let start : Std.HashSet String :=
-    .ofList ((funcs.filter funcUnconstrained).map (·.name.name))
+    bodiless.fold (init := .ofList ((defs.filter (·.2.1)).map (·.1))) fun s n => s.insert n
   -- Each round adds the functions whose definitions apply one already found, and the search
   -- stops at the first round that adds none: at most one round per function.
   let round (bad : Std.HashSet String) : Std.HashSet String :=
-    funcs.foldl (init := bad) fun bad f =>
-      if !bad.contains f.name.name && defReaches bad f then bad.insert f.name.name else bad
+    defs.foldl (init := bad) fun bad (n, _, ops) =>
+      if !bad.contains n && ops.any bad.contains then bad.insert n else bad
   let rec fix : Nat → Std.HashSet String → Std.HashSet String
     | 0, bad => bad
     | n + 1, bad =>
@@ -1469,16 +1675,17 @@ def programUnconstrained (p : Program) : Unc :=
       if bad'.size == bad.size then bad else fix n bad'
   let bad := fix (funcs.length + 1) start
   let reach (e : Expr) : Bool :=
-    exprUnconstrained [] e || (LExpr.getOps e).any (bad.contains ·.name)
+    exprUnconstrained [] e || abs e || (LExpr.getOps e).any (bad.contains ·.name)
   let global := p.decls.any fun
     | .proc .. | .lemma .. | .func .. | .recFuncBlock .. => false
+    | .distinct _ es _ => distinctAbstracted es || es.any reach
     | d => d.allExprs.any reach
-  { global, reach }
+  { global, reach, kept }
 
 /-- The operator a fallback is named after (`seqOffName`): the name between the length and the
     sort. -/
-def seqOffOperator? (name : String) : Option String := do
-  let rest := (name.drop seqOffPrefix.length).toString
+def seqOffOperator? (P : String) (name : String) : Option String := do
+  let rest := (name.drop (seqOffPrefix P).length).toString
   let (len, tail) := (rest.takeWhile Char.isDigit, rest.dropWhile Char.isDigit)
   let k ← len.toString.toNat?
   if !tail.startsWith "#" then none
@@ -1488,8 +1695,8 @@ def seqOffOperator? (name : String) : Option String := do
     its result is the length of its sequence, `∀ s i x. length(d(s, i, x)) == length(s)`, as the
     factory's axiom states of `update` at every index, in range or not. Other fallbacks get none:
     the factory says nothing of the other operations out of range. -/
-def seqOffAxiom? (name : String) (ty : LMonoTy) : Option Expr := do
-  let op ← seqOffOperator? name
+def seqOffAxiom? (P : String) (name : String) (ty : LMonoTy) : Option Expr := do
+  let op ← seqOffOperator? P name
   let base := Core.NameMangling.demangledBaseNameAnyPrefix op
   if base != "Sequence.update" && base != "Sequence.update!" then none
   match ty.destructArrow with
@@ -1505,42 +1712,259 @@ def seqOffAxiom? (name : String) (ty : LMonoTy) : Option Expr := do
   | _ => none
 
 /-- The declaration of a fallback of a partial `Sequence` operation (`seqOffName`) at the
-    annotation `ty`: an uninterpreted function of the operation's arguments (`s`, then `i` or `n`,
-    then `x` for `update`) to its result. -/
-def seqOffFunc (name : String) (ty : LMonoTy) : Function :=
+    annotation `ty`: an uninterpreted function of the operation's arguments (`seqParamNames`) to
+    its result. -/
+def seqOffFunc (P : String) (name : String) (ty : LMonoTy) : Function :=
   let tys := ty.destructArrow
   let ins := tys.dropLast
-  let argNames := ["s", "i", "x"] ++ (List.range ins.length).map (s!"x{·}")
-  { name := ⟨name, ()⟩, inputs := (argNames.zip ins).map fun (n, t) => (⟨n, ()⟩, t),
-    output := tys.getLastD ty, axioms := (seqOffAxiom? name ty).toList }
+  { name := ⟨name, ()⟩,
+    inputs := ((seqParamNames ins.length).zip ins).map fun (n, t) => (⟨n, ()⟩, t),
+    output := tys.getLastD ty, axioms := (seqOffAxiom? P name ty).toList }
 
-/-- The fallbacks of the partial `Sequence` operations the declarations `decls` use, declared in
-    the order of their first use, each once. -/
-def seqOffFuncs (decls : List Decl) : List Function :=
+/-- The fallbacks and guards of the partial `Sequence` operations the translated declarations
+    `decls` use, given the source program `p`: for each guard they apply (`seqGuardName`), in the
+    order of first use and each once, its fallback (`seqOffFunc`) and then the guard itself
+    (`seqGuardFunc`), built from a site of the operator in `p` (`seqSite?`), whose translation
+    applies it. -/
+def seqGuardFuncs (P : String) (p : Program) (decls : List Decl) :
+    Except String (List Function) := do
+  let sites : Std.HashMap String (CoreIdent × SeqBound × LMonoTy × LMonoTy) :=
+    p.decls.foldl (init := {}) fun acc d =>
+      d.allExprs.foldl (init := acc) fun acc e =>
+        (LExpr.opAnnots e).foldl (init := acc) fun acc (o, ty) =>
+          match seqSite? o.name (some ty) with
+          | some (_, b, a) => acc.insert (seqGuardName P o.name a) (o, b, a, ty)
+          | none => acc
   let uses := decls.flatMap fun d =>
     d.allExprs.flatMap fun e =>
-      (LExpr.opAnnots e).filter (·.1.name.startsWith seqOffPrefix)
-  let first := uses.foldl (fun (acc : List (CoreIdent × LMonoTy)) u =>
-    if acc.any (·.1.name == u.1.name) then acc else acc ++ [u]) []
-  first.map fun (o, ty) => seqOffFunc o.name ty
+      (LExpr.opAnnots e).filter (·.1.name.startsWith (seqGuardPrefix P))
+  let first := (uses.foldl (fun (acc : List (CoreIdent × LMonoTy)) u =>
+    if acc.any (·.1.name == u.1.name) then acc else u :: acc) []).reverse
+  let fs ← first.mapM fun (g, ty') => do
+    match sites[g.name]? with
+    | some (o, b, a, ty) =>
+      match ← seqGuardFunc P o b a ty with
+      | some gf => pure [seqOffFunc P (seqOffName P o.name a) ty', gf]
+      | none => throw s!"stringsToSmt: the operator {o.name} takes fewer than two arguments"
+    | none => throw s!"stringsToSmt: the guard {g.name} has no site in the source"
+  return fs.flatten
+
+/-- The placeholder at the head of the application `e` (`abstractAt`), if `e` is one applied to
+    exactly its term and the term's variables: the term and the signature of the function it
+    stands for, and the variables. -/
+def absSite? (P : String) (e : Expr) : Option (Expr × LMonoTy × List Expr) :=
+  go e []
+where
+  /-- `go f args` reads the application of `f` to `args`. -/
+  go : Expr → List Expr → Option (Expr × LMonoTy × List Expr)
+    | .app _ f a, args => go f (a :: args)
+    | .op _ o (some (.tcons "arrow" [_, sig])), src :: args =>
+      if o.name == absMark P && args.length == (absAtoms src).length then some (src, sig, args)
+      else none
+    | _, _ => none
+
+/-- A term with no exact translation and the signature of its function, compared with the term's
+    metadata (`LExpr.beq`) and hashed with the metadata of its root only (`LExpr.hashExpr`), so
+    that occurrences of one term at many places, which differ only there, are hashed apart. -/
+structure AbsKey where
+  /-- The source term, untranslated. -/
+  src : Expr
+  /-- The translated types of the term's variables, then of the term, as one arrow type. -/
+  sig : LMonoTy
+
+instance : BEq AbsKey := ⟨fun a b => a.src == b.src && a.sig == b.sig⟩
+instance : Hashable AbsKey :=
+  ⟨fun k => mixHash (mixHash (LExpr.hashExpr k.src) (hash k.src.metadata)) (hash k.sig)⟩
+
+instance : LawfulBEq AbsKey where
+  eq_of_beq {a b} h := by
+    rcases a with ⟨s₁, t₁⟩
+    rcases b with ⟨s₂, t₂⟩
+    obtain ⟨hs, ht⟩ := Bool.and_eq_true_iff.mp h
+    simp only [AbsKey.mk.injEq]
+    exact ⟨(Lambda.LExpr.beq_eq s₁ s₂).mp hs, eq_of_beq ht⟩
+  rfl {a} := Bool.and_eq_true_iff.mpr ⟨(Lambda.LExpr.beq_eq a.src a.src).mpr rfl, beq_self_eq_true _⟩
+
+/-- The uninterpreted functions of the terms with no exact translation, as one traversal of the
+    declarations numbers them (`absNum`). -/
+structure AbsTable where
+  /-- The number of each term and signature met. -/
+  index : Std.HashMap AbsKey Nat := {}
+  /-- The term and signature of each number, in the order of first use. -/
+  keys : Array AbsKey := #[]
+  /-- Each number written at a site, with the site's term and signature. -/
+  written : List (Nat × AbsKey) := []
+
+/-- **The numbering is consistent**: each number of `index` is that of its term and signature in
+    `keys`, and so is each number written at a site. So the function a site applies
+    (`absName`, its number) is declared at the site's own term and signature (`absDecls`), and
+    two sites of different terms or signatures apply different functions. -/
+def AbsTable.Ok (t : AbsTable) : Prop :=
+  (∀ (k : AbsKey) (n : Nat), t.index[k]? = some n → t.keys[n]? = some k) ∧
+    ∀ p ∈ t.written, t.keys[p.1]? = some p.2
+
+/-- The empty table is consistent. -/
+private theorem AbsTable.ok_empty : AbsTable.Ok {} :=
+  ⟨fun _ _ h => by simp at h, fun _ h => by simp at h⟩
+
+/-- The traversal that numbers the terms with no exact translation: its state is a consistent
+    table (`AbsTable.Ok`), so every state it reaches is one. -/
+abbrev AbsM := StateM { t : AbsTable // t.Ok }
+
+/-- The number of the term and signature `k`: the one `index` holds, or the next one, which `k`
+    then gets, in both cases written with `k`. -/
+def absNum (k : AbsKey) : AbsM Nat := fun ⟨t, h⟩ =>
+  match hk : t.index[k]? with
+  | some n => (n, ⟨{ t with written := (n, k) :: t.written }, h.1, by
+      intro p hp
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact h.1 k n hk
+      · exact h.2 p hp⟩)
+  | none =>
+    (t.keys.size, ⟨{ index := t.index.insert k t.keys.size, keys := t.keys.push k,
+                     written := (t.keys.size, k) :: t.written }, by
+      have keep : ∀ (n : Nat) (k' : AbsKey), t.keys[n]? = some k' →
+          (t.keys.push k)[n]? = some k' := by
+        intro n k' hn
+        have : n < t.keys.size := (Array.getElem?_eq_some_iff.mp hn).1
+        rw [Array.getElem?_push]; simp only [show n ≠ t.keys.size by omega, ite_false]
+        exact hn
+      refine ⟨fun k' n hn => ?_, fun p hp => ?_⟩
+      · rw [Std.HashMap.getElem?_insert] at hn
+        split at hn
+        · rename_i hkk
+          cases Option.some.inj hn
+          rw [← eq_of_beq hkk]
+          simp
+        · exact keep n k' (h.1 k' n hn)
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · simp
+        · exact keep p.1 p.2 (h.2 p hp)⟩)
+
+/-- `e` with each placeholder (`absSite?`) replaced by the uninterpreted function it stands for,
+    applied to its variables: the function its term and signature are numbered (`absNum`). One
+    term at one signature is one function, so the sites of a term read it as one value of its
+    variables. -/
+def absResolve (P : String) : Expr → AbsM Expr
+  | .app m f a => do
+    match absSite? P (.app m f a) with
+    | some (src, sig, args) =>
+      let k ← absNum ⟨src, sig⟩
+      return LExpr.mkApp m (.op m ⟨absName P k, ()⟩ (some sig)) args
+    | none => return .app m (← absResolve P f) (← absResolve P a)
+  | .abs m n ty b => do return .abs m n ty (← absResolve P b)
+  | .quant m k n ty tr b => do return .quant m k n ty (← absResolve P tr) (← absResolve P b)
+  | .ite m c t f => do
+    return .ite m (← absResolve P c) (← absResolve P t) (← absResolve P f)
+  | .eq m a b => do return .eq m (← absResolve P a) (← absResolve P b)
+  | e => pure e
+
+/-- `e` with each placeholder (`absSite?`) replaced by an application of the placeholder to the
+    term's variables only, without the term: what `absResolve` writes there but for the
+    function's name. -/
+def absStrip (P : String) : Expr → Expr
+  | .app m f a =>
+    match absSite? P (.app m f a) with
+    | some (_, sig, args) => LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some sig)) args
+    | none => .app m (absStrip P f) (absStrip P a)
+  | .abs m n ty b => .abs m n ty (absStrip P b)
+  | .quant m k n ty tr b => .quant m k n ty (absStrip P tr) (absStrip P b)
+  | .ite m c t f => .ite m (absStrip P c) (absStrip P t) (absStrip P f)
+  | .eq m a b => .eq m (absStrip P a) (absStrip P b)
+  | e => e
+
+/-- `g` applied to every expression of a declaration, in a monad, in the order of
+    `Decl.mapExprs`: a procedure's contract, then its body (a structured body's statements, a
+    control-flow graph's commands, block metadata and guards), and a function's body, axioms,
+    preconditions and measure. -/
+def declMapExprsM {M : Type → Type} [Monad M] (g : Expr → M Expr) : Decl → M Decl
+  | .proc q md => do
+    let check := fun ((l, c) : CoreLabel × Procedure.Check) => do
+      pure (l, { c with expr := ← g c.expr })
+    let pre ← q.spec.preconditions.mapM check
+    let post ← q.spec.postconditions.mapM check
+    let body ← match q.body with
+      | .structured ss o => do pure (Procedure.Body.structured (← Statements.mapExprsM g ss) o)
+      | .cfg cfg o => do
+        let blocks ← cfg.blocks.mapM fun (l, blk) => do
+          let cmds ← blk.cmds.mapM (Command.mapExprM g)
+          let bmd ← blk.md.mapExprsM g
+          let transfer ← match blk.transfer with
+            | .goto (.det e) lt lf tmd => do
+              pure (Imperative.TransferCmd.goto (.det (← g e)) lt lf tmd)
+            | t => pure t
+          pure (l, { blk with cmds := cmds, md := bmd, transfer := transfer })
+        pure (Imperative.Body.cfg { cfg with blocks := blocks } o)
+      | .abstract => pure .abstract
+    pure (.proc { q with spec := { q.spec with preconditions := pre, postconditions := post },
+                         body := body } md)
+  | .func f md => do return .func (← funcMapExprsM f) md
+  | .recFuncBlock fs md => do return .recFuncBlock (← fs.mapM funcMapExprsM) md
+  | .ax a md => do return .ax { a with e := ← g a.e } md
+  | .lemma l md => do return .lemma { l with e := ← g l.e } md
+  | .distinct n es md => do return .distinct n (← es.mapM g) md
+  | .type t md => pure (.type t md)
+where
+  /-- `g` applied to a function's body, axioms, preconditions and measure. -/
+  funcMapExprsM (f : Function) : M Function := do
+    return { f with
+      body := ← f.body.mapM g
+      axioms := ← f.axioms.mapM g
+      preconditions := ← f.preconditions.mapM fun p => do pure { p with expr := ← g p.expr }
+      measure := ← f.measure.mapM g }
+
+/-- The declaration of the `k`-th uninterpreted function of the terms with no exact translation
+    (`absName`), of signature `sig`: one parameter `x<i>` per argument of `sig`, no body and no
+    axiom. -/
+def absFunc (P : String) (k : Nat) (sig : LMonoTy) : Function :=
+  let tys := sig.destructArrow
+  { name := ⟨absName P k, ()⟩,
+    inputs := tys.dropLast.zipIdx.map fun (t, i) => (⟨s!"x{i}", ()⟩, t),
+    output := tys.getLastD sig }
+
+/-- The declarations `ds`, translated, with every placeholder replaced (`absResolve`), and the
+    declarations of the uninterpreted functions they apply (`absFunc`), one per term and
+    signature, numbered in the order of first use. The numbering and the replacement are one
+    traversal, so every site gets a number, and the table it ends with is consistent
+    (`AbsTable.Ok`): the `n`-th function is declared at the term and signature of every site that
+    applies it. Refused if a placeholder is left (one not applied to its term and variables). -/
+def absDecls (P : String) (ds : List Decl) : Except String (List Decl × List Function) := do
+  let (ds', ⟨t, _⟩) := (ds.mapM (declMapExprsM (absResolve P))).run ⟨{}, AbsTable.ok_empty⟩
+  if ds'.any fun d => d.allExprs.any fun e => (LExpr.getOps e).any (·.name == absMark P) then
+    throw "stringsToSmt: a placeholder of a term with no exact translation is left"
+  return (ds', t.keys.toList.zipIdx.map fun (k, n) => absFunc P n k.sig)
 
 /-- The translation of one declaration of the program (`stringsToSmtProgram`'s step): a recursive
     function (`isRecursive`) or a recursive block by `trRecFuncs`, a guarded function preceded by
-    the declaration of its fallback, and any other declaration by `trDecl`. `names` are the names
-    the program declares, the functions its datatypes generate included (`Decl.funcNames`), and
-    the operators it uses, which the fallbacks' names avoid, and `flag` whether its counterexamples
-    are validated (`programUnconstrained`). -/
-def progDecl (names : List String) (u : Unc) (d : Decl) : Except String (List Decl) := do
-  match d with
-  | .func f md =>
-    if f.isRecursive then
-      let (offs, fs') ← trRecFuncs names [f]
-      return offs.map (Decl.func · md) ++ fs'.map (Decl.func · md)
-    else return [← trDecl u d]
-  | .recFuncBlock fs md =>
-    let (offs, fs') ← trRecFuncs names fs
-    return offs.map (Decl.func · md) ++ [.recFuncBlock fs' md]
-  | _ => return [← trDecl u d]
+    the declaration of its fallback, and any other declaration by `trDecl`. `P` is the root of the
+    names the phase generates (`genRoot`). `names` are the names the program declares, the
+    functions its datatypes generate included (`Decl.funcNames`), the operators it uses and its
+    variables, which the fallbacks' names avoid, and `u` decides whether its counterexamples are
+    validated (`programUnconstrained`). A function whose translation still holds a string of
+    another carrier, a term of a function type kept as it is (`abstractAt`), is refused
+    (`trDecls` then declares it with no body): the SMT encoder reads a function's definition
+    through its formals and would not refuse it, so its callers would reach the solver, which
+    does not decide such a term. -/
+def progDecl (P : String) (names : List String) (u : Unc) (d : Decl) :
+    Except String (List Decl) := do
+  let ds ← match d with
+    | .func f md =>
+      if f.isRecursive then
+        let (offs, fs') ← trRecFuncs P names [f]
+        pure (offs.map (Decl.func · md) ++ fs'.map (Decl.func · md))
+      else pure [← trDecl P u d]
+    | .recFuncBlock fs md =>
+      let (offs, fs') ← trRecFuncs P names fs
+      pure (offs.map (Decl.func · md) ++ [.recFuncBlock fs' md])
+    | _ => pure [← trDecl P u d]
+  -- The placeholders still hold their source terms; read each without it (`absStrip`).
+  if ds.any fun d => match Decl.mapExprs (absStrip P) d with
+      | .func f _ => funcHasNonSmtStr f
+      | .recFuncBlock fs _ => fs.any funcHasNonSmtStr
+      | _ => false then
+    throw "stringsToSmt: a function keeps a term of a function type, which no first-order \
+      function reads"
+  return ds
 
 /-- The names a declaration refers to: the operators of its expressions and the type
     constructors of the types it writes. -/
@@ -1548,65 +1972,140 @@ def declRefs (d : Decl) : List String :=
   (d.allExprs.flatMap fun e => (LExpr.getOps e).map (·.name)) ++
     (d.writtenTypes.flatMap Lambda.getTypeConsArities).map (·.1)
 
-/-- The declarations, each translated (`progDecl`), or kept as it is when it has no exact
-    translation or refers to a declaration kept as it is (`declRefs`). A declaration kept as it
-    is keeps its strings of other carriers, so the SMT encoder refuses each obligation that
-    reaches it (an encoding error for that obligation), while every other obligation gets its
-    verdict: what the encoder does on a program the phase does not run on. `taken` are the
-    names the fallbacks avoid. Also returns the names of the declarations kept. -/
-def trDecls (u : Unc) (taken : List String) (ds : List Decl) :
-    List Decl × List String :=
-  let (chunks, _, kept) := ds.foldl (init := (([] : List (List Decl)), taken, ([] : List String)))
-    fun (chunks, taken, kept) d =>
+/-- The functions of a declaration of functions, each declared with no body (`trDecls`): its
+    translation (`progDecl`) with no body or measure, its axioms and preconditions kept, when
+    that translation exists, applies no function of `kept`, and has a first-order signature (no
+    function type in it, `LMonoTy.containsArrow`); `none` otherwise. Its values are then any
+    values its axioms allow, so an obligation that reads it holds wherever it holds for every
+    such function, the source's among them, and its counterexamples are validated
+    (`programUnconstrained`'s `bodiless`). -/
+def bodilessDecl (P : String) (names : List String) (u : Unc) (kept : Std.HashSet String) :
+    Decl → Option (List Decl)
+  | .func f md => go [f] md
+  | .recFuncBlock fs md => go fs md
+  | _ => none
+where
+  /-- The functions `fs`, each declared with no body. -/
+  go (fs : List Function) (md : MetaData Expression) : Option (List Decl) := do
+    let ds := fs.map fun f => Decl.func { f with body := none, isRecursive := false,
+                                                 measure := none } md
+    if ds.any fun d => (declRefs d).any kept.contains then none
+    let ds' := (← ds.mapM fun d => (progDecl P names u d).toOption).flatten
+    if ds'.any fun
+        | .func g _ => (g.output :: g.inputs.map (·.2)).any LMonoTy.containsArrow
+        | _ => true then none
+    return ds'
+
+/-- The declarations, each translated (`progDecl`), or else handled as follows, so that the SMT
+    encoder refuses only the obligations that read what has no translation, while every other
+    obligation gets its verdict.
+
+    * A function with no translation, or one that applies a function kept as it is, is declared
+      with no body when its translated signature is first-order and its axioms translate
+      (`bodilessDecl`): every obligation
+      that reads it, directly or through other functions, has its counterexamples validated
+      (`programUnconstrained`'s `bodiless`). Otherwise it is kept as it is, and each command or
+      clause of a procedure that applies it is kept as it is (`Unc.kept`, `trCmd`).
+    * A procedure has each of its commands and clauses with no translation kept as it is
+      (`trCmd`, `trExprOr`); it is kept as it is when its signature has no translation.
+    * Any other declaration is kept as it is when it has no translation, and so is every
+      declaration other than a function or a procedure that refers to a declaration kept as it is
+      (`declRefs`), and every function or procedure that refers to one that is not a function.
+
+    What is kept as it is keeps its strings of other carriers, so the SMT encoder refuses each
+    obligation holding it (an encoding error for that obligation), as on a program the phase does
+    not run on. The functions are handled first, as their declarations do not depend on the
+    procedures, then the procedures and lemmas, under `mkU bodiless kept` (`programUnconstrained`).
+    `taken` are the names the fallbacks avoid. -/
+def trDecls (P : String) (mkU : Std.HashSet String → Std.HashSet String → Unc)
+    (taken : List String) (ds : List Decl) : List Decl :=
+  let isLate : Decl → Bool := fun | .proc .. | .lemma .. => true | _ => false
+  -- The declarations other than procedures and lemmas read no flag: `trDecl` reads `u` only for
+  -- a procedure or a lemma, which are translated after, under `mkU bodiless kept`.
+  let u0 : Unc := { global := false, reach := fun _ => false }
+  -- The declarations but the procedures and lemmas, in order; `none` stands for one of those.
+  let (chunks, taken, keptF, keptO, bodiless) := ds.foldl
+    (init := (([] : List (Option (List Decl))), taken, (∅ : Std.HashSet String),
+      (∅ : Std.HashSet String), (∅ : Std.HashSet String)))
+    fun (chunks, taken, keptF, keptO, bodiless) d =>
+      if isLate d then (none :: chunks, taken, keptF, keptO, bodiless) else
       let own := (d.names ++ d.funcNames).map (·.name)
-      let refusedRef := (declRefs d).any (kept.contains ·)
-      match (if refusedRef then .error "" else progDecl taken u d : Except String _) with
-      | .ok ds' => (ds' :: chunks, ds'.flatMap (·.names.map (·.name)) ++ taken, kept)
-      | .error _ => ([d] :: chunks, own ++ taken, own ++ kept)
-  (chunks.reverse.flatten, kept)
+      let refs := declRefs d
+      let isFunc := match d with | .func .. | .recFuncBlock .. => true | _ => false
+      let r : Except String _ :=
+        if refs.any keptO.contains || refs.any keptF.contains then .error ""
+        else progDecl P taken u0 d
+      match r with
+      | .ok ds' => (some ds' :: chunks, ds'.flatMap (·.names.map (·.name)) ++ taken, keptF, keptO,
+          bodiless)
+      | .error _ =>
+        if !isFunc then (some [d] :: chunks, own ++ taken, keptF, own.foldl (·.insert ·) keptO,
+          bodiless)
+        else match (if refs.any keptO.contains then none
+            else bodilessDecl P taken u0 keptF d) with
+          | some ds' => (some ds' :: chunks, own ++ taken, keptF, keptO,
+              own.foldl (·.insert ·) bodiless)
+          | none =>
+            (some [d] :: chunks, own ++ taken, own.foldl (·.insert ·) keptF, keptO, bodiless)
+  let u := mkU bodiless keptF
+  let late (d : Decl) : List Decl :=
+    let refs := declRefs d
+    let refused := refs.any keptO.contains ||
+      (match d with | .lemma .. => refs.any keptF.contains | _ => false)
+    match (if refused then .error "" else progDecl P taken u d : Except String _) with
+    | .ok ds' => ds'
+    | .error _ => [d]
+  (ds.zip chunks.reverse).flatMap fun (d, c) => c.getD (late d)
 
 /-- **The phase**: the program unchanged when it has no non-SMT string (`Program.onlySmtStrings`),
-    every declaration translated otherwise (`trDecls`), but for those kept as they are. A
-    program that declares or uses a name the phase reserves is kept as it is. The Boolean is
-    whether it changed. -/
+    every declaration translated otherwise (`trDecls`), but for those kept as they are, with the
+    names it generates under a root away from the program's (`genRoot`), and the terms with no
+    exact translation read through uninterpreted functions it declares (`absDecls`). A program
+    whose translation cannot be completed (`stringsToSmtProgramRefusing` fails) is kept as it
+    is. The Boolean is whether it changed. -/
 def stringsToSmtProgram (p : Program) : Except String (Bool × Program) :=
   match stringsToSmtProgramRefusing p with
   | .ok r => .ok r
   | .error _ => .ok (false, p)
 where
-  /-- The phase, refusing a program that declares or uses a reserved name. -/
+  /-- The phase, refusing a program whose fallbacks and guards cannot be declared
+      (`seqGuardFuncs`) or one of whose placeholders is left (`absDecls`). -/
   stringsToSmtProgramRefusing (p : Program) : Except String (Bool × Program) :=
   if p.onlySmtStrings then .ok (false, p)
   else do
-    let flag := programUnconstrained p
     -- The names the program declares, with the functions its datatypes generate.
     let names := p.decls.flatMap fun d => (d.names ++ d.funcNames).map (·.name)
-    if let some n := names.find? (fun n => n == castU8OffName || n == stringsToSmtFailClosed) then
-      throw s!"stringsToSmt: the program declares {n}, a name the phase reserves"
-    if let some n := names.find? (·.startsWith seqOffPrefix) then
-      throw s!"stringsToSmt: the program declares {n}, a name the phase reserves \
-        (the prefix {seqOffPrefix})"
-    -- The operators the program uses, declared or not, read the way the fallbacks are found
-    -- below: a reserved name among them would mean a fallback in the target.
+    -- The operators the program uses, declared or not.
     let ops := p.decls.flatMap fun d =>
       d.allExprs.flatMap fun e =>
         (LExpr.getOps e).map (·.name)
-    if let some n := ops.find? (fun n => n == castU8OffName || n.startsWith seqOffPrefix) then
-      throw s!"stringsToSmt: the program uses the operator {n}, a name the phase reserves"
+    -- The variables the program names, as monomorphization collects them
+    -- (`MonomorphizeFunctions.varNames`: free and bound variables, procedure and function
+    -- parameters, the variables a body defines or modifies outside nested scopes), and the
+    -- variables defined in nested scopes too.
+    let vars := MonomorphizeFunctions.varNames p ++ p.decls.flatMap fun d =>
+      (Imperative.Block.definedVars (P := Expression) d.statements false).map
+        fun (x : Expression.Ident) => x.name
+    -- The root of the names the phase generates, away from every name of the program: the SMT
+    -- encoder writes functions and variables in one namespace.
+    let P := genRoot (names ++ ops ++ vars)
     -- The fallbacks of the recursive functions avoid the operators the program uses as well as
     -- the names it declares (an undeclared operator is allowed: `opsResolved` is not required),
     -- and the names of the declarations translated so far, the fallbacks of earlier recursive
     -- declarations included.
-    let (decls, _) := trDecls flag (names ++ ops) p.decls
+    let decls := trDecls P (fun o k => programUnconstrained P p o k) (names ++ ops ++ vars) p.decls
+    -- The terms with no exact translation are read through uninterpreted functions, declared
+    -- first.
+    let (decls, absFs) ← absDecls P decls
     -- `StringsToSmt.CastU8Off` is declared, first, when the translation uses it.
     let usesOff := decls.any fun d =>
       d.allExprs.any fun e =>
-        (LExpr.getOps e).any (·.name == castU8OffName)
-    let decls := if usesOff then .func castU8OffFunc #[] :: decls else decls
-    -- The fallbacks of the partial `Sequence` operations at carrier sites are declared, first,
-    -- in the order of their first use.
-    let seqOffs := seqOffFuncs decls
-    return (true, { p with decls := seqOffs.map (Decl.func · #[]) ++ decls })
+        (LExpr.getOps e).any (·.name == castU8OffName P)
+    let decls := if usesOff then .func (castU8OffFunc P) #[] :: decls else decls
+    -- The fallbacks and guards of the partial `Sequence` operations at carrier sites are
+    -- declared, first, in the order of their first use.
+    let seqOffs ← seqGuardFuncs P p decls
+    return (true, { p with decls := (absFs ++ seqOffs).map (Decl.func · #[]) ++ decls })
 
 /-- Whether the factory entry `f` is a copy `monomorphizeFunctions` made of a polymorphic
     function at a type holding a non-SMT string (`$__mono#Sequence.length#cpString`). -/
@@ -1718,8 +2217,11 @@ namespace Core
     which keeps every fact about statement shapes it lists as preserved (a CFG body keeps its
     blocks' labels and transfers, so `noCFGCycles` too); it adds specification clauses only to a
     procedure that has a contract (`trProc`), so it keeps `noProcedureContracts`; it adds no
-    lambda (`noLambdas`); and it adds monomorphic uninterpreted functions
-    (`StringsToSmt.CastU8Off` and the fallbacks), without a body or axioms. It writes a
+    lambda (`noLambdas`); and it adds monomorphic functions: `StringsToSmt.CastU8Off`, the
+    fallbacks and the functions of the terms with no exact translation (`absFunc`),
+    uninterpreted, and the guards, whose bodies read only their parameters, annotated, with no
+    lambda, trigger or type variable (`seqGuardFunc`). Each application of a function of a term
+    with no exact translation is annotated with that function's signature. It writes a
     function's inputs and the annotations of its body and axioms with one translation of types
     (`trTy`), which writes each string type as `string` and keeps every other type constructor
     with as many arguments, so the bodies stay closed and ground and the types well kinded. The
@@ -1729,8 +2231,9 @@ namespace Core
     `ModelValidation.unknownFinal`), and no phase before this one may promote any of them
     (`ModelValidation.demoteOnly`). -/
 @[expose] def stringsToSmtPipelinePhase : PipelinePhase where
-  -- The names it introduces start with `StringsToSmt.`, or are `$__mono` copy names under the
-  -- prefix `monomorphizeFunctions` recorded, so the recorded `$__` prefixes cover them.
+  -- The names it introduces start with the root `genRoot` picks (`StringsToSmt`, padded with
+  -- `_` away from the program's names), or are `$__mono` copy names under the prefix
+  -- `monomorphizeFunctions` recorded, so it introduces no `$__` prefix the recorded ones miss.
   maintainsIdentPrefixes := true
   transform p := do
     match StringsToSmt.stringsToSmtProgram p with

@@ -22,6 +22,10 @@ value itself rather than an `HList.get`.
 - `Denotes.eq_decide`, `Denotes.ite_cond`, `Denotes.all_decide`,
   `Denotes.exist_decide`, `Denotes.bvar_zero`, `Denotes.bvar_succ`
 - `denote_eq_of_Denotes` — turns a derivation into an equation for `denote`
+- The same forms for `Den`, a `Denotes` fact at some typing proof: `Den.op_ann`,
+  `Den.intConst`, `Den.op_app1`, `Den.op_app2`, `Den.op_app3` (an operator applied to terms),
+  `Den.ite_cond`, `Den.eq_decide`, `Den.bvar_zero`, `Den.all_true`; `Den.denote_eq` gives the
+  value of `denote` at every typing proof
 - `denote_substOps` — replacing operators by operators with the same type and the
   same interpretation does not change the denotation
 -/
@@ -248,6 +252,131 @@ theorem denote_true_iff_of_Denotes {Δ : List LMonoTy} {bvarVal : BVarVal tcInte
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e .bool h v) :
     (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e .bool h = true) = (v = true) := by
   rw [denote_eq_of_Denotes hd rfl]; rfl
+
+/-! ### `Den`: a `Denotes` fact at some typing proof -/
+
+section Den
+
+variable {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
+
+/-- A term denotes any value equal to one it denotes. -/
+theorem Den.of_eq {e : LExpr T.mono} {τ : LMonoTy} {x y : TyDenote tcInterp vt τ}
+    (h : Den tcInterp opInterp fvarVal vt bvarVal e τ x) (hxy : x = y) :
+    Den tcInterp opInterp fvarVal vt bvarVal e τ y :=
+  hxy ▸ h
+
+/-- A formula that denotes the Boolean `b` denotes `true` when `b` is `true`: `Den.of_eq` at the
+    sort `.bool`, with the values as `Bool`s, which `Den.of_eq` cannot take before the sort is
+    known. -/
+theorem Den.of_true {e : LExpr T.mono} {b : Bool}
+    (h : Den tcInterp opInterp fvarVal vt bvarVal e .bool b) (hb : b = true) :
+    Den tcInterp opInterp fvarVal vt bvarVal e .bool true :=
+  hb ▸ h
+
+/-- A term that denotes `x` has denotation `x` at every typing proof. -/
+theorem Den.denote_eq {e : LExpr T.mono} {τ : LMonoTy} {x : TyDenote tcInterp vt τ}
+    (dx : Den tcInterp opInterp fvarVal vt bvarVal e τ x) (h : LExpr.HasTypeA Δ e τ) :
+    LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h = x := by
+  obtain ⟨_, dx⟩ := dx
+  exact (Denotes_denote dx).symm
+
+/-- An integer literal denotes its value. -/
+theorem Den.intConst {m : T.Metadata} (k : Int) :
+    Den tcInterp opInterp fvarVal vt bvarVal (.const m (.intConst k)) .int k :=
+  ⟨.const rfl, .const bvarVal⟩
+
+/-- An operator denotes its interpretation at the sort of its annotation. -/
+theorem Den.op_ann {m : T.Metadata} {o : T.Identifier} {ty : LMonoTy} :
+    Den tcInterp opInterp fvarVal vt bvarVal (.op m o (some ty)) ty
+      (opInterp o.name (ty.substTyVars vt)) :=
+  ⟨.op, .op bvarVal⟩
+
+/-- An operator of type `t1 → out` applied to a term denotes the operator's interpretation at
+the term's value. -/
+theorem Den.op_app1 {m m₁ : T.Metadata} {o : T.Identifier} {t1 out : LMonoTy}
+    {x : LExpr T.mono} {v1 : TyDenote tcInterp vt t1}
+    (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1) :
+    Den tcInterp opInterp fvarVal vt bvarVal (.app m (.op m₁ o (some (.arrow t1 out))) x) out
+      (opInterp o.name ((LMonoTy.arrow t1 out).substTyVars vt) v1) := by
+  obtain ⟨h1, d1⟩ := d1
+  exact ⟨.app .op h1, .app bvarVal (h_fn := .op) (.op bvarVal (h := .op)) d1⟩
+
+/-- An operator of type `t1 → t2 → out` applied to two terms denotes the operator's
+interpretation at their values. -/
+theorem Den.op_app2 {m m₁ m₂ : T.Metadata} {o : T.Identifier} {t1 t2 out : LMonoTy}
+    {x y : LExpr T.mono} {v1 : TyDenote tcInterp vt t1} {v2 : TyDenote tcInterp vt t2}
+    (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1)
+    (d2 : Den tcInterp opInterp fvarVal vt bvarVal y t2 v2) :
+    Den tcInterp opInterp fvarVal vt bvarVal
+      (.app m (.app m₁ (.op m₂ o (some (.arrow t1 (.arrow t2 out)))) x) y) out
+      (opInterp o.name ((LMonoTy.arrow t1 (.arrow t2 out)).substTyVars vt) v1 v2) := by
+  obtain ⟨h1, d1⟩ := d1
+  obtain ⟨h2, d2⟩ := d2
+  exact ⟨.app (.app .op h1) h2, .app bvarVal (h_fn := .app .op h1)
+    (.app bvarVal (h_fn := .op) (.op bvarVal (h := .op)) d1) d2⟩
+
+/-- An operator of type `t1 → t2 → t3 → out` applied to three terms denotes the operator's
+interpretation at their values. -/
+theorem Den.op_app3 {m m₁ m₂ m₃ : T.Metadata} {o : T.Identifier} {t1 t2 t3 out : LMonoTy}
+    {x y z : LExpr T.mono}
+    {v1 : TyDenote tcInterp vt t1} {v2 : TyDenote tcInterp vt t2} {v3 : TyDenote tcInterp vt t3}
+    (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1)
+    (d2 : Den tcInterp opInterp fvarVal vt bvarVal y t2 v2)
+    (d3 : Den tcInterp opInterp fvarVal vt bvarVal z t3 v3) :
+    Den tcInterp opInterp fvarVal vt bvarVal
+      (.app m (.app m₁ (.app m₂ (.op m₃ o (some (.arrow t1 (.arrow t2 (.arrow t3 out)))))
+        x) y) z) out
+      (opInterp o.name ((LMonoTy.arrow t1 (.arrow t2 (.arrow t3 out))).substTyVars vt)
+        v1 v2 v3) := by
+  obtain ⟨h1, d1⟩ := d1
+  obtain ⟨h2, d2⟩ := d2
+  obtain ⟨h3, d3⟩ := d3
+  exact ⟨.app (.app (.app .op h1) h2) h3, .app bvarVal (h_fn := .app (.app .op h1) h2)
+    (.app bvarVal (h_fn := .app .op h1)
+      (.app bvarVal (h_fn := .op) (.op bvarVal (h := .op)) d1) d2) d3⟩
+
+/-- A conditional denotes the value of the branch its condition selects. -/
+theorem Den.ite_cond {m : T.Metadata} {c t e : LExpr T.mono} {τ : LMonoTy} {vc : Bool}
+    {v1 v2 : TyDenote tcInterp vt τ}
+    (hc : Den tcInterp opInterp fvarVal vt bvarVal c .bool vc)
+    (ht : Den tcInterp opInterp fvarVal vt bvarVal t τ v1)
+    (he : Den tcInterp opInterp fvarVal vt bvarVal e τ v2) :
+    Den tcInterp opInterp fvarVal vt bvarVal (.ite m c t e) τ (bif vc then v1 else v2) := by
+  obtain ⟨h_c, hc⟩ := hc
+  obtain ⟨h_t, ht⟩ := ht
+  obtain ⟨h_e, he⟩ := he
+  exact ⟨.ite h_c h_t h_e, Denotes.ite_cond hc ht he⟩
+
+/-- An equality denotes whether its two sides denote the same value. -/
+theorem Den.eq_decide {m : T.Metadata} {e1 e2 : LExpr T.mono} {τ : LMonoTy}
+    {v1 v2 : TyDenote tcInterp vt τ}
+    (hd1 : Den tcInterp opInterp fvarVal vt bvarVal e1 τ v1)
+    (hd2 : Den tcInterp opInterp fvarVal vt bvarVal e2 τ v2) :
+    Den tcInterp opInterp fvarVal vt bvarVal (.eq m e1 e2) .bool
+      (@decide (v1 = v2) (Classical.propDecidable _)) := by
+  obtain ⟨h1, hd1⟩ := hd1
+  obtain ⟨h2, hd2⟩ := hd2
+  exact ⟨.eq h1 h2, Denotes.eq_decide hd1 hd2⟩
+
+/-- The innermost bound variable denotes the head of the valuation. -/
+theorem Den.bvar_zero {τ : LMonoTy} {m : T.Metadata} (x : TyDenote tcInterp vt τ) :
+    Den tcInterp opInterp fvarVal vt (.cons x bvarVal) (.bvar m 0) τ x :=
+  ⟨.bvar rfl, Denotes.bvar_zero⟩
+
+/-- A universal quantifier with no trigger whose body denotes `true` at every value denotes
+`true`; `x0` is a value of the quantified type. -/
+theorem Den.all_true {m m' : T.Metadata} {name : String} {qty : LMonoTy} {body : LExpr T.mono}
+    (x0 : TyDenote tcInterp vt qty)
+    (hb : ∀ x : TyDenote tcInterp vt qty,
+      Den tcInterp opInterp fvarVal vt (.cons x bvarVal) body .bool true) :
+    Den tcInterp opInterp fvarVal vt bvarVal
+      (.quant m .all name (some qty) (LExpr.noTrigger m') body) .bool true := by
+  obtain ⟨h0, _⟩ := hb x0
+  exact ⟨.quant (.bvar rfl) h0, .quant_all_true (h_body := h0) bvarVal fun x => by
+    obtain ⟨_, dx⟩ := hb x
+    exact dx⟩
+
+end Den
 
 /-! ### Replacing operators -/
 

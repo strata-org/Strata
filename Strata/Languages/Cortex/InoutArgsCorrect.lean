@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.InoutArgsSimRun
-public import Strata.Languages.Cortex.HeapExplicitProps
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 public import Strata.Languages.Cortex.CopyAssignedInputsCorrect
 public import Strata.Transform.Specification
 import all Strata.Languages.Cortex.InoutArgs
@@ -18,10 +18,10 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.SafeRefsProps
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.CopyAssignedInputsCorrect
-import Strata.Languages.Cortex.HeapExplicitCallsMain
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.HeapProps
 import Strata.Languages.Cortex.TrivialPassesCorrect
 import all Strata.Languages.Cortex.PruneUnreachableCorrect
@@ -32,10 +32,11 @@ import Strata.Languages.Cortex.LangDefProps
 
 /-! # Correctness of `InoutArgs`
 
-`InoutArgs.run` passes each in-out argument of a call that is not the call's target there through
-a fresh temporary with the prefix `$inoutArg`: the temporary takes the argument before the call,
-the call passes it in place, and the target takes the temporary after the call. The temporaries
-are declared at the body's entry. The pass runs right after `LowerCTE` on every route.
+`InoutArgs.run` writes each in-out argument of a call that is not the call's target there to the
+target right before the call, which passes the target in place. Before those writes it reads each
+other argument that reads such a target into a temporary declared at the body's entry, which the
+call passes instead. It refuses a call where such a target repeats, or where such an argument has
+a class type. The pass runs right after `LowerCTE` on every route.
 
 `inoutArgs_overapproximates` is that every run of the input from an entry has a run of the
 output from the entry with the lowered body (`lowerFrame`), from the same initial environment,
@@ -52,6 +53,7 @@ no event inserted), to a final store that agrees with the input's on every name 
 ## Key theorems
 
 - `inoutArgs_overapproximates`.
+- `run_handlersNil_throwsNil`: the pass checks the premises `handlersNil` and `throwsNil`.
 -/
 
 namespace Cortex.InoutArgs
@@ -62,7 +64,7 @@ public section
 
 /-! ## The premises -/
 
-/-- No name of `Γ` has the prefix of the temporaries: no parameter, no variable a body uses or
+/-- No name of `Γ` has the prefix `tempPfx`: no parameter, no variable a body uses or
 declares, no handler binder, no free variable of a precondition, a postcondition, a constraint or
 a witness of a constrained type, and no global. -/
 def tempNamesFree (Γ : UnorderedProgram) : Bool :=
@@ -89,6 +91,22 @@ def globalsNil (Γ : UnorderedProgram) : Bool := Γ.globals.isEmpty
 def handlersNil (Γ : UnorderedProgram) : Bool :=
   Γ.procedures.all fun p => p.body.all (·.handlers.isEmpty)
 
+/-- No procedure of `Γ` has `throws`. -/
+def throwsNil (Γ : UnorderedProgram) : Bool :=
+  Γ.procedures.all fun p => p.throws.isNone
+
+/-- The pass runs only on a program with no handlers (`handlersNil`) and no `throws`
+(`throwsNil`): it refuses every other program. -/
+theorem run_handlersNil_throwsNil {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
+    handlersNil Γ = true ∧ throwsNil Γ = true := by
+  unfold run at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i h1 h2
+  exact ⟨by simpa [handlersNil] using h1, by simpa [throwsNil] using h2⟩
+
 /-- No parameter and no `init` of a procedure of `Γ` has a constrained type. -/
 def paramsUnconstrained (Γ : UnorderedProgram) : Bool :=
   Γ.procedures.all fun p =>
@@ -102,10 +120,13 @@ def paramsUnconstrained (Γ : UnorderedProgram) : Bool :=
 position, right after `LowerCTE`:
 - `typed`: the typed-run invariant's check (`ProgTyped`), as the type checker leaves the program;
 - `inout`: an in-out input and its output have one erased type (`inoutTypesAgree`);
-- `names`: no name has the prefix of the temporaries, which no front end produces
-  (`tempNamesFree`);
+- `names`: no name has the prefix `$inoutArg`, which no front end produces (`tempNamesFree`);
 - `globals`: no globals, after `LowerGlobals` (`globalsNil`);
-- `handlers`: no handlers, after `LowerExceptions` (`handlersNil`);
+- `handlers`: no handlers, after `LowerExceptions` (`handlersNil`), which the pass checks
+  (`run_handlersNil_throwsNil`);
+- `throws`: no procedure has `throws`, after `LowerExceptions` (`throwsNil`), so that no callee
+  raises and leaves the value the pass writes to a target before a call, which the pass checks
+  (`run_handlersNil_throwsNil`);
 - `unconstrained`: no parameter and no `init` of a constrained type, after `LowerCTE`, so that no
   constraint check is put around a call or a write (`paramsUnconstrained`);
 - `unwrap`: the unwrap of a nullable reference has no in-out position, which the early checks
@@ -116,19 +137,17 @@ structure InoutPre (Γ : UnorderedProgram) : Prop where
   names : tempNamesFree Γ = true
   globals : globalsNil Γ = true
   handlers : handlersNil Γ = true
+  throws : throwsNil Γ = true
   unconstrained : paramsUnconstrained Γ = true
   unwrap : unwrapNoInout Γ = true
 
-/-- An entry with the body of its frame lowered as the pass lowers it, with the names of its
-parameters, those its body assigns, and the globals as the names the temporaries avoid. -/
+/-- An entry with the body of its frame lowered as the pass lowers it. -/
 @[expose] def lowerFrame (Γ : UnorderedProgram) (st : Entry) : Option Entry :=
-  some { st with frame := { st.frame with body := (lowerBody Γ (Γ.globals.map (·.1.name) ++
-    (st.frame.inputs ++ st.frame.outputs).map (·.name) ++ st.frame.body.assignedNames)
-      st.frame.body) } }
+  some { st with frame := { st.frame with body := lowerBody Γ st.frame.body } }
 
 /-- The entries of `inoutArgs_overapproximates`: the frame of the procedure of `Γ` it names,
-whose body has a block at its entry label, with postconditions that read no temporary and not
-`$callThrown`. -/
+whose body has a block at its entry label, with postconditions that read no name with the prefix
+`tempPfx` and not `$callThrown`. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body ∧
     p.inputs.map Prod.fst = st.frame.inputs ∧ p.outputs.map Prod.fst = st.frame.outputs) ∧
@@ -138,15 +157,15 @@ whose body has a block at its entry label, with postconditions that read no temp
 
 /-- The initial environments are equal, the store holds only safe references in the heap it
 starts from, except for `$entryHeap` itself (`CopyAssignedInputs.copyRin`), that heap is closed,
-and every ground type has a value safe in every heap (`SafeValues`), which the declarations of
-the temporaries take. -/
+and every ground type has a value safe in every heap (`SafeValues`). -/
 @[expose] def InoutRin (Γ : UnorderedProgram) (ρ ρ' : Imperative.Env Core.Expression) : Prop :=
   CopyAssignedInputs.copyRin ρ ρ' ∧
     HeapClosed (Program.unordered Γ).ctx ρ.factory (entryHeap ρ.factory ρ.store) ∧
     SafeValues ρ.factory
 
-/-- The facts the simulation reads hold for an input of the premises. -/
-theorem InoutPre.simCtx {Γ : UnorderedProgram} (h : InoutPre Γ) :
+/-- The facts the simulation reads hold for an input of the premises none of whose calls the pass
+refuses. -/
+theorem InoutPre.simCtx {Γ : UnorderedProgram} (h : InoutPre Γ) (hcalls : CallsOk Γ) :
     SimCtx Γ where
   glob := List.isEmpty_iff.1 h.globals
   typed := h.typed
@@ -179,6 +198,8 @@ theorem InoutPre.simCtx {Γ : UnorderedProgram} (h : InoutPre Γ) :
     have hn : p.name = nullableValueName := by
       simpa using List.find?_some hp
     simpa [hn] using h1
+  throws p hp := by simpa using List.all_eq_true.1 h.throws p hp
+  calls := hcalls
 
 /-! ## The variables of a lowered body -/
 
@@ -186,51 +207,80 @@ section Vars
 
 variable {Γ : UnorderedProgram}
 
-/-- The variables of `c'` are those of `c` or temporaries named in `T`: its expressions' free
-variables, the variables it updates, and those it declares, which are `c`'s. -/
+/-- The variables of `c'` are those of `c` or temporaries named in `T`: the free variables of its
+expressions and the variables it updates, and those it declares, which are `c`'s. -/
 private def VarsIn (c' c : IRCmd) (T : List String) : Prop :=
-  (∀ e ∈ c'.exprs, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e,
-    (∃ e₀ ∈ c.exprs, x ∈ HasFvars.getFvars (P := Core.Expression) e₀) ∨ x.name ∈ T) ∧
-  (∀ x ∈ c'.updated, x ∈ c.updated ∨ x.name ∈ T) ∧ ∀ x ∈ c'.declared, x ∈ c.declared
+  (∀ x ∈ c'.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c'.updated,
+    x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c.updated ∨ x.name ∈ T) ∧
+  ∀ x ∈ c'.declared, x ∈ c.declared
 
-/-- An argument of a group's call is an argument of the call or a temporary of the group. -/
+/-- An argument with temporaries is an argument or a temporary. -/
+private theorem mem_snapArgs {args : List Expr} {sts : List St} {e : Expr}
+    (he : e ∈ snapArgs args sts) : e ∈ args ∨ ∃ st ∈ sts, e = mkFvar st.2 := by
+  obtain ⟨n, hn⟩ := List.mem_iff_getElem?.1 he
+  rcases snapArgs_getElem? args sts n with ⟨st, hst, -, hge⟩ | ⟨-, hge⟩ <;> rw [hge] at hn
+  · obtain ⟨-, -, rfl⟩ := Option.map_eq_some_iff.1 hn; exact .inr ⟨st, hst, rfl⟩
+  · exact .inl (List.mem_of_getElem? hn)
+
+/-- An argument of a lowered call is one of the arguments `args` or the target of a position. -/
 private theorem mem_groupArgs {args : List Expr} {pts : List Pt} {e : Expr}
-    (he : e ∈ groupArgs args pts) : e ∈ args ∨ ∃ pt ∈ pts, e = mkFvar pt.2 := by
+    (he : e ∈ groupArgs args pts) : e ∈ args ∨ ∃ pt ∈ pts, e = mkFvar pt.2.2.2.1.name := by
   obtain ⟨n, hn⟩ := List.mem_iff_getElem?.1 he
   rcases groupArgs_getElem? args pts n with ⟨pt, hpt, -, hge⟩ | ⟨-, hge⟩ <;> rw [hge] at hn
   · obtain ⟨-, -, rfl⟩ := Option.map_eq_some_iff.1 hn; exact .inr ⟨pt, hpt, rfl⟩
   · exact .inl (List.mem_of_getElem? hn)
 
-/-- A command of the group of a call has the call's variables or the group's temporaries. -/
+/-- A command of the lowering of a call has the call's variables or its temporaries. -/
 private theorem group_vars {p : Procedure} {lhs : List Core.Expression.Ident} {q : ProcName}
-    {args : List Expr} {md : MD} {temps : List String} {c' : IRCmd}
-    (h : c' ∈ groupCmds ((tempPositions p lhs args).zip temps) lhs q args md) :
-    VarsIn c' (.call lhs q args md) temps := by
-  have hpt : ∀ pt ∈ (tempPositions p lhs args).zip temps, pt.1.2.2.1 ∈ args ∧
-      pt.1.2.2.2.1 ∈ lhs ∧ pt.2 ∈ temps := fun pt hpt => by
-    obtain ⟨-, ha, hx, -⟩ := mem_tempPositions (List.of_mem_zip hpt).1
-    exact ⟨List.mem_of_getElem? ha, List.mem_of_getElem? hx, (List.of_mem_zip hpt).2⟩
-  have hfv : ∀ (t : String) (x : Core.Expression.Ident),
-      x ∈ HasFvars.getFvars (P := Core.Expression) (mkFvar t) → x.name = t := fun t x hx => by
-    rw [getFvars_mkFvar, List.mem_singleton] at hx; rw [hx]; rfl
-  simp only [groupCmds, groupPre, groupPost, copyBack, List.mem_append, List.mem_map,
-    List.mem_singleton] at h
-  rcases h with (⟨pt, hm, rfl⟩ | rfl) | ⟨pt, hm, rfl⟩
-  · obtain ⟨ha, -, ht⟩ := hpt pt hm
-    refine ⟨fun e he x hx => .inl ⟨e, ?_, hx⟩, fun x hx => .inr ?_, nofun⟩
-    · simp only [IRCmd.exprs, List.mem_singleton] at he; subst he; exact ha
-    · simp only [IRCmd.updated, List.mem_singleton] at hx; subst hx; exact ht
-  · refine ⟨fun e he x hx => ?_, fun x hx => ?_, nofun⟩
-    · rcases mem_groupArgs he with he | ⟨pt, hm, rfl⟩
-      · exact .inl ⟨e, he, hx⟩
-      · exact .inr (hfv _ x hx ▸ (hpt pt hm).2.2)
-    · rcases mem_groupLhs hx with hx | ⟨pt, hm, rfl⟩
-      · exact .inl hx
-      · exact .inr (hpt pt hm).2.2
-  · obtain ⟨-, hx, ht⟩ := hpt pt hm
-    refine ⟨fun e he x hx' => .inr ?_, fun x hx' => .inl ?_, nofun⟩
-    · simp only [IRCmd.exprs, List.mem_singleton] at he; subst he; exact hfv _ x hx' ▸ ht
-    · simp only [IRCmd.updated, List.mem_singleton] at hx'; subst hx'; exact hx
+    {args : List Expr} {md : MD} {sts : List St} {c' : IRCmd}
+    (hs : ∀ st ∈ sts, st.1.2.1 ∈ args)
+    (h : c' ∈ groupCmds sts (copyPositions p lhs args) lhs q args md) :
+    VarsIn c' (.call lhs q args md) (sts.map (·.2)) := by
+  have hpt : ∀ pt ∈ copyPositions p lhs args, pt.2.2.1 ∈ args ∧ pt.2.2.2.1 ∈ lhs := by
+    rintro ⟨i, j, a, x, ty⟩ hpt
+    obtain ⟨-, ha, hx, -⟩ := mem_copyPositions hpt
+    exact ⟨List.mem_of_getElem? ha, List.mem_of_getElem? hx⟩
+  have hT : ∀ st ∈ sts, st.2 ∈ sts.map (·.2) := fun st h => List.mem_map_of_mem h
+  -- a variable of an argument with temporaries
+  have hA : ∀ e ∈ snapArgs args sts, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e,
+      x ∈ args.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ lhs ∨
+        x.name ∈ sts.map (·.2) := fun e he x hx => by
+    rcases mem_snapArgs he with he | ⟨st, hst, rfl⟩
+    · exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨e, he, hx⟩))
+    · rw [getFvars_mkFvar, List.mem_singleton] at hx
+      exact .inr (hx ▸ hT st hst)
+  simp only [groupCmds, snapPre, groupPre, copyArgs, List.map_map, Function.comp_apply,
+    List.mem_append, List.mem_map, List.mem_singleton] at h
+  refine ⟨fun x hx => ?_, fun x hx => ?_⟩
+  · rcases h with (⟨st, hst, rfl⟩ | ⟨pt, hm, rfl⟩) | rfl
+    · simp only [IRCmd.exprs, IRCmd.updated, List.flatMap_cons,
+        List.flatMap_nil, List.append_nil, List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | rfl
+      · exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, hs st hst, hx⟩))
+      · exact .inr (hT st hst)
+    · simp only [IRCmd.exprs, IRCmd.updated, List.flatMap_cons,
+        List.flatMap_nil, List.append_nil, List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | rfl
+      · cases hg : (snapArgs args sts)[pt.1]? with
+        | none =>
+          rw [hg, Option.getD_none] at hx
+          exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, (hpt pt hm).1, hx⟩))
+        | some e => rw [hg, Option.getD_some] at hx; exact hA e (List.mem_of_getElem? hg) x hx
+      · exact .inl (List.mem_append_right _ (hpt pt hm).2)
+    · simp only [IRCmd.exprs, IRCmd.updated, List.mem_append, List.mem_flatMap] at hx
+      rcases hx with ⟨e, he, hx⟩ | hx
+      · rcases mem_groupArgs he with he | ⟨pt, hm, rfl⟩
+        · exact hA e he x hx
+        · rw [getFvars_mkFvar, List.mem_singleton] at hx
+          subst hx
+          exact .inl (List.mem_append_right _
+            ((HeapExplicit.ident_ext rfl : ident pt.2.2.2.1.name = pt.2.2.2.1) ▸ (hpt pt hm).2))
+      · exact .inl (List.mem_append_right _ hx)
+  · rcases h with (⟨st, hst, rfl⟩ | ⟨pt, hm, rfl⟩) | rfl <;> simp [IRCmd.declared] at hx
+
+/-- The declarations of the temporaries name the temporaries. -/
+private theorem snapDecls_map (sts : List St) : (snapDecls sts).map declName = sts.map (·.2) := by
+  simp only [snapDecls, List.map_map]; rfl
 
 /-- A lowered command has the variables of a command it lowers or temporaries it declares. -/
 private theorem lowerCmds_vars :
@@ -243,18 +293,19 @@ private theorem lowerCmds_vars :
         (lowerCmds Γ (lowerCmd Γ u c).2.2 cs).2.1, (lowerCmds Γ (lowerCmd Γ u c).2.2 cs).2.2) := rfl
     rw [hl] at h ⊢
     have hmono : ∀ {c₁ c₀ : IRCmd} {T T' : List String}, (∀ n ∈ T, n ∈ T') → VarsIn c₁ c₀ T →
-        VarsIn c₁ c₀ T' := fun hT ⟨h1, h2, h3⟩ =>
-      ⟨fun e he x hx => (h1 e he x hx).imp_right (hT _), fun x hx => (h2 x hx).imp_right (hT _), h3⟩
+        VarsIn c₁ c₀ T' := fun hT ⟨h1, h2⟩ => ⟨fun x hx => (h1 x hx).imp_right (hT _), h2⟩
     rcases List.mem_append.1 h with h | h
     · rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c) with he |
-        ⟨lhs, q, args, md, p, rfl, -, -, he⟩
+        ⟨lhs, q, args, md, p, rfl, -, he⟩
       · rw [he] at h
         obtain rfl := List.mem_singleton.1 h
-        exact ⟨c', .head _, fun e he x hx => .inl ⟨e, he, hx⟩, fun x hx => .inl hx, fun x hx => hx⟩
+        exact ⟨c', .head _, fun x hx => .inl hx, fun x hx => hx⟩
       · rw [he] at h
-        refine ⟨_, .head _, hmono (fun n hn => ?_) (group_vars h)⟩
+        have hs : ∀ st ∈ callTemps p u lhs args, st.1.2.1 ∈ args := fun st hst =>
+          List.mem_of_getElem? (mem_snapPositions (List.of_mem_zip hst).1).1
+        refine ⟨_, .head _, hmono (fun n hn => ?_) (group_vars hs h)⟩
         rw [List.map_append, he]
-        exact List.mem_append_left _ (by rw [groupDecls_names]; exact hn)
+        exact List.mem_append_left _ (by rw [snapDecls_map]; exact hn)
     · obtain ⟨c₀, hc₀, hv⟩ := lowerCmds_vars _ cs c' h
       exact ⟨c₀, .tail _ hc₀, hmono (fun n hn => by
         rw [List.map_append]; exact List.mem_append_right _ hn) hv⟩
@@ -267,11 +318,11 @@ private theorem mem_of_lookup' {β : Type _} {l : List (Label × β)} {t : Label
 
 /-- The blocks of a lowered body hold the commands of the lowered blocks, and the declarations of
 the temporaries when the body has a block at its entry. -/
-private theorem sub_lowerBody {u : List String} {b : Body} :
-    (∀ lb' ∈ (lowerBlocks Γ u b.cfg.blocks).2, ∃ lb'' ∈ (lowerBody Γ u b).cfg.blocks,
+private theorem sub_lowerBody {b : Body} :
+    (∀ lb' ∈ (lowerBlocks Γ [] b.cfg.blocks).2, ∃ lb'' ∈ (lowerBody Γ b).cfg.blocks,
       ∀ c ∈ lb'.2.cmds, c ∈ lb''.2.cmds) ∧
     ((b.cfg.blocks.lookup b.cfg.entry).isSome = true →
-      ∀ c ∈ (lowerBlocks Γ u b.cfg.blocks).1, ∃ lb'' ∈ (lowerBody Γ u b).cfg.blocks,
+      ∀ c ∈ (lowerBlocks Γ [] b.cfg.blocks).1, ∃ lb'' ∈ (lowerBody Γ b).cfg.blocks,
         c ∈ lb''.2.cmds) := by
   rw [lowerBody_eq]
   split
@@ -289,9 +340,9 @@ private theorem sub_lowerBody {u : List String} {b : Body} :
         · exact List.mem_append_right _ hc
         · exact hc
       · obtain ⟨blk, hl⟩ := Option.isSome_iff_exists.1 hent
-        obtain ⟨u₀, hl', -⟩ := lowerBlocks_lookup Γ u b.cfg.blocks _ blk hl
+        obtain ⟨u₀, hl', -⟩ := lowerBlocks_lookup Γ [] b.cfg.blocks _ blk hl
         refine ⟨_, List.mem_map_of_mem (mem_of_lookup' hl'), ?_⟩
-        have hent' : (b.cfg.entry == (loweredBlocks Γ u b).cfg.entry) = true := by
+        have hent' : (b.cfg.entry == (loweredBlocks Γ b).cfg.entry) = true := by
           simp [loweredBlocks]
         simp only [hent', ↓reduceIte]
         exact List.mem_append_left _ hc
@@ -311,63 +362,48 @@ private theorem lowerBlocks_mem :
     · obtain ⟨u₀, hm⟩ := lowerBlocks_mem _ bs lb h
       exact ⟨u₀, .tail _ hm⟩
 
-/-- A command that is no call is kept by the lowering. -/
-private theorem mem_lowerCmds_of {c : IRCmd} (hc : ∀ lhs q args md, c ≠ .call lhs q args md) :
-    ∀ (u : List String) (cs : List IRCmd), c ∈ cs → c ∈ (lowerCmds Γ u cs).2.1
-  | _, [], h => nomatch h
-  | u, c₀ :: cs, h => by
-    have hl : (lowerCmds Γ u (c₀ :: cs)).2.1 = (lowerCmd Γ u c₀).2.1 ++
-        (lowerCmds Γ (lowerCmd Γ u c₀).2.2 cs).2.1 := rfl
-    rw [hl]
-    rcases List.mem_cons.1 h with rfl | h
-    · rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c) with he | ⟨lhs, q, args, md, -, rfl, -⟩
-      · rw [he]; exact List.mem_append_left _ (.head _)
-      · exact absurd rfl (hc lhs q args md)
-    · exact List.mem_append_right _ (mem_lowerCmds_of hc _ cs h)
-
 /-- **The variables of a lowered body.** A variable the lowered body uses or declares is one the
 body uses or declares, or a temporary it declares; the lowered body declares the body's
 variables, and, when the body has a block at its entry, the temporaries. -/
-private theorem lowerBody_vars {u : List String} {b : Body}
+private theorem lowerBody_vars {b : Body}
     (hent : (b.cfg.blocks.lookup b.cfg.entry).isSome = true) :
-    (∀ x ∈ (lowerBody Γ u b).used, x ∈ b.used ∨
-      x.name ∈ (lowerBlocks Γ u b.cfg.blocks).1.map declName) ∧
-    (∀ x ∈ (lowerBody Γ u b).declared, x ∈ b.declared ∨
-      x.name ∈ (lowerBlocks Γ u b.cfg.blocks).1.map declName) ∧
-    (∀ x ∈ b.declared, x ∈ (lowerBody Γ u b).declared) ∧
-    ∀ n ∈ (lowerBlocks Γ u b.cfg.blocks).1.map declName, ident n ∈ (lowerBody Γ u b).declared := by
-  obtain ⟨-, -, hdD⟩ := lowerBlocks_names Γ u b.cfg.blocks
-  have hDinit : ∀ c ∈ (lowerBlocks Γ u b.cfg.blocks).1, ∃ t ty,
+    (∀ x ∈ (lowerBody Γ b).used, x ∈ b.used ∨
+      x.name ∈ (lowerBlocks Γ [] b.cfg.blocks).1.map declName) ∧
+    (∀ x ∈ (lowerBody Γ b).declared, x ∈ b.declared ∨
+      x.name ∈ (lowerBlocks Γ [] b.cfg.blocks).1.map declName) ∧
+    (∀ x ∈ b.declared, x ∈ (lowerBody Γ b).declared) ∧
+    ∀ n ∈ (lowerBlocks Γ [] b.cfg.blocks).1.map declName, ident n ∈ (lowerBody Γ b).declared := by
+  obtain ⟨-, -, hdD⟩ := lowerBlocks_names Γ [] b.cfg.blocks
+  have hDinit : ∀ c ∈ (lowerBlocks Γ [] b.cfg.blocks).1, ∃ t ty,
       c = .cmd (.init (ident t) ty .nondet .empty) := fun c hc => by
     obtain ⟨_, _, h⟩ := hdD c hc
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ty, t, _, _, he⟩ := tempDecl_ty h
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, ty, t, _, _, he⟩ := tempDecl_ty h
     exact ⟨t, ty, he⟩
   -- the variables of a block of the lowered blocks
-  have hB : ∀ lb' ∈ (lowerBlocks Γ u b.cfg.blocks).2, ∃ lb ∈ b.cfg.blocks,
+  have hB : ∀ lb' ∈ (lowerBlocks Γ [] b.cfg.blocks).2, ∃ lb ∈ b.cfg.blocks,
       lb'.2.transfer = lb.2.transfer ∧ ∀ c' ∈ lb'.2.cmds, ∃ c ∈ lb.2.cmds,
-        VarsIn c' c ((lowerBlocks Γ u b.cfg.blocks).1.map declName) := by
+        VarsIn c' c ((lowerBlocks Γ [] b.cfg.blocks).1.map declName) := by
     intro lb' hlb'
-    obtain ⟨lb, hlb, u₀, rfl, hd⟩ := mem_lowerBlocks Γ u b.cfg.blocks lb' hlb'
+    obtain ⟨lb, hlb, u₀, rfl, hd⟩ := mem_lowerBlocks Γ [] b.cfg.blocks lb' hlb'
     refine ⟨lb, hlb, rfl, fun c' hc' => ?_⟩
-    obtain ⟨c, hc, h1, h2, h3⟩ := lowerCmds_vars u₀ lb.2.cmds c' hc'
+    obtain ⟨c, hc, h1, h3⟩ := lowerCmds_vars u₀ lb.2.cmds c' hc'
     have hT : ∀ n ∈ (lowerCmds Γ u₀ lb.2.cmds).1.map declName,
-        n ∈ (lowerBlocks Γ u b.cfg.blocks).1.map declName := fun n hn => by
+        n ∈ (lowerBlocks Γ [] b.cfg.blocks).1.map declName := fun n hn => by
       obtain ⟨d, hd', rfl⟩ := List.mem_map.1 hn
       exact List.mem_map_of_mem (hd d hd')
-    exact ⟨c, hc, fun e he x hx => (h1 e he x hx).imp_right (hT _),
-      fun x hx => (h2 x hx).imp_right (hT _), h3⟩
+    exact ⟨c, hc, fun x hx => (h1 x hx).imp_right (hT _), h3⟩
   -- a declaration of a temporary has no expression and updates nothing
-  have hDv : ∀ c ∈ (lowerBlocks Γ u b.cfg.blocks).1, c.exprs = [] ∧ c.updated = [] ∧
-      ∀ x ∈ c.declared, x.name ∈ (lowerBlocks Γ u b.cfg.blocks).1.map declName := fun c hc => by
+  have hDv : ∀ c ∈ (lowerBlocks Γ [] b.cfg.blocks).1, c.exprs = [] ∧ c.updated = [] ∧
+      ∀ x ∈ c.declared, x.name ∈ (lowerBlocks Γ [] b.cfg.blocks).1.map declName := fun c hc => by
     obtain ⟨t, ty, rfl⟩ := hDinit c hc
     refine ⟨rfl, rfl, fun x hx => ?_⟩
     simp only [IRCmd.declared, List.mem_singleton] at hx
     subst hx
     exact List.mem_map_of_mem (f := declName) hc
   -- the variables of a block of the lowered body
-  have hL : ∀ lb' ∈ (lowerBody Γ u b).cfg.blocks, ∀ c' ∈ lb'.2.cmds,
-      c' ∈ (lowerBlocks Γ u b.cfg.blocks).1 ∨ ∃ lb ∈ b.cfg.blocks, ∃ c ∈ lb.2.cmds,
-        VarsIn c' c ((lowerBlocks Γ u b.cfg.blocks).1.map declName) := by
+  have hL : ∀ lb' ∈ (lowerBody Γ b).cfg.blocks, ∀ c' ∈ lb'.2.cmds,
+      c' ∈ (lowerBlocks Γ [] b.cfg.blocks).1 ∨ ∃ lb ∈ b.cfg.blocks, ∃ c ∈ lb.2.cmds,
+        VarsIn c' c ((lowerBlocks Γ [] b.cfg.blocks).1.map declName) := by
     intro lb' hlb' c' hc'
     rcases mem_lowerBody hlb' with h | h | ⟨blk, hblk, h⟩
     · obtain ⟨lb, hlb, -, hv⟩ := hB lb' h
@@ -378,7 +414,7 @@ private theorem lowerBody_vars {u : List String} {b : Body}
       · exact .inl hc'
       · obtain ⟨lb, hlb, -, hv⟩ := hB _ hblk
         exact .inr ⟨lb, hlb, hv c' hc'⟩
-  have hT : ∀ lb' ∈ (lowerBody Γ u b).cfg.blocks, lb'.2.transfer = .jump b.cfg.entry ∨
+  have hT : ∀ lb' ∈ (lowerBody Γ b).cfg.blocks, lb'.2.transfer = .jump b.cfg.entry ∨
       ∃ lb ∈ b.cfg.blocks, lb'.2.transfer = lb.2.transfer := by
     intro lb' hlb'
     rcases mem_lowerBody hlb' with h | h | ⟨blk, hblk, h⟩
@@ -387,41 +423,37 @@ private theorem lowerBody_vars {u : List String} {b : Body}
     · rw [h]
       obtain ⟨lb, hlb, ht, -⟩ := hB _ hblk
       exact .inr ⟨lb, hlb, ht⟩
-  obtain ⟨hsub, hsubD⟩ := sub_lowerBody (Γ := Γ) (u := u) (b := b)
+  obtain ⟨hsub, hsubD⟩ := sub_lowerBody (Γ := Γ) (b := b)
   refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun n hn => ?_⟩
   · simp only [Body.used, List.mem_flatMap, List.mem_append] at hx
     obtain ⟨lb', hlb', hx⟩ := hx
     rcases hx with ⟨c', hc', hx⟩ | hx
-    · rcases hL lb' hlb' c' hc' with hD | ⟨lb, hlb, c, hc, h1, h2, -⟩
+    · have hx' : x ∈ c'.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c'.updated := by
+        simpa only [List.mem_append, List.mem_flatMap] using hx
+      rcases hL lb' hlb' c' hc' with hD | ⟨lb, hlb, c, hc, h1, -⟩
       · obtain ⟨he, hu, -⟩ := hDv c' hD
-        rw [he, hu] at hx
-        simp at hx
-      · rcases hx with ⟨e, he, hx⟩ | hx
-        · rcases h1 e he x hx with ⟨e₀, he₀, hx₀⟩ | h
-          · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
-              (List.mem_flatMap.2 ⟨c, hc, List.mem_append_left _
-                  (List.mem_flatMap.2 ⟨e₀, he₀, hx₀⟩)⟩)⟩)
-          · exact .inr h
-        · rcases h2 x hx with h | h
-          · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
-              (List.mem_flatMap.2 ⟨c, hc, List.mem_append_right _ h⟩)⟩)
-          · exact .inr h
+        rw [he, hu] at hx'
+        simp at hx'
+      · rcases h1 x hx' with h | h
+        · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
+            (List.mem_flatMap.2 ⟨c, hc, h⟩)⟩)
+        · exact .inr h
     · rcases hT lb' hlb' with ht | ⟨lb, hlb, ht⟩
       · rw [ht] at hx
         simp [TransferCmd.jump, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
       · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [← ht]; exact hx)⟩)
   · simp only [Body.declared, List.mem_flatMap] at hx
     obtain ⟨lb', hlb', c', hc', hx⟩ := hx
-    rcases hL lb' hlb' c' hc' with hD | ⟨lb, hlb, c, hc, -, -, h3⟩
+    rcases hL lb' hlb' c' hc' with hD | ⟨lb, hlb, c, hc, -, h3⟩
     · exact .inr ((hDv c' hD).2.2 x hx)
     · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_flatMap.2 ⟨c, hc, h3 x hx⟩⟩)
   · simp only [Body.declared, List.mem_flatMap] at hx ⊢
     obtain ⟨lb, hlb, c, hc, hx⟩ := hx
     have hnc : ∀ lhs q args md, c ≠ .call lhs q args md := fun _ _ _ _ he => by
       subst he; simp [IRCmd.declared] at hx
-    obtain ⟨u₀, hm⟩ := lowerBlocks_mem u b.cfg.blocks lb hlb
+    obtain ⟨u₀, hm⟩ := lowerBlocks_mem [] b.cfg.blocks lb hlb
     obtain ⟨lb'', hlb'', hsub'⟩ := hsub _ hm
-    exact ⟨lb'', hlb'', c, hsub' c (mem_lowerCmds_of hnc u₀ _ hc), hx⟩
+    exact ⟨lb'', hlb'', c, hsub' c (mem_lowerCmds_of Γ (u := u₀) hc hnc), hx⟩
   · obtain ⟨c, hc, rfl⟩ := List.mem_map.1 hn
     obtain ⟨lb'', hlb'', hc''⟩ := hsubD hent c hc
     obtain ⟨t, ty, rfl⟩ := hDinit c hc
@@ -438,7 +470,7 @@ private theorem checkHandlers_nil {Γ₀ : UnorderedProgram} {b : Body} (h : b.h
   simp [Body.checkHandlers, h]
   rfl
 
-/-- A name with the prefix of the temporaries has its list prefix. -/
+/-- A name with the prefix `tempPfx` has its list prefix. -/
 private theorem tempPfx_toList {s : String} (h : tempPfx.isPrefixOf s = true) :
     tempPfx.toList.isPrefixOf s.toList := by
   unfold String.isPrefixOf at h
@@ -448,7 +480,7 @@ private theorem tempPfx_toList {s : String} (h : tempPfx.isPrefixOf s = true) :
 /-- **`InoutArgs` over-approximates its input.** For a program of the premises (`InoutPre`):
 from the same initial environment, which holds only safe references in a closed heap and under
 whose factory every ground type has a value safe in every heap (`InoutRin`) (the input's gate is
-`params` extended with the prefix of the temporaries), every run of the input from an entry
+`params` extended with the prefix `tempPfx`), every run of the input from an entry
 (`FramePre`) has a run of the output from the lowered entry (`lowerFrame`), event by event up to
 the stores of the conditions (`HeapExplicit.heapTraceRel`), and a run that ends has one that ends
 in a store that agrees with the input's wherever the input's is defined (`EnvStoreAgree`); the
@@ -458,16 +490,13 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
     OverapproximatesTracesUptoWhen HeapExplicit.heapTraceRel (InoutRin Γ) EnvStoreAgree
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex (.unordered Γ'))
       (lowerFrame Γ) (FramePre Γ) (params.extend [tempPfx]) params := by
-  obtain rfl := run_eq hrun
-  have hc := hpre.simCtx
+  obtain ⟨rfl, hcalls⟩ := run_eq hrun
+  have hc := hpre.simCtx hcalls
   intro st st' hT hfp ρ₀ ρ₀' hρ hwf
   obtain ⟨⟨rfl, hsafe⟩, hclosed, hsv⟩ := hρ
   obtain ⟨⟨p, hpf, hpb, hpin, hpout⟩, hposts, hent⟩ := hfp
   have hp := List.mem_of_find?_eq_some hpf
-  have hu : Γ.globals.map (·.1.name) ++ (st.frame.inputs ++ st.frame.outputs).map (·.name) ++
-      st.frame.body.assignedNames = usedOf Γ p st.frame.body := by
-    simp [usedOf, ← hpin, ← hpout, List.map_map]; rfl
-  simp only [lowerFrame, hu] at hT
+  simp only [lowerFrame] at hT
   cases hT
   -- the input binds no temporary
   have hfree : ∀ y : Core.Expression.Ident, IsTemp y = true → ρ₀.store y = none := by
@@ -480,7 +509,7 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
     exact hwf.reservedFresh y hne (by simp [hv]) tempPfx (List.mem_append_left _ (.head _))
       (tempPfx_toList hy)
   -- the frames
-  let b' := lowerBody Γ (usedOf Γ p st.frame.body) st.frame.body
+  let b' := lowerBody Γ st.frame.body
   have hq : st.frame.procOf (Cx Γ) = p := Frame.procOf_eq hpf hpb
   have hq' : ({ st.frame with body := b' } : Frame).procOf (Cx' Γ) = lowerProc Γ p :=
     Frame.procOf_eq (Γ := Cx' Γ) (by rw [SimCtx.findProcedure_eq]; exact congrArg _ hpf)
@@ -492,12 +521,10 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
   have hv' : fr'.vars = [] := by show procVars _ _ = _; rw [hq', hV']
   have he : fr.exits = [] := by show exitChecks _ _ = _; rw [hq, hX]
   have he' : fr'.exits = [] := by show exitChecks _ _ = _; rw [hq', hX']
-  have hfr := hc.frRel_of hp hpb (usedOf Γ p st.frame.body) (fr := fr) (fr' := fr') rfl rfl rfl
-    hv hv' he he'
+  have hfr := hc.frRel_of hp hpb (fr := fr) (fr' := fr') rfl rfl rfl hv hv' he he'
   have hfty : FrTyped (Cx Γ) (HeapExplicit.declAnn (Cx Γ) p st.frame.body) fr :=
     frTyped_of hc.typed hp hpb rfl (by rw [he]; exact nofun)
-  have hstart := hc.frame_start hfty.cmds (fun lb hlb c hcm => hc.cmd_ok hp hpb hlb hcm)
-    (usedOf Γ p st.frame.body) (fr := fr) (fr' := fr') rfl rfl hv he hv' he'
+  have hstart := hc.frame_start hp hpb hfty.cmds (fr := fr) (fr' := fr') rfl rfl hv he hv' he'
     (s₀ := ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) hwf.toWellFormedSemanticEval hsv rfl hfree
   have hsf : CState.Safe (Cx Γ) ρ₀.factory ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩ := by
     refine ⟨rfl, fun x v hx => ?_, hclosed⟩
@@ -505,17 +532,17 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
     · subst hxe
       have hv : entryHeap ρ₀.factory ρ₀.store = v := by
         simp only [entryHeap, show ρ₀.store entryHeapVar = some v from hx, Option.getD_some]
-      exact .inl (safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
+      exact (safeRef_of_isOfTy (hv ▸ (entryHeap_spec hwf).1) (by decide) (by decide)
         (by decide))
-    · exact .inl (hsafe x v hxe hx)
+    · exact hsafe x v hxe hx
   have key : ∀ c τ, ReflTransTrace (StepCortex (Cx Γ) (EvalIRCmd (Cx Γ)))
       (.atBlock (fr.cfg (Cx Γ)) st.frame.body.cfg.entry ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩)
         τ c →
       ∃ c' τ', ReflTransTrace (StepCortex (Cx' Γ) (EvalIRCmd (Cx' Γ)))
         (.atBlock (fr'.cfg (Cx' Γ)) b'.cfg.entry ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) τ' c' ∧
-        EvRel τ τ' ∧ CfgRel Γ (declTy Γ (lowerBlocks Γ (usedOf Γ p st.frame.body)
-          st.frame.body.cfg.blocks).1) fr fr' c c' := fun c τ htr =>
-    hc.trace_sim htr _ _ _ _ _ hfr hwf.toWellFormedSemanticEval hsv hwf.heapApi rfl
+        EvRel τ τ' ∧ CfgRel Γ (declTy Γ (lowerBlocks Γ [] st.frame.body.cfg.blocks).1) fr fr'
+          c c' :=
+    fun c τ htr => hc.trace_sim htr _ _ _ _ _ hfr hwf.toWellFormedSemanticEval hsv hwf.heapApi rfl
       ⟨frTyped_cfg hfty, rfl, HeapExplicit.initial_typed (Γ := Cx Γ) hwf hpf⟩ hsf _ hstart
   have hE₀ : entryChecks (Program.unordered Γ).ctx (st.frame.procOf (Cx Γ)) = [] := by
     rw [hq]; exact hE
@@ -566,10 +593,10 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
     exact ⟨ρ'', τ', htr', hag, hrel.heapTraceRel⟩
   refine ⟨fun cfg τ htr => (hrun htr).elim fun d' ⟨τ', h1, h2, _⟩ =>
     ⟨d', τ', h1, h2.heapTraceRel⟩, hterm, fun _ ρ' τ htr => hterm ρ' τ htr, ?_⟩
-  obtain ⟨hU, hDc, hDb, hDt⟩ := lowerBody_vars (Γ := Γ) (u := usedOf Γ p st.frame.body) hent
-  obtain ⟨-, hpfx, -⟩ := lowerBlocks_names Γ (usedOf Γ p st.frame.body) st.frame.body.cfg.blocks
+  obtain ⟨hU, hDc, hDb, hDt⟩ := lowerBody_vars (Γ := Γ) hent
+  obtain ⟨-, hpfx, -⟩ := lowerBlocks_names Γ [] st.frame.body.cfg.blocks
   have hb' : ∀ {q : Procedure} {c : Body}, q.body = some c →
-      (lowerProc Γ q).body = some (lowerBody Γ (usedOf Γ q c) c) := fun h => by
+      (lowerProc Γ q).body = some (lowerBody Γ c) := fun h => by
     simp [lowerProc, h]
   exact
     { toWellFormedSemanticEval := hwf.toWellFormedSemanticEval
@@ -591,7 +618,7 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
           exact ⟨hi, ho,
             checkHandlers_nil (by rw [lowerBody_handlers]; exact hc.handlers q hq c hqb)⟩
       entryHandlers := checkHandlers_nil (by
-        show (lowerBody Γ _ st.frame.body).handlers = []
+        show (lowerBody Γ st.frame.body).handlers = []
         rw [lowerBody_handlers]; exact hc.handlers p hp _ hpb)
       entryReadsDefined := fun x hx hnd => by
         rcases hU x hx with hx | hx
@@ -619,7 +646,7 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
         obtain ⟨q, hq, rfl⟩ :=
           Option.map_eq_some_iff.1 ((SimCtx.findProcedure_eq (Γ := Γ) _).symm.trans hq')
         have hr : refInputs (Cx' Γ) (lowerProc Γ q) = refInputs (Cx Γ) q := by
-          simp only [refInputs, SimCtx.eraseTy_eq]; rfl
+          simp only [refInputs, safeMono?, SimCtx.eraseTy_eq]; rfl
         have hx' : x ∈ refInputs (Cx' Γ) (lowerProc Γ q) := hx
         rw [hr] at hx'
         exact hwf.entryRefsBound q hq hin x hx'

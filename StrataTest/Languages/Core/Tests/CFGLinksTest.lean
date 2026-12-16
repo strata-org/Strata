@@ -9,8 +9,11 @@ meta import Strata.Languages.Core.CFGLinks
 meta import Strata.Transform.PrecondElim
 meta import StrataTest.Languages.Core.Tests.SymExecTestSupport
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 meta section
+
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
 
 /-! # CFG back-links above symbolic execution
 
@@ -40,7 +43,7 @@ private def idOf (p : Program) (n label : String) : AssertId E :=
 private def topOf (p : Program) (n : String) (oracle : List Int) :
     Imperative.CFGLift.BackLinkOutcome E Command :=
   ⟨[CFGSymExecLink.topCex (CFGSourceReplay.factoryFor p n) (CFGLinks.unitOf p (some n))
-    (oracle.map int)], none⟩
+    (oracle.map int)], .unconfirmed .notGenuine⟩
 
 /-- `o` lifted through the carrier `link` for the target `t` and the procedure `n`, under the
     procedure table of `p`: the number of unconfirmed slices, the oracle of the first, and the
@@ -52,7 +55,7 @@ private def liftThrough (p : Program) (link : CFGLift.RuntimeBackLink CFGSourceR
   let π := CFGSourceReplay.tableOf (CFGSourceReplay.procsOf p)
   let r := CexLift.composeRuntime t π [link] o (some n)
   (r.slices.length, r.slices.head?.map (·.oracle.map (toString <| Std.format ·)),
-   r.claim.map fun (c, _) => match c.cfg with | .atBlock _ l _ => l | _ => "?")
+   r.claim.get?.map fun (c, _) => match c.cfg with | .atBlock _ l _ => l | _ => "?")
 
 /-! ## The direct link
 
@@ -85,7 +88,8 @@ private def small (p : Program) : CFGSourceReplay.CFGTarget := .assert (idOf p "
 
 -- An outcome with nothing lifts to nothing.
 #guard (failing.map fun p =>
-  liftThrough p (CFGLinks.directCexLink "simplify" p) (small p) "P" ⟨[], none⟩) ==
+  liftThrough p (CFGLinks.directCexLink "simplify" p) (small p) "P" ⟨[],
+      .unconfirmed .notGenuine⟩) ==
   some (0, none, none)
 
 /-! ## The identity where the unit is unchanged

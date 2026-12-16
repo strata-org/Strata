@@ -10,12 +10,13 @@ meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.CFGSourceReplay
 meta import Strata.Transform.CFGLoopElim
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 meta section
 
 /-! # Deciding CFG counterexamples by rerunning them
 
-`CFGSourceReplay.decideAt` reruns a source CFG procedure, bracketed with its contract
+`CFGSourceReplay.decideAtW` reruns a source CFG procedure, bracketed with its contract
 (`CFGSourceReplay.prepare`), from a seed (entry values and choices), and gives a claim only
 when that run fails the target. Each test writes the check (`SourceCheck`) itself. Loop
 invariants and precondition-elimination checks are decided by walks over the run. Each section
@@ -29,6 +30,8 @@ checks of its own kind. -/
 namespace Strata.Test.CFGSourceReplay
 
 open Strata _root_.Strata.Core
+
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
 
 private abbrev E := _root_.Core.Expression
 
@@ -57,13 +60,14 @@ private def mdOf (p : _root_.Core.Program) (n label : String) : Imperative.MetaD
 private def decision (p : _root_.Core.Program) (n : String)
     (c : _root_.Core.CFGSourceReplay.SourceCheck) (entry : List (String × E.Expr))
     (oracle : List E.Expr := []) :
-    Option (Option (_root_.Core.CFGLift.CFGCex × Nat) × Option String) := do
+    Option (Option (_root_.Core.CFGLift.CFGCex × Nat) × Imperative.CexLift.UnconfirmedReason ×
+      Option String) := do
   let q ← procOf p n
   let (g, target) ← _root_.Core.CFGSourceReplay.prepare q c
   let F := _root_.Core.CFGSourceReplay.factoryFor p n
   let o ← _root_.Core.CFGSourceReplay.oracleOf F q { entry, oracle }
   let π := _root_.Core.CFGSourceReplay.tableOf (_root_.Core.CFGSourceReplay.procsOf p)
-  return _root_.Core.CFGSourceReplay.decideAt π F g target o
+  return _root_.Core.CFGSourceReplay.decideAtW π F g target o
 
 /-- Whether the seed gives a claim for the check `c` of procedure `n`: `none` when the
     check's target cannot be built. -/
@@ -531,29 +535,31 @@ private def sameIds (p : _root_.Core.Program) : _root_.Core.Program :=
 
 /-! ## Why a seed is not confirmed
 
-`CFGSourceReplay.decideAt` says what the run did instead of confirming: `H`'s run stops at the
-assumption of `G`'s postcondition `gpost`, which `G`'s body breaks; `T`'s run, for its second
-call's check with `x = 0`, stops at the assumption of the first call's precondition `upre`;
-`A`'s run for `late` with `x = 5` ends without failing it. -/
+`CFGSourceReplay.decideAtW` says what the run did instead of confirming, as a reason with the text
+of what the reason does not say: `H`'s run stops at the assumption of `G`'s postcondition
+`gpost`, which `G`'s body breaks (`stopsAt`); `T`'s run, for its second call's check with
+`x = 0`, stops at the assumption of the first call's precondition `upre` (`stopsAt`); `A`'s run
+for `late` with `x = 5` ends without failing it (`notGenuine`, with the text). -/
 
-/-- Why the seed is not confirmed for the check `c` of procedure `n`. -/
+/-- Why the seed is not confirmed for the check `c` of procedure `n`: the reason, with the text
+    of what it does not say. -/
 private def why (p : _root_.Core.Program) (n : String)
     (c : _root_.Core.CFGSourceReplay.SourceCheck) (entry : List (String × E.Expr))
-    (oracle : List E.Expr := []) : Option String :=
-  (decision p n c entry oracle).bind (·.2)
+    (oracle : List E.Expr := []) : Option (Imperative.CexLift.UnconfirmedReason × Option String) :=
+  (decision p n c entry oracle).map (·.2)
 
 /--
-info: (some (its replay stops at the assumption 'gpost', which the counterexample breaks))
-(some (its replay stops at the assumption 'upre', which the counterexample breaks))
-(some (its replay does not fail the check))
+info: some (Imperative.CexLift.UnconfirmedReason.stopsAt "gpost", none)
+some (Imperative.CexLift.UnconfirmedReason.stopsAt "upre", none)
+some (Imperative.CexLift.UnconfirmedReason.notGenuine, some "its replay does not fail the check")
 -/
 #guard_msgs in
 #eval do
   let lv := translate leaves.program
-  IO.println (why lv "H" (chk lv "H" "eq") [("u", int 0)])
+  IO.println (repr (why lv "H" (chk lv "H" "eq") [("u", int 0)]))
   let pf := translate pastFailures.program
-  IO.println ((callChecks pf).getLast?.bind fun c => why pf "T" c [("x", int 0)] [int 0])
-  IO.println (why pf "A" (chk pf "A" "late") [("x", int 5)])
+  IO.println (repr ((callChecks pf).getLast?.bind fun c => why pf "T" c [("x", int 0)] [int 0]))
+  IO.println (repr (why pf "A" (chk pf "A" "late") [("x", int 5)]))
 
 end Strata.Test.CFGSourceReplay
 

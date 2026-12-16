@@ -88,10 +88,14 @@ def PathConditions.getVars (ps : PathConditions Expression)
   let exprs := ps.flatMap (fun p => p.flatMap entryExprs)
   OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
 
+/-- The expressions the obligation `d` reads: its goal, then those of the entries of its path
+    condition (`entryExprs`). -/
+@[expose] def ProofObligation.exprs (d : ProofObligation Expression) : List Expression.Expr :=
+  d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
+
 def ProofObligation.getVars (d : ProofObligation Expression)
     : List (Lambda.IdentT Lambda.LMonoTy Unit) :=
-  let exprs := d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
-  OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
+  OrderedSet.eraseDups ((ProofObligation.exprs d).flatMap Lambda.LExpr.freeVars)
 
 def ProofObligation.eraseTypes (d : ProofObligation Expression) : ProofObligation Expression :=
   { label := d.label,
@@ -267,9 +271,10 @@ def Env.addFactoryFunc (E : Env) (func : (Lambda.LFunc CoreLParams)) : Except Me
       && func.measure.isNone then
     .error (.fromFormat f!"Recursive function '{func.name}' requires a @[cases] parameter or 'decreases' clause")
   -- A function the program declares is never a copy `MonomorphizeFunctions` made of a factory
-  -- function (those it adds to the factory), so a copy mark on it, which only a program built
-  -- through the API could carry, is dropped: the encoder reads it from its own declaration.
-  let func := { func with attr := Strata.DL.Util.FuncAttr.withoutMonoCopyOf func.attr }
+  -- function (those it adds to the factory), nor one of Core's SMT array functions, so the
+  -- marks of those (`monoCopyOf`, `smtArrayOp`), which only a program built through the API
+  -- could carry, are dropped: the encoder reads it from its own declaration.
+  let func := { func with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks func.attr }
   E.updateExprEnvM (·.addFactoryFunc func)
 
 def Env.insertInContext (xt : (Lambda.IdentT Lambda.LMonoTy Unit)) (e : Expression.Expr) (E : Env) : Env :=

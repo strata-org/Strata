@@ -179,7 +179,7 @@ theorem OkPost.choose (factory : Lambda.Factory CoreLParams) (store : RStore Exp
 private theorem stepBaseCmdStore_closed (k : Nat) (factory : Lambda.Factory CoreLParams)
     {store : IStore Expression} (hσ : StoreClosed store.get) (c : Cmd Expression) :
     OkPost (stepBaseCmdStore (m := ReplayM Expression) k factory store c) (StoreClosed ·.get) := by
-  simp only [stepBaseCmdStore]
+  simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered]
   repeat' first
     | with_reducible exact .pure hσ
     | with_reducible refine .bind (.choose _ _ _) fun _ h => ?_
@@ -270,6 +270,7 @@ private theorem stepInterpCFG_closed {l CmdT : Type} [BEq l]
   fun_cases stepInterpCFG <;>
     simp only [ICFGConfig.env] at h ⊢ <;>
     repeat' first
+      | simp only [InterpMeter.evalE_unmetered]
       | exact .pure h
       | exact .bind (hsc _ _ _ _ h) fun _ h => .pure h
       | exact .throw _
@@ -364,7 +365,7 @@ private theorem replayStepCmd_closed (π : String → Option Procedure) :
         exact .throw _
       | succ d =>
         unfold replayStepCmd Calls.stepCmd Calls.stepCmdWith
-        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody]
+        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody, Calls.evalListE_unmetered]
         (try dsimp +zetaDelta only)
         repeat' first
           | split

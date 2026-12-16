@@ -9,6 +9,7 @@ meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.InterpreterReplay
 meta import Strata.Languages.Core.ObligationExtraction
 meta import Strata.Languages.Core.Counterexample.ValuationToRunProducer
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -18,11 +19,14 @@ Small synthetic Core units exercising the extraction of obligations together wit
 back-links (`extractLinkedFromStatements`: target labels, oracle events in execution
 order, agreement with plain extraction), the split of a level-`(b)` valuation into an
 entry store and an oracle (`valuationToEnv`), and the `(b) → (a)` producer
-`reconstructAssertionFromCexValuation` on claimed, unclaimed and replayed counterexamples. -/
+`reconstructAssertionFromCexValuationW` on claimed, unclaimed and replayed counterexamples, with
+the reason of an unclaimed one. -/
 
 meta section
 
 namespace CounterexampleExtractionTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Lambda Imperative Core.ObligationExtraction
 open Core.CexTestUtils
@@ -36,7 +40,7 @@ private def coverTrue (label : String) : Statement :=
 
 /-- The linked obligations extracted from `statements` under an empty path condition. -/
 private def linked (statements : Statements) :=
-  extractLinkedFromStatements (⟨[[]]⟩ : RevPathConditions Expression) statements
+  extractLinkedFromStatements "" (⟨[[]]⟩ : RevPathConditions Expression) statements
 
 /-- The target label of a linked obligation's back-link. -/
 private def linkLabel : LinkedObligation → String
@@ -92,7 +96,7 @@ private def postJoin : Statements :=
     `statements` (both succeeding). -/
 private def preservesForwardExtraction (statements : Statements) : Bool :=
   let pc := (⟨[[]]⟩ : RevPathConditions Expression)
-  match extractFromStatements pc statements, extractLinkedFromStatements pc statements with
+  match extractFromStatements pc statements, extractLinkedFromStatements "" pc statements with
   | .ok original, .ok linked => original == linked.map Prod.fst
   | _, _ => false
 
@@ -105,6 +109,7 @@ private def reason? : Except ValidationReason α → Option ValidationReason
   | .ok _ => none
 
 private def modelLink : ExtractBackLink := {
+  procName := ""
   entryStatements := branched
   targetLabel := "then"
   events := [.nondetWrite (id "x") (some intTy), .branch true,
@@ -143,6 +148,7 @@ private def valn : RStore Expression := fun name =>
 -- failing assertion instead of prebinding its target.
 private def detStatements : Statements := [detInit, assertFalse "det"]
 private def detLink : ExtractBackLink := {
+  procName := ""
   entryStatements := detStatements
   targetLabel := "det"
   events := [] }
@@ -158,8 +164,8 @@ private def isProvedTop (o : BackLinkOutcome Expression Command) : Bool := o.isF
     ill-shaped one still falls through to replay. -/
 private def reconstructAt (unit : PassiveUnit) (obl : ProofObligation Expression)
     (link : ExtractBackLink) : BackLinkOutcome Expression Command :=
-  reconstructAssertionFromCexValuation Core.Factory unit obl link (fun _ => none) 10000
-    { valuation := fun _ => none, fuel := some 0 }
+  (reconstructAssertionFromCexValuationW Core.Factory unit obl link (fun _ => none) 10000
+    { valuation := fun _ => none, fuel := some 0 } liftWorkBudget).1
 
 #guard isProvedTop (reconstructAt detUnit detObligation detLink)
 #guard summary (reconstructAt detUnit detObligation detLink) ==
@@ -173,9 +179,9 @@ private def reconstructAt (unit : PassiveUnit) (obl : ProofObligation Expression
 -- merely the trivially valid unconfirmed slice); the claim records exactly the fuel
 -- replayed at (`10000`), and replaying the claimed slice at that fuel is genuine.
 private def noFuelCexValuation : Core.CexValuation := { valuation := fun _ => none, fuel := none }
-#guard match reconstructAssertionFromCexValuation Core.Factory detUnit detObligation detLink
-    (fun _ => none) 10000 noFuelCexValuation with
-  | ⟨[], some (cex, f)⟩ =>
+#guard match (reconstructAssertionFromCexValuationW Core.Factory detUnit detObligation detLink
+    (fun _ => none) 10000 noFuelCexValuation liftWorkBudget).1 with
+  | ⟨[], .confirmed cex f⟩ =>
     (match cex.cfg with
       | .stmts ss _ => ss == detStatements
       | _ => false) && f == 10000 &&
@@ -198,6 +204,7 @@ private def focusedLabel : IConfig Expression Command → Option String
 private def twoAssertStatements : Statements :=
   [assertFalse "earlier", assertFalse "target"]
 private def targetLink : ExtractBackLink := {
+  procName := ""
   entryStatements := twoAssertStatements
   targetLabel := "target"
   events := [] }
@@ -216,6 +223,7 @@ private def targetUnit : PassiveUnit := { inputs := [], statements := twoAssertS
 private def passingTargetStatements : Statements :=
   [.cmd (.cmd (.assert "pass" Core.true md)), assertFalse "later"]
 private def passingTargetLink : ExtractBackLink := {
+  procName := ""
   entryStatements := passingTargetStatements
   targetLabel := "pass"
   events := [] }
@@ -229,20 +237,40 @@ private def passingTargetUnit : PassiveUnit := {
 #guard summary (reconstructAt passingTargetUnit passingTargetObligation passingTargetLink) ==
   ([some passingTargetStatements], none)
 
+-- A replay that stops at a false assumption before its target confirms nothing, for the reason
+-- that names the assumption (`stopsAt`); a replay that runs past a passing target confirms
+-- nothing for the reason `notGenuine`. `fuel := none` makes the producer replay.
+private def assumeFalseStatements : Statements :=
+  [.cmd (.cmd (.assume "pre" Core.false md)), assertFalse "goal"]
+private def assumeFalseLink : ExtractBackLink := {
+  procName := ""
+  entryStatements := assumeFalseStatements
+  targetLabel := "goal"
+  events := [] }
+private def reasonAt (unit : PassiveUnit) (obl : ProofObligation Expression)
+    (link : ExtractBackLink) : CexLift.UnconfirmedReason :=
+  (reconstructAssertionFromCexValuationW Core.Factory unit obl link (fun _ => none) 10000
+    noFuelCexValuation liftWorkBudget).1.reason
+#guard reasonAt { inputs := [], statements := assumeFalseStatements }
+  { obligation with label := "goal" } assumeFalseLink == .stopsAt "pre"
+#guard reasonAt passingTargetUnit passingTargetObligation passingTargetLink == .notGenuine
+
 private def postJoinLink : ExtractBackLink := {
+  procName := ""
   entryStatements := postJoin
   targetLabel := "after"
   events := [.branch false, .nondetWrite (id "joined") (some intTy)] }
 private def postJoinObligation : ProofObligation Expression :=
   { obligation with label := "after" }
 private def postJoinUnit : PassiveUnit := { inputs := [], statements := postJoin }
-#guard isProvedTop (reconstructAssertionFromCexValuation Core.Factory postJoinUnit
+#guard isProvedTop (reconstructAssertionFromCexValuationW Core.Factory postJoinUnit
   postJoinObligation postJoinLink (fun _ => none) 10000
-  { valuation := fun name => if name == id "joined" then some (int 8) else none, fuel := some 0 })
-#guard summary (reconstructAssertionFromCexValuation Core.Factory postJoinUnit postJoinObligation
+  { valuation := fun name => if name == id "joined" then some (int 8) else none, fuel := some 0 }
+  liftWorkBudget).1
+#guard summary (reconstructAssertionFromCexValuationW Core.Factory postJoinUnit postJoinObligation
   postJoinLink (fun _ => none) 10000
-  { valuation := fun name => if name == id "joined" then some (int 8) else none, fuel := some 0 })
-  == ([], some (some postJoin, 10000, [Core.false, int 8]))
+  { valuation := fun name => if name == id "joined" then some (int 8) else none, fuel := some 0 }
+  liftWorkBudget).1 == ([], some (some postJoin, 10000, [Core.false, int 8]))
 
 end CounterexampleExtractionTest
 

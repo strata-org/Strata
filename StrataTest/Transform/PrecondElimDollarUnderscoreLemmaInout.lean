@@ -89,7 +89,7 @@ info: [Strata.Core] Type checking succeeded.
 
 input: internal=[], known=[], unrecorded=[]
 termCheck: internal=[], known=[$__abs_], unrecorded=[]
-precondElim: internal=[$__calls_Int.SafeMod_0], known=[$__calls, $__abs_], unrecorded=[]
+precondElim: internal=[$__calls_Int.SafeMod_0], known=[$__calls_, $__abs_], unrecorded=[]
 -/
 #guard_msgs (whitespace := lax) in
 #eval run .lemmas
@@ -98,7 +98,7 @@ info: [Strata.Core] Type checking succeeded.
 
 input: internal=[], known=[], unrecorded=[]
 termCheck: internal=[], known=[$__abs_], unrecorded=[]
-precondElim: internal=[$__old, $__calls_Int.SafeMod_0], known=[$__calls, $__old, $__abs_],
+precondElim: internal=[$__old, $__calls_Int.SafeMod_0], known=[$__calls_, $__old, $__abs_],
   unrecorded=[]
 -/
 #guard_msgs (whitespace := lax) in

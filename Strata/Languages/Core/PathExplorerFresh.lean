@@ -638,7 +638,7 @@ private theorem fr_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
       cases e with
       | det e =>
         simp only [guardNoSym] at hb
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         split
         · exact fr_throw _
         · split
@@ -659,7 +659,7 @@ private theorem fr_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
       cases e with
       | det e =>
         simp only [guardNoSym] at hb
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         split
         · exact fr_throw _
         · rename_i old hold
@@ -814,13 +814,13 @@ private theorem record_parent (fr : @ScopeFrame Expression (symLang c)) (cmd? : 
 private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : Nat)
     (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression)
     (hg : guardNoSym c.pre g = true) (hPE : ∀ n, Pre n → EnvBelow c n env) :
-    Fr c Pre (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g)
+    Fr c Pre (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g)
       (fun _ => Pre) := by
   cases g with
   | det e =>
     simp only [guardNoSym] at hg
     unfold resolveGuard
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     split
     · rename_i v hv
       split
@@ -831,7 +831,7 @@ private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : 
     · exact fr_throw _
   | nondet =>
     unfold resolveGuard
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     refine fr_bind (fr_choose hPre _ _ _ _) fun v => ?_
     split
     · exact fr_pure _ fun _ h => h.2
@@ -842,7 +842,7 @@ private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : 
     `CfgBelow` theirs. -/
 private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
     Fr c (fun n => CfgBelow c n k)
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k)
       (fun k' n => CfgBelow c n k') := by
   induction k with
@@ -957,7 +957,7 @@ theorem BlockCfgBelow.mono {n m : Nat} (hnm : n ≤ m) {k : BlockConfig c}
     configurations `BlockCfgBelow` theirs. -/
 private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
     Fr c (fun n => BlockCfgBelow c n k)
-      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k)
       (fun k' n => BlockCfgBelow c n k') := by
   cases k with
@@ -987,7 +987,7 @@ private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [stepInterpCFG]
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         split
         · rename_i v hv
           split

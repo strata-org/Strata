@@ -39,6 +39,29 @@ namespace Core.PassiveVC
 open Imperative Imperative.PassiveVCGen
 public section
 
+/-- **The passification CFG of a CFG body**: a successful `procPassiveCFG` on a procedure with
+    the CFG body `cfg` gives the conversion of `verifyCFG p cfg` and `Naming.avoiding` of some
+    names. -/
+private theorem procPassiveCFG_cfg {avoid : List String} {p : Procedure}
+    {r : Option (PCFG Expression × Naming)} {cfg : DetCFG} {o : Bool} (hb : p.body = .cfg cfg o)
+    (h : procPassiveCFG p avoid = .ok r) :
+    ∃ pcfg names, StructuredToPassiveCFG.convert (verifyCFG p cfg) = .ok pcfg ∧
+      r = some (pcfg, Naming.avoiding names) := by
+  unfold procPassiveCFG at h
+  simp only [hb, bind, Except.bind] at h
+  split at h
+  · cases h
+  split at h
+  · simp only [pure, Except.pure] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i pcfg hconv
+    simp only [Except.ok.injEq] at h
+    exact ⟨pcfg, _, by simpa [verifyCFG] using Except.mapError_ok_h' hconv, h.symm⟩
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+
 /-- **The obligations of a CFG body**: a successful `procObligations` on a procedure with the CFG
     body `cfg` converts `verifyCFG p cfg` and generates its obligations under some label keys and
     `Naming.avoiding` of some names, inlining function-typed writes and comparing inlined
@@ -50,19 +73,12 @@ theorem procObligations_cfg {method : VcMethod} {prefixes avoid : List String} {
       defObligations method pcfg labelKey isFunctionTy (fun a b => a.beqIgnoringMetadata b) true
         (Naming.avoiding names) = .ok vc := by
   unfold procObligations at h
-  simp only [hb, bind, Except.bind] at h
+  simp only [bind, Except.bind] at h
   split at h
   · cases h
-  split at h
-  · simp only [pure, Except.pure] at h
-    split at h
-    · cases h
-    split at h
-    · cases h
-    rename_i pcfg hconv
-    exact ⟨pcfg, _, _, by simpa [verifyCFG] using Except.mapError_ok_h' hconv,
-        Except.mapError_ok_h' h⟩
-  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  rename_i r hr
+  obtain ⟨pcfg, names, hconv, rfl⟩ := procPassiveCFG_cfg hb hr
+  exact ⟨pcfg, _, names, hconv, Except.mapError_ok_h' h⟩
 
 /-- The label of a block of the source labels a block of its piece of `convert`. -/
 private theorem piece_head {lb : String × BasicBlock String Command Expression}

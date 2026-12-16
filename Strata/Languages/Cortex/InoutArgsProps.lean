@@ -9,7 +9,7 @@ public import Strata.Languages.Cortex.InoutArgs
 public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.InoutArgs
 import all Strata.Languages.Cortex.Module
-import Strata.Languages.Cortex.HeapExplicitCallsFrame
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrame
 import Strata.Languages.Cortex.CopyAssignedInputsProps
 import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
@@ -17,15 +17,17 @@ import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 /-! # Properties of `InoutArgs`
 
 The facts about the lowering that the simulation reads: a command is kept, or is a call whose
-non-in-place in-out positions go through fresh temporaries (`lowerCall_eq`); the temporaries of a
-body are distinct and have the prefix `$inoutArg` (`lowerBlocks_names`); a block of a body is the
-lowered block in its lowering (`lowerBlocks_lookup`).
+arguments that a write to a target would change are read into fresh temporaries, then whose
+non-in-place in-out positions write their arguments to their targets before the call
+(`lowerCmd_cases`); the temporaries of a body are distinct and have the prefix `$inoutArg`
+(`lowerBlocks_names`); a block of a body is the lowered block in its lowering
+(`lowerBlocks_lookup`); the pass refuses no call of its input (`run_eq`).
 
 ## Key definitions
 
-- `tempPfx`, `IsTemp`: the prefix of the temporaries.
-- `lowerProc`, `usedOf`: the pass on a procedure.
-- `groupDecls`, `groupPre`, `groupArgs`, `groupLhs`, `groupPost`: the parts of a lowered call.
+- `tempPfx`, `IsTemp`: the prefix of the temporaries, which no name of the input has.
+- `lowerProc`, `CallsOk`: the pass on a procedure, and the calls it does not refuse.
+- `callTemps`, `groupCmds`: the temporaries and the commands of a lowered call.
 
 ## Key theorems
 
@@ -39,68 +41,79 @@ open Imperative Lambda
 
 public section
 
-/-- The prefix of the temporaries of the pass. -/
 @[expose] def tempPfx : String := "$inoutArg"
 
-/-- The name `x` has the prefix of the temporaries. -/
+/-- The name `x` has the prefix `tempPfx`: a *temporary*, a name the input binds nowhere. -/
 @[expose] def IsTemp (x : Core.Expression.Ident) : Bool := tempPfx.isPrefixOf x.name
-
-/-- The names the pass avoids in the body `b` of `p`. -/
-@[expose] def usedOf (Γ : UnorderedProgram) (p : Procedure) (b : Body) : List String :=
-  Γ.globals.map (·.1.name) ++ (p.inputs ++ p.outputs).map (·.1.name) ++ b.assignedNames
 
 /-- The pass on a procedure. -/
 @[expose] def lowerProc (Γ : UnorderedProgram) (p : Procedure) : Procedure :=
-  { p with body := p.body.map fun b => lowerBody Γ (usedOf Γ p b) b }
+  { p with body := p.body.map (lowerBody Γ) }
 
-/-- The pass lowers every procedure. -/
+/-- The pass refuses no call of a body of `Γ` (`callRefusal?`). -/
+@[expose] def CallsOk (Γ : UnorderedProgram) : Prop :=
+  ∀ p ∈ Γ.procedures, ∀ b, p.body = some b → ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds,
+    callRefusal? Γ c = none
+
+/-- The pass lowers every procedure, of an input none of whose calls it refuses. -/
 theorem run_eq {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
-    Γ' = { Γ with procedures := Γ.procedures.map (lowerProc Γ) } := by
-  simp only [run, Except.ok.injEq] at h
-  rw [← h]
-  rfl
+    Γ' = { Γ with procedures := Γ.procedures.map (lowerProc Γ) } ∧ CallsOk Γ := by
+  unfold run at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  · rename_i hn
+    simp only [Except.ok.injEq] at h
+    refine ⟨h ▸ rfl, fun p hp b hb lb hlb c hc => ?_⟩
+    have h1 := List.findSome?_eq_none_iff.1 hn p hp
+    simp only [procRefusal?, hb, Option.bind_some, List.findSome?_eq_none_iff] at h1
+    have h2 := h1 lb hlb
+    simp only [Option.map_eq_none_iff, List.findSome?_eq_none_iff] at h2
+    exact h2 c hc
 
-/-- A position of a lowered call with its temporary. -/
-abbrev Pt := (Nat × Nat × Expr × Core.Expression.Ident × LTy) × String
+/-- A call the pass does not refuse has no target of `copyPositions` that is a target of the call
+more than once, and no argument of `snapPositions` of a class type. -/
+theorem callRefusal_none {Γ : UnorderedProgram} {lhs : List Core.Expression.Ident} {q : ProcName}
+    {args : List Expr} {md : MD} {p : Procedure} (h : callRefusal? Γ (.call lhs q args md) = none)
+    (hp : Γ.findProcedure? q = some p) :
+    targetRepeats p lhs args = false ∧ ∀ s ∈ snapPositions p lhs args,
+      (Sem.eraseTy (Program.unordered Γ).ctx s.2.2).toMonoType? ≠ some Sem.compositeTy := by
+  simp only [callRefusal?, hp] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i h1 h2
+      refine ⟨by simpa using h1, fun s hs he => h2 (List.any_eq_true.2 ⟨s, hs, by simp [he]⟩)⟩
 
-/-- The declarations of the temporaries of a lowered call. -/
-@[expose] def groupDecls (pts : List Pt) : List IRCmd :=
-  pts.map fun pt => IRCmd.cmd (.init (ident pt.2) pt.1.2.2.2.2 .nondet .empty)
+/-- A position of `copyPositions`: input index, output index, argument, target, input type. -/
+abbrev Pt := Nat × Nat × Expr × Core.Expression.Ident × LTy
 
-/-- The writes of the arguments to the temporaries before a lowered call. -/
-@[expose] def groupPre (pts : List Pt) (md : MD) : List IRCmd :=
-  pts.map fun pt => IRCmd.cmd (.set (ident pt.2) (.det pt.1.2.2.1) md)
+/-- An argument of `snapPositions` with its temporary: index, argument, input type, temporary. -/
+abbrev St := (Nat × Expr × LTy) × String
 
-/-- The arguments of a lowered call. -/
-@[expose] def groupArgs (args : List Expr) (pts : List Pt) : List Expr :=
-  pts.foldl (fun as pt => as.set pt.1.1 (mkFvar pt.2)) args
-
-/-- The targets of a lowered call. -/
-@[expose] def groupLhs (lhs : List Core.Expression.Ident) (pts : List Pt) :
-    List Core.Expression.Ident :=
-  pts.foldl (fun ls pt => ls.set pt.1.2.1 (ident pt.2)) lhs
-
-/-- The copies of the temporaries to the targets after a lowered call. -/
-@[expose] def groupPost (pts : List Pt) (md : MD) : List IRCmd :=
-  pts.map fun pt => copyBack pt.1.2.2.2.1 pt.2 md
+/-- The arguments of `snapPositions` of a call, with the temporaries `freshTemps` gives from
+`used`. -/
+@[expose] def callTemps (p : Procedure) (used : List String) (lhs : List Core.Expression.Ident)
+    (args : List Expr) : List St :=
+  (snapPositions p lhs args).zip (freshTemps used (snapPositions p lhs args))
 
 /-- The commands of a lowered call. -/
-@[expose] def groupCmds (pts : List Pt) (lhs : List Core.Expression.Ident) (q : ProcName)
-    (args : List Expr) (md : MD) : List IRCmd :=
-  groupPre pts md ++ [.call (groupLhs lhs pts) q (groupArgs args pts) md] ++ groupPost pts md
+@[expose] def groupCmds (sts : List St) (pts : List Pt) (lhs : List Core.Expression.Ident)
+    (q : ProcName) (args : List Expr) (md : MD) : List IRCmd :=
+  snapPre sts md ++ groupPre (copyArgs (snapArgs args sts) pts) md ++
+    [.call lhs q (groupArgs (snapArgs args sts) pts) md]
 
-/-- A call with a position that needs a temporary is lowered to its group of commands. -/
-theorem lowerCall_eq {p : Procedure} {used : List String} {lhs : List Core.Expression.Ident}
-    {q : ProcName} {args : List Expr} {md : MD} (h : (tempPositions p lhs args).isEmpty = false) :
-    lowerCall p used lhs q args md =
-      (groupDecls ((tempPositions p lhs args).zip (freshTemps used (tempPositions p lhs args))),
-        groupCmds ((tempPositions p lhs args).zip (freshTemps used (tempPositions p lhs args)))
-          lhs q args md,
-        used ++ freshTemps used (tempPositions p lhs args)) := by
-  simp only [lowerCall, h, Bool.false_eq_true, ↓reduceIte, groupDecls, groupCmds, groupPre,
-    groupArgs, groupLhs, groupPost]
+/-- A call is lowered to its group of commands, with the temporaries `callTemps` gives. -/
+theorem lowerCall_eq (p : Procedure) (used : List String) (lhs : List Core.Expression.Ident)
+    (q : ProcName) (args : List Expr) (md : MD) :
+    lowerCall p used lhs q args md = (snapDecls (callTemps p used lhs args),
+      groupCmds (callTemps p used lhs args) (copyPositions p lhs args) lhs q args md,
+      used ++ freshTemps used (snapPositions p lhs args)) := (rfl)
 
-/-! ## Fresh temporaries -/
 
 /-- A name `freshLabel` builds from `tempPfx` has that prefix. -/
 private theorem isPrefix_freshLabel (used : List String) :
@@ -153,9 +166,9 @@ theorem mem_inoutPositions {p : Procedure} {i j : Nat} (h : (i, j) ∈ inoutPosi
 
 /-- A position of a lowered call: an in-out position whose argument and target exist, with the
 input's type, whose argument is not its target. -/
-theorem mem_tempPositions {p : Procedure} {lhs : List Core.Expression.Ident} {args : List Expr}
+theorem mem_copyPositions {p : Procedure} {lhs : List Core.Expression.Ident} {args : List Expr}
     {i j : Nat} {a : Expr} {x : Core.Expression.Ident} {ty : LTy}
-    (h : (i, j, a, x, ty) ∈ tempPositions p lhs args) :
+    (h : (i, j, a, x, ty) ∈ copyPositions p lhs args) :
     (i, j) ∈ inoutPositions p ∧ args[i]? = some a ∧ lhs[j]? = some x ∧
       (∃ n, p.inputs[i]? = some (n, ty)) ∧ inPlace lhs args i j = false := by
   obtain ⟨⟨i', j'⟩, hm, he⟩ := List.mem_filterMap.1 h
@@ -168,7 +181,6 @@ theorem mem_tempPositions {p : Procedure} {lhs : List Core.Expression.Ident} {ar
       cases he
       exact ⟨hm, ha, hx, ⟨n', hxt⟩, by simpa using hip⟩
   · cases he
-
 /-- `filterMap` keeps distinct keys distinct when each result's key is its argument's. -/
 private theorem nodup_filterMap_key {α β γ : Type _} (f : α → Option β) (g : β → γ) (k : α → γ)
     (hk : ∀ a b, f a = some b → g b = k a) :
@@ -195,8 +207,8 @@ theorem inoutPositions_nodup (p : Procedure) : ((inoutPositions p).map Prod.snd)
     exact List.nodup_range'
 
 /-- The targets' positions of a lowered call are distinct. -/
-theorem tempPositions_nodup (p : Procedure) (lhs : List Core.Expression.Ident) (args : List Expr) :
-    ((tempPositions p lhs args).map (·.2.1)).Nodup := by
+theorem copyPositions_nodup (p : Procedure) (lhs : List Core.Expression.Ident) (args : List Expr) :
+    ((copyPositions p lhs args).map (·.2.1)).Nodup := by
   refine nodup_filterMap_key _ _ Prod.snd (fun a b h => ?_) _ (inoutPositions_nodup p)
   simp only at h
   split at h
@@ -204,6 +216,43 @@ theorem tempPositions_nodup (p : Procedure) (lhs : List Core.Expression.Ident) (
     · cases h
     · cases h; rfl
   · cases h
+
+/-- An argument of `snapPositions`: the argument at its index, with the type of the input there,
+that `needsSnap` selects. -/
+theorem mem_snapPositions {p : Procedure} {lhs : List Core.Expression.Ident} {args : List Expr}
+    {k : Nat} {b : Expr} {ty : LTy} (h : (k, b, ty) ∈ snapPositions p lhs args) :
+    args[k]? = some b ∧ (∃ n, p.inputs[k]? = some (n, ty)) ∧
+      needsSnap (copyPositions p lhs args) k b = true := by
+  obtain ⟨⟨⟨b', xt⟩, k'⟩, hm, he⟩ := List.mem_filterMap.1 h
+  simp only at he
+  split at he
+  · cases he
+    rw [List.mem_zipIdx_iff_getElem?, List.getElem?_zip_eq_some] at hm
+    exact ⟨hm.1, ⟨xt.1, hm.2⟩, by assumption⟩
+  · cases he
+
+/-- An argument at an index with an input that `snapPositions` does not read into a temporary
+is not selected by `needsSnap`. -/
+theorem needsSnap_of_not_mem {p : Procedure} {lhs : List Core.Expression.Ident} {args : List Expr}
+    {k : Nat} {b : Expr} {xt : Core.Expression.Ident × LTy} (hb : args[k]? = some b)
+    (hx : p.inputs[k]? = some xt) (hn : ∀ s ∈ snapPositions p lhs args, s.1 ≠ k) :
+    needsSnap (copyPositions p lhs args) k b = false := by
+  cases hs : needsSnap (copyPositions p lhs args) k b
+  · rfl
+  refine absurd rfl (hn (k, b, xt.2) (List.mem_filterMap.2 ⟨((b, xt), k), ?_, by simp [hs]⟩))
+  rw [List.mem_zipIdx_iff_getElem?, List.getElem?_zip_eq_some]
+  exact ⟨hb, hx⟩
+
+/-- The indices of `snapPositions` are distinct. -/
+theorem snapPositions_nodup (p : Procedure) (lhs : List Core.Expression.Ident) (args : List Expr) :
+    ((snapPositions p lhs args).map (·.1)).Nodup := by
+  refine nodup_filterMap_key _ _ Prod.snd (fun a b h => ?_) _ ?_
+  · simp only at h
+    split at h
+    · cases h; rfl
+    · cases h
+  · rw [List.zipIdx_eq_zip_range', List.map_snd_zip (by simp)]
+    exact List.nodup_range'
 
 /-! ## Lists updated at positions -/
 
@@ -247,40 +296,36 @@ theorem length_foldl_set {α β : Type _} (g : β → Nat) (h : β → α) :
   | .cmd (.init x _ _ _) => x.name
   | _ => ""
 
-/-- A command is kept, or is a call with a position that needs a temporary, lowered to its group
-of commands with the temporaries `freshTemps` gives. -/
+/-- A command is kept, or is a call of a procedure of `Γ`, lowered to its group of commands with
+the temporaries `callTemps` gives. -/
 theorem lowerCmd_cases {Γ : UnorderedProgram} {u : List String} {c : IRCmd} :
     (lowerCmd Γ u c = ([], [c], u)) ∨ ∃ lhs q args md p, c = .call lhs q args md ∧
-      Γ.findProcedure? q = some p ∧ (tempPositions p lhs args).isEmpty = false ∧
-      lowerCmd Γ u c =
-        (groupDecls ((tempPositions p lhs args).zip (freshTemps u (tempPositions p lhs args))),
-          groupCmds ((tempPositions p lhs args).zip (freshTemps u (tempPositions p lhs args)))
-            lhs q args md, u ++ freshTemps u (tempPositions p lhs args)) := by
+      Γ.findProcedure? q = some p ∧
+      lowerCmd Γ u c = (snapDecls (callTemps p u lhs args),
+        groupCmds (callTemps p u lhs args) (copyPositions p lhs args) lhs q args md,
+        u ++ freshTemps u (snapPositions p lhs args)) := by
   cases c with
   | call lhs q args md =>
     simp only [lowerCmd]
     split
-    · rename_i p hp
-      by_cases he : (tempPositions p lhs args).isEmpty
-      · exact .inl (by simp [lowerCall, he])
-      · exact .inr ⟨lhs, q, args, md, p, rfl, hp, by simpa using he,
-          lowerCall_eq (by simpa using he)⟩
+    · rename_i p hp; exact .inr ⟨lhs, q, args, md, p, rfl, hp, lowerCall_eq _ _ _ _ _ _⟩
     · exact .inl rfl
   | _ => exact .inl rfl
 
 /-- The declarations of a lowered call declare its temporaries. -/
-theorem groupDecls_names (ps : List (Nat × Nat × Expr × Core.Expression.Ident × LTy))
-    (u : List String) :
-    (groupDecls (ps.zip (freshTemps u ps))).map declName = freshTemps u ps := by
-  simp only [groupDecls, List.map_map]
-  rw [show (declName ∘ fun pt : Pt => IRCmd.cmd (.init (ident pt.2) pt.1.2.2.2.2 .nondet .empty))
-    = Prod.snd from rfl, List.map_snd_zip (by simp [(freshTemps_spec u ps).1])]
+theorem snapDecls_names (p : Procedure) (u : List String) (lhs : List Core.Expression.Ident)
+    (args : List Expr) :
+    (snapDecls (callTemps p u lhs args)).map declName =
+      freshTemps u (snapPositions p lhs args) := by
+  simp only [snapDecls, callTemps, List.map_map]
+  rw [show (declName ∘ fun st : St => IRCmd.cmd (.init (ident st.2) st.1.2.2 .nondet .empty))
+    = Prod.snd from rfl, List.map_snd_zip (by simp [(freshTemps_spec u _).1])]
 
 /-- A declaration of a lowered call declares a temporary at a type, nondeterministically. -/
-theorem mem_groupDecls {pts : List Pt} {c : IRCmd} (h : c ∈ groupDecls pts) :
-    ∃ pt ∈ pts, c = .cmd (.init (ident pt.2) pt.1.2.2.2.2 .nondet .empty) := by
-  obtain ⟨pt, hpt, rfl⟩ := List.mem_map.1 h
-  exact ⟨pt, hpt, rfl⟩
+theorem mem_snapDecls {sts : List St} {c : IRCmd} (h : c ∈ snapDecls sts) :
+    ∃ st ∈ sts, c = .cmd (.init (ident st.2) st.1.2.2 .nondet .empty) := by
+  obtain ⟨st, hst, rfl⟩ := List.mem_map.1 h
+  exact ⟨st, hst, rfl⟩
 
 /-- The declarations of the temporaries of lowered commands: the names they add to `used`,
 distinct, outside `used`, with the prefix of the temporaries. -/
@@ -291,12 +336,12 @@ distinct, outside `used`, with the prefix of the temporaries. -/
 /-- A lowered command declares fresh temporaries. -/
 theorem lowerCmd_fresh (Γ : UnorderedProgram) (u : List String) (c : IRCmd) :
     DeclsFresh u (lowerCmd Γ u c).1 (lowerCmd Γ u c).2.2 := by
-  rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c) with h | ⟨lhs, q, args, md, p, -, -, -, h⟩
+  rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c) with h | ⟨lhs, q, args, md, p, -, -, h⟩
   · rw [h]; exact ⟨by simp, .nil, nofun⟩
   · rw [h]
     unfold DeclsFresh
-    rw [groupDecls_names]
-    obtain ⟨-, hnd, hn, hp⟩ := freshTemps_spec u (tempPositions p lhs args)
+    rw [snapDecls_names]
+    obtain ⟨-, hnd, hn, hp⟩ := freshTemps_spec u (snapPositions p lhs args)
     exact ⟨rfl, hnd, fun n hm => ⟨hn n hm, hp n hm⟩⟩
 
 /-- Lowered commands declare fresh temporaries. -/
@@ -319,12 +364,11 @@ theorem lowerCmds_fresh (Γ : UnorderedProgram) :
       · obtain ⟨hn', hp⟩ := f2 n hn
         exact ⟨fun hu => hn' (h1 ▸ List.mem_append_left _ hu), hp⟩
 
-/-- The declaration of a temporary of a position of a call of `p` into `lhs` with arguments `args`,
-for the temporaries `freshTemps` gives from some names. -/
+/-- The declaration of a temporary of a call of `p` into `lhs` with arguments `args`, for the
+temporaries `callTemps` gives from some names. -/
 @[expose] def TempDecl (Γ : UnorderedProgram) (cs : List IRCmd) (c : IRCmd) : Prop :=
   ∃ lhs q args md p u₀, .call lhs q args md ∈ cs ∧ Γ.findProcedure? q = some p ∧
-    ∃ pt ∈ (tempPositions p lhs args).zip (freshTemps u₀ (tempPositions p lhs args)),
-      c = .cmd (.init (ident pt.2) pt.1.2.2.2.2 .nondet .empty)
+    ∃ st ∈ callTemps p u₀ lhs args, c = .cmd (.init (ident st.2) st.1.2.2 .nondet .empty)
 
 /-- Every declaration of lowered commands is the declaration of a temporary of a call among
 them. -/
@@ -335,11 +379,11 @@ theorem lowerCmds_decls (Γ : UnorderedProgram) :
     simp only [lowerCmds, List.mem_append] at hc
     rcases hc with hc | hc
     · rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c₀) with h |
-        ⟨lhs, q, args, md, p, rfl, hp, -, h⟩
+        ⟨lhs, q, args, md, p, rfl, hp, h⟩
       · rw [h] at hc; cases hc
       · rw [h] at hc
-        obtain ⟨pt, hpt, rfl⟩ := mem_groupDecls hc
-        exact ⟨lhs, q, args, md, p, u, .head _, hp, pt, hpt, rfl⟩
+        obtain ⟨st, hst, rfl⟩ := mem_snapDecls hc
+        exact ⟨lhs, q, args, md, p, u, .head _, hp, st, hst, rfl⟩
     · obtain ⟨lhs, q, args, md, p, u₀, hm, hp, h⟩ := lowerCmds_decls Γ _ cs c hc
       exact ⟨lhs, q, args, md, p, u₀, .tail _ hm, hp, h⟩
 
@@ -509,24 +553,24 @@ theorem lowerBlocks_target {Γ : UnorderedProgram} {u : List String} {bs : List 
   exact ⟨lb', hlb', he2 ▸ ht⟩
 
 /-- The body with its blocks lowered, without the declarations. -/
-@[expose] def loweredBlocks (Γ : UnorderedProgram) (used : List String) (b : Body) : Body :=
-  { b with cfg := { b.cfg with blocks := (lowerBlocks Γ used b.cfg.blocks).2 } }
+@[expose] def loweredBlocks (Γ : UnorderedProgram) (b : Body) : Body :=
+  { b with cfg := { b.cfg with blocks := (lowerBlocks Γ [] b.cfg.blocks).2 } }
 
 /-- A lowered body is the body with its blocks lowered and the declarations at its entry. -/
-theorem lowerBody_eq (Γ : UnorderedProgram) (used : List String) (b : Body) :
-    lowerBody Γ used b = if (lowerBlocks Γ used b.cfg.blocks).1.isEmpty then loweredBlocks Γ used b
-      else withDecls (loweredBlocks Γ used b) (lowerBlocks Γ used b.cfg.blocks).1 := (rfl)
+theorem lowerBody_eq (Γ : UnorderedProgram) (b : Body) :
+    lowerBody Γ b = if (lowerBlocks Γ [] b.cfg.blocks).1.isEmpty then loweredBlocks Γ b
+      else withDecls (loweredBlocks Γ b) (lowerBlocks Γ [] b.cfg.blocks).1 := (rfl)
 
 /-- A lowered body keeps the handlers. -/
-theorem lowerBody_handlers (Γ : UnorderedProgram) (used : List String) (b : Body) :
-    (lowerBody Γ used b).handlers = b.handlers := by
+theorem lowerBody_handlers (Γ : UnorderedProgram) (b : Body) :
+    (lowerBody Γ b).handlers = b.handlers := by
   rw [lowerBody_eq]; split
   · rfl
   · rw [withDecls_handlers]; rfl
 
 /-- A lowered body keeps whether it is opaque. -/
-theorem lowerBody_isOpaque (Γ : UnorderedProgram) (used : List String) (b : Body) :
-    (lowerBody Γ used b).isOpaque = b.isOpaque := by
+theorem lowerBody_isOpaque (Γ : UnorderedProgram) (b : Body) :
+    (lowerBody Γ b).isOpaque = b.isOpaque := by
   rw [lowerBody_eq]; split
   · rfl
   · unfold withDecls; dsimp only; split <;> rfl
@@ -545,13 +589,13 @@ theorem lowerProc_same (Γ : UnorderedProgram) (p : Procedure) :
 
 /-- The block of a lowered body at a target of a transfer of the body is the body's block there,
 lowered from some names, declaring only declarations of the lowered blocks. -/
-theorem lowerBody_lookup {Γ : UnorderedProgram} {used : List String} {b : Body} {t : Label}
+theorem lowerBody_lookup {Γ : UnorderedProgram} {b : Body} {t : Label}
     {blk : LBlock} (hT : ∃ lb ∈ b.cfg.blocks, t ∈ lb.2.transfer.targets)
     (hl : b.cfg.blocks.lookup t = some blk) : ∃ u₀,
-      (lowerBody Γ used b).cfg.blocks.lookup t =
+      (lowerBody Γ b).cfg.blocks.lookup t =
         some { blk with cmds := (lowerCmds Γ u₀ blk.cmds).2.1 } ∧
-      ∀ c ∈ (lowerCmds Γ u₀ blk.cmds).1, c ∈ (lowerBlocks Γ used b.cfg.blocks).1 := by
-  obtain ⟨u₀, hl', hd⟩ := lowerBlocks_lookup Γ used b.cfg.blocks t blk hl
+      ∀ c ∈ (lowerCmds Γ u₀ blk.cmds).1, c ∈ (lowerBlocks Γ [] b.cfg.blocks).1 := by
+  obtain ⟨u₀, hl', hd⟩ := lowerBlocks_lookup Γ [] b.cfg.blocks t blk hl
   refine ⟨u₀, ?_, hd⟩
   rw [lowerBody_eq]
   split
@@ -561,39 +605,38 @@ theorem lowerBody_lookup {Γ : UnorderedProgram} {used : List String} {b : Body}
 /-- The entry of a lowered body, when the body has a block at its entry: the lowered entry block
 with the declarations of the lowered blocks in front, or a new block of those declarations that
 jumps to the lowered entry block. -/
-theorem lowerBody_entry {Γ : UnorderedProgram} {used : List String} {b : Body} {blk : LBlock}
+theorem lowerBody_entry {Γ : UnorderedProgram} {b : Body} {blk : LBlock}
     (hl : b.cfg.blocks.lookup b.cfg.entry = some blk) : ∃ u₀,
-      (∀ c ∈ (lowerCmds Γ u₀ blk.cmds).1, c ∈ (lowerBlocks Γ used b.cfg.blocks).1) ∧
-      (((lowerBody Γ used b).cfg.entry = b.cfg.entry ∧
-        (lowerBody Γ used b).cfg.blocks.lookup b.cfg.entry =
-          some { blk with cmds := (lowerBlocks Γ used b.cfg.blocks).1 ++
+      (∀ c ∈ (lowerCmds Γ u₀ blk.cmds).1, c ∈ (lowerBlocks Γ [] b.cfg.blocks).1) ∧
+      (((lowerBody Γ b).cfg.entry = b.cfg.entry ∧
+        (lowerBody Γ b).cfg.blocks.lookup b.cfg.entry =
+          some { blk with cmds := (lowerBlocks Γ [] b.cfg.blocks).1 ++
             (lowerCmds Γ u₀ blk.cmds).2.1 }) ∨
-      ((lowerBody Γ used b).cfg.blocks.lookup (lowerBody Γ used b).cfg.entry =
-          some { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∧
-        (lowerBody Γ used b).cfg.blocks.lookup b.cfg.entry =
+      ((lowerBody Γ b).cfg.blocks.lookup (lowerBody Γ b).cfg.entry =
+          some { cmds := (lowerBlocks Γ [] b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∧
+        (lowerBody Γ b).cfg.blocks.lookup b.cfg.entry =
           some { blk with cmds := (lowerCmds Γ u₀ blk.cmds).2.1 })) := by
-  obtain ⟨u₀, hl', hd⟩ := lowerBlocks_lookup Γ used b.cfg.blocks _ blk hl
+  obtain ⟨u₀, hl', hd⟩ := lowerBlocks_lookup Γ [] b.cfg.blocks _ blk hl
   refine ⟨u₀, hd, ?_⟩
   rw [lowerBody_eq]
   split
   · rename_i he
     rw [List.isEmpty_iff.1 he]
     exact .inl ⟨rfl, hl'⟩
-  · exact withDecls_entry (b := loweredBlocks Γ used b) hl'
+  · exact withDecls_entry (b := loweredBlocks Γ b) hl'
 
-/-- A command of lowered commands is one of them, or a command of the group of a call among them
-with a position that needs a temporary. -/
+/-- A command of lowered commands is one of them, or a command of the group of a call among
+them. -/
 theorem mem_lowerCmds (Γ : UnorderedProgram) :
     ∀ (u : List String) (cs : List IRCmd), ∀ c ∈ (lowerCmds Γ u cs).2.1, c ∈ cs ∨
       ∃ lhs q args md p u₀, .call lhs q args md ∈ cs ∧ Γ.findProcedure? q = some p ∧
-        c ∈ groupCmds ((tempPositions p lhs args).zip (freshTemps u₀ (tempPositions p lhs args)))
-          lhs q args md
+        c ∈ groupCmds (callTemps p u₀ lhs args) (copyPositions p lhs args) lhs q args md
   | u, [], c, hc => by simp [lowerCmds] at hc
   | u, c₀ :: cs, c, hc => by
     simp only [lowerCmds, List.mem_append] at hc
     rcases hc with hc | hc
     · rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c₀) with h |
-        ⟨lhs, q, args, md, p, rfl, hp, -, h⟩
+        ⟨lhs, q, args, md, p, rfl, hp, h⟩
       · rw [h] at hc
         exact .inl (List.mem_cons.2 (.inl (by simpa using hc)))
       · rw [h] at hc
@@ -602,28 +645,40 @@ theorem mem_lowerCmds (Γ : UnorderedProgram) :
       · exact .inl (.tail _ h)
       · exact .inr ⟨lhs, q, args, md, p, u₀, .tail _ hm, hp, h⟩
 
+/-- Lowering keeps a command that is no call. -/
+theorem mem_lowerCmds_of (Γ : UnorderedProgram) :
+    ∀ {u : List String} {cs : List IRCmd} {c : IRCmd}, c ∈ cs →
+      (∀ lhs q args md, c ≠ .call lhs q args md) → c ∈ (lowerCmds Γ u cs).2.1
+  | u, c₀ :: cs, c, hc, hn => by
+    simp only [lowerCmds, List.mem_append]
+    rcases List.mem_cons.1 hc with rfl | hc
+    · rcases lowerCmd_cases (Γ := Γ) (u := u) (c := c) with h | ⟨lhs, q, args, md, p, rfl, -⟩
+      · rw [h]; exact .inl (.head _)
+      · exact absurd rfl (hn lhs q args md)
+    · exact .inr (mem_lowerCmds_of Γ hc hn)
+
 /-- A command of the group of a lowered call declares nothing. -/
-theorem groupCmds_noInit {pts : List Pt} {lhs : List Core.Expression.Ident} {q : ProcName}
-    {args : List Expr} {md : MD} {c : IRCmd} (h : c ∈ groupCmds pts lhs q args md) :
-    ∀ x t e md', c ≠ .cmd (.init x t e md') := by
+theorem groupCmds_noInit {sts : List St} {pts : List Pt} {lhs : List Core.Expression.Ident}
+    {q : ProcName} {args : List Expr} {md : MD} {c : IRCmd}
+    (h : c ∈ groupCmds sts pts lhs q args md) : ∀ x t e md', c ≠ .cmd (.init x t e md') := by
   intro x t e md' he
   subst he
-  simp only [groupCmds, groupPre, groupPost, copyBack, List.mem_append, List.mem_map,
+  simp only [groupCmds, snapPre, groupPre, List.mem_append, List.mem_map,
     List.mem_singleton] at h
-  rcases h with (⟨_, -, h⟩ | h) | ⟨_, -, h⟩ <;> cases h
+  rcases h with (⟨_, -, h⟩ | ⟨_, -, h⟩) | h <;> cases h
 
 /-- A block of a lowered body: a lowered block, the new block of the declarations, or a lowered
 block with the declarations in front. -/
-theorem mem_lowerBody {Γ : UnorderedProgram} {used : List String} {b : Body}
-    {lb : Label × LBlock} (h : lb ∈ (lowerBody Γ used b).cfg.blocks) :
-    lb ∈ (lowerBlocks Γ used b.cfg.blocks).2 ∨
-      lb.2 = { cmds := (lowerBlocks Γ used b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∨
-      ∃ blk, (lb.1, blk) ∈ (lowerBlocks Γ used b.cfg.blocks).2 ∧
-        lb.2 = { blk with cmds := (lowerBlocks Γ used b.cfg.blocks).1 ++ blk.cmds } := by
+theorem mem_lowerBody {Γ : UnorderedProgram} {b : Body}
+    {lb : Label × LBlock} (h : lb ∈ (lowerBody Γ b).cfg.blocks) :
+    lb ∈ (lowerBlocks Γ [] b.cfg.blocks).2 ∨
+      lb.2 = { cmds := (lowerBlocks Γ [] b.cfg.blocks).1, transfer := .jump b.cfg.entry } ∨
+      ∃ blk, (lb.1, blk) ∈ (lowerBlocks Γ [] b.cfg.blocks).2 ∧
+        lb.2 = { blk with cmds := (lowerBlocks Γ [] b.cfg.blocks).1 ++ blk.cmds } := by
   rw [lowerBody_eq] at h
   split at h
   · exact .inl h
-  · exact mem_withDecls (b := loweredBlocks Γ used b) h
+  · exact mem_withDecls (b := loweredBlocks Γ b) h
 
 end -- public section
 

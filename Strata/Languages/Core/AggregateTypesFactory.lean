@@ -64,7 +64,8 @@ def seqTy (elemTy : LMonoTy) : LMonoTy :=
       through the witness `Set#diff`. The encoder sends that axiom where it can change
       the answer; what this means for verdicts is described at `useArrayTheory`.
     - With `--use-array-theory`, `Set elemTy` encodes as `Array elemTy bool`.
-      `Set.contains`, `Set.insert` and `Set.remove` map to `select` and `store`;
+      `Set.contains`, `Set.insert` and `Set.remove`, marked as SMT-LIB's array operations
+      (`FuncAttr.smtArrayOp`), map to `select` and `store`;
       `Set.empty`, `Set.union`, `Set.intersect` and `Set.difference` stay declared
       functions with their membership axioms. The theory of arrays is extensional
       itself, so `Set.contains`, being `select`, emits no axiom, and `Set#diff` is never
@@ -90,7 +91,8 @@ constant. -/
     `inputs.length` arguments are all constants, it returns the constant `eval`
     computes from the operator's type annotation and the argument literals, if
     any, provided it is well typed (`LConst.wt`) at the output type of the
-    operator's type annotation and has at most `maxLitSize` constants. -/
+    operator's type annotation and has at most `maxLitSize` constants. Its attributes are
+    `attr`, which may not make it short-circuiting. -/
 @[inline]
 def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (inputs : List (CoreLParams.Identifier × LMonoTy)) (output : LMonoTy)
@@ -98,6 +100,8 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (axioms : List (LExpr CoreLParams.mono) := [])
     (preconditions :
       List (FuncPrecondition (LExpr CoreLParams.mono) CoreLParams.Metadata) := [])
+    (attr : Array Strata.DL.Util.FuncAttr := #[])
+    (h_attr : Strata.DL.Util.FuncAttr.hasShortCircuit attr = false := by decide)
     (h_nodup : List.Nodup (inputs.map (·.1.name)) := by first | decide | grind)
     (h_ta_nodup : List.Nodup typeArgs := by grind)
     (h_inputs : ∀ ty, ty ∈ ListMap.values inputs →
@@ -110,7 +114,7 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (h_ta_no_gen : ∀ ta, ta ∈ typeArgs → ¬ (genTyPrefix.toList.isPrefixOf ta.toList = true)
       := by first | decide | grind) : WFLFunc CoreLParams :=
   ⟨{ name := n, typeArgs := typeArgs, inputs := inputs, output := output,
-     axioms := axioms, preconditions := preconditions,
+     axioms := axioms, preconditions := preconditions, attr := attr,
      concreteEval := some (fun md opTy args =>
        if args.length = inputs.length then
          ((LExpr.constArgs? args).bind (eval opTy)).bind fun r =>
@@ -164,7 +168,16 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
           simp [LExpr.LExpr.getVars] at hz
         · cases hres
       · cases heval
+    shortCircuit_substFvars := by intro h; simp [h_attr] at h
   }⟩
+
+/-! ## SMT-LIB array operations
+
+Under the array theory, a `Map k v` encodes as SMT-LIB's `Array k v` and a `Set a` as
+`Array a Bool`, and the operations that read or change one entry are exactly SMT-LIB's
+`select` and `store` on that array: `select` and `Set.contains` are `select`, `update` is
+`store`, and `Set.insert` and `Set.remove` are `store` of `true` and of `false`. Each carries
+the mark `FuncAttr.smtArrayOp` saying so. -/
 
 /-! ## Concrete evaluation of `Map` and `Sequence` operations
 
@@ -397,6 +410,15 @@ def litElemsToOpExpr (et : LMonoTy) (acc : Expression.Expr) : List LConst → Ex
       rest
 end
 
+/-- `acc` with the elements `ys` appended in order by `Sequence.build` at the element type `et`,
+    each node with the metadata `m`. -/
+def seqBuildExpr (m : ExprSourceLoc) (et : LMonoTy) (acc : Expression.Expr) :
+    List Expression.Expr → Expression.Expr
+  | [] => acc
+  | y :: rest =>
+    let buildTy := LMonoTy.arrow (seqTy et) (.arrow et (seqTy et))
+    seqBuildExpr m et (.app m (.app m (.op m "Sequence.build" (some buildTy)) acc) y) rest
+
 
 /- A constant `Map` constructor with type `∀k, v. v → Map k v`.
    `mapConst(d)` returns a map where every key maps to the value `d`.
@@ -423,6 +445,7 @@ def mapSelectLitFunc : WFLFunc CoreLParams :=
   polyLitOp "select" ["k", "v"]
     [("m", mapTy mty[%k] mty[%v]), ("i", mty[%k])] mty[%v]
     AggregateLitEval.mapSelect
+    (attr := #[.smtArrayOp .select])
 
 /-- The concrete evaluator of `select`: the literal of `mapSelectLitFunc`, else the chain of
     `AggregateLitEval.selectChainEval`. -/
@@ -503,6 +526,7 @@ def mapUpdateFunc : WFLFunc CoreLParams :=
     [("m", mapTy mty[%k] mty[%v]), ("i", mty[%k]), ("x", mty[%v])]
     (mapTy mty[%k] mty[%v])
     AggregateLitEval.mapUpdate
+    (attr := #[.smtArrayOp .store])
     (axioms := [
       -- updateSelect: forall m: Map k v, kk: k, vv: v :: m[kk := vv][kk] == vv
       eb[∀(Map %k %v):
@@ -570,6 +594,7 @@ def setEmptyFunc : WFLFunc CoreLParams :=
 def setContainsFunc : WFLFunc CoreLParams :=
   polyUneval "Set.contains" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] mty[bool]
+    (attr := #[.smtArrayOp .select])
     (axioms := [
       -- forall s, t :: {diff(s, t)}
       --   contains(s, diff(s, t)) == contains(t, diff(s, t)) ==> s == t
@@ -598,6 +623,7 @@ def setDiffFunc : WFLFunc CoreLParams :=
 def setInsertFunc : WFLFunc CoreLParams :=
   polyUneval "Set.insert" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] (setTy mty[%a])
+    (attr := #[.smtArrayOp (.storeBool true)])
     (axioms := [
       -- forall s, x, y :: contains(insert(s, x), y) == (y == x || contains(s, y))
       eb[∀ (Set %a): -- %2 s
@@ -618,6 +644,7 @@ def setInsertFunc : WFLFunc CoreLParams :=
 def setRemoveFunc : WFLFunc CoreLParams :=
   polyUneval "Set.remove" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] (setTy mty[%a])
+    (attr := #[.smtArrayOp (.storeBool false)])
     (axioms := [
       -- forall s, x, y :: contains(remove(s, x), y) == (!(y == x) && contains(s, y))
       eb[∀ (Set %a): -- %2 s

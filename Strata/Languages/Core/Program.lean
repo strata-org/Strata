@@ -489,9 +489,24 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   let i :: n :: f := s.splitOn "/" | none
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
+/-- The metadata field of `terminationRefusalMark`. -/
+def terminationRefusalField : MetaDataElem.Field Expression := .label "terminationRefusal"
+
+/-- Marks a lemma `false` that termination checking generates for a use of a recursive function
+    that its measure cannot check, so that the function's termination check fails there. Every
+    procedure filter keeps such a lemma (`FilterProcedures.run`), so that selective verification
+    still refuses the function. Only Lean code sets it: the Core parser refuses it as an
+    annotation (`reservedMetaDataKeys`). -/
+def terminationRefusalMark : MetaDataElem Expression :=
+  { fld := terminationRefusalField, value := .switch true }
+
+/-- Whether `md` carries a termination refusal mark (`terminationRefusalMark`). -/
+def _root_.Imperative.MetaData.isTerminationRefusal (md : MetaData Expression) : Bool :=
+  (md.findElem terminationRefusalField).isSome
+
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`terminationMark`). -/
-def reservedMetaDataKeys : List String := ["terminationObligation"]
+    (`terminationMark`, `terminationRefusalMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation", "terminationRefusal"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
     from it assumes under these labels: its axioms and its `distinct` declarations. -/
@@ -648,12 +663,6 @@ structure NameUnion where
 instance : Append NameUnion :=
   ⟨fun a b => ⟨b.names.fold (init := a.names) fun s n => s.insert n⟩⟩
 
-/-- A flag, joined by `||`: an accumulator for a fold over subterms. -/
-structure AnyFlag where
-  flag : Bool := false
-
-instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
-
 /-- The names of the operators `e` applies, visiting each physically distinct subterm once,
     so a term whose subterms are shared, as after symbolic evaluation, costs one walk of
     its graph rather than of its tree. -/
@@ -666,11 +675,7 @@ instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
 
 /-- Whether `e` contains an abstraction, visiting each physically distinct subterm once. -/
 @[expose] def Expression.hasAbsShared (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
-    (fun (e : Expression.Expr) => match e with
-      | .abs .. => (⟨true⟩ : AnyFlag)
-      | _ => ⟨false⟩)
-    e).flag
+  Lambda.LExpr.Traversal.anySubterm (· matches .abs ..) e
 
 /-- The expressions of `p` the SMT back end can read: every expression of a procedure,
     an axiom, a lemma and a `distinct` declaration, which make the obligations and

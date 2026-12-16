@@ -26,7 +26,7 @@ Correspondence to `StepCFGE` (`CFGSemantics.lean`):
 
 As in the structured monad-generic engine (`runInterp`), condition evaluation is
 bounded: `StepCFGE` evaluates a `condGoto` guard with the unbounded `P.eval`; here the
-guard is evaluated with `InterpLang.boundedEval`, the same bounded evaluator
+guard is evaluated with `InterpMeter.evalE`, the same bounded evaluator
 `stepBaseCmdStore` uses, so production never invokes `evalFully`. A failing assert is
 `emit`-ted (the halt/collect policy lives in each instance's `emit`).
 
@@ -130,7 +130,7 @@ abbrev StepCmdM.toStore {P : PureExpr} [InterpLang P] {CmdT : Type} {m : Type �
     draws a Boolean through `InterpEffects.choose` (`true` for its first label), as
     `resolveGuard` resolves an `if (*)`; a choice that is not a Boolean literal (a symbol) is
     resolved by `InterpEffects.branch`, as a guard is. -/
-def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
+def stepInterpCFG [InterpMeter P m] (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
     ICFGConfig l CmdT P → m (ICFGConfig l CmdT P)
   | .atBlock g t ρ =>
     match List.lookup t g.blocks with
@@ -142,7 +142,7 @@ def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
   | .inBlock g _t [] tr ρ =>
     match tr with
     | .condGoto c tlbl elbl _ =>
-      match InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c with
+      InterpMeter.evalE (P := P) fuel ρ.factory ρ.store.get c fun r => match r with
       | some v =>
         match InterpLang.boolLit? v with
         | some true => pure (.atBlock g tlbl ρ)
@@ -163,8 +163,8 @@ def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
   | .terminal ρ => pure (.terminal ρ)
 
 /-- The CFG driver: step until a `.terminal` config or `fuel` runs out, each step at `fuel`. -/
-abbrev runInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) (cfgc : ICFGConfig l CmdT P) :
-    m (ICFGConfig l CmdT P) :=
+abbrev runInterpCFG [InterpMeter P m] (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat)
+    (cfgc : ICFGConfig l CmdT P) : m (ICFGConfig l CmdT P) :=
   go fuel cfgc
 where
   /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
@@ -176,7 +176,7 @@ where
         match n with
         | 0 => throw .replayFuelExhausted
         | n + 1 => do
-          let next ← stepInterpCFG stepCmd fuel cfgc
+          let next ← InterpMeter.tick (P := P) (stepInterpCFG stepCmd fuel cfgc)
           go n next
 
 end -- public section

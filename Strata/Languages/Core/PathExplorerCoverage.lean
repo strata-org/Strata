@@ -1350,7 +1350,7 @@ private theorem ext_symStepCmd (c : ExploreCfg) (fuel : Nat)
         | refine ext_bind (ext_nameValue _ _) fun _ => ?_
         | (split <;> try dsimp only))
     unfold stepBaseCmdStore
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact ext_pure _
       | exact ext_throw _
@@ -1362,10 +1362,11 @@ private theorem ext_symStepCmd (c : ExploreCfg) (fuel : Nat)
 /-- Guard resolution adds at most the guard or its negation. -/
 private theorem ext_resolveGuard (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang c))
     (g : ExprOrNondet Expression) :
-    Ext (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g) := by
+    Ext (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g) := by
   cases g with
   | det e =>
     unfold resolveGuard
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact ext_pure _
       | exact ext_throw _
@@ -1383,7 +1384,7 @@ private theorem ext_resolveGuard (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expr
 /-- A structured step adds entries only at the front of the path condition. -/
 private theorem ext_stepInterp (c : ExploreCfg) (fuel : Nat)
     (k : @IConfig Expression (symLang c) Command) :
-    Ext (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+    Ext (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
       (symStepCmd c) fuel k) := by
   induction k with
   | stmt stmt env =>
@@ -1421,7 +1422,7 @@ private theorem ext_stepInterp (c : ExploreCfg) (fuel : Nat)
 /-- A CFG step adds entries only at the front of the path condition. -/
 private theorem ext_stepInterpCFG (c : ExploreCfg) (fuel : Nat)
     (k : @ICFGConfig String Command Expression (symLang c)) :
-    Ext (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+    Ext (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
       (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k) := by
   cases k with
   | atBlock g t ρ =>
@@ -1438,7 +1439,7 @@ private theorem ext_stepInterpCFG (c : ExploreCfg) (fuel : Nat)
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [stepInterpCFG]
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         repeat' (first
           | exact ext_pure _
           | exact ext_throw _
@@ -1541,7 +1542,7 @@ private theorem one_symStepCmd (c : ExploreCfg) (fuel : Nat)
         | refine one_bind (one_nameValue _ _) fun _ => ?_
         | (split <;> try dsimp only))
     unfold stepBaseCmdStore
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact one_of_keep (keep_pure _)
       | exact one_of_keep (keep_throw _)
@@ -1611,10 +1612,11 @@ private theorem forks_branch (c : ExploreCfg) (hn : NegSound holds)
 private theorem forks_resolveGuard (c : ExploreCfg) (hn : NegSound holds) (fuel : Nat)
     (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression) :
     Forks holds
-      (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g) := by
+      (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g) := by
   cases g with
   | det e =>
     unfold resolveGuard
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact forks_of_one (one_of_keep (keep_pure _))
       | exact forks_of_one (one_of_keep (keep_throw _))
@@ -1632,7 +1634,7 @@ private theorem forks_resolveGuard (c : ExploreCfg) (hn : NegSound holds) (fuel 
 /-- A structured step `Forks`. -/
 private theorem forks_stepInterp (c : ExploreCfg) (hn : NegSound holds) (fuel : Nat)
     (k : @IConfig Expression (symLang c) Command) :
-    Forks holds (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+    Forks holds (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
       (symStepCmd c) fuel k) := by
   have kp : ∀ {α : Type} (a : α), Forks holds (pure a : ForkM α) :=
     fun a => forks_of_one (one_of_keep (keep_pure a))
@@ -1675,7 +1677,7 @@ private theorem forks_stepInterp (c : ExploreCfg) (hn : NegSound holds) (fuel : 
 private theorem forks_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel : Nat)
     (k : @ICFGConfig String Command Expression (symLang c)) :
     Forks holds (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c)
-      _ _ (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k) := by
+      _ _ _ (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k) := by
   cases k with
   | atBlock g t ρ =>
     simp only [stepInterpCFG]
@@ -1691,7 +1693,7 @@ private theorem forks_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [stepInterpCFG]
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         repeat' (first
           | exact forks_of_one (one_of_keep (keep_pure _))
           | exact forks_of_one (one_of_keep (keep_throw _))
@@ -1864,7 +1866,7 @@ private theorem total_symStepCmd (c : ExploreCfg) (fuel : Nat)
           subst hev; cases h)) fun _ => total_pure _
       | init x ty e md =>
         unfold stepBaseCmdStore
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         repeat' (first
           | exact total_pure _
           | exact total_throw _
@@ -1872,7 +1874,7 @@ private theorem total_symStepCmd (c : ExploreCfg) (fuel : Nat)
           | (split <;> try dsimp only))
       | set x e md =>
         unfold stepBaseCmdStore
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         repeat' (first
           | exact total_pure _
           | exact total_throw _
@@ -1892,10 +1894,11 @@ private theorem total_symStepCmd (c : ExploreCfg) (fuel : Nat)
 private theorem total_resolveGuard (c : ExploreCfg) (hn : NegSound holds) (fuel : Nat)
     (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression) :
     Total holds
-      (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g) := by
+      (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g) := by
   cases g with
   | det e =>
     unfold resolveGuard
+    dsimp only [InterpMeter.evalE_unmetered]
     repeat' (first
       | exact total_pure _
       | exact total_throw _
@@ -1916,7 +1919,7 @@ private theorem total_stepInterp (c : ExploreCfg) (hn : NegSound holds) (fuel : 
     (k : @IConfig Expression (symLang c) Command)
     (hk : stmtAtAssume (scfg := c) k = false) :
     Total holds
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k) := by
   induction k with
   | stmt stmt env =>
@@ -1963,7 +1966,7 @@ private theorem total_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel
     (k : @ICFGConfig String Command Expression (symLang c))
     (hk : blockAtAssume (scfg := c) k = false) :
     Total holds
-      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k) := by
   cases k with
   | atBlock g t ρ =>
@@ -1981,7 +1984,7 @@ private theorem total_stepInterpCFG (c : ExploreCfg) (hn : NegSound holds) (fuel
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [stepInterpCFG]
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         repeat' (first
           | exact total_pure _
           | exact total_throw _
@@ -2062,7 +2065,7 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
   unfold stepBase
   refine addsOnly_bind_keep ?_ fun _ => keep_pure _
   unfold stepBaseCmdStore
-  dsimp only [Cmd.rEmittedEvents]
+  dsimp only [InterpMeter.evalE_unmetered, Cmd.rEmittedEvents]
   refine addsOnly_bind_keep ?_ fun _ => keep_pure _
   show AddsOnly c _ ((evalCond _ >>= fun v => assumeCond l v md) >>= fun _ => List.forM [] _)
   exact addsOnly_bind_keep hemit fun _ => keep_pure _
@@ -2072,7 +2075,7 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
 private theorem addsOnly_stepInterp (c : ExploreCfg) (fuel : Nat)
     (k : @IConfig Expression (symLang c) Command) (hk : stmtAtAssume (scfg := c) k = true) :
     AddsOnly c (stmtAssumeEntry (scfg := c) k)
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k) := by
   induction k with
   | stmt stmt env =>
@@ -2113,7 +2116,7 @@ private theorem addsOnly_stepInterpCFG (c : ExploreCfg) (fuel : Nat)
     (k : @ICFGConfig String Command Expression (symLang c))
     (hk : blockAtAssume (scfg := c) k = true) :
     AddsOnly c (blockAssumeEntry (scfg := c) k)
-      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k) := by
   cases k with
   | atBlock => simp [blockAtAssume] at hk

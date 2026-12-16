@@ -64,6 +64,9 @@ inductive StopReason where
   /-- A call nested deeper than the run's call-depth limit (`defaultMaxCallDepth` unless the
       run sets another). -/
   | callDepthExceeded
+  /-- A metered run (an `InterpMeter` that charges a work budget) that needs more work than its
+      budget has left. -/
+  | outOfWork
   | oracleExhausted
   | expectedBooleanChoice
   | expectedValueChoice
@@ -128,6 +131,7 @@ inductive StopReason where
 def StopReason.describe : StopReason → String
   | .replayFuelExhausted => "replay fuel was exhausted"
   | .callDepthExceeded => "the call-depth limit was exceeded"
+  | .outOfWork => "the run ran out of its work budget"
   | .oracleExhausted => "the nondeterministic-choice oracle was exhausted"
   | .expectedBooleanChoice => "expected a Boolean oracle choice"
   | .expectedValueChoice => "expected a value oracle choice"

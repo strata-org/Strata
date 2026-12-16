@@ -277,6 +277,45 @@ gZero: ❓ unknown
     IO.println
   (← verdictLines (parse axiomCpPgm)).forM IO.println
 
+/-! An axiom reaching a value the range constraints do not (here a result of the uninterpreted
+`mk`) is in every obligation's query, so it makes every counterexample of the program possibly
+spurious, an int-only one included: `Rfail` is unknown. It must be: in `vacuousPgm` the axiom
+holds of no `cpString` (a string of length `0` other than the empty one), so the source program
+has no model and `Vfail` holds vacuously, while the target can satisfy the axiom with a value of
+`mk(0)` outside the encodings and refute `Vfail`, a counterexample a source replay of `V`, which
+does not read the axioms, would confirm. -/
+
+private def unconstrainedAxPgm : StrataDDM.Program :=
+#strata
+program Core;
+function mk(x : int) : cpString;
+axiom [mkAx]: cpstr.len(mk(0)) == 1;
+procedure R(y : int)
+{
+  assert [Rfail]: y == 2;
+};
+#end
+
+private def vacuousPgm : StrataDDM.Program :=
+#strata
+program Core;
+function mk(x : int) : cpString;
+axiom [vac]: cpstr.len(mk(0)) == 0 && !(mk(0) == cp"");
+procedure V(y : int)
+{
+  assert [Vfail]: y == 2;
+};
+#end
+
+/--
+info: Rfail: ❓ unknown
+Vfail: ❓ unknown
+-/
+#guard_msgs in
+#eval do
+  (← verdictLines (parse unconstrainedAxPgm)).forM IO.println
+  (← verdictLines (parse vacuousPgm)).forM IO.println
+
 /-! ## A kept declaration over a translated function
 
 The datatype `Named` has a `cpString` field, so the phase keeps it and the axiom over it as they
@@ -310,9 +349,8 @@ info: vac: 🚨 SMT Encoding Error! SMT encoding: the type Named holds strings o
 
 A trigger over a carrier string is kept when its translation keeps its terms' shape, and dropped
 otherwise: `cpstr.len(s)` becomes arithmetic over `str.len`, which is not a pattern, and a term the
-phase cannot translate exactly would put the fail-closed marker in the trigger, which would make
-the encoder refuse every obligation the axiom is an assumption of. Without a trigger the solver
-chooses its own, and both obligations pass. -/
+phase cannot translate exactly is read through an uninterpreted function, which is no term of the
+source trigger. Without a trigger the solver chooses its own, and both obligations pass. -/
 
 private def lenTriggerPgm : StrataDDM.Program :=
 #strata
@@ -325,7 +363,7 @@ procedure T(x : cpString)
 };
 #end
 
-private def markerTriggerPgm : StrataDDM.Program :=
+private def absTriggerPgm : StrataDDM.Program :=
 #strata
 program Core;
 function h (s : cpString) : bool;
@@ -344,7 +382,7 @@ unrelated: ✅ pass
 -/
 #guard_msgs in
 #eval do
-  for p in [lenTriggerPgm, markerTriggerPgm] do
+  for p in [lenTriggerPgm, absTriggerPgm] do
     (← verdictLines (parse p)).forM IO.println
 
 /-! A dropped trigger may read a variable the assertion's body does not: here `x`, declared and
@@ -533,9 +571,9 @@ intFailSeq: ❌ fail
     (← verdictLines (parse flagModesPgm) { Core.VerifyOptions.quiet with vcgen := v }
       (phases := some (withPhase { Core.VerifyOptions.quiet with vcgen := v }))).forM IO.println
 
-/-! A lambda the phase cannot translate, holding another, is kept whole under the fail-closed
-marker. The phase runs after `lambdaLift`, so no phase lifts the inner lambda out of the
-marker's argument: `usesH` fails closed and `other` passes. -/
+/-! A term the phase cannot translate, holding a lambda, is read through an uninterpreted function
+of its variables, so the inner lambda is gone from the output, which the phase leaves after
+`lambdaLift`: `usesH` is unknown and `other` passes. -/
 
 private def lamHPgm : StrataDDM.Program :=
 #strata
@@ -550,21 +588,23 @@ procedure L(s : Sequence (cpString -> int))
 
 /--
 info: other: ✅ pass
-usesH: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+usesH: ❓ unknown
 -/
 #guard_msgs in
 #eval do (← verdictLines (parse lamHPgm)).forM IO.println
 
 /-! `Map.sepImp` quantifies over every heap that splits off from its heap, so at a type holding a
-`cpString` the phase keeps it under the fail-closed marker: the translated quantification would
-range over maps whose cells are not encodings (`sep`). `Map.sepConj` at `Map int cpString` is
-translated, since its value type is `eqSafe` and a split of an encoded heap has encoded cells,
-but a predicate over such heaps written as a lambda
-is a function of a type holding a `cpString` inside, which the phase keeps under the marker too,
-so `sepFact` and `sepWrong` fail closed rather than pass and fail. These pins are a tripwire: when
-they stop failing closed (a change lets the phase state predicates over such heaps), replace them
-with the check they stand for, `sepFact` passing and `sepWrong` failing; likewise when `sep`
-stops failing closed, `Map.sepImp` at carrier types needs its own argument. -/
+`cpString` the phase does not translate it: the translated quantification would range over maps
+whose cells are not encodings, and no first-order function can read it, as its predicates are of
+a function type, so it is kept as it is and the SMT encoder refuses `sep`. `Map.sepConj` at
+`Map int cpString` is translated, since its value type is `eqSafe` and a split of an encoded heap
+has encoded cells, but a predicate over such heaps written as a lambda is a function of a type
+holding a `cpString` inside, so the phase reads the application through an uninterpreted
+function of the heap, and `sepFact` and `sepWrong`
+are unknown rather than pass and fail. These pins are a tripwire: when they stop being unknown (a
+change lets the phase state predicates over such heaps), replace them with the check they stand
+for, `sepFact` passing and `sepWrong` failing; likewise when `sep` gets a verdict,
+`Map.sepImp` at carrier types needs its own argument. -/
 
 private def sepPgm : StrataDDM.Program :=
 #strata
@@ -584,10 +624,10 @@ procedure C(h : Map int cpString)
 #end
 
 /--
-info: sep: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+info: sep: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
 plain: ✅ pass
-sepFact: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
-sepWrong: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expression stringsToSmt could not translate exactly into SMT-LIB strings (it is kept under StringsToSmt.FailClosed); the obligation fails closed
+sepFact: ❓ unknown
+sepWrong: ❓ unknown
 -/
 #guard_msgs in
 #eval do (← verdictLines (parse sepPgm)).forM IO.println
@@ -596,10 +636,12 @@ sepWrong: 🚨 SMT Encoding Error! SMT encoding: this obligation holds an expres
 heap's value type, and a target heap has cells at keys that encode no source key. They are
 translated only at an `eqSafe` heap type, keys and values: at `Map int (cpString -> int)` the
 cell equality is not decided on the encodings (two encodings of the same function can differ off
-the image), so the phase keeps both under the fail-closed marker; at `Map cpString int` the keys
-hold a non-SMT string, a map type the phase refuses outright, as it does every such map. The surface syntax always applies them, so these cases are built as Core
-expressions: the operator is read off its own annotation, so applied to fewer arguments, passed
-as a value, or with no annotation at all, it fails closed; at `Map int cpString` it is kept. -/
+the image), so the phase reads both through uninterpreted functions; at `Map cpString int` the
+keys hold a non-SMT string, a map type the phase refuses outright, as it does every such map. The
+surface syntax always applies them, so these cases are built as Core expressions: the operator is
+read off its own annotation, so applied to fewer arguments or passed as a value, it is a value of
+a function type, kept as it is, and with no annotation at all it is refused; at
+`Map int cpString` it is kept. -/
 
 private def fnHeapTy : LMonoTy := .tcons "Map" [.int, .arrow (.tcons "cpString" []) .int]
 private def cpHeapTy : LMonoTy := .tcons "Map" [.int, .tcons "cpString" []]
@@ -615,36 +657,45 @@ private def sepConjTy (h v : LMonoTy) : LMonoTy :=
 private def opE (name : String) (ty : Option LMonoTy) : Core.Expression.Expr :=
   .op default ⟨name, ()⟩ ty
 
-/-- Whether translating `e` puts some part of it under the fail-closed marker. -/
-private def keptUnderMarker (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr e with
-  | .ok e' => e'.getOps.any (·.name == Core.stringsToSmtFailClosed)
+/-- Whether translating `e` reads some part of it through an uninterpreted function. -/
+private def abstracted (e : Core.Expression.Expr) : Bool :=
+  Core.StringsToSmt.abstracts Core.StringsToSmt.genRootBase e
+
+/-- Whether translating `e` gives `e` itself. -/
+private def keptAsIs (e : Core.Expression.Expr) : Bool :=
+  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
+  | .ok e' => e' == e
   | .error _ => false
 
--- Unapplied, at a value type that is not `eqSafe`: fails closed.
-#guard keptUnderMarker
+-- Unapplied, at a value type that is not `eqSafe`: a value of a function type, which no
+-- first-order function reads, so kept as it is, for the SMT encoder to refuse.
+#guard keptAsIs
   (opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))))
-#guard keptUnderMarker
+#guard keptAsIs
   (opE "Map.split" (some (splitTy fnHeapTy (.arrow (.tcons "cpString" []) .int))))
--- Passed as a value, the argument of a function `g`: fails closed.
-#guard keptUnderMarker
-  (.app default (opE "g" (some (.arrow (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))
-      .bool)))
-    (opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int)))))
--- With no annotation: fails closed.
-#guard keptUnderMarker (opE "Map.sepConj" none)
-#guard keptUnderMarker (opE "Map.split" none)
+-- Passed as a value, the argument of a function `g`: the argument is kept as it is too.
+#guard
+  let sepConj := opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int)))
+  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase
+    (.app default (opE "g" (some (.arrow (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))
+      .bool))) sepConj) with
+  | .ok (.app _ _ a) => a == sepConj
+  | _ => false
 /-- Whether the phase refuses to translate `e`. -/
 private def refused (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr e with
+  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
   | .ok _ => false
   | .error _ => true
+
+-- With no annotation: refused, as no signature can be given to a function to read it through.
+#guard refused (opE "Map.sepConj" none)
+#guard refused (opE "Map.split" none)
 
 -- At a heap type whose keys hold a `cpString`: refused, as every such map is.
 #guard refused (opE "Map.sepConj" (some (sepConjTy cpKeyHeapTy .int)))
 #guard refused (opE "Map.split" (some (splitTy cpKeyHeapTy .int)))
 -- At an `eqSafe` heap type: translated.
-#guard !keptUnderMarker (opE "Map.sepConj" (some (sepConjTy cpHeapTy (.tcons "cpString" []))))
-#guard !keptUnderMarker (opE "Map.split" (some (splitTy cpHeapTy (.tcons "cpString" []))))
+#guard !abstracted (opE "Map.sepConj" (some (sepConjTy cpHeapTy (.tcons "cpString" []))))
+#guard !abstracted (opE "Map.split" (some (splitTy cpHeapTy (.tcons "cpString" []))))
 
 end Strata.Test.StringsToSmtRequired

@@ -71,7 +71,8 @@ def classProg : UnorderedProgram :=
 -- The class constraint of `A` on `x` is a Boolean term: `$Composite.tag(x) == $Tag.A`,
 -- each operator at its declared type.
 #guard LExpr.typeCheck [] (substFvars [(LowerComposites.compositeBinder, refVar)]
-  (LowerCompositesRef.tagConstraint classProg [] "A")) == some .bool
+  (LowerCompositesRef.tagConstraint classProg []
+    (LowerCompositesRef.subclassesRev classProg) "A")) == some .bool
 
 -- The axiom that two tag constants differ is a Boolean term.
 #guard (LowerCompositesRef.distinctTags ["A", "B"]).map (LExpr.typeCheck []) == [some .bool]

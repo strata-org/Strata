@@ -332,6 +332,55 @@ private def cleanObligation : Imperative.ProofObligation Core.Expression :=
     assumptions := [[.assumption "precond_x_positive" (.true testLoc) #[]]],
     obligation := .true testLoc, metadata := {} }
 
+/-- `labelConflictPgm` with the loop in a block labelled `$__loopElim_havoc_loop_0`, the target of
+    its `exit`: a well-formed program whose loop body exits to a label with the prefix of the
+    blocks LoopElim mints. -/
+def labelBlockPgm :=
+#strata
+program Core;
+procedure conflict(n : int)
+{
+  var i : int;
+  i := 0;
+  $__loopElim_havoc_loop_0: {
+    while (int.lt(i, n))
+    {
+      exit $__loopElim_havoc_loop_0;
+    }
+  }
+};
+#end
+
+-- The phase labels its blocks under a label prefix no name of the program starts with, so it
+-- accepts the loop body of `labelBlockPgm` that exits to the program's block
+-- `$__loopElim_havoc_loop_0`, and the exit still targets that block.
+/--
+info: program Core;
+
+procedure conflict (n : int)
+{
+  var i : int;
+  i := 0;
+  $__loopElim_havoc_loop_0: {
+    if (int.lt(i, n)) {
+      $__loopElim___arbitrary_iter_facts_loop_0: {
+        $__loopElim___havoc_loop_0: {
+
+        }
+        assume [$__loopElimAssume_guard_loop_0]: int.lt(i, n);
+        exit $__loopElim_havoc_loop_0;
+      }
+      $__loopElim___havoc_loop_0: {
+
+      }
+      assume [$__loopElimAssume_not_guard_loop_0]: !(int.lt(i, n));
+    }
+  }
+};
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println (runLoopElimPhase (translate labelBlockPgm))
+
 -- loopElimPipelinePhase: rejects sat when obligation has loop-elim labels
 #guard (satResult.adjustForPhases [loopElimPipelinePhase.phase] loopElimObligation).1 == unknownResult
 

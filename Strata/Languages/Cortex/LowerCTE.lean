@@ -145,9 +145,11 @@ def nondetWrite? : IRCmd → Option String
   | _ => none
 
 /-- Whether the assumption `c` is about the variable `x` alone: it reads `x` and no other
-variable than `$heap`. -/
+variable than those that hold the heap, whose names start with `$heap` (`$heap`, or the next
+reference `$heapNext` and the field maps `$heap$C.f` of the per-field heap). -/
 def assumesOnly (x : String) : IRCmd → Bool
-  | .cmd (.assume _ e _) => ((Liveness.exprVars e).filter (· != "$heap")).eraseDups == [x]
+  | .cmd (.assume _ e _) =>
+    ((Liveness.exprVars e).filter (!"$heap".isPrefixOf ·)).eraseDups == [x]
   | _ => false
 
 /-- The commands `cs` as units: each command with the assumptions about its variable alone
@@ -165,11 +167,11 @@ termination_by cs => cs.length
 assumptions about the arbitrary value of a dead local. A local is a variable that an `init` of
 `b` declares and that is no parameter. After a nondeterministic write of a local, the
 assumption of its constraint and the assumptions that follow the write and read only the local
-and `$heap` are about its arbitrary value. When the local is dead after them (every path from
-there assigns it before reading it, `Liveness`), they are left out: they constrain no value a
-command reads, only that a value meeting them exists in the state. For a class, after
-`HeapExplicit`, that is an object of the class allocated in `$heap`, a fact that costs the
-solver work and that no check needs; for a constrained type that no value meets, the
+and the heap (`assumesOnly`) are about its arbitrary value. When the local is dead after them
+(every path from there assigns it before reading it, `Liveness`), they are left out: they
+constrain no value a command reads, only that a value meeting them exists in the state. For a
+class, after `HeapExplicit`, that is an object of the class allocated in `$heap`, a fact that
+costs the solver work and that no check needs; for a constrained type that no value meets, the
 assumption is false and every path through it would pass vacuously. Leaving an assumption out
 keeps every run, so the result over-approximates the body with the assumptions. -/
 def lowerLive (ctx : Ctx) (p : Procedure) (b : Body) : Body :=
@@ -194,7 +196,8 @@ def lowerLive (ctx : Ctx) (p : Procedure) (b : Body) : Body :=
     (l, { blk with cmds }) } }
 
 def varTypes (cs : List ConstrainedDecl) (p : Procedure) : Std.HashMap String String :=
-  let isCon := fun (t : LTy) => (conTyName? t).filter fun n => cs.any (·.name == n)
+  let names : Std.HashSet String := Std.HashSet.ofList (cs.map (·.name))
+  let isCon := fun (t : LTy) => (conTyName? t).filter names.contains
   let params := (p.inputs ++ p.outputs).foldl (fun m (x, t) =>
     match isCon t with | some n => m.insert x.name n | none => m) {}
   match p.body with
@@ -243,6 +246,32 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
     let blocks := (entry, ({ cmds := inChecks, transfer := .jump b.cfg.entry } : LBlock)) :: blocks
     { b with cfg := { entry, blocks := numberLabels blocks } }
   { p with body }
+
+/-- `baseOf` with the constrained types read from `m`, which holds the first constrained type of
+each name. -/
+private def baseOfBy (m : Std.HashMap String ConstrainedDecl) (name : String) :
+    Nat → Option LMonoTy
+  | 0 => none
+  | fuel + 1 => match m[name]? with
+    | none => none
+    | some c => match c.base with
+      | .forAll _ (.tcons b []) => (baseOfBy m b fuel).orElse fun _ => some (.tcons b [])
+      | .forAll _ t => some t
+
+mutual
+/-- `valueTy` with the constrained types read from `m` (`baseOfBy`), in a time independent of
+their number. -/
+private def valueTyBy (m : Std.HashMap String ConstrainedDecl) (t : LMonoTy) : LMonoTy :=
+  match t with
+  | .tcons n [] => (baseOfBy m n 32).getD t
+  | .tcons n args => if (arrayElem? t).isSome then t else .tcons n (valueTyListBy m args)
+  | t => t
+
+/-- `valueTyBy` on each type of a list. -/
+private def valueTyListBy (m : Std.HashMap String ConstrainedDecl) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => valueTyBy m t :: valueTyListBy m ts
+end
 
 mutual
 /-- The type names that `t` mentions inside the element type of an array type; `inElem` says
@@ -311,12 +340,15 @@ def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram) :
     Except String UnorderedProgram :=
   let cs := p.constrained
   if cs.isEmpty then .ok p else
-  let isCon := fun (t : LTy) => (conTyName? t).filter fun n => cs.any (·.name == n)
+  let names : Std.HashSet String := Std.HashSet.ofList (cs.map (·.name))
+  let isCon := fun (t : LTy) => (conTyName? t).filter names.contains
+  let byName : Std.HashMap String ConstrainedDecl := cs.foldr (fun c m => m.insert c.name c) {}
   let procs : Std.HashMap String (List (Option String) × List (Option String)) :=
     p.procedures.foldl (fun s pr => s.insert pr.name (pr.inputs.map (isCon ·.2), pr.outputs.map (isCon ·.2))) {}
   let classes := if nativeTests then p.composites.map (·.name) else []
   let q := p.mapProcedures (lowerProcedure witnessHavoc classes nativeTests cs procs)
-  let q := q.mapMonoTys (valueTy cs) (elem := id) (test := if nativeTests then id else valueTy cs)
+  let q := q.mapMonoTys (valueTyBy byName) (elem := id)
+    (test := if nativeTests then id else valueTyBy byName)
   let kept := withComponentElemTys q (Std.HashSet.ofList (arrayElemTyNames q))
   .ok { q with constrained := q.constrained.filter (kept.contains ·.name) }
 

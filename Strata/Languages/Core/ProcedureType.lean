@@ -210,6 +210,63 @@ def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
     f!"[{procName}]: a CFG-local is declared in a block that lies on a cycle; \
        a loop-carried declaration would be re-initialized on re-entry."
 
+namespace InitsNotReachable
+
+/-- The state of one search of `initsNotReachableB`: each node's tags, and the work list of
+(node, tag) pairs. -/
+abbrev SearchState := Std.HashMap String (List String) × List (String × String)
+
+/-- One push: give node `t` the tag `s`, unless it carries `s` already or carries two tags; a new
+tag goes on the work list too. -/
+private def push (s t : String) (st : SearchState) : Id (ForInStep SearchState) :=
+  if (decide ((st.fst.getD t []).length < 2) && !(st.fst.getD t []).contains s) = true then
+    pure (ForInStep.yield (st.fst.insert t (s :: st.fst.getD t []), (t, s) :: st.snd))
+  else pure (ForInStep.yield (st.fst, st.snd))
+
+/-- One round of the work loop: stop on an empty work list; else pop `(u, s)` and push `s` to
+each successor of `u`. -/
+private def round (succs : Std.HashMap String (List String)) (_ : Nat) (st : SearchState) :
+    Id (ForInStep SearchState) :=
+  match st.snd with
+  | [] => pure (ForInStep.done (st.fst, st.snd))
+  | (u, s) :: rest => do
+    let st ← forIn (succs.getD u []) (st.fst, rest) (push s)
+    pure (ForInStep.yield (st.fst, st.snd))
+
+/-- Seeding the search from the declarer `s`: push `s` to each of its successors. -/
+private def seed (succs : Std.HashMap String (List String)) (s : String) (st : SearchState) :
+    Id (ForInStep SearchState) := do
+  let st ← forIn (succs.getD s []) (st.fst, st.snd) (push s)
+  pure (ForInStep.yield (st.fst, st.snd))
+
+/-- The final check of one declarer `t`: reject when `t` carries a tag other than its own. -/
+private def check (tags : Std.HashMap String (List String)) (t : String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if ((tags.getD t []).any fun x => x != t) = true then pure (ForInStep.done (some false, ()))
+  else pure (ForInStep.yield (none, ()))
+
+/-- One local's search from its declarers `srcs`: seed from each, then run the work loop for at
+most `fuel` rounds. The result is the tag map. -/
+private def search (succs : Std.HashMap String (List String)) (fuel : Nat) (srcs : List String) :
+    Std.HashMap String (List String) := Id.run do
+  let st ← forIn srcs ((∅, []) : SearchState) (seed succs)
+  let st ← forIn [0:fuel] (st.fst, st.snd) (round succs)
+  pure st.fst
+
+/-- One local's group of reachable declarers: skip it if it has fewer than two; else search from
+its declarers and check each of them. A rejection (`some false`) stops the loop over groups. -/
+private def group (succs : Std.HashMap String (List String)) (fuel : Nat)
+    (x : Expression.Ident × List String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if x.snd.length < 2 then pure (ForInStep.yield (none, ()))
+  else do
+    let r ← forIn x.snd (none, ()) (check (search succs fuel x.snd))
+    match r.fst with
+    | some r => pure (ForInStep.done (some r, ()))
+    | none => pure (ForInStep.yield (none, ()))
+
+end InitsNotReachable
+
 /-- No two *reachable* blocks declaring the same local are reach-comparable —
 i.e. one does not lie on a path from the other. `ds` is the shared
 `cfgInitDeclBlocks cfg`, computed once by the caller.
@@ -224,32 +281,13 @@ it collects two, at least one differs from `t`. Each node gains at most two
 labels, so each search is linear in the size of `succs`. -/
 def initsNotReachableB (ds : List (Expression.Ident × String)) (reachable : Std.HashSet String)
     (succs : Std.HashMap String (List String)) : Bool := Id.run do
-  let groups := ds.groupValuesByKey reachable.contains
   -- Each push adds a label to a node, at most two per node.
   let fuel := 2 * succMapSize succs + 1
-  for (_, srcs) in groups.toList do
-    if srcs.length < 2 then continue
-    let mut tags : Std.HashMap String (List String) := {}
-    let mut work : List (String × String) := []
-    for s in srcs do
-      for t in succs.getD s [] do
-        let cur := tags.getD t []
-        if cur.length < 2 && !cur.contains s then
-          tags := tags.insert t (s :: cur)
-          work := (t, s) :: work
-    for _ in [0:fuel] do
-      match work with
-      | [] => break
-      | (u, s) :: rest =>
-        work := rest
-        for t in succs.getD u [] do
-          let cur := tags.getD t []
-          if cur.length < 2 && !cur.contains s then
-            tags := tags.insert t (s :: cur)
-            work := (t, s) :: work
-    for t in srcs do
-      if (tags.getD t []).any (· != t) then return false
-  return true
+  let r ← forIn (ds.groupValuesByKey reachable.contains).toList (none, ())
+    (InitsNotReachable.group succs fuel)
+  match r.fst with
+  | some r => pure r
+  | none => pure true
 
 /-- Error unless no two reachable same-local declarers are reach-comparable.
 

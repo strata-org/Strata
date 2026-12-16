@@ -11,9 +11,8 @@ meta import StrataLaurel.Tests.Util.TestLaurel
 
 `HeapExplicit.run` refuses a program on which its lowering would not over-approximate the
 relation (`HeapExplicit.inputError?`):
-- a field access, a `new` or a `throw` whose operand is not of a type that erases to `Ref`
-  (`heapCmdTyped`): a value of the sort `Composite` has no step in the lowered `$heap$obj := o`;
-- a field of a type that erases to `Composite` (`fieldsNoComposite`);
+- a field access, a `new` or a `throw` whose operand is not of a type that erases to `$Composite`
+  (`heapCmdTyped`);
 - the initializers of a `new` out of the order of the class's fields, or naming a field whose
   name has a `.` (`newCanon`), so that the lowering of a `new` determines it.
 
@@ -74,9 +73,9 @@ procedure p()
 };
 #end
 
--- A field read whose receiver is no reference.
+-- A field read whose receiver is no object.
 /--
-info: refused: 'p': the receiver of a field access, the target of a `new` or a thrown value is not of a type that erases to `Ref`
+info: refused: 'p': the receiver of a field access, the target of a `new` or a thrown value is not of a type that erases to `$Composite`
 -/
 #guard_msgs in
 #eval heRun (mapCmds fun
@@ -93,9 +92,9 @@ procedure p()
 };
 #end
 
--- A field of a type that erases to `Composite`.
+-- A field of a type that erases to `$Composite`, as a field of a class type does, is accepted.
 /--
-info: refused: a field has a type that erases to `Composite`; a field of a class type must erase to `Ref`
+info: accepted
 -/
 #guard_msgs in
 #eval heRun (fun Γ => { Γ with composites := Γ.composites.map fun c =>

@@ -10,7 +10,7 @@ public import Strata.Languages.Cortex.Pipeline
 import all Strata.Languages.Cortex.AST
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.Semantics
-import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import all Strata.Languages.Cortex.TypedRunProps
 import all Strata.Languages.Cortex.Pipeline
 import all Strata.Languages.Cortex.TrivialPassesCorrect
@@ -52,10 +52,10 @@ private theorem declAnn_procs {ps : List Procedure} :
     declAnn { Γ with procedures := ps } = declAnn Γ := by
   funext p b x; simp only [declAnn, declTyOf_procs, eraseTy_procs]
 
-/-- Whether a type erases to `Ref` reads no procedure. -/
-private theorem isRefTy_procs {ps : List Procedure} :
-    isRefTy { Γ with procedures := ps } = isRefTy Γ := by
-  funext t; simp only [isRefTy, eraseTy_procs]
+/-- Whether a type erases to `$Composite` reads no procedure. -/
+private theorem isObjTy_procs {ps : List Procedure} :
+    isObjTy { Γ with procedures := ps } = isObjTy Γ := by
+  funext t; simp only [isObjTy, eraseTy_procs]
 
 /-- The declared type of a name in a body reads the procedure only through its parameters. -/
 private theorem declTyOf_params {p p' : Procedure} (hi : p'.inputs = p.inputs)
@@ -125,7 +125,7 @@ theorem progTyped_mapThrows (hG : ∀ q, { G q with throws := q.throws } = q)
   congr 1
   funext b
   simp only [namesTyped, callsTyped, throwsTyped, refTyped, declAgrees, declTyOf_procs,
-    declAnn_procs, eraseTy_procs, eraseExpr_procs, isRefTy_procs, virtualTargets_mapThrows hG,
+    declAnn_procs, eraseTy_procs, eraseExpr_procs, isObjTy_procs, virtualTargets_mapThrows hG,
     callTyped_mapThrows hG hi ho, hi, ho, declTyOf_params hi ho, declAnn_params hi ho]
 
 end Throws

@@ -5,20 +5,20 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicitCallsCmd
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCmd
 public import Strata.Languages.Cortex.ProgTyped
 import all Strata.Languages.Cortex.ProgTyped
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.SafeRefsProps
 import all Strata.Languages.Cortex.Module
-import all Strata.Languages.Cortex.HeapExplicit
-import all Strata.Languages.Cortex.HeapExplicitProps
-import all Strata.Languages.Cortex.HeapExplicitCallsStep
-import all Strata.Languages.Cortex.HeapExplicitCallsCall
-import all Strata.Languages.Cortex.HeapExplicitCallsEntry
-import all Strata.Languages.Cortex.HeapExplicitCallsAbstract
-import all Strata.Languages.Cortex.HeapExplicitCallsFrameOK
-import Strata.Languages.Cortex.HeapExplicitCallsMain
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEntry
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # Every variable of a Cortex run holds a value of its declared type
@@ -45,8 +45,9 @@ a call enters its callee with arguments of the callee's input types.
 - `callFrame_inputs_typed`: a well-typed call enters its callee with arguments of the types of
   the callee's inputs.
 - `cortex_reachable_typed`: every configuration a run of a typed program reaches is typed.
-- `safeValues_of_nullary`: in a factory whose constructors are constants, every ground type has
-  a value safe in every heap (`SafeValues`).
+- `safeValues_of_nullary`: in a factory whose constructors are constants and that has a null at
+  each nullable type, every ground type but `$Composite` has a value safe
+  in every heap (`SafeValues`).
 -/
 
 namespace Cortex.Sem
@@ -57,45 +58,45 @@ public section
 
 /-- The command `c` agrees with the typing `ann`: an `init` declares its name at the type `ann`
 gives the name, a call or a virtual call is well typed (`CallCmdTyped`), and a `throw` throws an
-expression that names only variables `ann` types and type-checks at `Ref` with them. -/
+expression that names only variables `ann` types and type-checks at `$Composite` with them. -/
 @[expose] def CmdTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy)
     (c : IRCmd) : Prop :=
   (∀ x t e md, c = .cmd (.init x t e md) → ann x = (eraseTy Γ t).toMonoType?) ∧
     CallCmdTyped Γ ann c ∧
     ∀ e md, c = .throw e md →
       (∀ x ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ e), (ann x).isSome) ∧
-        LExpr.typeCheck [] ((eraseExpr Γ e).annotateFvars ann) = some refTy
+        LExpr.typeCheck [] ((eraseExpr Γ e).annotateFvars ann) = some compositeTy
 
 /-- The frame `fr` agrees with the typing `ann`: so does every command of its body, no check of
-a normal return is an `init`, a handler's binder that `ann` types has the type `Ref` of an
+a normal return is an `init`, a handler's binder that `ann` types has the type `$Composite` of an
 exception, and `ann` gives each global its erased type. -/
 structure FrTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy) (fr : Fr) :
     Prop where
   cmds : ∀ lb ∈ fr.body.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdTyped Γ ann c
   exits : ∀ c ∈ fr.exits, ∀ x t e md, c ≠ .init x t e md
-  binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = refTy
+  binders : ∀ h ∈ fr.body.handlers, ∀ m, ann h.binder = some m → m = compositeTy
   globals : GlobalsAnn Γ ann
 
 /-- The CFG `cfg` of a run agrees with the typing `ann`: so does every command of its blocks, a
-handler's binder that `ann` types has the type `Ref` of an exception, and `ann` gives each
+handler's binder that `ann` types has the type `$Composite` of an exception, and `ann` gives each
 global its erased type. The CFG of a frame that agrees with `ann` does (`frTyped_cfg`). -/
 structure CfgTyped (Γ : UnorderedProgram) (ann : Core.Expression.Ident → Option LMonoTy)
     (cfg : CFG Label IBlock) : Prop where
   cmds : ∀ lb ∈ cfg.blocks, ∀ c ∈ lb.2.cmds, CmdTyped Γ ann c
-  binders : ∀ lb ∈ cfg.blocks, ∀ h ∈ lb.2.handlers, ∀ m, ann h.binder = some m → m = refTy
+  binders : ∀ lb ∈ cfg.blocks, ∀ h ∈ lb.2.handlers, ∀ m, ann h.binder = some m → m = compositeTy
   globals : GlobalsAnn Γ ann
 
 /-- The configuration `c` is typed by `ann` in the factory `f`: its state has the factory `f`
 and a store whose variables hold values of the types `ann` gives them (`TypedStore`); a running
 configuration's CFG agrees with `ann` (`CfgTyped`), and so do the remaining commands of a
-block; the exception of a raised configuration is a `Ref`. -/
+block; the exception of a raised configuration is a `$Composite`. -/
 @[expose] def CConfig.Typed (Γ : UnorderedProgram) (f : Fac)
     (ann : Core.Expression.Ident → Option LMonoTy) : CConfig → Prop
   | .atBlock cfg _ s => CfgTyped Γ ann cfg ∧ s.env.factory = f ∧ TypedStore f ann s.env.store
   | .inBlock cfg _ cs _ s => CfgTyped Γ ann cfg ∧ (∀ c ∈ cs, CmdTyped Γ ann c) ∧
       s.env.factory = f ∧ TypedStore f ann s.env.store
   | .returned s => s.env.factory = f ∧ TypedStore f ann s.env.store
-  | .raised s v => s.env.factory = f ∧ TypedStore f ann s.env.store ∧ IsOfTy f v refTy
+  | .raised s v => s.env.factory = f ∧ TypedStore f ann s.env.store ∧ IsOfTy f v compositeTy
 
 /-- The configuration `c` of a procedure execution is typed by `ann` in the factory `f`: a
 running body's configuration is (`CConfig.Typed`), and the environment of a procedure that
@@ -347,6 +348,22 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
           · cases hb
           · exact checkVar_noInit b hb
     · exact (List.mem_singleton.1 hc') ▸ hc
+  | writeField o r e md =>
+    simp only [checkedCmd] at hc'
+    split at hc'
+    · rcases List.mem_append.1 hc' with h | h
+      · exact hl checkOf_noInit h
+      · exact (List.mem_singleton.1 h) ▸ hc
+    · exact (List.mem_singleton.1 hc') ▸ hc
+  | new x k inits md =>
+    simp only [checkedCmd] at hc'
+    rcases List.mem_append.1 hc' with h | h
+    · refine hl (fun b hb => ?_) h
+      obtain ⟨⟨r, d⟩, -, hb⟩ := List.mem_flatMap.1 hb
+      cases hl : inits.lookup r with
+      | none => simp [hl] at hb
+      | some e => simp only [hl] at hb; exact checkOf_noInit b hb
+    · exact (List.mem_singleton.1 h) ▸ hc
   | readElem x a i ety md =>
     obtain ⟨vs, m⟩ := ety
     simp only [checkedCmd, List.mem_cons] at hc'
@@ -420,7 +437,9 @@ private theorem frTyped_of {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {
     simp only [declAnn, Option.bind_eq_some_iff] at hm
     obtain ⟨t, ht, hm⟩ := hm
     rw [ht, Option.all_some] at hr
-    exact Option.some.inj (hm.symm.trans (isRefTy_mono hr))
+    simp only [isObjTy, beq_iff_eq] at hr
+    rw [hr] at hm
+    exact (Option.some.inj hm).symm
 
 /-- The entry store of a well-typed call of a typed program holds values of their declared types
 in the callee's body, from a caller's store that holds values of the caller's declared types. -/
@@ -473,33 +492,35 @@ private theorem atBlock_run_noExn {Γ : UnorderedProgram}
 
 /-- The relation keeps the invariant: a command that agrees with a typing `ann` giving each
 global its erased type, run from a state of the factory `f` typed by `ann`, ends in such a state,
-and an exception it throws from a state that records none is a `Ref`; and every configuration a
-run reaches from a configuration typed by `ann` that records no exception is typed by `ann`. -/
+and an exception it throws from a state that records none is a `$Composite`; and every
+configuration a run reaches from a configuration typed by `ann` that records no exception is typed
+by `ann`. -/
 private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f : Fac} :
     (∀ s c s' evs, EvalIRCmd (Program.unordered Γ).ctx s c s' evs →
       ∀ ann, CmdTyped Γ ann c → GlobalsAnn Γ ann → s.env.factory = f →
         TypedStore f ann s.env.store → s'.env.factory = f ∧ TypedStore f ann s'.env.store ∧
-          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy)) ∧
+          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v compositeTy)) ∧
     ∀ c evs c', ReflTransTrace (StepCortex (Program.unordered Γ).ctx
         (EvalIRCmd (Program.unordered Γ).ctx)) c evs c' →
       ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann := by
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
     funext e; unfold eraseExpr; rw [ctx_eraseMono]
-  have hkeep : ∀ {s : CState}, s.exn = none → ∀ v, s.exn = some v → IsOfTy f v refTy :=
+  have hkeep : ∀ {s : CState}, s.exn = none → ∀ v, s.exn = some v → IsOfTy f v compositeTy :=
     fun hn _ hv => nomatch hn.symm.trans hv
   refine ⟨@EvalIRCmd.rec _
     (motive_1 := fun s c s' _ _ => ∀ ann, CmdTyped Γ ann c → GlobalsAnn Γ ann →
       s.env.factory = f → TypedStore f ann s.env.store → s'.env.factory = f ∧
-        TypedStore f ann s'.env.store ∧ (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy))
+        TypedStore f ann s'.env.store ∧
+          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v compositeTy))
     (motive_2 := fun s lhs n args _ s' _ _ => ∀ ann, CallArgsTyped Γ ann lhs n args →
       GlobalsAnn Γ ann → s.env.factory = f → TypedStore f ann s.env.store →
         s'.env.factory = f ∧ TypedStore f ann s'.env.store ∧
-          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy))
+          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v compositeTy))
     (motive_3 := fun p s₀ _ r _ => ∀ b, p.body = some b → p ∈ Γ.procedures →
       s₀.env.factory = f → TypedStore f (declAnn Γ p b) s₀.env.store → match r with
         | .returned s => s.env.factory = f ∧ TypedStore f (declAnn Γ p b) s.env.store
         | .raised s v => s.env.factory = f ∧ TypedStore f (declAnn Γ p b) s.env.store ∧
-            IsOfTy f v refTy)
+            IsOfTy f v compositeTy)
     (motive_4 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     (motive_5 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     (motive_6 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
@@ -507,16 +528,17 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33, @EvalIRCmd.rec_1 _
     (motive_1 := fun s c s' _ _ => ∀ ann, CmdTyped Γ ann c → GlobalsAnn Γ ann →
       s.env.factory = f → TypedStore f ann s.env.store → s'.env.factory = f ∧
-        TypedStore f ann s'.env.store ∧ (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy))
+        TypedStore f ann s'.env.store ∧
+          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v compositeTy))
     (motive_2 := fun s lhs n args _ s' _ _ => ∀ ann, CallArgsTyped Γ ann lhs n args →
       GlobalsAnn Γ ann → s.env.factory = f → TypedStore f ann s.env.store →
         s'.env.factory = f ∧ TypedStore f ann s'.env.store ∧
-          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v refTy))
+          (s.exn = none → ∀ v, s'.exn = some v → IsOfTy f v compositeTy))
     (motive_3 := fun p s₀ _ r _ => ∀ b, p.body = some b → p ∈ Γ.procedures →
       s₀.env.factory = f → TypedStore f (declAnn Γ p b) s₀.env.store → match r with
         | .returned s => s.env.factory = f ∧ TypedStore f (declAnn Γ p b) s.env.store
         | .raised s v => s.env.factory = f ∧ TypedStore f (declAnn Γ p b) s.env.store ∧
-            IsOfTy f v refTy)
+            IsOfTy f v compositeTy)
     _ _ _
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
     ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33⟩
@@ -528,21 +550,21 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     exact valueOfTy_mono hvt (by rw [ctx_eraseTy, ← hi y t e md he, hm])
   · rintro s c σ evs - - ann - - hf ht
     exact ⟨hf, ht, hkeep⟩
-  · rintro s x ty inits md cd v r h₁ h' σ' - - - hst hu ann - - rfl ht
+  · rintro s x ty inits md cd v h₁ h' σ' - - - hst hu - ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s x obj fld md v r d w σ' - - - - - hst hu ann - - rfl ht
+  · rintro s x obj fld md v d w σ' - - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s obj fld rhs md v r w d h' - - - - - - - - ann - - hf ht
+  · rintro s obj fld rhs md v w d h' - - - - - - - - ann - - hf ht
     exact ⟨hf, ht, hkeep⟩
   · rintro s x obj ty md v mty b σ' - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s x ety len md t n v r h' σ' - - - - - - hst hu ann - - rfl ht
+  · rintro s x ety len md t n v h' σ' - - - - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s x arr idx ety md a r i t w σ' - - - - - - - - hst hu ann - - rfl ht
+  · rintro s x arr idx ety md a i t w σ' - - - - - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s arr idx rhs ety md a r i w t h' - - - - - - - - - - - ann - - hf ht
+  · rintro s arr idx rhs ety md a i w t h' - - - - - - - - - - ann - - hf ht
     exact ⟨hf, ht, hkeep⟩
-  · rintro s x arr md a r n σ' - - - - hst hu ann - - rfl ht
+  · rintro s x arr md a n σ' - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
   · rintro s x obj arr md v a b σ' - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
@@ -574,7 +596,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
       htE y v m hv (callGlobals_ann hg hgd hy ▸ hm), fun _ v' hv' => ?_⟩
     cases hv'
     exact hvr
-  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - hcf - hhv - - - - - - - hgb hst hup ann - -
+  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - hcf - hhv - - - - - hgb hst hup ann - -
       rfl ht
     have ht₀ : TypedStore s.env.factory
         (fun y => if y ∈ callGlobals (Program.unordered Γ).ctx p then ann y else none) σ₀ :=
@@ -770,22 +792,24 @@ theorem cortex_reachable_typed {prog : Program} (hty : ProgTyped prog.ctx = true
   · exact (typed_all hty).2 _ _ _ htr _ rfl h₀
   · exact (typed_all hty).2 _ _ _ htr _ rfl h₀
 
-/-- A factory whose constructors have no inputs has, at every ground type, a value that holds
-only safe references in every heap or is an object: `Null` at `Ref`, and any value at another
-type, which is an object, a constructor application without arguments or no constructor
-application. -/
+/-- A factory whose constructors have no inputs, and that has a null at each nullable type, has
+at every ground type but `$Composite` a value that is safe in every heap: the null at a nullable
+type, and any value at another type, which is a constructor application without arguments or no
+constructor application. -/
 theorem safeValues_of_nullary {f : Fac}
-    (h : ∀ c ∈ f.factory.toArray, c.isConstr = true → c.inputs.values = []) : SafeValues f := by
-  intro τ hg
-  by_cases hr : τ = refTy
-  · subst hr
-    obtain ⟨n, hn, hs⟩ := HeapExplicit.null_safe (f := f)
-    exact ⟨n, hn, fun h => .inl (hs h)⟩
+    (h : ∀ c ∈ f.factory.toArray, c.isConstr = true → c.inputs.values = [])
+    (hnull : ∀ t, isNullableTy t = true →
+      ∃ v, IsOfTy f v t ∧ apiHolds f [("$o", v)] (isNullT t (apiVar "$o"))) :
+    SafeValues f := by
+  intro τ hg hτ
+  by_cases hn : isNullableTy τ = true
+  · obtain ⟨v, hv, hnv⟩ := hnull τ hn
+    refine ⟨v, hv, fun _ => .atom (not_constrOf (isDataSort_nullable hn hv))
+      (fun ho => absurd (isOfTy_unique hv ho) hτ) fun t _ ht => ?_⟩
+    obtain rfl := isOfTy_unique hv ht
+    exact .inl hnv
   · obtain ⟨v, hv⟩ := Core.exists_valueOfTy_of_ground f hg
     refine ⟨v, hv, fun _ => ?_⟩
-    by_cases ho : IsOfTy f v compositeTy
-    · exact .inr ho
-    refine .inl ?_
     by_cases hc : ∃ as, ConstrOf f v as
     · obtain ⟨as, hc⟩ := hc
       refine .constr hc ?_
@@ -796,8 +820,10 @@ theorem safeValues_of_nullary {f : Fac}
         cases args
         nofun
       · simp [h c hc hcon] at hins
-    · exact .atom (fun as hc' => hc ⟨as, hc'⟩) (fun hr' => absurd (isOfTy_unique hv hr') hr)
-        fun ho' => absurd ho' ho
+    · refine .atom (fun as hc' => hc ⟨as, hc'⟩) (fun ho => absurd (isOfTy_unique hv ho) hτ)
+        fun t ht ht' => ?_
+      rw [← isOfTy_unique hv ht'] at ht
+      exact absurd ht hn
 
 end -- public section
 

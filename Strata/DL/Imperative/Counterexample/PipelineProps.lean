@@ -22,6 +22,8 @@ Key theorems:
   end-to-end validity of the runtime fold, from a forward chain, from `LevelsOK` and from
   `LevelsOKT`.
 - `levelsOKT_of_levelsOK`, `linkPreservesAt_unavailable`, `linkPreservesAt_of_map`.
+- `linkPreservesAtT_buildWhere`: a carrier whose builder is replaced where a test fails
+  (`RuntimeLink.buildWhere`) is valid when both carriers are.
 - `levelsOKT_append_right`: per-level validity of a list of carriers holds for each suffix.
 - `composeAcross_sound`, `composeAcross_sound_levelsT`: validity of a pipeline whose units
   change kind at one phase (lower chain, one link between the kinds, upper chain);
@@ -50,7 +52,7 @@ theorem composeTargeted_sound {links Ts} {st st' : U}
   | cons _ _ links _ st mid _ hpres hstep _ ih =>
     simp only [ForwardChainT.inputUnits, composeTargeted, composeStep, composeCross]
     split
-    · exact valid_empty _ st
+    · exact valid_nil _ st _
     exact hpres (targetIn links t) st mid hstep _ (ih hproducer)
 
 /-! ## The runtime fold -/
@@ -76,7 +78,7 @@ private theorem runtimeFold_eq (target : Tgt) (env : Env) (initial : Outcome C)
     let r := links.reverse.foldl (composeRuntime.step env) (initial, target, procName0)
     r.1 = composeTargeted (runtimeTargeted env target procName0 links)
         (runtimeUnits target procName0 links) target initial ∧
-      (r.1 = ⟨[], none⟩ ∨ r.2 = runtimeState target procName0 links) := by
+      (r.1.chain = [] ∨ r.2 = runtimeState target procName0 links) := by
   induction links with
   | nil => simp [runtimeState, runtimeTargeted, runtimeUnits, composeTargeted]
   | cons l ls ih =>
@@ -87,7 +89,8 @@ private theorem runtimeFold_eq (target : Tgt) (env : Env) (initial : Outcome C)
     simp only [List.foldl_cons, List.foldl_nil, runtimeTargeted, runtimeUnits, composeTargeted,
       composeRuntime.step]
     split <;> rcases l with _ | _ | _ <;> grind [composeCross, runtimeState, targetIn,
-      BackLink.empty, RuntimeLink.toTargeted, targetIn_toTargeted, Outcome.empty]
+      BackLink.empty, RuntimeLink.toTargeted, targetIn_toTargeted, Outcome.empty, Outcome.chain,
+      composeCross_of_ne, Outcome.chain_eq_nil, Claim.get?]
 
 /-- The runtime fold is `composeTargeted` over the carriers' targeted readings at the units
     the fold lifts at. -/
@@ -103,7 +106,7 @@ theorem composeRuntime_eq_composeTargeted (target : Tgt) (env : Env)
     target and procedure name a chain continuing above these carriers starts from. -/
 theorem composeRuntime_state (target : Tgt) (env : Env) (links : List (RuntimeLink Env U C Tgt))
     (initial : Outcome C) (procName0 : Option String) :
-    (links.reverse.foldl (composeRuntime.step env) (initial, target, procName0)).1 = ⟨[], none⟩ ∨
+    (links.reverse.foldl (composeRuntime.step env) (initial, target, procName0)).1.chain = [] ∨
       (links.reverse.foldl (composeRuntime.step env) (initial, target, procName0)).2
         = runtimeState target procName0 links :=
   (runtimeFold_eq target env initial procName0 links).2
@@ -194,7 +197,7 @@ theorem composeRuntime_sound_levelsT (env : Env) (target : Tgt) (procName0 : Opt
     simp only [runtimeTargeted, composeTargeted, composeStep, composeCross, targetIn,
       targetIn_toTargeted env target procName0, hst] at ih ⊢
     split
-    · exact valid_empty _ _
+    · exact valid_nil _ _ _
     · exact hl _ _ (unitStep_self _ _) _ ih
 
 /-- `LevelsOK` at the units the fold lifts at gives `LevelsOKT`. -/
@@ -233,6 +236,21 @@ omit [LiftUnit U] in
 theorem linkPreservesAt_unavailable (env : Env) (phase : String) (a b : U) :
     LinkPreservesAt Top WF V env (RuntimeLink.unavailable phase : RuntimeLink Env U C Tgt) a b :=
   fun _ => toTargeted_unavailable_preserves env phase _ _
+
+omit [LiftUnit U] in
+/-- A carrier whose builder is replaced, where `test` is false, by the builder of `other`
+    (`RuntimeLink.buildWhere`) is valid at `(a, b)` for the target `t` and procedure name `n`
+    when `link` and `other` both are and map `t` to the same upstream target. -/
+theorem linkPreservesAtT_buildWhere {env : Env}
+    {test : Tgt → Option String → Bool} {link other : RuntimeLink Env U C Tgt} {t : Tgt}
+    {n : Option String} {a b : U} (hup : link.upstream t n = other.upstream t n)
+    (hl : LinkPreservesAtT Top WF V env link t n a b)
+    (ho : LinkPreservesAtT Top WF V env other t n a b) :
+    LinkPreservesAtT Top WF V env (link.buildWhere test other) t n a b := by
+  cases link <;> cases other <;>
+    simp only [LinkPreservesAtT, RuntimeLink.toTargeted, RuntimeLink.buildWhere,
+      RuntimeLink.builder, RuntimeLink.upstream] at hup hl ho ⊢ <;>
+    first | exact hl | (split <;> first | exact hl | (rw [hup]; exact ho))
 
 /-! ## Chains across a change of kind
 

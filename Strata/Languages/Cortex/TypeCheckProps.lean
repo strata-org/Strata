@@ -25,7 +25,7 @@ import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 
 The type checker writes the types of the annotations it infers in its own reading of types
 (`TypeCheck.eraseMono`): the relation's reading (`Sem.eraseMono`), with the types the relation
-reads as `Composite` written `$AnyComposite`. The relation reads such an annotation again, so
+reads as `$Composite` written `$AnyComposite`. The relation reads such an annotation again, so
 the two readings agree when the relation's reading is idempotent and no constrained type is
 named like a type the checker writes.
 
@@ -44,7 +44,7 @@ named like a type the checker writes.
 
 ## Key definitions
 
-- `TypeCheck.SourceNamesFree`: no constrained type is named `Composite`, `$AnyComposite` or like
+- `TypeCheck.SourceNamesFree`: no constrained type is named `$Composite`, `$AnyComposite` or like
   the constrained type of an array type.
 -/
 
@@ -54,11 +54,11 @@ open Lambda Cortex.Sem
 
 public section
 
-/-- No constrained type of `Γ` is named `Composite`, `$AnyComposite`, or with the prefix
+/-- No constrained type of `Γ` is named `$Composite`, `$AnyComposite`, or with the prefix
 `Array$` of the constrained types of array types (`conTyName?`): the relation then reads each type
-the checker writes for a reference as `Composite`. -/
+the checker writes for a reference as `$Composite`. -/
 @[expose] def SourceNamesFree (Γ : UnorderedProgram) : Prop :=
-  ∀ c ∈ Γ.constrained, c.name ≠ "Composite" ∧ c.name ≠ "$AnyComposite" ∧
+  ∀ c ∈ Γ.constrained, c.name ≠ "$Composite" ∧ c.name ≠ "$AnyComposite" ∧
     ¬ "Array$".isPrefixOf c.name
 
 /-- `refsToList` maps `refsTo`. -/
@@ -82,7 +82,7 @@ private theorem array_pfx (e : LMonoTy) : "Array$".isPrefixOf (mangledName (.tco
   rw [String.startsWith_string_iff]
   simp [String.toList_append]
 
-/-- The relation reads an array type as `Composite` when no constrained type is named like the
+/-- The relation reads an array type as `$Composite` when no constrained type is named like the
 constrained type of an array type. -/
 private theorem arrayValueTy_free (hΓ : SourceNamesFree Γ) (e : LMonoTy) :
     arrayValueTy Γ.constrained (.tcons "Array" [e]) = compositeTy := by
@@ -115,20 +115,20 @@ private theorem cvt_args (cs : List ConstrainedDecl) (n : String) {l : List LMon
   · contradiction
   · exact LowerDynamic.constrainedValueTy_cons ..
 
-/-- The relation reads a type with the types it reads as `Composite` written `$AnyComposite` as
-it reads the type with those types written `Composite`. -/
+/-- The relation reads a type with the types it reads as `$Composite` written `$AnyComposite` as
+it reads the type with those types written `$Composite`. -/
 private theorem refsTo_read (hΓ : SourceNamesFree Γ) (u : LMonoTy) :
     eraseRefs Γ (constrainedValueTy Γ.constrained (refsTo .source Γ u)) =
       eraseRefs Γ (constrainedValueTy Γ.constrained (eraseRefs Γ u)) := by
   match u with
   | .ftvar _ | .bitvec _ => simp [refsTo, eraseRefs]
   | .tcons n [] =>
-    have hc : ∀ m, m = "Composite" ∨ m = "$AnyComposite" → ∀ c ∈ Γ.constrained, c.name ≠ m := by
+    have hc : ∀ m, m = "$Composite" ∨ m = "$AnyComposite" → ∀ c ∈ Γ.constrained, c.name ≠ m := by
       rintro m (rfl | rfl) c hc <;> simp [hΓ c hc]
-    by_cases hr : (isRefName Γ n || n == "Composite") = true
+    by_cases hr : (isRefName Γ n || n == "$Composite") = true
     · have hl : refsTo .source Γ (.tcons n []) = .tcons "$AnyComposite" [] := by
         simp [refsTo, hr, Form.source]
-      have he : eraseRefs Γ (.tcons n []) = .tcons "Composite" [] := by
+      have he : eraseRefs Γ (.tcons n []) = .tcons "$Composite" [] := by
         rw [eraseRefs_nullary]
         split
         · rfl
@@ -212,9 +212,9 @@ private theorem arrayElem_none_map {l : List LMonoTy} (h : arrayElem? (.tcons n 
     subst hn
     cases h
 
-/-- Reading references as `Composite` keeps a type plain when no constrained type is named
-`Composite`. -/
-private theorem plain_eraseRefs (hC : ∀ c ∈ Γ.constrained, c.name ≠ "Composite") (t : LMonoTy)
+/-- Reading references as `$Composite` keeps a type plain when no constrained type is named
+`$Composite`. -/
+private theorem plain_eraseRefs (hC : ∀ c ∈ Γ.constrained, c.name ≠ "$Composite") (t : LMonoTy)
     (h : plainTy Γ.constrained t = true) : plainTy Γ.constrained (eraseRefs Γ t) = true := by
   match t with
   | .ftvar _ | .bitvec _ => simpa [eraseRefs] using h
@@ -239,7 +239,7 @@ decreasing_by
   simp only [List.cons.sizeOf_spec] at *
   omega
 
-/-- Reading references as `Composite` is idempotent. -/
+/-- Reading references as `$Composite` is idempotent. -/
 private theorem eraseRefs_idem (t : LMonoTy) : eraseRefs Γ (eraseRefs Γ t) = eraseRefs Γ t := by
   match t with
   | .ftvar _ | .bitvec _ => simp [eraseRefs]

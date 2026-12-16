@@ -20,7 +20,7 @@ meta section
 The recursive function below is renamed to `$_`, which is not an internal name. After type
 checking and call elimination the program has no internal name and its identifier prefixes are
 covered. `termCheck` names the termination lemma of `$_` as `$__terminates_0`, an internal
-name, and records its prefix `$__terminates` (`Program.addedDeclPrefixes`), so the output's
+name, and records its prefix `$__terminates_` (`Program.addedDeclPrefixes`), so the output's
 prefixes are covered (`identPrefixesCovered = true`). -/
 
 open Core Strata

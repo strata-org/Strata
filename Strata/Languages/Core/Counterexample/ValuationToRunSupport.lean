@@ -143,18 +143,18 @@ private theorem mem_flatten_addEntry (ps : Imperative.PathConditions Expression)
     `(obligation, link)` and that pair is not already in `acc`, every entry of the
     consumed path conditions `pc.consume` is an entry of `obligation.assumptions`. -/
 theorem extractGoLinked_pc_entries_subset
-    (entry : Statements)
+    (procName : String) (entry : Statements)
     (obligation : ProofObligation Expression)
     (link : ObligationExtraction.ExtractBackLink) :
     ∀ (pc : Imperative.RevPathConditions Expression)
       (events : List ObligationExtraction.ExtractReplayEvent) (ss : Statements)
       (acc arr : Array ObligationExtraction.LinkedObligation),
-      ObligationExtraction.extractGoLinked entry pc events ss acc = .ok arr →
+      ObligationExtraction.extractGoLinked procName entry pc events ss acc = .ok arr →
       (obligation, link) ∈ arr.toList →
       (obligation, link) ∉ acc.toList →
       ∀ x ∈ (pc.consume).flatten, x ∈ obligation.assumptions.flatten := by
   intro pc events ss acc arr h
-  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct entry
+  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct procName entry
       generalizing arr <;>
     simp_all +zetaDelta only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
@@ -203,17 +203,17 @@ private theorem cel_prepend (g : Imperative.PathConditionEntry Expression → Li
     accumulator already satisfies `cel_ssaOK`. -/
 private theorem cel_ssa_walk (g : Imperative.PathConditionEntry Expression → List Expression.Ident)
     (hg : ∀ e, g e = [] ∨ ∃ n ty v, e = .varDecl n ty v ∧ g e = [n])
-    {inputs : List Expression.Ident} {entry : Statements}
+    {inputs : List Expression.Ident} {procName : String} {entry : Statements}
     {pc : Imperative.RevPathConditions Expression}
     {events : List ObligationExtraction.ExtractReplayEvent} {ss : Statements}
     {acc arr : Array ObligationExtraction.LinkedObligation} (D : List Expression.Ident)
-    (h : ObligationExtraction.extractGoLinked entry pc events ss acc = .ok arr)
+    (h : ObligationExtraction.extractGoLinked procName entry pc events ss acc = .ok arr)
     (hw : Block.readsDefined D ss = true) (hs : Block.nondetIteLast ss = true)
     (hi : ∀ x ∈ inputs, x ∈ D)
     (hn : (cel_names g pc.consume).Nodup ∧ (∀ n ∈ cel_names g pc.consume, n ∈ D ∧ n ∉ inputs))
     (ha : ∀ p ∈ acc.toList, cel_ssaOK g inputs p.1.assumptions) :
     ∀ p ∈ arr.toList, cel_ssaOK g inputs p.1.assumptions := by
-  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct entry
+  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct procName entry
       generalizing arr D <;>
     simp only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
@@ -348,18 +348,18 @@ theorem consume_flatten_prepend_single
     flattened `pc.consume` is a prefix of the flattened `obligation.assumptions`: the
     entries keep their program-order position inside the emitted scope. -/
 theorem extractGoLinked_pc_prefix
-    (entry : Statements) (obligation : ProofObligation Expression)
+    (procName : String) (entry : Statements) (obligation : ProofObligation Expression)
     (link : ObligationExtraction.ExtractBackLink) :
     ∀ (pc : Imperative.RevPathConditions Expression)
       (events : List ObligationExtraction.ExtractReplayEvent) (ss : Statements)
       (acc arr : Array ObligationExtraction.LinkedObligation),
       pc.scopes.length ≤ 1 →
-      ObligationExtraction.extractGoLinked entry pc events ss acc = .ok arr →
+      ObligationExtraction.extractGoLinked procName entry pc events ss acc = .ok arr →
       (obligation, link) ∈ arr.toList →
       (obligation, link) ∉ acc.toList →
       pc.consume.flatten <+: obligation.assumptions.flatten := by
   intro pc events ss acc arr hsingle h
-  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct entry
+  induction pc, events, ss, acc using ObligationExtraction.extractGoLinked_induct procName entry
       generalizing arr <;>
     simp_all +zetaDelta only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
@@ -384,11 +384,11 @@ theorem extractGoLinked_pc_prefix
     (`RootPc`), all variable-definition names (det and nondet) of any extracted obligation's
     `assumptions` are pairwise distinct and disjoint from `inputs`. -/
 theorem extractLinked_all_ssa
-    {pc0 : Imperative.RevPathConditions Expression} (statements : Statements)
+    {procName : String} {pc0 : Imperative.RevPathConditions Expression} (statements : Statements)
       (inputs : List CoreIdent)
     (obligation : ProofObligation Expression) (link : ObligationExtraction.ExtractBackLink)
     (arr : Array ObligationExtraction.LinkedObligation)
-    (hok : ObligationExtraction.extractLinkedFromStatements pc0 statements = .ok arr)
+    (hok : ObligationExtraction.extractLinkedFromStatements procName pc0 statements = .ok arr)
     (hmem : (obligation, link) ∈ arr.toList)
     (hpc0 : RootPc pc0)
     (hws : Block.readsDefined inputs statements = true)

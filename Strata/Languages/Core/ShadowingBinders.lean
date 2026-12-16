@@ -187,13 +187,13 @@ end ShadowingBinders
     The functions are those of `P` and those `isFunc` holds, of which there are at most
     `nFuncs`. Each fresh name is the first `x@k`, `k ≥ 1`, that is no name of `P`, of the
     declaration or of a function, so `P` means the same. The program's names
-    (`Program.takenNames` and its functions) are collected only when a variable needs
+    (`Program.takenNamesAndFuncs`) are collected only when a variable needs
     renaming. -/
 def Program.renameShadowingBinders (isFunc : String → Bool) (nFuncs : Nat) (P : Program) :
     Option Program :=
   let funcs := Std.HashSet.ofList P.funcNames
   let progNames : Thunk (Std.HashSet String) := Thunk.mk fun _ =>
-    Std.HashSet.ofList (P.takenNames ++ P.funcNames)
+    Std.HashSet.ofList P.takenNamesAndFuncs
   let isFunc' (n : String) := isFunc n || funcs.contains n
   let taken (n : String) := isFunc n || progNames.get.contains n
   let fuel : Thunk Nat := Thunk.mk fun _ => nFuncs + progNames.get.size

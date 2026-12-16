@@ -46,11 +46,13 @@ inductive ExtractReplayEvent where
   deriving Repr, BEq, DecidableEq
 
 /-- Thin, reified (b)→(a) link emitted adjacent to a proof obligation.
-    It stores no source locator: the entry statements are the replay focus and
+    `procName` names the procedure the obligation was extracted from, whose body is the
+    entry statements; the entry statements are the replay focus and
     `events` is exactly the nondeterministic path to the target (assert or cover).
     `targetLabel` is the obligation's label; the kind (assert vs cover) is carried
     by the obligation's `property`, not by the link. -/
 structure ExtractBackLink where
+  procName : String
   entryStatements : Statements
   targetLabel : String
   events : List ExtractReplayEvent
@@ -143,26 +145,31 @@ def linkEventsGo (events : List ExtractReplayEvent) : Statements → Array (List
       linkEventsGo events rest
     | _ => linkEventsGo events rest
 
-/-- Pair each obligation of `obs` with its back-link: entry statements `entry`, the
-    obligation's label as target, and the entry of `events` at the obligation's index (empty
-    past the end of `events`). -/
-def attachLinks (entry : Statements) (obs : Array (ProofObligation Expression))
+/-- Pair each obligation of `obs` with its back-link: procedure name `procName`, entry
+    statements `entry`, the obligation's label as target, and the entry of `events` at the
+    obligation's index (empty past the end of `events`). -/
+def attachLinks (procName : String) (entry : Statements) (obs : Array (ProofObligation Expression))
     (events : Array (List ExtractReplayEvent)) : Array LinkedObligation :=
   obs.mapIdx fun i ob =>
-    (ob, { entryStatements := entry, targetLabel := ob.label, events := events.getD i [] })
+    (ob, { procName, entryStatements := entry, targetLabel := ob.label,
+           events := events.getD i [] })
 
 /-- `extractGo` that also emits, with each obligation, its reconstruction link: the
-    obligations are those of `extractGo pc ss`, appended to `acc`; `entry` is the unit's
-    statements and `events` the oracle-relevant events on the path to `ss`. -/
-def extractGoLinked (entry : Statements) (pc : RevPathConditions Expression)
+    obligations are those of `extractGo pc ss`, appended to `acc`; `procName` names the
+    unit's procedure, `entry` is the unit's statements and `events` the oracle-relevant events
+    on the path to `ss`. -/
+def extractGoLinked (procName : String) (entry : Statements) (pc : RevPathConditions Expression)
     (events : List ExtractReplayEvent) (ss : Statements) (acc : Array LinkedObligation) :
     Except String (Array LinkedObligation) :=
-  (extractGo pc ss #[]).map fun obs => acc ++ attachLinks entry obs (linkEventsGo events ss)
+  (extractGo pc ss #[]).map fun obs =>
+    acc ++ attachLinks procName entry obs (linkEventsGo events ss)
 
-/-- Extract obligations and their reconstruction links. -/
-def extractLinkedFromStatements (pathConditions : RevPathConditions Expression)
+/-- Extract obligations and their reconstruction links from the statements of the procedure
+    named `procName`. -/
+def extractLinkedFromStatements (procName : String)
+    (pathConditions : RevPathConditions Expression)
     (statements : Statements) : Except String (Array LinkedObligation) :=
-  extractGoLinked statements pathConditions [] statements #[]
+  extractGoLinked procName statements pathConditions [] statements #[]
 
 /-- The statements a procedure's obligations are read from: its structured body. A procedure
     whose variables may be named like a function is read through `separated` first. A procedure
@@ -268,10 +275,10 @@ def extractLinkedDecl :
       obligations before extraction")
   | (globalPc, allObs), decl => do
     let (globalPc', obs) ← extractDecl (globalPc, #[]) decl
-    let entry ← match decl with
-      | .proc proc _ => procedureStatements proc
-      | _ => pure []
-    pure (globalPc', allObs ++ attachLinks entry obs (linkEventsGo [] entry))
+    let (name, entry) ← match decl with
+      | .proc proc _ => (proc.header.name.1, ·) <$> procedureStatements proc
+      | _ => pure ("", [])
+    pure (globalPc', allObs ++ attachLinks name entry obs (linkEventsGo [] entry))
 
 /-- Program-level extraction retaining one adjacent link for every assertion and cover. A
     program `extractObligations` refuses for a variable named like a function is refused too. -/

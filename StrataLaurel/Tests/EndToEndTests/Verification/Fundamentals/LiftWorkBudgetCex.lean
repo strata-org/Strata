@@ -12,11 +12,11 @@ open Strata
 /-!
 ## The lift's work budget on a Laurel heap
 
-The lift of a failing check is run only if a counted run of the replay fits in the work budget
-(`VCResult.liftWorkFits`). The counted run starts, as the replay does, from the default of each
-input the counterexample leaves out, here the heap, and stops where the replay stops. The
-assertion below reads a field of a new object, and its lift fits in the budget under both VC
-generators: no result records the budget as its reason (`VCResult.liftDemotion`).
+The lift of a failing check spends at most a total work budget (`liftWorkBudget`), shared by its
+stages, and reports the budget as its reason when a stage runs out of its share. The replay
+starts from the default of each input the counterexample leaves out, here the heap. The
+assertion below reads a field of a new object, and its replays fit in their shares under both
+VC generators: no result records the budget as its reason (`VCResult.liftDemotion`).
 -/
 
 private def newInner :=

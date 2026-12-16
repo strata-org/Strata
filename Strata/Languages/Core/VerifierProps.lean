@@ -43,6 +43,7 @@ import all Strata.Transform.WP.WPCoreProgram
 import all Strata.Transform.SSA.SSACoreProgram
 import all Strata.Transform.CoreTypeCheck
 import all Strata.Transform.CFGLoopElim
+import Strata.Languages.Core.PipelinePhaseNamesProps
 
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
@@ -62,6 +63,9 @@ Key theorems:
 * `coreStatementLinkedPhases_levelsOKT`, `coreLinkedPhases_levelsOKT` — along a run of
   `coreStatementLinkedPhases` or `coreLinkedPhases`, every level is valid for the target it
   lifts, for all options;
+* `coreLinkedPhases_procLemmaNamesUnique`, `coreTypeCheckPhases_procLemmaNamesUnique` — a run
+  of `coreLinkedPhases` keeps unique procedure and lemma names unique, and a run of
+  `coreTypeCheckPhases` makes them unique;
 * `splitAfterTypeCheck_corePipelinePhases` — the default order split after type checking, as
   the verifier splits it, gives `coreTypeCheckPhases` and `coreLinkedPhases`;
 * `verify_counterexample_sound_pipeline` — the end-to-end statement on the production
@@ -91,8 +95,6 @@ Key theorems:
   lifts as `CexLift.composeRuntime`;
 * `VCResult.liftCheckedWithin_gated_not_sat` — a replay the contract guard rejects is not
   reported failing;
-* `VCResult.liftCounterexampleChecked_overBudget_not_sat` — a lift that does not fit in the
-  work budget is not run and not reported failing;
 * `VCResult.demoteSat_gated`, `VCResults.demoteUnprovedTermination_only_demotes` — the
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
 * `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
@@ -118,16 +120,19 @@ open Imperative
 public section
 
 /-- The `nondetElim` back-link between `input` and `output` is the exact link of `nondetElimCert`
-    at the number the guards were numbered from (`nondetLinkStart`). -/
-private theorem nondetElimCexLink_build (phase : PipelinePhase) (input output : Program) :
+    at the guard base of `input` (`NondetElim.chosenPrefix`) and the number 0 the guards are
+    numbered from. -/
+private theorem nondetElimCexLink_build [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
     (nondetElimCexLink phase).buildBackLink input output =
       .linked fun t _ π => exactTargetBackLink π "nondetElim"
-        (nondetElimCert (nondetLinkStart input output) π π) t := by
+        (nondetElimCert (NondetElim.chosenPrefix input) 0 π π) t := by
   simp only [nondetElimCexLink, nondetElimCertWith_eq]
   rfl
 
 /-- `insBuildWith` is `insBuild`, whatever the facts. -/
-private theorem insBuildWith_eq (name : String) (ext : String → Bool) (facts : Option
+private theorem insBuildWith_eq [LiftWorkBudget] (name : String) (ext : String → Bool)
+    (facts : Option
     (InsUnitFacts ext))
     (t : Target) (π : String → Option Procedure) :
     insBuildWith name ext facts t π = insBuild name ext t π := by
@@ -212,20 +217,23 @@ private theorem topSliceBackLink_valid_of_wf (π : String → Option Procedure) 
     outcome valid for any downstream target to one valid for the upstream target, for any
     forward map `T`, when the phase's seed keeps every slice well-formed: the replaying link
     re-validates its claim, and the carrying link claims nothing. -/
-private theorem vcTailBuild_preserves (name : String) (replay : Bool)
-    (seed : AssertId Expression → Statements → BackLinkOutcome Expression Command →
-      BackLinkOutcome Expression Command)
-    (hseed : ∀ a st o, (∀ x ∈ o.chain, CexWF x) → ∀ x ∈ (seed a st o).chain, CexWF x)
+private theorem vcTailBuild_preserves [LiftWorkBudget] (name : String) (replay : Bool)
+    (seed : AssertId Expression → Statements → BackLinkOutcome Expression Command → Nat →
+      BackLinkOutcome Expression Command × Nat)
+    (hseed : ∀ a st o w, (∀ x ∈ o.chain, CexWF x) → ∀ x ∈ (seed a st o w).1.chain, CexWF x)
     (π : String → Option Procedure) (t t' : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t t' T (vcTailBuild name replay seed t' π) := by
-  cases t' <;> try apply_rules [directTargetBackLink_preserves, name]
+  cases t' <;> try (simp only [vcTailBuild]; apply_rules [directTargetBackLink_preserves, name])
   rename_i a
   intro st _ _ o ⟨_, _, hwf⟩
   simp only [vcTailBuild]
+  rcases hsw : seed a st o liftWorkBudget with ⟨o', w⟩
+  have hs := hsw ▸ hseed a st o liftWorkBudget hwf
+  apply CexLift.valid_withLower
   split
-  · exact directAssertionBackLink_valid_of_wf π a name st _ (hseed a st o hwf)
-  · exact topSliceBackLink_valid_of_wf π name _ st _ (hseed a st o hwf)
+  · exact @directAssertionBackLink_valid_of_wf ⟨w⟩ π a name st _ hs
+  · exact topSliceBackLink_valid_of_wf π name _ st _ hs
 
 /-- symbolicEval's seed with precomputed renumbering offsets keeps every slice of the outcome
     well-formed. -/
@@ -266,9 +274,9 @@ private theorem ssaEntryStore_closed (F : @Lambda.Factory CoreLParams)
 private theorem wpSeedHead_wf
     (units : Thunk (List (Statements × Procedure ×
       Thunk (Except String (Imperative.WP.WOut Expression)))))
-    (st : Statements) (o : BackLinkOutcome Expression Command)
+    (st : Statements) (o : BackLinkOutcome Expression Command) (w : Nat)
     (hwf : ∀ x ∈ o.chain, CexWF x) :
-    ∀ x ∈ (wpSeedHead units st o).chain, CexWF x := by
+    ∀ x ∈ (wpSeedHead units st o w).1.chain, CexWF x := by
   unfold wpSeedHead
   repeat' split
   all_goals first
@@ -280,9 +288,9 @@ private theorem ssaSeedHead_wf
     (units : Thunk (List (Statements × Procedure ×
       Thunk (Except String (Imperative.WP.Ren Expression × Imperative.WP.SOut Expression)))))
     (a : Imperative.AssertId Expression)
-    (st : Statements) (o : BackLinkOutcome Expression Command)
+    (st : Statements) (o : BackLinkOutcome Expression Command) (w : Nat)
     (hwf : ∀ x ∈ o.chain, CexWF x) :
-    ∀ x ∈ (ssaSeedHead units a st o).chain, CexWF x := by
+    ∀ x ∈ (ssaSeedHead units a st o w).1.chain, CexWF x := by
   unfold ssaSeedHead
   repeat' split
   all_goals first
@@ -311,8 +319,9 @@ private theorem InitErasure.fillDefaults_wf (st : Statements) {env : IEnv Expres
     well-formed. -/
 private theorem initErasureSeedHead_wf
     (units : Thunk (List (Statements × Procedure × Thunk (Std.HashSet CoreIdent))))
-    (st : Statements) (o : BackLinkOutcome Expression Command)
-    (hwf : ∀ x ∈ o.chain, CexWF x) : ∀ x ∈ (initErasureSeedHead units st o).chain, CexWF x := by
+    (st : Statements) (o : BackLinkOutcome Expression Command) (w : Nat)
+    (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (initErasureSeedHead units st o w).1.chain, CexWF x := by
   unfold initErasureSeedHead
   split
   · have henv := CfgWF.getEnv (hwf _ (BackLinkOutcome.mem_chain_of_head ‹_›))
@@ -323,7 +332,7 @@ private theorem initErasureSeedHead_wf
     along every forward map `T` keeping the target: the certificate link for an assertion
     target whose label `ext` does not reserve, the direct link for a reserved one, the checked
     certificate translation otherwise. -/
-private theorem insBuild_preserves (name : String) (ext : String → Bool)
+private theorem insBuild_preserves [LiftWorkBudget] (name : String) (ext : String → Bool)
     (π : String → Option Procedure) (t : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t t T (insBuild name ext t π) := by
@@ -341,7 +350,7 @@ private theorem insBuild_preserves (name : String) (ext : String → Bool)
 /-- The insertion builder, at any downstream target, preserves validity for a target that
     is not an assertion (the checked translation uses only the incoming outcome's shape and
     well-formedness). -/
-private theorem insBuild_nonAssert_preserves (name : String) (ext : String → Bool)
+private theorem insBuild_nonAssert_preserves [LiftWorkBudget] (name : String) (ext : String → Bool)
     (π : String → Option Procedure) (t t' : Target) (ht' : ∀ a, t' ≠ .assert a)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t t' T (insBuild name ext t' π) := by
@@ -384,17 +393,17 @@ private theorem cel_lpId {π : String → Option Procedure}
   (linkPreservesAt_withPrograms ..).2 (linkPreservesAt_linked_id π _ _ fun n t => h t n)
 
 /-- The direct wiring is valid at every unit pair. -/
-private theorem withDirectCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem withDirectCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((withDirectCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpId fun t _ => directTargetBackLink_preserves π _ t t _
 
 /-- symbolicEval's wiring is valid at every unit pair. -/
-private theorem symbolicEvalCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem symbolicEvalCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((symbolicEvalCexLink phase).buildBackLink input output).withPrograms
       input output) a b := fun _ t =>
-    vcTailBuild_preserves _ _ _ (symbolicEvalSeedWith_wf _ _ _) π t _ _
+    vcTailBuild_preserves _ _ _ (fun a st o _ => symbolicEvalSeedWith_wf _ _ _ a st o) π t _ _
 
 
 /-- The closed part of a store is closed. -/
@@ -410,8 +419,8 @@ private theorem symExecSeedWith_wf (runs : Thunk (Std.HashMap String
         (Array (Imperative.MetaData Expression × SymExec.PcTrie))))))
     (units : Thunk (Std.HashMap (List String) (Array (Statements × Procedure × Thunk Unit))))
     (a : AssertId Expression) (st : Statements) (o : BackLinkOutcome Expression Command)
-    (hwf : ∀ x ∈ o.chain, CexWF x) :
-    ∀ x ∈ (symExecSeedWith runs units a st o).chain, CexWF x := by
+    (w : Nat) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (symExecSeedWith runs units a st o w).1.chain, CexWF x := by
   unfold symExecSeedWith
   split
   · split
@@ -446,7 +455,7 @@ private theorem symExecRuns_ok_of_obligationProgram (options : VerifyOptions) (p
     exact ⟨_, rfl⟩
 
 /-- The path explorer's wiring is valid at every unit pair. -/
-private theorem symExecCexLink_linkPreservesAt (options : VerifyOptions)
+private theorem symExecCexLink_linkPreservesAt [LiftWorkBudget] (options : VerifyOptions)
     (moreFns : @Lambda.Factory CoreLParams) (policy : Option SymExec.MergePolicy)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((symExecCexLink options moreFns policy).buildBackLink input
@@ -457,7 +466,8 @@ private theorem symExecCexLink_linkPreservesAt (options : VerifyOptions)
     targets, preserves every target at itself, for any forward map: the certificates' own map is
     a phantom of their types, so the link is the same function whichever map the certificates are
     built at. -/
-private theorem cel_unchAny (π : String → Option Procedure) (name : String) (t : Target)
+private theorem cel_unchAny [LiftWorkBudget] (π : String → Option Procedure) (name : String)
+    (t : Target)
     (T : List Statement → Option (List Statement)) :
     BackLinkPreservesT π t t T (unchangedUnitTargetLink π name t) :=
   exactTransportTargetLink_preserves π name (ExactCert.ofUnchangedUnit (π' := π) (π := π)
@@ -468,30 +478,31 @@ private theorem cel_unchAny (π : String → Option Procedure) (name : String) (
     for any forward map, whichever procedures' units `unch` reports unchanged: where it reports
     the unit unchanged the unchanged-unit certificate carries the chain, and elsewhere the
     direct link claims from the input unit. -/
-private theorem unchangedLabelBuild_preserves (unch : String → Bool)
+private theorem unchangedLabelBuild_preserves [LiftWorkBudget] (unch : String → Bool)
     (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
     (T : List Statement → Option (List Statement)) :
     BackLinkPreservesT π t t T (unchangedLabelBuild unch name t n π) := by
   rcases t with t | _ | _ | _ <;> rcases n with _ | n
   all_goals first
     | exact cel_unchAny _ _ _ _
+    | exact @cel_unchAny ⟨0⟩ _ _ _ _
     | skip
   cases h : unch n
   · simp only [unchangedLabelBuild, Option.all_some, h, Bool.false_eq_true, ↓reduceIte]
     exact directTargetBackLink_preserves _ _ _ _ _
   · simp only [h, ↓reduceIte, unchangedLabelBuild, Option.all_some]
-    exact cel_unchAny _ _ _ _
+    exact @cel_unchAny ⟨0⟩ _ _ _ _
 
 /-- The wiring of a phase that keeps labels and may rewrite expressions is valid at every
     unit pair. -/
-private theorem unchangedLabelCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem unchangedLabelCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((unchangedLabelCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpRw fun t n => unchangedLabelBuild_preserves _ _ π t n _
 
 /-- The wiring of `noLiftCexLink` is valid at every unit pair: its link lifts every outcome to
     the empty outcome, which is valid at every unit. -/
-private theorem noLiftCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem noLiftCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((noLiftCexLink phase).buildBackLink input output).withPrograms
       input output) a b :=
@@ -500,54 +511,197 @@ private theorem noLiftCexLink_linkPreservesAt (phase : PipelinePhase)
 /-- `stringsToSmtBuild` lifts an outcome valid for a target to one valid for the same target,
     for any forward map, whichever units `unch` reports unchanged: the unchanged-unit
     certificate where it reports the unit unchanged, and the empty outcome elsewhere. -/
-private theorem stringsToSmtBuild_preserves (unch : String → Bool) (name : String)
-    (π : String → Option Procedure) (t : Target) (n : Option String)
+private theorem stringsToSmtBuild_preserves [LiftWorkBudget] (unch : Option String → Bool)
+    (name : String) (π : String → Option Procedure) (t : Target) (n : Option String)
     (T : List Statement → Option (List Statement)) :
     BackLinkPreservesT π t t T (stringsToSmtBuild unch name t n π) := by
   unfold stringsToSmtBuild
-  cases h : n.any unch
-  · simp only [h, Bool.false_eq_true, ↓reduceIte]
+  cases h : unch n
+  · simp only [h, Bool.not_false, ↓reduceIte]
     intro u _ _ _ _
     exact validOutcomeT_empty π t u
-  · simp only [h, ↓reduceIte]
+  · simp only [h, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     exact cel_unchAny _ _ _ _
 
 /-- The wiring of `stringsToSmt` is valid at every unit pair: the unchanged-unit link where its
     input has only SMT-LIB strings, and otherwise, at each target, the unchanged-unit link or the
     empty outcome, which is valid at every unit. -/
-private theorem stringsToSmtCexLink_linkPreservesAt
+private theorem stringsToSmtCexLink_linkPreservesAt [LiftWorkBudget]
     (phase : PipelinePhase) (π : String → Option Procedure) (input output : Program)
     (a b : List Statement) :
     LinkPreservesAt π (((stringsToSmtCexLink phase).buildBackLink input output).withPrograms
       input output) a b := by
   unfold stringsToSmtCexLink
-  by_cases h : input.onlySmtStrings = true
-  · simp only [h, ↓reduceIte]
-    exact cel_lpId fun t _ => cel_unchAny π _ t _
-  · simp only [h, Bool.false_eq_true, ↓reduceIte]
+  by_cases h : input.onlySmtStrings = true <;> simp only [h, ↓reduceIte, Bool.false_eq_true] <;>
     exact cel_lpId fun t n => stringsToSmtBuild_preserves _ _ π t n _
 
-/-- Every level of a run whose phases all lift nothing (`noLiftCexLink`) is valid for every
-    target. -/
-private theorem levelsOKT_noLift (π : String → Option Procedure) (last : List Statement)
-    (target : Target) (procName0 : Option String) :
-    ∀ (records : List PhaseRecord) (qs : List PipelinePhase),
-      records.map (·.phase) = qs.map noLiftCexLink →
-      LevelsOKT π last target procName0 (records.map (·.link))
-  | [], _, _ => trivial
-  | _ :: _, [], h => nomatch h
-  | _ :: rs, _ :: qs, h => by
-    simp only [List.map_cons, List.cons.injEq] at h
-    exact ⟨levelOKT_of_any h.1 (noLiftCexLink_linkPreservesAt _ _) _ _ _ _,
-      levelsOKT_noLift π last target procName0 rs qs h.2⟩
+/-- The target map of the wiring of `stringsToSmt` does not depend on the share. -/
+private theorem stringsToSmtCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((stringsToSmtCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (stringsToSmtCexLink phase) ⟨0⟩ input output).upstream := by
+  unfold stringsToSmtCexLink
+  by_cases h : input.onlySmtStrings = true <;>
+    simp only [h, ↓reduceIte, Bool.false_eq_true, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `noLiftCexLink` does not depend on the share. -/
+private theorem noLiftCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((noLiftCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (noLiftCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [noLiftCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `withDirectCexLink` does not depend on the share. -/
+private theorem withDirectCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((withDirectCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (withDirectCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [withDirectCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `unchangedLabelCexLink` does not depend on the share. -/
+private theorem unchangedLabelCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((unchangedLabelCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (unchangedLabelCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [unchangedLabelCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `headOnlyCexLink` does not depend on the share. -/
+private theorem headOnlyCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((headOnlyCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (headOnlyCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [headOnlyCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `segmentTopCexLink` does not depend on the share. -/
+private theorem segmentTopCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((segmentTopCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (segmentTopCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [segmentTopCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `precondElimCexLink` does not depend on the share. -/
+private theorem precondElimCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((precondElimCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (precondElimCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [precondElimCexLink, insCexLinkIn, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `insertLoopInvCexLink` does not depend on the share. -/
+private theorem insertLoopInvCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((insertLoopInvCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (insertLoopInvCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [insertLoopInvCexLink, insCexLinkIn, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `loopElimCexLink` does not depend on the share. -/
+private theorem loopElimCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((loopElimCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (loopElimCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [loopElimCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `symbolicEvalCexLink` does not depend on the share. -/
+private theorem symbolicEvalCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((symbolicEvalCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (symbolicEvalCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [symbolicEvalCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `declObligationsCexLink` does not depend on the share. -/
+private theorem declObligationsCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((declObligationsCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (declObligationsCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [declObligationsCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `wpCexLink` does not depend on the share. -/
+private theorem wpCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (reserved : List Expression.Ident)
+    (input output : Program) :
+    ((wpCexLink phase reserved).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (wpCexLink phase reserved) ⟨0⟩ input output).upstream := by
+  simp only [wpCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `ssaCexLink` does not depend on the share. -/
+private theorem ssaCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (moreFns : @Lambda.Factory CoreLParams)
+    (input output : Program) :
+    ((ssaCexLink phase moreFns).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (ssaCexLink phase moreFns) ⟨0⟩ input output).upstream := by
+  simp only [ssaCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `initErasureCexLink` does not depend on the share. -/
+private theorem initErasureCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((initErasureCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (initErasureCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [initErasureCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `symExecCexLink` does not depend on the share. -/
+private theorem symExecCexLink_upstream [LiftWorkBudget] (options : VerifyOptions)
+    (moreFns : @Lambda.Factory CoreLParams) (policy : Option SymExec.MergePolicy)
+    (input output : Program) :
+    ((symExecCexLink options moreFns policy).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (symExecCexLink options moreFns policy) ⟨0⟩ input
+        output).upstream := by
+  simp only [symExecCexLink, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `filterProceduresCexLink` does not depend on the share. -/
+private theorem filterProceduresCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((filterProceduresCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (filterProceduresCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [filterProceduresCexLink, exactCexLinkT, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `termCheckCexLink` does not depend on the share. -/
+private theorem termCheckCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((termCheckCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (termCheckCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [termCheckCexLink, exactCexLinkT, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `nondetElimCexLink` does not depend on the share. -/
+private theorem nondetElimCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((nondetElimCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (nondetElimCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [nondetElimCexLink, CexLift.RuntimeLink.upstream]
+
+/-- Every level of a run whose phases are each wired by a link valid at every unit pair under
+    every share, with a target map that does not depend on the share (as `withDirectCexLink`'s
+    and `passiveVCGenLink`'s are), is valid for every target. -/
+private theorem levelsOKT_ofAny [LiftWorkBudget] (π : String → Option Procedure)
+    (last : List Statement) (target : Target) (procName0 : Option String)
+    (qs : List PipelinePhase)
+    (hup : ∀ q ∈ qs, ∀ input output, (q.buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink q ⟨0⟩ input output).upstream)
+    (hall : ∀ q ∈ qs, ∀ (w : LiftWorkBudget) input output a b,
+      LinkPreservesAt π ((@PipelinePhase.buildBackLink q w input output).withPrograms
+        input output) a b) :
+    ∀ (records : List PhaseRecord), records.map (·.phase) = qs →
+      LevelsOKT π last target procName0 (records.map (·.link)) := by
+  induction qs with
+  | nil => intro records h; cases records with
+    | nil => trivial
+    | cons _ _ => nomatch h
+  | cons q qs ih =>
+    intro records h
+    cases records with
+    | nil => nomatch h
+    | cons r rs =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      exact ⟨levelOKT_of_any h.1 (hup q (List.mem_cons_self ..)) (hall q (List.mem_cons_self ..))
+          _ _ _ _,
+        ih (fun q hq => hup q (List.mem_cons_of_mem _ hq))
+          (fun q hq => hall q (List.mem_cons_of_mem _ hq)) rs h.2⟩
 
 /-- The wiring of `headOnlyCexLink` is valid at every unit pair: its link is the carrying link
     of the VC-generation tail with the identity seed. -/
-private theorem headOnlyCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem headOnlyCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((headOnlyCexLink phase).buildBackLink input output).withPrograms
       input output) a b :=
-  cel_lpId fun t _ => vcTailBuild_preserves _ _ _ (fun _ _ _ h => h) π t t _
+  cel_lpId fun t _ => vcTailBuild_preserves _ _ _ (fun _ _ _ _ h => h) π t t _
 
 /-- Extending a factory for replay keeps it well formed (`FactoryOK`). -/
 private theorem extendReplayFactory_ok (fs : List (Lambda.LFunc CoreLParams)) :
@@ -619,7 +773,7 @@ private theorem withHeadFactory_wf {g : @Lambda.Factory CoreLParams → @Lambda.
 /-- The link at the top of the segment from `genOpaqueTypeParams` to `simplify` lifts an outcome
     valid for a target to one valid for the same target, for any forward map, whichever
     procedures' units `unch` reports unchanged and whichever functions `fns` extend the factory. -/
-private theorem segmentTopBuild_preserves (unch : String → Bool)
+private theorem segmentTopBuild_preserves [LiftWorkBudget] (unch : String → Bool)
     (fns : Thunk (List (Lambda.LFunc CoreLParams))) (name : String)
     (π : String → Option Procedure) (t : Target) (n : Option String)
     (T : List Statement → Option (List Statement)) :
@@ -639,7 +793,7 @@ private theorem segmentTopBuild_preserves (unch : String → Bool)
   | _ => exact hU
 
 /-- The wiring at the top of the segment is valid at every unit pair. -/
-private theorem segmentTopCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem segmentTopCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((segmentTopCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpRw fun t n => segmentTopBuild_preserves _ _ _ π t n _
@@ -647,7 +801,8 @@ private theorem segmentTopCexLink_linkPreservesAt (phase : PipelinePhase)
 /-- The insertion wiring with a rewrite that reads the input's obligations grouped by label is
     valid at every pair, for any such rewrite that only maps an assertion to a target that is
     not an assertion or leaves it unchanged. -/
-private theorem insCexLinkIn_linkPreservesAt (phase : PipelinePhase) (ext : String → Bool)
+private theorem insCexLinkIn_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
+    (ext : String → Bool)
     (upstream : Thunk (Std.HashMap String (Array (AssertId Expression))) → Program → Program →
       Target → Option String → Target)
     (hup : ∀ ids input output t n, upstream ids input output t n = t ∨
@@ -690,7 +845,7 @@ private theorem insertLoopInvUpstreamTarget_cases (input output : Program) (t : 
   grind
 
 /-- The `precondElim` wiring is valid at every unit pair. -/
-private theorem precondElimCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem precondElimCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((precondElimCexLink phase).buildBackLink input output).withPrograms
       input output) a b :=
@@ -700,7 +855,7 @@ private theorem precondElimCexLink_linkPreservesAt (phase : PipelinePhase)
     π input output a b
 
 /-- The `insertLoopInvariantAsserts` wiring is valid at every unit pair. -/
-private theorem insertLoopInvCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem insertLoopInvCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((insertLoopInvCexLink phase).buildBackLink input output).withPrograms
       input output) a b := insCexLinkIn_linkPreservesAt phase _ _
@@ -708,7 +863,7 @@ private theorem insertLoopInvCexLink_linkPreservesAt (phase : PipelinePhase)
       (insertLoopInvUpstreamTarget_cases input output) t n) π input output a b
 
 /-- The WP wiring is valid at every unit pair. -/
-private theorem wpCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem wpCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (reserved : List Expression.Ident) (π : String → Option Procedure) (input output : Program)
     (a b : List Statement) :
     LinkPreservesAt π (((wpCexLink phase reserved).buildBackLink input output).withPrograms
@@ -724,7 +879,7 @@ private theorem wpUpstreamT_assert_of_not_lemma (input output : Program)
   simp only [wpUpstreamT, h]
 
 /-- The declaration-phase wiring is valid at every unit pair. -/
-private theorem declObligationsCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem declObligationsCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((declObligationsCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpRw fun t n => by
@@ -739,8 +894,67 @@ private theorem declObligationsCexLink_linkPreservesAt (phase : PipelinePhase)
       exact unchangedLabelBuild_preserves _ _ π _ n _
   all_goals exact unchangedLabelBuild_preserves _ _ π _ n _
 
+/-- The outcome prepared for the passive VC phase's input keeps every slice well-formed: its
+    seeded store keeps only closed values (`closedPart`). -/
+private theorem passiveSeedHead_wf
+    (units : Thunk (List (Statements × Procedure × Thunk (Option PassiveVC.SeedPlan))))
+    (a : Imperative.AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) (w : Nat) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (passiveSeedHead units a st o w).1.chain, CexWF x := by
+  unfold passiveSeedHead
+  dsimp only
+  repeat' split
+  all_goals first
+    | exact hwf
+    | (refine seedHead_wf _ (fun _ _ => ?_) _ hwf; exact closedPart_closed _)
+
+/-- The passive VC wiring is valid at every unit pair. -/
+private theorem passiveVCCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
+    (reserved : List String) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((passiveVCCexLink phase reserved).buildBackLink input output).withPrograms
+      input output) a b := by
+  show LinkPreservesAt π ((passiveVCBuild phase.phase.name reserved input output).withPrograms
+    input output) a b
+  exact cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (passiveSeedHead_wf _) π t _ _
+
+/-- The outcome with the model put in its head's store (`passiveModelHead`) keeps every slice
+    well-formed: the store keeps only closed values (`closedPart`). -/
+private theorem passiveModelHead_wf (a : Imperative.AssertId Expression) (st : Statements)
+    (o : BackLinkOutcome Expression Command) (w : Nat) (hwf : ∀ x ∈ o.chain, CexWF x) :
+    ∀ x ∈ (passiveModelHead a st o w).1.chain, CexWF x := by
+  unfold passiveModelHead
+  dsimp only
+  repeat' split
+  all_goals first
+    | exact hwf
+    | (refine seedHead_wf _ (fun _ _ => ?_) _ hwf; exact closedPart_closed _)
+
+/-- The wiring of the phase after the passive VC phase (`passiveModelCexLink`) is valid at
+    every unit pair: its link is the carrying link of the VC-generation tail. -/
+private theorem passiveModelCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
+    (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
+    LinkPreservesAt π (((passiveModelCexLink phase).buildBackLink input output).withPrograms
+      input output) a b :=
+  cel_lpId fun t _ => vcTailBuild_preserves _ _ _ passiveModelHead_wf π t t _
+
+/-- The target map of the passive VC wiring does not depend on the share. -/
+private theorem passiveVCCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (reserved : List String) (input output : Program) :
+    ((passiveVCCexLink phase reserved).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (passiveVCCexLink phase reserved) ⟨0⟩ input
+        output).upstream := by
+  simp only [passiveVCCexLink, passiveVCBuild, CexLift.RuntimeLink.upstream]
+
+/-- The target map of the wiring `passiveModelCexLink` does not depend on the share. -/
+private theorem passiveModelCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((passiveModelCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (passiveModelCexLink phase) ⟨0⟩ input output).upstream := by
+  simp only [passiveModelCexLink, CexLift.RuntimeLink.upstream]
+
 /-- The SSA wiring is valid at every unit pair. -/
-private theorem ssaCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem ssaCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (moreFns : @Lambda.Factory CoreLParams) (π : String → Option Procedure) (input output : Program)
     (a b : List Statement) :
     LinkPreservesAt π (((ssaCexLink phase moreFns).buildBackLink input output).withPrograms
@@ -748,14 +962,14 @@ private theorem ssaCexLink_linkPreservesAt (phase : PipelinePhase)
   cel_lpRw fun t _ => vcTailBuild_preserves _ _ _ (ssaSeedHead_wf _) π t _ _
 
 /-- The `init`-erasure wiring is valid at every unit pair. -/
-private theorem initErasureCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem initErasureCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((initErasureCexLink phase).buildBackLink input output).withPrograms
       input output) a b := cel_lpId fun t _ =>
   vcTailBuild_preserves _ _ _ (fun _ st o => initErasureSeedHead_wf _ st o) π t t _
 
 /-- The loop-elimination wiring is valid at every unit pair. -/
-private theorem loopElimCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem loopElimCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure)
     (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((loopElimCexLink phase).buildBackLink input output).withPrograms
@@ -768,7 +982,7 @@ private theorem loopElimCexLink_linkPreservesAt (phase : PipelinePhase)
     (`TargetedBackLinkPreserves`): for every target `t`, the link built at the rewritten target
     lifts an outcome valid for `t` at the output unit to one valid for the rewritten target at
     the input unit. -/
-private theorem callElimBuild_targetedPreserves (π : String → Option Procedure)
+private theorem callElimBuild_targetedPreserves [LiftWorkBudget] (π : String → Option Procedure)
     (origins : List CallElim.CallOrigin) (T : List Statement → Option (List Statement)) :
     TargetedBackLinkPreserves π T
       { build := callElimBuild π origins
@@ -782,7 +996,8 @@ private theorem callElimBuild_targetedPreserves (π : String → Option Procedur
     the obligations of the phase's input (`keepInputOblsIn`), which keep their id, is per-level
     preserving along any forward map `T`: at a kept assertion the link is built at the assertion
     itself, whose sliced lift is valid for it. -/
-private theorem callElimBuild_keep_targetedPreserves (π : String → Option Procedure)
+private theorem callElimBuild_keep_targetedPreserves [LiftWorkBudget]
+    (π : String → Option Procedure)
     (origins : List CallElim.CallOrigin)
     (ids : Thunk (Std.HashMap String (Array (AssertId Expression)))) (n : Option String)
     (T : List Statement → Option (List Statement)) :
@@ -803,8 +1018,16 @@ private theorem callElimBuild_keep_targetedPreserves (π : String → Option Pro
     · exact h
   | _ => exact h
 
+/-- The target map of the call-elimination wiring does not depend on the share. -/
+private theorem callElimCexLink_upstream [LiftWorkBudget] (phase : PipelinePhase)
+    (input output : Program) :
+    ((callElimCexLink phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (callElimCexLink phase) ⟨0⟩ input output).upstream := by
+  dsimp only [callElimCexLink]
+  split <;> simp only [CexLift.RuntimeLink.upstream]
+
 /-- The call-elimination wiring is valid at every unit pair. -/
-private theorem callElimCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem callElimCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure)
     (input output : Program) (a b : List Statement) :
     LinkPreservesAt π (((callElimCexLink phase).buildBackLink input output).withPrograms
@@ -817,7 +1040,7 @@ private theorem callElimCexLink_linkPreservesAt (phase : PipelinePhase)
 
 /-- An exact target link whose certificate covers every non-empty unit step preserves every target
     at itself. -/
-private theorem cel_exT (π : String → Option Procedure) (name : String)
+private theorem cel_exT [LiftWorkBudget] (π : String → Option Procedure) (name : String)
     {T : List Statement → Option (List Statement)}
     (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
     (hp : ∀ tgt, BackLinkPreserves π tgt T (exactBackLink name cert)) {a b : List Statement}
@@ -833,7 +1056,8 @@ private theorem cel_exT (π : String → Option Procedure) (name : String)
 /-- An identity-certificate wiring with a certificate over targets (`exactCexLinkT`,
     `T = fun st => some st`) is valid at a pair whose non-empty input unit is unchanged, for a
     target rewrite that maps every target to itself. -/
-private theorem exactCexLinkT_id_linkPreservesAt (phase : PipelinePhase) (name : String)
+private theorem exactCexLinkT_id_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
+    (name : String)
     (cert : (π : String → Option Procedure) →
       ExactCert (fun st => some st) (genuineFeasible π) (genuineFeasible π))
     (certT : (π : String → Option Procedure) →
@@ -850,9 +1074,75 @@ private theorem exactCexLinkT_id_linkPreservesAt (phase : PipelinePhase) (name :
   exact exactTransportTargetLink_preserves_of_nonempty π _ (cert π) (certT π) (hp π) (htgt π)
     (by grind [unitStep_eq_some]) t
 
+/-- The wiring of every phase of the passive VC order after type checking
+    (`passiveVCGenLink`) is valid at every unit pair. -/
+private theorem passiveVCGenLink_linkPreservesAt [LiftWorkBudget]
+    (moreFns : @Lambda.Factory CoreLParams)
+    (phase : PipelinePhase) (π : String → Option Procedure) (input output : Program)
+    (a b : List Statement) :
+    LinkPreservesAt π (((passiveVCGenLink moreFns phase).buildBackLink input output).withPrograms
+      input output) a b := by
+  -- Case on each condition without simplifying it: `split` reduces the phase names the
+  -- conditions compare, which exceeds the step budget.
+  have ite_ok : ∀ {c : Prop} [Decidable c] {x y : PipelinePhase},
+      LinkPreservesAt π ((x.buildBackLink input output).withPrograms input output) a b →
+      LinkPreservesAt π ((y.buildBackLink input output).withPrograms input output) a b →
+      LinkPreservesAt π (((if c then x else y).buildBackLink input output).withPrograms
+        input output) a b := by
+    intro c _ x y hx hy
+    by_cases h : c
+    · rw [ite_eq_left h]; exact hx
+    · rw [ite_eq_right h]; exact hy
+  unfold passiveVCGenLink
+  iterate 3 refine ite_ok (unchangedLabelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (segmentTopCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  iterate 2 refine ite_ok (headOnlyCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (callElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (precondElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (insertLoopInvCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (loopElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (declObligationsCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (passiveVCCexLink_linkPreservesAt _ _ _ _ _ _ _) ?_
+  refine ite_ok (passiveModelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  refine ite_ok (headOnlyCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  exact withDirectCexLink_linkPreservesAt _ _ _ _ _ _
+
+/-- The target map of every phase's wiring of the passive VC order after type checking
+    (`passiveVCGenLink`) does not depend on the share. -/
+private theorem passiveVCGenLink_upstream [LiftWorkBudget] (moreFns : @Lambda.Factory CoreLParams)
+    (phase : PipelinePhase) (input output : Program) :
+    ((passiveVCGenLink moreFns phase).buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink (passiveVCGenLink moreFns phase) ⟨0⟩ input
+        output).upstream := by
+  -- As in `passiveVCGenLink_linkPreservesAt`: case on each condition without simplifying it.
+  have ite_ok : ∀ {c : Prop} [Decidable c] {x y : PipelinePhase},
+      (x.buildBackLink input output).upstream =
+        (@PipelinePhase.buildBackLink x ⟨0⟩ input output).upstream →
+      (y.buildBackLink input output).upstream =
+        (@PipelinePhase.buildBackLink y ⟨0⟩ input output).upstream →
+      ((if c then x else y).buildBackLink input output).upstream =
+        (@PipelinePhase.buildBackLink (if c then x else y) ⟨0⟩ input output).upstream := by
+    intro c _ x y hx hy
+    by_cases h : c
+    · rw [ite_eq_left h]; exact hx
+    · rw [ite_eq_right h]; exact hy
+  unfold passiveVCGenLink
+  iterate 3 refine ite_ok (unchangedLabelCexLink_upstream _ _ _) ?_
+  refine ite_ok (segmentTopCexLink_upstream _ _ _) ?_
+  iterate 2 refine ite_ok (headOnlyCexLink_upstream _ _ _) ?_
+  refine ite_ok (callElimCexLink_upstream _ _ _) ?_
+  refine ite_ok (precondElimCexLink_upstream _ _ _) ?_
+  refine ite_ok (insertLoopInvCexLink_upstream _ _ _) ?_
+  refine ite_ok (loopElimCexLink_upstream _ _ _) ?_
+  refine ite_ok (declObligationsCexLink_upstream _ _ _) ?_
+  refine ite_ok (passiveVCCexLink_upstream _ _ _ _) ?_
+  refine ite_ok (passiveModelCexLink_upstream _ _ _) ?_
+  refine ite_ok (headOnlyCexLink_upstream _ _ _) ?_
+  exact withDirectCexLink_upstream _ _ _
+
 /-- The `filterProcedures` wiring is valid at every unit pair whose non-empty input unit
     is unchanged. -/
-private theorem filterProceduresCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem filterProceduresCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) {a b : List Statement}
     (hab : a ≠ [] → b = a) :
     LinkPreservesAt π (((filterProceduresCexLink phase).buildBackLink input output).withPrograms
@@ -861,7 +1151,7 @@ private theorem filterProceduresCexLink_linkPreservesAt (phase : PipelinePhase)
 
 /-- The `termCheck` wiring is valid at every unit pair whose non-empty input unit is
     unchanged. -/
-private theorem termCheckCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem termCheckCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) {a b : List Statement}
     (hab : a ≠ [] → b = a) :
     LinkPreservesAt π (((termCheckCexLink phase).buildBackLink input output).withPrograms
@@ -870,19 +1160,20 @@ private theorem termCheckCexLink_linkPreservesAt (phase : PipelinePhase)
 
 /-- The `nondetElim` wiring is valid at every unit pair whose non-empty input unit is
     mapped by `Block.nondetElim`. -/
-private theorem nondetElimCexLink_linkPreservesAt (phase : PipelinePhase)
+private theorem nondetElimCexLink_linkPreservesAt [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) {a b : List Statement}
-    (hab : a ≠ [] → b = Block.nondetElim a (nondetLinkStart input output)) :
+    (hab : a ≠ [] →
+      b = Block.nondetElim a 0 (NondetElim.chosenPrefix input)) :
     LinkPreservesAt π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
       input output) a b := nondetElimCexLink_build phase input output ▸
-  cel_lpRw fun t _ => cel_exT π _ _ (fun tgt => nondetElimExactBackLink_preserves π tgt _)
+  cel_lpRw fun t _ => cel_exT π _ _ (fun tgt => nondetElimExactBackLink_preserves π tgt _ _)
     (by grind [unitStep_eq_some, nondetElimUnit]) t
 
 end LinkValidity
 
 /-- The filter wiring is valid for a target at a pair its identity certificate relates,
     and at any pair for a declaration check. -/
-theorem filterProceduresCexLink_linkPreservesAtT (phase : PipelinePhase)
+theorem filterProceduresCexLink_linkPreservesAtT [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
     {a b : List Statement} (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = a) :
     LinkPreservesAtT π (((filterProceduresCexLink phase).buildBackLink input output).withPrograms
@@ -893,7 +1184,7 @@ theorem filterProceduresCexLink_linkPreservesAtT (phase : PipelinePhase)
 
 /-- The `termCheck` wiring is valid for a target at a pair its identity certificate
     relates, and at any pair for a target it rewrites into a declaration check. -/
-theorem termCheckCexLink_linkPreservesAtT (phase : PipelinePhase)
+theorem termCheckCexLink_linkPreservesAtT [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
     {a b : List Statement} (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] → b = a) :
     LinkPreservesAtT π (((termCheckCexLink phase).buildBackLink input output).withPrograms
@@ -910,11 +1201,11 @@ theorem termCheckCexLink_linkPreservesAtT (phase : PipelinePhase)
 
 /-- The `nondetElim` wiring is valid for a target at a pair its certificate relates, and at
     any pair for a declaration check. -/
-theorem nondetElimCexLink_linkPreservesAtT (phase : PipelinePhase)
+theorem nondetElimCexLink_linkPreservesAtT [LiftWorkBudget] (phase : PipelinePhase)
     (π : String → Option Procedure) (input output : Program) (t : Target) (n : Option String)
     {a b : List Statement}
     (hab : (∀ id, t ≠ .declCheck id) → a ≠ [] →
-      b = Block.nondetElim a (nondetLinkStart input output)) :
+      b = Block.nondetElim a 0 (NondetElim.chosenPrefix input)) :
     LinkPreservesAtT π (((nondetElimCexLink phase).buildBackLink input output).withPrograms
       input output) t n a b := by
   rcases t with _ | _ | _ | id
@@ -923,7 +1214,7 @@ theorem nondetElimCexLink_linkPreservesAtT (phase : PipelinePhase)
 
 /-- The phases between the transform phases and symbolic evaluation, as the production
     pipeline wires them. -/
-private theorem preSymbolicEval_wired :
+private theorem preSymbolicEval_wired [LiftWorkBudget] :
     preSymbolicEvalPipelinePhases.map (fun phase =>
         if phase.phase.name == NondetElim.nondetElimPipelinePhase.phase.name then
           nondetElimCexLink phase
@@ -942,7 +1233,8 @@ private theorem preSymbolicEval_wired :
     modelPreservingPipelinePhase]
 
 /-- The phases of `--vcgen wp`, as the production pipeline wires them. -/
-private theorem wpVCGen_wired (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) :
+private theorem wpVCGen_wired [LiftWorkBudget] (options : VerifyOptions)
+    (moreFns : @Lambda.Factory CoreLParams) :
     (wpVCGenPhases options moreFns).map (wpVCGenLink moreFns) =
     [declObligationsCexLink (declObligationsPipelinePhase options moreFns),
      wpCexLink (wpPipelinePhase moreFns) (wpReserved moreFns),
@@ -953,7 +1245,7 @@ private theorem wpVCGen_wired (options : VerifyOptions) (moreFns : @Lambda.Facto
 
 /-- A filter level is valid for the lifted target when the filter keeps every procedure of
     a name it keeps. -/
-private theorem level_filter (π : String → Option Procedure) (r next : PhaseRecord)
+private theorem level_filter [LiftWorkBudget] (π : String → Option Procedure) (r next : PhaseRecord)
     (procs : List String) (rnf : Bool)
     (hr : r.phase = filterProceduresCexLink (filterProceduresPipelinePhase procs rnf))
     (hkeep : ∀ m, r.output.hasProc m = true →
@@ -973,11 +1265,13 @@ private theorem level_filter (π : String → Option Procedure) (r next : PhaseR
       ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain build su up hnext (hsu _ _ _ hnext) hup rest
     target procName0 last
   · simpa using findSome_unitNamed_eq_of_filter (hkeep m hO)
-  · simp only [PhaseRecord.link, hr]
-    exact filterProceduresCexLink_linkPreservesAtT _ π _ _ t n hab
+  · exact PhaseRecord.link_preservesAtT hr
+      (filterProceduresCexLink_upstream _ _ _)
+      (fun w => @filterProceduresCexLink_linkPreservesAtT w _ π _ _ t n _ _ hab)
 
 /-- The `termCheck` level is valid for the lifted target. -/
-private theorem level_termCheck (π : String → Option Procedure) (r next : PhaseRecord)
+private theorem level_termCheck [LiftWorkBudget] (π : String → Option Procedure)
+    (r next : PhaseRecord)
     (hr : r.phase = termCheckCexLink termCheckPipelinePhase)
     (hP : termCheckPipelinePhase.Produces r.input r.output)
     (hchain : r.output = next.input) (hn : next.KeepsDeclCheck)
@@ -995,53 +1289,22 @@ private theorem level_termCheck (π : String → Option Procedure) (r next : Pha
       ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain build su up hnext (hsu _ _ _ hnext) hup rest
     target procName0 last
   · simpa using termCheckPhase_unitNamed hP m
-  · simp only [PhaseRecord.link, hr]
-    exact termCheckCexLink_linkPreservesAtT _ π _ _ t n hab
+  · exact PhaseRecord.link_preservesAtT hr
+      (termCheckCexLink_upstream _ _ _)
+      (fun w => @termCheckCexLink_linkPreservesAtT w _ π _ _ t n _ _ hab)
 
-/-- The number the `nondetElim` back-link numbers the guards from (`nondetLinkStart`) gives every
-    unit of a run's output from the unit of its input: the phase numbers from 0 or from
-    `NondetElim.startAvoiding`, and the link takes 0 exactly when 0 gives every output unit. -/
+/-- The number the `nondetElim` back-link numbers the guards from, 0, gives every unit of a run's
+    output from the unit of its input under the guard base of the input
+    (`NondetElim.chosenPrefix`): the phase numbers the guards from 0. -/
 private theorem nondetElimPhase_unitNamed_linkStart {p p' : Program}
     (hp : NondetElim.nondetElimPipelinePhase.Produces p p') (m : String) :
     p'.decls.findSome? (Decl.unitNamed m) =
       (p.decls.findSome? (Decl.unitNamed m)).map
-        (Block.nondetElim · (nondetLinkStart p p')) := by
-  obtain ⟨start, hs, hunit⟩ := nondetElimPhase_unitNamed hp
-  -- Every input unit, read from `ProgramUnits.of`, is mapped to its output unit at `start`.
-  have hpair : ∀ n sIn, (n, sIn) ∈ (ProgramUnits.of p).units.toList →
-      (ProgramUnits.of p').units.getD n [] = Block.nondetElim sIn start := by
-    intro n sIn hmem
-    rw [Std.HashMap.mem_toList_iff_getElem?_eq_some, ProgramUnits.of_units_getElem?] at hmem
-    rw [Std.HashMap.getD_eq_getD_getElem?, ProgramUnits.of_units_getElem?, hunit n, hmem]
-    rfl
-  have hk : nondetLinkStart p p' =
-      if (ProgramUnits.of p).units.toList.all (fun (n, sIn) =>
-        (ProgramUnits.of p').units.getD n [] == Block.nondetElim sIn 0) then 0
-      else NondetElim.startAvoiding p := rfl
-  rw [hk]
-  split
-  · rename_i hall
-    -- The link takes 0: 0 gives every output unit.
-    rw [hunit m]
-    cases hin : p.decls.findSome? (Decl.unitNamed m) with
-    | none => rfl
-    | some sIn =>
-      have hmem : (m, sIn) ∈ (ProgramUnits.of p).units.toList := by
-        rw [Std.HashMap.mem_toList_iff_getElem?_eq_some, ProgramUnits.of_units_getElem?, hin]
-      have h0 := List.all_eq_true.1 hall _ hmem
-      simp only [beq_iff_eq] at h0
-      simp only [Option.map_some, Option.some.injEq]
-      rw [← h0, hpair m sIn hmem]
-  · rename_i hall
-    -- The link does not take 0, so 0 does not give every output unit, and the phase numbered
-    -- from `NondetElim.startAvoiding`.
-    rcases hs with rfl | rfl
-    · exact absurd (List.all_eq_true.2 fun ⟨n, sIn⟩ hmem => by
-        simpa using hpair n sIn hmem) hall
-    · exact hunit m
-
+        (Block.nondetElim · 0 (NondetElim.chosenPrefix p)) :=
+  nondetElimPhase_unitNamed hp m
 /-- The `nondetElim` level is valid for the lifted target. -/
-private theorem level_nondetElim (π : String → Option Procedure) (r next : PhaseRecord)
+private theorem level_nondetElim [LiftWorkBudget] (π : String → Option Procedure)
+    (r next : PhaseRecord)
     (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
     (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
     (hchain : r.output = next.input) (hn : next.KeepsDeclCheck)
@@ -1054,21 +1317,23 @@ private theorem level_nondetElim (π : String → Option Procedure) (r next : Ph
       ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
       ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
   obtain ⟨build, su, up, hnext, hup⟩ := hn
-  refine levelOKT_of_stable π r next (Block.nondetElim · (nondetLinkStart r.input r.output))
+  refine levelOKT_of_stable π r next
+    (Block.nondetElim · 0 (NondetElim.chosenPrefix r.input))
     (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => ?_) (fun _ _ _ _ h => by rw [hr] at h; cases h)
     (PhaseRecord.sourceUnit_nil_of hr fun _ _ => ⟨_, _, rfl⟩) (fun t n a b hab => ?_) hchain
     build su up hnext (hsu _ _ _ hnext) hup rest target procName0 last
   · simp [nondetElimPhase_hasProc hP, hI] at hO
-  · simp only [PhaseRecord.link, hr]
-    exact nondetElimCexLink_linkPreservesAtT _ π _ _ t n hab
+  · exact PhaseRecord.link_preservesAtT hr
+      (nondetElimCexLink_upstream _ _ _)
+      (fun w => @nondetElimCexLink_linkPreservesAtT w _ π _ _ t n _ _ hab)
 
 /-- The `nondetElim` level is valid for the lifted target when the next recorded phase is
     symbolic evaluation: the level lifts at the unit of the procedure symbolic evaluation's
     carrier names (`RuntimeBackLink.linkedRenaming`), which `nondetElim` maps to that
     procedure's unit in symbolic evaluation's input, or, for the obligation of a lemma, at the
     lemma's declaration check (`symbolicEvalLemmaCheck?`). -/
-private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
+private theorem level_nondetElim_symbolicEval [LiftWorkBudget] (π : String → Option Procedure)
     (r next : PhaseRecord) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
     (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
@@ -1080,10 +1345,12 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
       (runtimeState target procName0 (next.link :: rest)).2
       ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
       ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
-  simp only [PhaseRecord.link, hr]
-  refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
-  simp only [hn, symbolicEvalCexLink, nondetElimCexLink,
-    RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState, List.headD_cons]
+  refine PhaseRecord.link_preservesAtT hr
+    (nondetElimCexLink_upstream _ _ _)
+    (fun w => @nondetElimCexLink_linkPreservesAtT w _ π _ _ _ _ _ _ fun hnd hne => ?_)
+  simp only [hn, hr, PhaseRecord.link, CexLift.RuntimeLink.buildWhere, symbolicEvalCexLink,
+    nondetElimCexLink, RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState,
+    List.headD_cons]
     at hnd hne ⊢
   generalize CexLift.runtimeState target procName0 rest = st at hnd hne ⊢
   obtain ⟨t1, s1⟩ := st
@@ -1095,7 +1362,8 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
     exact hnd id rfl
   simp only [← hchain] at hnd hne ⊢
   rw [sourceUnitFor_fst _ _ _ hd1, sourceUnitFor_snd _ _ hd1]
-  exact sourceUnitFor_stable (Block.nondetElim · (nondetLinkStart r.input r.output))
+  exact sourceUnitFor_stable
+    (Block.nondetElim · 0 (NondetElim.chosenPrefix r.input))
     (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
 
@@ -1104,7 +1372,7 @@ private theorem level_nondetElim_symbolicEval (π : String → Option Procedure)
     names (`RuntimeBackLink.linkedRenaming`), which `nondetElim` maps to that procedure's unit
     in the explorer's input, or, for the obligation of a lemma, at the lemma's declaration
     check (`symExecLemmaCheck?`). -/
-private theorem level_nondetElim_symExec (π : String → Option Procedure)
+private theorem level_nondetElim_symExec [LiftWorkBudget] (π : String → Option Procedure)
     (r next : PhaseRecord) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (hr : r.phase = nondetElimCexLink NondetElim.nondetElimPipelinePhase)
     (hP : NondetElim.nondetElimPipelinePhase.Produces r.input r.output)
@@ -1116,10 +1384,12 @@ private theorem level_nondetElim_symExec (π : String → Option Procedure)
       (runtimeState target procName0 (next.link :: rest)).2
       ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
       ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
-  simp only [PhaseRecord.link, hr]
-  refine nondetElimCexLink_linkPreservesAtT _ π _ _ _ _ fun hnd hne => ?_
-  simp only [hn, symExecCexLink, nondetElimCexLink,
-    RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState, List.headD_cons]
+  refine PhaseRecord.link_preservesAtT hr
+    (nondetElimCexLink_upstream _ _ _)
+    (fun w => @nondetElimCexLink_linkPreservesAtT w _ π _ _ _ _ _ _ fun hnd hne => ?_)
+  simp only [hn, hr, PhaseRecord.link, CexLift.RuntimeLink.buildWhere, symExecCexLink,
+    nondetElimCexLink, RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState,
+    List.headD_cons]
     at hnd hne ⊢
   generalize CexLift.runtimeState target procName0 rest = st at hnd hne ⊢
   obtain ⟨t1, s1⟩ := st
@@ -1131,64 +1401,90 @@ private theorem level_nondetElim_symExec (π : String → Option Procedure)
     exact hnd id rfl
   simp only [← hchain] at hnd hne ⊢
   rw [sourceUnitFor_fst _ _ _ hd1, sourceUnitFor_snd _ _ hd1]
-  exact sourceUnitFor_stable (Block.nondetElim · (nondetLinkStart r.input r.output))
+  exact sourceUnitFor_stable
+    (Block.nondetElim · 0 (NondetElim.chosenPrefix r.input))
     (fun m _ _ => nondetElimPhase_unitNamed_linkStart hP m)
     (fun m hI hO => by simp [nondetElimPhase_hasProc hP, hI] at hO) _ hnd _ hne
 
-/-- Close a level whose wiring is valid at every pair for every target. -/
-macro "level_any" : tactic => `(tactic| first
-  | (refine levelOKT_of_any (pp := stringsToSmtCexLink ?_) ?_
-       (stringsToSmtCexLink_linkPreservesAt _ _) _ _ _ _
+/-- Close a level of the statement-lowering phases whose wiring is valid at every pair for every
+    target. -/
+macro "level_any_head" : tactic => `(tactic| first
+  | (refine levelOKT_of_any (pp := stringsToSmtCexLink ?_) ?_ ?_
+       (@stringsToSmtCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := noLiftCexLink ?_) ?_
-       (noLiftCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact stringsToSmtCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := noLiftCexLink ?_) ?_ ?_
+       (@noLiftCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := withDirectCexLink ?_) ?_
-       (withDirectCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact noLiftCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := withDirectCexLink ?_) ?_ ?_
+       (@withDirectCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := unchangedLabelCexLink ?_) ?_
-       (unchangedLabelCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact withDirectCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := unchangedLabelCexLink ?_) ?_ ?_
+       (@unchangedLabelCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := headOnlyCexLink ?_) ?_
-       (headOnlyCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact unchangedLabelCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := headOnlyCexLink ?_) ?_ ?_
+       (@headOnlyCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := segmentTopCexLink ?_) ?_
-       (segmentTopCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact headOnlyCexLink_upstream _))
+
+/-- Close a level of the remaining phases whose wiring is valid at every pair for every
+    target. -/
+macro "level_any_rest" : tactic => `(tactic| first
+  | (refine levelOKT_of_any (pp := segmentTopCexLink ?_) ?_ ?_
+       (@segmentTopCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := callElimCexLink ?_) ?_
-       (callElimCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact segmentTopCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := callElimCexLink ?_) ?_ ?_
+       (@callElimCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := precondElimCexLink ?_) ?_
-       (precondElimCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact callElimCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := precondElimCexLink ?_) ?_ ?_
+       (@precondElimCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := insertLoopInvCexLink ?_) ?_
-       (insertLoopInvCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact precondElimCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := insertLoopInvCexLink ?_) ?_ ?_
+       (@insertLoopInvCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := loopElimCexLink ?_) ?_
-       (loopElimCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact insertLoopInvCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := loopElimCexLink ?_) ?_ ?_
+       (@loopElimCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
-  | (refine levelOKT_of_any (pp := symbolicEvalCexLink ?_) ?_
-       (symbolicEvalCexLink_linkPreservesAt _ _) _ _ _ _
+     assumption
+     exact loopElimCexLink_upstream _)
+  | (refine levelOKT_of_any (pp := symbolicEvalCexLink ?_) ?_ ?_
+       (@symbolicEvalCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption)
+     assumption
+     exact symbolicEvalCexLink_upstream _)
   | exact levelOKT_of_any (pp := declObligationsCexLink _) ‹_›
-      (declObligationsCexLink_linkPreservesAt _ _) _ _ _ _
-  | exact levelOKT_of_any (pp := wpCexLink _ _) ‹_› (wpCexLink_linkPreservesAt _ _ _) _ _ _ _
-  | exact levelOKT_of_any (pp := ssaCexLink _ _) ‹_› (ssaCexLink_linkPreservesAt _ _ _) _ _ _ _
-  | (refine levelOKT_of_any (pp := initErasureCexLink ?_) ?_
-       (initErasureCexLink_linkPreservesAt _ _) _ _ _ _
+      (declObligationsCexLink_upstream _)
+      (@declObligationsCexLink_linkPreservesAt · _ _) _ _ _ _
+  | exact levelOKT_of_any (pp := wpCexLink _ _) ‹_›
+      (wpCexLink_upstream _ _)
+      (@wpCexLink_linkPreservesAt · _ _ _) _ _ _ _
+  | exact levelOKT_of_any (pp := ssaCexLink _ _) ‹_›
+      (ssaCexLink_upstream _ _)
+      (@ssaCexLink_linkPreservesAt · _ _ _) _ _ _ _
+  | (refine levelOKT_of_any (pp := initErasureCexLink ?_) ?_ ?_
+       (@initErasureCexLink_linkPreservesAt · _ _) _ _ _ _
      rotate_left
-     assumption))
+     assumption
+     exact initErasureCexLink_upstream _))
+
+/-- Close a level whose wiring is valid at every pair for every target. -/
+macro "level_any" : tactic => `(tactic| first | level_any_head | level_any_rest)
 
 /-- **The verifier links the phases the soundness theorems are stated over.**  Split after type
     checking (`splitAfterTypeCheck`, as `verifyPipeline` splits its phases), the default order
@@ -1207,7 +1503,7 @@ theorem splitAfterTypeCheck_corePipelinePhases (options : VerifyOptions)
     simp [splitAfterTypeCheck, hv, passiveVCGenPhases, noLiftCexLink, unchangedLabelCexLink,
       htc]
 
-set_option maxHeartbeats 400000 in
+set_option maxHeartbeats 500000 in
 -- One declaration closes every level of each of the eight phase lists of the production
 -- pipeline (about 140 levels, each by `level_any`), which exceeds the default budget.
 /-- **Every level of the production pipeline is valid for the lifted target.**  Along a
@@ -1222,7 +1518,8 @@ set_option maxHeartbeats 400000 in
     counterexample is a failing run of the program type checking returns. The source text has
     no semantics until its operators are annotated, and the verifier's pass verdicts are about
     that same program. `verify_counterexample_sound_pipeline_of_source` starts from the source program. -/
-theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Program)
+theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Option Procedure)
+    (p : Program)
     (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) (pk : Program)
     (links : List RuntimeBackLink) (records : List PhaseRecord)
     (hrec : RunRecords p (coreStatementLinkedPhases options moreFns) pk links records)
@@ -1234,7 +1531,21 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
   rcases hv : options.vcgen with _ | _ | _ | _ | _
   case uwp | usp =>
     simp only [coreStatementLinkedPhases, hv] at hmap
-    exact levelsOKT_noLift π last target procName0 records _ hmap
+    refine levelsOKT_ofAny π last target procName0 _ (fun q hq => ?_) (fun q hq => ?_) records
+      hmap
+    all_goals rcases List.mem_append.1 hq with hq | hq
+    · obtain ⟨q0, -, rfl⟩ := List.mem_map.1 hq
+      exact passiveVCGenLink_upstream moreFns q0
+    · rcases List.mem_cons.1 hq with rfl | hq
+      · exact unchangedLabelCexLink_upstream _
+      · rw [List.mem_singleton.1 hq]
+        exact stringsToSmtCexLink_upstream _
+    · obtain ⟨q0, -, rfl⟩ := List.mem_map.1 hq
+      exact fun w => @passiveVCGenLink_linkPreservesAt w moreFns q0 π
+    · rcases List.mem_cons.1 hq with rfl | hq
+      · exact fun w => @unchangedLabelCexLink_linkPreservesAt w _ π
+      · rw [List.mem_singleton.1 hq]
+        exact fun w => @stringsToSmtCexLink_linkPreservesAt w _ π
   all_goals
     rcases hp : options.proceduresToVerify with _ | ps <;>
       simp only [coreStatementLinkedPhases, transformLinkedPhases, procedureFilterPhases, hp, hv,
@@ -1260,7 +1571,8 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     case refine_12 =>
       exact level_nondetElim_symExec π r12 r13 _ _ h12 hP12 hc12 h13 _ _ _ _
     case refine_13 =>
-      exact levelOKT_of_any h13 (symExecCexLink_linkPreservesAt _ _ _ _) _ _ _ _
+      exact levelOKT_of_any h13 (symExecCexLink_upstream _ _ _)
+        (@symExecCexLink_linkPreservesAt · _ _ _ _) _ _ _ _
     all_goals level_any
   case symexec.some =>
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
@@ -1308,7 +1620,8 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     case refine_14 =>
       exact level_nondetElim_symExec π r14 r15 _ _ h14 hP14 hc14 h15 _ _ _ _
     case refine_15 =>
-      exact levelOKT_of_any h15 (symExecCexLink_linkPreservesAt _ _ _ _) _ _ _ _
+      exact levelOKT_of_any h15 (symExecCexLink_upstream _ _ _)
+        (@symExecCexLink_linkPreservesAt · _ _ _ _) _ _ _ _
     all_goals level_any
   case symbolic.none =>
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
@@ -1551,74 +1864,116 @@ theorem coreStatementLinkedPhases_levelsOKT (π : String → Option Procedure) (
     changes their CFG back-links only). -/
 theorem coreLinkedPhases_levelsOKT (π : String → Option Procedure) (p : Program)
     (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams) (pk : Program)
-    (links : List RuntimeBackLink) (records : List PhaseRecord)
-    (hrec : RunRecords p (coreLinkedPhases options moreFns) pk links records)
+    (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (records : List PhaseRecord)
+    (hrec : RunRecords p (coreLinkedPhases options moreFns) pk (links w) records)
     (hmap : records.map (·.phase) = coreLinkedPhases options moreFns)
     (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
     (last : List Statement) (target : Target) (procName0 : Option String) :
-    LevelsOKT π last target procName0 links := by
-  have key : ∃ records', RunRecords p (coreStatementLinkedPhases options moreFns) pk links
+    LevelsOKT π last target procName0 (links w) := by
+  have key : ∃ records', RunRecords p (coreStatementLinkedPhases options moreFns) pk (links w)
       records' ∧ records'.map (·.phase) = coreStatementLinkedPhases options moreFns := by
     rcases hv : options.vcgen with _ | _ | _ | _ | _ <;>
       simp only [coreLinkedPhases, hv] at hrec hmap
     all_goals first
       | exact ⟨records, hrec, hmap⟩
-      | exact RunRecords.of_map (f := withSymExecCFGLink) (fun _ => rfl) (fun _ _ _ h => h)
-          hrec hmap
+      | exact RunRecords.of_map (f := withSymExecCFGLink) (fun _ _ => rfl) (fun _ => rfl)
+          (fun _ _ _ h => h) hrec hmap
   obtain ⟨records', hrec', hmap'⟩ := key
-  exact coreStatementLinkedPhases_levelsOKT π p options moreFns pk links records' hrec' hmap'
+  exact coreStatementLinkedPhases_levelsOKT π p options moreFns pk (links w) records' hrec' hmap'
     huniq last target procName0
 
-/-- **End-to-end soundness of a lifted counterexample on the production pipeline
-    (`verify_counterexample_sound_pipeline`).**
+/-- A phase transform keeps unique procedure and lemma names unique: every program a run of it
+    produces (`PipelinePhase.Produces`) from one with unique procedure and lemma names has unique
+    procedure and lemma names. -/
+private def KeepsProcLemmaNames (t : Program → Transform.CoreTransformM (Bool × Program)) :
+    Prop :=
+  ∀ a b, (∃ s s', Transform.runWith a (fun prog => do
+    let (_, next) ← t prog
+    return next) s = (.ok b, s')) → a.ProcLemmaNamesUnique → b.ProcLemmaNamesUnique
 
-    Under the premises `LiftPremises` for a run of the production phases
-    `coreLinkedPhases options moreFns` on the program `p` with output program `pk` and
-    carriers `links`, and a result pending with the solver's `valuation` for an obligation and
-    link the linked extraction produced from `pk`, of which the result's obligation is the
-    obligation without some definitions, the conclusion of
-    `verify_counterexample_sound` holds with no premise about the levels of the run: the
-    carriers are those of a chained run, the lift starts at the procedure `n` of `pk` whose
-    body is the link's entry, and when `n` is unique in `pk` and `pk` is contract-free, the
-    outcome the lift reconstructs is valid for the target as rewritten along the pipeline, at
-    the unit the first level lifts at.
+/-- Every phase of `coreLinkedPhases options moreFns` keeps unique procedure and lemma names
+    unique (`KeepsProcLemmaNames`). -/
+private theorem coreLinkedPhases_keepsProcLemmaNames (options : VerifyOptions)
+    (moreFns : @Lambda.Factory CoreLParams) :
+    ∀ q ∈ coreLinkedPhases options moreFns, KeepsProcLemmaNames q.transform := by
+  have h1 : KeepsProcLemmaNames eraseAscriptionsPipelinePhase.transform :=
+    fun _ _ => eraseAscriptionsPhase_procLemmaNamesUnique
+  have h2 : ∀ ps k, KeepsProcLemmaNames (filterProceduresPipelinePhase ps k).transform :=
+    fun _ _ _ _ => filterProceduresPhase_procLemmaNamesUnique
+  have h3 : ∀ f hc, KeepsProcLemmaNames (ProgramFact.assertPhase f hc).transform :=
+    fun _ _ _ _ => assertPhase_procLemmaNamesUnique
+  have h4 : KeepsProcLemmaNames cfgLoopElimPipelinePhase.transform :=
+    fun _ _ => cfgLoopElimPhase_procLemmaNamesUnique
+  have h5 : KeepsProcLemmaNames callElimPipelinePhase.transform :=
+    fun _ _ => callElimPhase_procLemmaNamesUnique
+  have h6 : KeepsProcLemmaNames seqTotalizePipelinePhase.transform :=
+    fun _ _ => seqTotalizePhase_procLemmaNamesUnique
+  have h7 : KeepsProcLemmaNames termCheckPipelinePhase.transform :=
+    fun _ _ => termCheckPhase_procLemmaNamesUnique
+  have h8 : ∀ m, KeepsProcLemmaNames (precondElimPipelinePhase m).transform :=
+    fun _ _ _ => precondElimPhase_procLemmaNamesUnique
+  have h9 : KeepsProcLemmaNames insertLoopInvariantAssertsPipelinePhase.transform :=
+    fun _ _ => insertLoopInvariantAssertsPhase_procLemmaNamesUnique
+  have h10 : KeepsProcLemmaNames loopElimPipelinePhase.transform :=
+    fun _ _ => loopElimPhase_procLemmaNamesUnique
+  have h11 : KeepsProcLemmaNames NondetElim.nondetElimPipelinePhase.transform :=
+    fun _ _ => nondetElimPhase_procLemmaNamesUnique
+  have h12 : KeepsProcLemmaNames genOpaqueTypeParamsPipelinePhase.transform :=
+    fun _ _ => genOpaqueTypeParamsPhase_procLemmaNamesUnique
+  have h13 : KeepsProcLemmaNames monomorphizeFunctionsPipelinePhase.transform :=
+    fun _ _ => monomorphizeFunctionsPhase_procLemmaNamesUnique
+  have h14 : KeepsProcLemmaNames simplifyPhase.transform :=
+    fun _ _ => simplifyPhase_procLemmaNamesUnique
+  have h15 : KeepsProcLemmaNames (declObligationsPipelinePhase options moreFns).transform :=
+    fun _ _ => declObligationsPhase_procLemmaNamesUnique
+  have h16 : KeepsProcLemmaNames (wpPipelinePhase moreFns).transform :=
+    fun _ _ => wpPhase_procLemmaNamesUnique
+  have h17 : KeepsProcLemmaNames (ssaPipelinePhase moreFns).transform :=
+    fun _ _ => ssaPhase_procLemmaNamesUnique
+  have h18 : KeepsProcLemmaNames (wpRewriteLoopPipelinePhase moreFns).transform :=
+    fun _ _ => wpRewriteLoopPhase_procLemmaNamesUnique
+  have h19 : ∀ m ps, KeepsProcLemmaNames (passiveVCPipelinePhase m ps).transform :=
+    fun _ _ _ _ => passiveVCPhase_procLemmaNamesUnique
+  have h20 : KeepsProcLemmaNames betaReducePipelinePhase.transform :=
+    fun _ _ => betaReducePhase_procLemmaNamesUnique
+  have h21 : KeepsProcLemmaNames contextualRewritePhase.transform :=
+    fun _ _ => contextualRewritePhase_procLemmaNamesUnique
+  have h22 : KeepsProcLemmaNames commonSubexprElimPhase.transform :=
+    fun _ _ => commonSubexprElimPhase_procLemmaNamesUnique
+  have h23 : KeepsProcLemmaNames separateVarNamesPipelinePhase.transform :=
+    fun _ _ => separateVarNamesPhase_procLemmaNamesUnique
+  have h24 : KeepsProcLemmaNames (lambdaLiftPipelinePhase moreFns).transform :=
+    fun _ _ => lambdaLiftPhase_procLemmaNamesUnique
+  have h25 : KeepsProcLemmaNames (symbolicEvalPipelinePhase options moreFns).transform :=
+    fun _ _ h _ => symbolicEvalPhase_procLemmaNamesUnique h
+  have h26 : KeepsProcLemmaNames (symExecPipelinePhase options moreFns).transform :=
+    fun _ _ h _ => symExecPhase_procLemmaNamesUnique h
+  have h27 : KeepsProcLemmaNames stringsToSmtPipelinePhase.transform :=
+    fun _ _ => stringsToSmtPhase_procLemmaNamesUnique
+  unfold coreLinkedPhases coreStatementLinkedPhases transformLinkedPhases
+    preSymbolicEvalPipelinePhases wpVCGenPhases wpVCGenLink passiveVCGenPhases passiveVCGenMiddle
+    passiveVCGenLink
+    procedureFilterPhases
+  rcases options.vcgen <;> rcases options.proceduresToVerify <;>
+    simp only [List.forall_mem_cons,
+      apply_ite PipelinePhase.transform, ite_self, unchangedLabelCexLink, passiveVCCexLink, passiveModelCexLink,
+      callElimCexLink, termCheckCexLink, precondElimCexLink, insertLoopInvCexLink,
+      loopElimCexLink, nondetElimCexLink, segmentTopCexLink, segmentInnerCexLink,
+      withDirectCexLink, headOnlyCexLink, symbolicEvalCexLink, declObligationsCexLink,
+      wpCexLink, ssaCexLink, initErasureCexLink, filterProceduresCexLink, withSymExecCFGLink,
+      symExecCexLink, exactCexLinkT, insCexLinkIn, stringsToSmtCexLink, List.map_cons, List.map_nil, List.cons_append,
+      List.nil_append, List.append_nil, List.drop_succ_cons, List.drop_zero,
+      ↓reduceIte, Bool.false_eq_true, List.not_mem_nil, false_implies, implies_true, and_true,
+      h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
+      h21, h22, h23, h24, h25, h26, h27]
 
-    Premise beyond `LiftPremises`, about `p`: when only some procedures are verified, the
-    procedure names of `p` are unique (`Program.ProcNamesUnique`).
-
-    `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
-theorem verify_counterexample_sound_pipeline
-    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List RuntimeBackLink)
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
-    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (result : VCResult) (valuation : RStore Expression)
-    (link : ObligationExtraction.ExtractBackLink)
-    (h : LiftPremises p (coreLinkedPhases options moreFns) pk links factory result valuation
-      link) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) := by
-  obtain ⟨hrecs, n, hn, hv⟩ := verify_counterexample_sound_levelsT _ _ _ _ _ π _ _ _ h
-  obtain ⟨_, _, _, _, _, _, hrun⟩ := h.run
-  obtain ⟨records, hrec, hmap⟩ := runTransformsWithBackLinks_records_phases _ _ _ _ _ _ _ _ _ _ hrun
-  refine ⟨hrecs, n, hn, fun hu => ⟨(hv hu).1, fun hcf => (hv hu).2 hcf ?_⟩⟩
-  exact coreLinkedPhases_levelsOKT π p options moreFns pk links records hrec hmap huniq
-    _ _ _
-
-/-- A run whose every phase keeps unique procedure names unique ends at a program with unique
-    procedure names when it starts at one. -/
-private theorem runRecords_procNamesUnique {s p : Program} {phases : List PipelinePhase}
-    {links : List RuntimeBackLink} {records : List PhaseRecord}
-    (hpres : ∀ q ∈ phases, ∀ a b, q.Produces a b → a.ProcNamesUnique → b.ProcNamesUnique)
-    (h : RunRecords s phases p links records) (hs : s.ProcNamesUnique) : p.ProcNamesUnique := by
+/-- A run whose every phase keeps a property `P` of programs ends at a program with `P` when it
+    starts at one. -/
+private theorem runRecords_preserves [LiftWorkBudget] {P : Program → Prop} {s p : Program}
+    {phases : List PipelinePhase} {links : List RuntimeBackLink} {records : List PhaseRecord}
+    (hpres : ∀ q ∈ phases, ∀ a b, q.Produces a b → P a → P b)
+    (h : RunRecords s phases p links records) (hs : P s) : P p := by
   obtain ⟨-, hch, hhead, hlast, hall⟩ := h
   induction records generalizing s with
   | nil => exact hlast ▸ hs
@@ -1632,48 +1987,115 @@ private theorem runRecords_procNamesUnique {s p : Program} {phases : List Pipeli
         (by simpa [List.getLast?_eq_some_getLast (List.cons_ne_nil r' rs)] using hlast)
         (fun q hq => hall q (List.mem_cons_of_mem _ hq))
 
-/-- **End-to-end soundness from the source program.**  `verify_counterexample_sound_pipeline`
-    for the program `p` that a run of the leading phases up to type checking
-    (`coreTypeCheckPhases options moreFns`) produces from the source program `s`: the
-    conclusion is about `p`, not `s`. Only the premise on procedure names is stated of `s`:
-    when only some procedures are verified, unique procedure names of `s` give those of `p`
-    (`typeCheckPhase_procNamesUnique`). -/
-theorem verify_counterexample_sound_pipeline_of_source
-    (s p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (tcLinks : List RuntimeBackLink) (tcRecords : List PhaseRecord)
-    (htc : RunRecords s (coreTypeCheckPhases options moreFns) p tcLinks tcRecords)
-    (hsu : options.proceduresToVerify.isSome → s.ProcNamesUnique)
-    (pk : Program) (links : List RuntimeBackLink)
+/-- A run of the phases after type checking (`coreLinkedPhases options moreFns`) from a program
+    with unique procedure and lemma names ends at a program with unique procedure and lemma
+    names: every phase keeps them unique, under every VC generator. -/
+theorem coreLinkedPhases_procLemmaNamesUnique [LiftWorkBudget] {options : VerifyOptions}
+    {moreFns : @Lambda.Factory CoreLParams} {p pk : Program} {links : List RuntimeBackLink}
+    {records : List PhaseRecord}
+    (h : RunRecords p (coreLinkedPhases options moreFns) pk links records)
+    (hu : p.ProcLemmaNamesUnique) : pk.ProcLemmaNamesUnique :=
+  runRecords_preserves (coreLinkedPhases_keepsProcLemmaNames options moreFns) h hu
+
+/-- A run of all the phases up to type checking (`coreTypeCheckPhases options moreFns`), in
+    order, ends at a program with unique procedure and lemma names: the last of them is type
+    checking, which establishes them. -/
+theorem coreTypeCheckPhases_procLemmaNamesUnique [LiftWorkBudget] {options : VerifyOptions}
+    {moreFns : @Lambda.Factory CoreLParams} {s p : Program} {links : List RuntimeBackLink}
+    {records : List PhaseRecord}
+    (h : RunRecords s (coreTypeCheckPhases options moreFns) p links records)
+    (hmap : records.map (·.phase) = coreTypeCheckPhases options moreFns) :
+    p.ProcLemmaNamesUnique := by
+  have ht : (coreTypeCheckPhases options moreFns).getLast?.map (·.transform) =
+      some (typeCheckPipelinePhase options (moreFns := moreFns)).transform := by
+    unfold coreTypeCheckPhases transformTypeCheckPhases passiveVCGenPhases
+    rcases options.vcgen <;> rfl
+  obtain ⟨-, -, -, hlast, hall⟩ := h
+  rw [← hmap, List.getLast?_map, Option.map_map] at ht
+  rcases hr : records.getLast? with _ | r
+  · simp [hr] at ht
+  · simp only [hr, Option.map_some, Option.getD_some, Option.some.injEq, Function.comp_apply]
+      at ht hlast
+    have hp := (hall r (List.mem_of_getLast? hr)).2
+    unfold PipelinePhase.Produces at hp
+    rw [ht] at hp
+    exact hlast ▸ typeCheckPhase_procLemmaNamesUnique hp
+
+/-- **End-to-end soundness of a lifted counterexample on the production pipeline
+    (`verify_counterexample_sound_pipeline`).**
+
+    Under the premises `LiftPremises` for a run of the production phases
+    `coreLinkedPhases options moreFns` on the program `p` with output program `pk` and
+    carriers `links`, and a result pending with the solver's `valuation` for an obligation and
+    link the linked extraction produced from `pk`, of which the result's obligation is the
+    obligation without some definitions, the conclusion of
+    `verify_counterexample_sound` holds with no premise about the levels of the run: the
+    carriers are those of a chained run, the lift starts at the procedure of `pk` the link
+    names (`ExtractBackLink.procName`), whose body is the link's entry, and when `pk` is
+    contract-free, the outcome the lift reconstructs is valid for the target as rewritten along
+    the pipeline, at the unit the first level lifts at.
+
+    Premise beyond `LiftPremises`, about `p`: no two procedures or lemmas of `p` share a name
+    (`Program.ProcLemmaNamesUnique`), as type checking makes them
+    (`typeCheckPhase_procLemmaNamesUnique`). Every phase keeps them unique, so the procedure
+    names of `pk` are unique.
+
+    `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
+theorem verify_counterexample_sound_pipeline
+    (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
     (h : LiftPremises p (coreLinkedPhases options moreFns) pk links factory result valuation
       link) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample factory π links pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) := by
-  refine verify_counterexample_sound_pipeline p options moreFns pk links
-    (fun hsome => runRecords_procNamesUnique ?_ htc (hsu hsome)) factory π result valuation link h
-  intro q hq a b hab
-  have hq' : q = unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) ∨
-      q = noLiftCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) := by
-    unfold coreTypeCheckPhases transformTypeCheckPhases at hq
-    rcases hv : options.vcgen <;>
-      simp_all only [passiveVCGenPhases, List.nil_append,
-        List.cons_append, List.append_assoc, List.flatMap_cons, List.flatMap_append,
-        List.flatMap_nil, List.append_nil, List.take_succ_cons, List.take_zero, List.map_cons,
-        List.map_nil, List.mem_cons, List.not_mem_nil, or_false, true_or, or_true] <;>
-      rcases hq with h | h <;> simp [h]
-  rcases hq' with rfl | rfl
-  · exact typeCheckPhase_procNamesUnique hab
-  · exact typeCheckPhase_procNamesUnique hab
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample factory π (links w) pk).reconstruction =
+            .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) := by
+  obtain ⟨_, _, _, _, _, _, hrun⟩ := h.run
+  obtain ⟨records, hrec, hmap⟩ := runTransformsWithBackLinks_records_phases _ _ _ _ _ _ _ _ _ _ hrun
+  have hu := (coreLinkedPhases_procLemmaNamesUnique (hrec w) huniq).procNamesUnique
+  obtain ⟨hrecs, hb, hv⟩ := verify_counterexample_sound_levelsT _ _ _ _ w _ π _ _ _ h hu
+  exact ⟨hrecs, hb, fun hcf => hv hcf (coreLinkedPhases_levelsOKT π p options moreFns pk links w
+    records (hrec w) hmap (fun _ => huniq.procNamesUnique) _ _ _)⟩
+
+/-- **End-to-end soundness from the source program.**  `verify_counterexample_sound_pipeline`
+    for the program `p` that a run of the leading phases up to type checking
+    (`coreTypeCheckPhases options moreFns`), in order, produces from the source program `s`:
+    the conclusion is about `p`, not `s`. Type checking, the last of those phases, makes the
+    procedure and lemma names of `p` unique (`coreTypeCheckPhases_procLemmaNamesUnique`), so
+    nothing is assumed of the names of `s`. -/
+theorem verify_counterexample_sound_pipeline_of_source
+    (s p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
+    (w : LiftWorkBudget) (tcLinks : List RuntimeBackLink) (tcRecords : List PhaseRecord)
+    (htc : RunRecords s (coreTypeCheckPhases options moreFns) p tcLinks tcRecords)
+    (htcmap : tcRecords.map (·.phase) = coreTypeCheckPhases options moreFns)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink)
+    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
+    (result : VCResult) (valuation : RStore Expression)
+    (link : ObligationExtraction.ExtractBackLink)
+    (h : LiftPremises p (coreLinkedPhases options moreFns) pk links factory result valuation
+      link) :
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample factory π (links w) pk).reconstruction =
+            .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) :=
+  verify_counterexample_sound_pipeline p options moreFns pk links w
+    (coreTypeCheckPhases_procLemmaNamesUnique htc htcmap) factory π result valuation link h
 
 /-- **End-to-end soundness on the production pipeline at the factory extended at a zero
     divisor.**  `verify_counterexample_sound_pipeline` at the factory `extendDivZero F` the lift
@@ -1683,8 +2105,8 @@ theorem verify_counterexample_sound_pipeline_of_source
     are, at `extendDivZero F`. -/
 theorem verify_counterexample_sound_pipeline_divZero
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List RuntimeBackLink)
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
@@ -1701,18 +2123,18 @@ theorem verify_counterexample_sound_pipeline_divZero
       valuationToEnv (extendDivZero F) (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample (extendDivZero F) π links pk).reconstruction =
-              .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) :=
-  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample (extendDivZero F) π (links w) pk).reconstruction =
+            .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) :=
+  verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
+    link
     ⟨hrun, extendDivZero_wf hWF, extendDivZero_constrsNotBool hCB, hpend, hext, hmb, hsc⟩
 
 /-- The factory a result's counterexample is lifted with (`VCResult.anonFactory`) is
@@ -1751,8 +2173,8 @@ private theorem VCResult.anonFactory_constrsNotBool (r : VCResult) {F : @Lambda.
     as they are, at that factory. -/
 theorem verify_counterexample_sound_pipeline_lift
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List RuntimeBackLink)
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
@@ -1771,19 +2193,19 @@ theorem verify_counterexample_sound_pipeline_lift
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample (result.anonFactory (extendDivZero F)) π links
-              pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) :=
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample (result.anonFactory (extendDivZero F)) π (links w)
+            pk).reconstruction = .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) :=
   have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
-  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+  verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
+    link
     ⟨hrun, result.anonFactory_wf (extendDivZero_wf hWF),
       result.anonFactory_constrsNotBool (extendDivZero_constrsNotBool hCB) hpend' hanon, hpend,
       hext, hmb, hsc⟩
@@ -1813,8 +2235,8 @@ theorem verify_counterexample_sound_pipeline_lift
     `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
 theorem verify_counterexample_sound_pipeline_probes
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List RuntimeBackLink)
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
@@ -1834,20 +2256,20 @@ theorem verify_counterexample_sound_pipeline_probes
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample
-              (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) π links
-              pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) :=
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample
+            (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) π
+            (links w) pk).reconstruction = .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) :=
   have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
-  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+  verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
+    link
     ⟨hrun, result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF)),
       result.anonFactory_constrsNotBool
         (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon, hpend,
@@ -1868,8 +2290,8 @@ theorem verify_counterexample_sound_pipeline_probes
     covers that lift factory too. -/
 theorem verify_counterexample_sound_pipeline_probes_dataLits
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
-    (pk : Program) (links : List RuntimeBackLink)
-    (huniq : options.proceduresToVerify.isSome → p.ProcNamesUnique)
+    (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
+    (huniq : p.ProcLemmaNamesUnique)
     (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.Factory.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
@@ -1891,20 +2313,20 @@ theorem verify_counterexample_sound_pipeline_probes_dataLits
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
-    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk links records) ∧
-    ∃ n, pk.procNameOfBody? link.entryStatements = some n ∧
-      ((pk.decls.filter (Decl.isProcNamed n)).length ≤ 1 →
-        pk.bodyOf n = link.entryStatements ∧
-        (pk.ContractFree →
-          ∀ o, (result.liftCounterexample (extendDataLits
-              (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))) π links
-              pk).reconstruction = .reconstructed o →
-            ValidOutcomeOf (genuineFeasibleT π)
-              (runtimeState result.target (some n) links).1
-              ((runtimeUnits result.target (some n) links).headD (pk.unitBodyOf n))
-              o)) :=
+    (∃ records, RunRecords p (coreLinkedPhases options moreFns) pk (links w) records) ∧
+      pk.bodyOf link.procName = link.entryStatements ∧
+      (pk.ContractFree →
+        ∀ o, (result.liftCounterexample (extendDataLits
+            (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))) π (links w)
+            pk).reconstruction = .reconstructed o →
+          ValidOutcomeOf (genuineFeasibleT π)
+            (runtimeState result.target (some link.procName) (links w)).1
+            ((runtimeUnits result.target (some link.procName) (links w)).headD
+              (pk.unitBodyOf link.procName))
+            o) :=
   have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
-  verify_counterexample_sound_pipeline p options moreFns pk links huniq _ π result valuation link
+  verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
+    link
     ⟨hrun, extendDataLits_wf (result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF))),
       extendDataLits_constrsNotBool (result.anonFactory_constrsNotBool
         (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon),
@@ -1987,11 +2409,11 @@ theorem composeCFGLinksNoLink_fst (target : CFGSourceReplay.CFGTarget)
     (composeCFGLinksNoLink target π links initial procName).1 =
       CexLift.composeRuntime target π links initial procName := by
   unfold composeCFGLinksNoLink CexLift.composeRuntime
-  generalize ((none : Option String), (none : Option String)) = B
+  generalize ((none : Option String), (none : Option String), false) = B
   generalize (initial, target, procName) = A
   induction links.reverse generalizing A B with
   | nil => rfl
-  | cons _ _ ih => obtain ⟨_, _⟩ := B; exact ih _ _
+  | cons _ _ ih => obtain ⟨_, _, _⟩ := B; exact ih _ _
 
 /-- **A fact recheck keeps the lift's reconstruction.**  Confirming a lifted result after its
     fact recheck (`VCResult.confirmByRecheck`) changes its gate's verdict only, so the
@@ -2113,7 +2535,8 @@ private theorem failGate_demoted (b c : Bool) (r : SMT.Result) (w : String)
     (`contractGuardHolds` is `false` at the target the lift reaches, `runtimeState`), the
     property the lift gates (`gatedProperty`) is not `sat` in the outcome
     `VCResult.liftCheckedWithin` reports: the guard's reason (`VCResult.contractDemotion?`)
-    reaches the reconstruction gate, which demotes a `sat` (`reconstructionGate`). -/
+    reaches the reconstruction gate, which demotes a `sat` (`reconstructionGate`). The guard
+    runs with the steps the lift leaves. -/
 theorem VCResult.liftCheckedWithin_gated_not_sat (result : VCResult)
     (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
@@ -2126,47 +2549,28 @@ theorem VCResult.liftCheckedWithin_gated_not_sat (result : VCResult)
       .reconstructed o)
     (hfail : o.isFail = true)
     (hp : result.reconstruction = .pending (some (v, verdict, link, lob)))
-    (hcl : o.claim = some (c, f))
-    (hg : contractGuardHolds π (runtimeState (.assert ⟨result.obligation.label,
-      result.obligation.metadata⟩) (oblProgram.procNameOfBody? link.entryStatements) links).1
-      f c = false)
+    (hcl : o.claim = .confirmed c f)
+    (hg : @contractGuardHolds
+        ⟨(result.liftCounterexample factory π links oblProgram facts).liftStageWorkLeft⟩ π
+      (runtimeState (.assert ⟨result.obligation.label, result.obligation.metadata⟩)
+        (some link.procName) links).1 f c = false)
     (hout : (result.liftCheckedWithin factory π links oblProgram facts lemmas true).outcome =
       .ok vo) :
     gatedProperty result.obligation.property vo ≠ .sat m := by
-  have hd : (result.contractDemotion? π true links oblProgram o).isSome := by
-    simp [VCResult.contractDemotion?, hp, hcl, hg]
+  have hd : (result.contractDemotion? π true links o
+      (result.liftCounterexample factory π links oblProgram facts).liftStageWorkLeft).isSome := by
+    simp only [VCResult.contractDemotion?, hp, hcl, Bool.not_true, Bool.false_eq_true,
+      ↓reduceIte]
+    split <;> simp_all [contractGuardHolds]
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hd
   simp only [VCResult.liftCheckedWithin, hl, hfail] at hout
   simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hout
   rcases hr : result.outcome with _ | o₀ <;>
-    cases h1 : result.liftDemotion? factory links oblProgram lemmas <;>
+    cases h1 : result.liftDemotion? links lemmas
+      (result.liftCounterexample factory π links oblProgram facts).liftFuelCheck <;>
     simp only [HOrElse.hOrElse, OrElse.orElse,
       Option.orElse, h1, Except.map, hr, Except.ok.injEq, reduceCtorEq] at hout <;>
     subst hout <;> by_cases hc : result.obligation.property = .cover <;>
-    simp only [gatedProperty, hc, BEq.rfl, ↓reduceIte, applyReconstructionVerdict,
-      applyFailVerdict, beq_iff_eq] <;>
-    apply failGate_demoted
-
-/-- **A lift over the work budget is not reported failing.**  When the lift of `result` does
-    not fit in `liftWorkBudget` (`VCResult.liftWorkFits` is `false`),
-    `VCResult.liftCounterexampleChecked` does not run it, and the property the lift gates
-    (`gatedProperty`) is not `sat` in the outcome it reports: the budget's reason reaches the
-    reconstruction gate, which demotes a `sat` (`reconstructionGate`). -/
-theorem VCResult.liftCounterexampleChecked_overBudget_not_sat (result : VCResult)
-    (factory : @Lambda.Factory CoreLParams) (π : String → Option Procedure)
-    (links : List RuntimeBackLink) (oblProgram : Program) (facts : Std.HashSet String)
-    (lemmas : LemmaCheck) (hasContracts : Bool)
-    {vo : VCOutcome} {m : Imperative.SMT.Model Expression.Ident}
-    (hw : result.liftWorkFits factory π links oblProgram = false)
-    (hout : (result.liftCounterexampleChecked factory π links oblProgram facts lemmas
-      hasContracts).outcome = .ok vo) :
-    gatedProperty result.obligation.property vo ≠ .sat m := by
-  simp only [VCResult.liftCounterexampleChecked, hw, Bool.false_eq_true, ↓reduceIte,
-    VCResult.overWorkBudget] at hout
-  rcases hr : result.outcome with _ | o₀ <;>
-    simp only [hr, Except.map, reduceCtorEq, Except.ok.injEq] at hout
-  subst hout
-  by_cases hc : result.obligation.property = .cover <;>
     simp only [gatedProperty, hc, BEq.rfl, ↓reduceIte, applyReconstructionVerdict,
       applyFailVerdict, beq_iff_eq] <;>
     apply failGate_demoted

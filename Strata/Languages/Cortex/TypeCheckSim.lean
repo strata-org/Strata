@@ -8,7 +8,7 @@ module
 public import Strata.Languages.Cortex.TypeCheckRelProps
 import all Strata.Languages.Cortex.TypeCheckRel
 import all Strata.Languages.Cortex.Semantics
-import Strata.Languages.Cortex.HeapExplicitCallsSteps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsSteps
 import Strata.Languages.Cortex.SemanticsProps
 
 /-! # The runs of the input of the type checker simulated by the output's
@@ -90,63 +90,96 @@ private theorem cmdGoal_check (hc : ProgRel Γ Γ') {s : CState} {c : Cmd Core.E
   obtain ⟨evs', hE, hR⟩ := h.evalStateE (fun f (σ : Store) _ _ he => he.eval f σ) hev
   exact ⟨_, .check (h.readsHeap ▸ hr) (by rw [hc.eraseCmd_eq]; exact hE), hR⟩
 
+/-- The assumptions of field reads of related objects are related. -/
+private theorem readSafeT_rel {o o' : Expr} (ho : ExprRel Γ o o') (t : LMonoTy) (r : FieldRef) :
+    ExprRel Γ (readSafeT t o r) (readSafeT t o' r) := by
+  have hr : ExprRel Γ (readT t (mkFvar readHeapVar) o (fieldConst r t))
+      (readT t (mkFvar readHeapVar) o' (fieldConst r t)) :=
+    (ExprRel.refl Γ _).mkApp (.cons (ExprRel.refl Γ _) (.cons ho (.cons (ExprRel.refl Γ _) .nil)))
+  unfold readSafeT safeT
+  split
+  · exact (ExprRel.refl Γ _).mkApp (.cons ((ExprRel.refl Γ _).mkApp (.cons hr .nil))
+      (.cons ((ExprRel.refl Γ _).mkApp (.cons (ExprRel.refl Γ _)
+        (.cons ((ExprRel.refl Γ _).mkApp (.cons hr .nil)) .nil))) .nil))
+  · exact (ExprRel.refl Γ _).mkApp (.cons (ExprRel.refl Γ _) (.cons hr .nil))
+
+/-- The events of field reads of related objects are related. -/
+private theorem readEvents_rel (hc : ProgRel Γ Γ') {o o' : Expr} (ho : ExprRel Γ o o') (f : Fac)
+    (σ : Store) (h : SemValue) (r : FieldRef) (d : FieldDecl) (md : MD) :
+    EvRel (readEvents Γ f σ h o r d md) (readEvents Γ' f σ h o' r d md) := by
+  rw [hc.readEvents_eq]
+  unfold readEvents
+  by_cases hs : hasSafeT (fieldMonoTy Γ d) = true <;> simp only [hs, ↓reduceIte]
+  · exact .cons ⟨rfl, rfl, rfl, (readSafeT_rel ho _ r).eval f _⟩ .nil
+  · exact .nil
+
+/-- The events of element accesses of related arrays at related indices are related. -/
+private theorem boundsEvents_rel (hc : ProgRel Γ Γ') {a a' i i' : Expr} (ha : ExprRel Γ a a')
+    (hi : ExprRel Γ i i') (f : Fac) (σ : Store) (h : SemValue) (md : MD) :
+    EvRel (boundsEvents Γ f σ h a i md) (boundsEvents Γ' f σ h a' i' md) := by
+  rw [hc.boundsEvents_eq]
+  refine .cons ⟨rfl, rfl, rfl, ExprRel.eval ?_ f _⟩ .nil
+  exact ((ExprRel.refl Γ _).mkApp (.cons (ExprRel.refl Γ _) (.cons hi .nil))).andT
+    ((ExprRel.refl Γ _).mkApp (.cons hi (.cons ((ExprRel.refl Γ _).mkApp (.cons ha .nil)) .nil)))
+
 /-- An allocation of an object of the input is simulated. -/
 private theorem cmdGoal_new (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
     {ty : TypeName} {inits : List (FieldRef × Expr)} {md : MD} {cd : CompositeDecl}
-    {v r h₁ h' : SemValue} {σ' : Store} (hcd : Γ.findComposite? ty = some cd)
-    (hn : NewObj s.env.factory s.heap ty v r h₁)
-    (hw : NewWrites Γ s.env.factory s.env.store s.heap r inits (listedFields Γ ty inits) h₁ h')
+    {v h₁ h' : SemValue} {σ' : Store} (hcd : Γ.findComposite? ty = some cd)
+    (hn : NewObj s.env.factory s.heap ty v h₁)
+    (hw : NewWrites Γ s.env.factory s.env.store s.heap v inits (listedFields Γ ty inits) h₁ h')
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
-    (hu : UpdateState Core.Expression s.env.store x v σ') :
+    (hu : UpdateState Core.Expression s.env.store x v σ')
+    (hov : ObjConstrained Γ s.env.factory h' v) :
     CmdGoal Γ Γ' s (.new x ty inits md)
       { s with env := { s.env with store := σ' }, heap := h' } [] := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, rfl, hi⟩ := h
-  refine ⟨[], .new (by rwa [hc.findComposite_eq]) hn ?_ hst hu, EvRel.nil⟩
+  refine ⟨[], .new (by rwa [hc.findComposite_eq]) hn ?_ hst hu (by rwa [hc.objConstrained_eq]),
+    EvRel.nil⟩
   rw [hc.listedFields_rel hi]
   exact hc.newWrites_rel hi hw
 
 /-- A field read of the input is simulated. -/
 private theorem cmdGoal_readField (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
-    {obj : Expr} {f : FieldRef} {md : MD} {v r : SemValue} {d : FieldDecl} {w : SemValue}
+    {obj : Expr} {f : FieldRef} {md : MD} {v : SemValue} {d : FieldDecl} {w : SemValue}
     {σ' : Store} (hv : Sem.ceval Γ s.env.factory s.env.store obj = some v)
-    (hr : RefOf s.env.factory v r)
-    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hfd : Γ.findField? f = some d)
-    (hrd : apiEval s.env.factory [("$h", s.heap), ("$o", r)]
+    (hrd : apiEval s.env.factory [("$h", s.heap), ("$o", v)]
       (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst f (fieldMonoTy Γ d)))
       = some w)
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hu : UpdateState Core.Expression s.env.store x w σ') :
     CmdGoal Γ Γ' s (.readField x obj f md) { s with env := { s.env with store := σ' } }
-      (readEvents Γ s.env.factory s.heap r f d md) := by
+      (readEvents Γ s.env.factory s.env.store s.heap obj f d md) := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, rfl, ho⟩ := h
-  refine ⟨_, .readField ?_ hr ha (by rwa [hc.findField_eq]) (by rwa [hc.fieldMonoTy_eq]) hst hu,
-    by rw [hc.readEvents_eq]; exact EvRel.refl _⟩
+  refine ⟨_, .readField ?_ ha (by rwa [hc.findField_eq]) (by rwa [hc.fieldMonoTy_eq]) hst hu,
+    readEvents_rel hc ho _ _ _ _ _ _⟩
   rw [hc.ceval_eq, ho.ceval]
   exact hv
 
 /-- A field write of the input is simulated. -/
 private theorem cmdGoal_writeField (hc : ProgRel Γ Γ') {s : CState} {obj : Expr} {f : FieldRef}
-    {rhs : Expr} {md : MD} {v r w : SemValue} {d : FieldDecl} {h' : SemValue}
-    (hv : Sem.ceval Γ s.env.factory s.env.store obj = some v) (hr : RefOf s.env.factory v r)
-    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {rhs : Expr} {md : MD} {v w : SemValue} {d : FieldDecl} {h' : SemValue}
+    (hv : Sem.ceval Γ s.env.factory s.env.store obj = some v)
+    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hw : Sem.ceval Γ s.env.factory s.env.store rhs = some w) (hs : SafeRef s.env.factory s.heap w)
     (hfd : Γ.findField? f = some d) (hty : IsOfTy s.env.factory w (fieldMonoTy Γ d))
-    (hwr : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$w", w)]
+    (hwr : apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
       (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst f (fieldMonoTy Γ d))
-        (apiVar "$w")) = some h') :
+        (apiVar "$w")) = some h') (hcc : CheckedConstraint Γ s.env.factory (fieldDeclTy d) w) :
     CmdGoal Γ Γ' s (.writeField obj f rhs md) { s with heap := h' } [] := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, ho, hrh⟩ := h
-  refine ⟨[], .writeField ?_ hr ha ?_ hs (by rwa [hc.findField_eq]) (by rwa [hc.fieldMonoTy_eq])
-    (by rwa [hc.fieldMonoTy_eq]), EvRel.nil⟩
+  refine ⟨[], .writeField ?_ ha ?_ hs (by rwa [hc.findField_eq]) (by rwa [hc.fieldMonoTy_eq])
+    (by rwa [hc.fieldMonoTy_eq]) (by rwa [hc.checkedConstraint_eq]), EvRel.nil⟩
   · rw [hc.ceval_eq, ho.ceval]
     exact hv
   · rw [hc.ceval_eq, hrh.ceval]
@@ -172,11 +205,11 @@ private theorem cmdGoal_instanceOf (hc : ProgRel Γ Γ') {s : CState} {x : Core.
 
 /-- An allocation of an array of the input is simulated. -/
 private theorem cmdGoal_newArray (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
-    {ety : Core.Expression.Ty} {len : Expr} {md : MD} {t : LMonoTy} {n v r h' : SemValue}
+    {ety : Core.Expression.Ty} {len : Expr} {md : MD} {t : LMonoTy} {n v h' : SemValue}
     {σ' : Store} (hm : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
     (hin : ElemInhabited Γ s.env.factory t)
     (hl : Sem.ceval Γ s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
-    (hna : NewArr Γ s.env.factory s.heap t n v r h')
+    (hna : NewArr Γ s.env.factory s.heap t n v h')
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
     CmdGoal Γ Γ' s (.newArray x ety len md) { s with env := { s.env with store := σ' }, heap := h' }
@@ -192,24 +225,23 @@ private theorem cmdGoal_newArray (hc : ProgRel Γ Γ') {s : CState} {x : Core.Ex
 
 /-- An element read of the input is simulated. -/
 private theorem cmdGoal_readElem (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
-    {arr idx : Expr} {ety : Core.Expression.Ty} {md : MD} {a r i : SemValue} {t : LMonoTy}
+    {arr idx : Expr} {ety : Core.Expression.Ty} {md : MD} {a i : SemValue} {t : LMonoTy}
     {w : SemValue} {σ' : Store} (ha : Sem.ceval Γ s.env.factory s.env.store arr = some a)
-    (hr : RefOf s.env.factory a r)
-    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hi : Sem.ceval Γ s.env.factory s.env.store idx = some i) (hit : IsOfTy s.env.factory i .int)
     (hm : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
-    (hrd : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i)]
+    (hrd : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i)]
       (elemReadT (Sem.eraseMono Γ t)) = some w)
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hu : UpdateState Core.Expression s.env.store x w σ') :
     CmdGoal Γ Γ' s (.readElem x arr idx ety md) { s with env := { s.env with store := σ' } }
-      (boundsEvents Γ s.env.factory s.heap r i md) := by
+      (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md) := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, rfl, haa, hii⟩ := h
-  refine ⟨_, .readElem ?_ hr hal ?_ hit hm (by rwa [hc.arrayTys_eq]) (by rwa [hc.eraseMono_eq])
-    hst hu, by rw [hc.boundsEvents_eq]; exact EvRel.refl _⟩
+  refine ⟨_, .readElem ?_ hal ?_ hit hm (by rwa [hc.arrayTys_eq]) (by rwa [hc.eraseMono_eq])
+    hst hu, boundsEvents_rel hc haa hii _ _ _ _⟩
   · rw [hc.ceval_eq, haa.ceval]
     exact ha
   · rw [hc.ceval_eq, hii.ceval]
@@ -217,24 +249,24 @@ private theorem cmdGoal_readElem (hc : ProgRel Γ Γ') {s : CState} {x : Core.Ex
 
 /-- An element write of the input is simulated. -/
 private theorem cmdGoal_writeElem (hc : ProgRel Γ Γ') {s : CState} {arr idx rhs : Expr}
-    {ety : Core.Expression.Ty} {md : MD} {a r i w : SemValue} {t : LMonoTy} {h' : SemValue}
-    (ha : Sem.ceval Γ s.env.factory s.env.store arr = some a) (hr : RefOf s.env.factory a r)
-    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {ety : Core.Expression.Ty} {md : MD} {a i w : SemValue} {t : LMonoTy} {h' : SemValue}
+    (ha : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hi : Sem.ceval Γ s.env.factory s.env.store idx = some i) (hit : IsOfTy s.env.factory i .int)
     (hw : Sem.ceval Γ s.env.factory s.env.store rhs = some w) (hs : SafeRef s.env.factory s.heap w)
     (hm : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
     (hwt : IsOfTy s.env.factory w (Sem.eraseMono Γ t))
-    (hwr : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i), ("$w", w)]
+    (hwr : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i), ("$w", w)]
       (elemWriteT (Sem.eraseMono Γ t)) = some h') :
     CmdGoal Γ Γ' s (.writeElem arr idx rhs ety md) { s with heap := h' }
-      (boundsEvents Γ s.env.factory s.heap r i md ++
-        checkEvents Γ (checkOf Γ true (mangle t) (mkFvar elemValVar) md) s.env.factory
-          (heapStore (bindStore [(elemValVar, w)]) s.heap)) := by
+      (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md ++
+        checkEvents Γ (checkOf Γ true (mangle t) rhs md) s.env.factory
+          (heapStore s.env.store s.heap)) := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, haa, hii, hww⟩ := h
-  refine ⟨_, .writeElem ?_ hr hal ?_ hit ?_ hs hm (by rwa [hc.arrayTys_eq])
+  refine ⟨_, .writeElem ?_ hal ?_ hit ?_ hs hm (by rwa [hc.arrayTys_eq])
     (by rwa [hc.eraseMono_eq]) (by rwa [hc.eraseMono_eq]), ?_⟩
   · rw [hc.ceval_eq, haa.ceval]
     exact ha
@@ -242,23 +274,23 @@ private theorem cmdGoal_writeElem (hc : ProgRel Γ Γ') {s : CState} {arr idx rh
     exact hi
   · rw [hc.ceval_eq, hww.ceval]
     exact hw
-  · rw [hc.boundsEvents_eq]
-    exact (EvRel.refl _).append (hc.checkEvents_rel (hc.checkOf_rel (ExprRel.refl _ _) _ _ _) _ _)
+  · exact (boundsEvents_rel hc haa hii _ _ _ _).append
+      (hc.checkEvents_rel (hc.checkOf_rel hww _ _ _) _ _)
 
 /-- An array length of the input is simulated. -/
 private theorem cmdGoal_arrayLength (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
-    {arr : Expr} {md : MD} {a r n : SemValue} {σ' : Store}
-    (ha : Sem.ceval Γ s.env.factory s.env.store arr = some a) (hr : RefOf s.env.factory a r)
-    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {arr : Expr} {md : MD} {a n : SemValue} {σ' : Store}
+    (ha : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (hal : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hn : apiEval s.env.factory [("$h", s.heap), ("$o", r)] lengthReadT = some n)
+    (hn : apiEval s.env.factory [("$h", s.heap), ("$o", a)] lengthReadT = some n)
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
     (hu : UpdateState Core.Expression s.env.store x n σ') :
     CmdGoal Γ Γ' s (.arrayLength x arr md) { s with env := { s.env with store := σ' } } [] := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨rfl, rfl, haa⟩ := h
-  refine ⟨[], .arrayLength ?_ hr hal hn hst hu, EvRel.nil⟩
+  refine ⟨[], .arrayLength ?_ hal hn hst hu, EvRel.nil⟩
   rw [hc.ceval_eq, haa.ceval]
   exact ha
 
@@ -420,11 +452,8 @@ private theorem callGoal_abstract (hc : ProgRel Γ Γ') {s : CState}
     (hfp : Γ.findProcedure? n = some p) (habs : p.isAbstract = true)
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (hss : StoreSafe s.env.factory s.heap σ₀) (hhav : Havoc Γ s.env.factory p σ₀ σ₁)
-    (hht : IsOfTy s.env.factory h' heapTy) (hwt : WellTagged Γ s.env.factory h')
-    (hgr : ∀ o, IsOfTy s.env.factory o refTy →
-      apiHolds s.env.factory [("$h", s.heap), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-      apiHolds s.env.factory [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hss₁ : StoreSafe s.env.factory h' σ₁) (hcl : HeapClosed Γ s.env.factory h')
+    (hht : IsOfTy s.env.factory h' heapTy) (hgr : CortexGrows Γ s.env.factory s.heap h')
+    (hss₁ : StoreSafe s.env.factory h' σ₁)
     (hnd : lhs.Nodup) (hrd : ReadValues s.env.factory σ₁ (p.outputs.map Prod.fst) outs)
     (hgb : GlobalsBack Γ s.env.factory p s.env.store σ₁ σG)
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
@@ -436,8 +465,8 @@ private theorem callGoal_abstract (hc : ProgRel Γ Γ') {s : CState}
   intro args' ha
   obtain ⟨p', hfp', hp⟩ := find_rel hc hfp
   refine ⟨_, .abstract hfp' (hp.isAbstract ▸ habs) (hc.callFrame_rel hp ha hcf) hss
-    (by rwa [hc.havoc_rel hp]) hht (by rwa [hc.wellTagged_eq]) hgr hss₁ (by rwa [hc.heapClosed_eq])
-    hnd (hp.same.2.2.1 ▸ hrd) (by rwa [hc.globalsBack_rel hp]) hrel hup, ?_⟩
+    (by rwa [hc.havoc_rel hp]) hht (by rwa [hc.cortexGrows_eq]) hss₁ hnd (hp.same.2.2.1 ▸ hrd)
+    (by rwa [hc.globalsBack_rel hp]) hrel hup, ?_⟩
   exact (entry_rel hc hp).append (hc.assumeEnsuresEvents_rel hp _ _ _)
 
 /-- The run of a body of the input in the CFG of its frame is simulated by the run of the related
@@ -685,7 +714,7 @@ private theorem unwrap_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
     (hargs : args = [a]) (ha : Sem.ceval Γ s.env.factory s.env.store a = some n)
     (hpre : pre ∈ p.requires) (hfail : UnwrapFails Γ s.env.factory x n pre) (hl : lhs = [y])
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store y w)
-    (hsafe : SafeRef s.env.factory s.heap w ∨ IsOfTy s.env.factory w compositeTy)
+    (hsafe : SafeRef s.env.factory s.heap w)
     (hu : UpdateState Core.Expression s.env.store y w σ') :
     CfgGoal Γ Γ' (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent Γ s.env.factory x n pre md]
@@ -733,16 +762,16 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
     ?_ ?_ h
   · exact fun hev hsafe hr => cmdGoal_base hc hev hsafe hr
   · exact fun hr hev => cmdGoal_check hc hr hev
-  · exact fun hcd hn hw hst hu => cmdGoal_new hc hcd hn hw hst hu
-  · exact fun hv hr ha hfd hrd hst hu => cmdGoal_readField hc hv hr ha hfd hrd hst hu
-  · exact fun hv hr ha hw hs hfd hty hwr => cmdGoal_writeField hc hv hr ha hw hs hfd hty hwr
+  · exact fun hcd hn hw hst hu hov => cmdGoal_new hc hcd hn hw hst hu hov
+  · exact fun hv ha hfd hrd hst hu => cmdGoal_readField hc hv ha hfd hrd hst hu
+  · exact fun hv ha hw hs hfd hty hwr hcc => cmdGoal_writeField hc hv ha hw hs hfd hty hwr hcc
   · exact fun hm hv htt hst hu => cmdGoal_instanceOf hc hm hv htt hst hu
   · exact fun hm hat hin hl hn hna hst hu => cmdGoal_newArray hc hm hat hin hl hn hna hst hu
-  · exact fun ha hr hal hi hit hm hat hrd hst hu =>
-      cmdGoal_readElem hc ha hr hal hi hit hm hat hrd hst hu
-  · exact fun ha hr hal hi hit hw hs hm hat hwt hwr =>
-      cmdGoal_writeElem hc ha hr hal hi hit hw hs hm hat hwt hwr
-  · exact fun ha hr hal hn hst hu => cmdGoal_arrayLength hc ha hr hal hn hst hu
+  · exact fun ha hal hi hit hm hat hrd hst hu =>
+      cmdGoal_readElem hc ha hal hi hit hm hat hrd hst hu
+  · exact fun ha hal hi hit hw hs hm hat hwt hwr =>
+      cmdGoal_writeElem hc ha hal hi hit hw hs hm hat hwt hwr
+  · exact fun ha hal hn hst hu => cmdGoal_arrayLength hc ha hal hn hst hu
   · exact fun hv ha hct hst hu => cmdGoal_instanceOfComponent hc hv ha hct hst hu
   · exact fun hv hs => cmdGoal_throw hc hv hs
   · exact fun _ ih => cmdGoal_call ih
@@ -751,8 +780,8 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
       callGoal_normal hc hfp habs hcf hss hnu hnd hrd hgb hrel hup ih
   · exact fun hfp habs hcf hss hnu _ hnd hgb ih =>
       callGoal_raised hc hfp habs hcf hss hnu hnd hgb ih
-  · exact fun hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd hrd hgb hrel hup =>
-      callGoal_abstract hc hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd hrd hgb hrel hup
+  · exact fun hfp habs hcf hss hhav hht hgr hss₁ hnd hrd hgb hrel hup =>
+      callGoal_abstract hc hfp habs hcf hss hhav hht hgr hss₁ hnd hrd hgb hrel hup
   · exact fun hb _ ih => bodyGoal_returned hc hb ih
   · exact fun hb _ ih => bodyGoal_raised hc hb ih
   · exact fun c => CfgGoal.refl c

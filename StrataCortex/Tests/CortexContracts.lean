@@ -232,8 +232,8 @@ spec {
   requires [requires_1]: if int.le(1, align) then int.le(align, 4096) else false;
   ensures [ensures_0]: if int.le(value, res) then !(align == 0) else true;
   ensures [ensures_1]: if if int.le(value, res) then !(align == 0) else true then if int.le(value, res) then if int.safeMod(res, align) == 0 then int.lt(int.sub(res, value), align) else false else false else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -288,8 +288,8 @@ spec {
   ensures [ensures_6]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true else true else true else true else true else true else true;
   ensures [ensures_7]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), 9223372036854775807) else true else true else true else true else true else true else true else true else true;
   ensures [ensures_8]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), 9223372036854775807) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.lt(n, java?mul_int64$asFunction(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1))) else false else false else true else true else true else true else true else true else true else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -348,8 +348,8 @@ spec {
   requires [requires_0]: int.ge(n, 0);
   ensures [ensures_0]: !(2 == 0);
   ensures [ensures_1]: if !(2 == 0) then res == (int.safeMod(n, 2) == 0) else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -389,8 +389,8 @@ spec {
   requires [requires_0]: int.ge(n, 0);
   ensures [ensures_0]: !(2 == 0);
   ensures [ensures_1]: if !(2 == 0) then res == (int.safeMod(n, 2) == 1) else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -438,8 +438,8 @@ spec {
   ensures [ensures_0]: int.ge(int.mul(a, b), int.neg(2147483648));
   ensures [ensures_1]: if int.ge(int.mul(a, b), int.neg(2147483648)) then int.le(int.mul(a, b), 2147483647) else true;
   ensures [ensures_2]: if int.ge(int.mul(a, b), int.neg(2147483648)) then if int.le(int.mul(a, b), 2147483647) then res == java?mul_int32$asFunction(a, b) else true else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -486,8 +486,8 @@ info: procedure ack (m : int, n : int, out res : int)
 spec {
   requires [requires_0]: if int.ge(m, 0) then int.ge(n, 0) else false;
   ensures [ensures_0]: int.gt(res, 0);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -552,8 +552,8 @@ type check: ok
 info: procedure mc91 (n : int, out res : int)
 spec {
   ensures [ensures_0]: res == (if int.gt(n, 100) then int.sub(n, 10) else 91);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -767,11 +767,13 @@ procedure run() entry
 info: procedure t (b : bool, out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
   ensures [ensures_0]: $thrown || int.gt(r, 0);
+  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -854,8 +856,8 @@ procedure f(n: int) returns (r: int)
 info: procedure f (n : int, out r : int)
 spec {
   requires [requires_0]: forall i : int :: (if i == n then forall i : int :: i == n else true);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -893,8 +895,8 @@ procedure f(n: int) returns (r: int)
 info: procedure f (n : int, out r : int)
 spec {
   ensures [ensures_0]: if forall i : int :: (if int.gt(i, n) then int.gt(int.add(i, r), n) else true) then forall i : int :: (if int.lt(i, r) then int.lt(i, int.add(r, 1)) else true) else false;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -1114,8 +1116,8 @@ procedure f(n: int) returns (r: int)
 info: procedure f (n : int, out r : int)
 spec {
   requires [requires_0]: int.ge(n, 0);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     var $copy$n : int := n;
     goto $exnEntry;
   }
@@ -1177,8 +1179,8 @@ procedure f(i: int) returns (r: int)
 info: procedure f (i : int, out r : int)
 spec {
   requires [requires_0]: if int.gt(i, 0) then forall i : int :: int.ge(int.mul(i, i), 0) else false;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -1591,10 +1593,10 @@ procedure caller() returns (r: int) opaque ensures r == 0 { var t: int := lib(0)
 /--
 info:
 
-Obligation $__callElimAssert_requires_0_4: failed!
+Obligation $__callElimAssert_requires_0_5: failed!
 
 Result obtained during evaluation.
-$__callElimAssert_requires_0_4: ❌ fail located
+$__callElimAssert_requires_0_5: ❌ fail located
 -/
 #guard_msgs in
 #eval verifiedLocated callsBodilessWrongly (reachableOnly := false)

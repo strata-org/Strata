@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.InterpreterCall
 public import Strata.Languages.Core.StatementSemantics
 public import Strata.Languages.Core.Env
 public import Strata.DL.Lambda.LExprEval
+public import Strata.DL.Lambda.LExprEvalCounted
 public import Strata.DL.Lambda.LConstData
 public import Std.Data.TreeMap.Lemmas
 import all Strata.DL.Imperative.Interpreter
@@ -134,6 +135,72 @@ public section
       | _ => none
     else none
 
+/-- `evalBounded` with a budget of `budget` evaluator steps (`Lambda.LExpr.evalCounted` in place
+    of `Lambda.LExpr.eval`): `none` when the evaluation needs more than `budget` steps, else the
+    result `evalBounded` returns with the steps left. The domain and operator checks spend no
+    steps; when they fail, the result is `none` with the whole budget left. -/
+@[expose] def evalBoundedCounted (fuel budget : Nat) :
+    Lambda.Factory CoreLParams → RStore Expression → Expression.Expr →
+      Option (Option Expression.Expr × Nat) :=
+  fun F store e =>
+    if evalTypedDomain store e && evalOpsChecked F store e then
+      (Lambda.LExpr.evalCounted fuel budget F store e).map fun
+        | (v, .value true, b) => (if (v.typeCheckWith F []).isSome then some v else none, b)
+        | (_, _, b) => (none, b)
+    else some (none, budget)
+
+/-- The work one *stage* of a counterexample lift may spend, in steps of the counted evaluator
+    (`evalBoundedCounted`) and of the interpreter.
+
+    **Design.** The lift of one failed obligation has one total budget `B`, the verify option
+    `VerifyOptions.liftWorkBudget`. Its *stages* are the back-link of each linked phase that
+    replays for this lift's target, `k` of them, and the lift's own runs: the VC check of the
+    solver's model, the extraction's fuel check and replay, the replay that finds where the first
+    slice stops, and the checks of the claim. The lift counts `k` per obligation, walking its
+    chain from the obligation upward and counting the links
+    whose phase replays at the target and procedure the walk reaches
+    (`PipelinePhase.replaysAt`); a back-link that replays nothing there has no stage and is built
+    with no steps (`PhaseRecord.link`). Each stage gets the share `liftShare B k`: `B / (k + 1)`
+    steps. The count reads no share and no model, so the verifier counts `k` for each obligation
+    once the pipeline has run, before the back end checks the obligation
+    (`VerifyOptions.liftStageCounts`), and the VC check starts the lift's own stage. The runs of
+    one stage share its steps in sequence:
+    each run starts from the steps the runs before it left, and a fallback from the steps its
+    primary left. A run that needs more steps than it is given supports no claim: the result is
+    unknown (❓), with the reason "the replay ran out of its work budget (N steps)". N is the
+    share of the stage when a replay of the lift runs out, and the steps the run started from
+    when a check of the lift's claim runs out (the contract guard, the no-replay premise check).
+    When the VC check runs out, the result is `cantValidate`.
+
+    **Bound.** The shares sum to at most `B` when `B ≥ k + 1`. A share is never zero for a
+    nonzero `B`: when `0 < B < k + 1`, every stage gets 1 step, so the stages spend at most
+    `k + 1` steps in all. The bound holds by construction: each stage spends at most its share,
+    and a back-link the count leaves out is built with no steps (`PhaseRecord.link`), so the
+    bound does not rest on `replaysAt` being exact. It is not proved.
+
+    There is no default instance: a definition that runs a metered replay takes one, and the
+    lift binds it from the share. -/
+class LiftWorkBudget where
+  /-- The share, in steps. -/
+  steps : Nat
+
+/-- The share of the `LiftWorkBudget` instance, in steps. -/
+abbrev liftWorkBudget [LiftWorkBudget] : Nat := LiftWorkBudget.steps
+
+/-- The share of each stage of a lift that replays at `k` linked phases, from the total budget `B`:
+    `B / (k + 1)` steps, one share for each such phase and one for the lift's own stage; 1 step
+    when `0 < B < k + 1`, so that a nonzero budget gives no zero share. -/
+abbrev liftShare (B k : Nat) : LiftWorkBudget := ⟨max (min B 1) (B / (k + 1))⟩
+
+/-- `evalBounded` metered from the steps left in the state (`evalBoundedCounted`): its result,
+    with the steps it leaves; `none`, with no steps left, when the evaluation needs more steps
+    than are left. -/
+@[expose] def evalBoundedW (fuel : Nat) (F : Lambda.Factory CoreLParams)
+    (store : RStore Expression) (e : Expression.Expr) : StateM Nat (Option Expression.Expr) :=
+  fun w => match evalBoundedCounted fuel w F store e with
+    | some (r, w') => (r, w')
+    | none => (none, 0)
+
 /-- Whether `value` type-checks, with no bound type variables, to the ground monomorphic type
     `ty` under `factory`; a type with a type variable is never met (no value of the reference
     semantics has one). -/
@@ -240,7 +307,8 @@ abbrev evalBoundedList (fuel : Nat) (factory : Lambda.Factory CoreLParams)
     `Calls.stepCmd` at `Expression`, in `CallMode.contract` (an opaque callee runs as its
     contract, as in the reference semantics).  `depth` is the remaining call-depth budget. -/
 abbrev replayStepCmd {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (π : String → Option Procedure) (depth : Nat) :
+    [MonadExcept StopReason m] [InterpMeter Expression m] (π : String → Option Procedure)
+    (depth : Nat) :
     StepCmdM Expression Command m :=
   Calls.stepCmd π .contract depth
 
@@ -249,7 +317,7 @@ abbrev replayStepCmd {m : Type → Type} [Monad m] [InterpEffects Expression m]
     calls.  Each instance
     only chooses `m` (for replay, `m := ReplayM Expression`). -/
 abbrev runCoreInterp {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (π : String → Option Procedure)
+    [MonadExcept StopReason m] [InterpMeter Expression m] (π : String → Option Procedure)
     (fuel : Nat) (cfg : IConfig Expression Command)
     (maxCallDepth : Nat := defaultMaxCallDepth) : m (IConfig Expression Command) :=
   Calls.runCallInterp π .contract fuel cfg maxCallDepth

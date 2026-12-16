@@ -139,9 +139,16 @@ private theorem procObligations_structured_do {method : VcMethod} {prefixes avoi
       defObligations method pcfg labelKey isFunctionTy (fun a b => a.beqIgnoringMetadata b) true
         (Naming.avoiding names) = .ok vc := by
   unfold procObligations at h
-  simp only [hb, bind, Except.bind] at h
-  repeat (split at h; · simp [throw, throwThe, MonadExceptOf.throw] at h)
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  unfold procPassiveCFG at hr
+  simp only [hb, bind, Except.bind] at hr
+  repeat (split at hr; · simp [throw, throwThe, MonadExceptOf.throw] at hr)
   rename_i g hg _ _ _ _ pcfg hconv
+  simp only [pure, Except.pure, Except.ok.injEq] at hr
+  subst hr
   exact ⟨g, pcfg, _, _, hg, Except.mapError_ok_h' hconv, Except.mapError_ok_h' h⟩
 
 /-- **The checking list of a structured body has no call and no loop** when the body has

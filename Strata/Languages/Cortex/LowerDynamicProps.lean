@@ -1009,36 +1009,18 @@ theorem isCompositeName_sig (Γ : UnorderedProgram) (n : String) :
   simp only [isCompositeName, isClassName_sig on Γ]
 
 variable {a b} in
-/-- A signature map whose sorts are neither the sort of the references of the class constraints
-nor sorts of the heap API, and that keeps `Heap.allocated` and `$Ref.ofComposite`, maps the allocation
-conjunct of a class constraint to the conjunct at the mapped base. -/
+/-- A signature map whose sorts are no sorts of the heap API, and that keeps `Heap.allocated`, maps
+the allocation conjunct of a class constraint to the conjunct at the mapped base. -/
 theorem sigExpr_compositeAllocT {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hon : OpsKept on)
     (t : LTy) (e : Expr) :
     sigExpr a b on (compositeAllocT t e) = compositeAllocT (sigLTy a b t) (sigExpr a b on e) := by
   have hapi := hΓ.api.1
   simp only [heapApiTypeNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at hapi
   have hbool : ¬ "bool" = a := fun h => hΓ.reserved.1 (h ▸ (by decide : "bool" ∈ reservedSortNames))
-  have hiff : sigLTy a b t = .forAll [] (.tcons "$Composite" []) ↔ t = .forAll [] (.tcons "$Composite" []) := by
-    rcases t with ⟨vs, m⟩
-    simp only [sigLTy, sigTy, mapLTyTys, LTy.forAll.injEq]
-    refine and_congr_right fun _ => ⟨fun h => ?_, fun h => ?_⟩
-    · cases m with
-      | ftvar | bitvec => simp [LMonoTy.renCon] at h
-      | tcons n args =>
-        rw [LMonoTy.renCon_tcons] at h
-        simp only [LMonoTy.tcons.injEq, List.map_eq_nil_iff] at h
-        obtain ⟨h1, rfl⟩ := h
-        by_cases hna : n = a
-        · exact absurd (by simpa [hna] using h1) hΓ.refSort.2
-        · simp_all
-    · subst h; rw [LMonoTy.renCon_tcons]; simp [Ne.symm hΓ.refSort.1]
-  have hb : (sigLTy a b t == .forAll [] (.tcons "$Composite" [])) =
-      (t == .forAll [] (.tcons "$Composite" [])) := by
-    rw [Bool.eq_iff_iff]; simp only [beq_iff_eq, hiff]
-  simp only [compositeAllocT, hb]
-  split <;> simp [allocatedT, apiCall, mkApp, mkCall, mkOp, mkFvar, sigExpr, LExpr.renSig,
-    LExpr.replaceMetadata, hon.2.2.1, hon.2.2.2, heapTy, refTy, LMonoTy.arrow, LMonoTy.bool,
-    LMonoTy.renCon_tcons, Ne.symm hapi.1, Ne.symm hapi.2.2.2.1, hbool]
+  rcases t with ⟨vs, m⟩
+  simp [compositeAllocT, sigLTy, sigTy, mapLTyTys, apiCall, mkApp, mkFvar, sigExpr,
+    LExpr.renSig, LExpr.replaceMetadata, hon.2.2.1, heapTy, LMonoTy.arrow,
+    LMonoTy.bool, LMonoTy.renCon_tcons, Ne.symm hapi.2.2.2.1, hbool]
 
 variable {a b} in
 /-- A signature map whose sorts are no sorts of the relation's checks and that keeps their
@@ -1561,6 +1543,123 @@ theorem findComposite_isNone_sigName {Γ : UnorderedProgram} (hΓ : NamesFree a 
     simp [sigName, hnone _ (.inl rfl), hnone _ (.inr rfl)]
   · simp [sigName, hna]
 
+section Shape
+
+variable (X : UnorderedProgram)
+
+/-- The composites of a context after a signature map. -/
+theorem findComposite_sig (n : TypeName) :
+    (sigCtx a b on X).findComposite? n = (X.findComposite? n).map fun c =>
+      { c with fields := c.fields.map fun (fd : FieldDecl) =>
+        { fd with ty := sigLTy a b fd.ty } } := by
+  simp only [UnorderedProgram.findComposite?, sigCtx, List.find?_map]
+  rfl
+
+/-- A signature map keeps the parents of a composite. -/
+theorem parents_sig : (sigCtx a b on X).parents = X.parents := by
+  funext n
+  simp only [UnorderedProgram.parents, findComposite_sig, Option.map_map]
+  rfl
+
+/-- A signature map keeps the subtype relation of the composites. -/
+theorem isSubtype_sig : (sigCtx a b on X).isSubtype = X.isSubtype := by
+  funext sub sup
+  have hl : (sigCtx a b on X).composites.length = X.composites.length := by simp [sigCtx]
+  have hg : ∀ fuel l, UnorderedProgram.isSubtype.go (sigCtx a b on X) sup fuel l =
+      UnorderedProgram.isSubtype.go X sup fuel l := by
+    intro fuel
+    induction fuel with
+    | zero => intro l; rfl
+    | succ fuel ih =>
+      intro l
+      cases l with
+      | nil => rfl
+      | cons x xs => simp only [UnorderedProgram.isSubtype.go, parents_sig, ih]
+  simp only [UnorderedProgram.isSubtype, hl, hg]
+
+/-- A signature map keeps the subtype relation from a type without arguments. -/
+theorem isSubtypeTy_tcon_sig (n : TypeName) (t : LMonoTy) :
+    (sigCtx a b on X).isSubtypeTy (.tcons n []) t = X.isSubtypeTy (.tcons n []) t := by
+  simp only [UnorderedProgram.isSubtypeTy]
+  generalize arrayDepth _ + _ = k
+  generalize arrayDepth _ + _ = k'
+  rcases t with _ | ⟨m, _ | _⟩ | _ <;> cases k <;> cases k' <;>
+    simp [UnorderedProgram.isSubtypeTy.go, isSubtype_sig]
+end Shape
+
+/-- The fields of a new object after a signature map. -/
+private theorem newFields_sig (a b : String) (on : String → String) (X : UnorderedProgram)
+    (ty : TypeName) :
+    newFields (sigCtx a b on X) ty = (newFields X ty).map fun p => (p.1, sigField a b p.2) := by
+  have hs : ∀ r : FieldRef, (sigCtx a b on X).isSubtypeTy (tcon ty) (tcon r.owner) =
+      X.isSubtypeTy (tcon ty) (tcon r.owner) := fun r => isSubtypeTy_tcon_sig a b on X ty _
+  have hpf : programFields (sigCtx a b on X) =
+      (programFields X).map fun p => (p.1, sigField a b p.2) := by
+    simp only [programFields, sigCtx, List.flatMap_map, List.map_flatMap, List.map_map]
+    rfl
+  simp only [newFields, hs, hpf, List.filter_map]
+  rfl
+
+/-- A field of a new object is a field of a composite. -/
+private theorem mem_newFields {X : UnorderedProgram} {ty : TypeName}
+    {p : FieldRef × FieldDecl} (h : p ∈ newFields X ty) : ∃ c ∈ X.composites, p.2 ∈ c.fields := by
+  simp only [newFields, programFields, List.mem_filter, List.mem_flatMap, List.mem_map] at h
+  obtain ⟨⟨c, hc, d, hd, rfl⟩, -⟩ := h
+  exact ⟨c, hc, hd⟩
+
+variable {a b} in
+/-- A check of the constraint of the type `t` commutes with signature maps, once its metadata is
+reset, when the name of `t` is stable or no constrained type (`MangleStableAt`). -/
+private theorem checkOf_sigTy {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
+    (hbs : SigStable a b Γ) (hon : OpsKept on) {t : LMonoTy} (hst : MangleStableAt a b Γ t)
+    (assert : Bool) (e : Expr) (md : MD) :
+    (checkOf (sigCtx a b on Γ) assert (mangle (sigTy a b t)) (sigExpr a b on e) md).map resetCmd =
+      (checkOf Γ assert (mangle t) e md).map (sigCmd a b on) := by
+  by_cases heq : mangle (sigTy a b t) = mangle t
+  · rw [heq]
+    exact checkOf_sig on hΓ hbs hon assert (mangle t) e md
+  · have hc1 : ∀ k ∈ (sigCtx a b on Γ).constrained, k.name ≠ mangle (sigTy a b t) := by
+      intro k hk
+      simp only [sigCtx, List.mem_map] at hk
+      obtain ⟨k₀, hk₀, rfl⟩ := hk
+      exact (hst heq k₀ hk₀).2
+    rw [checkOf_none hc1, checkOf_none fun k hk => (hst heq k hk).1]
+    rfl
+
+variable {a b} in
+/-- The checks before an allocation commute with signature maps, once their metadata is reset,
+when the names of the field types are stable (`MangleStableAt`). -/
+private theorem newChecks_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
+    (hbs : SigStable a b Γ) (hon : OpsKept on)
+    (hm : ∀ cd ∈ Γ.composites, ∀ d ∈ cd.fields, MangleStableAt a b Γ (fieldDeclTy d))
+    (ty : TypeName) (is : List (FieldRef × Expr)) (md : MD) :
+    (newChecks (sigCtx a b on Γ) ty (is.map fun (r, e) => (r, sigExpr a b on e)) md).map
+        resetCmd = (newChecks Γ ty is md).map (sigCmd a b on) := by
+  have hlk : ∀ r, (is.map fun (r, e) => (r, sigExpr a b on e)).lookup r =
+      (is.lookup r).map (sigExpr a b on) := by
+    intro r
+    induction is with
+    | nil => rfl
+    | cons q is ih =>
+      cases hq : r == q.1 <;> simp [List.lookup, hq, ih]
+  simp only [newChecks, listedFields, newFields_sig]
+  have hmem : ∀ p ∈ newFields Γ ty, ∃ c ∈ Γ.composites, p.2 ∈ c.fields :=
+    fun _ hp => mem_newFields hp
+  generalize newFields Γ ty = L at hmem ⊢
+  induction L with
+  | nil => rfl
+  | cons p L ih =>
+    rcases p with ⟨r, d⟩
+    obtain ⟨cd, hcd, hd⟩ := hmem _ (.head _)
+    have ih' := ih fun p hp => hmem p (.tail _ hp)
+    simp only [hlk] at ih'
+    cases he : is.lookup r with
+    | none => simpa [hlk, he] using ih'
+    | some e =>
+      simp only [List.map_cons, List.filter_cons, hlk, he, Option.map_some, Option.isSome_some,
+        ↓reduceIte, List.flatMap_cons, List.map_append, fieldDeclTy_sig]
+      rw [checkOf_sigTy on hΓ hbs hon (hm cd hcd d hd), ih']
+
 variable {a b} in
 /-- **The checks the relation puts around a command commute with signature maps**, once their
 metadata is reset, when the names of the field types and of the element type a read states are
@@ -1721,8 +1820,46 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
         (sigIRCmd a b on)
     rw [List.map_cons, List.map_cons, resetIRCmd_sigIRCmd,
       map_cmd_eq a b on (checkVar_sig on hΓ hbs hon vars true x md)]
-  | new x t is md => exact hone _
-  | writeField o r v md => exact hone _
+  | new x t is md =>
+    show ((newChecks (sigCtx a b on Γ) t (is.map fun (r, e) => (r, sigExpr a b on e)) md).map
+        IRCmd.cmd ++ [sigIRCmd a b on (.new x t is md)]).map resetIRCmd =
+      ((newChecks Γ t is md).map IRCmd.cmd ++ [IRCmd.new x t is md]).map (sigIRCmd a b on)
+    rw [List.map_append, List.map_append, hone,
+      map_cmd_eq a b on (newChecks_sig on hΓ hbs hon hm t is md)]
+  | writeField o r v md =>
+    cases hfd : Γ.findField? r with
+    | none =>
+      have hfd' : (sigCtx a b on Γ).findField? r = none := by rw [findField_sig, hfd]; rfl
+      show (match (sigCtx a b on Γ).findField? r with
+        | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
+            md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
+        | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
+        (match Γ.findField? r with
+        | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
+            [IRCmd.writeField o r v md]
+        | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
+      rw [hfd, hfd']
+      exact hone _
+    | some d =>
+      have hfd' : (sigCtx a b on Γ).findField? r = some (sigField a b d) := by
+        rw [findField_sig, hfd]; rfl
+      have hd : ∃ c ∈ Γ.composites, d ∈ c.fields := by
+        simp only [UnorderedProgram.findField?, Option.bind_eq_some_iff] at hfd
+        obtain ⟨c, hc, hd⟩ := hfd
+        exact ⟨c, List.mem_of_find?_eq_some hc, List.mem_of_find?_eq_some hd⟩
+      obtain ⟨cd, hcd, hdc⟩ := hd
+      show (match (sigCtx a b on Γ).findField? r with
+        | some d => (checkOf (sigCtx a b on Γ) true (mangle (fieldDeclTy d)) (sigExpr a b on v)
+            md).map IRCmd.cmd ++ [sigIRCmd a b on (.writeField o r v md)]
+        | none => [sigIRCmd a b on (.writeField o r v md)]).map resetIRCmd =
+        (match Γ.findField? r with
+        | some d => (checkOf Γ true (mangle (fieldDeclTy d)) v md).map IRCmd.cmd ++
+            [IRCmd.writeField o r v md]
+        | none => [IRCmd.writeField o r v md]).map (sigIRCmd a b on)
+      rw [hfd, hfd']
+      dsimp only
+      rw [fieldDeclTy_sig, List.map_append, List.map_append, hone,
+        map_cmd_eq a b on (checkOf_sigTy on hΓ hbs hon (hm cd hcd d hdc) true v md)]
   | newArray x t len md => exact hone _
   | writeElem arr i v t md => exact hone _
   | throw e md => exact hone _

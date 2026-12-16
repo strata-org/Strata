@@ -145,6 +145,12 @@ private theorem allLiteralTysKnown_init :
 
 /-! ### Invariants of the initial context and environment -/
 
+/-- The functions of the initial context are Core's built-ins, the factory the contracts and
+    the factories before procedures are read over by default (`Procedure.contractTriple`,
+    `Program.factoryBeforeProcedure`). -/
+theorem initTyContext_functions : initTyContext.functions = Core.Factory := by
+  simp only [initTyContext]
+
 /-- A Boolean check that holds on every input and output type of every entry of the built-in
     function array holds on every input and output type of every function of the initial context. -/
 private theorem initFunctions_sigs_of_all (p : LMonoTy → Bool)
@@ -169,7 +175,7 @@ private theorem factorySigsKnown_init :
     (wellKinded_of_knownArityOkB 10 ty (initFunctions_sigs_of_all _ hall f hf ty hty))
 
 /-- Every datatype of the initial context, with any function table, is registered. -/
-private theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
+theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
     ({ initTyContext with functions } : Expression.TyContext).DatatypesKnown := by
   intro d hd
   simp [initTyContext, Lambda.LContext.default, Lambda.TypeFactory.allDatatypes] at hd

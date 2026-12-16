@@ -12,6 +12,7 @@ meta import Strata.Languages.Core.Factory
 meta import Strata.Languages.Core.Verifier
 meta import Strata.DL.Imperative.SMTUtils
 meta import StrataTest.Languages.SMT.ModelTestHarness
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Solver-model coverage of the VC check, from solver answer to verdict
 
@@ -45,6 +46,8 @@ with `let`, 1 with a `\u{…}` string escape) keep every readable binding; a par
 meta section
 
 namespace ModelCoverageCR1Test
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Lambda Imperative Imperative.SMT Core Strata.SMT.ModelTestHarness
 

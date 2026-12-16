@@ -14,7 +14,7 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.InoutArgsSim
 import all Strata.Languages.Cortex.CopyAssignedInputsProps
-import Strata.Languages.Cortex.HeapExplicitCallsRel
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsRel
 import Strata.Languages.Cortex.LangDefProps
 
 /-! # The runs of a frame of the input of `LowerDispatch` simulated by the output's
@@ -605,7 +605,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
     (hpre : pre ∈ p.requires) (hfail : UnwrapFails (Cx Γ) s.env.factory x n pre)
     (hl : lhs = [y])
     (hsv : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store y w)
-    (hsafe : SafeRef s.env.factory s.heap w ∨ IsOfTy s.env.factory w compositeTy)
+    (hsafe : SafeRef s.env.factory s.heap w)
     (hu : UpdateState Core.Expression s.env.store y w σ₁) :
     CfgGoal Γ (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent (Cx Γ) s.env.factory x n pre md]
@@ -831,7 +831,7 @@ private theorem compositeAllocT_freeVars {base : LTy} {b : String}
     (hy : y ∈ (compositeAllocT base (mkFvar b)).freeVars) :
     y.1.name = readHeapVar ∨ y.1.name = b := by
   unfold compositeAllocT at hy
-  split at hy <;> simp_all [allocatedT, mkCall, mkFvar, mkApp, apiCall, mkOp, LExpr.freeVars] <;>
+  split at hy <;> simp_all [mkFvar, mkApp, apiCall, LExpr.freeVars] <;>
     grind
 
 /-- A variable of a constraint the relation checks (`semConstrained`) is not the test
@@ -1055,6 +1055,24 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
         · split at hb
           · cases hb
           · exact hc.checkVar_ok hxt b hb
+    · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
+  | new x k inits md =>
+    simp only [checkedCmd, List.mem_append, List.mem_singleton] at hc'
+    rcases hc' with hc' | rfl
+    · refine hmap _ (fun b hb => ?_) hc'
+      obtain ⟨⟨r, d⟩, -, hb⟩ := List.mem_flatMap.1 hb
+      cases he : inits.lookup r with
+      | none => simp only [he, List.not_mem_nil] at hb
+      | some e =>
+        simp only [he] at hb
+        exact hc.checkOf_ok (hok.1 e (InoutArgs.lookup_mem he)) b hb
+    · exact ⟨hok, rfl⟩
+  | writeField o r v md =>
+    simp only [checkedCmd] at hc'
+    split at hc'
+    · rcases List.mem_append.1 hc' with hc' | hc'
+      · exact hmap _ (hc.checkOf_ok (hok.1 v (by simp [IRCmd.exprs]))) hc'
+      · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
     · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
   | readElem x a i ty md =>
     rcases ty with ⟨_, m⟩
@@ -1442,16 +1460,16 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
     ?_ ?_ h
   · exact fun hev hsafe hr => cmdGoal_base hev hsafe hr
   · exact fun hr hev => cmdGoal_check hr hev
-  · exact fun hcd hn hw hst hu => cmdGoal_new hc hcd hn hw hst hu
-  · exact fun hv hr ha hfd hrd hst hu => cmdGoal_readField hv hr ha hfd hrd hst hu
-  · exact fun hv hr ha hw hs hfd hty hwr => cmdGoal_writeField hv hr ha hw hs hfd hty hwr
+  · exact fun hcd hn hw hst hu hov => cmdGoal_new hc hcd hn hw hst hu hov
+  · exact fun hv ha hfd hrd hst hu => cmdGoal_readField hv ha hfd hrd hst hu
+  · exact fun hv ha hw hs hfd hty hwr hcc => cmdGoal_writeField hv ha hw hs hfd hty hwr hcc
   · exact fun hm hv htt hst hu => cmdGoal_instanceOf hm hv htt hst hu
   · exact fun hm hat hin hl hn hna hst hu => cmdGoal_newArray hc hm hat hin hl hn hna hst hu
-  · exact fun ha hr hal hi hit hm hat hrd hst hu =>
-      cmdGoal_readElem hc ha hr hal hi hit hm hat hrd hst hu
-  · exact fun ha hr hal hi hit hw hs hm hat hwt hwr =>
-      cmdGoal_writeElem hc ha hr hal hi hit hw hs hm hat hwt hwr
-  · exact fun ha hr hal hn hst hu => cmdGoal_arrayLength ha hr hal hn hst hu
+  · exact fun ha hal hi hit hm hat hrd hst hu =>
+      cmdGoal_readElem hc ha hal hi hit hm hat hrd hst hu
+  · exact fun ha hal hi hit hw hs hm hat hwt hwr =>
+      cmdGoal_writeElem hc (fun _ he => hc.checkOf_ok he) ha hal hi hit hw hs hm hat hwt hwr
+  · exact fun ha hal hn hst hu => cmdGoal_arrayLength ha hal hn hst hu
   · exact fun hv ha hct hst hu => cmdGoal_instanceOfComponent hv ha hct hst hu
   · exact fun hv hs => cmdGoal_throw hv hs
   · exact fun _ ih => cmdGoal_call ih
@@ -1460,8 +1478,8 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
       callGoal_normal hc hfp habs hcf hss hnu hnd' hrd hgb hrel hup ih
   · exact fun hfp habs hcf hss hnu _ hnd' hgb ih =>
       callGoal_raised hc hfp habs hcf hss hnu hnd' hgb ih
-  · exact fun hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd' hrd hgb hrel hup =>
-      callGoal_abstract hc hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd' hrd hgb hrel hup
+  · exact fun hfp habs hcf hss hhav hht hgr hss₁ hnd' hrd hgb hrel hup =>
+      callGoal_abstract hc hfp habs hcf hss hhav hht hgr hss₁ hnd' hrd hgb hrel hup
   · exact fun hb _ ih => hc.bodyGoal_returned hb ih
   · exact fun hb _ ih => hc.bodyGoal_raised hb ih
   · exact fun c => CfgGoal.refl c

@@ -685,7 +685,7 @@ theorem GlobObs.keeps_stepBaseCmdStore [DecidableEq P.Ident] (fuel : Nat)
     (fac : InterpLang.RFactory P) (store : IStore P) (cmd : Cmd P) :
     gobs.Keeps F (stepBaseCmdStore (m := m) fuel fac store cmd) := by
   unfold stepBaseCmdStore
-  dsimp only
+  dsimp only [InterpMeter.evalE_unmetered]
   repeat' (first
     | exact GlobObs.Keeps.pure _
     | exact GlobObs.Keeps.throw _
@@ -697,7 +697,7 @@ theorem GlobObs.keeps_stepBaseCmdStore [DecidableEq P.Ident] (fuel : Nat)
 /-- Resolving a guard keeps the global value. -/
 theorem GlobObs.keeps_resolveGuard [DecidableEq P.Ident] (fuel : Nat) (env : IEnv P)
     (g : ExprOrNondet P) : gobs.Keeps F (resolveGuard (m := m) fuel env g) := by
-  cases g <;> simp only [resolveGuard]
+  cases g <;> simp only [resolveGuard, InterpMeter.evalE_unmetered, InterpMeter.evalE_unmetered]
   all_goals repeat' (first
     | exact GlobObs.Keeps.pure _
     | exact GlobObs.Keeps.throw _

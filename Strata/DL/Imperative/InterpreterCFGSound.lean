@@ -96,7 +96,7 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
         (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t _ _ ρ), γ) :=
       StepCFGGeneric.fetch (m := (_, γ)) ‹_›
     exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
-  · simp only [stepInterpCFG] at hrun
+  · simp only [stepInterpCFG, InterpMeter.evalE_unmetered] at hrun
     have hg := fun {c r : P.Expr}
         (hb : InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c = some r) =>
       BoundedEvalSoundAt.guard hEvalBridge hds (hfac ▸ hb)

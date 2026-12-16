@@ -22,6 +22,9 @@ import Strata.DL.Util.SmtStrProps
 import Strata.DL.Semantics.Monadic
 import Strata.DL.Semantics.Monadic.VCGen.Tactic
 import Strata.DL.Semantics.Monadic.VCGen.Stutter
+import Strata.DL.Semantics.Monadic.Layered.Sym
+import Strata.DL.Semantics.Monadic.Layered.M
+import Strata.DL.Semantics.Monadic.Layered.Tactic
 import Strata.DL.Imperative.Monadic
 
 /- Utilities -/
@@ -50,6 +53,9 @@ import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.FactoryInterp
 import Strata.Languages.Core.FactoryInterpSmtlib
 import Strata.Languages.Core.SeqModel
+import Strata.Languages.Core.ModelSearch.SeqRecordNames
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteModel
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteProps
 import Strata.Languages.Core.SMTEncoderProps
 import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
@@ -60,6 +66,7 @@ import Strata.Languages.Core.Monadic.LeanVCGen.Claims
 import Strata.Languages.Core.Monadic.LeanVCGen.Env
 import Strata.Languages.Core.Monadic.LeanVCGen.Runtime
 import Strata.Languages.Core.Monadic.LeanVCGen.Quote
+import Strata.Languages.Core.Monadic.DenoteEquivTactic
 import Strata.Languages.Core.Monadic.LeanVCGen.EvalLemmas
 import Strata.Languages.Core.Monadic.LeanVCGen.EntryFacts
 import Strata.Languages.Core.Monadic.LeanVCGen.CheckLemmas
@@ -72,7 +79,9 @@ import Strata.Languages.Core.Monadic.LeanVCGen.StepLoops
 import Strata.Languages.Core.Monadic.LeanVCGen.StepCalls
 import Strata.Languages.Core.Monadic.LeanVCGen.CompWP
 import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
+import Strata.Languages.Core.Monadic.LeanVCGen.Layered
 import Strata.Languages.Core.Monadic.LeanVCGen.Obligations
+import Strata.Languages.Core.Monadic.LeanVCGen.ObligationsProps
 import Strata.Languages.Core.Monadic.LeanVCGen.Driver
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core.ToExpr
@@ -85,6 +94,9 @@ import Strata.Transform.CFGLoopElimCorrect
 import Strata.Transform.CallElimProps
 import Strata.Transform.CallElimCorrect
 import Strata.Transform.CallElimPhase
+import Strata.Transform.CallElimTraces.Trace
+import Strata.Transform.CallElimTraces.Sim
+import Strata.Transform.CallElimTraces.Frame
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
 import Strata.Transform.PrecondElimProps
@@ -96,6 +108,13 @@ import Strata.Languages.Core.Analysis.ProcedureCorrectnessHoareConnection
 import Strata.Languages.Core.Analysis.DeductiveVerification
 import Strata.Languages.Core.Analysis.DeductiveVerificationProps
 import Strata.Languages.Core.Analysis.FragmentFactory
+import Strata.Languages.Core.Analysis.WPPipelineSoundness
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FiltersSeqTotalize
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.StandardModelExists
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.Denote.LConstDataProps
@@ -211,6 +230,7 @@ import Strata.Languages.Core.ProgramFactProps
 import Strata.Languages.Core.ProgramFactSet
 import Strata.Languages.Core.ProgramFactSetProps
 import Strata.Languages.Core.PipelinePhaseProps
+import Strata.Languages.Core.StatementEqMemoProps
 import Strata.Languages.Core.VerifierProofs
 import Strata.Languages.Core.EvaluatorResultsProps
 import Strata.Languages.Core.CoreGenProps
@@ -282,6 +302,7 @@ import Strata.Transform.DefInlineCoreCorrect
 import Strata.Transform.NormLawTyped
 import Strata.Transform.DefInlineRewrite
 import Strata.Transform.DefInlineRewriteCorrect
+import Strata.Transform.DefinedFunctionInline
 import Strata.Transform.WPLoop
 import Strata.Transform.WPRewriteLoop
 import Strata.Transform.WPLoopCorrect
@@ -476,6 +497,7 @@ import Strata.Languages.Core.DefinitionSlicingProps
 import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 import Strata.Languages.Core.PipelineUnitChainProps
 import Strata.Languages.Core.PipelinePhaseUnitsProps
+import Strata.Languages.Core.PipelinePhaseNamesProps
 import Strata.Languages.Core.PipelineRunRecordsProps
 import Strata.Languages.Core.VerifierProps
 import Strata.Languages.Core.Counterexample.ValuationToRunDriveA
@@ -485,6 +507,10 @@ import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 import Strata.Languages.Core.Counterexample.RunTargetSound
 import Strata.Languages.Core.ObligationIds
 import Strata.Languages.Core.WPBackLink
+import Strata.Languages.Core.PassiveVCBackLink
+import Strata.Languages.Core.PassiveVCCrossLink
+import Strata.Languages.Core.PassiveVCCrossLinkProps
+import Strata.Languages.Core.VerifierPassiveCFGProps
 import Strata.Languages.Core.PipelineRunRecords
 import Strata.Languages.Core.Counterexample.BackLinkCallElimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
@@ -557,6 +583,7 @@ import Strata.Languages.Core.TypeSkolem
 import Strata.Languages.Core.WrittenTyVarScope
 import Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
 import Strata.Languages.Core.ProcedureTypeProps
+import Strata.Languages.Core.InitsNotReachableProps
 import Strata.Transform.CFGLoopElimProps
 import Strata.Transform.CFGLoopElimReplay
 import Strata.Languages.Core.CFGSourceReplay

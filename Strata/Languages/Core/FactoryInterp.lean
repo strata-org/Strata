@@ -39,6 +39,12 @@ The primary entry points are:
 - `Core.FactoryInterpModel.smtlibValue`: where an evaluator declines an argument at which
   SMT-LIB fixes a value, the model supplies that value; `Core.DivShiftAsSMTLIB`
   (`Strata.Languages.Core.FactoryInterpSmtlib`) states it
+- `Core.FactoryInterpModel.opInterp_intAdd`, `opInterp_intSub`, `opInterp_intLt`,
+  `opInterp_intLe`, `opInterp_boolAnd`, `opInterp_boolImplies`, `opInterp_select`,
+  `opInterp_update`: the model's meaning of these built-ins, as the Lean operations; `coeS_self`
+  removes the sort moves `opInterp_select` and `opInterp_update` state
+- `Core.FactoryInterpModel.seqGet_eq_seqGetD`: `Sequence.select` in the model is the list
+  operation `seqGetD` on the coerced elements
 
 The model is built over an extension: the carriers of the type constructors Core does not
 interpret, such as a program's datatypes, inhabited wherever their arguments are
@@ -331,7 +337,7 @@ semantic values rather than carriers). -/
   if h : a = b then h ▸ x else default
 
 /-- Moving a semantic value to its own sort leaves it unchanged. -/
-@[simp] private theorem coeS_self (a : LSort) (x : SortDenote tcInterp a) : coeS a a x = x := by
+@[simp] theorem coeS_self (a : LSort) (x : SortDenote tcInterp a) : coeS a a x = x := by
   simp [coeS]
 
 /-- `coeS a a` is the identity function. -/
@@ -436,6 +442,32 @@ SMT-LIB does. -/
     SortDenote tcInterp b :=
   if h : 0 ≤ i ∧ i.toNat < s.length then coeS a b (s[i.toNat]'h.2) else default
 
+/-- The element at index `i` of the list `s`, or `d` out of range: `Sequence.select` on lists,
+    `seqGet` before the coercion of the element. -/
+@[expose] def seqGetD {α : Type _} (d : α) (s : List α) (i : Int) : α :=
+  if h : 0 ≤ i ∧ i.toNat < s.length then s[i.toNat]'h.2 else d
+
+/-- `seqGet` is `seqGetD` on the coerced elements, with the default value of `b`. -/
+theorem seqGet_eq_seqGetD (a b : LSort) (s : List (SortDenote tcInterp a)) (i : Int) :
+    seqGet a b s i = seqGetD default (s.map (coeS a b)) i := by
+  unfold seqGet seqGetD
+  by_cases h : 0 ≤ i ∧ i.toNat < s.length
+  · rw [dite_eq_left h, dite_eq_left (by simpa using h), List.getElem_map]
+  · rw [dite_eq_right h, dite_eq_right (by simpa using h)]
+
+/-- `Sequence.update` on lists: `s` with the element at `i` replaced by `v` when `0 ≤ i` (an
+    index past the end leaves `s` unchanged), else `s`. -/
+@[expose] def seqUpdate {α : Type _} (s : List α) (i : Int) (v : α) : List α :=
+  if 0 ≤ i then s.set i.toNat v else s
+
+/-- `Sequence.take` on lists: the first `n` elements of `s`, none for a negative `n`. -/
+@[expose] def seqTake {α : Type _} (s : List α) (n : Int) : List α := s.take n.toNat
+
+/-- `Sequence.drop` on lists: `s` without its first `n` elements; for a negative `n`, `s` with
+    `-n` copies of `d` in front. -/
+@[expose] def seqDrop {α : Type _} (d : α) (s : List α) (n : Int) : List α :=
+  if 0 ≤ n then s.drop n.toNat else List.replicate (-n).toNat d ++ s
+
 /-- The unchecked sequence operations have the meaning of their checked counterparts;
 their axioms are the same up to the name. -/
 @[expose] def checkedName : String → String
@@ -535,20 +567,18 @@ by name (after `checkedName`) and sort. -/
   | "Sequence.update", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "arrow" [a', .tcons "Sequence" [a'']]]] =>
     fun (s : SeqC a) (i : Int) (v : SortDenote tcInterp a') =>
-      ((if 0 ≤ i then s.set i.toNat (coeS a' a v) else s).map (coeS a a'') : SeqC a'')
+      ((seqUpdate s i (coeS a' a v)).map (coeS a a'') : SeqC a'')
   | "Sequence.contains", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (s : SeqC a) (v : SortDenote tcInterp a') =>
       decide (∃ i : Int, 0 ≤ i ∧ i < s.length ∧ seqGet a a' s i = v)
   | "Sequence.take", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "Sequence" [a']]] =>
-    fun (s : SeqC a) (n : Int) => ((s.take n.toNat).map (coeS a a') : SeqC a')
+    fun (s : SeqC a) (n : Int) => ((seqTake s n).map (coeS a a') : SeqC a')
   | "Sequence.drop", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "Sequence" [a']]] =>
     fun (s : SeqC a) (n : Int) =>
-      ((if 0 ≤ n then s.drop n.toNat
-        else List.replicate (-n).toNat (default : SortDenote tcInterp a) ++ s).map
-          (coeS a a') : SeqC a')
+      ((seqDrop (default : SortDenote tcInterp a) s n).map (coeS a a') : SeqC a')
   | "Real.Add", realBinSort (.tcons "real" []) =>
     fun (x y : Strata.Util.Real) => x + y
   | "Real.Sub", realBinSort (.tcons "real" []) =>
@@ -1468,14 +1498,15 @@ private theorem opInterp_lit {name : String} {func : LFunc T}
 /-- `concreteEval` consistency of a `polyLitOp`-built function whose evaluator is sound. -/
 private theorem litOp_consistent {n : T.Identifier} {typeArgs : List String}
     {inputs : List (T.Identifier × LMonoTy)} {output : LMonoTy}
-    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre h1 h2 h3 h4 h5 h6}
+    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre atr hat h1 h2 h3 h4 h5 h6}
     (hsound : AggregateLitEvalSound n.name (inputs.map Prod.snd) output ev)
     {ceval : ConcreteEval T}
-    (hce : (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
     (hop : opInterp n.name = axiomOp n.name) :
     LFunc.InterpConsistentEval tcInterp opInterp F
-      (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func ceval := by
+      (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ceval := by
   injection hce with hce
   subst hce
   intro vt fv md S args res
@@ -2303,35 +2334,35 @@ private theorem opInterp_intGe :
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Lt` as the Lean comparison `x < y` on integers. -/
-private theorem opInterp_intLt :
+theorem opInterp_intLt :
     opInterp "Int.Lt" (arr .int (arr .int .bool)) = fun (x y : Int) => decide (x < y) := by
   have hl : Core.Factory.get? "Int.Lt" = some (intLtFunc (T := CoreLParams)).func :=
     get?_wf (wf := intLtFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Le` as the Lean comparison `x ≤ y` on integers. -/
-private theorem opInterp_intLe :
+theorem opInterp_intLe :
     opInterp "Int.Le" (arr .int (arr .int .bool)) = fun (x y : Int) => decide (x ≤ y) := by
   have hl : Core.Factory.get? "Int.Le" = some (intLeFunc (T := CoreLParams)).func :=
     get?_wf (wf := intLeFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Add` as integer addition. -/
-private theorem opInterp_intAdd :
+theorem opInterp_intAdd :
     opInterp "Int.Add" (arr .int (arr .int .int)) = fun (x y : Int) => x + y := by
   have hl : Core.Factory.get? "Int.Add" = some (intAddFunc (T := CoreLParams)).func :=
     get?_wf (wf := intAddFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Sub` as integer subtraction. -/
-private theorem opInterp_intSub :
+theorem opInterp_intSub :
     opInterp "Int.Sub" (arr .int (arr .int .int)) = fun (x y : Int) => x - y := by
   have hl : Core.Factory.get? "Int.Sub" = some (intSubFunc (T := CoreLParams)).func :=
     get?_wf (wf := intSubFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Bool.And` as Boolean conjunction. -/
-private theorem opInterp_boolAnd :
+theorem opInterp_boolAnd :
     opInterp "Bool.And" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => x && y := by
   have hl : Core.Factory.get? "Bool.And" = some (boolAndFunc (T := CoreLParams)).func :=
     get?_wf (wf := boolAndFunc) (by wf_mem)
@@ -2352,7 +2383,7 @@ private theorem opInterp_boolNot :
   funext x; simp only [opInterp, hl]; cases x <;> rfl
 
 /-- The model interprets `Bool.Implies` as Boolean implication. -/
-private theorem opInterp_boolImplies :
+theorem opInterp_boolImplies :
     opInterp "Bool.Implies" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => !x || y := by
   have hl : Core.Factory.get? "Bool.Implies" = some (boolImpliesFunc (T := CoreLParams)).func :=
     get?_wf (wf := boolImpliesFunc) (by wf_mem)
@@ -2365,7 +2396,7 @@ private theorem opInterp_mapConst (d : SortDenote tcInterp v) (z : SortDenote tc
     opInterp_poly (wf := mapConstFunc) (by wf_mem) rfl _]; rfl
 
 /-- The model interprets `select` as applying the map, a function, to the key. -/
-private theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
+theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
     (x : SortDenote tcInterp k') :
     opInterp "select" (arr (.tcons "Map" [k, v]) (arr k' v')) mm x =
       coeS v v' ((mm : MapC k v) (coeS k' k x)) := by
@@ -2423,7 +2454,7 @@ private theorem opInterp_mapSepImp (h : MapC k v) (P₁ P₂ : MapC k v → Bool
 open Classical in
 /-- The model interprets `update` as the function that returns the new value at the updated key
 and the old map's value elsewhere. -/
-private theorem opInterp_update (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
+theorem opInterp_update (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
     (x : SortDenote tcInterp k1)
     (y : SortDenote tcInterp v1) (z : SortDenote tcInterp k2) :
     opInterp "update" (arr (.tcons "Map" [k, v]) (arr k1 (arr v1 (.tcons "Map" [k2, v2]))))

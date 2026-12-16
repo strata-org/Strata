@@ -144,7 +144,7 @@ def report (tag : String) (p : Program) : IO Unit := do
     if r.obligation.label == "bad" then
       let route := match r.reconstruction with
         | .reconstructed o =>
-          match o.claim with
+          match o.claim.get? with
           | some (_, f) => fuelRoute f
           | none => "no claim"
         | _ => "not reconstructed"

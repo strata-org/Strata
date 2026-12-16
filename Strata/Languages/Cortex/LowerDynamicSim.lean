@@ -43,8 +43,8 @@ public section
 
 /-! ## Types without `$Dynamic` -/
 
-/-- Erasing references introduces no type named other than `Composite`. -/
-theorem hasCon_eraseRefs (Γ : UnorderedProgram) {d : String} (hd : d ≠ "Composite") :
+/-- Erasing references introduces no type named other than `$Composite`. -/
+theorem hasCon_eraseRefs (Γ : UnorderedProgram) {d : String} (hd : d ≠ "$Composite") :
     ∀ t : LMonoTy, t.hasCon d = false → (eraseRefs Γ t).hasCon d = false := by
   intro t
   induction t with
@@ -97,7 +97,7 @@ theorem hasCon_constrainedBase {cs : List ConstrainedDecl} {d : String}
 
 /-- The value type of an array type mentions no `d` when no constrained base does and `d` is not
 `Composite`. -/
-theorem hasCon_arrayValueTy {cs : List ConstrainedDecl} {d : String} (hd : d ≠ "Composite")
+theorem hasCon_arrayValueTy {cs : List ConstrainedDecl} {d : String} (hd : d ≠ "$Composite")
     (hcs : ∀ k ∈ cs, ltyHasCon d k.base = false) (t : LMonoTy) :
     (arrayValueTy cs t).hasCon d = false := by
   simp only [arrayValueTy]
@@ -106,8 +106,8 @@ theorem hasCon_arrayValueTy {cs : List ConstrainedDecl} {d : String} (hd : d ≠
   | some u => exact hasCon_constrainedBase hcs 32 _ u hb
 
 /-- The value type of a type that mentions no `d` mentions no `d` when no constrained base
-does and `d` is not `Composite`. -/
-theorem hasCon_constrainedValueTy {cs : List ConstrainedDecl} {d : String} (hd : d ≠ "Composite")
+does and `d` is not `$Composite`. -/
+theorem hasCon_constrainedValueTy {cs : List ConstrainedDecl} {d : String} (hd : d ≠ "$Composite")
     (hcs : ∀ k ∈ cs, ltyHasCon d k.base = false) :
     ∀ t : LMonoTy, t.hasCon d = false → (constrainedValueTy cs t).hasCon d = false := by
   intro t
@@ -137,8 +137,8 @@ theorem hasCon_constrainedValueTy {cs : List ConstrainedDecl} {d : String} (hd :
         exact ih u hu (h.2 u hu)
 
 /-- Erasing a type that mentions no `d` gives one that mentions no `d`, when no constrained
-base does and `d` is not `Composite`. -/
-theorem hasCon_eraseMono {Γ : UnorderedProgram} {d : String} (hd : d ≠ "Composite")
+base does and `d` is not `$Composite`. -/
+theorem hasCon_eraseMono {Γ : UnorderedProgram} {d : String} (hd : d ≠ "$Composite")
     (hcs : ∀ k ∈ Γ.constrained, ltyHasCon d k.base = false) {t : LMonoTy}
     (ht : t.hasCon d = false) : (eraseMono Γ t).hasCon d = false :=
   hasCon_eraseRefs Γ hd _ (hasCon_constrainedValueTy hd hcs t ht)
@@ -356,6 +356,22 @@ theorem findField' {r : FieldRef} {d' : FieldDecl} (h' : Γ'.findField? r = some
     rw [h] at hm
     exact ⟨d, rfl, hc.field_facts h' h (Option.some.inj hm)⟩
 
+/-- The declared type of a field of the input is that of the output's field renamed back, which
+mentions no `$Dynamic`. -/
+theorem findField_declTy {r : FieldRef} {d d' : FieldDecl} (h : Γ.findField? r = some d)
+    (h' : Γ'.findField? r = some d') :
+    fieldDeclTy d = (fieldDeclTy d').renCon boxTy dynamicTy ∧
+      (fieldDeclTy d').hasCon dynamicTy = false := by
+  have hm := hc.findField_map r
+  rw [h, h'] at hm
+  have ht := congrArg fieldDeclTy (Option.some.inj hm)
+  simp only [fieldDeclTy_sig, sigTy, LMonoTy.renCon_self] at ht
+  refine ⟨ht.symm, ?_⟩
+  obtain ⟨c', hc', -, hd', -⟩ := mem_of_findField h'
+  have := hc.fieldsDyn c' hc' d' hd'
+  rcases d' with ⟨n, ⟨vs, t⟩⟩
+  exact this
+
 /-- **A field of the input is one of the output**, whose erased type renamed back is the
 input's, and whose constant reads back as itself. -/
 theorem findField {r : FieldRef} {d : FieldDecl} (h : Γ.findField? r = some d) :
@@ -377,36 +393,6 @@ end CtxRen
 section Shape
 
 variable (a b : String) (on : String → String) (X : UnorderedProgram)
-
-/-- The composites of a context after a signature map. -/
-theorem findComposite_sig (n : TypeName) :
-    (sigCtx a b on X).findComposite? n = (X.findComposite? n).map fun c =>
-      { c with fields := c.fields.map fun (fd : FieldDecl) =>
-        { fd with ty := sigLTy a b fd.ty } } := by
-  simp only [UnorderedProgram.findComposite?, sigCtx, List.find?_map]
-  rfl
-
-/-- A signature map keeps the parents of a composite. -/
-theorem parents_sig : (sigCtx a b on X).parents = X.parents := by
-  funext n
-  simp only [UnorderedProgram.parents, findComposite_sig, Option.map_map]
-  rfl
-
-/-- A signature map keeps the subtype relation of the composites. -/
-theorem isSubtype_sig : (sigCtx a b on X).isSubtype = X.isSubtype := by
-  funext sub sup
-  have hl : (sigCtx a b on X).composites.length = X.composites.length := by simp [sigCtx]
-  have hg : ∀ fuel l, UnorderedProgram.isSubtype.go (sigCtx a b on X) sup fuel l =
-      UnorderedProgram.isSubtype.go X sup fuel l := by
-    intro fuel
-    induction fuel with
-    | zero => intro l; rfl
-    | succ fuel ih =>
-      intro l
-      cases l with
-      | nil => rfl
-      | cons x xs => simp only [UnorderedProgram.isSubtype.go, parents_sig, ih]
-  simp only [UnorderedProgram.isSubtype, hl, hg]
 
 /-- A signature map keeps the ancestors of a composite. -/
 theorem ancestors_sig : (sigCtx a b on X).ancestors = X.ancestors := by
@@ -442,15 +428,6 @@ theorem dispatchTargets_sig : (sigCtx a b on X).dispatchTargets = X.dispatchTarg
   simp only [UnorderedProgram.dispatchTargets, ancestors_sig, overriders_sig, isSubtype_sig]
   simp only [sigCtx, List.filterMap_map]
   rfl
-
-/-- A signature map keeps the subtype relation from a type without arguments. -/
-theorem isSubtypeTy_tcon_sig (n : TypeName) (t : LMonoTy) :
-    (sigCtx a b on X).isSubtypeTy (.tcons n []) t = X.isSubtypeTy (.tcons n []) t := by
-  simp only [UnorderedProgram.isSubtypeTy]
-  generalize arrayDepth _ + _ = k
-  generalize arrayDepth _ + _ = k'
-  rcases t with _ | ⟨m, _ | _⟩ | _ <;> cases k <;> cases k' <;>
-    simp [UnorderedProgram.isSubtypeTy.go, isSubtype_sig]
 
 /-- A signature map keeps the dispatch of a virtual call on a composite. -/
 theorem dispatch_sig (owner : TypeName) (m : String) (n : TypeName) :
@@ -691,20 +668,20 @@ theorem baseCmd_sim (hf : FacRen boxTy dynamicTy boxOp f f')
     obtain ⟨σ₁', hu', hσ₁⟩ := updateState_ren hσ hv hu
     exact ⟨σ₁', [], .eval_set_nondet hu' ((valueOfStoredTy_ren hf hσ hv).1 hst) hvar, hσ₁, .nil⟩
   | eval_assert =>
-    rcases k' with _ | _ | ⟨l', e', md'⟩ | _ | _ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.assert.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
   | eval_assume =>
-    rcases k' with _ | _ | _ | ⟨l', e', md'⟩ | _ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.assume.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_assume, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
   | eval_cover =>
-    rcases k' with _ | _ | _ | _ | ⟨l', e', md'⟩ <;>
-      simp only [sigCmd, mapBaseCmd, Cmd.cover.injEq, reduceCtorEq] at hk
+    rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCmd, mapBaseCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     exact ⟨σ', _, .eval_cover, hσ, .cons ⟨hf, rfl, rfl, (show ExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
@@ -713,10 +690,8 @@ theorem baseCmd_sim (hf : FacRen boxTy dynamicTy boxOp f f')
 theorem writeSafe_ren (hf : FacRen boxTy dynamicTy boxOp f f') {h h' v v' : SemValue}
     (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
     (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') :
-    WriteSafe f h v ↔ WriteSafe f' h' v' := by
-  have hi := isOfTy_ren hf hv (t := compositeTy) (by decide)
-  rw [renCon_compositeTy] at hi
-  exact or_congr (safeRef_ren hf hh hv) hi
+    WriteSafe f h v ↔ WriteSafe f' h' v' :=
+  safeRef_ren hf hh hv
 
 /-- Writes of related values that keep stores related are safe when the input's writes are. -/
 theorem safeWrites_ren (hf : FacRen boxTy dynamicTy boxOp f f')
@@ -779,7 +754,7 @@ theorem cmdRel_cmd {k : Cmd Core.Expression} {c' : IRCmd} (h : CmdRel (.cmd k) c
   rcases c' with k' | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ <;>
     simp only [sigIRCmd, mapCmd, reduceCtorEq, IRCmd.cmd.injEq] at h1
   refine ⟨k', rfl, h1, ?_⟩
-  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
+  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
     simp_all [CmdDynFree, LowerGlobals.cmdExprs, LowerGlobals.eOrN, cmdTys]
 
 /-- Related base commands both read `$heap` or both do not. -/
@@ -790,10 +765,9 @@ theorem readsHeap_rel {k k' : Cmd Core.Expression} (h : BaseRel k k') :
       HasFvars.getFvars (P := Core.Expression) e' = HasFvars.getFvars (P := Core.Expression) e :=
     fun e e' he => by
       rw [← getFvars_sigExpr boxTy dynamicTy boxOp e', he, getFvars_sigExpr]
-  rcases k' with _ | _ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ <;>
-    rcases k with _ | _ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
-    simp only [sigCmd, mapBaseCmd, reduceCtorEq, Cmd.assert.injEq, Cmd.assume.injEq,
-      Cmd.cover.injEq] at h1 <;>
+  rcases k' with _ | _ | ⟨(_ | _ | _), l', e', md'⟩ <;>
+    rcases k with _ | _ | ⟨(_ | _ | _), l, e, md⟩ <;>
+    simp only [sigCmd, mapBaseCmd, reduceCtorEq, Cmd.event.injEq, true_and, false_and] at h1 <;>
     first | (simp only [Cmd.readsHeap]; done) | simp only [Cmd.readsHeap, hf _ _ h1.2.1]
 
 /-- The erasures of related base commands are related. -/
@@ -808,7 +782,7 @@ theorem CtxRen.eraseBase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {k k' 
   have ht : ∀ t, ltyHasCon dynamicTy t = false → ltyHasCon dynamicTy (eraseTy Γ' t) = false := by
     rintro ⟨vs, m⟩ hm
     exact hasCon_eraseMono (by decide) hc.constrainedDyn hm
-  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
+  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
     simp_all [CmdDynFree, eraseCmd, mapBaseCmd, mapExprOrNondet]
 
 /-- **A base command of the input is simulated by the related command of the output.** -/
@@ -859,69 +833,95 @@ theorem ExprRel.of_fixed {e : Expr} (h : e.renSig boxTy dynamicTy boxOp = e)
 private theorem boolOr_opExpr : (boolOrFunc (T := Core.CoreLParams)).opExpr =
     .op default ⟨"Bool.Or", ()⟩ (some (.arrow .bool (.arrow .bool .bool))) := rfl
 
-/-- The renaming keeps the assumption of a read of a field whose constant reads back as
-itself. -/
-theorem renSig_readAllocatedT {r : FieldRef} (h : boxOp (fieldConstName r) = fieldConstName r) :
-    (readAllocatedT r).renSig boxTy dynamicTy boxOp = readAllocatedT r := by
-  simp (disch := decide) [readAllocatedT, nullOrAllocatedT, orT, mkFvar, renSig_mkApp,
-    LExpr.renSig, renSig_readT, renSig_allocatedT, renSig_fieldConst _ h, renSig_nullRef,
-    renCon_refTy, boolOr_opExpr, LMonoTy.renCon_arrow, renCon_boolTy, boxOp_eq_self]
+/-- A type with a safety fact mentions no `$Dynamic` and the renaming keeps it. -/
+theorem fixed_of_hasSafeT {t : LMonoTy} (h : hasSafeT t = true) :
+    t.hasCon dynamicTy = false ∧ t.renCon boxTy dynamicTy = t := by
+  simp only [hasSafeT, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with rfl | h
+  · decide
+  · rcases isNullableTy_cases h with rfl | rfl <;> decide
 
-/-- The assumption of a field read mentions no `$Dynamic`. -/
-theorem hasCon_readAllocatedT (r : FieldRef) : (readAllocatedT r).hasCon dynamicTy = false := by
-  simp [readAllocatedT, nullOrAllocatedT, orT, boolOr_opExpr, mkApp, mkFvar, readT, allocatedT,
-    apiCall, fieldConst, nullRef, fieldTy, heapTy, refTy, LExpr.hasCon, LMonoTy.hasCon,
-    LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]
+/-- The renaming keeps whether a type that mentions no `$Dynamic` is nullable. -/
+theorem isNullableTy_renCon {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
+    isNullableTy (t.renCon boxTy dynamicTy) = isNullableTy t := by
+  have key : ∀ s, isNullableTy s = true →
+      s.hasCon dynamicTy = false ∧ s.renCon boxTy dynamicTy = s := fun s hs =>
+    fixed_of_hasSafeT (by simp [hasSafeT, hs])
+  cases h : isNullableTy t
+  · refine Bool.eq_false_iff.2 fun h' => ?_
+    obtain ⟨h1, h2⟩ := key _ h'
+    rw [LMonoTy.renCon_inj ht h1 h2.symm, h'] at h
+    cases h
+  · rw [(key t h).2, h]
 
-/-- The type renamed back is `Ref` exactly when the type is. -/
-theorem renCon_eq_refTy {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
-    t.renCon boxTy dynamicTy = refTy ↔ t = refTy := by
-  refine ⟨fun h => LMonoTy.renCon_inj ht (by decide) (h.trans renCon_refTy.symm), ?_⟩
-  rintro rfl
-  exact renCon_refTy
-
-/-- The type renamed back is `Composite` exactly when the type is. -/
+/-- The type renamed back is `$Composite` exactly when the type is. -/
 theorem renCon_eq_compositeTy {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     t.renCon boxTy dynamicTy = compositeTy ↔ t = compositeTy := by
   refine ⟨fun h => LMonoTy.renCon_inj ht (by decide) (h.trans renCon_compositeTy.symm), ?_⟩
   rintro rfl
   exact renCon_compositeTy
 
-/-- The renaming keeps the assumption of a read of a field of a class type whose constant reads
-back as itself. -/
-theorem renSig_readCompositeAllocatedT {r : FieldRef}
-    (h : boxOp (fieldConstName r) = fieldConstName r) :
-    (readObjAllocatedT r).renSig boxTy dynamicTy boxOp = readObjAllocatedT r := by
-  simp (disch := decide) [readObjAllocatedT, mkFvar, LExpr.renSig, renSig_readT,
-    renSig_allocatedT, renSig_refOfCompositeT, renSig_fieldConst _ h, renCon_compositeTy]
+/-- The renaming keeps whether a type that mentions no `$Dynamic` has a safety fact. -/
+theorem hasSafeT_renCon {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
+    hasSafeT (t.renCon boxTy dynamicTy) = hasSafeT t := by
+  simp only [hasSafeT, isNullableTy_renCon ht]
+  exact congrArg (· || _)
+    (Bool.eq_iff_iff.2 (by rw [beq_iff_eq, beq_iff_eq, renCon_eq_compositeTy ht]))
 
-/-- The assumption of a read of a field of a class type mentions no `$Dynamic`. -/
-theorem hasCon_readCompositeAllocatedT (r : FieldRef) :
-    (readObjAllocatedT r).hasCon dynamicTy = false := by
-  simp [readObjAllocatedT, mkFvar, readT, allocatedT, refOfCompositeT, apiCall, mkApp, fieldConst,
-    fieldTy, heapTy, refTy, compositeTy, LExpr.hasCon, LMonoTy.hasCon, LMonoTy.hasCon.list,
-    LMonoTy.arrow, LMonoTy.bool, dynamicTy]
+/-- The renaming of the assumption of a read of a field of a type that mentions no `$Dynamic`,
+whose constant reads back as itself, is the assumption at the renamed type over the renamed
+receiver. -/
+theorem renSig_readSafeT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) {o : Expr}
+    {r : FieldRef} (h : boxOp (fieldConstName r) = fieldConstName r) :
+    (readSafeT t o r).renSig boxTy dynamicTy boxOp =
+      readSafeT (t.renCon boxTy dynamicTy) (o.renSig boxTy dynamicTy boxOp) r := by
+  simp only [readSafeT, safeT, isNullableTy_renCon ht]
+  split <;> simp (disch := decide) [orT, mkFvar, renSig_mkApp, LExpr.renSig, renSig_readT,
+    renSig_allocatedT, renSig_fieldConst _ h, renSig_isNullT, renSig_nullableValueT,
+    boolOr_opExpr, LMonoTy.renCon_arrow, renCon_boolTy, boxOp_eq_self]
 
-/-- The events of reads of related fields of related references in related heaps are
+/-- The assumption of a read of a field of a type that mentions no `$Dynamic`, over a receiver
+that mentions none, mentions no `$Dynamic`. -/
+theorem hasCon_readSafeT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) {o : Expr}
+    (ho : o.hasCon dynamicTy = false) (r : FieldRef) :
+    (readSafeT t o r).hasCon dynamicTy = false := by
+  simp only [readSafeT, safeT]
+  split <;> simp [orT, boolOr_opExpr, mkApp, mkFvar, readT, allocatedT, isNullT, nullableValueT,
+    apiCall, fieldConst, fieldTy, heapTy, compositeTy, LExpr.hasCon, LMonoTy.hasCon,
+    LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, ho] <;> simpa [dynamicTy] using ht
+
+/-- The assumptions of reads of a field whose type has a safety fact, over related receivers, are
+related. -/
+theorem readSafeT_rel {t : LMonoTy} (ht : hasSafeT t = true) {r : FieldRef}
+    (hnm : boxOp (fieldConstName r) = fieldConstName r) {o o' : Expr} (ho : ExprRel o o') :
+    ExprRel (readSafeT t o r) (readSafeT t o' r) := by
+  obtain ⟨hd, hr⟩ := fixed_of_hasSafeT ht
+  refine ⟨?_, hasCon_readSafeT hd ho.2 r⟩
+  have h1 := ho.1
+  simp only [sigExpr, LExpr.renSig_self] at h1 ⊢
+  rw [renSig_readSafeT hd hnm, hr]
+  simp only [readSafeT, safeT]
+  split <;> simp [orT, boolOr_opExpr, readT, allocatedT, isNullT, nullableValueT, apiCall, mkApp,
+    mkFvar, fieldConst, LExpr.replaceMetadata, h1]
+
+/-- The events of reads of related fields of related receivers, in related stores and heaps, are
 related. -/
 theorem readEvents_ren {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ')
-    (hf : FacRen boxTy dynamicTy boxOp f f')
-    {h h' v v' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
-    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') {r : FieldRef} {d d' : FieldDecl}
+    (hf : FacRen boxTy dynamicTy boxOp f f') {σ σ' : Store}
+    (hσ : StoreRen boxTy dynamicTy f σ σ') {h h' : SemValue}
+    (hh : ValRen boxTy dynamicTy f.model.tcInterp h h') {o o' : Expr} (ho : ExprRel o o')
+    {r : FieldRef} {d d' : FieldDecl}
     (hty : fieldMonoTy Γ d = (fieldMonoTy Γ' d').renCon boxTy dynamicTy)
     (hnd : (fieldMonoTy Γ' d').hasCon dynamicTy = false)
     (hnm : boxOp (fieldConstName r) = fieldConstName r) (md : MD) :
-    EvRel (readEvents Γ f h v r d md) (readEvents Γ' f' h' v' r d' md) := by
-  simp only [readEvents, hty, renCon_eq_refTy hnd, renCon_eq_compositeTy hnd]
+    EvRel (readEvents Γ f σ h o r d md) (readEvents Γ' f' σ' h' o' r d' md) := by
+  simp only [readEvents, hty, hasSafeT_renCon hnd]
   split
-  · refine .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (ExprRel.of_fixed
-      (renSig_readAllocatedT hnm) (hasCon_readAllocatedT r))) hf
-      (BindsRen.store (.two readHeapVar readObjVar hh hv))⟩ .nil
-  · split
-    · refine .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (ExprRel.of_fixed
-        (renSig_readCompositeAllocatedT hnm) (hasCon_readCompositeAllocatedT r))) hf
-        (BindsRen.store (.two readHeapVar readObjVar hh hv))⟩ .nil
-    · exact .nil
+  · rename_i hs
+    rw [(fixed_of_hasSafeT hs).2]
+    exact .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (readSafeT_rel hs hnm ho)) hf
+      (storeRen_heapStore hσ hh)⟩ .nil
+  · exact .nil
 
 /-- A Boolean is related to the same Boolean of the pulled-back interpretation. -/
 theorem valRen_ofBool {tc : TyConstrInterp} (x : Bool) :
@@ -1469,28 +1469,6 @@ theorem sigField_inj {d d' : FieldDecl} (hd : ltyHasCon dynamicTy d.ty = false)
   obtain ⟨rfl, rfl, ht⟩ := h
   rw [LMonoTy.renCon_inj hd hd' ht]
 
-omit hc in
-/-- The fields of a new object after a signature map. -/
-private theorem newFields_sig (a b : String) (on : String → String) (X : UnorderedProgram)
-    (ty : TypeName) :
-    newFields (sigCtx a b on X) ty = (newFields X ty).map fun p => (p.1, sigField a b p.2) := by
-  have hs : ∀ r : FieldRef, (sigCtx a b on X).isSubtypeTy (tcon ty) (tcon r.owner) =
-      X.isSubtypeTy (tcon ty) (tcon r.owner) := fun r => isSubtypeTy_tcon_sig a b on X ty _
-  have hpf : programFields (sigCtx a b on X) =
-      (programFields X).map fun p => (p.1, sigField a b p.2) := by
-    simp only [programFields, sigCtx, List.flatMap_map, List.map_flatMap, List.map_map]
-    rfl
-  simp only [newFields, hs, hpf, List.filter_map]
-  rfl
-
-omit hc in
-/-- A field of a new object is a field of a composite. -/
-private theorem mem_newFields {X : UnorderedProgram} {ty : TypeName}
-    {p : FieldRef × FieldDecl} (h : p ∈ newFields X ty) : ∃ c ∈ X.composites, p.2 ∈ c.fields := by
-  simp only [newFields, programFields, List.mem_filter, List.mem_flatMap, List.mem_map] at h
-  obtain ⟨⟨c, hc, d, hd, rfl⟩, -⟩ := h
-  exact ⟨c, hc, hd⟩
-
 /-- The fields of a new object of a class in the contexts: those of the output read back as
 the input's, and mention no `$Dynamic`. -/
 theorem newFields_rel (ty : TypeName) :
@@ -1815,10 +1793,21 @@ end DynFree
 
 /-! ## Commands of the output that mention no `$Dynamic` -/
 
+/-- The allocation conjunct of a constrained type whose base mentions no `$Dynamic` mentions no
+`$Dynamic`. -/
+theorem hasCon_compositeAllocT {B : LTy} (hb : ltyHasCon dynamicTy B = false) (e : Expr)
+    (he : e.hasCon dynamicTy = false := by simp [mkFvar, LExpr.hasCon]) :
+    (compositeAllocT B e).hasCon dynamicTy = false := by
+  obtain ⟨vs, b⟩ := B
+  simp only [ltyHasCon] at hb
+  simpa [compositeAllocT, apiCall, mkApp, mkFvar, readHeapVar, LExpr.hasCon, heapTy,
+    LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy] using And.intro hb he
+
 section Checks
 
 variable {Γ : UnorderedProgram} (hcs : ∀ k ∈ Γ.constrained, k.constraint.hasCon dynamicTy = false)
-include hcs
+  (hcb : ∀ k ∈ Γ.constrained, ltyHasCon dynamicTy k.base = false)
+include hcs hcb
 
 /-- The constraints the relation checks mention no `$Dynamic` when those of the context do not. -/
 theorem semConstrained_dynFree : ∀ k ∈ semConstrained Γ, k.constraint.hasCon dynamicTy = false := by
@@ -1826,13 +1815,12 @@ theorem semConstrained_dynFree : ∀ k ∈ semConstrained Γ, k.constraint.hasCo
   simp only [semConstrained, List.mem_map] at hk
   obtain ⟨c, hcm, rfl⟩ := hk
   split
-  · simp only [andT, compositeAllocT]
+  · simp only [andT]
     refine hasCon_mkApp (by decide) ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro _ (rfl | rfl)
     · exact hcs c hcm
-    · split <;> simp [allocatedT, apiCall, mkApp, mkFvar, mkCall, mkOp, readHeapVar, LExpr.hasCon,
-        heapTy, refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
+    · exact hasCon_compositeAllocT (hcb c hcm) _
   · exact hcs c hcm
 
 /-- The check of a constraint on an expression that mentions no `$Dynamic` mentions none. -/
@@ -1843,7 +1831,7 @@ theorem checkOf_dynFree (assert : Bool) (t : String) {e : Expr} (he : e.hasCon d
   split at hk
   · cases hk
   · rename_i p hp
-    have := hasCon_pred (semConstrained_dynFree hcs) he hp
+    have := hasCon_pred (semConstrained_dynFree hcs hcb) he hp
     split at hk <;> simp_all [IRDynFree, LowerGlobals.cmdExprs, cmdTys]
 
 /-- The check of a variable mentions no `$Dynamic`. -/
@@ -1853,10 +1841,10 @@ theorem checkVar_dynFree (vars : List (String × String)) (assert : Bool)
   intro k hk
   simp only [checkVar] at hk
   split at hk
-  · exact checkOf_dynFree hcs assert _ (by simp [mkFvar, LExpr.hasCon]) md k hk
+  · exact checkOf_dynFree hcs hcb assert _ (by simp [mkFvar, LExpr.hasCon]) md k hk
   · cases hk
 
-omit hcs in
+omit hcs hcb in
 /-- A guarded check mentions no `$Dynamic` when the check does not. -/
 theorem guardCheck_dynFree (v : String) {k : Cmd Core.Expression} (hk : IRDynFree (.cmd k)) :
     IRDynFree (.cmd (guardCheck v k)) := by
@@ -1880,7 +1868,7 @@ theorem callPreChecks_dynFree (q : ProcName) {args : List Expr}
   obtain ⟨⟨t?, a⟩, hm, hk⟩ := hk
   cases t? with
   | none => cases hk
-  | some t => exact checkOf_dynFree hcs true t (ha a (List.of_mem_zip hm).2) md k hk
+  | some t => exact checkOf_dynFree hcs hcb true t (ha a (List.of_mem_zip hm).2) md k hk
 
 /-- The checks after a call mention no `$Dynamic`. -/
 theorem callPostChecks_dynFree (vars : List (String × String)) (lhs : List Core.Expression.Ident)
@@ -1895,10 +1883,10 @@ theorem callPostChecks_dynFree (vars : List (String × String)) (lhs : List Core
     rcases hk with ⟨⟨t?, x⟩, -, hk | hk⟩
     · cases t? with
       | none => cases hk
-      | some t => exact checkOf_dynFree hcs false t (by simp [mkFvar, LExpr.hasCon]) md k hk
+      | some t => exact checkOf_dynFree hcs hcb false t (by simp [mkFvar, LExpr.hasCon]) md k hk
     · split at hk
       · cases hk
-      · exact checkVar_dynFree hcs vars true x md k hk
+      · exact checkVar_dynFree hcs hcb vars true x md k hk
   intro k hk
   simp only [callPostChecks] at hk
   split at hk
@@ -1913,7 +1901,7 @@ theorem checkedBaseCmd_dynFree (vars : List (String × String)) {k : Cmd Core.Ex
   rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | _ | _ | _ <;>
     simp only [checkedBaseCmd, List.mem_cons] at hk₁ <;>
     rcases hk₁ with rfl | hk₁ <;>
-    first | exact hk | exact checkVar_dynFree hcs vars _ _ _ _ hk₁ | cases hk₁
+    first | exact hk | exact checkVar_dynFree hcs hcb vars _ _ _ _ hk₁ | cases hk₁
 
 /-- **A command that mentions no `$Dynamic` and its checks mention none.** -/
 theorem checkedCmd_dynFree (vars : List (String × String)) {c : IRCmd} (hc : IRDynFree c) :
@@ -1924,7 +1912,7 @@ theorem checkedCmd_dynFree (vars : List (String × String)) {c : IRCmd} (hc : IR
   cases c with
   | cmd k =>
     obtain ⟨k₁, hk₁, rfl⟩ := List.mem_map.1 hc₁
-    exact checkedBaseCmd_dynFree hcs vars hc k₁ hk₁
+    exact checkedBaseCmd_dynFree hcs hcb vars hc k₁ hk₁
   | instanceOf x o t md =>
     simp only [checkedCmd] at hc₁
     split at hc₁
@@ -1935,60 +1923,81 @@ theorem checkedCmd_dynFree (vars : List (String × String)) {c : IRCmd} (hc : IR
         have ho : o.hasCon dynamicTy = false := hc.1 o (by simp [LowerGlobals.cmdExprs])
         simp [IRDynFree, LowerGlobals.cmdExprs, LowerGlobals.eOrN, cmdTys,
           hasCon_pred hcs ho hp]
-      · exact checkVar_dynFree hcs vars true x md k hk
+      · exact checkVar_dynFree hcs hcb vars true x md k hk
     · simp only [List.mem_singleton] at hc₁
       exact hc₁ ▸ hc
   | call lhs q args md =>
     simp only [checkedCmd, List.mem_append, List.mem_map, List.mem_singleton] at hc₁
     rcases hc₁ with (⟨k, hk, rfl⟩ | rfl) | ⟨k, hk, rfl⟩
-    · exact callPreChecks_dynFree hcs q (fun e he => hc.1 e he) md k hk
+    · exact callPreChecks_dynFree hcs hcb q (fun e he => hc.1 e he) md k hk
     · exact hc
-    · exact callPostChecks_dynFree hcs vars lhs q md k hk
+    · exact callPostChecks_dynFree hcs hcb vars lhs q md k hk
   | virtualCall lhs o m args md =>
     simp only [checkedCmd, List.mem_cons, List.mem_map] at hc₁
     rcases hc₁ with rfl | ⟨k, hk, rfl⟩
     · exact hc
-    · exact callPostChecks_dynFree hcs vars lhs _ md k hk
+    · exact callPostChecks_dynFree hcs hcb vars lhs _ md k hk
   | cast x t e mode md =>
     simp only [checkedCmd, List.mem_cons, List.mem_map, List.mem_append] at hc₁
     rcases hc₁ with rfl | ⟨k, hk | hk, rfl⟩
     · have he : e.hasCon dynamicTy = false := hc.1 e (by simp [LowerGlobals.cmdExprs])
       simp [IRDynFree, LowerGlobals.cmdExprs, LowerGlobals.eOrN, cmdTys, he]
-    · exact checkOf_dynFree hcs _ t (hvar x) md k hk
+    · exact checkOf_dynFree hcs hcb _ t (hvar x) md k hk
     · split at hk
       · cases hk
-      · exact checkVar_dynFree hcs vars true x md k hk
+      · exact checkVar_dynFree hcs hcb vars true x md k hk
   | readField x o r md =>
     simp only [checkedCmd] at hc₁
     split at hc₁
     · simp only [List.mem_cons, List.mem_map, List.mem_append] at hc₁
       rcases hc₁ with rfl | ⟨k, hk | hk, rfl⟩
       · exact hc
-      · exact checkOf_dynFree hcs false _ (hvar x) md k hk
+      · exact checkOf_dynFree hcs hcb false _ (hvar x) md k hk
       · split at hk
         · cases hk
-        · exact checkVar_dynFree hcs vars true x md k hk
+        · exact checkVar_dynFree hcs hcb vars true x md k hk
     · simp only [List.mem_singleton] at hc₁
       exact hc₁ ▸ hc
+  | writeField o r e md =>
+    have he : e.hasCon dynamicTy = false := hc.1 e (by simp [LowerGlobals.cmdExprs])
+    simp only [checkedCmd] at hc₁
+    split at hc₁
+    · simp only [List.mem_append, List.mem_map, List.mem_singleton] at hc₁
+      rcases hc₁ with ⟨k, hk, rfl⟩ | rfl
+      · exact checkOf_dynFree hcs hcb true _ he md k hk
+      · exact hc
+    · simp only [List.mem_singleton] at hc₁
+      exact hc₁ ▸ hc
+  | new x n inits md =>
+    simp only [checkedCmd, List.mem_append, List.mem_map, List.mem_singleton] at hc₁
+    rcases hc₁ with ⟨k, hk, rfl⟩ | rfl
+    · obtain ⟨⟨r, d⟩, -, hk⟩ := List.mem_flatMap.1 hk
+      cases hl : inits.lookup r with
+      | none => simp [hl] at hk
+      | some e =>
+        simp only [hl] at hk
+        exact checkOf_dynFree hcs hcb true _ (hc.1 e (List.mem_map.2
+          ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩)) md k hk
+    · exact hc
   | readElem x a i t md =>
     obtain ⟨vs, m⟩ := t
     simp only [checkedCmd, List.mem_cons, List.mem_map, List.mem_append] at hc₁
     rcases hc₁ with rfl | ⟨k, hk | hk, rfl⟩
     · exact hc
-    · exact checkOf_dynFree hcs false _ (hvar x) md k hk
+    · exact checkOf_dynFree hcs hcb false _ (hvar x) md k hk
     · split at hk
       · cases hk
-      · exact checkVar_dynFree hcs vars true x md k hk
+      · exact checkVar_dynFree hcs hcb vars true x md k hk
   | arrayLength x a md =>
     simp only [checkedCmd, List.mem_cons, List.mem_map] at hc₁
     rcases hc₁ with rfl | ⟨k, hk, rfl⟩
     · exact hc
-    · exact checkVar_dynFree hcs vars true x md k hk
+    · exact checkVar_dynFree hcs hcb vars true x md k hk
   | instanceOfComponent x o a md =>
     simp only [checkedCmd, List.mem_cons, List.mem_map] at hc₁
     rcases hc₁ with rfl | ⟨k, hk, rfl⟩
     · exact hc
-    · exact checkVar_dynFree hcs vars true x md k hk
+    · exact checkVar_dynFree hcs hcb vars true x md k hk
   | _ =>
     simp only [checkedCmd, List.mem_singleton] at hc₁
     exact hc₁ ▸ hc
@@ -2030,7 +2039,7 @@ theorem checkedCmd_rel {vars : List (String × String)} (hv : VarsConstrained Γ
     (fun _ _ _ _ => mangleStableAt_self Γ _) hv c (fun _ _ _ _ _ _ _ => mangleStableAt_self Γ _)
   rw [hcc.1, hc.readBack, e2] at e1
   exact rel₂_of_map_eq e1.symm fun x hx =>
-    checkedCmd_dynFree hc.constraintsDyn vars ⟨hcc.2.1, hcc.2.2⟩ x hx
+    checkedCmd_dynFree hc.constraintsDyn hc.constrainedDyn vars ⟨hcc.2.1, hcc.2.2⟩ x hx
 
 end CtxRen
 
@@ -2173,11 +2182,10 @@ theorem emittedEvents_ren {k k' : Cmd Core.Expression} (hk : BaseRel k k')
     List.Rel₂ DynEv (Cmd.emittedEvents (P := Core.Expression) k f σ)
       (Cmd.emittedEvents (P := Core.Expression) k' f' σ') := by
   obtain ⟨hk, hd⟩ := hk
-  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ <;>
-  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨l', e', md'⟩ | ⟨l', e', md'⟩ |
-    ⟨l', e', md'⟩ <;>
-  simp only [sigCmd, mapBaseCmd, mapExprOrNondet, reduceCtorEq, Cmd.assert.injEq,
-    Cmd.assume.injEq, Cmd.cover.injEq] at hk <;>
+  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
+  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨(_ | _ | _), l', e', md'⟩ <;>
+  simp only [sigCmd, mapBaseCmd, mapExprOrNondet, reduceCtorEq, Cmd.event.injEq, true_and,
+    false_and] at hk <;>
   simp only [Cmd.emittedEvents] <;>
   first
   | exact .nil
@@ -2247,15 +2255,31 @@ theorem renSig_elemWriteT (t : LMonoTy) :
 theorem hasCon_elemWriteT {t : LMonoTy} (ht : t.hasCon dynamicTy = false) :
     (elemWriteT t).hasCon dynamicTy = false := by
   simp [LExpr.hasCon, elemWriteT, elemPutT, writeT, readT, updateT, elemsField, elemMapTy, apiCall,
-    mkApp, apiVar, mkFvar, fieldTy, heapTy, refTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
+    mkApp, apiVar, mkFvar, fieldTy, heapTy, compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
     LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
-/-- The renaming keeps the check of the bounds of an index. -/
-theorem renSig_inBoundsT : inBoundsT.renSig boxTy dynamicTy boxOp = inBoundsT := by
-  simp (disch := decide) [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkFvar, renSig_mkApp,
+/-- The renaming of the check of the bounds of an index of an array is the check over the renamed
+array and index. -/
+theorem renSig_inBoundsT (a i : Expr) : (inBoundsT a i).renSig boxTy dynamicTy boxOp =
+    inBoundsT (a.renSig boxTy dynamicTy boxOp) (i.renSig boxTy dynamicTy boxOp) := by
+  simp (disch := decide) [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, renSig_mkApp,
     LExpr.renSig, renSig_lengthT, renCon_intTy, renCon_boolTy,
     LMonoTy.renCon_arrow, boxOp_eq_self, LConst.renCon, boolAnd_opExpr]
+
+/-- The checks of the bounds of related indices of related arrays are related. -/
+theorem inBoundsT_rel {a a' i i' : Expr} (ha : ExprRel a a') (hi : ExprRel i i') :
+    ExprRel (inBoundsT a i) (inBoundsT a' i') := by
+  refine ⟨?_, ?_⟩
+  · have h1 := ha.1
+    have h2 := hi.1
+    simp only [sigExpr, LExpr.renSig_self] at h1 h2 ⊢
+    rw [renSig_inBoundsT]
+    simp [inBoundsT, andT, intLeT, intLtT, intLitT, lengthT, apiCall, mkApp, boolAnd_opExpr,
+      LExpr.replaceMetadata, h1, h2]
+  · simpa [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkApp, lengthT, lengthName,
+      compositeTy, LExpr.hasCon, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, LConst.hasCon,
+      dynamicTy, boolAnd_opExpr] using And.intro hi.2 ha.2
 
 /-- The renaming keeps the check that a length is not negative. -/
 theorem renSig_nonNegT : nonNegT.renSig boxTy dynamicTy boxOp = nonNegT := by
@@ -2267,19 +2291,15 @@ namespace CtxRen
 variable {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ')
 include hc
 
-/-- The events of the checks of the bounds of related indices of related arrays in related heaps
-are related. -/
-theorem boundsEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
-    {h h' a a' i i' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
-    (ha : ValRen boxTy dynamicTy f.model.tcInterp a a')
-    (hi : ValRen boxTy dynamicTy f.model.tcInterp i i') (md : MD) :
-    EvRel (boundsEvents Γ f h a i md) (boundsEvents Γ' f' h' a' i' md) :=
-  .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (ExprRel.of_fixed renSig_inBoundsT
-    (by simp [inBoundsT, andT, intLeT, intLtT, intLitT, apiCall, mkApp, mkFvar, lengthT,
-      lengthName, refTy, LExpr.hasCon, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow,
-      LConst.hasCon, dynamicTy, boolAnd_opExpr]))) hf
-    (BindsRen.store (.three readHeapVar readObjVar idxVar hh ha hi))⟩ .nil
-
+/-- The events of the checks of the bounds of related indices of related arrays, in related
+stores and heaps, are related. -/
+theorem boundsEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {σ σ' : Store}
+    (hσ : StoreRen boxTy dynamicTy f σ σ') {h h' : SemValue}
+    (hh : ValRen boxTy dynamicTy f.model.tcInterp h h') {a a' i i' : Expr} (ha : ExprRel a a')
+    (hi : ExprRel i i') (md : MD) :
+    EvRel (boundsEvents Γ f σ h a i md) (boundsEvents Γ' f' σ' h' a' i' md) :=
+  .cons ⟨hf, rfl, rfl, ExprRel.eval (hc.eraseRel (inBoundsT_rel ha hi)) hf
+    (storeRen_heapStore hσ hh)⟩ .nil
 /-- The events of the checks of related lengths are related. -/
 theorem negLenEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {n n' : SemValue}
     (hn : ValRen boxTy dynamicTy f.model.tcInterp n n') (md : MD) :
@@ -2290,7 +2310,7 @@ theorem negLenEvents_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {
     (BindsRen.store (.one lenVar hn))⟩ .nil
 
 /-- **The writes of a `new` of the input are simulated by the output's**, for related fields,
-initializers, stores, heaps and references. -/
+initializers, stores, heaps and objects. -/
 theorem newWrites_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {σ σ' : Store}
     (hσ : StoreRen boxTy dynamicTy f σ σ') {h h₀ o o₀ : SemValue}
     (hh : ValRen boxTy dynamicTy f.model.tcInterp h h₀)
@@ -2330,7 +2350,7 @@ theorem newWrites_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {σ 
     have hwc : (writeT (fieldMonoTy Γ' d'') (apiVar "$h") (apiVar "$o")
         (fieldConst r' (fieldMonoTy Γ' d'')) (apiVar "$w")).hasCon dynamicTy = false := by
       simp [LExpr.hasCon, writeT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
-        refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+        compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
       simpa [dynamicTy] using hnd
     have hrel := apiEval_ren box_reserved hf (.three "$h" "$o" "$w" hh₁ ho hw') hwc
     simp only [renSig_writeT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty, hf6] at hrel
@@ -2368,6 +2388,69 @@ theorem elemConstraint_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
       hasCon_pred hc.constraintsDyn (by simp [mkFvar, LExpr.hasCon]) hp'⟩
     exact ((hc.eraseRel he).apiHolds hf (.one "$w" hw)).1 (h n p hn₀ hp)
 
+/-- The checked constraint of a type of the input holds of a value exactly when that of the
+related type of the output holds of a related value. -/
+theorem checkedConstraint_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
+    {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {w w' : SemValue}
+    (hw : ValRen boxTy dynamicTy f.model.tcInterp w w')
+    (h : CheckedConstraint Γ f (t'.renCon boxTy dynamicTy) w) : CheckedConstraint Γ' f' t' w' := by
+  intro p' hp'
+  by_cases heq : Cortex.mangle (sigTy boxTy dynamicTy t') = Cortex.mangle t'
+  · have e1 := pred_sig boxOp hc.names hc.sigStable opsKept_boxOp.1 (Cortex.mangle t')
+      (mkFvar "$w") true
+    have e2 := pred_sig id hc.namesId (sigStable_refl boxTy Γ) rfl (Cortex.mangle t')
+      (mkFvar "$w") true
+    rw [sigExpr_mkFvar] at e1 e2
+    rw [hc.readBack, e2, hp'] at e1
+    cases hp : pred Γ.constrained (Cortex.mangle t') (mkFvar "$w") true with
+    | none => rw [hp] at e1; cases e1
+    | some p =>
+      simp only [hp, Option.map_some] at e1
+      have he : ExprRel p p' := ⟨(Option.some.inj e1).symm,
+        hasCon_pred hc.constraintsDyn (by simp [mkFvar, LExpr.hasCon]) hp'⟩
+      exact ((hc.eraseRel he).apiHolds hf (.one "$w" hw)).1 (h p (by
+        rw [show Cortex.mangle (t'.renCon boxTy dynamicTy) = Cortex.mangle t' from heq]; exact hp))
+  · rw [pred_none (fun k hk => (hc.mangle t' ht heq k hk).1)] at hp'
+    cases hp'
+
+/-- The fields of an object of the input meet their checked constraints exactly when those of
+the related object of the output, in the related heap, do. -/
+theorem objConstrained_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
+    {h h' v v' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
+    (hv : ValRen boxTy dynamicTy f.model.tcInterp v v') (ho : ObjConstrained Γ f h v) :
+    ObjConstrained Γ' f' h' v' := by
+  intro c' hc' htag' r d' hd' hsub w' hw'
+  obtain ⟨c, hcm, hcn⟩ := List.mem_map.1 (hc.compNames ▸ List.mem_map.2 ⟨c', hc', rfl⟩ :
+    c'.name ∈ Γ.composites.map (·.name))
+  rw [← hcn] at htag' hsub
+  obtain ⟨d, hd, hty, hnd, hnm⟩ := hc.findField' hd'
+  obtain ⟨hdt, hdn⟩ := hc.findField_declTy hd hd'
+  have htag :
+      apiHolds f [("$o", v)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst c.name)) := by
+    simpa only [renSig_eq, renSig_apiVar, renSig_tagOfT, renSig_tagConst (hc.boxNames c hcm).1]
+      using (apiHolds_ren box_reserved hf (.one "$o" hv) (hasCon_tagEq c.name)).2 htag'
+  have hrel := apiEval_ren box_reserved hf (.two "$h" "$o" hh hv) (hasCon_readT hnd r)
+  rw [hw'] at hrel
+  simp only [renSig_readT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty] at hrel
+  rcases option_rel_cases hrel with ⟨-, h2⟩ | ⟨w, w₁, h1, h2, hw⟩
+  · cases h2
+  cases h2
+  exact hc.checkedConstraint_ren hf hdn hw (hdt ▸ ho c hcm htag r d hd
+    ((hc.isSubtypeTy_tcon c.name _).symm.trans hsub) w h1)
+
+/-- The fields of the objects allocated in a heap of the input meet their checked constraints
+exactly when those of the related heap of the output do. -/
+theorem heapConstrained_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f')
+    {h h' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h h')
+    (hk : HeapConstrained Γ f h) : HeapConstrained Γ' f' h' := by
+  intro o' ho' ha'
+  obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
+  rw [renCon_compositeTy] at ho₀
+  have ha := (apiHolds_ren box_reserved hf (.two "$h" "$o" hh ho)
+    (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).2 ha'
+  simp only [renSig_allocatedT, renSig_apiVar] at ha
+  exact hc.objConstrained_ren hf hh ho (hk o ho₀ ha)
+
 /-- An inhabited element type of the input is related to an inhabited one of the output. -/
 theorem elemInhabited_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {t' : LMonoTy}
     (ht : t'.hasCon dynamicTy = false) (h : ElemInhabited Γ f (t'.renCon boxTy dynamicTy)) :
@@ -2402,43 +2485,46 @@ theorem semDynTy {v v' : SemValue} (hv : ValRen boxTy dynamicTy s.env.factory.mo
   semDynTy_ren hs.fac hs.tags hc.compNames hc.names₀.composites (fun c h => (hc.boxNames c h).1) hv
 
 omit hc in
-/-- A value of the input denotes a reference exactly when a related value denotes a related
-one, and both are `Null` or both are not. -/
+/-- A value of the input is a null nullable reference exactly when a related value of the output
+is. -/
 theorem isNullV {v v' : SemValue} (hv : ValRen boxTy dynamicTy s.env.factory.model.tcInterp v v') :
     IsNullV s.env.factory v ↔ IsNullV s'.env.factory v' := by
-  have h := apiHolds_ren box_reserved hs.fac (.one "$o" hv)
-    (e := .eq Core.coreLoc (apiVar "$o") nullRef) (by decide)
-  simpa [IsNullV, renSig_eq, renSig_apiVar, renSig_nullRef] using h
+  refine exists_congr fun t => and_congr_right fun hn => ?_
+  obtain ⟨h1, h2⟩ : (isNullT t (apiVar "$o")).hasCon dynamicTy = false ∧
+      t.renCon boxTy dynamicTy = t := by
+    rcases isNullableTy_cases hn with rfl | rfl <;> decide
+  have h := apiHolds_ren box_reserved hs.fac (.one "$o" hv) h1
+  simpa only [renSig_isNullT, renSig_apiVar, h2] using h
 
 /-- **Allocation of an array under related states**: an allocation of the input has one of the
 output of a related value and a related heap, at the related element type and length. -/
 theorem newArr_ren {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {n n' : SemValue}
-    (hn : ValRen boxTy dynamicTy s.env.factory.model.tcInterp n n') {v r h' : SemValue}
-    (h : NewArr Γ s.env.factory s.heap (t'.renCon boxTy dynamicTy) n v r h') :
-    ∃ v₀ r₀ h₀', NewArr Γ' s'.env.factory s'.heap t' n' v₀ r₀ h₀' ∧
+    (hn : ValRen boxTy dynamicTy s.env.factory.model.tcInterp n n') {v h' : SemValue}
+    (h : NewArr Γ s.env.factory s.heap (t'.renCon boxTy dynamicTy) n v h') :
+    ∃ v₀ h₀', NewArr Γ' s'.env.factory s'.heap t' n' v₀ h₀' ∧
       ValRen boxTy dynamicTy s.env.factory.model.tcInterp v v₀ ∧
       ValRen boxTy dynamicTy s.env.factory.model.tcInterp h' h₀' := by
-  obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, n8⟩ := h
+  obtain ⟨n1, n2, n3, n4, n5, n6, n7, n8⟩ := h
   have hf := hs.fac
   have hh := hs.heap
   have hab := box_reserved
   obtain ⟨ht₁, ht₂⟩ := allocated_typed n2
   obtain ⟨h₀', hh', -⟩ := isOfTy_exists_right hf (t := heapTy) (by decide) (renCon_heapTy ▸ ht₁)
-  obtain ⟨r₀, hv, hv₀⟩ := isOfTy_exists_right hf (t := refTy) (by decide) (renCon_refTy ▸ ht₂)
-  obtain ⟨v₀, hvv, hr₀⟩ := refOf_ren hf hv hv₀ n0
-  refine ⟨v₀, r₀, h₀', ⟨hr₀, ?_, ?_, ?_, fun o' ho' ha' => ?_, ?_, ?_, ?_, ?_⟩, hvv, hh'⟩
+  obtain ⟨v₀, hv, -⟩ := isOfTy_exists_right hf (t := compositeTy) (by decide)
+    (renCon_compositeTy ▸ ht₂)
+  refine ⟨v₀, h₀', ⟨?_, ?_, ?_, fun o' ho' ha' => ?_, ?_, ?_, ?_, ?_⟩, hv, hh'⟩
   · exact (apiFails_ren hab hf (.two "$h" "$o" hh hv)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1 (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using n1)
   · exact (apiHolds_ren hab hf (.two "$h" "$o" hh' hv)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1 (by simpa [renSig_allocatedT, renSig_growsT, renSig_onlyModifiesT, renSig_locsObjectT, renSig_closedT, renSig_apiVar] using n2)
   · refine (apiHolds_ren hab hf (.one "$o" hv)
       (e := .eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t')) ?_).1 ?_
-    · simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, arrayTagT, tagTy, refTy,
+    · simp [LExpr.hasCon, tagOfT, apiCall, mkApp, apiVar, mkFvar, arrayTagT, tagTy, compositeTy,
         LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]
     · simpa [renSig_eq, renSig_tagOfT, renSig_apiVar, renSig_arrayTagT,
         boxSwapTy_eq_renCon t' ht] using n3
-  · obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := refTy) (by decide) ho'
-    rw [renCon_refTy] at ho₀
+  · obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hf (t := compositeTy) (by decide) ho'
+    rw [renCon_compositeTy] at ho₀
     have ha := (apiHolds_ren hab hf (.two "$h" "$o" hh' ho)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).2 ha'
     simp only [renSig_allocatedT, renSig_apiVar] at ha
@@ -2462,89 +2548,92 @@ theorem newArr_ren {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {n n' : Sem
 /-- An allocation of the input is simulated by the output's. -/
 theorem new_sim {x : Core.Expression.Ident} {ty : TypeName} {inits inits' : List (FieldRef × Expr)}
     (hi : List.Rel₂ (fun p p' => p'.1 = p.1 ∧ ExprRel p.2 p'.2) inits inits') {md : MD}
-    {cd : CompositeDecl} {v r h₁ h' : SemValue} {σ₁ : Store} (h1 : Γ.findComposite? ty = some cd)
-    (h2 : NewObj s.env.factory s.heap ty v r h₁)
-    (h3 : NewWrites Γ s.env.factory s.env.store s.heap r inits (listedFields Γ ty inits) h₁ h')
+    {cd : CompositeDecl} {v h₁ h' : SemValue} {σ₁ : Store} (h1 : Γ.findComposite? ty = some cd)
+    (h2 : NewObj s.env.factory s.heap ty v h₁)
+    (h3 : NewWrites Γ s.env.factory s.env.store s.heap v inits (listedFields Γ ty inits) h₁ h')
     (h4 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
-    (h5 : UpdateState Core.Expression s.env.store x v σ₁) :
+    (h5 : UpdateState Core.Expression s.env.store x v σ₁)
+    (h6 : ObjConstrained Γ s.env.factory h' v) :
     ∃ s₁', EvalIRCmd Γ' s' (.new x ty inits' md) s₁' [] ∧
       StRel { s with env := { s.env with store := σ₁ }, heap := h' } s₁' := by
   have hcd := List.mem_of_find?_eq_some h1
   have hn : cd.name = ty := by simpa using List.find?_some h1
-  obtain ⟨v₀, r₀, h₀', hn', hv, hr, hh⟩ :=
-    newObj_ren hs.fac hs.heap (hn ▸ (hc.boxNames cd hcd).1) h2
+  obtain ⟨v₀, h₀', hn', hv, hh⟩ := newObj_ren hs.fac hs.heap (hn ▸ (hc.boxNames cd hcd).1) h2
   obtain ⟨cd', hcd'⟩ := Option.isSome_iff_exists.1
     ((hc.findComposite_isSome ty).trans (Option.isSome_iff_exists.2 ⟨cd, h1⟩))
   obtain ⟨h'', hw', hh''⟩ :=
-    hc.newWrites_ren hs.fac hs.store hs.heap hr hi (hc.listedFields_rel ty hi) hh h3
+    hc.newWrites_ren hs.fac hs.store hs.heap hv hi (hc.listedFields_rel ty hi) hh h3
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hv h5
-  exact ⟨_, .new hcd' hn' hw' ((valueOfStoredTy_ren hs.fac hs.store hv).1 h4) hu,
-    ⟨hs.fac, hσ₁, hh'', hs.tags, hs.exn⟩⟩
+  exact ⟨_, .new hcd' hn' hw' ((valueOfStoredTy_ren hs.fac hs.store hv).1 h4) hu
+    (hc.objConstrained_ren hs.fac hh'' hv h6), ⟨hs.fac, hσ₁, hh'', hs.tags, hs.exn⟩⟩
 
 /-- A field read of the input is simulated by the output's. -/
 theorem readField_sim {x : Core.Expression.Ident} {obj obj' : Expr} (ho : ExprRel obj obj')
-    {fr : FieldRef} {md : MD} {v r w : SemValue} {d : FieldDecl} {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v) (h1r : RefOf s.env.factory v r)
-    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {fr : FieldRef} {md : MD} {v w : SemValue} {d : FieldDecl} {σ₁ : Store}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v)
+    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h3 : Γ.findField? fr = some d)
-    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", r)]
+    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", v)]
       (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst fr (fieldMonoTy Γ d))) =
         some w)
     (h5 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (h6 : UpdateState Core.Expression s.env.store x w σ₁) :
     ∃ s₁' evs', EvalIRCmd Γ' s' (.readField x obj' fr md) s₁' evs' ∧
       StRel { s with env := { s.env with store := σ₁ } } s₁' ∧
-      EvRel (readEvents Γ s.env.factory s.heap r fr d md) evs' := by
+      EvRel (readEvents Γ s.env.factory s.env.store s.heap obj fr d md) evs' := by
   obtain ⟨v', hv', hv⟩ := hc.ceval_some hs ho h1
-  obtain ⟨r', hrr, hr'⟩ := (refOf_rel hs.fac hv).1 r h1r
   obtain ⟨d', hd', hty, hnd, hnm⟩ := hc.findField h3
-  have ha := (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hrr)
+  have ha := (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hv)
     (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1
     (by simpa [renSig_allocatedT, renSig_apiVar] using h2)
-  have hrel := apiEval_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hrr)
+  have hrel := apiEval_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hv)
     (hasCon_readT hnd fr)
   simp only [renSig_readT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty, h4] at hrel
   rcases option_rel_cases hrel with ⟨h7, -⟩ | ⟨w₁, w', h7, h8, hw⟩
   · cases h7
   cases h7
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hw h6
-  exact ⟨_, _, .readField hv' hr' ha hd' h8 ((valueOfStoredTy_ren hs.fac hs.store hw).1 h5) hu,
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩, readEvents_ren hc hs.fac hs.heap hrr hty hnd hnm md⟩
+  exact ⟨_, _, .readField hv' ha hd' h8 ((valueOfStoredTy_ren hs.fac hs.store hw).1 h5) hu,
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩,
+    readEvents_ren hc hs.fac hs.store hs.heap ho hty hnd hnm md⟩
 
 /-- A field write of the input is simulated by the output's. -/
 theorem writeField_sim {obj obj' rhs rhs' : Expr} (ho : ExprRel obj obj') (hr : ExprRel rhs rhs')
-    {fr : FieldRef} {md : MD} {v r w h' : SemValue} {d : FieldDecl}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v) (h1r : RefOf s.env.factory v r)
-    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {fr : FieldRef} {md : MD} {v w h' : SemValue} {d : FieldDecl}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v)
+    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h3 : Sem.ceval Γ s.env.factory s.env.store rhs = some w)
     (h4 : SafeRef s.env.factory s.heap w) (h5 : Γ.findField? fr = some d)
     (h6 : IsOfTy s.env.factory w (fieldMonoTy Γ d))
-    (h7 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$w", w)]
+    (h7 : apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
       (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst fr (fieldMonoTy Γ d))
-        (apiVar "$w")) = some h') :
+        (apiVar "$w")) = some h')
+    (h8 : CheckedConstraint Γ s.env.factory (fieldDeclTy d) w) :
     ∃ s₁', EvalIRCmd Γ' s' (.writeField obj' fr rhs' md) s₁' [] ∧
       StRel { s with heap := h' } s₁' := by
   obtain ⟨v', hv', hv⟩ := hc.ceval_some hs ho h1
-  obtain ⟨r', hrr, hr'⟩ := (refOf_rel hs.fac hv).1 r h1r
   obtain ⟨w', hw', hw⟩ := hc.ceval_some hs hr h3
   obtain ⟨d', hd', hty, hnd, hnm⟩ := hc.findField h5
-  have ha := (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hrr)
+  obtain ⟨hdt, hdn⟩ := hc.findField_declTy h5 hd'
+  have ha := (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hv)
     (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1
     (by simpa [renSig_allocatedT, renSig_apiVar] using h2)
   have hwc : (writeT (fieldMonoTy Γ' d') (apiVar "$h") (apiVar "$o")
       (fieldConst fr (fieldMonoTy Γ' d')) (apiVar "$w")).hasCon dynamicTy = false := by
     simp [LExpr.hasCon, writeT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
-      refTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
+      compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
     simpa [dynamicTy] using hnd
-  have hrel := apiEval_ren box_reserved hs.fac (.three "$h" "$o" "$w" hs.heap hrr hw) hwc
+  have hrel := apiEval_ren box_reserved hs.fac (.three "$h" "$o" "$w" hs.heap hv hw) hwc
   simp only [renSig_writeT, renSig_apiVar, renSig_fieldConst _ hnm, ← hty, h7] at hrel
   rcases option_rel_cases hrel with ⟨h8, -⟩ | ⟨h₁, h'', h8, h9, hh⟩
   · cases h8
   cases h8
-  exact ⟨_, .writeField hv' hr' ha hw' ((safeRef_ren hs.fac hs.heap hw).1 h4) hd'
-    ((isOfTy_ren hs.fac hw hnd).1 (hty ▸ h6)) h9, ⟨hs.fac, hs.store, hh, hs.tags, hs.exn⟩⟩
+  exact ⟨_, .writeField hv' ha hw' ((safeRef_ren hs.fac hs.heap hw).1 h4) hd'
+    ((isOfTy_ren hs.fac hw hnd).1 (hty ▸ h6)) h9
+    (hc.checkedConstraint_ren hs.fac hdn hw (hdt ▸ h8)),
+    ⟨hs.fac, hs.store, hh, hs.tags, hs.exn⟩⟩
 
 /-- A throw of the input is simulated by the output's. -/
 theorem throw_sim {e e' : Expr} (he : ExprRel e e') {md : MD} {v : SemValue}
@@ -2617,11 +2706,11 @@ private theorem elemTy_rel {ety ety' : LTy} (hty : sigLTy boxTy dynamicTy ety' =
 /-- An allocation of an array of the input is simulated by the output's. -/
 theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
     (hty : sigLTy boxTy dynamicTy ety' = ety) (htd : ltyHasCon dynamicTy ety' = false)
-    {len len' : Expr} (hl : ExprRel len len') {md : MD} {t : LMonoTy} {n v r h' : SemValue}
+    {len len' : Expr} (hl : ExprRel len len') {md : MD} {t : LMonoTy} {n v h' : SemValue}
     {σ₁ : Store} (h1 : LTy.toMonoType? ety = some t) (h2 : arrayTy t ∈ arrayTys Γ)
     (h3 : ElemInhabited Γ s.env.factory t)
     (h4 : Sem.ceval Γ s.env.factory s.env.store len = some n) (h5 : IsOfTy s.env.factory n .int)
-    (h6 : NewArr Γ s.env.factory s.heap t n v r h')
+    (h6 : NewArr Γ s.env.factory s.heap t n v h')
     (h7 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (h8 : UpdateState Core.Expression s.env.store x v σ₁) :
     ∃ s₁' evs', EvalIRCmd Γ' s' (.newArray x ety' len' md) s₁' evs' ∧
@@ -2629,7 +2718,7 @@ theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
       EvRel (negLenEvents Γ s.env.factory n md) evs' := by
   obtain ⟨t', rfl, rfl, ht⟩ := elemTy_rel hty htd h1
   obtain ⟨n', hn', hn⟩ := hc.ceval_some hs hl h4
-  obtain ⟨v₀, r₀, h₀', ha', hv, hh⟩ := hc.newArr_ren hs ht hn h6
+  obtain ⟨v₀, h₀', ha', hv, hh⟩ := hc.newArr_ren hs ht hn h6
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hv h8
   exact ⟨_, _, .newArray rfl ((hc.arrayTy_mem ht).1 h2) (hc.elemInhabited_ren hs.fac ht h3) hn'
     ((isOfTy_ren hs.fac hn (t := .int) (by decide)).1 (by rwa [renCon_intTy])) ha'
@@ -2637,66 +2726,63 @@ theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
     hc.negLenEvents_ren hs.fac hn md⟩
 
 omit hc in
-/-- An allocated array of the input is one of the output, of a related reference. -/
-private theorem allocRef_sim {v v' r : SemValue}
-    (hv : ValRen boxTy dynamicTy s.env.factory.model.tcInterp v v') (h1r : RefOf s.env.factory v r)
-    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+/-- An allocated object of the input is one of the output, for a related object. -/
+private theorem alloc_sim {v v' : SemValue}
+    (hv : ValRen boxTy dynamicTy s.env.factory.model.tcInterp v v')
+    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o"))) :
-    ∃ r', ValRen boxTy dynamicTy s.env.factory.model.tcInterp r r' ∧ RefOf s'.env.factory v' r' ∧
-      apiHolds s'.env.factory [("$h", s'.heap), ("$o", r')]
-        (allocatedT (apiVar "$h") (apiVar "$o")) := by
-  obtain ⟨r', hrr, hr'⟩ := (refOf_rel hs.fac hv).1 r h1r
-  exact ⟨r', hrr, hr', (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hrr)
+    apiHolds s'.env.factory [("$h", s'.heap), ("$o", v')]
+      (allocatedT (apiVar "$h") (apiVar "$o")) :=
+  (apiHolds_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hv)
     (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).1
-    (by simpa [renSig_allocatedT, renSig_apiVar] using h2)⟩
+    (by simpa [renSig_allocatedT, renSig_apiVar] using h2)
 
 /-- A read of an element of the input is simulated by the output's. -/
 theorem readElem_sim {x : Core.Expression.Ident} {arr arr' idx idx' : Expr} (ha : ExprRel arr arr')
     (hi : ExprRel idx idx') {ety ety' : LTy} (hty : sigLTy boxTy dynamicTy ety' = ety)
-    (htd : ltyHasCon dynamicTy ety' = false) {md : MD} {a r i w : SemValue} {t : LMonoTy}
+    (htd : ltyHasCon dynamicTy ety' = false) {md : MD} {a i w : SemValue} {t : LMonoTy}
     {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h4 : Sem.ceval Γ s.env.factory s.env.store idx = some i) (h5 : IsOfTy s.env.factory i .int)
     (h6 : LTy.toMonoType? ety = some t) (h7 : arrayTy t ∈ arrayTys Γ)
-    (h8 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i)]
+    (h8 : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i)]
       (elemReadT (Sem.eraseMono Γ t)) = some w)
     (h9 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (h10 : UpdateState Core.Expression s.env.store x w σ₁) :
     ∃ s₁' evs', EvalIRCmd Γ' s' (.readElem x arr' idx' ety' md) s₁' evs' ∧
       StRel { s with env := { s.env with store := σ₁ } } s₁' ∧
-      EvRel (boundsEvents Γ s.env.factory s.heap r i md) evs' := by
+      EvRel (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md) evs' := by
   obtain ⟨t', rfl, rfl, ht⟩ := elemTy_rel hty htd h6
   obtain ⟨a', ha', hav⟩ := hc.ceval_some hs ha h1
-  obtain ⟨r', hrr, hr', hal⟩ := allocRef_sim hs hav h2 h3
+  have hal := alloc_sim hs hav h3
   obtain ⟨i', hi', hiv⟩ := hc.ceval_some hs hi h4
-  have hrel := apiEval_ren box_reserved hs.fac (.three "$h" "$o" "$i" hs.heap hrr hiv)
+  have hrel := apiEval_ren box_reserved hs.fac (.three "$h" "$o" "$i" hs.heap hav hiv)
     (hasCon_elemReadT (hasCon_eraseMono (by decide) hc.constrainedDyn ht))
   rw [renSig_elemReadT, ← hc.eraseMono ht, h8] at hrel
   rcases option_rel_cases hrel with ⟨h11, -⟩ | ⟨w₁, w', h11, h12, hw⟩
   · cases h11
   cases h11
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hw h10
-  exact ⟨_, _, .readElem ha' hr' hal hi'
+  exact ⟨_, _, .readElem ha' hal hi'
     ((isOfTy_ren hs.fac hiv (t := .int) (by decide)).1 (by rwa [renCon_intTy])) rfl
     ((hc.arrayTy_mem ht).1 h7) h12 ((valueOfStoredTy_ren hs.fac hs.store hw).1 h9) hu,
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩, hc.boundsEvents_ren hs.fac hs.heap hrr hiv md⟩
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩,
+    hc.boundsEvents_ren hs.fac hs.store hs.heap ha hi md⟩
 
 omit hs in
-/-- The checks of the constraint of related element types on a value are related. -/
-theorem elemCheck_rel {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) (md : MD) :
-    List.Rel₂ BaseRel (checkOf Γ true (Cortex.mangle (t'.renCon boxTy dynamicTy)) (mkFvar elemValVar) md)
-      (checkOf Γ' true (Cortex.mangle t') (mkFvar elemValVar) md) := by
-  have e1 := checkOf_sig boxOp hc.names hc.sigStable opsKept_boxOp true (Cortex.mangle t')
-    (mkFvar elemValVar) md
+/-- The checks of the constraint of related element types on related values are related. -/
+theorem elemCheck_rel {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) {rhs rhs' : Expr}
+    (hr : ExprRel rhs rhs') (md : MD) :
+    List.Rel₂ BaseRel (checkOf Γ true (Cortex.mangle (t'.renCon boxTy dynamicTy)) rhs md)
+      (checkOf Γ' true (Cortex.mangle t') rhs' md) := by
+  have e1 := checkOf_sig boxOp hc.names hc.sigStable opsKept_boxOp true (Cortex.mangle t') rhs' md
   have e2 := checkOf_sig id hc.namesId (sigStable_refl boxTy Γ) ⟨rfl, rfl, rfl, rfl⟩ true
-    (Cortex.mangle t')
-    (mkFvar elemValVar) md
-  rw [sigExpr_mkFvar] at e1 e2
-  rw [hc.readBack, e2] at e1
+    (Cortex.mangle t') rhs md
+  rw [hr.1, hc.readBack, e2] at e1
   have hrel := rel₂_of_map_eq e1.symm fun k hk => cmdDynFree_of
-    (checkOf_dynFree hc.constraintsDyn true _ (by simp [mkFvar, LExpr.hasCon]) md k hk)
+    (checkOf_dynFree hc.constraintsDyn hc.constrainedDyn true _ hr.2 md k hk)
   by_cases hm : Cortex.mangle (t'.renCon boxTy dynamicTy) = Cortex.mangle t'
   · rw [hm]; exact hrel
   · have hst := hc.mangle t' ht hm
@@ -2713,66 +2799,66 @@ theorem elemCheck_rel {t' : LMonoTy} (ht : t'.hasCon dynamicTy = false) (md : MD
 theorem writeElem_sim {arr arr' idx idx' rhs rhs' : Expr} (ha : ExprRel arr arr')
     (hi : ExprRel idx idx') (hr : ExprRel rhs rhs') {ety ety' : LTy}
     (hty : sigLTy boxTy dynamicTy ety' = ety) (htd : ltyHasCon dynamicTy ety' = false) {md : MD}
-    {a r i w h' : SemValue} {t : LMonoTy}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {a i w h' : SemValue} {t : LMonoTy}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h4 : Sem.ceval Γ s.env.factory s.env.store idx = some i) (h5 : IsOfTy s.env.factory i .int)
     (h6 : Sem.ceval Γ s.env.factory s.env.store rhs = some w) (h7 : SafeRef s.env.factory s.heap w)
     (h8 : LTy.toMonoType? ety = some t) (h9 : arrayTy t ∈ arrayTys Γ)
     (h10 : IsOfTy s.env.factory w (Sem.eraseMono Γ t))
-    (h11 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i), ("$w", w)]
+    (h11 : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i), ("$w", w)]
       (elemWriteT (Sem.eraseMono Γ t)) = some h') :
     ∃ s₁' evs', EvalIRCmd Γ' s' (.writeElem arr' idx' rhs' ety' md) s₁' evs' ∧
       StRel { s with heap := h' } s₁' ∧
-      EvRel (boundsEvents Γ s.env.factory s.heap r i md ++
-        checkEvents Γ (checkOf Γ true (Cortex.mangle t) (mkFvar elemValVar) md) s.env.factory
-          (heapStore (bindStore [(elemValVar, w)]) s.heap)) evs' := by
+      EvRel (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md ++
+        checkEvents Γ (checkOf Γ true (Cortex.mangle t) rhs md) s.env.factory
+          (heapStore s.env.store s.heap)) evs' := by
   obtain ⟨t', rfl, rfl, ht⟩ := elemTy_rel hty htd h8
   obtain ⟨a', ha', hav⟩ := hc.ceval_some hs ha h1
-  obtain ⟨r', hrr, hr', hal⟩ := allocRef_sim hs hav h2 h3
+  have hal := alloc_sim hs hav h3
   obtain ⟨i', hi', hiv⟩ := hc.ceval_some hs hi h4
   obtain ⟨w', hw', hwv⟩ := hc.ceval_some hs hr h6
   have hed := hasCon_eraseMono (by decide) hc.constrainedDyn ht
   have hrel := apiEval_ren box_reserved hs.fac
-    (bs := [("$h", s.heap), ("$o", r), ("$i", i), ("$w", w)])
-    (bs' := [("$h", s'.heap), ("$o", r'), ("$i", i'), ("$w", w')])
-    (.cons ⟨rfl, hs.heap⟩ (.cons ⟨rfl, hrr⟩ (.cons ⟨rfl, hiv⟩ (.cons ⟨rfl, hwv⟩ .nil))))
+    (bs := [("$h", s.heap), ("$o", a), ("$i", i), ("$w", w)])
+    (bs' := [("$h", s'.heap), ("$o", a'), ("$i", i'), ("$w", w')])
+    (.cons ⟨rfl, hs.heap⟩ (.cons ⟨rfl, hav⟩ (.cons ⟨rfl, hiv⟩ (.cons ⟨rfl, hwv⟩ .nil))))
     (hasCon_elemWriteT hed)
   rw [renSig_elemWriteT, ← hc.eraseMono ht, h11] at hrel
   rcases option_rel_cases hrel with ⟨h12, -⟩ | ⟨h₁, h'', h12, h13, hh⟩
   · cases h12
   cases h12
   rw [hc.eraseMono ht] at h10
-  exact ⟨_, _, .writeElem ha' hr' hal hi'
+  exact ⟨_, _, .writeElem ha' hal hi'
     ((isOfTy_ren hs.fac hiv (t := .int) (by decide)).1 (by rwa [renCon_intTy])) hw'
     ((safeRef_ren hs.fac hs.heap hwv).1 h7) rfl ((hc.arrayTy_mem ht).1 h9)
     ((isOfTy_ren hs.fac hwv hed).1 h10) h13, ⟨hs.fac, hs.store, hh, hs.tags, hs.exn⟩,
-    EvRel.append (hc.boundsEvents_ren hs.fac hs.heap hrr hiv md)
-      (hc.checkEvents_ren (hc.elemCheck_rel ht md) hs.fac
-        (storeRen_heapStore (BindsRen.store (.one elemValVar hwv)) hs.heap))⟩
+    EvRel.append (hc.boundsEvents_ren hs.fac hs.store hs.heap ha hi md)
+      (hc.checkEvents_ren (hc.elemCheck_rel ht hr md) hs.fac
+        (storeRen_heapStore hs.store hs.heap))⟩
 
 /-- A read of the length of an array of the input is simulated by the output's. -/
 theorem arrayLength_sim {x : Core.Expression.Ident} {arr arr' : Expr} (ha : ExprRel arr arr')
-    {md : MD} {a r n : SemValue} {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {md : MD} {a n : SemValue} {σ₁ : Store}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", r)] lengthReadT = some n)
+    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", a)] lengthReadT = some n)
     (h5 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
     (h6 : UpdateState Core.Expression s.env.store x n σ₁) :
     ∃ s₁', EvalIRCmd Γ' s' (.arrayLength x arr' md) s₁' [] ∧
       StRel { s with env := { s.env with store := σ₁ } } s₁' := by
   obtain ⟨a', ha', hav⟩ := hc.ceval_some hs ha h1
-  obtain ⟨r', hrr, hr', hal⟩ := allocRef_sim hs hav h2 h3
-  have hrel := apiEval_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hrr) (e := lengthReadT)
+  have hal := alloc_sim hs hav h3
+  have hrel := apiEval_ren box_reserved hs.fac (.two "$h" "$o" hs.heap hav) (e := lengthReadT)
     (by decide)
   rw [renSig_lengthReadT, h4] at hrel
   rcases option_rel_cases hrel with ⟨h7, -⟩ | ⟨n₁, n', h7, h8, hn⟩
   · cases h7
   cases h7
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hn h6
-  exact ⟨_, .arrayLength ha' hr' hal h8 ((valueOfStoredTy_ren hs.fac hs.store hn).1 h5) hu,
+  exact ⟨_, .arrayLength ha' hal h8 ((valueOfStoredTy_ren hs.fac hs.store hn).1 h5) hu,
     ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩⟩
 
 omit hc hs in
@@ -3185,7 +3271,7 @@ theorem entryChecks_rel {p p' : Procedure} (hp : ProcRen p p') :
   refine rel₂_of_map_eq e1.symm fun k hk => cmdDynFree_of ?_
   simp only [entryChecks, List.mem_flatMap] at hk
   obtain ⟨xt, -, hk⟩ := hk
-  exact checkVar_dynFree hc.constraintsDyn _ _ _ _ k hk
+  exact checkVar_dynFree hc.constraintsDyn hc.constrainedDyn _ _ _ _ k hk
 
 /-- The exit checks of related procedures are related. -/
 theorem exitChecks_rel {p p' : Procedure} (hp : ProcRen p p') :
@@ -3197,7 +3283,7 @@ theorem exitChecks_rel {p p' : Procedure} (hp : ProcRen p p') :
   refine rel₂_of_map_eq e1.symm fun k hk => cmdDynFree_of ?_
   simp only [exitChecks, List.mem_flatMap, List.mem_map] at hk
   obtain ⟨xt, -, k₀, hk₀, rfl⟩ := hk
-  have h₀ := checkVar_dynFree hc.constraintsDyn _ _ _ _ k₀ hk₀
+  have h₀ := checkVar_dynFree hc.constraintsDyn hc.constrainedDyn _ _ _ _ k₀ hk₀
   split
   · exact guardCheck_dynFree _ h₀
   · exact h₀
@@ -3570,11 +3656,12 @@ private theorem inits_rel : ∀ {l l' : List (FieldRef × Expr)},
 
 /-- An allocation is simulated. -/
 theorem cmdGoal_new {s : CState} {x : Core.Expression.Ident} {ty : TypeName}
-    {inits : List (FieldRef × Expr)} {md : MD} {cd : CompositeDecl} {v r h₁ h' : SemValue}
-    {σ₁ : Store} (h1 : Γ.findComposite? ty = some cd) (h2 : NewObj s.env.factory s.heap ty v r h₁)
-    (h3 : NewWrites Γ s.env.factory s.env.store s.heap r inits (listedFields Γ ty inits) h₁ h')
+    {inits : List (FieldRef × Expr)} {md : MD} {cd : CompositeDecl} {v h₁ h' : SemValue}
+    {σ₁ : Store} (h1 : Γ.findComposite? ty = some cd) (h2 : NewObj s.env.factory s.heap ty v h₁)
+    (h3 : NewWrites Γ s.env.factory s.env.store s.heap v inits (listedFields Γ ty inits) h₁ h')
     (h4 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
-    (h5 : UpdateState Core.Expression s.env.store x v σ₁) :
+    (h5 : UpdateState Core.Expression s.env.store x v σ₁)
+    (h6 : ObjConstrained Γ s.env.factory h' v) :
     CmdGoal Γ' s (.new x ty inits md)
       { s with env := { s.env with store := σ₁ }, heap := h' } [] := by
   intro s' c' hs hk
@@ -3584,24 +3671,24 @@ theorem cmdGoal_new {s : CState} {x : Core.Expression.Ident} {ty : TypeName}
     simp only [sigIRCmd, mapCmd, IRCmd.new.injEq] at he
     obtain ⟨rfl, rfl, hi, rfl⟩ := he
     obtain ⟨s₁', h, hs₁⟩ := hc.new_sim hs
-      (inits_rel hi fun e he => hd e (by simpa [LowerGlobals.cmdExprs] using he)) h1 h2 h3 h4 h5
+      (inits_rel hi fun e he => hd e (by simpa [LowerGlobals.cmdExprs] using he)) h1 h2 h3 h4 h5 h6
     exact ⟨s₁', [], h, hs₁, .nil⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
 /-- A field read is simulated. -/
 theorem cmdGoal_readField {s : CState} {x : Core.Expression.Ident} {obj : Expr} {fr : FieldRef}
-    {md : MD} {v r w : SemValue} {d : FieldDecl} {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v) (h1r : RefOf s.env.factory v r)
-    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {md : MD} {v w : SemValue} {d : FieldDecl} {σ₁ : Store}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v)
+    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h3 : Γ.findField? fr = some d)
-    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", r)]
+    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", v)]
       (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst fr (fieldMonoTy Γ d))) =
         some w)
     (h5 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (h6 : UpdateState Core.Expression s.env.store x w σ₁) :
     CmdGoal Γ' s (.readField x obj fr md) { s with env := { s.env with store := σ₁ } }
-      (readEvents Γ s.env.factory s.heap r fr d md) := by
+      (readEvents Γ s.env.factory s.env.store s.heap obj fr d md) := by
   intro s' c' hs hk
   cases c' with
   | readField x' o' r' md' =>
@@ -3609,22 +3696,23 @@ theorem cmdGoal_readField {s : CState} {x : Core.Expression.Ident} {obj : Expr} 
     simp only [sigIRCmd, mapCmd, IRCmd.readField.injEq] at he
     obtain ⟨rfl, ho, rfl, rfl⟩ := he
     obtain ⟨s₁', evs', h, hs₁, hev⟩ := hc.readField_sim hs
-      (exprRel_of ho (hd o' (by simp [LowerGlobals.cmdExprs]))) h1 h1r h2 h3 h4 h5 h6
+      (exprRel_of ho (hd o' (by simp [LowerGlobals.cmdExprs]))) h1 h2 h3 h4 h5 h6
     exact ⟨s₁', evs', h, hs₁, hev⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
 /-- A field write is simulated. -/
 theorem cmdGoal_writeField {s : CState} {obj rhs : Expr} {fr : FieldRef} {md : MD}
-    {v r w h' : SemValue} {d : FieldDecl}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v) (h1r : RefOf s.env.factory v r)
-    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {v w h' : SemValue} {d : FieldDecl}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store obj = some v)
+    (h2 : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h3 : Sem.ceval Γ s.env.factory s.env.store rhs = some w)
     (h4 : SafeRef s.env.factory s.heap w) (h5 : Γ.findField? fr = some d)
     (h6 : IsOfTy s.env.factory w (fieldMonoTy Γ d))
-    (h7 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$w", w)]
+    (h7 : apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
       (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst fr (fieldMonoTy Γ d))
-        (apiVar "$w")) = some h') :
+        (apiVar "$w")) = some h')
+    (h8 : CheckedConstraint Γ s.env.factory (fieldDeclTy d) w) :
     CmdGoal Γ' s (.writeField obj fr rhs md) { s with heap := h' } [] := by
   intro s' c' hs hk
   cases c' with
@@ -3634,7 +3722,7 @@ theorem cmdGoal_writeField {s : CState} {obj rhs : Expr} {fr : FieldRef} {md : M
     obtain ⟨ho, rfl, hr, rfl⟩ := he
     obtain ⟨s₁', h, hs₁⟩ := hc.writeField_sim hs
       (exprRel_of ho (hd o' (by simp [LowerGlobals.cmdExprs])))
-      (exprRel_of hr (hd e' (by simp [LowerGlobals.cmdExprs]))) h1 h1r h2 h3 h4 h5 h6 h7
+      (exprRel_of hr (hd e' (by simp [LowerGlobals.cmdExprs]))) h1 h2 h3 h4 h5 h6 h7 h8
     exact ⟨s₁', [], h, hs₁, .nil⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
@@ -3663,11 +3751,11 @@ theorem cmdGoal_instanceOf {s : CState} {x : Core.Expression.Ident} {obj : Expr}
 
 /-- An array allocation is simulated. -/
 theorem cmdGoal_newArray {s : CState} {x : Core.Expression.Ident} {ety : LTy} {len : Expr}
-    {md : MD} {t : LMonoTy} {n v r h' : SemValue} {σ₁ : Store}
+    {md : MD} {t : LMonoTy} {n v h' : SemValue} {σ₁ : Store}
     (h1 : LTy.toMonoType? ety = some t) (h2 : arrayTy t ∈ arrayTys Γ)
     (h3 : ElemInhabited Γ s.env.factory t)
     (h4 : Sem.ceval Γ s.env.factory s.env.store len = some n) (h5 : IsOfTy s.env.factory n .int)
-    (h6 : NewArr Γ s.env.factory s.heap t n v r h')
+    (h6 : NewArr Γ s.env.factory s.heap t n v h')
     (h7 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (h8 : UpdateState Core.Expression s.env.store x v σ₁) :
     CmdGoal Γ' s (.newArray x ety len md) { s with env := { s.env with store := σ₁ }, heap := h' }
@@ -3685,18 +3773,18 @@ theorem cmdGoal_newArray {s : CState} {x : Core.Expression.Ident} {ety : LTy} {l
 
 /-- An element read is simulated. -/
 theorem cmdGoal_readElem {s : CState} {x : Core.Expression.Ident} {arr idx : Expr} {ety : LTy}
-    {md : MD} {a r i w : SemValue} {t : LMonoTy} {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {md : MD} {a i w : SemValue} {t : LMonoTy} {σ₁ : Store}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h4 : Sem.ceval Γ s.env.factory s.env.store idx = some i) (h5 : IsOfTy s.env.factory i .int)
     (h6 : LTy.toMonoType? ety = some t) (h7 : arrayTy t ∈ arrayTys Γ)
-    (h8 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i)]
+    (h8 : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i)]
       (elemReadT (Sem.eraseMono Γ t)) = some w)
     (h9 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (h10 : UpdateState Core.Expression s.env.store x w σ₁) :
     CmdGoal Γ' s (.readElem x arr idx ety md) { s with env := { s.env with store := σ₁ } }
-      (boundsEvents Γ s.env.factory s.heap r i md) := by
+      (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md) := by
   intro s' c' hs hk
   cases c' with
   | readElem x' a' i' ty' md' =>
@@ -3706,26 +3794,26 @@ theorem cmdGoal_readElem {s : CState} {x : Core.Expression.Ident} {arr idx : Exp
     obtain ⟨s₁', evs', h, hs₁, hev⟩ := hc.readElem_sim hs
       (exprRel_of ha (hd a' (by simp [LowerGlobals.cmdExprs])))
       (exprRel_of hi (hd i' (by simp [LowerGlobals.cmdExprs]))) hty (ht ty' (by simp [cmdTys]))
-      h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
+      h1 h3 h4 h5 h6 h7 h8 h9 h10
     exact ⟨s₁', evs', h, hs₁, hev⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
 /-- An element write is simulated. -/
 theorem cmdGoal_writeElem {s : CState} {arr idx rhs : Expr} {ety : LTy} {md : MD}
-    {a r i w h' : SemValue} {t : LMonoTy}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {a i w h' : SemValue} {t : LMonoTy}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (h4 : Sem.ceval Γ s.env.factory s.env.store idx = some i) (h5 : IsOfTy s.env.factory i .int)
     (h6 : Sem.ceval Γ s.env.factory s.env.store rhs = some w) (h7 : SafeRef s.env.factory s.heap w)
     (h8 : LTy.toMonoType? ety = some t) (h9 : arrayTy t ∈ arrayTys Γ)
     (h10 : IsOfTy s.env.factory w (Sem.eraseMono Γ t))
-    (h11 : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i), ("$w", w)]
+    (h11 : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i), ("$w", w)]
       (elemWriteT (Sem.eraseMono Γ t)) = some h') :
     CmdGoal Γ' s (.writeElem arr idx rhs ety md) { s with heap := h' }
-      (boundsEvents Γ s.env.factory s.heap r i md ++
-        checkEvents Γ (checkOf Γ true (Cortex.mangle t) (mkFvar elemValVar) md) s.env.factory
-          (heapStore (bindStore [(elemValVar, w)]) s.heap)) := by
+      (boundsEvents Γ s.env.factory s.env.store s.heap arr idx md ++
+        checkEvents Γ (checkOf Γ true (Cortex.mangle t) rhs md) s.env.factory
+          (heapStore s.env.store s.heap)) := by
   intro s' c' hs hk
   cases c' with
   | writeElem a' i' e' ty' md' =>
@@ -3736,17 +3824,17 @@ theorem cmdGoal_writeElem {s : CState} {arr idx rhs : Expr} {ety : LTy} {md : MD
       (exprRel_of ha (hd a' (by simp [LowerGlobals.cmdExprs])))
       (exprRel_of hi (hd i' (by simp [LowerGlobals.cmdExprs])))
       (exprRel_of hr (hd e' (by simp [LowerGlobals.cmdExprs]))) hty (ht ty' (by simp [cmdTys]))
-      h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+      h1 h3 h4 h5 h6 h7 h8 h9 h10 h11
     exact ⟨s₁', evs', h, hs₁, hev⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
 /-- A read of an array's length is simulated. -/
 theorem cmdGoal_arrayLength {s : CState} {x : Core.Expression.Ident} {arr : Expr} {md : MD}
-    {a r n : SemValue} {σ₁ : Store}
-    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a) (h2 : RefOf s.env.factory a r)
-    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+    {a n : SemValue} {σ₁ : Store}
+    (h1 : Sem.ceval Γ s.env.factory s.env.store arr = some a)
+    (h3 : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", r)] lengthReadT = some n)
+    (h4 : apiEval s.env.factory [("$h", s.heap), ("$o", a)] lengthReadT = some n)
     (h5 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
     (h6 : UpdateState Core.Expression s.env.store x n σ₁) :
     CmdGoal Γ' s (.arrayLength x arr md) { s with env := { s.env with store := σ₁ } } [] := by
@@ -3757,7 +3845,7 @@ theorem cmdGoal_arrayLength {s : CState} {x : Core.Expression.Ident} {arr : Expr
     simp only [sigIRCmd, mapCmd, IRCmd.arrayLength.injEq] at he
     obtain ⟨rfl, ha, rfl⟩ := he
     obtain ⟨s₁', h, hs₁⟩ := hc.arrayLength_sim hs
-      (exprRel_of ha (hd a' (by simp [LowerGlobals.cmdExprs]))) h1 h2 h3 h4 h5 h6
+      (exprRel_of ha (hd a' (by simp [LowerGlobals.cmdExprs]))) h1 h3 h4 h5 h6
     exact ⟨s₁', [], h, hs₁, .nil⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
@@ -3824,7 +3912,7 @@ theorem callPreChecks_rel (q : ProcName) {args args' : List Expr}
       · exact h.2
       · exact ih e he
   exact rel₂_of_map_eq e1.symm fun k hk =>
-    cmdDynFree_of (callPreChecks_dynFree hc.constraintsDyn q hd md k hk)
+    cmdDynFree_of (callPreChecks_dynFree hc.constraintsDyn hc.constrainedDyn q hd md k hk)
 
 omit hc in
 /-- The arguments of related calls are related. -/
@@ -3957,11 +4045,8 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
     {σG σ' : Store} {h' : SemValue} (h1 : Γ.findProcedure? n = some p)
     (h2 : p.isAbstract = true) (h3 : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
     (h4 : StoreSafe s.env.factory s.heap σ₀) (h5 : Havoc Γ s.env.factory p σ₀ σ₁)
-    (h6 : IsOfTy s.env.factory h' heapTy) (h7 : WellTagged Γ s.env.factory h')
-    (h8 : ∀ o, IsOfTy s.env.factory o refTy →
-      apiHolds s.env.factory [("$h", s.heap), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-      apiHolds s.env.factory [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")))
-    (h9 : StoreSafe s.env.factory h' σ₁) (h10 : HeapClosed Γ s.env.factory h') (h11 : lhs.Nodup)
+    (h6 : IsOfTy s.env.factory h' heapTy) (h7 : CortexGrows Γ s.env.factory s.heap h')
+    (h9 : StoreSafe s.env.factory h' σ₁) (h11 : lhs.Nodup)
     (h12 : ReadValues s.env.factory σ₁ (p.outputs.map Prod.fst) outs)
     (h13 : GlobalsBack Γ s.env.factory p s.env.store σ₁ σG)
     (h14 : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
@@ -3971,6 +4056,7 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++
         assumeEnsuresEvents Γ p s.env.factory σ₀ σ₁) := by
   intro s' args' hs ha
+  obtain ⟨h8, h7, h10, h16⟩ := h7
   have hab := box_reserved
   obtain ⟨p', hfp', hp⟩ := hc.findProc h1
   obtain ⟨σ₀', hcf', hσ₀⟩ := hc.callFrame_ren hp hs.fac hs.store ha h3
@@ -3980,14 +4066,14 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
   obtain ⟨outs', h12', hout⟩ := readValues_ren hs.fac hσ₁ h12
   obtain ⟨σG', h13', hσG⟩ := hc.globalsBack_ren hp hs.fac hs.store hσ₁ h13
   obtain ⟨σ'', h15', hσ''⟩ := updateStates_ren hσG hout h15
-  have h8' : ∀ o', IsOfTy s'.env.factory o' refTy →
+  have h8' : ∀ o', IsOfTy s'.env.factory o' compositeTy →
       apiHolds s'.env.factory [("$h", s'.heap), ("$o", o')]
         (allocatedT (apiVar "$h") (apiVar "$o")) →
       apiHolds s'.env.factory [("$h", h''), ("$o", o')]
         (allocatedT (apiVar "$h") (apiVar "$o")) := by
     intro o' ho' ha'
-    obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hs.fac (t := refTy) (by decide) ho'
-    rw [renCon_refTy] at ho₀
+    obtain ⟨o, ho, ho₀⟩ := isOfTy_exists_left hs.fac (t := compositeTy) (by decide) ho'
+    rw [renCon_compositeTy] at ho₀
     have ha₀ := (apiHolds_ren hab hs.fac (.two "$h" "$o" hs.heap ho)
       (e := allocatedT (apiVar "$h") (apiVar "$o")) (by decide)).2 ha'
     simp only [renSig_allocatedT, renSig_apiVar] at ha₀
@@ -3997,10 +4083,10 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
       (by simpa [renSig_allocatedT, renSig_apiVar] using hb)
   refine ⟨_, _, .abstract hfp' (hp.isAbstract.trans h2) hcf'
     (storeSafe_ren hs.fac hσ₀ hs.heap h4) h5' h6'
-    (wellTagged_ren hs.fac hc.compNames (fun c h => (hc.boxNames c h).1) hh h7) h8'
-    (storeSafe_ren hs.fac hσ₁ hh h9)
-    (heapClosed_ren hs.fac (fun r d' hr => hc.findField' hr) hc.elemTys_rel hh
-      h10) h11
+    ⟨h8', wellTagged_ren hs.fac hc.compNames (fun c h => (hc.boxNames c h).1) hh h7,
+      heapClosed_ren hs.fac (fun r d' hr => hc.findField' hr) hc.elemTys_rel hh h10,
+      hc.heapConstrained_ren hs.fac hh h16⟩
+    (storeSafe_ren hs.fac hσ₁ hh h9) h11
     (hp.outputNames ▸ h12') h13' (storedTys_ren hs.fac hσG hout h14) h15',
     ⟨hs.fac, hσ'', hh, hs.tags, hs.exn⟩, ?_⟩
   exact EvRel.append (EvRel.append (hc.requiresEvents_ren hp md hs.fac hσ₀)
@@ -4307,7 +4393,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
     (h6 : UnwrapFails Γ s.env.factory x n pre) {y : Core.Expression.Ident} {w : SemValue}
     {σ₁ : Store} (h7 : lhs = [y])
     (h8 : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store y w)
-    (h9 : SafeRef s.env.factory s.heap w ∨ IsOfTy s.env.factory w compositeTy)
+    (h9 : SafeRef s.env.factory s.heap w)
     (h10 : UpdateState Core.Expression s.env.store y w σ₁) :
     CfgGoal Γ Γ' (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent Γ s.env.factory x n pre md]
@@ -4351,10 +4437,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
         obtain ⟨w', hww, -⟩ := valRen_exists_right box_reserved.1 hvt hw'.hasCon
           (hw'.sort.symm.trans hws)
         obtain ⟨σ₁', hu', hσ₁⟩ := updateState_ren hs.store hww h10
-        have h9' : SafeRef s'.env.factory s'.heap w' ∨ IsOfTy s'.env.factory w' compositeTy :=
-          h9.imp (safeRef_ren hs.fac hs.heap hww).1 fun h =>
-            (isOfTy_ren hs.fac hww (t := compositeTy) (by decide)).1
-              (by rw [show compositeTy.renCon boxTy dynamicTy = compositeTy by decide]; exact h)
+        have h9' := (safeRef_ren hs.fac hs.heap hww).1 h9
         refine ⟨_, _, step_one' (.unwrapNull hfp' hin' rfl hn' hpm' hfail rfl
           ((valueOfStoredTy_ren hs.fac hs.store hww).1 h8) h9' hu'), .cons ?_ .nil,
           rfl, hcfg, hcs, htr, ⟨hs.fac, hσ₁, hs.heap, hs.tags, .none⟩, hF⟩
@@ -4384,9 +4467,9 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
     ?_ ?_ ?_ h
   · exact fun hev hsafe => hc.cmdGoal_base hev hsafe
   · exact fun hr hev => hc.cmdGoal_check hr hev
-  · exact fun h1 h2 h3 h4 h5 => hc.cmdGoal_new h1 h2 h3 h4 h5
+  · exact fun h1 h2 h3 h4 h5 h6 => hc.cmdGoal_new h1 h2 h3 h4 h5 h6
   · exact fun h1 h2 h3 h4 h5 h6 h7 => hc.cmdGoal_readField h1 h2 h3 h4 h5 h6 h7
-  · exact fun h1 h2 h3 h4 h5 h6 h7 h8 => hc.cmdGoal_writeField h1 h2 h3 h4 h5 h6 h7 h8
+  · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 => hc.cmdGoal_writeField h1 h2 h3 h4 h5 h6 h7 h8 h9
   · exact fun h1 h2 h3 h4 h5 => hc.cmdGoal_instanceOf h1 h2 h3 h4 h5
   · exact fun h1 h2 h3 h4 h5 h6 h7 h8 => hc.cmdGoal_newArray h1 h2 h3 h4 h5 h6 h7 h8
   · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
@@ -4402,8 +4485,8 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
       hc.callGoal_normal hfp habs hcf hss hnu hnd' hrd hgb hrel hup ih
   · exact fun hfp habs hcf hss hnu _ hnd' hgb ih =>
       hc.callGoal_raised hfp habs hcf hss hnu hnd' hgb ih
-  · exact fun hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd' hrd hgb hrel hup =>
-      hc.callGoal_abstract hfp habs hcf hss hhav hht hwt hgr hss₁ hcl hnd' hrd hgb hrel hup
+  · exact fun hfp habs hcf hss hhav hht hgr hss₁ hnd' hrd hgb hrel hup =>
+      hc.callGoal_abstract hfp habs hcf hss hhav hht hgr hss₁ hnd' hrd hgb hrel hup
   · exact fun hb _ ih => hc.bodyGoal_returned hb ih
   · exact fun hb _ ih => hc.bodyGoal_raised hb ih
   · exact fun c => CtxRen.cfgGoal_refl c

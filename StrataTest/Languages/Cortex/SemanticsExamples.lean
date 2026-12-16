@@ -6,7 +6,7 @@
 module
 
 import Strata.Languages.Cortex.SafeRefsProps
-import Strata.Languages.Cortex.HeapExplicitProps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.DL.Lambda.LTy
 import all Strata.DL.Lambda.Identifiers
 import all Strata.Languages.Cortex.Module
@@ -97,30 +97,25 @@ example {Γ lhs r rs md s v s' evs} (hd : Γ.dispatch "A" "m" (tcon "B") = "B$m"
 
 /-- In a lawful heap model, a field write followed by a read of the same field of the
 same object, into a variable of the field's type, reads the written value. -/
-example {Γ s x obj rhs f md₁ md₂ v o w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
+example {Γ s x obj rhs f md₁ md₂ v w d h' σ'} (hm : HeapApiModel Γ s.env.factory)
     (hd : (f, d) ∈ programFields Γ) (hheap : IsOfTy s.env.factory s.heap heapTy)
-    (hv : IsOfTy s.env.factory v compositeTy) (hro : CompositeRef s.env.factory v o)
+    (hv : IsOfTy s.env.factory v compositeTy)
     (hw : EvalIRCmd Γ s (.writeField obj f rhs md₁) ⟨s.env, h', s.exn⟩ [])
     (hobj : ceval Γ s.env.factory s.env.store obj = some v)
     (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
     (hfd : Γ.findField? f = some d)
-    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", o)]
+    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hxty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hx : UpdateState Core.Expression s.env.store x w σ') :
     EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readField x obj f md₂) ⟨{ s.env with store := σ' }, h', s.exn⟩
-      (readEvents Γ s.env.factory h' o f d md₂) := by
-  obtain ⟨r, hr, hrt, -⟩ := hm.compositeIso.total v hv
-  obtain rfl : r = o := Option.some.inj (hr.symm.trans hro)
+      (readEvents Γ s.env.factory s.env.store h' obj f d md₂) := by
   cases hw with
-  | writeField hobj' hro' _ hrhs' _ hfd' hty hwr =>
+  | writeField hobj' _ hrhs' _ hfd' hty hwr =>
     cases hobj.symm.trans hobj'
     cases hrhs.symm.trans hrhs'
     cases hfd.symm.trans hfd'
-    obtain rfl : _ = r := hro'.elim (fun h => Option.some.inj (h.symm.trans hr))
-      fun ⟨hr', _⟩ => absurd (hv.2.trans hr'.2.symm) (by decide)
-    exact .readField hobj (.inl hr) halloc hfd (hm.readWriteSame f d hd _ _ _ _ hheap hrt hty hwr)
-      hxty hx
+    exact .readField hobj halloc hfd (hm.readWriteSame f d hd _ _ _ _ hheap hv hty hwr) hxty hx
 
 /-! ## An input that is also an output -/
 
@@ -318,20 +313,20 @@ theorem arrCtx_elem : Lambda.LMonoTy.int ∈ elemTys arrCtx := by
   rwa [arrCtx_int] at h
 
 /-- `a := new int[n]; a[i] := w; x := a[i]` in a lawful heap model: the allocation of the array
-`v` with the reference `r`, the write of the integer `w` at the index `i` and the read of the same
+`v`, the write of the integer `w` at the index `i` and the read of the same
 index step, and the read gives `w`. The allocation asserts that its length is not negative, and
 the write and the read assert that `i` is within the array's length. -/
-example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v r h₁ i w h₂ : Lambda.SemValue}
+example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v h₁ i w h₂ : Lambda.SemValue}
     {σ₁ σ₂ : Store} (hm : HeapApiModel arrCtx s.env.factory)
     (hlen : ceval arrCtx s.env.factory s.env.store len = some n)
     (hn : IsOfTy s.env.factory n .int)
-    (hnew : NewArr arrCtx s.env.factory s.heap .int n v r h₁)
+    (hnew : NewArr arrCtx s.env.factory s.heap .int n v h₁)
     (hat : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store aId v)
     (hσ₁ : UpdateState Core.Expression s.env.store aId v σ₁)
     (harr : ceval arrCtx s.env.factory σ₁ arr = some v)
     (hidx : ceval arrCtx s.env.factory σ₁ idx = some i) (hi : IsOfTy s.env.factory i .int)
     (hrhs : ceval arrCtx s.env.factory σ₁ rhs = some w) (hw : IsOfTy s.env.factory w .int)
-    (hwr : apiEval s.env.factory [("$h", h₁), ("$o", r), ("$i", i), ("$w", w)] (elemWriteT .int) =
+    (hwr : apiEval s.env.factory [("$h", h₁), ("$o", v), ("$i", i), ("$w", w)] (elemWriteT .int) =
       some h₂)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σ₁ xId w)
     (hσ₂ : UpdateState Core.Expression σ₁ xId w σ₂) :
@@ -339,86 +334,85 @@ example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v r h₁ i w h₂ : L
         (negLenEvents arrCtx s.env.factory n md) ∧
       EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₁, s.exn⟩ (.writeElem arr idx rhs intTy md)
         ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩
-        (boundsEvents arrCtx s.env.factory h₁ r i md ++
-          checkEvents arrCtx (checkOf arrCtx true (mangle .int) (mkFvar elemValVar) md)
-            s.env.factory (heapStore (bindStore [(elemValVar, w)]) h₁)) ∧
+        (boundsEvents arrCtx s.env.factory σ₁ h₁ arr idx md ++
+          checkEvents arrCtx (checkOf arrCtx true (mangle .int) rhs md) s.env.factory
+            (heapStore σ₁ h₁)) ∧
       EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩ (.readElem xId arr idx intTy md)
-        ⟨{ s.env with store := σ₂ }, h₂, s.exn⟩ (boundsEvents arrCtx s.env.factory h₂ r i md) := by
+        ⟨{ s.env with store := σ₂ }, h₂, s.exn⟩
+        (boundsEvents arrCtx s.env.factory σ₁ h₂ arr idx md) := by
   have hmem : arrayTy .int ∈ arrayTys arrCtx := by rw [arrCtx_arrayTys]; simp
-  obtain ⟨hv, hh⟩ := HeapExplicit.allocated_isRef hnew.2.2.1
-  have halloc : apiHolds s.env.factory [("$h", h₂), ("$o", r)]
+  obtain ⟨hv, hh⟩ := HeapExplicit.allocated_isRef hnew.2.1
+  have halloc : apiHolds s.env.factory [("$h", h₂), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")) :=
-    (hm.elemWriteKeepsAllocated _ arrCtx_elem _ _ _ _ _ _ hh hv hi hw hv hwr).trans hnew.2.2.1
+    (hm.elemWriteKeepsAllocated _ arrCtx_elem _ _ _ _ _ _ hh hv hi hw hv hwr).trans hnew.2.1
   refine ⟨.newArray rfl hmem (arrCtx_inhabited _) hlen hn hnew hat hσ₁,
-    .writeElem harr hnew.1 hnew.2.2.1 hidx hi hrhs
+    .writeElem harr hnew.2.1 hidx hi hrhs
     (safeRef_of_isOfTy hw (by decide) (by decide) (by decide)) rfl hmem
     (by rw [arrCtx_int]; exact hw) (by rw [arrCtx_int]; exact hwr),
-    .readElem harr hnew.1 halloc hidx hi rfl hmem ?_ hxt hσ₂⟩
+    .readElem harr halloc hidx hi rfl hmem ?_ hxt hσ₂⟩
   rw [arrCtx_int]
   exact hm.elemReadWriteSame _ arrCtx_elem _ _ _ _ _ hh hv hi hw hwr
 
 /-- The allocation of an array puts no condition on its elements: `x := new T[n]` steps with any
 heap that allocates the array with its tag and its length, changes no location and is closed,
 whatever its elements hold. -/
-example {Γ s x ety len md t n v r h' σ'} (ht : LTy.toMonoType? ety = some t)
+example {Γ s x ety len md t n v h' σ'} (ht : LTy.toMonoType? ety = some t)
     (hat : arrayTy t ∈ arrayTys Γ) (hinh : ElemInhabited Γ s.env.factory t)
     (hlen : ceval Γ s.env.factory s.env.store len = some n) (hn : IsOfTy s.env.factory n .int)
-    (hro : RefOf s.env.factory v r)
-    (hfresh : apiFails s.env.factory [("$h", s.heap), ("$o", r)]
+    (hfresh : apiFails s.env.factory [("$h", s.heap), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", r)]
+    (halloc : apiHolds s.env.factory [("$h", h'), ("$o", v)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (htag : apiHolds s.env.factory [("$o", r)]
+    (htag : apiHolds s.env.factory [("$o", v)]
       (.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t)))
-    (hnew : ∀ o, IsOfTy s.env.factory o refTy →
+    (hnew : ∀ o, IsOfTy s.env.factory o compositeTy →
       apiHolds s.env.factory [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
       apiHolds s.env.factory [("$h", s.heap), ("$o", o)]
-        (allocatedT (apiVar "$h") (apiVar "$o")) ∨ o = r)
+        (allocatedT (apiVar "$h") (apiVar "$o")) ∨ o = v)
     (hgrows : apiHolds s.env.factory [("$h", s.heap), ("$h'", h')]
       (growsT (apiVar "$h") (apiVar "$h'")))
     (hmod : apiHolds s.env.factory [("$h", s.heap), ("$h'", h')]
       (onlyModifiesT (apiVar "$h") (apiVar "$h'") locsNoneT))
-    (hl : apiEval s.env.factory [("$h", h'), ("$o", r)] lengthReadT = some n)
+    (hl : apiEval s.env.factory [("$h", h'), ("$o", v)] lengthReadT = some n)
     (hcl : HeapClosed Γ s.env.factory h')
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
     EvalIRCmd Γ s (.newArray x ety len md) ⟨{ s.env with store := σ' }, h', s.exn⟩
       (negLenEvents Γ s.env.factory n md) :=
-  .newArray ht hat hinh hlen hn ⟨hro, hfresh, halloc, htag, hnew, hgrows, hmod, hl, hcl⟩ hxt hu
+  .newArray ht hat hinh hlen hn ⟨hfresh, halloc, htag, hnew, hgrows, hmod, hl, hcl⟩ hxt hu
 
 /-- An element read whose index is outside the array emits an assertion that the index is within
 the array's length, which fails, and the run continues with the value the heap gives at the
 index. -/
-example {Γ s x arr idx ety md a r i t w σ'}
-    (ha : ceval Γ s.env.factory s.env.store arr = some a) (hro : RefOf s.env.factory a r)
-    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+example {Γ s x arr idx ety md a i t w σ'}
+    (ha : ceval Γ s.env.factory s.env.store arr = some a)
+    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
     (hidx : ceval Γ s.env.factory s.env.store idx = some i) (hi : IsOfTy s.env.factory i .int)
     (ht : LTy.toMonoType? ety = some t) (hat : arrayTy t ∈ arrayTys Γ)
-    (hr : apiEval s.env.factory [("$h", s.heap), ("$o", r), ("$i", i)]
+    (hr : apiEval s.env.factory [("$h", s.heap), ("$o", a), ("$i", i)]
       (elemReadT (eraseMono Γ t)) = some w)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hu : UpdateState Core.Expression s.env.store x w σ')
-    (hout : Core.Expression.eval s.env.factory
-      (bindStore [(readHeapVar, s.heap), (readObjVar, r), (idxVar, i)]) (eraseExpr Γ inBoundsT) =
+    (hout : Core.Expression.eval s.env.factory (heapStore s.env.store s.heap)
+      (eraseExpr Γ (inBoundsT arr idx)) =
       some (HasBool.ffVal (P := Core.Expression) s.env.factory)) :
     ∃ e, EvalIRCmd Γ s (.readElem x arr idx ety md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩
         [.assert e] ∧
       e.label = "index-out-of-range" ∧
       Core.Expression.eval e.factory e.store e.expr =
         some (HasBool.ffVal (P := Core.Expression) s.env.factory) :=
-  ⟨_, .readElem ha hro halloc hidx hi ht hat hr hxt hu, rfl, hout⟩
+  ⟨_, .readElem ha halloc hidx hi ht hat hr hxt hu, rfl, hout⟩
 
-/-- `x := a.length` reads the length `Array$length` of the array's reference. -/
-example {Γ s x arr md a r n σ'} (ha : ceval Γ s.env.factory s.env.store arr = some a)
-    (hro : RefOf s.env.factory a r)
-    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", r)]
+/-- `x := a.length` reads the length `Array$length` of the array. -/
+example {Γ s x arr md a n σ'} (ha : ceval Γ s.env.factory s.env.store arr = some a)
+    (halloc : apiHolds s.env.factory [("$h", s.heap), ("$o", a)]
       (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hn : apiEval s.env.factory [("$h", s.heap), ("$o", r)] lengthReadT = some n)
+    (hn : apiEval s.env.factory [("$h", s.heap), ("$o", a)] lengthReadT = some n)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
     (hu : UpdateState Core.Expression s.env.store x n σ') :
     EvalIRCmd Γ s (.arrayLength x arr md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] :=
-  .arrayLength ha hro halloc hn hxt hu
+  .arrayLength ha halloc hn hxt hu
 
 /-- Covariant arrays share their elements: in a lawful heap model, the element at `i` of an array
 written through `A[]` (the element type `A`) is read back through `B[]` (the element type `B`),
@@ -432,10 +426,11 @@ example {Γ s arr idx rhs md₁ md₂ a w h' x σ' evs}
     (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hu : UpdateState Core.Expression s.env.store x w σ') :
-    ∃ r i, EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readElem x arr idx (.forAll [] (tcon "B")) md₂)
-      ⟨{ s.env with store := σ' }, h', s.exn⟩ (boundsEvents Γ s.env.factory h' r i md₂) := by
+    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readElem x arr idx (.forAll [] (tcon "B")) md₂)
+      ⟨{ s.env with store := σ' }, h', s.exn⟩
+      (boundsEvents Γ s.env.factory s.env.store h' arr idx md₂) := by
   cases hw with
-  | writeElem ha' hro hal hidx hi hrhs' _ ht hat hwt hwr =>
+  | writeElem ha' hal hidx hi hrhs' _ ht hat hwt hwr =>
     cases ha.symm.trans ha'
     cases hrhs.symm.trans hrhs'
     cases ht
@@ -444,7 +439,7 @@ example {Γ s arr idx rhs md₁ md₂ a w h' x σ' evs}
     have hmem := mem_elemTys hat
     rw [hA] at hmem
     have hal' := (hm.elemWriteKeepsAllocated _ hmem _ _ _ _ _ _ hh hav hi hwt hav hwr).trans hal
-    refine ⟨_, _, .readElem ha hro hal' hidx hi rfl hBt ?_ hxt hu⟩
+    refine .readElem ha hal' hidx hi rfl hBt ?_ hxt hu
     rw [hB]
     exact hm.elemReadWriteSame _ hmem _ _ _ _ _ hh hav hi hwt hwr
 

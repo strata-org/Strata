@@ -1397,25 +1397,25 @@ meta def onArray (arrTy : Ty) (cmds : List Cmd) : Wire.Procedure :=
     body := some { entry := "b0", handlers := [], blocks := [blk "b0" cmds (.finish (at_ 1))] } }
 
 /--
-info: error: LowerHeap: Cortex array types are not lowered to Core
+info: error: ConcretizeHeapApi: Cortex array types are not lowered to Core
 -/
 #guard_msgs in
 #eval toCore (program [defaults])
 
 /--
-info: error: LowerHeap: Cortex array types are not lowered to Core
+info: error: ConcretizeHeapApi: Cortex array types are not lowered to Core
 -/
 #guard_msgs in
 #eval toCore (refProgram [onArray arrA []])
 
 /--
-info: error: LowerHeap: Cortex array types are not lowered to Core
+info: error: ConcretizeHeapApi: Cortex array types are not lowered to Core
 -/
 #guard_msgs in
 #eval toCore (refProgram [onArray objRef [.instanceOf "ok" (.var "arr") arrA (at_ 1)]])
 
 /--
-info: error: LowerHeap: Cortex array commands are not lowered to Core
+info: error: HeapExplicit: array component tests are not lowered onto the heap API
 -/
 #guard_msgs in
 #eval toCore (refProgram [onArray objRef [.instanceOfComponent "ok" (.var "a") (.var "arr") (at_ 1)]])
@@ -1440,7 +1440,7 @@ meta def check (p : Wire.Program) : IO Unit := do
 
 /--
 info: Cortex type checking succeeded.
-Cortex lowering failed: LowerHeap: Cortex array types are not lowered to Core
+Cortex lowering failed: ConcretizeHeapApi: Cortex array types are not lowered to Core
 -/
 #guard_msgs in
 #eval check (program [defaults])

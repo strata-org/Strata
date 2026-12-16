@@ -1521,10 +1521,10 @@ rec function trig (n : int) : bool
 #eval Core.verify triggerCallPgm (options := .quiet)
 
 ---------------------------------------------------------------------
--- A function of the block used as a value is refused: it may be called with
--- any argument, which no obligation covers. Without the refusal, `hl` gets no
--- termination lemma and its definition `hl(xs) == !hl(xs)` proves
--- `hl(Nil()) && !hl(Nil())`.
+-- A function of the block used as a value: its use in `app(hl, xs)` gets the
+-- lemma `false`, `hl_terminates_unapplied_0`, so `hl`'s termination check fails.
+-- `contra` is proved from the definition `hl(xs) == !hl(xs)`, which only a
+-- terminating `hl` would justify.
 ---------------------------------------------------------------------
 
 def valueUsePgm : Program :=
@@ -1546,9 +1546,73 @@ procedure P() spec { ensures true; }
 };
 #end
 
-/-- error: termination checking 'hl': 'hl' takes 1 arguments but is used with 0; a function of a recursive block is supported only in calls with all its arguments -/
+/--
+info:
+
+Obligation hl_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
+Obligation: hl_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: contra
+Property: assert
+Result: ✅ pass
+
+Obligation: P_ensures_0
+Property: assert
+Result: ✅ pass
+-/
 #guard_msgs in
 #eval Core.verify valueUsePgm (options := .quiet)
+
+-- Verifying only `P` (`--procedures`) keeps the refusal `hl_terminates_unapplied_0`, which
+-- is marked as one (`terminationRefusalMark`), so `hl` is still refused.
+
+/--
+info:
+
+Obligation hl_terminates_unapplied_0: failed!
+
+Result obtained during evaluation.
+---
+info:
+Obligation: hl_terminates_unapplied_0
+Property: assert
+Result: ❌ fail
+
+Obligation: contra
+Property: assert
+Result: ✅ pass
+
+Obligation: P_ensures_0
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify valueUsePgm
+  (options := { Core.VerifyOptions.quiet with proceduresToVerify := some ["P"] })
+
+/-- A lemma annotated with the refusal mark, which only termination checking sets. -/
+private def forgedRefusalPgm :=
+#strata
+program Core;
+@[terminationRefusal] lemma [userLemma]: false;
+procedure P() spec { ensures true; } { };
+#end
+
+-- The Core parser refuses the annotation, so no lemma of the user carries the mark that every
+-- procedure filter keeps.
+
+/-- info: "annotation `terminationRefusal` is reserved: only Strata sets it" -/
+#guard_msgs in
+#eval match Strata.strataProgramToCore forgedRefusalPgm with
+  | .ok _ => "accepted"
+  | .error e => (e.splitOn "\n").find? (fun (l : String) => (l.splitOn "reserved").length > 1)
+      |>.getD e
 
 ---------------------------------------------------------------------
 -- A function of the block that returns a function, applied to more arguments than its

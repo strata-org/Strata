@@ -44,6 +44,7 @@ open Core Core.Logic Imperative Imperative.BigStep Imperative.LoopElim Core.Dead
 public section
 
 variable (π : String → Option Procedure)
+variable {lp : String}
 
 /-- **Eliminating the loops of a Core statement list over-approximates its traces.**  Let a
     transformation `T` eliminate the loops of its input (`BlockRel`) from every entry satisfying
@@ -60,7 +61,7 @@ variable (π : String → Option Procedure)
 theorem overapproximatesTraces_of_blockRel (params : InitEnvWFParams) (L : List String)
     {T : Statements → Option Statements}
     (hT : ∀ ss ss' ρ, T ss = some ss' → BlockInitEnvWF (params.extendBlockLabels L) ss ρ →
-      BlockRel ss ss') :
+      BlockRel lp ss ss') :
     OverapproximatesTraces2UptoWhen
       (Trace.HasExtraEvents
         (Trace.PreservesLastEvent (RComp Trace.MayDropEvents
@@ -117,7 +118,7 @@ theorem overapproximatesTraces_of_blockRel (params : InitEnvWFParams) (L : List 
 theorem overapproximatesTraces_over_of_blockRel (params : InitEnvWFParams)
     (L : List String) {T : Statements → Option Statements}
     (hT : ∀ ss ss' ρ, T ss = some ss' → BlockInitEnvWF (params.extendBlockLabels L) ss ρ →
-      BlockRel ss ss')
+      BlockRel lp ss ss')
     (F : Lambda.Factory CoreLParams) :
     OverapproximatesTraces2UptoWhen
       (Trace.HasExtraEvents
@@ -179,7 +180,7 @@ theorem overapproximatesTraces_over_of_blockRel (params : InitEnvWFParams)
     gate of `ss` at `params` with `L` reserved. -/
 theorem assertValid_of_blockRel (params : InitEnvWFParams) (L : List String)
     {ss ss' : Statements}
-    (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel ss ss')
+    (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel lp ss ss')
     (hnc : Statements.noCalls ss = Bool.true) {I : ConditionInterp Expression}
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {aid : AssertId Expression}
@@ -207,7 +208,7 @@ theorem assertValid_of_blockRel (params : InitEnvWFParams) (L : List String)
     `ss'` ending in the same environment whose assumptions hold where the source's do. -/
 theorem triple_of_blockRel (params : InitEnvWFParams) (L : List String)
     {ss ss' : Statements}
-    (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel ss ss')
+    (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel lp ss ss')
     (hnc : Statements.noCalls ss = Bool.true)
     {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop}
     (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
@@ -240,7 +241,7 @@ theorem triple_of_blockRel (params : InitEnvWFParams) (L : List String)
 theorem validOnTracesVerifier_of_blockRel (params : InitEnvWFParams) (L : List String)
     {T : Statements → Option Statements}
     (hT : ∀ ss ss' ρ, T ss = some ss' → BlockInitEnvWF (params.extendBlockLabels L) ss ρ →
-      BlockRel ss ss')
+      BlockRel lp ss ss')
     {I : ConditionInterp Expression}
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {analyze : Statements → Bool}
@@ -264,7 +265,7 @@ theorem validOnTracesVerifier_of_blockRel (params : InitEnvWFParams) (L : List S
     wrapped in the procedure block, with calls resolved against `π'`, gives the triple on `ss`
     alike, with calls resolved against any `π`. -/
 theorem triple_procBlock_of_blockRel (params : InitEnvWFParams) {ss ss' : Statements}
-    (hrel : BlockRel ss ss') (hnc : Statements.noCalls ss = Bool.true) (S : Lambda.Subst)
+    (hrel : BlockRel lp ss ss') (hnc : Statements.noCalls ss = Bool.true) (S : Lambda.Subst)
     {π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {Pre Post : Imperative.Env Expression → Prop} (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π' params Pre

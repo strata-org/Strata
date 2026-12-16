@@ -141,19 +141,20 @@ covered: true
 #guard_msgs in
 #eval runPasses (Core.getProgram passesPgm).fst
 
--- The program uses a name with call elimination's type prefix, so call elimination warns and
--- avoids the program's names, as it did before.
+-- The program uses a name with call elimination's type prefix `$__cety`, so call elimination
+-- names its type variables under the fresh prefix `$__cety_`. The prefix is fresh by
+-- construction, so call elimination claims none and does not warn, although the recorded
+-- `$__cety` is a prefix of `$__cety_`.
 /--
-info: [warning] callElim: the program uses names starting with '$__cety', which overlaps the prefixes '$__cety' this pass generates; it checks its generated names against the program's (slower).
-recorded: (some [$__callElim, $__cety, $__ndelim_ite$, $__ndelim_loop$])
+info: recorded: (some [$__callElim, $__cety, $__ndelim_ite$, $__ndelim_loop$])
 covered: true
 -/
 #guard_msgs in
 #eval runPasses (Core.getProgram cetyPgm).fst
 
 /-- A variable named like the temporary call elimination gives the call's argument. The assertion
-    is false: the call does not change the variable. Type checking records `$__callElimTmp`, so
-    call elimination warns and draws its temporaries apart from the program's variables. -/
+    is false: the call does not change the variable. Call elimination names its temporaries
+    under `$__callElim_`, the first prefix of its base that no program name starts with. -/
 def callTempPgm :=
 #strata
 program Core;
@@ -166,8 +167,7 @@ procedure C(n : int, out r : int) {
 #end
 
 -- The temporary does not overwrite the variable, so the assertion is not reported as passing: it
--- is `unknown`, as a failure through a call's contract is. (Quiet verification prints no
--- warnings; the `initsOfC` run on `callTempPgm` below shows the warning.)
+-- is `unknown`, as a failure through a call's contract is.
 /--
 info:
 Obligation: g_ensures_0
@@ -194,10 +194,9 @@ def initsOfC (phases : List Core.PipelinePhase) (p : Core.Program) : IO Unit := 
       else []
     IO.println s!"inits: {inits}"
 
--- Call elimination warns and draws its argument temporary apart from the program's variable.
+-- Call elimination names its temporaries under `$__callElim_`, apart from the program's variable.
 /--
-info: [warning] callElim: the program uses names starting with '$__callElimTmp', which overlaps the prefixes '$__callElim' this pass generates; it checks its generated names against the program's (slower).
-inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+info: inits: [$__callElimTmp_arg_0, $__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval initsOfC [Core.typeCheckPipelinePhase .quiet, Core.callElimPipelinePhase]
@@ -213,12 +212,11 @@ def staleRecordPhase (q : Core.Program) : Core.PipelinePhase where
   phase.name := "staleRecord"
 
 -- The pipeline does not let the phase after one that does not maintain the record trust it
--- (`CoreTransformState.identPrefixesTrusted`), so call elimination collects the prefixes again,
--- finds `$__callElimTmp`, and still avoids the program's variable. If it trusted the record, call
--- elimination would name its argument temporary `$__callElimTmp_arg_0` too.
+-- (`CoreTransformState.identPrefixesTrusted`), so call elimination collects the prefixes again.
+-- Its temporaries' prefix does not depend on the record: it walks the program's names, finds
+-- `$__callElimTmp`, and names its temporaries under `$__callElim_`.
 /--
-info: [warning] callElim: the program uses names starting with '$__callElimTmp', which overlaps the prefixes '$__callElim' this pass generates; it checks its generated names against the program's (slower).
-inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+info: inits: [$__callElimTmp_arg_0, $__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval initsOfC [staleRecordPhase (Core.getProgram callTempPgm).fst, Core.callElimPipelinePhase]
@@ -226,10 +224,9 @@ inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
 
 -- The same stale record on the input program itself: `runTransforms` does not let the first
 -- phase trust the input's record, so call elimination, run without type checking first, collects
--- the prefixes, finds `$__callElimTmp`, and avoids the program's variable.
+-- the prefixes and names its temporaries under `$__callElim_`.
 /--
-info: [warning] callElim: the program uses names starting with '$__callElimTmp', which overlaps the prefixes '$__callElim' this pass generates; it checks its generated names against the program's (slower).
-inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+info: inits: [$__callElimTmp_arg_0, $__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -257,15 +254,17 @@ def backLinksAgree (phases : List Core.PipelinePhase) (p : Core.Program) : IO Un
   | .error e => IO.println e.message
   | .ok (q', _, links') =>
     let same := toString q == toString q'
-    IO.println s!"same output: {same}, carriers: {links.length} {links'.length}"
+    let n' := (links' ⟨Core.defaultLiftWorkBudget⟩).length
+    IO.println s!"same output: {same}, carriers: {links.length} {n'}"
     IO.println s!"inits: {initsIn q}"
 
 -- The pure run (`backLinksOf`) sets prefix trust as the verifier's run does: neither lets call
 -- elimination trust the stale record after `staleRecordPhase`, or the input's stale record when it
--- runs first, so both avoid the program's variable `$__callElimTmp_arg_0`.
+-- runs first. Both name the temporaries under `$__callElim_`, apart from the program's variable
+-- `$__callElimTmp_arg_0`.
 /--
 info: same output: true, carriers: 2 2
-inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+inits: [$__callElimTmp_arg_0, $__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval backLinksAgree [staleRecordPhase (Core.getProgram callTempPgm).fst,
@@ -273,7 +272,7 @@ inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
 
 /--
 info: same output: true, carriers: 1 1
-inits: [$__callElimTmp_arg_0, $__callElimTmp_arg_1, $__callElimTmp_r_2]
+inits: [$__callElimTmp_arg_0, $__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -700,18 +699,17 @@ procedure P(n : int, out r : int) {
 };
 #end
 
--- Nondeterminism elimination warns and numbers its guards past the program's
--- `$__ndelim_ite$_0`, so the guard is `$__ndelim_ite$_1` and the variable keeps its value.
+-- Nondeterminism elimination names its guards under the first base the program's names do not
+-- start with, `$__ndelim__`, so the guard is `$__ndelim___ite$_0` and the variable keeps its value.
 /--
-info: [warning] nondetElim: the program uses names starting with '$__ndelim', which overlaps the prefixes '$__ndelim_ite$', '$__ndelim_loop$' this pass generates; it checks its generated names against the program's (slower).
-recorded: (some [$__ndelim, $__ndelim_ite$, $__ndelim_loop$])
+info: recorded: (some [$__ndelim, $__ndelim___ite$, $__ndelim___loop$])
 program Core;
 
 procedure P (n : int, out r : int)
 {
   var $__ndelim_ite$_0 : bool := true;
-  var $__ndelim_ite$_1 : bool;
-  if ($__ndelim_ite$_1) {
+  var $__ndelim___ite$_0 : bool;
+  if ($__ndelim___ite$_0) {
     r := 1;
   } else {
     r := 2;
@@ -734,9 +732,10 @@ procedure P(n : int, out r : int) {
 };
 #end
 
--- Counterexample lifting confirms the failure through nondeterminism elimination, which numbered
--- the guard from 1 here: its back-link reads the number the phase numbered from
--- (`nondetLinkStart`).
+-- Counterexample lifting confirms the failure through nondeterminism elimination, which named
+-- the guard under the base `$__ndelim__` here: its back-link recomputes the base from the
+-- phase's input (`NondetElim.chosenPrefix`) and numbers the guards from 0, as the phase
+-- does.
 /--
 info:
 Obligation: one
@@ -762,11 +761,12 @@ procedure P(n : int, out r : int) {
 };
 #end
 
--- The insertion of loop invariant checks warns and numbers the loop `loop_1`, skipping the
--- program's `$__loop_measure_loop_0`, so the snapshot does not capture the variable.
+-- The insertion of loop invariant checks names its snapshot under the fresh prefix
+-- `$__loop_measure__`, which no program name starts with, so the snapshot does not capture the
+-- program's `$__loop_measure_loop_0`. The phase claims no prefix, so it does not warn, although
+-- the recorded `$__loop` is a prefix of `$__loop_measure__`.
 /--
-info: [warning] insertLoopInvariantAsserts: the program uses names starting with '$__loop', which overlaps the prefixes '$__loop_measure_' this pass generates; it checks its generated names against the program's (slower).
-recorded: (some [$__insertLoopInvAssume_, $__loop, $__loop_measure_])
+info: recorded: (some [$__insertLoopInvAssume_, $__loop, $__loop_measure__])
 program Core;
 
 procedure P (n : int, out r : int)
@@ -775,10 +775,10 @@ procedure P (n : int, out r : int)
   r := n;
   while (int.gt(r, 0))
   {
-    var $__loop_measure_loop_1 : int := r;
-    assert [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure_loop_1, 0));
+    var $__loop_measure__loop_1 : int := r;
+    assert [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure__loop_1, 0));
     r := int.sub(r, 1);
-    assert [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure_loop_1);
+    assert [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure__loop_1);
   }
   assume [$__insertLoopInvAssume_exit_not_guard_loop_1]: !(int.gt(r, 0));
   assert [kept]: $__loop_measure_loop_0 == 7;
@@ -799,11 +799,11 @@ procedure P(n : int, out r : int) {
 };
 #end
 
--- Loop elimination warns and numbers the loop `loop_1`, so its blocks do not duplicate the
--- program's label `$__loopElim_havoc_loop_0`.
+-- Loop elimination labels its blocks under the fresh prefix `$__loopElim__`, so they do not
+-- duplicate the program's label `$__loopElim_havoc_loop_0`. The phase claims no prefix, so it does
+-- not warn, although the recorded `$__loopElim` is a prefix of `$__loopElim__`.
 /--
-info: [warning] loopElim: the program uses names starting with '$__loopElim', which overlaps the prefixes '$__loopElim' this pass generates; it checks its generated names against the program's (slower).
-recorded: (some [$__loopElim, $__loopElimAssume_])
+info: recorded: (some [$__loopElim, $__loopElimAssume_, $__loopElim__])
 program Core;
 
 procedure P (n : int, out r : int)
@@ -813,17 +813,17 @@ procedure P (n : int, out r : int)
     r := r;
   }
   if (int.gt(r, 0)) {
-    $__loopElim_arbitrary_iter_facts_loop_1: {
-      $__loopElim_havoc_loop_1: {
+    $__loopElim___arbitrary_iter_facts_loop_0: {
+      $__loopElim___havoc_loop_0: {
         havoc r;
       }
-      assume [$__loopElimAssume_guard_loop_1]: int.gt(r, 0);
+      assume [$__loopElimAssume_guard_loop_0]: int.gt(r, 0);
       r := int.sub(r, 1);
     }
-    $__loopElim_havoc_loop_1: {
+    $__loopElim___havoc_loop_0: {
       havoc r;
     }
-    assume [$__loopElimAssume_not_guard_loop_1]: !(int.gt(r, 0));
+    assume [$__loopElimAssume_not_guard_loop_0]: !(int.gt(r, 0));
   }
 };
 -/

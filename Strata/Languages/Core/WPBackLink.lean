@@ -23,7 +23,7 @@ which the back-link replays before claiming it; a wrong candidate is only not co
   SSA phase records the value of each guarded name at its `init` (`SOut.defs`): an SSA name
   (a fresh one, or after copy elision the SSA name of the copied value) or a literal (after
   literal folding).  The guarded oracle (`ssaWalk`) gives each nondeterministic `init` of the
-  guarded path that value, read off the obligation program's run (`initVals`), and each
+  guarded path that value, read off the obligation program's run (`initValsW`), and each
   `ite *` the arm holding the failing obligation: in guarded form an `ite *` is the last
   statement of its list, so the path to an obligation is fixed by where the obligation is.
 * **WP** (loop-free program → guarded program).  The loop-free program reads its parameters
@@ -31,12 +31,17 @@ which the back-link replays before claiming it; a wrong candidate is only not co
   (`WOut.sk`) lists, in loop-free order, the guarded name of each kept havoc's `init`, the
   guard of each kept `ite`, each block and each obligation; every guarded name is declared by
   one `init`.  The loop-free oracle (`wpWalk`) follows the loop-free path, choosing each arm by
-  the value of its guard at the guard's `init` in the guarded run (`initVals`), and gives each
+  the value of its guard at the guard's `init` in the guarded run (`initValsW`), and gives each
   havoc the value of its guarded `init`.  Statements the WP phase drops (no obligation follows
   them, or a statement before them always exits) have no entry and are not executed before
   the failing obligation.
 
-Key definitions: `initVals`, `wpWalk`, `ssaWalk`, `ssaVal`, `ssaEntryStore`. -/
+The evaluations of a seed are metered from the work its back-link has left (`evalBoundedW`), so
+the evaluations of one back-link share its work budget; an evaluation that runs out of work gives
+no value, as one that does not evaluate.
+
+Key definitions: `initValsW`, `wpWalk`, `ssaWalk`, `ssaVal`, `ssaEntryStore`, `wpSeedOracleOfW`,
+`ssaSeedOfW`. -/
 
 namespace Core
 namespace WP
@@ -44,40 +49,6 @@ namespace WP
 open Imperative Imperative.WP Imperative.BigStep
 
 public section
-
-/-- The value each `init` of a statement list binds along the path the oracle selects, from
-    the store `σ`, under the evaluator `E` at the factory `F`: a deterministic `init x := e`
-    binds the value of `e`, a nondeterministic `init` the next oracle value; a `set` updates the
-    store; a nondeterministic `ite` consumes a Boolean and continues into the then arm when the
-    Boolean is `true` up to metadata (`InterpLang.boolLit?`), else into the else arm (in guarded
-    form nothing follows it).  A deterministic `init` or `set` whose expression has no
-    value binds and records nothing; the list ends at the first choice without an oracle
-    value. -/
-@[expose] def initVals
-    (E : @Lambda.Factory CoreLParams → RStore Expression → Expression.Expr → Option Expression.Expr)
-    (F : @Lambda.Factory CoreLParams) :
-    Statements → RStore Expression → List Expression.Expr →
-      List (CoreIdent × Expression.Expr)
-  | [], _, _ => []
-  | s :: rest, σ, o =>
-    match s, o with
-    | .cmd (.cmd (.init x _ (.det e) _)), o =>
-      match E F σ e with
-      | some v => (x, v) :: initVals E F rest (RStore.update σ x v) o
-      | none => initVals E F rest σ o
-    | .cmd (.cmd (.init x _ .nondet _)), v :: o =>
-      (x, v) :: initVals E F rest (RStore.update σ x v) o
-    | .cmd (.cmd (.set x (.det e) _)), o =>
-      match E F σ e with
-      | some v => initVals E F rest (RStore.update σ x v) o
-      | none => initVals E F rest σ o
-    | .cmd (.cmd (.set x .nondet _)), v :: o =>
-      initVals E F rest (RStore.update σ x v) o
-    | .ite .nondet t e _, b :: o =>
-      if InterpLang.boolLit? b == some true then initVals E F t σ o else initVals E F e σ o
-    | .cmd (.cmd (.init _ _ .nondet _)), [] | .cmd (.cmd (.set _ .nondet _)), []
-    | .ite .nondet _ _ _, [] => []
-    | _, o => initVals E F rest σ o
 
 /-- How a walk of the loop-free path ended. -/
 inductive WalkEnd where
@@ -175,7 +146,7 @@ end
     | none => if locals.contains x then none else σ x
 
 /-- The value of a guarded name at its `init`, from the SSA phase's record `defs`: an SSA name
-    reads its value in the obligation program's run (`sv`, from `initVals`), else in the store
+    reads its value in the obligation program's run (`sv`, from `initValsW`), else in the store
     `σ` (an entry name); a literal is itself. -/
 @[expose] def ssaVal (defs : List (CoreIdent × SVal Expression))
     (sv : List (CoreIdent × Expression.Expr)) (σ : RStore Expression) (x : CoreIdent) :
@@ -208,39 +179,72 @@ end
       else HasBool.ff (P := Expression) :: ssaWalk a val F ess
     | _ => ssaWalk a val F rest
 
+/-- The value each `init` of a statement list binds along the path the oracle selects, from
+    the store `σ`, at the factory `F`, each expression evaluated by `evalBoundedW fuel` from the
+    steps left in the state: a deterministic `init x := e` binds the value of `e`, a
+    nondeterministic `init` the next oracle value; a `set` updates the store; a nondeterministic
+    `ite` consumes a Boolean and continues into the then arm when the Boolean is `true` up to
+    metadata (`InterpLang.boolLit?`), else into the else arm (in guarded form nothing follows
+    it).  A deterministic `init` or `set` whose expression has no value (or runs out of work)
+    binds and records nothing; the list ends at the first choice without an oracle value. -/
+@[expose] def initValsW (fuel : Nat) (F : @Lambda.Factory CoreLParams) :
+    Statements → RStore Expression → List Expression.Expr →
+      StateM Nat (List (CoreIdent × Expression.Expr))
+  | [], _, _ => pure []
+  | s :: rest, σ, o =>
+    match s, o with
+    | .cmd (.cmd (.init x _ (.det e) _)), o => do
+      match ← evalBoundedW fuel F σ e with
+      | some v => return (x, v) :: (← initValsW fuel F rest (RStore.update σ x v) o)
+      | none => initValsW fuel F rest σ o
+    | .cmd (.cmd (.init x _ .nondet _)), v :: o => do
+      return (x, v) :: (← initValsW fuel F rest (RStore.update σ x v) o)
+    | .cmd (.cmd (.set x (.det e) _)), o => do
+      match ← evalBoundedW fuel F σ e with
+      | some v => initValsW fuel F rest (RStore.update σ x v) o
+      | none => initValsW fuel F rest σ o
+    | .cmd (.cmd (.set x .nondet _)), v :: o =>
+      initValsW fuel F rest (RStore.update σ x v) o
+    | .ite .nondet t e _, b :: o =>
+      if InterpLang.boolLit? b == some true then initValsW fuel F t σ o
+      else initValsW fuel F e σ o
+    | .cmd (.cmd (.init _ _ .nondet _)), [] | .cmd (.cmd (.set _ .nondet _)), []
+    | .ite .nondet _ _ _, [] => pure []
+    | _, o => initValsW fuel F rest σ o
+
 /-- The loop-free oracle of the unit `st` for a counterexample of the guarded unit `lay` with
     environment `env` and oracle `oracle`, given the WP phase's result `r` on `st`: `r` must
     give `lay`; the oracle is then the havoc values along the loop-free path (`wpWalk`), the
-    guarded values taken under the evaluator `E` (`initVals`). -/
-@[expose] def wpSeedOracleOf
-    (E : @Lambda.Factory CoreLParams → RStore Expression → Expression.Expr → Option Expression.Expr)
-    (r : Except String (WOut Expression)) (st lay : Statements) (env : IEnv Expression)
-    (oracle : List Expression.Expr) : Option (List Expression.Expr) :=
+    guarded values taken under `initValsW fuel` from `work` steps. Also returns the steps
+    left. -/
+@[expose] def wpSeedOracleOfW (fuel : Nat) (r : Except String (WOut Expression))
+    (st lay : Statements) (env : IEnv Expression) (oracle : List Expression.Expr) (work : Nat) :
+    Option (List Expression.Expr) × Nat :=
   match r with
   | .ok w =>
     if w.lay = lay then
-      some (wpWalk (initVals E env.factory lay env.store.get oracle) st w.sk).1
-    else none
-  | .error _ => none
+      let (vals, left) := (initValsW fuel env.factory lay env.store.get oracle).run work
+      (some (wpWalk vals st w.sk).1, left)
+    else (none, work)
+  | .error _ => (none, work)
 
 /-- The entry renaming and the guarded oracle of the guarded unit `st` for a counterexample of
     the obligation unit `lay` with environment `env` and oracle `oracle`, for the obligation
     `a`, given the SSA phase's result `r` on `st`: `r` must give `lay`; the oracle is then the
     guarded oracle along the path to the obligation (`ssaWalk`), each guarded name valued
-    through the SSA phase's record (`ssaVal`) and the obligation unit's run under the
-    evaluator `E` (`initVals`). -/
-@[expose] def ssaSeedOf
-    (E : @Lambda.Factory CoreLParams → RStore Expression → Expression.Expr → Option Expression.Expr)
-    (r : Except String (Ren Expression × SOut Expression))
+    through the SSA phase's record (`ssaVal`) and the obligation unit's run under
+    `initValsW fuel` from `work` steps. Also returns the steps left. -/
+@[expose] def ssaSeedOfW (fuel : Nat) (r : Except String (Ren Expression × SOut Expression))
     (a : Imperative.AssertId Expression) (st lay : Statements) (env : IEnv Expression)
-    (oracle : List Expression.Expr) : Option (Ren Expression × List Expression.Expr) :=
+    (oracle : List Expression.Expr) (work : Nat) :
+    Option (Ren Expression × List Expression.Expr) × Nat :=
   match r with
   | .ok (ρ0, so) =>
     if so.out = lay then
-      let sv := initVals E env.factory lay env.store.get oracle
-      some (ρ0, ssaWalk a (ssaVal so.defs sv env.store.get) env.factory st)
-    else none
-  | .error _ => none
+      let (sv, left) := (initValsW fuel env.factory lay env.store.get oracle).run work
+      (some (ρ0, ssaWalk a (ssaVal so.defs sv env.store.get) env.factory st), left)
+    else (none, work)
+  | .error _ => (none, work)
 
 end -- public section
 

@@ -5,9 +5,9 @@
 -/
 module
 
-public import Strata.Languages.Cortex.HeapExplicit
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 public import Std.Data.HashMap
-import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 
 /-! # The static check that a program is typed
 

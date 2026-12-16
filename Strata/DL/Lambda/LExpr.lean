@@ -808,6 +808,18 @@ def getConsts (e : LExpr T) : List LConst :=
   | .ite _ c t f => getConsts c ++ getConsts t ++ getConsts f
   | .eq _ e1 e2 => getConsts e1 ++ getConsts e2
 
+/-- `e` with each quantifier trigger that satisfies `p` replaced by no trigger (`noTrigger m`).
+    Triggers themselves are not walked. -/
+@[expose]
+def dropTriggers (p : LExpr T → Bool) (m : T.base.Metadata) : LExpr T → LExpr T
+  | .quant md k n ty tr b =>
+    .quant md k n ty (if p tr then LExpr.noTrigger m else tr) (dropTriggers p m b)
+  | .app md f a => .app md (dropTriggers p m f) (dropTriggers p m a)
+  | .abs md n ty b => .abs md n ty (dropTriggers p m b)
+  | .ite md c t f => .ite md (dropTriggers p m c) (dropTriggers p m t) (dropTriggers p m f)
+  | .eq md a b => .eq md (dropTriggers p m a) (dropTriggers p m b)
+  | e => e
+
 def getFVarName? {T : LExprParamsT} (e : LExpr T) : Option (Identifier T.base.IDMeta) :=
   match e with
   | .fvar _ name _ => some name

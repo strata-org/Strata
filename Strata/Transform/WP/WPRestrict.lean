@@ -213,7 +213,7 @@ omit iLV iDE iHB iHF iSF iHI iLI iWL iOp iLF iLFs in
 private theorem idents_wfl {Lc : List P.Ident} (ss : PStmts P) : ∀ {S : List P.Ident},
     Block.WellScoped Lc S ss → ∀ y ∈ Block.idents ss, y ∈ Block.freeVars ss ∨ (y ∈ Lc ∧ y ∉ S) := by
   induction ss using stmtsInits.induct <;> intro S hwf y hy
-  case' case6 s _ _ _ _ _ _ => rcases s with ⟨⟨⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _⟩ | _⟩ | _
+  case' case6 s _ _ _ _ _ _ => rcases s with ⟨⟨⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | ⟨_ | _ | _⟩⟩ | _⟩ | _
   all_goals (try cases ‹ExprOrNondet P›) <;> simp only [Block.WellScoped, Stmt.WellScoped,
     Block.idents, Stmt.idents, Block.freeVars, Stmt.freeVars, ← mem_exprFV,
     ExprOrNondet.getVars_det, List.mem_append, List.mem_cons] at * <;> grind

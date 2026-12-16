@@ -11,6 +11,7 @@ public import Strata.DL.Semantics.Monadic.WP
 public import Strata.DL.Semantics.Monadic.Semantics
 public import Strata.DL.Semantics.Monadic.IterCut
 public import Strata.DL.Semantics.Monadic.Spec
+public import Strata.DL.Semantics.Monadic.IterProps
 
 /-! # Monadic denotational semantics framework
 

@@ -18,6 +18,8 @@ public import Strata.Languages.Core.ObligationExtraction
 public import Strata.DL.Imperative.Counterexample.Valuation
 public import Strata.Languages.Core.Counterexample.Run
 public import Strata.Languages.Core.Counterexample.BackLink
+public import Strata.Languages.Core.InterpreterProps
+import all Strata.DL.Imperative.InterpreterReplayWork
 import all Strata.Languages.Core.Counterexample.Model
 import all Strata.Languages.Core.Counterexample.ModelToValuation
 import all Strata.Languages.Core.Counterexample.ValuationToRun
@@ -131,31 +133,40 @@ inductive AttemptResult where
     step's outcome.  The walk therefore never rescans the trace it has already seen: a
     rescan before every step costs one bounded evaluation of the target's condition per
     recorded occurrence of the target's id, which for a target inside a loop is one per
-    iteration, and makes the walk quadratic in the iterations the replay runs. -/
+    iteration, and makes the walk quadratic in the iterations the replay runs.
+
+    The walk is metered (`ReplayWM`, counted stop hook `Calls.targetInterruptW`) from `work`
+    steps, which also pay for the firing check; a walk that runs out is `stuck`. Returns the
+    work left. -/
 def attemptSlice (π : String → Option Procedure) (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr) (fuel : Nat)
-    (stops : List (IConfig Expression Command)) (cex : CexA Expression Command) :
-    AttemptResult :=
-  go fuel cex.cfg { remaining := cex.oracle } false
+    (stops : List (IConfig Expression Command)) (cex : CexA Expression Command) (work : Nat) :
+    AttemptResult × Nat :=
+  go fuel cex.cfg { remaining := cex.oracle } work false
 where
-  /-- `budget` steps left; `started` records whether a step has been taken. -/
+  /-- `budget` steps left, `work` the work left; `started` records whether a step has been
+      taken. -/
   go (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
-      (started : Bool) : AttemptResult :=
+      (work : Nat) (started : Bool) : AttemptResult × Nat :=
     match (if started then stops.findIdx? (configMatches c) else none) with
-    | some i => .hit i st.usedRev.reverse
+    | some i => (.hit i st.usedRev.reverse, work)
     | none =>
       match budget with
-      | 0 => .stuck
+      | 0 => (.stuck, work)
       | budget + 1 =>
-        match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-            { oracleConfig := .withDefaults defaults,
-              interruptOn := targetInterrupt target fuel } st with
-        | (.error _, st') =>
-          if st'.traceRev.any (assertFailureHalt target fuel) then
-            .fired st'.usedRev.reverse
-          else .stuck
-        | (.ok c', st') => go budget c' st' true
+        match replayRunW
+            (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) fuel c)
+            { base := { oracleConfig := .withDefaults defaults,
+                        interruptOn := targetInterrupt target fuel },
+              hook := Calls.targetInterruptW target fuel } st work with
+        | (.error .outOfWork, _) => (.stuck, 0)
+        | (.error _, st', w) =>
+          match anyCountedLeft (Calls.assertFailureHaltW target fuel) st'.traceRev w with
+          | some (true, w') => (.fired st'.usedRev.reverse, w')
+          | some (false, w') => (.stuck, w')
+          | none => (.stuck, 0)
+        | (.ok c', st', w) => go budget c' st' w true
 
 /-! ## The slicing replay (shared run loop)
 
@@ -189,9 +200,10 @@ inductive CutStep (H : Type) where
   | cut (next : IConfig Expression Command) (closed remaining : List Expression.Expr) (h : H)
 
 /-- A pass-specific cut handler with state `H`: given its state, the eval fuel, the
-    configuration about to be stepped and the replay state, decide what to do. -/
+    configuration about to be stepped, the replay state and the work left, decide what to do,
+    with the work its own runs leave. -/
 abbrev CutHandler (H : Type) :=
-  H → Nat → IConfig Expression Command → ReplayState Expression → CutStep H
+  H → Nat → IConfig Expression Command → ReplayState Expression → Nat → CutStep H × Nat
 
 /-- The result of a slicing replay: the closed slices in execution order, and the
     claim (the last slice, with the oracle it consumed up to the target firing, and
@@ -199,6 +211,22 @@ abbrev CutHandler (H : Type) :=
 structure SliceResult where
   slices : List (CexA Expression Command)
   claim : Option (CexA Expression Command × Nat)
+
+/-- One replay step of `c` from the replay state `st` (callees resolved by `π`, eval fuel `fuel`,
+    oracle mode `o`, stop hook `targetInterrupt target fuel`), metered (`ReplayWM`, counted stop
+    hook `Calls.targetInterruptW`) from `work` steps: its outcome, replay state and the work
+    left, `none` when it runs out. -/
+def replayStepW (π : String → Option Procedure) (target : AssertId Expression)
+    (fuel : Nat)
+    (o : OracleMode Expression) (c : IConfig Expression Command) (st : ReplayState Expression)
+    (work : Nat) :
+    Option (Except StopReason (IConfig Expression Command) × ReplayState Expression × Nat) :=
+  match replayRunW
+      (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) fuel c)
+      { base := { oracleConfig := o, interruptOn := targetInterrupt target fuel },
+        hook := Calls.targetInterruptW target fuel } st work with
+  | (.error .outOfWork, _) => none
+  | (r, st', w) => some (r, st', w)
 
 /-- Does the replay state record a failing occurrence of `target`? -/
 def targetFired (target : AssertId Expression) (fuel : Nat) (st : ReplayState Expression) :
@@ -227,40 +255,54 @@ def targetFired (target : AssertId Expression) (fuel : Nat) (st : ReplayState Ex
     condition being evaluated once per recorded occurrence of its id, is quadratic in the
     iterations a target inside a loop runs).  A handler that takes steps of its own
     (`loopElimCutHandler`, `callElimCutHandler`) takes the same hook and reports a firing
-    as `.fire`; the firing check on `.moved` covers a handler that does not. -/
-def sliceRun {H : Type} (π : String → Option Procedure) (target : AssertId Expression)
-    (fuel : Nat) (handler : CutHandler H) (h₀ : H) (start : CexA Expression Command) :
-    SliceResult :=
-  go fuel h₀ start.cfg { remaining := start.oracle } start.cfg start.oracle []
+    as `.fire`; the firing check on `.moved` covers a handler that does not.
+
+    The run's own steps and the runs of its handler are metered (`ReplayWM`, counted stop hook
+    `Calls.targetInterruptW`) from `work` steps, which they consume in turn and which also pay
+    for the firing check after a step; a run that runs out stops with no claim. Returns the
+    work left. -/
+def sliceRun {H : Type} (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (fuel : Nat) (handler : CutHandler H) (h₀ : H) (start : CexA Expression Command)
+    (work : Nat) : SliceResult × Nat :=
+  go fuel work h₀ start.cfg { remaining := start.oracle } start.cfg start.oracle []
 where
-  /-- `budget` interpreter steps left; `acc` the closed slices, most recent first. -/
-  go (budget : Nat) (h : H) (c : IConfig Expression Command) (st : ReplayState Expression)
+  /-- `budget` interpreter steps left, `work` the work left; `acc` the closed slices, most
+      recent first. -/
+  go (budget work : Nat) (h : H) (c : IConfig Expression Command) (st : ReplayState Expression)
       (sliceStart : IConfig Expression Command) (sliceOracle : List Expression.Expr)
-      (acc : List (CexA Expression Command)) : SliceResult :=
+      (acc : List (CexA Expression Command)) : SliceResult × Nat :=
     let open_ : CexA Expression Command := { cfg := sliceStart, oracle := sliceOracle }
     let stopped : SliceResult := { slices := (open_ :: acc).reverse, claim := none }
     let claimAt (st' : ReplayState Expression) : SliceResult :=
       { slices := acc.reverse,
         claim := some ({ cfg := sliceStart, oracle := st'.usedRev.reverse }, fuel) }
-    if c.Done then stopped
+    if c.Done then (stopped, work)
     else
       match budget with
-      | 0 => stopped
+      | 0 => (stopped, work)
       | budget + 1 =>
-        match handler h fuel c st with
-        | .fire st' => claimAt st'
-        | .stop => stopped
-        | .moved next st' h' =>
-          if targetFired target fuel st' then claimAt st'
-          else go budget h' next st' sliceStart sliceOracle acc
-        | .cut next closed remaining h' =>
-          go budget h' next { remaining := remaining } next remaining
+        match handler h fuel c st work with
+        | (.fire st', w) => (claimAt st', w)
+        | (.stop, w) => (stopped, w)
+        | (.moved next st' h', w) =>
+          if targetFired target fuel st' then (claimAt st', w)
+          else go budget w h' next st' sliceStart sliceOracle acc
+        | (.cut next closed remaining h', w) =>
+          go budget w h' next { remaining := remaining } next remaining
             ({ cfg := sliceStart, oracle := closed } :: acc)
-        | .step =>
-          match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-              { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
-          | (.error _, st') => if targetFired target fuel st' then claimAt st' else stopped
-          | (.ok c', st') => go budget h c' st' sliceStart sliceOracle acc
+        | (.step, w) =>
+          match replayRunW
+              (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) fuel c)
+              { base := { oracleConfig := .strict, interruptOn := targetInterrupt target fuel },
+                hook := Calls.targetInterruptW target fuel } st w with
+          | (.error .outOfWork, _) => (stopped, 0)
+          | (.error _, st', w) =>
+            match anyCountedLeft (Calls.assertFailureHaltW target fuel) st'.traceRev w with
+            | some (true, w') => (claimAt st', w')
+            | some (false, w') => (stopped, w')
+            | none => (stopped, 0)
+          | (.ok c', st', w) => go budget w h c' st' sliceStart sliceOracle acc
 
 /-! ## The chain walk -/
 
@@ -274,37 +316,38 @@ private def stopConfigs (rest : List (CexA Expression Command))
     `fuel`.  Returns the reduced chain: the slices kept unconfirmed, and the claim —
     the incoming one, one inherited through a merge, or one newly found by a target
     firing.  The claim this returns is a *proposal*: `chainReplayClaim` re-validates it
-    before any back-link emits it. -/
+    before any back-link emits it.  The attempts (`attemptSlice`) run from `work` steps, each
+    from the steps the previous one left; also returns the work left. -/
 def chainWalk (π : String → Option Procedure) (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr) (fuel : Nat)
     (slices : List (CexA Expression Command))
-    (claim : Option (CexA Expression Command × Nat)) :
-    List (CexA Expression Command) × Option (CexA Expression Command × Nat) :=
+    (claim : Option (CexA Expression Command × Nat)) (work : Nat) :
+    (List (CexA Expression Command) × Option (CexA Expression Command × Nat)) × Nat :=
   match slices with
-  | [] => ([], claim)
+  | [] => (([], claim), work)
   | s :: rest =>
-    match attemptSlice π target defaults fuel (stopConfigs rest claim) s with
-    | .fired used =>
+    match attemptSlice π target defaults fuel (stopConfigs rest claim) s work with
+    | (.fired used, w) =>
       -- The target is reached from `s` itself: it becomes the claim and every later
       -- slice is dropped.
-      ([], some ({ cfg := s.cfg, oracle := used }, fuel))
-    | .hit i used =>
+      (([], some ({ cfg := s.cfg, oracle := used }, fuel)), w)
+    | (.hit i used, w) =>
       if hi : i < rest.length then
         -- Merge with the later slice `rest[i]`, dropping the slices in between, and
         -- continue from the merged slice.
         let sj := rest[i]
         let merged : CexA Expression Command := { cfg := s.cfg, oracle := used ++ sj.oracle }
-        chainWalk π target defaults fuel (merged :: rest.drop (i + 1)) claim
+        chainWalk π target defaults fuel (merged :: rest.drop (i + 1)) claim w
       else
         -- The stop was the claim's own slice: the merged slice inherits the claim, with
         -- the fuel of this attempt added to the claim's fuel.
         match claim with
-        | some (c, f) => ([], some ({ cfg := s.cfg, oracle := used ++ c.oracle }, fuel + f))
-        | none => (s :: rest, claim)
-    | .stuck =>
-      let (kept, claim') := chainWalk π target defaults fuel rest claim
-      (s :: kept, claim')
+        | some (c, f) => (([], some ({ cfg := s.cfg, oracle := used ++ c.oracle }, fuel + f)), w)
+        | none => ((s :: rest, claim), w)
+    | (.stuck, w) =>
+      let ((kept, claim'), w') := chainWalk π target defaults fuel rest claim w
+      ((s :: kept, claim'), w')
   termination_by slices.length
   decreasing_by all_goals grind
 
@@ -335,87 +378,191 @@ def isTopLevelAtBPtr (stmts : List (Stmt Expression Command))
     that needs more is reported unconfirmed, never wrongly confirmed. -/
 def replayFuelGuess : Nat := 10000
 
+/-- The metered configuration of a replay of the lift at the target `target` and fuel `fuel`,
+    with the oracle policy `oracleConfig`: the enforcing stop hook (`enforceInterrupt`), decided
+    by its counted form (`Calls.enforceInterruptW`). -/
+@[expose] def liftReplayWCfg (target : AssertId Expression) (fuel : Nat)
+    (oracleConfig : OracleMode Expression) : ReplayWCfg Expression :=
+  { base := { interruptOn := enforceInterrupt target fuel, oracleConfig },
+    hook := Calls.enforceInterruptW target fuel }
+
 /-- Re-validate a candidate counterexample: run it under a default-filling,
     interrupt-on-target search, and if that reaches the failing target, strictly
-    re-validate under the consumed oracle.  Returns the re-validated `CexA` with its
-    fuel, or `none`. -/
-@[expose] def replayCandidate (π : String → Option Procedure) (target : AssertId Expression)
+    re-validate under the consumed oracle.  The runs are metered (`ReplayWM`) from `work` steps,
+    the second from the steps the first left; a run that runs out gives no verdict.  Returns the
+    re-validated `CexA` with its fuel, or `none`, and the work left. -/
+@[expose] def replayCandidate (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
-    (candidate : CexCandidateA Expression Command) (fuel : Nat) :
-    Option (CexA Expression Command × Nat) :=
-  if !candidate.sourceRelation candidate.cfg then none
+    (candidate : CexCandidateA Expression Command) (fuel work : Nat) :
+    Option (CexA Expression Command × Nat) × Nat :=
+  if !candidate.sourceRelation candidate.cfg then (none, work)
   else
-      let cfg : ReplayCfg Expression :=
-        { interruptOn := enforceInterrupt target fuel,
-          oracleConfig := .withDefaults defaults }
-      match (runReplay (runCoreInterp (m := ReplayM Expression) π fuel candidate.cfg)
-               cfg (assertFailureHalt target fuel) candidate.oracle) with
-      | (.genuine, used) =>
+      match runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel candidate.cfg)
+               (liftReplayWCfg target fuel (.withDefaults defaults))
+               (Calls.assertFailureHaltW target fuel) work candidate.oracle with
+      | ((.genuine, used), w) =>
         let cex : CexA Expression Command :=
           { cfg := candidate.cfg, oracle := used }
-        match (runReplay (runCoreInterp (m := ReplayM Expression) π fuel cex.cfg)
-                 { interruptOn := enforceInterrupt target fuel,
-                   oracleConfig := .strict }
-                 (assertFailureHalt target fuel) cex.oracle).1 with
-        | .genuine => some (cex, fuel)
-        | _ => none
-      | _ => none
+        match runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel cex.cfg)
+                 (liftReplayWCfg target fuel .strict)
+                 (Calls.assertFailureHaltW target fuel) w cex.oracle with
+        | ((.genuine, _), w') => (some (cex, fuel), w')
+        | (_, w') => (none, w')
+      | (_, w) => (none, w)
 
-/-- `runCoreInterp` in `ReplayM`, computed by `runInterpNested`, which runs the inner
+/-- `runCoreInterp` in `ReplayWM`, computed by `runInterpNested`, which runs the inner
     configuration of each block context on its own: the run of a candidate in a tower of
     nested blocks is then linear, not quadratic, in the tower's depth. -/
 def runCoreInterpNested (π : String → Option Procedure) (fuel : Nat)
-    (cfg : IConfig Expression Command) : ReplayM Expression (IConfig Expression Command) :=
+    (cfg : IConfig Expression Command) : ReplayWM Expression (IConfig Expression Command) :=
   (·.1) <$> runInterpNested (replayStepCmd π defaultMaxCallDepth) fuel cfg
     { parent := cfg.getEnv.store, defined := none }
 
 /-- `replayCandidate` with its interpreter runs computed by `runCoreInterpNested`. -/
-def replayCandidateNested (π : String → Option Procedure) (target : AssertId Expression)
+def replayCandidateNested (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
-    (candidate : CexCandidateA Expression Command) (fuel : Nat) :
-    Option (CexA Expression Command × Nat) :=
-  if !candidate.sourceRelation candidate.cfg then none
+    (candidate : CexCandidateA Expression Command) (fuel work : Nat) :
+    Option (CexA Expression Command × Nat) × Nat :=
+  if !candidate.sourceRelation candidate.cfg then (none, work)
   else
-      let cfg : ReplayCfg Expression :=
-        { interruptOn := enforceInterrupt target fuel,
-          oracleConfig := .withDefaults defaults }
-      match (runReplay (runCoreInterpNested π fuel candidate.cfg)
-               cfg (assertFailureHalt target fuel) candidate.oracle) with
-      | (.genuine, used) =>
+      match runReplayWLeft (runCoreInterpNested π fuel candidate.cfg)
+               (liftReplayWCfg target fuel (.withDefaults defaults))
+               (Calls.assertFailureHaltW target fuel) work candidate.oracle with
+      | ((.genuine, used), w) =>
         let cex : CexA Expression Command :=
           { cfg := candidate.cfg, oracle := used }
-        match (runReplay (runCoreInterpNested π fuel cex.cfg)
-                 { interruptOn := enforceInterrupt target fuel,
-                   oracleConfig := .strict }
-                 (assertFailureHalt target fuel) cex.oracle).1 with
-        | .genuine => some (cex, fuel)
-        | _ => none
-      | _ => none
+        match runReplayWLeft (runCoreInterpNested π fuel cex.cfg)
+                 (liftReplayWCfg target fuel .strict)
+                 (Calls.assertFailureHaltW target fuel) w cex.oracle with
+        | ((.genuine, _), w') => (some (cex, fuel), w')
+        | (_, w') => (none, w')
+      | (_, w) => (none, w)
 
-/-- A `throw` in `ReplayM` ends the computation. -/
-private theorem replayM_throw_bind {α β : Type} (e : StopReason)
-    (f : α → ReplayM Expression β) : (throw e : ReplayM Expression α) >>= f = throw e := rfl
+/-- A `throw` in `ReplayWM` ends the computation. -/
+private theorem replayWM_throw_bind {α β : Type} (e : StopReason)
+    (f : α → ReplayWM Expression β) : (throw e : ReplayWM Expression α) >>= f = throw e := rfl
+
+/-- `ReplayWM`'s `tick` spends one step, then runs the step it wraps. -/
+private theorem replayWM_tickIsCharge : TickIsCharge (P := Expression) (m := ReplayWM Expression) :=
+  ⟨InterpMeter.tick (P := Expression) (pure ()), fun x => by
+    funext c
+    refine ExceptT.ext (funext fun s => ?_)
+    rcases s with ⟨st, _ | w⟩ <;> rfl⟩
 
 /-- `replayCandidate` is `replayCandidateNested`, which the compiler runs in its place. -/
 @[csimp] theorem replayCandidate_eq_nested : @replayCandidate = @replayCandidateNested := by
-  funext π target defaults candidate fuel
-  have hrun : ∀ (sc : StepCmdM Expression Command (ReplayM Expression)) fuel cfg,
+  funext π target defaults candidate fuel work
+  have hrun : ∀ (sc : StepCmdM Expression Command (ReplayWM Expression)) fuel cfg,
       runInterp sc fuel cfg = (·.1) <$> runInterpNested sc fuel cfg
         { parent := cfg.getEnv.store, defined := none } := fun sc fuel cfg =>
-    runInterp_eq_nested replayM_throw_bind sc fuel cfg _
+    runInterp_eq_nested_meter replayWM_throw_bind replayWM_tickIsCharge sc fuel cfg _
   simp only [replayCandidate, replayCandidateNested, runCoreInterpNested, runCoreInterp,
     Calls.runCallInterp, hrun]
   rfl
 
-/-- Search an ordered candidate list (outermost first); first that validates. -/
-@[expose] def replayCandidateLadder (π : String → Option Procedure) (target : AssertId Expression)
+/-- The label of the assumption a replay stopped at, from its verdict: `l` for a replay that
+    stopped because the assumption labelled `l` is false, else `none`. -/
+@[expose] def replayStopLabel? : CEValidationVerdict StopReason → Option String
+  | .cantValidate (.assumptionFalseUnderReplay l) => some l
+  | _ => none
+
+/-- `replayCandidate` with the label of the assumption at which the run that decided its result
+    stopped (`replayStopLabel?`): `none` when it re-validates the candidate, when the candidate
+    is not related to its source, and when no run stopped at a false assumption. -/
+@[expose] def replayCandidateStop (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
-    (candidates : List (CexCandidateA Expression Command)) (fuel : Nat) :
-    Option (CexA Expression Command × Nat) :=
-  candidates.findSome? fun c => replayCandidate π target defaults c fuel
+    (candidate : CexCandidateA Expression Command) (fuel work : Nat) :
+    (Option (CexA Expression Command × Nat) × Nat) × Option String :=
+  if !candidate.sourceRelation candidate.cfg then ((none, work), none)
+  else
+      match runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel candidate.cfg)
+               (liftReplayWCfg target fuel (.withDefaults defaults))
+               (Calls.assertFailureHaltW target fuel) work candidate.oracle with
+      | ((.genuine, used), w) =>
+        let cex : CexA Expression Command :=
+          { cfg := candidate.cfg, oracle := used }
+        match runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel cex.cfg)
+                 (liftReplayWCfg target fuel .strict)
+                 (Calls.assertFailureHaltW target fuel) w cex.oracle with
+        | ((.genuine, _), w') => ((some (cex, fuel), w'), none)
+        | ((v, _), w') => ((none, w'), replayStopLabel? v)
+      | ((v, _), w) => ((none, w), replayStopLabel? v)
+
+/-- `replayCandidateStop` with its interpreter runs computed by `runCoreInterpNested`. -/
+def replayCandidateStopNested (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (candidate : CexCandidateA Expression Command) (fuel work : Nat) :
+    (Option (CexA Expression Command × Nat) × Nat) × Option String :=
+  if !candidate.sourceRelation candidate.cfg then ((none, work), none)
+  else
+      match runReplayWLeft (runCoreInterpNested π fuel candidate.cfg)
+               (liftReplayWCfg target fuel (.withDefaults defaults))
+               (Calls.assertFailureHaltW target fuel) work candidate.oracle with
+      | ((.genuine, used), w) =>
+        let cex : CexA Expression Command :=
+          { cfg := candidate.cfg, oracle := used }
+        match runReplayWLeft (runCoreInterpNested π fuel cex.cfg)
+                 (liftReplayWCfg target fuel .strict)
+                 (Calls.assertFailureHaltW target fuel) w cex.oracle with
+        | ((.genuine, _), w') => ((some (cex, fuel), w'), none)
+        | ((v, _), w') => ((none, w'), replayStopLabel? v)
+      | ((v, _), w) => ((none, w), replayStopLabel? v)
+
+/-- `replayCandidateStop` is `replayCandidateStopNested`, which the compiler runs in its
+    place. -/
+@[csimp] theorem replayCandidateStop_eq_nested :
+    @replayCandidateStop = @replayCandidateStopNested := by
+  funext π target defaults candidate fuel work
+  have hrun : ∀ (sc : StepCmdM Expression Command (ReplayWM Expression)) fuel cfg,
+      runInterp sc fuel cfg = (·.1) <$> runInterpNested sc fuel cfg
+        { parent := cfg.getEnv.store, defined := none } := fun sc fuel cfg =>
+    runInterp_eq_nested_meter replayWM_throw_bind replayWM_tickIsCharge sc fuel cfg _
+  simp only [replayCandidateStop, replayCandidateStopNested, runCoreInterpNested, runCoreInterp,
+    Calls.runCallInterp, hrun]
+  rfl
+
+/-- The result of `replayCandidateStop` without the label is that of `replayCandidate`. -/
+theorem replayCandidateStop_fst (π : String → Option Procedure) (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (candidate : CexCandidateA Expression Command) (fuel work : Nat) :
+    (replayCandidateStop π target defaults candidate fuel work).1 =
+      replayCandidate π target defaults candidate fuel work := by
+  unfold replayCandidateStop replayCandidate
+  split
+  · rfl
+  generalize runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel candidate.cfg)
+    (liftReplayWCfg target fuel (.withDefaults defaults)) (Calls.assertFailureHaltW target fuel)
+    work candidate.oracle = p
+  obtain ⟨⟨_ | _ | _, o⟩, w⟩ := p <;> try rfl
+  dsimp only
+  generalize runReplayWLeft (runCoreInterp (m := ReplayWM Expression) π fuel candidate.cfg)
+    (liftReplayWCfg target fuel .strict) (Calls.assertFailureHaltW target fuel) w o = q
+  obtain ⟨⟨_ | _ | _, _⟩, _⟩ := q <;> rfl
+
+/-- Search an ordered candidate list (outermost first); first that validates.  The candidates'
+    runs share `work` steps, each from the steps the previous one left; also returns the work
+    left. -/
+@[expose] def replayCandidateLadder (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (candidates : List (CexCandidateA Expression Command)) (fuel work : Nat) :
+    Option (CexA Expression Command × Nat) × Nat :=
+  match candidates with
+  | [] => (none, work)
+  | c :: cs =>
+    match replayCandidate π target defaults c fuel work with
+    | (some r, w) => (some r, w)
+    | (none, w) => replayCandidateLadder π target defaults cs fuel w
 
 /-- **The standard replay step of a back-link**, as a claim usable at the source unit
     `stmts`: walk the incoming outcome's chain merging slices, then *re-validate* the
@@ -423,35 +570,42 @@ private theorem replayM_throw_bind {α β : Type} (e : StopReason)
     proposes a claim that both re-validates and is strictly inside `stmts` (a claim at
     the top of `stmts` is the top-level claim the back-link searches for directly, and
     is not routed through here).  The returned counterexample is `replayCandidate`'s
-    own output. -/
-@[expose] def chainReplayClaim (π : String → Option Procedure) (target : AssertId Expression)
+    own output.  The walk and the re-validation share `work` steps; also returns the work
+    left. -/
+@[expose] def chainReplayClaim (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr)
-    (stmts : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command) :
-    Option (CexA Expression Command × Nat) :=
-  match (chainWalk π target defaults replayFuelGuess o.slices o.claim).2 with
-  | none => none
-  | some (cand, f) =>
-    if isTopLevelAtB stmts cand.cfg then none
-    else replayCandidate π target defaults { cfg := cand.cfg, oracle := cand.oracle } f
+    (stmts : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command)
+    (work : Nat) : Option (CexA Expression Command × Nat) × Nat :=
+  match chainWalk π target defaults replayFuelGuess o.slices o.claim.get? work with
+  | ((_, none), w) => (none, w)
+  | ((_, some (cand, f)), w) =>
+    if isTopLevelAtB stmts cand.cfg then (none, w)
+    else replayCandidate π target defaults { cfg := cand.cfg, oracle := cand.oracle } f w
 
 /-- **Chain replay as an outcome** at the source unit `stmts`, headed by the top-level
     slice `top`: walk the chain of `o` merging slices, then re-validate the proposed
     claim with one `replayCandidate` at its fuel.  A re-validated claim at the top of
-    `stmts` is the lone claim `⟨[], some claim⟩`; one strictly inside `stmts` follows the
-    unconfirmed `top`; no (re-validated) claim leaves `top` alone. -/
-@[expose] def chainReplayOutcome (π : String → Option Procedure) (target : AssertId Expression)
+    `stmts` is the lone claim; one strictly inside `stmts` follows the unconfirmed `top`; no
+    (re-validated) claim leaves `top` alone, with the reason of the walk or the re-validation
+    (out of work when it runs out) above the reason of `o` (`UnconfirmedReason.above`).  The
+    walk and the re-validation share `work` steps. -/
+@[expose] def chainReplayOutcome (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr)
     (stmts : List (Stmt Expression Command)) (top : CexA Expression Command)
-    (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
-  match (chainWalk π target defaults replayFuelGuess o.slices o.claim).2 with
-  | none => ⟨[top], none⟩
-  | some (cand, f) =>
-    match replayCandidate π target defaults { cfg := cand.cfg, oracle := cand.oracle } f with
-    | none => ⟨[top], none⟩
-    | some claim =>
-      if isTopLevelAtB stmts claim.1.cfg then ⟨[], some claim⟩ else ⟨[top], some claim⟩
+    (o : BackLinkOutcome Expression Command) (work : Nat) : BackLinkOutcome Expression Command :=
+  match chainWalk π target defaults replayFuelGuess o.slices o.claim.get? work with
+  | ((_, none), w) => ⟨[top], .unconfirmed (o.reason.above (.ofLeft w))⟩
+  | ((_, some (cand, f)), w) =>
+    match replayCandidateStop π target defaults { cfg := cand.cfg, oracle := cand.oracle } f w
+    with
+    | ((none, w'), stop) => ⟨[top], .unconfirmed (o.reason.above (.ofStop stop w'))⟩
+    | ((some claim, _), _) =>
+      if isTopLevelAtB stmts claim.1.cfg then ⟨[], .confirmed claim.1 claim.2⟩
+      else ⟨[top], .confirmed claim.1 claim.2⟩
 
 end -- public section
 

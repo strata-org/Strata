@@ -8,19 +8,22 @@ module
 public import Strata.Languages.Core.FactoryInterp
 import all Strata.Languages.Core.FactoryInterp
 import all Strata.Languages.Core.Factory
+import all Strata.Languages.Core.AggregateTypesFactory
+import all Strata.DL.Util.FuncAttr
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.Factory
 public import Strata.Languages.Core.Counterexample.DivZero
 import all Strata.Languages.Core.Counterexample.DivZero
 
 /-!
-## The division, remainder, shift and concatenation operators in SMT-LIB's meaning
+## Operators in SMT-LIB's meaning
 
 `Core.Factory`'s evaluators decline bit-vector division and remainder at a zero divisor and
 shifts by the width or more, where Lean's operations and SMT-LIB's differ; bit-vector
 concatenation has no evaluator; truncating integer division and remainder are defined only by
 the SMT encoder's formula. So in a model of the factory alone these operators are free at
-exactly the arguments where the solver fixes a value.
+exactly the arguments where the solver fixes a value. Under the array theory, the encoder also
+sends the map and set operations marked as SMT-LIB's array operations to `select` and `store`.
 
 - `Core.DivShiftAsSMTLIB`: an operator interpretation gives these operators their SMT-LIB
   meaning at every argument
@@ -30,6 +33,11 @@ exactly the arguments where the solver fixes a value.
   it of a model adds no assumption
 - `Core.bvDivZeroValue_eq_divShift`: the values the counterexample replay gives a bit-vector
   division or remainder by zero are the ones `DivShiftAsSMTLIB` fixes
+- `Core.ArrayOpsAsSMTLIB`: an operator interpretation gives the functions marked as SMT-LIB's
+  array operations (`FuncAttr.smtArrayOp`) their meaning as `select` and `store`;
+  `Core.FactoryInterpModel.arrayOpsAsSMTLIB_model` proves it of the concrete interpretation
+  over every extension, `Core.factoryInterp_arrayOpsAsSMTLIB` is its instance, and
+  `Core.FactoryInterpModel.markedArrayOp_cases` lists the marked functions
 - `Core.Model`: Core's reference semantics, the models of `Core.Factory` that satisfy
   `RealsAsReal` and `DivShiftAsSMTLIB`; `Core.standardModel` is one
 -/
@@ -500,6 +508,166 @@ open FactoryInterpModel in
     factory's other constraints. -/
 theorem factoryInterp_divShiftAsSMTLIB : DivShiftAsSMTLIB factoryInterp.opInterp :=
   divShiftAsSMTLIB_model
+
+/-! ## The map and set operations in SMT-LIB's meaning -/
+
+/-- The type constructor of the first argument of `f`, if it has one. -/
+def firstArgHead (f : LFunc CoreLParams) : Option String :=
+  match f.inputs with
+  | (_, .tcons n _) :: _ => some n
+  | _ => none
+
+/-- `Core.Factory` has a function named `name`, marked as SMT-LIB's array operation `m`
+    (`FuncAttr.smtArrayOp`), whose first argument is a `c`. -/
+def MarkedArrayOp (name : String) (m : Strata.DL.Util.SmtArrayOp) (c : String) : Prop :=
+  ∃ f ∈ Core.Factory.toArray, f.name.name = name ∧
+    Strata.DL.Util.FuncAttr.smtArrayOp m ∈ f.attr ∧ firstArgHead f = some c
+
+/-- The sort `Set a → a → bool` of a set's membership test. -/
+@[match_pattern] abbrev setSelectSort (a : LSort) : LSort :=
+  .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a, .tcons "bool" []]]
+
+/-- The sort `Set a → a → Set a` of a set's insertion or removal. -/
+@[match_pattern] abbrev setStoreSort (a : LSort) : LSort :=
+  .tcons "arrow" [.tcons "Set" [a], .tcons "arrow" [a, .tcons "Set" [a]]]
+
+open Classical in
+/-- **An operator interpretation gives the functions marked as SMT-LIB's array operations
+    their SMT-LIB meaning**, by their mark (`FuncAttr.smtArrayOp`), as the SMT encoder reads
+    them under the array theory:
+    - on maps, a function marked `select` is application and one marked `store` is the update
+      of the function at one key, since a map denotes a function;
+    - on sets, a function marked `select` reads each set as a predicate, one-to-one and onto,
+      so a set is an SMT-LIB array of Booleans; and a function marked `storeBool b` updates
+      that predicate to `b` at one element.
+
+    The set clauses are stated through the membership test because a set's sort is given by
+    the type constructor interpretation, not by a fixed carrier.
+
+    The clauses are about the functions of `Core.Factory` that carry the mark, by name. The
+    encoder also routes the copies monomorphization makes of them, which keep the mark; a copy
+    is covered by reading it as its base at the copy's instance (`FuncAttr.monoCopyOf`), which
+    is monomorphization's obligation, so a proof that takes this as a premise still needs that
+    step for the copies.
+
+    No statement assumes it yet: `Core.Model` does not include it, and it becomes a premise
+    once the deductive-verification statement admits the array theory. -/
+structure ArrayOpsAsSMTLIB {tcInterp : TyConstrInterp} (op : OpInterp tcInterp) : Prop where
+  mapSelect : ∀ name, MarkedArrayOp name .select "Map" → ∀ k v : LSort,
+    op name (.tcons "arrow" [.tcons "Map" [k, v], .tcons "arrow" [k, v]])
+      = fun (m : SortDenote tcInterp k → SortDenote tcInterp v) x => m x
+  mapStore : ∀ name, MarkedArrayOp name .store "Map" → ∀ k v : LSort,
+    op name (.tcons "arrow" [.tcons "Map" [k, v],
+        .tcons "arrow" [k, .tcons "arrow" [v, .tcons "Map" [k, v]]]])
+      = fun (m : SortDenote tcInterp k → SortDenote tcInterp v) x y z =>
+          if z = x then y else m z
+  setSelect : ∀ name, MarkedArrayOp name .select "Set" → ∀ a : LSort,
+    (∀ s t : SortDenote tcInterp (.tcons "Set" [a]),
+      (op name (setSelectSort a) : _ → SortDenote tcInterp a → Bool) s
+        = (op name (setSelectSort a) : _ → SortDenote tcInterp a → Bool) t → s = t) ∧
+    ∀ g : SortDenote tcInterp a → Bool, ∃ s : SortDenote tcInterp (.tcons "Set" [a]),
+      (op name (setSelectSort a) : _ → SortDenote tcInterp a → Bool) s = g
+  setStore : ∀ sel, MarkedArrayOp sel .select "Set" → ∀ name b,
+    MarkedArrayOp name (.storeBool b) "Set" → ∀ a : LSort, ∀ s x,
+      (op sel (setSelectSort a) : SortDenote tcInterp (.tcons "Set" [a]) → _ → Bool)
+          ((op name (setStoreSort a) : _ → SortDenote tcInterp a → _) s x)
+        = fun y => if y = x then b
+            else (op sel (setSelectSort a) : _ → SortDenote tcInterp a → Bool) s y
+
+namespace FactoryInterpModel
+
+/-- The functions of `Core.Factory` marked as SMT-LIB's array operations are `select` and
+    `update` on maps and `Set.contains`, `Set.insert` and `Set.remove` on sets. -/
+theorem markedArrayOp_cases {name : String} {m : Strata.DL.Util.SmtArrayOp} {c : String}
+    (h : MarkedArrayOp name m c) :
+    (name, m, c) ∈ [("select", .select, "Map"), ("update", .store, "Map"),
+      ("Set.contains", .select, "Set"), ("Set.insert", .storeBool true, "Set"),
+      ("Set.remove", .storeBool false, "Set")] := by
+  obtain ⟨f, hf, rfl, hm, hc⟩ := h
+  have hmem : f ∈ Core.WFFactoryArray.map (·.func) :=
+    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
+  obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
+  rw [Array.mem_def] at hwf
+  simp only [Core.WFFactoryArray, Array.toList_appendList] at hwf
+  have h := (List.all_eq_true (p := fun wf : WFLFunc CoreLParams => wf.func.attr.toList.all fun
+      | .smtArrayOp m => [("select", Strata.DL.Util.SmtArrayOp.select, "Map"),
+          ("update", .store, "Map"), ("Set.contains", .select, "Set"),
+          ("Set.insert", .storeBool true, "Set"),
+          ("Set.remove", .storeBool false, "Set")].any
+            fun t => decide (t = (wf.func.name.name, m, (firstArgHead wf.func).getD ""))
+      | _ => true)).mp (by decide +kernel) wf hwf
+  have h := List.all_eq_true.mp h _ (Array.mem_toList_iff.mpr hm)
+  simp only [hc, Option.getD_some, List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_true,
+    decide_eq_true_eq] at h
+  simp only [List.mem_cons, List.mem_nil_iff, or_false]
+  rcases h with h | h | h | h | h <;> simp [← h]
+
+section OpLemmas
+variable [Extension] [ExtensionOp]
+set_option maxRecDepth 2000
+
+open Classical in
+/-- **Core's interpretation gives the functions marked as SMT-LIB's array operations their
+    SMT-LIB meaning**, for every reading of the datatypes and of the operators outside
+    `Core.Factory`. -/
+theorem arrayOpsAsSMTLIB_model : ArrayOpsAsSMTLIB (opInterp : OpInterp tcInterp) where
+  mapSelect name h k v := by
+    have hc := markedArrayOp_cases h
+    simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hc
+    rcases hc with ⟨rfl, -⟩ | ⟨-, h, -⟩ | ⟨-, -, h⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> try (simp at h; done)
+    funext m x
+    rw [opInterp_select k v k v m x]
+    simp
+  mapStore name h k v := by
+    have hc := markedArrayOp_cases h
+    simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hc
+    rcases hc with ⟨-, h, -⟩ | ⟨rfl, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> try (simp at h; done)
+    funext m x y z
+    rw [opInterp_update k v k v k v m x y z]
+    simp
+  setSelect name h a := by
+    have hc := markedArrayOp_cases h
+    simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hc
+    rcases hc with ⟨-, -, h⟩ | ⟨-, h, -⟩ | ⟨rfl, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> try (simp at h; done)
+    have hsel : (opInterp "Set.contains" (setSelectSort a) :
+        SortDenote tcInterp (.tcons "Set" [a]) → SortDenote tcInterp a → Bool)
+          = fun st x => (st : SetC a) (toC x) := by
+      funext st x
+      rw [opInterp_setContains a a st x, coe_self]
+    rw [hsel]
+    refine ⟨fun st st' heq => ?_, fun g => ⟨(fun y => g (ofC y) : SetC a), ?_⟩⟩
+    · funext y
+      have := congrFun heq (ofC y)
+      simpa using this
+    · funext x
+      simp
+  setStore sel hsel name b h a s x := by
+    have hs := markedArrayOp_cases hsel
+    simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hs
+    rcases hs with ⟨-, -, h⟩ | ⟨-, h, -⟩ | ⟨rfl, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> try (simp at h; done)
+    have hc := markedArrayOp_cases h
+    simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hc
+    funext y
+    rw [opInterp_setContains a a _ y, opInterp_setContains a a s]
+    rcases hc with ⟨-, h, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ | ⟨rfl, h, -⟩ | ⟨rfl, h, -⟩ <;>
+      simp only [reduceCtorEq, Strata.DL.Util.SmtArrayOp.storeBool.injEq] at h
+    · subst h
+      rw [opInterp_setInsert a a a s x]
+      by_cases hy : y = x <;> simp [hy] <;> rfl
+    · subst h
+      rw [opInterp_setRemove a a a s x]
+      by_cases hy : y = x <;> simp [hy] <;> rfl
+
+end OpLemmas
+
+end FactoryInterpModel
+
+open FactoryInterpModel in
+/-- The concrete Core interpretation gives the functions marked as SMT-LIB's array operations
+    their SMT-LIB meaning, so `ArrayOpsAsSMTLIB` is satisfiable together with the factory's
+    other constraints. -/
+theorem factoryInterp_arrayOpsAsSMTLIB : ArrayOpsAsSMTLIB factoryInterp.opInterp :=
+  arrayOpsAsSMTLIB_model
 
 /-- **The counterexample replay gives a zero divisor the values `DivShiftAsSMTLIB` fixes.** At
     a zero divisor, `bvDivZeroValue`, the value the replay of a counterexample uses

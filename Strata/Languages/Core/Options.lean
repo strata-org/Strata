@@ -205,6 +205,27 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | some n => if n == 0 then none else some (.pathsAbove n)
       | none => none
     else none
+/-- Whether a check the solver leaves undecided is asked again in a search for a model
+    (`--model-search`).
+    * `off` — no second query.
+    * `afterUnknown` — a check whose query the solver answers `unknown`, or does not answer
+      within its time limit, is asked again on its own, on its obligation under the model-search
+      encoding: sequences as records of a length and an element map (`Core.SeqRecordRewrite`),
+      with every axiom, the array theory and the solver's model finding on
+      (`modelSearchSolverOptions`). The encoding is for finding models only: its `sat` counts when
+      the model, read back as sequences, makes the obligation's assumptions true and its goal
+      false (the VC check); any other answer leaves the first one. -/
+inductive ModelSearchMode where
+  | off
+  | afterUnknown
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The modes by name: `off`, `after-unknown`. -/
+def ModelSearchMode.ofString? : String → Option ModelSearchMode
+  | "off" => some .off
+  | "after-unknown" => some .afterUnknown
+  | _ => none
+
 /-- How counterexample lifting (CEL) affects verification verdicts.
     * `off` — no VC check and no counterexample reconstruction; a solver `sat` is
       adjusted only by the pipeline phases' model validation
@@ -222,9 +243,7 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       declared before its check) gets one bounded solver call (`VCResult.factRecheck`); the
       end-to-end theorems cover the replay, and that those facts hold for the replayed values
       is checked by the solver, not proved, and
-      relies on the facts being encoded exactly.  A run that combines
-      it with passive VC generation (`--vcgen usp`, `--vcgen uwp`), which has no proved
-      back-link, is refused (`celModeGatingNoBackLinkMessage`). -/
+      relies on the facts being encoded exactly. -/
 inductive CELMode where
   | off
   | advisory
@@ -325,6 +344,9 @@ def LeanGenerator.flagName : LeanGenerator → String
   | .wp => "wp"
   | .vcgen => "vcgen"
 
+/-- The default of `VerifyOptions.liftWorkBudget`, in steps. -/
+def defaultLiftWorkBudget : Nat := 7000000
+
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
     `parseVerifyOptions` in StrataMain.lean in sync. -/
@@ -361,7 +383,8 @@ structure VerifyOptions where
   solverWallClockLimit : Nat := 0
   /-- Directory to store generated SMT-Lib (`.smt2`) files. Concurrent runs may share it: each
       verdict answers its own run's query, and a file name both runs use holds the query of the
-      run that wrote it last. -/
+      run that wrote it last. A model-search query (`modelSearchQuery`) is written as
+      `<label>_<n>.model-search.smt2`, numbered with the run's other files. -/
   vcDirectory : Option System.FilePath
   /-- Always generate SMT-Lib files, even if the verification
       condition is trivial (i.e. resolved by symbolic evaluation
@@ -471,6 +494,27 @@ structure VerifyOptions where
   leanCloserReport : Bool := false
   /-- With a Lean mode of `vcgen`, the VC generator of the certificates (`--lean-generator`). -/
   leanGenerator : LeanGenerator := .wp
+  /-- Whether undecided checks are asked again in a search for a model (`--model-search`); see
+      `ModelSearchMode`. -/
+  modelSearch : ModelSearchMode := .off
+  /-- The time limit, in seconds, of each query of the model search (`--model-search-timeout`);
+      `none` for `solverTimeout`. -/
+  modelSearchTimeout : Option Nat := none
+  /-- Whether the obligations being discharged are the model search's encoded obligations
+      (`Core.modelSearchEncodings`). Set by the model search for its own queries only. -/
+  modelSearchQuery : Bool := false
+  /-- The total work budget `B`, in steps of the evaluator and the interpreter, of one
+      obligation's counterexample lift (`--lift-work-budget`): each of its `k + 1` stages, one per
+      linked phase whose back-link replays for the obligation's target and one for the lift's own
+      runs (the VC check of the model among them), gets `B / (k + 1)` steps (`LiftWorkBudget`).
+      A check or replay that needs more steps than it has left supports no claim, so its result
+      is unknown. See `defaultLiftWorkBudget`. -/
+  liftWorkBudget : Nat := defaultLiftWorkBudget
+  /-- For each obligation label, the number `k` of linked phases the lift of a counterexample of
+      that obligation replays at (the largest, for a label several obligations share), from which
+      the VC check of its model starts the lift's own stage of `B / (k + 1)` steps
+      (`VerifyOptions.vcCheckWork`): set by the verifier once the pipeline has run. -/
+  liftStageCounts : Option (Thunk (Std.HashMap String (Thunk Nat))) := none
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -606,31 +650,6 @@ def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :
   if pct == 0 || t ≤ 1 then (t, 0) else
   let retry := max 1 (min ((t * pct + 50) / 100) (t - 1))
   (t - retry, retry)
-
-/-- The error a run reports when it combines `CELMode.gating` with a pipeline that runs a VC
-    generation phase without a proved counterexample back-link: passive VC generation
-    (`--vcgen usp`, `--vcgen uwp`). -/
-def celModeGatingNoBackLinkMessage : String :=
-  "--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure \
-    only for a counterexample lifted back to the source program, and passive VC generation \
-    has no proved counterexample back-link, so every result would be reported unknown. Use \
-    --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen \
-    symbolic, symexec or wp."
-
-/-- Whether the default phase order of `o`'s VC generator runs passive VC generation
-    (`--vcgen usp`, `--vcgen uwp`). -/
-def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
-  o.vcgen == .usp || o.vcgen == .uwp
-
-/-- Whether `o` asks for `CELMode.gating` on a pipeline that runs a VC generation phase without
-    a proved counterexample back-link, given whether the pipeline runs passive VC generation
-    (`runsPassiveVC`); such a run is refused with `celModeGatingNoBackLinkMessage`. -/
-def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsPassiveVC : Bool) : Bool :=
-  o.celMode == .gating && runsPassiveVC
-
-/-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
-def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=
-  o.celGatingNoBackLink o.defaultRunsPassiveVC
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }

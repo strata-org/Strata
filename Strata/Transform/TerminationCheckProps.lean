@@ -770,30 +770,41 @@ private theorem intSiteObligations_intKinds {block : List Function}
     Expression.Expr :=
   Lemma.forallAbstractingCalls block func.typeArgs func.inputs.toList (termLemmaBody func ob)
 
+/-- A call site `s` passes at least as many arguments as its callee has inputs, when the
+    callee has an entry in the measure kinds `kinds`. -/
+private def SiteFullK (kinds : List (String × DecreasesKind × Function)) (s : TermCallSite) :
+    Prop :=
+  ∀ n k callee, kinds.find? (fun (n, _, _) => n == s.callee) = some (n, k, callee) →
+    callee.inputs.length ≤ s.args.length
+
 /-- **The lemmas `mkTermCheckLemmas` makes for a function of int-valued measure**, in a block of
-    int-valued measures: one per obligation of the call sites of its beta-reduced body. -/
+    int-valued measures, when every call site of its beta-reduced body passes all the callee's
+    inputs: one per obligation of the call sites of that body, followed by lemmas `false`. -/
 private theorem mkTermCheckLemmas_intValued {func : Function} {block : List Function}
     {callerμ : Expression.Expr} {kinds : List (String × DecreasesKind × Function)}
     {axs : List (String × Expression.Expr)} {tf : @TypeFactory Unit}
-    {tyTaken : Std.HashSet String} {rankName : String → String} {ls : List Lemma}
-    {body : Expression.Expr}
+    {tyTaken : Std.HashSet String} {rankName : String → String}
+    {ls : List (Lemma × Option ExpressionMetadata)} {body : Expression.Expr}
     (hk : ∀ x ∈ kinds, ∃ μ, x.2.1 = .intValued μ) (hb : func.body = some body)
+    (hfull : ∀ s, TermCallSite.At (block.map (·.name.name))
+      (LExpr.betaReduceRedexesPreservingArgs body) [] s → SiteFullK kinds s)
     (h : mkTermCheckLemmas func block (.intValued callerμ) kinds axs tf tyTaken rankName =
       .ok ls) :
-    (∀ l ∈ ls, l.typeArgs = func.typeArgs) ∧ ∃ obs : List Expression.Expr,
+    ∃ obs : List Expression.Expr,
       (∀ ob, ob ∈ obs ↔ ∃ s, TermCallSite.At (block.map (·.name.name))
           (LExpr.betaReduceRedexesPreservingArgs body) [] s ∧
         ob ∈ (intSiteObligations kinds callerμ tyTaken s).map s.close) ∧
-      ls.map (·.e) = obs.map (termLemmaFormula func block) := by
+      ∃ pre extra, ls = pre ++ extra ∧ (∀ l ∈ pre, l.1.typeArgs = func.typeArgs) ∧
+        pre.map (·.1.e) = obs.map (termLemmaFormula func block) ∧
+        ∀ l ∈ extra, l.1.e = LExpr.false coreLoc := by
   unfold mkTermCheckLemmas at h
   simp only [hb, computeCallerMeasure, Except.bind_is_ok] at h
   obtain ⟨_, hμ, obs, hobs, hls⟩ := h
   cases hμ
   simp only [pure, Except.pure, Except.ok.injEq] at hls
   subst hls
-  refine ⟨fun l hl => ?_, obs, (go_spec _ _ _ _ _ hobs).of_fun fun s _ obs' h => ?_, ?_⟩
-  · obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp hl
-    rfl
+  refine ⟨obs, (go_spec _ _ _ _ _ hobs).of_fun fun s hs obs' h => ?_, _, _, rfl,
+    fun l hl => ?_, ?_, fun l hl => ?_⟩
   · simp only at h
     unfold intSiteObligations
     split at h
@@ -803,7 +814,7 @@ private theorem mkTermCheckLemmas_intValued {func : Function} {block : List Func
       subst hμ
       simp only [heq]
       by_cases hlt : s.args.length < callee.inputs.length
-      · simp [hlt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · exact absurd (hfull s hs _ _ _ heq) (by omega)
       have hlen : (callee.inputs.keys.length != (s.args.take callee.inputs.length).length) =
           false := by
         rw [List.length_take, ListMap.keys.length, Nat.min_eq_left (by omega)]
@@ -823,28 +834,34 @@ private theorem mkTermCheckLemmas_intValued {func : Function} {block : List Func
     · rename_i heq
       simp only [heq]
       cases h; rfl
+  · obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp hl
+    rfl
   · apply List.ext_getElem <;> simp [termLemmaFormula, termLemmaBody]
+  · obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp hl
+    rfl
 
-/-- **At every call site of a function whose lemmas `mkTermCheckLemmas` makes, the callee's
-    measure has no bound variable and calls no member of the block.** -/
+/-- **At every call site of a function whose lemmas `mkTermCheckLemmas` makes that passes all
+    the callee's inputs (`SiteFullK`), the callee's measure has no bound variable and calls no
+    member of the block.** -/
 private theorem mkTermCheckLemmas_closed {func : Function} {block : List Function}
     {callerμ : Expression.Expr} {kinds : List (String × DecreasesKind × Function)}
     {axs : List (String × Expression.Expr)} {tf : @TypeFactory Unit}
-    {tyTaken : Std.HashSet String} {rankName : String → String} {ls : List Lemma}
-    {body : Expression.Expr} (hb : func.body = some body)
+    {tyTaken : Std.HashSet String} {rankName : String → String}
+    {ls : List (Lemma × Option ExpressionMetadata)} {body : Expression.Expr}
+    (hb : func.body = some body)
     (h : mkTermCheckLemmas func block (.intValued callerμ) kinds axs tf tyTaken rankName =
       .ok ls) :
     ∀ s, TermCallSite.At (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
-      [] s → SiteMeasureClosedK kinds (block.map (·.name.name)) tyTaken s := by
+      [] s → SiteFullK kinds s → SiteMeasureClosedK kinds (block.map (·.name.name)) tyTaken s := by
   unfold mkTermCheckLemmas at h
   simp only [hb, computeCallerMeasure, Except.bind_is_ok] at h
   obtain ⟨_, hμ, obs, hobs, -⟩ := h
   cases hμ
-  intro s hs n callee μ heq
+  intro s hs hfull n callee μ heq
   obtain ⟨obs', h⟩ := (go_spec _ _ _ _ _ hobs).1 s hs
   simp only [heq] at h
   by_cases hlt : s.args.length < callee.inputs.length
-  · simp [hlt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  · exact absurd (hfull _ _ _ heq) (by omega)
   have hlen : (callee.inputs.keys.length != (s.args.take callee.inputs.length).length) = false := by
     rw [List.length_take, ListMap.keys.length, Nat.min_eq_left (by omega)]
     exact bne_self_eq_false _
@@ -952,18 +969,24 @@ private theorem IntBlockLemmasIn.mono {block : List Function} {tyTaken : Std.Has
     have ⟨l, md, hl, h1, h2⟩ := (h f hf μ hμ body hb s hs).2 ob hob
     ⟨l, md, hsub _ hl, h1, h2⟩⟩
 
-/-- The lemmas `ls` are those of the member `g` of the block `block` of int-valued measures, up
-    to their names: one per obligation of the call sites of `g`'s beta-reduced body. -/
+/-- The lemmas `ls`, with their locations, are those of the member `g` of the block `block` of
+    int-valued measures, up to their names, when every call site of `g`'s beta-reduced body passes
+    all the callee's inputs: one per obligation of the call sites of that body, followed by
+    others; and they include a lemma `false` when a call site of that body passes fewer. -/
 private def LemmasFor (block : List Function) (tyTaken : Std.HashSet String) (g : Function)
-    (ls : List Lemma) : Prop :=
+    (ls : List (Lemma × Option ExpressionMetadata)) : Prop :=
   ∀ μ, intMeasureOf? g = some μ → ∀ body, g.body = some body →
-    (∀ l ∈ ls, l.typeArgs = g.typeArgs) ∧
+    ((∀ s, TermCallSite.At (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
+      [] s → SiteFullK (intKinds block) s) →
     (∀ s, TermCallSite.At (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
       [] s → SiteMeasureClosed block tyTaken s) ∧ ∃ obs : List Expression.Expr,
       (∀ ob, ob ∈ obs ↔ ∃ s, TermCallSite.At (block.map (·.name.name))
           (LExpr.betaReduceRedexesPreservingArgs body) [] s ∧
         ob ∈ (blockSiteObligations block μ tyTaken s).map s.close) ∧
-      ls.map (·.e) = obs.map (termLemmaFormula g block)
+      ∃ pre extra, ls = pre ++ extra ∧ (∀ l ∈ pre, l.1.typeArgs = g.typeArgs) ∧
+        pre.map (·.1.e) = obs.map (termLemmaFormula g block)) ∧
+    ∀ s, TermCallSite.At (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
+      [] s → ¬ SiteFullK (intKinds block) s → ∃ l ∈ ls, l.1.e = LExpr.false coreLoc
 
 /-- On a block of int-valued measures, `SiteMeasureClosedK` of the kind list `termCheck` builds
     is `SiteMeasureClosed`. -/
@@ -977,34 +1000,197 @@ private theorem siteMeasureClosed_intKinds {block : List Function} {tyTaken : St
   rw [List.find?_map]
   simp only [Function.comp_def, hf, hμ, Option.map_some, Option.getD_some]
 
+/-- The innermost head of an application, the expression itself when it is not one. -/
+private def appHead : Expression.Expr → Expression.Expr
+  | .app _ f _ => appHead f
+  | e => e
+
+/-- The head `getLFuncCall` finds is an operator exactly when the innermost head is. -/
+private theorem getLFuncCall_go_isOp (e : Expression.Expr) :
+    (∀ acc, (getLFuncCall.go e acc).1.isOp = (appHead e).isOp) ∧
+    ∀ m x acc, (getLFuncCall.go (.app m e x) acc).1.isOp = (appHead e).isOp := by
+  induction e with
+  | app m f a ihf _ => exact ⟨ihf.2 m a, fun _ _ _ => ihf.1 _⟩
+  | op => exact ⟨fun _ => rfl, fun _ _ _ => rfl⟩
+  | _ => exact ⟨fun _ => rfl, fun _ _ _ => rfl⟩
+
+/-- `unappliedUses` walks an application whose innermost head is not an operator through its
+    function and its argument. -/
+private theorem unappliedUses_go_app {arity : List (String × Nat)} {m : ExpressionMetadata}
+    {fn arg : Expression.Expr} (h : (appHead fn).isOp = false) :
+    unappliedUses.go arity (.app m fn arg) = unappliedUses.go arity fn ++
+      unappliedUses.go arity arg := by
+  rw [unappliedUses.go]
+  split
+  rename_i op args hget
+  have hop : op.isOp = false := by
+    have hcall := (getLFuncCall_go_isOp fn).2 m arg []
+    rw [show getLFuncCall.go (.app m fn arg) [] = (op, args) from hget] at hcall
+    exact hcall.trans h
+  dsimp only
+  split
+  · simp [LExpr.isOp] at hop
+  · rfl
+
+/-- An argument that `getLFuncCall` collects under a head that is not an operator, other than
+    one of the accumulator `acc`, has its uses among those of the whole application. -/
+private theorem unappliedUses_go_of_arg {arity : List (String × Nat)} (e : Expression.Expr) :
+    (∀ acc, (getLFuncCall.go e acc).1.isOp = false → ∀ a ∈ (getLFuncCall.go e acc).2,
+      a ∈ acc ∨ (unappliedUses.go arity a ≠ [] → unappliedUses.go arity e ≠ [])) ∧
+    ∀ m x acc, (getLFuncCall.go (.app m e x) acc).1.isOp = false →
+      ∀ a ∈ (getLFuncCall.go (.app m e x) acc).2,
+      a ∈ acc ∨ (unappliedUses.go arity a ≠ [] → unappliedUses.go arity (.app m e x) ≠ []) := by
+  induction e with
+  | app m f a ihf _ =>
+    refine ⟨ihf.2 m a, fun m' x acc hop b hb => ?_⟩
+    have hf : (appHead f).isOp = false := ((getLFuncCall_go_isOp f).1 _).symm.trans hop
+    rw [unappliedUses_go_app (fn := .app m f a) hf, unappliedUses_go_app hf]
+    rcases ihf.1 _ hop b hb with hb | hb
+    · simp only [List.cons_append, List.nil_append, List.mem_cons] at hb
+      rcases hb with rfl | rfl | hb
+      · exact .inr fun h => by simp [h]
+      · exact .inr fun h => by simp [h]
+      · exact .inl hb
+    · exact .inr fun h => by simp [hb h]
+  | op => exact ⟨fun _ _ _ hb => .inl hb, fun _ _ _ h => nomatch h⟩
+  | _ => exact ⟨fun _ _ _ hb => .inl hb, fun _ _ _ _ _ hb => .inl hb⟩
+
+/-- At a call site of a function of the block passing fewer arguments than the callee has
+    inputs, `unappliedUses` lists a use. -/
+private theorem unappliedUses_go_ne_nil_of_at {arity : List (String × Nat)} {names : List String}
+    {e : Expression.Expr} {conds : List (ExpressionMetadata × Expression.Expr)}
+    {s : TermCallSite} (h : TermCallSite.At names e conds s) {k : Nat}
+    (hk : arity.lookup s.callee = some k) (hlt : s.args.length < k) :
+    unappliedUses.go arity e ≠ [] := by
+  induction h with
+  | iteC _ ih | iteT _ ih | iteF _ ih =>
+    rw [unappliedUses.go]; simp [ih hk hlt]
+  | eqL _ ih | eqR _ ih =>
+    rw [unappliedUses.go]; simp [ih hk hlt]
+  | abs _ ih | quant _ ih =>
+    rw [unappliedUses.go]; exact ih hk hlt
+  | op _ =>
+    rw [unappliedUses.go]
+    simp only at hk hlt
+    simp [hk]; omega
+  | @arg m fn arg op args i a conds s hget hi _ ih =>
+    cases hop : op.isOp
+    · have hgo := (unappliedUses_go_of_arg (arity := arity) (.app m fn arg)).1 []
+      rw [show getLFuncCall.go (.app m fn arg) [] = (op, args) from hget] at hgo
+      exact ((hgo hop a (List.mem_of_getElem? hi)).resolve_left (by simp)) (ih hk hlt)
+    obtain ⟨m', g, ty, rfl⟩ : ∃ m' g ty, op = .op m' g ty := by
+      cases op <;> first | exact ⟨_, _, _, rfl⟩ | simp [LExpr.isOp] at hop
+    have hne : (args.attach.flatMap fun ⟨a, _⟩ => unappliedUses.go arity a) ≠ [] := by
+      simp only [ne_eq, List.flatMap_eq_nil_iff, List.mem_attach, true_implies, Subtype.forall]
+      exact fun hall => ih hk hlt (hall a (List.mem_of_getElem? hi))
+    rw [unappliedUses.go]
+    split
+    rename_i op' args' hget'
+    rw [hget] at hget'
+    cases hget'
+    dsimp only
+    split <;> (try split) <;> first
+      | exact hne
+      | exact List.append_ne_nil_of_left_ne_nil hne _
+  | @call m fn arg m' g ty args conds hget _ =>
+    rw [unappliedUses.go]
+    split
+    rename_i op' args' hget'
+    rw [hget] at hget'
+    cases hget'
+    simp only at hk hlt
+    simp only [hk]
+    split <;> first | omega | simp_all
+  | @fn m fn arg op args conds s hget hop _ ih | @appArg m fn arg op args conds s hget hop _ ih =>
+    have hf : (appHead fn).isOp = false := by
+      have := (getLFuncCall_go_isOp fn).2 m arg []
+      rw [show getLFuncCall.go (.app m fn arg) [] = (op, args) from hget] at this
+      exact this.symm.trans hop
+    rw [unappliedUses_go_app hf]
+    simp [ih hk hlt]
+
+/-- The input count list `mkTermCheckLemmas` builds gives a function's input count wherever the
+    kind list `termCheck` builds for a block of int-valued measures finds it. -/
+private theorem lookup_of_find?_intKinds {block : List Function} {c n : String}
+    {k : DecreasesKind} {callee : Function}
+    (h : (intKinds block).find? (fun (n, _, _) => n == c) = some (n, k, callee)) :
+    (block.map fun g => (g.name.name, g.inputs.length)).lookup c = some callee.inputs.length := by
+  induction block with
+  | nil => simp [intKinds] at h
+  | cons g t ih =>
+    simp only [intKinds, List.map_cons, List.find?_cons] at h ih
+    simp only [List.map_cons, List.lookup_cons]
+    by_cases hc : g.name.name = c
+    · subst hc
+      simp only [beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at h ⊢
+      rw [h.2.2]
+    · have hc' : (c == g.name.name) = false := beq_eq_false_iff_ne.mpr (Ne.symm hc)
+      simp only [beq_eq_false_iff_ne.mpr hc, hc'] at h ⊢
+      exact ih h
+
+/-- **The lemmas `mkTermCheckLemmas` makes for a function, in a block of int-valued measures,
+    whose beta-reduced body has a call site passing fewer arguments than the callee has inputs,
+    include a lemma `false`.** -/
+private theorem mkTermCheckLemmas_false_of_short {func : Function} {block : List Function}
+    {callerμ : Expression.Expr} {axs : List (String × Expression.Expr)}
+    {tf : @TypeFactory Unit} {tyTaken : Std.HashSet String} {rankName : String → String}
+    {ls : List (Lemma × Option ExpressionMetadata)} {body : Expression.Expr} {s : TermCallSite}
+    (hb : func.body = some body)
+    (hs : TermCallSite.At (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
+      [] s)
+    (hshort : ¬ SiteFullK (intKinds block) s)
+    (h : mkTermCheckLemmas func block (.intValued callerμ) (intKinds block) axs tf tyTaken
+      rankName = .ok ls) :
+    ∃ l ∈ ls, l.1.e = LExpr.false coreLoc := by
+  simp only [SiteFullK, Classical.not_forall, Nat.not_le] at hshort
+  obtain ⟨_, _, _, heq, hlt⟩ := hshort
+  have hne : unappliedUses (block.map fun g => (g.name.name, g.inputs.length)) body ≠ [] :=
+    unappliedUses_go_ne_nil_of_at hs (lookup_of_find?_intKinds heq) hlt
+  unfold mkTermCheckLemmas at h
+  simp only [hb, computeCallerMeasure, Except.bind_is_ok] at h
+  obtain ⟨_, hμ, obs, -, hls⟩ := h
+  cases hμ
+  simp only [pure, Except.pure, Except.ok.injEq] at hls
+  subst hls
+  have hpos := List.length_pos_iff.mpr hne
+  exact ⟨_, List.mem_append_right _ (List.mem_mapIdx.mpr ⟨0, by simp; omega, rfl⟩), rfl⟩
 /-- The lemmas `mkTermCheckLemmas` makes for a member of a block of int-valued measures, renamed,
     are `LemmasFor` the member. -/
 private theorem lemmasFor_of_mk {block : List Function}
     (hint : ∀ g ∈ block, (intMeasureOf? g).isSome) {g : Function}
     {axs : List (String × Expression.Expr)} {tf : @TypeFactory Unit}
-    {tyTaken : Std.HashSet String} {rankName : String → String} {r ls : List Lemma}
+    {tyTaken : Std.HashSet String} {rankName : String → String}
+    {r ls : List (Lemma × Option ExpressionMetadata)}
     (hr : mkTermCheckLemmas g block (.intValued ((intMeasureOf? g).getD default))
       (intKinds block) axs tf tyTaken rankName = .ok r)
-    (hls : ls.map (fun l => (l.e, l.typeArgs)) = r.map (fun l => (l.e, l.typeArgs))) :
+    (hls : ls.map (fun l => (l.1.e, l.1.typeArgs)) = r.map (fun l => (l.1.e, l.1.typeArgs))) :
     LemmasFor block tyTaken g ls := by
   intro μ hμ body hb
   rw [hμ, Option.getD_some] at hr
-  obtain ⟨hty, obs, hobs, hmap⟩ := mkTermCheckLemmas_intValued
+  refine ⟨fun hfull => ?_, fun s hs hshort => ?_⟩
+  rotate_left
+  · obtain ⟨l, hl, hle⟩ := mkTermCheckLemmas_false_of_short hb hs hshort hr
+    have hmem : (l.1.e, l.1.typeArgs) ∈ ls.map (fun l => (l.1.e, l.1.typeArgs)) :=
+      hls ▸ List.mem_map_of_mem hl
+    obtain ⟨l', hl', he'⟩ := List.mem_map.mp hmem
+    exact ⟨l', hl', (Prod.mk.inj he').1.trans hle⟩
+  obtain ⟨obs, hobs, pre, extra, rfl, hty, hmap, -⟩ := mkTermCheckLemmas_intValued
     (fun x hx => by
       simp only [intKinds, List.mem_map] at hx
       obtain ⟨_, _, rfl⟩ := hx
       exact ⟨_, rfl⟩)
-    hb hr
-  have he : ls.map (·.e) = r.map (·.e) := by
-    simpa [Function.comp_def] using congrArg (List.map Prod.fst) hls
-  have ht : ls.map (·.typeArgs) = r.map (·.typeArgs) := by
-    simpa [Function.comp_def] using congrArg (List.map Prod.snd) hls
-  refine ⟨fun l hl => ?_,
-    fun s hs => siteMeasureClosed_intKinds (mkTermCheckLemmas_closed hb hr s hs),
-    obs, fun ob => by simp only [hobs, intSiteObligations_intKinds hint], he.trans hmap⟩
-  have hmem : l.typeArgs ∈ r.map (·.typeArgs) := ht ▸ List.mem_map_of_mem hl
-  obtain ⟨l', hl', he'⟩ := List.mem_map.mp hmem
-  exact he' ▸ hty l' hl'
+    hb hfull hr
+  rw [List.map_append, List.map_eq_append_iff] at hls
+  obtain ⟨pre', extra', rfl, hpre, -⟩ := hls
+  refine ⟨fun s hs => siteMeasureClosed_intKinds (mkTermCheckLemmas_closed hb hr s hs (hfull s hs)),
+    obs, fun ob => by simp only [hobs, intSiteObligations_intKinds hint], pre', extra', rfl,
+    fun l hl => ?_, ?_⟩
+  · have hmem : (l.1.e, l.1.typeArgs) ∈ pre.map (fun l => (l.1.e, l.1.typeArgs)) :=
+      hpre ▸ List.mem_map_of_mem hl
+    obtain ⟨l', hl', he'⟩ := List.mem_map.mp hmem
+    exact (Prod.mk.inj he').2 ▸ hty l' hl'
+  · rw [← hmap]
+    simpa [Function.comp_def] using congrArg (List.map Prod.fst) hpre
 
 /-- In a block whose members' names differ, the kind list `termCheck` builds finds a member's
     own entry. -/
@@ -1026,47 +1212,113 @@ private theorem find?_intKinds {block : List Function} (hnd : (block.map (·.nam
       simp only [hne]
       exact ih hnd.2 hg
 
+/-- The lemma at position `j` of the lemmas of the member at position `i` of a block is among the
+    lemmas `termCheck` records for the block, with their metadata. -/
+private theorem lemma_mem_marked {block : List Function}
+    {T : List (List (Lemma × Option ExpressionMetadata))}
+    (mdOf : Function → Option ExpressionMetadata → Nat → Nat → Imperative.MetaData Expression)
+    {i j : Nat} (hi : i < block.length) (hi' : i < T.length) (hj : j < T[i].length) :
+    Decl.lemma T[i][j].1 (mdOf block[i] T[i][j].2 j T[i].length) ∈ (((block.zip T).flatMap
+      fun x => x.2.mapIdx fun i (l, loc) => (l, mdOf x.1 loc i x.2.length)).map
+        fun p => Decl.lemma p.1 p.2) := by
+  simp only [List.mem_map, List.mem_flatMap]
+  refine ⟨(T[i][j].1, mdOf block[i] T[i][j].2 j T[i].length), ⟨(block[i], T[i]), ?_, ?_⟩, rfl⟩
+  · exact List.mem_iff_getElem.mpr ⟨i, by simp only [List.length_zip]; omega, by simp⟩
+  · exact List.mem_mapIdx.mpr ⟨j, hj, rfl⟩
+
 /-- The lemmas `termCheck` records for each member of a block of int-valued measures, with their
-    metadata, include one for every obligation of every call site of the member. -/
+    metadata, include one for every obligation of every call site of the member, when every call
+    site of every member passes all the callee's inputs. -/
 private theorem lemmas_of_rel {block : List Function} {tyTaken : Std.HashSet String}
-    {T : List (List Lemma)} (h : List.Rel₂ (LemmasFor block tyTaken) block T)
-    (mdOf : Function → Nat → Nat → Imperative.MetaData Expression) :
+    {T : List (List (Lemma × Option ExpressionMetadata))}
+    (h : List.Rel₂ (LemmasFor block tyTaken) block T)
+    (hfull : ∀ f ∈ block, ∀ body, f.body = some body → ∀ s, TermCallSite.At
+      (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body) [] s →
+      SiteFullK (intKinds block) s)
+    (mdOf : Function → Option ExpressionMetadata → Nat → Nat → Imperative.MetaData Expression) :
     IntBlockLemmasIn block tyTaken (((block.zip T).flatMap fun x =>
-      x.2.mapIdx fun i l => (l, mdOf x.1 i x.2.length)).map fun p => Decl.lemma p.1 p.2) := by
+      x.2.mapIdx fun i (l, loc) => (l, mdOf x.1 loc i x.2.length)).map
+        fun p => Decl.lemma p.1 p.2) := by
   intro f hf μ hμ body hb s hs
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hf
   have hlen := h.length_eq
   have hi' : i < T.length := hlen ▸ hi
   have hR : LemmasFor block tyTaken block[i] T[i] :=
     h.get? i (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem hi')
-  obtain ⟨hty, hcl, obs, hobs, hmap⟩ := hR μ hμ body hb
+  obtain ⟨hcl, obs, hobs, pre, extra, hT, hty, hmap⟩ := (hR μ hμ body hb).1 (hfull _ hf body hb)
   refine ⟨hcl s hs, fun ob hob => ?_⟩
-  have hmem : termLemmaFormula block[i] block ob ∈ T[i].map (·.e) := by
+  have hmem : termLemmaFormula block[i] block ob ∈ pre.map (·.1.e) := by
     rw [hmap]; exact List.mem_map_of_mem ((hobs ob).2 ⟨s, hs, hob⟩)
   obtain ⟨l, hl, hle⟩ := List.mem_map.mp hmem
-  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hl
-  refine ⟨T[i][j], mdOf block[i] j T[i].length, ?_, hty _ hl, hle⟩
-  simp only [List.mem_map, List.mem_flatMap]
-  refine ⟨(T[i][j], mdOf block[i] j T[i].length), ⟨(block[i], T[i]), ?_, ?_⟩, rfl⟩
-  · exact List.mem_iff_getElem.mpr ⟨i, by simp only [List.length_zip]; omega, by simp⟩
-  · exact List.mem_mapIdx.mpr ⟨j, hj, rfl⟩
+  have hl' : l ∈ T[i] := hT ▸ List.mem_append_left _ hl
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hl'
+  exact ⟨_, _, lemma_mem_marked mdOf hi hi' hj, hty _ hl, hle⟩
 
-/-- **`termCheck`'s declaration loop emits a termination lemma for every obligation of every
-    call site of a block of int-valued measures** (`IntBlockLemmasIn`). -/
+/-- The declarations `out` hold a lemma `false` of a member of the block `block` with metadata
+    `md`: `out` holds the block with each member's lemma list extended by a list of names, one
+    of which is the lemma's. -/
+private def BlockFalseLemmaIn (block : List Function) (md : Imperative.MetaData Expression)
+    (out : List Decl) : Prop :=
+  ∃ l lmd, Decl.lemma l lmd ∈ out ∧ l.e = LExpr.false coreLoc ∧
+    ∃ ns : List (List String), ns.length = block.length ∧
+      Decl.recFuncBlock ((block.zip ns).map fun x => { x.1 with lemmas := x.1.lemmas ++ x.2 }) md
+        ∈ out ∧ ∃ n ∈ ns, l.name ∈ n
+
+/-- The declarations `out` hold the lemmas of the block `block` of int-valued measures
+    (`IntBlockLemmasIn`), or a lemma `false` of a member of the block (`BlockFalseLemmaIn`). -/
+private def IntBlockLemmasOrFalse (block : List Function) (md : Imperative.MetaData Expression)
+    (tyTaken : Std.HashSet String) (out : List Decl) : Prop :=
+  IntBlockLemmasIn block tyTaken out ∨ BlockFalseLemmaIn block md out
+
+/-- Declarations holding the lemmas of a block, or a lemma `false` of a member, still do when
+    extended. -/
+private theorem IntBlockLemmasOrFalse.mono {block : List Function}
+    {md : Imperative.MetaData Expression} {tyTaken : Std.HashSet String} {out out' : List Decl}
+    (h : IntBlockLemmasOrFalse block md tyTaken out) (hsub : ∀ d ∈ out, d ∈ out') :
+    IntBlockLemmasOrFalse block md tyTaken out' :=
+  h.imp (·.mono hsub) fun ⟨l, lmd, hl, he, ns, hlen, hb, hn⟩ =>
+    ⟨l, lmd, hsub _ hl, he, ns, hlen, hsub _ hb, hn⟩
+
+/-- The lemmas `termCheck` makes for a block of int-valued measures include a lemma `false` of
+    a member when a call site of a member passes fewer arguments than the callee has inputs. -/
+private theorem false_of_rel {block : List Function} {tyTaken : Std.HashSet String}
+    {T : List (List (Lemma × Option ExpressionMetadata))}
+    (h : List.Rel₂ (LemmasFor block tyTaken) block T)
+    (hint : ∀ g ∈ block, (intMeasureOf? g).isSome)
+    (hshort : ¬ ∀ f ∈ block, ∀ body, f.body = some body → ∀ s, TermCallSite.At
+      (block.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body) [] s →
+      SiteFullK (intKinds block) s) :
+    ∃ i, ∃ _ : i < block.length, ∃ hi' : i < T.length, ∃ j, ∃ _ : j < T[i].length,
+      T[i][j].1.e = LExpr.false coreLoc := by
+  simp only [Classical.not_forall] at hshort
+  obtain ⟨f, hf, body, hb, s, hs, hns⟩ := hshort
+  obtain ⟨μ, hμ⟩ := Option.isSome_iff_exists.mp (hint f hf)
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hf
+  have hi' : i < T.length := h.length_eq ▸ hi
+  have hR : LemmasFor block tyTaken block[i] T[i] :=
+    h.get? i (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem hi')
+  obtain ⟨l, hl, hle⟩ := (hR μ hμ body hb).2 s hs hns
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hl
+  exact ⟨i, hi, hi', j, hj, hle⟩
+
+/-- **`termCheck`'s declaration loop emits, for every block of int-valued measures, a
+    termination lemma for every obligation of every call site of the block
+    (`IntBlockLemmasIn`), or a lemma `false` for a member of the block, as it does for a member
+    used without all its arguments** (`IntBlockLemmasOrFalse`). -/
 private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : List Decl)
     (tf : @TypeFactory Unit) (emitted : Std.HashSet String) (tyTaken : Std.HashSet String) :
     Post (termCheckDecls taken decls tf emitted tyTaken) fun (_, out) =>
-      ∀ fs md, Decl.recFuncBlock fs md ∈ decls → IntBlock fs → IntBlockLemmasIn fs tyTaken out := by
+      ∀ fs md, Decl.recFuncBlock fs md ∈ decls → IntBlock fs → IntBlockLemmasOrFalse fs md tyTaken out := by
   unfold termCheckDecls
   refine Post.bind (Post.true _) fun _ _ => ?_
   refine Post.bind (Q₁ := fun (b : Array Decl × Bool × List Decl × @TypeFactory Unit ×
       Std.HashSet String × Std.HashSet String) =>
       ∀ fs md, Decl.recFuncBlock fs md ∈ decls → IntBlock fs →
-        IntBlockLemmasIn fs tyTaken b.1.toList)
+        IntBlockLemmasOrFalse fs md tyTaken b.1.toList)
     (Post.loop (fun b => b.2.2.1.length) (I := fun b =>
       (∀ d ∈ b.2.2.1, d ∈ decls) ∧
       ∀ fs md, Decl.recFuncBlock fs md ∈ decls → IntBlock fs →
-        Decl.recFuncBlock fs md ∈ b.2.2.1 ∨ IntBlockLemmasIn fs tyTaken b.1.toList) ?_ _
+        Decl.recFuncBlock fs md ∈ b.2.2.1 ∨ IntBlockLemmasOrFalse fs md tyTaken b.1.toList) ?_ _
       ⟨fun _ h => h, fun _ _ h _ => .inl h⟩) ?_
   · rintro ⟨acc, changed, remaining, tf', em, tk⟩ ⟨hrem, hacc⟩
     dsimp only at hrem hacc ⊢
@@ -1081,9 +1333,9 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
       -- lemmas of `d` when `d` is a block of int-valued measures.
       have fin : ∀ acc' : Array Decl, (∀ x ∈ acc.toList, x ∈ acc'.toList) →
           (∀ fs md, d = .recFuncBlock fs md → IntBlock fs →
-            IntBlockLemmasIn fs tyTaken acc'.toList) →
+            IntBlockLemmasOrFalse fs md tyTaken acc'.toList) →
           ((∀ e ∈ rest, e ∈ decls) ∧ ∀ fs md, Decl.recFuncBlock fs md ∈ decls → IntBlock fs →
-            Decl.recFuncBlock fs md ∈ rest ∨ IntBlockLemmasIn fs tyTaken acc'.toList) ∧
+            Decl.recFuncBlock fs md ∈ rest ∨ IntBlockLemmasOrFalse fs md tyTaken acc'.toList) ∧
           rest.length < (d :: rest).length := by
         intro acc' hsub hd
         refine ⟨⟨fun e he => hrem e (.tail _ he), fun fs md' hm hint => ?_⟩, by simp⟩
@@ -1140,7 +1392,7 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
           refine Post.bind (Post.forIn
               (I := fun rest b => ∃ pre, funcs = pre ++ rest ∧
                 List.Rel₂ (LemmasFor funcs tyTaken) pre b.2.reverse)
-              (Q := fun b : Std.HashSet String × List (List Lemma) =>
+              (Q := fun b : Std.HashSet String × List (List (Lemma × Option ExpressionMetadata)) =>
                 List.Rel₂ (LemmasFor funcs tyTaken) funcs b.2.reverse) ?_ ?_ funcs (tk, [])
               ⟨[], rfl, .nil⟩) fun T hT => ?_
           · rintro b ⟨pre, hpre, hb⟩
@@ -1156,11 +1408,11 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
               subst y
               refine Post.bind (Post.forIn
                   (I := fun rest b => ∃ pre', r = pre' ++ rest ∧
-                    b.2.reverse.map (fun l => (l.e, l.typeArgs)) =
-                      pre'.map (fun l => (l.e, l.typeArgs)))
-                  (Q := fun b : Std.HashSet String × List Lemma =>
-                    b.2.reverse.map (fun l => (l.e, l.typeArgs)) =
-                      r.map (fun l => (l.e, l.typeArgs))) ?_ ?_ r (b.1, []) ⟨[], rfl, rfl⟩)
+                    b.2.reverse.map (fun l => (l.1.e, l.1.typeArgs)) =
+                      pre'.map (fun l => (l.1.e, l.1.typeArgs)))
+                  (Q := fun b : Std.HashSet String × List (Lemma × Option ExpressionMetadata) =>
+                    b.2.reverse.map (fun l => (l.1.e, l.1.typeArgs)) =
+                      r.map (fun l => (l.1.e, l.1.typeArgs))) ?_ ?_ r (b.1, []) ⟨[], rfl, rfl⟩)
                 fun b' hb' => ?_
               · rintro b ⟨pre', hpre', hb⟩
                 simp only [List.append_nil] at hpre'
@@ -1170,12 +1422,42 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
               · exact Post.pure ⟨pre ++ [x], by simp,
                   by simpa using hb.append (.cons (lemmasFor_of_mk hint1 hr hb') .nil)⟩
           refine Post.bind (Post.true _) fun _ _ => ?_
-          have hL := lemmas_of_rel hT fun f i n =>
-            (md.markGenerated generatedMark).push (terminationMark f.name.name i n)
+          by_cases hfa : ¬ ∀ f ∈ funcs, ∀ body, f.body = some body → ∀ s, TermCallSite.At
+              (funcs.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body) [] s →
+              SiteFullK (intKinds funcs) s
+          · obtain ⟨i, hi, hi', j, hj, hle⟩ := false_of_rel hT hint1 hfa
+            have hl := lemma_mem_marked (fun f loc i n =>
+              let lmd := ((atLoc md loc).markGenerated generatedMark).push
+                (terminationMark f.name.name i n)
+              if loc.isSome then lmd.push terminationRefusalMark else lmd) hi hi' hj
+            split
+            · rename_i hE
+              simp only [List.isEmpty_nil, Bool.true_and, List.isEmpty_iff] at hE
+              rw [hE] at hl
+              cases hl
+            · refine Post.pure (fin _ (fun x hx => by simp [hx]) fun fs md' h _ => ?_)
+              cases h
+              refine .inr ⟨_, _, by
+                  simp only [Array.toList_push, List.mem_append, Array.toList_append,
+                    List.mem_cons]
+                  exact .inl (.inr hl), hle, T.2.reverse.map (·.map (·.1.name)), ?_, ?_,
+                T.2.reverse[i].map (·.1.name), List.mem_map_of_mem (List.getElem_mem _),
+                List.mem_map_of_mem (List.getElem_mem hj)⟩
+              · simp [hT.length_eq]
+              · simp only [Array.toList_push, List.mem_append, List.mem_singleton]
+                right
+                rw [List.zip_map_right, List.map_map]
+                rfl
+          rw [Classical.not_not] at hfa
+          have hL := lemmas_of_rel hT hfa fun f loc i n =>
+              let lmd := ((atLoc md loc).markGenerated generatedMark).push
+                (terminationMark f.name.name i n)
+              if loc.isSome then lmd.push terminationRefusalMark else lmd
           split
           · rename_i hE
             refine Post.pure (fin _ (fun x hx => by simp [hx]) fun fs md' h _ => ?_)
             cases h
+            left
             intro f hf μ hμ body hb s hs
             refine ⟨(hL f hf μ hμ body hb s hs).1, fun ob hob => ?_⟩
             obtain ⟨l, md'', hl, -⟩ := (hL f hf μ hμ body hb s hs).2 ob hob
@@ -1184,7 +1466,7 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
             cases hl
           · refine Post.pure (fin _ (fun x hx => by simp [hx]) fun fs md' h _ => ?_)
             cases h
-            exact hL.mono fun x hx => by simp [hx]
+            exact .inl (hL.mono fun x hx => by simp [hx])
         · repeat' first
             | exact Post.bind Post.throw fun _ h => (h : False).elim
             | (refine Post.bind (Post.true _) fun _ _ => ?_)
@@ -1199,13 +1481,18 @@ private theorem termCheckDecls_intLemmas (taken : Std.HashSet String) (decls : L
     exact Post.pure h
 
 /-- **`termCheck` emits a termination lemma for every obligation of every call site of every
-    recursive block of its input with an int-valued measure** (`IntBlockLemmasIn`), when the
-    names of the block's members differ: such a block passes the check only when every member's
-    measure is int-valued. -/
+    recursive block of its input with an int-valued measure** (`IntBlockLemmasIn`), or a lemma
+    `false`, when the names of the block's members differ: such a block passes the check only
+    when every member's measure is int-valued, and a block function used other than as the head
+    of a call passing all its inputs gets a lemma `false`. -/
 theorem termCheck_intLemmas (p : Program) (tyTaken : Std.HashSet String := {}) :
     Post (termCheck p tyTaken) fun (_, p') =>
       ∀ fs md, Decl.recFuncBlock fs md ∈ p.decls → (fs.map (·.name.name)).Nodup →
-        (∃ g ∈ fs, (intMeasureOf? g).isSome) → IntBlockLemmasIn fs tyTaken p'.decls := by
+        (∃ g ∈ fs, (intMeasureOf? g).isSome) → IntBlockLemmasIn fs tyTaken p'.decls ∨
+          ∃ l lmd, Decl.lemma l lmd ∈ p'.decls ∧ l.e = LExpr.false coreLoc ∧
+            ∃ ns : List (List String), ns.length = fs.length ∧
+              Decl.recFuncBlock ((fs.zip ns).map fun x =>
+                { x.1 with lemmas := x.1.lemmas ++ x.2 }) md ∈ p'.decls ∧ ∃ n ∈ ns, l.name ∈ n := by
   unfold termCheck
   exact Post.bind (termCheckDecls_intLemmas _ _ _ _ _) fun _ h =>
     Post.pure fun fs md hd hnd hex => h fs md hd ⟨hnd, hex⟩

@@ -12,6 +12,7 @@ meta import Strata.Languages.Core.Verifier
 meta import Strata.SimpleAPI
 meta import StrataTest.Languages.Core.Tests.SymExecTestSupport
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Behavioural tests of symbolic execution on the monadic interpreter (`Core.SymExec`)
 
@@ -25,6 +26,8 @@ block matches).
 meta section
 
 namespace SymExecTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Core.SymExec Lambda Imperative SymExecTestSupport
 

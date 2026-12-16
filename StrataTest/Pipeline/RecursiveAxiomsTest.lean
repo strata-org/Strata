@@ -302,7 +302,7 @@ private def axiomCountTwice : Except String Nat :=
     q.decls.foldlM (init := 0) fun n d =>
       match d with
       | .recFuncBlock fs _ => fs.foldlM (init := n) fun n f =>
-          match Core.generateRecursiveAxioms tf id f.toLFunc with
+          match Core.generateRecursiveAxioms tf default id f.toLFunc with
           | .ok lf => .ok (n + lf.axioms.length)
           | .error e => .error (toString e)
       | _ => .ok n

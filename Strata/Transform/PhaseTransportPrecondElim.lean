@@ -312,7 +312,8 @@ private theorem precondElim_post (p : Program) (cWF : ContractWFMode)
     Post (precondElim p cWF tyTaken) fun r => EveryProc BracketPre r.2 := by
   intro σ r σ' h
   have ht := transformDecls_post cWF (insertedCheckKey p) tyTaken
-    (Std.HashSet.ofList p.takenNames) (Std.HashSet.ofList (List.flatMap Decl.lemmaNames p.decls))
+    (Std.HashSet.ofList p.takenNamesAndFuncs)
+    (Std.HashSet.ofList (List.flatMap Decl.lemmaNames p.decls))
     (Std.HashSet.ofList (p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
       | _ => [])) (decls := p.decls) fun q md h => hP q md h

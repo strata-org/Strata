@@ -12,8 +12,8 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Pipeline
-import all Strata.Languages.Cortex.HeapExplicitSim
-import Strata.Languages.Cortex.HeapExplicitCallsFrameOK
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
 
 /-! # Correctness of the front checks of the route to Core
 
@@ -235,7 +235,7 @@ theorem heapApiNames_procs (harr : ArrayTysKept Γ ps) :
 /-- The allocation of an array reads the procedures only through the set of array types. -/
 theorem newArr_procs (harr : ArrayTysKept Γ ps) :
     NewArr { Γ with procedures := ps } = NewArr Γ := by
-  funext f h t n v r h'; simp only [NewArr, heapClosed_procs harr]
+  funext f h t n v h'; simp only [NewArr, heapClosed_procs harr]
 
 /-- The type of a value reads no procedure. -/
 theorem semDynTy_procs : semDynTy { Γ with procedures := ps } = semDynTy Γ := rfl
@@ -303,6 +303,31 @@ theorem checkEvents_procs : checkEvents { Γ with procedures := ps } = checkEven
 /-- The checks of a constraint read no procedure. -/
 theorem checkOf_procs : checkOf { Γ with procedures := ps } = checkOf Γ := rfl
 
+/-- The checks before an allocation read no procedure. -/
+theorem newChecks_procs : newChecks { Γ with procedures := ps } = newChecks Γ := by
+  funext; simp only [newChecks, listedFields_procs, checkOf_procs]
+
+/-- The checked constraint of a type reads no procedure. -/
+theorem checkedConstraint_procs :
+    CheckedConstraint { Γ with procedures := ps } = CheckedConstraint Γ := by
+  funext; simp only [CheckedConstraint, eraseExpr_procs]
+
+/-- That the fields of an object meet their constraints reads no procedure. -/
+theorem objConstrained_procs :
+    ObjConstrained { Γ with procedures := ps } = ObjConstrained Γ := by
+  funext; simp only [ObjConstrained, fieldMonoTy_procs, isSubtypeTy_procs,
+    checkedConstraint_procs]; rfl
+
+/-- That the fields of the allocated objects meet their constraints reads no procedure. -/
+theorem heapConstrained_procs :
+    HeapConstrained { Γ with procedures := ps } = HeapConstrained Γ := by
+  funext; simp only [HeapConstrained, objConstrained_procs]
+
+/-- The heap that a callee without a body returns reads no procedure. -/
+theorem cortexGrows_procs (harr : ArrayTysKept Γ ps) :
+    CortexGrows { Γ with procedures := ps } = CortexGrows Γ := by
+  funext; simp only [CortexGrows, heapClosed_procs harr, heapConstrained_procs]; rfl
+
 /-- The events of checks, each in the store it reads, read no procedure. -/
 theorem stateCheckEvents_procs :
     stateCheckEvents { Γ with procedures := ps } = stateCheckEvents Γ := by
@@ -332,7 +357,7 @@ parameters. -/
 theorem checkedCmd_procs (hpc : procConstrained { Γ with procedures := ps } =
     procConstrained Γ) : checkedCmd { Γ with procedures := ps } = checkedCmd Γ := by
   funext vars c
-  cases c <;> simp only [checkedCmd, callPreChecks, callPostChecks, hpc] <;> rfl
+  cases c <;> simp only [checkedCmd, callPreChecks, callPostChecks, hpc, newChecks_procs] <;> rfl
 
 /-- The CFG that runs a frame reads the procedures only through their constrained parameters. -/
 theorem frCfg_procs (hpc : procConstrained { Γ with procedures := ps } = procConstrained Γ) :
@@ -443,38 +468,40 @@ private theorem runs_procs {Good : ProcName → Prop}
       hw hr
   · intro s c σ evs hr hev _
     exact .check (Γ := { Γ with procedures := ps }) hr (by rw [eraseCmd_procs]; exact hev)
-  · intro s x ty inits md cd v r h₁ h' σ' hc hn hw hv hu _
+  · intro s x ty inits md cd v h₁ h' σ' hc hn hw hv hu hov _
     exact .new (Γ := { Γ with procedures := ps }) hc hn
       (by rw [newWrites_procs, listedFields_procs]; exact hw) hv hu
-  · intro s x obj fld md v r d w σ' ho href ha hd hr hv hu _
+      (by rw [objConstrained_procs]; exact hov)
+  · intro s x obj fld md v d w σ' ho ha hd hr hv hu _
     rw [← readEvents_procs]
-    exact .readField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) href ha hd
+    exact .readField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) ha hd
       (by rw [fieldMonoTy_procs]; exact hr) hv hu
-  · intro s obj fld rhs md v r w d h' ho href ha hw hs hd ht hwr _
-    exact .writeField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) href ha
+  · intro s obj fld rhs md v w d h' ho ha hw hs hd ht hwr hcc _
+    exact .writeField (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) ha
       (by rw [ceval_procs]; exact hw) hs hd
       (by rw [fieldMonoTy_procs]; exact ht) (by rw [fieldMonoTy_procs]; exact hwr)
+      (by rw [checkedConstraint_procs]; exact hcc)
   · intro s x obj ty md v mty b σ' hm ho htt hv hu _
     exact .instanceOf (Γ := { Γ with procedures := ps }) hm (by rw [ceval_procs]; exact ho)
       (by rw [typeTest_procs]; exact htt) hv hu
-  · intro s x ety len md t n v r h' σ' hty hat hinh hl hint hnew hv hu _
+  · intro s x ety len md t n v h' σ' hty hat hinh hl hint hnew hv hu _
     rw [← negLenEvents_procs]
     exact .newArray (Γ := { Γ with procedures := ps }) hty ((harr _).2 hat)
       (by rw [elemInhabited_procs]; exact hinh) (by rw [ceval_procs]; exact hl) hint
       (by rw [newArr_procs harr]; exact hnew) hv hu
-  · intro s x arr idx ety md a r i t w σ' ha href hal hi hint hty hat hw hv hu _
+  · intro s x arr idx ety md a i t w σ' ha hal hi hint hty hat hw hv hu _
     rw [← boundsEvents_procs]
-    exact .readElem (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) href hal
+    exact .readElem (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) hal
       (by rw [ceval_procs]; exact hi) hint hty ((harr _).2 hat) (by rw [eraseMono_procs]; exact hw)
       hv hu
-  · intro s arr idx rhs ety md a r i w t h' ha href hal hi hint hw hs hty hat hwt hwr _
+  · intro s arr idx rhs ety md a i w t h' ha hal hi hint hw hs hty hat hwt hwr _
     rw [← boundsEvents_procs, ← checkEvents_procs, ← checkOf_procs]
-    exact .writeElem (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) href hal
+    exact .writeElem (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) hal
       (by rw [ceval_procs]; exact hi) hint (by rw [ceval_procs]; exact hw) hs hty ((harr _).2 hat)
       (by rw [eraseMono_procs]; exact hwt) (by rw [eraseMono_procs]; exact hwr)
-  · intro s x arr md a r n σ' ha href hal hn hv hu _
-    exact .arrayLength (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) href
-      hal hn hv hu
+  · intro s x arr md a n σ' ha hal hn hv hu _
+    exact .arrayLength (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ha) hal hn
+      hv hu
   · intro s x obj arr md v a b σ' ho ha hct hv hu _
     exact .instanceOfComponent (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho)
       (by rw [ceval_procs]; exact ha) (by rw [componentTest_procs]; exact hct) hv hu
@@ -499,12 +526,12 @@ private theorem runs_procs {Good : ProcName → Prop}
     exact .raised (Γ := { Γ with procedures := ps }) ((hgood n hn).trans hfp) habs
       (by rw [callFrame_procs]; exact hcf) hs₀ (by rw [eraseExpr_procs]; exact hnu)
       (ih fun b hb => hclosed n p b hn hfp hb) hnd hgb
-  · intro s lhs n args md p σ₀ σ₁ outs σG σ' h' hfp habs hcf hs₀ hhav hh hwt hgr hs₁ hcl hnd hrd
-      hgb hrel hup hn
+  · intro s lhs n args md p σ₀ σ₁ outs σG σ' h' hfp habs hcf hs₀ hhav hh hgr hs₁ hnd hrd hgb hrel
+      hup hn
     rw [← requiresEvents_procs, ← checkEvents_procs, ← assumeEnsuresEvents_procs]
     exact .abstract (Γ := { Γ with procedures := ps }) ((hgood n hn).trans hfp) habs
       (by rw [callFrame_procs]; exact hcf) hs₀ hhav hh
-      hwt hgr hs₁ (by rw [heapClosed_procs harr]; exact hcl) hnd hrd hgb hrel hup
+      (by rw [cortexGrows_procs harr]; exact hgr) hs₁ hnd hrd hgb hrel hup
   · intro p b s₀ evs sE hb _ ih hok
     exact .returned hb (by rw [frCfg_procs hpc]; exact (ih (graphOk_cfg (hok b hb))).1)
   · intro p b s₀ evs sE v hb _ ih hok
@@ -618,7 +645,7 @@ private theorem initEnvWF_procs (harr : ArrayTysKept Γ ps)
   entryRefsBound p hp hin x hx := by
     obtain ⟨q, hq, hi, -⟩ := hfind _ p hp
     have hr : refInputs { Γ with procedures := ps } p = refInputs Γ q := by
-      simp only [refInputs, eraseTy_procs, hi]
+      simp only [refInputs, safeMono?, eraseTy_procs, hi]
     exact h.entryRefsBound q hq (hi ▸ hin) x (hr ▸ hx)
   reservedFresh := h.reservedFresh
 

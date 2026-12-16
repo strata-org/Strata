@@ -65,6 +65,27 @@ def descendants (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) : 
   (p.composites.filter fun c => p.isSubtype c.name t).map (·.name) ++
     (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag
 
+/-- The statement of `descendants`, for the modules that do not see its body. -/
+theorem descendants_eq (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) :
+    descendants p arrays t = (p.composites.filter fun c => p.isSubtype c.name t).map (·.name) ++
+      (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag := by
+  simp only [descendants]
+
+/-- `descendants` with the parents of the composites read from `UnorderedProgram.parentsMap`,
+built once. -/
+def descendantsFast (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) :
+    List TypeName :=
+  let pm := p.parentsMap
+  (p.composites.filter fun c => isSubtypeBy pm t (p.composites.length + 1) [c.name]).map
+      (·.name) ++
+    (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag
+
+/-- `descendantsFast` computes `descendants`. Through `@[csimp]` the compiler runs it, while
+proofs keep `descendants`. Public because `@[csimp]` requires it. -/
+@[csimp] theorem descendants_eq_fast : @descendants = @descendantsFast := by
+  funext p arrays t
+  simp only [descendants, descendantsFast, UnorderedProgram.isSubtype_eq_by]
+
 def compositeBinder : String := "$composite"
 
 /-- The test that the tag of the reference `$composite` is the tag of a subtype of the class

@@ -359,7 +359,7 @@ local macro "ty_inv " h:ident : tactic => `(tactic| simp only [Bool.not_true, Bo
 theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     TySpec K V Θ T0 (wpStmt κ d f (.cmd c)) [.cmd c] := by
   intro st a st' h hi hΘ hV hK
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
     rw [wpStmt_init_run] at h
@@ -478,7 +478,7 @@ theorem tySpec_cons {κ : RE P} {d : Nat} {fEnd : Bool} {s : PStmt P} {rest : PS
   have hKs : ∀ x ∈ K, x ∉ stmtsInits [s] ∧ x ∉ stmtsInits rest := fun x hx => by
     simpa [stmtsInits_cons_eq s rest] using hK x hx
   have hTs : ∀ x ∈ K, x ∉ Stmt.topInits s := fun x hx ht => (hKs x hx).1 (by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ <;>
       simp_all [Stmt.topInits, stmtsInits])
   obtain ⟨i1, o1⟩ := hr st r st1 h1 hi (fun ty h => hΘ ty (by simp [Block.initTypes, h]))
     (fun x hx hk => hV x (fv_tail hx (hTs x hk)) hk) (fun x hx => (hKs x hx).2)

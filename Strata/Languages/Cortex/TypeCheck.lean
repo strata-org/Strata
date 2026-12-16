@@ -27,7 +27,7 @@ abbrev Gamma := List (Core.Expression.Ident × LMonoTy)
 /-- The form of the program that the checker reads, which fixes how it types references. -/
 structure Form where
   /-- The type that every class, every `$Any…` type and every array type erases to: the type the
-  checker writes for the relation's `Composite` (`Sem.eraseMono`). -/
+  checker writes for the relation's `$Composite` (`Sem.eraseMono`). -/
   ref : LMonoTy
   /-- The type of the reference that a command reads: the receiver of a field, an array, the
   object of a type test, a thrown value and the binder of a handler. -/
@@ -47,19 +47,19 @@ structure Form where
 def Form.lowered : Form := { ref := .tcons "$Composite" [], handle := .tcons "$Composite" [] }
 
 /-- Cortex before `LowerCompositesRef`: every reference type erases to `$AnyComposite`, a `$Any…`
-type, which the relational semantics reads as `Composite` and `LowerCompositesRef` lowers to
-`$Composite`, and a command reads a reference as a value of that type. The program declares no
+type, which the relational semantics reads as `$Composite`, the type `LowerCompositesRef` lowers
+it to, and a command reads a reference as a value of that type. The program declares no
 such type, and its datatypes and functions may mention classes and constrained types. -/
 def Form.source : Form :=
   { ref := .tcons "$AnyComposite" [], handle := .tcons "$AnyComposite" [], declareRef := true,
     eraseDecls := true, dropPlaceholderVarTys := true }
 
 mutual
-/-- `t` with every class, `$Any…` type and `Composite`, the relation's type of class values, read as
-`F.ref`. -/
+/-- `t` with every class, `$Any…` type and `$Composite`, the relation's type of objects, read
+as `F.ref`. -/
 def refsTo (F : Form) (prog : UnorderedProgram) : LMonoTy → LMonoTy
   | .tcons n args =>
-    if args.isEmpty && (Sem.isRefName prog n || n == "Composite") then F.ref
+    if args.isEmpty && (Sem.isRefName prog n || n == "$Composite") then F.ref
     else .tcons n (refsToList F prog args)
   | t => t
 
@@ -71,7 +71,7 @@ end
 
 /-- The type `t` as the checker reads it: as the relation reads it (`Sem.eraseMono`), each
 constrained type as its base and each array type through its constrained type
-(`Sem.constrainedValueTy`), with the types the relation reads as `Composite` written `F.ref`. -/
+(`Sem.constrainedValueTy`), with the types the relation reads as `$Composite` written `F.ref`. -/
 def eraseMono (F : Form) (prog : UnorderedProgram) (t : LMonoTy) : LMonoTy :=
   refsTo F prog (Sem.constrainedValueTy prog.constrained t)
 
@@ -103,12 +103,12 @@ def chainOk (cs : List ConstrainedDecl) (n : String) : Nat → Bool
       | .forAll _ t => (arrayElem? t).isSome || plainTy cs t
 
 /-- The relation reads the constrained type `c` of `cs` in one step: it is not named
-`Composite`, `$AnyComposite` or with the prefix `Array$` of the constrained types of array types,
+`$Composite`, `$AnyComposite` or with the prefix `Array$` of the constrained types of array types,
 and its chain of bases ends, within the 32 steps the relation follows, at a type that is no
 constrained type, at an array type, or at a type that names no constrained type and no array
 type (`chainOk`). -/
 def constrainedDeclOk (cs : List ConstrainedDecl) (c : ConstrainedDecl) : Bool :=
-  c.name != "Composite" && c.name != "$AnyComposite" && !"Array$".isPrefixOf c.name &&
+  c.name != "$Composite" && c.name != "$AnyComposite" && !"Array$".isPrefixOf c.name &&
     chainOk cs c.name 32
 
 /-- The relation reads every constrained type of `prog` in one step (`constrainedDeclOk`). -/

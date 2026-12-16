@@ -8,6 +8,7 @@ module
 meta import Strata.Languages.Core.SMTEncoder
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -31,6 +32,8 @@ adjusted `SMT.Result`. The satisfying condition tested is:
 meta section
 
 namespace Core.ModelValidationTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 open Core _root_.Lambda Strata.SMT
 open Imperative (PathConditionEntry ExprOrNondet ProofObligation)
 
@@ -278,12 +281,13 @@ private def cexTrivial : Imperative.CexA Expression Command :=
     oracle := [] }
 
 /-- A lone claim: the `Fail` shape. -/
-private def claimOnly : BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
+private def claimOnly : BackLinkOutcome Expression Command := ⟨[], .confirmed cexTrivial 1⟩
 /-- An unconfirmed slice alone. -/
-private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
+private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial],
+    .unconfirmed .notGenuine⟩
 /-- An unconfirmed slice followed by a claim. -/
 private def sliceThenClaim : BackLinkOutcome Expression Command :=
-  ⟨[cexTrivial], some (cexTrivial, 1)⟩
+  ⟨[cexTrivial], .confirmed cexTrivial 1⟩
 
 /-- An outcome with `.unsat` satisfiability and `.sat` validity (model `x = 0`). -/
 private def oSatVal : VCOutcome :=

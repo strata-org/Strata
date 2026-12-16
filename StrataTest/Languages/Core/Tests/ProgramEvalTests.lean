@@ -97,16 +97,21 @@ func Re.Inter :  ((x : regex) (y : regex)) → regex;
 func Re.Comp :  ((x : regex)) → regex;
 func Re.None :  () → regex;
 func mapConst : ∀[k, v]. ((d : v)) → (Map k v);
+@[smtArrayOp select]
 func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
+@[smtArrayOp store]
 func update : ∀[k, v]. ((m : (Map k v)) (i : k) (x : v)) → (Map k v);
 func Map.split : ∀[k, v]. ((h : (Map k v)) (h1 : (Map k v)) (h2 : (Map k v)) (d : v)) → bool;
 func Map.sepConj : ∀[k,
  v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Map.sepImp : ∀[k, v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Set.empty : ∀[a]. () → (Set a);
+@[smtArrayOp select]
 func Set.contains : ∀[a]. ((s : (Set a)) (x : a)) → bool;
 func Set#diff : ∀[a]. ((s : (Set a)) (t : (Set a))) → a;
+@[smtArrayOp store true]
 func Set.insert : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
+@[smtArrayOp store false]
 func Set.remove : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
 func Set.union : ∀[a]. ((s : (Set a)) (t : (Set a))) → (Set a);
 func Set.intersect : ∀[a]. ((s : (Set a)) (t : (Set a))) → (Set a);

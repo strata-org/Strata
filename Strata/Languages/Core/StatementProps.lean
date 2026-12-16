@@ -63,7 +63,9 @@ statement or list holds (`stmtCollect_of_mem_collectExprs`, `stmtsCollect_of_mem
 Running the monadic expression maps of a command, statement or list with a map whose runs return
 a pure image gives that image
 (`Command.mapExprM_run`, `Statement.mapExprM_run`, `Block.mapExprM_run`,
-`Statements.mapExprsM_run`). -/
+`Statements.mapExprsM_run`). Erasing annotations keeps the procedures a command and a statement
+list call (`Command.calledProcedureNames_eraseAnnots`,
+`Statements.calledProcedureNames_eraseAnnots`). -/
 
 namespace Core
 
@@ -109,6 +111,26 @@ public section
     Statement.calledProcedureNames (.loop guard measure invariants b md)
       = Statements.calledProcedureNames b := by
   simp only [Statement.calledProcedureNames, Statements.calledProcedureNames, Statement.callSites]
+
+/-- Erasing a command's annotations keeps the procedure it calls. -/
+theorem Command.calledProcedureNames_eraseAnnots (c : Command) :
+    (Command.eraseAnnots c).callSites.map (·.procName) = c.callSites.map (·.procName) := by
+  rcases c with c | _
+  · cases c <;> rename_i e _ <;> try cases e
+    all_goals rfl
+  · rfl
+
+/-- Erasing the annotations of statements keeps the procedures they call. -/
+theorem Statements.calledProcedureNames_eraseAnnots (ss : List Statement) :
+    Statements.calledProcedureNames (Statements.eraseAnnots ss) =
+      Statements.calledProcedureNames ss := by
+  unfold Statements.eraseAnnots
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      Statement.calledProcedureNames (Stmt.mapExpr Lambda.LExpr.eraseTypes Command.eraseAnnots s) =
+        Statement.calledProcedureNames s)
+  all_goals simp_all only [Stmt.mapExpr, Block.mapExpr, Statement.calledProcedureNames,
+    Statements.calledProcedureNames, Statement.callSites, Statements.callSites, List.map_append,
+    Command.calledProcedureNames_eraseAnnots]
 
 /-- An exit statement calls no procedure. -/
 @[simp] theorem Statement.calledProcedureNames_exit (label : String) (md : MetaData Expression) :
@@ -834,7 +856,7 @@ theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
     (motive1 := fun s => Statement.noCalls (mapStmtTys f s) = Statement.noCalls s) with
   | case1 c =>
     rw [mapStmtTys_cmd]
-    rcases c with (_ | _ | _ | _ | _) | _ <;>
+    rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;>
       simp only [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd, mapCmdTys, mapCmdWith] <;>
       rfl
   | _ =>

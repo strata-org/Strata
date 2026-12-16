@@ -118,7 +118,8 @@ def nondetElimDefaults (_ : @Lambda.Factory CoreLParams) (_ : RStore Expression)
     the incoming chain; otherwise returns the rebuilt slice as the lone unconfirmed
     slice.  An empty `st` (a unit the phase synthesized) or an empty incoming chain
     gives the empty outcome. -/
-def directAssertionBackLink (π : String → Option Procedure) (target : AssertId Expression)
+def directAssertionBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression)
     (name : String) : BackLink Expression Command Command where
   name := name
   lift := fun st incoming =>
@@ -131,13 +132,14 @@ def directAssertionBackLink (π : String → Option Procedure) (target : AssertI
         let topCfg : IConfig Expression Command := .stmts statements sourceEnv
         let candidate : CexCandidateA Expression Command :=
           { cfg := topCfg, oracle := inTop.oracle }
-        match replayCandidate π target (fun _ _ _ => none) candidate replayFuelGuess with
-        | some top => ⟨[], some top⟩
-        | none =>
+        match replayCandidateStop π target (fun _ _ _ => none) candidate replayFuelGuess
+            liftWorkBudget with
+        | ((some (top, fuel), _), _) => ⟨[], .confirmed top fuel⟩
+        | ((none, w), stop) =>
           let topCex : CexA Expression Command := { cfg := topCfg, oracle := inTop.oracle }
-          match chainReplayClaim π target (fun _ _ _ => none) statements incoming with
-          | some merged => ⟨[topCex], some merged⟩
-          | none => ⟨[topCex], none⟩
+          match chainReplayClaim π target (fun _ _ _ => none) statements incoming w with
+          | (some (merged, fuel), _) => ⟨[topCex], .confirmed merged fuel⟩
+          | (none, w') => ⟨[topCex], .unconfirmed (incoming.reason.above (.ofStop stop w'))⟩
 
 /-- The `(a)→(a)` top→inner ladder back-link named `name`: rebuild a top-level source slice
     at the source unit `st`, seeded from the oracle of the head of the incoming chain,
@@ -146,7 +148,7 @@ def directAssertionBackLink (π : String → Option Procedure) (target : AssertI
     with a claimed strictly-inner slice → unconfirmed top alone), re-validating through
     replay against `target`.  An empty `st` (a unit the phase synthesized, or a procedure
     with a CFG body) or an empty incoming chain gives an empty outcome. -/
-@[expose] def ladderBackLink (name : String) (π : String → Option Procedure)
+@[expose] def ladderBackLink [LiftWorkBudget] (name : String) (π : String → Option Procedure)
     (target : AssertId Expression) : BackLink Expression Command Command where
   name := name
   lift := fun st incoming =>
@@ -158,30 +160,34 @@ def directAssertionBackLink (π : String → Option Procedure) (target : AssertI
         let topCfg : IConfig Expression Command := .stmts st sourceEnv
         let topCandidate : CexCandidateA Expression Command :=
           { cfg := topCfg, oracle := inTop.oracle }
-        match replayCandidate π target nondetElimDefaults topCandidate replayFuelGuess with
-        | some top => ⟨[], some top⟩
-        | none =>
+        match replayCandidateStop π target nondetElimDefaults topCandidate replayFuelGuess
+            liftWorkBudget with
+        | ((some (top, fuel), _), _) => ⟨[], .confirmed top fuel⟩
+        | ((none, w), stop) =>
           let innerCandidates : List (CexCandidateA Expression Command) :=
             st.map fun s =>
               { cfg := (.stmt s sourceEnv : IConfig Expression Command)
                 oracle := inTop.oracle }
           let topCex : CexA Expression Command :=
             { cfg := topCfg, oracle := inTop.oracle }
-          match chainReplayClaim π target nondetElimDefaults st incoming with
-          | some merged => ⟨[topCex], some merged⟩
-          | none =>
+          match chainReplayClaim π target nondetElimDefaults st incoming w with
+          | (some (merged, fuel), _) => ⟨[topCex], .confirmed merged fuel⟩
+          | (none, w') =>
             match replayCandidateLadder π target nondetElimDefaults innerCandidates
-                replayFuelGuess with
-            | some inner => ⟨[topCex], some inner⟩
-            | none => ⟨[topCex], none⟩
+                replayFuelGuess w' with
+            | (some (inner, fuel), _) => ⟨[topCex], .confirmed inner fuel⟩
+            | (none, w'') =>
+              ⟨[topCex], .unconfirmed (incoming.reason.above (.ofStop stop w''))⟩
 
 /-- `(a)→(a)` back-link for `nondetElim`: the top→inner ladder `ladderBackLink`. -/
-@[expose] def nondetElimBackLink (π : String → Option Procedure) (target : AssertId Expression) :
+@[expose] def nondetElimBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression) :
     BackLink Expression Command Command :=
   ladderBackLink "nondetElim" π target
 
 /-- `(a)→(a)` back-link for `stmtsToCFG`: the top→inner ladder `ladderBackLink`. -/
-@[expose] def stmtsToCFGBackLink (π : String → Option Procedure) (target : AssertId Expression) :
+@[expose] def stmtsToCFGBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression) :
     BackLink Expression Command Command :=
   ladderBackLink "stmtsToCFG" π target
 
@@ -195,18 +201,20 @@ order; and the chain replay tries to close the gaps through the real execution. 
 /-- Concatenate the upstream pieces (`piece d`, `none` for a slice with no upstream
     counterpart, dropped) of the downstream slices `ds` in order, after the slices
     `acc` already collected: the first piece that fires the target ends the chain with
-    its claim (later pieces are not needed to explain the failure). -/
-def concatSlicePieces (piece : CexA Expression Command → Option SliceResult)
+    its claim (later pieces are not needed to explain the failure).  The pieces run from
+    `work` steps, each from the steps the previous one left (`piece d w` is the piece and the
+    work it leaves); also returns the work left. -/
+def concatSlicePieces (piece : CexA Expression Command → Nat → Option (SliceResult × Nat))
     (acc : List (CexA Expression Command)) :
-    List (CexA Expression Command) → BackLinkOutcome Expression Command
-  | [] => ⟨acc, none⟩
-  | d :: ds =>
-    match piece d with
-    | none => concatSlicePieces piece acc ds
-    | some r =>
+    List (CexA Expression Command) → Nat → BackLinkOutcome Expression Command × Nat
+  | [], w => (⟨acc, .unconfirmed (.ofLeft w)⟩, w)
+  | d :: ds, w =>
+    match piece d w with
+    | none => concatSlicePieces piece acc ds w
+    | some (r, w') =>
       match r.claim with
-      | some c => ⟨acc ++ r.slices, some c⟩
-      | none => concatSlicePieces piece (acc ++ r.slices) ds
+      | some (c, fuel) => (⟨acc ++ r.slices, .confirmed c fuel⟩, w')
+      | none => concatSlicePieces piece (acc ++ r.slices) ds w'
 
 /-- **The sliced lift** at the source unit `st`:
 
@@ -218,11 +226,14 @@ def concatSlicePieces (piece : CexA Expression Command → Option SliceResult)
     each is replayed upstream by `slice`; the pieces are concatenated
     (`concatSlicePieces`) and the chain replay (`chainReplayOutcome`) tries to close the
     gaps; its claim is re-validated before it is returned.  An empty `st` or an empty
-    incoming chain gives the empty outcome. -/
-@[expose] def slicedChainOutcome (π : String → Option Procedure) (target : AssertId Expression)
+    incoming chain gives the empty outcome.  The slicing replays and the chain replay share
+    `liftWorkBudget` steps, each run from the steps the previous one left (`slice c w` is the
+    slice of `c` from `w` steps and the work it leaves). -/
+@[expose] def slicedChainOutcome [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression)
     (st : List (Stmt Expression Command))
     (topEnv : IEnv Expression → IEnv Expression)
-    (slice : CexA Expression Command → SliceResult)
+    (slice : CexA Expression Command → Nat → SliceResult × Nat)
     (mapCfg : IConfig Expression Command → Option (IConfig Expression Command))
     (incoming : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
   match incoming.chain with
@@ -232,28 +243,33 @@ def concatSlicePieces (piece : CexA Expression Command → Option SliceResult)
       let top : CexA Expression Command :=
         { cfg := .stmts st (topEnv inTop.cfg.getEnv),
           oracle := inTop.oracle }
-      let headPiece := slice top
-      let upstream : BackLinkOutcome Expression Command :=
+      let (headPiece, w) := slice top liftWorkBudget
+      let (upstream, w) : BackLinkOutcome Expression Command × Nat :=
         match headPiece.claim with
-        | some c => ⟨headPiece.slices, some c⟩
+        | some (c, fuel) => (⟨headPiece.slices, .confirmed c fuel⟩, w)
         | none =>
           concatSlicePieces
-            (fun d => (mapCfg d.cfg).map fun c => slice { cfg := c, oracle := d.oracle })
-            headPiece.slices rest
-      chainReplayOutcome π target nondetElimDefaults st top upstream
+            (fun d w => (mapCfg d.cfg).map fun c => slice { cfg := c, oracle := d.oracle } w)
+            headPiece.slices rest w
+      (chainReplayOutcome π target nondetElimDefaults st top upstream w).withLower
+        incoming.reason
 
 /-- The upstream pieces of one downstream slice for `callElim`: `callElimSlice` from the
-    slice's start mapped by `uncallElimConfig`, with the slice's own oracle. -/
-def callElimSlicePiece (π : String → Option Procedure) (target : AssertId Expression)
-    (origins : List CallElim.CallOrigin) (d : CexA Expression Command) : Option SliceResult :=
+    slice's start mapped by `uncallElimConfig`, with the slice's own oracle, from `work`
+    steps. -/
+def callElimSlicePiece (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (origins : List CallElim.CallOrigin) (d : CexA Expression Command) (work : Nat) :
+    Option (SliceResult × Nat) :=
   (uncallElimConfig origins
-      d.cfg).map fun c => callElimSlice π target origins { cfg := c, oracle := d.oracle }
+      d.cfg).map fun c => callElimSlice π target origins { cfg := c, oracle := d.oracle } work
 
 /-- `concatSlicePieces` over the `callElim` pieces `callElimSlicePiece`. -/
-def callElimConcatPieces (π : String → Option Procedure) (target : AssertId Expression)
+def callElimConcatPieces (π : String → Option Procedure)
+    (target : AssertId Expression)
     (origins : List CallElim.CallOrigin) (acc : List (CexA Expression Command))
-    (ds : List (CexA Expression Command)) : BackLinkOutcome Expression Command :=
-  concatSlicePieces (callElimSlicePiece π target origins) acc ds
+    (ds : List (CexA Expression Command)) (work : Nat) : BackLinkOutcome Expression Command × Nat :=
+  concatSlicePieces (callElimSlicePiece π target origins) acc ds work
 
 /-- The replay-free back-link of a unit the phase left unchanged, at one procedure table:
     `exactBackLink` of the unchanged-unit certificate (`ExactCert.ofUnchangedUnit`).  It
@@ -294,7 +310,8 @@ def callElimConcatPieces (π : String → Option Procedure) (target : AssertId E
     call-elimination slicer (`callElimSlice`, cutting at eliminated calls), downstream
     starts mapped by `uncallElimConfig`, and the pass's fresh variables dropped from the
     head's store. -/
-@[expose] def callElimBackLink (π : String → Option Procedure) (target : AssertId Expression)
+@[expose] def callElimBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression)
     (origins : List CallElim.CallOrigin) : BackLink Expression Command Command :=
   plainOrSlicedLink π "callElim"
       (fun st => Statements.noCalls st && callElimNotGeneratedTarget origins target)
@@ -308,10 +325,11 @@ def callElimConcatPieces (π : String → Option Procedure) (target : AssertId E
     with the loop-elimination slicer (`loopElimSlice`, cutting at loop entries and exits) and
     downstream starts mapped by `unloopElimConfig` over the phase's loop origins
     (`loopOriginsProgram`). -/
-@[expose] def loopElimBackLink (π : String → Option Procedure) (target : AssertId Expression)
+@[expose] def loopElimBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (target : AssertId Expression) (lp : String)
     (origins : LoopOrigins) : BackLink Expression Command Command :=
   plainOrSlicedLink π "loopElim" Block.noLoops fun st incoming =>
-    slicedChainOutcome π target st id (loopElimSlice π target) (unloopElimConfig origins)
+    slicedChainOutcome π target st id (loopElimSlice π target) (unloopElimConfig lp origins)
       incoming
 
 /-! ### Base-command (`Cmd Expression`) replay — for the `loopInitHoist` back-link
@@ -331,18 +349,46 @@ representation. -/
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
     (candidate : CexCandidateA Expression (Imperative.Cmd Expression))
-    (fuel : Nat) : Option (CexA Expression (Imperative.Cmd Expression) × Nat) :=
-  (replayCandidate (fun _ => none) target defaults (Calls.embedCandidate candidate) fuel).map
-    fun r => ({ cfg := candidate.cfg, oracle := r.1.oracle }, r.2)
+    (fuel work : Nat) : Option (CexA Expression (Imperative.Cmd Expression) × Nat) × Nat :=
+  let r := replayCandidate (fun _ => none) target defaults (Calls.embedCandidate candidate) fuel
+    work
+  (r.1.map fun r => ({ cfg := candidate.cfg, oracle := r.1.oracle }, r.2), r.2)
+
+/-- `replayCandidateBase` with the label of the assumption its replay stops at, if it stops at
+    one (`replayCandidateStop`). -/
+@[expose] def replayCandidateBaseStop (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (candidate : CexCandidateA Expression (Imperative.Cmd Expression))
+    (fuel work : Nat) :
+    (Option (CexA Expression (Imperative.Cmd Expression) × Nat) × Nat) × Option String :=
+  let r := replayCandidateStop (fun _ => none) target defaults (Calls.embedCandidate candidate)
+    fuel work
+  ((r.1.1.map fun r => ({ cfg := candidate.cfg, oracle := r.1.oracle }, r.2), r.1.2), r.2)
+
+/-- The result of `replayCandidateBaseStop` without the label is that of
+    `replayCandidateBase`. -/
+theorem replayCandidateBaseStop_fst (target : AssertId Expression)
+    (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
+        Expression.Expr)
+    (candidate : CexCandidateA Expression (Imperative.Cmd Expression)) (fuel work : Nat) :
+    (replayCandidateBaseStop target defaults candidate fuel work).1 =
+      replayCandidateBase target defaults candidate fuel work := by
+  simp only [replayCandidateBaseStop, replayCandidateBase, replayCandidateStop_fst]
 
 /-- Base-command candidate ladder: the first candidate `replayCandidateBase` validates,
-    with its fuel. -/
+    with its fuel.  The candidates' runs share `work` steps; also returns the work left. -/
 @[expose] def replayCandidateLadderBase (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
     (candidates : List (CexCandidateA Expression (Imperative.Cmd Expression)))
-    (fuel : Nat) : Option (CexA Expression (Imperative.Cmd Expression) × Nat) :=
-  candidates.findSome? fun c => replayCandidateBase target defaults c fuel
+    (fuel work : Nat) : Option (CexA Expression (Imperative.Cmd Expression) × Nat) × Nat :=
+  match candidates with
+  | [] => (none, work)
+  | c :: cs =>
+    match replayCandidateBase target defaults c fuel work with
+    | (some r, w) => (some r, w)
+    | (none, w) => replayCandidateLadderBase target defaults cs fuel w
 
 /-- `(a)→(a)` back-link for the `loopInitHoist` pass (`Block.hoistLoopPrefixInits`), over the
     base-command language `Cmd Expression`: the top→inner ladder of `nondetElimBackLink`,
@@ -359,7 +405,7 @@ representation. -/
     configuration).  This back-link therefore keeps the top→inner ladder only.  An empty
     `st` (a unit the phase synthesized) or an empty incoming chain gives the empty
     outcome. -/
-@[expose] def hoistBackLink (target : AssertId Expression) :
+@[expose] def hoistBackLink [LiftWorkBudget] (target : AssertId Expression) :
     BackLink Expression (Imperative.Cmd Expression) (Imperative.Cmd Expression) where
   name := "loopInitHoist"
   lift := fun st incoming =>
@@ -371,9 +417,10 @@ representation. -/
         let topCfg : IConfig Expression (Imperative.Cmd Expression) := .stmts st sourceEnv
         let topCandidate : CexCandidateA Expression (Imperative.Cmd Expression) :=
           { cfg := topCfg, oracle := inTop.oracle }
-        match replayCandidateBase target nondetElimDefaults topCandidate replayFuelGuess with
-        | some top => ⟨[], some top⟩
-        | none =>
+        match replayCandidateBaseStop target nondetElimDefaults topCandidate replayFuelGuess
+            liftWorkBudget with
+        | ((some (top, fuel), _), _) => ⟨[], .confirmed top fuel⟩
+        | ((none, w), stop) =>
           let innerCandidates : List (CexCandidateA Expression (Imperative.Cmd Expression)) :=
             st.map fun s =>
               { cfg := (.stmt s sourceEnv : IConfig Expression (Imperative.Cmd Expression))
@@ -381,9 +428,9 @@ representation. -/
           let topCex : CexA Expression (Imperative.Cmd Expression) :=
             { cfg := topCfg, oracle := inTop.oracle }
           match replayCandidateLadderBase target nondetElimDefaults innerCandidates
-              replayFuelGuess with
-          | some inner => ⟨[topCex], some inner⟩
-          | none => ⟨[topCex], none⟩
+              replayFuelGuess w with
+          | (some (inner, fuel), _) => ⟨[topCex], .confirmed inner fuel⟩
+          | (none, w') => ⟨[topCex], .unconfirmed (incoming.reason.above (.ofStop stop w'))⟩
 
 /-! ### Validity preservation at the base representation
 

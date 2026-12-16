@@ -9,6 +9,7 @@ import Strata.Languages.Core.Monadic.LeanVCGen.StepLoops
 import Strata.Languages.Core.Monadic.LeanVCGen.CallContracts
 import Strata.Languages.Core.Monadic.LeanVCGen.StepCalls
 import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
+import Strata.Languages.Core.Monadic.LeanVCGen.ObligationsProps
 import StrataTest.Languages.Core.LeanVCGen.AxiomsEntry
 
 /-! # Axiom audit of the claims and link theorems of the lean verification modes
@@ -20,7 +21,8 @@ lemmas `lean_wp_step` closes the cut obligations of structured loops with, and t
 closer and the contract lemmas of recursive calls, on the compositional semantics and on the
 machine, those of the lemmas `lean_wp_step_calls` reads the machine run of an entry procedure
 with loops with, up to the next cut, those of the closer of calls of opaque callees, and those of
-the evaluation of the instance of a polymorphic callee. The generic VC generator's theorems are
+the evaluation of the instance of a polymorphic callee, and that of the bisection of the rejected
+CFG bodies. The generic VC generator's theorems are
 pinned in `StrataTest.DL.Semantics.Monadic.VCGenAxioms`. -/
 
 /--
@@ -330,3 +332,9 @@ info: 'Core.Monadic.LeanVCGen.mapTys_eq_L' depends on axioms: [propext, Classica
 -/
 #guard_msgs in
 #print axioms Core.Monadic.LeanVCGen.mapTys_eq_L
+
+/--
+info: 'Core.Monadic.LeanVCGen.bisectAccepted_eq_filter' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Core.Monadic.LeanVCGen.bisectAccepted_eq_filter

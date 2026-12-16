@@ -594,7 +594,8 @@ theorem drive_base_store_agreement
     (oracle : OracleSeed) (fb f : Nat) (threaded : RStore Expression)
     (pc0 : Imperative.RevPathConditions Expression) (hpc0 : RootPc pc0)
     (arr : Array ObligationExtraction.LinkedObligation)
-    (hok : ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok arr)
+    (hok : ObligationExtraction.extractLinkedFromStatements link.procName pc0
+      link.entryStatements = .ok arr)
     (hmem : (obligation, link) ∈ arr.toList)
     (hv : valuationToEnv factory unit obligation link store = .ok (env, oracle))
     (hshape : checkObligationProgram (unit.inputs.map (·.1)) link.entryStatements = some f)

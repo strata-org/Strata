@@ -61,7 +61,7 @@ namespace StmtLift
     if any, starts at the top).  Nothing guarantees reachability between
     consecutive elements: each gap is an open reachability problem (confirmed
     reachability would have merged the two slices).  The only genuineness claim is
-    `claim = some (c, f)`: replaying `c` at fuel `f` genuinely and feasibly fails
+    `claim = .confirmed c f`: replaying `c` at fuel `f` genuinely and feasibly fails
     the target.  A claim without a counterexample is unrepresentable. -/
 abbrev BackLinkOutcome (P : PureExpr) [InterpLang P] (CmdT : Type) :=
   CexLift.Outcome (CexA P CmdT)
@@ -168,7 +168,7 @@ variable {P : PureExpr} [InterpLang P]
 
 /-- A base back-link outcome as a call-aware one. -/
 @[expose] def embedOutcome (o : BackLinkOutcome P (Cmd P)) : BackLinkOutcome P (CmdExt P) :=
-  { slices := o.slices.map embedCexA, claim := o.claim.map fun (c, f) => (embedCexA c, f) }
+  { slices := o.slices.map embedCexA, claim := o.claim.map embedCexA }
 
 end Calls
 

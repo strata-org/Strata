@@ -57,11 +57,11 @@ open StrataDDM (Program)
 
 namespace Strata.HoareAfterCallElimTest
 
-open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
+open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck
   procOf testParams Pinned intOf ge0 ge0_eval nonneg_of_pre
   v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups add_one_eval int_of_storedTy)
@@ -152,7 +152,9 @@ private theorem test_decl : ast.decls[1]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -423,16 +425,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨by rw [inc_factory]; exact .refl _, fun proc S hf => ?_⟩
+      refine ⟨by rw [Core.initTyContext_functions, inc_factory]; exact .refl _, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))
@@ -489,10 +493,10 @@ also checked by the kernel.
 namespace Strata.HoareAfterCallElimFuncTest
 
 
-open Strata.HoareUtils (cstToAST programWellTyped_of_typeCheck defaultScopes_find? procOf
+open Strata.HoareUtils (cstToAST programWellTyped_of_typeCheck procOf
   testParams intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups ge0_eval_of_core_lookups
@@ -767,7 +771,9 @@ private theorem test_decl : ast.decls[2]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -953,16 +959,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨by rw [inc_factory]; exact .refl _, fun proc S hf => ?_⟩
+      refine ⟨by rw [Core.initTyContext_functions, inc_factory]; exact .refl _, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))
@@ -1011,10 +1019,10 @@ at the caller's runtime factory restricted to `Core.Factory`.
 
 namespace Strata.HoareAfterCallElimBetweenTest
 
-open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
+open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck
   procOf testParams Pinned intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups ge0_eval_of_core_lookups
@@ -1213,7 +1221,9 @@ private theorem test_decl : ast.decls[2]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -1398,16 +1408,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨inc_extends, fun proc S hf => ?_⟩
+      refine ⟨Core.initTyContext_functions ▸ inc_extends, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))

@@ -263,8 +263,8 @@ def Core.passStringsToSmt : Core.PipelinePhase :=
   Core.stringsToSmtCexLink Core.stringsToSmtPipelinePhase
 
 /-- `phases` with `passStringsToSmt` appended: it runs last, right before the verification back
-    end, so that no phase rewrites the SMT-LIB strings it writes or reads the terms it keeps
-    under its fail-closed marker (`validatePipelineFromRepairing` moves it last in any order).
+    end, so that no phase rewrites the SMT-LIB strings it writes or the uninterpreted functions
+    it reads terms through (`validatePipelineFromRepairing` moves it last in any order).
     Refused when `phases` has no `monomorphizeFunctions`, whose facts the phase requires. -/
 def Core.withStringsToSmt (phases : List Core.PipelinePhase) :
     Except String (List Core.PipelinePhase) :=
@@ -438,6 +438,16 @@ def Core.passPerFieldModel : Core.PipelinePhase :=
     ordinary Core type checking provide it. -/
 def Core.heapApiPhases : List Core.PipelinePhase := [Core.passPerFieldModel]
 
+/-- The passive VC phase `p` with the back-links of the default orders of `--vcgen usp` and
+    `uwp` (`coreLinkedPhases`): its statement back-link (`passiveVCGenLink`, which gives it
+    `passiveVCCexLink`) and its CFG back-link (`withSymExecCFGLink`), so a phase list that
+    names it under those modes, with either generator, lifts its counterexamples. The run
+    re-wires it with the reserved names of the functions it is given (`verifyPipeline`). Under
+    another mode the phases around it have that mode's links, and `--cel-mode gating` is
+    refused (`VerifyOptions.celGatingIssue?`). -/
+def Core.passiveVCWired (p : Core.PipelinePhase) : Core.PipelinePhase :=
+  _root_.Core.withSymExecCFGLink (_root_.Core.passiveVCGenLink Lambda.Factory.default p)
+
 /-- Every phase a caller may name: the default order, plus the phases outside it that a caller
     may still ask for. A vocabulary rather than an order, so where a phase sits here says
     nothing about where it runs — procedure inlining is last in this list and belongs early in
@@ -471,10 +481,11 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
       Core.passNondetElim] ++
     (if options.heapApi then Core.heapApiPhases else []) ++
     -- The passive VC phase, from the order of `--vcgen usp` (`uwp` when that is the mode),
-    -- which knows the validation prefixes of the phases before it.
-    ((Core.passiveVCGenPhases
+    -- which knows the validation prefixes of the phases before it, with the back-links that
+    -- order wires it with.
+    (((Core.passiveVCGenPhases
         { options with vcgen := if options.vcgen == .uwp then .uwp else .usp }).filter
-      fun p => p.phase.name == "passiveVC") ++
+      fun p => p.phase.name == "passiveVC").map Core.passiveVCWired) ++
     [Core.passLambdaLiftIfNeeded]
   defaults ++ others.filter fun p => !defaults.any (·.phase.name == p.phase.name)
 
@@ -548,8 +559,9 @@ def Core.remonomorphizeAfterTermCheck (entryFacts : Core.ProgramFactSet)
 
 /-- `phases` with `stringsToSmt` moved last when a phase follows it, and a warning saying so.
     The phase runs right before the verification back end: a later phase could rewrite the
-    SMT-LIB strings it writes, or the terms it keeps under its fail-closed marker (simplification
-    folding two markers into one equality, say). The order is repaired rather than refused. -/
+    SMT-LIB strings it writes, or the applications of the uninterpreted functions it reads terms
+    through (simplification folding two of them into one equality, say). The order is repaired
+    rather than refused. -/
 def Core.stringsToSmtLast (phases : List Core.PipelinePhase) :
     List Core.PipelinePhase × List String :=
   let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name
@@ -710,10 +722,12 @@ def Core.cseOptionNames : String :=
 def Core.passiveVCGenNames : String := "usp (strongest postconditions) or uwp (weakest preconditions)"
 
 /-- The passive VC phase of `--vcgen usp` or `--vcgen uwp` (`vcgen`), as that order builds it
-    from `options`, with the validation prefixes of the phases before it. -/
+    from `options`, with the validation prefixes of the phases before it, and with the
+    back-links that order wires it with (`passiveVCWired`). -/
 def Core.passPassiveVC (vcgen : Core.VCGenMode)
     (options : Core.VerifyOptions := Core.VerifyOptions.default) : Option Core.PipelinePhase :=
-  (Core.passiveVCGenPhases { options with vcgen }).find? (·.phase.name == "passiveVC")
+  ((Core.passiveVCGenPhases { options with vcgen }).find? (·.phase.name == "passiveVC")).map
+    Core.passiveVCWired
 
 /-- Resolve a list of phase spellings against the phases `available`: a phase is found by its
     `spelling`, which is its name unless it was built with options. Also accepted are

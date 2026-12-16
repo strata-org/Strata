@@ -8,6 +8,7 @@ module
 meta import Strata.Languages.Core.Counterexample.ModelToValuation
 meta import Strata.Languages.Core.Factory
 meta import Strata.DL.Imperative.EvalContext
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Fixture replay of the level-`(b)` validator (`runVCCheck`)
 
@@ -22,6 +23,8 @@ standalone, with no pipeline or solver dependency. -/
 meta section
 
 namespace CounterexampleVCFixtureTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Imperative Lambda Core
 

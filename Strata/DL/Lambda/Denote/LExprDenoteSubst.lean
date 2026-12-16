@@ -18,6 +18,7 @@ Proves that bound-variable operations commute with denotation.
 - `substK_denote` — generalized depth-k substitution commutes with `denote`
 - `subst_denote` / `varOpen_denote` — substitution and variable opening commute with `denote`
 - `liftBVars_denote` — lifting bound variable indices preserves denotation
+- `Den.liftBVars_one` — the same for a `Den` fact, past one more binder
 - `substFvarsLifting_denote` — free variable substitution with lifting commutes with `denote`
 - `denote_varClose` / `denote_varClose_of_agree` — closing a free variable into a bound one
   commutes with `denote`, the bound variable holding the free variable's value
@@ -466,6 +467,28 @@ theorem liftBVars_denote
         intro x
         exact ih_body h_body_o h_body_l (.cons x bv₁)
       exact denote_quant_congr h_body_l h_body_o h_lifted h_orig h_ih_body
+
+variable {tcInterp opInterp fvarVal vt} in
+/-- A term shifted past one more binder (`liftBVars 1`) denotes, under a valuation with one more
+value in front, what it denotes. -/
+theorem Den.liftBVars_one {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ}
+    {e : LExpr T.mono} {τ σ : LMonoTy} {x : TyDenote tcInterp vt τ}
+    (dx : Den tcInterp opInterp fvarVal vt bv e τ x) (y : TyDenote tcInterp vt σ) :
+    Den tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ x := by
+  obtain ⟨h, dx⟩ := dx
+  have htc := liftBVars_typeCheck (T := T) e (Δ₁ := []) (Δ_insert := [σ]) (Δ_outer := Δ)
+  have hl : LExpr.HasTypeA (σ :: Δ) (LExpr.liftBVars 1 e) τ := by
+    have h' := h
+    rw [LExpr.HasTypeA_iff_typeCheck] at h' ⊢
+    exact htc.trans h'
+  refine ⟨hl, ?_⟩
+  have heq := liftBVars_denote tcInterp opInterp fvarVal vt
+    (Δ₁ := []) (Δ_insert := [σ]) h hl .nil (.cons y .nil) bv
+  have hv := Denotes_denote dx
+  have hd := denote_Denotes tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ hl
+  rw [show LExpr.denote tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ hl = x
+    from heq.trans hv.symm] at hd
+  exact hd
 
 /-! ### denoteArgs indexing -/
 

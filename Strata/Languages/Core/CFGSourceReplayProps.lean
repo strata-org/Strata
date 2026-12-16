@@ -15,11 +15,13 @@ import all Strata.Languages.Core.InterpreterCFG
 import all Strata.DL.Imperative.InterpreterCFGCallSound
 import Strata.DL.Imperative.InterpreterCFGProps
 import Strata.DL.Imperative.InterpreterConfigProps
+public import Strata.DL.Imperative.InterpreterReplayWorkProps
+import all Strata.DL.Imperative.InterpreterReplayWork
 
 /-! # What a decided CFG counterexample means
 
-A claim `CFGSourceReplay.decideAt` returns is valid for its target and starts at the top of the
-CFG it was decided at (`decideAt_valid`). For an assertion target, valid means that the
+A claim `CFGSourceReplay.decideAtW` returns is valid for its target and starts at the top of the
+CFG it was decided at (`decideAtW_valid`). For an assertion target, valid means that the
 counterexample's strict replay fails the target on a path whose assumptions all hold
 (`genuineFeasibleCFG`). A target fails as `failureOfKind` says: an assertion target by an
 assertion that evaluates to false, a cover target by a cover that evaluates to true. This
@@ -29,21 +31,21 @@ command (`Calls.CFGInterrupted`), and one of them fails the target.
 
 Key theorems:
 * `CFGTarget.validB_iff`: `validB` decides `Valid`;
-* `decideAt_valid`: a claim `decideAt` returns is valid and starts at the top of its CFG;
+* `decideAtW_valid`: a claim `decideAtW` returns is valid and starts at the top of its CFG;
 * `assertFailureHalt_of_failureOfKind`: a failure of a check of its kind is a failure of the
   target;
 * `core_cfgReplaySound`: a genuine, path-feasible CFG counterexample is a reference run that
-  fails its target; `decideAt_sound` is its instance for the claims `decideAt` returns, and
-  `decideAt_sound_flat` the same as a flat reference run;
+  fails its target; `decideAtW_sound` is its instance for the claims `decideAtW` returns, and
+  `decideAtW_sound_flat` the same as a flat reference run;
 * `cfgWalk_sound`: a successful walk is a reference run reaching where its watch fires;
 * `CFGTarget.reached_of_valid`: for a check decided by a walk, a valid claim is a reference run
   reaching the check with its expression or invariant false (`CFGTarget.Reached`);
-  `decideAt_sound_walk` is its instance for the claims `decideAt` returns;
-* `decideAt_start`: a claim `decideAt` returns starts at the entry block of its CFG with an
+  `decideAtW_sound_walk` is its instance for the claims `decideAtW` returns;
+* `decideAtW_start`: a claim `decideAtW` returns starts at the entry block of its CFG with an
   empty store and the factory it was decided with;
 * `cfgCfgInv_start`: at a CFG without calls (`DetCFG.callFree`), that start satisfies the CFG
   invariant `CFGCfgInv`, and `start_callFree` gives both premises on a claim's start there;
-  `decideAt_sound_callFree` is `decideAt_sound` without them. -/
+  `decideAtW_sound_callFree` is `decideAtW_sound` without them. -/
 
 namespace Core.CFGSourceReplay
 
@@ -62,24 +64,200 @@ theorem CFGTarget.validB_iff {π : String → Option Procedure} {f : Nat} {c : C
       Bool.and_eq_true, Calls.pathFeasibleB_iff]
   | _ => exact Iff.rfl
 
-/-- **Every claim `decideAt` returns is valid** for its target through `π`, and it starts at
+/-! ## The metered decision -/
+
+/-- A finished counted `failureOfKindW` gives `failureOfKind`'s decision. -/
+private theorem failureOfKindW_agrees {isCover : Bool} {target : AssertId Expression} {fuel : Nat}
+    {ev : IEvent Expression} {w : Nat} {b : Bool} {w' : Nat}
+    (h : failureOfKindW isCover target fuel ev w = some (b, w')) :
+    failureOfKind isCover target fuel ev = b := by
+  cases ev <;> cases isCover <;> simp only [failureOfKindW, failureOfKind, Bool.false_eq_true,
+    ↓reduceIte, Option.some.injEq, Prod.mk.injEq, Bool.not_false, Bool.not_true, Bool.true_and,
+    Bool.false_and] at h ⊢ <;> grind [Calls.assertFailureHaltW_agrees]
+
+/-- A finished counted `kindInterruptW` gives `kindInterrupt`'s decision. -/
+private theorem kindInterruptW_agrees {isCover : Bool} {target : AssertId Expression} {fuel : Nat}
+    {ev : IEvent Expression} {w : Nat} {r : Option StopReason} {w' : Nat}
+    (h : kindInterruptW isCover target fuel ev w = some (r, w')) :
+    kindInterrupt isCover target fuel ev = r := by
+  cases ev with
+  | assume =>
+    simp only [kindInterruptW] at h
+    simp only [kindInterrupt]
+    exact Calls.enforceInterruptW_agrees h
+  | _ =>
+    simp only [kindInterruptW, kindInterrupt] at h ⊢
+    obtain ⟨⟨b, _⟩, hb, he⟩ := Option.map_eq_some_iff.1 h
+    cases he
+    rw [failureOfKindW_agrees hb]
+
+/-- The call-aware store stepper in `ReplayM` (`Calls.cfgStepCmd`) is the store stepper of the
+    call-aware stepper. -/
+private theorem cfgStepCmd_toStore (π : String → Option Procedure) (d : Nat) :
+    Calls.cfgStepCmd (m := ReplayM Expression) π d =
+      StepCmdM.toStore (Calls.stepCmd π .contract d) := by
+  unfold Calls.cfgStepCmd
+  rfl
+
+/-- Core's CFG run in `ReplayM` (`runCoreInterpCFG`) is the run with the store stepper of the
+    call-aware stepper. -/
+private theorem runCoreInterpCFG_toStore (π : String → Option Procedure) (fuel : Nat)
+    (c : ICFGConfig String Command Expression) :
+    runCoreInterpCFG (m := ReplayM Expression) π fuel c =
+      runInterpCFG (StepCmdM.toStore (Calls.stepCmd π .contract defaultMaxCallDepth)) fuel c := by
+  unfold runCoreInterpCFG
+  rw [cfgStepCmd_toStore]
+
+/-- A metered step of the CFG stepper with the call-aware store stepper is the replay step with
+    `Calls.cfgStepCmd` (`Calls.workBridge_stepInterpCFGCall`). -/
+private theorem workBridge_cfgStep (π : String → Option Procedure) (d fuel : Nat)
+    (c : ICFGConfig String Command Expression) :
+    WorkBridge
+      (stepInterpCFG (StepCmdM.toStore (replayStepCmd (m := ReplayWM Expression) π d)) fuel c)
+      (stepInterpCFG (Calls.cfgStepCmd (m := ReplayM Expression) π d) fuel c) := by
+  rw [cfgStepCmd_toStore]
+  exact Calls.workBridge_stepInterpCFGCall π d fuel c
+
+/-- A finished `genuineFeasibleCFGBW` gives `genuineFeasibleCFGB`'s decision. -/
+private theorem genuineFeasibleCFGBW_agrees [LiftWorkBudget] {π : String → Option Procedure}
+    {target : AssertId Expression} {isCover : Bool} {fuel : Nat} {c : CFGCex} {b : Bool}
+    (h : genuineFeasibleCFGBW π target isCover fuel c = some b) :
+    genuineFeasibleCFGB π target isCover fuel c = b := by
+  unfold genuineFeasibleCFGBW at h
+  unfold genuineFeasibleCFGB cfgReplayRun
+  rcases hr : replayRunW (runInterpCFG (StepCmdM.toStore
+      (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth)) fuel c.cfg)
+    { base := { oracleConfig := .strict, interruptOn := kindInterrupt isCover target fuel },
+      hook := kindInterruptW isCover target fuel } { remaining := c.oracle } liftWorkBudget with
+    ⟨res, st, w⟩
+  rw [hr] at h
+  have hne : res ≠ .error .outOfWork := by
+    rintro rfl
+    simp at h
+  rw [runCoreInterpCFG_toStore]
+  rw [Calls.workBridge_runInterpCFGCall π defaultMaxCallDepth fuel c.cfg _
+    (fun _ _ _ _ h => kindInterruptW_agrees h) _ _ _ _ _ hr hne]
+  have hA := anyCounted_agrees (haltW := failureOfKindW isCover target fuel)
+    (haltOn := failureOfKind isCover target fuel) (fun _ _ _ _ h => failureOfKindW_agrees h)
+    st.traceRev w
+  have hL : ∀ b w', anyCountedLeft (failureOfKindW isCover target fuel) st.traceRev w =
+      some (b, w') → st.traceRev.any (failureOfKind isCover target fuel) = b :=
+    fun b w' e => hA b (by rw [← anyCountedLeft_map, e]; rfl)
+  simp only at h ⊢
+  split at h <;> try cases h
+  all_goals grind [Calls.PathFeasibleBW_agrees, Option.map_eq_some_iff]
+
+/-- A step-loop of the metered CFG walk (`cfgWalkW.go`) that decides `true` from a work budget
+    is a successful step-loop of `cfgWalk.go` from the same configuration and replay state. -/
+private theorem cfgWalkW_go_agrees (π : String → Option Procedure) (W : CFGFire) (f : Nat) :
+    ∀ (budget : Nat) (c : ICFGConfig String Command Expression) (st : ReplayState Expression)
+      (w : Nat), cfgWalkW.go π W f budget c st w = some true →
+        cfgWalk.go π W f budget c st = true := by
+  intro budget
+  induction budget with
+  | zero =>
+    intro c st w h
+    unfold cfgWalkW.go at h
+    split at h
+    · cases h
+    · rename_i hp
+      unfold cfgWalk.go
+      simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+    split at h <;> simp at h
+  | succ budget ih =>
+    intro c st w h
+    unfold cfgWalkW.go at h
+    split at h
+    · cases h
+    · rename_i hp
+      unfold cfgWalk.go
+      simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+    rename_i w0 hp
+    have hpre := Calls.PathFeasibleBWIf_agrees hp
+    split at h
+    · cases h
+    rename_i hnt
+    have hM : cfgWalk.go π W f (budget + 1) c st =
+        match replayRun (stepInterpCFG (Calls.cfgStepCmd (m := ReplayM Expression) π
+            defaultMaxCallDepth) f c) { oracleConfig := .strict } st with
+        | (.error _, _) => false
+        | (.ok c', st') =>
+          if W.post c c' && Calls.PathFeasibleB f st'.traceRev then true
+          else cfgWalk.go π W f budget c' st' := by
+      cases c with
+      | terminal ρ => exact absurd rfl (hnt ρ)
+      | _ =>
+        rw [cfgWalk.go]
+        simp only [hpre, Bool.false_eq_true, ↓reduceIte]
+        all_goals first | rfl | (intro _ h; cases h)
+    rw [hM]
+    try simp only at h
+    rcases hc' : replayRunW (stepInterpCFG (StepCmdM.toStore
+        (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth)) f c)
+        { base := { oracleConfig := .strict }, hook := fun _ w => some (none, w) } st w0 with
+      ⟨res, st', w'⟩
+    rw [hc'] at h
+    rcases res with e | c'
+    · try simp only at h
+      split at h <;> simp_all
+    rw [workBridge_cfgStep π defaultMaxCallDepth f c _ (fun _ _ _ _ h => by cases h; rfl) _ _ _ _ _
+      hc' nofun]
+    simp only [] at h ⊢
+    split at h
+    · cases h
+    · rename_i hp'
+      simp only [Calls.PathFeasibleBWIf_agrees hp', ↓reduceIte]
+    rename_i hp'
+    simp only [Calls.PathFeasibleBWIf_agrees hp', Bool.false_eq_true, ↓reduceIte]
+    exact ih _ _ _ h
+
+/-- A metered CFG walk (`cfgWalkW`) that decides `true` is a successful `cfgWalk`. -/
+private theorem cfgWalkW_agrees [LiftWorkBudget] {π : String → Option Procedure} {W : CFGFire}
+    {f : Nat} {c : CFGCex} (h : cfgWalkW π W f c = some true) : cfgWalk π W f c = true :=
+  cfgWalkW_go_agrees π W f _ _ _ _ h
+
+/-- A metered validity check that accepts (`CFGTarget.validBW`) is one that accepts
+    (`CFGTarget.validB`). -/
+private theorem CFGTarget.validBW_agrees [LiftWorkBudget] {π : String → Option Procedure} {f : Nat}
+    {c : CFGCex} {t : CFGTarget} (h : t.validBW π f c = some true) : t.validB π f c = true := by
+  cases t <;> simp only [CFGTarget.validBW, CFGTarget.validB] at h ⊢
+  · exact genuineFeasibleCFGBW_agrees h
+  all_goals exact cfgWalkW_agrees h
+
+/-- A claim `decideAtW` returns starts at the entry block of its CFG `g` with an empty store and
+    the factory `F` (`startEnv`), and the validity check `CFGTarget.validB` accepts it. -/
+private theorem decideAtW_spec [LiftWorkBudget] {π : String → Option Procedure}
+    {F : Lambda.Factory CoreLParams} {g : DetCFG} {target : CFGTarget}
+    {oracle : List Expression.Expr} {fuel f : Nat} {c : CFGCex}
+    (h : (decideAtW π F g target oracle fuel).1 = some (c, f)) :
+    c.cfg = .atBlock g g.entry (startEnv F) ∧ target.validB π f c = true := by
+  unfold decideAtW at h
+  cases target <;> dsimp only at h
+  all_goals
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i ok hv
+    cases ok
+    · simp at h
+    split at hv
+    · simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, @CFGTarget.validBW_agrees ⟨_⟩ _ _ _ _ hv⟩
+    · cases hv
+
+/-- **Every claim `decideAtW` returns is valid** for its target through `π`, and it starts at
     the top of the CFG `g` (`isTopLevelAt`: about to fetch `g`'s entry block). -/
-theorem decideAt_valid {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
-    {g : DetCFG} {target : CFGTarget} {oracle : List Expression.Expr}
-    {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π F g target oracle fuel).1 = some (c, f)) :
+theorem decideAtW_valid [LiftWorkBudget] {π : String → Option Procedure}
+    {F : Lambda.Factory CoreLParams} {g : DetCFG} {target : CFGTarget}
+    {oracle : List Expression.Expr} {fuel f : Nat} {c : CFGCex}
+    (h : (decideAtW π F g target oracle fuel).1 = some (c, f)) :
     target.Valid π f c ∧ Imperative.CFGLift.isTopLevelAt g c := by
-  have key : ∀ (ok : Bool) (x y : CFGCex × Nat),
-      (if ok then some x else none) = some y → ok = true ∧ x = y := by
-    intro ok x y h
-    cases ok <;> simp_all
-  unfold decideAt at h
-  obtain ⟨hok, hxy⟩ := key _ _ _ h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hxy
-  simp only [Bool.and_eq_true] at hok
-  refine ⟨CFGTarget.validB_iff.1 hok.2, ?_⟩
-  unfold Imperative.CFGLift.isTopLevelAt
-  exact ⟨_, rfl⟩
+  obtain ⟨hc, hv⟩ := decideAtW_spec h
+  exact ⟨CFGTarget.validB_iff.1 hv, _, hc⟩
 
 /-- **Soundness of a genuine CFG counterexample.**  If every procedure of `π` passes Core's call
     checks (`ProcsOk`), the counterexample's start configuration denotes at a well-formed factory
@@ -116,12 +294,13 @@ theorem assertFailureHalt_of_failureOfKind {isCover : Bool} {target : AssertId E
     Calls.assertFailureHalt target fuel ev = true := by
   cases ev <;> simp_all [failureOfKind]
 
-/-- **A claim `decideAt` returns for an assertion is a reference run that fails it**, under
+/-- **A claim `decideAtW` returns for an assertion is a reference run that fails it**, under
     the premises of `core_cfgReplaySound` for `π` and the claim's start. -/
-theorem decideAt_sound {π : String → Option Procedure} {Fr : Lambda.Factory CoreLParams}
+theorem decideAtW_sound [LiftWorkBudget] {π : String → Option Procedure}
+    {Fr : Lambda.Factory CoreLParams}
     {g : DetCFG} {a : AssertId Expression} {k : Bool} {oracle : List Expression.Expr}
     {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π Fr g (.assert a k) oracle fuel).1 = some (c, f))
+    (h : (decideAtW π Fr g (.assert a k) oracle fuel).1 = some (c, f))
     (hprocs : Calls.ProcsOk π)
     (F : Expression.Factory) (hEvalF : EvalFactoryWF F.factory)
     (hfac : FactoryWF (P := Expression) F) (hd : c.cfg.Denoting F)
@@ -130,17 +309,18 @@ theorem decideAt_sound {π : String → Option Procedure} {Fr : Lambda.Factory C
       Calls.CFGInterrupted π (c.cfg.abs F) (revs.map (REvent.abs F)) ∧
       (∃ ev ∈ revs, failureOfKind k a f ev = true) ∧
       Calls.PathFeasible f revs :=
-  core_cfgReplaySound π a k f c hprocs F hEvalF hfac hd hinv (decideAt_valid h).1
+  core_cfgReplaySound π a k f c hprocs F hEvalF hfac hd hinv (decideAtW_valid h).1
 
-/-- **A claim `decideAt` returns for an assertion is a flat reference run** when the target
+/-- **A claim `decideAtW` returns for an assertion is a flat reference run** when the target
     occurs in no procedure of `π` (`TargetNotInProcs`; for an assertion of a procedure that
     cannot call itself, the target is only in its replayed CFG): a CFG reference run from the
     counterexample's start records an event that reaches the target. The CFG counterpart of
     `core_replaySound`'s flat run. -/
-theorem decideAt_sound_flat {π : String → Option Procedure} {Fr : Lambda.Factory CoreLParams}
+theorem decideAtW_sound_flat [LiftWorkBudget] {π : String → Option Procedure}
+    {Fr : Lambda.Factory CoreLParams}
     {g : DetCFG} {a : AssertId Expression} {k : Bool} {oracle : List Expression.Expr}
     {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π Fr g (.assert a k) oracle fuel).1 = some (c, f))
+    (h : (decideAtW π Fr g (.assert a k) oracle fuel).1 = some (c, f))
     (hprocs : Calls.ProcsOk π) (htgt : Calls.TargetNotInProcs π a)
     (F : Expression.Factory) (hEvalF : EvalFactoryWF F.factory)
     (hfac : FactoryWF (P := Expression) F) (hd : c.cfg.Denoting F)
@@ -148,7 +328,7 @@ theorem decideAt_sound_flat {π : String → Option Procedure} {Fr : Lambda.Fact
     ∃ evs final, StepCFGStarE Expression (EvalCmdExtE π) (c.cfg.abs F) evs final ∧
       ∃ ev ∈ evs, Calls.targetReachedE a ev = true := by
   obtain ⟨revs, hc, ⟨ev, hev, hh⟩, -⟩ :=
-    decideAt_sound h hprocs F hEvalF hfac hd hinv
+    decideAtW_sound h hprocs F hEvalF hfac hd hinv
   have hreach : Calls.targetReachedE a (REvent.abs F ev) = true :=
     Calls.targetReachedE_abs_of_assertFailureHalt (assertFailureHalt_of_failureOfKind hh)
   obtain ⟨evs, final, R, hm⟩ := Calls.cfgInterrupted_flat_of_targetReached π a htgt hc
@@ -266,7 +446,7 @@ def FalseAt (f : Nat) (c : ICFGConfig String Command Expression) (e : Expression
     for a loop invariant, takes a step into the loop's header (`EdgeInto`: from outside the
     loop for `loopEntry`, along the back edge from `src` for `loopMaintain`) to a configuration
     that denotes at `F`, with the invariant false at the header. An assertion target is
-    decided by its replay (`decideAt_sound`), not by a walk, so it has no such statement. The
+    decided by its replay (`decideAtW_sound`), not by a walk, so it has no such statement. The
     CFG counterpart of `PointReached` and `LoopVCReached`. -/
 def CFGTarget.Reached (π : String → Option Procedure) (F : Expression.Factory) (f : Nat)
     (start : ICFGConfig String Command Expression) : CFGTarget → Prop
@@ -350,20 +530,21 @@ theorem CFGTarget.reached_of_valid {π : String → Option Procedure} {target : 
     · obtain ⟨hedge, hfalse⟩ := edgeFires_spec hpost
       exact ⟨revs, c', revs', c'', hrun, hd', hstep, hd'', hfeas, hedge, hfalse⟩
 
-/-- **A claim `decideAt` returns for a check decided by a walk is a reference run reaching
-    the check failing** (`CFGTarget.Reached`): the claim is valid (`decideAt_valid`), so
+/-- **A claim `decideAtW` returns for a check decided by a walk is a reference run reaching
+    the check failing** (`CFGTarget.Reached`): the claim is valid (`decideAtW_valid`), so
     `CFGTarget.reached_of_valid` applies. Assumes what `cfgWalk_sound` assumes. -/
-theorem decideAt_sound_walk {π : String → Option Procedure} {Fr : Lambda.Factory CoreLParams}
+theorem decideAtW_sound_walk [LiftWorkBudget] {π : String → Option Procedure}
+    {Fr : Lambda.Factory CoreLParams}
     {g : DetCFG} {target : CFGTarget} {oracle : List Expression.Expr}
     {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π Fr g target oracle fuel).1 = some (c, f))
+    (h : (decideAtW π Fr g target oracle fuel).1 = some (c, f))
     (hwalk : ∀ a k, target ≠ .assert a k)
     (hprocs : Calls.ProcsOk π)
     (F : Expression.Factory) (hEvalF : EvalFactoryWF F.factory)
     (hfac : FactoryWF (P := Expression) F) (hd : c.cfg.Denoting F)
     (hinv : Calls.CFGCfgInv π F (c.cfg.abs F)) :
     target.Reached π F f c.cfg :=
-  CFGTarget.reached_of_valid (decideAt_valid h).1 hwalk hprocs F hEvalF hfac hd hinv
+  CFGTarget.reached_of_valid (decideAtW_valid h).1 hwalk hprocs F hEvalF hfac hd hinv
 
 /-! ## The start of a CFG without calls -/
 
@@ -371,20 +552,15 @@ theorem decideAt_sound_walk {π : String → Option Procedure} {Fr : Lambda.Fact
 def _root_.Core.DetCFG.callFree (g : DetCFG) : Bool :=
   g.blocks.all fun lb => lb.2.cmds.all fun c => c matches .cmd _
 
-/-- **A claim `decideAt` returns starts at the entry block of its CFG** `g`, with an empty store
+/-- **A claim `decideAtW` returns starts at the entry block of its CFG** `g`, with an empty store
     and the factory `F` it was decided with (`startEnv`). -/
-theorem decideAt_start {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
+theorem decideAtW_start [LiftWorkBudget] {π : String → Option Procedure}
+    {F : Lambda.Factory CoreLParams}
     {g : DetCFG} {target : CFGTarget} {oracle : List Expression.Expr}
     {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π F g target oracle fuel).1 = some (c, f)) :
-    c.cfg = .atBlock g g.entry (startEnv F) := by
-  have key : ∀ (ok : Bool) (x y : CFGCex × Nat),
-      (if ok then some x else none) = some y → x = y := by
-    intro ok x y h
-    cases ok <;> simp_all
-  unfold decideAt at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (key _ _ _ h)
-  rfl
+    (h : (decideAtW π F g target oracle fuel).1 = some (c, f)) :
+    c.cfg = .atBlock g g.entry (startEnv F) :=
+  (decideAtW_spec h).1
 
 /-- **The CFG invariant holds at the start of a CFG without calls.** For a CFG `g` none of
     whose commands is a call (`DetCFG.callFree`), the image under any factory `F` of the entry
@@ -418,14 +594,14 @@ theorem start_callFree {π : String → Option Procedure} {F : Expression.Factor
   refine ⟨fun x r hx => ?_, hFr⟩
   simp [startEnv, ICFGConfig.env] at hx
 
-/-- **A claim `decideAt` returns for an assertion at a CFG without calls is a reference run that
-    fails it.** `decideAt_sound` without its premises on the claim's start, for a claim decided
+/-- **A claim `decideAtW` returns for an assertion at a CFG without calls is a reference run that
+    fails it.** `decideAtW_sound` without its premises on the claim's start, for a claim decided
     at `F`'s runtime factory (`Fr = F.factory`): the start is the empty-store entry
-    (`decideAt_start`), which meets them (`cfgCfgInv_start`). -/
-theorem decideAt_sound_callFree {π : String → Option Procedure}
+    (`decideAtW_start`), which meets them (`cfgCfgInv_start`). -/
+theorem decideAtW_sound_callFree [LiftWorkBudget] {π : String → Option Procedure}
     {Fr : Lambda.Factory CoreLParams} {g : DetCFG} {a : AssertId Expression} {k : Bool}
     {oracle : List Expression.Expr} {fuel f : Nat} {c : CFGCex}
-    (h : (decideAt π Fr g (.assert a k) oracle fuel).1 = some (c, f))
+    (h : (decideAtW π Fr g (.assert a k) oracle fuel).1 = some (c, f))
     (hg : g.callFree = true) (hprocs : Calls.ProcsOk π)
     (F : Expression.Factory) (hEvalF : EvalFactoryWF F.factory)
     (hfac : FactoryWF (P := Expression) F) (hFr : Fr = F.factory) :
@@ -433,8 +609,8 @@ theorem decideAt_sound_callFree {π : String → Option Procedure}
       Calls.CFGInterrupted π (c.cfg.abs F) (revs.map (REvent.abs F)) ∧
       (∃ ev ∈ revs, failureOfKind k a f ev = true) ∧
       Calls.PathFeasible f revs := by
-  obtain ⟨hd, hinv⟩ := start_callFree (π := π) (decideAt_start h) hg hFr
-  exact decideAt_sound h hprocs F hEvalF hfac hd hinv
+  obtain ⟨hd, hinv⟩ := start_callFree (π := π) (decideAtW_start h) hg hFr
+  exact decideAtW_sound h hprocs F hEvalF hfac hd hinv
 
 end -- public section
 

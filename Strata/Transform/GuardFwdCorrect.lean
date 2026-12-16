@@ -372,7 +372,7 @@ omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [HasFvars P] [Hasha
     passive form. -/
 theorem passive_cons {s : PStmt P} {rest : PStmts P} (h : Block.passiveForm (s :: rest) = true) :
     Block.passiveForm [s] = true ∧ Block.passiveForm rest = true := by
-  rcases s with ((_ | _ | _ | _ | _) | _) | _ | ⟨_ | _⟩ | _ | _ | _
+  rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _
   all_goals simp_all [Block.passiveForm]
 
 omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [Hashable P.Ident]
@@ -597,7 +597,7 @@ private theorem gf_reachS (hL : GuardFwdLaws F) (cx : Ctx P) :
   | _, _, _, .cmd (c := c) h hne, st, hp, hini, hC, hI => by
     obtain ⟨evs', h', hr, -⟩ := gf_runS hL cx (.cmd h) hp hini hC hI
     obtain ⟨c', hc'⟩ : ∃ c', (walkS cx st (.cmd c)).1 = .cmd c' := by
-      rcases c with ((_ | _ | _ | _ | _) | _)
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _)
       all_goals first | exact ⟨_, rfl⟩ | (rename_i e _; cases e <;> exact ⟨_, rfl⟩)
     rw [hc'] at h' ⊢
     cases h' with

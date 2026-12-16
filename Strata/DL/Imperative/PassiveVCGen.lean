@@ -420,6 +420,21 @@ structure PState (P : PureExpr) where
   /-- The inlined definitions, in order, and by the name of their incarnation. -/
   inlined  : Inlined P := #[]
   inlinedDefs : Std.HashMap String P.Expr := {}
+  /-- Each processed block's nondeterministic writes (`blockChoices`). -/
+  choices  : Std.HashMap String (Array (P.Ident × Nat)) := {}
+
+/-- The nondeterministic writes of a block's commands (`init x := *`, `x := *`), in order, each
+    with the incarnation passification allocates it when the block starts at incarnation
+    counter `counter`: every write allocates one (`processWrite`), and nothing else does. A havoc
+    emits no passive command, so this is the only record of which incarnation holds the value a
+    run chooses there, which a counterexample of the passive program needs to be replayed on
+    the program before passification. -/
+def blockChoices (counter : Nat) (cmds : List (Cmd P)) : Array (P.Ident × Nat) :=
+  (cmds.foldl (init := (counter, (#[] : Array (P.Ident × Nat)))) fun (c, acc) cmd =>
+    match cmd with
+    | .init x _ .nondet _ | .set x .nondet _ => (c + 1, acc.push (x, c))
+    | .init .. | .set .. => (c + 1, acc)
+    | _ => (c, acc)).2
 
 /-- Passify one block (`label`), given the state of the blocks before it: take its
     entry map from its predecessors (joining several as described above, and
@@ -507,7 +522,8 @@ def passifyLabel [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSu
       counters := st.counters.insert label counter'
       bodies   := bodies.insert label ((bodies.getD label #[]) ++ marks ++ body.toArray)
       inlined  := st.inlined ++ defs
-      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs }
+      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs
+      choices  := st.choices.insert label (blockChoices counter b.cmds) }
 
 /-- What `passifyWith` returns: the passive CFG and the graph structure computed on the
     way, which `defObligations` reads again. -/
@@ -521,6 +537,9 @@ structure Passified (P : PureExpr) where
   preds : Std.HashMap String (List String)
   /-- The immediate dominator of each block of `cfg`. -/
   idom : Std.HashMap String String
+  /-- The nondeterministic writes of each block of `cfg`, in order, with the incarnation each
+      allocates (`blockChoices`). -/
+  choices : Std.HashMap String (Array (P.Ident × Nat)) := {}
 
 /-- `passifyWith` without its checks: on a CFG with a cycle or a repeated label
     the order is not topological and the result is wrong, so only `passifyWith`
@@ -547,7 +566,7 @@ private def passifyUnchecked [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFva
   { cfg := { entry := p.entry,
              blocks := order.filterMap fun l => (blocks.get? l).map fun b =>
                (l, { b with cmds := body l }) },
-    order, preds, idom }
+    order, preds, idom, choices := st.choices }
 
 /-- `passify`, also returning the graph structure it computed, for a caller that
     needs it again (`defObligations`). Fails if two blocks share a label, or if a

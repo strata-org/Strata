@@ -13,12 +13,14 @@ import StrataDDM.Integration.Lean.HashCommands
 Call elimination saves a call's arguments, the pre-call values of its outputs and the `old`
 values of its `inout` parameters in temporaries named `$__callElimTmp_arg_N`,
 `$__callElimTmp_<out>_N` and `$__callElimOld_<x>_N`. Each procedure below declares a variable
-with the name the first such temporary would get. Type checking then records call elimination's
-prefix, so call elimination takes its slow path (`Transform.withClaimedPrefixes`), and the
-temporaries take other names, so the variable keeps its value across the call:
+with the name the first such temporary would get. Call elimination names its temporaries under
+`CallElim.chosenPrefix p` (`$__callElim_` here), a prefix that no name of the program starts with,
+so the variable keeps its value across the call:
 the `_ok` assertion is proved and the `_bad` assertion is not, under symbolic evaluation and under
 `--vcgen symexec`. A `_bad` result rests on the callee's contract, so it is `unknown`, not
-`failed`; a temporary that overwrote the variable would make it `proved`.
+`failed`; a temporary that overwrote the variable would make it `proved`. A procedure that
+declares both `$__callElimTmp_arg_0` and `$__callElim_Tmp_arg_0` keeps both across the call
+under the default `--vcgen wp` and under `--vcgen symexec` with and without merging.
 -/
 
 meta section
@@ -150,9 +152,11 @@ private def modes : List (String × Core.VerifyOptions) :=
   [("symbolic", { Core.VerifyOptions.quiet with vcgen := .symbolic }),
    ("symexec", { Core.VerifyOptions.quiet with vcgen := .symexec .never })]
 
-/-- For each of `modes`, one line `mode: ` followed by `label verdict` for every obligation
+/-- For each of `modes` (by default symbolic evaluation and `--vcgen symexec`), one line
+    `mode: ` followed by `label verdict` for every obligation
     of `p`. -/
-private def printVerdicts (p : StrataDDM.SourcedProgram) : IO Unit := do
+private def printVerdicts (p : StrataDDM.SourcedProgram)
+    (modes : List (String × Core.VerifyOptions) := modes) : IO Unit := do
   for (mode, opts) in modes do
     let rs ← Strata.Core.verify p (options := opts)
     let vs := rs.toList.map fun r =>
@@ -194,6 +198,45 @@ symexec: g_ensures_0 proved, fn_ok proved, fn_bad unknown
 -/
 #guard_msgs in
 #eval printVerdicts fnPgm
+
+/-- `TwoClash` declares `$__callElimTmp_arg_0` and `$__callElim_Tmp_arg_0`, the names of the
+    temporary for the argument `7` under the base prefix and under the first fresh one, so the
+    temporaries are named under `$__callElim__`. -/
+private def twoPgm :=
+#strata
+program Core;
+
+procedure g(x : int, out y : int)
+spec {
+  ensures (y == int.add(x, 1));
+}
+{
+  y := int.add(x, 1);
+};
+
+procedure TwoClash(n : int, out r : int)
+{
+  var $__callElimTmp_arg_0 : int := 5;
+  var $__callElim_Tmp_arg_0 : int := 6;
+  call g(7, out r);
+  assert [two_ok]: ($__callElimTmp_arg_0 == 5 && $__callElim_Tmp_arg_0 == 6);
+  assert [two_bad]: ($__callElim_Tmp_arg_0 == 7);
+};
+#end
+
+/-- The default `--vcgen wp`, and `--vcgen symexec` merging at every join and at none. -/
+private def vcgenModes : List (String × Core.VerifyOptions) :=
+  [("wp", Core.VerifyOptions.quiet),
+   ("symexec merging", { Core.VerifyOptions.quiet with vcgen := .symexec .always }),
+   ("symexec without merging", { Core.VerifyOptions.quiet with vcgen := .symexec .never })]
+
+/--
+info: wp: g_ensures_0 proved, two_ok proved, two_bad unknown
+symexec merging: g_ensures_0 proved, two_ok proved, two_bad unknown
+symexec without merging: g_ensures_0 proved, two_ok proved, two_bad unknown
+-/
+#guard_msgs in
+#eval printVerdicts twoPgm vcgenModes
 
 end Core.CallElimTemporaryNamesTest
 

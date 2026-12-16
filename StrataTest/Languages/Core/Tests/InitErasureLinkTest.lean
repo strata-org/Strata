@@ -8,6 +8,7 @@ module
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.InterpreterReplay
 meta import StrataTest.Util.TimeBound
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -17,7 +18,7 @@ On an obligation body with unread `init`s and an obligation `x > 0`, the dead-de
 phase's output is the obligation alone.  The back-link of a phase that erases `init`s
 (`initErasureCexLink`, the link of the rewrite loop of `--vcgen wp`) carries a counterexample
 of the output (`x = -1`) up to the top of the input without replaying it, with the store
-gap-filled (`InitErasure.fillDefaults`) and the oracle `InitErasure.keptOracle` (a value at each
+gap-filled (`InitErasure.fillDefaults`) and the oracle `InitErasure.keptOracleW` (a value at each
 erased nondeterministic `init`); the counterexample is then replayed once in the input, as the
 replay of the VC-generation tail replays it (`directAssertionBackLink`):
 
@@ -31,7 +32,7 @@ replay of the VC-generation tail replays it (`directAssertionBackLink`):
 * an erased `m : Map int int := *`: a map type has no default value, the replay has no value
   for `m` and the counterexample is not confirmed;
 * an erased choice defined by an assumption gets that assumption's value, and one with a kept SSA
-  version gets that version's value (`erasedGuess`);
+  version gets that version's value (`GuessTables.guessW`);
 * the rewrite loop's output on `y : int := x + 1; assert y > 0` (the definition inlined at its
   single use): the replay confirms the counterexample of the output.
 
@@ -44,6 +45,8 @@ annotates its operators with their types (`typeChecked`). -/
 meta section
 
 namespace InitErasureLinkTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Core.InitErasure Lambda Imperative Imperative.DeadDefElim
 
@@ -128,7 +131,7 @@ def envOf (v : Expression.Expr) (F : @Lambda.Factory CoreLParams := Core.Factory
 /-- The lone claim of the output from `envOf v F` at fuel `5`. -/
 def claimOf (v : Expression.Expr) (F : @Lambda.Factory CoreLParams := Core.Factory) :
     BackLinkOutcome Expression Command :=
-  ⟨[], some ({ cfg := .stmts out (envOf v F), oracle := [] }, 5)⟩
+  ⟨[], .confirmed { cfg := .stmts out (envOf v F), oracle := [] } 5⟩
 
 /-- The link of the `init`-erasure wiring of a phase whose input is the body `ss` and whose output
     is the body `ss'` (by default `deadDefElim [] ss`), at the target `tgt`. -/
@@ -154,7 +157,7 @@ def carried (ss : Statements) (v : Expression.Expr) : Bool × Nat :=
 
 /-- The lifted claim is genuine in the input at its fuel. -/
 def liftedGenuine (o : BackLinkOutcome Expression Command) : Bool :=
-  match o.claim with
+  match o.claim.get? with
   | some (c, f) =>
     match c.cfg with
     | .stmts ss env => genuineAt ss tgt env c.oracle f
@@ -179,7 +182,7 @@ def liftedGenuine (o : BackLinkOutcome Expression Command) : Bool :=
 
 /-- info: [true] -/
 #guard_msgs in
-#eval (lifted st (.intConst default (-1))).claim.toList.flatMap
+#eval (lifted st (.intConst default (-1))).claim.get?.toList.flatMap
   fun (c, _) => c.oracle.map fun v => v == .boolConst default false
 
 -- A erased call of a non-recursive factory function: confirmed.
@@ -218,14 +221,15 @@ def stBlock : Statements :=
        (.app default (.app default (.op default ⟨"Int.Gt", ()⟩ none) kv) (.intConst default 0))
        #[]]
 
--- An erased nondeterministic `init` inside a block: `keptOracle` inserts its default before the
+-- An erased nondeterministic `init` inside a block: `keptOracleW` inserts its default before the
 -- output's choice for the kept `k`, and the input replays genuinely with it; without the
 -- default the output's choice resolves `z` and the replay is not genuine.
 /-- info: (2, true, false) -/
 #guard_msgs in
 #eval
   let kept : Std.HashSet CoreIdent := Std.HashSet.ofList [⟨"k", ()⟩]
-  let o := keptOracle Core.Factory kept (fun _ => none) stBlock [.intConst default (-1)]
+  let o := (keptOracleW Core.Factory kept (fun _ => none) stBlock [.intConst default (-1)]
+    Core.defaultLiftWorkBudget).1
   (o.length, genuineAt stBlock tgt (envOf (.intConst default 0)) o 50,
     genuineAt stBlock tgt (envOf (.intConst default 0)) [.intConst default (-1)] 50)
 
@@ -247,7 +251,8 @@ def stDef : Statements := typeChecked <|
 #eval
   let kept : Std.HashSet CoreIdent := Std.HashSet.ofList [⟨"k", ()⟩]
   let σ : RStore Expression := fun y => if y = ⟨"x", ()⟩ then some (.intConst default 4) else none
-  (keptOracle Core.Factory kept σ stDef [.intConst default (-1)]).map fun
+  (keptOracleW Core.Factory kept σ stDef [.intConst default (-1)]
+    Core.defaultLiftWorkBudget).1.map fun
     | .intConst _ n => toString n | _ => "?"
 
 /-- Two SSA versions `c@1` and `c@2` of one source variable, the first erased, the second kept. -/
@@ -262,7 +267,8 @@ def stSib : Statements :=
 #guard_msgs in
 #eval
   let kept : Std.HashSet CoreIdent := Std.HashSet.ofList [⟨"c@2", ()⟩]
-  (keptOracle Core.Factory kept (fun _ => none) stSib [.intConst default 7]).map fun
+  (keptOracleW Core.Factory kept (fun _ => none) stSib [.intConst default 7]
+    Core.defaultLiftWorkBudget).1.map fun
     | .intConst _ n => toString n | _ => "?"
 
 /-- The input `y : int := x + 1; assert y > 0`, whose definition the rewrite loop inlines. -/

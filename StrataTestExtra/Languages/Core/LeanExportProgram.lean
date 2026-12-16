@@ -425,8 +425,7 @@ private def withSolver (action : StandIn → IO Unit) (name : String := "unknown
 every check of `--vcgen wp` reaches the solver. -/
 private def withoutRewrite (options : Core.VerifyOptions) :
     IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  IO.ofExcept (Strata.Core.validatePipeline ((Strata.Core.corePipelinePhases options).filter
-    (Strata.Core.phaseName · != "contextualRewrite")))
+  IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)
 
 /-- `Strata.Core.verify` through its parts. -/
 private def verifyCore (program : StrataDDM.Program) (options : Core.VerifyOptions)

@@ -228,7 +228,7 @@ def cortexToCoreBinaryCommand : Command where
         match selectLaurelEntry combinedProgram name with
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
-    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions with
+    let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions with
       | .ok m => pure m
       | .error msg => exitFailure msg
     match toCoreProgram m with
@@ -257,7 +257,7 @@ def cortexVerifyBinaryCommand : Command where
         match selectLaurelEntry combinedProgram name with
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
-    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions (reachableOnly := false) with
+    let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions (reachableOnly := false) with
       | .ok m => pure m
       | .error msg => exitFailure msg
     let coreProgram ← match toCoreProgram m with

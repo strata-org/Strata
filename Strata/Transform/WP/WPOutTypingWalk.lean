@@ -654,7 +654,7 @@ private theorem typSpec_initNondet (κ : RE P) (d : Nat) (f : Bool)
 theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : Bool)
     (c : CmdExt P) : StmtTypSpec Typ Ground Lc N κ d f (.cmd c) := by
   intro st a st' hwf h T Y hfin S hwfs Γ hty hng hav hκ hD
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
     rw [wpStmt_init_run] at h
@@ -773,7 +773,7 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
           cases hw
           exact WOK.kIte hL hκ (WOK.var hL hg hc)
             (WOK.var hL hg fun τ' h => Except.ok.inj (h.symm.trans hn))⟩
-  case cmd.assume.true =>
+  case cmd.event.assume.true =>
     obtain ⟨-, ⟨hwt, -⟩, hann, -⟩ := hty
     obtain ⟨⟨⟨wa, rd⟩, s0⟩, h0, ⟨u, s1⟩, h1, rfl, rfl⟩ := h
     obtain ⟨-, -, hs0, -⟩ := wRen_run h0

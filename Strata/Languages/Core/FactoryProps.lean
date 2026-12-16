@@ -31,7 +31,9 @@ only at a ground one), and `Factory_concreteEvalNatural` / `Factory_concreteEval
 sorts for opaque types and with renaming free variables), `Factory_concreteEvalRenamesOps`
 (every evaluator commutes with renaming operators), and `Factory_monoOpsCallMonoOps` /
 `Factory_triggerMetaOps` (every operator of a built-in without type parameters names a built-in
-without type parameters, and the SMT-trigger meta-operators are built-ins without expressions). -/
+without type parameters, and the SMT-trigger meta-operators are built-ins without expressions), and
+`addFactory_default` (adding the empty factory of caller functions to Core's factory gives Core's
+factory). -/
 
 public section
 
@@ -201,9 +203,11 @@ private theorem AggregateLitEval.seqEmpty_ground {ty : Option LMonoTy} {cs : Lis
 
 /-- A `polyLitOp` evaluator returns a result only where its literal evaluator does, at the
     same annotation. -/
-private theorem polyLitOp_eval_some {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+private theorem polyLitOp_eval_some {n : CoreLParams.Identifier}
+    {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} {ceval : ConcreteEval CoreLParams}
-    (hce : (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
     {md : CoreLParams.Metadata} {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)}
     {r : LExpr CoreLParams.mono} (h : ceval md ty args = some r) :
@@ -374,6 +378,10 @@ theorem Factory_triggerMetaOps : ∀ n ∈ ["TriggerGroup.addTrigger", "TriggerG
   obtain ⟨wf, hwf, hw⟩ := List.any_eq_true.mp (List.all_eq_true.mp hall n hn)
   simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hw
   exact ⟨wf.func, hw.1 ▸ Factory_getElem?_of_mem_WFFactoryArray hwf, hw.2⟩
+/-- **Adding no functions keeps Core's built-ins**: adding the empty factory
+    (`Lambda.Factory.default`) to Core's built-ins gives Core's built-ins. -/
+theorem addFactory_default : Core.Factory.addFactory Lambda.Factory.default = .ok Core.Factory :=
+  by unfold Lambda.Factory.addFactory Lambda.Factory.tryAddAll; rfl
 
 end Core
 

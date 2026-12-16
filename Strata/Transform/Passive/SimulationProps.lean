@@ -153,7 +153,7 @@ list declares only loop-free locals outside its scope. -/
     its rest. -/
 theorem stmtsInits_cons_eq (s : PStmt P) (rest : PStmts P) :
     stmtsInits (s :: rest) = stmtsInits [s] ++ stmtsInits rest := by
-  rcases s with ((_ | _ | _ | _ | _) | _) | _ <;> simp [stmtsInits]
+  rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ <;> simp [stmtsInits]
 
 include iFs in
 /-- Every name a statement list declares at any depth occurs among its identifiers. -/

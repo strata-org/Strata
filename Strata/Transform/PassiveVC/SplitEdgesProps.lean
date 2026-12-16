@@ -1020,7 +1020,7 @@ theorem passifyWith_ok {p : PCFG P} {inline : P.Ty → Bool} {sameDef : P.Expr �
       { cfg := { entry := q.entry,
                  blocks := order.filterMap fun l => (blocks.get? l).map fun b =>
                    (l, { b with cmds := body l }) },
-        order, preds, idom }) := by
+        order, preds, idom, choices := st.choices }) := by
   unfold passifyWith at h
   split at h
   · cases h

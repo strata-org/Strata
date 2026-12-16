@@ -64,7 +64,7 @@ private def peState : LState TP :=
     | .ok s => s
 private def pe (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState e).fst
 
-private def listLenAxioms := genRecursiveAxioms listLenFunc tf pe ()
+private def listLenAxioms := genRecursiveAxioms listLenFunc tf peState.config.factory pe ()
 
 -- Nil axiom: ground equation, no quantifier
 /-- info: (((~listLen : (arrow IntList int)) (~Nil : IntList)) == #0) -/
@@ -145,7 +145,7 @@ private def testDestrReduce : LExpr TP.mono :=
 #guard_msgs in
 #eval format (pe2 testDestrReduce)
 
-private def lookupAxioms := genRecursiveAxioms lookupFunc tf pe2 ()
+private def lookupAxioms := genRecursiveAxioms lookupFunc tf peState2.config.factory pe2 ()
 
 -- Nil axiom: ∀ key:int. lookup(key, Nil) = false
 /--
@@ -224,7 +224,7 @@ private def peState3 : LState TP :=
     | .ok s => s
 private def pe3 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState3 e).fst
 
-private def replaceAxioms := genRecursiveAxioms replaceFunc tf pe3 ()
+private def replaceAxioms := genRecursiveAxioms replaceFunc tf peState3.config.factory pe3 ()
 
 -- Nil axiom: ∀ key:int, val:int. replace(key, Nil, val) = Nil
 /--
@@ -299,7 +299,7 @@ private def peState4 : LState TP :=
     | .ok s => s
 private def pe4 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState4 e).fst
 
-private def sumListAxioms := genRecursiveAxioms sumListFunc tf4 pe4 ()
+private def sumListAxioms := genRecursiveAxioms sumListFunc tf4 peState4.config.factory pe4 ()
 
 -- PNil axiom: the constructor is annotated at the instance `PList int`
 /-- info: (((~sumList : (arrow (PList int) int)) (~PNil : (PList int))) == #0) -/
@@ -329,7 +329,7 @@ info: Recursive function sumList: internal error: cases parameter type PList app
 -/
 #guard_msgs in
 #eval do
-  match genRecursiveAxioms { sumListFunc with inputs := [("xs", .tcons "PList" [])] } tf4 pe4 () with
+  match genRecursiveAxioms { sumListFunc with inputs := [("xs", .tcons "PList" [])] } tf4 peState4.config.factory pe4 () with
   | .error e => return format e
   | .ok axs => return format axs
 

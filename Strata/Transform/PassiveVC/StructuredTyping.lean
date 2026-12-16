@@ -1063,7 +1063,7 @@ private theorem stmt_declaredTypes_names : ∀ s : Statement,
     (Stmt.declaredTypes (P := Expression) s).map Prod.fst =
       Stmt.definedVars (C := Command) s false
   | .cmd c => by
-    rcases c with (_ | _ | _ | _ | _) | _ <;> rfl
+    rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;> rfl
   | .block _ b _ => block_declaredTypes_names b
   | .ite _ t f _ => by
     simp only [Stmt.declaredTypes, Stmt.definedVars, List.map_append, block_declaredTypes_names,
@@ -1164,7 +1164,7 @@ private theorem gen_not_noS2U (g : StringGenState) :
 private theorem typedDefs_names (c : Command) :
     (Stmt.typedDefinedVars (P := Expression) (Stmt.cmd c)).map Prod.fst =
       Command.definedVars c := by
-  rcases c with (_ | _ | _ | _ | _) | _ <;> rfl
+  rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;> rfl
 
 /-- Typing a snapshot read keeps the declaration. -/
 private theorem typedDefs_typeOld (c : Command) :

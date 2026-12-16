@@ -85,7 +85,7 @@ private theorem preferClaimT_preserves {π : String → Option Procedure} {t t' 
     (hp : BackLinkPreservesT π t t' T primary) (hf : BackLinkPreservesT π t t' T fallback) :
     BackLinkPreservesT π t t' T (primary.preferClaim fallback) := fun _ _ _ _ => by
   simp only [BackLink.preferClaim, CexLift.BackLink.preferClaim]
-  split <;> (try split) <;> solve_by_elim
+  split <;> (try split) <;> solve_by_elim [CexLift.valid_drop]
 
 /-- If `primary` and `fallback` both preserve validity from `t` to `t'` along `T`
     (`BackLinkPreservesT`), so does `primary.orElseIfEmpty fallback` (the outcome of
@@ -98,104 +98,102 @@ private theorem orElseIfEmptyT_preserves {π : String → Option Procedure} {t t
   simp only [BackLink.orElseIfEmpty, CexLift.BackLink.orElseIfEmpty]
   split <;> solve_by_elim
 
-/-- Let `check` decide the target `t'` soundly: every counterexample it accepts at a fuel
-    is a valid claim for `t'` there (`genuineFeasibleT`).  Then the checked back-link of
-    an exact certificate, at fuel `walkClaimFuel`, preserves validity from any target `t`
-    to `t'` along the certificate's forward map `T` (`BackLinkPreservesT`: whenever `T`
-    maps `st` to `st'`, an outcome valid for `t` at `st'` lifts to one valid for `t'` at
-    `st`). -/
+/-- With a check run from `w` steps (`WorkCheck`), the checked translation (`liftCheckedW`) is
+    valid wherever `liftChecked` with that check's decision from `w` steps is: the two give the
+    same slices and claim, and differ only in the reason for a rejected claim. -/
+private theorem liftCheckedW_valid {T : List (Stmt Expression Command) → Option (List (Stmt
+    Expression Command))} {Tgt Tgt' : Type} {V' V : CexValidity Tgt} {W : CexValidity Tgt'}
+    {u : Tgt'} (cert : ExactCert T V' V) (fuel : Nat → Nat) (check : WorkCheck)
+    (st : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command) (w : Nat)
+    (h : ValidOutcomeOf W u st (cert.liftChecked fuel (fun f c => (check f c w).1) st o)) :
+    ValidOutcomeOf W u st (cert.liftCheckedW fuel check st o w).1 := by
+  revert h
+  simp only [ExactCert.liftCheckedW, ExactCert.liftChecked]
+  split
+  · exact id
+  split
+  · exact id
+  intro h
+  rcases hs : (cert.liftOutcome st o).slices with _ | ⟨s, rest⟩
+  · exact CexLift.valid_nil _ _ _
+  · rw [hs] at h
+    exact CexLift.valid_drop h _
+
+/-- Let `check` decide the target `t'` soundly from any number of steps: every counterexample
+    it accepts at a fuel is a valid claim for `t'` there (`genuineFeasibleT`).  Then the
+    checked back-link of an exact certificate, at fuel `walkClaimFuel`, preserves validity
+    from any target `t` to `t'` along the certificate's forward map `T` (`WorkLinkPreservesT`:
+    from any number of steps, whenever `T` maps `st` to `st'`, an outcome valid for `t` at
+    `st'` lifts to one valid for `t'` at `st`). -/
 private theorem checkedExactBackLink_preserves (π : String → Option Procedure)
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (check : Nat → CexA Expression Command → Bool) (t t' : Target)
-    (hcheck : ∀ f c, check f c = true → genuineFeasibleT π t' f c) :
-    BackLinkPreservesT π t t' T (checkedExactBackLink name cert walkClaimFuel
-        check) := fun st st' hT o ⟨hhead, hclaim, hwf⟩ =>
-  ExactCert.liftChecked_valid cert.forget walkClaimFuel _ (genuineFeasibleT π) _ hcheck st st'
-    hT () o ⟨hhead, fun c f h => ⟨trivial, (hclaim c f h).2⟩, hwf⟩
+    (check : WorkCheck) (t t' : Target)
+    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c) :
+    WorkLinkPreservesT π t t' T (checkedExactBackLink name cert walkClaimFuel check) :=
+  fun w st st' hT o ⟨hhead, hclaim, hwf⟩ => by
+  simp only [WorkLink.at, checkedExactBackLink]
+  exact liftCheckedW_valid _ _ _ _ _ _ <| ExactCert.liftChecked_valid cert.forget walkClaimFuel _
+    (genuineFeasibleT π) _ (fun f c => hcheck f c w) st st' hT () o
+    ⟨hhead, fun c f h => ⟨trivial, (hclaim c f h).2⟩, hwf⟩
 
-/-- Let `check` decide the target `t'` soundly (every counterexample it accepts is a valid
-    claim for `t'`, `genuineFeasibleT`) and let `fallback` preserve validity from `t` to
-    `t'` along the certificate's forward map `T`.  Then the walk-decided back-link
-    `exactCheckedBackLink` preserves validity from `t` to `t'` along `T`
-    (`BackLinkPreservesT`). -/
-private theorem exactCheckedBackLink_preserves (π : String → Option Procedure)
-    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
-    {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (check : Nat → CexA Expression Command → Bool)
-    (fallback : BackLink Expression Command Command) (t t' : Target)
-    (hcheck : ∀ f c, check f c = true → genuineFeasibleT π t' f c)
-    (hfb : BackLinkPreservesT π t t' T fallback) :
-    BackLinkPreservesT π t t' T (exactCheckedBackLink name cert check fallback) := by
-  apply_rules [preferClaimT_preserves, orElseIfEmptyT_preserves, guardEmptyUnitT_preserves,
-    checkedExactBackLink_preserves]
-
-/-- Let `check` decide the target `t'` soundly (every counterexample it accepts is a valid
-    claim for `t'`, `genuineFeasibleT`), let `fallback` preserve validity from `t` to `t'`
-    along a forward map `T'`, and let `T'` relate only pairs that the certificate's forward
-    map `T` relates too whenever the input unit is non-empty.  Then the walk-decided
-    back-link `exactCheckedBackLink` preserves validity from `t` to `t'` along `T'`
-    (`BackLinkPreservesT`). -/
+/-- Let `check` decide the target `t'` soundly from any number of steps (every counterexample it
+    accepts is a valid claim for `t'`, `genuineFeasibleT`) and let `fallback` preserve validity
+    from `t` to `t'` along a forward map `T'` (`WorkLinkPreservesT`), and let `T'` relate only
+    pairs that the certificate's forward map `T` relates too whenever the input unit is
+    non-empty.  Then the walk-decided back-link `exactCheckedBackLink` preserves validity from
+    `t` to `t'` along `T'` (`WorkLinkPreservesT`). -/
 private theorem exactCheckedBackLink_preserves_of_nonempty (π : String → Option Procedure)
     {T T' : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (check : Nat → CexA Expression Command → Bool)
-    (fallback : BackLink Expression Command Command) (t t' : Target)
-    (hcheck : ∀ f c, check f c = true → genuineFeasibleT π t' f c)
-    (hfb : BackLinkPreservesT π t t' T' fallback)
+    (check : WorkCheck) (fallback : WorkLink) (t t' : Target)
+    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c)
+    (hfb : WorkLinkPreservesT π t t' T' fallback)
     (hT : ∀ st st', T' st = some st' → st ≠ [] → T st = some st') :
-    BackLinkPreservesT π t t' T' (exactCheckedBackLink name cert check
-        fallback) :=
-  preferClaimT_preserves (orElseIfEmptyT_preserves (fun _ _ h _ ho => by
-    simp only [BackLink.guardEmptyUnit, CexLift.BackLink.guardEmptyUnit,
-      CexLift.LiftUnit.isEmpty_list,
-      List.isEmpty_iff]
+    WorkLinkPreservesT π t t' T' (exactCheckedBackLink name cert check fallback) :=
+  WorkLink.preferClaim_preserves (WorkLink.orElseIfEmpty_preserves (fun w st _ h o ho => by
+    simp only [WorkLink.at, WorkLink.guardEmptyUnit, List.isEmpty_iff]
     split
-    exact CexLift.valid_empty _ _
-    apply_rules [checkedExactBackLink_preserves]) hfb) hfb
-
-/-- For all targets `t` and `t'`, the exact back-link of a phase at `t'`
-    (`exactCheckedTargetLink`) preserves validity from `t` to `t'` along the certificate's
-    forward map `T` (`BackLinkPreservesT`: whenever `T` maps `st` to `st'`, an outcome
-    valid for `t` at `st'` lifts to one valid for `t'` at `st`). -/
-theorem exactCheckedTargetLink_preserves (π : String → Option Procedure)
-    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
-    {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (t t' : Target) :
-    BackLinkPreservesT π t t' T (exactCheckedTargetLink π name cert t') := by
-  cases t' with
-  | loopVC i =>
-    exact exactCheckedBackLink_preserves _ _ _ _ _ _ _ (fun _ _ => id)
-      (directLoopVCBackLink_preserves _ _ _ _ _)
-  | atPoint i =>
-    exact exactCheckedBackLink_preserves _ _ _ _ _ _ _ (fun _ _ => id)
-      (directPointBackLink_preserves _ _ _ _ _)
-  | _ => apply_rules [directTargetBackLink_preserves]
+    · exact validOutcomeT_empty π t' st
+    · exact checkedExactBackLink_preserves π name cert check t t' hcheck w _ _
+        (hT _ _ h ‹_›) o ho) hfb) hfb
 
 /-- Let the forward map `T'` relate only pairs that the certificate's forward map `T`
     relates too whenever the input unit is non-empty.  Then for all targets `t` and `t'`,
     the exact back-link of a phase at `t'` (`exactCheckedTargetLink`) preserves validity
     from `t` to `t'` along `T'` (`BackLinkPreservesT`). -/
-theorem exactCheckedTargetLink_preserves_of_nonempty (π : String → Option Procedure)
+theorem exactCheckedTargetLink_preserves_of_nonempty [LiftWorkBudget]
+    (π : String → Option Procedure)
     {T T' : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
     (t t' : Target) (hT : ∀ st st', T' st = some st' → st ≠ [] → T st = some st') :
     BackLinkPreservesT π t t' T' (exactCheckedTargetLink π name cert t') := by
   cases t' with
   | loopVC i =>
-    exact exactCheckedBackLink_preserves_of_nonempty _ _ _ _ _ _ _ (fun _ _ => id)
-      (directLoopVCBackLink_preserves _ _ _ _ _) hT
+    exact exactCheckedBackLink_preserves_of_nonempty _ _ _ _ _ _ _ (loopVCWorkCheck_sound π i)
+      (directCheckedWorkLink_preserves _ _ _ _ _ (loopVCWorkCheck_sound π i) _) hT _
   | atPoint i =>
-    exact exactCheckedBackLink_preserves_of_nonempty _ _ _ _ _ _ _ (fun _ _ => id)
-      (directPointBackLink_preserves _ _ _ _ _) hT
+    exact exactCheckedBackLink_preserves_of_nonempty _ _ _ _ _ _ _ (pointWorkCheck_sound π i)
+      (directCheckedWorkLink_preserves _ _ _ _ _ (pointWorkCheck_sound π i) _) hT _
   | _ => apply_rules [directTargetBackLink_preserves]
+
+/-- For all targets `t` and `t'`, the exact back-link of a phase at `t'`
+    (`exactCheckedTargetLink`) preserves validity from `t` to `t'` along the certificate's
+    forward map `T` (`BackLinkPreservesT`: whenever `T` maps `st` to `st'`, an outcome
+    valid for `t` at `st'` lifts to one valid for `t'` at `st`). -/
+theorem exactCheckedTargetLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
+    {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
+    {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
+    (t t' : Target) :
+    BackLinkPreservesT π t t' T (exactCheckedTargetLink π name cert t') :=
+  exactCheckedTargetLink_preserves_of_nonempty π name cert t t' fun _ _ h _ => h
 
 /-- Let the replay-free certificate link `exactBackLink name cert` preserve validity for
     every assertion along the certificate's forward map `T` (`BackLinkPreserves`).  Then
     for every target `t`, the exact back-link of the phase at `t` (`exactTargetBackLink`)
     preserves validity for `t` along `T` (`BackLinkPreservesT`: whenever `T` maps `st` to
     `st'`, an outcome valid for `t` at `st'` lifts to one valid for `t` at `st`). -/
-theorem exactTargetBackLink_preserves (π : String → Option Procedure)
+theorem exactTargetBackLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     (name : String) (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
     (hp : ∀ a, BackLinkPreserves π a T (exactBackLink name cert)) (t : Target) :
@@ -229,7 +227,8 @@ private theorem guardedTransport_preserves (π : String → Option Procedure)
     back-link `exactTransportTargetLink` preserves validity for `t` along `T'`
     (`BackLinkPreservesT`: whenever `T'` maps `st` to `st'`, an outcome valid for `t` at `st'`
     lifts to one valid for `t` at `st`). -/
-theorem exactTransportTargetLink_preserves_of_nonempty (π : String → Option Procedure)
+theorem exactTransportTargetLink_preserves_of_nonempty [LiftWorkBudget]
+    (π : String → Option Procedure)
     {T T' : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     (name : String) (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
     (certT : ExactCert T (genuineFeasibleT π) (genuineFeasibleT π))
@@ -248,13 +247,13 @@ theorem exactTransportTargetLink_preserves_of_nonempty (π : String → Option P
     · exact validOutcomeT_empty π _ st
     · exact hp a _ _ (hT _ _ h ‹_›) o ho
   | loopVC i =>
-    exact preferClaimT_preserves (orElseIfEmptyT_preserves
-      (guardedTransport_preserves π name certT htgt _ hT)
-      (directLoopVCBackLink_preserves _ _ _ _ _)) (directLoopVCBackLink_preserves _ _ _ _ _)
+    have hf := directCheckedWorkLink_preserves π name _ (.loopVC i) _ (loopVCWorkCheck_sound π i) T'
+    exact WorkLink.preferClaim_preserves (WorkLink.orElseIfEmpty_preserves
+      (WorkLink.ofLink_preserves (guardedTransport_preserves π name certT htgt _ hT)) hf) hf _
   | atPoint i =>
-    exact preferClaimT_preserves (orElseIfEmptyT_preserves
-      (guardedTransport_preserves π name certT htgt _ hT) (directPointBackLink_preserves _ _ _ _ _))
-      (directPointBackLink_preserves _ _ _ _ _)
+    have hf := directCheckedWorkLink_preserves π name _ (.atPoint i) _ (pointWorkCheck_sound π i) T'
+    exact WorkLink.preferClaim_preserves (WorkLink.orElseIfEmpty_preserves
+      (WorkLink.ofLink_preserves (guardedTransport_preserves π name certT htgt _ hT)) hf) hf _
   | declCheck i => exact directTargetBackLink_preserves _ _ _ _ _
 
 /-- Let the replay-free certificate link `exactBackLink name cert` preserve validity for
@@ -262,7 +261,7 @@ theorem exactTransportTargetLink_preserves_of_nonempty (π : String → Option P
     targets keep the target (`backTarget = id`).  Then for every target `t`, the exact
     back-link `exactTransportTargetLink` preserves validity for `t` along `T`
     (`BackLinkPreservesT`). -/
-theorem exactTransportTargetLink_preserves (π : String → Option Procedure)
+theorem exactTransportTargetLink_preserves [LiftWorkBudget] (π : String → Option Procedure)
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     (name : String) (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
     (certT : ExactCert T (genuineFeasibleT π) (genuineFeasibleT π))
