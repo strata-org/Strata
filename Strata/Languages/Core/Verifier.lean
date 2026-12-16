@@ -2714,6 +2714,23 @@ def labelReadsGated (options : VerifyOptions) (property : PropertyType) : Bool :
   !(options.checkLevel == .minimal && property.passWhenUnreachable &&
     !options.checkMode.isDeductive)
 
+/-- The reason a lift reports when a replay runs out of its work budget (`liftWorkBudget`). -/
+def replayOutOfWork [LiftWorkBudget] : String :=
+  s!"the replay ran out of its work budget ({liftWorkBudget} steps)"
+
+/-- The reason a check of a lift gives for not reporting its claim confirmed: its text, and
+    whether the check ran out of its work budget. -/
+structure LiftCheckReason where
+  /-- The text of the reason. -/
+  text : String
+  /-- Whether the check ran out of its work budget (then `text` is `replayOutOfWork`). -/
+  ranOut : Bool := false
+
+/-- The reason of a check that ran out of its work budget (`liftWorkBudget`): `replayOutOfWork`.
+-/
+def LiftCheckReason.outOfWork [LiftWorkBudget] : LiftCheckReason :=
+  { text := replayOutOfWork, ranOut := true }
+
 /-- Merge two `VCResult`s from different paths to the same assertion.
     Outcomes are merged at the `VCOutcome` level (sat dominates), and the first result's
     obligation metadata is preserved.
@@ -2727,15 +2744,30 @@ def labelReadsGated (options : VerifyOptions) (property : PropertyType) : Bool :
     gated check has a model, the merged gated check, its model (`lexprModel`) and its model
     components are the reported path's too, unless either path's gated check is a solver error,
     which the merged check keeps (`SMT.Result.merge`); otherwise the model is that of a result
-    with a sat check. -/
+    with a sat check. When the reported path's lift confirms nothing and does not run out of
+    its work budget while the other path's lift does, the merged reason adds the other path's
+    work budget (`VCResult.merge.withBudgetOf`), so a path that does not run out does not hide
+    one that does. -/
 def VCResult.merge (a b : VCResult) : VCResult :=
   -- Two lines can share a call site, so the merged list drops repeats. Their member ids cannot
   -- repeat: each check reaches exactly one line before the merge. These message fields combine
   -- whichever outcome the line keeps.
-  { mergeOutcome a b with
+  let m := withBudgetOf (withBudgetOf (mergeOutcome a b) a) b
+  { m with
     callSites := (a.callSites ++ b.callSites).eraseDups
     memberIds := a.memberIds ++ b.memberIds }
 where
+  /-- `m` with the work budget of `o`'s lift added to its reason, first (as in `budgetAnd`),
+      when `m`'s lift confirms nothing and does not run out of it while `o`'s does. -/
+  withBudgetOf (m o : VCResult) : VCResult :=
+    match m.liftUnconfirmed, o.liftUnconfirmed.any (·.ranOut),
+        o.liftStageShare.map fun n => @replayOutOfWork ⟨n⟩ with
+    | some u, true, some t =>
+      if u.ranOut then m else
+      { m with
+          liftUnconfirmed := some (u.above .outOfWork)
+          liftDemotion := some (m.liftDemotion.elim t (s!"{t}, and {·}")) }
+    | _, _, _ => m
   /-- The merged line before its call sites and member ids are combined. -/
   mergeOutcome (a b : VCResult) : VCResult :=
   match a.outcome, b.outcome with
@@ -8350,49 +8382,78 @@ def reachedProcs (byName : Std.HashMap String (List Decl)) (root : String) :
       go f (ds.flatMap calls ++ rest) (seen.insert n) (ds ++ out)
   some (go (callSites + 1) [root] {} [])
 
-/-- The reason a lift reports when a replay runs out of its work budget (`liftWorkBudget`). -/
-def replayOutOfWork [LiftWorkBudget] : String :=
-  s!"the replay ran out of its work budget ({liftWorkBudget} steps)"
-
 /-- The text of the reason `r` a lift's outcome carries for confirming nothing: the work budget
     with the share of a lift stage (`VCResult.liftStageShare`) when a back-link runs out of it,
-    the phase without a back-link, the label a replay stops at; `none` when the claim is not
-    genuine. -/
+    the phase without a back-link, the label a replay stops at, both the work budget and the
+    stop when both happened; `none` when the claim is not genuine. -/
 def VCResult.unconfirmedText (result : VCResult) :
     CexLift.UnconfirmedReason → Option String
   | .outOfWork => result.liftStageShare.map fun n => @replayOutOfWork ⟨n⟩
   | .notGenuine => none
   | .stopsAt l => some s!"its replay stops at the assumption '{l}', which the counterexample breaks"
+  | .cannotEvaluate l => some s!"its replay cannot evaluate the assumption '{l}'"
   | .noBackLink p => some s!"the phase {p} has no counterexample link"
+  | .outOfWorkAnd s =>
+    match result.liftStageShare.map (fun n => @replayOutOfWork ⟨n⟩), result.unconfirmedText s with
+    | some b, some t => some s!"{b}, and {t}"
+    | b, t => b <|> t
 
 /-- The outcome of `composeRuntimeBackLinks`, paired with whether a level ran out of its work: the
     same fold of `composeRuntimeBackLinks.step` over the carriers `links` in lift order, which also
-    records whether `initial` or the outcome of some step has the reason `outOfWork`. -/
+    records whether `initial` or the outcome of some step ran out of its work
+    (`UnconfirmedReason.ranOut`). -/
 def composeRuntimeBackLinksRanOut (target : Target) (π : String → Option Procedure)
     (links : List RuntimeBackLink) (initial : BackLinkOutcome Expression Command)
     (procName : Option String := none) :
     BackLinkOutcome Expression Command × Bool :=
   let r := links.reverse.foldl
-    (init := ((initial, target, procName), (initial.reason matches .outOfWork)))
+    (init := ((initial, target, procName), initial.reason.ranOut))
     fun (acc, ranOut) runtimeLink =>
       let acc' := composeRuntimeBackLinks.step π acc runtimeLink
-      (acc', ranOut || (acc'.1.reason matches .outOfWork))
+      (acc', ranOut || acc'.1.reason.ranOut)
   (r.1.1, r.2)
 
-/-- The reason the lift of a probed check (`VCResult.probeRequery`) that confirms nothing gives
-    the result reported instead: its work budget as is (`VCResult.unconfirmedText`) when it ran
-    out of it, else its reason (`liftDemotion`) labelled as the probed model's, since the
-    reported result shows another model. -/
-def VCResult.probedReasonText (r : VCResult) : Option String :=
-  (if r.liftUnconfirmed == some .outOfWork then r.unconfirmedText .outOfWork else none) <|>
-    r.liftDemotion.map (s!"with the probed model: {·}")
+/-- What the lift of a probed check (`VCResult.probeRequery`) that confirms nothing tells the
+    result reported instead: the work budget (`VCResult.unconfirmedText`) when the probed lift ran
+    out of it, and its other reason (`liftDemotion`, without the work budget), labelled as the
+    probed model's, since the reported result shows another model. -/
+def VCResult.probedReasons (r : VCResult) : Option String × Option String :=
+  let budget := if r.liftUnconfirmed.any (·.ranOut) then r.unconfirmedText .outOfWork else none
+  let other := match r.liftUnconfirmed with
+    | some u =>
+      if r.liftDemotion == r.unconfirmedText u then u.stop?.bind r.unconfirmedText
+      else r.liftDemotion.map fun (d : String) => match budget with
+        | some b =>
+          let p := s!"{b}, and "
+          if d.startsWith p then String.ofList (d.toList.drop p.length) else d
+        | none => d
+    | none => r.liftDemotion
+  (budget, other.map (s!"with the probed model, {·}"))
 
 /-- The reason a lift reports for its outcome `o` when some level ran out of its work (`ranOut`):
     where `o` claims nothing, `o`'s reason combined with that level's `outOfWork`
-    (`UnconfirmedReason.above`): the work budget where `o`'s reason says nothing of the cause
-    (`notGenuine`), and `o`'s reason otherwise. -/
+    (`UnconfirmedReason.above`): the work budget, with the stop `o`'s reason names, if any. -/
 def liftReason {C : Type} (o : CexLift.Outcome C) (ranOut : Bool) : CexLift.UnconfirmedReason :=
   if ranOut && o.claim.isNone then o.reason.above .outOfWork else o.reason
+
+/-- The text `t` of a reason that is not a `CexLift.UnconfirmedReason`, after the work budget
+    when some level ran out of its work (`ranOut`); `text` gives a reason its text
+    (`VCResult.unconfirmedText`). -/
+def budgetAnd (text : CexLift.UnconfirmedReason → Option String) (ranOut : Bool) (t : String) :
+    String :=
+  match ranOut, text .outOfWork with
+  | true, some b => s!"{b}, and {t}"
+  | _, _ => t
+
+/-- The text of a CFG lift whose rerun confirms nothing, from the crossed outcome `crossed` and
+    the rerun's own reason `why`, when some level ran out of its work (`ranOut`): the stop
+    `crossed` names, with the work budget (`liftReason`); else `why`, after the work budget
+    (`budgetAnd`); else the work budget. `text` gives a reason its text
+    (`VCResult.unconfirmedText`). -/
+def cfgRerunText {C : Type} (text : CexLift.UnconfirmedReason → Option String)
+    (crossed : CexLift.Outcome C) (ranOut : Bool) (why : Option String) : Option String :=
+  (if crossed.reason.stop?.isSome then text (liftReason crossed ranOut) else none) <|>
+    why.map (budgetAnd text ranOut) <|> text (liftReason crossed ranOut)
 
 /-- The validation fuel of a lift from its reconstruction inputs (the valuation `valuation`, its
     verdict `verdict` and the extracted obligation `lob`), in the factory `factory`: the VC
@@ -8613,7 +8674,7 @@ def LemmaCheck.none : LemmaCheck := { versions := Thunk.pure .none }
     left no step, it may have run out, so it decided nothing and the reason is the work budget
     (`replayOutOfWork`): a run that runs out supports no claim. -/
 def VCResult.liftDemotion? (result : VCResult) (links : List RuntimeBackLink)
-    (lemmas : LemmaCheck) (checked : Option Nat × Nat) : Option String :=
+    (lemmas : LemmaCheck) (checked : Option Nat × Nat) : Option LiftCheckReason :=
   match result.reconstruction with
   | .pending (some (valuation, verdict, extractionLink, lob)) =>
     let n := extractionLink.procName
@@ -8622,8 +8683,9 @@ def VCResult.liftDemotion? (result : VCResult) (links : List RuntimeBackLink)
         ((PassiveUnit.forObligation extractionLink lob).inputs.map (·.1))
         extractionLink.entryStatements).isSome && verdict matches .genuine
     if applies && checked.1.isSome then
-      some "a claim without replay leaves a free variable of the goal unbound"
-    else if applies && checked.2 == 0 then some (@replayOutOfWork ⟨result.liftStageWorkLeft⟩)
+      some { text := "a claim without replay leaves a free variable of the goal unbound" }
+    else if applies && checked.2 == 0 then
+      some (@LiftCheckReason.outOfWork ⟨result.liftStageWorkLeft⟩)
     else
     let target : Imperative.AssertId Expression :=
       { label := result.obligation.label, md := result.obligation.metadata }
@@ -8641,7 +8703,7 @@ def VCResult.liftDemotion? (result : VCResult) (links : List RuntimeBackLink)
           | none => some s!"the declaration of the lemma {id.decl} is not available"
         | none => some s!"the declaration of the lemma {id.decl} is not available"
       | _ => none
-    why
+    why.map ({ text := · })
   | _ => none
 
 /-! ## The contract guard
@@ -8951,7 +9013,7 @@ private def contractGuardDemotion : String :=
 def VCResult.contractDemotion? (result : VCResult) (π : String → Option Procedure)
     (hasContracts : Bool) (links : List RuntimeBackLink)
     (o : BackLinkOutcome Expression Command) (work : Nat := result.liftStageWorkLeft) :
-    Option String :=
+    Option LiftCheckReason :=
   letI : LiftWorkBudget := ⟨work⟩
   if !hasContracts then none else
   match result.reconstruction, o.claim with
@@ -8961,8 +9023,8 @@ def VCResult.contractDemotion? (result : VCResult) (π : String → Option Proce
     let t := (runtimeState (.assert target) (some extractionLink.procName) links).1
     match contractGuardRun π t f c with
     | some true => none
-    | some false => some contractGuardDemotion
-    | none => some replayOutOfWork
+    | some false => some { text := contractGuardDemotion }
+    | none => some .outOfWork
   | _, _ => none
 
 /-- `VCResult.liftCounterexample`, with the reason `VCResult.liftDemotion?` or the contract guard
@@ -8987,9 +9049,12 @@ def VCResult.liftCheckedWithin (result : VCResult)
     | none => l
     | some why =>
       { l with
-          liftDemotion := some why
+          liftDemotion := some why.text
+          -- A check that ran out gives the work budget as the lift's reason.
+          liftUnconfirmed := if why.ranOut then some .outOfWork else l.liftUnconfirmed
           outcome := result.outcome.map fun v =>
-            applyReconstructionVerdict result.obligation.property o l.liftConfirms v (some why) }
+            applyReconstructionVerdict result.obligation.property o l.liftConfirms v
+              (some why.text) }
   -- The statement lift gives no CFG outcome.
   | .reconstructedCFG _ => l
   | .pending _ => l
@@ -9105,7 +9170,7 @@ def composeCFGLinksNoLink (target : CFGSourceReplay.CFGTarget) (π : String → 
               (build (up acc.2.1 acc.2.2) acc.2.2 π).name
             | .unavailable _ => "?")
         else none),
-       ranOut || (acc'.1.reason matches .outOfWork))
+       ranOut || acc'.1.reason.ranOut)
   (r.1.1, r.2.1, r.2.2.1, r.2.2.2)
 
 /-- Why a CFG lift whose claim reaches the top (a `Fail` outcome) is not reported confirmed
@@ -9116,12 +9181,12 @@ def composeCFGLinksNoLink (target : CFGSourceReplay.CFGTarget) (π : String → 
     from the `liftWorkBudget` steps, runs out; `none` otherwise. -/
 private def cfgContractDemotion? [LiftWorkBudget] (π : String → Option Procedure)
     (hasContracts : Bool) (t : CFGSourceReplay.CFGTarget) (c : Core.CFGLift.CFGCex) (f : Nat) :
-    Option String :=
+    Option LiftCheckReason :=
   if !hasContracts then none else
   match t.validBW (guardedReplay π) (contractGuardFuel f) c with
   | some true => none
-  | some false => some contractGuardDemotion
-  | none => some replayOutOfWork
+  | some false => some { text := contractGuardDemotion }
+  | none => some .outOfWork
 
 /-- Why a CFG lift's `Fail` outcome is not confirmed when some fact counts (`liftFactsCount`):
     the rerun at the CFG can run callees and evaluate functions the extracted obligation does
@@ -9188,33 +9253,43 @@ def VCResult.liftAcross? (result : VCResult) (factory : @Lambda.Factory CoreLPar
   let rerun := x.rerunOf π g tC run
   let crossed := CFGCross.crossAt lowered rerun
   let (outcome, _, lostAt, upRanOut) := composeCFGLinksNoLink tC π upper crossed name
-  let ranOut := lowRanOut || (crossed.reason matches .outOfWork) || upRanOut
+  let ranOut := lowRanOut || crossed.reason.ranOut || upRanOut
   let factsCount := liftFactsCount oblProgram lob facts
   let confirms := !factsCount
+  -- A reason that is not a `CexLift.UnconfirmedReason` names the work budget too when a level
+  -- ran out of it.
+  let withBudget := budgetAnd result.unconfirmedText ranOut
+  -- The contract guard runs on a `Fail` outcome only where no fact counts.
+  let guard : Option LiftCheckReason :=
+    if outcome.isFail && !factsCount then
+      outcome.claim.get?.bind fun (c, f) =>
+        @cfgContractDemotion? ⟨e.2.2⟩ π hasContracts (CexLift.runtimeState tC name upper).1 c f
+    else none
   let demotion : Option String :=
     if outcome.isFail then
-      (if factsCount then some cfgFactsDemotion else none) <|>
-        outcome.claim.get?.bind fun (c, f) =>
-          @cfgContractDemotion? ⟨e.2.2⟩ π hasContracts (CexLift.runtimeState tC name upper).1 c f
+      (if factsCount then some cfgFactsDemotion else none) <|> guard.map (·.text)
     else
-      (if outcome.reason matches .noBackLink _ then result.unconfirmedText outcome.reason
-       else none) <|>
+      (if outcome.reason.stop? matches some (.noBackLink _) then
+        result.unconfirmedText (liftReason outcome ranOut) else none) <|>
       (if outcome.claim.isNone && outcome.slices.isEmpty then
         match run with
-        | some (_, .error why, w) => if w = 0 then result.unconfirmedText .outOfWork else some why
+        | some (_, .error why, w) =>
+          if w = 0 then result.unconfirmedText .outOfWork else some (withBudget why)
         | _ => none
       else
         match crossed.claim.get?, rerun with
-        | none, some (_, why) => result.unconfirmedText crossed.reason <|> why
+        | none, some (_, why) => cfgRerunText result.unconfirmedText crossed ranOut why
         | some _, _ => lostAt.map fun n =>
-            s!"its replay at the input of the phase {n} does not confirm it"
+            withBudget s!"its replay at the input of the phase {n} does not confirm it"
         | _, _ => none) <|>
       result.unconfirmedText (liftReason outcome ranOut)
   return { result with
     reconstruction := .reconstructedCFG outcome
     liftConfirms := confirms
     liftDemotion := result.liftDemotion <|> demotion
-    liftUnconfirmed := if outcome.claim.isNone then some (liftReason outcome ranOut) else none
+    -- A contract guard that ran out gives the work budget as the reason.
+    liftUnconfirmed := if outcome.claim.isNone then some (liftReason outcome ranOut)
+      else if guard.any (·.ranOut) then some .outOfWork else none
     liftStageWorkLeft := e.2.2
     outcome := result.outcome.map fun v =>
       applyFailVerdict result.obligation.property outcome.isFail confirms v demotion }
@@ -9783,18 +9858,18 @@ def reportedLabelFilter (phases : List AbstractedPhase)
 
 /-- Under `CELMode.gating`, the raw and reported results of an obligation (`raw`, and `r`, `raw`
     as reported by `report`) once its probed check `c` has run, the probed pair to recheck, and
-    the reason a probed lift that confirms nothing gives (`VCResult.probedReasonText`). The probed
+    the reasons a probed lift that confirms nothing gives (`VCResult.probedReasons`). The probed
     pair replaces them only when its lift confirms a failure; otherwise it is kept only for the
     fact recheck. -/
 def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult)
     (c : ProbedCheck) :
-    VCResult × VCResult × Option (VCResult × VCResult) × Option String :=
+    VCResult × VCResult × Option (VCResult × VCResult) × Option (Option String × Option String) :=
   if !raw.takesProbedCheck c then (raw, r, none, none) else
   let raw' := raw.withProbedCheck c
   let r' := report raw'
   if r'.liftConfirmsFail then (raw', r', none, none)
   else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
-  else (raw, r, none, r'.probedReasonText)
+  else (raw, r, none, some r'.probedReasons)
 
 /-- Report the warnings of a migration (`Program.blockForwardCalls`): each is a diagnostic of
     `pctx` when given, and is written to stderr with its source position, read in `fileMap`
@@ -10469,13 +10544,18 @@ def verifyPipeline (program : Program)
     -- read is Lean's at a zero divisor, which the model need not share. Where the replay may
     -- divide an integer by zero (`replayMayDivideByZero`), the result is lifted again without
     -- the fallback: the reason that the counterexample breaks the assumption is kept only when
-    -- that lift stops at the same assumption, and dropped otherwise, leaving no reason.
+    -- that lift stops at the same assumption, and dropped otherwise, leaving no reason but the
+    -- work budget when a replay also ran out of it (`UnconfirmedReason.outOfWorkAnd`).
     let lifted := liftAt liftFactoryOf r
-    match lifted.liftUnconfirmed with
+    match lifted.liftUnconfirmed.bind (·.stop?) with
     | some (.stopsAt l) =>
       if !replayMayDivideByZero r then lifted else
       let withoutFallback := liftAt recheckFactoryOf r
-      if withoutFallback.liftUnconfirmed == some (.stopsAt l) then lifted
+      if withoutFallback.liftUnconfirmed.bind (·.stop?) == some (.stopsAt l) then lifted
+      else if lifted.liftUnconfirmed.any (·.ranOut) then
+        { lifted with
+            liftDemotion := r.liftDemotion <|> lifted.unconfirmedText .outOfWork
+            liftUnconfirmed := some .outOfWork }
       else { lifted with liftDemotion := r.liftDemotion }
     | _ => lifted
   -- A back end passed in need not select reconstruction inputs (the tree walk selects none for
@@ -10513,14 +10593,14 @@ def verifyPipeline (program : Program)
   -- only when the solver answers that query `sat` and the lift confirms a failure from that
   -- model, so every failure the first lift confirms stays. A probed result whose lift fails but
   -- does not confirm is kept beside the first one for the fact recheck below. A probed lift that
-  -- confirms nothing and is not reported gives its reason (`VCResult.probedReasonText`) to the
-  -- reported result (`probedReason`), after the fact recheck, unless that result confirms or
-  -- gives a reason.
+  -- confirms nothing and is not reported gives its reasons (`VCResult.probedReasons`) to the
+  -- reported result (`probedReason`), after the fact recheck, unless that result confirms: the
+  -- work budget always, the other reason only where the reported result gives none.
   let (results, reported, probedPending, probedReason) ←
     if options.celMode != .gating ||
         !results.any (fun r => r.hasGatedModel && r.probeRequery.isSome) then
       pure (results, reported, (#[] : Array (Option (VCResult × VCResult))),
-        (#[] : Array (Option String)))
+        (#[] : Array (Option (Option String × Option String))))
     else pctx.withPhase "probeRequery" do
       let pending := (results.zip reported).toList.zipIdx.filterMap fun ((raw, r), i) =>
         match raw.probeRequery with
@@ -10594,8 +10674,18 @@ def verifyPipeline (program : Program)
       pure out
   let reported := reported.zipIdx.map fun (r, i) =>
     match probedReason[i]?.join with
-    | some why =>
-      if r.liftConfirmsFail || r.liftDemotion.isSome then r else { r with liftDemotion := some why }
+    | some (budget, other) =>
+      if r.liftConfirmsFail then r else
+      -- The result's reason records the probed lift's work budget too, first (`VCResult.merge`).
+      let ranOut := some ((r.liftUnconfirmed.getD .notGenuine).above .outOfWork)
+      match r.liftDemotion, budget with
+      | some d, some b =>
+        if r.liftUnconfirmed.any (·.ranOut) then r
+        else { r with liftDemotion := some s!"{b}, and {d}", liftUnconfirmed := ranOut }
+      | some _, none => r
+      | none, some b =>
+        { r with liftDemotion := some (other.elim b (s!"{b}, and {·}")), liftUnconfirmed := ranOut }
+      | none, none => { r with liftDemotion := other }
     | none => r
   -- The Lean exports the model search held back, with the answers the checks report.
   let reported ← VCResult.releaseLeanExports reported

@@ -86,9 +86,18 @@ runs before it left. `WorkCheck` and `WorkLink` are a check and a back-link run 
 number of steps, which also return the steps they leave; `WorkLink.at w` is the back-link
 that runs from `w` steps. -/
 
+/-- What a check run from a number of steps of work (`WorkCheck`) gives. -/
+structure WorkCheckResult where
+  /-- Whether the check accepts the counterexample. -/
+  accepts : Bool
+  /-- The steps of work the check leaves. -/
+  left : Nat
+  /-- The assumption the check's replay stopped at, if it did. -/
+  stop : Option CexLift.UnconfirmedReason := none
+
 /-- A check run from a number of steps of work: from a fuel, a counterexample and `w` steps,
-    whether it accepts the counterexample, and the steps it leaves. -/
-abbrev WorkCheck := Nat → CexA Expression Command → Nat → Bool × Nat
+    what it gives (`WorkCheckResult`). -/
+abbrev WorkCheck := Nat → CexA Expression Command → Nat → WorkCheckResult
 
 /-- A back-link run from a number of steps of work: from the input unit, the outcome at the
     phase's output and `w` steps, the outcome at the input unit and the steps it leaves. -/
@@ -148,33 +157,34 @@ structure WorkLink where
           { cfg := .stmts st inTop.cfg.getEnv,
             oracle := inTop.oracle }
         let d := check replayFuelGuess top w
-        (if d.1 then ⟨[], .confirmed top replayFuelGuess⟩
-         else ⟨[top], .unconfirmed (incoming.reason.above (.ofLeft d.2))⟩, d.2)
+        (if d.accepts then ⟨[], .confirmed top replayFuelGuess⟩
+         else ⟨[top], .unconfirmed (incoming.reason.above (.ofStop d.stop d.left))⟩, d.left)
 
 /-- The loop-VC walk of `id` as a check from the steps it is given (`targetWalkWork`): it
-    accepts when the walk decides `true`. -/
+    accepts when the walk decides `true`, and reports where the walk stops. -/
 @[expose] def loopVCWorkCheck (π : String → Option Procedure) (id : LoopVCId) : WorkCheck :=
   fun f c w =>
     let r := targetWalkWork π (loopVCFire id f) f c w
-    (r.1 == some true, r.2)
+    { accepts := r.1 == some true, left := r.2.1, stop := r.2.2 }
 
 /-- The point-check walk of `id` as a check from the steps it is given (`targetWalkWork`): it
-    accepts when the walk decides `true`. -/
+    accepts when the walk decides `true`, and reports where the walk stops. -/
 @[expose] def pointWorkCheck (π : String → Option Procedure) (id : PointCheckId) : WorkCheck :=
   fun f c w =>
     let r := targetWalkWork π (pointFire id f) f c w
-    (r.1 == some true, r.2)
+    { accepts := r.1 == some true, left := r.2.1, stop := r.2.2 }
 
-/-- Direct back-link for a loop-VC target. -/
+/-- Direct back-link for a loop-VC target: the loop-VC walk from `liftWorkBudget` steps. -/
 @[expose] def directLoopVCBackLink [LiftWorkBudget] (π : String → Option Procedure) (id : LoopVCId)
     (name : String) : BackLink Expression Command Command :=
-  directCheckedBackLink name fun f c => loopVCRunW π id f c == some true
+  (directCheckedWorkLink name (loopVCWorkCheck π id)).at liftWorkBudget
 
-/-- Direct back-link for a point-check target. -/
+/-- Direct back-link for a point-check target: the point-check walk from `liftWorkBudget`
+    steps. -/
 @[expose] def directPointBackLink [LiftWorkBudget] (π : String → Option Procedure)
     (id : PointCheckId)
     (name : String) : BackLink Expression Command Command :=
-  directCheckedBackLink name fun f c => pointRunW π id f c == some true
+  (directCheckedWorkLink name (pointWorkCheck π id)).at liftWorkBudget
 
 /-- **The direct back-link of a target**: `directAssertionBackLink` for an assertion and
     for a declaration check (at its assertion), the checked direct back-link deciding by

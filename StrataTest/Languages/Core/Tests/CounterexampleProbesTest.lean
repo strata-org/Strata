@@ -182,7 +182,7 @@ private def cvc5Verdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
 /--
-info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')]
 Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
@@ -205,7 +205,7 @@ procedure P(y: int, out a: int)
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed)] probed: false
+info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')] probed: false
 Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)] probed: false
 -/
 #guard_msgs in
@@ -681,7 +681,7 @@ Core.VCGenMode.wp: [big ❌ fail] probed: true
     `l_gmono` is `❌ fail`, while the pipeline rewrites the polymorphic `l_gpoly` (its type
     parameter made an opaque type), so the lift demotes its counterexample (`VCResult.liftDemotion`)
     and no probed result is reported for it: it stays `❓ unknown`, with the probed lift's
-    reason, labelled as the probed model's (`VCResult.probedReasonText`). -/
+    reason, labelled as the probed model's (`VCResult.probedReasons`). -/
 private def probedLemmas :=
 #strata
 program Core;
@@ -691,7 +691,7 @@ lemma [l_gmono]: forall x : int :: int.gt(g(x), 0);
 #end
 
 /--
-info: [l_gpoly ❓ unknown (counterexample not confirmed: with the probed model: the lemma l_gpoly as declared is not shown false) 0, l_gmono ❌ fail 1]
+info: [l_gpoly ❓ unknown (counterexample not confirmed: with the probed model, the lemma l_gpoly as declared is not shown false) 0, l_gmono ❌ fail 1]
 -/
 #guard_msgs in
 #eval do

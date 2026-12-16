@@ -156,7 +156,7 @@ theorem WorkLink.preferClaim_preserves {π : String → Option Procedure} {t t' 
     (`WorkLinkPreservesT`). -/
 theorem directCheckedWorkLink_preserves (π : String → Option Procedure) (name : String)
     (check : WorkCheck) (t t' : Target)
-    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c)
+    (hcheck : ∀ f c w, (check f c w).accepts = true → genuineFeasibleT π t' f c)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     WorkLinkPreservesT π t t' T (directCheckedWorkLink name check) :=
     fun w st _ _ o ⟨_, _, hwf⟩ => by
@@ -169,7 +169,7 @@ theorem directCheckedWorkLink_preserves (π : String → Option Procedure) (name
 /-- The loop-VC check from any number of steps (`loopVCWorkCheck`) accepts only valid claims
     for the loop VC `id` (`genuineFeasibleT`). -/
 theorem loopVCWorkCheck_sound (π : String → Option Procedure) (id : LoopVCId) (f : Nat)
-    (c : CexA Expression Command) (w : Nat) (h : (loopVCWorkCheck π id f c w).1 = true) :
+    (c : CexA Expression Command) (w : Nat) (h : (loopVCWorkCheck π id f c w).accepts = true) :
     genuineFeasibleT π (.loopVC id) f c := by
   simp only [loopVCWorkCheck, beq_iff_eq] at h
   exact targetWalkWork_agrees π _ f c w h
@@ -177,7 +177,7 @@ theorem loopVCWorkCheck_sound (π : String → Option Procedure) (id : LoopVCId)
 /-- The point-check check from any number of steps (`pointWorkCheck`) accepts only valid claims
     for the point check `id` (`genuineFeasibleT`). -/
 theorem pointWorkCheck_sound (π : String → Option Procedure) (id : PointCheckId) (f : Nat)
-    (c : CexA Expression Command) (w : Nat) (h : (pointWorkCheck π id f c w).1 = true) :
+    (c : CexA Expression Command) (w : Nat) (h : (pointWorkCheck π id f c w).accepts = true) :
     genuineFeasibleT π (.atPoint id) f c := by
   simp only [pointWorkCheck, beq_iff_eq] at h
   exact targetWalkWork_agrees π _ f c w h
@@ -190,8 +190,7 @@ theorem directLoopVCBackLink_preserves [LiftWorkBudget] (π : String → Option 
     (name : String) (t : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t (.loopVC id) T (directLoopVCBackLink π id name) :=
-  directCheckedBackLink_preserves π name _ t (.loopVC id)
-    (fun _ _ h => loopVCRunW_agrees π id _ _ (beq_iff_eq.1 h)) T
+  directCheckedWorkLink_preserves π name _ t (.loopVC id) (loopVCWorkCheck_sound π id) T _
 
 /-- The direct point-check back-link of `id` preserves validity from any target `t` to
     the point check `id` along any forward map `T` (`BackLinkPreservesT`: an outcome valid
@@ -201,8 +200,7 @@ theorem directPointBackLink_preserves [LiftWorkBudget] (π : String → Option P
     (name : String) (t : Target)
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreservesT π t (.atPoint id) T (directPointBackLink π id name) :=
-  directCheckedBackLink_preserves π name _ t (.atPoint id)
-    (fun _ _ h => pointRunW_agrees π id _ _ (beq_iff_eq.1 h)) T
+  directCheckedWorkLink_preserves π name _ t (.atPoint id) (pointWorkCheck_sound π id) T _
 
 /-- **The direct back-link of a target is valid for that target.**  For all targets `t`
     and `t'` and every forward map `T`, `directTargetBackLink π name t'` lifts an outcome
@@ -265,9 +263,9 @@ theorem callElimBackLink_targetedPreserves [LiftWorkBudget] (π : String → Opt
         upstream := Target.mapAssert (callElimUpstreamTarget origins) } := by
   intro t
   cases t
-  · exact plainOrSlicedLink_preserves_of π _ _ _ _ _ (fun st o hwf => slicedChainOutcome_valid π _
-      st _ _ _ (fun _ => dropFreshEnv_wf _) (callElimSlice_wf π _ _)
-      (fun c _ => uncallElimConfig_wf _ c) o hwf)
+  · exact plainOrSlicedLink_preserves_of π _ _ _ _ _ (fun st o hwf => CexLift.valid_mapReason
+      (slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _) (callElimSlice_wf π _ _)
+        (fun c _ => uncallElimConfig_wf _ c) o hwf) _)
       (fun _ h => callElimUpstreamTarget_eq_of_notGenerated (Bool.and_eq_true _ _ ▸ h).2) T
   all_goals apply_rules [directTargetBackLink_preserves]
 

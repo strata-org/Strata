@@ -105,7 +105,7 @@ private theorem liftCheckedW_valid {T : List (Stmt Expression Command) → Optio
     Expression Command))} {Tgt Tgt' : Type} {V' V : CexValidity Tgt} {W : CexValidity Tgt'}
     {u : Tgt'} (cert : ExactCert T V' V) (fuel : Nat → Nat) (check : WorkCheck)
     (st : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command) (w : Nat)
-    (h : ValidOutcomeOf W u st (cert.liftChecked fuel (fun f c => (check f c w).1) st o)) :
+    (h : ValidOutcomeOf W u st (cert.liftChecked fuel (fun f c => (check f c w).accepts) st o)) :
     ValidOutcomeOf W u st (cert.liftCheckedW fuel check st o w).1 := by
   revert h
   simp only [ExactCert.liftCheckedW, ExactCert.liftChecked]
@@ -129,7 +129,7 @@ private theorem checkedExactBackLink_preserves (π : String → Option Procedure
     {T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
     (check : WorkCheck) (t t' : Target)
-    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c) :
+    (hcheck : ∀ f c w, (check f c w).accepts = true → genuineFeasibleT π t' f c) :
     WorkLinkPreservesT π t t' T (checkedExactBackLink name cert walkClaimFuel check) :=
   fun w st st' hT o ⟨hhead, hclaim, hwf⟩ => by
   simp only [WorkLink.at, checkedExactBackLink]
@@ -147,7 +147,7 @@ private theorem exactCheckedBackLink_preserves_of_nonempty (π : String → Opti
     {T T' : List (Stmt Expression Command) → Option (List (Stmt Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
     (check : WorkCheck) (fallback : WorkLink) (t t' : Target)
-    (hcheck : ∀ f c w, (check f c w).1 = true → genuineFeasibleT π t' f c)
+    (hcheck : ∀ f c w, (check f c w).accepts = true → genuineFeasibleT π t' f c)
     (hfb : WorkLinkPreservesT π t t' T' fallback)
     (hT : ∀ st st', T' st = some st' → st ≠ [] → T st = some st') :
     WorkLinkPreservesT π t t' T' (exactCheckedBackLink name cert check fallback) :=

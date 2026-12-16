@@ -452,6 +452,22 @@ def callElimCutHandler (π : String → Option Procedure)
                   (st.remaining.drop lhs.length) (), w'')
   | _ => (.step, w)
 
+/-- The label of the callee's clause that the assumption labelled `l` stands for, when call
+    elimination generated `l` at a site of `origins`: `l` is a clause label of the site's callee
+    under one of the pass's assumption prefixes (`callElimPrePrefix`, `callElimAssumePrefix`,
+    `callElimPostPrefix`) with a generated numeric suffix, and the site generated `l` or the
+    assertion `l` follows (`CallOrigin.freshNames`). Any other label is unchanged. -/
+def callElimSourceLabel (origins : List CallOrigin) (l : String) : String :=
+  (origins.findSome? fun o =>
+    let generated (s : String) := o.freshNames.any (·.name == s)
+    (o.callee.spec.preconditions.keys ++ o.callee.spec.postconditions.keys).find? fun s =>
+      [CallElim.callElimPrePrefix, CallElim.callElimAssumePrefix, CallElim.callElimPostPrefix].any
+        fun p =>
+          let stem := p ++ s ++ "_"
+          let n := (l.drop stem.length).toString
+          l.startsWith stem && !n.isEmpty && n.all Char.isDigit &&
+            (generated l || generated (CallElim.callElimAssertPrefix ++ s ++ "_" ++ n))).getD l
+
 /-- **The call-elimination slicer**: the slicing replay of the source from `start`
     (a configuration of the source unit and an oracle), cutting at eliminated calls,
     at fuel `replayFuelGuess`, from `work` steps; also returns the work left. -/

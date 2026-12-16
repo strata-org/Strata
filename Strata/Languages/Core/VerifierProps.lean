@@ -1022,9 +1022,9 @@ private theorem callElimBuild_keep_targetedPreserves [LiftWorkBudget]
   | assert a =>
     simp only [keepInputOblsIn] at h ⊢
     split
-    · exact plainOrSlicedLink_preserves_of π _ _ _ _ _ (fun st o hwf =>
-        slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _)
-          (callElimSlice_wf π _ _) (fun c _ => uncallElimConfig_wf _ c) o hwf)
+    · exact plainOrSlicedLink_preserves_of π _ _ _ _ _ (fun st o hwf => CexLift.valid_mapReason
+        (slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _)
+          (callElimSlice_wf π _ _) (fun c _ => uncallElimConfig_wf _ c) o hwf) _)
         (fun _ _ => rfl) T
     · exact h
   | _ => exact h

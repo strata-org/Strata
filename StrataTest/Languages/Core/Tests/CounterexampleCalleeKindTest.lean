@@ -22,7 +22,7 @@ callee is:
 * `secondCall` and `secondCallBodiless`: `f` calls `g` twice with the same argument; the first
   call's precondition check is `❌ fail` for both kinds of `g`, and the second passes.
 * `quantifiedPre`: `Q` has no body and the quantified precondition `forall q :: q <= q`, which the
-  replay cannot evaluate; `a` is `❓ unknown`, with no reason given.
+  replay cannot evaluate; `a` is `❓ unknown`, the replay stopping at the assumption `qp`.
 
 Each is checked under `gating` (the verdict) and under `advisory` with SARIF output (the SARIF
 counterexample status), with both VC generators. -/
@@ -116,9 +116,9 @@ Core.VCGenMode.wp advisory $__callElimAssert_gpre_1: genuine
 #eval report secondCallBodiless
 
 /--
-info: Core.VCGenMode.symbolic gating a: ❓ unknown (counterexample not confirmed)
+info: Core.VCGenMode.symbolic gating a: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'qp')
 Core.VCGenMode.symbolic advisory a: unknown
-Core.VCGenMode.wp gating a: ❓ unknown (counterexample not confirmed)
+Core.VCGenMode.wp gating a: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'qp')
 Core.VCGenMode.wp advisory a: unknown
 -/
 #guard_msgs in

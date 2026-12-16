@@ -53,39 +53,63 @@ inductive UnconfirmedReason where
   /-- No replay confirmed a slice, and none ran out of work: the reason of the empty outcome,
       and of a level that does not replay. -/
   | notGenuine
-  /-- A replay stopped at the assumption labelled `label`. -/
+  /-- A replay stopped at the assumption labelled `label`, which is false. -/
   | stopsAt (label : String)
+  /-- A replay stopped at the assumption labelled `label`, whose condition it cannot evaluate to
+      a Boolean literal. -/
+  | cannotEvaluate (label : String)
   /-- The phase `phase` has no back-link: lifting stopped there. -/
   | noBackLink (phase : String)
+  /-- A replay ran out of its work budget, and a replay stopped for the reason `stop` (a
+      `stopsAt`, a `cannotEvaluate` or a `noBackLink`). -/
+  | outOfWorkAnd (stop : UnconfirmedReason)
   deriving DecidableEq, Repr, Inhabited
 
-/-- The rank of a reason in the precedence of `UnconfirmedReason.above`: a stop (`stopsAt`,
-    `noBackLink`), which no budget changes, ranks above the work budget (`outOfWork`), which ranks
-    above `notGenuine`, which says nothing of the cause. -/
-@[expose] def UnconfirmedReason.rank : UnconfirmedReason → Nat
-  | .notGenuine => 0
-  | .outOfWork => 1
-  | .stopsAt _ | .noBackLink _ => 2
+/-- Whether the reason says that a replay ran out of its work budget. -/
+@[expose] def UnconfirmedReason.ranOut : UnconfirmedReason → Bool
+  | .outOfWork | .outOfWorkAnd _ => true
+  | _ => false
 
-/-- The precedence of the reasons of a lift, the one place a reason meets another: in
-    `Outcome.withLower`, the back-link folds, and for the work budget of a level that ran out
-    elsewhere in the lift. The reason of a level whose own reason is `upper` above a level whose
-    reason is `lower` is the one of higher `rank`, and the lower level's of two of equal rank, so
-    a stop wins over the work budget from any level. -/
+/-- The stop the reason names (a `stopsAt`, a `cannotEvaluate` or a `noBackLink`), if any. -/
+@[expose] def UnconfirmedReason.stop? : UnconfirmedReason → Option UnconfirmedReason
+  | .stopsAt l => some (.stopsAt l)
+  | .cannotEvaluate l => some (.cannotEvaluate l)
+  | .noBackLink p => some (.noBackLink p)
+  | .outOfWorkAnd s => some s
+  | _ => none
+
+/-- The reason with the label of the assumption it stops at renamed by `f`. -/
+@[expose] def UnconfirmedReason.mapLabel (f : String → String) :
+    UnconfirmedReason → UnconfirmedReason
+  | .stopsAt l => .stopsAt (f l)
+  | .cannotEvaluate l => .cannotEvaluate (f l)
+  | .outOfWorkAnd s => .outOfWorkAnd (s.mapLabel f)
+  | r => r
+
+/-- How the reasons of two levels of a lift combine. The reason of a level whose own reason is
+    `upper` above a level whose reason is `lower` keeps both causes: the work budget when either
+    ran out, and the stop of `lower`, else of `upper`. So neither a stop nor the work budget
+    hides the other, and `notGenuine`, which says nothing of the cause, remains only when neither
+    has one. -/
 @[expose] def UnconfirmedReason.above (lower upper : UnconfirmedReason) : UnconfirmedReason :=
-  if lower.rank < upper.rank then upper else lower
+  match lower.ranOut || upper.ranOut, lower.stop? <|> upper.stop? with
+  | true, some s => .outOfWorkAnd s
+  | true, none => .outOfWork
+  | false, some s => s
+  | false, none => .notGenuine
 
 /-- The reason of a metered replay that confirmed nothing and left `w` steps of work: out of work
     when it left none (a run that runs out leaves none), else `notGenuine`. -/
 @[expose] def UnconfirmedReason.ofLeft (w : Nat) : UnconfirmedReason :=
   if w = 0 then .outOfWork else .notGenuine
 
-/-- The reason of a metered replay that confirmed nothing, stopped at the assumption labelled
-    `l` when `stop = some l`, and left `w` steps of work: `stopsAt l` when it stopped at an
-    assumption, else `ofLeft w`. -/
-@[expose] def UnconfirmedReason.ofStop (stop : Option String) (w : Nat) : UnconfirmedReason :=
+/-- The reason of a metered replay that confirmed nothing, stopped at an assumption for the
+    reason `r` when `stop = some r`, and left `w` steps of work: `r` when it stopped at an
+    assumption, with the work budget when it left none (`(ofLeft w).above r`), else `ofLeft w`. -/
+@[expose] def UnconfirmedReason.ofStop (stop : Option UnconfirmedReason) (w : Nat) :
+    UnconfirmedReason :=
   match stop with
-  | some l => .stopsAt l
+  | some r => (ofLeft w).above r
   | none => .ofLeft w
 
 /-- The claim of an outcome: its last slice, confirmed genuine at a fuel, or why there is none. -/
@@ -164,6 +188,12 @@ variable {C : Type}
   match o.claim with
   | .confirmed _ _ => o
   | .unconfirmed r => ⟨o.slices, .unconfirmed (lower.above r)⟩
+
+/-- `o` with the reason `f r` in place of its reason `r` when it claims no slice. -/
+@[expose] def mapReason (f : UnconfirmedReason → UnconfirmedReason) (o : Outcome C) : Outcome C :=
+  match o.claim with
+  | .confirmed _ _ => o
+  | .unconfirmed r => ⟨o.slices, .unconfirmed (f r)⟩
 
 /-- The executable `Fail` verdict: no unconfirmed slices and a claim present. -/
 @[expose] def isFail (o : Outcome C) : Bool :=

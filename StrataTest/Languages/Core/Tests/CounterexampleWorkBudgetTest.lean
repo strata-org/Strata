@@ -99,10 +99,10 @@ before a replay runs:
   `wp`, `symbolic` and `symexec` (merged and per path): `fib(8)`, then a branch on the
   uninterpreted `g(x)` (`ufAssume` assumes `g(x) > 0` first) before a failing assertion. A
   `❓ unknown` without a reason at a budget below one that gives `❌ fail` would be a step that
-  ran out of its work without saying so: there is none. A stop (`stopsAt`, `noBackLink`) wins
-  over the work budget from any level, and the budget over a reason that says nothing
-  (`UnconfirmedReason.above`); a lift that gives up above a level that ran out reports the
-  budget (`liftReason`).
+  ran out of its work without saying so: there is none. Where a replay ran out of its work
+  budget and a replay stopped (`stopsAt`, `noBackLink`), at any levels, the reason names both
+  (`UnconfirmedReason.above`, `liftReason`), so neither hides the other; the same holds across
+  the paths of a line (`brStop`, `VCResult.merge`) and for a probed lift's work budget.
 
 A lift across to a CFG body under `--vcgen symexec` reruns the CFG body within the share of the
 phase that builds it (`CFGSourceReplay.decideAtW`), at the same 35,000-step total budget:
@@ -1014,13 +1014,39 @@ procedure F(x : int) {
 };
 #end
 
+/-- `fib(8)`, then a branch on the uninterpreted `g(x)` whose one side calls a callee whose body
+    breaks its free postcondition `h_lt`, before a failing assertion: per path, the path through
+    the call stops at `h_lt` while the other path's lift runs out of its work budget. -/
+private def brStop :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+function g(k : int) : int;
+procedure H(a : int, out r : int)
+spec { free ensures [h_lt]: int.lt(r, 10); }
+{ r := 20; };
+procedure F(x : int) {
+  var u : int := fib(8);
+  var r : int := 0;
+  if (int.gt(g(x), 0)) { call H(x, out r); } else { r := fib(8); }
+  assert [t]: int.gt(x, 0);
+};
+#end
+
 /-- For each program and VC generator, the results of `t` at total budgets from 2,000 to
-    7,000,000 steps (35,000 to 7,000,000 for `callEns`, 600,000 to 7,000,000 for `stopFib`): how many are `❌ fail`, how many
-    `❓ unknown` with a reason, how many `❓ unknown` without one (`counterexample not confirmed`
-    alone), how many of those are at a budget below one that gives `❌ fail`, where a step ran
-    out of its work without saying so, and how many name a stop without the label `with the
-    probed model` that the shown model's own lift (`VCResult.liftUnconfirmed`) does not stop at,
-    a cause of another model shown as this one's. Neither of the last two may be nonzero. -/
+    7,000,000 steps (35,000 to 7,000,000 for `callEns`, 600,000 to 7,000,000 for `stopFib`,
+    20,000 to 7,000,000 for `brStop`):
+    how many are `❌ fail`, how many `❓ unknown` with a reason (a stop, `stops at`, or the work
+    budget and a stop), how many `❓ unknown` without one (`counterexample not confirmed` alone);
+    how many `❓ unknown` at a budget below one that gives `❌ fail` do not name the work budget,
+    which would hide the shortfall; how many give the work budget alone at a budget above one
+    whose reason names a stop, which would hide the stop, the more specific hint; how many name
+    a stop alone at a budget below one that gives `❌ fail`, where more budget helps; and how many
+    name a stop for the shown model that the reason of that model's own lift
+    (`VCResult.liftUnconfirmed`) does not name, a stop not of that model (a stop of the probed
+    model is labelled `with the probed model`). None of the last four may be nonzero. -/
 private def runBudgetSweep : IO Unit := do
   let modes : List (String × VCGenMode) :=
     [("wp", .wp), ("symbolic", .symbolic), ("symexec merged", .symexec .always),
@@ -1028,7 +1054,8 @@ private def runBudgetSweep : IO Unit := do
   let small := [2000, 4000, 8000, 14000, 20000, 30000, 7000000]
   for (name, p, budgets) in [("ufFib", ufFib, small), ("ufAssume", ufAssume, small),
       ("ufBranch", ufBranch, small), ("callEns", callEns, [35000, 36000, 36500, 7000000]),
-      ("stopFib", stopFib, [600000, 900000, 1000000, 7000000])] do
+      ("stopFib", stopFib, [600000, 900000, 1000000, 7000000]),
+      ("brStop", brStop, [20000, 22000, 7000000])] do
     for (mn, v) in modes do
       let mut verdicts : Array (Nat × String × Bool) := #[]
       for b in budgets do
@@ -1037,64 +1064,212 @@ private def runBudgetSweep : IO Unit := do
           if r.obligation.label == "t" then
             let s := r.formatOutcome
             let has (t : String) := (s.splitOn t).length > 1
+            -- The text before the probed model's label speaks of the shown model.
+            let own := (s.splitOn "with the probed model").headD s
+            let ownStop := (own.splitOn "stops at").length > 1
+            let budget := has "work budget"
             let k := if s.startsWith "❌" then "fail"
               else if has "(counterexample not confirmed)" then "bare"
+              else if budget && has "stops at" then "both"
               else if has "stops at" then "stop"
-              else if has "work budget" then "budget"
+              else if budget then "budget"
               else "why"
-            -- A stop named without the probed model's label is one the shown model's own lift
-            -- names.
-            let ownStop := !has "with the probed model" && has "stops at"
-            let backed := !ownStop || match r.liftUnconfirmed with
-              | some (.stopsAt l) => has s!"'{l}'"
+            -- A stop named for the shown model is one its own lift's reason names.
+            let backed := !ownStop || match r.liftUnconfirmed.bind (·.stop?) with
+              | some (.stopsAt l) => (own.splitOn s!"'{l}'").length > 1
               | _ => false
             verdicts := verdicts.push (b, k, backed)
       let count k := (verdicts.filter (·.2.1 == k)).size
-      let caused := verdicts.filter fun (b, k, _) =>
-        k == "bare" && verdicts.any fun (b', k', _) => b' > b && k' == "fail"
-      let unlabelled := verdicts.filter fun (_, _, ok) => !ok
+      let unbudgeted := verdicts.filter fun (b, k, _) =>
+        k != "fail" && k != "budget" && k != "both" &&
+          verdicts.any fun (b', k', _) => b' > b && k' == "fail"
+      let hidden := verdicts.filter fun (b, k, _) =>
+        k == "budget" && verdicts.any fun (b', k', _) => b' < b && (k' == "stop" || k' == "both")
+      let stopBelowFail := verdicts.filter fun (b, k, _) =>
+        k == "stop" && verdicts.any fun (b', k', _) => b' > b && k' == "fail"
+      let unbacked := verdicts.filter fun (_, _, ok) => !ok
       IO.println s!"{name}, {mn}: {count "fail"} ❌, \
-        {count "why" + count "stop" + count "budget"} ❓ with a reason ({count "stop"} a stop), \
-        {count "bare"} ❓ without one, {caused.size} of them below a ❌, \
-        {unlabelled.size} probed stops without the label"
+        {count "why" + count "stop" + count "budget" + count "both"} ❓ with a reason \
+        ({count "stop"} a stop, {count "both"} the budget and a stop), \
+        {count "bare"} ❓ without one, {unbudgeted.size} ❓ below a ❌ without the budget, \
+        {hidden.size} budget above a stop, {stopBelowFail.size} stops below a ❌, \
+        {unbacked.size} stops the shown model's lift does not name"
 
-/-! The precedence of the reasons of a lift (`UnconfirmedReason.above`, lower level first): a
-stop wins over the work budget from either level, and the budget over `notGenuine`. A lift
-whose outcome stops at an assumption keeps that reason where another level ran out
+/-! How the reasons of a lift combine (`UnconfirmedReason.above`, lower level first): the work
+budget and a stop, from either level, are both kept, and `notGenuine` gives way to either. A
+lift whose outcome stops at an assumption where another level ran out reports both
 (`liftReason`). -/
 
-#guard CexLift.UnconfirmedReason.above .outOfWork (.stopsAt "g_lt_10") = .stopsAt "g_lt_10"
-#guard CexLift.UnconfirmedReason.above (.stopsAt "g_lt_10") .outOfWork = .stopsAt "g_lt_10"
-#guard CexLift.UnconfirmedReason.above .outOfWork (.noBackLink "p") = .noBackLink "p"
+#guard CexLift.UnconfirmedReason.above .outOfWork (.stopsAt "g_lt_10") =
+  .outOfWorkAnd (.stopsAt "g_lt_10")
+#guard CexLift.UnconfirmedReason.above (.stopsAt "g_lt_10") .outOfWork =
+  .outOfWorkAnd (.stopsAt "g_lt_10")
+#guard CexLift.UnconfirmedReason.above .outOfWork (.noBackLink "p") =
+  .outOfWorkAnd (.noBackLink "p")
 #guard CexLift.UnconfirmedReason.above .notGenuine .outOfWork = .outOfWork
 #guard CexLift.UnconfirmedReason.above .outOfWork .notGenuine = .outOfWork
 #guard CexLift.UnconfirmedReason.above (.stopsAt "a") (.stopsAt "b") = .stopsAt "a"
+#guard CexLift.UnconfirmedReason.above (.outOfWorkAnd (.stopsAt "a")) (.stopsAt "b") =
+  .outOfWorkAnd (.stopsAt "a")
+#guard CexLift.UnconfirmedReason.above .notGenuine .notGenuine = .notGenuine
 #guard liftReason (⟨[], .unconfirmed (.stopsAt "g_lt_10")⟩ : CexLift.Outcome Unit) true =
+  .outOfWorkAnd (.stopsAt "g_lt_10")
+#guard liftReason (⟨[], .unconfirmed (.stopsAt "g_lt_10")⟩ : CexLift.Outcome Unit) false =
   .stopsAt "g_lt_10"
 #guard liftReason (⟨[], .unconfirmed .notGenuine⟩ : CexLift.Outcome Unit) true = .outOfWork
 #guard liftReason (⟨[], .unconfirmed .notGenuine⟩ : CexLift.Outcome Unit) false = .notGenuine
 
+/-! A replay that stops at an assumption and leaves no work reports both causes
+(`UnconfirmedReason.ofStop`), and so do sliced pieces when one stops at an assumption and a later
+one runs out (`concatSlicePieces`). -/
+
+#guard CexLift.UnconfirmedReason.ofStop (some (.stopsAt "a")) 0 = .outOfWorkAnd (.stopsAt "a")
+#guard CexLift.UnconfirmedReason.ofStop (some (.stopsAt "a")) 5 = .stopsAt "a"
+#guard CexLift.UnconfirmedReason.ofStop none 0 = .outOfWork
+#guard CexLift.UnconfirmedReason.ofStop none 5 = .notGenuine
+
+/-- A slice of the empty program. -/
+private def emptySlice : CexA Expression Command :=
+  { cfg := .stmts [] (.ofStore (fun _ => none) Core.Factory), oracle := [] }
+
+/-- A piece that confirms nothing and leaves no work, as one that runs out does. -/
+private def ranOutPiece (_ : CexA Expression Command) (_ : Nat) : Option (SliceResult × Nat) :=
+  some ({ slices := [], claim := none }, 0)
+
+#guard (concatSlicePieces ranOutPiece [] (some (.stopsAt "s")) [emptySlice] 100).1.claim.reason =
+  .outOfWorkAnd (.stopsAt "s")
+#guard (concatSlicePieces ranOutPiece [] none [emptySlice] 100).1.claim.reason = .outOfWork
+#guard (concatSlicePieces (fun _ w => some ({ slices := [], claim := none }, w)) []
+  (some (.stopsAt "s")) [emptySlice] 100).1.claim.reason = .stopsAt "s"
+
+/-! The text of a CFG rerun that confirms nothing (`cfgRerunText`): the stop the crossed outcome
+names, with the work budget when a level ran out; else the rerun's own reason, after the work
+budget; else the work budget. -/
+
+/-- The text of a reason, the work budget written `B`. -/
+private def toyText : CexLift.UnconfirmedReason → Option String
+  | .outOfWork => some "B"
+  | .stopsAt l => some s!"stops at {l}"
+  | .outOfWorkAnd (.stopsAt l) => some s!"B, and stops at {l}"
+  | _ => none
+
+#guard cfgRerunText toyText (⟨[], .unconfirmed .notGenuine⟩ : CexLift.Outcome Unit) true
+  (some "why") = some "B, and why"
+#guard cfgRerunText toyText (⟨[], .unconfirmed .notGenuine⟩ : CexLift.Outcome Unit) false
+  (some "why") = some "why"
+#guard cfgRerunText toyText (⟨[], .unconfirmed (.stopsAt "a")⟩ : CexLift.Outcome Unit) true
+  (some "why") = some "B, and stops at a"
+#guard cfgRerunText toyText (⟨[], .unconfirmed .notGenuine⟩ : CexLift.Outcome Unit) true
+  none = some "B"
+
+/-- A call of `G(8)`, whose postcondition `en` the contract guard checks after the lift, before a
+    failing assertion. -/
+private def guardEns :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure G(n : int, out r : int)
+spec { ensures [en]: r == fib(n); }
+{ r := fib(n); };
+procedure F(x : int) {
+  var r : int := 0;
+  call G(8, out r);
+  assert [t]: int.gt(x, 0);
+};
+#end
+
+/-- The outcome of `t` in `guardEns` under `--vcgen symbolic` at each total budget of `budgets`,
+    with the reason the lift records (`VCResult.liftUnconfirmed`). -/
+private def guardEnsRun (budgets : List Nat) : IO Unit := do
+  for b in budgets do
+    let opts := { VerifyOptions.quiet with
+      vcgen := .symbolic, celMode := .gating, liftWorkBudget := b }
+    for r in ← Core.verify guardEns (options := opts) do
+      if r.obligation.label == "t" then
+        IO.println s!"{b}: {r.formatOutcome} {repr r.liftUnconfirmed}"
+
+/-! When the contract guard runs out, the lift records the work budget as its reason, whichever
+check runs out (`VCResult.liftCheckedWithin`): from 35,150 to 35,300 steps the contract guard
+runs out of the 3,855 to 3,872 steps the lift leaves. -/
+
 /--
-info: ufFib, wp: 0 ❌, 4 ❓ with a reason (0 a stop), 3 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufFib, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufFib, symexec merged: 0 ❌, 4 ❓ with a reason (0 a stop), 3 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufFib, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufAssume, wp: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufAssume, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufAssume, symexec merged: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufAssume, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufBranch, wp: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufBranch, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufBranch, symexec merged: 3 ❌, 4 ❓ with a reason (1 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufBranch, symexec per path: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-callEns, wp: 0 ❌, 0 ❓ with a reason (0 a stop), 4 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-callEns, symbolic: 2 ❌, 2 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-callEns, symexec merged: 0 ❌, 0 ❓ with a reason (0 a stop), 4 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-callEns, symexec per path: 3 ❌, 1 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-stopFib, wp: 0 ❌, 4 ❓ with a reason (3 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-stopFib, symbolic: 0 ❌, 4 ❓ with a reason (3 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-stopFib, symexec merged: 0 ❌, 4 ❓ with a reason (3 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-stopFib, symexec per path: 0 ❌, 4 ❓ with a reason (3 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
+info: 35100: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3900 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35125: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3902 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35150: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3855 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3861 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35250: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3866 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35300: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3872 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+35325: ❌ fail none
+-/
+#guard_msgs in
+#eval guardEnsRun [35100, 35125, 35150, 35200, 35250, 35300, 35325]
+
+/-- An assumption `ga` on the uninterpreted `g`, which the extraction's replay does not evaluate,
+    before an assumption `big` whose VC check is costly. -/
+private def gaBig :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+function g(k : int) : int;
+procedure F(x : int, j : int) {
+  assume [jj]: j == 14;
+  assume [ga]: int.gt(g(x), 0);
+  assume [big]: int.ge(fib(j), 0);
+  assert [t]: int.gt(x, 0);
+};
+#end
+
+/-- The outcome of `t` in `gaBig` under `--vcgen wp` at each total budget of `budgets`, with the
+    reason the lift records (`VCResult.liftUnconfirmed`). -/
+private def gaBigRun (budgets : List Nat) : IO Unit := do
+  for b in budgets do
+    let opts := { VerifyOptions.quiet with
+      vcgen := .wp, celMode := .gating, liftWorkBudget := b }
+    for r in ← Core.verify gaBig (options := opts) do
+      if r.obligation.label == "t" then
+        IO.println s!"{b}: {r.formatOutcome} {repr r.liftUnconfirmed}"
+
+/-! Until the VC check of `gaBig` fits the budget, the lift replays, and its replay stops at `ga`,
+which it cannot evaluate at any budget; the text names the work budget first, then that stop,
+whichever lift of the line ran out (`VCResult.merge.withBudgetOf`). -/
+
+/--
+info: 35000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2916 steps), and its replay cannot evaluate the assumption 'ga') some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluate "ga"))
+300000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (25000 steps), and its replay cannot evaluate the assumption 'ga') some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluate "ga"))
+1000000: ❌ fail none
+-/
+#guard_msgs in
+#eval gaBigRun [35000, 300000, 1000000]
+
+/--
+info: ufFib, wp: 0 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 3 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufFib, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufFib, symexec merged: 0 ❌, 7 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufFib, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufAssume, wp: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufAssume, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufAssume, symexec merged: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufAssume, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufBranch, wp: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufBranch, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufBranch, symexec merged: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+ufBranch, symexec per path: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+callEns, wp: 0 ❌, 0 ❓ with a reason (0 a stop, 0 the budget and a stop), 4 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+callEns, symbolic: 2 ❌, 2 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+callEns, symexec merged: 0 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+callEns, symexec per path: 3 ❌, 1 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+stopFib, wp: 0 ❌, 4 ❓ with a reason (3 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+stopFib, symbolic: 0 ❌, 4 ❓ with a reason (3 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+stopFib, symexec merged: 0 ❌, 4 ❓ with a reason (3 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+stopFib, symexec per path: 0 ❌, 4 ❓ with a reason (3 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+brStop, wp: 1 ❌, 2 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+brStop, symbolic: 1 ❌, 2 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+brStop, symexec merged: 1 ❌, 2 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+brStop, symexec per path: 1 ❌, 2 ❓ with a reason (0 a stop, 1 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 -/
 #guard_msgs in
 #eval runBudgetSweep

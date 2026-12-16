@@ -19,7 +19,10 @@ needs more than it has left stops with `StopReason.outOfWork`, which supports no
 `runReplayW` runs a `ReplayWM` program from a budget and classifies it as `runReplay` does, the
 halt predicate checked over the trace by a counted evaluation (`anyCounted`) from the work left.
 The counted counterparts of the replay predicates of `Calls` are `Calls.assertFailureHaltW`,
-`Calls.enforceInterruptW`, `Calls.PathFeasibleBW` and `Calls.PathFeasibleBWIf`.
+`Calls.enforceInterruptW`, `Calls.PathFeasibleBW` and `Calls.PathFeasibleBWIf`;
+`Calls.failingAssumeW` finds, counted as `Calls.PathFeasibleBW` counts it, the assumption at
+which that check fails, and `Calls.PathFeasibleBWIfAt` is `Calls.PathFeasibleBWIf` with that
+assumption.
 
 Lemmas (`WorkBridge`: a metered run that does not run out of work is the `ReplayM` run) are in
 `InterpreterReplayWorkProps.lean`. -/
@@ -159,6 +162,27 @@ instance [InterpLang P] [InterpLangCounted P] : InterpMeter P (ReplayWM P) where
       | .error r => ((.cantValidate r, st.usedRev.reverse), w)
       | .ok _ => ((.spurious, st.usedRev.reverse), w)
 
+/-- `runReplayWLeft`, with what `stopOf` reads off the run that ends with an error, from the
+    error and the run's trace (most recent event first); `none` for a run that does not. -/
+@[expose] def runReplayWLeftStop [InterpLang P] {α : Type} (driver : ReplayWM P (IConfig P CmdT))
+    (c : ReplayWCfg P) (haltW : IEvent P → Nat → Option (Bool × Nat)) (work : Nat)
+    (oracle : List P.Expr) (stopOf : StopReason → List (IEvent P) → Option α) :
+    ((CEValidationVerdict StopReason × List P.Expr) × Nat) × Option α :=
+  let (res, st, left) := replayRunW driver c { remaining := oracle } work
+  (match res with
+    | .error .outOfWork => ((.cantValidate .outOfWork, st.usedRev.reverse), 0)
+    | _ =>
+      match anyCountedLeft haltW st.traceRev left with
+      | none => ((.cantValidate .outOfWork, st.usedRev.reverse), 0)
+      | some (true, w) => ((.genuine, st.usedRev.reverse), w)
+      | some (false, w) =>
+        match res with
+        | .error r => ((.cantValidate r, st.usedRev.reverse), w)
+        | .ok _ => ((.spurious, st.usedRev.reverse), w),
+   match res with
+    | .error r => stopOf r st.traceRev
+    | .ok _ => none)
+
 namespace Calls
 
 variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
@@ -212,15 +236,40 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     match InterpLangCounted.countedEval fuel w arg.factory arg.store arg.expr with
     | none => none
     | some (r, w') =>
-      if (r.bind InterpLang.boolLit? == some true) then PathFeasibleBW fuel evs w'
+      if (assumeHolds? r == some true) then PathFeasibleBW fuel evs w'
       else some (false, w')
   | _ :: evs, w => PathFeasibleBW fuel evs w
+
+/-- The first assumption of `evs`, in list order, whose condition does not hold, with its
+    evaluations counted from `work` steps as `PathFeasibleBW` counts them: its label and what
+    `assumeHolds?` gives of it (`some false` for a false condition, `none` for one that is no
+    Boolean literal), or `none` when every assumption holds, with the steps left; `none` when
+    the work runs out first. -/
+@[expose] def failingAssumeW (fuel : Nat) :
+    List (IEvent P) → Nat → Option (Option (String × Option Bool) × Nat)
+  | [], w => some (none, w)
+  | .assume arg :: evs, w =>
+    match InterpLangCounted.countedEval fuel w arg.factory arg.store arg.expr with
+    | none => none
+    | some (r, w') =>
+      if assumeHolds? r == some true then failingAssumeW fuel evs w'
+      else some (some (arg.label, assumeHolds? r), w')
+  | _ :: evs, w => failingAssumeW fuel evs w
 
 /-- `cond && PathFeasibleB fuel evs` with its evaluations counted (`PathFeasibleBW`): the check
     runs only when `cond` holds. -/
 @[expose] def PathFeasibleBWIf (cond : Bool) (fuel : Nat) (evs : List (IEvent P)) (w : Nat) :
     Option (Bool × Nat) :=
   if cond then PathFeasibleBW fuel evs w else some (false, w)
+
+/-- `PathFeasibleBWIf` with the assumption at which the check fails: the decision, the steps
+    left and, when the check runs and fails, the failing assumption's label and what
+    `assumeHolds?` gives of it (`failingAssumeW`, which counts as the check does); `none` when
+    the work runs out first. -/
+@[expose] def PathFeasibleBWIfAt (cond : Bool) (fuel : Nat) (evs : List (IEvent P)) (w : Nat) :
+    Option (Bool × Nat × Option (String × Option Bool)) :=
+  if cond then (failingAssumeW fuel evs w).map fun (s, w') => (s.isNone, w', s)
+  else some (false, w, none)
 
 end Calls
 

@@ -211,6 +211,50 @@ structure WalkFire where
   pre opens c := pre opens (c.abs F)
   post c c' := post (c.abs F) (c'.abs F)
 
+/-- The reason a replay names that stops at the assumption labelled `l`, whose condition gives
+    `h` (`Calls.assumeHolds?`): `stopsAt l` when the condition is false, `cannotEvaluate l` when
+    it is no Boolean literal, `none` when it holds. -/
+@[expose] def assumeStop (l : String) : Option Bool → Option CexLift.UnconfirmedReason
+  | some true => none
+  | some false => some (.stopsAt l)
+  | none => some (.cannotEvaluate l)
+
+/-- The steps the diagnostic evaluation of `lastAssumeStop` may take: 1,000. A cheap condition,
+    such as a callee's clause or a path condition, fits under the cap; a costlier one, such as
+    one that unfolds a recursive function, is cut off and names no assumption. So a costly
+    clause can lose its label in a walk or slicing replay, which does not enforce assumptions,
+    and in a replay that enforces them when its stop hook reports `expressionWasNotBoolean` or
+    `expressionDidNotEvaluate`, which carry no label (`replayAssumptionStop`): there a costly
+    clause that does not evaluate to a Boolean literal loses its `cannotEvaluate` label. -/
+@[expose] def lastAssumeStopCap : Nat := 1000
+
+/-- The assumption a replay step that ends with an error stops at, its trace reversed in
+    `trace`: its last event when that is an assumption whose condition does not hold
+    (`assumeStop`). The condition is evaluated within at most `lastAssumeStopCap` steps and
+    at most the work it is passed (`InterpLangCounted.countedEval`), a diagnostic budget of its
+    own: it names no assumption when it needs more, and it consumes none of the replay's work.
+    The walk and the slicing replay pass the work they have left, so it never takes more than
+    that; `replayAssumptionStop` passes `lastAssumeStopCap`, so it may take up to that many
+    steps whatever work the replay has left. -/
+@[expose] def lastAssumeStop (fuel : Nat) :
+    List (IEvent Expression) → Nat → Option CexLift.UnconfirmedReason
+  | .assume a :: _, w =>
+    (InterpLangCounted.countedEval fuel (min w lastAssumeStopCap) a.factory a.store
+      a.expr).bind fun (r, _) =>
+      assumeStop a.label (Calls.assumeHolds? r)
+  | _, _ => none
+
+/-- Why a replay that ended with the error `e` other than running out of work, its trace
+    reversed in `trace`, at eval fuel `fuel`, stopped at an assumption. When `e` says that the
+    assumption labelled `l` is false, as a stop hook that enforces assumptions
+    (`Calls.enforceInterruptW`) reports, it names `l` without evaluating anything. Otherwise it
+    is `lastAssumeStop` within `lastAssumeStopCap` steps. -/
+@[expose] def replayAssumptionStop (fuel : Nat) :
+    StopReason → List (IEvent Expression) → Option CexLift.UnconfirmedReason
+  | .outOfWork, _ => none
+  | .assumptionFalseUnderReplay l, _ => some (.stopsAt l)
+  | _, trace => lastAssumeStop fuel trace lastAssumeStopCap
+
 /-- **The target walk.**  Replay `cex` step by step (strict oracle, callees resolved by
     `π`, eval fuel `f`, at most `f` interpreter steps) from its configuration,
     keeping the open loop iterations: it succeeds at the first configuration (or step) where `W`
@@ -242,36 +286,46 @@ where
 /-- `targetWalk` from `work` steps of work: the walk's steps and its feasibility checks
     (`PathFeasibleBWIf`) are metered with one budget of `work` steps, which each of them
     consumes in turn. The first component is the walk's decision (`some b`), or `none` when it
-    runs out of work; the second is the work it leaves (`0` when it runs out). A walk that
-    decides `true` is a successful `targetWalk` (`targetWalkWork_agrees`). -/
+    runs out of work; the second is the work it leaves (`0` when it runs out); the third is the
+    assumption the walk stops at when it decides `false`: the walk's last event when a replay step
+    ends with an error and that event is an assumption that does not hold (`lastAssumeStop`),
+    else the failing assumption at which the feasibility check failed (`PathFeasibleBWIfAt`) the
+    first time the watch fired. A walk that decides `true` is a successful `targetWalk`
+    (`targetWalkWork_agrees`). -/
 @[expose] def targetWalkWork (π : String → Option Procedure) (W : WalkFire)
-    (f : Nat) (cex : CexA Expression Command) (work : Nat) : Option Bool × Nat :=
-  go f cex.cfg { remaining := cex.oracle } (initialOpens f cex.cfg 0) work
+    (f : Nat) (cex : CexA Expression Command) (work : Nat) :
+    Option Bool × Nat × Option CexLift.UnconfirmedReason :=
+  go f cex.cfg { remaining := cex.oracle } (initialOpens f cex.cfg 0) work none
 where
-  /-- `budget` interpreter steps left, `work` steps of work left. -/
+  /-- `budget` interpreter steps left, `work` steps of work left; `seen` the failing assumption
+      at the first firing on an infeasible path, if any. -/
   go (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
-      (opens : List OpenIter) (work : Nat) : Option Bool × Nat :=
-    match Calls.PathFeasibleBWIf (W.pre (opens.filter fun o => o.depth ≤ IConfig.activeDepth c) c)
-        f st.traceRev work with
-    | none => (none, 0)
-    | some (true, work) => (some true, work)
-    | some (false, work) =>
-      if c.Done then (some false, work)
+      (opens : List OpenIter) (work : Nat) (seen : Option (String × Option Bool)) :
+      Option Bool × Nat × Option CexLift.UnconfirmedReason :=
+    match Calls.PathFeasibleBWIfAt
+        (W.pre (opens.filter fun o => o.depth ≤ IConfig.activeDepth c) c) f st.traceRev work with
+    | none => (none, 0, none)
+    | some (true, work, _) => (some true, work, none)
+    | some (false, work, s) =>
+      let seen := seen <|> s
+      let stop := seen.bind fun (l, h) => assumeStop l h
+      if c.Done then (some false, work, stop)
       else
         match budget with
-        | 0 => (some false, work)
+        | 0 => (some false, work, stop)
         | budget + 1 =>
           match replayRunW
               (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) f c)
               { base := { oracleConfig := .strict }, hook := fun _ w => some (none, w) } st
               work with
-          | (.error .outOfWork, _) => (none, 0)
-          | (.error _, _, w) => (some false, w)
+          | (.error .outOfWork, _) => (none, 0, none)
+          | (.error _, st', w) =>
+            (some false, w, lastAssumeStop f st'.traceRev w <|> stop)
           | (.ok c', st', w) =>
-            match Calls.PathFeasibleBWIf (W.post c c') f st.traceRev w with
-            | none => (none, 0)
-            | some (true, w) => (some true, w)
-            | some (false, w) => go budget c' st' (updateOpens f opens c c') w
+            match Calls.PathFeasibleBWIfAt (W.post c c') f st.traceRev w with
+            | none => (none, 0, none)
+            | some (true, w, _) => (some true, w, none)
+            | some (false, w, s') => go budget c' st' (updateOpens f opens c c') w (seen <|> s')
 
 /-- `targetWalk` within the work budget: `targetWalkWork`'s decision from `liftWorkBudget`
     steps of work. -/

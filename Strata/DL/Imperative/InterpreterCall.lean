@@ -471,14 +471,20 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr).bind
       InterpLang.boolLit? = some true
 
+/-- Whether the condition of an assumption holds, from its value `r` (`none` when it does not
+    evaluate): `some b` when the value is the Boolean literal `b` (`InterpLang.boolLit?`), `none`
+    when it is not a Boolean literal or does not evaluate. -/
+@[expose] def assumeHolds? (r : Option P.Expr) : Option Bool :=
+  r.bind InterpLang.boolLit?
+
 /-- The decision procedure of `PathFeasible`: every `.assume` event of `evs` evaluates under
-    the bounded evaluator at fuel `fuel` to `tt` up to metadata (`InterpLang.boolLit?`). -/
+    the bounded evaluator at fuel `fuel` to `tt` up to metadata (`assumeHolds?`). -/
 @[expose] def PathFeasibleB (fuel : Nat) (evs : List (IEvent P)) : Bool :=
   evs.all fun ev =>
     match ev with
     | .assume arg =>
-      (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr).bind
-        InterpLang.boolLit? == some true
+      assumeHolds? (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr) ==
+        some true
     | _ => true
 
 variable [HasOldIdent P] [HasFvar P]

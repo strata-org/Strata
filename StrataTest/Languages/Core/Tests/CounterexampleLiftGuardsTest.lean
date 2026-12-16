@@ -267,7 +267,7 @@ open _root_.Core _root_.Imperative in
 private def reasonFrom (σ : RStore Expression) (work : Nat := defaultLiftWorkBudget) :
     Option String × Nat :=
   let checked := @extractedFuel ⟨work⟩ Core.Factory σ .genuine lob
-  ((pending σ work).liftDemotion? [] LemmaCheck.none checked, checked.2)
+  (((pending σ work).liftDemotion? [] LemmaCheck.none checked).map (·.text), checked.2)
 
 open _root_.Core _root_.Imperative in
 /-- The reason `liftDemotion?` gives for `pending σ`. -/

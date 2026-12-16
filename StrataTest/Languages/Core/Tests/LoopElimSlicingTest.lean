@@ -181,7 +181,7 @@ private def nested : Statement := loopS .nondet [loopS .nondet [setS "a" (plus1 
 private def nestedRun :=
   cut noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3, int 4] [nested, tgtA 0])
 #guard match nestedRun with
-  | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _) } =>
+  | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _), stop := _ } =>
     valueOf pre.cfg "a" == some (int 0) && pre.oracle == [tt] &&
       valueOf outerIter.cfg "a" == some (int 1) && outerIter.oracle == [tt] &&
       valueOf innerIter.cfg "a" == some (int 2) && innerIter.oracle == [] &&
@@ -200,7 +200,7 @@ private def exitInner : Statement :=
 private def exitRun :=
   cut noPi tgtId (top 0 [tt, int 1, tt, int 2, int 3] [exitInner, tgtA 0])
 #guard match exitRun with
-  | { slices := [pre, outerIter, innerIter], claim := some (c, _) } =>
+  | { slices := [pre, outerIter, innerIter], claim := some (c, _), stop := _ } =>
     pre.oracle == [tt] && valueOf outerIter.cfg "a" == some (int 1) &&
       outerIter.oracle == [tt] && valueOf innerIter.cfg "a" == some (int 2) &&
       valueOf c.cfg "a" == some (int 3)
@@ -208,12 +208,12 @@ private def exitRun :=
 
 -- The target before the loop (VC1-like): the claim is the top slice, no cut.
 #guard match cut noPi tgtId (top 0 [int 1, int 3] [tgtA 1, countLoop]) with
-  | { slices := [], claim := some (c, _) } => isTopLevelAtB [tgtA 1, countLoop] c.cfg
+  | { slices := [], claim := some (c, _), stop := _ } => isTopLevelAtB [tgtA 1, countLoop] c.cfg
   | _ => false
 -- The target inside the body (VC2-like): the claim is the iteration slice.
 private def bodyAssert : Statement := loopS (.det (lt "a" 3)) [tgtA 1, setS "a" (plus1 "a")]
 #guard match cut noPi tgtId (top 0 [int 2, int 3] [bodyAssert]) with
-  | { slices := [_], claim := some (c, _) } => valueOf c.cfg "a" == some (int 2)
+  | { slices := [_], claim := some (c, _), stop := _ } => valueOf c.cfg "a" == some (int 2)
   | _ => false
 
 /-! ## Loops ending a nested statement list -/
@@ -223,7 +223,7 @@ private def bodyAssert : Statement := loopS (.det (lt "a" 3)) [tgtA 1, setS "a" 
 -- iteration (mid-loop `a = 1`, `b = 1`); the claim at the exit state `a = 3`.
 private def lastInBlock : Statement := .block "B" [setS "b" (int 1), countLoop] {}
 #guard match cut noPi tgtId (top 0 [int 1, int 3] [lastInBlock, tgtA 0]) with
-  | { slices := [pre, iter], claim := some (c, _) } =>
+  | { slices := [pre, iter], claim := some (c, _), stop := _ } =>
     valueOf pre.cfg "a" == some (int 0) && valueOf pre.cfg "b" == some (int 0) &&
       valueOf iter.cfg "a" == some (int 1) && valueOf iter.cfg "b" == some (int 1) &&
       valueOf c.cfg "a" == some (int 3) && valueOf c.cfg "b" == some (int 1) && c.oracle == []
@@ -235,7 +235,7 @@ private def lastInBlock : Statement := .block "B" [setS "b" (int 1), countLoop] 
 private def nestedLastInBlock : Statement := .block "B" [setS "b" (int 1), nested] {}
 #guard match cut noPi tgtId
     (top 0 [tt, int 1, tt, int 2, int 3, int 4] [nestedLastInBlock, tgtA 0]) with
-  | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _) } =>
+  | { slices := [pre, outerIter, innerIter, innerExit], claim := some (c, _), stop := _ } =>
     valueOf pre.cfg "a" == some (int 0) && pre.oracle == [tt] &&
       valueOf outerIter.cfg "a" == some (int 1) && outerIter.oracle == [tt] &&
       valueOf innerIter.cfg "a" == some (int 2) && innerIter.oracle == [] &&

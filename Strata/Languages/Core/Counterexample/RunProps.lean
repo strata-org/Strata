@@ -204,19 +204,20 @@ theorem evalsFalse_iff {f : Nat} {env : IEnv Expression} {x : Expression.Expr} :
 private theorem targetWalkWork_go_agrees (π : String → Option Procedure)
     (W : WalkFire) (f : Nat) :
     ∀ (budget : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
-      (opens : List OpenIter) (w : Nat),
-      (targetWalkWork.go π W f budget c st opens w).1 = some true →
+      (opens : List OpenIter) (w : Nat) (seen : Option (String × Option Bool)),
+      (targetWalkWork.go π W f budget c st opens w seen).1 = some true →
         targetWalk.go π W f budget c st opens = true := by
   intro budget
-  induction budget <;> intro c st opens w h <;> unfold targetWalkWork.go at h <;>
+  induction budget <;> intro c st opens w seen h <;> unfold targetWalkWork.go at h <;>
     unfold targetWalk.go
   all_goals
     split at h
     · cases h
     · rename_i hp
-      simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+      simp only [Calls.PathFeasibleBWIf_agrees (Calls.PathFeasibleBWIfAt_agrees hp), ↓reduceIte]
     rename_i hp
-    simp only [Calls.PathFeasibleBWIf_agrees hp, Bool.false_eq_true, ↓reduceIte]
+    simp only [Calls.PathFeasibleBWIf_agrees (Calls.PathFeasibleBWIfAt_agrees hp),
+      Bool.false_eq_true, ↓reduceIte]
     split at h
     · cases h
     rename_i hfin
@@ -232,9 +233,10 @@ private theorem targetWalkWork_go_agrees (π : String → Option Procedure)
   split at h
   · cases h
   · rename_i hp
-    simp only [Calls.PathFeasibleBWIf_agrees hp, ↓reduceIte]
+    simp only [Calls.PathFeasibleBWIf_agrees (Calls.PathFeasibleBWIfAt_agrees hp), ↓reduceIte]
   rename_i hp
-  simp only [Calls.PathFeasibleBWIf_agrees hp, Bool.false_eq_true, ↓reduceIte]
+  simp only [Calls.PathFeasibleBWIf_agrees (Calls.PathFeasibleBWIfAt_agrees hp),
+    Bool.false_eq_true, ↓reduceIte]
   solve_by_elim
 
 /-- A metered target walk (`targetWalkWork`) that decides `true`, from any work, is a successful
@@ -242,7 +244,7 @@ private theorem targetWalkWork_go_agrees (π : String → Option Procedure)
 theorem targetWalkWork_agrees (π : String → Option Procedure) (W : WalkFire)
     (f : Nat) (cex : CexA Expression Command) (w : Nat)
     (h : (targetWalkWork π W f cex w).1 = some true) : targetWalk π W f cex = true :=
-  targetWalkWork_go_agrees π W f _ _ _ _ _ h
+  targetWalkWork_go_agrees π W f _ _ _ _ _ _ h
 
 /-- A metered target walk (`targetWalkW`) that decides `true` is a successful `targetWalk`. -/
 theorem targetWalkW_agrees [LiftWorkBudget] (π : String → Option Procedure) (W : WalkFire)

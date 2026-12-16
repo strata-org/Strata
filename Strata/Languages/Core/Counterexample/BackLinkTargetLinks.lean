@@ -97,8 +97,8 @@ variable {T : List (Stmt Expression Command) → Option (List (Stmt Expression C
   | .unconfirmed _ => (r, w)
   | .confirmed c f =>
     let d := check (fuel f) c w
-    (if d.1 then ⟨r.slices, .confirmed c (fuel f)⟩
-     else ⟨r.slices, .unconfirmed (.ofLeft d.2)⟩, d.2)
+    (if d.accepts then ⟨r.slices, .confirmed c (fuel f)⟩
+     else ⟨r.slices, .unconfirmed (.ofStop d.stop d.left)⟩, d.left)
 
 end ExactCert
 

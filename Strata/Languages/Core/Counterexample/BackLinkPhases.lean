@@ -203,18 +203,21 @@ order; and the chain replay tries to close the gaps through the real execution. 
     `acc` already collected: the first piece that fires the target ends the chain with
     its claim (later pieces are not needed to explain the failure).  The pieces run from
     `work` steps, each from the steps the previous one left (`piece d w` is the piece and the
-    work it leaves); also returns the work left. -/
+    work it leaves); also returns the work left.  When no piece fires, the reason is the first
+    stop at an assumption, `stop` (that of the slices `acc` came from) or a piece's
+    (`SliceResult.stop`), with the work budget when no work is left, else the work left
+    (`UnconfirmedReason.ofStop`). -/
 def concatSlicePieces (piece : CexA Expression Command → Nat → Option (SliceResult × Nat))
-    (acc : List (CexA Expression Command)) :
+    (acc : List (CexA Expression Command)) (stop : Option CexLift.UnconfirmedReason) :
     List (CexA Expression Command) → Nat → BackLinkOutcome Expression Command × Nat
-  | [], w => (⟨acc, .unconfirmed (.ofLeft w)⟩, w)
+  | [], w => (⟨acc, .unconfirmed (.ofStop stop w)⟩, w)
   | d :: ds, w =>
     match piece d w with
-    | none => concatSlicePieces piece acc ds w
+    | none => concatSlicePieces piece acc stop ds w
     | some (r, w') =>
       match r.claim with
       | some (c, fuel) => (⟨acc ++ r.slices, .confirmed c fuel⟩, w')
-      | none => concatSlicePieces piece (acc ++ r.slices) ds w'
+      | none => concatSlicePieces piece (acc ++ r.slices) (stop <|> r.stop) ds w'
 
 /-- **The sliced lift** at the source unit `st`:
 
@@ -250,7 +253,7 @@ def concatSlicePieces (piece : CexA Expression Command → Nat → Option (Slice
         | none =>
           concatSlicePieces
             (fun d w => (mapCfg d.cfg).map fun c => slice { cfg := c, oracle := d.oracle } w)
-            headPiece.slices rest w
+            headPiece.slices headPiece.stop rest w
       (chainReplayOutcome π target nondetElimDefaults st top upstream w).withLower
         incoming.reason
 
@@ -269,7 +272,7 @@ def callElimConcatPieces (π : String → Option Procedure)
     (target : AssertId Expression)
     (origins : List CallElim.CallOrigin) (acc : List (CexA Expression Command))
     (ds : List (CexA Expression Command)) (work : Nat) : BackLinkOutcome Expression Command × Nat :=
-  concatSlicePieces (callElimSlicePiece π target origins) acc ds work
+  concatSlicePieces (callElimSlicePiece π target origins) acc none ds work
 
 /-- The replay-free back-link of a unit the phase left unchanged, at one procedure table:
     `exactBackLink` of the unchanged-unit certificate (`ExactCert.ofUnchangedUnit`).  It
@@ -309,15 +312,17 @@ def callElimConcatPieces (π : String → Option Procedure)
     (`plainOrSlicedLink`); on any other unit the sliced lift (`slicedChainOutcome`) with the
     call-elimination slicer (`callElimSlice`, cutting at eliminated calls), downstream
     starts mapped by `uncallElimConfig`, and the pass's fresh variables dropped from the
-    head's store. -/
+    head's store; a reason that stops at an assumption the pass generated names the callee's
+    clause it stands for (`callElimSourceLabel`). -/
 @[expose] def callElimBackLink [LiftWorkBudget] (π : String → Option Procedure)
     (target : AssertId Expression)
     (origins : List CallElim.CallOrigin) : BackLink Expression Command Command :=
   plainOrSlicedLink π "callElim"
       (fun st => Statements.noCalls st && callElimNotGeneratedTarget origins target)
       fun st incoming =>
-    slicedChainOutcome π target st (dropFreshEnv (callElimFreshVars origins))
-      (callElimSlice π target origins) (uncallElimConfig origins) incoming
+    (slicedChainOutcome π target st (dropFreshEnv (callElimFreshVars origins))
+      (callElimSlice π target origins) (uncallElimConfig origins) incoming).mapReason
+      (·.mapLabel (callElimSourceLabel origins))
 
 /-- `(a)→(a)` back-link for `loopElim`: on a unit with no loop (`Block.noLoops`) the
     replay-free unchanged-unit link, falling back to the sliced lift where it translates
@@ -354,14 +359,15 @@ representation. -/
     work
   (r.1.map fun r => ({ cfg := candidate.cfg, oracle := r.1.oracle }, r.2), r.2)
 
-/-- `replayCandidateBase` with the label of the assumption its replay stops at, if it stops at
+/-- `replayCandidateBase` with the reason its replay stops at an assumption, if it stops at
     one (`replayCandidateStop`). -/
 @[expose] def replayCandidateBaseStop (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty → Option
         Expression.Expr)
     (candidate : CexCandidateA Expression (Imperative.Cmd Expression))
     (fuel work : Nat) :
-    (Option (CexA Expression (Imperative.Cmd Expression) × Nat) × Nat) × Option String :=
+    (Option (CexA Expression (Imperative.Cmd Expression) × Nat) × Nat) ×
+      Option CexLift.UnconfirmedReason :=
   let r := replayCandidateStop (fun _ => none) target defaults (Calls.embedCandidate candidate)
     fuel work
   ((r.1.1.map fun r => ({ cfg := candidate.cfg, oracle := r.1.oracle }, r.2), r.1.2), r.2)

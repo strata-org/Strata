@@ -15,7 +15,7 @@ phase's output unit to one valid at its input unit (`PreservesOf`, in
 
 Key theorems:
 - `LiftUnit.isEmpty_list`, `LiftUnit.empty_list`: the `List` unit instance.
-- `valid_empty`, `valid_nil`, `valid_drop`, `valid_withLower`: outcomes without a claim, and
+- `valid_empty`, `valid_nil`, `valid_drop`, `valid_withLower`, `valid_mapReason`: outcomes without a claim, and
   outcomes whose claim is dropped, are valid.
 - `Valid.fail_iff_isFail`: on a valid outcome, `isFail` is the `Fail` verdict.
 - `composeBackLinks_cons_eq`, `composeTargeted_id`: unfolding the compositions.
@@ -96,6 +96,15 @@ theorem valid_withLower {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
     {W : CexValidity Tgt C} {t : Tgt} {u : U} {o : Outcome C} (h : Valid Top WF W t u o)
     (r : UnconfirmedReason) : Valid Top WF W t u (o.withLower r) := by
   unfold Outcome.withLower
+  split
+  · exact h
+  · exact valid_drop h _
+
+/-- Changing the reason of a valid outcome (`Outcome.mapReason`) keeps it valid. -/
+theorem valid_mapReason {U C : Type} {Top : U → C → Prop} {WF : C → Prop}
+    {W : CexValidity Tgt C} {t : Tgt} {u : U} {o : Outcome C} (h : Valid Top WF W t u o)
+    (f : UnconfirmedReason → UnconfirmedReason) : Valid Top WF W t u (o.mapReason f) := by
+  unfold Outcome.mapReason
   split
   · exact h
   · exact valid_drop h _

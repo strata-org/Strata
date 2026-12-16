@@ -8,6 +8,8 @@ import Strata.Languages.Core.Verifier
 import Strata.Languages.Core
 import Strata.MetaVerifier
 import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
+import Strata.Languages.Core.Counterexample.Run
+import Strata.Languages.Core.Interpreter
 
 /-! # Calls outside their callee's contract under `--cel-mode gating`
 
@@ -321,7 +323,8 @@ free postcondition excludes:
 * `pointCheck`: the precondition of a function `g` at a definition whose argument is `1` when
   `F`'s postcondition holds and `0` otherwise.
 
-Each check is `❓ unknown` under `gating`, under both VC generators, with no reason given. -/
+Each check is `❓ unknown` under `gating`, under both VC generators, the replay stopping at the
+assumption `fe`, which the counterexample breaks. -/
 
 /-- The entry check of an invariant that holds only when `F` keeps its free postcondition. -/
 private def loopEntry :=
@@ -367,35 +370,205 @@ procedure P(x : int) {
 #end
 
 /-- The verdict of each check of `pgm` that does not pass under `--cel-mode gating`, each VC
-    generator. -/
-private def notPassing (pgm : StrataDDM.SourcedProgram) : IO Unit := do
+    generator, with the lift's work budget `budget`. -/
+private def notPassing (pgm : StrataDDM.SourcedProgram)
+    (budget : Nat := Core.defaultLiftWorkBudget) : IO Unit := do
   for v in [Core.VCGenMode.symbolic, .wp] do
-    let rs ← Core.verify pgm
-      (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
+    let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
+      vcgen := v, celMode := .gating, liftWorkBudget := budget })
     for r in rs do
       if r.formatOutcome != "✅ pass" then
         IO.println s!"{repr v}: {r.obligation.label}: {r.formatOutcome}"
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed)
-Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing loopEntry
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed)
-Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing loopMaintain
 
 /--
-info: Core.VCGenMode.symbolic: init_calls_g_0: ❓ unknown (counterexample not confirmed)
-Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed)
+info: Core.VCGenMode.symbolic: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing pointCheck
+
+/-! The walk that decides a loop invariant check or a point check does not enforce assumptions:
+it records them, and its feasibility check evaluates them, most recent first, within the work
+budget. Where the walk stops is read from that evaluation:
+* `pointCheckUnevaluated`: `pointCheck` with a definition from the uninterpreted `h` after the
+  call, which the walk cannot evaluate, so that the walk ends with an error after the
+  assumption `fe`. The replay stops at `fe`, which is false, and the result says so;
+* `loopEntryCostly`: `loopEntry` with the assumption `big`, whose evaluation unfolds `fib(n)`
+  into exponentially many calls, before the call; `n` is `40`, the budget 70,000 steps. The
+  replays that enforce assumptions run out of their shares at `big`. The walk's feasibility
+  check fails at `fe` before it reaches `big`, and the walk records `fe` where the check fails,
+  so the result names both the work budget and `fe`;
+* `costlyAfter`: `loopEntry` with the assumption `big` (`fib(9) ≥ 0`) after the call, at 50,000
+  steps. The walk's feasibility check evaluates `big`, which holds, and fails at `fe`. No replay
+  runs out of work, and the result names `fe` and no work budget;
+* `twoEnsuresSuffix`: `loopEntry` whose callee has a free postcondition `fe` and the one the
+  body breaks, labelled `fe_1`, which ends like a label call elimination generates. The result
+  names the clause `fe_1`. -/
+
+/-- `pointCheck` with a definition from the uninterpreted `h` after the call. -/
+private def pointCheckUnevaluated :=
+#strata
+program Core;
+function g (y : int) : int requires y != 0; { y }
+function h (y : int) : int;
+procedure F(a : int, out r : int) spec { free ensures [fe]: int.gt(r, 0); } { r := a; };
+procedure P(x : int) {
+  var r : int := 0; call F(x, out r);
+  var u : int := h(x);
+  var j : int := 0; while (int.lt(j, 1)) { j := int.add(j, 1); }
+  var z : int := g(if (int.gt(r, 0) && j == 1) then 1 else 0);
+};
+#end
+
+/-- `loopEntry` with the costly assumption `big` before the call. -/
+private def loopEntryCostly :=
+#strata
+program Core;
+rec function fib (k : int) : int
+  decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure F(a : int, out r : int) spec { free ensures [fe]: int.gt(r, 0); } { r := a; };
+procedure P(x : int, n : int) {
+  assume [nn]: n == 40; assume [big]: int.ge(fib(n), 0);
+  var r : int := 0; call F(x, out r);
+  var j : int := 0; while (int.lt(j, 1)) { j := int.add(j, 1); }
+  var i : int := 0;
+  while (int.lt(i, 1)) invariant int.gt(r, 0) && j == 1 { i := int.add(i, 1); }
+};
+#end
+
+/-- `loopEntry` with the assumption `big`, which holds, after the call. -/
+private def costlyAfter :=
+#strata
+program Core;
+rec function fib (k : int) : int
+  decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure F(a : int, out r : int) spec { free ensures [fe]: int.gt(r, 0); } { r := a; };
+procedure P(x : int) {
+  var r : int := 0; call F(x, out r);
+  assume [big]: int.ge(fib(9), 0);
+  var j : int := 0; while (int.lt(j, 1)) { j := int.add(j, 1); }
+  var i : int := 0;
+  while (int.lt(i, 1)) invariant int.gt(r, 0) && j == 1 { i := int.add(i, 1); }
+};
+#end
+
+/-- `loopEntry` whose callee breaks the free postcondition `fe_1`, next to `fe`. -/
+private def twoEnsuresSuffix :=
+#strata
+program Core;
+procedure F(a : int, out r : int)
+spec { free ensures [fe]: int.ge(r, int.sub(a, 1)); free ensures [fe_1]: int.gt(r, 0); }
+{ r := a; };
+procedure P(x : int) {
+  var r : int := 0; call F(x, out r);
+  var j : int := 0; while (int.lt(j, 1)) { j := int.add(j, 1); }
+  var i : int := 0;
+  while (int.lt(i, 1)) invariant int.gt(r, 0) && j == 1 { i := int.add(i, 1); }
+};
+#end
+
+/--
+info: Core.VCGenMode.symbolic: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+-/
+#guard_msgs in
+#eval notPassing pointCheckUnevaluated
+
+/--
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (5833 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (4666 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
+-/
+#guard_msgs in
+#eval notPassing loopEntryCostly 70000
+
+/--
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+-/
+#guard_msgs in
+#eval notPassing costlyAfter 50000
+
+/--
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_4_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe_1', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_4_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe_1', which the counterexample breaks)
+-/
+#guard_msgs in
+#eval notPassing twoEnsuresSuffix
+
+/-! The work of the walk's feasibility check (`PathFeasibleBWIfAt`), on a trace (most recent
+event first) of a cheap false assumption `fe` behind a costly false one `big`, whose condition
+`0 + 1 + … + 1 < 0` has 3,000 additions: from 100,000 steps the check fails at `fe` and names it
+for the one step its condition takes, while evaluating `big` alone takes 9,004 steps. So the
+check names the most recent failing assumption and pays for no older one. The stop of a step
+that ends with an error after an assumption (`lastAssumeStop`) evaluates it within at most
+`lastAssumeStopCap` (1,000) steps and the work left, and consumes none of that work: `big` does
+not finish within the cap, so it names no assumption even from 100,000 steps of work, although its
+condition is false, while `fe` is named within one step. A replay whose stop hook reported `big` false (`replayAssumptionStop`)
+names `big` without evaluating it; after any other error it evaluates `big` under the cap. -/
+
+open _root_.Core _root_.Imperative _root_.Lambda in
+/-- The assumption labelled `l` with the condition `e`, at the empty store. -/
+private def assumeEv (l : String) (e : _root_.Core.Expression.Expr) :
+    _root_.Imperative.IEvent _root_.Core.Expression :=
+  .assume { factory := Core.Factory, store := fun _ => none, label := l, expr := e,
+            metadata := .empty }
+
+open _root_.Core _root_.Lambda in
+/-- `0 + 1 + … + 1`, with `n` additions. -/
+private def sumOnes : Nat → _root_.Core.Expression.Expr
+  | 0 => .intConst coreLoc 0
+  | n + 1 =>
+    LExpr.mkApp coreLoc (.op coreLoc ⟨"Int.Add", ()⟩ (some (.arrow .int (.arrow .int .int))))
+    [sumOnes n, .intConst coreLoc 1]
+
+open _root_.Core _root_.Lambda in
+/-- The costly false assumption `big`: `sumOnes 3000 < 0`. -/
+private def bigEv : _root_.Imperative.IEvent _root_.Core.Expression :=
+  assumeEv "big" (LExpr.mkApp coreLoc
+    (.op coreLoc ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool))))
+    [sumOnes 3000, .intConst coreLoc 0])
+
+open _root_.Imperative in
+/-- The cheap false assumption `fe`. -/
+private def feEv : _root_.Imperative.IEvent _root_.Core.Expression := assumeEv "fe" HasBool.ff
+
+/-- info: some (false, 99999, some ("fe", some false)) -/
+#guard_msgs in
+#eval Imperative.Calls.PathFeasibleBWIfAt true 100000 [feEv, bigEv] 100000
+
+#guard Core.lastAssumeStopCap = 1000
+
+#guard (Core.lastAssumeStop 100000 [bigEv] 100000).isNone
+
+/-- info: some (Imperative.CexLift.UnconfirmedReason.stopsAt "fe") -/
+#guard_msgs in
+#eval Core.lastAssumeStop 100000 [feEv, bigEv] 1
+
+/-- info: some (Imperative.CexLift.UnconfirmedReason.stopsAt "big") -/
+#guard_msgs in
+#eval Core.replayAssumptionStop 100000 (.assumptionFalseUnderReplay "big") [bigEv]
+
+#guard (Core.replayAssumptionStop 100000 .expressionWasNotBoolean [bigEv]).isNone
+
+/-- info: some (some ("big", some false), 90996) -/
+#guard_msgs in
+#eval Imperative.Calls.failingAssumeW 100000 [bigEv] 100000
 
 /-! ## A callee with a CFG body
 
@@ -699,8 +872,8 @@ Core.VCGenMode.wp: $__callElimAssert_gpre_3: ❓ unknown (counterexample not con
 #eval notPassing offCallPre
 
 /--
-info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed)
-Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed)
+info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'fr')
+Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'fr')
 -/
 #guard_msgs in
 #eval a1 unevaluated

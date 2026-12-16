@@ -594,6 +594,32 @@ spec {
 };
 #end
 
+/-- A callee that divides by zero (`a - a`) and whose free postcondition `fe` breaks only at
+    Lean's value `0`, before a costly assumption `big` and a failing assertion. A phase's replay
+    stops at `fe`, and the lift's own stage runs out of the work budget at `big`, at every
+    budget: the reason names the work budget and not `fe`. -/
+private def stopAfterZeroDivisionOutOfWork :=
+#strata
+program Core;
+rec function fib (k : int) : int
+decreases k
+{ if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
+procedure D(a : int, out r : int)
+spec {
+  free ensures [fe]: int.gt(r, 0);
+}
+{
+  r := int.div(100, int.sub(a, a));
+};
+procedure C(a : int, j : int) {
+  var r : int := 0;
+  assume [jj]: j == 40;
+  call D(a, out r);
+  assume [big]: int.ge(fib(j), 0);
+  assert [t]: r == 5;
+};
+#end
+
 /-- The verdicts of `pgm` under `--cel-mode gating`, precise irrelevant-axiom removal and each
     vcgen. -/
 private def preciseVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
@@ -620,6 +646,18 @@ private def gatingVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
       (options := { Core.VerifyOptions.quiet with vcgen := v, celMode := .gating })
     IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
+
+/-- The verdict of `t` in `pgm` under `--cel-mode gating`, each vcgen and each work budget of
+    `budgets`. -/
+private def budgetVerdicts (pgm : StrataDDM.SourcedProgram) (budgets : List Nat) :
+    IO Unit := do
+  for v in [Core.VCGenMode.symbolic, .wp, .symexec .always] do
+    for b in budgets do
+      let rs ← Core.verify pgm (options := { Core.VerifyOptions.quiet with
+        vcgen := v, celMode := .gating, liftWorkBudget := b })
+      for r in rs do
+        if r.obligation.label == "t" then
+          IO.println s!"{repr v} {b}: {r.formatOutcome}"
 
 /--
 info: Core.VCGenMode.symbolic: [set_e_calls_Bv32.SafeSDiv_0 ❌ fail, set_e_calls_Bv32.SafeSDiv_1 ❌ fail, set_f_calls_Bv32.SafeSMod_0 ❌ fail, set_f_calls_Bv32.SafeSMod_1 ❌ fail]
@@ -713,7 +751,7 @@ Core.VCGenMode.wp: [t ✅ pass]
 #eval gatingVerdicts divInBody
 
 /--
-info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed), t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
+info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'ga'), t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
 Core.VCGenMode.wp: [t1 ❓ unknown (counterexample not confirmed), t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
 -/
 #guard_msgs in
@@ -825,7 +863,7 @@ Core.VCGenMode.wp: [a ✅ pass, $__callElimAssert_r0_4 ❓ unknown (counterexamp
 #eval gatingVerdicts calleePreAfterZeroDivision
 
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'ga')]
 Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
@@ -851,6 +889,17 @@ Core.VCGenMode.wp: [f ❌ fail] probed: true
 -/
 #guard_msgs in
 #eval probedVerdicts divTNegAtZero
+
+/--
+info: Core.VCGenMode.symbolic 2000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (222 steps))
+Core.VCGenMode.symbolic 7000000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (777777 steps))
+Core.VCGenMode.wp 2000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (166 steps))
+Core.VCGenMode.wp 7000000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (583333 steps))
+Core.VCGenMode.symexec (Core.MergeMode.always) 2000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (222 steps))
+Core.VCGenMode.symexec (Core.MergeMode.always) 7000000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (777777 steps))
+-/
+#guard_msgs in
+#eval budgetVerdicts stopAfterZeroDivisionOutOfWork [2000, 7000000]
 
 end Strata.CounterexampleDivZeroTest
 

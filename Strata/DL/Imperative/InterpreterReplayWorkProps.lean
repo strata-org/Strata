@@ -23,7 +23,9 @@ with the same consumed oracle (`runReplayW_genuine`).
 Key theorems: `workBridge_runCallInterp`, `runReplayW_genuine`, and the agreement of the counted
 predicates with the uncounted ones (`Calls.assertFailureHaltW_agrees`,
 `Calls.enforceInterruptW_agrees`, `Calls.PathFeasibleBW_agrees`,
-`Calls.PathFeasibleBWIf_agrees`), and the run of a bind (`replayRunW_bind`).
+`Calls.PathFeasibleBWIf_agrees`), the assumption at which the counted feasibility check fails
+(`Calls.PathFeasibleBW_eq_failingAssumeW`, `Calls.PathFeasibleBWIfAt_agrees`), and the run of a
+bind (`replayRunW_bind`).
 Key definitions: `ReplayWCfg.HookAgrees`, `WorkBridge`. -/
 
 namespace Imperative
@@ -283,6 +285,14 @@ theorem runReplayWLeft_genuine {CmdT : Type} {driverW : ReplayWM P (IConfig P Cm
     runReplay driverM c.base haltOn oracle = (.genuine, used) :=
   runReplayW_genuine hb hc hh (by rw [← runReplayWLeft_fst, h])
 
+omit [HasBool P] [DecidableEq P.Expr] [InterpLangCounted P] in
+/-- The verdict, oracle and work left of `runReplayWLeftStop` are those of `runReplayWLeft`. -/
+theorem runReplayWLeftStop_fst {CmdT α : Type} (driver : ReplayWM P (IConfig P CmdT))
+    (c : ReplayWCfg P) (haltW : IEvent P → Nat → Option (Bool × Nat)) (work : Nat)
+    (oracle : List P.Expr) (stopOf : StopReason → List (IEvent P) → Option α) :
+    (runReplayWLeftStop driver c haltW work oracle stopOf).1 =
+      runReplayWLeft driver c haltW work oracle := rfl
+
 namespace Calls
 
 variable [DecidableEq P.Ident]
@@ -334,6 +344,39 @@ theorem PathFeasibleBWIf_agrees {cond : Bool} {fuel : Nat} {evs : List (IEvent P
   cases cond <;> simp only [PathFeasibleBWIf, Bool.false_and, Bool.true_and] at h ⊢
   · grind
   · exact PathFeasibleBW_agrees _ _ _ _ h
+
+omit [DecidableEq P.Expr] [DecidableEq P.Ident] in
+/-- `PathFeasibleBW` accepts exactly when `failingAssumeW` finds no failing assumption, from the
+    same steps and leaving the same steps: the assumption `failingAssumeW` names is the one at
+    which the counted feasibility check fails. -/
+theorem PathFeasibleBW_eq_failingAssumeW {fuel : Nat} :
+    ∀ (evs : List (IEvent P)) (w : Nat),
+      PathFeasibleBW fuel evs w = (failingAssumeW fuel evs w).map fun p => (p.1.isNone, p.2)
+  | [], _ => rfl
+  | .assume arg :: evs, w => by
+    simp only [PathFeasibleBW, failingAssumeW]
+    split
+    · rfl
+    · split
+      · exact PathFeasibleBW_eq_failingAssumeW evs _
+      · rfl
+  | .assert _ :: evs, w => PathFeasibleBW_eq_failingAssumeW evs w
+  | .cover _ :: evs, w => PathFeasibleBW_eq_failingAssumeW evs w
+
+omit [DecidableEq P.Expr] [DecidableEq P.Ident] in
+/-- `PathFeasibleBWIfAt` decides as `PathFeasibleBWIf` from the same steps and leaves the same
+    steps: naming the failing assumption costs the check nothing. -/
+theorem PathFeasibleBWIfAt_agrees {cond : Bool} {fuel : Nat} {evs : List (IEvent P)}
+    {w : Nat} {b : Bool} {w' : Nat} {s : Option (String × Option Bool)}
+    (h : PathFeasibleBWIfAt cond fuel evs w = some (b, w', s)) :
+    PathFeasibleBWIf cond fuel evs w = some (b, w') := by
+  cases cond <;> simp only [PathFeasibleBWIfAt, PathFeasibleBWIf, Bool.false_eq_true,
+    ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h ⊢
+  · exact ⟨h.1, h.2.1⟩
+  · rw [PathFeasibleBW_eq_failingAssumeW]
+    obtain ⟨p, hp, hq⟩ := Option.map_eq_some_iff.1 h
+    simp only [hp, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hq ⊢
+    exact ⟨hq.1, hq.2.1⟩
 
 set_option hygiene false in
 /-- `wb_step`: one step towards a `WorkBridge` goal between the `ReplayWM` and the `ReplayM`

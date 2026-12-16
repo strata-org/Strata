@@ -327,16 +327,17 @@ private theorem concatSlicePieces_wf
     (piece : CexA Expression Command → Nat → Option (SliceResult × Nat))
     (hpiece : ∀ d w r w', piece d w = some (r, w') → CexWF d →
       (∀ x ∈ r.slices, CexWF x) ∧ ∀ c f, r.claim = some (c, f) → CexWF c) :
-    ∀ (acc ds : List (CexA Expression Command)) (w : Nat), (∀ x ∈ acc, CexWF x) →
-      (∀ x ∈ ds, CexWF x) → ∀ x ∈ (concatSlicePieces piece acc ds w).1.chain, CexWF x
-  | acc, [], _, hacc, _ => by simpa [concatSlicePieces, CexLift.Outcome.chain] using hacc
-  | acc, d :: ds, w, hacc, hds => by
+    ∀ (acc : List (CexA Expression Command)) (stop : Option CexLift.UnconfirmedReason)
+      (ds : List (CexA Expression Command)) (w : Nat), (∀ x ∈ acc, CexWF x) →
+      (∀ x ∈ ds, CexWF x) → ∀ x ∈ (concatSlicePieces piece acc stop ds w).1.chain, CexWF x
+  | acc, _, [], _, hacc, _ => by simpa [concatSlicePieces, CexLift.Outcome.chain] using hacc
+  | acc, stop, d :: ds, w, hacc, hds => by
     simp only [concatSlicePieces]
     split
-    · exact concatSlicePieces_wf _ hpiece acc _ _ hacc fun x hx => hds x (by simp [hx])
+    · exact concatSlicePieces_wf _ hpiece acc _ _ _ hacc fun x hx => hds x (by simp [hx])
     split
     · grind [CexLift.Outcome.chain]
-    exact concatSlicePieces_wf _ hpiece _ _ _ (by grind) fun x hx => hds x (by simp [hx])
+    exact concatSlicePieces_wf _ hpiece _ _ _ _ (by grind) fun x hx => hds x (by simp [hx])
 
 /-- **Validity of the sliced lift**: for an incoming outcome whose chain elements are all
     well-formed (`CexWF`), `slicedChainOutcome` returns an outcome valid at `st`
@@ -377,7 +378,7 @@ theorem slicedChainOutcome_valid [LiftWorkBudget] (π : String → Option Proced
     ⟨.stmts st (topEnv inTop.cfg.getEnv), inTop.oracle⟩ o (by simp [isTopLevelAt]) henv
   split
   · exact hv _ (by grind [CexLift.Outcome.chain]) _
-  generalize hcp : concatSlicePieces _ hp.slices rest w = p
+  generalize hcp : concatSlicePieces _ hp.slices hp.stop rest w = p
   obtain ⟨up, w'⟩ := p
   have hup := concatSlicePieces_wf
       (fun d w => (mapCfg d.cfg).map fun c => slice { cfg := c, oracle := d.oracle } w)
@@ -385,7 +386,7 @@ theorem slicedChainOutcome_valid [LiftWorkBudget] (π : String → Option Proced
     obtain ⟨c, hc, he⟩ := Option.map_eq_some_iff.1 hd
     have := hslice { cfg := c, oracle := d.oracle } w (hmap _ _ hc hwd)
     rw [he] at this
-    exact this) hp.slices rest w hhead.1 fun x hx => hwf' x (by simp [hx])
+    exact this) hp.slices hp.stop rest w hhead.1 fun x hx => hwf' x (by simp [hx])
   rw [hcp] at hup
   exact hv _ hup _
 
@@ -436,9 +437,9 @@ theorem callElimBackLink_preserves [LiftWorkBudget] (π : String → Option Proc
     (T : List (Stmt Expression Command) → Option (List (Stmt Expression Command))) :
     BackLinkPreserves π target T (callElimBackLink π target
         origins) :=
-  plainOrSlicedLink_preserves π target _ _ _ (fun st o hwf =>
-    slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _) (callElimSlice_wf π _ _)
-      (fun c _ => uncallElimConfig_wf _ c) o hwf) T
+  plainOrSlicedLink_preserves π target _ _ _ (fun st o hwf => CexLift.valid_mapReason
+    (slicedChainOutcome_valid π _ st _ _ _ (fun _ => dropFreshEnv_wf _) (callElimSlice_wf π _ _)
+      (fun c _ => uncallElimConfig_wf _ c) o hwf) _) T
 
 /-- `loopElimBackLink` preserves validity across any forward map `T`
     (`BackLinkPreserves`: whenever `T` maps a unit `st` to `st'`, the link lifts every
