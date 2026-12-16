@@ -32,6 +32,10 @@ probed once, at most `maxProbes` per obligation, in the order of the obligation'
 definitions and its assumptions. Applications of functions with a body are unfolded, to the depth
 `probeUnfoldDepth`, so that an application reached only through a body is probed too.
 
+The table holds the model's value of a probed integer division or remainder by zero too
+(`probeTableOf`): the replay reads it there before Lean's (`extendModelDivZero`), and the fact
+recheck pins it in its query.
+
 Key definitions: `ProbeArg`, `Probe`, `ProbeCandidatesCache`, `probeCandidates`,
 `probeAssertions`, `probeTableOf`.
 -/

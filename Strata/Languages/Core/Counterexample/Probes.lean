@@ -13,12 +13,13 @@ import all Strata.DL.Lambda.Factory
 
 The replay of a counterexample evaluates the program under the lift's factory, and stops at an
 application the factory cannot evaluate: a function without a body or a concrete evaluator
-(an uninterpreted function or constant), or a partial function outside its domain (an integer
-division by zero, a bitvector shift by at least the width, a datatype selector applied to
-another constructor). The solver's model interprets every such application, and the verifier
-asks it for the value of each one the obligation holds (`Core.Counterexample.ProbeEncode`).
-The answers form a *probe table*: for a function, the type it is applied at and the values of
-its arguments, the value of the application.
+(an uninterpreted function or constant), or a partial function outside its domain (a bitvector
+shift by at least the width, a datatype selector applied to another constructor; a division by
+zero has a value, `extendDivZero`, and an integer one takes the table's value first,
+`extendModelDivZero`). The solver's model interprets every such application, and
+the verifier asks it for the value of each one the obligation holds
+(`Core.Counterexample.ProbeEncode`). The answers form a *probe table*: for a function, the type
+it is applied at and the values of its arguments, the value of the application.
 
 The factory a counterexample is replayed with (`extendProbes`) evaluates such an application
 by its table entry: each function the table names, when it is not a constructor, has no body
@@ -73,7 +74,10 @@ abbrev ProbeTable := List ProbeEntry
 
 /-- `f` with `table` as the fallback of its concrete evaluator, on as many arguments as `f`
     has inputs, when `probeExtends table f`: its own evaluator first, when it has one and that
-    gives a value, `probeEval` otherwise; `f` itself when not `probeExtends table f`. -/
+    gives a value, `probeEval` otherwise; `f` itself when not `probeExtends table f`. The replay
+    factory relies on this order at a zero divisor: there `extendDivZero`, beneath this layer,
+    answers every integer division and remainder, so the table is never read for them, and in
+    particular never breaks the tie `Int.ModT(a, 0) = a`. -/
 @[expose] def probeFunc (table : ProbeTable) (f : LFunc CoreLParams) : LFunc CoreLParams :=
   if probeExtends table f then
     { f with concreteEval := some fun md ty args =>

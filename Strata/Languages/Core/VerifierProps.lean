@@ -80,7 +80,7 @@ Key theorems:
   (`VCResult.anonFactory`);
 * `verify_counterexample_sound_pipeline_probes` — the same at the factory `verify` lifts with,
   extended with the values the gated check's model gives the probed applications
-  (`extendProbes`);
+  (`extendProbes`, and `extendModelDivZero` at an integer zero divisor);
 * `verify_counterexample_sound_pipeline_probes_dataLits` — the same at the factory `verify`
   lifts with, probes included, that one with its map and sequence operations extended to
   datatype values (`extendDataLits`);
@@ -2223,32 +2223,42 @@ theorem verify_counterexample_sound_pipeline_lift
 
 /-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
     with, probes included.**  `verify_counterexample_sound_pipeline` at the factory
-    `result.anonFactory (extendProbes result.probeTable (extendDivZero F))`, the one `verify`
-    lifts a result with a gated model with: its lift factory `F` extended at a zero divisor, then
-    with the values the gated check's model gives the probed applications (`extendProbes`), then
-    with the anonymous values the valuation gives. For a well-formed factory `F` none of whose
-    constructors produces a Boolean, when no anonymous value of a value of `valuation` has sort
-    `bool`, that factory is well-formed with no Boolean constructor (`extendDivZero_wf`,
-    `extendProbes_wf`, `VCResult.anonFactory_wf` and their `constrsNotBool` counterparts), and the
-    other premises of `LiftPremises` are taken as they are, at that factory.
+    `result.anonFactory (extendModelDivZero result.probeTable
+    (extendProbes result.probeTable (extendDivZero F)))`, the one `verify` lifts a result with a
+    gated model with: its lift factory `F` extended at a zero divisor, then with the values the
+    gated check's model gives the probed applications (`extendProbes`), then with those values
+    read first at an integer zero divisor (`extendModelDivZero`), then with the anonymous values
+    the valuation gives. For a well-formed factory `F` none of whose constructors produces a
+    Boolean, when no anonymous value of a value of `valuation` has sort `bool`, that factory is
+    well-formed with no Boolean constructor (`extendDivZero_wf`, `extendProbes_wf`,
+    `extendModelDivZero_wf`, `VCResult.anonFactory_wf` and their `constrsNotBool` counterparts),
+    and the other premises of `LiftPremises` are taken as they are, at that factory. `ints` is
+    `true` for the lift, and `false` for the lift the fact recheck confirms, which gives an
+    integer division by zero no value where the table gives none.
 
     The validity concluded is relative to the interpretations of that factory: those of `F` that
     give the probed applications the table's values (`Interp.ofExtendProbes`,
-    `Interp.extendProbes`). That such an interpretation exists, satisfying the axioms of `F` and
-    of the program, is not proved. It rests on the solver's `sat` answer to the probed query being
-    sound, together with the whole-obligation check of `liftConfirmsOf`: the probed query declares
-    every probed function with the axioms the query keeps for it, and the table is read only from
-    the model of a `sat` answer; an axiom pruned from the query and not re-added is satisfied by
-    the table only because, with a fact pruned, a failure is confirmed only when the model
-    satisfies the whole extracted obligation (`liftConfirmsOf`). A route that confirms a probed
-    result without that check has to establish the table's values itself.
+    `Interp.extendProbes`), and, at an integer zero divisor, the value the table gives the operators
+    tied to that one (`modelIntDivZeroValue`). `extendModelDivZero` acts only on two integer
+    literals with a zero divisor (`modelDivZeroEval_eq_some`), and for every table the values the
+    replay gives there are those of `replayOpInterp`, an operator interpretation that satisfies
+    `DivShiftAsSMTLIB` and `RealsAsReal` and is the standard model's elsewhere
+    (`replayDivZeroValue_eq_replayOpInterp`, `replayOpInterp_smtlib`, `replayOpInterp_agrees`).
+    That an interpretation of the lift factory exists, satisfying the axioms of `F` and of the
+    program, is not proved. It rests on the solver's `sat` answer to the
+    probed query being sound, together with the whole-obligation check of `liftConfirmsOf`: the
+    probed query declares every probed function with the axioms the query keeps for it, and the
+    table is read only from the model of a `sat` answer; an axiom pruned from the query and not
+    re-added is satisfied by the table only because, with a fact pruned, a failure is confirmed only
+    when the model satisfies the whole extracted obligation (`liftConfirmsOf`). A route that
+    confirms a probed result without that check has to establish the table's values itself.
 
     `p` is the program type checking returns, as for `coreLinkedPhases_levelsOKT`. -/
 theorem verify_counterexample_sound_pipeline_probes
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
-    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (F : @Lambda.Factory CoreLParams) (ints : Bool) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
@@ -2261,9 +2271,11 @@ theorem verify_counterexample_sound_pipeline_probes
       DefinitionsRemoved result.liftObligation result.obligation)
     (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool)
     (hmb : ModelBinds link result.liftObligation
-      (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) valuation)
+      (result.anonFactory (extendModelDivZero result.probeTable
+        (extendProbes result.probeTable (extendDivZero F ints)))) valuation)
     (hsc : ∀ env oracle,
-      valuationToEnv (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))
+      valuationToEnv (result.anonFactory (extendModelDivZero result.probeTable
+          (extendProbes result.probeTable (extendDivZero F ints))))
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
@@ -2271,7 +2283,8 @@ theorem verify_counterexample_sound_pipeline_probes
       pk.bodyOf link.procName = link.entryStatements ∧
       (pk.ContractFree →
         ∀ o, (result.liftCounterexample
-            (result.anonFactory (extendProbes result.probeTable (extendDivZero F))) π
+            (result.anonFactory (extendModelDivZero result.probeTable
+              (extendProbes result.probeTable (extendDivZero F ints)))) π
             (links w) pk).reconstruction = .reconstructed o →
           ValidOutcomeOf (genuineFeasibleT π)
             (runtimeState result.target (some link.procName) (links w)).1
@@ -2281,15 +2294,17 @@ theorem verify_counterexample_sound_pipeline_probes
   have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
   verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
     link
-    ⟨hrun, result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF)),
+    ⟨hrun, result.anonFactory_wf
+        (extendModelDivZero_wf (extendProbes_wf (extendDivZero_wf hWF))),
       result.anonFactory_constrsNotBool
-        (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon, hpend,
+        (extendModelDivZero_constrsNotBool
+          (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB))) hpend' hanon, hpend,
       hext, hmb, hsc⟩
 
 /-- **End-to-end soundness on the production pipeline at the factory the verifier lifts
     with, probes included, with datatype values in literals.**
-    `verify_counterexample_sound_pipeline` at the factory
-    `extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))`, the
+    `verify_counterexample_sound_pipeline` at the factory `extendDataLits (result.anonFactory
+    (extendModelDivZero result.probeTable (extendProbes result.probeTable (extendDivZero F))))`, the
     one `verify` lifts a result with a gated model with: the factory of
     `verify_counterexample_sound_pipeline_probes` with its map and sequence operations extended to
     compute on literals holding datatype values. The premises are those of
@@ -2297,13 +2312,13 @@ theorem verify_counterexample_sound_pipeline_probes
     Boolean constructor (`extendDataLits_wf`, `extendDataLits_constrsNotBool`), and the validity
     concluded is relative to the interpretations of that factory, as for
     `verify_counterexample_sound_pipeline_probes`. When nothing was probed
-    (`result.probeTable = []`), `extendProbes` returns its factory unchanged, so the statement
-    covers that lift factory too. -/
+    (`result.probeTable = []`), `extendProbes` and `extendModelDivZero` return their factory
+    unchanged, so the statement covers that lift factory too. -/
 theorem verify_counterexample_sound_pipeline_probes_dataLits
     (p : Program) (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (pk : Program) (links : LiftWorkBudget → List RuntimeBackLink) (w : LiftWorkBudget)
     (huniq : p.ProcLemmaNamesUnique)
-    (F : @Lambda.Factory CoreLParams) (hWF : Lambda.FactoryWF F)
+    (F : @Lambda.Factory CoreLParams) (ints : Bool) (hWF : Lambda.FactoryWF F)
     (hCB : Lambda.FactoryG.ConstrsNotBool F) (π : String → Option Procedure)
     (result : VCResult) (valuation : RStore Expression)
     (link : ObligationExtraction.ExtractBackLink)
@@ -2316,11 +2331,13 @@ theorem verify_counterexample_sound_pipeline_probes_dataLits
       DefinitionsRemoved result.liftObligation result.obligation)
     (hanon : ∀ n e, valuation n = some e → ∀ x ∈ anonElems e, x.2 ≠ .bool)
     (hmb : ModelBinds link result.liftObligation
-      (extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F))))
+      (extendDataLits (result.anonFactory (extendModelDivZero result.probeTable
+        (extendProbes result.probeTable (extendDivZero F ints)))))
       valuation)
     (hsc : ∀ env oracle,
       valuationToEnv
-          (extendDataLits (result.anonFactory (extendProbes result.probeTable (extendDivZero F))))
+          (extendDataLits (result.anonFactory (extendModelDivZero result.probeTable
+            (extendProbes result.probeTable (extendDivZero F ints)))))
           (PassiveUnit.forObligation link result.liftObligation)
           result.liftObligation link valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements) :
@@ -2328,7 +2345,8 @@ theorem verify_counterexample_sound_pipeline_probes_dataLits
       pk.bodyOf link.procName = link.entryStatements ∧
       (pk.ContractFree →
         ∀ o, (result.liftCounterexample (extendDataLits
-            (result.anonFactory (extendProbes result.probeTable (extendDivZero F)))) π (links w)
+            (result.anonFactory (extendModelDivZero result.probeTable
+              (extendProbes result.probeTable (extendDivZero F ints))))) π (links w)
             pk).reconstruction = .reconstructed o →
           ValidOutcomeOf (genuineFeasibleT π)
             (runtimeState result.target (some link.procName) (links w)).1
@@ -2338,9 +2356,11 @@ theorem verify_counterexample_sound_pipeline_probes_dataLits
   have hpend' := hpend.elim fun v h => h.elim fun l h => ⟨v, link, l, h⟩
   verify_counterexample_sound_pipeline p options moreFns pk links w huniq _ π result valuation
     link
-    ⟨hrun, extendDataLits_wf (result.anonFactory_wf (extendProbes_wf (extendDivZero_wf hWF))),
+    ⟨hrun, extendDataLits_wf (result.anonFactory_wf
+        (extendModelDivZero_wf (extendProbes_wf (extendDivZero_wf hWF)))),
       extendDataLits_constrsNotBool (result.anonFactory_constrsNotBool
-        (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB)) hpend' hanon),
+        (extendModelDivZero_constrsNotBool
+          (extendProbes_constrsNotBool (extendDivZero_constrsNotBool hCB))) hpend' hanon),
       hpend, hext, hmb, hsc⟩
 
 /-! ## Obligation extraction with back-links -/

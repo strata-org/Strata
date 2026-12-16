@@ -2298,7 +2298,8 @@ structure VCResult where
   externalRejects : Bool := false
   /-- The values the gated check's model gives the applications probed for this result
       (`Core.Counterexample.ProbeEncode`), which the VC check and the lift evaluate those
-      applications to (`extendProbes`); empty when nothing was probed. -/
+      applications to (`extendProbes`, and `extendModelDivZero` first for an integer division
+      by zero); empty when nothing was probed. -/
   probeTable : ProbeTable := []
   /-- Under `gating`, the check of this obligation once more, on its query with the
       applications the replay may not evaluate probed (`Core.Counterexample.ProbeEncode`): the
@@ -6387,7 +6388,8 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     let satLifted := satResult.liftModel? constructorNames
     let valLifted := validityResult.liftModel? constructorNames
     -- The values each check's model gives the probed applications, which the VC check of that
-    -- check and the reconstruction read through the factory (`extendProbes`). Only a model of a
+    -- check and the reconstruction read through the factory (`extendProbes`, and
+    -- `extendModelDivZero` first for an integer division by zero). Only a model of a
     -- `sat` answer gives values: the candidate model of an `unknown` answer need not satisfy the
     -- axioms that constrain the probed functions.
     let tableOf (r : SMT.Result) (lifted : Option FlaggedLExprModel) : ProbeTable :=
@@ -6414,8 +6416,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
         { vc with adjusted := r, logEntry := vc.logEntry.map ({ · with result := r }) }
       | _ =>
         letI := share ()
-        runVCCheckForResult (extendProbes (if isValidityCheck then valTable else satTable)
-          factory.get) vcCheckDefaultFuel obligation checkName isValidityCheck r lifted
+        let table := if isValidityCheck then valTable else satTable
+        runVCCheckForResult (extendModelDivZero table (extendProbes table factory.get))
+          vcCheckDefaultFuel obligation checkName isValidityCheck r lifted
     let satVC := vcCheck "vc.sat" (isValidityCheck := false) satResult satLifted
     let valVC := vcCheck "vc.val" (isValidityCheck := true) validityResult valLifted
     let vcLog : Array SolverPhaseLog :=
@@ -6454,7 +6457,8 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
            then none else
             letI := share ()
             selectReconstructionInputs obligation.property satResult validityResult
-              constructorNames (extendProbes gatedTable factory.get) obligation
+              constructorNames
+              (extendModelDivZero gatedTable (extendProbes gatedTable factory.get)) obligation
               extractionLink?.get satLifted valLifted satVC.checked valVC.checked)
       probeTable := gatedTable
       liftStageWorkLeft := VCResult.ownStageStart
@@ -7433,29 +7437,37 @@ structure CELInputs where
   /-- The names of the constructors of the obligation program's datatypes. -/
   constructorNames : Thunk (Std.HashSet String)
   /-- The VC check's factory: the program's functions unfolded (`inlineBodiedFunctions`), with
-      a bitvector division by zero evaluated as the lift evaluates it (`extendDivZero`). -/
+      a division by zero evaluated as the lift evaluates it where the probe table gives no value
+      (`extendDivZero`). -/
   factory : Thunk (@Lambda.Factory CoreLParams)
+  /-- The factory the lift the fact recheck confirms replays with: `factory` without Lean's value
+      at an integer zero divisor (`extendDivZero (ints := false)`), so that every value the
+      replay reads at one is the model's, which the recheck's query pins. -/
+  recheckFactory : Thunk (@Lambda.Factory CoreLParams)
   /-- The program's obligations, each with its extraction back-link when it has one. -/
   linked : Thunk (Array (ProofObligation Expression × Option ObligationExtraction.ExtractBackLink))
 
 /-- The `CELInputs` of the obligation program `oblProgram` under the pipeline's `factory`: the
     default back end's (`verifySingleEnv`). -/
 def CELInputs.of (options : VerifyOptions) (oblProgram : Program)
-    (factory : @Lambda.Factory CoreLParams) : CELInputs where
-  constructorNames := Thunk.mk fun _ =>
-    match Core.buildEnv options oblProgram factory (registerCustomFunctions := true) with
-    | .ok (E, _) =>
-      (E.datatypes.allDatatypes.foldl SMT.Context.addDatatype SMT.Context.default
-        ).getConstructorNames
-    | .error _ => {}
-  factory := Thunk.mk fun _ =>
-    extendDivZero <| match Core.buildEnv options (Core.Program.inlineBodiedFunctions oblProgram)
+    (factory : @Lambda.Factory CoreLParams) : CELInputs :=
+  -- The program's functions unfolded. Building fails only where building `oblProgram` itself
+  -- fails: `inlineBodiedFunctions` only adds the `inline` attribute, which `buildEnv` does not
+  -- read.
+  let unfolded : Thunk (@Lambda.Factory CoreLParams) := Thunk.mk fun _ =>
+    match Core.buildEnv options (Core.Program.inlineBodiedFunctions oblProgram)
         factory (registerCustomFunctions := true) with
     | .ok (E, _) => E.factory
-    -- This fails only where building `oblProgram` itself fails: `inlineBodiedFunctions` only
-    -- adds the `inline` attribute, which `buildEnv` does not read.
     | .error _ => factory
-  linked := Thunk.mk fun _ => (extractVerifiedObligations oblProgram).toOption.getD #[]
+  { constructorNames := Thunk.mk fun _ =>
+      match Core.buildEnv options oblProgram factory (registerCustomFunctions := true) with
+      | .ok (E, _) =>
+        (E.datatypes.allDatatypes.foldl SMT.Context.addDatatype SMT.Context.default
+          ).getConstructorNames
+      | .error _ => {}
+    factory := Thunk.mk fun _ => extendDivZero (unfolded.get)
+    recheckFactory := Thunk.mk fun _ => extendDivZero (unfolded.get) (ints := false)
+    linked := Thunk.mk fun _ => (extractVerifiedObligations oblProgram).toOption.getD #[] }
 
 /-- The obligations `extractObligations` reads from a program, each without the generated
     definitions it does not use (see `pruneUnusedDefinitions`). A program handed to this back
@@ -8079,6 +8091,30 @@ def VCResult.liftConfirmsFail (r : VCResult) : Bool :=
   (match r.outcome with
     | .ok o => (gatedProperty r.obligation.property o).isSat
     | .error _ => false)
+
+/-- The procedures of `decls` the procedure named `root` reaches by calls, `root` included,
+    each once, looked up in `byName` (the procedures of `decls` by name); `none` when `decls`
+    declares no procedure named `root`. -/
+def reachedProcs (byName : Std.HashMap String (List Decl)) (root : String) :
+    Option (List Decl) :=
+  let named (n : String) := byName.getD n []
+  if (named root).isEmpty then none else
+  let calls (d : Decl) : List String := match d with
+    | .proc q _ => q.callSites.map (·.procName)
+    | _ => []
+  -- Each name dequeued is the root or a call site of a procedure visited once, so this fuel
+  -- always suffices.
+  let callSites := byName.fold (init := 0) fun acc _ ds =>
+    ds.foldl (init := acc) fun acc d => acc + (calls d).length
+  let rec go (fuel : Nat) (todo : List String) (seen : Std.HashSet String) (out : List Decl) :
+      List Decl :=
+    match fuel, todo with
+    | 0, _ | _, [] => out
+    | f + 1, n :: rest =>
+      if seen.contains n then go f rest seen out else
+      let ds := named n
+      go f (ds.flatMap calls ++ rest) (seen.insert n) (ds ++ out)
+  some (go (callSites + 1) [root] {} [])
 
 /-- The reason a lift reports when a replay runs out of its work budget (`liftWorkBudget`). -/
 def replayOutOfWork [LiftWorkBudget] : String :=
@@ -9772,25 +9808,96 @@ def verifyPipeline (program : Program)
   -- The factory a result is lifted with, and its fact recheck reads the replay's values in.
   let liftFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
     if r.hasGatedModel then
-      extendDataLits (r.anonFactory (extendProbes r.probeTable cel.factory.get))
+      extendDataLits (r.anonFactory
+        (extendModelDivZero r.probeTable (extendProbes r.probeTable cel.factory.get)))
+    else factory
+  -- The factory the lift the fact recheck confirms replays with: `liftFactoryOf`'s without
+  -- Lean's value at an integer zero divisor, so that every value its replay reads at one is the
+  -- model's, a probed application's, which the recheck's query pins.
+  let recheckFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
+    if r.hasGatedModel then
+      extendDataLits (r.anonFactory
+        (extendModelDivZero r.probeTable (extendProbes r.probeTable cel.recheckFactory.get)))
     else factory
   -- The same factory without the probe table's values: how Core interprets the program's
   -- functions, the fact recheck pinning the probed values in its query instead.
   let unprobedFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
-    if r.hasGatedModel then extendDataLits (r.anonFactory cel.factory.get) else factory
+    if r.hasGatedModel then extendDataLits (r.anonFactory cel.recheckFactory.get) else factory
   -- The steps the VC check of a model of `r`'s obligation starts from.
   let vcShare (r : VCResult) := (options.vcCheckWork r.obligation.label).steps
   -- A lift that replays at `k` linked phases (`VCResult.liftStageCount`) runs each stage with
   -- `liftShare budget k`: the links with that share, and its own runs continue from that share
   -- less the steps the VC check of the model spent from its own start.
-  let lift (r : VCResult) : VCResult :=
+  let liftAt (factoryOf : VCResult → @Lambda.Factory CoreLParams) (r : VCResult) : VCResult :=
     let k := r.liftStageCount replays (carriers 0)
     { r with
         liftStageWorkLeft := if !r.hasGatedModel then r.liftStageWorkLeft
           else (liftShare budget k).steps - (vcShare r - r.liftStageWorkLeft)
         liftStageShare := if r.hasGatedModel then some (liftShare budget k).steps else none }
-      |>.liftWithCarriers (liftFactoryOf r) π (carriers k) oblProgram sourceFacts lemmas
+      |>.liftWithCarriers (factoryOf r) π (carriers k) oblProgram sourceFacts lemmas
         hasContracts
+  -- Whether the replay of a result may divide an integer by zero (`mayDivideIntByZero`): any
+  -- expression of its procedure or of one it reaches by calls, in the source program or the
+  -- obligation program. The source counts because the replay runs back through the phases to it,
+  -- and a phase such as call elimination drops a body the replay still runs. A procedure found in
+  -- neither counts the whole program, axioms aside, which the replay does not read. A program
+  -- that cannot divide by zero anywhere answers without a walk of the procedures reached.
+  let procExprs (d : Decl) : List Expression.Expr :=
+    Statements.allExprs d.statements ++ match d with
+      | .ax .. | .distinct .. | .lemma .. => []
+      | _ => d.ownExprs
+  let decls := program.decls ++ oblProgram.decls
+  let programMayDivide : Thunk Bool := Thunk.mk fun _ =>
+    mayDivideIntByZero cel.factory.get (decls.flatMap procExprs)
+  let procsByName : Thunk (Std.HashMap String (List Decl)) := Thunk.mk fun _ =>
+    decls.foldr (init := {}) fun d m => match d with
+      | .proc q _ => m.alter q.header.name.name fun ds => some (d :: ds.getD [])
+      | _ => m
+  -- The procedures holding a check of each label (`Decl.checkLabels`). The link's procedure need
+  -- not hold the check: under `--vcgen symbolic` it is the merged obligation procedure, named
+  -- after the program's first procedure. So the walk starts from the link's procedure and from
+  -- every procedure holding the obligation's label, and a label a transform made or no procedure
+  -- holds counts the whole program.
+  let labelHolders : Thunk (Std.HashMap String (List String)) := Thunk.mk fun _ =>
+    decls.foldl (init := {}) fun m d => match d with
+      | .proc q _ => d.checkLabels.foldl (init := m) fun m l =>
+          m.alter l fun ns => some (q.header.name.name :: ns.getD [])
+      | _ => m
+  let replayMayDivideByZero (r : VCResult) : Bool :=
+    programMayDivide.get && match r.reconstruction with
+    | .pending (some (_, _, link, _)) =>
+      -- A label a transform made (`$__`, such as call elimination's checks of a callee's
+      -- precondition) need not belong to the procedure whose body the replay runs.
+      if r.obligation.label.startsWith "$__" then true else
+      match labelHolders.get[r.obligation.label]? with
+      | none | some [] => true
+      | some holders => (link.procName :: holders).any fun n =>
+        match reachedProcs procsByName.get n with
+        | some ds => mayDivideIntByZero cel.factory.get (ds.flatMap procExprs)
+        | none => true
+    | _ => true
+  let lift (r : VCResult) : VCResult :=
+    let factsCount := match r.reconstruction with
+      | .pending (some (_, _, _, lob)) => liftFactsCount oblProgram lob sourceFacts
+      | _ => false
+    if !r.hasGatedModel then liftAt liftFactoryOf r else
+    -- A result whose obligation assumes a fact (`liftFactsCount`) is lifted without Lean's value
+    -- at an integer zero divisor (`recheckFactoryOf`), so that a fact recheck it needs confirms a
+    -- lift that reads only the model's values.
+    if factsCount then liftAt recheckFactoryOf r else
+    -- A replay with the fallback that stops at an assumption may stop only because a value it
+    -- read is Lean's at a zero divisor, which the model need not share. Where the replay may
+    -- divide an integer by zero (`replayMayDivideByZero`), the result is lifted again without
+    -- the fallback: the reason that the counterexample breaks the assumption is kept only when
+    -- that lift stops at the same assumption, and dropped otherwise, leaving no reason.
+    let lifted := liftAt liftFactoryOf r
+    match lifted.liftUnconfirmed with
+    | some (.stopsAt l) =>
+      if !replayMayDivideByZero r then lifted else
+      let withoutFallback := liftAt recheckFactoryOf r
+      if withoutFallback.liftUnconfirmed == some (.stopsAt l) then lifted
+      else { lifted with liftDemotion := r.liftDemotion }
+    | _ => lifted
   -- A back end passed in need not select reconstruction inputs (the tree walk selects none for
   -- a goal it checks in a shared session); they are selected here for each of its results that
   -- carries a model and has none (`VCResult.withReconstructionInputs`), as the default back end
@@ -9883,7 +9990,7 @@ def verifyPipeline (program : Program)
                 ((r : VCResult), lifted) => do
           if confirmed.isSome || undecided ≥ factRecheckMaxUndecided then
             return (confirmed, undecided, ran)
-          match ← r.factRecheck (liftFactoryOf r) (unprobedFactoryOf r) encF smtCtx options
+          match ← r.factRecheck (recheckFactoryOf r) (unprobedFactoryOf r) encF smtCtx options
               counter tempDir mkDischarge pctx with
           | .confirmed => return (some ((r.confirmByRecheck lifted).applyGatingPhases
               gatingExternalPhases phases), undecided, ran + 1)

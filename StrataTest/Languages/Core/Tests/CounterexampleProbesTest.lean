@@ -15,8 +15,11 @@ replay's factory may not evaluate (`Core.Counterexample.ProbeEncode`): an uninte
 function or constant, also one reached through the body of another function, an integer
 division or remainder, a bitvector shift, a datatype selector.
 The replay evaluates those applications to the model's values (`Core.extendProbes`), so a
-failure whose path needs one of them is confirmed. Under `off` and `advisory` nothing is probed,
-and no model lists a probe constant. -/
+failure whose path needs one of them is confirmed. An integer division or remainder by zero
+has a value without probes too: the model's where the probe table gives one
+(`Core.extendModelDivZero`), the standard model's (Lean's, `Core.extendDivZero`) elsewhere, so a
+failure that holds at Lean's value is confirmed without probes. Under `off` and `advisory`
+nothing is probed, and no model lists a probe constant. -/
 
 meta section
 
@@ -59,7 +62,9 @@ procedure U(x: int, out a: int)
 };
 #end
 
-/-- An assertion after an integer division by zero. -/
+/-- An assertion after an integer division by zero. Without a probe table the replay gives
+    `int.div(x, 0)` Lean's value, `0`, so the first check's model is confirmed and nothing is
+    probed. -/
 private def intDiv :=
 #strata
 program Core;
@@ -131,8 +136,8 @@ Core.VCGenMode.wp: [aZero ❌ fail] probed: true
 #eval verdicts throughBody
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❌ fail] probed: true
-Core.VCGenMode.wp: [aOne ❌ fail] probed: true
+info: Core.VCGenMode.symbolic: [aOne ❌ fail] probed: false
+Core.VCGenMode.wp: [aOne ❌ fail] probed: false
 -/
 #guard_msgs in
 #eval verdicts intDiv

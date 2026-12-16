@@ -32,7 +32,15 @@ sends the map and set operations marked as SMT-LIB's array operations to `select
   `Core.factoryInterp_divShiftAsSMTLIB` is its instance for `Core.factoryInterp`, so requiring
   it of a model adds no assumption
 - `Core.bvDivZeroValue_eq_divShift`: the values the counterexample replay gives a bit-vector
-  division or remainder by zero are the ones `DivShiftAsSMTLIB` fixes
+  division or remainder by zero are the ones `DivShiftAsSMTLIB` fixes, and
+  `Core.intDivZeroValue_eq_standardModel` that those it gives an integer division or remainder
+  by zero where the solver model gives none are the standard model's
+- `Core.replayDivZeroValue_eq_replayOpInterp`: for every probe table, the values the replay
+  gives an integer division or remainder by zero are those of `Core.replayOpInterp`, the
+  standard model's operator interpretation changed only there; `Core.replayOpInterp_smtlib`
+  shows it satisfies `DivShiftAsSMTLIB` and `RealsAsReal`, and `Core.replayOpInterp_agrees`
+  that it is the standard model's elsewhere. That it extends to a `Core.Model` (consistency
+  with the factory's evaluators and axioms) is not proved
 - `Core.ArrayOpsAsSMTLIB`: an operator interpretation gives the functions marked as SMT-LIB's
   array operations (`FuncAttr.smtArrayOp`) their meaning as `select` and `store`;
   `Core.FactoryInterpModel.arrayOpsAsSMTLIB_model` proves it of the concrete interpretation
@@ -728,6 +736,266 @@ noncomputable def standardModel : Model where
 
 /-- Core has a model: the reference semantics is satisfiable. -/
 theorem model_nonempty : Nonempty Model := ⟨standardModel⟩
+
+open FactoryInterpModel in
+/-- **Where the solver model gives none, the counterexample replay gives an integer zero
+    divisor the standard model's values.** At a zero divisor, `intDivZeroValue`, the value the
+    replay of a counterexample uses at a dividend the solver model gives no value
+    (`extendDivZero`; the model's value, where it gives one, comes first,
+    `extendModelDivZero`), is the standard model's value of each integer division and remainder
+    operator: `Int.Div`, `Int.SafeDiv`, `Int.Mod`, `Int.SafeMod`, `Int.DivT`, `Int.SafeDivT`,
+    `Int.ModT` and `Int.SafeModT` applied to `x` and `0` in `standardModel`.
+    `DivShiftAsSMTLIB` leaves `Int.Div` and `Int.Mod` free at a zero divisor, so at those
+    dividends a model the replay confirms agrees with the standard model on these operators, not
+    with every `Core.Model`. -/
+theorem intDivZeroValue_eq_standardModel (x : Int) :
+    intDivZeroValue .Div x = some (intBinOp standardModel.interp.opInterp "Int.Div" x 0) ∧
+    intDivZeroValue .SafeDiv x =
+      some (intBinOp standardModel.interp.opInterp "Int.SafeDiv" x 0) ∧
+    intDivZeroValue .Mod x = some (intBinOp standardModel.interp.opInterp "Int.Mod" x 0) ∧
+    intDivZeroValue .SafeMod x =
+      some (intBinOp standardModel.interp.opInterp "Int.SafeMod" x 0) ∧
+    intDivZeroValue .DivT x = some (intBinOp standardModel.interp.opInterp "Int.DivT" x 0) ∧
+    intDivZeroValue .SafeDivT x =
+      some (intBinOp standardModel.interp.opInterp "Int.SafeDivT" x 0) ∧
+    intDivZeroValue .ModT x = some (intBinOp standardModel.interp.opInterp "Int.ModT" x 0) ∧
+    intDivZeroValue .SafeModT x =
+      some (intBinOp standardModel.interp.opInterp "Int.SafeModT" x 0) := by
+  have at0 {f g : Int → Int → Int} (h : f = g) : f x 0 = g x 0 := by rw [h]
+  have hDiv := at0 opInterp_intDiv
+  have hSafeDiv := at0 opInterp_intSafeDiv
+  have hMod := at0 opInterp_intMod
+  have hSafeMod := at0 opInterp_intSafeMod
+  have hDivT := at0 (opInterp_divT_all "Int.DivT" (by simp))
+  have hSafeDivT := at0 (opInterp_divT_all "Int.SafeDivT" (by simp))
+  have hModT := at0 (opInterp_modT_all "Int.ModT" (by simp))
+  have hSafeModT := at0 (opInterp_modT_all "Int.SafeModT" (by simp))
+  exact ⟨by rw [intDivZeroValue, ← hDiv]; rfl, by rw [intDivZeroValue, ← hSafeDiv]; rfl,
+    by rw [intDivZeroValue, ← hMod]; rfl, by rw [intDivZeroValue, ← hSafeMod]; rfl,
+    by rw [intDivZeroValue, ← hDivT]; rfl, by rw [intDivZeroValue, ← hSafeDivT]; rfl,
+    by rw [intDivZeroValue, ← hModT]; rfl, by rw [intDivZeroValue, ← hSafeModT]; rfl⟩
+
+/-! ### The replay's integer values at a zero divisor in a model of the SMT-LIB meaning -/
+
+/-- The value the counterexample replay with the probe table `table` gives Euclidean integer
+    division by zero at the dividend `x`: the solver model's (`modelIntDiv0`) where the table
+    gives one, the standard model's, `x / 0`, elsewhere. -/
+@[expose] def replayIntDiv0 (table : ProbeTable) (x : Int) : Int :=
+  (modelIntDiv0 table x).getD (x / 0)
+
+/-- The value the counterexample replay with the probe table `table` gives Euclidean integer
+    remainder by zero at the dividend `x`: the solver model's (`modelIntMod0`) where the table
+    gives one, the standard model's, `x % 0`, elsewhere. -/
+@[expose] def replayIntMod0 (table : ProbeTable) (x : Int) : Int :=
+  (modelIntMod0 table x).getD (x % 0)
+
+/-- The integer division or remainder operator `name` with the zero-divisor values of the
+    replay with `table`: at a zero divisor, `replayIntDiv0 table x` for `Int.Div` and
+    `Int.SafeDiv`, `replayIntMod0 table x` for `Int.Mod` and `Int.SafeMod`,
+    `replayIntDiv0 table |x|` for `Int.DivT` and `Int.SafeDivT`, and `x` for `Int.ModT` and
+    `Int.SafeModT`; the standard model's value at a non-zero divisor. -/
+@[expose] noncomputable def replayIntOp (table : ProbeTable) (name : String) (x y : Int) : Int :=
+  if y = 0 then
+    if name ∈ ["Int.Div", "Int.SafeDiv"] then replayIntDiv0 table x
+    else if name ∈ ["Int.Mod", "Int.SafeMod"] then replayIntMod0 table x
+    else if name ∈ ["Int.DivT", "Int.SafeDivT"] then replayIntDiv0 table x.natAbs
+    else x
+  else intBinOp standardModel.interp.opInterp name x y
+
+/-- The standard model's operator interpretation with the integer division and remainder
+    operators (`intDivNames`, at the sort `int → int → int`) given the zero-divisor values of the
+    replay with `table` (`replayIntOp`). -/
+@[expose] noncomputable def replayOpInterp (table : ProbeTable) :
+    OpInterp standardModel.interp.tcInterp := fun name s =>
+  if h : s = intBinSort ∧ name ∈ intDivNames then
+    cast (congrArg (SortDenote standardModel.interp.tcInterp) h.1.symm)
+      (replayIntOp table name : Int → Int → Int)
+  else standardModel.interp.opInterp name s
+
+/-- `replayOpInterp table` interprets an integer division or remainder operator as
+    `replayIntOp table`. -/
+private theorem replayOpInterp_int (table : ProbeTable) {name : String} (hn : name ∈ intDivNames) :
+    intBinOp (replayOpInterp table) name = replayIntOp table name := by
+  unfold intBinOp replayOpInterp
+  split
+  · exact cast_eq _ _
+  · rename_i hc; exact absurd ⟨rfl, hn⟩ hc
+
+/-- `replayOpInterp table` is the standard model's interpretation at every other name and
+    sort. -/
+private theorem replayOpInterp_other (table : ProbeTable) {name : String} {s : LSort}
+    (h : ¬ (s = intBinSort ∧ name ∈ intDivNames)) :
+    replayOpInterp table name s = standardModel.interp.opInterp name s := by
+  unfold replayOpInterp
+  split
+  · rename_i hc; exact absurd hc h
+  · rfl
+
+open FactoryInterpModel in
+/-- **`replayOpInterp table` gives every operator its SMT-LIB meaning** (`DivShiftAsSMTLIB`),
+    and the real operations theirs (`RealsAsReal`), for every probe table: it changes the
+    standard model only at the integer division and remainder operators at a zero divisor, where
+    the predicate leaves `Int.Div` and `Int.Mod` free functions of the dividend and ties the
+    others to them, and the replay's values keep those ties (`Int.SafeDiv` is `Int.Div`,
+    `Int.SafeMod` is `Int.Mod`, `Int.DivT(a, 0)` is `Int.Div(|a|, 0)`, `Int.ModT(a, 0)` is
+    `a`). -/
+theorem replayOpInterp_smtlib (table : ProbeTable) :
+    DivShiftAsSMTLIB (replayOpInterp table) ∧ RealsAsReal (replayOpInterp table) := by
+  have std := standardModel.divShiftAsSMTLIB
+  have stdR := standardModel.realsAsReal
+  have hDiv : intBinOp standardModel.interp.opInterp "Int.Div" = fun x y => x / y :=
+    opInterp_intDiv
+  have hSafeDiv : intBinOp standardModel.interp.opInterp "Int.SafeDiv" = fun x y => x / y :=
+    opInterp_intSafeDiv
+  have hMod : intBinOp standardModel.interp.opInterp "Int.Mod" = fun x y => x % y :=
+    opInterp_intMod
+  have hSafeMod : intBinOp standardModel.interp.opInterp "Int.SafeMod" = fun x y => x % y :=
+    opInterp_intSafeMod
+  have hDivT : ∀ o ∈ ["Int.DivT", "Int.SafeDivT"],
+      intBinOp standardModel.interp.opInterp o = fun (x y : Int) => x.tdiv y :=
+    opInterp_divT_all
+  have hModT : ∀ o ∈ ["Int.ModT", "Int.SafeModT"],
+      intBinOp standardModel.interp.opInterp o = fun (x y : Int) => x.tmod y :=
+    opInterp_modT_all
+  have hne : ∀ {s : LSort} {name : String}, s ≠ intBinSort →
+      ¬ (s = intBinSort ∧ name ∈ intDivNames) := fun h h' => h h'.1
+  have hDivR : ∀ a b : Int, intBinOp (replayOpInterp table) "Int.Div" a b =
+      if b = 0 then replayIntDiv0 table a else a / b := by
+    intro a b
+    rw [replayOpInterp_int table (by simp [intDivNames])]
+    simp only [replayIntOp, hDiv]; split <;> simp
+  -- The fields of `DivShiftAsSMTLIB`: `udiv`, `urem`, `sdiv`, `srem`, `shl`, `lshr`, `ashr`,
+  -- `concat`, `divT`, `modT`, `safeDiv`, `safeMod`; then `RealsAsReal`.
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.udiv n hn
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.urem n hn
+  · intro n hn o ho; rw [replayOpInterp_other table (hne (by simp))]; exact std.sdiv n hn o ho
+  · intro n hn o ho; rw [replayOpInterp_other table (hne (by simp))]; exact std.srem n hn o ho
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.shl n hn
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.lshr n hn
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.ashr n hn
+  · intro n hn; rw [replayOpInterp_other table (hne (by simp))]; exact std.concat n hn
+  · intro o ho a b
+    have hon : o ∈ intDivNames := by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
+      rcases ho with rfl | rfl <;> simp [intDivNames]
+    rw [replayOpInterp_int table hon, hDivR]
+    have hdm : o ∉ ["Int.Div", "Int.SafeDiv"] ∧ o ∉ ["Int.Mod", "Int.SafeMod"] := by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
+      rcases ho with rfl | rfl <;> simp
+    by_cases hb : b = 0
+    · subst hb
+      simp [replayIntOp, hdm.1, hdm.2, ho]
+    · have hb' : ((b.natAbs : Nat) : Int) ≠ 0 := by omega
+      simp only [replayIntOp, hb, ↓reduceIte, hb', congrFun (congrFun (hDivT o ho) a) b]
+      exact tdiv_eq_formula a b
+  · intro o ho a b
+    have hon : o ∈ intDivNames := by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
+      rcases ho with rfl | rfl <;> simp [intDivNames]
+    rw [replayOpInterp_int table hon, replayOpInterp_int table (by simp [intDivNames])]
+    have hdm : o ∉ ["Int.Div", "Int.SafeDiv"] ∧ o ∉ ["Int.Mod", "Int.SafeMod"] ∧
+        o ∉ ["Int.DivT", "Int.SafeDivT"] := by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
+      rcases ho with rfl | rfl <;> simp
+    by_cases hb : b = 0
+    · subst hb
+      simp [replayIntOp, hdm.1, hdm.2.1, hdm.2.2]
+    · simp only [replayIntOp, hb, ↓reduceIte, congrFun (congrFun (hModT o ho) a) b,
+        congrFun (congrFun (hDivT "Int.DivT" (by simp)) a) b]
+      exact Int.tmod_def a b
+  · rw [replayOpInterp_int table (by simp [intDivNames]),
+      replayOpInterp_int table (by simp [intDivNames])]
+    funext x y
+    by_cases hy : y = 0
+    · simp [replayIntOp, hy]
+    · simp only [replayIntOp, hy, ↓reduceIte, hDiv, hSafeDiv]
+  · rw [replayOpInterp_int table (by simp [intDivNames]),
+      replayOpInterp_int table (by simp [intDivNames])]
+    funext x y
+    by_cases hy : y = 0
+    · simp [replayIntOp, hy]
+    · simp only [replayIntOp, hy, ↓reduceIte, hMod, hSafeMod]
+  · -- The fields of `RealsAsReal`: `add`, `sub`, `mul`, `div`, `neg`, `lt`, `le`, `gt`, `ge`.
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      (try intro x y hy) <;>
+      rw [replayOpInterp_other table (hne (by simp))]
+    · exact stdR.add
+    · exact stdR.sub
+    · exact stdR.mul
+    · exact stdR.div x y hy
+    · exact stdR.neg
+    · exact stdR.lt
+    · exact stdR.le
+    · exact stdR.gt
+    · exact stdR.ge
+
+/-- **`replayOpInterp table` agrees with the standard model away from a zero divisor**: at a
+    non-zero divisor every operator of sort `int → int → int` has the standard model's value,
+    and every other name or sort its interpretation. -/
+theorem replayOpInterp_agrees (table : ProbeTable) :
+    (∀ name (x y : Int), y ≠ 0 →
+      intBinOp (replayOpInterp table) name x y = intBinOp standardModel.interp.opInterp name x y)
+    ∧ ∀ name s, ¬ (s = intBinSort ∧ name ∈ intDivNames) →
+      replayOpInterp table name s = standardModel.interp.opInterp name s := by
+  refine ⟨fun name x y hy => ?_, fun _ _ h => replayOpInterp_other table h⟩
+  by_cases hn : name ∈ intDivNames
+  · rw [replayOpInterp_int table hn]; simp [replayIntOp, hy]
+  · rw [intBinOp, replayOpInterp_other table (fun h => hn h.2)]
+
+/-- **The replay's integer values at a zero divisor are those of `replayOpInterp table`.** For
+    every probe table, the value the counterexample replay gives each integer division and
+    remainder operator at the dividend `x` and a zero divisor (the solver model's,
+    `modelIntDivZeroValue table`, where the table gives one, the standard model's,
+    `intDivZeroValue`, elsewhere, the order of `extendModelDivZero table` over
+    `extendDivZero`) is that operator's value at `x` and `0` in `replayOpInterp table`, an
+    interpretation that `DivShiftAsSMTLIB` and `RealsAsReal` admit
+    (`replayOpInterp_smtlib`) and that agrees with the standard model elsewhere
+    (`replayOpInterp_agrees`). -/
+theorem replayDivZeroValue_eq_replayOpInterp (table : ProbeTable) (x : Int) :
+    let R := replayOpInterp table
+    let v := fun op => (modelIntDivZeroValue table op x).orElse fun _ => intDivZeroValue op x
+    v .Div = some (intBinOp R "Int.Div" x 0) ∧ v .SafeDiv = some (intBinOp R "Int.SafeDiv" x 0) ∧
+    v .Mod = some (intBinOp R "Int.Mod" x 0) ∧ v .SafeMod = some (intBinOp R "Int.SafeMod" x 0) ∧
+    v .DivT = some (intBinOp R "Int.DivT" x 0) ∧
+    v .SafeDivT = some (intBinOp R "Int.SafeDivT" x 0) ∧
+    v .ModT = some (intBinOp R "Int.ModT" x 0) ∧
+    v .SafeModT = some (intBinOp R "Int.SafeModT" x 0) := by
+  intro R v
+  have hR : ∀ name ∈ intDivNames, intBinOp R name x 0 = replayIntOp table name x 0 :=
+    fun name hn => by rw [replayOpInterp_int table hn]
+  have hD : ∀ n ∈ ["Int.Div", "Int.SafeDiv"], intBinOp R n x 0 = replayIntDiv0 table x := by
+    intro n hn
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
+    rcases hn with rfl | rfl <;> rw [hR _ (by simp [intDivNames])] <;> simp [replayIntOp]
+  have hM : ∀ n ∈ ["Int.Mod", "Int.SafeMod"], intBinOp R n x 0 = replayIntMod0 table x := by
+    intro n hn
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
+    rcases hn with rfl | rfl <;> rw [hR _ (by simp [intDivNames])] <;> simp [replayIntOp]
+  have hT : ∀ n ∈ ["Int.DivT", "Int.SafeDivT"],
+      intBinOp R n x 0 = replayIntDiv0 table x.natAbs := by
+    intro n hn
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
+    rcases hn with rfl | rfl <;> rw [hR _ (by simp [intDivNames])] <;> simp [replayIntOp]
+  have hU : ∀ n ∈ ["Int.ModT", "Int.SafeModT"], intBinOp R n x 0 = x := by
+    intro n hn
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
+    rcases hn with rfl | rfl <;> rw [hR _ (by simp [intDivNames])] <;> simp [replayIntOp]
+  have vD : v .Div = some (replayIntDiv0 table x) ∧ v .SafeDiv = some (replayIntDiv0 table x) := by
+    simp only [v, modelIntDivZeroValue, intDivZeroValue, replayIntDiv0]
+    cases modelIntDiv0 table x <;> simp
+  have vM : v .Mod = some (replayIntMod0 table x) ∧ v .SafeMod = some (replayIntMod0 table x) := by
+    simp only [v, modelIntDivZeroValue, intDivZeroValue, replayIntMod0]
+    cases modelIntMod0 table x <;> simp
+  have vT : v .DivT = some (replayIntDiv0 table x.natAbs) ∧
+      v .SafeDivT = some (replayIntDiv0 table x.natAbs) := by
+    simp only [v, modelIntDivZeroValue, intDivZeroValue, replayIntDiv0]
+    cases modelIntDiv0 table (x.natAbs : Int) <;> simp
+  have vU : v .ModT = some x ∧ v .SafeModT = some x := by
+    simp [v, modelIntDivZeroValue, intDivZeroValue]
+  rw [hD _ (by simp), hD _ (by simp), hM _ (by simp), hM _ (by simp), hT _ (by simp),
+    hT _ (by simp), hU _ (by simp), hU _ (by simp)]
+  exact ⟨vD.1, vD.2, vM.1, vM.2, vT.1, vT.2, vU.1, vU.2⟩
 
 end -- public section
 

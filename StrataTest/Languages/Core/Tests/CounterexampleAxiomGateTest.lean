@@ -597,13 +597,13 @@ pinned z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ten ❓ unknown 
           r.obligation.label ∈ ["same", "ten", "dz", "dzo"]) |>.map fun r =>
           s!"{r.obligation.label} {r.formatOutcome}"}"
 
-/-- A failure the replay reaches only through a value the probes give (`int.div(10, 0)`): `T`
-    has one element, so `k1 == k2`, `dz` makes `int.div(10, 0)` nonzero, the loop runs to 10 and
-    `ten` holds. With `onlyk` pruned the model sets `int.div(10, 0) = 0` and `k1 != k2`, the
-    probed replay takes the `then` branch and fails. The fact recheck pins the probed value
-    (`cel_fact_recheck_probe_<i>`), so `onlyk` makes its query `unsat` and `ten` stays
-    `❓ unknown`; without that pin the solver would answer `sat` through the loop's weak
-    invariant with `int.div(10, 0) != 0`. -/
+/-- A failure the replay reaches only through its value of `int.div(10, 0)`: `T` has one
+    element, so `k1 == k2`, `dz` makes `int.div(10, 0)` nonzero, the loop runs to 10 and `ten`
+    holds. With `onlyk` pruned the model sets `int.div(10, 0) = 0` and `k1 != k2`; the replay,
+    which reads the model's value of the probed `int.div(10, 0)` (`Core.extendModelDivZero`),
+    takes the `then` branch and fails. The fact recheck pins that value with the probe table's
+    others, so `onlyk` makes its query `unsat` and `ten` stays `❓ unknown`; without the pin the
+    solver would answer `sat` through the loop's weak invariant with `int.div(10, 0) != 0`. -/
 private def probePinned :=
 #strata
 program Core;

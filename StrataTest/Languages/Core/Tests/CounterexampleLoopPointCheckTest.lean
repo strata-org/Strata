@@ -25,7 +25,8 @@ so each is confirmed only by the evaluation of the guard it stands for:
 * `measureEntry`: likewise the entry check of a measure's precondition: `❓ unknown`; its end
   check fails with `g == 0`: `❌ fail`. The measure's lower-bound and decrease checks read
   `int.safeDiv(10, g)` at `g == 0`, whose value the probed second check gives
-  (`Core.Counterexample.ProbeEncode`): `❌ fail`;
+  (`Core.Counterexample.ProbeEncode`) and the replay reads (`Core.extendModelDivZero`):
+  `❌ fail`;
 * `nestedEntry`: an inner loop entered on each iteration of an outer one, with `g == 1` on the
   first and `g == 0` on the second: its entry check fails at its first arrival in the second
   outer iteration: `❌ fail`; its end check holds: `✅ pass`;
