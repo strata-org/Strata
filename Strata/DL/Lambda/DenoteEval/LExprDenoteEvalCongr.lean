@@ -16,6 +16,8 @@ import all Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
 import all Strata.DL.Lambda.LExpr
+import all Strata.DL.Lambda.Factory
+import Strata.DL.Lambda.FactoryProps
 
 /-! # Congruence of evaluation
 
@@ -35,6 +37,13 @@ Contracting a redex `(λ aty. b) v` whose argument evaluates to a value of the s
 the value (`LExpr.denoteEval_subst_beta`), from the typing of the substitution
 (`LExpr.typeCheck_substK`), its commutation with the annotation of free variables
 (`LExpr.annotateFvars_substK`) and the denotation of a redex (`LExpr.denote_app_abs`).
+
+Ground annotations survive rewriting: replacing the root's metadata, substituting terms with
+ground annotations for free variables (`LExpr.AnnGround.substFvarsFromEnv`,
+`LExpr.AnnGround.substFvarsLifting`), shifting bound variables, changing metadata
+(`LExpr.AnnGround.of_eraseMetadata`); the arguments of a call have them
+(`LExpr.AnnGround.callOfLFunc_args`), and so has a term whose annotations have no free type
+variables (`LExpr.AnnGround.of_exprAnnotTys`).
 
 Key theorems: `LExpr.HasTypeA.isGround`, `LExpr.denoteEval_substFvarsBy_congr`,
 `LExpr.denoteEval_app_congr`, `LExpr.denoteEval_eq_congr`, `LExpr.denoteEval_ite_congr`,
@@ -101,6 +110,180 @@ private theorem LExpr.AnnGround.annotateFvars {e : LExpr T.mono}
   | app _ _ _ ihf iha => exact ⟨ihf h.1, iha h.2⟩
   | ite _ _ _ _ ihc iht ihe => exact ⟨ihc h.1, iht h.2.1, ihe h.2.2⟩
   | eq _ _ _ iha ihb => exact ⟨iha h.1, ihb h.2⟩
+
+/-! ## Ground annotations under rewriting -/
+
+/-- Replacing the root's metadata keeps ground annotations. -/
+theorem LExpr.AnnGround.replaceMetadata1 {m : T.Metadata} {e : LExpr T.mono}
+    (h : e.AnnGround) : (LExpr.replaceMetadata1 m e).AnnGround := by
+  cases e <;> exact h
+
+/-- Substituting terms with ground annotations from `env` for free variables keeps ground
+    annotations. -/
+theorem LExpr.AnnGround.substFvarsFromEnv {env : Env T}
+    (henv : ∀ x u, env x = some u → u.AnnGround) :
+    ∀ {e : LExpr T.mono}, e.AnnGround → (LExpr.substFvarsFromEnv env e).AnnGround
+  | .const .., h | .bvar .., h | .op .., h => h
+  | .fvar m x _, h => by
+    simp only [LExpr.substFvarsFromEnv]
+    split
+    · rename_i u hu; exact LExpr.AnnGround.replaceMetadata1 (henv x u hu)
+    · exact h
+  | .abs .., h => ⟨h.1, LExpr.AnnGround.substFvarsFromEnv henv h.2⟩
+  | .quant .., h =>
+    ⟨h.1, LExpr.AnnGround.substFvarsFromEnv henv h.2.1,
+      LExpr.AnnGround.substFvarsFromEnv henv h.2.2⟩
+  | .app .., h | .eq .., h =>
+    ⟨LExpr.AnnGround.substFvarsFromEnv henv h.1, LExpr.AnnGround.substFvarsFromEnv henv h.2⟩
+  | .ite .., h => ⟨LExpr.AnnGround.substFvarsFromEnv henv h.1,
+      LExpr.AnnGround.substFvarsFromEnv henv h.2.1, LExpr.AnnGround.substFvarsFromEnv henv h.2.2⟩
+
+/-- Terms equal up to metadata have ground annotations alike. -/
+theorem LExpr.AnnGround.of_eraseMetadata :
+    ∀ {a b : LExpr T.mono}, a.eraseMetadata = b.eraseMetadata → a.AnnGround → b.AnnGround := by
+  intro a
+  induction a with
+  | const | bvar | fvar =>
+    intro b h _
+    cases b <;> simp_all [LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.AnnGround]
+  | op m n ty =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.op.injEq] at h
+    obtain ⟨-, -, rfl⟩ := h
+    exact ha
+  | abs m n ty e ih =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.abs.injEq] at h
+    obtain ⟨-, rfl, rfl, h⟩ := h
+    exact ⟨ha.1, ih h ha.2⟩
+  | quant m k n ty tr e ih1 ih2 =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.quant.injEq] at h
+    obtain ⟨-, rfl, rfl, rfl, h1, h2⟩ := h
+    exact ⟨ha.1, ih1 h1 ha.2.1, ih2 h2 ha.2.2⟩
+  | app m f x ih1 ih2 =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.app.injEq] at h
+    obtain ⟨-, h1, h2⟩ := h
+    exact ⟨ih1 h1 ha.1, ih2 h2 ha.2⟩
+  | ite m c t e ih1 ih2 ih3 =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.ite.injEq] at h
+    obtain ⟨-, h1, h2, h3⟩ := h
+    exact ⟨ih1 h1 ha.1, ih2 h2 ha.2.1, ih3 h3 ha.2.2⟩
+  | eq m x y ih1 ih2 =>
+    intro b h ha
+    cases b <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq,
+      LExpr.eq.injEq] at h
+    obtain ⟨-, h1, h2⟩ := h
+    exact ⟨ih1 h1 ha.1, ih2 h2 ha.2⟩
+
+/-- Shifting bound variables keeps ground annotations. -/
+theorem LExpr.AnnGround.liftBVars {n : Nat} :
+    ∀ {e : LExpr T.mono} {c : Nat}, e.AnnGround → (LExpr.liftBVars n e c).AnnGround
+  | .const .., _, h | .op .., _, h | .fvar .., _, h => h
+  | .bvar m i, c, _ => by
+    simp only [LExpr.liftBVars]
+    split <;> trivial
+  | .abs .., _, h => ⟨h.1, LExpr.AnnGround.liftBVars h.2⟩
+  | .quant .., _, h => ⟨h.1, LExpr.AnnGround.liftBVars h.2.1, LExpr.AnnGround.liftBVars h.2.2⟩
+  | .app .., _, h | .eq .., _, h => ⟨LExpr.AnnGround.liftBVars h.1, LExpr.AnnGround.liftBVars h.2⟩
+  | .ite .., _, h => ⟨LExpr.AnnGround.liftBVars h.1, LExpr.AnnGround.liftBVars h.2.1,
+      LExpr.AnnGround.liftBVars h.2.2⟩
+
+/-- `substFvarsLifting.go` keeps ground annotations when the substituted terms have them. -/
+private theorem LExpr.AnnGround.substFvarsLifting_go [BEq T.IDMeta] [DecidableEq T.IDMeta]
+    {sm : Map T.Identifier (LExpr T.mono)} (hsm : ∀ x t, sm.find? x = some t → t.AnnGround) :
+    ∀ {e : LExpr T.mono} {d : Nat}, e.AnnGround → (LExpr.substFvarsLifting.go sm e d).AnnGround
+  | .const .., _, h | .op .., _, h | .bvar .., _, h => h
+  | .fvar m x ty, d, h => by
+    simp only [LExpr.substFvarsLifting.go]
+    split
+    · rename_i t ht
+      exact LExpr.AnnGround.replaceMetadata1 (LExpr.AnnGround.liftBVars (hsm x t ht))
+    · exact h
+  | .abs .., _, h => ⟨h.1, LExpr.AnnGround.substFvarsLifting_go hsm h.2⟩
+  | .quant .., _, h =>
+    ⟨h.1, LExpr.AnnGround.substFvarsLifting_go hsm h.2.1,
+      LExpr.AnnGround.substFvarsLifting_go hsm h.2.2⟩
+  | .app .., _, h | .eq .., _, h =>
+    ⟨LExpr.AnnGround.substFvarsLifting_go hsm h.1, LExpr.AnnGround.substFvarsLifting_go hsm h.2⟩
+  | .ite .., _, h => ⟨LExpr.AnnGround.substFvarsLifting_go hsm h.1,
+      LExpr.AnnGround.substFvarsLifting_go hsm h.2.1,
+      LExpr.AnnGround.substFvarsLifting_go hsm h.2.2⟩
+
+/-- Substituting terms with ground annotations for free variables (`substFvarsLifting`) keeps
+    ground annotations. -/
+theorem LExpr.AnnGround.substFvarsLifting [BEq T.IDMeta] [DecidableEq T.IDMeta]
+    {sm : Map T.Identifier (LExpr T.mono)}
+    (hsm : ∀ x t, sm.find? x = some t → t.AnnGround) {e : LExpr T.mono} (h : e.AnnGround) :
+    (LExpr.substFvarsLifting e sm).AnnGround := by
+  unfold LExpr.substFvarsLifting
+  split
+  · exact h
+  · exact LExpr.AnnGround.substFvarsLifting_go hsm h
+
+/-- Every argument `getLFuncCall.go` collects has ground annotations, when the term and the
+    accumulator have them. -/
+private theorem LExpr.AnnGround.getLFuncCall_go {e : LExpr T.mono} {acc : List (LExpr T.mono)}
+    (h : e.AnnGround) (hacc : ∀ a ∈ acc, a.AnnGround) :
+    ∀ a ∈ (getLFuncCall.go e acc).2, a.AnnGround := by
+  fun_induction getLFuncCall.go e acc with
+  | case1 acc m m' e' arg1 arg2 ih =>
+    refine ih h.1.1 fun a ha => ?_
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with (rfl | rfl) | ha
+    · exact h.1.2
+    · exact h.2
+    · exact hacc a ha
+  | case2 acc m m' fn fnty arg1 =>
+    intro a ha
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | ha
+    · exact h.2
+    · exact hacc a ha
+  | case3 e acc => exact hacc
+
+/-- The arguments of a call (`Factory.callOfLFunc`) with ground annotations have ground
+    annotations. -/
+theorem LExpr.AnnGround.callOfLFunc_args {F : Factory T} {e callee : LExpr T.mono}
+    {args : List (LExpr T.mono)} {fn : LFunc T} (h : e.AnnGround)
+    (hcall : F.callOfLFunc e = some (callee, args, fn)) : ∀ a ∈ args, a.AnnGround := by
+  have hgl := callOfLFunc_getLFuncCall hcall
+  have hargs : args = (getLFuncCall.go e []).2 := by
+    simp only [getLFuncCall] at hgl; rw [hgl]
+  rw [hargs]
+  exact LExpr.AnnGround.getLFuncCall_go h (by simp)
+
+/-- An expression whose annotations (`exprAnnotTys`) have no free type variables has ground
+    annotations. -/
+theorem LExpr.AnnGround.of_exprAnnotTys : ∀ {e : LExpr T.mono},
+    (∀ τ ∈ exprAnnotTys e, LMonoTy.freeVars τ = []) → e.AnnGround
+  | .const _ _, _ | .bvar _ _, _ | .fvar _ _ _, _ => trivial
+  | .op _ _ ty, h => fun τ hτ => LMonoTy.IsGround.of_freeVars_eq_nil
+    (h τ (by simp [exprAnnotTys, hτ]))
+  | .abs _ _ ty e, h =>
+    ⟨fun τ hτ => LMonoTy.IsGround.of_freeVars_eq_nil (h τ (by simp [exprAnnotTys, hτ])),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ])⟩
+  | .quant _ _ _ ty tr e, h =>
+    ⟨fun τ hτ => LMonoTy.IsGround.of_freeVars_eq_nil (h τ (by simp [exprAnnotTys, hτ])),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ])⟩
+  | .app _ f a, h =>
+    ⟨LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ])⟩
+  | .ite _ c t f, h =>
+    ⟨LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ])⟩
+  | .eq _ a b, h =>
+    ⟨LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ]),
+      LExpr.AnnGround.of_exprAnnotTys fun τ hτ => h τ (by simp [exprAnnotTys, hτ])⟩
 
 variable [DecidableEq T.IDMeta]
 

@@ -494,6 +494,12 @@ import Strata.Languages.Core.PathExplorerObligations
 import Strata.Languages.Core.PathExplorerCollect
 import Strata.Languages.Core.PathExplorerFresh
 import Strata.Languages.Core.PathExplorerMerging
+import Strata.Languages.Core.PathExplorer.RefSimStructured
+import Strata.Languages.Core.PathExplorer.RefSimCmd
+import Strata.Languages.Core.PathExplorer.RefSimStart
+import Strata.Languages.Core.PathExplorer.RefSim
+import Strata.Languages.Core.PathExplorer.RefSemTyping
+import Strata.Languages.Core.PathExplorer.RefSemWellTyped
 import Strata.Languages.Core.SymExecProps
 import Strata.Languages.Core.SymExecReplay
 import Strata.Languages.Core.SymExecReplayProps

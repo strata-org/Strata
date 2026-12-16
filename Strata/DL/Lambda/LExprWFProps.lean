@@ -41,7 +41,8 @@ closed (`substFvars_eq_substFvarsLifting_of_lcAt`).
 `substFvars` depends only on `Map.find?` (`substFvars_congr_find`).
 
 ### `liftBVars` / `substK` and `eraseMetadata`
-`liftBVars`, `substK`, and `varOpen` each preserve `eraseMetadata` equality.
+`liftBVars`, `substK`, and `varOpen` each preserve `eraseMetadata` equality. Replacing metadata
+twice is replacing it once (`replaceMetadata_replaceMetadata`).
 
 ### `getVars` and `freeVars`
 `getVars` is the identifier projection of `freeVars` (`getVars_eq_freeVars_idents`),
@@ -104,6 +105,12 @@ overwrites. The substitution functions keep each occurrence's root metadata via
 theorem eraseMetadata_replaceMetadata1 {T : LExprParamsT} (m : T.base.Metadata) (e : LExpr T) :
     (replaceMetadata1 m e).eraseMetadata = e.eraseMetadata := by
   cases e <;> simp [replaceMetadata1, eraseMetadata, replaceMetadata]
+
+/-- Replacing an expression's metadata twice is replacing it once by the composite. -/
+public theorem replaceMetadata_replaceMetadata {T : LExprParamsT} {N₁ N₂ : Type}
+    (e : LExpr T) (g : T.base.Metadata → N₁) (f : N₁ → N₂) :
+    (e.replaceMetadata g).replaceMetadata f = e.replaceMetadata (f ∘ g) := by
+  induction e <;> simp_all [LExpr.replaceMetadata]
 
 /-- `replaceMetadata1` changes only the root metadata, not the operator occurrences. -/
 private theorem getOps_replaceMetadata1 {T : LExprParamsT} (m : T.base.Metadata) (e : LExpr T) :

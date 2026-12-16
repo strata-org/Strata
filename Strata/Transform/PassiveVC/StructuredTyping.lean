@@ -44,9 +44,6 @@ namespace Core.PassiveVC
 open Imperative
 public section
 
-/-- A type is ground: a monomorphic scheme of a ground type. -/
-abbrev GroundTy (ty : Expression.Ty) : Prop := ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround
-
 /-- The declaration `init y : T := x` reading an unannotated variable, with the read annotated
     `T`; every other command unchanged. -/
 @[expose] def annBare : Command → Command

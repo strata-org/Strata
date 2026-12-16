@@ -20,6 +20,7 @@ import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
 import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.LangDefProps
+import Strata.Util.ListUtilsProps
 
 /-! # Every variable of a Cortex run holds a value of its declared type
 
@@ -666,20 +667,6 @@ private theorem initStates_nodup {σ σ' : Store} {xs : List Core.Expression.Ide
     rw [hs] at hq1
     cases hq1
 
-/-- Two pairs of a list whose first components are distinct, with the same first component, are
-equal. -/
-private theorem eq_of_nodup_fst {α β : Type _} {l : List (α × β)} (hl : (l.map Prod.fst).Nodup)
-    {a b : α × β} (ha : a ∈ l) (hb : b ∈ l) (he : a.1 = b.1) : a = b := by
-  induction l with
-  | nil => cases ha
-  | cons c l ih =>
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hl
-    rcases List.mem_cons.mp ha with ha1 | ha1 <;> rcases List.mem_cons.mp hb with hb1 | hb1
-    · rw [ha1, hb1]
-    · subst ha1; exact absurd ⟨b, hb1, he.symm⟩ hl.1
-    · subst hb1; exact absurd ⟨a, ha1, he⟩ hl.1
-    · exact ih hl.2 ha1 hb1
-
 /-- The frame of the body `b` of a procedure `p` of a typed program agrees with the declared
 types of `b` (`declAnn`). -/
 theorem procFrame_typed {prog : Program} (hty : ProgTyped prog.ctx = true) {p : Procedure}
@@ -708,7 +695,7 @@ theorem callFrame_inputs_typed {prog : Program} {n : ProcName} {p : Procedure}
   have hxi : xt.1 ∈ p.inputs.map Prod.fst := List.mem_map.mpr ⟨xt, hxt, rfl⟩
   rcases hval _ v hv with ⟨hg, -⟩ | ⟨xt', hxt', he⟩ | ⟨xt', hxt', he⟩
   · exact absurd hg (hin _ hxi)
-  · obtain rfl := eq_of_nodup_fst hnd (List.of_mem_zip hxt').1 hxt he
+  · obtain rfl := List.eq_of_mem_of_nodup_fst hnd (List.of_mem_zip hxt').1 hxt he
     obtain ⟨e', he', hev'⟩ := evalExpressions_align hev xt' v hxt'
     rw [List.zip_map_left, List.mem_map] at he'
     obtain ⟨⟨e, xt''⟩, hez, hee⟩ := he'

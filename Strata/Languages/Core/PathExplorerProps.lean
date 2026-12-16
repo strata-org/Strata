@@ -46,6 +46,9 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `Polarity`: a model for the denotational semantics that the per-body coverage theorems accept
   (`polarity_locInsensitive`, `polarity_negSound`, `polarity_not_false`) and that agrees with
   the denotation on terms that denote Booleans (`polarity_iff_denTrue`, `pcHolds_polarity_iff`).
+* `DenTrue`: a condition denotes `true`; a condition and its negation never both do
+  (`denTrue_negate`), conditions equal up to source locations do alike
+  (`denTrue_locInsensitive`), and a literal `false` never does (`denTrue_not_false`).
 * `pcHolds_append`: a path condition with entries in front holds iff the old one and the
   entries do.
 * `mergeEnvs_shape`: a merge succeeds only on branches whose path conditions end in the guard
@@ -63,6 +66,8 @@ dominating the join declares, keeping the store's base and every other variable'
 How a step can end a path: `infeasibleStatus_infeasible` (only as infeasible, at a literal
 `false`), and `infeasibleStatus_sound` (then no model satisfies its path condition). And the
 explorer's options at their defaults: `overPathLimit_none` (no path limit is reached).
+`contractWrapped_eq`: a procedure's body wrapped in its contract is the explorer's
+precondition assumes (`procPres`), the body and the postcondition checks (`procPosts`).
 -/
 
 namespace Core.SymExec
@@ -1316,6 +1321,39 @@ def DenTrue (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) (e : Ex
     Prop :=
   e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
 
+/-- A condition and its negation (`negate`) do not both denote `true`. -/
+theorem denTrue_negate {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := by
+  intro hg
+  obtain ⟨b, vt, ve, hc, ht, he, _, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).mp h
+  rw [hg] at hc
+  obtain rfl := (SemValue.ofBool_injective (Option.some.inj hc)).symm
+  have : vt = SemValue.ofBool M.model.tcInterp false := by
+    rw [show Core.false = (LExpr.const valueLoc (.boolConst false) : Expression.Expr) from rfl,
+      LExpr.denoteEval_boolConst (T := CoreLParams)] at ht
+    exact (Option.some.inj ht).symm
+  subst this
+  simp only [↓reduceIte] at hv
+  exact Bool.false_ne_true (SemValue.ofBool_injective hv.symm)
+
+/-- `DenTrue` gives the same truth to conditions equal up to source locations. -/
+theorem denTrue_locInsensitive (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) :
+    LocInsensitive (DenTrue M σ) := fun _ _ h ha => by
+  unfold DenTrue at ha ⊢
+  rw [← denoteEval_of_beqIgnoringMetadata h]
+  exact ha
+
+/-- A literal `false` never denotes `true`. -/
+theorem denTrue_not_false {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    (e : Expression.Expr) (h : LExpr.isFalse _ e = true) : ¬ DenTrue M σ e := by
+  intro he
+  unfold LExpr.isFalse at h
+  split at h
+  · unfold DenTrue at he
+    rw [LExpr.denoteEval_boolConst (T := CoreLParams)] at he
+    exact Bool.false_ne_true (SemValue.ofBool_injective (Option.some.inj he))
+  · cases h
+
 /-- The truth predicate of the denotational semantics read by polarity: a negation
     (`negArg?`) holds iff its argument does not, and any other term iff it denotes `true`
     (`DenTrue`). It agrees with `DenTrue` on terms that denote a Boolean
@@ -1359,12 +1397,7 @@ theorem polarity_not_false (M : ModeledFactory CoreLParams) (σ : ValStore CoreL
     · simp [negArg?]
     · cases hc
   rw [polarity_of_negArg_none hne]
-  unfold LExpr.isFalse at hc; split at hc
-  · intro h
-    unfold DenTrue at h
-    rw [LExpr.denoteEval_boolConst (T := CoreLParams)] at h
-    exact Bool.false_ne_true (SemValue.ofBool_injective (Option.some.inj h))
-  · cases hc
+  exact denTrue_not_false c hc
 
 /-- `negArg?` finds exactly the negations' arguments. -/
 private theorem negArg?_eq_some {e c : Expression.Expr} :
@@ -1545,6 +1578,17 @@ private theorem nodeStatus_push (nodes : Array Node) (n : Node) (j : Nat) (hj : 
   unfold nodeStatus
   have hne : j ≠ nodes.size := by omega
   simp only [Array.getElem?_push, hne, ↓reduceIte]
+/-- The body wrapped in its contract is the precondition assumes, the body and the postcondition
+    checks, as the explorer runs them. -/
+theorem contractWrapped_eq (p : Procedure) (body : List Statement) :
+    p.contractWrapped body = (procPres p).map (fun c => Stmt.cmd (CmdExt.cmd c)) ++ body ++
+      (procPosts p).map (fun c => Stmt.cmd (CmdExt.cmd c)) := by
+  simp only [Procedure.contractWrapped, procPres, procPosts, Check.assumes, Check.asserts,
+    List.map_map]
+  congr 2
+  funext x
+  simp only [Function.comp_apply]
+  split <;> rfl
 
 end -- public section
 

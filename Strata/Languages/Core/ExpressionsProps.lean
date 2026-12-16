@@ -231,6 +231,14 @@ theorem Expression.mem_typedFvars {e : Expression.Expr} {x : Expression.Ident} {
     obtain ⟨rfl, rfl⟩ := hxt
     exact ⟨T, hm, rfl⟩
 
+/-- The annotated free variables of a Core expression are exactly its free-variable occurrences
+    annotated with a monotype, as monomorphic type schemes. -/
+theorem Expression.mem_typedFvars_iff {e : Expression.Expr} {x : Expression.Ident}
+    {t : Expression.Ty} :
+    (x, t) ∈ HasFvars.getTypedFvars (P := Expression) e ↔
+      ∃ τ, (x, some τ) ∈ Lambda.LExpr.freeVars e ∧ t = .forAll [] τ :=
+  ⟨Expression.mem_typedFvars, fun ⟨τ, h, ht⟩ => ht ▸ List.mem_filterMap.2 ⟨(x, some τ), h, rfl⟩⟩
+
 /-- A free variable of an expression is the name of some pair of its free variables. -/
 theorem Expression.exists_mem_freeVars {e : Expression.Expr} {x : Expression.Ident}
     (hx : x ∈ HasFvars.getFvars (P := Expression) e) : ∃ ty, (x, ty) ∈ Lambda.LExpr.freeVars e := by

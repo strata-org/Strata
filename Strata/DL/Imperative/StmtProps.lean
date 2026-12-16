@@ -76,6 +76,7 @@ Equational theory for the boolean shape walkers defined in
   `Stmt.allSubstmts_cmd`/`_exit`/`_block`/`_ite`/`_loop`): a predicate holds
   of every statement of a list, nested ones included, exactly when it holds of each
   statement and of what that statement nests.
+  `Stmt.allSubstmts_self`: it holds of the statement itself.
 - Per-constructor equations for `noLoops` (`Block.noLoops_nil`, `Block.noLoops_cons`,
   `Stmt.noLoops_cmd`/`_ite`/`_block`/`_loop`/`_exit`): the empty list has no
   loops, a non-empty list has no loops exactly when its head and its rest have none; a loop
@@ -2678,6 +2679,16 @@ theorem Stmt.allSubstmts_loop (f : Stmt P C → Bool) (g : ExprOrNondet P)
     Stmt.allSubstmts f (.loop g m invs body md) =
       (f (.loop g m invs body md) && Block.allSubstmts f body) := by
   simp [Stmt.allSubstmts]
+
+/-- A statement passing `Stmt.allSubstmts f` passes `f`. -/
+theorem Stmt.allSubstmts_self {f : Stmt P C → Bool} {s : Stmt P C}
+    (h : Stmt.allSubstmts f s = true) : f s = true := by
+  cases s with
+  | cmd c => rwa [Stmt.allSubstmts_cmd] at h
+  | block l ss md => rw [Stmt.allSubstmts_block, Bool.and_eq_true] at h; exact h.1
+  | ite g t e md => rw [Stmt.allSubstmts_ite, Bool.and_eq_true] at h; exact h.1
+  | loop g m i b md => rw [Stmt.allSubstmts_loop, Bool.and_eq_true] at h; exact h.1
+  | exit l md => rwa [Stmt.allSubstmts_exit] at h
 
 /-! ## `noLoops` by constructor -/
 

@@ -21,6 +21,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.Forall_mem_iff`, `List.Forall_append`, `List.Forall_flatMap`, `List.all_mono`,
   `List.forall_of_all_decide`
 * `List.Disjoint_app`, `List.Disjoint_Nodup_iff`
+* `List.eq_of_mem_of_nodup_fst` — members with the same first component are equal when first
+  components are distinct
 * `List.disjointB_eq_true_iff` — the Boolean `disjointB` decides `Disj`
 * `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
@@ -108,6 +110,20 @@ theorem List.Disjoint_cons_left {a : α} {l₁ l₂ : List α} :
     cases hb with
     | inl he => exact h.1 (he ▸ hbl)
     | inr hm => exact h.2 hm hbl
+
+/-- Two members of a list without duplicate first components are equal when their first
+    components are. -/
+theorem List.eq_of_mem_of_nodup_fst {α β : Type _} :
+    ∀ {l : List (α × β)}, (l.map (·.1)).Nodup → ∀ {a b : α × β}, a ∈ l → b ∈ l → a.1 = b.1 →
+      a = b
+  | [], _, _, _, ha, _, _ => absurd ha List.not_mem_nil
+  | c :: l, hnd, a, b, ha, hb, h => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.1 ha with h1 | h1 <;> rcases List.mem_cons.1 hb with h2 | h2
+    · rw [h1, h2]
+    · subst h1; exact absurd ⟨b, h2, h.symm⟩ hnd.1
+    · subst h2; exact absurd ⟨a, h1, h⟩ hnd.1
+    · exact List.eq_of_mem_of_nodup_fst hnd.2 h1 h2 h
 
 /-- `List.disjointB` decides `List.Disj`. -/
 theorem List.disjointB_eq_true_iff [BEq α] [LawfulBEq α] {l₁ l₂ : List α} :

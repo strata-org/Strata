@@ -43,16 +43,21 @@ def newEntries (pc : List PCEntry) (k : Nat) (defs : List Def)
     the check is a symbol (`Obl.varsAt`), naming that symbol (`PassiveVCGen.varAtPrefix`), so
     that a counterexample is read in the program's variables (`LExprModel.atCheck`). The
     entries say how to read a counterexample: where checks are compared across the explorer, they
-    are dropped (`Core.MetaData.withoutVarsAt`, `Core.symExecUpstream`). -/
+    are dropped (`Core.MetaData.withoutVarsAt`, `Core.symExecCheckKey`). -/
 def checkMd (o : Obl) : MetaData Expression :=
   o.varsAt.foldl (init := o.md) fun md (x, s) =>
     md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}{x.name}") (.msg s.name)
 
+/-- A check command (`assert` or `cover`, given by `kind`) with label `l`, condition `e` and
+    metadata `md`. -/
+def OblKind.checkCmd : OblKind → String → Expression.Expr → MetaData Expression →
+    Imperative.Cmd Expression
+  | .assert, l, e, md => .assert l e md
+  | .cover, l, e, md => .cover l e md
+
 /-- The `assert`/`cover` checking an obligation's condition. -/
 def checkStmt (o : Obl) : Statement :=
-  match o.kind with
-  | .assert => Statement.assert o.label o.cond (checkMd o)
-  | .cover => Statement.cover o.label o.cond (checkMd o)
+  .cmd (.cmd (o.kind.checkCmd o.label o.cond (checkMd o)))
 
 /-- The statements of node `i` and its subtree, given that the oldest `k` entries of its path
     condition and the oldest `kd` of its definitions are already written on the way to it: each

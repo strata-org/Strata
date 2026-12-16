@@ -326,6 +326,12 @@ theorem LMonoTy.subst_isGround {S : Subst} {ty : LMonoTy}
     refine ih b hb (fun v hv => h v ?_)
     exact LMonoTys.freeVars_mem_subset hb hv
 
+/-- A type with no free type variable is ground. -/
+theorem LMonoTy.IsGround.of_freeVars_eq_nil {τ : LMonoTy} (h : τ.freeVars = []) :
+    τ.IsGround := by
+  have := LMonoTy.subst_isGround (S := []) (ty := τ) (by simp [h])
+  rwa [LMonoTy.subst_nil] at this
+
 /-- A type whose free type variables are sent by `σ` and then by `S` to ground types is ground
     after `σ` and then `S` are applied. -/
 theorem LMonoTy.subst_subst_isGround {S σ : Subst} {ty : LMonoTy}

@@ -450,13 +450,6 @@ relation and carried invariant `Inv`, given the command arm `hcmdarm`. `Inv` is 
 precondition; re-establishing it on the
 successor is left to each instance. -/
 
-omit [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
-  [InterpLang P] in
-/-- `j` sequence contexts with no remaining statements under `k` more are `k + j` of them. -/
-private theorem Config.wrapSeqs_add (c : Config P CmdT) (j k : Nat) :
-    (c.wrapSeqs j).wrapSeqs k = c.wrapSeqs (k + j) := by
-  induction k <;> simp_all [Config.wrapSeqs, Nat.succ_add]
-
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] in
 /-- On a denoting runtime store, a runtime guard value the bounded evaluator commits that is the
     literal `HasBool.tt` (respectively `HasBool.ff`) up to metadata (`InterpLang.boolLit?`)

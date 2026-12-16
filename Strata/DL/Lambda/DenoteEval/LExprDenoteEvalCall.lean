@@ -49,12 +49,6 @@ theorem Factory.InterpConsistent.interpConsistentBody [DecidableEq T.IDMeta]
     (F[f]).InterpConsistentBody tcInterp opInterp body :=
   h.1 f hf body hb
 
-/-- A type with no free type variable is ground. -/
-theorem LMonoTy.IsGround.of_freeVars_eq_nil {τ : LMonoTy} (h : τ.freeVars = []) :
-    τ.IsGround := by
-  have := LMonoTy.subst_isGround (S := []) (ty := τ) (by simp [h])
-  rwa [LMonoTy.subst_nil] at this
-
 /-- An application chain applies its function to its arguments from the first. -/
 theorem LExpr.mkApp_eq_foldl (m : T.Metadata) :
     ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
