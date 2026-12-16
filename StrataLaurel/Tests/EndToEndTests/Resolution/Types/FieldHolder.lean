@@ -49,4 +49,19 @@ composite C {
 //           ^ error: Resolution failed: 'x' is not defined
   };
 }
+// current cortex-resolve: missing L7 error: Resolution failed: 'x' is not defined
+// current cortex-resolve: missing L15 error: Resolution failed: 'x' is not defined
+// current cortex-resolve: missing L24 error: Resolution failed: 'x' is not defined
+// current cortex-resolve: missing L30 error: Resolution failed: 'x' is not defined
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L12 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L30 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L30 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
 #end

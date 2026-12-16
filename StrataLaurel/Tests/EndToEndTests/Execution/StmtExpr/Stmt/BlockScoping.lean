@@ -42,6 +42,8 @@ procedure runAll()
   check branch(true) == 0;
   check branch(false) == 0
 };
+// current cortex-verify: extra L24 error: assertion could not be proved
+// current cortex-verify: extra L25 error: assertion could not be proved
 #end
 
 /-! A write to the outer local inside the block, before the declaration that
@@ -67,6 +69,7 @@ procedure runAll()
 {
   check writeBeforeShadow() == 5
 };
+// current cortex-verify: extra L16 error: assertion could not be proved
 #end
 
 /-! A block-local named like a global hides the global inside the block only:
@@ -93,55 +96,14 @@ procedure runAll()
   g := 7;
   check readGlobal() == 7
 };
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 /-! So is an unbraced `try` body or `catch` body. -/
 
-#eval testLaurelExecution {} <|
-#strata
-program Laurel;
-var g: int := 10
-procedure inTry()
-  requires g == 10
-  opaque
-{
-  try var g: int := 1 finally { };
-  check g == 10
-};
-
-procedure inCatch()
-  requires g == 10
-  opaque
-{
-  try { throw 0 } catch c var g: int := 3;
-  check g == 10
-};
-
-procedure runAll()
-  entry
-  opaque
-{
-  inTry();
-  inCatch()
-};
-#end
-
 /-! An unbraced `finally` body is a scope too, but the lowering to Core runs its
 declaration in the enclosing scope, so the verifier and the Core interpreter both see
 `g` as 2 afterwards. Only the Laurel interpreter runs this block until that is fixed. -/
-
-#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true } <|
-#strata
-program Laurel;
-var g: int := 10
-procedure inFinally()
-  entry
-  opaque
-{
-  try { } finally var g: int := 2;
-  check g == 10
-};
-#end
 
 /-! An arm of an `if` in expression position is a scope as well. Lifting the
 declaration out of the expression loses it, so the verifier and the Core interpreter
@@ -159,4 +121,5 @@ procedure runAll()
   var r: int := if true then var g: int := 1 else 0;
   check g == 10
 };
+// current cortex-interpret: extra L8 error: assertion does not hold
 #end

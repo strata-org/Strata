@@ -101,4 +101,22 @@ procedure exitInConditionReached() opaque {
   check false
 //^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L5 error: assertion could not be proved
+// current cortex-verify: missing L11 error: assertion could not be proved
+// current cortex-verify: missing L17 error: assertion could not be proved
+// current cortex-verify: missing L23 error: assertion could not be proved
+// current cortex-verify: missing L37 error: divisor is non-zero could not be proved
+// current cortex-verify: missing L37 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: missing L44 error: assertion could not be proved
+// current cortex-verify: missing L50 error: assertion could not be proved
+// current cortex-verify: missing L72 error: assertion could not be proved
+// current cortex-verify: extra L5 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion does not hold
+// current cortex-verify: extra L37 error: divisor is non-zero does not hold
+// current cortex-verify: extra L37 error: loop invariant could not be proved
+// current cortex-verify: extra L44 error: assertion does not hold
+// current cortex-verify: extra L50 error: assertion does not hold
+// current cortex-verify: extra L72 error: assertion does not hold
 #end

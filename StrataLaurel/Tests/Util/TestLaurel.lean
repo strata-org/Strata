@@ -413,6 +413,26 @@ private def runLaurelInterpretRaw (program : StrataDDM.Program) (fuel : Nat := 1
     | .error e => throw (IO.userError s!"interpret: Core type checking failed: {e.message}")
   return some (← runLaurelInterpretCore core fuel)
 
+/-- The diagnostics that Cortex gives for a `#strata`-parsed Laurel program that Laurel's resolution
+has resolved (`Cortex.checkLaurel`): those of the translation to Cortex and of its type checker. -/
+private def runCortexResolutionRaw (program : StrataDDM.Program) : IO (Array Strata.Message) := do
+  let uri := Strata.Uri.file "<#strata>"
+  match Laurel.TransM.run uri (Laurel.parseProgram program) with
+  | .error e => return #[Strata.Message.fromString s!"Translation error: {e}"]
+  | .ok laurelProgram =>
+    return (Cortex.checkLaurel defaultLaurelTestOptions.translateOptions laurelProgram).toArray
+
+/-- Verify a `#strata`-parsed Laurel program through Cortex, as `cortexVerifyBinary` does
+(`Cortex.verifyLaurel`), and return the diagnostics of the goals that do not pass. `none` when
+the block does not parse as Laurel, which the Laurel verification path reports. -/
+private def runCortexVerifyRaw (program : StrataDDM.Program) (options : LaurelVerifyOptions) :
+    IO (Option (Array Strata.Message)) := do
+  let uri := Strata.Uri.file "<#strata>"
+  let .ok laurelProgram := Laurel.TransM.run uri (Laurel.parseProgram program) | return none
+  match (← Cortex.verifyLaurel laurelProgram options).2 with
+  | .ok results => return some (Cortex.verifyLaurelMessages options results)
+  | .error msg => throw (IO.userError s!"cortex-verify: {msg}")
+
 private def runCortexInterpretRaw (program : StrataDDM.Program) (fuel : Nat := 10000) :
     IO (Option (Array Strata.Message)) := do
   let uri := Strata.Uri.file "<#strata>"
@@ -604,6 +624,7 @@ private def parseAnnotations (snippet : String) : Array DiagnosticAnnotation := 
     let leadWs := leadingWhitespace chars
     let body : List Char := chars.drop leadWs
     unless listStartsWith body "//" do continue
+    if listStartsWith body "// current " then continue
     -- Past the `//`: any non-caret prefix (typically spaces), then carets, then
     -- optional whitespace, then `<kind>: <message>`.
     let afterMarker : List Char := body.drop 2
@@ -640,6 +661,125 @@ private def parseAnnotations (snippet : String) : Array DiagnosticAnnotation := 
 private def isSubstrOf (needle haystack : String) : Bool :=
   !needle.isEmpty && (haystack.splitOn needle).length > 1
 
+/-! ## Known failures of a path
+
+A path that does not yet do what a block expects records exactly how it falls short in the block,
+with lines `// current <path>: <kind> <text>`, rather than skipping the path. The path still runs,
+and the lines have to describe its mismatch with the annotations exactly:
+
+- `missing L<n> <kind>: <message>`: the annotation on line `n` of the snippet that the path does
+  not reproduce (`missing L3 error: assertion does not hold`),
+- `extra L<n> <kind>: <message>`: a diagnostic of the path on line `n` that no annotation expects,
+- `fails <text>`: the path stops with an error whose whole message, without the name of the path,
+  is `<text>`.
+
+The numbers in a message that are ids and offsets (the digits of a name with a `$`, the offsets
+of a range `(473-485)`, the label of an `assert(2282)`) are written `#`. A line matches its
+mismatch exactly: kind, line and message. Each line accounts for one mismatch, and the lines have
+to account for all of them, so another missed goal, or another diagnostic, fails the test, also
+when it has the same message as a recorded one. A path that passes despite the lines fails the
+test as well, so the lines go once the path is fixed. Only the Cortex paths, `cortex-resolve`,
+`cortex-verify`, `cortex-interpret` and `cortex-cfg`, record failures this way. -/
+
+private def knownFailureMarker : String := "// current "
+
+private def knownFailureLabels : List String := ["cortex-resolve", "cortex-verify", "cortex-interpret", "cortex-cfg"]
+
+private def knownFailureKinds : List String := ["missing", "extra", "fails"]
+
+/-- One `// current <label>: <kind> <text>` line of a block. -/
+private structure KnownFailure where
+  label : String
+  kind : String
+  line : Option Nat
+  text : String
+
+/-- `s` with each run of digits written `#`. -/
+private def normalizeDigits (s : String) : String := Id.run do
+  let mut out := ""
+  let mut inDigits := false
+  for c in s.toList do
+    if c.isDigit then
+      unless inDigits do out := out.push '#'
+      inDigits := true
+    else
+      out := out.push c
+      inDigits := false
+  return out
+
+private def isWordChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '$' || c == '#' || c == '.' || c == '\''
+
+/-- `s` with the numbers that are ids and offsets written `#`: the digits of a name that contains a
+`$` (`$c12`, `k$7`), the byte offsets of a range `(473-485)` and the label of an `assert(2282)`.
+Other numbers, such as the `0` of `loop invariant 0`, are part of the message. -/
+private partial def normalizeVolatileAux (cs : List Char) (acc : String) : String :=
+  match cs with
+  | [] => acc
+  | '(' :: rest =>
+    let (d1, r1) := rest.span Char.isDigit
+    match d1, r1 with
+    | [], _ => normalizeVolatileAux rest (acc.push '(')
+    | _, '-' :: r2 =>
+      let (d2, r3) := r2.span Char.isDigit
+      match d2, r3 with
+      | _ :: _, ')' :: r4 => normalizeVolatileAux r4 (acc ++ "(#-#)")
+      | _, _ => normalizeVolatileAux rest (acc.push '(')
+    | _, ')' :: r2 =>
+      if acc.endsWith "assert" then normalizeVolatileAux r2 (acc ++ "(#)")
+      else normalizeVolatileAux rest (acc.push '(')
+    | _, _ => normalizeVolatileAux rest (acc.push '(')
+  | c :: rest =>
+    if isWordChar c then
+      let (w, r) := (c :: rest).span isWordChar
+      let word := String.ofList w
+      normalizeVolatileAux r (acc ++ (if word.contains '$' then normalizeDigits word else word))
+    else normalizeVolatileAux rest (acc.push c)
+
+/-- `s` on one line, with the numbers that are ids and offsets written `#`. -/
+private def oneLine (s : String) : String :=
+  normalizeVolatileAux (s.replace "\n" " ").trimAscii.toString.toList ""
+
+/-- The line `n` of a token `L<n>`. -/
+private def parseLineToken (tok : String) : Option Nat :=
+  if tok.startsWith "L" then (tok.drop 1).toString.toNat? else none
+
+private def isKnownFailureLine (line : String) : Bool :=
+  line.trimAsciiStart.toString.startsWith knownFailureMarker
+
+/-- The `// current <label>: <kind> <text>` lines of a snippet. An unknown label or kind, or an
+empty text, is an error. -/
+private def parseKnownFailures (snippet : String) : IO (Array KnownFailure) := do
+  let mut out : Array KnownFailure := #[]
+  for line in snippet.splitOn "\n" do
+    unless isKnownFailureLine line do continue
+    let rest := (line.trimAsciiStart.toString.drop knownFailureMarker.length).toString
+    let some colon := rest.toList.findIdx? (· == ':')
+      | throw <| IO.userError s!"known failure line without `<path>: <kind> <text>`: {line}"
+    let label := (String.ofList (rest.toList.take colon)).trimAscii.toString
+    let reason := (String.ofList (rest.toList.drop (colon + 1))).trimAscii.toString
+    unless knownFailureLabels.contains label do
+      throw <| IO.userError
+        s!"known failure line names path '{label}', expected one of {knownFailureLabels}: {line}"
+    let (kind, text) := match reason.splitOn " " with
+      | k :: t => (k, (" ".intercalate t).trimAscii.toString)
+      | [] => ("", "")
+    unless knownFailureKinds.contains kind do
+      throw <| IO.userError
+        s!"known failure line has kind '{kind}', expected one of {knownFailureKinds}: {line}"
+    let (line?, text) ←
+      if kind == "fails" then pure (none, text) else
+      match text.splitOn " " with
+      | tok :: t =>
+        match parseLineToken tok with
+        | some n => pure (some n, (" ".intercalate t).trimAscii.toString)
+        | none => throw <| IO.userError s!"known failure line without a line `L<n>` after the kind: {line}"
+      | [] => throw <| IO.userError s!"known failure line without a line `L<n>` after the kind: {line}"
+    if text.isEmpty then
+      throw <| IO.userError s!"known failure line without a text: {line}"
+    out := out.push { label, kind, line := line?, text }
+  return out
+
 /-- Does an actual diagnostic satisfy an expected annotation? Both are viewed
     as `LocatedMessage`s and compared in the shared snippet-local coordinate
     system: start line and the full column range must agree exactly, kinds must
@@ -662,6 +802,32 @@ private def LocatedMessage.matches (actual expected : LocatedMessage) : Bool :=
 private def formatAnnotation (block : SourcedProgram) (a : DiagnosticAnnotation)
     (showSnippet : Bool := false) : String :=
   (LocatedMessage.ofAnnotation a).render block showSnippet
+
+/-- The diagnostics of `actual` that no annotation expects, and, when `requireAllAnnotationsFire`,
+the annotations that no diagnostic satisfies: every actual diagnostic is paired with a distinct
+annotation that it satisfies. -/
+private def unmatchedAgainst (annotations : Array DiagnosticAnnotation)
+    (actual : Array Strata.Diagnostic) (requireAllAnnotationsFire : Bool := true) :
+    Array Strata.Diagnostic × Array DiagnosticAnnotation := Id.run do
+  let mut unmatchedDiags : Array Strata.Diagnostic := #[]
+  let mut matchedAnnotationIdxs : Array Nat := #[]
+  for d in actual do
+    let mut matchIdx? : Option Nat := none
+    for h : i in [0:annotations.size] do
+      let a := annotations[i]
+      if !matchedAnnotationIdxs.contains i
+          && (LocatedMessage.ofDiagnostic d).matches (LocatedMessage.ofAnnotation a) then
+        matchIdx? := some i
+        break
+    match matchIdx? with
+    | some i => matchedAnnotationIdxs := matchedAnnotationIdxs.push i
+    | none => unmatchedDiags := unmatchedDiags.push d
+  let mut unmatchedAnnotations : Array DiagnosticAnnotation := #[]
+  if requireAllAnnotationsFire then
+    for h : i in [0:annotations.size] do
+      if !matchedAnnotationIdxs.contains i then
+        unmatchedAnnotations := unmatchedAnnotations.push annotations[i]
+  return (unmatchedDiags, unmatchedAnnotations)
 
 /-- Check an already-rendered set of `actual` diagnostics against the block's
     inline `// ^^^` annotations. Shared by the verifier and the interpreter
@@ -705,28 +871,8 @@ private def checkAgainstAnnotations (block : SourcedProgram) (label : String)
         report := report ++ s!"  {formatDiagnostic block d showSnippet}\n"
       throw <| IO.userError report
     return
-  -- Pair up: every actual diagnostic must match exactly one annotation.
-  let mut unmatchedDiags : Array Strata.Diagnostic := #[]
-  let mut matchedAnnotationIdxs : Array Nat := #[]
-  for d in actual do
-    let mut matchIdx? : Option Nat := none
-    for h : i in [0:annotations.size] do
-      let a := annotations[i]
-      if !matchedAnnotationIdxs.contains i
-          && (LocatedMessage.ofDiagnostic d).matches (LocatedMessage.ofAnnotation a) then
-        matchIdx? := some i
-        break
-    match matchIdx? with
-    | some i => matchedAnnotationIdxs := matchedAnnotationIdxs.push i
-    | none => unmatchedDiags := unmatchedDiags.push d
-  -- Annotations the actuals never matched. Only a failure when this path is
-  -- required to fire every annotation (the verifier); the interpreter, an
-  -- under-approximation, is allowed to leave verifier-only annotations unfired.
-  let mut unmatchedAnnotations : Array DiagnosticAnnotation := #[]
-  if requireAllAnnotationsFire then
-    for h : i in [0:annotations.size] do
-      if !matchedAnnotationIdxs.contains i then
-        unmatchedAnnotations := unmatchedAnnotations.push annotations[i]
+  let (unmatchedDiags, unmatchedAnnotations) :=
+    unmatchedAgainst annotations actual requireAllAnnotationsFire
   if unmatchedDiags.isEmpty && unmatchedAnnotations.isEmpty then return
   let mut report := s!"[{label}] diagnostics did not match annotations\n"
   if !unmatchedAnnotations.isEmpty then
@@ -738,6 +884,142 @@ private def checkAgainstAnnotations (block : SourcedProgram) (label : String)
     for d in unmatchedDiags do
       report := report ++ s!"  {formatDiagnostic block d showSnippet}\n"
   throw <| IO.userError report
+
+/-- One mismatch of a path with the annotations: `kind`, the snippet line it is on (`0` for an error
+the path stops with), and its message with runs of digits written `#`. -/
+private structure MismatchItem where
+  kind : String
+  line : Nat
+  text : String
+
+private def MismatchItem.render (i : MismatchItem) : String :=
+  if i.kind == "fails" then s!"fails {i.text}" else s!"{i.kind} L{i.line} {i.text}"
+
+private def KnownFailure.render (k : KnownFailure) : String :=
+  match k.line with
+  | some n => s!"{k.kind} L{n} {k.text}"
+  | none => s!"{k.kind} {k.text}"
+
+/-- The line that records the item `i` of the path `label`. -/
+private def MismatchItem.record (label : String) (i : MismatchItem) : String :=
+  s!"{knownFailureMarker}{label}: {i.render}"
+
+/-- The mismatch of a path with the annotations. -/
+private def mismatchItems (annotations : Array DiagnosticAnnotation)
+    (actual : Array Strata.Diagnostic) : Array MismatchItem :=
+  let (extra, missing) := unmatchedAgainst annotations actual
+  missing.map (fun a => { kind := "missing", line := a.line,
+                          text := oneLine s!"{a.kind}: {a.message}" })
+    ++ extra.map fun d =>
+      let m := LocatedMessage.ofDiagnostic d
+      { kind := "extra", line := m.line, text := oneLine s!"{m.kind}: {m.message}" }
+
+/-- The error `e` of the path `label`, as an item. The name of the path that the harness puts in
+front of the message is not part of it, and a message is on one line. -/
+private def failsItem (label : String) (e : IO.Error) : MismatchItem :=
+  let msg := toString e
+  let msg := if msg.startsWith label then
+      match msg.splitOn ": " with
+      | _ :: rest@(_ :: _) => ": ".intercalate rest
+      | _ => msg
+    else msg
+  { kind := "fails", line := 0,
+    text := oneLine msg }
+
+/-- Does the recorded line `k` account for the item `i`? A line matches its mismatch exactly: kind,
+line and whole message. -/
+private def MismatchItem.matches (i : MismatchItem) (k : KnownFailure) : Bool :=
+  i.kind == k.kind && (k.kind == "fails" || k.line == some i.line) && i.text == oneLine k.text
+
+/-- Where the harness appends the lines that record the mismatches of the blocks that have none, for
+the script that writes the lines (the file named by the environment variable
+`STRATA_RECORD_KNOWN`; none when unset). Each entry is `<file> <TAB> <first line of the snippet>
+<TAB> <line>`. A block's entries are written under a lock on the file, as one write, since modules
+build in parallel; a file that cannot be written is ignored. The text of what a test reports does
+not change. -/
+private def recordTo (block : SourcedProgram) (label : String) (items : Array MismatchItem) : IO Unit := do
+  let some path ← IO.getEnv "STRATA_RECORD_KNOWN" | return
+  unless items.isEmpty do
+    let entries := items.foldl (init := "") fun acc i =>
+      acc ++ s!"{block.fileName}\t{block.baseLine}\t{i.record label}\n"
+    try
+      let h ← IO.FS.Handle.mk path .append
+      h.lock
+      try
+        h.putStr entries
+        h.flush
+      finally
+        h.unlock
+    catch _ => pure ()
+
+/-- The recorded `mine` lines have to account for exactly the `items` of the path `label`. -/
+private def reconcileKnown (label : String) (mine : Array KnownFailure)
+    (items : Array MismatchItem) : IO Unit := do
+  if items.isEmpty then
+    throw <| IO.userError
+      s!"[{label}] passes, but the block records `{knownFailureMarker}{label}:` lines. \
+         Remove them."
+  let mut pending := items
+  let mut notOccurring : Array KnownFailure := #[]
+  for k in mine do
+    match pending.findIdx? (·.matches k) with
+    | some i => pending := pending.eraseIdxIfInBounds i
+    | none => notOccurring := notOccurring.push k
+  if pending.isEmpty && notOccurring.isEmpty then return
+  let mut report := s!"[{label}] the recorded failures are not the failures of the path\n"
+  unless notOccurring.isEmpty do
+    report := report ++ "\nRecorded but not occurring:\n"
+    for k in notOccurring do
+      report := report ++ s!"  {k.render}\n"
+  unless pending.isEmpty do
+    report := report ++ "\nOccurring but not recorded:\n"
+    for i in pending do
+      report := report ++ s!"  {i.render}\n"
+  throw <| IO.userError report
+
+/-- The error `e` of the path `label` when the block has no line for it. -/
+private def unrecordedError (block : SourcedProgram) (label : String) (e : IO.Error) : IO Unit := do
+  recordTo block label #[failsItem label e]
+  throw e
+
+/-- Run a Cortex path that yields diagnostics and hold it to the annotations. With no line of the
+block for `label` it has to match them. With lines, they have to record its mismatch exactly
+(`reconcileKnown`). `onNoProgram` is what happens when the path has nothing to run. -/
+private def checkCortexLeg (block : SourcedProgram) (label : String)
+    (known : Array KnownFailure) (annotations : Array DiagnosticAnnotation)
+    (run : IO (Option (Array Strata.Message))) (onNoProgram : IO Unit)
+    (debug showLocations showSnippet : Bool) : IO Unit := do
+  let mine := known.filter (·.label == label)
+  match ← run.toBaseIO with
+  | .error e =>
+    if mine.isEmpty then unrecordedError block label e
+    reconcileKnown label mine #[failsItem label e]
+  | .ok none => onNoProgram
+  | .ok (some dms) =>
+    let actual := renderSnippetLocal block.basePos block.source dms
+    if debug then
+      IO.println s!"[debug {label}] {actual.size} diagnostic(s):"
+      for d in actual do
+        IO.println s!"  {formatDiagnostic block d (showSnippet := true)}"
+    if mine.isEmpty then
+      match ← (checkAgainstAnnotations block label annotations actual
+          (showLocations := showLocations) (showSnippet := showSnippet)).toBaseIO with
+      | .ok () => pure ()
+      | .error e =>
+        recordTo block label (mismatchItems annotations actual)
+        throw e
+    else
+      reconcileKnown label mine (mismatchItems annotations actual)
+
+/-- Run a Cortex path that either passes or stops with an error, as `checkCortexLeg` does. -/
+private def checkCortexThrowingLeg (block : SourcedProgram) (label : String)
+    (known : Array KnownFailure) (run : IO Unit) : IO Unit := do
+  let mine := known.filter (·.label == label)
+  match ← run.toBaseIO with
+  | .ok () => unless mine.isEmpty do reconcileKnown label mine #[]
+  | .error e =>
+    if mine.isEmpty then unrecordedError block label e
+    reconcileKnown label mine #[failsItem label e]
 
 /-- Drive a `SourcedProgram` against its inline annotations.
 
@@ -761,8 +1043,8 @@ private def runAndCheck (block : SourcedProgram)
     (rather than via `runAndCheck`) so the raw diagnostics can be echoed under
     `debug` before they're matched. -/
 private def runVerifyPath (block : SourcedProgram) (options : LaurelVerifyOptions)
-    (annotations : Array DiagnosticAnnotation)
-    (showLocations showSnippet debug : Bool) : IO Unit := do
+    (annotations : Array DiagnosticAnnotation) (knownFailures : Array KnownFailure)
+    (skipCortex : Bool) (showLocations showSnippet debug : Bool) : IO Unit := do
   let verifyDms ← runLaurelPipelineRaw block.program options
   let verifyActual := renderSnippetLocal block.basePos block.source verifyDms
   if debug then
@@ -771,13 +1053,22 @@ private def runVerifyPath (block : SourcedProgram) (options : LaurelVerifyOption
       IO.println s!"  {formatDiagnostic block d (showSnippet := true)}"
   checkAgainstAnnotations block "verify" annotations verifyActual
     (showLocations := showLocations) (showSnippet := showSnippet)
+  let skipsCortexVerify := knownFailures.any (·.label == "cortex-verify")
+  if skipCortex then
+    if skipsCortexVerify then
+      throw <| IO.userError
+        "the block records a `// current cortex-verify:` failure, but skips the Cortex \
+         verification, so nothing checks it. Remove the line."
+    return
+  checkCortexLeg block "cortex-verify" knownFailures annotations
+    (runCortexVerifyRaw block.program options) (pure ()) debug showLocations showSnippet
 
 /-- Which execution paths a `testLaurelExecution` block should run. Each enabled
     path is checked against the *same* inline `// ^^^` annotations, so the modes
     are held honest against each other.
 
     - `skipVerification` — skip the full Laurel pipeline (translate + resolve +
-      verify). `false` by default (verification runs); this is what every block
+      verify), and the verification through Cortex that runs with it. `false` by default (verification runs); this is what every block
       wants unless it is exercising the interpreter in isolation.
     - `skipCoreInterpreter` — skip the concrete interpret path (Laurel → Core →
       `Core.Program.interpretEntriesEval`). `false` by default, so a block is
@@ -794,19 +1085,30 @@ private def runVerifyPath (block : SourcedProgram) (options : LaurelVerifyOption
       to the same annotations. Like the Core path it requires a parameterless
       `entry` procedure, so a block with none says `skipLaurelInterpreter := true`.
     - `skipCortexInterpreter` — skip the Cortex interpreter path (Laurel → Cortex,
-      run by `Cortex.interpretLaurel`). `true` by default. A block that sets it
-      `false` needs a parameterless `entry` procedure and is held to the same
-      annotations. The Core program that Cortex emits for the block is
-      type-checked as well (`checkCortexCFGTypes`).
+      run by `Cortex.interpretLaurel`). Unset by default, which runs it whenever the
+      Core or the Laurel interpreter runs: a block that one interpreter can run is
+      one Cortex should run too. A block that runs it needs a parameterless `entry`
+      procedure and is held to the same annotations. The Core program that Cortex
+      emits for the block is type-checked as well (`checkCortexCFGTypes`). Where
+      Cortex does not yet do what the block expects, the block records that with a
+      `// current cortex-interpret: <reason>` line rather than skipping the path;
+      see `parseKnownFailures`.    - `skipCortexVerification` — skip the verification through Cortex, which runs with the
+      verifier, for a block on a feature Cortex does not have.
     - `skipCortexCoreCheck` — skip that type check, for a block whose Cortex program
       the translation to Core does not support yet, such as one with arrays. -/
 public structure MultiplePathTestOptions where
   skipVerification : Bool := false
   skipCoreInterpreter : Bool := false
   skipLaurelInterpreter : Bool := false
-  skipCortexInterpreter : Bool := true
+  skipCortexInterpreter : Option Bool := none
+  skipCortexVerification : Bool := false
   skipCortexCoreCheck : Bool := false
   deriving Inhabited
+
+/-- Whether `testLaurelExecution` skips the Cortex interpreter path: as the block says, or,
+when it does not say, exactly when it skips both other interpreters. -/
+public def MultiplePathTestOptions.skipsCortex (paths : MultiplePathTestOptions) : Bool :=
+  paths.skipCortexInterpreter.getD (paths.skipCoreInterpreter && paths.skipLaurelInterpreter)
 
 /-- Run the full Laurel pipeline (translate + resolve + verify) on a
     `#strata`-parsed program and check its diagnostics against the block's inline
@@ -820,14 +1122,25 @@ public structure MultiplePathTestOptions where
     hold"/"could not be proved" over all inputs, a symbolic division-by-zero
     check) without reproducing them under concrete execution.
 
+    The program is verified through Cortex as well (`Cortex.verifyLaurel`, as
+    `cortexVerifyBinary` does), held to the same annotations, unless the block
+    records that this does not yet hold with a `// current cortex-verify: <reason>`
+    line; see `parseKnownFailures`.
+
     `options`, `showLocations`, `showSnippet`, and `debug` behave as in
-    `testLaurelExecution`. -/
+    `testLaurelExecution`; `skipCortexVerification` as in `MultiplePathTestOptions`. -/
 public def testLaurelVerification (block : SourcedProgram)
     (options : LaurelVerifyOptions := defaultLaurelTestOptions)
     (showLocations : Bool := false) (showSnippet : Bool := false)
-    (debug : Bool := false) : IO Unit := do
+    (debug : Bool := false) (skipCortexVerification : Bool := false) : IO Unit := do
   let annotations := parseAnnotations block.source
-  runVerifyPath block options annotations showLocations showSnippet debug
+  let knownFailures ← parseKnownFailures block.source
+  if knownFailures.any (·.label != "cortex-verify") then
+    throw <| IO.userError
+      "testLaurelVerification: the block records a `// current cortex-…` failure of a path \
+       that only testLaurelExecution runs. Remove the line."
+  runVerifyPath block options annotations knownFailures skipCortexVerification showLocations
+    showSnippet debug
 
 /-- Check the Core program that Cortex emits for `program`. When Cortex accepts
 the program, the translation to Core has to succeed and the Core program, whose
@@ -946,14 +1259,24 @@ public def testLaurelExecution (paths : MultiplePathTestOptions := {}) (block : 
     (showLocations : Bool := false) (showSnippet : Bool := false)
     (debug : Bool := false) : IO Unit := do
   let annotations := parseAnnotations block.source
+  let knownFailures ← parseKnownFailures block.source
+  if knownFailures.any (·.label == "cortex-resolve") then
+    throw <| IO.userError
+      "testLaurelExecution: the block records a `// current cortex-resolve:` failure of a path \
+       that only testLaurelResolution runs. Remove the line."
   if paths.skipVerification && paths.skipCoreInterpreter && paths.skipLaurelInterpreter &&
-      paths.skipCortexInterpreter then
+      paths.skipsCortex then
     throw <| IO.userError
       "testLaurelExecution: all paths are skipped (skipVerification, \
        skipCoreInterpreter, skipLaurelInterpreter, and skipCortexInterpreter are all \
        true), so nothing would run."
   if !paths.skipVerification then
-    runVerifyPath block options annotations showLocations showSnippet debug
+    runVerifyPath block options annotations knownFailures paths.skipCortexVerification
+      showLocations showSnippet debug
+  else if knownFailures.any (·.label == "cortex-verify") then
+    throw <| IO.userError
+      "testLaurelExecution: the block records a `// current cortex-verify:` failure, but \
+       sets skipVerification, so nothing checks it. Remove the line."
   if !paths.skipCoreInterpreter then
     -- Drive the interpret path. The runner returns `none` when nothing is marked
     -- `entry`, which is a mis-setup: this path is on by default, so a block that
@@ -974,22 +1297,26 @@ public def testLaurelExecution (paths : MultiplePathTestOptions := {}) (block : 
         "testLaurelExecution: no `entry` procedure is marked, so the interpreter has \
          nothing to run. Mark a parameterless procedure `entry`, or say \
          `skipCoreInterpreter := true` if this block cannot be interpreted."
-  if !paths.skipCortexInterpreter then
-    match ← runCortexInterpretRaw block.program with
-    | some dms =>
-      let actual := renderSnippetLocal block.basePos block.source dms
-      if debug then
-        IO.println s!"[debug cortex-interpret] {actual.size} diagnostic(s):"
-        for d in actual do
-          IO.println s!"  {formatDiagnostic block d (showSnippet := true)}"
-      checkAgainstAnnotations block "cortex-interpret" annotations actual
-        (showLocations := showLocations) (showSnippet := showSnippet)
-    | none =>
+  if paths.skipsCortex then
+    if knownFailures.any (·.label != "cortex-verify") then
       throw <| IO.userError
-        "testLaurelExecution: skipCortexInterpreter is false but no `entry` procedure \
-         is marked, so the Cortex interpreter has nothing to run."
-    if !paths.skipCortexCoreCheck then
-      checkCortexCFGTypes block.program options.translateOptions
+        "testLaurelExecution: the block records a `// current cortex-…` failure, but \
+         skips the Cortex interpreter path, so nothing checks it. Remove the line."
+  else
+    checkCortexLeg block "cortex-interpret" knownFailures annotations
+      (runCortexInterpretRaw block.program)
+      (throw <| IO.userError
+        "testLaurelExecution: the Cortex interpreter path runs but no `entry` procedure \
+         is marked, so it has nothing to run.")
+      debug showLocations showSnippet
+    if paths.skipCortexCoreCheck then
+      if knownFailures.any (·.label == "cortex-cfg") then
+        throw <| IO.userError
+          "testLaurelExecution: the block records a `// current cortex-cfg:` failure, but \
+           sets skipCortexCoreCheck, so nothing checks it. Remove one of the two."
+    else
+      checkCortexThrowingLeg block "cortex-cfg" knownFailures
+        (checkCortexCFGTypes block.program options.translateOptions)
   if !paths.skipLaurelInterpreter then
     -- Standalone Laurel interpreter path, checked against the same annotations.
     -- Like the Core path above, `none` means nothing is marked `entry`; with
@@ -1024,12 +1351,30 @@ public def testLaurelKeepIntermediates (block : SourcedProgram) : IO Unit := do
     not the verifier — e.g. "shadowing in nested blocks is OK", or asserting a
     specific resolution error without the verifier surfacing unrelated noise.
 
+    The diagnostics of Cortex for the resolved program (`Cortex.checkLaurel`) are held to the same
+    annotations, unless the block says `skipCortexResolution := true`, or records that this does not
+    yet hold with a `// current cortex-resolve: <reason>` line; see `parseKnownFailures`.
+
     As with `testLaurelVerification`, succeeds silently by default; `showLocations := true`
     echoes each diagnostic's file-relative `line:col` range and
     `showSnippet := true` appends the snippet-relative range. -/
 public def testLaurelResolution (block : SourcedProgram)
-    (showLocations : Bool := false) (showSnippet : Bool := false) : IO Unit :=
+    (showLocations : Bool := false) (showSnippet : Bool := false)
+    (skipCortexResolution : Bool := false) : IO Unit := do
   runAndCheck block runLaurelResolutionRaw (label := "resolve")
     (showLocations := showLocations) (showSnippet := showSnippet)
+  let knownFailures ← parseKnownFailures block.source
+  if knownFailures.any (·.label != "cortex-resolve") then
+    throw <| IO.userError
+      "testLaurelResolution: the block records a `// current cortex-…` failure of a path \
+       that only testLaurelExecution or testLaurelVerification runs. Remove the line."
+  if skipCortexResolution then
+    if knownFailures.any (·.label == "cortex-resolve") then
+      throw <| IO.userError
+        "the block records a `// current cortex-resolve:` failure, but skips the Cortex \
+         resolution, so nothing checks it. Remove the line."
+    return
+  checkCortexLeg block "cortex-resolve" knownFailures (parseAnnotations block.source)
+    (some <$> runCortexResolutionRaw block.program) (pure ()) false showLocations showSnippet
 
 end StrataTest.Util

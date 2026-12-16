@@ -40,4 +40,6 @@ procedure gcd(a: int, b: int) returns (r: int)
 {
   if b == 0 then { r := b } else { r := gcd(b, a % b) }
 };
+// current cortex-verify: missing L7 error: postcondition does not hold
+// current cortex-verify: extra L7 error: postcondition could not be proved
 #end

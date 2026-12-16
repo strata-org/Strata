@@ -111,6 +111,11 @@ procedure readAndReturnOutOfRange(c: Counter) returns (r: nat)
   return c#count - 1
 //^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L22 error: assertion could not be proved
+// current cortex-verify: missing L84 error: postcondition could not be proved
+// current cortex-verify: missing L88 error: assertion could not be proved
+// current cortex-verify: extra L22 error: assertion does not hold
+// current cortex-verify: extra L84 error: assertion does not hold
 #end
 
 /-! Two composites whose names overlap once a separator is inserted: `A_b` with field `c`
@@ -220,6 +225,7 @@ procedure storeThroughADeclaringReceiverIsChecked(c: Counter)
   { var t: Counter := c; t }#count := -1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Cortex lowering failed: HeapExplicit: 'storeThatReplacesItsReceiverIsTheValueStored': the receiver of a field access, the target of a `new` or a thrown value is not of a type that erases to `$Composite`
 #end
 
 /-! A read through a receiver of a constrained composite type checks nothing about the receiver,
@@ -246,6 +252,7 @@ procedure readThroughABrokenConstraint(c: CB)
   var r: int := { i := i + 1; c }#v;
   check i == 1 && r == 0 - 5
 };
+// current cortex-verify: missing L7 error: assertion does not hold
 #end
 
 /-! In a loop's condition, where receivers stay unbound, an access follows its receiver's
@@ -403,4 +410,5 @@ procedure gotoLoopEvaluatesItsReceiversOnce(c: Counter)
   check i != 3
 //^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'pick' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pick' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pick' in a contract has no pure form: its body is not a single returned expression, local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, destructive assignments are not supported in transparent bodies or contracts]
 #end

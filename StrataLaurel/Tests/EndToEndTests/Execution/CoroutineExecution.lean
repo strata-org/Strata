@@ -35,7 +35,8 @@ open Strata
 
 /-- The paths `testLaurelExecution` can run here: the two interpreters (see the file
     comment). -/
-private def interpreters : MultiplePathTestOptions := { skipVerification := true }
+private def interpreters : MultiplePathTestOptions :=
+  { skipVerification := true, skipCortexInterpreter := true }
 
 /-- `interpreters` reduced to the standalone Laurel interpreter. -/
 private def laurelOnly : MultiplePathTestOptions :=

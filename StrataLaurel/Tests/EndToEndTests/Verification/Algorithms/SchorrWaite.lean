@@ -97,6 +97,7 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
   rt := r;
   mk := m
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -184,4 +185,5 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
   rt := r;
   mk := m
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end

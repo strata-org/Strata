@@ -27,6 +27,7 @@ procedure diamondField(b: Bottom)
   b#xValue := 1
 //  ^^^^^^ error: fields that are inherited multiple times can not be accessed.
 };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 /-! ## The diamond check reaches every position a field access can occupy
@@ -75,6 +76,7 @@ procedure useD2()
   var d: D2<int> := new D2<int>;
   check 1 == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 -- Twin: the same read, but `f` is inherited through ONE path, so it must be accepted.
@@ -99,6 +101,8 @@ procedure useD3()
   var d: D3<int> := new D3<int>;
   check 1 == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation]
 #end
 
 -- Ambiguous read inside a QUANTIFIER body: a sub-expression position, reached because the
@@ -118,6 +122,7 @@ procedure quantifiedDiamondRead(d: D4)
 //                           ^ error: fields that are inherited multiple times can not be accessed.
   check 1 == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 -- Twin: uniquely inherited, same quantifier position.
@@ -154,6 +159,7 @@ procedure preconditionDiamondRead(d: D6)
   opaque
   ensures 1 == 1
 { };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 -- Twin: uniquely inherited, same precondition position.
@@ -196,6 +202,7 @@ procedure callerE8(e: E8)
 {
   check 1 == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 -- Only the AMBIGUOUS field is rejected, not inheritance on a diamond-shaped hierarchy as
@@ -217,6 +224,8 @@ procedure uniquelyInheritedOnDiamondShape()
   d#lf := 5;
   check d#lf == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- Ambiguous read on a method's result, typed by the method's own type parameter: `second(d)`
@@ -238,6 +247,7 @@ procedure viaMethodTypeParam() opaque modifies * {
   var x: int := b#second(d)#f
 //                          ^ error: fields that are inherited multiple times can not be accessed.
 };
+// current cortex-verify: fails Laurel resolution failed: [fields that are inherited multiple times can not be accessed.]
 #end
 
 /-! ## Upcasting to the WRONG supertype
@@ -271,6 +281,13 @@ procedure upcastWrongInstantiation()
 //                      ^ error: expected 'BaseU<bool>', got 'BoxU2<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: expected 'BaseU<bool>', got 'BoxU2<int>'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -289,6 +306,13 @@ procedure upcastWrongRemapTarget()
 //                           ^ error: expected 'PairU<int, bool>', got 'P2U<int, bool>'
   check 1 == 1
 };
+// current cortex-resolve: missing L11 error: expected 'PairU<int, bool>', got 'P2U<int, bool>'
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -306,6 +330,13 @@ procedure upcastWrongConcretizationTarget()
 //                      ^ error: expected 'BaseV<bool>', got 'BoxV<bool>'
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: expected 'BaseV<bool>', got 'BoxV<bool>'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- An UNRELATED target: `Other<int>` is not an ancestor of `BoxU2<int>` at all. The control
@@ -327,6 +358,14 @@ procedure upcastToUnrelatedType()
 //                     ^ error: expected 'Other<int>', got 'BoxW2<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L11 error: expected 'Other<int>', got 'BoxW2<int>'
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## A CONCRETE composite extending a generic INSTANTIATION
@@ -355,6 +394,9 @@ procedure concreteChildUpcastWrongInstantiation()
 //                     ^^ error: expected 'BoxI<bool>', got 'IntBox'
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: expected 'BoxI<bool>', got 'IntBox'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 #eval testLaurelResolution <|
@@ -373,6 +415,9 @@ procedure concreteChildUpcastSwappedArguments()
 //                           ^ error: expected 'PairS<bool, int>', got 'W'
   check 1 == 1
 };
+// current cortex-resolve: missing L11 error: expected 'PairS<bool, int>', got 'W'
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- A diamond-inherited field read on a GENERIC receiver. The receiver's type is `.Applied`
@@ -396,6 +441,14 @@ procedure diamondFieldOnGenericReceiver()
 //                ^ error: fields that are inherited multiple times can not be accessed.
   check 1 == 1
 };
+// current cortex-resolve: missing L12 error: fields that are inherited multiple times can not be accessed.
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An inherited generic METHOD on a diamond
@@ -498,6 +551,7 @@ procedure noTypeArgumentAtStake(d: DG<int>) opaque {
   var r: int := upcastOnly(d, 1);
   check r == 1
 };
+// current cortex-verify: fails Laurel resolution failed: ['if' branches have incompatible types 'GBaseG<int>' and 'DG<int>']
 #end
 
 -- An `extends` cycle is rejected at the parent that closes it, a self cycle included.
@@ -509,4 +563,6 @@ composite B extends A { var y: int }
 //                  ^ error: a composite type can not inherit from itself
 composite C extends C { var z: int }
 //                  ^ error: a composite type can not inherit from itself
+// current cortex-resolve: missing L3 error: a composite type can not inherit from itself
+// current cortex-resolve: missing L5 error: a composite type can not inherit from itself
 #end

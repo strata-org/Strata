@@ -38,6 +38,7 @@ procedure unguardedCast(x: Box) opaque { var y: PositiveBox := x as PositiveBox 
 //                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 procedure testIsTheConstraint(x: Box) opaque { check x is PositiveBox };
 //                                             ^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+// current cortex-verify: fails Cortex lowering failed: HeapExplicit: a type test against a constrained type whose constraint reads the heap is not lowered onto the heap API
 #end
 
 #eval testLaurelVerification <|
@@ -47,6 +48,7 @@ composite Box<T> { var v: T }
 constrained CB = b: Box<int> where true witness <??>
 
 procedure genericCastAndTest(x: Box<int>) opaque { var y: CB := x as CB; check x is CB };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #eval testLaurelVerification <|
@@ -65,4 +67,7 @@ procedure ancestorAsPD(a: Animal) opaque { var p: PD := a as PD };
 procedure catIsNotPD() opaque { var c: Animal := new Cat; check !(c is PD) };
 procedure dogIsPD() opaque { var d: Animal := new Dog; check d is PD; var p: PD := d as PD };
 procedure dogParamIsPD(d: Dog) opaque { check d is PD };
+// current cortex-verify: missing L9 error: precondition does not hold
+// current cortex-verify: missing L9 error: assertion does not hold
+// current cortex-verify: extra L9 error: assertion does not hold
 #end

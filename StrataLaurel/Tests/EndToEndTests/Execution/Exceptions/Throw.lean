@@ -135,6 +135,8 @@ procedure catchesInt()
     out := -1
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type]
 #end
 
 -- The thrown primitive is observable in the handler, and a case's `ensures` can
@@ -167,6 +169,8 @@ procedure readsCode()
     out := e
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'throwsCode']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'throwsCode']
 #end
 
 -- REGRESSION (dropped handler over a primitive `throws`). The two cases above are
@@ -224,4 +228,6 @@ procedure handlerRunsForPrimitiveThrows()
   out := catchesSeven();
   check out == -7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'throwsSeven']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'throwsSeven']
 #end

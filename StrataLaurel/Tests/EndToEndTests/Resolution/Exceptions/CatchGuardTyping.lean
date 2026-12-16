@@ -34,6 +34,7 @@ procedure badGuard()
     check true
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [the `catch` clause(s) of this `try` can never fire: no exception type could be determined for the `try` body, so they are discarded and the body is verified as if no handler were present, expected 'bool', got 'int']
 #end
 
 -- A union guard whose operand is not boolean.
@@ -50,4 +51,5 @@ procedure badUnionGuard() opaque {
     check true
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [the `catch` clause(s) of this `try` can never fire: no exception type could be determined for the `try` body, so they are discarded and the body is verified as if no handler were present, expected 'bool', got 'int']
 #end

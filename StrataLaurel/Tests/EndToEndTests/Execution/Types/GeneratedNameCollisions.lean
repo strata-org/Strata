@@ -66,6 +66,7 @@ procedure useBox()
   bi#val := 7;
   check bi#val == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A reserved heap-model type name -/
@@ -84,6 +85,7 @@ procedure useField()
   b#val := 7;
   check b#val == 7
 };
+// current cortex-verify: missing L2 error: Duplicate definition 'Field' is already defined in this scope
 #end
 
 -- TWO independent collisions in one program: both are reported. The cascade filter drops
@@ -105,6 +107,9 @@ procedure useBoth()
   var t: TypeTag := new TypeTag;
   check f#val == t#val
 };
+// current cortex-verify: missing L2 error: Duplicate definition 'Field' is already defined in this scope
+// current cortex-verify: missing L4 error: Duplicate definition 'TypeTag' is already defined in this scope
+// current cortex-verify: extra L13 error: assertion does not hold
 #end
 
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
@@ -121,6 +126,7 @@ procedure useComposite()
   c#val := 7;
   check c#val == 7
 };
+// current cortex-verify: missing L2 error: Duplicate definition 'Composite' is already defined in this scope
 #end
 
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
@@ -137,4 +143,5 @@ procedure useHeap()
   h#val := 7;
   check h#val == 7
 };
+// current cortex-verify: missing L2 error: Duplicate definition 'Heap' is already defined in this scope
 #end

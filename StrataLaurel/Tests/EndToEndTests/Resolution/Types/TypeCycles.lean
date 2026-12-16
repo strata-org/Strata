@@ -60,4 +60,17 @@ type S<T> = Set<S>
 // A use of `M` gets the type error it causes besides the cycle error above.
 procedure p() opaque { var x: M := 1; check true };
 //                                 ^ error: expected 'M', got 'int'
+// current cortex-resolve: missing L2 error: type 'M' is defined in terms of itself
+// current cortex-resolve: missing L6 error: type 'Q' is defined in terms of itself
+// current cortex-resolve: missing L8 error: type 'P' is defined in terms of itself
+// current cortex-resolve: missing L10 error: type 'A' is defined in terms of itself
+// current cortex-resolve: missing L12 error: type 'B' is defined in terms of itself
+// current cortex-resolve: missing L15 error: type 'U' is defined in terms of itself
+// current cortex-resolve: missing L19 error: type 'J' is defined in terms of itself
+// current cortex-resolve: missing L28 error: type 'W' is defined in terms of itself
+// current cortex-resolve: missing L30 error: type 'V' is defined in terms of itself
+// current cortex-resolve: missing L37 error: 'F' expects 2 type argument(s) but 1 were provided
+// current cortex-resolve: missing L40 error: type 'S' is defined in terms of itself
+// current cortex-resolve: missing L43 error: expected 'M', got 'int'
+// current cortex-resolve: extra L2 strata-bug: UserDefined type M could not be resolved to a composite or datatype
 #end

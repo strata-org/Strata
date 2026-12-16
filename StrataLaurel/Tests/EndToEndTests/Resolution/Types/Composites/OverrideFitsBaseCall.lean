@@ -31,6 +31,14 @@ composite Sub<T> extends Box<T> {
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'nat31', got 'T'. An override must accept the arguments of the method it overrides and return values of its output types.
 }
 procedure u() opaque { var b: Box<int> := new Sub<int>; var r: nat31 := b#get(1) };
+// current cortex-resolve: missing L7 error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'nat31', got 'T'. An override must accept the arguments of the method it overrides and return values of its output types.
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- So for a parameter: a call of `Box.get` passes a `T` as `Sub.get`'s `d: int`.
@@ -45,6 +53,14 @@ composite Sub<T> extends Box<T> {
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'int', got 'T'
 }
 procedure u() opaque { var b: Box<int> := new Sub<int>; var r: int := b#get(1, 1) };
+// current cortex-resolve: missing L6 error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'int', got 'T'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- And for an array parameter, in a program that calls no `get`: a call of `Box.get` passes an
@@ -59,6 +75,11 @@ composite Sub<T> extends Box<T> {
   procedure get(self: Sub<T>, d: Array<int>) returns (r: int) opaque { r := 1 };
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'Array<int>', got 'Array<T>'
 }
+// current cortex-resolve: missing L6 error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'Array<int>', got 'Array<T>'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- An override is reported once, though the call through each ancestor declaring the method
@@ -77,6 +98,13 @@ composite Sub<T> extends Mid<T> {
   procedure get(self: Sub<T>, d: T) returns (r: T) opaque { r := d };
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Mid': where a call of 'Mid.get' runs it, expected 'nat31', got 'T'. An override must accept the arguments of the method it overrides and return values of its output types.
 }
+// current cortex-resolve: missing L10 error: override 'Sub.get' is incompatible with the method it overrides on 'Mid': where a call of 'Mid.get' runs it, expected 'nat31', got 'T'. An override must accept the arguments of the method it overrides and return values of its output types.
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- An override is typed against every ancestor declaring the method, not only its parents: here
@@ -93,6 +121,12 @@ composite Sub<T> extends Mid<T> {
   procedure get(self: Sub<T>, d: T) returns (r: T) opaque { r := d };
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'nat31', got 'T'
 }
+// current cortex-resolve: missing L8 error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, expected 'nat31', got 'T'
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- Typed once per distinct parameter and output types: `A.get`'s `Animal` takes `Sub.get`'s `Dog`;
@@ -113,6 +147,7 @@ composite Sub extends A, B {
   procedure get<V>(self: Sub, d: int, e: V) returns (r: Dog) opaque { r := new Dog };
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'B': where a call of 'B.get' runs it, expected 'Cat', got 'Dog'
 }
+// current cortex-resolve: missing L12 error: override 'Sub.get' is incompatible with the method it overrides on 'B': where a call of 'B.get' runs it, expected 'Cat', got 'Dog'
 #end
 
 -- A view whose parameter types differ from another's, at equal output types, is typed too: through
@@ -128,6 +163,11 @@ composite Sub<T> extends Box<T>, M2 {
   procedure get<V>(self: Sub<T>, d: T, e: V) returns (r: int) opaque { r := 1 };
 //          ^^^ error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, cannot pass 'int' as the 'T' parameter of 'get'
 }
+// current cortex-resolve: missing L7 error: override 'Sub.get' is incompatible with the method it overrides on 'Box': where a call of 'Box.get' runs it, cannot pass 'int' as the 'T' parameter of 'get'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- The receiver is checked like any argument: a call of `Base.m` passes a `Sub` as `Sub.m`'s
@@ -143,6 +183,7 @@ composite Sub extends Base {
   procedure m(self: Other, x: int) returns (r: int) opaque { r := 1 };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Sub' as the 'Other' receiver of 'm'
 }
+// current cortex-resolve: missing L7 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Sub' as the 'Other' receiver of 'm'
 #end
 
 -- An override's own type parameters are inferred from the base's parameter types: `Pair<V, V>`
@@ -161,6 +202,10 @@ composite Sub extends Base {
   procedure m<V>(self: Sub, x: Pair<V, V>) returns (r: int) opaque { r := 1 };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Pair<int, bool>' as the 'Pair<int, int>' parameter of 'm'
 }
+// current cortex-resolve: missing L10 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Pair<int, bool>' as the 'Pair<int, int>' parameter of 'm'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- A bare `V` output is inferred from the arguments, here as `Dog`, where `Base.m` returns a `Cat`.
@@ -177,6 +222,7 @@ composite Sub extends Base {
   procedure m<V>(self: Sub, x: V) returns (r: V) opaque { r := x };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected 'Cat', got 'Dog'
 }
+// current cortex-resolve: missing L9 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected 'Cat', got 'Dog'
 #end
 
 -- A bare `V` output leaves `V` to the arguments, which disagree.
@@ -193,6 +239,7 @@ composite Sub extends Base {
   procedure m<V>(self: Sub, x: V, y: V) returns (r: V) opaque { r := x };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot infer type argument 'V' of 'm': 'Dog' and 'Cat' disagree
 }
+// current cortex-resolve: missing L9 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot infer type argument 'V' of 'm': 'Dog' and 'Cat' disagree
 #end
 
 -- The base method's type parameters and the overrider's are fixed, so they disagree as `Dog` and
@@ -207,6 +254,11 @@ composite Sub<T> extends Box<T> {
   procedure m<U>(self: Sub<T>, x: U, y: U) returns (r: int) opaque { r := 1 };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Box': where a call of 'Box.m' runs it, cannot infer type argument 'U' of 'm': 'V' and 'T' disagree
 }
+// current cortex-resolve: missing L6 error: override 'Sub.m' is incompatible with the method it overrides on 'Box': where a call of 'Box.m' runs it, cannot infer type argument 'U' of 'm': 'V' and 'T' disagree
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- The base method's `T` is not the overrider's, though they share a name.
@@ -220,6 +272,9 @@ composite Sub<T> extends Base {
   procedure m(self: Sub<T>, x: T) returns (r: int) opaque { r := 1 };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Base.m.T' as the 'T' parameter of 'm'
 }
+// current cortex-resolve: missing L6 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot pass 'Base.m.T' as the 'T' parameter of 'm'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- A type parameter of the override that a call of the base leaves open is reported, without
@@ -234,6 +289,7 @@ composite Sub extends Base {
   procedure m<V>(self: Sub, x: int) returns (r: int) opaque { r := 1 };
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot infer type argument 'V' of 'm'. An override must accept
 }
+// current cortex-resolve: missing L6 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, cannot infer type argument 'V' of 'm'. An override must accept
 #end
 
 -- An output narrower in the base than in the override is a type error: a call of `Base.m` would
@@ -251,6 +307,7 @@ composite Sub extends Base {
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected 'Dog', got 'Animal'
 }
 procedure main() opaque modifies * { var b: Base := new Sub; var r: Dog := b#m(); var k: int := r#bark };
+// current cortex-resolve: missing L8 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected 'Dog', got 'Animal'
 #end
 
 -- So is an override with fewer outputs than its base.
@@ -265,6 +322,7 @@ composite Sub extends Base {
 //          ^ error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected '(int, int)', got 'int'
 }
 procedure main() opaque modifies * { var x: Base := new Sub; assign var a: int, var b: int := x#m() };
+// current cortex-resolve: missing L6 error: override 'Sub.m' is incompatible with the method it overrides on 'Base': where a call of 'Base.m' runs it, expected '(int, int)', got 'int'
 #end
 
 -- An inheritance cycle is reported, and nothing about its overrides.
@@ -275,4 +333,10 @@ composite Cell<X> { var v: X }
 composite A<T> extends B<Cell<T>> { procedure m(self: A<T>, x: T) returns (r: int) opaque { r := 0 }; }
 composite B<T> extends A<Cell<T>> { procedure m(self: B<T>, x: T) returns (r: int) opaque { r := 0 }; }
 //                     ^^^^^^^^^^ error: a composite type can not inherit from itself
+// current cortex-resolve: missing L4 error: a composite type can not inherit from itself
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end

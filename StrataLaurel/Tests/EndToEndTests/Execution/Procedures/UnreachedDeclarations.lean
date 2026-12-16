@@ -26,4 +26,5 @@ procedure main()
 {
   check 1 + 1 == 2
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types]
 #end

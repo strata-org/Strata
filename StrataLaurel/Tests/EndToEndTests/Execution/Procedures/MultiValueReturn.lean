@@ -86,6 +86,8 @@ procedure main() entry
   check c == 11;
   check o == 10
 };
+// current cortex-verify: extra L63 error: assertion could not be proved
+// current cortex-verify: extra L64 error: assertion could not be proved
 #end
 
 /-! A wrong expectation fails on every path, so the cases above are not passing
@@ -109,4 +111,6 @@ procedure main() entry
   check x == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L13 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end

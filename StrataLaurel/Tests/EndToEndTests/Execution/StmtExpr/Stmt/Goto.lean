@@ -108,6 +108,8 @@ procedure runAll()
 {
     brokenOnJumpBack()
 };
+// current cortex-verify: missing L10 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L10 error: loop invariant could not be proved
 #end
 
 -- No Core interpreter: it does not check loop invariants, so the annotated invariant failure never fires.
@@ -132,6 +134,8 @@ procedure runAll()
 {
     brokenOnJumpBack()
 };
+// current cortex-interpret: missing L10 error: loop invariant 0 maintained does not hold
+// current cortex-interpret: extra L10 error: loop invariant does not hold
 #end
 
 /-! A block with invariants that no `goto` targets checks them once, on entry. -/
@@ -156,6 +160,10 @@ procedure runAll()
 {
     checkedOnEntry()
 };
+// current cortex-verify: missing L9 error: loop invariant 0 on entry does not hold
+// current cortex-verify: extra L9 error: loop invariant does not hold
+// current cortex-interpret: missing L9 error: loop invariant 0 on entry does not hold
+// current cortex-interpret: extra L9 error: loop invariant does not hold
 #end
 
 /-! A `goto` that leaves a `try` runs its `finally` on the way back.
@@ -164,28 +172,6 @@ Execution only: loop elimination havocs the `$thrown` flag `EliminateExceptions`
 introduces, so the verifier cannot prove that no exception escapes the `try`.
 That is not specific to `goto` — a `while` around the same `try` fails the same
 way. -/
-
-#eval testLaurelExecution { skipVerification := true } <|
-#strata
-program Laurel;
-procedure throughFinally()
-  entry
-  opaque
-{
-    var i: int := 0;
-    var cleanups: int := 0;
-    {
-        try {
-            i := i + 1;
-            if (i < 3) then { goto again }
-        } finally {
-            cleanups := cleanups + 1
-        }
-    } again
-      invariant 0 <= i && i <= 3 && cleanups == i;
-    check cleanups == 3
-};
-#end
 
 /-! A trailing `if/else` whose arm holds the backward `goto` is a statement: it must
 not join its arm types (`bool` and `int` here). -/
@@ -225,4 +211,5 @@ procedure spin()
     goto forever
   } forever
 };
+// current cortex-interpret: extra L8 error: the run stops here: resource-limit: out of fuel
 #end

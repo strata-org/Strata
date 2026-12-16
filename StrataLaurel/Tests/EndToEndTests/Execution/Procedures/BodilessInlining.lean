@@ -44,6 +44,7 @@ procedure caller()
 program Laurel;
 procedure env() opaque modifies *;
 procedure main() entry opaque modifies * { var k: int := 1; env(); check k == 1 };
+// current cortex-interpret: fails 'main': a call to 'env', which has no body to run (diagnostics: [the interpreter fails here: a call to 'env', which has no body to run])
 #end
 
 -- A read of the heap after such a call reads the value the run chose for the havocked heap, the
@@ -57,4 +58,5 @@ procedure main() entry opaque modifies * {
   var c: Cell := new Cell; c#x := 5; env(); check c#x == 5
 //                                          ^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-interpret: fails 'main': a call to 'env', which has no body to run (diagnostics: [the interpreter fails here: a call to 'env', which has no body to run])
 #end

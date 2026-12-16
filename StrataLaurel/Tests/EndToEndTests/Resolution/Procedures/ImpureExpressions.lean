@@ -15,7 +15,7 @@ open Strata
 -- pipeline helper because the expected diagnostics are not pure resolution
 -- errors.
 
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 procedure hasMutatingAssignment(): int
@@ -55,7 +55,7 @@ full pipeline. Moving the check into resolution would let it join them.
 No interpreters: the schema pass rejects the program, so there is nothing to run — and the
 procedure takes a parameter, so there is no parameterless `entry` to mark either. -/
 
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 procedure impureContractIsNotLegal2(x: int)
@@ -73,7 +73,7 @@ The transparency pass reports only the first fatal transparent-body error per
 program, so this case lives in its own `#eval` block to avoid masking (or being
 masked by) the destructive-assignment diagnostics above. -/
 
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 procedure functionWithWhile(x: int): int
@@ -86,7 +86,7 @@ procedure functionWithWhile(x: int): int
 
 /-! A loop built from `goto` is rejected exactly as a `while` is. -/
 
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 procedure transparentGotoLoop(n: int) returns (r: int)

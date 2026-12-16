@@ -68,6 +68,8 @@ procedure runAll()
 {
     badInitialInvariant()
 };
+// current cortex-interpret: missing L7 error: loop invariant 0 on entry does not hold
+// current cortex-interpret: extra L7 error: loop invariant does not hold
 #end
 
 -- No Core interpreter: it does not check loop invariants, so the annotated invariant failure never fires.
@@ -95,6 +97,8 @@ procedure runAll()
 {
     secondInvariantFails()
 };
+// current cortex-interpret: missing L9 error: loop invariant 1 on entry does not hold
+// current cortex-interpret: extra L9 error: loop invariant does not hold
 #end
 
 /-! ## An invariant is checked before the condition, which may assign
@@ -119,6 +123,8 @@ procedure invariantIsCheckedBeforeTheConditionAssigns()
     };
     check x == 5
 };
+// current cortex-interpret: missing L8 error: loop invariant 0 on entry does not hold
+// current cortex-interpret: extra L8 error: loop invariant does not hold
 #end
 
 #eval testLaurelExecution {} <|
@@ -154,6 +160,7 @@ procedure spin()
     i := i + 1
   }
 };
+// current cortex-interpret: extra L7 error: the run stops here: resource-limit: out of fuel
 #end
 
 /-- error: out of fuel
@@ -175,6 +182,7 @@ procedure spinAroundInnerLoop()
     i := i + 1
   }
 };
+// current cortex-interpret: extra L10 error: the run stops here: resource-limit: out of fuel
 #end
 
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true } <|
@@ -190,6 +198,7 @@ procedure longBracedLoop()
   };
   check i == 600000
 };
+// current cortex-interpret: extra L7 error: the run stops here: resource-limit: out of fuel
 #end
 
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true } <|
@@ -206,6 +215,7 @@ procedure longLabelledLoop()
   } next;
   check i == 600000
 };
+// current cortex-interpret: extra L7 error: the run stops here: resource-limit: out of fuel
 #end
 
 /-- error: out of fuel
@@ -229,4 +239,5 @@ procedure labelledLoopsShareBudget()
     if (j == 0) then { exit second }
   } second
 };
+// current cortex-interpret: extra L7 error: the run stops here: resource-limit: out of fuel
 #end

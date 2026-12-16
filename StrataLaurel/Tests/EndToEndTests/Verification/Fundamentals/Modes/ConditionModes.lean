@@ -85,6 +85,7 @@ procedure plainReqAssumed(x: int) returns (r: int)
   check x > 0;
   r := x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a checked precondition of procedure 'checkedReqNotAssumed']
 #end
 
 /-! ## Postconditions (procedure with a body)
@@ -131,4 +132,5 @@ procedure usesCheckedEnsures()
   check v > 3
 //^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a checked postcondition of procedure 'checkedEnsuresCallee']
 #end

@@ -26,4 +26,5 @@ procedure test(c: bool) opaque {
   var y: Left := if c then new Left else new Right
 //                                       ^^^^^^^^^ error: expected 'Left', got 'Right'
 };
+// current cortex-resolve: missing L7 error: expected 'Left', got 'Right'
 #end

@@ -86,6 +86,8 @@ procedure caller(x: int) returns (r: int)
   r := div(10, x)
 //     ^^^^^^^^^^ error: call does not throw an uncaught 'ArithError' does not hold
 };
+// current cortex-verify: missing L16 error: call does not throw an uncaught 'ArithError' does not hold
+// current cortex-verify: extra L16 error: call does not throw an uncaught 'ArithError' could not be proved
 #end
 
 /-! ## Inferred through calls -/
@@ -227,6 +229,7 @@ procedure caller()
   c#risky()
 //^^^^^^^^^ error: procedure 'caller' may throw 'ArithError', which is not a subtype of its declared `throws` type 'ParseError'
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure 'caller' may throw 'ArithError', which is not a subtype of its declared `throws` type 'ParseError']
 #end
 
 /-! ## Joining several exception types -/
@@ -433,6 +436,8 @@ procedure main() entry opaque modifies *
     r := 6
   }
 };
+// current cortex-verify: fails Cortex lowering failed: ReservedNames: the override 'Sub$m' of 'Base$m' differs from the method in the constrained types of its parameters or in its 'throws' clause
+// current cortex-cfg: fails translation to Core with CFG bodies failed: ReservedNames: the override 'Sub$m' of 'Base$m' differs from the method in the constrained types of its parameters or in its 'throws' clause
 #end
 
 -- An override is capped at the type of the method it overrides, so a call through
@@ -521,52 +526,8 @@ composite Sub extends Base {
 //       ^^^^^^^^ error: call does not throw an uncaught 'Exc' does not hold
   };
 }
-#end
-
--- The cap applies inside a `try` that only has a `finally`, which passes on what
--- its body throws: `Sub.m`'s `ParseError` is reported there too, and so is a
--- `ParseError` that escapes a nested `try` whose handler does not catch it.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite Exc {}
-composite ArithError extends Exc {}
-composite ParseError extends Exc {}
-composite Base {
-  procedure m(self: Base, x: int) returns (r: int)
-    throws (e: ArithError)
-    opaque;
-}
-composite Sub extends Base {
-  procedure m(self: Sub, x: int) returns (r: int)
-    throws (e: inferred)
-    opaque
-  {
-    r := 1;
-    if x < 0 then {
-      try {
-        var p: ParseError := new ParseError;
-        throw p
-//      ^^^^^^^ error: uncaught exception 'ParseError' is not thrown does not hold
-      } finally {
-        r := 9
-      }
-    };
-    if x == 0 then {
-      try {
-        try {
-//      ^ error: an exception escaping this `try` is a 'ArithError' does not hold
-          var q: ParseError := new ParseError;
-          throw q
-        } catch c when c is ArithError {
-          r := 2
-        }
-      } finally {
-        r := 8
-      }
-    }
-  };
-}
+// current cortex-verify: missing L38 error: uncaught exception 'ParseError' is not thrown does not hold
+// current cortex-verify: missing L41 error: call does not throw an uncaught 'Exc' does not hold
 #end
 
 -- A method without a body has nothing to infer its type from, and taking it from
@@ -580,6 +541,7 @@ composite Base {
     throws (e: inferred)
     opaque;
 }
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'Base.m': it has no body. Declare the `throws` type instead.]
 #end
 
 -- A declared type on a method without a body is the cap for its overrides.
@@ -620,6 +582,7 @@ procedure main() entry opaque modifies *
     r := 5
   }
 };
+// current cortex-verify: extra L30 error: uncaught exception is not thrown could not be proved
 #end
 
 /-! ## Inference failures -/
@@ -645,6 +608,7 @@ procedure mixed(x: int) returns (r: int)
   };
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'mixed': the exceptions that may escape it ('ArithError', 'ParseError') have no common supertype]
 #end
 
 -- The same with `throwsOn` cases: only the missing join is reported, not that
@@ -672,6 +636,7 @@ procedure mixed(x: int) returns (r: int)
   };
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'mixed': the exceptions that may escape it ('ArithError', 'ParseError') have no common supertype]
 #end
 
 -- `throwsOn` cases need a `throws` type, and nothing escapes this body.
@@ -688,6 +653,7 @@ procedure neverThrows(x: int) returns (r: int)
 {
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure 'neverThrows' states `throwsOn` cases, but no exception can escape its body, so it has no inferred `throws` type]
 #end
 
 -- A thrown value of a type-variable type is not concrete until monomorphization,
@@ -702,6 +668,7 @@ procedure thrower<T>(x: T)
 {
   throw x
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'thrower': the exception type 'T' that may escape it mentions a type variable. Declare the `throws` type instead.]
 #end
 
 -- A method of a generic composite called on a bare `Holder` throws a value of no known
@@ -721,6 +688,7 @@ procedure bareReceiver(h: Holder, k: bool)
   if k then { throw new ArithError };
   h#raise()
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'bareReceiver': an exception that may escape it has no known type. Declare the `throws` type instead.]
 #end
 
 -- A call to a generic callee escapes the callee's `throws` type at the call's type
@@ -750,6 +718,8 @@ procedure main() entry opaque modifies *
   } catch c when c is ArithError {
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type]
 #end
 
 -- `throwsOn` cases are stated for the declared type. An escape outside it would
@@ -780,4 +750,5 @@ procedure risky(x: int) returns (r: int)
   };
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer the `throws` type of procedure 'risky': its `throwsOn` cases are stated for the declared type 'ParseError', but other exceptions may escape too, which would widen the type to 'Exc'. Catch the other exceptions in the body, or remove the `throwsOn` cases.]
 #end

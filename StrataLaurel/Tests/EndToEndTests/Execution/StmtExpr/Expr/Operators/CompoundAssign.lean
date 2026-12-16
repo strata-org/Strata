@@ -151,6 +151,7 @@ procedure runAll() entry opaque {
   constrainedInt();
   rightAssocChain()
 };
+// current cortex-interpret: fails 'runAll': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
 #end
 
 -- Compound assignment on composite-type fields, including chained targets.
@@ -267,6 +268,7 @@ procedure runAll() entry opaque modifies * {
   stringFieldConcat();
   intFieldDiv()
 };
+// current cortex-interpret: fails 'runAll': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
 #end
 
 /-! `x /= d` is `x := x / d`, so a zero divisor violates the same precondition. -/
@@ -331,6 +333,14 @@ procedure receiverEvaluatedOnce()
   check old == 1;
   check o#f == 2
 };
+// current cortex-verify: extra L17 error: assertion does not hold
+// current cortex-verify: extra L18 error: assertion does not hold
+// current cortex-verify: extra L30 error: assertion does not hold
+// current cortex-verify: extra L32 error: assertion does not hold
+// current cortex-interpret: extra L17 error: assertion does not hold
+// current cortex-interpret: extra L18 error: assertion does not hold
+// current cortex-interpret: extra L30 error: assertion does not hold
+// current cortex-interpret: extra L32 error: assertion does not hold
 #end
 
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
@@ -352,4 +362,5 @@ procedure compoundOnViolatedReceiver(c: CB)
   c#v++;
   check c#v == 0 - 3
 };
+// current cortex-verify: missing L5 error: assertion does not hold
 #end

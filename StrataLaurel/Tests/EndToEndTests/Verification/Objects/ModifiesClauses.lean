@@ -153,6 +153,11 @@ procedure modifiesWildcardAndSpecificCaller()
   check x == d#value // fails because modifies * subsumes modifies c
 //^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L46 error: modifies clause does not hold
+// current cortex-verify: missing L53 error: modifies clause does not hold
+// current cortex-verify: missing L61 error: modifies clause could not be proved
+// current cortex-verify: extra L21 error: assertion could not be proved
+// current cortex-verify: extra L83 error: assertion does not hold
 #end
 
 /-
@@ -200,6 +205,9 @@ procedure fieldGranularCaller()
   check a#balance == oldBalance
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L28 error: assertion could not be proved
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L31 error: assertion could not be proved
 #end
 
 /-
@@ -224,6 +232,7 @@ procedure overreachingDeposit(self: Account2, amount: int) returns (r: bool)
   self#count := self#count + 1;
   true
 };
+// current cortex-verify: missing L7 error: modifies clause does not hold
 #end
 
 /-
@@ -272,6 +281,9 @@ procedure crossTypeCaller()
   check b1#x == oldB1x
 //^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L32 error: assertion could not be proved
+// current cortex-verify: extra L34 error: assertion could not be proved
 #end
 
 /-
@@ -308,6 +320,10 @@ procedure vacuityTrapCaller()
   check a#balance == oldBalance
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L26 error: assertion could not be proved
+// current cortex-verify: extra L22 error: assertion does not hold
+// current cortex-verify: extra L24 error: assertion does not hold
+// current cortex-verify: extra L26 error: assertion does not hold
 #end
 
 /-
@@ -347,6 +363,7 @@ procedure multiFieldCaller()
   check t#y == oldY
 //^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L25 error: assertion could not be proved
 #end
 
 /-
@@ -394,6 +411,8 @@ procedure mixedCaller()
   check p#f == oldPf
 //^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L32 error: assertion could not be proved
 #end
 
 /-
@@ -430,6 +449,7 @@ procedure inheritanceCaller()
   check d#bval == oldBval
 //^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L24 error: assertion could not be proved
 #end
 
 
@@ -451,4 +471,5 @@ procedure overreachX(self: Pair)
 {
   self#y := self#y + 1
 };
+// current cortex-verify: missing L7 error: modifies clause does not hold
 #end

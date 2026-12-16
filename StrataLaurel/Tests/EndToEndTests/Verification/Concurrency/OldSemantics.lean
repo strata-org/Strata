@@ -40,7 +40,7 @@ preserves the *current* heap value across each env step — even when
 the body changes that value between yields.
 -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -70,7 +70,7 @@ procedure entry and yield 1. Under per-yield semantics:
 If `old` were procedure-entry, yield 2 would also fail.
 -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -101,7 +101,7 @@ Confirms `$h_yield_prev` tracks the *most recent* yield, not any
 earlier one.
 -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

@@ -55,6 +55,7 @@ procedure withParam($p: int) opaque {
 procedure withTypeParam<$T>(x: $T) opaque {
 //                      ^^ error: type parameter name '$T' may not start with '$': that namespace is reserved for compiler-generated names
 };
+// current cortex-verify: fails Laurel resolution failed: [type name '$alias' may not start with '$': that namespace is reserved for compiler-generated names, constructor name '$Ctor' may not start with '$': that namespace is reserved for compiler-generated names, constructor argument name '$arg' may not start with '$': that namespace is reserved for compiler-generated names, type name '$Handle' may not start with '$': that namespace is reserved for compiler-generated names, type parameter name '$T' may not start with '$': that namespace is reserved for compiler-generated names, value binding name '$v' may not start with '$': that namespace is reserved for compiler-generated names, field name '$field' may not start with '$': that namespace is reserved for compiler-generated names, procedure name '$proc' may not start with '$': that namespace is reserved for compiler-generated names, parameter name '$p' may not start with '$': that namespace is reserved for compiler-generated names, type parameter name '$T' may not start with '$': that namespace is reserved for compiler-generated names, file-scope global name '$global' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### Binders inside a body -/
@@ -79,6 +80,7 @@ procedure catchBinder() opaque {
     check true
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [variable name '$local' may not start with '$': that namespace is reserved for compiler-generated names, bound variable name '$q' may not start with '$': that namespace is reserved for compiler-generated names, catch binding name '$e' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### A coroutine's channel bindings
@@ -89,7 +91,7 @@ and in the `guarantees`/`relies` clauses — so they can shadow a generated name
 exactly as a parameter can. -/
 
 #guard_msgs in
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 coroutine emit() yields ($x: int)
@@ -101,7 +103,7 @@ coroutine emit() yields ($x: int)
 #end
 
 #guard_msgs in
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 coroutine take() resumes ($y: int)
@@ -121,6 +123,7 @@ composite Err {}
 procedure mayThrow() throws ($e: Err) opaque {
 //                           ^^ error: throws binding name '$e' may not start with '$': that namespace is reserved for compiler-generated names
 };
+// current cortex-verify: fails Laurel resolution failed: [throws binding name '$e' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### A block label -/
@@ -133,6 +136,7 @@ procedure labelled() opaque {
   { check true } $lbl
 //^^^^^^^^^^^^^^^^^^^ error: block label name '$lbl' may not start with '$': that namespace is reserved for compiler-generated names
 };
+// current cortex-verify: fails Laurel resolution failed: [block label name '$lbl' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### `$result` is legal as a procedure's sole output
@@ -178,6 +182,7 @@ procedure twoOutputs(x: int) returns (a: int, $result: int) opaque {
   a := x;
   $result := x
 };
+// current cortex-verify: fails Laurel resolution failed: [output parameter name '$result' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### …and only under that exact spelling
@@ -193,6 +198,7 @@ procedure soleOther(x: int) returns ($foo: int) opaque {
 //                                   ^^^^ error: output parameter name '$foo' may not start with '$': that namespace is reserved for compiler-generated names
   $foo := x
 };
+// current cortex-verify: fails Laurel resolution failed: [output parameter name '$foo' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### An escaped spelling does not open the namespace
@@ -208,6 +214,7 @@ program Laurel;
 procedure |$piped|() opaque {
 //        ^^^^^^^^ error: procedure name '$piped' may not start with '$': that namespace is reserved for compiler-generated names
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure name '$piped' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 #guard_msgs in
@@ -217,6 +224,7 @@ program Laurel;
 procedure «$quoted»() opaque {
 //        ^^^^^^^^^ error: procedure name '$quoted' may not start with '$': that namespace is reserved for compiler-generated names
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure name '$quoted' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ### A `$` that is not first is left alone
@@ -251,6 +259,8 @@ procedure useThem()
   var d: my$dt := My$Ctor(3);
   check my$dt..my$arg(d) == 3
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-interpret: fails 'useThem': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 -- An OUTPUT parameter named `$heap` is the case that matters most for this rule: the heap
@@ -270,4 +280,6 @@ procedure userHeapOutput() returns ($heap: int)
   o#v := 5;
   $heap := 0
 };
+// current cortex-resolve: missing L3 error: parameter name '$heap' is reserved for the compiler-generated heap variable; rename it
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support the frame of procedure 'userHeapOutput'
 #end

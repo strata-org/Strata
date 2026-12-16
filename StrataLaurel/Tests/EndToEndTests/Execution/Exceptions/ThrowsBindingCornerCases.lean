@@ -44,6 +44,8 @@ procedure runAll() entry
     check err#code == 5
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'binderShadowsInput']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'binderShadowsInput']
 #end
 
 #guard_msgs in
@@ -74,4 +76,6 @@ procedure runAll() entry
     check err#code == 5
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'shortFormThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'shortFormThrows']
 #end

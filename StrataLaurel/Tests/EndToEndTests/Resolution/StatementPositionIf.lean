@@ -124,6 +124,8 @@ procedure valueIf(c: bool)
   check (if c then 1 else true) == 3
 //       ^^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'bool'
 };
+// current cortex-resolve: missing L5 error: 'if' branches have incompatible types 'int' and 'bool'
+// current cortex-resolve: extra L1 error: procedure valueIf: Impossible to unify int with bool.
 #end
 
 -- Non-block arms of different types: calls, `++`/`--`, assignments, `return`.
@@ -159,6 +161,7 @@ procedure trailingGeneric()
   mk()
 //^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L7 error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 #end
 
 #eval testLaurelResolution <|
@@ -173,6 +176,8 @@ procedure genericInArm(c: bool)
   if c then mk() else check true
 //          ^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L6 error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: missing L8 error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 #end
 
 -- An `if` in a slot with an expected type still pushes it into the arms.

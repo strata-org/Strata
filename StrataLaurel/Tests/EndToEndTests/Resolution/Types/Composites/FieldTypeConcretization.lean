@@ -53,6 +53,12 @@ procedure ownFieldWriteWrongType(g: GHolder<Pair<int, bool>>)
   g#h := o
 //       ^ error: expected 'Pair<int, bool>', got 'Other'
 };
+// current cortex-resolve: missing L12 error: expected 'Pair<int, bool>', got 'Other'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support the frame of procedure 'ownFieldWriteWrongType'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -69,6 +75,11 @@ procedure ownFieldReadWrongType(g: GHolder<Pair<int, bool>>)
   var o: Other := g#h
 //                  ^ error: expected 'Other', got 'Pair<int, bool>'
 };
+// current cortex-resolve: missing L10 error: expected 'Other', got 'Pair<int, bool>'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An INHERITED type-variable field -/
@@ -90,6 +101,13 @@ procedure inheritedFieldWriteWrongType(g: GHolder<Pair<int, bool>>)
   g#h := o
 //       ^ error: expected 'Pair<int, bool>', got 'Other'
 };
+// current cortex-resolve: missing L13 error: expected 'Pair<int, bool>', got 'Other'
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support the frame of procedure 'inheritedFieldWriteWrongType'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- Through the REMAP: `GHolder<A, B> extends Base<B, A>`, so inherited `h: U` at
@@ -108,6 +126,12 @@ procedure remappedInheritedFieldWriteWrongType(g: GHolder<int, bool>)
   g#h := 7
 //       ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L9 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'remappedInheritedFieldWriteWrongType'
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## Controls: the correct accesses are NOT rejected
@@ -132,6 +156,16 @@ procedure ownFieldCorrectType(g: GHolder<Pair<int, bool>>)
   var q: Pair<int, bool> := g#h;
   check 1 == 1
 };
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the frame of procedure 'ownFieldCorrectType'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -150,4 +184,13 @@ procedure inheritedFieldCorrectType(g: GHolder<Pair<int, bool>>)
   g#h := p;
   check 1 == 1
 };
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support the frame of procedure 'inheritedFieldCorrectType'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L7 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

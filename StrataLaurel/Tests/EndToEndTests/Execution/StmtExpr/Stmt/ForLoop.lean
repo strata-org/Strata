@@ -54,6 +54,8 @@ procedure forBadInitialInvariant()
         sum := sum + 1
     }
 };
+// current cortex-interpret: missing L8 error: loop invariant 0 on entry does not hold
+// current cortex-interpret: extra L8 error: loop invariant does not hold
 #end
 
 /-! ### A later invariant fails while earlier ones hold -/
@@ -75,4 +77,6 @@ procedure forSecondInvFails()
         j := j + 1
     }
 };
+// current cortex-interpret: missing L9 error: loop invariant 1 on entry does not hold
+// current cortex-interpret: extra L9 error: loop invariant does not hold
 #end

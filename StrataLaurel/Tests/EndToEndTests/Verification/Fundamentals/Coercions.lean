@@ -172,6 +172,7 @@ procedure p()
 //^^^^^^^^^ error: precondition does not hold
   check 1 == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## 4. §1's widening, at one position of a multi-target assignment.
@@ -237,6 +238,7 @@ procedure p() opaque {
   check j == 1;
   check q is Dog3
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! ### 5b. Must-fail twin of §5.
@@ -258,6 +260,7 @@ procedure p() opaque {
   check j == 0
 //^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! ## 6. NO UNREALIZED WIDEN at a tuple position.
@@ -296,4 +299,5 @@ procedure p() opaque {
   assign q, j := f()
 //               ^^^ error: expected '(real, int)', got '(int, int)'
 };
+// current cortex-verify: fails Laurel resolution failed: [expected '(real, int)', got '(int, int)']
 #end

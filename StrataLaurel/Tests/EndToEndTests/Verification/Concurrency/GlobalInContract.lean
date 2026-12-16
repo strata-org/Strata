@@ -49,4 +49,4 @@ coroutine tick()
 
 #end
 
-#eval testLaurelVerification (options := coroutineOptions) <| prog
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <| prog

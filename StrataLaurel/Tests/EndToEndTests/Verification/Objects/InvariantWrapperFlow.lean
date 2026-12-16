@@ -65,6 +65,7 @@ procedure flows() opaque {
   var unwrapped: Animal := box#contents;   // the wrapped value reads back at Animal
   check unwrapped == box#contents
 };
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support the frame of procedure 'flows'
 #end
 
 -- Negative: the wrapper is invariant. `wrap(dog)` yields `AnimalBox`, which
@@ -92,4 +93,6 @@ procedure invariantBites() opaque {
   var box: DogBox := wrap(dog)
 //                   ^^^^^^^^^ error: expected 'DogBox', got 'AnimalBox'
 };
+// current cortex-resolve: missing L17 error: expected 'DogBox', got 'AnimalBox'
+// current cortex-resolve: extra L15 not-yet-implemented: Cortex does not support the frame of procedure 'invariantBites'
 #end

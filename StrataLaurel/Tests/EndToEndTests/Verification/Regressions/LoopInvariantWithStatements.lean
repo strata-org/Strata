@@ -42,6 +42,8 @@ procedure loopInvariantWithStatementsFalse()
   };
   check i == 3
 };
+// current cortex-verify: missing L8 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L8 error: loop invariant could not be proved
 #end
 
 
@@ -63,4 +65,5 @@ procedure loopInvariantExitsOuter()
   } done;
   check i == 3
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support an `exit` or `return` inside a loop invariant is not YET supported]
 #end

@@ -28,6 +28,7 @@ procedure moves(n: int) returns (r: int)
     r := 2 * m + 1
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -52,4 +53,5 @@ procedure moves(n: int) returns (r: int)
     r := 2 * m + 2
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pow2' in a contract has no pure form: its body is not a single returned expression]
 #end

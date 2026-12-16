@@ -40,6 +40,7 @@ procedure callsAllEq() opaque {
   var b: bool := allEq(5);
   check 1 == 1
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression forall y : T :: y == y has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 /-! ## Falsifiable once the sort has two inhabitants
@@ -61,6 +62,7 @@ procedure callsAllEqBad() opaque {
   var b: bool := allEqBad(5);
   check 1 == 1
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression forall y : T :: y == x has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 /-! ## One such helper, referenced at several instantiations
@@ -87,4 +89,5 @@ procedure callsAllEqMTwice() opaque {
   var bb: bool := allEqM(true);
   check 1 == 1
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression forall y : T :: y == x has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end

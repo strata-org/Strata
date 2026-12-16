@@ -18,4 +18,5 @@ procedure fact(n: int): int
 {
   return if n == 0 then 1 else n * fact(n - 1)
 };
+// current cortex-verify: missing L2 error: recursive function 'fact' requires a 'decreases' clause or a '@[cases]' parameter for termination checking
 #end

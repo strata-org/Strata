@@ -42,6 +42,7 @@ procedure fibIter(n: int) returns (r: int)
     r := cur
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -80,4 +81,5 @@ procedure fibIter(n: int) returns (r: int)
     r := cur
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fib' in a contract has no pure form: its body is not a single returned expression]
 #end

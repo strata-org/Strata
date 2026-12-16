@@ -38,6 +38,11 @@ procedure deepClone(n: Node) returns (res: Node)
   if n#hasRight then { var r: Node := deepClone(n#right); c#right := r };
   res := c
 };
+// current cortex-verify: extra L14 error: postcondition could not be proved
+// current cortex-verify: extra L15 error: postcondition could not be proved
+// current cortex-verify: extra L16 error: postcondition could not be proved
+// current cortex-verify: extra L17 error: postcondition could not be proved
+// current cortex-verify: extra L18 error: postcondition could not be proved
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -72,4 +77,8 @@ procedure deepClone(n: Node) returns (res: Node)
   if n#hasRight then { var r: Node := deepClone(n#right); c#right := r };
   res := c
 };
+// current cortex-verify: extra L15 error: postcondition could not be proved
+// current cortex-verify: extra L16 error: postcondition could not be proved
+// current cortex-verify: extra L17 error: postcondition could not be proved
+// current cortex-verify: extra L21 error: postcondition could not be proved
 #end

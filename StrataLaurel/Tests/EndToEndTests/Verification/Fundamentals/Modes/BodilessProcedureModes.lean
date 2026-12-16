@@ -59,6 +59,7 @@ procedure callerOfBad() returns (r: int)
   check false
 //^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a checked postcondition of procedure 'bad']
 #end
 
 /-! ## Bodiless postconditions that ARE trusted still work
@@ -118,4 +119,5 @@ procedure callsBodilessNeg()
   var y: int := bodilessNeedsPositive(-1)
 //              ^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a checked precondition of procedure 'bodilessNeedsPositive']
 #end

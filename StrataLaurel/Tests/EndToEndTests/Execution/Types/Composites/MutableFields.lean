@@ -220,6 +220,7 @@ procedure fieldTargetInMultiAssign()
   check y == 2;
   check z == 3
 };
+// current cortex-interpret: fails 'subsequentHeapMutations': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
 #end
 
 -- A heap of twelve objects: its map literal holds more than `Core.maxLitSize` constants, which

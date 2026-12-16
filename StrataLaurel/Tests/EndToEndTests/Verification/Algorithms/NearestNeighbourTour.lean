@@ -105,6 +105,7 @@ procedure tour(d: Sequence<Sequence<int>>, n: int) returns (res: Sequence<int>)
   };
   res := t
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -205,4 +206,5 @@ procedure tour(d: Sequence<Sequence<int>>, n: int) returns (res: Sequence<int>)
   };
   res := t
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end

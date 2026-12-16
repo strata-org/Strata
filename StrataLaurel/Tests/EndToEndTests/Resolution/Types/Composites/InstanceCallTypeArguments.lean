@@ -52,6 +52,20 @@ procedure remappedOwnerParameter()
 //                      ^ error: cannot pass 'int' as the 'bool' parameter of 'same'
   check 1 == 1
 };
+// current cortex-resolve: missing L23 error: expected 'int', got 'bool'
+// current cortex-resolve: missing L26 error: cannot pass 'int' as the 'bool' parameter of 'same'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L16 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## A method's own type parameter is inferred from the argument -/
@@ -77,6 +91,13 @@ procedure ownParameter()
 //               ^^^^^^^^ error: expected 'bool', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L16 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## A repeated type parameter couples its arguments -/
@@ -102,6 +123,13 @@ procedure coupledOwnParameter()
 //              ^^^^^^^^^^^^^^ error: cannot infer type argument 'U' of 'two': 'int' and 'bool' disagree
   check 1 == 1
 };
+// current cortex-resolve: missing L16 error: cannot infer type argument 'U' of 'two': 'int' and 'bool' disagree
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## Several outputs, and an `inout` parameter, are instantiated too -/
@@ -138,6 +166,18 @@ procedure instantiatedOutputs()
 //            ^^^^^^^^^ error: expected 'bool', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L24 error: expected '(int, bool)', got '(int, int)'
+// current cortex-resolve: missing L27 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L19 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L19 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L19 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L19 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L19 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L19 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## In a generic method, the receiver still fixes the composite's parameters
@@ -185,6 +225,24 @@ procedure ownerParameterInGenericMethod(flag: bool)
 //        ^ error: cannot pass 'int' as the 'Set<V>' parameter of 'fill'
   check 1 == 1
 };
+// current cortex-resolve: missing L24 error: cannot pass 'bool' as the 'int' parameter of 'mix'
+// current cortex-resolve: missing L26 error: cannot pass 'bool' as the 'int' parameter of 'mix'
+// current cortex-resolve: missing L28 error: expected 'bool', got 'int'
+// current cortex-resolve: missing L31 error: cannot pass 'bool' as the 'int' parameter of 'pair'
+// current cortex-resolve: missing L33 error: cannot pass 'int' as the 'Set<V>' parameter of 'fill'
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L22 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L22 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An argument wider than the receiver's binding
@@ -212,6 +270,12 @@ procedure widerArgument(b: Box<Dog>, d: Dog, a: Animal)
 //      ^ error: cannot pass 'Animal' as the 'Dog' parameter of 'put'
   check 1 == 1
 };
+// current cortex-resolve: missing L15 error: cannot pass 'Animal' as the 'Dog' parameter of 'put'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## A type parameter only the binding can fix
@@ -239,6 +303,13 @@ procedure determinedByTheBinding()
 //         ^^^^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
   check 1 == 1
 };
+// current cortex-resolve: missing L15 error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L13 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L13 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## A receiver in the caller's type variables
@@ -302,6 +373,24 @@ procedure inMap<U>(m: Box<Map<int, U>>)
 //                            ^ error: cannot pass 'int' as the 'Map<int, U>' parameter of 'put'
   check 1 == 1
 };
+// current cortex-resolve: missing L37 error: cannot pass 'Dog' as the 'U' parameter of 'pick'
+// current cortex-resolve: missing L37 error: cannot pass 'Cat' as the 'U' parameter of 'pick'
+// current cortex-resolve: missing L40 error: cannot pass 'int' as the 'U' parameter of 'put'
+// current cortex-resolve: missing L40 error: no overload of 'show' matches the argument types
+// current cortex-resolve: missing L49 error: cannot pass 'int' as the 'Map<int, U>' parameter of 'put'
+// current cortex-resolve: extra L17 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L46 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L31 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L31 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L31 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L31 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L31 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L46 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L17 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L17 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## In a static call, an instance call's inferred type reaches the arguments around it
@@ -360,6 +449,19 @@ procedure instanceCallsInAStaticCall(s: Set<int>)
   var k := keyOf(mkThing(), sb#getMap());
   check 1 == 1
 };
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L43 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L43 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L40 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L40 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L18 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L40 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L40 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L43 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L43 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An unresolved receiver is the only error
@@ -382,6 +484,10 @@ procedure unresolvedReceiver()
 //         ^^^^ error: Resolution failed: 'nope' is not defined
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: Resolution failed: 'nope' is not defined
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support the frame of procedure 'unresolvedReceiver'
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## A receiver of a subclass that fixes `T`
@@ -414,6 +520,11 @@ procedure fromRawSubclass(m: Mixed)
   var b: bool := m#get()
 //               ^^^^^^^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L13 error: expected 'bool', got 'int'
+// current cortex-resolve: missing L21 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ## A gradual expected type settles nothing
@@ -452,6 +563,50 @@ procedure inMap(h: Holder<Box<int>>, bb: Box<bool>) opaque {
   var m: TotalMap int Box := h#mk(bb)
 //                                ^^ error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'mk'
 };
+// current cortex-resolve: missing L14 error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'put'
+// current cortex-resolve: missing L18 error: cannot pass 'Pair<int, Box<bool>>' as the 'Pair<int, Box<int>>' parameter of 'put'
+// current cortex-resolve: missing L22 error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'put'
+// current cortex-resolve: missing L26 error: cannot pass 'Box<bool>' as the 'Box<int>' parameter of 'mk'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L25 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L25 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L22 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L18 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L17 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L17 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L12 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L12 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L12 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L17 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L17 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L25 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L25 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## Too many arguments are reported as such where the expected type settles the receiver -/
@@ -465,6 +620,12 @@ composite Cell<X> { var v: X }
 composite Sub extends Obj { procedure m<V>(self: V, x: V) returns (r: Cell<V>) opaque { r := new Cell<V> }; }
 procedure main(s: Sub, d: Dog) opaque { var c: Cell<Obj> := s#m(d, d) };
 //                                                          ^^^^^^^^^ error: call to 'm' expects 1 argument(s) but 2 were provided
+// current cortex-resolve: missing L6 error: call to 'm' expects 1 argument(s) but 2 were provided
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ## A receiver that is not of the method's `self` type is a type error. -/
@@ -476,4 +637,5 @@ composite Other { var k: int }
 composite Sub { procedure m(self: Other, x: int) returns (r: int) opaque { r := 1 }; }
 procedure main() opaque { var s: Sub := new Sub; var r: int := s#m(1) };
 //                                                             ^ error: cannot pass 'Sub' as the 'Other' receiver of 'm'
+// current cortex-resolve: missing L4 error: cannot pass 'Sub' as the 'Other' receiver of 'm'
 #end

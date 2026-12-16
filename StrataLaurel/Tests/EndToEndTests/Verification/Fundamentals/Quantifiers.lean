@@ -45,6 +45,7 @@ procedure triggers()
 //^^^^^^^^^^^^^^ error: assertion could not be proved
   check P(1) == 2
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 /-! ## Quantifier proof procedures
@@ -85,6 +86,7 @@ procedure proofProcedureBasic()
     x * x >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### The proof block must not establish the quantifier
@@ -107,6 +109,7 @@ procedure proofProcedureGoalNotAssumed()
   check forall(x: int) => { assume x > 10; x > 100 }
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A proof procedure must not leak an antecedent-free fact to a later,
@@ -123,6 +126,7 @@ procedure proofProcedureNoAntecedentLeak()
   check forall(y: int) => y > 5
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- Soundness probe for the seal: `assume false` inside a proof body must not
@@ -141,6 +145,7 @@ procedure proofProcedureSealSoundness()
   check 1 == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- Proof procedure with an intermediate assertion step.
@@ -156,6 +161,7 @@ procedure proofProcedureWithAssert()
     x * x >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### An inner assert is a real obligation, not a dropped step
@@ -173,6 +179,7 @@ procedure proofStepNowChecked()
   check forall(x: int) => { check x > 10; x * x >= 0 }
 //                          ^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### Proof blocks apply to `exists` too
@@ -196,6 +203,7 @@ procedure existsProofProcedure()
 {
   check exists(x: int) => { assume x == 999999; x > 100 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A false existential must fail even though the body's assume is satisfiable:
@@ -210,6 +218,7 @@ procedure existsProofProcedureGoalNotAssumed()
   check exists(x: int) => { assume x > 10; x * x < 0 }
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A false proof step inside an `exists` body is reported, just as for `forall`.
@@ -223,6 +232,7 @@ procedure existsProofStepFails()
   check exists(x: int) => { check 1 == 2; x == x }
 //                          ^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- The seal applies to `exists` bodies as well.
@@ -237,6 +247,7 @@ procedure existsProofProcedureSealSoundness()
   check 1 == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### Nested and sibling proof procedures
@@ -260,6 +271,7 @@ procedure nestedProofProcedure()
     x * x >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A false proof step in the *inner* proof procedure must still be reported.
@@ -276,6 +288,7 @@ procedure nestedProofProcedureInnerStepFails()
     x * x >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- Two proof procedures side by side in one procedure.
@@ -289,6 +302,7 @@ procedure siblingProofProcedures()
   check forall(x: int) => { assume x >= 0; x * x >= 0 };
   check forall(z: int) => { assume z >= 0; z * z >= 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position, assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### Directly-nested quantifiers
@@ -313,6 +327,7 @@ procedure directNestForallForall()
 {
   check forall(x: int) => forall(y: int) => { check x * x >= 0; y * y >= 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- `exists`/`exists` with an `assume` proof step.
@@ -325,6 +340,7 @@ procedure directNestExistsExists()
 {
   check exists(x: int) => exists(y: int) => { assume y > 0; y > -1 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- Mixed pairings: `forall`/`exists` and `exists`/`forall`.
@@ -337,6 +353,7 @@ procedure directNestForallExists()
 {
   check forall(x: int) => exists(y: int) => { check x * x >= 0; y * y >= 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification <|
@@ -348,6 +365,7 @@ procedure directNestExistsForall()
 {
   check exists(x: int) => forall(y: int) => { assume y * y >= 0; y * y >= 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A false proof step in a directly-nested body is still reported against the
@@ -362,6 +380,7 @@ procedure directNestInnerStepFails()
   check forall(x: int) => forall(y: int) => { check 1 == 2; y * y >= 0 }
 //                                            ^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### A binder whose name matches an in-scope local
@@ -383,6 +402,7 @@ procedure binderShadowsLocal()
   check forall(x: int) => { assume x * x >= 0; x * x >= 0 };
   check x == 10
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- The rename is keyed on `uniqueId`, not text, so a nested quantifier rebinding
@@ -400,6 +420,7 @@ procedure nestedBindersSameName()
     x * x >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- A false proof step is still reported when the binder shadows a local, so the
@@ -416,6 +437,7 @@ procedure binderShadowsLocalStepFails()
 //                          ^^^^^^^^^^^^ error: assertion does not hold
   check x == 10
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 /-! ### A proof body that does not mention the bound variable
@@ -439,6 +461,7 @@ procedure proofStepNotMentioningBoundVar()
   check forall(x: int) { G(x) } => { check 1 == 1; G(x) >= 0 }
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position]
 #end
 
 -- Proof procedure with trigger.
@@ -456,6 +479,7 @@ procedure proofProcedureWithTrigger()
     F(x) >= 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [assumes are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 -- Quantified postcondition: without a body, cannot be proved.
@@ -470,6 +494,7 @@ procedure quantifiedPostcondition()
 //        ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition does not hold
 {
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'F' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 /-! ### A local declaration in a quantifier body stays under the binder
@@ -509,6 +534,7 @@ procedure binderLocalInPostcondition()
   ensures forall(x: int) => { var t: int := x * x; t >= 0 }
 {
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, asserts are not YET supported in transparent bodies or contracts, Cortex does not support this construct in expression position, local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, Cortex does not support this construct in expression position]
 #end
 
 -- `exists` is the same spec position as `forall`.
@@ -521,6 +547,7 @@ procedure existsBinderLocal()
 {
   check exists(x: int) => { var t: int := x * x; t == 4 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, Cortex does not support this construct in expression position]
 #end
 
 -- Nested quantifiers, each with a binder-dependent local: the inner declaration
@@ -537,6 +564,7 @@ procedure nestedBinderLocals()
     forall(y: int) => { var u: int := y * y; t + u >= 0 }
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, Cortex does not support this construct in expression position]
 #end
 
 -- An outer local sharing the binder's name must not be substituted inside the
@@ -552,6 +580,7 @@ procedure binderShadowsOuterLocal()
   check forall(t: int) => { var u: int := t * t; u >= 0 };
   check t == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, Cortex does not support this construct in expression position]
 #end
 
 /-! ### A local declaration inside a quantifier *trigger*
@@ -573,6 +602,7 @@ procedure binderLocalInTrigger()
   assume forall(i: int) { { var t: int := i; F(t) } } => F(i) >= 0;
   check F(3) >= 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, Cortex does not support this construct in expression position]
 #end
 
 /-! ### Contract-pass temporaries inside a quantifier body
@@ -620,6 +650,7 @@ procedure divisionInQuantifierTrigger()
   assume forall(x: int) { G(10 / x) } => x != 0 ==> G(10 / x) >= 0;
   check true
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification <|
@@ -636,4 +667,5 @@ procedure readsFirst(l: int) returns (r: bool)
 {
   r := true
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'headOf' in a contract has no pure form: its body is not a single returned expression]
 #end

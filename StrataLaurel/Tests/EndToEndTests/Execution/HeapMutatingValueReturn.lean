@@ -170,4 +170,6 @@ procedure runAll() entry
 {
   bumpCaller()
 };
+// current cortex-verify: extra L28 error: assertion could not be proved
+// current cortex-interpret: fails 'runAll': the nondeterministic-choice oracle was exhausted (diagnostics: [the interpreter fails here: the nondeterministic-choice oracle was exhausted])
 #end

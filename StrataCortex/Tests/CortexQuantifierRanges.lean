@@ -771,6 +771,7 @@ procedure p5(c: CB, d: Box) opaque modifies * { d#v := 0 - 1; assert c#v >= 0 };
 procedure o1(c: CB) opaque ensures old(exists(y: CB) => y == c) modifies * { c#v := 0 - 1 };
 procedure o2(c: CB) opaque ensures exists(y: CB) => y == c modifies * { c#v := 0 - 1 };
 //                                 ^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition does not hold
+// current cortex-verify: missing L3 error: assertion does not hold
 #end
 
 -- The Laurel route on the constraint with a quantifier over `Node`: no `Node` need be allocated
@@ -785,6 +786,9 @@ constrained T = x: int where exists(n: Node) => true witness 0
 procedure q1() opaque modifies * { assert exists(t: T) => true };
 //                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 procedure q2(t: T) opaque modifies * { assert exists(n: Node) => true };
+// current cortex-verify: missing L3 error: assertion does not hold
+// current cortex-verify: missing L5 error: assertion does not hold
+// current cortex-verify: extra L5 error: assertion could not be proved
 #end
 
 -- A local of a constrained type whose constraint reads the heap, declared without a value, holds

@@ -32,6 +32,7 @@ procedure caller()
   var y: int := f(1, 2)
 //              ^^^^^^^ error: call to 'f' expects 1 argument(s) but 2 were provided
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'f' expects 1 argument(s) but 2 were provided]
 #end
 
 /-! ## Multi-return procedure assigned to single target -/
@@ -50,6 +51,7 @@ procedure mismatch()
   assign x := twoReturns()
 //            ^^^^^^^^^^^^ error: expected 'int', got '(int, int)'
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'int', got '(int, int)']
 #end
 
 /-! ## Multi-return procedure assigned to the same variable twice -/
@@ -70,4 +72,6 @@ procedure repeatedAssignTarget()
 //          ^ error: 'x' is assigned more than once by this assignment
 //             ^ error: 'x' is assigned more than once by this assignment
 };
+// current cortex-resolve: missing L10 error: 'x' is assigned more than once by this assignment
+// current cortex-resolve: missing L10 error: 'x' is assigned more than once by this assignment
 #end

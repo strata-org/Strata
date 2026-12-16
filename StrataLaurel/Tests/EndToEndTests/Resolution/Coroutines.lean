@@ -27,7 +27,7 @@ open Strata
 
 /-! ## Smallest coroutine: empty body, no spec. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine empty()
@@ -38,7 +38,7 @@ coroutine empty()
 /-! ## Counter coroutine: a single `yield` inside a `while` body, driven
 by a `resume` from a regular procedure. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine counter() yields (x: int)
@@ -63,7 +63,7 @@ procedure driver()
 
 /-! ## Yielding a value via the `yields` binding: assign, then suspend. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine emit() yields (x: int)
@@ -76,7 +76,7 @@ coroutine emit() yields (x: int)
 
 /-! ## `resume` in expression position binds the yielded value. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine producer(seed: int) yields (x: int)
@@ -97,7 +97,7 @@ procedure driver(): int
 /-! ## `resume(co, v)` sends a value in; a `resumes` binding declares the
 incoming channel, and `relies` / `guarantees` carry per-yield obligations. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine echo() yields (x: int) resumes (y: int)
@@ -117,7 +117,7 @@ procedure driver()
 
 /-! ## `has_next(co)` as a loop guard around `resume(co)`. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine ticker() yields (x: int)

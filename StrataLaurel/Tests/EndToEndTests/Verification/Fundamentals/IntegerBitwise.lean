@@ -322,6 +322,7 @@ procedure p(x: int) opaque {
   check $bitAndU8(x, 1) >= 0
 //      ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
 };
+// current cortex-verify: extra L3 error: assertion does not hold
 #end
 
 /-! ### 6.5 A NEGATIVE operand is rejected by the unsigned form.
@@ -339,6 +340,7 @@ procedure p(x: int)
   check $bitAndU8(x, 1) >= 0
 //      ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
 };
+// current cortex-verify: extra L7 error: assertion does not hold
 #end
 
 /-! ## 7. The bitvector primitives, directly.
@@ -488,6 +490,7 @@ procedure p(a: bv 128, b: bv 128) opaque {
   check a < b
 //      ^^^^^ error: no overload of '$lt' matches the argument types
 };
+// current cortex-verify: fails Laurel resolution failed: [no overload of '$lt' matches the argument types]
 #end
 
 /-! ### 9.2 A `bv 32` comparison still resolves. -/

@@ -83,6 +83,11 @@ procedure writeNestedIf(c: Container, d: Container)
     }
   }
 };
+// current cortex-verify: missing L6 error: modifies clause does not hold
+// current cortex-verify: missing L16 error: modifies clause does not hold
+// current cortex-verify: missing L28 error: modifies clause does not hold
+// current cortex-verify: missing L37 error: modifies clause does not hold
+// current cortex-verify: missing L46 error: modifies clause does not hold
 #end
 
 /-! ## 2. Legal shapes still verify -/
@@ -219,6 +224,12 @@ procedure callerMultiUnrelated()
   bodyModifierTwo(c, d);
   check x == e#value
 };
+// current cortex-verify: missing L49 error: assertion does not hold
+// current cortex-verify: extra L40 error: assertion could not be proved
+// current cortex-verify: extra L49 error: assertion could not be proved
+// current cortex-verify: extra L60 error: assertion could not be proved
+// current cortex-verify: extra L70 error: assertion could not be proved
+// current cortex-verify: extra L81 error: assertion could not be proved
 #end
 
 /-! ## 4. Multiple exits and bodiless/body parity -/
@@ -269,6 +280,8 @@ procedure callerOfBodiless()
   bodilessModifier(c);
   check x == d#value
 };
+// current cortex-verify: missing L19 error: modifies clause does not hold
+// current cortex-verify: extra L43 error: assertion does not hold
 #end
 
 /-! ## 5. A fresh object exposed to a caller is not pinned by the frame -/
@@ -412,6 +425,7 @@ procedure callerOfBump(c: Container)
   check t#value == 0
 //^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Cortex lowering failed: LowerOld: a read of a field or of an element, or a call of a state-reading function, is bound to a stamp other than `current`
 #end
 
 #eval testLaurelVerification (options := arrayTheoryOpts) <|
@@ -510,4 +524,5 @@ procedure callerOfBumpViaDatatype(c: Container)
   check false
 //^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Cortex lowering failed: LowerOld: a read of a field or of an element, or a call of a state-reading function, is bound to a stamp other than `current`
 #end

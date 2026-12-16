@@ -38,6 +38,7 @@ procedure goS(d: DS)
 //              ^^^^^^^ error: call to 'm' is ambiguous: 'DS' inherits it from the unrelated types LS, RS
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'DS' inherits it from the unrelated types LS, RS; declare 'm' on 'DS' to say which one is meant]
 #end
 
 /-! S2: candidates disagree on PARAMETER TYPE (int vs bool).
@@ -62,6 +63,7 @@ procedure goT(d: DT)
 //              ^^^^^^^ error: call to 'm' is ambiguous: 'DT' inherits it from the unrelated types LT, RT
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'DT' inherits it from the unrelated types LT, RT; declare 'm' on 'DT' to say which one is meant]
 #end
 
 /-! S3: candidates disagree on RETURN type (int vs bool). No candidate's result type
@@ -87,6 +89,7 @@ procedure goR(d: DR)
 //               ^^^^^ error: call to 'm' is ambiguous: 'DR' inherits it from the unrelated types LR, RR
   check x == true
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'DR' inherits it from the unrelated types LR, RR; declare 'm' on 'DR' to say which one is meant]
 #end
 
 /-! S4: a genuine error INSIDE an argument of an ambiguous call is still reported.
@@ -113,4 +116,5 @@ procedure goU(d: DU)
 //                  ^^^^^^^^^ error: not defined
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'DU' inherits it from the unrelated types LU, RU; declare 'm' on 'DU' to say which one is meant, Resolution failed: 'nosuchVar' is not defined]
 #end

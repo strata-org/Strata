@@ -460,6 +460,64 @@ procedure testDestructiveUpdates()
   check updateReadsItself(3) == 9;
   check updateTwoLocals(3) == 19
 };
+// current cortex-verify: missing L63 error: assertion does not hold
+// current cortex-verify: missing L67 error: assertion does not hold
+// current cortex-verify: missing L337 error: assertion does not hold
+// current cortex-verify: missing L342 error: assertion does not hold
+// current cortex-verify: missing L348 error: assertion does not hold
+// current cortex-verify: missing L358 error: assertion does not hold
+// current cortex-verify: missing L363 error: assertion does not hold
+// current cortex-verify: missing L373 error: assertion does not hold
+// current cortex-verify: missing L379 error: assertion does not hold
+// current cortex-verify: missing L381 error: assertion does not hold
+// current cortex-verify: missing L391 error: assertion does not hold
+// current cortex-verify: missing L397 error: assertion does not hold
+// current cortex-verify: missing L403 error: assertion does not hold
+// current cortex-verify: missing L411 error: assertion does not hold
+// current cortex-verify: missing L416 error: assertion does not hold
+// current cortex-verify: missing L420 error: assertion does not hold
+// current cortex-verify: missing L431 error: assertion does not hold
+// current cortex-verify: missing L439 error: assertion does not hold
+// current cortex-verify: missing L443 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L63 error: assertion could not be proved
+// current cortex-verify: extra L67 error: assertion could not be proved
+// current cortex-verify: extra L337 error: assertion could not be proved
+// current cortex-verify: extra L342 error: assertion could not be proved
+// current cortex-verify: extra L348 error: assertion could not be proved
+// current cortex-verify: extra L358 error: assertion could not be proved
+// current cortex-verify: extra L361 error: assertion could not be proved
+// current cortex-verify: extra L362 error: assertion could not be proved
+// current cortex-verify: extra L363 error: assertion could not be proved
+// current cortex-verify: extra L371 error: assertion could not be proved
+// current cortex-verify: extra L372 error: assertion could not be proved
+// current cortex-verify: extra L373 error: assertion could not be proved
+// current cortex-verify: extra L377 error: assertion could not be proved
+// current cortex-verify: extra L378 error: assertion could not be proved
+// current cortex-verify: extra L379 error: assertion could not be proved
+// current cortex-verify: extra L381 error: assertion could not be proved
+// current cortex-verify: extra L391 error: assertion could not be proved
+// current cortex-verify: extra L397 error: assertion could not be proved
+// current cortex-verify: extra L400 error: assertion could not be proved
+// current cortex-verify: extra L401 error: assertion could not be proved
+// current cortex-verify: extra L402 error: assertion could not be proved
+// current cortex-verify: extra L403 error: assertion could not be proved
+// current cortex-verify: extra L410 error: assertion could not be proved
+// current cortex-verify: extra L411 error: assertion could not be proved
+// current cortex-verify: extra L414 error: assertion could not be proved
+// current cortex-verify: extra L415 error: assertion could not be proved
+// current cortex-verify: extra L416 error: assertion could not be proved
+// current cortex-verify: extra L419 error: assertion could not be proved
+// current cortex-verify: extra L420 error: assertion could not be proved
+// current cortex-verify: extra L429 error: assertion could not be proved
+// current cortex-verify: extra L430 error: assertion could not be proved
+// current cortex-verify: extra L431 error: assertion could not be proved
+// current cortex-verify: extra L438 error: assertion could not be proved
+// current cortex-verify: extra L439 error: assertion could not be proved
+// current cortex-verify: extra L442 error: assertion could not be proved
+// current cortex-verify: extra L443 error: assertion could not be proved
+// current cortex-verify: extra L446 error: assertion could not be proved
+// current cortex-verify: extra L447 error: assertion could not be proved
 #end
 
 -- An `exit` inside an assigned *block value* is reported.
@@ -477,6 +535,7 @@ procedure exitInBlockValue(c: bool) returns (r: int)
   } done;
   return r
 };
+// current cortex-verify: missing L6 error: an `exit` or `return` inside an assigned block value is not YET supported in transparent bodies or contracts
 #end
 
 -- A block value with no exit is translated, so the rejection above is not over-broad.
@@ -495,6 +554,7 @@ procedure testBlockValueNoExit()
 {
   check blockValueNoExit(1) == 2
 };
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end
 
 -- An assignment inside a value is visible after it, as at statement level: in
@@ -531,6 +591,12 @@ procedure testBlockValueOuterLocal()
   check declaredAndAssignedBlockValue(1) == 3
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L23 error: assertion does not hold
+// current cortex-verify: missing L26 error: assertion does not hold
+// current cortex-verify: extra L22 error: assertion could not be proved
+// current cortex-verify: extra L23 error: assertion could not be proved
+// current cortex-verify: extra L25 error: assertion could not be proved
+// current cortex-verify: extra L26 error: assertion could not be proved
 #end
 
 -- A transparent body may assign to its input parameter, as it may to a local.
@@ -549,6 +615,7 @@ procedure testUpdateInputParameter()
 {
   check updateInputParameter(1) == 2
 };
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end
 
 -- A local read while still unbound reads as an arbitrary-but-fixed value: the bare
@@ -572,6 +639,9 @@ procedure testReadBeforeAssign()
   check readBeforeAssign() == 0
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 -- A variable read inside its *own* first assignment reads the hole the declaration
@@ -595,6 +665,9 @@ procedure testReadInOwnAssign()
   check readInOwnAssign() == 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L13 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end
 
 -- Only *one* branch assigns, so the `b` path yields 1 and the other yields the hole.
@@ -619,6 +692,9 @@ procedure testOnlyOneBranchAssigns()
   check onlyOneBranchAssigns(false) == 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 -- An `exit` before the assignment means that path never performs it, so that path reads
@@ -645,6 +721,9 @@ procedure testExitSkipsTheAssignment()
   check exitSkipsTheAssignment(77, true) == 77
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
 #end
 
 -- The same shape with the labelled block as an `if` *branch* rather than a top-level
@@ -673,6 +752,10 @@ procedure testExitSkipsAssignmentInBranch()
   check exitSkipsAssignmentInBranch(true, true, 77) == 77
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 -- A declaration in an inner scope that shadows an outer local of the same name. The
@@ -715,6 +798,9 @@ procedure testInnerDeclShadowsOuter()
   check innerDeclShadowsOuter(true) == 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L26 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion could not be proved
+// current cortex-verify: extra L25 error: assertion could not be proved
 #end
 
 -- Shadowing in a body that carries a proof step. The `assert` is what makes this a
@@ -808,6 +894,10 @@ procedure testUpdateInBranchFlowsOut()
   check updateInBranchFlowsOut(true) == 0
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L16 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
+// current cortex-verify: extra L16 error: assertion could not be proved
 #end
 
 -- A local that *shadows an input of the same name*, declared before an uninitialized
@@ -834,6 +924,9 @@ procedure testShadowingWithHole()
   check shadowingWithHole(1) == shadowingWithHole(2)
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L13 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end
 
 -- An uninitialized local in a *polymorphic* transparent body is bound to a hole like
@@ -857,6 +950,7 @@ procedure callsPolyHole() opaque
   check a == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- A polymorphic transparent body with every local initialized verifies too.
@@ -874,6 +968,7 @@ procedure testPolyId()
 {
   check polyId(1) == polyId(1)
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- A path that reaches the end of the body without assigning the *output*. The output is
@@ -902,6 +997,10 @@ procedure testFallThroughUnassigned()
   check fallThroughUnassigned(false) == 0
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
 #end
 
 -- An assignment with no explicit `return`: the body falls off the end *after* assigning,
@@ -922,4 +1021,5 @@ procedure testAssignNoExit()
 {
   check assignNoExit() == 7
 };
+// current cortex-verify: extra L10 error: assertion could not be proved
 #end

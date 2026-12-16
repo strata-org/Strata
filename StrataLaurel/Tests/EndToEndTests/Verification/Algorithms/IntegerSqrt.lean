@@ -53,4 +53,6 @@ procedure isqrt(n: int) returns (r: int)
   };
   r := x
 };
+// current cortex-verify: missing L8 error: postcondition could not be proved
+// current cortex-verify: extra L8 error: postcondition does not hold
 #end

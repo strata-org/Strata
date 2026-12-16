@@ -84,4 +84,7 @@ procedure staleClaimRejected(c: Container)
 //^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
+// current cortex-verify: extra L24 error: assertion could not be proved
+// current cortex-verify: extra L39 error: assertion could not be proved
+// current cortex-verify: extra L42 error: assertion could not be proved
 #end

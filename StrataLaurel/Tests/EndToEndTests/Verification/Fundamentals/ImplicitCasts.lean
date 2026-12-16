@@ -34,6 +34,8 @@ procedure useCasts() opaque {
   var neg: int := MkMeters(-1)
 //                ^^^^^^^^^^^^ error: the distance is not negative does not hold
 };
+// current cortex-verify: missing L21 error: the distance is not negative does not hold
+// current cortex-verify: extra L21 error: the distance is not negative could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -43,6 +45,7 @@ procedure twoInputs(x: int, y: int) : bool
 //        ^^^^^^^^^ error: implicit procedure 'twoInputs' must take one input and return one output
   implicit
   return x == y;
+// current cortex-verify: fails Laurel resolution failed: [implicit procedure 'twoInputs' must take one input and return one output]
 #end
 
 #eval testLaurelVerification <|
@@ -57,6 +60,7 @@ procedure caller() opaque {
   var b: int := f(n);
   check b == 2
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the program does not type-check: procedure caller: expression n has type (NullableRef int), expected int: Impossible to unify int with (NullableRef int).
 #end
 
 #eval testLaurelVerification <|
@@ -69,6 +73,7 @@ composite C {
     implicit
     return self#v;
 }
+// current cortex-verify: fails Laurel resolution failed: [implicit procedure 'toInt' must be a static procedure, not a procedure of 'C']
 #end
 
 #eval testLaurelVerification <|
@@ -78,6 +83,7 @@ procedure badFrame(x: int) : int
 //        ^^^^^^^^ error: frame procedure 'badFrame' must take one input and return one output whose type is a composite or a Set of composites
   frame
   return x;
+// current cortex-verify: fails Laurel resolution failed: [frame procedure 'badFrame' must take one input and return one output whose type is a composite or a Set of composites]
 #end
 
 #eval testLaurelVerification <|
@@ -91,6 +97,7 @@ procedure use() opaque {
 //                 ^ error: ambiguous implicit conversion from 'int' to 'Meters': 'castA' and 'castB' both apply
   check Meters..m!(d) == 5
 };
+// current cortex-verify: fails Laurel resolution failed: [ambiguous implicit conversion from 'int' to 'Meters': 'castA' and 'castB' both apply]
 #end
 
 #eval testLaurelVerification <|
@@ -107,6 +114,7 @@ procedure use() opaque {
   var n: int := true;
   check n == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [implicit procedure 'conv' is declared more than once; implicit procedures must have distinct names]
 #end
 
 #eval testLaurelVerification <|
@@ -123,4 +131,5 @@ procedure useHeapReadingCast(c: C)
   var n: int := c;
   check n == 5
 };
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end

@@ -48,4 +48,14 @@ procedure castToAliasOfTypeParameter<T>(x: T) {
   var r: T := x as Ident<T>
 //                 ^^^^^^^^ error: 'as' is only supported for composite (class) types; 'Ident<T>' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
 };
+// current cortex-resolve: missing L9 error: 'as' is only supported for composite (class) types; 'int' is not a composite type
+// current cortex-resolve: missing L13 error: 'is' is only supported for composite (class) types; 'int' is not a composite type
+// current cortex-resolve: missing L17 error: 'as' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
+// current cortex-resolve: missing L21 error: 'is' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
+// current cortex-resolve: missing L25 error: 'as' is only supported for composite (class) types; 'Ident<T>' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
+// current cortex-resolve: extra L25 not-yet-implemented: Cortex does not support a cast to a non-composite type
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support a type test against a non-composite type
+// current cortex-resolve: extra L17 not-yet-implemented: Cortex does not support a cast to a non-composite type
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support a type test against a non-composite type
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support a cast to a non-composite type
 #end

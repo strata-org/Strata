@@ -309,4 +309,5 @@ procedure f<T>(a: T, b: T) : bool { return a > b };
 procedure p() opaque {
   check true
 };
+// current cortex-verify: fails Laurel resolution failed: [no overload of '$gt' matches the argument types]
 #end

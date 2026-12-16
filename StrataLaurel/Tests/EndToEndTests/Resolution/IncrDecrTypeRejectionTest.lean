@@ -51,6 +51,15 @@ procedure incrComposite() opaque {
 composite IncrCounter {
   var n: int
 }
+// current cortex-resolve: missing L4 error: only supported on 'int' and int-based constrained types
+// current cortex-resolve: missing L9 error: only supported on 'int' and int-based constrained types
+// current cortex-resolve: missing L14 error: only supported on 'int' and int-based constrained types
+// current cortex-resolve: missing L23 error: only supported on 'int' and int-based constrained types
+// current cortex-resolve: extra L12 strata-bug: float64 not supported in native mode (no distinct Core float64 sort)
+// current cortex-resolve: extra L12 strata-bug: float64 not supported in native mode (no distinct Core float64 sort)
+// current cortex-resolve: extra L13 strata-bug: float64 not supported in native mode (no distinct Core float64 sort)
+// current cortex-resolve: extra L13 strata-bug: float64 not supported in native mode (no distinct Core float64 sort)
+// current cortex-resolve: extra L13 strata-bug: float64 not supported in native mode (no distinct Core float64 sort)
 #end
 
 /-! ## Accepted: `++`/`--` on an int-based constrained type (e.g. `nat`) -/

@@ -35,6 +35,8 @@ procedure foo(x: int): int {
   if x then 1 else 0
 //   ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L3 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure foo: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 #eval testLaurelResolution <|
@@ -45,6 +47,8 @@ procedure baz() opaque {
   check x
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure baz: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 #eval testLaurelResolution <|
@@ -55,6 +59,8 @@ procedure qux() opaque {
   assume x
 //       ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure qux: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 #eval testLaurelResolution <|
@@ -65,6 +71,8 @@ procedure wh() opaque {
   while (x) { }
 //       ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure wh: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ## Logical operator type checks -/
@@ -76,6 +84,7 @@ procedure foo(x: int, y: bool): bool {
   x && y
 //^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L3 error: expected 'bool', got 'int'
 #end
 
 /-! ## Numeric operator type checks -/
@@ -87,6 +96,7 @@ procedure cmp(x: string, y: int): bool {
   x < y
 //^^^^^ error: no overload of '$lt' matches the argument types
 };
+// current cortex-resolve: missing L3 error: no overload of '$lt' matches the argument types
 #end
 
 /-! ## Assignment type checks -/
@@ -98,6 +108,8 @@ procedure invalidAssignment() opaque {
   var x: int := true
 //              ^^^^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L3 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: procedure invalidAssignment: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 /-! ## Procedure return type checks -/
@@ -109,6 +121,8 @@ procedure foo(): int {
   return true
 //       ^^^^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L3 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: function foo$asFunction: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 /-! ## Call argument type checks -/
@@ -121,6 +135,8 @@ procedure foo(): int {
   bar(true)
 //    ^^^^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L4 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: procedure foo: expression true has type bool, expected int: Impossible to unify int with bool.
 #end
 
 /-! ## Equality operator type checks -/
@@ -132,6 +148,7 @@ procedure cmp(x: int, y: string): bool {
   x == y
 //^^^^^^ error: cannot compare 'int' with 'string' using '=='
 };
+// current cortex-resolve: missing L3 error: cannot compare 'int' with 'string' using '=='
 #end
 
 /-! ### The operand types come from call-site type-argument inference
@@ -150,6 +167,7 @@ procedure mapRead(m: TotalMap int bool): bool {
   select(m, 1) == 9
 //^^^^^^^^^^^^^^^^^ error: cannot compare 'bool' with 'int' using '=='
 };
+// current cortex-resolve: missing L3 error: cannot compare 'bool' with 'int' using '=='
 #end
 
 /-! ### A generic datatype destructor reports its field type at the receiver's instantiation
@@ -169,6 +187,7 @@ procedure readOpt(o: Opt<int>): bool {
   Opt..value!(o) == true
 //^^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'bool' using '=='
 };
+// current cortex-resolve: missing L4 error: cannot compare 'int' with 'bool' using '=='
 #end
 
 /-! The pairing needs the receiver's type to CARRY an instantiation, and a constructor call used
@@ -185,6 +204,7 @@ procedure readCtorDirect(): bool {
   Opt..value!(Som(5)) == true
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'bool' using '=='
 };
+// current cortex-resolve: missing L4 error: cannot compare 'int' with 'bool' using '=='
 #end
 
 /-! A NON-generic datatype's destructor was already precise via `getCallInfo`, and a concrete
@@ -199,6 +219,7 @@ procedure readTag(p: Pair<bool>): bool {
   Pair..tag!(p) == true
 //^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'bool' using '=='
 };
+// current cortex-resolve: missing L4 error: cannot compare 'int' with 'bool' using '=='
 #end
 
 /-! ### A type variable shared across parameters accepts a subtype argument
@@ -270,6 +291,7 @@ procedure passSiblingPair() opaque {
   both(d, c)
 //^^^^^^^^^^ error: cannot infer type argument 'T' of 'both': 'Dog' and 'Cat' disagree
 };
+// current cortex-resolve: missing L9 error: cannot infer type argument 'T' of 'both': 'Dog' and 'Cat' disagree
 #end
 
 /-! Reconciliation is ORDER-INDEPENDENT: binding the subtype first and meeting the supertype
@@ -305,6 +327,7 @@ procedure resultIsSupertypeSubtypeFirst() opaque {
   var bad: Dog := pick(d, an)
 //                ^^^^^^^^^^^ error: expected 'Dog', got 'Animal'
 };
+// current cortex-resolve: missing L8 error: expected 'Dog', got 'Animal'
 #end
 
 #eval testLaurelResolution <|
@@ -319,6 +342,7 @@ procedure resultIsSupertypeSupertypeFirst() opaque {
   var bad: Dog := pick(an, d)
 //                ^^^^^^^^^^^ error: expected 'Dog', got 'Animal'
 };
+// current cortex-resolve: missing L8 error: expected 'Dog', got 'Animal'
 #end
 
 /-! ### Argument order does not decide the inferred type argument
@@ -342,6 +366,27 @@ procedure gradualCandidateEitherOrder() opaque {
   var z: Box<bool> := pick(bi, mk(<?>))
 //                    ^^^^^^^^^^^^^^^^^ error: expected 'Box<bool>', got 'Box<int>'
 };
+// current cortex-resolve: missing L7 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: missing L9 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L9 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L9 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L3 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ### The same again, with no hole in sight
@@ -361,6 +406,19 @@ procedure bareNameLosesToInstantiation() opaque {
   var x: Box<bool> := pick(bi, new Box)
 //                    ^^^^^^^^^^^^^^^^^ error: expected 'Box<bool>', got 'Box<int>'
 };
+// current cortex-resolve: missing L6 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: missing L8 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! A self-referential alias is rejected, but inference still has to cope with one. That the call
@@ -377,6 +435,13 @@ procedure selfReferentialAlias(a: A, b: A) opaque {
   var w: bool := pick(a, b)
 //               ^^^^^^^^^^ error: expected 'bool', got 'Box<A>'
 };
+// current cortex-resolve: missing L3 error: type 'A' is defined in terms of itself
+// current cortex-resolve: missing L7 error: expected 'bool', got 'Box<A>'
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 strata-bug: UserDefined type A could not be resolved to a composite or datatype
+// current cortex-resolve: extra L6 strata-bug: UserDefined type A could not be resolved to a composite or datatype
 #end
 
 /-! ### A procedure-output tuple behaves the same way
@@ -394,6 +459,14 @@ procedure tupleArgument() opaque {
   var y: bool := pick(mk2(<?>), two())
 //               ^^^^^^^^^^^^^^^^^^^^^ error: expected 'bool', got '(int, int)'
 };
+// current cortex-resolve: missing L6 error: expected 'bool', got '(int, int)'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L6 error: holes should have been eliminated before translation
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L6 strata-bug: MultiValuedExpr type encountered during Core translation
+// current cortex-resolve: extra L6 strata-bug: MultiValuedExpr type encountered during Core translation
 #end
 
 /-! ### An alias counts as the type it names, and keeps its own spelling
@@ -413,6 +486,24 @@ procedure aliasKeepsItsSpelling() opaque {
   var z: bool := pickB(bbi, mk(mk(<?>)))
 //               ^^^^^^^^^^^^^^^^^^^^^^^ error: expected 'bool', got 'BI'
 };
+// current cortex-resolve: missing L8 error: expected 'bool', got 'BI'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L7 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ### Equally precise arguments complete each other
@@ -432,6 +523,24 @@ procedure equallyPrecise() opaque {
   var z: bool := pick(mkMap(<?>, 1), mkMap(1, <?>))
 //               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: expected 'bool', got 'TotalMap int int'
 };
+// current cortex-resolve: missing L5 error: expected 'bool', got 'TotalMap int int'
+// current cortex-resolve: missing L7 error: expected 'bool', got 'TotalMap int int'
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### The caller's own type variable is one fixed type
@@ -457,6 +566,8 @@ procedure againstItself<U>(u: U, w: U) opaque {
   var i: int := idp(1);
   var j: U := idp(u)
 };
+// current cortex-resolve: missing L5 error: cannot infer type argument 'T' of 'both3': 'U' and 'int' disagree
+// current cortex-resolve: missing L9 error: cannot infer type argument 'T' of 'both3': 'U' and 'V' disagree
 #end
 
 /-! A consequence for `==`, whose operands share one `T` via `$eq<T>(x: T, y: T)`: comparing
@@ -491,6 +602,7 @@ procedure callOverArity() opaque {
 //              ^^^^^^^^^ error: call to 'idp' expects 1 argument(s) but 2 were provided
   check a == a
 };
+// current cortex-resolve: missing L4 error: call to 'idp' expects 1 argument(s) but 2 were provided
 #end
 
 /-! ### A generic callee's mismatched argument is reported where it is passed, and alone
@@ -511,6 +623,10 @@ procedure mismatchedGenericArguments(flag: bool) opaque {
 //     ^ error: cannot pass 'int' as the 'Box<T>' parameter of 'wrap'
   check 1 == 1
 };
+// current cortex-resolve: missing L6 error: cannot pass 'bool' as the 'Set<int>' parameter of 'keep'
+// current cortex-resolve: missing L8 error: cannot pass 'int' as the 'Box<T>' parameter of 'wrap'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ### A generic callee's parameter without type variables checks its argument
@@ -531,6 +647,8 @@ procedure checkedGenericArguments(c: bool, d: Dog, k: Cat) opaque {
 //          ^ error: expected 'Animal', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L8 error: expected 'Animal', got 'int'
+// current cortex-resolve: extra L1 error: procedure checkedGenericArguments: expression 2 has type int, expected $AnyComposite: Impossible to unify $AnyComposite with int.
 #end
 
 /-! ### A nested call is solved by a later argument too
@@ -567,6 +685,8 @@ procedure test() opaque {
   check multi(1) == 1
 //      ^^^^^^^^ error: multi-output call cannot be used as a value here
 };
+// current cortex-resolve: missing L4 error: multi-output call cannot be used as a value here
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
 #end
 
 /-! A multi-output call in operator-operand (value) position is rejected with a
@@ -584,6 +704,12 @@ procedure test() opaque {
 //      ^^^^^^^^ error: multi-output call cannot be used as a value here
 //                  ^^^^^^^^ error: multi-output call cannot be used as a value here
 };
+// current cortex-resolve: missing L4 error: multi-output call cannot be used as a value here
+// current cortex-resolve: missing L4 error: multi-output call cannot be used as a value here
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L4 strata-bug: MultiValuedExpr type encountered during Core translation
+// current cortex-resolve: extra L4 strata-bug: MultiValuedExpr type encountered during Core translation
 #end
 
 #eval testLaurelResolution <|
@@ -594,6 +720,7 @@ procedure test() opaque {
   var x: int := multi()
 //              ^^^^^^^ error: expected 'int', got '(int, int)'
 };
+// current cortex-resolve: missing L4 error: expected 'int', got '(int, int)'
 #end
 
 /-! ## UserDefined cross-type assignment
@@ -611,6 +738,7 @@ procedure test() opaque {
   var x: Dog := new Cat
 //              ^^^^^^^ error: expected 'Dog', got 'Cat'
 };
+// current cortex-resolve: missing L5 error: expected 'Dog', got 'Cat'
 #end
 
 /-! ## Field type is read from the field, not a shadowing local
@@ -634,6 +762,8 @@ procedure test() opaque {
   c#flag := flag
 //          ^^^^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L8 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'test'
 #end
 
 /-! ## `if`/`block` in synth-only operand position
@@ -674,6 +804,7 @@ procedure foo(c: bool): bool {
   (if c then 1 else true) == 3
 // ^^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'bool'
 };
+// current cortex-resolve: missing L3 error: 'if' branches have incompatible types 'int' and 'bool'
 #end
 
 /-! ## `if` in operand position synthesizes a *symmetric* branch join
@@ -696,6 +827,9 @@ procedure foo(c: bool): bool {
   (if c then <?> else "x") < 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: no overload of '$lt' matches the argument types
 };
+// current cortex-resolve: missing L3 error: no overload of '$lt' matches the argument types
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 #eval testLaurelResolution <|
@@ -705,6 +839,9 @@ procedure foo(c: bool): bool {
   (if c then "x" else <?>) < 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: no overload of '$lt' matches the argument types
 };
+// current cortex-resolve: missing L3 error: no overload of '$lt' matches the argument types
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## `if` branch join recovers precision from a hole
@@ -738,6 +875,8 @@ procedure test() opaque {
   check act() == 1
 //      ^^^^^^^^^^ error: cannot compare 'void' with 'int' using '=='
 };
+// current cortex-resolve: missing L4 error: cannot compare 'void' with 'int' using '=='
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
 #end
 
 /-! ## Bitvectors are numeric
@@ -771,6 +910,7 @@ procedure bar(): int {
   foo(1, 2)
 //^^^^^^^^^ error: call to 'foo' expects 1 argument(s) but 2 were provided
 };
+// current cortex-resolve: missing L4 error: call to 'foo' expects 1 argument(s) but 2 were provided
 #end
 
 /-! ## A too-many-args call to an *unresolved* name does not double-report
@@ -789,6 +929,7 @@ procedure bar(): int {
   nope(1, 2)
 //^^^^^^^^^^ error: 'nope' is not defined
 };
+// current cortex-resolve: missing L3 error: 'nope' is not defined
 #end
 
 /-! ## An unresolved declared type collapses to `Unknown` (no cascade)
@@ -811,6 +952,9 @@ procedure useUndef() opaque {
 //       ^^^^^^^^^^^^^ error: 'UndefinedType' is not defined
   var y: int := x + 2
 };
+// current cortex-resolve: missing L3 error: 'UndefinedType' is not defined
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## Compound assignment on an unresolved-type target does not cascade
@@ -828,6 +972,12 @@ procedure compoundOnUndef() opaque {
 //       ^^^^^^^^^^^^^ error: 'UndefinedType' is not defined
   x += 1
 };
+// current cortex-resolve: missing L3 error: 'UndefinedType' is not defined
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## TVoid is consistent with any type (TVoid is a supertype)
@@ -891,6 +1041,7 @@ procedure callsMultiFromContract()
   opaque
 {
 };
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support assignments to multiple targets are not YET supported in transparent bodies or contracts
 #end
 
 -- Same procedure called from an `ensures` (postcondition) contract expression.
@@ -905,6 +1056,7 @@ procedure callsMultiFromPostcondition()
   ensures { assign var x: int, var y: int := multi(); x == y }
 {
 };
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support assignments to multiple targets are not YET supported in transparent bodies or contracts
 #end
 
 -- A heap writer is a global writer, since the heap is a global, so calling one from a
@@ -928,6 +1080,9 @@ procedure callsHeapWriterFromContract(c: C)
   opaque
 {
 };
+// current cortex-resolve: missing L13 error: calls to global-writing procedure 'bumpAndGet' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L13 not-yet-implemented: Cortex does not support a call of procedure 'bumpAndGet' in a contract has no pure form: its body is not a single returned expression
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'bumpAndGet'
 #end
 
 -- Negative: a single-output procedure called from a transparent body is fine.
@@ -973,6 +1128,8 @@ procedure callsVoidHeapWriterFromContract(c: C)
   opaque
 {
 };
+// current cortex-resolve: missing L12 error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'bump'
 #end
 
 -- The same rule covers every position where a global writer is rejected, a loop
@@ -997,6 +1154,9 @@ procedure heapWriterInLoopCondition(c: C)
   while (bump(c) < 5) invariant true { }
 //       ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
+// current cortex-resolve: missing L16 error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support the frame of procedure 'heapWriterInLoopCondition'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'bump'
 #end
 
 -- A multi-output *instance* method called via `self#...` from a transparent
@@ -1065,6 +1225,8 @@ composite B {
   var v: int
   procedure foo(self: B) returns (r: int) opaque;
 }
+// current cortex-resolve: missing L6 error: expected 'int', got '(int, int)'
+// current cortex-resolve: missing L6 error: calling multi-output procedure 'foo' is not supported from a transparent procedure or contract: such a call must assign one target per output
 #end
 
 -- Cross-composite collision on the *heap-writer* set. `A.foo` is a heap writer;
@@ -1092,6 +1254,7 @@ composite B {
     r
   };
 }
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'foo'
 #end
 
 /-! ## Datatype constructor argument type checks
@@ -1110,6 +1273,8 @@ procedure foo() opaque {
   var b: Box := Wrap(true)
 //                   ^^^^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L6 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: procedure foo: Impossible to unify (arrow int Box) with (arrow bool $__ty#). First mismatch: int with bool.
 #end
 
 /-! The success side of the same dispatch: a concrete declared field type accepts
@@ -1163,6 +1328,8 @@ procedure mixedSlotsBad() opaque {
   var b: Box2<int> := Wrap(42, "oops")
 //                             ^^^^^^ error: expected 'int', got 'string'
 };
+// current cortex-resolve: missing L6 error: expected 'int', got 'string'
+// current cortex-resolve: extra L1 error: procedure mixedSlotsBad: Impossible to unify (arrow int (Box2 int)) with (arrow string $__ty#). First mismatch: int with string.
 #end
 
 -- The polymorphic slot is not checked against the DECLARED field type (an erased `T` accepts any
@@ -1178,6 +1345,8 @@ procedure mixedSlotsOk() opaque {
   var b: Box2<int> := Wrap(true, 7)
 //                    ^^^^^^^^^^^^^ error: expected 'Box2<int>', got 'Box2<bool>'
 };
+// current cortex-resolve: missing L6 error: expected 'Box2<int>', got 'Box2<bool>'
+// current cortex-resolve: extra L1 error: procedure mixedSlotsOk: expression Wrap(true, 7) has type (Box2 bool), expected (Box2 int): Impossible to unify (Box2 bool) with (Box2 int). First mismatch: bool with int.
 #end
 
 /-! ## Optional type annotations (type hints)
@@ -1201,6 +1370,8 @@ procedure inferFromInit() opaque {
   check x
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure inferFromInit: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### Decl-Synth: a consistent later use produces no diagnostics.
@@ -1231,6 +1402,8 @@ procedure inferThenReturn(): int {
   return x
 //       ^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L4 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: function inferThenReturn$asFunction: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 /-! ### `var x` with neither annotation nor initializer binds `Unknown` + diagnoses.
@@ -1248,6 +1421,9 @@ procedure noAnnotationNoInit() opaque {
 //^^^^^ error: cannot infer a type for 'x'
   check x
 };
+// current cortex-resolve: missing L3 error: cannot infer a type for 'x'
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### Decl-Synth works with a synthesizing `if` initializer.
@@ -1264,6 +1440,8 @@ procedure inferFromIf(c: bool) opaque {
   check x
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure inferFromIf: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### A `var x := e` with an unresolved initializer does not cascade.
@@ -1280,6 +1458,10 @@ procedure inferFromUndef() opaque {
 //         ^^^^ error: 'nope' is not defined
   check x
 };
+// current cortex-resolve: missing L3 error: 'nope' is not defined
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### The inferred type is enforced on later reassignment.
@@ -1298,6 +1480,9 @@ procedure inferThenReassign() opaque {
   check x
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'int', got 'string'
+// current cortex-resolve: missing L6 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure inferThenReassign: expression "hello" has type string, expected int: Impossible to unify string with int.
 #end
 
 /-! ### A void initializer is rejected: there is no value to bind.
@@ -1315,6 +1500,8 @@ procedure inferFromVoidCall() opaque {
   var x := doNothing()
 //         ^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
 };
+// current cortex-resolve: missing L4 error: cannot infer a type for 'x': the initializer yields no value (type 'void')
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### …and the rejected binding falls back to `Unknown`, not `void`.
@@ -1331,6 +1518,9 @@ procedure voidBindingSuppressesCascade() opaque {
 //         ^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
   check x
 };
+// current cortex-resolve: missing L4 error: cannot infer a type for 'x': the initializer yields no value (type 'void')
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### A multi-output call as initializer is rejected.
@@ -1352,6 +1542,9 @@ procedure inferFromMultiOut() opaque {
 //         ^^^^^^^^ error: multi-output call cannot be used as a value here
   check x
 };
+// current cortex-resolve: missing L5 error: multi-output call cannot be used as a value here
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### A `while` initializer is rejected the same way.
@@ -1368,6 +1561,11 @@ procedure inferFromWhile(c: bool) opaque {
 //         ^^^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
   check x
 };
+// current cortex-resolve: missing L3 error: cannot infer a type for 'x': the initializer yields no value (type 'void')
+// current cortex-resolve: extra L3 error: loops are not supported in transparent bodies or contracts
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support this construct in expression position
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### …and so is an `if` without an `else`.
@@ -1385,6 +1583,10 @@ procedure inferFromIf() opaque {
 //         ^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
   check x
 };
+// current cortex-resolve: missing L4 error: cannot infer a type for 'x': the initializer yields no value (type 'void')
+// current cortex-resolve: extra L4 not-yet-implemented: if-then without else expression
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### Void expressions cannot be compared with `==` either.
@@ -1401,6 +1603,9 @@ procedure compareVoid() opaque {
   check doNothing() == doNothing()
 //      ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'void' with 'void' using '=='
 };
+// current cortex-resolve: missing L4 error: cannot compare 'void' with 'void' using '=='
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
 #end
 
 /-! ### `var x := x`: the initializer is resolved before the binding exists.
@@ -1418,6 +1623,10 @@ procedure selfRefNoOuter() opaque {
 //         ^ error: 'x' is not defined
   check x
 };
+// current cortex-resolve: missing L3 error: 'x' is not defined
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### …and with an outer `x` in scope, the initializer reads the *outer* one.
@@ -1438,6 +1647,8 @@ procedure selfRefOuterShadow() opaque {
 //        ^ error: expected 'bool', got 'int'
   }
 };
+// current cortex-resolve: missing L6 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure selfRefOuterShadow: expression x$# has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### The same, with an *annotated* declaration.
@@ -1463,6 +1674,8 @@ procedure annotatedSelfRefOuterShadow() opaque {
 //        ^ error: expected 'bool', got 'int'
   }
 };
+// current cortex-resolve: missing L6 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure annotatedSelfRefOuterShadow: expression x$# has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### Inference chains: from a parameter, and from another inferred variable.
@@ -1481,6 +1694,8 @@ procedure inferChained(p: int) opaque {
   check y
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L5 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure inferChained: expression y has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### Decl-Synth infers from string and decimal literals too.
@@ -1499,6 +1714,9 @@ procedure inferOtherLiterals() opaque {
   check d
 //      ^ error: expected 'bool', got 'real'
 };
+// current cortex-resolve: missing L5 error: expected 'bool', got 'string'
+// current cortex-resolve: missing L7 error: expected 'bool', got 'real'
+// current cortex-resolve: extra L1 error: procedure inferOtherLiterals: expression s has type string, expected bool: Impossible to unify string with bool.
 #end
 
 /-! ### Duplicate definition: the re-declaration is flagged, then rebinds gradually.
@@ -1517,6 +1735,7 @@ procedure inferDuplicate() opaque {
 //    ^ error: Duplicate definition 'x' is already defined in this scope
   check x
 };
+// current cortex-resolve: missing L4 error: Duplicate definition 'x' is already defined in this scope
 #end
 
 /-! ### An unjoinable `if` initializer diagnoses once and binds `Unknown`.
@@ -1535,6 +1754,9 @@ procedure inferUnjoinableIf(c: bool) opaque {
 //         ^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'string'
   check x
 };
+// current cortex-resolve: missing L3 error: 'if' branches have incompatible types 'int' and 'string'
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### Decl-Synth in value position: the inferred binding is consumed.
@@ -1565,6 +1787,8 @@ procedure declValueNested() opaque {
   y := "hello"
 //     ^^^^^^^ error: expected 'int', got 'string'
 };
+// current cortex-resolve: missing L4 error: expected 'int', got 'string'
+// current cortex-resolve: extra L1 error: procedure declValueNested: expression "hello" has type string, expected int: Impossible to unify string with int.
 #end
 
 /-! ### A mistyped declaration in a *checked* value position is rejected.
@@ -1582,6 +1806,8 @@ procedure declValueChecked() opaque {
   takesBool((var x := 1))
 //           ^^^^^^^^^^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L4 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure declValueChecked: expression x has type int, expected bool: Impossible to unify bool with int.
 #end
 
 /-! ### …and as the last statement of a value-position block, it passes.
@@ -1617,6 +1843,8 @@ procedure multiAssignInfer() opaque {
   check a
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L7 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure multiAssignInfer: expression a has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### Mixed annotated/unannotated/existing multi-assign targets.
@@ -1636,6 +1864,8 @@ procedure multiAssignMixed() opaque {
   check x
 //      ^ error: expected 'bool', got 'int'
 };
+// current cortex-resolve: missing L8 error: expected 'bool', got 'int'
+// current cortex-resolve: extra L1 error: procedure multiAssignMixed: expression x has type int, expected bool: Impossible to unify int with bool.
 #end
 
 /-! ### Multi-assign arity mismatch still diagnoses with unannotated targets.
@@ -1655,6 +1885,10 @@ procedure multiAssignArity() opaque {
 //                       ^^^^^^^^^^ error: tried to unpack 3 values into 2 variables
   check a
 };
+// current cortex-resolve: missing L5 error: tried to unpack 3 values into 2 variables
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### Multi-assign with a non-multi-valued RHS.
@@ -1671,6 +1905,9 @@ procedure multiAssignScalarRhs() opaque {
 //                       ^ error: expected '(Unknown, Unknown)', got 'int'
   check a
 };
+// current cortex-resolve: missing L3 error: expected '(Unknown, Unknown)', got 'int'
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support a multi-target assignment of a non-call value
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## Coroutine channel type checks
@@ -1683,7 +1920,7 @@ than a `StrataBug` from the post-`CoroutineElaboration` re-resolution. -/
 
 /-! ### `resume(co, v)` checks the sent value against the target's `resumes`. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine echo() yields (x: int) resumes (y: int)
@@ -1699,7 +1936,7 @@ procedure driver() opaque {
 
 /-! ### Sending a value to a coroutine with no `resumes` is rejected. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine prod() yields (x: int)
@@ -1715,7 +1952,7 @@ procedure driver() opaque {
 
 /-! ### A matching `resume` value produces no diagnostics. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine echo() yields (x: int) resumes (y: int)
@@ -1731,7 +1968,7 @@ procedure driver() opaque {
 /-! ### `var z := resume(co)` infers `z` from the target's `yields` type,
 so a later bool use of the int result is rejected. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine prod() yields (x: int)
@@ -1749,7 +1986,7 @@ procedure driver() opaque {
 /-! ### `var w := yield` infers `w` from the enclosing coroutine's `resumes`
 type; a bool use of the int binding is rejected. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine echo() yields (x: int) resumes (y: int)
@@ -1771,6 +2008,9 @@ procedure driver() opaque {
   var z := resume(n)
 //                ^ error: resume target must be a coroutine, got 'int'
 };
+// current cortex-resolve: missing L4 error: resume target must be a coroutine, got 'int'
+// current cortex-resolve: extra L4 strata-bug: resume should have been eliminated by coroutine elaboration
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ### `oldGuarantee` / `oldRelies` are coroutine-only: a use in a regular
@@ -1784,6 +2024,8 @@ procedure driver() opaque {
   check oldGuarantee(n) == n
 //      ^^^^^^^^^^^^^^^ error: 'oldGuarantee' is only valid inside a coroutine body
 };
+// current cortex-resolve: missing L4 error: 'oldGuarantee' is only valid inside a coroutine body
+// current cortex-resolve: extra L4 strata-bug: oldGuarantee(...) is only valid inside a coroutine body; reaching Core translation indicates either a usage outside `verifyCoroutine := true` or a YieldElim pass bug
 #end
 
 #eval testLaurelResolution <|
@@ -1794,11 +2036,13 @@ procedure driver() opaque {
   check oldRelies(n) == n
 //      ^^^^^^^^^^^^ error: 'oldRelies' is only valid inside a coroutine body
 };
+// current cortex-resolve: missing L4 error: 'oldRelies' is only valid inside a coroutine body
+// current cortex-resolve: extra L4 strata-bug: oldRelies(...) should have been rewritten to a snapshot-heap read before Core translation; reaching here indicates a coroutine-relies pass bug
 #end
 
 /-! ### Inside a coroutine body, `oldGuarantee` is accepted (no error). -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine counter() yields (x: int)
@@ -1827,6 +2071,8 @@ procedure noAnnotation() opaque {
 //         ^^^^^^^^^^ error: cannot infer type argument 'T' of 'setEmpty': annotate the variable or output it is assigned to with a concrete type
   check 1 == 1
 };
+// current cortex-resolve: missing L3 error: cannot infer type argument 'T' of 'setEmpty': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L1 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! The positive counterpart: an annotated binding determines `T`, so the same call resolves. -/
@@ -1852,6 +2098,8 @@ procedure bareNon() opaque {
 //         ^^^^^ error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
   check 1 == 1
 };
+// current cortex-resolve: missing L4 error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! A bare `new C` on a GENERIC composite has the same requirement, and its message names the
@@ -1866,6 +2114,8 @@ procedure bareNew() opaque {
 //         ^^^^^^^ error: cannot infer type argument 'T' of 'Box': write the instantiation explicitly (`new Box<…>`) or annotate the variable it is assigned to
   check 1 == 1
 };
+// current cortex-resolve: missing L4 error: cannot infer type argument 'T' of 'Box': write the instantiation explicitly (`new Box<…>`) or annotate the variable it is assigned to
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ### A supertype expected type does not break a generic call
@@ -1991,12 +2241,14 @@ procedure oldWrapperKeepsSlot() returns (r: bool)
   opaque
   ensures r == setContains(identity4(old(setEmpty())), 1);
 //                                   ^^^^^^^^^^^^^^^ warning: `old(...)` has no effect
+// current cortex-resolve: missing L5 warning: `old(...)` has no effect
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a call of procedure 'identity4' in a contract has no pure form: its body is not a single returned expression
 #end
 
 /-! `oldGuarantee` and `oldRelies` are coroutine-only, so the slot arrives through a loop
 invariant. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 procedure identity5<T>(x: T) returns (r: T) opaque;
@@ -2011,7 +2263,7 @@ coroutine guaranteeWrapperKeepsSlot() yields (x: int)
 };
 #end
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 procedure identity6<T>(x: T) returns (r: T) opaque;
@@ -2042,6 +2294,7 @@ procedure collidingParamNames<K, V>(k: K, v: V) returns (r: bool) opaque ensures
   r := mapContains(mapEmpty(), k)
 //     ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-resolve: missing L3 error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 #end
 
 #eval testLaurelResolution <|
@@ -2051,6 +2304,7 @@ procedure distinctParamNames<A, B>(k: A, v: B) returns (r: bool) opaque ensures 
   r := mapContains(mapEmpty(), k)
 //     ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-resolve: missing L3 error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 #end
 
 /-! ### A DESCENDANT actual is lifted to the declared head
@@ -2076,6 +2330,11 @@ procedure descendantActual() opaque {
 //                 ^ error: expected 'string', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L8 error: expected 'string', got 'int'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -2090,6 +2349,14 @@ procedure exactHeadActual() opaque {
 //                 ^ error: expected 'string', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L7 error: expected 'string', got 'int'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L5 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! Two parents reaching the ancestor at the SAME instantiation is one candidate, not an ambiguity:
@@ -2113,4 +2380,9 @@ procedure agreeingDiamond() opaque {
 //                 ^ error: expected 'string', got 'int'
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: expected 'string', got 'int'
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

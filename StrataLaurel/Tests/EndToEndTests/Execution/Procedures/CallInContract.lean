@@ -35,4 +35,5 @@ procedure main() returns (z: int)
 {
   z := usesFive(1)
 };
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'five' in a contract has no pure form: its body is not a single returned expression]
 #end

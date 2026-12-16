@@ -60,4 +60,6 @@ procedure test()
     }
   } while ($intGt($intSafeDiv(10, g), 10))
 };
+// current cortex-verify: missing L6 error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+// current cortex-verify: extra L6 error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
 #end

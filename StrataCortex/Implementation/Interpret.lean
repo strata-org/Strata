@@ -238,6 +238,35 @@ def interpretLaurel (program : LaurelProgram) (fuel : Nat := 10000) :
     let errors := outcome.errors.toList.map fun (name, reason) => s!"'{name}': {reason}"
     return .error s!"{String.intercalate "; " errors} (diagnostics: {outcome.diagnostics.toList.map (·.message)})"
 
+/-- The options `verifyLaurel` verifies with: `options`, with Core's path explorer
+(`--vcgen symexec`) as the verification condition generator. -/
+def laurelVerifyOptions (options : LaurelVerifyOptions) : _root_.Core.VerifyOptions :=
+  { options.verifyOptions with vcgen := .symexec .default }
+
+/-- Verify a Laurel program through Cortex: translate every procedure to Cortex, lower the
+program to Core and verify the Core program with Core's path explorer, which cuts each loop at
+its header using the loop's invariants. The warnings of the translation to Cortex come with the
+outcome, also when the outcome is an error, which names the step that rejected the program. -/
+def verifyLaurel (program : LaurelProgram) (options : LaurelVerifyOptions) :
+    IO (List String × Except String _root_.Core.VCResults) := do
+  let (m, warnings) ← match laurelToCortexForCore program options.translateOptions (reachableOnly := false) with
+    | .ok r => pure r
+    | .error msg => return ([], .error msg)
+  let coreProgram ← match toCoreProgram m with
+    | .ok c => pure c
+    | .error e => return (warnings, .error s!"Cortex lowering failed: {e}")
+  IO.FS.withTempDir fun dir => do
+    match ← (_root_.Core.verify coreProgram dir (laurelVerifyOptions options)).toBaseIO with
+    | .ok r => pure (warnings, .ok r)
+    | .error e => pure (warnings, .error s!"Core verification failed: {e}")
+
+/-- The diagnostics of the results of `verifyLaurel`: one for each part of a goal that does not
+pass. -/
+def verifyLaurelMessages (options : LaurelVerifyOptions) (results : _root_.Core.VCResults) :
+    Array Message :=
+  let phases := _root_.Core.coreAbstractedPhases (options := laurelVerifyOptions options)
+  (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
+
 /-- Run the `entry` procedures of a wire program on the Cortex interpreter, as
 `interpretProgram` does. The error is the reason the wire program is not a
 Cortex program. -/

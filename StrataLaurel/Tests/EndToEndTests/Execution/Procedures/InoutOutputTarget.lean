@@ -77,6 +77,10 @@ procedure sameTarget()
   assign x, u := f(x);
   check x == 5 && u == 7
 };
+// current cortex-verify: missing L20 error: assertion does not hold
+// current cortex-verify: missing L32 error: assertion does not hold
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L32 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -143,6 +147,9 @@ procedure genericCallee()
   check false
 //^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-interpret: fails 'genericCallee': the nondeterministic-choice oracle was exhausted (diagnostics: [the interpreter fails here: the nondeterministic-choice oracle was exhausted])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 #guard_msgs (drop info) in

@@ -76,4 +76,5 @@ procedure badPostcondition(x: int)
 //        ^^^^ error: postcondition could not be proved
 {
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'R' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'A' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression]
 #end

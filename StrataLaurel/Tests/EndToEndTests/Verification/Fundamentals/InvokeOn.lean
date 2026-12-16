@@ -72,6 +72,7 @@ procedure badPostcondition(x: int)
 //        ^^^^ error: postcondition could not be proved
 {
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'R' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'A' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 /-! ## A trigger over a composite-valued file-scope global's heap field
@@ -133,6 +134,7 @@ procedure observesBump()
   bumpCell();
   check c#value == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 /-! ## Which heap-field triggers the SMT encoder keeps
@@ -228,6 +230,7 @@ procedure trigger()
 //        ^^^^^ error: postcondition does not hold
 { };
 procedure user() opaque { check false };
+// current cortex-verify: extra L11 error: assertion does not hold
 #end
 
 /-! ## The axioms of procedures on a cycle of calls
@@ -264,6 +267,7 @@ procedure afterCycle(n: int)
   A(0);
   check T(n + 100)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'T' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification
@@ -292,4 +296,5 @@ procedure afterCycle(n: int)
   A(0);
   check T(n + 100)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'T' in a contract has no pure form: its body is not a single returned expression]
 #end

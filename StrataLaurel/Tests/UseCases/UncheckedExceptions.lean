@@ -69,6 +69,7 @@ procedure getF(xIsNull: bool, x: Obj)
   };
   r := x#f
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'getF']
 #end
 
 -- Negative: the contract claims an escaping NPE implies the reference was
@@ -97,6 +98,7 @@ procedure getFBad(xIsNull: bool, x: Obj)
   };
   r := x#f
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'getFBad']
 #end
 
 /-! ## IndexOutOfBoundsException — `a[i]`
@@ -131,6 +133,7 @@ procedure get(a: TotalMap int int, alen: int, i: int)
   };
   r := select(a, i)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'get']
 #end
 
 /-! ## ArithmeticException — `a / b`
@@ -163,6 +166,7 @@ procedure div(a: int, b: int)
   };
   r := a / b
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'div']
 #end
 
 /-! ## ClassCastException — `(Sub) x`
@@ -195,4 +199,5 @@ procedure useAsSub(x: Base)
   };
   r := (x as Sub)#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'useAsSub']
 #end

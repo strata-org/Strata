@@ -30,6 +30,13 @@ procedure main()
   var z: int := a[b]
 //                ^ error: expected 'int', got 'bool'
 };
+// current cortex-resolve: missing L10 error: expected an array type, got 'int'
+// current cortex-resolve: missing L12 error: 'length' is called with '#' on a non-composite receiver; instance-method calls require a composite receiver
+// current cortex-resolve: missing L14 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L12 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support an array whose element type is not known
+// current cortex-resolve: extra L10 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L10 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! Resolution resolves the element type of an array type. -/
@@ -48,6 +55,8 @@ procedure main()
   opaque
 {
 };
+// current cortex-resolve: missing L2 error: 'Nope' is not defined
+// current cortex-resolve: extra L2 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! A call infers a type parameter that only an array type mentions. -/
@@ -86,6 +95,14 @@ procedure main()
   a[0]++
 //^^^^ error: an array element cannot be incremented or decremented in place
 };
+// current cortex-resolve: missing L8 error: an array element cannot be incremented or decremented in place
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support an array whose element type is not known
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support an array whose element type is not known
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! An array construct in the initializer of a global is a heap effect, which a global's
@@ -103,4 +120,6 @@ procedure main()
 {
   check true
 };
+// current cortex-resolve: missing L2 error: the initializer of file-scope global 'g' must be effect-free (no assignments or declarations, no allocation with 'new', no field reads, and no calls to heap-reading or heap-writing procedures)
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type
 #end

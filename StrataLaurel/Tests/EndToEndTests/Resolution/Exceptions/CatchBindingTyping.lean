@@ -35,4 +35,9 @@ procedure asOtherComposite() returns (out: int) opaque modifies * {
   out := c#v;
   check out == 5
 };
+// current cortex-resolve: missing L10 error: expected 'BoxI', got 'Cell'
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a non-composite thrown value
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a non-composite throws type
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the contract of procedure 'thrS'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'setI'
 #end

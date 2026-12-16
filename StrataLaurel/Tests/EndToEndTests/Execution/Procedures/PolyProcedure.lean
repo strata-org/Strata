@@ -55,6 +55,8 @@ procedure multiInstantiation()
   var s: string := idp("hi");
   check s == "hi"
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- SOUNDNESS twin: a FALSE assertion on a polymorphic result must fail in both modes.
@@ -74,6 +76,8 @@ procedure falseOnPolyResult()
   check a == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- The type variable used in a COMPUTED position, not just passed through: `dup` returns
@@ -98,6 +102,8 @@ procedure computedPolySlot()
   var t: bool := pick(true, false, true);
   check t == false
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- A polymorphic procedure calling ANOTHER polymorphic procedure at its own type variable.
@@ -121,6 +127,8 @@ procedure nestedPoly()
   var b: bool := wrap(false);
   check b == false
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## Two type parameters, with the returned one differing from the discarded one
@@ -143,6 +151,8 @@ procedure twoTypeParams()
   var b: bool := firstOf(false, 9);
   check b == false
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## The two-parameter result is really observed
@@ -163,6 +173,8 @@ procedure twoTypeParamsWrong()
   check a == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- DISCARDED calls to a contracted polymorphic callee, at two instantiations. A discarded call's
@@ -185,6 +197,9 @@ procedure discardContractedPolyOutputs()
   dup(6, true)
 //^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-interpret: fails 'discardContractedPolyOutputs': the nondeterministic-choice oracle was exhausted (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- A contracted polymorphic call nested in another inside a GENERIC caller: `wrap<U>` forwards its
@@ -209,6 +224,9 @@ procedure nestedPolyInGenericCaller()
   check a == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-interpret: fails 'nestedPolyInGenericCaller': the nondeterministic-choice oracle was exhausted (diagnostics: [the interpreter fails here: the nondeterministic-choice oracle was exhausted])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Polymorphic calls inside a GENERIC caller whose result types mix the caller's `U` with a concrete
@@ -247,6 +265,9 @@ procedure mixedBindingsInGenericCaller()
   check a == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression MkPair(a, b) has an operator or binder without a type annotation or annotated with a type that has a type variable
+// current cortex-interpret: fails 'mixedBindingsInGenericCaller': the nondeterministic-choice oracle was exhausted (diagnostics: [the interpreter fails here: the nondeterministic-choice oracle was exhausted])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the expression MkPair(a, b) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- Two instantiations of one polymorphic callee in `ensures` clauses, which are lowered into helper
@@ -263,6 +284,7 @@ procedure twoInstantiationsInEnsures(k: int) returns (o: int)
   ensures o == k || idp(1) > 0
   ensures o == k || idp(true)
 { o := k };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 -- Generic calls nested in one another at two instantiations, `idp(idp(5))` and `idp(idp(true))`, and
@@ -283,6 +305,9 @@ procedure nestedCallsAtTwoTypes()
   var c: int := idp(mk());
   var d: bool := idp(mk())
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-interpret: fails 'nestedCallsAtTwoTypes': the nondeterministic-choice oracle was exhausted (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Contracted calls at two instantiations whose argument's type comes from a datatype value: from a
@@ -321,6 +346,9 @@ procedure datatypeArgumentsAtTwoTypes()
   check c == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression Option..value!($c#) has an operator or binder without a type annotation or annotated with a type that has a type variable
+// current cortex-interpret: fails 'datatypeArgumentsAtTwoTypes': the nondeterministic-choice oracle was exhausted (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the expression Option..value!($c#) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- Arguments of a contracted call whose own arguments do not determine their result's type
@@ -345,6 +373,9 @@ procedure undeterminedTypeVarArgument()
   var z: int := f(unwrap(Nothing()));
   var w: int := f(unwrap(if b then Nothing() else Nothing()))
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression Nothing has an operator or binder without a type annotation or annotated with a type that has a type variable
+// current cortex-interpret: fails 'undeterminedTypeVarArgument': the nondeterministic-choice oracle was exhausted (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the expression Nothing has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- A generic caller whose type parameter is spelled like its callee's: inside `g<T>`, the argument
@@ -362,6 +393,7 @@ procedure g<T>(ss: Sequence<Sequence<T>>, s: Sequence<T>) returns (x: Sequence<T
 procedure callerTypeVarSpelledLikeCallee() opaque {
   var a: Sequence<int> := g(seqEmpty(), seqEmpty())
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression if int.le(0, 0) then int.lt(0, Sequence.length(Sequence.build(ss, s))) else false has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 /-! ## `T` instantiated at a REFERENCE type
@@ -393,6 +425,8 @@ procedure referenceTypeArg()
   var d: Cir := idc(c);
   check d#r == 7
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- SOUNDNESS twin: the returned reference really is `c`, so a FALSE claim about the field
@@ -416,6 +450,8 @@ procedure referenceTypeArgFalse()
   check d#r == 8
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 
@@ -441,6 +477,8 @@ procedure crossSlotCoupling()
   var gb: bool := idp(true);
   check gi == 7 && gb == true
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Twin falsifying the INT slot.
@@ -458,6 +496,8 @@ procedure crossSlotWrongInt()
   check gi == 8 && gb == true
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Twin falsifying the BOOL slot — the other half of the coupling.
@@ -475,6 +515,8 @@ procedure crossSlotWrongBool()
   check gi == 7 && gb == false
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A poison instantiation must not abort whole-program checking
@@ -505,6 +547,7 @@ procedure poison()
   var b: bool := idp(true);
   check b == true
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- A false claim about the THIRD instantiation in one body. Per-site freshening must not drift
@@ -527,6 +570,8 @@ procedure falseAmongManyInstantiations()
   check c == 99
 //^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A freshened PRECONDITION still gates
@@ -554,6 +599,8 @@ procedure freshenedPreconditionGates()
 //              ^^^^^^^^^^ error: precondition does not hold
   check 1 == 1
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
+// current cortex-cfg: fails translation to Core with CFG bodies failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## An UNCALLED polymorphic procedure is still checked
@@ -574,6 +621,7 @@ the annotation would have nothing to fire on. -/
 program Laurel;
 procedure idp<T>(x: T) returns (r: T) opaque ensures r == x { r := x };
 procedure uncalledTrueContract() entry opaque { check 1 == 1 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Verification-only: the annotated `postcondition does not hold` is `bad`'s own body VC, and
@@ -588,6 +636,7 @@ procedure bad<T>(x: T, z: T) returns (r: T)
 //        ^^^^^^ error: postcondition does not hold
 { r := x };
 procedure uncalledFalseContract() opaque { check 1 == 1 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Calls inside a GENERIC caller at instantiations in the caller's own `U`, with no annotation to
@@ -625,6 +674,9 @@ procedure callsAtTheCallersTypeVariable()
 {
   w(1, MkPair(1, 5), MkPair(1, true))
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression Nothing has an operator or binder without a type annotation or annotated with a type that has a type variable
+// current cortex-interpret: fails 'callsAtTheCallersTypeVariable': an ill-typed value was produced (diagnostics: [the interpreter fails here: an ill-typed value was produced])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the expression Nothing has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- A nested call handed a slot in its outer callee's own type variable, which only a later argument
@@ -650,4 +702,7 @@ procedure calleeTypeVariableInASlot()
 {
   w(1, true)
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression mapConst<int>($MapAbsent) has an operator or binder without a type annotation or annotated with a type that has a type variable
+// current cortex-interpret: fails 'calleeTypeVariableInASlot': the nondeterministic-choice oracle was exhausted (diagnostics: [the interpreter fails here: the nondeterministic-choice oracle was exhausted])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the expression mapConst<int>($MapAbsent) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end

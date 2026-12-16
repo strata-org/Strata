@@ -64,6 +64,9 @@ procedure testCoexistWithNonOverloaded()
   var b: int := f_ov(1);
   check b == 3
 };
+// current cortex-verify: fails Cortex lowering failed: TypeCheck: two functions have the same name (a function, a state-reading function or its f$heap)
+// current cortex-interpret: fails 'testTypeOverloads': type error: procedure f: Impossible to unify (arrow int int) with (arrow bool bool). First mismatch: int with bool.; 'testArityOverloads': type error: procedure f: Impossible to unify (arrow int int) with (arrow bool bool). First mismatch: int with bool.; 'testCoexistWithNonOverloaded': type error: procedure f: Impossible to unify (arrow int int) with (arrow bool bool). First mismatch: int with bool. (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: TypeCheck: two functions have the same name (a function, a state-reading function or its f$heap)
 #end
 
 /-! ## Selecting the wrong overload's contract is caught
@@ -85,6 +88,9 @@ procedure caller()
   check a == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: TypeCheck: two functions have the same name (a function, a state-reading function or its f$heap)
+// current cortex-interpret: fails 'caller': type error: procedure f: Impossible to unify (arrow int int) with (arrow bool bool). First mismatch: int with bool. (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: TypeCheck: two functions have the same name (a function, a state-reading function or its f$heap)
 #end
 
 /-! ## A no-overload call produces the expected error through the full pipeline -/
@@ -99,6 +105,7 @@ procedure caller() opaque {
   var a: int := f("hello")
 //              ^^^^^^^^^^ error: no overload of 'f' matches the argument types
 };
+// current cortex-verify: fails Laurel resolution failed: [no overload of 'f' matches the argument types]
 #end
 
 /-! ## Identical signatures are rejected without a spurious internal-error banner -/
@@ -110,4 +117,5 @@ program Laurel;
 procedure foo(x: int) opaque { };
 procedure foo(x: int) opaque { };
 //        ^^^ error: Duplicate definition 'foo' is already defined in this scope
+// current cortex-verify: fails Laurel resolution failed: [Duplicate definition 'foo' is already defined in this scope]
 #end

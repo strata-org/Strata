@@ -43,13 +43,24 @@ def hasUntypedHole (program : LaurelProgram) : Bool :=
         | _ => false) b then set true
     pure b) program).run false).2
 
+/-- `program` with the definitions of the Laurel prelude in front of its own. -/
+def withCoreDefinitions (program : LaurelProgram) : LaurelProgram :=
+  { program with
+    staticProcedures := coreDefinitionsForLaurel.staticProcedures ++ program.staticProcedures
+    types := coreDefinitionsForLaurel.types ++ program.types }
+
+/-- The first resolution of `program`, which infers its `throws` clauses and gives the program and
+model that the translation reads, also when the resolution reports errors. -/
+def firstResolution (options : LaurelTranslateOptions) (program : LaurelProgram) :=
+  resolveWithInferredThrows program
+    (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
+    (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
+
 def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
     Except (List Message) (LaurelProgram × SemanticModel × List Message) := do
   let dollar := validateNoDollarNames program
   if dollar.any (·.kind != .warning) then throw dollar
-  let program := { program with
-    staticProcedures := coreDefinitionsForLaurel.staticProcedures ++ program.staticProcedures
-    types := coreDefinitionsForLaurel.types ++ program.types }
+  let program := withCoreDefinitions program
   -- `program` resolved, after a resolution to `model?` if any, with the messages `errs` and
   -- those of the resolution. The first resolution infers the `throws` clauses, which a later one
   -- keeps; a later one carries `model?`, whose `nextId` is above every id the program carries.
@@ -61,9 +72,7 @@ def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
     -- `LowerCTE` instead checks the constraint in the body: where the global is
     -- initialized, at each assignment and around each call, which an entry procedure has.
     let result := match model? with
-      | none => resolveWithInferredThrows program
-          (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
-          (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
+      | none => firstResolution options program
       | some model => resolve program (some model)
           (realizeCoercion := options.realizeCoercion) (toBool := options.toBool)
           (reservedNames := options.reservedNames) (entryConstrainedGlobals := true)
@@ -116,6 +125,23 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     | (some m, d) => match laurelCortexForCore m with
       | .ok (r, ws) => (some r, ds ++ d ++ ws.map (Message.fromString · MessageKind.warning))
       | .error e => (none, ds ++ d ++ [Message.fromString e MessageKind.userError])
+
+/-- The diagnostics that Cortex gives for a Laurel program: those of the translation to Cortex
+(`FromLaurel.run`), and the error of the type checker (`TypeCheck.run .source`) when the translation
+yields a program. The translation is given the program that Laurel's resolution produces, also
+when that resolution reports errors, and translates every procedure. -/
+def checkLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) : List Message :=
+  let (resolved, model) := match resolveLaurel options program with
+    | .ok (resolved, model, _) => (resolved, model)
+    | .error _ =>
+      let result := firstResolution options (withCoreDefinitions program)
+      (result.program, result.model)
+  match FromLaurel.run model resolved options.overflowChecks (reachableOnly := false) with
+  | (none, ds) => ds
+  | (some m, ds) =>
+    match TypeCheck.run .source m with
+    | .ok _ => ds
+    | .error e => ds ++ [Message.fromString e MessageKind.userError]
 
 /-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the
 heap (`monolithic` by default). Procedure bodies are

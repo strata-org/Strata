@@ -45,6 +45,9 @@ procedure aliasWrongArity()
 //                      ^^^^^^^^^^^^^^^ error: cannot infer type argument 'K' of 'mapConst': the expected type does not determine it either; annotate with a concrete instantiation
   check true
 };
+// current cortex-resolve: missing L7 error: 'MyPair' expects 2 type argument(s) but 1 were provided
+// current cortex-resolve: missing L7 error: expected 'MyPair<int>', got 'TotalMap K bool'
+// current cortex-resolve: missing L7 error: cannot infer type argument 'K' of 'mapConst': the expected type does not determine it either; annotate with a concrete instantiation
 #end
 
 /-! ## A cycle terminates instead of unfolding forever
@@ -70,6 +73,10 @@ procedure cyclicAlias()
 //                 ^ error: expected 'A<int>', got 'int'
   check true
 };
+// current cortex-resolve: missing L2 error: type 'A' is defined in terms of itself
+// current cortex-resolve: missing L4 error: type 'B' is defined in terms of itself
+// current cortex-resolve: missing L10 error: expected 'A<int>', got 'int'
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## Expansion does not widen
@@ -95,4 +102,11 @@ procedure aliasWrongArgument()
 //                   ^ error: expected 'Foo<int>', got 'Box<bool>'
   check g == 0
 };
+// current cortex-resolve: missing L11 error: expected 'Foo<int>', got 'Box<bool>'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

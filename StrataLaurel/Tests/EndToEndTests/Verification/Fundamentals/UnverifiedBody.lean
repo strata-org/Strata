@@ -40,6 +40,12 @@ procedure callsUnverifiedBody() opaque {
   check unverifiedBody(2, 1) == 4
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: extra L7 error: assertion does not hold
+// current cortex-verify: extra L8 error: divisor is non-zero does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -61,6 +67,9 @@ procedure verifiedBody(x: int, y: int): int32
 procedure callsVerifiedBody() opaque {
   check verifiedBody(2, 1) == 3
 };
+// current cortex-verify: missing L10 error: assertion does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 /-! ## A transparent body without proof steps
@@ -85,6 +94,11 @@ procedure callsUnverifiedPure() opaque {
   check unverifiedPure(6, 3) == 9
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: extra L7 error: divisor is non-zero does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -103,6 +117,9 @@ procedure verifiedPure(x: int, y: int): int32
 procedure callsVerifiedPure() opaque {
   check verifiedPure(6, 3) == 8
 };
+// current cortex-verify: missing L6 error: assertion does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 /-! ## A heap-writing transparent body
@@ -130,6 +147,10 @@ procedure callsUnverifiedWritesHeap(c: Cell) opaque modifies c
   check c#v == before
 //^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L16 error: assertion does not hold
+// current cortex-verify: extra L7 error: assertion does not hold
+// current cortex-verify: extra L15 error: assertion could not be proved
+// current cortex-verify: extra L16 error: assertion could not be proved
 #end
 
 /-! ## A precondition stays a caller's obligation -/
@@ -151,6 +172,10 @@ procedure callsUnverifiedWithPrecondition() opaque {
   var y: int := unverifiedWithPrecondition(0)
 //              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: missing L12 error: precondition does not hold
+// current cortex-verify: extra L6 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L12 error: precondition could not be proved
 #end
 
 /-! ## An opaque body
@@ -179,6 +204,12 @@ procedure callsUnverifiedOpaque() opaque {
   check r == 4
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L16 error: assertion does not hold
+// current cortex-verify: extra L9 error: assertion does not hold
+// current cortex-verify: extra L10 error: divisor is non-zero does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L7 error: postcondition does not hold
+// current cortex-verify: extra L16 error: assertion could not be proved
 #end
 
 /-! ## A recursive definition without `decreases`
@@ -215,4 +246,5 @@ procedure callsUnverifiedFact() opaque {
   check unverifiedFact(3) == 7
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L9 error: assertion could not be proved
 #end

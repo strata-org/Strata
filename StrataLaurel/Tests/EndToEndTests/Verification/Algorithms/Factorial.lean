@@ -35,6 +35,7 @@ procedure factorial(n: int) returns (r: int32)
     r := n * rest
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -64,4 +65,5 @@ procedure factorial(n: int) returns (r: int32)
 // desired: error: assertion does not hold
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'fact' in a contract has no pure form: its body is not a single returned expression]
 #end

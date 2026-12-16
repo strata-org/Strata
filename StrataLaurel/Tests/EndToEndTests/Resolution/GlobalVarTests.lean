@@ -58,6 +58,8 @@ procedure reader() returns (r: int) opaque {
   return notAGlobal + 1
 //       ^^^^^^^^^^ error: Resolution failed: 'notAGlobal' is not defined
 };
+// current cortex-resolve: missing L3 error: Resolution failed: 'notAGlobal' is not defined
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
 #end
 
 #guard_msgs in
@@ -78,6 +80,7 @@ program Laurel;
 var g: int := 0
 var g: int := 0
 //  ^ error: Duplicate definition 'g' is already defined in this scope
+// current cortex-resolve: missing L3 error: Duplicate definition 'g' is already defined in this scope
 #end
 
 #guard_msgs in
@@ -106,6 +109,9 @@ procedure keepPre()
 {
   g := g
 };
+// current cortex-resolve: missing L4 error: `old(...)` is not allowed in a precondition: it is already evaluated in the pre-state
+// current cortex-resolve: missing L4 error: file-scope globals inside `old(...)` are only supported in postconditions and guards
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support old outside the conditions of postconditions, asserts, assumes and loop invariants
 #end
 
 #guard_msgs in
@@ -120,6 +126,7 @@ procedure keepInv() opaque {
 //                ^ error: file-scope globals inside `old(...)` are only supported in postconditions and guards
   }
 };
+// current cortex-resolve: missing L6 error: file-scope globals inside `old(...)` are only supported in postconditions and guards
 #end
 
 #guard_msgs in
@@ -134,6 +141,8 @@ procedure keepWrite()
 {
   g := g
 };
+// current cortex-resolve: missing L5 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type
 #end
 
 #guard_msgs in
@@ -148,6 +157,8 @@ procedure keepCompound()
 {
   g := g
 };
+// current cortex-resolve: missing L5 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type
 #end
 
 #guard_msgs in
@@ -162,6 +173,8 @@ procedure keepIncr()
 {
   g := g
 };
+// current cortex-resolve: missing L5 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type
 #end
 
 /-! `throwsOn`: case `ensures` and guard admit `old(<global>)`. -/
@@ -181,6 +194,7 @@ procedure mayThrow(b: int)
 {
   g := g
 };
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrow'
 #end
 
 #guard_msgs in
@@ -198,6 +212,7 @@ procedure mayThrowGuard(b: int)
 {
   g := g
 };
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowGuard'
 #end
 
 #guard_msgs in
@@ -218,6 +233,8 @@ procedure mayThrowGuardCall(b: int)
 {
   g := g
 };
+// current cortex-resolve: missing L9 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowGuardCall'
 #end
 
 #guard_msgs in
@@ -238,6 +255,8 @@ procedure mayThrowCall(b: int)
 {
   g := g
 };
+// current cortex-resolve: missing L10 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowCall'
 #end
 
 /-! A `throwsOn` case's `modifies` targets are pre-state, so they stay strict. The modifies gate
@@ -261,6 +280,8 @@ procedure mayThrowModifiesOld(b: int)
 {
   g := g
 };
+// current cortex-resolve: missing L8 error: modifies clause entry has non-composite type 'int'; only a heap object can be framed
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowModifiesOld'
 #end
 
 /-! The gate keeps only composites, and a composite target still reaches the rule above from a
@@ -286,6 +307,9 @@ procedure mayThrowModifiesOldComposite(b: int)
 {
   b := b
 };
+// current cortex-resolve: missing L11 error: file-scope globals inside `old(...)` are only supported in postconditions and guards
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support the frame of procedure 'mayThrowModifiesOldComposite'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowModifiesOldComposite'
 #end
 
 /-! Bare writes and writer calls in `throwsOn` are rejected. -/
@@ -306,6 +330,8 @@ procedure mayThrowBareWrite(b: int)
 {
   g := g
 };
+// current cortex-resolve: missing L8 error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowBareWrite'
 #end
 
 #guard_msgs in
@@ -330,6 +356,8 @@ procedure mayThrowBareCall(b: int)
 {
   g := g
 };
+// current cortex-resolve: missing L13 error: calls to global-writing procedure 'bumpR' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support the contract of procedure 'mayThrowBareCall'
 #end
 
 /-! Guards reject calls/writes under `old(...)`; `invokeOn` stays fully strict. -/
@@ -344,6 +372,7 @@ procedure invokesOld()
   invokeOn P(old(g))
 //               ^ error: file-scope globals inside `old(...)` are only supported in postconditions and guards
   opaque;
+// current cortex-resolve: missing L5 error: file-scope globals inside `old(...)` are only supported in postconditions and guards
 #end
 
 #guard_msgs in
@@ -371,6 +400,7 @@ procedure guardedFrameWrite()
 {
   g := g
 };
+// current cortex-resolve: missing L5 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
 #end
 
 #guard_msgs in
@@ -388,6 +418,8 @@ procedure keep()
 {
   g := g
 };
+// current cortex-resolve: missing L8 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support a call of procedure 'readG' in a contract has no pure form: its body is not a single returned expression
 #end
 
 #guard_msgs in
@@ -407,6 +439,8 @@ procedure keepInstance(b: Box)
 {
   g := g
 };
+// current cortex-resolve: missing L10 error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type
 #end
 
 #guard_msgs in
@@ -471,6 +505,8 @@ procedure reader() returns (r: int) opaque {
 program Laurel;
 var typed: int := true
 //                ^^^^ error: expected 'int', got 'bool'
+// current cortex-resolve: missing L2 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 #guard_msgs in
@@ -480,6 +516,7 @@ program Laurel;
 var first: int := 0
 var second: int := first + 1
 //                 ^^^^^ error: the initializer of file-scope global 'second' cannot depend on file-scope globals
+// current cortex-resolve: missing L3 error: the initializer of file-scope global 'second' cannot depend on file-scope globals
 #end
 
 #guard_msgs in
@@ -492,6 +529,8 @@ procedure readFirst() returns (r: int) {
 };
 var second: int := readFirst()
 //                 ^^^^^^^^^^^ error: the initializer of file-scope global 'second' cannot depend on file-scope globals
+// current cortex-resolve: missing L6 error: the initializer of file-scope global 'second' cannot depend on file-scope globals
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support an initializer of the global 'second' that reads the heap, calls a procedure or tests a type
 #end
 
 #guard_msgs in
@@ -500,6 +539,8 @@ var second: int := readFirst()
 program Laurel;
 var effectful: int := { var tmp: int := 1; tmp }
 //                      ^^^^^^^^^^^^^^^^^ error: the initializer of file-scope global 'effectful' must be effect-free
+// current cortex-resolve: missing L2 error: the initializer of file-scope global 'effectful' must be effect-free
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support an initializer of the global 'effectful' that reads the heap, calls a procedure or tests a type
 #end
 
 #guard_msgs in
@@ -514,6 +555,8 @@ procedure readCell(c: HeapCell) returns (r: int) {
 };
 var fromHeap: int := readCell(new HeapCell)
 //                   ^^^^^^^^^^^^^^^^^^^^^^ error: the initializer of file-scope global 'fromHeap' must be effect-free
+// current cortex-resolve: missing L8 error: the initializer of file-scope global 'fromHeap' must be effect-free
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support an initializer of the global 'fromHeap' that reads the heap, calls a procedure or tests a type
 #end
 
 -- A field READ in an initializer is a heap read, so the same rule rejects it.
@@ -525,6 +568,8 @@ composite C { var v: int }
 procedure mkC() returns (r: C) external;
 var n: int := mkC()#v
 //                  ^ error: the initializer of file-scope global 'n' must be effect-free (no assignments or declarations, no allocation with 'new', no field reads, and no calls to heap-reading or heap-writing procedures)
+// current cortex-resolve: missing L4 error: the initializer of file-scope global 'n' must be effect-free (no assignments or declarations, no allocation with 'new', no field reads, and no calls to heap-reading or heap-writing procedures)
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support an initializer of the global 'n' that reads the heap, calls a procedure or tests a type
 #end
 
 -- The rule folds over the whole initializer, so a nested read is found too — here the read's own
@@ -538,6 +583,8 @@ composite Outer { var i: Inner }
 procedure mkO() returns (r: Outer) external;
 var n: int := mkO()#i#v
 //                    ^ error: the initializer of file-scope global 'n' must be effect-free
+// current cortex-resolve: missing L5 error: the initializer of file-scope global 'n' must be effect-free
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support an initializer of the global 'n' that reads the heap, calls a procedure or tests a type
 #end
 
 -- ... and here the quantifier itself reads the heap: it ranges over the allocated objects of `C`.
@@ -548,6 +595,8 @@ program Laurel;
 composite C { var v: int }
 var b: bool := forall(c: C) => c#v == 0
 //             ^^^^^^^^^^^^^^^^^^^^^^^^ error: the initializer of file-scope global 'b' must be effect-free
+// current cortex-resolve: missing L3 error: the initializer of file-scope global 'b' must be effect-free
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support an initializer of the global 'b' that reads the heap, calls a procedure or tests a type
 #end
 
 -- A datatype's field is read through a selector call rather than a field access, so this arm leaves
@@ -573,6 +622,7 @@ procedure runMe()
 {
   g := 1
 };
+// current cortex-resolve: missing L4 error: the contract of entry procedure 'runMe' cannot use file-scope globals: an entry procedure initializes its globals as locals inside its body, which contracts cannot see
 #end
 
 #guard_msgs in
@@ -588,6 +638,8 @@ procedure runMe()
 {
   g := 1
 };
+// current cortex-resolve: missing L6 error: the contract of entry procedure 'runMe' cannot use file-scope globals: an entry procedure initializes its globals as locals inside its body, which contracts cannot see
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support a postcondition of the entry procedure 'runMe'
 #end
 
 #guard_msgs in
@@ -605,6 +657,7 @@ procedure caller() opaque {
   runMe()
 //^^^^^^^ error: entry procedure 'runMe' cannot be called
 };
+// current cortex-resolve: missing L10 error: entry procedure 'runMe' cannot be called
 #end
 
 #guard_msgs in
@@ -623,6 +676,7 @@ procedure caller() opaque {
   runMe()
 //^^^^^^^ error: entry procedure 'runMe' cannot be called
 };
+// current cortex-resolve: missing L11 error: entry procedure 'runMe' cannot be called
 #end
 
 #guard_msgs in
@@ -633,6 +687,7 @@ composite Box { var v: int }
 procedure a() entry opaque modifies * { var b: Box := new Box; b#v := 1 };
 procedure b() entry opaque modifies * { a(); check false };
 //                                      ^^^ error: entry procedure 'a' cannot be called
+// current cortex-resolve: missing L4 error: entry procedure 'a' cannot be called
 #end
 
 #guard_msgs in
@@ -648,6 +703,7 @@ procedure runMe()
 {
   count := 1
 };
+// current cortex-resolve: missing L4 error: entry procedure 'runMe' cannot use constrained-typed global 'count': the global's type constraint is enforced through hidden-parameter contracts, which entry procedures do not receive
 #end
 
 #guard_msgs in
@@ -663,6 +719,7 @@ procedure runMe()
 {
   s := Null()
 };
+// current cortex-resolve: missing L4 error: entry procedure 'runMe' cannot use constrained-typed global 's': the global's type constraint is enforced through hidden-parameter contracts, which entry procedures do not receive
 #end
 
 #guard_msgs in
@@ -678,6 +735,7 @@ procedure runMe()
 {
   s := Null()
 };
+// current cortex-resolve: missing L4 error: entry procedure 'runMe' cannot use constrained-typed global 's': the global's type constraint is enforced through hidden-parameter contracts, which entry procedures do not receive
 #end
 
 #guard_msgs in
@@ -694,6 +752,7 @@ procedure runMe()
 {
   check Box..v!(b) == 0
 };
+// current cortex-resolve: missing L5 error: entry procedure 'runMe' cannot use constrained-typed global 'b': the global's type constraint is enforced through hidden-parameter contracts, which entry procedures do not receive
 #end
 
 #guard_msgs in
@@ -710,6 +769,7 @@ procedure runMe()
 {
   n := 1
 };
+// current cortex-resolve: missing L5 error: entry procedure 'runMe' cannot use constrained-typed global 'n': the global's type constraint is enforced through hidden-parameter contracts, which entry procedures do not receive
 #end
 
 #guard_msgs in
@@ -744,6 +804,10 @@ var $inputCopy0: int := 0
 //  ^^^^^^^^^^^ error: file-scope global name '$inputCopy0' is reserved for compiler-generated variables
 var $heap: int := 0
 //  ^^^^^ error: file-scope global name '$heap' is reserved for compiler-generated variables
+// current cortex-resolve: missing L2 error: file-scope global name '$result' is reserved for compiler-generated variables
+// current cortex-resolve: missing L4 error: file-scope global name '$writeValue#' is reserved for compiler-generated variables
+// current cortex-resolve: missing L6 error: file-scope global name '$inputCopy#' is reserved for compiler-generated variables
+// current cortex-resolve: missing L8 error: file-scope global name '$heap' is reserved for compiler-generated variables
 #end
 
 #guard_msgs in
@@ -764,6 +828,9 @@ procedure conditionalWriter(flag: bool) returns ($static.g: int) opaque {
   if flag then setG();
   $static.g := 0
 };
+// current cortex-resolve: missing L3 error: name '$static.g' is reserved for compiler-generated variables
+// current cortex-resolve: missing L7 error: name '$static.g' is reserved for compiler-generated variables
+// current cortex-resolve: missing L11 error: name '$static.g' is reserved for compiler-generated variables
 #end
 
 
@@ -797,6 +864,8 @@ procedure caller()
   opaque
 {
 };
+// current cortex-resolve: missing L8 error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support a call of procedure 'bump' in a contract has no pure form: its body is not a single returned expression
 #end
 
 
@@ -815,6 +884,8 @@ procedure caller() opaque {
 //            ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
   }
 };
+// current cortex-resolve: missing L9 error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support a call of procedure 'bump' in a contract has no pure form: its body is not a single returned expression
 #end
 
 
@@ -866,6 +937,8 @@ procedure caller(c: InstPair) opaque {
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L22 error: assertion does not hold
+// current cortex-verify: extra L22 error: assertion could not be proved
 #end
 
 #guard_msgs in
@@ -896,6 +969,8 @@ procedure caller() opaque {
   check g == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L23 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion could not be proved
 #end
 
 
@@ -906,6 +981,7 @@ program Laurel;
 var floor: int := 0
 constrained AboveFloor = x: int where x >= floor witness 0
 //                                         ^^^^^ error: file-scope globals are not yet supported in constrained type predicates or witnesses
+// current cortex-verify: fails Laurel resolution failed: [file-scope globals are not yet supported in constrained type predicates or witnesses]
 #end
 
 #guard_msgs in
@@ -927,6 +1003,7 @@ procedure caller() opaque {
   assign x, r := readMutate(x, setG(5))
 //               ^^^^^^^^^^ error: mutating arguments to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 };
+// current cortex-resolve: missing L14 error: mutating arguments to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 #end
 
 
@@ -944,6 +1021,7 @@ procedure caller() opaque {
   assign g, r := readMutate(g := 5, 0)
 //               ^^^^^^^^^^ error: mutating arguments to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 };
+// current cortex-resolve: missing L9 error: mutating arguments to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 #end
 
 #guard_msgs in
@@ -953,6 +1031,7 @@ program Laurel;
 var g: bool := false
 constrained MutatesGlobal = x: bool where (g := true) witness false
 //                                         ^^^^^^^^^ error: file-scope globals are not yet supported in constrained type predicates or witnesses
+// current cortex-verify: fails Laurel resolution failed: [file-scope globals are not yet supported in constrained type predicates or witnesses]
 #end
 
 
@@ -985,6 +1064,8 @@ procedure caller() opaque {
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L20 error: assertion does not hold
+// current cortex-verify: extra L20 error: assertion could not be proved
 #end
 
 #guard_msgs in
@@ -999,6 +1080,7 @@ procedure caller() opaque {
   assign g := bumpInout(g)
 //            ^^^^^^^^^ error: passing file-scope globals to explicit inout parameters of 'bumpInout' is not yet supported
 };
+// current cortex-verify: fails Laurel resolution failed: [passing file-scope globals to explicit inout parameters of 'bumpInout' is not yet supported]
 #end
 
 #guard_msgs in
@@ -1014,6 +1096,7 @@ procedure caller() opaque {
   check forall(x: int) => bump() > x
 //                        ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 #guard_msgs in
@@ -1031,6 +1114,7 @@ procedure caller() opaque
 {
   g := g
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-dependent procedures and global writes are not yet supported inside `old(...)`]
 #end
 
 #guard_msgs in
@@ -1048,6 +1132,7 @@ procedure caller() opaque {
 //                                  ^^^^^^ error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-dependent procedures and global writes are not yet supported inside `old(...)`]
 #end
 
 #guard_msgs in
@@ -1059,6 +1144,7 @@ procedure caller() opaque {
   check forall(x: bool) => (g := x)
 //                          ^^^^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
+// current cortex-verify: fails Laurel resolution failed: [global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 
@@ -1074,6 +1160,7 @@ procedure caller() opaque {
   bumpInout({g})
 //^^^^^^^^^ error: passing file-scope globals to explicit inout parameters of 'bumpInout' is not yet supported
 };
+// current cortex-verify: fails Laurel resolution failed: [passing file-scope globals to explicit inout parameters of 'bumpInout' is not yet supported]
 #end
 
 #guard_msgs in
@@ -1086,6 +1173,7 @@ composite InitialErrorInstance {
   procedure untouched(self: InitialErrorInstance) opaque {
   };
 }
+// current cortex-verify: fails Laurel resolution failed: [file-scope global name '$result' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 
@@ -1099,6 +1187,7 @@ procedure readG() returns (r: int) {
 };
 constrained GlobalWitness = x: int where x >= 0 witness readG()
 //                                                      ^^^^^^^ error: file-scope globals are not yet supported in constrained type predicates or witnesses
+// current cortex-verify: fails Laurel resolution failed: [file-scope globals are not yet supported in constrained type predicates or witnesses]
 #end
 
 #guard_msgs in
@@ -1110,6 +1199,7 @@ procedure caller() opaque {
   check forall(x: int) => g++ > x
 //                        ^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
+// current cortex-verify: fails Laurel resolution failed: [global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 
@@ -1126,6 +1216,7 @@ procedure caller() opaque {
   assign x := readMutate(1)
 //            ^^^^^^^^^^ error: explicit inout arguments to 'readMutate' must be variable references
 };
+// current cortex-verify: fails Laurel resolution failed: [explicit inout arguments to 'readMutate' must be variable references]
 #end
 
 #guard_msgs in
@@ -1147,6 +1238,7 @@ procedure caller() opaque {
 //  ^^^^ error: multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported]
 #end
 
 
@@ -1173,6 +1265,7 @@ procedure caller() opaque {
     }
   }
 };
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support a multi-target assignment of a non-call value
 #end
 
 
@@ -1206,6 +1299,8 @@ procedure caller() opaque {
   check x == 5
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L18 error: assertion does not hold
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 -- Left-to-right: the first argument reads `g` before the second writes it.
@@ -1232,6 +1327,8 @@ procedure caller() opaque {
   check x == 5
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L18 error: assertion does not hold
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 -- An instance-method callee.
@@ -1259,6 +1356,8 @@ procedure caller(c: P) opaque {
   check y == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L19 error: assertion does not hold
+// current cortex-verify: extra L19 error: assertion could not be proved
 #end
 
 -- A generic callee: the argument temporaries take the parameter types instantiated at the
@@ -1285,6 +1384,7 @@ procedure caller() opaque {
   check q == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! An inout actual followed by an argument that assigns it. Left to right (the Laurel User
@@ -1319,6 +1419,8 @@ procedure caller() opaque {
   check x == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L20 error: assertion does not hold
+// current cortex-verify: extra L20 error: assertion could not be proved
 #end
 
 -- One ordinary output besides the inout.
@@ -1343,6 +1445,8 @@ procedure caller() opaque {
   check x == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L16 error: assertion does not hold
+// current cortex-verify: extra L16 error: assertion could not be proved
 #end
 
 -- The inout output goes to another target: `x` keeps the later argument's write.
@@ -1369,6 +1473,8 @@ procedure caller() opaque {
   check x == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L18 error: assertion does not hold
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 -- Expression position: the call's value is its one output, the inout, so `x` keeps the
@@ -1392,6 +1498,8 @@ procedure caller() opaque {
   check x == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
 #end
 
 -- The heap as the hidden global: no file-scope global declared.
@@ -1439,6 +1547,8 @@ procedure caller() opaque {
   check x == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 -- The heap, which `GlobalParameterization` threads like a global: a heap writer as the
@@ -1509,6 +1619,7 @@ procedure setG(v: int)
   ensures g == v
 //        ^^^^^^ error: global references in postconditions of procedure 'setG' without an implementation are not yet supported
 ;
+// current cortex-verify: fails Laurel resolution failed: [global references in postconditions of procedure 'setG' without an implementation are not yet supported: declare the effect with 'reads'/'writes']
 #end
 
 #guard_msgs in
@@ -1524,6 +1635,7 @@ procedure trigger()
 {
   g := g + 1
 };
+// current cortex-verify: fails Laurel resolution failed: [global-writing 'invokeOn' procedure 'trigger' is not yet supported because its generated axiom cannot bind the hidden global output state]
 #end
 
 
@@ -1546,6 +1658,7 @@ procedure caller(c: bool) opaque {
   assign x, y := if c then pair(setG(5)) else pair(0)
 //                         ^^^^ error: multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported
 };
+// current cortex-verify: fails Laurel resolution failed: [multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported]
 #end
 
 #guard_msgs in
@@ -1558,6 +1671,7 @@ procedure setG(v: int) returns (r: int)
   ensures r == r && g == v
 //        ^^^^^^^^^^^^^^^^ error: global references in postconditions of procedure 'setG' without an implementation are not yet supported
 ;
+// current cortex-verify: fails Laurel resolution failed: [global references in postconditions of procedure 'setG' without an implementation are not yet supported: declare the effect with 'reads'/'writes']
 #end
 
 
@@ -1575,6 +1689,7 @@ procedure caller() opaque {
 //       ^^^^ error: calls to global-writing procedure 'tick' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-writing procedure 'tick' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 #guard_msgs in
@@ -1587,6 +1702,7 @@ procedure constrainGlobal() returns (r: int)
   ensures r == r + g
 //        ^^^^^^^^^^ error: global references in postconditions of procedure 'constrainGlobal' without an implementation are not yet supported
 ;
+// current cortex-verify: fails Laurel resolution failed: [global references in postconditions of procedure 'constrainGlobal' without an implementation are not yet supported: declare the effect with 'reads'/'writes']
 #end
 
 /-! A file-scope global may carry a `$` that is not first, like every other
@@ -1619,6 +1735,7 @@ procedure caller() opaque {
   assign x, y := old(pair(1))
 //                   ^^^^^^^ error: calls to global-dependent procedures and global writes are not yet supported inside `old(...)`
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-dependent procedures and global writes are not yet supported inside `old(...)`]
 #end
 
 
@@ -1641,6 +1758,7 @@ procedure caller() opaque {
 //                 ^^^^ error: multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [multi-output calls to global-dependent procedure 'pair' that require block-valued lowering are not yet supported]
 #end
 
 #guard_msgs in
@@ -1686,6 +1804,7 @@ procedure trigger()
   opaque
 {
 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 #guard_msgs in
@@ -1703,6 +1822,7 @@ procedure caller() opaque {
   runMe()
 //^^^^^^^ error: entry procedure 'runMe' cannot be called
 };
+// current cortex-resolve: missing L10 error: entry procedure 'runMe' cannot be called
 #end
 
 #guard_msgs in
@@ -1714,6 +1834,8 @@ composite $static {
   var g: bool
 }
 var g: int := 0
+// current cortex-resolve: missing L2 error: type name '$static' is reserved for file-scope global variables
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the global 'g', which has the name of a composite field
 #end
 
 #guard_msgs in
@@ -1733,6 +1855,7 @@ procedure caller() opaque {
   readMutate(x)
 //^^^^^^^^^^ error: bare calls to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 };
+// current cortex-resolve: missing L12 error: bare calls to global-dependent procedure 'readMutate' with explicit inout outputs are not yet supported
 #end
 
 -- A generic global type is accepted whatever its head denotes: every lowering pass that rewrites
@@ -1747,6 +1870,11 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure mkBox() returns (r: Box<int>) external;
 var g: Box<int> := mkBox()
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 -- A user-declared opaque head, whose initializer is also a polymorphic call.
@@ -1757,6 +1885,7 @@ program Laurel;
 opaque MyBox<T>
 procedure mk<T>() returns (r: MyBox<T>) external;
 var m: MyBox<int> := mk()
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support an initializer of the global 'm' that reads the heap, calls a procedure or tests a type
 #end
 
 -- A generic ALIAS over an exempt head. `TypeAliasElim` runs before monomorphization, so an
@@ -1778,6 +1907,10 @@ program Laurel;
 composite Box<T> { var v: T }
 var s: Set<Box<int>> := setInsert(setEmpty(), new Box<int>)
 //                                            ^^^^^^^^^^^^ error: the initializer of file-scope global 's' must be effect-free
+// current cortex-resolve: missing L3 error: the initializer of file-scope global 's' must be effect-free
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support an initializer of the global 's' that reads the heap, calls a procedure or tests a type
+// current cortex-resolve: extra L3 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- The same global with a non-allocating initializer is accepted.
@@ -1788,6 +1921,11 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure mkBox() returns (r: Box<int>) external;
 var s: Set<Box<int>> := setInsert(setEmpty(), mkBox())
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support an initializer of the global 's' that reads the heap, calls a procedure or tests a type
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 
@@ -1815,6 +1953,7 @@ procedure notAGlobal(p: int)
   opaque
   writes p;
 //       ^ error: 'p' is not a file-scope global, so it cannot appear in a 'reads'/'writes' clause
+// current cortex-resolve: missing L5 error: 'p' is not a file-scope global, so it cannot appear in a 'reads'/'writes' clause
 #end
 
 /-! An undefined name in a declared effect is reported once, by resolution. The
@@ -1830,6 +1969,7 @@ procedure typoedEffect()
   opaque
   writes undefinedGlobal;
 //       ^^^^^^^^^^^^^^^ error: Resolution failed: 'undefinedGlobal' is not defined
+// current cortex-resolve: missing L5 error: Resolution failed: 'undefinedGlobal' is not defined
 #end
 
 /-! A procedure with an implementation has its effects inferred, so declaring them is
@@ -1847,6 +1987,7 @@ procedure hasBody()
 {
   g := 1
 };
+// current cortex-resolve: missing L3 error: procedure 'hasBody' has an implementation, so its global effects are inferred from its body: remove the 'reads'/'writes' clause
 #end
 
 /-! ## The entry-procedure rules cover instance procedures
@@ -1876,6 +2017,8 @@ composite Holder2 {
     h#v := 1
   };
 }
+// current cortex-resolve: missing L4 error: entry procedure 'runsMe' uses the heap, so it must declare 'modifies *': its heap is a body local, so no narrower frame can be stated about it
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'runsMe'
 #end
 
 /-! A `requires` clause on an entry procedure is rejected: the clause cannot see the
@@ -1893,6 +2036,7 @@ procedure runMe()
 {
   var x: int := 1
 };
+// current cortex-resolve: missing L3 error: entry procedure 'runMe' cannot have a 'requires' clause: an entry procedure initializes its globals as locals inside its body, which a contract cannot see
 #end
 
 /-! A narrow frame on an entry procedure is rejected. The procedure also uses the heap,
@@ -1920,4 +2064,7 @@ procedure runMe()
 {
   c3#v := 1
 };
+// current cortex-resolve: missing L7 error: entry procedure 'runMe' may only declare 'modifies *': a narrower frame is stated in terms of the heap, which an entry procedure holds as a body local rather than a parameter
+// current cortex-resolve: missing L7 error: the contract of entry procedure 'runMe' cannot use file-scope globals: an entry procedure initializes its globals as locals inside its body, which contracts cannot see
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'runMe'
 #end

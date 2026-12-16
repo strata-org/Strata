@@ -63,6 +63,7 @@ procedure ptrCaller()
   check Ptr..target!(p)#x == oldX
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L24 error: assertion could not be proved
 #end
 
 /-! ## In a method of a composite with the same field, the frame names the owner's
@@ -95,6 +96,7 @@ composite Host {
     self#x := 1
   };
 }
+// current cortex-verify: missing L15 error: modifies clause does not hold
 #end
 
 /-! ## `modifies` owner shapes that already resolved
@@ -131,6 +133,7 @@ procedure localCaller()
   check i#a == oldA
 //^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L22 error: assertion could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -164,6 +167,7 @@ procedure chainCaller()
   check o#inner#a == oldA
 //^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: extra L26 error: assertion could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -193,6 +197,7 @@ procedure castCaller()
   viaCast(d, 3);
   check d#b == oldB
 };
+// current cortex-verify: extra L24 error: assertion could not be proved
 #end
 
 /-! ## Compound assignment through a non-trivial holder
@@ -251,6 +256,7 @@ procedure incrThroughGenericChain(w: Wrap)
 {
   w#c#v#x++
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Non-composite owner behind the same non-trivial shapes
@@ -283,6 +289,9 @@ procedure nonCompositeOwnerViaDestructor(v: Val, o: Obj)
 {
   o#x := 1
 };
+// current cortex-resolve: missing L10 error: Resolution failed: 'x' is not defined
+// current cortex-resolve: missing L10 error: modifies clause field target has non-composite owner type 'int'; only a heap object can be framed
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support the frame of procedure 'nonCompositeOwnerViaDestructor'
 #end
 
 /-! The positive shapes, resolution-only: no diagnostics at all. Separate from the
@@ -315,4 +324,11 @@ procedure allShapesResolve(p: Ptr, w: Wrap, o: Obj)
   w#c#v#y += 1;
   o#x += 1
 };
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support the frame of procedure 'allShapesResolve'
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

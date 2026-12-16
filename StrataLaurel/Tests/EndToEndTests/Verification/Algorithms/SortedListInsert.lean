@@ -72,6 +72,7 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
     head2 := head
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -135,4 +136,5 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
     head2 := head
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sortedPath' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

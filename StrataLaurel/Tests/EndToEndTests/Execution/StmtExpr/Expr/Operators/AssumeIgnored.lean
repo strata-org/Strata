@@ -42,6 +42,7 @@ procedure stopsAtAssume() entry opaque {
   assume false;
   check false
 };
+// current cortex-interpret: extra L4 error: assertion does not hold
 #end
 
 /-! ### An ignored assume must not swallow later assertion failures
@@ -76,4 +77,5 @@ procedure assumeDoesNotMaskAsserts()
   check 1 == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
 #end

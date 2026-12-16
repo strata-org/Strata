@@ -59,4 +59,5 @@ procedure runAll() entry
   writeLiteral(r);
   writeWrongLiteral(r)
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end

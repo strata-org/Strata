@@ -52,6 +52,7 @@ procedure insertAfter(nx: Sequence<int>, pv: Sequence<int>, head: int, len: int,
   nx2 := n1;
   pv2 := p1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'nodeAt' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -96,4 +97,5 @@ procedure insertAfter(nx: Sequence<int>, pv: Sequence<int>, head: int, len: int,
   nx2 := n1;
   pv2 := p1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'nodeAt' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'linked' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

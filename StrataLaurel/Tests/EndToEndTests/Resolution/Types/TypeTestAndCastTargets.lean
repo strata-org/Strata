@@ -44,6 +44,7 @@ procedure asDatatypeTarget()
   var w2: Wrapper := w as Wrapper
 //                        ^^^^^^^ error: 'as' is only supported for composite (class) types; 'Wrapper' is not a composite type
 };
+// current cortex-resolve: missing L8 error: 'as' is only supported for composite (class) types; 'Wrapper' is not a composite type
 #end
 
 #eval testLaurelResolution <|
@@ -56,6 +57,8 @@ procedure isPrimitiveTarget()
 //                    ^^^ error: 'is' is only supported for composite (class) types; 'int' is not a composite type
   check b
 };
+// current cortex-resolve: missing L5 error: 'is' is only supported for composite (class) types; 'int' is not a composite type
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a type test against a non-composite type
 #end
 
 #eval testLaurelResolution <|
@@ -70,6 +73,7 @@ procedure asConstrainedTarget()
 //                   ^^^ error: 'as' is only supported for composite (class) types; 'nat' is not a composite type
   check n == 5
 };
+// current cortex-resolve: missing L7 error: 'as' is only supported for composite (class) types; 'nat' is not a composite type
 #end
 
 -- A bare type parameter, for both operators. `T` may be instantiated at a composite, but
@@ -84,6 +88,8 @@ procedure asTVarTarget<T>(x: T) returns (r: T)
   r := x as T
 //          ^ error: 'as' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
 };
+// current cortex-resolve: missing L6 error: 'as' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support a cast to a non-composite type
 #end
 
 #eval testLaurelResolution <|
@@ -96,6 +102,8 @@ procedure isTVarTarget<T>(x: T) returns (r: bool)
   r := x is T
 //          ^ error: 'is' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
 };
+// current cortex-resolve: missing L6 error: 'is' is only supported for composite (class) types; 'T' resolves to a type parameter, which has no declared bound and so may be instantiated at a non-composite type
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support a type test against a non-composite type
 #end
 
 /-! ## Rule 2: the target must be RELATED to the value's type
@@ -119,6 +127,12 @@ procedure isWrongInstantiation()
   check b is Box<bool>
 //      ^ error: cannot test unrelated type 'Box<int>' against 'Box<bool>'
 };
+// current cortex-resolve: missing L9 error: cannot test unrelated type 'Box<int>' against 'Box<bool>'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support a type test against a non-composite type
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 -- The inner arguments are swapped, so the two nested instantiations are unrelated even
@@ -138,6 +152,13 @@ procedure isWrongNestedInstantiation()
   check b is Box<Pair<bool, int>>
 //      ^ error: cannot test unrelated type 'Box<Pair<int, bool>>' against 'Box<Pair<bool, int>>'
 };
+// current cortex-resolve: missing L11 error: cannot test unrelated type 'Box<Pair<int, bool>>' against 'Box<Pair<bool, int>>'
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support a type test against a non-composite type
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! Under multiple inheritance, a type is also related to one that some non-generic composite
@@ -160,6 +181,7 @@ procedure siblingCast()
   var c: Cat := d as Cat
 //              ^ error: cannot cast unrelated type 'Dog' to 'Cat'
 };
+// current cortex-resolve: missing L10 error: cannot cast unrelated type 'Dog' to 'Cat'
 #end
 
 #eval testLaurelResolution <|
@@ -208,4 +230,23 @@ procedure typeVariableInstantiationDescendant<T>(x: Box<T>) returns (r: bool)
   r := x is B
 //     ^ error: cannot test unrelated type 'Box<T>' against 'B'
 };
+// current cortex-resolve: missing L13 error: cannot test unrelated type 'A' against 'B'
+// current cortex-resolve: missing L24 error: cannot test unrelated type 'Box<bool>' against 'B'
+// current cortex-resolve: missing L34 error: cannot test unrelated type 'Box<bool>' against 'B'
+// current cortex-resolve: missing L42 error: cannot test unrelated type 'Box<T>' against 'B'
+// current cortex-resolve: extra L39 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L33 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L33 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L22 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L23 not-yet-implemented: Cortex does not support a non-composite thrown value
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L39 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L21 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L22 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L33 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L39 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

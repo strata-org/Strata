@@ -31,7 +31,7 @@ coroutine incMonotonic(s: Cell)
 
 #end
 
-#eval testLaurelVerification (options := coroutineOptions) <| prog
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <| prog
 
 /-! ## Two coroutines with incompatible contracts.
 
@@ -79,4 +79,4 @@ coroutine dec(s: Cell)
 
 #end
 
-#eval testLaurelVerification (options := coroutineOptions) <| progTwo
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <| progTwo

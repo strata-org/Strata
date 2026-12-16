@@ -77,6 +77,7 @@ procedure outputInvalid() returns (r: Option<nat>) opaque {
 procedure outputValid() returns (r: Option<nat>) opaque {
   r := Some(1)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'Option..isSome' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification <|
@@ -111,6 +112,7 @@ procedure typeArgFieldEnforced() opaque {
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
   check true
 };
+// current cortex-verify: missing L14 error: assertion does not hold
 #end
 
 #eval testLaurelVerification <|
@@ -126,4 +128,7 @@ procedure holeApplied() opaque {
   var o: Option<nat> := <??>;
   check Option..isSome(o) ==> Option..value(o) >= 0
 };
+// current cortex-verify: extra L5 error: assertion does not hold
+// current cortex-verify: extra L6 error: assertion does not hold
+// current cortex-verify: extra L10 error: assertion does not hold
 #end

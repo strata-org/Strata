@@ -178,6 +178,7 @@ procedure shortestPaths(w: Sequence<Sequence<int>>, n: int, src: int) returns (d
   d := dist;
   reach := rc
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -340,4 +341,5 @@ procedure shortestPaths(w: Sequence<Sequence<int>>, n: int, src: int) returns (d
   d := dist;
   reach := rc
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract, Cortex does not support a call of '$div', which has preconditions, under a quantifier in a contract]
 #end

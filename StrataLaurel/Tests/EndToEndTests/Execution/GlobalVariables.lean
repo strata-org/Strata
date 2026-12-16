@@ -81,6 +81,8 @@ procedure driver()
   var final: int := readG();
   check final == 7
 };
+// current cortex-verify: extra L17 error: assertion could not be proved
+// current cortex-verify: extra L21 error: assertion could not be proved
 #end
 
 #eval testLaurelExecution {} <|

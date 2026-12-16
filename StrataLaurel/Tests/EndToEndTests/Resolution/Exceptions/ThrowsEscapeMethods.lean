@@ -82,4 +82,6 @@ composite Account3 {
 //  ^^^^^^^^^^^^ error: call does not throw an uncaught 'Exception' does not hold
   };
 }
+// current cortex-verify: missing L15 error: call does not throw an uncaught 'Exception' does not hold
+// current cortex-verify: extra L15 error: call does not throw an uncaught 'Exception' could not be proved
 #end

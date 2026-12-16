@@ -25,6 +25,8 @@ procedure foo(x: int) returns (r: int)
   invokeOn P(x)
   opaque
   ensures P(x);
+// current cortex-resolve: missing L4 error: 'invokeOn' procedure 'foo' may not have output parameters
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression
 #end
 
 /-! ## `invokeOn` instance procedure with an output parameter
@@ -47,4 +49,6 @@ composite C {
     opaque
     ensures P(x);
 }
+// current cortex-resolve: missing L6 error: 'invokeOn' procedure 'm' may not have output parameters
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support a call of procedure 'P' in a contract has no pure form: its body is not a single returned expression
 #end

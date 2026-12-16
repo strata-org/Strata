@@ -70,6 +70,8 @@ procedure pc1()
 //              ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
                 else { t := 2; 0 }
 };
+// current cortex-verify: missing L8 error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+// current cortex-verify: extra L8 error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
 #end
 
 #eval testLaurelVerification (options := gatingOptions .wp) <|
@@ -85,4 +87,6 @@ procedure pc1()
 //              ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
                 else { t := 2; 0 }
 };
+// current cortex-verify: missing L8 error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+// current cortex-verify: extra L8 error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
 #end

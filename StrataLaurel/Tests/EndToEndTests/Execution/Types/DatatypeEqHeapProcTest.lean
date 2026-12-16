@@ -49,6 +49,7 @@ procedure cmp()
   var p2: Pair := MkPair(1, 2);
   check p1 == p2
 };
+// current cortex-interpret: fails 'cmp': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! Same shape with `!=`: two structurally-distinct datatype values are not
@@ -70,4 +71,5 @@ procedure cmp()
   var p2: Pair := MkPair(3, 4);
   check p1 != p2
 };
+// current cortex-interpret: fails 'cmp': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end

@@ -108,6 +108,8 @@ procedure siblingsDiffer(x: Node, y: Other)
   check a != b
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: missing L21 error: assertion does not hold
 #end
 
 /-! The simplest form: one class hierarchy, no siblings, no generics, no heap. `x == y` makes them
@@ -125,6 +127,7 @@ procedure sameDeclaredType(x: Node, y: Node)
   check (x is Leaf) == (y is Leaf)
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L9 error: assertion does not hold
 #end
 
 /-! ## A new object and a call result of a sibling class
@@ -229,6 +232,7 @@ procedure sameBox<A, B>(x: Box<A>, y: Box<B>)
   check a != b
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #eval testLaurelVerification <|
@@ -245,6 +249,7 @@ procedure twoTypeVariables<A, B>(x: Box<A>, y: Box<B>)
   check x#n == 1
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #eval testLaurelVerification <|
@@ -271,6 +276,7 @@ procedure caller()
   var b: Box<int> := new Box<int>;
   sameBox(b, b)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Two concrete instantiations that cannot be one object
@@ -295,4 +301,5 @@ procedure twoInstantiations(x: Box<Item>, y: Box<int>)
   y#n := 2;
   check x#n == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end

@@ -70,6 +70,7 @@ procedure reflexive(a: Handle)
   check a == a;
   check id(a) == a
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## Generic opaque types
@@ -90,6 +91,7 @@ procedure typeArgsFlow(si: Token<int>, sb: Token<bool>)
   check id(si) == si;
   check id(sb) == sb
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! Must-fail twin: two distinct `Token<int>` parameters are not equal, so the block
@@ -122,6 +124,8 @@ procedure bare(s: Token)
   opaque
 {
 };
+// current cortex-resolve: missing L4 error: generic opaque type 'Token' must be applied to 1 type argument(s)
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## Arity is checked in both directions
@@ -146,6 +150,8 @@ procedure wrongArity(s: Token<int, bool>)
   opaque
 {
 };
+// current cortex-resolve: missing L5 error: type 'Handle' is not generic and cannot be applied to type arguments
+// current cortex-resolve: missing L11 error: generic opaque type 'Token' expects 1 type argument(s) but 2 were provided
 #end
 
 /-! ## An opaque value is not a heap reference

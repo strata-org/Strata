@@ -40,6 +40,8 @@ procedure supertypeIsNotSubtype(a: Animal) opaque { check a is Dog };
 //                                                  ^^^^^^^^^^^^^^ error: assertion does not hold
 procedure unguardedDowncast(a: Animal) opaque { var d: Dog := a as Dog };
 //                                                            ^^^^^^^^ error: precondition does not hold
+// current cortex-verify: missing L7 error: precondition does not hold
+// current cortex-verify: extra L7 error: assertion does not hold
 #end
 
 /-! ## Call results, field reads, quantifiers -/
@@ -58,6 +60,7 @@ procedure makeDog() returns (r: Dog) opaque;
 procedure callResult() opaque { var d: Dog := makeDog(); check d is Dog };
 procedure fieldRead(k: Kennel) opaque { check k#dog is Dog };
 procedure forallDogs() opaque { check forall(d: Dog) => d is Animal };
+// current cortex-verify: fails Laurel to Cortex translation failed: [IsType should have been lowered, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification <|
@@ -111,6 +114,8 @@ procedure negativeNat(b: bool) returns (r: nat)
   r := 0 - 3
 //^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L5 error: postcondition does not hold
+// current cortex-verify: missing L12 error: assertion does not hold
 #end
 
 /-! ## A heap field shared at different types
@@ -140,6 +145,7 @@ procedure catThroughDogView() opaque modifies * {
   takeDog(t);
   check false
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 
@@ -164,4 +170,5 @@ procedure catThroughDogViewDotted() opaque modifies * {
   takeDog(t);
   check false
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end

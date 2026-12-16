@@ -37,4 +37,7 @@ procedure inPostconditions(x: int) returns (x: int)
   };
   x := x + 1
 };
+// current cortex-resolve: missing L4 error: `old(...)` is not allowed in a precondition: it is already evaluated in the pre-state
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support the contract of procedure 'inPostconditions'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support old outside the conditions of postconditions, asserts, assumes and loop invariants
 #end
