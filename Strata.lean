@@ -130,6 +130,7 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.EraseAscriptionsTyping
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.Denote.FactoryMapProps
+import Strata.DL.Lambda.RecursiveAxiomsCorrect
 import Strata.DL.Lambda.Denote.LConstDataProps
 import Strata.Languages.Core.DataLits
 import Strata.Languages.Core.DataLitsProps

@@ -145,7 +145,7 @@ private theorem denote_eqB {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {e₁ e�
     `Δa.length` of an expression of the context `Δa ++ aty :: Δ` by `s m` (lifted past `Δa`)
     gives an expression whose denotation is that of the original one with `val` for that bound
     variable. -/
-private theorem denote_betaReduceK {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
+theorem denote_betaReduceK {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
     {Δ : List LMonoTy} (bvΔ : BVarVal tc vt Δ) {val : TyDenote tc vt aty}
     (ha : ∀ m, (s m).HasTypeA Δ aty)
     (hval : ∀ m, LExpr.denote tc op fv vt bvΔ (s m) aty (ha m) = val) (e : LExprM T) :

@@ -22,6 +22,9 @@ denotation of a factory call equals `opInterp` applied to argument denotations.
 - `callOfLFunc_denote` — denotation of a factory call equals `opInterp` applied to args
 - `denote_app_chain` — denotation of an application spine is its head's denotation applied to
   the arguments' denotations
+- `callOfLFunc_denoteOpen`, `denote_app_chainOpen`, `callOfLFunc_output_typeOpen`,
+  `getLFuncCall_specOpen` — the same for expressions typed in a context `Δ`, under a
+  bound-variable valuation of `Δ`
 -/
 
 namespace Lambda
@@ -42,6 +45,69 @@ theorem applyArgs_cast_eq
           (SortDenote.applyArgs tcInterp (cast (congrArg (SortDenote tcInterp) h₂) v) (HList.cast h_args da)) := by
   subst_vars; rfl
 
+/-- A property of the leaf nodes of an expression: it holds of every bound variable, and of an
+    inner node exactly when it holds of each of the node's children. Such a property is fixed by
+    what it says of the `const`, `op` and `read` nodes. -/
+structure LeafProp {T : LExprParams} (P : LExprM T → Prop) : Prop where
+  bvar : ∀ m i, P (.bvar m i)
+  abs : ∀ m n t b, P (.abs m n t b) = P b
+  quant : ∀ m qk n t tr b, P (.quant m qk n t tr b) = (P tr ∧ P b)
+  app : ∀ m a b, P (.app m a b) = (P a ∧ P b)
+  ite : ∀ m c t e, P (.ite m c t e) = (P c ∧ P t ∧ P e)
+  eq : ∀ m a b, P (.eq m a b) = (P a ∧ P b)
+
+/-- Substituting for a bound variable expressions with a leaf property keeps the property. -/
+theorem LeafProp.substK {T : LExprParams} {P : LExprM T → Prop} (hP : LeafProp P)
+    {s : T.mono.base.Metadata → LExprM T} (hs : ∀ m, P (s m)) {k : Nat} {e : LExprM T}
+    (h : P e) : P (LExpr.substK k s e) := by
+  induction e generalizing k with
+  | const | op | read => simpa only [LExpr.substK, LocShape.mapChildren_identifier] using h
+  | bvar m i =>
+    simp only [LExpr.substK]
+    split
+    · exact hs m
+    · exact h
+  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
+    simp only [LExpr.substK, hP.app, hP.eq, hP.quant] at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2⟩
+  | abs _ _ _ _ ih => simp only [LExpr.substK, hP.abs] at h ⊢; exact ih h
+  | ite _ _ _ _ ihc iht ihf =>
+    simp only [LExpr.substK, hP.ite] at h ⊢
+    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
+
+/-- `betaReduceK` keeps a leaf property, when the substituted expressions have it and lifting
+    their bound variables keeps it. -/
+theorem LeafProp.betaReduceK {T : LExprParams} {P : LExprM T → Prop} (hP : LeafProp P)
+    (hlift : ∀ {e} d, P e → P (LExpr.liftBVars d e 0)) {s : T.mono.base.Metadata → LExprM T}
+    (hs : ∀ m, P (s m)) {k : Nat} {e : LExprM T} (h : P e) :
+    P (LExpr.betaReduceK k s e) := by
+  induction e generalizing k with
+  | const | op | read => simpa only [LExpr.betaReduceK, LocShape.mapChildren_identifier] using h
+  | bvar m i =>
+    simp only [LExpr.betaReduceK]
+    split
+    · exact hlift k (hs m)
+    · split <;> exact hP.bvar ..
+  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
+    simp only [LExpr.betaReduceK, hP.app, hP.eq, hP.quant] at h ⊢
+    exact ⟨ih1 h.1, ih2 h.2⟩
+  | abs _ _ _ _ ih => simp only [LExpr.betaReduceK, hP.abs] at h ⊢; exact ih h
+  | ite _ _ _ _ ihc iht ihf =>
+    simp only [LExpr.betaReduceK, hP.ite] at h ⊢
+    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
+
+/-- `OpsConsistent F` is a leaf property. -/
+theorem OpsConsistent.leafProp {T : LExprParams} {F : @Factory T} :
+    LeafProp (OpsConsistent F) :=
+  ⟨fun _ _ => trivial, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+    fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+/-- `fvars_annotated_by tyMap` is a leaf property. -/
+theorem fvars_annotated_by.leafProp {T : LExprParams} [DecidableEq T.IDMeta]
+    {tyMap : Map T.Identifier LMonoTy} : LeafProp (fvars_annotated_by tyMap) :=
+  ⟨fun _ _ => trivial, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
+    fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+
 /-- `OpsConsistent` is preserved by `substK` for arbitrary substitution,
 provided the substituted expressions satisfy `OpsConsistent`. -/
 theorem OpsConsistent_substK
@@ -50,31 +116,7 @@ theorem OpsConsistent_substK
     {e : LExprM T}
     (h : OpsConsistent F e)
     (hs : ∀ m, OpsConsistent F (s m))
-    : OpsConsistent F (LExpr.substK k s e) := by
-  induction e generalizing k with
-  | const => simp only [LExpr.substK]; exact h
-  | op => simp only [LExpr.substK]; exact h
-  | read => simp only [LExpr.substK]; exact h
-  | bvar m i =>
-    simp only [LExpr.substK]
-    split
-    · exact hs m
-    · exact h
-  | app m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substK, OpsConsistent]
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | abs m name ty body ih =>
-    simp only [LExpr.substK, OpsConsistent]
-    exact ih h
-  | ite m c t f ihc iht ihf =>
-    simp only [LExpr.substK, OpsConsistent]
-    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
-  | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substK, OpsConsistent]
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | quant m qk name ty tr body ihtr ihbody =>
-    simp only [LExpr.substK, OpsConsistent]
-    exact ⟨ihtr h.1, ihbody h.2⟩
+    : OpsConsistent F (LExpr.substK k s e) := OpsConsistent.leafProp.substK hs h
 
 /-- `OpsConsistent` is preserved by `substK` when substituting a free variable. -/
 theorem OpsConsistent_substK_fvar
@@ -233,21 +275,8 @@ theorem OpsConsistent_liftBVars
 theorem OpsConsistent_betaReduceK {F : @Factory T} {k : Nat}
     {s : T.mono.base.Metadata → LExprM T} {e : LExprM T}
     (h : OpsConsistent F e) (hs : ∀ m, OpsConsistent F (s m))
-    : OpsConsistent F (LExpr.betaReduceK k s e) := by
-  induction e generalizing k with
-  | const | op | read => simpa only [LExpr.betaReduceK, LocShape.mapChildren_identifier] using h
-  | bvar m i =>
-    simp only [LExpr.betaReduceK]
-    split
-    · exact OpsConsistent_liftBVars (hs m)
-    · split <;> exact h
-  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
-    simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | abs _ _ _ _ ih => simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢; exact ih h
-  | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.betaReduceK, OpsConsistent] at h ⊢
-    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
+    : OpsConsistent F (LExpr.betaReduceK k s e) :=
+  OpsConsistent.leafProp.betaReduceK (fun _ => OpsConsistent_liftBVars) hs h
 
 /-- `OpsConsistent` is preserved by `substFvarsLifting`, provided all substituted
 values satisfy `OpsConsistent`. -/
@@ -407,21 +436,8 @@ theorem fvars_annotated_by_betaReduceK {T : LExprParams} [DecidableEq T.IDMeta]
     {tyMap : Map T.Identifier LMonoTy} {k : Nat}
     {s : T.mono.base.Metadata → LExprM T} {e : LExprM T}
     (h : fvars_annotated_by tyMap e) (hs : ∀ m, fvars_annotated_by tyMap (s m))
-    : fvars_annotated_by tyMap (LExpr.betaReduceK k s e) := by
-  induction e generalizing k with
-  | const | op | read => simpa only [LExpr.betaReduceK, LocShape.mapChildren_identifier] using h
-  | bvar m i =>
-    simp only [LExpr.betaReduceK]
-    split
-    · exact fvars_annotated_by_liftBVars (hs m)
-    · split <;> exact h
-  | app _ _ _ ih1 ih2 | eq _ _ _ ih1 ih2 | quant _ _ _ _ _ _ ih1 ih2 =>
-    simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢
-    exact ⟨ih1 h.1, ih2 h.2⟩
-  | abs _ _ _ _ ih => simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢; exact ih h
-  | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.betaReduceK, fvars_annotated_by] at h ⊢
-    exact ⟨ihc h.1, iht h.2.1, ihf h.2.2⟩
+    : fvars_annotated_by tyMap (LExpr.betaReduceK k s e) :=
+  fvars_annotated_by.leafProp.betaReduceK (fun _ => fvars_annotated_by_liftBVars) hs h
 
 /-- `fvars_annotated_by` is preserved by `substFvarsLifting`, provided all substituted
 values satisfy `fvars_annotated_by`. -/
@@ -509,16 +525,19 @@ theorem fvars_annotated_by_callOfLFunc_args {T : LExprParams} [DecidableEq T.IDM
 
 /-! ## `getLFuncCall` typing and denotation -/
 
-private theorem getLFuncCall_go_spec
-    {T : LExprParams}
+/-- If `e`, applied to the arguments `acc`, is well typed at `τ` in the context `Δ`, the head
+`op` and the arguments `allArgs` of the application spine of `e` applied to `acc` are well typed
+in `Δ`: the arguments at some types `opArgTys`, `op` at the arrow from them to `τ`. -/
+private theorem getLFuncCall_go_specOpen
+    {T : LExprParams} {Δ : List LMonoTy}
     {e : LExprM T} {τ : LMonoTy}
     {acc : List (LExprM T)} {accTys : List LMonoTy}
-    (h_e : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ accTys))
-    (h_acc : List.Rel₂ (LExpr.HasTypeA []) acc accTys)
+    (h_e : LExpr.HasTypeA Δ e (LMonoTy.mkArrow' τ accTys))
+    (h_acc : List.Rel₂ (LExpr.HasTypeA Δ) acc accTys)
     : let (op, allArgs) := getLFuncCall.go e acc
       ∃ opArgTys,
-        List.Rel₂ (LExpr.HasTypeA []) allArgs opArgTys ∧
-        LExpr.HasTypeA [] op (LMonoTy.mkArrow' τ opArgTys) := by
+        List.Rel₂ (LExpr.HasTypeA Δ) allArgs opArgTys ∧
+        LExpr.HasTypeA Δ op (LMonoTy.mkArrow' τ opArgTys) := by
   fun_induction getLFuncCall.go e acc generalizing τ accTys
   · -- case 1: .app _ (.app _ e' arg1) arg2 → go e' ([arg1, arg2] ++ acc)
     rename_i ih
@@ -532,6 +551,20 @@ private theorem getLFuncCall_go_spec
   · -- case 3: other → (e, acc)
     exact ⟨accTys, h_acc, h_e⟩
 
+/-- If `e` is well typed at `τ` in the context `Δ`, the head `op` and the arguments `args` of
+its application spine (`getLFuncCall`) are well typed in `Δ`: the arguments at some types
+`argTys`, `op` at the arrow from them to `τ`. -/
+theorem getLFuncCall_specOpen
+    {T : LExprParams} {Δ : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
+    (h : LExpr.HasTypeA Δ e τ)
+    : let (op, args) := getLFuncCall e
+      ∃ argTys,
+        List.Rel₂ (LExpr.HasTypeA Δ) args argTys ∧
+        LExpr.HasTypeA Δ op (LMonoTy.mkArrow' τ argTys) := by
+  have h' : LExpr.HasTypeA Δ e (LMonoTy.mkArrow' τ []) := by rw [LMonoTy.mkArrow'_nil]; exact h
+  exact getLFuncCall_go_specOpen h' .nil
+
 theorem getLFuncCall_spec
     {T : LExprParams}
     {e : LExprM T} {τ : LMonoTy}
@@ -539,9 +572,8 @@ theorem getLFuncCall_spec
     : let (op, args) := getLFuncCall e
       ∃ argTys,
         List.Rel₂ (LExpr.HasTypeA []) args argTys ∧
-        LExpr.HasTypeA [] op (LMonoTy.mkArrow' τ argTys) := by
-  have h' : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ []) := by rw [LMonoTy.mkArrow'_nil]; exact h
-  exact getLFuncCall_go_spec h' .nil
+        LExpr.HasTypeA [] op (LMonoTy.mkArrow' τ argTys) :=
+  getLFuncCall_specOpen h
 
 /-! ## `callOfLFunc` output type and denotation -/
 
@@ -567,7 +599,7 @@ private theorem denoteArgs_cons
             (denoteArgs tcInterp opInterp fvarVal vt bv es tys h.tail) := by
   rfl
 
-/-- Key cast-composition lemma for denote_app_chain_go case 1.
+/-- Key cast-composition lemma for denote_app_chain_goOpen case 1.
     Peeling two args off a cast-wrapped function: casting to arrow form, applying
     two args, then casting result to mkArrow form = casting directly to full
     mkArrow form and applying two args via applyArgs. -/
@@ -611,96 +643,117 @@ private theorem applyArgs_cast_peel_one
   cases h_full
   rfl
 
-private theorem denote_app_chain_go
-    {e : LExprM T} {τ : LMonoTy}
+/-- The application spine of `e` applied to `acc` keeps the denotation in the context `Δ`: the
+denotation of `e` applied to the denotations of `acc` is the denotation of the head `op` applied
+to the denotations of the arguments `allArgs` that `getLFuncCall.go` collects. -/
+private theorem denote_app_chain_goOpen
+    {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ) {e : LExprM T} {τ : LMonoTy}
     {acc : List (LExprM T)} {accTys : List LMonoTy}
-    (h_e : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ accTys))
-    (h_acc : List.Rel₂ (LExpr.HasTypeA []) acc accTys)
+    (h_e : LExpr.HasTypeA Δ e (LMonoTy.mkArrow' τ accTys))
+    (h_acc : List.Rel₂ (LExpr.HasTypeA Δ) acc accTys)
     {op : LExprM T} {allArgs : List (LExprM T)}
     (h_go : getLFuncCall.go e acc = (op, allArgs))
     {opArgTys : List LMonoTy}
-    (h_op : LExpr.HasTypeA [] op (LMonoTy.mkArrow' τ opArgTys))
-    (h_allArgs : List.Rel₂ (LExpr.HasTypeA []) allArgs opArgTys)
+    (h_op : LExpr.HasTypeA Δ op (LMonoTy.mkArrow' τ opArgTys))
+    (h_allArgs : List.Rel₂ (LExpr.HasTypeA Δ) allArgs opArgTys)
     : SortDenote.applyArgs tcInterp
         (cast (congrArg (SortDenote tcInterp) (substTyVars_mkArrow' vt τ accTys))
-          (LExpr.denote tcInterp opInterp fvarVal vt .nil e (LMonoTy.mkArrow' τ accTys) h_e))
-        (denoteArgs tcInterp opInterp fvarVal vt .nil acc accTys h_acc) =
+          (LExpr.denote tcInterp opInterp fvarVal vt bv e (LMonoTy.mkArrow' τ accTys) h_e))
+        (denoteArgs tcInterp opInterp fvarVal vt bv acc accTys h_acc) =
       SortDenote.applyArgs tcInterp
         (cast (congrArg (SortDenote tcInterp) (substTyVars_mkArrow' vt τ opArgTys))
-          (LExpr.denote tcInterp opInterp fvarVal vt .nil op (LMonoTy.mkArrow' τ opArgTys) h_op))
-        (denoteArgs tcInterp opInterp fvarVal vt .nil allArgs opArgTys h_allArgs) := by
+          (LExpr.denote tcInterp opInterp fvarVal vt bv op (LMonoTy.mkArrow' τ opArgTys) h_op))
+        (denoteArgs tcInterp opInterp fvarVal vt bv allArgs opArgTys h_allArgs) := by
   fun_induction getLFuncCall.go e acc generalizing τ accTys opArgTys
-  · -- case 1: .app _ (.app _ e' arg1) arg2 → go e' ([arg1, arg2] ++ acc)
-    rename_i acc0 m1 m2 e' arg1 arg2 ih
-    -- Step 1: app_inv twice
+  · rename_i acc0 m1 m2 e' arg1 arg2 ih
     have ⟨aty2, h_inner, h_arg2⟩ := HasTypeA.app_inv h_e
     have ⟨aty1, h_e'_orig, h_arg1⟩ := HasTypeA.app_inv h_inner
-    -- Step 2: mkArrow'_cons twice
     have h_e' := h_e'_orig
     rw [← LMonoTy.mkArrow'_cons, ← LMonoTy.mkArrow'_cons] at h_e'
-    -- Step 3: build extended Rel₂
-    have h_acc' : List.Rel₂ (LExpr.HasTypeA []) ([arg1, arg2] ++ acc0) (aty1 :: aty2 :: accTys) :=
+    have h_acc' : List.Rel₂ (LExpr.HasTypeA Δ) ([arg1, arg2] ++ acc0)
+        (aty1 :: aty2 :: accTys) :=
       .cons h_arg1 (.cons h_arg2 h_acc)
-    -- Step 4: apply IH, reduce to showing LHS = LHS-of-IH
     rw [← ih h_e' h_acc' h_go h_op h_allArgs]
-    -- Step 5: denote_app twice
-    rw [denote_app .nil h_inner h_arg2, denote_app .nil h_e'_orig h_arg1]
-    -- Step 6: denote_cast_ty to relate denote e' at arrow type vs mkArrow' type
+    rw [denote_app bv h_inner h_arg2, denote_app bv h_e'_orig h_arg1]
     have h_ty_eq : LMonoTy.mkArrow' τ (aty1 :: aty2 :: accTys) =
         LMonoTy.arrow aty1 (LMonoTy.arrow aty2 (LMonoTy.mkArrow' τ accTys)) := by
       rw [LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_cons]
-    rw [denote_cast_ty (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt)
-        h_ty_eq.symm h_e'_orig h_e' .nil]
-    -- Step 7: simplify [arg1, arg2] ++ acc0 to arg1 :: arg2 :: acc0, then denoteArgs_cons twice
+    rw [denote_cast_ty (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal)
+        (vt := vt) h_ty_eq.symm h_e'_orig h_e' bv]
     simp only [List.cons_append, List.nil_append] at h_acc' ⊢
-    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) .nil h_acc']
-    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) .nil h_acc'.tail]
-    -- Step 10: applyArgs_cast_peel_two
+    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal)
+      (vt := vt) bv h_acc']
+    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal)
+      (vt := vt) bv h_acc'.tail]
     have h_arrow : LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ (aty1 :: aty2 :: accTys)) =
         .tcons "arrow" [LMonoTy.substTyVars vt aty1,
-          .tcons "arrow" [LMonoTy.substTyVars vt aty2, LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ accTys)]] := by
+          .tcons "arrow" [LMonoTy.substTyVars vt aty2,
+            LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ accTys)]] := by
       rw [LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_cons]; rfl
-    exact applyArgs_cast_peel_two tcInterp _
-      h_arrow (substTyVars_mkArrow' vt τ accTys) (substTyVars_mkArrow' vt τ (aty1 :: aty2 :: accTys)) _ _ _
-  · -- case 2: .app _ (.op m fn fnty) arg1 → (.op m fn fnty, [arg1] ++ acc)
-    rename_i acc0 m1 m2 fn fnty arg1
+    exact applyArgs_cast_peel_two tcInterp _ h_arrow (substTyVars_mkArrow' vt τ accTys)
+      (substTyVars_mkArrow' vt τ (aty1 :: aty2 :: accTys)) _ _ _
+  · rename_i acc0 m1 m2 fn fnty arg1
     cases h_go
-    -- app_inv
     have ⟨aty1, h_op_orig, h_arg1⟩ := HasTypeA.app_inv h_e
-    -- mkArrow'_cons to get h_op at mkArrow' form
     have h_op' := h_op_orig
     rw [← LMonoTy.mkArrow'_cons] at h_op'
-    -- Unify opArgTys with aty1 :: accTys
     have h_unique := HasTypeA_unique h_op' h_op
     have hlen : (aty1 :: accTys).length = opArgTys.length := by
       simp only [List.cons_append, List.nil_append] at h_allArgs
       have := (List.Rel₂.cons h_arg1 h_acc).length_eq; have := h_allArgs.length_eq; omega
     have ⟨_, h_tys⟩ := LMonoTy.mkArrow'_injective hlen h_unique
     subst h_tys
-    -- denote_app
-    rw [denote_app .nil h_op_orig h_arg1]
-    -- denote_cast_ty
+    rw [denote_app bv h_op_orig h_arg1]
     have h_ty_eq : LMonoTy.mkArrow' τ (aty1 :: accTys) =
         LMonoTy.arrow aty1 (LMonoTy.mkArrow' τ accTys) := by
       rw [LMonoTy.mkArrow'_cons]
-    rw [denote_cast_ty (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt)
-        h_ty_eq.symm h_op_orig h_op' .nil]
-    -- denoteArgs_cons on RHS
+    rw [denote_cast_ty (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal)
+        (vt := vt) h_ty_eq.symm h_op_orig h_op' bv]
     simp only [List.cons_append, List.nil_append] at h_allArgs ⊢
-    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal) (vt := vt) .nil h_allArgs]
-    -- applyArgs_cast_peel_one
+    rw [denoteArgs_cons (tcInterp := tcInterp) (opInterp := opInterp) (fvarVal := fvarVal)
+      (vt := vt) bv h_allArgs]
     have h_arrow : LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ (aty1 :: accTys)) =
-        .tcons "arrow" [LMonoTy.substTyVars vt aty1, LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ accTys)] := by
+        .tcons "arrow" [LMonoTy.substTyVars vt aty1,
+          LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ accTys)] := by
       rw [LMonoTy.mkArrow'_cons]; rfl
-    exact applyArgs_cast_peel_one tcInterp _
-      h_arrow (substTyVars_mkArrow' vt τ accTys) (substTyVars_mkArrow' vt τ (aty1 :: accTys)) _ _
-  · -- case 3: other → (e, acc)
-    cases h_go
+    exact applyArgs_cast_peel_one tcInterp _ h_arrow (substTyVars_mkArrow' vt τ accTys)
+      (substTyVars_mkArrow' vt τ (aty1 :: accTys)) _ _
+  · cases h_go
     have h_eq := HasTypeA_unique h_e h_op
     have hlen : accTys.length = opArgTys.length := by
       have := h_acc.length_eq; have := h_allArgs.length_eq; omega
     have ⟨_, h_tys⟩ := LMonoTy.mkArrow'_injective hlen h_eq
     subst h_tys; rfl
+
+set_option backward.isDefEq.respectTransparency false in
+/-- The denotation, in the context `Δ` under the bound-variable valuation `bv`, of a typed
+expression whose application spine (`getLFuncCall`) is `op` applied to `args`: the denotation of
+`op`, at the arrow from the arguments' types, applied to the arguments' denotations. -/
+theorem denote_app_chainOpen
+    {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ) {e : LExprM T} {τ : LMonoTy}
+    {op : LExprM T} {args : List (LExprM T)}
+    {argTys : List LMonoTy}
+    (h_e : LExpr.HasTypeA Δ e τ)
+    (h_chain : getLFuncCall e = (op, args))
+    (h_op : LExpr.HasTypeA Δ op (LMonoTy.mkArrow' τ argTys))
+    (h_args : List.Rel₂ (LExpr.HasTypeA Δ) args argTys)
+    : let h_eq := substTyVars_mkArrow' vt τ argTys
+      LExpr.denote tcInterp opInterp fvarVal vt bv e τ h_e =
+      SortDenote.applyArgs tcInterp
+        (h_eq ▸ LExpr.denote tcInterp opInterp fvarVal vt bv op (LMonoTy.mkArrow' τ argTys) h_op)
+        (denoteArgs tcInterp opInterp fvarVal vt bv args argTys h_args) := by
+  have h_e' : LExpr.HasTypeA Δ e (LMonoTy.mkArrow' τ []) := by
+    rw [LMonoTy.mkArrow'_nil]; exact h_e
+  have h_go := denote_app_chain_goOpen tcInterp opInterp fvarVal vt bv h_e' .nil h_chain h_op
+    h_args
+  simp only [SortDenote.applyArgs, denoteArgs] at h_go
+  have h_nil := LMonoTy.mkArrow'_nil τ
+  have h_eq_e : LExpr.denote tcInterp opInterp fvarVal vt bv e τ h_e =
+      cast (congrArg (TyDenote tcInterp vt) h_nil)
+        (LExpr.denote tcInterp opInterp fvarVal vt bv e (LMonoTy.mkArrow' τ []) h_e') := by
+    grind
+  rw [h_eq_e, h_go]
+  grind
 
 set_option backward.isDefEq.respectTransparency false in
 /-- The denotation of a typed expression whose application spine (`getLFuncCall`) is `op`
@@ -718,18 +771,8 @@ theorem denote_app_chain
       LExpr.denote tcInterp opInterp fvarVal vt .nil e τ h_e =
       SortDenote.applyArgs tcInterp
         (h_eq ▸ LExpr.denote tcInterp opInterp fvarVal vt .nil op (LMonoTy.mkArrow' τ argTys) h_op)
-        (denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args) := by
-  have h_e' : LExpr.HasTypeA [] e (LMonoTy.mkArrow' τ []) := by
-    rw [LMonoTy.mkArrow'_nil]; exact h_e
-  have h_go := denote_app_chain_go tcInterp opInterp fvarVal vt h_e' .nil h_chain h_op h_args
-  simp only [SortDenote.applyArgs, denoteArgs] at h_go
-  -- Connect denote e τ h_e to denote e (mkArrow' τ []) h_e'
-  have h_nil := LMonoTy.mkArrow'_nil τ  -- mkArrow' τ [] = τ
-  have h_eq_e : LExpr.denote tcInterp opInterp fvarVal vt .nil e τ h_e =
-      cast (congrArg (TyDenote tcInterp vt) h_nil)
-        (LExpr.denote tcInterp opInterp fvarVal vt .nil e (LMonoTy.mkArrow' τ []) h_e') := by grind
-  rw [h_eq_e, h_go]
-  grind
+        (denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args) :=
+  denote_app_chainOpen tcInterp opInterp fvarVal vt .nil h_e h_chain h_op h_args
 
 /-! ## `subst` / `mkArrow'` structural lemmas -/
 
@@ -779,6 +822,73 @@ theorem OpsConsistent_callOfLFunc
 
 /-! ## `callOfLFunc` output type and denotation -/
 
+/-- The callee of a well-typed factory call `e` in the context `Δ` is an operator node at the
+arrow from the argument types to `τ`, the arguments are well typed at those types in `Δ`, and
+there are as many arguments as the function has inputs. -/
+theorem callOfLFunc_output_typeOpen
+    {F : @Factory T} {Δ : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
+    {callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
+    (h : LExpr.HasTypeA Δ e τ)
+    : ∃ argTys ty_op m name,
+        callee = .op m name (some ty_op) ∧
+        List.Rel₂ (LExpr.HasTypeA Δ) args argTys ∧
+        ty_op = LMonoTy.mkArrow' τ argTys ∧
+        args.length = fn.inputs.length := by
+  obtain ⟨m, name, ty, h_callee, _⟩ := FactoryG.callOfLFunc_getElem? hcall
+  have h_chain := callOfLFunc_getLFuncCall hcall
+  have h_spec := getLFuncCall_specOpen h
+  rw [h_chain] at h_spec
+  obtain ⟨argTys, h_args, h_op⟩ := h_spec
+  subst h_callee
+  cases ty with
+  | none => exact absurd h_op (by intro h; cases h)
+  | some ty_op =>
+    have h_inv := HasTypeA.op_inv h_op
+    exact ⟨argTys, ty_op, m, name, rfl, h_args, h_inv.symm, FactoryG.callOfLFunc_arity hcall⟩
+
+/-- The denotation of a factory function call in the context `Δ`, under the bound-variable
+valuation `bv`, equals `opInterp` applied to the denotations of the arguments there. The `name`
+here is the identifier from the `.op` node (not `fn.name`), matching what `denote_op`
+produces. -/
+theorem callOfLFunc_denoteOpen
+    {F : @Factory T} {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ)
+    {e : LExprM T} {τ : LMonoTy}
+    {callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
+    (hcall : FactoryG.callOfLFunc F e = some (callee, args, fn))
+    (h : LExpr.HasTypeA Δ e τ)
+    : ∃ (argTys : List LMonoTy) (ty_op : LMonoTy) (m : T.mono.base.Metadata)
+        (name : Identifier T.IDMeta)
+        (h_args : List.Rel₂ (LExpr.HasTypeA Δ) args argTys)
+        (hty_op: ty_op = LMonoTy.mkArrow' τ argTys),
+        callee = .op m name (some ty_op) ∧
+        let h_eq : LMonoTy.substTyVars vt ty_op =
+              LSort.mkArrow (LMonoTy.substTyVars vt τ) (argTys.map (LMonoTy.substTyVars vt)) :=
+            hty_op ▸ substTyVars_mkArrow' vt τ argTys
+        LExpr.denote tcInterp opInterp fvarVal vt bv e τ h =
+          SortDenote.applyArgs tcInterp
+            (h_eq ▸ opInterp name.name (LMonoTy.substTyVars vt ty_op))
+            (denoteArgs tcInterp opInterp fvarVal vt bv args argTys h_args) := by
+  obtain ⟨argTys, ty_op, m, name, h_callee, h_args, hty_op, _⟩ :=
+    callOfLFunc_output_typeOpen hcall h
+  have h_chain := callOfLFunc_getLFuncCall hcall
+  have h_spec := getLFuncCall_specOpen h
+  rw [h_chain] at h_spec
+  obtain ⟨argTys', h_args', h_op⟩ := h_spec
+  subst h_callee
+  have h_inv := HasTypeA.op_inv h_op
+  rw [hty_op] at h_inv
+  have hlen: argTys'.length = argTys.length := by
+    have := h_args'.length_eq; have := h_args.length_eq; omega
+  have ⟨_, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective hlen h_inv
+  subst h_argTys_eq
+  have h_denote := denote_app_chainOpen tcInterp opInterp fvarVal vt bv h h_chain h_op h_args'
+  have h_dop := denote_op tcInterp opInterp fvarVal vt bv h_op
+  refine ⟨argTys', ty_op, m, name, h_args, hty_op, rfl, ?_⟩
+  rw [h_denote, h_dop]
+  grind
+
 theorem callOfLFunc_output_type
     {F : @Factory T}
     {e : LExprM T} {τ : LMonoTy}
@@ -789,19 +899,8 @@ theorem callOfLFunc_output_type
         callee = .op m name (some ty_op) ∧
         List.Rel₂ (LExpr.HasTypeA []) args argTys ∧
         ty_op = LMonoTy.mkArrow' τ argTys ∧
-        args.length = fn.inputs.length := by
-  obtain ⟨m, name, ty, h_callee, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
-  have h_chain := callOfLFunc_getLFuncCall hcall
-  have h_spec := getLFuncCall_spec h
-  rw [h_chain] at h_spec
-  obtain ⟨argTys, h_args, h_op⟩ := h_spec
-  subst h_callee
-  -- ty must be `some ty_op` since HasTypeA for .op requires it
-  cases ty with
-  | none => exact absurd h_op (by intro h; cases h)
-  | some ty_op =>
-    have h_inv := HasTypeA.op_inv h_op
-    exact ⟨argTys, ty_op, m, name, rfl, h_args, h_inv.symm, FactoryG.callOfLFunc_arity hcall⟩
+        args.length = fn.inputs.length :=
+  callOfLFunc_output_typeOpen hcall h
 
 /-- The denotation of a factory function call equals `opInterp` applied to the
 denotations of the arguments. The `name` here is the identifier from the `.op`
@@ -823,31 +922,7 @@ theorem callOfLFunc_denote
         LExpr.denote tcInterp opInterp fvarVal vt .nil e τ h =
           SortDenote.applyArgs tcInterp
             (h_eq ▸ opInterp name.name (LMonoTy.substTyVars vt ty_op))
-            (denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args) := by
-  -- Step 1: get typing info
-  obtain ⟨argTys, ty_op, m, name, h_callee, h_args, hty_op, _⟩ := callOfLFunc_output_type hcall h
-  -- Step 2: get the chain equation
-  have h_chain := callOfLFunc_getLFuncCall hcall
-  -- Step 3: get typing of op from getLFuncCall_spec
-  have h_spec := getLFuncCall_spec h
-  rw [h_chain] at h_spec
-  obtain ⟨argTys', h_args', h_op⟩ := h_spec
-  -- argTys' = argTys (both come from the same getLFuncCall)
-  -- h_op : HasTypeA [] callee (mkArrow' τ argTys')
-  -- We know callee = .op m name (some ty_op) and ty_op = mkArrow' τ argTys
-  subst h_callee
-  have h_inv := HasTypeA.op_inv h_op  -- mkArrow' τ argTys' = ty_op
-  rw [hty_op] at h_inv
-  have hlen: argTys'.length = argTys.length := by
-    have := h_args'.length_eq; have := h_args.length_eq; omega
-  have ⟨_, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective hlen h_inv
-  subst h_argTys_eq
-  -- Step 4: apply denote_app_chain
-  have h_denote := denote_app_chain tcInterp opInterp fvarVal vt h h_chain h_op h_args'
-  -- Step 5: rewrite denote of .op using denote_op
-  have h_dop := denote_op tcInterp opInterp fvarVal vt .nil h_op
-  refine ⟨argTys', ty_op, m, name, h_args, hty_op, rfl, ?_⟩
-  rw [h_denote, h_dop]
-  grind
+            (denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args) :=
+  callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt .nil hcall h
 
 end Lambda
