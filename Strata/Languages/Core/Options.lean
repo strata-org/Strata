@@ -460,8 +460,9 @@ structure VerifyOptions where
   /-- Maximum number of continuing symbolic-evaluation paths allowed
       between statements. When the combined path count from all input
       paths exceeds this cap after a statement, the evaluator merges
-      paths down to the cap using splitId matching on `splitConds`
-      and `Env.merge`.
+      paths towards the cap using splitId matching on `splitConds`
+      and `Env.merge`. The cap is best-effort: a path with no partner
+      from the same split stays unmerged, so the count can stay above it.
       `none` (default) means no cap — paths diverge freely.
       `some 1` is eager merging; `some N` allows bounded exploration.
 

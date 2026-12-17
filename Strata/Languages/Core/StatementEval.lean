@@ -429,26 +429,50 @@ private def createUnreachableAssertObligations
       (Imperative.ProofObligation.mk label propType pathConditions (Lambda.LExpr.true evalLoc) md))
 
 /--
+The record a finished split leaves on each path that came out of it, so that
+`mergeCondPairs` can pair the paths of the two sides.
+-/
+structure SplitTag where
+  /-- Identifies the split: both sides of a split carry the same `splitId`. -/
+  splitId : Nat
+  /-- The branch condition of the split. -/
+  cond : Expression.Expr
+  /-- Which branch the path took (`true` = then, `false` = else). -/
+  side : Bool
+  /-- The number of path-condition scopes the env holds once the split's own scope is pushed,
+      i.e. the position of that scope in the stack. -/
+  depth : Nat
+
+/--
 An environment with an optional exit label.
 -/
 structure EnvWithNext where
   env  : Env
   /-- `none` = no exit active; `some none` = exit nearest block; `some (some l)` = exit block `l` -/
   exitLabel : Option (Option String) := .none
-  /-- Stack of unmerged split conditions. Each entry is
-      `(splitId, cond, side)` where `splitId` uniquely identifies the
-      split origin (both paths from the same split get the same
-      `splitId`), `cond` is the branch condition expression, and
-      `side` distinguishes the branches (`true` = then, `false` = else
-      for ITE splits). Last element is the most recent (innermost)
-      unmerged split.
+  /-- Tags of the splits still unmerged on this path, in the order the splits finished. Entries
+      are only pushed in `processIteBranches` when `pathCap` is active.
 
-      Key invariant: both sides of a split always share the same
-      `splitId` and `cond`; only `side` differs. Entries are only
-      pushed in `processIteBranches` when `pathCap` is active.
-      `mergeCondPairs` relies on this to correctly pair and merge
-      paths. -/
-  splitConds : Array (Nat × Expression.Expr × Bool) := #[]
+      Key invariant: both sides of a split always share the same `splitId`, `cond` and
+      `depth`; only `side` differs. A split pushes its path-condition scope when it starts and
+      its tag when it finishes, and `Env.popScope` pops no path-condition scope, so the scope
+      of an unmerged split stays on the stack. The tags of one path have distinct depths, and
+      none exceeds the number of scopes. The tag whose `depth` equals the number of scopes names
+      the newest scope. That is the scope `Env.merge` merges, so `mergeCondPairs` pairs paths
+      only on that tag (`EnvWithNext.scopedTag?`), and the merge removes it. For nested splits
+      the last tag is not that one: after an inner split finishes inside an outer one, the
+      path's tags are `[inner, outer]` while the newest scope is the inner one's. -/
+  splitConds : Array SplitTag := #[]
+
+/-- The tag of `e` that names the newest path-condition scope of `e.env`, the scope
+    `Env.merge` merges: the one whose `depth` equals the number of scopes. Tags have distinct
+    depths, so there is at most one. -/
+private def EnvWithNext.scopedTag? (e : EnvWithNext) : Option SplitTag :=
+  e.splitConds.find? (fun t => t.depth == e.env.pathConditions.scopes.length)
+
+/-- The tags of `e` once the split that `EnvWithNext.scopedTag?` names has been merged. -/
+private def EnvWithNext.withoutScopedTag (e : EnvWithNext) : Array SplitTag :=
+  e.splitConds.filter (fun t => t.depth != e.env.pathConditions.scopes.length)
 
 /--
 Collect proof obligations for an unreachable (dead) branch.
@@ -510,8 +534,8 @@ private def collectDeadAfterExit (ss : Statements)
 private def noStats : Statistics := {}
 
 /--
-Extract the first element from `pool` whose most recent `splitConds`
-entry has the given `splitId`. Returns `(matched_element, remaining_pool)`
+Extract the first element from `pool` whose tag naming its newest path-condition scope
+(`EnvWithNext.scopedTag?`) has the given `splitId`. Returns `(matched_element, remaining_pool)`
 or `none`.
 -/
 private def extractMatchingSplitId (splitId : Nat)
@@ -520,9 +544,9 @@ private def extractMatchingSplitId (splitId : Nat)
   match pool with
   | [] => none
   | e :: rest =>
-    match e.splitConds.back? with
-    | some (sid, _, _) =>
-      if sid == splitId then some (e, acc.reverse ++ rest)
+    match e.scopedTag? with
+    | some t =>
+      if t.splitId == splitId then some (e, acc.reverse ++ rest)
       else extractMatchingSplitId splitId rest (e :: acc)
     | none => extractMatchingSplitId splitId rest (e :: acc)
 
@@ -535,7 +559,7 @@ private theorem extractMatchingSplitId_length (splitId : Nat)
   | cons e_t ts' ih =>
     simp only [extractMatchingSplitId] at h
     split at h
-    · next sid _ _ =>
+    · next t _ =>
       split at h
       · simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨_, rfl⟩ := h
         simp [List.length_reverse, List.length_append]; omega
@@ -550,8 +574,10 @@ private structure CondPairsResult where
 /--
 Find pairs of paths from opposite sides of the same split. Iterates
 over `ts` (true-branch paths), searching `remaining_f` for a
-false-branch path with a matching most-recent `splitId`. Matched pairs
-are merged via `Env.merge` and collected in `paired`.
+false-branch path with a matching `splitId`. Both paths are matched on the tag that
+names their newest path-condition scope (`EnvWithNext.scopedTag?`), because `Env.merge` merges
+that scope and no other. Matched pairs are merged via `Env.merge`, lose that tag
+(`EnvWithNext.withoutScopedTag`), and are collected in `paired`.
 
 Invariant: every input path appears in exactly one output list.
 Called only from `mergeCondPairs` on continuing paths (all have
@@ -563,14 +589,14 @@ private def findCondPairs
   match ts with
   | [] => ⟨paired.reverse, unmatched_t.reverse, remaining_f⟩
   | e_t :: rest_ts =>
-    match e_t.splitConds.back? with
-    | some (splitId, split_cond, _) =>
-      match extractMatchingSplitId splitId remaining_f [] with
+    match e_t.scopedTag? with
+    | some t =>
+      match extractMatchingSplitId t.splitId remaining_f [] with
       | some (e_f, remaining_f') =>
         let merged : EnvWithNext := {
-          env := Env.merge split_cond e_t.env e_f.env,
+          env := Env.merge t.cond e_t.env e_f.env,
           exitLabel := .none,
-          splitConds := e_t.splitConds.pop }
+          splitConds := e_t.withoutScopedTag }
         findCondPairs rest_ts unmatched_t remaining_f' (merged :: paired)
       | none =>
         findCondPairs rest_ts (e_t :: unmatched_t) remaining_f paired
@@ -594,15 +620,15 @@ private theorem findCondPairs_length
   | cons e_t rest ih =>
     unfold findCondPairs
     split
-    · next splitId split_cond _ _ =>
+    · next t _ =>
       split
       · next e_f remaining_f' heq =>
-        have hlen := extractMatchingSplitId_length splitId remaining_f [] e_f remaining_f' heq
+        have hlen := extractMatchingSplitId_length t.splitId remaining_f [] e_f remaining_f' heq
         simp only [List.length_nil, Nat.add_zero] at hlen
         have ih := ih unmatched_t remaining_f' ({
-          env := Env.merge split_cond e_t.env e_f.env,
+          env := Env.merge t.cond e_t.env e_f.env,
           exitLabel := .none,
-          splitConds := e_t.splitConds.pop } :: paired)
+          splitConds := e_t.withoutScopedTag } :: paired)
         simp only [List.length_cons] at ih ⊢
         omega
       · have ih := ih (e_t :: unmatched_t) remaining_f paired
@@ -612,25 +638,24 @@ private theorem findCondPairs_length
 
 
 /--
-Merge paths by matching splitId pairs from `splitConds`.
-Each round finds at least one pair (when `paired` is non-empty),
-strictly reducing the path count. Terminates by `ewns.length`.
-Stops when the path count is at or below `target`.
+Merge paths by matching splitId pairs from `splitConds`, on the tag of each path that names
+its newest path-condition scope (`EnvWithNext.scopedTag?`). A merge removes that tag and pops
+that scope, so the tag of the split enclosing it names the newest scope next, and a later
+round can pair its paths. Each round that finds a pair strictly reduces the path count;
+terminates by `ewns.length`. Stops when the path count is at or below `target`, or when no
+pair is left (no path has such a tag, or the two sides of a split are not both present), in
+which case the remaining paths stay unmerged.
 -/
 private def mergeCondPairs (ewns : List EnvWithNext)
     (target : Nat) : List EnvWithNext :=
   if ewns.length <= target then ewns
   else
   let p := (fun e : EnvWithNext =>
-    match e.splitConds.back? with
-    | some (_, _, b) => b
+    match e.scopedTag? with
+    | some t => t.side
     | none => true)
   let parts := ewns.partition p
   let r := findCondPairs parts.1 [] parts.2 []
-  -- processIteBranches always tags both sides of a split with the same
-  -- splitId, so findCondPairs always finds at least one pair when paths
-  -- from opposite sides exist. This guard prevents an infinite loop if
-  -- that invariant were ever violated.
   if h_nonempty : r.paired.isEmpty then
     ewns
   else
@@ -819,6 +844,7 @@ def processIteBranches (steps : Nat) (Ewn : EnvWithNext)
   let splitId := shared.nextSplitId
   let shared := { shared with nextSplitId := shared.nextSplitId + 1 }
   let Ewn := { Ewn with env := Ewn.env.pushEmptyScope }
+  let depth := Ewn.env.pathConditions.scopes.length + 1
   let label_true := toString (f!"<label_ite_cond_true: {cond.eraseTypes}>")
   let label_false := toString (f!"<label_ite_cond_false: !({cond.eraseTypes})>")
   let path_conds_true := Ewn.env.pathConditions.push [.assumption label_true cond' #[]]
@@ -859,7 +885,7 @@ def processIteBranches (steps : Nat) (Ewn : EnvWithNext)
     | .some _ =>
       let tagSplit (ewns : List EnvWithNext) (side : Bool) : List EnvWithNext :=
         ewns.map (fun ewn =>
-          { ewn with splitConds := ewn.splitConds.push (splitId, cond', side) })
+          { ewn with splitConds := ewn.splitConds.push ⟨splitId, cond', side, depth⟩ })
       let Ewns_tagged := tagSplit Ewns_t true ++ tagSplit Ewns_f false
       (popAll Ewns_tagged,
        branchStats.increment s!"{Evaluator.Stats.processIteBranches_diverged}",
