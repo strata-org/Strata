@@ -256,6 +256,7 @@ import Strata.Backends.CBMC
 
 /- SMT language — additional (can't go in aggregates due to cycles) -/
 import Strata.Languages.SMT.Denote
+import Strata.Languages.SMT.DenoteDatatypes
 import Strata.Languages.SMT.DenoteProps
 import Strata.Languages.SMT.EncoderProps
 import Strata.Languages.SMT.FactoryCorrect
