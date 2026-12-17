@@ -330,16 +330,25 @@ mutual
 /-- The labels the `exit`s of `s` can leave to when `s` never ends normally (every path through
     it takes an `exit` out of it), and `none` when some path can end normally or this is not
     known. A loop whose guard is the literal `true` ends only by an `exit` of its body, to one
-    of the labels the body names (`Stmt.labels`); any other loop is not known to. -/
+    of the labels the body names (`Stmt.labels`); any other loop is not known to. An `if` whose
+    guard is the literal `true` (`false`) runs only its then (else) branch; any other `if` never
+    ends normally when neither branch does. -/
 def Statement.alwaysExitsTo (s : Statement) : Option (List String) :=
   match s with
   | .exit l _ => some [l]
   | .block l ss _ => match Statements.alwaysExitsTo ss with
     | some ls => if ls.contains l then none else some ls
     | none => none
-  | .ite _ t e _ => match Statements.alwaysExitsTo t, Statements.alwaysExitsTo e with
-    | some lt, some le => some (lt ++ le)
-    | _, _ => none
+  | .ite c t e _ =>
+    let literal : Option Bool := match c with
+      | .det g => if g.isTrue then some true else if g.isFalse then some false else none
+      | .nondet => none
+    match literal with
+    | some true => Statements.alwaysExitsTo t
+    | some false => Statements.alwaysExitsTo e
+    | none => match Statements.alwaysExitsTo t, Statements.alwaysExitsTo e with
+      | some lt, some le => some (lt ++ le)
+      | _, _ => none
   | .loop (.det g) _ _ body _ =>
     if g.isTrue then some (body.flatMap Imperative.Stmt.labels) else none
   | .loop .nondet _ _ _ _ | .cmd _ => none

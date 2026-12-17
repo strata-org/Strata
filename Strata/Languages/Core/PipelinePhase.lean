@@ -972,6 +972,18 @@ abbrev ValidatedPipeline.ofListFromDelivering (σ₀ : ProgramFactSet) (consumer
   Strata.Pipeline.missingFacts p.requires σ
 
 
+/-- The state `s` with `dead` of `input` recorded at `step` (`CoreTransformState.deadChecksAt`)
+    when `s` asks for `dead` at the phase `phase` (`CoreTransformState.deadAt`) and nothing is
+    recorded yet. -/
+def Transform.CoreTransformState.recordDeadAt (s : Transform.CoreTransformState)
+    (phase : String) (step : Nat) (input : Program) : Transform.CoreTransformState :=
+  match s.deadAt with
+  | some (name, dead) =>
+    if s.deadChecksAt.isNone && phase == name then
+      { s with deadChecksAt := some (step, dead input) }
+    else s
+  | none => s
+
 /-- What a run of pipeline phases records for checking a lemma counterexample against the lemma
     as first declared (`runTransformsRecording`): the input of the first phase named `phase`
     once the run reaches it (`declInput`), and, before that phase, each phase output that
@@ -1087,6 +1099,12 @@ where
     `none` otherwise.
 
     `recordUnchanged` records checked unchanged steps by their pipeline positions.
+
+    When the initial state asks for it (`Transform.CoreTransformState.deadAt = some (name,
+    dead)`), the run records `dead` of the input of the first phase named `name` it reaches, with
+    that phase's position (`firstStep` plus its index), in the returned state
+    (`Transform.CoreTransformState.deadChecksAt`).
+
     `recordLinks` says whether the run records each executed phase with its input and output
     (`PhaseRecord`), from which a lift builds the phase's counterexample back-link carrier
     (`PhaseRecord.link`) and its carriers for CFG bodies (`PhaseRecord.cfgCarriers`) under the
@@ -1136,6 +1154,7 @@ def runTransformsRecording (recordLinks : Bool) (p : Program) (phases : List Pip
   have : Inhabited (Except Transform.Err (Bool × Program) × Transform.CoreTransformState) :=
     ⟨(.error default, Transform.CoreTransformState.emp)⟩
   for (pp, i) in phases.zipIdx do
+    state := state.recordDeadAt pp.phase.name (firstStep + i) current
     if recordInputs && pp.phase.getValidationOn.isSome && !unmarked then
       inputs := inputs.push (i, current)
     lemmas := lemmas.map fun r =>

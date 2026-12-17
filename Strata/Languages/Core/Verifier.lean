@@ -1402,6 +1402,18 @@ private def countChecksBy (key : Imperative.AssertId Expression → Imperative.A
 def checkCounts (program : Program) : Std.HashMap (Imperative.AssertId Expression) Nat :=
   countChecksBy (·.eraseMessageOnly) (programCheckIds program)
 
+/-- The checks of `program` no execution reaches, syntactically, up to message-only fields
+    (`AssertId.eraseMessageOnly`): those every check of the program with that label and metadata
+    follows, in its list, a statement that never ends normally (`afterExitCheckIds`). Second, the
+    checks of `program` (`programCheckIds`) whose label and metadata are not among them. -/
+def deadCheckKeys (program : Program) :
+    List (Imperative.AssertId Expression) × List (Imperative.AssertId Expression) :=
+  let all := checkCounts program
+  let afterExit := countChecksBy (·.eraseMessageOnly) ((afterExitCheckIds program).map (·.1))
+  let dead := afterExit.toList.filterMap fun (a, n) => if all.getD a 0 ≤ n then some a else none
+  let deadSet : Std.HashSet (Imperative.AssertId Expression) := .ofList dead
+  (dead, (programCheckIds program).filter fun a => !deadSet.contains a.eraseMessageOnly)
+
 /-- The metadata `md` of a check labelled `label`, marked (`onlyCheckField`) when the check is
     the only one in the program with that label and metadata (`checkCounts`). -/
 def markOnlyMd (counts : Std.HashMap (Imperative.AssertId Expression) Nat) (label : String)
@@ -9444,13 +9456,22 @@ def verifyPipeline (program : Program)
   -- execution or symbolic evaluation.
   let declPhase := (declObligationsPipelinePhase options moreFns).phase.name
   let symExecPhase := (symExecPipelinePhase options moreFns).phase.name
+  let symbolicEvalPhase := (symbolicEvalPipelinePhase options moreFns).phase.name
+  -- The first phase that states obligations: the checks no execution reaches in its input
+  -- (`deadCheckKeys`) are those bug-finding mode reports no line for, whatever VC generator
+  -- states them, generated checks included (an invariant's maintenance at the end of a loop body
+  -- that always exits).
+  let passiveVCPhase := (passiveVCPipelinePhase .uwp []).phase.name
+  let vcPhase? := (pipelinePhases.find? fun p =>
+    [declPhase, symExecPhase, symbolicEvalPhase, passiveVCPhase].contains p.phase.name).map
+      (·.phase.name)
   let declPhase := if pipelinePhases.any (·.phase.name == declPhase) then declPhase
     else if pipelinePhases.any (·.phase.name == symExecPhase) then symExecPhase
     else (symbolicEvalPipelinePhase options moreFns).phase.name
   let (tcPhases, linkedPhases) := splitAfterTypeCheck pipelinePhases
   let linkedCount := linkedPhases.length
   let (oblProgram, factory, pipelineStats, firstLinks, inputs, tcProgram, dropped,
-      unchangedSteps, heapLayoutApplied, lemmaRecord) ←
+      unchangedSteps, heapLayoutApplied, lemmaRecord, deadChecksAt) ←
       pctx.withPhase "programTransformations" do
     let (tcProg, tcState, _, tcInputs, tcDropped, _) ←
       runTransformsRecording false program tcPhases
@@ -9466,7 +9487,9 @@ def verifyPipeline (program : Program)
       else none
     let (prog, state, links, inputs, dropped, lemmaRecord) ←
       runTransformsRecording options.liftsCounterexamples tcProg linkedPhases
-        (initState := tcState)
+        (initState := { tcState with
+          deadAt := if options.checkMode.isDeductive then none
+            else vcPhase?.map fun name => (name, deadCheckKeys) })
         (pipelineCtx := some pctx)
         (keepAllFilesPrefix := options.keepAllFilesPrefix) (firstStep := tcPhases.length)
         (lemmaRecord := lemmaRecord)
@@ -9482,7 +9505,7 @@ def verifyPipeline (program : Program)
         IO.toEIO (fun e => Message.fromFormat f!"{e}") (IO.eprintln s!"[warning] {w.message}")
     pure (prog, state.factory, state.statistics, links, tcInputs ++ inputs, tcProg,
       tcDropped ++ dropped, state.unchangedSteps.map (· + tcPhases.length),
-      state.heapLayoutApplied, lemmaRecord)
+      state.heapLayoutApplied, lemmaRecord, state.deadChecksAt)
   -- A phase that validates models against its input gets the input it was given.
   -- A layout that introduced no storage has no new abstraction to validate
   -- (`validateOnlyOnChange`); other validators may enforce a caller's model policy or
@@ -9621,6 +9644,32 @@ def verifyPipeline (program : Program)
     fun a => 0 < deadCounts.getD (key a) 0 && counts.getD (key a) 0 ≤ deadCounts.getD (key a) 0
   let deadByCheck := allDead (·.eraseMessageOnly) (checkCounts program)
   let deadExactly := allDead id (countChecksBy id (programCheckIds program))
+  -- The check of the input of the first phase that states obligations that `r` is for, when no
+  -- execution reaches it there (`deadChecksAt`, `deadCheckKeys`): `r`'s id traced back through
+  -- that phase and the ones after it. A check a phase before it generated (an invariant's maintenance at the end of
+  -- a loop body that always exits) is in that input, and a guard an earlier phase folds to a
+  -- literal (`1 < 2`) is read there as the literal (`Statement.alwaysExitsTo`).
+  let deadAtVCInput : VCResult → Option (Imperative.AssertId Expression) :=
+    match deadChecksAt with
+    | none => fun _ => none
+    | some (k, keys, _) =>
+      let keys : Std.HashSet (Imperative.AssertId Expression) := .ofList keys
+      let after := (pipelinePhases.drop k).map (·.phase)
+      fun r => match originalAssert after r.assertId with
+        | .ok b => if keys.contains b.eraseMessageOnly then some b else none
+        | .error _ => none
+  let deadAtVC (r : VCResult) : Bool := (deadAtVCInput r).isSome
+  -- The check of the input program, up to message-only fields, that a check of the input of the
+  -- first phase that states obligations comes from: its id traced back through the phases before
+  -- that one.
+  let toInput : Imperative.AssertId Expression → Option (Imperative.AssertId Expression) :=
+    match deadChecksAt with
+    | none => fun _ => none
+    | some (k, _) =>
+      let before := (pipelinePhases.take k).map (·.phase)
+      fun a => match originalAssert before a with
+        | .ok b => some b.eraseMessageOnly
+        | .error _ => none
   let results := if reportsDead then results
     else results.filter fun r =>
       -- A result's id is traced back through the Core phases' origin maps, which undo what a
@@ -9644,7 +9693,21 @@ def verifyPipeline (program : Program)
       let unreachedPath := r.obligation.assumptions.any (·.any SymExec.isUnreachedAssumption)
       !deadByCheck traced &&
         !(unreachedPath && deadExactly traced) &&
-        !r.obligation.assumptions.any (·.any Statement.isDeadAfterExitAssumption)
+        !r.obligation.assumptions.any (·.any Statement.isDeadAfterExitAssumption) &&
+        !deadAtVC r
+  -- The checks of the input program, up to message-only fields, that a check some execution may
+  -- reach in the input of the first phase that states obligations comes from (`toInput`).
+  let liveAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := match deadChecksAt with
+    | none => {}
+    | some (_, _, live) => .ofList (live.filterMap toInput)
+  -- The checks of the input program, up to message-only fields, whose results `deadAtVC` dropped
+  -- and no copy of which some execution may reach in the input of the first phase that states
+  -- obligations: like a check after an `exit` of the input program, they are not gaps of the back
+  -- end. A copy that execution may reach (an inlined call's assertion at a call no `exit`
+  -- skips) keeps the check a gap when it has no result.
+  let deadAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := if reportsDead then {}
+    else .ofList <| (VCss.flatMap (·.fst.toList)).filterMap fun r =>
+      ((deadAtVCInput r).bind toInput).filter (!liveAtVCChecks.contains ·)
   -- Every check of the input program gets a result, so `coversOrigins` holds of what is
   -- reported. This is skipped where some checks are expected to have none: `checkOnly` and
   -- filtered obligations or procedures. A run stopped at its first error reports the checks it
@@ -9661,7 +9724,8 @@ def verifyPipeline (program : Program)
       let missing := VCResults.missingChecks (externalPhases ++ phases) ids results
       -- A check no execution reaches gets no result under `--vcgen wp`; it is not a gap of the
       -- back end.
-      let gaps := missing.filter fun a => !unreached.any (·.1 == a)
+      let gaps := missing.filter fun a =>
+        !unreached.any (·.1 == a) && !deadAtVCChecks.contains a.eraseMessageOnly
       -- Under `strictCoverage`, a check with no result that some execution reaches fails the run.
       if options.strictCoverage && !gaps.isEmpty then
         throw (Message.fromFormat f!"❌ The verification back end did not return a result for \
@@ -9673,7 +9737,9 @@ def verifyPipeline (program : Program)
       -- a result.
       let covers := programCoverIds program
       let stoppedAt := results.toList.find? (·.stopsRun) |>.map (·.obligation.label)
-      pure (results ++ (missing.filterMap fun a => match unreached.find? (·.1 == a) with
+      pure (results ++ (missing.filterMap fun a =>
+        if deadAtVCChecks.contains a.eraseMessageOnly then none else
+        match unreached.find? (·.1 == a) with
         | some (_, property) =>
           if !reportsDead then none else
           let (satisfiabilityCheck, validityCheck) := checksFor property a.md options

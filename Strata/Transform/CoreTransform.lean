@@ -221,6 +221,16 @@ structure CoreTransformState where
   unchangedSteps : List Nat := []
   /-- The optional per-field layout split a heap-using program during this run. -/
   heapLayoutApplied : Bool := false
+  /-- A request to `runTransformsRecording`: at the first phase named `name`, record `dead` of
+      the phase's input (`deadChecksAt`): the checks no execution reaches, and those some
+      execution may reach. -/
+  deadAt : Option (String × (Program → List (Imperative.AssertId Expression) ×
+    List (Imperative.AssertId Expression))) := none
+  /-- What `runTransformsRecording` recorded for `deadAt`: `dead` of the input of the first phase
+      `deadAt` names, with that phase's position in the pipeline; `none` until the run reaches
+      it. -/
+  deadChecksAt : Option (Nat × List (Imperative.AssertId Expression) ×
+    List (Imperative.AssertId Expression)) := none
 
 @[simp]
 def CoreTransformState.emp : CoreTransformState :=
