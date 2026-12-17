@@ -79,9 +79,17 @@ inductive PcTrie where
 
 instance : Inhabited PcTrie := ⟨.mk #[] #[]⟩
 
+/-- A subtree of a node is smaller than the node, which is what recursion over a trie's subtrees
+    terminates by. -/
+private theorem PcTrie.sizeOf_lt_of_mem {here : Array Obl} {kids : Array (PCEntry × PcTrie)}
+    {e : PCEntry} {c : PcTrie} (h : (e, c) ∈ kids) : sizeOf c < sizeOf (PcTrie.mk here kids) := by
+  have := Array.sizeOf_lt_of_mem h
+  simp only [PcTrie.mk.sizeOf_spec, Prod.mk.sizeOf_spec] at *
+  omega
+
 /-- `t` with `o` added under the path-condition entries `es` (oldest first). Entries are compared
     by label and condition, up to source locations. -/
-partial def PcTrie.insert (t : PcTrie) (es : List PCEntry) (o : Obl) :
+def PcTrie.insert (t : PcTrie) (es : List PCEntry) (o : Obl) :
     PcTrie :=
   match t, es with
   | .mk here kids, [] => .mk (here.push o) kids
@@ -89,10 +97,12 @@ partial def PcTrie.insert (t : PcTrie) (es : List PCEntry) (o : Obl) :
     match kids.findIdx? (fun k => k.1.1 == e.1 && k.1.2.1.beqIgnoringMetadata e.2.1) with
     | some i => .mk here (kids.modify i fun (k, c) => (k, c.insert es o))
     | none => .mk here (kids.push (e, (default : PcTrie).insert es o))
+termination_by structural es
 
 /-- The first obligation of `t`. -/
-partial def PcTrie.first? : PcTrie → Option Obl
-  | .mk here kids => here[0]?.orElse fun _ => kids.findSome? (·.2.first?)
+def PcTrie.first? : PcTrie → Option Obl
+  | .mk here kids => here[0]?.orElse fun _ => kids.attach.findSome? fun ⟨(_, c), _h⟩ => c.first?
+decreasing_by exact PcTrie.sizeOf_lt_of_mem _h
 
 /-- The obligations of run `r` by check: by label, then by `key` of the obligation, each group
     as a `PcTrie`. -/
@@ -192,23 +202,40 @@ def CompletedModel.seedW (F : Lambda.Factory CoreLParams) (r : Result) (o : Obl)
 /-- An obligation of `t` whose path condition holds under `model` completed by its own
     definitions (`completedModelW`, `CompletedModel.pathHoldsW`), with that completion. The
     search enters a subtree only when its entry evaluates to `true` (`guardUnderW`) under the
-    model completed by the subtree's first obligation: every obligation of the subtree shares
-    the path before that entry, and with it the definitions the entry reads. -/
-partial def PcTrie.pickW (F : Lambda.Factory CoreLParams)
-    (model : CoreIdent → Option Expression.Expr) (fuel : Nat := 10000) :
-    PcTrie → StateM Nat (Option (Obl × CompletedModel))
+    model completed by the node's first obligation (`PcTrie.first?`): every obligation below the
+    node shares the path to it, and with it the definitions the entry reads. Each completion is
+    computed once per search: a node that holds no obligation has its first subtree's first
+    obligation, so that subtree reuses the node's completion. Every subtree `PcTrie.insert` builds
+    holds an obligation. On a subtree without one, the search finds the same result, in more
+    steps. -/
+def PcTrie.pickW (F : Lambda.Factory CoreLParams)
+    (model : CoreIdent → Option Expression.Expr) (fuel : Nat := 10000) (t : PcTrie) :
+    StateM Nat (Option (Obl × CompletedModel)) :=
+  go none t
+where
+  /-- `pickW` on `t`, with `known` the completion of `t`'s first obligation when the caller
+      has it. -/
+  go (known : Option CompletedModel) : PcTrie → StateM Nat (Option (Obl × CompletedModel))
   | t@(.mk here kids) => do
+    let cm? ← match known with
+      | some cm => pure (some cm)
+      | none => match t.first? with
+        | some rep => some <$> completedModelW F rep model fuel
+        | none => pure none
+    let some cm := cm? | return none
+    let mut first := true
     for o in here do
-      let cm ← completedModelW F o model fuel
-      if ← cm.pathHoldsW F o fuel then return some (o, cm)
-    match t.first? with
-    | none => return none
-    | some rep =>
-      let cm ← completedModelW F rep model fuel
-      for ((_, e, _), c) in kids do
-        if (← guardUnderW F cm.model fuel e cm.defined) == some true then
-          if let some r ← c.pickW F model fuel then return some r
-      return none
+      let cmo ← if first then pure cm else completedModelW F o model fuel
+      first := false
+      if ← cmo.pathHoldsW F o fuel then return some (o, cmo)
+    let mut reuse := here.isEmpty
+    for ⟨((_, e, _), c), _hk⟩ in kids.attach do
+      if (← guardUnderW F cm.model fuel e cm.defined) == some true then
+        if let some r ← go (if reuse then some cm else none) c then return some r
+      reuse := false
+    return none
+  termination_by t => t
+  decreasing_by exact PcTrie.sizeOf_lt_of_mem _hk
 
 end -- public section
 

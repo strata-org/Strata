@@ -1661,29 +1661,30 @@ def markerGuardEvaluable : Expression.Expr → Bool
     that a deterministic declaration of `obligation` defines and that the model leaves without
     such a value is then bound, in the order of the declarations, to the value of its
     definition, when the definition is `markerGuardEvaluable` and evaluates (`evalBounded`, in the
-    factory `Core.Factory`). Every other variable is unbound. -/
+    factory `Core.Factory`). Every other variable is unbound. The result is an `IStore`, not a
+    store function, so the declarations are evaluated once per call, not once per lookup. -/
 def markerGuardStore (m : Imperative.SMT.Model Expression.Ident)
-    (obligation : ProofObligation Expression) : RStore Expression :=
+    (obligation : ProofObligation Expression) : Imperative.IStore Expression :=
+  let terms : Std.HashMap Expression.Ident _ :=
+    m.toList.foldl (fun acc (x, t) => acc.insertIfNew x t) {}
   let modelStore : RStore Expression := fun x =>
-    (m.toList.find? (·.1 == x)).bind fun (_, t) =>
-      if smtTermIsValue t then some (smtTermToLExpr t) else none
-  obligation.assumptions.foldl (fun store pc => pc.foldl (fun store entry =>
+    terms[x]?.bind fun t => if smtTermIsValue t then some (smtTermToLExpr t) else none
+  obligation.assumptions.foldl (fun s pc => pc.foldl (fun s entry =>
     match entry with
     | .varDecl x _ (.det e) =>
-      if (store x).isSome || !markerGuardEvaluable e then store else
-      match evalBounded markerGuardFuel Core.Factory store e with
-      | some v => fun y => if y == x then some v else store y
-      | none => store
-    | _ => store) store) modelStore
+      if (s.get x).isSome || !markerGuardEvaluable e then s else
+      match evalBounded markerGuardFuel Core.Factory s.get e with
+      | some v => s.update x v
+      | none => s
+    | _ => s) s) (.ofStore modelStore)
 
-/-- Whether the solver model `m` of `obligation` falsifies the branch guard `g`: `g` is
-    `markerGuardEvaluable` and evaluates (`evalBounded`, in the factory `Core.Factory`) to `false`
-    under `markerGuardStore`. A guard that reads an unbound variable does not evaluate, and is not
+/-- Whether the store `σ` of a solver model (`markerGuardStore`) falsifies the branch guard `g`:
+    `g` is `markerGuardEvaluable` and evaluates (`evalBounded`, in the factory `Core.Factory`) to
+    `false` under `σ`. A guard that reads an unbound variable does not evaluate, and is not
     falsified. -/
-def modelFalsifies (m : Imperative.SMT.Model Expression.Ident)
-    (obligation : ProofObligation Expression) (g : Expression.Expr) : Bool :=
+def modelFalsifies (σ : RStore Expression) (g : Expression.Expr) : Bool :=
   markerGuardEvaluable g &&
-  match evalBounded markerGuardFuel Core.Factory (markerGuardStore m obligation) g with
+  match evalBounded markerGuardFuel Core.Factory σ g with
   | some (.const _ (.boolConst false)) => true
   | _ => false
 
@@ -1700,10 +1701,11 @@ def modelFalsifies (m : Imperative.SMT.Model Expression.Ident)
     semantics). This means phases are not cascading — each validating
     phase makes its own decision based on the model. A phase with `markersOnPath` demotes
     `.sat m` when `m` can reach one of its markers, that is when `m` falsifies
-    (`modelFalsifies`) none of that marker's guards; it passes every other result through. A
-    phase with `unknownFinal` makes the result unknown, and the phases outside it pass that
-    through without reading the model. After a phase with `demoteOnly`, which passes the result
-    through, a phase outside it may demote the result but not promote it. -/
+    (`modelFalsifies`, under `markerGuardStore`) none of that marker's guards; it passes every
+    other result through. A phase with `unknownFinal` makes the result unknown, and the phases
+    outside it pass that through without reading the model. After a phase with `demoteOnly`,
+    which passes the result through, a phase outside it may demote the result but not promote
+    it. -/
 def AbstractedPhase.validateModel (phases : List AbstractedPhase)
     (result : SMT.Result)
     (obligation : ProofObligation Expression)
@@ -1719,7 +1721,8 @@ def AbstractedPhase.validateModel (phases : List AbstractedPhase)
       | some m' => (.sat m', false)
       | none => (.unknown (some m), false)
     | .markersOnPath guards, .sat _ =>
-      if guards.any (fun gs => !gs.any (modelFalsifies m obligation)) then
+      let σ := (markerGuardStore m obligation).get
+      if guards.any (fun gs => !gs.any (modelFalsifies σ)) then
         (.unknown (some m), false)
       else (.sat m, false)
     | .unknownFinal, _ => (.unknown (some m), true)
@@ -4292,24 +4295,23 @@ private def leadingNondetInits : List Statement → List CoreIdent
   | .cmd (.cmd (.init x _ .nondet _)) :: rest => x :: leadingNondetInits rest
   | _ => []
 
-/-- The store `σ` of the head `h` of an incoming outcome, with each nondeterministic declaration
-    its statements start with bound to the value the head's oracle gives it, in order. An
-    obligation procedure of the explorer declares the names its blocks read this way
-    (`obligationProcs`), so their values are in the oracle, not in the entry store
-    (`PassiveUnit.forObligation`). -/
-private def headStoreWithDecls (h : Imperative.CexA Expression Command)
-    (σ : RStore Expression) : RStore Expression :=
-  let binds : Std.HashMap Expression.Ident Expression.Expr :=
-    ((leadingNondetInits (cfgStartStmts h.cfg)).zip h.oracle).foldl
-      (fun m (x, v) => m.insertIfNew x v) {}
-  fun y => binds[y]?.or (σ y)
+/-- The store of the head `h` of an incoming outcome, with each nondeterministic declaration its
+    statements start with bound to the value the head's oracle gives it, in order, the first
+    binding of a name winning. An obligation procedure of the explorer declares the names its
+    blocks read this way (`obligationProcs`), so their values are in the oracle, not in the entry
+    store (`PassiveUnit.forObligation`). The result is an `IStore`, not a store function, so the
+    bindings are written once per call, not once per lookup. -/
+private def headStoreWithDecls (h : Imperative.CexA Expression Command) :
+    Imperative.IStore Expression :=
+  ((leadingNondetInits (cfgStartStmts h.cfg)).zip h.oracle).reverse.foldl
+    (fun s (x, v) => s.update x v) h.cfg.getEnv.store
 
 /-- The environment of the head `h` of an outcome at the path explorer's output, where the
     solver's model is, with each nondeterministic declaration its statements start with bound
     to the value its oracle gives (`headStoreWithDecls`): the store the explorer's runs are read
     in, as for the seed (`symExecSeedWith`). -/
 def symExecHeadEnv (h : Imperative.CexA Expression Command) : Imperative.IEnv Expression :=
-  { h.cfg.getEnv with store := .ofStore (headStoreWithDecls h h.cfg.getEnv.store.get) }
+  { h.cfg.getEnv with store := headStoreWithDecls h }
 
 /-- The path explorer's seed, the first phase of its VC-generation tail (`vcTailBuild` with
     replay), at an assertion target `a` of its input. In a unit `st` of a procedure of the input
@@ -4345,7 +4347,7 @@ def symExecSeedWith (runs : Thunk (Std.HashMap String
         let env := h.cfg.getEnv
         let search : StateM Nat (Option (SymExec.Obl × SymExec.CompletedModel)) :=
           match (r.get.2.getD a.label #[]).find? (fun g => decide (g.1 = a.md)) with
-          | some g => g.2.pickW env.factory (headStoreWithDecls h env.store.get)
+          | some g => g.2.pickW env.factory (symExecHeadEnv h).store.get
           | none => pure none
         match search.run work with
         | (some (ob, cm), w) =>
@@ -8230,19 +8232,21 @@ def freshBase (n : String) : String := ((CoreIdent.splitVersion? ⟨n, ()⟩).ma
     `σ` of the obligation `rewritten`: a variable of `declared` takes the value `σ` gives the
     only variable `rewritten` reads with the same base name (`freshBase`), when that value has
     the variable's type in `declared` (`valueHasMonoType` under `F`); it is unbound otherwise,
-    and so is every name `declared` does not read. No unbound variable is given a default. -/
+    and so is every name `declared` does not read. No unbound variable is given a default. The
+    result is an `IStore`, not a store function, so the read variables are computed once per
+    call, not once per lookup. -/
 def mapLemmaValuation (F : @Lambda.Factory CoreLParams)
     (declared rewritten : ProofObligation Expression) (σ : RStore Expression) :
-    RStore Expression :=
+    Imperative.IStore Expression :=
   let rvars := ((obligationReadVars rewritten).map (·.1)).eraseDups
-  let dvars := obligationReadVars declared
-  fun n =>
-    match dvars.find? (·.1 == n) with
-    | none => none
-    | some (_, ty) =>
-      match rvars.filter fun r => freshBase r.name == freshBase n.name with
+  -- Folded last to first, so a name's first entry decides its value.
+  (obligationReadVars declared).reverse.foldl (init := .ofStore fun _ => none) fun s (n, ty) =>
+    let v := match rvars.filter fun r => freshBase r.name == freshBase n.name with
       | [r] => (σ r).filter fun v => valueHasMonoType F v ty
       | _ => none
+    match v with
+    | some v => s.update n v
+    | none => s.drop [n]
 
 /-- What evaluating a lemma as a program declares it needs: the obligation of each lemma of the
     program, by name, and the factory it is evaluated in. -/
@@ -8283,7 +8287,8 @@ def declaredLemmaFalse (d : DeclaredLemmas) (name : String) (σ : RStore Express
   | none => false
   | some ob =>
     Imperative.valuationObligationCheck' (P := Expression)
-        (.runtime (evalBounded vcCheckDefaultFuel)) d.2 (mapLemmaValuation d.2 ob rewritten σ) ob
+        (.runtime (evalBounded vcCheckDefaultFuel)) d.2 (mapLemmaValuation d.2 ob rewritten σ).get
+        ob
         (isValidityCheck := ob.property != .cover) matches .genuine
 
 /-- How the lift checks a lemma's counterexample against the lemma as declared, computed on

@@ -320,7 +320,7 @@ private def declaredVerdict (declared : String) : String :=
   let σ : RStore Expression := fun n => if n.name == "x@1" then some (.intConst coreLoc 0)
     else none
   (valuationObligationCheck' (P := Expression) (.runtime (evalBounded vcCheckDefaultFuel))
-    Core.Factory (mapLemmaValuation Core.Factory (gtZero declared) (gtZero "x@1") σ)
+    Core.Factory (mapLemmaValuation Core.Factory (gtZero declared) (gtZero "x@1") σ).get
     (gtZero declared) true).describe
 
 /-- info: "can't-validate: goal did not reduce to a boolean" -/

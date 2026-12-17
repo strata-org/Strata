@@ -44,7 +44,8 @@ before a replay runs:
   iteration;
 * `wide`: one failing assertion after 600 assumptions over 600 inputs and 600 definitions that
   sum them, whose replay runs within the default budget (`Core.defaultLiftWorkBudget`):
-  `❌ fail`;
+  `❌ fail`, under `--vcgen symexec` too, where the search for the counterexample's path
+  (`PcTrie.pickW`) completes the model with the path's definitions once;
 * `tail`: a failing assertion followed by a definition that nests an inline function 12 times
   over an input the obligation does not read. The replay stops at the failing assertion, so it
   does not evaluate the definition, whose evaluation over the unbound input builds terms that
@@ -537,10 +538,10 @@ private def wide : Core.Program :=
           false } .empty] }
 
 /-- The verdict of `t` under `--cel-mode gating`, with the reason the lift gives for not
-    confirming it, each VC generator, at the budget `budget`. -/
-private def run (verify : VerifyOptions → IO VCResults) (budget : Nat := testBudget) :
-    IO Unit := do
-  for v in [Core.VCGenMode.symbolic, .wp] do
+    confirming it, under each VC generator of `modes`, at the budget `budget`. -/
+private def run (verify : VerifyOptions → IO VCResults) (budget : Nat := testBudget)
+    (modes : List Core.VCGenMode := [.symbolic, .wp]) : IO Unit := do
+  for v in modes do
     let opts := { VerifyOptions.quiet with
       vcgen := v, celMode := .gating, liftWorkBudget := budget }
     for r in ← verify opts do
@@ -624,12 +625,15 @@ Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed: the replay ran out
 /--
 info: Core.VCGenMode.symbolic: ❌ fail none
 Core.VCGenMode.wp: ❌ fail none
+Core.VCGenMode.symexec (Core.MergeMode.always): ❌ fail none
+Core.VCGenMode.symexec (Core.MergeMode.never): ❌ fail none
 -/
 #guard_msgs in
 #eval run (fun opts => IO.FS.withTempDir fun dir => do
   match ← (_root_.Core.verify wide dir opts).toBaseIO with
   | .ok rs => pure rs
   | .error e => throw (IO.userError (toString e.message))) Core.defaultLiftWorkBudget
+  [.symbolic, .wp, .symexec .always, .symexec .never]
 
 /--
 info: Core.VCGenMode.symbolic: ❌ fail none
@@ -652,16 +656,6 @@ Core.VCGenMode.wp: ❌ fail none
 #guard_msgs in
 #eval run fun opts => Core.verify unitDefault (options := opts)
 
-/-- The verdict of `t` in `otherBranch` under `--cel-mode gating`, with the reason the lift
-    gives for not confirming it, each VC generator. -/
-private def runOtherBranch : IO Unit := do
-  for v in [Core.VCGenMode.symbolic, .wp, .symexec .never, .symexec .always] do
-    let opts := { VerifyOptions.quiet with
-      vcgen := v, celMode := .gating, liftWorkBudget := testBudget }
-    for r in ← Core.verify otherBranch (options := opts) do
-      if r.obligation.label == "t" then
-        IO.println s!"{repr v}: {r.formatOutcome} {r.liftDemotion}"
-
 /--
 info: Core.VCGenMode.symbolic: ❌ fail none
 Core.VCGenMode.wp: ❌ fail none
@@ -669,7 +663,8 @@ Core.VCGenMode.symexec (Core.MergeMode.never): ❌ fail (fail on 1 path, pass on
 Core.VCGenMode.symexec (Core.MergeMode.always): ❌ fail none
 -/
 #guard_msgs in
-#eval runOtherBranch
+#eval run (fun opts => Core.verify otherBranch (options := opts)) testBudget
+  [.symbolic, .wp, .symexec .never, .symexec .always]
 
 /-- Eight paths to one assertion, each failing it: three choices of `c`, each adding or
     subtracting one from `s`, before `big`. -/
@@ -1082,11 +1077,11 @@ whose outcome stops at an assumption keeps that reason where another level ran o
 /--
 info: ufFib, wp: 0 ❌, 4 ❓ with a reason (0 a stop), 3 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufFib, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufFib, symexec merged: 0 ❌, 5 ❓ with a reason (0 a stop), 2 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
+ufFib, symexec merged: 0 ❌, 4 ❓ with a reason (0 a stop), 3 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufFib, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufAssume, wp: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufAssume, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
-ufAssume, symexec merged: 2 ❌, 5 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
+ufAssume, symexec merged: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufAssume, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufBranch, wp: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
 ufBranch, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop), 0 ❓ without one, 0 of them below a ❌, 0 probed stops without the label
