@@ -11,6 +11,7 @@ import Strata.Util.StringProps
 import Strata.Util.ListUtilsProps
 import Strata.Languages.Core.ProgramProps
 import all Strata.Languages.Core.NameSets
+import Strata.Util.PtrCacheProps
 
 /-! # Properties of the name sets of a program
 
@@ -27,6 +28,9 @@ Key results:
   internal names of the other starts each internal name with a known prefix that is the name's
   own or has no `@`, when the other does.
 - `Program.addIdentPrefixes_decls` — recording prefixes keeps the declarations.
+- `InternalNames.mem_internalNames_of_procVar` — the internal names of a program include the
+  internal names of each procedure's variables: its formals, the variables its body declares,
+  writes and reads, and the variables its contract reads.
 - `Program.mem_varNames_of_find?` — the formals of a procedure are among the program's variable
   names.
 - `Program.mem_internalNames_of_formal`, `Program.mem_internalNames_of_body` — the internal
@@ -253,7 +257,7 @@ private theorem exprTree_keeps (e : Expression.Expr) :
   | const _ c => exact fun h hx => step_keeps h (const_keeps _ c _ hx)
   | bvar => exact fun h hx => step_keeps h hx
   | op _ o t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
-  | fvar _ v t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
+  | read _ v t => exact fun h hx => step_keeps h (optTy_keeps _ t _ (add_keeps _ _ _ hx))
   | abs _ _ t e ih =>
     intro acc acc' fuel fuel' x h hx
     simp only [exprTree, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -534,3 +538,499 @@ theorem Program.mem_internalNames_of_body {p : Program} {proc : Procedure}
 end Core
 
 end -- public section
+
+/-! ## The internal names of a procedure's variables -/
+
+namespace Core.Program.InternalNames
+
+open Imperative Lambda
+
+public section
+
+/-- `Sub a b`: every name of `a` is a name of `b` (`Std.HashSet` has no subset relation).
+    `Keeps f` says `Sub acc (f acc x)` for every `acc` and `x`; the `sub_` lemmas below state
+    `_keeps` lemmas in this form, for chaining with `Sub.trans`. -/
+private def Sub (a b : Acc) : Prop := ∀ n, n ∈ a → n ∈ b
+
+/-- `Sub` is reflexive. -/
+private theorem Sub.refl (a : Acc) : Sub a a := fun _ h => h
+
+/-- `Sub` is transitive. -/
+private theorem Sub.trans {a b c : Acc} (h1 : Sub a b) (h2 : Sub b c) : Sub a c :=
+  fun n h => h2 n (h1 n h)
+
+/-- Adding a name keeps every name already collected. -/
+private theorem sub_add (acc : Acc) (n : String) : Sub acc (add acc n) := add_keeps acc n
+
+/-- Adding a list of names keeps every name already collected. -/
+private theorem sub_addAll (acc : Acc) (ns : List String) : Sub acc (addAll acc ns) :=
+  addAll_keeps acc ns
+
+/-- Collecting the names of an optional type keeps every name already collected. -/
+private theorem sub_optTy (acc : Acc) : ∀ t, Sub acc (optTy acc t) := optTy_keeps acc
+
+/-- Collecting the names of a type keeps every name already collected. -/
+private theorem sub_ty (acc : Acc) : ∀ t, Sub acc (ty acc t) := ty_keeps acc
+
+/-- The union keeps the left side. -/
+private theorem sub_union_left (a b : Acc) : Sub a (a ∪ b) :=
+  fun _ h => Std.HashSet.mem_union_of_left h
+
+/-- The union keeps the right side. -/
+private theorem sub_union_right (a b : Acc) : Sub b (a ∪ b) :=
+  fun _ h => Std.HashSet.mem_union_of_right h
+
+/-- The internal names of an expression's free variables are among its names. -/
+private theorem mem_exprNames : ∀ (e : Expression.Expr) (x : CoreIdent),
+    x ∈ LExpr.LExpr.getVars e → Strata.Name.isInternal x.name = true → x.name ∈ exprNames e
+  | .const _ _, _, h, _ => by simp at h
+  | .bvar _ _, _, h, _ => by simp at h
+  | .op _ _ _, _, h, _ => by simp at h
+  | .read _ y t, x, h, hi => by
+    simp only [LExpr.LExpr.getVars.eq_4, LocShape.vars_identifier, LocShape.children_identifier,
+      List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
+      or_false] at h
+    subst h
+    unfold exprNames
+    exact sub_optTy _ _ _ (mem_add hi)
+  | .abs _ _ t e, x, h, hi => by
+    unfold exprNames
+    rw [LExpr.LExpr.getVars] at h
+    exact sub_union_right _ _ _ (mem_exprNames e x h hi)
+  | .quant _ _ _ t tr e, x, h, hi => by
+    unfold exprNames
+    simp only [LExpr.LExpr.getVars, List.mem_append] at h
+    rcases h with h | h
+    · exact sub_union_left _ _ _ (sub_union_right _ _ _ (mem_exprNames tr x h hi))
+    · exact sub_union_right _ _ _ (mem_exprNames e x h hi)
+  | .app _ f a, x, h, hi => by
+    unfold exprNames
+    simp only [LExpr.LExpr.getVars, List.mem_append] at h
+    rcases h with h | h
+    · exact sub_union_left _ _ _ (mem_exprNames f x h hi)
+    · exact sub_union_right _ _ _ (mem_exprNames a x h hi)
+  | .ite _ c t e, x, h, hi => by
+    unfold exprNames
+    simp only [LExpr.LExpr.getVars, List.mem_append] at h
+    rcases h with (h | h) | h
+    · exact sub_union_left _ _ _ (sub_union_left _ _ _ (mem_exprNames c x h hi))
+    · exact sub_union_left _ _ _ (sub_union_right _ _ _ (mem_exprNames t x h hi))
+    · exact sub_union_right _ _ _ (mem_exprNames e x h hi)
+  | .eq _ a b, x, h, hi => by
+    unfold exprNames
+    simp only [LExpr.LExpr.getVars, List.mem_append] at h
+    rcases h with h | h
+    · exact sub_union_left _ _ _ (mem_exprNames a x h hi)
+    · exact sub_union_right _ _ _ (mem_exprNames b x h hi)
+
+/-- Adding a name to more names gives more names. -/
+private theorem add_mono {a b : Acc} (h : Sub a b) (n : String) : Sub (add a n) (add b n) := by
+  intro m hm
+  unfold add at hm ⊢
+  split
+  · rename_i hi
+    simp only [hi, ↓reduceIte] at hm
+    rcases Std.HashSet.mem_insert.1 hm with hm | hm
+    · exact Std.HashSet.mem_insert.2 (Or.inl hm)
+    · exact Std.HashSet.mem_insert.2 (Or.inr (h m hm))
+  · rename_i hi
+    simp only [hi, Bool.false_eq_true, ↓reduceIte] at hm
+    exact h m hm
+
+mutual
+/-- Collecting a monotype's names into more names gives more names. -/
+private theorem monoTy_mono {a b : Acc} (h : Sub a b) : ∀ t, Sub (monoTy a t) (monoTy b t)
+  | .ftvar n => by unfold monoTy; exact add_mono h n
+  | .tcons n args => by unfold monoTy; exact monoTys_mono (add_mono h n) args
+  | .bitvec _ => by unfold monoTy; exact h
+/-- Collecting monotypes' names into more names gives more names. -/
+private theorem monoTys_mono {a b : Acc} (h : Sub a b) : ∀ ts, Sub (monoTys a ts) (monoTys b ts)
+  | [] => by unfold monoTys; exact h
+  | t :: ts => by unfold monoTys; exact monoTys_mono (monoTy_mono h t) ts
+end
+
+/-- Collecting an annotation's names into more names gives more names. -/
+private theorem optTy_mono {a b : Acc} (h : Sub a b) : ∀ t, Sub (optTy a t) (optTy b t)
+  | some t => by unfold optTy; exact monoTy_mono h t
+  | none => by unfold optTy; exact h
+
+/-- The empty set is below every set. -/
+private theorem sub_empty (a : Acc) : Sub {} a := fun _ h => absurd h Std.HashSet.not_mem_empty
+
+/-- A union below a set has both sides below it. -/
+private theorem union_sub {a b c : Acc} (ha : Sub a c) (hb : Sub b c) : Sub (a ∪ b) c := by
+  intro n hn
+  rcases Std.HashSet.mem_union_iff.1 hn with hn | hn
+  · exact ha n hn
+  · exact hb n hn
+
+/-- A step of fuel leaves the names alone. -/
+private theorem step_eq {fuel : Nat} {acc a : Acc} {f : Nat}
+    (h : exprTree.step fuel acc = some (a, f)) : a = acc := by
+  unfold exprTree.step at h
+  split at h
+  · cases h
+  · cases h; rfl
+
+/-- Collecting the sorts of a list into more names gives more names. -/
+private theorem sorts_mono {a b : Acc} (h : Sub a b) (ss : List LSort) :
+    Sub (sorts a ss) (sorts b ss) := by
+  unfold sorts
+  induction ss generalizing a b with
+  | nil => exact h
+  | cons s ss ih => exact ih (monoTy_mono h _)
+
+/-- Collecting the names of a constant keeps every name already collected. -/
+private theorem sub_const (acc : Acc) : ∀ c, Sub acc (const acc c) := const_keeps acc
+
+mutual
+/-- Collecting a constant's names into more names gives more names. -/
+private theorem const_mono {a b : Acc} (h : Sub a b) : ∀ c, Sub (const a c) (const b c)
+  | .intConst _ | .strConst _ _ | .rationalConst _ | .bitvecConst _ _ | .boolConst _ => by
+    unfold const; exact h
+  | .mapConst k v d ⟨es⟩ => by
+    unfold const
+    exact constEntries_mono (const_mono (monoTy_mono (monoTy_mono h _) _) d) es
+  | .sequenceConst s ⟨es⟩ => by
+    unfold const; exact constElems_mono (monoTy_mono h _) es
+  | .dataConst n as s ⟨es⟩ => by
+    unfold const; exact constElems_mono (sorts_mono (monoTy_mono (add_mono h n) _) as) es
+/-- Collecting the names of map entries into more names gives more names. -/
+private theorem constEntries_mono {a b : Acc} (h : Sub a b) :
+    ∀ es, Sub (constEntries a es) (constEntries b es)
+  | [] => by unfold constEntries; exact h
+  | (x, y) :: rest => by
+    unfold constEntries; exact constEntries_mono (const_mono (const_mono h x) y) rest
+/-- Collecting the names of constants into more names gives more names. -/
+private theorem constElems_mono {a b : Acc} (h : Sub a b) :
+    ∀ es, Sub (constElems a es) (constElems b es)
+  | [] => by unfold constElems; exact h
+  | x :: rest => by unfold constElems; exact constElems_mono (const_mono h x) rest
+end
+
+/-- **The tree walk collects the expression's names**, keeping those collected before. -/
+private theorem exprTree_sub :
+    ∀ (e : Expression.Expr) (acc : Acc) (fuel : Nat) (acc' : Acc) (f : Nat),
+    exprTree acc fuel e = some (acc', f) → Sub acc acc' ∧ Sub (exprNames e) acc'
+  | .const _ c, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    obtain rfl := step_eq h
+    exact ⟨sub_const _ _, by unfold exprNames; exact const_mono (sub_empty _) _⟩
+  | .bvar _ _, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    obtain rfl := step_eq h
+    exact ⟨Sub.refl _, by unfold exprNames; exact sub_empty _⟩
+  | .op _ o t, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    obtain rfl := step_eq h
+    exact ⟨(sub_add _ _).trans (sub_optTy _ _), by
+      unfold exprNames; exact optTy_mono (add_mono (sub_empty _) _) _⟩
+  | .read _ x t, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    obtain rfl := step_eq h
+    exact ⟨(sub_add _ _).trans (sub_optTy _ _), by
+      unfold exprNames; exact optTy_mono (add_mono (sub_empty _) _) _⟩
+  | .abs _ _ t e, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨a1, f1⟩, h1, h⟩ := h
+    obtain rfl := step_eq h1
+    obtain ⟨h2, h3⟩ := exprTree_sub e _ _ _ _ h
+    refine ⟨((sub_optTy _ _).trans h2), ?_⟩
+    unfold exprNames
+    exact union_sub ((optTy_mono (sub_empty acc) t).trans h2) h3
+  | .quant _ _ _ t tr e, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨a1, f1⟩, h1, ⟨a2, f2⟩, h2, h⟩ := h
+    obtain rfl := step_eq h1
+    obtain ⟨h2a, h2b⟩ := exprTree_sub tr _ _ _ _ h2
+    obtain ⟨h3a, h3b⟩ := exprTree_sub e _ _ _ _ h
+    refine ⟨((sub_optTy _ _).trans h2a).trans h3a, ?_⟩
+    unfold exprNames
+    exact union_sub (union_sub (((optTy_mono (sub_empty acc) t).trans h2a).trans h3a)
+      (h2b.trans h3a)) h3b
+  | .app _ fn a, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨a1, f1⟩, h1, ⟨a2, f2⟩, h2, h⟩ := h
+    obtain rfl := step_eq h1
+    obtain ⟨h2a, h2b⟩ := exprTree_sub fn _ _ _ _ h2
+    obtain ⟨h3a, h3b⟩ := exprTree_sub a _ _ _ _ h
+    refine ⟨h2a.trans h3a, ?_⟩
+    unfold exprNames
+    exact union_sub (h2b.trans h3a) h3b
+  | .ite _ c t e, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨a1, f1⟩, h1, ⟨a2, f2⟩, h2, ⟨a3, f3⟩, h3, h⟩ := h
+    obtain rfl := step_eq h1
+    obtain ⟨h2a, h2b⟩ := exprTree_sub c _ _ _ _ h2
+    obtain ⟨h3a, h3b⟩ := exprTree_sub t _ _ _ _ h3
+    obtain ⟨h4a, h4b⟩ := exprTree_sub e _ _ _ _ h
+    refine ⟨(h2a.trans h3a).trans h4a, ?_⟩
+    unfold exprNames
+    exact union_sub (union_sub ((h2b.trans h3a).trans h4a) (h3b.trans h4a)) h4b
+  | .eq _ a b, acc, fuel, acc', f, h => by
+    unfold exprTree at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨a1, f1⟩, h1, ⟨a2, f2⟩, h2, h⟩ := h
+    obtain rfl := step_eq h1
+    obtain ⟨h2a, h2b⟩ := exprTree_sub a _ _ _ _ h2
+    obtain ⟨h3a, h3b⟩ := exprTree_sub b _ _ _ _ h
+    refine ⟨h2a.trans h3a, ?_⟩
+    unfold exprNames
+    exact union_sub (h2b.trans h3a) h3b
+
+/-- **Collecting an expression's names** keeps those collected before and adds its own. -/
+private theorem expr_sub (acc : Acc) (e : Expression.Expr) :
+    Sub acc (expr acc e) ∧ Sub (exprNames e) (expr acc e) := by
+  unfold expr
+  split
+  · rename_i acc' f h
+    exact exprTree_sub e acc _ acc' f h
+  · refine ⟨sub_union_left _ _, ?_⟩
+    rw [Strata.PtrCache.run'_output_eq]
+    exact sub_union_right _ _
+
+/-- A fold whose every step keeps the names collected so far keeps them too. -/
+private theorem foldl_sub {β : Type} (f : Acc → β → Acc) (hf : ∀ a b, Sub a (f a b)) :
+    ∀ (l : List β) (a : Acc), Sub a (l.foldl f a) := foldl_keeps hf
+
+/-- Collecting the names of an expression or `*` keeps every name already collected. -/
+private theorem sub_exprOrNondet (acc : Acc) : ∀ e, Sub acc (exprOrNondet acc e) :=
+  exprOrNondet_keeps acc
+
+/-- Collecting a right-hand side's names collects its variables' internal names. -/
+private theorem mem_exprOrNondet {acc : Acc} {x : CoreIdent} :
+    ∀ {e : ExprOrNondet Expression}, x ∈ e.getVars → Strata.Name.isInternal x.name = true →
+      x.name ∈ exprOrNondet acc e
+  | .det e, h, hi => by
+    unfold exprOrNondet
+    exact (expr_sub acc e).2 _ (mem_exprNames e x h hi)
+  | .nondet, h, _ => by cases h
+
+/-- Collecting a call's arguments keeps what was collected. -/
+private theorem sub_callArg (acc : Acc) (a : CallArg Expression) :
+    Sub acc (match a with
+      | .inArg e => expr acc e
+      | .inoutArg x | .outArg x => add acc x.name) := by
+  cases a with
+  | inArg e => exact (expr_sub acc e).1
+  | inoutArg x => exact sub_add _ _
+  | outArg x => exact sub_add _ _
+
+/-- **Collecting a command's names collects the internal names of the variables it declares,
+    writes and reads.** -/
+private theorem mem_command (acc : Acc) : ∀ (c : Command) (x : CoreIdent),
+    x ∈ HasVarsImp.definedVars (P := Expression) c false ++
+      HasVarsImp.modifiedVars (P := Expression) c ++ HasVarsImp.readVars (P := Expression) c →
+    Strata.Name.isInternal x.name = true → x.name ∈ command acc c
+  | .cmd (.init y t e _), x, h, hi => by
+    unfold command
+    simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
+      CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, Cmd.definedVars,
+      Cmd.modifiedVars, Cmd.getVars, List.append_nil, List.mem_append,
+      List.mem_singleton] at h
+    rcases h with rfl | h
+    · exact sub_exprOrNondet _ _ _ (sub_ty _ _ _ (mem_add hi))
+    · exact mem_exprOrNondet h hi
+  | .cmd (.set y e _), x, h, hi => by
+    unfold command
+    simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
+      CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, Cmd.definedVars,
+      Cmd.modifiedVars, Cmd.getVars, List.nil_append, List.mem_append,
+      Expression.locVars_eq, List.mem_singleton] at h
+    rcases h with rfl | h
+    · exact sub_exprOrNondet _ _ _ (mem_add hi)
+    · exact mem_exprOrNondet h hi
+  | .cmd (.assert l b _), x, h, hi | .cmd (.assume l b _), x, h, hi
+  | .cmd (.cover l b _), x, h, hi => by
+    unfold command
+    simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
+      CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, Cmd.definedVars,
+      Cmd.modifiedVars, Cmd.getVars, List.nil_append] at h
+    exact (expr_sub _ b).2 _ (mem_exprNames b x h hi)
+  | .call p tyArgs args _, x, h, hi => by
+    unfold command
+    simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
+      CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, List.nil_append,
+      List.mem_append, CallArg.getLhs, Calls.getInputExprs, List.mem_filterMap,
+      List.mem_flatMap] at h
+    rcases h with ⟨a, ha, hx⟩ | ⟨e, ⟨a, ha, he⟩, hx⟩
+    · cases a with
+      | inArg _ => cases hx
+      | inoutArg y =>
+        cases hx
+        exact mem_foldl sub_callArg (a := .inoutArg x) (fun _ => mem_add hi) _ _ ha
+      | outArg y =>
+        cases hx
+        exact mem_foldl sub_callArg (a := .outArg x) (fun _ => mem_add hi) _ _ ha
+    · cases a with
+      | inArg e' =>
+        cases he
+        exact mem_foldl sub_callArg (a := .inArg e)
+          (fun a => (expr_sub a e).2 _ (mem_exprNames e x hx hi)) _ _ ha
+      | inoutArg y =>
+        cases he
+        have : x = y := by simpa [HasFvars.getFvars, HasFvar.mkFvar, LExpr.LExpr.getVars] using hx
+        subst this
+        exact mem_foldl sub_callArg (a := .inoutArg x) (fun _ => mem_add hi) _ _ ha
+      | outArg _ => cases he
+
+/-- The variables a statement declares (at any depth), writes and reads. -/
+private def stmtVars (s : Statement) : List CoreIdent :=
+  Stmt.definedVars s false ++ Stmt.modifiedVars s ++ Stmt.getVars s
+
+/-- The variables a statement list declares (at any depth), writes and reads. -/
+@[expose] def blockAllVars (ss : List Statement) : List CoreIdent :=
+  Block.definedVars ss false ++ Block.modifiedVars ss ++ Block.getVars ss
+
+/-- Collecting a loop's invariants keeps what was collected. -/
+private theorem sub_invs (acc : Acc) (invs : List (String × Expression.Expr)) :
+    Sub acc (invs.foldl (fun acc (l, e) => expr (add acc l) e) acc) :=
+  foldl_sub _ (fun a p => (sub_add a p.1).trans (expr_sub _ p.2).1) invs acc
+
+/-- Collecting the names of a block keeps every name already collected. -/
+private theorem sub_block (acc : Acc) : ∀ ss, Sub acc (block acc ss) := block_keeps acc
+
+mutual
+/-- **Collecting a statement's names collects the internal names of the variables it
+    declares, writes and reads.** -/
+private theorem mem_stmt_allVars (acc : Acc) : ∀ (s : Statement) (x : CoreIdent), x ∈ stmtVars s →
+    Strata.Name.isInternal x.name = true → x.name ∈ stmt acc s
+  | .cmd c, x, h, hi => by
+    unfold stmt
+    refine mem_command acc c x ?_ hi
+    simpa [stmtVars, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars] using h
+  | .block l ss _, x, h, hi => by
+    unfold stmt
+    refine mem_block_allVars _ ss x ?_ hi
+    simpa [stmtVars, blockAllVars, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars] using h
+  | .ite c ts es _, x, h, hi => by
+    unfold stmt
+    have hc : x ∈ c.getVars ∨ x ∈ blockAllVars ts ∨ x ∈ blockAllVars es := by
+      simp only [stmtVars, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars,
+        Bool.false_eq_true, ↓reduceIte, List.mem_append] at h
+      rcases h with ((h | h) | (h | h)) | ((h | h) | h) <;> simp [blockAllVars, h]
+    rcases hc with h | h | h
+    · exact sub_block _ es _ (sub_block _ ts _ (mem_exprOrNondet h hi))
+    · exact sub_block _ es _ (mem_block_allVars _ ts x h hi)
+    · exact mem_block_allVars _ es x h hi
+  | .loop g m invs body _, x, h, hi => by
+    unfold stmt
+    dsimp only
+    have hc : x ∈ g.getVars ∨ x ∈ (m.map HasFvars.getFvars).getD [] ∨
+        x ∈ invs.flatMap (fun lp => HasFvars.getFvars (P := Expression) lp.2) ∨
+        x ∈ blockAllVars body := by
+      simp only [stmtVars, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars,
+        Bool.false_eq_true, ↓reduceIte, List.mem_append] at h
+      rcases h with (h | h) | (((h | h) | h) | h) <;> simp [blockAllVars, h]
+    have hm : ∀ a : Acc, Sub a (match m with | some e => expr a e | none => a) := by
+      intro a
+      cases m with
+      | some e => exact (expr_sub a e).1
+      | none => exact Sub.refl _
+    rcases hc with h | h | h | h
+    · exact sub_block _ body _ (sub_invs _ invs _ (hm _ _ (mem_exprOrNondet h hi)))
+    · cases m with
+      | none => cases h
+      | some e =>
+        exact sub_block _ body _ (sub_invs _ invs _
+          ((expr_sub _ e).2 _ (mem_exprNames e x h hi)))
+    · obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 h
+      exact sub_block _ body _ (mem_foldl
+        (fun a p => (sub_add a p.1).trans (expr_sub _ p.2).1) (a := lp)
+        (fun a => (expr_sub _ lp.2).2 _ (mem_exprNames lp.2 x hx hi)) invs _ hlp)
+    · exact mem_block_allVars _ body x h hi
+  | .exit l _, x, h, _ => by
+    simp [stmtVars, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars] at h
+/-- Collecting a statement list's names collects the internal names of its variables. -/
+private theorem mem_block_allVars (acc : Acc) : ∀ (ss : List Statement) (x : CoreIdent),
+    x ∈ blockAllVars ss →
+    Strata.Name.isInternal x.name = true → x.name ∈ block acc ss
+  | [], x, h, _ => by simp [blockAllVars, Block.definedVars, Block.modifiedVars, Block.getVars] at h
+  | s :: ss, x, h, hi => by
+    unfold block
+    simp only [blockAllVars, Block.definedVars, Block.modifiedVars, Block.getVars,
+      List.mem_append] at h
+    rcases h with ((h | h) | (h | h)) | (h | h)
+    · exact sub_block _ ss _ (mem_stmt_allVars acc s x (by simp [stmtVars, h]) hi)
+    · exact mem_block_allVars _ ss x (by simp [blockAllVars, h]) hi
+    · exact sub_block _ ss _ (mem_stmt_allVars acc s x (by simp [stmtVars, h]) hi)
+    · exact mem_block_allVars _ ss x (by simp [blockAllVars, h]) hi
+    · exact sub_block _ ss _ (mem_stmt_allVars acc s x (by simp [stmtVars, h]) hi)
+    · exact mem_block_allVars _ ss x (by simp [blockAllVars, h]) hi
+end
+
+/-- Collecting the names of a signature keeps every name already collected. -/
+private theorem sub_signature (acc : Acc) (sig : List (CoreIdent × LMonoTy)) :
+    Sub acc (signature acc sig) := signature_keeps acc sig
+
+/-- Collecting the names of a procedure's checks keeps every name already collected. -/
+private theorem sub_checks (acc : Acc) (cs : List (String × Procedure.Check)) :
+    Sub acc (checks acc cs) := checks_keeps acc cs
+
+/-- Collecting contract clauses' names collects their variables' internal names. -/
+private theorem mem_checks (acc : Acc) (cs : List (String × Procedure.Check)) {x : CoreIdent}
+    (h : x ∈ (cs.map (·.2.expr)).flatMap (HasFvars.getFvars (P := Expression)))
+    (hi : Strata.Name.isInternal x.name = true) : x.name ∈ checks acc cs := by
+  unfold checks
+  obtain ⟨e, he, hx⟩ := List.mem_flatMap.1 h
+  obtain ⟨⟨l, c⟩, hc, rfl⟩ := List.mem_map.1 he
+  exact mem_foldl (fun a p => (sub_add a p.1).trans (expr_sub _ p.2.expr).1) (a := (l, c))
+    (fun a => (expr_sub _ c.expr).2 _ (mem_exprNames c.expr x hx hi)) cs acc hc
+
+/-- **Collecting a procedure's names collects the internal names of its variables**: its
+    formals, the variables its structured body declares, writes and reads, and the variables
+    its contract reads. -/
+private theorem mem_procedure (acc : Acc) (q : Procedure) {ss : List Statement} {opq : Bool}
+    (hb : q.body = .structured ss opq) {x : CoreIdent}
+    (h : x ∈ q.header.inputs.keys ∨ x ∈ q.header.outputs.keys ∨ x ∈ blockAllVars ss ∨
+      x ∈ (q.spec.preconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)) ∨
+      x ∈ (q.spec.postconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)))
+    (hi : Strata.Name.isInternal x.name = true) : x.name ∈ procedure acc q := by
+  unfold procedure
+  dsimp only
+  have hval : ∀ (m : ListMap CoreLabel Procedure.Check),
+      m.values.map Imperative.Check.expr = (m.toList.map (·.2.expr)) := by
+    intro m
+    rw [ListMap.values_eq_map_snd]
+    exact List.map_map
+  have hkeys : ∀ (m : ListMap CoreIdent LMonoTy), m.keys = m.toList.map (·.1) := by
+    intro m
+    exact ListMap.keys_eq_map_fst m
+  rw [hb]
+  unfold body
+  rcases h with h | h | h | h | h
+  · rw [hkeys] at h
+    exact sub_block _ ss _ (sub_checks _ _ _ (sub_checks _ _ _ (sub_addAll _ _ _
+      (sub_signature _ _ _ (mem_signature h hi _)))))
+  · rw [hkeys] at h
+    exact sub_block _ ss _ (sub_checks _ _ _ (sub_checks _ _ _ (sub_addAll _ _ _
+      (mem_signature h hi _))))
+  · exact mem_block_allVars _ ss x h hi
+  · rw [hval] at h
+    exact sub_block _ ss _ (sub_checks _ _ _ (mem_checks _ _ h hi))
+  · rw [hval] at h
+    exact sub_block _ ss _ (mem_checks _ _ h hi)
+
+/-- **The internal names of a program include those of each procedure's variables** with a
+    structured body: its formals, the variables its body declares, writes and reads, and the
+    variables its contract reads. -/
+theorem mem_internalNames_of_procVar {p : Program} {q : Procedure} {md : MetaData Expression}
+    (hmem : Decl.proc q md ∈ p.decls) {ss : List Statement} {opq : Bool}
+    (hb : q.body = .structured ss opq) {x : CoreIdent}
+    (h : x ∈ q.header.inputs.keys ∨ x ∈ q.header.outputs.keys ∨ x ∈ blockAllVars ss ∨
+      x ∈ (q.spec.preconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)) ∨
+      x ∈ (q.spec.postconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)))
+    (hi : Strata.Name.isInternal x.name = true) : x.name ∈ p.internalNames :=
+  mem_internalNames_of_decl hmem hi (mem_decl_proc fun acc => mem_procedure acc q hb h hi)
+
+end -- public section
+
+end Core.Program.InternalNames

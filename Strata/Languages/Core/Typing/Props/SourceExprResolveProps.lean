@@ -206,7 +206,7 @@ private theorem linkFVarAnnotations_preserves
       Constraints.unify (if binder then [(ty, annResolved)] else [(annResolved, ty)])
         EI.stateSubstInfo = .ok S →
       R [ann] E (EI.updateSubst S)) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       ∃ l, (∀ t ∈ LExpr.fvarAnnotations source, t ∈ l) ∧ R l Env Env' := by
@@ -246,32 +246,39 @@ private theorem linkFVarAnnotations_preserves
     intro typed Env Env' h
     cases typed <;> simp only [linkFVarAnnotations, Except.ok.injEq, reduceCtorEq] at h
     subst h
+    simp only [LExpr.fvarAnnotations_const]
     exact hnone _
   | op sm op sty =>
     intro typed Env Env' h
     cases typed <;> simp only [linkFVarAnnotations, Except.ok.injEq, reduceCtorEq] at h
     subst h
+    simp only [LExpr.fvarAnnotations_op]
     exact hnone _
   | bvar sm index =>
     intro typed Env Env' h
     cases typed <;> simp only [linkFVarAnnotations, Except.ok.injEq, reduceCtorEq] at h
     subst h
+    simp only [LExpr.fvarAnnotations_bvar]
     exact hnone _
-  | fvar sm x annotation =>
+  | read sm x annotation =>
     intro typed Env Env' h
     cases typed <;> try simp only [linkFVarAnnotations, reduceCtorEq] at h
-    case fvar tm y typedAnnotation =>
+    case read tm y typedAnnotation =>
       cases annotation with
       | none =>
         simp only [linkFVarAnnotations] at h
         elim_err h
         simp only [Except.ok.injEq] at h
         subst Env'
+        simp only [LExpr.fvarAnnotations_read, LocShape.children_identifier, Option.toList_none,
+          List.nil_append, List.flatMap_nil]
         exact hnone Env
       | some ann =>
         by_cases hxy : (x == y) = true
         · simp only [linkFVarAnnotations, hxy, ↓reduceIte] at h
-          exact ⟨[ann], fun t ht => ht, hlink _ _ _ _ _ h⟩
+          exact ⟨[ann], fun t ht => by
+            simpa [LExpr.fvarAnnotations_read, LocShape.children_identifier] using ht,
+            hlink _ _ _ _ _ h⟩
         · simp [linkFVarAnnotations, hxy, bind, Except.bind] at h
   | abs sm name annotation body ih =>
     intro typed Env Env' h
@@ -298,6 +305,7 @@ private theorem linkFVarAnnotations_preserves
     case app tm typedFn typedArg =>
       simp only [bind, Except.bind] at h
       elim_err h with EnvI hfn
+      simp only [LExpr.fvarAnnotations_app]
       exact hcomp _ _ _ _ _ (ihFn typedFn Env EnvI hfn) (ihArg typedArg EnvI Env' h)
   | ite sm cond thenBranch elseBranch ihCond ihThen ihElse =>
     intro typed Env Env' h
@@ -306,6 +314,7 @@ private theorem linkFVarAnnotations_preserves
       simp only [bind, Except.bind] at h
       elim_err h with Env₁ hcond
       elim_err h with Env₂ hthen
+      simp only [LExpr.fvarAnnotations_ite]
       exact hcomp _ _ _ _ _
         (hcomp _ _ _ _ _ (ihCond typedCond Env Env₁ hcond) (ihThen typedThen Env₁ Env₂ hthen))
         (ihElse typedElse Env₂ Env' h)
@@ -315,12 +324,13 @@ private theorem linkFVarAnnotations_preserves
     case eq tm typedLhs typedRhs =>
       simp only [bind, Except.bind] at h
       elim_err h with EnvI hlhs
+      simp only [LExpr.fvarAnnotations_eq]
       exact hcomp _ _ _ _ _ (ihLhs typedLhs Env EnvI hlhs) (ihRhs typedRhs EnvI Env' h)
 
 /-- Linking free-variable and binder annotations has `LinkProperties`. -/
 private theorem linkFVarAnnotations_properties
     (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       LinkProperties Env Env' := by
@@ -361,7 +371,7 @@ private theorem linkFVarAnnotations_properties
     starting aliases, with no reserved type-variable name. -/
 private theorem linkFVarAnnotations_fvarAnnotsWF
     (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       TypeSpec.FVarAnnotsWF C TyVarAdmissibility.notGeneratedOrRigid
@@ -396,7 +406,7 @@ private theorem linkFVarAnnotations_fvarAnnotsWF
 /-- Linking free-variable and binder annotations preserves a registered substitution range. -/
 private theorem linkFVarAnnotations_RangeKnown
     (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       Subst.RangeKnown Env.stateSubstInfo.subst C.knownTypes →
@@ -439,7 +449,7 @@ private theorem linkFVarAnnotations_RangeKnown
     type variable. -/
 private theorem resolve_reservedBinderAnnot?_eq_none
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     reservedBinderAnnot? source = none := by
   cases hreserved : reservedBinderAnnot? source with
@@ -451,7 +461,7 @@ private theorem resolve_reservedBinderAnnot?_eq_none
 /-- Core source resolution is ordinary Lambda resolution followed by annotation linking. -/
 theorem resolve_decompose
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     ∃ EnvR,
       LExpr.resolve C Env source = .ok (typed, EnvR) ∧
@@ -480,7 +490,7 @@ private theorem binderAnnotTyVarsAdmissible_of_reservedBinderAnnot?_eq_none (e :
     variable. -/
 theorem resolve_binderAnnotTyVarsAdmissible
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     TypeSpec.BinderAnnotTyVarsAdmissible TyVarAdmissibility.notGeneratedOrRigid source :=
   binderAnnotTyVarsAdmissible_of_reservedBinderAnnot?_eq_none source
@@ -500,7 +510,7 @@ theorem orFreeVarError_eq_ok {ε α : Type} {freeVarErr : Unit → Except ε Uni
 /-- Linking succeeds only on a source and a typed expression of the same shape with the same
     free-variable names, so every free variable of the source is one of the typed expression. -/
 theorem linkFVarAnnotations_getVars (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       ∀ x ∈ LExpr.LExpr.getVars source, x ∈ LExpr.LExpr.getVars typed := by
@@ -509,10 +519,10 @@ theorem linkFVarAnnotations_getVars (C : Expression.TyContext) :
   | const | op | bvar =>
     intro _ _ _ _ x hx
     simp only [LExpr.LExpr.getVars, List.not_mem_nil] at hx
-  | fvar sm x annotation =>
+  | read sm x annotation =>
     intro typed Env Env' h y hy
     cases typed <;> try simp only [linkFVarAnnotations, reduceCtorEq] at h
-    case fvar tm z typedAnnotation =>
+    case read tm z typedAnnotation =>
       have hxz : (x == z) = true := by
         cases annotation with
         | none =>
@@ -525,7 +535,7 @@ theorem linkFVarAnnotations_getVars (C : Expression.TyContext) :
           · exact hb
           · simp [linkFVarAnnotations, hb, bind, Except.bind] at h
       have heq : x = z := beq_iff_eq.mp hxz
-      simp only [LExpr.LExpr.getVars, List.mem_singleton] at hy ⊢
+      simp only [LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy ⊢
       rw [hy, heq]
   | abs sm name annotation body ih =>
     intro typed Env Env' h x hx
@@ -584,7 +594,7 @@ theorem linkFVarAnnotations_getVars (C : Expression.TyContext) :
     elaboration, and annotation linking then rejects the mismatch. -/
 theorem resolve_WellScoped
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     LExpr.WellScoped source Env.context := by
   obtain ⟨EnvR, hresolve, hlink⟩ := resolve_decompose C Env Env' source typed h
@@ -609,7 +619,7 @@ theorem resolve_WellScoped
 /-- Core source resolution returns the typing context of the Lambda resolution it runs. -/
 private theorem resolve_context_of_lambda
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     ∃ EnvR, LExpr.resolve C Env source = .ok (typed, EnvR) ∧ Env'.context = EnvR.context := by
   obtain ⟨EnvR, hresolve, hlink⟩ := resolve_decompose C Env Env' source typed h
@@ -618,7 +628,7 @@ private theorem resolve_context_of_lambda
 /-- Core source resolution returns an environment with at least one type scope. -/
 theorem resolve_context_types_ne
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     Env'.context.types ≠ [] := by
   obtain ⟨EnvR, hresolve, hcontext⟩ := resolve_context_of_lambda C Env Env' source typed h
@@ -629,7 +639,7 @@ theorem resolve_context_types_ne
     and keeps the aliases. -/
 theorem resolve_context_pop_equiv
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     Strata.Util.HMaps.Equiv Env'.context.types.pop Env.context.types.pop ∧
       Env'.context.aliases = Env.context.aliases := by
@@ -641,7 +651,7 @@ theorem resolve_context_pop_equiv
     stack is equivalent to a single empty scope, and the aliases are unchanged. -/
 theorem resolve_context_of_empty
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) (hnil : Env.context.types = []) :
     Strata.Util.HMaps.Equiv Env'.context.types [Strata.Util.HMap.empty] ∧
       Env'.context.aliases = Env.context.aliases := by
@@ -653,7 +663,7 @@ theorem resolve_context_of_empty
     is equivalent to the starting one. -/
 theorem resolve_context_equiv_of_ne
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) (hne : Env.context.types ≠ []) :
     TContext.Equiv (T := CoreLParams) Env'.context Env.context := by
   obtain ⟨EnvR, hresolve, hcontext⟩ := resolve_context_of_lambda C Env Env' source typed h
@@ -664,7 +674,7 @@ theorem resolve_context_equiv_of_ne
     against the starting aliases, with no reserved type-variable name. -/
 theorem resolve_fvarAnnotsWF
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     TypeSpec.FVarAnnotsWF C TyVarAdmissibility.notGeneratedOrRigid
       Env.context.aliases source := by
@@ -676,7 +686,7 @@ theorem resolve_fvarAnnotsWF
     result type. -/
 theorem resolve_RangeKnown
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (hfac : FactorySigWF C.functions)
@@ -695,7 +705,7 @@ theorem resolve_RangeKnown
     that scope is popped. -/
 theorem resolve_pushSubstScope_context_FindEq
     (C : Expression.TyContext) (Env : Expression.TyEnv) (e : Expression.Expr)
-    (i : Identifiers Unit) (typed : LExprT CoreLParams.mono) (Env' : Expression.TyEnv)
+    (i : Identifiers Unit) (typed : Core.CoreExprT) (Env' : Expression.TyEnv)
     (h : resolve { C with idents := i } Env.pushEmptySubstScope e = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env) (hfac : FactorySigWF C.functions) :
     TContext.FindEq (T := CoreLParams) Env'.popSubstScope.context Env.context ∧
@@ -719,7 +729,7 @@ theorem resolve_pushSubstScope_context_FindEq
 /-- Core source resolution preserves type-environment well-formedness. -/
 theorem resolve_TEnvWF
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (hfac : FactorySigWF C.functions) :
@@ -764,7 +774,7 @@ private theorem linkBinderAnnot_context_absorbs (C : Expression.TyContext)
 /-- Linking annotations keeps a substitution avoiding `ps` when the annotations of the source and
     of the resolved expression avoid `ps`. -/
 private theorem linkFVarAnnotations_varsAvoid (C : Expression.TyContext) {ps : List TyIdentifier} :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT)
       (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       TContext.AliasesWF Env.context → LExpr.AnnotsAvoid source ps →
@@ -826,10 +836,10 @@ private theorem linkFVarAnnotations_varsAvoid (C : Expression.TyContext) {ps : L
     cases typed <;> simp only [linkFVarAnnotations, Except.ok.injEq, reduceCtorEq] at h
     subst h
     exact hS
-  | fvar sm x annotation =>
+  | read sm x annotation =>
     intro typed Env Env' h haw hsrc htyp hS
     cases typed <;> try simp only [linkFVarAnnotations, reduceCtorEq] at h
-    case fvar tm y typedAnnotation =>
+    case read tm y typedAnnotation =>
       cases annotation with
       | none =>
         simp only [linkFVarAnnotations] at h
@@ -928,7 +938,7 @@ private theorem linkFVarAnnotations_varsAvoid (C : Expression.TyContext) {ps : L
     when `ps` holds no generated name and the source's annotations avoid `ps`. -/
 theorem resolve_varsAvoid {ps : List TyIdentifier}
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env) (hne : Env.context.types ≠ [])
     (hfac : FactorySigWF C.functions) (hgen : NoGenName ps)
@@ -948,7 +958,7 @@ theorem resolve_varsAvoid {ps : List TyIdentifier}
     `ps`, when `ps` holds no generated name and the sources' annotations avoid `ps`. -/
 theorem resolves_varsAvoid {ps : List TyIdentifier}
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env) (hne : Env.context.types ≠ [])
     (hfac : FactorySigWF C.functions) (hgen : NoGenName ps)
@@ -980,7 +990,7 @@ theorem resolves_varsAvoid {ps : List TyIdentifier}
 
 /-- Linking annotations keeps the substitution scopes below the newest one clear. -/
 private theorem linkFVarAnnotations_tailClear (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono) (Env Env' : Expression.TyEnv),
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT) (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       TailClear Env.stateSubstInfo.subst → TailClear Env'.stateSubstInfo.subst := by
   intro source typed Env Env' h
@@ -996,7 +1006,7 @@ private theorem linkFVarAnnotations_tailClear (C : Expression.TyContext) :
 
 /-- Core source resolution keeps the substitution scopes below the newest one clear. -/
 theorem resolve_tailClear (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (h : resolve C Env e = .ok (et, Env'))
     (hS : TailClear Env.stateSubstInfo.subst) : TailClear Env'.stateSubstInfo.subst := by
   obtain ⟨EnvR, hresolve, hlink⟩ := resolve_decompose C Env Env' e et h
@@ -1010,7 +1020,7 @@ theorem resolve_tailClear (C : Expression.TyContext) (Env Env' : Expression.TyEn
     type-scope stack. -/
 theorem resolve_context_FindEq
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     TContext.FindEq (T := CoreLParams) Env'.context Env.context := by
   cases htypes : Env.context.types with
@@ -1026,7 +1036,7 @@ theorem resolve_context_FindEq
 /-- Core source resolution never decreases the type-variable generator. -/
 theorem resolve_genState_tyGen_mono
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen := by
   obtain ⟨EnvR, hresolve, hlink⟩ := resolve_decompose C Env Env' source typed h
@@ -1037,7 +1047,7 @@ theorem resolve_genState_tyGen_mono
 /-- Core source resolution extends the substitution produced by ordinary Lambda resolution. -/
 theorem resolve_link_absorbs
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     ∃ EnvR,
       LExpr.resolve C Env source = .ok (typed, EnvR) ∧
@@ -1049,7 +1059,7 @@ theorem resolve_link_absorbs
 /-- The annotation-linking phase never decreases the generator produced by Lambda resolution. -/
 theorem resolve_link_genState_tyGen_mono
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     ∃ EnvR,
       LExpr.resolve C Env source = .ok (typed, EnvR) ∧
@@ -1074,7 +1084,7 @@ private theorem resolves_cons
 /-- Resolving `e :: es` resolves `e`, then `es` from the resulting environment, and lists `e`'s
     result first. -/
 theorem resolves_cons_inv {C : Expression.TyContext} {Env Env' : Expression.TyEnv}
-    {e : Expression.Expr} {es : List Expression.Expr} {ets : List (LExprT CoreLParams.mono)}
+    {e : Expression.Expr} {es : List Expression.Expr} {ets : List (Core.CoreExprT)}
     (h : resolves C Env (e :: es) = .ok (ets, Env')) :
     ∃ et Env1 etsR, resolve C Env e = .ok (et, Env1) ∧ resolves C Env1 es = .ok (etsR, Env') ∧
       ets = et :: etsR := by
@@ -1100,7 +1110,7 @@ theorem resolves_cons_inv {C : Expression.TyContext} {Env Env' : Expression.TyEn
 
 /-- Resolving a source expression keeps its literals. -/
 theorem resolve_getConsts_eq (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (source : Expression.Expr) (typed : LExprT CoreLParams.mono)
+    (source : Expression.Expr) (typed : Core.CoreExprT)
     (h : resolve C Env source = .ok (typed, Env')) :
     LExpr.getConsts typed = LExpr.getConsts source := by
   obtain ⟨EnvR, hres, -⟩ := resolve_decompose C Env Env' source typed h
@@ -1124,7 +1134,7 @@ theorem resolve_ctorsIn {C : Expression.TyContext} {Env Env' : Expression.TyEnv}
 /-- Resolving a list of source expressions keeps the literals of each. -/
 theorem resolves_getConsts_eq (C : Expression.TyContext) (Env : Expression.TyEnv) :
     ∀ (es : List Expression.Expr) (Env' : Expression.TyEnv)
-      (ets : List (LExprT CoreLParams.mono)),
+      (ets : List (Core.CoreExprT)),
       resolves C Env es = .ok (ets, Env') →
       List.Rel₂ (fun t e => LExpr.getConsts t = LExpr.getConsts e) ets es
   | [], Env', ets, h => by
@@ -1141,11 +1151,11 @@ theorem resolves_getConsts_eq (C : Expression.TyContext) (Env : Expression.TyEnv
     list preserves `I` and returns one result per expression, each satisfying `Q`. -/
 theorem resolves_preserves
     (C : Expression.TyContext) (I : Expression.TyEnv → Prop)
-    (Q : LExprT CoreLParams.mono → Prop)
-    (hstep : ∀ (E E' : Expression.TyEnv) (e : Expression.Expr) (et : LExprT CoreLParams.mono),
+    (Q : Core.CoreExprT → Prop)
+    (hstep : ∀ (E E' : Expression.TyEnv) (e : Expression.Expr) (et : Core.CoreExprT),
       resolve C E e = .ok (et, E') → I E → I E' ∧ Q et) :
     ∀ (Env Env' : Expression.TyEnv) (es : List Expression.Expr)
-      (typed : List (LExprT CoreLParams.mono)),
+      (typed : List (Core.CoreExprT)),
       resolves C Env es = .ok (typed, Env') → I Env →
       I Env' ∧ typed.length = es.length ∧ ∀ et ∈ typed, Q et := by
   intro Env Env' es
@@ -1188,7 +1198,7 @@ theorem resolves_preserves
 /-- Resolving source expressions preserves a nonempty type-scope stack. -/
 theorem resolves_context_types_ne
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env'))
     (hne : Env.context.types ≠ []) :
     Env'.context.types ≠ [] :=
@@ -1200,7 +1210,7 @@ theorem resolves_context_types_ne
     equivalent and the aliases unchanged. -/
 theorem resolves_context_pop_equiv
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env')) :
     Strata.Util.HMaps.Equiv Env'.context.types.pop Env.context.types.pop ∧
       Env'.context.aliases = Env.context.aliases :=
@@ -1216,7 +1226,7 @@ theorem resolves_context_pop_equiv
 /-- Source-expression list resolution never decreases the generated type-variable counter. -/
 theorem resolves_genState_tyGen_mono
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env')) :
     Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen :=
   (resolves_preserves C (fun E => Env.genEnv.genState.tyGen ≤ E.genEnv.genState.tyGen)
@@ -1228,7 +1238,7 @@ theorem resolves_genState_tyGen_mono
 /-- Source-expression list resolution preserves type-environment well-formedness. -/
 theorem resolves_TEnvWF
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (hfac : FactorySigWF C.functions) :
@@ -1241,7 +1251,7 @@ theorem resolves_TEnvWF
     one clear. -/
 theorem resolves_tailClear (C : Expression.TyContext) :
     ∀ (es : List Expression.Expr) (Env Env' : Expression.TyEnv)
-      (ets : List (LExprT CoreLParams.mono)),
+      (ets : List (Core.CoreExprT)),
       resolves C Env es = .ok (ets, Env') →
       LExpr.TEnvWF (T := CoreLParams) Env → FactorySigWF C.functions →
       TailClear Env.stateSubstInfo.subst → TailClear Env'.stateSubstInfo.subst :=
@@ -1258,7 +1268,7 @@ theorem resolves_tailClear (C : Expression.TyContext) :
     registered type, when function arrows, Booleans and literal types are registered. -/
 theorem resolves_TEnvWF_RangeKnown_tys_known
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (es : List Expression.Expr) (typed : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (typed : List (Core.CoreExprT))
     (h : resolves C Env es = .ok (typed, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (hfac : FactorySigWF C.functions)
@@ -1284,7 +1294,7 @@ end SourceExpr
     substitution update. -/
 private theorem resolveWithType_decompose
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     ∃ EnvR S,
       SourceExpr.resolve C Env e = .ok (et, EnvR)
@@ -1303,7 +1313,7 @@ private theorem resolveWithType_decompose
     absorbs, and the final substitution equates the resolved and expected types. -/
 private theorem resolveWithType_resolve_solved
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     ∃ EnvDirect, LExpr.resolve C Env e = .ok (et, EnvDirect) ∧
       Subst.absorbs Env'.stateSubstInfo.subst EnvDirect.stateSubstInfo.subst ∧
@@ -1320,7 +1330,7 @@ private theorem resolveWithType_resolve_solved
     substitution and sends the resolved type to the expected type. -/
 private theorem resolveWithType_ground_solved
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_ground : LMonoTy.freeVars mty = []) :
     ∃ EnvDirect, LExpr.resolve C Env e = .ok (et, EnvDirect) ∧
@@ -1343,7 +1353,7 @@ private theorem resolveWithType_ground_solved
     expression has that type under polymorphic typing. -/
 theorem resolveWithType_HasType_ground
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_ground : LMonoTy.freeVars mty = [])
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -1367,7 +1377,7 @@ theorem resolveWithType_HasType_ground
     polymorphic typing. -/
 theorem resolveWithType_HasType_bool
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT)
     (h : resolveWithType C Env e LMonoTy.bool = .ok (et, Env'))
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fwf : FactorySigWF C.functions)
@@ -1380,7 +1390,7 @@ theorem resolveWithType_HasType_bool
 /-- Resolving against a ground expected type preserves environment well-formedness. -/
 theorem resolveWithType_TEnvWF_ground
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_ground : LMonoTy.freeVars mty = [])
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -1409,7 +1419,7 @@ theorem resolveWithType_TEnvWF_ground
 /-- Expected-type resolution absorbs the incoming substitution. -/
 theorem resolveWithType_absorbs
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fac : FactorySigWF C.functions) :
@@ -1430,7 +1440,7 @@ theorem resolveWithType_absorbs
 /-- Expected-type resolution never decreases the type-variable generator counter. -/
 theorem resolveWithType_genState_tyGen_mono
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen := by
   obtain ⟨EnvR, S, hresolve, -, rfl⟩ :=
@@ -1442,7 +1452,7 @@ theorem resolveWithType_genState_tyGen_mono
     Booleans, literal types and the expected type are registered. -/
 theorem resolveWithType_RangeKnown
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (hwf : LExpr.TEnvWF (T := CoreLParams) Env) (hfac : FactorySigWF C.functions)
     (harrow : C.knownTypes["arrow"]? = some 2) (hbool : C.knownTypes["bool"]? = some 0)
@@ -1466,7 +1476,7 @@ theorem resolveWithType_RangeKnown
     the alias-resolved input scope under `S` and a table whose signatures name no input alias. -/
 theorem resolve_annotAgree
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_mono : MonoScope Env.context) (h_sigs : FactorySigsFixed Env.context.aliases C.functions)
@@ -1481,7 +1491,7 @@ theorem resolve_annotAgree
   · obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ :=
       resolve_opAnnots C Env Env' e et h h_env h_fac S o ty ho
     refine ⟨f, xs, body, hf, hty, τ, ?_⟩
-    rw [h_sigs.resolveTy_body (T := CoreLParams) (Factory.getElem?_is_some_implies_mem hf) hty]
+    rw [h_sigs.resolveTy_body (T := CoreLParams) (FactoryG.getElem?_is_some_implies_mem hf) hty]
   · exact resolve_getOps_mem C Env Env' e et h h_env h_fac S
 
 /-- Under any substitution `S` absorbing the final one, the output of `resolveWithType` agrees
@@ -1489,7 +1499,7 @@ theorem resolve_annotAgree
     alias. -/
 theorem resolveWithType_annotAgree
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_mono : MonoScope Env.context) (h_sigs : FactorySigsFixed Env.context.aliases C.functions)
@@ -1504,7 +1514,7 @@ theorem resolveWithType_annotAgree
     source type against the starting aliases and uses no reserved type-variable name. -/
 theorem resolveWithType_fvarAnnotsWF
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     TypeSpec.FVarAnnotsWF C TyVarAdmissibility.notGeneratedOrRigid
       Env.context.aliases e := by
@@ -1515,7 +1525,7 @@ theorem resolveWithType_fvarAnnotsWF
     rigid type variable. -/
 theorem resolveWithType_binderAnnotTyVarsAdmissible
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     TypeSpec.BinderAnnotTyVarsAdmissible TyVarAdmissibility.notGeneratedOrRigid e := by
   obtain ⟨EnvR, S, hsource, -, -⟩ := resolveWithType_decompose C Env Env' e et mty h
@@ -1525,7 +1535,7 @@ theorem resolveWithType_binderAnnotTyVarsAdmissible
     declared in the input context. -/
 theorem resolveWithType_WellScoped
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) :
     LExpr.WellScoped e Env.context := by
   obtain ⟨EnvR, S, hsource, -, -⟩ := resolveWithType_decompose C Env Env' e et mty h
@@ -1537,11 +1547,11 @@ theorem resolveWithType_WellScoped
     deskolemizing its annotations. -/
 private theorem resolveWithType_stored_ne_fvar_of_ne_fvar
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (e : Expression.Expr) (expected : LMonoTy) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (expected : LMonoTy) (et : Core.CoreExprT)
     (h : resolveWithType C Env e expected = .ok (et, Env'))
-    (hn : ∀ mid x ann, e ≠ .fvar mid x ann) (σ : RigidNames) (S : Subst) :
+    (hn : ∀ mid x ann, e ≠ .read mid x ann) (σ : RigidNames) (S : Subst) :
     ∀ mid x ann,
-      finishDeskolemized σ S et ≠ .fvar mid x ann := by
+      finishDeskolemized σ S et ≠ .read mid x ann := by
   unfold finishDeskolemized
   have hresolve : ∃ EnvR, LExpr.resolve C Env e = .ok (et, EnvR) := by
     unfold resolveWithType at h
@@ -1568,10 +1578,10 @@ private theorem resolveWithType_stored_ne_fvar_of_ne_fvar
     obtain ⟨het, -⟩ := hresolve
     subst het
     cases e
-    case fvar mid x ann =>
+    case read mid x ann =>
       exact absurd rfl (hn mid x ann)
     all_goals
-      simp only [LExpr.resolveAux, bind, Except.bind] at haux <;>
+      (unfold LExpr.resolveAux at haux; simp only [bind, Except.bind] at haux) <;>
       repeat' (split at haux <;>
         try simp only [reduceCtorEq] at haux)
     all_goals
@@ -1585,16 +1595,16 @@ private theorem resolveWithType_stored_ne_fvar_of_ne_fvar
     all_goals
       intro mid x ann heq
       repeat' split at heq
-      all_goals simp [LExpr.replaceUserProvidedType] at heq
+      all_goals simp at heq
 
 /-- Resolving a free variable against any expected type gives an annotated free variable of the
     same name. -/
 private theorem resolveWithType_fvar_shape
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
     (m : CoreLParams.Metadata) (x : CoreIdent) (ann : Option LMonoTy) (expected : LMonoTy)
-    (et : LExprT CoreLParams.mono)
-    (h : resolveWithType C Env (.fvar m x ann) expected = .ok (et, Env')) :
-    ∃ md ty, et = .fvar md x (some ty) := by
+    (et : Core.CoreExprT)
+    (h : resolveWithType C Env (.read m x ann) expected = .ok (et, Env')) :
+    ∃ md ty, et = .read md x (some ty) := by
   obtain ⟨EnvDirect, hresolve, -⟩ := resolveWithType_resolve_solved C Env Env' _ et expected h
   unfold LExpr.resolve at hresolve
   simp only [bind, Except.bind] at hresolve
@@ -1612,7 +1622,7 @@ private theorem resolveWithType_fvar_shape
     that scope is popped. -/
 private theorem resolveWithType_pop_TEnvWF
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (h : resolveWithType C Env.pushEmptySubstScope e LMonoTy.bool = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fac : FactorySigWF C.functions) :
@@ -1627,7 +1637,7 @@ private theorem resolveWithType_pop_TEnvWF
     at that type under every substitution absorbing the final one. -/
 theorem resolveWithType_HasTypeA_ground_absorbing
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_ground : LMonoTy.freeVars mty = [])
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -1645,7 +1655,7 @@ theorem resolveWithType_HasTypeA_ground_absorbing
     the final substitution applied is annotation-consistent at that type. -/
 private theorem resolveWithType_HasTypeA_ground
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_ground : LMonoTy.freeVars mty = [])
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -1659,7 +1669,7 @@ private theorem resolveWithType_HasTypeA_ground
 /-- Expected-type resolution keeps the constants of its input, under any type substitution. -/
 private theorem resolveWithType_getConsts_eq
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) (S : Subst) :
     LExpr.getConsts (LExpr.unresolved (LExpr.applySubstT et S)) = LExpr.getConsts e := by
   obtain ⟨EnvDirect, hres, -, -⟩ := resolveWithType_resolve_solved C Env Env' e et mty h
@@ -1669,7 +1679,7 @@ private theorem resolveWithType_getConsts_eq
     its elaboration under any type substitution. -/
 theorem ConstTysFixed_resolveWithType {σ : RigidNames}
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env')) (S : Subst)
     (hc : ConstTysFixed σ e) :
     ConstTysFixed σ (LExpr.unresolved (LExpr.applySubstT et S)) := by
@@ -1681,7 +1691,7 @@ theorem ConstTysFixed_resolveWithType {σ : RigidNames}
     applied is annotation-consistent at `bool`. -/
 theorem resolveWithType_HasTypeA_bool
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT)
     (h : resolveWithType C Env e LMonoTy.bool = .ok (et, Env'))
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fwf : FactorySigWF C.functions)
@@ -1709,7 +1719,7 @@ theorem resolve_annotsKnown_absorbing
     registered. -/
 theorem resolveWithType_annotsKnown_absorbing
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fwf : FactorySigWF C.functions)
@@ -1752,7 +1762,7 @@ theorem SourceExpr.resolve_annotsKnown
     arrows, Booleans, literal types and the incoming substitution's range are registered. -/
 theorem resolveWithType_annotsKnown
     (C : Core.Expression.TyContext) (Env Env' : Core.Expression.TyEnv)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (h : resolveWithType C Env e mty = .ok (et, Env'))
     (h_envwf : LExpr.TEnvWF (T := CoreLParams) Env) (h_fwf : FactorySigWF C.functions)
     (h_arrow : C.knownTypes["arrow"]? = some 2) (h_bool : C.knownTypes["bool"]? = some 0)
@@ -1913,7 +1923,7 @@ private theorem arrowDomain?_eq_isArrow (t : LMonoTy) :
     through any well-formed `S` absorbing the result fits the typed result, provided the stored
     binder annotations under `S` are registered. -/
 private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
-    ∀ (source : Expression.Expr) (typed : LExprT CoreLParams.mono) (Env Env' : Expression.TyEnv),
+    ∀ (source : Expression.Expr) (typed : Core.CoreExprT) (Env Env' : Expression.TyEnv),
       linkFVarAnnotations C source typed Env = .ok Env' →
       TContext.AliasesWF Env.context →
       (∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false) →
@@ -1928,7 +1938,7 @@ private theorem linkFVarAnnotations_readFits (C : Expression.TyContext) :
   | const | op | bvar =>
     intro typed _ _ _ _ _ _ _ _ _
     cases typed <;> simp only [LExpr.AnnotFits, TypeSpec.instAnnots]
-  | fvar sm x ann =>
+  | read sm x ann =>
     intro typed Env Env' h haw hfresh S habs hwf _
     cases ann with
     | none =>
@@ -2059,7 +2069,7 @@ end SourceExpr
     provided the stored binder annotations under `S` are registered. -/
 theorem SourceExpr.resolve_HasType_instAnnots
     (C : Expression.TyContext) (Env Env' : Expression.TyEnv) (e : Expression.Expr)
-    (et : LExprT CoreLParams.mono)
+    (et : Core.CoreExprT)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (hscope : LExpr.WellScoped e Env.context)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)

@@ -24,6 +24,24 @@ import all Strata.Languages.Cortex.AST
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCorrect
+import all Strata.Languages.Cortex.Location
+
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
 
 /-! # A lawful heap model with arrays, and the array commands on it
 
@@ -257,7 +275,7 @@ private theorem elemTys_eq : elemTys Γ₀ = [.int] := by
 /-- The tag of the arrays of `t` is the name `arrayTagName t`. -/
 private theorem arrayTag_eval (t : LMonoTy) :
     apiEval fac [] (arrayTagT t) = some (sv tagTy (arrayTagName t)) :=
-  apiEval_of_Denotes (fun x hx => by simp [arrayTagT, LExpr.LExpr.getVars] at hx)
+  apiEval_of_Denotes (fun x hx => by simp [arrayTagT] at hx)
     (LExpr.typeCheck_to_HasTypeA rfl) rfl Denotes.op_ann
 
 /-- The model satisfies the laws of the tags, those of the tags of arrays included, of every
@@ -339,6 +357,15 @@ private theorem memElem_eval (c : LocsV) (o : CompositeA) :
       (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT .int)) = some ⟨carrier, .bool, c o ()⟩ := by
   api_eval
   rfl
+
+/-- The write of the element `i` of `y` modifies only the elements of `y`. -/
+private theorem writeElemMod_eval (x : HeapA) (y : CompositeA) (i w : Int) :
+    apiHolds fac [bnd "$h" heapTy x, bnd "$h'" heapTy (putA x y i w), bnd "$o" compositeTy y]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'") (locsAtT (apiVar "$o") (elemIdT .int))) := by
+  api_eval
+  refine some_bool (@decide_eq_true _ (Classical.propDecidable _) fun p hp => ?_)
+  have hp' : decide (p = y ∧ () = ()) = false := hp
+  exact ite_eq_right fun h => by simp only [h, and_self, decide_true] at hp'; cases hp'
 
 /-- `$Heap.closed(h)` holds in every heap. -/
 private theorem closed_eval (x : HeapA) :
@@ -484,10 +511,7 @@ theorem heapApi {Γ : UnorderedProgram} (hn : ∀ n ∈ heapApiNames Γ, n ∈ "
     change Int at j
     obtain ⟨z, rfl⟩ := ofTy hw
     cases (writeElem_eval x y j z).symm.trans hwr
-    api_eval
-    refine some_bool (@decide_eq_true _ (Classical.propDecidable _) fun p hp => ?_)
-    have hp' : decide (p = y ∧ () = ()) = false := hp
-    exact ite_eq_right fun h => by simp only [h, and_self, decide_true] at hp'; cases hp'
+    exact writeElemMod_eval x y j z
   elemWriteKeepsAllocated t ht h o i w h' p hh ho hi hw hp hwr := by
     obtain rfl := he t ht
     obtain ⟨x, rfl⟩ := ofTy hh
@@ -667,7 +691,7 @@ theorem init_then_new :
           (.forAll [] compositeTy)
         from ⟨rfl, rfl⟩)) (Core.coreEvaluator_WellFormedSemanticEvalVar fac))
     (safe_writes_update
-      (safeRef_of_obj ⟨rfl, rfl⟩ (alloc_arr₀ _ (by decide)))) rfl,
+      (safeRef_of_obj ⟨rfl, rfl⟩ (alloc_arr₀ _ (by decide)))) (fun _ _ _ h => nomatch h) rfl,
     .newArray rfl intArr_mem int_inhabited LExpr.denoteEval_intConst ⟨rfl, rfl⟩
       (newArr_model heap₁ 2)
       ⟨sv compositeTy arr₀, .forAll [] compositeTy, by simp [SemanticStore.update], ⟨rfl, rfl⟩,
@@ -690,14 +714,14 @@ theorem negLength_fails :
     (UpdateState.of_update (old := sv compositeTy composite₀)
       (by simp [σ₀, SemanticStore.update])),
     _, rfl, ?_⟩
-  have he : eraseExpr Γ₀ nonNegT = nonNegT := by
-    simp [eraseExpr, nonNegT, intLeT, intLitT, apiCall, mkApp, mkFvar,
-      LExpr.replaceUserProvidedType, HeapExplicit.eraseMono_arrow, eraseMono_int, eraseMono_bool]
+  have he : eraseExpr Γ₀ nonNegT = intLeT (intLitT 0) (apiVar lenVar) := by
+    simp [eraseExpr, nonNegT, intLeT, intLitT, apiCall, LExpr.mkApp, mkFvar, apiVar, LocExpr.lower,
+      Location.lower, HeapExplicit.eraseMono_arrow, eraseMono_int, eraseMono_bool]
   show Core.Expression.eval fac (bindStore [(lenVar, sv .int (-1 : Int))])
     (eraseExpr Γ₀ nonNegT) = _
   rw [he]
-  show apiEval fac [bnd lenVar .int (-1 : Int)] nonNegT = _
-  unfold nonNegT intLeT intLitT lenVar
+  show apiEval fac [bnd lenVar .int (-1 : Int)] (intLeT (intLitT 0) (apiVar lenVar)) = _
+  unfold intLeT intLitT lenVar
   api_eval
   rfl
 
@@ -710,7 +734,7 @@ private theorem isArrayOf_iff (o : CompositeA) (t : LMonoTy) :
   have e3 : apiEval fac [bnd "$o" compositeTy o] (arrayTagT t) =
       some (sv tagTy (arrayTagName t)) :=
     (LExpr.denoteEval_congr (M := fac) _ fun _ _ h => by
-      simp [arrayTagT, LExpr.freeVars] at h).trans (arrayTag_eval t)
+      simp [arrayTagT] at h).trans (arrayTag_eval t)
   have e4 : apiEval fac [bnd "$o" compositeTy o] (tagOfT (apiVar "$o")) =
       some (sv tagTy o.2.1) := by
     api_eval
@@ -805,7 +829,7 @@ private theorem heapExplicit_ok : (HeapExplicit.run arrVarProg).isOk = true := b
     simp only [declaredNames, ha, arrayProcs,
       show arrayTys arrVarProg = [intArr] from arrayTys₁]
     simp only [programNames, arrVarProg, List.map_nil, List.append_nil, List.flatMap_nil,
-      List.map_cons, List.nil_append, apiTypes, apiFuncs, opaqueFunc, LFunc.mk, fieldConsts,
+      List.map_cons, List.nil_append, apiTypes, apiFuncs, opaqueFunc, LFuncG.mk, fieldConsts,
       fieldConstName, toString, closedFunc_name, closedName, programFields, List.cons_append,
       heapNewName, intArr,
       arrayTy, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
@@ -817,7 +841,7 @@ private theorem heapExplicit_ok : (HeapExplicit.run arrVarProg).isOk = true := b
       constraintVarNames arrVarProg).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, arrVarProg, reservedName, heap_off,
       List.isPrefixOf, pfx, arrVarBody, oneBlock, Body.used, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, heapVar, readHeapVar, Core.CoreIdent.mkOld,
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, heapVar, readHeapVar, Core.CoreIdent.mkOld,
       Core.CoreIdent.oldStr]
   have he : erasureStable arrVarProg = true := by
     simp only [erasureStable, hel, List.all_cons, List.all_nil, Bool.and_true]
@@ -868,7 +892,7 @@ private theorem initEnvWF_arrVar (params : Core.Logic.InitEnvWFParams) :
   entryHandlers := rfl
   entryReadsDefined x hx hnd := by
     simp_all [arrVarFrame, arrVarBody, oneBlock, Body.used, IRCmd.exprs, IRCmd.updated,
-      HasFvars.getFvars]
+      IRCmd.usedVars]
   entryDeclaredUndefined x hx := by
     simp only [env₁]
     split
@@ -939,7 +963,7 @@ theorem heapExplicit_arrays_nonvacuous (params : Core.Logic.InitEnvWFParams)
     refine ⟨⟨?_, by simp [arrVarEntry]⟩, _, rfl, rfl⟩
     simp [HeapExplicit.FrameFresh, arrVarEntry, arrVarFrame, arrVarBody, oneBlock, Body.used,
       Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, HeapExplicit.pfx, heap_off, List.isPrefixOf]
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, HeapExplicit.pfx, heap_off, List.isPrefixOf]
   have hρ : HeapExplicit.heapRinSafe arrVarProg env₁
       ⟨env₁.store.update (HeapExplicit.ident HeapExplicit.heapVar) (entryHeap fac env₁.store),
         fac⟩ :=
@@ -952,6 +976,6 @@ theorem heapExplicit_arrays_nonvacuous (params : Core.Logic.InitEnvWFParams)
   refine ⟨_, st', _, hrun, ?_, hlow, hfr, hρ, hwf, hwf'⟩
   simp [HeapExplicit.arrayFuncs, show arrayTys arrVarProg = [intArr] from arrayTys₁,
     show elemTys arrVarProg = [.int] from elemTys₁,
-    HeapExplicit.opaqueFunc, LFunc.mk]
+    HeapExplicit.opaqueFunc, LFuncG.mk]
 
 end Cortex.Sem.ArrayModelExamples

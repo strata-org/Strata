@@ -43,12 +43,12 @@ A typeclass that bundles `mkConst` and `cevalTy` for a given
 automatically.
 -/
 class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
-  mkConst : ∀(T : LExprParams), T.Metadata → ValTy → LExpr T.mono
-  cevalTy : ∀(T : LExprParams), LExpr T.mono → Option ValTy
+  mkConst : ∀(T : LExprParams), T.Metadata → ValTy → LExprM T
+  cevalTy : ∀(T : LExprParams), LExprM T → Option ValTy
   /-- `cevalTy` is metadata-insensitive: expressions with the same
       `eraseMetadata` yield the same result. -/
   cevalTy_eraseMetadata :
-    ∀ (T : LExprParams) (e1 e2 : LExpr T.mono),
+    ∀ (T : LExprParams) (e1 e2 : LExprM T),
       LExpr.eraseMetadata e1 = LExpr.eraseMetadata e2 →
       cevalTy T e1 = cevalTy T e2
   /-- `mkConst` after `eraseMetadata` is independent of the metadata argument. -/
@@ -59,10 +59,10 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
   mkConst_closed :
     ∀ (T : LExprParams) (md : T.Metadata) (v : ValTy),
       LExpr.LExpr.getVars (mkConst T md v) = [] := by
-    intro T md v; rfl
+    intro T md v; simp [LExpr.LExpr.getVars, LExpr.intConst, LExpr.boolConst, LExpr.strConst, LExpr.bitvecConst, LExpr.strConstOf, LExpr.const]
   /-- `cevalTy` reads the same value after substituting sorts for opaque types. -/
   cevalTy_substOpaque :
-    ∀ (T : LExprParams) (σ : OpaqueTypeSubst) (e : LExpr T.mono),
+    ∀ (T : LExprParams) (σ : OpaqueTypeSubst) (e : LExprM T),
       cevalTy T (e.substOpaque σ) = cevalTy T e := by
     intro T σ e
     cases e <;> try rfl
@@ -75,7 +75,7 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
   /-- `cevalTy` reads the same value after renaming free variables. -/
   cevalTy_relabelFvars :
     ∀ (T : LExprParams) (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-      (e : LExpr T.mono), cevalTy T (e.relabelFvars ρ) = cevalTy T e := by
+      (e : LExprM T), cevalTy T (e.relabelFvars ρ) = cevalTy T e := by
     intro T ρ e
     cases e <;> rfl
   /-- `mkConst` builds a closed expression, which renaming leaves alone. -/
@@ -88,7 +88,7 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
   cevalTy_renameOps :
     ∀ (T : LExprParams) [Inhabited T.IDMeta]
       (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-      (e : LExpr T.mono), cevalTy T (e.renameOps g) = cevalTy T e := by
+      (e : LExprM T), cevalTy T (e.renameOps g) = cevalTy T e := by
     intro T _ g e
     cases e <;> try rfl
     rename_i c; cases c <;> rfl
@@ -101,10 +101,10 @@ class LambdaLeanType (ty : outParam LMonoTy) (ValTy : Type) where
 
 private theorem cevalTy_of_eraseMetadata_eq
     {T : LExprParams}
-    (f : LExpr T.mono → Option V)
+    (f : LExprM T → Option V)
     (hf_const : ∀ (m1 m2 : T.Metadata) (c : LConst), f (.const m1 c) = f (.const m2 c))
     (hf_non_const : ∀ e, (∀ m c, e ≠ .const m c) → f e = none)
-    (e1 e2 : LExpr T.mono)
+    (e1 e2 : LExprM T)
     (h : LExpr.eraseMetadata e1 = LExpr.eraseMetadata e2) :
     f e1 = f e2 := by
   cases e1 <;> cases e2 <;>
@@ -112,7 +112,7 @@ private theorem cevalTy_of_eraseMetadata_eq
   next m1 _ m2 _ => exact hf_const m1 m2 _
 
 instance : LambdaLeanType .int Int where
-  mkConst T := @intConst T.mono
+  mkConst T := @intConst T.mono (Identifier T.mono.base.IDMeta)
   cevalTy _ := LExpr.denoteInt
   cevalTy_eraseMetadata := by
     intro T e1 e2 h
@@ -125,7 +125,7 @@ instance : LambdaLeanType .int Int where
     simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
 
 instance : LambdaLeanType .bool Bool where
-  mkConst T := @boolConst T.mono
+  mkConst T := @boolConst T.mono (Identifier T.mono.base.IDMeta)
   cevalTy _ := LExpr.denoteBool
   cevalTy_eraseMetadata := by
     intro T e1 e2 h
@@ -138,7 +138,7 @@ instance : LambdaLeanType .bool Bool where
     simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
 
 instance : LambdaLeanType .string Strata.SmtStr where
-  mkConst T := @LExpr.strConst T.mono
+  mkConst T := @LExpr.strConst T.mono (Identifier T.mono.base.IDMeta)
   cevalTy _ := LExpr.denoteString
   cevalTy_eraseMetadata := by
     intro T e1 e2 h
@@ -152,7 +152,7 @@ instance : LambdaLeanType .string Strata.SmtStr where
 
 /-- `denoteStrOf c` reads the same string from two expressions equal up to metadata. -/
 theorem LExpr.denoteStrOf_eraseMetadata (c : Strata.Str.Carrier) (T : LExprParams)
-    (e1 e2 : LExpr T.mono) (h : LExpr.eraseMetadata e1 = LExpr.eraseMetadata e2) :
+    (e1 e2 : LExprM T) (h : LExpr.eraseMetadata e1 = LExpr.eraseMetadata e2) :
     LExpr.denoteStrOf c e1 = LExpr.denoteStrOf c e2 :=
   cevalTy_of_eraseMetadata_eq (LExpr.denoteStrOf c)
     (by intro m1 m2 k; cases k <;> simp [LExpr.denoteStrOf])
@@ -197,9 +197,9 @@ These build well-formed `WFLFunc`s that have no `concreteEval` or `body`. -/
 @[inline]
 def polyUneval (n : T.Identifier) (typeArgs : List String)
     (inputs : List (T.Identifier × LMonoTy)) (output : LMonoTy)
-    (axioms : List (LExpr T.mono) := [])
+    (axioms : List (LExprM T) := [])
     (preconditions :
-      List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
+      List (FuncPrecondition (LExprM T) T.Metadata) := [])
     (attr : Array Strata.DL.Util.FuncAttr := #[])
     (h_nodup : List.Nodup (inputs.map (·.1.name)) := by first | decide | grind)
     (h_ta_nodup : List.Nodup typeArgs := by grind)
@@ -298,7 +298,7 @@ def unaryOp (n : T.Identifier)
     (op : InValTy → OutValTy)
     (guard : InValTy → Bool := fun _ => true)
     (preconditions :
-      List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
+      List (FuncPrecondition (LExprM T) T.Metadata) := [])
     (hInTy : inTy.freeVars = [] := by decide)
     (hOutTy : outTy.freeVars = [] := by decide)
     (h_precond : ∀ p, p ∈ preconditions →
@@ -387,7 +387,7 @@ def binaryOp (n : T.Identifier)
     (op : InValTy → InValTy → OutValTy)
     (guard : InValTy → Bool := fun _ => true)
     (preconditions :
-      List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
+      List (FuncPrecondition (LExprM T) T.Metadata) := [])
     (hInTy : inTy.freeVars = [] := by decide)
     (hOutTy : outTy.freeVars = [] := by decide)
     (h_precond : ∀ p, p ∈ preconditions →
@@ -479,7 +479,7 @@ def heteroBinaryOp (n : T.Identifier)
     (op : InValTy1 → InValTy2 → OutValTy)
     (guard : InValTy2 → Bool := fun _ => true)
     (preconditions :
-      List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
+      List (FuncPrecondition (LExprM T) T.Metadata) := [])
     (hInTy1 : inTy1.freeVars = [] := by decide)
     (hInTy2 : inTy2.freeVars = [] := by decide)
     (hOutTy : outTy.freeVars = [] := by decide)
@@ -791,7 +791,7 @@ def shortCircuitOp (n : T.Identifier) (absorb decided : Bool) : WFLFunc T :=
           simp only
           split
           · simp [mkConst, LambdaLeanType.mkConst, LExpr.substFvars, LExpr.boolConst,
-              LExpr.substFvars.substFvarsAux]
+              ]
           · rfl
   }⟩
 
@@ -811,8 +811,8 @@ def boolNotFunc : WFLFunc T :=
   unaryOp "Bool.Not" Bool.not
 
 def wrapImplications [Inhabited T.Metadata]
-    (implications : List (T.Metadata × LExpr T.mono))
-    (ob : LExpr T.mono) : LExpr T.mono :=
+    (implications : List (T.Metadata × LExprM T))
+    (ob : LExprM T) : LExprM T :=
   implications.foldr (fun (md, lhs) acc =>
     .app md (.app md (@boolImpliesFunc T).opExpr lhs) acc) ob
 
@@ -821,7 +821,7 @@ def wrapImplications [Inhabited T.Metadata]
     `&&` and `==>`, its negation (with metadata `md`) for `||`. `none` for every other operator.
     The obligations of an operand are stated under this condition. -/
 def shortCircuitGuard [DecidableEq T.IDMeta] [Inhabited T.Metadata] (md : T.Metadata)
-    (opName : T.Identifier) (lhs : LExpr T.mono) : Option (LExpr T.mono) :=
+    (opName : T.Identifier) (lhs : LExprM T) : Option (LExprM T) :=
   if opName == (@boolAndFunc T).name || opName == (@boolImpliesFunc T).name then some lhs
   else if opName == (@boolOrFunc T).name then some (.app md (@boolNotFunc T).opExpr lhs)
   else none
@@ -833,17 +833,17 @@ section
 variable [Inhabited T.mono.base.Metadata]
 
 private def yNeZeroPrecond :
-    FuncPrecondition (LExpr T.mono) T.Metadata :=
-  let yVar : LExpr T.mono := .fvar default "y" (some .int)
-  let zero : LExpr T.mono := .intConst default 0
+    FuncPrecondition (LExprM T) T.Metadata :=
+  let yVar : LExprM T := .read default "y" (some .int)
+  let zero : LExprM T := .intConst default 0
   ⟨.app default boolNotFunc.func.opExpr
       (.eq default yVar zero), default⟩
 
 @[simp]
 private theorem yNeZeroPrecond_freeVars :
     (yNeZeroPrecond (T := T)).expr.freeVars = [(⟨"y", default⟩, some LMonoTy.int)] := by
-  simp [yNeZeroPrecond, LExpr.freeVars,
-    LFunc.opExpr, LFuncDefined.opExpr, boolNotFunc, unaryOp]
+  simp [yNeZeroPrecond, LExpr.intConst,
+    LFuncG.opExpr, LFuncDefined.opExpr, boolNotFunc, unaryOp]
 
 def intSafeDivFunc : WFLFunc T :=
   binaryOp (InValTy := Int) "Int.SafeDiv" (· / ·) (· != 0)

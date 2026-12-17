@@ -71,7 +71,7 @@ open Except
     the starting context. -/
 theorem resolveSource_writtenAnnotsOk
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (hres : SourceExpr.resolve C Env e = .ok (et, Env')) (S : Subst) :
     WrittenAnnotsOk C (TContext.subst Env.context S) e := by
   have hsource := hres
@@ -98,7 +98,7 @@ private theorem WellScoped.of_FindEq
 
 /-- Resolving a source expression produces a substitution that absorbs the one it was given. -/
 theorem resolveSource_absorbs
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions) :
@@ -203,9 +203,9 @@ theorem cmdStoredTysKnown_of_allCmdTys (C : LContext CoreLParams) (c : Command)
     | inoutArg id =>
       simp only [Option.some.injEq] at hae
       subst hae
-      have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.fvar Core.coreLoc id none := rfl
+      have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.read Core.coreLoc id none := rfl
       rw [hfvar]
-      exact ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩
+      exact ⟨by simp, by simp⟩
     | outArg id => simp only [reduceCtorEq] at hae
 
 /-- If a substituted declaration stores only registered types, its type is registered. -/
@@ -349,7 +349,7 @@ private theorem update_subst_FindEq
     annotations read through any well-formed `S` absorbing the solution has type `a` under `S`. -/
 private theorem resolveSource_HasType_after_unify
     (C : LContext CoreLParams) (Env E2 : TEnv Unit) (e : Expression.Expr)
-    (ea : LExprT CoreLParams.mono) (a : LMonoTy) (Sx : SubstInfo) (S : Subst)
+    (ea : Core.CoreExprT) (a : LMonoTy) (Sx : SubstInfo) (S : Subst)
     (hres : SourceExpr.resolve C Env e = .ok (ea, E2))
     (hu : Constraints.unify [(a, ea.toLMonoTy)] E2.stateSubstInfo = .ok Sx)
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -476,7 +476,7 @@ theorem annotsKnown_of_call_inputs (C : LContext CoreLParams) (S : Subst)
     simp only [Option.some.injEq] at hae
     subst hae
     show some (HasFvar.mkFvar id) = some (LExpr.applyTypeSubst (HasFvar.mkFvar id) S)
-    have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.fvar Core.coreLoc id none := rfl
+    have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.read Core.coreLoc id none := rfl
     rw [hfvar, LExpr.applyTypeSubst_fvar_none]
   | outArg id => simp only [reduceCtorEq] at hae
 
@@ -664,7 +664,7 @@ private theorem imperativeCmd_sound
     absorbs the one each expression produces. -/
 theorem SourceExpr.resolves_step
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (exprs : List Expression.Expr) (ets : List (LExprT CoreLParams.mono))
+    (exprs : List Expression.Expr) (ets : List (Core.CoreExprT))
     (h : SourceExpr.resolves C Env exprs = .ok (ets, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fac : FactorySigWF C.functions) :
@@ -845,8 +845,8 @@ theorem TEnvWF.of_sig_step
 private theorem linkFVarAnnotations_fvar_none_env_eq
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (m : CoreLParams.Metadata) (x : Expression.Ident)
-    (et : LExprT CoreLParams.mono)
-    (h : SourceExpr.linkFVarAnnotations C (LExpr.fvar m x none) et Env = .ok Env') :
+    (et : Core.CoreExprT)
+    (h : SourceExpr.linkFVarAnnotations C (LExpr.read m x none) et Env = .ok Env') :
     Env' = Env := by
   cases et <;> simp_all only [SourceExpr.linkFVarAnnotations, reduceCtorEq]
   elim_err h
@@ -858,8 +858,8 @@ private theorem linkFVarAnnotations_fvar_none_env_eq
 theorem SourceExpr.resolve_fvar_none_inv
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (m : CoreLParams.Metadata) (x : Expression.Ident)
-    (et : LExprT CoreLParams.mono) (m0 : LMonoTy)
-    (h : SourceExpr.resolve C Env (LExpr.fvar m x none) = .ok (et, Env'))
+    (et : Core.CoreExprT) (m0 : LMonoTy)
+    (h : SourceExpr.resolve C Env (LExpr.read m x none) = .ok (et, Env'))
     (hfind : Env.context.types.find? x = some (.forAll [] m0))
     (hne : Env.context.types ≠ []) :
     Env' = Env ∧ ∃ r,
@@ -867,7 +867,7 @@ theorem SourceExpr.resolve_fvar_none_inv
       et.toLMonoTy = LMonoTy.subst Env.stateSubstInfo.subst r := by
   have hsource := h
   obtain ⟨EnvR, hdirect, hlink⟩ :=
-    SourceExpr.resolve_decompose C Env Env' (LExpr.fvar m x none) et hsource
+    SourceExpr.resolve_decompose C Env Env' (LExpr.read m x none) et hsource
   have hisEmpty : Env.context.types.isEmpty = false := by
     cases htypes : Env.context.types with
     | nil => exact absurd htypes hne
@@ -911,7 +911,7 @@ theorem LMonoTy.subst_ofScopes_rename_eq (S Sren : Subst) (L : List TyIdentifier
     argument and result types match the instantiated parameter types under `S`. -/
 theorem call_sig_unify_facts
     (Env Env_sig Env_res : TEnv Unit) (Suni : SubstInfo) (S Sren : Subst) (proc : Procedure)
-    (io_sig : @LMonoTySignature Unit) (argsa : List (LExprT CoreLParams.mono))
+    (io_sig : @LMonoTySignature Unit) (argsa : List (Core.CoreExprT))
     (lhs_tys : LMonoTys)
     (hsigSub : Env_sig.stateSubstInfo = Env.stateSubstInfo)
     (hsigAE : AliasEquivList Env.context.aliases
@@ -1090,7 +1090,7 @@ private theorem Statement.typeCheckCmd_sound_absorbing_call
         split
         · rename_i mm x harg
           have hxknown : x ∈ Env.context.knownVars := by
-            exact hscope0 (x, none) (by simp [harg, LExpr.freeVars])
+            exact hscope0 (x, none) (by simp [harg])
           obtain ⟨xty, hfind⟩ :=
             (Strata.Util.HMaps.mem_keys_iff_find? Env.context.types x).mp hxknown
           obtain ⟨m0, rfl⟩ := MonoScope.find?_forAll h_mono hfind
@@ -1276,7 +1276,7 @@ theorem Statement.typeCheckCmd_sound
 
 /-- A successfully resolved source expression is well typed according to its stored annotations. -/
 theorem resolveSource_HasTypeA
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
@@ -1288,7 +1288,7 @@ theorem resolveSource_HasTypeA
 /-- Under any substitution `S` absorbing the final one, a resolved source expression agrees with
     the alias-resolved input scope under `S` and a table whose signatures name no input alias. -/
 private theorem resolveSource_annotAgree
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
@@ -1304,7 +1304,7 @@ private theorem resolveSource_annotAgree
     applied to its annotations agrees with the substituted alias-free form of any scope with the
     input scope's lookups, when the table's signatures are fixed for the input aliases. -/
 theorem resolveSource_annotAgree_dealias
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
@@ -1320,7 +1320,7 @@ theorem resolveSource_annotAgree_dealias
 
 /-- Every free variable of a resolved expression is known in the input environment. -/
 theorem resolveSource_getVars_mem_knownVars
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env')) :
     ∀ id ∈ LExpr.LExpr.getVars et, id ∈ TContext.knownVars Env.context := by
@@ -1476,7 +1476,8 @@ theorem TypeSpec.ScopesAnnotAgree.deskolemize {σ : RigidNames} {Csk Crig : LCon
     {e : Expression.Expr} (ha : TypeSpec.ScopesAnnotAgree Csk Γ.types e) :
     TypeSpec.ScopesAnnotAgree Crig Γ'.types (mapExprTys (deskolemizeTy σ) e) := by
   refine ⟨fun x ann hx => ?_, fun o ty ho => ?_, fun o ho => ?_, fun c hc => ?_⟩
-  · simp only [mapExprTys, LExpr.freeVars_replaceUserProvidedType] at hx
+  · unfold mapExprTys at hx
+    rw [LExpr.freeVars_replaceUserProvidedType] at hx
     obtain ⟨⟨y, oty⟩, hmem, heq⟩ := List.mem_map.mp hx
     cases oty with
     | none => simp at heq
@@ -1485,7 +1486,8 @@ theorem TypeSpec.ScopesAnnotAgree.deskolemize {σ : RigidNames} {Csk Crig : LCon
       obtain ⟨rfl, rfl⟩ := heq
       rw [hsc.2 y, ha.fvarsDeclared y ann0 hmem]
       rfl
-  · simp only [mapExprTys, LExpr.opAnnots_replaceUserProvidedType] at ho
+  · unfold mapExprTys at ho
+    rw [LExpr.opAnnots_replaceUserProvidedType] at ho
     obtain ⟨⟨o0, ty0⟩, hmem, heq⟩ := List.mem_map.mp ho
     simp only [Prod.mk.injEq] at heq
     obtain ⟨rfl, rfl⟩ := heq
@@ -1502,7 +1504,8 @@ theorem TypeSpec.ScopesAnnotAgree.deskolemize {σ : RigidNames} {Csk Crig : LCon
     refine ⟨f', xs, deskolemizeTy σ body, hf', ?_, τ', hτ'⟩
     rw [hty']
     rfl
-  · simp only [mapExprTys, LExpr.getOps_replaceUserProvidedType] at ho
+  · unfold mapExprTys at ho
+    rw [LExpr.getOps_replaceUserProvidedType] at ho
     rw [← (hamb.functions_deskol o.name).1]
     exact ha.opsKnown o ho
   · rw [getConsts_mapExprTys] at hc
@@ -1559,7 +1562,9 @@ theorem TypeSpec.FVarAnnotsWF.deskolemize (σ : RigidNames) {Csk Crig : LContext
     (h : FVarAnnotsWF Csk adm aliases e) :
     FVarAnnotsWF Crig adm aliases (mapExprTys (deskolemizeTy σ) e) := by
   intro t ht
-  simp only [mapExprTys, fvarAnnotations_replaceUserProvidedType, List.mem_map] at ht
+  unfold mapExprTys at ht
+  rw [fvarAnnotations_replaceUserProvidedType] at ht
+  simp only [List.mem_map] at ht
   obtain ⟨t0, ht0, rfl⟩ := ht
   obtain ⟨r, hr⟩ := h t0 ht0
   exact ⟨_, SourceTyWF_deskolemizeTy (knownTypes_contains_of_getElem?_addSkolemTypes h_known)
@@ -1573,7 +1578,9 @@ theorem TypeSpec.BinderAnnotTyVarsAdmissible.deskolemize (σ : RigidNames)
     (h : BinderAnnotTyVarsAdmissible adm e) :
     BinderAnnotTyVarsAdmissible adm (mapExprTys (deskolemizeTy σ) e) := by
   intro t ht
-  simp only [mapExprTys, binderAnnotations_replaceUserProvidedType, List.mem_map] at ht
+  unfold mapExprTys at ht
+  rw [binderAnnotations_replaceUserProvidedType] at ht
+  simp only [List.mem_map] at ht
   obtain ⟨t0, ht0, rfl⟩ := ht
   exact freeVars_deskolemizeTy_admissible σ (h t0 ht0) h_rig
 
@@ -1730,7 +1737,7 @@ theorem mapExprTys_deskolemizeTy_instAnnots {σ : RigidNames} {Δ Δ' : WrittenE
     mapExprTys (deskolemizeTy σ) (instAnnots Δ e) =
       instAnnots Δ' (mapExprTys (deskolemizeTy σ) e) := by
   induction e <;>
-    simp_all [mapExprTys, LExpr.replaceUserProvidedType, instAnnots, Option.map_map,
+    simp_all [mapExprTys, instAnnots, Option.map_map,
       Function.comp_def, deskolemizeTy_instAnnotTy henv hnp]
 
 /-- Reading the annotations of an expression through a written-variable environment keeps its
@@ -1741,7 +1748,7 @@ private theorem getConsts_instAnnots (Δ : TyIdentifier → Option LMonoTy) (e :
   | const m c => rfl
   | op m o ty => rfl
   | bvar m i => rfl
-  | fvar m x ty => rfl
+  | read m x ty => simp [instAnnots]
   | abs m name ty body ih =>
     simp only [instAnnots, LExpr.getConsts]
     exact ih
@@ -1796,15 +1803,13 @@ theorem allExprTys_annotNoRigidClash_instAnnots {σ : RigidNames} {Δ : WrittenE
   simp only [allExprTys_eq_allUserProvidedTypes]
   induction e with
   | const | op | bvar => intro _ h; exact h
-  | fvar md x ty =>
+  | read md x ty =>
     intro hav _
     have hty : ∀ t ∈ ty.toList, ∀ y ∈ LMonoTy.freeVars t, y ∉ σ.map Prod.fst := by
       intro t ht
       apply hav t
-      simp only [LExpr.fvarAnnotations, LExpr.binderAnnotations, List.append_nil]
-      exact ht
-    simp only [LExpr.allUserProvidedTypes, instAnnots]
-    exact hopt ty hty
+      simpa using ht
+    simpa [LExpr.allUserProvidedTypes_read_identifier, instAnnots] using hopt ty hty
   | abs md n ty b ih =>
     intro hav h
     simp only [LExpr.allUserProvidedTypes, instAnnots, Bool.and_eq_true] at h ⊢
@@ -1995,7 +2000,8 @@ theorem annotsInScope_deskolemize (σ : RigidNames) {rigid : List TyIdentifier}
     (h_env : EnvDeskol σ Δ Δ') (h : AnnotsInScope rigid Δ e) :
     AnnotsInScope rigid Δ' (mapExprTys (deskolemizeTy σ) e) := by
   intro t ht v hv
-  simp only [mapExprTys, fvarAnnotations_replaceUserProvidedType,
+  unfold mapExprTys at ht
+  rw [fvarAnnotations_replaceUserProvidedType,
     binderAnnotations_replaceUserProvidedType, ← List.map_append] at ht
   obtain ⟨t₀, ht₀, rfl⟩ := List.mem_map.mp ht
   rcases freeVars_deskolemizeTy_subset σ t₀ v hv with hv₀ | hvσ
@@ -2034,10 +2040,10 @@ theorem TypeSpec.CmdExtHasType.deskolemize
       LExpr.AnnotsAvoid e (σ.map Prod.fst) →
       allExprTys A e = true → ConstTysFixed σ e →
       (match e with
-       | .fvar _ x none => Γ.types.find? x = some (.forAll [] mty)
+       | .read _ x none => Γ.types.find? x = some (.forAll [] mty)
        | e => LExpr.HasType Csk Γ (instAnnots Δ e) (.forAll [] mty)) →
       (match mapExprTys (deskolemizeTy σ) e with
-       | .fvar _ x none => Γ'.types.find? x = some (.forAll [] (deskolemizeTy σ mty))
+       | .read _ x none => Γ'.types.find? x = some (.forAll [] (deskolemizeTy σ mty))
        | e => LExpr.HasType Crig Γ' (instAnnots Δ' e) (.forAll [] (deskolemizeTy σ mty))))
     (h_declΔ : ∀ (ρ : SubstOne) (ann mty : LMonoTy), A ann = true →
       (ScopedAnnotInst Γ.aliases Csk.rigidTypeVars Δ ρ ann mty ∧
@@ -2256,9 +2262,9 @@ theorem TypeSpec.CmdExtHasType.deskolemize
         rcases hargAnn with ⟨m, x, he⟩ | he
         · have hm' : Γ.types.find? x = some (.forAll [] mty) := by
             simpa only [he] using hm
-          have ht := h_call_expr h_read (LExpr.fvar m x none) mty
-            (fun _ ht => absurd ht List.not_mem_nil) (by rfl)
-            (ConstTysFixed_of_getConsts_nil rfl) hm'
+          have ht := h_call_expr h_read (LExpr.read m x none) mty
+            (fun _ ht => by simp at ht) (by simp)
+            (ConstTysFixed_of_getConsts_nil (by simp)) hm'
           rw [he]
           exact ht
         · exact h_call_expr h_read _ mty (h_src _ (List.getElem_mem hi0)) he
@@ -2372,7 +2378,7 @@ theorem Statement.typeCheckCmd_litTyNames_eq
     simp only [Statement.cmdExprs]
     refine CallArg.getInputExprs_replaceInArgs_litTyNames _ _ ?_
     have hrel := SourceExpr.resolves_getConsts_eq _ _ _ _ _ hres
-    have hmap : ∀ (ets : List (LExprT CoreLParams.mono)) (es : List Expression.Expr),
+    have hmap : ∀ (ets : List (Core.CoreExprT)) (es : List Expression.Expr),
         List.Rel₂ (fun t e => LExpr.getConsts t = LExpr.getConsts e) ets es →
         List.Rel₂ (fun l i => exprLitTyNames l = exprLitTyNames i)
           (ets.map LExpr.unresolved) es := by
@@ -2410,8 +2416,8 @@ theorem Statement.typeCheckCmd_eraseAnnots_eq
   | cmd run =>
     cases run with
     | initDet hlookup hself hpre hinfer hunify hpost =>
-      simp only [Command.eraseAnnots, Command.mapExpr, CmdType.substExpr,
-        LExpr.eraseTypes_applyTypeSubst, CmdType.inferType_eraseTypes_eq hinfer]
+      simp only [Command.eraseAnnots, Command.mapExpr, CmdType.substExpr]
+      rw [LExpr.eraseTypes_applyTypeSubst, CmdType.inferType_eraseTypes_eq hinfer]
     | initNondet => simp only [Command.eraseAnnots, Command.mapExpr]
     | setDet hlookup hinfer hunify =>
       simp only [Command.eraseAnnots, Command.mapExpr, CmdType.inferType_eraseTypes_eq hinfer]
@@ -2642,7 +2648,7 @@ private theorem LMonoTySignature.instantiate_result_fresh
 
 /-- Core source resolution returns a type fresh for its final generator. -/
 private theorem resolveSource_result_type_fresh
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -2657,7 +2663,7 @@ private theorem resolveSource_result_type_fresh
 /-- Resolving a list of source expressions returns result types fresh for the final generator. -/
 private theorem resolveSources_result_types_fresh
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (es : List Expression.Expr) (ets : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (ets : List (Core.CoreExprT))
     (h : SourceExpr.resolves C Env es = .ok (ets, Env'))
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env)
     (h_fac : FactorySigWF C.functions) :
@@ -3166,8 +3172,8 @@ theorem getInputExprs_map_subst (S : Subst) (args : List (CallArg Expression)) :
   cases a with
   | inArg e => rfl
   | inoutArg id =>
-    show (some (LExpr.fvar Core.coreLoc id none) : Option Expression.Expr)
-      = Option.map (fun e => LExpr.applyTypeSubst e S) (some (LExpr.fvar Core.coreLoc id none))
+    show (some (LExpr.read Core.coreLoc id none) : Option Expression.Expr)
+      = Option.map (fun e => LExpr.applyTypeSubst (T := Core.CoreLParams) e S) (some (LExpr.read Core.coreLoc id none))
     rw [Option.map_some, LExpr.applyTypeSubst_fvar_none]
   | outArg id => rfl
 
@@ -3458,7 +3464,7 @@ theorem Statement.typeCheckCmd_storedTysKnown
         exact SourceExpr.resolve_annotsKnown C Ei Ei' _ _ hri hwfi h_fac S
           (Subst.absorbs_trans _ _ _ habsi hS3) hRS
       · rw [LExpr.applyTypeSubst_fvar_none]
-        exact ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩
+        exact ⟨by simp, by simp⟩
 
 end CmdAbsorbs
 

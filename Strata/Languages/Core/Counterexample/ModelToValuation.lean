@@ -295,7 +295,7 @@ def countedDistinctLiterals (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     on the `w` steps, each from what the one before leaves; a check that needs more is
     `cantValidate`. Returns the verdict and the steps left (`0` when the check runs out). -/
 @[expose] def runVCCheckW (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) (w : Nat) : CEValidationVerdict String × Nat :=
   let store := modelValuation (valuationDefaults F obligation) liftedModel
@@ -317,7 +317,7 @@ def countedDistinctLiterals (F : @Lambda.Factory CoreLParams) (fuel : Nat)
 /-- The verdict of the VC check of a lifted model (`runVCCheckW`) from the `liftWorkBudget` steps
     of the `LiftWorkBudget` instance. -/
 @[expose] def runVCCheck [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) : CEValidationVerdict String :=
   (runVCCheckW F fuel liftedModel obligation isValidityCheck liftWorkBudget).1
@@ -340,7 +340,7 @@ def exprHoldsMapConst : Expression.Expr → Bool
     `(_ as-array k!0)`) or is not declared by the query, because no term the query sends
     mentions it. A default would stand for a value the solver did not choose. -/
 def unliftedMapInputs (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation Expression)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool)) :
     List Expression.Ident :=
   let defaults := valuationDefaults F obligation
   ((obligationReadVars obligation).map (·.1)).eraseDups.filter fun n =>
@@ -350,7 +350,7 @@ def unliftedMapInputs (F : @Lambda.Factory CoreLParams) (obligation : ProofOblig
     variable the obligation reads has no liftable value in the model and a default holding a map
     literal (`unliftedMapInputs`), so the check gives no map input a default. -/
 def runModelVCCheck [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) : CEValidationVerdict String :=
   match unliftedMapInputs F obligation liftedModel with
@@ -360,7 +360,7 @@ def runModelVCCheck [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : N
 /-- `runModelVCCheck` from the `liftWorkBudget` steps, with the steps the check leaves (all of them
     when it reports a missing map input without evaluating). -/
 def runModelVCCheckW [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (isValidityCheck : Bool) : CEValidationVerdict String × Nat :=
   match unliftedMapInputs F obligation liftedModel with
@@ -383,7 +383,7 @@ def runModelVCCheckW [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : 
     (`interpretConst`); every other function of `F` is unchanged. -/
 @[expose] def withConsts (F : @Lambda.Factory CoreLParams) (I : ConstInterp) :
     @Lambda.Factory CoreLParams :=
-  if I.isEmpty then F else Factory.ofArray (F.toArray.map (interpretConst I))
+  if I.isEmpty then F else FactoryG.ofArray (F.toArray.map (interpretConst I))
 
 /-- A level-`(b)` counterexample with interpreted constants: the runtime valuation `store`
     violates the validity of `obligation` when the uninterpreted constants that `I` interprets

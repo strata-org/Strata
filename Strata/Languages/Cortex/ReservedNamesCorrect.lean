@@ -254,14 +254,14 @@ private theorem body_var {p : Procedure} {b : Body} (hb : p.body = some b)
 
 /-- A free variable of a precondition is a variable of its procedure. -/
 private theorem requires_var {p : Procedure} {pre : Precondition} (hp : pre ∈ p.requires)
-    {x : Core.Expression.Ident} (h : x ∈ HasFvars.getFvars (P := Core.Expression) pre.cond) :
+    {x : Core.Expression.Ident} (h : x ∈ HasFvars.getFvars (P := CortexExpression) pre.cond) :
     x.name ∈ HeapExplicit.procVarNames p :=
   List.mem_append_right _ (List.mem_map_of_mem (f := fun x : Core.Expression.Ident => x.name)
     (List.mem_append_left _ (List.mem_flatMap.2 ⟨pre, hp, h⟩)))
 
 /-- A free variable of a postcondition is a variable of its procedure. -/
 private theorem ensures_var {p : Procedure} {post : Postcondition} (hp : post ∈ p.ensures)
-    {x : Core.Expression.Ident} (h : x ∈ HasFvars.getFvars (P := Core.Expression) post.cond) :
+    {x : Core.Expression.Ident} (h : x ∈ HasFvars.getFvars (P := CortexExpression) post.cond) :
     x.name ∈ HeapExplicit.procVarNames p :=
   List.mem_append_right _ (List.mem_map_of_mem (f := fun x : Core.Expression.Ident => x.name)
     (List.mem_append_right _ (List.mem_flatMap.2 ⟨post, hp, h⟩)))

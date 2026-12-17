@@ -38,14 +38,16 @@ public section
 /-- The variable that `c` defines, when `c` is a command whose single result
 can be redirected. -/
 private def definedVar? : IRCmd → Option String
-  | .new x .. | .readField x .. | .instanceOf x .. => some x.name
+  | .cmd (.set (.var x) (.det (.read _ (.field _ _) _)) _) => some x.name
+  | .new x .. | .instanceOf x .. => some x.name
   | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. => some x.name
   | .call [x] .. | .virtualCall [x] .. => some x.name
   | _ => none
 
 private def withDefinedVar (y : Core.Expression.Ident) : IRCmd → IRCmd
   | .new _ ty is md => .new y ty is md
-  | .readField _ o f md => .readField y o f md
+  | .cmd (.set (.var _) (.det (.read m (.field o f) ty)) md) =>
+    .cmd (.set (.var y) (.det (.read m (.field o f) ty)) md)
   | .instanceOf _ o ty md => .instanceOf y o ty md
   | .newArray _ ty len md => .newArray y ty len md
   | .readElem _ a i ty md => .readElem y a i ty md
@@ -64,7 +66,7 @@ private def findCopy (vs : Vars) (hl out : VarSet) (blk : LBlock) (cmds : Array 
     (t : String) : Option (Nat × Core.Expression.Ident) := do
   -- The first command after `i` that mentions `t` must be the copy.
   let j ← (List.range' (i + 1) (cmds.size - (i + 1))).find? fun j => cmds[j]?.any (mentions · t)
-  let some (.cmd (.set y (.det (.fvar _ src _)) _)) := cmds[j]? | none
+  let some (.cmd (.set (.var y) (.det (.read _ (.var src) _)) _)) := cmds[j]? | none
   guard (src.name == t && y.name != t)
   guard (vs.isPlain t && vs.isPlain y.name && !vs.inputs.contains y.name)
   guard (vs.types.get? t == vs.types.get? y.name)

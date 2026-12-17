@@ -84,28 +84,28 @@ structure OMDesc where
   keyName : String
   slotOp : String
   slotTy : LMonoTy
-  trigger : LExpr CoreLParams.mono
+  trigger : LExprM CoreLParams
 
 /-- `Heap..rows!(h)` for an input variable `h`, as the checker annotates it. -/
-abbrev omRowsE (m : CoreExprMetadata) (h : String) : LExpr CoreLParams.mono :=
+abbrev omRowsE (m : CoreExprMetadata) (h : String) : LExprM CoreLParams :=
   .app m (.op m ⟨"Heap..rows!", ()⟩ (some (.arrow heapTy mapRefRowTy)))
-    (.fvar m ⟨h, ()⟩ (some heapTy))
+    (.read m ⟨h, ()⟩ (some heapTy))
 
 /-- `rows(h)[bvar i]`: the row of reference `bvar i` in heap variable `h`. -/
-abbrev omRowAtE (m : CoreExprMetadata) (h : String) (i : Nat) : LExpr CoreLParams.mono :=
+abbrev omRowAtE (m : CoreExprMetadata) (h : String) (i : Nat) : LExprM CoreLParams :=
   .app m
     (.app m (.op m ⟨"select", ()⟩ (some (.arrow mapRefRowTy (.arrow refTy rowTy))))
       (omRowsE m h))
     (.bvar m i)
 
 /-- `slot_d(rows(h)[bvar 0])`: the named slot of descriptor `d`. -/
-abbrev omCellE (m : CoreExprMetadata) (d : OMDesc) (h : String) : LExpr CoreLParams.mono :=
+abbrev omCellE (m : CoreExprMetadata) (d : OMDesc) (h : String) : LExprM CoreLParams :=
   .app m (.op m ⟨d.slotOp, ()⟩ (some (.arrow rowTy d.slotTy))) (omRowAtE m h 0)
 
 /-- `other(h)[bvar 1][bvar 0]`: the residual slot at reference `bvar 1` and
     residual key `bvar 0`. -/
 abbrev omOtherE (m : CoreExprMetadata) (otherIdTy restTy : LMonoTy) (h : String) :
-    LExpr CoreLParams.mono :=
+    LExprM CoreLParams :=
   .app m
     (.app m (.op m ⟨"select", ()⟩
       (some (.arrow (.tcons "Map" [otherIdTy, restTy]) (.arrow otherIdTy restTy))))
@@ -115,12 +115,12 @@ abbrev omOtherE (m : CoreExprMetadata) (otherIdTy restTy : LMonoTy) (h : String)
     (.bvar m 0)
 
 /-- `Locs.mem(mask, bvar i, key)`. -/
-abbrev omMemE (m : CoreExprMetadata) (i : Nat) (key : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+abbrev omMemE (m : CoreExprMetadata) (i : Nat) (key : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   .app m
     (.app m
       (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨"mask", ()⟩ (some locsTy)))
+        (.read m ⟨"mask", ()⟩ (some locsTy)))
       (.bvar m i))
     key
 
@@ -128,8 +128,8 @@ abbrev omMemE (m : CoreExprMetadata) (i : Nat) (key : LExpr CoreLParams.mono) :
     TriggerGroup.empty) Triggers.empty`, with `TriggerGroup.addTrigger` pinned at
     the trigger expression's type instance `instTy` (the checker instantiates the
     generator's generic annotation). -/
-abbrev omTrigE (mo mt : CoreExprMetadata) (instTy : LMonoTy) (t : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+abbrev omTrigE (mo mt : CoreExprMetadata) (instTy : LMonoTy) (t : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   .app mt
     (.app mt (.op mo ⟨"Triggers.addGroup", ()⟩ (some (.arrow tgTy (.arrow trsTy trsTy))))
       (.app mt
@@ -139,22 +139,22 @@ abbrev omTrigE (mo mt : CoreExprMetadata) (instTy : LMonoTy) (t : LExpr CoreLPar
     (.op mo ⟨"Triggers.empty", ()⟩ (some trsTy))
 
 /-- `Bool.Or` application (the generator's `anyOf` node). -/
-abbrev orE (m mo : CoreExprMetadata) (a b : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev orE (m mo : CoreExprMetadata) (a b : LExprM CoreLParams) : LExprM CoreLParams :=
   .app m (.app m (.op mo ⟨"Bool.Or", ()⟩ (some (.arrow .bool (.arrow .bool .bool)))) a) b
 
 /-- `Bool.And` application (the generator's `allOf` node). -/
-abbrev andE (m mo : CoreExprMetadata) (a b : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev andE (m mo : CoreExprMetadata) (a b : LExprM CoreLParams) : LExprM CoreLParams :=
   .app m (.app m (.op mo ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool)))) a) b
 
 /-- `Bool.Implies` application. -/
-abbrev impliesE (m mo : CoreExprMetadata) (a b : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev impliesE (m mo : CoreExprMetadata) (a b : LExprM CoreLParams) : LExprM CoreLParams :=
   .app m (.app m (.op mo ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool)))) a) b
 
 /-- The named-field conjunct of descriptor `d`:
     `∀ o : Ref {d.trigger}.
        Locs.mem(mask, o, key_d) || slot_d(rows(before)[o]) == slot_d(rows(after)[o])`
     (the generator's trigger is `slot_d(rows(after)[o])`; see `OMDesc.trigger`). -/
-abbrev omConjE (m mo : CoreExprMetadata) (d : OMDesc) : LExpr CoreLParams.mono :=
+abbrev omConjE (m mo : CoreExprMetadata) (d : OMDesc) : LExprM CoreLParams :=
   .quant m .all "o" (some refTy) d.trigger
     (orE m mo (omMemE m 0 (.op m ⟨d.keyName, ()⟩ (some fieldIdTy)))
       (.eq m (omCellE m d "before") (omCellE m d "after")))
@@ -166,7 +166,7 @@ abbrev omConjE (m mo : CoreExprMetadata) (d : OMDesc) : LExpr CoreLParams.mono :
     no annotation slot and so stays literal; the inner trigger is a parameter —
     the generator instantiates it as `omTrigE _ _ restTy (omOtherE _ "after")`). -/
 abbrev omResidualE (m mo : CoreExprMetadata) (otherIdTy restTy : LMonoTy)
-    (tr : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+    (tr : LExprM CoreLParams) : LExprM CoreLParams :=
   .quant m .all "o" (some refTy) (.bvar m 0)
     (.quant m .all "k" (some otherIdTy) tr
       (orE m mo
@@ -177,7 +177,7 @@ abbrev omResidualE (m mo : CoreExprMetadata) (otherIdTy restTy : LMonoTy)
 
 /-- The generator's `allOf`: `true` on no conjuncts, otherwise the left-nested
     `Bool.And` fold. -/
-def allOfE (m mo : CoreExprMetadata) : List (LExpr CoreLParams.mono) → LExpr CoreLParams.mono
+def allOfE (m mo : CoreExprMetadata) : List (LExprM CoreLParams) → LExprM CoreLParams
   | [] => .const m (.boolConst true)
   | e :: es => es.foldl (andE m mo) e
 
@@ -185,25 +185,25 @@ def allOfE (m mo : CoreExprMetadata) : List (LExpr CoreLParams.mono) → LExpr C
     `rows(before) == rows(after) || allOf(named conjuncts ++ [residual])`,
     with `tr` the residual conjunct's trigger. -/
 abbrev omBodyE (m mo : CoreExprMetadata) (otherIdTy restTy : LMonoTy)
-    (tr : LExpr CoreLParams.mono) (descs : List OMDesc) : LExpr CoreLParams.mono :=
+    (tr : LExprM CoreLParams) (descs : List OMDesc) : LExprM CoreLParams :=
   orE m mo
     (.eq m (omRowsE m "before") (omRowsE m "after"))
     (allOfE m mo (descs.map (omConjE m mo) ++ [omResidualE m mo otherIdTy restTy tr]))
 
 /-- The generated `Heap.onlyModifies` factory entry (inline, no evaluator). -/
 def omFn (m mo : CoreExprMetadata) (otherIdTy restTy : LMonoTy)
-    (tr : LExpr CoreLParams.mono) (descs : List OMDesc) : LFunc CoreLParams :=
-  LFunc.mk ⟨"Heap.onlyModifies", ()⟩ [] false false
+    (tr : LExprM CoreLParams) (descs : List OMDesc) : LFunc CoreLParams :=
+  LFuncG.mk ⟨"Heap.onlyModifies", ()⟩ [] false false
     [(⟨"before", ()⟩, heapTy), (⟨"after", ()⟩, heapTy), (⟨"mask", ()⟩, locsTy)] .bool
     (some (omBodyE m mo otherIdTy restTy tr descs)) #[.inline]
 
 /-- `Locs.mem(X, bvar 1, bvar 0)` on a `Locs` input variable `X` (the body shape
     of the generated `Locs.subset`). -/
-abbrev subMemE (m : CoreExprMetadata) (x : String) : LExpr CoreLParams.mono :=
+abbrev subMemE (m : CoreExprMetadata) (x : String) : LExprM CoreLParams :=
   .app m
     (.app m
       (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨x, ()⟩ (some locsTy)))
+        (.read m ⟨x, ()⟩ (some locsTy)))
       (.bvar m 1))
     (.bvar m 0)
 
@@ -213,15 +213,15 @@ abbrev subMemE (m : CoreExprMetadata) (x : String) : LExpr CoreLParams.mono :=
     (the generator instantiates the inner trigger as
     `omTrigE _ _ .bool (subMemE _ "A")`; see `OMDesc.trigger` for why the slot
     is a parameter). -/
-abbrev subsetBodyE (m mo : CoreExprMetadata) (tr : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+abbrev subsetBodyE (m mo : CoreExprMetadata) (tr : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   .quant m .all "o" (some refTy) (.bvar m 0)
     (.quant m .all "k" (some fieldIdTy) tr
       (impliesE m mo (subMemE m "A") (subMemE m "B")))
 
 /-- The generated `Locs.subset` factory entry. -/
-def subsetFn (m mo : CoreExprMetadata) (tr : LExpr CoreLParams.mono) : LFunc CoreLParams :=
-  LFunc.mk ⟨"Locs.subset", ()⟩ [] false false
+def subsetFn (m mo : CoreExprMetadata) (tr : LExprM CoreLParams) : LFunc CoreLParams :=
+  LFuncG.mk ⟨"Locs.subset", ()⟩ [] false false
     [(⟨"A", ()⟩, locsTy), (⟨"B", ()⟩, locsTy)] .bool
     (some (subsetBodyE m mo tr))
 
@@ -237,28 +237,31 @@ theorem omConjE_ty (m mo : CoreExprMetadata) (d : OMDesc)
   obtain ⟨τ, hτ⟩ := htr
   exact .quant hτ
     (.app
-      (.app .op (.app (.app (.app .op .fvar) (.bvar rfl)) .op))
-      (.eq (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)))
-        (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)))))
+      (.app .op (.app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) .op))
+      (.eq (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl)))
+        (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl)))))
 
 /-- Typing of the residual conjunct, from a typing of its inner trigger. -/
 theorem omResidualE_ty (m mo : CoreExprMetadata) {otherIdTy restTy : LMonoTy}
-    {tr : LExpr CoreLParams.mono}
+    {tr : LExprM CoreLParams}
     (htr : ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ) :
     LExpr.HasTypeA [] (omResidualE m mo otherIdTy restTy tr) .bool := by
   obtain ⟨τ, hτ⟩ := htr
   exact .quant (.bvar rfl)
     (.quant hτ
       (.app
-        (.app .op (.app (.app (.app .op .fvar) (.bvar rfl)) (.app .op (.bvar rfl))))
+        (.app .op (.app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.app .op
+            (.bvar rfl))))
         (.eq
-          (.app (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)))) (.bvar rfl))
-          (.app (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))))
+          (.app (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+              (.bvar rfl)))) (.bvar rfl))
+          (.app (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+              (.bvar rfl))))
             (.bvar rfl)))))
 
 /-- Typing of the left-nested `Bool.And` fold. -/
 theorem foldl_and_ty {Δ : List LMonoTy} (m mo : CoreExprMetadata)
-    (es : List (LExpr CoreLParams.mono)) (acc : LExpr CoreLParams.mono)
+    (es : List (LExprM CoreLParams)) (acc : LExprM CoreLParams)
     (h_acc : LExpr.HasTypeA Δ acc .bool)
     (h_es : ∀ x ∈ es, LExpr.HasTypeA Δ x .bool) :
     LExpr.HasTypeA Δ (es.foldl (andE m mo) acc) .bool := by
@@ -275,7 +278,7 @@ theorem foldl_and_ty {Δ : List LMonoTy} (m mo : CoreExprMetadata)
 
 /-- Typing of `allOf`. -/
 theorem allOfE_ty {Δ : List LMonoTy} (m mo : CoreExprMetadata)
-    (l : List (LExpr CoreLParams.mono))
+    (l : List (LExprM CoreLParams))
     (h_es : ∀ x ∈ l, LExpr.HasTypeA Δ x .bool) :
     LExpr.HasTypeA Δ (allOfE m mo l) .bool :=
   match l with
@@ -286,7 +289,7 @@ theorem allOfE_ty {Δ : List LMonoTy} (m mo : CoreExprMetadata)
 /-- Typing of the conjunct list of the generated body, from typings of the
     triggers. -/
 theorem omConjList_ty (m mo : CoreExprMetadata) {otherIdTy restTy : LMonoTy}
-    {tr : LExpr CoreLParams.mono}
+    {tr : LExprM CoreLParams}
     (descs : List OMDesc)
     (htrs : ∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ)
     (htr : ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ) :
@@ -302,24 +305,26 @@ theorem omConjList_ty (m mo : CoreExprMetadata) {otherIdTy restTy : LMonoTy}
 /-- Typing of the generated `Heap.onlyModifies` body, from typings of the
     triggers. -/
 theorem omBodyE_ty (m mo : CoreExprMetadata) {otherIdTy restTy : LMonoTy}
-    {tr : LExpr CoreLParams.mono}
+    {tr : LExprM CoreLParams}
     (descs : List OMDesc)
     (htrs : ∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ)
     (htr : ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ) :
     LExpr.HasTypeA [] (omBodyE m mo otherIdTy restTy tr descs) .bool :=
-  .app (.app .op (.eq (.app .op .fvar) (.app .op .fvar)))
+  .app (.app .op (.eq (.app .op (.read (fun _ hc => by simp at hc)))
+      (.app .op (.read (fun _ hc => by simp at hc)))))
     (allOfE_ty m mo _ (omConjList_ty m mo descs htrs htr))
 
 /-- Typing of the generated `Locs.subset` body, from a typing of its inner
     trigger. -/
-theorem subsetBodyE_ty (m mo : CoreExprMetadata) {tr : LExpr CoreLParams.mono}
+theorem subsetBodyE_ty (m mo : CoreExprMetadata) {tr : LExprM CoreLParams}
     (htr : ∃ τ, LExpr.HasTypeA [fieldIdTy, refTy] tr τ) :
     LExpr.HasTypeA [] (subsetBodyE m mo tr) .bool := by
   obtain ⟨τ, hτ⟩ := htr
   exact .quant (.bvar rfl)
     (.quant hτ
-      (.app (.app .op (.app (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl)))
-        (.app (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl))))
+      (.app (.app .op (.app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl))
+          (.bvar rfl)))
+        (.app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.bvar rfl))))
 
 /-! ## The factory facts the `Heap.onlyModifies` laws need -/
 
@@ -332,13 +337,13 @@ structure HeapOnlyModifiesFacts (F : Factory CoreLParams) : Prop where
       descriptors, some metadata and some well-typed triggers (see
       `OMDesc.trigger` for why the triggers are existential). -/
   om_get : ∃ (m mo : CoreExprMetadata) (otherIdTy restTy : LMonoTy)
-      (tr : LExpr CoreLParams.mono) (descs : List OMDesc),
+      (tr : LExprM CoreLParams) (descs : List OMDesc),
     F["Heap.onlyModifies"]? = some (omFn m mo otherIdTy restTy tr descs) ∧
     (∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ) ∧
     (∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ)
   /-- `Locs.subset` is the generated inclusion predicate, for some metadata and
       some well-typed trigger. -/
-  subset_get : ∃ (m mo : CoreExprMetadata) (tr : LExpr CoreLParams.mono),
+  subset_get : ∃ (m mo : CoreExprMetadata) (tr : LExprM CoreLParams),
     F["Locs.subset"]? = some (subsetFn m mo tr) ∧
     (∃ τ, LExpr.HasTypeA [fieldIdTy, refTy] tr τ)
   /-- `Bool.Or` is Core's built-in entry. -/
@@ -492,7 +497,7 @@ end Semantics
 theorem denote_quant_all_elim {T : LExprParams}
     {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExprM T} {qty : LMonoTy}
     {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
@@ -512,7 +517,7 @@ theorem denote_quant_all_elim {T : LExprParams}
 theorem denote_quant_all_true_iff {T : LExprParams}
     {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
-    {m : T.Metadata} {name : String} {tr body : LExpr T.mono} {qty : LMonoTy}
+    {m : T.Metadata} {name : String} {tr body : LExprM T} {qty : LMonoTy}
     {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool)
@@ -529,7 +534,7 @@ theorem denote_quant_all_true_iff {T : LExprParams}
 theorem denote_eq_true_iff {T : LExprParams}
     {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {ty' : LMonoTy} {Δ : List LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExprM T} {ty' : LMonoTy} {Δ : List LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h_1 : LExpr.HasTypeA Δ e1 ty')
     (h_2 : LExpr.HasTypeA Δ e2 ty')
@@ -549,7 +554,7 @@ theorem denote_foldl_and_true_iff
     (hAnd : ∀ p q : Bool,
       opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool))) p q
         = (p && q))
-    (es : List (LExpr CoreLParams.mono)) (acc : LExpr CoreLParams.mono)
+    (es : List (LExprM CoreLParams)) (acc : LExprM CoreLParams)
     (h_acc : LExpr.HasTypeA [] acc .bool)
     (h_es : ∀ x ∈ es, LExpr.HasTypeA [] x .bool)
     (h_t : LExpr.HasTypeA [] (es.foldl (andE m mo) acc) .bool) :
@@ -590,7 +595,7 @@ theorem denote_allOfE_true_iff
     (hAnd : ∀ p q : Bool,
       opInterp "Bool.And" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool))) p q
         = (p && q))
-    (l : List (LExpr CoreLParams.mono)) (hne : l ≠ [])
+    (l : List (LExprM CoreLParams)) (hne : l ≠ [])
     (h_es : ∀ x ∈ l, LExpr.HasTypeA [] x .bool)
     (h_t : LExpr.HasTypeA [] (allOfE m mo l) .bool) :
     LExpr.denote tcInterp opInterp env vt .nil (allOfE m mo l) .bool h_t = true ↔
@@ -617,7 +622,7 @@ theorem denote_allOfE_true_iff
     elimination direction is needed: the transitivity law consumes a `subset`
     hypothesis.) -/
 theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
-    {m mo : CoreExprMetadata} {tr : LExpr CoreLParams.mono}
+    {m mo : CoreExprMetadata} {tr : LExprM CoreLParams}
     (hsub : F["Locs.subset"]? = some (subsetFn m mo tr))
     (himp : F["Bool.Implies"]? = some (Lambda.boolImpliesFunc (T := CoreLParams)).func)
     (htr : ∃ τ, LExpr.HasTypeA [fieldIdTy, refTy] tr τ)
@@ -629,18 +634,18 @@ theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
   intro ov kv hm
   have fvarVal := defaultFVar I
   have hImp := interp_boolImplies I himp m vt
-  have hsub_mem : "Locs.subset" ∈ F := Factory.getElem?_some_implies_mem hsub
+  have hsub_mem : "Locs.subset" ∈ F := FactoryG.getElem?_some_implies_mem hsub
   have hsub_elem : F["Locs.subset"]'hsub_mem = subsetFn m mo tr :=
-    Factory.getElem?_some_getElem hsub
+    FactoryG.getElem?_some_getElem hsub
   have h_ic := I.interpConsistent.1 "Locs.subset" hsub_mem (subsetBodyE m mo tr)
     (by rw [hsub_elem]; rfl)
   rw [hsub_elem] at h_ic
-  unfold LFunc.InterpConsistentBody at h_ic
+  unfold LFuncG.InterpConsistentBody at h_ic
   have t_body := subsetBodyE_ty m mo htr
   have h := h_ic vt fvarVal t_body (.cons vA (.cons vB .nil))
   have h' : I.opInterp "Locs.subset"
       (LMonoTy.substTyVars vt (.arrow locsTy (.arrow locsTy .bool))) vA vB
-      = LExpr.denote I.tcInterp I.opInterp
+      = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
           (fvarVal.withArgs
             [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
              (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
@@ -664,24 +669,24 @@ theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
     exact IdentInterp.withArgs_cons_self fvarVal ⟨"B", ()⟩ (LMonoTy.substTyVars vt locsTy)
       [] vB .nil
   -- Typing of the body pieces at the inner context.
-  have t_smA : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+  have t_smA : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool :=
-    .app (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl)
-  have t_smB : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+        (.read m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool :=
+    .app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.bvar rfl)
+  have t_smB : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool :=
-    .app (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl)
-  have t_ibody : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+        (.read m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool :=
+    .app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.bvar rfl)
+  have t_ibody : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (impliesE m mo (subMemE m "A") (subMemE m "B")) .bool := by
-    show LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy]
+    show LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy]
       (.app m (.app m (.op mo ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-          (.fvar m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)))
+          (.read m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)))
         (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-          (.fvar m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0))) .bool
+          (.read m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0))) .bool
     exact .app (.app .op t_smA) t_smB
-  have t_inner : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_inner : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.quant m .all "k" (some fieldIdTy) tr
         (impliesE m mo (subMemE m "A") (subMemE m "B"))) .bool := by
     obtain ⟨τ, hτ⟩ := htr
@@ -690,75 +695,77 @@ theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
   have h1 := denote_quant_all_elim .nil t_inner t_body htrue ov
   have h2 := denote_quant_all_elim (.cons ov .nil) t_ibody t_inner h1 kv
   -- The implication application denotes Boolean implication of the two reads.
-  have hbv1 : LExpr.denote I.tcInterp I.opInterp
+  have hbv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
-      vt (.cons kv (.cons ov .nil)) ((.bvar m 1 : LExpr CoreLParams.mono)) refTy (.bvar rfl)
+      vt (.cons kv (.cons ov .nil)) ((.bvar m 1 : LExprM CoreLParams)) refTy (.bvar rfl)
       = ov := by
     rw [denote_bvar]
     rfl
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
-      vt (.cons kv (.cons ov .nil)) ((.bvar m 0 : LExpr CoreLParams.mono)) fieldIdTy (.bvar rfl)
+      vt (.cons kv (.cons ov .nil)) ((.bvar m 0 : LExprM CoreLParams)) fieldIdTy (.bvar rfl)
       = kv := by
     rw [denote_bvar]
     rfl
-  have hfA : LExpr.denote I.tcInterp I.opInterp
+  have hfA : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
-      vt (.cons kv (.cons ov .nil)) (.fvar m ⟨"A", ()⟩ (some locsTy)) locsTy .fvar = vA := by
+      vt (.cons kv (.cons ov .nil)) (.read m ⟨"A", ()⟩ (some locsTy)) locsTy (.read (fun _ hc => by
+          simp at hc)) = vA := by
     rw [denote_fvar]
     show (fvarVal.withArgs
       [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
        (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
       (.cons vA (.cons vB .nil))) ⟨"A", ()⟩ (LMonoTy.substTyVars vt locsTy) = vA
     exact hrA
-  have hfB : LExpr.denote I.tcInterp I.opInterp
+  have hfB : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
-      vt (.cons kv (.cons ov .nil)) (.fvar m ⟨"B", ()⟩ (some locsTy)) locsTy .fvar = vB := by
+      vt (.cons kv (.cons ov .nil)) (.read m ⟨"B", ()⟩ (some locsTy)) locsTy (.read (fun _ hc => by
+          simp at hc)) = vB := by
     rw [denote_fvar]
     show (fvarVal.withArgs
       [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
        (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
       (.cons vA (.cons vB .nil))) ⟨"B", ()⟩ (LMonoTy.substTyVars vt locsTy) = vB
     exact hrB
-  have hmA : LExpr.denote I.tcInterp I.opInterp
+  have hmA : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
       vt (.cons kv (.cons ov .nil))
       (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool t_smA
+        (.read m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool t_smA
       = memI I vt vA ov kv := by
-    rw [denote_app _ (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl),
-        denote_app _ (.app .op .fvar) (.bvar rfl),
-        denote_app _ .op .fvar, denote_op, hfA, hbv1, hbv0]
+    rw [denote_app _ (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.bvar rfl),
+        denote_app _ (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)), denote_op, hfA, hbv1, hbv0]
     rfl
-  have hmB : LExpr.denote I.tcInterp I.opInterp
+  have hmB : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
         (.cons vA (.cons vB .nil)))
       vt (.cons kv (.cons ov .nil))
       (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-        (.fvar m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool t_smB
+        (.read m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)) .bool t_smB
       = memI I vt vB ov kv := by
-    rw [denote_app _ (.app (.app .op .fvar) (.bvar rfl)) (.bvar rfl),
-        denote_app _ (.app .op .fvar) (.bvar rfl),
-        denote_app _ .op .fvar, denote_op, hfB, hbv1, hbv0]
+    rw [denote_app _ (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.bvar rfl),
+        denote_app _ (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)), denote_op, hfB, hbv1, hbv0]
     rfl
-  have himp_val : LExpr.denote I.tcInterp I.opInterp
+  have himp_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
@@ -766,7 +773,7 @@ theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
       vt (.cons kv (.cons ov .nil))
       (impliesE m mo (subMemE m "A") (subMemE m "B")) .bool t_ibody
       = (!(memI I vt vA ov kv) || memI I vt vB ov kv) := by
-    show LExpr.denote I.tcInterp I.opInterp
+    show LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
       (fvarVal.withArgs
         [(⟨"A", ()⟩, LMonoTy.substTyVars vt locsTy),
          (⟨"B", ()⟩, LMonoTy.substTyVars vt locsTy)]
@@ -774,9 +781,9 @@ theorem interp_subset_elim {F : Factory CoreLParams} (I : Interp F)
       vt (.cons kv (.cons ov .nil))
       (.app m (.app m (.op mo ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-          (.fvar m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)))
+          (.read m ⟨"A", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0)))
         (.app m (.app m (.app m (.op m ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
-          (.fvar m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0))) .bool t_ibody = _
+          (.read m ⟨"B", ()⟩ (some locsTy))) (.bvar m 1)) (.bvar m 0))) .bool t_ibody = _
     rw [denote_app _ (.app .op t_smA) t_smB, denote_app _ .op t_smA, denote_op, hmA, hmB]
     exact hImp _ _
   rw [himp_val] at h2
@@ -800,71 +807,85 @@ theorem denote_omConjE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt : T
     (hra : env ⟨"after", ()⟩ (LMonoTy.substTyVars vt heapTy) = va)
     (hrm : env ⟨"mask", ()⟩ (LMonoTy.substTyVars vt locsTy) = vm)
     (ht : LExpr.HasTypeA [] (omConjE m mo d) .bool) :
-    LExpr.denote I.tcInterp I.opInterp env vt .nil (omConjE m mo d) .bool ht = true ↔
+    LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil (omConjE m
+        mo d) .bool ht = true ↔
       ∀ o, memI I vt vm o (keyI I vt d) = true ∨ cellI I vt d vb o = cellI I vt d va o := by
-  have t_cb : LExpr.HasTypeA (T := CoreLParams) [refTy] (omCellE m d "before") d.slotTy :=
-    .app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))
-  have t_ca : LExpr.HasTypeA (T := CoreLParams) [refTy] (omCellE m d "after") d.slotTy :=
-    .app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))
-  have t_mem : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_cb : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy] (omCellE m d
+      "before") d.slotTy :=
+    .app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl))
+  have t_ca : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy] (omCellE m d
+      "after") d.slotTy :=
+    .app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl))
+  have t_mem : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (omMemE m 0 (.op m ⟨d.keyName, ()⟩ (some fieldIdTy))) .bool :=
-    .app (.app (.app .op .fvar) (.bvar rfl)) .op
-  have t_eq : LExpr.HasTypeA (T := CoreLParams) [refTy]
+    .app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) .op
+  have t_eq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.eq m (omCellE m d "before") (omCellE m d "after")) .bool := .eq t_cb t_ca
-  have t_orb : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_orb : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (orE m mo (omMemE m 0 (.op m ⟨d.keyName, ()⟩ (some fieldIdTy)))
         (.eq m (omCellE m d "before") (omCellE m d "after"))) .bool :=
     .app (.app .op t_mem) t_eq
   rw [denote_quant_all_true_iff .nil t_orb ht]
   refine forall_congr' fun ov => ?_
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
-      ((.bvar m 0 : LExpr CoreLParams.mono)) refTy (.bvar rfl) = ov := by
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      ov .nil)
+      ((.bvar m 0 : LExprM CoreLParams)) refTy (.bvar rfl) = ov := by
     rw [denote_bvar]
     rfl
-  have hfb : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
-      (.fvar m ⟨"before", ()⟩ (some heapTy)) heapTy .fvar = vb := by
+  have hfb : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      ov .nil)
+      (.read m ⟨"before", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = vb := by
     rw [denote_fvar]
     show env ⟨"before", ()⟩ (LMonoTy.substTyVars vt heapTy) = vb
     exact hrb
-  have hfa : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
-      (.fvar m ⟨"after", ()⟩ (some heapTy)) heapTy .fvar = va := by
+  have hfa : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      ov .nil)
+      (.read m ⟨"after", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = va := by
     rw [denote_fvar]
     show env ⟨"after", ()⟩ (LMonoTy.substTyVars vt heapTy) = va
     exact hra
-  have hfm : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
-      (.fvar m ⟨"mask", ()⟩ (some locsTy)) locsTy .fvar = vm := by
+  have hfm : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      ov .nil)
+      (.read m ⟨"mask", ()⟩ (some locsTy)) locsTy (.read (fun _ hc => by simp at hc)) = vm := by
     rw [denote_fvar]
     show env ⟨"mask", ()⟩ (LMonoTy.substTyVars vt locsTy) = vm
     exact hrm
-  have hcellb : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
+  have hcellb : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt
+      (.cons ov .nil)
       (omCellE m d "before") d.slotTy t_cb = cellI I vt d vb ov := by
-    rw [denote_app _ .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)),
-        denote_app _ (.app .op (.app .op .fvar)) (.bvar rfl),
-        denote_app _ .op (.app .op .fvar),
-        denote_app _ .op .fvar,
+    rw [denote_app _ .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+        rfl)),
+        denote_app _ (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl),
+        denote_app _ .op (.app .op (.read (fun _ hc => by simp at hc))),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_op, denote_op, denote_op, hfb, hbv0]
     rfl
-  have hcella : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
+  have hcella : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt
+      (.cons ov .nil)
       (omCellE m d "after") d.slotTy t_ca = cellI I vt d va ov := by
-    rw [denote_app _ .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)),
-        denote_app _ (.app .op (.app .op .fvar)) (.bvar rfl),
-        denote_app _ .op (.app .op .fvar),
-        denote_app _ .op .fvar,
+    rw [denote_app _ .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+        rfl)),
+        denote_app _ (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl),
+        denote_app _ .op (.app .op (.read (fun _ hc => by simp at hc))),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_op, denote_op, denote_op, hfa, hbv0]
     rfl
-  have hmemv : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
+  have hmemv : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      ov .nil)
       (omMemE m 0 (.op m ⟨d.keyName, ()⟩ (some fieldIdTy))) .bool t_mem
       = memI I vt vm ov (keyI I vt d) := by
-    rw [denote_app _ (.app (.app .op .fvar) (.bvar rfl)) .op,
-        denote_app _ (.app .op .fvar) (.bvar rfl),
-        denote_app _ .op .fvar,
+    rw [denote_app _ (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) .op,
+        denote_app _ (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_op, denote_op, hfm, hbv0]
     rfl
-  have hor_val : LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
+  have hor_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt
+      (.cons ov .nil)
       (orE m mo (omMemE m 0 (.op m ⟨d.keyName, ()⟩ (some fieldIdTy)))
         (.eq m (omCellE m d "before") (omCellE m d "after"))) .bool t_orb
       = (memI I vt vm ov (keyI I vt d)
-         || LExpr.denote I.tcInterp I.opInterp env vt (.cons ov .nil)
+         || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons ov
+             .nil)
               (.eq m (omCellE m d "before") (omCellE m d "after")) .bool t_eq) := by
     rw [denote_app _ (.app .op t_mem) t_eq, denote_app _ .op t_mem, denote_op, hmemv]
     exact hOr _ _
@@ -876,7 +897,7 @@ theorem denote_omConjE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt : T
     at every reference and residual key. -/
 theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt : TyVarVal}
     {env : FreeVarVal CoreLParams I.tcInterp} {m mo : CoreExprMetadata}
-    {otherIdTy restTy : LMonoTy} {tr : LExpr CoreLParams.mono}
+    {otherIdTy restTy : LMonoTy} {tr : LExprM CoreLParams}
     (htr : ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ)
     (hOr : ∀ p q : Bool,
       I.opInterp "Bool.Or" (LMonoTy.substTyVars vt (.arrow .bool (.arrow .bool .bool))) p q
@@ -887,25 +908,28 @@ theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt
     (hra : env ⟨"after", ()⟩ (LMonoTy.substTyVars vt heapTy) = va)
     (hrm : env ⟨"mask", ()⟩ (LMonoTy.substTyVars vt locsTy) = vm)
     (ht : LExpr.HasTypeA [] (omResidualE m mo otherIdTy restTy tr) .bool) :
-    LExpr.denote I.tcInterp I.opInterp env vt .nil (omResidualE m mo otherIdTy restTy tr)
+    LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil (omResidualE
+        m mo otherIdTy restTy tr)
         .bool ht = true ↔
       ∀ o k, memI I vt vm o (otherKeyI I vt otherIdTy k) = true
         ∨ otherI I vt otherIdTy restTy vb o k = otherI I vt otherIdTy restTy va o k := by
-  have t_ob : LExpr.HasTypeA (T := CoreLParams) [otherIdTy, refTy]
+  have t_ob : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [otherIdTy, refTy]
       (omOtherE m otherIdTy restTy "before") restTy :=
-    .app (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)))) (.bvar rfl)
-  have t_oa : LExpr.HasTypeA (T := CoreLParams) [otherIdTy, refTy]
+    .app (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+        rfl)))) (.bvar rfl)
+  have t_oa : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [otherIdTy, refTy]
       (omOtherE m otherIdTy restTy "after") restTy :=
-    .app (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)))) (.bvar rfl)
-  have t_mem : LExpr.HasTypeA (T := CoreLParams) [otherIdTy, refTy]
+    .app (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+        rfl)))) (.bvar rfl)
+  have t_mem : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [otherIdTy, refTy]
       (omMemE m 1
         (.app m (.op m ⟨"$__heap.otherFieldId", ()⟩ (some (.arrow otherIdTy fieldIdTy)))
           (.bvar m 0))) .bool :=
-    .app (.app (.app .op .fvar) (.bvar rfl)) (.app .op (.bvar rfl))
-  have t_eq : LExpr.HasTypeA (T := CoreLParams) [otherIdTy, refTy]
+    .app (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.app .op (.bvar rfl))
+  have t_eq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [otherIdTy, refTy]
       (.eq m (omOtherE m otherIdTy restTy "before") (omOtherE m otherIdTy restTy "after")) .bool :=
     .eq t_ob t_oa
-  have t_orb : LExpr.HasTypeA (T := CoreLParams) [otherIdTy, refTy]
+  have t_orb : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [otherIdTy, refTy]
       (orE m mo
         (omMemE m 1
           (.app m (.op m ⟨"$__heap.otherFieldId", ()⟩ (some (.arrow otherIdTy fieldIdTy)))
@@ -913,7 +937,7 @@ theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt
         (.eq m (omOtherE m otherIdTy restTy "before")
           (omOtherE m otherIdTy restTy "after"))) .bool :=
     .app (.app .op t_mem) t_eq
-  have t_inner : LExpr.HasTypeA (T := CoreLParams) [refTy]
+  have t_inner : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy]
       (.quant m .all "k" (some otherIdTy) tr
         (orE m mo
           (omMemE m 1
@@ -927,65 +951,83 @@ theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt
   refine forall_congr' fun ov => ?_
   rw [denote_quant_all_true_iff (.cons ov .nil) t_orb t_inner]
   refine forall_congr' fun kv => ?_
-  have hbv1 : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
-      ((.bvar m 1 : LExpr CoreLParams.mono)) refTy (.bvar rfl) = ov := by
+  have hbv1 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
+      ((.bvar m 1 : LExprM CoreLParams)) refTy (.bvar rfl) = ov := by
     rw [denote_bvar]
     rfl
-  have hbv0 : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
-      ((.bvar m 0 : LExpr CoreLParams.mono)) otherIdTy (.bvar rfl) = kv := by
+  have hbv0 : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
+      ((.bvar m 0 : LExprM CoreLParams)) otherIdTy (.bvar rfl) = kv := by
     rw [denote_bvar]
     rfl
-  have hfb : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
-      (.fvar m ⟨"before", ()⟩ (some heapTy)) heapTy .fvar = vb := by
+  have hfb : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
+      (.read m ⟨"before", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = vb := by
     rw [denote_fvar]
     show env ⟨"before", ()⟩ (LMonoTy.substTyVars vt heapTy) = vb
     exact hrb
-  have hfa : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
-      (.fvar m ⟨"after", ()⟩ (some heapTy)) heapTy .fvar = va := by
+  have hfa : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
+      (.read m ⟨"after", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = va := by
     rw [denote_fvar]
     show env ⟨"after", ()⟩ (LMonoTy.substTyVars vt heapTy) = va
     exact hra
-  have hfm : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
-      (.fvar m ⟨"mask", ()⟩ (some locsTy)) locsTy .fvar = vm := by
+  have hfm : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
+      (.read m ⟨"mask", ()⟩ (some locsTy)) locsTy (.read (fun _ hc => by simp at hc)) = vm := by
     rw [denote_fvar]
     show env ⟨"mask", ()⟩ (LMonoTy.substTyVars vt locsTy) = vm
     exact hrm
-  have hob : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
+  have hob : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
       (omOtherE m otherIdTy restTy "before") restTy t_ob
       = otherI I vt otherIdTy restTy vb ov kv := by
-    rw [denote_app _ (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))))
+    rw [denote_app _
+        (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+          (.bvar rfl))))
           (.bvar rfl),
-        denote_app _ .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))),
-        denote_app _ .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)),
-        denote_app _ (.app .op (.app .op .fvar)) (.bvar rfl),
-        denote_app _ .op (.app .op .fvar),
-        denote_app _ .op .fvar,
+        denote_app _ .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+            (.bvar rfl))),
+        denote_app _ .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+            rfl)),
+        denote_app _ (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl),
+        denote_app _ .op (.app .op (.read (fun _ hc => by simp at hc))),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_op, denote_op, denote_op, denote_op, hfb, hbv1, hbv0]
     rfl
-  have hoa : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
+  have hoa : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
       (omOtherE m otherIdTy restTy "after") restTy t_oa
       = otherI I vt otherIdTy restTy va ov kv := by
-    rw [denote_app _ (.app .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))))
+    rw [denote_app _
+        (.app .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+          (.bvar rfl))))
           (.bvar rfl),
-        denote_app _ .op (.app .op (.app (.app .op (.app .op .fvar)) (.bvar rfl))),
-        denote_app _ .op (.app (.app .op (.app .op .fvar)) (.bvar rfl)),
-        denote_app _ (.app .op (.app .op .fvar)) (.bvar rfl),
-        denote_app _ .op (.app .op .fvar),
-        denote_app _ .op .fvar,
+        denote_app _ .op (.app .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc))))
+            (.bvar rfl))),
+        denote_app _ .op (.app (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar
+            rfl)),
+        denote_app _ (.app .op (.app .op (.read (fun _ hc => by simp at hc)))) (.bvar rfl),
+        denote_app _ .op (.app .op (.read (fun _ hc => by simp at hc))),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_op, denote_op, denote_op, denote_op, hfa, hbv1, hbv0]
     rfl
-  have hmemv : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
+  have hmemv : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons
+      kv (.cons ov .nil))
       (omMemE m 1
         (.app m (.op m ⟨"$__heap.otherFieldId", ()⟩ (some (.arrow otherIdTy fieldIdTy)))
           (.bvar m 0))) .bool t_mem
       = memI I vt vm ov (otherKeyI I vt otherIdTy kv) := by
-    rw [denote_app _ (.app (.app .op .fvar) (.bvar rfl)) (.app .op (.bvar rfl)),
-        denote_app _ (.app .op .fvar) (.bvar rfl),
-        denote_app _ .op .fvar,
+    rw [denote_app _ (.app (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl)) (.app .op
+        (.bvar rfl)),
+        denote_app _ (.app .op (.read (fun _ hc => by simp at hc))) (.bvar rfl),
+        denote_app _ .op (.read (fun _ hc => by simp at hc)),
         denote_app _ .op (.bvar rfl),
         denote_op, denote_op, hfm, hbv1, hbv0]
     rfl
-  have hor_val : LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
+  have hor_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt
+      (.cons kv (.cons ov .nil))
       (orE m mo
         (omMemE m 1
           (.app m (.op m ⟨"$__heap.otherFieldId", ()⟩ (some (.arrow otherIdTy fieldIdTy)))
@@ -993,7 +1035,8 @@ theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt
         (.eq m (omOtherE m otherIdTy restTy "before")
           (omOtherE m otherIdTy restTy "after"))) .bool t_orb
       = (memI I vt vm ov (otherKeyI I vt otherIdTy kv)
-         || LExpr.denote I.tcInterp I.opInterp env vt (.cons kv (.cons ov .nil))
+         || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt (.cons kv
+             (.cons ov .nil))
               (.eq m (omOtherE m otherIdTy restTy "before")
                 (omOtherE m otherIdTy restTy "after")) .bool t_eq) := by
     rw [denote_app _ (.app .op t_mem) t_eq, denote_app _ .op t_mem, denote_op, hmemv]
@@ -1008,7 +1051,7 @@ theorem denote_omResidualE_true_iff {F : Factory CoreLParams} {I : Interp F} {vt
     framing condition does. -/
 theorem interp_om_iff {F : Factory CoreLParams} (I : Interp F)
     {m mo : CoreExprMetadata} {otherIdTy restTy : LMonoTy}
-    {tr : LExpr CoreLParams.mono} {descs : List OMDesc}
+    {tr : LExprM CoreLParams} {descs : List OMDesc}
     (hom : F["Heap.onlyModifies"]? = some (omFn m mo otherIdTy restTy tr descs))
     (htrs : ∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ)
     (htrRes : ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ)
@@ -1024,19 +1067,19 @@ theorem interp_om_iff {F : Factory CoreLParams} (I : Interp F)
   have fvarVal := defaultFVar I
   have hOr := interp_boolOr I hor m vt
   have hAnd := interp_boolAnd I hand m vt
-  have hom_mem : "Heap.onlyModifies" ∈ F := Factory.getElem?_some_implies_mem hom
+  have hom_mem : "Heap.onlyModifies" ∈ F := FactoryG.getElem?_some_implies_mem hom
   have hom_elem : F["Heap.onlyModifies"]'hom_mem = omFn m mo otherIdTy restTy tr descs :=
-    Factory.getElem?_some_getElem hom
+    FactoryG.getElem?_some_getElem hom
   have h_ic := I.interpConsistent.1 "Heap.onlyModifies" hom_mem
     (omBodyE m mo otherIdTy restTy tr descs)
     (by rw [hom_elem]; rfl)
   rw [hom_elem] at h_ic
-  unfold LFunc.InterpConsistentBody at h_ic
+  unfold LFuncG.InterpConsistentBody at h_ic
   have t_body := omBodyE_ty m mo (restTy := restTy) descs htrs htrRes
   have h := h_ic vt fvarVal t_body (.cons vb (.cons va (.cons vm .nil)))
   have h' : I.opInterp "Heap.onlyModifies"
       (LMonoTy.substTyVars vt (.arrow heapTy (.arrow heapTy (.arrow locsTy .bool)))) vb va vm
-      = LExpr.denote I.tcInterp I.opInterp
+      = LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp
           (fvarVal.withArgs
             [(⟨"before", ()⟩, LMonoTy.substTyVars vt heapTy),
              (⟨"after", ()⟩, LMonoTy.substTyVars vt heapTy),
@@ -1072,18 +1115,19 @@ theorem interp_om_iff {F : Factory CoreLParams} (I : Interp F)
     exact IdentInterp.withArgs_cons_self fvarVal ⟨"mask", ()⟩ (LMonoTy.substTyVars vt locsTy)
       [] vm .nil
   -- Decompose the body's `Bool.Or`.
-  have t_eqRows : LExpr.HasTypeA (T := CoreLParams) []
+  have t_eqRows : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (.eq m (omRowsE m "before") (omRowsE m "after")) .bool :=
-    .eq (.app .op .fvar) (.app .op .fvar)
-  have t_allOf : LExpr.HasTypeA (T := CoreLParams) []
+    .eq (.app .op (.read (fun _ hc => by simp at hc)))
+      (.app .op (.read (fun _ hc => by simp at hc)))
+  have t_allOf : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) []
       (allOfE m mo (descs.map (omConjE m mo) ++ [omResidualE m mo otherIdTy restTy tr]))
         .bool :=
     allOfE_ty m mo _ (omConjList_ty m mo (restTy := restTy) descs htrs htrRes)
-  have hd : LExpr.denote I.tcInterp I.opInterp env vt .nil
+  have hd : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
       (omBodyE m mo otherIdTy restTy tr descs) .bool t_body
-      = (LExpr.denote I.tcInterp I.opInterp env vt .nil
+      = (LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
            (.eq m (omRowsE m "before") (omRowsE m "after")) .bool t_eqRows
-         || LExpr.denote I.tcInterp I.opInterp env vt .nil
+         || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
               (allOfE m mo (descs.map (omConjE m mo) ++ [omResidualE m mo otherIdTy restTy tr]))
                 .bool
               t_allOf) := by
@@ -1092,25 +1136,28 @@ theorem interp_om_iff {F : Factory CoreLParams} (I : Interp F)
   rw [hd]
   refine (iff_of_eq (Bool.or_eq_true _ _)).trans (or_congr ?_ ?_)
   · -- The rows disjunct.
-    have hfb : LExpr.denote I.tcInterp I.opInterp env vt .nil
-        (.fvar m ⟨"before", ()⟩ (some heapTy)) heapTy .fvar = vb := by
+    have hfb : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
+        (.read m ⟨"before", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = vb := by
       rw [denote_fvar]
       show env ⟨"before", ()⟩ (LMonoTy.substTyVars vt heapTy) = vb
       exact hrb
-    have hfa : LExpr.denote I.tcInterp I.opInterp env vt .nil
-        (.fvar m ⟨"after", ()⟩ (some heapTy)) heapTy .fvar = va := by
+    have hfa : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
+        (.read m ⟨"after", ()⟩ (some heapTy)) heapTy (.read (fun _ hc => by simp at hc)) = va := by
       rw [denote_fvar]
       show env ⟨"after", ()⟩ (LMonoTy.substTyVars vt heapTy) = va
       exact hra
-    have hrowsB : LExpr.denote I.tcInterp I.opInterp env vt .nil
-        (omRowsE m "before") mapRefRowTy (.app .op .fvar) = rowsI I vt vb := by
-      rw [denote_app _ .op .fvar, denote_op, hfb]
+    have hrowsB : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
+        (omRowsE m "before") mapRefRowTy (.app .op (.read (fun _ hc => by simp at hc))) = rowsI I
+            vt vb := by
+      rw [denote_app _ .op (.read (fun _ hc => by simp at hc)), denote_op, hfb]
       rfl
-    have hrowsA : LExpr.denote I.tcInterp I.opInterp env vt .nil
-        (omRowsE m "after") mapRefRowTy (.app .op .fvar) = rowsI I vt va := by
-      rw [denote_app _ .op .fvar, denote_op, hfa]
+    have hrowsA : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp env vt .nil
+        (omRowsE m "after") mapRefRowTy (.app .op (.read (fun _ hc => by simp at hc))) = rowsI I vt
+            va := by
+      rw [denote_app _ .op (.read (fun _ hc => by simp at hc)), denote_op, hfa]
       rfl
-    exact (denote_eq_true_iff .nil (.app .op .fvar) (.app .op .fvar) t_eqRows).trans
+    exact (denote_eq_true_iff .nil (.app .op (.read (fun _ hc => by simp at hc))) (.app .op (.read
+        (fun _ hc => by simp at hc))) t_eqRows).trans
       (by rw [hrowsB, hrowsA])
   · -- The conjunct-fold disjunct.
     refine (denote_allOfE_true_iff hAnd _ (by simp)

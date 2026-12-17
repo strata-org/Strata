@@ -45,6 +45,10 @@ def Expr.substAll (e : Expr) (m : List (String × Expr)) : Expr :=
 
 abbrev MiniPureExpr : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := Expr,
     Ty := Unit,

@@ -92,9 +92,19 @@ end OkPost
 private theorem evalBounded_closed {fuel : Nat} {F : Lambda.Factory CoreLParams}
     {σ : RStore Expression} {e v : Expression.Expr}
     (h : evalBounded fuel F σ e = some v) : Lambda.LExpr.LExpr.getVars v = [] := by
-  revert h
-  unfold evalBounded
-  split <;> grind [Lambda.isValue_getVars_nil, Lambda.eval_value_isValue]
+  unfold evalBounded at h
+  split at h
+  · split at h
+    · rename_i v' hev
+      split at h
+      · have hv := Option.some.inj h
+        subst hv
+        have hiv := Lambda.eval_value_isValue fuel F σ e (b := true) (by rw [hev])
+        rw [hev] at hiv
+        exact Lambda.isValue_getVars_nil F _ hiv
+      · simp at h
+    · simp at h
+  · simp at h
 
 /-- Every value `evalBoundedList` returns is closed. -/
 private theorem evalBoundedList_closed {fuel : Nat} {F : Lambda.Factory CoreLParams}

@@ -49,7 +49,8 @@ def hierarchy : UnorderedProgram :=
 /-- Every operator introduced in a generated class constraint or reference axiom is typed. -/
 def generatedReferenceOpsTyped (p : UnorderedProgram) : Bool :=
   (p.constrained.all fun c => allOpsTyped c.constraint && c.witness.all allOpsTyped) &&
-  (p.functions.all fun fn => fn.body.all allOpsTyped && fn.axioms.all allOpsTyped)
+  (p.functions.all fun fn =>
+    (fn.body.map LocExpr.ofCore).all allOpsTyped && (fn.axioms.map LocExpr.ofCore).all allOpsTyped)
 
 #guard match tagOf "A" with
   | .op _ n (some ty) => n.name == tagName "A" && ty == tcon tagTy

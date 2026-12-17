@@ -131,7 +131,7 @@ def freshenTypeArgsSubst (prefixStr : String) (taken : Std.HashSet String)
 /-- The type of a call argument: the declared type of an unannotated variable, otherwise the
     type its annotations give it; `none` when neither is known. -/
 def callArgType? (vt : TypeSpec.TypeScopes) : Expression.Expr → Option Lambda.LMonoTy
-  | .fvar _ x none => vt.monoType? x
+  | .read _ x none => vt.monoType? x
   | e => e.typeCheck []
 
 /-- The type instance of a call to `proc` whose stored type arguments are `tyArgs`: the instance
@@ -226,7 +226,7 @@ structure CoreTransformState where
 def CoreTransformState.emp : CoreTransformState :=
   { genState := .emp, currentProgram := .none,
     currentProcedureName := .none, cachedAnalyses := .emp,
-    factory := Lambda.Factory.default }
+    factory := Lambda.FactoryG.default }
 
 /-- A transform state exists: the empty one. -/
 instance : Nonempty CoreTransformState := ⟨.emp⟩

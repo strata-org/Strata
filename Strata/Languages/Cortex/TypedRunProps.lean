@@ -14,12 +14,14 @@ import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsStep
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsCall
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsEntry
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsAbstract
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsFrameOK
 import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsMain
 import Strata.Languages.Cortex.LangDefProps
+import Strata.Util.ListUtilsProps
 
 /-! # Every variable of a Cortex run holds a value of its declared type
 
@@ -213,7 +215,7 @@ private theorem body_of_concrete {p : Procedure} (h : p.isAbstract = false) :
 
 /-- A base command that is not an `init` agrees with every typing. -/
 private theorem noInit_typed {Γ : UnorderedProgram} {ann : Core.Expression.Ident → Option LMonoTy}
-    {c : Cmd Core.Expression} (h : ∀ x t e md, c ≠ .init x t e md) : CmdTyped Γ ann (.cmd c) :=
+    {c : Cmd CortexExpression} (h : ∀ x t e md, c ≠ .init x t e md) : CmdTyped Γ ann (.cmd c) :=
   ⟨fun x t e md he => absurd (IRCmd.cmd.inj he) (h x t e md), trivial, nofun⟩
 
 /-- No check of a constraint is an `init`. -/
@@ -236,7 +238,7 @@ private theorem checkVar_noInit {Γ : UnorderedProgram} {vars : List (String × 
   · cases hc
 
 /-- A guarded check is an `init` only when the check is. -/
-private theorem guard_noInit {v : String} {c : Cmd Core.Expression}
+private theorem guard_noInit {v : String} {c : Cmd CortexExpression}
     (h : ∀ x t e md, c ≠ .init x t e md) : ∀ x t e md, guardCheck v c ≠ .init x t e md := by
   cases c <;> first | exact h | nofun
 
@@ -291,23 +293,38 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
     {ann : Core.Expression.Ident → Option LMonoTy} {vars : List (String × String)} {c : IRCmd}
     (hc : CmdTyped Γ ann c) : ∀ c' ∈ checkedCmd Γ' vars c, CmdTyped Γ ann c' := by
   intro c' hc'
-  have hl : ∀ {l : List (Cmd Core.Expression)}, (∀ b ∈ l, ∀ x t e md, b ≠ .init x t e md) →
+  have hl : ∀ {l : List (Cmd CortexExpression)}, (∀ b ∈ l, ∀ x t e md, b ≠ .init x t e md) →
       c' ∈ l.map .cmd → CmdTyped Γ ann c' := fun hl h => by
     obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
     exact noInit_typed (hl b hb)
   cases c with
   | cmd b =>
-    cases b with
-    | init x t e md =>
-      cases e <;> simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.mem_cons] at hc' <;>
-        exact hc'.elim (· ▸ hc) (hl checkVar_noInit)
-    | set x e md =>
-      cases e <;> simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.mem_cons] at hc' <;>
-        exact hc'.elim (· ▸ hc) (hl checkVar_noInit)
-    | _ =>
-      simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.map_nil,
-        List.mem_singleton] at hc'
-      exact hc' ▸ hc
+    generalize hcb : IRCmd.cmd b = cb at hc hc'
+    unfold checkedCmd at hc'
+    split at hc' <;> try (cases hcb; done)
+    · split at hc'
+      · rcases List.mem_cons.1 hc' with rfl | h
+        · exact hc
+        · refine hl (fun b hb => ?_) h
+          rcases List.mem_append.1 hb with hb | hb
+          · exact checkOf_noInit b hb
+          · split at hb
+            · cases hb
+            · exact checkVar_noInit b hb
+      · exact (List.mem_singleton.1 hc') ▸ hc
+    · split at hc'
+      · rcases List.mem_append.1 hc' with h | h
+        · exact hl checkOf_noInit h
+        · exact (List.mem_singleton.1 h) ▸ hc
+      · exact (List.mem_singleton.1 hc') ▸ hc
+    · obtain ⟨b', hb', rfl⟩ := List.mem_map.1 hc'
+      unfold checkedBaseCmd at hb'
+      split at hb' <;> first
+        | exact (List.mem_singleton.1 hb') ▸ hc
+        | (rcases List.mem_cons.1 hb' with rfl | h
+           · exact hc
+           · exact noInit_typed (checkVar_noInit _ h))
+    · exact ((by assumption : ∀ c, cb = IRCmd.cmd c → False) b hcb.symm).elim
   | instanceOf x o t md =>
     simp only [checkedCmd] at hc'
     split at hc'
@@ -336,25 +353,6 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
       · split at hb
         · cases hb
         · exact checkVar_noInit b hb
-  | readField x o r md =>
-    simp only [checkedCmd] at hc'
-    split at hc'
-    · rcases List.mem_cons.1 hc' with rfl | h
-      · exact hc
-      · refine hl (fun b hb => ?_) h
-        rcases List.mem_append.1 hb with hb | hb
-        · exact checkOf_noInit b hb
-        · split at hb
-          · cases hb
-          · exact checkVar_noInit b hb
-    · exact (List.mem_singleton.1 hc') ▸ hc
-  | writeField o r e md =>
-    simp only [checkedCmd] at hc'
-    split at hc'
-    · rcases List.mem_append.1 hc' with h | h
-      · exact hl checkOf_noInit h
-      · exact (List.mem_singleton.1 h) ▸ hc
-    · exact (List.mem_singleton.1 hc') ▸ hc
   | new x k inits md =>
     simp only [checkedCmd] at hc'
     rcases List.mem_append.1 hc' with h | h
@@ -454,7 +452,7 @@ private theorem callFrame_typed' {Γ : UnorderedProgram} (hty : ProgTyped Γ = t
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨htyi, htyo⟩ := hca p hfp
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+    exact ctx_eraseExpr Γ
   obtain ⟨-, -, -, ins, outs, hev, hro, hval⟩ := callFrame_facts hcf
   intro y v m hv hm
   rcases hval y v hv with ⟨hg, hσ⟩ | ⟨xt, hxt, rfl⟩ | ⟨xt, hxt, rfl⟩
@@ -490,6 +488,41 @@ private theorem atBlock_run_noExn {Γ : UnorderedProgram}
   | refl => rcases hr with h | ⟨_, h⟩ <;> cases h
   | step _ _ _ _ _ hs _ => cases hs with | base hs => cases hs; rfl
 
+/-- A base command whose erasure binds in `σ'` a variable `σ` does not bind is an `init` of it,
+to a value of the `init`'s type. -/
+private theorem evalCmdE_new {Γ : UnorderedProgram} {b : Cmd CortexExpression} {f : Fac}
+    {σ σ' : Store} {evs : Trace Core.Expression}
+    (h : EvalCmdE Core.Expression f σ (eraseCmd Γ b) σ' evs) {y : Core.Expression.Ident}
+    {u : SemValue} (hn : σ y = none) (hy : σ' y = some u) :
+    ∃ t e md, b = .init y t e md ∧ HasVal.valueOfTy (P := Core.Expression) f u (eraseTy Γ t) := by
+  cases b with
+  | init x t e md =>
+    simp only [eraseCmd] at h
+    obtain ⟨v, hi, hty⟩ := evalCmdE_init h
+    obtain ⟨hs, hrest⟩ := written_only (.inl hi)
+    by_cases hyx : y = x
+    · subst hyx
+      exact ⟨t, e, md, rfl, Option.some.inj (hs.symm.trans hy) ▸ hty⟩
+    · rw [hrest y hyx, hn] at hy
+      cases hy
+  | set l e md =>
+    cases l with
+    | var x =>
+      simp only [eraseCmd] at h
+      obtain ⟨v, hu, -⟩ := evalCmdE_set h
+      obtain ⟨-, hrest⟩ := written_only (.inr hu)
+      by_cases hyx : y = x
+      · subst hyx
+        cases hu with | update hold _ _ => rw [hn] at hold; cases hold
+      · rw [hrest y hyx, hn] at hy
+        cases hy
+    | _ =>
+      simp only [eraseCmd] at h
+      cases h <;> exact absurd hy (by rw [hn]; exact nofun)
+  | _ =>
+    simp only [eraseCmd] at h
+    cases h <;> exact absurd hy (by rw [hn]; exact nofun)
+
 /-- The relation keeps the invariant: a command that agrees with a typing `ann` giving each
 global its erased type, run from a state of the factory `f` typed by `ann`, ends in such a state,
 and an exception it throws from a state that records none is a `$Composite`; and every
@@ -504,7 +537,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
         (EvalIRCmd (Program.unordered Γ).ctx)) c evs c' →
       ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann := by
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+    exact ctx_eraseExpr Γ
   have hkeep : ∀ {s : CState}, s.exn = none → ∀ v, s.exn = some v → IsOfTy f v compositeTy :=
     fun hn _ hv => nomatch hn.symm.trans hv
   refine ⟨@EvalIRCmd.rec _
@@ -542,20 +575,25 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     _ _ _
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
     ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33⟩
-  · rintro s c s' evs hev hw hr ann ⟨hi, -⟩ - rfl ht
-    obtain ⟨hk, hnew⟩ := local_writes (.baseState hev hw hr) (.inl ⟨_, rfl⟩)
-    obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
-    refine ⟨rfl, ht.keeps hk fun y v m hn hv hm => ?_, hkeep⟩
-    obtain ⟨t, e, md, he, hvt⟩ := hnew y v hn hv
-    exact valueOfTy_mono hvt (by rw [ctx_eraseTy, ← hi y t e md he, hm])
+  · rintro s c s' evs hev - - - - ann ⟨hi, -⟩ - rfl ht
+    obtain ⟨σ', hb, rfl⟩ := evalCState_iff.1 hev
+    refine ⟨rfl, ht.keeps (fun y u t hy hut => evalCmdE_keepsTy hb hy hut)
+      fun y v m hn hv hm => ?_, hkeep⟩
+    obtain ⟨t, e, md, rfl, hvt⟩ := evalCmdE_new hb hn hv
+    exact valueOfTy_mono hvt (by rw [ctx_eraseTy, ← hi y t e md rfl, hm])
   · rintro s c σ evs - - ann - - hf ht
     exact ⟨hf, ht, hkeep⟩
+  · rintro s c σ' evs - hnone hb - - - ann ⟨hi, -⟩ - rfl ht
+    refine ⟨rfl, ht.keeps (keepsTy_unview fun y u t hy hut => evalCmdE_keepsTy hb hy hut)
+      fun y v m hn hv hm => ?_, hkeep⟩
+    have hyh : y ≠ heapIdent := fun he => by simp [CState.unview, he, hnone] at hv
+    obtain ⟨t, e, md, rfl, hvt⟩ := evalCmdE_new (y := y) hb (by simpa [CState.view, hyh] using hn)
+      (by simpa [CState.unview, hyh] using hv)
+    exact valueOfTy_mono hvt (by rw [ctx_eraseTy, ← hi y t e md rfl, hm])
+  · rintro s loc rhs md s' - hl ann - - rfl ht
+    rcases EvalCLoc.state_eq hl with rfl | ⟨_, rfl⟩ <;> exact ⟨rfl, ht, hkeep⟩
   · rintro s x ty inits md cd v h₁ h' σ' - - - hst hu - ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s x obj fld md v d w σ' - - - - hst hu ann - - rfl ht
-    exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
-  · rintro s obj fld rhs md v w d h' - - - - - - - - ann - - hf ht
-    exact ⟨hf, ht, hkeep⟩
   · rintro s x obj ty md v mty b σ' - - - hst hu ann - - rfl ht
     exact ⟨rfl, typed_update ht hu fun _ hm => typed_stored ht hst hm, hkeep⟩
   · rintro s x ety len md t n v h' σ' - - - - - - hst hu ann - - rfl ht
@@ -666,20 +704,6 @@ private theorem initStates_nodup {σ σ' : Store} {xs : List Core.Expression.Ide
     rw [hs] at hq1
     cases hq1
 
-/-- Two pairs of a list whose first components are distinct, with the same first component, are
-equal. -/
-private theorem eq_of_nodup_fst {α β : Type _} {l : List (α × β)} (hl : (l.map Prod.fst).Nodup)
-    {a b : α × β} (ha : a ∈ l) (hb : b ∈ l) (he : a.1 = b.1) : a = b := by
-  induction l with
-  | nil => cases ha
-  | cons c l ih =>
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hl
-    rcases List.mem_cons.mp ha with ha1 | ha1 <;> rcases List.mem_cons.mp hb with hb1 | hb1
-    · rw [ha1, hb1]
-    · subst ha1; exact absurd ⟨b, hb1, he.symm⟩ hl.1
-    · subst hb1; exact absurd ⟨a, ha1, he⟩ hl.1
-    · exact ih hl.2 ha1 hb1
-
 /-- The frame of the body `b` of a procedure `p` of a typed program agrees with the declared
 types of `b` (`declAnn`). -/
 theorem procFrame_typed {prog : Program} (hty : ProgTyped prog.ctx = true) {p : Procedure}
@@ -699,7 +723,7 @@ theorem callFrame_inputs_typed {prog : Program} {n : ProcName} {p : Procedure}
   rw [← ctx_ctx prog] at hcf
   obtain ⟨htyi, -⟩ := hca p hfp
   have hce : eraseExpr (Program.unordered prog.ctx).ctx = eraseExpr prog.ctx := by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+    exact ctx_eraseExpr prog.ctx
   have hnd : (p.inputs.map Prod.fst).Nodup := by
     obtain ⟨_, _, _, _, _, -, -, -, hii, -, -⟩ := hcf
     exact initStates_nodup hii
@@ -708,7 +732,7 @@ theorem callFrame_inputs_typed {prog : Program} {n : ProcName} {p : Procedure}
   have hxi : xt.1 ∈ p.inputs.map Prod.fst := List.mem_map.mpr ⟨xt, hxt, rfl⟩
   rcases hval _ v hv with ⟨hg, -⟩ | ⟨xt', hxt', he⟩ | ⟨xt', hxt', he⟩
   · exact absurd hg (hin _ hxi)
-  · obtain rfl := eq_of_nodup_fst hnd (List.of_mem_zip hxt').1 hxt he
+  · obtain rfl := List.eq_of_mem_of_nodup_fst hnd (List.of_mem_zip hxt').1 hxt he
     obtain ⟨e', he', hev'⟩ := evalExpressions_align hev xt' v hxt'
     rw [List.zip_map_left, List.mem_map] at he'
     obtain ⟨⟨e, xt''⟩, hez, hee⟩ := he'

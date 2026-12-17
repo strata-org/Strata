@@ -194,7 +194,7 @@ def RigidNamesFresh (known : Lambda.KnownTypes) (σ : RigidNames) : Prop :=
 
 /-- No literal of `e` has a type that names a rigid constant of `σ`, so deskolemization by `σ`
     leaves every literal's type unchanged. -/
-def ConstTysFixed (σ : RigidNames) (e : LExpr CoreLParams.mono) : Prop :=
+def ConstTysFixed (σ : RigidNames) (e : Core.CoreExpr) : Prop :=
   ∀ c ∈ LExpr.getConsts e, deskolemizeTy σ c.ty = c.ty
 
 /-- `σ` is a rigid renaming of the type parameters `typeArgs` of a definition checked in `C` and

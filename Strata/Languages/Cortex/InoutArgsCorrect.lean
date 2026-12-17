@@ -151,7 +151,7 @@ whose body has a block at its entry label, with postconditions that read no name
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body ∧
     p.inputs.map Prod.fst = st.frame.inputs ∧ p.outputs.map Prod.fst = st.frame.outputs) ∧
-  (∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+  (∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
     IsTemp x = false ∧ x.name ≠ LowerExceptions.callThrown) ∧
   (st.frame.body.cfg.blocks.lookup st.frame.body.cfg.entry).isSome = true
 
@@ -207,11 +207,10 @@ section Vars
 
 variable {Γ : UnorderedProgram}
 
-/-- The variables of `c'` are those of `c` or temporaries named in `T`: the free variables of its
-expressions and the variables it updates, and those it declares, which are `c`'s. -/
+/-- The variables of `c'` are those of `c` or temporaries named in `T`: the variables it reads
+(`IRCmd.usedVars`) and updates, and those it declares, which are `c`'s. -/
 private def VarsIn (c' c : IRCmd) (T : List String) : Prop :=
-  (∀ x ∈ c'.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c'.updated,
-    x ∈ c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c.updated ∨ x.name ∈ T) ∧
+  (∀ x ∈ c'.usedVars ++ c'.updated, x ∈ c.usedVars ++ c.updated ∨ x.name ∈ T) ∧
   ∀ x ∈ c'.declared, x ∈ c.declared
 
 /-- An argument with temporaries is an argument or a temporary. -/
@@ -241,37 +240,44 @@ private theorem group_vars {p : Procedure} {lhs : List Core.Expression.Ident} {q
     obtain ⟨-, ha, hx, -⟩ := mem_copyPositions hpt
     exact ⟨List.mem_of_getElem? ha, List.mem_of_getElem? hx⟩
   have hT : ∀ st ∈ sts, st.2 ∈ sts.map (·.2) := fun st h => List.mem_map_of_mem h
+  have hin : ∀ e ∈ args, ∀ x ∈ LocExpr.hfvs e, x ∈ args.flatMap LocExpr.hfvs ++ lhs :=
+    fun e he x hx => List.mem_append_left _ (List.mem_flatMap.2 ⟨e, he, hx⟩)
   -- a variable of an argument with temporaries
-  have hA : ∀ e ∈ snapArgs args sts, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e,
-      x ∈ args.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ lhs ∨
-        x.name ∈ sts.map (·.2) := fun e he x hx => by
+  have hA : ∀ e ∈ snapArgs args sts, ∀ x ∈ LocExpr.hfvs e,
+      x ∈ args.flatMap LocExpr.hfvs ++ lhs ∨ x.name ∈ sts.map (·.2) := fun e he x hx => by
     rcases mem_snapArgs he with he | ⟨st, hst, rfl⟩
-    · exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨e, he, hx⟩))
-    · rw [getFvars_mkFvar, List.mem_singleton] at hx
-      exact .inr (hx ▸ hT st hst)
+    · exact .inl (hin e he x hx)
+    · simp only [mkFvar, LocExpr.hfvs, Location.hfvs, List.mem_singleton] at hx
+      subst hx
+      exact .inr (hT st hst)
   simp only [groupCmds, snapPre, groupPre, copyArgs, List.map_map, Function.comp_apply,
     List.mem_append, List.mem_map, List.mem_singleton] at h
   refine ⟨fun x hx => ?_, fun x hx => ?_⟩
-  · rcases h with (⟨st, hst, rfl⟩ | ⟨pt, hm, rfl⟩) | rfl
-    · simp only [IRCmd.exprs, IRCmd.updated, List.flatMap_cons,
-        List.flatMap_nil, List.append_nil, List.mem_append, List.mem_singleton] at hx
+  · change x ∈ args.flatMap LocExpr.hfvs ++ lhs ∨ x.name ∈ sts.map (·.2)
+    rcases h with (⟨st, hst, rfl⟩ | ⟨pt, hm, rfl⟩) | rfl
+    · simp only [IRCmd.usedVars, IRCmd.exprs, IRCmd.updated, Location.exprs, Location.assigned,
+        List.nil_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append,
+        List.mem_singleton] at hx
       rcases hx with hx | rfl
-      · exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, hs st hst, hx⟩))
+      · exact .inl (hin _ (hs st hst) x (LocExpr.fvs_sub_hfvs _ x hx))
       · exact .inr (hT st hst)
-    · simp only [IRCmd.exprs, IRCmd.updated, List.flatMap_cons,
-        List.flatMap_nil, List.append_nil, List.mem_append, List.mem_singleton] at hx
+    · simp only [IRCmd.usedVars, IRCmd.exprs, IRCmd.updated, Location.exprs, Location.assigned,
+        List.nil_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append,
+        List.mem_singleton] at hx
       rcases hx with hx | rfl
-      · cases hg : (snapArgs args sts)[pt.1]? with
+      · replace hx := LocExpr.fvs_sub_hfvs _ x hx
+        cases hg : (snapArgs args sts)[pt.1]? with
         | none =>
           rw [hg, Option.getD_none] at hx
-          exact .inl (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, (hpt pt hm).1, hx⟩))
+          exact .inl (hin _ (hpt pt hm).1 x hx)
         | some e => rw [hg, Option.getD_some] at hx; exact hA e (List.mem_of_getElem? hg) x hx
       · exact .inl (List.mem_append_right _ (hpt pt hm).2)
-    · simp only [IRCmd.exprs, IRCmd.updated, List.mem_append, List.mem_flatMap] at hx
+    · simp only [IRCmd.usedVars, IRCmd.exprs, IRCmd.updated, List.mem_append,
+        List.mem_flatMap] at hx
       rcases hx with ⟨e, he, hx⟩ | hx
       · rcases mem_groupArgs he with he | ⟨pt, hm, rfl⟩
         · exact hA e he x hx
-        · rw [getFvars_mkFvar, List.mem_singleton] at hx
+        · simp only [mkFvar, LocExpr.hfvs, Location.hfvs, List.mem_singleton] at hx
           subst hx
           exact .inl (List.mem_append_right _
             ((HeapExplicit.ident_ext rfl : ident pt.2.2.2.1.name = pt.2.2.2.1) ▸ (hpt pt hm).2))
@@ -428,11 +434,11 @@ private theorem lowerBody_vars {b : Body}
   · simp only [Body.used, List.mem_flatMap, List.mem_append] at hx
     obtain ⟨lb', hlb', hx⟩ := hx
     rcases hx with ⟨c', hc', hx⟩ | hx
-    · have hx' : x ∈ c'.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++ c'.updated := by
-        simpa only [List.mem_append, List.mem_flatMap] using hx
+    · have hx' : x ∈ c'.usedVars ++ c'.updated := List.mem_append.2 hx
       rcases hL lb' hlb' c' hc' with hD | ⟨lb, hlb, c, hc, h1, -⟩
       · obtain ⟨he, hu, -⟩ := hDv c' hD
-        rw [he, hu] at hx'
+        have hv : c'.usedVars = [] := by unfold IRCmd.usedVars; split <;> simp [he]
+        rw [hv, hu] at hx'
         simp at hx'
       · rcases h1 x hx' with h | h
         · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
@@ -440,7 +446,7 @@ private theorem lowerBody_vars {b : Body}
         · exact .inr h
     · rcases hT lb' hlb' with ht | ⟨lb, hlb, ht⟩
       · rw [ht] at hx
-        simp [TransferCmd.jump, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
+        simp [TransferCmd.jump, HasBool.tt, LocExpr.hfvs] at hx
       · exact .inl (List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_right _ (by rw [← ht]; exact hx)⟩)
   · simp only [Body.declared, List.mem_flatMap] at hx
     obtain ⟨lb', hlb', c', hc', hx⟩ := hx

@@ -75,7 +75,7 @@ private def collectSubexprHashes (acc : Std.HashSet UInt64) (top : Bool)
   else
     let acc := if top then acc else acc.insert he
     match e with
-    | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => return acc
+    | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => return acc
     | .app _ fn arg =>
       let acc ← collectSubexprHashes acc false fn
       collectSubexprHashes acc false arg
@@ -165,7 +165,7 @@ private def collectSubexprs (st : CollectedExprs) (e : Expression.Expr) :
     (true, st.recordDup h e)
   else
   match e with
-  | .const _ _ | .fvar _ _ _ | .op _ _ _ => (true, st)
+  | .const _ _ | .read _ _ _ | .op _ _ _ => (true, st)
   | .bvar _ _ => (false, st)
   | .app _ fn arg =>
     let (fnOk, st) := walkSpine st fn
@@ -199,7 +199,7 @@ where
       `collectSubexprs`, but do not record the intermediate partial
       applications (matches the original behavior). Threads the bvar-free flag
       through the spine head so the enclosing `.app` sees it. In practice
-      spine heads in Core IR are always `.app`/`.op`/`.fvar`/`.const`; the
+      spine heads in Core IR are always `.app`/`.op`/`.read`/`.const`; the
       catch-all fallback preserves correctness for the rare exotic case
       (e.g. `(if ... then f else g) x`). -/
   walkSpine (st : CollectedExprs) (e : Expression.Expr) : Bool × CollectedExprs :=
@@ -209,7 +209,7 @@ where
       let (argOk, st) := collectSubexprs st arg
       (fnOk && argOk, st)
     | .bvar _ _ => (false, st)
-    | .const _ _ | .fvar _ _ _ | .op _ _ _ => (true, st)
+    | .const _ _ | .read _ _ _ | .op _ _ _ => (true, st)
     | e => (!LExpr.hasBVarCached e, st)
 
 /-- Shared pipeline: walk the input expressions once to collect duplicate
@@ -259,7 +259,7 @@ private def eraseLocsPtrCache :
     (e : Expression.Expr) → PtrCacheM Core.eraseLocs e
   | .const _ c => pure ⟨.const Core.valueLoc c, by simp only [Core.eraseLocs, LExpr.replaceMetadata]⟩
   | .bvar _ i => pure ⟨.bvar Core.valueLoc i, by simp only [Core.eraseLocs, LExpr.replaceMetadata]⟩
-  | .fvar _ n ty => pure ⟨.fvar Core.valueLoc n ty, by simp only [Core.eraseLocs, LExpr.replaceMetadata]⟩
+  | .read _ n ty => pure ⟨.read Core.valueLoc n ty, by simp only [Core.eraseLocs, LExpr.replaceMetadata]⟩
   | .op _ o ty => pure ⟨.op Core.valueLoc o ty, by simp only [Core.eraseLocs, LExpr.replaceMetadata]⟩
   | .app _ fn arg => do
     let rfn ← evalPtrCache fn (eraseLocsPtrCache fn)
@@ -365,7 +365,7 @@ private def replaceSubexprs
     -- not a target but contains targets in its subterms); a node none of whose
     -- children changed is returned as is rather than rebuilt (see `Rewrite`).
     let (e', childChanged) ← match e with
-      | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => pure (e, false)
+      | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => pure (e, false)
       | .app m fn arg =>
         let (fn', c1) ← replaceSubexprs replacements fn
         let (arg', c2) ← replaceSubexprs replacements arg
@@ -475,7 +475,7 @@ def stmtRunCSEIter (body : Statements) (startIdx : Nat) : Option (Statements × 
     let (revDecls, replacements, nextIdx) := targets.foldl
         (fun (decls, repMap, idx) (h, dup, freshTy) =>
       let freshName : CoreIdent := ⟨s!"{cseVarPrefix}{idx}", ()⟩
-      let freshVar : Expression.Expr := .fvar valueLoc freshName (some freshTy)
+      let freshVar : Expression.Expr := .read valueLoc freshName (some freshTy)
       let ty : Expression.Ty := LTy.forAll [] freshTy
       let varDecl := Statement.init freshName ty (.det dup) .empty
       -- `h` is `dup`'s structural hash, already computed by
@@ -561,7 +561,7 @@ private def dagNode (e : Expression.Expr) : StateM Dag Nat := do
   | some i => return i
   | none =>
     let ks ← match e with
-      | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => pure []
+      | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => pure []
       | .app _ fn arg => do
         let i₁ ← dagNode fn
         let i₂ ← dagNode arg
@@ -669,7 +669,7 @@ def stmtRunCSESinglePass (body : Statements) (startIdx : Nat) : Statements × Na
   let (replacements, nextIdx) := byRound.foldl
       (fun (repMap, idx) (h, dup, ty, _) =>
         let freshVar : Expression.Expr :=
-          .fvar valueLoc ⟨s!"{cseVarPrefix}{idx}", ()⟩ (some ty)
+          .read valueLoc ⟨s!"{cseVarPrefix}{idx}", ()⟩ (some ty)
         (repMap.insert h ((dup, freshVar) :: repMap.getD h []), idx + 1))
       (({} : Std.HashMap UInt64 (List (Expression.Expr × Expression.Expr))), startIdx)
   let indexed : List (Nat × Target) := (List.range' startIdx byRound.length).zip byRound

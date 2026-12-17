@@ -40,7 +40,7 @@ variable [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
 
 theorem eqModuloMeta_true_implies_denote_eq
     {Δ : List LMonoTy}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (bvarVal : BVarVal tcInterp vt Δ)
     (h₁ : LExpr.HasTypeA Δ e₁ τ)
     (h₂ : LExpr.HasTypeA Δ e₂ τ)
@@ -151,10 +151,10 @@ theorem foldl_zip_map_subtype_eq
 individual pair has `eql = some true`. -/
 theorem eqlCombine_attach_zip_all_true
     {F : @Factory T}
-    {args1 args2 : List (LExpr T.mono)}
+    {args1 args2 : List (LExprM T)}
     (h : List.foldl (fun acc x =>
       LExpr.eqlCombine acc (LExpr.eql F x.1.val x.snd)) (some true) (args1.attach.zip args2) = some true)
-    (i : Nat) (a1 a2 : LExpr T.mono)
+    (i : Nat) (a1 a2 : LExprM T)
     (ha1 : args1[i]? = some a1) (ha2 : args2[i]? = some a2)
     : LExpr.eql F a1 a2 = some true := by
   induction args1 generalizing args2 i with
@@ -188,9 +188,9 @@ theorem eqlCombine_attach_zip_all_true
 the IH (eql true → denote eq), then pointwise denotations are equal. -/
 theorem eql_foldl_implies_denote_eq_pointwise
     {F : @Factory T}
-    {args1 args2 : List (LExpr T.mono)}
+    {args1 args2 : List (LExprM T)}
     (argTys : List LMonoTy)
-    (ih : ∀ a1 ∈ args1, ∀ a2 fvarVal'
+    (ih : ∀ a1 ∈ args1, ∀ a2 (fvarVal' : FreeVarVal T tcInterp)
       {τ : LMonoTy} (ht1 : LExpr.HasTypeA [] a1 τ) (ht2 : LExpr.HasTypeA [] a2 τ),
       OpsConsistent F a1 → OpsConsistent F a2 →
       LExpr.eql F a1 a2 = some true →
@@ -200,7 +200,7 @@ theorem eql_foldl_implies_denote_eq_pointwise
     (hoc₂ : ∀ a ∈ args2, OpsConsistent F a)
     (heql_fold : List.foldl (fun acc x =>
       LExpr.eqlCombine acc (LExpr.eql F x.1.val x.snd)) (some true) (args1.attach.zip args2) = some true)
-    : ∀ (i : Nat) (a1 a2 : LExpr T.mono) (τ : LMonoTy),
+    : ∀ (i : Nat) (a1 a2 : LExprM T) (τ : LMonoTy),
       args1[i]? = some a1 → args2[i]? = some a2 → argTys[i]? = some τ →
       ∀ (ht1 : LExpr.HasTypeA [] a1 τ) (ht2 : LExpr.HasTypeA [] a2 τ),
       LExpr.denote tcInterp opInterp fvarVal vt .nil a1 τ ht1 =
@@ -218,13 +218,13 @@ Restricted to the empty bound-variable context since `varOpen` (used in
 the lambda case) does not shift de Bruijn indices. -/
 theorem eql_true_implies_denote_eq
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
     (hoc₁ : OpsConsistent F e₁)
     (hoc₂ : OpsConsistent F e₂)
     (hfwf : FactoryWF F)
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (heql : LExpr.eql F e₁ e₂ = some true)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
       LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ := by
@@ -238,7 +238,9 @@ theorem eql_true_implies_denote_eq
         · rename_i h; simpa using h
         · split at heql <;> simp at heql
       subst c2
-      rfl
+      obtain rfl := HasTypeA.const_inv h₁
+      rw [denote_const, denote_const]
+      try rfl
     | case3 => contradiction -- abs vs abs, ty1 ≠ ty2: some false ≠ some true
     | case4 m1 pn1 ty1 body1 m2 pn2 ty2 body2 htyeq hclosed hnotmod ih =>
       -- abs vs abs, same type, both closed, varOpen recurse
@@ -247,7 +249,7 @@ theorem eql_true_implies_denote_eq
       -- Invert h₁ to get aty, rty, and body typing
       -- ty1 must be some aty for HasTypeA to hold
       cases ty1 with
-      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp [LExpr.typeCheck])
+      | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp)
       | some aty =>
         have ⟨rty1, hτ1, hbody1⟩ := HasTypeA.abs_inv h₁
         have ⟨rty2, hτ2, hbody2⟩ := HasTypeA.abs_inv h₂
@@ -310,14 +312,14 @@ theorem eql_true_implies_denote_eq
       obtain ⟨argTys2, ty_op2, m2, name2, h_args2, hty_op2, h_callee2, hdenote2⟩ :=
         callOfLFunc_denote tcInterp opInterp fvarVal vt hcall2 h₂
       -- Step 2: establish name1.name = name2.name
-      obtain ⟨_, name1', _, hcallee1', hget1⟩ := Factory.callOfLFunc_getElem? hcall1
-      obtain ⟨_, name2', _, hcallee2', hget2⟩ := Factory.callOfLFunc_getElem? hcall2
+      obtain ⟨_, name1', _, hcallee1', hget1⟩ := FactoryG.callOfLFunc_getElem? hcall1
+      obtain ⟨_, name2', _, hcallee2', hget2⟩ := FactoryG.callOfLFunc_getElem? hcall2
       -- Connect name1' to name1 via callee equality
       rw [h_callee1] at hcallee1'; cases hcallee1'
       rw [h_callee2] at hcallee2'; cases hcallee2'
       -- Now hget1 : F[name1.name]? = some f1, hget2 : F[name2.name]? = some f2
-      have hname1 := Factory.getElem?_name hget1  -- f1.name.name = name1.name
-      have hname2 := Factory.getElem?_name hget2  -- f2.name.name = name2.name
+      have hname1 := FactoryG.getElem?_name hget1  -- f1.name.name = name1.name
+      have hname2 := FactoryG.getElem?_name hget2  -- f2.name.name = name2.name
       have hsamename' : f1.name.name = f2.name.name := by
         simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hsamename; exact hsamename
       have hnames_eq : name1.name = name2.name := by rw [← hname1, ← hname2, hsamename']
@@ -329,8 +331,8 @@ theorem eql_true_implies_denote_eq
       subst hf_eq
       rw [hdenote1, hdenote2]
       rw [hnames_eq]
-      have hlen1 := h_args1.length_eq.symm.trans (Factory.callOfLFunc_arity hcall1)
-      have hlen2 := h_args2.length_eq.symm.trans (Factory.callOfLFunc_arity hcall2)
+      have hlen1 := h_args1.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall1)
+      have hlen2 := h_args2.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall2)
       have hlen : argTys1.length = argTys2.length := by omega
       subst hty_op1; subst hty_op2
       -- Step 4: simplify heql to get the foldl
@@ -366,10 +368,10 @@ theorem eql_true_implies_denote_eq
 individual pair has `eql = some false`. -/
 theorem eqlCombine_attach_zip_some_false
     {F : @Factory T}
-    {args1 args2 : List (LExpr T.mono)}
+    {args1 args2 : List (LExprM T)}
     (h : List.foldl (fun acc x =>
       LExpr.eqlCombine acc (LExpr.eql F x.1.val x.snd)) (some true) (args1.attach.zip args2) = some false)
-    : ∃ (i : Nat) (a1 a2 : LExpr T.mono),
+    : ∃ (i : Nat) (a1 a2 : LExprM T),
         args1[i]? = some a1 ∧ args2[i]? = some a2 ∧
         a1 ∈ args1 ∧
         LExpr.eql F a1 a2 = some false := by
@@ -413,13 +415,13 @@ theorem eqlCombine_attach_zip_some_false
 Restricted to the empty bound-variable context (same as `eql_true`). -/
 theorem eql_false_implies_denote_ne
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
     (hoc₁ : OpsConsistent F e₁)
     (hoc₂ : OpsConsistent F e₂)
     (hfwf : FactoryWF F)
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (htfwf : TypeFactoryWF tf)
     (heql : LExpr.eql F e₁ e₂ = some false)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
@@ -460,7 +462,7 @@ theorem eql_false_implies_denote_ne
     have hty : ty1 = ty2 := by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at htyeq; exact htyeq
     subst hty
     cases ty1 with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp)
     | some aty =>
       have ⟨rty1, hτ1, hbody1⟩ := HasTypeA.abs_inv h₁
       have ⟨rty2, hτ2, hbody2⟩ := HasTypeA.abs_inv h₂
@@ -484,7 +486,7 @@ theorem eql_false_implies_denote_ne
     exfalso
     have hty1 : τ = c.ty := by cases h₁; rfl
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₂) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₂) (by simp)
     | some aty =>
       have ⟨rty, hty2, _⟩ := HasTypeA.abs_inv h₂
       rw [hty1] at hty2
@@ -493,7 +495,7 @@ theorem eql_false_implies_denote_ne
     exfalso
     have hty2 : τ = c.ty := by cases h₂; rfl
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h₁) (by simp)
     | some aty =>
       have ⟨rty, hty1, _⟩ := HasTypeA.abs_inv h₁
       rw [hty2] at hty1
@@ -514,10 +516,10 @@ theorem eql_false_implies_denote_ne
     have hconstr2 : f2.isConstr = true := by simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, not_or, Bool.not_eq_false] at hisconstr; exact hisconstr.2
     have hsamename' : f1.name.name = f2.name.name := by simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hsamename; exact hsamename
     -- Establish f1 = f2
-    obtain ⟨_, name1, _, hcallee1, hget1⟩ := Factory.callOfLFunc_getElem? hcall1
-    obtain ⟨_, name2, _, hcallee2, hget2⟩ := Factory.callOfLFunc_getElem? hcall2
-    have hname1 := Factory.getElem?_name hget1
-    have hname2 := Factory.getElem?_name hget2
+    obtain ⟨_, name1, _, hcallee1, hget1⟩ := FactoryG.callOfLFunc_getElem? hcall1
+    obtain ⟨_, name2, _, hcallee2, hget2⟩ := FactoryG.callOfLFunc_getElem? hcall2
+    have hname1 := FactoryG.getElem?_name hget1
+    have hname2 := FactoryG.getElem?_name hget2
     have hnames_eq : name1.name = name2.name := by rw [← hname1, ← hname2, hsamename']
     have hf_eq : f1 = f2 := by
       have h := hnames_eq ▸ hget2; rw [hget1] at h; exact Option.some.inj h

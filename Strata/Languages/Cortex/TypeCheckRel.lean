@@ -19,9 +19,11 @@ procedures, constrained types and programs, and for the frames and configuration
 
 ## Key definitions
 
-- `ExprRel`: two expressions read alike up to the annotations of free variables.
-- `BaseRel`, `CmdRel`, `TransRel`, `BlockRel`, `BodyRel`, `BodyOptRel`: commands, transfers,
-  blocks and bodies of the same shape whose expressions are related by `ExprRel`.
+- `stripTys`: an expression without its type annotations.
+- `ExprRel`: two expressions read alike up to the annotations of free variables, and of the
+  same shape.
+- `LocRel`, `BaseRel`, `CmdRel`, `TransRel`, `BlockRel`, `BodyRel`, `BodyOptRel`: commands, transfers,
+  blocks and bodies of the same shape whose locations and expressions are related by `ExprRel`.
 - `PreRel`, `PostRel`, `ProcRel`, `ConsRel`, `ProgRel`: the same for contracts, procedures,
   constrained types and programs.
 - `FrRel`, `CfgRel`: the frames and configurations of a run of the output related to the input's.
@@ -33,10 +35,32 @@ open Lambda Imperative Cortex.Sem
 
 public section
 
+mutual
+/-- `e` with every type annotation dropped: those of its operators, binders and reads, in the
+receivers, arrays and indices of the locations it reads too. -/
+@[expose] def stripTys : Expr → Expr
+  | .const m c => .const m c
+  | .op m o _ => .op m o none
+  | .bvar m i => .bvar m i
+  | .read m l _ => .read m (stripLocTys l) none
+  | .abs m n _ b => .abs m n none (stripTys b)
+  | .quant m k n _ tr b => .quant m k n none (stripTys tr) (stripTys b)
+  | .app m a b => .app m (stripTys a) (stripTys b)
+  | .ite m c t e => .ite m (stripTys c) (stripTys t) (stripTys e)
+  | .eq m a b => .eq m (stripTys a) (stripTys b)
+/-- `stripTys` on the receiver, the array and the index of a location. -/
+@[expose] def stripLocTys : Location → Location
+  | .var x => .var x
+  | .field r f => .field (stripTys r) f
+  | .elem a i => .elem (stripTys a) (stripTys i)
+end
+
 /-- The relation reads `e'` as it reads `e` (`Sem.eraseExpr`), up to the annotations of free
-variables (`LExpr.eraseFvarTys`). -/
+variables (`LExpr.eraseFvarTys`), and `e'` has the shape of `e`: the two are equal once their
+type annotations are dropped (`stripTys`), so that they read the same locations. -/
 @[expose] def ExprRel (Γ : UnorderedProgram) (e e' : Expr) : Prop :=
-  (Sem.eraseExpr Γ e').eraseFvarTys = (Sem.eraseExpr Γ e).eraseFvarTys
+  (Sem.eraseExpr Γ e').eraseFvarTys = (Sem.eraseExpr Γ e).eraseFvarTys ∧
+    stripTys e' = stripTys e
 
 /-- Two optional values related by `R`: both absent, or both present and related. -/
 @[expose] def OptRel {α : Type} (R : α → α → Prop) : Option α → Option α → Prop
@@ -46,16 +70,24 @@ variables (`LExpr.eraseFvarTys`). -/
 
 /-- Two right-hand sides of an assignment related by `ExprRel`, or both nondeterministic. -/
 @[expose] def RhsRel (Γ : UnorderedProgram) :
-    ExprOrNondet Core.Expression → ExprOrNondet Core.Expression → Prop
+    ExprOrNondet CortexExpression → ExprOrNondet CortexExpression → Prop
   | .det e, .det e' => ExprRel Γ e e'
   | .nondet, .nondet => True
   | _, _ => False
 
+/-- Two locations of the same shape: the same variable, the same field of receivers related by
+`ExprRel`, or the same element of the same array. -/
+@[expose] def LocRel (Γ : UnorderedProgram) : Location → Location → Prop
+  | .var x, .var x' => x' = x
+  | .field o f, .field o' f' => f' = f ∧ ExprRel Γ o o'
+  | .elem a i, .elem a' i' => a' = a ∧ i' = i
+  | _, _ => False
+
 /-- Two base commands of the same shape, with the same variables, types, labels and metadata,
-and expressions related by `ExprRel`. -/
-@[expose] def BaseRel (Γ : UnorderedProgram) : Cmd Core.Expression → Cmd Core.Expression → Prop
+locations related by `LocRel` and expressions related by `ExprRel`. -/
+@[expose] def BaseRel (Γ : UnorderedProgram) : Cmd CortexExpression → Cmd CortexExpression → Prop
   | .init x t e md, .init x' t' e' md' => x' = x ∧ t' = t ∧ md' = md ∧ RhsRel Γ e e'
-  | .set x e md, .set x' e' md' => x' = x ∧ md' = md ∧ RhsRel Γ e e'
+  | .set x e md, .set x' e' md' => LocRel Γ x x' ∧ md' = md ∧ RhsRel Γ e e'
   | .assert l e md, .assert l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
   | .assume l e md, .assume l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
   | .cover l e md, .cover l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
@@ -69,9 +101,6 @@ related by `ExprRel`. -/
     x' = x ∧ t' = t ∧ m' = m ∧ md' = md ∧ ExprRel Γ e e'
   | .new x t is md, .new x' t' is' md' =>
     x' = x ∧ t' = t ∧ md' = md ∧ List.Rel₂ (fun a b => b.1 = a.1 ∧ ExprRel Γ a.2 b.2) is is'
-  | .readField x o f md, .readField x' o' f' md' => x' = x ∧ f' = f ∧ md' = md ∧ ExprRel Γ o o'
-  | .writeField o f v md, .writeField o' f' v' md' =>
-    f' = f ∧ md' = md ∧ ExprRel Γ o o' ∧ ExprRel Γ v v'
   | .instanceOf x o t md, .instanceOf x' o' t' md' => x' = x ∧ t' = t ∧ md' = md ∧ ExprRel Γ o o'
   | .newArray x t l md, .newArray x' t' l' md' => x' = x ∧ t' = t ∧ md' = md ∧ ExprRel Γ l l'
   | .readElem x a i t md, .readElem x' a' i' t' md' =>
@@ -92,7 +121,7 @@ related by `ExprRel`. -/
 
 /-- Two transfers of the same shape and targets, with conditions related by `ExprRel`. -/
 @[expose] def TransRel (Γ : UnorderedProgram) :
-    TransferCmd Label Core.Expression → TransferCmd Label Core.Expression → Prop
+    TransferCmd Label CortexExpression → TransferCmd Label CortexExpression → Prop
   | .condGoto c lt lf md, .condGoto c' lt' lf' md' =>
     lt' = lt ∧ lf' = lf ∧ md' = md ∧ ExprRel Γ c c'
   | .finish md, .finish md' => md' = md

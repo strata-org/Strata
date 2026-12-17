@@ -34,15 +34,24 @@ def dynamicOp? : Expr → Option (Bool × LMonoTy)
     else none
   | _ => none
 
+mutual
 @[expose] def boxedTys (e : Expr) : List LMonoTy :=
   match dynamicOp? e with
   | some (_, t) => [t]
   | none => match e with
     | .app _ a b | .eq _ a b => boxedTys a ++ boxedTys b
     | .ite _ c t f => boxedTys c ++ boxedTys t ++ boxedTys f
+    | .read _ l _ => boxedTysLoc l
     | .abs _ _ _ b => boxedTys b
     | .quant _ _ _ _ tr b => boxedTys tr ++ boxedTys b
     | _ => []
+
+/-- The types `boxedTys` finds in the receiver, array and index of the location `l`. -/
+@[expose] def boxedTysLoc : Location → List LMonoTy
+  | .var _ => []
+  | .field o _ => boxedTys o
+  | .elem a i => boxedTys a ++ boxedTys i
+end
 
 def lowerExpr : Expr → Expr :=
   mapExpr fun e => (dynamicOp? e).map fun

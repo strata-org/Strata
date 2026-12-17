@@ -146,19 +146,20 @@ theorem baseStep_complete (scope : String) {c : Cmd P} {ρ : REnv P (Runtime.ofP
     obtain ⟨hx, rfl⟩ := updateState_iff.1 hupd
     obtain ⟨prev, ty, hp, h1, h2⟩ := hst
     refine ⟨s, CanReach.of_eq ?_, rfl⟩
-    simp only [baseStep, M.bind_apply, M.ofOption_apply,
+    simp only [baseStep, P.toIdent?_ofIdent, M.bind_apply, M.ofOption_apply,
       show (Runtime.ofPure P).eval _ _ _ = _ from he, hp, require,
       storedTy_ofPure.2 ⟨ty, h1, h2⟩, ↓reduceIte]
     rfl
   | @eval_set_nondet _ x w _ _ md hupd hst _ =>
     obtain ⟨hx, rfl⟩ := updateState_iff.1 hupd
     obtain ⟨prev, ty, hp, h1, h2⟩ := hst
-    have hpk := pick_reach s (.stmt scope (.cmd (.cmd (.set x .nondet md))))
+    have hpk := pick_reach s (.stmt scope (.cmd (.cmd (.set (P.ofIdent x) .nondet md))))
       ((Runtime.ofPure P).storedTy ρ.factory prev ·)
       (keepFallback (Runtime.ofPure P) ρ.factory prev) w
       (storedTy_ofPure.2 ⟨ty, h1, h2⟩)
     have hr : CanReach (M.ofOption (ρ.store x) : MachM (Runtime.ofPure P) _) s (.ok prev) s :=
       CanReach.of_eq (by simp [M.ofOption_apply, hp])
+    simp only [baseStep, P.toIdent?_ofIdent]
     exact ⟨_, CanReach.bind (Local.ofOption _) hr
       (CanReach.bind (Local.pick _ _ _) hpk (CanReach.of_eq rfl)), rfl⟩
   | eval_assert => exact ⟨s, CanReach.of_eq rfl, rfl⟩

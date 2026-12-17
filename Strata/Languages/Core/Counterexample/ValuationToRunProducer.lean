@@ -101,7 +101,7 @@ def WellScopedObl (σ : RStore Expression) : Statements → Prop
         WellScopedObl (RStore.update σ name e) rest
   | (.cmd (.cmd (.init name _ty .nondet _md))) :: rest =>
       σ name = none ∧
-        WellScopedObl (RStore.update σ name (Lambda.LExpr.fvar default name none)) rest
+        WellScopedObl (RStore.update σ name (Lambda.LExpr.read default name none)) rest
   | (.cmd (.cmd (.assume _ e _))) :: rest =>
       RStore.isDefined σ (Lambda.LExpr.freeVars e).unzip.fst ∧ WellScopedObl σ rest
   | (.cmd (.cmd (.assert _ e _))) :: rest =>

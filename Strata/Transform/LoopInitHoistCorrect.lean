@@ -638,7 +638,7 @@ theorem initToSetEvalCmdE {P : PureExpr}
     (hmono : WellFormedSemanticEvalMono ρs.factory)
     (heval : EvalCmdE P ρs.factory ρs.store (.init y ty rhs md) σs' sourceTrace) :
     ∃ σt' targetTrace,
-      EvalCmdE P ρt.factory ρt.store (.set y rhs md) σt' targetTrace ∧
+      EvalCmdE P ρt.factory ρt.store (.set (P.ofIdent y) rhs md) σt' targetTrace ∧
       StoreAgreement σs' σt' ∧
       DTyped Dτ D { ρt with store := σt' } ∧
       Trace.StuttersEnv (fun _ : P.Ident => True) (fun _ : P.Factory => True)
@@ -663,7 +663,7 @@ theorem initToSetEvalCmdE {P : PureExpr}
           have hupd : UpdateState P ρt.store y v σt' :=
             .update hprev (by simp [σt', SemanticStore.update])
               (by intro z hz; simp [σt', SemanticStore.update, Ne.symm hz])
-          have heval_t : EvalCmdE P ρt.factory ρt.store (.set y (.det e) md) σt' [] :=
+          have heval_t : EvalCmdE P ρt.factory ρt.store (.set (P.ofIdent y) (.det e) md) σt' [] :=
             .eval_set het hupd ⟨prev, ty, hprev, hprevTy', hvTy'⟩
               (by simpa [hfac] using hwfVar)
           cases hstate with
@@ -693,7 +693,7 @@ theorem initToSetEvalCmdE {P : PureExpr}
           have hupd : UpdateState P ρt.store y v σt' :=
             .update hprev (by simp [σt', SemanticStore.update])
               (by intro z hz; simp [σt', SemanticStore.update, Ne.symm hz])
-          have heval_t : EvalCmdE P ρt.factory ρt.store (.set y .nondet md) σt' [] :=
+          have heval_t : EvalCmdE P ρt.factory ρt.store (.set (P.ofIdent y) .nondet md) σt' [] :=
             .eval_set_nondet hupd ⟨prev, ty, hprev, hprevTy', hvTy'⟩
               (by simpa [hfac] using hwfVar)
           cases hstate with
@@ -733,7 +733,7 @@ private theorem evalCmdE_replay_agreement_typed_lockstep {P : PureExpr}
   obtain ⟨σt', targetTrace, heval', hagree', htyped', _⟩ :=
     evalCmdE_replay_agreement_typed hfac hagree htyped heval hmono hinit
   refine ⟨σt', targetTrace, heval', hagree', htyped', ?_⟩
-  cases heval <;> cases heval' <;>
+  cases heval <;> (first | (obtain rfl := EvalCmdE.set_evs_nil heval') | cases heval') <;>
     first
     | exact .nil
     | exact .cons
@@ -752,7 +752,7 @@ private theorem initToSetEvalCmdE_lockstep {P : PureExpr}
     (hmono : WellFormedSemanticEvalMono ρs.factory)
     (heval : EvalCmdE P ρs.factory ρs.store (.init y ty rhs md) σs' sourceTrace) :
     ∃ σt' targetTrace,
-      EvalCmdE P ρt.factory ρt.store (.set y rhs md) σt' targetTrace ∧
+      EvalCmdE P ρt.factory ρt.store (.set (P.ofIdent y) rhs md) σt' targetTrace ∧
       StoreAgreement σs' σt' ∧
       DTyped Dτ D { ρt with store := σt' } ∧
       TraceExtendsEnv (fun _ : P.Ident => True) sourceTrace targetTrace := by
@@ -760,7 +760,7 @@ private theorem initToSetEvalCmdE_lockstep {P : PureExpr}
     initToSetEvalCmdE y ty rhs md ρs ρt σs' sourceTrace hfac hagree htyped
       hy hDτ hmono heval
   refine ⟨σt', targetTrace, heval', hagree', htyped', ?_⟩
-  cases heval <;> cases heval' <;> exact .nil
+  cases heval <;> obtain rfl := EvalCmdE.set_evs_nil heval' <;> exact .nil
 
 /-- The hoisted havoc prelude executes in the event semantics, establishes all
 placeholder types, and preserves agreement and control-state fields. -/

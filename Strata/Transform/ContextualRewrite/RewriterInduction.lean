@@ -105,7 +105,7 @@ structure AllOK (env : Env Th) (M : Expression.Factory) (σ : SemanticStore Expr
     env.conn? (.app m2 (.app m1 opH.e a) b) = some (.bin k a b) →
     RwOK env.functions M σ ctx (.app m2 (.app m1 opH.e a) b)
       (connective env n d known ctx opH k m1 a m2 b)
-  var : ∀ d ctx m x ty, RwOK env.functions M σ ctx (.fvar m x ty) (var env n d ctx (.fvar m x ty) x)
+  var : ∀ d ctx m x ty, RwOK env.functions M σ ctx (.read m x ty) (var env n d ctx (.read m x ty) x)
   node : ∀ d ctx (t : HExpr) sides, RwOK env.functions M σ ctx t.e (node env n d ctx t sides)
   tryR : ∀ d ctx e rules, (∀ r ∈ rules, r ∈ env.rulesFor e) →
     OptOK env.functions M σ ctx e (tryRules env n d ctx e rules)
@@ -170,7 +170,7 @@ private theorem Rewrites.of_lookupH {ctx : Context} {t : HExpr} {sides : Option 
 /-- A variable's simplified definition may replace it. -/
 private theorem Rewrites.of_def {ctx : Context} {x : CoreIdent} {df : Definition}
     (hd : ctx.facts.defs.get? x = some df) (m : ExprSourceLoc) (ty : Option LMonoTy) :
-    Rewrites F M σ ctx (.fvar m x ty) df.simplified :=
+    Rewrites F M σ ctx (.read m x ty) df.simplified :=
   ⟨fun ho _ => (ho.facts.defs x df hd).2, fun _ hq _ => hq.defs x df hd,
     fun _ _ hf Δ hw => (def_entry hw.holds hd hf Δ).imp_right fun h bv _ => h bv⟩
 
@@ -323,12 +323,12 @@ private theorem tryRules_succ (hE : EnvOK env M) (ih : AllOK env M σ n) (d : Na
     that may replace the node. -/
 private theorem Rewrites.setOperand {ctx : Context} {e : Expression.Expr} {i : Nat}
     {m : ExprSourceLoc} {x : CoreIdent} {ty : Option LMonoTy} {df : Definition}
-    (hi : (operands e)[i]? = some (.fvar m x ty)) (hd : ctx.facts.defs.get? x = some df) :
+    (hi : (operands e)[i]? = some (.read m x ty)) (hd : ctx.facts.defs.get? x = some df) :
     Rewrites F M σ ctx e (setOperand e i df.simplified) := by
   obtain ⟨hO, hF, hS⟩ := setOperand_sound (M := M) (σ := σ) hi df.simplified
   refine ⟨fun hco ho => hO F ho (hco.facts.defs x df hd).2, fun Q hq he => hF Q he (hq.defs x df hd),
     fun _ _ hf Δ hw => ?_⟩
-  have hx : FvIn (StoreOk σ M.model.tcInterp) (.fvar m x ty) := fun p hp =>
+  have hx : FvIn (StoreOk σ M.model.tcInterp) (.read m x ty) := fun p hp =>
     hf p (operands_freeVars (List.mem_of_getElem? hi) p hp)
   obtain ⟨hT, hS'⟩ := def_entry hw.holds hd hx Δ
   obtain ⟨t, s⟩ := hS Δ hT
@@ -377,7 +377,7 @@ private theorem node_succ (ih : AllOK env M σ n) (d : Nat) (ctx : Context) (t :
     fuel `n`. -/
 private theorem var_succ (ih : AllOK env M σ n) (d : Nat) (ctx : Context) (m : ExprSourceLoc)
     (x : CoreIdent) (ty : Option LMonoTy) :
-    RwOK env.functions M σ ctx (.fvar m x ty) (var env (n + 1) d ctx (.fvar m x ty) x) := by
+    RwOK env.functions M σ ctx (.read m x ty) (var env (n + 1) d ctx (.read m x ty) x) := by
   intro st
   rw [var.eq_2]
   split
@@ -408,7 +408,7 @@ private theorem Lits.of_litOK {ctx : Context} {e k v : Expression.Expr} {pol : B
     given for `e`. -/
 private theorem Lits.through {ctx : Context} {e k v r : Expression.Expr} {pol b : Bool}
     {m m' : ExprSourceLoc} {x : CoreIdent} {ty : Option LMonoTy} {df : Definition}
-    (hl : LitOK F M σ e pol (.fvar m x ty) (.const m' (.boolConst b)))
+    (hl : LitOK F M σ e pol (.read m x ty) (.const m' (.boolConst b)))
     (hd : ctx.facts.defs.get? x = some df) (hr : Rewrites F M σ ctx df.simplified r)
     (hk : Lits F M σ ctx r b k v) : Lits F M σ ctx e pol k v := by
   refine ⟨fun hco ho => hk.ops hco (hr.ops hco (hco.facts.defs x df hd).2),
@@ -443,7 +443,7 @@ private theorem foldlM_inv {α β : Type} (P : β → Prop) (f : β → α → S
 /-- The variable and value of a literal `boolVarLit?` reads. -/
 private theorem boolVarLit_some {l : Expression.Expr × Expression.Expr} {x : CoreIdent} {b : Bool}
     (h : boolVarLit? l = some (x, b)) :
-    ∃ m m' ty, l = (.fvar m x ty, .const m' (.boolConst b)) := by
+    ∃ m m' ty, l = (.read m x ty, .const m' (.boolConst b)) := by
   unfold boolVarLit? at h
   split at h
   · cases h; exact ⟨_, _, _, rfl⟩
@@ -494,14 +494,14 @@ private theorem Rewrites.app {ctx : Context} {m : ExprSourceLoc} {f a f' a' : Ex
   refine ⟨fun hco ho => ?_, fun Q hq he => ?_, fun hco ho hfv Δ hw => ?_⟩
   · obtain ⟨h1, h2⟩ := OpsConsistentR.app_inv ho
     exact .app (hf.ops hco h1) (ha.ops hco h2)
-  · have h1 : FvIn Q f := fun p hp => he p (by simp [LExpr.freeVars, hp])
-    have h2 : FvIn Q a := fun p hp => he p (by simp [LExpr.freeVars, hp])
+  · have h1 : FvIn Q f := fun p hp => he p (by simp [hp])
+    have h2 : FvIn Q a := fun p hp => he p (by simp [hp])
     intro p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     exact hp.elim (hf.fv Q hq h1 p) (ha.fv Q hq h2 p)
   · obtain ⟨h1, h2⟩ := OpsConsistentR.app_inv ho
-    obtain ⟨tf, sf⟩ := hf.sem hco h1 (fun p hp => hfv p (by simp [LExpr.freeVars, hp])) Δ hw
-    obtain ⟨ta, sa⟩ := ha.sem hco h2 (fun p hp => hfv p (by simp [LExpr.freeVars, hp])) Δ hw
+    obtain ⟨tf, sf⟩ := hf.sem hco h1 (fun p hp => hfv p (by simp [hp])) Δ hw
+    obtain ⟨ta, sa⟩ := ha.sem hco h2 (fun p hp => hfv p (by simp [hp])) Δ hw
     obtain ⟨t, s⟩ := LExpr.app_congr (m := m) tf ta
     exact ⟨t, fun bv hh => s bv (sf bv hh) (sa bv hh)⟩
 
@@ -512,14 +512,14 @@ theorem Rewrites.eq {ctx : Context} {m : ExprSourceLoc} {a b a' b' : Expression.
   refine ⟨fun hco ho => ?_, fun Q hq he => ?_, fun hco ho hfv Δ hw => ?_⟩
   · obtain ⟨h1, h2⟩ := OpsConsistentR.eq_inv ho
     exact .eq (ha.ops hco h1) (hb.ops hco h2)
-  · have h1 : FvIn Q a := fun p hp => he p (by simp [LExpr.freeVars, hp])
-    have h2 : FvIn Q b := fun p hp => he p (by simp [LExpr.freeVars, hp])
+  · have h1 : FvIn Q a := fun p hp => he p (by simp [hp])
+    have h2 : FvIn Q b := fun p hp => he p (by simp [hp])
     intro p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     exact hp.elim (ha.fv Q hq h1 p) (hb.fv Q hq h2 p)
   · obtain ⟨h1, h2⟩ := OpsConsistentR.eq_inv ho
-    obtain ⟨ta, sa⟩ := ha.sem hco h1 (fun p hp => hfv p (by simp [LExpr.freeVars, hp])) Δ hw
-    obtain ⟨tb, sb⟩ := hb.sem hco h2 (fun p hp => hfv p (by simp [LExpr.freeVars, hp])) Δ hw
+    obtain ⟨ta, sa⟩ := ha.sem hco h1 (fun p hp => hfv p (by simp [hp])) Δ hw
+    obtain ⟨tb, sb⟩ := hb.sem hco h2 (fun p hp => hfv p (by simp [hp])) Δ hw
     obtain ⟨t, s⟩ := LExpr.eq_congr (m := m) ta tb
     exact ⟨t, fun bv hh => s bv (sa bv hh) (sb bv hh)⟩
 
@@ -530,7 +530,8 @@ theorem Rewrites.abs {ctx : Context} {m : ExprSourceLoc} {name : String} {ty : O
     Rewrites F M σ ctx (.abs m name ty b) (.abs m name ty b') := by
   refine ⟨fun hco ho => .abs (hb.ops hco.underBinder (OpsConsistentR.abs_inv ho)),
     fun Q hq he => ?_, fun hco ho hfv Δ hw => ?_⟩
-  · exact hb.fv Q hq.underBinder (fun p hp => he p (by simpa [LExpr.freeVars] using hp))
+  · intro p hp
+    exact hb.fv Q hq.underBinder (fun p hp => he p (by simpa using hp)) p (by simpa using hp)
   · have hbo := OpsConsistentR.abs_inv ho
     have hbf : FvIn (StoreOk σ M.model.tcInterp) b := fun p hp => hfv p (by simpa [LExpr.freeVars] using hp)
     obtain ⟨t, s⟩ := LExpr.abs_congr (m := m) (name := name) (Δ := Δ)
@@ -549,10 +550,10 @@ theorem Rewrites.quant {ctx : Context} {m : ExprSourceLoc} {k : QuantifierKind} 
   · intro p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact he p (by simp [LExpr.freeVars, hp])
-    · exact hb.fv Q hq.underBinder (fun p hp => he p (by simp [LExpr.freeVars, hp])) p hp
+    · exact he p (by simp [hp])
+    · exact hb.fv Q hq.underBinder (fun p hp => he p (by simp [hp])) p hp
   · have hbo := (OpsConsistentR.quant_inv ho).2
-    have hbf : FvIn (StoreOk σ M.model.tcInterp) b := fun p hp => hfv p (by simp [LExpr.freeVars, hp])
+    have hbf : FvIn (StoreOk σ M.model.tcInterp) b := fun p hp => hfv p (by simp [hp])
     obtain ⟨t, s⟩ := LExpr.quant_congr (m := m) (k := k) (name := name) (tr := tr)
       (Δ := Δ) (fun aty _ => (hb.sem hco.underBinder hbo hbf (aty :: Δ) (hw.underBinder aty)).1)
     exact ⟨t, fun bv hh => s bv fun aty _ x =>
@@ -629,9 +630,9 @@ theorem Rewrites.ite {ctx : Context} {m : ExprSourceLoc} {c a b c' a' b' : Expre
   · obtain ⟨h1, h2, h3⟩ := OpsConsistentR.ite_inv ho
     have hc' := hc.ops hco h1
     exact .ite hc' (ha.ops (hco.addLits hT hc') h2) (hb.ops (hco.addLits hF hc') h3)
-  · have h1 : FvIn Q c := fun p hp => he p (by simp [LExpr.freeVars, hp])
-    have h2 : FvIn Q a := fun p hp => he p (by simp [LExpr.freeVars, hp])
-    have h3 : FvIn Q b := fun p hp => he p (by simp [LExpr.freeVars, hp])
+  · have h1 : FvIn Q c := fun p hp => he p (by simp [hp])
+    have h2 : FvIn Q a := fun p hp => he p (by simp [hp])
+    have h3 : FvIn Q b := fun p hp => he p (by simp [hp])
     have hc' := hc.fv Q hq h1
     intro p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
@@ -640,9 +641,9 @@ theorem Rewrites.ite {ctx : Context} {m : ExprSourceLoc} {c a b c' a' b' : Expre
     · exact ha.fv Q (hq.addLits hT hc') h2 p hp
     · exact hb.fv Q (hq.addLits hF hc') h3 p hp
   · obtain ⟨o1, o2, o3⟩ := OpsConsistentR.ite_inv ho
-    have f1 : FvIn (StoreOk σ M.model.tcInterp) c := fun p hp => hfv p (by simp [LExpr.freeVars, hp])
-    have f2 : FvIn (StoreOk σ M.model.tcInterp) a := fun p hp => hfv p (by simp [LExpr.freeVars, hp])
-    have f3 : FvIn (StoreOk σ M.model.tcInterp) b := fun p hp => hfv p (by simp [LExpr.freeVars, hp])
+    have f1 : FvIn (StoreOk σ M.model.tcInterp) c := fun p hp => hfv p (by simp [hp])
+    have f2 : FvIn (StoreOk σ M.model.tcInterp) a := fun p hp => hfv p (by simp [hp])
+    have f3 : FvIn (StoreOk σ M.model.tcInterp) b := fun p hp => hfv p (by simp [hp])
     have oc := hc.ops hco o1
     have fc := hc.fv _ hw.fvIn f1
     obtain ⟨tc, sc⟩ := hc.sem hco o1 f1 Δ hw
@@ -676,14 +677,14 @@ private theorem Rewrites.iteLit {ctx : Context} {m mc : ExprSourceLoc} {c a b r 
       obtain ⟨h1, h2, h3⟩ := OpsConsistentR.ite_inv ho
       rcases hx with rfl | rfl | rfl <;> assumption),
     fun Q hq he => hr.fv Q hq (hsub (P := FvIn Q) he fun hx he p hp => he p (by
-      rcases hx with rfl | rfl | rfl <;> simp [LExpr.freeVars, hp])),
+      rcases hx with rfl | rfl | rfl <;> simp [hp])),
     fun hco ho hfv Δ hw => ?_⟩
   obtain ⟨o1, o2, o3⟩ := OpsConsistentR.ite_inv ho
-  have f1 : FvIn (StoreOk σ M.model.tcInterp) c := fun p hp => hfv p (by simp [LExpr.freeVars, hp])
+  have f1 : FvIn (StoreOk σ M.model.tcInterp) c := fun p hp => hfv p (by simp [hp])
   obtain ⟨tc, sc⟩ := hc.sem hco o1 f1 Δ hw
   have ov : OpsConsistentR F (bif v then a else b) := by cases v <;> assumption
   have fv : FvIn (StoreOk σ M.model.tcInterp) (bif v then a else b) := by
-    cases v <;> (intro p hp; dsimp only [cond] at hp; exact hfv p (by simp [LExpr.freeVars, hp]))
+    cases v <;> (intro p hp; dsimp only [cond] at hp; exact hfv p (by simp [hp]))
   obtain ⟨tr, sr⟩ := hr.sem hco ov fv Δ hw
   refine ⟨fun τ h => ?_, fun bv hh τ h h' => ?_⟩
   · obtain ⟨h1, h2, h3⟩ := HasTypeA.ite_inv h
@@ -717,7 +718,7 @@ theorem Rewrites.conn {env : Env Th}
     have hf := (OpsConsistentR.app_inv h1).1
     have oa := ha.ops hco (P0 ho).1
     exact .app (.app hf oa) (hb.ops (hco.addLits hl oa) (P0 ho).2)
-  · have hf : FvIn Q f := fun p hp => he p (by simp [LExpr.freeVars, hp])
+  · have hf : FvIn Q f := fun p hp => he p (by simp [hp])
     have fa := ha.fv Q hq (F0 Q he).1
     intro p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
@@ -858,7 +859,7 @@ private theorem rw_succ (ih : AllOK env M σ n) (d : Nat)
   | const m c => rw [rw.eq_2]; exact RwOK.prelude RwOK.pure_self
   | bvar m i => rw [rw.eq_3]; exact RwOK.prelude RwOK.pure_self
   | op m o ty => rw [rw.eq_4]; exact RwOK.prelude (ih.node d ctx (HExpr.of (.op m o ty)) none)
-  | fvar m x ty => rw [rw.eq_5]; exact RwOK.prelude (ih.var _ _ _ _ _)
+  | read m x ty => rw [rw.eq_5]; exact RwOK.prelude (ih.var _ _ _ _ _)
   | abs m name ty body =>
     rw [rw.eq_6]
     refine RwOK.prelude fun st => ?_

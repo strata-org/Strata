@@ -25,9 +25,12 @@ The statement list that checks a structured body against its contract declares e
 (`ProcBodyVerify.oldInits`), then runs the contract-wrapped body.  For every procedure of a
 program that `Core.typeCheck` returns, that list reads only variables it declares before
 (`Imperative.Block.freeVars` is empty) and every `exit` names a block enclosing it
-(`Core.ProcBodyVerify.typeCheck_verifyStmts_closed`).
+(`Core.ProcBodyVerify.typeCheck_verifyStmts_closed`), as it does for every procedure well typed
+by `TypeSpec.ProcWellTyped` in global scopes that bind nothing
+(`Core.ProcBodyVerify.verifyStmts_closed_of_procWellTyped`).
 
-Key theorem: `Core.ProcBodyVerify.typeCheck_verifyStmts_closed`. -/
+Key theorems: `Core.ProcBodyVerify.verifyStmts_closed_of_procWellTyped`,
+`Core.ProcBodyVerify.typeCheck_verifyStmts_closed`. -/
 
 namespace Core
 namespace ProcBodyVerify
@@ -107,11 +110,12 @@ private theorem stmt_closed {P : Program} {C : LContext CoreLParams} {ts ts' : T
         exact fv_declared hwt (by simpa [Stmt.freeVars] using hy)
       | set_det =>
         rename_i hx hwt _
-        simp only [Stmt.freeVars, List.mem_cons] at hy
+        simp only [Stmt.freeVars, Expression.locUses_eq, List.singleton_append,
+          List.mem_cons] at hy
         exact hy.elim (fun h => h ▸ by simp [hx]) (fv_declared hwt)
       | set_nondet =>
         rename_i hx _
-        simp only [Stmt.freeVars, List.mem_singleton] at hy
+        simp only [Stmt.freeVars, Expression.locUses_eq, List.mem_singleton] at hy
         exact hy ▸ by simp [hx]
       | assert | assume | cover =>
         rename_i hwt _
@@ -216,24 +220,18 @@ private theorem freeVars_checks {cs : List Command} {X : Statements}
 
 public section
 
-/-- **Type checking closes the verification statement list** of a procedure: for every
-    procedure `p` of a program that `Core.typeCheck` returns, given a factory or not and whatever
-    extra functions it adds, with a structured body `body`, the statement list that declares the
-    parameters and the `old` snapshots of the in-out parameters and then runs the
-    contract-wrapped body reads only variables it declares before, and every `exit` in it names
-    a block enclosing it. -/
-theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program' : Program)
-    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
-    (h : Core.typeCheck options program factory moreFns = .ok program')
-    (hana : program.CFGAnalysesCorrect) :
-    ∀ p md body opq, Decl.proc p md ∈ program'.decls → p.body = .structured body opq →
-      Block.freeVars (paramInits p.header ++ oldInits p.header ++ p.contractWrapped body) = [] ∧
+/-- **A well-typed procedure has a closed verification statement list**: for a procedure `p`
+    well typed (`TypeSpec.ProcWellTyped`) in global scopes that bind nothing, with a structured
+    body `body`, the statement list that declares the parameters and the `old` snapshots of the
+    in-out parameters and then runs the contract-wrapped body reads only variables it declares
+    before, and every `exit` in it names a block enclosing it. -/
+theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLParams}
+    {ts : TypeScopes} {p : Procedure} (hproc : ProcWellTyped P C0 ts p)
+    (hts : ∀ x, ts.find? x = none) {body : Statements} {opq : Bool}
+    (hb : p.body = .structured body opq) :
+    Block.freeVars (paramInits p.header ++ oldInits p.header ++ p.contractWrapped body) = [] ∧
       Block.exitsCoveredByBlocks [] (paramInits p.header ++ oldInits p.header ++
         p.contractWrapped body) := by
-  intro p md body opq hp hb
-  obtain ⟨C, -, -, ⟨hwt, -⟩, -⟩ :=
-    typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
-  obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
   have hbody := hproc.bodyTyped
   rw [hb] at hbody
   cases hbody with
@@ -267,7 +265,7 @@ theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program'
       refine ⟨l, HasBool.tt, _, .inl rfl, fun _ h => ?_⟩
       simp only [exprFV, Strata.Util.OrderedSet.mem_eraseDups] at h
       change _ ∈ LExpr.LExpr.getVars _ at h
-      simp [getVars_eq_freeVars_idents, LExpr.freeVars, HasBool.tt, Core.true] at h
+      simp [HasBool.tt, Core.true, LExpr.boolConst] at h
     | Default =>
       refine ⟨l, e, md', .inr rfl, fun x hx => ?_⟩
       obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1
@@ -276,19 +274,17 @@ theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program'
   have hpre : ∀ c ∈ Check.assumes (C := Command) p.spec.preconditions, ∃ l e md,
       (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
       ∀ x ∈ exprFV (P := Expression) e,
-        ((procBodyScopes (Lambda.TEnv.default (IDMeta := Unit)).context.types p).find?
-          x).isSome := by
+        ((procBodyScopes ts p).find? x).isSome := by
     intro c hc
     obtain ⟨⟨l, chk⟩, hm, rfl⟩ := List.mem_map.1 hc
     refine ⟨l, chk.expr, chk.md, .inl rfl, fun x hx => ?_⟩
     obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1
       (fv_declared (hproc.preconditionsTyped chk (hcl _ l chk hm)) hx)
-    simp [WP.procBodyScopes_of_procInputScopes default_types_find? hT]
+    simp [WP.procBodyScopes_of_procInputScopes hts hT]
   have hbc := stmts_closed hss
     (freeVars_checks hpost (X := []) fun _ h => by simp [Block.freeVars] at h)
   have hcw : ∀ x ∈ Block.freeVars (p.contractWrapped body),
-      ((procBodyScopes (Lambda.TEnv.default (IDMeta := Unit)).context.types p).find?
-        x).isSome := by
+      ((procBodyScopes ts p).find? x).isSome := by
     simp only [Procedure.contractWrapped, List.append_assoc]
     exact freeVars_checks hpre (by simpa using hbc.1)
   refine ⟨List.eq_nil_iff_forall_not_mem.2 fun y hy => ?_, ?_⟩
@@ -301,10 +297,12 @@ theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program'
     rcases freeVars_inits hO hy with ⟨s, hs, hy'⟩ | ⟨hy, hnO⟩
     · obtain ⟨⟨g, t⟩, hg, rfl⟩ := List.mem_map.1 hs
       simp only [Stmt.freeVars, exprFV, HasFvars.getFvars, LExpr.LExpr.getVars,
-        Strata.Util.OrderedSet.mem_eraseDups, List.mem_cons, List.not_mem_nil, or_false] at hy'
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil,
+        List.flatMap_nil, List.append_nil, Strata.Util.OrderedSet.mem_eraseDups,
+        List.mem_cons, List.not_mem_nil, or_false] at hy'
       exact hinP (g, t) (List.mem_append_left _ (List.mem_filter.1 hg).1) hy'
     obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1 (hcw y hy)
-    rcases procBodyScopes_find?_some (default_types_find? y) hproc.inputsNodup hproc.outputsNodup
+    rcases procBodyScopes_find?_some (hts y) hproc.inputsNodup hproc.outputsNodup
         hT with ⟨t, ht, -⟩ | ⟨hx, t, ht, -⟩ | ⟨-, -, g, t, hg, rfl, -⟩
     · exact hinP (y, t) (List.mem_append_left _ ht) rfl
     · refine hinP (y, t) (List.mem_append_right _ (List.mem_filter.2 ⟨ht, ?_⟩)) rfl
@@ -318,6 +316,26 @@ theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program'
       (hex _ fun s hs => by obtain ⟨_, _, _, _, rfl⟩ := hO s hs; exact ⟨_, rfl⟩))
       (block_exitsCoveredByBlocks_append _ _ _
         (block_exitsCoveredByBlocks_append _ _ _ (hc _) hbc.2) (hc _))
+
+/-- **Type checking closes the verification statement list** of a procedure: for every
+    procedure `p` of a program that `Core.typeCheck` returns, given a factory or not and whatever
+    extra functions it adds, with a structured body `body`, the statement list that declares the
+    parameters and the `old` snapshots of the in-out parameters and then runs the
+    contract-wrapped body reads only variables it declares before, and every `exit` in it names
+    a block enclosing it (`verifyStmts_closed_of_procWellTyped`). -/
+theorem typeCheck_verifyStmts_closed (options : VerifyOptions) (program program' : Program)
+    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
+    (h : Core.typeCheck options program factory moreFns = .ok program')
+    (hana : program.CFGAnalysesCorrect) :
+    ∀ p md body opq, Decl.proc p md ∈ program'.decls → p.body = .structured body opq →
+      Block.freeVars (paramInits p.header ++ oldInits p.header ++ p.contractWrapped body) = [] ∧
+      Block.exitsCoveredByBlocks [] (paramInits p.header ++ oldInits p.header ++
+        p.contractWrapped body) := by
+  intro p md body opq hp hb
+  obtain ⟨C, -, -, ⟨hwt, -⟩, -⟩ :=
+    typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
+  obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
+  exact verifyStmts_closed_of_procWellTyped hproc default_types_find? hb
 
 end -- public section
 

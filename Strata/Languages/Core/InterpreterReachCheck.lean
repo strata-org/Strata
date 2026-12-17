@@ -9,6 +9,7 @@ public import Strata.Languages.Core.InterpreterReachBuiltins
 import all Strata.Languages.Core.InterpreterReach
 import all Strata.DL.Lambda.FactoryProps
 import all Strata.DL.Lambda.LExpr
+public import Strata.DL.Lambda.LExprWF
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Languages.Core.ProcedureProps
@@ -73,8 +74,8 @@ inductive FragmentExpr (F : Lambda.Factory CoreLParams) (ok : LFunc CoreLParams 
   | const (m : ExpressionMetadata) (c : LConst) : c.isPrimitive = true →
       FragmentExpr F ok (.const m c)
   /-- A variable. -/
-  | fvar (m : ExpressionMetadata) (x : CoreIdent) (ty : Option LMonoTy) :
-      FragmentExpr F ok (.fvar m x ty)
+  | read (m : ExpressionMetadata) (x : CoreIdent) (ty : Option LMonoTy) :
+      FragmentExpr F ok (.read m x ty)
   /-- A conditional. -/
   | ite {m : ExpressionMetadata} {c t f : Expression.Expr} : FragmentExpr F ok c →
       FragmentExpr F ok t → FragmentExpr F ok f → FragmentExpr F ok (.ite m c t f)
@@ -90,7 +91,7 @@ inductive FragmentExpr (F : Lambda.Factory CoreLParams) (ok : LFunc CoreLParams 
 theorem callOfLFunc_args_smaller {F : Lambda.Factory CoreLParams} {e op : Expression.Expr}
     {args : List Expression.Expr} {fn : LFunc CoreLParams}
     (h : F.callOfLFunc e = some (op, args, fn)) : ∀ a ∈ args, a.sizeOf < e.sizeOf :=
-  Factory.callOfLFunc_smaller (T := CoreLParams.mono) h
+  FactoryG.callOfLFunc_smaller (T := CoreLParams) h
 
 /-- The decision procedure for the computable fragment (`FragmentExpr`), relative to a Boolean
     test `ok` on functions. -/
@@ -98,7 +99,7 @@ theorem callOfLFunc_args_smaller {F : Lambda.Factory CoreLParams} {e op : Expres
     (e : Expression.Expr) : Bool :=
   match e with
   | .const _ c => c.isPrimitive
-  | .fvar _ _ _ => true
+  | .read _ _ _ => true
   | .ite _ c t f => fragmentExpr F ok c && fragmentExpr F ok t && fragmentExpr F ok f
   | .eq _ a b => fragmentExpr F ok a && fragmentExpr F ok b
   | e' =>
@@ -115,10 +116,10 @@ theorem callOfLFunc_args_smaller {F : Lambda.Factory CoreLParams} {e op : Expres
 private theorem callOfLFunc_shape {F : Lambda.Factory CoreLParams} {e op : Expression.Expr}
     {args : List Expression.Expr} {fn : LFunc CoreLParams}
     (h : F.callOfLFunc e = some (op, args, fn)) :
-    (∀ m c, e ≠ .const m c) ∧ (∀ m x ty, e ≠ .fvar m x ty) ∧
+    (∀ m c, e ≠ .const m c) ∧ (∀ m x ty, e ≠ .read m x ty) ∧
       (∀ m c t f, e ≠ .ite m c t f) ∧ ∀ m a b, e ≠ .eq m a b := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> intros <;> rintro rfl <;>
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
 
 /-- **The fragment check decides the computable fragment**: `fragmentExpr F ok e` holds exactly
     when `e` is in the computable fragment relative to the functions `ok` admits. -/
@@ -131,7 +132,7 @@ theorem fragmentExpr_iff (F : Lambda.Factory CoreLParams) (ok : LFunc CoreLParam
     cases h with
     | const _ _ hc => exact hc
     | call hcall => exact absurd rfl ((callOfLFunc_shape hcall).1 _ _)
-  | case2 m x ty => exact ⟨fun _ => .fvar m x ty, fun _ => by simp [fragmentExpr]⟩
+  | case2 m x ty => exact ⟨fun _ => .read m x ty, fun _ => by simp [fragmentExpr]⟩
   | case3 m c t f ihc iht ihf =>
     rw [fragmentExpr]
     simp only [Bool.and_eq_true, ihc, iht, ihf]
@@ -213,22 +214,22 @@ theorem computableEval_of_fragment (F : Expression.Factory) (hF : EvalFactoryWF 
     ComputableEval F σ e := by
   induction h with
   | const m c hc => exact computableEval_const F hF σ m hc
-  | fvar m x ty =>
-    exact computableEval_fvar F hF hlit (hσ x (by simp [LExpr.LExpr.getVars]))
+  | read m x ty =>
+    exact computableEval_fvar F hF hlit (hσ x (by simp))
   | ite _ _ _ ihc iht ihf =>
     exact computableEval_ite F hF
-      (ihc fun x hx => hσ x (by simp [LExpr.LExpr.getVars, hx]))
-      (iht fun x hx => hσ x (by simp [LExpr.LExpr.getVars, hx]))
-      (ihf fun x hx => hσ x (by simp [LExpr.LExpr.getVars, hx]))
+      (ihc fun x hx => hσ x (by simp [hx]))
+      (iht fun x hx => hσ x (by simp [hx]))
+      (ihf fun x hx => hσ x (by simp [hx]))
   | eq _ _ iha ihb =>
     exact computableEval_eq F hF
-      (iha fun x hx => hσ x (by simp [LExpr.LExpr.getVars, hx]))
-      (ihb fun x hx => hσ x (by simp [LExpr.LExpr.getVars, hx]))
+      (iha fun x hx => hσ x (by simp [hx]))
+      (ihb fun x hx => hσ x (by simp [hx]))
   | call hcall hfn hop _ ih =>
     have hargs := fun a ha => ih a ha fun x hx =>
       hσ x (callOfLFunc_getVars_args _ _ _ _ _ hcall a ha x hx)
-    obtain ⟨m, name, ty, rfl, hget⟩ := Factory.callOfLFunc_getElem? hcall
-    rcases hok _ (Factory.getElem?_name hget ▸ hget) hfn with
+    obtain ⟨m, name, ty, rfl, hget⟩ := FactoryG.callOfLFunc_getElem? hcall
+    rcases hok _ (FactoryG.getElem?_name hget ▸ hget) hfn with
       hc | ⟨hm, hc, hce, hinl, body, hb, hv, hbody⟩
     · exact computableEval_op F hF hcall hc hop hargs
     · exact computableEval_userFn F hF hcall hm hc hce hb hinl hv hop hargs (hbody σ)
@@ -247,9 +248,9 @@ private theorem getLFuncCall_go_subst (sm : Map CoreIdent Expression.Expr) (d : 
   fun_induction getLFuncCall.go e acc
   · rename_i ih
     simpa [LExpr.substFvarsLifting.go, getLFuncCall.go] using ih hop
-  · simp [LExpr.substFvarsLifting.go, getLFuncCall.go]
+  · simp [getLFuncCall.go]
   · obtain ⟨m, name, ty, rfl⟩ := hop
-    simp [LExpr.substFvarsLifting.go, getLFuncCall.go]
+    simp [getLFuncCall.go]
 
 /-- Replacing free variables keeps a call of a factory function a call of the same function, its
     arguments replaced in. -/
@@ -260,13 +261,13 @@ private theorem callOfLFunc_subst {F : Lambda.Factory CoreLParams}
     F.callOfLFunc (LExpr.substFvarsLifting.go (T := CoreLParams) sm e d) =
       some (op, args.map (LExpr.substFvarsLifting.go (T := CoreLParams) sm · d), fn) := by
   have hg := callOfLFunc_getLFuncCall h
-  obtain ⟨m, name, ty, rfl, hget⟩ := Factory.callOfLFunc_getElem? h
-  have hl := Factory.callOfLFunc_arity h
+  obtain ⟨m, name, ty, rfl, hget⟩ := FactoryG.callOfLFunc_getElem? h
+  have hl := FactoryG.callOfLFunc_arity h
   simp only [getLFuncCall] at hg
   have hs := getLFuncCall_go_subst sm d e [] (by rw [hg]; exact ⟨m, name, ty, rfl⟩)
   rw [hg] at hs
   simp only [List.map_nil] at hs
-  simp only [Factory.callOfLFunc, getLFuncCall, hs, hget, List.length_map, hl, beq_self_eq_true,
+  simp only [FactoryG.callOfLFunc, getLFuncCall, hs, hget, List.length_map, hl, beq_self_eq_true,
     Bool.false_eq_true, ↓reduceIte]
 
 /-- **The fragment is closed under replacing variables by literals**: replacing the variables
@@ -278,19 +279,24 @@ theorem fragmentExpr_inline {F : Lambda.Factory CoreLParams} {ok : LFunc CoreLPa
   unfold LExpr.substFvarsLifting
   split
   · exact h
-  · generalize 0 = d
+  · obtain ⟨sm, hsm⟩ : ∃ sm : Map CoreIdent Expression.Expr, sm = ks.zip ls := ⟨_, rfl⟩
+    rw [← hsm]
+    generalize 0 = d
     induction h generalizing d with
-    | const m c hc => exact .const m c hc
-    | fvar m x ty =>
-      simp only [LExpr.substFvarsLifting.go]
+    | const m c hc =>
+      rw [LExpr.substFvarsLifting_go_const]; exact .const m c hc
+    | read m x ty =>
+      simp only [LExpr.substFvarsLifting_go_read_identifier]
       split
       · rename_i l hl
         obtain ⟨⟨k, l'⟩, hp, rfl⟩ := List.mem_map.1 (Map_find?_some_mem_values _ x l hl)
-        obtain ⟨m', c, rfl, -, hc⟩ := hls.mem (List.of_mem_zip hp).2
-        exact .const m c hc
-      · exact .fvar m x ty
-    | ite _ _ _ ihc iht ihf => exact .ite (ihc d) (iht d) (ihf d)
-    | eq _ _ iha ihb => exact .eq (iha d) (ihb d)
+        obtain ⟨m', c, rfl, -, hc⟩ := hls.mem (List.of_mem_zip (hsm ▸ hp)).2
+        simpa [LExpr.liftBVars, LExpr.replaceMetadata1] using FragmentExpr.const m c hc
+      · exact .read m x ty
+    | ite _ _ _ ihc iht ihf =>
+      rw [LExpr.substFvarsLifting_go_ite]; exact .ite (ihc d) (iht d) (ihf d)
+    | eq _ _ iha ihb =>
+      rw [LExpr.substFvarsLifting_go_eq]; exact .eq (iha d) (ihb d)
     | call hcall hfn hop _ ih =>
       exact .call (callOfLFunc_subst _ d hcall) hfn hop fun a ha => by
         obtain ⟨a', ha', rfl⟩ := List.mem_map.1 ha
@@ -329,8 +335,8 @@ theorem fragmentExpr_inline {F : Lambda.Factory CoreLParams} {ok : LFunc CoreLPa
 /-- A function a factory looks up under the name of a function of its array is that function. -/
 private theorem getElem?_of_mem_name {F : Lambda.Factory CoreLParams} {fn fn' : LFunc CoreLParams}
     (hmem : fn ∈ F.toArray) (h : F[fn.name.name]? = some fn') : fn' = fn := by
-  obtain ⟨hs, hget⟩ := Factory.mem_name_eq_getElem hmem rfl
-  exact (Factory.getElem?_some_getElem h).symm.trans hget
+  obtain ⟨hs, hget⟩ := FactoryG.mem_name_eq_getElem hmem rfl
+  exact (FactoryG.getElem?_some_getElem h).symm.trans hget
 
 /-- The conditions under which the fragment's functions are computed on literals: the model's
     factory meets the conditions of evaluator soundness (`EvalFactoryWF`), none of its constructors
@@ -373,7 +379,7 @@ private theorem coreFactory_not_constr {fn : LFunc CoreLParams} (h : fn ∈ Core
   have hall : (Core.WFFactoryArray.toList.all fun w => !w.func.isConstr) = true := by
     simp only [Core.WFFactoryArray, Array.toList_appendList]
     decide +kernel
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem h)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem h)
   simpa using List.all_eq_true.mp hall w (Array.mem_toList_iff.mpr hw)
 
 /-- **Program factories meet `FragmentFactoryWF`**: a well-formed factory each of whose functions
@@ -447,7 +453,7 @@ type (`notRealResult_of_hasTypeA`). -/
 @[expose] def annNotReal : Expression.Expr → Bool
   | .const _ c => notRealResult c.ty
   | .op _ _ ty => ty.all notRealResult
-  | .fvar _ _ ty => ty.all notRealResult
+  | .read _ _ ty => ty.all notRealResult
   | .bvar _ _ => true
   | .abs _ _ ty b => ty.all notRealResult && annNotReal b
   | .quant _ _ _ ty tr b => ty.all notRealResult && annNotReal tr && annNotReal b
@@ -463,7 +469,7 @@ private theorem notRealResult_of_hasTypeA {Δ : List LMonoTy} {e : Expression.Ex
   induction h with
   | const => exact he
   | op => simpa [annNotReal] using he
-  | fvar => simpa [annNotReal] using he
+  | read => simpa [annNotReal] using he
   | bvar hi => exact hΔ _ (List.mem_of_getElem? hi)
   | abs _ ih =>
     simp only [annNotReal, Bool.and_eq_true, Option.all_some] at he
@@ -486,12 +492,12 @@ private theorem annNotReal_annotateFvars {ann : CoreIdent → Option LMonoTy}
     (hann : ∀ x t, ann x = some t → notRealResult t = true) {e : Expression.Expr}
     (he : annNotReal e = true) : annNotReal (e.annotateFvars ann) = true := by
   induction e with
-  | fvar m x ty =>
-    simp only [LExpr.annotateFvars, annNotReal] at he ⊢
+  | read m x ty =>
+    simp only [LExpr.annotateFvars_read_identifier, annNotReal] at he ⊢
     split
     · rename_i t ht; exact by simpa using hann x t ht
     · exact he
-  | _ => simp_all [LExpr.annotateFvars, annNotReal]
+  | _ => simp_all [annNotReal]
 
 /-- **The expressions of the fragment** of the factory `F`: the computable fragment relative to
     the functions of the fragment (`fragmentFns`), with no annotation of result type `real`

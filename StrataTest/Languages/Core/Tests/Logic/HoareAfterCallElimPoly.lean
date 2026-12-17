@@ -91,7 +91,7 @@ private abbrev sI : Core.Expression.Ident := ⟨"s", ()⟩
 
 /-- The variable `x`, annotated with the type `T`. -/
 private abbrev tv (x : Core.Expression.Ident) (T : Lambda.LMonoTy) : Core.Expression.Expr :=
-  .fvar Core.valueLoc x (some T)
+  .read Core.valueLoc x (some T)
 
 /-- `a == b`, at the type `T`. -/
 private abbrev eqE (a b : Core.Expression.Ident) (T : Lambda.LMonoTy) : Core.Expression.Expr :=
@@ -168,7 +168,7 @@ private theorem test_decl : ast.decls[1]? = some (.proc testProc testMd) := by n
 private theorem idProc_mapTys (T : Lambda.LMonoTy) (f : Lambda.LMonoTy → Lambda.LMonoTy) :
     (idProc T).mapTys f [] = idProc (f T) := by
   simp [Core.Procedure.mapTys, idProc, Core.mapStmtsTys, Core.mapCmdTys, Core.mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.ExprOrNondet.map]
 
 /-- Substituting `T` for `a` in `Id` gives `idProc T`. -/
@@ -180,7 +180,7 @@ private theorem id_subst (T : Lambda.LMonoTy) :
 private theorem test_subst (T : Lambda.LMonoTy) :
     testProc.mapTys (Lambda.LMonoTy.subst (Lambda.Subst.singleton "b" T)) [] = testShape := by
   simp [Core.Procedure.mapTys, testShape, Core.mapStmtsTys, Core.mapCmdTys, Core.mapCmdWith,
-    Lambda.mapExprTys, Lambda.LExpr.replaceUserProvidedType, Imperative.Block.mapExpr,
+    Lambda.mapExprTys, Imperative.Block.mapExpr,
     Imperative.Stmt.mapExpr, Imperative.CallArg.mapInput, Lambda.mapLTyTys,
     Lambda.LMonoTy.subst_ground _ .int rfl]
 
@@ -194,7 +194,7 @@ private theorem id_factory : ast.factoryBeforeProcedure "Id" = Core.Factory :=
 private theorem idProc_checks (T : Lambda.LMonoTy) :
     Core.Logic.Hoare.Procedure.contractChecksTyped (idProc T) := by
   simp [Core.Logic.Hoare.Procedure.contractChecksTyped, idProc, ListMap.toList,
-    Lambda.LExpr.typeCheck, guard]
+    guard]
 
 /-- **`idProc T`'s body meets its contract**: `r := x` ends with `r == x`. -/
 private theorem idProc_triple (T : Lambda.LMonoTy) (F : Lambda.Factory Core.CoreLParams)

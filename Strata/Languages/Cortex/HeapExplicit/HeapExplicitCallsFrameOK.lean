@@ -46,6 +46,28 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
+/-- A variable that an expression of a command reads is one the command uses. -/
+theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs) {x : Core.CoreIdent}
+    (hx : x ∈ LocExpr.fvs e) : x ∈ c.usedVars := by
+  unfold IRCmd.usedVars
+  split <;> first
+    | exact List.mem_flatMap.mpr ⟨e, he, hx⟩
+    | exact List.mem_flatMap.mpr ⟨e, he, LocExpr.fvs_sub_hfvs e x hx⟩
+
+/-- A command whose expressions may not read locations that are not variables uses the variables
+its expressions' erasures read. -/
+theorem IRCmd.usedVars_of_not_readsOK {c : IRCmd} (h : ¬ ReadsOK c) :
+    c.usedVars = c.exprs.flatMap LocExpr.hfvs := by
+  unfold IRCmd.usedVars
+  split <;> first | rfl | exact absurd trivial h
+
+/-- A variable that the erasure of an expression of such a command reads is one the command
+uses. -/
+theorem IRCmd.hfvs_mem_usedVars_of_not_readsOK {c : IRCmd} (h : ¬ ReadsOK c) {e : Expr}
+    (he : e ∈ c.exprs) {x : Core.CoreIdent} (hx : x ∈ LocExpr.hfvs e) : x ∈ c.usedVars := by
+  rw [IRCmd.usedVars_of_not_readsOK h]
+  exact List.mem_flatMap.mpr ⟨e, he, hx⟩
+
 /-- A body whose names have no prefix `$heap` has commands and conditions that name none, and
 handlers that bind none. -/
 theorem body_off {Γ : UnorderedProgram} {b : Body}
@@ -58,11 +80,20 @@ theorem body_off {Γ : UnorderedProgram} {b : Body}
     h x (List.mem_append_left _ (List.mem_append_left _ hx))
   have hd : ∀ x ∈ b.declared, ¬ pfx.isPrefixOf x.name := fun x hx =>
     h x (List.mem_append_left _ (List.mem_append_right _ hx))
-  refine ⟨fun lb hlb c hc => ⟨fun e he => expr_off fun x hx => hu x ?_, fun y hy => ?_⟩,
+  have husedVars : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ x ∈ c.usedVars,
+      ¬ pfx.isPrefixOf x.name := fun lb hlb c hc x hx =>
+    hu x (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.mpr
+      ⟨c, hc, List.mem_append_left _ hx⟩)⟩)
+  refine ⟨fun lb hlb c hc =>
+      ⟨fun e he x hx => husedVars lb hlb c hc x (IRCmd.fvs_mem_usedVars he hx),
+        fun hr e he => ?_, fun y hy => ?_⟩,
     fun lb hlb e lt lf md htr => expr_off fun x hx => hu x ?_,
     fun hd' hh => h _ (List.mem_append_right _ (List.mem_map_of_mem hh))⟩
-  · exact List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.mpr
-      ⟨c, hc, List.mem_append_left _ (List.mem_flatMap.mpr ⟨e, he, hx⟩)⟩)⟩
+  · cases hre : e.hasRead
+    · rfl
+    · exact absurd pfx_heapVar (husedVars lb hlb c hc heapIdent
+        (IRCmd.hfvs_mem_usedVars_of_not_readsOK hr he
+          (LocExpr.heapIdent_mem_hfvs_of_hasRead e hre)))
   · have hmem : ∀ x : Core.Expression.Ident, x ∈ c.updated ∨ x ∈ c.declared →
         ¬ pfx.isPrefixOf x.name := by
       rintro x (hx | hx)
@@ -75,9 +106,13 @@ theorem body_off {Γ : UnorderedProgram} {b : Body}
       | init x _ _ _ =>
         simp only [assignedNames, List.mem_singleton] at hy
         subst hy; exact hmem _ (.inr (List.mem_singleton_self _))
-      | set x _ _ =>
-        simp only [assignedNames, List.mem_singleton] at hy
-        subst hy; exact hmem _ (.inl (List.mem_singleton_self _))
+      | set l _ _ =>
+        cases l with
+        | var x =>
+          simp only [assignedNames, Location.assigned, List.map_cons, List.map_nil,
+            List.mem_singleton] at hy
+          subst hy; exact hmem _ (.inl (List.mem_singleton_self _))
+        | _ => simp [assignedNames, Location.assigned] at hy
       | _ => simp [assignedNames] at hy
     | call lhs _ _ _ | virtualCall lhs _ _ _ _ =>
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
@@ -215,7 +250,7 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
       match c, hcs with
       | .cmd (.init x t e md), hcs => exact hadd m x t hm (hcs x t e md (.head _))
       | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ => exact hm
-      | .readField .., _ | .writeField .., _ | .new .., _ | .newArray .., _ | .readElem .., _
+      | .new .., _ | .newArray .., _ | .readElem .., _
       | .writeElem .., _ | .arrayLength .., _ | .instanceOf .., _ | .instanceOfComponent .., _
       | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ | .opaque .., _ => exact hm
   have hbs : ∀ (bs : List (Label × LBlock)) (m : List (String × String)), (∀ lb ∈ bs, ∀ x t e md,
@@ -237,7 +272,7 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
 theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c₀ : IRCmd}
     {cs : List IRCmd}
     (h : lowerCmd Γ rv c₀ = .ok cs) {x : Core.Expression.Ident} {t : LTy}
-    {e : ExprOrNondet Core.Expression} {md : MD} (hx : IRCmd.cmd (.init x t e md) ∈ cs) :
+    {e : ExprOrNondet CortexExpression} {md : MD} (hx : IRCmd.cmd (.init x t e md) ∈ cs) :
     c₀ = .cmd (.init x t e md) := by
   have hchk : ∀ (a : Bool) (n : String) (e' : Expr) (md' : MD),
       IRCmd.cmd (.init x t e md) ∉ (checkOf Γ a n e' md').map IRCmd.cmd := by
@@ -248,18 +283,6 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c
     · cases hc
     · split at hc <;> simp only [List.mem_singleton] at hc <;> subst hc <;> cases he
   cases c₀ with
-  | readField y o r md' =>
-    obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
-    simp only [List.mem_append, List.mem_singleton] at hx
-    rcases hx with hx | hx
-    · split at hx <;> simp at hx
-    · cases hx
-  | writeField o r w md' =>
-    obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
-    simp only [List.mem_append, List.mem_singleton] at hx
-    rcases hx with hx | hx
-    · exact absurd hx (hchk _ _ _ _)
-    · simp [setTo] at hx
   | new y k inits md' =>
     obtain ⟨wss, hwss, rfl⟩ := lowerCmd_new h
     exfalso
@@ -273,8 +296,14 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c
       obtain ⟨rd, -, e₁, -, rfl⟩ := hwss.mem_right hws
       simp [writeSet, setTo] at hx
   | cmd c =>
-    rw [lowerCmd_cmd] at h
-    cases h
+    rcases lowerCmd_cmd_cases h with ⟨o, r, w, md', rfl⟩ | ⟨y, m, o, r, ty, md', rfl⟩ | ⟨-, -, rfl⟩
+    · obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
+      simp only [List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | hx
+      · exact absurd hx (hchk _ _ _ _)
+      · simp [setTo] at hx
+    · obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
+      cases List.mem_singleton.mp hx
     rcases List.mem_cons.mp hx with hx | hx
     · exact hx.symm
     · cases c with
@@ -282,10 +311,9 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c
         cases e' <;> simp only [nondetAssume] at hx
         · cases hx
         · split at hx <;> simp [assumeSafe] at hx
-      | set _ e' _ =>
-        cases e' <;> simp only [nondetAssume] at hx
-        · cases hx
-        · split at hx <;> simp [assumeSafe] at hx
+      | set l e' _ =>
+        cases l <;> cases e' <;> simp only [nondetAssume] at hx
+        all_goals first | cases hx | (split at hx <;> simp [assumeSafe] at hx)
       | _ => cases hx
   | readElem y a i ety md' | writeElem a i y ety md' | newArray y ety a md' =>
     obtain ⟨vs, m⟩ := ety

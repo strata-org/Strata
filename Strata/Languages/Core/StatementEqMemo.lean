@@ -60,8 +60,8 @@ def exprEqM (a b : Expression.Expr) : ExprEqM (Decidable (a = b)) :=
     castDec (LExpr.op.injEq ..) (andM (ptrDecEq m m') (andM (ptrDecEq o o') (ptrDecEq ty ty')))
   | .bvar m i, .bvar m' i' =>
     castDec (LExpr.bvar.injEq ..) (andM (ptrDecEq m m') (ptrDecEq i i'))
-  | .fvar m x ty, .fvar m' x' ty' =>
-    castDec (LExpr.fvar.injEq ..) (andM (ptrDecEq m m') (andM (ptrDecEq x x') (ptrDecEq ty ty')))
+  | .read m x ty, .read m' x' ty' =>
+    castDec (LExpr.read.injEq ..) (andM (ptrDecEq m m') (andM (ptrDecEq x x') (ptrDecEq ty ty')))
   | .abs m n ty e, .abs m' n' ty' e' =>
     castDec (LExpr.abs.injEq ..) <| andM (ptrDecEq m m') <| andM (ptrDecEq n n') <|
       andM (ptrDecEq ty ty') (exprEqM e e')
@@ -340,7 +340,7 @@ def exprEqFuel {β : Type} [Subsingleton β] {P Q : Prop} (a b : Expression.Expr
       else no (hn (by simp_all))
     | .bvar m i, .bvar m' i', n + 1 =>
       if h : m = m' ∧ i = i' then yes (hy (by rw [h.1, h.2])) n else no (hn (by simp_all))
-    | .fvar m x ty, .fvar m' x' ty', n + 1 =>
+    | .read m x ty, .read m' x' ty', n + 1 =>
       if h : m = m' ∧ x = x' ∧ ty = ty' then yes (hy (by rw [h.1, h.2.1, h.2.2])) n
       else no (hn (by simp_all))
     | .abs m s ty e, .abs m' s' ty' e', n + 1 =>

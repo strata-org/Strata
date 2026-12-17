@@ -4,6 +4,8 @@
   SPDX-License-Identifier: Apache-2.0 OR MIT
 -/
 module
+public import Strata.DL.Lambda.LExpr
+public import Strata.DL.Lambda.LExprWF
 public import Strata.DL.Lambda.LExprEvalFully
 public import Strata.DL.Lambda.FactoryWF
 public import Strata.DL.Lambda.LStateProps
@@ -57,11 +59,12 @@ variable {Tbase : LExprParams}
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- `liftBVars` does not change the free variables (only shifts de Bruijn indices). -/
-theorem getVars_liftBVars (k : Nat) (e : LExpr Tbase.mono) (c : Nat) :
+theorem getVars_liftBVars (k : Nat) (e : LExprM Tbase) (c : Nat) :
     LExpr.LExpr.getVars (LExpr.liftBVars k e c) = LExpr.LExpr.getVars e := by
   induction e generalizing c with
-  | const | op | fvar => rfl
-  | bvar m i => simp only [LExpr.liftBVars]; split <;> rfl
+  | const | op => simp [LExpr.liftBVars]
+  | read => simp [LExpr.liftBVars, LocShape.mapChildren_identifier]
+  | bvar m i => simp only [LExpr.liftBVars]; split <;> simp only [LExpr.LExpr.getVars]
   | abs _ _ _ _ ih => simp only [LExpr.liftBVars, LExpr.LExpr.getVars]; exact ih (c + 1)
   | quant _ _ _ _ _ _ iht ihb =>
     simp only [LExpr.liftBVars, LExpr.LExpr.getVars]; rw [iht (c + 1), ihb (c + 1)]
@@ -73,11 +76,11 @@ theorem getVars_liftBVars (k : Nat) (e : LExpr Tbase.mono) (c : Nat) :
 omit [DecidableEq Tbase.IDMeta] in
 /-- `replaceUserProvidedType` does not change the free variables, whatever it does to operator
     annotations. -/
-theorem getVars_replaceUserProvidedType_opAnnot (e : LExpr Tbase.mono)
+theorem getVars_replaceUserProvidedType_opAnnot (e : LExprM Tbase)
     (f : LMonoTy → LMonoTy) (opAnnot : Identifier Tbase.IDMeta → Option LMonoTy → Option LMonoTy) :
     LExpr.LExpr.getVars (LExpr.replaceUserProvidedType e f opAnnot) = LExpr.LExpr.getVars e := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read => simp
   | abs _ _ _ _ ih => simp only [LExpr.replaceUserProvidedType, LExpr.LExpr.getVars]; exact ih
   | quant _ _ _ _ _ _ iht ihb =>
     simp only [LExpr.replaceUserProvidedType, LExpr.LExpr.getVars]; rw [iht, ihb]
@@ -88,13 +91,13 @@ theorem getVars_replaceUserProvidedType_opAnnot (e : LExpr Tbase.mono)
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- `replaceUserProvidedType` does not change the free variables. -/
-theorem getVars_replaceUserProvidedType (e : LExpr Tbase.mono) (f : LMonoTy → LMonoTy) :
+theorem getVars_replaceUserProvidedType (e : LExprM Tbase) (f : LMonoTy → LMonoTy) :
     LExpr.LExpr.getVars (LExpr.replaceUserProvidedType e f) = LExpr.LExpr.getVars e :=
   getVars_replaceUserProvidedType_opAnnot e f _
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- `applyTypeSubst` does not change the free variables (only type annotations). -/
-theorem getVars_applyTypeSubst (e : LExpr Tbase.mono) (S : Subst) :
+theorem getVars_applyTypeSubst (e : LExprM Tbase) (S : Subst) :
     LExpr.LExpr.getVars (e.applyTypeSubst S) = LExpr.LExpr.getVars e := by
   unfold LExpr.applyTypeSubst
   split
@@ -103,20 +106,20 @@ theorem getVars_applyTypeSubst (e : LExpr Tbase.mono) (S : Subst) :
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- `replaceMetadata1` does not change the free variables. -/
-theorem getVars_replaceMetadata1 (r : Tbase.Metadata) (e : LExpr Tbase.mono) :
+theorem getVars_replaceMetadata1 (r : Tbase.Metadata) (e : LExprM Tbase) :
     LExpr.LExpr.getVars (LExpr.replaceMetadata1 r e) = LExpr.LExpr.getVars e := by
-  cases e <;> rfl
+  cases e <;> simp [LExpr.replaceMetadata1]
 
 /-- `replaceMetadata1` does not change `isValue` (metadata-irrelevant). -/
 theorem isValue_replaceMetadata1 [Inhabited Tbase.IDMeta] (F : @Factory Tbase) (r : Tbase.Metadata)
-    (e : LExpr Tbase.mono) :
+    (e : LExprM Tbase) :
     LExpr.isValue F (LExpr.replaceMetadata1 r e) = LExpr.isValue F e :=
   isValue_eraseMetadata_eq F (LExpr.replaceMetadata1 r e) e (LExpr.eraseMetadata_replaceMetadata1 r e)
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- Free variables introduced by `mkApp` come from the head or an argument. -/
-theorem getVars_mkApp_mem (m : Tbase.Metadata) (op : LExpr Tbase.mono)
-    (args : List (LExpr Tbase.mono)) (y : Tbase.Identifier)
+theorem getVars_mkApp_mem (m : Tbase.Metadata) (op : LExprM Tbase)
+    (args : List (LExprM Tbase)) (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.mkApp m op args)) :
     y ∈ LExpr.LExpr.getVars op ∨ ∃ a ∈ args, y ∈ LExpr.LExpr.getVars a := by
   induction args generalizing op with
@@ -132,8 +135,8 @@ theorem getVars_mkApp_mem (m : Tbase.Metadata) (op : LExpr Tbase.mono)
 
 /-- Characterize the free variables introduced by `substFvarsLifting.go`. -/
 private theorem getVars_substFvarsLifting_go_mem
-    (sm : Map Tbase.Identifier (LExpr Tbase.mono))
-    (e : LExpr Tbase.mono) (depth : Nat) (y : Tbase.Identifier)
+    (sm : Map Tbase.Identifier (LExprM Tbase))
+    (e : LExprM Tbase) (depth : Nat) (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.substFvarsLifting.go sm e depth)) :
     (y ∈ LExpr.LExpr.getVars e ∧ Map.find? sm y = none) ∨
     (∃ k v, Map.find? sm k = some v ∧ y ∈ LExpr.LExpr.getVars v) := by
@@ -141,21 +144,21 @@ private theorem getVars_substFvarsLifting_go_mem
   | const | op | bvar =>
     simp only [LExpr.substFvarsLifting.go, LExpr.LExpr.getVars] at hy
     simp at hy
-  | fvar m x ty =>
-    simp only [LExpr.substFvarsLifting.go] at hy
+  | read m x ty =>
+    simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier] at hy
     cases hf : Map.find? sm x with
     | none =>
       rw [hf] at hy
-      simp only [LExpr.LExpr.getVars, List.mem_singleton] at hy
+      simp only [LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
       subst hy
-      exact Or.inl ⟨by simp [LExpr.LExpr.getVars], hf⟩
+      exact Or.inl ⟨by simp [LocShape.vars], hf⟩
     | some v =>
       rw [hf] at hy
       rw [getVars_replaceMetadata1, getVars_liftBVars] at hy
       exact Or.inr ⟨x, v, hf, hy⟩
   | abs _ _ _ _ ih =>
     simp only [LExpr.substFvarsLifting.go, LExpr.LExpr.getVars] at hy
-    exact ih (depth + 1) hy
+    simpa [LExpr.LExpr.getVars] using ih (depth + 1) hy
   | quant _ _ _ _ _ _ iht ihb =>
     simp only [LExpr.substFvarsLifting.go, LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with h | h
@@ -198,8 +201,8 @@ private theorem getVars_substFvarsLifting_go_mem
 
 /-- Characterize the free variables introduced by `substFvarsLifting`. -/
 theorem getVars_substFvarsLifting_mem
-    (sm : Map Tbase.Identifier (LExpr Tbase.mono))
-    (e : LExpr Tbase.mono) (y : Tbase.Identifier)
+    (sm : Map Tbase.Identifier (LExprM Tbase))
+    (e : LExprM Tbase) (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.substFvarsLifting e sm)) :
     (y ∈ LExpr.LExpr.getVars e ∧ Map.find? sm y = none) ∨
     (∃ k v, Map.find? sm k = some v ∧ y ∈ LExpr.LExpr.getVars v) := by
@@ -216,10 +219,10 @@ omit [DecidableEq Tbase.IDMeta] in
 /-- Free variables of the arguments extracted by `getLFuncCall.go` are contained
     in the free variables of the whole expression together with the accumulator. -/
 private theorem getLFuncCall_go_getVars_mem
-    (e : LExpr Tbase.mono) (acc : List (LExpr Tbase.mono))
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono))
+    (e : LExprM Tbase) (acc : List (LExprM Tbase))
+    (op : LExprM Tbase) (args : List (LExprM Tbase))
     (h : getLFuncCall.go e acc = (op, args))
-    (a : LExpr Tbase.mono) (ha : a ∈ args)
+    (a : LExprM Tbase) (ha : a ∈ args)
     (y : Tbase.Identifier) (hy : y ∈ LExpr.LExpr.getVars a) :
     y ∈ LExpr.LExpr.getVars e ∨ (∃ b ∈ acc, y ∈ LExpr.LExpr.getVars b) := by
   match e with
@@ -241,7 +244,7 @@ private theorem getLFuncCall_go_getVars_mem
     · exact Or.inr ⟨a, ha', hy⟩
   | .app m1 (.const _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .app m1 (.bvar _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
-  | .app m1 (.fvar _ _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
+  | .app m1 (.read _ _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .app m1 (.abs _ _ _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .app m1 (.quant _ _ _ _ _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .app m1 (.ite _ _ _ _) arg2 => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
@@ -249,7 +252,7 @@ private theorem getLFuncCall_go_getVars_mem
   | .const _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .op _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .bvar _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
+  | .read _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact Or.inr ⟨a, ha, hy⟩
@@ -259,10 +262,10 @@ private theorem getLFuncCall_go_getVars_mem
 omit [DecidableEq Tbase.IDMeta] in
 /-- Free variables of a `callOfLFunc` argument are contained in the whole
     expression's free variables. -/
-theorem callOfLFunc_getVars_args (F : @Factory Tbase) (e : LExpr Tbase.mono)
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono)) (f : LFunc Tbase)
+theorem callOfLFunc_getVars_args (F : @Factory Tbase) (e : LExprM Tbase)
+    (op : LExprM Tbase) (args : List (LExprM Tbase)) (f : LFunc Tbase)
     (h : F.callOfLFunc e = some (op, args, f))
-    (a : LExpr Tbase.mono) (ha : a ∈ args)
+    (a : LExprM Tbase) (ha : a ∈ args)
     (y : Tbase.Identifier) (hy : y ∈ LExpr.LExpr.getVars a) :
     y ∈ LExpr.LExpr.getVars e := by
   have hget : getLFuncCall e = (op, args) := callOfLFunc_getLFuncCall h
@@ -276,7 +279,7 @@ omit [DecidableEq Tbase.IDMeta] in
 theorem lfunc_body_getVars_subset_keys
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (lfunc : LFunc Tbase) (hwf : LFuncWF lfunc)
-    (body : LExpr Tbase.mono) (hbody : lfunc.body = some body)
+    (body : LExprM Tbase) (hbody : lfunc.body = some body)
     (y : Tbase.Identifier) (hy : y ∈ LExpr.LExpr.getVars body) :
     y ∈ lfunc.inputs.keys := by
   rw [getVars_eq_freeVars_idents, List.mem_map] at hy
@@ -303,39 +306,39 @@ open Strata
 /-- `substFvarsFromEnv` agrees on expressions when the environments agree on the
     free variables. -/
 theorem substFvarsFromEnv_env_congr {Tbase : LExprParams}
-    (env₁ env₂ : Env Tbase) (e : LExpr Tbase.mono)
+    (env₁ env₂ : Env Tbase) (e : LExprM Tbase)
     (hagree : ∀ x ∈ LExpr.LExpr.getVars e, env₁ x = env₂ x) :
     LExpr.substFvarsFromEnv env₁ e = LExpr.substFvarsFromEnv env₂ e := by
   induction e with
-  | const | op | bvar => rfl
-  | fvar m x ty =>
-    simp only [LExpr.substFvarsFromEnv]
-    rw [hagree x (by simp [LExpr.LExpr.getVars])]
-  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv]; rw [ih hagree]
+  | const | op | bvar => simp
+  | read m x ty =>
+    simp only [LExpr.substFvarsFromEnv_read_identifier]
+    rw [hagree x (by simp [LocShape.vars])]
+  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv_abs]; rw [ih (by simpa [LExpr.LExpr.getVars] using hagree)]
   | quant _ _ _ _ _ _ iht ihb =>
-    simp only [LExpr.substFvarsFromEnv]
-    rw [iht (fun x hx => hagree x (List.mem_append_left _ hx)),
-        ihb (fun x hx => hagree x (List.mem_append_right _ hx))]
+    simp only [LExpr.substFvarsFromEnv_quant]
+    rw [iht (fun x hx => hagree x (by simp [hx])),
+        ihb (fun x hx => hagree x (by simp [hx]))]
   | app _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv]
-    rw [ih1 (fun x hx => hagree x (List.mem_append_left _ hx)),
-        ih2 (fun x hx => hagree x (List.mem_append_right _ hx))]
+    simp only [LExpr.substFvarsFromEnv_app]
+    rw [ih1 (fun x hx => hagree x (by simp [hx])),
+        ih2 (fun x hx => hagree x (by simp [hx]))]
   | ite _ _ _ _ ih1 ih2 ih3 =>
-    simp only [LExpr.substFvarsFromEnv]
-    rw [ih1 (fun x hx => hagree x (List.mem_append_left _ (List.mem_append_left _ hx))),
-        ih2 (fun x hx => hagree x (List.mem_append_left _ (List.mem_append_right _ hx))),
-        ih3 (fun x hx => hagree x (List.mem_append_right _ hx))]
+    simp only [LExpr.substFvarsFromEnv_ite]
+    rw [ih1 (fun x hx => hagree x (by simp [hx])),
+        ih2 (fun x hx => hagree x (by simp [hx])),
+        ih3 (fun x hx => hagree x (by simp [hx]))]
   | eq _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv]
-    rw [ih1 (fun x hx => hagree x (List.mem_append_left _ hx)),
-        ih2 (fun x hx => hagree x (List.mem_append_right _ hx))]
+    simp only [LExpr.substFvarsFromEnv_eq]
+    rw [ih1 (fun x hx => hagree x (by simp [hx])),
+        ih2 (fun x hx => hagree x (by simp [hx]))]
 
 /-- No value the store holds mentions a variable the store binds. -/
 @[expose] public def Env.Idempotent {T : LExprParams} (env : Env T) : Prop :=
   ∀ x v, env x = some v → ∀ y ∈ LExpr.LExpr.getVars v, env y = none
 
 /-- `y` is an unbound variable of `e` or a variable of the value `env` gives a variable of `e`. -/
-@[expose] public def VarOrigin {T : LExprParams} (env : Env T) (e : LExpr T.mono)
+@[expose] public def VarOrigin {T : LExprParams} (env : Env T) (e : LExprM T)
     (y : T.Identifier) : Prop :=
   (y ∈ LExpr.LExpr.getVars e ∧ env y = none) ∨
     ∃ x v, x ∈ LExpr.LExpr.getVars e ∧ env x = some v ∧ y ∈ LExpr.LExpr.getVars v
@@ -347,7 +350,7 @@ public theorem Env.idempotent_of_getVars_nil {T : LExprParams} {env : Env T}
 
 /-- An origin of `y` in `a` is an origin in `b` when every variable of `a` is one of `b`. -/
 theorem getVars_origin_mono {Tbase : LExprParams} {env : Env Tbase}
-    {a b : LExpr Tbase.mono} {y : Tbase.Identifier}
+    {a b : LExprM Tbase} {y : Tbase.Identifier}
     (hab : ∀ z ∈ LExpr.LExpr.getVars a, z ∈ LExpr.LExpr.getVars b)
     (hy : VarOrigin env a y) : VarOrigin env b y := by
   rcases hy with ⟨hya, hnone⟩ | ⟨x, v, hxa, hxv, hyv⟩
@@ -357,42 +360,44 @@ theorem getVars_origin_mono {Tbase : LExprParams} {env : Env Tbase}
 /-- Every variable of `substFvarsFromEnv env e` is a variable of `e` that `env` does not
     bind, or a variable of the value `env` gives a variable of `e`. -/
 theorem getVars_substFvarsFromEnv_origin {Tbase : LExprParams} (env : Env Tbase)
-    (e : LExpr Tbase.mono) (y : Tbase.Identifier)
+    (e : LExprM Tbase) (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.substFvarsFromEnv env e)) :
     VarOrigin env e y := by
   induction e with
-  | const | op | bvar => simp [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars] at hy
-  | fvar m x ty =>
-    simp only [LExpr.substFvarsFromEnv] at hy
+  | const | op | bvar => simp [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op, LExpr.substFvarsFromEnv_bvar] at hy
+  | read m x ty =>
+    simp only [LExpr.substFvarsFromEnv_read_identifier] at hy
     cases hv : env x with
     | none =>
       rw [hv] at hy
-      simp only [LExpr.LExpr.getVars, List.mem_singleton] at hy
+      simp only [LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
       subst hy
-      exact Or.inl ⟨by simp [LExpr.LExpr.getVars], hv⟩
-    | some v => rw [hv, getVars_replaceMetadata1] at hy; exact Or.inr ⟨x, v, by simp [LExpr.LExpr.getVars], hv, hy⟩
-  | abs _ _ _ _ ih => exact ih hy
+      exact Or.inl ⟨by simp [LocShape.vars], hv⟩
+    | some v => rw [hv, getVars_replaceMetadata1] at hy; exact Or.inr ⟨x, v, by simp [LocShape.vars], hv, hy⟩
+  | abs _ _ _ _ ih =>
+    have h := ih (by simpa [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op, LExpr.substFvarsFromEnv_bvar, LExpr.substFvarsFromEnv_read_identifier, LExpr.substFvarsFromEnv_abs, LExpr.substFvarsFromEnv_quant, LExpr.substFvarsFromEnv_app, LExpr.substFvarsFromEnv_ite, LExpr.substFvarsFromEnv_eq, LExpr.LExpr.getVars] using hy)
+    simpa [VarOrigin, LExpr.LExpr.getVars] using h
   | quant _ _ _ _ _ _ iht ihb =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append] at hy
+    simp only [LExpr.substFvarsFromEnv_quant, LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with h | h
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (iht h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ihb h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (iht h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ihb h)
   | app _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append] at hy
+    simp only [LExpr.substFvarsFromEnv_app, LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with h | h
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih1 h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih2 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih1 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih2 h)
   | ite _ _ _ _ ih1 ih2 ih3 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append] at hy
+    simp only [LExpr.substFvarsFromEnv_ite, LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with (h | h) | h
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih1 h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih2 h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih3 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih1 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih2 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih3 h)
   | eq _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append] at hy
+    simp only [LExpr.substFvarsFromEnv_eq, LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with h | h
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih1 h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih2 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih1 h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih2 h)
 
 /-- `env'` extends `env`: every binding present in `env` is present, identically,
     in `env'`. -/
@@ -402,37 +407,37 @@ theorem getVars_substFvarsFromEnv_origin {Tbase : LExprParams} (env : Env Tbase)
 /-- If `x` is a free variable of `e` unbound by `env`, it survives
     `substFvarsFromEnv`: an unbound variable is left in place. -/
 theorem getVars_mem_substFvarsFromEnv_of_none {Tbase : LExprParams}
-    (env : Env Tbase) (e : LExpr Tbase.mono) (x : Tbase.Identifier)
+    (env : Env Tbase) (e : LExprM Tbase) (x : Tbase.Identifier)
     (hx : x ∈ LExpr.LExpr.getVars e) (hnone : env x = none) :
     x ∈ LExpr.LExpr.getVars (LExpr.substFvarsFromEnv env e) := by
   induction e with
-  | const | op | bvar => simp [LExpr.LExpr.getVars] at hx
-  | fvar m name ty =>
-    simp only [LExpr.LExpr.getVars, List.mem_singleton] at hx
+  | const | op | bvar => simp at hx
+  | read m name ty =>
+    simp only [LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hx
     subst hx
-    simp only [LExpr.substFvarsFromEnv, hnone, LExpr.LExpr.getVars, List.mem_singleton]
-  | abs _ _ _ _ ih => exact ih hx
+    simp only [LExpr.substFvarsFromEnv_read_identifier, hnone, LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton]
+  | abs _ _ _ _ ih => simpa [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op, LExpr.substFvarsFromEnv_bvar, LExpr.substFvarsFromEnv_read_identifier, LExpr.substFvarsFromEnv_abs, LExpr.substFvarsFromEnv_quant, LExpr.substFvarsFromEnv_app, LExpr.substFvarsFromEnv_ite, LExpr.substFvarsFromEnv_eq, LExpr.LExpr.getVars] using ih (by simpa [LExpr.LExpr.getVars] using hx)
   | quant _ _ _ _ _ _ iht ihb =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append]
+    simp only [LExpr.substFvarsFromEnv_quant, LExpr.LExpr.getVars, List.mem_append]
     simp only [LExpr.LExpr.getVars, List.mem_append] at hx
     rcases hx with h | h
     · exact Or.inl (iht h)
     · exact Or.inr (ihb h)
   | app _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append]
+    simp only [LExpr.substFvarsFromEnv_app, LExpr.LExpr.getVars, List.mem_append]
     simp only [LExpr.LExpr.getVars, List.mem_append] at hx
     rcases hx with h | h
     · exact Or.inl (ih1 h)
     · exact Or.inr (ih2 h)
   | ite _ _ _ _ ih1 ih2 ih3 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append]
+    simp only [LExpr.substFvarsFromEnv_ite, LExpr.LExpr.getVars, List.mem_append]
     simp only [LExpr.LExpr.getVars, List.mem_append] at hx
     rcases hx with (h | h) | h
     · exact Or.inl (Or.inl (ih1 h))
     · exact Or.inl (Or.inr (ih2 h))
     · exact Or.inr (ih3 h)
   | eq _ _ _ ih1 ih2 =>
-    simp only [LExpr.substFvarsFromEnv, LExpr.LExpr.getVars, List.mem_append]
+    simp only [LExpr.substFvarsFromEnv_eq, LExpr.LExpr.getVars, List.mem_append]
     simp only [LExpr.LExpr.getVars, List.mem_append] at hx
     rcases hx with h | h
     · exact Or.inl (ih1 h)
@@ -444,7 +449,7 @@ theorem getVars_mem_substFvarsFromEnv_of_none {Tbase : LExprParams}
     `getVars_mem_substFvarsFromEnv_of_none`), and extension preserves those
     bindings. -/
 theorem env_agree_of_subst_getVars_nil {Tbase : LExprParams}
-    (env env' : Env Tbase) (hext : EnvExtends env env') (e : LExpr Tbase.mono)
+    (env env' : Env Tbase) (hext : EnvExtends env env') (e : LExprM Tbase)
     (hnil : LExpr.LExpr.getVars (LExpr.substFvarsFromEnv env e) = []) :
     ∀ x ∈ LExpr.LExpr.getVars e, env x = env' x := by
   intro x hx
@@ -485,12 +490,12 @@ section eval_value_isValue
 /-- Helper: if `evalApp` returns `.value _`, the result is a value. -/
 private theorem evalApp_value_isValue
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (e e1 e2 : LExpr Tbase.mono)
+    (e e1 e2 : LExprM Tbase)
     (ih_eval : ∀ e' b, (LExpr.eval n' F env e').snd = .value b →
         LExpr.isValue F (LExpr.eval n' F env e').fst = true)
     {b : Bool} (h : (LExpr.evalApp n' F env e e1 e2).snd = .value b) :
     LExpr.isValue F (LExpr.evalApp n' F env e e1 e2).fst = true := by
-  have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+  have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
       p = LExpr.evalApp n' F env e e1 e2 →
       p.snd = .value b → LExpr.isValue F p.fst = true := by
     intro p hp hv
@@ -536,12 +541,12 @@ private theorem evalApp_value_isValue
 /-- Helper: if `evalEq` returns `.value _`, the result is a value. -/
 private theorem evalEq_value_isValue
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 : LExprM Tbase)
     (_ih_eval : ∀ e' b, (LExpr.eval n' F env e').snd = .value b →
         LExpr.isValue F (LExpr.eval n' F env e').fst = true)
     {b : Bool} (h : (LExpr.evalEq n' F env m e1 e2).snd = .value b) :
     LExpr.isValue F (LExpr.evalEq n' F env m e1 e2).fst = true := by
-  have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+  have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
       p = LExpr.evalEq n' F env m e1 e2 →
       p.snd = .value b → LExpr.isValue F p.fst = true := by
     intro p hp hv
@@ -557,12 +562,12 @@ private theorem evalEq_value_isValue
 /-- Helper: if `evalIte` returns `.value _`, the result is a value. -/
 private theorem evalIte_value_isValue
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (c t f : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (c t f : LExprM Tbase)
     (ih_eval : ∀ e' b, (LExpr.eval n' F env e').snd = .value b →
         LExpr.isValue F (LExpr.eval n' F env e').fst = true)
     {b : Bool} (h : (LExpr.evalIte n' F env m c t f).snd = .value b) :
     LExpr.isValue F (LExpr.evalIte n' F env m c t f).fst = true := by
-  have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+  have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
       p = LExpr.evalIte n' F env m c t f →
       p.snd = .value b → LExpr.isValue F p.fst = true := by
     intro p hp hv
@@ -595,12 +600,12 @@ private theorem evalIte_value_isValue
 /-- Helper: if `evalCore` returns `.value _`, the result is a value.
     Requires an IH for `eval` at the same fuel level. -/
 private theorem evalCore_value_isValue
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
+    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
     (ih_eval : ∀ e' b, (LExpr.eval n' F env e').snd = .value b →
         LExpr.isValue F (LExpr.eval n' F env e').fst = true)
     {b : Bool} (h : (LExpr.evalCore n' F env e).snd = .value b) :
     LExpr.isValue F (LExpr.evalCore n' F env e).fst = true := by
-  have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+  have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
       p = LExpr.evalCore n' F env e →
       p.snd = .value b → LExpr.isValue F p.fst = true := by
     intro p hp hv
@@ -611,8 +616,8 @@ private theorem evalCore_value_isValue
       simp only [LExpr.evalCore] at hp ; subst hp; simp at hv
     | bvar m n =>
       simp only [LExpr.evalCore] at hp; subst hp; simp at hv
-    | fvar m x ty =>
-      simp only [LExpr.evalCore] at hp
+    | read m x ty =>
+      simp only [LExpr.evalCore, LocEnv.read] at hp
       split at hp
       · -- env x = some v
         subst hp
@@ -651,7 +656,7 @@ private theorem evalCore_value_isValue
 /-- Helper: if `evalShortCircuit` returns `.value _`, the result is a value. -/
 private theorem evalShortCircuit_value_isValue
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (e op_expr a : LExpr Tbase.mono) (rest : List (LExpr Tbase.mono))
+    (e op_expr a : LExprM Tbase) (rest : List (LExprM Tbase))
     (ceval : ConcreteEval Tbase)
     (ih_eval : ∀ e' b, (LExpr.eval n' F env e').snd = .value b →
         LExpr.isValue F (LExpr.eval n' F env e').fst = true)
@@ -672,12 +677,12 @@ private theorem evalShortCircuit_value_isValue
 
 /-- If `eval` returns `.value _`, the resulting expression satisfies `isValue`. -/
 theorem eval_value_isValue
-    (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
+    (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
     {b : Bool} (h : (LExpr.eval n F env e).snd = .value b) :
     LExpr.isValue F (LExpr.eval n F env e).fst = true := by
   induction n generalizing e b with
   | zero =>
-    have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+    have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
         p = LExpr.eval 0 F env e →
         p.snd = .value b → LExpr.isValue F p.fst = true := by
       intro p hp hv
@@ -688,7 +693,7 @@ theorem eval_value_isValue
       · rw [ite_eq_right hcan] at hv; simp at hv
     exact key _ rfl h
   | succ n' ih =>
-    have key : ∀ (p : LExpr Tbase.mono × LExpr.EvalResult),
+    have key : ∀ (p : LExprM Tbase × LExpr.EvalResult),
         p = LExpr.eval (n' + 1) F env e →
         p.snd = .value b → LExpr.isValue F p.fst = true := by
       intro p hp hv
@@ -717,7 +722,7 @@ theorem eval_value_isValue
             · -- instantiateBody? = some → (eval n' F env ...).fst
               rename_i inlined h_subst
               simp only [h_subst] at hv
-              obtain ⟨tySubst, -, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_subst
+              obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_subst
               generalize h_target : LExpr.substFvarsLifting
                 ((lfunc.body.get _).applyTypeSubst tySubst)
                 (lfunc.inputs.keys.zip (List.map (fun a => (LExpr.eval n' F env a).fst) args)) = target at hv ⊢
@@ -785,7 +790,7 @@ section eval_value_identity
 
 /-- If `isValue F e = true`, eval returns `(e, .value true)`. -/
 theorem eval_value_identity
-    (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
+    (n : Nat) (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
     (hcan : LExpr.isValue F e = true) :
     LExpr.eval n F env e = (e, .value true) := by
   cases n <;> (simp only [LExpr.eval]; rw [ite_eq_left hcan])
@@ -803,7 +808,7 @@ section eval_getVars_origin
 omit [Inhabited Tbase.IDMeta] [Traceable LExpr.EvalProvenance Tbase.Metadata] in
 /-- `eqModuloMeta X Y = true` forces `X` and `Y` to have the same free variables
     (metadata does not affect `getVars`). -/
-theorem gv_eq_of_eqModuloMeta (X Y : LExpr Tbase.mono)
+theorem gv_eq_of_eqModuloMeta (X Y : LExprM Tbase)
     (h : LExpr.eqModuloMeta X Y = true) :
     LExpr.LExpr.getVars X = LExpr.LExpr.getVars Y := by
   have heq : X.eraseMetadata = Y.eraseMetadata := by
@@ -817,7 +822,7 @@ omit [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
     variable of `a` is one of `b` or has an origin in `b`. -/
 private theorem getVars_origin_trans {env : Env Tbase}
     (hidem : env.Idempotent)
-    {a b : LExpr Tbase.mono} {y : Tbase.Identifier}
+    {a b : LExprM Tbase} {y : Tbase.Identifier}
     (hab : ∀ z ∈ LExpr.LExpr.getVars a, z ∈ LExpr.LExpr.getVars b ∨ VarOrigin env b z)
     (hy : VarOrigin env a y) : VarOrigin env b y := by
   rcases hy with ⟨hya, hnone⟩ | ⟨x, v, hxa, hxv, hyv⟩
@@ -831,7 +836,7 @@ private theorem getVars_origin_trans {env : Env Tbase}
 
 /-- Every free variable of `evalIte`'s result has an origin in the `.ite`. -/
 private theorem evalIte_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (c t f : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (c t f : LExprM Tbase)
     (ih : ∀ e', ∀ z ∈ LExpr.LExpr.getVars (LExpr.eval n' F env e').fst, VarOrigin env e' z)
     (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.evalIte n' F env m c t f).fst) :
@@ -841,53 +846,53 @@ private theorem evalIte_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : En
     fun a hsub hya => getVars_origin_mono hsub (ih a y hya)
   simp only [LExpr.evalIte] at hy
   split at hy
-  · exact sub t (fun z hz => by simp [LExpr.LExpr.getVars, hz]) hy
-  · exact sub f (fun z hz => by simp [LExpr.LExpr.getVars, hz]) hy
+  · exact sub t (fun z hz => by simp [hz]) hy
+  · exact sub f (fun z hz => by simp [hz]) hy
   · simp only [LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with (h | h) | h
-    · exact sub c (fun z hz => by simp [LExpr.LExpr.getVars, hz]) h
-    · exact sub t (fun z hz => by simp [LExpr.LExpr.getVars, hz]) h
-    · exact sub f (fun z hz => by simp [LExpr.LExpr.getVars, hz]) h
+    · exact sub c (fun z hz => by simp [hz]) h
+    · exact sub t (fun z hz => by simp [hz]) h
+    · exact sub f (fun z hz => by simp [hz]) h
 
 /-- Every free variable of `evalEq`'s result has an origin in the `.eq`. -/
 private theorem evalEq_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 : LExprM Tbase)
     (ih : ∀ e', ∀ z ∈ LExpr.LExpr.getVars (LExpr.eval n' F env e').fst, VarOrigin env e' z)
     (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.evalEq n' F env m e1 e2).fst) :
     VarOrigin env (LExpr.eq m e1 e2) y := by
   simp only [LExpr.evalEq] at hy
   split at hy
-  · simp [LExpr.LExpr.getVars] at hy
+  · simp at hy
   · simp only [LExpr.LExpr.getVars, List.mem_append] at hy
     rcases hy with h | h
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih e1 y h)
-    · exact getVars_origin_mono (fun z hz => by simp [LExpr.LExpr.getVars, hz]) (ih e2 y h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih e1 y h)
+    · exact getVars_origin_mono (fun z hz => by simp [hz]) (ih e2 y h)
 
 /-- Every free variable of `evalApp`'s result has an origin in the application. -/
 private theorem evalApp_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
     (hidem : env.Idempotent)
-    (m : Tbase.Metadata) (e1 e2 : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 : LExprM Tbase)
     (ih : ∀ e', ∀ z ∈ LExpr.LExpr.getVars (LExpr.eval n' F env e').fst, VarOrigin env e' z)
     (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.evalApp n' F env (LExpr.app m e1 e2) e1 e2).fst) :
     VarOrigin env (LExpr.app m e1 e2) y := by
   have h1 := fun z hz => getVars_origin_mono (b := LExpr.app m e1 e2)
-    (fun w hw => by simp [LExpr.LExpr.getVars, hw]) (ih e1 z hz)
+    (fun w hw => by simp [hw]) (ih e1 z hz)
   have h2 := fun z hz => getVars_origin_mono (b := LExpr.app m e1 e2)
-    (fun w hw => by simp [LExpr.LExpr.getVars, hw]) (ih e2 z hz)
+    (fun w hw => by simp [hw]) (ih e2 z hz)
   simp only [LExpr.evalApp] at hy
   split at hy
   · -- abs arm: every variable of the substituted body has an origin in the application
     rename_i mAbs nm ty0 body1' heq
-    have key : ∀ (s : Tbase.Metadata → LExpr Tbase.mono),
+    have key : ∀ (s : Tbase.Metadata → LExprM Tbase),
         (∀ md, LExpr.LExpr.getVars (s md) = LExpr.LExpr.getVars (LExpr.eval n' F env e2).fst) →
         ∀ z ∈ LExpr.LExpr.getVars (LExpr.subst s body1'),
           VarOrigin env (LExpr.app m e1 e2) z := by
       intro s hs z hz
       simp only [LExpr.subst] at hz
       rcases getVars_substK_mem 0 _ body1' z hz with hb | ⟨mv, hmv⟩
-      · exact h1 z (by rw [heq]; exact hb)
+      · exact h1 z (by rw [heq]; simpa [LExpr.LExpr.getVars] using hb)
       · rw [hs] at hmv; exact h2 z hmv
     split at hy
     · rename_i h_eq
@@ -913,25 +918,26 @@ private theorem evalApp_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : En
 /-- Every free variable of `evalCore`'s result has an origin in its input. -/
 private theorem evalCore_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
     (hidem : env.Idempotent)
-    (e : LExpr Tbase.mono)
+    (e : LExprM Tbase)
     (ih : ∀ e', ∀ z ∈ LExpr.LExpr.getVars (LExpr.eval n' F env e').fst, VarOrigin env e' z)
     (y : Tbase.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars (LExpr.evalCore n' F env e).fst) :
     VarOrigin env e y := by
   cases e with
-  | const _ _ => simp [LExpr.evalCore, LExpr.LExpr.getVars] at hy
-  | op _ _ _ => simp [LExpr.evalCore, LExpr.LExpr.getVars] at hy
-  | bvar _ _ => simp [LExpr.evalCore, LExpr.LExpr.getVars] at hy
-  | fvar m x ty =>
-    simp only [LExpr.evalCore] at hy
+  | const _ _ => simp [LExpr.evalCore] at hy
+  | op _ _ _ => simp [LExpr.evalCore] at hy
+  | bvar _ _ => simp [LExpr.evalCore] at hy
+  | read m x ty =>
+    simp only [LExpr.evalCore, LocEnv.read] at hy
     cases hv : env x with
     | none =>
-      simp only [hv, LExpr.LExpr.getVars, List.mem_singleton] at hy
+      simp only [hv, LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
       subst hy
-      exact Or.inl ⟨by simp [LExpr.LExpr.getVars], hv⟩
+      exact Or.inl ⟨by simp [LocShape.vars], hv⟩
     | some v =>
-      simp only [hv, getVars_replaceMetadata1] at hy
-      exact Or.inr ⟨x, v, by simp [LExpr.LExpr.getVars], hv, hy⟩
+      simp only [hv] at hy
+      rw [getVars_replaceMetadata1] at hy
+      exact Or.inr ⟨x, v, by simp [LocShape.vars], hv, hy⟩
   | abs m n ty body =>
     simp only [LExpr.evalCore] at hy
     exact getVars_substFvarsFromEnv_origin env _ y hy
@@ -953,7 +959,7 @@ private theorem evalCore_getVars_origin (n' : Nat) (F : @Factory Tbase) (env : E
     the store gives a variable of `e` (`VarOrigin`). -/
 public theorem eval_getVars_origin
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
-    (F : @Factory Tbase) (env : Env Tbase) (n : Nat) (e : LExpr Tbase.mono)
+    (F : @Factory Tbase) (env : Env Tbase) (n : Nat) (e : LExprM Tbase)
     (hWF : FactoryWF F)
     (hidem : env.Idempotent) :
     ∀ y ∈ LExpr.LExpr.getVars (LExpr.eval n F env e).fst, VarOrigin env e y := by
@@ -982,12 +988,12 @@ public theorem eval_getVars_origin
           fun a ha z hz => getVars_origin_mono
             (callOfLFunc_getVars_args F e op_expr args lfunc h_call a ha) (ih a z hz)
         -- so does a free variable of the call rebuilt from the evaluated arguments
-        have h_app : ∀ z ∈ LExpr.LExpr.getVars (@LExpr.mkApp Tbase.mono e.metadata op_expr
+        have h_app : ∀ z ∈ LExpr.LExpr.getVars (LExpr.mkApp (T := Tbase.mono) e.metadata op_expr
             (args.map (fun a => (LExpr.eval n' F env a).fst))),
               VarOrigin env e z := by
           intro z hz
           rcases getVars_mkApp_mem _ _ _ z hz with hop | ⟨a, ha_mem, hza⟩
-          · rw [hop_eq] at hop; simp [LExpr.LExpr.getVars] at hop
+          · rw [hop_eq] at hop; simp at hop
           · rw [List.mem_map] at ha_mem
             obtain ⟨a0, ha0_mem, ha0_eq⟩ := ha_mem
             exact h_arg a0 ha0_mem z (by rw [ha0_eq]; exact hza)
@@ -1014,7 +1020,7 @@ public theorem eval_getVars_origin
                 (by simp [hx_rest]) z hzx)
           · intro hy
             rcases getVars_mkApp_mem _ _ _ y hy with hop | ⟨x, hx_mem, hyx⟩
-            · rw [hop_eq] at hop; simp [LExpr.LExpr.getVars] at hop
+            · rw [hop_eq] at hop; simp at hop
             · rcases List.mem_cons.mp hx_mem with rfl | hx_rest
               · exact h_arg a (by simp) y hyx
               · rw [List.mem_map] at hx_rest
@@ -1026,7 +1032,7 @@ public theorem eval_getVars_origin
           split
           · -- instantiateBody? = some → eval n' new_e
             rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_ts
+            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
             intro hy
             refine getVars_origin_trans hidem (fun z hz => Or.inr ?_) (ih _ y hy)
             rcases getVars_substFvarsLifting_mem _ _ z hz with ⟨hin, hnone⟩ | ⟨k, v, hk, hv⟩
@@ -1094,7 +1100,7 @@ theorem eval_getVars_subset
     (F : @Factory Tbase) (env : Env Tbase) (hWF : FactoryWF F)
     (henv : ∀ x v, env x = some v → LExpr.LExpr.getVars v = [])
     (n : Nat) :
-    ∀ (e : LExpr Tbase.mono) (y : Tbase.Identifier),
+    ∀ (e : LExprM Tbase) (y : Tbase.Identifier),
       y ∈ LExpr.LExpr.getVars (LExpr.eval n F env e).fst → y ∈ LExpr.LExpr.getVars e := by
   intro e y hy
   rcases eval_getVars_origin hIdent F env n e hWF (Env.idempotent_of_getVars_nil henv) y hy with
@@ -1114,7 +1120,7 @@ section eval_env_congr
 
 /-- `evalIte` respects environment agreement. -/
 theorem evalIte_env_congr (n' : Nat) (F : @Factory Tbase) (env₁ env₂ : Env Tbase)
-    (m : Tbase.Metadata) (c t f : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (c t f : LExprM Tbase)
     (ih_congr : ∀ e', (∀ x ∈ LExpr.LExpr.getVars e', env₁ x = env₂ x) →
       LExpr.eval n' F env₁ e' = LExpr.eval n' F env₂ e')
     (hag : ∀ x ∈ LExpr.LExpr.getVars (LExpr.ite m c t f), env₁ x = env₂ x) :
@@ -1129,7 +1135,7 @@ theorem evalIte_env_congr (n' : Nat) (F : @Factory Tbase) (env₁ env₂ : Env T
 
 /-- `evalEq` respects environment agreement. -/
 theorem evalEq_env_congr (n' : Nat) (F : @Factory Tbase) (env₁ env₂ : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 : LExprM Tbase)
     (ih_congr : ∀ e', (∀ x ∈ LExpr.LExpr.getVars e', env₁ x = env₂ x) →
       LExpr.eval n' F env₁ e' = LExpr.eval n' F env₂ e')
     (hag : ∀ x ∈ LExpr.LExpr.getVars (LExpr.eq m e1 e2), env₁ x = env₂ x) :
@@ -1145,7 +1151,7 @@ theorem evalApp_env_congr
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (hWF : FactoryWF F)
     (henv₂ : ∀ x v, env₂ x = some v → LExpr.LExpr.getVars v = [])
-    (n' : Nat) (m : Tbase.Metadata) (e1 e2 : LExpr Tbase.mono)
+    (n' : Nat) (m : Tbase.Metadata) (e1 e2 : LExprM Tbase)
     (ih_congr : ∀ e', (∀ x ∈ LExpr.LExpr.getVars e', env₁ x = env₂ x) →
       LExpr.eval n' F env₁ e' = LExpr.eval n' F env₂ e')
     (hag : ∀ x ∈ LExpr.LExpr.getVars (LExpr.app m e1 e2), env₁ x = env₂ x) :
@@ -1176,7 +1182,7 @@ theorem evalApp_env_congr
         simp only [LExpr.subst] at hx
         rcases getVars_substK_mem 0 _ body1' x hx with hb | ⟨mv, hmv⟩
         · have hx1 : x ∈ LExpr.LExpr.getVars e1 := by
-            apply eval_getVars_subset hIdent F env₂ hWF henv₂ n' e1 x; rw [heq]; exact hb
+            apply eval_getVars_subset hIdent F env₂ hWF henv₂ n' e1 x; rw [heq]; simpa [LExpr.LExpr.getVars] using hb
           exact hag x (by simp only [LExpr.LExpr.getVars, List.mem_append]; exact Or.inl hx1)
         · rw [getVars_replaceMetadata1] at hmv
           have hx2 : x ∈ LExpr.LExpr.getVars e2 :=
@@ -1207,7 +1213,7 @@ theorem evalCore_env_congr
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (hWF : FactoryWF F)
     (henv₂ : ∀ x v, env₂ x = some v → LExpr.LExpr.getVars v = [])
-    (n' : Nat) (e : LExpr Tbase.mono)
+    (n' : Nat) (e : LExprM Tbase)
     (ih_congr : ∀ e', (∀ x ∈ LExpr.LExpr.getVars e', env₁ x = env₂ x) →
       LExpr.eval n' F env₁ e' = LExpr.eval n' F env₂ e')
     (hag : ∀ x ∈ LExpr.LExpr.getVars e, env₁ x = env₂ x) :
@@ -1216,9 +1222,9 @@ theorem evalCore_env_congr
   | const _ _ => simp only [LExpr.evalCore]
   | op _ _ _ => simp only [LExpr.evalCore]
   | bvar _ _ => simp only [LExpr.evalCore]
-  | fvar m x ty =>
-    simp only [LExpr.evalCore]
-    rw [hag x (by simp [LExpr.LExpr.getVars])]
+  | read m x ty =>
+    simp only [LExpr.evalCore, LocEnv.read]
+    rw [hag x (by simp [LocShape.vars])]
   | abs m n ty body =>
     simp only [LExpr.evalCore]
     rw [substFvarsFromEnv_env_congr env₁ env₂ (LExpr.abs m n ty body) hag]
@@ -1244,10 +1250,10 @@ theorem eval_env_congr
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (n : Nat) (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (hWF : FactoryWF F)
     (henv₂ : ∀ x v, env₂ x = some v → LExpr.LExpr.getVars v = [])
-    (e : LExpr Tbase.mono)
+    (e : LExprM Tbase)
     (hagree : ∀ x ∈ LExpr.LExpr.getVars e, env₁ x = env₂ x) :
     LExpr.eval n F env₁ e = LExpr.eval n F env₂ e := by
-  suffices H : ∀ (n : Nat) (e : LExpr Tbase.mono),
+  suffices H : ∀ (n : Nat) (e : LExprM Tbase),
       (∀ x ∈ LExpr.LExpr.getVars e, env₁ x = env₂ x) →
       LExpr.eval n F env₁ e = LExpr.eval n F env₂ e from H n e hagree
   intro n
@@ -1284,7 +1290,7 @@ theorem eval_env_congr
             apply ih a
             intro x hx
             exact hag x (callOfLFunc_getVars_args F e op_expr args lfunc h_call a ha x hx)
-          have h_aux : ∀ (l : List (LExpr Tbase.mono)),
+          have h_aux : ∀ (l : List (LExprM Tbase)),
               (∀ a ∈ l, LExpr.eval n' F env₁ a = LExpr.eval n' F env₂ a) →
               (l.all fun a => (LExpr.eval n' F env₁ a).snd.isValueTrue) =
               (l.all fun a => (LExpr.eval n' F env₂ a).snd.isValueTrue) := by
@@ -1339,7 +1345,7 @@ theorem eval_env_congr
           split
           · -- instantiateBody? some → eval env new_e
             rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_ts
+            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
             generalize h_new_e :
               LExpr.substFvarsLifting
                 ((lfunc.body.get (by simp only [Bool.and_eq_true] at h_cond; exact h_cond.1)).applyTypeSubst tySubst)
@@ -1429,8 +1435,8 @@ section evalFullyAux
     `(v, .value true)` — "least" in the sense that no fuel in `[fuel, n)` yields a
     `.value true`. -/
 theorem evalFullyAux_some_exists
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) (fuel : Nat)
-    (v : LExpr Tbase.mono) (h : LExpr.evalFullyAux F env e fuel = some v) :
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) (fuel : Nat)
+    (v : LExprM Tbase) (h : LExpr.evalFullyAux F env e fuel = some v) :
     ∃ n, fuel ≤ n ∧ LExpr.eval n F env e = (v, .value true) ∧
       ∀ k, fuel ≤ k → k < n → (LExpr.eval k F env e).snd ≠ LExpr.EvalResult.value true := by
   refine LExpr.evalFullyAux.partial_correctness F env e
@@ -1479,8 +1485,8 @@ theorem evalFullyAux_some_exists
     `[fuel, n)` yields a `.value true`, then `evalFullyAux` starting at `fuel` returns
     `some v`. -/
 theorem evalFullyAux_of_eval
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
-    (n : Nat) (v : LExpr Tbase.mono)
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
+    (n : Nat) (v : LExprM Tbase)
     (hn : LExpr.eval n F env e = (v, .value true)) (fuel : Nat) (hfuel : fuel ≤ n)
     (hlt : ∀ k, fuel ≤ k → k < n → (LExpr.eval k F env e).snd ≠ LExpr.EvalResult.value true) :
     LExpr.evalFullyAux F env e fuel = some v := by
@@ -1515,7 +1521,7 @@ theorem evalFullyAux_of_eval
 /-- Congruence of `evalFullyAux` in the environment: if `eval` agrees at every
     fuel, then so does `evalFullyAux`. -/
 theorem evalFullyAux_congr
-    (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (e : LExpr Tbase.mono) (fuel : Nat)
+    (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (e : LExprM Tbase) (fuel : Nat)
     (hagree : ∀ k, LExpr.eval k F env₁ e = LExpr.eval k F env₂ e) :
     LExpr.evalFullyAux F env₁ e fuel = LExpr.evalFullyAux F env₂ e fuel := by
   cases h1 : LExpr.evalFullyAux F env₁ e fuel with
@@ -1546,8 +1552,8 @@ section evalFully
 /-- **Existence:** `evalFully F env e = some v` iff there is a least fuel `n` at
     which `eval n F env e = (v, .value true)`. -/
 theorem evalFully_some_exists
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
-    (v : LExpr Tbase.mono) (heval : LExpr.evalFully F env e = some v) :
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
+    (v : LExprM Tbase) (heval : LExpr.evalFully F env e = some v) :
     ∃ n, LExpr.eval n F env e = (v, .value true) ∧
       ∀ k, k < n → (LExpr.eval k F env e).snd ≠ LExpr.EvalResult.value true := by
   unfold LExpr.evalFully at heval
@@ -1560,7 +1566,7 @@ theorem evalFully_env_congr
     (hIdent : ∀ a b : Tbase.Identifier, a.name = b.name → a = b)
     (F : @Factory Tbase) (env₁ env₂ : Env Tbase) (hWF : FactoryWF F)
     (henv₂ : ∀ x v, env₂ x = some v → LExpr.LExpr.getVars v = [])
-    (e : LExpr Tbase.mono)
+    (e : LExprM Tbase)
     (hagree : ∀ x ∈ LExpr.LExpr.getVars e, env₁ x = env₂ x) :
     LExpr.evalFully F env₁ e = LExpr.evalFully F env₂ e := by
   unfold LExpr.evalFully
@@ -1605,7 +1611,7 @@ theorem andValue_eq_valueTrue_iff (res : LExpr.EvalResult) (b : Bool) :
     result. -/
 private theorem evalIte_value_true_mono
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (c t f v : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (c t f v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval (n'+1) F env e' = (v', .value true))
     (h : LExpr.evalIte n' F env m c t f = (v, .value true)) :
@@ -1615,7 +1621,7 @@ private theorem evalIte_value_true_mono
   -- taken branch as `br`, deduce (eval n' c).snd = .value true and
   -- (eval n' br).snd = .value true via andValue-analysis, then lift both
   -- with `ih_eval`.
-  have closer : ∀ (br : LExpr Tbase.mono) (mc : Tbase.Metadata)
+  have closer : ∀ (br : LExprM Tbase) (mc : Tbase.Metadata)
       (bcond : Bool)
       (_h_c_eq : (LExpr.eval n' F env c).fst = LExpr.const mc (LConst.boolConst bcond))
       (h : ((LExpr.eval n' F env br).fst,
@@ -1653,7 +1659,7 @@ private theorem evalIte_value_true_mono
     result. -/
 private theorem evalEq_value_true_mono
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 v : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval (n'+1) F env e' = (v', .value true))
     (h : LExpr.evalEq n' F env m e1 e2 = (v, .value true)) :
@@ -1686,7 +1692,7 @@ private theorem evalEq_value_true_mono
     result. -/
 private theorem evalApp_value_true_mono
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (e e1 e2 v : LExpr Tbase.mono)
+    (e e1 e2 v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval (n'+1) F env e' = (v', .value true))
     (h : LExpr.evalApp n' F env e e1 e2 = (v, .value true)) :
@@ -1695,7 +1701,7 @@ private theorem evalApp_value_true_mono
   -- Common closer for the abs and default branches (both share the shape
   -- `((eval n' inner).fst, (eval n' inner).snd.combineValueFlag subsFull) = (v, .value true)`).
   -- It returns lifted equations for `e1`, `e2`, and `inner`.
-  have closer : ∀ (inner : LExpr Tbase.mono)
+  have closer : ∀ (inner : LExprM Tbase)
       (h : ((LExpr.eval n' F env inner).fst,
              (LExpr.eval n' F env inner).snd.combineValueFlag
                ((LExpr.eval n' F env e1).snd.isValueTrue &&
@@ -1754,7 +1760,7 @@ private theorem evalApp_value_true_mono
 /-- Helper: if `evalCore` returns `(v, .value true)`, adding fuel preserves the
     result. -/
 private theorem evalCore_value_true_mono
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e v : LExpr Tbase.mono)
+    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval (n'+1) F env e' = (v', .value true))
     (h : LExpr.evalCore n' F env e = (v, .value true)) :
@@ -1770,8 +1776,8 @@ private theorem evalCore_value_true_mono
     simp only [LExpr.evalCore] at h
     exfalso
     have := congrArg Prod.snd h; simp at this
-  | fvar m x ty =>
-    simp only [LExpr.evalCore] at h ⊢
+  | read m x ty =>
+    simp only [LExpr.evalCore, LocEnv.read] at h ⊢
     grind
   | abs m n ty body =>
     simp only [LExpr.evalCore] at h ⊢
@@ -1794,9 +1800,9 @@ private theorem evalCore_value_true_mono
     fuel and environment. Gives both fuel monotonicity and the frame lemma. -/
 private theorem evalShortCircuit_value_true_transfer
     (n₁ n₂ : Nat) (F : @Factory Tbase) (env₁ env₂ : Env Tbase)
-    (e op_expr a : LExpr Tbase.mono) (rest : List (LExpr Tbase.mono))
+    (e op_expr a : LExprM Tbase) (rest : List (LExprM Tbase))
     (ceval : ConcreteEval Tbase)
-    (v : LExpr Tbase.mono)
+    (v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n₁ F env₁ e' = (v', .value true) →
         LExpr.eval n₂ F env₂ e' = (v', .value true))
     (h : LExpr.evalShortCircuit n₁ F env₁ e op_expr a rest ceval = (v, .value true)) :
@@ -1821,7 +1827,7 @@ private theorem evalShortCircuit_value_true_transfer
 /-- **Fuel monotonicity for `.value true`.** If `eval m F env e = (v, .value true)`,
     then `eval (m+1) F env e = (v, .value true)`. -/
 theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
-    (m : Nat) (e : LExpr Tbase.mono) (v : LExpr Tbase.mono)
+    (m : Nat) (e : LExprM Tbase) (v : LExprM Tbase)
     (h : LExpr.eval m F env e = (v, .value true)) :
     LExpr.eval (m+1) F env e = (v, .value true) := by
   induction m generalizing e v with
@@ -1849,8 +1855,8 @@ theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
     -- Deduce the "all args fully-reduced" fact from a top-level `.combineValueFlag …`
     -- equation.  This bundles two `rcases` chains that appeared 3× in the old
     -- proof (inline body, ceval, and default).
-    have args_from_andValue : ∀ (inner : LExpr Tbase.mono)
-        (args : List (LExpr Tbase.mono)),
+    have args_from_andValue : ∀ (inner : LExprM Tbase)
+        (args : List (LExprM Tbase)),
         (LExpr.eval n' F env inner).snd.combineValueFlag
           (args.all (fun a => (LExpr.eval n' F env a).snd.isValueTrue))
             = LExpr.EvalResult.value true →
@@ -1863,7 +1869,7 @@ theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
       · rw [← h_and.1]
       · rw [← List.all_eq_true]; exact h_and.2
     -- Lift the whole args list from fuel n' to fuel n'+1 (both projections).
-    have list_lifts : ∀ (args : List (LExpr Tbase.mono))
+    have list_lifts : ∀ (args : List (LExprM Tbase))
         (h_all : ∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true),
         args.map (fun a => (LExpr.eval (n'+1) F env a).fst) =
           args.map (fun a => (LExpr.eval n' F env a).fst) ∧
@@ -1907,7 +1913,7 @@ theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
           split
           · -- instantiateBody? = some
             rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_ts
+            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
             intro h
             -- `inner` is the substituted body evaluated at fuel n'.
             let inner := LExpr.substFvarsLifting
@@ -2051,7 +2057,7 @@ section eval_value_true_add_fuel
 
 /-- Iterated fuel monotonicity: adding any amount of fuel preserves a `.value true` result. -/
 theorem eval_value_true_add_fuel (F : @Factory Tbase) (env : Env Tbase)
-    (m k : Nat) (e : LExpr Tbase.mono) (v : LExpr Tbase.mono)
+    (m k : Nat) (e : LExprM Tbase) (v : LExprM Tbase)
     (h : LExpr.eval m F env e = (v, .value true)) :
     LExpr.eval (m+k) F env e = (v, .value true) := by
   induction k with
@@ -2072,7 +2078,7 @@ theorem eval_value_true_add_fuel (F : @Factory Tbase) (env : Env Tbase)
     says `evalFully` assigns a normal form to the fragment the
     evaluator can fully reduce. -/
 theorem eval_value_true_deterministic (F : @Factory Tbase) (env : Env Tbase)
-    (m k : Nat) (e : LExpr Tbase.mono) (v w : LExpr Tbase.mono)
+    (m k : Nat) (e : LExprM Tbase) (v w : LExprM Tbase)
     (h1 : LExpr.eval m F env e = (v, .value true))
     (h2 : LExpr.eval k F env e = (w, .value true)) : v = w := by
   -- Take the max of m and k and lift both.
@@ -2103,8 +2109,8 @@ section evalFully_of_value_true
 
 /-- Helper: find the least fuel ≤ m that produces `.value true`. -/
 private theorem eval_least_fuel_value_true
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
-    (m : Nat) (v : LExpr Tbase.mono) (h : LExpr.eval m F env e = (v, .value true)) :
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
+    (m : Nat) (v : LExprM Tbase) (h : LExpr.eval m F env e = (v, .value true)) :
     ∃ n, n ≤ m ∧ LExpr.eval n F env e = (v, .value true) ∧
       ∀ k, k < n → (LExpr.eval k F env e).snd ≠ .value true := by
   induction m generalizing v with
@@ -2133,8 +2139,8 @@ private theorem eval_least_fuel_value_true
       exact hm ⟨(LExpr.eval k F env e).fst, h_lift⟩
 
 /-- If some fuel `m` produces `(v, .value true)`, then `evalFully` returns `some v`. -/
-theorem evalFully_of_value_true (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono)
-    (m : Nat) (v : LExpr Tbase.mono) (h : LExpr.eval m F env e = (v, .value true)) :
+theorem evalFully_of_value_true (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase)
+    (m : Nat) (v : LExprM Tbase) (h : LExpr.eval m F env e = (v, .value true)) :
     LExpr.evalFully F env e = some v := by
   obtain ⟨n, _, hn_eq, hn_min⟩ := eval_least_fuel_value_true F env e m v h
   unfold LExpr.evalFully
@@ -2144,7 +2150,7 @@ theorem evalFully_of_value_true (F : @Factory Tbase) (env : Env Tbase) (e : LExp
 /-- **Fuel monotonicity, `≤` form**: a fully-reduced (`.value true`) result is
     stable under any larger fuel. Corollary of `eval_value_true_add_fuel`. -/
 theorem eval_value_true_mono_le (F : @Factory Tbase) (env : Env Tbase)
-    (m n : Nat) (h_le : m ≤ n) (e v : LExpr Tbase.mono)
+    (m n : Nat) (h_le : m ≤ n) (e v : LExprM Tbase)
     (h : LExpr.eval m F env e = (v, .value true)) :
     LExpr.eval n F env e = (v, .value true) := by
   obtain ⟨d, rfl⟩ : ∃ d, n = m + d := ⟨n - m, by omega⟩
@@ -2176,13 +2182,13 @@ section eval_frame
 at the same fuel, given the sub-evaluation transport `ih_eval`. -/
 private theorem evalIte_frame
     (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (m : Tbase.Metadata) (c t f v : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (c t f v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval n' F env' e' = (v', .value true))
     (h : LExpr.evalIte n' F env m c t f = (v, .value true)) :
     LExpr.evalIte n' F env' m c t f = (v, .value true) := by
   simp only [LExpr.evalIte] at h ⊢
-  have closer : ∀ (br : LExpr Tbase.mono) (mc : Tbase.Metadata)
+  have closer : ∀ (br : LExprM Tbase) (mc : Tbase.Metadata)
       (bcond : Bool)
       (_h_c_eq : (LExpr.eval n' F env c).fst = LExpr.const mc (LConst.boolConst bcond))
       (h : ((LExpr.eval n' F env br).fst,
@@ -2219,7 +2225,7 @@ private theorem evalIte_frame
 /-- Frame for `evalEq`. -/
 private theorem evalEq_frame
     (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 v : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e1 e2 v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval n' F env' e' = (v', .value true))
     (h : LExpr.evalEq n' F env m e1 e2 = (v, .value true)) :
@@ -2249,13 +2255,13 @@ private theorem evalEq_frame
 /-- Frame for `evalApp`. -/
 private theorem evalApp_frame
     (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (e e1 e2 v : LExpr Tbase.mono)
+    (e e1 e2 v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval n' F env' e' = (v', .value true))
     (h : LExpr.evalApp n' F env e e1 e2 = (v, .value true)) :
     LExpr.evalApp n' F env' e e1 e2 = (v, .value true) := by
   simp only [LExpr.evalApp] at h ⊢
-  have closer : ∀ (inner : LExpr Tbase.mono)
+  have closer : ∀ (inner : LExprM Tbase)
       (h : ((LExpr.eval n' F env inner).fst,
              (LExpr.eval n' F env inner).snd.combineValueFlag
                ((LExpr.eval n' F env e1).snd.isValueTrue &&
@@ -2311,7 +2317,7 @@ private theorem evalApp_frame
 /-- Frame for `evalCore`. -/
 private theorem evalCore_frame
     (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (hext : EnvExtends env env') (e v : LExpr Tbase.mono)
+    (hext : EnvExtends env env') (e v : LExprM Tbase)
     (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
         LExpr.eval n' F env' e' = (v', .value true))
     (h : LExpr.evalCore n' F env e = (v, .value true)) :
@@ -2325,8 +2331,8 @@ private theorem evalCore_frame
   | bvar m n =>
     simp only [LExpr.evalCore] at h
     exfalso; have := congrArg Prod.snd h; simp at this
-  | fvar m x ty =>
-    simp only [LExpr.evalCore] at h ⊢
+  | read m x ty =>
+    simp only [LExpr.evalCore, LocEnv.read] at h ⊢
     cases hxb : env x with
     | none =>
       rw [hxb] at h
@@ -2373,7 +2379,7 @@ binding, preserves the result even when `env` and `env'` disagree on variables
 `eval` never reads (e.g. those under an untaken `ite` branch). -/
 theorem eval_frame
     (F : @Factory Tbase) (env env' : Env Tbase) (hext : EnvExtends env env') :
-    ∀ (n : Nat) (e v : LExpr Tbase.mono),
+    ∀ (n : Nat) (e v : LExprM Tbase),
       LExpr.eval n F env e = (v, LExpr.EvalResult.value true) →
       LExpr.eval n F env' e = (v, LExpr.EvalResult.value true) := by
   intro n
@@ -2398,8 +2404,8 @@ theorem eval_frame
           ((LExpr.eval n' F env a).fst, .value true) := by
         rw [← (isValueTrue_eq_true_iff _).mp h_ivt]
       exact ih _ _ h_a_snd
-    have args_from_andValue : ∀ (inner : LExpr Tbase.mono)
-        (args : List (LExpr Tbase.mono)),
+    have args_from_andValue : ∀ (inner : LExprM Tbase)
+        (args : List (LExprM Tbase)),
         (LExpr.eval n' F env inner).snd.combineValueFlag
           (args.all (fun a => (LExpr.eval n' F env a).snd.isValueTrue))
             = LExpr.EvalResult.value true →
@@ -2411,7 +2417,7 @@ theorem eval_frame
       refine ⟨?_, ?_⟩
       · rw [← h_and.1]
       · rw [← List.all_eq_true]; exact h_and.2
-    have list_lifts : ∀ (args : List (LExpr Tbase.mono))
+    have list_lifts : ∀ (args : List (LExprM Tbase))
         (h_all : ∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true),
         args.map (fun a => (LExpr.eval n' F env' a).fst) =
           args.map (fun a => (LExpr.eval n' F env a).fst) ∧
@@ -2453,7 +2459,7 @@ theorem eval_frame
             simp only [Bool.and_eq_true] at h_cond; exact h_cond.1
           split
           · rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_ts
+            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
             intro h
             let inner := LExpr.substFvarsLifting
                 ((lfunc.body.get h_body_isSome).applyTypeSubst tySubst)
@@ -2593,7 +2599,7 @@ omit [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] [Traceable LExpr.EvalPr
 /-- Literals are values in every factory. -/
 theorem isValue_const_true
     (F : @Factory Tbase) (m : Tbase.Metadata) (κ : LConst) :
-    LExpr.isValue F (.const m κ : LExpr Tbase.mono) = true := by
+    LExpr.isValue F (.const m κ : LExprM Tbase) = true := by
   rw [LExpr.isValue.eq_def]
 
 end evalFully_forms

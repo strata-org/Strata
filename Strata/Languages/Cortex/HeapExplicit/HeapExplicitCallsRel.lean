@@ -38,7 +38,7 @@ open Imperative Lambda Cortex.Sem
 public section
 
 /-- Every free variable of the expression `e` is `$heap` or has no prefix `$heap`. -/
-@[expose] def ExprHeapRead (e : Expr) : Prop :=
+@[expose] def ExprHeapRead (e : CExpr) : Prop :=
   ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar
 
 /-- A check: an assertion or an assumption whose erased condition names, of the names with the
@@ -57,6 +57,287 @@ and the predicate of a constrained type of `Γ` names none once erased. -/
   ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
     ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p)
 
+mutual
+/-- A variable the erasure of a mapped expression reads is read by the expression, or by a
+replacement `f` produces. -/
+theorem LocExpr.hfvs_mapExpr (f : Expr → Option Expr) (R : List Expr)
+    (hf : ∀ e e', f e = some e' → e' ∈ R) :
+    ∀ (e : Expr) (x : Core.CoreIdent), x ∈ LocExpr.hfvs (mapExpr f e) →
+      x ∈ LocExpr.hfvs e ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+  | .const m c, x, h => by
+    rcases hfe : f (.const m c) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .op m o ty, x, h => by
+    rcases hfe : f (.op m o ty) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .bvar m i, x, h => by
+    rcases hfe : f (.bvar m i) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .read m l ty, x, h => by
+    rcases hfe : f (.read m l ty) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs] at h ⊢
+      exact Location.hfvs_mapLocExprsIn f R hf l x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .abs m n ty b, x, h => by
+    rcases hfe : f (.abs m n ty b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs] at h ⊢
+      exact LocExpr.hfvs_mapExpr f R hf b x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .quant m k n ty tr b, x, h => by
+    rcases hfe : f (.quant m k n ty tr b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr f R hf tr x h).imp_left .inl
+      · exact (LocExpr.hfvs_mapExpr f R hf b x h).imp_left .inr
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .app m a b, x, h => by
+    rcases hfe : f (.app m a b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr f R hf a x h).imp_left .inl
+      · exact (LocExpr.hfvs_mapExpr f R hf b x h).imp_left .inr
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .ite m c t e, x, h => by
+    rcases hfe : f (.ite m c t e) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with (h | h) | h
+      · exact (LocExpr.hfvs_mapExpr f R hf c x h).imp_left (.inl ∘ .inl)
+      · exact (LocExpr.hfvs_mapExpr f R hf t x h).imp_left (.inl ∘ .inr)
+      · exact (LocExpr.hfvs_mapExpr f R hf e x h).imp_left .inr
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .eq m a b, x, h => by
+    rcases hfe : f (.eq m a b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr f R hf a x h).imp_left .inl
+      · exact (LocExpr.hfvs_mapExpr f R hf b x h).imp_left .inr
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+/-- A variable the erasure of the read of a mapped location reads is read by the location, or by
+a replacement `f` produces. -/
+theorem Location.hfvs_mapLocExprsIn (f : Expr → Option Expr) (R : List Expr)
+    (hf : ∀ e e', f e = some e' → e' ∈ R) :
+    ∀ (l : Location) (x : Core.CoreIdent), x ∈ Location.hfvs (mapLocExprsIn f l) →
+      x ∈ Location.hfvs l ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+  | .var y, x, h => .inl (by simpa [mapLocExprsIn] using h)
+  | .field r fl, x, h => by
+    simp only [mapLocExprsIn, Location.hfvs, List.mem_cons] at h ⊢
+    rcases h with h | h
+    · exact .inl (.inl h)
+    · exact (LocExpr.hfvs_mapExpr f R hf r x h).imp_left .inr
+  | .elem a i, x, h => by
+    simp only [mapLocExprsIn, Location.hfvs, List.mem_cons, List.mem_append] at h ⊢
+    rcases h with h | h | h
+    · exact .inl (.inl h)
+    · exact (LocExpr.hfvs_mapExpr f R hf a x h).imp_left (.inr ∘ .inl)
+    · exact (LocExpr.hfvs_mapExpr f R hf i x h).imp_left (.inr ∘ .inr)
+end
+
+/-- A variable the erasure of an expression with variables substituted reads is read by the
+expression, or by a substituted expression. -/
+theorem substFvars_hfvs (σ : List (String × Expr)) (e : Expr) :
+    ∀ x ∈ LocExpr.hfvs (substFvars σ e), x ∈ LocExpr.hfvs e ∨ ∃ p ∈ σ, x ∈ LocExpr.hfvs p.2 := by
+  intro x hx
+  have hlk : ∀ (l : List (String × Expr)) (n : String) (e' : Expr), l.lookup n = some e' →
+      ∃ p ∈ l, p.2 = e' := by
+    intro l
+    induction l with
+    | nil => intro n e' h; simp [List.lookup] at h
+    | cons q l ih =>
+      intro n e' h
+      simp only [List.lookup] at h
+      split at h
+      · exact ⟨q, .head _, Option.some.inj h⟩
+      · obtain ⟨p, hp, he⟩ := ih n e' h
+        exact ⟨p, .tail _ hp, he⟩
+  rcases LocExpr.hfvs_mapExpr _ (σ.map (·.2)) (fun e e' h => by
+      split at h
+      · obtain ⟨p, hp, he⟩ := hlk σ _ _ h
+        exact List.mem_map.2 ⟨p, hp, he⟩
+      · cases h) e x hx with h | ⟨r, hr, hxr⟩
+  · exact .inl h
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
+    exact .inr ⟨p, hp, hxr⟩
+
+/-- The variables the erasure of a conjunction reads are those of its conjuncts. -/
+theorem conjoin_hfvs : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
+    ∀ x ∈ LocExpr.hfvs p, ∃ e ∈ es, x ∈ LocExpr.hfvs e
+  | [], _, h => by cases h
+  | e :: es, p, h => by
+    simp only [conjoin, Option.some.injEq] at h
+    subst h
+    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ LocExpr.hfvs (l.foldl mkAnd acc),
+        x ∈ LocExpr.hfvs acc ∨ ∃ e ∈ l, x ∈ LocExpr.hfvs e := by
+      intro acc l
+      induction l generalizing acc with
+      | nil => intro x hx; exact .inl hx
+      | cons a l ih =>
+        intro x hx
+        rcases ih _ x hx with h | ⟨e', he', hx'⟩
+        · simp only [mkAnd, mkApp, List.foldl_cons, List.foldl_nil, LocExpr.hfvs,
+            List.nil_append, List.mem_append] at h
+          rcases h with h | h
+          · exact .inl h
+          · exact .inr ⟨a, .head _, h⟩
+        · exact .inr ⟨e', .tail _ he', hx'⟩
+    intro x hx
+    rcases hf e es x hx with h | ⟨e', he', hx'⟩
+    · exact ⟨e, .head _, h⟩
+    · exact ⟨e', .tail _ he', hx'⟩
+mutual
+/-- A variable the erasure of a mapped expression reads is read by the expression, as a variable
+that `f` does not replace or as the heap, or by a replacement `f` produces. -/
+theorem LocExpr.hfvs_mapExpr' (f : Expr → Option Expr) (R : List Expr) (Pf : Core.CoreIdent → Prop)
+    (hf : ∀ e e', f e = some e' → e' ∈ R)
+    (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) :
+    ∀ (e : Expr) (x : Core.CoreIdent), x ∈ LocExpr.hfvs (mapExpr f e) →
+      (x ∈ LocExpr.hfvs e ∧ (x = heapIdent ∨ Pf x)) ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+  | .const m c, x, h => by
+    rcases hfe : f (.const m c) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .op m o ty, x, h => by
+    rcases hfe : f (.op m o ty) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .bvar m i, x, h => by
+    rcases hfe : f (.bvar m i) with _ | e'
+    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .read m l ty, x, h => by
+    rcases hfe : f (.read m l ty) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs] at h ⊢
+      exact Location.hfvs_mapLocExprsIn' f R Pf hf hP l (fun y hy => hP m y ty (hy ▸ hfe)) x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .abs m n ty b, x, h => by
+    rcases hfe : f (.abs m n ty b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs] at h ⊢
+      exact LocExpr.hfvs_mapExpr' f R Pf hf hP b x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .quant m k n ty tr b, x, h => by
+    rcases hfe : f (.quant m k n ty tr b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP tr x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .app m a b, x, h => by
+    rcases hfe : f (.app m a b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .ite m c t e, x, h => by
+    rcases hfe : f (.ite m c t e) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with (h | h) | h
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP c x h).imp_left
+          (fun hh => ⟨.inl (.inl hh.1), hh.2⟩)
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP t x h).imp_left
+          (fun hh => ⟨.inl (.inr hh.1), hh.2⟩)
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP e x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .eq m a b, x, h => by
+    rcases hfe : f (.eq m a b) with _ | e'
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+/-- A variable the erasure of the read of a mapped location reads is read by the location, as a
+variable that `f` does not replace or as the heap, or by a replacement `f` produces. -/
+theorem Location.hfvs_mapLocExprsIn' (f : Expr → Option Expr) (R : List Expr)
+    (Pf : Core.CoreIdent → Prop) (hf : ∀ e e', f e = some e' → e' ∈ R)
+    (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) :
+    ∀ (l : Location), (∀ y, l = .var y → Pf y) → ∀ (x : Core.CoreIdent),
+      x ∈ Location.hfvs (mapLocExprsIn f l) →
+      (x ∈ Location.hfvs l ∧ (x = heapIdent ∨ Pf x)) ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+  | .var y, hl, x, h => by
+    simp only [mapLocExprsIn, Location.hfvs, List.mem_singleton] at h ⊢
+    subst h
+    exact .inl ⟨rfl, .inr (hl _ rfl)⟩
+  | .field r fl, _, x, h => by
+    simp only [mapLocExprsIn, Location.hfvs, List.mem_cons] at h ⊢
+    rcases h with h | h
+    · exact .inl ⟨.inl h, .inl h⟩
+    · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP r x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+  | .elem a i, _, x, h => by
+    simp only [mapLocExprsIn, Location.hfvs, List.mem_cons, List.mem_append] at h ⊢
+    rcases h with h | h | h
+    · exact .inl ⟨.inl h, .inl h⟩
+    · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP a x h).imp_left
+        (fun hh => ⟨.inr (.inl hh.1), hh.2⟩)
+    · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP i x h).imp_left
+        (fun hh => ⟨.inr (.inr hh.1), hh.2⟩)
+end
+
+/-- A variable the erasure of an expression with variables substituted reads is read by the
+expression, as the heap or as a variable `σ` does not replace, or by a substituted expression. -/
+theorem substFvars_hfvs' (σ : List (String × Expr)) (e : Expr) :
+    ∀ x ∈ LocExpr.hfvs (substFvars σ e),
+      (x ∈ LocExpr.hfvs e ∧ (x = heapIdent ∨ σ.lookup x.name = none)) ∨
+        ∃ p ∈ σ, x ∈ LocExpr.hfvs p.2 := by
+  intro x hx
+  have hlk : ∀ (l : List (String × Expr)) (n : String) (e' : Expr), l.lookup n = some e' →
+      ∃ p ∈ l, p.2 = e' := by
+    intro l
+    induction l with
+    | nil => intro n e' h; simp [List.lookup] at h
+    | cons q l ih =>
+      intro n e' h
+      simp only [List.lookup] at h
+      split at h
+      · exact ⟨q, .head _, Option.some.inj h⟩
+      · obtain ⟨p, hp, he⟩ := ih n e' h
+        exact ⟨p, .tail _ hp, he⟩
+  rcases LocExpr.hfvs_mapExpr' _ (σ.map (·.2)) (fun y => σ.lookup y.name = none)
+      (fun e e' h => by
+        split at h
+        · obtain ⟨p, hp, he⟩ := hlk σ _ _ h
+          exact List.mem_map.2 ⟨p, hp, he⟩
+        · cases h)
+      (fun m y ty h => by simpa using h) e x hx with h | ⟨r, hr, hxr⟩
+  · exact .inl h
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
+    exact .inr ⟨p, hp, hxr⟩
+
+
+/-- The variables the erasure of a constraint conjoined with the allocation of the value of a class
+(`compositeAllocT`) reads are the constraint's, `$heap`, and the binder. -/
+theorem hfvs_classAlloc (a : Expr) (base : LTy) (b : String) :
+    ∀ y ∈ LocExpr.hfvs (andT a (compositeAllocT base (mkFvar b))),
+      y ∈ LocExpr.hfvs a ∨ y = ident heapVar ∨ y.name = b := by
+  intro y hy
+  have hop : LocExpr.hfvs ((Lambda.boolAndFunc (T := Core.CoreLParams)).opExprL (L := Location)) =
+      [] := rfl
+  simp only [andT, compositeAllocT, apiCall, LExpr.mkApp, mkFvar,
+    hop,
+    LocExpr.hfvs, Location.hfvs, List.nil_append, List.mem_append,
+    List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with h | h | h <;>
+    first | exact .inl h | exact .inr (.inl h) | exact .inr (.inr (by rw [h]))
+
 /-- The predicates of the constrained types of the relation of a program the pass accepts name,
 of the names with the prefix `$heap`, only `$heap`, and those of its constrained types none, on an
 expression that names none. -/
@@ -64,51 +345,44 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
   have hraw : ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
       ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p) := by
     intro n e b p hp he x ty hx
-    simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
-    obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
-    obtain ⟨a, ha, hya⟩ := conjoin_freeVars _ hp _ hy
+    have hxp := LocExpr.freeVars_lower Γ p x ty hx
+    obtain ⟨a, ha, hya⟩ := conjoin_hfvs _ hp x hxp
     obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
     obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
     simp only at hae
     subst hae
-    rcases substFvars_freeVars _ _ _ hya with ⟨h, -⟩ | ⟨q, hq, hx'⟩
+    rcases substFvars_hfvs _ _ _ hya with h | ⟨q, hq, hx'⟩
     · exact run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hc,
-        List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (by
-          simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-          exact ⟨(y, ty'), h, rfl⟩), rfl⟩⟩))
+        List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩))
     · simp only [List.mem_singleton] at hq
       subst hq
-      exact he y (ty'.map (eraseMono Γ)) (by
-        simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map]
-        exact ⟨(y, ty'), hx', rfl⟩)
+      obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx'
+      exact he x t ht
   refine ⟨fun n e b p hp he x ty hx => ?_, hraw⟩
-  simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
-  obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
-  obtain ⟨a, ha, hya⟩ := conjoin_freeVars _ hp _ hy
+  have hxp := LocExpr.freeVars_lower Γ p x ty hx
+  obtain ⟨a, ha, hya⟩ := conjoin_hfvs _ hp x hxp
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases substFvars_freeVars _ _ _ hya with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
+  rcases substFvars_hfvs' _ _ _ hya with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-    have hoff : (y, ty') ∈ c₀.constraint.freeVars → ¬ pfx.isPrefixOf y.name := fun h =>
+    have hoff : x ∈ LocExpr.hfvs c₀.constraint → ¬ pfx.isPrefixOf x.name := fun h =>
       run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, hc₀,
-        List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (by
-          simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-          exact ⟨(y, ty'), h, rfl⟩), rfl⟩⟩))
-    dsimp only at h hl
+        List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩))
     split at h
     · rename_i hk
-      rcases freeVars_classAlloc _ _ _ _ h with h | h | h
+      rcases hfvs_classAlloc _ _ _ _ h with h | h | h
       · exact .inl (hoff h)
       · exact .inr h
-      · simp only at h; simp [hk, List.lookup, h] at hl
+      · rcases hl with hl | hl
+        · exact .inr (hl.trans (by simp [heapIdent, ident, heapVar, readHeapVar]))
+        · simp [hk, List.lookup, h] at hl
     · exact .inl (hoff h)
   · simp only [List.mem_singleton] at hq
     subst hq
-    refine .inl (he y (ty'.map (eraseMono Γ)) (by
-      simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map]
-      exact ⟨(y, ty'), hx', rfl⟩))
+    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx'
+    exact .inl (he x t ht)
 
 /-- A constraint check on an expression whose erasure names no variable with the prefix
 `$heap` is a check that names none, when the predicates name none (`PredOff`). -/
@@ -232,7 +506,7 @@ inductive Rest (Γ Γ' : UnorderedProgram) (vars vars' : List (String × String)
 @[expose] def bodyCmds (b : Body) : List IRCmd := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
 
 /-- The condition of a conditional jump names no variable with the prefix `$heap` once erased. -/
-@[expose] def TrOff (Γ : UnorderedProgram) (tr : TransferCmd Label Core.Expression) : Prop :=
+@[expose] def TrOff (Γ : UnorderedProgram) (tr : TransferCmd Label CortexExpression) : Prop :=
   ∀ e lt lf md, tr = .condGoto e lt lf md → ExprOffHeap (eraseExpr Γ e)
 
 /-- The input's configuration `c` is related to the output's `c'` in the running frame `fr` and

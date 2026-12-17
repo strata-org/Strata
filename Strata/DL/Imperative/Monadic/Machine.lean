@@ -338,12 +338,14 @@ variable (R : Runtime.{u, v} P) (π : String → Option (Procedure P (CmdExt P) 
     require R (σ x).isNone
     let w ← pick R site (R.ofTy f · ty) (R.inhabitant f ty)
     pure (σ.update x w, [])
-  | .set x (.det e) _ => do
+  | .set l (.det e) _ => do
+    let some x := P.toIdent? l | M.stuck
     let w ← M.ofOption (R.eval f σ e)
     let prev ← M.ofOption (σ x)
     require R (R.storedTy f prev w)
     pure (σ.update x w, [])
-  | .set x .nondet _ => do
+  | .set l .nondet _ => do
+    let some x := P.toIdent? l | M.stuck
     let prev ← M.ofOption (σ x)
     let w ← pick R site (R.storedTy f prev ·) (keepFallback R f prev)
     pure (σ.update x w, [])

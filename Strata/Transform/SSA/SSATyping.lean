@@ -164,7 +164,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hold : ∀ z ∈ Block.freeVars rest, z ≠ x → ∀ T, Γ z = some T → ∀ w, s.ρ[z]? = some w →
         SValTyped Typ T w := fun z hz _ => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
   case setDet =>
-    obtain ⟨T, hΓ, hRe⟩ := hR.1
+    obtain ⟨T, hΓ, hRe⟩ := hR.1 x (by simp)
     obtain rfl := hxT T hΓ
     obtain ⟨ho, hv⟩ := hav h1 hRe
       (fun z T hz => hW.1 z T (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars,
@@ -273,7 +273,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hold : ∀ z ∈ Block.freeVars rest, z ≠ x → ∀ T, Γ z = some T → ∀ w, s.ρ[z]? = some w →
         SValTyped Typ T w := fun z hz _ => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
   case setDet =>
-    obtain ⟨T, hΓ, hRe⟩ := hR.1
+    obtain ⟨T, hΓ, hRe⟩ := hR.1 x (by simp)
     obtain rfl := hxT T hΓ
     obtain ⟨ho, hv⟩ := hav h1 hRe
       (fun z T hz => hW.1 z T (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars,

@@ -42,7 +42,7 @@ private def aTy : LMonoTy := .ftvar "a"
 
 /-- `(x : a) == (x : a)`. -/
 private def eqXX : Expression.Expr :=
-  .eq Core.valueLoc (.fvar Core.valueLoc xId (some aTy)) (.fvar Core.valueLoc xId (some aTy))
+  .eq Core.valueLoc (.read Core.valueLoc xId (some aTy)) (.read Core.valueLoc xId (some aTy))
 
 /-- `var x : ty := *`. -/
 private def declX (ty : LMonoTy) : Statement :=
@@ -106,7 +106,7 @@ private theorem instAnnots_eqXX : instAnnots envA eqXX = eqXX := by
 
 /-- `(x : a) == (x : a)` is a boolean once `x` is declared at `a`. -/
 private theorem eqXX_typed : LExpr.HasType ctx (scopeX aTy) eqXX (.forAll [] .bool) := by
-  have hx : LExpr.HasType ctx (scopeX aTy) (.fvar Core.valueLoc xId (some aTy))
+  have hx : LExpr.HasType ctx (scopeX aTy) (.read Core.valueLoc xId (some aTy))
       (.forAll [] aTy) := by
     refine .tvar_annotated _ _ _ (.forAll [] aTy) aTy [] aTy ?_ rfl ?_ LExpr.AnnotCompat.of_eq
     · show (emptyScope.types.insert xId (.forAll [] aTy)).find? xId = _
@@ -120,17 +120,17 @@ private theorem annotsOk_eqXX :
   have hadm : TyVarAdmissibility.notGeneratedOrRigid "a" = true := by
     decide
   refine ⟨fun t ht => ?_, fun t ht => ?_⟩
-  · simp only [eqXX, LExpr.fvarAnnotations, Option.toList_some, List.cons_append,
+  · simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, Option.toList_some, List.cons_append,
       List.nil_append, List.mem_cons, List.not_mem_nil, or_false, or_self] at ht
     subst ht
     exact ⟨aTy, ⟨.ftvar, .ftvar hadm⟩⟩
-  · simp only [eqXX, LExpr.binderAnnotations, List.append_nil, List.not_mem_nil] at ht
+  · simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.binderAnnotations_read, LExpr.binderAnnotations_eq, List.append_nil, List.not_mem_nil] at ht
 
 /-- The type variable `a` of `(x : a) == (x : a)` is bound by the declaration of `x`. -/
 private theorem scoped_eqXX :
     AnnotsInScope ctx.rigidTypeVars envA eqXX := by
   intro t ht v hv
-  simp only [eqXX, LExpr.fvarAnnotations, LExpr.binderAnnotations, Option.toList_some,
+  simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, LExpr.binderAnnotations_read, LExpr.binderAnnotations_eq, Option.toList_some,
     List.cons_append, List.nil_append, List.append_nil, List.mem_cons, List.not_mem_nil,
     or_false, or_self] at ht
   subst ht
@@ -180,7 +180,7 @@ private theorem assumeXX_unbound  {Γ1 Γ2 : TContext Unit}
   match h with
   | .cmd _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.assume _ _ _ _ _ _ _ _ hscope _)) _ => by
     have hann : aTy ∈ LExpr.fvarAnnotations eqXX ++ LExpr.binderAnnotations eqXX := by
-      simp [eqXX, LExpr.fvarAnnotations, aTy]
+      simp [eqXX, aTy]
     have hbound := hscope aTy hann "a" a_mem_freeVars
     rcases hbound with hrigid | hbind
     · simp [ctx, LContext.default] at hrigid

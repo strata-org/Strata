@@ -162,7 +162,7 @@ private theorem exprTree_mem : ∀ (e : Expression.Expr) (acc : Acc) (fuel : Nat
     obtain ⟨rfl, -⟩ := h
     rw [exprNames]
     exact ((optTy_unionLike t).comp (add_unionLike o.name)) acc x
-  | .fvar _ v t, acc, fuel, acc', fuel', h, x => by
+  | .read _ v t, acc, fuel, acc', fuel', h, x => by
     cases fuel <;> simp only [exprTree, exprTree.step, reduceCtorEq, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h

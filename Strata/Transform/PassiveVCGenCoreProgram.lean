@@ -130,7 +130,7 @@ abbrev Renames := Std.HashMap String (Expression.Ident × Option Lambda.LMonoTy)
 def Renames.expr (env : Renames) (e : Expression.Expr) : Expression.Expr :=
   if env.isEmpty then e else
   Lambda.LExpr.substFvarsBy e fun x =>
-    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.fvar passiveVCLoc x' ty
+    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.read passiveVCLoc x' ty
 
 /-- A written variable of `env`, renamed. -/
 def Renames.ident (env : Renames) (x : Expression.Ident) : Expression.Ident :=
@@ -448,6 +448,11 @@ def obligationVars (procName : String) (defined : List Expression.Ident)
       | none => throw s!"procedure '{procName}': variable '{x.name}' has no type annotation"
   return out.toList
 
+/-- The unconstrained declaration of an obligation variable at its type (`init x : ty := *`),
+    as an obligation procedure's body declares the variables its obligations read. -/
+@[expose] def obVarDecl (xt : Expression.Ident × Lambda.LMonoTy) : Statement :=
+  Statement.init xt.1 (Lambda.LTy.forAll [] xt.2) .nondet .empty
+
 /-- The obligation procedure of a procedure: the same name and metadata, no
     parameters and no contract, and a body that declares every variable the
     obligations read (`init x : ty`, unconstrained), then one `if *` arm per
@@ -477,8 +482,7 @@ def obligationProc (method : PassiveVCGen.VcMethod) (prefixes : List String)
     (vc.defs.map (·.1) ++ obs.flatMap (·.goalDefs.map (·.1)))
     (vc.defs.map (·.2) ++
       obs.flatMap fun o => o.goalDefs.map (·.2) ++ [o.facts, o.pre, o.goal])
-  let decls : List Statement := vars.map fun (x, ty) =>
-    Statement.init x (Lambda.LTy.forAll [] ty) .nondet .empty
+  let decls : List Statement := vars.map obVarDecl
   let defStmt := fun ((x, e) : Expression.Ident × Expression.Expr) =>
     Statement.init x (Lambda.LTy.forAll [] .bool) (.det e) .empty
   let defIdx : Std.HashMap String Nat :=

@@ -149,7 +149,7 @@ end
     its index outside the abstraction, or a free variable. -/
 inductive Capture where
   | bvar (i : Nat)
-  | fvar (x : Expression.Ident)
+  | read (x : Expression.Ident)
   deriving DecidableEq
 
 /-- The captures of `e` under `depth` binders of its own, in order of first
@@ -157,7 +157,7 @@ inductive Capture where
     binders, and its free variables with their types. -/
 def captures (depth : Nat) : Expression.Expr → List (Capture × Option LMonoTy)
   | .bvar _ j => if j ≥ depth then [(.bvar (j - depth), none)] else []
-  | .fvar _ x ty => [(.fvar x, ty)]
+  | .read _ x ty => [(.read x, ty)]
   | .abs _ _ _ b => captures (depth + 1) b
   | .quant _ _ _ _ tr b => captures (depth + 1) tr ++ captures (depth + 1) b
   | .app _ f a => captures depth f ++ captures depth a
@@ -175,10 +175,10 @@ def bindCaptures (caps : List Capture) (depth : Nat) : Expression.Expr → Expre
     else match caps.idxOf? (.bvar (j - depth)) with
       | some p => .bvar m (depth + caps.length - 1 - p)
       | none => .bvar m j
-  | .fvar m x ty =>
-    match caps.idxOf? (.fvar x) with
+  | .read m x ty =>
+    match caps.idxOf? (.read x) with
     | some p => .bvar m (depth + caps.length - 1 - p)
-    | none => .fvar m x ty
+    | none => .read m x ty
   | .abs m n ty b => .abs m n ty (bindCaptures caps (depth + 1) b)
   | .quant m k n ty tr b =>
     .quant m k n ty (bindCaptures caps (depth + 1) tr) (bindCaptures caps (depth + 1) b)
@@ -228,7 +228,7 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
       | some t => pure t
       | none => throw (Strata.Message.fromFormat
           f!"❌ Lambda lifting: bound variable {i} is out of scope.")
-    | .fvar x => match (all.find? (·.1 == c)).bind (·.2) with
+    | .read x => match (all.find? (·.1 == c)).bind (·.2) with
       | some t => pure t
       | none => throw (Strata.Message.fromFormat
           f!"❌ Lambda lifting: free variable {x.name} has no type annotation.")
@@ -251,7 +251,7 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
   let fnTy := LMonoTy.mkArrow' (.arrow argTy resTy) capTys
   let args := caps.map fun c => match c with
     | .bvar i => (.bvar m i : Expression.Expr)
-    | .fvar x => .fvar m x (capTys[caps.idxOf c]?)
+    | .read x => .read m x (capTys[caps.idxOf c]?)
   return LExpr.mkApp m (.op m func.name (some fnTy)) args
 
 /-- Lift every abstraction of `e`, innermost first, where the binders enclosing
@@ -346,7 +346,7 @@ def marksPtrCache (dts funcs : Std.HashSet String) :
   | .op m o ty => pure ⟨marks dts funcs (.op m o ty), rfl⟩
   | .const m c => pure ⟨marks dts funcs (.const m c), rfl⟩
   | .bvar m i => pure ⟨marks dts funcs (.bvar m i), rfl⟩
-  | .fvar m x ty => pure ⟨marks dts funcs (.fvar m x ty), rfl⟩
+  | .read m x ty => pure ⟨marks dts funcs (.read m x ty), rfl⟩
 
 mutual
 /-- `s` with `marker` placed just before every statement of it, at any depth, whose
@@ -481,7 +481,7 @@ def liftSummary (arity : String → Option Nat) : Expression.Expr → LiftSummar
   | .op _ o (some _) => ⟨false, (arity o.name).getD 0⟩
   -- A free variable needs no expansion: the encoder applies one, however many arguments
   -- it is given, with `select`, and uses one given none as its array.
-  | .fvar _ _ (some _) => ⟨false, 0⟩
+  | .read _ _ (some _) => ⟨false, 0⟩
   | .app _ f a =>
     let sf := liftSummary arity f
     let sa := liftSummary arity a
@@ -507,7 +507,7 @@ def liftSummaryPtrCache (arity : String → Option Nat) :
     (e : Expression.Expr) → PtrCacheM (liftSummary arity) e
   | .abs m n ty b => pure ⟨⟨true, 0⟩, by simp only [liftSummary]⟩
   | .op m o ty => pure ⟨liftSummary arity (.op m o ty), rfl⟩
-  | .fvar m x ty => pure ⟨liftSummary arity (.fvar m x ty), rfl⟩
+  | .read m x ty => pure ⟨liftSummary arity (.read m x ty), rfl⟩
   | .const m c => pure ⟨liftSummary arity (.const m c), rfl⟩
   | .bvar m i => pure ⟨liftSummary arity (.bvar m i), rfl⟩
   | .app _ f a => do
@@ -712,7 +712,7 @@ end Core.LambdaLift
     checks each one that has an executable check on every program of that file. `moreFns` is
     the factory the caller supplies to the back end. -/
 def Core.lambdaLiftPipelinePhase
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase where
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Core.PipelinePhase where
   -- The lifted functions are named with `liftedLambdaPrefix`. The generator skips the functions
   -- with it of the state's factory and of `moreFns` and, when the program may use it, the
   -- program's names (`LambdaLift.liftTaken`), so a lifted function never clashes with a function
@@ -754,7 +754,7 @@ def Core.lambdaLiftPipelinePhase
     `noLambdas` it is the identity, which establishes and preserves the same facts. `moreFns` is
     the factory the caller supplies to the back end. -/
 def Core.lambdaLiftIfNeededPipelinePhase
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase :=
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Core.PipelinePhase :=
   { Core.lambdaLiftPipelinePhase moreFns with
     transform p := Transform.withClaimedPrefixes "lambdaLift"
       [Core.NameMangling.liftedLambdaPrefix] p

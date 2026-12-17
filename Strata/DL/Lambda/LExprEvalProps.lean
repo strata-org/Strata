@@ -46,8 +46,8 @@ omit [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
   [Traceable LExpr.EvalProvenance Tbase.Metadata] in
 /-- If `shortCircuitCall?` returns `(a, rest, ceval)`, then `args = a :: rest` and
     `lfunc.concreteEval = some ceval`. -/
-public theorem LExpr.shortCircuitCall?_some {lfunc : LFunc Tbase} {args : List (LExpr Tbase.mono)}
-    {a : LExpr Tbase.mono} {rest : List (LExpr Tbase.mono)}
+public theorem LExpr.shortCircuitCall?_some {lfunc : LFunc Tbase} {args : List (LExprM Tbase)}
+    {a : LExprM Tbase} {rest : List (LExprM Tbase)}
     {ceval : ConcreteEval Tbase}
     (h : LExpr.shortCircuitCall? lfunc args = some (a, rest, ceval)) :
     args = a :: rest ∧ lfunc.concreteEval = some ceval := by
@@ -65,7 +65,7 @@ omit [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
   [Traceable LExpr.EvalProvenance Tbase.Metadata] in
 /-- `shortCircuitCall?` declines every argument list of the length of one it declines. -/
 private theorem LExpr.shortCircuitCall?_none_of_length {lfunc : LFunc Tbase}
-    {args₁ args₂ : List (LExpr Tbase.mono)}
+    {args₁ args₂ : List (LExprM Tbase)}
     (h : LExpr.shortCircuitCall? lfunc args₁ = none) (hl : args₁.length = args₂.length) :
     LExpr.shortCircuitCall? lfunc args₂ = none := by
   unfold LExpr.shortCircuitCall? at h ⊢
@@ -80,10 +80,10 @@ omit [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
   [Traceable LExpr.EvalProvenance Tbase.Metadata] in
 /-- `shortCircuitCall?` accepts every non-empty argument list once it accepts one. -/
 private theorem LExpr.shortCircuitCall?_cons {lfunc : LFunc Tbase}
-    {args : List (LExpr Tbase.mono)} {a : LExpr Tbase.mono} {rest : List (LExpr Tbase.mono)}
+    {args : List (LExprM Tbase)} {a : LExprM Tbase} {rest : List (LExprM Tbase)}
     {ceval : ConcreteEval Tbase}
     (h : LExpr.shortCircuitCall? lfunc args = some (a, rest, ceval))
-    (b : LExpr Tbase.mono) (rest' : List (LExpr Tbase.mono)) :
+    (b : LExprM Tbase) (rest' : List (LExprM Tbase)) :
     LExpr.shortCircuitCall? lfunc (b :: rest') = some (b, rest', ceval) := by
   have hsc : Strata.DL.Util.FuncAttr.hasShortCircuit lfunc.attr = true := by
     unfold LExpr.shortCircuitCall? at h; split at h
@@ -112,11 +112,11 @@ private theorem evalShortCircuit_eraseMetadata
     (h_wf : LFuncWF lfunc)
     (ceval : ConcreteEval Tbase)
     (hce : lfunc.concreteEval = some ceval)
-    (e₁ e₂ op₁ op₂ a₁ a₂ : LExpr Tbase.mono) (rest₁ rest₂ : List (LExpr Tbase.mono))
+    (e₁ e₂ op₁ op₂ a₁ a₂ : LExprM Tbase) (rest₁ rest₂ : List (LExprM Tbase))
     (h_op : op₁.eraseMetadata = op₂.eraseMetadata)
     (h_a : a₁.eraseMetadata = a₂.eraseMetadata)
     (h_rest : rest₁.map LExpr.eraseMetadata = rest₂.map LExpr.eraseMetadata)
-    (ih : ∀ (e₁ e₂ : LExpr Tbase.mono), e₁.eraseMetadata = e₂.eraseMetadata →
+    (ih : ∀ (e₁ e₂ : LExprM Tbase), e₁.eraseMetadata = e₂.eraseMetadata →
       (LExpr.eval n' F env e₁).fst.eraseMetadata = (LExpr.eval n' F env e₂).fst.eraseMetadata) :
     (LExpr.evalShortCircuit n' F env e₁ op₁ a₁ rest₁ ceval).fst.eraseMetadata =
       (LExpr.evalShortCircuit n' F env e₂ op₂ a₂ rest₂ ceval).fst.eraseMetadata := by
@@ -125,7 +125,7 @@ private theorem evalShortCircuit_eraseMetadata
   have hargs : ((LExpr.eval n' F env a₁).fst :: rest₁).map LExpr.eraseMetadata =
       ((LExpr.eval n' F env a₂).fst :: rest₂).map LExpr.eraseMetadata := by
     simp only [List.map_cons, hr1, h_rest]
-  have hrest_ev : ∀ (l₁ l₂ : List (LExpr Tbase.mono)),
+  have hrest_ev : ∀ (l₁ l₂ : List (LExprM Tbase)),
       l₁.map LExpr.eraseMetadata = l₂.map LExpr.eraseMetadata →
       (l₁.map (fun x => (LExpr.eval n' F env x).fst)).map LExpr.eraseMetadata =
         (l₂.map (fun x => (LExpr.eval n' F env x).fst)).map LExpr.eraseMetadata := by
@@ -176,7 +176,7 @@ theorem eval_eraseMetadata_invariant
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e₁ e₂ : LExpr Tbase.mono) (n : Nat)
+    (F : @Factory Tbase) (env : Env Tbase) (e₁ e₂ : LExprM Tbase) (n : Nat)
     (hWF : FactoryWF F)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     (LExpr.eval n F env e₁).fst.eraseMetadata = (LExpr.eval n F env e₂).fst.eraseMetadata := by
@@ -281,8 +281,8 @@ theorem eval_eraseMetadata_invariant
               have hi₂ : (args₂.map (fun a => (LExpr.eval n' F env a).fst)).length ≤ i := by simp; omega
               simp [List.getElem?_eq_none hi₁, List.getElem?_eq_none hi₂]
         -- Show all-p equality for every metadata-insensitive p
-        have h_all_eq : ∀ p : LExpr Tbase.mono → Bool,
-            (∀ a b : LExpr Tbase.mono, a.eraseMetadata = b.eraseMetadata → p a = p b) →
+        have h_all_eq : ∀ p : LExprM Tbase → Bool,
+            (∀ a b : LExprM Tbase, a.eraseMetadata = b.eraseMetadata → p a = p b) →
             (args₁.map (fun a => (LExpr.eval n' F env a).fst)).all p =
             (args₂.map (fun a => (LExpr.eval n' F env a).fst)).all p := by
           intro p hp
@@ -373,14 +373,14 @@ theorem eval_eraseMetadata_invariant
           split
           · -- LHS: instantiateBody? = some new₁
             rename_i new₁ h_inst₁
-            obtain ⟨tySubst, h_tySubst₁, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_inst₁
+            obtain ⟨tySubst, h_tySubst₁, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_inst₁
             split
             · -- RHS: inline condition true
               -- Now split RHS instantiateBody?
               split
               · -- RHS: some tySubst₂
                 rename_i new₂ h_inst₂
-                obtain ⟨tySubst₂, h_tySubst₂, rfl⟩ := LFunc.instantiateBody?_eq_some.mp h_inst₂
+                obtain ⟨tySubst₂, h_tySubst₂, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_inst₂
                 -- tySubst₁ = tySubst₂ via h_computeTypeSubst_eq
                 have h_eq : tySubst = tySubst₂ := by
                   have h := h_computeTypeSubst_eq; rw [h_tySubst₁, h_tySubst₂] at h
@@ -391,7 +391,7 @@ theorem eval_eraseMetadata_invariant
               · -- RHS: none (impossible)
                 rename_i h_inst₂
                 exfalso
-                have h_none₂ := LFunc.instantiateBody?_eq_none.mp h_inst₂
+                have h_none₂ := LFuncG.instantiateBody?_eq_none.mp h_inst₂
                 have h := h_computeTypeSubst_eq; rw [h_tySubst₁, h_none₂] at h
                 exact absurd h (by simp)
             · -- RHS: inline condition false (contradicts h_inline₁ via h_inline_cond_eq)
@@ -399,14 +399,14 @@ theorem eval_eraseMetadata_invariant
               exfalso; exact h_ninline₂ (h_inline_cond_eq.symm.trans h_inline₁)
           · -- LHS: instantiateBody? = none
             rename_i h_inst₁
-            have h_none₁ := LFunc.instantiateBody?_eq_none.mp h_inst₁
+            have h_none₁ := LFuncG.instantiateBody?_eq_none.mp h_inst₁
             -- Goal: (e₁, .nonvalue).eM = (if h:... then ... else ...).eM
             split
             · -- RHS: inline condition true
               split
               · -- RHS: some tySubst₂ (impossible since LHS was none)
                 rename_i new₂ h_inst₂
-                obtain ⟨tySubst₂, h_tySubst₂, -⟩ := LFunc.instantiateBody?_eq_some.mp h_inst₂
+                obtain ⟨tySubst₂, h_tySubst₂, -⟩ := LFuncG.instantiateBody?_eq_some.mp h_inst₂
                 exfalso
                 have h := h_computeTypeSubst_eq; rw [h_none₁, h_tySubst₂] at h
                 exact absurd h (by simp)
@@ -439,7 +439,7 @@ theorem eval_eraseMetadata_invariant
                   simp [apply_ite Prod.fst, LExpr.eraseMetadata_mkApp,
                     h_op_eM, h_eval_args_eM]
               | some ceval =>
-                match h_cv₁ : ceval (@LExpr.mkApp Tbase.mono e₁.metadata op_expr₁
+                match h_cv₁ : ceval (LExpr.mkApp (T := Tbase.mono) e₁.metadata op_expr₁
                     (args₁.map (fun a => (LExpr.eval n' F env a).fst))).metadata op_expr₁.opTy?
                     (args₁.map (fun a => (LExpr.eval n' F env a).fst)) with
                 | some e'₁ =>
@@ -451,7 +451,7 @@ theorem eval_eraseMetadata_invariant
                     -- LHS value check is true (h_val₁); derive RHS value check is true
                     have h_val₂ := h_val_cond_eq ▸ h_val₁
                     rw [ite_eq_left h_val₂]
-                    match h_cv₂ : ceval (@LExpr.mkApp Tbase.mono e₂.metadata op₂
+                    match h_cv₂ : ceval (LExpr.mkApp (T := Tbase.mono) e₂.metadata op₂
                         (args₂.map (fun a => (LExpr.eval n' F env a).fst))).metadata op₂.opTy?
                         (args₂.map (fun a => (LExpr.eval n' F env a).fst)) with
                     | some e'₂ =>
@@ -475,7 +475,7 @@ theorem eval_eraseMetadata_invariant
                   next h_ninline₂ =>
                     have h_val₂ := h_val_cond_eq ▸ h_val₁
                     rw [ite_eq_left h_val₂]
-                    match h_cv₂ : ceval (@LExpr.mkApp Tbase.mono e₂.metadata op₂
+                    match h_cv₂ : ceval (LExpr.mkApp (T := Tbase.mono) e₂.metadata op₂
                         (args₂.map (fun a => (LExpr.eval n' F env a).fst))).metadata op₂.opTy?
                         (args₂.map (fun a => (LExpr.eval n' F env a).fst)) with
                     | some e'₂ =>
@@ -516,15 +516,15 @@ section value_bool
 
 /-- The head of an application spine inherits `opsConsistent` from the spine. -/
 private theorem opsConsistent_getLFuncCall_go {T : LExprParams} {F : Factory T}
-    (e : LExpr T.mono) (acc : List (LExpr T.mono)) (h : e.opsConsistent F = true) :
+    (e : LExprM T) (acc : List (LExprM T)) (h : e.opsConsistent F = true) :
     (getLFuncCall.go e acc).1.opsConsistent F = true := by
   fun_induction getLFuncCall.go e acc <;> simp_all only [LExpr.opsConsistent, Bool.and_eq_true]
 
 /-- **Values of type `bool` are Boolean constants.** If no constructor of `F`
-produces a Boolean (`Factory.ConstrsNotBool`), a value whose type,
+produces a Boolean (`FactoryG.ConstrsNotBool`), a value whose type,
 checked against `F` by `LExpr.typeCheckWith`, is `bool` is `.boolConst m b`. -/
 theorem LExpr.isValue_bool_eq_boolConst {T : LExprParams} {F : Factory T} (hF : F.ConstrsNotBool)
-    {e : LExpr T.mono} (hc : LExpr.isValue F e = true)
+    {e : LExprM T} (hc : LExpr.isValue F e = true)
     (ht : LExpr.typeCheckWith F [] e = some .bool) : ∃ m b, e = .boolConst m b := by
   unfold LExpr.typeCheckWith at ht
   split at ht
@@ -540,20 +540,20 @@ theorem LExpr.isValue_bool_eq_boolConst {T : LExprParams} {F : Factory T} (hF : 
         and_false, exists_const, exists_false]
       simp only [LConst.wt, Bool.and_eq_true] at ht
       exact absurd (LSort.isDataSort_toMonoTy ht.1.1 ht.2) (by decide)
-    all_goals simp_all [LExpr.typeCheck, LConst.ty, LExpr.boolConst, LMonoTy.bool,
+    all_goals simp_all [LConst.ty, LExpr.boolConst, LMonoTy.bool,
       LMonoTy.int, LMonoTy.real, LMonoTy.strOf]
   · cases ‹Option LMonoTy› <;>
-      simp_all [LExpr.typeCheck, LMonoTy.arrow, LMonoTy.bool, Option.bind_eq_some_iff]
+      simp_all [LMonoTy.arrow, LMonoTy.bool, Option.bind_eq_some_iff]
   · cases hc
   split at hc
   rotate_left
   · cases hc
   rename_i op args fn hcall
   have hle : args.length ≤ fn.inputs.length := by
-    simp only [Factory.callOfLFunc] at hcall
+    simp only [FactoryG.callOfLFunc] at hcall
     repeat' split at hcall
     all_goals simp_all [Nat.ble_eq]
-  obtain ⟨m, name, ty, rfl, hget⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m, name, ty, rfl, hget⟩ := FactoryG.callOfLFunc_getElem? hcall
   have hgl := callOfLFunc_getLFuncCall hcall
   have hspec := getLFuncCall_spec (LExpr.typeCheck_to_HasTypeA ht)
   rw [hgl] at hspec
@@ -564,8 +564,8 @@ theorem LExpr.isValue_bool_eq_boolConst {T : LExprParams} {F : Factory T} (hF : 
   have hops' := opsConsistent_getLFuncCall_go e [] hops
   rw [hgl] at hops'
   cases ty
-  · cases hop
-  simp only [LExpr.typeCheck, Option.some.injEq] at hop
+  · simp at hop
+  simp only [LExpr.typeCheck_op_some, Option.some.injEq] at hop
   subst hop
   simp only [LExpr.opsConsistent, hget] at hops'
   obtain ⟨S, hS⟩ := Option.isSome_iff_exists.mp hops'
@@ -581,7 +581,7 @@ theorem LExpr.isValue_bool_eq_boolConst {T : LExprParams} {F : Factory T} (hF : 
       simp only [List.drop_eq_nil_iff, List.length_map] at hdrop
       exact Nat.not_lt_of_le (hlen ▸ (List.length_map _) ▸ hdrop)
     exact fun hd => absurd hd.symm
-      (hF fn (Factory.getElem?_is_some_implies_mem hget) (hc.1.resolve_right hn) _)
+      (hF fn (FactoryG.getElem?_is_some_implies_mem hget) (hc.1.resolve_right hn) _)
   · simp [LMonoTy.bool, LMonoTy.arrow]
 
 end value_bool

@@ -15,7 +15,7 @@ Properties of `LExpr.CtorsIn` and `LConst.ctorsIn` (`LConstData.lean`).
 - `LExpr.ctorsIn_iff` — `LExpr.ctorsIn` decides `LExpr.CtorsIn`.
 - `LConst.ctorsIn_of_hasData_false`, `LExpr.ctorsIn_of_hasData_false` — a constant, or an
   expression, with no datatype value is `ctorsIn` in every factory.
-- `Factory.exists_of_isGroundConstr` — a ground constructor is a constructor function of the
+- `FactoryG.exists_of_isGroundConstr` — a ground constructor is a constructor function of the
   factory at that signature.
 - `LConst.isGroundConstr_of_mem_dataOps` — the operators of the datatype values in a constant
   `ctorsIn` in a factory name its ground constructors.
@@ -25,10 +25,10 @@ namespace Lambda
 
 public section
 
-variable {T : LExprParams}
+variable {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
 
 /-- `LExpr.ctorsIn` decides `LExpr.CtorsIn`. -/
-theorem LExpr.ctorsIn_iff (F : Factory T) (e : LExpr T.mono) :
+theorem LExpr.ctorsIn_iff (F : Factory T) (e : LExpr T.mono L) :
     e.ctorsIn F = true ↔ e.CtorsIn F := by
   simp [LExpr.ctorsIn, LExpr.CtorsIn]
 
@@ -36,56 +36,66 @@ theorem LExpr.ctorsIn_iff (F : Factory T) (e : LExpr T.mono) :
 
 /-- A constant expression is `ctorsIn` when its constant is. -/
 theorem LExpr.ctorsIn_const {F : Factory T} {m : T.Metadata} {c : LConst} :
-    (LExpr.const m c : LExpr T.mono).CtorsIn F ↔ c.ctorsIn F = true := by
-  simp [LExpr.CtorsIn, LExpr.getConsts]
+    (LExpr.const m c : LExpr T.mono L).CtorsIn F ↔ c.ctorsIn F = true := by
+  simp [LExpr.CtorsIn]
 
 /-- An operator holds no constant. -/
 theorem LExpr.ctorsIn_op {F : Factory T} {m : T.Metadata} {o : T.Identifier}
-    {ty : Option LMonoTy} : (LExpr.op m o ty : LExpr T.mono).CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts]
+    {ty : Option LMonoTy} : (LExpr.op m o ty : LExpr T.mono L).CtorsIn F := by
+  simp [LExpr.CtorsIn]
 
-/-- A free variable holds no constant. -/
-theorem LExpr.ctorsIn_fvar {F : Factory T} {m : T.Metadata} {x : T.Identifier}
-    {ty : Option LMonoTy} : (LExpr.fvar m x ty : LExpr T.mono).CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts]
+/-- A read is `ctorsIn` when the expressions inside its location are. -/
+theorem LExpr.ctorsIn_read {F : Factory T} {m : T.Metadata} {x : L}
+    {ty : Option LMonoTy}
+    (h : ∀ c ∈ LocShape.children (T := T.mono) (I := I) x, c.CtorsIn F) :
+    (LExpr.read m x ty : LExpr T.mono L).CtorsIn F := by
+  intro c hc
+  simp only [LExpr.getConsts, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists] at hc
+  obtain ⟨e, he, hc⟩ := hc
+  exact h e he c hc
+
+/-- A read of a variable holds no constant. -/
+theorem LExpr.ctorsIn_readVar {F : Factory T} {m : T.Metadata} {I : Type} {x : Identifier I}
+    {ty : Option LMonoTy} : (LExpr.read m x ty : LExpr T.mono (Identifier I)).CtorsIn F := by
+  simp [LExpr.CtorsIn]
 
 /-- A bound variable holds no constant. -/
 theorem LExpr.ctorsIn_bvar {F : Factory T} {m : T.Metadata} {i : Nat} :
-    (LExpr.bvar m i : LExpr T.mono).CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts]
+    (LExpr.bvar m i : LExpr T.mono L).CtorsIn F := by
+  simp [LExpr.CtorsIn]
 
 /-- An abstraction is `ctorsIn` when its body is. -/
 theorem LExpr.ctorsIn_abs {F : Factory T} {m : T.Metadata} {n : String}
-    {ty : Option LMonoTy} {b : LExpr T.mono} :
+    {ty : Option LMonoTy} {b : LExpr T.mono L} :
     (LExpr.abs m n ty b).CtorsIn F ↔ b.CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts]
+  simp [LExpr.CtorsIn]
 
 /-- A quantifier is `ctorsIn` when its trigger and its body are. -/
 theorem LExpr.ctorsIn_quant {F : Factory T} {m : T.Metadata} {k : QuantifierKind}
-    {n : String} {ty : Option LMonoTy} {tr b : LExpr T.mono} :
+    {n : String} {ty : Option LMonoTy} {tr b : LExpr T.mono L} :
     (LExpr.quant m k n ty tr b).CtorsIn F ↔ tr.CtorsIn F ∧ b.CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts, or_imp, forall_and]
+  simp [LExpr.CtorsIn, or_imp, forall_and]
 
 /-- An application is `ctorsIn` when its function and its argument are. -/
-theorem LExpr.ctorsIn_app {F : Factory T} {m : T.Metadata} {f a : LExpr T.mono} :
+theorem LExpr.ctorsIn_app {F : Factory T} {m : T.Metadata} {f a : LExpr T.mono L} :
     (LExpr.app m f a).CtorsIn F ↔ f.CtorsIn F ∧ a.CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts, or_imp, forall_and]
+  simp [LExpr.CtorsIn, or_imp, forall_and]
 
 /-- A conditional is `ctorsIn` when its condition and its branches are. -/
-theorem LExpr.ctorsIn_ite {F : Factory T} {m : T.Metadata} {c t e : LExpr T.mono} :
+theorem LExpr.ctorsIn_ite {F : Factory T} {m : T.Metadata} {c t e : LExpr T.mono L} :
     (LExpr.ite m c t e).CtorsIn F ↔
       c.CtorsIn F ∧ t.CtorsIn F ∧ e.CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts, or_imp, forall_and]
+  simp [LExpr.CtorsIn, or_imp, forall_and]
 
 /-- An equation is `ctorsIn` when its two sides are. -/
-theorem LExpr.ctorsIn_eq {F : Factory T} {m : T.Metadata} {a b : LExpr T.mono} :
+theorem LExpr.ctorsIn_eq {F : Factory T} {m : T.Metadata} {a b : LExpr T.mono L} :
     (LExpr.eq m a b).CtorsIn F ↔ a.CtorsIn F ∧ b.CtorsIn F := by
-  simp [LExpr.CtorsIn, LExpr.getConsts, or_imp, forall_and]
+  simp [LExpr.CtorsIn, or_imp, forall_and]
 
 /-- A function applied to arguments (`LExpr.mkApp`) is `ctorsIn` when the function and the
     arguments are. -/
 theorem LExpr.ctorsIn_mkApp {F : Factory T} (m : T.Metadata) :
-    ∀ {f : LExpr T.mono} {as : List (LExpr T.mono)}, f.CtorsIn F →
+    ∀ {f : LExpr T.mono L} {as : List (LExpr T.mono L)}, f.CtorsIn F →
       (∀ a ∈ as, a.CtorsIn F) → (f.mkApp m as).CtorsIn F
   | _, [], hf, _ => hf
   | f, a :: as, hf, has => LExpr.ctorsIn_mkApp m (f := .app m f a) (as := as)
@@ -93,7 +103,7 @@ theorem LExpr.ctorsIn_mkApp {F : Factory T} (m : T.Metadata) :
       fun b hb => has b (List.mem_cons_of_mem _ hb)
 
 /-- Every expression of a list that `LExpr.ctorsIn` accepts is `ctorsIn`. -/
-theorem LExpr.ctorsIn_all {F : Factory T} {as : List (LExpr T.mono)}
+theorem LExpr.ctorsIn_all {F : Factory T} {as : List (LExpr T.mono L)}
     (h : as.all (·.ctorsIn F) = true) : ∀ a ∈ as, a.CtorsIn F :=
   fun a ha => (LExpr.ctorsIn_iff F a).1 (List.all_eq_true.1 h a ha)
 
@@ -137,7 +147,7 @@ end
 
 mutual
 /-- Two factories with the same constructors at every ground signature
-    (`Factory.isGroundConstr`) have the same `ctorsIn` constants. -/
+    (`FactoryG.isGroundConstr`) have the same `ctorsIn` constants. -/
 theorem LConst.ctorsIn_congr {F G : Factory T}
     (h : ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s) :
     ∀ c : LConst, c.ctorsIn F = c.ctorsIn G
@@ -168,13 +178,13 @@ end
 /-- Two factories with the same constructors at every ground signature have the same `ctorsIn`
     expressions. -/
 theorem LExpr.ctorsIn_congr {F G : Factory T}
-    (h : ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s) (e : LExpr T.mono) :
+    (h : ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s) (e : LExpr T.mono L) :
     e.CtorsIn F ↔ e.CtorsIn G := by
   simp only [LExpr.CtorsIn, LConst.ctorsIn_congr h]
 
 mutual
 /-- A constant `ctorsIn` in `F` is `ctorsIn` in a factory `G` that has every constructor of `F`
-    at its ground signatures (`Factory.isGroundConstr`). -/
+    at its ground signatures (`FactoryG.isGroundConstr`). -/
 theorem LConst.ctorsIn_mono {F G : Factory T}
     (h : ∀ n as s, F.isGroundConstr n as s = true → G.isGroundConstr n as s = true) :
     ∀ c : LConst, c.ctorsIn F = true → c.ctorsIn G = true
@@ -215,38 +225,38 @@ end
     `F` at its ground signatures. -/
 theorem LExpr.ctorsIn_mono {F G : Factory T}
     (h : ∀ n as s, F.isGroundConstr n as s = true → G.isGroundConstr n as s = true)
-    {e : LExpr T.mono} (he : e.CtorsIn F) : e.CtorsIn G :=
+    {e : LExpr T.mono L} (he : e.CtorsIn F) : e.CtorsIn G :=
   fun c hc => LConst.ctorsIn_mono h c (he c hc)
 
 /-- Two factories whose functions agree, name by name, on being a constructor, on their inputs
     and on their output have the same constructors at every ground signature. -/
-theorem Factory.isGroundConstr_congr {F G : Factory T}
+theorem FactoryG.isGroundConstr_congr {F G : Factory T}
     (h : ∀ n : String, (F[n]?).map (fun f : LFunc T => (f.isConstr, f.output, f.inputs.values)) =
       (G[n]?).map (fun f : LFunc T => (f.isConstr, f.output, f.inputs.values))) :
     ∀ n as s, F.isGroundConstr n as s = G.isGroundConstr n as s := by
   intro n as s
   have hn := h n
-  simp only [Factory.isGroundConstr]
+  simp only [FactoryG.isGroundConstr]
   cases hF : F[n]? <;> cases hG : G[n]? <;> simp_all
 
 /-- A factory holding every function of `F` under its name has every constructor of `F` at its
     ground signatures. -/
-theorem Factory.isGroundConstr_mono {F G : Factory T}
+theorem FactoryG.isGroundConstr_mono {F G : Factory T}
     (h : ∀ (n : String) (f : LFunc T), F[n]? = some f → G[n]? = some f) :
     ∀ n as s, F.isGroundConstr n as s = true → G.isGroundConstr n as s = true := by
   intro n as s hc
-  simp only [Factory.isGroundConstr] at hc ⊢
+  simp only [FactoryG.isGroundConstr] at hc ⊢
   cases hF : F[n]? with
   | none => rw [hF] at hc; cases hc
   | some f => rw [hF] at hc; rw [h n f hF]; exact hc
 
-/-- A ground constructor of `F` (`Factory.isGroundConstr`) is a constructor function of `F` under
+/-- A ground constructor of `F` (`FactoryG.isGroundConstr`) is a constructor function of `F` under
     its name, at that signature. -/
-theorem Factory.exists_of_isGroundConstr {F : Factory T} {n : String} {as : List LSort}
+theorem FactoryG.exists_of_isGroundConstr {F : Factory T} {n : String} {as : List LSort}
     {s : LSort} (h : F.isGroundConstr n as s = true) :
     ∃ f, F[n]? = some f ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
       f.inputs.values = as.map (·.toMonoTy) := by
-  unfold Factory.isGroundConstr at h
+  unfold FactoryG.isGroundConstr at h
   cases hF : F[n]? with
   | none => rw [hF] at h; cases h
   | some f =>
@@ -309,7 +319,7 @@ theorem LConst.ctorsIn_of_isPrimitive (F : Factory T) {c : LConst} (h : c.isPrim
   cases c <;> first | rfl | cases h
 
 /-- An expression whose constants hold no datatype value is `ctorsIn` in every factory. -/
-theorem LExpr.ctorsIn_of_hasData_false (F : Factory T) {e : LExpr T.mono}
+theorem LExpr.ctorsIn_of_hasData_false (F : Factory T) {e : LExpr T.mono L}
     (h : ∀ c ∈ e.getConsts, c.hasData = false) : e.CtorsIn F :=
   fun c hc => LConst.ctorsIn_of_hasData_false F (h c hc)
 
@@ -368,7 +378,7 @@ private theorem LConst.dataOf?_ctorsIn {F : Factory T} {n : String} {ty : LMonoT
     `ctorsIn`, and so are the constants of the operator application it records (second
     component). -/
 private theorem LExpr.toConstAux_ctorsIn {F : Factory T} :
-    ∀ {e : LExpr T.mono}, e.CtorsIn F →
+    ∀ {e : LExpr T.mono L}, e.CtorsIn F →
       (∀ c, (LExpr.toConstAux F e).1 = some c → c.ctorsIn F = true) ∧
       (∀ p, (LExpr.toConstAux F e).2 = some p → ∀ c ∈ p.2.2, c.ctorsIn F = true)
   | .const m c, he => ⟨fun c' h => by
@@ -394,11 +404,11 @@ private theorem LExpr.toConstAux_ctorsIn {F : Factory T} :
     refine ⟨fun c h => ?_, hsp⟩
     obtain ⟨p, hp, hc⟩ := Option.bind_eq_some_iff.1 h
     exact LConst.dataOf?_ctorsIn hc (hsp p hp)
-  | .bvar .., _ | .fvar .., _ | .abs .., _ | .quant .., _ | .ite .., _ | .eq .., _ =>
+  | .bvar .., _ | .read .., _ | .abs .., _ | .quant .., _ | .ite .., _ | .eq .., _ =>
     ⟨fun c h => by simp [LExpr.toConstAux] at h, fun p h => by simp [LExpr.toConstAux] at h⟩
 
 /-- The constant a `ctorsIn` expression stands for (`LExpr.toConst?`) is `ctorsIn`. -/
-theorem LExpr.toConst?_ctorsIn {F : Factory T} {e : LExpr T.mono} {c : LConst}
+theorem LExpr.toConst?_ctorsIn {F : Factory T} {e : LExpr T.mono L} {c : LConst}
     (h : e.toConst? F = some c) (he : e.CtorsIn F) : c.ctorsIn F = true :=
   (LExpr.toConstAux_ctorsIn he).1 c h
 

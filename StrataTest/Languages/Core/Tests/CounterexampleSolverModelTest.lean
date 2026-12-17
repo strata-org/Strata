@@ -361,7 +361,7 @@ Model:
 /-! ## Completing a valuation over many reads -/
 
 /-- The `int` variable `y{k}`. -/
-private def yv (k : Nat) : Expression.Expr := .fvar default ⟨s!"y{k}", ()⟩ (some .int)
+private def yv (k : Nat) : Expression.Expr := .read default ⟨s!"y{k}", ()⟩ (some .int)
 
 /-- The obligation with the `n` assumptions `y_k == y_k` and the goal `y0 == 1`. -/
 private def manyReads (n : Nat) : ProofObligation Expression :=

@@ -610,7 +610,7 @@ private theorem isBST_of_bst {f : Core.Expression.Factory} (hF : f.factory = dtF
 /-- `Search`'s procedure. -/
 private abbrev searchProc : Core.Procedure := procOf bstAST "Search"
 /-- `found`, annotated with its type. -/
-private abbrev foundE : Core.Expression.Expr := .fvar Core.valueLoc foundId (some .bool)
+private abbrev foundE : Core.Expression.Expr := .read Core.valueLoc foundId (some .bool)
 /-- The fragment reading of `found`: `found == keys[k]`. -/
 private abbrev foundEqE : Core.Expression.Expr :=
   .eq Core.valueLoc foundE (kselE (kv keysId) (v kId))

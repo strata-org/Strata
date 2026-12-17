@@ -30,7 +30,7 @@ mutual
     result it returns are those `eval` returns on the same fuel, factory, environment and
     expression. -/
 theorem evalCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {e v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {e v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalCounted n b F env e = some (v, r, b')) : eval n F env e = (v, r) := by
   match b, n, h with
   | 0, _, h => simp [evalCounted] at h
@@ -69,7 +69,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalArgsCounted` finishes, its results are `eval` applied to each argument. -/
 private theorem evalArgsCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {args : List (LExpr TBase.mono)} {vs : List (LExpr TBase.mono × EvalResult)} {b' : Nat}
+    {args : List (LExprM TBase)} {vs : List (LExprM TBase × EvalResult)} {b' : Nat}
     (h : evalArgsCounted n b F env args = some (vs, b')) :
     vs = args.map (fun a => eval n F env a) := by
   match args, h with
@@ -88,7 +88,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalCoreCounted` finishes, its value and result are those of `evalCore`. -/
 private theorem evalCoreCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {e v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {e v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalCoreCounted n b F env e = some (v, r, b')) : evalCore n F env e = (v, r) := by
   unfold evalCoreCounted at h
   unfold evalCore
@@ -98,15 +98,17 @@ private theorem evalCoreCounted_some {n b : Nat} {F : @Factory TBase} {env : Env
     | exact evalAppCounted_some h
     | exact evalEqCounted_some h
     | exact evalIteCounted_some h
-    | (split at h <;> rename_i heq <;> simp only [heq] <;> cases h <;> rfl)
+    | (split at h <;> rename_i heq <;> simp only <;> cases h <;> rfl)
+    | (simp only [LocEnv.read]
+       split at h <;> rename_i heq <;> simp only [heq] <;> cases h <;> rfl)
 termination_by (4 * n + 7, 0)
 decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalShortCircuitCounted` finishes, its value and result are those of
     `evalShortCircuit`. -/
 private theorem evalShortCircuitCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {e op a : LExpr TBase.mono} {rest : List (LExpr TBase.mono)} {ceval : ConcreteEval TBase}
-    {v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {e op a : LExprM TBase} {rest : List (LExprM TBase)} {ceval : ConcreteEval TBase}
+    {v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalShortCircuitCounted n b F env e op a rest ceval = some (v, r, b')) :
     evalShortCircuit n F env e op a rest ceval = (v, r) := by
   unfold evalShortCircuitCounted at h
@@ -127,7 +129,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalIteCounted` finishes, its value and result are those of `evalIte`. -/
 private theorem evalIteCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {m : TBase.Metadata} {c t f v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {m : TBase.Metadata} {c t f v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalIteCounted n b F env m c t f = some (v, r, b')) :
     evalIte n F env m c t f = (v, r) := by
   unfold evalIteCounted at h
@@ -152,7 +154,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalEqCounted` finishes, its value and result are those of `evalEq`. -/
 private theorem evalEqCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {m : TBase.Metadata} {e1 e2 v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {m : TBase.Metadata} {e1 e2 v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalEqCounted n b F env m e1 e2 = some (v, r, b')) :
     evalEq n F env m e1 e2 = (v, r) := by
   unfold evalEqCounted at h
@@ -167,7 +169,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- When `evalAppCounted` finishes, its value and result are those of `evalApp`. -/
 private theorem evalAppCounted_some {n b : Nat} {F : @Factory TBase} {env : Env TBase}
-    {e e1 e2 v : LExpr TBase.mono} {r : EvalResult} {b' : Nat}
+    {e e1 e2 v : LExprM TBase} {r : EvalResult} {b' : Nat}
     (h : evalAppCounted n b F env e e1 e2 = some (v, r, b')) :
     evalApp n F env e e1 e2 = (v, r) := by
   unfold evalAppCounted at h

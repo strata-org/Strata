@@ -24,14 +24,18 @@ private abbrev TestParams : Lambda.LExprParams := ⟨Unit, Unit⟩
 
 private abbrev LExprTP : Imperative.PureExpr :=
    { Ident := TestParams.Identifier,
-     Expr := Lambda.LExprT TestParams.mono,
+     Location := TestParams.Identifier,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
+     Expr := Lambda.LExprTM TestParams,
      Ty := Lambda.LMonoTy,
      ExprMetadata := TestParams.Metadata,
      TyEnv := @Lambda.TEnv TestParams.IDMeta inferInstance inferInstance,
      TyContext := @Lambda.LContext TestParams,
      EqIdent := inferInstanceAs (DecidableEq TestParams.Identifier)
      Factory := Unit,
-     Val := Lambda.LExprT TestParams.mono,
+     Val := Lambda.LExprTM TestParams,
      eval := fun _f _σ e => some e }
 
 /--
@@ -86,7 +90,7 @@ info: ok: #[DECL (decl (s : unsignedbv[32])),
 
 
 /- (100 : bv32) + (200 : bv32) -/
-private def addBV32LExpr (op1 op2 : Lambda.LExprT TestParams.mono) : Lambda.LExprT TestParams.mono :=
+private def addBV32LExpr (op1 op2 : Lambda.LExprTM TestParams) : Lambda.LExprTM TestParams :=
   (Lambda.LExpr.app { underlying := (), type := mty[bv32] }
     (Lambda.LExpr.app { underlying := (), type := mty[bv32 → bv32] }
       (.op { underlying := (), type := mty[bv32 → bv32 → bv32] } (Lambda.Identifier.mk "Bv32.Add" ()) (some mty[bv32 → bv32 → bv32])) op1)
@@ -124,7 +128,7 @@ def ExampleProgram3 : Imperative.Cmds LExprTP :=
    .set (Lambda.Identifier.mk "x" ()) .nondet .empty,
    .set (Lambda.Identifier.mk "y" ()) .nondet .empty,
    .init (Lambda.Identifier.mk "z" ()) mty[bv32]
-    (.det (addBV32LExpr (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "x" ()) (some mty[bv32])) (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "y" ()) (some mty[bv32]))))
+    (.det (addBV32LExpr (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "x" ()) (some mty[bv32])) (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "y" ()) (some mty[bv32]))))
     .empty]
 
 /--
@@ -201,7 +205,7 @@ def ExampleStmt3 : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :=
      none
      []
      [.cmd (.set (Lambda.Identifier.mk "i" ()) (.det (addBV32LExpr
-       (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
+       (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
        (.const { underlying := (), type := mty[bv32] } (.bitvecConst 32 1)))) {})]
      {}]
 
@@ -283,12 +287,12 @@ def ExampleStmt6 : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :=
      [.ite (.det
        (.const { underlying := (), type := mty[bool] } (.boolConst true)))
        [.cmd (.set (Lambda.Identifier.mk "sum" ()) (.det (addBV32LExpr
-         (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "sum" ()) (some mty[bv32]))
-         (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32])))) {})]
+         (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "sum" ()) (some mty[bv32]))
+         (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32])))) {})]
        []
        {},
       .cmd (.set (Lambda.Identifier.mk "i" ()) (.det (addBV32LExpr
-        (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
+        (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
         (.const { underlying := (), type := mty[bv32] } (.bitvecConst 32 1)))) {})]
      {}]
 
@@ -325,8 +329,8 @@ def ExampleStmt7 : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :=
    .block "block3"
      [.cmd (.set (Lambda.Identifier.mk "x" ())
        (.det (addBV32LExpr
-         (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "x" ()) (some mty[bv32]))
-         (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "y" ()) (some mty[bv32])))) {})]
+         (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "x" ()) (some mty[bv32]))
+         (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "y" ()) (some mty[bv32])))) {})]
      {}]
 
 /--
@@ -468,7 +472,7 @@ def ExampleLoopInvariant : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP
      none
      [("inv_true", .const { underlying := (), type := mty[bool] } (.boolConst true))]  -- invariant: true
      [.cmd (.set (Lambda.Identifier.mk "i" ()) (.det (addBV32LExpr
-       (.fvar { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
+       (.read { underlying := (), type := mty[bv32] } (Lambda.Identifier.mk "i" ()) (some mty[bv32]))
        (.const { underlying := (), type := mty[bv32] } (.bitvecConst 32 1)))) {})]
      {}]
 
@@ -507,7 +511,7 @@ private def ExampleLoopMeasure : List (Imperative.Stmt LExprTP (Imperative.Cmd L
      -- guard: true
      (.det (.const { underlying := (), type := mty[bool] } (.boolConst true)))
      -- measure: i
-     (some (.fvar { underlying := (), type := mty[int] } (Lambda.Identifier.mk "i" ()) (some mty[int])))
+     (some (.read { underlying := (), type := mty[int] } (Lambda.Identifier.mk "i" ()) (some mty[int])))
      -- invariants: [true]
      [("inv_true", .const { underlying := (), type := mty[bool] } (.boolConst true))]
      -- body: empty

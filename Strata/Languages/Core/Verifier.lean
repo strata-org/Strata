@@ -166,12 +166,31 @@ decreasing_by
   all_goals simp_wf
   all_goals (try omega) <;> (have := List.sizeOf_lt_of_mem ‹_›; omega)
 
-/-- Allocate a globally unique SMT-LIB identifier within the abstract encoder.
-    Mirrors `Encoder.uniquify` but operates on `AbstractEncoderState`. -/
-private def uniquify (baseName : String) : AbstractEncoderM τ m String := do
-  let id := findUniqueSMTName baseName (← get).base.usedNames
-  modify fun st => { st with base.usedNames := st.base.usedNames.insert id }
-  return id
+/-- Allocate a globally unique SMT-LIB identifier within the abstract encoder
+    (`EncoderState.uniquify` on `base`). -/
+private def uniquify (baseName : String) (capturable : Bool := false) :
+    AbstractEncoderM τ m String :=
+  modifyGet fun st =>
+    let (id, base) := st.base.uniquify baseName capturable
+    (id, { st with base })
+
+/-- Bring the bound variable `name` into scope and return its SMT-LIB name
+    (`EncoderState.bindName` on `base`). Handles stay keyed by the input name in
+    `varHandles`, so only the name given to the solver changes. -/
+private def bindName (name : String) : AbstractEncoderM τ m String :=
+  modifyGet fun st =>
+    let (id, base) := st.base.bindName name
+    (id, { st with base })
+
+/-- The bound-variable scope of the encoder state (`EncoderState.inScope`, `boundRenames`). -/
+private def saveScope : AbstractEncoderM τ m (Std.HashSet String × Std.HashMap String String) :=
+  return ((← get).base.inScope, (← get).base.boundRenames)
+
+/-- Ends the scope of bound variables brought in by `bindName` since `saveScope` returned
+    `outer`. -/
+private def restoreScope (outer : Std.HashSet String × Std.HashMap String String) :
+    AbstractEncoderM τ m Unit :=
+  modify fun st => { st with base.inScope := outer.1, base.boundRenames := outer.2 }
 
 def encodeUF (solver : AbstractSolver τ σ m) (uf : UF) : AbstractEncoderM τ m String := do
   if let .some enc := (← get).base.functions.get? uf then return enc
@@ -229,9 +248,10 @@ private def defineQuantifierHelper (solver : AbstractSolver τ σ m) (qk : Quant
     (encodeBody : AbstractEncoderM τ m τ)
     (encodeTriggers : AbstractEncoderM τ m (List (List τ)))
     : AbstractEncoderM τ m τ := do
+  let outer ← saveScope
   let bindings ← args.mapM fun v => do
     let s ← liftM (termTypeToSort solver v.ty)
-    return (v.id, s)
+    return (← bindName v.id, s)
   let mkQuant := match qk with
     | .all => solver.mkForall
     | .exist => solver.mkExists
@@ -241,13 +261,15 @@ private def defineQuantifierHelper (solver : AbstractSolver τ σ m) (qk : Quant
   -- to the quantifier, and free variables in the body are already declared
   -- before the quantifier is encoded.
   let st ← get
-  liftM (mkQuant bindings (fun vars => do
+  let r ← liftM (mkQuant bindings (fun vars => do
     let stWithVars := { st with
       varHandles := args.zip vars |>.foldl
         (fun m (v, h) => m.insert v.id h) st.varHandles }
     let (bodyEnc, st') ← encodeBody.run stWithVars
     let (trEncs, _) ← encodeTriggers.run st'
     return (bodyEnc, trEncs)))
+  restoreScope outer
+  return r
 
 def encodeTerm (solver : AbstractSolver τ σ m) (t : Term) : AbstractEncoderM τ m τ := do
   match t with
@@ -318,11 +340,13 @@ def encodeFunctionDef (solver : AbstractSolver τ σ m) (f : IF) : AbstractEncod
                 function definitions must be ordered callee-before-caller.")
     else
       return enc
-  let id ← uniquify (ufId (← get).base.functions.size)
+  let id ← uniquify (ufId (← get).base.functions.size) (capturable := true)
   liftM (solver.comment uf.id)
+  let scope ← saveScope
+  -- The solver is given each formal's SMT-LIB name (`bindName`); its handle stays keyed by `v.id`.
   let argPairs ← f.args.mapM fun v => do
     let s ← liftM (termTypeToSort solver v.ty)
-    return (v.id, s)
+    return (← bindName v.id, s)
   let outSort ← liftM (termTypeToSort solver uf.out)
   -- The body is written over the parameters themselves. Left to `encodeTerm`, a parameter
   -- would be declared as a global constant, which `declareNew` renames once the name is
@@ -344,10 +368,12 @@ def encodeFunctionDef (solver : AbstractSolver τ σ m) (f : IF) : AbstractEncod
       base.isFunUninterp := state.base.isFunUninterp.insert uf false }
     let bodyEnc ← encodeTerm solver f.body
     modify fun st => { st with varHandles := f.args.foldl restore st.varHandles }
+    restoreScope scope
     liftM (solver.defineFunRec id argPairs outSort bodyEnc)
     return id
   let bodyEnc ← encodeTerm solver f.body
   modify fun st => { st with varHandles := f.args.foldl restore st.varHandles }
+  restoreScope scope
   liftM (solver.defineFun id argPairs outSort bodyEnc)
   modifyGet fun state => (id, { state with
     base.functions := state.base.functions.insert uf id
@@ -980,7 +1006,7 @@ def buildEnv (options : VerifyOptions) (program : Program)
     evaluation deferred, each recording among its assumptions the `distinct` groups declared
     before its lemma or procedure, the statistics, and the environment after evaluation. -/
 private def evalProgramDeclsWithEnv (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (List Decl × List (List Expression.Expr) ×
       Imperative.ProofObligations Expression × Statistics × Env) := do
   let factory ← Core.Factory.addFactory moreFns
@@ -1040,7 +1066,7 @@ private def evalProgramDeclsWithEnv (options : VerifyOptions) (program : Program
 
 /-- `evalProgramDeclsWithEnv` without the post-evaluation environment. -/
 def evalProgramDecls (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (List Decl × List (List Expression.Expr) ×
       Imperative.ProofObligations Expression × Statistics) := do
   let (decls, distincts, deferred, stats, _) ← evalProgramDeclsWithEnv options program moreFns
@@ -1055,28 +1081,80 @@ private def deferredBlock (ob : Imperative.ProofObligation Expression) : List St
     | _ => none
   assumes ++ [Imperative.Stmt.cmd (CmdExt.cmd ob.toCheckCmd)]
 
-/-- The obligation procedure numbered `k` of an obligation program for `program`: its body has
-    each of `blocks` as a branch of nested `if *`s. It is named after the first procedure of
-    `program`, else its first lemma, with `$seg<k>` appended for `k > 0`. The name is only a
-    label: obligation extraction and common-subexpression elimination read the body and use the
-    name only in error messages, and an obligation program holds no user procedure, so the names
-    need not be fresh against the input program's. No procedure when `program` has neither a
-    procedure nor a lemma. -/
-private def obligationProcs (program : Program) (k : Nat) (blocks : List (List Statement)) :
-    List Decl :=
+/-- The variables the statements `ss` read and do not declare themselves, each at its annotated
+    type, in first-use order (`PassiveVC.obligationVars`); an error naming the procedure
+    `procName` and the variable when some such variable has no type annotation. -/
+def obligationBlockVars (procName : String) (ss : List Statement) :
+    Except String (List (Expression.Ident × Lambda.LMonoTy)) :=
+  PassiveVC.obligationVars procName (Imperative.Block.definedVars ss false)
+    (stmtsCollect (fun e => [e]) (fun _ => []) ss)
+
+/-- The blocks as the branches of nested `if *`s: the first in the innermost then branch, each
+    later one the else branch of the next `if` out. -/
+@[expose] def nestBranches : List (List Statement) → List Statement
+  | [] => []
+  | [b] => b
+  | b :: rest => rest.foldl (fun acc block => [Imperative.Stmt.ite .nondet acc block .empty]) b
+
+/-- The body of an obligation procedure whose blocks `bs` read the variables `vars` without
+    declaring them: a declaration of each, unconstrained at its type (`PassiveVC.obVarDecl`),
+    then the blocks as the branches of nested `if *`s (`nestBranches`). -/
+@[expose] def obligationProcBody (vars : List (Expression.Ident × Lambda.LMonoTy))
+    (bs : List (List Statement)) : List Statement :=
+  vars.map PassiveVC.obVarDecl ++ nestBranches bs
+
+/-- The obligation procedure numbered `k` of the untagged blocks `untagged` of an obligation
+    program for `program` (those that check no procedure, such as a lemma's): the branches of
+    nested `if *`s (`nestBranches`), named after the first procedure of `program`, else its first
+    lemma, with `$seg<k>` appended for `k > 0`. When `named`, `$lemmas` is appended before
+    `$seg<k>`, and the name is made to differ from every procedure name of `program`
+    (`Strata.Name.freshName`), so it is never a procedure's name. None when there are no such
+    blocks, or when `program` has neither a procedure nor a lemma. -/
+private def untaggedObligationProcs (program : Program) (k : Nat) (named : Bool)
+    (untagged : List (List Statement)) : List Decl :=
   let procName := program.decls.findSome? fun
     | .proc p _ => some p.header.name | _ => none
   let procName := procName <|> program.decls.findSome? fun
     | .lemma l _ => some (⟨l.name, ()⟩ : CoreIdent) | _ => none
-  let body := match blocks with
-    | [] => []
-    | [b] => b
-    | b :: rest => rest.foldl (fun acc block =>
-        [Imperative.Stmt.ite .nondet acc block .empty]) b
-  match procName with
-  | some name =>
-    [Decl.obligationProc (if k == 0 then name else ⟨s!"{name.name}$seg{k}", name.metadata⟩) body]
-  | none => []
+  match procName, untagged with
+  | _, [] => []
+  | some name, _ =>
+    let base := if named then s!"{name.name}$lemmas" else name.name
+    let full := if k == 0 then base else s!"{base}$seg{k}"
+    let full := if named then
+        Strata.Name.freshName (.ofList (program.decls.filterMap fun
+          | .proc p _ => some p.header.name.name | _ => none)) full
+      else full
+    [Decl.obligationProc ⟨full, name.metadata⟩ (nestBranches untagged)]
+  | none, _ => []
+
+/-- The obligation procedures numbered `k` of an obligation program for `program`, from
+    `groups` of blocks, each tagged with the procedure whose blocks it holds (`none` for blocks
+    that check no procedure, such as a lemma's):
+    - the untagged blocks form the obligation procedure of `untaggedObligationProcs`;
+    - each tagged group forms one obligation procedure named after its procedure, whose body
+      (`obligationProcBody`) declares the variables the blocks read and do not declare
+      (`obligationBlockVars`), each unconstrained at its type, then has each block as a branch
+      of nested `if *`s. The variables are collected over the blocks together,
+      so a name one block declares counts as declared in the others; the only names the blocks
+      declare are the explorer's symbols, which the tree program defines and no other block
+      reads.
+
+    An error, naming the procedure and the variable, when such a variable has no type
+    annotation.
+
+    The path explorer's phase (`symExecPipelinePhase`) gives this the groups of one `distinct`
+    segment, one group per procedure with blocks, so a procedure has one obligation procedure
+    in the program. Two obligation procedures share a name only when two procedures do, which a
+    well-typed program rules out (`TypeSpec.ProgramWellTyped`). -/
+private def obligationProcs (program : Program) (k : Nat) (named : Bool)
+    (groups : List (Option CoreIdent × List (List Statement))) : Except Message (List Decl) := do
+  let untagged := groups.flatMap fun (n, bs) => if n.isNone then bs else []
+  let tagged ← (groups.filterMap fun (n, bs) => n.map (·, bs)).mapM fun (n, bs) =>
+    match obligationBlockVars n.name bs.flatten with
+    | .ok vars => pure (Decl.obligationProc n (obligationProcBody vars bs))
+    | .error e => throw (Message.fromString s!"symExec: {e}")
+  return untaggedObligationProcs program k named untagged ++ tagged
 
 /-- The number of `distinct` groups obligation `ob` records among its assumptions, the groups it
     is checked under (`Program.eval` adds each group to the top-level path condition). -/
@@ -1085,13 +1163,16 @@ private def distinctScopeOf (ob : Imperative.ProofObligation Expression) : Nat :
 
 /-- The obligation program with `distinct` declarations scoped by position: `decls`, then the
     groups `distincts` (in declaration order) placed among the obligation procedures so that each
-    block of `blocks`, tagged with the number `c` of groups it is checked under, follows exactly
-    the first `c` groups. Blocks with one tag form one obligation procedure (`obligationProcs`),
-    in their order in `blocks`; an empty one is left out. Without `distinct` groups this is
-    `decls` and one obligation procedure holding every block. A block tagged with more groups
-    than `distincts` holds is an internal error. -/
-private def scopedObligationProgram (program : Program) (decls : List Decl)
-    (distincts : List (List Expression.Expr)) (blocks : List (Nat × List Statement)) :
+    group of blocks of `blocks`, tagged with the number `c` of `distinct` groups it is checked
+    under and the procedure whose blocks it holds, follows exactly the first `c` `distinct`
+    groups. Block groups with one number form the obligation procedures `obligationProcs` gives,
+    in their order in `blocks`, the untagged blocks' named with `$lemmas` when `named`
+    (`untaggedObligationProcs`); an empty segment is left out. Without `distinct` groups this is
+    `decls` and those obligation procedures. A block group tagged with more `distinct` groups
+    than `distincts` holds is an internal error; an error of `obligationProcs` is passed on. -/
+private def scopedObligationProgram (program : Program) (named : Bool) (decls : List Decl)
+    (distincts : List (List Expression.Expr))
+    (blocks : List (Nat × Option CoreIdent × List (List Statement))) :
     Except Message Program := do
   let nd := distincts.length
   if blocks.any (·.1 > nd) then
@@ -1099,19 +1180,20 @@ private def scopedObligationProgram (program : Program) (decls : List Decl)
       "obligation program: an obligation records more distinct groups than the program declares")
   let segment (c : Nat) := (blocks.filter (·.1 == c)).map (·.2)
   -- `distinct_0` is the last declared.
-  let (declsRev, k) := distincts.zipIdx.foldl (init := (([] : List Decl), 0))
-    fun (acc, k) (es, i) =>
+  let (declsRev, k) ← distincts.zipIdx.foldlM (init := (([] : List Decl), 0))
+    fun (acc, k) (es, i) => do
       let seg := segment i
-      let acc := if seg.isEmpty then acc else (obligationProcs program k seg).reverse ++ acc
+      let acc ← if seg.isEmpty then pure acc else
+        (fun ps => ps.reverse ++ acc) <$> obligationProcs program k named seg
       let k := if seg.isEmpty then k else k + 1
-      (Decl.distinct s!"distinct_{nd - 1 - i}" es .empty :: acc, k)
-  return { decls := decls ++ declsRev.reverse ++ obligationProcs program k (segment nd) }
+      return (Decl.distinct s!"distinct_{nd - 1 - i}" es .empty :: acc, k)
+  return { decls := decls ++ declsRev.reverse ++ (← obligationProcs program k named (segment nd)) }
 
 /-- Proof obligation program construction: Program → Program.
     Runs symbolic execution and converts obligations to a program
     suitable for downstream phases (CSE, SMT encoding). -/
 def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   -- Preconditions: every procedure body is structured, and nondeterministic
   -- `if *` / `while *` guards have been eliminated (by `nondetElim`).
@@ -1138,8 +1220,8 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
   -- language reference checks a lemma or a procedure under the declarations before it. Each
   -- obligation records those groups among its assumptions (`Program.eval`), and
   -- `ObligationExtraction` reads the placed declarations in order.
-  let oblProgram ← scopedObligationProgram program decls distincts
-    (deferred.toList.map fun ob => (distinctScopeOf ob, deferredBlock ob))
+  let oblProgram ← scopedObligationProgram program false decls distincts
+    (deferred.toList.map fun ob => (distinctScopeOf ob, none, [deferredBlock ob]))
 
   if options.verbose >= .normal then do
     dbg_trace f!"{Std.Format.line}VCs:"
@@ -1158,7 +1240,7 @@ def toCoreProofObligationProgram (options : VerifyOptions) (program : Program)
     after their binders (`Program.eval`), and binder names are not internal names of the input
     (`Program.internalNames`). -/
 private def declObligationsProgramWithPrefixes (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics × List String) := do
   let lemmaSource : Program :=
     { decls := program.decls.filter fun d => match d with | .proc _ _ => false | _ => true }
@@ -1173,14 +1255,14 @@ private def declObligationsProgramWithPrefixes (options : VerifyOptions) (progra
 
 /-- `declObligationsProgramWithPrefixes` without the prefixes of the obligation units. -/
 def declObligationsProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let (p, stats, _) ← declObligationsProgramWithPrefixes options program moreFns
   return (p, stats)
 
 /-- The declaration phase of a program, then its WP phase, then its SSA phase. -/
 def wpSSAProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let (decl, stats) ← declObligationsProgram options program moreFns
   let mid ← wpProgram decl moreFns
@@ -1190,8 +1272,14 @@ def wpSSAProgram (options : VerifyOptions) (program : Program)
 /-- The statements for one symbolic-execution obligation: `axAssumes` (an `assume` per axiom in
     scope, oldest first), the path condition and the definitions, oldest first
     (`SymExec.newEntries`), then the `assert` or `cover`. -/
-private def symExecBlock (axAssumes : List Statement) (o : SymExec.Obl) : List Statement :=
+@[expose] def symExecBlock (axAssumes : List Statement) (o : SymExec.Obl) : List Statement :=
   axAssumes ++ SymExec.newEntries o.pc 0 o.defs 0 ++ [SymExec.checkStmt o]
+
+/-- The blocks of the checks the run `r` reached on no path, one per check (`symExecBlock`),
+    each under an `assume` per axiom of `axioms` (by name and formula, oldest first). -/
+@[expose] def symExecRestBlocks (axioms : List SymExec.PCEntry) (r : SymExec.Result) :
+    List (List Statement) :=
+  r.unreached.map (symExecBlock (axioms.map fun (l, e, md) => Statement.assume l e md))
 
 /-- Why a run is incomplete (`SymExec.Result.completeness`), if a path neither finished nor
     joined (it stopped, ran out of work, exited to an unmatched label, or is still running):
@@ -1202,14 +1290,29 @@ private def symExecIncomplete (r : SymExec.Result) : Option String :=
   | .notAnalyzed reasons => reasons.head?.orElse fun _ => some "the run is incomplete"
 
 /-- Per-path step budget for `--vcgen symexec` (`exploreProc`'s `runFuel`). -/
-private def symExecRunFuel : Nat := 1000000
+def symExecRunFuel : Nat := 1000000
 /-- Bound on the explorer's worklist pops per procedure for `--vcgen symexec` (`exploreProc`'s
     `maxSteps`). -/
-private def symExecMaxSteps : Nat := 100000000
+def symExecMaxSteps : Nat := 100000000
 /-- Path limit for `--vcgen symexec` in every merge mode (`ExploreCfg.maxPaths`): a procedure
     with more paths than this, finished or still to be explored, is not fully explored, and the
     run stops with an error (`toSymExecObligationProgram`). -/
-private def symExecMaxPaths : Nat := 10000
+def symExecMaxPaths : Nat := 10000
+
+/-- Whether the path explorer (`--vcgen symexec`) records each variable's symbol at a check
+    (`Obl.varsAt`) under `options` by default: when a counterexample is shown (`options.verbose`
+    includes models, or SARIF is written). -/
+@[expose] def symExecRecordsVarsAt (options : VerifyOptions) : Bool :=
+  options.verbose >= .models || options.outputSarif
+
+/-- The configuration the path explorer runs a procedure with under `--vcgen symexec`: the
+    evaluator's fuel `fuel`, the path limit `symExecMaxPaths`, and each variable's symbol at a
+    check (`Obl.varsAt`) recorded when `recordVarsAt` holds, by default when
+    `symExecRecordsVarsAt options` does. -/
+@[expose] def symExecCfg (options : VerifyOptions) (fuel : Nat)
+    (recordVarsAt : Bool := symExecRecordsVarsAt options) :
+    SymExec.ExploreCfg :=
+  { simpFuel := fuel, maxPaths := some symExecMaxPaths, recordVarsAt }
 
 /-- The metadata field marking a check that is the only one in the program with its label and
     metadata. The per-path results of a marked check are grouped together even without a source
@@ -1230,9 +1333,7 @@ private def symExecMaxPaths : Nat := 10000
     | .structured ss _ =>
       (Statement.Statements.collectAsserts ss ++
         Statement.Statements.collectCovers ss).map fun (l, md) => ⟨l, md⟩
-    | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
-        | .cmd (.assert label _ md) | .cmd (.cover label _ md) => some ⟨label, md⟩
-        | _ => none
+    | .cfg g _ => ObligationIds.cfgObls g
     | .abstract => []
   program.decls.flatMap fun
     | .proc p _ => bodyIds p.body ++
@@ -1297,61 +1398,59 @@ private def countChecksBy (key : Imperative.AssertId Expression → Imperative.A
 
 /-- The checks of `program` (`programCheckIds`), with how many share each label and
     metadata, up to message-only fields (`AssertId.sameCheck`): a check marked as the only one
-    (`markOnlyChecks`) is then the only one its results can be matched to. -/
-private def checkCounts (program : Program) : Std.HashMap (Imperative.AssertId Expression) Nat :=
+    (`markOnlyMd`) is then the only one its results can be matched to. -/
+def checkCounts (program : Program) : Std.HashMap (Imperative.AssertId Expression) Nat :=
   countChecksBy (·.eraseMessageOnly) (programCheckIds program)
 
-/-- Mark the checks of `p` that are the only ones in the program with their label and metadata
-    (`onlyCheckField`, `checkCounts`), in the body and in the non-free postconditions, so the
-    verifier can group the per-path results of such a check without a source range
-    (`reportedCheck`). -/
-private def markOnlyChecks (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
-    (p : Procedure) : Procedure :=
-  let mark (label : String) (md : MetaData Expression) : MetaData Expression :=
-    if counts.getD (⟨label, md⟩ : Imperative.AssertId Expression).eraseMessageOnly 0 == 1 then
-      md.pushElem onlyCheckField (.switch true)
-    else md
-  let markCmd : Imperative.Cmd Expression → Imperative.Cmd Expression
-    | .assert label e md => .assert label e (mark label md)
-    | .cover label e md => .cover label e (mark label md)
-    | c => c
-  let markCommand : Command → Command
-    | .cmd c => .cmd (markCmd c)
-    | c => c
-  let body := match p.body with
-    | .structured ss o => Procedure.Body.structured (Imperative.Block.mapExpr id markCommand ss) o
-    | .cfg g o => Procedure.Body.cfg { g with blocks := g.blocks.map fun (l, b) =>
-        (l, { b with cmds := b.cmds.map markCommand }) } o
-    | .abstract => .abstract
-  let post := p.spec.postconditions.toList.map fun (label, c) => match c.attr with
-    | .Free => (label, c)
-    | _ => (label, { c with md := mark label c.md })
-  { p with body, spec := { p.spec with postconditions := post } }
+/-- The metadata `md` of a check labelled `label`, marked (`onlyCheckField`) when the check is
+    the only one in the program with that label and metadata (`checkCounts`). -/
+def markOnlyMd (counts : Std.HashMap (Imperative.AssertId Expression) Nat) (label : String)
+    (md : MetaData Expression) : MetaData Expression :=
+  if counts.getD (⟨label, md⟩ : Imperative.AssertId Expression).eraseMessageOnly 0 == 1 then
+    md.pushElem onlyCheckField (.switch true)
+  else md
+
+/-- The run `r` with the metadata of each obligation, in the tree and among the checks no path
+    reached, marked when its check is the only one in the program with its label and metadata
+    (`markOnlyMd`), so the verifier can group the per-path results of such a check without a
+    source range (`reportedCheck`). -/
+def markOnlyObls (counts : Std.HashMap (Imperative.AssertId Expression) Nat) (r : SymExec.Result) :
+    SymExec.Result :=
+  let markObl (o : SymExec.Obl) : SymExec.Obl := { o with md := markOnlyMd counts o.label o.md }
+  { r with nodes := r.nodes.map fun n => { n with obls := n.obls.map markObl },
+           unreached := r.unreached.map markObl }
 
 /-- `program` without its procedures: the declarations the path explorer evaluates before it
     runs the procedures. -/
-private def symExecDeclProgram (program : Program) : Program :=
+def symExecDeclProgram (program : Program) : Program :=
   { program with decls := program.decls.filter fun | .proc _ _ => false | _ => true }
 
 /-- The path explorer's run of `p`, the `idx`-th procedure of a program, as
-    `toSymExecObligationProgram` runs it: under the factory `F` and the evaluator's fuel `fuel`,
-    avoiding the names `fnNames`, with each check that is the only one with its label and
-    metadata in the program (`counts`) marked as such (`markOnlyChecks`), merging where `policy`
-    says (default: the preset `options.symExecMode` names), with `procNamesFree` as
-    `exploreProc` takes it. Each variable's symbol at a check (`Obl.varsAt`) is recorded when
-    `recordVarsAt` holds, by default when a counterexample is shown (`options.verbose` includes
-    models, or SARIF is written). -/
-private def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory CoreLParams)
+    `toSymExecObligationProgram` runs it before marking single checks: under the factory `F` and
+    the configuration `symExecCfg` with the evaluator's fuel `fuel`, avoiding the names
+    `fnNames`, merging where `policy` says (default: the preset `options.symExecMode` names),
+    with `procNamesFree` as `exploreProc` takes it. Each variable's symbol at a check is recorded
+    when `recordVarsAt` holds (`symExecCfg`). -/
+def symExecExploreProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory CoreLParams)
+    (fnNames : List String) (policy : Option SymExec.MergePolicy) (idx : Nat) (p : Procedure)
+    (procNamesFree : Bool := false)
+    (recordVarsAt : Bool := symExecRecordsVarsAt options) :
+    SymExec.Result :=
+  SymExec.exploreProc (symExecCfg options fuel recordVarsAt) symExecMaxSteps symExecRunFuel F p
+    fnNames s!"{idx}_" (policy.getD (SymExec.MergePolicy.ofMode options.symExecMode))
+    procNamesFree
+
+/-- The path explorer's run of `p` as `toSymExecObligationProgram` runs it
+    (`symExecExploreProc`), with each check that is the only one with its label and metadata in
+    the program (`counts`) marked as such (`markOnlyObls`). -/
+def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Factory CoreLParams)
     (fnNames : List String) (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
     (policy : Option SymExec.MergePolicy) (idx : Nat) (p : Procedure)
     (procNamesFree : Bool := false)
-    (recordVarsAt : Bool := options.verbose >= .models || options.outputSarif) :
+    (recordVarsAt : Bool := symExecRecordsVarsAt options) :
     SymExec.Result :=
-  let pol := policy.getD (SymExec.MergePolicy.ofMode options.symExecMode)
-  SymExec.exploreProc { simpFuel := fuel, maxPaths := some symExecMaxPaths,
-                         recordVarsAt }
-    symExecMaxSteps symExecRunFuel F (markOnlyChecks counts p) fnNames s!"{idx}_" pol
-    procNamesFree
+  markOnlyObls counts
+    (symExecExploreProc options fuel F fnNames policy idx p procNamesFree recordVarsAt)
 
 /-- The path explorer's run of each procedure of `program`, by name, as
     `toSymExecObligationProgram` runs them (abstract procedures skipped, the others indexed in
@@ -1363,7 +1462,7 @@ private def symExecRunProc (options : VerifyOptions) (fuel : Nat) (F : Lambda.Fa
     gives the symbols VC generation gives them whenever its claim that no program name starts
     with the explorer's prefix holds. -/
 def symExecRuns (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) :
     Except Message (Lambda.Factory CoreLParams × Std.HashMap String (Thunk SymExec.Result)) := do
   let declProgram := symExecDeclProgram program
@@ -1387,14 +1486,19 @@ def symExecRuns (options : VerifyOptions) (program : Program)
     procedures). Each procedure is run by `SymExec.exploreProc` under the axioms declared before
     it and the evaluator's factory, merging where `policy` says (default: the preset
     `options.symExecMode` names), giving one tree-shaped block (`SymExec.Result.treeStmts`) plus
-    one block per check no path reached. The lemma blocks and these become the `if *` branches
+    one block per check no path reached, with the obligations of each check that is the only one
+    in the program with its label and metadata marked (`markOnlyObls`). The lemma blocks and
+    these become the `if *` branches
     of the obligation procedures, each block after exactly the `distinct` declarations before
-    its lemma or procedure (`scopedObligationProgram`). Each
+    its lemma or procedure (`scopedObligationProgram`); a procedure's blocks form the obligation
+    procedure named after it, and the lemmas' blocks one named with `$lemmas`, which is no
+    procedure's name (`untaggedObligationProcs`). Each
     run stops past `symExecMaxPaths` paths. The whole run stops with an error if the program
     fails a fact `SymExec.failedRequires` checks (a CFG body with a loop fails `noCFGCycles`), or,
     naming the procedure and the reason, if a procedure's run is incomplete
-    (`symExecIncomplete`, such as the path limit or a path that stopped); no obligations are
-    produced then.
+    (`symExecIncomplete`, such as the path limit or a path that stopped), or, naming the
+    procedure and the variable, if its obligation procedure reads a variable without a type
+    annotation (`obligationProcs`); no obligations are produced then.
 
     Also returns the `$__` prefixes (`Program.collectIdentPrefixes`) of the lemma blocks, the one
     part of the output that brings in term names neither the input nor `exploreProc` chose:
@@ -1403,14 +1507,14 @@ def symExecRuns (options : VerifyOptions) (program : Program)
     (`Program.internalNames`). Every other name of the output is the input's or a symbol
     `exploreProc` makes (`SymExec.mkSym`), and every other type variable the input's or one under
     `Lambda.callTyVarPrefix`, which the evaluator gives a type parameter a call does not determine
-    when it unfolds a function's body (`LFunc.instanceSubst`). So these prefixes, the input's,
+    when it unfolds a function's body (`LFuncG.instanceSubst`). So these prefixes, the input's,
     `SymExec.defaultSymPrefix` and `Lambda.callTyVarPrefix` cover the output, given that no
     factory function brings in a `$__` name of its own.
 
     With `procNamesFree`, no name of the program starts with `SymExec.defaultSymPrefix`, so each
     procedure's symbol prefix is chosen against the factory's names alone (`exploreProc`). -/
 private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) (procNamesFree : Bool := false) :
     Except Message (Program × Statistics × List String) := do
   match SymExec.failedRequires program with
@@ -1425,7 +1529,7 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
   let fnNames := F.toArray.toList.map (·.name.name)
   -- Lemma obligations, as the symbolic evaluator states them, each tagged with the `distinct`
   -- groups it records.
-  let lemmaBlocks := deferred.toList.map fun ob => (distinctScopeOf ob, deferredBlock ob)
+  let lemmaBlocks := deferred.toList.map fun ob => (distinctScopeOf ob, none, [deferredBlock ob])
   -- Procedures, in declaration order, each under the axioms declared before it, and tagged with
   -- the number of `distinct` groups declared before it. The tag is the procedure's position, not
   -- read from path conditions, and that is sound here: this fold walks the declarations in order
@@ -1435,7 +1539,7 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
   let counts := checkCounts program
   let (_, _, _, procBlocks, stats) ← program.decls.foldlM
     (fun (acc : Array (String × Expression.Expr × MetaData Expression) × Nat × Nat ×
-        Array (Nat × List Statement) × Statistics) d =>
+        Array (Nat × Option CoreIdent × List (List Statement)) × Statistics) d =>
       let (axioms, nDistinct, idx, blocks, stats) := acc
       match d with
       | .ax a md => pure (axioms.push (toString a.name, a.e, md), nDistinct, idx, blocks, stats)
@@ -1476,23 +1580,25 @@ private def symExecObligationProgramWithPrefixes (options : VerifyOptions) (prog
           -- edge that introduces it), plus one block per unreached check.
           let axAssumes := axioms.toList.map fun (l, e, md) => Statement.assume l e md
           let tree := if r.obligations.isEmpty then [] else [axAssumes ++ r.treeStmts]
-          let procBlocks := tree ++ r.unreached.map (symExecBlock axAssumes)
+          let procBlocks := tree ++ symExecRestBlocks axioms.toList r
           pure (axioms, nDistinct, idx + 1,
-            blocks ++ (procBlocks.map (nDistinct, ·)).toArray, stats)
+            if procBlocks.isEmpty then blocks
+            else blocks.push (nDistinct, some p.header.name, procBlocks), stats)
       | _ => pure (axioms, nDistinct, idx, blocks, stats))
     ((#[] : Array (String × Expression.Expr × MetaData Expression)), 0, 0,
-      (#[] : Array (Nat × List Statement)), stats)
-  let oblProgram ← scopedObligationProgram program decls distincts
+      (#[] : Array (Nat × Option CoreIdent × List (List Statement))), stats)
+  let oblProgram ← scopedObligationProgram program true decls distincts
     (lemmaBlocks ++ procBlocks.toList)
   -- Lemma blocks are few and small next to the procedures' trees, so collecting their prefixes
   -- costs little.
   let lemmaPrefixes :=
-    ({ decls := obligationProcs program 0 (lemmaBlocks.map (·.2)) } : Program).collectIdentPrefixes
+    ({ decls := untaggedObligationProcs program 0 true (lemmaBlocks.flatMap (·.2.2)) } :
+      Program).collectIdentPrefixes
   return (oblProgram, stats, lemmaPrefixes)
 
 /-- `symExecObligationProgramWithPrefixes` without the prefixes of the lemma blocks. -/
 def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) :
     Except Message (Program × Statistics) := do
   let (p, stats, _) ← symExecObligationProgramWithPrefixes options program moreFns policy
@@ -1501,7 +1607,7 @@ def toSymExecObligationProgram (options : VerifyOptions) (program : Program)
 /-- Convenience: type check then build obligation program. The program's lemmas keep their
     type parameters; the verification pipeline's opaque-type phase closes them. -/
 def typeCheckAndBuildObligationProgram (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (Program × Statistics) := do
   let program ← typeCheck options program (moreFns := moreFns)
   toCoreProofObligationProgram options program moreFns
@@ -1510,7 +1616,7 @@ def typeCheckAndBuildObligationProgram (options : VerifyOptions) (program : Prog
     evaluation environments and statistics. The program's lemmas keep their type parameters;
     the verification pipeline's opaque-type phase closes them. -/
 def typeCheckAndEval (options : VerifyOptions) (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message ((List Env) × Statistics) := do
   let factory ← Core.Factory.addFactory moreFns
   let program ← typeCheck options program (moreFns := moreFns)
@@ -1543,7 +1649,7 @@ def markerGuardOps : List String :=
 /-- Whether `modelFalsifies` may evaluate `e`: it is built from literals, variables,
     conditionals, equalities and applications of the operators `markerGuardOps`. -/
 def markerGuardEvaluable : Expression.Expr → Bool
-  | .const _ _ | .fvar _ _ _ => true
+  | .const _ _ | .read _ _ _ => true
   | .op _ o _ => markerGuardOps.contains o.name
   | .app _ f a => markerGuardEvaluable f && markerGuardEvaluable a
   | .ite _ c t f => markerGuardEvaluable c && markerGuardEvaluable t && markerGuardEvaluable f
@@ -1940,7 +2046,7 @@ def VCOutcome.merge (a b : VCOutcome) : VCOutcome :=
 /-- Format a model value using the Core DDM formatter.
     Renders constructors, applications, and primitives with Core syntax
     (e.g. `Cons(0, Nil)`, `Right(true)`). -/
-private def formatModelValue (e : Lambda.LExpr CoreLParams.mono) : Format :=
+private def formatModelValue (e : Core.CoreExpr) : Format :=
   Core.formatExprs [e]
 
 def LExprModel.format (model : LExprModel) : Format :=
@@ -2205,17 +2311,44 @@ def VCResult.probedCheck (r : VCResult) : ProbedCheck :=
     checkModels := r.checkModels, reconstruction := r.reconstruction,
     probeTable := r.probeTable, liftStageWorkLeft := r.liftStageWorkLeft }
 
+/-- The property a reconstruction verdict gates: the satisfiability property for a cover, the
+    validity property otherwise. -/
+def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
+  if property == .cover then o.satisfiabilityProperty else o.validityProperty
+
+/-- Whether the probed check `c` answered the gated check (`gatedProperty`) of an obligation of
+    kind `property` with a model: `sat`, or `unknown` keeping the model of a `sat` that a later
+    check of that model demoted. Such an answer is never `unsat`. -/
+def ProbedCheck.gatedHasModel (c : ProbedCheck) (property : PropertyType) : Bool :=
+  match c.outcome with
+  | .ok o => (gatedProperty property o).model?.isSome
+  | .error _ => false
+
+/-- Whether `r` takes the answer of the probed check `c` (`VCResult.withProbedCheck`): both
+    checks answered, `c` answered the gated check with a model (`ProbedCheck.gatedHasModel`), and
+    `c` has a probe table. Neither of the last two conditions implies the other. The check builds
+    a table only from a raw `sat` answer, which keeps its model even if a later check demotes
+    it, but an `unknown` answer with a candidate model has no table. The table condition keeps
+    candidate models out; the model condition is what makes the guarantee provable here, so
+    neither can be dropped. -/
+def VCResult.takesProbedCheck (r : VCResult) (c : ProbedCheck) : Bool :=
+  r.outcome matches .ok _ && c.gatedHasModel r.obligation.property && !c.probeTable.isEmpty
+
 /-- `r` with the answer of the check the reconstruction gates (the satisfiability check of a
     cover, the validity check otherwise) taken from the check `c`, with that check's model, and
     `c`'s reconstruction inputs, probe table and the steps its VC check leaves the lift's own
-    stage; the other check's answer and model stay `r`'s. -/
+    stage; the other check's answer and model stay `r`'s. The probed check is used only when its
+    gated answer carries a model, so under gating a reported outcome carries validity unsat only
+    from the back end's own query. -/
 def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
+  if !r.takesProbedCheck c then r else
   let isCover := r.obligation.property == .cover
   let outcome := match r.outcome, c.outcome with
     | .ok o, .ok o' =>
       .ok (if isCover then { o with satisfiabilityProperty := o'.satisfiabilityProperty }
         else { o with validityProperty := o'.validityProperty })
-    | _, o' => o'
+    -- Unreachable: `takesProbedCheck` requires both outcomes to be `.ok`.
+    | o, _ => o
   let pick {α : Type} (orig probed : α × α) : α × α :=
     if isCover then (probed.1, orig.2) else (orig.1, probed.2)
   let checkModels := pick r.checkModels c.checkModels
@@ -2237,11 +2370,6 @@ def VCResult.withProbedCheck (r : VCResult) (c : ProbedCheck) : VCResult :=
   match result.reconstruction with
   | .pending (some (_, _, _, lob)) => lob
   | _ => result.obligation
-
-/-- The property a reconstruction verdict gates: the satisfiability property for a cover, the
-    validity property otherwise. -/
-def gatedProperty (property : PropertyType) (o : VCOutcome) : SMT.Result :=
-  if property == .cover then o.satisfiabilityProperty else o.validityProperty
 
 /-- Whether the result's lift confirms its counterexample, gives no reason not to report it
     confirmed (`VCResult.liftConfirms`, `VCResult.liftDemotion`), no external phase demotes its
@@ -2746,9 +2874,7 @@ inductive ReportedCheck where
     of its own, and no pass of one is filed on the other. -/
 @[expose] def writtenMatch (ids : List (Imperative.AssertId Expression))
     (x : Imperative.AssertId Expression) : Option (Imperative.AssertId Expression) :=
-  match ids.filter (·.eraseMessageOnly == x.eraseMessageOnly) with
-  | [w] => some w
-  | _ => none
+  ObligationIds.uniqueUpTo (·.eraseMessageOnly) ids x
 
 /-- Whether another id of `ids` names the same check as `a` (`writtenMatch` is then `none`). -/
 @[expose] def sharesCheck (ids : List (Imperative.AssertId Expression))
@@ -2853,25 +2979,31 @@ where
       keys.all (fun k => k.isAttributed || sharesCheck ids k.assertId)
 
 /-- The written ids `ids`, indexed once for lookups in hash maps keyed by the ids themselves:
-    `byCheck` maps each id with its message-only metadata erased to how many ids of `ids` name
-    that check and the first of them, and `byExact` maps each id to how many times `ids` lists it.
-    The lookups agree with `writtenMatch`, `sharesCheck`, `List.contains` and `List.count` on
-    `ids`. -/
+    `byCheck` maps the image of each id under `key` (by default the id with its message-only
+    metadata erased) to how many ids of `ids` have that image and the first of them, and
+    `byExact` maps each id to how many times `ids` lists it. The lookups agree with
+    `ObligationIds.uniqueUpTo key`, and for the default key with `writtenMatch` and
+    `sharesCheck`, and with `List.contains` and `List.count`, on `ids`. -/
 structure WrittenIndex where
+  key : Imperative.AssertId Expression → Imperative.AssertId Expression
   byCheck : Std.HashMap (Imperative.AssertId Expression) (Nat × Imperative.AssertId Expression)
   byExact : Std.HashMap (Imperative.AssertId Expression) Nat
 
-/-- The index of `ids` (`WrittenIndex`). -/
-def WrittenIndex.of (ids : List (Imperative.AssertId Expression)) : WrittenIndex where
+/-- The index of `ids` under `key` (`WrittenIndex`). -/
+def WrittenIndex.of (ids : List (Imperative.AssertId Expression))
+    (key : Imperative.AssertId Expression → Imperative.AssertId Expression :=
+      (·.eraseMessageOnly)) : WrittenIndex where
+  key
   byCheck := ids.foldl (init := {}) fun m a =>
-    let e := a.eraseMessageOnly
+    let e := key a
     m.insert e (match m.get? e with | some (n, w) => (n + 1, w) | none => (1, a))
   byExact := ids.foldl (fun m a => m.insert a (m.getD a 0 + 1)) {}
 
-/-- `writtenMatch ids`, by one lookup. -/
+/-- `ObligationIds.uniqueUpTo ix.key ids` (`writtenMatch ids` for the default key), by one
+    lookup. -/
 def WrittenIndex.written (ix : WrittenIndex) (x : Imperative.AssertId Expression) :
     Option (Imperative.AssertId Expression) :=
-  match ix.byCheck.get? x.eraseMessageOnly with
+  match ix.byCheck.get? (ix.key x) with
   | some (1, w) => some w
   | _ => none
 
@@ -2881,7 +3013,7 @@ def WrittenIndex.count (ix : WrittenIndex) (a : Imperative.AssertId Expression) 
 
 /-- `sharesCheck ids a`, by one lookup. -/
 def WrittenIndex.sharesCheck (ix : WrittenIndex) (a : Imperative.AssertId Expression) : Bool :=
-  1 < ((ix.byCheck.get? a.eraseMessageOnly).map (·.1)).getD 0
+  1 < ((ix.byCheck.get? (ix.key a)).map (·.1)).getD 0
 
 /-- `reportedCheck phases ids`, with the lookups of the index of `ids`. -/
 def WrittenIndex.reportedCheck (ix : WrittenIndex) (phases : List AbstractedPhase)
@@ -4108,30 +4240,85 @@ where
       | [] => none
     | _ => none
 
-/-- The metadata of a check of the path explorer's input, read off the metadata of its check in
-    the explorer's output: without the entries that name model keys (`MetaData.withoutVarsAt`)
-    and the mark of a check that is the only one with its label and metadata
-    (`markOnlyChecks`). -/
-def symExecInputMd (md : Imperative.MetaData Expression) : Imperative.MetaData Expression :=
-  (MetaData.withoutVarsAt md).eraseElem onlyCheckField
+/-- The key a check of the path explorer's output and its check in the explorer's input share:
+    the id without the entries that name model keys (`MetaData.withoutVarsAt`) and without its
+    message-only fields (`AssertId.eraseMessageOnly`: every `MetaData.onlyCheck`, the
+    verifier's mark, `markOnlyObls`, and one the program's text writes). -/
+def symExecCheckKey (a : AssertId Expression) : AssertId Expression :=
+  ({ a with md := MetaData.withoutVarsAt a.md } : AssertId Expression).eraseMessageOnly
+
+/-- The checks of the path explorer's input `p` (`programCheckIds`), indexed by
+    `symExecCheckKey`. -/
+def symExecInputIndex (p : Program) : WrittenIndex :=
+  WrittenIndex.of (programCheckIds p) symExecCheckKey
+
+/-- **The id in the path explorer's input of the check `a` of its output**, with `ix` the index
+    of the input's checks (`symExecInputIndex`): the input's check with `a`'s key
+    (`symExecCheckKey`) when exactly one has it, and otherwise `a` without the entries that name
+    model keys. The verifier marks a check only when its id without message-only fields is
+    unique in the input (`checkCounts`, `markOnlyMd`), so the id is exact either way, also when
+    the input's metadata already carries the mark, as long as no two of the input's checks
+    differ only by entries that name model keys (`MetaData.withoutVarsAt`), which program text
+    does not write. -/
+def symExecInputId (ix : WrittenIndex) (a : AssertId Expression) : AssertId Expression :=
+  (ix.written a).getD { a with md := MetaData.withoutVarsAt a.md }
 
 /-- The id in the path explorer's input of the assertion target `t` of its output
-    (`symExecInputMd` of its metadata); every other target is kept. -/
-def symExecUpstream : Target → Target
-  | .assert a => .assert { a with md := symExecInputMd a.md }
+    (`symExecInputId`, with `ix` the index of the input's checks); every other target is
+    kept. -/
+def symExecUpstream (ix : WrittenIndex) : Target → Target
+  | .assert a => .assert (symExecInputId ix a)
   | t => t
 
 /-- `σ` with only its closed values (`StoreClosed`). -/
 def closedPart (σ : RStore Expression) : RStore Expression := fun y =>
   (σ y).filter fun v => (Lambda.LExpr.LExpr.getVars v).isEmpty
 
+/-- The statements a replay configuration starts with: a list's, a block's body, a single
+    statement, through block and sequence contexts. -/
+private def cfgStartStmts : Imperative.IConfig Expression Command → List Statement
+  | .stmts ss _ => ss
+  | .stmt (.block _ ss _) _ => ss
+  | .stmt s _ => [s]
+  | .block _ _ c | .seq c _ | .seqs c _ => cfgStartStmts c
+  | _ => []
+
+/-- The names the nondeterministic declarations (`init x : T := *`) that `ss` starts with
+    declare, in order. `InitErasure.keptWalk` does not fit: it goes on past the leading
+    declarations, through other commands and into the branch each nondeterministic `if`'s choice
+    selects, binding the declarations there too, while only the leading ones (those
+    `obligationProcBody` writes) are read here. -/
+private def leadingNondetInits : List Statement → List CoreIdent
+  | .cmd (.cmd (.init x _ .nondet _)) :: rest => x :: leadingNondetInits rest
+  | _ => []
+
+/-- The store `σ` of the head `h` of an incoming outcome, with each nondeterministic declaration
+    its statements start with bound to the value the head's oracle gives it, in order. An
+    obligation procedure of the explorer declares the names its blocks read this way
+    (`obligationProcs`), so their values are in the oracle, not in the entry store
+    (`PassiveUnit.forObligation`). -/
+private def headStoreWithDecls (h : Imperative.CexA Expression Command)
+    (σ : RStore Expression) : RStore Expression :=
+  let binds : Std.HashMap Expression.Ident Expression.Expr :=
+    ((leadingNondetInits (cfgStartStmts h.cfg)).zip h.oracle).foldl
+      (fun m (x, v) => m.insertIfNew x v) {}
+  fun y => binds[y]?.or (σ y)
+
+/-- The environment of the head `h` of an outcome at the path explorer's output, where the
+    solver's model is, with each nondeterministic declaration its statements start with bound
+    to the value its oracle gives (`headStoreWithDecls`): the store the explorer's runs are read
+    in, as for the seed (`symExecSeedWith`). -/
+def symExecHeadEnv (h : Imperative.CexA Expression Command) : Imperative.IEnv Expression :=
+  { h.cfg.getEnv with store := .ofStore (headStoreWithDecls h h.cfg.getEnv.store.get) }
+
 /-- The path explorer's seed, the first phase of its VC-generation tail (`vcTailBuild` with
     replay), at an assertion target `a` of its input. In a unit `st` of a procedure of the input
     (looked up in `units`, `unitEntriesByLabels`) whose run `runs` holds (the explorer rerun on
     the input as VC generation runs it, `symExecRuns`, with its obligations by check,
-    `SymExec.checkIndex`), the obligations of the check `a` (label, and metadata as
-    `symExecInputMd` reads it) are the run's paths to it. The seed takes one whose path
-    condition holds under the incoming head's store, completed by its definitions
+    `SymExec.checkIndex`), the obligations of the check `a` (its id in the input,
+    `symExecInputId`) are the run's paths to it. The seed takes one whose path
+    condition holds under the incoming head's store, with the values its oracle gives the
+    declarations it starts with (`headStoreWithDecls`), completed by its definitions
     (`PcTrie.pickW`, `CompletedModel.pathHoldsW`): the paths to one check have disjoint path
     conditions, so a model of one of them picks that one (or one of another check with the
     same label and metadata). If none holds (a condition does not evaluate under the model),
@@ -4158,7 +4345,7 @@ def symExecSeedWith (runs : Thunk (Std.HashMap String
         let env := h.cfg.getEnv
         let search : StateM Nat (Option (SymExec.Obl × SymExec.CompletedModel)) :=
           match (r.get.2.getD a.label #[]).find? (fun g => decide (g.1 = a.md)) with
-          | some g => g.2.pickW env.factory env.store.get
+          | some g => g.2.pickW env.factory (headStoreWithDecls h env.store.get)
           | none => pure none
         match search.run work with
         | (some (ob, cm), w) =>
@@ -4190,18 +4377,20 @@ def symExecLemmaId
     metadata of its declaration, as the symbolic evaluator does, so `t` is a lemma's obligation
     when the input declares a lemma with `t`'s label and exactly `t`'s metadata
     (`symExecLemmaId`),
-    no unit of the input holds `t`'s id in the input (`symExecUpstream`, `holders`), and the
+    no unit of the input holds `t`'s id in the input (`symExecInputId` with the index
+    `inputIds` of the input's checks, `holders`), and the
     output has exactly one check with `t`'s id (`checks`), which is the lemma's. Any other
     target, a procedure's check (structured or CFG) included, is none. -/
 def symExecLemmaCheck?
     (lemmaIds : Thunk (Std.HashMap String (Array (Imperative.MetaData Expression))))
     (holders : Thunk (Std.HashMap String (Array (Nat × String × AssertId Expression))))
-    (checks : Thunk (Std.HashMap String (Array (Imperative.Cmd Expression)))) (t : Target) :
+    (checks : Thunk (Std.HashMap String (Array (Imperative.Cmd Expression))))
+    (inputIds : Thunk WrittenIndex) (t : Target) :
     Option DeclCheckId :=
   match t with
   | .assert a =>
     if !symExecLemmaId lemmaIds a then none else
-    let up : AssertId Expression := { a with md := symExecInputMd a.md }
+    let up := symExecInputId inputIds.get a
     if (holders.get.getD a.label #[]).any (fun (_, _, i) => ObligationIds.sameId up i) then
       none
     else
@@ -4689,7 +4878,7 @@ def splitAfterTypeCheck (phases : List PipelinePhase) : List PipelinePhase × Li
     confirmed on that program. The soundness theorems are about the type-checked program. -/
 @[nospecialize]
 def transformTypeCheckPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     List PipelinePhase :=
   [unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns))]
 
@@ -4764,7 +4953,7 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
     With `heapApi` enabled, the source elaborator has already supplied the concrete heap
     datatype and operation bodies. They go through ordinary Core type checking. -/
 def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     List PipelinePhase :=
   transformTypeCheckPhases options moreFns ++ transformLinkedPhases options
 
@@ -4778,7 +4967,7 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     `precondElim` guards by the functions' preconditions (`PrecondElim.guardRecBody`). -/
 def symbolicEvalPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   -- `noBetaRedexes` is the one fact this phase cannot claim: partial-evaluation
   -- inlining introduces redexes. It requires `noLoops`, so the loop facts it
   -- carries forward were established upstream; it preserves rather than
@@ -4822,7 +5011,7 @@ def symbolicEvalPipelinePhase
     functions' axioms from their bodies, so it requires `noPrecondsFromFuncs`. -/
 def declObligationsPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   modelPreservingPipelinePhase "declObligations" (maintainsIdentPrefixes := true)
     (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
     (establishes := factSet![])
@@ -4838,7 +5027,7 @@ def declObligationsPipelinePhase
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
     -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
     -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
-    -- call does not determine when it unfolds a function's body (`LFunc.instanceSubst`), as in
+    -- call does not determine when it unfolds a function's body (`LFuncG.instanceSubst`), as in
     -- the recursive axioms of the functions it emits.
     fun prog => do
       let (prog', stats, unitPrefixes) ← Transform.liftDiag
@@ -4853,7 +5042,7 @@ def declObligationsPipelinePhase
     inlining of single-use definitions, the erasure of unread definitions, guard propagation and
     the constructor fold until a round changes nothing (`wpRewriteLoopPipelinePhase`). -/
 def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   [declObligationsPipelinePhase options moreFns, wpPipelinePhase moreFns, ssaPipelinePhase moreFns,
     wpRewriteLoopPipelinePhase moreFns]
 
@@ -4868,9 +5057,9 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     (`SymExec.newEntries`), so it does not establish `noInits`. -/
 def symExecPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
-  -- Its output's only procedure is the obligation procedure, whose body is structured, so it
+  -- Its output's procedures are obligation procedures, whose bodies are structured, so it
   -- establishes `noCFGBodies` for the CFG bodies it accepts.
   -- A phase list spells the phase with the merge mode it runs under, unless that is the
   -- default (`merged`), which the bare name selects.
@@ -4924,6 +5113,9 @@ structure SymExecLinkCtx where
   lemmaIds : Thunk (Std.HashMap String (Array (Imperative.MetaData Expression)))
   /-- The output's `assert`s and `cover`s, by label. -/
   checks : Thunk (Std.HashMap String (Array (Imperative.Cmd Expression)))
+  /-- The input's checks, indexed to name the input's check of each output check
+      (`symExecInputIndex`, `symExecInputId`). -/
+  inputIds : Thunk WrittenIndex
 
 /-- The context of the path explorer's back-links for the phase run from `input` to `output`
     (`SymExecLinkCtx`). The runs are the explorer's under the phase's `options`, `moreFns` and
@@ -4931,13 +5123,15 @@ structure SymExecLinkCtx where
 def SymExecLinkCtx.of (options : VerifyOptions) (moreFns : @Lambda.Factory CoreLParams)
     (policy : Option SymExec.MergePolicy) (input output : Program) : SymExecLinkCtx :=
   let units := unitEntries input fun _ _ => ()
-  { input, units
+  let inputIds := Thunk.mk fun _ => symExecInputIndex input
+  { input, units, inputIds
     byLabels := unitEntriesByLabels units
     holders := Thunk.mk fun _ => symbolicEvalCexLink.holdersByLabel
       (symbolicEvalCexLink.unitObligationIds input)
     runs := Thunk.mk fun _ => match symExecRuns options input moreFns policy with
       | .ok (_, rs) => rs.map fun _ r =>
-          Thunk.mk fun _ => (r.get, SymExec.checkIndex (symExecInputMd ·.md) r.get)
+          Thunk.mk fun _ => (r.get,
+            SymExec.checkIndex (fun o => (symExecInputId inputIds.get ⟨o.label, o.md⟩).md) r.get)
       | .error _ => {}
     lemmaIds := Thunk.mk fun _ => lemmaIdsByName input
     checks := Thunk.mk fun _ => checkCmdsByLabel output }
@@ -4958,30 +5152,36 @@ def SymExecLinkCtx.of (options : VerifyOptions) (moreFns : @Lambda.Factory CoreL
 
     A check of a procedure with a CFG body lifts across the phase to that procedure's bracketed
     CFG instead, by the phase's cross carrier (`CFGSymExecLink.crossLink`, with
-    `CFGSymExecLink.crossModelRun` and `CFGSymExecLink.crossRerun`). It reads a context of its
-    own (`SymExecLinkCtx.of`) and names a check at the explorer's input by `symExecInputMd` of
-    its metadata. It takes no check with a lemma's id (`symExecLemmaId`, `Holders.isLemma`):
+    `CFGSymExecLink.crossModelRun` and `CFGSymExecLink.crossRerun`). It reads the solver's model
+    at the head of the outcome with the obligation procedure's declarations bound to the
+    head's oracle (`symExecHeadEnv`), as the seed does. It reads a context of its
+    own (`SymExecLinkCtx.of`) and names a check at the explorer's input by its id there
+    (`symExecInputId`). It takes no check with a lemma's id (`symExecLemmaId`, `Holders.isLemma`):
     such a check, a lemma's obligation or one that shares its id, takes the statement lift. -/
 def symExecCexLink (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (policy : Option SymExec.MergePolicy := none) : PipelinePhase :=
   let phase := symExecPipelinePhase options moreFns policy
   { phase with
     buildBackLink := fun input output =>
       let ctx := SymExecLinkCtx.of options moreFns policy input output
-      let lemmaCheck := symExecLemmaCheck? ctx.lemmaIds ctx.holders ctx.checks
+      let lemmaCheck := symExecLemmaCheck? ctx.lemmaIds ctx.holders ctx.checks ctx.inputIds
       .linkedRenaming
         (fun t _ => vcTailBuild phase.phase.name true (symExecSeedWith ctx.runs ctx.byLabels) t)
         (fun t _ => match lemmaCheck t with | some id => id.unit | none => [])
-        (fun t _ => match lemmaCheck t with | some id => .declCheck id | none => symExecUpstream t)
-        (fun t _ => symbolicEvalCexLink.sourceProcIn ctx.holders (symExecUpstream t))
+        (fun t _ => match lemmaCheck t with
+          | some id => .declCheck id
+          | none => symExecUpstream ctx.inputIds.get t)
+        (fun t _ => symbolicEvalCexLink.sourceProcIn ctx.holders
+          (symExecUpstream ctx.inputIds.get t))
     buildCrossLink := some fun input output =>
       let ctx := SymExecLinkCtx.of options moreFns policy input output
       let holders := Thunk.mk fun _ =>
         CFGSymExecLink.Holders.of input (CFGSymExecLink.inIndex ctx.holders)
           (symExecLemmaId ctx.lemmaIds)
       { link := CFGSymExecLink.crossLink phase.phase.name
-          (fun a => { a with md := symExecInputMd a.md }) holders ctx.runs
+          (symExecInputId ctx.inputIds.get) holders ctx.runs symExecHeadEnv
+        headEnv := symExecHeadEnv
         modelRun := CFGSymExecLink.crossModelRun holders ctx.runs
         rerun := CFGSymExecLink.crossRerun
         lift_eq := fun _ _ _ _ _ _ => rfl } }
@@ -5218,7 +5418,7 @@ def passiveModelCexLink (phase : PipelinePhase) : PipelinePhase :=
     measure assertions, loop elimination, opaque type parameters, monomorphization,
     simplification and the declaration phase. -/
 def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
   [eraseAscriptionsPipelinePhase] ++ filterPhases ++
     -- CFG loop elimination comes before call elimination, so that the program its
@@ -5244,7 +5444,7 @@ def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
     the declaration phase, which builds the lemmas' obligation units; the passive VC
     phase; beta reduction and lambda lifting. Structured and CFG bodies are both accepted. -/
 def passiveVCGenPhases (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   -- Every phase after `typeCheck` keeps the expressions it annotates annotated.
   let before := [typeCheckPipelinePhase options (moreFns := moreFns)] ++
     passiveVCGenMiddle options moreFns
@@ -5357,7 +5557,7 @@ def stringsToSmtCexLink (phase : PipelinePhase) : PipelinePhase :=
     and `uwp`, the first passive phase (type checking), otherwise `transformTypeCheckPhases`. -/
 def coreTypeCheckPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   match options.vcgen with
   | .usp | .uwp => ((passiveVCGenPhases options moreFns).take 1).map noLiftCexLink
   | .symbolic | .wp | .symexec _ | .leanComp | .leanStep => transformTypeCheckPhases options moreFns
@@ -5384,7 +5584,7 @@ def coreTypeCheckPhases
 @[nospecialize]
 def coreStatementLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   -- A variable may shadow a function, but obligation extraction and the SMT encoding put
   -- both in one namespace: the last phase renames such variables apart (`varsNotFunctions`).
   match options.vcgen with
@@ -5499,7 +5699,7 @@ def withSymExecCFGLink (phase : PipelinePhase) : PipelinePhase :=
     back-link. -/
 def coreLinkedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   match options.vcgen with
   | .symexec _ | .usp | .uwp => (coreStatementLinkedPhases options moreFns).map withSymExecCFGLink
   | _ => coreStatementLinkedPhases options moreFns
@@ -5520,7 +5720,7 @@ abbrev VerifyOptions.vcCheckWork (options : VerifyOptions) (label : String) : Li
     type checking (`coreTypeCheckPhases`), then the linked phases (`coreLinkedPhases`). -/
 def corePipelinePhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   coreTypeCheckPhases options moreFns ++ coreLinkedPhases options moreFns
 
 
@@ -5620,7 +5820,7 @@ def withSeparateVarNamesHint (σ : ProgramFactSet) (phases : List PipelinePhase)
     result to `verify`. -/
 def coreValidatedPipeline
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except String (ValidatedPipeline ProgramFactSet.empty) :=
   (ValidatedPipeline.ofListDelivering "the verification back end" backEndRequiredFacts
     (corePipelinePhases options moreFns)).mapError
@@ -5646,7 +5846,7 @@ def externalCallsAbstractedPhase : AbstractedPhase where
     with different options describes phases that did not actually run. -/
 def coreAbstractedPhases
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : List AbstractedPhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List AbstractedPhase :=
   (corePipelinePhases options moreFns).map (·.phase) ++ [externalCallsAbstractedPhase]
 
 /-- Build the solver log entry of the back end's raw results. -/
@@ -5832,13 +6032,13 @@ def vcCheckDefaultFuel : Nat := 20000
     than `modelValueNodeLimit` term nodes replaced by an unbound name (`convertModelWithValues`).
     Returns `none` when the result carries no model. -/
 def SMT.Result.liftModel? (r : SMT.Result) (constructorNames : Std.HashSet String)
-    : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :=
+    : Option (List (Expression.Ident × Core.CoreExpr × Bool)) :=
   r.model?.map fun m =>
     convertModelWithValues m constructorNames (limit := some modelValueNodeLimit)
 
 /-- The model the result `shown` reports, with no node limit, as every mode reports it. -/
 def SMT.Result.shownModel? (shown : SMT.Result) (constructorNames : Std.HashSet String) :
-    Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)) :=
+    Option (List (Expression.Ident × Core.CoreExpr × Bool)) :=
   shown.model?.map fun m => convertModelWithValues m constructorNames
 
 /-- The `(c) → (b)` back-link: convert a level-`(c)` solver result into the
@@ -5911,7 +6111,7 @@ def VCResult.ownStageStart (vc : Option VCCheckOutcome) (hasModel : Bool)
 def runVCCheckForResult [LiftWorkBudget] (F : @Lambda.Factory CoreLParams) (fuel : Nat)
     (obligation : ProofObligation Expression) (checkName : String)
     (isValidityCheck : Bool) (r : SMT.Result)
-    (liftedModel : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)))
+    (liftedModel : Option (List (Expression.Ident × Core.CoreExpr × Bool)))
     : VCCheckOutcome :=
   match liftedModel with
   | none => { adjusted := r, logEntry := none }
@@ -6135,8 +6335,9 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     | _, .unknown (some _) => valLifted.getD []
     | _, _                 => []
   let unflag (m : FlaggedLExprModel) : LExprModel := m.map fun (id, e, _) => (id, e)
+  let definedNames := definedNameSet varDefinitions
   let isReported (n : String) :=
-    Core.SMT.isReportedName (definedNameSet varDefinitions) n && !probeNames.contains n
+    Core.SMT.isReportedName definedNames n && !probeNames.contains n
   -- A constant is never missing: the model is partial only for want of a variable's value.
   ModelReport.of ((requestedVars.map (·.1.name)).filter fun v =>
       isReported v && !constants.contains v) isReported (unflag shown)
@@ -6182,7 +6383,7 @@ def reportedModels (satLifted valLifted : Option FlaggedLExprModel)
     -- The VC check runs on the check the reconstruction gate reads: not under `off`; under
     -- `advisory` with SARIF output, logging its verdict only; under `gating`, adjusting it.
     let vcCheck (checkName : String) (isValidityCheck : Bool) (r : SMT.Result)
-        (lifted : Option (List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))) :
+        (lifted : Option (List (Expression.Ident × Core.CoreExpr × Bool))) :
         VCCheckOutcome :=
       let gated := isValidityCheck == (obligation.property != .cover)
       match options.celMode, lifted with
@@ -7245,7 +7446,7 @@ def CELInputs.of (options : VerifyOptions) (oblProgram : Program)
     end directly may still have a variable named like a function; such variables are renamed
     apart first, as the pipeline's last phase does, so no program is refused for it. -/
 def obligationsOf (oblProgram : Program)
-    (factory : @Lambda.Factory CoreLParams := Lambda.Factory.default) :
+    (factory : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except Message (ProofObligations Expression) :=
   match Core.ObligationExtraction.extractObligations
       (Core.ObligationExtraction.separated oblProgram factory) with
@@ -9066,6 +9267,21 @@ def reportedLabelFilter (phases : List AbstractedPhase)
   labels ++ (lines.filterMap fun (l, line) =>
     if asked.contains line && !labels.contains l then some l else none)
 
+/-- Under `CELMode.gating`, the raw and reported results of an obligation (`raw`, and `r`, `raw`
+    as reported by `report`) once its probed check `c` has run, the probed pair to recheck, and
+    the reason a probed lift that confirms nothing gives (`VCResult.probedReasonText`). The probed
+    pair replaces them only when its lift confirms a failure; otherwise it is kept only for the
+    fact recheck. -/
+def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult)
+    (c : ProbedCheck) :
+    VCResult × VCResult × Option (VCResult × VCResult) × Option String :=
+  if !raw.takesProbedCheck c then (raw, r, none, none) else
+  let raw' := raw.withProbedCheck c
+  let r' := report raw'
+  if r'.liftConfirmsFail then (raw', r', none, none)
+  else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
+  else (raw, r, none, r'.probedReasonText)
+
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
 `solver` when given, else on the back end `solverOf` builds from the options the run
@@ -9092,7 +9308,7 @@ program or genuine elaboration output. -/
 def verifyPipeline (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List AbstractedPhase := [])
     (entryFacts : ProgramFactSet := ProgramFactSet.empty)
     (pipeline : Option (ValidatedPipeline entryFacts) := none)
@@ -9140,7 +9356,7 @@ def verifyPipeline (program : Program)
   -- factory marks a function as an SMT-LIB array operation (`FuncAttr.smtArrayOp`), so these
   -- marks on a function the caller supplies are dropped, as `Env.addFactoryFunc` drops them
   -- from a program's.
-  let moreFns := Lambda.Factory.ofArray (moreFns.toArray.map fun f =>
+  let moreFns := Lambda.FactoryG.ofArray (moreFns.toArray.map fun f =>
     { f with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks f.attr })
   let factory ← EIO.ofExcept (Core.Factory.addFactory moreFns)
   -- The transforms that run, the phases that adjust solver results and the
@@ -9524,15 +9740,8 @@ def verifyPipeline (program : Program)
         (probeSolverTimeout options.solverTimeout) pctx
       let out := (results.zip reported).zipIdx.map fun ((raw, r), i) =>
         match probed[i]? with
-        -- A probed check whose gated answer is not `sat` has no probe table, and is not
-        -- reported: its candidate model need not satisfy the program's axioms.
-        | some (some c) =>
-          if c.probeTable.isEmpty then (raw, r, none, none) else
-          let raw' := raw.withProbedCheck c
-          let r' := report raw'
-          if r'.liftConfirmsFail then (raw', r', none, none)
-          else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
-          else (raw, r, none, r'.probedReasonText)
+        -- A probed check is reported only when `raw` takes it (`VCResult.takesProbedCheck`).
+        | some (some c) => VCResult.afterProbedCheck report raw r c
         | _ => (raw, r, none, none)
       pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2.1), out.map (·.2.2.2))
   -- The fact recheck (under `gating`) encodes its query with the factory and datatypes the back
@@ -9756,7 +9965,7 @@ def Core.translateSource (p : StrataDDM.Program) (ictx : InputContext) (heapApi 
     factory. -/
 def Core.getProgram
     (p : StrataDDM.Program) (ictx : InputContext := Inhabited.default) (heapApi : Bool := false)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.Program × Array String :=
   let (raw, source) := Core.translateSource p ictx heapApi moreFns
   match source with
@@ -9766,7 +9975,7 @@ def Core.getProgram
 
 def typeCheck (ictx : InputContext) (env : Program)
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except Message Core.Program := do
   let (_, source) := Core.translateSource env ictx options.heapApi moreFns
   let program ← source.mapError fun

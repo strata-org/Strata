@@ -156,7 +156,7 @@ def freshNames (pool : List String) (n : Nat) : GenM (List String) := do
 def loc : ExprSourceLoc := .synthesized "random-program"
 
 /-- The variable `x` of type `ty`. -/
-def var (x : String) (ty : LMonoTy) : Expression.Expr := .fvar loc ⟨x, ()⟩ (some ty)
+def var (x : String) (ty : LMonoTy) : Expression.Expr := .read loc ⟨x, ()⟩ (some ty)
 
 /-- The operator `op` applied to `a` and `b`. -/
 def app2 (op a b : Expression.Expr) : Expression.Expr := .app loc (.app loc op a) b

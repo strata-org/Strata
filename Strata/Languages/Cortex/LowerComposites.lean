@@ -44,7 +44,7 @@ def arrayTypes (p : UnorderedProgram) : List LMonoTy :=
   let ty := fun (t : LTy) => match t with | .forAll _ m => arrayTysIn m
   let elem := fun (t : LTy) => match t with | .forAll _ m => arrayTy m :: arrayTysIn m
   let params := fun (ps : List (Core.Expression.Ident × LTy)) => ps.flatMap (ty ·.2)
-  let base : Imperative.Cmd Core.Expression → List LMonoTy := fun
+  let base : Imperative.Cmd CortexExpression → List LMonoTy := fun
     | .init _ t _ _ => ty t
     | _ => []
   let cmd : IRCmd → List LMonoTy := fun

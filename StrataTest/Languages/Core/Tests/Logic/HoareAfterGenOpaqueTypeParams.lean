@@ -234,7 +234,7 @@ private def idOutMd : MetaData Core.Expression :=
 /-- The output's `Id` has the body `y := x`, at the opaque type. -/
 private theorem idOut_body :
     idOutProc.body =
-      .structured [Core.Statement.set yId (.fvar Core.valueLoc xId (some idOpq)) idOutMd] false :=
+      .structured [Core.Statement.set yId (.read Core.valueLoc xId (some idOpq)) idOutMd] false :=
   by native_decide
 
 /-- The output's `Id` has the input `x` at the opaque type. -/
@@ -242,8 +242,8 @@ private theorem idOut_x : (xId, idOpq) ∈ idOutProc.header.inputs.toList := by 
 
 /-- The postcondition of the output's `Id` is `y == x` at the opaque type. -/
 private theorem idOut_post : ∀ lc ∈ idOutProc.spec.postconditions.toList, lc.2.expr =
-    .eq Core.valueLoc (.fvar Core.valueLoc yId (some idOpq))
-      (.fvar Core.valueLoc xId (some idOpq)) :=
+    .eq Core.valueLoc (.read Core.valueLoc yId (some idOpq))
+      (.read Core.valueLoc xId (some idOpq)) :=
   List.forall_of_all_decide (by native_decide)
 
 /-- **The output's `Id` meets its contract**: `y := x` ends with `y == x`. -/
@@ -343,7 +343,7 @@ private def idMd : MetaData Core.Expression :=
 /-- The translated body of `Id` is `y := x`, at the type parameter. -/
 private theorem id_body_eq :
     idProc.body =
-      .structured [Core.Statement.set yId (.fvar Core.valueLoc xId (some (.ftvar "a"))) idMd]
+      .structured [Core.Statement.set yId (.read Core.valueLoc xId (some (.ftvar "a"))) idMd]
         false := by native_decide
 
 /-- **`Id` meets its contract at every instance of `a`**, from the contract of the output's

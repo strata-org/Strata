@@ -45,7 +45,7 @@ public section
 /-- Annotating no free variable leaves an expression unchanged. -/
 private theorem annotateFvars_none' (e : Expression.Expr) :
     e.annotateFvars (fun _ => none) = e := by
-  induction e <;> simp_all only [LExpr.annotateFvars]
+  induction e <;> simp_all
 
 /-- A runtime value `r` denotes `v` (`InterpLang.Denotes`) exactly when `r` passes `isValue`,
     type checks against the factory (`typeCheckWith`), and evaluates to `v` (`denoteEval`) on
@@ -53,7 +53,7 @@ private theorem annotateFvars_none' (e : Expression.Expr) :
 theorem denotes_iff {F : Expression.Factory} {r : Expression.Expr} {v : Expression.Val} :
     InterpLang.Denotes F r v ↔
       LExpr.isValue F.factory r = true ∧ (r.typeCheckWith F.factory []).isSome = true ∧
-        r.denoteEval F (fun _ => none) = some v := by
+        r.denoteEval F ((fun _ => none) : Lambda.ValStore CoreLParams) = some v := by
   change (if LExpr.isValue F.factory r && (r.typeCheckWith F.factory []).isSome then _
     else none) = _ ↔ _
   split <;> simp_all only [Bool.and_eq_true, true_and, not_and, Bool.not_eq_true,
@@ -91,7 +91,7 @@ theorem typeCheckWith_const (F : Lambda.Factory CoreLParams) (m : ExpressionMeta
 /-- A literal whose datatype values name constructors of the factory (`LConst.ctorsIn`) denotes
     the value `denoteEval` gives it on the empty store. -/
 theorem denotes_literal {F : Expression.Factory} {m : ExpressionMetadata} {c : LConst}
-    {v : Expression.Val} (h : (LExpr.const m c : Expression.Expr).denoteEval F (fun _ => none) =
+    {v : Expression.Val} (h : (LExpr.const m c : Expression.Expr).denoteEval F ((fun _ => none) : Lambda.ValStore CoreLParams) =
       some v) (hg : c.ctorsIn F.factory = true) : InterpLang.Denotes F (.const m c) v :=
   denotes_iff.2
     ⟨isValue_const_true .., typeCheckWith_const _ _ _ (LExpr.denoteEval_const_wt h) hg, h⟩
@@ -138,10 +138,10 @@ theorem evalTypedDomain_const (σr : RStore Expression) (m : ExpressionMetadata)
     the evaluation domain. -/
 theorem evalTypedDomain_fvar {σr : RStore Expression} {m : ExpressionMetadata} {x : CoreIdent}
     {ty : Option LMonoTy} {r : Expression.Expr} (hx : σr x = some r)
-    (hr : (r.typeCheck []).any isGroundTy = true) : evalTypedDomain σr (.fvar m x ty) = true := by
+    (hr : (r.typeCheck []).any isGroundTy = true) : evalTypedDomain σr (.read m x ty) = true := by
   obtain ⟨τ, hτ, hg⟩ := (Option.any_eq_true _ _).1 hr
-  simp [evalTypedDomain, LExpr.LExpr.getVars, LExpr.annotateFvars, runtimeAnn, hx, hτ, hg,
-    LExpr.typeCheck]
+  simp [evalTypedDomain, runtimeAnn, hx, hτ, hg,
+    ]
 
 /-- Whether an expression is in the evaluation domain depends only on the runtime store's
     bindings of its free variables. -/
@@ -186,8 +186,14 @@ theorem evalOpsChecked_congr {F : Lambda.Factory CoreLParams} {σr σr' : RStore
 theorem evalOpsChecked_fvar {F : Lambda.Factory CoreLParams} {σr : RStore Expression}
     {m : ExpressionMetadata} {x : CoreIdent} {ty : Option LMonoTy} {r : Expression.Expr}
     (hx : σr x = some r) (hr : opsInstantiated F r = true) :
-    evalOpsChecked F σr (.fvar m x ty) = true := by
-  simp [evalOpsChecked, opsInstantiated, LExpr.LExpr.getVars, hx, hr]
+    evalOpsChecked F σr (.read m x ty) = true := by
+  simp [evalOpsChecked, opsInstantiated, hx, hr]
+
+/-- A constant whose constructors are in the factory passes `evalOpsChecked`. -/
+theorem evalOpsChecked_const {F : Lambda.Factory CoreLParams} {σr : RStore Expression}
+    {m : ExpressionMetadata} {c : Lambda.LConst} (h : c.ctorsIn F = true) :
+    evalOpsChecked F σr (.const m c) = true := by
+  simp [evalOpsChecked, opsInstantiated, h]
 
 /-- An expression in the evaluation domain of a runtime store that passes `evalOpsChecked` on it
     passes it on every store that extends it. -/

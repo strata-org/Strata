@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.Interpreter
+public import Strata.Languages.Cortex.ExpressionCallLang
 public import Strata.DL.Imperative.InterpreterViewSound
 public import Strata.Languages.Core.InterpreterCallSound
 public import Strata.Languages.Cortex.HeapStateProps
@@ -286,13 +287,14 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
       InterpLang.Denotes f (compositeRef a c) v →
       ExtE prog f σ hs (.new x c [] md) (.done (SemanticStore.update σ x v) hs') []
   /-- `readField x obj r` sets `x` to the field `r` of the object `obj` refers to. -/
-  | readField {f σ hs x obj r md vo ro a ob w v} :
+  | readField {f σ hs x obj r md m ty vo ro a ob w v} :
       CortexExpression.eval f σ obj = some vo → InterpLang.Denotes f ro vo →
       refAddr? ro = some a → hs.lookup a = some ob →
       hs.readField? a r = some w →
       (σ x).isSome →
       InterpLang.Denotes f w v →
-      ExtE prog f σ hs (.readField x obj r md) (.done (SemanticStore.update σ x v) hs) []
+      ExtE prog f σ hs (.cmd (.set (.var x) (.det (.read m (.field obj r) ty)) md))
+        (.done (SemanticStore.update σ x v) hs) []
   /-- `writeField obj r e` sets the field `r` of the object `obj` refers to, which the object's
       type declares, to the value of `e`. -/
   | writeField {f σ hs obj r e md vo ro a ob ve re hs'} :
@@ -385,11 +387,18 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
       EvalCmdE CortexExpression f σ c σ' evs →
       ExtE prog f σ hs (.cmd c) (.done σ' hs) evs
 
+/-- A command `heapAccess` accepts: a `set` that reads a field into a variable or writes a field. -/
+@[expose] def heapAccess : Cmd CortexExpression → Bool
+  | .set (.var _) (.det (.read _ (.field _ _) _)) _ => true
+  | .set (.field _ _) (.det _) _ => true
+  | _ => false
+
 /-- What each Cortex command is, with the case split of `view prog`: an assertion is a base
     command unless it stops the run (`stopSummary?`); a call of an unknown callee, or one that does
     not fail at once (`callsWithoutBody`) whose arguments match the callee's formals (`callArgs`),
     is a call with the identity instantiation; every other command is an extension command. -/
 @[expose] def kind (prog : UnorderedProgram) : IRCmd → CmdKind CortexExpression IRCmd Hdr
+  | .cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _) | .cmd (.set (.field _ _) (.det _) _) => .ext
   | .cmd c =>
     match c with
     | .assert _ e md => match stopSummary? e md with
@@ -413,24 +422,123 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
   kind := kind prog
   ExtE := ExtE prog
 
+/-- A command `heapAccess` accepts reads a field into a variable or writes a field. -/
+theorem heapAccess_cases {c : Cmd CortexExpression} (h : heapAccess c = true) :
+    (∃ x mm o r ty md, c = .set (.var x) (.det (.read mm (.field o r) ty)) md) ∨
+    (∃ o r v md, c = .set (.field o r) (.det v) md) := by
+  rcases c with _ | ⟨loc, rhs, md⟩ | _ | _ | _
+  case set =>
+    rcases loc with x | ⟨o, r⟩ | ⟨a, i⟩ <;> rcases rhs with e | _ <;>
+      (try rcases e with _ | _ | _ | ⟨_, l, _⟩ | _ | _ | _ | _ | _) <;>
+      (try rcases l with _ | _ | _) <;>
+      first
+        | (left; exact ⟨_, _, _, _, _, _, rfl⟩)
+        | (right; exact ⟨_, _, _, _, rfl⟩)
+        | (simp [heapAccess] at h)
+  all_goals simp [heapAccess] at h
+
+/-- A command is a field access, an assertion, or neither. -/
+theorem cmd_cases (c : Cmd CortexExpression) :
+    heapAccess c = true ∨ (∃ l e md, c = .assert l e md) ∨
+      (heapAccess c = false ∧ ∀ l e md, c ≠ .assert l e md) := by
+  cases hh : heapAccess c
+  · by_cases ha : ∃ l e md, c = .assert l e md
+    · exact .inr (.inl ha)
+    · exact .inr (.inr ⟨rfl, fun l e md h => ha ⟨l, e, md, h⟩⟩)
+  · exact .inl rfl
+
+/-- `view prog` runs a field access as an extension command. -/
+theorem view_cmd_heap (prog : UnorderedProgram) {c : Cmd CortexExpression}
+    (h : heapAccess c = true) : ∃ run, view (m := HostM) prog (.cmd c) = .ext run := by
+  rcases heapAccess_cases h with ⟨x, mm, o, r, ty, md, rfl⟩ | ⟨o, r, v, md, rfl⟩ <;>
+    exact ⟨_, rfl⟩
+
+/-- `view prog` on an assertion: an extension command when it stops the run, else a base command. -/
+theorem view_cmd_assert (prog : UnorderedProgram) (l : String) (e : CortexExpression.Expr)
+    (md : MetaData CortexExpression) :
+    view (m := HostM) prog (.cmd (.assert l e md)) =
+      match stopSummary? e md with
+      | some s => .ext fun _ _ => throwThe StopReason (.stop s)
+      | none => .base (.assert l e md) := by
+  cases hs : stopSummary? e md <;> simp [view, hs]
+
+/-- `view prog` runs every other base command as an extension command: the step of the base
+command, under `stopAtUnspecified`. -/
+theorem view_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
+    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md) :
+    view (m := HostM) prog (.cmd c) = .ext (fun fuel env => do
+      pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
+        (stepBaseCmdStore (P := CortexExpression) (m := HostM) fuel env.factory env.store c)))) := by
+  rcases c with _ | ⟨loc, rhs, md⟩ | _ | _ | _
+  case set =>
+    rcases loc with x | ⟨o, r⟩ | ⟨a, i⟩ <;> rcases rhs with e | _ <;>
+      (try rcases e with _ | _ | _ | ⟨_, l, _⟩ | _ | _ | _ | _ | _) <;>
+      (try rcases l with _ | _ | _) <;> first | rfl | (simp [heapAccess] at hh)
+  case assert => exact absurd rfl (hc _ _ _)
+  all_goals rfl
+
+/-- `kind prog` takes a field access for an extension command. -/
+theorem kind_cmd_heap (prog : UnorderedProgram) {c : Cmd CortexExpression}
+    (h : heapAccess c = true) : kind prog (.cmd c) = .ext := by
+  rcases heapAccess_cases h with ⟨x, mm, o, r, ty, md, rfl⟩ | ⟨o, r, v, md, rfl⟩ <;>
+    simp [kind]
+
+/-- `kind prog` on an assertion: an extension command when it stops the run, else a base command. -/
+theorem kind_cmd_assert (prog : UnorderedProgram) (l : String) (e : CortexExpression.Expr)
+    (md : MetaData CortexExpression) :
+    kind prog (.cmd (.assert l e md)) =
+      match stopSummary? e md with
+      | some _ => .ext
+      | none => .base (.assert l e md) := by
+  simp [kind]
+
+/-- `kind prog` takes every other base command for an extension command. -/
+theorem kind_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
+    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md) :
+    kind prog (.cmd c) = .ext := by
+  rcases c with _ | ⟨loc, rhs, md⟩ | _ | _ | _
+  case set =>
+    rcases loc with x | ⟨o, r⟩ | ⟨a, i⟩ <;> rcases rhs with e | _ <;>
+      (try rcases e with _ | _ | _ | ⟨_, l, _⟩ | _ | _ | _ | _ | _) <;>
+      (try rcases l with _ | _ | _) <;> first | simp [kind] | (simp [heapAccess] at hh)
+  case assert => exact absurd rfl (hc _ _ _)
+  all_goals simp [kind]
+
 /-- A base command other than an assertion steps under `sem prog` exactly as `EvalCmdE` relates
     it, and keeps the heap. -/
 theorem evalCmdViewE_cmd_iff (prog : UnorderedProgram)
-    (π : String → Option IProcedure) {c : Cmd Core.Expression}
-    (hc : ∀ l e md, c ≠ .assert l e md) {f : CortexExpression.Factory}
+    (π : String → Option IProcedure) {c : Cmd CortexExpression}
+    (hc : ∀ l e md, c ≠ .assert l e md) (hh : heapAccess c = false)
+    {f : CortexExpression.Factory}
     {σ σ' : SemanticStore CortexExpression} {hs hs' : HState}
     {evs : Imperative.Trace CortexExpression} :
     EvalCmdViewE (sem prog) π f σ hs (.cmd c) σ' hs' evs ↔
       EvalCmdE CortexExpression f σ c σ' evs ∧ hs' = hs := by
-  have hk : kind prog (.cmd c) = .ext := by
-    cases c <;> first | exact absurd rfl (hc _ _ _) | rfl
+  have hk : kind prog (.cmd c) = .ext := kind_cmd_other prog hh hc
   constructor
   · intro h
     cases h with
     | base_sem hk' => simp [sem, hk] at hk'
     | call_sem hk' => simp [sem, hk] at hk'
     | call_contract_sem hk' => simp [sem, hk] at hk'
-    | ext_sem _ hE => cases hE with | base _ hstep => exact ⟨hstep, rfl⟩
+    | ext_sem _ hE =>
+      generalize hic : IRCmd.cmd c = ic at hE
+      cases hE
+      case base _ hstep =>
+        injection hic with hic
+        subst hic
+        exact ⟨hstep, rfl⟩
+      case readField =>
+        first
+          | (injection hic with hic; subst hic; simp [heapAccess] at hh)
+          | (unfold IRCmd.readField at hic; injection hic with hic; subst hic
+             simp [heapAccess] at hh)
+      case writeField =>
+        first
+          | (injection hic with hic; subst hic; simp [heapAccess] at hh)
+          | (unfold IRCmd.writeField at hic; injection hic with hic; subst hic
+             simp [heapAccess] at hh)
+      all_goals cases hic
     | ext_call_sem _ hE => cases hE
     | ext_call_contract_sem _ hE => cases hE
   · rintro ⟨h, rfl⟩
@@ -445,9 +553,15 @@ private theorem kind_of_view {prog : UnorderedProgram} (c : IRCmd) :
     (∀ run, view (m := HostM) prog c = .ext run → kind prog c = .ext) := by
   cases c
   case cmd c =>
-    cases c
-    case assert l e md => cases hs : stopSummary? e md <;> simp [view, kind, hs]
-    all_goals simp [view, kind]
+    rcases cmd_cases c with hh | ⟨l, e, md, rfl⟩ | ⟨hh, hna⟩
+    · obtain ⟨run, hv⟩ := view_cmd_heap prog hh
+      exact ⟨fun b h => by simp [hv] at h, fun _ _ _ _ h => by simp [hv] at h,
+        fun _ _ => kind_cmd_heap prog hh⟩
+    · rw [view_cmd_assert, kind_cmd_assert]
+      cases hs : stopSummary? e md <;> simp
+    · have hv := view_cmd_other prog hh hna
+      exact ⟨fun b h => by simp [hv] at h, fun _ _ _ _ h => by simp [hv] at h,
+        fun _ _ => kind_cmd_other prog hh hna⟩
   case call lhs n args md =>
     simp only [view, kind]
     cases hp : prog.findProcedure? n with
@@ -462,7 +576,9 @@ private theorem kind_of_view {prog : UnorderedProgram} (c : IRCmd) :
 private theorem typed_of_denotes {F : CortexExpression.Factory} {r : CortexExpression.Expr}
     {v : CortexExpression.Val} (h : InterpLang.Denotes F r v) :
     ∃ ty, HasVal.valueOfTy F v ty :=
-  ⟨.forAll [] v.sort.toMonoTy, Lambda.LExpr.denoteEval_tc (Core.denotes_iff.1 h).2.2, rfl⟩
+  have ⟨_, _, hc⟩ := denotes_core_of_cortex h
+  ⟨.forAll [] v.sort.toMonoTy, Lambda.LExpr.denoteEval_tc (Core.denotes_iff.1 hc).2.2,
+    Lambda.LTy.toMonoType?_forAll_nil _⟩
 
 /-- An integer literal denotes a value. -/
 private theorem intLit_denotes (F : CortexExpression.Factory) (i : Int) :
@@ -669,8 +785,7 @@ private theorem ExtCtx.update {F : CortexExpression.Factory} {env : Env} (hc : E
   · rw [habs]
     obtain ⟨tyw, htyw⟩ := typed_of_denotes hdw
     exact ⟨wfStore_update hc.env.1 x (Calls.CallLangWF.isValue_sound F r w
-        (show (InterpLang.ops (P := CortexExpression)).isValue (InterpLang.rfactory F) r = true
-          from (Core.denotes_iff.1 hdw).1) hdw),
+        (isValue_of_denotes hdw) hdw),
       hc.env.2.update x htyw⟩
   · rw [IStore.get_update]
     exact hc.den.update x hdw
@@ -733,10 +848,10 @@ private theorem extCmd_new_ok (hc : ExtCtx F env) (hG : HeapFactoryOk prog F)
     heap of `st'` holds only values that denote, and the step is the `ExtE` step of the command
     (`ExtStepOk`). -/
 private theorem extCmd_readField_ok (hc : ExtCtx F env) (hH : HState.Denoting F st.hs)
-    {x : Core.Expression.Ident} {obj : Expr} {r : FieldRef} {md : MD}
-    (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.readField x obj r md)) o
-      st = (.ok σ', st')) :
-    ExtCmdOk prog F env st st' (.readField x obj r md) σ' := by
+    {x : Core.Expression.Ident} {obj : Expr} {r : FieldRef} {mm ty} {md : MD}
+    (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store
+      (.cmd (.set (.var x) (.det (.read mm (.field obj r) ty)) md))) o st = (.ok σ', st')) :
+    ExtCmdOk prog F env st st' (.cmd (.set (.var x) (.det (.read mm (.field obj r) ty)) md)) σ' := by
   simp only [extCmd] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   simp only [hostRun_getHeap, Prod.mk.injEq, Except.ok.injEq] at h1
@@ -750,7 +865,8 @@ private theorem extCmd_readField_ok (hc : ExtCtx F env) (hH : HState.Denoting F 
   · rename_i w hw
     obtain ⟨rfl, hx, rfl⟩ := hostRun_setVar h
     obtain ⟨vw, hdw⟩ := hH.readField hw
-    obtain ⟨habs, hxa, henv', hden', hdefs⟩ := hc.update hx hdw (.readField x obj r md)
+    obtain ⟨habs, hxa, henv', hden', hdefs⟩ :=
+      hc.update hx hdw (.cmd (.set (.var x) (.det (.read mm (.field obj r) ty)) md))
     refine ⟨rfl, hH, ?_, henv', hden', hdefs⟩
     rw [habs]
     exact .readField hvo hdo ha hl hw hxa hdw
@@ -1046,7 +1162,7 @@ private theorem extRun_ok {c : IRCmd} {r : ExtStep CortexExpression IRCmd Hdr}
     extension command, is a run of the base step that `stopAtUnspecified` wraps: `EvalCmdE` relates
     it, and it keeps the heap, so `ExtE.base` does. -/
 private theorem base_ok (hc : ExtCtx F env) (hfac : FactoryWF (P := CortexExpression) F)
-    {c : Cmd Core.Expression} (hna : ∀ l e md, c ≠ .assert l e md)
+    {c : Cmd CortexExpression} (hna : ∀ l e md, c ≠ .assert l e md)
     {r : ExtStep CortexExpression IRCmd Hdr} {γ : HState} (hγ : (globHost prog).Denotes F st γ)
     (h : hostRun (do pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
       (stepBaseCmdStore (P := CortexExpression) (m := HostM) fuel env.factory env.store c)))) o st =
@@ -1079,14 +1195,15 @@ theorem viewSound (prog : UnorderedProgram) :
     refine ⟨(kind_of_view c).1 b h, ?_⟩
     cases c
     case cmd b' =>
-      simp only [view] at h
-      cases b'
-      case assert l e md' =>
+      rcases cmd_cases b' with hh | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
+      · obtain ⟨run, hv⟩ := view_cmd_heap prog hh
+        rw [hv] at h; cases h
+      · rw [view_cmd_assert] at h
         cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.base.injEq,
           reduceCtorEq] at h
-        rw [← h]
+        subst h
         rfl
-      all_goals simp at h
+      · rw [view_cmd_other prog hh hna] at h; cases h
     all_goals (simp only [view] at h <;> (repeat' split at h) <;> simp at h)
   call c n args md inst h := (kind_of_view c).2.1 n args md inst h
   ext_kind c run h := (kind_of_view c).2.2 run h
@@ -1100,17 +1217,25 @@ theorem viewSound (prog : UnorderedProgram) :
     have hc : ExtCtx F env := ⟨hEval, hden, hrf, henv⟩
     cases c
     case cmd c =>
-      simp only [view] at hvc
-      cases c
-      case assert l e md' =>
+      rcases cmd_cases c with hh | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
+      · rcases heapAccess_cases hh with ⟨x, mm, o', r', ty, md', rfl⟩ | ⟨o', r', v, md', rfl⟩
+        · simp only [view, Calls.CmdView.ext.injEq] at hvc
+          subst hvc
+          obtain ⟨σ', rfl, h1⟩ := extRun_ok hr
+          exact ext_of_ok hG (extCmd_readField_ok hc hH h1)
+        · simp only [view, Calls.CmdView.ext.injEq] at hvc
+          subst hvc
+          obtain ⟨σ', rfl, h1⟩ := extRun_ok hr
+          exact ext_of_ok hG (extCmd_writeField_ok hc hH h1)
+      · rw [view_cmd_assert] at hvc
         cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.ext.injEq,
           reduceCtorEq] at hvc
         subst hvc
         exact absurd hr hostRun_throwCortex_ne
-      all_goals
+      · rw [view_cmd_other prog hh hna] at hvc
         simp only [Calls.CmdView.ext.injEq] at hvc
         subst hvc
-        exact base_ok hc hfac (fun _ _ _ h => by cases h) ⟨rfl, hH, hG⟩ hr
+        exact base_ok hc hfac hna ⟨rfl, hH, hG⟩ hr
     case call lhs n args md =>
       simp only [view] at hvc
       revert hvc
@@ -1138,8 +1263,6 @@ theorem viewSound (prog : UnorderedProgram) :
       cases inits
       · exact ext_of_ok hG (extCmd_new_ok hc hG hH h1)
       · exact absurd h1 hostRun_throwCortex_ne
-    case readField => exact ext_of_ok hG (extCmd_readField_ok hc hH h1)
-    case writeField => exact ext_of_ok hG (extCmd_writeField_ok hc hH h1)
     case instanceOf => exact ext_of_ok hG (extCmd_instanceOf_ok hc hH h1)
     case newArray => exact ext_of_ok hG (extCmd_newArray_ok hc hG hH h1)
     case readElem => exact ext_of_ok hG (extCmd_readElem_ok hc hH h1)
@@ -1347,7 +1470,7 @@ private theorem startStore_ok {F : CortexExpression.Factory} (names : List Core.
   have hempty : Store.empty.get = fun _ => none := by
     funext x
     simp [Store.empty]
-  refine ⟨Calls.denoting_bindPositional names (by rw [hempty]; intro _ _ h; cases h) hrel, ?_⟩
+  refine ⟨Calls.denoting_bindPositional names (σ := Store.empty.get) (by rw [hempty]; intro _ _ h; cases h) hrel, ?_⟩
   rw [Calls.absStore_bindPositional _ _ hrel, hempty]
   have habs : InterpLang.absStore F (fun _ => none : RStore CortexExpression) = fun _ => none := by
     funext x
@@ -1444,6 +1567,13 @@ private theorem entryCfg_allCmds (prog : UnorderedProgram) (body : Body)
       intro x _
       cases x
       case assert _ e md _ => cases hs : stopSummary? e md <;> simp [Calls.CmdOk, sem, kind, hs]
+      case set loc e md _ =>
+        have hk : kind prog (.cmd (.set loc e md)) = .ext := by
+          rcases cmd_cases (.set loc e md) with hh | ⟨l, e', md', h⟩ | ⟨hh, hna⟩
+          · exact kind_cmd_heap prog hh
+          · cases h
+          · exact kind_cmd_other prog hh hna
+        simp [Calls.CmdOk, sem, hk]
       all_goals rfl
     · exact h t b hb
 

@@ -136,7 +136,7 @@ theorem choosePrefix_startsWith (names : List String) (base : String := defaultS
     caller's tag) is a typed free variable whose name starts with `defaultSymPrefix`. -/
 theorem mkSym_startsWith (names : List String) (tag : String) (k : Nat) (ty : LMonoTy)
     (name : String) :
-    ∃ x : CoreIdent, mkSym (choosePrefix names ++ tag) k ty name = .fvar symExecLoc x (some ty) ∧
+    ∃ x : CoreIdent, mkSym (choosePrefix names ++ tag) k ty name = .read symExecLoc x (some ty) ∧
       x.name.startsWith defaultSymPrefix = true := by
   have h := String.startsWith_append_of_startsWith tag (choosePrefix_startsWith names)
   refine ⟨_, rfl, ?_⟩
@@ -163,8 +163,8 @@ private theorem symEval_eq_some {cfg : ExploreCfg} {F : Lambda.Factory CoreLPara
 def EvalSoundHyps (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal CoreLParams tc)
     (vt : TyVarVal) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
     (e : Expression.Expr) : Prop :=
-  ∃ hEnvWF : Env.StepWF F σ, Factory.StepWFOn F hEnvWF.typed.tyMap ∧
-    (∃ tf : @TypeFactory CoreLParams.IDMeta, Factory.WF F tf) ∧
+  ∃ hEnvWF : Env.StepWF F σ, FactoryG.StepWFOn F hEnvWF.typed.tyMap ∧
+    (∃ tf : @TypeFactory CoreLParams.IDMeta, FactoryG.WF F tf) ∧
     Env.InterpConsistentAt tc op fv vt σ ∧ OpsConsistent F e ∧
     fvars_annotated_by hEnvWF.typed.tyMap e
 
@@ -174,7 +174,7 @@ def EvalSoundHyps (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal Core
 private theorem eval_denote_of_hyps {tc : TyConstrInterp} {op : OpInterp tc}
     {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {F : Lambda.Factory CoreLParams}
     {σ : RStore Expression} {e : Expression.Expr} {τ : LMonoTy} (n : Nat)
-    (h₁ : LExpr.HasTypeA [] e τ) (hF : Factory.InterpConsistent tc op F)
+    (h₁ : LExpr.HasTypeA [] e τ) (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F) (hW : EvalSoundHyps tc op fv vt F σ e) :
     ∃ h₂ : LExpr.HasTypeA [] (LExpr.eval n F σ e).fst τ,
       LExpr.denote tc op fv vt .nil e τ h₁ =
@@ -190,7 +190,7 @@ theorem symEval_denote (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal
     {e t : Expression.Expr} {τ : LMonoTy}
     (h : symEval cfg F σ e = some t)
     (h₁ : LExpr.HasTypeA [] e τ)
-    (hF : Factory.InterpConsistent tc op F)
+    (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F)
     (hW : EvalSoundHyps tc op fv vt F σ e) :
     ∃ h₂ : LExpr.HasTypeA [] t τ,
@@ -208,7 +208,7 @@ theorem symEval_agrees_concrete (tc : TyConstrInterp) (op : OpInterp tc)
     (h : symEval cfg F σs e = some t)
     (hc : (LExpr.eval n F σc e).fst = v)
     (h₁ : LExpr.HasTypeA [] e τ)
-    (hF : Factory.InterpConsistent tc op F)
+    (hF : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F)
     (hs : EvalSoundHyps tc op fv vt F σs e)
     (hcW : EvalSoundHyps tc op fv vt F σc e) :
@@ -231,7 +231,7 @@ abbrev forkBranch (c : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore
     contains `g'` takes the then-branch alone, one that refutes `g'` takes the else-branch
     alone, and otherwise the path forks into both, the path condition growing by `g'` or by
     `negate g'`. Rewriting with it turns a goal about one `branch` step into these cases. -/
-private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
+theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
     (σ : RStore Expression) (g : Expression.Expr) (cfg : ExploreCfg) (st : PathState) :
     forkBranch c F σ g cfg st =
       let g := st.memo.rewrite g
@@ -242,6 +242,19 @@ private theorem forkBranch_eq (c : ExploreCfg) (F : Lambda.Factory CoreLParams)
           { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
          (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
             negate g, #[]) :: st.pc })] := rfl
+
+/-- `choose` at a type `ty`, spelled out: a type with a monotype `mty` gives the symbol of `mty`
+    at the path's counter, named `name`, records it as a choice and moves the counter past it;
+    any other type stops the path (`illTypedValue`). Rewriting with it turns a goal about one
+    `choose` step into these cases. -/
+theorem choose_eq (c : ExploreCfg) (name : String) (F : Lambda.Factory CoreLParams)
+    (σ : RStore Expression) (ty : Expression.Ty) (cfg : ExploreCfg) (st : PathState) :
+    @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg st =
+      match ty.toMonoType? with
+      | some mty => [(.ok (mkSym cfg.pre st.next mty name),
+          { st with next := st.next + 1,
+                    choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
+      | none => [(.stop .illTypedValue, st)] := rfl
 
 /-- The shape of one `branch` outcome: the path condition grows by `g` (then-branch) or by
     `negate g` (else-branch), or stays when it already decides `g`; nothing else changes. -/
@@ -626,19 +639,10 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
     (F : Lambda.Factory CoreLParams) (σ : RStore Expression) (g : Expression.Expr) :
     ExtendsPcOneConsistent holds
       (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g) := by
-  have he : ∀ cfg st, @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g
-      cfg st =
-      let g := st.memo.rewrite g
-      if pcContains (pcExprs st.pc) g then [(.ok true, st)]
-      else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
-      else
-        [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
-         (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g, #[]) :: st.pc })] := fun _ _ => rfl
+  show ExtendsPcOneConsistent holds (forkBranch c F σ g)
   constructor
   · intro cfg st o ho hp
-    rw [he] at ho
+    rw [forkBranch_eq] at ho
     simp only at ho
     split at ho
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho; subst ho; exact hp
@@ -647,7 +651,7 @@ private theorem extendsPcOneConsistent_branch (c : ExploreCfg)
       · simp only [List.mem_cons, List.mem_nil_iff, or_false] at ho
         rcases ho with rfl | rfl <;> exact fun q hq => hp q (List.mem_cons_of_mem _ hq)
   · intro cfg st
-    rw [he]
+    rw [forkBranch_eq]
     simp only
     split
     · simp
@@ -665,22 +669,12 @@ private theorem extendsPcOneConsistent_choose (c : ExploreCfg) (name : String)
       (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) := by
   constructor
   · intro cfg st o ho hp
-    have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg
-        st =
-        match ty.toMonoType? with
-        | some mty => [(.ok (mkSym cfg.pre st.next mty name),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)] := rfl
+    have he := choose_eq c name F σ ty cfg st
     rw [he] at ho
     split at ho <;>
       (simp only [List.mem_cons, List.not_mem_nil, or_false] at ho; subst ho; exact hp)
   · intro cfg st
-    show List.Pairwise _ (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)])
+    rw [choose_eq]
     split <;> simp
 
 /-- A computation with one outcome that only extends the path condition is
@@ -1114,7 +1108,7 @@ theorem Memo.rewriteGo_replaced {m : Memo} {defs : List Def} (hm : MemoSound m d
   | .eq md x y => by
     unfold Memo.rewriteGo
     exact Memo.rewriteAt_replaced hm (.eq (m.rewriteGo_replaced hm x) (m.rewriteGo_replaced hm y))
-  | .const .. | .op .. | .bvar .. | .fvar .. | .abs .. | .quant .. => by
+  | .const .. | .op .. | .bvar .. | .read .. | .abs .. | .quant .. => by
     unfold Memo.rewriteGo; exact .refl _
 
 /-- Under the memo invariant, rewriting over the path's named values only replaces subterms by

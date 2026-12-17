@@ -29,6 +29,10 @@ import Strata.Languages.Core.FactoryInterp
 import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.InterpreterDomainProps
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # The completeness and soundness theorems of the CFG and Kleene drivers apply
 
 Two nondeterministic programs with a call, over Core's factory modeled by `Core.factoryInterp`
@@ -114,7 +118,7 @@ private theorem ttE_eval (n : Nat) (F : Lambda.Factory CoreLParams) (σr : RStor
 private theorem ttE_engEval (σ : SemanticStore Expression) :
     EngEval Expression M0 σ ttE (fun _ r => InterpLang.boolLit? r = some true) :=
   ⟨fun _ _ _ hv => ⟨0, ttE, evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const _ _ _ rfl,
-      ttE_eval .., typeCheckWith_const _ _ _ rfl rfl, rfl⟩, denotes_literal ((ttE_denote M0 _).trans
+      ttE_eval .., typeCheckWith_const _ _ _ rfl rfl, evalOpsChecked_const rfl⟩, denotes_literal ((ttE_denote M0 _).trans
         ((ttE_denote M0 _).symm.trans hv)) rfl⟩,
     fun _ _ _ _ h => (Prod.mk.inj ((ttE_eval ..).symm.trans
       (evalBounded_eq_some_iff.1 h).2.1)).1 ▸ boolLit?_boolConst default true⟩
@@ -322,7 +326,7 @@ theorem kleene_not_chooseResolves {m : Type → Type} [Monad m] [InterpEffects E
   not_chooseResolves_of_tt_ff obs cfgr (storeDenotes_absStore env0_denoting.1) htt hff st
 
 /-- The free variable `b`, a runtime expression that is not a value. -/
-private def bE : Expression.Expr := .fvar default bId none
+private def bE : Expression.Expr := .read default bId none
 
 /-- **`ReplayM` resolves no nonempty choice record.**  Whatever the reader config, a replay state
     whose oracle tail starts with the non-value `b` makes `choose` throw, so `ChooseResolves`

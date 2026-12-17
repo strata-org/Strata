@@ -45,7 +45,7 @@ open Imperative Lambda
 public section
 
 /-- A term that fails does not hold. -/
-theorem not_holds_of_fails {f : Fac} {bs : List (String × SemValue)} {e : Expr}
+theorem not_holds_of_fails {f : Fac} {bs : List (String × SemValue)} {e : CExpr}
     (hf : apiFails f bs e) : ¬ apiHolds f bs e := fun ht =>
   HasBool.ttVal_ne_ffVal (P := Core.Expression) f (Option.some.inj (ht.symm.trans hf))
 
@@ -188,18 +188,32 @@ theorem arrayTagName_ne_tagName (t : LMonoTy) (c : TypeName) : arrayTagName t �
 
 The laws `HeapApiModel.boolNot`, `boolOr` and `boolImplies` hold in the model of every factory
 that has Core's function of the name: the model is consistent with the function's evaluator
-(`Factory.InterpConsistent`), which computes these operators on literals. -/
+(`FactoryG.InterpConsistent`), which computes these operators on literals. -/
 
 /-- A function that a factory finds by name is a member of it, and is its `getElem`. -/
 private theorem factory_get_of_get? {F : Factory Core.CoreLParams} {s : String}
     {fn : LFunc Core.CoreLParams} (h : F[s]? = some fn) : ∃ hm : s ∈ F, F[s] = fn := by
-  change Factory.get? F s = some fn at h
-  unfold Factory.get? at h
+  change FactoryG.get? F s = some fn at h
+  unfold FactoryG.get? at h
   split at h
   · contradiction
   · rename_i idx hidx
     obtain ⟨hk, rfl⟩ := Std.HashMap.getElem?_eq_some_iff.mp hidx
     exact ⟨hk, Option.some.inj h⟩
+
+/-- `denoteArgs` on a nonempty list of arguments. -/
+private theorem denoteArgs_cons' {T : LExprParams} {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {e : LExprM T} {es : List (LExprM T)} {ty : LMonoTy}
+    {tys : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) (e :: es) (ty :: tys)) :
+    denoteArgs tc op fv vt .nil (e :: es) (ty :: tys) h =
+      .cons (LExpr.denote tc op fv vt .nil e ty h.head) (denoteArgs tc op fv vt .nil es tys h.tail) :=
+  rfl
+
+/-- `denoteArgs` on no arguments. -/
+private theorem denoteArgs_nil' {T : LExprParams} {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal T tc} {vt : TyVarVal} (h : List.Rel₂ (LExpr.HasTypeA (T := T) []) [] []) :
+    denoteArgs tc op fv vt .nil [] [] h = .nil :=
+  rfl
 
 set_option hygiene false in
 /-- The interpretation of the function `hg` finds, on the literal arguments `args`, is the value
@@ -211,10 +225,11 @@ local macro "eval_law" hg:term:max args:term:max res:term:max : tactic => `(tact
     (fun _ => .bool) (ValStore.fvarVal _ (fun _ => none)) Core.coreLoc [] $args $res
     (by first | rfl | (cases a <;> rfl))
     (by intro a ha; simp at ha; rcases ha with rfl | rfl <;>
-          simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+          simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+    (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
     (by repeat' constructor) (by repeat' constructor)
-  simp only [LExpr.denote] at h2
+  repeat (first | erw [denoteArgs_cons'] at h2 | erw [denoteArgs_nil'] at h2)
+  simp only [LExpr.boolConst, LExpr.denote] at h2
   exact h2.symm))
 
 variable {f : Fac}

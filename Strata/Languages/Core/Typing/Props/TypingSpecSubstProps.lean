@@ -245,10 +245,10 @@ theorem FuncWellTyped.applyTypeSubst {C : LContext CoreLParams} {ts : TypeScopes
     obtain ⟨m0, hm0, rfl⟩ := hm
     have hmt := h.measureTyped m0 hm0
     cases m0 with
-    | fvar md x ty =>
+    | read md x ty =>
       obtain ⟨ty0, hfind, hor⟩ := hmt
-      have hint' := hint (.fvar md x ty)
-      have hsub' := hsub (.fvar md x ty)
+      have hint' := hint (.read md x ty)
+      have hsub' := hsub (.read md x ty)
       rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType] at hint' hsub' ⊢
       simp only [LExpr.replaceUserProvidedType] at hint' hsub' ⊢
       refine ⟨LMonoTy.subst S ty0, ?_, ?_⟩

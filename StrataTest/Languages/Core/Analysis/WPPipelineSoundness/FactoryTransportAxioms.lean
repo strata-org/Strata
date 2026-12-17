@@ -34,15 +34,15 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.FactoryTransport
 #guard_msgs (whitespace := lax) in
 #print axioms Imperative.BigStep.breach_sameEval
 
-/-- info: 'Lambda.Factory.agreeing_restricts' depends on axioms:
+/-- info: 'Lambda.FactoryG.agreeing_restricts' depends on axioms:
 [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Lambda.Factory.agreeing_restricts
+#print axioms Lambda.FactoryG.agreeing_restricts
 
-/-- info: 'Lambda.Factory.callOfLFunc_congr' depends on axioms:
+/-- info: 'Lambda.FactoryG.callOfLFunc_congr' depends on axioms:
 [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Lambda.Factory.callOfLFunc_congr
+#print axioms Lambda.FactoryG.callOfLFunc_congr
 
 /-- info: 'Core.Specification.Analysis.WPPipeline.runtimeFactoryOf_extends' depends on axioms:
 [propext, Classical.choice, Quot.sound] -/

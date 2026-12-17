@@ -430,6 +430,7 @@ private def procedureToOp (proc : Procedure) : StrataDDM.Operation :=
   let entryArg := optionArg (if proc.isInterpretEntry then some (laurelOp "entryClause" #[]) else none)
   let implicitArg := optionArg (if proc.isImplicit then some (laurelOp "implicitClause" #[]) else none)
   let frameArg := optionArg (if proc.isFrame then some (laurelOp "frameClause" #[]) else none)
+  let unverifiedArg := optionArg (if proc.isUnverified then some (laurelOp "unverifiedClause" #[]) else none)
   -- The exceptional behavior cases live inside `opaqueSpec` alongside
   -- `ensures`/`modifies`, so they are emitted with it. (A `.Transparent` body has
   -- no spec block to carry them; such a procedure cannot be written in the
@@ -476,6 +477,7 @@ private def procedureToOp (proc : Procedure) : StrataDDM.Operation :=
       entryArg,
       implicitArg,
       frameArg,
+      unverifiedArg,
       opaqueSpecArg,
       bodyArg
     ] }

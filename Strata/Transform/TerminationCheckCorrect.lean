@@ -47,7 +47,8 @@ variable {F : Lambda.Factory CoreLParams} (I : Interp F) (vt : TyVarVal)
     lemmas of `p₃` hold in the model `I`, which interprets `Bool.Implies` as Core's implication.
     Then, for the names `tyTaken` the type variables of the lemmas avoid (those of `p₂` with the
     prefix `termTyVarPrefix`, for some `b`), at every call site `s` of the beta-reduced body of a
-    member `f` of int-valued measure `μ` of a recursive block of `p₂`, each obligation `ob` of
+    member `f` of int-valued measure `μ` of a recursive block of `p₂` none of whose members is
+    `unverified` (an unverified function's termination is trusted), each obligation `ob` of
     `s` (`0 ≤ m` and `m < μ` for the callee's measure `m` at the call), under the path
     conditions of `s` and quantified over the binders `s` is under (`TermCallSite.close`), holds
     under every valuation that satisfies `f`'s preconditions.
@@ -69,6 +70,7 @@ theorem termCheckPipelinePhase_obligations
       (fv : FreeVarVal CoreLParams I.tcInterp),
       (LExpr.denote I.tcInterp I.opInterp fv vt .nil l.e .bool h : Bool) = true) :
     ∃ b : Bool, ∀ fs md, Decl.recFuncBlock fs md ∈ p₂.decls →
+      (∀ g ∈ fs, Strata.DL.Util.FuncAttr.hasUnverified g.attr = false) →
       ∀ f ∈ fs, ∀ μ, intMeasureOf? f = some μ → ∀ body, f.body = some body →
       ∀ s, TermCallSite.At (fs.map (·.name.name)) (LExpr.betaReduceRedexesPreservingArgs body)
         [] s →
@@ -81,20 +83,21 @@ theorem termCheckPipelinePhase_obligations
   obtain ⟨b, hlem⟩ := termCheckPhase_of_post hterm (Q := fun b ds => ∀ fs md,
       Decl.recFuncBlock fs md ∈ p₂.decls → (fs.map (·.name.name)).Nodup →
       (∃ g ∈ fs, (intMeasureOf? g).isSome) →
+      (∀ g ∈ fs, Strata.DL.Util.FuncAttr.hasUnverified g.attr = false) →
       IntBlockLemmasIn fs (p₂.takenWithPrefix b termTyVarPrefix) ds ∨
         ∃ l lmd, Decl.lemma l lmd ∈ ds ∧ l.e = LExpr.false coreLoc ∧
           ∃ ns : List (List String), ns.length = fs.length ∧
             Decl.recFuncBlock ((fs.zip ns).map fun x =>
               { x.1 with lemmas := x.1.lemmas ++ x.2 }) md ∈ ds ∧ ∃ n ∈ ns, l.name ∈ n)
     fun b => (termCheck_intLemmas p₂ _).mono fun ⟨_, _⟩ h => h
-  refine ⟨b, fun fs md hm f hf μ hμ body hb s hs ob hob fv hpre => ?_⟩
+  refine ⟨b, fun fs md hm hver f hf μ hμ body hb s hs ob hob fv hpre => ?_⟩
   obtain ⟨q, htc', hdecls⟩ := typeCheckPhase_decls htc
   obtain ⟨fs₀, hm₁, hfs⟩ :=
     eraseAscriptionsPhase_recBlocksErasedFrom herase fs md (hmid.recBlocksFrom hkeep fs md hm)
   rw [hdecls] at hm₁
   obtain ⟨hnd, C, ts, hts, hwt, hC, hsc, hcore⟩ :=
     typeCheck_erased_recFuncBlock_premises htc' hdom hm₁ hfs
-  rcases hlem fs md hm hnd ⟨f, hf, by simp [hμ]⟩ with hL | ⟨l, md', hl, hle, -⟩
+  rcases hlem fs md hm hnd ⟨f, hf, by simp [hμ]⟩ hver with hL | ⟨l, md', hl, hle, -⟩
   · exact intBlockLemma_obligation_of_wellTyped I fv vt himp hts hwt hC hsc hcore hL hvalid hf
       hμ hb hs hob hpre
   · have hF : ∀ h : l.e.HasTypeA [] .bool,

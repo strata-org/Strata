@@ -55,8 +55,8 @@ private theorem genBlockFactory_ok_inv {T : LExprParams} [Inhabited T.Metadata]
     [Inhabited T.IDMeta] [ToFormat T.IDMeta] [BEq T.Identifier]
     (block : MutualDatatype T.IDMeta) (fac : Factory T)
     (hgen : genBlockFactory block = .ok fac) :
-    (block = [] ∧ fac = Factory.default) ∨
-    List.foldlM (fun F fn => Factory.tryPush F fn) Factory.default
+    (block = [] ∧ fac = FactoryG.default) ∨
+    List.foldlM (fun F fn => FactoryG.tryPush F fn) FactoryG.default
       (elimFuncs block default
         ++ block.flatMap (fun d => d.constrs.map (fun c => constrFunc c d))
         ++ block.flatMap (fun d =>
@@ -71,7 +71,7 @@ private theorem genBlockFactory_ok_inv {T : LExprParams} [Inhabited T.Metadata]
   · rename_i hempty
     simp only [pure, Except.pure, Except.ok.injEq] at hgen
     exact .inl ⟨List.isEmpty_iff.mp hempty, hgen.symm⟩
-  · simp only [Factory.tryAddAll] at hgen
+  · simp only [FactoryG.tryAddAll] at hgen
     rw [← Array.foldlM_toList] at hgen
     exact .inr hgen
 
@@ -90,9 +90,9 @@ theorem mem_genBlockFactory {T : LExprParams} [Inhabited T.Metadata]
       (∃ d ∈ block, ∃ c ∈ d.constrs, f ∈ destructorFuncs d c) ∨
       (∃ d ∈ block, ∃ c ∈ d.constrs, f ∈ unsafeDestructorFuncs d c) := by
   rcases genBlockFactory_ok_inv block fac hgen with ⟨-, rfl⟩ | hgen
-  · exact absurd hf (by simp [Lambda.Factory.default])
-  rcases Factory.mem_foldlM_tryPush _ _ fac hgen f hf with hdef | hlist
-  · exact absurd hdef (by simp [Lambda.Factory.default])
+  · exact absurd hf (by simp [Lambda.FactoryG.default])
+  rcases FactoryG.mem_foldlM_tryPush _ _ fac hgen f hf with hdef | hlist
+  · exact absurd hdef (by simp [Lambda.FactoryG.default])
   simp only [List.mem_append, List.mem_flatMap, List.mem_map] at hlist
   rcases hlist with
     (((helim | ⟨d, hd, c, hc, hcf⟩) | ⟨d, hd, c, hc, hcf⟩) |
@@ -112,8 +112,8 @@ theorem genBlockFactory_names {T : LExprParams} [Inhabited T.Metadata]
     fac.toArray.toList.map (·.name.name) = block.generatedFuncNames := by
   rcases genBlockFactory_ok_inv block fac hgen with ⟨rfl, rfl⟩ | hgen
   · rfl
-  rw [Factory.toList_toArray_foldlM_tryPush _ _ fac hgen]
-  simp only [Lambda.Factory.default, List.nil_append, List.map_append,
+  rw [FactoryG.toList_toArray_foldlM_tryPush _ _ fac hgen]
+  simp only [Lambda.FactoryG.default, List.nil_append, List.map_append,
     elimFuncs_names, List.map_flatMap, List.map_map, Function.comp_def,
     destructorFuncs_names, unsafeDestructorFuncs_names,
     MutualDatatype.generatedFuncNames]
@@ -152,7 +152,7 @@ private theorem genBlockFactory_constr_args_nodup {T : LExprParams}
 
 /-- An expression whose callee is not an operator reference matches no name. -/
 private theorem matchOp_eq_none {T : LExprParams} [BEq T.Identifier]
-    (e : LExpr T.mono) (o : T.Identifier)
+    (e : LExprM T) (o : T.Identifier)
     (h : ∀ m o' ty, (getLFuncCall e).1 ≠ .op m o' ty) :
     LExpr.matchOp e o = none := by
   simp only [LExpr.matchOp]
@@ -166,7 +166,7 @@ private theorem matchOp_eq_none {T : LExprParams} [BEq T.Identifier]
 /-- Matching against a name compares it with the callee's operator, returning
     the callee's arguments on success. -/
 private theorem matchOp_eq_of_head {T : LExprParams} [BEq T.Identifier]
-    (e : LExpr T.mono) (o : T.Identifier) (m : T.Metadata) (o₁ : T.Identifier)
+    (e : LExprM T) (o : T.Identifier) (m : T.Metadata) (o₁ : T.Identifier)
     (ty : Option LMonoTy)
     (h : (getLFuncCall e).1 = .op m o₁ ty) :
     LExpr.matchOp e o = if o == o₁ then some (getLFuncCall e).2 else none := by
@@ -180,10 +180,10 @@ private theorem matchOp_eq_of_head {T : LExprParams} [BEq T.Identifier]
 /-- Every free variable of an argument that `getLFuncCall.go` collects is a free
     variable of the scanned expression or of an argument already collected. -/
 private theorem getLFuncCall_go_getVars_mem {T : LExprParams}
-    (e : LExpr T.mono) (acc : List (LExpr T.mono))
-    (op : LExpr T.mono) (args : List (LExpr T.mono))
+    (e : LExprM T) (acc : List (LExprM T))
+    (op : LExprM T) (args : List (LExprM T))
     (h : getLFuncCall.go e acc = (op, args))
-    (a : LExpr T.mono) (ha : a ∈ args)
+    (a : LExprM T) (ha : a ∈ args)
     (y : T.Identifier) (hy : y ∈ LExpr.LExpr.getVars a) :
     y ∈ LExpr.LExpr.getVars e ∨ ∃ b ∈ acc, y ∈ LExpr.LExpr.getVars b := by
   revert op args
@@ -212,7 +212,7 @@ private theorem getLFuncCall_go_getVars_mem {T : LExprParams}
 /-- On a successful match the arguments handed back are the callee's
     arguments. -/
 private theorem matchOp_args {T : LExprParams} [BEq T.Identifier]
-    (e : LExpr T.mono) (o : T.Identifier) (args : List (LExpr T.mono))
+    (e : LExprM T) (o : T.Identifier) (args : List (LExprM T))
     (h : LExpr.matchOp e o = some args) :
     (getLFuncCall e).2 = args := by
   simp only [LExpr.matchOp] at h
@@ -229,9 +229,9 @@ private theorem matchOp_args {T : LExprParams} [BEq T.Identifier]
 /-- An operator match returns arguments with no variables beyond the matched
     expression's. -/
 private theorem matchOp_getVars {T : LExprParams} [BEq T.Identifier]
-    (e : LExpr T.mono) (o : T.Identifier) (args : List (LExpr T.mono))
+    (e : LExprM T) (o : T.Identifier) (args : List (LExprM T))
     (h : LExpr.matchOp e o = some args)
-    (a : LExpr T.mono) (ha : a ∈ args) (y : T.Identifier)
+    (a : LExprM T) (ha : a ∈ args) (y : T.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars a) : y ∈ LExpr.LExpr.getVars e := by
   have hget : getLFuncCall.go e [] = ((getLFuncCall e).1, args) := by
     show getLFuncCall e = _
@@ -244,7 +244,7 @@ private theorem matchOp_getVars {T : LExprParams} [BEq T.Identifier]
 /-- Expressions differing only in metadata match the same operator names, with
     arguments differing only in metadata. -/
 private theorem matchOp_eraseMetadata_congr {T : LExprParams} [BEq T.Identifier]
-    (e₁ e₂ : LExpr T.mono) (o : T.Identifier)
+    (e₁ e₂ : LExprM T) (o : T.Identifier)
     (h : e₁.eraseMetadata = e₂.eraseMetadata) :
     (LExpr.matchOp e₁ o = none ∧ LExpr.matchOp e₂ o = none) ∨
     (∃ a₁ a₂, LExpr.matchOp e₁ o = some a₁ ∧ LExpr.matchOp e₂ o = some a₂ ∧
@@ -263,7 +263,7 @@ private theorem matchOp_eraseMetadata_congr {T : LExprParams} [BEq T.Identifier]
 
 /-- Scanning a constructor list for a match is insensitive to metadata. -/
 private theorem foldr_matchOp_eraseMetadata_congr {T : LExprParams}
-    [BEq T.Identifier] (x₁ x₂ : LExpr T.mono)
+    [BEq T.Identifier] (x₁ x₂ : LExprM T)
     (h : x₁.eraseMetadata = x₂.eraseMetadata)
     (l : List (LConstr T.IDMeta × Nat)) :
     (List.foldr (fun (c, i) acc =>
@@ -298,7 +298,7 @@ private theorem foldr_matchOp_eraseMetadata_congr {T : LExprParams}
     metadata give the same constructor and position, with arguments differing
     only in metadata. -/
 theorem datatypeGetConstr_eraseMetadata_congr {T : LExprParams}
-    [BEq T.Identifier] (d : LDatatype T.IDMeta) (x₁ x₂ : LExpr T.mono)
+    [BEq T.Identifier] (d : LDatatype T.IDMeta) (x₁ x₂ : LExprM T)
     (h : x₁.eraseMetadata = x₂.eraseMetadata) :
     (datatypeGetConstr (T := T) d x₁ = none ∧
       datatypeGetConstr (T := T) d x₂ = none) ∨
@@ -311,7 +311,7 @@ theorem datatypeGetConstr_eraseMetadata_congr {T : LExprParams}
 /-- Scanning a constructor list hands back arguments with no variables beyond
     the scanned expression's. -/
 private theorem foldr_matchOp_getVars {T : LExprParams} [BEq T.Identifier]
-    (x : LExpr T.mono)
+    (x : LExprM T)
     (l : List (LConstr T.IDMeta × Nat)) :
     ∀ c i a, List.foldr (fun (c, i) acc =>
         match LExpr.matchOp x c.name with
@@ -335,10 +335,10 @@ private theorem foldr_matchOp_getVars {T : LExprParams} [BEq T.Identifier]
 /-- The arguments of a recognized constructor application have no variables
     beyond its own. -/
 theorem datatypeGetConstr_getVars {T : LExprParams} [BEq T.Identifier]
-    (d : LDatatype T.IDMeta) (x : LExpr T.mono) (c : LConstr T.IDMeta) (i : Nat)
-    (a : List (LExpr T.mono))
+    (d : LDatatype T.IDMeta) (x : LExprM T) (c : LConstr T.IDMeta) (i : Nat)
+    (a : List (LExprM T))
     (h : datatypeGetConstr (T := T) d x = some (c, i, a))
-    (b : LExpr T.mono) (hb : b ∈ a) (y : T.Identifier)
+    (b : LExprM T) (hb : b ∈ a) (y : T.Identifier)
     (hy : y ∈ LExpr.LExpr.getVars b) : y ∈ LExpr.LExpr.getVars x := by
   simp only [datatypeGetConstr] at h
   exact foldr_matchOp_getVars x _ c i a h b hb y hy
@@ -352,15 +352,15 @@ private theorem getVars_getBVars {T : LExprParams} (m : T.Metadata) (n : Nat) :
   simp only [getBVars, List.mem_map] at hb
   obtain ⟨i, _, hib⟩ := hb
   rw [← hib]
-  rfl
+  simp
 
 /-- Building the eliminator's recursive call is insensitive to metadata: inputs
     differing only in metadata give no call in both cases or calls differing
     only in metadata. -/
 private theorem elimRecCall_eraseMetadata_congr {T : LExprParams}
     [Inhabited T.IDMeta]
-    (block : MutualDatatype T.IDMeta) (r₁ r₂ : LExpr T.mono) (rty : LMonoTy)
-    (xs₁ xs₂ : List (LExpr T.mono)) (S : Option Subst)
+    (block : MutualDatatype T.IDMeta) (r₁ r₂ : LExprM T) (rty : LMonoTy)
+    (xs₁ xs₂ : List (LExprM T)) (S : Option Subst)
     (m : T.Metadata)
     (hr : r₁.eraseMetadata = r₂.eraseMetadata)
     (hxs : xs₁.map LExpr.eraseMetadata = xs₂.map LExpr.eraseMetadata) :
@@ -385,9 +385,9 @@ private theorem elimRecCall_eraseMetadata_congr {T : LExprParams}
 /-- The eliminator's recursive call introduces no variables beyond those of the
     recursive argument and of the case functions. -/
 private theorem getVars_elimRecCall {T : LExprParams} [Inhabited T.IDMeta]
-    (block : MutualDatatype T.IDMeta) (recArg : LExpr T.mono) (rty : LMonoTy)
-    (xs : List (LExpr T.mono)) (S : Option Subst)
-    (m : T.Metadata) (res : LExpr T.mono)
+    (block : MutualDatatype T.IDMeta) (recArg : LExprM T) (rty : LMonoTy)
+    (xs : List (LExprM T)) (S : Option Subst)
+    (m : T.Metadata) (res : LExprM T)
     (h : elimRecCall block recArg rty xs S m = some res) :
     ∀ y ∈ LExpr.LExpr.getVars res,
       y ∈ LExpr.LExpr.getVars recArg ∨ ∃ b ∈ xs, y ∈ LExpr.LExpr.getVars b := by
@@ -402,15 +402,15 @@ private theorem getVars_elimRecCall {T : LExprParams} [Inhabited T.IDMeta]
     | inl u =>
       intro y hy
       rcases getVars_mkApp m _ _ y hy with hop | ⟨b, hb, hby⟩
-      · exact absurd hop (by simp [LExpr.LExpr.getVars])
+      · exact absurd hop (by simp)
       · rcases List.mem_cons.mp hb with rfl | hb'
         · exact Or.inl hby
         · exact Or.inr ⟨b, hb', hby⟩
     | inr funArgs =>
       intro y hy
-      simp only [getVars_absMulti] at hy
+      rw [getVars_absMulti] at hy
       rcases getVars_mkApp m _ _ y hy with hop | ⟨b, hb, hby⟩
-      · exact absurd hop (by simp [LExpr.LExpr.getVars])
+      · exact absurd hop (by simp)
       · rcases List.mem_cons.mp hb with rfl | hb'
         · rcases getVars_mkApp m recArg _ y hby with h1 | ⟨cb, hcb, hcby⟩
           · exact Or.inl h1
@@ -424,7 +424,7 @@ private theorem getVars_elimRecCall {T : LExprParams} [Inhabited T.IDMeta]
 /-- Argument lists differing only in metadata have recursive arguments, selected
     by type, that differ only in metadata. -/
 private theorem forall₂_recs {T : LExprParams} (block : MutualDatatype T.IDMeta)
-    (a₁ a₂ : List (LExpr T.mono)) (tys : List LMonoTy)
+    (a₁ a₂ : List (LExprM T)) (tys : List LMonoTy)
     (h : a₁.map LExpr.eraseMetadata = a₂.map LExpr.eraseMetadata) :
     List.Rel₂
       (fun q r => LExpr.eraseMetadata q.1 = LExpr.eraseMetadata r.1 ∧ q.2 = r.2)
@@ -438,7 +438,7 @@ private theorem forall₂_recs {T : LExprParams} (block : MutualDatatype T.IDMet
     in metadata. -/
 private theorem matchConstr_eraseMetadata_congr {T : LExprParams}
     [BEq T.Identifier]
-    (block : MutualDatatype T.IDMeta) (x₁ x₂ : LExpr T.mono)
+    (block : MutualDatatype T.IDMeta) (x₁ x₂ : LExprM T)
     (h : x₁.eraseMetadata = x₂.eraseMetadata) :
     (matchConstr block x₁ = none ∧ matchConstr block x₂ = none) ∨
     (∃ dtIdx constrIdx c a₁ a₂ r₁ r₂,
@@ -456,16 +456,16 @@ private theorem matchConstr_eraseMetadata_congr {T : LExprParams}
         (t₁.1 = t₂.1 ∧ t₁.2.1 = t₂.2.1 ∧ t₁.2.2.1 = t₂.2.2.1 ∧
           t₁.2.2.2.1.map LExpr.eraseMetadata =
             t₂.2.2.2.1.map LExpr.eraseMetadata ∧
-          List.Rel₂ (fun (s t : LExpr T.mono × LMonoTy) =>
+          List.Rel₂ (fun (s t : LExprM T × LMonoTy) =>
             LExpr.eraseMetadata s.1 = LExpr.eraseMetadata t.1 ∧ s.2 = t.2)
             t₁.2.2.2.2 t₂.2.2.2.2)) := by
     simp only [matchConstr]
     refine List.findSome?_congr
-      (fun (p q : Nat × Nat × LConstr T.IDMeta × List (LExpr T.mono) ×
-          List (LExpr T.mono × LMonoTy)) =>
+      (fun (p q : Nat × Nat × LConstr T.IDMeta × List (LExprM T) ×
+          List (LExprM T × LMonoTy)) =>
         p.1 = q.1 ∧ p.2.1 = q.2.1 ∧ p.2.2.1 = q.2.2.1 ∧
         p.2.2.2.1.map LExpr.eraseMetadata = q.2.2.2.1.map LExpr.eraseMetadata ∧
-        List.Rel₂ (fun (s t : LExpr T.mono × LMonoTy) =>
+        List.Rel₂ (fun (s t : LExprM T × LMonoTy) =>
           LExpr.eraseMetadata s.1 = LExpr.eraseMetadata t.1 ∧ s.2 = t.2)
           p.2.2.2.2 q.2.2.2.2) _ _ _ ?_
     intro p _
@@ -493,9 +493,9 @@ private theorem matchConstr_eraseMetadata_congr {T : LExprParams}
 /-- The arguments and recursive arguments a constructor match returns have no
     variables beyond the matched value's. -/
 private theorem matchConstr_getVars {T : LExprParams} [BEq T.Identifier]
-    (block : MutualDatatype T.IDMeta) (x : LExpr T.mono)
-    (dtIdx constrIdx : Nat) (c : LConstr T.IDMeta) (a : List (LExpr T.mono))
-    (recs : List (LExpr T.mono × LMonoTy))
+    (block : MutualDatatype T.IDMeta) (x : LExprM T)
+    (dtIdx constrIdx : Nat) (c : LConstr T.IDMeta) (a : List (LExprM T))
+    (recs : List (LExprM T × LMonoTy))
     (h : matchConstr block x = some (dtIdx, constrIdx, c, a, recs)) :
     (∀ b ∈ a, ∀ y ∈ LExpr.LExpr.getVars b, y ∈ LExpr.LExpr.getVars x) ∧
     (∀ p ∈ recs, ∀ y ∈ LExpr.LExpr.getVars p.1, y ∈ LExpr.LExpr.getVars x) := by
@@ -527,8 +527,8 @@ private theorem matchConstr_getVars {T : LExprParams} [BEq T.Identifier]
     case function per constructor of the block. -/
 private theorem elimConcreteEval_length {T : LExprParams} [BEq T.Identifier]
     [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m md : T.Metadata)
-    (opTy : Option LMonoTy) (args : List (LExpr T.mono))
-    (res : LExpr T.mono) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
+    (opTy : Option LMonoTy) (args : List (LExprM T))
+    (res : LExprM T) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
     args.length = blockConstrCount block + 1 := by
   simp only [elimConcreteEval] at h
   elim_err h with hlen
@@ -540,7 +540,7 @@ private theorem elimConcreteEval_length {T : LExprParams} [BEq T.Identifier]
 theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
     [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat)
     (m md1 md2 : T.Metadata) (opTy : Option LMonoTy)
-    (args1 args2 : List (LExpr T.mono)) (res1 : LExpr T.mono)
+    (args1 args2 : List (LExprM T)) (res1 : LExprM T)
     (hmap : args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata)
     (h : elimConcreteEval block dtIdx m md1 opTy args1 = some res1) :
     ∃ res2, elimConcreteEval block dtIdx m md2 opTy args2 = some res2 ∧
@@ -600,8 +600,8 @@ theorem elimConcreteEval_eraseMetadata {T : LExprParams} [BEq T.Identifier]
     argument. -/
 theorem elimConcreteEval_getVars {T : LExprParams} [BEq T.Identifier]
     [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m md : T.Metadata)
-    (opTy : Option LMonoTy) (args : List (LExpr T.mono))
-    (res : LExpr T.mono) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
+    (opTy : Option LMonoTy) (args : List (LExprM T))
+    (res : LExprM T) (h : elimConcreteEval block dtIdx m md opTy args = some res) :
     ∀ z ∈ LExpr.LExpr.getVars res, ∃ a ∈ args, z ∈ LExpr.LExpr.getVars a := by
   simp only [elimConcreteEval] at h
   elim_err h
@@ -676,7 +676,7 @@ private theorem constrFunc_wf {T : LExprParams} (d : LDatatype T.IDMeta)
 private theorem getVars_testerFuncBody {T : LExprParams} [Inhabited T.IDMeta]
     (block : MutualDatatype T.IDMeta) (d : LDatatype T.IDMeta)
     (c : LConstr T.IDMeta)
-    (input : LExpr T.mono) (m : T.Metadata) :
+    (input : LExprM T) (m : T.Metadata) :
     ∀ y ∈ LExpr.LExpr.getVars (testerFuncBody block d c input m),
       y ∈ LExpr.LExpr.getVars input := by
   intro y hy
@@ -687,7 +687,7 @@ private theorem getVars_testerFuncBody {T : LExprParams} [Inhabited T.IDMeta]
     · exact hya
     · obtain ⟨p, -, rfl⟩ := List.mem_map.mp hargs
       rw [getVars_absMulti] at hya
-      simp only [LExpr.LExpr.getVars, List.not_mem_nil] at hya
+      simp [LExpr.boolConst] at hya
 
 /-- The tester generated for a datatype constructor is well formed when the
     datatype's type parameters are distinct and none of them starts with
@@ -727,11 +727,12 @@ private theorem testerFunc_wf {T : LExprParams} [Inhabited T.IDMeta]
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hy
     have hqvars : q.1 ∈ LExpr.LExpr.getVars
         (testerFuncBody block d c
-          (.fvar m genArgName (some (dataDefault d))) m) := by
+          (.read m genArgName (some (dataDefault d))) m) := by
       rw [getVars_eq_freeVars_idents]
       exact List.mem_map_of_mem hq
     have hqarg := getVars_testerFuncBody block d c _ m q.1 hqvars
-    simp only [LExpr.LExpr.getVars, List.mem_singleton] at hqarg
+    simp only [LExpr.LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil,
+      List.flatMap_nil, List.append_nil, List.mem_singleton] at hqarg
     simp [testerFunc, hqarg]
   precond_freevars := by intro _ hp; exact absurd hp (by simp [testerFunc])
 

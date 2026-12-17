@@ -19,10 +19,10 @@ open Std (ToFormat Format format)
 private abbrev TP : LExprParams := ⟨Unit, Unit⟩
 
 private def mkId (s : String) : Identifier Unit := ⟨s, ()⟩
-private def mkFv (s : String) : LExpr TP.mono := .fvar () (mkId s) (some mty[int])
-private def mkInt (n : Int) : LExpr TP.mono := .intConst () n
-private def addOp : LExpr TP.mono := .op () (mkId "Int.Add") (some (LMonoTy.arrow mty[int] (LMonoTy.arrow mty[int] mty[int])))
-private def mkAdd (a b : LExpr TP.mono) : LExpr TP.mono := .app () (.app () addOp a) b
+private def mkFv (s : String) : LExprM TP := .read () (mkId s) (some mty[int])
+private def mkInt (n : Int) : LExprM TP := .intConst () n
+private def addOp : LExprM TP := .op () (mkId "Int.Add") (some (LMonoTy.arrow mty[int] (LMonoTy.arrow mty[int] mty[int])))
+private def mkAdd (a b : LExprM TP) : LExprM TP := .app () (.app () addOp a) b
 
 -- State: x → y + 1, y → 0
 private def testState : LState TP :=
@@ -32,7 +32,7 @@ private def testState : LState TP :=
   σ
 
 -- Expression: x + y
-private def expr : LExpr TP.mono := mkAdd (mkFv "x") (mkFv "y")
+private def expr : LExprM TP := mkAdd (mkFv "x") (mkFv "y")
 
 private def result := LExpr.substFvarsFromEnv (Scopes.toEnv testState.state) expr
 

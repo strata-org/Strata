@@ -206,7 +206,7 @@ private def extEqMarker : String := "$__extEq"
     an operator applied to all its arguments, or the `then` branch of an `ite`; else as
     `LExpr.typeCheck` gives it. -/
 private def sideTy? : Expression.Expr → Option LMonoTy
-  | .op _ _ (some ty) | .fvar _ _ (some ty) => some ty
+  | .op _ _ (some ty) | .read _ _ (some ty) => some ty
   | .ite _ _ t _ => sideTy? t
   | e@(.app ..) =>
     match ContextualRewrite.spine? e [] with
@@ -330,7 +330,7 @@ private structure NameState where
 /-- Whether the application `f` is headed by an operation of an encoded type. -/
 private def encodedHead (info : ProgramInfo) : Expression.Expr → Bool
   | .app _ f _ => encodedHead info f
-  | .op _ n _ | .fvar _ n _ => enc.isOp (info.base n.name)
+  | .op _ n _ | .read _ n _ => enc.isOp (info.base n.name)
   | _ => false
 
 /-- `e` with each subterm a rule may copy replaced by a name, bottom up, so that a rule copies a
@@ -361,7 +361,7 @@ where
     let h := LExpr.hashExpr e
     if let some (_, x) := (st.names.getD h []).find? (LExpr.beqIgnoringMetadataFast e ·.1) then
       return x
-    let x : Expression.Expr := .fvar loc ⟨s!"{valueNamePrefix}{st.next}", ()⟩ (some ty)
+    let x : Expression.Expr := .read loc ⟨s!"{valueNamePrefix}{st.next}", ()⟩ (some ty)
     set { st with next := st.next + 1,
                   defs := st.defs.push (.varDecl ⟨s!"{valueNamePrefix}{st.next}", ()⟩
                     (.forAll [] ty) (.det e)),
@@ -512,7 +512,7 @@ def encodeObligation (info : ProgramInfo) (declKeys : List LMonoTy)
   if !(ProofObligation.exprs ob).any mentions then none
   let (ob', ks) ← rewriteObligation enc info (nameObligation enc info ob)
   let facts := (obligationReadVars ob).filterMap fun (n, ty) =>
-    let x := .fvar loc n (some (enc.encodeTy ty))
+    let x := .read loc n (some (enc.encodeTy ty))
     -- Without a quantifier: one over a map's values gives the solver maps it builds as
     -- functions, which do not read back as map literals.
     (info.wf false ty x).map fun w =>

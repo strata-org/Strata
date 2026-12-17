@@ -222,7 +222,7 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     List P.Ident → IStore P → m (IStore P)
   | [], st => pure st
   | name :: names, st => do
-    let st ← stepBaseCmdStore fuel fac st (.set name .nondet MetaData.empty)
+    let st ← stepBaseCmdStore fuel fac st (.set (P.ofIdent name) .nondet MetaData.empty)
     havocVarList fuel fac names st
 
 /-- The contract run of a call to a callee run as its contract, from its entry frame `entryStore` at the

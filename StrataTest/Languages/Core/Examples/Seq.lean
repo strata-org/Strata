@@ -728,7 +728,7 @@ usp: [(assert_a_calls_Sequence.take_0, true), (a, true)]
   for (mode, vcgen) in [("symbolic", Core.VCGenMode.symbolic), ("wp", .wp), ("uwp", .uwp),
       ("usp", .usp)] do
     let rs ← (Core.verifyProgram p { Core.VerifyOptions.quiet with vcgen }
-      (Lambda.Factory.ofArray fns.toArray)).toIO fun e => IO.userError (toString e)
+      (Lambda.FactoryG.ofArray fns.toArray)).toIO fun e => IO.userError (toString e)
     IO.println s!"{mode}: {rs.toList.map fun r => (r.obligation.label, r.isSuccess)}"
 
 -- The loop invariant of a CFG block, kept in the block's metadata, is rewritten too.

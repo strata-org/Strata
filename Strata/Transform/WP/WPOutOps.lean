@@ -509,6 +509,11 @@ private theorem opsWalk_cmd {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool) 
   rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact ⟨hC, by simp [Rope.toList_nil]⟩
+  all_goals try
     rw [wpStmt_init_run] at h
     split at h
     rotate_left
@@ -516,6 +521,7 @@ private theorem opsWalk_cmd {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool) 
       exact ⟨hC, by simp [Rope.toList_nil]⟩
     simp only [wpStmt, keepInit, pure_bind] at h
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try first | cases h | (cases f; cases h; exact ⟨hC, by simp [Rope.toList_nil]⟩)
   all_goals wp_inv h
   · split at h <;> wp_inv h <;> obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, ⟨n, s2⟩, h2, rfl, rfl⟩ := h

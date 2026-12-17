@@ -138,23 +138,25 @@ theorem coreGuardFwdLaws (F : Expression.Factory) : GuardFwdLaws (P := Expressio
 theorem coreGuardFwdSynLaws : GuardFwdSynLaws Expression where
   typed_ite c t f p := by
     change p ∈ Expression.typedFvars (LExpr.ite valueLoc c t f) ↔ _
-    simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars, List.filterMap_append]
+    simp [HasFvars.getTypedFvars, Expression.typedFvars, List.filterMap_append]
   ops_ite c t f o := by
     change o ∈ LExpr.getOps (LExpr.ite valueLoc c t f) ↔ _
-    simp [HasOps.getOps, LExpr.getOps]
+    simp [HasOps.getOps]
   ops_iteView o hv := by
     rw [WP.iteView?_getOps hv]
     change _ ↔ o ∈ LExpr.getOps (LExpr.ite valueLoc _ _ _ : Expression.Expr)
-    simp [HasOps.getOps, LExpr.getOps]
+    simp [HasOps.getOps]
   ops_substFn e g hg o ho := LExpr.getOps_substFvarsBy hg e o ho
   ops_atomic r hr := by
     simp only [atomic, Bool.or_eq_true, Option.isSome_iff_exists] at hr
     rcases hr with (⟨x, hx⟩ | ⟨b, hb⟩) | hc
-    · cases r <;> simp_all [HasFvar.getFvar] <;> rfl
+    · cases r <;> simp_all [HasFvar.getFvar] <;> simp [HasOps.getOps]
     · exact WP.boolLit?_getOps hb
-    · cases r <;> simp_all [WP.WPOps.lit?] <;> rfl
-  typed_tt := rfl
-  ops_tt := rfl
+    · cases r <;> simp_all [WP.WPOps.lit?] <;> simp [HasOps.getOps]
+  typed_tt := by
+    simp [HasFvars.getTypedFvars, Expression.typedFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst]
+  ops_tt := by
+    simp [HasOps.getOps, HasBool.tt, Core.true, Lambda.LExpr.boolConst]
 
 /-- **The output of guard forwarding is well formed from every environment the input is**: on a
     list in passive form, the gate `BlockInitEnvWF` of the input gives that of the output. -/
@@ -313,7 +315,7 @@ theorem coreGuardFwd_condsTyped {ss : Statements} (hp : Block.passiveForm ss = t
     (hT : Block.initsTyped Expression.Typed ss) (hc : Block.condsTyped Expression.Typed ss) :
     Block.condsTyped Expression.Typed (guardFwd ss) :=
   Imperative.GuardFwd.guardFwd_condsTyped coreGuardFwdSynLaws
-    (typedOpLaws Lambda.Factory.default) Expression.Typed_tt hp hd hf hT hc
+    (typedOpLaws Lambda.FactoryG.default) Expression.Typed_tt hp hd hf hT hc
 
 end -- public section
 

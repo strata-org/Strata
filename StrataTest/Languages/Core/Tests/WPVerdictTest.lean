@@ -410,7 +410,7 @@ def dblProgram : Core.Program :=
       header := { name := ⟨"Dbl", ()⟩, typeArgs := [], inputs := [], outputs := [] },
       spec := { preconditions := [], postconditions := [] },
       body := .structured [.cmd (.cmd (.init y (.forAll [] .int) (.det dbl21) md)),
-        .cmd (.cmd (.assert "p" (.eq Core.valueLoc (.fvar Core.valueLoc y (some .int)) (.intConst Core.valueLoc 42)) md))] false }
+        .cmd (.cmd (.assert "p" (.eq Core.valueLoc (.read Core.valueLoc y (some .int)) (.intConst Core.valueLoc 42)) md))] false }
       .empty] }
 
 -- No solver is available: under `--vcgen wp` the SSA phase evaluates `dbl(21)` by the concrete
@@ -423,7 +423,7 @@ wp p: proved
 #eval show IO Unit from do
   for (mode, opts) in modes do
     let opts' : Core.VerifyOptions := { opts with solver := "not-a-local-solver" }
-    let rs ← (Core.verifyProgram dblProgram opts' (Lambda.Factory.ofArray #[dblFunc])).toIO
+    let rs ← (Core.verifyProgram dblProgram opts' (Lambda.FactoryG.ofArray #[dblFunc])).toIO
       fun e => IO.userError e
     for r in rs do
       IO.println s!"{mode} {r.obligation.label}: {if r.isSuccess then "proved" else "not proved"}"

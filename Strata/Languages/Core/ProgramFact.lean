@@ -527,7 +527,7 @@ end
   | .quant _ _ _ _ tr e => StrLitsInAlphabet tr && StrLitsInAlphabet e
   | .ite _ c t e => StrLitsInAlphabet c && StrLitsInAlphabet t && StrLitsInAlphabet e
   | .eq _ e1 e2 => StrLitsInAlphabet e1 && StrLitsInAlphabet e2
-  | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => true
+  | .op _ _ _ | .bvar _ _ | .read _ _ _ => true
 
 end Specification.Analysis
 
@@ -619,7 +619,7 @@ end MonomorphizeFunctions
     type variable. -/
 @[expose] def annotsGround : Expression.Expr → Bool
   | .const _ _ | .bvar _ _ => true
-  | .op _ _ ty | .fvar _ _ ty => ty.all (·.freeVars.isEmpty)
+  | .op _ _ ty | .read _ _ ty => ty.all (·.freeVars.isEmpty)
   | .abs _ _ ty e => ty.all (·.freeVars.isEmpty) && annotsGround e
   | .quant _ _ _ ty tr e => ty.all (·.freeVars.isEmpty) && annotsGround tr && annotsGround e
   | .app _ f a => annotsGround f && annotsGround a
@@ -779,7 +779,7 @@ end MonomorphizeFunctions
   | .abs _ _ _ e => triggerOpOutside e
   | .app _ f a | .eq _ f a => triggerOpOutside f || triggerOpOutside a
   | .ite _ c t e => triggerOpOutside c || triggerOpOutside t || triggerOpOutside e
-  | .const .. | .bvar .. | .fvar .. => false
+  | .const .. | .bvar .. | .read .. => false
 
 /-- **The operators that build triggers occur only in triggers**
     (`ProgramFact.triggerOpsInTriggers`). -/

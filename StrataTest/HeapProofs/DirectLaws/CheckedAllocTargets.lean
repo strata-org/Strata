@@ -71,12 +71,12 @@ def allocatedWritten : Function :=
           (some (.arrow .bool (.arrow .bool .bool))))
         (.app heapLoc
           (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-          (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
+          (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
       (.app heapLoc
         (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
           (.app heapLoc (.op heapLoc ⟨"$__heapAlloc..members!", ()⟩ none)
-            (.fvar heapLoc ⟨"a", ()⟩ none)))
-        (.fvar heapLoc ⟨"r", ()⟩ none))) }
+            (.read heapLoc ⟨"a", ()⟩ none)))
+        (.read heapLoc ⟨"r", ()⟩ none))) }
 
 /-- `$__heap.Alloc.allocated` sits at position 6 of the support block. -/
 theorem supportDeclsBeforeHeap_allocated_split (info : HeapInfo) :
@@ -98,7 +98,7 @@ def unallocWritten : Function :=
             (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
             (.app heapLoc
               (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar heapLoc ⟨"a", ()⟩ none))
+                (.read heapLoc ⟨"a", ()⟩ none))
               (.bvar heapLoc 1)))))) }
 
 /-- `$__heap.Alloc.unallocated` sits at position 22 of the support block. -/
@@ -126,9 +126,9 @@ def unallocAtWritten : Function :=
                   (some (.arrow .bool .bool)))
                 (.app heapLoc
                   (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                    (.fvar heapLoc ⟨"a", ()⟩ none))
+                    (.read heapLoc ⟨"a", ()⟩ none))
                   (.bvar heapLoc 1))))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none)))))) }
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none)))))) }
 
 /-- `$__heap.Alloc.unallocatedAt` sits at position 23 (last) of the support block. -/
 theorem supportDeclsBeforeHeap_unallocAt_split (info : HeapInfo) :
@@ -157,7 +157,7 @@ theorem take23_locs_split (info : HeapInfo) :
     context binding the operator to a function with a monomorphic ground scheme
     IS the scheme body. -/
 private theorem op_annot_collapse {C : LContext CoreLParams} {ts₂ : TypeScopes}
-    {b : LExpr CoreLParams.mono} (hsc : ScopesAnnotAgree C ts₂ b)
+    {b : LExprM CoreLParams} (hsc : ScopesAnnotAgree C ts₂ b)
     {nm : String} {g : LFunc CoreLParams}
     (hget : C.functions[nm]? = some g) (sty : LMonoTy)
     (htyg : g.type = .ok (.forAll [] sty)) (hgr : LMonoTy.freeVars sty = []) :
@@ -233,7 +233,7 @@ theorem allocatedFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
     ∃ selExpr, f'.toLFunc = allocAllocatedFn selExpr heapLoc heapLoc
         (default : CoreExprMetadata) heapLoc (default : CoreExprMetadata)
         heapLoc heapLoc heapLoc
-      ∧ LExpr.HasTypeA (T := CoreLParams) [] selExpr .bool := by
+      ∧ LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] selExpr .bool := by
   obtain ⟨hafL, hafR, hafF, hafH, hafA, hafB, hafBits⟩ := aliasFree_heapTycons hfresh
   have hsig : ∀ ty ∈ allocatedWritten.output :: allocatedWritten.inputs.values,
       LMonoTy.freeVars ty = [] ∧ LMonoTy.aliasFree aliases ty := by
@@ -261,18 +261,30 @@ theorem allocatedFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
       b.eraseTypes = .app heapLoc
         (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
           (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
-            (.eq heapLoc (.fvar heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
+            (.eq heapLoc (.read heapLoc ⟨"r", ()⟩ none) (.op heapLoc ⟨"Ref.null", ()⟩ none))))
         (.app heapLoc
           (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
             (.app heapLoc (.op heapLoc ⟨"$__heapAlloc..members!", ()⟩ none)
-              (.fvar heapLoc ⟨"a", ()⟩ none)))
-          (.fvar heapLoc ⟨"r", ()⟩ none)) := by
+              (.read heapLoc ⟨"a", ()⟩ none)))
+          (.read heapLoc ⟨"r", ()⟩ none)) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [allocatedWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, allocatedWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -354,14 +366,26 @@ theorem unallocFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
             (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
             (.app heapLoc
               (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar heapLoc ⟨"a", ()⟩ none))
+                (.read heapLoc ⟨"a", ()⟩ none))
               (.bvar heapLoc 1))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [unallocWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, unallocWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -444,15 +468,27 @@ theorem unallocAtFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
               (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Not", ()⟩ none)
                 (.app heapLoc
                   (.app heapLoc (.op heapLoc ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                    (.fvar heapLoc ⟨"a", ()⟩ none))
+                    (.read heapLoc ⟨"a", ()⟩ none))
                   (.bvar heapLoc 1))))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none))))) := by
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [unallocAtWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, unallocAtWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -503,7 +539,7 @@ theorem allocated_lookup_checked {options : VerifyOptions} {q P' : Program}
       (runtimeFactoryOf Core.Factory P'.decls)["$__heap.Alloc.allocated"]?
         = some (allocAllocatedFn selExpr heapLoc heapLoc (default : CoreExprMetadata)
             heapLoc (default : CoreExprMetadata) heapLoc heapLoc heapLoc)
-      ∧ LExpr.HasTypeA (T := CoreLParams) [] selExpr .bool := by
+      ∧ LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] selExpr .bool := by
   have hq' : q.decls = (supportDeclsBeforeHeap info).take 6
       ++ Decl.func allocatedWritten .empty ::
         ((supportDeclsBeforeHeap info).drop 7 ++ rest) := by
@@ -522,7 +558,7 @@ theorem allocated_lookup_checked {options : VerifyOptions} {q P' : Program}
     (checked_prefix_boolNot hpreWT) (checked_prefix_boolAnd hpreWT)
   have hf' : f' = (allocAllocatedFn sel heapLoc heapLoc (default : CoreExprMetadata) heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   refine ⟨sel, ?_, hselty⟩
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.allocated" ∉ C₁.functions := by
@@ -572,7 +608,7 @@ theorem unalloc_lookup_checked {options : VerifyOptions} {q P' : Program}
       (checked_prefix_boolNot hpreWT)
   have hf' : f' = (allocUnallocFn heapLoc heapLoc heapLoc heapLoc heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.unallocated" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -624,7 +660,7 @@ theorem unallocAt_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (allocUnallocAtFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       (default : CoreExprMetadata) heapLoc (default : CoreExprMetadata)
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.unallocatedAt" ∉ C₁.functions := by
     rw [hf'] at hmem

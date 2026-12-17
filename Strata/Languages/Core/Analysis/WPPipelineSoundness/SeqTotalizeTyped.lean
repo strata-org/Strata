@@ -67,7 +67,7 @@ private theorem CmdTot.typed {c c' : Command} (h : CmdTot c c') :
     refine ⟨fun _ h => typed_tot h, fun h => h, fun G N Γ ⟨h₁, h₂⟩ => ⟨?_, h₂⟩⟩
     exact fun hf => h₁ ((feeds_tot N _).1 hf)
   | setDet _ =>
-    refine ⟨fun _ ⟨T, hT, h⟩ => ⟨T, hT, typed_tot h⟩, fun h => h,
+    refine ⟨fun _ hx x hxm => let ⟨T, hT, h⟩ := hx x hxm; ⟨T, hT, typed_tot h⟩, fun h => h,
       fun G N Γ ⟨h₁, h₂⟩ => ⟨?_, h₂⟩⟩
     exact fun hf => h₁ ((feeds_tot N _).1 hf)
   | assert _ => exact ⟨fun _ h => h, fun h => typed_tot h, fun _ _ _ h => h⟩

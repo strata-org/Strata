@@ -9,6 +9,21 @@ import Strata.Languages.Core
 import Strata.MetaVerifier
 import StrataTest.Languages.Core.Tests.WPTestUtils
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # Parameters named like global functions and constants
 
 A variable of an obligation and a function of the program are both encoded as SMT
@@ -254,7 +269,7 @@ Result: ✅ pass
 private def cGlobal : Core.Expression.Expr := .op Core.coreLoc "c" (some .int)
 
 /-- A variable of type `int`. -/
-private def intVar (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+private def intVar (x : String) : Core.Expression.Expr := .read Core.coreLoc ⟨x, ()⟩ (some .int)
 
 /-- The axiom `c0 : c == 0`. -/
 private def c0Axiom : Core.Decl := .ax

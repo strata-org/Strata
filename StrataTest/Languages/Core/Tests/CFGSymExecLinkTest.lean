@@ -42,8 +42,11 @@ private def opts : VerifyOptions :=
     under. -/
 private def runsOf (prog : Program) : Option (Lambda.Factory CoreLParams × CFGSymExecLink.Runs) :=
   match symExecRuns opts prog with
-  | .ok (F, rs) => some (F, rs.map fun _ r =>
-      Thunk.mk fun _ => (r.get, SymExec.checkIndex (symExecInputMd ·.md) r.get))
+  | .ok (F, rs) =>
+    let ix := symExecInputIndex prog
+    some (F, rs.map fun _ r =>
+      Thunk.mk fun _ => (r.get, SymExec.checkIndex
+        (fun o => (symExecInputId ix ⟨o.label, o.md⟩).md) r.get))
   | .error _ => none
 
 /-- What finding a check's holder reads about `prog`, with the checks of the structured
@@ -243,10 +246,10 @@ info: some (false, some "the solver's model describes no path of the path explor
 /-! ## The cross back-link
 
 The cross back-link at the explorer's phase, wired as the verifier wires it (a check's id at the
-input is `symExecInputMd` of its metadata), lifts a statement outcome whose head's store is the
-model. Each test shows whether the link applies to the check, the procedure it names, and the
-lifted outcome's unconfirmed slices and claim, with the entry label of the CFG the claim starts
-at. -/
+input is `symExecInputId` of its id at the output), lifts a statement outcome whose head's store
+is the model. Each test shows whether the link applies to the check, the procedure it names, and
+the lifted outcome's unconfirmed slices and claim, with the entry label of the CFG the claim
+starts at. -/
 
 /-- The cross back-link's reading of the check `a` (a cover when `isCover`) with the model `bs`:
     whether it applies, the procedure it names, and, lifted at its unit, the number of
@@ -255,8 +258,8 @@ private def crossOf (prog : Option Program) (a : Program → AssertId E)
     (bs : List (String × Int)) (isCover : Bool := false) :
     Option (Bool × Option String × Nat × Option String) :=
   prog.bind fun p => (runsOf p).map fun (F, rs) =>
-    let x := CFGSymExecLink.crossLink "symExec" (fun a => { a with md := symExecInputMd a.md })
-      (Thunk.pure (holdersOf p)) (Thunk.pure rs) isCover
+    let x := CFGSymExecLink.crossLink "symExec" (symExecInputId (symExecInputIndex p))
+      (Thunk.pure (holdersOf p)) (Thunk.pure rs) symExecHeadEnv isCover
     let t : Target := .assert (a p)
     let π := CFGSourceReplay.tableOf (CFGSourceReplay.procsOf p)
     let o : BackLinkOutcome E Command :=

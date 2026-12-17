@@ -141,21 +141,21 @@ private theorem refOp_agrees : ∀ name ∈ Core.Factory, refOp ro name = opInte
 /-- `Core.Factory` has no constructor at any ground signature. -/
 private theorem noGround {n : String} {as : List LSort} {s : LSort}
     (hg : Core.Factory.isGroundConstr n as s = true) : False := by
-  obtain ⟨f, hf, hcon, -⟩ := Factory.exists_of_isGroundConstr hg
-  have hmem := Factory.getElem?_some_getElem hf ▸
-    Factory.getElem_mem_toArray Core.Factory _ (Factory.getElem?_some_implies_mem hf)
+  obtain ⟨f, hf, hcon, -⟩ := FactoryG.exists_of_isGroundConstr hg
+  have hmem := FactoryG.getElem?_some_getElem hf ▸
+    FactoryG.getElem_mem_toArray Core.Factory _ (FactoryG.getElem?_some_implies_mem hf)
   rw [all_not_constr f hmem] at hcon
   cases hcon
 
 /-- No datatype value of an expression whose datatype values name constructors of
     `Core.Factory` names any operator: `Core.Factory` has no constructor. -/
-private theorem noData {e : LExpr CoreLParams.mono} (he : e.CtorsIn Core.Factory) :
+private theorem noData {e : Core.CoreExpr} (he : e.CtorsIn Core.Factory) :
     ∀ c ∈ e.getConsts, ∀ p ∈ c.dataOps, False := fun c hc p hp =>
   let ⟨_, _, hg⟩ := LConst.isGroundConstr_of_mem_dataOps c (he c hc) p hp
   noGround hg
 
 /-- Every concrete evaluator of `Core.Factory` commutes with every renaming of operators that
-    keeps the names `keep` admits (`LFunc.ConcreteEvalRenamesOps`). -/
+    keeps the names `keep` admits (`LFuncG.ConcreteEvalRenamesOps`). -/
 private theorem factory_renamesOps (keep : String → Prop) :
     ∀ f ∈ Core.Factory.toArray, f.ConcreteEvalRenamesOps keep := by
   have hall : ∀ wf ∈ WFFactoryArray.toList, wf.func.ConcreteEvalRenamesOps keep := by
@@ -167,7 +167,7 @@ private theorem factory_renamesOps (keep : String → Prop) :
       exact List.forall_mem_nil _
     all_goals
       first
-      | exact LFunc.ConcreteEvalRenamesOps.of_none rfl
+      | exact LFuncG.ConcreteEvalRenamesOps.of_none rfl
       | exact binaryOp_concreteEvalRenamesOps
       | exact heteroBinaryOp_concreteEvalRenamesOps
       | exact ternaryOp_concreteEvalRenamesOps
@@ -193,7 +193,7 @@ private theorem regex_noEval : ∀ f ∈ Core.Factory.toArray, f.concreteEval.is
 /-- An expression whose datatype values name constructors of `Core.Factory` denotes under
     `regexOp ro` what its renaming to fresh names denotes under `refOp ro`. -/
 private theorem denote_toFresh {fv : FreeVarVal CoreLParams tcInterp} {vt : TyVarVal}
-    {e : LExpr CoreLParams.mono} {τ : LMonoTy} (h : e.HasTypeA [] τ)
+    {e : Core.CoreExpr} {τ : LMonoTy} (h : e.HasTypeA [] τ)
     (h' : (e.renameOps toFresh).HasTypeA [] τ) (he : e.CtorsIn Core.Factory) :
     LExpr.denote tcInterp (regexOp ro) fv vt .nil e τ h =
       LExpr.denote tcInterp (refOp ro) fv vt .nil (e.renameOps toFresh) τ h' :=
@@ -203,7 +203,7 @@ private theorem denote_toFresh {fv : FreeVarVal CoreLParams tcInterp} {vt : TyVa
 /-- Arguments whose datatype values name constructors of `Core.Factory` denote under
     `regexOp ro` what their renamings to fresh names denote under `refOp ro`. -/
 private theorem denoteArgs_toFresh {fv : FreeVarVal CoreLParams tcInterp} {vt : TyVarVal} :
-    ∀ (args : List (LExpr CoreLParams.mono)) (tys : List LMonoTy)
+    ∀ (args : List (Core.CoreExpr)) (tys : List LMonoTy)
       (h : List.Rel₂ (LExpr.HasTypeA []) args tys)
       (h' : List.Rel₂ (LExpr.HasTypeA []) (args.map (·.renameOps toFresh)) tys),
       (∀ a ∈ args, a.CtorsIn Core.Factory) →
@@ -218,7 +218,7 @@ private theorem denoteArgs_toFresh {fv : FreeVarVal CoreLParams tcInterp} {vt : 
 /-- Every concrete evaluator of `Core.Factory` agrees with `regexOp ro`. -/
 private theorem regexOp_eval : ∀ (f : String), (hf : f ∈ Core.Factory) → ∀ ceval,
     (Core.Factory[f]).concreteEval = some ceval →
-    LFunc.InterpConsistentEval tcInterp (regexOp ro) Core.Factory (Core.Factory[f]) ceval := by
+    LFuncG.InterpConsistentEval tcInterp (regexOp ro) Core.Factory (Core.Factory[f]) ceval := by
   intro f hf ceval hce vt fv md tySubst args res
   dsimp only
   intro hres hargs hresC h_args h_res
@@ -276,13 +276,13 @@ private theorem axioms_avoid : ∀ fn ∈ Core.Factory.toArray, ∀ ax ∈ fn.ax
       subst hN
       decide_builtin
   intro fn hmem ax hax o ho hn
-  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (Factory.ofArray_mem hmem)
+  obtain ⟨w, hw, rfl⟩ := Array.mem_map.mp (FactoryG.ofArray_mem hmem)
   have hw' := List.all_eq_true.mp
     (List.all_eq_true.mp (hall w (Array.mem_toList_iff.mpr hw)) ax hax) o ho
   simp_all
 
 /-- **Every axiom of `Core.Factory` holds under `regexOp ro`.** -/
-theorem regexOp_axioms : Factory.AxiomsSatisfied tcInterp (regexOp ro) Core.Factory := by
+theorem regexOp_axioms : FactoryG.AxiomsSatisfied tcInterp (regexOp ro) Core.Factory := by
   intro f hf ax hax vt fv h
   have hm := get_mem f hf
   have hself : ax.renameOps toFresh = ax :=
@@ -302,7 +302,7 @@ theorem regexOp_axioms : Factory.AxiomsSatisfied tcInterp (regexOp ro) Core.Fact
 
 /-- **`regexOp ro` interprets `Core.Factory` consistently**: no built-in has a body, and every
     concrete evaluator agrees with it. -/
-theorem regexOp_consistent : Factory.InterpConsistent tcInterp (regexOp ro) Core.Factory := by
+theorem regexOp_consistent : FactoryG.InterpConsistent tcInterp (regexOp ro) Core.Factory := by
   refine ⟨fun f hf body hb => ?_, regexOp_eval ro⟩
   rw [all_bodies_none (Core.Factory[f]) (get_mem f hf)] at hb
   cases hb

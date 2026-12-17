@@ -147,7 +147,7 @@ private theorem reconstructAssertionFromCexValuationW_valid_callFree_of_cex
     (defaultFuel work : Nat)
     (hcf : StmtsCallFree link.entryStatements = true)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (cex : CexValuation) (hcex : CexValuationValid factory obligation cex)
     (H_modelBinds : ∀ fb, cex.fuel = some fb → ModelBinds link obligation factory cex.valuation)
     (H_scoped : ∀ fb env oracle, cex.fuel = some fb →
@@ -186,7 +186,7 @@ theorem reconstructAssertionFromCexValuationW_valid_bodyOf_of_cex
     (hmem : (obligation, link) ∈ arr.toList) (huniq : p.ProcNamesUnique)
     (π : String → Option Procedure) (defaultFuel work : Nat)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (cex : CexValuation) (hcex : CexValuationValid factory obligation cex)
     (H_modelBinds : ∀ fb, cex.fuel = some fb → ModelBinds link obligation factory cex.valuation)
     (H_scoped : ∀ fb env oracle, cex.fuel = some fb →

@@ -53,23 +53,26 @@ def Cmd.typeCheck {P C T} [ToFormat P.Ident] [ToFormat P.Ty] [ToFormat (Cmd P)]
     | some xty =>
       .error <| md.toDiagnosticF f!"Variable {x} of type {xty} already in context."
 
-  | .set x e md =>
-    match TC.lookup τ x with
-    | none => .error <| md.toDiagnosticF f!"Cannot set undeclared variable {x}."
-    | some xty =>
-      match e with
-      | .det expr =>
-        let (expr, ety, τ) ← TC.inferType ctx τ c expr
-        let τ ← TC.unifyTypes τ [(xty, ety)]
-        let c := Cmd.set x (.det expr) md
-        .ok (c, τ)
-      | .nondet =>
-        if TC.isMonoType xty then
-          .ok (c, τ)
-        else
-          .error <| md.toDiagnosticF
-            f!"Cannot set variable {x} of type {xty}. \
-              Polymorphic variable assignments are not allowed."
+  | .set loc e md =>
+    match P.toIdent? loc with
+    | none => .error <| md.toDiagnosticF f!"Cannot set a location that is not a variable."
+    | some x =>
+        match TC.lookup τ x with
+        | none => .error <| md.toDiagnosticF f!"Cannot set undeclared variable {x}."
+        | some xty =>
+          match e with
+          | .det expr =>
+            let (expr, ety, τ) ← TC.inferType ctx τ c expr
+            let τ ← TC.unifyTypes τ [(xty, ety)]
+            let c := Cmd.set loc (.det expr) md
+            .ok (c, τ)
+          | .nondet =>
+            if TC.isMonoType xty then
+              .ok (c, τ)
+            else
+              .error <| md.toDiagnosticF
+                f!"Cannot set variable {x} of type {xty}. \
+                  Polymorphic variable assignments are not allowed."
 
   | .assert label e md =>
     let (e, ety, τ) ← TC.inferType ctx τ c e

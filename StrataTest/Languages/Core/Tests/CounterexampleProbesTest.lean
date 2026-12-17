@@ -1070,14 +1070,14 @@ info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed)]
     `d40` would give a term of about 2^40 nodes, so `inlineDefs` gives up at its node budget, and
     inlines `d3` in full, visiting 36 nodes. -/
 private def chainDefs : Std.HashMap String Core.Expression.Expr :=
-  let v (i : Nat) : Core.Expression.Expr := .fvar default ⟨s!"d{i}", ()⟩ none
+  let v (i : Nat) : Core.Expression.Expr := .read default ⟨s!"d{i}", ()⟩ none
   let g : Core.Expression.Expr := .op default ⟨"g", ()⟩ none
   (List.range 40).foldl (fun m i => m.insert s!"d{i+1}" (.app default (.app default g (v i)) (v i)))
     {}
 
-#guard ((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d40", ()⟩ none)).run
+#guard ((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d40", ()⟩ none)).run
   Core.maxProbeNodes).isNone
-#guard (((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d3", ()⟩ none)).run
+#guard (((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d3", ()⟩ none)).run
   Core.maxProbeNodes).map (·.2)) == some (Core.maxProbeNodes - 36)
 
 /-! No model names a probe constant; under `advisory` and `off` nothing is probed. -/
@@ -1109,6 +1109,75 @@ info: [x@1]
 -/
 #guard_msgs in
 #eval printedModel
+
+/-! A probed check is taken only when its gated answer carries a model. A stubbed second check
+keeps the real probed check's probe table but answers its gated check `unsat`, or `unknown`
+without a model. `VCResult.withProbedCheck` then leaves the result as it is: it does not become a
+pass. The reported result is the one reported when nothing is probed. The real probed check, whose
+answer has a model, is taken and reported as before. -/
+
+/-- The incremental back end with each result's second check replaced by `stub r`, for `r` the
+    result the back end gave. -/
+private def stubbedSolver (options : Core.VerifyOptions)
+    (stub : Core.VCResult → Core.ProbeRequery) : Core.CoreSMTSolver := fun F p => do
+  let (rs, stats) ← (Core.IncrementalSolve.coreSMTSolver 1 options (sendAlone := true)) F p
+  pure (rs.map fun r => { r with probeRequery := some (stub r) }, stats)
+
+/-- The real second check of `r`, with its gated (validity) answer replaced by `answer`, keeping
+    its probe table; it prints what `r` becomes with that check (`VCResult.withProbedCheck`). -/
+private def forcedStub (answer : Core.SMT.Result) (r : Core.VCResult) : Core.ProbeRequery :=
+  fun pctx dir t => do
+    let some q := r.probeRequery | return none
+    let some c ← q pctx dir t | return none
+    let c := { c with outcome := c.outcome.map fun o => { o with validityProperty := answer } }
+    let r' := r.withProbedCheck c
+    let _ ← (IO.println s!"with the probed check: {r'.formatOutcome} passes: {r'.isSuccess} \
+      table: {!r'.probeTable.isEmpty}").toBaseIO
+    return some c
+
+/-- The results of `ufBranch` under `gating` with each second check replaced by `stub`: each
+    line's label, verdict, whether its probe table is empty, and its model's names. -/
+private def withStub (stub : Core.VCResult → Core.ProbeRequery) : IO Unit := do
+  let options := { Core.VerifyOptions.quiet with
+    vcgen := .symbolic, celMode := .gating, incremental := true, solverTimeout := 60 }
+  let rs ← Core.verify ufBranch (options := options) (solver := some (stubbedSolver options stub))
+  for r in rs do
+    IO.println s!"{r.obligation.label} {r.formatOutcome} noProbes: {r.probeTable.isEmpty} \
+      model: {r.lexprModel.map (·.1.name)}"
+
+/-- Nothing probed: the unprobed result. -/
+private def noProbe (_ : Core.VCResult) : Core.ProbeRequery := fun _ _ _ => pure none
+
+/--
+info: aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub noProbe
+
+-- A forced `unsat`.
+/--
+info: with the probed check: ❓ unknown passes: false table: false
+aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub (forcedStub .unsat)
+
+-- A forced `unknown` without a model.
+/--
+info: with the probed check: ❓ unknown passes: false table: false
+aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub (forcedStub (.unknown none))
+
+-- The real probed check, which answers `sat`: reported, its lift confirming the failure.
+/--
+info: aOne ❌ fail noProbes: false model: [x@1]
+-/
+#guard_msgs in
+#eval withStub fun r => fun pctx dir t => match r.probeRequery with
+  | some q => q pctx dir t
+  | none => pure none
 
 end Strata.CounterexampleProbesTest
 

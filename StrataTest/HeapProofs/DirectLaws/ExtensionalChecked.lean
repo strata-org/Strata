@@ -86,9 +86,9 @@ private theorem coreFactory_no_constr {g : LFunc CoreLParams}
     (hg : g ∈ (Core.Factory : Lambda.Factory CoreLParams).toArray) :
     g.isConstr = Bool.false := by
   have hCF : (Core.Factory : Lambda.Factory CoreLParams)
-      = Lambda.Factory.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
   rw [hCF] at hg
-  have hmem : g ∈ Core.WFFactoryArray.map (·.func) := Lambda.Factory.ofArray_mem hg
+  have hmem : g ∈ Core.WFFactoryArray.map (·.func) := Lambda.FactoryG.ofArray_mem hg
   have hl : g ∈ (Core.WFFactoryArray.map (·.func)).toList := Array.mem_toList_iff.mpr hmem
   have := List.all_eq_true.mp wfarray_no_constr g hl
   simpa using this
@@ -99,14 +99,14 @@ private theorem coreFactory_no_constr {g : LFunc CoreLParams}
     list. -/
 private theorem mem_foldl_pushIfNew {l : List (LFunc CoreLParams)}
     {F : Lambda.Factory CoreLParams} {g : LFunc CoreLParams}
-    (hg : g ∈ (l.foldl Lambda.Factory.pushIfNew F).toArray) :
+    (hg : g ∈ (l.foldl Lambda.FactoryG.pushIfNew F).toArray) :
     g ∈ F.toArray ∨ g ∈ l := by
   induction l generalizing F with
   | nil => exact .inl hg
   | cons fn rest ih =>
     rw [List.foldl_cons] at hg
     rcases ih hg with h | h
-    · rcases Lambda.Factory.mem_pushIfNew h with h' | h'
+    · rcases Lambda.FactoryG.mem_pushIfNew h with h' | h'
       · exact .inl h'
       · exact .inr (by rw [h']; exact List.mem_cons_self ..)
     · exact .inr (List.mem_cons_of_mem _ h)
@@ -221,8 +221,8 @@ private theorem genBlockFactory_mem {block : MutualDatatype Unit}
   · -- empty block: the factory is the default, which has no entries
     simp only [pure, Except.pure, Except.ok.injEq] at h
     rw [← h] at hg
-    simp [Lambda.Factory.default] at hg
-  · unfold Lambda.Factory.tryAddAll at h
+    simp [Lambda.FactoryG.default] at hg
+  · unfold Lambda.FactoryG.tryAddAll at h
     rw [← Array.foldlM_toList] at h
     have hgl : g ∈ (Lambda.elimFuncs (T := CoreLParams) block default
         ++ block.flatMap (fun d => d.constrs.map fun c =>
@@ -233,7 +233,7 @@ private theorem genBlockFactory_mem {block : MutualDatatype Unit}
             Lambda.destructorFuncs (T := CoreLParams) d c)
         ++ block.flatMap (fun d => d.constrs.flatMap fun c =>
             Lambda.unsafeDestructorFuncs (T := CoreLParams) d c)) := by
-      have h3 := Lambda.Factory.toList_toArray_foldlM_tryPush _ _ _ h
+      have h3 := Lambda.FactoryG.toList_toArray_foldlM_tryPush _ _ _ h
       have hgl0 : g ∈ fgen.toArray.toList := by simpa using hg
       rw [h3] at hgl0
       simpa using hgl0
@@ -401,7 +401,7 @@ theorem checked_extensional_entries {options : VerifyOptions} {q P' : Program}
       g = constrFunc (T := CoreLParams) locsCtorP locsDtP) := by
   -- every function declaration of the checked program is constructor-free
   have hrelP : DeclsAnnotRel [] q.decls P'.decls :=
-    typeCheck_annotRel options q P' none Lambda.Factory.default hck
+    typeCheck_annotRel options q P' none Lambda.FactoryG.default hck
   have hwritten : ∀ d ∈ q.decls, ∀ f ∈ d.functions, f.isConstr = Bool.false := by
     rw [hq]
     intro d hd

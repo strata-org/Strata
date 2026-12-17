@@ -40,13 +40,21 @@ public section
   | .cmd (.init x ..) => [x]
   | _ => []
 
+/-- The variables a command reads: those its expressions read, and the heap variable for each read
+of a location that is not a variable, except in an expression of a base command that assigns a
+variable, whose reads name the heap implicitly. -/
+@[expose] def _root_.Cortex.IRCmd.usedVars (c : IRCmd) : List Core.Expression.Ident :=
+  match c with
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
+  | .cmd (.cover ..) => c.exprs.flatMap LocExpr.fvs
+  | _ => c.exprs.flatMap LocExpr.hfvs
+
 /-- The variables a body reads or updates. -/
-@[expose] def _root_.Cortex.Body.used (b : Body) : List Core.Expression.Ident :=
+@[expose] def _root_.Cortex.Body.used (b : Body) : List CortexExpression.Ident :=
   b.cfg.blocks.flatMap fun (_, blk) =>
-    blk.cmds.flatMap (fun c => c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) ++
-      c.updated) ++
+    blk.cmds.flatMap (fun c => c.usedVars ++ c.updated) ++
     match blk.transfer with
-    | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
+    | .condGoto e _ _ _ => LocExpr.hfvs e
     | .finish _ | .nondetGoto .. => []
 
 /-- The variables a body declares. -/
@@ -234,7 +242,7 @@ object and no nullable reference (`TrivSort`). -/
 /-- Every operator of the expression `e` keeps references safe (`safeOp`), and every literal is
 of a sort that holds no reference (`TrivSort`). An operator without an annotation has no
 value. -/
-@[expose] def exprSafeOps (F : Array (LFunc Core.CoreLParams)) : Expr → Bool
+@[expose] def exprSafeOps (F : Array (LFunc Core.CoreLParams)) : Core.Expression.Expr → Bool
   | .op _ o (some ty) => safeOp F o.name ty
   | .op _ _ none => true
   | .const _ c => TrivSort (c.ty.substTyVars refTyVarVal)
@@ -243,7 +251,7 @@ value. -/
   | .app _ fn a => exprSafeOps F fn && exprSafeOps F a
   | .ite _ c t e => exprSafeOps F c && exprSafeOps F t && exprSafeOps F e
   | .eq _ a b => exprSafeOps F a && exprSafeOps F b
-  | .bvar .. | .fvar .. => true
+  | .bvar .. | .read .. => true
 
 /-- Every expression that a command of the body `b` evaluates, and every jump condition, as the
 relation reads it in `Γ` (`eraseExpr`), passes `exprSafeOps`. -/
@@ -294,27 +302,34 @@ structure SafeStart (prog : Program) (st : Frame) (ρ : Imperative.Env Core.Expr
 /-! ## CFGs of base commands -/
 
 /-- A block of base commands as a Cortex block. -/
-@[expose] def liftBlock (b : BasicBlock Label (Cmd Core.Expression) Core.Expression) :
-    BasicBlock Label IRCmd Core.Expression :=
+@[expose] def liftBlock (b : BasicBlock Label (Cmd CortexExpression) CortexExpression) :
+    BasicBlock Label IRCmd CortexExpression :=
   { cmds := b.cmds.map .cmd, transfer := b.transfer }
+
+/-- A transfer with its condition erased, as a Core transfer. -/
+@[expose] def eraseTransfer (Γ : UnorderedProgram) : TransferCmd Label CortexExpression →
+    TransferCmd Label Core.Expression
+  | .condGoto c lt lf md => .condGoto (eraseExpr Γ c) lt lf (MetaData.toCore md)
+  | .nondetGoto lt lf md => .nondetGoto lt lf (MetaData.toCore md)
+  | .finish md => .finish (MetaData.toCore md)
 
 /-- A block of base commands as the Cortex relation runs it, with the constrained
 variables `vars`: each command followed by its constraint check, and the types erased. -/
 @[expose] def eraseBlock (Γ : UnorderedProgram) (vars : List (String × String))
-    (b : BasicBlock Label (Cmd Core.Expression) Core.Expression) :
+    (b : BasicBlock Label (Cmd CortexExpression) CortexExpression) :
     BasicBlock Label (Cmd Core.Expression) Core.Expression :=
   { cmds := (b.cmds.flatMap (checkedBaseCmd Γ vars)).map (eraseCmd Γ)
-    transfer := b.transfer.mapGuard (eraseExpr Γ) }
+    transfer := eraseTransfer Γ b.transfer }
 
 /-- A CFG of base commands as a Cortex CFG. -/
-@[expose] def liftCFG (g : DetCFG Core.Expression (Cmd Core.Expression)) :
-    DetCFG Core.Expression IRCmd :=
+@[expose] def liftCFG (g : DetCFG CortexExpression (Cmd CortexExpression)) :
+    DetCFG CortexExpression IRCmd :=
   { entry := g.entry, blocks := g.blocks.map fun (l, b) => (l, liftBlock b) }
 
 /-- A CFG of base commands as the Cortex relation runs it as an entry body: the checks of
 the constraints of the variables its `init`s give a constrained type inserted, and the
 types erased. -/
-@[expose] def eraseCFG (Γ : UnorderedProgram) (g : DetCFG Core.Expression (Cmd Core.Expression)) :
+@[expose] def eraseCFG (Γ : UnorderedProgram) (g : DetCFG CortexExpression (Cmd CortexExpression)) :
     DetCFG Core.Expression (Cmd Core.Expression) :=
   { entry := g.entry
     blocks := g.blocks.map fun (l, b) =>

@@ -129,16 +129,23 @@ abbrev Store := SemanticStore Core.Expression
 /-- A Core factory with its model. -/
 abbrev Fac := Core.Expression.Factory
 
+/-- A Core expression. -/
+abbrev CExpr := Core.Expression.Expr
+
+/-- A Core expression over the locations `L`. -/
+abbrev GExpr (L : Type) := Lambda.LExpr Core.CoreLParams.mono L
+
 /-! ## Helpers on commands, calls and postconditions -/
 
 /-- The expressions a command evaluates. -/
 @[expose] def _root_.Cortex.IRCmd.exprs : IRCmd → List Expr
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
+  | .cmd (.init _ _ (.det e) _) => [e]
+  | .cmd (.set l (.det e) _) => l.exprs ++ [e]
+  | .cmd (.set l .nondet _) => l.exprs
   | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
   | .cmd _ => []
   | .new _ _ inits _ => inits.map Prod.snd
-  | .readField _ o _ _ | .instanceOf _ o _ _ | .throw o _ => [o]
-  | .writeField o _ v _ => [o, v]
+  | .instanceOf _ o _ _ | .throw o _ => [o]
   | .cast _ _ e _ _ => [e]
   | .newArray _ _ len _ => [len]
   | .readElem _ a i _ _ => [a, i]
@@ -150,7 +157,8 @@ abbrev Fac := Core.Expression.Factory
 
 /-- The variables a command updates, which must be defined before it runs. -/
 @[expose] def _root_.Cortex.IRCmd.updated : IRCmd → List Core.Expression.Ident
-  | .cmd (.set x _ _) | .new x _ _ _ | .readField x _ _ _ | .instanceOf x _ _ _ => [x]
+  | .cmd (.set l _ _) => l.assigned
+  | .new x _ _ _ | .instanceOf x _ _ _ => [x]
   | .cast x _ _ _ _ | .newArray x _ _ _ | .readElem x _ _ _ _ | .arrayLength x _ _ => [x]
   | .instanceOfComponent x _ _ _ | .opaque x .. => [x]
   | .call lhs .. | .virtualCall lhs .. => lhs
@@ -160,7 +168,7 @@ abbrev Fac := Core.Expression.Factory
 @[expose] def IRCmd.md : IRCmd → MD
   | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
   | .cmd (.cover _ _ md) => md
-  | .cast _ _ _ _ md | .new _ _ _ md | .readField _ _ _ md | .writeField _ _ _ md
+  | .cast _ _ _ _ md | .new _ _ _ md
   | .instanceOf _ _ _ md | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
@@ -293,18 +301,6 @@ end
 @[expose] def eraseTy (Γ : UnorderedProgram) : LTy → LTy
   | .forAll vs t => .forAll vs (eraseMono Γ t)
 
-/-- `e` with every type annotation erased by `eraseMono`. -/
-@[expose] def eraseExpr (Γ : UnorderedProgram) (e : Expr) : Expr :=
-  LExpr.replaceUserProvidedType e (eraseMono Γ)
-
-/-- A base command with its types and expressions erased. -/
-@[expose] def eraseCmd (Γ : UnorderedProgram) (c : Cmd Core.Expression) : Cmd Core.Expression :=
-  mapBaseCmd (eraseExpr Γ) (eraseTy Γ) c
-
-/-- Evaluation of a Cortex expression: its erasure, evaluated by `Core.Expression.eval`. -/
-@[expose] def ceval (Γ : UnorderedProgram) (f : Fac) (σ : Store) (e : Expr) : Option SemValue :=
-  Core.Expression.eval f σ (eraseExpr Γ e)
-
 /-! ## Array types -/
 
 mutual
@@ -321,7 +317,7 @@ mutual
 end
 
 /-- The array types that a base command's types mention: those of the type of an `init`. -/
-@[expose] def baseArrayTys : Cmd Core.Expression → List LMonoTy
+@[expose] def baseArrayTys : Cmd CortexExpression → List LMonoTy
   | .init _ (.forAll _ m) _ _ => monoArrayTys m
   | _ => []
 
@@ -406,25 +402,25 @@ The API's operations as annotated Core terms over the free variables `$h`, `$h'`
 @[expose] def locsTy : LMonoTy := .tcons "Locs" []
 
 /-- The operator `n` at the monomorphic type of a function from `args` to `res`. -/
-@[expose] def apiCall (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List Expr) : Expr :=
-  mkApp (.op Core.coreLoc ⟨n, ()⟩ (some (args.foldr LMonoTy.arrow res))) es
+@[expose] def apiCall {L : Type} (n : String) (args : List LMonoTy) (res : LMonoTy) (es : List (GExpr L)) : GExpr L :=
+  LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨n, ()⟩ (some (args.foldr LMonoTy.arrow res))) es
 
 /-- The variable `n` of an API term. -/
-@[expose] def apiVar (n : String) : Expr := mkFvar n
+@[expose] def apiVar (n : String) : CExpr := .read Core.coreLoc ⟨n, ()⟩ none
 
 /-- The store binding the variables of an API term. -/
 @[expose] def bindStore (bs : List (String × SemValue)) : Store := fun x => bs.lookup x.name
 
 /-- The value of the API term `e` under `f`, its variables bound by `bs`. -/
-@[expose] def apiEval (f : Fac) (bs : List (String × SemValue)) (e : Expr) : Option SemValue :=
+@[expose] def apiEval (f : Fac) (bs : List (String × SemValue)) (e : CExpr) : Option SemValue :=
   Core.Expression.eval f (bindStore bs) e
 
 /-- The API term `e` evaluates to `true`. -/
-@[expose] def apiHolds (f : Fac) (bs : List (String × SemValue)) (e : Expr) : Prop :=
+@[expose] def apiHolds (f : Fac) (bs : List (String × SemValue)) (e : CExpr) : Prop :=
   apiEval f bs e = some (HasBool.ttVal (P := Core.Expression) f)
 
 /-- The API term `e` evaluates to `false`. -/
-@[expose] def apiFails (f : Fac) (bs : List (String × SemValue)) (e : Expr) : Prop :=
+@[expose] def apiFails (f : Fac) (bs : List (String × SemValue)) (e : CExpr) : Prop :=
   apiEval f bs e = some (HasBool.ffVal (P := Core.Expression) f)
 
 /-- `v` is a value of the monomorphic type `t`. -/
@@ -441,61 +437,59 @@ The API's operations as annotated Core terms over the free variables `$h`, `$h'`
  "Heap.read", "Heap.write", "Heap.allocated", "$Heap.closed",
    "Heap.grows", "Heap.onlyModifies", "Locs.mem", "Locs.none", "Locs.at", "Locs.object", "Heap.new"]
 
-/-- The name `C.f` of the field constant of the field `r`. -/
-@[expose] def fieldConstName (r : FieldRef) : String := s!"{r.owner}.{r.field}"
-
 /-- The field constant `C.f` of the field `r`, of sort `Field t`. -/
-@[expose] def fieldConst (r : FieldRef) (t : LMonoTy) : Expr :=
+@[expose] def fieldConst {L : Type} (r : FieldRef) (t : LMonoTy) : GExpr L :=
   .op Core.coreLoc ⟨fieldConstName r, ()⟩ (some (fieldTy t))
 
 /-- The tag constant `C$Tag` of the composite `C`. -/
-@[expose] def tagConst (c : TypeName) : Expr := .op Core.coreLoc ⟨s!"{c}$Tag", ()⟩ (some tagTy)
+@[expose] def tagConst {L : Type} (c : TypeName) : GExpr L := .op Core.coreLoc ⟨s!"{c}$Tag", ()⟩ (some tagTy)
 
 /-- The tag `Array$Tag$…` of the arrays of the element type `t` (`arrayTagName`). -/
-@[expose] def arrayTagT (t : LMonoTy) : Expr := .op Core.coreLoc ⟨arrayTagName t, ()⟩ (some tagTy)
+@[expose] def arrayTagT {L : Type} (t : LMonoTy) : GExpr L :=
+  .op Core.coreLoc ⟨arrayTagName t, ()⟩ (some tagTy)
 
 /-- The null reference `Ref.null`. -/
-@[expose] def nullRef : Expr := .op Core.coreLoc ⟨"Ref.null", ()⟩ (some refTy)
+@[expose] def nullRef {L : Type} : GExpr L := .op Core.coreLoc ⟨"Ref.null", ()⟩ (some refTy)
 
 /-- `Heap.read(h, o, f)` at field type `t`. -/
-@[expose] def readT (t : LMonoTy) (h o fld : Expr) : Expr :=
+@[expose] def readT {L : Type} (t : LMonoTy) (h o fld : GExpr L) : GExpr L :=
   apiCall "Heap.read" [heapTy, compositeTy, fieldTy t] t [h, o, fld]
 
 /-- `Heap.write(h, o, f, v)` at field type `t`. -/
-@[expose] def writeT (t : LMonoTy) (h o fld v : Expr) : Expr :=
+@[expose] def writeT {L : Type} (t : LMonoTy) (h o fld v : GExpr L) : GExpr L :=
   apiCall "Heap.write" [heapTy, compositeTy, fieldTy t, t] heapTy [h, o, fld, v]
 
 /-- `Heap.allocated(h, o)`. -/
-@[expose] def allocatedT (h o : Expr) : Expr :=
+@[expose] def allocatedT {L : Type} (h o : GExpr L) : GExpr L :=
   apiCall "Heap.allocated" [heapTy, compositeTy] .bool [h, o]
 
 /-- `Composite.tag(o)`: the tag of the object `o`. -/
-@[expose] def tagOfT (o : Expr) : Expr := apiCall "Composite.tag" [compositeTy] tagTy [o]
+@[expose] def tagOfT {L : Type} (o : GExpr L) : GExpr L := apiCall "Composite.tag" [compositeTy] tagTy [o]
 
 /-- `Field.id(f)` at field type `t`. -/
-@[expose] def fieldIdT (t : LMonoTy) (fld : Expr) : Expr :=
+@[expose] def fieldIdT {L : Type} (t : LMonoTy) (fld : GExpr L) : GExpr L :=
   apiCall "Field.id" [fieldTy t] fieldIdTy [fld]
 
 /-- `Heap.grows(h0, h1)`. -/
-@[expose] def growsT (h0 h1 : Expr) : Expr := apiCall "Heap.grows" [heapTy, heapTy] .bool [h0, h1]
+@[expose] def growsT {L : Type} (h0 h1 : GExpr L) : GExpr L := apiCall "Heap.grows" [heapTy, heapTy] .bool [h0, h1]
 
 /-- `Heap.onlyModifies(h0, h1, L)`. -/
-@[expose] def onlyModifiesT (h0 h1 l : Expr) : Expr :=
+@[expose] def onlyModifiesT {L : Type} (h0 h1 l : GExpr L) : GExpr L :=
   apiCall "Heap.onlyModifies" [heapTy, heapTy, locsTy] .bool [h0, h1, l]
 
 /-- `Locs.mem(L, o, k)`. -/
-@[expose] def locsMemT (l o k : Expr) : Expr :=
+@[expose] def locsMemT {L : Type} (l o k : GExpr L) : GExpr L :=
   apiCall "Locs.mem" [locsTy, compositeTy, fieldIdTy] .bool [l, o, k]
 
 /-- `Locs.at(p, k)`. -/
-@[expose] def locsAtT (p k : Expr) : Expr :=
+@[expose] def locsAtT {L : Type} (p k : GExpr L) : GExpr L :=
   apiCall "Locs.at" [compositeTy, fieldIdTy] locsTy [p, k]
 
 /-- `Locs.object(p)`: every field of `p`. -/
-@[expose] def locsObjectT (p : Expr) : Expr := apiCall "Locs.object" [compositeTy] locsTy [p]
+@[expose] def locsObjectT {L : Type} (p : GExpr L) : GExpr L := apiCall "Locs.object" [compositeTy] locsTy [p]
 
 /-- `Locs.none()`: no location. -/
-@[expose] def locsNoneT : Expr := .op Core.coreLoc ⟨"Locs.none", ()⟩ (some locsTy)
+@[expose] def locsNoneT {L : Type} : GExpr L := .op Core.coreLoc ⟨"Locs.none", ()⟩ (some locsTy)
 
 /-- The sort `Map int t` of the elements of an array at the erased element type `t`. -/
 @[expose] def elemMapTy (t : LMonoTy) : LMonoTy := .tcons "Map" [.int, t]
@@ -506,57 +500,57 @@ element type `t`, by the code of `t` (`tyCode`). -/
 
 /-- The field constant `Array$elems$…` of sort `Field (Map int t)`: an array holds its elements
 at the erased element type `t` in one map from indices to values. -/
-@[expose] def elemsField (t : LMonoTy) : Expr :=
+@[expose] def elemsField {L : Type} (t : LMonoTy) : GExpr L :=
   .op Core.coreLoc ⟨elemsName t, ()⟩ (some (fieldTy (elemMapTy t)))
 
 /-- `m[i]`, Core's `select` on `Map int t`. -/
-@[expose] def selectT (t : LMonoTy) (m i : Expr) : Expr :=
+@[expose] def selectT {L : Type} (t : LMonoTy) (m i : GExpr L) : GExpr L :=
   apiCall "select" [elemMapTy t, .int] t [m, i]
 
 /-- `m[i := v]`, Core's `update` on `Map int t`. -/
-@[expose] def updateT (t : LMonoTy) (m i v : Expr) : Expr :=
+@[expose] def updateT {L : Type} (t : LMonoTy) (m i v : GExpr L) : GExpr L :=
   apiCall "update" [elemMapTy t, .int, t] (elemMapTy t) [m, i, v]
 
 /-- `Heap.read(h, o, Array$elems$…)[i]`: the element at index `i` of the array `o` in `h`, at
 the erased element type `t`. -/
-@[expose] def elemAtT (t : LMonoTy) (h o i : Expr) : Expr :=
+@[expose] def elemAtT {L : Type} (t : LMonoTy) (h o i : GExpr L) : GExpr L :=
   selectT t (readT (elemMapTy t) h o (elemsField t)) i
 
 /-- `Heap.write(h, o, Array$elems$…, Heap.read(h, o, Array$elems$…)[i := v])`: the heap `h`
 with the element at index `i` of the array `o` set to `v`, at the erased element type `t`. -/
-@[expose] def elemPutT (t : LMonoTy) (h o i v : Expr) : Expr :=
+@[expose] def elemPutT {L : Type} (t : LMonoTy) (h o i v : GExpr L) : GExpr L :=
   writeT (elemMapTy t) h o (elemsField t) (updateT t (readT (elemMapTy t) h o (elemsField t)) i v)
 
 /-- `elemAtT` over the variables `$h`, `$o` and `$i`. -/
-@[expose] def elemReadT (t : LMonoTy) : Expr :=
+@[expose] def elemReadT (t : LMonoTy) : CExpr :=
   elemAtT t (apiVar "$h") (apiVar "$o") (apiVar "$i")
 
 /-- `elemPutT` over the variables `$h`, `$o`, `$i` and `$w`. -/
-@[expose] def elemWriteT (t : LMonoTy) : Expr :=
+@[expose] def elemWriteT (t : LMonoTy) : CExpr :=
   elemPutT t (apiVar "$h") (apiVar "$o") (apiVar "$i") (apiVar "$w")
 
 /-- `Field.id(Array$elems$…)`: the identity of the location of every element of an array at the
 erased element type `t`. -/
-@[expose] def elemIdT (t : LMonoTy) : Expr := fieldIdT (elemMapTy t) (elemsField t)
+@[expose] def elemIdT {L : Type} (t : LMonoTy) : GExpr L := fieldIdT (elemMapTy t) (elemsField t)
 
 /-- The name of the length of an array, a function of the reference alone: an array's length is
 fixed at its allocation. -/
 @[expose] def lengthName : String := "Array$length"
 
 /-- `Array$length(o)`. -/
-@[expose] def lengthT (o : Expr) : Expr := apiCall lengthName [compositeTy] .int [o]
+@[expose] def lengthT {L : Type} (o : GExpr L) : GExpr L := apiCall lengthName [compositeTy] .int [o]
 
 /-- `Array$length($o)`. -/
-@[expose] def lengthReadT : Expr := lengthT (apiVar "$o")
+@[expose] def lengthReadT : CExpr := lengthT (apiVar "$o")
 
 /-- The integer literal `i`. -/
-@[expose] def intLitT (i : Int) : Expr := .const Core.coreLoc (.intConst i)
+@[expose] def intLitT {L : Type} (i : Int) : GExpr L := .const Core.coreLoc (.intConst i)
 
 /-- `a <= b` on integers. -/
-@[expose] def intLeT (a b : Expr) : Expr := apiCall "Int.Le" [.int, .int] .bool [a, b]
+@[expose] def intLeT {L : Type} (a b : GExpr L) : GExpr L := apiCall "Int.Le" [.int, .int] .bool [a, b]
 
 /-- `a < b` on integers. -/
-@[expose] def intLtT (a b : Expr) : Expr := apiCall "Int.Lt" [.int, .int] .bool [a, b]
+@[expose] def intLtT {L : Type} (a b : GExpr L) : GExpr L := apiCall "Int.Lt" [.int, .int] .bool [a, b]
 
 /-- The monomorphic type of a field, erased. -/
 @[expose] def fieldMonoTy (Γ : UnorderedProgram) (d : FieldDecl) : LMonoTy :=
@@ -568,24 +562,192 @@ fixed at its allocation. -/
   match d.ty with
   | .forAll _ t => t
 
-/-- `!e`, with Core's negation. -/
-@[expose] def notT (e : Expr) : Expr :=
-  .app Core.coreLoc (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr e
+/-- The Core term for an expression or a command that has no meaning in the relation: an operator
+that no factory interprets. -/
+@[expose] def unsupportedTerm : CExpr := .op Core.coreLoc ⟨"$unsupported", ()⟩ none
 
-/-- `a || b`, with Core's disjunction. -/
-@[expose] def orT (a b : Expr) : Expr :=
-  mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr [a, b]
+/-- The Core term for a read that has no meaning in the relation: the unsupported term applied to
+the heap and to the terms of what the read reads. -/
+@[expose] def unsupportedRead (m : Core.ExpressionMetadata) (args : CExpr) : CExpr :=
+  .app m (.app m unsupportedTerm (.read Core.coreLoc heapIdent none)) args
 
 /-- `a && b`, with Core's conjunction. -/
-@[expose] def andT (a b : Expr) : Expr :=
-  mkApp (Lambda.boolAndFunc (T := Core.CoreLParams)).opExpr [a, b]
+@[expose] def andT {L : Type} (a b : GExpr L) : GExpr L :=
+  LExpr.mkApp Core.coreLoc (Lambda.boolAndFunc (T := Core.CoreLParams)).opExprL [a, b]
 
 /-- `a ==> b`, with Core's implication. -/
-@[expose] def impliesT (a b : Expr) : Expr :=
-  mkApp (Lambda.boolImpliesFunc (T := Core.CoreLParams)).opExpr [a, b]
+@[expose] def impliesT {L : Type} (a b : GExpr L) : GExpr L :=
+  LExpr.mkApp Core.coreLoc (Lambda.boolImpliesFunc (T := Core.CoreLParams)).opExprL [a, b]
+
+/-- Whether a quantifier binder ranges over objects: a type that is not `Composite` and is read
+as `Composite`. -/
+@[expose] def isObjBinder (Γ : UnorderedProgram) : Option LMonoTy → Bool
+  | some t => decide (eraseMono Γ t = compositeTy) && !decide (t = compositeTy)
+  | none => false
+
+/-- The body of a quantifier of kind `k` guarded to the allocated objects: `alloc ==> body` for
+`forall`, `alloc && body` for `exists`. -/
+@[expose] def guardBody {L : Type} (k : Lambda.QuantifierKind) (alloc body : GExpr L) : GExpr L :=
+  match k with
+  | .all => impliesT alloc body
+  | .exist => andT alloc body
+
+mutual
+/-- The Core term of a Cortex expression, its type annotations erased by `eraseMono`. A read of a
+field is the heap API's `Heap.read` of the heap variable the location names, the receiver's term
+and the field constant, at the field's erased type; a read of an element has no term, as the heap
+API has no arrays. -/
+@[expose] def LocExpr.lower (Γ : UnorderedProgram) : LocExpr → CExpr
+  | .const m c => .const m c
+  | .op m o ty => .op m o (ty.map (eraseMono Γ))
+  | .bvar m i => .bvar m i
+  | .read m l ty => Location.lower Γ m ty l
+  | .abs m n ty e => .abs m n (ty.map (eraseMono Γ)) (LocExpr.lower Γ e)
+  | .quant m k n ty tr e =>
+    .quant m k n (ty.map (eraseMono Γ)) (LocExpr.lower Γ tr) (LocExpr.lower Γ e)
+  | .app m f e => .app m (LocExpr.lower Γ f) (LocExpr.lower Γ e)
+  | .ite m c t e => .ite m (LocExpr.lower Γ c) (LocExpr.lower Γ t) (LocExpr.lower Γ e)
+  | .eq m a b => .eq m (LocExpr.lower Γ a) (LocExpr.lower Γ b)
+/-- The Core term of the read of a location with the annotation `ty` and metadata `m`. -/
+@[expose] def Location.lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) : Location → CExpr
+  | .var x => .read m x (ty.map (eraseMono Γ))
+  | .field r f =>
+    match Γ.findField? f with
+    | some d =>
+      readT (fieldMonoTy Γ d) (.read Core.coreLoc heapIdent none)
+        (LocExpr.lower Γ r) (fieldConst f (fieldMonoTy Γ d))
+    | none => unsupportedRead m (LocExpr.lower Γ r)
+  | .elem a i => unsupportedRead m (.app m (LocExpr.lower Γ a) (LocExpr.lower Γ i))
+end
+
+mutual
+/-- The Core term of an expression depends on the program only through the erasure of types and
+the lookup of fields. -/
+theorem LocExpr.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) : ∀ e : LocExpr,
+    LocExpr.lower Γ' e = LocExpr.lower Γ e
+  | .const _ _ => rfl
+  | .op _ _ _ => by simp [LocExpr.lower, hm]
+  | .bvar _ _ => rfl
+  | .read m l ty => by
+    simp only [LocExpr.lower]
+    exact Location.lower_congr hm hf m ty l
+  | .abs _ _ _ e => by simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf e]
+  | .quant _ _ _ _ tr e => by
+    simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf tr, LocExpr.lower_congr hm hf e]
+  | .app _ f e => by simp [LocExpr.lower, LocExpr.lower_congr hm hf f, LocExpr.lower_congr hm hf e]
+  | .ite _ c t e => by
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf c, LocExpr.lower_congr hm hf t,
+      LocExpr.lower_congr hm hf e]
+  | .eq _ a b => by simp [LocExpr.lower, LocExpr.lower_congr hm hf a, LocExpr.lower_congr hm hf b]
+/-- The Core term of a location's read depends on the program only through the erasure of types
+and the lookup of fields. -/
+theorem Location.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) : ∀ l : Location, Location.lower Γ' m ty l = Location.lower Γ m ty l
+  | .var _ => by simp [Location.lower, hm]
+  | .field r f => by
+    simp only [Location.lower, hf f, LocExpr.lower_congr hm hf r]
+    cases Γ.findField? f with
+    | none => rfl
+    | some d => simp [fieldMonoTy, hm]
+  | .elem a i => by
+    simp only [Location.lower, LocExpr.lower_congr hm hf a, LocExpr.lower_congr hm hf i]
+end
+
+/-- `e` as a Core term, every type annotation erased by `eraseMono`, and every read of a field the
+heap API's. -/
+@[expose] def eraseExpr (Γ : UnorderedProgram) (e : Expr) : Core.Expression.Expr :=
+  LocExpr.lower Γ e
+
+/-- The right-hand side of a base command with its expression erased. -/
+@[expose] def eraseRhs (Γ : UnorderedProgram) : ExprOrNondet CortexExpression → ExprOrNondet Core.Expression
+  | .det e => .det (eraseExpr Γ e)
+  | .nondet => .nondet
+
+/-- A base command with its types and expressions erased. A write to a location that is not a
+variable has no erasure: its meaning is `EvalIRCmd.setLoc`, and it erases to a failing assertion. -/
+@[expose] def eraseCmd (Γ : UnorderedProgram) : Cmd CortexExpression → Cmd Core.Expression
+  | .init x ty e md => .init x (eraseTy Γ ty) (eraseRhs Γ e) (MetaData.toCore md)
+  | .set (.var x) e md => .set x (eraseRhs Γ e) (MetaData.toCore md)
+  | .set _ _ md => .assume "$unsupported" (.const Core.valueLoc (.boolConst false)) (MetaData.toCore md)
+  | .assert l b md => .assert l (eraseExpr Γ b) (MetaData.toCore md)
+  | .assume l b md => .assume l (eraseExpr Γ b) (MetaData.toCore md)
+  | .cover l b md => .cover l (eraseExpr Γ b) (MetaData.toCore md)
+
+/-- The erasure of a base command depends on the program only through the erasure of types and
+the lookup of fields. -/
+theorem eraseCmd_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (c : Cmd CortexExpression) :
+    eraseCmd Γ' c = eraseCmd Γ c := by
+  have he : eraseExpr Γ' = eraseExpr Γ := funext (LocExpr.lower_congr hm hf)
+  have ht : eraseTy Γ' = eraseTy Γ := by funext t; cases t; simp [eraseTy, hm]
+  have hr : eraseRhs Γ' = eraseRhs Γ := by funext r; cases r <;> simp [eraseRhs, he]
+  cases c with
+  | init x ty e md => simp [eraseCmd, ht, hr]
+  | set l e md =>
+    cases l with
+    | var x => simp [eraseCmd, hr]
+    | field r f => cases e <;> simp [eraseCmd]
+    | elem a i => cases e <;> simp [eraseCmd]
+  | assert l b md => simp [eraseCmd, he]
+  | assume l b md => simp [eraseCmd, he]
+  | cover l b md => simp [eraseCmd, he]
+
+/-- Whether the expression of a right-hand side reads a location that is not a variable. -/
+@[expose] def rhsHasRead : ExprOrNondet CortexExpression → Bool
+  | .det e => LocExpr.hasRead e
+  | .nondet => false
+
+/-- Whether a base command reads a location that is not a variable in an expression: such a
+command is evaluated in the view of the state. -/
+@[expose] def cmdHasRead : Cmd CortexExpression → Bool
+  | .init _ _ e _ => rhsHasRead e
+  | .set _ e _ => rhsHasRead e
+  | .assert _ b _ => LocExpr.hasRead b
+  | .assume _ b _ => LocExpr.hasRead b
+  | .cover _ b _ => LocExpr.hasRead b
+
+/-- A command that is no write of a location that is not a variable. -/
+@[expose] def NoLocWrite (c : Cmd CortexExpression) : Prop :=
+  ∀ l r md, c = .set l r md → CortexExpression.toIdent? l = none → False
+
+/-- A command that is no write of a location that is not a variable and reads none in an
+expression. -/
+@[expose] def CmdLocFree (_Γ : UnorderedProgram) (c : Cmd CortexExpression) : Prop :=
+  cmdHasRead c = false ∧ NoLocWrite c
+
+/-- A write to a variable is no write of a location that is not a variable. -/
+theorem NoLocWrite.setVar (x : Core.CoreIdent) (r : ExprOrNondet CortexExpression) (md : MD) :
+    NoLocWrite (.set (.var x) r md) := by
+  intro l r' md' h hn
+  cases h
+  simp [CortexExpression, Location.toIdent?] at hn
+
+/-- A command that is no write of a location that is not a variable assigns a variable. -/
+theorem NoLocWrite.set_var {l : Location} {r : ExprOrNondet CortexExpression} {md : MD}
+    (h : NoLocWrite (.set l r md)) : ∃ x, l = .var x := by
+  cases l with
+  | var x => exact ⟨x, rfl⟩
+  | field o f => exact (h _ _ _ rfl rfl).elim
+  | elem a i => exact (h _ _ _ rfl rfl).elim
+
+/-- Evaluation of a Cortex expression: its erasure, evaluated by `Core.Expression.eval`. -/
+@[expose] def ceval (Γ : UnorderedProgram) (f : Fac) (σ : Store) (e : Expr) : Option SemValue :=
+  Core.Expression.eval f σ (eraseExpr Γ e)
+
+
+/-- `!e`, with Core's negation. -/
+@[expose] def notT {L : Type} (e : GExpr L) : GExpr L :=
+  .app Core.coreLoc (Lambda.boolNotFunc (T := Core.CoreLParams)).opExprL e
+
+/-- `a || b`, with Core's disjunction. -/
+@[expose] def orT {L : Type} (a b : GExpr L) : GExpr L :=
+  LExpr.mkApp Core.coreLoc (Lambda.boolOrFunc (T := Core.CoreLParams)).opExprL [a, b]
 
 /-- `e == Ref.null || Heap.allocated(h, e)`: the reference `e` is null or allocated in `h`. -/
-@[expose] def nullOrAllocatedT (h e : Expr) : Expr :=
+@[expose] def nullOrAllocatedT {L : Type} (h e : GExpr L) : GExpr L :=
   orT (.eq Core.coreLoc e nullRef) (allocatedT h e)
 
 /-- The name of the datatype of nullable references. -/
@@ -599,17 +761,17 @@ fixed at its allocation. -/
   | _ => false
 
 /-- `NullableRef..isNull(e)` at the nullable type `t`. -/
-@[expose] def isNullT (t : LMonoTy) (e : Expr) : Expr :=
+@[expose] def isNullT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
   apiCall s!"{nullableName}..isNull" [t] .bool [e]
 
 /-- `NullableRef..value!(e)` at the nullable type `t`: the object a non-null `e` holds. -/
-@[expose] def nullableValueT (t : LMonoTy) (e : Expr) : Expr :=
+@[expose] def nullableValueT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
   apiCall s!"{nullableName}..value!" [t] compositeTy [e]
 
 /-- The safety fact of the value `e` of the erased type `t` in the heap `h`: for a nullable
 reference (`isNullableTy`), `isNull(e) || Heap.allocated(h, value!(e))`; otherwise, for an
 object, `Heap.allocated(h, e)`. -/
-@[expose] def safeT (t : LMonoTy) (h e : Expr) : Expr :=
+@[expose] def safeT {L : Type} (t : LMonoTy) (h e : GExpr L) : GExpr L :=
   if isNullableTy t then orT (isNullT t e) (allocatedT h (nullableValueT t e)) else allocatedT h e
 
 /-- The erased type `t` holds values with a safety fact (`safeT`): `$Composite` or a nullable
@@ -640,7 +802,7 @@ variable `readHeapVar`. -/
 
 /-- The check of an access of the element at index `i` of the array `a`:
 `0 <= i && i < Array$length(a)`. -/
-@[expose] def inBoundsT (a i : Expr) : Expr :=
+@[expose] def inBoundsT {L : Type} (a i : GExpr L) : GExpr L :=
   andT (intLeT (intLitT 0) i) (intLtT i (lengthT a))
 
 /-- The variable that holds the value written in the check of an element write. -/
@@ -736,7 +898,7 @@ heap API has none. -/
 
 /-- `$Heap.closed(h)`: every reference stored in `h` at an allocated reference is `Ref.null` or
 allocated in `h`. -/
-@[expose] def closedT (h : Expr) : Expr := apiCall closedName [heapTy] .bool [h]
+@[expose] def closedT {L : Type} (h : GExpr L) : GExpr L := apiCall closedName [heapTy] .bool [h]
 
 /-! ## Lawful models of references and of the heap API
 
@@ -958,6 +1120,22 @@ structure CState where
   /-- The exception thrown and not yet caught. -/
   exn : Option SemValue
 
+/-- The store in which the expressions of a state are evaluated: the state's store, with the
+heap bound to the variable that the erasure of a read of a field names. -/
+@[expose] def CState.view (s : CState) : Store :=
+  fun x => if x = heapIdent then some s.heap else s.env.store x
+
+/-- The store in which the contract of a procedure is evaluated: `σ`, with the heap `h` bound to
+the variable that the erasure of a read of a field names unless `σ` binds it, as for a base
+command. -/
+@[expose] def bindHeap (σ : Store) (h : SemValue) : Store :=
+  fun x => if x = heapIdent then (σ x).or (some h) else σ x
+
+/-- The store of a state after a step taken in its view: the store, with the heap's variable as
+it was, since the heap variable of the view is not the state's. -/
+@[expose] def CState.unview (s : CState) (σ' : Store) : Store :=
+  fun x => if x = heapIdent then s.env.store x else σ' x
+
 /-- The dynamic class of a value `v` of a class type: the first composite `C` of `Γ` such that
 the object `v` has the tag `C$Tag`; `none` for a value that is no object. -/
 @[expose] noncomputable def semDynType (Γ : UnorderedProgram) (f : Fac) (v : SemValue) :
@@ -1131,7 +1309,7 @@ constrained type of `Γ`, each with that type and the last binding of a name fir
 an assertion of its checked parts when `assert`, an assumption of all of them otherwise,
 and nothing when there is nothing to check. -/
 @[expose] def checkOf (Γ : UnorderedProgram) (assert : Bool) (t : String) (e : Expr) (md : MD) :
-    List (Cmd Core.Expression) :=
+    List (Cmd CortexExpression) :=
   match pred (semConstrained Γ) t e (checkedOnly := assert) with
   | none => []
   | some p =>
@@ -1139,7 +1317,7 @@ and nothing when there is nothing to check. -/
 
 /-- The check of the constraint of the type that `vars` gives the variable `x`. -/
 @[expose] def checkVar (Γ : UnorderedProgram) (vars : List (String × String)) (assert : Bool)
-    (x : Core.Expression.Ident) (md : MD) : List (Cmd Core.Expression) :=
+    (x : Core.Expression.Ident) (md : MD) : List (Cmd CortexExpression) :=
   match vars.lookup x.name with
   | some t => checkOf Γ assert t (mkFvar x.name) md
   | none => []
@@ -1153,7 +1331,7 @@ one of that name, as `LowerCTE` reads a callee's signature. -/
   | none => ([], [])
 
 /-- A check `e` as the check `$v || e`, which holds when the Boolean variable `v` does. -/
-@[expose] def guardCheck (v : String) : Cmd Core.Expression → Cmd Core.Expression
+@[expose] def guardCheck (v : String) : Cmd CortexExpression → Cmd CortexExpression
   | .assert l e md => .assert l (mkOr (mkFvar v) e) md
   | .assume l e md => .assume l (mkOr (mkFvar v) e) md
   | c => c
@@ -1161,7 +1339,7 @@ one of that name, as `LowerCTE` reads a callee's signature. -/
 /-- The checks before a call of `q` with arguments `args`: an assertion of the constraint
 of each constrained input on its argument. -/
 @[expose] def callPreChecks (Γ : UnorderedProgram) (q : ProcName) (args : List Expr) (md : MD) :
-    List (Cmd Core.Expression) :=
+    List (Cmd CortexExpression) :=
   ((procConstrained Γ q).1.zip args).flatMap fun (t?, a) =>
     match t? with
     | some t => checkOf Γ true t a md
@@ -1172,7 +1350,7 @@ of each constrained input on its argument. -/
 an assertion of the constraint of the result variable's own type when that differs; all
 guarded by `$callThrown` when the call writes it, as after `LowerExceptions`. -/
 @[expose] def callPostChecks (Γ : UnorderedProgram) (vars : List (String × String))
-    (lhs : List Core.Expression.Ident) (q : ProcName) (md : MD) : List (Cmd Core.Expression) :=
+    (lhs : List Core.Expression.Ident) (q : ProcName) (md : MD) : List (Cmd CortexExpression) :=
   let post := ((procConstrained Γ q).2.zip lhs).flatMap fun (t?, x) =>
     (match t? with
       | some t => checkOf Γ false t (mkFvar x.name) md
@@ -1183,16 +1361,16 @@ guarded by `$callThrown` when the call writes it, as after `LowerExceptions`. -/
 /-- A base command followed by its constraint check: an assertion after a deterministic
 write, an assumption after a nondeterministic one. -/
 @[expose] def checkedBaseCmd (Γ : UnorderedProgram) (vars : List (String × String)) :
-    Cmd Core.Expression → List (Cmd Core.Expression)
-  | c@(.init x _ (.det _) md) | c@(.set x (.det _) md) => c :: checkVar Γ vars true x md
-  | c@(.init x _ .nondet md) | c@(.set x .nondet md) => c :: checkVar Γ vars false x md
+    Cmd CortexExpression → List (Cmd CortexExpression)
+  | c@(.init x _ (.det _) md) | c@(.set (.var x) (.det _) md) => c :: checkVar Γ vars true x md
+  | c@(.init x _ .nondet md) | c@(.set (.var x) .nondet md) => c :: checkVar Γ vars false x md
   | c => [c]
 
 /-- The checks before an allocation of the class `ty` with the initializers `inits`: an assertion
 of the constraint of the declared type of each field the initializers list (`listedFields`), on
 its initializer. -/
 @[expose] def newChecks (Γ : UnorderedProgram) (ty : TypeName) (inits : List (FieldRef × Expr))
-    (md : MD) : List (Cmd Core.Expression) :=
+    (md : MD) : List (Cmd CortexExpression) :=
   (listedFields Γ ty inits).flatMap fun (r, d) => match inits.lookup r with
     | some e => checkOf Γ true (mangle (fieldDeclTy d)) e md
     | none => []
@@ -1216,30 +1394,30 @@ component test by its assertion. A virtual call gets only the checks after it: i
 `LowerDispatch` do. -/
 @[expose] def checkedCmd (Γ : UnorderedProgram) (vars : List (String × String)) :
     IRCmd → List IRCmd
-  | .cmd c => (checkedBaseCmd Γ vars c).map .cmd
-  | c@(.instanceOf x o t md) =>
-    match (conTyName? t).filter (fun n => (Γ.findComposite? n).isNone &&
-        (LTy.toMonoType? t >>= arrayElem?).isNone) >>= fun n => pred Γ.constrained n o with
-    | some test => .cmd (.set x (.det test) md) :: (checkVar Γ vars true x md).map .cmd
-    | none => [c]
-  | c@(.call lhs q args md) =>
-    (callPreChecks Γ q args md).map .cmd ++ [c] ++ (callPostChecks Γ vars lhs q md).map .cmd
-  | c@(.virtualCall lhs o meth _ md) =>
-    c :: (callPostChecks Γ vars lhs (implName o meth) md).map .cmd
-  | .cast x t e mode md =>
-    .cmd (.set x (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
-      (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
-  | c@(.readField x _ r md) =>
+  | c@(.cmd (.set (.var x) (.det (.read _ (.field _ r) _)) md)) =>
     match Γ.findField? r with
     | some d =>
       let t := mangle (fieldDeclTy d)
       c :: (checkOf Γ false t (mkFvar x.name) md ++
         (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
     | none => [c]
-  | c@(.writeField _ r e md) =>
+  | c@(.cmd (.set (.field _ r) (.det e) md)) =>
     match Γ.findField? r with
     | some d => (checkOf Γ true (mangle (fieldDeclTy d)) e md).map .cmd ++ [c]
     | none => [c]
+  | .cmd c => (checkedBaseCmd Γ vars c).map .cmd
+  | c@(.instanceOf x o t md) =>
+    match (conTyName? t).filter (fun n => (Γ.findComposite? n).isNone &&
+        (LTy.toMonoType? t >>= arrayElem?).isNone) >>= fun n => pred Γ.constrained n o with
+    | some test => .cmd (.set (.var x) (.det test) md) :: (checkVar Γ vars true x md).map .cmd
+    | none => [c]
+  | c@(.call lhs q args md) =>
+    (callPreChecks Γ q args md).map .cmd ++ [c] ++ (callPostChecks Γ vars lhs q md).map .cmd
+  | c@(.virtualCall lhs o meth _ md) =>
+    c :: (callPostChecks Γ vars lhs (implName o meth) md).map .cmd
+  | .cast x t e mode md =>
+    .cmd (.set (.var x) (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
+      (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
   | c@(.new _ ty inits md) => (newChecks Γ ty inits md).map .cmd ++ [c]
   | c@(.readElem x _ _ (.forAll _ m) md) =>
     let t := mangle m
@@ -1249,6 +1427,36 @@ component test by its assertion. A virtual call gets only the checks after it: i
   | c@(.instanceOfComponent x _ _ md) => c :: (checkVar Γ vars true x md).map .cmd
   | c => [c]
 
+/-- A base command that reads no location is no field read. -/
+theorem fieldRead_none_of_noRead {c : Cmd CortexExpression} (h : cmdHasRead c = false) :
+    (IRCmd.cmd c).fieldRead? = none := by
+  rcases c with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try rfl
+  cases l <;> try rfl
+  cases e <;> try rfl
+  rename_i p
+  cases p <;> try rfl
+  rename_i m loc ty
+  cases loc <;> try rfl
+  revert h
+  simp [cmdHasRead, rhsHasRead, LocExpr.hasRead]
+
+/-- The checked form of a base command that is no field read and no write of a location that is
+not a variable is the checked form of the base command. -/
+theorem checkedCmd_cmd_of_fieldRead_none {Γ : UnorderedProgram} {vars : List (String × String)}
+    {c : Cmd CortexExpression} (h : (IRCmd.cmd c).fieldRead? = none) (hn : NoLocWrite c) :
+    checkedCmd Γ vars (.cmd c) = (checkedBaseCmd Γ vars c).map .cmd := by
+  rcases c with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try (simp [checkedCmd]; done)
+  cases l with
+  | field o r => exact (hn _ _ _ rfl rfl).elim
+  | elem a i => exact (hn _ _ _ rfl rfl).elim
+  | var x => ?_
+  cases e <;> try (simp [checkedCmd]; done)
+  rename_i p
+  cases p <;> try (simp [checkedCmd]; done)
+  rename_i m loc ty
+  cases loc <;> try (simp [checkedCmd]; done)
+  simp [IRCmd.fieldRead?] at h
+
 /-- The constrained variables of the procedure `p` with the outputs left out, whose writes
 the body checks. -/
 @[expose] def procVars (Γ : UnorderedProgram) (p : Procedure) : List (String × String) :=
@@ -1256,19 +1464,19 @@ the body checks. -/
     !(p.outputs.map (·.1.name)).contains x
 
 /-- The assumptions of the constraints of the inputs of `p` at its entry. -/
-@[expose] def entryChecks (Γ : UnorderedProgram) (p : Procedure) : List (Cmd Core.Expression) :=
+@[expose] def entryChecks (Γ : UnorderedProgram) (p : Procedure) : List (Cmd CortexExpression) :=
   p.inputs.flatMap fun (x, _) =>
     checkVar Γ (constrainedVars Γ (p.inputs ++ p.outputs) p.body) false x p.md
 
 /-- The assertions of the constraints of the outputs of `p` at a normal return, guarded by
 `$thrown` when `p` has that output. -/
-@[expose] def exitChecks (Γ : UnorderedProgram) (p : Procedure) : List (Cmd Core.Expression) :=
+@[expose] def exitChecks (Γ : UnorderedProgram) (p : Procedure) : List (Cmd CortexExpression) :=
   p.outputs.flatMap fun (x, _) =>
     (checkVar Γ (constrainedVars Γ (p.inputs ++ p.outputs) p.body) true x p.md).map fun c =>
       if p.outputs.any (·.1.name == "$thrown") then guardCheck "$thrown" c else c
 
 /-- The events of the checks `cs` at factory `f` and store `σ`. -/
-@[expose] def checkEvents (Γ : UnorderedProgram) (cs : List (Cmd Core.Expression)) (f : Fac)
+@[expose] def checkEvents (Γ : UnorderedProgram) (cs : List (Cmd CortexExpression)) (f : Fac)
     (σ : Store) : Trace Core.Expression :=
   cs.flatMap fun c => Cmd.emittedEvents (P := Core.Expression) (eraseCmd Γ c) f σ
 
@@ -1280,7 +1488,7 @@ structure Fr where
   body : Body
   throws : Option TypeName
   vars : List (String × String)
-  exits : List (Cmd Core.Expression)
+  exits : List (Cmd CortexExpression)
 
 /-- The commands the relation runs for the block `blk` of the frame `fr`: each command with
 its constraint checks, and the checks of a normal return in a block that ends the
@@ -1297,13 +1505,13 @@ structure IBlock where
   /-- The commands of the block, with their constraint checks. -/
   cmds : List IRCmd
   /-- The transfer that ends the block. -/
-  transfer : TransferCmd Label Core.Expression
+  transfer : TransferCmd Label CortexExpression
   /-- The handlers that cover the block, in order. -/
   handlers : ExnTable
   /-- The `throws` clause of the procedure the block belongs to. -/
   throws : Option TypeName
 
-instance : BlockLike Label IRCmd Core.Expression IBlock where
+instance : BlockLike Label IRCmd CortexExpression IBlock where
   commands b := b.cmds
   transfer b := b.transfer
 
@@ -1326,7 +1534,7 @@ inductive CConfig where
   | atBlock (cfg : CFG Label IBlock) (t : Label) (s : CState)
   /-- Inside the block `t` of the CFG `cfg`, with its remaining commands and its transfer. -/
   | inBlock (cfg : CFG Label IBlock) (t : Label) (cs : List IRCmd)
-      (tr : TransferCmd Label Core.Expression) (s : CState)
+      (tr : TransferCmd Label CortexExpression) (s : CState)
   /-- The procedure returned normally. -/
   | returned (s : CState)
   /-- The procedure ended with the exception `v`. -/
@@ -1352,15 +1560,16 @@ erased in `Γ`. -/
     Trace Core.Expression :=
   L.map fun post => mk
     { factory := f, store := σ, label := post.label, expr := eraseExpr Γ post.cond,
-      metadata := post.md }
+      metadata := MetaData.toCore post.md }
 
 /-- The postcondition events of a normal return of a procedure with the postconditions `ens`, the
 inputs `ins` and the outputs `outs`, entered at the store `σ₀`, at state `s`: an assertion per
 postcondition that is not free, in order, with the postcondition's metadata, reading the entry
-values of `σ₀` for `old`. -/
+values of `σ₀` for `old` and the heap of `s` for the heap variable. -/
 @[expose] def ensuresEvents (Γ : UnorderedProgram) (ens : List Postcondition)
     (ins outs : List Core.Expression.Ident) (σ₀ : Store) (s : CState) : Trace Core.Expression :=
-  postEvents Event.assert Γ s.env.factory (postStore (entryOld Γ ins outs σ₀) s.env.store)
+  postEvents Event.assert Γ s.env.factory
+    (postStore (entryOld Γ ins outs σ₀) (bindHeap s.env.store s.heap))
     (ens.filter (!·.free))
 
 /-- The precondition events of a call to `p` at metadata `md`, at the callee's entry
@@ -1370,7 +1579,7 @@ store `σ₀`: an assertion per precondition, an assumption per free preconditio
   p.requires.map fun pre =>
     (if pre.free then Event.assume else Event.assert)
       { factory := f, store := σ₀, label := s!"requires_{p.name}",
-        expr := eraseExpr Γ pre.cond, metadata := preconditionMd md pre }
+        expr := eraseExpr Γ pre.cond, metadata := MetaData.toCore (preconditionMd md pre) }
 
 /-- The summary of the failed property when the exception of `c` escapes a procedure
 without `throws`, as `LowerExceptions` words it. -/
@@ -1390,10 +1599,13 @@ factory `f` and the store `σ`: the failing assertion and the assumption of `fal
 `LowerExceptions` emits for it, the assertion with the summary of the failed property. -/
 @[expose] def uncaughtEvents (Γ : UnorderedProgram) (f : Fac) (σ : Store) (c : IRCmd) :
     Trace Core.Expression :=
-  [.assert { factory := f, store := σ, label := "uncaught_exception", expr := ff,
-             metadata := LowerExceptions.uncaughtMd (raiseSummary Γ c) (IRCmd.md c) },
-   .assume { factory := f, store := σ, label := "uncaught_exception", expr := ff,
-             metadata := IRCmd.md c }]
+  [.assert { factory := f, store := σ, label := "uncaught_exception",
+             expr := .const Core.valueLoc (.boolConst false),
+             metadata := MetaData.toCore
+               (LowerExceptions.uncaughtMd (raiseSummary Γ c) (IRCmd.md c)) },
+   .assume { factory := f, store := σ, label := "uncaught_exception",
+             expr := .const Core.valueLoc (.boolConst false),
+             metadata := MetaData.toCore (IRCmd.md c) }]
 
 /-- The name of the procedure that unwraps a nullable reference, `$nullableRefValue`, whose
 precondition is that the reference is not null. -/
@@ -1411,14 +1623,14 @@ the argument `n`. -/
     (n : SemValue) (pre : Precondition) (md : MD) : Event Core.Expression :=
   .assert { factory := f, store := bindStore [(x.name, n)],
             label := s!"requires_{nullableValueName}", expr := eraseExpr Γ pre.cond,
-            metadata := preconditionMd md pre }
+            metadata := MetaData.toCore (preconditionMd md pre) }
 
 /-! ## Step relation -/
 
 /-- The configurations of a Cortex run: the state is the factory and the store with the heap,
 and a run that finishes returns. -/
 @[expose, reducible] def cortexConfig :
-    CFGConfigGeneric Label IRCmd Core.Expression IBlock (Store × SemValue) CConfig where
+    CFGConfigGeneric Label IRCmd CortexExpression IBlock (Store × SemValue) CConfig where
   atBlock cfg t f m := .atBlock cfg t ⟨⟨m.1, f⟩, m.2, none⟩
   inBlock cfg t cs tr f m := .inBlock cfg t cs tr ⟨⟨m.1, f⟩, m.2, none⟩
   finished f m := .returned ⟨⟨m.1, f⟩, m.2, none⟩
@@ -1426,7 +1638,7 @@ and a run that finishes returns. -/
 /-- The branch condition `CFGBranchCond` for the evaluator `ceval Γ`, on the store of the state. -/
 @[expose] def cortexGuard (Γ : UnorderedProgram) (f : Fac) (m : Store × SemValue)
     (c : Expr) (b : Bool) : Prop :=
-  CFGBranchCond (ceval Γ) f m.1 c b
+  CFGBranchCond (P := CortexExpression) (ceval Γ) f m.1 c b
 
 /-- A command that ends normally, from a state of the factory `f`, which it keeps. -/
 @[expose] def cortexCommand
@@ -1704,8 +1916,16 @@ theorem evalCState_iff {f : Fac} {s : CState} {c : Cmd Core.Expression} {s' : CS
   refine ⟨fun h => ?_, fun ⟨σ', h, hs⟩ => hs ▸ ?_⟩
   · cases h
     all_goals try obtain ⟨σ', hw, rfl⟩ := ‹CState.WriteVar _ _ _ _ _›
-    all_goals exact ⟨_, by constructor <;> assumption, rfl⟩
-  · cases h <;> constructor <;> first | assumption | exact ⟨_, ‹_›, rfl⟩
+    all_goals exact ⟨_, by
+      first
+        | (constructor! <;> assumption)
+        | (apply EvalCmdStateE.eval_set_loc <;> assumption)
+        | (apply EvalCmdStateE.eval_set_loc_nondet <;> assumption), rfl⟩
+  · cases h <;>
+      first
+        | (constructor! <;> first | assumption | exact ⟨_, ‹_›, rfl⟩)
+        | (apply EvalCmdStateE.eval_set_loc <;> first | assumption | exact ⟨_, ‹_›, rfl⟩)
+        | (apply EvalCmdStateE.eval_set_loc_nondet <;> first | assumption | exact ⟨_, ‹_›, rfl⟩)
 
 /-- The events of a read of the field `r`, declared by `d`, of the object that `o` denotes, from
 the store `σ` and the heap `h`, at metadata `md`: for a field whose values have a safety fact
@@ -1717,7 +1937,7 @@ bound to `h` (`heapStore`), as `HeapExplicit` assumes it before the read's assig
     [.assume
       { factory := f, store := heapStore σ h,
         label := "allocated", expr := eraseExpr Γ (readSafeT (fieldMonoTy Γ d) o r),
-        metadata := md }]
+        metadata := MetaData.toCore md }]
   else []
 
 
@@ -1728,7 +1948,8 @@ array's length (`inBoundsT`), read in `σ` with `$heap` bound to `h` (`heapStore
     (md : MD) : Trace Core.Expression :=
   [.assert
     { factory := f, store := heapStore σ h,
-      label := "index-out-of-range", expr := eraseExpr Γ (inBoundsT a i), metadata := md }]
+      label := "index-out-of-range", expr := eraseExpr Γ (inBoundsT a i),
+      metadata := MetaData.toCore md }]
 
 /-- The events of the check of an allocation of an array of length `n` at metadata `md`: the
 assertion that `n` is not negative, over the variable `lenVar`. -/
@@ -1736,7 +1957,7 @@ assertion that `n` is not negative, over the variable `lenVar`. -/
     Trace Core.Expression :=
   [.assert
     { factory := f, store := bindStore [(lenVar, n)],
-      label := "negative-array-length", expr := eraseExpr Γ nonNegT, metadata := md }]
+      label := "negative-array-length", expr := eraseExpr Γ nonNegT, metadata := MetaData.toCore md }]
 
 /-- The erased type of `ty` when its values have a safety fact (`hasSafeT`): an object or a
 nullable reference. -/
@@ -1778,13 +1999,39 @@ the entry values of `σ₀` for `old`. -/
     (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁) p.ensures
 
 /-- The events of the checks `cs` that the relation runs in the state `s`, each check in the
-store it reads: a check that reads `$heap` (`Cmd.readsHeap`) in the store with `$heap` bound to
-the heap of `s` (`heapStore`), as the rule `EvalIRCmd.check` runs it, the others in the store
-of `s`, as the rule `EvalIRCmd.baseState` runs them. -/
-@[expose] def stateCheckEvents (Γ : UnorderedProgram) (cs : List (Cmd Core.Expression))
+store it reads: a check whose erasure reads `$heap` (`Cmd.readsHeap`) in the store with `$heap`
+bound to the heap of `s` (`heapStore`), as the rule `EvalIRCmd.check` runs it, the others in the
+store of `s`, as the rule `EvalIRCmd.baseState` runs them. -/
+@[expose] def stateCheckEvents (Γ : UnorderedProgram) (cs : List (Cmd CortexExpression))
     (s : CState) : Trace Core.Expression :=
   cs.flatMap fun c => checkEvents Γ [c] s.env.factory
-    (if c.readsHeap then heapStore s.env.store s.heap else s.env.store)
+    (if (eraseCmd Γ c).readsHeap then heapStore s.env.store s.heap else s.env.store)
+
+/-- Writing a value to a location of a Cortex state that is not a variable: for a field of an
+allocated object, the heap with the field of the object set to a safe value of the field's type,
+by the heap API's `Heap.write`; the receiver is evaluated in the view of the state. The value
+meets the checked constraint of the field's declared type (`CheckedConstraint`), which
+`checkedCmd` asserts before the write: a write of a value outside the constraint has no step. -/
+inductive CState.WriteLoc (Γ : UnorderedProgram) :
+    Fac → CState → Location → SemValue → CState → Prop where
+  | field {f s r fld v o d h'} :
+      ceval Γ f s.view r = some o →
+      apiHolds f [("$h", s.heap), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
+      Γ.findField? fld = some d →
+      SafeRef f s.heap v →
+      IsOfTy f v (fieldMonoTy Γ d) →
+      apiEval f [("$h", s.heap), ("$o", o), ("$w", v)]
+        (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst fld (fieldMonoTy Γ d))
+          (apiVar "$w")) = some h' →
+      CheckedConstraint Γ f (fieldDeclTy d) v →
+      CState.WriteLoc Γ f s (.field r fld) v { s with heap := h' }
+
+/-- The base commands of Cortex over its state, including the writes to locations that are not
+variables: `EvalCmdLocStateE` at the view of the state. -/
+abbrev EvalCLoc (Γ : UnorderedProgram) :
+    Fac → CState → Cmd CortexExpression → CState → Trace CortexExpression → Prop :=
+  EvalCmdLocStateE CortexExpression CState.view (fun f s e => ceval Γ f s.view e)
+    (fun _ _ _ _ => False) (fun _ _ _ _ => False) (CState.WriteLoc Γ)
 
 mutual
 
@@ -1793,22 +2040,44 @@ events. -/
 inductive EvalIRCmd (Γ : UnorderedProgram) :
     CState → IRCmd → CState → Trace Core.Expression → Prop where
   /-- A base command, by the base-command rules at Cortex's state (`EvalCState`) on its
-  erasure, whose writes are safe (`WriteSafe`), and
-  that is no check reading `$heap`, which `check` runs. -/
+  erasure, whose writes are safe (`WriteSafe`), and that is no check whose erasure reads `$heap`,
+  which `check` runs. A command that reads a location that is not a variable in an expression
+  runs in a store that binds the heap variable, which its erasure names: the output of the heap's
+  lowering. -/
   | baseState {s c s' evs} :
       EvalCState s.env.factory s (eraseCmd Γ c) s' evs →
       (∀ x v, s'.env.store x = some v → s.env.store x ≠ some v →
         WriteSafe s.env.factory s.heap v) →
-      c.readsHeap = false →
+      (eraseCmd Γ c).readsHeap = false →
+      NoLocWrite c →
+      (cmdHasRead c = false ∨ s.env.store heapIdent ≠ none) →
       EvalIRCmd Γ s (.cmd c) s' evs
-  /-- A check that reads `$heap` (`Cmd.readsHeap`), by the base-command rules on its erasure in
-  the store with `$heap` bound to the heap where the store does not bind it (`heapStore`), so that
-  the allocation conjunct of a class or array constraint (`compositeAllocT`) reads the implicit
-  heap. The state is unchanged. -/
+  /-- A check whose erasure reads `$heap` (`Cmd.readsHeap`), by the base-command rules on its
+  erasure in the store with `$heap` bound to the heap where the store does not bind it
+  (`heapStore`), so that the allocation conjunct of a class or array constraint
+  (`compositeAllocT`) and a read of a field read the implicit heap. The state is unchanged. -/
   | check {s c σ evs} :
-      c.readsHeap = true →
+      (eraseCmd Γ c).readsHeap = true →
       EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ c) σ evs →
       EvalIRCmd Γ s (.cmd c) s evs
+  /-- A base command that reads a location that is not a variable, by `EvalCmdE` on its erasure
+  in the view of the state, the state's heap bound to the heap variable the erasure reads; the
+  state after it has the store without that binding. It applies to a state whose store does not
+  bind the heap variable, as the states of the input of the heap's lowering, and to a command that
+  is no check whose erasure reads `$heap`, which `check` runs. -/
+  | baseHeap {s c σ' evs} :
+      cmdHasRead c = true →
+      s.env.store heapIdent = none →
+      EvalCmdE Core.Expression s.env.factory s.view (eraseCmd Γ c) σ' evs →
+      (∀ x v, σ' x = some v → s.view x ≠ some v → WriteSafe s.env.factory s.heap v) →
+      NoLocWrite c →
+      (eraseCmd Γ c).readsHeap = false →
+      EvalIRCmd Γ s (.cmd c) { s with env := { s.env with store := s.unview σ' } } evs
+  /-- A write to a location that is not a variable, by the state's `CState.WriteLoc`. -/
+  | setLoc {s loc rhs md s'} :
+      CortexExpression.toIdent? loc = none →
+      EvalCLoc Γ s.env.factory s (.set loc rhs md) s' [] →
+      EvalIRCmd Γ s (.cmd (.set loc rhs md)) s' []
   /-- Allocation of any fresh object `v` of class `ty` (`NewObj`), then the writes of the fields
   its initializers list (`NewWrites`,
   `listedFields`), with the values of the initializers evaluated before the allocation, as one
@@ -1825,35 +2094,6 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       UpdateState Core.Expression s.env.store x v σ' →
       ObjConstrained Γ s.env.factory h' v →
       EvalIRCmd Γ s (.new x ty inits md) { s with env := { s.env with store := σ' }, heap := h' } []
-  /-- A field read of the allocated object `v`, into a variable whose value has the type of the
-  value read, as for an assignment. A read of a field whose values have a safety fact assumes
-  that the value read is safe (`readEvents`). -/
-  | readField {s x obj f md v d w σ'} :
-      ceval Γ s.env.factory s.env.store obj = some v →
-      apiHolds s.env.factory [("$h", s.heap), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-      Γ.findField? f = some d →
-      apiEval s.env.factory [("$h", s.heap), ("$o", v)]
-        (readT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst f (fieldMonoTy Γ d)))
-        = some w →
-      HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w →
-      UpdateState Core.Expression s.env.store x w σ' →
-      EvalIRCmd Γ s (.readField x obj f md) { s with env := { s.env with store := σ' } }
-        (readEvents Γ s.env.factory s.env.store s.heap obj f d md)
-  /-- A field write of the allocated object `v`, with a value of the field's type that is
-  safe and meets the checked constraint of the field's declared type (`CheckedConstraint`), which
-  `checkedCmd` asserts before the write: a write of a value outside the constraint has no step. -/
-  | writeField {s obj f rhs md v w d h'} :
-      ceval Γ s.env.factory s.env.store obj = some v →
-      apiHolds s.env.factory [("$h", s.heap), ("$o", v)] (allocatedT (apiVar "$h") (apiVar "$o")) →
-      ceval Γ s.env.factory s.env.store rhs = some w →
-      SafeRef s.env.factory s.heap w →
-      Γ.findField? f = some d →
-      IsOfTy s.env.factory w (fieldMonoTy Γ d) →
-      apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
-        (writeT (fieldMonoTy Γ d) (apiVar "$h") (apiVar "$o") (fieldConst f (fieldMonoTy Γ d))
-          (apiVar "$w")) = some h' →
-      CheckedConstraint Γ s.env.factory (fieldDeclTy d) w →
-      EvalIRCmd Γ s (.writeField obj f rhs md) { s with heap := h' } []
   /-- A type test of an object's type (`TypeTest`), written to a variable that holds a value of
   the type of the test's Boolean, as for an assignment; it reads no heap. -/
   | instanceOf {s x obj ty md v mty b σ'} :
@@ -1983,7 +2223,7 @@ inductive CallProc (Γ : UnorderedProgram) :
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
       StoreSafe s.env.factory s.heap σ₀ →
       (n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
-        Core.Expression.eval s.env.factory σ₀ (eraseExpr Γ pre.cond) ≠
+        Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
           some (HasBool.ffVal (P := Core.Expression) s.env.factory)) →
       RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE) →
       lhs.Nodup →
@@ -1992,7 +2232,7 @@ inductive CallProc (Γ : UnorderedProgram) :
       List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs →
       UpdateStates σG lhs outs σ' →
       CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := sE.heap }
-        (requiresEvents Γ p md s.env.factory σ₀ ++
+        (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs ++
             ensuresEvents Γ p.ensures (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ sE)
   /-- The callee ended with the exception `v`. The globals are copied back; every result,
@@ -2004,14 +2244,14 @@ inductive CallProc (Γ : UnorderedProgram) :
       CallFrame Γ s.env.factory s.env.store p args lhs σ₀ →
       StoreSafe s.env.factory s.heap σ₀ →
       (n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
-        Core.Expression.eval s.env.factory σ₀ (eraseExpr Γ pre.cond) ≠
+        Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
           some (HasBool.ffVal (P := Core.Expression) s.env.factory)) →
       RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v) →
       lhs.Nodup →
       GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
       CallProc Γ s lhs n args md
         { s with env := { s.env with store := σG }, heap := sE.heap, exn := some v }
-        (requiresEvents Γ p md s.env.factory σ₀ ++
+        (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
 
   /-- A call of an abstract procedure, without a body or with an opaque one, by its contract,
@@ -2042,9 +2282,9 @@ inductive CallProc (Γ : UnorderedProgram) :
       List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs →
       UpdateStates σG lhs outs σ' →
       CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
-        (requiresEvents Γ p md s.env.factory σ₀ ++
+        (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++
-          assumeEnsuresEvents Γ p s.env.factory σ₀ σ₁)
+          assumeEnsuresEvents Γ p s.env.factory σ₀ (bindHeap σ₁ h'))
 
 /-- A run of the body of `p` from its entry state `s₀` to a normal return or an
 exception. -/
@@ -2098,15 +2338,45 @@ inductive StepProc (Γ : UnorderedProgram)
       StepProc Γ EvalCmd (.running ens ins outs σ₀ (.returned s))
         (ensuresEvents Γ ens ins outs σ₀ s) (.done s.env)
 
+/-- A write of a location of Cortex keeps the state or changes its heap. -/
+theorem EvalCLoc.state_eq {Γ : UnorderedProgram} {f : Fac} {s : CState} {c : Cmd CortexExpression}
+    {s' : CState} {evs : Trace CortexExpression} (h : EvalCLoc Γ f s c s' evs) :
+    s' = s ∨ ∃ h', s' = { s with heap := h' } := by
+  rcases h with hb | ⟨_, _, hw, _⟩ | ⟨_, hw, _⟩
+  · exact .inl hb.noWrite_state
+  · cases hw; exact .inr ⟨_, rfl⟩
+  · cases hw; exact .inr ⟨_, rfl⟩
+
+/-- The write of a location is the same in two programs that agree on evaluation, the lookup of
+fields and the types of fields. -/
+theorem EvalCLoc.congr {Γ₁ Γ₂ : UnorderedProgram} (hce : ceval Γ₁ = ceval Γ₂)
+    (hf : Γ₁.findField? = Γ₂.findField?) (hfm : fieldMonoTy Γ₁ = fieldMonoTy Γ₂)
+    (hcc : CheckedConstraint Γ₁ = CheckedConstraint Γ₂)
+    {f : Fac} {s s' : CState} {loc : Location} {rhs : ExprOrNondet CortexExpression}
+    {md : MetaData CortexExpression} (hn : CortexExpression.toIdent? loc = none)
+    (h : EvalCLoc Γ₁ f s (.set loc rhs md) s' []) : EvalCLoc Γ₂ f s (.set loc rhs md) s' [] := by
+  have hw : ∀ {v}, CState.WriteLoc Γ₁ f s loc v s' → CState.WriteLoc Γ₂ f s loc v s' := by
+    intro v hw
+    cases hw with
+    | field a b c d e g k =>
+      rw [hce] at a; rw [hf] at c; rw [hfm] at e g; rw [hcc] at k
+      exact .field a b c d e g k
+  rcases h with hb | ⟨_, hev, hwr, hwf⟩ | ⟨_, hwr, hwf⟩
+  · exact (EvalCmdStateE.not_set_loc hn hb).elim
+  · rw [hce] at hev
+    exact .eval_set_loc hn hev (hw hwr) hwf
+  · exact .eval_set_loc_nondet hn (hw hwr) hwf
+
 /-- A base command, by `EvalCmdE` on its erasure, whose write is a safe reference and that is no
-check reading `$heap`; the heap is unchanged. -/
-theorem EvalIRCmd.base {Γ : UnorderedProgram} {s : CState} {c : Cmd Core.Expression} {σ' : Store}
+check whose erasure reads `$heap`; the heap is unchanged. -/
+theorem EvalIRCmd.base {Γ : UnorderedProgram} {s : CState} {c : Cmd CortexExpression} {σ' : Store}
     {evs : Trace Core.Expression}
     (h : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ c) σ' evs)
     (hsafe : ∀ x v, σ' x = some v → s.env.store x ≠ some v → SafeRef s.env.factory s.heap v)
-    (hr : c.readsHeap = false) :
+    (hn : NoLocWrite c) (hrh : (eraseCmd Γ c).readsHeap = false)
+    (hr : cmdHasRead c = false ∨ s.env.store heapIdent ≠ none := by first | exact .inl rfl | exact .inl (by decide)) :
     EvalIRCmd Γ s (.cmd c) { s with env := { s.env with store := σ' } } evs :=
-  .baseState (evalCState_iff.2 ⟨σ', h, rfl⟩) hsafe hr
+  .baseState (evalCState_iff.2 ⟨σ', h, rfl⟩) hsafe hrh hn hr
 
 end -- public section
 

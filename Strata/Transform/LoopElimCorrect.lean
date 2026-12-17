@@ -111,7 +111,7 @@ private theorem havocs_run (hvar : WellFormedSemanticEvalVar (P := P) F) (md : M
     let τ' : SemanticStore P := fun y => if y = x then σ y else τ y
     have hup : UpdateState P τ x v τ' :=
       .update hp (by simp [τ', hv]) fun y hxy => by simp [τ', Ne.symm hxy]
-    have hE : EvalE F τ (.cmd (.set x .nondet md)) τ' [] :=
+    have hE : EvalE F τ (.cmd (.set (P.ofIdent x) .nondet md)) τ' [] :=
       EvalCmdE.eval_set_nondet hup ⟨p, ty, hp, hpty, hvty⟩ hvar
     have hrest := havocs_run hvar md M τ' σ
       (fun y hy => by

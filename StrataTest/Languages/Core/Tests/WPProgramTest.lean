@@ -32,7 +32,7 @@ open Core Core.WP Core.DeadDefElim Lambda Imperative Imperative.BigStep Imperati
 def id' (name : String) : CoreIdent := ⟨name, ()⟩
 def int (n : Int) : Expression.Expr := .intConst Core.valueLoc n
 def md : MetaData Expression := #[]
-def iv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .int)
+def iv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .int)
 def gt (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intGtOp a) b
 def add (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intAddOp a) b
 def intTy : Expression.Ty := .forAll [] .int
@@ -57,7 +57,7 @@ def proc (params : List String) (ss : Statements) : Procedure := {
 /-- Translate `ss` with integer parameters `params`: the WP phase, the SSA phase, then
     dead-definition elimination. -/
 def tr (params : List String) (ss : Statements) : Except String Statements := do
-  let (_, _, so) ← wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+  let (_, _, so) ← wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
       (proc params ss) ss
   pure (deadDefElim [] so.out)
 
@@ -65,7 +65,7 @@ def tr (params : List String) (ss : Statements) : Except String Statements := do
     `exit` that targets no enclosing block, which the check rejects. -/
 def trW (params : List String) (ss : Statements) : Except String Statements := do
   let w ← wpEntry (P := Expression) (IdSet.ofList []) (proc params ss).paramTys ss
-  let (_, so) ← ssaLoopFree Lambda.Factory.default (IdSet.ofList []) (proc params ss) w.lay
+  let (_, so) ← ssaLoopFree Lambda.FactoryG.default (IdSet.ofList []) (proc params ss) w.lay
   pure (deadDefElim [] so.out)
 
 /-- `tr`, the empty list on error. -/
@@ -105,7 +105,7 @@ def oblSubsMatch (lay out : Statements) (obls : List (Option (LogEntry Expressio
 
 /-- The obligation program's inputs: the parameters under their entry names. -/
 def inputsOf (params : List String) (ss : Statements) : List CoreIdent :=
-  match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+  match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
       (proc params ss) ss with
   | .ok (_, ρ0, _) => params.map (fun x => Ren.get ρ0 (id' x))
   | .error _ => []
@@ -512,7 +512,7 @@ def errW (ss : Statements) : String :=
 -- fresh entry name `x@0`.
 def inoutProc : Procedure :=
   { proc ["x"] [] with header := { (proc ["x"] []).header with outputs := [(id' "x", .int)] } }
-#guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList []) inoutProc
+#guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList []) inoutProc
     [assert' "a" (gt (iv "x") (int 0))] with
   | .ok (_, ρ0, _) => (Ren.get ρ0 (CoreIdent.mkOld "x")).name == "x@0" &&
       (Ren.get ρ0 (id' "x")).name == "x@0"
@@ -524,7 +524,7 @@ def inoutProc : Procedure :=
     "{",
     "  assert [a]: int.gt(x@0, 0);",
     "}"]
-#guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [id' "x@0"])
+#guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [id' "x@0"])
     (proc ["x"] []) [assert' "a" (gt (iv "x") (int 0))] with
   | .ok (_, ρ0, _) => (Ren.get ρ0 (id' "x")).name == "x@1" | .error _ => false
 
@@ -543,12 +543,12 @@ def procNames (p : Program) : List String :=
   p.decls.filterMap fun d => match d with | .proc q _ => some q.header.name.name | _ => none
 
 -- Two source procedures give two obligation procedures, with the same names.
-#guard match wpSSAProgramWith Lambda.Factory.default [] { decls := [] } [] twoProcs with
+#guard match wpSSAProgramWith Lambda.FactoryG.default [] { decls := [] } [] twoProcs with
   | .ok p => procNames p == ["P", "Q"] | .error _ => false
 
 -- Extraction accepts several obligation procedures: one assert obligation per assert, in
 -- source order.
-#guard match wpSSAProgramWith Lambda.Factory.default [] { decls := [] } [] twoProcs with
+#guard match wpSSAProgramWith Lambda.FactoryG.default [] { decls := [] } [] twoProcs with
   | .ok p => match Core.ObligationExtraction.extractObligations p with
     | .ok obs => obs.toList.map (fun (o : ProofObligation Expression) => (o.label, o.property))
         == [("p1", .assert), ("q1", .assert), ("q2", .assert)]
@@ -562,7 +562,7 @@ def procAxProc : Program :=
               .ax { name := "A", e := .true Core.valueLoc } .empty,
               .proc (namedProc "Q" [assert' "q1" (gt (iv "x") (int 1))]) .empty] }
 
-#guard match wpSSAProgramWith Lambda.Factory.default [] { decls := [] } [] procAxProc with
+#guard match wpSSAProgramWith Lambda.FactoryG.default [] { decls := [] } [] procAxProc with
   | .ok p => (Program.axiomScopes p).map (fun (n, axs) => (n, axs.length)) == [("P", 0), ("Q", 1)]
       && axiomScopesAgree procAxProc p
   | .error _ => false
@@ -585,7 +585,7 @@ def procBody (n : String) (r : Except String Program) : Except String Statements
   | some (.structured ss _) => pure ss
   | _ => throw s!"no procedure {n}"
 
-#guard show' (procBody "P" (wpSSAProgramWith Lambda.Factory.default []
+#guard show' (procBody "P" (wpSSAProgramWith Lambda.FactoryG.default []
     { decls := globalProg.decls.take 1 } [] globalProg)) == lines [
     "{",
     "  assert [p1]: int.gt(x@1, 0);",
@@ -608,7 +608,7 @@ def mentions (ss : Statements) (x : CoreIdent) : Bool := (Block.idents ss).conta
 
 /-- The entry name of the parameter `x` in the translation of `ss`. -/
 def entryOf (params : List String) (ss : Statements) (x : String) : CoreIdent :=
-  match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+  match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
       (proc params ss) ss with
   | .ok (_, ρ0, _) => Ren.get ρ0 (id' x)
   | .error _ => id' x
@@ -1021,7 +1021,7 @@ def blockRedeclared : Statements := [block' "L" [init' "z" (iv "x"),
 
 -- The SSA phase's substitution maps the name of the guarded program, and `substObl sub e` is the
 -- emitted condition.
-#guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+#guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
     (proc ["c"] redeclared) redeclared with
   | .ok (w, _, so) => oblSubsMatch w.lay so.out so.obls
   | .error _ => false
@@ -1049,9 +1049,9 @@ def saveLocal : Statements := [init' "z" (iv "x"),
     "}"]
 
 def oldRead : Statements := [set' "x" (add (iv "x") (int 1)),
-  assert' "a" (gt (iv "x") (.fvar Core.valueLoc (CoreIdent.mkOld "x") (some .int)))]
+  assert' "a" (gt (iv "x") (.read Core.valueLoc (CoreIdent.mkOld "x") (some .int)))]
 #guard show' (do
-    let (_, _, so) ← wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+    let (_, _, so) ← wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
         inoutProc oldRead
     pure (deadDefElim [] so.out)) == lines [
     "{",
@@ -1074,10 +1074,10 @@ copy from a name not annotated with the copy's declared type is defined by a fre
 /-- The SSA phase on a guarded program, without free-variable types and entry renaming, under
     the factory with no functions. -/
 def ssa (lay : Statements) : Except String Statements := do
-  let (_, so) ← ssaEntry (P := Expression) Lambda.Factory.default (IdSet.ofList []) [] [] [] lay
+  let (_, so) ← ssaEntry (P := Expression) Lambda.FactoryG.default (IdSet.ofList []) [] [] [] lay
   pure so.out
 
-def bv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .bool)
+def bv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .bool)
 def initB (x : String) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] .bool) (.det e) md))
 def tt' : Expression.Expr := .boolConst Core.valueLoc true
@@ -1136,7 +1136,7 @@ def ff' : Expression.Expr := .boolConst Core.valueLoc false
     "}"]
 -- A copy from a name without an annotation, or annotated with another type than the declared
 -- type of the copy, is not propagated: a fresh `init` defines the copy.
-#guard show' (ssa [init' "y" (.fvar Core.valueLoc (id' "a") none), assert' "p" (gt (iv "y") (int 0))]) ==
+#guard show' (ssa [init' "y" (.read Core.valueLoc (id' "a") none), assert' "p" (gt (iv "y") (int 0))]) ==
   lines [
     "{",
     "  var y@0 : int := a;",
@@ -1241,7 +1241,7 @@ def dbl (ty : Option Lambda.LMonoTy) (a : Expression.Expr) : Expression.Expr :=
   .app Core.valueLoc (.op Core.valueLoc ⟨"dbl", ()⟩ ty) a
 
 -- The application of `dbl` to a literal is evaluated by its concrete evaluator.
-#guard show' (ssaWith (Lambda.Factory.ofArray #[dblFunc])
+#guard show' (ssaWith (Lambda.FactoryG.ofArray #[dblFunc])
   [init' "y" (dbl (some (.arrow .int .int)) (int 21)), assert' "p" (gt (iv "y") (int 0))]) ==
   lines [
     "{",
@@ -1250,7 +1250,7 @@ def dbl (ty : Option Lambda.LMonoTy) (a : Expression.Expr) : Expression.Expr :=
     "}"]
 -- An application whose operator is annotated with another type than the declared one is not
 -- evaluated: the definition of `y` keeps the application.
-#guard (ssaWith (Lambda.Factory.ofArray #[dblFunc])
+#guard (ssaWith (Lambda.FactoryG.ofArray #[dblFunc])
     [init' "y" (dbl (some (.arrow .bool .int)) (int 21)),
       assert' "p" (gt (iv "y") (int 0))]).toOption ==
   some [init' "y@0" (dbl (some (.arrow .bool .int)) (int 21)),
@@ -1271,7 +1271,7 @@ def pick (ty : Option Lambda.LMonoTy) (a b : Expression.Expr) : Expression.Expr 
 
 -- The application of `pick` at the instance `int → int → int` of its type `a → a → a` is
 -- evaluated by its concrete evaluator.
-#guard show' (ssaWith (Lambda.Factory.ofArray #[pickFunc])
+#guard show' (ssaWith (Lambda.FactoryG.ofArray #[pickFunc])
   [init' "y" (pick (some (.arrow .int (.arrow .int .int))) (int 7) (int 8)),
     assert' "p" (gt (iv "y") (int 0))]) ==
   lines [
@@ -1280,7 +1280,7 @@ def pick (ty : Option Lambda.LMonoTy) (a b : Expression.Expr) : Expression.Expr 
     "  assert [p]: int.gt(y@0, 0);",
     "}"]
 -- An annotation that is not an instance of `a → a → a` (two argument types) is not evaluated.
-#guard (ssaWith (Lambda.Factory.ofArray #[pickFunc])
+#guard (ssaWith (Lambda.FactoryG.ofArray #[pickFunc])
     [init' "y" (pick (some (.arrow .int (.arrow .bool .int))) (int 7) (.boolConst Core.valueLoc true)),
       assert' "p" (gt (iv "y") (int 0))]).toOption ==
   some [init' "y@0" (pick (some (.arrow .int (.arrow .bool .int))) (int 7)
@@ -1294,7 +1294,7 @@ def initF (x : String) (e : Expression.Expr) : Statement :=
 -- is a beta-redex.
 #guard show' (ssa [init' "c" (add (iv "n") (int 1)),
   initF "f" (.abs Core.valueLoc "v" (some .int) (add (.bvar Core.valueLoc 0) (iv "c"))),
-  init' "r" (.app Core.valueLoc (.fvar Core.valueLoc (id' "f") (some (.arrow .int .int))) (int 2)),
+  init' "r" (.app Core.valueLoc (.read Core.valueLoc (id' "f") (some (.arrow .int .int))) (int 2)),
   assert' "ok" (gt (iv "r") (int 0))]) == lines [
     "{",
     "  var c@0 : int := int.add(n, 1);",
@@ -1308,7 +1308,7 @@ def initF (x : String) (e : Expression.Expr) : Statement :=
 /-- Does the SSA phase on the guarded program of `ss` record one entry per obligation of the
     guarded program, in order, each one the emitted obligation under its substitution? -/
 def recordOK (params : List String) (ss : Statements) : Bool :=
-  match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+  match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
       (proc params ss) ss with
   | .ok (w, _, so) =>
     (oblSubs so.obls).map (·.1) == oblLabels w.lay && oblSubsMatch w.lay so.out so.obls
@@ -1326,7 +1326,7 @@ def recordOK (params : List String) (ss : Statements) : Bool :=
 def droppedRecord : Statements := [block' "L" [exit' "L", havocInit "h",
     ite' (c0 "c") [assert' "p" (gt (iv "h") (int 0))] []],
   assert' "q" (gt (iv "c") (int 0))]
-#guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+#guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
     (proc ["c"] droppedRecord)
     droppedRecord with
   | .ok (w, _, so) => skNames w.sk == [] && (oblSubs so.obls).map (·.1) == ["q"]
@@ -1335,7 +1335,7 @@ def droppedRecord : Statements := [block' "L" [exit' "L", havocInit "h",
 -- A guard that folds to a literal is recorded by the SSA phase with its literal value.
 def litGuard : Statements := [ite' tt' [assert' "t" (gt (iv "x") (int 0))]
   [assert' "e" (gt (iv "x") (int 1))], assert' "a" (gt (iv "x") (int 2))]
-#guard match wpSSALoopFree Lambda.Factory.default (IdSet.ofList []) (IdSet.ofList [])
+#guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [])
     (proc ["x"] litGuard) litGuard with
   | .ok (_, _, so) =>
     so.defs.map (fun ((k, v) : Expression.Ident × SVal Expression) => (k.name, match v with

@@ -967,7 +967,7 @@ private def unannotatedSelfCall : Core.Program :=
 private def mutualNonUniform : Core.Program :=
   { decls := [
       .recFuncBlock [recFn "f" "a" (callOf "g" intLit),
-                     recFn "g" "b" (callOf "f" (.fvar Core.coreLoc ⟨"x", ()⟩ none))] .empty,
+                     recFn "g" "b" (callOf "f" (.read Core.coreLoc ⟨"x", ()⟩ none))] .empty,
       callsF] }
 
 /-- info: ACCEPTED -/
@@ -993,7 +993,7 @@ procedure P ()
 private def growingSelfCall : Core.Program :=
   { decls := [
       .recFuncBlock [recFn "f" "a" (callOf "f"
-        (.abs Core.coreLoc "z" (some .int) (.fvar Core.coreLoc ⟨"x", ()⟩ none)))] .empty,
+        (.abs Core.coreLoc "z" (some .int) (.read Core.coreLoc ⟨"x", ()⟩ none)))] .empty,
       callsF] }
 
 /-- info: ACCEPTED -/

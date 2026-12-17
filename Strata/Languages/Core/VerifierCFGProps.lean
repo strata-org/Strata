@@ -411,9 +411,10 @@ private theorem holder?_mem {hs : Holders} {runs : Thunk Runs} {a : AssertId Exp
 theorem crossLink_sourceUnit [LiftWorkBudget] (name : String)
     (inputId : AssertId Expression → AssertId Expression)
     (q : Program) (holders : Thunk Holders) (hh : holders.get.cfgByLabel = cfgProcsByLabel q)
-    (runs : Thunk Runs) (isCover : Bool) (t : Target) (n : Option String) :
-    (crossLink name inputId holders runs isCover).sourceUnit t n =
-      CFGLinks.unitOf q ((crossLink name inputId holders runs isCover).rename t n) := by
+    (runs : Thunk Runs) (headEnv : CexA Expression Command → IEnv Expression) (isCover : Bool)
+    (t : Target) (n : Option String) :
+    (crossLink name inputId holders runs headEnv isCover).sourceUnit t n =
+      CFGLinks.unitOf q ((crossLink name inputId holders runs headEnv isCover).rename t n) := by
   simp only [crossLink]
   cases t with
   | assert a =>
@@ -538,7 +539,7 @@ theorem coreLinkedPhases_symExec_split [LiftWorkBudget] (options : VerifyOptions
         some (pre.map (·.cfgCarriers.link), x, post.map PhaseRecord.link) ∧
       (∀ r ∈ pre, CFGLinks.AboveSymExec r.cfgCarriers.link r.input r.output) ∧
       ∃ name inputId holders runs, holders.get.cfgByLabel = CFGSymExecLink.cfgProcsByLabel s.input ∧
-        x.link = CFGSymExecLink.crossLink name inputId holders runs := by
+        x.link = CFGSymExecLink.crossLink name inputId holders runs x.headEnv := by
   have hdec : coreLinkedPhases options moreFns =
       (transformLinkedPhases options ++
         preSymbolicEvalPipelinePhases.map (fun phase =>
@@ -570,7 +571,7 @@ theorem coreLinkedPhases_symExec_split [LiftWorkBudget] (options : VerifyOptions
   obtain ⟨x, hsx, name, inputId, holders, runs, hhol, hxl⟩ : ∃ x, s.cfgCarriers.cross = some x ∧
       ∃ name inputId holders runs,
         holders.get.cfgByLabel = CFGSymExecLink.cfgProcsByLabel s.input ∧
-        x.link = CFGSymExecLink.crossLink name inputId holders runs := by
+        x.link = CFGSymExecLink.crossLink name inputId holders runs x.headEnv := by
     simp only [PhaseRecord.cfgCarriers, PipelinePhase.cfgCarriers, hs, withSymExecCFGLink,
       symExecCexLink, Option.map_some]
     exact ⟨_, rfl, _, _, _, _, rfl, rfl⟩
@@ -612,7 +613,7 @@ theorem CFGCross.crossAt_eq (x : CFGCross) (isCover : Bool) (π : String → Opt
     · rfl
   rw [h1, h2, x.lift_eq]
   unfold CFGCross.runAt
-  generalize (o.chain.head?.map (·.cfg.getEnv)).bind
+  generalize (o.chain.head?.map x.headEnv).bind
     (fun env => (x.modelRun isCover tC env).map (env, ·)) = run
   rcases run with _ | ⟨env, _ | r, w⟩ <;> rfl
 
@@ -757,7 +758,7 @@ theorem verify_counterexample_sound_cfg
       (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).2)
     s.input pre (PhaseRecord.Chained.append_left _ _ hch) hpre hlast
   have hsu := hx ▸ @CFGSymExecLink.crossLink_sourceUnit w name
-    inputId s.input holders hholders runs k
+    inputId s.input holders hholders runs x.headEnv k
     (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).1
     (runtimeState result.target (some n) (post.map (@PhaseRecord.link w))).2
   rw [← hsu] at hupper
@@ -771,7 +772,7 @@ theorem verify_counterexample_sound_cfg
     (post.map (@PhaseRecord.link w)) (x.link k) (pre.map (@PhaseRecord.cfgCarriers w · |>.link))
     hlower
     (hx ▸ @CFGSymExecLink.crossLink_preserves w name inputId
-      holders runs k π _ _ _ _) hupper
+      holders runs x.headEnv x.headEnv_factory k π _ _ _ _) hupper
     _ hprod
   rw [htop] at hsound
   exact hsound

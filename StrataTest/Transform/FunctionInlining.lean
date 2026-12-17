@@ -20,22 +20,22 @@ section FunctionInliningTests
 /-- A user-defined function `incr(x : int) : int { x }` — has a body, hence
     inlinable. Shared by several tests below. -/
 private def incrLF : Lambda.LFunc Core.CoreLParams :=
-  Lambda.LFunc.mk (name := ⟨"incr", ()⟩)
+  Lambda.LFuncG.mk (name := ⟨"incr", ()⟩)
     (inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)]) (output := Lambda.LMonoTy.int)
-    (body := some (.fvar default ⟨"x", ()⟩ (some Lambda.LMonoTy.int)))
+    (body := some (.read default ⟨"x", ()⟩ (some Lambda.LMonoTy.int)))
 
 /-! ### Test: inlineFuncDefs on a literal is identity -/
 
 #guard
   let m : Core.ExpressionMetadata := default
-  let lit : Lambda.LExpr Core.CoreLParams.mono := .const m (.intConst 42)
+  let lit : Core.CoreExpr := .const m (.intConst 42)
   inlineFuncDefs Core.Factory id lit == lit
 
 /-! ### Test: inlineFuncDefsBounded at depth 0 is identity -/
 
 #guard
   let m : Core.ExpressionMetadata := default
-  let lit : Lambda.LExpr Core.CoreLParams.mono := .const m (.intConst 42)
+  let lit : Core.CoreExpr := .const m (.intConst 42)
   inlineFuncDefsBounded Core.Factory 0 lit == lit
 
 /-! ### Test: inlineFuncDefs leaves primitives (no body) unchanged -/
@@ -54,9 +54,9 @@ private def incrLF : Lambda.LFunc Core.CoreLParams :=
 -- substitution yields `.const m (.intConst 42)` with `m = default`).
 #guard
   let m : Core.ExpressionMetadata := default
-  match Lambda.Factory.tryAddAll Core.Factory #[incrLF] with
+  match Lambda.FactoryG.tryAddAll Core.Factory #[incrLF] with
   | .ok factory =>
-    let call : Lambda.LExpr Core.CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       .app m (.op m ⟨"incr", ()⟩ none) (.const m (.intConst 42))
     inlineFuncDefs factory id call == .const m (.intConst 42)
   | .error _ => false
@@ -69,16 +69,16 @@ private def incrLF : Lambda.LFunc Core.CoreLParams :=
 #guard
   let m : Core.ExpressionMetadata := default
   let gLF : Lambda.LFunc Core.CoreLParams :=
-    Lambda.LFunc.mk (name := ⟨"g", ()⟩)
+    Lambda.LFuncG.mk (name := ⟨"g", ()⟩)
       (inputs := [(⟨"y", ()⟩, Lambda.LMonoTy.int)]) (output := Lambda.LMonoTy.int)
       (body := some (.app m (.op m ⟨"incr", ()⟩ none)
-                       (.fvar m ⟨"y", ()⟩ (some Lambda.LMonoTy.int))))
-  match Lambda.Factory.tryAddAll Core.Factory #[incrLF, gLF] with
+                       (.read m ⟨"y", ()⟩ (some Lambda.LMonoTy.int))))
+  match Lambda.FactoryG.tryAddAll Core.Factory #[incrLF, gLF] with
   | .ok factory =>
-    let nestedArgs : Lambda.LExpr Core.CoreLParams.mono :=
+    let nestedArgs : Core.CoreExpr :=
       .app m (.op m ⟨"incr", ()⟩ none)
         (.app m (.op m ⟨"incr", ()⟩ none) (.const m (.intConst 42)))
-    let nestedBody : Lambda.LExpr Core.CoreLParams.mono :=
+    let nestedBody : Core.CoreExpr :=
       .app m (.op m ⟨"g", ()⟩ none) (.const m (.intConst 42))
     (inlineFuncDefs factory id nestedArgs == .const m (.intConst 42)) &&
     (inlineFuncDefs factory id nestedBody == .const m (.intConst 42))
@@ -92,11 +92,11 @@ inline within them. -/
 
 #guard
   let m : Core.ExpressionMetadata := default
-  match Lambda.Factory.tryAddAll Core.Factory #[incrLF] with
+  match Lambda.FactoryG.tryAddAll Core.Factory #[incrLF] with
   | .ok factory =>
-    let incr42 : Lambda.LExpr Core.CoreLParams.mono :=
+    let incr42 : Core.CoreExpr :=
       .app m (.op m ⟨"incr", ()⟩ none) (.const m (.intConst 42))
-    let c42 : Lambda.LExpr Core.CoreLParams.mono := .const m (.intConst 42)
+    let c42 : Core.CoreExpr := .const m (.intConst 42)
     -- `fun x => incr(42)` → `fun x => 42`
     (inlineFuncDefs factory id (.abs m "x" (some Lambda.LMonoTy.int) incr42)
         == .abs m "x" (some Lambda.LMonoTy.int) c42) &&
@@ -119,21 +119,21 @@ fallback matching succeed — second check.) -/
 #guard
   let m : Core.ExpressionMetadata := default
   let polyLF : Lambda.LFunc Core.CoreLParams :=
-    Lambda.LFunc.mk (name := ⟨"poly", ()⟩)
+    Lambda.LFuncG.mk (name := ⟨"poly", ()⟩)
       (typeArgs := ["a"])
       (inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.ftvar "a")])
       (output := Lambda.LMonoTy.ftvar "a")
-      (body := some (.fvar m ⟨"x", ()⟩ (some (Lambda.LMonoTy.ftvar "a"))))
-  match Lambda.Factory.tryAddAll Core.Factory #[polyLF] with
+      (body := some (.read m ⟨"x", ()⟩ (some (Lambda.LMonoTy.ftvar "a"))))
+  match Lambda.FactoryG.tryAddAll Core.Factory #[polyLF] with
   | .ok factory =>
     -- Unannotated op + untyped argument: no type constraint, `instantiateBody?`
     -- fails, and the call is left exactly as-is.
-    let callUntyped : Lambda.LExpr Core.CoreLParams.mono :=
-      .app m (.op m ⟨"poly", ()⟩ none) (.fvar m ⟨"y", ()⟩ none)
+    let callUntyped : Core.CoreExpr :=
+      .app m (.op m ⟨"poly", ()⟩ none) (.read m ⟨"y", ()⟩ none)
     (inlineFuncDefs factory id callUntyped == callUntyped) &&
     -- Control: a typed argument gives the fallback matching a type, so the
     -- same function DOES inline (to the substituted body, i.e. the argument).
-    let callTyped : Lambda.LExpr Core.CoreLParams.mono :=
+    let callTyped : Core.CoreExpr :=
       .app m (.op m ⟨"poly", ()⟩ none) (.const m (.intConst 42))
     (inlineFuncDefs factory id callTyped == .const m (.intConst 42))
   | .error _ => false
@@ -146,20 +146,24 @@ renamed to `d` and `c`, gives the same call to `opPair` up to that renaming. -/
 
 private def inlineRenamed (tyX tyY : Lambda.LMonoTy) : Std.Format :=
   let m : Core.ExpressionMetadata := default
-  match Lambda.Factory.tryAddAll Core.Factory
+  match Lambda.FactoryG.tryAddAll Core.Factory
       #[Lambda.RenamingFixtures.opPair, Lambda.RenamingFixtures.wrapPair m] with
   | .ok factory =>
-    let call : Lambda.LExpr Core.CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       .app m (.app m (.op m ⟨"wrapPair", ()⟩ (some (.arrow tyX (.arrow tyY .bool))))
-        (.fvar m ⟨"u", ()⟩ (some tyX))) (.fvar m ⟨"v", ()⟩ (some tyY))
-    (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono).format (inlineFuncDefs factory id call)
+        (.read m ⟨"u", ()⟩ (some tyX))) (.read m ⟨"v", ()⟩ (some tyY))
+    (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono _).format (inlineFuncDefs factory id call)
   | .error _ => "factory error"
 
-/-- info: ((~opPair : (arrow b (arrow a bool))) (u : b) (v : a)) -/
+/--
+info: ((~opPair : (arrow b (arrow a bool))) (u : b) (v : a))
+-/
 #guard_msgs in
 #eval inlineRenamed (.ftvar "b") (.ftvar "a")
 
-/-- info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c)) -/
+/--
+info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c))
+-/
 #guard_msgs in
 #eval inlineRenamed (.ftvar "d") (.ftvar "c")
 
@@ -170,11 +174,11 @@ and the body; this places an inlinable call in each and pins the result. -/
 
 #guard
   let m : Core.ExpressionMetadata := default
-  match Lambda.Factory.tryAddAll Core.Factory #[incrLF] with
+  match Lambda.FactoryG.tryAddAll Core.Factory #[incrLF] with
   | .ok factory =>
-    let incr42 : Lambda.LExpr Core.CoreLParams.mono :=
+    let incr42 : Core.CoreExpr :=
       .app m (.op m ⟨"incr", ()⟩ none) (.const m (.intConst 42))
-    let c42 : Lambda.LExpr Core.CoreLParams.mono := .const m (.intConst 42)
+    let c42 : Core.CoreExpr := .const m (.intConst 42)
     -- `∀ x : int, [trigger incr(42)] incr(42)` → both trigger and body become `42`
     (inlineFuncDefs factory id
         (.quant m .all "x" (some Lambda.LMonoTy.int) incr42 incr42)
@@ -191,13 +195,13 @@ inlining traversal (changing the result vs. `id`). -/
 
 #guard
   let m : Core.ExpressionMetadata := default
-  let pp : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono :=
+  let pp : Core.CoreExpr → Core.CoreExpr :=
     fun e => match e with
       | .const em (.intConst 42) => .const em (.intConst 999)
       | _ => e
-  match Lambda.Factory.tryAddAll Core.Factory #[incrLF] with
+  match Lambda.FactoryG.tryAddAll Core.Factory #[incrLF] with
   | .ok factory =>
-    let call : Lambda.LExpr Core.CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       .app m (.op m ⟨"incr", ()⟩ none) (.const m (.intConst 42))
     -- (a) On a bare leaf with no call to inline, `postProcess` still fires
     --     (the `| none => postProcess e'` branch), proving it runs on
@@ -219,14 +223,14 @@ inlining traversal (changing the result vs. `id`). -/
 #guard
   let m : Core.ExpressionMetadata := default
   let fLF : Lambda.LFunc Core.CoreLParams :=
-    Lambda.LFunc.mk (name := ⟨"f", ()⟩)
+    Lambda.LFuncG.mk (name := ⟨"f", ()⟩)
       (inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)]) (output := Lambda.LMonoTy.int)
       (body := some (.app m (.op m ⟨"Int.Neg", ()⟩ none)
                        (.app m (.op m ⟨"f", ()⟩ none)
-                         (.fvar m ⟨"x", ()⟩ (some Lambda.LMonoTy.int)))))
-  match Lambda.Factory.tryAddAll Core.Factory #[fLF] with
+                         (.read m ⟨"x", ()⟩ (some Lambda.LMonoTy.int)))))
+  match Lambda.FactoryG.tryAddAll Core.Factory #[fLF] with
   | .ok factory =>
-    let call : Lambda.LExpr Core.CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       .app m (.op m ⟨"f", ()⟩ none) (.const m (.intConst 42))
     -- depth 0: identity (the call is left as-is)
     (inlineFuncDefsBounded factory 0 call == call) &&
@@ -266,13 +270,13 @@ private def runInliningGetProc (pgm : Core.Program)
   ((runInlining pgm factory maxDepth).map (·.2.decls)).getD [] |>.findSome?
     (fun d => match d with | .proc p _ => some p | _ => none)
 
-private def bodyTrue : Lambda.LExpr Core.CoreLParams.mono := .const default (.boolConst true)
+private def bodyTrue : Core.CoreExpr := .const default (.boolConst true)
 
 private def myConst : Lambda.LFunc Core.CoreLParams :=
-  Lambda.LFunc.mk (name := ⟨"myConst", ()⟩) (inputs := []) (output := .bool) (body := some bodyTrue)
+  Lambda.LFuncG.mk (name := ⟨"myConst", ()⟩) (inputs := []) (output := .bool) (body := some bodyTrue)
 
 private def wrapper : Lambda.LFunc Core.CoreLParams :=
-  Lambda.LFunc.mk (name := ⟨"wrapper", ()⟩) (inputs := []) (output := .bool)
+  Lambda.LFuncG.mk (name := ⟨"wrapper", ()⟩) (inputs := []) (output := .bool)
     (body := some myConst.opExpr)
 
 /-! ### Test: `inlineFuncDefsInProgram` inlines through an axiom

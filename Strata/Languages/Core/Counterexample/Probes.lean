@@ -44,15 +44,15 @@ public section
 structure ProbeEntry where
   fn : String
   ty : LMonoTy
-  args : List (LExpr CoreLParams.mono)
-  value : LExpr CoreLParams.mono
+  args : List (Core.CoreExpr)
+  value : Core.CoreExpr
 
 /-- The application values a solver's model gives, in the order they were asked for. -/
 abbrev ProbeTable := List ProbeEntry
 
 /-- The form in which a probe table compares arguments: without metadata and type
     annotations. -/
-@[expose] def probeKey (e : LExpr CoreLParams.mono) :=
+@[expose] def probeKey (e : Core.CoreExpr) :=
   (LExpr.eraseMetadata e).eraseTypes
 
 /-- The value `table` gives the function named `name` at the type annotation `ty` on `args`:

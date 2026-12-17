@@ -52,7 +52,7 @@ open Imperative Lambda
 def modelValue (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option Expression.Expr)
     (sym : Expression.Expr) (defined : Std.HashSet String := {}) : Option Expression.Expr :=
   match sym with
-  | .fvar _ x (some ty) =>
+  | .read _ x (some ty) =>
     (model x).orElse fun _ =>
       if defined.contains x.name then none else defaultValueIn F ty
   | _ => none
@@ -61,7 +61,7 @@ def modelValue (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option Ex
 def definedNames (defs : List Def) : Std.HashSet String :=
   .ofList <| defs.filterMap fun d =>
     match d.sym with
-    | .fvar _ x _ => some x.name
+    | .read _ x _ => some x.name
     | _ => none
 
 /-- A model of obligation `o`, completed by `o`'s definitions (`withDefValuesW`), with the names
@@ -115,7 +115,7 @@ def guardUnderW (F : Lambda.Factory CoreLParams) (model : CoreIdent → Option E
   let vars := LExpr.freeVars g
   let σ : RStore Expression := fun y =>
     (vars.find? (·.1 == y)).bind fun (y, ty) =>
-      modelValue F model (.fvar symExecLoc y ty) defined
+      modelValue F model (.read symExecLoc y ty) defined
   match ← evalBoundedW fuel F σ g with
   | some (.boolConst _ b) => return some b
   | _ => return none
@@ -134,12 +134,12 @@ def withDefValuesW (F : Lambda.Factory CoreLParams) (fuel : Nat)
   let defined := definedNames defs
   let ov ← defs.reverse.foldlM (init := ({} : Std.HashMap CoreIdent Expression.Expr)) fun ov d =>
     match d.sym with
-    | .fvar _ s _ =>
+    | .read _ s _ =>
       if (lookup ov s).isSome then pure ov else do
       let vars := LExpr.freeVars d.value
       let σ : RStore Expression := fun y =>
         (vars.find? (·.1 == y)).bind fun (y, ty) =>
-          modelValue F (lookup ov) (.fvar symExecLoc y ty) defined
+          modelValue F (lookup ov) (.read symExecLoc y ty) defined
       match ← evalBoundedW fuel F σ d.value with
       | some r => pure (ov.insert s r)
       | none => pure ov

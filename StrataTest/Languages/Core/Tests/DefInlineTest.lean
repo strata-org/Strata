@@ -70,7 +70,7 @@ Only `(a + c₁) + c₂` with integer literals `c₁` and `c₂`, at the root, i
 Substituting it would create a beta redex. -/
 
 #guard di [initInt "f" (.abs Core.valueLoc "" (some .int) (.bvar Core.valueLoc 0)),
-    assert' "a" (gt (.app Core.valueLoc (.fvar Core.valueLoc (id' "f") none) (int 1)) (int 0))] == lines [
+    assert' "a" (gt (.app Core.valueLoc (.read Core.valueLoc (id' "f") none) (int 1)) (int 0))] == lines [
     "{",
     "  var f : int := fun __q0 : int => __q0;",
     "  assert [a]: int.gt(f(1), 0);",

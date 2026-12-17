@@ -98,7 +98,7 @@ the negation of one, is then one hash-set lookup instead of a comparison with ev
 /-- A Core expression with its metadata erased, as a hash-set key: two keys are equal exactly
     when the expressions are equal up to metadata (`LExpr.eqModuloMeta`). -/
 structure MetaFreeExpr where
-  expr : Lambda.LExpr ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩
+  expr : Lambda.LExprId ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩
   deriving DecidableEq
 
 instance : Hashable MetaFreeExpr := ⟨fun k => Lambda.LExpr.hashExpr k.expr⟩
@@ -110,8 +110,8 @@ instance : LawfulHashable MetaFreeExpr where
 @[expose] def MetaFreeExpr.of (e : Expression.Expr) : MetaFreeExpr := ⟨e.eraseMetadata⟩
 
 /-- The argument `x` of a negation `Bool.Not(x)` at `bool → bool`, with metadata erased. -/
-@[expose] def negArg? : Lambda.LExpr ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩ →
-    Option (Lambda.LExpr ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩)
+@[expose] def negArg? : Lambda.LExprId ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩ →
+    Option (Lambda.LExprId ⟨⟨Unit, CoreLParams.IDMeta⟩, Lambda.LMonoTy⟩)
   | .app _ (.op _ o (some ty)) x =>
     if o.name == "Bool.Not" && ty == Lambda.LMonoTy.arrow .bool .bool then some x else none
   | _ => none

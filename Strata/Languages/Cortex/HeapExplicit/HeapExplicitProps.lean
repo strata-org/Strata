@@ -23,6 +23,8 @@ import all Init.Data.String.TakeDrop
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import Strata.Util.ExceptProps
 import Strata.Languages.Cortex.HeapProps
+import Strata.Languages.Cortex.SemanticsProps
+import Strata.DL.Imperative.CmdSemanticsProps
 import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.Util.RelationsProps
 
@@ -47,25 +49,21 @@ of the pass and of its lowered commands that its proof composes:
   `FrameFresh`, `FramePre`, `EntryFresh`, `EntryPre`, `StateRel`: the relations of the
   correctness theorem and of its simulation.
 - `safeStart_of`: a run from an environment of `heapRinSafe` starts safe (`SafeStart`).
-- `writeField_lowered`, `readField_lowered`: a lowered field write and read evaluate the
-  relation's terms.
 - `evalCmdE_offHeap`: a base command runs the same way in stores that agree off the heap's
   names.
-- `write_runs`, `read_runs`: the assignment of a lowered field write and read runs, from a
-  store that agrees with the source's off the heap's names, to one that agrees with the
-  source's after the access.
+- `write_runs`: the assignment of a lowered field write runs, from a store that agrees with the
+  source's off the heap's names, to one that agrees with the source's after the write.
 - `allocated_isRef`, `write_isHeap`: the sorts of the relation's heap terms' arguments and
   values.
 - `ofTy_ground`, `eval_writeT_api`: a value of a ground type is an element of its sort, and a
   write term over expressions evaluates as the relation's write term over the values of those
   expressions.
 - `HTrace`, `heapTraceRel_of_HTrace`, `HTrace.append`: the trace relation event by event.
-- `eval_readAllocated`: the lowered assumption of a read has the value of the relation's.
 - `eval_notT`, `eval_orT`, `eval_impliesT`: Core's typed negation, disjunction and implication
   evaluate as Boolean negation, disjunction and implication in a lawful heap API model.
-- `lowerBody_ok`, `lowerCmd_writeField`, `lowerCmd_readField`, `lowerCmd_new`,
-  `lowerCmd_readElem`, `lowerCmd_writeElem`, `lowerCmd_arrayLength`, `lowerCmd_newArray`: the
-  shape of a lowered body and of each lowered heap command and array command.
+- `lowerBody_ok`, `lowerCmd_writeField`, `lowerCmd_new`, `lowerCmd_readElem`,
+  `lowerCmd_writeElem`, `lowerCmd_arrayLength`, `lowerCmd_newArray`: the shape of a lowered body
+  and of each lowered heap command and array command.
 - `RunsNormally`, `RunsNormally.steps`, `RunsNormally.append`: commands that each end normally
   step a block across them.
 - `run_not_declares`, `run_eraseMono_heapTy`, `run_eraseMono_locsTy`: the pass refuses a program
@@ -76,8 +74,8 @@ of the pass and of its lowered commands that its proof composes:
   `run_eraseMono_bool`, `run_eraseMono_int`, `run_eraseMono_field`, `run_eraseMono_elem`,
   `eraseExpr_writeT`, `eraseExpr_readT`: the erasure keeps `$Composite`, `Tag`, `bool`, `int`,
   the erased field types, the element types of the arrays, and so the lowered heap terms.
-- `writeField_simulates`, `readField_simulates`, `base_simulates`: a field write, a field read
-  and a base command of the input are simulated by their lowered commands in the output, with
+- `writeField_simulates`, `base_simulates`: a field write and a base command of the input are
+  simulated by their lowered commands in the output, with
   the constraint checks the relation runs after them.
 - `checkedCmd_cast_read`, `procVars_lowered`: the checks after a lowered read are the input's,
   and a lowered body has its input's constrained variables off the heap's names.
@@ -186,7 +184,7 @@ postconditions unchanged. -/
 postconditions read neither such a variable nor `old $heap`. -/
 @[expose] def EntryFresh (e : Entry) : Prop :=
   FrameFresh e.frame ∧
-  ∀ post ∈ e.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+  ∀ post ∈ e.ensures, ∀ x ∈ LocExpr.fvs post.cond,
     ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
 
 /-- The entries of the pass's theorem: entries that name nothing with the prefix `$heap` and
@@ -283,13 +281,13 @@ theorem allocated_isRef {f : Fac} {h o : SemValue}
   have htc := LExpr.HasTypeA_to_typeCheck hty
   have hvars : ∀ n, n = "$h" ∨ n = "$o" → (⟨n, ()⟩ : Core.Expression.Ident) ∈
       LExpr.LExpr.getVars (allocatedT (apiVar "$h") (apiVar "$o")) := by
-    rintro n (rfl | rfl) <;> simp [allocatedT, apiCall, mkApp, apiVar, mkFvar, LExpr.LExpr.getVars]
+    rintro n (rfl | rfl) <;> simp [allocatedT, apiCall, LExpr.mkApp, apiVar]
   obtain ⟨vo, hvo, htco⟩ := hd ⟨"$o", ()⟩ (hvars _ (.inr rfl))
   obtain ⟨vh, hvh, htch⟩ := hd ⟨"$h", ()⟩ (hvars _ (.inl rfl))
   simp only [bindStore, List.lookup, String.reduceBEq, BEq.rfl, Option.some.injEq] at hvo hvh
   subst hvo hvh
-  simp [allocatedT, apiCall, mkApp, apiVar, mkFvar, LExpr.annotateFvars, ValStore.ann, bindStore,
-    List.lookup, LExpr.typeCheck] at htc
+  simp [allocatedT, apiCall, LExpr.mkApp, apiVar, ValStore.ann, bindStore,
+    List.lookup] at htc
   by_cases h1 : LMonoTy.tcons "Heap" [] = h.sort.toMonoTy <;>
     by_cases h2 : LMonoTy.tcons "$Composite" [] = o.sort.toMonoTy <;>
     simp [h1, h2, guard, LMonoTy.isArrow, compositeTy, heapTy, LMonoTy.arrow, failure] at htc
@@ -313,10 +311,18 @@ private theorem ofTy_isGround {f : Fac} {v : SemValue} {t : LMonoTy} (h : IsOfTy
   obtain rfl : t = v.sort.toMonoTy := by simpa [LTy.toMonoType?] using hs
   exact LSort.toMonoTy_isGround _
 
+/-- Denotations of equal Core expressions at one type are equal. -/
+private theorem denote_cast_core {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal Core.CoreLParams tc} {vt : TyVarVal} {e₁ e₂ : Core.Expression.Expr} {τ : LMonoTy}
+    (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ) (h₂ : e₂.HasTypeA [] τ) :
+    LExpr.denote tc op fv vt .nil e₁ τ h₁ = LExpr.denote tc op fv vt .nil e₂ τ h₂ := by
+  subst he; rfl
+
+set_option linter.unusedSimpArgs false in
 /-- A write term evaluates to the model's `Heap.write` on the values of its arguments, the
 field constant's among them. -/
 private theorem eval_writeT {f : Fac} {σ : Store} {t : LMonoTy} (ht : t.IsGround) (r : FieldRef)
-    {H O E : Expr}
+    {H O E : CExpr}
     {xh : SortDenote f.model.tcInterp (heapTy.substTyVars f.tyVarVal)}
     {xo : SortDenote f.model.tcInterp (compositeTy.substTyVars f.tyVarVal)}
     {xw : SortDenote f.model.tcInterp (t.substTyVars f.tyVarVal)}
@@ -339,20 +345,26 @@ private theorem eval_writeT {f : Fac} {σ : Store} {t : LMonoTy} (ht : t.IsGroun
   obtain ⟨hdO, tO, rfl⟩ := (LExpr.denoteEval_eq_mk_iff (M := f) (τ := compositeTy) rfl).mp hO
   obtain ⟨hdE, tE, rfl⟩ := (LExpr.denoteEval_eq_mk_iff (M := f) (τ := t) ht).mp hE
   refine (LExpr.denoteEval_eq_mk_iff (M := f) (τ := heapTy) rfl).mpr ⟨fun x hx => ?_, ?_, ?_⟩
-  · simp only [writeT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, fieldConst,
-      List.foldl_cons, List.foldl_nil, LExpr.LExpr.getVars, List.nil_append, List.append_nil,
+  · simp only [writeT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, fieldConst,
+      LExpr.LExpr.getVars, List.nil_append, List.append_nil,
       List.mem_append] at hx
     rcases hx with (hx | hx) | hx
     · exact hdH x hx
     · exact hdO x hx
     · exact hdE x hx
-  · exact .app (.app (.app (.app .op tH) tO) .op) tE
+  · simp only [writeT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, fieldConst,
+      LExpr.annotateFvars_app, LExpr.annotateFvars_op]
+    exact .app (.app (.app (.app .op tH) tO) .op) tE
   · have h1 := LExpr.HasTypeA.app (m := Core.coreLoc) (.op (m := Core.coreLoc)
       (o := ⟨"Heap.write", ()⟩)
       (ty := [heapTy, compositeTy, fieldTy t, t].foldr LMonoTy.arrow heapTy)) tH
     have h2 := LExpr.HasTypeA.app (m := Core.coreLoc) h1 tO
     have h3 := LExpr.HasTypeA.app (m := Core.coreLoc) h2
       (.op (m := Core.coreLoc) (o := ⟨s!"{r.owner}.{r.field}", ()⟩) (ty := fieldTy t))
+    have h4 := LExpr.HasTypeA.app (m := Core.coreLoc) h3 tE
+    refine (denote_cast_core (by simp only [writeT, apiCall, LExpr.mkApp, List.foldr_cons,
+      List.foldr_nil, fieldConst, LExpr.annotateFvars_app, LExpr.annotateFvars_op,
+      LExpr.annotateFvars_const]; rfl) _ h4).trans ?_
     exact denote_eq_of_Denotes (.app .nil (h_fn := h3) (.app .nil (h_fn := h2) (.app .nil
       (h_fn := h1) (.app .nil (h_fn := .op) (.op .nil) (denote_Denotes _ _ _ _ _ _ _ tH))
       (denote_Denotes _ _ _ _ _ _ _ tO)) (h_arg := .op) (.op .nil))
@@ -361,7 +373,7 @@ private theorem eval_writeT {f : Fac} {σ : Store} {t : LMonoTy} (ht : t.IsGroun
 /-- A write term over expressions whose values are a heap `h`, an object `o` and a value `w`
 of the field's type evaluates as the relation's write term over its API variables bound to
 `h`, `o` and `w`. -/
-theorem eval_writeT_api {f : Fac} {σ : Store} {t : LMonoTy} {r : FieldRef} {H O E : Expr}
+theorem eval_writeT_api {f : Fac} {σ : Store} {t : LMonoTy} {r : FieldRef} {H O E : CExpr}
     {h o w : SemValue} (hh : IsOfTy f h heapTy) (ho : IsOfTy f o compositeTy) (hw : IsOfTy f w t)
     (hH : Core.Expression.eval f σ H = some h) (hO : Core.Expression.eval f σ O = some o)
     (hE : Core.Expression.eval f σ E = some w) :
@@ -375,109 +387,49 @@ theorem eval_writeT_api {f : Fac} {σ : Store} {t : LMonoTy} {r : FieldRef} {H O
   exact (eval_writeT ht r hH hO hE).trans (eval_writeT (σ := bindStore _) ht r
     (LExpr.denoteEval_fvar rfl rfl) (LExpr.denoteEval_fvar rfl rfl)
     (LExpr.denoteEval_fvar rfl rfl)).symm
-/-- A read term over `$heap` and an expression whose values are the heap `h` and an object `v`
-evaluates to the value the relation's read term gives over its API variables bound to them. -/
-theorem readT_to {f : Fac} {σ : Store} {t : LMonoTy} {O : Expr} {r : FieldRef}
-    {h v w : SemValue}
-    (hrd : apiEval f [("$h", h), ("$o", v)] (readT t (apiVar "$h") (apiVar "$o") (fieldConst r t))
-      = some w)
-    (hh : σ (ident heapVar) = some h) (ho : Core.Expression.eval f σ O = some v) :
-    Core.Expression.eval f σ (readT t (mkFvar heapVar) O (fieldConst r t)) = some w := by
-  obtain ⟨hht, -, hw⟩ := read_typed (bs := []) hrd
-  exact ApiTo.read r (ofTy_isGround hw) (.var rfl (LExpr.denoteEval_fvar hh hht.1))
-    (.var rfl ho) w hrd
 
 /-- A source field write is the lowered `$heap := Heap.write($heap, o, C.f, e)`: in a store
-whose `$heap` holds the source heap and in which expressions `O` and `E` evaluate to the
-receiver and to the value written, the lowered term over `O` and `E` evaluates to the source
-heap after the write, and the write keeps the environment, ends normally and emits nothing. -/
+whose `$heap` holds the source heap and in which Core terms `O` and `E` evaluate to the receiver
+and to the value written, which the source evaluates in the view of its state, the lowered term
+over `O` and `E` evaluates to the source heap after the write, and the write keeps the
+environment, ends normally and emits nothing. -/
 theorem writeField_lowered {Γ : UnorderedProgram} {s s' : CState} {obj rhs : Expr}
     {r : FieldRef} {md : MD} {evs : Trace Core.Expression}
     (h : EvalIRCmd Γ s (.writeField obj r rhs md) s' evs) :
-    ∃ v w d, ceval Γ s.env.factory s.env.store obj = some v ∧
-      ceval Γ s.env.factory s.env.store rhs = some w ∧ Γ.findField? r = some d ∧
+    ∃ v w d, ceval Γ s.env.factory s.view obj = some v ∧
+      ceval Γ s.env.factory s.view rhs = some w ∧ Γ.findField? r = some d ∧
       IsOfTy s.env.factory w (fieldMonoTy Γ d) ∧ s'.env = s.env ∧ s'.exn = s.exn ∧ evs = [] ∧
-      ∀ (σ : Store) (O E : Expr), σ (ident heapVar) = some s.heap →
+      ∀ (σ : Store) (O E : CExpr), σ (ident heapVar) = some s.heap →
         Core.Expression.eval s.env.factory σ O = some v →
         Core.Expression.eval s.env.factory σ E = some w →
         Core.Expression.eval s.env.factory σ
-          (writeT (fieldMonoTy Γ d) (mkFvar heapVar) O
+          (writeT (fieldMonoTy Γ d) (apiVar heapVar) O
             (fieldConst r (fieldMonoTy Γ d)) E) = some s'.heap := by
-  cases h with
-  | writeField hv ha hw _ hd hty hwr =>
-    obtain ⟨hvr, hht⟩ := allocated_isRef ha
-    exact ⟨_, _, _, hv, hw, hd, hty, rfl, rfl, rfl, fun σ O E hh ho hE =>
-      (eval_writeT_api hht hvr hty (LExpr.denoteEval_fvar hh hht.1) ho hE).trans hwr⟩
-
-/-- A source field read is the lowered `x := Heap.read($heap, o, C.f)`: in a store whose `$heap`
-holds the source heap and in which an expression `O` evaluates to the receiver, the lowered term
-over `O` evaluates to the value the source reads, which has the type of `x`'s value; the source
-keeps its heap and emits the read's assumptions (`readEvents`). -/
-theorem readField_lowered {Γ : UnorderedProgram} {s s' : CState} {x : Core.Expression.Ident}
-    {obj : Expr} {r : FieldRef} {md : MD} {evs : Trace Core.Expression}
-    (h : EvalIRCmd Γ s (.readField x obj r md) s' evs) :
-    ∃ v w d, ceval Γ s.env.factory s.env.store obj = some v ∧ Γ.findField? r = some d ∧
-      HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w ∧
-      UpdateState Core.Expression s.env.store x w s'.env.store ∧ s'.heap = s.heap ∧
-      s'.env.factory = s.env.factory ∧ s'.exn = s.exn ∧
-      evs = readEvents Γ s.env.factory s.env.store s.heap obj r d md ∧
-      ∀ (σ : Store) (O : Expr), σ (ident heapVar) = some s.heap →
-        Core.Expression.eval s.env.factory σ O = some v →
-        Core.Expression.eval s.env.factory σ
-          (readT (fieldMonoTy Γ d) (mkFvar heapVar) O
-            (fieldConst r (fieldMonoTy Γ d))) = some w := by
-  cases h with
-  | readField hv _ hd hrd hty hup =>
-    exact ⟨_, _, _, hv, hd, hty, hup, rfl, rfl, rfl, rfl, fun σ O hh ho =>
-      readT_to hrd hh ho⟩
+  obtain ⟨v, w, d, h', hv, ha, hw, -, hd, hty, hwr, -, rfl, rfl⟩ := EvalIRCmd.writeField_inv h
+  obtain ⟨hvr, hht⟩ := allocated_isRef ha
+  exact ⟨_, _, _, hv, hw, hd, hty, rfl, rfl, rfl, fun σ O E hh ho hE =>
+    (eval_writeT_api hht hvr hty (LExpr.denoteEval_fvar hh hht.1) ho hE).trans hwr⟩
 
 /-- An assumption of the safety fact of a value in `$heap` (`safeT`) reads `$heap`. -/
-theorem readsHeap_safeT (l : String) (t : LMonoTy) (e : Expr) (md : MD) :
-    (Cmd.assume l (safeT t (mkFvar readHeapVar) e) md).readsHeap = true := by
+theorem readsHeap_safeT {Γ : UnorderedProgram} (l : String) (t : LMonoTy) (e : Expr) (md : MD) :
+    (eraseCmd Γ (Cmd.assume l (safeT t (mkFvar readHeapVar) e) md)).readsHeap = true := by
   unfold safeT
-  split <;> simp [Imperative.Cmd.readsHeap, orT, isNullT, nullableValueT, WFLFunc.opExpr,
-    LFunc.opExpr, LFuncDefined.opExpr, allocatedT, apiCall, mkApp, mkFvar, HasFvars.getFvars,
-    LExpr.LExpr.getVars, readHeapVar]
-
-/-- A free variable of an erased expression is one of the expression, at another type. -/
-theorem mem_freeVars_eraseExpr {Γ : UnorderedProgram} {e : Expr} {x : Core.Expression.Ident}
-    {ty : Option LMonoTy} (hx : (x, ty) ∈ (eraseExpr Γ e).freeVars) :
-    ∃ ty', (x, ty') ∈ e.freeVars := by
-  simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq] at hx
-  obtain ⟨⟨y, ty'⟩, hy, rfl, -⟩ := hx
-  exact ⟨ty', hy⟩
-
-/-- A free variable of an expression is one of its erasure, at another type. -/
-theorem mem_freeVars_of_eraseExpr {Γ : UnorderedProgram} {e : Expr} {x : Core.Expression.Ident}
-    {ty : Option LMonoTy} (hx : (x, ty) ∈ e.freeVars) :
-    ∃ ty', (x, ty') ∈ (eraseExpr Γ e).freeVars := by
-  simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map, Prod.mk.injEq]
-  exact ⟨_, ⟨(x, ty), hx, rfl, rfl⟩⟩
-
-/-- The free variables of the assumption of a read are `$heap` and those of the receiver. -/
-theorem freeVars_readSafeT {t : LMonoTy} {o : Expr} {r : FieldRef} {x : Core.Expression.Ident}
-    {ty : Option LMonoTy} (hx : (x, ty) ∈ (readSafeT t o r).freeVars) :
-    x = ident heapVar ∨ (x, ty) ∈ o.freeVars := by
-  simp only [readSafeT, safeT] at hx
-  split at hx <;>
-  simp only [orT, isNullT, nullableValueT, WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr,
-    readT, allocatedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, mkFvar, fieldConst,
-    List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.cons_append,
-    List.append_nil, List.mem_cons, List.mem_append, Prod.mk.injEq] at hx <;>
-  grind [ident, heapVar]
+  split <;> simp [eraseCmd, eraseExpr, LocExpr.lower, Location.lower, Imperative.Cmd.readsHeap,
+    orT, isNullT, nullableValueT, WFLFunc.opExprL, LFuncG.opExprL, LFuncG.opExpr,
+    LFuncDefined.opExpr, allocatedT, apiCall, LExpr.mkApp, mkFvar, HasFvars.getFvars,
+    readHeapVar]
 
 /-- The free variables of the check of an element access are those of the array and of the
 index. -/
 theorem freeVars_inBoundsT {a i : Expr} {x : Core.Expression.Ident} {ty : Option LMonoTy}
     (hx : (x, ty) ∈ (inBoundsT a i).freeVars) : (x, ty) ∈ a.freeVars ∨ (x, ty) ∈ i.freeVars := by
-  simp only [inBoundsT, andT, intLeT, intLtT, intLitT, lengthT, apiCall, mkApp, List.foldr_cons,
-    List.foldr_nil, List.foldl_cons, List.foldl_nil, LExpr.freeVars, WFLFunc.opExpr,
-    LFunc.opExpr, LFuncDefined.opExpr, List.nil_append, List.append_nil, List.mem_append] at hx
+  simp [inBoundsT, andT, intLeT, intLtT, intLitT, lengthT, apiCall, LExpr.mkApp,
+    WFLFunc.opExprL, LFuncG.opExprL, LFuncG.opExpr, LFuncDefined.opExpr, boolAndFunc] at hx
   grind
 
 /-- In a lawful heap API model, `!a` evaluates to the negation of the Boolean `a` evaluates
 to. -/
-theorem eval_notT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ : Store} {a : Expr}
+theorem eval_notT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ : Store} {a : CExpr}
     {x : Bool} (ha : Core.Expression.eval f σ a = some (SemValue.ofBool f.model.tcInterp x)) :
     Core.Expression.eval f σ (notT a) = some (SemValue.ofBool f.model.tcInterp (!x)) :=
   (LExpr.denoteEval_app_op_bool_iff (T := Core.CoreLParams) (M := f)
@@ -486,7 +438,7 @@ theorem eval_notT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ
 /-- In a lawful heap API model, `a || b` evaluates to the disjunction of the Booleans `a` and
 `b` evaluate to. -/
 theorem eval_orT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ : Store}
-    {a b : Expr} {x y : Bool}
+    {a b : CExpr} {x y : Bool}
     (ha : Core.Expression.eval f σ a = some (SemValue.ofBool f.model.tcInterp x))
     (hb : Core.Expression.eval f σ b = some (SemValue.ofBool f.model.tcInterp y)) :
     Core.Expression.eval f σ (orT a b) = some (SemValue.ofBool f.model.tcInterp (x || y)) := by
@@ -500,7 +452,7 @@ theorem eval_orT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ 
 /-- In a lawful heap API model, `a ==> b` evaluates to the implication between the Booleans `a`
 and `b` evaluate to. -/
 theorem eval_impliesT {Γ : UnorderedProgram} {f : Fac} (hm : HeapApiModel Γ f) {σ : Store}
-    {a b : Expr} {x y : Bool}
+    {a b : CExpr} {x y : Bool}
     (ha : Core.Expression.eval f σ a = some (SemValue.ofBool f.model.tcInterp x))
     (hb : Core.Expression.eval f σ b = some (SemValue.ofBool f.model.tcInterp y)) :
     Core.Expression.eval f σ (impliesT a b) =
@@ -527,7 +479,7 @@ after them. -/
 theorem RunsNormally.steps {Γ : UnorderedProgram} {s s' : CState} {cs : List IRCmd}
     {evs : Trace Core.Expression} (h : RunsNormally Γ s cs s' evs) (hs : s.exn = none)
     (cfg : CFG Label IBlock) (t : Label)
-    (rest : List IRCmd) (tr : TransferCmd Label Core.Expression) :
+    (rest : List IRCmd) (tr : TransferCmd Label CortexExpression) :
     ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (.inBlock cfg t (cs ++ rest) tr s) evs
       (.inBlock cfg t rest tr s') := by
   induction h with
@@ -650,6 +602,12 @@ private theorem eraseRefs_congr {Γ₁ Γ₂ : UnorderedProgram} (h : Γ₁.comp
     simp only [eraseRefs, isRefName, UnorderedProgram.findComposite?, h, eraseRefsList_eq]
     rw [List.map_congr_left ih]
 
+/-- The pass keeps the lookup of fields. -/
+theorem run_findField {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (r : FieldRef) :
+    Γ'.findField? r = Γ.findField? r := by
+  obtain ⟨hc, -⟩ := run_keeps hrun
+  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hc]
+
 /-- The pass keeps the erasure of types and expressions. -/
 theorem run_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     eraseMono Γ' = eraseMono Γ ∧ eraseExpr Γ' = eraseExpr Γ ∧ eraseTy Γ' = eraseTy Γ := by
@@ -658,7 +616,7 @@ theorem run_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     funext t
     simp only [eraseMono, hk, eraseRefs_congr hc]
   refine ⟨hm, ?_, ?_⟩ <;> funext x
-  · unfold eraseExpr; rw [hm]
+  · exact LocExpr.lower_congr hm (run_findField hrun) x
   · cases x; simp only [eraseTy, hm]
 
 /-! ## The shape of the lowered bodies -/
@@ -702,20 +660,6 @@ theorem lowerCmd_writeField {Γ : UnorderedProgram} {rv : List (String × LMonoT
   · cases h; exact ⟨_, ‹_›, rfl⟩
   · cases h
 
-/-- A lowered field read: the assumption of the safety fact of the value read for a field whose
-values have one (`hasSafeT`), and the cast of the value read to the field's declared type. -/
-theorem lowerCmd_readField {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
-    {x : Core.Expression.Ident} {o : Expr} {r : FieldRef} {md : MD} {cs : List IRCmd}
-    (h : lowerCmd Γ rv (.readField x o r md) = .ok cs) :
-    ∃ d, Γ.findField? r = some d ∧ cs =
-      (if hasSafeT (fieldMonoTy Γ d) then
-        [.cmd (.assume "allocated" (readSafeT (fieldMonoTy Γ d) o r) md)] else []) ++
-      [.cast x (mangle (fieldDeclTy d)) (readT (fieldMonoTy Γ d) (mkFvar heapVar) o
-        (fieldConst r (fieldMonoTy Γ d))) .assume md] := by
-  simp only [lowerCmd] at h
-  split at h
-  · cases h; exact ⟨_, ‹_›, rfl⟩
-  · cases h
 
 /-- A lowered allocation: the checks of the initializers (`newChecks`), then the call of
 `Heap.new` on `$heap`, followed by the writes of the fields of the new object `x` that the `new`
@@ -740,11 +684,62 @@ theorem lowerCmd_new {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
   · intro h; cases h; exact ⟨_, ‹_›, rfl⟩
   · intro h; cases h
 
-/-- A base command is kept, followed by the assumption that a value it chooses is safe
-(`nondetAssume`). -/
+/-- A lowered field read `x := o.f`: the cast of the location read to the field's declared
+type. -/
+theorem lowerCmd_readField {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
+    {x : Core.Expression.Ident} {m : Core.ExpressionMetadata} {o : Expr} {r : FieldRef}
+    {ty : Option LMonoTy} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.cmd (.set (.var x) (.det (.read m (.field o r) ty)) md)) = .ok cs) :
+    ∃ d, Γ.findField? r = some d ∧
+      cs = [.cast x (mangle (fieldDeclTy d)) (.read m (.field o r) ty) .assume md] := by
+  simp only [lowerCmd] at h
+  split at h
+  · cases h; exact ⟨_, ‹_›, rfl⟩
+  · cases h
+
+/-- A base command that is no field read and no write of a location that is not a variable is
+kept, followed by the assumption that a value it chooses is safe (`nondetAssume`). -/
 theorem lowerCmd_cmd (Γ : UnorderedProgram) (rv : List (String × LMonoTy))
-    (c : Cmd Core.Expression) :
-    lowerCmd Γ rv (.cmd c) = .ok (.cmd c :: nondetAssume Γ rv c) := (rfl)
+    {c : Cmd CortexExpression} (hr : (IRCmd.cmd c).fieldRead? = none) (hn : NoLocWrite c) :
+    lowerCmd Γ rv (.cmd c) = .ok (.cmd c :: nondetAssume Γ rv c) := by
+  rcases c with _ | ⟨l, e, md⟩ | _ | _ | _ <;> try rfl
+  obtain ⟨x, rfl⟩ := hn.set_var
+  cases e with
+  | nondet => rfl
+  | det p =>
+    cases p <;> try rfl
+    rename_i m loc ty
+    cases loc <;> first | rfl | simp [IRCmd.fieldRead?] at hr
+
+/-- A base command that the pass lowers is a deterministic field write, a field read, or no write
+of a location that is not a variable and no field read, kept and followed by the assumption that
+a value it chooses is safe (`nondetAssume`). -/
+theorem lowerCmd_cmd_cases {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
+    {b : Cmd CortexExpression} {cs : List IRCmd} (h : lowerCmd Γ rv (.cmd b) = .ok cs) :
+    (∃ o r e md, b = .set (.field o r) (.det e) md) ∨
+      (∃ x m o r ty md, b = .set (.var x) (.det (.read m (.field o r) ty)) md) ∨
+      (NoLocWrite b ∧ (IRCmd.cmd b).fieldRead? = none ∧ cs = .cmd b :: nondetAssume Γ rv b) := by
+  by_cases hw : ∃ o r e md, b = .set (.field o r) (.det e) md
+  · exact .inl hw
+  by_cases hrd : ∃ x m o r ty md, b = .set (.var x) (.det (.read m (.field o r) ty)) md
+  · exact .inr (.inl hrd)
+  have hn : NoLocWrite b := by
+    rintro (_ | _ | _) rr md rfl hl
+    · simp [CortexExpression, Location.toIdent?] at hl
+    · cases rr with
+      | det e => exact hw ⟨_, _, e, md, rfl⟩
+      | nondet => simp [lowerCmd] at h
+    · simp [lowerCmd] at h
+  have hr : (IRCmd.cmd b).fieldRead? = none := by
+    cases hb : (IRCmd.cmd b).fieldRead? with
+    | none => rfl
+    | some q =>
+      simp only [IRCmd.fieldRead?] at hb
+      split at hb
+      · exact (hrd ⟨_, _, _, _, _, _, IRCmd.cmd.inj ‹_›⟩).elim
+      · cases hb
+  rw [lowerCmd_cmd Γ rv hr hn] at h
+  exact .inr (.inr ⟨hn, hr, (Except.ok.inj h).symm⟩)
 
 /-- A call is kept. -/
 theorem lowerCmd_call (Γ : UnorderedProgram) (rv : List (String × LMonoTy))
@@ -790,7 +785,7 @@ theorem lowerCmd_writeElem {Γ : UnorderedProgram} {rv : List (String × LMonoTy
 theorem lowerCmd_arrayLength {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
     {x : Core.Expression.Ident} {a : Expr} {md : MD} {cs : List IRCmd}
     (h : lowerCmd Γ rv (.arrayLength x a md) = .ok cs) :
-    cs = [.cmd (.set x (.det (lengthT a)) md)] := by
+    cs = [.cmd (.set (.var x) (.det (lengthT a)) md)] := by
   simp only [lowerCmd, Except.ok.injEq] at h; exact h.symm
 
 /-- A lowered array allocation: the assignment of the length, its check, the call of `Heap.new`
@@ -849,13 +844,6 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
     {cs : List IRCmd} (h : lowerCmd Γ rv c = .ok cs) :
     cs.flatMap cmdArrayTys ⊆ cmdArrayTys c := by
   cases c with
-  | readField x o r md =>
-    obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
-    split <;> exact List.Subset.refl _
-  | writeField o r e md =>
-    obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
-    simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, checkOf_arrayTys]
-    exact List.nil_subset _
   | new x c inits md =>
     obtain ⟨wss, hr, rfl⟩ := lowerCmd_new h
     have hw : ∀ {l : List (FieldRef × FieldDecl)} {wss : List (List IRCmd)},
@@ -880,10 +868,15 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
         cases h
         simp only [nondetAssume]
         split <;> (try split) <;> simp [cmdArrayTys, assumeSafe, baseArrayTys]
-    | set x e md =>
-      cases h
-      cases e <;> simp only [nondetAssume] <;> (try split) <;>
-        simp [cmdArrayTys, assumeSafe, baseArrayTys]
+    | set l e md =>
+      rcases lowerCmd_cmd_cases h with ⟨o, r, e, md, ⟨⟩⟩ | ⟨x, m, o, r, ty, md, ⟨⟩⟩ | ⟨-, -, rfl⟩
+      · obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h
+        simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, checkOf_arrayTys]
+        exact List.nil_subset _
+      · obtain ⟨d, -, rfl⟩ := lowerCmd_readField h
+        simp [cmdArrayTys, baseArrayTys]
+      · cases l <;> cases e <;> simp only [nondetAssume] <;> (try split) <;>
+          simp_all [cmdArrayTys, assumeSafe, baseArrayTys]
     | _ => cases h; simp [nondetAssume, cmdArrayTys]
   | readElem x a i ety md =>
     obtain ⟨m, rfl, rfl⟩ := lowerCmd_readElem h
@@ -1303,9 +1296,9 @@ theorem eraseExpr_writeT {Γ : UnorderedProgram} {t : LMonoTy} (hH : eraseMono �
     (hR : eraseMono Γ compositeTy = compositeTy) (ht : eraseMono Γ t = t)
     (r : FieldRef) (a : String) (o e : Expr) :
     eraseExpr Γ (writeT t (mkFvar a) o (fieldConst r t) e) =
-      writeT t (mkFvar a) (eraseExpr Γ o) (fieldConst r t) (eraseExpr Γ e) := by
-  simp [eraseExpr, writeT, apiCall, mkApp, LExpr.replaceUserProvidedType, mkFvar, fieldConst,
-    eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
+      writeT t (apiVar a) (eraseExpr Γ o) (fieldConst r t) (eraseExpr Γ e) := by
+  simp [eraseExpr, LocExpr.lower, Location.lower, writeT, apiCall, LExpr.mkApp, apiVar, mkFvar,
+    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
 
 /-- The erasure keeps a read term over a variable heap and an object `o` when it keeps `Heap`,
 `$Composite` and the field's type, and erases `o`. -/
@@ -1313,9 +1306,9 @@ theorem eraseExpr_readT {Γ : UnorderedProgram} {t : LMonoTy} (hH : eraseMono Γ
     (hR : eraseMono Γ compositeTy = compositeTy) (ht : eraseMono Γ t = t)
     (r : FieldRef) (a : String) (o : Expr) :
     eraseExpr Γ (readT t (mkFvar a) o (fieldConst r t)) =
-      readT t (mkFvar a) (eraseExpr Γ o) (fieldConst r t) := by
-  simp [eraseExpr, readT, apiCall, mkApp, LExpr.replaceUserProvidedType, mkFvar, fieldConst,
-    eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
+      readT t (apiVar a) (eraseExpr Γ o) (fieldConst r t) := by
+  simp [eraseExpr, LocExpr.lower, Location.lower, readT, apiCall, LExpr.mkApp, apiVar, mkFvar,
+    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
 
 /-- The erasure keeps `$Composite` in a program the pass accepts. -/
 theorem run_eraseMono_compositeTy {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -1398,8 +1391,87 @@ that reads and writes no such name runs the same way in both. -/
 @[expose] def OffHeap (σ σ' : Store) : Prop := ∀ x : Core.Expression.Ident,
   ¬ pfx.isPrefixOf x.name → σ' x = σ x
 
+mutual
+/-- A free variable of the erasure of an expression is read by the expression or is the heap. -/
+theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) :
+    ∀ (e : LocExpr) (x : Core.CoreIdent) (t : Option LMonoTy),
+      (x, t) ∈ (LocExpr.lower Γ e).freeVars → x ∈ LocExpr.hfvs e
+  | .const _ _, x, t, h => by simp [LocExpr.lower] at h
+  | .op _ _ _, x, t, h => by simp [LocExpr.lower] at h
+  | .bvar _ _, x, t, h => by simp [LocExpr.lower] at h
+  | .read m l ty, x, t, h => by
+    simp only [LocExpr.lower] at h
+    simpa [LocExpr.hfvs] using Location.freeVars_lower Γ m ty l x t h
+  | .abs _ _ _ e, x, t, h => by
+    simpa [LocExpr.lower, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op, LExpr.freeVars_const,
+      LExpr.freeVars_eq, LExpr.freeVars_ite, LExpr.freeVars_quant, LExpr.freeVars_abs_gen, LocExpr.hfvs] using LocExpr.freeVars_lower Γ e x t
+      (by simpa [LocExpr.lower] using h)
+  | .quant _ _ _ _ tr e, x, t, h => by
+    simp only [LocExpr.lower,
+      LExpr.freeVars_quant, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.freeVars_lower Γ tr x t) (LocExpr.freeVars_lower Γ e x t)
+  | .app _ f e, x, t, h => by
+    simp only [LocExpr.lower, LExpr.freeVars_app,
+      List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.freeVars_lower Γ f x t) (LocExpr.freeVars_lower Γ e x t)
+  | .ite _ c a b, x, t, h => by
+    simp only [LocExpr.lower,
+      LExpr.freeVars_ite, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    rcases h with (h | h) | h
+    · exact .inl (.inl (LocExpr.freeVars_lower Γ c x t h))
+    · exact .inl (.inr (LocExpr.freeVars_lower Γ a x t h))
+    · exact .inr (LocExpr.freeVars_lower Γ b x t h)
+  | .eq _ a b, x, t, h => by
+    simp only [LocExpr.lower,
+      LExpr.freeVars_eq, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.freeVars_lower Γ a x t) (LocExpr.freeVars_lower Γ b x t)
+/-- A free variable of the erasure of the read of a location is read by the location or is the
+heap. -/
+theorem Location.freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) :
+    ∀ (l : Location) (x : Core.CoreIdent) (t : Option LMonoTy),
+      (x, t) ∈ (Location.lower Γ m ty l).freeVars → x ∈ Location.hfvs l
+  | .var y, x, t, h => by
+    simp [Location.lower] at h
+    simp [Location.hfvs, h.1]
+  | .field r f, x, t, h => by
+    simp only [Location.lower] at h
+    cases hf : Γ.findField? f with
+    | none =>
+      simp only [hf, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.mem_append,
+        List.not_mem_nil, false_or, List.mem_singleton, Prod.mk.injEq] at h
+      simp only [Location.hfvs, List.mem_cons]
+      rcases h with h | h
+      · exact .inl h.1
+      · exact .inr (LocExpr.freeVars_lower Γ r x t h)
+    | some d =>
+      rw [hf] at h
+      simp only [readT, apiCall, freeVars_mkApp_cexpr, fieldConst, LExpr.freeVars_read_identifier, LExpr.freeVars_op,
+      List.flatMap_cons,
+        List.flatMap_nil, List.mem_append, List.mem_singleton, List.nil_append, Prod.mk.injEq,
+        List.append_nil] at h
+      simp only [Location.hfvs, List.mem_cons]
+      rcases h with h | h
+      · exact .inl h.1
+      · exact .inr (LocExpr.freeVars_lower Γ r x t h)
+  | .elem a i, x, t, h => by
+    simp only [Location.lower, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.mem_append,
+      List.not_mem_nil, false_or, List.mem_singleton, Prod.mk.injEq] at h
+    simp only [Location.hfvs, List.mem_cons, List.mem_append]
+    rcases h with h | h | h
+    · exact .inl h.1
+    · exact .inr (.inl (LocExpr.freeVars_lower Γ a x t h))
+    · exact .inr (.inr (LocExpr.freeVars_lower Γ i x t h))
+end
+
 /-- No free variable of `e` has the prefix `$heap`. -/
-@[expose] def ExprOffHeap (e : Expr) : Prop :=
+@[expose] def ExprOffHeap (e : CExpr) : Prop :=
   ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name
 
 /-- A base command names no variable with the prefix `$heap`. -/
@@ -1410,7 +1482,7 @@ that reads and writes no such name runs the same way in both. -/
 
 /-- An expression without free variables of the prefix `$heap` has the same value in two
 stores that agree off the heap's names. -/
-private theorem eval_offHeap {f : Fac} {σ σ' : Store} {e : Expr} (he : ExprOffHeap e)
+private theorem eval_offHeap {f : Fac} {σ σ' : Store} {e : CExpr} (he : ExprOffHeap e)
     (hσ : OffHeap σ σ') : Core.Expression.eval f σ' e = Core.Expression.eval f σ e :=
   LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) e fun x ty hx => hσ x (he x ty hx)
 
@@ -1497,6 +1569,100 @@ theorem evalCmdE_offHeap {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expressi
     exact ⟨σ', _, .eval_cover, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
 
+/-- No free variable of `e` has the prefix `$heap`, but the heap variable may be free. -/
+@[expose] def ExprHeapOK (e : CExpr) : Prop :=
+  ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar
+
+/-- A base command that names no variable with the prefix `$heap` but may read the heap
+variable in its expressions. -/
+@[expose] def CmdHeapOK : Cmd Core.Expression → Prop
+  | .init x _ e _ | .set x e _ =>
+    ¬ pfx.isPrefixOf x.name ∧ ∀ e', e = .det e' → ExprHeapOK e'
+  | .assert _ e _ | .assume _ e _ | .cover _ e _ => ExprHeapOK e
+
+/-- `σ'` agrees with `σ` on every name without the prefix `$heap` and on the heap variable. -/
+@[expose] def HeapAgree (σ σ' : Store) : Prop := ∀ x : Core.Expression.Ident,
+  (¬ pfx.isPrefixOf x.name ∨ x = ident heapVar) → σ' x = σ x
+
+/-- Stores that agree off the heap's names and on the heap variable agree off the heap's names. -/
+theorem HeapAgree.offHeap {σ σ' : Store} (h : HeapAgree σ σ') : OffHeap σ σ' :=
+  fun x hx => h x (.inl hx)
+
+/-- An expression that names no variable with the prefix `$heap` but the heap variable has the
+same value in two stores that agree off the heap's names and on the heap variable. -/
+theorem eval_heapOK {f : Fac} {σ σ' : Store} {e : CExpr} (he : ExprHeapOK e)
+    (hσ : HeapAgree σ σ') : Core.Expression.eval f σ' e = Core.Expression.eval f σ e :=
+  LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) e fun x ty hx => hσ x (he x ty hx)
+
+/-- Binding a name without the prefix `$heap` keeps two stores agreeing off the heap's names and
+on the heap variable. -/
+theorem heapAgree_bind {σ σ₁ σ' : Store} {x : Core.Expression.Ident} {v : SemValue}
+    (hx : ¬ pfx.isPrefixOf x.name) (hσ : HeapAgree σ σ') (hx₁ : σ₁ x = some v)
+    (hrest : ∀ y, x ≠ y → σ₁ y = σ y) : HeapAgree σ₁ (bind σ' x v) := fun y hy => by
+  by_cases hyx : y = x
+  · subst hyx
+    simp [bind, hx₁]
+  · simp [bind, hyx, hσ y hy, hrest y (Ne.symm hyx)]
+
+/-- A base command that names no variable of the prefix `$heap` but the heap variable, run in a
+store that agrees with the original off the heap's names and on the heap variable, runs as in the
+original store: to a store that agrees off the heap's names and on the heap variable, keeps the
+heap's names, and emits events with the same conditions and values. -/
+theorem evalCmdE_heapOK {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expression}
+    {evs : Trace Core.Expression} (h : EvalCmdE Core.Expression f σ c σ₁ evs)
+    (hc : CmdHeapOK c) (hσ : HeapAgree σ σ') :
+    ∃ σ₁' evs', EvalCmdE Core.Expression f σ' c σ₁' evs' ∧ HeapAgree σ₁ σ₁' ∧
+      (∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y) ∧
+      List.Rel₂ (Event.SameValue (fun _ => True)) evs evs' := by
+  have keep (x : Core.Expression.Ident) (hx : ¬ pfx.isPrefixOf x.name) (v : SemValue) :
+      ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → bind σ' x v y = σ' y :=
+    fun y hy => by
+      simp only [bind, ite_eq_right_iff]
+      intro hyx
+      exact absurd (hyx ▸ hy) hx
+  cases h with
+  | eval_init he hi hty hwf =>
+    obtain ⟨hx, hd⟩ := hc
+    cases hi with
+    | init hnone hsome hrest =>
+      refine ⟨_, [], .eval_init ((eval_heapOK (hd _ rfl) hσ).trans he)
+        (.init ((hσ _ (.inl hx)).trans hnone) (by simp [bind]) fun y hy => by simp [bind, Ne.symm hy])
+        hty hwf, heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
+  | eval_init_unconstrained hi hty hwf =>
+    obtain ⟨hx, -⟩ := hc
+    cases hi with
+    | init hnone hsome hrest =>
+      refine ⟨_, [], .eval_init_unconstrained
+        (.init ((hσ _ (.inl hx)).trans hnone) (by simp [bind]) fun y hy => by simp [bind, Ne.symm hy])
+        hty hwf, heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
+  | eval_set he hu hty hwf =>
+    obtain ⟨hx, hd⟩ := hc
+    cases hu with
+    | update hold hsome hrest =>
+      obtain ⟨prev, ty, hp, h1, h2⟩ := hty
+      refine ⟨_, [], .eval_set ((eval_heapOK (hd _ rfl) hσ).trans he)
+        (.update ((hσ _ (.inl hx)).trans hold) (by simp [bind]) fun y hy => by simp [bind, Ne.symm hy])
+        ⟨prev, ty, (hσ _ (.inl hx)).trans hp, h1, h2⟩ hwf,
+        heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
+  | eval_set_nondet hu hty hwf =>
+    obtain ⟨hx, -⟩ := hc
+    cases hu with
+    | update hold hsome hrest =>
+      obtain ⟨prev, ty, hp, h1, h2⟩ := hty
+      refine ⟨_, [], .eval_set_nondet
+        (.update ((hσ _ (.inl hx)).trans hold) (by simp [bind]) fun y hy => by simp [bind, Ne.symm hy])
+        ⟨prev, ty, (hσ _ (.inl hx)).trans hp, h1, h2⟩ hwf,
+        heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
+  | eval_assert =>
+    exact ⟨σ', _, .eval_assert, hσ, fun _ _ => rfl,
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
+  | eval_assume =>
+    exact ⟨σ', _, .eval_assume, hσ, fun _ _ => rfl,
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
+  | eval_cover =>
+    exact ⟨σ', _, .eval_cover, hσ, fun _ _ => rfl,
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
+
 /-! ## The lowered field accesses run
 
 A lowered field access is an assignment of a term over `$heap` and the access's operands. It runs
@@ -1540,9 +1706,8 @@ private theorem ne_heapVar {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x
     x ≠ ident heapVar := ne_of_pfx hx ""
 
 /-- Setting `x` to the value `v` of `e`, whose type is the type of `x`'s current value. -/
-private theorem set_runs {f : Fac} {σ : Store} {x : Core.Expression.Ident} {e : Expr}
-    {v u : SemValue}
-    {ty : Core.Expression.Ty} {md : MD} (hwf : WellFormedSemanticEvalVar (P := Core.Expression) f)
+private theorem set_runs {f : Fac} {σ : Store} {x : Core.Expression.Ident} {e : CExpr} {v u : SemValue}
+    {ty : Core.Expression.Ty} {md : MetaData Core.Expression} (hwf : WellFormedSemanticEvalVar (P := Core.Expression) f)
     (he : Core.Expression.eval f σ e = some v) (hx : σ x = some u)
     (hu : HasVal.valueOfTy (P := Core.Expression) f u ty)
     (hv : HasVal.valueOfTy (P := Core.Expression) f v ty) :
@@ -1557,9 +1722,11 @@ theorem write_isHeap {f : Fac} {h o w h' : SemValue} {t : LMonoTy} {r : FieldRef
     IsOfTy f h' heapTy := by
   obtain ⟨hd, τ, hty, hgr, rfl⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp he
   have htc := LExpr.HasTypeA_to_typeCheck hty
-  simp only [writeT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar, fieldConst,
-    List.foldl_cons, List.foldl_nil, LExpr.annotateFvars, ValStore.ann, bindStore, List.lookup, BEq.rfl,
-    Option.map_some, String.reduceBEq, LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind, Option.bind_some,
+  simp only [writeT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar, fieldConst,
+    LExpr.annotateFvars_app, LExpr.annotateFvars_op,
+    LExpr.annotateFvars_read_identifier, ValStore.ann, bindStore, List.lookup, BEq.rfl,
+    Option.map_some, String.reduceBEq, LExpr.typeCheck_app_eqn, LExpr.typeCheck_op_some,
+    LExpr.typeCheck_read_some_identifier, beq_iff_eq, Option.bind_eq_bind, Option.bind_some,
     LMonoTy.isArrow_arrow] at htc
   by_cases h1 : LMonoTy.tcons "Heap" [] = h.sort.toMonoTy <;>
     by_cases h2 : LMonoTy.tcons "$Composite" [] = o.sort.toMonoTy <;>
@@ -1576,8 +1743,9 @@ theorem write_isHeap {f : Fac} {h o w h' : SemValue} {t : LMonoTy} {r : FieldRef
 field's erased type, runs in a store `σ'` that agrees with the source store `σ` off the heap's
 names and whose `$heap` holds the source heap `h`: to a store that agrees with `σ` off the heap's
 names, with the source heap after the write in `$heap`. -/
-theorem write_runs {f : Fac} {σ σ' : Store} {o e : Expr} {t : LMonoTy} {r : FieldRef}
-    {md : MD} {h v w h' : SemValue} (hwf : WellFormedSemanticEvalVar (P := Core.Expression) f)
+theorem write_runs {f : Fac} {σ σ' : Store} {o e : CExpr} {t : LMonoTy} {r : FieldRef}
+    {md : MetaData Core.Expression} {h v w h' : SemValue}
+    (hwf : WellFormedSemanticEvalVar (P := Core.Expression) f)
     (hσ : OffHeap σ σ') (ho : ExprOffHeap o) (he : ExprOffHeap e)
     (hv : Core.Expression.eval f σ o = some v) (hw : Core.Expression.eval f σ e = some w)
     (hwt : IsOfTy f w t)
@@ -1585,7 +1753,7 @@ theorem write_runs {f : Fac} {σ σ' : Store} {o e : Expr} {t : LMonoTy} {r : Fi
     (hh' : apiEval f [("$h", h), ("$o", v), ("$w", w)]
       (writeT t (apiVar "$h") (apiVar "$o") (fieldConst r t) (apiVar "$w")) = some h')
     (hh : σ' (ident heapVar) = some h) {hp : SemValue} :
-    ∃ σ₂, EvalCmdE Core.Expression f σ' (.set (ident heapVar) (.det (writeT t (mkFvar heapVar)
+    ∃ σ₂, EvalCmdE Core.Expression f σ' (.set (ident heapVar) (.det (writeT t (apiVar heapVar)
         o (fieldConst r t) e)) md) σ₂ [] ∧
       OffHeap σ σ₂ ∧ σ₂ (ident heapVar) = some h' ∧
       (∀ y u, σ₂ y = some u → σ' y ≠ some u → SafeRef f hp u) := by
@@ -1597,34 +1765,6 @@ theorem write_runs {f : Fac} {σ σ' : Store} {o e : Expr} {t : LMonoTy} {r : Fi
     bind_safe (safeRef_of_isOfTy (write_isHeap hh') (by simp [heapTy, compositeTy]) (by decide)
       (by decide))⟩
   simp [bind, ne_heapVar hx, hσ x hx]
-
-/-- The lowered field read `x := Heap.read($heap, o, C.f)` runs in a store `σ'` that agrees with
-the source store `σ` off the heap's names and whose `$heap` holds the source heap `h`: to a store
-that agrees off the heap's names with the source store `σₛ` after the read. -/
-theorem read_runs {f : Fac} {σ σ' σₛ : Store} {x : Core.Expression.Ident} {o : Expr}
-    {t : LMonoTy} {r : FieldRef} {md : MD} {h v w : SemValue}
-    (hwf : WellFormedSemanticEvalVar (P := Core.Expression) f)
-    (hσ : OffHeap σ σ') (ho : ExprOffHeap o) (hx : ¬ pfx.isPrefixOf x.name)
-    (hv : Core.Expression.eval f σ o = some v)
-    (hr : apiEval f [("$h", h), ("$o", v)]
-      (readT t (apiVar "$h") (apiVar "$o") (fieldConst r t)) = some w)
-    (hst : HasVal.valueOfStoredTy (P := Core.Expression) f σ x w)
-    (hup : UpdateState Core.Expression σ x w σₛ)
-    (hh : σ' (ident heapVar) = some h) {hp : SemValue} (hsw : SafeRef f hp w) :
-    ∃ σ₂, EvalCmdE Core.Expression f σ' (.set x (.det (readT t (mkFvar heapVar) o
-        (fieldConst r t))) md) σ₂ [] ∧
-      OffHeap σₛ σ₂ ∧ σ₂ (ident heapVar) = some h ∧
-      (∀ y u, σ₂ y = some u → σ' y ≠ some u → SafeRef f hp u) := by
-  obtain ⟨prev, ty, hprev, hpt, hwt⟩ := hst
-  cases hup with
-  | update _ hs hrest =>
-  refine ⟨_, set_runs hwf (readT_to hr hh ((eval_offHeap ho hσ).trans hv))
-      (by rw [hσ x hx]; exact hprev) hpt hwt, fun y hy => ?_,
-    by simp [bind, Ne.symm (ne_heapVar hx), hh], bind_safe hsw⟩
-  by_cases hyx : y = x
-  · subst hyx
-    simp [bind, hs]
-  · simp [bind, hyx, hσ y hy, hrest y (Ne.symm hyx)]
 
 /-! ## The lowered commands simulate the input's
 
@@ -1666,41 +1806,78 @@ theorem heapStore_bound {σ : Store} {h v : SemValue} (hv : σ (ident heapVar) =
     · simp only [heapStore, hy, hn, ite_false, Option.none_or]
 
 /-- An assertion runs, keeping the state; its event is an assertion. -/
-private theorem assert_runs (Γ : UnorderedProgram) (s : CState) (l : String) (e : Expr) (m : MD) :
+private theorem assert_runs (Γ : UnorderedProgram) (s : CState) (l : String) (e : Expr) (m : MD)
+    (hh : s.env.store heapIdent ≠ none) :
     ∃ a, EvalIRCmd Γ s (.cmd (.assert l e m)) s [.assert a] := by
-  cases hr : (Cmd.assert l e m).readsHeap
-  · exact ⟨_, .base .eval_assert (fun _ _ h hne => absurd h hne) hr⟩
+  cases hr : (eraseCmd Γ (Cmd.assert l e m)).readsHeap
+  · exact ⟨_, .base .eval_assert (fun _ _ h hne => absurd h hne) (fun _ _ _ h => nomatch h) hr
+      (.inr hh)⟩
   · exact ⟨_, .check hr .eval_assert⟩
+
+/-- `$heap` has the prefix `$heap`. -/
+theorem pfx_heapVar : pfx.isPrefixOf (ident heapVar).name := pfx_isPrefixOf ""
+
+/-- The heap variable is the output's `$heap`. -/
+theorem heapIdent_eq : heapIdent = ident heapVar := by
+  simp [heapIdent, ident, heapVar, readHeapVar]
+
+/-- A store that binds the heap variable is its own contract store. -/
+theorem bindHeap_of_some {σ : Store} {h v : SemValue} (hv : σ heapIdent = some v) :
+    bindHeap σ h = σ := by
+  funext x; by_cases hx : x = heapIdent
+  · subst hx; simp [bindHeap, hv]
+  · simp [bindHeap, hx]
+
+/-- The contract store of a store that does not bind the heap variable binds it to the heap. -/
+theorem bindHeap_of_none {σ : Store} {h : SemValue} (hn : σ heapIdent = none) :
+    bindHeap σ h heapIdent = some h := by
+  simp [bindHeap, hn]
+
+/-- The contract stores of stores that agree off the heap's names agree off the heap's names. -/
+theorem OffHeap.bindHeap {σ σ' : Store} (hσ : OffHeap σ σ') (h h' : SemValue) :
+    OffHeap (Cortex.Sem.bindHeap σ h) (Cortex.Sem.bindHeap σ' h') := fun x hx => by
+  have hne : x ≠ heapIdent := fun e => hx (e ▸ heapIdent_eq ▸ pfx_heapVar)
+  simp only [Cortex.Sem.bindHeap, hne, ↓reduceIte]
+  exact hσ x hx
+
+/-- A store that binds the output's `$heap` binds the heap variable. -/
+theorem heapIdent_ne_none {σ : Store} {h : SemValue} (hh : σ (ident heapVar) = some h) :
+    σ heapIdent ≠ none := by
+  rw [heapIdent_eq, hh]; exact nofun
 
 /-- Assertions run in turn: they keep the state, and their events are assertions. -/
 private theorem asserts_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
-    (hp : SemValue) (ex : Option SemValue) :
-    ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
+    (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none) :
+    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
       ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (cs.map .cmd) ⟨ρ, hp, ex⟩ evs ∧
         HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
   | c :: cs, h => by
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
-    obtain ⟨evs, hr, ht⟩ := asserts_run Γ ρ hp ex cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (assert_runs Γ _ l e m).choose_spec rfl hr, .assert ht⟩
+    obtain ⟨evs, hr, ht⟩ := asserts_run Γ ρ hp ex hh cs fun c hc => h c (List.mem_cons_of_mem _ hc)
+    exact ⟨_, .cons (assert_runs Γ _ l e m hh).choose_spec rfl hr, .assert ht⟩
 
 /-- A deterministic write that runs runs with its constraint checks, whose events are
 assertions. -/
 private theorem set_checked_runs {Γ : UnorderedProgram} {ρ : Imperative.Env Core.Expression}
     {hp : SemValue} {vars : List (String × String)} {x : Core.Expression.Ident} {e : Expr}
     {md : MD} {σ₁ : Store} {ex : Option SemValue}
-    (h : EvalCmdE Core.Expression ρ.factory ρ.store (.set x (.det (eraseExpr Γ e)) md) σ₁ [])
-    (hs : ∀ y u, σ₁ y = some u → ρ.store y ≠ some u → SafeRef ρ.factory hp u) :
-    ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (checkedCmd Γ vars (.cmd (.set x (.det e) md)))
+    (hne : (IRCmd.cmd (.set (.var x) (.det e) md)).fieldRead? = none)
+    (h : EvalCmdE Core.Expression ρ.factory ρ.store (.set x (.det (eraseExpr Γ e)) (MetaData.toCore md)) σ₁ [])
+    (hs : ∀ y u, σ₁ y = some u → ρ.store y ≠ some u → SafeRef ρ.factory hp u)
+    (hh : ρ.store heapIdent ≠ none) (hh₁ : σ₁ heapIdent ≠ none) :
+    ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (checkedCmd Γ vars (.cmd (.set (.var x) (.det e) md)))
       ⟨{ ρ with store := σ₁ }, hp, ex⟩ evs ∧ HTrace [] evs := by
-  obtain ⟨evs, hr, ht⟩ := asserts_run Γ { ρ with store := σ₁ } hp ex _ checkVar_assert
-  exact ⟨_, .cons (.base h hs rfl) rfl hr, ht⟩
+  obtain ⟨evs, hr, ht⟩ := asserts_run Γ { ρ with store := σ₁ } hp ex hh₁ _ checkVar_assert
+  rw [checkedCmd_cmd_of_fieldRead_none hne (NoLocWrite.setVar _ _ _)]
+  exact ⟨_, .cons (.base h hs (NoLocWrite.setVar _ _ _) rfl (.inr hh)) rfl hr, ht⟩
 
 /-- Assertions run with their constraint checks, which are themselves, and their events are
 assertions. -/
 private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
-    (hp : SemValue) (ex : Option SemValue) (vars : List (String × String)) :
-    ∀ cs : List (Cmd Core.Expression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
+    (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none)
+    (vars : List (String × String)) :
+    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
       ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars)) ⟨ρ, hp, ex⟩
         evs ∧
         HTrace [] evs
@@ -1708,13 +1885,23 @@ private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env
   | c :: cs, h => by
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
     obtain ⟨evs, hr, ht⟩ :=
-      asserts_checked_run Γ ρ hp ex vars cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (assert_runs Γ _ l e m).choose_spec rfl hr, .assert ht⟩
+      asserts_checked_run Γ ρ hp ex hh vars cs fun c hc => h c (List.mem_cons_of_mem _ hc)
+    exact ⟨_, .cons (assert_runs Γ _ l e m hh).choose_spec rfl hr, .assert ht⟩
+
+/-- The view of a state agrees with its store off the heap's names. -/
+theorem CState.offHeap_view (s : CState) : OffHeap s.env.store s.view := by
+  intro x hx
+  simp only [CState.view]
+  split
+  · rename_i h
+    subst h
+    exact absurd (pfx_isPrefixOf "") hx
+  · rfl
 
 /-- An expression whose free variables are `$heap` and names without the prefix `$heap` has,
 in a store that agrees with `σ` off the heap's names and holds `h` in `$heap`, the value it has
 in `σ` with `$heap` bound to `h` (`heapStore`), when `σ` does not bind `$heap`. -/
-theorem eval_heapStore {f : Fac} {σ σ' : Store} {h : SemValue} {E : Expr} (hσ : OffHeap σ σ')
+theorem eval_heapStore {f : Fac} {σ σ' : Store} {h : SemValue} {E : CExpr} (hσ : OffHeap σ σ')
     (hh : σ' (ident heapVar) = some h) (hn : σ (ident heapVar) = none)
     (hE : ∀ x ty, (x, ty) ∈ E.freeVars → x = ident heapVar ∨ ¬ pfx.isPrefixOf x.name) :
     Core.Expression.eval f σ' E = Core.Expression.eval f (heapStore σ h) E :=
@@ -1725,17 +1912,6 @@ theorem eval_heapStore {f : Fac} {σ σ' : Store} {h : SemValue} {E : Expr} (hσ
       simp [ident, heapVar]
     · have hne : x.name ≠ readHeapVar := fun hn => hx' (hn ▸ pfx_isPrefixOf "")
       simp [heapStore, hσ x hx', hne]
-
-/-- The erased assumption of a read of a receiver that names no variable with the prefix `$heap`
-names, of the names with that prefix, only `$heap`. -/
-theorem readSafeT_heapRead {Γ : UnorderedProgram} {t : LMonoTy} {o : Expr} {r : FieldRef}
-    (ho : ExprOffHeap (eraseExpr Γ o)) :
-    ∀ x ty, (x, ty) ∈ (eraseExpr Γ (readSafeT t o r)).freeVars →
-      x = ident heapVar ∨ ¬ pfx.isPrefixOf x.name := fun x _ hx => by
-  obtain ⟨_, hx⟩ := mem_freeVars_eraseExpr hx
-  refine (freeVars_readSafeT hx).imp_right fun hx => ?_
-  obtain ⟨_, hx⟩ := mem_freeVars_of_eraseExpr (Γ := Γ) hx
-  exact ho _ _ hx
 
 /-- A field write of the input, after its constraint checks, is simulated by the write of its
 lowering onto `$heap` (`writeSet`), with its checks. The output runs them from a store `σ'` that
@@ -1754,8 +1930,11 @@ theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
         evs' ∧
       HTrace evs evs' ∧ s₁.env = s.env ∧
       OffHeap s₁.env.store σ₁' ∧ σ₁' (ident heapVar) = some s₁.heap := by
-  cases h with
-  | @writeField _ _ _ _ _ v w d h' hv ha hw hsw hd hty hwr =>
+  obtain ⟨v, w, d, h', hv', ha, hw', -, hd, hty, hwr, -, rfl, rfl⟩ := EvalIRCmd.writeField_inv h
+  have hv : ceval Γ s.env.factory s.env.store o = some v :=
+    (eval_offHeap ho (CState.offHeap_view s)).symm.trans hv'
+  have hw : ceval Γ s.env.factory s.env.store e = some w :=
+    (eval_offHeap he (CState.offHeap_view s)).symm.trans hw'
   cases hd.symm.trans hd'
   obtain ⟨hm, hx, -⟩ := run_erase hrun
   have hwT := eraseExpr_writeT (r := r) (a := heapVar) (o := o) (e := e)
@@ -1763,83 +1942,12 @@ theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
     (by rw [hm]; exact run_eraseMono_compositeTy hrun)
     (by rw [hm]; exact run_eraseMono_field hrun hd)
   obtain ⟨σ₂, h₂, hσ₂, hh₂, hs₂⟩ :=
-    write_runs (md := md) (hp := hp) hwf hσ ho he hv hw hty ha hwr hh
+    write_runs (md := MetaData.toCore md) (hp := hp) hwf hσ ho he hv hw hty ha hwr hh
   obtain ⟨ev₃, r₃, t₃⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ' }) (hp := hp)
     (ex := s.exn) (vars := vars) (e := writeT (fieldMonoTy Γ d) (mkFvar heapVar) o
-      (fieldConst r (fieldMonoTy Γ d)) e) (by rw [hwT, hx]; exact h₂) hs₂
+      (fieldConst r (fieldMonoTy Γ d)) e) rfl (by rw [hwT, hx]; exact h₂) hs₂
+    (heapIdent_ne_none hh) (heapIdent_ne_none hh₂)
   exact ⟨σ₂, ev₃, r₃, t₃, rfl, hσ₂, hh₂⟩
-
-/-- A field read of the input is simulated by the commands of its lowering up to the cast's
-assignment: the assumption that the value read is safe for a field whose values have a safety
-fact (`hasSafeT`), and the assignment of the value read. The output runs them from a store `σ'`
-that agrees with the input's off the heap's names and whose `$heap` holds the input's heap, when
-the input's store does not bind `$heap`. It reaches a store that agrees with the input's after
-the read off the heap's names; its events are the input's with assertions inserted. -/
-theorem readField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {x : Core.Expression.Ident} {o : Expr}
-    {r : FieldRef} {md : MD} {evs : Trace Core.Expression} {d : FieldDecl} (vars : List
-    (String × String))
-    (h : EvalIRCmd Γ s (.readField x o r md) s₁ evs) (hd : Γ.findField? r = some d)
-    (hwf : WellFormedSemanticEvalVar (P := Core.Expression) s.env.factory)
-    (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
-    (hn : s.env.store (ident heapVar) = none)
-    (ho : ExprOffHeap (eraseExpr Γ o)) (hx : ¬ pfx.isPrefixOf x.name)
-    (hg : AllocGrows s.env.factory s.heap hp) (hcl : HeapClosed Γ s.env.factory s.heap) :
-    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
-        (((if hasSafeT (fieldMonoTy Γ d) then
-              [.cmd (.assume "allocated" (readSafeT (fieldMonoTy Γ d) o r) md)]
-            else []).flatMap (checkedCmd Γ' vars)) ++
-          [.cmd (.set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) o
-            (fieldConst r (fieldMonoTy Γ d)))) md)])
-        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
-      HTrace evs evs' ∧
-      s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧
-      OffHeap s₁.env.store σ₁' ∧ σ₁' (ident heapVar) = some s.heap := by
-  cases h with
-  | @readField _ _ _ _ _ v d' w σₛ hv ha hd' hrd hst hup =>
-  cases hd.symm.trans hd'
-  obtain ⟨hm, hex, -⟩ := run_erase hrun
-  have hrT := eraseExpr_readT (r := r) (a := heapVar) (o := o)
-    (by rw [hm]; exact run_eraseMono_heapTy hrun) (by rw [hm]; exact run_eraseMono_compositeTy hrun)
-    (by rw [hm]; exact run_eraseMono_field hrun hd)
-  obtain ⟨σ₂, h₂, hσ₂, hh₂, hs₂⟩ :=
-    read_runs (md := md) hwf hσ ho hx hv hrd hst hup hh
-      ((hcl.1 r d hd v w (allocated_isRef ha).1 hrd).mono hg)
-  have h₂' : EvalCmdE Core.Expression s.env.factory σ' (.set x (.det (eraseExpr Γ'
-      (readT (fieldMonoTy Γ d) (mkFvar heapVar) o (fieldConst r (fieldMonoTy Γ d))))) md) σ₂
-      [] := by
-    rw [hrT, hex]; exact h₂
-  have r₃ : RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
-      [.cmd (.set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) o
-        (fieldConst r (fieldMonoTy Γ d)))) md)] ⟨{ s.env with store := σ₂ }, hp, s.exn⟩ [] :=
-    .cons (evs := []) (evs' := [])
-      (EvalIRCmd.base (s := ⟨{ s.env with store := σ' }, hp, s.exn⟩)
-      (c := .set x (.det (readT (fieldMonoTy Γ d) (mkFvar heapVar) o
-        (fieldConst r (fieldMonoTy Γ d)))) md) h₂' hs₂ rfl) rfl .nil
-  by_cases hT : hasSafeT (fieldMonoTy Γ d) = true
-  · have r₂ : RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
-        ([.cmd (.assume "allocated" (readSafeT (fieldMonoTy Γ d) o r) md)])
-        ⟨{ s.env with store := σ' }, hp, s.exn⟩
-        ([.assume { factory := s.env.factory, store := σ', label := "allocated",
-                    expr := eraseExpr Γ' (readSafeT (fieldMonoTy Γ d) o r), metadata := md }]) :=
-      .cons (evs' := []) (by
-        have := EvalIRCmd.check (Γ := Γ') (s := ⟨{ s.env with store := σ' }, hp, s.exn⟩)
-          (c := .assume "allocated" (readSafeT (fieldMonoTy Γ d) o r) md)
-          (readsHeap_safeT _ _ _ md) .eval_assume
-        rwa [heapStore_bound hh] at this) rfl .nil
-    have hsv : Event.SameValue (fun _ => True)
-        (.assume { factory := s.env.factory, store := heapStore s.env.store s.heap,
-                   label := "allocated", expr := eraseExpr Γ (readSafeT (fieldMonoTy Γ d) o r),
-                   metadata := md })
-        (.assume { factory := s.env.factory, store := σ', label := "allocated",
-                   expr := eraseExpr Γ' (readSafeT (fieldMonoTy Γ d) o r), metadata := md }) :=
-      ⟨rfl, rfl, trivial, rfl, by rw [hex], by
-        rw [hex]; exact eval_heapStore hσ hh hn (readSafeT_heapRead ho)⟩
-    rw [ite_eq_left hT]
-    refine ⟨σ₂, _, r₂.append r₃, ?_, rfl, rfl, hσ₂, hh₂⟩
-    simpa [readEvents, hT] using HTrace.keep hsv .nil
-  · rw [ite_eq_right hT]
-    exact ⟨σ₂, _, r₃, by simpa [readEvents, hT] using HTrace.nil, rfl, rfl, hσ₂, hh₂⟩
 
 /-- A constraint check reads only the composites and the constrained types. -/
 theorem checkOf_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
@@ -1854,11 +1962,12 @@ after the input's read, when the two programs have the same constrained types an
 procedures the same constrained type for the variable read into. -/
 theorem checkedCmd_cast_read {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
     (hc : Γ'.constrained = Γ.constrained)
-    {vars vars' : List (String × String)} {x : Core.Expression.Ident} {o e : Expr}
-    {r : FieldRef} {md : MD} {d : FieldDecl} (hd : Γ.findField? r = some d)
+    {vars vars' : List (String × String)} {x : Core.Expression.Ident}
+    {m : Core.ExpressionMetadata} {o : Expr} {r : FieldRef} {ty : Option LMonoTy} {md : MD}
+    {d : FieldDecl} (hd : Γ.findField? r = some d)
     (hl : vars'.lookup x.name = vars.lookup x.name) :
-    checkedCmd Γ' vars' (.cast x (mangle (fieldDeclTy d)) e .assume md) =
-      .cmd (.set x (.det e) md) :: (checkedCmd Γ vars (.readField x o r md)).tail := by
+    checkedCmd Γ' vars' (.cast x (mangle (fieldDeclTy d)) (.read m (.field o r) ty) .assume md) =
+      checkedCmd Γ vars (.cmd (.set (.var x) (.det (.read m (.field o r) ty)) md)) := by
   simp [checkedCmd, hd, checkOf_congr hk hc, checkVar, hl,
     show (CastMode.assume == .check) = false from rfl]
 
@@ -1877,24 +1986,32 @@ theorem offHeap_heapStore {σ σ' : Store} {h h' : SemValue} (hσ : OffHeap σ �
   have hn : y.name ≠ readHeapVar := fun hn => hy (hn ▸ pfx_isPrefixOf "")
   simp only [heapStore, hσ y hy, hn, ite_false]
 
+/-- A base command whose erasure reads `$heap`, a check, keeps the store. -/
+theorem evalCmdE_readsHeap_store {f : Fac} {σ σ' : Store} {c : Cmd Core.Expression}
+    {evs : Trace Core.Expression} (h : EvalCmdE Core.Expression f σ c σ' evs)
+    (hr : c.readsHeap = true) : σ' = σ := by
+  cases c <;> simp only [Cmd.readsHeap, Bool.false_eq_true] at hr <;> cases h <;> rfl
+
 /-- A base command of the input that names no variable with the prefix `$heap` once erased is
 simulated by itself in the output, from a store that agrees with the input's off the heap's
 names: to a store that again agrees off those names and keeps the heap's names, with events of
 the same values. -/
 theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd Core.Expression}
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd CortexExpression}
     {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) (hc : CmdOffHeap
-    (eraseCmd Γ c))
+    (eraseCmd Γ c)) (hl : CmdLocFree Γ c)
     (hσ : OffHeap s.env.store σ') (hg : AllocGrows s.env.factory s.heap hp) :
     ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩ (.cmd c)
         ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
       HTrace evs evs' ∧ s₁.exn = s.exn ∧
       s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧ OffHeap s₁.env.store σ₁' ∧
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
-  obtain ⟨-, hx, ht⟩ := run_erase hrun
-  have he : eraseCmd Γ' c = eraseCmd Γ c := by simp only [eraseCmd, hx, ht]
+  obtain ⟨hm', hx, ht⟩ := run_erase hrun
+  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
   cases h with
-  | baseState hbs hsafe hrh =>
+  | setLoc hn _ => exact (hl.2 _ _ _ rfl hn).elim
+  | baseHeap hr _ _ _ => exact absurd hl.1 (by simp [hr])
+  | baseState hbs hsafe hrh hn _ =>
     obtain ⟨_, hb, rfl⟩ := evalCState_iff.1 hbs
     obtain ⟨σ₁', evs', hb', hσ₁, hk, hr⟩ := evalCmdE_offHeap hb hc hσ
     have hs' : ∀ y u, σ₁' y = some u → σ' y ≠ some u →
@@ -1905,13 +2022,80 @@ theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       · rw [hσ₁ y hp'] at hy
         rw [hσ y hp'] at hne
         exact (hsafe y u hy hne).mono hg
-    exact ⟨σ₁', evs', .baseState (evalCState_iff.2 ⟨σ₁', he ▸ hb', rfl⟩) hs' hrh,
-      HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ₁, hk⟩
+    exact ⟨σ₁', evs', .baseState (evalCState_iff.2 ⟨σ₁', he ▸ hb', rfl⟩) hs' (he ▸ hrh) hn
+      (.inl hl.1), HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ₁, hk⟩
   | check hrh hb =>
     obtain ⟨σ₁', evs', hb', -, -, hr⟩ :=
       evalCmdE_offHeap hb hc (offHeap_heapStore (h' := hp) hσ)
-    exact ⟨σ', evs', .check hrh (he ▸ hb'), HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ,
+    exact ⟨σ', evs', .check (he ▸ hrh) (he ▸ hb'), HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ,
       fun _ _ => rfl⟩
+
+/-- A base command of the input that reads a location that is not a variable in an expression,
+from a state whose store does not bind the heap variable, is simulated by itself in the output:
+its erasure names the heap variable, which the output's store binds to the input's heap. The
+output's stores agree with the input's off the heap's names and on `$heap`. -/
+theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd CortexExpression}
+    {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) (hc : CmdHeapOK (eraseCmd Γ c))
+    (hn : NoLocWrite c) (hread : cmdHasRead c = true) (hnh : s.env.store heapIdent = none)
+    (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
+    (hg : AllocGrows s.env.factory s.heap hp) :
+    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩ (.cmd c)
+        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+      HTrace evs evs' ∧ s₁.exn = s.exn ∧
+      s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧ OffHeap s₁.env.store σ₁' ∧
+      ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
+  cases h with
+  | setLoc hl _ => exact (hn _ _ _ rfl hl).elim
+  | baseState hbs hsafe _ hn' hr =>
+    rcases hr with hr | hr
+    · exact absurd hread (by simp [hr])
+    · exact absurd hnh hr
+  | check hrh hb =>
+    obtain ⟨hm', hx, ht⟩ := run_erase hrun
+    have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
+    have hag : HeapAgree (heapStore s.env.store s.heap) σ' := fun x hx => by
+      rcases hx with hx | rfl
+      · have hn : x.name ≠ readHeapVar := fun e => hx (e ▸ pfx_isPrefixOf "")
+        simp only [heapStore, hn, ite_false, Option.or_none]
+        exact hσ x hx
+      · simp_all [heapStore, heapIdent_eq, ident, heapVar]
+    obtain ⟨σ₁', evs', hb', -, -, hr'⟩ := evalCmdE_heapOK hb hc hag
+    have hst := evalCmdE_readsHeap_store hb' hrh
+    subst hst
+    exact ⟨_, evs', .check (by rw [he]; exact hrh) (by rw [heapStore_bound hh, he]; exact hb'),
+      HTrace.of_rel₂ hr', rfl, rfl, rfl, hσ, fun _ _ => rfl⟩
+  | @baseHeap _ _ σ'' _ hr hnone hev hsafe hn' =>
+  obtain ⟨hm', hx, ht⟩ := run_erase hrun
+  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
+  have hag : HeapAgree (CState.view s) σ' := fun x hx => by
+    rcases hx with hx | rfl
+    · have hne : x ≠ heapIdent := fun e => hx (e ▸ pfx_heapVar)
+      simp only [CState.view, hne, ↓reduceIte]
+      exact hσ x hx
+    · simp only [CState.view, heapIdent_eq, ↓reduceIte]
+      exact hh
+  obtain ⟨σ₁', evs', hb', hσ₁, hk, hr'⟩ := evalCmdE_heapOK hev hc hag
+  have hs' : ∀ y u, σ₁' y = some u → σ' y ≠ some u → WriteSafe s.env.factory hp u := by
+    intro y u hy hne
+    by_cases hp' : pfx.isPrefixOf y.name
+    · exact absurd ((hk y hp').symm.trans hy) hne
+    · have hy' : σ₁' y = σ'' y := hσ₁ y (.inl hp')
+      have hs₀ : σ' y = CState.view s y := hag y (.inl hp')
+      exact (hsafe y u (hy'.symm.trans hy) (by rw [← hs₀]; exact hne)).mono hg
+  refine ⟨σ₁', evs', ?_, ?_, rfl, rfl, rfl, ?_, hk⟩
+  · cases hrh : (eraseCmd Γ c).readsHeap
+    · exact .baseState (evalCState_iff.2 ⟨σ₁', he ▸ hb', rfl⟩) hs' (by rw [he]; exact hrh) hn
+        (.inr (heapIdent_ne_none hh))
+    · have hst := evalCmdE_readsHeap_store hb' hrh
+      subst hst
+      exact .check (by rw [he]; exact hrh) (by rw [heapStore_bound hh, he]; exact hb')
+  · exact HTrace.of_rel₂ hr'
+  · intro y hy
+    have hne : y ≠ heapIdent := fun e => hy (e ▸ pfx_heapVar)
+    show σ₁' y = CState.unview s σ'' y
+    simp only [CState.unview, hne, ↓reduceIte]
+    exact hσ₁ y (.inl hy)
 
 /-! ## The lowered bodies check the input's constrained variables
 
@@ -2058,8 +2242,12 @@ private theorem lowerCmd_varStep {Γ : UnorderedProgram} {rv : List (String × L
     split <;> (try split) <;> (try split) <;> rfl
   cases c with
   | cmd c =>
-    cases h₀
-    simp only [List.foldl_cons, hd]
+    rcases lowerCmd_cmd_cases h₀ with ⟨o, r, e, md, rfl⟩ | ⟨x, mt, o, r, ty, md, rfl⟩ | ⟨-, -, rfl⟩
+    · obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h₀
+      exact foldl_varStep_of (writeCmds_varStep Γ r d o e md)
+    · obtain ⟨d, -, rfl⟩ := lowerCmd_readField h₀
+      rfl
+    · simp only [List.foldl_cons, hd]
   | new x c inits md =>
     obtain ⟨wss, hw, rfl⟩ := lowerCmd_new h₀
     have hW : ∀ c ∈ wss.flatten, ∀ m, varStep Γ m c = m := by
@@ -2082,9 +2270,6 @@ private theorem lowerCmd_varStep {Γ : UnorderedProgram} {rv : List (String × L
       rfl
     · rfl
     · exact hW c hc m
-  | writeField o r e md =>
-    obtain ⟨d, -, rfl⟩ := lowerCmd_writeField h₀
-    exact foldl_varStep_of (writeCmds_varStep Γ r d o e md)
   | readElem x a i ety md =>
     obtain ⟨m', rfl, rfl⟩ := lowerCmd_readElem h₀
     split <;> simp [varStep]
@@ -2212,17 +2397,47 @@ private theorem checkVar_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites 
 in the output as in the input. -/
 theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
     (hc : Γ'.constrained = Γ.constrained)
-    {vars vars' : List (String × String)} (hv : VarsAgree vars' vars) {c : Cmd Core.Expression}
+    {vars vars' : List (String × String)} (hv : VarsAgree vars' vars) {c : Cmd CortexExpression}
     (hx : ∀ y ∈ assignedNames (.cmd c), ¬ pfx.isPrefixOf y) :
     checkedCmd Γ' vars' (.cmd c) = checkedCmd Γ vars (.cmd c) := by
+  have hf : ∀ r, Γ'.findField? r = Γ.findField? r := fun r => by
+    simp [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hk]
   cases c with
   | init x t e md =>
-    cases e <;> simp [checkedCmd, checkedBaseCmd,
-      checkVar_congr hk hc hv (hx x.name (by simp [assignedNames]))]
-  | set x e md =>
     cases e <;>
-      simp [checkedCmd, checkedBaseCmd,
-        checkVar_congr hk hc hv (hx x.name (by simp [assignedNames]))]
+      simp [checkedCmd, checkedBaseCmd, checkVar_congr hk hc hv (hx x.name (by simp [assignedNames]))]
+  | set l e md =>
+    cases l with
+    | var x =>
+      have hxx := hx x.name (by simp [assignedNames, Location.assigned])
+      cases e with
+      | nondet =>
+        rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
+          checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
+        simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
+      | det p =>
+        cases p with
+        | read m loc ty =>
+          cases loc with
+          | field o r =>
+            simp [checkedCmd, hf, checkOf_congr hk hc, checkVar_congr hk hc hv hxx, hv x.name hxx]
+          | var y =>
+            rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
+              checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
+            simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
+          | elem a i =>
+            rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
+              checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
+            simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
+        | _ =>
+          rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
+          checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
+          simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
+    | field r f =>
+      cases e with
+      | det e => simp [checkedCmd, hf, checkOf_congr hk hc]
+      | nondet => rfl
+    | elem a i => cases e <;> rfl
   | _ => rfl
 
 /-- The pass accepts no program that declares or uses a name it reserves (`reservedName`: a name
@@ -2415,70 +2630,273 @@ write, whose checks come before it. -/
   | .call .. | .virtualCall .. | .new .. | .newArray .. | .throw .. | .writeField .. => False
   | _ => True
 
-/-- A command names no variable with the prefix `$heap`: neither the free variables of its
-erased expressions nor the variables it assigns. -/
-@[expose] def CmdOff (Γ : UnorderedProgram) (c : IRCmd) : Prop :=
-  (∀ e ∈ c.exprs, ExprOffHeap (eraseExpr Γ e)) ∧ ∀ y ∈ assignedNames c, ¬ pfx.isPrefixOf y
+/-- The expressions of a command may read locations that are not variables: those of a base
+command that assigns a variable or assumes, asserts or covers. -/
+@[expose] def ReadsOK : IRCmd → Prop
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
+  | .cmd (.cover ..) => True
+  | _ => False
+
+/-- A command reads no variable with the prefix `$heap` in its expressions, reads no location
+that is not a variable unless it is a command whose expressions may (`ReadsOK`), and assigns no
+variable with that prefix. -/
+structure CmdOff (_Γ : UnorderedProgram) (c : IRCmd) : Prop where
+  /-- The variables its expressions read have no such prefix. -/
+  vars : ∀ e ∈ c.exprs, ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name
+  /-- Its expressions read no location that is not a variable, unless they may. -/
+  noRead : ¬ ReadsOK c → ∀ e ∈ c.exprs, e.hasRead = false
+  /-- It assigns no such variable. -/
+  assigned : ∀ y ∈ assignedNames c, ¬ pfx.isPrefixOf y
+
+/-- An expression that reads no location that is not a variable, and no variable with the prefix
+`$heap`, names none once erased. -/
+theorem exprOff_of_fvs {Γ : UnorderedProgram} {e : Expr}
+    (hv : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name) (hr : e.hasRead = false) :
+    ExprOffHeap (eraseExpr Γ e) := by
+  intro x ty hx
+  have := LocExpr.freeVars_lower Γ e x ty hx
+  rw [LocExpr.hfvs_eq_fvs_of_not_hasRead e hr] at this
+  exact hv x this
+
+/-- An expression that reads no variable with the prefix `$heap` names none once erased, but the
+heap variable. -/
+theorem exprHeapOK_of_fvs {Γ : UnorderedProgram} {e : Expr}
+    (hv : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name) : ExprHeapOK (eraseExpr Γ e) := by
+  intro x ty hx
+  rcases LocExpr.hfvs_sub e x (LocExpr.freeVars_lower Γ e x ty hx) with h | h
+  · exact .inl (hv x h)
+  · exact .inr h
+
+/-- The expressions of a command that may not read locations that are not variables name no
+variable with the prefix `$heap` once erased. -/
+theorem CmdOff.exprOff {Γ : UnorderedProgram} {c : IRCmd} (h : CmdOff Γ c) (hr : ¬ ReadsOK c)
+    {e : Expr} (he : e ∈ c.exprs) : ExprOffHeap (eraseExpr Γ e) :=
+  exprOff_of_fvs (h.vars e he) (h.noRead hr e he)
+
+/-- An expression that names no variable with the prefix `$heap` once erased reads none. -/
+theorem LocExpr.fvs_off_of_offHeap {Γ : UnorderedProgram} {e : Expr}
+    (h : ExprOffHeap (eraseExpr Γ e)) : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name := by
+  intro x hx
+  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.fvs_sub_hfvs e x hx)
+  exact h x t ht
+
+/-- The expressions of a command name no variable with the prefix `$heap` once erased, but the
+heap variable. -/
+theorem CmdOff.exprHeapOK {Γ : UnorderedProgram} {c : IRCmd} (h : CmdOff Γ c) {e : Expr}
+    (he : e ∈ c.exprs) : ExprHeapOK (eraseExpr Γ e) :=
+  exprHeapOK_of_fvs (h.vars e he)
+
+/-- An expression whose erasure names no variable with the prefix `$heap` reads no location
+that is not a variable: such a read names the heap variable once erased. -/
+theorem LocExpr.hasRead_false_of_offHeap {Γ : UnorderedProgram} {e : Expr}
+    (h : ExprOffHeap (eraseExpr Γ e)) : e.hasRead = false := by
+  cases hh : e.hasRead
+  · rfl
+  · obtain ⟨t, ht⟩ :=
+      LocExpr.hfvs_freeVars_lower Γ e _ (LocExpr.heapIdent_mem_hfvs_of_hasRead e hh)
+    exact absurd (pfx_isPrefixOf "") (h _ t ht)
+
+/-- A base command that may not read locations that are not variables in an expression reads
+none. -/
+theorem CmdOff.not_hasRead {Γ : UnorderedProgram} {b : Cmd CortexExpression}
+    (h : CmdOff Γ (.cmd b)) (hr : ¬ ReadsOK (.cmd b)) : cmdHasRead b = false := by
+  have key : ∀ e : Expr, e ∈ (IRCmd.cmd b).exprs → e.hasRead = false :=
+    fun e he => h.noRead hr e he
+  cases b with
+  | init x ty r md =>
+    cases r with
+    | det e => exact key e (by simp [IRCmd.exprs])
+    | nondet => rfl
+  | set l r md =>
+    cases r with
+    | det e => exact key e (by simp [IRCmd.exprs])
+    | nondet => rfl
+  | assert l e md => exact key e (by simp [IRCmd.exprs])
+  | assume l e md => exact key e (by simp [IRCmd.exprs])
+  | cover l e md => exact key e (by simp [IRCmd.exprs])
+
+/-- The free variables of a read of a variable: the variable at the read's annotation. -/
+@[simp] theorem LocExpr.freeVars_read_var (m : Core.ExpressionMetadata) (y : Core.CoreIdent)
+    (ty : Option LMonoTy) : (LExpr.read m (Location.var y) ty : Expr).freeVars = [(y, ty)] := by
+  simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
+
+/-- The free variables of a read of a field: those of the receiver. -/
+@[simp] theorem LocExpr.freeVars_read_field (m : Core.ExpressionMetadata) (r : Expr) (fl : FieldRef)
+    (ty : Option LMonoTy) : (LExpr.read m (Location.field r fl) ty : Expr).freeVars = r.freeVars := by
+  simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
+
+/-- The free variables of a read of an element: those of the array and of the index. -/
+@[simp] theorem LocExpr.freeVars_read_elem (m : Core.ExpressionMetadata) (a i : Expr)
+    (ty : Option LMonoTy) :
+    (LExpr.read m (Location.elem a i) ty : Expr).freeVars = a.freeVars ++ i.freeVars := by
+  simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
+
+mutual
+/-- A free variable of a mapped expression is one of the expression, a variable that `f` does not
+replace, or one of a replacement `f` produces. -/
+theorem LocExpr.freeVars_mapExpr' (f : Expr → Option Expr) (R : List Expr)
+    (Pf : Core.CoreIdent → Prop) (hf : ∀ e e', f e = some e' → e' ∈ R)
+    (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) :
+    ∀ (e : Expr) x, x ∈ (mapExpr f e).freeVars →
+      (x ∈ e.freeVars ∧ Pf x.1) ∨ ∃ r ∈ R, x ∈ r.freeVars
+  | .const m c, x, h => by
+    rcases hfe : f (.const m c) with _ | e'
+    · simp [mapExpr, hfe] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .op m o ty, x, h => by
+    rcases hfe : f (.op m o ty) with _ | e'
+    · simp [mapExpr, hfe] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .bvar m i, x, h => by
+    rcases hfe : f (.bvar m i) with _ | e'
+    · simp [mapExpr, hfe] at h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .read m l ty, x, h => by
+    rcases hfe : f (.read m l ty) with _ | e'
+    · simp only [mapExpr, hfe] at h
+      exact Location.freeVars_mapLocExprsIn' f R Pf hf hP m ty l
+        (fun y hy => hP m y ty (hy ▸ hfe)) x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .abs m n ty b, x, h => by
+    rcases hfe : f (.abs m n ty b) with _ | e'
+    · simp only [mapExpr, hfe, LExpr.freeVars_abs_gen] at h ⊢
+      exact LocExpr.freeVars_mapExpr' f R Pf hf hP b x h
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .quant m k n ty tr b, x, h => by
+    rcases hfe : f (.quant m k n ty tr b) with _ | e'
+    · simp only [mapExpr, hfe, LExpr.freeVars_quant, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP tr x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .app m a b, x, h => by
+    rcases hfe : f (.app m a b) with _ | e'
+    · simp only [mapExpr, hfe, LExpr.freeVars_app, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .ite m c t e, x, h => by
+    rcases hfe : f (.ite m c t e) with _ | e'
+    · simp only [mapExpr, hfe, LExpr.freeVars_ite, List.mem_append] at h ⊢
+      rcases h with (h | h) | h
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP c x h).imp_left
+          (fun hh => ⟨.inl (.inl hh.1), hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP t x h).imp_left
+          (fun hh => ⟨.inl (.inr hh.1), hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP e x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+  | .eq m a b, x, h => by
+    rcases hfe : f (.eq m a b) with _ | e'
+    · simp only [mapExpr, hfe, LExpr.freeVars_eq, List.mem_append] at h ⊢
+      rcases h with h | h
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · simp only [mapExpr, hfe] at h
+      exact .inr ⟨e', hf _ _ hfe, h⟩
+/-- A free variable of the read of a mapped location is one of the read of the location, a
+variable that `f` does not replace, or one of a replacement `f` produces. -/
+theorem Location.freeVars_mapLocExprsIn' (f : Expr → Option Expr) (R : List Expr)
+    (Pf : Core.CoreIdent → Prop) (hf : ∀ e e', f e = some e' → e' ∈ R)
+    (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) :
+    ∀ (l : Location), (∀ y, l = .var y → Pf y) → ∀ x,
+      x ∈ (LExpr.read m (mapLocExprsIn f l) ty : Expr).freeVars →
+      (x ∈ (LExpr.read m l ty : Expr).freeVars ∧ Pf x.1) ∨ ∃ r ∈ R, x ∈ r.freeVars
+  | .var y, hl, x, h => by
+    simp only [mapLocExprsIn, LocExpr.freeVars_read_var, List.mem_singleton] at h ⊢
+    subst h
+    exact .inl ⟨rfl, hl _ rfl⟩
+  | .field r fl, _, x, h => by
+    simp only [mapLocExprsIn, LocExpr.freeVars_read_field] at h ⊢
+    exact LocExpr.freeVars_mapExpr' f R Pf hf hP r x h
+  | .elem a i, _, x, h => by
+    simp only [mapLocExprsIn, LocExpr.freeVars_read_elem, List.mem_append] at h ⊢
+    rcases h with h | h
+    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
+    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP i x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+end
 
 /-- The free variables of an expression with variables substituted are its own, which the
 substitution leaves, or those of the substituted expressions. -/
 theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) :
     ∀ x ∈ (substFvars σ e).freeVars, (x ∈ e.freeVars ∧ σ.lookup x.1.name = none) ∨
       ∃ p ∈ σ, x ∈ p.2.freeVars := by
-  induction e with
-  | fvar m n ty =>
-    intro x hx
-    simp only [substFvars, mapExpr] at hx
-    split at hx
-    · rename_i e' he'
-      obtain ⟨p, hp, he⟩ : ∃ p ∈ σ, p.2 = e' := by
-        clear hx
-        induction σ with
-        | nil => simp [List.lookup] at he'
-        | cons q σ ih =>
-          simp only [List.lookup] at he'
-          split at he'
-          · exact ⟨q, .head _, Option.some.inj he'⟩
-          · obtain ⟨p, hp, he⟩ := ih he'
-            exact ⟨p, .tail _ hp, he⟩
-      exact .inr ⟨p, hp, he ▸ hx⟩
-    · rename_i hn
-      simp only [LExpr.freeVars, List.mem_singleton] at hx
-      subst hx
-      exact .inl ⟨by simp [LExpr.freeVars], hn⟩
-  | abs m n ty b ih =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars] at hx ⊢
-    exact ih x hx
-  | quant m k n ty tr b iht ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iht x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | app m a b iha ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | ite m c t e ihc iht ihe =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with (hx | hx) | hx
-    · exact (ihc x hx).imp (fun h => ⟨.inl (.inl h.1), h.2⟩) id
-    · exact (iht x hx).imp (fun h => ⟨.inl (.inr h.1), h.2⟩) id
-    · exact (ihe x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | eq m a b iha ihb =>
-    intro x hx
-    simp only [substFvars, mapExpr, LExpr.freeVars, List.mem_append] at hx ⊢
-    rcases hx with hx | hx
-    · exact (iha x hx).imp (fun h => ⟨.inl h.1, h.2⟩) id
-    · exact (ihb x hx).imp (fun h => ⟨.inr h.1, h.2⟩) id
-  | const | op | bvar =>
-    intro x hx
-    simp only [substFvars, mapExpr] at hx
-    simp [LExpr.freeVars] at hx
+  intro x hx
+  have hlk : ∀ (l : List (String × Expr)) (n : String) (e' : Expr), l.lookup n = some e' →
+      ∃ p ∈ l, p.2 = e' := by
+    intro l
+    induction l with
+    | nil => intro n e' h; simp [List.lookup] at h
+    | cons q l ih =>
+      intro n e' h
+      simp only [List.lookup] at h
+      split at h
+      · exact ⟨q, .head _, Option.some.inj h⟩
+      · obtain ⟨p, hp, he⟩ := ih n e' h
+        exact ⟨p, .tail _ hp, he⟩
+  rcases LocExpr.freeVars_mapExpr' _ (σ.map (·.2)) (fun y => σ.lookup y.name = none)
+      (fun e e' h => by
+        split at h
+        · obtain ⟨p, hp, he⟩ := hlk σ _ _ h
+          exact List.mem_map.2 ⟨p, hp, he⟩
+        · cases h)
+      (fun m y ty h => by simpa using h) e x hx with h | ⟨r, hr, hxr⟩
+  · exact .inl h
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
+    exact .inr ⟨p, hp, hxr⟩
+
+mutual
+/-- A free variable of an expression is a variable its erasure reads. -/
+theorem LocExpr.mem_hfvs_of_freeVars : ∀ (e : Expr) x, x ∈ e.freeVars → x.1 ∈ LocExpr.hfvs e
+  | .const _ _, x, h => by simp at h
+  | .op _ _ _, x, h => by simp at h
+  | .bvar _ _, x, h => by simp at h
+  | .read m l ty, x, h => by
+    simpa [LocExpr.hfvs] using Location.mem_hfvs_of_freeVars m ty l x h
+  | .abs _ _ _ b, x, h => by
+    simpa [LocExpr.hfvs] using LocExpr.mem_hfvs_of_freeVars b x (by simpa using h)
+  | .quant _ _ _ _ tr b, x, h => by
+    simp only [LExpr.freeVars_quant, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars tr x) (LocExpr.mem_hfvs_of_freeVars b x)
+  | .app _ a b, x, h => by
+    simp only [LExpr.freeVars_app, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x) (LocExpr.mem_hfvs_of_freeVars b x)
+  | .ite _ c t e, x, h => by
+    simp only [LExpr.freeVars_ite, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (Or.imp (LocExpr.mem_hfvs_of_freeVars c x) (LocExpr.mem_hfvs_of_freeVars t x))
+      (LocExpr.mem_hfvs_of_freeVars e x)
+  | .eq _ a b, x, h => by
+    simp only [LExpr.freeVars_eq, List.mem_append] at h
+    simp only [LocExpr.hfvs, List.mem_append]
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x) (LocExpr.mem_hfvs_of_freeVars b x)
+/-- A free variable of the read of a location is a variable the erasure of the read reads. -/
+theorem Location.mem_hfvs_of_freeVars (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ (l : Location) x, x ∈ (LExpr.read m l ty : Expr).freeVars → x.1 ∈ Location.hfvs l
+  | .var y, x, h => by
+    simp only [LocExpr.freeVars_read_var, List.mem_singleton] at h
+    subst h
+    simp [Location.hfvs]
+  | .field r _, x, h => by
+    simp only [LocExpr.freeVars_read_field] at h
+    simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars r x h]
+  | .elem a i, x, h => by
+    simp only [LocExpr.freeVars_read_elem, List.mem_append] at h
+    rcases h with h | h
+    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars a x h]
+    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars i x h]
+end
 
 /-- Each atom of the predicate of a constrained type is the constraint of a constrained type with
 its binder replaced by the expression. -/
@@ -2534,10 +2952,18 @@ theorem freeVars_classAlloc (a : Expr) (base : LTy) (b : String) :
     ∀ y ∈ (andT a (compositeAllocT base (mkFvar b))).freeVars,
       y ∈ a.freeVars ∨ y.1 = ident heapVar ∨ y.1.name = b := by
   intro y hy
-  simp only [andT, compositeAllocT, apiCall, mkApp, mkFvar, WFLFunc.opExpr, LFunc.opExpr,
-    LFuncDefined.opExpr, List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append,
-    List.mem_append, List.mem_singleton] at hy
-  rcases hy with h | h | h <;> simp_all [ident, heapVar]
+  simp only [andT, compositeAllocT, apiCall, LExpr.mkApp, mkFvar,
+    WFLFunc.opExprL, LFuncG.opExprL,
+    LExpr.freeVars_app, LExpr.freeVars_op, LocExpr.freeVars_read_var,
+    List.nil_append, List.mem_append, List.mem_cons] at hy
+  by_cases hb : base = LTy.forAll [] (LMonoTy.tcons "$Composite" []) <;>
+    simp_all only [LFuncG.opExpr, LFuncDefined.opExpr, boolAndFunc, shortCircuitOp, beq_false,
+      Bool.not_eq_eq_eq_not, Bool.not_true, LExpr.freeVars_op, List.not_mem_nil, false_or,
+      readHeapVar, or_false,
+
+
+      ident, heapVar] <;>
+    rcases hy with h | rfl | rfl <;> simp_all
 
 
 /-- The pass accepts only a program whose bodies bind their variables with a safety fact only at
@@ -2568,11 +2994,11 @@ theorem run_refChecks {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
               exact ⟨by simpa using h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2⟩
 
 
-/-- The constraints of the constrained types of `Γ` read no variable but their binder. -/
+/-- The constraints of the constrained types of `Γ` read no variable but their binder, and no
+binder has a name the pass reserves. -/
 @[expose] def ConstraintsClosed (Γ : UnorderedProgram) : Prop :=
-  ∀ c ∈ Γ.constrained, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) c.constraint,
-    x.name = c.binder.name
-
+  ∀ c ∈ Γ.constrained, (∀ x ∈ LocExpr.hfvs c.constraint, x.name = c.binder.name) ∧
+    ¬ pfx.isPrefixOf c.binder.name
 
 /-- The predicate of a constrained type on `e`, its constraints closed, reads only the variables
 of `e`. -/
@@ -2586,9 +3012,7 @@ theorem pred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {
   simp only at hae
   subst hae
   rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
-  · have hq3 := hclosed c hc x.1 (by
-      simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-      exact ⟨x, hm, rfl⟩)
+  · have hq3 := (hclosed c hc).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x hm)
     simp [List.lookup, hq3] at hl
   · simp only [List.mem_singleton] at hq
     subst hq
@@ -2608,16 +3032,13 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
   rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
     have hcl : x ∈ c₀.constraint.freeVars → x.1.name = c₀.binder.name := fun h =>
-      hclosed c₀ hc₀ x.1 (by
-        simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
-        exact ⟨x, h, rfl⟩)
-    dsimp only at hm hl
+      (hclosed c₀ hc₀).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x h)
     split at hm
     · rename_i hk
       rcases freeVars_classAlloc _ _ _ _ hm with h | h | h
       · simp [hk, List.lookup, hcl h] at hl
       · exact .inr h
-      · simp only at h; simp [hk, List.lookup, h] at hl
+      · simp [hk, List.lookup, h] at hl
     · rename_i hk
       simp [hk, List.lookup, hcl hm] at hl
   · simp only [List.mem_singleton] at hq
@@ -2629,10 +3050,14 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
 theorem run_constraintsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     ConstraintsClosed Γ := by
   have h := (run_refChecks hrun).2.2.2.2
-  intro c hc x hx
-  simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
-    Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, List.all_eq_true, beq_iff_eq] at h
-  exact h c hc x hx
+  intro c hc
+  refine ⟨fun x hx => ?_, ?_⟩
+  · simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
+      Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, List.all_eq_true, beq_iff_eq] at h
+    exact h c hc x hx
+  · exact run_names_off hrun _ (by
+      simp only [List.mem_append]
+      exact .inr (List.mem_flatMap.mpr ⟨c, hc, by simp⟩))
 
 
 end -- public section

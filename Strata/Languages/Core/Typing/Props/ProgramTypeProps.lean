@@ -62,18 +62,18 @@ theorem factoryExtendedBy_addFactoryFunction (C : Expression.TyContext) (f : LFu
   · intro nm g h
     have hne : nm ≠ f.name.name := by
       intro heq
-      exact hfresh (heq ▸ Factory.getElem?_some_implies_mem h)
+      exact hfresh (heq ▸ FactoryG.getElem?_some_implies_mem h)
     show (C.functions.push f hfresh)[nm]? = some g
-    rw [Factory.push_mem_match, ite_eq_right hne]
+    rw [FactoryG.push_mem_match, ite_eq_right hne]
     exact h
   · intro x hx
     simp only [List.mem_singleton] at hx
     subst x
     refine ⟨f, ?_, rfl⟩
     show (C.functions.push f hfresh)[f.name.name]? = some f
-    rw [Factory.push_mem_match, ite_eq_left rfl]
+    rw [FactoryG.push_mem_match, ite_eq_left rfl]
   · intro nm h
-    rcases (Factory.push_mem_iff C.functions f hfresh nm).mp h with heq | hmem
+    rcases (FactoryG.push_mem_iff C.functions f hfresh nm).mp h with heq | hmem
     · exact Or.inr (by simp [heq])
     · exact Or.inl hmem
 
@@ -223,7 +223,7 @@ theorem FuncWellTyped.of_find? {C : LContext CoreLParams} {ts ts' : TypeScopes}
   intro m hm
   have hmt := h.measureTyped m hm
   cases m
-  case fvar =>
+  case read =>
     obtain ⟨ty, hty, hint | ⟨n, args, hc, hdt, ht⟩⟩ := hmt
     · exact ⟨ty, hty, .inl (hint.of_find? hf)⟩
     · exact ⟨ty, hty, .inr ⟨n, args, hc, hdt, ht.of_find? hf⟩⟩

@@ -34,7 +34,7 @@ open Imperative Lambda Core
 structure Fixture where
   label : String
   obligation : ProofObligation Expression
-  model : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)
+  model : List (Expression.Ident × Core.CoreExpr × Bool)
   isValidityCheck : Bool
 
 private def mkObligation (label : String) (property : PropertyType)

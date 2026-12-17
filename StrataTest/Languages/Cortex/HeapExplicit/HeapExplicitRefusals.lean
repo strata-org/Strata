@@ -144,7 +144,8 @@ declares it at `t` in another block. -/
 meta def twoInits (t : Lambda.LMonoTy) : Procedure :=
   { name := "p", inputs := [], outputs := [], throws := none,
     body := some ⟨{ entry := "a", blocks :=
-      [("a", { cmds := [initX0, .cmd (.set ⟨"x", ()⟩ .nondet .empty)], transfer := .finish .empty }),
+      [("a", { cmds := [initX0, .cmd (.set (.var ⟨"x", ()⟩) .nondet .empty)],
+               transfer := .finish .empty }),
        ("b", { cmds := [initX t], transfer := .finish .empty })] }, [], false, []⟩ }
 
 /-- The program with the class `C`, which erases to `$Composite`, and the procedure `p`. -/
@@ -238,6 +239,27 @@ meta def callsQ (e : Expr) : List Procedure :=
 /-- info: "ok" -/
 #guard_msgs in
 #eval result { composites := [], procedures := callsQ (mkFvar "i") }
+
+/-- A program with the class `C` of one field `f : int`, and a procedure `p` with the inputs
+`o : C` and `i : int` and the output `r : int` that runs the field read `r := recv.f`. -/
+meta def readsField (recv : String) : UnorderedProgram :=
+  { composites :=
+      [{ name := "C", extending := [], fields := [{ name := "f", ty := .forAll [] .int }] }],
+    procedures := [{
+      name := "p",
+      inputs := [(⟨"o", ()⟩, .forAll [] (.tcons "C" [])), (⟨"i", ()⟩, .forAll [] .int)],
+      outputs := [(⟨"r", ()⟩, .forAll [] .int)], throws := none,
+      body := some ⟨{ entry := "a", blocks :=
+        [("a", { cmds := [.readField ⟨"r", ()⟩ (mkFvar recv) ⟨"C", "f"⟩ .empty],
+                 transfer := .finish .empty })] }, [], false, []⟩ }] }
+
+-- A field read whose receiver is an integer is refused.
+#guard result (readsField "i") ==
+  "'p': the receiver of a field access, the target of a `new` or a thrown value is not of a \
+    type that erases to `$Composite`"
+
+-- The same field read of an object is accepted.
+#guard result (readsField "o") == "ok"
 
 /-- A datatype `n` with one constructor `k` without arguments. -/
 meta def dt (n k : String) : Lambda.LDatatype Unit :=
@@ -476,7 +498,7 @@ On the route over the heap API, the translation to Core drops an axiom that bind
 value containing one (`Core.Heap.bindsHeap`), which Core's heap API refuses. -/
 
 /-- `forall m : Map int Heap :: true`: an axiom that binds a value containing a heap. -/
-meta def mapHeapAxiom : Expr :=
+meta def mapHeapAxiom : Core.Expression.Expr :=
   .quant Core.coreLoc .all "m" (some (.tcons "Map" [.int, .tcons "Heap" []]))
     (LExpr.noTrigger Core.coreLoc) (LExpr.true Core.coreLoc)
 

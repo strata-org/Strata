@@ -354,15 +354,15 @@ structure GenNum where
 /-- A scoped frame of the translator. :) -/
 structure TransBindings where
   boundTypeVars : Array TyIdentifier := #[]
-  boundVars : Array (LExpr Core.CoreLParams.mono) := #[]
+  boundVars : Array (Core.CoreExpr) := #[]
   freeVars  : Array Core.Decl := #[]
   gen : GenNum := (GenNum.mk 0 0 0 0 0)
 
 /-- The variable in scope that the name `x` refers to, the innermost one of that name, as the
     term a plain reference to it is translated to. -/
 def TransBindings.var? (bindings : TransBindings) (x : Core.CoreIdent) :
-    Option (LExpr Core.CoreLParams.mono) :=
-  bindings.boundVars.findRev? fun | .fvar _ y _ => y == x | _ => false
+    Option Core.CoreExpr :=
+  bindings.boundVars.findRev? fun | .read _ y _ => y == x | _ => false
 
 def getGenCount (gen_kind : GenKind) (g : GenNum) : Nat :=
   match gen_kind with
@@ -392,7 +392,7 @@ is fresh among variables already in lexical scope. -/
 private partial def localFunctionBindingName
     (bindings : TransBindings) (sourceName : Core.CoreIdent) : Core.CoreIdent :=
   let used (name : Core.CoreIdent) := bindings.boundVars.any fun
-    | .fvar _ boundName _ => boundName == name
+    | .read _ boundName _ => boundName == name
     | _ => false
   if !used sourceName then sourceName
   else
@@ -1416,14 +1416,14 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- Sequence.empty (1 type arg, 0 value args)
   | .fn m q`Core.seq_empty, [atp] =>
      let ety ← translateLMonoTy bindings atp
-     let fn : LExpr Core.CoreLParams.mono :=
+     let fn : Core.CoreExpr :=
        Core.coreOpExpr (.seq .Empty)
          (.some (Core.seqTy ety))
      return locApp (loc m) fn []
   -- Set.empty (1 type arg, 0 value args)
   | .fn m q`Core.set_empty, [atp] =>
      let ety ← translateLMonoTy bindings atp
-     let fn : LExpr Core.CoreLParams.mono :=
+     let fn : Core.CoreExpr :=
        Core.coreOpExpr (.set .Empty)
          (.some (Core.setTy ety))
      return locApp (loc m) fn []
@@ -1570,7 +1570,7 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn _ q`Core.old, [_tp, xa] =>
      let x ← translateExpr p bindings xa
      match x with
-     | .fvar m' ident ty => return .fvar m' (Core.CoreIdent.mkOld ident.name) ty
+     | .read m' ident ty => return .read m' (Core.CoreIdent.mkOld ident.name) ty
      | _ =>
        let hint := if (← StateT.get).heapApi then
          " (write `Heap.read(old h, o, f)` rather than `old(Heap.read(h, o, f))`)" else ""
@@ -1585,12 +1585,12 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- `resolve` recovers them from the map argument. (map_const below keeps its
   -- annotation — its key type cannot be recovered from the value argument.)
   | .fn m q`Core.map_get, [_ktp, _vtp, ma, ia] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Select)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Select)
      let mv ← translateExpr p bindings ma
      let i ← translateExpr p bindings ia
      return locApp (loc m) fn [mv, i]
   | .fn m q`Core.map_set, [_ktp, _vtp, ma, ia, xa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Update)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Update)
      let mv ← translateExpr p bindings ma
      let i ← translateExpr p bindings ia
      let x ← translateExpr p bindings xa
@@ -1649,25 +1649,25 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn m q`Core.map_const, [ktp, vtp, va] =>
      let kty ← translateLMonoTy bindings ktp
      let vty ← translateLMonoTy bindings vtp
-     let fn : LExpr Core.CoreLParams.mono := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
+     let fn : Core.CoreExpr := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [v]
   | .fn m q`Core.map_split, [_ktp, _vtp, ha, h1a, h2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Split)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Split)
      let h ← translateExpr p bindings ha
      let h1 ← translateExpr p bindings h1a
      let h2 ← translateExpr p bindings h2a
      let d ← translateExpr p bindings da
      return locApp (loc m) fn [h, h1, h2, d]
   | .fn m q`Core.map_sepConj, [_ktp, _vtp, ha, p1a, p2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepConj)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .SepConj)
      let h ← translateExpr p bindings ha
      let p1 ← translateExpr p bindings p1a
      let p2 ← translateExpr p bindings p2a
      let d ← translateExpr p bindings da
      return locApp (loc m) fn [h, p1, p2, d]
   | .fn m q`Core.map_sepImp, [_ktp, _vtp, ha, p1a, p2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepImp)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .SepImp)
      let h ← translateExpr p bindings ha
      let p1 ← translateExpr p bindings p1a
      let p2 ← translateExpr p bindings p2a
@@ -1677,27 +1677,27 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- the type argument is left as a placeholder; Core's `resolve` recovers the
   -- element type from the sequence argument.
   | .fn m q`Core.seq_length, [_, sa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Length)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Length)
      let s ← translateExpr p bindings sa
      return locApp (loc m) fn [s]
   | .fn m q`Core.seq_append, [_, s1a, s2a] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Append)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Append)
      let s1 ← translateExpr p bindings s1a
      let s2 ← translateExpr p bindings s2a
      return locApp (loc m) fn [s1, s2]
   | .fn m q`Core.seq_build, [_, sa, va] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Build)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Build)
      let s ← translateExpr p bindings sa
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [s, v]
   | .fn m q`Core.seq_contains, [_, sa, va] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Contains)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Contains)
      let s ← translateExpr p bindings sa
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [s, v]
   -- Set.contains: `resolve` recovers the element type.
   | .fn m q`Core.set_contains, [_, sa, xa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.set .Contains)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.set .Contains)
      let s ← translateExpr p bindings sa
      let x ← translateExpr p bindings xa
      return locApp (loc m) fn [s, x]
@@ -1873,7 +1873,7 @@ def translateVarStatement (bindings : TransBindings) (annotsArg : Arg) (decls : 
     let (stmts, bindings) ← initVarStmts tpids bindings md
     let newVars ← tpids.mapM (fun (id, ty) =>
                     if h: ty.isMonoType then
-                      return ((LExpr.fvar translateLoc id (ty.toMonoType h)): LExpr
+                      return ((LExpr.read translateLoc id (ty.toMonoType h)): LExprId
                           Core.CoreLParams.mono)
                     else
                       TransM.error s!"translateVarStatement requires {id} to have a monomorphic type, but it has type {ty}")
@@ -1891,7 +1891,7 @@ def translateInitStatement (p : Program) (bindings : TransBindings) (annotsArg :
     let lhs ← translateIdent Core.CoreIdent args[1]!
     let val ← translateExpr p bindings args[2]!
     let ty := (.forAll [] mty)
-    let newBinding: LExpr Core.CoreLParams.mono := LExpr.fvar translateLoc lhs mty
+    let newBinding: Core.CoreExpr := LExpr.read translateLoc lhs mty
     let bbindings := bindings.boundVars ++ [newBinding]
     return ([.init lhs ty (.det val) md], { bindings with boundVars := bbindings })
 
@@ -2071,7 +2071,7 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
     -- it is, so that `m := m[k := v]`, which prints as `m[k] := v`, reads back as itself.
     let base := match bindings.var? lhs with
       | some e => e.replaceMetadata1 opLoc
-      | none => .fvar opLoc lhs none
+      | none => .read opLoc lhs none
     let rhs := match idxsRev.reverse with
       | [] => val
       | idxs => nestMapUpdate opLoc base idxs val
@@ -2187,8 +2187,8 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
       body
 
     let md ← getMetaDataWithAnn op annotsArg
-    let funcBinding : LExpr Core.CoreLParams.mono :=
-      .fvar fnLoc bindingName (some funcType)
+    let funcBinding : Core.CoreExpr :=
+      .read fnLoc bindingName (some funcType)
     let updatedBindings :=
       { bindings with boundVars := bindings.boundVars.push funcBinding }
     return ([.init bindingName (.forAll [] funcType) (.det lambda) md], updatedBindings)
@@ -2393,7 +2393,7 @@ partial def translateProcSpec (p : Program) (name : Core.CoreIdent)
   -- An output that is not an input has no entry value.
   let olds := ret.toList.filterMap fun (x, ty) =>
     if x == h || (sig.find? x).isNone then none
-    else some (x, match bindings.var? x with | some (.fvar _ _ (some t)) => t | _ => ty)
+    else some (x, match bindings.var? x with | some (.read _ _ (some t)) => t | _ => ty)
   let outs := (ListMap.keys ret).filter fun x => sig.find? x == none
   if let some y := (reqs.flatMap fun (_, c) => c.expr.freeVars.map (·.1)).find?
       outs.contains then
@@ -2425,7 +2425,7 @@ def translateProcBindings (bindings : TransBindings) (bop : Arg) :
   -- body's de Bruijn indices are assigned against that order, not the
   -- input/output partition.
   let param_bindings := params.map (fun (id, ty, _) =>
-    LExpr.fvar translateLoc id ty)
+    LExpr.read translateLoc id ty)
   return (inputs, outputs, { bindings with boundVars := bindings.boundVars ++ param_bindings })
 
 /-- The opaque flag of a procedure body: `true` when the optional `opaque` mark is present. -/
@@ -2773,7 +2773,7 @@ def translateFunction (status : FnInterp) (p : Program) (bindings : TransBinding
   let sig ← translateBindings bindings op.args[3]!
   let ret ← translateLMonoTy bindings op.args[4]!
   let opLoc := ExprSourceLoc.ofUriRange (← getUri) op.ann
-  let in_bindings := (sig.map (fun (v, ty) => (LExpr.fvar opLoc v ty))).toArray
+  let in_bindings := (sig.map (fun (v, ty) => (LExpr.read opLoc v ty))).toArray
   let orig_bbindings := bindings.boundVars
   let bbindings := bindings.boundVars ++ in_bindings
   let bindings := { bindings with boundVars := bbindings }
@@ -2821,7 +2821,7 @@ partial def translateRecFnDecl (p : Program) (preBindings : TransBindings)
   let (sig, casesIdx) ← translateBindingsWithCases preBindings fnOp.args[2]!
   let ret ← translateLMonoTy preBindings fnOp.args[3]!
   let fnLoc := ExprSourceLoc.ofUriRange (← getUri) fnOp.ann
-  let in_bindings := (sig.map (fun (v, ty) => (LExpr.fvar fnLoc v ty))).toArray
+  let in_bindings := (sig.map (fun (v, ty) => (LExpr.read fnLoc v ty))).toArray
   -- Build boundVars matching the DDM elaborator's typing context.
   -- @[declareFn] accumulates sibling bvars across NewlineSepBy children.
   -- Self-reference goes through fvar (from @[preRegisterFunctions]), not bvar.

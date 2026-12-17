@@ -89,9 +89,9 @@ end
 private theorem coreFactory_bool_get {wf : Lambda.WFLFunc CoreLParams}
     (hmem : wf.func ∈ WFFactoryArray.map (·.func)) :
     (Core.Factory)[wf.func.name.name]? = some wf.func := by
-  have hCoreFactory : Core.Factory = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+  have hCoreFactory : Core.Factory = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   rw [hCoreFactory]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem WFFactoryArray_func_name_nodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem WFFactoryArray_func_name_nodup
 
 
 /-- Every extension of `Core.Factory` resolves the connectives. -/

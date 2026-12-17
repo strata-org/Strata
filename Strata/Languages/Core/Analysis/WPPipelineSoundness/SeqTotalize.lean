@@ -44,7 +44,7 @@ open Core Imperative Lambda Core.SeqTotalize
 /-- A function Core's factory resolves is a built-in. -/
 private theorem core_name_mem {n : String} {f : LFunc CoreLParams}
     (h : Core.Factory[n]? = some f) : f.name.name ∈ Core.Factory :=
-  (Factory.getElem?_name h) ▸ Factory.getElem?_some_implies_mem h
+  (FactoryG.getElem?_name h) ▸ FactoryG.getElem?_some_implies_mem h
 
 /-- **A state that keeps the start factory resolves the checked sequence operations and their
     twins to Core's built-ins.** -/
@@ -96,8 +96,8 @@ private theorem annotB_tot (e : Expression.Expr) : annotB (tot e) = annotB e := 
 private theorem mem_of_finds {F F' : Lambda.Factory CoreLParams}
     (hF' : ∀ (n : String) g, F[n]? = some g → F'[n]? = some g) {n : String} (h : n ∈ F) :
     n ∈ F' := by
-  obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 h)
-  exact (Factory.mem_iff_getElem?_isSome _ _).2 (by rw [hF' n g hg]; rfl)
+  obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((FactoryG.mem_iff_getElem?_isSome _ _).1 h)
+  exact (FactoryG.mem_iff_getElem?_isSome _ _).2 (by rw [hF' n g hg]; rfl)
 
 /-- **The functions of the totalized state are local to it** (`StateFnsLocal`), given those of
     the state and the facts every segment keeps, and that their definitions read no operator
@@ -130,8 +130,8 @@ theorem stateFnsLocal_tot {moreFns : Lambda.Factory CoreLParams} {s : Transform.
       exact (hmemT _).2 (hax₀ ax hax o ho)
     · simp only [totLF, hc, ↓reduceIte, totFn] at hax
       obtain ⟨ax₀, hax₀', rfl⟩ := List.mem_map.1 hax
-      exact (Factory.mem_iff_getElem?_isSome _ _).2 (getOps_totalize_declared htw
-        (fun o ho => (Factory.mem_iff_getElem?_isSome _ _).1 ((hmemT _).2 (hax₀ ax₀ hax₀' o ho)))
+      exact (FactoryG.mem_iff_getElem?_isSome _ _).2 (getOps_totalize_declared htw
+        (fun o ho => (FactoryG.mem_iff_getElem?_isSome _ _).1 ((hmemT _).2 (hax₀ ax₀ hax₀' o ho)))
         o ho)
   · obtain ⟨f₀, hf₀, rfl⟩ := hmemF f hf
     have hce₀ : f₀.concreteEval = some ce := by
@@ -164,8 +164,8 @@ theorem wpBase_tot {moreFns : Lambda.Factory CoreLParams} {s : Transform.CoreTra
     runtimeFactoryOf_mem_tot s.factory []
   have hopsT : ∀ e : Expression.Expr, (∀ o ∈ LExpr.getOps e, o.name ∈ s.factory) →
       ∀ o ∈ LExpr.getOps (totalize e), o.name ∈ totalizeFactory s.factory := fun e h o ho =>
-    (Factory.mem_iff_getElem?_isSome _ _).2 (getOps_totalize_declared (F := totalizeFactory s.factory)
-      (htw []) (fun o ho => (Factory.mem_iff_getElem?_isSome _ _).1 ((hmemT _).2 (h o ho))) o ho)
+    (FactoryG.mem_iff_getElem?_isSome _ _).2 (getOps_totalize_declared (F := totalizeFactory s.factory)
+      (htw []) (fun o ho => (FactoryG.mem_iff_getElem?_isSome _ _).1 ((hmemT _).2 (h o ho))) o ho)
   refine ⟨fun d hd => ?_, fun q' md hq' tys qi' hi => ?_, fun d hd f hf => ?_, ?_,
     fun n hn q' md hq' => ?_, fun i d hd f hf e he o ho => ?_,
     fun d hd f hf pc hpc x hx => ?_, fun f hf => ?_, fun f hf => ?_, fun f hf => ?_,
@@ -216,8 +216,8 @@ theorem wpBase_tot {moreFns : Lambda.Factory CoreLParams} {s : Transform.CoreTra
       o.name]?).isSome
     rw [← List.map_take]
     refine getOps_totalize_declared (htw _) (fun o ho => ?_) o ho
-    rw [← Factory.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
-      Factory.mem_iff_getElem?_isSome]
+    rw [← FactoryG.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
+      FactoryG.mem_iff_getElem?_isSome]
     exact hB.funcOpsDeclared i d₀ hd₀ f₀ hf₀ e₀ he₀ o ho
   · obtain ⟨d₀, hd₀, rfl⟩ := List.mem_map.1 hd
     rw [funcs_totDecl] at hf
@@ -348,7 +348,7 @@ theorem wpBase_tot {moreFns : Lambda.Factory CoreLParams} {s : Transform.CoreTra
           fun o => ((runtimeFactoryOf s.factory
             (p.declsBeforeProcedure q.header.name.name))[o.name]?).isSome := by
         funext o
-        rw [Bool.eq_iff_iff, ← Factory.mem_iff_getElem?_isSome, ← Factory.mem_iff_getElem?_isSome,
+        rw [Bool.eq_iff_iff, ← FactoryG.mem_iff_getElem?_isSome, ← FactoryG.mem_iff_getElem?_isSome,
           runtimeFactoryOf_mem_tot]
       refine ⟨D, ?_⟩
       show Block.defUseWellFormed D (fun o => ((runtimeFactoryOf (totalizeFactory s.factory)
@@ -610,8 +610,8 @@ theorem seqTotalize_inv_checkedOn {moreFns : Lambda.Factory CoreLParams}
         (totProc q).header.name.name))[o.name]?).isSome
     rw [declsBefore_tot, totProc_header]
     refine getOps_totalize_declared (htw _) (fun o ho => ?_) o ho
-    rw [← Factory.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
-      Factory.mem_iff_getElem?_isSome]
+    rw [← FactoryG.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
+      FactoryG.mem_iff_getElem?_isSome]
     exact hSA.2 q md ss opq hq hb₀ e₀ he₀ o ho
   · simp only [ProgramFact.holds, Program.allStructured, List.all_eq_true] at hcfg ⊢
     intro d hd
@@ -647,8 +647,8 @@ theorem seqTotalize_inv_checkedOn {moreFns : Lambda.Factory CoreLParams}
       ((p.decls.map totDecl).take i))[o.name]?).isSome
     rw [← List.map_take]
     refine getOps_totalize_declared (htw _) (fun o ho => ?_) o ho
-    rw [← Factory.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
-      Factory.mem_iff_getElem?_isSome]
+    rw [← FactoryG.mem_iff_getElem?_isSome, runtimeFactoryOf_mem_tot,
+      FactoryG.mem_iff_getElem?_isSome]
     exact hPD i d hd ((totDecl_kind_name d).1 ▸ hk) e₀ he₀ o ho
 
 /-- **Totalization keeps what `genOpaqueTypeParams` reads of the polymorphic procedures**: from

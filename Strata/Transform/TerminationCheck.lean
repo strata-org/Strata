@@ -84,9 +84,9 @@ private def validateStructuralParam (func : Function) (tf : @TypeFactory Unit)
 private def getDecreasesKind (func : Function) (tf : @TypeFactory Unit)
     : Except String DecreasesKind := do
   match func.measure with
-  | some (.fvar _ id _) =>
+  | some (.read _ id _) =>
     match func.inputs.findWithIdx? id with
-    | some (_, .int) => .ok (.intValued (.fvar coreLoc id (.some .int)))
+    | some (_, .int) => .ok (.intValued (.read coreLoc id (.some .int)))
     | some (idx, _) => validateStructuralParam func tf idx
     | none =>
       .error s!"recursive function '{func.name.name}': decreases variable '{id}' is not a parameter"
@@ -335,7 +335,7 @@ private def computeCallerMeasure (func : Function) (kind : DecreasesKind)
     match func.inputs.keys[idx]?, func.inputs.values[idx]? with
     | some param, some adtTy =>
       .ok (LExpr.mkApp coreLoc (.op coreLoc (rankName dtName) (.some (.arrow adtTy .int)))
-        [.fvar coreLoc param (.some adtTy)])
+        [.read coreLoc param (.some adtTy)])
     | _, _ => .error s!"termination checking '{func.name.name}': decreasing parameter index {idx} is out of range"
   | .intValued m => .ok m
 
@@ -513,10 +513,11 @@ def termCheckDecls (taken : Std.HashSet String) (decls : List Decl) (tf : @TypeF
       -- decrease obligation.
       let mut funcKindList : List (String × DecreasesKind × Function) := []
       for func in funcs do
-        match getDecreasesKind func tf with
-        | .error msg => throwErr msg
-        | .ok kind =>
-          funcKindList := (func.name.name, kind, func) :: funcKindList
+        unless FuncAttr.hasUnverified func.attr do
+          match getDecreasesKind func tf with
+          | .error msg => throwErr msg
+          | .ok kind =>
+            funcKindList := (func.name.name, kind, func) :: funcKindList
       let funcKindMap := funcKindList.reverse
       -- Reject mutual blocks that mix structural and int-valued measures.
       let hasStructural := funcKindMap.any fun (_, k, _) => match k with

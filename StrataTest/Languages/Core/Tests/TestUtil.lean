@@ -102,7 +102,7 @@ def procedureVerdict (proc : Procedure) (C : Expression.TyContext := initTyConte
     or `factory`, plus the extra functions `moreFns`. A rejection shows its
     message but not its range. -/
 def coreVerdict (program : Program) (factory : Option (Lambda.Factory CoreLParams) := none)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Std.Format :=
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Std.Format :=
   verdictOf ((Core.typeCheck .quiet program factory moreFns).mapError (·.message))
 
 /-- Prints each verdict on its own line. -/
@@ -130,7 +130,7 @@ def mkProc (name : String) (typeArgs : List TyIdentifier)
 /-- The polymorphic procedure `Identity<T>(x : T, out y : T)` that sets `y := x`. -/
 def identityDecl : Decl :=
   mkProc "Identity" ["T"] [("x", .ftvar "T")] [("y", .ftvar "T")]
-    [Statement.set "y" (.fvar Core.coreLoc ⟨"x", ()⟩ none) .empty]
+    [Statement.set "y" (.read Core.coreLoc ⟨"x", ()⟩ none) .empty]
 
 /-- The procedure `name(inputs, out outputs)` with the control-flow graph body `blocks`, whose
     entry is `entry`, and no conditions. -/
@@ -160,7 +160,7 @@ def callS (p : String) (args : List (Imperative.CallArg Expression)) : Statement
   Statement.call p none args .empty
 
 /-- An unannotated occurrence of the variable `x`. -/
-def var (x : String) : Expression.Expr := LExpr.fvar Core.coreLoc x none
+def var (x : String) : Expression.Expr := LExpr.read Core.coreLoc x none
 
 /-- A universal quantifier whose body may refer to its binder at de Bruijn index zero. -/
 def allOf (ty : Option LMonoTy) (body : Expression.Expr) : Expression.Expr :=
@@ -168,7 +168,7 @@ def allOf (ty : Option LMonoTy) (body : Expression.Expr) : Expression.Expr :=
 
 /-- An occurrence named like the resolver's first generated expression binder. -/
 def generatedBinderOccurrence : Expression.Expr :=
-  .fvar Core.coreLoc ⟨"$__var0", ()⟩ none
+  .read Core.coreLoc ⟨"$__var0", ()⟩ none
 
 /-- A polymorphic nullary function whose result type each use must determine. -/
 def anyFunction : Function :=

@@ -363,14 +363,14 @@ the output from a related state, for the caller's temporaries `ts` and variables
 /-- An expression whose variables have declared types and that type-checks at `τ` with them, has
 a value of `τ` in a store that holds values of their declared types. -/
 theorem eval_annTyped {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy} {σ : Store}
-    {e : Expr} {τ : LMonoTy} {v : SemValue}
+    {e : Core.Expression.Expr} {τ : LMonoTy} {v : SemValue}
     (hfv : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, (ann x).isSome)
     (htc : LExpr.typeCheck [] (e.annotateFvars ann) = some τ) (ht : TypedStore f ann σ)
     (hv : Core.Expression.eval f σ e = some v) : IsOfTy f v τ := by
   have hann : e.annotateFvars (ValStore.ann (T := Core.CoreLParams) σ) = e.annotateFvars ann := by
     refine LExpr.annotateFvars_congr _ fun x ty hx => ?_
     have hxv : x ∈ HasFvars.getFvars (P := Core.Expression) e := by
-      simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map]
+      simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map]
       exact ⟨(x, ty), hx, rfl⟩
     obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp (hfv x hxv)
     obtain ⟨u, hu, -⟩ := LExpr.denoteEval_defines hv x hxv

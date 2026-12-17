@@ -11,6 +11,7 @@ import all Strata.Transform.PassiveVCGenCoreProgramProps
 public import Strata.Transform.PassiveVC.SplitEdgesProps
 public import Strata.Transform.PassiveVCGenCoreProgramProps
 public import Strata.Transform.PassiveVCOverapproxSpec
+import Strata.Util.ExceptProps
 
 /-! # The target gate of the obligation body
 
@@ -20,8 +21,9 @@ satisfies the target's initial-environment conditions:
 
 * `obligationVars_spec`: the obligation variables are distinct, avoid the defined names, cover
   every free variable of the expressions that is not defined, and each occurs in them annotated
-  with the type it is declared at;
-  `lt_obNeeded`: an obligation needs only the shared definitions before `obNeeded`;
+  with the type it is declared at; `obligationVars_ok_of_annotated`: they are found when every
+  free variable of the expressions is annotated; `lt_obNeeded`: an obligation needs only the
+  shared definitions before `obNeeded`;
 * `obligationBody_gate`: the body built from definitions closed in order over the obligation
   variables, with inhabited variable types and annotations agreeing with the declarations,
   satisfies `BlockInitEnvWF` from the source's factory and the empty store
@@ -160,6 +162,29 @@ theorem obligationVars_spec {name : String} {defined : List Expression.Ident}
     split at hf <;> simp at hf
   · refine ⟨⟨fun n => ?_, by simp, by simp, by simp⟩, by simp⟩
     simp [D]
+
+/-- **`obligationVars` succeeds when every free variable of `exprs` is annotated.** -/
+theorem obligationVars_ok_of_annotated {name : String} {defined : List Expression.Ident}
+    {exprs : List Expression.Expr}
+    (hann : ∀ e ∈ exprs, ∀ p ∈ Lambda.LExpr.freeVars e, p.2.isSome = true) :
+    ∃ vars, obligationVars name defined exprs = .ok vars := by
+  unfold obligationVars
+  simp only [bind, Except.bind, pure, Except.pure]
+  split
+  · rename_i err heq
+    refine absurd heq (forIn_except_ne_error exprs (fun e he b => ?_) _ _)
+    split
+    · rename_i err' heq'
+      refine absurd heq' (forIn_except_ne_error _ (fun q hq s => ?_) _ _)
+      obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (hann e he q hq)
+      split
+      · exact ⟨_, rfl⟩
+      · split
+        · exact ⟨_, rfl⟩
+        · rename_i h; rw [hty] at h; cases h
+    · exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
 /-- One `obNeeded` step over a list of free variables: the maximum of `acc` and one past the
     position, in `M`, of each variable `M` holds. -/
 private theorem obNeeded_inner (M : Std.HashMap String Nat) :
@@ -581,9 +606,10 @@ private theorem good_marks {A : List Expression.Ident} :
   | [], _, hG => good_nil hG
   | l :: ls, Γ, hG => by
     have hfv : HasFvars.getFvars (P := Expression)
-        (Lambda.LExpr.boolConst passiveVCLoc true : Expression.Expr) = [] := rfl
+        (Lambda.LExpr.boolConst passiveVCLoc true : Expression.Expr) = [] := by
+      simp [HasFvars.getFvars, Lambda.LExpr.boolConst]
     refine good_cons (good_cmd hG ⟨l, .empty, .inl rfl⟩ (by simp [hfv])
-      (fun y t h => by simp [Lambda.LExpr.freeVars] at h)) (A' := A)
+      (fun y t h => by simp [Lambda.LExpr.boolConst] at h)) (A' := A)
       (fun x => by simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars,
         CmdExt.definedVars, Cmd.definedVars]) fun hG' => good_marks ls _ hG'
 

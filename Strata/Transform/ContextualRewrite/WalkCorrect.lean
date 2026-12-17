@@ -194,7 +194,7 @@ private def factP (env : Env Theories) (fs : Facts) (e : Expression.Expr) : Fact
 private def defP (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Expression.Ty)
     (e : Expression.Expr) : Facts :=
   if e.hasBVar || (HasFvars.getFvars (P := Expression) e).contains x then fs
-  else factP env fs (.eq valueLoc (.fvar valueLoc x ty.toMonoType?) e)
+  else factP env fs (.eq valueLoc (.read valueLoc x ty.toMonoType?) e)
 
 /-- The command after the walk and the facts after it. -/
 private def cmdP (env : Env Theories) (fs : Facts) : Command → Command × Facts
@@ -781,7 +781,7 @@ private theorem cmdP_wf {env : Env Theories} {M : Expression.Factory}
   · simp only [cmdP, defP]
     split
     · exact hwf
-    · exact factP_wf hE hwf (fun _ => .eq .fvar hok.1)
+    · exact factP_wf hE hwf (fun _ => .eq .read hok.1)
   · exact hwf
   · simp only [cmdP]; exact Facts.forget_wf hwf _
   · exact hwf
@@ -824,15 +824,16 @@ private theorem cmdP_post {env : Env Theories} {M : Expression.Factory}
           have hterm := termOk_of_eval hok hag hv
           have hagree : ∀ y t, (y, t) ∈ LExpr.freeVars e → σ y = σ' y := fun y t hy =>
             (hfrx y (fun h => hxe (h ▸ LExpr.mem_getVars_of_mem_freeVars hy))).symm
-          refine (factP_holds hE hfs' hwf (fun _ => ⟨⟨.eq .fvar hok.1,
+          refine (factP_holds hE hfs' hwf (fun _ => ⟨⟨.eq .read hok.1,
             fun y t hy => ?_⟩, ?_⟩)).1
-          · simp only [LExpr.freeVars, List.mem_append, List.mem_singleton] at hy
+          · simp only [LExpr.freeVars_eq, LExpr.freeVars_read_identifier, List.mem_append,
+              List.mem_singleton] at hy
             rcases hy with hy | hy
             · cases hy
               exact ⟨_, hx', hty.2⟩
             · obtain ⟨w, hw, ht⟩ := hterm.ann y t hy
               exact ⟨w, (hagree y t hy) ▸ hw, ht⟩
-          · show (LExpr.eq valueLoc (.fvar valueLoc x ty.toMonoType?) e).denoteEval M σ' =
+          · show (LExpr.eq valueLoc (.read valueLoc x ty.toMonoType?) e).denoteEval M σ' =
               some (SemValue.ofBool _ true)
             refine LExpr.denoteEval_eq_true (LExpr.denoteEval_fvar hx' hty.1) ?_
             rw [← LExpr.denoteEval_congr e hagree]

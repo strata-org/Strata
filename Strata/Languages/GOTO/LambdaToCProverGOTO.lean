@@ -123,7 +123,7 @@ def gotoTypeErrorMatches (types : List LMonoTy) (prefixes : List String)
 constant types, variable annotations, quantifier binders, and operator
 annotations, whose result type is the one translated when the operator is
 applied. -/
-def gotoExprTypes {T : LExprParams} (e : LExpr T.mono) : List LMonoTy :=
+def gotoExprTypes {T : LExprParams} (e : LExprId T.mono) : List LMonoTy :=
   let annotations := exprAnnotTys e
   annotations ++ annotations.map (·.destructArrow.getLast!) ++
     (LExpr.getConsts e).map (·.ty)
@@ -147,7 +147,7 @@ def unsupportedQuantifierBinderError (kind : QuantifierKind) (ty : String) : For
 encode. Quantifier triggers are ignored because the GOTO translation does not
 emit them. -/
 partial def LExpr.findUnsupportedUniversalQuantifierBinder? {TBase : LExprParams} :
-    LExpr TBase.mono → Option LMonoTy
+    LExprM TBase → Option LMonoTy
   | .quant _ .all _ (some ty) _ body =>
     if ty.isUnsupportedQuantifierBinder then some ty
     else body.findUnsupportedUniversalQuantifierBinder?
@@ -168,14 +168,14 @@ partial def LExpr.findUnsupportedUniversalQuantifierBinder? {TBase : LExprParams
 /-- Whether `e` contains a universal quantifier whose binder type CBMC's SMT2
 backend cannot encode. -/
 def LExpr.hasUnsupportedQuantifierTypes {TBase : LExprParams}
-    (e : LExpr TBase.mono) : Bool :=
+    (e : LExprM TBase) : Bool :=
   e.findUnsupportedUniversalQuantifierBinder?.isSome
 
 /-- Find an existential quantifier whose binder type CBMC's SMT2 backend
 cannot encode. Quantifier triggers are ignored because the GOTO translation
 does not emit them. -/
 partial def LExpr.findUnsupportedExistentialQuantifierBinder? {TBase : LExprParams} :
-    LExpr TBase.mono → Option LMonoTy
+    LExprM TBase → Option LMonoTy
   | .quant _ .exist _ (some ty) _ body =>
     if ty.isUnsupportedQuantifierBinder then some ty
     else body.findUnsupportedExistentialQuantifierBinder?
@@ -360,7 +360,7 @@ private def maxReLoopBound : Int := 4294967295
 
 /-- Whether `e` is a natural-number literal accepted as an indexed `re.loop`
 parameter by the configured solver. -/
-private def isReLoopBoundLiteral {T : LExprParamsT} : LExpr T → Bool
+private def isReLoopBoundLiteral {T : LExprParamsT} {L : Type} : LExpr T L → Bool
   | .const _ (.intConst n) => 0 ≤ n && n ≤ maxReLoopBound
   | _ => false
 
@@ -395,13 +395,13 @@ literal bounds in the solver's accepted range are emitted. (Core's SMT encoder
 also accepts a bound that partial evaluation reduces to a literal, for example
 the argument of an inlined function; the GOTO translation does no partial
 evaluation.) -/
-private def reLoopBoundsOk {T : LExprParamsT} (fn : String) (lo hi : LExpr T) : Bool :=
+private def reLoopBoundsOk {T : LExprParamsT} {L : Type} (fn : String) (lo hi : LExpr T L) : Bool :=
   !isReLoop fn || (isReLoopBoundLiteral lo && isReLoopBoundLiteral hi)
 
 /-- A short rendering of a `Re.Loop` bound for an error message. -/
-private def boundText {T : LExprParamsT} : LExpr T → String
+private def boundText {T : LExprParamsT} : LExprId T → String
   | .const _ c => toString c
-  | .fvar _ x _ => x.name
+  | .read _ x _ => x.name
   | .app _ (.op _ f _) _ | .app _ (.app _ (.op _ f _) _) _ => s!"{f.name}(...)"
   | _ => "a non-literal expression"
 
@@ -417,7 +417,7 @@ private def reLoopBoundsErrorPrefix : String :=
   s!"Re.Loop bounds must be natural-number literals no greater than {maxReLoopBound} to translate to CBMC"
 
 /-- The error for `e` after `reLoopBoundsErrorPrefix`, including its bounds. -/
-def reLoopBoundsError {T : LExprParamsT} (e : LExpr T) : Format :=
+def reLoopBoundsError {T : LExprParamsT} (e : LExprId T) : Format :=
   match e with
   | .app _ (.app _ (.app _ _ _) lo) hi =>
     f!"{reLoopBoundsErrorPrefix}, got {boundText lo} and {boundText hi}"
@@ -427,14 +427,14 @@ def reLoopBoundsError {T : LExprParamsT} (e : LExpr T) : Format :=
 first internally so recursive calls cannot silently fall back to the default. -/
 private def LExpr.findCbmcRejectedAux? {TBase : LExprParams}
     (allowUnsupportedUniversal : Bool) :
-    LExpr TBase.mono → Option (LExpr TBase.mono × Format)
+    LExprM TBase → Option (LExprM TBase × Format)
   | e@(.app _ (.app _ (.op _ fn _) lhs) rhs) =>
     if Core.strExtraFuncNames.contains fn.name then some (e, strExtraError fn.name)
     else if isStrContains fn.name then some (e, strContainsError)
     else if fn.name == "old" then
       findCbmcRejectedAux? allowUnsupportedUniversal rhs <|>
         match rhs with
-        | .fvar _ v _ =>
+        | .read _ v _ =>
           if v.name.startsWith Core.CoreIdent.oldStr then some (e, oldOperandError)
           else none
         | .bvar .. => none
@@ -478,14 +478,14 @@ private def LExpr.findCbmcRejectedAux? {TBase : LExprParams}
     if (Strata.SmtStr.toString? s).isNone then some (e, strLoneSurrogateError)
     else (cbmcStringConstantError? s).map fun err => (e, err)
   | e@(.const _ (.strConst c _)) => some (e, strCarrierError c)
-  | .const .. | .bvar .. | .fvar .. => none
+  | .const .. | .bvar .. | .read .. => none
 
 /-- The first subexpression of `e` that the expression translations reject
 for CBMC, with the error they give. `allowUnsupportedUniversal` ignores only
 unsupported universal binders while continuing to inspect their bodies. -/
 def LExpr.findCbmcRejected? {TBase : LExprParams}
-    (e : LExpr TBase.mono) (allowUnsupportedUniversal : Bool := false) :
-    Option (LExpr TBase.mono × Format) :=
+    (e : LExprM TBase) (allowUnsupportedUniversal : Bool := false) :
+    Option (LExprM TBase × Format) :=
   e.findCbmcRejectedAux? allowUnsupportedUniversal
 
 /-- Parse the lower bit index from a BV Extract operator. -/
@@ -581,7 +581,7 @@ def LExprT.toGotoExpr {TBase: LExprParamsT} [ToString TBase.base.IDMeta] (e : LE
     let gty ← m.type.toGotoType
     constantToGoto c gty
   -- Variables
-  | .fvar m v _ =>
+  | .read m v _ =>
     let gty ← m.type.toGotoType
     return (oldAwareSymbol (toString v) gty)
   -- Ternary Functions
@@ -671,8 +671,8 @@ def LExprT.toGotoExpr {TBase: LExprParamsT} [ToString TBase.base.IDMeta] (e : LE
 Mapping `LExpr` to GOTO expressions (for LMonoTy-typed expressions).
 Accepts a bound variable context for de Bruijn indices (innermost binding first).
 -/
-def LExpr.toGotoExprCtx {TBase: LExprParams} [ToString $ LExpr TBase.mono]
-    (bvars : List (String × CProverGOTO.Ty)) (e : LExpr TBase.mono) :
+def LExpr.toGotoExprCtx {TBase: LExprParams} [ToString $ LExprM TBase]
+    (bvars : List (String × CProverGOTO.Ty)) (e : LExprM TBase) :
     Except Format CProverGOTO.Expr :=
   open CProverGOTO in
   do match e with
@@ -681,7 +681,7 @@ def LExpr.toGotoExprCtx {TBase: LExprParams} [ToString $ LExpr TBase.mono]
     let gty ← c.ty.toGotoType
     constantToGoto c gty
   -- Variables
-  | .fvar _ v (some ty) =>
+  | .read _ v (some ty) =>
     let gty ← ty.toGotoType
     return (oldAwareSymbol (toString v) gty)
   -- Bound variables (de Bruijn index)
@@ -812,7 +812,7 @@ def LExpr.toGotoExprCtx {TBase: LExprParams} [ToString $ LExpr TBase.mono]
 /--
 Mapping `LExpr` to GOTO expressions (for LMonoTy-typed expressions).
 -/
-def LExpr.toGotoExpr {TBase: LExprParams} [ToString $ LExpr TBase.mono] (e : LExpr TBase.mono) :
+def LExpr.toGotoExpr {TBase: LExprParams} [ToString $ LExprM TBase] (e : LExprM TBase) :
     Except Format CProverGOTO.Expr :=
   toGotoExprCtx [] e
 

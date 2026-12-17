@@ -410,8 +410,8 @@ theorem freeVars_tot (e : Expression.Expr) : LExpr.freeVars (tot e) = LExpr.free
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> rfl
-  | _ => simp_all [tot, LExpr.freeVars]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- `tot` keeps the annotated free-variable occurrences. -/
 theorem typedFvars_tot (e : Expression.Expr) :
@@ -431,7 +431,7 @@ theorem getOps_tot (e : Expression.Expr) :
       subst hx
       exact .inr ⟨_, ht⟩
     · exact .inl hx
-  | abs _ _ _ e ih => exact ih
+  | abs _ _ _ e ih => simpa [tot] using ih
   | quant _ _ _ _ tr e ih1 ih2 =>
     intro x hx
     simp only [tot, LExpr.getOps, List.mem_append] at hx ⊢

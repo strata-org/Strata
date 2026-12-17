@@ -72,8 +72,9 @@ theorem dotted_inj {a b a' b' : String} (hb : '.' ∉ b.toList) (hb' : '.' ∉ b
     String.toList_injective (List.reverse_inj.mp h1)⟩
 
 /-- The constant of a field whose name has no `.` determines the field and its type. -/
-theorem fieldConst_inj {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' ∉ r.field.toList)
-    (hr' : '.' ∉ r'.field.toList) (h : fieldConst r t = fieldConst r' t') : r = r' ∧ t = t' := by
+theorem fieldConst_inj {L : Type} {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' ∉ r.field.toList)
+    (hr' : '.' ∉ r'.field.toList) (h : (fieldConst r t : GExpr L) = fieldConst r' t') :
+    r = r' ∧ t = t' := by
   obtain ⟨o, fl⟩ := r
   obtain ⟨o', fl'⟩ := r'
   simp only [fieldConst] at h
@@ -88,14 +89,6 @@ theorem fieldConst_inj {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' ∉ r.field.
 @[expose] def ArrCmd : IRCmd → Prop
   | .readElem .. | .writeElem .. | .arrayLength .. | .newArray .. => True
   | _ => False
-
-/-- The lowering of a field read (`lowerCmd_readField`). -/
-@[expose] def readFieldCmds (Γ : UnorderedProgram) (x : Core.Expression.Ident) (o : Expr)
-    (r : FieldRef) (d : FieldDecl) (md : MD) : List IRCmd :=
-  (if hasSafeT (fieldMonoTy Γ d) then
-    [.cmd (.assume "allocated" (readSafeT (fieldMonoTy Γ d) o r) md)] else []) ++
-  [.cast x (mangle (fieldDeclTy d)) (readT (fieldMonoTy Γ d) (mkFvar heapVar) o
-    (fieldConst r (fieldMonoTy Γ d))) .assume md]
 
 /-- The lowering of an element read (`lowerCmd_readElem`). -/
 @[expose] def readElemCmds (Γ : UnorderedProgram) (x : Core.Expression.Ident) (a i : Expr)
@@ -116,7 +109,7 @@ theorem fieldConst_inj {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' ∉ r.field.
 
 /-- The lowering of a length read (`lowerCmd_arrayLength`). -/
 @[expose] def lengthCmds (x : Core.Expression.Ident) (a : Expr) (md : MD) : List IRCmd :=
-  [.cmd (.set x (.det (lengthT a)) md)]
+  [.cmd (.set (.var x) (.det (lengthT a)) md)]
 
 /-- The lowering of an array allocation (`lowerCmd_newArray`). -/
 @[expose] def newArrayCmds (x : Core.Expression.Ident) (m : LMonoTy) (n : Expr) (md : MD) :
@@ -133,8 +126,9 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
     {c : IRCmd} {l : List IRCmd}
     (h : lowerCmd Γ rv c = .ok l) :
     (∃ b, c = .cmd b ∧ l = .cmd b :: nondetAssume Γ rv b) ∨
-    (∃ x o r md d, c = .readField x o r md ∧ Γ.findField? r = some d ∧
-      l = readFieldCmds Γ x o r d md) ∨
+    (∃ x m o r ty md d, c = .cmd (.set (.var x) (.det (.read m (.field o r) ty)) md) ∧
+      Γ.findField? r = some d ∧
+      l = [.cast x (mangle (fieldDeclTy d)) (.read m (.field o r) ty) .assume md]) ∨
     (∃ o r e md d, c = .writeField o r e md ∧ Γ.findField? r = some d ∧
       l = writeCmds Γ r d o e md) ∨
     (∃ x k inits md tl, c = .new x k inits md ∧ l = (newChecks Γ k inits md).map .cmd ++
@@ -145,13 +139,13 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
     (∃ x m n md, c = .newArray x (.forAll [] m) n md ∧ l = newArrayCmds x m n md) ∨
     (l = [c] ∧ ∀ b, c ≠ .cmd b) := by
   cases c with
-  | cmd b => exact .inl ⟨b, rfl, by rw [lowerCmd_cmd] at h; cases h; rfl⟩
-  | readField x o r md =>
-    obtain ⟨d, hd, rfl⟩ := lowerCmd_readField h
-    exact .inr (.inl ⟨x, o, r, md, d, rfl, hd, rfl⟩)
-  | writeField o r e md =>
-    obtain ⟨d, hd, rfl⟩ := lowerCmd_writeField h
-    exact .inr (.inr (.inl ⟨o, r, e, md, d, rfl, hd, rfl⟩))
+  | cmd b =>
+    rcases lowerCmd_cmd_cases h with ⟨o, r, e, md, rfl⟩ | ⟨x, m, o, r, ty, md, rfl⟩ | ⟨-, -, rfl⟩
+    · obtain ⟨d, hd, rfl⟩ := lowerCmd_writeField h
+      exact .inr (.inr (.inl ⟨o, r, e, md, d, rfl, hd, rfl⟩))
+    · obtain ⟨d, hd, rfl⟩ := lowerCmd_readField h
+      exact .inr (.inl ⟨x, m, o, r, ty, md, d, rfl, hd, rfl⟩)
+    · exact .inl ⟨b, rfl, rfl⟩
   | new x k inits md =>
     obtain ⟨wss, -, rfl⟩ := lowerCmd_new h
     exact .inr (.inr (.inr (.inl ⟨x, k, inits, md, _, rfl, rfl⟩)))
@@ -179,8 +173,9 @@ theorem lower_shape_nonArr {Γ : UnorderedProgram} {rv : List (String × LMonoTy
     {c : IRCmd} {l : List IRCmd}
     (h : lowerCmd Γ rv c = .ok l) (ha : ¬ ArrCmd c) :
     (∃ b, c = .cmd b ∧ l = .cmd b :: nondetAssume Γ rv b) ∨
-    (∃ x o r md d, c = .readField x o r md ∧ Γ.findField? r = some d ∧
-      l = readFieldCmds Γ x o r d md) ∨
+    (∃ x m o r ty md d, c = .cmd (.set (.var x) (.det (.read m (.field o r) ty)) md) ∧
+      Γ.findField? r = some d ∧
+      l = [.cast x (mangle (fieldDeclTy d)) (.read m (.field o r) ty) .assume md]) ∨
     (∃ o r e md d, c = .writeField o r e md ∧ Γ.findField? r = some d ∧
       l = writeCmds Γ r d o e md) ∨
     (∃ x k inits md tl, c = .new x k inits md ∧ l = (newChecks Γ k inits md).map .cmd ++
@@ -199,7 +194,7 @@ theorem lower_shape_nonArr {Γ : UnorderedProgram} {rv : List (String × LMonoTy
 /-- The assumptions after a base command: none, or the assumption that the variable it chooses
 is safe at some type, for every list of variables assumed safe the same variable. -/
 theorem nondet_cases (Γ : UnorderedProgram) (rv : List (String × LMonoTy))
-    (b : Cmd Core.Expression) :
+    (b : Cmd CortexExpression) :
     nondetAssume Γ rv b = [] ∨ ∃ m x md, nondetAssume Γ rv b = [assumeSafe m x md] ∧
       ∀ rv', nondetAssume Γ rv' b = [] ∨ ∃ m', nondetAssume Γ rv' b = [assumeSafe m' x md] := by
   cases b with
@@ -212,22 +207,25 @@ theorem nondet_cases (Γ : UnorderedProgram) (rv : List (String × LMonoTy))
         · exact .inl rfl
         · exact .inr ⟨_, x, md, rfl, fun _ => .inr ⟨_, rfl⟩⟩
       · exact .inl rfl
-  | set x e md =>
+  | set l e md =>
     cases e
-    · exact .inl rfl
-    · simp only [nondetAssume]
-      split
-      · refine .inr ⟨_, x, md, rfl, fun rv' => ?_⟩
+    · cases l <;> exact .inl rfl
+    · cases l with
+      | var x =>
+        simp only [nondetAssume]
         split
-        · exact .inr ⟨_, rfl⟩
+        · refine .inr ⟨_, x, md, rfl, fun rv' => ?_⟩
+          split
+          · exact .inr ⟨_, rfl⟩
+          · exact .inl rfl
         · exact .inl rfl
-      · exact .inl rfl
+      | _ => exact .inl rfl
   | _ => exact .inl rfl
 
 /-- A command that names no variable with the prefix `$heap` assigns none. -/
 theorem setTo_off {Γ : UnorderedProgram} {x : String} {e : Expr} {md : MD}
     (hx : pfx.isPrefixOf x) (h : CmdOff Γ (setTo x e md)) : False :=
-  h.2 x (by simp [setTo, assignedNames, ident]) hx
+  h.assigned x (by simp [setTo, assignedNames, Location.assigned, ident]) hx
 
 /-- An assertion of a constraint is none, or one assertion. -/
 theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) :
@@ -236,20 +234,6 @@ theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) 
   split
   · exact .inl rfl
   · exact .inr ⟨_, _, rfl⟩
-
-/-- The safety fact of a value determines the value. -/
-private theorem safeT_val {t t' : LMonoTy} {H E E' : Expr} (h : safeT t H E = safeT t' H E') :
-    E = E' := by
-  have hop : (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr =
-      .op default ⟨"Bool.Or", default⟩ (some (LMonoTy.arrow .bool (.arrow .bool .bool))) := rfl
-  unfold safeT at h
-  split at h <;> split at h <;>
-    simp only [orT, hop, isNullT, allocatedT, nullableValueT, apiCall, mkApp, List.foldl] at h
-  all_goals injection h with _ h1 h2
-  all_goals first
-    | exact h2
-    | (injection h2 with _ _ h3; injection h3)
-    | (injection h1 with _ h4 _; injection h4 with _ h5; injection h5 with h6; simp at h6; done)
 
 /-- The label that names an element type is not `allocated`. -/
 private theorem elemLabel_ne (m : LMonoTy) : elemLabel m ≠ "allocated" := by
@@ -277,20 +261,18 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c 
     y ≠ assumeSafe m x md := by
   intro he
   subst he
-  rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, -, -, hl⟩ | ⟨_, _, w, mw, dw, -, -, hl⟩ |
+  rcases lower_shape h with ⟨b, rfl, hl⟩ | ⟨_, _, _, _, _, _, _, -, -, hl⟩ |
+    ⟨_, _, w, mw, dw, -, -, hl⟩ |
     ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, _, _, -, hl⟩ | ⟨_, _, _, -, hl⟩ |
     ⟨_, _, _, _, -, hl⟩ | ⟨hl, hnc⟩
   · simp only [List.cons.injEq, assumeSafe, IRCmd.cmd.injEq] at hl
     obtain ⟨rfl, -⟩ := hl
-    have hmem : (ident heapVar, (none : Option LMonoTy)) ∈ (entryAllocatedT x m).freeVars := by
+    have hmem : ident heapVar ∈ LocExpr.fvs (entryAllocatedT x m) := by
       unfold entryAllocatedT safeT
-      split <;> simp [orT, isNullT, nullableValueT, WFLFunc.opExpr, LFunc.opExpr,
-        LFuncDefined.opExpr, allocatedT, apiCall, mkApp, mkFvar, LExpr.freeVars,
-        readHeapVar, heapVar, ident]
-    have hq2 := hc.1 (entryAllocatedT x m) (by simp [IRCmd.exprs]) (ident heapVar) none (by
-      simp only [eraseExpr, LExpr.freeVars_replaceUserProvidedType, List.mem_map]
-      exact ⟨_, hmem, rfl⟩)
-    exact hq2 pfx_heapVar
+      split <;> simp [orT, isNullT, nullableValueT, WFLFunc.opExprL, LFuncG.opExprL,
+        LFuncG.opExpr, LFuncDefined.opExpr, allocatedT, apiCall, LExpr.mkApp, mkFvar,
+        LocExpr.fvs, readHeapVar, heapVar, ident]
+    exact hc.vars _ (by simp [IRCmd.exprs]) _ hmem pfx_heapVar
   all_goals first
     | (simp only [List.cons.injEq] at hl; exact hnc _ hl.1.symm)
     | (simp [assumeSafe] at hl; done)
@@ -300,30 +282,27 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c 
     | (simp only [assumeSafe, readElemCmds, writeElemCmds, List.cons_append, List.cons.injEq,
         IRCmd.cmd.injEq, Cmd.assume.injEq] at hl
        exact elemLabel_ne _ hl.1.1.symm)
-    | (simp only [assumeSafe, readFieldCmds] at hl
-       split at hl <;> simp only [List.cons_append, List.nil_append, List.cons.injEq,
-         IRCmd.cmd.injEq, Cmd.assume.injEq, reduceCtorEq, false_and] at hl
-       have hv := safeT_val hl.1.2.1
-       simp [mkFvar, readT, apiCall, mkApp] at hv)
+
     | (rcases checkOf_cases Γ (mangle (fieldDeclTy dw)) w mw with hk | ⟨_, _, hk⟩ <;>
         rw [writeCmds, hk] at hl <;> simp [assumeSafe, writeSet, setTo] at hl)
 
 /-- A read of a field determines the field constant read. -/
 theorem readT_inj {t₁ t₂ : LMonoTy} {h o f₁ f₂ : Expr} (he : readT t₁ h o f₁ = readT t₂ h o f₂) :
     f₁ = f₂ := by
-  simp only [readT, apiCall, mkApp, List.foldl] at he
+  simp only [readT, apiCall] at he
   injection he with _ _ hf
 
 /-- A write of a field determines the field constant written and the value. -/
 theorem writeT_inj {t₁ t₂ : LMonoTy} {h o f₁ f₂ e₁ e₂ : Expr}
     (he : writeT t₁ h o f₁ e₁ = writeT t₂ h o f₂ e₂) : f₁ = f₂ ∧ e₁ = e₂ := by
-  simp only [writeT, apiCall, mkApp, List.foldl] at he
+  simp only [writeT, apiCall] at he
   injection he with _ hl he
   injection hl with _ _ hf
   exact ⟨hf, he⟩
 
 /-- The tag constant of a class determines the class. -/
-theorem tagConst_inj {c₁ c₂ : TypeName} (he : tagConst c₁ = tagConst c₂) : c₁ = c₂ := by
+theorem tagConst_inj {L : Type} {c₁ c₂ : TypeName} (he : (tagConst c₁ : GExpr L) = tagConst c₂) :
+    c₁ = c₂ := by
   simp only [tagConst] at he
   injection he with _ hn
   injection hn with hn
@@ -335,10 +314,10 @@ theorem tagConst_inj {c₁ c₂ : TypeName} (he : tagConst c₁ = tagConst c₂)
 theorem lower_ne_nil {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
     {c : IRCmd} {l : List IRCmd}
     (h : lowerCmd Γ rv c = .ok l) : l ≠ [] := by
-  rcases lower_shape h with ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, -, rfl⟩ |
-    ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, -, rfl⟩ |
+  rcases lower_shape h with ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, _, _, -, -, rfl⟩ |
+    ⟨_, _, _, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ | ⟨_, _, _, -, rfl⟩ |
     ⟨_, _, _, _, -, rfl⟩ | ⟨rfl, -⟩ <;>
-    simp [readFieldCmds, writeCmds, readElemCmds, writeElemCmds, lengthCmds, newArrayCmds]
+    simp [writeCmds, readElemCmds, writeElemCmds, lengthCmds, newArrayCmds]
 
 /-- The field reads and writes of a program whose field names have no `.` name the field by
 its constant. -/

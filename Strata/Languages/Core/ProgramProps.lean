@@ -384,15 +384,15 @@ theorem Decl.addToRuntimeFactory_getElem?_of_some {F : Lambda.Factory CoreLParam
     | data block =>
       simp only [Decl.addToRuntimeFactory]
       split
-      · simp only [Lambda.Factory.append, ← Array.foldl_toList]
-        exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
+      · simp only [Lambda.FactoryG.append, ← Array.foldl_toList]
+        exact Lambda.FactoryG.getElem?_foldl_pushIfNew_of _ h
       · exact h
     | _ => exact h
-  | func f md => exact Lambda.Factory.getElem?_foldl_pushIfNew_of [f.toLFunc] h
+  | func f md => exact Lambda.FactoryG.getElem?_foldl_pushIfNew_of [f.toLFunc] h
   | recFuncBlock fs md =>
     simp only [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
     rw [← List.foldl_map]
-    exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
+    exact Lambda.FactoryG.getElem?_foldl_pushIfNew_of _ h
   | _ => exact h
 
 /-- **The base factory stays visible.** The factory visible to a procedure over `base`
@@ -417,14 +417,14 @@ theorem Program.factoryBeforeProcedure_getElem?_of_core (p : Program) (procName 
   Program.factoryBeforeProcedure_getElem?_of_base p procName h
 
 /-- **A function declaration extends the factory**, when the function is not a constructor
-    (`Lambda.Factory.Extends`). -/
+    (`Lambda.FactoryG.Extends`). -/
 theorem Decl.extends_addToRuntimeFactory_func (F : Lambda.Factory CoreLParams) (f : Function)
     (md : Imperative.MetaData Expression) (h : f.isConstr = Bool.false) :
     F.Extends ((Decl.func f md).addToRuntimeFactory F) :=
-  Lambda.Factory.Extends.pushIfNew h
+  Lambda.FactoryG.Extends.pushIfNew h
 
 /-- **The factory visible to a later procedure extends the one visible to an earlier one**,
-    when the declarations between them extend every factory (`Lambda.Factory.Extends`), as a
+    when the declarations between them extend every factory (`Lambda.FactoryG.Extends`), as a
     declaration of a function that is not a constructor does
     (`Decl.extends_addToRuntimeFactory_func`). -/
 theorem Program.factoryBeforeProcedure_extends {p : Program} {callee caller : String}
@@ -869,13 +869,13 @@ theorem Program.findProcByString?_of_bodyRel {R : Statements → Statements → 
 /-- Adding a declaration to a runtime factory is pushing, in order, the functions it
     contributes. -/
 theorem Decl.addToRuntimeFactory_eq (F : Lambda.Factory CoreLParams) (d : Decl) :
-    d.addToRuntimeFactory F = (declFns d).foldl Lambda.Factory.pushIfNew F := by
+    d.addToRuntimeFactory F = (declFns d).foldl Lambda.FactoryG.pushIfNew F := by
   cases d with
   | type t md =>
     cases t with
     | data block =>
       simp only [Decl.addToRuntimeFactory, declFns]
-      split <;> rename_i heq <;> simp only [heq, Lambda.Factory.append, List.foldl_nil,
+      split <;> rename_i heq <;> simp only [heq, Lambda.FactoryG.append, List.foldl_nil,
           Array.foldl_toList]
     | _ => rfl
   | func f md => rfl
@@ -893,7 +893,7 @@ theorem mem_foldl_addToRuntimeFactory :
   | d :: ds, F, g, h => by
     rcases mem_foldl_addToRuntimeFactory ds _ g h with h | ⟨d', hd', hc⟩
     · rw [Decl.addToRuntimeFactory_eq] at h
-      rcases Lambda.Factory.mem_foldl_pushIfNew _ _ _ h with h' | h'
+      rcases Lambda.FactoryG.mem_foldl_pushIfNew _ _ _ h with h' | h'
       · exact .inl h'
       · exact .inr ⟨d, List.mem_cons_self, h'⟩
     · exact .inr ⟨d', List.mem_cons_of_mem _ hd', hc⟩

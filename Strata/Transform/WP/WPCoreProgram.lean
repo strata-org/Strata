@@ -168,7 +168,7 @@ public section
     declaration is kept.  The names the procedures introduce avoid the names of the factory's
     functions and those the program declares. -/
 def wpProgram (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Except Message Program := do
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Except Message Program := do
   let factory ← Core.Factory.addFactory moreFns
   let reserved := factory.toArray.toList.map (·.name)
   match WP.wpProcsProgram reserved program with
@@ -206,7 +206,7 @@ private theorem wpProgram_funcs {program p' : Program} {moreFns : Lambda.Factory
     `cover`), emits no loop and no `exit`, keeps headers, touches no function and builds only
     annotated variables, literals and `ite`s. -/
 def wpPipelinePhase
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   { modelPreservingPipelinePhase "wp" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCFGBodies, .noCalls, .noLoops, .noNondetGuards, .typeAnnotated,
       .exitsCovered])

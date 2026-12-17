@@ -46,7 +46,7 @@ def saveVar (ty : LTy) : M String := do
 def addBlock (l : Label) (b : LBlock) : M Unit :=
   modify fun s => { s with blocks := s.blocks.push (l, b) }
 
-def setCmd (x : String) (e : Expr) (md : MD := .empty) : IRCmd := .cmd (.set (ident x) (.det e) md)
+def setCmd (x : String) (e : Expr) (md : MD := .empty) : IRCmd := .cmd (.set (.var (ident x)) (.det e) md)
 
 def uncaughtMd (summary : String) (md : MD) : MD :=
   match md.findElem Imperative.MetaData.propertySummary with
@@ -84,7 +84,7 @@ def raiseMd : IRCmd → MD
 @[expose] def splitBlock (tys : Std.HashMap String LTy)
     (throwing : Std.HashMap String (String × List Nat)) (procThrows : Bool) (exitLabel : Label)
     (hs : List Handler) (label : Label) (pre : Array IRCmd) :
-    List IRCmd → TransferCmd Label Core.Expression → M Unit
+    List IRCmd → TransferCmd Label CortexExpression → M Unit
   | [], tr => addBlock label { cmds := pre.toList, transfer := tr }
   | c :: cs, tr =>
     match c with

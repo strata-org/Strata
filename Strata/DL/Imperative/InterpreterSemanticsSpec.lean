@@ -213,7 +213,7 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
       (InterpLang.ops (P := P)).sameType (InterpLang.rfactory f) ro r = true) →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdEngE R f σ (.set x (.det e) md) (SemanticStore.update σ x v) []
+    EvalCmdEngE R f σ (.set (P.ofIdent x) (.det e) md) (SemanticStore.update σ x v) []
   /-- Nondeterministic assignment: the value is resolved by the choice record at
       the type of the current value, with the deterministic `.set`'s checks. -/
   | eval_set_nondet :
@@ -227,7 +227,7 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
       (InterpLang.ops (P := P)).isValue (InterpLang.rfactory f) r = true ∧
       (InterpLang.ops (P := P)).sameType (InterpLang.rfactory f) ro r = true) →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdEngE R f σ (.set x .nondet md) (SemanticStore.update σ x v) []
+    EvalCmdEngE R f σ (.set (P.ofIdent x) .nondet md) (SemanticStore.update σ x v) []
   /-- Emit the captured assertion condition. -/
   | eval_assert :
     EvalCmdEngE R f σ (.assert label e md) σ

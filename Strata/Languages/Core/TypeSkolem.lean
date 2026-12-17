@@ -284,15 +284,15 @@ def linkBinderAnnot (C : Core.Expression.TyContext) (ann ty : Option LMonoTy)
 def linkFVarAnnotations
     (C : Core.Expression.TyContext) :
     (source : Core.Expression.Expr) →
-      (typed : LExprT CoreLParams.mono) →
+      (typed : Core.CoreExprT) →
       (Env : Core.Expression.TyEnv) →
       Except Format Core.Expression.TyEnv
   | .const _ _, .const _ _, Env => .ok Env
   | .op _ _ _, .op _ _ _, Env => .ok Env
   | .bvar _ _, .bvar _ _, Env => .ok Env
-  | .fvar _ x none, .fvar _ y _, Env =>
+  | .read _ x none, .read _ y _, Env =>
       if x == y then .ok Env else .error f!"Mismatched free variable during source resolution"
-  | .fvar _ x (some ann), .fvar m y _, Env => do
+  | .read _ x (some ann), .read m y _, Env => do
       unless x == y do
         throw f!"Mismatched free variable during source resolution"
       linkAnnot C false ann m.type Env
@@ -353,7 +353,7 @@ def ascriptionMismatch? (C : Core.Expression.TyContext) (Env : Core.Expression.T
 def resolve
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) :
-    Except Format (LExprT CoreLParams.mono × Core.Expression.TyEnv) := do
+    Except Format (Core.CoreExprT × Core.Expression.TyEnv) := do
   if let some ty := reservedBinderAnnot? e then
     throw f!"Binder annotation {ty} contains a free type variable that is not admissible here."
   let (typed, Env) ← (LExpr.resolve C Env e).mapError
@@ -365,7 +365,7 @@ def resolve
 def resolves
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv) :
     List Core.Expression.Expr →
-      Except Format (List (LExprT CoreLParams.mono) × Core.Expression.TyEnv)
+      Except Format (List (Core.CoreExprT) × Core.Expression.TyEnv)
   | [] => .ok ([], Env)
   | e :: es => do
       let (typed, Env) ← resolve C Env e
@@ -399,7 +399,7 @@ inductive ResolveWithTypeError where
     unifier's substitution, which a caller must apply to the elaborated expression. -/
 def resolveWithType (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     (e : Core.Expression.Expr) (expected : LMonoTy) :
-    Except ResolveWithTypeError (LExprT CoreLParams.mono × Core.Expression.TyEnv) := do
+    Except ResolveWithTypeError (Core.CoreExprT × Core.Expression.TyEnv) := do
   let (et, Env) ← (SourceExpr.resolve C Env e).mapError ResolveWithTypeError.resolveFailed
   let S ← (Constraints.unify [(et.toLMonoTy, expected)] Env.stateSubstInfo).mapError
     (fun err => .unifyFailed err
@@ -437,15 +437,15 @@ def deskolemizeTyIf (σ : RigidNames) (ty : LMonoTy) : LMonoTy :=
     type variable it stands for, together with whether every annotation of the result satisfies
     `ok`. -/
 def finishStored (σ : RigidNames) (S : Subst) (ok : LMonoTy → Bool) :
-    LExprT CoreLParams.mono → Core.Expression.Expr × Bool
+    Core.CoreExprT → Core.Expression.Expr × Bool
   | .const m c => (.const m.underlying c, true)
   | .op m o _ =>
     let ty := deskolemizeTyIf σ (LMonoTy.subst S m.type)
     (.op m.underlying o (some ty), ok ty)
   | .bvar m b => (.bvar m.underlying b, true)
-  | .fvar m x _ =>
+  | .read m x _ =>
     let ty := deskolemizeTyIf σ (LMonoTy.subst S m.type)
-    (.fvar m.underlying x (some ty), ok ty)
+    (.read m.underlying x (some ty), ok ty)
   | .app m e1 e2 =>
     let (e1', b1) := finishStored σ S ok e1
     let (e2', b2) := finishStored σ S ok e2

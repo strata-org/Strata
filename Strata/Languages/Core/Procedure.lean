@@ -609,7 +609,7 @@ namespace Transform
 /-- A reference to the variable `ident`, annotated with `ty` when given. -/
 def createFvar (ident : Expression.Ident) (ty : Option Lambda.LMonoTy := none)
   : Expression.Expr
-  := Lambda.LExpr.fvar (ExprSourceLoc.synthesized "transform") ident ty
+  := Lambda.LExpr.read (ExprSourceLoc.synthesized "transform") ident ty
 
 /-- The expressions a call passes for the callee inputs `inputs`, each `inout` variable annotated
     with its input's type. -/

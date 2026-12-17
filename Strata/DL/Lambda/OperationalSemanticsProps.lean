@@ -6,6 +6,8 @@
 module
 public import Strata.DL.Lambda.OperationalSemantics
 public import Strata.DL.Lambda.LExprCtorsInProps
+public import Strata.DL.Lambda.LExprWF
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.OperationalSemantics
 
 import all Strata.DL.Lambda.LExprWFProps
@@ -28,7 +30,7 @@ Evaluator-specific top-level theorems live in `LExprEvalProps` and
 `LExprEvalSound`. A reduction introduces no free variable beyond those of the source and
 of the environment's values (`Step.namesIn`, `StepStar.namesIn`, stated with
 `LExpr.NamesIn`), and, under a factory that brings in only its own operators
-(`Factory.OpsClosed`), no operator beyond those of the source, of the environment's values
+(`FactoryG.OpsClosed`), no operator beyond those of the source, of the environment's values
 and of the factory (`Step.opsIn`, `StepStar.opsIn`, stated with `LExpr.OpsIn`).
 -/
 
@@ -48,7 +50,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
     steps to `body` with the bound variable substituted by `value`. -/
 theorem LExpr.mkHave_beta (F : @Factory Tbase) (rf : Env Tbase)
     (m : Tbase.Metadata) (name : String) (ty : Option LMonoTy)
-    (value body : LExpr Tbase.mono) :
+    (value body : LExprM Tbase) :
     Step F rf (LExpr.mkHave m name ty value body) (LExpr.subst (fun _ => value) body) := by
   unfold LExpr.mkHave
   exact Step.beta body value _ rfl
@@ -62,7 +64,7 @@ theorem step_const_stuck:
   contradiction
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
-theorem ReflTrans_stuck {e e' : LExpr Tbase.mono}
+theorem ReflTrans_stuck {e e' : LExprM Tbase}
     (h : ReflTrans (Step F rf) e e')
     (h_stuck : ∀ e'', ¬ Step F rf e e'') :
     e = e' := by
@@ -76,7 +78,7 @@ theorem ReflTrans_stuck {e e' : LExpr Tbase.mono}
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_app_fn (F : @Factory Tbase) (rf : Env Tbase)
-    (e1 e1' e2 : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (e1 e1' e2 : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf e1 e1') :
     StepStar F rf (.app m e1 e2) (.app m e1' e2) := by
   unfold StepStar at *; induction h with
@@ -87,7 +89,7 @@ theorem StepStar_app_fn (F : @Factory Tbase) (rf : Env Tbase)
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_app_arg (F : @Factory Tbase) (rf : Env Tbase)
-    (e1 e2 e2' : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (e1 e2 e2' : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf e2 e2') :
     StepStar F rf (.app m e1 e2) (.app m e1 e2') := by
   unfold StepStar at *; induction h with
@@ -103,11 +105,11 @@ Structural equality modulo metadata. An internal decomposition tool equivalent t
 `e₁.eraseMetadata = e₂.eraseMetadata`, but stated as an inductive for pattern-matching
 ergonomics in proofs. Not part of the public API.
 -/
-private inductive EMEquiv : LExpr Tbase.mono → LExpr Tbase.mono → Prop where
+private inductive EMEquiv : LExprM Tbase → LExprM Tbase → Prop where
 | const : EMEquiv (.const m₁ c) (.const m₂ c)
 | op : EMEquiv (.op m₁ n t) (.op m₂ n t)
 | bvar : EMEquiv (.bvar m₁ i) (.bvar m₂ i)
-| fvar : EMEquiv (.fvar m₁ x ty) (.fvar m₂ x ty)
+| read : EMEquiv (.read m₁ x ty) (.read m₂ x ty)
 | abs : EMEquiv b₁ b₂ → EMEquiv (.abs m₁ n t b₁) (.abs m₂ n t b₂)
 | quant : EMEquiv t₁ t₂ → EMEquiv b₁ b₂ →
     EMEquiv (.quant m₁ qk n ty t₁ b₁) (.quant m₂ qk n ty t₂ b₂)
@@ -119,10 +121,10 @@ private inductive EMEquiv : LExpr Tbase.mono → LExpr Tbase.mono → Prop where
 -- EMEquiv implies same eraseMetadata.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem EMEquiv.eraseMetadata_eq
-    {e₁ e₂ : LExpr Tbase.mono} (h : EMEquiv e₁ e₂) :
+    {e₁ e₂ : LExprM Tbase} (h : EMEquiv e₁ e₂) :
     e₁.eraseMetadata = e₂.eraseMetadata := by
   induction h with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read => rfl
   | abs _ ih => simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]; exact congrArg _ ih
   | quant _ _ iht ihb =>
     simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]; exact congr (congrArg _ iht) ihb
@@ -137,7 +139,7 @@ private theorem EMEquiv.eraseMetadata_eq
 -- Converse: same eraseMetadata implies EMEquiv.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem EMEquiv.of_eraseMetadata_eq
-    (e₁ e₂ : LExpr Tbase.mono) (h : e₁.eraseMetadata = e₂.eraseMetadata) :
+    (e₁ e₂ : LExprM Tbase) (h : e₁.eraseMetadata = e₂.eraseMetadata) :
     EMEquiv e₁ e₂ := by
   induction e₁ generalizing e₂ with
   | const m c =>
@@ -146,8 +148,8 @@ private theorem EMEquiv.of_eraseMetadata_eq
     cases e₂ <;> delta LExpr.eraseMetadata LExpr.replaceMetadata at h <;> (first | injection h; subst_vars; exact .op | contradiction)
   | bvar m i =>
     cases e₂ <;> delta LExpr.eraseMetadata LExpr.replaceMetadata at h <;> (first | injection h; subst_vars; exact .bvar | contradiction)
-  | fvar m x ty =>
-    cases e₂ <;> delta LExpr.eraseMetadata LExpr.replaceMetadata at h <;> (first | injection h; subst_vars; exact .fvar | contradiction)
+  | read m x ty =>
+    cases e₂ <;> delta LExpr.eraseMetadata LExpr.replaceMetadata at h <;> (first | injection h; subst_vars; exact .read | contradiction)
   | abs m n t b ih =>
     cases e₂ <;> delta LExpr.eraseMetadata LExpr.replaceMetadata at h <;> try contradiction
     rename_i _ n₂ t₂ b₂; injection h; subst_vars
@@ -180,27 +182,27 @@ private theorem EMEquiv.of_eraseMetadata_eq
 -- substitution functions (uses EMEquiv for structural induction).
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem substK_eraseMetadata_congr₂
-    (e₁ : LExpr Tbase.mono) (e₂ : LExpr Tbase.mono) (k : Nat)
-    (s₁ s₂ : Tbase.Metadata → LExpr Tbase.mono)
+    (e₁ : LExprM Tbase) (e₂ : LExprM Tbase) (k : Nat)
+    (s₁ s₂ : Tbase.Metadata → LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
     (h_s : ∀ m₁ m₂, (s₁ m₁).eraseMetadata = (s₂ m₂).eraseMetadata) :
     (LExpr.substK k s₁ e₁).eraseMetadata = (LExpr.substK k s₂ e₂).eraseMetadata := by
   have hv := EMEquiv.of_eraseMetadata_eq _ _ h_eM
-  suffices h : ∀ (e₁ e₂ : LExpr Tbase.mono) (k : Nat),
+  suffices h : ∀ (e₁ e₂ : LExprM Tbase) (k : Nat),
       EMEquiv e₁ e₂ →
       EMEquiv
         (LExpr.substK k s₁ e₁) (LExpr.substK k s₂ e₂) by
     exact (h e₁ e₂ k hv).eraseMetadata_eq
   intro e₁ e₂ k hv
   induction hv generalizing k with
-  | const => exact .const
-  | op => exact .op
+  | const => simp only [LExpr.substK]; exact .const
+  | op => simp only [LExpr.substK]; exact .op
   | bvar =>
     simp only [LExpr.substK]
     split
     · exact EMEquiv.of_eraseMetadata_eq _ _ (h_s _ _)
     · exact .bvar
-  | fvar => exact .fvar
+  | read => simp only [LExpr.substK, LocShape.mapChildren_identifier]; exact .read
   | abs _ ih => simp only [LExpr.substK]; exact .abs (ih (k+1))
   | quant _ _ ihtr ihb => simp only [LExpr.substK]; exact .quant (ihtr (k+1)) (ihb (k+1))
   | app _ _ ihf iha => simp only [LExpr.substK]; exact .app (ihf k) (iha k)
@@ -214,7 +216,7 @@ theorem substK_eraseMetadata_congr₂
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_ite_cond_pres (F : @Factory Tbase) (rf : Env Tbase)
-    (c c' t f : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (c c' t f : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf c c') :
     StepStar F rf (.ite m c t f) (.ite m c' t f) := by
   unfold StepStar at *; induction h with
@@ -225,7 +227,7 @@ theorem StepStar_ite_cond_pres (F : @Factory Tbase) (rf : Env Tbase)
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_ite_then_pres (F : @Factory Tbase) (rf : Env Tbase)
-    (c t t' f : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (c t t' f : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf t t') :
     StepStar F rf (.ite m c t f) (.ite m c t' f) := by
   unfold StepStar at *; induction h with
@@ -236,7 +238,7 @@ theorem StepStar_ite_then_pres (F : @Factory Tbase) (rf : Env Tbase)
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_ite_else_pres (F : @Factory Tbase) (rf : Env Tbase)
-    (c t f f' : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (c t f f' : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf f f') :
     StepStar F rf (.ite m c t f) (.ite m c t f') := by
   unfold StepStar at *; induction h with
@@ -247,7 +249,7 @@ theorem StepStar_ite_else_pres (F : @Factory Tbase) (rf : Env Tbase)
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_eq_lhs_pres (F : @Factory Tbase) (rf : Env Tbase)
-    (e1 e1' e2 : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (e1 e1' e2 : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf e1 e1') :
     StepStar F rf (.eq m e1 e2) (.eq m e1' e2) := by
   unfold StepStar at *; induction h with
@@ -258,7 +260,7 @@ theorem StepStar_eq_lhs_pres (F : @Factory Tbase) (rf : Env Tbase)
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_eq_rhs_pres (F : @Factory Tbase) (rf : Env Tbase)
-    (e1 e2 e2' : LExpr Tbase.mono) (m : Tbase.Metadata)
+    (e1 e2 e2' : LExprM Tbase) (m : Tbase.Metadata)
     (h : StepStar F rf e2 e2') :
     StepStar F rf (.eq m e1 e2) (.eq m e1 e2') := by
   unfold StepStar at *; induction h with
@@ -285,7 +287,7 @@ where args = args_from_e ++ acc.
 -- getLFuncCall.go commutes with mkApp for "op-headed" expressions.
 -- An expression is op-headed if it's .op or .app _ (op-headed) _.
 -- For such expressions, getLFuncCall.go (mkApp m e rest) acc = getLFuncCall.go e (rest ++ acc).
-private inductive OpHeaded {T : LExprParamsT} : LExpr T → Prop where
+private inductive OpHeaded {T : LExprParamsT} : LExprId T → Prop where
   | op : ∀ m name ty, OpHeaded (.op m name ty)
   | app : ∀ m e a, OpHeaded e → OpHeaded (.app m e a)
 
@@ -293,9 +295,9 @@ private inductive OpHeaded {T : LExprParamsT} : LExpr T → Prop where
 -- This is the "one-step peeling" property.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_app_opHeaded
-    (m : Tbase.Metadata) (e c : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e c : LExprM Tbase)
     (he : OpHeaded e)
-    (acc : List (LExpr Tbase.mono)) :
+    (acc : List (LExprM Tbase)) :
     getLFuncCall.go (.app m e c) acc = getLFuncCall.go e (c :: acc) := by
   induction he generalizing m c acc with
   | op m' name ty => simp [getLFuncCall.go]
@@ -305,9 +307,9 @@ private theorem getLFuncCall_go_app_opHeaded
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_mkApp_opHeaded
-    (m : Tbase.Metadata) (e : LExpr Tbase.mono)
+    (m : Tbase.Metadata) (e : LExprM Tbase)
     (he : OpHeaded e)
-    (rest acc : List (LExpr Tbase.mono)) :
+    (rest acc : List (LExprM Tbase)) :
     getLFuncCall.go (LExpr.mkApp m e rest) acc = getLFuncCall.go e (rest ++ acc) := by
   induction rest generalizing e he acc with
   | nil => simp [LExpr.mkApp]
@@ -322,7 +324,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 private theorem getLFuncCall_go_mkApp_op
     (m_app : Tbase.Metadata) (m_op : Tbase.Metadata)
     (name : Identifier Tbase.IDMeta) (ty : Option LMonoTy)
-    (args acc : List (LExpr Tbase.mono)) :
+    (args acc : List (LExprM Tbase)) :
     getLFuncCall.go (LExpr.mkApp m_app (LExpr.op m_op name ty) args) acc =
       (LExpr.op m_op name ty, args ++ acc) := by
   rw [getLFuncCall_go_mkApp_opHeaded m_app _ (.op m_op name ty) args acc]
@@ -332,7 +334,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 theorem getLFuncCall_mkApp_op
     (m_app : Tbase.Metadata) (m_op : Tbase.Metadata)
     (name : Identifier Tbase.IDMeta) (ty : Option LMonoTy)
-    (args : List (LExpr Tbase.mono)) :
+    (args : List (LExprM Tbase)) :
     getLFuncCall (LExpr.mkApp m_app (LExpr.op m_op name ty) args) =
       (LExpr.op m_op name ty, args) := by
   simp only [getLFuncCall]
@@ -344,14 +346,14 @@ theorem getLFuncCall_mkApp_op
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem callOfLFunc_mkApp_op
     (F : @Factory Tbase) (m_app : Tbase.Metadata)
-    (op_expr : LExpr Tbase.mono) (args args' : List (LExpr Tbase.mono))
+    (op_expr : LExprM Tbase) (args args' : List (LExprM Tbase))
     (lfunc : LFunc Tbase)
     (h_op : ∃ m name ty, op_expr = .op m name ty)
     (h_call : F.callOfLFunc (LExpr.mkApp m_app op_expr args) = some (op_expr, args, lfunc))
     (h_len : args'.length = args.length) :
     F.callOfLFunc (LExpr.mkApp m_app op_expr args') = some (op_expr, args', lfunc) := by
   obtain ⟨m_op, name, ty, rfl⟩ := h_op
-  simp only [Factory.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
+  simp only [FactoryG.callOfLFunc, getLFuncCall_mkApp_op] at h_call ⊢
   cases h_gf : F[name.name]? with
   | none => simp [h_gf] at h_call
   | some func =>
@@ -368,9 +370,9 @@ theorem callOfLFunc_mkApp_op
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [Inhabited Tbase.IDMeta] in
 private theorem substFvars_getLFuncCall_go_eraseMetadata
-    (e : LExpr Tbase.mono) (acc : List (LExpr Tbase.mono))
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono))
-    (sm : Map Tbase.Identifier (LExpr Tbase.mono))
+    (e : LExprM Tbase) (acc : List (LExprM Tbase))
+    (op : LExprM Tbase) (args : List (LExprM Tbase))
+    (sm : Map Tbase.Identifier (LExprM Tbase))
     (h : getLFuncCall.go e acc = (op, args)) :
     LExpr.mkApp () (LExpr.substFvars e sm).eraseMetadata
         ((acc.map (LExpr.substFvars · sm)).map LExpr.eraseMetadata) =
@@ -390,7 +392,7 @@ private theorem substFvars_getLFuncCall_go_eraseMetadata
     simp only [getLFuncCall.go] at h; cases h; rfl
   | .app m1 (.bvar m2 i) arg2 =>
     simp only [getLFuncCall.go] at h; cases h; rfl
-  | .app m1 (.fvar m2 x ty) arg2 =>
+  | .app m1 (.read m2 x ty) arg2 =>
     simp only [getLFuncCall.go] at h; cases h; rfl
   | .app m1 (.abs m2 n ty body) arg2 =>
     simp only [getLFuncCall.go] at h; cases h; rfl
@@ -403,7 +405,7 @@ private theorem substFvars_getLFuncCall_go_eraseMetadata
   | .const _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
   | .op _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
   | .bvar _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
+  | .read _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h; cases h; rfl
@@ -418,11 +420,11 @@ private theorem substFvars_getLFuncCall_go_eraseMetadata
 -- Helper: callOfLFunc decomposes via getLFuncCall with an .op head.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem callOfLFunc_getLFuncCall_op
-    {F : @Factory Tbase} {e : LExpr Tbase.mono}
-    {op_expr : LExpr Tbase.mono} {args : List (LExpr Tbase.mono)} {lfunc : LFunc Tbase}
+    {F : @Factory Tbase} {e : LExprM Tbase}
+    {op_expr : LExprM Tbase} {args : List (LExprM Tbase)} {lfunc : LFunc Tbase}
     (h : F.callOfLFunc e = some (op_expr, args, lfunc)) :
     getLFuncCall e = (op_expr, args) ∧ ∃ m name ty, op_expr = .op m name ty :=
-  ⟨callOfLFunc_getLFuncCall h, Factory.callOfLFunc_getElem? h |>.elim fun m ⟨name, ty, h_eq, _⟩ => ⟨m, name, ty, h_eq⟩⟩
+  ⟨callOfLFunc_getLFuncCall h, FactoryG.callOfLFunc_getElem? h |>.elim fun m ⟨name, ty, h_eq, _⟩ => ⟨m, name, ty, h_eq⟩⟩
 
 ---------------------------------------------------------------------
 -- Step args within the actual expression structure from getLFuncCall.go.
@@ -432,8 +434,8 @@ theorem callOfLFunc_getLFuncCall_op
 -- getLFuncCall.go always returns (op, inner ++ acc) for some inner list.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_acc_suffix
-    (e : LExpr Tbase.mono) (acc : List (LExpr Tbase.mono))
-    (op : LExpr Tbase.mono) (all_args : List (LExpr Tbase.mono))
+    (e : LExprM Tbase) (acc : List (LExprM Tbase))
+    (op : LExprM Tbase) (all_args : List (LExprM Tbase))
     (h : getLFuncCall.go e acc = (op, all_args)) :
     ∃ inner, all_args = inner ++ acc := by
   match e with
@@ -445,7 +447,7 @@ private theorem getLFuncCall_go_acc_suffix
     simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[arg1], rfl⟩
   | .app m1 (.const _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .app m1 (.bvar _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
-  | .app m1 (.fvar _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
+  | .app m1 (.read _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .app m1 (.abs _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .app m1 (.quant _ _ _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .app m1 (.ite _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
@@ -453,7 +455,7 @@ private theorem getLFuncCall_go_acc_suffix
   | .const _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .op _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .bvar _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
+  | .read _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl⟩
@@ -463,8 +465,8 @@ private theorem getLFuncCall_go_acc_suffix
 -- go e acc = (op, inner ++ acc) and go e acc' = (op, inner ++ acc') for the same inner.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_acc_change
-    (e : LExpr Tbase.mono) (acc acc' : List (LExpr Tbase.mono))
-    (op : LExpr Tbase.mono) (all_args : List (LExpr Tbase.mono))
+    (e : LExprM Tbase) (acc acc' : List (LExprM Tbase))
+    (op : LExprM Tbase) (all_args : List (LExprM Tbase))
     (h : getLFuncCall.go e acc = (op, all_args)) :
     ∃ inner, all_args = inner ++ acc ∧
       getLFuncCall.go e acc' = (op, inner ++ acc') := by
@@ -480,7 +482,7 @@ private theorem getLFuncCall_go_acc_change
     obtain ⟨rfl, rfl⟩ := h; exact ⟨[arg1], rfl, rfl⟩
   | .app m1 (.const _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .app m1 (.bvar _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
-  | .app m1 (.fvar _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
+  | .app m1 (.read _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .app m1 (.abs _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .app m1 (.quant _ _ _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .app m1 (.ite _ _ _ _) _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
@@ -488,7 +490,7 @@ private theorem getLFuncCall_go_acc_change
   | .const _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .op _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .bvar _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
+  | .read _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨[], rfl, rfl⟩
@@ -506,12 +508,12 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 the results are identical — both variants use the same `getLFuncCall` and the
 same factory lookup; the only difference is the arity check. -/
 private theorem callOfLFunc_partial_implies_full
-    (F : @Factory Tbase) (e : LExpr Tbase.mono)
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono)) (f : LFunc Tbase)
+    (F : @Factory Tbase) (e : LExprM Tbase)
+    (op : LExprM Tbase) (args : List (LExprM Tbase)) (f : LFunc Tbase)
     (h_partial : F.callOfLFunc e (allowPartialApp := true) = some (op, args, f))
     (h_full_some : (F.callOfLFunc e (allowPartialApp := false)).isSome) :
     F.callOfLFunc e (allowPartialApp := false) = some (op, args, f) := by
-  simp only [Factory.callOfLFunc] at h_partial h_full_some ⊢
+  simp only [FactoryG.callOfLFunc] at h_partial h_full_some ⊢
   cases h_lfc : getLFuncCall e with | mk op' args' =>
   simp only [h_lfc] at h_partial h_full_some ⊢
   cases op' <;> simp only [↓reduceIte, Bool.false_eq_true, reduceCtorEq] at h_partial h_full_some ⊢
@@ -533,17 +535,17 @@ arity also succeeds, the function must be a constructor.
 This is because full arity implies `args.length = f.inputs.length`,
 making `blt` false, so `isConstr` must hold. -/
 private theorem callOfLFunc_partial_full_isConstr
-    (F : @Factory Tbase) (e : LExpr Tbase.mono)
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono)) (f : LFunc Tbase)
+    (F : @Factory Tbase) (e : LExprM Tbase)
+    (op : LExprM Tbase) (args : List (LExprM Tbase)) (f : LFunc Tbase)
     (h_partial : F.callOfLFunc e (allowPartialApp := true) = some (op, args, f))
     (h_cond : (f.isConstr || Nat.blt args.length f.inputs.length) = true)
-    (op2 : LExpr Tbase.mono) (args2 : List (LExpr Tbase.mono)) (f2 : LFunc Tbase)
+    (op2 : LExprM Tbase) (args2 : List (LExprM Tbase)) (f2 : LFunc Tbase)
     (h_full : F.callOfLFunc e (allowPartialApp := false) = some (op2, args2, f2)) :
     f2.isConstr = true := by
   -- Both variants return the same result
   have h_same := callOfLFunc_partial_implies_full F e op args f h_partial (by simp [h_full])
   rw [h_same] at h_full; obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h_full
-  simp only [Factory.callOfLFunc] at h_partial
+  simp only [FactoryG.callOfLFunc] at h_partial
   cases h_lfc : getLFuncCall e with | mk op' args' =>
   simp only [h_lfc] at h_partial
   cases op' <;> simp only [↓reduceIte, reduceCtorEq] at h_partial
@@ -556,7 +558,7 @@ private theorem callOfLFunc_partial_full_isConstr
     obtain ⟨_, _, rfl⟩ := h_partial
     rename_i h_ble
     -- From h_same (full arity), args.length = f.inputs.length
-    simp only [Factory.callOfLFunc, h_lfc, h_gf] at h_same
+    simp only [FactoryG.callOfLFunc, h_lfc, h_gf] at h_same
     split at h_same <;> simp at h_same
     rename_i h_eq; simp only [Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at h_eq
     simp only [Bool.or_eq_true] at h_cond
@@ -568,13 +570,13 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 /-- If `callOfLFunc` (with either `allowPartialApp`) recognizes `.app m e1 e2` as a call, its
     argument `e2` is among the call's arguments (the last one). -/
 theorem callOfLFunc_app_arg_mem
-    (F : @Factory Tbase) (e1 e2 : LExpr Tbase.mono) (m : Tbase.Metadata)
-    (op : LExpr Tbase.mono) (args : List (LExpr Tbase.mono)) (f : LFunc Tbase)
+    (F : @Factory Tbase) (e1 e2 : LExprM Tbase) (m : Tbase.Metadata)
+    (op : LExprM Tbase) (args : List (LExprM Tbase)) (f : LFunc Tbase)
     (aPA : Bool)
     (h : F.callOfLFunc (.app m e1 e2) (allowPartialApp := aPA) = some (op, args, f)) :
     e2 ∈ args := by
   -- Unfold callOfLFunc to get getLFuncCall result
-  unfold Factory.callOfLFunc at h
+  unfold FactoryG.callOfLFunc at h
   cases h_lfc : getLFuncCall (.app m e1 e2) with | mk op' args' =>
   simp only [h_lfc] at h
   -- h is now about matching on op'
@@ -602,7 +604,7 @@ theorem callOfLFunc_app_arg_mem
           obtain ⟨_, rfl⟩ := h_lfc; simp
         | const _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | bvar _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
-        | fvar _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
+        | read _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | abs _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | ite _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
@@ -617,11 +619,11 @@ theorem callOfLFunc_app_arg_mem
 -- This variant avoids the need to construct `OpHeaded e1` at the call site.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_app_acc
-    (e1 e2 : LExpr Tbase.mono) (acc : List (LExpr Tbase.mono))
+    (e1 e2 : LExprM Tbase) (acc : List (LExprM Tbase))
     (op_m : Tbase.mono.base.Metadata)
     (op_n : Identifier Tbase.mono.base.IDMeta)
     (op_t : Option Tbase.mono.TypeType)
-    (args : List (LExpr Tbase.mono))
+    (args : List (LExprM Tbase))
     (m : Tbase.Metadata)
     (h : getLFuncCall.go e1 ([e2] ++ acc) = (LExpr.op op_m op_n op_t, args)) :
     getLFuncCall.go (LExpr.app m e1 e2) acc = (LExpr.op op_m op_n op_t, args) := by
@@ -646,7 +648,7 @@ private theorem getLFuncCall_go_app_acc
     simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .app m' (.bvar _ _) arg1 =>
     simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
-  | .app m' (.fvar _ _ _) arg1 =>
+  | .app m' (.read _ _ _) arg1 =>
     simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .app m' (.abs _ _ _ _) arg1 =>
     simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
@@ -662,7 +664,7 @@ private theorem getLFuncCall_go_app_acc
     exact h
   | .const _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .bvar _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
+  | .read _ _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h; simp [Prod.mk.injEq] at h
@@ -673,7 +675,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 /-- The function part `e1` of an application `.app m e1 e2` that is a value is a value. -/
 theorem isValue_app_left
     (F : @Factory Tbase) (m : Tbase.Metadata)
-    (e1 e2 : LExpr Tbase.mono)
+    (e1 e2 : LExprM Tbase)
     (hc : LExpr.isValue F (.app m e1 e2) = true) :
     LExpr.isValue F e1 = true := by
   -- The .app case of isValue goes to the callOfLFunc branch.
@@ -685,7 +687,7 @@ theorem isValue_app_left
     simp only [Bool.and_eq_true] at hc
     obtain ⟨h_cond, h_all⟩ := hc
     -- Unfold callOfLFunc to get getLFuncCall information
-    unfold Factory.callOfLFunc at h_call
+    unfold FactoryG.callOfLFunc at h_call
     cases h_lfc : getLFuncCall (.app m e1 e2) with | mk op' args' =>
     simp only [h_lfc] at h_call
     cases op' with
@@ -713,9 +715,9 @@ theorem isValue_app_left
           -- callOfLFunc F (.op ..) true: getLFuncCall returns (.op .., [])
           -- then getFactoryLFunc succeeds (h_gf), ble 0 inputs.length = true
           -- Result: (isConstr || blt 0 inputs.length) && [].all .. which simplifies
-          have h_cv : Factory.callOfLFunc F (.op m_op name_op ty_op) (allowPartialApp := true)
+          have h_cv : FactoryG.callOfLFunc F (.op m_op name_op ty_op) (allowPartialApp := true)
               = some (.op m_op name_op ty_op, [], func) := by
-            simp only [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go, h_gf]
+            simp only [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go, h_gf]
             have h_ble : Nat.ble 0 func.inputs.length = true := by simp [Nat.ble_eq]
             simp [h_ble]
           unfold LExpr.isValue
@@ -741,9 +743,9 @@ theorem isValue_app_left
           simp only [getLFuncCall.go] at h_lfc
           obtain ⟨inner, h_eq, h_go_e1''⟩ :=
             getLFuncCall_go_acc_change e1' [e1'', e2] [e1''] (.op m_op name_op ty_op) args' h_lfc
-          have h_call_e1 : Factory.callOfLFunc F (.app m2 e1' e1'') (allowPartialApp := true)
+          have h_call_e1 : FactoryG.callOfLFunc F (.app m2 e1' e1'') (allowPartialApp := true)
               = some (.op m_op name_op ty_op, inner ++ [e1''], func) := by
-            simp only [Factory.callOfLFunc]
+            simp only [FactoryG.callOfLFunc]
             have h_lfc2 : getLFuncCall (.app m2 e1' e1'') = (.op m_op name_op ty_op, inner ++ [e1'']) := by
               unfold getLFuncCall
               exact getLFuncCall_go_app_acc e1' e1'' [] m_op name_op ty_op (inner ++ [e1'']) m2 (by simpa using h_go_e1'')
@@ -800,7 +802,7 @@ theorem isValue_app_left
             simp at h_none
         | const _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | bvar _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
-        | fvar _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
+        | read _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | abs _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
         | ite _ _ _ _ => simp only [getLFuncCall.go] at h_lfc; simp [Prod.mk.injEq] at h_lfc
@@ -813,9 +815,9 @@ theorem isValue_app_left
 -- `all` condition in `isValue`.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem isValue_args_all
-    (F : @Factory Tbase) (args : List (LExpr Tbase.mono))
+    (F : @Factory Tbase) (args : List (LExprM Tbase))
     (h_all : args.all (LExpr.isValue F) = true)
-    (x : LExpr Tbase.mono) (hx : x ∈ args) :
+    (x : LExprM Tbase) (hx : x ∈ args) :
     LExpr.isValue F x = true := by
   rw [List.all_eq_true] at h_all
   exact h_all x hx
@@ -823,10 +825,10 @@ private theorem isValue_args_all
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 /-- Values have no free variables. -/
 theorem isValue_getVars_nil
-    (F : @Factory Tbase) (e : LExpr Tbase.mono)
+    (F : @Factory Tbase) (e : LExprM Tbase)
     (hc : LExpr.isValue F e = true) :
     LExpr.LExpr.getVars e = [] := by
-  suffices h : ∀ (sz : Nat) (e : LExpr Tbase.mono),
+  suffices h : ∀ (sz : Nat) (e : LExprM Tbase),
       e.sizeOf ≤ sz → LExpr.isValue F e = true →
       LExpr.LExpr.getVars e = [] from
     h e.sizeOf e (Nat.le_refl _) hc
@@ -837,15 +839,16 @@ theorem isValue_getVars_nil
   | succ sz ih =>
     intro e hsz hc
     cases e with
-    | const => rfl
-    | bvar => rfl
-    | op => rfl
-    | fvar =>
-      simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+    | const => simp
+    | bvar => simp
+    | op => simp
+    | read =>
+      simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
     | abs m n ty body =>
       simp only [LExpr.LExpr.getVars]
       have h_closed : LExpr.closed (.abs m n ty body) = true := by
-        simp only [LExpr.isValue, LExpr.closed_abs] at hc; exact hc
+        simp only [LExpr.isValue, LExpr.closed_abs] at hc
+        simpa [LExpr.closed, LExpr.freeVars] using hc
       have h_body_closed : LExpr.closed body = true := by
         simp only [LExpr.closed, LExpr.freeVars, List.isEmpty_iff] at h_closed ⊢; exact h_closed
       exact closed_implies_getVars_nil body h_body_closed
@@ -872,15 +875,15 @@ theorem isValue_getVars_nil
         · exact ih e2 (by omega) h_e2_can
       · simp at hc
     | ite =>
-      simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+      simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
     | eq =>
-      simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+      simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
 
 -- Values are normal forms: no Step rule can fire on them.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem value_not_step
     (F : @Factory Tbase) (rf : Env Tbase)
-    (e : LExpr Tbase.mono)
+    (e : LExprM Tbase)
     (hWF : FactoryWF F)
     (hc : LExpr.isValue F e = true) :
     ∀ e', ¬ Step F rf e e' := by
@@ -889,24 +892,24 @@ theorem value_not_step
   | const => intro e' h; exact step_const_stuck F rf _ _ h
   | bvar =>
     intro e' hstep; cases hstep with
-    | expand_fn _ _ _ _ _ _ _ h_call => simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
-    | eval_fn _ _ _ _ _ _ h_call => simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
-  | fvar =>
+    | expand_fn _ _ _ _ _ _ _ h_call => simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
+    | eval_fn _ _ _ _ _ _ h_call => simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
+  | read =>
     intro e' hstep
-    simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+    simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
   | ite =>
     intro e' hstep
-    simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+    simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
   | eq =>
     intro e' hstep
-    simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+    simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
   | abs _ _ _ body ih_body =>
     intro e' hstep
     -- An abstraction that is a value is closed → freeVars body = []
     simp only [LExpr.isValue, LExpr.closed_abs] at hc
     cases hstep with
-    | expand_fn _ _ _ _ _ _ _ h_call => simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
-    | eval_fn _ _ _ _ _ _ h_call => simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
+    | expand_fn _ _ _ _ _ _ _ h_call => simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
+    | eval_fn _ _ _ _ _ _ h_call => simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h_call
     | abs_subst_fvars _ _ h_fv =>
       have h_fvs : LExpr.freeVars body = [] := by
         simp only [LExpr.closed, List.isEmpty_iff] at hc; exact hc
@@ -941,7 +944,7 @@ theorem value_not_step
     simp only [LExpr.isValue, List.map_subtype, List.unattach_attach, List.all_map, Function.id_comp] at hc
     cases hstep with
     | beta _ _ _ =>
-      simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
+      simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at hc
     | reduce_2 _ _ e2' h_step_e2 =>
       split at hc
       · rename_i op args f h_call
@@ -954,9 +957,7 @@ theorem value_not_step
       have h_e1_can : LExpr.isValue F e1 = true := by
         apply isValue_app_left F m_app e1 e2
         simp only [LExpr.isValue, List.map_subtype, List.unattach_attach, List.all_map, Function.id_comp]
-        split at hc
-        · exact hc
-        · simp at hc
+        split at hc <;> split <;> simp_all
       exact ih1 h_e1_can e1' h_step_e1
     | expand_fn _ _ _ _ _ fn _ h_call h_body _ _ =>
       split at hc
@@ -984,7 +985,7 @@ theorem value_not_step
 -- eraseMetadata congruence lemmas for compound expressions.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem eraseMetadata_app_congr
-    {m₁ m₂ : Tbase.Metadata} {f₁ f₂ a₁ a₂ : LExpr Tbase.mono}
+    {m₁ m₂ : Tbase.Metadata} {f₁ f₂ a₁ a₂ : LExprM Tbase}
     (hf : f₁.eraseMetadata = f₂.eraseMetadata)
     (ha : a₁.eraseMetadata = a₂.eraseMetadata) :
     (LExpr.app m₁ f₁ a₁).eraseMetadata = (LExpr.app m₂ f₂ a₂).eraseMetadata := by
@@ -992,7 +993,7 @@ theorem eraseMetadata_app_congr
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem eraseMetadata_ite_congr
-    {m₁ m₂ : Tbase.Metadata} {c₁ c₂ t₁ t₂ f₁ f₂ : LExpr Tbase.mono}
+    {m₁ m₂ : Tbase.Metadata} {c₁ c₂ t₁ t₂ f₁ f₂ : LExprM Tbase}
     (hc : c₁.eraseMetadata = c₂.eraseMetadata)
     (ht : t₁.eraseMetadata = t₂.eraseMetadata)
     (hf : f₁.eraseMetadata = f₂.eraseMetadata) :
@@ -1002,7 +1003,7 @@ private theorem eraseMetadata_ite_congr
 
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem eraseMetadata_eq_congr
-    {m₁ m₂ : Tbase.Metadata} {l₁ l₂ r₁ r₂ : LExpr Tbase.mono}
+    {m₁ m₂ : Tbase.Metadata} {l₁ l₂ r₁ r₂ : LExprM Tbase}
     (hl : l₁.eraseMetadata = l₂.eraseMetadata)
     (hr : r₁.eraseMetadata = r₂.eraseMetadata) :
     (LExpr.eq m₁ l₁ r₁).eraseMetadata = (LExpr.eq m₂ l₂ r₂).eraseMetadata := by
@@ -1011,7 +1012,7 @@ private theorem eraseMetadata_eq_congr
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem eraseMetadata_abs_congr
     {m₁ m₂ : Tbase.Metadata} {n : String}
-    {t : Option Tbase.mono.TypeType} {b₁ b₂ : LExpr Tbase.mono}
+    {t : Option Tbase.mono.TypeType} {b₁ b₂ : LExprM Tbase}
     (hb : b₁.eraseMetadata = b₂.eraseMetadata) :
     (LExpr.abs m₁ n t b₁).eraseMetadata = (LExpr.abs m₂ n t b₂).eraseMetadata := by
   delta LExpr.eraseMetadata; dsimp only [LExpr.replaceMetadata]; exact congrArg _ hb
@@ -1019,7 +1020,7 @@ private theorem eraseMetadata_abs_congr
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem eraseMetadata_quant_congr
     {m₁ m₂ : Tbase.Metadata} {qk : QuantifierKind} {n : String}
-    {ty : Option Tbase.mono.TypeType} {tr₁ tr₂ b₁ b₂ : LExpr Tbase.mono}
+    {ty : Option Tbase.mono.TypeType} {tr₁ tr₂ b₁ b₂ : LExprM Tbase}
     (htr : tr₁.eraseMetadata = tr₂.eraseMetadata)
     (hb : b₁.eraseMetadata = b₂.eraseMetadata) :
     (LExpr.quant m₁ qk n ty tr₁ b₁).eraseMetadata = (LExpr.quant m₂ qk n ty tr₂ b₂).eraseMetadata := by
@@ -1032,8 +1033,8 @@ private theorem eraseMetadata_quant_congr
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem StepStar_getLFuncCall_args
     {F : @Factory Tbase} {rf : Env Tbase}
-    (e : LExpr Tbase.mono) (op : LExpr Tbase.mono)
-    (args args' : List (LExpr Tbase.mono))
+    (e : LExprM Tbase) (op : LExprM Tbase)
+    (args args' : List (LExprM Tbase))
     (h_get : getLFuncCall e = (op, args))
     (h_len : args.length = args'.length)
     (h_steps : ∀ i (hi : i < args.length),
@@ -1108,7 +1109,7 @@ theorem StepStar_getLFuncCall_args
       exact ⟨.app m1 (.op m2 fn ty) a1', StepStar_app_arg F rf _ _ _ m1 h_a, rfl⟩
   | .app m1 (.const _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .app m1 (.bvar _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
-  | .app m1 (.fvar _ _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
+  | .app m1 (.read _ _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .app m1 (.abs _ _ _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .app m1 (.quant _ _ _ _ _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .app m1 (.ite _ _ _ _) _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
@@ -1116,7 +1117,7 @@ theorem StepStar_getLFuncCall_args
   | .const _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .op _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .bvar _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
-  | .fvar _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
+  | .read _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .abs _ _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .quant _ _ _ _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
   | .ite _ _ _ _ => simp only [getLFuncCall.go] at h_get; obtain ⟨rfl, rfl⟩ := h_get; match args', h_len with | [], _ => exact ⟨_, ReflTrans.refl _, rfl⟩
@@ -1128,7 +1129,7 @@ theorem StepStar_getLFuncCall_args
 -- then getLFuncCall.go e₁ acc₁ and getLFuncCall.go e₂ acc₂ produce results with the same eM.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 private theorem getLFuncCall_go_eraseMetadata_congr
-    (e₁ e₂ : LExpr Tbase.mono) (acc₁ acc₂ : List (LExpr Tbase.mono))
+    (e₁ e₂ : LExprM Tbase) (acc₁ acc₂ : List (LExprM Tbase))
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
     (h_acc : acc₁.map LExpr.eraseMetadata = acc₂.map LExpr.eraseMetadata) :
     let r₁ := getLFuncCall.go e₁ acc₁
@@ -1143,7 +1144,7 @@ private theorem getLFuncCall_go_eraseMetadata_congr
   | .const _ _, .const _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
   | .op _ _ _, .op _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
   | .bvar _ _, .bvar _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
-  | .fvar _ _ _, .fvar _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
+  | .read _ _ _, .read _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
   | .abs _ _ _ _, .abs _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
   | .quant _ _ _ _ _ _, .quant _ _ _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
   | .ite _ _ _ _, .ite _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
@@ -1161,7 +1162,7 @@ private theorem getLFuncCall_go_eraseMetadata_congr
       exact ⟨hv_op.eraseMetadata_eq, by simp [hv_b.eraseMetadata_eq, h_acc]⟩
     | .const _ _, .const _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
     | .bvar _ _, .bvar _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
-    | .fvar _ _ _, .fvar _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
+    | .read _ _ _, .read _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
     | .abs _ _ _ _, .abs _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
     | .quant _ _ _ _ _ _, .quant _ _ _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
     | .ite _ _ _ _, .ite _ _ _ _, _ => simp only [getLFuncCall.go]; exact ⟨h_eM, h_acc⟩
@@ -1170,7 +1171,7 @@ private theorem getLFuncCall_go_eraseMetadata_congr
 -- getLFuncCall is eraseMetadata-invariant (wrapper around go)
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem getLFuncCall_eraseMetadata_congr
-    (e₁ e₂ : LExpr Tbase.mono)
+    (e₁ e₂ : LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     (getLFuncCall e₁).fst.eraseMetadata = (getLFuncCall e₂).fst.eraseMetadata ∧
     (getLFuncCall e₁).snd.map LExpr.eraseMetadata = (getLFuncCall e₂).snd.map LExpr.eraseMetadata := by
@@ -1180,7 +1181,7 @@ theorem getLFuncCall_eraseMetadata_congr
 -- callOfLFunc is eraseMetadata-invariant
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem callOfLFunc_eraseMetadata_congr
-    (F : @Factory Tbase) (e₁ e₂ : LExpr Tbase.mono) (aPA : Bool)
+    (F : @Factory Tbase) (e₁ e₂ : LExprM Tbase) (aPA : Bool)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     match F.callOfLFunc e₁ (allowPartialApp := aPA), F.callOfLFunc e₂ (allowPartialApp := aPA) with
     | some (op₁, args₁, f₁), some (op₂, args₂, f₂) =>
@@ -1189,7 +1190,7 @@ theorem callOfLFunc_eraseMetadata_congr
     | none, none => True
     | _, _ => False := by
   have ⟨h_op, h_args⟩ := getLFuncCall_eraseMetadata_congr e₁ e₂ h_eM
-  simp only [Factory.callOfLFunc]
+  simp only [FactoryG.callOfLFunc]
   cases h_glfc₁ : getLFuncCall e₁ with | mk op₁ args₁ =>
   cases h_glfc₂ : getLFuncCall e₂ with | mk op₂ args₂ =>
   rw [h_glfc₁, h_glfc₂] at h_op h_args
@@ -1224,7 +1225,7 @@ theorem callOfLFunc_eraseMetadata_congr
           cases h_check : (Nat.ble args₂.length func.inputs.length) <;> simp_all
   | .const _ _, .const _ _, _ => simp
   | .bvar _ _, .bvar _ _, _ => simp
-  | .fvar _ _ _, .fvar _ _ _, _ => simp
+  | .read _ _ _, .read _ _ _, _ => simp
   | .abs _ _ _ _, .abs _ _ _ _, _ => simp
   | .quant _ _ _ _ _ _, .quant _ _ _ _ _ _, _ => simp
   | .ite _ _ _ _, .ite _ _ _ _, _ => simp
@@ -1234,7 +1235,7 @@ theorem callOfLFunc_eraseMetadata_congr
 -- Corollary: if callOfLFunc on e₁ returns none, so does callOfLFunc on e₂ (same eM)
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem callOfLFunc_none_of_eraseMetadata_eq
-    (F : @Factory Tbase) (e₁ e₂ : LExpr Tbase.mono) (aPA : Bool)
+    (F : @Factory Tbase) (e₁ e₂ : LExprM Tbase) (aPA : Bool)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
     (h_none : F.callOfLFunc e₁ (allowPartialApp := aPA) = none) :
     F.callOfLFunc e₂ (allowPartialApp := aPA) = none := by
@@ -1248,9 +1249,9 @@ theorem callOfLFunc_none_of_eraseMetadata_eq
 -- with the same function, args with the same eraseMetadata, and ops with the same eraseMetadata.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem callOfLFunc_some_of_eraseMetadata_eq
-    (F : @Factory Tbase) (e₁ e₂ : LExpr Tbase.mono) (aPA : Bool)
+    (F : @Factory Tbase) (e₁ e₂ : LExprM Tbase) (aPA : Bool)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
-    (op₁ : LExpr Tbase.mono) (args₁ : List (LExpr Tbase.mono)) (f : LFunc Tbase)
+    (op₁ : LExprM Tbase) (args₁ : List (LExprM Tbase)) (f : LFunc Tbase)
     (h_some : F.callOfLFunc e₁ (allowPartialApp := aPA) = some (op₁, args₁, f)) :
     ∃ op₂ args₂, F.callOfLFunc e₂ (allowPartialApp := aPA) = some (op₂, args₂, f) ∧
       args₁.map LExpr.eraseMetadata = args₂.map LExpr.eraseMetadata ∧
@@ -1273,10 +1274,10 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 private theorem foldl_attach_zip_eq_eql
     (F : @Factory Tbase)
     (init : Option Bool)
-    (l₁ : List (LExpr Tbase.mono)) (l₂ : List (LExpr Tbase.mono)) :
-    List.foldl (fun acc (x : { x // x ∈ l₁ } × LExpr Tbase.mono) =>
+    (l₁ : List (LExprM Tbase)) (l₂ : List (LExprM Tbase)) :
+    List.foldl (fun acc (x : { x // x ∈ l₁ } × LExprM Tbase) =>
       LExpr.eqlCombine acc (LExpr.eql F x.1.val x.snd)) init (l₁.attach.zip l₂) =
-    List.foldl (fun acc (x : LExpr Tbase.mono × LExpr Tbase.mono) =>
+    List.foldl (fun acc (x : LExprM Tbase × LExprM Tbase) =>
       LExpr.eqlCombine acc (LExpr.eql F x.1 x.2)) init (l₁.zip l₂) := by
   rw [List.foldl_subtype_zip_val (· ∈ l₁) (fun acc a b => LExpr.eqlCombine acc (LExpr.eql F a b)) init l₁.attach l₂,
       List.attach_map_subtype_val]
@@ -1286,16 +1287,16 @@ private theorem foldl_attach_zip_eq_eql
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 private theorem foldl_zip_eql_congr
     (F : @Factory Tbase)
-    (args₁ args₁' args₂ args₂' : List (LExpr Tbase.mono))
+    (args₁ args₁' args₂ args₂' : List (LExprM Tbase))
     (h_eM₁ : args₁.map LExpr.eraseMetadata = args₁'.map LExpr.eraseMetadata)
     (h_eM₂ : args₂.map LExpr.eraseMetadata = args₂'.map LExpr.eraseMetadata)
     (ih : ∀ a1, a1 ∈ args₁ → ∀ a2 e₁' e₂',
         a1.eraseMetadata = e₁'.eraseMetadata → a2.eraseMetadata = e₂'.eraseMetadata →
         LExpr.eql F a1 a2 = LExpr.eql F e₁' e₂')
     (init : Option Bool) :
-    List.foldl (fun acc (x : LExpr Tbase.mono × LExpr Tbase.mono) =>
+    List.foldl (fun acc (x : LExprM Tbase × LExprM Tbase) =>
       LExpr.eqlCombine acc (LExpr.eql F x.fst x.snd)) init (args₁.zip args₂) =
-    List.foldl (fun acc (x : LExpr Tbase.mono × LExpr Tbase.mono) =>
+    List.foldl (fun acc (x : LExprM Tbase × LExprM Tbase) =>
       LExpr.eqlCombine acc (LExpr.eql F x.fst x.snd)) init (args₁'.zip args₂') := by
   -- Derive length equalities from map equalities
   have h_len₁ : args₁.length = args₁'.length := by
@@ -1328,7 +1329,7 @@ private theorem foldl_zip_eql_congr
 -- eqModuloMeta depends only on eraseMetadata.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [Inhabited Tbase.IDMeta] in
 private theorem eqModuloMeta_eraseMetadata_eq
-    {a b a' b' : LExpr Tbase.mono}
+    {a b a' b' : LExprM Tbase}
     (ha : a.eraseMetadata = a'.eraseMetadata)
     (hb : b.eraseMetadata = b'.eraseMetadata) :
     LExpr.eqModuloMeta a b = LExpr.eqModuloMeta a' b' := by
@@ -1339,7 +1340,7 @@ theorem eql_eraseMetadata_eq
     {Tbase : LExprParams}
     [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
     (F : @Factory Tbase)
-    (e₁ e₂ e₁' e₂' : LExpr Tbase.mono)
+    (e₁ e₂ e₁' e₂' : LExprM Tbase)
     (h₁ : e₁.eraseMetadata = e₁'.eraseMetadata)
     (h₂ : e₂.eraseMetadata = e₂'.eraseMetadata) :
     LExpr.eql F e₁ e₂ = LExpr.eql F e₁' e₂' := by
@@ -1535,7 +1536,7 @@ theorem step_to_const_via_IH
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (F : @Factory Tbase) (env : Env Tbase)
-    (e e' : LExpr Tbase.mono) (mc : Tbase.Metadata) (c : LConst)
+    (e e' : LExprM Tbase) (mc : Tbase.Metadata) (c : LConst)
     (hstep : StepStar F env e e')
     (h_eM : e'.eraseMetadata = (LExpr.const mc c).eraseMetadata) :
     ∃ mc', StepStar F env e (.const mc' c) := by
@@ -1550,8 +1551,8 @@ theorem step_to_const_via_IH
 private theorem substFvars_closed_identity
     {Tbase : LExprParams}
     [DecidableEq Tbase.IDMeta]
-    (e : LExpr Tbase.mono)
-    (sm : Map Tbase.Identifier (LExpr Tbase.mono))
+    (e : LExprM Tbase)
+    (sm : Map Tbase.Identifier (LExprM Tbase))
     (h_closed : LExpr.freeVars e = []) :
     LExpr.substFvars e sm = e := by
   simp only [LExpr.substFvars, Map.isEmpty]
@@ -1561,10 +1562,10 @@ private theorem substFvars_closed_identity
   · -- sm is nonempty, but e has no free vars
     -- Need to show substFvarsAux e sm = e
     induction e with
-    | const => simp [LExpr.substFvars.substFvarsAux]
-    | op => simp [LExpr.substFvars.substFvarsAux]
-    | bvar => simp [LExpr.substFvars.substFvarsAux]
-    | fvar => simp [LExpr.freeVars] at h_closed
+    | const => simp
+    | op => simp
+    | bvar => simp
+    | read => simp at h_closed
     | abs _ _ _ _ ih =>
       simp only [Bool.false_eq_true, ↓reduceIte, LExpr.substFvars.substFvarsAux, LExpr.abs.injEq, true_and]
       simp only [LExpr.freeVars] at h_closed
@@ -1583,7 +1584,8 @@ private theorem substFvars_closed_identity
       exact ⟨ih1 h_closed.1, ih2 h_closed.2⟩
     | ite _ c t e ih1 ih2 ih3 =>
       simp only [Bool.false_eq_true, ↓reduceIte, LExpr.substFvars.substFvarsAux, LExpr.ite.injEq, true_and]
-      have h_fv_all : LExpr.freeVars c ++ LExpr.freeVars t ++ LExpr.freeVars e = [] := h_closed
+      have h_fv_all : LExpr.freeVars c ++ LExpr.freeVars t ++ LExpr.freeVars e = [] := by
+        simpa [LExpr.freeVars] using h_closed
       have h_app1 : LExpr.freeVars c ++ LExpr.freeVars t = [] ∧ LExpr.freeVars e = [] :=
         List.append_eq_nil_iff.mp h_fv_all
       have h_c_t : LExpr.freeVars c = [] ∧ LExpr.freeVars t = [] :=
@@ -1596,10 +1598,10 @@ theorem StepStar_to_substFvarsFromEnv_abs
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (F : @Factory Tbase) (env : Env Tbase) (m : Tbase.Metadata) (name : String) (ty : Option LMonoTy)
-    (body : LExpr Tbase.mono) :
+    (body : LExprM Tbase) :
     StepStar F env
       (.abs m name ty body) (LExpr.substFvarsFromEnv env (.abs m name ty body)) := by
-  simp only [LExpr.substFvarsFromEnv]
+  simp only [LExpr.substFvarsFromEnv_abs]
   cases h_fv : (LExpr.freeVars body) with
   | nil =>
     rw [LExpr.substFvarsFromEnv_closed_identity env body h_fv]; exact ReflTrans.refl _
@@ -1617,10 +1619,10 @@ theorem StepStar_to_substFvarsFromEnv_quant
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (F : @Factory Tbase) (env : Env Tbase) (m : Tbase.Metadata) (qk : QuantifierKind)
     (name : String) (ty : Option LMonoTy)
-    (tr body : LExpr Tbase.mono) :
+    (tr body : LExprM Tbase) :
     StepStar F env
       (.quant m qk name ty tr body) (LExpr.substFvarsFromEnv env (.quant m qk name ty tr body)) := by
-  simp only [LExpr.substFvarsFromEnv]
+  simp only [LExpr.substFvarsFromEnv_quant]
   cases h_fv_body : (LExpr.freeVars body) with
   | nil =>
     rw [LExpr.substFvarsFromEnv_closed_identity env body h_fv_body]
@@ -1653,12 +1655,14 @@ theorem StepStar_to_substFvarsFromEnv
     [DecidableEq Tbase.Metadata] [DecidableEq Tbase.IDMeta]
     [Inhabited Tbase.IDMeta] [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (F : @Factory Tbase) (env : Env Tbase) (e : LExpr Tbase.mono) :
+    (F : @Factory Tbase) (env : Env Tbase) (e : LExprM Tbase) :
     StepStar F env e (LExpr.substFvarsFromEnv env e) := by
   induction e with
-  | const | bvar | op => exact ReflTrans.refl _
-  | fvar m x ty =>
-    simp only [LExpr.substFvarsFromEnv]
+  | const m c => rw [LExpr.substFvarsFromEnv_const]; exact ReflTrans.refl _
+  | bvar m i => rw [LExpr.substFvarsFromEnv_bvar]; exact ReflTrans.refl _
+  | op m o ty => rw [LExpr.substFvarsFromEnv_op]; exact ReflTrans.refl _
+  | read m x ty =>
+    rw [LExpr.substFvarsFromEnv_read_identifier]
     split
     · rename_i v hv; exact ReflTrans.step _ _ _ (Step.expand_fvar x v hv) (ReflTrans.refl _)
     · exact ReflTrans.refl _
@@ -1666,13 +1670,16 @@ theorem StepStar_to_substFvarsFromEnv
   | quant m qk name ty tr body =>
     exact StepStar_to_substFvarsFromEnv_quant F env m qk name ty tr body
   | app m fn a ih1 ih2 =>
+    rw [LExpr.substFvarsFromEnv_app]
     exact ReflTrans_Transitive _ _ _ _ (StepStar_app_fn F env _ _ _ m ih1)
       (StepStar_app_arg F env _ _ _ m ih2)
   | ite m c t f ihc iht ihf =>
+    rw [LExpr.substFvarsFromEnv_ite]
     exact ReflTrans_Transitive _ _ _ _ (StepStar_ite_cond_pres F env _ _ _ _ m ihc)
       (ReflTrans_Transitive _ _ _ _ (StepStar_ite_then_pres F env _ _ _ _ m iht)
         (StepStar_ite_else_pres F env _ _ _ _ m ihf))
   | eq m e1 e2 ih1 ih2 =>
+    rw [LExpr.substFvarsFromEnv_eq]
     exact ReflTrans_Transitive _ _ _ _ (StepStar_eq_lhs_pres F env _ _ _ m ih1)
       (StepStar_eq_rhs_pres F env _ _ _ m ih2)
 
@@ -1684,11 +1691,11 @@ theorem isValue_eraseMetadata_eq
     {Tbase : LExprParams}
     [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta]
     (F : @Factory Tbase)
-    (e₁ e₂ : LExpr Tbase.mono)
+    (e₁ e₂ : LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     LExpr.isValue F e₁ = LExpr.isValue F e₂ := by
   -- Use strong induction on e₁.sizeOf
-  suffices h : ∀ (sz : Nat) (e₁ e₂ : LExpr Tbase.mono),
+  suffices h : ∀ (sz : Nat) (e₁ e₂ : LExprM Tbase),
       e₁.sizeOf ≤ sz → e₁.eraseMetadata = e₂.eraseMetadata →
       LExpr.isValue F e₁ = LExpr.isValue F e₂ from
     h e₁.sizeOf e₁ e₂ (Nat.le_refl _) h_eM
@@ -1717,7 +1724,7 @@ theorem isValue_eraseMetadata_eq
       cases hv with
       | op =>
         simp only [LExpr.isValue]
-        cases h1 : F.callOfLFunc (.op m nm ty : LExpr Tbase.mono) (allowPartialApp := true) with
+        cases h1 : F.callOfLFunc (.op m nm ty : LExprM Tbase) (allowPartialApp := true) with
         | none =>
           rw [callOfLFunc_none_of_eraseMetadata_eq F _ _ true heM h1]
         | some v1 =>
@@ -1726,7 +1733,7 @@ theorem isValue_eraseMetadata_eq
           rw [h2]; simp only
           have h_args_nil : v1.snd.fst = [] := by
             have h1' := h1
-            unfold Factory.callOfLFunc at h1'
+            unfold FactoryG.callOfLFunc at h1'
             simp only [getLFuncCall, getLFuncCall.go] at h1'
             split at h1' <;> simp only [↓reduceIte, List.length_nil, reduceCtorEq] at h1'
             split at h1' <;> simp only [Option.some.injEq, reduceCtorEq] at h1'
@@ -1739,16 +1746,16 @@ theorem isValue_eraseMetadata_eq
           rw [h_args_nil, h_args₂_nil]
     | bvar m i =>
       have hv := EMEquiv.of_eraseMetadata_eq _ e₂ heM
-      cases hv; simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
-    | fvar m x ty =>
+      cases hv; simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
+    | read m x ty =>
       have hv := EMEquiv.of_eraseMetadata_eq _ e₂ heM
-      cases hv; simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+      cases hv; simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
     | app m fn arg =>
       have hv := EMEquiv.of_eraseMetadata_eq _ e₂ heM
       cases hv with
       | app hfn harg =>
         simp only [LExpr.isValue]
-        cases h1 : F.callOfLFunc (.app m fn arg : LExpr Tbase.mono) (allowPartialApp := true) with
+        cases h1 : F.callOfLFunc (.app m fn arg : LExprM Tbase) (allowPartialApp := true) with
         | none =>
           rw [callOfLFunc_none_of_eraseMetadata_eq F _ _ true heM h1]
         | some v1 =>
@@ -1762,9 +1769,9 @@ theorem isValue_eraseMetadata_eq
           -- The first part of `&&` is the same; show that all arguments are values on both sides.
           congr 1
           -- Extract getLFuncCall from h1 to prove args are smaller
-          have h_gl : getLFuncCall (.app m fn arg : LExpr Tbase.mono) = (op₁, args₁) := by
-            simp only [Factory.callOfLFunc, ↓reduceIte] at h1
-            cases h_lfc : getLFuncCall (.app m fn arg : LExpr Tbase.mono) with | mk op' args' =>
+          have h_gl : getLFuncCall (.app m fn arg : LExprM Tbase) = (op₁, args₁) := by
+            simp only [FactoryG.callOfLFunc, ↓reduceIte] at h1
+            cases h_lfc : getLFuncCall (.app m fn arg : LExprM Tbase) with | mk op' args' =>
             simp only [h_lfc] at h1
             cases op' <;> simp only [reduceCtorEq] at h1
             rename_i name_op _ _
@@ -1791,16 +1798,16 @@ theorem isValue_eraseMetadata_eq
               exact h_eM_i
     | eq m l r =>
       have hv := EMEquiv.of_eraseMetadata_eq _ e₂ heM
-      cases hv; simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+      cases hv; simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
     | ite m c t f =>
       have hv := EMEquiv.of_eraseMetadata_eq _ e₂ heM
-      cases hv; simp [LExpr.isValue, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+      cases hv; simp [LExpr.isValue, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
 
 -- isConstrApp depends only on eraseMetadata.
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tbase.IDMeta] [Inhabited Tbase.IDMeta] in
 theorem isConstrApp_eraseMetadata_eq
     (F : @Factory Tbase)
-    (e₁ e₂ : LExpr Tbase.mono)
+    (e₁ e₂ : LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     LExpr.isConstrApp F e₁ = LExpr.isConstrApp F e₂ := by
   simp only [LExpr.isConstrApp]
@@ -1826,10 +1833,10 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [DecidableEq Tb
 depends only on the expression with its metadata erased. -/
 theorem isInlineArg_eraseMetadata_eq
     (F : @Factory Tbase)
-    (e₁ e₂ : LExpr Tbase.mono)
+    (e₁ e₂ : LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata) :
     LExpr.isInlineArg F e₁ = LExpr.isInlineArg F e₂ := by
-  induction e₁ using LExpr.isInlineArg.induct (T := Tbase.mono) F generalizing e₂ with
+  induction e₁ using LExpr.isInlineArg.induct (Tb := Tbase) (G := LMonoTy) F generalizing e₂ with
   | case4 e hc ha hq op args f h ih =>
     obtain ⟨op₂, args₂, h2, hA, -⟩ :=
       callOfLFunc_some_of_eraseMetadata_eq F _ _ true h_eM _ _ _ h
@@ -1865,7 +1872,7 @@ private theorem evalIte_eraseMetadata_congr
     [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m₁ m₂ : Tbase.Metadata) (c₁ c₂ t₁ t₂ f₁ f₂ : LExpr Tbase.mono)
+    (m₁ m₂ : Tbase.Metadata) (c₁ c₂ t₁ t₂ f₁ f₂ : LExprM Tbase)
     (hc : c₁.eraseMetadata = c₂.eraseMetadata)
     (ht : t₁.eraseMetadata = t₂.eraseMetadata)
     (hf : f₁.eraseMetadata = f₂.eraseMetadata)
@@ -1894,7 +1901,7 @@ private theorem evalEq_eraseMetadata_congr
     [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m₁ m₂ : Tbase.Metadata) (l₁ l₂ r₁ r₂ : LExpr Tbase.mono)
+    (m₁ m₂ : Tbase.Metadata) (l₁ l₂ r₁ r₂ : LExprM Tbase)
     (hl : l₁.eraseMetadata = l₂.eraseMetadata)
     (hr : r₁.eraseMetadata = r₂.eraseMetadata)
     (ih : ∀ e₁ e₂, e₁.eraseMetadata = e₂.eraseMetadata →
@@ -1910,11 +1917,74 @@ private theorem evalEq_eraseMetadata_congr
   | some b => simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
   | none => exact eraseMetadata_eq_congr hl' hr'
 
+private theorem go_const {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (c : LConst) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.const m c : LExprM Tbase) d = .const m c := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_op {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (o : Tbase.Identifier) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.op m o ty : LExprM Tbase) d = .op m o ty := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_bvar {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (i d : Nat) :
+    LExpr.substFvarsLifting.go sm (.bvar m i : LExprM Tbase) d = .bvar m i := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_read {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (x : Identifier Tbase.IDMeta) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.read m x ty : LExprM Tbase) d =
+      match sm.find? x with
+      | some to => LExpr.replaceMetadata1 m (LExpr.liftBVars d to)
+      | none => .read m x ty := by
+  rw [LExpr.substFvarsLifting.go]
+  cases h : sm.find? x <;> simp [h]
+
+private theorem go_abs {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (n : String)
+    (ty : Option LMonoTy) (b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.abs m n ty b) d =
+      .abs m n ty (LExpr.substFvarsLifting.go sm b (d + 1)) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_quant {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (k : QuantifierKind)
+    (n : String) (ty : Option LMonoTy) (tr b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.quant m k n ty tr b) d =
+      .quant m k n ty (LExpr.substFvarsLifting.go sm tr (d + 1))
+        (LExpr.substFvarsLifting.go sm b (d + 1)) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_app {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (f a : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.app m f a) d =
+      .app m (LExpr.substFvarsLifting.go sm f d) (LExpr.substFvarsLifting.go sm a d) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_ite {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (c t e : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.ite m c t e) d =
+      .ite m (LExpr.substFvarsLifting.go sm c d) (LExpr.substFvarsLifting.go sm t d)
+        (LExpr.substFvarsLifting.go sm e d) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem go_eq {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (a b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.eq m a b) d =
+      .eq m (LExpr.substFvarsLifting.go sm a d) (LExpr.substFvarsLifting.go sm b d) := by
+  rw [LExpr.substFvarsLifting.go]
+
 omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] [Inhabited Tbase.IDMeta] in
 theorem substFvarsLifting_zip_eraseMetadata_congr
-    (e : LExpr Tbase.mono)
+    (e : LExprM Tbase)
     (keys : List Tbase.Identifier)
-    (vals₁ vals₂ : List (LExpr Tbase.mono))
+    (vals₁ vals₂ : List (LExprM Tbase))
     (h_vals : vals₁.map LExpr.eraseMetadata = vals₂.map LExpr.eraseMetadata) :
     (LExpr.substFvarsLifting e (keys.zip vals₁)).eraseMetadata =
     (LExpr.substFvarsLifting e (keys.zip vals₂)).eraseMetadata := by
@@ -1952,46 +2022,54 @@ theorem substFvarsLifting_zip_eraseMetadata_congr
       | cons v₂ vs₂ =>
       simp only [List.zip_cons_cons, LExpr.substFvarsLifting, Map.isEmpty]
       simp only [List.map_cons, List.cons.injEq] at h_vals
-      -- Both sides use go. Prove go gives same eM by induction on e with generalized depth.
-      suffices hsuff : ∀ (e : LExpr Tbase.mono) (depth : Nat),
-          (LExpr.substFvarsLifting.go ((k, v₁) :: ks.zip vs₁) e depth).eraseMetadata =
-          (LExpr.substFvarsLifting.go ((k, v₂) :: ks.zip vs₂) e depth).eraseMetadata by
-        exact hsuff e 0
-      intro e depth
-      induction e generalizing depth with
-      | const m c => simp [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
-      | op m n t => simp [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
-      | bvar m i => simp [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
-      | fvar m x ty =>
-        simp only [LExpr.substFvarsLifting.go]
+      suffices hsuff : ∀ (sm₁ sm₂ : Map Tbase.Identifier (LExprM Tbase)),
+          (∀ x, (Map.find? sm₁ x).map LExpr.eraseMetadata = (Map.find? sm₂ x).map LExpr.eraseMetadata) →
+          ∀ (e : LExprM Tbase) (depth : Nat),
+          (LExpr.substFvarsLifting.go sm₁ e depth).eraseMetadata =
+          (LExpr.substFvarsLifting.go sm₂ e depth).eraseMetadata by
+        refine hsuff _ _ (fun x => ?_) e 0
         have hfc := find_congr x
         simp only [List.zip_cons_cons] at hfc
-        cases h1 : Map.find? ((k, v₁) :: ks.zip vs₁) x with
+        exact hfc
+      intro sm₁ sm₂ hfc e depth
+      induction e generalizing depth with
+      | const m c => rw [go_const, go_const]
+      | op m n t => rw [go_op, go_op]
+      | bvar m i => rw [go_bvar, go_bvar]
+      | read m x ty =>
+        rw [go_read, go_read]
+        have hfx := hfc x
+        cases h1 : Map.find? sm₁ x with
         | none =>
-          cases h2 : Map.find? ((k, v₂) :: ks.zip vs₂) x with
+          cases h2 : Map.find? sm₂ x with
           | none => simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
-          | some w₂ => simp [h1, h2] at hfc
+          | some w₂ => simp [h1, h2] at hfx
         | some w₁ =>
-          cases h2 : Map.find? ((k, v₂) :: ks.zip vs₂) x with
-          | none => simp [h1, h2] at hfc
+          cases h2 : Map.find? sm₂ x with
+          | none => simp [h1, h2] at hfx
           | some w₂ =>
-            simp only [h1, Option.map_some, h2, Option.some.injEq] at hfc
+            simp only [h1, Option.map_some, h2, Option.some.injEq] at hfx
             simp only [LExpr.eraseMetadata_replaceMetadata1]
-            exact LExpr.liftBVars_eraseMetadata_congr depth w₁ w₂ 0 hfc
+            exact LExpr.liftBVars_eraseMetadata_congr depth w₁ w₂ 0 hfx
       | abs m n t b ih =>
-        simp only [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
+        rw [go_abs, go_abs]
+        simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
         exact congrArg _ (ih (depth + 1))
       | app m f a ihf iha =>
-        simp only [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
+        rw [go_app, go_app]
+        simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
         exact congr (congrArg _ (ihf depth)) (iha depth)
       | eq m l r ihl ihr =>
-        simp only [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
+        rw [go_eq, go_eq]
+        simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
         exact congr (congrArg _ (ihl depth)) (ihr depth)
       | quant m qk n ty tr b iht ihb =>
-        simp only [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
+        rw [go_quant, go_quant]
+        simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
         exact congr (congrArg _ (iht (depth + 1))) (ihb (depth + 1))
       | ite m c t f ihc iht ihf =>
-        simp only [LExpr.substFvarsLifting.go, LExpr.eraseMetadata, LExpr.replaceMetadata]
+        rw [go_ite, go_ite]
+        simp only [LExpr.eraseMetadata, LExpr.replaceMetadata]
         exact congr (congr (congrArg _ (ihc depth)) (iht depth)) (ihf depth)
 
 -- evalApp preserves eraseMetadata given IH for eval
@@ -2000,7 +2078,7 @@ private theorem evalApp_eraseMetadata_congr
     [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
     (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (e₁ e₂ a₁ a₂ b₁ b₂ : LExpr Tbase.mono)
+    (e₁ e₂ a₁ a₂ b₁ b₂ : LExprM Tbase)
     (he : e₁.eraseMetadata = e₂.eraseMetadata)
     (ha : a₁.eraseMetadata = a₂.eraseMetadata)
     (hb : b₁.eraseMetadata = b₂.eraseMetadata)
@@ -2019,13 +2097,13 @@ private theorem evalApp_eraseMetadata_congr
   cases hv with
   | abs hv_body =>
     dsimp only
-    generalize hs₁ : (LExpr.subst _ _) = s₁
-    generalize hs₂ : (LExpr.subst _ _) = s₂
+    generalize hs₁ : (LExpr.subst (T := Tbase.mono) (L := Identifier Tbase.IDMeta) (I := Tbase.IDMeta) _ _) = s₁
+    generalize hs₂ : (LExpr.subst (T := Tbase.mono) (L := Identifier Tbase.IDMeta) (I := Tbase.IDMeta) _ _) = s₂
     have h_subst_eM : s₁.eraseMetadata = s₂.eraseMetadata := by
       subst hs₁; subst hs₂
       apply substK_eraseMetadata_congr₂ _ _ 0 _ _ hv_body.eraseMetadata_eq
       intro m₁ m₂
-      have h_rp1 : ∀ m' (e' : LExpr Tbase.mono),
+      have h_rp1 : ∀ m' (e' : LExprM Tbase),
           (LExpr.replaceMetadata1 m' e').eraseMetadata = e'.eraseMetadata :=
         fun m' e' => by cases e' <;> simp [LExpr.replaceMetadata1, LExpr.eraseMetadata, LExpr.replaceMetadata]
       rw [h_rp1, h_rp1]; exact hb'
@@ -2036,7 +2114,7 @@ private theorem evalApp_eraseMetadata_congr
     split
     · exact he
     · exact ih _ _ h_subst_eM
-  | const | op | bvar | fvar | quant _ _ | app _ _ | ite _ _ _ | eq _ _ =>
+  | const | op | bvar | read | quant _ _ | app _ _ | ite _ _ _ | eq _ _ =>
     dsimp only
     generalize ha₁_app : (LExpr.app _ _ _) = app₁
     generalize ha₂_app : (LExpr.app _ _ _) = app₂
@@ -2056,7 +2134,7 @@ omit [DecidableEq Tbase.Metadata] [DecidableEq Tbase.Identifier] in
 theorem evalCore_eraseMetadata_congr
     [ToFormat Tbase.Metadata] [ToFormat Tbase.IDMeta]
     [Traceable LExpr.EvalProvenance Tbase.Metadata]
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e₁ e₂ : LExpr Tbase.mono)
+    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e₁ e₂ : LExprM Tbase)
     (h_eM : e₁.eraseMetadata = e₂.eraseMetadata)
     (ih : ∀ e₁ e₂, e₁.eraseMetadata = e₂.eraseMetadata →
       (LExpr.eval n' F env e₁).fst.eraseMetadata = (LExpr.eval n' F env e₂).fst.eraseMetadata) :
@@ -2071,8 +2149,8 @@ theorem evalCore_eraseMetadata_congr
   | const => simp [LExpr.evalCore, LExpr.eraseMetadata, LExpr.replaceMetadata]
   | op => simp [LExpr.evalCore, LExpr.eraseMetadata, LExpr.replaceMetadata]
   | bvar => simp [LExpr.evalCore, LExpr.eraseMetadata, LExpr.replaceMetadata]
-  | fvar =>
-    simp only [LExpr.evalCore]
+  | read =>
+    simp only [LExpr.evalCore, LocEnv.read]
     cases env _ with
     | some v => simp only [LExpr.eraseMetadata_replaceMetadata1]
     | none => simp [LExpr.eraseMetadata, LExpr.replaceMetadata]
@@ -2101,20 +2179,20 @@ theorem evalCore_eraseMetadata_congr
 
 /-- Replacing an expression's metadata does not change its type-check result. -/
 private theorem typeCheck_replaceMetadata {T : LExprParams} {NewMetadata : Type}
-    (e : LExpr T.mono) (ctx : List LMonoTy) (f : T.Metadata → NewMetadata) :
-    LExpr.typeCheck ctx e = LExpr.typeCheck ctx (e.replaceMetadata f) := by
+    (e : LExprM T) (ctx : List LMonoTy) (f : T.Metadata → NewMetadata) :
+    LExpr.typeCheck ctx e = LExpr.typeCheck (T := ⟨NewMetadata, T.IDMeta⟩) ctx (e.replaceMetadata f) := by
   induction e generalizing ctx <;>
-    simp [LExpr.replaceMetadata, LExpr.typeCheck] <;> try grind
-  case op m o ty => cases ty <;> simp [LExpr.typeCheck]
-  case fvar m name ty => cases ty <;> simp [LExpr.typeCheck]
+    simp [LExpr.replaceMetadata] <;> try grind
+  case op m o ty => cases ty <;> simp
+  case read m name ty => cases ty <;> simp
   case abs m name ty body ih =>
-    cases ty <;> simp [LExpr.typeCheck, ih]
+    cases ty <;> simp [ih]
   case quant m k name ty tr body ihtr ih =>
-    cases ty <;> simp [LExpr.typeCheck, ih, ihtr]
+    cases ty <;> simp [ih, ihtr]
 
 /-- Erasing all metadata from an expression does not change its type-check result. -/
 private theorem typeCheck_eraseMetadata {T : LExprParams}
-    (e : LExpr T.mono) (ctx : List LMonoTy) :
+    (e : LExprM T) (ctx : List LMonoTy) :
     LExpr.typeCheck ctx e.eraseMetadata = LExpr.typeCheck ctx e := by
   simpa [LExpr.eraseMetadata] using
     (typeCheck_replaceMetadata e ctx (fun _ => ())).symm
@@ -2124,18 +2202,18 @@ private theorem typeCheck_eraseMetadata {T : LExprParams}
 -- computeTypeSubst depends on callee only through its .op type annotation
 -- (preserved by eraseMetadata) and on args only through typeCheck (also preserved).
 theorem computeTypeSubst_eraseMetadata_congr {T : LExprParams}
-    (fn : LFunc T) (op₁ op₂ : LExpr T.mono)
-    (args₁ args₂ : List (LExpr T.mono))
+    (fn : LFunc T) (op₁ op₂ : LExprM T)
+    (args₁ args₂ : List (LExprM T))
     (h_op : op₁.eraseMetadata = op₂.eraseMetadata)
     (h_args : args₁.map LExpr.eraseMetadata = args₂.map LExpr.eraseMetadata) :
-    LFunc.computeTypeSubst fn op₁ args₁ = LFunc.computeTypeSubst fn op₂ args₂ := by
+    LFuncG.computeTypeSubst fn op₁ args₁ = LFuncG.computeTypeSubst fn op₂ args₂ := by
   have h_tys : args₁.map (LExpr.typeCheck []) = args₂.map (LExpr.typeCheck []) := by
     have h_erased := congrArg (List.map (LExpr.typeCheck [])) h_args
-    have h_comp : (LExpr.typeCheck [] ∘ LExpr.eraseMetadata : LExpr T.mono → _) =
+    have h_comp : (LExpr.typeCheck [] ∘ LExpr.eraseMetadata : LExprM T → _) =
         LExpr.typeCheck [] := funext fun e => typeCheck_eraseMetadata e []
     simp only [List.map_map, h_comp] at h_erased
     exact h_erased
-  simp only [LFunc.computeTypeSubst, LFuncDefined.callInstance?_congr fn.toFunc h_op h_tys]
+  simp only [LFuncG.computeTypeSubst, LFuncDefined.callInstance?_congr fn.toFunc h_op h_tys]
 
 /-! ## Reduction introduces no free variable
 
@@ -2154,57 +2232,57 @@ namespace LExpr.NamesIn
 variable {S : T.Identifier → Prop}
 
 /-- An expression with no free variable satisfies every predicate on its names. -/
-private theorem of_freeVars_nil {e : LExpr T.mono} (h : LExpr.freeVars e = []) : e.NamesIn S := by
+private theorem of_freeVars_nil {e : LExprM T} (h : LExpr.freeVars e = []) : e.NamesIn S := by
   intro x ty hx; rw [h] at hx; cases hx
 
 /-- A constant has no free variable. -/
-@[simp] theorem const {m c} : (LExpr.const m c : LExpr T.mono).NamesIn S := by
-  intro x ty hx; simp [LExpr.freeVars] at hx
+@[simp] theorem const {m c} : (LExpr.const m c : LExprM T).NamesIn S := by
+  intro x ty hx; simp at hx
 
 /-- An operator has no free variable. -/
-@[simp] theorem op {m o ty} : (LExpr.op m o ty : LExpr T.mono).NamesIn S := by
-  intro x ty hx; simp [LExpr.freeVars] at hx
+@[simp] theorem op {m o ty} : (LExpr.op m o ty : LExprM T).NamesIn S := by
+  intro x ty hx; simp at hx
 
 /-- A bound variable has no free variable. -/
-@[simp] theorem bvar {m i} : (LExpr.bvar m i : LExpr T.mono).NamesIn S := by
-  intro x ty hx; simp [LExpr.freeVars] at hx
+@[simp] theorem bvar {m i} : (LExpr.bvar m i : LExprM T).NamesIn S := by
+  intro x ty hx; simp at hx
 
 /-- A free variable satisfies `S` exactly when its name does. -/
-@[simp] theorem fvar {m x ty} : (LExpr.fvar m x ty : LExpr T.mono).NamesIn S ↔ S x := by
-  simp [LExpr.NamesIn, LExpr.freeVars]
+@[simp] theorem fvar {m x ty} : (LExpr.read m x ty : LExprM T).NamesIn S ↔ S x := by
+  simp [LExpr.NamesIn]
 
 /-- Replacing the root metadata keeps the free variables. -/
-@[simp] theorem replaceMetadata1 {m} {e : LExpr T.mono} :
+@[simp] theorem replaceMetadata1 {m} {e : LExprM T} :
     (LExpr.replaceMetadata1 m e).NamesIn S ↔ e.NamesIn S := by
   simp only [LExpr.NamesIn, LExpr.freeVars_replaceMetadata1]
 
 /-- An abstraction has the free variables of its body. -/
-@[simp] theorem abs {m n ty} {b : LExpr T.mono} : (LExpr.abs m n ty b).NamesIn S ↔ b.NamesIn S := by
-  simp [LExpr.NamesIn, LExpr.freeVars]
+@[simp] theorem abs {m n ty} {b : LExprM T} : (LExpr.abs m n ty b).NamesIn S ↔ b.NamesIn S := by
+  simp [LExpr.NamesIn]
 
 /-- A quantifier has the free variables of its trigger and its body. -/
-@[simp] theorem quant {m qk n ty} {tr b : LExpr T.mono} :
+@[simp] theorem quant {m qk n ty} {tr b : LExprM T} :
     (LExpr.quant m qk n ty tr b).NamesIn S ↔ tr.NamesIn S ∧ b.NamesIn S := by
   simp only [LExpr.NamesIn, LExpr.freeVars, List.mem_append]
   exact ⟨fun h => ⟨fun x ty hx => h x ty (.inl hx), fun x ty hx => h x ty (.inr hx)⟩,
     fun ⟨h₁, h₂⟩ x ty hx => hx.elim (h₁ x ty) (h₂ x ty)⟩
 
 /-- An application has the free variables of its function and its argument. -/
-@[simp] theorem app {m} {f a : LExpr T.mono} :
+@[simp] theorem app {m} {f a : LExprM T} :
     (LExpr.app m f a).NamesIn S ↔ f.NamesIn S ∧ a.NamesIn S := by
   simp only [LExpr.NamesIn, LExpr.freeVars, List.mem_append]
   exact ⟨fun h => ⟨fun x ty hx => h x ty (.inl hx), fun x ty hx => h x ty (.inr hx)⟩,
     fun ⟨h₁, h₂⟩ x ty hx => hx.elim (h₁ x ty) (h₂ x ty)⟩
 
 /-- An equality has the free variables of its two sides. -/
-@[simp] theorem eq {m} {a b : LExpr T.mono} :
+@[simp] theorem eq {m} {a b : LExprM T} :
     (LExpr.eq m a b).NamesIn S ↔ a.NamesIn S ∧ b.NamesIn S := by
   simp only [LExpr.NamesIn, LExpr.freeVars, List.mem_append]
   exact ⟨fun h => ⟨fun x ty hx => h x ty (.inl hx), fun x ty hx => h x ty (.inr hx)⟩,
     fun ⟨h₁, h₂⟩ x ty hx => hx.elim (h₁ x ty) (h₂ x ty)⟩
 
 /-- A conditional has the free variables of its condition and its two branches. -/
-@[simp] theorem ite {m} {c t f : LExpr T.mono} :
+@[simp] theorem ite {m} {c t f : LExprM T} :
     (LExpr.ite m c t f).NamesIn S ↔ c.NamesIn S ∧ t.NamesIn S ∧ f.NamesIn S := by
   simp only [LExpr.NamesIn, LExpr.freeVars, List.mem_append]
   exact ⟨fun h => ⟨fun x ty hx => h x ty (.inl (.inl hx)), fun x ty hx => h x ty (.inl (.inr hx)),
@@ -2213,8 +2291,8 @@ private theorem of_freeVars_nil {e : LExpr T.mono} (h : LExpr.freeVars e = []) :
 
 /-- Substituting for a bound variable an expression whose free variables satisfy `S` keeps them in
     `S`. -/
-theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).NamesIn S) :
-    ∀ {k : Nat} {e : LExpr T.mono}, e.NamesIn S → (LExpr.substK k s e).NamesIn S := by
+theorem substK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).NamesIn S) :
+    ∀ {k : Nat} {e : LExprM T}, e.NamesIn S → (LExpr.substK k s e).NamesIn S := by
   intro k e
   induction e generalizing k with
   | bvar m i =>
@@ -2223,7 +2301,8 @@ theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).NamesIn S) :
     split
     · exact hs m
     · exact bvar
-  | const | op | fvar => intro he; simpa only [LExpr.substK] using he
+  | const | op => intro he; simpa only [LExpr.substK] using he
+  | read => intro he; simpa only [LExpr.substK, LocShape.mapChildren_identifier] using he
   | abs _ _ _ _ ih => simp only [LExpr.substK, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     simp only [LExpr.substK, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
@@ -2235,16 +2314,17 @@ theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).NamesIn S) :
     simp only [LExpr.substK, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 /-- A predicate that the free variables satisfy can be weakened. -/
-theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExpr T.mono}
+theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExprM T}
     (he : e.NamesIn S) : e.NamesIn S' := fun x ty hx => h x (he x ty hx)
 
 /-- Shifting bound variables keeps the free variables. -/
-theorem liftBVars {n : Nat} : ∀ {e : LExpr T.mono} {c : Nat},
+theorem liftBVars {n : Nat} : ∀ {e : LExprM T} {c : Nat},
     e.NamesIn S → (LExpr.liftBVars n e c).NamesIn S := by
   intro e
   induction e with
   | bvar m i => intro c _; simp only [LExpr.liftBVars]; split <;> exact bvar
-  | const | op | fvar => intro c he; simpa only [LExpr.liftBVars] using he
+  | const | op => intro c he; simpa only [LExpr.liftBVars] using he
+  | read => intro c he; simpa only [LExpr.liftBVars, LocShape.mapChildren_identifier] using he
   | abs _ _ _ _ ih => intro c; simp only [LExpr.liftBVars, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     intro c; simp only [LExpr.liftBVars, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
@@ -2257,12 +2337,12 @@ theorem liftBVars {n : Nat} : ∀ {e : LExpr T.mono} {c : Nat},
     intro c; simp only [LExpr.liftBVars, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 /-- Rewriting type annotations keeps the free variables. -/
-theorem replaceUserProvidedType {f : LMonoTy → LMonoTy} : ∀ {e : LExpr T.mono},
+theorem replaceUserProvidedType {f : LMonoTy → LMonoTy} : ∀ {e : LExprM T},
     e.NamesIn S → (LExpr.replaceUserProvidedType e f).NamesIn S := by
   intro e
   induction e with
-  | const | op | bvar => intro _; simp [LExpr.replaceUserProvidedType]
-  | fvar => intro he; simpa only [LExpr.replaceUserProvidedType, fvar] using he
+  | const | op | bvar => intro _; simp
+  | read => intro he; simpa only [LExpr.replaceUserProvidedType, fvar, LocShape.mapChildren_identifier] using he
   | abs _ _ _ _ ih => simp only [LExpr.replaceUserProvidedType, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     simp only [LExpr.replaceUserProvidedType, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
@@ -2275,7 +2355,7 @@ theorem replaceUserProvidedType {f : LMonoTy → LMonoTy} : ∀ {e : LExpr T.mon
     simp only [LExpr.replaceUserProvidedType, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 /-- Instantiating type variables keeps the free variables. -/
-theorem applyTypeSubst {S' : Subst} {e : LExpr T.mono} (he : e.NamesIn S) :
+theorem applyTypeSubst {S' : Subst} {e : LExprM T} (he : e.NamesIn S) :
     (e.applyTypeSubst S').NamesIn S := by
   unfold LExpr.applyTypeSubst; split
   · exact he
@@ -2283,21 +2363,30 @@ theorem applyTypeSubst {S' : Subst} {e : LExpr T.mono} (he : e.NamesIn S) :
 
 /-- Substituting for free variables: a variable that is substituted for leaves only the
 free variables of what replaces it. -/
-private theorem substFvarsLifting_go [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExpr T.mono)}
+private theorem substFvarsLifting_go [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExprM T)}
     (hsm : ∀ x r, sm.find? x = some r → r.NamesIn S) :
-    ∀ {e : LExpr T.mono} {d : Nat}, e.NamesIn (fun x => S x ∨ (sm.find? x).isSome) →
+    ∀ {e : LExprM T} {d : Nat}, e.NamesIn (fun x => S x ∨ (sm.find? x).isSome) →
       (LExpr.substFvarsLifting.go sm e d).NamesIn S := by
   intro e
   induction e with
-  | const | op | bvar => intro d _; simp [LExpr.substFvarsLifting.go]
-  | fvar m x ty =>
+  | const | op | bvar => intro d _; simp
+  | read m x ty =>
     intro d hx
-    simp only [LExpr.substFvarsLifting.go]
+    simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
     split
     · rename_i r hr; exact replaceMetadata1.mpr (liftBVars (hsm x r hr))
     · rename_i hr
-      simp only [fvar, hr, Option.isSome_none, Bool.false_eq_true, or_false] at hx ⊢
-      exact hx
+      unfold LExpr.NamesIn at hx ⊢
+      intro y t hy
+      have hy' := hx y t hy
+      have hxy : y = x := by
+        simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+          List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+          List.append_nil, List.mem_singleton, Prod.mk.injEq] at hy
+        exact hy.1
+      subst hxy
+      simp only [hr, Option.isSome_none, Bool.false_eq_true, or_false] at hy'
+      exact hy'
   | abs _ _ _ _ ih => intro d; simp only [LExpr.substFvarsLifting.go, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     intro d; simp only [LExpr.substFvarsLifting.go, quant]
@@ -2312,8 +2401,8 @@ private theorem substFvarsLifting_go [DecidableEq T.IDMeta] {sm : Map T.Identifi
 
 /-- Substituting for free variables leaves only the free variables of the expression not substituted
     for and of what replaces them. -/
-theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExpr T.mono)}
-    (hsm : ∀ x r, sm.find? x = some r → r.NamesIn S) {e : LExpr T.mono}
+theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExprM T)}
+    (hsm : ∀ x r, sm.find? x = some r → r.NamesIn S) {e : LExprM T}
     (he : e.NamesIn (fun x => S x ∨ (sm.find? x).isSome)) :
     (LExpr.substFvarsLifting e sm).NamesIn S := by
   unfold LExpr.substFvarsLifting
@@ -2330,37 +2419,46 @@ theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExpr T
 /-- Substituting the environment's values for free variables leaves only those of the expression not
     bound in the environment and of the values. -/
 theorem substFvarsFromEnv {env : Env T} (henv : ∀ x r, env x = some r → r.NamesIn S) :
-    ∀ {e : LExpr T.mono}, e.NamesIn (fun x => S x ∨ (env x).isSome) →
+    ∀ {e : LExprM T}, e.NamesIn (fun x => S x ∨ (env x).isSome) →
       (LExpr.substFvarsFromEnv env e).NamesIn S := by
   intro e
   induction e with
-  | const | op | bvar => intro _; simp [LExpr.substFvarsFromEnv]
-  | fvar m x ty =>
+  | const | op | bvar => intro _; simp
+  | read m x ty =>
     intro hx
-    simp only [LExpr.substFvarsFromEnv]
+    rw [LExpr.substFvarsFromEnv_read_identifier]
     split
     · rename_i r hr; exact replaceMetadata1.mpr (henv x r hr)
     · rename_i hr
-      simp only [fvar, hr, Option.isSome_none, Bool.false_eq_true, or_false] at hx ⊢
-      exact hx
-  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv, abs]; exact ih
+      unfold LExpr.NamesIn at hx ⊢
+      intro y t hy
+      have hy' := hx y t hy
+      have hxy : y = x := by
+        simp only [LExpr.freeVars, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+          List.map_nil, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+          List.append_nil, List.mem_singleton, Prod.mk.injEq] at hy
+        exact hy.1
+      subst hxy
+      simp only [hr, Option.isSome_none, Bool.false_eq_true, or_false] at hy'
+      exact hy'
+  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv_abs, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
-    simp only [LExpr.substFvarsFromEnv, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
+    simp only [LExpr.substFvarsFromEnv_quant, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
   | app _ _ _ ihf iha =>
-    simp only [LExpr.substFvarsFromEnv, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
+    simp only [LExpr.substFvarsFromEnv_app, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
   | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv, ite]
+    simp only [LExpr.substFvarsFromEnv_ite, ite]
     exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
   | eq _ _ _ iha ihb =>
-    simp only [LExpr.substFvarsFromEnv, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
+    simp only [LExpr.substFvarsFromEnv_eq, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 end LExpr.NamesIn
 
 /-- The arguments `getLFuncCall` collects satisfy every property of expressions that passes
     from an application to its function and its argument. -/
-private theorem getLFuncCall_go_sat {P : LExpr T.mono → Prop}
+private theorem getLFuncCall_go_sat {P : LExprM T → Prop}
     (happ : ∀ {m f a}, P (.app m f a) → P f ∧ P a) :
-    ∀ (e : LExpr T.mono) (acc : List (LExpr T.mono)), P e → (∀ a ∈ acc, P a) →
+    ∀ (e : LExprM T) (acc : List (LExprM T)), P e → (∀ a ∈ acc, P a) →
       ∀ a ∈ (getLFuncCall.go e acc).2, P a := by
   intro e acc
   fun_induction getLFuncCall.go e acc with
@@ -2384,9 +2482,9 @@ private theorem getLFuncCall_go_sat {P : LExpr T.mono → Prop}
 
 /-- The arguments of a call satisfy every property of expressions that holds of the call and
     passes from an application to its function and its argument. -/
-private theorem callOfLFunc_args_sat {P : LExpr T.mono → Prop}
+private theorem callOfLFunc_args_sat {P : LExprM T → Prop}
     (happ : ∀ {m f a}, P (.app m f a) → P f ∧ P a) {F : @Factory T}
-    {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    {e callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     (hc : F.callOfLFunc e = some (callee, args, fn)) (he : P e) : ∀ a ∈ args, P a := by
   have hg := callOfLFunc_getLFuncCall hc
   have hargs := getLFuncCall_go_sat happ e [] he (by simp)
@@ -2397,14 +2495,14 @@ private theorem callOfLFunc_args_sat {P : LExpr T.mono → Prop}
 /-- The arguments of a call `ctorsIn` in `G` (`LExpr.CtorsIn`) are `ctorsIn` in `G`: they are
     subterms of it. -/
 theorem LExpr.CtorsIn.callOfLFunc_args {G : @Factory T} {F : @Factory T}
-    {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    {e callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     (hc : F.callOfLFunc e = some (callee, args, fn)) (he : e.CtorsIn G) :
     ∀ a ∈ args, a.CtorsIn G :=
   callOfLFunc_args_sat (fun h => LExpr.ctorsIn_app.1 h) hc he
 
 /-- The arguments of a call are subterms of it, so they have no free variable it has not. -/
 private theorem callOfLFunc_args_namesIn {S : T.Identifier → Prop} {F : @Factory T}
-    {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    {e callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     (hc : F.callOfLFunc e = some (callee, args, fn)) (he : e.NamesIn S) :
     ∀ a ∈ args, a.NamesIn S :=
   callOfLFunc_args_sat (fun h => LExpr.NamesIn.app.mp h) hc he
@@ -2413,8 +2511,8 @@ private theorem callOfLFunc_args_namesIn {S : T.Identifier → Prop} {F : @Facto
 function mentions only its parameters, and expansion replaces each by its argument. -/
 private theorem expand_namesIn [DecidableEq T.IDMeta] [Subsingleton T.IDMeta]
     {S : T.Identifier → Prop}
-    {fn : LFunc T} (hwf : LFuncWF fn) {body : LExpr T.mono} (hb : fn.body = some body)
-    (ts : Subst) {args : List (LExpr T.mono)} (hlen : args.length = fn.inputs.length)
+    {fn : LFunc T} (hwf : LFuncWF fn) {body : LExprM T} (hb : fn.body = some body)
+    (ts : Subst) {args : List (LExprM T)} (hlen : args.length = fn.inputs.length)
     (hargs : ∀ a ∈ args, a.NamesIn S) :
     (LExpr.substFvarsLifting (body.applyTypeSubst ts) (fn.inputs.keys.zip args)).NamesIn S := by
   refine LExpr.NamesIn.substFvarsLifting
@@ -2442,7 +2540,7 @@ environment's values satisfy. -/
 theorem Step.namesIn [DecidableEq T.Metadata] [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     [Subsingleton T.IDMeta] {F : @Factory T}
     (hF : FactoryWF F) {env : Env T} {S : T.Identifier → Prop}
-    (henv : ∀ x r, env x = some r → r.NamesIn S) {e e' : LExpr T.mono}
+    (henv : ∀ x r, env x = some r → r.NamesIn S) {e e' : LExprM T}
     (hs : Step F env e e') (he : e.NamesIn S) : e'.NamesIn S := by
   induction hs with
   | expand_fvar x r hx => exact LExpr.NamesIn.replaceMetadata1.mpr (henv x r hx)
@@ -2470,7 +2568,7 @@ theorem Step.namesIn [DecidableEq T.Metadata] [DecidableEq T.IDMeta] [Inhabited 
   | expand_fn e callee body nb args fn ts hc hb _ hnb =>
     subst hnb
     exact expand_namesIn (hF.lfuncs_wf fn (callOfLFunc_func_mem F e callee args fn false hc))
-      hb ts (Factory.callOfLFunc_arity hc) (callOfLFunc_args_namesIn hc he)
+      hb ts (FactoryG.callOfLFunc_arity hc) (callOfLFunc_args_namesIn hc he)
   | eval_fn e callee e' args fn ceval hc hce hres =>
     intro z ty hz
     have hwf := hF.lfuncs_wf fn (callOfLFunc_func_mem F e callee args fn false hc)
@@ -2496,7 +2594,7 @@ theorem Step.namesIn [DecidableEq T.Metadata] [DecidableEq T.IDMeta] [Inhabited 
 theorem StepStar.namesIn [DecidableEq T.Metadata] [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     [Subsingleton T.IDMeta] {F : @Factory T}
     (hF : FactoryWF F) {env : Env T} {S : T.Identifier → Prop}
-    (henv : ∀ x r, env x = some r → r.NamesIn S) {e e' : LExpr T.mono}
+    (henv : ∀ x r, env x = some r → r.NamesIn S) {e e' : LExprM T}
     (hs : StepStar F env e e') (he : e.NamesIn S) : e'.NamesIn S := by
   induction hs with
   | refl => exact he
@@ -2508,7 +2606,7 @@ end NamesIn
 
 A reduction step under a factory whose function bodies mention only its own functions, and
 whose concrete evaluators return only operators of the factory or of their arguments
-(`Factory.OpsClosed`), keeps the operators of an expression within any set of names that
+(`FactoryG.OpsClosed`), keeps the operators of an expression within any set of names that
 contains them, the operators of the environment's values and the factory's functions
 (`Step.opsIn`, `StepStar.opsIn`). -/
 
@@ -2519,7 +2617,7 @@ variable {T : LExprParams}
 /-- **The factory brings in only its own operators.** Every function body mentions only
     functions of `F`, and every concrete evaluator returns an expression whose operators are
     functions of `F` or operators of its arguments. -/
-@[expose] def Factory.OpsClosed (F : @Factory T) : Prop :=
+@[expose] def FactoryG.OpsClosed (F : @Factory T) : Prop :=
   (∀ fn ∈ F.toArray, ∀ body, fn.body = some body → body.OpsIn (fun o => o.name ∈ F)) ∧
   (∀ fn ∈ F.toArray, ∀ ceval, fn.concreteEval = some ceval → ∀ md opTy args r,
     ceval md opTy args = some r →
@@ -2530,58 +2628,58 @@ namespace LExpr.OpsIn
 variable {S : T.Identifier → Prop}
 
 /-- A constant has no operator. -/
-@[simp] theorem const {m c} : (LExpr.const m c : LExpr T.mono).OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps]
+@[simp] theorem const {m c} : (LExpr.const m c : LExprM T).OpsIn S := by
+  simp [LExpr.OpsIn]
 
 /-- A bound variable has no operator. -/
-@[simp] theorem bvar {m i} : (LExpr.bvar m i : LExpr T.mono).OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps]
+@[simp] theorem bvar {m i} : (LExpr.bvar m i : LExprM T).OpsIn S := by
+  simp [LExpr.OpsIn]
 
 /-- A free variable has no operator. -/
-@[simp] theorem fvar {m x ty} : (LExpr.fvar m x ty : LExpr T.mono).OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps]
+@[simp] theorem fvar {m x ty} : (LExpr.read m x ty : LExprM T).OpsIn S := by
+  simp [LExpr.OpsIn]
 
 /-- An operator satisfies `S` exactly when its name does. -/
-@[simp] theorem op {m o ty} : (LExpr.op m o ty : LExpr T.mono).OpsIn S ↔ S o := by
-  simp [LExpr.OpsIn, LExpr.getOps]
+@[simp] theorem op {m o ty} : (LExpr.op m o ty : LExprM T).OpsIn S ↔ S o := by
+  simp [LExpr.OpsIn]
 
 /-- Replacing the root metadata keeps the operators. -/
-@[simp] theorem replaceMetadata1 {m} {e : LExpr T.mono} :
+@[simp] theorem replaceMetadata1 {m} {e : LExprM T} :
     (LExpr.replaceMetadata1 m e).OpsIn S ↔ e.OpsIn S := by
-  cases e <;> simp [LExpr.replaceMetadata1, LExpr.OpsIn, LExpr.getOps]
+  cases e <;> simp [LExpr.replaceMetadata1, LExpr.OpsIn]
 
 /-- An abstraction has the operators of its body. -/
-@[simp] theorem abs {m n ty} {b : LExpr T.mono} : (LExpr.abs m n ty b).OpsIn S ↔ b.OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps]
+@[simp] theorem abs {m n ty} {b : LExprM T} : (LExpr.abs m n ty b).OpsIn S ↔ b.OpsIn S := by
+  simp [LExpr.OpsIn]
 
 /-- A quantifier has the operators of its trigger and its body. -/
-@[simp] theorem quant {m qk n ty} {tr b : LExpr T.mono} :
+@[simp] theorem quant {m qk n ty} {tr b : LExprM T} :
     (LExpr.quant m qk n ty tr b).OpsIn S ↔ tr.OpsIn S ∧ b.OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps, or_imp, forall_and]
+  simp [LExpr.OpsIn, or_imp, forall_and]
 
 /-- An application has the operators of its function and its argument. -/
-@[simp] theorem app {m} {f a : LExpr T.mono} :
+@[simp] theorem app {m} {f a : LExprM T} :
     (LExpr.app m f a).OpsIn S ↔ f.OpsIn S ∧ a.OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps, or_imp, forall_and]
+  simp [LExpr.OpsIn, or_imp, forall_and]
 
 /-- An equality has the operators of its two sides. -/
-@[simp] theorem eq {m} {a b : LExpr T.mono} :
+@[simp] theorem eq {m} {a b : LExprM T} :
     (LExpr.eq m a b).OpsIn S ↔ a.OpsIn S ∧ b.OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps, or_imp, forall_and]
+  simp [LExpr.OpsIn, or_imp, forall_and]
 
 /-- A conditional has the operators of its condition and its two branches. -/
-@[simp] theorem ite {m} {c t f : LExpr T.mono} :
+@[simp] theorem ite {m} {c t f : LExprM T} :
     (LExpr.ite m c t f).OpsIn S ↔ c.OpsIn S ∧ t.OpsIn S ∧ f.OpsIn S := by
-  simp [LExpr.OpsIn, LExpr.getOps, or_imp, forall_and]
+  simp [LExpr.OpsIn, or_imp, forall_and]
 
 /-- A predicate that the operators satisfy can be weakened. -/
-theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExpr T.mono}
+theorem mono {S' : T.Identifier → Prop} (h : ∀ x, S x → S' x) {e : LExprM T}
     (he : e.OpsIn S) : e.OpsIn S' := fun o ho => h o (he o ho)
 
 /-- Substituting for a bound variable an expression whose operators satisfy `S` keeps them in
     `S`. -/
-theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).OpsIn S) :
-    ∀ {k : Nat} {e : LExpr T.mono}, e.OpsIn S → (LExpr.substK k s e).OpsIn S := by
+theorem substK {s : T.Metadata → LExprM T} (hs : ∀ m, (s m).OpsIn S) :
+    ∀ {k : Nat} {e : LExprM T}, e.OpsIn S → (LExpr.substK k s e).OpsIn S := by
   intro k e
   induction e generalizing k with
   | bvar m i =>
@@ -2590,7 +2688,8 @@ theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).OpsIn S) :
     split
     · exact hs m
     · exact bvar
-  | const | op | fvar => intro he; simpa only [LExpr.substK] using he
+  | const | op => intro he; simpa only [LExpr.substK] using he
+  | read => intro he; simpa only [LExpr.substK, LocShape.mapChildren_identifier] using he
   | abs _ _ _ _ ih => simp only [LExpr.substK, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     simp only [LExpr.substK, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
@@ -2602,12 +2701,13 @@ theorem substK {s : T.Metadata → LExpr T.mono} (hs : ∀ m, (s m).OpsIn S) :
     simp only [LExpr.substK, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 /-- Shifting bound variables keeps the operators. -/
-theorem liftBVars {n : Nat} : ∀ {e : LExpr T.mono} {c : Nat},
+theorem liftBVars {n : Nat} : ∀ {e : LExprM T} {c : Nat},
     e.OpsIn S → (LExpr.liftBVars n e c).OpsIn S := by
   intro e
   induction e with
   | bvar m i => intro c _; simp only [LExpr.liftBVars]; split <;> exact bvar
-  | const | op | fvar => intro c he; simpa only [LExpr.liftBVars] using he
+  | const | op => intro c he; simpa only [LExpr.liftBVars] using he
+  | read => intro c he; simpa only [LExpr.liftBVars, LocShape.mapChildren_identifier] using he
   | abs _ _ _ _ ih => intro c; simp only [LExpr.liftBVars, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
     intro c; simp only [LExpr.liftBVars, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
@@ -2620,26 +2720,26 @@ theorem liftBVars {n : Nat} : ∀ {e : LExpr T.mono} {c : Nat},
     intro c; simp only [LExpr.liftBVars, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 /-- Instantiating type variables keeps the operators. -/
-theorem applyTypeSubst {S' : Subst} {e : LExpr T.mono} (he : e.OpsIn S) :
+theorem applyTypeSubst {S' : Subst} {e : LExprM T} (he : e.OpsIn S) :
     (e.applyTypeSubst S').OpsIn S := by
   intro o ho; rw [LExpr.getOps_applyTypeSubst] at ho; exact he o ho
 
 /-- Substituting for free variables expressions whose operators satisfy `S` keeps them in
     `S`. -/
-theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExpr T.mono)}
-    (hsm : ∀ x r, sm.find? x = some r → r.OpsIn S) {e : LExpr T.mono} (he : e.OpsIn S) :
+theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExprM T)}
+    (hsm : ∀ x r, sm.find? x = some r → r.OpsIn S) {e : LExprM T} (he : e.OpsIn S) :
     (LExpr.substFvarsLifting e sm).OpsIn S := by
   unfold LExpr.substFvarsLifting
   split
   · exact he
-  · suffices ∀ (e : LExpr T.mono) d, e.OpsIn S → (LExpr.substFvarsLifting.go sm e d).OpsIn S
+  · suffices ∀ (e : LExprM T) d, e.OpsIn S → (LExpr.substFvarsLifting.go sm e d).OpsIn S
       from this e 0 he
     intro e
     induction e with
     | const | op | bvar => intro d h; simpa only [LExpr.substFvarsLifting.go] using h
-    | fvar m x ty =>
+    | read m x ty =>
       intro d h
-      simp only [LExpr.substFvarsLifting.go]
+      simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
       split
       · rename_i r hr; exact replaceMetadata1.mpr (liftBVars (hsm x r hr))
       · exact h
@@ -2660,32 +2760,32 @@ theorem substFvarsLifting [DecidableEq T.IDMeta] {sm : Map T.Identifier (LExpr T
 /-- Substituting the environment's values for free variables keeps the operators in `S` when
     the values' operators are. -/
 theorem substFvarsFromEnv {env : Env T} (henv : ∀ x r, env x = some r → r.OpsIn S) :
-    ∀ {e : LExpr T.mono}, e.OpsIn S → (LExpr.substFvarsFromEnv env e).OpsIn S := by
+    ∀ {e : LExprM T}, e.OpsIn S → (LExpr.substFvarsFromEnv env e).OpsIn S := by
   intro e
   induction e with
-  | const | op | bvar => intro h; simpa only [LExpr.substFvarsFromEnv] using h
-  | fvar m x ty =>
+  | const | op | bvar => intro h; simpa only [LExpr.substFvarsFromEnv_const, LExpr.substFvarsFromEnv_op, LExpr.substFvarsFromEnv_bvar, LExpr.substFvarsFromEnv_read_identifier, LExpr.substFvarsFromEnv_abs, LExpr.substFvarsFromEnv_quant, LExpr.substFvarsFromEnv_app, LExpr.substFvarsFromEnv_ite, LExpr.substFvarsFromEnv_eq] using h
+  | read m x ty =>
     intro h
-    simp only [LExpr.substFvarsFromEnv]
+    simp only [LExpr.substFvarsFromEnv_read_identifier]
     split
     · rename_i r hr; exact replaceMetadata1.mpr (henv x r hr)
     · exact h
-  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv, abs]; exact ih
+  | abs _ _ _ _ ih => simp only [LExpr.substFvarsFromEnv_abs, abs]; exact ih
   | quant _ _ _ _ _ _ ihtr ihb =>
-    simp only [LExpr.substFvarsFromEnv, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
+    simp only [LExpr.substFvarsFromEnv_quant, quant]; exact fun ⟨h₁, h₂⟩ => ⟨ihtr h₁, ihb h₂⟩
   | app _ _ _ ihf iha =>
-    simp only [LExpr.substFvarsFromEnv, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
+    simp only [LExpr.substFvarsFromEnv_app, app]; exact fun ⟨h₁, h₂⟩ => ⟨ihf h₁, iha h₂⟩
   | ite _ _ _ _ ihc iht ihf =>
-    simp only [LExpr.substFvarsFromEnv, ite]
+    simp only [LExpr.substFvarsFromEnv_ite, ite]
     exact fun ⟨h₁, h₂, h₃⟩ => ⟨ihc h₁, iht h₂, ihf h₃⟩
   | eq _ _ _ iha ihb =>
-    simp only [LExpr.substFvarsFromEnv, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
+    simp only [LExpr.substFvarsFromEnv_eq, eq]; exact fun ⟨h₁, h₂⟩ => ⟨iha h₁, ihb h₂⟩
 
 end LExpr.OpsIn
 
 /-- The arguments of a call are subterms of it, so they have no operator it has not. -/
 private theorem callOfLFunc_args_opsIn {S : T.Identifier → Prop} {F : @Factory T}
-    {e callee : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+    {e callee : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     (hc : F.callOfLFunc e = some (callee, args, fn)) (he : e.OpsIn S) :
     ∀ a ∈ args, a.OpsIn S :=
   callOfLFunc_args_sat (fun h => LExpr.OpsIn.app.mp h) hc he
@@ -2696,7 +2796,7 @@ source, of the environment's values and the factory's functions satisfy. -/
 theorem Step.opsIn [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {F : @Factory T}
     (hF : F.OpsClosed) {env : Env T}
     {S : T.Identifier → Prop} (hFS : ∀ o : T.Identifier, o.name ∈ F → S o)
-    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExpr T.mono}
+    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExprM T}
     (hs : Step F env e e') (he : e.OpsIn S) : e'.OpsIn S := by
   induction hs with
   | expand_fvar x r hx => exact LExpr.OpsIn.replaceMetadata1.mpr (henv x r hx)
@@ -2748,7 +2848,7 @@ theorem Step.opsIn [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {F : @Factory T}
 theorem StepStar.opsIn [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {F : @Factory T}
     (hF : F.OpsClosed)
     {env : Env T} {S : T.Identifier → Prop} (hFS : ∀ o : T.Identifier, o.name ∈ F → S o)
-    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExpr T.mono}
+    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExprM T}
     (hs : StepStar F env e e') (he : e.OpsIn S) : e'.OpsIn S := by
   induction hs with
   | refl => exact he

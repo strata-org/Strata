@@ -105,7 +105,7 @@ public section
     phase introduces avoid the names of the factory's functions and those the program
     declares. -/
 def ssaProgramOf (program : Program)
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Except Message Program := do
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Except Message Program := do
   let factory ← wpFactory moreFns program
   let reserved := factory.toArray.toList.map (·.name)
   match WP.ssaProgram factory reserved program with
@@ -142,7 +142,7 @@ private theorem ssaProgramOf_funcs {program p' : Program} {moreFns : Lambda.Fact
     would be replayed by running the other arm's definitions. It keeps every obligation and
     emits an `ite *` only when both arms are nonempty, so its output keeps that fact. -/
 def ssaPipelinePhase
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   { modelPreservingPipelinePhase "ssa" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCFGBodies, .noProcedureContracts, .typeAnnotated, .treeForm,
       .armsHaveObligations])

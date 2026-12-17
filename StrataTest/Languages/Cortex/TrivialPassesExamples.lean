@@ -95,7 +95,7 @@ theorem internalNamesPass_premises (params : Core.Logic.InitEnvWFParams) :
     exact ⟨.nil, .nil, rfl⟩
 
 /-- The metadata that marks an entry procedure. -/
-private def entryMd : MetaData Core.Expression :=
+private def entryMd : MD :=
   MetaData.empty.pushElem MetaData.interpretEntry (.switch true)
 
 /-- The program of `main` and `g`, with `main` an entry procedure that declares `throws E`. -/

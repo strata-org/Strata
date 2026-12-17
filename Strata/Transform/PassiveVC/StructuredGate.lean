@@ -100,7 +100,7 @@ private theorem flush_ops {D : Core.Expression.Ident → Prop} {pfx k : String}
   · rw [he, TransferCmd.jump_eq_condGoto] at htr
     simp only [TransferCmd.condGoto.injEq] at htr
     rw [htr.1] at ho
-    exact nomatch ho
+    simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho
   · exact ht e lt lf md (he ▸ htr) o ho
 
 /-- **The lowering references only the operators of its input**: every block of the lowering of
@@ -145,7 +145,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       rw [TransferCmd.jump_eq_condGoto] at he
       simp only [TransferCmd.condGoto.injEq] at he
       rw [← he.1] at ho
-      exact nomatch ho⟩
+      simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho⟩
     rcases hshape with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · intro lb hlb
       simp only [List.mem_append] at hlb
@@ -202,10 +202,10 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
           rcases List.mem_append.1 hc with hc | hc
           · exact ha c hc o ho
           · rw [List.mem_singleton.1 hc] at ho
-            exact nomatch ho) fun e lt lf md he o ho => by
+            simp [Cmd.getOps] at ho) fun e lt lf md he o ho => by
         simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         rw [← he.1] at ho
-        exact nomatch ho
+        simp [HasFvar.mkFvar, HasOps.getOps] at ho
       intro lb hlb
       simp only [List.mem_append] at hlb
       rcases hlb with ((h1 | h1) | h1) | h1
@@ -364,7 +364,7 @@ private theorem renames_expr_ops (env : Renames) (e : Expression.Expr) :
   · refine Lambda.LExpr.getOps_substFvarsBy (fun x v hv => ?_) e
     simp only [Option.map_eq_some_iff] at hv
     obtain ⟨_, -, rfl⟩ := hv
-    rfl
+    simp
 
 mutual
 /-- A statement's image under `uniquifyInits` has no operator the statement lacks. -/
@@ -456,8 +456,8 @@ private theorem getOps_not (e : Expression.Expr) :
   intro o ho
   simp only [HasBoolOps.not] at ho
   split at ho
-  · exact nomatch ho
-  · simp only [Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  · simp [Lambda.LExpr.boolConst] at ho
+  · simp only [Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
       Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
     exact ho.symm
 
@@ -507,7 +507,7 @@ theorem structured_pcfg_ops {method : PassiveVCGen.VcMethod} {prefixes : List St
       · rcases bblk_condGoto he with he | he
         · exact (hg lb0 h0).2 e lt lf md he o ho
         · rw [he] at ho
-          exact nomatch ho
+          simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho
       · cases he
   intro lb hlb c hc o ho
   rcases (convert_cmds hconv).1 lb hlb c hc with ⟨lb0, h0, hc0⟩ | ⟨lb0, h0, gd, lt, lf, md, ht, he⟩
@@ -552,7 +552,7 @@ private theorem opsE_incFvar (nm : Naming) (tys : TyMap Expression) (x : Express
     (n : Nat) :
     OpsE D (incFvar nm tys x n) := fun o ho => by
   unfold incFvar at ho
-  split at ho <;> exact nomatch ho
+  split at ho <;> simp [HasFvar.mkTypedFvar, HasFvar.mkFvar] at ho
 
 /-- Renaming to incarnations keeps the operators satisfying `D`. -/
 private theorem OpsE.rename {e : Expression.Expr} (he : OpsE D e) (nm : Naming)
@@ -570,10 +570,10 @@ private theorem OpsE.eq {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) 
   exact ho.elim (ha o) (hb o)
 
 /-- `true` has no operator. -/
-private theorem opsE_tt : OpsE D (HasBool.tt (P := Expression)) := fun _ h => nomatch h
+private theorem opsE_tt : OpsE D (HasBool.tt (P := Expression)) := fun _ h => by simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst] at h
 
 /-- `false` has no operator. -/
-private theorem opsE_ff : OpsE D (HasBool.ff (P := Expression)) := fun _ h => nomatch h
+private theorem opsE_ff : OpsE D (HasBool.ff (P := Expression)) := fun _ h => by simp [HasBool.ff, Core.Core.false, Lambda.LExpr.boolConst] at h
 
 /-- The commands and definitions `processCmd` makes of a command whose operators satisfy `D`
     have their operators satisfying `D`. -/
@@ -830,7 +830,7 @@ include hC
 /-- A conjunction of expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.and {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.and a b) := fun o ho => by
-  simp only [HasBoolOps.and, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.and, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.and_
@@ -840,7 +840,7 @@ private theorem OpsE.and {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b)
 /-- A disjunction of expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.or {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.or a b) := fun o ho => by
-  simp only [HasBoolOps.or, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.or, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.or_
@@ -850,7 +850,7 @@ private theorem OpsE.or {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) 
 /-- An implication between expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.imp {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.imp a b) := fun o ho => by
-  simp only [HasBoolOps.imp, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.imp, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.imp
@@ -906,7 +906,7 @@ variable {D : Expression.Ident → Prop}
 
 /-- A Boolean variable has no operator. -/
 private theorem opsE_boolVar (x : Expression.Ident) :
-    OpsE D (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) := fun _ h => nomatch h
+    OpsE D (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) := fun _ h => by simp [HasFvar.mkTypedFvar] at h
 
 /-- The SP loop's state within a block: definitions, precondition, facts and recorded entries
     with operators satisfying `D`. -/
@@ -1198,7 +1198,7 @@ private theorem obBody_ops {name : String} {vc : DefVC Expression}
     ∃ e ∈ allExprs vc, o ∈ Lambda.LExpr.getOps e := by
   obtain ⟨s, hs, ho⟩ := mem_getOps_iff.1 h
   rcases mem_obBody hs with ⟨xt, -, rfl⟩ | ⟨d, hd, rfl⟩ | ⟨ob, hob, rfl⟩
-  · exact nomatch ho
+  · simp [obVarDecl, Stmt.getOps, CmdExt.getOps, Cmd.getOps, HasOpsImp.getOps] at ho
   · exact ⟨d.2, List.mem_append_left _ (List.mem_map_of_mem hd), ho⟩
   · have hE : ∀ e ∈ ob.goalDefs.map (·.2) ++ [ob.facts, ob.pre, ob.goal], e ∈ allExprs vc :=
       fun e he => List.mem_append_right _ (List.mem_flatMap.2 ⟨ob, hob, he⟩)
@@ -1207,7 +1207,7 @@ private theorem obBody_ops {name : String} {vc : DefVC Expression}
     obtain ⟨t, ht, ho⟩ := mem_getOps_iff.1 ho
     simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at ht
     rcases ht with (⟨l, -, rfl⟩ | ⟨d, hd, rfl⟩) | rfl | rfl | rfl
-    · exact nomatch ho
+    · simp [Lambda.LExpr.boolConst, HasOps.getOps, Stmt.getOps, CmdExt.getOps, Cmd.getOps, HasOpsImp.getOps] at ho
     · exact ⟨d.2, hE _ (by simp [List.mem_map_of_mem (f := (·.2)) hd]), ho⟩
     · exact ⟨ob.facts, hE _ (by simp), ho⟩
     · exact ⟨ob.pre, hE _ (by simp), ho⟩
@@ -1244,11 +1244,11 @@ theorem structured_gate {params : Core.Logic.InitEnvWFParams} {p : Procedure}
     Block.getOps_declared _ _ hwf.defUseOk
   have hC : ConnOps fun o => params.declaredFuncs o = true :=
     ⟨hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.and_ : "Bool.And" ∈ ρ₀.factory.factory),
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.and_ : "Bool.And" ∈ ρ₀.factory.factory),
       hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.or_ : "Bool.Or" ∈ ρ₀.factory.factory),
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.or_ : "Bool.Or" ∈ ρ₀.factory.factory),
       hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.imp : "Bool.Implies" ∈ ρ₀.factory.factory)⟩
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.imp : "Bool.Implies" ∈ ρ₀.factory.factory)⟩
   have hall := defObligations_ops hC hdo (structured_pcfg_ops hb h hlow hconv _ hsrc
     (hwf.factoryDeclared _ boolNot_isNameInFactory))
   have hops : ∀ o ∈ Block.getOps (vc.obligations.foldl (obStep p.header.name.name vc.defs)

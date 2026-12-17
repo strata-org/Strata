@@ -129,9 +129,9 @@ private theorem getWF {wf : WFLFunc CoreLParams} (h : wf ∈ Core.WFFactoryArray
     Core.Factory.get? wf.func.name.name = some wf.func := by
   have hmem : wf.func ∈ Core.WFFactoryArray.map (·.func) :=
     Array.mem_map.mpr ⟨wf, Array.mem_def.mpr h, rfl⟩
-  have hCoreEq : Core.Factory = Lambda.Factory.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
+  have hCoreEq : Core.Factory = Lambda.FactoryG.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
   rw [hCoreEq]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
 
 /-- Prove that a built-in function is listed in `Core.WFFactoryArray`. -/
 local macro "wf_mem" : tactic => `(tactic| (
@@ -197,12 +197,15 @@ private theorem opInterp_bvBinTotal {n : Nat} {nm : T.Identifier}
   simp only [opInterp, hl]
   show decodeAt (.bitvec n) (withSmtlib _ _ default none
     [.const default (.bitvecConst n x), .const default (.bitvecConst n y)]) = _
-  simp only [withSmtlib, cevalTy_bv]
-  cases hg : guard y
-  · simp only [Bool.false_eq_true, ite_false, hsv, bvBinLit_lit]
-    exact decodeAt_bv n _ _
-  · simp only [ite_true]
+  simp only [withSmtlib]
+  rw [cevalTy_bv, cevalTy_bv]
+  by_cases hg : guard y = true
+  · simp only [hg, ite_true]
     rw [← hagree x y hg]
+    exact decodeAt_bv n _ _
+  · have hg' : guard y = false := by simpa using hg
+    simp only [hg', Bool.false_eq_true, ite_false, hsv]
+    rw [bvBinLit_lit]
     exact decodeAt_bv n _ _
 
 /-- An integer operation built by `binaryOp` that `smtlibValue` completes with `f`, and
@@ -222,12 +225,14 @@ private theorem opInterp_intBinTotal {nm : T.Identifier}
   simp only [opInterp, hl]
   show decodeAt (.tcons "int" []) (withSmtlib _ _ default none
     [.const default (.intConst x), .const default (.intConst y)]) = _
-  simp only [withSmtlib, cevalTy_int]
-  cases hg : guard y
-  · simp only [Bool.false_eq_true, ite_false, hsv, intBinLit]
-    rfl
-  · simp only [ite_true]
+  simp only [withSmtlib]
+  rw [cevalTy_int, cevalTy_int]
+  by_cases hg : guard y = true
+  · simp only [hg, ite_true]
     rw [← hagree x y hg]
+    rfl
+  · have hg' : guard y = false := by simpa using hg
+    simp only [hg', Bool.false_eq_true, ite_false, hsv, intBinLit]
     rfl
 
 omit [Extension] [ExtensionOp] in
@@ -585,7 +590,7 @@ theorem markedArrayOp_cases {name : String} {m : Strata.DL.Util.SmtArrayOp} {c :
       ("Set.remove", .storeBool false, "Set")] := by
   obtain ⟨f, hf, rfl, hm, hc⟩ := h
   have hmem : f ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
   rw [Array.mem_def] at hwf
   simp only [Core.WFFactoryArray, Array.toList_appendList] at hwf

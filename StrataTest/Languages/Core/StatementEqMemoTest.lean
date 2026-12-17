@@ -41,13 +41,13 @@ namespace Core.StatementEqMemoTest
 open Strata.PtrPairCache
 
 /-- The leaf `y`, one object shared by every copy. -/
-def yVar : Expression.Expr := .fvar coreLoc ⟨"y", ()⟩ none
+def yVar : Expression.Expr := .read coreLoc ⟨"y", ()⟩ none
 
 /-- The leaf `x`, one object shared by every copy. -/
-def xVar : Expression.Expr := .fvar coreLoc ⟨"x", ()⟩ none
+def xVar : Expression.Expr := .read coreLoc ⟨"x", ()⟩ none
 
 /-- The leaf `z`, which differs from `x`. -/
-def zVar : Expression.Expr := .fvar coreLoc ⟨"z", ()⟩ none
+def zVar : Expression.Expr := .read coreLoc ⟨"z", ()⟩ none
 
 /-- `e` doubled `n` times: each step builds `int.add(e, e)` with both arguments the same
     object. -/

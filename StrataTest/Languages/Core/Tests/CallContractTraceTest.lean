@@ -34,8 +34,8 @@ private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
 private def gt (a b : Expression.Expr) : Expression.Expr :=
   .app default (.app default intGtOp a) b
-private def yVar : Expression.Expr := .fvar default (id "y") (some .int)
-private def rVar : Expression.Expr := .fvar default (id "r") (some .int)
+private def yVar : Expression.Expr := .read default (id "y") (some .int)
+private def rVar : Expression.Expr := .read default (id "r") (some .int)
 
 /-- `G(y : int) requires [gpre]: y > 0 { assert [inner]: y > 0; }`. -/
 private def gProc : Procedure := {
@@ -51,7 +51,7 @@ private def hProc : Procedure := {
   spec := { preconditions := [], postconditions := [("hpost", { expr := gt rVar (int 0) })] }
   body := .structured [.cmd (.cmd (.set (id "r") (.det (int (-1))) md))] false }
 
-private def xVar : Expression.Expr := .fvar default (id "x") (some .int)
+private def xVar : Expression.Expr := .read default (id "x") (some .int)
 
 /-- The abstract `Q(x : int) free requires [qpre]: x > 0;`. -/
 private def qProc : Procedure := {

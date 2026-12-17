@@ -119,14 +119,14 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
         (.cmd (.init (ident x) (mono t) .nondet .empty)) ⟨⟨bind σ (ident x) u, f⟩, hp, none⟩ [] :=
       EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp, none⟩)
         (c := .init (ident x) (mono t) .nondet .empty) (σ' := bind σ (ident x) u) (evs := []) (by
-        simp only [eraseCmd, mapBaseCmd, mapExprOrNondet, eraseTy, mono, hte]
+        simp only [eraseCmd, eraseTy, mono, hte]
         exact .eval_init_unconstrained (bind_init hbx) hu hwf.var)
         (fun y w hy hne => by
           simp only [bind] at hy
           split at hy
           · cases hy; exact hus
           · exact absurd hy hne)
-        rfl
+        (fun _ _ _ h => nomatch h) rfl
     refine ⟨σ₁, ?_, ?_, fun y hy => ?_⟩
     · simpa [hck] using RunsNormally.cons he rfl hr
     · intro p hp
@@ -184,8 +184,12 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
   obtain ⟨e₁, h₁, t₁⟩ := assumes_run hrun hm (vars := fr'.vars) (hp := hp) hh hht refIns hrefs
   obtain ⟨σ₁, h₂, ht, hk⟩ := temps_init_runs hrun hwf (vars := fr'.vars) (hp := hp)
     (bodyTemps Γ b) σ (bodyTemps_nodup Γ b) (fun p hp => temp_ok hrun hp) hfresh hvars
-  have htt : ceval (Program.unordered Γ').ctx f σ₁ HasBool.tt =
-      some (HasBool.ttVal (P := Core.Expression) f) := hwf.val.eval_tt σ₁
+  have htt : ceval (Program.unordered Γ').ctx f σ₁ (HasBool.tt : CortexExpression.Expr) =
+      some (HasBool.ttVal (P := Core.Expression) f) := by
+    have hl : LocExpr.lower (Program.unordered Γ').ctx (HasBool.tt : CortexExpression.Expr) =
+        (HasBool.tt : Core.Expression.Expr) := rfl
+    simp only [ceval, eraseExpr, hl]
+    exact hwf.val.eval_tt σ₁
   have hcmds : fr'.blockCmds (Program.unordered Γ').ctx
       { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry } =
       (refIns.map fun (x, t) => assumeSafe t x .empty).flatMap

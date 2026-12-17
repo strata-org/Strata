@@ -37,7 +37,7 @@ open Lambda
 /-! ## The concrete evaluator -/
 
 private def ev (e : Expression.Expr) : Expression.Expr :=
-  (LExpr.eval 200 Core.Factory default e).1
+  (LExpr.eval 200 Core.Factory (default : Lambda.Env CoreLParams) e).1
 
 private def bin (op a b : Expression.Expr) : Expression.Expr :=
   .app coreLoc (.app coreLoc op a) b

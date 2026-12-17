@@ -494,7 +494,7 @@ theorem FuncWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreId
     have hmt := h.measureTyped m0 hm0
     have hop := hops m0 (by simp [Strata.DL.Util.Func.exprs, hm0])
     cases m0 with
-    | fvar md x ty =>
+    | read md x ty =>
       obtain ⟨ty', hfind, hor⟩ := hmt
       refine ⟨ty', hfind, ?_⟩
       rcases hor with hint | ⟨n, args, hty, hdt, he⟩

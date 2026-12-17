@@ -711,6 +711,7 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
     | cmd_sem h =>
       cases h with
       | eval_set hv hupd hty hvar =>
+        rename_i x
         obtain ⟨hupd', hrel'⟩ := hleaf.store.update hleaf.ren hupd hxS
         have hv' : Expression.eval ρ'.factory ρ'.store (R.expr e) = some _ :=
           (hevalS e fun y hy => hnames y (by simp [Stmt.getVars, HasVarsImp.readVars,
@@ -718,7 +719,8 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
         obtain ⟨prev, ty, hp, hpty, hvty⟩ := hty
         refine ⟨_, _, _, rfl, .cmd_sem (.eval_set hv' hupd' ⟨prev, ty, ?_, hfac ▸ hpty, hfac ▸ hvty⟩
           (hfac ▸ hvar)), .nil, ⟨hfac, hrel', fun y hy => ?_, hleaf.ren, hleaf.sinv, ?_⟩⟩
-        · rw [hleaf.store.1 x hxS]; exact hp
+        · show ρ'.store (R.ident x) = some prev
+          rw [hleaf.store.1 x hxS]; exact hp
         · by_cases hyx : y = R.ident x
           · subst hyx
             exact hleaf.tb _ (by rw [hleaf.store.1 x hxS, hp]; rfl)
@@ -734,12 +736,14 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
     | cmd_sem h =>
       cases h with
       | eval_set_nondet hupd hty hvar =>
+        rename_i x _
         obtain ⟨hupd', hrel'⟩ := hleaf.store.update hleaf.ren hupd hxS
         obtain ⟨prev, ty, hp, hpty, hvty⟩ := hty
         refine ⟨_, _, _, rfl,
           .cmd_sem (.eval_set_nondet hupd' ⟨prev, ty, ?_, hfac ▸ hpty, hfac ▸ hvty⟩
           (hfac ▸ hvar)), .nil, ⟨hfac, hrel', fun y hy => ?_, hleaf.ren, hleaf.sinv, ?_⟩⟩
-        · rw [hleaf.store.1 x hxS]; exact hp
+        · show ρ'.store (R.ident x) = some prev
+          rw [hleaf.store.1 x hxS]; exact hp
         · by_cases hyx : y = R.ident x
           · subst hyx
             exact hleaf.tb _ (by rw [hleaf.store.1 x hxS, hp]; rfl)
@@ -1235,7 +1239,7 @@ private theorem exprFV_renames (R : Renames) (e : Expression.Expr) :
     · exact ⟨x, ty, hx', (Renames.ident_of_none (by
         simpa [Std.HashMap.get?_eq_getElem?] using hn)).symm⟩
     · obtain ⟨⟨x', tx⟩, hget, rfl⟩ := Option.map_eq_some_iff.1 hr
-      simp only [Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hxr
+      simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hxr
       refine ⟨y, tyy, hy, ?_⟩
       rw [hxr.1, Renames.ident_of_some (p := (x', tx)) (by
         simpa [Std.HashMap.get?_eq_getElem?] using hget)]
@@ -1275,7 +1279,8 @@ private theorem StmtRelI.freeVars {F : String → Prop} {R R' : Renames} {st st'
     | nondet => exact fun _ hx => by simp [Stmt.freeVars, ExprOrNondet.map] at hx
   | set =>
     intro x hx
-    simp only [Stmt.freeVars, List.mem_cons] at hx ⊢
+    simp only [Stmt.freeVars, Expression.locUses_eq,
+      List.singleton_append, List.mem_cons] at hx ⊢
     rcases hx with rfl | hx
     · exact ⟨_, .inl rfl, rfl⟩
     · obtain ⟨y, hy, rfl⟩ := exprFV_renames R _ x hx

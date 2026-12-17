@@ -123,11 +123,11 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def yVar : Expression.Expr := .fvar default (id "y") (some .int)
+private def yVar : Expression.Expr := .read default (id "y") (some .int)
 
 /-- The postcondition `result == 7` of `Seven`. -/
 private def sevenPost : Procedure.Check :=
-  { expr := .eq default (.fvar default (id "result") (some .int)) (int 7), md := md }
+  { expr := .eq default (.read default (id "result") (some .int)) (int 7), md := md }
 
 /-- The abstract `Seven(out result : int)` with postcondition `result == 7`. -/
 private def sevenProc : Procedure := {

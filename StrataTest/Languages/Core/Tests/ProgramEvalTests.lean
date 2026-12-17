@@ -900,7 +900,7 @@ private def moreFnsFolds (moreFns : Lambda.Factory CoreLParams) : IO Unit := do
   match emptyProg.run (moreFns := moreFns) with
   | .error diag => IO.println s!"error: {diag}"
   | .ok E =>
-    let call : Lambda.LExpr CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       Lambda.LExpr.mkApp testLoc (.op testLoc "dummy_double" (some mty[int]))
         [Lambda.LExpr.intConst testLoc 21]
     let result := (Lambda.LExpr.evalWithLState E.exprEnv.config.fuel E.exprEnv call).fst
@@ -917,7 +917,7 @@ private def moreFnsFolds (moreFns : Lambda.Factory CoreLParams) : IO Unit := do
 -- `moreFns` plumbing, not a base-factory fallback.
 /-- info: result = dummy_double(21) -/
 #guard_msgs in
-#eval moreFnsFolds Lambda.Factory.default
+#eval moreFnsFolds Lambda.FactoryG.default
 
 -- Collision: a `moreFns` entry that redefines a base-factory name makes
 -- `Program.run` error instead of silently keeping one of the two entries.

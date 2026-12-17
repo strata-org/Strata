@@ -555,7 +555,7 @@ theorem evalCmdE_replay_extends {P : PureExpr} [HasFvar P] [HasFvars P]
       rw [UpdateStateUniqueResult hstate (updateState_update hold)]
       refine ⟨σt', .eval_set het htstate ⟨old, ty, holdt, holdty, hvty⟩ hwfv,
         StoreExtendsWith.update_both hext, ?_⟩
-      exact TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.set x (.det e) md) f hext
+      exact TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.set (P.ofIdent x) (.det e) md) f hext
   | eval_set_nondet hstate hty hwfv =>
       rename_i x v md
       obtain ⟨old, ty, hold, holdty, hvty⟩ := hty
@@ -566,7 +566,7 @@ theorem evalCmdE_replay_extends {P : PureExpr} [HasFvar P] [HasFvars P]
       rw [UpdateStateUniqueResult hstate (updateState_update hold)]
       refine ⟨σt', .eval_set_nondet htstate ⟨old, ty, holdt, holdty, hvty⟩ hwfv,
         StoreExtendsWith.update_both hext, ?_⟩
-      exact TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.set x .nondet md) f hext
+      exact TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.set (P.ofIdent x) .nondet md) f hext
   | eval_assert =>
       rename_i label e md
       exact ⟨σt, .eval_assert, hext,

@@ -29,17 +29,6 @@ open Core.CFGSourceReplay (CFGTarget)
 
 public section
 
-/-- The environment of the head of a well-formed outcome is well-formed. -/
-private theorem headEnv?_wf {o : BackLinkOutcome Expression Command} {env : IEnv Expression}
-    (hwf : ∀ x ∈ o.chain, CexWF x) (h : CFGSymExecLink.headEnv? o = some env) : EnvWF env := by
-  unfold CFGSymExecLink.headEnv? at h
-  cases hh : o.chain.head? with
-  | none => simp [hh] at h
-  | some x =>
-    simp only [hh, Option.map_some, Option.some.injEq] at h
-    subst h
-    exact headEnv_wf hwf hh
-
 /-- **The passive VC phase's cross back-link is valid** at every unit pair `(g, b)`, for every
     check kind `isCover`, target `tS` and procedure name `nS` at the phase's output: it lifts a
     statement outcome valid for `tS` at `b` to a CFG outcome valid at `g` for the CFG target it
@@ -59,7 +48,8 @@ theorem crossLink_preserves [LiftWorkBudget] (name : String)
     obtain ⟨env', hh', hr⟩ := Option.bind_eq_some_iff.1 hh
     obtain ⟨_, -, he⟩ := Option.map_eq_some_iff.1 hr
     cases he
-    exact CFGSymExecLink.crossRerun_valid π (headEnv?_wf hwf hh') u _ w r
+    exact CFGSymExecLink.crossRerun_valid π
+      (CFGSymExecLink.headEnv?_factoryOK (fun _ => rfl) hwf hh') u _ w r
   next => exact CexLift.valid_empty _ _
 
 end -- public section

@@ -21,6 +21,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.Forall_mem_iff`, `List.Forall_append`, `List.Forall_flatMap`, `List.all_mono`,
   `List.forall_of_all_decide`
 * `List.Disjoint_app`, `List.Disjoint_Nodup_iff`
+* `List.eq_of_mem_of_nodup_fst` — members with the same first component are equal when first
+  components are distinct
 * `List.disjointB_eq_true_iff` — the Boolean `disjointB` decides `Disj`
 * `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
@@ -33,6 +35,11 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
   the filter
 * `List.filter_getElem?_take`, `List.filter_take_exists`, `List.filter_getElem?_take_drop` —
   the prefixes and suffixes of a filtered list are filtered prefixes and suffixes
+* `List.eq_take_append_of_suffix` — a list is a prefix followed by its suffix;
+  `List.eq_of_length_le_one` — the members of a list of at most one element are equal
+* `List.eq_of_append_cons_eq_of_not_mem` — the parts of two lists before a first `c` are equal
+* `List.eq_of_mem_of_filterMap_eq_some` — members a duplicate-free `filterMap` maps to one value
+  are equal
 -/
 
 public section
@@ -108,6 +115,20 @@ theorem List.Disjoint_cons_left {a : α} {l₁ l₂ : List α} :
     cases hb with
     | inl he => exact h.1 (he ▸ hbl)
     | inr hm => exact h.2 hm hbl
+
+/-- Two members of a list without duplicate first components are equal when their first
+    components are. -/
+theorem List.eq_of_mem_of_nodup_fst {α β : Type _} :
+    ∀ {l : List (α × β)}, (l.map (·.1)).Nodup → ∀ {a b : α × β}, a ∈ l → b ∈ l → a.1 = b.1 →
+      a = b
+  | [], _, _, _, ha, _, _ => absurd ha List.not_mem_nil
+  | c :: l, hnd, a, b, ha, hb, h => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.1 ha with h1 | h1 <;> rcases List.mem_cons.1 hb with h2 | h2
+    · rw [h1, h2]
+    · subst h1; exact absurd ⟨b, h2, h.symm⟩ hnd.1
+    · subst h2; exact absurd ⟨a, h1, h⟩ hnd.1
+    · exact List.eq_of_mem_of_nodup_fst hnd.2 h1 h2 h
 
 /-- `List.disjointB` decides `List.Disj`. -/
 theorem List.disjointB_eq_true_iff [BEq α] [LawfulBEq α] {l₁ l₂ : List α} :
@@ -1660,6 +1681,54 @@ theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a
     · exact hR _
     · exact (List.pairwise_cons.1 hp).1 a ha
 
+/-- Two lists, each a part without `c`, then `c`, then anything, have equal parts. -/
+theorem eq_of_append_cons_eq_of_not_mem {α : Type _} {c : α} :
+    ∀ {l₁ l₂ r₁ r₂ : List α}, c ∉ l₁ → c ∉ l₂ → l₁ ++ c :: r₁ = l₂ ++ c :: r₂ → l₁ = l₂
+  | [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, h₂, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₂
+  | _ :: _, [], _, _, h₁, _, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₁
+  | _ :: _, _ :: _, _, _, h₁, h₂, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    rw [eq_of_append_cons_eq_of_not_mem (fun hm => h₁ (List.mem_cons_of_mem _ hm))
+      (fun hm => h₂ (List.mem_cons_of_mem _ hm)) h]
+
+/-- Two items of a list with a duplicate-free `filterMap` that `f` maps to one value are
+    equal. -/
+theorem eq_of_mem_of_filterMap_eq_some {α β : Type _} {f : α → Option β} :
+    ∀ {l : List α} {a a' : α} {x : β}, (l.filterMap f).Nodup → a ∈ l → a' ∈ l →
+      f a = some x → f a' = some x → a = a'
+  | [], _, _, _, _, ha, _, _, _ => nomatch ha
+  | b :: l, a, a', x, hnd, ha, ha', hx, hx' => by
+    cases hb : f b with
+    | none =>
+      rw [List.filterMap_cons_none hb] at hnd
+      have hne : ∀ {c}, c = b → f c = some x → False := fun hc hcx => by
+        rw [hc, hb] at hcx; cases hcx
+      rcases List.mem_cons.1 ha with ha | ha
+      · exact (hne ha hx).elim
+      rcases List.mem_cons.1 ha' with ha' | ha'
+      · exact (hne ha' hx').elim
+      exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
+    | some y =>
+      rw [List.filterMap_cons_some hb] at hnd
+      obtain ⟨hy, hnd⟩ := List.nodup_cons.1 hnd
+      have hxy : ∀ {c}, c = b → f c = some x → x = y := fun hc hcx => by
+        rw [hc, hb] at hcx; exact (Option.some.inj hcx).symm
+      have hnot : ∀ {c}, c ∈ l → f c = some x → x = y → False := fun hc hcx h => by
+        apply hy; rw [← h]; exact List.mem_filterMap.2 ⟨_, hc, hcx⟩
+      rcases List.mem_cons.1 ha with ha | ha <;> rcases List.mem_cons.1 ha' with ha' | ha'
+      · rw [ha, ha']
+      · exact (hnot ha' hx' (hxy ha hx)).elim
+      · exact (hnot ha hx (hxy ha' hx')).elim
+      · exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
+
 end List
 
 theorem List.Rel₂.head {R : α → β → Prop} (h : Rel₂ R (a :: as) (b :: bs)) : R a b := by
@@ -2597,5 +2666,19 @@ theorem List.flatMap_filter_of_drop {α β : Type _} {K : α → Bool} {g : α �
     by_cases ha : K a = Bool.true
     · simp [List.filter_cons_of_pos ha, flatMap_filter_of_drop hg l]
     · simp [List.filter_cons_of_neg ha, flatMap_filter_of_drop hg l, hg a (by simpa using ha)]
+/-- A list is its first part followed by any of its suffixes. -/
+theorem List.eq_take_append_of_suffix {α : Type} {a b : List α} (h : a <:+ b) :
+    b = b.take (b.length - a.length) ++ a := by
+  conv => lhs; rw [← List.take_append_drop (b.length - a.length) b]
+  rw [← List.suffix_iff_eq_drop.mp h]
+
+/-- Two members of a list of at most one element are equal. -/
+theorem List.eq_of_length_le_one {α : Type} {l : List α} (h : l.length ≤ 1) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) : a = b := by
+  match l, h with
+  | [], _ => cases ha
+  | [x], _ =>
+    simp only [List.mem_singleton] at ha hb
+    rw [ha, hb]
 
 end

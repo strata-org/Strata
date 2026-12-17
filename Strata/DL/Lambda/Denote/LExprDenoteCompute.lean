@@ -46,7 +46,7 @@ theorem classical_decide_eq_true {p : Prop} :
 
 /-- An equality denotes whether its two sides denote the same value. -/
 theorem Denotes.eq_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {τ : LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExprM T} {τ : LMonoTy}
     {h1 : LExpr.HasTypeA Δ e1 τ} {h2 : LExpr.HasTypeA Δ e2 τ}
     {h : LExpr.HasTypeA Δ (.eq m e1 e2) .bool}
     {v1 v2 : TyDenote tcInterp vt τ}
@@ -63,7 +63,7 @@ theorem Denotes.eq_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
 
 /-- A conditional denotes the value of the branch its condition selects. -/
 theorem Denotes.ite_cond {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {c t e : LExpr T.mono} {τ : LMonoTy}
+    {m : T.Metadata} {c t e : LExprM T} {τ : LMonoTy}
     {h_c : LExpr.HasTypeA Δ c .bool} {h_t : LExpr.HasTypeA Δ t τ}
     {h_e : LExpr.HasTypeA Δ e τ} {h : LExpr.HasTypeA Δ (.ite m c t e) τ}
     {vc : Bool} {v1 v2 : TyDenote tcInterp vt τ}
@@ -78,7 +78,7 @@ theorem Denotes.ite_cond {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
 
 /-- A universal quantifier denotes whether its body denotes `true` for every value. -/
 theorem Denotes.all_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExpr T.mono}
+    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExprM T}
     {h_body : LExpr.HasTypeA (qty :: Δ) body .bool}
     {h : LExpr.HasTypeA Δ (.quant m .all name (some qty) tr body) .bool}
     {f : TyDenote tcInterp vt qty → Bool}
@@ -94,7 +94,7 @@ theorem Denotes.all_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ
 
 /-- An existential quantifier denotes whether its body denotes `true` for some value. -/
 theorem Denotes.exist_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExpr T.mono}
+    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExprM T}
     {h_body : LExpr.HasTypeA (qty :: Δ) body .bool}
     {h : LExpr.HasTypeA Δ (.quant m .exist name (some qty) tr body) .bool}
     {f : TyDenote tcInterp vt qty → Bool}
@@ -112,7 +112,7 @@ theorem Denotes.exist_decide {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt 
 /-- A universal quantifier denotes whether its body denotes `true` for every value.
 The body's value is left as a `denote`, to be computed under the binder. -/
 theorem Denotes.all_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExpr T.mono}
+    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExprM T}
     {h : LExpr.HasTypeA Δ (.quant m .all name (some qty) tr body) .bool}
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool) :
     Denotes tcInterp opInterp fvarVal vt bvarVal (.quant m .all name (some qty) tr body) .bool h
@@ -123,7 +123,7 @@ theorem Denotes.all_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ
 /-- An existential quantifier denotes whether its body denotes `true` for some value.
 The body's value is left as a `denote`, to be computed under the binder. -/
 theorem Denotes.exist_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExpr T.mono}
+    {m : T.Metadata} {name : String} {qty : LMonoTy} {tr body : LExprM T}
     {h : LExpr.HasTypeA Δ (.quant m .exist name (some qty) tr body) .bool}
     (h_body : LExpr.HasTypeA (qty :: Δ) body .bool) :
     Denotes tcInterp opInterp fvarVal vt bvarVal (.quant m .exist name (some qty) tr body) .bool h
@@ -134,7 +134,7 @@ theorem Denotes.exist_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt 
 /-- An abstraction denotes the function from a value to its body's denotation under it. The
 body's value is left as a `denote`, to be computed under the binder. -/
 theorem Denotes.abs_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {name : String} {aty rty : LMonoTy} {body : LExpr T.mono}
+    {m : T.Metadata} {name : String} {aty rty : LMonoTy} {body : LExprM T}
     {h : LExpr.HasTypeA Δ (.abs m name (some aty) body) (.arrow aty rty)}
     (h_body : LExpr.HasTypeA (aty :: Δ) body rty) :
     Denotes tcInterp opInterp fvarVal vt bvarVal (.abs m name (some aty) body) (.arrow aty rty) h
@@ -144,7 +144,7 @@ theorem Denotes.abs_denote {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ
 /-- An application denotes the value of its function at the value of its argument,
 with the argument's type the one `typeCheck` computes. -/
 theorem Denotes.app_tc {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {fn arg : LExpr T.mono} {aty τ : LMonoTy}
+    {m : T.Metadata} {fn arg : LExprM T} {aty τ : LMonoTy}
     {h_fn : LExpr.HasTypeA Δ fn (.arrow aty τ)} {h_arg : LExpr.HasTypeA Δ arg aty}
     {h : LExpr.HasTypeA Δ (.app m fn arg) τ}
     {vf : TyDenote tcInterp vt (.arrow aty τ)} {va : TyDenote tcInterp vt aty}
@@ -157,7 +157,7 @@ theorem Denotes.app_tc {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
 /-- An equality denotes whether its two sides denote the same value, with the operands'
 common type the one `typeCheck` computes. -/
 theorem Denotes.eq_tc {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {m : T.Metadata} {e1 e2 : LExpr T.mono} {τ : LMonoTy}
+    {m : T.Metadata} {e1 e2 : LExprM T} {τ : LMonoTy}
     {h1 : LExpr.HasTypeA Δ e1 τ} {h2 : LExpr.HasTypeA Δ e2 τ}
     {h : LExpr.HasTypeA Δ (.eq m e1 e2) .bool}
     {v1 v2 : TyDenote tcInterp vt τ}
@@ -186,10 +186,10 @@ theorem Denotes.const_val {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
 /-- A free variable denotes its value at the sort of its annotation. -/
 theorem Denotes.fvar_ann {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
     {m : T.Metadata} {x : T.Identifier} {ty : LMonoTy}
-    {h : LExpr.HasTypeA Δ (.fvar m x (some ty)) ty} :
-    Denotes tcInterp opInterp fvarVal vt bvarVal (.fvar m x (some ty)) ty h
+    {h : LExpr.HasTypeA Δ (.read m x (some ty)) ty} :
+    Denotes tcInterp opInterp fvarVal vt bvarVal (.read m x (some ty)) ty h
       (fvarVal x (ty.substTyVars vt)) :=
-  .fvar bvarVal
+  Denotes.read_var bvarVal
 
 /-- The innermost bound variable denotes the head of the valuation. -/
 theorem Denotes.bvar_zero {Δ : List LMonoTy} {τ : LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
@@ -233,7 +233,7 @@ macro "denotes" : tactic => `(tactic| (
 
 /-- Read the denotation of an expression off a derivation of its value. -/
 theorem denote_eq_of_Denotes {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {e : LExpr T.mono} {τ : LMonoTy} {h : LExpr.HasTypeA Δ e τ}
+    {e : LExprM T} {τ : LMonoTy} {h : LExpr.HasTypeA Δ e τ}
     {v w : TyDenote tcInterp vt τ}
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e τ h v) (hv : v = w) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h = w :=
@@ -241,14 +241,14 @@ theorem denote_eq_of_Denotes {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt 
 
 /-- A formula holds when a derivation gives it the value `true`. -/
 theorem denote_true_of_Denotes {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {e : LExpr T.mono} {h : LExpr.HasTypeA Δ e .bool} {v : Bool}
+    {e : LExprM T} {h : LExpr.HasTypeA Δ e .bool} {v : Bool}
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e .bool h v) (hv : v = true) :
     (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e .bool h : Bool) = true :=
   denote_eq_of_Denotes hd hv
 
 /-- A formula denotes `true` exactly when the value a derivation gives it is `true`. -/
 theorem denote_true_iff_of_Denotes {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {e : LExpr T.mono} {h : LExpr.HasTypeA Δ e .bool} {v : Bool}
+    {e : LExprM T} {h : LExpr.HasTypeA Δ e .bool} {v : Bool}
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e .bool h v) :
     (LExpr.denote tcInterp opInterp fvarVal vt bvarVal e .bool h = true) = (v = true) := by
   rw [denote_eq_of_Denotes hd rfl]; rfl
@@ -260,7 +260,7 @@ section Den
 variable {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
 
 /-- A term denotes any value equal to one it denotes. -/
-theorem Den.of_eq {e : LExpr T.mono} {τ : LMonoTy} {x y : TyDenote tcInterp vt τ}
+theorem Den.of_eq {e : LExprM T} {τ : LMonoTy} {x y : TyDenote tcInterp vt τ}
     (h : Den tcInterp opInterp fvarVal vt bvarVal e τ x) (hxy : x = y) :
     Den tcInterp opInterp fvarVal vt bvarVal e τ y :=
   hxy ▸ h
@@ -268,13 +268,13 @@ theorem Den.of_eq {e : LExpr T.mono} {τ : LMonoTy} {x y : TyDenote tcInterp vt 
 /-- A formula that denotes the Boolean `b` denotes `true` when `b` is `true`: `Den.of_eq` at the
     sort `.bool`, with the values as `Bool`s, which `Den.of_eq` cannot take before the sort is
     known. -/
-theorem Den.of_true {e : LExpr T.mono} {b : Bool}
+theorem Den.of_true {e : LExprM T} {b : Bool}
     (h : Den tcInterp opInterp fvarVal vt bvarVal e .bool b) (hb : b = true) :
     Den tcInterp opInterp fvarVal vt bvarVal e .bool true :=
   hb ▸ h
 
 /-- A term that denotes `x` has denotation `x` at every typing proof. -/
-theorem Den.denote_eq {e : LExpr T.mono} {τ : LMonoTy} {x : TyDenote tcInterp vt τ}
+theorem Den.denote_eq {e : LExprM T} {τ : LMonoTy} {x : TyDenote tcInterp vt τ}
     (dx : Den tcInterp opInterp fvarVal vt bvarVal e τ x) (h : LExpr.HasTypeA Δ e τ) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h = x := by
   obtain ⟨_, dx⟩ := dx
@@ -294,7 +294,7 @@ theorem Den.op_ann {m : T.Metadata} {o : T.Identifier} {ty : LMonoTy} :
 /-- An operator of type `t1 → out` applied to a term denotes the operator's interpretation at
 the term's value. -/
 theorem Den.op_app1 {m m₁ : T.Metadata} {o : T.Identifier} {t1 out : LMonoTy}
-    {x : LExpr T.mono} {v1 : TyDenote tcInterp vt t1}
+    {x : LExprM T} {v1 : TyDenote tcInterp vt t1}
     (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1) :
     Den tcInterp opInterp fvarVal vt bvarVal (.app m (.op m₁ o (some (.arrow t1 out))) x) out
       (opInterp o.name ((LMonoTy.arrow t1 out).substTyVars vt) v1) := by
@@ -304,7 +304,7 @@ theorem Den.op_app1 {m m₁ : T.Metadata} {o : T.Identifier} {t1 out : LMonoTy}
 /-- An operator of type `t1 → t2 → out` applied to two terms denotes the operator's
 interpretation at their values. -/
 theorem Den.op_app2 {m m₁ m₂ : T.Metadata} {o : T.Identifier} {t1 t2 out : LMonoTy}
-    {x y : LExpr T.mono} {v1 : TyDenote tcInterp vt t1} {v2 : TyDenote tcInterp vt t2}
+    {x y : LExprM T} {v1 : TyDenote tcInterp vt t1} {v2 : TyDenote tcInterp vt t2}
     (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1)
     (d2 : Den tcInterp opInterp fvarVal vt bvarVal y t2 v2) :
     Den tcInterp opInterp fvarVal vt bvarVal
@@ -318,7 +318,7 @@ theorem Den.op_app2 {m m₁ m₂ : T.Metadata} {o : T.Identifier} {t1 t2 out : L
 /-- An operator of type `t1 → t2 → t3 → out` applied to three terms denotes the operator's
 interpretation at their values. -/
 theorem Den.op_app3 {m m₁ m₂ m₃ : T.Metadata} {o : T.Identifier} {t1 t2 t3 out : LMonoTy}
-    {x y z : LExpr T.mono}
+    {x y z : LExprM T}
     {v1 : TyDenote tcInterp vt t1} {v2 : TyDenote tcInterp vt t2} {v3 : TyDenote tcInterp vt t3}
     (d1 : Den tcInterp opInterp fvarVal vt bvarVal x t1 v1)
     (d2 : Den tcInterp opInterp fvarVal vt bvarVal y t2 v2)
@@ -336,7 +336,7 @@ theorem Den.op_app3 {m m₁ m₂ m₃ : T.Metadata} {o : T.Identifier} {t1 t2 t3
       (.app bvarVal (h_fn := .op) (.op bvarVal (h := .op)) d1) d2) d3⟩
 
 /-- A conditional denotes the value of the branch its condition selects. -/
-theorem Den.ite_cond {m : T.Metadata} {c t e : LExpr T.mono} {τ : LMonoTy} {vc : Bool}
+theorem Den.ite_cond {m : T.Metadata} {c t e : LExprM T} {τ : LMonoTy} {vc : Bool}
     {v1 v2 : TyDenote tcInterp vt τ}
     (hc : Den tcInterp opInterp fvarVal vt bvarVal c .bool vc)
     (ht : Den tcInterp opInterp fvarVal vt bvarVal t τ v1)
@@ -348,7 +348,7 @@ theorem Den.ite_cond {m : T.Metadata} {c t e : LExpr T.mono} {τ : LMonoTy} {vc 
   exact ⟨.ite h_c h_t h_e, Denotes.ite_cond hc ht he⟩
 
 /-- An equality denotes whether its two sides denote the same value. -/
-theorem Den.eq_decide {m : T.Metadata} {e1 e2 : LExpr T.mono} {τ : LMonoTy}
+theorem Den.eq_decide {m : T.Metadata} {e1 e2 : LExprM T} {τ : LMonoTy}
     {v1 v2 : TyDenote tcInterp vt τ}
     (hd1 : Den tcInterp opInterp fvarVal vt bvarVal e1 τ v1)
     (hd2 : Den tcInterp opInterp fvarVal vt bvarVal e2 τ v2) :
@@ -365,7 +365,7 @@ theorem Den.bvar_zero {τ : LMonoTy} {m : T.Metadata} (x : TyDenote tcInterp vt 
 
 /-- A universal quantifier with no trigger whose body denotes `true` at every value denotes
 `true`; `x0` is a value of the quantified type. -/
-theorem Den.all_true {m m' : T.Metadata} {name : String} {qty : LMonoTy} {body : LExpr T.mono}
+theorem Den.all_true {m m' : T.Metadata} {name : String} {qty : LMonoTy} {body : LExprM T}
     (x0 : TyDenote tcInterp vt qty)
     (hb : ∀ x : TyDenote tcInterp vt qty,
       Den tcInterp opInterp fvarVal vt (.cons x bvarVal) body .bool true) :
@@ -387,18 +387,69 @@ variable [DecidableEq T.IDMeta] [Hashable T.IDMeta]
 /-- `sm` replaces each operator it maps by an operator with the same type
 annotation and the same interpretation. -/
 def OpRenaming (opInterp : OpInterp tcInterp)
-    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)) : Prop :=
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) : Prop :=
   ∀ name mk, sm.find? name = some mk → ∀ oty, ∃ m' name',
     mk oty = .op m' name' oty ∧ opInterp name'.name = opInterp name.name
 
+private theorem substOpsAux_const
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata) (c : LConst) :
+    LExpr.substOps.substOpsAux (.const m c : LExprM T) sm = .const m c := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_bvar
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata) (i : Nat) :
+    LExpr.substOps.substOpsAux (.bvar m i : LExprM T) sm = .bvar m i := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_read
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (x : Identifier T.IDMeta) (ty : Option LMonoTy) :
+    LExpr.substOps.substOpsAux (.read m x ty : LExprM T) sm = .read m x ty := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_abs
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (n : String) (ty : Option LMonoTy) (b : LExprM T) :
+    LExpr.substOps.substOpsAux (.abs m n ty b) sm = .abs m n ty (LExpr.substOps.substOpsAux b sm) := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_quant
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (k : QuantifierKind) (n : String) (ty : Option LMonoTy) (tr b : LExprM T) :
+    LExpr.substOps.substOpsAux (.quant m k n ty tr b) sm =
+      .quant m k n ty (LExpr.substOps.substOpsAux tr sm) (LExpr.substOps.substOpsAux b sm) := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_app
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (f a : LExprM T) :
+    LExpr.substOps.substOpsAux (.app m f a) sm =
+      .app m (LExpr.substOps.substOpsAux f sm) (LExpr.substOps.substOpsAux a sm) := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_ite
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (c t e : LExprM T) :
+    LExpr.substOps.substOpsAux (.ite m c t e) sm =
+      .ite m (LExpr.substOps.substOpsAux c sm) (LExpr.substOps.substOpsAux t sm)
+        (LExpr.substOps.substOpsAux e sm) := by
+  simp [LExpr.substOps.substOpsAux]
+
+private theorem substOpsAux_eq
+    (sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)) (m : T.Metadata)
+    (a b : LExprM T) :
+    LExpr.substOps.substOpsAux (.eq m a b) sm =
+      .eq m (LExpr.substOps.substOpsAux a sm) (LExpr.substOps.substOpsAux b sm) := by
+  simp [LExpr.substOps.substOpsAux]
+
 /-- An operator renaming keeps a well-typed term well-typed (before the empty-map check). -/
 private theorem HasTypeA_substOpsAux
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
-    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
+    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) :
     LExpr.HasTypeA Δ (LExpr.substOps.substOpsAux e sm) τ := by
   induction h with
-  | const hw => exact .const hw
+  | const hw => rw [substOpsAux_const]; exact .const hw
   | @op _ m o ty =>
     simp only [LExpr.substOps.substOpsAux]
     cases hf : sm.find? o with
@@ -407,17 +458,17 @@ private theorem HasTypeA_substOpsAux
       obtain ⟨m', name', hmk, -⟩ := hsm o mk hf (some ty)
       simp only [hmk]
       exact .op
-  | fvar => exact .fvar
-  | bvar hl => exact .bvar hl
-  | abs _ ih => exact .abs ih
-  | quant _ _ ihtr ihbody => exact .quant ihtr ihbody
-  | app _ _ ihfn iharg => exact .app ihfn iharg
-  | ite _ _ _ ihc iht ihe => exact .ite ihc iht ihe
-  | eq _ _ ih1 ih2 => exact .eq ih1 ih2
+  | read hc => rw [substOpsAux_read]; exact .read hc
+  | bvar hl => rw [substOpsAux_bvar]; exact .bvar hl
+  | abs _ ih => rw [substOpsAux_abs]; exact .abs ih
+  | quant _ _ ihtr ihbody => rw [substOpsAux_quant]; exact .quant ihtr ihbody
+  | app _ _ ihfn iharg => rw [substOpsAux_app]; exact .app ihfn iharg
+  | ite _ _ _ ihc iht ihe => rw [substOpsAux_ite]; exact .ite ihc iht ihe
+  | eq _ _ ih1 ih2 => rw [substOpsAux_eq]; exact .eq ih1 ih2
 
 /-- A renaming maps an operator to an operator with the same interpretation. -/
 private theorem substOpsAux_op
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
     (hsm : OpRenaming opInterp sm) (m : T.Metadata) (o : T.Identifier) (ty : LMonoTy) :
     ∃ m' name', LExpr.substOps.substOpsAux (.op m o (some ty)) sm = .op m' name' (some ty) ∧
       opInterp name'.name = opInterp o.name := by
@@ -428,14 +479,14 @@ private theorem substOpsAux_op
 
 /-- An operator renaming keeps the value of a derivation (before the empty-map check). -/
 private theorem Denotes_substOpsAux
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
     (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {bvarVal : BVarVal tcInterp vt Δ}
-    {e : LExpr T.mono} {τ : LMonoTy} {h : LExpr.HasTypeA Δ e τ} {v : TyDenote tcInterp vt τ}
+    {e : LExprM T} {τ : LMonoTy} {h : LExpr.HasTypeA Δ e τ} {v : TyDenote tcInterp vt τ}
     (hd : Denotes tcInterp opInterp fvarVal vt bvarVal e τ h v)
     (h' : LExpr.HasTypeA Δ (LExpr.substOps.substOpsAux e sm) τ) :
     Denotes tcInterp opInterp fvarVal vt bvarVal (LExpr.substOps.substOpsAux e sm) τ h' v := by
   induction hd with
-  | const => exact .const _
+  | const => revert h'; rw [substOpsAux_const]; intro h'; exact .const _
   | @op _ bv m o ty _ =>
     obtain ⟨m', name', heq, hag⟩ := substOpsAux_op hsm m o ty
     revert h'
@@ -443,44 +494,54 @@ private theorem Denotes_substOpsAux
     intro h'
     rw [← hag]
     exact .op bv
-  | fvar => exact .fvar _
-  | bvar => exact .bvar _
+  | read => revert h'; rw [substOpsAux_read]; intro h'; exact Denotes.read_var _
+  | bvar => revert h'; rw [substOpsAux_bvar]; intro h'; exact .bvar _
   | @abs _ bv _ _ _ _ _ h_body _ _ _ ih =>
+    revert h'; rw [substOpsAux_abs]; intro h'
     exact .abs bv (h_body := HasTypeA_substOpsAux hsm h_body) fun x => ih x _
   | @app _ bv _ _ _ _ _ h_fn h_arg _ _ _ _ _ ihfn iharg =>
+    revert h'; rw [substOpsAux_app]; intro h'
     exact .app bv (h_fn := HasTypeA_substOpsAux hsm h_fn) (h_arg := HasTypeA_substOpsAux hsm h_arg)
       (ihfn _) (iharg _)
   | @ite_true _ bv _ _ _ _ _ h_c h_t _ _ _ _ ihc iht =>
+    revert h'; rw [substOpsAux_ite]; intro h'
     exact .ite_true bv (h_c := HasTypeA_substOpsAux hsm h_c) (h_t := HasTypeA_substOpsAux hsm h_t)
       (ihc _) (iht _)
   | @ite_false _ bv _ _ _ _ _ h_c h_e _ _ _ _ ihc ihe =>
+    revert h'; rw [substOpsAux_ite]; intro h'
     exact .ite_false bv (h_c := HasTypeA_substOpsAux hsm h_c) (h_e := HasTypeA_substOpsAux hsm h_e)
       (ihc _) (ihe _)
   | @eq_true _ bv _ _ _ _ h1 h2 _ _ _ _ ih1 ih2 =>
+    revert h'; rw [substOpsAux_eq]; intro h'
     exact .eq_true bv (h1 := HasTypeA_substOpsAux hsm h1) (h2 := HasTypeA_substOpsAux hsm h2)
       (ih1 _) (ih2 _)
   | @eq_false _ bv _ _ _ _ h1 h2 _ _ _ _ _ hne ih1 ih2 =>
+    revert h'; rw [substOpsAux_eq]; intro h'
     exact .eq_false bv (h1 := HasTypeA_substOpsAux hsm h1) (h2 := HasTypeA_substOpsAux hsm h2)
       (ih1 _) (ih2 _) hne
   | @quant_all_true _ bv _ _ _ _ _ h_body _ _ ih =>
+    revert h'; rw [substOpsAux_quant]; intro h'
     exact .quant_all_true bv (h_body := HasTypeA_substOpsAux hsm h_body) fun x => ih x _
   | @quant_all_false _ bv _ _ _ _ _ h_body _ w _ ih =>
+    revert h'; rw [substOpsAux_quant]; intro h'
     exact .quant_all_false bv (h_body := HasTypeA_substOpsAux hsm h_body) w (ih _)
   | @quant_exist_true _ bv _ _ _ _ _ h_body _ w _ ih =>
+    revert h'; rw [substOpsAux_quant]; intro h'
     exact .quant_exist_true bv (h_body := HasTypeA_substOpsAux hsm h_body) w (ih _)
   | @quant_exist_false _ bv _ _ _ _ _ h_body _ _ ih =>
+    revert h'; rw [substOpsAux_quant]; intro h'
     exact .quant_exist_false bv (h_body := HasTypeA_substOpsAux hsm h_body) fun x => ih x _
 
 /-- A term is well-typed when its operator renaming is (before the empty-map check). -/
 private theorem HasTypeA_of_substOpsAux
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
-    (hsm : OpRenaming opInterp sm) {e : LExpr T.mono} :
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
+    (hsm : OpRenaming opInterp sm) {e : LExprM T} :
     ∀ {Δ : List LMonoTy} {τ : LMonoTy},
       LExpr.HasTypeA Δ (LExpr.substOps.substOpsAux e sm) τ → LExpr.HasTypeA Δ e τ := by
   induction e with
-  | const => intro _ _ h; exact h
-  | bvar => intro _ _ h; exact h
-  | fvar => intro _ _ h; exact h
+  | const => intro _ _ h; rw [substOpsAux_const] at h; exact h
+  | bvar => intro _ _ h; rw [substOpsAux_bvar] at h; exact h
+  | read => intro _ _ h; rw [substOpsAux_read] at h; exact h
   | op m o oty =>
     intro Δ τ h
     simp only [LExpr.substOps.substOpsAux] at h
@@ -519,8 +580,8 @@ private theorem HasTypeA_of_substOpsAux
 
 /-- An operator renaming reflects typing. -/
 theorem HasTypeA_of_substOps
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
-    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
+    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ (e.substOps sm) τ) : LExpr.HasTypeA Δ e τ := by
   unfold LExpr.substOps at h
   split at h
@@ -529,8 +590,8 @@ theorem HasTypeA_of_substOps
 
 /-- An operator renaming preserves typing. -/
 theorem HasTypeA_substOps
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
-    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
+    (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) : LExpr.HasTypeA Δ (e.substOps sm) τ := by
   unfold LExpr.substOps
   split
@@ -539,9 +600,9 @@ theorem HasTypeA_substOps
 
 /-- An operator renaming preserves denotations. -/
 theorem denote_substOps
-    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExpr T.mono)}
+    {sm : Strata.Util.HMap T.Identifier (Option LMonoTy → LExprM T)}
     (hsm : OpRenaming opInterp sm) {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ)
-    {e : LExpr T.mono} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
+    {e : LExprM T} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
     (h' : LExpr.HasTypeA Δ (e.substOps sm) τ) :
     LExpr.denote tcInterp opInterp fvarVal vt bvarVal (e.substOps sm) τ h' =
       LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h := by

@@ -389,7 +389,7 @@ def setContainsSpecializations (pfunDecls : PolymorphicFuncDecls)
     (factory : Lambda.Factory CoreLParams) (e : Expression.Expr) : List FuncSpecialization :=
   let annots := Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
     (fun (e : Expression.Expr) => match e with
-      | .op _ _ (some ty) | .fvar _ _ (some ty) | .abs _ _ (some ty) _
+      | .op _ _ (some ty) | .read _ _ (some ty) | .abs _ _ (some ty) _
       | .quant _ _ _ (some ty) _ _ => [ty]
       | _ => [])
     e
@@ -857,7 +857,7 @@ def updateFactory (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Facto
     let rewritten ← mangleOpsInFunctionDecl polyfuncDecls factory tf
     let concreteEval := (factory.get? fs.name).bind (·.concreteEval)
     kept := kept.push { toFunc := markCopyOf fs.name rewritten, concreteEval }
-  return Lambda.Factory.ofArray kept
+  return Lambda.FactoryG.ofArray kept
 
 
 /-! ### The top-level transformation -/

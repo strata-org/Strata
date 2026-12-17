@@ -30,12 +30,12 @@ meta def fingerprint (p : UnorderedProgram) (includeTypes := false) : String :=
   let showConstrained (c : ConstrainedDecl) : String :=
     s!"{c.name} : {repr c.base} | {c.binder.name} | {showExpr c.constraint} | {c.free} | \
       {(c.witness.map showExpr).getD "-"}"
-  let showRhs : ExprOrNondet Core.Expression → String
+  let showRhs : ExprOrNondet CortexExpression → String
     | .det e => toString (repr e)
     | .nondet => "*"
-  let showInit : Cmd Core.Expression → String
+  let showInit : Cmd CortexExpression → String
     | .init x ty e _ => s!"{x.name} : {repr ty} := {showRhs e}"
-    | .set x e _ => s!"{x.name} := {showRhs e}"
+    | .set x e _ => s!"{x.identOf.name} := {showRhs e}"
     | .assert _ e _ | .assume _ e _ | .cover _ e _ => toString (repr e)
   "\n".intercalate <|
     p.constrained.map showConstrained ++
@@ -100,7 +100,7 @@ meta def handBuilt : UnorderedProgram :=
 precondition and a postcondition over the typed variable `x : $AnyObject`. -/
 meta def withContracts : UnorderedProgram :=
   let any := tcon "$AnyObject"
-  let x : Expr := .fvar Core.coreLoc ⟨"x", ()⟩ (some any)
+  let x : Expr := .read Core.coreLoc (.var ⟨"x", ()⟩) (some any)
   let cond : Expr := .eq Core.coreLoc x x
   { handBuilt with
     globals := [(⟨"g", ()⟩, mono any)]
@@ -268,7 +268,7 @@ info: "the program uses '$MkTypeTag', a name of the internal reference vocabular
   name := "C$TypeTag" }) }
 
 /-- An assertion that `$Null` is `$Null`. -/
-meta def nullAssert : Cmd Core.Expression :=
+meta def nullAssert : Cmd CortexExpression :=
   .assert "a" (.eq Core.coreLoc (mkOp "$Null") (mkOp "$Null")) .empty
 
 -- A program that uses `$Ref` as a type, or `$Null` as an operator, without declaring them is

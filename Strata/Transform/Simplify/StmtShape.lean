@@ -537,7 +537,8 @@ theorem simpCmd_values_sub (ctx : Ctx) (c : Imperative.Cmd Expression) {y : Core
   | .init x ty (.det e) md | .set x (.det e) md =>
     rcases mem_record hmem with ⟨rfl, -⟩ | ⟨h, -⟩
     · simp [Stmt.modifiedOrDefinedVars, HasVarsImp.modifiedVars, HasVarsImp.definedVars,
-        CmdExt.modifiedVars, CmdExt.definedVars, Cmd.modifiedVars, Cmd.definedVars] at hkey
+        CmdExt.modifiedVars, CmdExt.definedVars, Cmd.modifiedVars, Cmd.definedVars,
+        PureExpr.locVars, Core.Expression] at hkey
     · exact h
   | .init x ty .nondet md | .set x .nondet md => exact (mem_invalidateVar hmem).1
   | .assert l e md | .assume l e md | .cover l e md => exact hmem

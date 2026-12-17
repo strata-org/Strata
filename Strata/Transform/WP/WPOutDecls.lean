@@ -519,20 +519,26 @@ private theorem init_dw {f : Bool} {ty : P.Ty} {e : ExprOrNondet P} {md : MetaDa
       D2.post S2 ((DeclStep.tys s2 _).trans (liveDel_d h4)) hw.nmOK (by simpa using hx)
 
 /-- The declaration facts of the walk of a `set`. -/
-private theorem set_dw {f : Bool} {e : ExprOrNondet P} {md : MetaData P}
-    (h : (wpStmt κ d f (.cmd (.cmd (.set x e md)))).run st = .ok (r, st')) (hw : WFSt st) :
+private theorem set_dw {f : Bool} {loc : P.Location} {e : ExprOrNondet P} {md : MetaData P}
+    (h : (wpStmt κ d f (.cmd (.cmd (.set loc e md)))).run st = .ok (r, st')) (hw : WFSt st) :
     DeclW [] st st' (wDecls r.out.toList) := by
+  rcases P.loc_cases loc with ⟨x, rfl⟩ | hnone
+  rotate_left
+  · obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact .of_nil rfl
   cases f
   · cases e <;> simp only [wpStmt, Bool.not_false, ↓reduceIte] at h <;>
       obtain ⟨rfl, rfl⟩ := wm_run_pure_ok h <;> exact .of_nil rfl
   cases e with
   | det e =>
-    simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+    simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+      P.toIdent?_ofIdent] at h
     peel h ⟨⟨we, rd⟩, s1, h1⟩ ⟨n, s2, h2⟩
     split at h <;> peel h ⟨_, s3, h3⟩ ⟨_, s4, h4, ⟨⟩⟩ <;>
       exact .of_eq_nil (by simp [Rope.toList_one, wDecls])
   | nondet =>
-    simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+    simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+      P.toIdent?_ofIdent] at h
     peel h ⟨n, s2, h2⟩ ⟨xh, s3, h3⟩
     have m2 := (wName_w (D := []) h2).1
     have S2 : DeclStep st s2 := ⟨m2.avoid, m2.next, fun _ h' => (wName_keep h2).1 ▸ h', m2.nm⟩

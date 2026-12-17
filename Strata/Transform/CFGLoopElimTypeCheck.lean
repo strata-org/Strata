@@ -110,6 +110,11 @@ private theorem pre_congr {g₁ g₂ : DetCFG} (he : g₁.entry = g₂.entry)
   refine ⟨hl, ?_⟩
   rw [hdom, hr, domScopedB_eq, domScopedB_eq, hb]
 
+/-- Erasing the annotations of a Core expression keeps its variables. -/
+private theorem getVars_eraseTypes_core (e : Expression.Expr) :
+    Lambda.LExpr.LExpr.getVars (Lambda.LExpr.eraseTypes e) = Lambda.LExpr.LExpr.getVars e :=
+  LExpr.getVars_eraseTypes e
+
 /-- Erasing the annotations of a call's arguments keeps the variables its inputs read. -/
 private theorem inputVars_eraseTypes (args : List (CallArg Expression)) :
     (Calls.getInputExprs (args.map (CallArg.mapInput LExpr.eraseTypes))).flatMap
@@ -119,7 +124,7 @@ private theorem inputVars_eraseTypes (args : List (CallArg Expression)) :
   | nil => rfl
   | cons a args ih =>
     cases a <;> simp_all [Calls.getInputExprs, CallArg.mapInput, HasFvars.getFvars,
-      LExpr.getVars_eraseTypes]
+      getVars_eraseTypes_core]
 
 /-- Erasing the annotations of a command keeps the variables it reads, writes and declares. -/
 private theorem vars_eraseAnnots (c : Command) :
@@ -132,10 +137,10 @@ private theorem vars_eraseAnnots (c : Command) :
     | init _ _ e _ | set _ e _ =>
       cases e <;> simp [Command.eraseAnnots, Command.mapExpr, CmdExt.readVars,
         CmdExt.modifiedVars, CmdExt.definedVars, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
-        ExprOrNondet.getVars, HasFvars.getFvars, LExpr.getVars_eraseTypes]
+        ExprOrNondet.getVars, HasFvars.getFvars, getVars_eraseTypes_core]
     | _ => simp [Command.eraseAnnots, Command.mapExpr, CmdExt.readVars, CmdExt.modifiedVars,
         CmdExt.definedVars, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars, HasFvars.getFvars,
-        LExpr.getVars_eraseTypes]
+        getVars_eraseTypes_core]
   | call => exact ⟨inputVars_eraseTypes _, CallArg.getLhs_map_congr _ _, rfl⟩
 
 /-- Mapping the commands and guards of a CFG by functions that keep the variables they read,
@@ -166,7 +171,7 @@ private theorem pre_of_eraseAnnots {g₁ g₂ : DetCFG}
       Procedure.domScopedB g₁.computeDominators g₁.reachableLabels g₁ =
         Procedure.domScopedB g₂.computeDominators g₂.reachableLabels g₂ := by
   have hs : ∀ g : DetCFG, (DetCFG.eraseAnnots g).blocks.map summ = g.blocks.map summ :=
-    fun g => summ_mapCmdsGuards g vars_eraseAnnots fun e => LExpr.getVars_eraseTypes e
+    fun g => summ_mapCmdsGuards g vars_eraseAnnots fun e => getVars_eraseTypes_core e
   refine pre_congr (congrArg (·.entry) h :) ?_
   rw [← hs g₁, ← hs g₂, h]
 

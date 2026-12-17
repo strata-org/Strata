@@ -33,9 +33,9 @@ private def intListTy : LDatatype Unit :=
         testerName := "isCons" }
     ], constrs_ne := rfl }
 
-private def listLenBody : LExpr TP.mono :=
+private def listLenBody : LExprM TP :=
   let intListTy := LMonoTy.tcons "IntList" []
-  let xs : LExpr TP.mono := LExpr.fvar () ("xs" : TP.Identifier) (.some intListTy)
+  let xs : LExprM TP := LExpr.read () ("xs" : TP.Identifier) (.some intListTy)
   let isNil_xs := LExpr.app () (LExpr.op () ("isNil" : TP.Identifier) (.some (LMonoTy.arrow intListTy .bool))) xs
   let tl_xs := LExpr.app () (LExpr.op () ("IntList..tl" : TP.Identifier) (.some (LMonoTy.arrow intListTy intListTy))) xs
   let listLen_tl := LExpr.app () (LExpr.op () ("listLen" : TP.Identifier) (.some (LMonoTy.arrow intListTy .int))) tl_xs
@@ -62,7 +62,7 @@ private def peState : LState TP :=
     match LState.addFactory LState.init C.functions with
     | .error _ => panic "failed to add factory"
     | .ok s => s
-private def pe (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState e).fst
+private def pe (e : LExprM TP) : LExprM TP := (LExpr.evalWithLState 100 peState e).fst
 
 private def listLenAxioms := genRecursiveAxioms listLenFunc tf peState.config.factory pe ()
 
@@ -88,7 +88,7 @@ info: (∀ (bvar:int) (∀ (bvar:IntList) (((~listLen : (arrow IntList int))
   | .ok axs => return format axs[1]!
 
 -- Cons axiom trigger: innermost quantifier has trigger = LHS (listLen(Cons(%1,%0)))
-private def extractInnerTrigger : LExpr TP.mono → Option (LExpr TP.mono)
+private def extractInnerTrigger : LExprM TP → Option (LExprM TP)
   | .quant _ _ _ _ _ (.quant _ _ _ _ tr _) => some tr
   | _ => none
 
@@ -105,10 +105,10 @@ private def extractInnerTrigger : LExpr TP.mono → Option (LExpr TP.mono)
 --   if isNil(xs) then false
 --   else if hd(xs) == key then true
 --   else lookup(key, tl(xs))
-private def lookupBody : LExpr TP.mono :=
+private def lookupBody : LExprM TP :=
   let intListTy := LMonoTy.tcons "IntList" []
-  let key : LExpr TP.mono := LExpr.fvar () ("key" : TP.Identifier) (.some .int)
-  let xs : LExpr TP.mono := LExpr.fvar () ("xs" : TP.Identifier) (.some intListTy)
+  let key : LExprM TP := LExpr.read () ("key" : TP.Identifier) (.some .int)
+  let xs : LExprM TP := LExpr.read () ("xs" : TP.Identifier) (.some intListTy)
   let isNil_xs := LExpr.app () (LExpr.op () ("isNil" : TP.Identifier) (.some (LMonoTy.arrow intListTy .bool))) xs
   let hd_xs := LExpr.app () (LExpr.op () ("IntList..hd" : TP.Identifier) (.some (LMonoTy.arrow intListTy .int))) xs
   let tl_xs := LExpr.app () (LExpr.op () ("IntList..tl" : TP.Identifier) (.some (LMonoTy.arrow intListTy intListTy))) xs
@@ -134,10 +134,10 @@ private def peState2 : LState TP :=
     match LState.addFactory LState.init C.functions with
     | .error _ => panic "failed to add factory"
     | .ok s => s
-private def pe2 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState2 e).fst
+private def pe2 (e : LExprM TP) : LExprM TP := (LExpr.evalWithLState 100 peState2 e).fst
 
 -- Check that IntList..tl(Cons(%1,%0)) reduces
-private def testDestrReduce : LExpr TP.mono :=
+private def testDestrReduce : LExprM TP :=
   let cons := LExpr.app () (LExpr.app () (LExpr.op () ("Cons" : TP.Identifier) .none) (.bvar () 1)) (.bvar () 0)
   LExpr.app () (LExpr.op () ("IntList..tl" : TP.Identifier) .none) cons
 
@@ -172,7 +172,7 @@ info: (∀ (bvar:int) (∀ (bvar:int) (∀ (bvar:IntList) (((~lookup : (arrow in
   | .ok axs => return format axs[1]!
 
 -- Cons axiom trigger: innermost quantifier trigger = lookup(key, Cons(hd, tl))
-private def extractInnerTrigger3 : LExpr TP.mono → Option (LExpr TP.mono)
+private def extractInnerTrigger3 : LExprM TP → Option (LExprM TP)
   | .quant _ _ _ _ _ (.quant _ _ _ _ _ (.quant _ _ _ _ tr _)) => some tr
   | _ => none
 
@@ -191,16 +191,16 @@ info: ((~lookup : (arrow int (arrow IntList bool))) %2 ((~Cons : (arrow int (arr
 --   if isNil(xs) then Nil
 --   else if hd(xs) == key then Cons(val, tl(xs))
 --   else Cons(hd(xs), replace(key, tl(xs), val))
-private def replaceBody : LExpr TP.mono :=
+private def replaceBody : LExprM TP :=
   let intListTy := LMonoTy.tcons "IntList" []
   let consTy := LMonoTy.arrow .int (LMonoTy.arrow intListTy intListTy)
-  let key : LExpr TP.mono := .fvar () ("key" : TP.Identifier) (.some .int)
-  let xs  : LExpr TP.mono := .fvar () ("xs" : TP.Identifier) (.some intListTy)
-  let val : LExpr TP.mono := .fvar () ("val" : TP.Identifier) (.some .int)
+  let key : LExprM TP := .read () ("key" : TP.Identifier) (.some .int)
+  let xs  : LExprM TP := .read () ("xs" : TP.Identifier) (.some intListTy)
+  let val : LExprM TP := .read () ("val" : TP.Identifier) (.some .int)
   let isNil_xs := LExpr.app () (.op () ("isNil" : TP.Identifier) (.some (LMonoTy.arrow intListTy .bool))) xs
   let hd_xs := LExpr.app () (.op () ("IntList..hd" : TP.Identifier) (.some (LMonoTy.arrow intListTy .int))) xs
   let tl_xs := LExpr.app () (.op () ("IntList..tl" : TP.Identifier) (.some (LMonoTy.arrow intListTy intListTy))) xs
-  let cons (a b : LExpr TP.mono) := LExpr.app () (LExpr.app () (.op () ("Cons" : TP.Identifier) (.some consTy)) a) b
+  let cons (a b : LExprM TP) := LExpr.app () (LExpr.app () (.op () ("Cons" : TP.Identifier) (.some consTy)) a) b
   let rec_call := LExpr.app () (LExpr.app () (LExpr.app () (.op () ("replace" : TP.Identifier) (.some (LMonoTy.arrow .int (LMonoTy.arrow intListTy (LMonoTy.arrow .int intListTy))))) key) tl_xs) val
   .ite () isNil_xs (.op () ("Nil" : TP.Identifier) (.some intListTy))
     (.ite () (.eq () hd_xs key) (cons val tl_xs) (cons hd_xs rec_call))
@@ -222,7 +222,7 @@ private def peState3 : LState TP :=
     match LState.addFactory LState.init C.functions with
     | .error _ => panic "failed to add factory"
     | .ok s => s
-private def pe3 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState3 e).fst
+private def pe3 (e : LExprM TP) : LExprM TP := (LExpr.evalWithLState 100 peState3 e).fst
 
 private def replaceAxioms := genRecursiveAxioms replaceFunc tf peState3.config.factory pe3 ()
 
@@ -269,9 +269,9 @@ private def polyListTy : LDatatype Unit :=
 
 -- sumList(xs: PList int) : int
 --   if isPNil(xs) then 0 else phd(xs) + sumList(ptl(xs))
-private def sumListBody : LExpr TP.mono :=
+private def sumListBody : LExprM TP :=
   let intPListTy := LMonoTy.tcons "PList" [.int]
-  let xs : LExpr TP.mono := .fvar () ("xs" : TP.Identifier) (.some intPListTy)
+  let xs : LExprM TP := .read () ("xs" : TP.Identifier) (.some intPListTy)
   let isNil_xs := LExpr.app () (.op () ("isPNil" : TP.Identifier) (.some (LMonoTy.arrow intPListTy .bool))) xs
   let hd_xs := LExpr.app () (.op () ("PList..phd" : TP.Identifier) (.some (LMonoTy.arrow intPListTy .int))) xs
   let tl_xs := LExpr.app () (.op () ("PList..ptl" : TP.Identifier) (.some (LMonoTy.arrow intPListTy intPListTy))) xs
@@ -297,7 +297,7 @@ private def peState4 : LState TP :=
     match LState.addFactory LState.init C.functions with
     | .error _ => panic "failed to add factory"
     | .ok s => s
-private def pe4 (e : LExpr TP.mono) : LExpr TP.mono := (LExpr.evalWithLState 100 peState4 e).fst
+private def pe4 (e : LExprM TP) : LExprM TP := (LExpr.evalWithLState 100 peState4 e).fst
 
 private def sumListAxioms := genRecursiveAxioms sumListFunc tf4 peState4.config.factory pe4 ()
 

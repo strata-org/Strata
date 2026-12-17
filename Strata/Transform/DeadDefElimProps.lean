@@ -65,6 +65,16 @@ private theorem mem_insertGuard {h : Std.HashSet P.Ident} {g : ExprOrNondet P} {
     y ∈ insertGuard h g ↔ y ∈ h ∨ y ∈ g.getVars := by
   cases g <;> simp [insertGuard, ExprOrNondet.getVars, mem_insertFV]
 
+omit [HasFvars P] in
+/-- Inserting a list of identifiers adds exactly them. -/
+private theorem mem_foldl_insert_list {y : P.Ident} :
+    ∀ {h : Std.HashSet P.Ident} {l : List P.Ident},
+      y ∈ l.foldl (fun h x => h.insert x) h ↔ y ∈ h ∨ y ∈ l
+  | _, [] => by simp
+  | _, a :: l => by
+    rw [List.foldl_cons, mem_foldl_insert_list]
+    simp [or_assoc, or_left_comm, eq_comm (a := y)]
+
 /-- Inserting the identifiers of a list of call arguments adds exactly their identifiers. -/
 private theorem mem_foldl_insertCallArg {y : P.Ident} :
     ∀ {h : Std.HashSet P.Ident} {args : List (CallArg P)},
@@ -89,7 +99,7 @@ private theorem mem_foldl_insertInv {y : P.Ident} :
 private theorem mem_insertCmd {h : Std.HashSet P.Ident} {c : CmdExt P} {y : P.Ident} :
     y ∈ insertCmd h c ↔ y ∈ h ∨ y ∈ Stmt.idents (.cmd c : PStmt P) := by
   rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;>
-    simp [insertCmd, Stmt.idents, mem_insertFV, mem_foldl_insertCallArg, or_assoc, or_left_comm,
+    simp [insertCmd, Stmt.idents, mem_foldl_insert_list, mem_insertFV, mem_foldl_insertCallArg, or_assoc, or_left_comm,
       or_comm, eq_comm (a := y)]
 
 omit [LawfulBEq P.Ident] in

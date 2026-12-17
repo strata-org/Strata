@@ -120,7 +120,8 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
         throw .programInitTargetAlreadyDefined
       let v ← InterpEffects.choose (P := P) factory store.get ty
       return store.update name v
-    | .set name (.det e) _ =>
+    | .set loc (.det e) _ =>
+      let some name := P.toIdent? loc | throw .programSetTargetUndefined
       match store.get name with
       | none => throw .programSetTargetUndefined
       | some old =>
@@ -130,7 +131,8 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
           if ops.isValue factory v && ops.sameType factory old v then
             return store.update name v
           else throw .illTypedValue
-    | .set name .nondet _ =>
+    | .set loc .nondet _ =>
+      let some name := P.toIdent? loc | throw .programSetTargetUndefined
       match store.get name with
       | none => throw .programSetTargetUndefined
       | some old =>

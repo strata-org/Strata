@@ -470,7 +470,7 @@ def otherDecls : List Core.Decl :=
 def rigidF (isRecursive : Bool) : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := ["a"], isRecursive,
     inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 -- A synonym `$__rigid_f_a` before other declarations does not make `a` `int`.
 /-- info: REJECTED: Rigid type variable 'a' was refined to 'int' -/
@@ -508,7 +508,7 @@ info: REJECTED: Type $__rigid_f_a is not an instance of a previously registered 
 #eval firstLineOf <| coreVerdict
   { decls := [.func { rigidF false with
       output := .ftvar "a",
-      body := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.tcons "$__rigid_f_a" []))) }
+      body := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.tcons "$__rigid_f_a" []))) }
     .empty] }
 
 /-- `procedure P<a> (x : a)` with no conditions and an empty body. -/
@@ -526,7 +526,7 @@ def rigidP : Core.Procedure :=
     .proc { rigidP with
       body := .structured [
         Core.Statement.init ⟨"y", ()⟩ (.forAll [] rigidPA) .nondet .empty,
-        Core.Statement.set ⟨"y", ()⟩ (.fvar Core.coreLoc ⟨"x", ()⟩ none) .empty] false }
+        Core.Statement.set ⟨"y", ()⟩ (.read Core.coreLoc ⟨"x", ()⟩ none) .empty] false }
       .empty] }
 
 -- A type `$__rigid_P_a` the program declares is not taken for the rigid type of
@@ -546,8 +546,8 @@ instance of a previously registered type!
 #eval firstLineOf <| coreVerdict
   { decls := [.proc { rigidP with
       spec := { preconditions := [("p",
-                  ⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"x", ()⟩ (some rigidPA))
-                     (.fvar Core.coreLoc ⟨"x", ()⟩ none), .Default, #[]⟩)],
+                  ⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"x", ()⟩ (some rigidPA))
+                     (.read Core.coreLoc ⟨"x", ()⟩ none), .Default, #[]⟩)],
                 postconditions := [] } } .empty] }
 
 -- A lemma binder annotated `$__rigid_bad_a` is not taken for the type of `a`.
@@ -666,7 +666,7 @@ refined to '$__rigid_P_a'
   { decls := [rigidDeclared "P",
     .proc { rigidPMap with
       spec := { preconditions :=
-                  [("p", ⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P"),
+                  [("p", ⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P"),
                     .Default, #[]⟩)],
                 postconditions := [] } } .empty] }
 
@@ -677,7 +677,7 @@ refined to '$__rigid_P_a'
   { decls := [rigidDeclared "P",
     .proc { rigidPMap with
       body := .structured [Core.Statement.assert "a"
-        (.eq Core.coreLoc (.fvar Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P")) .empty] false }
+        (.eq Core.coreLoc (.read Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P")) .empty] false }
     .empty] }
 
 -- The same holds for a lemma over a map bound at the type of `a`.
@@ -832,7 +832,7 @@ def factoryWith (base : Lambda.Factory Core.CoreLParams) (f : Core.Function) :
 
 /-- The default factory with the function `idf<$__ty0>` added. -/
 def reservedFactory : Lambda.Factory Core.CoreLParams :=
-  factoryWith Lambda.Factory.default
+  factoryWith Lambda.FactoryG.default
     { name := ⟨"idf", ()⟩, typeArgs := ["$__ty0"],
       inputs := [(⟨"x", ()⟩, .ftvar "$__ty0")], output := .ftvar "$__ty0" }
 
@@ -969,7 +969,7 @@ private def absVarTypes (typeArgs : List String) (binderTy annotTy : String) :
     List Lambda.LMonoTy :=
   let call : Core.Expression.Expr :=
     .app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none)
-      (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar annotTy)))
+      (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar annotTy)))
   let rec go : Core.Expression.Expr → List Lambda.LMonoTy
     | .quant _ _ _ ty _ b => ty.toList ++ go b
     | _ => []

@@ -94,6 +94,12 @@ def firstUntaken (taken : String → Bool) (cand : Nat → String) : Nat → Nat
 def freshNameBy (taken : String → Bool) (fuel : Nat) (base : String) : String :=
   firstUntaken taken (fun k => if k = 0 then base else base ++ "_" ++ toString k) (fuel + 1) 0
 
+/-- `base` if it is not `taken`, else the first of `base@1`, `base@2`, … (`disambiguate`) that is
+    not. The search stops after `fuel + 1` candidates, so it finds an untaken one when at most
+    `fuel` names are taken. The result avoids only what `taken` accepts. -/
+def findUniqueBy (taken : String → Bool) (fuel : Nat) (base : String) : String :=
+  firstUntaken taken (fun k => if k = 0 then base else disambiguate base k) (fuel + 1) 0
+
 /-- A fresh name for each of `bases` in turn, as `freshNameBy` picks it, avoiding the names
     `taken` accepts and the names picked before it. `fuel` bounds the number of taken names. -/
 def freshNamesBy (taken : String → Bool) (fuel : Nat) : List String → List String

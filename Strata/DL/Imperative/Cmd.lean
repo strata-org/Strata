@@ -74,7 +74,7 @@ inductive Cmd (P : PureExpr) : Type where
   | init     (name : P.Ident) (ty : P.Ty) (e : ExprOrNondet P) (md : (MetaData P))
   /-- Assign `e` to a pre-existing variable `name`.
       When `e` is `.nondet`, assigns an arbitrary value (havoc semantics). -/
-  | set      (name : P.Ident) (e : ExprOrNondet P) (md : (MetaData P))
+  | set      (loc : P.Location) (e : ExprOrNondet P) (md : (MetaData P))
   /-- Observe condition `b` at this point, as an event of kind `kind`. The state
     is unchanged whatever `b` evaluates to; the kind tells analyses how to read
     the observation (see `EventKind`). -/
@@ -138,9 +138,9 @@ theorem Cmd.cover.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData 
 abbrev Cmds (P : PureExpr) := List (Cmd P)
 
 instance [Inhabited P.Ident]: Inhabited (Cmd P) where
-  default := .set default .nondet default
+  default := .set (P.ofIdent default) .nondet default
 
-@[grind] def Cmd.beq [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)]
+@[grind] def Cmd.beq [BEq P.Ident] [BEq P.Location] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)]
     (a b : Cmd P) : Bool :=
   match a, b with
   | .init n1 t1 e1 md1, .init n2 t2 e2 md2 =>
@@ -150,7 +150,7 @@ instance [Inhabited P.Ident]: Inhabited (Cmd P) where
     k1 == k2 && l1 == l2 && b1 == b2 && md1 == md2
   | _, _ => false
 
-instance [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (Cmd P) where
+instance [BEq P.Ident] [BEq P.Location] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (Cmd P) where
   beq := Cmd.beq
 
 theorem Cmd.beq_eq {P : PureExpr} [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr]
@@ -238,7 +238,7 @@ while the declaration is not, leaving them dangling). -/
     (subst : List (P.Ident × P.Ident)) (c : Cmd P) : Cmd P :=
   match c with
   | .init name ty e md => .init name ty (ExprOrNondet.substIdentMany subst e) md
-  | .set name e md => .set (renameLookup subst name) (ExprOrNondet.substIdentMany subst e) md
+  | .set name e md => .set (P.mapLocIdent (renameLookup subst) name) (ExprOrNondet.substIdentMany subst e) md
   | .assert label b md => .assert label (substFvarManyExpr subst b) md
   | .assume label b md => .assume label (substFvarManyExpr subst b) md
   | .cover label b md => .cover label (substFvarManyExpr subst b) md
@@ -257,7 +257,7 @@ class HasHavoc (P : PureExpr) (CmdT : Type) where
   havoc : P.Ident → MetaData P → CmdT
 
 instance : HasHavoc P (Cmd P) where
-  havoc x md := .set x .nondet md
+  havoc x md := .set (P.ofIdent x) .nondet md
 
 /-- Declare a variable with a given type and value (deterministic or non-deterministic). -/
 class HasInit (P : PureExpr) (CmdT : Type) where
@@ -402,7 +402,7 @@ instance : HasPassiveCmds P (CmdExt P) where
   assume l e md := .cmd (.assume l e md)
 
 instance : HasHavoc P (CmdExt P) where
-  havoc x md := .cmd (.set x .nondet md)
+  havoc x md := .cmd (.set (P.ofIdent x) .nondet md)
 
 instance : HasInit P (CmdExt P) where
   init x ty e md := .cmd (.init x ty e md)
@@ -424,7 +424,7 @@ mutual
 @[expose] def Cmd.getVars [HasFvars P] (c : Cmd P) : List P.Ident :=
   match c with
   | .init _ _ e _ => e.getVars
-  | .set _ e _ => e.getVars
+  | .set loc e _ => P.locFvars loc ++ e.getVars
   | .assert _ e _ => HasFvars.getFvars e
   | .assume _ e _ => HasFvars.getFvars e
   | .cover _ e _ => HasFvars.getFvars e
@@ -454,7 +454,7 @@ end
 @[expose] def Cmd.modifiedVars (c : Cmd P) : List P.Ident :=
   match c with
   | .init _ _ _ _ => []
-  | .set name _ _ => [name]
+  | .set name _ _ => P.locVars name
   | .assert _ _ _ => []
   | .assume _ _ _ => []
   | .cover _ _ _ => []
@@ -544,8 +544,8 @@ def formatCmd (P : PureExpr) (c : Cmd P)
   match c with
   | .init name ty (.det e) _md => f!"init ({name} : {ty}) := {e}"
   | .init name ty .nondet _md => f!"init ({name} : {ty})"
-  | .set name (.det e) _md => f!"{name} := {e}"
-  | .set name .nondet _md => f!"havoc {name}"
+  | .set name (.det e) _md => f!"{(P.toIdent? name).map (fun x => format x) |>.getD "<location>"} := {e}"
+  | .set name .nondet _md => f!"havoc {(P.toIdent? name).map (fun x => format x) |>.getD "<location>"}"
   | .assert label b _md => f!"assert [{label}] {b}"
   | .assume label b _md => f!"assume [{label}] {b}"
   | .cover label b _md => f!"cover [{label}] {b}"

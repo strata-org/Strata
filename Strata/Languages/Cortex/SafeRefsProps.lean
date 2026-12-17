@@ -79,17 +79,37 @@ section Eval
 variable {M : Fac}
 
 /-- The annotation of an application is the application of the annotations. -/
-private theorem annotateFvars_app (ann : Core.Expression.Ident → Option LMonoTy) (m) (f a : Expr) :
-    (LExpr.app m f a).annotateFvars ann = .app m (f.annotateFvars ann) (a.annotateFvars ann) :=
-  rfl
+private theorem annotateFvars_app (ann : Core.Expression.Ident → Option LMonoTy) (m) (f a : CExpr) :
+    (LExpr.app m f a).annotateFvars ann = .app m (f.annotateFvars ann) (a.annotateFvars ann) := by
+  simp
+
+/-- Inversion of the typing of an annotated application. -/
+private def hasTypeA_app_inv_ann {ann : Core.Expression.Ident → Option LMonoTy} {m} {f a : CExpr}
+    {τ : LMonoTy} (h : ((LExpr.app m f a).annotateFvars ann).HasTypeA [] τ) :
+    Σ' aty, (f.annotateFvars ann).HasTypeA [] (.arrow aty τ) ∧ (a.annotateFvars ann).HasTypeA [] aty := by
+  rw [annotateFvars_app] at h
+  exact HasTypeA.app_inv h
+
+/-- Inversion of the typing of an annotated equality. -/
+private def hasTypeA_eq_inv_ann {ann : Core.Expression.Ident → Option LMonoTy} {m} {a b : CExpr}
+    {τ : LMonoTy} (h : ((LExpr.eq m a b).annotateFvars ann).HasTypeA [] τ) :
+    Σ' ty, (τ = .bool) ∧ (a.annotateFvars ann).HasTypeA [] ty ∧ (b.annotateFvars ann).HasTypeA [] ty := by
+  rw [LExpr.annotateFvars_eq] at h
+  exact HasTypeA.eq_inv h
+
+/-- Denotations of equal expressions at one type are equal. -/
+private theorem denote_cast_nil {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal Core.CoreLParams tc} {vt : TyVarVal} {e₁ e₂ : CExpr} {τ : LMonoTy}
+    (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ) (h₂ : e₂.HasTypeA [] τ) :
+    LExpr.denote tc op fv vt .nil e₁ τ h₁ = LExpr.denote tc op fv vt .nil e₂ τ h₂ := by
+  subst he; rfl
 
 /-- A store that defines an application defines its function and its argument. -/
-private theorem defines_app {σ : Store} {tc} {m} {f a : Expr} :
+private theorem defines_app {σ : Store} {tc} {m} {f a : CExpr} :
     ValStore.Defines (T := Core.CoreLParams) σ tc (.app m f a) ↔
       ValStore.Defines (T := Core.CoreLParams) σ tc f ∧
         ValStore.Defines (T := Core.CoreLParams) σ tc a := by
-  simp only [ValStore.Defines, getVars_eq_freeVars_idents, LExpr.freeVars, List.map_append,
-    List.mem_append]
+  simp only [ValStore.Defines, LExpr.LExpr.getVars, List.mem_append]
   exact ⟨fun h => ⟨fun x hx => h x (.inl hx), fun x hx => h x (.inr hx)⟩,
     fun h x hx => hx.elim (h.1 x) (h.2 x)⟩
 
@@ -102,7 +122,7 @@ private theorem isGround_arrow {a b : LMonoTy} (h : (LMonoTy.arrow a b).IsGround
   exact h
 
 /-- An evaluated expression has a ground type whose sort is its value's. -/
-private theorem eval_typed {σ : Store} {e : Expr} {v : SemValue}
+private theorem eval_typed {σ : Store} {e : CExpr} {v : SemValue}
     (h : e.denoteEval M σ = some v) :
     ∃ τ, (e.annotateFvars (ValStore.ann (T := Core.CoreLParams) σ)).HasTypeA [] τ ∧
       τ.IsGround ∧ v.sort = τ.substTyVars M.tyVarVal := by
@@ -119,7 +139,7 @@ private theorem isOfTy_iff {v : SemValue} {τ : LMonoTy} (hg : τ.IsGround) :
   · rw [h, ← hg.substTyVars_eq refTyVarVal M.tyVarVal, hg]
 
 /-- An evaluated expression's value is of the expression's type. -/
-private theorem isOfTy_of_eval {σ : Store} {e : Expr} {v : SemValue} {τ : LMonoTy}
+private theorem isOfTy_of_eval {σ : Store} {e : CExpr} {v : SemValue} {τ : LMonoTy}
     (h : e.denoteEval M σ = some v)
     (hτ : (e.annotateFvars (ValStore.ann (T := Core.CoreLParams) σ)).HasTypeA [] τ) :
     IsOfTy M v τ := by
@@ -130,25 +150,25 @@ private theorem isOfTy_of_eval {σ : Store} {e : Expr} {v : SemValue} {τ : LMon
 /-- The denotation of an annotated application applies the denotation of its function to that
 of its argument. -/
 private theorem denote_app_ann {tc : TyConstrInterp} {op : OpInterp tc}
-    {fv : FreeVarVal Core.CoreLParams tc} {vt : TyVarVal} {ann} {m} {f a : Expr} {aty τ : LMonoTy}
+    {fv : FreeVarVal Core.CoreLParams tc} {vt : TyVarVal} {ann} {m} {f a : CExpr} {aty τ : LMonoTy}
     (hF : (f.annotateFvars ann).HasTypeA [] (.arrow aty τ))
     (hA : (a.annotateFvars ann).HasTypeA [] aty)
     {h : ((LExpr.app m f a).annotateFvars ann).HasTypeA [] τ} :
     LExpr.denote tc op fv vt .nil ((LExpr.app m f a).annotateFvars ann) τ h =
       LExpr.denote tc op fv vt .nil (f.annotateFvars ann) _ hF
         (LExpr.denote tc op fv vt .nil (a.annotateFvars ann) aty hA) :=
-  denote_app .nil hF hA h
+  (denote_cast_nil (annotateFvars_app ann m f a) h (.app hF hA)).trans (denote_app .nil hF hA _)
 
 /-- An application of a function and an argument with given values evaluates, in another store,
 to the same value when the function and the argument do. -/
-private theorem eval_app_of {σ σ' : Store} {m m' : Core.ExpressionMetadata} {f f' a a' : Expr}
+private theorem eval_app_of {σ σ' : Store} {m m' : Core.ExpressionMetadata} {f f' a a' : CExpr}
     {u w v : SemValue} (h : (LExpr.app m f a).denoteEval M σ = some v)
     (hf : f.denoteEval M σ = some u) (hf' : f'.denoteEval M σ' = some u)
     (ha : a.denoteEval M σ = some w) (ha' : a'.denoteEval M σ' = some w) :
     (LExpr.app m' f' a').denoteEval M σ' = some v := by
   letI := M.model.allInhabited
   obtain ⟨-, τ, hτ, hg, rfl⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp h
-  obtain ⟨aty, hF, hA⟩ := HasTypeA.app_inv hτ
+  obtain ⟨aty, hF, hA⟩ := hasTypeA_app_inv_ann hτ
   obtain ⟨-, τf, hτf, hgf, rfl⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp hf
   obtain ⟨hdf', τf', hτf', hgf', hu⟩ :=
     (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp hf'
@@ -163,8 +183,8 @@ private theorem eval_app_of {σ σ' : Store} {m m' : Core.ExpressionMetadata} {f
   have hfu := eq_of_heq (SemValue.mk.inj hu).2.2
   have hwu := eq_of_heq (SemValue.mk.inj hw).2.2
   refine (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mpr
-    ⟨defines_app.2 ⟨hdf', hda'⟩, τ, .app hτf' hτa', hg, ?_⟩
-  unfold LExpr.denoteEvalResult
+    ⟨defines_app.2 ⟨hdf', hda'⟩, τ, (by rw [LExpr.annotateFvars_app]; exact .app hτf' hτa'), hg, ?_⟩
+  rw [LExpr.denoteEvalResult_core (T := Core.CoreLParams)]
   congr 1
   exact (denote_app_ann hF hA).trans ((congr hfu hwu).trans (denote_app_ann hτf' hτa').symm)
 
@@ -175,7 +195,7 @@ private theorem isGround_of_isOfTy {v : SemValue} {τ : LMonoTy} (hv : IsOfTy M 
   exact hτ ▸ LSort.toMonoTy_isGround _
 
 /-- The type of an evaluated expression is the type its value has. -/
-private theorem hasType_of_isOfTy {σ : Store} {e : Expr} {v : SemValue} {τ : LMonoTy}
+private theorem hasType_of_isOfTy {σ : Store} {e : CExpr} {v : SemValue} {τ : LMonoTy}
     (h : e.denoteEval M σ = some v) (hv : IsOfTy M v τ) :
     (e.annotateFvars (ValStore.ann (T := Core.CoreLParams) σ)).HasTypeA [] τ := by
   obtain ⟨τ', hτ', hg, hs⟩ := eval_typed h
@@ -185,7 +205,7 @@ private theorem hasType_of_isOfTy {σ : Store} {e : Expr} {v : SemValue} {τ : L
 
 /-- A variable of the function of an application chain is a variable of the chain. -/
 private theorem mem_freeVars_mkApp {x} :
-    ∀ (es : List Expr) {g : Expr}, x ∈ g.freeVars → x ∈ (mkApp g es).freeVars
+    ∀ (es : List CExpr) {g : CExpr}, x ∈ g.freeVars → x ∈ (LExpr.mkApp Core.coreLoc g es).freeVars
   | [], _, h => h
   | e :: es, g, h => mem_freeVars_mkApp es (g := .app Core.coreLoc g e) (by
       simp only [LExpr.freeVars, List.mem_append]
@@ -193,24 +213,24 @@ private theorem mem_freeVars_mkApp {x} :
 
 /-- The function of a well-typed application chain is well typed. -/
 private theorem mkApp_spine {ann : Core.Expression.Ident → Option LMonoTy} :
-    ∀ (es : List Expr) {g : Expr} {τ}, ((mkApp g es).annotateFvars ann).HasTypeA [] τ →
+    ∀ (es : List CExpr) {g : CExpr} {τ}, ((LExpr.mkApp Core.coreLoc g es).annotateFvars ann).HasTypeA [] τ →
       ∃ τg, (g.annotateFvars ann).HasTypeA [] τg
   | [], _, _, h => ⟨_, h⟩
   | _ :: es, _, _, h => by
     obtain ⟨_, h1⟩ := mkApp_spine es h
-    obtain ⟨_, hF, -⟩ := HasTypeA.app_inv h1
+    obtain ⟨_, hF, -⟩ := hasTypeA_app_inv_ann h1
     exact ⟨_, hF⟩
 
 /-- In an evaluated application chain whose function evaluates, the application of the function
 to the first argument evaluates, and so does that argument. -/
-private theorem eval_mkApp_head {σ : Store} {e g : Expr} {es : List Expr} {u v : SemValue}
-    (h : (mkApp g (e :: es)).denoteEval M σ = some v) (hg : g.denoteEval M σ = some u) :
+private theorem eval_mkApp_head {σ : Store} {e g : CExpr} {es : List CExpr} {u v : SemValue}
+    (h : (LExpr.mkApp Core.coreLoc g (e :: es)).denoteEval M σ = some v) (hg : g.denoteEval M σ = some u) :
     ∃ aty τ1 u1 w, (LExpr.app Core.coreLoc g e).denoteEval M σ = some u1 ∧
       e.denoteEval M σ = some w ∧ IsOfTy M u (.arrow aty τ1) ∧ IsOfTy M w aty ∧
       IsOfTy M u1 τ1 := by
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp h
   obtain ⟨τ1, h1⟩ := mkApp_spine es hτ
-  obtain ⟨aty, hF, hA⟩ := HasTypeA.app_inv h1
+  obtain ⟨aty, hF, hA⟩ := hasTypeA_app_inv_ann h1
   obtain ⟨τg, hτg, hgg, -⟩ := eval_typed hg
   obtain rfl := HasTypeA_unique hτg hF
   obtain ⟨hga, hg1⟩ := isGround_arrow hgg
@@ -224,11 +244,11 @@ private theorem eval_mkApp_head {σ : Store} {e g : Expr} {es : List Expr} {u v 
 /-- An application chain evaluates, in another store, to the same value when its function
 and each of its arguments do. -/
 private theorem eval_mkApp_of {σ σ' : Store} :
-    ∀ {es es' : List Expr} {g g' : Expr} {u v : SemValue},
+    ∀ {es es' : List CExpr} {g g' : CExpr} {u v : SemValue},
       List.Rel₂ (fun e e' => ∀ w, e.denoteEval M σ = some w → e'.denoteEval M σ' = some w)
         es es' →
-      (mkApp g es).denoteEval M σ = some v → g.denoteEval M σ = some u →
-      g'.denoteEval M σ' = some u → (mkApp g' es').denoteEval M σ' = some v
+      (LExpr.mkApp Core.coreLoc g es).denoteEval M σ = some v → g.denoteEval M σ = some u →
+      g'.denoteEval M σ' = some u → (LExpr.mkApp Core.coreLoc g' es').denoteEval M σ' = some v
   | _, _, _, _, _, _, .nil, h, hg, hg' => hg'.trans (hg.symm.trans h)
   | _, _, _, _, _, _, .cons he hes, h, hg, hg' => by
     obtain ⟨_, _, _, _, h1, ha, -⟩ := eval_mkApp_head h hg
@@ -238,10 +258,10 @@ private theorem eval_mkApp_of {σ σ' : Store} :
 /-- An application chain whose function and arguments evaluate to values of the function's
 argument types evaluates to a value of its result type. -/
 private theorem eval_mkApp_typed {σ : Store} :
-    ∀ {es : List Expr} {ts : List LMonoTy} {g : Expr} {u : SemValue} {res : LMonoTy},
+    ∀ {es : List CExpr} {ts : List LMonoTy} {g : CExpr} {u : SemValue} {res : LMonoTy},
       List.Rel₂ (fun e t => ∃ w, e.denoteEval M σ = some w ∧ IsOfTy M w t) es ts →
       g.denoteEval M σ = some u → IsOfTy M u (ts.foldr LMonoTy.arrow res) →
-      ∃ v, (mkApp g es).denoteEval M σ = some v ∧ IsOfTy M v res
+      ∃ v, (LExpr.mkApp Core.coreLoc g es).denoteEval M σ = some v ∧ IsOfTy M v res
   | _, _, _, u, _, .nil, hg, hu => ⟨u, hg, hu⟩
   | _, _, _, _, _, .cons ⟨_, he, hw⟩ hes, hg, hu => by
     have hF := hasType_of_isOfTy hg hu
@@ -249,9 +269,9 @@ private theorem eval_mkApp_typed {σ : Store} :
     have hd : ValStore.Defines (T := Core.CoreLParams) σ M.model.tcInterp
         (.app Core.coreLoc _ _) := defines_app.2 ⟨LExpr.denoteEval_defines hg,
           LExpr.denoteEval_defines he⟩
-    have h1 := LExpr.denoteEval_of_hasTypeA hd (.app hF hA)
+    have h1 := LExpr.denoteEval_of_hasTypeA hd (by rw [LExpr.annotateFvars_app]; exact .app hF hA)
       (isGround_arrow (isGround_of_isOfTy hu)).2
-    exact eval_mkApp_typed (g := .app Core.coreLoc _ _) hes h1 (isOfTy_of_eval h1 (.app hF hA))
+    exact eval_mkApp_typed (g := .app Core.coreLoc _ _) hes h1 (isOfTy_of_eval h1 (by rw [LExpr.annotateFvars_app]; exact .app hF hA))
 
 /-- A value has one type. -/
 private theorem isOfTy_unique {v : SemValue} {τ τ' : LMonoTy} (h : IsOfTy M v τ)
@@ -265,8 +285,8 @@ private theorem isOfTy_unique {v : SemValue} {τ τ' : LMonoTy} (h : IsOfTy M v 
 function that evaluates, evaluate to values of those types, and the chain to a value of the
 result type. -/
 private theorem eval_mkApp_inv {σ : Store} :
-    ∀ {es : List Expr} {ts : List LMonoTy} {g : Expr} {u v : SemValue} {res : LMonoTy},
-      es.length = ts.length → (mkApp g es).denoteEval M σ = some v →
+    ∀ {es : List CExpr} {ts : List LMonoTy} {g : CExpr} {u v : SemValue} {res : LMonoTy},
+      es.length = ts.length → (LExpr.mkApp Core.coreLoc g es).denoteEval M σ = some v →
       g.denoteEval M σ = some u → IsOfTy M u (ts.foldr LMonoTy.arrow res) →
       List.Rel₂ (fun e t => ∃ w, e.denoteEval M σ = some w ∧ IsOfTy M w t) es ts ∧
         IsOfTy M v res
@@ -294,17 +314,21 @@ private theorem isGround_foldr {res : LMonoTy} (hres : res.IsGround) :
 /-- An operator at a ground annotation evaluates to its interpretation at that sort. -/
 private theorem eval_op_val {m : Core.ExpressionMetadata} {n : String} {ty : LMonoTy}
     (hg : ty.IsGround) (σ : Store) :
-    (LExpr.op m ⟨n, ()⟩ (some ty) : Expr).denoteEval M σ =
+    (LExpr.op m ⟨n, ()⟩ (some ty) : CExpr).denoteEval M σ =
       some ⟨M.model.tcInterp, ty.substTyVars M.tyVarVal,
         M.model.opInterp n (ty.substTyVars M.tyVarVal)⟩ := by
+  have hop : ((LExpr.op m ⟨n, ()⟩ (some ty) : CExpr).annotateFvars (ValStore.ann (T := Core.CoreLParams) σ)) =
+      (LExpr.op m ⟨n, ()⟩ (some ty) : CExpr) := by simp
   rw [LExpr.denoteEval_of_hasTypeA (T := Core.CoreLParams) (fun x hx => by
-    simp [getVars_eq_freeVars_idents, LExpr.freeVars] at hx) .op hg]
-  rfl
+    simp at hx) (by rw [hop]; exact .op) hg]
+  rw [LExpr.denoteEvalResult_core (T := Core.CoreLParams)]
+  rw [denote_cast_nil hop _ LExpr.HasTypeA.op, denote_op (T := Core.CoreLParams)]
+  try rfl
 
 /-- An operator with a ground type evaluates, in every store, to one value of that type. -/
 private theorem eval_op {n : String} {ty : LMonoTy} (hg : ty.IsGround) :
     ∃ v, IsOfTy M v ty ∧
-      ∀ σ : Store, (LExpr.op Core.coreLoc ⟨n, ()⟩ (some ty) : Expr).denoteEval M σ = some v :=
+      ∀ σ : Store, (LExpr.op Core.coreLoc ⟨n, ()⟩ (some ty) : CExpr).denoteEval M σ = some v :=
   ⟨_, (isOfTy_iff hg).2 ⟨rfl, rfl⟩, eval_op_val hg⟩
 
 /-- A variable of an API term evaluates to the value its binding gives it, when that value
@@ -314,20 +338,20 @@ private theorem eval_var {bs : List (String × SemValue)} {n : String} {v : SemV
       bs.lookup n = some v ∧ v.tc = M.model.tcInterp := by
   refine ⟨fun h => ?_, fun h => LExpr.denoteEval_fvar h.1 h.2⟩
   obtain ⟨w, hw, htc⟩ := LExpr.denoteEval_defines h ⟨n, ()⟩
-    (by simp [apiVar, mkFvar, getVars_eq_freeVars_idents, LExpr.freeVars])
+    (by simp [apiVar])
   obtain rfl := Option.some.inj ((LExpr.denoteEval_fvar hw htc).symm.trans h)
   exact ⟨hw, htc⟩
 
 /-- The type of an application chain, of as many arguments as its function has argument types,
 is the function's result type. -/
 private theorem mkApp_type {ann : Core.Expression.Ident → Option LMonoTy} :
-    ∀ {es : List Expr} {ts : List LMonoTy} {g : Expr} {res τ : LMonoTy}, es.length = ts.length →
+    ∀ {es : List CExpr} {ts : List LMonoTy} {g : CExpr} {res τ : LMonoTy}, es.length = ts.length →
       (g.annotateFvars ann).HasTypeA [] (ts.foldr LMonoTy.arrow res) →
-      ((mkApp g es).annotateFvars ann).HasTypeA [] τ → τ = res
+      ((LExpr.mkApp Core.coreLoc g es).annotateFvars ann).HasTypeA [] τ → τ = res
   | [], [], _, _, _, _, hg, h => HasTypeA_unique h hg
   | _ :: es, _ :: _, _, _, _, hl, hg, h => by
     obtain ⟨_, h1⟩ := mkApp_spine es h
-    obtain ⟨_, hF, -⟩ := HasTypeA.app_inv h1
+    obtain ⟨_, hF, -⟩ := hasTypeA_app_inv_ann h1
     have harr := HasTypeA_unique hF hg
     simp only [List.foldr_cons, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
       and_true, true_and] at harr
@@ -343,14 +367,14 @@ variable {f : Fac} {bs bs' : List (String × SemValue)}
 
 /-- The result type of an evaluated API operation is ground. -/
 private theorem apiCall_res_ground {n : String} {ts : List LMonoTy} {res : LMonoTy}
-    {es : List Expr} {v : SemValue} (h : apiEval f bs (apiCall n ts res es) = some v)
+    {es : List CExpr} {v : SemValue} (h : apiEval f bs (apiCall n ts res es) = some v)
     (hl : es.length = ts.length) : res.IsGround := by
   obtain ⟨τ, hτ, hg, -⟩ := eval_typed h
-  exact mkApp_type hl .op hτ ▸ hg
+  exact mkApp_type hl (by rw [LExpr.annotateFvars_op]; exact .op) hτ ▸ hg
 
 /-- The arguments of an evaluated API operation with ground argument types evaluate to values
 of those types, and the operation to a value of its result type. -/
-theorem apiCall_inv {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : List Expr}
+theorem apiCall_inv {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : List CExpr}
     {v : SemValue} (h : apiEval f bs (apiCall n ts res es) = some v)
     (hts : ∀ t ∈ ts, t.IsGround) (hl : es.length = ts.length) :
     List.Rel₂ (fun e t => ∃ w, apiEval f bs e = some w ∧ IsOfTy f w t) es ts ∧
@@ -360,7 +384,7 @@ theorem apiCall_inv {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : List 
 
 /-- An API operation whose arguments evaluate to values of its argument types evaluates to a
 value of its result type, when that is ground. -/
-theorem apiCall_typed {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : List Expr}
+theorem apiCall_typed {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : List CExpr}
     (hes : List.Rel₂ (fun e t => ∃ w, apiEval f bs e = some w ∧ IsOfTy f w t) es ts)
     (hres : res.IsGround) :
     ∃ v, apiEval f bs (apiCall n ts res es) = some v ∧ IsOfTy f v res := by
@@ -376,7 +400,7 @@ theorem apiCall_typed {n : String} {ts : List LMonoTy} {res : LMonoTy} {es : Lis
 
 /-- An evaluated API operation with ground argument types evaluates, under other bindings, to
 the same value when each argument does. -/
-theorem apiCall_of {n : String} {ts : List LMonoTy} {res : LMonoTy} {es es' : List Expr}
+theorem apiCall_of {n : String} {ts : List LMonoTy} {res : LMonoTy} {es es' : List CExpr}
     {v : SemValue} (h : apiEval f bs (apiCall n ts res es) = some v)
     (hts : ∀ t ∈ ts, t.IsGround) (hl : es.length = ts.length)
     (hes : List.Rel₂ (fun e e' => ∀ w, apiEval f bs e = some w → apiEval f bs' e' = some w)
@@ -398,24 +422,24 @@ private theorem var_to {a b : String} (h : bs'.lookup b = bs.lookup a) :
   apiEval_var.2 ⟨h.trans hw.1, hw.2⟩
 
 /-- A term evaluates under other bindings to a variable bound to its value. -/
-private theorem to_var {e : Expr} {b : String} {w₀ : SemValue} (he : apiEval f bs e = some w₀)
+private theorem to_var {e : CExpr} {b : String} {w₀ : SemValue} (he : apiEval f bs e = some w₀)
     (hb : bs'.lookup b = some w₀) :
     ∀ w, apiEval f bs e = some w → apiEval f bs' (apiVar b) = some w := fun _ hw =>
   Option.some.inj (he.symm.trans hw) ▸ apiEval_var.2 ⟨hb, LExpr.denoteEval_tc he⟩
 
 /-- A variable bound to a value evaluates under other bindings to a term with that value. -/
-private theorem var_from {e : Expr} {a : String} {w₀ : SemValue} (he : apiEval f bs' e = some w₀)
+private theorem var_from {e : CExpr} {a : String} {w₀ : SemValue} (he : apiEval f bs' e = some w₀)
     (ha : bs.lookup a = some w₀) :
     ∀ w, apiEval f bs (apiVar a) = some w → apiEval f bs' e = some w := fun _ hw =>
   Option.some.inj ((apiEval_var.1 hw).1.symm.trans ha) ▸ he
 
 /-- A term without variables evaluates to the same value under all bindings. -/
-private theorem closed_to {e : Expr} (he : e.freeVars = []) :
+private theorem closed_to {e : CExpr} (he : e.freeVars = []) :
     ∀ w, apiEval f bs e = some w → apiEval f bs' e = some w := fun _ hw =>
   (LExpr.denoteEval_congr (M := f) e fun _ _ hx => by simp [he] at hx).symm.trans hw
 
 /-- A Boolean value of an API term makes the term hold or fail. -/
-private theorem holds_or_fails {e : Expr} {v : SemValue} (h : apiEval f bs e = some v)
+private theorem holds_or_fails {e : CExpr} {v : SemValue} (h : apiEval f bs e = some v)
     (hv : IsOfTy f v .bool) : apiHolds f bs e ∨ apiFails f bs e :=
   (Core.valueOfTy_bool f v hv).imp (h.trans <| congrArg some ·) (h.trans <| congrArg some ·)
 
@@ -424,12 +448,12 @@ private theorem eq_of_holds {a b : String} {x y : SemValue} (hx : bs.lookup a = 
     (hy : bs.lookup b = some y) (h : apiHolds f bs (.eq Core.coreLoc (apiVar a) (apiVar b))) :
     x = y := by
   obtain ⟨-, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp h
-  obtain ⟨ty, -, ha, hb⟩ := HasTypeA.eq_inv hτ
+  obtain ⟨ty, -, ha, hb⟩ := hasTypeA_eq_inv_ann hτ
   have hxt : x.tc = f.model.tcInterp := (LExpr.denoteEval_defines h ⟨a, ()⟩ (by
-    simp [apiVar, mkFvar, getVars_eq_freeVars_idents, LExpr.freeVars])).elim
+    simp [apiVar])).elim
       fun w ⟨hw, htc⟩ => (Option.some.inj (hw.symm.trans hx)) ▸ htc
   have hyt : y.tc = f.model.tcInterp := (LExpr.denoteEval_defines h ⟨b, ()⟩ (by
-    simp [apiVar, mkFvar, getVars_eq_freeVars_idents, LExpr.freeVars])).elim
+    simp [apiVar])).elim
       fun w ⟨hw, htc⟩ => (Option.some.inj (hw.symm.trans hy)) ▸ htc
   have hex := apiEval_var (f := f) (bs := bs) |>.2 ⟨hx, hxt⟩
   have hey := apiEval_var (f := f) (bs := bs) |>.2 ⟨hy, hyt⟩
@@ -638,7 +662,7 @@ private theorem fieldId_eval (r : FieldRef) {t : LMonoTy} (ht : t.IsGround) :
   obtain ⟨c, hc, hce⟩ := apiEval_op (f := f) (n := s!"{r.owner}.{r.field}") (fieldTy_ground ht)
   obtain ⟨k, hke, hk⟩ := apiCall_typed (f := f) (bs := []) (n := "Field.id")
     (.cons ⟨c, hce _, hc⟩ .nil) fieldIdTy_ground
-  exact ⟨k, hk, fun _ => closed_to rfl _ hke⟩
+  exact ⟨k, hk, fun _ => closed_to (by simp [fieldIdT, fieldConst, apiCall, LExpr.mkApp]) _ hke⟩
 
 /-- An allocation keeps the allocated objects. -/
 theorem allocGrows_newObj (hm : HeapApiModel Γ f) {h v h' : SemValue} {ty : TypeName}
@@ -749,11 +773,11 @@ private theorem elemId_eval {t : LMonoTy} (ht : t.IsGround) :
     (fieldTy_ground (elemMapTy_ground ht))
   obtain ⟨k, hke, hk⟩ := apiCall_typed (f := f) (bs := []) (n := "Field.id")
     (.cons ⟨c, hce _, hc⟩ .nil) fieldIdTy_ground
-  exact ⟨k, hk, fun _ => closed_to rfl _ hke⟩
+  exact ⟨k, hk, fun _ => closed_to (by simp [elemIdT, fieldIdT, elemsField, apiCall, LExpr.mkApp]) _ hke⟩
 
 /-- A read binds a heap and an object. -/
 theorem read_typed {h o w : SemValue} {bs : List (String × SemValue)} {t : LMonoTy}
-    {fld : Expr}
+    {fld : CExpr}
     (hr : apiEval f (("$h", h) :: ("$o", o) :: bs) (readT t (apiVar "$h") (apiVar "$o") fld) =
       some w) :
     IsOfTy f h heapTy ∧ IsOfTy f o compositeTy ∧ IsOfTy f w t := by
@@ -764,7 +788,7 @@ theorem read_typed {h o w : SemValue} {bs : List (String × SemValue)} {t : LMon
 
 /-- A write of a value of a ground type binds a heap and an object. -/
 theorem write_typed {h o h' : SemValue} {bs : List (String × SemValue)} {t : LMonoTy}
-    {fld v : Expr} (ht : t.IsGround)
+    {fld v : CExpr} (ht : t.IsGround)
     (hr : apiEval f (("$h", h) :: ("$o", o) :: bs) (writeT t (apiVar "$h") (apiVar "$o") fld v) =
       some h') :
     IsOfTy f h heapTy ∧ IsOfTy f o compositeTy ∧ IsOfTy f h' heapTy := by
@@ -786,65 +810,65 @@ theorem elemRead_typed {bs : List (String × SemValue)} {t : LMonoTy} {w : SemVa
 
 /-- The term `e'` evaluates in the store `σ` to every value the API term `e` has under the
 bindings `bs`. -/
-@[expose] def ApiTo (f : Fac) (bs : List (String × SemValue)) (σ : Store) (e e' : Expr) :
+@[expose] def ApiTo (f : Fac) (bs : List (String × SemValue)) (σ : Store) (e e' : CExpr) :
     Prop :=
   ∀ w, apiEval f bs e = some w → Core.Expression.eval f σ e' = some w
 
 /-- A variable bound to `w₀` goes to a term that evaluates to `w₀`. -/
-theorem ApiTo.var {bs : List (String × SemValue)} {σ : Store} {a : String} {E : Expr}
+theorem ApiTo.var {bs : List (String × SemValue)} {σ : Store} {a : String} {E : CExpr}
     {w₀ : SemValue} (hb : bs.lookup a = some w₀) (he : Core.Expression.eval f σ E = some w₀) :
     ApiTo f bs σ (apiVar a) E := fun _ hw =>
   Option.some.inj ((apiEval_var.1 hw).1.symm.trans hb) ▸ he
 
 /-- A term without variables goes to itself. -/
-theorem ApiTo.closed {bs : List (String × SemValue)} {σ : Store} {e : Expr}
+theorem ApiTo.closed {bs : List (String × SemValue)} {σ : Store} {e : CExpr}
     (he : e.freeVars = []) : ApiTo f bs σ e e := fun _ hw =>
   (LExpr.denoteEval_congr (M := f) e fun _ _ hx => by simp [he] at hx).symm.trans hw
 
 /-- An API operation with ground argument types goes to itself on arguments that go to the
 arguments. -/
 theorem ApiTo.call {bs : List (String × SemValue)} {σ : Store} {n : String} {ts : List LMonoTy}
-    {res : LMonoTy} {es es' : List Expr} (hts : ∀ t ∈ ts, t.IsGround)
+    {res : LMonoTy} {es es' : List CExpr} (hts : ∀ t ∈ ts, t.IsGround)
     (hl : es.length = ts.length) (hes : List.Rel₂ (ApiTo f bs σ) es es') :
     ApiTo f bs σ (apiCall n ts res es) (apiCall n ts res es') := fun _ h => by
   obtain ⟨_, -, hop⟩ := eval_op (M := f) (n := n) (isGround_foldr (apiCall_res_ground h hl) hts)
   exact eval_mkApp_of hes h (hop _) (hop _)
 
 /-- A field read at a ground type goes to the read of the terms its heap and object go to. -/
-theorem ApiTo.read {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy} {H H' O O' : Expr}
+theorem ApiTo.read {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy} {H H' O O' : CExpr}
     (r : FieldRef) (ht : t.IsGround) (hH : ApiTo f bs σ H H') (hO : ApiTo f bs σ O O') :
     ApiTo f bs σ (readT t H O (fieldConst r t)) (readT t H' O' (fieldConst r t)) :=
-  .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed rfl) .nil)))
+  .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed (by simp [fieldConst])) .nil)))
 
 /-- The length of an array goes to the length of the term its array goes to. -/
-theorem ApiTo.length {bs : List (String × SemValue)} {σ : Store} {O O' : Expr}
+theorem ApiTo.length {bs : List (String × SemValue)} {σ : Store} {O O' : CExpr}
     (hO : ApiTo f bs σ O O') : ApiTo f bs σ (lengthT O) (lengthT O') :=
   .call (by grounds) rfl (.cons hO .nil)
 
 /-- An element read at a ground type goes to the element read of the terms its heap, array and
 index go to. -/
 theorem ApiTo.elemAt {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy}
-    {H H' O O' I I' : Expr} (ht : t.IsGround) (hH : ApiTo f bs σ H H') (hO : ApiTo f bs σ O O')
+    {H H' O O' I I' : CExpr} (ht : t.IsGround) (hH : ApiTo f bs σ H H') (hO : ApiTo f bs σ O O')
     (hI : ApiTo f bs σ I I') : ApiTo f bs σ (elemAtT t H O I) (elemAtT t H' O' I') :=
   .call (by grounds) rfl
-    (.cons (.call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed rfl) .nil))))
+    (.cons (.call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed (by simp [elemsField])) .nil))))
       (.cons hI .nil))
 
 /-- An element write at a ground type goes to the element write of the terms its heap, array,
 index and value go to. -/
 theorem ApiTo.elemPut {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy}
-    {H H' O O' I I' W W' : Expr} (ht : t.IsGround) (hH : ApiTo f bs σ H H')
+    {H H' O O' I I' W W' : CExpr} (ht : t.IsGround) (hH : ApiTo f bs σ H H')
     (hO : ApiTo f bs σ O O') (hI : ApiTo f bs σ I I') (hW : ApiTo f bs σ W W') :
     ApiTo f bs σ (elemPutT t H O I W) (elemPutT t H' O' I' W') :=
   have hR : ApiTo f bs σ (readT (elemMapTy t) H O (elemsField t))
       (readT (elemMapTy t) H' O' (elemsField t)) :=
-    .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed rfl) .nil)))
-  .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed rfl)
+    .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed (by simp [elemsField])) .nil)))
+  .call (by grounds) rfl (.cons hH (.cons hO (.cons (.closed (by simp [elemsField]))
     (.cons (.call (by grounds) rfl (.cons hR (.cons hI (.cons hW .nil)))) .nil))))
 
 /-- The safety fact at a ground type goes to the safety fact of the terms its heap and value go
 to. -/
-theorem ApiTo.safe {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy} {H H' O O' : Expr}
+theorem ApiTo.safe {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy} {H H' O O' : CExpr}
     (ht : t.IsGround) (hH : ApiTo f bs σ H H') (hO : ApiTo f bs σ O O') :
     ApiTo f bs σ (safeT t H O) (safeT t H' O') := by
   unfold safeT
@@ -854,7 +878,7 @@ theorem ApiTo.safe {bs : List (String × SemValue)} {σ : Store} {t : LMonoTy} {
       .call (by grounds) rfl (.cons hO .nil)
     have hA : ApiTo f bs σ (allocatedT H (nullableValueT t O)) (allocatedT H' (nullableValueT t O'))
       := .call (by grounds) rfl (.cons hH (.cons hV .nil))
-    have hop : (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr =
+    have hop : (Lambda.boolOrFunc (T := Core.CoreLParams)).opExprL (L := Core.CoreIdent) =
         .op default ⟨"Bool.Or", default⟩ (some (LMonoTy.arrow .bool (.arrow .bool .bool))) := rfl
     intro w hw
     rw [orT, hop] at hw ⊢
@@ -1086,7 +1110,7 @@ theorem newWrites_safe (hm : HeapApiModel Γ f) {σ : Store} {h o : SemValue}
     exact ⟨hc', fun p hp ha => hg' p hp (hg₂ p hp ha)⟩
 
 /-- The tag of an object of which an equation with a closed term `a` holds is the value of `a`. -/
-private theorem tag_of_holds {o va : SemValue} {a : Expr} (ho : IsOfTy f o compositeTy)
+private theorem tag_of_holds {o va : SemValue} {a : CExpr} (ho : IsOfTy f o compositeTy)
     (hva : IsOfTy f va tagTy) (hae : ∀ bs, apiEval f bs a = some va)
     (h : apiHolds f [("$o", o)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) a)) :
     apiEval f [("$o", o)] (tagOfT (apiVar "$o")) = some va := by
@@ -1370,26 +1394,39 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_6 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     h hs hn)
-  · rintro s c s' evs hev hw - ⟨hf, hs, hc⟩ hn
+  · rintro s c s' evs hev hw - - - ⟨hf, hs, hc⟩ hn
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
     refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, .of_none hn⟩
     by_cases hold : s.env.store x = some v
     · exact hs x v hold
     · exact hf ▸ hw x v hx hold
   · exact fun _ _ hs hne => ⟨hs, AllocGrows.refl, .of_none hne⟩
+  · rintro s c σ' evs - - hev hw - - ⟨hf, hs, hc⟩ hn
+    refine ⟨⟨hf, fun x v hx => ?_, hc⟩, AllocGrows.refl, .of_none hn⟩
+    simp only [CState.unview] at hx
+    by_cases hx' : x = heapIdent
+    · rw [ite_eq_left hx'] at hx
+      exact hs x v hx
+    · rw [ite_eq_right hx'] at hx
+      by_cases hold : s.env.store x = some v
+      · exact hs x v hold
+      · exact hf ▸ hw x v hx (by simpa [CState.view, hx'] using hold)
+  · rintro s loc rhs md s' - h ⟨rfl, hs, hc⟩ hn
+    rcases h with hb | ⟨_, _, hw, _⟩ | ⟨_, hw, _⟩
+    · obtain rfl := hb.noWrite_state
+      exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, .of_none hn⟩
+    all_goals
+      cases hw with
+      | field _ ha hd hsw hty hwr _ =>
+        obtain ⟨hh, hv⟩ := allocated_typed ha
+        have hg := allocGrows_write hm hd hh hv hty hwr
+        exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hty hwr hsw hc⟩, hg, .of_none hn⟩
   · rintro s x ty inits md cd v h₁ h' σ' - hn hws - hu - ⟨rfl, hs, hc⟩ hne
     have hg := allocGrows_newObj hm hn
     obtain ⟨hh₁, hr⟩ := allocated_typed hn.2.1
     obtain ⟨hc', hg'⟩ := newWrites_safe hm hr hh₁ hg (heapClosed_newObj hm hn hc) hws
     exact ⟨⟨rfl, ((hs.mono hg).mono hg').updateState hu
       (safeRef_of_obj hr (hg' _ hr hn.2.1)), hc'⟩, hg.trans hg', .of_none hne⟩
-  · rintro s x obj r md v d w σ' - ha hd hr - hu ⟨rfl, hs, hc⟩ hne
-    exact ⟨⟨rfl, hs.updateState hu (hc.1 r d hd v w (allocated_typed ha).2 hr), hc⟩,
-      AllocGrows.refl, .of_none hne⟩
-  · rintro s obj r rhs md v w d h' - ha - hsw hd hw hwr - ⟨rfl, hs, hc⟩ hne
-    obtain ⟨hh, hv⟩ := allocated_typed ha
-    have hg := allocGrows_write hm hd hh hv hw hwr
-    exact ⟨⟨rfl, hs.mono hg, heapClosed_write hm hd hh hv hw hwr hsw hc⟩, hg, .of_none hne⟩
   · rintro s x obj ty md v mty b σ' - - - - hu ⟨rfl, hs, hc⟩ hne
     exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, .of_none hne⟩
   · rintro s x ety len md t n v h' σ' - - - - - hn - hu ⟨rfl, hs, -⟩ hne
@@ -1528,16 +1565,22 @@ private theorem trace_constrained (hm : HeapApiModel Γ f) (hrt : RefTagModel Γ
     (motive_6 := fun c _ c' _ => c.getEnv.factory = f → c.Constrained Γ f → c'.Constrained Γ f)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     h
-  · rintro s c s' evs hev - - - hc
+  · rintro s c s' evs hev - - - - - hc
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
     exact hc
   · intros; assumption
+  · rintro s c σ' evs - - - - - - - hc
+    exact hc
+  · rintro s loc rhs md s' hn h rfl hc
+    rcases h with hb | ⟨_, _, hw, _⟩ | ⟨_, hw, _⟩
+    · exact (EvalCmdStateE.not_set_loc hn hb).elim
+    all_goals
+      cases hw with
+      | field _ ha hd _ hty hwr hcc =>
+        obtain ⟨hh, hv⟩ := allocated_typed ha
+        exact heapConstrained_write hm hd hh hv hty hwr hcc hc
   · rintro s x ty inits md cd v h₁ h' σ' - hn hws - - hov rfl hc
     exact heapConstrained_new hm hn hws hov hc
-  · intros; assumption
-  · rintro s obj r rhs md v w d h' - ha - - hd hw hwr hcc rfl hc
-    obtain ⟨hh, hv⟩ := allocated_typed ha
-    exact heapConstrained_write hm hd hh hv hw hwr hcc hc
   · intros; assumption
   · rintro s x ety len md t n v h' σ' - hat - - - hn - - rfl hc
     exact heapConstrained_newArr hm hrt hat hn hc
@@ -1716,7 +1759,7 @@ private theorem safeAt_constr {c : LFunc Core.CoreLParams} {ty : LMonoTy}
         | some t => t.substTyVars f.tyVarVal | none => f.tyVarVal x))
         (c.inputs.values.map (LMonoTy.substTyVars (fun x => match S.find? x with
           | some t => t.substTyVars f.tyVarVal | none => f.tyVarVal x))) := by
-    rw [LFunc.instTy, substTyVars_mkArrow', substTyVars_subst, List.map_map,
+    rw [LFuncG.instTy, substTyVars_mkArrow', substTyVars_subst, List.map_map,
       ListMap.values_eq_map_snd]
     congr 1
     exact List.map_congr_left fun t _ => substTyVars_subst _ _ t
@@ -1792,28 +1835,29 @@ private theorem safeAt_op (hdm : DataModel f) {o : String} {ty : LMonoTy}
 
 /-- Evaluation keeps the check: annotating the free variables changes no operator. -/
 private theorem exprSafeOps_annotateFvars (ann : Core.Expression.Ident → Option LMonoTy) :
-    ∀ e : Expr,
+    ∀ e : Core.Expression.Expr,
       exprSafeOps f.factory.toArray (e.annotateFvars ann) = exprSafeOps f.factory.toArray e
-  | .const .. | .op _ _ none | .op _ _ (some _) | .bvar .. | .fvar .. => rfl
-  | .abs _ _ _ e => exprSafeOps_annotateFvars ann e
+  | .const .. | .op _ _ none | .op _ _ (some _) | .bvar .. => by simp [exprSafeOps]
+  | .read .. => by simp [exprSafeOps]
+  | .abs _ _ _ e => by simpa [exprSafeOps] using exprSafeOps_annotateFvars ann e
   | .quant _ _ _ _ tr e => by
-    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann tr,
+    simp [exprSafeOps, exprSafeOps_annotateFvars ann tr,
       exprSafeOps_annotateFvars ann e]
   | .app _ g a => by
-    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann g,
+    simp [exprSafeOps, exprSafeOps_annotateFvars ann g,
       exprSafeOps_annotateFvars ann a]
   | .ite _ c t e => by
-    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann c,
+    simp [exprSafeOps, exprSafeOps_annotateFvars ann c,
       exprSafeOps_annotateFvars ann t, exprSafeOps_annotateFvars ann e]
   | .eq _ a b => by
-    simp only [LExpr.annotateFvars, exprSafeOps, exprSafeOps_annotateFvars ann a,
+    simp [exprSafeOps, exprSafeOps_annotateFvars ann a,
       exprSafeOps_annotateFvars ann b]
 
 /-- The denotation of an expression that passes `exprSafeOps`, under safe free and bound
 variables, is safe. -/
 private theorem denotes_safeAt (hdm : DataModel f)
     {fv : FreeVarVal Core.CoreLParams f.model.tcInterp} {Δ : List LMonoTy}
-    {bv : BVarVal f.model.tcInterp f.tyVarVal Δ} {e : Expr} {τ : LMonoTy} {ht} {x}
+    {bv : BVarVal f.model.tcInterp f.tyVarVal Δ} {e : Core.Expression.Expr} {τ : LMonoTy} {ht} {x}
     (hd : Denotes f.model.tcInterp f.model.opInterp fv f.tyVarVal bv e τ ht x) :
     exprSafeOps f.factory.toArray e = true →
     (∀ y ty, (y, some ty) ∈ e.freeVars →
@@ -1826,24 +1870,25 @@ private theorem denotes_safeAt (hdm : DataModel f)
     exact safeAt_triv
       (by rw [(LConst.ty_isGround _).substTyVars_eq f.tyVarVal refTyVarVal]; exact hc) _
   | op => exact fun hc _ _ => safeAt_op hdm hc
-  | fvar => exact fun _ hfv _ => hfv _ _ (List.mem_singleton_self _)
+  | read => exact fun _ hfv _ => hfv _ _ (by simp)
   | bvar => exact fun _ _ hbv => all_get _ _ _ hbv
   | abs _ _ ih =>
-    exact fun hc hfv hbv => safeAt_arrow.2 fun y hy => ih y hc hfv (show _ ∧ _ from ⟨hy, hbv⟩)
+    exact fun hc hfv hbv => safeAt_arrow.2 fun y hy =>
+      ih y hc (fun y' ty hy' => hfv y' ty (by simpa using hy')) (show _ ∧ _ from ⟨hy, hbv⟩)
   | app _ _ _ ihf iha =>
     intro hc hfv hbv
     simp only [exprSafeOps, Bool.and_eq_true] at hc
     exact safeAt_arrow.1
-      (ihf hc.1 (fun y ty hy => hfv y ty (List.mem_append_left _ hy)) hbv) _
-      (iha hc.2 (fun y ty hy => hfv y ty (List.mem_append_right _ hy)) hbv)
+      (ihf hc.1 (fun y ty hy => hfv y ty (by simp [hy])) hbv) _
+      (iha hc.2 (fun y ty hy => hfv y ty (by simp [hy])) hbv)
   | ite_true _ _ _ _ ih =>
     intro hc hfv hbv
     simp only [exprSafeOps, Bool.and_eq_true] at hc
-    exact ih hc.1.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) hbv
+    exact ih hc.1.2 (fun y ty hy => hfv y ty (by simp [hy])) hbv
   | ite_false _ _ _ _ ih =>
     intro hc hfv hbv
     simp only [exprSafeOps, Bool.and_eq_true] at hc
-    exact ih hc.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) hbv
+    exact ih hc.2 (fun y ty hy => hfv y ty (by simp [hy])) hbv
   | eq_true | eq_false | quant_all_true | quant_all_false | quant_exist_true
     | quant_exist_false =>
     exact fun _ _ _ => safeAt_triv (show TrivSort (.tcons "bool" []) = true by decide) _
@@ -1853,7 +1898,7 @@ expression whose operators keep references safe (`exprSafeOps`) evaluates, from 
 values that hold only safe references in the heap `h` and of which none is a function, to a
 value that holds only safe references in `h`. A function in the store could return a reference
 that no check reads. -/
-theorem eval_safe (hdm : DataModel f) {σ : Store} {e : Expr} {v : SemValue}
+theorem eval_safe (hdm : DataModel f) {σ : Store} {e : Core.Expression.Expr} {v : SemValue}
     (hc : exprSafeOps f.factory.toArray e = true) (hσ : StoreSafe f h σ)
     (hfn : ∀ x w a b, σ x = some w → w.sort ≠ .tcons "arrow" [a, b])
     (he : Core.Expression.eval f σ e = some v) : SafeRef f h v := by
@@ -1869,7 +1914,8 @@ theorem eval_safe (hdm : DataModel f) {σ : Store} {e : Expr} {v : SemValue}
   subst hty'
   rw [LSort.toMonoTy_substTyVars]
   refine (safeAt_iff fun a b => hfn y _ a b hw).2 ?_
-  simpa [ValStore.fvarVal, hw, SemValue.read] using hσ y _ hw
+  simpa [LocState.valuation_valStore (T := Core.CoreLParams), ValStore.fvarVal, hw,
+    SemValue.read] using hσ y _ hw
 
 end EvalSafe
 

@@ -97,15 +97,26 @@ structure SimCtx (Γ : UnorderedProgram) : Prop where
 /-- `σ'` agrees with `σ` off the temporaries. -/
 @[expose] def Agree (σ σ' : Store) : Prop := ∀ y, IsTemp y = false → σ' y = σ y
 
+/-- The heap variable is no temporary. -/
+theorem heap_notTemp : IsTemp heapIdent = false := by
+  refine Bool.eq_false_iff.2 fun h => ?_
+  unfold IsTemp String.isPrefixOf at h
+  rw [String.startsWith_string_iff] at h
+  simp [tempPfx, heapIdent] at h
+
 /-- An expression that names no temporary has the same value in stores that agree off the
-temporaries. -/
+temporaries: its erasure reads its variables and the heap variable, which is no temporary. -/
 theorem eval_agree {Γ : UnorderedProgram} {f : Fac} {σ σ' : Store} (hσ : Agree σ σ') {e : Expr}
-    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
     Core.Expression.eval f σ' (eraseExpr Γ e) = Core.Expression.eval f σ (eraseExpr Γ e) := by
-  refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx => hσ x (he x ?_)
-  rw [← CopyAssignedInputs.getFvars_eraseExpr Γ]
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
-  exact List.mem_map.2 ⟨_, hx, rfl⟩
+  refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx => hσ x ?_
+  have hx' : x ∈ LocExpr.hfvs e := (CopyAssignedInputs.getFvars_eraseExpr Γ e x).1 (by
+    simp only [HasFvars.getFvars]
+    rw [getVars_eq_freeVars_idents]
+    exact List.mem_map.2 ⟨_, hx, rfl⟩)
+  rcases LocExpr.hfvs_sub e x hx' with h | rfl
+  · exact he x h
+  · exact heap_notTemp
 
 /-- The output's events are the input's, event by event up to the store of each condition
 (`Event.SameValue`). -/
@@ -470,70 +481,92 @@ end SimCtx
 /-- The command `c` names no temporary: in its expressions, its updated and its declared
 variables. -/
 @[expose] def COK (c : IRCmd) : Prop :=
-  (∀ e ∈ c.exprs, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) ∧
+  (∀ e ∈ c.exprs, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) ∧
   (∀ x ∈ c.updated, IsTemp x = false) ∧ ∀ x ∈ c.declared, IsTemp x = false
+
+mutual
+/-- A free variable of an expression is one of its variables (`LocExpr.fvs`). -/
+theorem LocExpr.mem_fvs_of_freeVars : ∀ (e : Expr) x, x ∈ e.freeVars → x.1 ∈ LocExpr.fvs e
+  | .const _ _, x, h | .op _ _ _, x, h | .bvar _ _, x, h => by simp at h
+  | .read m l ty, x, h => Location.mem_fvs_of_freeVars m ty l x h
+  | .abs _ _ _ b, x, h => by
+    simpa using LocExpr.mem_fvs_of_freeVars b x (by simpa using h)
+  | .quant _ _ _ _ a b, x, h => by
+    simp only [LExpr.freeVars_quant, List.mem_append] at h
+    simp only [LocExpr.fvs, LExpr.getVars_quant, List.mem_append]
+    exact h.imp (LocExpr.mem_fvs_of_freeVars a x) (LocExpr.mem_fvs_of_freeVars b x)
+  | .app _ a b, x, h => by
+    simp only [LExpr.freeVars_app, List.mem_append] at h
+    simp only [LocExpr.fvs, LExpr.getVars_app, List.mem_append]
+    exact h.imp (LocExpr.mem_fvs_of_freeVars a x) (LocExpr.mem_fvs_of_freeVars b x)
+  | .ite _ c t e, x, h => by
+    simp only [LExpr.freeVars_ite, List.mem_append] at h
+    simp only [LocExpr.fvs, LExpr.getVars_ite, List.mem_append]
+    exact h.imp (Or.imp (LocExpr.mem_fvs_of_freeVars c x) (LocExpr.mem_fvs_of_freeVars t x))
+      (LocExpr.mem_fvs_of_freeVars e x)
+  | .eq _ a b, x, h => by
+    simp only [LExpr.freeVars_eq, List.mem_append] at h
+    simp only [LocExpr.fvs, LExpr.getVars_eq, List.mem_append]
+    exact h.imp (LocExpr.mem_fvs_of_freeVars a x) (LocExpr.mem_fvs_of_freeVars b x)
+/-- A free variable of the read of a location is one of the read's variables. -/
+theorem Location.mem_fvs_of_freeVars (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ (l : Location) x, x ∈ (LExpr.read m l ty : Expr).freeVars →
+      x.1 ∈ LocExpr.fvs (.read m l ty)
+  | .var y, x, h => by
+    simp only [HeapExplicit.LocExpr.freeVars_read_var, List.mem_singleton] at h
+    subst h
+    simp [LocExpr.fvs, LocShape.vars, Location.selfVars]
+  | .field r _, x, h => by
+    simp only [HeapExplicit.LocExpr.freeVars_read_field] at h
+    simpa using LocExpr.mem_fvs_of_freeVars r x h
+  | .elem a i, x, h => by
+    simp only [HeapExplicit.LocExpr.freeVars_read_elem, List.mem_append] at h
+    simp only [LocExpr.fvs_read_elem, List.mem_append]
+    exact h.imp (LocExpr.mem_fvs_of_freeVars a x) (LocExpr.mem_fvs_of_freeVars i x)
+end
 
 /-- A free variable of an expression is one of its variables. -/
 private theorem mem_getFvars {e : Expr} {x : Core.Expression.Ident} {ty : Option LMonoTy}
-    (h : (x, ty) ∈ e.freeVars) : x ∈ HasFvars.getFvars (P := Core.Expression) e := by
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
-  exact List.mem_map.2 ⟨_, h, rfl⟩
-
-/-- The variables of `a && b` are those of `a` and of `b`. -/
-private theorem andT_freeVars {a b : Expr} {y : Core.Expression.Ident × Option LMonoTy}
-    (hy : y ∈ (andT a b).freeVars) : y ∈ a.freeVars ∨ y ∈ b.freeVars := by
-  have h0 : (Lambda.boolAndFunc (T := Core.CoreLParams)).opExpr.freeVars = [] := rfl
-  simp_all [andT, mkApp, LExpr.freeVars]
-
-/-- The variables of the allocation conjunct of a class constraint over the variable `b` are
-`$heap` and `b`. -/
-private theorem compositeAllocT_freeVars {base : LTy} {b : String}
-    {y : Core.Expression.Ident × Option LMonoTy}
-    (hy : y ∈ (compositeAllocT base (mkFvar b)).freeVars) :
-    y.1.name = readHeapVar ∨ y.1.name = b := by
-  unfold compositeAllocT at hy
-  split at hy <;> simp_all [mkFvar, mkApp, apiCall, LExpr.freeVars] <;>
-    grind
+    (h : (x, ty) ∈ e.freeVars) : x ∈ HasFvars.getFvars (P := CortexExpression) e :=
+  LocExpr.mem_fvs_of_freeVars e (x, ty) h
 
 /-- A variable of a constraint the relation checks (`semConstrained`) is no temporary. -/
 theorem SimCtx.semConstraint_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ semConstrained (Cx Γ)) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : IsTemp y = false := by
   have hn : ∀ c₀ ∈ (Cx Γ).constrained,
-      ∀ y ∈ c₀.binder :: HasFvars.getFvars (P := Core.Expression) c₀.constraint,
-        IsTemp y = false := fun c₀ h y hy =>
+      ∀ y ∈ c₀.binder :: LocExpr.hfvs c₀.constraint, IsTemp y = false := fun c₀ h y hy =>
     hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, h, List.mem_map.2 ⟨y, hy, rfl⟩⟩))
   obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hcm
   split at hy
-  · rcases andT_freeVars hy with hy | hy
-    · exact hn c₀ hc₀ y (.tail _ (mem_getFvars hy))
-    · rcases compositeAllocT_freeVars hy with h | h <;> change y.name = _ at h
-      · rw [IsTemp, h]
-        unfold String.isPrefixOf
-        rw [Bool.eq_false_iff]
-        intro h'
-        rw [String.startsWith_string_iff] at h'
-        simp [readHeapVar, tempPfx] at h'
-      · simpa [IsTemp, h] using hn c₀ hc₀ _ (.head _)
-  · exact hn c₀ hc₀ y (.tail _ (mem_getFvars hy))
+  · rcases HeapExplicit.freeVars_classAlloc _ _ _ _ hy with hy | h | h
+    · exact hn c₀ hc₀ y (.tail _ (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ hy))
+    · change y = _ at h
+      rw [h]
+      exact heap_notTemp
+    · change y.name = _ at h
+      simpa [IsTemp, h] using hn c₀ hc₀ _ (.head _)
+  · exact hn c₀ hc₀ y (.tail _ (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ hy))
 
 /-- A variable of a constraint of `Γ` is no temporary. -/
 theorem SimCtx.constraint_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ (Cx Γ).constrained) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : IsTemp y = false :=
   hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm,
-    List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (mem_getFvars hy), rfl⟩⟩))
+    List.mem_map.2 ⟨y, List.mem_cons_of_mem _ (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ hy),
+      rfl⟩⟩))
 
 /-- The predicate of a constrained type of `L`, whose constraints name no temporary, on an
 expression that names no temporary names none. -/
 theorem predOff {L : List ConstrainedDecl}
     (hL : ∀ c ∈ L, ∀ y ty, (y, ty) ∈ c.constraint.freeVars → IsTemp y = false)
     {n : String} {e : Expr} {b : Bool} {p : Expr} (hp : pred L n e b = some p)
-    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
-    ∀ x ∈ HasFvars.getFvars (P := Core.Expression) p, IsTemp x = false := by
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
+    ∀ x ∈ HasFvars.getFvars (P := CortexExpression) p, IsTemp x = false := by
   intro x hx
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, List.mem_map] at hx
-  obtain ⟨⟨y, ty⟩, hy, rfl⟩ := hx
+  rcases HeapExplicit.LocExpr.freeVars_of_mem_hfvs p x (LocExpr.fvs_sub_hfvs p x hx) with
+    rfl | ⟨ty, hy⟩
+  · exact heap_notTemp
   obtain ⟨a, ha, hya⟩ := HeapExplicit.conjoin_freeVars _ hp _ hy
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
   obtain ⟨c, hcm, hae⟩ := HeapExplicit.atomsFuel_mem L e _ n _ (List.mem_filter.mp ha').1
@@ -543,11 +576,11 @@ theorem predOff {L : List ConstrainedDecl}
   · exact hL c hcm _ _ h
   · simp only [List.mem_singleton] at hq
     subst hq
-    exact he y (mem_getFvars hx')
+    exact he x (mem_getFvars hx')
 
 /-- A check of a constraint on an expression that names no temporary names none. -/
 theorem SimCtx.checkOf_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {a : Bool} {t : String} {e : Expr}
-    {md : MD} (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
+    {md : MD} (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
     ∀ c ∈ checkOf (Cx Γ) a t e md, COK (.cmd c) := by
   intro c hcm
   simp only [checkOf] at hcm
@@ -576,17 +609,36 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
     ∀ c' ∈ checkedCmd (Cx Γ) [] c, COK c' := by
   intro c' hc'
   have hx : ∀ x : Core.Expression.Ident, IsTemp x = false →
-      ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (mkFvar x.name), IsTemp y = false := by
+      ∀ y ∈ HasFvars.getFvars (P := CortexExpression) (mkFvar x.name), IsTemp y = false := by
     intro x hx y hy
-    simp only [mkFvar, HasFvars.getFvars, getVars_eq_freeVars_idents, LExpr.freeVars,
-      List.map_cons, List.map_nil, List.mem_singleton] at hy
-    subst hy; exact hx
+    have hy2 : y ∈ LocExpr.fvs (mkFvar x.name) := hy
+    have hy' : y = ⟨x.name, ()⟩ := by simpa [mkFvar, LocShape.vars, Location.selfVars] using hy2
+    subst hy'; exact hx
   cases c with
   | cmd b =>
-    have hb : checkedBaseCmd (Cx Γ) [] b = [b] := by
-      rcases b with ⟨x, ty, _ | _, md⟩ | ⟨x, _ | _, md⟩ | _ | _ | _ <;> rfl
-    simp only [checkedCmd, hb, List.map_cons, List.map_nil, List.mem_singleton] at hc'
-    subst hc'; exact hok
+    have hb : ∀ c₀, checkedBaseCmd (Cx Γ) [] c₀ = [c₀] := fun c₀ => by
+      unfold checkedBaseCmd; split <;> rfl
+    generalize hcb : IRCmd.cmd b = cb at hc' hok
+    unfold checkedCmd at hc'
+    split at hc' <;> (try (cases hcb; done))
+    · split at hc'
+      · simp only [checkVar, List.lookup, List.mem_cons, List.mem_map] at hc'
+        rcases hc' with rfl | ⟨b, hb, rfl⟩
+        · exact hok
+        · rcases List.mem_append.1 hb with hb | hb
+          · exact hc.checkOf_ok (hx _ (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])))
+              b hb
+          · simp at hb
+      · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
+    · split at hc'
+      · rcases List.mem_append.1 hc' with hb | hb
+        · obtain ⟨b, hb', rfl⟩ := List.mem_map.1 hb
+          exact hc.checkOf_ok (hok.1 _ (by simp [IRCmd.exprs])) b hb'
+        · simp only [List.mem_singleton] at hb; subst hb; exact hok
+      · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
+    · simp only [hb, List.map_cons, List.map_nil, List.mem_singleton] at hc'
+      subst hc'; exact hok
+    all_goals (simp only [List.mem_singleton] at hc'; subst hc'; exact hok)
   | instanceOf x o t md =>
     simp only [checkedCmd] at hc'
     split at hc'
@@ -595,9 +647,9 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
       subst hc'
       obtain ⟨n, -, hp⟩ := Option.bind_eq_some_iff.1 htest
       refine ⟨fun e he => ?_, fun y hy => ?_, nofun⟩
-      · simp only [IRCmd.exprs, List.mem_singleton] at he; subst he
+      · simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he; subst he
         exact predOff (fun _ h _ _ => hc.constraint_ok h) hp (hok.1 o (by simp [IRCmd.exprs]))
-      · simp only [IRCmd.updated, List.mem_singleton] at hy; subst hy
+      · simp only [IRCmd.updated, Location.assigned, List.mem_singleton] at hy; subst hy
         exact hok.2.1 _ (by simp [IRCmd.updated])
     · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
   | call lhs q args md =>
@@ -612,24 +664,13 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
     have hxt : IsTemp x = false := hok.2.1 x (by simp [IRCmd.updated])
     rcases hc' with rfl | ⟨b, hb, rfl⟩
     · refine ⟨fun e' he' => ?_, fun y hy => ?_, nofun⟩
-      · simp only [IRCmd.exprs, List.mem_singleton] at he'
+      · simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
         rw [he']
         exact hok.1 e (by simp [IRCmd.exprs])
-      · simp only [IRCmd.updated, List.mem_singleton] at hy; subst hy; exact hxt
+      · simp only [IRCmd.updated, Location.assigned, List.mem_singleton] at hy; subst hy; exact hxt
     · rcases List.mem_append.1 hb with hb | hb
       · exact hc.checkOf_ok (hx x hxt) b hb
       · simp at hb
-  | readField x o r md =>
-    simp only [checkedCmd] at hc'
-    have hxt : IsTemp x = false := hok.2.1 x (by simp [IRCmd.updated])
-    split at hc'
-    · simp only [checkVar, List.lookup, List.mem_cons, List.mem_map] at hc'
-      rcases hc' with rfl | ⟨b, hb, rfl⟩
-      · exact hok
-      · rcases List.mem_append.1 hb with hb | hb
-        · exact hc.checkOf_ok (hx x hxt) b hb
-        · simp at hb
-    · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
   | readElem x a i ety md =>
     obtain ⟨vs, m⟩ := ety
     have hxt : IsTemp x = false := hok.2.1 x (by simp [IRCmd.updated])
@@ -653,14 +694,6 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
         simp only [he] at hb
         exact hc.checkOf_ok (hok.1 e (lookup_mem he)) b hb
     · simp only [List.mem_singleton] at hb; subst hb; exact hok
-  | writeField o r v md =>
-    simp only [checkedCmd] at hc'
-    split at hc'
-    · rcases List.mem_append.1 hc' with hb | hb
-      · obtain ⟨b, hb', rfl⟩ := List.mem_map.1 hb
-        exact hc.checkOf_ok (hok.1 v (by simp [IRCmd.exprs])) b hb'
-      · simp only [List.mem_singleton] at hb; subst hb; exact hok
-    · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
   | _ => simp only [checkedCmd, List.mem_singleton] at hc'; subst hc'; exact hok
 
 /-! ## The relation of states -/
@@ -712,7 +745,7 @@ theorem StRel.write {tt : Core.Expression.Ident → Option LMonoTy} (htt : TtOK 
 temporaries, a base command that names no temporary runs to
 such a store, with events of conditions of the same values; the stores change at most at a name
 that is no temporary, by the same value. -/
-theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expression}
+theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c : Cmd CortexExpression}
     {evs : Trace Core.Expression}
     (h : EvalCmdE Core.Expression f σ (eraseCmd (Cx Γ) c) σ₁ evs) (hσ : Agree σ σ')
     (hok : COK (.cmd c)) :
@@ -726,7 +759,7 @@ theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c 
       Core.Expression.eval f σ' (eraseExpr (Cx Γ) e) =
           Core.Expression.eval f σ (eraseExpr (Cx Γ) e) :=
     fun e he => eval_agree hσ (hexp e he)
-  have hsame : ∀ (l : String) (e : Expr) (md : MD)
+  have hsame : ∀ (l : String) (e : Expr) (md : MetaData Core.Expression)
       (mk : EventArg Core.Expression → Event Core.Expression),
       e ∈ IRCmd.exprs (.cmd c) → (mk = Event.assert ∨ mk = Event.assume ∨ mk = Event.cover) →
       EvRel
@@ -754,34 +787,41 @@ theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c 
         obtain ⟨hn, rfl⟩ := initState_eq hi
         exact ⟨σ'.update x _, [], .eval_init_unconstrained
           (initState_update _ ((hσ x hx).trans hn)) hty hvar, .nil, .inr ⟨x, _, hx, rfl, rfl⟩⟩
-  | set x e md =>
-    have hx := hupd x (by simp [IRCmd.updated])
-    cases e with
-    | det e =>
-      cases h with
-      | eval_set hv hu hst hvar =>
-        obtain ⟨hs, rfl⟩ := updateState_eq hu
-        obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hs
-        exact ⟨σ'.update x _, [], .eval_set ((hev e (by simp [IRCmd.exprs])).trans hv)
-          (updateState_update _ ((hσ x hx).trans hw)) (storedTy_at hst (hσ x hx)) hvar, .nil,
-          .inr ⟨x, _, hx, rfl, rfl⟩⟩
-    | nondet =>
-      cases h with
-      | eval_set_nondet hu hst hvar =>
-        obtain ⟨hs, rfl⟩ := updateState_eq hu
-        obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hs
-        exact ⟨σ'.update x _, [], .eval_set_nondet (updateState_update _ ((hσ x hx).trans hw))
-          (storedTy_at hst (hσ x hx)) hvar, .nil, .inr ⟨x, _, hx, rfl, rfl⟩⟩
+  | set l e md =>
+    cases l with
+    | field _ _ | elem _ _ =>
+      cases h
+      exact ⟨σ', _, .eval_assume, .cons ⟨rfl, rfl, trivial, rfl, rfl,
+        LExpr.denoteEval_congr _ fun _ _ hx => by simp at hx⟩ .nil, .inl ⟨rfl, rfl⟩⟩
+    | var x =>
+      have hx := hupd x (by simp [IRCmd.updated, Location.assigned])
+      cases e with
+      | det e =>
+        cases h with
+        | eval_set hv hu hst hvar =>
+          obtain ⟨hs, rfl⟩ := updateState_eq hu
+          obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hs
+          exact ⟨σ'.update _ _, [], .eval_set
+            ((hev e (by simp [IRCmd.exprs, Location.exprs])).trans hv)
+            (updateState_update _ ((hσ _ hx).trans hw)) (storedTy_at hst (hσ _ hx)) hvar, .nil,
+            .inr ⟨_, _, hx, rfl, rfl⟩⟩
+      | nondet =>
+        cases h with
+        | eval_set_nondet hu hst hvar =>
+          obtain ⟨hs, rfl⟩ := updateState_eq hu
+          obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hs
+          exact ⟨σ'.update _ _, [], .eval_set_nondet (updateState_update _ ((hσ _ hx).trans hw))
+            (storedTy_at hst (hσ _ hx)) hvar, .nil, .inr ⟨_, _, hx, rfl, rfl⟩⟩
   | assert l e md =>
     cases h
-    exact ⟨σ', _, .eval_assert, hsame l e md _ (by simp [IRCmd.exprs]) (.inl rfl), .inl ⟨rfl, rfl⟩⟩
+    exact ⟨σ', _, .eval_assert, hsame l e _ _ (by simp [IRCmd.exprs]) (.inl rfl), .inl ⟨rfl, rfl⟩⟩
   | assume l e md =>
     cases h
-    exact ⟨σ', _, .eval_assume, hsame l e md _ (by simp [IRCmd.exprs]) (.inr (.inl rfl)),
+    exact ⟨σ', _, .eval_assume, hsame l e _ _ (by simp [IRCmd.exprs]) (.inr (.inl rfl)),
       .inl ⟨rfl, rfl⟩⟩
   | cover l e md =>
     cases h
-    exact ⟨σ', _, .eval_cover, hsame l e md _ (by simp [IRCmd.exprs]) (.inr (.inr rfl)),
+    exact ⟨σ', _, .eval_cover, hsame l e _ _ (by simp [IRCmd.exprs]) (.inr (.inr rfl)),
       .inl ⟨rfl, rfl⟩⟩
 
 /-! ## The goals of the simulation -/
@@ -802,7 +842,7 @@ state, to a related state, which records the same exception. -/
     (n : ProcName) (args : List Expr) (md : MD) (s₁ : CState) (evs : Trace Core.Expression) :
     Prop :=
   ∀ tt s' ann, TtOK tt → (∀ x ∈ lhs, IsTemp x = false) →
-    (∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) →
+    (∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) →
     CallArgsTyped (Cx Γ) ann lhs n args → TypedStore s.env.factory ann s.env.store →
     WellFormedSemanticEval (P := Core.Expression) s.env.factory → SafeValues s.env.factory →
     HeapApiModel (Cx Γ) s.env.factory → s.Safe (Cx Γ) s.env.factory → StRel tt s s' →
@@ -834,17 +874,20 @@ section Cmds
 variable {Γ : UnorderedProgram}
 
 /-- A base command of the input is simulated (`CmdGoal`). -/
-theorem cmdGoal_base {s s₁ : CState} {c : Cmd Core.Expression} {evs : Trace Core.Expression}
+theorem cmdGoal_base {s s₁ : CState} {c : Cmd CortexExpression} {evs : Trace Core.Expression}
     (h : EvalCState s.env.factory s (eraseCmd (Cx Γ) c) s₁ evs)
     (hsafe : ∀ x v, s₁.env.store x = some v → s.env.store x ≠ some v →
       WriteSafe s.env.factory s.heap v)
-    (hr : c.readsHeap = false) :
+    (hr : (eraseCmd (Cx Γ) c).readsHeap = false) (hn : NoLocWrite c)
+    (hrd : cmdHasRead c = false ∨ s.env.store heapIdent ≠ none) :
     CmdGoal Γ s (.cmd c) s₁ evs := by
   rintro tt s' ann htt hok - - - - - - hst
   obtain ⟨σ₁, hE, rfl⟩ := evalCState_iff.1 h
   obtain ⟨σ₁', evs', hE', hrel, hw⟩ := baseCmd_sim hE hst.agree hok
   rw [← hst.factory] at hE'
-  refine ⟨_, _, .baseState (evalCState_iff.2 ⟨_, hE', rfl⟩) (fun z w hz hzn => ?_) hr, hrel, ?_⟩
+  refine ⟨_, _, .baseState (evalCState_iff.2 ⟨_, hE', rfl⟩) (fun z w hz hzn => ?_)
+    (by rw [SimCtx.eraseCmd_eq]; exact hr) hn
+    (by rw [hst.agree _ heap_notTemp]; exact hrd), hrel, ?_⟩
   · rcases hw with ⟨-, rfl⟩ | ⟨x, v, hx, rfl, rfl⟩
     · exact absurd hz hzn
     · by_cases hzx : z = x
@@ -860,17 +903,10 @@ theorem cmdGoal_base {s s₁ : CState} {c : Cmd Core.Expression} {evs : Trace Co
     · exact hst
     · exact hst.write htt hx v
 
-/-- A check, run from a store, keeps it. -/
-private theorem check_keeps {f : Fac} {Γ₀ : UnorderedProgram} {c : Cmd Core.Expression}
-    (hr : c.readsHeap = true) {σ σ₁ : Store} {evs : Trace Core.Expression}
-    (h : EvalCmdE Core.Expression f σ (eraseCmd Γ₀ c) σ₁ evs) : σ₁ = σ := by
-  cases c <;> simp only [Cmd.readsHeap, Bool.false_eq_true] at hr <;>
-    simp only [eraseCmd, mapBaseCmd] at h <;> cases h <;> rfl
-
 /-- A check of the input that reads `$heap` is simulated (`CmdGoal`), in the stores with `$heap`
 bound to the common heap, which agree off the temporaries. -/
-theorem cmdGoal_check {s : CState} {c : Cmd Core.Expression} {σ : Store}
-    {evs : Trace Core.Expression} (hr : c.readsHeap = true)
+theorem cmdGoal_check {s : CState} {c : Cmd CortexExpression} {σ : Store}
+    {evs : Trace Core.Expression} (hr : (eraseCmd (Cx Γ) c).readsHeap = true)
     (h : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap)
       (eraseCmd (Cx Γ) c) σ evs) :
     CmdGoal Γ s (.cmd c) s evs := by
@@ -879,9 +915,96 @@ theorem cmdGoal_check {s : CState} {c : Cmd Core.Expression} {σ : Store}
     fun y hy => by simp only [Sem.heapStore, hst.agree y hy]
   obtain ⟨σ₁', evs', hE', hrel, -⟩ := baseCmd_sim h hag hok
   rw [← hst.factory, ← hst.heap] at hE'
-  cases check_keeps hr hE'
-  exact ⟨_, _, .check hr hE', hrel, hst⟩
+  exact ⟨_, _, .check (by rw [SimCtx.eraseCmd_eq]; exact hr) hE', hrel, hst⟩
 
+/-- The views of related states agree off the temporaries. -/
+theorem StRel.view_agree {tt : Core.Expression.Ident → Option LMonoTy} {s s' : CState}
+    (hst : StRel tt s s') : Agree s.view s'.view := fun y hy => by
+  simp only [CState.view, hst.heap, hst.agree y hy]
+
+/-- A base command of the input that reads a location that is not a variable is simulated
+(`CmdGoal`), in the views of the states. -/
+theorem cmdGoal_baseHeap {s : CState} {c : Cmd CortexExpression} {σ₁ : Store}
+    {evs : Trace Core.Expression} (hrd : cmdHasRead c = true)
+    (hnone : s.env.store heapIdent = none)
+    (h : EvalCmdE Core.Expression s.env.factory s.view (eraseCmd (Cx Γ) c) σ₁ evs)
+    (hsafe : ∀ x v, σ₁ x = some v → s.view x ≠ some v → WriteSafe s.env.factory s.heap v)
+    (hn : NoLocWrite c) (hr : (eraseCmd (Cx Γ) c).readsHeap = false) :
+    CmdGoal Γ s (.cmd c) { s with env := { s.env with store := s.unview σ₁ } } evs := by
+  rintro tt s' ann htt hok - - - - - - hst
+  have hv := hst.view_agree
+  obtain ⟨σ₁', evs', hE', hrel, hw⟩ := baseCmd_sim h hv hok
+  rw [← hst.factory] at hE'
+  refine ⟨_, _, .baseHeap hrd (by rw [hst.agree _ heap_notTemp]; exact hnone) hE'
+    (fun z w hz hzn => ?_) hn (by rw [SimCtx.eraseCmd_eq]; exact hr), hrel,
+    ⟨hst.factory, hst.heap, fun y hy => ?_, fun y hy => ?_, fun y m hm => ?_, hst.exn⟩⟩
+  · rcases hw with ⟨-, rfl⟩ | ⟨x, v, hx, rfl, rfl⟩
+    · exact absurd hz hzn
+    · by_cases hzx : z = x
+      · subst hzx
+        simp only [SemanticStore.update, ↓reduceIte, Option.some.injEq] at hz
+        subst hz
+        rw [hst.factory, hst.heap]
+        exact hsafe z _ (by simp [SemanticStore.update]) fun he => hzn ((hv z hx).trans he)
+      · simp only [SemanticStore.update, hzx, ↓reduceIte] at hz
+        exact absurd hz hzn
+  · simp only [CState.unview]
+    split
+    · exact hst.agree y hy
+    · rcases hw with ⟨rfl, rfl⟩ | ⟨x, v, hx, rfl, rfl⟩
+      · exact hv y hy
+      · by_cases hyx : y = x
+        · subst hyx; simp [SemanticStore.update]
+        · simp only [SemanticStore.update, hyx, ↓reduceIte]; exact hv y hy
+  · have hyh : y ≠ heapIdent := fun he => by rw [he, heap_notTemp] at hy; cases hy
+    simp only [CState.unview, hyh, ↓reduceIte]
+    rcases hw with ⟨rfl, -⟩ | ⟨x, v, hx, rfl, -⟩
+    · simp only [CState.view, hyh, ↓reduceIte]
+      exact hst.free y hy
+    · have hyx : y ≠ x := fun he => by rw [he, hx] at hy; cases hy
+      simp only [SemanticStore.update, hyx, CState.view, hyh, ↓reduceIte]
+      exact hst.free y hy
+  · have hyh : y ≠ heapIdent := fun he => by
+        have := htt y m hm; rw [he, heap_notTemp] at this; cases this
+    simp only [CState.unview, hyh, ↓reduceIte]
+    rcases hw with ⟨-, rfl⟩ | ⟨x, v, hx, -, rfl⟩
+    · simp only [CState.view, hyh, ↓reduceIte]
+      exact hst.temps y m hm
+    · have hyx : y ≠ x := fun he => by rw [← he, htt y m hm] at hx; cases hx
+      simp only [SemanticStore.update, hyx, CState.view, hyh, ↓reduceIte]
+      exact hst.temps y m hm
+
+/-- A write of a location of the input that is not a variable is simulated (`CmdGoal`). -/
+theorem cmdGoal_setLoc {s s₁ : CState} {loc : Location} {rhs : ExprOrNondet CortexExpression}
+    {md : MD} (hn : CortexExpression.toIdent? loc = none)
+    (h : EvalCLoc (Cx Γ) s.env.factory s (.set loc rhs md) s₁ []) :
+    CmdGoal Γ s (.cmd (.set loc rhs md)) s₁ [] := by
+  rintro tt s' ann htt hok - - - - - - hst
+  have hev : ∀ e, e ∈ IRCmd.exprs (.cmd (.set loc rhs md)) → ∀ {v},
+      ceval (Cx Γ) s.env.factory s.view e = some v →
+      ceval (Cx' Γ) s'.env.factory s'.view e = some v := fun e he v hv' => by
+    rw [SimCtx.ceval_eq, hst.factory, ceval]
+    exact (eval_agree hst.view_agree (hok.1 e he)).trans hv'
+  have hw : ∀ {v}, CState.WriteLoc (Cx Γ) s.env.factory s loc v s₁ →
+      ∃ s₁', CState.WriteLoc (Cx' Γ) s'.env.factory s' loc v s₁' ∧ StRel tt s₁ s₁' := by
+    intro v hw
+    cases hw with
+    | field a b c d e g k =>
+      have a' := hev _ (by cases rhs <;> simp [IRCmd.exprs, Location.exprs]) a
+      rw [← hst.factory] at b d e g k
+      rw [← hst.heap] at b d g
+      rw [← SimCtx.fieldMonoTy_eq] at e g
+      rw [← SimCtx.checkedConstraint_eq] at k
+      exact ⟨_, .field a' b (SimCtx.findField_eq ▸ c) d e g k, hst.withHeap _⟩
+  rcases h with hb | ⟨_, he, hwr, hwf⟩ | ⟨_, hwr, hwf⟩
+  · exact (EvalCmdStateE.not_set_loc hn hb).elim
+  · obtain ⟨s₁', hw', hrel⟩ := hw hwr
+    rw [← hst.factory] at hwf
+    exact ⟨s₁', [], .setLoc hn (.eval_set_loc hn (hev _ (by simp [IRCmd.exprs]) he) hw' hwf),
+      .nil, hrel⟩
+  · obtain ⟨s₁', hw', hrel⟩ := hw hwr
+    rw [← hst.factory] at hwf
+    exact ⟨s₁', [], .setLoc hn (.eval_set_loc_nondet hn hw' hwf), .nil, hrel⟩
 /-- A call command of the input is simulated (`CmdGoal`), when its call is (`CallGoal`). -/
 theorem cmdGoal_call {s s₁ : CState} {lhs : List Core.Expression.Ident} {n : ProcName}
     {args : List Expr} {md : MD} {evs : Trace Core.Expression}
@@ -911,7 +1034,7 @@ theorem write_sim {tt : Core.Expression.Ident → Option LMonoTy} (htt : TtOK tt
 /-- An expression of a command that names no temporary has the same value in related states. -/
 theorem ceval_rel {tt : Core.Expression.Ident → Option LMonoTy} {s s' : CState}
     (hst : StRel tt s s') {e : Expr}
-    (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
     ceval (Cx' Γ) s'.env.factory s'.env.store e = ceval (Cx Γ) s.env.factory s.env.store e := by
   rw [SimCtx.ceval_eq, hst.factory, ceval]
   exact eval_agree hst.agree he
@@ -919,14 +1042,14 @@ theorem ceval_rel {tt : Core.Expression.Ident → Option LMonoTy} {s s' : CState
 /-- An expression that names no temporary evaluates alike in stores that agree off the
 temporaries. -/
 private theorem ceval_agree {Γ₀ : UnorderedProgram} {f : Fac} {σ σ' : Store} (hσ : Agree σ σ')
-    {e : Expr} (he : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
+    {e : Expr} (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
     ceval Γ₀ f σ' e = ceval Γ₀ f σ e :=
   eval_agree hσ he
 
 /-- A witness of a constrained type names no temporary. -/
 private theorem SimCtx.witness_ok (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ (Cx Γ).constrained) {e : Expr} (hw : c.witness = some e) :
-    ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false := fun x hx =>
+    ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false := fun x hx =>
   hc.witness _ (List.mem_flatMap.2 ⟨c, hcm, by
     simpa only [hw, Option.map_some, Option.getD_some] using List.mem_map.2 ⟨x, hx, rfl⟩⟩)
 
@@ -934,7 +1057,7 @@ private theorem SimCtx.witness_ok (hc : SimCtx Γ) {c : ConstrainedDecl}
 store that agrees off the temporaries. -/
 private theorem SimCtx.newWrites_agree (hc : SimCtx Γ) {f : Fac} {σ σ' : Store}
     (hσ : Agree σ σ') {h o : SemValue} {inits : List (FieldRef × Expr)}
-    (hfv : ∀ e ∈ inits.map Prod.snd, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e,
+    (hfv : ∀ e ∈ inits.map Prod.snd, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e,
       IsTemp x = false) :
     ∀ {fs : List (FieldRef × FieldDecl)} {h₁ h' : SemValue},
       NewWrites (Cx Γ) f σ h o inits fs h₁ h' → NewWrites (Cx Γ) f σ' h o inits fs h₁ h'
@@ -948,53 +1071,25 @@ bind it, agree off the temporaries. -/
 private theorem agree_heapStore {σ σ' : Store} (h : Agree σ σ') (hp : SemValue) :
     Agree (heapStore σ hp) (heapStore σ' hp) := fun y hy => by simp only [heapStore, h y hy]
 
-/-- The variable `$heap` is no temporary. -/
-private theorem heap_notTemp {x : Core.Expression.Ident} (h : x.name = readHeapVar) :
-    IsTemp x = false := by
-  refine Bool.eq_false_iff.2 fun hp => ?_
-  unfold IsTemp String.isPrefixOf at hp
-  rw [h, String.startsWith_string_iff] at hp
-  simp [tempPfx, readHeapVar] at hp
-
-/-- The events of a field read of an object that names no temporary are related in states that
-agree off the temporaries. -/
-private theorem readEvents_rel {tt : Core.Expression.Ident → Option LMonoTy} {s s' : CState}
-    (hrel : StRel tt s s') {obj : Expr}
-    (ho : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) obj, IsTemp x = false) (f : Fac)
-    (r : FieldRef) (d : FieldDecl) (md : MD) :
-    EvRel (readEvents (Cx Γ) f s.env.store s.heap obj r d md)
-      (readEvents (Cx' Γ) f s'.env.store s'.heap obj r d md) := by
-  rw [SimCtx.readEvents_eq, hrel.heap]
-  unfold readEvents
-  by_cases hs : hasSafeT (fieldMonoTy (Cx Γ) d) = true <;> simp only [hs, ↓reduceIte]
-  · refine .cons ⟨rfl, rfl, trivial, rfl, rfl,
-      eval_agree (agree_heapStore hrel.agree _) fun x hx => ?_⟩ .nil
-    obtain ⟨ty, hx⟩ := HeapExplicit.mem_getFvars.1 hx
-    rcases CopyAssignedInputs.readSafeT_fv hx with hn | hn
-    · exact heap_notTemp hn
-    · exact ho x (mem_getFvars hn)
-  · exact .nil
-
 /-- The events of an element access of an array and at an index that name no temporary are
 related in states that agree off the temporaries. -/
 private theorem boundsEvents_rel {tt : Core.Expression.Ident → Option LMonoTy} {s s' : CState}
     (hrel : StRel tt s s') {a i : Expr}
-    (ha : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) a, IsTemp x = false)
-    (hi : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) i, IsTemp x = false) (f : Fac)
+    (ha : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) a, IsTemp x = false)
+    (hi : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) i, IsTemp x = false) (f : Fac)
     (md : MD) :
     EvRel (boundsEvents (Cx Γ) f s.env.store s.heap a i md)
       (boundsEvents (Cx' Γ) f s'.env.store s'.heap a i md) := by
   rw [SimCtx.boundsEvents_eq, hrel.heap]
   refine .cons ⟨rfl, rfl, trivial, rfl, rfl,
     eval_agree (agree_heapStore hrel.agree _) fun x hx => ?_⟩ .nil
-  obtain ⟨ty, hx⟩ := HeapExplicit.mem_getFvars.1 hx
   rcases CopyAssignedInputs.inBoundsT_fv hx with hn | hn
-  · exact ha x (mem_getFvars hn)
-  · exact hi x (mem_getFvars hn)
+  · exact ha x hn
+  · exact hi x hn
 
 /-- The events of checks that name no temporary are related in stores that agree off the
 temporaries. -/
-private theorem checkEvents_agree {cs : List (Cmd Core.Expression)}
+private theorem checkEvents_agree {cs : List (Cmd CortexExpression)}
     (hok : ∀ c ∈ cs, COK (.cmd c)) (f : Fac) {ρ ρ' : Store} (hρ : Agree ρ ρ') :
     EvRel (checkEvents (Cx Γ) cs f ρ) (checkEvents (Cx' Γ) cs f ρ') := by
   rw [SimCtx.checkEvents_eq]
@@ -1003,7 +1098,12 @@ private theorem checkEvents_agree {cs : List (Cmd Core.Expression)}
   | cons c cs ih =>
     refine EvRel.append ?_ (ih fun c hc => hok c (.tail _ hc))
     have he := fun e he => eval_agree (Γ := Cx Γ) (f := f) hρ ((hok c (.head _)).1 e he)
-    cases c <;> simp only [eraseCmd, mapBaseCmd, Cmd.emittedEvents] <;>
+    cases c
+    case set l _ _ =>
+      cases l <;> simp only [eraseCmd, Cmd.emittedEvents] <;>
+        first | exact .nil | exact .cons ⟨rfl, rfl, trivial, rfl, rfl,
+          LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun _ _ h => by simp at h⟩ .nil
+    all_goals simp only [eraseCmd, Cmd.emittedEvents] <;>
       first | exact .nil | exact .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ (.head _)⟩ .nil
 
 /-- An allocation of the input is simulated (`CmdGoal`). -/
@@ -1025,53 +1125,6 @@ theorem cmdGoal_new (hc : SimCtx Γ) {s : CState} {x : Core.Expression.Ident} {t
   rw [← SimCtx.newWrites_eq, ← SimCtx.listedFields_eq] at hw'
   rw [← hrel.factory, ← SimCtx.objConstrained_eq] at hov
   exact ⟨_, [], .new hcd hn hw' hst' hu' hov, .nil, hrel'.withHeap h'⟩
-
-/-- A field read of the input is simulated (`CmdGoal`). -/
-theorem cmdGoal_readField {s : CState} {x : Core.Expression.Ident} {obj : Expr} {f : FieldRef}
-    {md : MD} {v : SemValue} {d : FieldDecl} {w : SemValue} {σ' : Store}
-    (hv : ceval (Cx Γ) s.env.factory s.env.store obj = some v)
-    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
-      (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hfd : (Cx Γ).findField? f = some d)
-    (hrd : apiEval s.env.factory [("$h", s.heap), ("$o", v)]
-      (readT (fieldMonoTy (Cx Γ) d) (apiVar "$h") (apiVar "$o")
-        (fieldConst f (fieldMonoTy (Cx Γ) d))) = some w)
-    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
-    (hu : UpdateState Core.Expression s.env.store x w σ') :
-    CmdGoal Γ s (.readField x obj f md) { s with env := { s.env with store := σ' } }
-      (readEvents (Cx Γ) s.env.factory s.env.store s.heap obj f d md) := by
-  intro tt s' ann htt hok _ _ _ _ _ _ hrel
-  obtain ⟨σ₁', hst', hu', hrel'⟩ := write_sim htt hrel (hok.2.1 x (.head _)) hst hu
-  have hv' := (ceval_rel hrel (hok.1 obj (.head _))).trans hv
-  rw [← hrel.factory, ← hrel.heap] at ha hrd
-  rw [← SimCtx.fieldMonoTy_eq] at hrd
-  refine ⟨_, _, .readField hv' ha hfd hrd hst' hu', ?_, hrel'⟩
-  rw [hrel.factory]
-  exact readEvents_rel hrel (hok.1 obj (.head _)) _ f d md
-
-/-- A field write of the input is simulated (`CmdGoal`). -/
-theorem cmdGoal_writeField {s : CState} {obj : Expr} {f : FieldRef} {rhs : Expr} {md : MD}
-    {v w : SemValue} {d : FieldDecl} {h' : SemValue}
-    (hv : ceval (Cx Γ) s.env.factory s.env.store obj = some v)
-    (ha : apiHolds s.env.factory [("$h", s.heap), ("$o", v)]
-      (allocatedT (apiVar "$h") (apiVar "$o")))
-    (hw : ceval (Cx Γ) s.env.factory s.env.store rhs = some w)
-    (hsafe : SafeRef s.env.factory s.heap w) (hfd : (Cx Γ).findField? f = some d)
-    (hty : IsOfTy s.env.factory w (fieldMonoTy (Cx Γ) d))
-    (hwr : apiEval s.env.factory [("$h", s.heap), ("$o", v), ("$w", w)]
-      (writeT (fieldMonoTy (Cx Γ) d) (apiVar "$h") (apiVar "$o")
-        (fieldConst f (fieldMonoTy (Cx Γ) d)) (apiVar "$w")) = some h')
-    (hcc : CheckedConstraint (Cx Γ) s.env.factory (fieldDeclTy d) w) :
-    CmdGoal Γ s (.writeField obj f rhs md) { s with heap := h' } [] := by
-  intro tt s' ann htt hok _ _ _ _ _ _ hrel
-  have hv' := (ceval_rel hrel (hok.1 obj (.head _))).trans hv
-  have hw' := (ceval_rel hrel (hok.1 rhs (.tail _ (.head _)))).trans hw
-  rw [← hrel.factory, ← hrel.heap] at ha hsafe hwr
-  rw [← hrel.factory] at hty
-  rw [← SimCtx.fieldMonoTy_eq] at hty hwr
-  rw [← hrel.factory, ← SimCtx.checkedConstraint_eq] at hcc
-  exact ⟨_, [], .writeField hv' ha hw' hsafe hfd hty hwr hcc, .nil,
-    hrel.withHeap h'⟩
 
 /-- A type test of the input is simulated (`CmdGoal`). -/
 theorem cmdGoal_instanceOf {s : CState} {x : Core.Expression.Ident} {obj : Expr} {ty : LTy}
@@ -1302,7 +1355,7 @@ they do. -/
 theorem evalExpressions_agree {Γ₀ : UnorderedProgram} {f : Fac} {σ σ' : Store}
     (hσ : Agree σ σ') :
     ∀ {es : List Expr} {vs : List SemValue}, EvalExpressions f σ (es.map (eraseExpr Γ₀)) vs →
-      (∀ e ∈ es, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) →
+      (∀ e ∈ es, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) →
       EvalExpressions f σ' (es.map (eraseExpr Γ₀)) vs
   | [], _, h, _ => by cases h; exact .eval_none
   | e :: es, _, h, he => by
@@ -1329,7 +1382,7 @@ theorem callFrame_agree (hc : SimCtx Γ) {f : Fac} {σ σ' σ₀ : Store} (hσ :
     {p p' : Procedure} {args : List Expr} {lhs : List Core.Expression.Ident}
     (h : CallFrame (Cx Γ) f σ p args lhs σ₀) (hin : p'.inputs = p.inputs)
     (hout : p'.outputs = p.outputs) (hl : ∀ x ∈ lhs, IsTemp x = false)
-    (ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, IsTemp x = false) :
+    (ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false) :
     CallFrame (Cx' Γ) f σ' p' args lhs σ₀ := by
   obtain ⟨gvals, ins, outs, σG, σI, hrg, hig, hev, hii, hro, hio⟩ := h
   rw [hc.callGlobals_nil] at hrg hig
@@ -1422,7 +1475,7 @@ theorem constrainedVars_eq_nil {Γ₀ : UnorderedProgram} {ps : List (Core.Expre
 
 /-- A `init` of lowered commands is one of the commands. -/
 theorem init_of_lowerCmds {u : List String} {cs : List IRCmd} {x : Core.Expression.Ident}
-    {t : LTy} {e : ExprOrNondet Core.Expression} {md : MD}
+    {t : LTy} {e : ExprOrNondet CortexExpression} {md : MD}
     (h : IRCmd.cmd (.init x t e md) ∈ (lowerCmds Γ u cs).2.1) :
         IRCmd.cmd (.init x t e md) ∈ cs := by
   rcases mem_lowerCmds Γ u cs _ h with h | ⟨_, _, _, _, _, _, -, -, h⟩
@@ -1441,7 +1494,7 @@ theorem tempDecl_ty {cs : List IRCmd} {c : IRCmd} (h : TempDecl Γ cs c) :
 
 /-- A declaration of a temporary has a type that is not constrained. -/
 theorem SimCtx.tempDecl_unconstrained (hc : SimCtx Γ) {cs : List IRCmd} {x : Core.Expression.Ident}
-    {t : LTy} {e : ExprOrNondet Core.Expression} {md : MD}
+    {t : LTy} {e : ExprOrNondet CortexExpression} {md : MD}
     (h : TempDecl Γ cs (.cmd (.init x t e md))) : constrainedName? (Cx Γ) t = none := by
   obtain ⟨_, _, _, _, p, _, hp, _, _, n, ty, _, _, hn, he⟩ := tempDecl_ty h
   have ht : t = ty := by cases he; rfl
@@ -1523,7 +1576,7 @@ private theorem stRel_updates {tt : Core.Expression.Ident → Option LMonoTy} (h
 
 /-- The postconditions of a procedure of the input name no temporary. -/
 theorem SimCtx.ensures_names (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) :
-    ∀ post ∈ p.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+    ∀ post ∈ p.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
       IsTemp x = false := fun post hpost x hx =>
   hc.names _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨p, hp, by
     simp only [HeapExplicit.procVarNames]
@@ -1533,7 +1586,7 @@ theorem SimCtx.ensures_names (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.pro
 /-- Postconditions that name no temporary read the same values in related states. -/
 theorem ensures_rel {tt : Core.Expression.Ident → Option LMonoTy} {ens : List Postcondition}
     {ins outs : List Core.Expression.Ident} {σ₀ : Store}
-    (hposts : ∀ post ∈ ens, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+    (hposts : ∀ post ∈ ens, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
       IsTemp x = false)
     {s s' : CState} (hst : StRel tt s s') :
     EvRel (ensuresEvents (Cx Γ) ens ins outs σ₀ s) (ensuresEvents (Cx' Γ) ens ins outs σ₀ s') := by
@@ -1547,12 +1600,15 @@ theorem ensures_rel {tt : Core.Expression.Ident → Option LMonoTy} {ens : List 
     split
     · refine .cons ⟨rfl, rfl, trivial, rfl, rfl, LExpr.denoteEval_congr _ fun x ty hx => ?_⟩ ih'
       have hxc : IsTemp x = false := by
-        refine hposts post (.head _) x ?_
-        rw [← CopyAssignedInputs.getFvars_eraseExpr (Cx Γ)]
-        simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
-        exact List.mem_map.2 ⟨_, hx, rfl⟩
-      simp only [postStore]
-      rw [hst.agree x hxc]
+        have hx' : x ∈ LocExpr.hfvs post.cond :=
+          (CopyAssignedInputs.getFvars_eraseExpr (Cx Γ) _ x).1 (by
+            simp only [HasFvars.getFvars]
+            rw [getVars_eq_freeVars_idents]
+            exact List.mem_map.2 ⟨_, hx, rfl⟩)
+        rcases LocExpr.hfvs_sub _ x hx' with h | rfl
+        · exact hposts post (.head _) x h
+        · exact heap_notTemp
+      simp only [postStore, bindHeap, hst.agree x hxc, hst.heap]
     · exact ih'
 
 /-- **A call of the input whose callee returns is simulated by the same call** (`CallGoal`), when
@@ -1565,7 +1621,7 @@ theorem callGoal_normal (hc : SimCtx Γ) {s : CState} {lhs : List Core.Expressio
     (hcf : CallFrame (Cx Γ) s.env.factory s.env.store p args lhs σ₀)
     (hss : StoreSafe s.env.factory s.heap σ₀)
     (hnu : n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
-      Core.Expression.eval s.env.factory σ₀ (eraseExpr (Cx Γ) pre.cond) ≠
+      Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr (Cx Γ) pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory)) (hnd : lhs.Nodup)
     (hrd : ReadValues s.env.factory sE.env.store (p.outputs.map Prod.fst) outs)
     (hgb : GlobalsBack (Cx Γ) s.env.factory p s.env.store sE.env.store σG)
@@ -1573,7 +1629,7 @@ theorem callGoal_normal (hc : SimCtx Γ) {s : CState} {lhs : List Core.Expressio
     (hup : UpdateStates σG lhs outs σ')
     (ih : BodyGoal Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE)) :
     CallGoal Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := sE.heap }
-      (requiresEvents (Cx Γ) p md s.env.factory σ₀ ++
+      (requiresEvents (Cx Γ) p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Cx Γ) (entryChecks (Cx Γ) p) s.env.factory (heapStore σ₀ s.heap) ++ evs ++
           ensuresEvents (Cx Γ) p.ensures (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀
             sE) := by
@@ -1604,15 +1660,15 @@ theorem callGoal_normal (hc : SimCtx Γ) {s : CState} {lhs : List Core.Expressio
   obtain ⟨σL', hup', hL, hk⟩ := updateStates_agree hst.agree hup hl
   have hss' : StoreSafe s'.env.factory s'.heap σ₀ := by rw [hst.factory, hst.heap]; exact hss
   have hnu' : n = nullableValueName → ∀ pre ∈ (lowerProc Γ p).requires, pre.free = false →
-      Core.Expression.eval s'.env.factory σ₀ (eraseExpr (Cx' Γ) pre.cond) ≠
+      Core.Expression.eval s'.env.factory (bindHeap σ₀ s'.heap) (eraseExpr (Cx' Γ) pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s'.env.factory) := fun hn pre hpre hfr => by
-    rw [SimCtx.eraseExpr_eq, hst.factory]; exact hnu hn pre (hreq ▸ hpre) hfr
+    rw [SimCtx.eraseExpr_eq, hst.factory, hst.heap]; exact hnu hn pre (hreq ▸ hpre) hfr
   have hrb'' : RunBody (Cx' Γ) (lowerProc Γ p) ⟨⟨σ₀, s'.env.factory⟩, s'.heap, none⟩ evs'
       (.returned sE') := by
     rw [hst.factory, hst.heap]; exact hrb'
   refine ⟨_, _, .normal hfp' (habs'.trans habs) hcf' hss' hnu' hrb'' hnd hrd'
     (hc.globalsBack' _ _ _ _) hrel' hup', ?_, stRel_updates htt hst hl hup hL hk hstE.heap⟩
-  rw [requiresEvents_eq, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory]
+  rw [requiresEvents_eq, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory, hst.heap]
   exact ((EvRel.refl _).append (EvRel.refl _) |>.append hrelE).append
     (ensures_rel (hc.ensures_names hp) hstE)
 
@@ -1625,13 +1681,13 @@ theorem callGoal_raised (hc : SimCtx Γ) {s : CState} {lhs : List Core.Expressio
     (hcf : CallFrame (Cx Γ) s.env.factory s.env.store p args lhs σ₀)
     (hss : StoreSafe s.env.factory s.heap σ₀)
     (hnu : n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
-      Core.Expression.eval s.env.factory σ₀ (eraseExpr (Cx Γ) pre.cond) ≠
+      Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr (Cx Γ) pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory)) (hnd : lhs.Nodup)
     (hgb : GlobalsBack (Cx Γ) s.env.factory p s.env.store sE.env.store σG)
     (ih : BodyGoal Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v)) :
     CallGoal Γ s lhs n args md
       { s with env := { s.env with store := σG }, heap := sE.heap, exn := some v }
-      (requiresEvents (Cx Γ) p md s.env.factory σ₀ ++
+      (requiresEvents (Cx Γ) p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Cx Γ) (entryChecks (Cx Γ) p) s.env.factory (heapStore σ₀ s.heap) ++ evs) := by
   rintro tt s' ann htt hl ha hca hts hwf hsv hm hsf hst
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
@@ -1651,16 +1707,16 @@ theorem callGoal_raised (hc : SimCtx Γ) {s : CState} {lhs : List Core.Expressio
   rw [← hst.factory] at hcf'
   have hss' : StoreSafe s'.env.factory s'.heap σ₀ := by rw [hst.factory, hst.heap]; exact hss
   have hnu' : n = nullableValueName → ∀ pre ∈ (lowerProc Γ p).requires, pre.free = false →
-      Core.Expression.eval s'.env.factory σ₀ (eraseExpr (Cx' Γ) pre.cond) ≠
+      Core.Expression.eval s'.env.factory (bindHeap σ₀ s'.heap) (eraseExpr (Cx' Γ) pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s'.env.factory) := fun hn pre hpre hfr => by
-    rw [SimCtx.eraseExpr_eq, hst.factory]; exact hnu hn pre (hreq ▸ hpre) hfr
+    rw [SimCtx.eraseExpr_eq, hst.factory, hst.heap]; exact hnu hn pre (hreq ▸ hpre) hfr
   have hrb'' : RunBody (Cx' Γ) (lowerProc Γ p) ⟨⟨σ₀, s'.env.factory⟩, s'.heap, none⟩ evs'
       (.raised sE' v) := by
     rw [hst.factory, hst.heap]; exact hrb'
   refine ⟨_, _, .raised hfp' (habs'.trans habs) hcf' hss' hnu' hrb'' hnd
     (hc.globalsBack' _ _ _ _), ?_,
     ⟨hst.factory, hstE.heap, hst.agree, hst.free, hst.temps, rfl⟩⟩
-  rw [requiresEvents_eq, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory]
+  rw [requiresEvents_eq, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory, hst.heap]
   exact (EvRel.refl _).append (EvRel.refl _) |>.append hrelE
 
 /-- **A call of the input of an abstract procedure is simulated by the same call** (`CallGoal`). -/
@@ -1677,9 +1733,9 @@ theorem callGoal_abstract (hc : SimCtx Γ) {s : CState} {lhs : List Core.Express
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
     (hup : UpdateStates σG lhs outs σ') :
     CallGoal Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
-      (requiresEvents (Cx Γ) p md s.env.factory σ₀ ++
+      (requiresEvents (Cx Γ) p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Cx Γ) (entryChecks (Cx Γ) p) s.env.factory (heapStore σ₀ s.heap) ++
-        assumeEnsuresEvents (Cx Γ) p s.env.factory σ₀ σ₁) := by
+        assumeEnsuresEvents (Cx Γ) p s.env.factory σ₀ (bindHeap σ₁ h')) := by
   rintro tt s' ann htt hl ha - - - - - - hst
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   have hfp' : (Cx' Γ).findProcedure? n = some (lowerProc Γ p) := by
@@ -1701,10 +1757,10 @@ theorem callGoal_abstract (hc : SimCtx Γ) {s : CState} {lhs : List Core.Express
   rw [← hst.heap] at hss hgr
   refine ⟨_, _, .abstract hfp' (habs'.trans habs) hcf' hss hhav' hht hgr hss₁
     hnd hrd' (hc.globalsBack' _ _ _ _) hrel' hup', ?_, stRel_updates htt hst hl hup hL hk rfl⟩
-  have hensE : assumeEnsuresEvents (Cx' Γ) (lowerProc Γ p) s'.env.factory σ₀ σ₁ =
-      assumeEnsuresEvents (Cx Γ) p s.env.factory σ₀ σ₁ := by
+  have hensE : assumeEnsuresEvents (Cx' Γ) (lowerProc Γ p) s'.env.factory σ₀ (bindHeap σ₁ h') =
+      assumeEnsuresEvents (Cx Γ) p s.env.factory σ₀ (bindHeap σ₁ h') := by
     rw [cx'_eq, assumeEnsuresEvents_procs, hst.factory]; rfl
-  rw [requiresEvents_eq, hensE, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory]
+  rw [requiresEvents_eq, hensE, (hc.checks hp).1.1, (hc.checks hp).2.1, hst.factory, hst.heap]
   exact EvRel.refl _
 
 end Calls
@@ -1756,7 +1812,7 @@ theorem updateStates_exists :
   | _, _ :: _, [], hl, _ => by simp at hl
 
 /-- Evaluated expressions, position by position. -/
-theorem evalExpressions_iff {f : Fac} {σ : Store} {es : List Expr} {vs : List SemValue} :
+theorem evalExpressions_iff {f : Fac} {σ : Store} {es : List Core.Expression.Expr} {vs : List SemValue} :
     EvalExpressions f σ es vs ↔ List.Rel₂ (fun e v => SemanticStore.varsDefined
       (· ∈ HasFvars.getFvars (P := Core.Expression) e) σ ∧
           Core.Expression.eval f σ e = some v) es vs := by
@@ -1795,7 +1851,7 @@ theorem GroupOK.facts {p : Procedure} {lhs : List Core.Expression.Ident} {args :
       IsTemp (ident st.2) = true) ∧
     (sts.map (·.1.1)).Nodup ∧ (sts.map (·.2)).Nodup ∧
     ∀ k e xt, args[k]? = some e → p.inputs[k]? = some xt → (∀ st ∈ sts, st.1.1 ≠ k) →
-      ∀ pt ∈ pts, ∀ y ∈ HasFvars.getFvars (P := Core.Expression) e, y = pt.2.2.2.1 →
+      ∀ pt ∈ pts, ∀ y ∈ LocExpr.hfvs e, y = pt.2.2.2.1 →
         pt.1 = k ∧ ∀ pt' ∈ pts, pt'.1 = k → pt'.2.1 = pt.2.1 := by
   obtain ⟨rfl, hs, hnd, htm, -⟩ := h
   have hsm : ∀ st ∈ sts, st.1 ∈ snapPositions p lhs args := fun st hst =>
@@ -1888,26 +1944,36 @@ variable {Γ : UnorderedProgram} {p : Procedure} {lhs : List Core.Expression.Ide
 
 /-- A name, as a variable, erased, is itself. -/
 theorem eraseExpr_mkFvar (Γ₀ : UnorderedProgram) (t : String) :
-    eraseExpr Γ₀ (mkFvar t) = mkFvar t :=
+    eraseExpr Γ₀ (mkFvar t) = (LExpr.read Core.coreLoc (ident t) none : Core.Expression.Expr) :=
   (rfl)
 
 /-- A name that holds a value evaluates to it. -/
 theorem eval_mkFvar {f : Fac} {σ : Store} {t : String} {v : SemValue}
     (h : σ (ident t) = some v) (hv : v.tc = f.model.tcInterp) :
-    Core.Expression.eval f σ (mkFvar t) = some v :=
+    Core.Expression.eval f σ (LExpr.read Core.coreLoc (ident t) none) = some v :=
   LExpr.denoteEval_fvar (T := Core.CoreLParams) (M := f) h hv
 
 /-- The only variable of a name, as a variable, is itself. -/
 theorem getFvars_mkFvar (t : String) :
-    HasFvars.getFvars (P := Core.Expression) (mkFvar t) = [ident t] := (rfl)
+    HasFvars.getFvars (P := Core.Expression)
+      (LExpr.read Core.coreLoc (ident t) none : Core.Expression.Expr) = [ident t] := by
+  simp only [HasFvars.getFvars]
+  rw [getVars_eq_freeVars_idents]
+  simp
+
+/-- The only variable of a temporary is itself. -/
+theorem getFvars_mkFvar' (t : String) :
+    HasFvars.getFvars (P := CortexExpression) (mkFvar t) = [ident t] := by
+  simp [HasFvars.getFvars, mkFvar, ident, LocShape.vars, Location.selfVars]
 
 /-- An expression has the same value in stores that agree on its variables. -/
 theorem eval_congr_on {Γ₀ : UnorderedProgram} {f : Fac} {σ σ' : Store} {e : Expr}
-    (h : ∀ x ∈ HasFvars.getFvars (P := Core.Expression) e, σ' x = σ x) :
+    (h : ∀ x ∈ LocExpr.hfvs e, σ' x = σ x) :
     Core.Expression.eval f σ' (eraseExpr Γ₀ e) = Core.Expression.eval f σ (eraseExpr Γ₀ e) := by
   refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx => h x ?_
-  rw [← CopyAssignedInputs.getFvars_eraseExpr Γ₀]
-  simp only [HasFvars.getFvars, getVars_eq_freeVars_idents]
+  refine (CopyAssignedInputs.getFvars_eraseExpr Γ₀ e x).1 ?_
+  simp only [HasFvars.getFvars]
+  rw [getVars_eq_freeVars_idents]
   exact List.mem_map.2 ⟨_, hx, rfl⟩
 
 /-- Values read from stores that agree on the names read are the same. -/
@@ -2104,13 +2170,18 @@ end Group
 
 /-- An expression that does not read `x` has the same value after a write of `x`. -/
 theorem eval_update_fresh {f : Fac} {σ : Store} {x : Core.Expression.Ident} {v : SemValue}
-    {e : Expr} (he : ∀ y ∈ HasFvars.getFvars (P := Core.Expression) e, y ≠ x) :
+    {e : Core.Expression.Expr} (he : ∀ y ∈ HasFvars.getFvars (P := Core.Expression) e, y ≠ x) :
     Core.Expression.eval f (σ.update x v) e = Core.Expression.eval f σ e :=
   LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => by
-    simp [SemanticStore.update, he y (mem_getFvars hy)]
+    have hy' : y ∈ HasFvars.getFvars (P := Core.Expression) e := by
+      simp only [HasFvars.getFvars]
+      rw [getVars_eq_freeVars_idents]
+      exact List.mem_map.2 ⟨_, hy, rfl⟩
+    simp [SemanticStore.update, he y hy']
 
 /-- **Writes of distinct names run.** Writes `x := e` of distinct names, none of whose expressions
-reads a name an earlier one writes, each of a value of the type of the value its name holds that
+reads a name an earlier one writes, none of whose expressions reads a location unless `$heap` is
+bound, each of a value of the type of the value its name holds that
 every base command writes safely (`WriteSafe`), run without events and write each name the value
 of its expression; the other names keep their values. -/
 theorem sets_run {Γ₀ : UnorderedProgram} {f : Fac}
@@ -2119,22 +2190,24 @@ theorem sets_run {Γ₀ : UnorderedProgram} {f : Fac}
       (L.map Prod.fst).Nodup →
       L.Pairwise (fun xe xe' =>
         ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (eraseExpr Γ₀ xe'.2), y ≠ xe.1) →
+      ((∀ xe ∈ L, xe.2.hasRead = false) ∨ s.env.store heapIdent ≠ none) →
       (∀ xe ∈ L, ∃ v, Core.Expression.eval f s.env.store (eraseExpr Γ₀ xe.2) = some v ∧
         HasVal.valueOfStoredTy (P := Core.Expression) f s.env.store xe.1 v ∧
           WriteSafe f s.heap v) →
-      ∃ σ'', RunsNormally Γ₀ s (L.map fun xe => .cmd (.set xe.1 (.det xe.2) md))
+      ∃ σ'', RunsNormally Γ₀ s (L.map fun xe => .cmd (.set (.var xe.1) (.det xe.2) md))
           { s with env := { s.env with store := σ'' } } [] ∧
         (∀ y, y ∉ L.map Prod.fst → σ'' y = s.env.store y) ∧
         ∀ xe ∈ L, σ'' xe.1 = Core.Expression.eval f s.env.store (eraseExpr Γ₀ xe.2)
-  | [], s, _, _, _, _ => ⟨s.env.store, .nil, fun _ _ => rfl, nofun⟩
-  | (x, e) :: L, s, hf, hnd, hfv, hval => by
+  | [], s, _, _, _, _, _ => ⟨s.env.store, .nil, fun _ _ => rfl, nofun⟩
+  | (x, e) :: L, s, hf, hnd, hfv, hrd, hval => by
     obtain ⟨v, hv, hst, hsafe⟩ := hval (x, e) (.head _)
     obtain ⟨w, _, hw, -⟩ := id hst
     simp only [List.map_cons, List.nodup_cons] at hnd
     rw [List.pairwise_cons] at hfv
-    have hstep : EvalIRCmd Γ₀ s (.cmd (.set x (.det e) md))
+    have hstep : EvalIRCmd Γ₀ s (.cmd (.set (.var x) (.det e) md))
         { s with env := { s.env with store := s.env.store.update x v } } [] := by
-      refine .baseState (evs := []) (evalCState_iff.2 ⟨_, ?_, rfl⟩) (fun z u hz hzn => ?_) ?_
+      refine .baseState (evs := []) (evalCState_iff.2 ⟨_, ?_, rfl⟩) (fun z u hz hzn => ?_) rfl
+        (NoLocWrite.setVar _ _ _) ?_
       · subst hf
         exact .eval_set hv (updateState_update v hw) hst hvar
       · by_cases hzx : z = x
@@ -2144,13 +2217,19 @@ theorem sets_run {Γ₀ : UnorderedProgram} {f : Fac}
           exact hf ▸ hsafe
         · simp only [SemanticStore.update, hzx, ↓reduceIte] at hz
           exact absurd hz hzn
-      · rfl
+      · rcases hrd with h | h
+        · exact .inl (by simpa [cmdHasRead, rhsHasRead] using h (x, e) (.head _))
+        · exact .inr h
     have hfresh : ∀ xe ∈ L, Core.Expression.eval f (s.env.store.update x v) (eraseExpr Γ₀ xe.2) =
         Core.Expression.eval f s.env.store (eraseExpr Γ₀ xe.2) := fun xe hxe =>
       eval_update_fresh (hfv.1 xe hxe)
     have hne : ∀ xe ∈ L, xe.1 ≠ x := fun xe hxe he => hnd.1 (he ▸ List.mem_map_of_mem hxe)
     obtain ⟨σ'', hr, hk, hw'⟩ := sets_run hvar md L
       { s with env := { s.env with store := s.env.store.update x v } } hf hnd.2 hfv.2
+      (hrd.imp (fun h xe hxe => h xe (.tail _ hxe)) fun h => by
+        by_cases hxh : x = heapIdent
+        · simp [SemanticStore.update, hxh]
+        · simpa [SemanticStore.update, Ne.symm hxh] using h)
       (fun xe hxe => by
         obtain ⟨v', hv', hst', hs'⟩ := hval xe (.tail _ hxe)
         refine ⟨v', (hfresh xe hxe).trans hv', storedTy_at hst' ?_, hs'⟩

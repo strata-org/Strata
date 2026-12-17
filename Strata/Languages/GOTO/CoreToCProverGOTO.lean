@@ -36,14 +36,18 @@ abbrev CoreParams : Lambda.LExprParams := ⟨Unit, Unit⟩
     The translation never evaluates expressions, so the evaluator is a stub. -/
 abbrev Core.ExprStr : Imperative.PureExpr :=
    { Ident := CoreParams.Identifier,
-     Expr := Lambda.LExpr CoreParams.mono,
+     Expr := Lambda.LExprM CoreParams,
      Ty := Lambda.LTy,
      ExprMetadata := CoreParams.Metadata,
      TyEnv := @Lambda.TEnv CoreParams.IDMeta inferInstance inferInstance,
      TyContext := @Lambda.LContext CoreParams,
      EqIdent := inferInstanceAs (DecidableEq CoreParams.Identifier),
+     Location := CoreParams.Identifier,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
      Factory := Lambda.Factory CoreParams,
-     Val := Lambda.LExpr CoreParams.mono,
+     Val := Lambda.LExprM CoreParams,
      eval := fun _ _ _ => none }
 
 namespace CoreToGOTO
@@ -92,14 +96,14 @@ instance : Imperative.ToGoto Core.ExprStr where
 
 open Lambda in
 def substVarNames {Metadata IDMeta: Type} [DecidableEq IDMeta]
-    (e : LExpr ⟨⟨Metadata, IDMeta⟩, LMonoTy⟩) (frto : Map String String) : (LExpr ⟨⟨Unit, Unit⟩, LMonoTy⟩) :=
+    (e : LExprId ⟨⟨Metadata, IDMeta⟩, LMonoTy⟩) (frto : Map String String) : (LExprId ⟨⟨Unit, Unit⟩, LMonoTy⟩) :=
   match e with
   | .const _ c => .const () c
   | .bvar _ b => .bvar () b
   | .op _ o ty => .op () (Lambda.Identifier.mk o.name ()) ty
-  | .fvar _ name ty =>
+  | .read _ name ty =>
     let name_alt := frto.find? name.name
-    .fvar () (Lambda.Identifier.mk (name_alt.getD name.name) ()) ty
+    .read () (Lambda.Identifier.mk (name_alt.getD name.name) ()) ty
   | .abs _ name ty e' => .abs () name ty (substVarNames e' frto)
   | .quant _ qk name ty tr' e' => .quant () qk name ty (substVarNames tr' frto) (substVarNames e' frto)
   | .app _ f e' => .app () (substVarNames f frto) (substVarNames e' frto)

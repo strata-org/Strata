@@ -28,6 +28,9 @@ structure Ctx where
   nativeArrays : Bool := false
   vars : Std.HashMap String String
   procs : Std.HashMap String (List (Option String) × List (Option String))
+  /-- The constrained declared type of each field, by the name of its field constant
+  (`C.f`). -/
+  fields : Std.HashMap String String := {}
 
 def checkOf (ctx : Ctx) (assert : Bool) (t : String) (e : Expr) (md : MD) : List IRCmd :=
   match pred ctx.cs t e (checkedOnly := assert) with
@@ -40,6 +43,46 @@ def checkVar (ctx : Ctx) (assert : Bool) (x : String) (md : MD) : List IRCmd :=
   match ctx.vars.get? x with
   | some t => checkOf ctx assert t (mkFvar x) md
   | none => []
+
+mutual
+/-- The reads `(h, o, read)` of a field `Heap.read(h, o, C.f)` in `e`, outside the bodies of
+binders (whose receivers may name bound variables). -/
+def fieldReads : Expr → List (Expr × Expr × String × Expr)
+  | e@(.app _ (.app _ (.app _ (.op _ ⟨"Heap.read", _⟩ _) h) o) (.op _ ⟨f, _⟩ _)) =>
+    (h, o, f, e) :: (fieldReads h ++ fieldReads o)
+  | .app _ f e => fieldReads f ++ fieldReads e
+  | .ite _ c t e => fieldReads c ++ fieldReads t ++ fieldReads e
+  | .eq _ a b => fieldReads a ++ fieldReads b
+  | .read _ l _ => locReads l
+  | _ => []
+/-- `fieldReads` of the expressions of a location. -/
+def locReads : Location → List (Expr × Expr × String × Expr)
+  | .var _ => []
+  | .field o _ => fieldReads o
+  | .elem a i => fieldReads a ++ fieldReads i
+end
+
+/-- The assumptions of the reads of fields of constrained declared types in the expressions of
+`c`: `Heap.allocated(h, o) ==> constraint(Heap.read(h, o, C.f))`, which the heap invariant (every
+field of an allocated object holds a value of its declared type) makes true before `c`. A read
+that a cast assigns is left out, as the cast assumes its constraint. -/
+def readAssumes (ctx : Ctx) (c : IRCmd) : List IRCmd :=
+  let es := match c with
+    | .cast _ _ e _ _ => match e with
+      | .app _ (.app _ (.app _ (.op _ ⟨"Heap.read", _⟩ _) h) o) _ => [h, o]
+      | e => [e]
+    | c => Liveness.cmdExprs c
+  let md := match c with
+    | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
+    | .cmd (.cover _ _ md) | .cast _ _ _ _ md => some md
+    | _ => none
+  match md with
+  | none => []
+  | some md => (es.flatMap fieldReads).filterMap fun (h, o, f, e) => do
+    let t ← ctx.fields.get? f
+    let p ← pred ctx.cs t e
+    let alloc := mkApp (.op Core.coreLoc ⟨"Heap.allocated", ()⟩ none) [h, o]
+    pure (.cmd (.assume s!"constraint_{t}" (mkOr (mkNot alloc) p) md))
 
 def callChecks (ctx : Ctx) (c : IRCmd) (lhs : List Core.Expression.Ident) (p : ProcName)
     (args : List Expr) (md : MD) : List IRCmd :=
@@ -66,7 +109,7 @@ constraint of a class (`Sem.semConstrained`, `Pipeline.lowerCTEKeepingClasses`).
 reads the constraints without it, as `Sem.checkedCmd` does. -/
 def testDecl (c : ConstrainedDecl) : ConstrainedDecl :=
   match c.constraint with
-  | .app _ (.app _ (.op _ a _) e) (.app _ (.app _ (.op _ n _) (.fvar _ h _)) _) =>
+  | .app _ (.app _ (.op _ a _) e) (.app _ (.app _ (.op _ n _) (.read _ (.var h) _)) _) =>
     if a.name == "Bool.And" && n.name == "Heap.allocated" && h.name == "$heap" then
       { c with constraint := e }
     else c
@@ -109,7 +152,7 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
       -- that the interpreter runs on its heap, then the constraint.
       | some test, some cls =>
         [.instanceOf x o (mono (tcon cls)) md,
-         .cmd (.set x (.det (.ite Core.coreLoc (mkFvar x.name) test ff)) md)] ++ checkVar ctx true x.name md
+         .cmd (.set (.var x) (.det (.ite Core.coreLoc (mkFvar x.name) test ff)) md)] ++ checkVar ctx true x.name md
       | some test, none =>
         match arrayBaseOf? ctx n with
         -- A test against a type constrained over an array type is the constraint. The
@@ -117,31 +160,34 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
         -- type test (`liveRef`), so that a reference to no object stops the run; its answer is
         -- replaced by the constraint.
         | some arr =>
-          [.instanceOf x o (mono arr) md, .cmd (.set x (.det test) md)] ++
+          [.instanceOf x o (mono arr) md, .cmd (.set (.var x) (.det test) md)] ++
             checkVar ctx true x.name md
-        | none => .cmd (.set x (.det test) md) :: checkVar ctx true x.name md
+        | none => .cmd (.set (.var x) (.det test) md) :: checkVar ctx true x.name md
       | none, _ => c :: checkVar ctx true x.name md
     | none => c :: checkVar ctx true x.name md
   | c@(.new x _ _ md) | c@(.newArray x _ _ md) => c :: checkVar ctx true x.name md
-  | c@(.readField x _ _ md) | c@(.readElem x _ _ _ md) | c@(.arrayLength x _ md)
+  | c@(.readElem x _ _ _ md) | c@(.arrayLength x _ md)
   | c@(.instanceOfComponent x _ _ md) => c :: checkVar ctx true x.name md
-  | c@(.cmd (.init x _ (.det _) md)) | c@(.cmd (.set x (.det _) md)) => c :: checkVar ctx true x.name md
-  | c@(.cmd (.init x _ .nondet md)) | c@(.cmd (.set x .nondet md)) =>
+  | c@(.cmd (.init x _ (.det _) md)) | c@(.cmd (.set (.var x) (.det _) md)) => c :: checkVar ctx true x.name md
+  | c@(.cmd (.init x _ .nondet md)) | c@(.cmd (.set (.var x) .nondet md)) =>
     match ctx.vars.get? x.name >>= fun t => ctx.cs.find? (·.name == t) >>= (·.witness) with
-    | some w => if ctx.witnessHavoc then [c, .cmd (.set x (.det w) md)] else c :: checkVar ctx false x.name md
+    | some w => if ctx.witnessHavoc then [c, .cmd (.set (.var x) (.det w) md)] else c :: checkVar ctx false x.name md
     | none => c :: checkVar ctx false x.name md
   | c@(.call lhs p args md) => callChecks ctx c lhs p args md
   | c@(.virtualCall lhs o meth args md) => callChecks ctx c lhs (implName o meth) args md
   | .cast x t e mode md =>
     let own := checkOf ctx (mode == .check) t (mkFvar x.name) md
     let toVar := if ctx.vars.get? x.name == some t then [] else checkVar ctx true x.name md
-    .cmd (.set x (.det e) md) :: (own ++ toVar)
+    .cmd (.set (.var x) (.det e) md) :: (own ++ toVar)
   | c => [c]
+
+/-- `lowerCmd` after the assumptions of the field reads of `c` (`readAssumes`). -/
+def lowerCmdReads (ctx : Ctx) (c : IRCmd) : List IRCmd := readAssumes ctx c ++ lowerCmd ctx c
 
 /-- The variable that `c` gives an arbitrary value, as an `init` or a `set` without a value
 does. -/
 def nondetWrite? : IRCmd → Option String
-  | .cmd (.init x _ .nondet _) | .cmd (.set x .nondet _) => some x.name
+  | .cmd (.init x _ .nondet _) | .cmd (.set (.var x) .nondet _) => some x.name
   | _ => none
 
 /-- Whether the assumption `c` is about the variable `x` alone: it reads `x` and no other
@@ -191,8 +237,8 @@ def lowerLive (ctx : Ctx) (p : Procedure) (b : Body) : Body :=
     let cmds := us.zipIdx.flatMap fun ((c, tail), i) =>
       match nondetWrite? c with
       | some x => if locals.contains x && !(after.getD i {}).contains x then [c]
-        else lowerCmd ctx c ++ tail
-      | none => lowerCmd ctx c ++ tail
+        else lowerCmdReads ctx c ++ tail
+      | none => lowerCmdReads ctx c ++ tail
     (l, { blk with cmds }) } }
 
 def varTypes (cs : List ConstrainedDecl) (p : Procedure) : Std.HashMap String String :=
@@ -218,16 +264,16 @@ def numberLabels (blocks : List (Label × LBlock)) : List (Label × LBlock) :=
   out
 
 def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeArrays : Bool)
-    (cs : List ConstrainedDecl)
+    (cs : List ConstrainedDecl) (fields : Std.HashMap String String)
     (procs : Std.HashMap String (List (Option String) × List (Option String))) (p : Procedure) : Procedure :=
   let outNames := p.outputs.map (·.1.name)
   let allVars := varTypes cs p
   let ctx : Ctx :=
     { cs, witnessHavoc, nativeTests, nativeArrays,
-      vars := allVars.filter fun x _ => !outNames.contains x, procs }
+      vars := allVars.filter fun x _ => !outNames.contains x, procs, fields }
   let outCtx : Ctx := { ctx with vars := allVars }
   let body := p.body.map fun b =>
-    let b := if witnessHavoc then mapBody (lowerCmd ctx) id b else lowerLive ctx p b
+    let b := if witnessHavoc then mapBody (lowerCmdReads ctx) id b else lowerLive ctx p b
     let thrown := p.outputs.any (·.1.name == "$thrown")
     let guardThrown : IRCmd → IRCmd := fun
       | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar "$thrown") e) md)
@@ -294,7 +340,7 @@ private def arrayElemTyNames (p : UnorderedProgram) : List String :=
   let ty := fun (t : LTy) => match t with | .forAll _ m => elemTyNames false m
   let elem := fun (t : LTy) => match t with | .forAll _ m => elemTyNames true m
   let params := fun (ps : List (Core.Expression.Ident × LTy)) => ps.flatMap (ty ·.2)
-  let base : Cmd Core.Expression → List String := fun
+  let base : Cmd CortexExpression → List String := fun
     | .init _ t _ _ => ty t
     | _ => []
   let cmd : IRCmd → List String := fun
@@ -346,7 +392,9 @@ def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram) :
   let procs : Std.HashMap String (List (Option String) × List (Option String)) :=
     p.procedures.foldl (fun s pr => s.insert pr.name (pr.inputs.map (isCon ·.2), pr.outputs.map (isCon ·.2))) {}
   let classes := if nativeTests then p.composites.map (·.name) else []
-  let q := p.mapProcedures (lowerProcedure witnessHavoc classes nativeTests cs procs)
+  let fields : Std.HashMap String String := p.composites.foldl (fun m c => c.fields.foldl
+    (fun m d => match isCon d.ty with | some n => m.insert s!"{c.name}.{d.name}" n | none => m) m) {}
+  let q := p.mapProcedures (lowerProcedure witnessHavoc classes nativeTests cs fields procs)
   let q := q.mapMonoTys (valueTyBy byName) (elem := id)
     (test := if nativeTests then id else valueTyBy byName)
   let kept := withComponentElemTys q (Std.HashSet.ofList (arrayElemTyNames q))

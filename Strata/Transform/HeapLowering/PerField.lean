@@ -112,8 +112,8 @@ private def fn (name : String) (inputs : List (String × LMonoTy)) (output : LMo
   .func { name := ⟨name, ()⟩, typeArgs,
           inputs := inputs.map fun (n, t) => (⟨n, ()⟩, t), output, body } .empty
 
-private def fv (n : String) : Expr := .fvar heapLoc ⟨n, ()⟩ none
-private def fvOld (n : String) : Expr := .fvar heapLoc (CoreIdent.mkOld n) none
+private def fv (n : String) : Expr := .read heapLoc ⟨n, ()⟩ none
+private def fvOld (n : String) : Expr := .read heapLoc (CoreIdent.mkOld n) none
 
 /-- The type of a point-updated table from `k` to `v`: a Core `Map`, read by `select`
     and written by `update` (`m[r]` and `m[r := v]` in the block above). The table
@@ -316,7 +316,7 @@ def keptBySpec (info : HeapInfo) (p : Procedure) (x : String) : List Component :
     p.spec.postconditions.values.flatMap (FoldConnectives.conjuncts ·.expr)
   let sets := conjuncts.filterMap
     fun e => match opApp? e with
-    | some (.onlyModifies, [.fvar _ a _, .fvar _ b _, l]) =>
+    | some (.onlyModifies, [.read _ a _, .read _ b _, l]) =>
       if a == CoreIdent.mkOld x && b.name == x then staticFields info l else none
     | _ => none
   (fieldComps info).filter fun k => sets.any fun s => !k.fields.any s.contains
@@ -393,9 +393,9 @@ def Ctx.heap (c : Ctx) (e : Expr) : Except String HeapExpr :=
 
 /-- The value of component `k` of a heap expression. -/
 def Ctx.compVal (c : Ctx) : HeapExpr → Component → Expr
-  | .var v, k => .fvar heapLoc ⟨compName v k, ()⟩ none
+  | .var v, k => .read heapLoc ⟨compName v k, ()⟩ none
   | .old v, k =>
-    .fvar heapLoc (if (c.layout.inouts v).contains k then CoreIdent.mkOld (compName v k)
+    .read heapLoc (if (c.layout.inouts v).contains k then CoreIdent.mkOld (compName v k)
       else ⟨compName v k, ()⟩) none
   | .write b o f x, k =>
     if k.fields.contains f then mkCall regionWrite [c.compVal b k, o, x] else c.compVal b k
@@ -501,7 +501,7 @@ def Ctx.heapAssignCmds (c : Ctx) (v : String) (e : ExprOrNondet Expression) (ini
       let temps : List Command := changes.map fun (k, _, val) =>
         .cmd (.init (temp k) (.forAll [] k.ty) (.det val) md)
       let sets : List Command := changes.map fun (k, x, _) =>
-        .cmd (.set x (.det (.fvar heapLoc (temp k) none)) md)
+        .cmd (.set x (.det (.read heapLoc (temp k) none)) md)
       pure (temps ++ sets, true)
 
 /-- A call's threaded arguments: the heap arguments are dropped, and the callee's

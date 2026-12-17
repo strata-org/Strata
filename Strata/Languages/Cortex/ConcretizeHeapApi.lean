@@ -114,7 +114,7 @@ def fieldOf? (en : Env) : Expr → Option (FieldRef × LMonoTy)
 /-- The heap the per-field term `e` names: `some false` for `$heap`, `some true` for its entry
 value `old $heap`. -/
 def heapRef? : Expr → Option Bool
-  | .fvar _ n _ =>
+  | .read _ (.var n) _ =>
     if n.name == HeapExplicit.heapVar then some false
     else if n.name == (Core.CoreIdent.mkOld HeapExplicit.heapVar).name then some true
     else none
@@ -216,14 +216,14 @@ def allocCmds (v : Variant) (x : Core.Expression.Ident) (h t : Expr) (md : MD) :
   let next ← nextOf v h
   match v with
   | .monolithic =>
-    some [.cmd (.set x (.det (mkCall compositeCtor [next, t])) md),
-      .cmd (.set (ident HeapExplicit.heapVar)
+    some [.cmd (.set (.var x) (.det (mkCall compositeCtor [next, t])) md),
+      .cmd (.set (.var (ident HeapExplicit.heapVar))
         (.det (mkCall heapCtor [heapData h, mkCall "Int.Add" [next, intLit 1]])) md)]
   | .perField =>
     let int2 : LMonoTy := .arrow .int (.arrow .int .int)
-    some [.cmd (.set x (.det (LowerHeapPerField.typedCall compositeCtor
+    some [.cmd (.set (.var x) (.det (LowerHeapPerField.typedCall compositeCtor
         (.arrow .int (.arrow (tcon typeTagTy) (tcon LowerComposites.compositeTy))) [next, t])) md),
-      .cmd (.set (ident LowerHeapPerField.nextVar)
+      .cmd (.set (.var (ident LowerHeapPerField.nextVar))
         (.det (LowerHeapPerField.typedCall "Int.Add" int2 [next, intLit 1])) md)]
 
 /-- The per-field form of `$heap := e`, with `e` concrete: the update of the map of the field that
@@ -234,7 +234,7 @@ def fieldWrite (en : Env) (e : Expr) (md : MD) : Option IRCmd := do
   if n != "Heap.write" || heapRef? h != some false then none
   let (r, t) ← fieldOf? en f
   let m := LowerHeapPerField.mapTy .int t
-  some (.cmd (.set (ident (LowerHeapPerField.fieldMapVar r))
+  some (.cmd (.set (.var (ident (LowerHeapPerField.fieldMapVar r)))
     (.det (LowerHeapPerField.typedCall "update" (.arrow m (.arrow .int (.arrow t m)))
       [LowerHeapPerField.fieldMap r, LowerHeapPerField.refOf o, w])) md))
 
@@ -251,7 +251,7 @@ def concCmd (v : Variant) (en : Env) (c : IRCmd) : List IRCmd :=
       (allocCmds v x (g ha) (g t) md).getD dflt
     else dflt
   | .cmd (.assume _ e _) => if isClosed e then [] else dflt
-  | .cmd (.set h (.det e) md) =>
+  | .cmd (.set (.var h) (.det e) md) =>
     if v == .perField && h.name == HeapExplicit.heapVar then
       ((fieldWrite en (g e) md).map ([·])).getD dflt
     else dflt
@@ -292,7 +292,7 @@ def leftover? (v : Variant) (Γ q : UnorderedProgram) : Option String :=
   let exprs := q.globalInit.flatMap (ProgramNames.cmdExprs ∘ .cmd) ++ bodyExprs q ++
     contractExprs q
   let assigned := q.globalInit.filterMap (fun
-      | .init x .. | .set x .. => some x.name
+      | .init x .. | .set (.var x) .. => some x.name
       | _ => none) ++
     q.procedures.flatMap fun p => (p.body.map (·.assignedNames)).getD []
   ((ProgramNames.used q).find? names.contains).orElse fun _ =>
@@ -303,7 +303,7 @@ def leftover? (v : Variant) (Γ q : UnorderedProgram) : Option String :=
 /-- The global initialization made concrete: on the per-field variant, the arbitrary `$heap`
 becomes an arbitrary `$heapNext` and an arbitrary map per field of `fs`. -/
 def concInit (v : Variant) (en : Env) (fs : List (FieldRef × LMonoTy)) :
-    Cmd Core.Expression → List (Cmd Core.Expression)
+    Cmd CortexExpression → List (Cmd CortexExpression)
   | c@(.init x _ .nondet md) =>
     if v == .perField && x.name == HeapExplicit.heapVar then
       .init (ident LowerHeapPerField.nextVar) (mono .int) .nondet md ::
@@ -384,7 +384,8 @@ def run (v : Variant) (Γ : UnorderedProgram) : Except String UnorderedProgram :
     globals := replaceHeap (·.1.name == HeapExplicit.heapVar) hgs Γ.globals
     globalInit := Γ.globalInit.flatMap (concInit v en fs)
     opaqueTypes := Γ.opaqueTypes.filter (!apiTypeNames.contains ·.name)
-    functions := (Γ.functions.filter (!names.contains ·.name.name)).map (mapFunctionExprs g)
+    functions :=
+      (Γ.functions.filter (!names.contains ·.name.name)).map (mapFunctionExprs (viaLoc g))
     procedures := (Γ.procedures.filter (·.name != HeapExplicit.heapNewName)).map
       (concProc v en (heapWriters Γ) (hgs.map (·.1))) }
   let q := q.mapTys fun n =>

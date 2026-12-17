@@ -26,12 +26,12 @@ scopes, other dialects that include Lambda may need to do so. For the evaluation
 of Lambda expressions in isolation, the stack can contain a single scope.
 -/
 
-variable {T : LExprParams} [Inhabited T.Metadata] [BEq T.Metadata] [DecidableEq T.IDMeta] [BEq T.IDMeta] [ToFormat T.IDMeta] [BEq (LExpr T.mono)] [ToFormat (LExpr T.mono)]
+variable {T : LExprParams} [Inhabited T.Metadata] [BEq T.Metadata] [DecidableEq T.IDMeta] [BEq T.IDMeta] [ToFormat T.IDMeta] [BEq (LExprM T)] [ToFormat (LExprM T)]
 
-@[expose] def Scope (T : LExprParams) : Type := Map T.Identifier (Option LMonoTy × (LExpr T.mono))
+@[expose] def Scope (T : LExprParams) : Type := Map T.Identifier (Option LMonoTy × (LExprM T))
 
-@[expose] def Scope.ofMap (m : Map T.Identifier (Option LMonoTy × (LExpr T.mono))) : Scope T := m
-@[expose] def Scope.toMap (s : Scope T) : Map T.Identifier (Option LMonoTy × (LExpr T.mono)) := s
+@[expose] def Scope.ofMap (m : Map T.Identifier (Option LMonoTy × (LExprM T))) : Scope T := m
+@[expose] def Scope.toMap (s : Scope T) : Map T.Identifier (Option LMonoTy × (LExprM T)) := s
 
 instance : BEq (Scope T) where
   beq m1 m2 := m1.toMap == m2.toMap
@@ -60,9 +60,9 @@ is `true` and `m2` when it is false.
 Merging two maps that list their keys in the same order takes linear time. If `m2` lists
 a key twice, its first entry is merged and the later ones are shadowed or dropped.
 -/
-def Scope.merge (cond : LExpr T.mono) (m1 m2 : Scope T) : Scope T :=
+def Scope.merge (cond : LExprM T) (m1 m2 : Scope T) : Scope T :=
   match m1 with
-  | [] => m2.map (fun (i, (ty, e)) => (i, (ty, mkIte cond (.fvar (default : T.Metadata) i ty) e)))
+  | [] => m2.map (fun (i, (ty, e)) => (i, (ty, mkIte cond (.read (default : T.Metadata) i ty) e)))
   | (k, (ty1, e1)) :: rest =>
     let (found, m2') := match m2 with
       | (k2, v2) :: rest2 =>
@@ -73,7 +73,7 @@ def Scope.merge (cond : LExpr T.mono) (m1 m2 : Scope T) : Scope T :=
       | [] => (none, [])
     match found with
     | none =>
-      (k, (ty1, mkIte cond e1 (.fvar (default : T.Metadata) k ty1))) ::
+      (k, (ty1, mkIte cond e1 (.read (default : T.Metadata) k ty1))) ::
       Scope.merge cond rest m2
     | some (ty2, e2) =>
       if ty1 ≠ ty2 then
@@ -83,7 +83,7 @@ def Scope.merge (cond : LExpr T.mono) (m1 m2 : Scope T) : Scope T :=
       else
         (k, (ty1, mkIte cond e1 e2)) ::
       Scope.merge cond rest m2'
-  where mkIte (cond tru fals : LExpr T.mono) : LExpr T.mono :=
+  where mkIte (cond tru fals : LExprM T) : LExprM T :=
     -- Compare branches ignoring metadata (as CSE does), so branches that are
     -- equal apart from their source locations still collapse. Comparing with
     -- metadata-sensitive `==` would keep an `ite` whenever the two sides carry
@@ -97,13 +97,13 @@ def Scope.merge (cond : LExpr T.mono) (m1 m2 : Scope T) : Scope T :=
 A stack of scopes, where each scope maps the free variables
 to their `LExpr` values.
 -/
-abbrev Scopes (T : LExprParams) := Maps T.Identifier (Option LMonoTy × LExpr T.mono)
+abbrev Scopes (T : LExprParams) := Maps T.Identifier (Option LMonoTy × LExprM T)
 
 /--
 Merge two scopes, where `s1` is assumed to be the scope if `cond` is true, and
 `s2` otherwise.
 -/
-def Scopes.merge (cond : LExpr T.mono) (s1 s2 : Scopes T) : Scopes T :=
+def Scopes.merge (cond : LExprM T) (s1 s2 : Scopes T) : Scopes T :=
   match s1, s2 with
   | [], _ => s2
   | _, [] => s1

@@ -31,7 +31,7 @@ move a condition around a derivation, in two directions:
 
 * **lowering** — from an enclosing statement (or statement list) to a
   sub-derivation: `blockInitEnvWF_cons_head`, `blockInitEnvWF_singleton`,
-  `blockInitEnvWF_append_head`, `blockInitEnvWF_of_block`,
+  `blockInitEnvWF_append_head`, `blockInitEnvWF_of_block` (and back, `blockInitEnvWF_block`),
   `blockInitEnvWF_of_ite_then` / `_else`, `blockInitEnvWF_of_loop_body`;
 * **preservation** — re-establishing a condition at the environment an
   event-trace sub-derivation terminates in: `blockInitEnvWF_cons_tailE`,
@@ -337,6 +337,27 @@ theorem blockInitEnvWF_of_block {params : InitEnvWFParams} {ss : Statements}
       simp only [Stmt.fvarTypesWellAnnotated] at hw
       exact ⟨Γ, hσ, hw⟩)
     (fun m hm => h.measuresTyped m (by simp only [Stmt.measures]; exact hm))
+
+/-- Block statement, the converse of `blockInitEnvWF_of_block`: the block condition on `ss`
+    gives the block condition on `[.block l ss md]`. -/
+theorem blockInitEnvWF_block {params : InitEnvWFParams} {ss : Statements}
+    {l : String} {md : Imperative.MetaData Expression} {ρ : Imperative.Env Expression}
+    (h : BlockInitEnvWF params ss ρ) :
+    BlockInitEnvWF params [.block l ss md] ρ := by
+  have hd : Block.definedVars [Stmt.block l ss md] false = Block.definedVars ss false := by
+    simp [Block.definedVars, Stmt.definedVars]
+  refine BlockInitEnvWF.of_defUseOk h.toWellFormedSemanticEval h.storeWellDefined
+    (fun n hn => h.defsUndefined n (hd ▸ hn))
+    (fun n hn p hp => h.definedVarsNotReservedCore n (hd ▸ hn) p hp)
+    (fun n hn p hp => h.reservedFreshCore n hn p hp)
+    (fun l' hl' => h.exitsNotReserved l' (by simpa [Block.labels, Stmt.labels] using hl'))
+    (by simpa [Block.defUseWellFormed, Stmt.defUseWellFormed] using h.defUseOk)
+    h.factoryDeclared h.runtimeFactoryDeclared
+    (fun ty hty => h.initTypesInhabited ty (by simpa [Block.initTypes, Stmt.initTypes] using hty))
+    (by
+      obtain ⟨Γ, hσ, hw⟩ := h.fvarTypesOk
+      exact ⟨Γ, hσ, by simpa [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated] using hw⟩)
+    (fun m hm => h.measuresTyped m (by simpa [Block.measures, Stmt.measures] using hm))
 
 /-- `ite`: the statement condition lowers to the block condition on the *then*
     branch. -/
@@ -844,7 +865,7 @@ private theorem getTypedFvars_ren (g : CoreIdent → Option LMonoTy → CoreIden
     HasFvars.getTypedFvars (P := Expression) (e.renameOpNodes g) =
       HasFvars.getTypedFvars (P := Expression) e := by
   show Expression.typedFvars _ = Expression.typedFvars _
-  simp only [Expression.typedFvars, LExpr.freeVars_renameOpNodes]
+  simp only [Expression.typedFvars]; rw [LExpr.freeVars_renameOpNodes]
 
 /-- Every operator of a renamed expression is declared when every operator of the expression
     is declared, for declarations related by the renaming. -/
@@ -860,7 +881,7 @@ private theorem getOps_ren {g : CoreIdent → Option LMonoTy → CoreIdent} {d d
 private theorem annotateFvars_ren (g : CoreIdent → Option LMonoTy → CoreIdent)
     (ann : CoreIdent → Option LMonoTy) (e : Expression.Expr) :
     (e.renameOpNodes g).annotateFvars ann = (e.annotateFvars ann).renameOpNodes g := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.annotateFvars]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 /-- Renaming the operator nodes keeps the typing of the annotations. -/
 private theorem annotationTyping_ren (g : CoreIdent → Option LMonoTy → CoreIdent)

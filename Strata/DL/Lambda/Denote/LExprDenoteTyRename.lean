@@ -795,11 +795,11 @@ variable {T : LExprParams}
 
 /-- The expression `e` with the sort `a` read as `b` in its annotations and its constants, and
 each operator `o` read as `on o`. -/
-@[expose] def LExpr.renSig (a b : String) (on : String → String) : LExpr T.mono → LExpr T.mono
+@[expose] def LExpr.renSig (a b : String) (on : String → String) : LExprM T → LExprM T
   | .const m c => .const m (c.renCon a b on)
   | .op m o ty => .op m ⟨on o.name, o.metadata⟩ (ty.map (LMonoTy.renCon a b))
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x (ty.map (LMonoTy.renCon a b))
+  | .read m x ty => .read m x (ty.map (LMonoTy.renCon a b))
   | .abs m n ty e => .abs m n (ty.map (LMonoTy.renCon a b)) (LExpr.renSig a b on e)
   | .quant m k n ty tr e =>
     .quant m k n (ty.map (LMonoTy.renCon a b)) (LExpr.renSig a b on tr) (LExpr.renSig a b on e)
@@ -808,9 +808,9 @@ each operator `o` read as `on o`. -/
   | .eq m x y => .eq m (LExpr.renSig a b on x) (LExpr.renSig a b on y)
 
 /-- An annotation or a constant of `e` mentions the sort `b`. -/
-@[expose] def LExpr.hasCon (b : String) : LExpr T.mono → Bool
+@[expose] def LExpr.hasCon (b : String) : LExprM T → Bool
   | .const _ c => c.hasCon b
-  | .op _ _ ty | .fvar _ _ ty => ty.any (LMonoTy.hasCon b)
+  | .op _ _ ty | .read _ _ ty => ty.any (LMonoTy.hasCon b)
   | .bvar _ _ => false
   | .abs _ _ ty e => ty.any (LMonoTy.hasCon b) || LExpr.hasCon b e
   | .quant _ _ _ ty tr e => ty.any (LMonoTy.hasCon b) || LExpr.hasCon b tr || LExpr.hasCon b e
@@ -836,7 +836,7 @@ theorem LConst.ty_hasCon (hab : b ∉ reservedSortNames) {c : LConst} (h : c.has
 
 /-- **Renaming keeps typing**, the types renamed, for expressions that mention no `b`. -/
 theorem LExpr.hasTypeA_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames)
-    (on : String → String) {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+    (on : String → String) {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) (he : e.hasCon b = false) :
     LExpr.HasTypeA (Δ.map (LMonoTy.renCon a b)) (e.renSig a b on) (τ.renCon a b) := by
   induction h with
@@ -845,7 +845,7 @@ theorem LExpr.hasTypeA_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedS
     rw [← LConst.ty_renCon hab on _ he]
     exact .const ((LConst.wt_renCon hab on _ he).trans hw)
   | op => exact .op
-  | fvar => exact .fvar
+  | read => exact .read (fun c hc => by simp at hc)
   | bvar hl => exact .bvar (by simp [hl])
   | abs _ ih =>
     simp only [LExpr.hasCon, Bool.or_eq_false_iff] at he
@@ -869,11 +869,11 @@ theorem LExpr.hasTypeA_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedS
 /-- The type of an expression that mentions no `b`, in a context that mentions no `b`, mentions
 no `b`. -/
 theorem LExpr.HasTypeA.hasCon (hab : b ∉ reservedSortNames) {Δ : List LMonoTy}
-    {e : LExpr T.mono} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) (he : e.hasCon b = false)
+    {e : LExprM T} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) (he : e.hasCon b = false)
     (hΔ : ∀ t ∈ Δ, t.hasCon b = false) : τ.hasCon b = false := by
   induction h with
   | const => exact LConst.ty_hasCon hab he
-  | op | fvar => simpa [LExpr.hasCon] using he
+  | op | read => simpa [LExpr.hasCon] using he
   | bvar hl => exact hΔ _ (List.mem_of_getElem? hl)
   | abs _ ih =>
     simp only [LExpr.hasCon, Option.any_some, Bool.or_eq_false_iff] at he
@@ -908,7 +908,7 @@ theorem LMonoTy.renCon_eq_arrow {t x y : LMonoTy}
 renamed expression is the renaming of a type of the expression. -/
 theorem LExpr.hasTypeA_of_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames)
     (on : String → String) :
-    ∀ (e : LExpr T.mono) {Δ : List LMonoTy} {τ₀ : LMonoTy},
+    ∀ (e : LExprM T) {Δ : List LMonoTy} {τ₀ : LMonoTy},
       LExpr.HasTypeA (Δ.map (LMonoTy.renCon a b)) (e.renSig a b on) τ₀ →
       e.hasCon b = false → (∀ t ∈ Δ, t.hasCon b = false) →
       ∃ τ, LExpr.HasTypeA Δ e τ ∧ τ₀ = τ.renCon a b
@@ -922,10 +922,10 @@ theorem LExpr.hasTypeA_of_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reserv
     cases ty with
     | none => cases h
     | some ty => cases h; exact ⟨ty, .op, rfl⟩
-  | .fvar m x ty, Δ, τ₀, h, _, _ => by
+  | .read m x ty, Δ, τ₀, h, _, _ => by
     cases ty with
     | none => cases h
-    | some ty => cases h; exact ⟨ty, .fvar, rfl⟩
+    | some ty => cases h; exact ⟨ty, .read (fun c hc => by simp at hc), rfl⟩
   | .bvar m i, Δ, τ₀, h, _, _ => by
     cases h with
     | bvar hl =>
@@ -996,7 +996,7 @@ theorem LExpr.hasTypeA_of_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reserv
 
 /-- Denotations of an expression at equal types are heterogeneously equal. -/
 theorem denote_heq_type {fv : FreeVarVal T tc} {vt : TyVarVal} {Δ : List LMonoTy}
-    {bv : BVarVal tc vt Δ} {e : LExpr T.mono} {τ₁ τ₂ : LMonoTy} (hτ : τ₁ = τ₂)
+    {bv : BVarVal tc vt Δ} {e : LExprM T} {τ₁ τ₂ : LMonoTy} (hτ : τ₁ = τ₂)
     (h₁ : LExpr.HasTypeA Δ e τ₁) (h₂ : LExpr.HasTypeA Δ e τ₂) :
     HEq (LExpr.denote tc op fv vt bv e τ₁ h₁) (LExpr.denote tc op fv vt bv e τ₂ h₂) := by
   subst hτ; rfl
@@ -1036,7 +1036,7 @@ related at the free variables of the expression. -/
 private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames)
     (on : String → String) (hop : OpRen a b on op op') {fv : FreeVarVal T tc}
     {fv' : FreeVarVal T (pullTc a b tc)} {vt' : TyVarVal} {Δ : List LMonoTy}
-    {bv' : BVarVal (pullTc a b tc) vt' Δ} {e : LExpr T.mono} {τ : LMonoTy}
+    {bv' : BVarVal (pullTc a b tc) vt' Δ} {e : LExprM T} {τ : LMonoTy}
     {h : LExpr.HasTypeA Δ e τ} {v' : TyDenote (pullTc a b tc) vt' τ}
     (hd : Denotes (pullTc a b tc) op' fv' vt' bv' e τ h v') :
     ∀ (bv : BVarVal tc (fun x => (vt' x).renCon a b) (Δ.map (LMonoTy.renCon a b))),
@@ -1061,20 +1061,29 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     have hw := HasTypeA.const_wt h₀
     refine (denote_heq_type (LConst.ty_renCon hab on c he).symm hg
       (.const ((LConst.wt_renCon hab on c he).trans hw))).trans ?_
+    show HEq (LExpr.denote tc op fv _ bv (.const m (c.renCon a b on)) _ _) _
+    rw [denote_const]
     exact denoteConst_renCon hab on hop _ vt' c he hw
   | op bv' =>
     rename_i Δ m o ty h₀
     intro bv _ _ _ hg
     have := hop o.name (ty.substTyVars vt')
     rw [← LMonoTy.substTyVars_renCon] at this
+    show HEq (LExpr.denote tc op fv _ bv
+      (.op m ⟨on o.name, o.metadata⟩ (some (ty.renCon a b))) _ hg) _
+    rw [denote_op tc op fv _ bv hg]
     exact this.symm
-  | fvar bv' =>
-    rename_i Δ m x ty h₀
+  | read bv' =>
+    rename_i Δ m x ty h₀ _ _ _ _ _
     intro bv _ _ hfv hg
-    exact hfv x ty (by simp [LExpr.freeVars])
+    show HEq (LExpr.denote tc op fv _ bv (.read m x (some (ty.renCon a b))) _ hg) _
+    rw [denote_fvar tc op fv _ bv hg]
+    exact hfv x ty (by simp)
   | bvar bv' =>
     rename_i Δ m i τ hl h₀
     intro bv hbv _ _ hg
+    show HEq (LExpr.denote tc op fv _ bv (.bvar m i) _ hg) _
+    rw [denote_bvar tc op fv _ bv hg]
     exact hbv i τ hl _
   | abs bv' hf ih =>
     rename_i Δ m name aty rty body h_body h₀ f
@@ -1090,7 +1099,7 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
       (.abs m name (some (aty.renCon a b)) (body.renSig a b on)) _ habs) _
     rw [denote_abs bv hb' habs]
     refine heq_fun (hT aty) (hT rty) fun x x' hx => ?_
-    exact ih x' (.cons x bv) (bv_cons hbv hx) he.2 (fun y ty hy => hfv y ty hy) hb'
+    exact ih x' (.cons x bv) (bv_cons hbv hx) he.2 (fun y ty hy => hfv y ty (by simpa using hy)) hb'
   | app bv' hfn harg ihf iha =>
     rename_i Δ m fn arg aty τ h_fn h_arg h₀ vf va
     intro bv hbv he hfv hg
@@ -1101,10 +1110,10 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     show HEq (LExpr.denote tc op fv _ bv (.app m (fn.renSig a b on) (arg.renSig a b on)) _ hg) _
     rw [denote_app bv hf' ha' hg]
     refine heq_app (hT aty) (hT τ) ?_ (iha bv hbv he.2
-      (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) ha')
+      (fun y ty hy => hfv y ty (by simp [hy])) ha')
     refine (denote_heq_type (LMonoTy.renCon_arrow a b aty τ).symm hf'
       (LExpr.hasTypeA_renSig hab on h_fn he.1)).trans ?_
-    exact ihf bv hbv he.1 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _
+    exact ihf bv hbv he.1 (fun y ty hy => hfv y ty (by simp [hy])) _
   | ite_true bv' hc ht ihc iht =>
     rename_i Δ m c t e τ h_c h_t h₀ v
     intro bv hbv he hfv hg
@@ -1119,9 +1128,9 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     rw [denote_ite bv hc' ht' he' hg]
     have h1 := (denote_heq_type (LMonoTy.renCon_bool hab.1).symm hc'
       (LExpr.hasTypeA_renSig hab on h_c he.1.1)).trans
-      (ihc bv hbv he.1.1 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _)
+      (ihc bv hbv he.1.1 (fun y ty hy => hfv y ty (by simp [hy])) _)
     rw [eq_of_heq h1]
-    exact iht bv hbv he.1.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) ht'
+    exact iht bv hbv he.1.2 (fun y ty hy => hfv y ty (by simp [hy])) ht'
   | ite_false bv' hc he ihc ihe =>
     rename_i Δ m c t e τ h_c h_e h₀ v
     intro bv hbv hn hfv hg
@@ -1136,9 +1145,9 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     rw [denote_ite bv hc' ht' he' hg]
     have h1 := (denote_heq_type (LMonoTy.renCon_bool hab.1).symm hc'
       (LExpr.hasTypeA_renSig hab on h_c hn.1.1)).trans
-      (ihc bv hbv hn.1.1 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _)
+      (ihc bv hbv hn.1.1 (fun y ty hy => hfv y ty (by simp [hy])) _)
     rw [eq_of_heq h1]
-    exact ihe bv hbv hn.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) he'
+    exact ihe bv hbv hn.2 (fun y ty hy => hfv y ty (by simp [hy])) he'
   | eq_true bv' h1 h2 ih1 ih2 =>
     rename_i Δ m e1 e2 τ' h_1 h_2 h₀ v
     intro bv hbv he hfv hg
@@ -1150,8 +1159,8 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     refine (denote_heq_type (LMonoTy.renCon_bool hab.1) hg hq).trans ?_
     show HEq (LExpr.denote tc op fv _ bv (.eq m (e1.renSig a b on) (e2.renSig a b on)) _ hq) _
     rw [denote_eq_true bv h1' h2' hq (eq_of_heq ((ih1 bv hbv he.1
-      (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) h1').trans
-      (ih2 bv hbv he.2 (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) h2').symm))]
+      (fun y ty hy => hfv y ty (by simp [hy])) h1').trans
+      (ih2 bv hbv he.2 (fun y ty hy => hfv y ty (by simp [hy])) h2').symm))]
     rfl
   | eq_false bv' h1 h2 hne ih1 ih2 =>
     rename_i Δ m e1 e2 τ' h_1 h_2 h₀ v1 v2
@@ -1164,9 +1173,9 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     refine (denote_heq_type (LMonoTy.renCon_bool hab.1) hg hq).trans ?_
     show HEq (LExpr.denote tc op fv _ bv (.eq m (e1.renSig a b on) (e2.renSig a b on)) _ hq) _
     rw [denote_eq_false bv h1' h2' hq fun e => hne (eq_of_heq ((ih1 bv hbv he.1
-      (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) h1').symm.trans
+      (fun y ty hy => hfv y ty (by simp [hy])) h1').symm.trans
       ((heq_of_eq e).trans (ih2 bv hbv he.2
-        (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) h2'))))]
+        (fun y ty hy => hfv y ty (by simp [hy])) h2'))))]
     rfl
   | quant_all_true bv' hall ih =>
     rename_i Δ m name qty tr body h_body h₀
@@ -1186,7 +1195,7 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
       eq_of_heq ((denote_heq_type (LMonoTy.renCon_bool hab.1).symm hb'
         (LExpr.hasTypeA_renSig hab on h_body he.2)).trans
         (ih _ (.cons x bv) (bv_cons hbv (cast_heq (hT qty) x).symm) he.2
-          (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _))
+          (fun y ty hy => hfv y ty (by simp [hy])) _))
     rw [denote_quant_all_true bv hb' hq hall']
     rfl
   | quant_all_false bv' w hw ih =>
@@ -1206,7 +1215,7 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     rw [denote_quant_all_false bv hb' hq _ (eq_of_heq ((denote_heq_type
       (LMonoTy.renCon_bool hab.1).symm hb' (LExpr.hasTypeA_renSig hab on h_body he.2)).trans
       (ih (.cons _ bv) (bv_cons hbv hx) he.2
-        (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _)))]
+        (fun y ty hy => hfv y ty (by simp [hy])) _)))]
     rfl
   | quant_exist_true bv' w hw ih =>
     rename_i Δ m name qty tr body h_body h₀
@@ -1225,7 +1234,7 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
     rw [denote_quant_exist_true bv hb' hq _ (eq_of_heq ((denote_heq_type
       (LMonoTy.renCon_bool hab.1).symm hb' (LExpr.hasTypeA_renSig hab on h_body he.2)).trans
       (ih (.cons _ bv) (bv_cons hbv hx) he.2
-        (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _)))]
+        (fun y ty hy => hfv y ty (by simp [hy])) _)))]
     rfl
   | quant_exist_false bv' hall ih =>
     rename_i Δ m name qty tr body h_body h₀
@@ -1245,7 +1254,7 @@ private theorem denote_renSig_aux (hab : a ∉ reservedSortNames ∧ b ∉ reser
       eq_of_heq ((denote_heq_type (LMonoTy.renCon_bool hab.1).symm hb'
         (LExpr.hasTypeA_renSig hab on h_body he.2)).trans
         (ih _ (.cons x bv) (bv_cons hbv (cast_heq (hT qty) x).symm) he.2
-          (fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])) _))
+          (fun y ty hy => hfv y ty (by simp [hy])) _))
     rw [denote_quant_exist_false bv hb' hq hall']
     rfl
 
@@ -1261,7 +1270,7 @@ theorem denote_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames
     (hbv : ∀ i t (h₁ : Δ[i]? = some t)
       (h₂ : (Δ.map (LMonoTy.renCon a b))[i]? = some (t.renCon a b)),
       HEq (bv.get i h₂) (bv'.get i h₁))
-    {e : LExpr T.mono} (he : e.hasCon b = false)
+    {e : LExprM T} (he : e.hasCon b = false)
     (hfv : ∀ x ty, (x, some ty) ∈ e.freeVars →
       HEq (fv x ((ty.renCon a b).substTyVars fun x => (vt' x).renCon a b))
         (fv' x (ty.substTyVars vt')))
@@ -1275,34 +1284,35 @@ theorem denote_renSig (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames
 
 /-- The free variables of a renamed expression are the expression's, their annotations
 renamed. -/
-theorem LExpr.freeVars_renSig (on : String → String) (e : LExpr T.mono) :
+theorem LExpr.freeVars_renSig (on : String → String) (e : LExprM T) :
     (e.renSig a b on).freeVars = e.freeVars.map fun p => (p.1, p.2.map (LMonoTy.renCon a b)) := by
-  induction e <;> simp_all [LExpr.renSig, LExpr.freeVars]
+  induction e <;> simp_all [LExpr.renSig]
 
 /-- Annotating a renamed expression with renamed annotations is renaming the annotated
 expression. -/
 theorem LExpr.annotateFvars_renSig (on : String → String)
-    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExpr T.mono) :
+    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExprM T) :
     (e.renSig a b on).annotateFvars (fun x => (ann x).map (LMonoTy.renCon a b)) =
       (e.annotateFvars ann).renSig a b on := by
   induction e with
-  | fvar m x ty =>
-    simp only [LExpr.renSig, LExpr.annotateFvars]
+  | read m x ty =>
+    simp only [LExpr.renSig, LExpr.annotateFvars, LocShape.toVar?_identifier,
+      LocShape.mapChildren_identifier]
     cases ann x <;> rfl
-  | _ => simp_all [LExpr.renSig, LExpr.annotateFvars]
+  | _ => simp_all [LExpr.renSig]
 
 /-- An annotated expression mentions `b` only where the expression or the annotations do. -/
 theorem LExpr.hasCon_annotateFvars {ann : Identifier T.IDMeta → Option LMonoTy}
     (hann : ∀ x t, ann x = some t → t.hasCon b = false) :
-    ∀ e : LExpr T.mono, e.hasCon b = false → (e.annotateFvars ann).hasCon b = false := by
+    ∀ e : LExprM T, e.hasCon b = false → (e.annotateFvars ann).hasCon b = false := by
   intro e he
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     simp only [LExpr.annotateFvars, LExpr.hasCon] at he ⊢
     cases h : ann x with
     | none => simpa [h] using he
     | some t => simpa [h] using hann x t h
-  | _ => simp_all [LExpr.annotateFvars, LExpr.hasCon]
+  | _ => simp_all [LExpr.hasCon]
 
 /-- A type constructor applied to types is ground exactly when the types are. -/
 theorem LMonoTy.isGround_tcons {n : String} {args : List LMonoTy} :
@@ -1345,7 +1355,7 @@ structure ValRen (a b : String) (tc : TyConstrInterp) (v v' : SemValue) : Prop w
   val : HEq v.val v'.val
 
 /-- Denotations of equal expressions are heterogeneously equal. -/
-theorem denote_heq_expr {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExpr T.mono}
+theorem denote_heq_expr {fv : FreeVarVal T tc} {vt : TyVarVal} {e₁ e₂ : LExprM T}
     {τ : LMonoTy} (he : e₁ = e₂) (h₁ : LExpr.HasTypeA [] e₁ τ) (h₂ : LExpr.HasTypeA [] e₂ τ) :
     HEq (LExpr.denote tc op fv vt .nil e₁ τ h₁) (LExpr.denote tc op fv vt .nil e₂ τ h₂) := by
   subst he; rfl
@@ -1385,7 +1395,7 @@ no `b`: both have no value, or both have related values. -/
 theorem denoteEval_renSig [DecidableEq T.IDMeta]
     (hab : a ∉ reservedSortNames ∧ b ∉ reservedSortNames) (on : String → String)
     {M M' : ModeledFactory T} (hM : ModelRen a b on M M') {σ σ' : ValStore T}
-    (hσ : ∀ x, Option.Rel (ValRen a b M.model.tcInterp) (σ x) (σ' x)) {e : LExpr T.mono}
+    (hσ : ∀ x, Option.Rel (ValRen a b M.model.tcInterp) (σ x) (σ' x)) {e : LExprM T}
     (he : e.hasCon b = false) :
     Option.Rel (ValRen a b M.model.tcInterp) ((e.renSig a b on).denoteEval M σ)
       (e.denoteEval M' σ') := by
@@ -1601,10 +1611,10 @@ theorem LConst.hasConElems_renCon (hab : a ≠ b) (on : String → String) :
 end
 
 /-- The names of the operators of `e`, those of the datatype values of its constants included. -/
-@[expose] def LExpr.opNames : LExpr T.mono → List String
+@[expose] def LExpr.opNames : LExprM T → List String
   | .const _ c => c.dataNames
   | .op _ o _ => [o.name]
-  | .bvar _ _ | .fvar _ _ _ => []
+  | .bvar _ _ | .read _ _ _ => []
   | .abs _ _ _ e => LExpr.opNames e
   | .quant _ _ _ _ tr e => LExpr.opNames tr ++ LExpr.opNames e
   | .app _ f x | .eq _ f x => LExpr.opNames f ++ LExpr.opNames x
@@ -1613,7 +1623,7 @@ end
 /-- Renaming `a` to `b`, keeping the operators, and back gives the expression back, when it
 mentions no `b` and `on` keeps the names of its operators. -/
 theorem LExpr.renSig_renSig (on : String → String) :
-    ∀ e : LExpr T.mono, e.hasCon b = false → (∀ n ∈ e.opNames, on n = n) →
+    ∀ e : LExprM T, e.hasCon b = false → (∀ n ∈ e.opNames, on n = n) →
       (e.renSig a b id).renSig b a on = e := by
   intro e he hn
   induction e with
@@ -1628,7 +1638,7 @@ theorem LExpr.renSig_renSig (on : String → String) :
     | some t =>
       simp only [Option.any_some] at he
       simp [LExpr.renSig, hn, LMonoTy.renCon_renCon t he]
-  | fvar m x ty =>
+  | read m x ty =>
     cases ty with
     | none => rfl
     | some t =>
@@ -1666,11 +1676,11 @@ theorem LExpr.renSig_renSig (on : String → String) :
 
 /-- Renaming `a` to a different `b` gives an expression that mentions no `a`. -/
 theorem LExpr.hasCon_renSig (hab : a ≠ b) (on : String → String) :
-    ∀ e : LExpr T.mono, (e.renSig a b on).hasCon a = false := by
+    ∀ e : LExprM T, (e.renSig a b on).hasCon a = false := by
   intro e
   induction e with
   | const => exact LConst.hasCon_renCon hab on _
-  | op _ _ ty | fvar _ _ ty =>
+  | op _ _ ty | read _ _ ty =>
     cases ty <;> simp [LExpr.renSig, LExpr.hasCon, LMonoTy.hasCon_renCon hab]
   | bvar => rfl
   | abs _ _ ty _ ih =>
@@ -1731,7 +1741,7 @@ theorem LConst.renConElems_self : ∀ es : List LConst, LConst.renConElems a a i
 end
 
 /-- Renaming the sort `a` to itself and keeping the operators keeps an expression. -/
-theorem LExpr.renSig_self (e : LExpr T.mono) : e.renSig a a id = e := by
+theorem LExpr.renSig_self (e : LExprM T) : e.renSig a a id = e := by
   induction e <;> simp_all [LExpr.renSig, LMonoTy.renCon_self', LConst.renCon_self]
 
 /-- The type of a sort reads back as the sort. -/

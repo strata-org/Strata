@@ -36,7 +36,7 @@ private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst testLoc n
 private def md : MetaData Expression := #[]
-private def v (name : String) : Expression.Expr := .fvar testLoc (id name) (some .int)
+private def v (name : String) : Expression.Expr := .read testLoc (id name) (some .int)
 private def bin (op : Expression.Expr) (a b : Expression.Expr) : Expression.Expr :=
   .app testLoc (.app testLoc op a) b
 private def gt (a b : Expression.Expr) := bin intGtOp a b
@@ -381,6 +381,32 @@ info: [dc] under [false]  check: false
 #guard (run deadBranch).map unreachedLabels ==
   some [("dc", ["<dead_branch: false>"]), ("da", ["<dead_branch: false>"])]
 
+-- A dead branch's obligation has its dead-branch entry as its only path-condition entry, also
+-- where the path condition has other entries.
+private def deadBranchUnderPc := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  assume [pos]: int.gt(x, 0);
+  if (int.gt(x, 0)) { r := 1; } else { assert [dead]: true; }
+};
+#end
+
+#guard (run deadBranchUnderPc).map unreachedLabels ==
+  some [("dead", ["<dead_branch: int.gt(x, 0)>"])]
+
+-- Two paths skip the same dead branch: its check is reported once.
+private def deadOnTwoPaths := procOf <|
+#strata
+program Core;
+procedure P(x : int, b : bool, out r : int) {
+  if (b) { r := 1; } else { r := 2; }
+  if (false) { assert [d2]: false; }
+};
+#end
+
+#guard (run deadOnTwoPaths).map unreachedLabels == some [("d2", ["<dead_branch: false>"])]
+
 -- Checks an `exit` always jumps past: no path reaches them, and the complete run reports each
 -- once, in body order, under the path condition `false` labelled with the check.
 private def skipped := procOf <|
@@ -576,7 +602,7 @@ procedure P(x : int, out r : int) {
 /-- The equation `x == v` a declaration `init x : ty := v` stands for. -/
 private def declEq (x : CoreIdent) (ty : Expression.Ty) (v : Expression.Expr) : Expression.Expr :=
   match ty with
-  | .forAll _ mty => LExpr.eq symExecLoc (.fvar symExecLoc x (some mty)) v
+  | .forAll _ mty => LExpr.eq symExecLoc (.read symExecLoc x (some mty)) v
 /-- (label, assumptions, goal) per obligation, from extraction of `treeStmts`, under merge
     policy `pol`; a declaration counts as its equation (`declEq`). -/
 private def viaTree (p : Option Procedure) (pol : MergePolicy := .never) :
@@ -900,6 +926,275 @@ private def phaseRun (pgm : StrataDDM.Program) (mode : MergeMode)
 /-- info: "paths 4, obligations 4, merges 3" -/
 #guard_msgs in
 #eval ((phaseRun threeSeqPgm .never (some fun v => v.pending > 0)).splitOn "\n").headD ""
+
+-- Each procedure has its own obligation procedure, named after it, which first declares the
+-- symbols its obligations read.
+private def twoProcsPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+  assert [p]: int.gt(r, x);
+};
+procedure Q(y : int) {
+  assert [q]: int.ge(int.mul(y, y), 0);
+};
+#end
+
+/--
+info: paths 2, obligations 2, merges 0
+program Core;
+
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  assert [p]: int.gt(int.add($__sym0_x_0, 1), $__sym0_x_0);
+};
+procedure Q ()
+{
+  var $__sym1_y_0 : int;
+  assert [q]: int.ge(int.mul($__sym1_y_0, $__sym1_y_0), 0);
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun twoProcsPgm .never)
+
+-- The lemmas' obligations form one obligation procedure, named after the first procedure with
+-- `$lemmas` appended, so that it is no procedure's name.
+private def lemmaProcPgm : StrataDDM.Program :=
+#strata
+program Core;
+lemma [l0]: int.gt(2, 1);
+procedure P(x : int) {
+  assert [p]: int.gt(x, 0);
+};
+#end
+
+/--
+info: paths 1, obligations 1, merges 0
+program Core;
+
+procedure P$lemmas ()
+{
+  assert [l0]: true;
+};
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  assert [p]: int.gt($__sym0_x_0, 0);
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun lemmaProcPgm .never)
+
+-- The same when no procedure has obligations of its own: the only obligation procedure is the
+-- lemmas', which is not named `P`.
+private def lemmaOnlyChecksPgm : StrataDDM.Program :=
+#strata
+program Core;
+lemma [l0]: int.gt(1, 2);
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+};
+#end
+
+/--
+info: paths 1, obligations 0, merges 0
+program Core;
+
+procedure P$lemmas ()
+{
+  assert [l0]: false;
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun lemmaOnlyChecksPgm .never)
+
+-- Without a procedure, the lemmas' obligation procedure is named after the first lemma.
+private def lemmasNoProcPgm : StrataDDM.Program :=
+#strata
+program Core;
+lemma [l0]: int.gt(2, 1);
+#end
+
+/--
+info: paths 0, obligations 0, merges 0
+program Core;
+
+procedure l0$lemmas ()
+{
+  assert [l0]: true;
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun lemmasNoProcPgm .never)
+
+-- When a procedure is itself named `P$lemmas`, the lemmas' obligation procedure takes a name no
+-- procedure has.
+private def lemmaClashPgm : StrataDDM.Program :=
+#strata
+program Core;
+lemma [l0]: int.gt(2, 1);
+procedure P(x : int) {
+  assert [p]: int.gt(x, 0);
+};
+procedure P$lemmas(y : int) {
+  assert [q]: int.gt(y, 0);
+};
+#end
+
+/--
+info: paths 2, obligations 2, merges 0
+program Core;
+
+procedure P$lemmas_1 ()
+{
+  assert [l0]: true;
+};
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  assert [p]: int.gt($__sym0_x_0, 0);
+};
+procedure P$lemmas ()
+{
+  var $__sym1_y_0 : int;
+  assert [q]: int.gt($__sym1_y_0, 0);
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun lemmaClashPgm .never)
+
+-- Each `distinct` declaration starts a segment: the obligation procedures of the declarations
+-- after it follow it, and the lemmas' obligation procedure of a later segment `k` has `$seg<k>`
+-- appended.
+private def segmentsPgm : StrataDDM.Program :=
+#strata
+program Core;
+function a () : int;
+function b () : int;
+lemma [l0]: int.gt(2, 1);
+procedure P(x : int) {
+  assert [p]: int.gt(x, 0);
+};
+distinct [d]: [a(), b()];
+lemma [l1]: int.gt(3, 1);
+procedure Q(y : int) {
+  assert [q]: int.gt(y, 0);
+};
+#end
+
+/--
+info: paths 2, obligations 2, merges 0
+program Core;
+
+function a () : int;
+function b () : int;
+procedure P$lemmas ()
+{
+  assert [l0]: true;
+};
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  assert [p]: int.gt($__sym0_x_0, 0);
+};
+distinct [distinct_0]: [a, b];
+procedure P$lemmas$seg1 ()
+{
+  assert [l1]: true;
+};
+procedure Q ()
+{
+  var $__sym1_y_0 : int;
+  assert [q]: int.gt($__sym1_y_0, 0);
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun segmentsPgm .never)
+
+-- A procedure with a dead branch and a live check: its obligation procedure declares the
+-- symbols, then has the tree program and the dead branch's block as the branches of an `if *`.
+private def deadAndLivePgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(x : int) {
+  if (false) { assert [d]: false; }
+  assert [a]: int.gt(x, 0);
+};
+#end
+
+/--
+info: paths 1, obligations 1, merges 0
+program Core;
+
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  if * {
+    assert [a]: int.gt($__sym0_x_0, 0);
+  } else {
+    assume [|<dead_branch: false>|]: false;
+    assert [d]: true;
+  }
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun deadAndLivePgm .never)
+
+-- Merged, a branch before the check leaves a join: the tree program defines its symbol after the
+-- `if *` of the branch, and the obligation procedure declares only the symbols no block defines.
+private def joinDeadAndLivePgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(x : int) {
+  var y : int;
+  if (int.gt(x, 0)) { y := 1; } else { y := 2; }
+  if (false) { assert [d]: false; }
+  assert [a]: int.gt(y, x);
+};
+#end
+
+/--
+info: paths 1, obligations 1, merges 1
+program Core;
+
+procedure P ()
+{
+  var $__sym0_x_0 : int;
+  if * {
+    if * {
+      assume [|<label_ite_cond_true: int.gt($__sym0_x_0, 0)>|]: int.gt($__sym0_x_0, 0);
+    } else {
+      assume [|<label_ite_cond_false: !(int.gt($__sym0_x_0, 0))>|]: if int.gt($__sym0_x_0, 0) then false else true;
+    }
+    var $__sym0_y_2 : int := if int.gt($__sym0_x_0, 0) then 1 else 2;
+    assert [a]: int.gt($__sym0_y_2, $__sym0_x_0);
+  } else {
+    assume [|<dead_branch: false>|]: false;
+    assert [d]: true;
+  }
+};
+-/
+#guard_msgs in
+#eval IO.println (phaseRun joinDeadAndLivePgm .always)
+
+-- An obligation procedure that reads a variable without a type annotation stops the phase,
+-- naming the procedure and the variable: here an axiom, which every block of the procedure
+-- assumes, reads `g`. Type checking rules this out, so the program is a syntax tree.
+private def unannotatedPgm : Program :=
+  { decls := [.ax { name := "ax", e := gt (.read testLoc (id "g") none) (int 0) } md,
+      .proc { header := { name := id "P", typeArgs := [], inputs := [(id "x", .int)],
+                          outputs := [] }
+              spec := { preconditions := [], postconditions := [] }
+              body := .structured [Statement.assert "a" (gt (v "x") (int 0)) md] false } md] }
+/-- info: error: symExec: procedure 'P': variable 'g' has no type annotation -/
+#guard_msgs in
+#eval match toSymExecObligationProgram { VerifyOptions.default with verbose := .quiet }
+    unannotatedPgm with
+  | .ok (p, _) => IO.println s!"ok\n{Std.format p}"
+  | .error e => IO.println s!"error: {e.message}"
+
 -- With merging, extraction from `treeStmts` yields the obligations recorded on the paths (same
 -- set and count).
 #guard [twoSeq, threeSeq, branchAssume, early, nested, failing, nestedExit].all
@@ -1279,6 +1574,107 @@ procedure P(c : bool, out r : int) {
 };
 #end
 #guard replayAt havocOnBool .always 0 [("c_0", 1), ("r_2", 1), ("r_3", 1)] == none
+-- The verifier's run (`symExecRunProc`) marks an obligation whose check is the only one with
+-- its label and metadata (`markOnlyObls`), but not the statements the run executed. Replay
+-- erases the mark from its target, so a model that fails the check is still `genuine`.
+private def onlyCheckPgm :=
+#strata
+program Core;
+procedure P(x : int) {
+  assert [a]: int.gt(x, 0);
+};
+#end
+/-- The verifier's run of the procedure `P` of `progOf pgm`. -/
+private def verifierRun (pgm : StrataDDM.Program) : Option Result :=
+  (progOf pgm).bind fun prog => (prog.findProcByString? "P").map fun p =>
+    Core.symExecRunProc VerifyOptions.quiet 1000 Core.Factory [] (Core.checkCounts prog) none 0 p
+#guard ((verifierRun onlyCheckPgm).map fun r => r.obligations.map (isOnlyCheck ·.md)) ==
+  some [true]
+#guard ((verifierRun onlyCheckPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc (-5)))) == some .genuine
+#guard ((verifierRun onlyCheckPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc 5))) == some .spurious
+-- A check whose text writes the mark (`@[symExecOnlyCheck]`): the verifier's run marks it
+-- again, and a plain run keeps the text's mark. Replay finds the statement the obligation
+-- stands for in both, so a model that fails the check is `genuine`.
+private def srcMarkedPgm :=
+#strata
+program Core;
+procedure P(x : int) {
+  @[symExecOnlyCheck] assert [a]: int.gt(x, 0);
+};
+#end
+#guard ((verifierRun srcMarkedPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc (-5)))) == some .genuine
+#guard ((verifierRun srcMarkedPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc 5))) == some .spurious
+#guard replayAt (procOf srcMarkedPgm) .never 0 [("x_0", -5)] == some .genuine
+#guard replayAt (procOf srcMarkedPgm) .never 0 [("x_0", 5)] == some .spurious
+
+/-- `p` with the metadata of its top-level `assert`s replaced, in order, by `mds`: metadata
+    without a source range, which program text cannot write. -/
+private def withCheckMds (mds : List (MetaData Expression)) (p : Procedure) : Procedure :=
+  match p.body with
+  | .structured ss o =>
+    let ss := (ss.foldl (init := (([] : List Statement), mds)) fun (acc, mds) s =>
+      match s, mds with
+      | .cmd (.cmd (.assert l e _)), md :: rest => (.cmd (.cmd (.assert l e md)) :: acc, rest)
+      | s, mds => (s :: acc, mds)).1.reverse
+    { p with body := .structured ss o }
+  | _ => p
+
+/-- Metadata holding only the mark (`MetaData.onlyCheck`). -/
+private def onlyMd : MetaData Expression := #[⟨MetaData.onlyCheck, .switch true⟩]
+
+private def twoChecksPgm :=
+#strata
+program Core;
+procedure P(x : int) {
+  assert [a]: int.gt(x, int.neg(10));
+  assert [a]: int.gt(x, 0);
+};
+#end
+-- Two checks with one label and the same marked metadata: neither is the only one, so no run
+-- marks them, and each obligation's id is its statement's. A model that fails them is
+-- `genuine`.
+#guard replayAt ((procOf twoChecksPgm).map (withCheckMds [onlyMd, onlyMd])) .never 1
+  [("x_0", -5)] == some .genuine
+-- Twins: `a` with no metadata, which holds at x = -5, and `a` with only the mark, which fails
+-- there. Replaying the first's obligation does not stop at its twin's failure: `spurious`.
+#guard replayAt ((procOf twoChecksPgm).map (withCheckMds [{}, onlyMd])) .never 0
+  [("x_0", -5)] == some .spurious
+#guard replayAt ((procOf twoChecksPgm).map (withCheckMds [{}, onlyMd])) .never 1
+  [("x_0", -5)] == some .genuine
+
+-- The id at the path explorer's input of a check of its output (`symExecInputId`) is the
+-- input's check exactly, whether the output's id carries the verifier's mark on top of the
+-- text's, carries only the text's, or has an entry naming a model key.
+#guard ((progOf srcMarkedPgm).bind fun p => (programCheckIds p).head?.map fun a =>
+  [a.md.pushElem MetaData.onlyCheck (.switch true), a.md,
+    a.md.pushElem (.label s!"{PassiveVCGen.varAtPrefix}x") (.msg "x")].all fun md =>
+      symExecInputId (symExecInputIndex p) ⟨a.label, md⟩ == a) == some true
+-- With twins in the input (`a` with no metadata and `a` with only the mark), the key names no
+-- one check, and each output id names its own input check.
+#guard ((progOf twoChecksPgm).map fun prog =>
+  let p := { prog with decls := prog.decls.map fun
+    | .proc q md => .proc (withCheckMds [{}, onlyMd] q) md
+    | d => d }
+  [({} : MetaData Expression), onlyMd].all fun md =>
+    symExecInputId (symExecInputIndex p) ⟨"a", md⟩ == ⟨"a", md⟩) == some true
+
+-- A CFG body whose check's text writes the mark: replay through the CFG the run executed.
+private def srcMarkedCfgPgm :=
+#strata
+program Core;
+procedure P(x : int)
+cfg entry {
+  entry: { @[symExecOnlyCheck] assert [a]: int.gt(x, 0); return; }
+};
+#end
+#guard ((verifierRun srcMarkedCfgPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc (-5)))) == some .genuine
+#guard ((verifierRun srcMarkedCfgPgm).bind fun r => r.obligations.head? >>= fun o =>
+  replayObl Core.Factory r o (fun _ => some (.intConst valueLoc 5))) == some .spurious
 
 /-! ## Completeness and the path limit -/
 
@@ -1320,7 +1716,7 @@ info: some (Core.SymExec.Completeness.notAnalyzed ["a path exited to unmatched l
 private def joinDefs (r : Option Result) : Option (List String) :=
   r.bind fun r => r.obligations.head?.map fun o =>
     o.defs.reverse.map fun d => match d.sym with
-      | .fvar _ s (some ty) => s!"{s.name} : {Std.format ty}"
+      | .read _ s (some ty) => s!"{s.name} : {Std.format ty}"
       | e => s!"unexpected: {Std.format e}"
 
 -- Merged values of every kind of type get a symbol of their variable's declared type: a
@@ -1404,7 +1800,7 @@ private def stepDefs (ty : LMonoTy) : List String :=
   let r := nameJoinStep (scfg := {}) (tyMap (some ty)) (tyMap (some ty))
     (IStore.ofStore (fun _ => none), [], 0, 0, []) (x, v)
   r.2.1.map fun d => match d.sym with
-    | .fvar _ s _ => s.name
+    | .read _ s _ => s.name
     | _ => "unexpected"
 #guard stepDefs .int == ["$__symf_0"]
 -- A value already named at this join by a symbol of another type gets a fresh symbol of its own
@@ -1417,7 +1813,7 @@ private def stepDefs (ty : LMonoTy) : List String :=
   let r := nameJoinStep (scfg := {}) (tyMap (some .int)) (tyMap (some .int))
     (IStore.ofStore (fun _ => none), [], 1, 0, [(v, mkSym defaultSymPrefix 0 .bool "y")]) (x, v)
   (r.2.1.map fun d => match d.sym with
-    | .fvar _ s _ => s.name
+    | .read _ s _ => s.name
     | _ => "unexpected") == ["$__symf_1"]
 
 -- The tree program writes the new definitions, oldest first, each as an `init`, then the new

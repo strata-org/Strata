@@ -80,11 +80,17 @@ open Strata.Util (HMap HMaps)
 
 /-- Erasure inversion at a quantifier: the binder annotation is erased, so it
     stays existential; the trigger and body erase pointwise. -/
-private theorem eraseTypes_eq_quant {T : LExprParamsT} {b : LExpr T} {m} {k} {n} {tr body : LExpr T}
+private theorem eraseTypes_eq_quant {b : LExprM CoreLParams} {m} {k} {n}
+    {tr body : LExprM CoreLParams}
     (h : b.eraseTypes = .quant m k n none tr body) :
     ∃ oty tr' body', b = .quant m k n oty tr' body' ∧ tr'.eraseTypes = tr ∧
       body'.eraseTypes = body := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.quant.injEq, reduceCtorEq] at h
+  cases b <;>
+    first
+    | rw [er_const] at h | rw [er_op] at h | rw [er_read] at h
+    | rw [er_bvar] at h | rw [er_abs] at h | rw [er_quant] at h
+    | rw [er_app] at h | rw [er_ite] at h | rw [er_eq] at h
+  all_goals simp only [LExpr.quant.injEq, reduceCtorEq] at h
   next oty tr' body' =>
     obtain ⟨rfl, rfl, rfl, -, htr, hbody⟩ := h
     exact ⟨oty, tr', body', rfl, htr, hbody⟩
@@ -96,7 +102,7 @@ private theorem eraseTypes_eq_quant {T : LExprParamsT} {b : LExpr T} {m} {k} {n}
 def subsetMemW (x : String) : Expression.Expr :=
   .app heapLoc
     (.app heapLoc
-      (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none) (.fvar heapLoc ⟨x, ()⟩ none))
+      (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none) (.read heapLoc ⟨x, ()⟩ none))
       (.bvar heapLoc 1))
     (.bvar heapLoc 0)
 
@@ -320,7 +326,7 @@ theorem mapSelectFunc_type :
     `Map k v → k → v` of its scheme: the key sort of the read is the key sort of
     the table, and the result sort its value sort. -/
 theorem select_annot_instance {C : LContext CoreLParams} {ts₂ : TypeScopes}
-    {b : LExpr CoreLParams.mono} (hsc : ScopesAnnotAgree C ts₂ b)
+    {b : LExprM CoreLParams} (hsc : ScopesAnnotAgree C ts₂ b)
     (hget : C.functions["select"]? = some (Core.mapSelectFunc).func) :
     ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots b →
       ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := by
@@ -350,7 +356,7 @@ theorem runtimeFactoryOf_boolOr (ds : List Decl) :
     the typing derivation recovers the binder types, and the `Locs.mem` scheme
     collapse grounds them at `Ref` and `FieldId`. The inner trigger survives as
     an existential with its typing witness. -/
-private theorem subsetBody_annots_forced {b tE : LExpr CoreLParams.mono}
+private theorem subsetBody_annots_forced {b tE : LExprM CoreLParams}
     (herase : b.eraseTypes = .quant heapLoc .all "o" none (.bvar heapLoc 0)
       (.quant heapLoc .all "k" none tE
         (.app heapLoc
@@ -358,7 +364,7 @@ private theorem subsetBody_annots_forced {b tE : LExpr CoreLParams.mono}
             (.op (default : CoreExprMetadata) ⟨"Bool.Implies", ()⟩ none)
             (subsetMemW "A"))
           (subsetMemW "B"))))
-    (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
+    (hty : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] b .bool)
     (himp : ∀ ty, (⟨"Bool.Implies", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hmem : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -394,7 +400,7 @@ private theorem subsetBody_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyB, hImpAty, hBty⟩ := HasTypeA.app_inv hb₂ty
   obtain ⟨atyA, hopImp, hAty⟩ := HasTypeA.app_inv hImpAty
   obtain rfl := HasTypeA.op_inv_opt hopImp
-  have himp' := himp (.arrow atyA (.arrow atyB .bool)) (by simp [LExpr.opAnnots])
+  have himp' := himp (.arrow atyA (.arrow atyB .bool)) (by simp)
   obtain ⟨rfl, rfl⟩ : atyA = LMonoTy.bool ∧ atyB = LMonoTy.bool := by
     have h := himp'
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -405,7 +411,7 @@ private theorem subsetBody_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyL, hopMemA, hfvAty⟩ := HasTypeA.app_inv hA1ty
   obtain rfl := HasTypeA.op_inv_opt hopMemA
   obtain rfl := HasTypeA.fvar_inv_opt hfvAty
-  have hmemA := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp [LExpr.opAnnots])
+  have hmemA := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp)
   obtain ⟨rfl, rfl, rfl⟩ : atyL = locsTy ∧ atyO = refTy ∧ atyK = fieldIdTy := by
     have h := hmemA
     simp only [bitsTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true,
@@ -430,7 +436,7 @@ private theorem subsetBody_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain rfl := HasTypeA.op_inv_opt hopMemB
   obtain rfl := HasTypeA.fvar_inv_opt hfvBty
   have hmemB := hmem (.arrow atyLB (.arrow refTy (.arrow fieldIdTy .bool)))
-    (by simp [LExpr.opAnnots])
+    (by simp)
   obtain rfl : atyLB = locsTy := by
     have h := hmemB
     simp only [bitsTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true,
@@ -490,7 +496,20 @@ theorem subsetFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, subsetWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)]
+        | rw [subsetMemW])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -546,7 +565,7 @@ theorem subset_lookup_checked {options : VerifyOptions} {q P' : Program}
     (checked_prefix_boolImplies hpreWT)
   refine ⟨tr, ?_, htrty⟩
   have hf' : f' = (subsetFn heapLoc (default : CoreExprMetadata) tr).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.subset" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -570,38 +589,38 @@ the forcing lemmas never read them, and the layer-1 descriptors carry them
 existentially. -/
 
 /-- Erased `Heap..rows!(h)`. -/
-abbrev rowsWE (h : String) : LExpr CoreLParams.mono :=
-  .app heapLoc (.op heapLoc ⟨"Heap..rows!", ()⟩ none) (.fvar heapLoc ⟨h, ()⟩ none)
+abbrev rowsWE (h : String) : LExprM CoreLParams :=
+  .app heapLoc (.op heapLoc ⟨"Heap..rows!", ()⟩ none) (.read heapLoc ⟨h, ()⟩ none)
 
 /-- Erased `rows(h)[bvar i]`. -/
-abbrev rowAtWE (h : String) (i : Nat) : LExpr CoreLParams.mono :=
+abbrev rowAtWE (h : String) (i : Nat) : LExprM CoreLParams :=
   .app heapLoc (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none) (rowsWE h)) (.bvar heapLoc i)
 
 /-- Erased `slot(rows(h)[bvar 0])`. -/
-abbrev cellWE (slotOp h : String) : LExpr CoreLParams.mono :=
+abbrev cellWE (slotOp h : String) : LExprM CoreLParams :=
   .app heapLoc (.op heapLoc ⟨slotOp, ()⟩ none) (rowAtWE h 0)
 
 /-- The erased shape of a written named conjunct. -/
-abbrev conjWE (key slotOp : String) (tE : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev conjWE (key slotOp : String) (tE : LExprM CoreLParams) : LExprM CoreLParams :=
   .quant heapLoc .all "o" none tE
     (.app heapLoc
       (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Or", ()⟩ none)
         (.app heapLoc
           (.app heapLoc
-            (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none) (.fvar heapLoc ⟨"mask", ()⟩ none))
+            (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none) (.read heapLoc ⟨"mask", ()⟩ none))
             (.bvar heapLoc 0))
           (.op heapLoc ⟨key, ()⟩ none)))
       (.eq heapLoc (cellWE slotOp "before") (cellWE slotOp "after")))
 
 /-- Erased residual slot read `other(h)[bvar 1][bvar 0]`. -/
-abbrev otherWE (h : String) : LExpr CoreLParams.mono :=
+abbrev otherWE (h : String) : LExprM CoreLParams :=
   .app heapLoc
     (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
       (.app heapLoc (.op heapLoc ⟨"$__heapRow..other!", ()⟩ none) (rowAtWE h 1)))
     (.bvar heapLoc 0)
 
 /-- The erased shape of the written residual conjunct. -/
-abbrev residWE (tE : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev residWE (tE : LExprM CoreLParams) : LExprM CoreLParams :=
   .quant heapLoc .all "o" none (.bvar heapLoc 0)
     (.quant heapLoc .all "k" none tE
       (.app heapLoc
@@ -609,24 +628,27 @@ abbrev residWE (tE : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
           (.app heapLoc
             (.app heapLoc
               (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none)
-                (.fvar heapLoc ⟨"mask", ()⟩ none))
+                (.read heapLoc ⟨"mask", ()⟩ none))
               (.bvar heapLoc 1))
             (.app heapLoc (.op heapLoc ⟨"$__heap.otherFieldId", ()⟩ none) (.bvar heapLoc 0))))
         (.eq heapLoc (otherWE "before") (otherWE "after"))))
 
 /-- The erased `Bool.And` node of the generator's `allOf` fold. -/
-abbrev andWE (a c : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+abbrev andWE (a c : LExprM CoreLParams) : LExprM CoreLParams :=
   .app heapLoc (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none) a) c
 
+unseal LExpr.eraseTypes in
 /-- A written named conjunct erases to the `conjWE` shape. -/
 private theorem omConjW_shape (i : Nat) (f : FieldInfo) :
     ∃ key slotOp tE, (omConjW i f).eraseTypes = conjWE key slotOp tE :=
   ⟨_, _, _, rfl⟩
 
+unseal LExpr.eraseTypes in
 /-- The written residual conjunct erases to the `residWE` shape. -/
 private theorem omResidualW_shape : ∃ tE, omResidualW.eraseTypes = residWE tE :=
   ⟨_, rfl⟩
 
+unseal LExpr.eraseTypes in
 /-- Erasure pushes through the generator's `Bool.And` fold. -/
 private theorem foldl_andW_erase (es : List Expression.Expr) (e : Expression.Expr) :
     LExpr.eraseTypes (es.foldl (fun a b => LExpr.mkApp heapLoc Core.boolAndOp [a, b]) e)
@@ -636,6 +658,7 @@ private theorem foldl_andW_erase (es : List Expression.Expr) (e : Expression.Exp
   | cons c cs ih =>
     simp only [List.foldl_cons, List.map_cons]
     rw [ih]
+    simp only [LExpr.mkApp, erg_app]
     rfl
 
 /-- `mapIdx` membership through a pointwise shape fact. -/
@@ -657,9 +680,9 @@ private theorem mem_mapIdx_shape {α β : Type _} {l : List α} {f : Nat → α 
     sort; the slot payload sort and the trigger survive existentially, exactly
     as the layer-1 descriptor carries them. -/
 private theorem omConj_annots_forced {key slotOp : String}
-    {b tE : LExpr CoreLParams.mono}
+    {b tE : LExprM CoreLParams}
     (herase : b.eraseTypes = conjWE key slotOp tE)
-    (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
+    (hty : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] b .bool)
     (hor : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hmem : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow locsTy bitsTy)
@@ -709,7 +732,7 @@ private theorem omConj_annots_forced {key slotOp : String}
   obtain ⟨atyEq, hOrLty, hEqTy⟩ := HasTypeA.app_inv hbty
   obtain ⟨atyMem, hOrOpTy, hMemTy⟩ := HasTypeA.app_inv hOrLty
   obtain rfl := HasTypeA.op_inv_opt hOrOpTy
-  have hor' := hor (.arrow atyMem (.arrow atyEq .bool)) (by simp [LExpr.opAnnots])
+  have hor' := hor (.arrow atyMem (.arrow atyEq .bool)) (by simp)
   obtain ⟨rfl, rfl⟩ : atyMem = LMonoTy.bool ∧ atyEq = LMonoTy.bool := by
     have h := hor'
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -720,7 +743,7 @@ private theorem omConj_annots_forced {key slotOp : String}
   obtain ⟨atyL, hMopTy, hMaskTy⟩ := HasTypeA.app_inv hM1ty
   obtain rfl := HasTypeA.op_inv_opt hMopTy
   obtain rfl := HasTypeA.fvar_inv_opt hMaskTy
-  have hmem' := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp [LExpr.opAnnots])
+  have hmem' := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp)
   obtain ⟨rfl, rfl, rfl⟩ : atyL = locsTy ∧ atyO = refTy ∧ atyK = fieldIdTy := by
     have h := hmem'
     simp only [bitsTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true,
@@ -744,14 +767,14 @@ private theorem omConj_annots_forced {key slotOp : String}
   obtain ⟨atyHB, hRowsOpBty, hHBty⟩ := HasTypeA.app_inv hRowsBty
   obtain rfl := HasTypeA.op_inv_opt hRowsOpBty
   obtain rfl := HasTypeA.fvar_inv_opt hHBty
-  have hrowsB := hrows (.arrow atyHB atyMapB) (by simp [LExpr.opAnnots])
+  have hrowsB := hrows (.arrow atyHB atyMapB) (by simp)
   obtain ⟨rfl, rfl⟩ : atyHB = heapTy ∧ atyMapB = mapRefRowTy := by
     have h := hrowsB
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
       and_true, true_and] at h
     exact h
   obtain ⟨kvB, vvB, hkvB⟩ :=
-    hsel (.arrow mapRefRowTy (.arrow refTy atyRowB)) (by simp [LExpr.opAnnots])
+    hsel (.arrow mapRefRowTy (.arrow refTy atyRowB)) (by simp)
   obtain rfl : atyRowB = rowTy := by
     have h := hkvB
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -770,14 +793,14 @@ private theorem omConj_annots_forced {key slotOp : String}
   obtain ⟨atyHA, hRowsOpAty, hHAty⟩ := HasTypeA.app_inv hRowsAty
   obtain rfl := HasTypeA.op_inv_opt hRowsOpAty
   obtain rfl := HasTypeA.fvar_inv_opt hHAty
-  have hrowsA := hrows (.arrow atyHA atyMapA) (by simp [LExpr.opAnnots])
+  have hrowsA := hrows (.arrow atyHA atyMapA) (by simp)
   obtain ⟨rfl, rfl⟩ : atyHA = heapTy ∧ atyMapA = mapRefRowTy := by
     have h := hrowsA
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
       and_true, true_and] at h
     exact h
   obtain ⟨kvA, vvA, hkvA⟩ :=
-    hsel (.arrow mapRefRowTy (.arrow refTy atyRowA)) (by simp [LExpr.opAnnots])
+    hsel (.arrow mapRefRowTy (.arrow refTy atyRowA)) (by simp)
   obtain rfl : atyRowA = rowTy := by
     have h := hkvA
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -790,9 +813,9 @@ private theorem omConj_annots_forced {key slotOp : String}
     `Locs.mem` collapse grounds the outer binder at `Ref`, the rows/select
     collapses ground the residual destructor's input at the row sort, and the
     residual key/value sorts and the inner trigger survive existentially. -/
-private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
+private theorem omResidual_annots_forced {b tE : LExprM CoreLParams}
     (herase : b.eraseTypes = residWE tE)
-    (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
+    (hty : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] b .bool)
     (hor : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hmem : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow locsTy bitsTy)
@@ -800,7 +823,7 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
       ty = .arrow heapTy mapRefRowTy)
     (hsel : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots b →
       ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv)) :
-    ∃ (otherIdTy restTy : LMonoTy) (tr : LExpr CoreLParams.mono),
+    ∃ (otherIdTy restTy : LMonoTy) (tr : LExprM CoreLParams),
       b = omResidualE heapLoc (default : CoreExprMetadata) otherIdTy restTy tr ∧
       ∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ := by
   obtain ⟨oty₁, tr₁, body₁, rfl, htr₁e, hb₁e⟩ := eraseTypes_eq_quant herase
@@ -856,7 +879,7 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyEq, hOrLty, hEqTy⟩ := HasTypeA.app_inv hb₂ty
   obtain ⟨atyMem, hOrOpTy, hMemTy⟩ := HasTypeA.app_inv hOrLty
   obtain rfl := HasTypeA.op_inv_opt hOrOpTy
-  have hor' := hor (.arrow atyMem (.arrow atyEq .bool)) (by simp [LExpr.opAnnots])
+  have hor' := hor (.arrow atyMem (.arrow atyEq .bool)) (by simp)
   obtain ⟨rfl, rfl⟩ : atyMem = LMonoTy.bool ∧ atyEq = LMonoTy.bool := by
     have h := hor'
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -867,7 +890,7 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyL, hMopTy, hMaskTy⟩ := HasTypeA.app_inv hM1ty
   obtain rfl := HasTypeA.op_inv_opt hMopTy
   obtain rfl := HasTypeA.fvar_inv_opt hMaskTy
-  have hmem' := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp [LExpr.opAnnots])
+  have hmem' := hmem (.arrow atyL (.arrow atyO (.arrow atyK .bool))) (by simp)
   obtain ⟨rfl, rfl, rfl⟩ : atyL = locsTy ∧ atyO = refTy ∧ atyK = fieldIdTy := by
     have h := hmem'
     simp only [bitsTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true,
@@ -892,7 +915,7 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyMapB, hSelOpBty, hOtherBty⟩ := HasTypeA.app_inv hSelAppBty
   obtain rfl := HasTypeA.op_inv_opt hSelOpBty
   obtain ⟨kvB, vvB, hkvB⟩ :=
-    hsel (.arrow atyMapB (.arrow qk σ)) (by simp [LExpr.opAnnots])
+    hsel (.arrow atyMapB (.arrow qk σ)) (by simp)
   obtain rfl : atyMapB = .tcons "Map" [qk, σ] := by
     have h := hkvB
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -910,14 +933,14 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyHB, hRowsOpBty, hHBty⟩ := HasTypeA.app_inv hRowsBty
   obtain rfl := HasTypeA.op_inv_opt hRowsOpBty
   obtain rfl := HasTypeA.fvar_inv_opt hHBty
-  have hrowsB := hrows (.arrow atyHB atyMap2B) (by simp [LExpr.opAnnots])
+  have hrowsB := hrows (.arrow atyHB atyMap2B) (by simp)
   obtain ⟨rfl, rfl⟩ : atyHB = heapTy ∧ atyMap2B = mapRefRowTy := by
     have h := hrowsB
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
       and_true, true_and] at h
     exact h
   obtain ⟨kv2B, vv2B, hkv2B⟩ :=
-    hsel (.arrow mapRefRowTy (.arrow refTy atyRowB)) (by simp [LExpr.opAnnots])
+    hsel (.arrow mapRefRowTy (.arrow refTy atyRowB)) (by simp)
   obtain rfl : atyRowB = rowTy := by
     have h := hkv2B
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -932,7 +955,7 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyMapA, hSelOpAty, hOtherAty⟩ := HasTypeA.app_inv hSelAppAty
   obtain rfl := HasTypeA.op_inv_opt hSelOpAty
   obtain ⟨kvA, vvA, hkvA⟩ :=
-    hsel (.arrow atyMapA (.arrow qk σ)) (by simp [LExpr.opAnnots])
+    hsel (.arrow atyMapA (.arrow qk σ)) (by simp)
   obtain rfl : atyMapA = .tcons "Map" [qk, σ] := by
     have h := hkvA
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -949,14 +972,14 @@ private theorem omResidual_annots_forced {b tE : LExpr CoreLParams.mono}
   obtain ⟨atyHA, hRowsOpAty, hHAty⟩ := HasTypeA.app_inv hRowsAty
   obtain rfl := HasTypeA.op_inv_opt hRowsOpAty
   obtain rfl := HasTypeA.fvar_inv_opt hHAty
-  have hrowsA := hrows (.arrow atyHA atyMap2A) (by simp [LExpr.opAnnots])
+  have hrowsA := hrows (.arrow atyHA atyMap2A) (by simp)
   obtain ⟨rfl, rfl⟩ : atyHA = heapTy ∧ atyMap2A = mapRefRowTy := by
     have h := hrowsA
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
       and_true, true_and] at h
     exact h
   obtain ⟨kv2A, vv2A, hkv2A⟩ :=
-    hsel (.arrow mapRefRowTy (.arrow refTy atyRowA)) (by simp [LExpr.opAnnots])
+    hsel (.arrow mapRefRowTy (.arrow refTy atyRowA)) (by simp)
   obtain rfl : atyRowA = rowTy := by
     have h := hkv2A
     simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -981,6 +1004,7 @@ private theorem reverse_induction {α : Type _} {motive : List α → Prop}
     rw [List.reverse_cons]
     exact snoc as.reverse a ih
 
+unseal LExpr.eraseTypes in
 /-- The erasure of the written body with no declared fields. -/
 private theorem omWrittenBody_erase_nil :
     (omWrittenBody []).eraseTypes
@@ -990,6 +1014,7 @@ private theorem omWrittenBody_erase_nil :
           omResidualW.eraseTypes := by
   rfl
 
+unseal LExpr.eraseTypes in
 /-- The erasure of the written body with at least one declared field: the
     `Bool.And` fold over the erased named conjuncts, capped by the erased
     residual. -/
@@ -1022,23 +1047,21 @@ private theorem omWrittenBody_erase_cons (f0 : FieldInfo) (fs : List FieldInfo) 
     rw [foldl_andW_erase]
     simp only [List.map_append, List.map_cons, List.map_nil, List.foldl_append,
       List.foldl_cons, List.foldl_nil]
-  show LExpr.app heapLoc
-      (LExpr.app heapLoc (LExpr.op (default : CoreExprMetadata) ⟨"Bool.Or", ()⟩ none)
-        (LExpr.eq heapLoc (rowsWE "before") (rowsWE "after")))
-      (LExpr.eraseTypes (((fs.mapIdx fun i f => omConjW (i + 1) f) ++ [omResidualW]).foldl
-        (fun a b => LExpr.mkApp heapLoc Core.boolAndOp [a, b]) (omConjW 0 f0))) = _
-  rw [h2]
+  have h3 : ∀ x y : Expression.Expr, LExpr.mkApp heapLoc Core.boolOrOp [x, y]
+      = .app heapLoc (.app heapLoc Core.boolOrOp x) y := fun _ _ => rfl
+  simp only [anyOf, List.foldl_cons, List.foldl_nil, h3, erg_app, h2]
+  rfl
 
 /-- Rigidity of the checked `Bool.And` fold over the named conjuncts: it is the
     layer-1 fold over some descriptor list, with the triggers typed. -/
 private theorem omConjFoldl_forced
-    (ws : List (LExpr CoreLParams.mono))
+    (ws : List (LExprM CoreLParams))
     (hws : ∀ c ∈ ws, ∃ key slotOp tE, c = conjWE key slotOp tE)
-    {e0 : LExpr CoreLParams.mono}
+    {e0 : LExprM CoreLParams}
     (he0 : ∃ key slotOp tE, e0 = conjWE key slotOp tE)
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     (herase : b.eraseTypes = ws.foldl andWE e0)
-    (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
+    (hty : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] b .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hor : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -1069,7 +1092,7 @@ private theorem omConjFoldl_forced
     obtain ⟨atyW, hL2ty, hwty⟩ := HasTypeA.app_inv hty
     obtain ⟨atyL, hAndOpTy, hL1ty⟩ := HasTypeA.app_inv hL2ty
     obtain rfl := HasTypeA.op_inv_opt hAndOpTy
-    have hand' := hand (.arrow atyL (.arrow atyW .bool)) (by simp [LExpr.opAnnots])
+    have hand' := hand (.arrow atyL (.arrow atyW .bool)) (by simp)
     obtain ⟨rfl, rfl⟩ : atyL = LMonoTy.bool ∧ atyW = LMonoTy.bool := by
       have h := hand'
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1077,31 +1100,31 @@ private theorem omConjFoldl_forced
     -- the collapses scope down to the two subterms
     have handL : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots bL1 →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hand ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inl (Or.inr h))
+      hand ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inl (Or.inr h))
     have horL : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots bL1 →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hor ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inl (Or.inr h))
+      hor ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inl (Or.inr h))
     have hmemL : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots bL1 →
         ty = .arrow locsTy bitsTy := fun ty h =>
-      hmem ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inl (Or.inr h))
+      hmem ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inl (Or.inr h))
     have hrowsL : ∀ ty, (⟨"Heap..rows!", ()⟩, ty) ∈ LExpr.opAnnots bL1 →
         ty = .arrow heapTy mapRefRowTy := fun ty h =>
-      hrows ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inl (Or.inr h))
+      hrows ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inl (Or.inr h))
     have hselL : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots bL1 →
         ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := fun ty h =>
-      hsel ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inl (Or.inr h))
+      hsel ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inl (Or.inr h))
     have horW : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots bw →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hor ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hor ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hmemW : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots bw →
         ty = .arrow locsTy bitsTy := fun ty h =>
-      hmem ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hmem ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hrowsW : ∀ ty, (⟨"Heap..rows!", ()⟩, ty) ∈ LExpr.opAnnots bw →
         ty = .arrow heapTy mapRefRowTy := fun ty h =>
-      hrows ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hrows ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hselW : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots bw →
         ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := fun ty h =>
-      hsel ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hsel ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     -- force the new conjunct and recurse on the fold
     obtain ⟨key, slotOp, tE, rfl⟩ : ∃ key slotOp tE, w = conjWE key slotOp tE :=
       hws w (List.mem_append_right _ (List.mem_singleton_self _))
@@ -1125,9 +1148,9 @@ private theorem omConjFoldl_forced
     generated body for some residual sorts, some trigger and some descriptor
     list, with all triggers typed. -/
 private theorem omBody_annots_forced (fields : List FieldInfo)
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     (herase : b.eraseTypes = (omWrittenBody fields).eraseTypes)
-    (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
+    (hty : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [] b .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hor : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots b →
@@ -1137,7 +1160,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
       ty = .arrow heapTy mapRefRowTy)
     (hsel : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots b →
       ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv)) :
-    ∃ (otherIdTy restTy : LMonoTy) (tr : LExpr CoreLParams.mono) (descs : List OMDesc),
+    ∃ (otherIdTy restTy : LMonoTy) (tr : LExprM CoreLParams) (descs : List OMDesc),
       b = omBodyE heapLoc (default : CoreExprMetadata) otherIdTy restTy tr descs ∧
       (∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ) ∧
       (∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ) := by
@@ -1160,7 +1183,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyRes, hOrLty, hResTy⟩ := HasTypeA.app_inv hty
     obtain ⟨atyEq, hOrOpTy, hEqTy⟩ := HasTypeA.app_inv hOrLty
     obtain rfl := HasTypeA.op_inv_opt hOrOpTy
-    have hor' := hor (.arrow atyEq (.arrow atyRes .bool)) (by simp [LExpr.opAnnots])
+    have hor' := hor (.arrow atyEq (.arrow atyRes .bool)) (by simp)
     obtain ⟨rfl, rfl⟩ : atyEq = LMonoTy.bool ∧ atyRes = LMonoTy.bool := by
       have h := hor'
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1169,7 +1192,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyHB, hRowsOpBty, hHBty⟩ := HasTypeA.app_inv hrBty
     obtain rfl := HasTypeA.op_inv_opt hRowsOpBty
     obtain rfl := HasTypeA.fvar_inv_opt hHBty
-    have hrowsB := hrows (.arrow atyHB ρ) (by simp [LExpr.opAnnots])
+    have hrowsB := hrows (.arrow atyHB ρ) (by simp)
     obtain ⟨rfl, rfl⟩ : atyHB = heapTy ∧ ρ = mapRefRowTy := by
       have h := hrowsB
       simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -1178,7 +1201,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyHA, hRowsOpAty, hHAty⟩ := HasTypeA.app_inv hrAty
     obtain rfl := HasTypeA.op_inv_opt hRowsOpAty
     obtain rfl := HasTypeA.fvar_inv_opt hHAty
-    have hrowsA := hrows (.arrow atyHA mapRefRowTy) (by simp [LExpr.opAnnots])
+    have hrowsA := hrows (.arrow atyHA mapRefRowTy) (by simp)
     obtain rfl : atyHA = heapTy := by
       have h := hrowsA
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1186,16 +1209,16 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     -- the residual
     have horR : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hor ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hor ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hmemR : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow locsTy bitsTy := fun ty h =>
-      hmem ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hmem ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hrowsR : ∀ ty, (⟨"Heap..rows!", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow heapTy mapRefRowTy := fun ty h =>
-      hrows ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hrows ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     have hselR : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := fun ty h =>
-      hsel ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr h)
+      hsel ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr h)
     obtain ⟨oid, rst, tr, rfl, hw⟩ :=
       omResidual_annots_forced hRes hResTy horR hmemR hrowsR hselR
     exact ⟨oid, rst, tr, [], rfl, by simp, hw⟩
@@ -1217,7 +1240,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyAll, hOrLty, hAllTy⟩ := HasTypeA.app_inv hty
     obtain ⟨atyEq, hOrOpTy, hEqTy⟩ := HasTypeA.app_inv hOrLty
     obtain rfl := HasTypeA.op_inv_opt hOrOpTy
-    have hor' := hor (.arrow atyEq (.arrow atyAll .bool)) (by simp [LExpr.opAnnots])
+    have hor' := hor (.arrow atyEq (.arrow atyAll .bool)) (by simp)
     obtain ⟨rfl, rfl⟩ : atyEq = LMonoTy.bool ∧ atyAll = LMonoTy.bool := by
       have h := hor'
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1226,7 +1249,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyHB, hRowsOpBty, hHBty⟩ := HasTypeA.app_inv hrBty
     obtain rfl := HasTypeA.op_inv_opt hRowsOpBty
     obtain rfl := HasTypeA.fvar_inv_opt hHBty
-    have hrowsB := hrows (.arrow atyHB ρ) (by simp [LExpr.opAnnots])
+    have hrowsB := hrows (.arrow atyHB ρ) (by simp)
     obtain ⟨rfl, rfl⟩ : atyHB = heapTy ∧ ρ = mapRefRowTy := by
       have h := hrowsB
       simp only [mapRefRowTy, rowTy, LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq,
@@ -1235,7 +1258,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyHA, hRowsOpAty, hHAty⟩ := HasTypeA.app_inv hrAty
     obtain rfl := HasTypeA.op_inv_opt hRowsOpAty
     obtain rfl := HasTypeA.fvar_inv_opt hHAty
-    have hrowsA := hrows (.arrow atyHA mapRefRowTy) (by simp [LExpr.opAnnots])
+    have hrowsA := hrows (.arrow atyHA mapRefRowTy) (by simp)
     obtain rfl : atyHA = heapTy := by
       have h := hrowsA
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1247,7 +1270,7 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     obtain ⟨atyRes, hAndLty, hResTy⟩ := HasTypeA.app_inv hAllTy
     obtain ⟨atyFold, hAndOpTy, hFoldTy⟩ := HasTypeA.app_inv hAndLty
     obtain rfl := HasTypeA.op_inv_opt hAndOpTy
-    have hand' := hand (.arrow atyFold (.arrow atyRes .bool)) (by simp [LExpr.opAnnots])
+    have hand' := hand (.arrow atyFold (.arrow atyRes .bool)) (by simp)
     obtain ⟨rfl, rfl⟩ : atyFold = LMonoTy.bool ∧ atyRes = LMonoTy.bool := by
       have h := hand'
       simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -1255,31 +1278,32 @@ private theorem omBody_annots_forced (fields : List FieldInfo)
     -- the collapses scope down to the fold and the residual
     have handF : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots bFold →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hand ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
+      hand ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
     have horF : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots bFold →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hor ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
+      hor ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
     have hmemF : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots bFold →
         ty = .arrow locsTy bitsTy := fun ty h =>
-      hmem ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
+      hmem ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
     have hrowsF : ∀ ty, (⟨"Heap..rows!", ()⟩, ty) ∈ LExpr.opAnnots bFold →
         ty = .arrow heapTy mapRefRowTy := fun ty h =>
-      hrows ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
+      hrows ty (by
+        simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
     have hselF : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots bFold →
         ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := fun ty h =>
-      hsel ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
+      hsel ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inl (Or.inr h)))
     have horR : ∀ ty, (⟨"Bool.Or", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow .bool (.arrow .bool .bool) := fun ty h =>
-      hor ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inr h))
+      hor ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inr h))
     have hmemR : ∀ ty, (⟨"Locs.mem", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow locsTy bitsTy := fun ty h =>
-      hmem ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inr h))
+      hmem ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inr h))
     have hrowsR : ∀ ty, (⟨"Heap..rows!", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ty = .arrow heapTy mapRefRowTy := fun ty h =>
-      hrows ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inr h))
+      hrows ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inr h))
     have hselR : ∀ ty, (⟨"select", ()⟩, ty) ∈ LExpr.opAnnots bRes →
         ∃ kv vv, ty = .arrow (.tcons "Map" [kv, vv]) (.arrow kv vv) := fun ty h =>
-      hsel ty (by simp only [LExpr.opAnnots, List.mem_append]; exact Or.inr (Or.inr h))
+      hsel ty (by simp only [LExpr.opAnnots_app, List.mem_append]; exact Or.inr (Or.inr h))
     -- force the two parts
     obtain ⟨oid, rst, tr, rfl, hwres⟩ :=
       omResidual_annots_forced hRes hResTy horR hmemR hrowsR hselR
@@ -1324,7 +1348,7 @@ theorem omFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
     (handC : C.functions["Bool.And"]? = some (Lambda.boolAndFunc (T := CoreLParams)).func)
     (horC : C.functions["Bool.Or"]? = some (Lambda.boolOrFunc (T := CoreLParams)).func)
     (hselC : C.functions["select"]? = some (Core.mapSelectFunc).func) :
-    ∃ (otherIdTy restTy : LMonoTy) (tr : LExpr CoreLParams.mono) (descs : List OMDesc),
+    ∃ (otherIdTy restTy : LMonoTy) (tr : LExprM CoreLParams) (descs : List OMDesc),
       f'.toLFunc = omFn heapLoc (default : CoreExprMetadata) otherIdTy restTy tr descs ∧
       (∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ) ∧
       (∃ τ, LExpr.HasTypeA [otherIdTy, refTy] tr τ) := by
@@ -1401,7 +1425,7 @@ theorem om_lookup_checked {options : VerifyOptions} {q P' : Program}
     (hq : q.decls = supportDeclsBeforeHeap info ++ types ++ storageDecls fields
       ++ (supportDeclsAfterHeap.filter fun d => b || !(d.getProc?.any isHeapNew))
       ++ clientTail) :
-    ∃ (otherIdTy restTy : LMonoTy) (tr : LExpr CoreLParams.mono) (descs : List OMDesc),
+    ∃ (otherIdTy restTy : LMonoTy) (tr : LExprM CoreLParams) (descs : List OMDesc),
       (runtimeFactoryOf Core.Factory P'.decls)["Heap.onlyModifies"]?
         = some (omFn heapLoc (default : CoreExprMetadata) otherIdTy restTy tr descs) ∧
       (∀ d ∈ descs, ∃ τ, LExpr.HasTypeA [refTy] d.trigger τ) ∧
@@ -1453,7 +1477,7 @@ theorem om_lookup_checked {options : VerifyOptions} {q P' : Program}
   refine ⟨oid, rst, tr, descs, ?_, hwits, hwres⟩
   have hf' : f'
       = (omFn heapLoc (default : CoreExprMetadata) oid rst tr descs).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Heap.onlyModifies" ∉ C₁.functions := by
     rw [hf'] at hmem

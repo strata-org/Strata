@@ -335,7 +335,7 @@ private def axFree : Core.Expression.Expr :=
   .app m (.app m (.op m ⟨"Int.Le", ()⟩ (some (.arrow .int (.arrow .int .bool))))
     (.const m (.intConst 0)))
     (.app m (.op m ⟨"U8Str.Length", ()⟩ (some (.arrow (.tcons "u8String" []) .int)))
-      (.fvar m ⟨"y", ()⟩ (some (.tcons "u8String" []))))
+      (.read m ⟨"y", ()⟩ (some (.tcons "u8String" []))))
 
 /-- `0 <= 0`, no free variable. -/
 private def axClosed : Core.Expression.Expr :=
@@ -379,7 +379,7 @@ private def lenPgm (ty : Lambda.LMonoTy) : Core.Program :=
   let len (op : String) (t : Lambda.LMonoTy) : Core.Expression.Expr :=
     .app m (.app m (.op m ⟨"Int.Le", ()⟩ (some (.arrow .int (.arrow .int .bool))))
       (.const m (.intConst 0)))
-      (.app m (.op m ⟨op, ()⟩ (some (.arrow t .int))) (.fvar m ⟨"y", ()⟩ (some t)))
+      (.app m (.op m ⟨op, ()⟩ (some (.arrow t .int))) (.read m ⟨"y", ()⟩ (some t)))
   let opOf : String := if ty == .tcons "cpString" [] then "CpStr.Length" else "U8Str.Length"
   { decls := [Core.Decl.obligationProc ⟨"P", ()⟩
       [.cmd (.cmd (.assert "a" (len "U8Str.Length" (.tcons "u8String" [])) .empty)),

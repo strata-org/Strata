@@ -27,7 +27,7 @@ private def m : _root_.Core.ExpressionMetadata := default
 private def intTy : Lambda.LMonoTy := .int
 
 /-- The variable `x` at type `int`. -/
-private def x : Expression.Expr := .fvar m ⟨"x", ()⟩ (some intTy)
+private def x : Expression.Expr := .read m ⟨"x", ()⟩ (some intTy)
 
 /-- A call of the unary `int` function `f` on `a`. -/
 private def call (f : String) (a : Expression.Expr) : Expression.Expr :=
@@ -43,7 +43,7 @@ private def add (a b : Expression.Expr) : Expression.Expr :=
 private def fn (f : String) (b : Expression.Expr) : Lambda.LFunc CoreLParams :=
   { name := ⟨f, ()⟩, inputs := [(⟨"x", ()⟩, intTy)], output := intTy, body := some b }
 
-private def y : Expression.Expr := .fvar m ⟨"y", ()⟩ (some intTy)
+private def y : Expression.Expr := .read m ⟨"y", ()⟩ (some intTy)
 
 /-- The binary `int` operator `o` with result type `r`. -/
 private def op2 (o : String) (r : Lambda.LMonoTy) : Expression.Expr :=
@@ -121,7 +121,7 @@ private def problem (f : Lambda.LFunc CoreLParams)
   some "unsupported: the body of function p has a binder or a polymorphic operator"
 #guard problem (fn "p" (add x y)) ==
   some "unsupported: the body of function p reads a variable that is not a parameter"
-#guard problem (fn "p" (.fvar m ⟨"x", ()⟩ (some .bool))) ==
+#guard problem (fn "p" (.read m ⟨"x", ()⟩ (some .bool))) ==
   some "unsupported: the body of function p reads a parameter at another type"
 #guard problem { fn "p" (lit 5) with inputs := [], output := .bool } ==
   some "unsupported: the body of function p does not type check at its result type"

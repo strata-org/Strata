@@ -54,15 +54,15 @@ def toMono (t : LTy) : Except String LMonoTy :=
 def callArgs (sig : Option Sig) (lhs : List Core.Expression.Ident) (args : List Expr) :
     Except String (List (CallArg Core.Expression)) := do
   match sig with
-  | none => return args.map .inArg ++ lhs.map .outArg
+  | none => return (← args.mapM fun a => (CallArg.inArg <$> LocExpr.toCore a)) ++ lhs.map .outArg
   | some s =>
     let inouts := s.inputs.filter s.outputs.contains
     let ins ← (s.inputs.zip args).mapM fun (n, a) =>
       if inouts.contains n then
         match a with
-        | .fvar _ x _ => pure (CallArg.inoutArg x)
+        | .read _ (.var x) _ => pure (CallArg.inoutArg x)
         | _ => throw s!"inout argument '{n}' is not a variable"
-      else pure (.inArg a)
+      else .inArg <$> LocExpr.toCore a
     let outs : List (String × CallArg Core.Expression) := (s.outputs.zip lhs).map fun (n, x) =>
       (n, if inouts.contains n then CallArg.inoutArg x else CallArg.outArg x)
     let rec merge (is : List (String × CallArg Core.Expression)) (os : List (String × CallArg Core.Expression)) :
@@ -91,19 +91,19 @@ def opaqueFunctions (ps : List Procedure) : Except String (List Core.Decl) :=
     return Core.Decl.func f .empty
 
 def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Command
-  | .cmd c => .ok (.cmd c)
+  | .cmd c => .cmd <$> Cmd.toCore c
   | .call lhs p args md => do
-    return .call p none (← callArgs (sigs.get? p) lhs args) md
+    return .call p none (← callArgs (sigs.get? p) lhs args) (MetaData.toCore md)
   | .virtualCall .. => .error "Cortex `virtualCall` must be lowered by LowerDispatch before Core"
   | .new .. => .error "Cortex `new` must be lowered before Core"
   | .cast .. => .error "Cortex `cast` must be lowered by LowerCTE before Core"
-  | .readField .. => .error "Cortex field read must be lowered before Core"
-  | .writeField .. => .error "Cortex field write must be lowered before Core"
   | .instanceOf .. => .error "Cortex `instanceOf` must be lowered before Core"
   | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
     .error "Cortex array commands are not lowered to Core"
   | .throw .. => .error "Cortex `throw` must be lowered before Core"
-  | .opaque x _ tag keys md => .ok (.cmd (.set x (.det (mkCall (opaqueFunction tag) (keys.map (·.1)))) md))
+  | .opaque x _ tag keys md => do
+    let e ← LocExpr.toCore (mkCall (opaqueFunction tag) (keys.map (·.1)))
+    return .cmd (.set x (.det e) (MetaData.toCore md))
 
 /-- The Core header of a procedure: its name and its parameters with monomorphic
 types. A body may assign only its outputs and its locals, so an assigned input
@@ -120,16 +120,17 @@ def procedureHeader (p : Procedure) : Except String Core.Procedure.Header := do
 
 /-- A procedure's preconditions as Core's, labelled `requires_<i>`, and its
 postconditions as Core's, with their own labels. -/
-def procedureSpec (p : Procedure) : Core.Procedure.Spec :=
-  let preconditions := (p.requires.zipIdx).map fun (pre, i) =>
+def procedureSpec (p : Procedure) : Except String Core.Procedure.Spec := do
+  let preconditions ← (p.requires.zipIdx).mapM fun (pre, i) => do
     let attr : Core.Procedure.CheckAttr := if pre.free then .Free else .Default
-    ((s!"requires_{i}" : Core.CoreLabel),
-      ({ expr := pre.cond, md := pre.md, attr } : Core.Procedure.Check))
+    pure ((s!"requires_{i}" : Core.CoreLabel),
+      ({ expr := ← LocExpr.toCore pre.cond, md := MetaData.toCore pre.md, attr } : Core.Procedure.Check))
   let labels := postconditionLabels (p.ensures.map (·.label))
-  let postconditions := (p.ensures.zip labels).map fun (post, l) =>
+  let postconditions ← (p.ensures.zip labels).mapM fun (post, l) => do
     let attr : Core.Procedure.CheckAttr := if post.free then .Free else .Default
-    ((l : Core.CoreLabel), ({ expr := post.cond, md := post.md, attr } : Core.Procedure.Check))
-  { preconditions, postconditions }
+    pure ((l : Core.CoreLabel),
+      ({ expr := ← LocExpr.toCore post.cond, md := MetaData.toCore post.md, attr } : Core.Procedure.Check))
+  return { preconditions, postconditions }
 
 /-- A Cortex CFG as a Core CFG with the same labels and transfers. A block that a loop's back edge
 returns to carries its invariants as `loopInvariant` metadata, which CFG loop elimination cuts the
@@ -139,14 +140,17 @@ without a source range takes the range of the invariants it maintains, which loc
 the invariants are maintained. -/
 private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInvariants) (cfg : LCFG) :
     Except String Core.DetCFG := do
+  let invariants ← invariants.mapM fun inv => do
+    let invs ← inv.invariants.mapM fun (n, e) => do pure (n, ← LocExpr.toCore e)
+    pure (inv.header, invs, inv.mds.map MetaData.toCore)
   let blocks ← cfg.blocks.mapM fun (l, b) => do
     let cmds ← b.cmds.mapM (toCoreCmd sigs)
-    let md := invariants.foldl (init := b.md) fun md inv =>
-      if inv.header == l then
-        inv.invariants.foldl (init := md) fun md (_, e) =>
+    let md := invariants.foldl (init := MetaData.toCore b.md) fun md (h, invs, _) =>
+      if h == l then
+        invs.foldl (init := md) fun md (_, e) =>
           md.push { fld := .label Imperative.MetaData.loopInvariantKey, value := .expr e }
       else md
-    return (l, ({ cmds, transfer := b.transfer, md } : BasicBlock String Core.Command Core.Expression))
+    return (l, ({ cmds, transfer := ← DetTransferCmd.toCore b.transfer, md } : BasicBlock String Core.Command Core.Expression))
   let core : Core.DetCFG := { entry := cfg.entry, blocks }
   if invariants.isEmpty then return core
   let dom := core.dominatorsOfIdoms core.computeIdoms
@@ -154,7 +158,7 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInv
   let misplaced := Imperative.CFG.misplacedInvariants dom reachable core
   let backEdgeMd : Std.HashMap String (Imperative.MetaData Core.Expression) :=
     (Imperative.CFG.backEdges dom reachable core).foldl (init := {}) fun m (h, srcs) =>
-      match (invariants.find? (·.header == h)).bind (·.mds.head?) with
+      match (invariants.find? (·.1 == h)).bind (·.2.2.head?) with
       | some md => srcs.foldl (fun m s => m.insert s md) m
       | none => m
   let blocks := core.blocks.map fun (l, blk) =>
@@ -164,9 +168,9 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInv
       | some md, .nondetGoto lt lf old => .nondetGoto lt lf (if old.isEmpty then md else old)
       | none, t => t
     if misplaced.contains l then
-      let checks : List Core.Command := invariants.flatMap fun inv =>
-        if inv.header == l then
-          inv.invariants.zipIdx.map fun ((name, e), i) => .cmd (.assert name e (inv.mds.getD i .empty))
+      let checks : List Core.Command := invariants.flatMap fun (h, invs, mds) =>
+        if h == l then
+          invs.zipIdx.map fun ((name, e), i) => .cmd (.assert name e (mds.getD i .empty))
         else []
       (l, { blk with cmds := checks ++ blk.cmds, transfer,
                      md := blk.md.eraseAllElems (.label Imperative.MetaData.loopInvariantKey) })
@@ -183,7 +187,7 @@ def procedureToCore (sigs : Std.HashMap String Sig) (p : Procedure) : Except Str
     | some b => do
       b.refuseHandlers "Core"
       pure (.cfg (← cfgToCore sigs b.invariants b.cfg) b.isOpaque)
-  return { header, spec := procedureSpec p, body }
+  return { header, spec := ← procedureSpec p, body }
 
 /-- `p` with every call to a procedure named in `externals` followed by the marker
 `assume [$__externalAssume_N]: true` (`Core.externalAssumePrefix`), `N` counting the markers. An
@@ -262,7 +266,7 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
         else decls := decls ++ [Core.Decl.func f.toFunc .empty]
       | .procedure p =>
         if !(heapApi && Core.Heap.publicOpNames.contains p.name) then
-          decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) p.md]
+          decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) (MetaData.toCore p.md)]
       if lastFunc == some i then
         decls := decls ++ axioms
     let funcs ← opaqueFunctions (prog.decls.filterMap fun | .procedure p => some p | _ => none)

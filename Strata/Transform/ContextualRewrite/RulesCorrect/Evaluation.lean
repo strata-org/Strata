@@ -18,11 +18,11 @@ import Strata.DL.Lambda.FactoryProps
 
 The evaluation rule (`evalRule`) rewrites an application of a function with a concrete
 evaluator to the evaluator's result. It gives sound steps in every model consistent with the
-function table's evaluators (`EvalEnv.Model`, that is `Factory.InterpConsistent`), with no
+function table's evaluators (`EvalEnv.Model`, that is `FactoryG.InterpConsistent`), with no
 other assumption on the table or the evaluators (`evalRule_sound`, and `evaluationRules_sound`
 for the theory): the rule calls the evaluator once, with the
 application's annotation as the instance of the function's type, and checks at rewrite time
-everything the consistency condition (`LFunc.InterpConsistentEval`) asks of the arguments and
+everything the consistency condition (`LFuncG.InterpConsistentEval`) asks of the arguments and
 the result. The application type checks with no loose bound variable, so its arguments are
 closed and typed at the instance's input types; the result type checks against the table at
 the application's type (`LExpr.typeCheckWith`), so it is typed, its operators are consistent
@@ -46,18 +46,18 @@ private theorem getLFuncCall_go_freeVars {e : Expression.Expr} {acc : List Expre
   fun_induction getLFuncCall.go e acc with
   | case1 acc m m' e' arg1 arg2 ih =>
     rcases ih h with h1 | ⟨b, hb, hpb⟩
-    · exact Or.inl (by simp [LExpr.freeVars, h1])
+    · exact Or.inl (by simp [h1])
     · simp only [List.cons_append, List.nil_append, List.mem_cons] at hb
       rcases hb with rfl | rfl | hb
-      · exact Or.inl (by simp [LExpr.freeVars, hpb])
-      · exact Or.inl (by simp [LExpr.freeVars, hpb])
+      · exact Or.inl (by simp [hpb])
+      · exact Or.inl (by simp [hpb])
       · exact Or.inr ⟨b, hb, hpb⟩
   | case2 acc m m' fn fnty arg1 =>
     simp only [Prod.mk.injEq] at h
     obtain ⟨-, rfl⟩ := h
     simp only [List.cons_append, List.nil_append, List.mem_cons] at ha
     rcases ha with rfl | ha
-    · exact Or.inl (by simp [LExpr.freeVars, hp])
+    · exact Or.inl (by simp [hp])
     · exact Or.inr ⟨a, ha, hp⟩
   | case3 e acc _ _ =>
     simp only [Prod.mk.injEq] at h
@@ -133,7 +133,7 @@ private theorem opConsistent_instTy {F : Lambda.Factory CoreLParams} {m : Expres
     is annotated consistently with the table, when the result is typed at `ty` too and the call
     and the result are `ctorsIn` in the table (`LExpr.CtorsIn`). -/
 private theorem denote_eval {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F) {e opE r : Expression.Expr}
+    {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F) {e opE r : Expression.Expr}
     {args : List Expression.Expr} {fn : LFunc CoreLParams} {ceval : ConcreteEval CoreLParams}
     {md : ExpressionMetadata} {ty : LMonoTy}
     (hcall : F.callOfLFunc e = some (opE, args, fn)) (hce : fn.concreteEval = some ceval)
@@ -144,23 +144,23 @@ private theorem denote_eval {F : Lambda.Factory CoreLParams} {tc : TyConstrInter
     LExpr.denote tc op fv vt .nil r ty hr = LExpr.denote tc op fv vt .nil e ty he := by
   obtain ⟨argTys, ty_op, m, name, h_args, hty_op, h_callee, h_denote_e⟩ :=
     callOfLFunc_denote tc op fv (vt := vt) hcall he
-  obtain ⟨_, _, _, h_callee', h_get⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨_, _, _, h_callee', h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
   rw [h_callee] at h_callee'
   cases h_callee'
   obtain ⟨S, hS⟩ := opConsistent_instTy h_get (h_callee ▸ hoc)
   cases hS
   have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst S)).length := by
     simp only [List.length_map]
-    exact (h_args.length_eq.symm.trans (Factory.callOfLFunc_arity hcall)).trans
+    exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans
       (List.length_map _).symm
   have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len (hty_op.symm.trans rfl)
-  have h_fn_mem : name.name ∈ F := Factory.getElem?_some_implies_mem h_get
-  have h_fn_eq : F[name.name] = fn := Factory.getElem?_some_getElem h_get
+  have h_fn_mem : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+  have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
   have h_ice := h_fn_eq ▸ hI.2 name.name h_fn_mem ceval (h_fn_eq ▸ hce)
   subst h_τ_eq h_argTys_eq
   rw [h_callee] at hev
   have h_ice_inst := h_ice vt fv md S args r hev (heG.callOfLFunc_args hcall) hrG h_args hr
-  have h_fn_name : fn.name.name = name.name := Factory.getElem?_name h_get
+  have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
   rw [h_denote_e, h_ice_inst, h_fn_name]
   congr 1
   grind
@@ -209,7 +209,7 @@ theorem evaluationRules_sound (F : Lambda.Factory CoreLParams) :
 /-- **The evaluation theory's model condition holds** for the function table it is built from,
     in every model consistent with the table's evaluators. -/
 theorem EvalEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F) :
+    {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F) :
     EvalEnv.Model F (EvalEnv.ofFactory F) tc op :=
   ⟨rfl, hI⟩
 

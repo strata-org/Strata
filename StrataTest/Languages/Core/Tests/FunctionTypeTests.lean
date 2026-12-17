@@ -36,7 +36,7 @@ private def inferredBinderFunc : Core.Function :=
     typeArgs := ["T"],
     inputs := [(⟨"x", ()⟩, .ftvar "T")],
     output := .ftvar "T",
-    body := some (.app testLoc (.abs testLoc "y" none (.bvar testLoc 0)) (.fvar testLoc ⟨"x",
+    body := some (.app testLoc (.abs testLoc "y" none (.bvar testLoc 0)) (.read testLoc ⟨"x",
         ()⟩ none)) }
 
 /--
@@ -126,7 +126,7 @@ private def identifyParamsFunc : Core.Function :=
     typeArgs := ["a", "b"],
     inputs := [(⟨"x", ()⟩, .ftvar "a"), (⟨"y", ()⟩, .ftvar "b")],
     output := .ftvar "a",
-    body := some (LExpr.fvar testLoc ⟨"y", ()⟩ none) }
+    body := some (LExpr.read testLoc ⟨"y", ()⟩ none) }
 
 /--
 info: error: Rigid type variable 'b' was refined to 'a'
@@ -189,7 +189,7 @@ private def strayBodyVarFunc : Core.Function :=
     typeArgs := ["T"],
     inputs := [(⟨"x", ()⟩, .ftvar "T")],
     output := .ftvar "T",
-    body := some (.app testLoc (.abs testLoc "y" (some (.ftvar "U")) (.bvar testLoc 0)) (.fvar
+    body := some (.app testLoc (.abs testLoc "y" (some (.ftvar "U")) (.bvar testLoc 0)) (.read
         testLoc ⟨"x", ()⟩ none)) }
 
 /--
@@ -211,7 +211,7 @@ private def issue1287_func : Core.Function :=
     typeArgs := ["T"],
     inputs := [(⟨"x", ()⟩, .ftvar "T"), (⟨"y", ()⟩, .ftvar "$__ty0")],
     output := .ftvar "T",
-    body := some (LExpr.fvar testLoc ⟨"y", ()⟩ none) }
+    body := some (LExpr.read testLoc ⟨"y", ()⟩ none) }
 
 /--
 info: error: Function 'bad': type variables [$__ty0] appear in the signature but are not declared in typeArgs [T]
@@ -258,7 +258,7 @@ private def strayQuantVarFunc : Core.Function :=
     output := .ftvar "T",
     body := some (.app testLoc
       (.quant testLoc .all "y" (some (.ftvar "U")) (.bvar testLoc 0) (.bvar testLoc 0))
-      (.fvar testLoc ⟨"x", ()⟩ none)) }
+      (.read testLoc ⟨"x", ()⟩ none)) }
 
 /--
 info: error: Function 'f': type variable `U` is not in scope
@@ -275,7 +275,7 @@ private def strayFvarAnnotFunc : Core.Function :=
     typeArgs := ["T"],
     inputs := [(⟨"x", ()⟩, .ftvar "T")],
     output := .ftvar "T",
-    body := some (.fvar testLoc ⟨"x", ()⟩ (some (.ftvar "V"))) }
+    body := some (.read testLoc ⟨"x", ()⟩ (some (.ftvar "V"))) }
 
 /--
 info: error: Function 'g': type variable `V` is not in scope
@@ -291,7 +291,7 @@ private def axiomBinderUFunc (name : String) (typeArgs : List String) : Core.Fun
     typeArgs,
     inputs := [(⟨"x", ()⟩, .ftvar "T")],
     output := .ftvar "T",
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none),
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none),
     axioms := [.quant Core.coreLoc .all "y" (some (.ftvar "U"))
                (.const Core.coreLoc (.boolConst true))
       (.const Core.coreLoc (.boolConst true))] }
@@ -318,7 +318,7 @@ private def strayPreconditionVarFunc : Core.Function :=
     typeArgs := ["T"],
     inputs := [(⟨"x", ()⟩, .ftvar "T")],
     output := .ftvar "T",
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none),
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none),
     preconditions := [{ expr := strayPreconditionExpr, md := default }] }
 
 /--
@@ -348,8 +348,8 @@ private def nonTrivialBwdFunc : Core.Function :=
     inputs := [(⟨"f", ()⟩, .arrow (.ftvar "a") (.ftvar "b")), (⟨"x", ()⟩, .ftvar "a")],
     output := .ftvar "b",
     body := some (.app testLoc
-      (.abs testLoc "y" none (.app testLoc (.fvar testLoc ⟨"f", ()⟩ none) (.bvar testLoc 0)))
-      (.fvar testLoc ⟨"x", ()⟩ none)) }
+      (.abs testLoc "y" none (.app testLoc (.read testLoc ⟨"f", ()⟩ none) (.bvar testLoc 0)))
+      (.read testLoc ⟨"x", ()⟩ none)) }
 
 /--
 info: ok: typeArgs: [a, b]
@@ -571,7 +571,7 @@ private def checkedSummary (func : Core.Function) : Except Format Format := do
 private def polymorphicIdentityFunc : Core.Function :=
   { name := ⟨"id", ()⟩, typeArgs := ["a"],
     inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .ftvar "a",
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 /--
 info: ok: typeArgs: [a]
@@ -589,8 +589,8 @@ private def annotatedLambdaWrapperFunc : Core.Function :=
     output := .ftvar "b",
     body := some (.app Core.coreLoc
       (.abs Core.coreLoc "y" (some (.ftvar "a"))
-        (.app Core.coreLoc (.fvar Core.coreLoc ⟨"f", ()⟩ none) (.bvar Core.coreLoc 0)))
-      (.fvar Core.coreLoc ⟨"x", ()⟩ none)) }
+        (.app Core.coreLoc (.read Core.coreLoc ⟨"f", ()⟩ none) (.bvar Core.coreLoc 0)))
+      (.read Core.coreLoc ⟨"x", ()⟩ none)) }
 
 /--
 info: ok: typeArgs: [a, b]
@@ -763,7 +763,7 @@ private def undeterminedBinderFunc : Core.Function :=
     body := some (.ite Core.coreLoc
       (.quant Core.coreLoc .all "y" none (.bvar Core.coreLoc 0)
         (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.bvar Core.coreLoc 0)))
-      (.fvar Core.coreLoc ⟨"x", ()⟩ none) (.fvar Core.coreLoc ⟨"x", ()⟩ none)) }
+      (.read Core.coreLoc ⟨"x", ()⟩ none) (.read Core.coreLoc ⟨"x", ()⟩ none)) }
 
 /--
 info: error: Function 'f': the body, the decreases expression, a precondition or an axiom leaves a type undetermined: it mentions an unresolved type variable, which is not a type parameter of the function; fix the type, for instance by writing a type ascription `(e : T)`, annotating a binder or using a type parameter the signature mentions
@@ -870,7 +870,7 @@ private def reservedTypeArgFunc : Core.Function :=
 private def reservedTypeArgBodyAnnotFunc : Core.Function :=
   { name := ⟨"bodyAnnot", ()⟩, typeArgs := ["$__ty0"],
     inputs := [(⟨"x", ()⟩, .ftvar "$__ty0")], output := .ftvar "$__ty0",
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))) }
 
 /-- info: REJECTED: Function 'bodyAnnot': type variable `a` is not in scope -/
 #guard_msgs in
@@ -921,8 +921,8 @@ private def annotTyVarLines {IdentT TyT MetadataT : Type}
 -- The renaming also covers a type parameter in a precondition, an axiom and the measure: the
 -- type variables of their annotations are printed.
 private def reservedTypeArgEverywhere : Core.Function :=
-  let x : Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0"))
-  let n : Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ none
+  let x : Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0"))
+  let n : Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ none
   { name := ⟨"reservedEverywhere", ()⟩, typeArgs := ["$__ty0"], isRecursive := true,
     inputs := [(⟨"x", ()⟩, .ftvar "$__ty0"), (⟨"n", ()⟩, .int)], output := .int,
     body := some n,
@@ -1003,7 +1003,7 @@ info: ACCEPTED
 private def constrWithBodyFunc : Core.Function :=
   { name := ⟨"mkThing", ()⟩, typeArgs := [], isConstr := true,
     inputs := [(⟨"x", ()⟩, .bool)], output := .bool,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 /--
 info: REJECTED: Function 'mkThing': a function declaration cannot be a constructor; constructors come only from datatype declarations
@@ -1032,7 +1032,7 @@ info: REJECTED: Function 'mkThing': a function declaration cannot be a construct
 private def nonConstrWithBodyFunc : Core.Function :=
   { name := ⟨"idBool", ()⟩, typeArgs := [], isConstr := false,
     inputs := [(⟨"x", ()⟩, .bool)], output := .bool,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 /--
 info: ok: isConstr: false, body: some x
@@ -1060,7 +1060,7 @@ private def bodyAnnotated : Function :=
     typeArgs := ["a"],
     inputs := [(xId, .ftvar "a")],
     output := .ftvar "a",
-    body := some (.fvar Core.coreLoc xId (some rigidA)) }
+    body := some (.read Core.coreLoc xId (some rigidA)) }
 
 private def preconditionAnnotated : Function :=
   { name := ⟨"preconditionAnnotated", ()⟩,
@@ -1068,10 +1068,10 @@ private def preconditionAnnotated : Function :=
     isRecursive := true,
     inputs := [(xId, .ftvar "a")],
     output := .ftvar "a",
-    body := some (.fvar Core.coreLoc xId none),
+    body := some (.read Core.coreLoc xId none),
     preconditions := [{
-      expr := .eq Core.coreLoc (.fvar Core.coreLoc xId (some rigidA))
-          (.fvar Core.coreLoc xId (some rigidA)),
+      expr := .eq Core.coreLoc (.read Core.coreLoc xId (some rigidA))
+          (.read Core.coreLoc xId (some rigidA)),
       md := Core.coreLoc
     }] }
 
@@ -1081,8 +1081,8 @@ private def measureAnnotated : Function :=
     isRecursive := true,
     inputs := [(xId, .ftvar "a")],
     output := .ftvar "a",
-    body := some (.fvar Core.coreLoc xId none),
-    measure := some (.fvar Core.coreLoc xId (some rigidA)) }
+    body := some (.read Core.coreLoc xId none),
+    measure := some (.read Core.coreLoc xId (some rigidA)) }
 
 private def topLevelProgram : Program :=
   { decls := [.func bodyAnnotated .empty] }
@@ -1112,8 +1112,8 @@ private def measureRigidVar : Function :=
     isRecursive := true,
     inputs := [(xId, .ftvar "a")],
     output := .ftvar "a",
-    body := some (.fvar Core.coreLoc xId none),
-    measure := some (.fvar Core.coreLoc xId (some (.ftvar "$__rigid_q"))) }
+    body := some (.read Core.coreLoc xId none),
+    measure := some (.read Core.coreLoc xId (some (.ftvar "$__rigid_q"))) }
 
 /-- info: REJECTED: Function 'measureRigidVar': type variable `$__rigid_q` is not in scope -/
 #guard_msgs in
@@ -1125,8 +1125,8 @@ private def measureGeneratorVar : Function :=
     isRecursive := true,
     inputs := [(xId, .int)],
     output := .int,
-    body := some (.fvar Core.coreLoc xId none),
-    measure := some (.fvar Core.coreLoc xId (some (.ftvar "$__ty0"))) }
+    body := some (.read Core.coreLoc xId none),
+    measure := some (.read Core.coreLoc xId (some (.ftvar "$__ty0"))) }
 
 /-- info: REJECTED: Function 'measureGeneratorVar': type variable `$__ty0` is not in scope -/
 #guard_msgs in
@@ -1142,12 +1142,12 @@ open Core.TestUtil (Env0)
 /-- A quantified expression with the free variable `$__var0`, named like a generated binder. -/
 def capturedExpr : Core.Expression.Expr :=
   .quant Core.coreLoc .all "q" (some Lambda.LMonoTy.bool) (.boolConst Core.coreLoc true)
-    (.fvar Core.coreLoc ⟨"$__var0", ()⟩ (some Lambda.LMonoTy.bool))
+    (.read Core.coreLoc ⟨"$__var0", ()⟩ (some Lambda.LMonoTy.bool))
 
 /-- A quantified expression containing an ordinary out-of-scope free variable. -/
 def strayExpr : Core.Expression.Expr :=
   .quant Core.coreLoc .all "q" (some Lambda.LMonoTy.bool) (.boolConst Core.coreLoc true)
-    (.fvar Core.coreLoc ⟨"y", ()⟩ (some Lambda.LMonoTy.bool))
+    (.read Core.coreLoc ⟨"y", ()⟩ (some Lambda.LMonoTy.bool))
 
 /-- `capturedExpr` as the condition of an integer `if`. -/
 def capturedIntExpr : Core.Expression.Expr :=
@@ -1178,7 +1178,7 @@ def measureCapturedFunc : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     isRecursive := true,
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)], output := Lambda.LMonoTy.int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none),
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none),
     measure := some capturedIntExpr }
 
 /-- A function whose body contains an ordinary out-of-scope free variable. -/
@@ -1256,23 +1256,23 @@ def EnvG : Core.Expression.TyEnv :=
 def bodyOutsideFunc : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)], output := Lambda.LMonoTy.int,
-    body := some (.fvar Core.coreLoc ⟨"g", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"g", ()⟩ none) }
 
 /-- `f (x : int) : int := x` with the precondition `g == 0`, which reads the outside
     variable `g`. -/
 def preOutsideFunc : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)], output := Lambda.LMonoTy.int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none),
-    preconditions := [{ expr := .eq Core.coreLoc (.fvar Core.coreLoc ⟨"g", ()⟩ none)
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none),
+    preconditions := [{ expr := .eq Core.coreLoc (.read Core.coreLoc ⟨"g", ()⟩ none)
                          (.intConst Core.coreLoc 0), md := Core.coreLoc }] }
 
 /-- `f (x : int) : int := x` with the precondition `x == 0`, which reads only its input. -/
 def closedFunc : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)], output := Lambda.LMonoTy.int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none),
-    preconditions := [{ expr := .eq Core.coreLoc (.fvar Core.coreLoc ⟨"x", ()⟩ none)
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none),
+    preconditions := [{ expr := .eq Core.coreLoc (.read Core.coreLoc ⟨"x", ()⟩ none)
                          (.intConst Core.coreLoc 0), md := Core.coreLoc }] }
 
 /-- info: REJECTED Function 'f': body uses variables [g] that are not inputs -/
@@ -1297,7 +1297,7 @@ open Core.TestUtil (xId yId)
 /-! ### Helpers -/
 
 /-- The formal `x`, unannotated. -/
-def xOcc : Expression.Expr := .fvar Core.coreLoc xId .none
+def xOcc : Expression.Expr := .read Core.coreLoc xId .none
 
 /-- The type substitution in the environment the checker returns, or the rejection message. -/
 def substAfter (fn : Core.Function) (Env : Expression.TyEnv := TEnv.default) : String :=
@@ -1506,8 +1506,8 @@ def unusedAlias : Core.Function :=
 -- `MyInt` in the signature; the result keeps fields it does not check, such as
 -- `isRecursive` and `lemmas`.
 private def aliasReservedPureFunc : PureFunc Expression :=
-  let x : Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0"))
-  let n : Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ none
+  let x : Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0"))
+  let n : Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ none
   { name := ⟨"q", ()⟩, typeArgs := ["$__ty0"], isRecursive := true,
     inputs := [(⟨"x", ()⟩, .forAll [] (.ftvar "$__ty0")),
                (⟨"n", ()⟩, .forAll [] (.tcons "MyInt" []))],
@@ -1639,7 +1639,7 @@ private def measuredBoolFunction : Function :=
     inputs := [(measureX, .bool)]
     output := .bool
     body := none
-    measure := some (.fvar Core.coreLoc measureX none) }
+    measure := some (.read Core.coreLoc measureX none) }
 
 /-- An environment binding the non-formal `zzz`. -/
 private def ambientMeasureEnv : Expression.TyEnv :=
@@ -1651,19 +1651,19 @@ Free Variables: [zzz]
 -/
 #guard_msgs in
 #eval functionVerdict (Env := Env)
-  { measuredIntFunction with measure := some (.fvar Core.coreLoc strayMeasureName none) }
+  { measuredIntFunction with measure := some (.read Core.coreLoc strayMeasureName none) }
 
 /--
 info: REJECTED: recursive function 'measureInt': decreases expression uses variables [zzz] that are not parameters
 -/
 #guard_msgs in
 #eval functionVerdict (Env := ambientMeasureEnv)
-  { measuredIntFunction with measure := some (.fvar Core.coreLoc strayMeasureName none) }
+  { measuredIntFunction with measure := some (.read Core.coreLoc strayMeasureName none) }
 
 /-- info: ACCEPTED -/
 #guard_msgs in
 #eval functionVerdict (Env := Env)
-  { measuredIntFunction with measure := some (.fvar Core.coreLoc measureX none) }
+  { measuredIntFunction with measure := some (.read Core.coreLoc measureX none) }
 
 /--
 info: REJECTED: recursive function 'measureBool': decreases expression must have type int or be a parameter of a datatype type, got 'bool'
@@ -1687,16 +1687,16 @@ info: REJECTED: recursive function 'measureInt': decreases expression must have 
 /-- info: REJECTED: Impossible to unify bool with int. -/
 #guard_msgs in
 #eval functionVerdict (Env := Env)
-  { measuredIntFunction with measure := some (.fvar Core.coreLoc measureX (some .bool)) }
+  { measuredIntFunction with measure := some (.read Core.coreLoc measureX (some .bool)) }
 
 -- The bare `int` formal `x` is stored at `int`.
 /-- info: x : some int -/
 #guard_msgs in
 #eval match Function.typeCheck C Env
-    { measuredIntFunction with measure := some (.fvar Core.coreLoc measureX none) } with
+    { measuredIntFunction with measure := some (.read Core.coreLoc measureX none) } with
   | .ok (func', _) =>
     match func'.measure with
-    | some (.fvar _ x ty) => f!"{x} : {ty}"
+    | some (.read _ x ty) => f!"{x} : {ty}"
     | _ => f!"not a variable"
   | .error e => e
 
@@ -1727,15 +1727,15 @@ section MeasureRequiresRecursion
 private def baseFunc : Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     inputs := [(⟨"x", ()⟩, LMonoTy.int)], output := LMonoTy.int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 /-- The bare parameter measure `x`. -/
-private def bareMeasure : Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ none
+private def bareMeasure : Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ none
 
 /-- The computed measure `if x == x then 0 else 1`. -/
 private def computedMeasure : Expression.Expr :=
-  .ite Core.coreLoc (.eq Core.coreLoc (.fvar Core.coreLoc ⟨"x", ()⟩ none)
-                     (.fvar Core.coreLoc ⟨"x", ()⟩ none))
+  .ite Core.coreLoc (.eq Core.coreLoc (.read Core.coreLoc ⟨"x", ()⟩ none)
+                     (.read Core.coreLoc ⟨"x", ()⟩ none))
     (.intConst Core.coreLoc 0) (.intConst Core.coreLoc 1)
 
 /-! ### A measure without the recursion mark -/

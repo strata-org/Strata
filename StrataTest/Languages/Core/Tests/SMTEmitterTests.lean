@@ -23,7 +23,7 @@ private def boolTy : LMonoTy := .tcons "bool" []
 
 /-- An `.assumption` entry asserting the boolean variable `v`. -/
 private def assm (label v : String) : PathConditionEntry Expression :=
-  .assumption label (.fvar testLoc v (.some boolTy)) #[]
+  .assumption label (.read testLoc v (.some boolTy)) #[]
 
 private def mkCaptured (entries : List (PathConditionEntry Expression))
     (declText : String := "") (assertText : String := "") : CapturedFrame :=
@@ -178,7 +178,7 @@ B2: frames=1 captured=yes matchesEncodeCore=true
   (ob "B2" [[.varDecl ⟨"x", ()⟩ (.forAll [] boolTy) .nondet,
              assm "h0" "x",
              .varDecl ⟨"y", ()⟩ (.forAll [] boolTy)
-               (.det (.fvar testLoc "x" (.some boolTy))),
+               (.det (.read testLoc "x" (.some boolTy))),
              assm "h1" "y"]], false)]
 
 -- A pruned obligation gets no captured file, but its frames still sync,
@@ -268,9 +268,9 @@ private def runSlicedScenario
 /-- `x` declared, then `y`, `z` and `w` defined from it, and an assumption on each. -/
 private def defsFrame : List (PathConditionEntry Expression) :=
   [.varDecl ⟨"x", ()⟩ (.forAll [] boolTy) .nondet,
-   .varDecl ⟨"y", ()⟩ (.forAll [] boolTy) (.det (.fvar testLoc "x" (.some boolTy))),
-   .varDecl ⟨"z", ()⟩ (.forAll [] boolTy) (.det (.fvar testLoc "x" (.some boolTy))),
-   .varDecl ⟨"w", ()⟩ (.forAll [] boolTy) (.det (.fvar testLoc "x" (.some boolTy))),
+   .varDecl ⟨"y", ()⟩ (.forAll [] boolTy) (.det (.read testLoc "x" (.some boolTy))),
+   .varDecl ⟨"z", ()⟩ (.forAll [] boolTy) (.det (.read testLoc "x" (.some boolTy))),
+   .varDecl ⟨"w", ()⟩ (.forAll [] boolTy) (.det (.read testLoc "x" (.some boolTy))),
    assm "h0" "x"]
 
 -- The same captured frame, unsliced, then without its first, middle and last definition, and

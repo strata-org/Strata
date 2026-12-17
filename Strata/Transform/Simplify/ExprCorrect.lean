@@ -87,7 +87,7 @@ private theorem expansion_reaches {ctx : Ctx} (hok : ctx.FactoriesOK)
     split at hx
     · cases hx
     · rename_i body hb
-      obtain ⟨ts, hts, rfl⟩ := (LFunc.instantiateBody?_eq_some (T := CoreLParams)).mp hx
+      obtain ⟨ts, hts, rfl⟩ := (LFuncG.instantiateBody?_eq_some (T := CoreLParams)).mp hx
       exact (ReachesModMeta.of_expand hc' hb hts).trans
         ((hsimp _).trans (fold_reaches hok Env.noValues _ _))
 
@@ -164,9 +164,9 @@ structure CtxSound (ctx : Ctx) (tf : @Lambda.TypeFactory CoreLParams.IDMeta)
     (fvarVal : Lambda.FreeVarVal CoreLParams tcInterp) (vt : Lambda.TyVarVal) where
   factories : ctx.FactoriesOK
   envWF : Lambda.Env.StepWF ctx.foldFactory (valuesEnv ctx)
-  facWF : Lambda.Factory.WF ctx.foldFactory tf
-  fWF : Lambda.Factory.StepWFOn ctx.foldFactory envWF.typed.tyMap
-  fic : Lambda.Factory.InterpConsistent tcInterp opInterp ctx.foldFactory
+  facWF : Lambda.FactoryG.WF ctx.foldFactory tf
+  fWF : Lambda.FactoryG.StepWFOn ctx.foldFactory envWF.typed.tyMap
+  fic : Lambda.FactoryG.InterpConsistent tcInterp opInterp ctx.foldFactory
   cic : Lambda.ConstrInterpConsistent tcInterp opInterp ctx.foldFactory
   envIC : Lambda.Env.InterpConsistentAt tcInterp opInterp fvarVal vt (valuesEnv ctx)
   /-- Every free variable of a recorded value has a type in the type map. -/

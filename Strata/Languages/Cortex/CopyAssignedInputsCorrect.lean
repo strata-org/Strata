@@ -68,9 +68,9 @@ def copyNamesFree (Γ : UnorderedProgram) : Bool :=
   Γ.procedures.all fun p =>
     (p.inputs ++ p.outputs).all (fun xt => !IsCopyName xt.1) &&
     p.requires.all (fun pre =>
-      (HasFvars.getFvars (P := Core.Expression) pre.cond).all fun x => !IsCopyName x) &&
+      (HasFvars.getFvars (P := CortexExpression) pre.cond).all fun x => !IsCopyName x) &&
     p.ensures.all (fun post =>
-      (HasFvars.getFvars (P := Core.Expression) post.cond).all fun x => !IsCopyName x) &&
+      (HasFvars.getFvars (P := CortexExpression) post.cond).all fun x => !IsCopyName x) &&
     p.body.all fun b => (b.used ++ b.declared).all (fun x => !IsCopyName x) &&
       (copiedInputs p b).all fun xt => xt.1.name != readHeapVar
 
@@ -96,7 +96,7 @@ frame's. -/
 name with the prefix of the local copies. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (copyFrameProc Γ st.frame).isSome ∧
-    (∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond,
+    (∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
       !IsCopyName x) ∧
     (st.frame.body.cfg.blocks.lookup st.frame.body.cfg.entry).isSome = true
 
@@ -400,6 +400,9 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       · exact withCopies_lookup hT' hl
     · obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hxs
       exact hc.undecl p hp _ hpb xt (copied_spec hxt).1 hx
+  have hxh : heapIdent.name ∉ xsOf p st.frame.body := fun hm => by
+    obtain ⟨xt, hxt, he⟩ := List.mem_map.1 hm
+    exact hc.heapIn p hp _ hpb xt hxt he
   have hstart := frame_start hc.cons' hwf.toWellFormedSemanticEval
     (ins := copiedInputs p st.frame.body) hlow
     (fr' := ({ st.frame with body := b' } : Frame).toFr (Program.ordered q').ctx) rfl
@@ -503,7 +506,7 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       exact ⟨hin ▸ h1, hout ▸ h2, checkHandlers_nil (lowered_handlers hcp₂ hb₂')⟩
   · rcases hlow with ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact hwf.entryReadsDefined x hx hxd
-    · rcases used_lowered hx with ⟨y, hy, rfl⟩ | ⟨xt, hxt, rfl⟩
+    · rcases used_lowered hxh hx with ⟨y, hy, rfl⟩ | ⟨xt, hxt, rfl⟩
       · by_cases hyx : y.name ∈ xsOf p st.frame.body
         · obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hyx
           refine absurd ?_ hxd

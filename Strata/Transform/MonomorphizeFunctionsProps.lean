@@ -198,12 +198,12 @@ variable {T : LExprParams} {pfx : String} [Inhabited T.IDMeta]
     nodes is renaming every operator. -/
 private theorem LExpr.renameOpNodes_eq_renameOps_of_dataRen
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    ∀ (e : LExpr T.mono), (∀ c ∈ e.getConsts, ∀ q ∈ c.dataOps, dataRen g q.1 q.2 = q.1) →
+    ∀ (e : LExprM T), (∀ c ∈ e.getConsts, ∀ q ∈ c.dataOps, dataRen g q.1 q.2 = q.1) →
       e.renameOpNodes g = e.renameOps g
   | .const _ c, h => by
     simp only [LExpr.renameOpNodes, LExpr.renameOps,
-      LConst.renameData_eq_self _ c (h c (by simp [LExpr.getConsts]))]
-  | .op .., _ | .bvar .., _ | .fvar .., _ => rfl
+      LConst.renameData_eq_self _ c (h c (by simp))]
+  | .op .., _ | .bvar .., _ | .read .., _ => rfl
   | .abs _ _ _ e, h => by
     simp only [LExpr.renameOpNodes, LExpr.renameOps,
       LExpr.renameOpNodes_eq_renameOps_of_dataRen g e (by simpa [LExpr.getConsts] using h)]
@@ -244,7 +244,7 @@ private theorem LExpr.renameOpNodes_eq_renameOps_of_dataRen
     operators demangled. -/
 private theorem denote_demangledOpInterp {tc : TyConstrInterp} {op : OpInterp tc}
     {fv : FreeVarVal T tc} {vt : TyVarVal} {Δ : List LMonoTy} (bv : BVarVal tc vt Δ)
-    {e : LExpr T.mono} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
+    {e : LExprM T} {τ : LMonoTy} (h : e.HasTypeA Δ τ) :
     LExpr.denote tc (demangledOpInterp pfx op) fv vt bv e τ h =
       LExpr.denote tc op fv vt bv (e.renameOps (demangleRen pfx)) τ
         (LExpr.HasTypeA_renameOps (demangleRen pfx) h) :=
@@ -254,7 +254,7 @@ private theorem denote_demangledOpInterp {tc : TyConstrInterp} {op : OpInterp tc
     operators demangled. -/
 private theorem denoteArgs_demangledOpInterp {tc : TyConstrInterp} {op : OpInterp tc}
     {fv : FreeVarVal T tc} {vt : TyVarVal} {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) :
-    ∀ (args : List (LExpr T.mono)) (tys : List LMonoTy)
+    ∀ (args : List (LExprM T)) (tys : List LMonoTy)
       (h : List.Rel₂ (LExpr.HasTypeA Δ) args tys)
       (h' : List.Rel₂ (LExpr.HasTypeA Δ) (args.map (·.renameOps (demangleRen pfx))) tys),
       denoteArgs tc (demangledOpInterp pfx op) fv vt bv args tys h =
@@ -312,7 +312,7 @@ private theorem withArgs_congr [DecidableEq T.IDMeta] {tc : TyConstrInterp}
 omit [Inhabited T.IDMeta] in
 /-- Denotations of one expression at two equal types are heterogeneously equal. -/
 private theorem denote_heq_ty {tc : TyConstrInterp} {op : OpInterp tc} {fv : FreeVarVal T tc}
-    {vt : TyVarVal} {e : LExpr T.mono} {τ₁ τ₂ : LMonoTy} (hτ : τ₁ = τ₂)
+    {vt : TyVarVal} {e : LExprM T} {τ₁ τ₂ : LMonoTy} (hτ : τ₁ = τ₂)
     (h₁ : e.HasTypeA [] τ₁) (h₂ : e.HasTypeA [] τ₂) :
     HEq (LExpr.denote tc op fv vt .nil e τ₁ h₁) (LExpr.denote tc op fv vt .nil e τ₂ h₂) := by
   subst hτ; rfl
@@ -341,9 +341,9 @@ private theorem bindings_subst (S : Subst) (vt : TyVarVal)
     consistent with its own body under the demangled interpretation. -/
 theorem FnInstance.interpConsistentBody [DecidableEq T.IDMeta] {tc : TyConstrInterp}
     {op : OpInterp tc} {g g' : LFunc T}
-    (hI : ∀ b, g.body = some b → LFunc.InterpConsistentBody tc op g b)
-    (hrel : FnInstance pfx g g') {b' : LExpr T.mono} (hb' : g'.body = some b') :
-    LFunc.InterpConsistentBody tc (demangledOpInterp pfx op) g' b' := by
+    (hI : ∀ b, g.body = some b → LFuncG.InterpConsistentBody tc op g b)
+    (hrel : FnInstance pfx g g') {b' : LExprM T} (hb' : g'.body = some b') :
+    LFuncG.InterpConsistentBody tc (demangledOpInterp pfx op) g' b' := by
   obtain ⟨S, r, hname, hin, hout, hbody, -, -, hops, hnd, htyb, -⟩ := hrel
   rw [hbody] at hb'
   obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
@@ -435,7 +435,7 @@ theorem FnInstance.axiomsSatisfied {tc : TyConstrInterp} {op : OpInterp tc} {g g
 /-- Renaming operators keeps the typing of every argument of a list. -/
 private theorem Rel₂_renameOps {Δ : List LMonoTy}
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    ∀ {args : List (LExpr T.mono)} {tys : List LMonoTy},
+    ∀ {args : List (LExprM T)} {tys : List LMonoTy},
       List.Rel₂ (LExpr.HasTypeA Δ) args tys →
       List.Rel₂ (LExpr.HasTypeA Δ) (args.map (·.renameOps g)) tys
   | [], [], .nil => .nil
@@ -445,7 +445,7 @@ omit [Inhabited T.IDMeta] in
 /-- Denoting a list of arguments at two equal lists of types gives heterogeneously equal values.
     -/
 private theorem denoteArgs_heq_tys {tc : TyConstrInterp} {op : OpInterp tc}
-    {fv : FreeVarVal T tc} {vt : TyVarVal} {args : List (LExpr T.mono)}
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {args : List (LExprM T)}
     {tys₁ tys₂ : List LMonoTy} (htys : tys₁ = tys₂)
     (h₁ : List.Rel₂ (LExpr.HasTypeA []) args tys₁) (h₂ : List.Rel₂ (LExpr.HasTypeA []) args tys₂) :
     HEq (denoteArgs tc op fv vt .nil args tys₁ h₁) (denoteArgs tc op fv vt .nil args tys₂ h₂) := by
@@ -519,12 +519,12 @@ private theorem ctorsIn_renameOps {F F' : Lambda.Factory T}
     {g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta}
     (h : ∀ n as s, F'.isGroundConstr n as s = true →
       dataRen g n (LSort.mkArrow s as) = n ∧ F.isGroundConstr n as s = true) :
-    ∀ e : LExpr T.mono, e.CtorsIn F' → (e.renameOps g).CtorsIn F
+    ∀ e : LExprM T, e.CtorsIn F' → (e.renameOps g).CtorsIn F
   | .const _ c, he => LExpr.ctorsIn_const.2
       (ctorsIn_renameData h c (LExpr.ctorsIn_const.1 he))
   | .op .., _ => LExpr.ctorsIn_op
   | .bvar .., _ => LExpr.ctorsIn_bvar
-  | .fvar .., _ => LExpr.ctorsIn_fvar
+  | .read .., _ => LExpr.ctorsIn_readVar
   | .abs _ _ _ b, he => LExpr.ctorsIn_abs.2
       (ctorsIn_renameOps h b (LExpr.ctorsIn_abs.1 he))
   | .quant _ _ _ _ tr b, he => by
@@ -553,16 +553,16 @@ private theorem ctorsIn_renameOps {F F' : Lambda.Factory T}
 theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInterp}
     {op : OpInterp tc} {F F' : Lambda.Factory T} {g g' : LFunc T} (hrel : FnInstance pfx g g')
     {c : ConcreteEval T}
-    (hI : LFunc.InterpConsistentEval tc op F g c)
+    (hI : LFuncG.InterpConsistentEval tc op F g c)
     (hnat : ∀ md opTy args res,
       (∀ e ∈ res :: args, ∀ k ∈ e.getConsts, ∀ n ∈ k.dataOps, demangleName pfx n.1 = n.1) →
       c md opTy args = some res →
       c md opTy (args.map (·.renameOps (demangleRen pfx))) = some (res.renameOps (demangleRen pfx)))
-    (hfix : ∀ e : LExpr T.mono, e.CtorsIn F' →
+    (hfix : ∀ e : LExprM T, e.CtorsIn F' →
       ∀ k ∈ e.getConsts, ∀ n ∈ k.dataOps, demangleName pfx n.1 = n.1)
-    (hgen : ∀ e : LExpr T.mono, e.CtorsIn F' →
+    (hgen : ∀ e : LExprM T, e.CtorsIn F' →
       (e.renameOps (demangleRen pfx)).CtorsIn F) :
-    LFunc.InterpConsistentEval tc (demangledOpInterp pfx op) F' g' c := by
+    LFuncG.InterpConsistentEval tc (demangledOpInterp pfx op) F' g' c := by
   obtain ⟨S, r, hname, hin, hout, -, -, -, -, -, -⟩ := hrel
   intro vt fvarVal md tySubst args res
   dsimp only
@@ -578,7 +578,7 @@ theorem FnInstance.interpConsistentEval [DecidableEq T.IDMeta] {tc : TyConstrInt
     rw [hin, ← hτi]; exact hl g.inputs
   have hout' : LMonoTy.subst tySubst g'.output = LMonoTy.subst τ g.output := by
     rw [hout, hτo]
-  rw [show g'.instTy tySubst = g.instTy τ by simp only [LFunc.instTy, hins, hout']] at hres
+  rw [show g'.instTy tySubst = g.instTy τ by simp only [LFuncG.instTy, hins, hout']] at hres
   have hold := hI vt fvarVal md τ _ _ (hnat md _ args res (fun e he => by
       rcases List.mem_cons.mp he with rfl | he
       · exact hfix _ hresG
@@ -653,22 +653,22 @@ private theorem constrApp_demangledOpInterp {tc : TyConstrInterp} (op : OpInterp
       refine hr.interpConsistentEval (I.interpConsistent.2 o ho c hc') (hnat o ho c hc')
         (fun e he k hk q hq => ?_) (ctorsIn_renameOps fun n as s hg => ?_)
       · obtain ⟨as, s, hg⟩ := LConst.isGroundConstr_of_mem_dataOps k (he k hk) q hq
-        obtain ⟨f', hf', hcon, -⟩ := Factory.exists_of_isGroundConstr hg
-        have hname := Factory.getElem?_name hf'
-        have hdm := (hconstr f' (Factory.getElem?_some_getElem hf' ▸
-          Factory.getElem_mem_toArray F' _ (Factory.getElem?_some_implies_mem hf')) hcon).2
+        obtain ⟨f', hf', hcon, -⟩ := FactoryG.exists_of_isGroundConstr hg
+        have hname := FactoryG.getElem?_name hf'
+        have hdm := (hconstr f' (FactoryG.getElem?_some_getElem hf' ▸
+          FactoryG.getElem_mem_toArray F' _ (FactoryG.getElem?_some_implies_mem hf')) hcon).2
         rw [hname] at hdm
         exact hdm
-      unfold Factory.isGroundConstr at hg
+      unfold FactoryG.isGroundConstr at hg
       split at hg
       · rename_i f' hf'
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
         obtain ⟨⟨hcon, hout⟩, hin⟩ := hg
-        have hname := Factory.getElem?_name hf'
-        obtain ⟨hmem, hdm⟩ := hconstr f' (Factory.getElem?_some_getElem hf' ▸
-          Factory.getElem_mem_toArray F' _ (Factory.getElem?_some_implies_mem hf')) hcon
+        have hname := FactoryG.getElem?_name hf'
+        obtain ⟨hmem, hdm⟩ := hconstr f' (FactoryG.getElem?_some_getElem hf' ▸
+          FactoryG.getElem_mem_toArray F' _ (FactoryG.getElem?_some_implies_mem hf')) hcon
         refine ⟨by simp only [dataRen, demangleRen]; rw [← hname]; exact hdm, ?_⟩
-        simp only [Factory.isGroundConstr, ← hname, Factory.getElem?_of_mem_toArray F f' hmem, hcon,
+        simp only [FactoryG.isGroundConstr, ← hname, FactoryG.getElem?_of_mem_toArray F f' hmem, hcon,
           hout, hin, decide_true, Bool.and_self]
       · cases hg
   axiomsSatisfied := by
@@ -747,7 +747,7 @@ private theorem applyOnceDFSM_rewriteLExprOp (P : PolymorphicFuncDecls)
       | some ts =>
         dfs_step [hts, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, mangleFuncName_fst,
           Option.getD_some]
-  | const | bvar | fvar => dfs_step []
+  | const | bvar | read => dfs_step []
   | abs m n ty b ih =>
     obtain ⟨w, c', h⟩ := ih c
     simp only [StateT.run] at h
@@ -1368,7 +1368,7 @@ private theorem keptFn_type (P : PolymorphicFuncDecls)
 theorem updateFactory_run (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
     (specs : Array (FuncSpecialization × Function)) (c : PtrCache mangleTy) :
     ((updateFactory P F specs).run c).1 =
-      Lambda.Factory.ofArray (keptOf P F (monoRen P F) ++ copiesOf F (monoRen P F) specs).toArray
+      Lambda.FactoryG.ofArray (keptOf P F (monoRen P F) ++ copiesOf F (monoRen P F) specs).toArray
           := by
   unfold updateFactory
   simp only [StateT.run, bind, StateT.bind, pure, StateT.pure]
@@ -1541,7 +1541,7 @@ private theorem run_ok' {p : Program} {cap : Nat} {s s' : Transform.CoreTransfor
       p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap
         (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
           (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) ∧
-      s'.factory = Lambda.Factory.ofArray
+      s'.factory = Lambda.FactoryG.ofArray
         (keptOf P s.factory g ++ copiesOf s.factory g st.specializedFnsInFactory).toArray ∧
       s'.genState = s.genState ∧
       ∃ c, (Strata.Worklist.run
@@ -1622,7 +1622,7 @@ theorem run_ok {p : Program} {cap : Nat} {s s' : Transform.CoreTransformState} {
       p'.decls = (p.decls.map (topDecl g)).zipIdx.flatMap
         (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
           (copiesBySlotOf p (specsByFnOf st.specializedFnsInProg))) ∧
-      s'.factory = Lambda.Factory.ofArray
+      s'.factory = Lambda.FactoryG.ofArray
         (keptOf P s.factory g ++ copiesOf s.factory g st.specializedFnsInFactory).toArray := by
   obtain ⟨st, h1, h2, h3, -, -⟩ := run_ok' h
   exact ⟨st, h1, h2, h3⟩
@@ -1636,7 +1636,7 @@ open Core.Specification.Analysis
 /-- A runtime factory is the base with the functions the declarations contribute pushed in
     order. -/
 private theorem runtimeFactoryOf_eq (F : Lambda.Factory CoreLParams) (decls : List Decl) :
-    runtimeFactoryOf F decls = (decls.flatMap declFns).foldl Lambda.Factory.pushIfNew F := by
+    runtimeFactoryOf F decls = (decls.flatMap declFns).foldl Lambda.FactoryG.pushIfNew F := by
   induction decls generalizing F with
   | nil => rfl
   | cons d ds ih =>
@@ -1649,7 +1649,7 @@ private theorem getElem?_addToRuntimeFactory_of {F : Lambda.Factory CoreLParams}
     {g : LFunc CoreLParams} (h : F[n]? = some g) (d : Decl) :
     (d.addToRuntimeFactory F)[n]? = some g := by
   rw [Decl.addToRuntimeFactory_eq]
-  exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ h
+  exact Lambda.FactoryG.getElem?_foldl_pushIfNew_of _ h
 
 end RuntimeFactory
 
@@ -1739,8 +1739,8 @@ private theorem fnInstance_renFn {pfx : String} {g : CoreIdent → Option LMonoT
   · simp only [renFn, LMonoTy.subst_nil]
     induction lf.inputs <;> simp_all <;> rfl
   · simp [renFn, LMonoTy.subst_nil]
-  · simp [renFn, LExpr.applyTypeSubst_nil]
-  · simp [renFn, LExpr.applyTypeSubst_nil]
+  · simp [renFn, LExpr.applyTypeSubst_nil (T := CoreLParams)]
+  · simp [renFn, LExpr.applyTypeSubst_nil (T := CoreLParams)]
   · intro e he; exact ops_ok hg (hu.2 e he)
   · intro e he; exact data_ok (hu.2 e he)
   · intro b _ h; rwa [LExpr.applyTypeSubst_nil, LMonoTy.subst_nil] at h
@@ -1757,8 +1757,8 @@ private theorem fnInstance_self {pfx : String} {g : CoreIdent → Option LMonoTy
   · simp only [LMonoTy.subst_nil]
     induction lf.inputs <;> simp_all <;> rfl
   · simp [LMonoTy.subst_nil]
-  · cases lf.body <;> simp [LExpr.applyTypeSubst_nil, hid]
-  · simp [LExpr.applyTypeSubst_nil, hid]
+  · cases lf.body <;> simp [LExpr.applyTypeSubst_nil (T := CoreLParams), hid]
+  · simp [LExpr.applyTypeSubst_nil (T := CoreLParams), hid]
   · intro e he p _; exact demangleName_of_not_prefix ((hu.2 e he).1 p.1 (by
       have := LExpr.mem_getOps_of_opAnnots ‹_›; rwa [LExpr.getOps_applyTypeSubst] at this))
   · intro e he c hc q hq
@@ -2030,11 +2030,11 @@ theorem getElem?_runtimeFactoryOf_of_contributed {F : Lambda.Factory CoreLParams
   unfold contributed at hd hf
   rw [List.map_append, List.nodup_append] at hd
   rcases List.mem_append.mp hf with hf | hf
-  · exact Lambda.Factory.getElem?_foldl_pushIfNew_of _ (Lambda.Factory.getElem?_of_mem_toArray F f
+  · exact Lambda.FactoryG.getElem?_foldl_pushIfNew_of _ (Lambda.FactoryG.getElem?_of_mem_toArray F f
       (Array.mem_toList_iff.mp hf))
-  · refine Lambda.Factory.get?_foldl_pushIfNew_of_mem f _ F hf ?_ hd.2.1
+  · refine Lambda.FactoryG.get?_foldl_pushIfNew_of_mem f _ F hf ?_ hd.2.1
     intro hmem
-    rw [Lambda.Factory.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map] at hmem
+    rw [Lambda.FactoryG.mem_iff_mem_names, ← Array.mem_toList_iff, Array.toList_map] at hmem
     exact hd.2.2 _ hmem _ (List.mem_map_of_mem hf) rfl
 
 /-- Every function of a runtime factory is one the base or the declarations contribute. -/
@@ -2044,7 +2044,7 @@ private theorem mem_contributed_of_runtimeFactoryOf {F : Lambda.Factory CoreLPar
     (hf : f ∈ (Core.Specification.Analysis.runtimeFactoryOf F decls).toArray) :
     f ∈ contributed F decls := by
   rw [runtimeFactoryOf_eq] at hf
-  rcases Lambda.Factory.mem_foldl_pushIfNew _ _ _ hf with h | h
+  rcases Lambda.FactoryG.mem_foldl_pushIfNew _ _ _ hf with h | h
   · exact List.mem_append_left _ (Array.mem_toList_iff.mpr h)
   · exact List.mem_append_right _ h
 
@@ -2091,7 +2091,7 @@ private theorem copy_factory {pfx : String} {p : Program} {F : Lambda.Factory Co
   split at hf0
   · rename_i lf hlf
     simp only [List.mem_singleton] at hf0
-    exact ⟨lf, hlf, Lambda.Factory.getElem?_name hlf, by rw [h, hf0]⟩
+    exact ⟨lf, hlf, Lambda.FactoryG.getElem?_name hlf, by rw [h, hf0]⟩
   · simp at hf0
 
 end CopyCases
@@ -2170,7 +2170,7 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p : Program}
   have hsome :
       ((Core.Specification.Analysis.runtimeFactoryOf s'.factory D')[f.name.name]?).isSome =
         true := by
-    rw [runtimeFactoryOf_eq, Lambda.Factory.getElem?_foldl_pushIfNew]
+    rw [runtimeFactoryOf_eq, Lambda.FactoryG.getElem?_foldl_pushIfNew]
     have hfname : (f.name.name == f.name.name) = true := by simp
     have hfind : ((D'.flatMap declFns).find? (fun h => h.name.name == f.name.name)).isSome =
         true := List.find?_isSome.mpr ⟨f, hfL, hfname⟩
@@ -2181,8 +2181,8 @@ theorem runtime_constr_cover {s s' : Transform.CoreTransformState} {p : Program}
       rfl
   obtain ⟨h, hh⟩ := Option.isSome_iff_exists.mp hsome
   have hhmem : h ∈ (Core.Specification.Analysis.runtimeFactoryOf s'.factory D').toArray :=
-    Lambda.Factory.getElem?_is_some_implies_mem hh
-  have hhname : h.name.name = f.name.name := Lambda.Factory.getElem?_name hh
+    Lambda.FactoryG.getElem?_is_some_implies_mem hh
+  have hhname : h.name.name = f.name.name := Lambda.FactoryG.getElem?_name hh
   -- That function is an instance of a function with the same name, hence of `f` itself.
   obtain ⟨lf, hlf, hinst, -, hlfc⟩ := hsrc h hhmem
   obtain ⟨S, r, hdem, -⟩ := hinst
@@ -2211,7 +2211,7 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
     {st : MonoWorklistState}
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
-    (hb : f' ∈ (Lambda.Factory.ofArray (keptOf P s.factory g ++ copiesOf s.factory g
+    (hb : f' ∈ (Lambda.FactoryG.ofArray (keptOf P s.factory g ++ copiesOf s.factory g
           st.specializedFnsInFactory).toArray).toArray.toList) :
     ∃ lf ∈ s.factory.toArray.toList, FnInstance (copyPrefixOf s p) lf f' ∧
       ((f'.isConstr = true → f' = lf) ∧ (lf.isConstr = true → f' = lf)) := by
@@ -2220,7 +2220,7 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
       NotCopyName (copyPrefixOf s p) lf.name.name ∧
         ∀ e ∈ lf.body.toList ++ lf.axioms, OpsKept (copyPrefixOf s p) g e :=
     fun lf h => ⟨hpre.names lf (hsub.subset h), hpre.opsKept lf (hsub.subset h)⟩
-  have hb' := Lambda.Factory.ofArray_mem (Array.mem_toList_iff.mp hb)
+  have hb' := Lambda.FactoryG.ofArray_mem (Array.mem_toList_iff.mp hb)
   rw [List.mem_toArray, List.mem_append] at hb'
   rcases hb' with hk | hc
   · obtain ⟨lf, hlf, hf'⟩ := mem_keptOf hk
@@ -2238,7 +2238,7 @@ private theorem newFn_source_base {s : Transform.CoreTransformState} {p : Progra
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hc
     obtain ⟨hsrc, hcopy⟩ := hinv.2 x (Array.mem_toList_iff.mp hx)
     obtain ⟨lf, hlf, hname, hx2⟩ := copy_factory hsrc hcopy
-    have hlfm : lf ∈ s.factory.toArray := Lambda.Factory.getElem?_is_some_implies_mem hlf
+    have hlfm : lf ∈ s.factory.toArray := Lambda.FactoryG.getElem?_is_some_implies_mem hlf
     have hlf' : lf ∈ contributed s.factory (p.decls.take i) :=
       List.mem_append_left _ (Array.mem_toList_iff.mpr hlfm)
     have hce : ((s.factory.get? x.1.name).bind (·.concreteEval)) = lf.concreteEval := by
@@ -2407,7 +2407,7 @@ theorem newFn_source {s : Transform.CoreTransformState} {p : Program}
     (hinv : CopiesInv (copyPrefixOf s p) { decls := p.decls.map (topDecl g) } s.factory st)
     (i : Nat) {f' : LFunc CoreLParams}
     (hf' : f' ∈ contributed
-        (Lambda.Factory.ofArray (keptOf P s.factory g ++ copiesOf s.factory g
+        (Lambda.FactoryG.ofArray (keptOf P s.factory g ++ copiesOf s.factory g
           st.specializedFnsInFactory).toArray)
         (((p.decls.map (topDecl g)).zipIdx.take i).flatMap
           (updDecl g (specsByFnOf st.specializedFnsInProg) (typeDeclIdx p)
@@ -2939,7 +2939,7 @@ theorem lookup_spec {p : Program} {F : Lambda.Factory CoreLParams} {nm : String}
   · split at h
     · rename_i hc
       obtain ⟨f, hf, hfn, hft⟩ := polyFactoryNames_spec hc
-      have hF : F[nm]? = some f := hfn ▸ Lambda.Factory.getElem?_of_mem_toArray F f hf
+      have hF : F[nm]? = some f := hfn ▸ Lambda.FactoryG.getElem?_of_mem_toArray F f hf
       have hg : F.get? nm = some f := hF
       rw [hg] at h
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
@@ -2957,7 +2957,7 @@ theorem getTypeSubstitution_sound {f : Function} {ty : LMonoTy} {ts : TypeArgsSu
       ts.givenTypes = f.typeArgs.map (fun a => LMonoTy.subst ts.subst (.ftvar a)) ∧
       ∀ x, x ∉ f.typeArgs → Strata.Util.HMaps.find? ts.subst x = none := by
   have hne : f.typeArgs.isEmpty = false := by simpa using hta
-  simp only [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, hne,
+  simp only [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, hne,
     Bool.false_eq_true, ↓reduceIte, LFuncDefined.opInstance?, bind, Option.bind] at h
   cases hm : LMonoTy.matchTy? f.typeArgs Strata.Util.HMap.empty
       (LMonoTy.mkArrow' f.output f.inputs.values) ty with
@@ -2967,9 +2967,9 @@ theorem getTypeSubstitution_sound {f : Function} {ty : LMonoTy} {ts : TypeArgsSu
     subst h
     have hs := LMonoTy.matchTy?_sound f.typeArgs _ S' _ _ hm
     have hnp : ∀ x, x ∉ f.typeArgs → Strata.Util.HMaps.find?
-        (LFunc.instanceSubst (LFuncDefined.toLFunc f) S') x = none := by
+        (LFuncG.instanceSubst (LFuncDefined.toLFunc f) S') x = none := by
       intro x hx
-      simp only [LFunc.instanceSubst, LFuncDefined.toLFunc, Strata.Util.HMaps.find?_single_scope]
+      simp only [LFuncG.instanceSubst, LFuncDefined.toLFunc, Strata.Util.HMaps.find?_single_scope]
       rw [SubstOne.completeParams_find?_of_not_mem _ _ _ _ hx]
       cases hx' : S'.find? x with
       | none => rfl
@@ -2979,10 +2979,10 @@ theorem getTypeSubstitution_sound {f : Function} {ty : LMonoTy} {ts : TypeArgsSu
     refine LMonoTy.subst_ext _ _ _ fun x hx => ?_
     by_cases hxp : x ∈ f.typeArgs
     · obtain ⟨t, ht⟩ := hs.2.2.1 x hx hxp
-      simp only [LFunc.instanceSubst, Strata.Util.HMaps.find?_single_scope]
+      simp only [LFuncG.instanceSubst, Strata.Util.HMaps.find?_single_scope]
       rw [ht, SubstOne.completeParams_find?_of_find? _ _ _ _ _ ht]
     · have h1 := hnp x hxp
-      show Strata.Util.HMaps.find? (LFunc.instanceSubst (LFuncDefined.toLFunc f) S') x = _
+      show Strata.Util.HMaps.find? (LFuncG.instanceSubst (LFuncDefined.toLFunc f) S') x = _
       rw [h1, Strata.Util.HMaps.find?_single_scope]
       cases hx' : S'.find? x with
       | none => rfl
@@ -3376,7 +3376,7 @@ theorem getTypeSubstitution_complete {f : Function} (hta : f.typeArgs ≠ [])
   obtain ⟨S', hm, -⟩ := LMonoTy.matchTy?_subst_complete f.typeArgs τ
     (LMonoTy.mkArrow' f.output f.inputs.values) (fun v hv => hfv v hv) Strata.Util.HMap.empty
     (fun a t h => by simp [Strata.Util.HMap.find?, Strata.Util.HMap.empty] at h)
-  simp only [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, hne,
+  simp only [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, hne,
     Bool.false_eq_true, ↓reduceIte, LFuncDefined.opInstance?, bind, Option.bind, hm,
     Option.map_some]
   exact ⟨_, rfl⟩
@@ -3575,7 +3575,7 @@ theorem getTypeSubstitution_values {f : Function} {ty : LMonoTy} {ts : TypeArgsS
   obtain ⟨-, hg, hn⟩ := getTypeSubstitution_sound hta h
   have hne : f.typeArgs.isEmpty = false := by simpa using hta
   have hsub : ∃ m, ts.subst = [m] := by
-    simp only [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, hne,
+    simp only [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, hne,
       Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · rename_i S hS
@@ -3772,7 +3772,7 @@ theorem getTypeSubstitution_dom {f : Function} {ty : LMonoTy} {ts : TypeArgsSubs
     (hsig : a ∈ LMonoTy.freeVars (LMonoTy.mkArrow' f.output f.inputs.values)) :
     (Strata.Util.HMaps.find? ts.subst a).isSome := by
   have hne : f.typeArgs.isEmpty = false := by simpa using hta
-  simp only [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, hne,
+  simp only [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, hne,
     Bool.false_eq_true, ↓reduceIte, LFuncDefined.opInstance?, bind, Option.bind] at h
   cases hm : LMonoTy.matchTy? f.typeArgs Strata.Util.HMap.empty
       (LMonoTy.mkArrow' f.output f.inputs.values) ty with
@@ -3781,7 +3781,7 @@ theorem getTypeSubstitution_dom {f : Function} {ty : LMonoTy} {ts : TypeArgsSubs
     simp only [hm, Option.map_some, Option.some.injEq] at h
     subst h
     obtain ⟨t, ht⟩ := (LMonoTy.matchTy?_sound f.typeArgs _ S' _ _ hm).2.2.1 a hsig ha
-    simp only [LFunc.instanceSubst, Strata.Util.HMaps.find?_single_scope]
+    simp only [LFuncG.instanceSubst, Strata.Util.HMaps.find?_single_scope]
     rw [SubstOne.completeParams_find?_of_find? _ _ _ _ _ ht]
     rfl
 
@@ -3926,7 +3926,7 @@ private theorem specOK_of_mem_opFuncSpecialization {p : Program} {F : Lambda.Fac
             · exact h
             · exact h
           have : fdef.typeArgs.isEmpty = false := by simpa using hne
-          simp [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, this,
+          simp [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, this,
             LFuncDefined.opInstance?] at hts
       · change x ∈ ([] : List FuncSpecialization) at h; cases h
     · change x ∈ ([] : List FuncSpecialization) at h; cases h
@@ -4085,7 +4085,7 @@ private theorem monomorphizeFunction_type {lf : LFunc CoreLParams} {nm : CoreIde
     (harrow : ks["arrow"]? = some 2)
     (hnd : lf.inputs.keys.Nodup)
     (hout : LMonoTy.knownInstance (LMonoTy.subst ts.subst lf.output) ks = true) :
-    (LFunc.mk' (markCopyOf base (renFn g (monomorphizeFunction lf.toFunc nm ts))) ce).type =
+    (LFuncG.mk' (markCopyOf base (renFn g (monomorphizeFunction lf.toFunc nm ts))) ce).type =
       .ok (.forAll [] (LMonoTy.subst ts.subst (LMonoTy.mkArrow' lf.output lf.inputs.values))) := by
   rw [LFunc.type_eq_mkArrow'_of_mono (T := CoreLParams) (ks := ks) harrow ?_ rfl hout]
   · show Except.ok (LTy.forAll [] (LMonoTy.mkArrow' (LMonoTy.subst ts.subst lf.output)
@@ -4111,7 +4111,7 @@ private theorem factoryCopy_type {p p1 : Program} {F : Lambda.Factory CoreLParam
     (hts : getTypeSubstitution lf.toFunc (some ty) = some x.typeSubst)
     (hknown : LMonoTy.knownInstance ty ks = true)
     (hdone : ∃ y ∈ st.specializedFnsInFactory, (y.1 == x) = true) :
-    ∃ lf', (Lambda.Factory.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
+    ∃ lf', (Lambda.FactoryG.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
         copiesOf F g st.specializedFnsInFactory).toArray)[copyName
           (collectPolymorphicFuncDecls p F).copyPrefix x.name x.typeSubst.givenTypes]? =
         some lf' ∧ lf'.type = .ok (.forAll [] ty) := by
@@ -4122,7 +4122,7 @@ private theorem factoryCopy_type {p p1 : Program} {F : Lambda.Factory CoreLParam
     x.typeSubst.givenTypes = n
   have hncp : ¬ NotCopyName (collectPolymorphicFuncDecls p F).copyPrefix n :=
     hn ▸ not_notCopyName_copyName hxne
-  rw [Lambda.Factory.getElem?_ofArray, List.toList_toArray, List.find?_append]
+  rw [Lambda.FactoryG.getElem?_ofArray, List.toList_toArray, List.find?_append]
   have hkept : (keptOf (collectPolymorphicFuncDecls p F) F g).find? (·.name.name == n) = none := by
     refine List.find?_eq_none.mpr fun k hk heq => ?_
     simp only [keptOf] at hk
@@ -4279,7 +4279,7 @@ private theorem opRenOK_gen {p : Program} {F F' : Lambda.Factory CoreLParams}
           obtain ⟨f1, hf1, hf1t⟩ := Option.map_eq_some_iff.mp (h1.trans rfl)
           exact ⟨f1, [], ty, hf1, hf1t.trans hty', [], (LMonoTy.subst_nil ty).symm⟩
         · obtain ⟨y, hy, hA, hyn, hyt⟩ := hprog _ i
-            (Lambda.Factory.getElem?_some_implies_mem hf) hsp rfl
+            (Lambda.FactoryG.getElem?_some_implies_mem hf) hsp rfl
           obtain ⟨-, hg, -⟩ := getTypeSubstitution_sound hta hts
           have hne : ts.givenTypes ≠ [] := by rw [hg]; simpa using hta
           have hncp := not_notCopyName_copyName
@@ -4309,8 +4309,8 @@ private theorem DeclsInv.addMutualBlock {pfx : String} {C Ci Ci' Di : LContext C
     hnames _ (by
       rw [← genBlockFactory_names hfgen]
       exact List.mem_map.mpr ⟨f, Array.mem_toList_iff.mpr hf, rfl⟩)
-  have hCfr := Lambda.Factory.addFactory_fresh hfs
-  obtain ⟨fs', hfs'⟩ := Lambda.Factory.addFactory_ok (F := Di.functions) (G := fgen)
+  have hCfr := Lambda.FactoryG.addFactory_fresh hfs
+  obtain ⟨fs', hfs'⟩ := Lambda.FactoryG.addFactory_ok (F := Di.functions) (G := fgen)
     fun f hf hmem => by
     rcases hinv.fresh _ hmem with h1 | h1
     · exact hCfr f hf h1
@@ -4335,22 +4335,22 @@ private theorem DeclsInv.addMutualBlock {pfx : String} {C Ci Ci' Di : LContext C
       | none => rfl
       | some f =>
         exfalso
-        have hname := Lambda.Factory.getElem?_name hg
-        exact hn (hname ▸ hgn f (Lambda.Factory.getElem?_is_some_implies_mem hg))
+        have hname := Lambda.FactoryG.getElem?_name hg
+        exact hn (hname ▸ hgn f (Lambda.FactoryG.getElem?_is_some_implies_mem hg))
     refine ⟨⟨rfl, rfl, rfl, rfl, fun n as s hc => ?_⟩, fun n f hf => ?_,
       fun n f hf hn hq => ?_, fun n hn => ?_, fun n hn => ?_⟩
     · -- A constructor of the input's context is the old one's, or a generated one, which the
       -- output's context did not hold either.
       change fs.isGroundConstr n as s = true at hc
       show fs'.isGroundConstr n as s = true
-      unfold Lambda.Factory.isGroundConstr at hc ⊢
-      rw [Lambda.Factory.getElem?_addFactory hfs] at hc
-      rw [Lambda.Factory.getElem?_addFactory hfs']
+      unfold Lambda.FactoryG.isGroundConstr at hc ⊢
+      rw [Lambda.FactoryG.getElem?_addFactory hfs] at hc
+      rw [Lambda.FactoryG.getElem?_addFactory hfs']
       cases hc0 : Ci.functions[n]? with
       | some f0 =>
         have h1 := hinv.ren.ctors n as s (by
-          unfold Lambda.Factory.isGroundConstr; rw [hc0]; rw [hc0] at hc; exact hc)
-        unfold Lambda.Factory.isGroundConstr at h1
+          unfold Lambda.FactoryG.isGroundConstr; rw [hc0]; rw [hc0] at hc; exact hc)
+        unfold Lambda.FactoryG.isGroundConstr at h1
         cases hd0 : Di.functions[n]? with
         | none => rw [hd0] at h1; cases h1
         | some f1 => rw [hd0] at h1; exact h1
@@ -4359,25 +4359,25 @@ private theorem DeclsInv.addMutualBlock {pfx : String} {C Ci Ci' Di : LContext C
         cases hg : fgen[n]? with
         | none => rw [hg] at hc; cases hc
         | some f =>
-          have hcp : NotCopyName pfx n := Lambda.Factory.getElem?_name hg ▸
-            hgn f (Lambda.Factory.getElem?_is_some_implies_mem hg)
+          have hcp : NotCopyName pfx n := Lambda.FactoryG.getElem?_name hg ▸
+            hgn f (Lambda.FactoryG.getElem?_is_some_implies_mem hg)
           have hdn : Di.functions[n]? = none := by
             cases hd : Di.functions[n]? with
             | none => rfl
             | some f1 =>
               exfalso
-              rcases hinv.fresh n (Lambda.Factory.getElem?_some_implies_mem hd) with h1 | h1
-              · exact Lambda.Factory.mem_iff_getElem?_ne_none.mp h1 hc0
+              rcases hinv.fresh n (Lambda.FactoryG.getElem?_some_implies_mem hd) with h1 | h1
+              · exact Lambda.FactoryG.mem_iff_getElem?_ne_none.mp h1 hc0
               · exact h1 hcp
           rw [hdn, Option.none_or]
           rw [hg] at hc
           exact hc
     · show fs[n]? = some f
-      rw [Lambda.Factory.getElem?_addFactory hfs, hinv.ext n f hf]; rfl
+      rw [Lambda.FactoryG.getElem?_addFactory hfs, hinv.ext n f hf]; rfl
     · change fs[n]? = some f at hf
-      rw [Lambda.Factory.getElem?_addFactory hfs] at hf
+      rw [Lambda.FactoryG.getElem?_addFactory hfs] at hf
       show ∃ f', fs'[n]? = some f' ∧ _
-      rw [Lambda.Factory.getElem?_addFactory hfs']
+      rw [Lambda.FactoryG.getElem?_addFactory hfs']
       cases hc : Ci.functions[n]? with
       | some f0 =>
         rw [hc] at hf
@@ -4391,22 +4391,22 @@ private theorem DeclsInv.addMutualBlock {pfx : String} {C Ci Ci' Di : LContext C
           | none => rfl
           | some f1 =>
             exfalso
-            rcases hinv.fresh n (Lambda.Factory.getElem?_some_implies_mem hd) with h1 | h1
-            · exact Lambda.Factory.mem_iff_getElem?_ne_none.mp h1 hc
+            rcases hinv.fresh n (Lambda.FactoryG.getElem?_some_implies_mem hd) with h1 | h1
+            · exact Lambda.FactoryG.mem_iff_getElem?_ne_none.mp h1 hc
             · exact h1 hn
         exact ⟨f, by rw [hdn, Option.none_or, hf], rfl⟩
     · show (fs'[n]?).map (·.type) = _
-      rw [Lambda.Factory.getElem?_addFactory hfs', hgnone n hn, Option.or_none]
+      rw [Lambda.FactoryG.getElem?_addFactory hfs', hgnone n hn, Option.or_none]
       exact hinv.fac n hn
     · change n ∈ fs' at hn
-      rw [Lambda.Factory.mem_iff_getElem?_ne_none, Lambda.Factory.getElem?_addFactory hfs'] at hn
+      rw [Lambda.FactoryG.mem_iff_getElem?_ne_none, Lambda.FactoryG.getElem?_addFactory hfs'] at hn
       show n ∈ fs ∨ _
-      rw [Lambda.Factory.mem_iff_getElem?_ne_none, Lambda.Factory.getElem?_addFactory hfs]
+      rw [Lambda.FactoryG.mem_iff_getElem?_ne_none, Lambda.FactoryG.getElem?_addFactory hfs]
       cases hd : Di.functions[n]? with
       | some f1 =>
-        rcases hinv.fresh n (Lambda.Factory.getElem?_some_implies_mem hd) with h1 | h1
+        rcases hinv.fresh n (Lambda.FactoryG.getElem?_some_implies_mem hd) with h1 | h1
         · left
-          rw [Lambda.Factory.mem_iff_getElem?_ne_none] at h1
+          rw [Lambda.FactoryG.mem_iff_getElem?_ne_none] at h1
           cases hc : Ci.functions[n]? with
           | none => exact absurd hc h1
           | some _ => simp
@@ -4430,7 +4430,7 @@ private theorem DeclsInv.addFunction {pfx : String} {C Ci Ci' Di : LContext Core
     (h : TypeSpec.FactoryExtendedBy (fun f g => g = f) Ci Ci' [lf]) :
     DeclsInv pfx C F' Q Pl Ci' (Di.addFactoryFunction lf') := by
   have hD := TypeSpec.factoryExtendedBy_addFactoryFunction Di lf' hfresh
-  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.Factory.isGroundConstr_mono hD.preserves_old
+  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.FactoryG.isGroundConstr_mono hD.preserves_old
       n as s (hinv.ren.ctors n as s (h.isGroundConstr_old
         (fun f hf => List.mem_singleton.mp hf ▸ hnctor) hc))⟩,
     fun n f hf => h.preserves_old n f (hinv.ext n f hf),
@@ -4500,10 +4500,10 @@ private theorem DeclsInv.addCopy {pfx : String} {C Ci Di : LContext CoreLParams}
   have hfresh : lf.name.name ∉ Di.functions := by
     have h1 := hinv.fac _ hcp
     rw [hF', hPl] at h1
-    rw [Lambda.Factory.mem_iff_getElem?_ne_none]
+    rw [Lambda.FactoryG.mem_iff_getElem?_ne_none]
     simpa using h1
   have hD := TypeSpec.factoryExtendedBy_addFactoryFunction Di lf hfresh
-  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.Factory.isGroundConstr_mono hD.preserves_old
+  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.FactoryG.isGroundConstr_mono hD.preserves_old
       n as s (hinv.ren.ctors n as s hc)⟩, hinv.ext, fun n f hf hn hq => ?_, fun n hn => ?_,
     fun n hn => ?_⟩
   · rw [hD.knownTypes_eq]; exact hinv.ren.knownTypes
@@ -4550,7 +4550,7 @@ private theorem DeclsInv.addBlock {pfx : String} {C Ci Ci' Di Di' : LContext Cor
     obtain ⟨g, hg, rfl⟩ := hCi.contains_new _ (List.mem_map_of_mem hf); exact hg
   have hDin : ∀ m ∈ ms, Di'.functions[m.name.name]? = some m.toLFunc := fun m hm => by
     obtain ⟨g, hg, rfl⟩ := hDi.contains_new _ (List.mem_map_of_mem hm); exact hg
-  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.Factory.isGroundConstr_mono hDi.preserves_old
+  refine ⟨⟨?_, ?_, ?_, ?_, fun n as s hc => Lambda.FactoryG.isGroundConstr_mono hDi.preserves_old
       n as s (hinv.ren.ctors n as s (hCi.isGroundConstr_old (fun f hf => by
         obtain ⟨f0, hf0, rfl⟩ := List.mem_map.mp hf; exact hnctor f0 hf0) hc))⟩,
     fun n f hf => hCi.preserves_old n f (hinv.ext n f hf),
@@ -4747,7 +4747,7 @@ private theorem newFactory_lookup {p p1 : Program} {F : Lambda.Factory CoreLPara
     {st : MonoWorklistState} {g : CoreIdent → Option LMonoTy → CoreIdent}
     (hinv : CopiesInv (collectPolymorphicFuncDecls p F).copyPrefix p1 F st)
     (hok : ∀ y ∈ recorded st, SpecOK (collectPolymorphicFuncDecls p F) F y.1) {n : String} :
-    let F' := Lambda.Factory.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
+    let F' := Lambda.FactoryG.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
       copiesOf F g st.specializedFnsInFactory).toArray
     (NotCopyName (collectPolymorphicFuncDecls p F).copyPrefix n →
       F'[n]? = (F[n]?).map (keptFn (collectPolymorphicFuncDecls p F) g)) ∧
@@ -4770,22 +4770,22 @@ private theorem newFactory_lookup {p p1 : Program} {F : Lambda.Factory CoreLPara
   have hfind : F'[n]? = ((F.toArray.toList.find? (·.name.name == n)).map
       (keptFn (collectPolymorphicFuncDecls p F) g)).or
         ((copiesOf F g st.specializedFnsInFactory).find? (·.name.name == n)) := by
-    show (Lambda.Factory.ofArray _)[n]? = _
-    rw [Lambda.Factory.getElem?_ofArray, List.toList_toArray, List.find?_append, keptOf,
+    show (Lambda.FactoryG.ofArray _)[n]? = _
+    rw [Lambda.FactoryG.getElem?_ofArray, List.toList_toArray, List.find?_append, keptOf,
       List.find?_map]
     congr 2
     congr 1
     funext lf
     simp [keptFn_name]
   refine ⟨fun hn => ?_, fun hn => ?_⟩
-  · rw [hfind, ← Lambda.Factory.getElem?_eq_find?]
+  · rw [hfind, ← Lambda.FactoryG.getElem?_eq_find?]
     have hnone : (copiesOf F g st.specializedFnsInFactory).find? (·.name.name == n) = none :=
       List.find?_eq_none.mpr fun c hc heq => hcopies c hc (by
         rw [beq_iff_eq] at heq; rw [heq]; exact hn)
     rw [hnone, Option.or_none]
-  · rw [Lambda.Factory.mem_iff_getElem?_ne_none, hfind, ← Lambda.Factory.getElem?_eq_find?] at hn
+  · rw [Lambda.FactoryG.mem_iff_getElem?_ne_none, hfind, ← Lambda.FactoryG.getElem?_eq_find?] at hn
     cases hF : F[n]? with
-    | some _ => exact .inl (Lambda.Factory.getElem?_some_implies_mem hF)
+    | some _ => exact .inl (Lambda.FactoryG.getElem?_some_implies_mem hF)
     | none =>
       rw [hF, Option.map_none, Option.none_or] at hn
       cases hc : (copiesOf F g st.specializedFnsInFactory).find? (·.name.name == n) with
@@ -4817,8 +4817,8 @@ private theorem keptFn_core {p : Program} {F : Lambda.Factory CoreLParams}
     {n : String} {f : LFunc CoreLParams} (hf : Core.Factory[n]? = some f) :
     keptFn (collectPolymorphicFuncDecls p F) (monoRen (collectPolymorphicFuncDecls p F) F) f =
       f := by
-  have hmem : f ∈ Core.Factory.toArray := Lambda.Factory.getElem?_is_some_implies_mem hf
-  have hFmem : f ∈ F.toArray := Lambda.Factory.getElem?_is_some_implies_mem (hcoreF n f hf)
+  have hmem : f ∈ Core.Factory.toArray := Lambda.FactoryG.getElem?_is_some_implies_mem hf
+  have hFmem : f ∈ F.toArray := Lambda.FactoryG.getElem?_is_some_implies_mem (hcoreF n f hf)
   unfold keptFn
   split
   · rename_i hc
@@ -4841,7 +4841,7 @@ private theorem keptFn_core {p : Program} {F : Lambda.Factory CoreLParams}
       · have htr : f.name.name ∈ triggerMetaOpNames := by
           simpa [hta] using hcase
         obtain ⟨f0, hf0, hex⟩ := Core.Factory_triggerMetaOps _ htr
-        rw [Lambda.Factory.getElem?_of_mem_toArray _ f hmem] at hf0
+        rw [Lambda.FactoryG.getElem?_of_mem_toArray _ f hmem] at hf0
         cases hf0
         intro e he
         rw [hex] at he
@@ -4860,7 +4860,7 @@ private theorem keptFn_core {p : Program} {F : Lambda.Factory CoreLParams}
         · rw [hFo] at hlf
           cases hlf
           exact hta hmono
-        · exact hnp _ _ _ (Lambda.Factory.getElem?_some_implies_mem hf') hl
+        · exact hnp _ _ _ (Lambda.FactoryG.getElem?_some_implies_mem hf') hl
     rw [hren]
   · rfl
 
@@ -5054,7 +5054,7 @@ theorem FuncWellTyped.ofGrows {C D : LContext CoreLParams} {ts : TypeSpec.TypeSc
   measureTyped m hm := by
     have hmt := h.measureTyped m hm
     cases m with
-    | fvar md x ty =>
+    | read md x ty =>
       obtain ⟨ty', hfind, hor⟩ := hmt
       refine ⟨ty', hfind, ?_⟩
       rcases hor with hint | ⟨n, args, hty, hdt, he⟩
@@ -5442,7 +5442,7 @@ private theorem opFuncSpecialization_spec {p : Program} {F : Lambda.Factory Core
         | none =>
           exfalso
           have : fdef.typeArgs.isEmpty = false := by simpa using hta
-          simp [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, this,
+          simp [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, this,
             LFuncDefined.opInstance?] at hts
       · change x ∈ ([] : List FuncSpecialization) at h; cases h
     · change x ∈ ([] : List FuncSpecialization) at h; cases h
@@ -5605,7 +5605,7 @@ private structure MonoRunBase (C : LContext CoreLParams) (ts : TypeSpec.TypeScop
     (processFuncSpecialization (collectPolymorphicFuncDecls p F)
       { decls := p.decls.map (topDecl (monoRen (collectPolymorphicFuncDecls p F) F)) } F)
     cap).run { MonoWorklistState.init with cache := c } = (true, st)
-  newFactory : F' = Lambda.Factory.ofArray (keptOf (collectPolymorphicFuncDecls p F) F
+  newFactory : F' = Lambda.FactoryG.ofArray (keptOf (collectPolymorphicFuncDecls p F) F
     (monoRen (collectPolymorphicFuncDecls p F) F) ++
       copiesOf F (monoRen (collectPolymorphicFuncDecls p F) F) st.specializedFnsInFactory).toArray
 
@@ -5715,8 +5715,8 @@ private theorem MonoRunBase.fn_before {C : LContext CoreLParams} {ts : TypeSpec.
   obtain ⟨hs, hstep⟩ := hR.stepOf hd
   refine Nat.lt_of_not_le fun hjs => DeclWellTyped.funcs_fresh hstep g hg ?_
   obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-    ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hmem)
-  exact Lambda.Factory.getElem?_some_implies_mem
+    ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hmem)
+  exact Lambda.FactoryG.getElem?_some_implies_mem
     ((hR.grows hjs (Nat.le_of_lt hs)).ext.functions _ _ hf0)
 
 /-- A function of the program declared before an input context is in it, as declared. -/
@@ -5811,7 +5811,7 @@ private theorem MonoRunBase.fnWT {C : LContext CoreLParams} {ts : TypeSpec.TypeS
       fun _ _ _ h => h⟩
     simp only [Decl.funcs, List.mem_singleton] at hh
     subst hh
-    exact absurd (Lambda.Factory.getElem?_some_implies_mem hf) hnotin
+    exact absurd (Lambda.FactoryG.getElem?_some_implies_mem hf) hnotin
   | recFuncBlock Cstub _ _ _ _ _ _ _ _ _ hstubs _ hstub _ hwt _ =>
     refine ⟨Cstub, hwt g hg, hstub.knownTypes_eq, hstub.datatypes_eq, hstub.idents_eq,
       hstub.rigidTypeVars_eq, hstub.preserves_old, fun n hn => ?_, fun h hh f hf => ?_,
@@ -5890,7 +5890,7 @@ private theorem FuncWellTyped.exprTyped {C : LContext CoreLParams} {ts : TypeSpe
       subst hm
       have hmt := h.measureTyped _ hfm
       cases e with
-      | fvar md x ty =>
+      | read md x ty =>
         obtain ⟨ty', -, hor⟩ := hmt
         rcases hor with hint | ⟨n, args, -, -, he⟩
         · exact ⟨_, hint⟩
@@ -5911,14 +5911,14 @@ private theorem FuncWellTyped.type_eq {C : LContext CoreLParams} {ts : TypeSpec.
     {f : Function} (h : TypeSpec.FuncWellTyped C ts f) (harrow : C.knownTypes["arrow"]? = some 2) :
     LFuncDefined.type f = .ok (.forAll f.typeArgs (LMonoTy.mkArrow' f.output f.inputs.values)) := by
   have hok : ∃ ty, f.toLFunc.type = .ok ty := by
-    unfold LFunc.type LFuncDefined.type
+    unfold LFuncG.type LFuncDefined.type
     simp only [LFuncDefined.toLFunc, h.inputsNodup, h.typeArgsNodup, decide_true, Bool.not_true,
       Bool.false_eq_true, ↓reduceIte]
     split <;> exact ⟨_, rfl⟩
   obtain ⟨ty, hty⟩ := hok
   have hout := (LMonoTy.knownInstance_iff_wellKinded _ _).mpr
     (h.signatureWellKinded f.output List.mem_cons_self)
-  have := LFunc.type_eq_mkArrow' harrow hty hout
+  have := LFuncG.type_eq_mkArrow' harrow hty hout
   show f.toLFunc.type = _
   rw [hty, this, ← ListMap.values_eq_map_snd]
   rfl
@@ -6052,7 +6052,7 @@ private theorem MonoRunBase.newFactory_prog {C : LContext CoreLParams} {ts : Typ
         have hfresh := DeclWellTyped.funcs_fresh hstep fdef hfd
         rw [hR.newFactory]
         simp only [specName]
-        rw [Lambda.Factory.getElem?_ofArray, List.toList_toArray, List.find?_append]
+        rw [Lambda.FactoryG.getElem?_ofArray, List.toList_toArray, List.find?_append]
         have hkept : (keptOf (collectPolymorphicFuncDecls p F) F
             (monoRen (collectPolymorphicFuncDecls p F) F)).find?
               (·.name.name == copyName (collectPolymorphicFuncDecls p F).copyPrefix o.name
@@ -6081,7 +6081,7 @@ private theorem MonoRunBase.newFactory_prog {C : LContext CoreLParams} {ts : Typ
             (hR.ctx0 ▸ hC)
           exact hfresh (by
             rw [hfn, ← hzn]
-            exact Lambda.Factory.getElem?_some_implies_mem hCs)
+            exact Lambda.FactoryG.getElem?_some_implies_mem hCs)
         · cases hsrc
 
 /-- **The new factory holds the copy at a specialization of a function of the factory that is
@@ -6130,7 +6130,7 @@ private theorem MonoRunBase.factoryCallee {C : LContext CoreLParams} {ts : TypeS
         have hCs := (hR.grows (Nat.zero_le i) (Nat.le_of_lt hil)).ext.functions _ _
           (hR.ctx0 ▸ hR.FC _ _ hlf)
         exact DeclWellTyped.funcs_fresh hstep fdef hfd
-          (hfn ▸ Lambda.Factory.getElem?_some_implies_mem hCs)
+          (hfn ▸ Lambda.FactoryG.getElem?_some_implies_mem hCs)
 
 /-- The type constructors of a type are those it applies at some arity. -/
 private theorem mem_tconsNames_iff {c : String} :
@@ -6216,28 +6216,28 @@ private theorem mem_exprAnnotTys_of_opAnnots {o : CoreIdent} {ty : LMonoTy} :
     ∀ {e : Expression.Expr}, (o, ty) ∈ e.opAnnots → ty ∈ Lambda.exprAnnotTys e := by
   intro e h
   induction e with
-  | const | bvar | fvar => simp [LExpr.opAnnots] at h
+  | const | bvar | read => simp at h
   | op m o' uty =>
     cases uty with
-    | none => simp [LExpr.opAnnots] at h
+    | none => simp at h
     | some t =>
       simp only [LExpr.opAnnots, Option.toList_some, List.map_cons, List.map_nil,
         List.mem_singleton, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
-      simp [Lambda.exprAnnotTys]
-  | abs m n uty b ih => simp only [LExpr.opAnnots] at h; simp [Lambda.exprAnnotTys, ih h]
+      simp
+  | abs m n uty b ih => simp only [LExpr.opAnnots] at h; simp [ih h]
   | quant m k n uty tr b ih1 ih2 =>
     simp only [LExpr.opAnnots, List.mem_append] at h
-    rcases h with h | h <;> simp [Lambda.exprAnnotTys, ih1, ih2, h]
+    rcases h with h | h <;> simp [ih1, ih2, h]
   | app m a b ih1 ih2 =>
     simp only [LExpr.opAnnots, List.mem_append] at h
-    rcases h with h | h <;> simp [Lambda.exprAnnotTys, ih1, ih2, h]
+    rcases h with h | h <;> simp [ih1, ih2, h]
   | eq m a b ih1 ih2 =>
     simp only [LExpr.opAnnots, List.mem_append] at h
-    rcases h with h | h <;> simp [Lambda.exprAnnotTys, ih1, ih2, h]
+    rcases h with h | h <;> simp [ih1, ih2, h]
   | ite m c t g ih1 ih2 ih3 =>
     simp only [LExpr.opAnnots, List.mem_append] at h
-    rcases h with (h | h) | h <;> simp [Lambda.exprAnnotTys, ih1, ih2, ih3, h]
+    rcases h with (h | h) | h <;> simp [ih1, ih2, ih3, h]
 
 /-- A type variable of an operator annotation of an expression is one of its annotation type
     variables. -/
@@ -6254,8 +6254,8 @@ private theorem MonoRunBase.not_polyName {C : LContext CoreLParams} {ts : TypeSp
   rintro ⟨i, d, hd, g, hg, -, rfl⟩
   obtain ⟨hi, hstep⟩ := hR.stepOf hd
   obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-    ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hn)
-  exact DeclWellTyped.funcs_fresh hstep g hg (Lambda.Factory.getElem?_some_implies_mem
+    ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hn)
+  exact DeclWellTyped.funcs_fresh hstep g hg (Lambda.FactoryG.getElem?_some_implies_mem
     ((hR.grows (Nat.zero_le i) (Nat.le_of_lt hi)).ext.functions _ _ (hR.ctx0 ▸ hf0)))
 
 /-- **A constructor of an input context names no polymorphic function of the program**: a
@@ -6267,7 +6267,7 @@ private theorem MonoRunBase.not_polyName_of_constr {C : LContext CoreLParams}
     (hj : j ≤ p.decls.length) {n : String} {f : LFunc CoreLParams}
     (hf : (cx j).functions[n]? = some f) (hc : f.isConstr = true) : ¬ PolyName p n := by
   rintro ⟨s, d, hd, g, hg, -, rfl⟩
-  have hs := hR.fn_before hd hg (Lambda.Factory.getElem?_some_implies_mem hf)
+  have hs := hR.fn_before hd hg (Lambda.FactoryG.getElem?_some_implies_mem hf)
   rw [hR.fn_entry hd hg hs hj] at hf
   cases hf
   obtain ⟨Cg, hwt, -⟩ := hR.fnWT hd hg
@@ -6394,7 +6394,7 @@ private theorem MonoRunBase.dataOps_not_polyName {C : LContext CoreLParams}
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd
   obtain ⟨C0, hct, hC0⟩ := hR.exprCtors hj he
   obtain ⟨as, s, hg⟩ := LConst.isGroundConstr_of_mem_dataOps c (hct c hc) o ho
-  obtain ⟨f, hf, hfc, -⟩ := Lambda.Factory.exists_of_isGroundConstr (hC0 _ _ _ hg)
+  obtain ⟨f, hf, hfc, -⟩ := Lambda.FactoryG.exists_of_isGroundConstr (hC0 _ _ _ hg)
   exact hR.not_polyName_of_constr (Nat.le_of_lt (hR.stepOf hj).1) hf hfc
 
 /-- Proves a membership in `Core.WFFactoryArray.toList`. -/
@@ -6653,7 +6653,7 @@ private theorem MonoRunBase.good {C : LContext CoreLParams} {ts : TypeSpec.TypeS
       ∀ (S : Subst), ∀ x ∈ collectFuncSpecializations (collectPolymorphicFuncDecls p F) F
         (e0.applyTypeSubst S), Q x := by
     intro lf hlf e0 he0 S x hx
-    have hlfC := hR.FC _ _ (Lambda.Factory.getElem?_of_mem_toArray F lf hlf)
+    have hlfC := hR.FC _ _ (Lambda.FactoryG.getElem?_of_mem_toArray F lf hlf)
     refine ⟨specOK_of_mem_collect hx, collect_good hsig (fun o ty ho hpn => ?_) ?_ hset x hx⟩
     · obtain ⟨ty0, ho0, -⟩ := mem_opAnnots_applyTypeSubst ho
       exact absurd hpn (hR.not_polyName (hR.closedC _ _ hlfC e0 he0 o
@@ -6682,7 +6682,7 @@ private theorem MonoRunBase.good {C : LContext CoreLParams} {ts : TypeSpec.TypeS
           · rename_i lf hlf
             simp only [List.mem_singleton] at hf
             subst hf
-            exact hfac lf (Lambda.Factory.getElem?_is_some_implies_mem hlf) e0 he0 _ b hbe
+            exact hfac lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf) e0 he0 _ b hbe
           · cases hf
         | program s =>
           obtain ⟨d, ty', hd, hfd, hta, hts⟩ := hR.programFn hsrc ha.1 hf
@@ -6770,7 +6770,7 @@ private theorem MonoRun.opsRenOK_at {C : LContext CoreLParams} {ts : TypeSpec.Ty
     (fun x lf hsp hlf hnd => hR.factoryCallee (hR.arrowAt hj) hk hsp hlf hnd
       (hdone x (specOf_mem_collect hmem hsp)))
     (fun x i hsp hs => hR.newFactory_prog hsp hs) (fun x s hfo hsp hs => ?_) hR.hu
-  · have hij := hR.fn_before hd hg (Lambda.Factory.getElem?_some_implies_mem hf)
+  · have hij := hR.fn_before hd hg (Lambda.FactoryG.getElem?_some_implies_mem hf)
     rw [hR.fn_entry hd hg hij hj] at hf
     cases hf
     obtain ⟨-, -, hfv, hty⟩ := hR.fnSig hd hg
@@ -6846,7 +6846,7 @@ private theorem MonoRunBase.hent_of {C : LContext CoreLParams} {ts : TypeSpec.Ty
         ∀ v ∈ LMonoTy.freeVars (LMonoTy.mkArrow' h.output h.inputs.values), v ∈ h.typeArgs := by
   intro i d' h hd' hh _ f hf
   obtain ⟨-, -, hfv, hty⟩ := hR.fnSig hd' hh
-  rcases hCgn _ (Lambda.Factory.getElem?_some_implies_mem hf) with hin | ⟨-, h', hh', hhn⟩
+  rcases hCgn _ (Lambda.FactoryG.getElem?_some_implies_mem hf) with hin | ⟨-, h', hh', hhn⟩
   · have hlt := hR.fn_before hd' hh hin
     have he := hCgsub _ _ (hR.fn_entry hd' hh hlt (by omega))
     rw [hf] at he
@@ -6972,7 +6972,7 @@ private theorem MonoRun.copyWT {C : LContext CoreLParams} {ts : TypeSpec.TypeSco
       (fun x lf hsp hlf hnd => hR.factoryCallee (hR.arrowAt (by omega)) hk hsp hlf hnd
         (hdone x hsp))
       (fun x i hsp hs' => hR.newFactory_prog hsp hs') (fun x s' hfo hsp hs' => ?_) hR.hu
-    · have hmem := Lambda.Factory.getElem?_some_implies_mem hf
+    · have hmem := Lambda.FactoryG.getElem?_some_implies_mem hf
       have hsig := fun (i' : Nat) (d'' : Decl) (h' : Function) (hd'' : p.decls[i']? = some d'')
           (hh' : h' ∈ d''.funcs) => hR.fnSig hd'' hh'
       rcases hCgn _ hmem with hin | ⟨-, h', hh', hhn⟩
@@ -7309,7 +7309,7 @@ private theorem MonoRun.ownBlock {C : LContext CoreLParams} {ts : TypeSpec.TypeS
           · omega
           · exact absurd h (Nat.not_lt_zero _)
           · exact h] at h1
-        rw [hn, Lambda.Factory.mem_iff_getElem?_ne_none] at hmem
+        rw [hn, Lambda.FactoryG.mem_iff_getElem?_ne_none] at hmem
         exact hmem (by simpa using h1)
     have hinlM : ∀ m ∈ members, ∀ a ∈ m.attr, a ≠ .inline := by
       intro m hm
@@ -7362,9 +7362,9 @@ private theorem MonoRun.ownBlock {C : LContext CoreLParams} {ts : TypeSpec.TypeS
             ({ name := f.name, typeArgs := f.typeArgs, inputs := f.inputs, output := f.output } :
               LFunc CoreLParams)) Di).functions[n]? = some f' ∧ f'.type = f0.type := by
         intro n f0 hf0 hn hq
-        rcases hCgn n (Lambda.Factory.getElem?_some_implies_mem hf0) with hin | ⟨-, h, hh, rfl⟩
+        rcases hCgn n (Lambda.FactoryG.getElem?_some_implies_mem hf0) with hin | ⟨-, h, hh, rfl⟩
         · obtain ⟨f1, hf1⟩ := Option.isSome_iff_exists.mp
-            ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hin)
+            ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hin)
           rw [hCgsub _ _ hf1] at hf0
           cases hf0
           obtain ⟨f', hf', hty⟩ := hinv.keep n _ hf1 hn hq
@@ -7416,7 +7416,7 @@ private theorem MonoRun.ownBlock {C : LContext CoreLParams} {ts : TypeSpec.TypeS
           (members.foldl (fun C (f : Function) => C.addFactoryFunction
             ({ name := f.name, typeArgs := f.typeArgs, inputs := f.inputs, output := f.output } :
               LFunc CoreLParams)) Di).functions.isGroundConstr n as s' = true :=
-        fun n as s' hc => Lambda.Factory.isGroundConstr_mono hDstub.preserves_old n as s'
+        fun n as s' hc => Lambda.FactoryG.isGroundConstr_mono hDstub.preserves_old n as s'
           (hinv.ren.ctors n as s' (hstub.isGroundConstr_old (fun f hf => by
             obtain ⟨f0, -, rfl⟩ := List.mem_map.mp hf; rfl) hc))
       intro m hm
@@ -7630,13 +7630,13 @@ private theorem MonoRun.addFuncCopy {C : LContext CoreLParams} {ts : TypeSpec.Ty
   have hwt' := hR.copyWT hy hsy hdi hgm hta hgn hy2 hts (k := j)
     (by omega) hj hwt hCgk hCgd hCgi hCgr hCgsub hCgn hCgent (A := A) hinv.ren.knownTypes
     hinv.ren.datatypes hinv.ren.idents hinv.ren.rigidTypeVars
-    (fun n as s' hc => hinv.ren.ctors n as s' (Lambda.Factory.isGroundConstr_mono
+    (fun n as s' hc => hinv.ren.ctors n as s' (Lambda.FactoryG.isGroundConstr_mono
       (hR.grows (i := i) (j := j + 1) (by omega) (by omega)).ext.functions n as s'
       (hCgc n as s' hc)))
     (fun n f0 hf0 hn hq => by
-      rcases hCgn _ (Lambda.Factory.getElem?_some_implies_mem hf0) with hin | ⟨hb, -⟩
+      rcases hCgn _ (Lambda.FactoryG.getElem?_some_implies_mem hf0) with hin | ⟨hb, -⟩
       · obtain ⟨f1, hf1⟩ := Option.isSome_iff_exists.mp
-          ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hin)
+          ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hin)
         rw [hCgsub _ _ hf1] at hf0
         cases hf0
         exact hinv.keep n _ ((hR.grows (i := i) (j := j + 1) (by omega) (by omega)).ext.functions
@@ -7664,7 +7664,7 @@ private theorem MonoRun.addFuncCopy {C : LContext CoreLParams} {ts : TypeSpec.Ty
     have h1 := hinv.fac _ hncp
     rw [hF0, hPl] at h1
     show (renFn (monoRen (collectPolymorphicFuncDecls p F) F) y.2).name.name ∉ D1.functions
-    rw [hname, Lambda.Factory.mem_iff_getElem?_ne_none]
+    rw [hname, Lambda.FactoryG.mem_iff_getElem?_ne_none]
     simpa using h1
   have hrec : ¬ (renFn (monoRen (collectPolymorphicFuncDecls p F) F) y.2).isRecursive := by
     obtain ⟨-, hstep⟩ := hR.stepOf hdi
@@ -7849,7 +7849,7 @@ private theorem MonoRun.slotBlock {C : LContext CoreLParams} {ts : TypeSpec.Type
         have := hR.hu z hz y hyp he
         subst this
         exact hnotPl z hz hys hysl hA] at h1
-      rw [hn, Lambda.Factory.mem_iff_getElem?_ne_none] at hmem
+      rw [hn, Lambda.FactoryG.mem_iff_getElem?_ne_none] at hmem
       exact hmem (by simpa using h1)
     have hinlM : ∀ m ∈ members, ∀ a ∈ m.attr, a ≠ .inline := by
       intro m hm
@@ -7918,9 +7918,9 @@ private theorem MonoRun.slotBlock {C : LContext CoreLParams} {ts : TypeSpec.Type
             ({ name := f.name, typeArgs := f.typeArgs, inputs := f.inputs, output := f.output } :
               LFunc CoreLParams)) D1).functions[n]? = some f' ∧ f'.type = f0.type := by
         intro n f0 hf0 hn hq
-        rcases hCgn n (Lambda.Factory.getElem?_some_implies_mem hf0) with hin | ⟨-, h, hh, rfl⟩
+        rcases hCgn n (Lambda.FactoryG.getElem?_some_implies_mem hf0) with hin | ⟨-, h, hh, rfl⟩
         · obtain ⟨f1, hf1⟩ := Option.isSome_iff_exists.mp
-            ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hin)
+            ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hin)
           rw [hCgsub _ _ hf1] at hf0
           cases hf0
           obtain ⟨f', hf', hty⟩ := hinv.keep n _
@@ -7971,8 +7971,8 @@ private theorem MonoRun.slotBlock {C : LContext CoreLParams} {ts : TypeSpec.Type
           (members.foldl (fun C (f : Function) => C.addFactoryFunction
             ({ name := f.name, typeArgs := f.typeArgs, inputs := f.inputs, output := f.output } :
               LFunc CoreLParams)) D1).functions.isGroundConstr n as s' = true :=
-        fun n as s' hc => Lambda.Factory.isGroundConstr_mono hDstub.preserves_old n as s'
-          (hinv.ren.ctors n as s' (Lambda.Factory.isGroundConstr_mono
+        fun n as s' hc => Lambda.FactoryG.isGroundConstr_mono hDstub.preserves_old n as s'
+          (hinv.ren.ctors n as s' (Lambda.FactoryG.isGroundConstr_mono
             (hR.grows (Nat.le_of_lt hsl) (by omega)).ext.functions n as s'
             (hstub.isGroundConstr_old (fun f hf => by
               obtain ⟨f0, -, rfl⟩ := List.mem_map.mp hf; rfl) hc)))
@@ -8318,7 +8318,7 @@ private theorem monoRen_none {p : Program} {F : Lambda.Factory CoreLParams} (o :
       · exact hta
       · exact hta
     have hne : fdef.typeArgs.isEmpty = false := by simpa using hta
-    simp [getTypeSubstitution, LFunc.opTypeSubst, LFuncDefined.toLFunc, hne,
+    simp [getTypeSubstitution, LFuncG.opTypeSubst, LFuncDefined.toLFunc, hne,
       LFuncDefined.opInstance?]
 
 /-- **The new factory has the copy of a factory function** the run recorded at a `==`
@@ -8328,12 +8328,12 @@ private theorem factoryCopy_mem {p p1 : Program} {F : Lambda.Factory CoreLParams
     (hinv : CopiesInv (collectPolymorphicFuncDecls p F).copyPrefix p1 F st)
     {x : FuncSpecialization} (hdone : ∃ y ∈ st.specializedFnsInFactory, (y.1 == x) = true) :
     copyName (collectPolymorphicFuncDecls p F).copyPrefix x.name x.typeSubst.givenTypes ∈
-      Lambda.Factory.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
+      Lambda.FactoryG.ofArray (keptOf (collectPolymorphicFuncDecls p F) F g ++
         copiesOf F g st.specializedFnsInFactory).toArray := by
   obtain ⟨y, hy, hyx⟩ := hdone
   obtain ⟨hy1, -, hy3⟩ := (FuncSpecialization.beq_iff _ _).mp hyx
   obtain ⟨-, fy, -, hfy⟩ := hinv.2 y hy
-  rw [Lambda.Factory.mem_iff_getElem?_ne_none, Lambda.Factory.getElem?_ofArray,
+  rw [Lambda.FactoryG.mem_iff_getElem?_ne_none, Lambda.FactoryG.getElem?_ofArray,
     List.toList_toArray, List.find?_append]
   intro hnone
   refine List.find?_eq_none.mp (Option.or_eq_none_iff.mp hnone).2
@@ -8349,14 +8349,14 @@ private theorem MonoRunBase.mem_newFactory {C : LContext CoreLParams}
     {st : MonoWorklistState} {cx : Nat → LContext CoreLParams}
     (hR : MonoRunBase C ts p F F' st cx) {n : String} (hn : n ∈ F) : n ∈ F' := by
   obtain ⟨lf, hlf⟩ := Option.isSome_iff_exists.mp
-    ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hn)
+    ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hn)
   have hncp : NotCopyName (collectPolymorphicFuncDecls p F).copyPrefix n :=
-    Lambda.Factory.getElem?_name hlf ▸ notCopyName_of_mem_factory
-      (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    Lambda.FactoryG.getElem?_name hlf ▸ notCopyName_of_mem_factory
+      (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)
   have h := (newFactory_lookup (p := p) (F := F)
     (g := monoRen (collectPolymorphicFuncDecls p F) F) hR.inv hR.ok).1 hncp
   rw [hR.newFactory]
-  exact Lambda.Factory.getElem?_some_implies_mem (by rw [h, hlf]; rfl)
+  exact Lambda.FactoryG.getElem?_some_implies_mem (by rw [h, hlf]; rfl)
 
 /-- The run does every specialization it is seeded with from the factory. -/
 private theorem MonoRunBase.factorySeedDone {C : LContext CoreLParams}
@@ -8455,10 +8455,10 @@ private theorem MonoRunBase.renamed_ops_mem {C : LContext CoreLParams}
           · exfalso
             obtain ⟨hi, hstep⟩ := hR.stepOf hd
             obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-              ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hoF)
+              ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hoF)
             refine DeclWellTyped.funcs_fresh hstep fdef hfd ?_
             rw [hfn]
-            exact Lambda.Factory.getElem?_some_implies_mem
+            exact Lambda.FactoryG.getElem?_some_implies_mem
               ((hR.grows (Nat.zero_le i) (Nat.le_of_lt hi)).ext.functions _ _
                 (hR.ctx0 ▸ hR.FC _ _ hf0))
 
@@ -8473,10 +8473,10 @@ private theorem MonoRunBase.lookup_core {C : LContext CoreLParams} {ts : TypeSpe
       (collectPolymorphicFuncDecls p F).lookup F nm ≠ some (fdef, .program i) := by
   intro nm fdef i hm hl
   obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-    ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hm)
+    ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hm)
   rcases lookup_spec hl with ⟨h1, -⟩ | ⟨i', -, hfn, hta, d, hd, hfd⟩
   · cases h1
-  · exact hR.not_polyName (Lambda.Factory.getElem?_some_implies_mem
+  · exact hR.not_polyName (Lambda.FactoryG.getElem?_some_implies_mem
       (hR.FC _ _ (hcoreF _ _ hf0))) ⟨i', d, hd, fdef, hfd, hta, hfn⟩
 
 /-- **The new factory is closed** when the factory is and holds `Core.Factory`. -/
@@ -8492,9 +8492,9 @@ private theorem MonoRunBase.newFactory_closed {C : LContext CoreLParams}
   have hmem : lf ∈ keptOf (collectPolymorphicFuncDecls p F) F
       (monoRen (collectPolymorphicFuncDecls p F) F) ++
       copiesOf F (monoRen (collectPolymorphicFuncDecls p F) F) st.specializedFnsInFactory := by
-    have h := Lambda.Factory.getElem?_is_some_implies_mem hlf
+    have h := Lambda.FactoryG.getElem?_is_some_implies_mem hlf
     rw [hR.newFactory] at h
-    simpa using Lambda.Factory.ofArray_mem h
+    simpa using Lambda.FactoryG.ofArray_mem h
   -- An expression of a function of the factory, as it is, stays closed.
   have hkeep : ∀ e ∈ Strata.DL.Util.Func.exprs lf.toFunc,
       ((∀ o ∈ e.getOps, o.name ∈ F) ∧ ∀ c ∈ e.getConsts, ∀ d ∈ c.dataOps, d.1 ∈ F) →
@@ -8504,7 +8504,7 @@ private theorem MonoRunBase.newFactory_closed {C : LContext CoreLParams}
   rcases List.mem_append.mp hmem with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
     have hlf0' : lf0 ∈ F.toArray := Array.mem_toList_iff.mp hlf0
-    have hF0 : F[lf0.name.name]? = some lf0 := Lambda.Factory.getElem?_of_mem_toArray F lf0 hlf0'
+    have hF0 : F[lf0.name.name]? = some lf0 := Lambda.FactoryG.getElem?_of_mem_toArray F lf0 hlf0'
     have hcl0 := hcl _ _ hF0
     by_cases hc : Core.Factory[lf0.name.name]? = some lf0
     · have he' := he
@@ -8575,27 +8575,27 @@ private theorem MonoRunBase.newFactory_concreteEvalRenamesOps {C : LContext Core
     have h := (newFactory_lookup (p := p) (F := F)
       (g := monoRen (collectPolymorphicFuncDecls p F) F) hR.inv hR.ok).1
         (notCopyName_of_mem_factory hc)
-    rw [← hR.newFactory, Lambda.Factory.getElem?_of_mem_toArray F c hc] at h
+    rw [← hR.newFactory, Lambda.FactoryG.getElem?_of_mem_toArray F c hc] at h
     have hmem :=
-      Lambda.Factory.getElem_mem_toArray F' _ (Lambda.Factory.getElem?_some_implies_mem h)
-    rw [Lambda.Factory.getElem?_some_getElem h] at hmem
+      Lambda.FactoryG.getElem_mem_toArray F' _ (Lambda.FactoryG.getElem?_some_implies_mem h)
+    rw [Lambda.FactoryG.getElem?_some_getElem h] at hmem
     have hk := hkeep _ hmem
     rwa [keptFn_name] at hk
   rw [hR.newFactory] at hf
-  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
-    exact LFunc.ConcreteEvalRenamesOps.of_concreteEval_eq (keptFn_concreteEval _ _ _)
+    exact LFuncG.ConcreteEvalRenamesOps.of_concreteEval_eq (keptFn_concreteEval _ _ _)
       (hev lf0 (Array.mem_toList_iff.mp hlf0) keep hkeep0)
   · obtain ⟨z, -, rfl⟩ := List.mem_map.mp hc
     cases hz : F.get? z.1.name with
-    | none => exact LFunc.ConcreteEvalRenamesOps.of_none (by simp)
+    | none => exact LFuncG.ConcreteEvalRenamesOps.of_none (by simp)
     | some lf1 =>
       have hlf1 : lf1 ∈ F.toArray := by
         have h1 : F[z.1.name]? = some lf1 := hz
         have hm :=
-          Lambda.Factory.getElem_mem_toArray F _ (Lambda.Factory.getElem?_some_implies_mem h1)
-        rwa [Lambda.Factory.getElem?_some_getElem h1] at hm
-      exact LFunc.ConcreteEvalRenamesOps.of_concreteEval_eq (by simp)
+          Lambda.FactoryG.getElem_mem_toArray F _ (Lambda.FactoryG.getElem?_some_implies_mem h1)
+        rwa [Lambda.FactoryG.getElem?_some_getElem h1] at hm
+      exact LFuncG.ConcreteEvalRenamesOps.of_concreteEval_eq (by simp)
         (hev lf1 hlf1 keep hkeep0)
 
 /-- The names of the free variables of an expression with types substituted are its own. -/
@@ -8732,7 +8732,7 @@ private theorem lfuncWF_copy {lf : LFunc CoreLParams} (h : LFuncWF lf)
 /-- **The type arguments of every copy the run records are ground**, for the program's
     functions and the factory's, when the type parameters of the factory's functions occur in
     their signatures and are the only type variables of their annotations
-    (`Lambda.Factory.TypeParamsScoped`). -/
+    (`Lambda.FactoryG.TypeParamsScoped`). -/
 private theorem MonoRunBase.recordedGround {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
     {p : Program} {F F' : Lambda.Factory CoreLParams} {st : MonoWorklistState}
     {cx : Nat → LContext CoreLParams} (hR : MonoRunBase C ts p F F' st cx)
@@ -8744,7 +8744,7 @@ private theorem MonoRunBase.recordedGround {C : LContext CoreLParams} {ts : Type
         a ∈ LMonoTy.freeVars (LMonoTy.mkArrow' fdef.output fdef.inputs.values) := by
     intro nm fdef src hl
     rcases lookup_spec hl with ⟨-, lf, hlf, rfl, -⟩ | ⟨i, -, -, hta, d, hd, hfd⟩
-    · exact (hsc lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)).1
+    · exact (hsc lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)).1
     · exact (hR.fnWT hd hfd).choose_spec.1.typeArgsInSignature
   -- The annotations of an instance of an expression are ground when those of the expression
   -- mention only variables the substitution sends to ground types.
@@ -8799,7 +8799,7 @@ private theorem MonoRunBase.recordedGround {C : LContext CoreLParams} {ts : Type
               rw [hlf0] at hlf'
               cases hlf'
               exact hsubst e0 lf.typeArgs _
-                ((hsc lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)).2 e0 he0)
+                ((hsc lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)).2 e0 he0)
                 (hground _ _ _ hta hts hga)
             · cases h
           · cases hf
@@ -8872,7 +8872,7 @@ private theorem MonoRunBase.newFactory_factoryWF {C : LContext CoreLParams}
     (hsc : F.TypeParamsScoped) : Lambda.FactoryWF F' := by
   refine ⟨fun f hf => ?_⟩
   rw [hR.newFactory] at hf
-  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
     have h0 := hwf.lfuncs_wf lf0 (Array.mem_toList_iff.mp hlf0)
     unfold keptFn
@@ -8882,13 +8882,13 @@ private theorem MonoRunBase.newFactory_factoryWF {C : LContext CoreLParams}
   · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
     obtain ⟨lf, hlf, hz2, hg⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
     have hget : F.get? z.1.name = some lf := hlf
-    have h0 := hwf.lfuncs_wf lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    have h0 := hwf.lfuncs_wf lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)
     show LFuncWF ⟨markCopyOf z.1.name (renFn _ z.2), (F.get? z.1.name).bind (·.concreteEval)⟩
     rw [hz2, hget]
     exact lfuncWF_copy h0 _ _ _ _ hg
 
 /-- **The type parameters of the new factory's functions scope their annotations**
-    (`Lambda.Factory.TypeParamsScoped`) when those of the factory's do: a kept function keeps
+    (`Lambda.FactoryG.TypeParamsScoped`) when those of the factory's do: a kept function keeps
     its signature and the annotations of its operators, and a copy has no type parameters and
     ground annotations. -/
 private theorem MonoRunBase.newFactory_typeParamsScoped {C : LContext CoreLParams}
@@ -8898,7 +8898,7 @@ private theorem MonoRunBase.newFactory_typeParamsScoped {C : LContext CoreLParam
     F'.TypeParamsScoped := by
   intro f hf
   rw [hR.newFactory] at hf
-  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
     obtain ⟨hs0, ha0⟩ := hsc lf0 (Array.mem_toList_iff.mp hlf0)
     unfold keptFn
@@ -8912,7 +8912,7 @@ private theorem MonoRunBase.newFactory_typeParamsScoped {C : LContext CoreLParam
     · exact ⟨hs0, ha0⟩
   · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
     obtain ⟨lf, hlf, hz2, hg⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
-    obtain ⟨-, ha0⟩ := hsc lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    obtain ⟨-, ha0⟩ := hsc lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)
     refine ⟨fun a ha => ?_, fun e he ot hot v hv => ?_⟩
     · change a ∈ (renFn (monoRen (collectPolymorphicFuncDecls p F) F) z.2).typeArgs at ha
       rw [hz2] at ha
@@ -9009,14 +9009,14 @@ private theorem DeclsWellTyped.funcs_nodup {P : Program} {ts : TypeSpec.TypeScop
       | recFuncBlock fs md => exact hb fs md List.mem_cons_self
       | _ => simp [Decl.funcs]
     have hin : ∀ f ∈ d.funcs, f.name.name ∈ C1.functions := fun f hf =>
-      Lambda.Factory.getElem?_some_implies_mem (DeclWellTyped.funcs_entry hd f hf)
+      Lambda.FactoryG.getElem?_some_implies_mem (DeclWellTyped.funcs_entry hd f hf)
     rw [List.flatMap_cons]
     refine ⟨fun f hf hmem => ?_, ?_⟩
     · rcases List.mem_append.mp hf with hf | hf
       · exact DeclWellTyped.funcs_fresh hd f hf hmem
       · obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-          ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hmem)
-        exact hfr f hf (Lambda.Factory.getElem?_some_implies_mem
+          ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hmem)
+        exact hfr f hf (Lambda.FactoryG.getElem?_some_implies_mem
           (hd.contextExtends.functions _ _ hf0))
     · rw [List.map_append]
       refine List.nodup_append.mpr ⟨hdn, hnd, fun a ha b hb' hab => ?_⟩
@@ -9033,7 +9033,7 @@ private theorem MonoRunBase.newFactory_notConstr {C : LContext CoreLParams}
     (hnc : ∀ f ∈ F.toArray, f.isConstr = false) : ∀ f ∈ F'.toArray, f.isConstr = false := by
   intro f hf
   rw [hR.newFactory] at hf
-  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
     have h0 := hnc lf0 (Array.mem_toList_iff.mp hlf0)
     unfold keptFn
@@ -9042,7 +9042,7 @@ private theorem MonoRunBase.newFactory_notConstr {C : LContext CoreLParams}
     · exact h0
   · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
     obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
-    have h0 := hnc lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    have h0 := hnc lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)
     show (markCopyOf z.1.name (renFn _ z.2)).isConstr = false
     rw [hz2]
     exact h0
@@ -9062,7 +9062,7 @@ private theorem MonoRunBase.newFactory_typed {C : LContext CoreLParams}
       ∀ a ∈ f.axioms, a.HasTypeA [] .bool := by
     intro f hf
     rw [hR.newFactory] at hf
-    rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+    rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
     · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
       have hb0 := hb lf0 (Array.mem_toList_iff.mp hlf0)
       have ha0 := ha lf0 (Array.mem_toList_iff.mp hlf0)
@@ -9080,7 +9080,7 @@ private theorem MonoRunBase.newFactory_typed {C : LContext CoreLParams}
       · exact ⟨hb0, ha0⟩
     · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
       obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
-      have hmem := Lambda.Factory.getElem?_is_some_implies_mem hlf
+      have hmem := Lambda.FactoryG.getElem?_is_some_implies_mem hlf
       have hb0 := hb lf hmem
       have ha0 := ha lf hmem
       show (∀ b, (markCopyOf z.1.name (renFn _ z.2)).body = some b →
@@ -9113,7 +9113,7 @@ private theorem MonoRunBase.newFactory_noDataLits {C : LContext CoreLParams}
       c.hasData = Bool.false := by
   intro f hf
   rw [hR.newFactory] at hf
-  rcases List.mem_append.mp (by simpa using Lambda.Factory.ofArray_mem hf) with hk | hc
+  rcases List.mem_append.mp (by simpa using Lambda.FactoryG.ofArray_mem hf) with hk | hc
   · obtain ⟨lf0, hlf0, rfl⟩ := List.mem_map.mp hk
     have h0 := hnd lf0 (Array.mem_toList_iff.mp hlf0)
     unfold keptFn
@@ -9131,7 +9131,7 @@ private theorem MonoRunBase.newFactory_noDataLits {C : LContext CoreLParams}
     · exact h0
   · obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hc
     obtain ⟨lf, hlf, hz2, -⟩ := hR.factoryCopy hsc (Array.mem_toList_iff.mp hz)
-    have h0 := hnd lf (Lambda.Factory.getElem?_is_some_implies_mem hlf)
+    have h0 := hnd lf (Lambda.FactoryG.getElem?_is_some_implies_mem hlf)
     intro e he c hc
     have he' : e ∈ (markCopyOf z.1.name (renFn (monoRen (collectPolymorphicFuncDecls p F) F)
         z.2)).body.toList ++ (markCopyOf z.1.name (renFn (monoRen (collectPolymorphicFuncDecls p
@@ -9196,8 +9196,8 @@ private theorem pipelinePhase_runBase {C : LContext CoreLParams} {ts : TypeSpec.
     simpa using List.all_eq_true.mp h0 _ hd
   have hcoreC : ∀ n, n ∈ Core.Factory → n ∈ C.functions := fun n hn => by
     obtain ⟨f0, hf0⟩ := Option.isSome_iff_exists.mp
-      ((Lambda.Factory.mem_iff_getElem?_isSome _ _).mp hn)
-    exact Lambda.Factory.getElem?_some_implies_mem (hSC' _ _ (hcoreS _ _ hf0))
+      ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).mp hn)
+    exact Lambda.FactoryG.getElem?_some_implies_mem (hSC' _ _ (hcoreS _ _ hf0))
   obtain ⟨hnd, Cend, hds⟩ := hwt
   have hfnNodup : ((p.decls.flatMap Decl.funcs).map (·.name.name)).Nodup := by
     have h1 := hnd .func
@@ -9298,14 +9298,14 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
     · -- The new factory keeps the factory's functions, constructors included, at their
       -- signatures.
       change s'.factory.isGroundConstr n as s0 = true
-      unfold Lambda.Factory.isGroundConstr at hc ⊢
+      unfold Lambda.FactoryG.isGroundConstr at hc ⊢
       cases hf : C.functions[n]? with
       | none => rw [hf] at hc; cases hc
       | some f =>
         rw [hf] at hc
         have hf' : s.factory[n]? = some f := hSC ▸ hf
-        have hn : NotCopyName P.copyPrefix n := Lambda.Factory.getElem?_name hf' ▸
-          notCopyName_of_mem_factory (Lambda.Factory.getElem?_is_some_implies_mem hf')
+        have hn : NotCopyName P.copyPrefix n := Lambda.FactoryG.getElem?_name hf' ▸
+          notCopyName_of_mem_factory (Lambda.FactoryG.getElem?_is_some_implies_mem hf')
         rw [hL1 n hn, hf', Option.map_some]
         simp only at hc ⊢
         unfold keptFn
@@ -9340,8 +9340,8 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeSc
       exact hnd k
   · have hs := hcoreS nm f hf
     have hn : NotCopyName P.copyPrefix nm :=
-      Lambda.Factory.getElem?_name hs ▸ notCopyName_of_mem_factory
-        (Lambda.Factory.getElem?_is_some_implies_mem hs)
+      Lambda.FactoryG.getElem?_name hs ▸ notCopyName_of_mem_factory
+        (Lambda.FactoryG.getElem?_is_some_implies_mem hs)
     have hk : keptFn P (monoRen P s.factory) f = f := by
       exact keptFn_core hcoreS (hR.lookup_core hcoreS) hf
     rw [hL1 nm hn, hs, Option.map_some, hk]

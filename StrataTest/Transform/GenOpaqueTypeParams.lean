@@ -812,7 +812,7 @@ procedure P<a>(x : a, out y : a) { y := x; };
 /-- The names of the declarations the phase outputs from a state whose factory has the single
     function `g`. -/
 private def factoryClashNames (g : Lambda.LFunc Core.CoreLParams) : List String :=
-  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.Factory.ofArray #[g] }
+  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.FactoryG.ofArray #[g] }
   match ((Core.genOpaqueTypeParamsPipelinePhase.transform
       (translateWithMetaData factoryClashPgm)).run).run s with
   | (.ok (_, p'), _) => p'.decls.map fun d => (Core.Decl.name d).name
@@ -826,7 +826,7 @@ private def factoryClashNames (g : Lambda.LFunc Core.CoreLParams) : List String 
 -- `g` mentions `$__opaque_P_a_0` only in its measure.
 #guard factoryClashNames
     { name := ⟨"g", ()⟩, inputs := [(⟨"z", ()⟩, .int)], output := .int, isRecursive := true,
-      measure := some (.fvar Core.coreLoc ⟨"z", ()⟩ (some (.tcons "$__opaque_P_a_0" []))) } ==
+      measure := some (.read Core.coreLoc ⟨"z", ()⟩ (some (.tcons "$__opaque_P_a_0" []))) } ==
   ["$__opaque_P_a_1", "P"]
 
 -- `g`'s body is the empty sequence literal of elements of sort `$__opaque_P_a_0`.
@@ -886,7 +886,7 @@ procedure P<a>(x : a, out y : a) { y := x; };
 #guard
   let g : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"g", ()⟩, inputs := [(⟨"z", ()⟩, .tcons "$__opaque_P_a_0" [])], output := .int }
-  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.Factory.ofArray #[g] }
+  let s := { Core.Transform.CoreTransformState.emp with factory := Lambda.FactoryG.ofArray #[g] }
   match ((Core.genOpaqueTypeParamsPipelinePhase.transform
       (translateWithMetaData factoryAndProgramClashPgm)).run).run s with
   | (.ok (_, p'), _) =>

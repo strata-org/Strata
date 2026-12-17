@@ -249,7 +249,7 @@ def Defined.ofParams (inputs : @LMonoTySignature Unit) (ss : List Statement) : D
 
 /-- `e` is a variable that `D` records at type `ty`. -/
 def isDefinedCopy (D : Defined) (ty : Expression.Ty) : Expression.Expr → Bool
-  | .fvar _ y _ => D[y.name]? == some ty
+  | .read _ y _ => D[y.name]? == some ty
   | _ => false
 
 /-- **The right-hand side of `init x : ty := e` surely evaluates** where `D` holds:
@@ -457,8 +457,8 @@ def programFactory (p : Program) : Transform.CoreTransformM (Lambda.Factory Core
     | _ => []
   let override (fn : Lambda.LFunc CoreLParams) : Lambda.LFunc CoreLParams :=
     (declared.find? (·.name.name == fn.name.name)).getD fn
-  F := Lambda.Factory.ofArray (F.toArray.map override)
-  return declared.foldl Lambda.Factory.pushIfNew F
+  F := Lambda.FactoryG.ofArray (F.toArray.map override)
+  return declared.foldl Lambda.FactoryG.pushIfNew F
 
 /-- The live set of a procedure's final sweep: its outputs and the free variables of its
     contract. -/

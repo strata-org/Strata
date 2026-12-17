@@ -159,7 +159,7 @@ variable {P}
 theorem EvalCmdEngE.toEvalCmdE {R : ChoiceRecord P}
     {f : P.Factory} {σ σ' : SemanticStore P} {cmd : Cmd P} {evs : Trace P}
     (h : EvalCmdEngE P R f σ cmd σ' evs) : EvalCmdE (P := P) f σ cmd σ' evs := by
-  cases h <;> constructor <;> apply_rules [InitState.of_update, UpdateState.of_update]
+  cases h <;> constructor! <;> apply_rules [InitState.of_update, UpdateState.of_update]
 
 /-- The engine-realizable command relation is monotone in its choice record. -/
 theorem EvalCmdEngE.mono {R R' : ChoiceRecord P} (hR : ∀ f σ ty v, R f σ ty v → R' f σ ty v)

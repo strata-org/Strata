@@ -174,7 +174,7 @@ theorem cellOf_inj {tc : Lambda.TyConstrInterp} {S : Lambda.LSort}
 /-- The heap variable `h` of kind `κ`, annotated with its map type. -/
 abbrev heapVar (m : ExpressionMetadata) (κ : HeapKind) (h : Expression.Ident) :
     Expression.Expr :=
-  .fvar m h (some (keyMapTy κ.K κ.V))
+  .read m h (some (keyMapTy κ.K κ.V))
 
 /-- The read `h[e]`. -/
 abbrev heapRead (m : ExpressionMetadata) (κ : HeapKind) (h : Expression.Ident)

@@ -7,6 +7,7 @@ module
 
 public import Strata.DL.Imperative.Monadic.MachineProps
 public import Strata.DL.Imperative.Monadic.Denote
+public import Strata.DL.Imperative.CmdSemanticsProps
 
 /-! # Step-level soundness of the monadic semantics
 
@@ -121,23 +122,27 @@ theorem baseStep_sound (scope : String) (c : Cmd P) (ρ : REnv P (Runtime.ofPure
         cases h with
         | eval_init_unconstrained hinit => exact hx (Option.isNone_iff_eq_none.2 (initState_iff.1
             hinit).1)
-  | set x e md =>
+  | set l e md =>
+    rcases P.loc_cases l with ⟨x, rfl⟩ | hn
+    rotate_left
+    · cases e <;> simp only [baseStep, hn] <;>
+        exact ⟨fun σ' evs h => EvalCmdStateE.not_set_loc hn h, rfl, rfl⟩
     cases e with
     | det e =>
-      simp only [baseStep, M.bind_apply, M.ofOption_apply]
+      simp only [baseStep, P.toIdent?_ofIdent]
       cases hev : (Runtime.ofPure P).eval ρ.factory ρ.store e with
       | none =>
         refine ⟨fun σ' evs h => ?_, rfl, rfl⟩
-        cases h with
-        | eval_set he => cases hev.symm.trans he
+        obtain ⟨v, he, -⟩ := EvalCmdE.set_det_inv h
+        cases hev.symm.trans he
       | some w =>
         cases hx : ρ.store x with
         | none =>
           refine ⟨fun σ' evs h => ?_, rfl, rfl⟩
-          cases h with
-          | eval_set _ hupd => exact Option.not_isSome_iff_eq_none.2 hx (updateState_iff.1 hupd).1
+          obtain ⟨v, -, ⟨p, ty, hp, -⟩, -⟩ := EvalCmdE.set_det_inv h
+          cases hx.symm.trans hp
         | some prev =>
-          simp only [require]
+          simp only [require, M.bind_apply, M.ofOption_apply]
           by_cases hc : (Runtime.ofPure P).storedTy ρ.factory prev w = true
           · simp only [hc, ↓reduceIte, M.pure_apply]
             obtain ⟨ty, h1, h2⟩ := storedTy_ofPure.1 hc
@@ -145,42 +150,37 @@ theorem baseStep_sound (scope : String) (c : Cmd P) (ρ : REnv P (Runtime.ofPure
               rfl, rfl⟩
           · simp only [hc, Bool.false_eq_true, ↓reduceIte]
             refine ⟨fun σ' evs h => ?_, rfl, rfl⟩
-            cases h with
-            | eval_set he _ hst =>
-              cases hev.symm.trans he
-              obtain ⟨p, ty, hp, h1, h2⟩ := hst
-              cases hx.symm.trans hp
-              exact hc (storedTy_ofPure.2 ⟨ty, h1, h2⟩)
+            obtain ⟨v, he, ⟨p, ty, hp, h1, h2⟩, -⟩ := EvalCmdE.set_det_inv h
+            cases hev.symm.trans he
+            cases hx.symm.trans hp
+            exact hc (storedTy_ofPure.2 ⟨ty, h1, h2⟩)
     | nondet =>
-      simp only [baseStep, M.bind_apply, M.ofOption_apply]
+      simp only [baseStep, P.toIdent?_ofIdent]
       cases hx : ρ.store x with
       | none =>
         refine ⟨fun σ' evs h => ?_, rfl, rfl⟩
-        cases h with
-        | eval_set_nondet hupd =>
-          exact Option.not_isSome_iff_eq_none.2 hx (updateState_iff.1 hupd).1
+        obtain ⟨v, ⟨p, ty, hp, -⟩, -⟩ := EvalCmdE.set_nondet_inv h
+        cases hx.symm.trans hp
       | some prev =>
-        simp only [pick_apply]
+        simp only [M.bind_apply, M.ofOption_apply, pick_apply]
         by_cases hok : (Runtime.ofPure P).storedTy ρ.factory prev
-            (s.oracle.value (.stmt scope (.cmd (.cmd (.set x .nondet md)))) (s.visits
-              (.stmt scope (.cmd (.cmd (.set x .nondet md)))))) = true
+            (s.oracle.value (.stmt scope (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))) (s.visits
+              (.stmt scope (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))))) = true
         · simp only [hok, ↓reduceIte]
           obtain ⟨ty, h1, h2⟩ := storedTy_ofPure.1 hok
           exact ⟨.eval_set_nondet (updateState_iff.2 ⟨hx ▸ rfl, rfl⟩) ⟨prev, ty, hx, h1, h2⟩
             hwf, rfl, rfl⟩
         · simp only [hok, Bool.false_eq_true, ↓reduceIte]
           by_cases hpp : (Runtime.ofPure P).storedTy ρ.factory prev prev = true
-          · simp only [keepFallback, hpp, ↓reduceIte, M.ofOption_apply]
+          · simp only [keepFallback, hpp, ↓reduceIte]
             obtain ⟨ty, h1, h2⟩ := storedTy_ofPure.1 hpp
             exact ⟨.eval_set_nondet (updateState_iff.2 ⟨hx ▸ rfl, rfl⟩) ⟨prev, ty, hx, h1, h2⟩
               hwf, rfl, rfl⟩
-          · simp only [keepFallback, hpp, Bool.false_eq_true, ↓reduceIte, M.ofOption_apply]
+          · simp only [keepFallback, hpp, Bool.false_eq_true, ↓reduceIte]
             refine ⟨fun σ' evs h => ?_, rfl, rfl⟩
-            cases h with
-            | eval_set_nondet _ hst =>
-              obtain ⟨p, ty, hp, h1, _⟩ := hst
-              cases hx.symm.trans hp
-              exact hpp (storedTy_ofPure.2 ⟨ty, h1, h1⟩)
+            obtain ⟨v, ⟨p, ty, hp, h1, -⟩, -⟩ := EvalCmdE.set_nondet_inv h
+            cases hx.symm.trans hp
+            exact hpp (storedTy_ofPure.2 ⟨ty, h1, h1⟩)
   | assert l e md => exact ⟨.eval_assert, rfl, rfl⟩
   | assume l e md => exact ⟨.eval_assume, rfl, rfl⟩
   | cover l e md => exact ⟨.eval_cover, rfl, rfl⟩

@@ -97,9 +97,9 @@ constant. -/
 def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (inputs : List (CoreLParams.Identifier × LMonoTy)) (output : LMonoTy)
     (eval : Option LMonoTy → List LConst → Option LConst)
-    (axioms : List (LExpr CoreLParams.mono) := [])
+    (axioms : List (Core.CoreExpr) := [])
     (preconditions :
-      List (FuncPrecondition (LExpr CoreLParams.mono) CoreLParams.Metadata) := [])
+      List (FuncPrecondition (Core.CoreExpr) CoreLParams.Metadata) := [])
     (attr : Array Strata.DL.Util.FuncAttr := #[])
     (h_attr : Strata.DL.Util.FuncAttr.hasShortCircuit attr = false := by decide)
     (h_nodup : List.Nodup (inputs.map (·.1.name)) := by first | decide | grind)
@@ -165,7 +165,7 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
       · obtain ⟨r, _, hres⟩ := Option.bind_eq_some_iff.mp heval
         split at hres
         · simp only [Option.some.injEq] at hres; subst hres
-          simp [LExpr.LExpr.getVars] at hz
+          simp at hz
         · cases hres
       · cases heval
     shortCircuit_substFvars := by intro h; simp [h_attr] at h
@@ -328,12 +328,12 @@ private theorem selectChain_eraseMetadata (md₁ md₂ : CoreExprMetadata) (key 
 /-- `selectChain` has no free variables. -/
 private theorem selectChain_getVars (md : CoreExprMetadata) (key d : LConst) :
     ∀ es, LExpr.LExpr.getVars (selectChain md key d es) = []
-  | [] => rfl
+  | [] => by simp [selectChain]
   | (k, v) :: rest => by
     simp only [selectChain]
     split
-    · rfl
-    · simp [LExpr.LExpr.getVars, selectChain_getVars md key d rest]
+    · simp
+    · simp [selectChain_getVars md key d rest]
 
 /-- Arguments that are all constants are as many as their constants. -/
 private theorem constArgs?_length : ∀ {args : List Expression.Expr} {cs : List LConst},
@@ -836,7 +836,7 @@ private inductive SeqBoundKind where | Lt | Le
     method characterises only the upper comparison. A future partial
     Sequence op requiring a non-`int` comparison (e.g. a bitvector variant)
     should introduce a separate helper rather than extend this enum. -/
-private def SeqBoundKind.upperOpExpr : SeqBoundKind → LExpr CoreLParams.mono
+private def SeqBoundKind.upperOpExpr : SeqBoundKind → Core.CoreExpr
   | .Lt => (intLtFunc (T := CoreLParams)).opExpr
   | .Le => (intLeFunc (T := CoreLParams)).opExpr
 
@@ -851,14 +851,14 @@ private def SeqBoundKind.upperOpExpr : SeqBoundKind → LExpr CoreLParams.mono
     `polyUneval`'s `h_precond` free-vars check. -/
 private def mkSeqBoundsPrecond
     (varName : String) (k : SeqBoundKind) (seqName : String := "s") :
-    Strata.DL.Util.FuncPrecondition (LExpr CoreLParams.mono) CoreLParams.Metadata :=
-  let sVar  : LExpr CoreLParams.mono := .fvar default seqName (some (seqTy mty[%a]))
-  let xVar  : LExpr CoreLParams.mono := .fvar default varName (some mty[int])
-  let zero  : LExpr CoreLParams.mono := .intConst default 0
-  let lenS  : LExpr CoreLParams.mono := .app default seqLengthFunc.opExpr sVar
-  let lower : LExpr CoreLParams.mono :=
+    Strata.DL.Util.FuncPrecondition (Core.CoreExpr) CoreLParams.Metadata :=
+  let sVar  : Core.CoreExpr := .read default seqName (some (seqTy mty[%a]))
+  let xVar  : Core.CoreExpr := .read default varName (some mty[int])
+  let zero  : Core.CoreExpr := .intConst default 0
+  let lenS  : Core.CoreExpr := .app default seqLengthFunc.opExpr sVar
+  let lower : Core.CoreExpr :=
     .app default (.app default (intLeFunc (T := CoreLParams)).opExpr zero) xVar
-  let upper : LExpr CoreLParams.mono :=
+  let upper : Core.CoreExpr :=
     .app default (.app default k.upperOpExpr xVar) lenS
   ⟨.app default (.app default (boolAndFunc (T := CoreLParams)).opExpr lower) upper,
    default⟩
@@ -893,6 +893,12 @@ def seqSelectFunc : WFLFunc CoreLParams :=
             (((~Sequence.select : (Sequence %a) → int → %a) %1) %0))]
     ])
     (preconditions := [mkSeqBoundsPrecond "i" .Lt])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- The total twins (`select!`, `update!`, `take!`, `drop!`) share the axioms of
    their checked forms, renamed: `withSelectBang` states every select axiom in
@@ -1032,6 +1038,12 @@ def seqUpdateFunc : WFLFunc CoreLParams :=
               ==
               ((((~Sequence.update : (Sequence %a) → int → %a → (Sequence %a)) %2) %1) %0)))] ])
     (preconditions := [mkSeqBoundsPrecond "i" .Lt])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.update`: no bounds precondition, so no
    out-of-bounds obligation per call site. The length axiom holds for any index, and
@@ -1115,6 +1127,12 @@ def seqTakeFunc : WFLFunc CoreLParams :=
             ==
             (((~Sequence.take : (Sequence %a) → int → (Sequence %a)) %1) %0))] ])
     (preconditions := [mkSeqBoundsPrecond "n" .Le])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.take`. Its length axiom keeps
    `Sequence.take`'s `0 <= n <= length(s)` guard: `Sequence.length` is axiomatised
@@ -1185,6 +1203,12 @@ def seqDropFunc : WFLFunc CoreLParams :=
             ==
             (((~Sequence.drop : (Sequence %a) → int → (Sequence %a)) %1) %0))] ])
     (preconditions := [mkSeqBoundsPrecond "n" .Le])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.drop`, keeping `Sequence.drop`'s bounds
    guard on the length axiom for the reason given on `seqTakeUnsafeFunc`. -/

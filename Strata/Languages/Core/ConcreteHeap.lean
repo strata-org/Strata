@@ -54,7 +54,7 @@ private def storageTypes (fields : List FieldInfo) : List Decl :=
    record "Heap" mkHeap [("alloc", allocTy),
                          ("rows", .tcons "Map" [refTy, .tcons rowName []])]]
 
-private def varE (n : String) : Expr := .fvar heapLoc ⟨n, ()⟩ none
+private def varE (n : String) : Expr := .read heapLoc ⟨n, ()⟩ none
 
 private def rows (h : Expr) : Expr := mkCall "Heap..rows!" [h]
 private def rowAt (h o : Expr) : Expr := mkCall "select" [rows h, o]

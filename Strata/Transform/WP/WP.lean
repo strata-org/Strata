@@ -437,8 +437,9 @@ mutual
     modify fun st => { st with tys := st.tys.insert n ty }
     liveDel n
     return { out := .one (.init n (.known ty) none), sk := [.havoc n] }
-  | .cmd (.cmd (.set x (.det e) _)) => do
+  | .cmd (.cmd (.set loc (.det e) _)) => do
     if !f then return {}
+    let some x := P.toIdent? loc | throw "WP: assignment to a non-variable location"
     let (we, rd) ← wRen e
     let n ← wName x
     let out ← match κ with
@@ -446,8 +447,9 @@ mutual
       | _ => do liveAdd [n]; pure (Rope.one (WItem.set n (some (kIte κ we (.var n)))))
     liveAdd (rd ++ RE.vars κ)
     return { out := out, A := Std.HashSet.ofList [n], R := Std.HashSet.ofList rd }
-  | .cmd (.cmd (.set x .nondet _)) => do
+  | .cmd (.cmd (.set loc .nondet _)) => do
     if !f then return {}
+    let some x := P.toIdent? loc | throw "WP: assignment to a non-variable location"
     let n ← wName x
     let h ← wFreshLike n
     let out ← match κ with
@@ -739,7 +741,7 @@ mutual
       | .known ty => pure ty
       | .of y => tyOfName tys tyOf y
     pure (.plain (mkInit x ty (← resolveOE tys tyOf e)))
-  | .set x e => do pure (.plain (.cmd (.cmd (.set x (← resolveOE tys tyOf e) .empty))))
+  | .set x e => do pure (.plain (.cmd (.cmd (.set (P.ofIdent x) (← resolveOE tys tyOf e) .empty))))
   | .assume l e md => do pure (.plain (.cmd (.cmd (.assume l (← resolveE tys tyOf e) md))))
   | .obls r cs => do
     let cs ← cs.mapM fun (isCover, l, e, md) => do

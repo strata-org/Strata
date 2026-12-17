@@ -275,11 +275,22 @@ theorem Statement_subst_exit (l : String) (md : MetaData Expression) :
 
 variable {S}
 
+/-- A type substitution keeps the variables of a Core expression. -/
+private theorem getVars_applyTypeSubst_core (e : Expression.Expr) (S : Subst) :
+    Lambda.LExpr.LExpr.getVars (LExpr.applyTypeSubst e S) = Lambda.LExpr.LExpr.getVars e :=
+  Lambda.getVars_applyTypeSubst e S
+
+/-- A type substitution keeps the operators of a Core expression. -/
+private theorem getOps_applyTypeSubst_core (e : Expression.Expr) (S : Subst) :
+    (LExpr.applyTypeSubst e S).getOps = LExpr.getOps e :=
+  LExpr.getOps_applyTypeSubst S e
+
 /-- A substituted bare free variable is unchanged. -/
 private theorem applyTypeSubst_mkFvar (x : Expression.Ident) :
     (HasFvar.mkFvar (P := Expression) x).applyTypeSubst S = HasFvar.mkFvar (P := Expression) x := by
-  simp [HasFvar.mkFvar, LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-    LExpr.replaceUserProvidedType]
+  simp only [HasFvar.mkFvar]
+  rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType, LExpr.replaceUserProvidedType_read]
+  simp [LocShape.mapChildren_identifier]
 
 /-- The inputs of substituted call arguments are the substituted inputs. -/
 private theorem getInputExprs_subst (args : List (CallArg Expression)) :
@@ -303,6 +314,11 @@ private theorem command_subst_vars (c : Command) :
       HasVarsImp.readVars (P := Expression) c ∧
     HasOpsImp.getOps (P := Expression) (Core.Statement.Command.subst S c) =
       HasOpsImp.getOps (P := Expression) c := by
+  have hgv : ∀ e : Expression.Expr,
+      Lambda.LExpr.LExpr.getVars (LExpr.applyTypeSubst e S) = Lambda.LExpr.LExpr.getVars e :=
+    fun e => Lambda.getVars_applyTypeSubst e S
+  have hgo : ∀ e : Expression.Expr, (LExpr.applyTypeSubst e S).getOps = LExpr.getOps e :=
+    fun e => LExpr.getOps_applyTypeSubst S e
   cases c with
   | cmd c =>
     cases c with
@@ -312,19 +328,19 @@ private theorem command_subst_vars (c : Command) :
         HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
         CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
         Cmd.getVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars, HasOps.getOps,
-        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+        hgv, hgo]
     | set x e md =>
       cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
         Core.Statement.substExprOrNondet, ExprOrNondet.map, HasVarsImp.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
         CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
         Cmd.getVars, Cmd.getOps, ExprOrNondet.getVars, HasFvars.getFvars, HasOps.getOps,
-        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+        hgv, hgo]
     | _ => simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, HasVarsImp.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars,
         CmdExt.modifiedVars, CmdExt.readVars, CmdExt.getOps, Cmd.definedVars, Cmd.modifiedVars,
         Cmd.getVars, Cmd.getOps, HasFvars.getFvars, HasOps.getOps,
-        Lambda.getVars_applyTypeSubst, LExpr.getOps_applyTypeSubst]
+        hgv, hgo]
   | call p tyArgs args md =>
     simp only [Core.Statement.Command.subst, HasVarsImp.definedVars, HasVarsImp.modifiedVars,
       HasVarsImp.readVars, HasOpsImp.getOps, CmdExt.definedVars, CmdExt.modifiedVars,
@@ -340,8 +356,8 @@ private theorem exprOrNondet_map_subst (g : ExprOrNondet Expression) :
     (g.map (LExpr.applyTypeSubst · S)).getVars = g.getVars ∧
     (g.map (LExpr.applyTypeSubst · S)).getOps = g.getOps := by
   cases g <;> simp [ExprOrNondet.map, ExprOrNondet.getVars, ExprOrNondet.getOps,
-    HasFvars.getFvars, HasOps.getOps, Lambda.getVars_applyTypeSubst,
-    LExpr.getOps_applyTypeSubst]
+    HasFvars.getFvars, HasOps.getOps, getVars_applyTypeSubst_core,
+    getOps_applyTypeSubst_core]
 
 /-- Substituting types in a statement list keeps its scoped defined variables. -/
 theorem Statements_subst_definedVars (ss : List Statement) (b : Bool) :
@@ -423,8 +439,8 @@ private theorem stmtSubstKept : ∀ s : Statement, StmtSubstKept S s := by
     refine ⟨?_, ?_, fun d f => ?_, ?_, ?_⟩ <;>
       cases m <;>
       simp_all [Stmt.getVars, Stmt.labels, Stmt.defUseWellFormed, Stmt.measures, Stmt.initTypes,
-        List.flatMap_map, HasFvars.getFvars, HasOps.getOps, Lambda.getVars_applyTypeSubst,
-        LExpr.getOps_applyTypeSubst]
+        List.flatMap_map, HasFvars.getFvars, HasOps.getOps, getVars_applyTypeSubst_core,
+        getOps_applyTypeSubst_core]
   | exit l md =>
     simp only [StmtSubstKept]; rw [Statement_subst_exit]
     exact ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩
@@ -506,6 +522,11 @@ private theorem command_subst_typed (c : Command) :
       (HasTypedVarsImp.typedReadVars (P := Expression) c).map (substOcc S) ∧
     HasTypedVarsImp.typedDefinedVars (P := Expression) (Core.Statement.Command.subst S c) =
       (HasTypedVarsImp.typedDefinedVars (P := Expression) c).map (substOcc S) := by
+  have hgv : ∀ e : Expression.Expr,
+      Lambda.LExpr.LExpr.getVars (LExpr.applyTypeSubst e S) = Lambda.LExpr.LExpr.getVars e :=
+    fun e => Lambda.getVars_applyTypeSubst e S
+  have hgo : ∀ e : Expression.Expr, (LExpr.applyTypeSubst e S).getOps = LExpr.getOps e :=
+    fun e => LExpr.getOps_applyTypeSubst S e
   cases c with
   | cmd c =>
     cases c with
@@ -630,6 +651,10 @@ theorem Statements_subst_noCalls (ss : List Statement) :
   | cons s rest ihs ihr =>
     simp only [List.map_cons, Block.allSubstmts_cons, ihs, ihr]
 
+/-- The empty type substitution fixes a Core expression. -/
+private theorem applyTypeSubst_nil_core (e : Expression.Expr) : LExpr.applyTypeSubst e [] = e :=
+  LExpr.applyTypeSubst_nil e
+
 /-- The empty type substitution fixes a statement. -/
 theorem Statement_subst_empty (s : Statement) : Core.Statement.Statement.subst [] s = s := by
   have hc : ∀ c : Command, Core.Statement.Command.subst [] c = c := by
@@ -639,30 +664,30 @@ theorem Statement_subst_empty (s : Statement) : Core.Statement.Statement.subst [
       cases c with
       | init x ty e md =>
         cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
-          Core.Statement.substExprOrNondet, ExprOrNondet.map, LExpr.applyTypeSubst_nil,
+          Core.Statement.substExprOrNondet, ExprOrNondet.map, applyTypeSubst_nil_core,
           LTy.subst_empty]
       | set x e md =>
         cases e <;> simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
-          Core.Statement.substExprOrNondet, ExprOrNondet.map, LExpr.applyTypeSubst_nil]
+          Core.Statement.substExprOrNondet, ExprOrNondet.map, applyTypeSubst_nil_core]
       | _ => simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst,
-          LExpr.applyTypeSubst_nil]
+          applyTypeSubst_nil_core]
     | call p tyArgs args md =>
       simp only [Core.Statement.Command.subst, CmdExt.call.injEq, true_and]
       refine ⟨?_, List.map_id'' (fun a => ?_) args, trivial⟩
       · cases tyArgs <;> simp [List.map_id'' LTy.subst_empty]
       · cases a <;> simp [Core.Statement.CallArg.subst, CallArg.mapInput,
-          LExpr.applyTypeSubst_nil]
+          applyTypeSubst_nil_core]
   induction s using Stmt.rec (motive_2 := fun ss =>
       ss.map (Core.Statement.Statement.subst []) = ss) with
   | cmd c => rw [Statement_subst_cmd, hc]
   | block l ss md ih => rw [Statement_subst_block, ih]
   | ite c tss ess md iht ihe =>
     rw [Statement_subst_ite, iht, ihe]
-    cases c <;> simp [ExprOrNondet.map, LExpr.applyTypeSubst_nil]
+    cases c <;> simp [ExprOrNondet.map, applyTypeSubst_nil_core]
   | loop g m i body md ih =>
     rw [Statement_subst_loop, ih]
     cases g <;> cases m <;>
-      simp [ExprOrNondet.map, LExpr.applyTypeSubst_nil, List.map_id'']
+      simp [ExprOrNondet.map, applyTypeSubst_nil_core, List.map_id'']
   | exit => rw [Statement_subst_exit]
   | nil => rfl
   | cons s rest ihs ihr => simp only [List.map_cons, ihs, ihr]
@@ -903,7 +928,8 @@ theorem allCmdTys_eq_all_cmdAnnotTys (p : LMonoTy → Bool) (c : Command) :
         cases a <;> simp only [List.all_cons, CallArg.getInputExprs_cons_inArg,
           CallArg.getInputExprs_cons_inoutArg, CallArg.getInputExprs_cons_outArg,
           List.flatMap_cons, List.all_append, allExprTys_eq_all_exprAnnotTys,
-          exprAnnotTys, Option.toList_none, List.all_nil, Bool.true_and] at ih ⊢ <;>
+          Lambda.exprAnnotTys_read_identifier, Option.toList_none, List.all_nil,
+          Bool.true_and] at ih ⊢ <;>
           simp only [ih]
     simp only [allCmdTys, cmdAnnotTys, cmdCollect, CmdExt.initTypes, Statement.cmdTyArgs,
       cmdExprs, List.flatMap_nil, List.nil_append, List.all_append]
@@ -1163,14 +1189,14 @@ private theorem callInputMatch_mono {C C' : LContext CoreLParams} {ts ts' : Type
     (hfind : ∀ x, ts'.find? x = ts.find? x) {mty : LMonoTy}
     (hexpr : ∀ e, ExprWellTyped C ts e mty → ExprWellTyped C' ts' e mty) (e : Expression.Expr)
     (h : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] mty)
+      | .read _ x none => ts.find? x = some (.forAll [] mty)
       | e => ExprWellTyped C ts e mty) :
     match (generalizing := false) e with
-    | .fvar _ x none => ts'.find? x = some (.forAll [] mty)
+    | .read _ x none => ts'.find? x = some (.forAll [] mty)
     | e => ExprWellTyped C' ts' e mty := by
   match e with
-  | .fvar _ x none => exact (hfind x).trans h
-  | .fvar _ _ (some _) | .const .. | .op .. | .bvar .. | .abs .. | .quant .. | .app .. | .ite ..
+  | .read _ x none => exact (hfind x).trans h
+  | .read _ _ (some _) | .const .. | .op .. | .bvar .. | .abs .. | .quant .. | .app .. | .ite ..
   | .eq .. => exact hexpr _ h
 
 /-- An imperative command typed from variable scopes `ts` is typed from any scopes with the same

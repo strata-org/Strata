@@ -38,7 +38,7 @@ public section
 
 /-- `probeEval` gives values without free variables. -/
 private theorem probeEval_vars {table : ProbeTable} {name : String} {md : CoreExprMetadata}
-    {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)} {r : LExpr CoreLParams.mono}
+    {ty : Option LMonoTy} {args : List (Core.CoreExpr)} {r : Core.CoreExpr}
     (h : probeEval table name md ty args = some r) : LExpr.LExpr.getVars r = [] := by
   simp only [probeEval, Option.bind_eq_some_iff] at h
   obtain ⟨en, -, h⟩ := h
@@ -46,7 +46,7 @@ private theorem probeEval_vars {table : ProbeTable} {name : String} {md : CoreEx
 
 /-- `probeEval` gives the same value on arguments equal up to metadata. -/
 private theorem probeEval_eraseMetadata {table : ProbeTable} {name : String}
-    {md1 md2 : CoreExprMetadata} {ty : Option LMonoTy} {args1 args2 : List (LExpr CoreLParams.mono)}
+    {md1 md2 : CoreExprMetadata} {ty : Option LMonoTy} {args1 args2 : List (Core.CoreExpr)}
     (he : args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata) :
     probeEval table name md1 ty args1 = probeEval table name md2 ty args2 := by
   have : args1.map probeKey = args2.map probeKey := by
@@ -140,7 +140,7 @@ theorem extendProbes_wf {table : ProbeTable} {F : @Lambda.Factory CoreLParams}
   split
   · exact h
   · exact ⟨fun lf hlf => by
-      simp only [Factory.map] at hlf
+      simp only [FactoryG.map] at hlf
       obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hlf
       exact probeFunc_wf (h.lfuncs_wf g hg)⟩
 
@@ -162,7 +162,7 @@ theorem extendProbes_constrsNotBool {table : ProbeTable} {F : @Lambda.Factory Co
   split
   · exact h
   · intro fn hfn hc S
-    simp only [Factory.map] at hfn
+    simp only [FactoryG.map] at hfn
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hfn
     rw [probeFunc_isConstr] at hc
     rw [probeFunc_of_isConstr hc]; exact h g hg hc S
@@ -251,7 +251,7 @@ private theorem mem_toArray_extendProbes {f : LFunc CoreLParams} :
       fun ⟨g, hg, e⟩ => by
         have : probeFunc [] g = g := by unfold probeFunc; simp [probeExtends]
         rw [← e, this]; exact hg⟩
-  · simp only [Factory.map, Array.mem_map]
+  · simp only [FactoryG.map, Array.mem_map]
 
 /-- The constructors of `extendProbes table F` are those of `F`. -/
 private theorem constr_mem_extendProbes {f : LFunc CoreLParams} (hc : f.isConstr = true) :
@@ -265,7 +265,7 @@ private theorem constr_mem_extendProbes {f : LFunc CoreLParams} (hc : f.isConstr
 /-- The datatype sorts of `extendProbes table F` are those of `F`. -/
 private theorem isDatatypeSort_extendProbes {s : LSort} :
     (extendProbes table F).IsDatatypeSort s ↔ F.IsDatatypeSort s := by
-  simp only [Factory.IsDatatypeSort]
+  simp only [FactoryG.IsDatatypeSort]
   constructor
   · rintro ⟨f, hf, hc, vt, hs⟩
     exact ⟨f, (constr_mem_extendProbes hc).1 hf, hc, vt, hs⟩
@@ -297,7 +297,7 @@ private theorem constrInterpConsistent_extendProbes :
 /-- An interpretation satisfies the axioms of `extendProbes table F` exactly when it satisfies
     those of `F`. -/
 private theorem axiomsSatisfied_extendProbes :
-    Factory.AxiomsSatisfied tc op (extendProbes table F) ↔ Factory.AxiomsSatisfied tc op F := by
+    FactoryG.AxiomsSatisfied tc op (extendProbes table F) ↔ FactoryG.AxiomsSatisfied tc op F := by
   refine ⟨fun h n hn => ?_, fun h n hn => ?_⟩
   · have hax := h n (mem_extendProbes.2 hn)
     rwa [getElem_extendProbes, probeFunc_eq] at hax
@@ -308,25 +308,25 @@ private theorem axiomsSatisfied_extendProbes :
     every function's constructor flag and type. -/
 private theorem isGroundConstr_extendProbes :
     ∀ n as s, (extendProbes table F).isGroundConstr n as s = F.isGroundConstr n as s := by
-  refine Factory.isGroundConstr_congr fun n => ?_
+  refine FactoryG.isGroundConstr_congr fun n => ?_
   by_cases hn : n ∈ F
   · have hn' := mem_extendProbes (table := table) |>.2 hn
-    rw [Factory.getElem?_of_mem hn', Factory.getElem?_of_mem hn, getElem_extendProbes,
+    rw [FactoryG.getElem?_of_mem hn', FactoryG.getElem?_of_mem hn, getElem_extendProbes,
       probeFunc_eq]
     rfl
-  · rw [Factory.getElem?_eq_none_of_not_mem (mt mem_extendProbes.1 hn),
-      Factory.getElem?_eq_none_of_not_mem hn]
+  · rw [FactoryG.getElem?_eq_none_of_not_mem (mt mem_extendProbes.1 hn),
+      FactoryG.getElem?_eq_none_of_not_mem hn]
 
 /-- An expression is `ctorsIn` in `extendProbes table F` exactly when it is `ctorsIn` in `F`. -/
-private theorem ctorsIn_extendProbes (e : LExpr CoreLParams.mono) :
+private theorem ctorsIn_extendProbes (e : Core.CoreExpr) :
     e.CtorsIn (extendProbes table F) ↔ e.CtorsIn F :=
   LExpr.ctorsIn_congr isGroundConstr_extendProbes e
 
 /-- An interpretation consistent with the function bodies and concrete evaluators of
     `extendProbes table F` is consistent with those of `F`. -/
 private theorem interpConsistent_of_extendProbes
-    (h : Factory.InterpConsistent tc op (extendProbes table F)) :
-    Factory.InterpConsistent tc op F := by
+    (h : FactoryG.InterpConsistent tc op (extendProbes table F)) :
+    FactoryG.InterpConsistent tc op F := by
   refine ⟨fun n hn body hb => ?_, fun n hn ce hce => ?_⟩
   · have hn' := mem_extendProbes (table := table) |>.2 hn
     have hc := h.1 n hn' body (by rw [getElem_extendProbes, probeFunc_eq]; exact hb)
@@ -342,9 +342,9 @@ private theorem interpConsistent_of_extendProbes
 /-- An interpretation consistent with the function bodies and concrete evaluators of `F`, and
     with the fallback `probeFallback table f` of each function `f` of `F`, is consistent with
     those of `extendProbes table F`. -/
-private theorem interpConsistent_extendProbes (h : Factory.InterpConsistent tc op F)
-    (hz : ∀ f ∈ F.toArray, LFunc.InterpConsistentEval tc op F f (probeFallback table f)) :
-    Factory.InterpConsistent tc op (extendProbes table F) := by
+private theorem interpConsistent_extendProbes (h : FactoryG.InterpConsistent tc op F)
+    (hz : ∀ f ∈ F.toArray, LFuncG.InterpConsistentEval tc op F f (probeFallback table f)) :
+    FactoryG.InterpConsistent tc op (extendProbes table F) := by
   refine ⟨fun n hn body hb => ?_, fun n hn ce' hce' => ?_⟩
   · rw [getElem_extendProbes, probeFunc_eq] at hb ⊢
     exact h.1 n _ body hb
@@ -355,7 +355,7 @@ private theorem interpConsistent_extendProbes (h : Factory.InterpConsistent tc o
         (fun ⟨ce, hce, hr'⟩ => h.2 n _ ce hce vt fv md S args r hr'
           (fun a ha => (ctorsIn_extendProbes a).1 (hargs a ha))
           ((ctorsIn_extendProbes r).1 hres))
-        (fun hz' => hz _ (Factory.getElem_mem_toArray F n _) vt fv md S args r hz'
+        (fun hz' => hz _ (FactoryG.getElem_mem_toArray F n _) vt fv md S args r hz'
           (fun a ha => (ctorsIn_extendProbes a).1 (hargs a ha))
           ((ctorsIn_extendProbes r).1 hres))
 
@@ -373,11 +373,11 @@ def Interp.ofExtendProbes (M : Interp (extendProbes table F)) : Interp F where
 
 /-- **A model of `F` agreeing with the table is a model of the extension**: an interpretation
     consistent with `F` that interprets each function `f` of `F` at the table's arguments by the
-    values `probeFallback table f` gives (`LFunc.InterpConsistentEval`) is consistent with
+    values `probeFallback table f` gives (`LFuncG.InterpConsistentEval`) is consistent with
     `extendProbes table F`. -/
 def Interp.extendProbes (M : Interp F)
     (hz : ∀ f ∈ F.toArray,
-      LFunc.InterpConsistentEval M.tcInterp M.opInterp F f (probeFallback table f)) :
+      LFuncG.InterpConsistentEval M.tcInterp M.opInterp F f (probeFallback table f)) :
     Interp (extendProbes table F) where
   tcInterp := M.tcInterp
   opInterp := M.opInterp

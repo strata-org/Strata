@@ -33,6 +33,10 @@ meta import Strata.Transform.Simplify.Precondition
 meta import Strata.Transform.Simplify.OutputGate
 meta import Strata.DL.Lambda.IntBoolFactory
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # A small factory meeting the precondition of the Simplify theorem
 
 `F₂` holds two Core operators with concrete evaluators, `Int.Add` and `Int.Lt`, and one
@@ -43,9 +47,9 @@ namespace Core.Simplify.UserFuncTest
 open Lambda
 
 /-- `inc (n : int) : int := Int.Add(n, 1)`. -/
-def incBody : LExpr CoreLParams.mono :=
+def incBody : Core.CoreExpr :=
   .app default (.app default (.op default ⟨"Int.Add", ()⟩ (some (.arrow .int (.arrow .int .int))))
-    (.fvar default ⟨"n", ()⟩ (some .int))) (.intConst default 1)
+    (.read default ⟨"n", ()⟩ (some .int))) (.intConst default 1)
 
 /-- The user function `inc`, as the factory holds it, marked `inline` so that Simplify
     expands its calls. -/
@@ -69,7 +73,7 @@ def incFunc : WFLFunc CoreLParams where
         intro b hb
         simp only [incLFunc, Option.some.injEq] at hb
         subst hb
-        decide
+        simp [incBody, incLFunc, LExpr.intConst]
       precond_freevars := by intro p hp; simp [incLFunc] at hp }
     constr_no_eval := by simp [incLFunc]
     concreteEval_argmatch := by intro fn _ _ _ _ hfn; simp [incLFunc] at hfn
@@ -87,7 +91,7 @@ def F₂ : Lambda.Factory CoreLParams := (WFLFactory.ofArray fns₂).toFactory
 theorem F₂_wf : FactoryWF F₂ := WFLFactory.toFactory_wf _
 
 /-- `F₂` is the factory of its three functions. -/
-theorem F₂_eq : F₂ = Factory.ofArray (fns₂.map (·.func)) := rfl
+theorem F₂_eq : F₂ = FactoryG.ofArray (fns₂.map (·.func)) := rfl
 
 /-- The three functions of `F₂` have distinct names. -/
 theorem F₂_nodup : ((fns₂.map (·.func)).toList.map (·.name.name)).Nodup := by
@@ -98,7 +102,7 @@ theorem F₂_mem {fn : LFunc CoreLParams} (h : fn ∈ F₂.toArray) :
     fn = (intAddFunc (T := CoreLParams)).func ∨ fn = (intLtFunc (T := CoreLParams)).func ∨
       fn = incLFunc := by
   rw [F₂_eq] at h
-  obtain ⟨a, ha, rfl⟩ := Array.mem_map.mp (Factory.ofArray_mem h)
+  obtain ⟨a, ha, rfl⟩ := Array.mem_map.mp (FactoryG.ofArray_mem h)
   have ha' : a ∈ [intAddFunc (T := CoreLParams), intLtFunc, incFunc] := Array.mem_def.mp ha
   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha'
   rcases ha' with rfl | rfl | rfl
@@ -109,29 +113,29 @@ theorem F₂_mem {fn : LFunc CoreLParams} (h : fn ∈ F₂.toArray) :
 /-- `F₂` resolves `Int.Add` to its `Int.Add`. -/
 theorem F₂_intAdd : F₂["Int.Add"]? = some (intAddFunc (T := CoreLParams)).func := by
   rw [F₂_eq]
-  exact Factory.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.head _⟩, rfl⟩) F₂_nodup
+  exact FactoryG.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.head _⟩, rfl⟩) F₂_nodup
 
 /-- Instantiating type variables leaves `inc`'s body alone: its annotations are ground. -/
 theorem incBody_applyTypeSubst (S : Subst) : incBody.applyTypeSubst S = incBody := by
   unfold LExpr.applyTypeSubst
   split
   · rfl
-  · simp only [incBody, LExpr.replaceUserProvidedType, Option.map_some, LMonoTy.subst_unfold,
+  · simp only [Lambda.LocShape.children_identifier, incBody, LExpr.replaceUserProvidedType_op, LExpr.replaceUserProvidedType_read, LExpr.replaceUserProvidedType_app, Option.map_some, LMonoTy.subst_unfold,
       List.map_cons, List.map_nil, LExpr.app.injEq, LExpr.op.injEq, Option.some.injEq, true_and,
-      LExpr.fvar.injEq]
-    exact ⟨⟨rfl, rfl⟩, rfl⟩
+      LExpr.read.injEq]
+    simp [LExpr.intConst, LMonoTy.int, LMonoTy.arrow]
 
 /-! ## The theorem's precondition, discharged -/
 
 /-- `F₂` resolves `Int.Lt` to its `Int.Lt`. -/
 theorem F₂_intLt : F₂["Int.Lt"]? = some (intLtFunc (T := CoreLParams)).func := by
   rw [F₂_eq]
-  exact Factory.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.tail _ (.head _)⟩, rfl⟩) F₂_nodup
+  exact FactoryG.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.tail _ (.head _)⟩, rfl⟩) F₂_nodup
 
 /-- `F₂` resolves `inc` to `inc`. -/
 theorem F₂_inc : F₂["inc"]? = some incLFunc := by
   rw [F₂_eq]
-  exact Factory.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.tail _ (.tail _ (.head _))⟩, rfl⟩)
+  exact FactoryG.get?_ofArray_of_mem (Array.mem_map.mpr ⟨_, ⟨.tail _ (.tail _ (.head _))⟩, rfl⟩)
     F₂_nodup
 
 /-- `inc` is a user function the conditions of evaluator soundness admit: no concrete
@@ -141,38 +145,38 @@ theorem inc_userFuncWF : Core.UserFuncWF F₂ incLFunc := by
   refine ⟨rfl, rfl, fun body hb => ?_⟩
   simp only [incLFunc, Option.some.injEq] at hb
   subst hb
-  have hs : LFunc.opTypeSubst (intAddFunc (T := CoreLParams)).func
+  have hs : LFuncG.opTypeSubst (intAddFunc (T := CoreLParams)).func
       (.op default ⟨"Int.Add", ()⟩ (some (.arrow .int (.arrow .int .int)))) =
     some Subst.empty := by
-    simp [LFunc.opTypeSubst, intAddFunc, binaryOp]
+    simp [LFuncG.opTypeSubst, intAddFunc, binaryOp]
   have ht : LMonoTy.arrow .int (.arrow .int .int) =
       (LMonoTy.mkArrow' (intAddFunc (T := CoreLParams)).func.output
         ((intAddFunc (T := CoreLParams)).func.inputs.map Prod.snd)).subst Subst.empty := by
     simp [intAddFunc, binaryOp, LMonoTy.mkArrow', LMonoTy.subst_unfold, Subst.empty]
     rfl
   refine ⟨LExpr.typeCheck_to_HasTypeA (by rfl), ?_, fun _ _ S _ => ?_⟩
-  · refine .app (.app .op (.fvar fun ty' h => ?_)) .const
+  · refine .app (.app .op (.read fun ty' h => ?_)) .const
     simp only [incLFunc, Map.find?, ↓reduceIte, Option.some.injEq] at h
     exact h
   · rw [incBody_applyTypeSubst]
-    exact .app (.app (.op_in F₂_intAdd hs ht) .fvar) (.const rfl)
+    exact .app (.app (.op_in F₂_intAdd hs ht) .read) (.const rfl)
 
 /-- **`F₂` meets the conditions of evaluator soundness**: its operators are those of
     `Core.Factory`, and `inc` is a user function they admit. -/
-theorem F₂_evalSoundWF : Factory.EvalSoundWF F₂ :=
+theorem F₂_evalSoundWF : FactoryG.EvalSoundWF F₂ :=
   Core.programFactory_evalSoundWF F₂ F₂_wf fun fn h => by
     rcases F₂_mem h with rfl | rfl | rfl
-    · exact .inl (Factory.getElem?_is_some_implies_mem Core.coreFactory_intAdd)
-    · exact .inl (Factory.getElem?_is_some_implies_mem Core.coreFactory_intLt)
+    · exact .inl (FactoryG.getElem?_is_some_implies_mem Core.coreFactory_intAdd)
+    · exact .inl (FactoryG.getElem?_is_some_implies_mem Core.coreFactory_intLt)
     · exact .inr inc_userFuncWF
 
 /-- **`F₂` brings in only its own operators**: `inc`'s body calls `Int.Add`, a function of
     `F₂`. -/
-theorem F₂_opsClosed : Factory.OpsClosed F₂ :=
+theorem F₂_opsClosed : FactoryG.OpsClosed F₂ :=
   Core.programFactory_opsClosed F₂ (fun fn h => by
     rcases F₂_mem h with rfl | rfl | rfl
-    · exact .inl (Factory.getElem?_is_some_implies_mem Core.coreFactory_intAdd)
-    · exact .inl (Factory.getElem?_is_some_implies_mem Core.coreFactory_intLt)
+    · exact .inl (FactoryG.getElem?_is_some_implies_mem Core.coreFactory_intAdd)
+    · exact .inl (FactoryG.getElem?_is_some_implies_mem Core.coreFactory_intLt)
     · exact .inr inc_userFuncWF) fun fn h body hb => by
     rcases F₂_mem h with rfl | rfl | rfl
     · cases hb
@@ -180,9 +184,11 @@ theorem F₂_opsClosed : Factory.OpsClosed F₂ :=
     · simp only [incLFunc, Option.some.injEq] at hb
       subst hb
       intro o ho
-      simp only [incBody, LExpr.getOps, List.append_nil, List.mem_singleton] at ho
+      simp only [incBody, LExpr.intConst, LExpr.getOps.eq_7, LExpr.getOps.eq_1, LExpr.getOps.eq_4,
+          LocShape.children_identifier, List.attach_nil, List.flatMap_nil, List.append_nil,
+          LExpr.getOps.eq_2, List.mem_cons, List.not_mem_nil, or_false] at ho
       subst ho
-      exact Factory.getElem?_some_implies_mem F₂_intAdd
+      exact FactoryG.getElem?_some_implies_mem F₂_intAdd
 
 /-- The body: `var a : int := inc(m); assert [lt]: Int.Lt(m, a);`. It declares a local
     that a later assertion reads, and calls the user function and a Core operator. Its free
@@ -190,13 +196,13 @@ theorem F₂_opsClosed : Factory.OpsClosed F₂ :=
 def body₂ : List Statement :=
   [Statement.init ⟨"a", ()⟩ (.forAll [] .int)
       (.det (.app default (.op default ⟨"inc", ()⟩ (some (.arrow .int .int)))
-        (.fvar default ⟨"m", ()⟩ (some .int))))
+        (.read default ⟨"m", ()⟩ (some .int))))
       .empty,
    Statement.assert "lt"
       (.app default
         (.app default (.op default ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool))))
-        (.fvar default ⟨"m", ()⟩ (some .int)))
-        (.fvar default ⟨"a", ()⟩ (some .int))) .empty]
+        (.read default ⟨"m", ()⟩ (some .int)))
+        (.read default ⟨"a", ()⟩ (some .int))) .empty]
 
 /-- The entry typing: the body's one entry variable `m` is an `int`. -/
 def Γ₂ : Imperative.VarTyping Expression :=
@@ -216,31 +222,34 @@ theorem body₂_wf : BodyWF F₂ Γ₂ body₂ := by
   refine ⟨⟨⟨.int, rfl, by decide, ?_, LExpr.typeCheck_to_HasTypeA ?_⟩, ?_, ?_⟩,
     ⟨⟨.bool, rfl, by decide, ?_, LExpr.typeCheck_to_HasTypeA ?_⟩, ?_, ?_⟩⟩
   · intro x hx
-    simp only [LExpr.LExpr.getVars, List.mem_append, List.mem_singleton, List.not_mem_nil,
-      false_or] at hx
+    simp only [LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3, LExpr.LExpr.getVars.eq_4,
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx; simp [Γ₂]
-  · simp only [LExpr.annotateFvars, Γ₂, ite_true, Option.bind_some, LTy.toMonoType?]
+  · simp only [Lambda.LocShape.children_identifier, Lambda.LocShape.toVar?_identifier, LExpr.annotateFvars_op, LExpr.annotateFvars_read, LExpr.annotateFvars_app, Γ₂, ite_true, Option.bind_some, LTy.toMonoType?]
     rfl
-  · exact .app (.op_in (tySubst := Subst.empty) F₂_inc (by simp [LFunc.opTypeSubst, incLFunc])
-      (by simp [incLFunc, LMonoTy.mkArrow', LMonoTy.subst_unfold]; rfl)) .fvar
-  · simp [LExpr.annotateFvars, Γ₂, LTy.toMonoType?]
+  · exact .app (.op_in (tySubst := Subst.empty) F₂_inc (by simp [LFuncG.opTypeSubst, incLFunc])
+      (by simp [incLFunc, LMonoTy.mkArrow', LMonoTy.subst_unfold]; rfl)) .read
+  · simp [ Γ₂, LTy.toMonoType?]
   · intro x hx
-    simp only [LExpr.LExpr.getVars, List.mem_append, List.mem_singleton, List.not_mem_nil,
-      false_or] at hx
+    simp only [LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3, LExpr.LExpr.getVars.eq_4,
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil,
+        or_false] at hx
     rcases hx with rfl | rfl <;> simp [Γ₂, Imperative.VarTyping.extend]
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
     rfl
-  · have hs : LFunc.opTypeSubst (intLtFunc (T := CoreLParams)).func
+  · have hs : LFuncG.opTypeSubst (intLtFunc (T := CoreLParams)).func
         (.op default ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool)))) =
       some Subst.empty := by
-      simp [LFunc.opTypeSubst, intLtFunc, binaryOp]
+      simp [LFuncG.opTypeSubst, intLtFunc, binaryOp]
     have ht : LMonoTy.arrow .int (.arrow .int .bool) =
         (LMonoTy.mkArrow' (intLtFunc (T := CoreLParams)).func.output
           ((intLtFunc (T := CoreLParams)).func.inputs.map Prod.snd)).subst Subst.empty := by
       simp [intLtFunc, binaryOp, LMonoTy.mkArrow', LMonoTy.subst_unfold, Subst.empty]
       rfl
-    exact .app (.app (.op_in F₂_intLt hs ht) .fvar) .fvar
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+    exact .app (.app (.op_in F₂_intLt hs ht) .read) .read
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
 
 
 /-! ## The Simplify theorem's hypotheses hold of `body₂`
@@ -331,31 +340,34 @@ theorem body₃_wf : BodyWF F₂ Γ₂ body₃ := by
   refine ⟨⟨⟨.int, rfl, by decide, ?_, LExpr.typeCheck_to_HasTypeA ?_⟩, ?_, ?_⟩,
     ⟨⟨.bool, rfl, by decide, ?_, LExpr.typeCheck_to_HasTypeA ?_⟩, ?_, ?_⟩⟩
   · intro x hx
-    simp only [LExpr.LExpr.getVars, List.mem_append, List.mem_singleton, List.not_mem_nil,
-      false_or] at hx
+    simp only [LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3, LExpr.LExpr.getVars.eq_4,
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx; simp [Γ₂, Imperative.VarTyping.extend]
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
     rfl
-  · exact .app (.op_in (tySubst := Subst.empty) F₂_inc (by simp [LFunc.opTypeSubst, incLFunc])
-      (by simp [incLFunc, LMonoTy.mkArrow', LMonoTy.subst_unfold]; rfl)) .fvar
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+  · exact .app (.op_in (tySubst := Subst.empty) F₂_inc (by simp [LFuncG.opTypeSubst, incLFunc])
+      (by simp [incLFunc, LMonoTy.mkArrow', LMonoTy.subst_unfold]; rfl)) .read
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
   · intro x hx
-    simp only [LExpr.LExpr.getVars, List.mem_append, List.mem_singleton, List.not_mem_nil,
-      false_or] at hx
+    simp only [LExpr.LExpr.getVars.eq_7, LExpr.LExpr.getVars.eq_3, LExpr.LExpr.getVars.eq_4,
+        LocShape.vars_identifier, LocShape.children_identifier, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil,
+        or_false] at hx
     rcases hx with rfl | rfl <;> simp [Γ₂, Imperative.VarTyping.extend]
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
     rfl
-  · have hs : LFunc.opTypeSubst (intLtFunc (T := CoreLParams)).func
+  · have hs : LFuncG.opTypeSubst (intLtFunc (T := CoreLParams)).func
         (.op default ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool)))) =
       some Subst.empty := by
-      simp [LFunc.opTypeSubst, intLtFunc, binaryOp]
+      simp [LFuncG.opTypeSubst, intLtFunc, binaryOp]
     have ht : LMonoTy.arrow .int (.arrow .int .bool) =
         (LMonoTy.mkArrow' (intLtFunc (T := CoreLParams)).func.output
           ((intLtFunc (T := CoreLParams)).func.inputs.map Prod.snd)).subst Subst.empty := by
       simp [intLtFunc, binaryOp, LMonoTy.mkArrow', LMonoTy.subst_unfold, Subst.empty]
       rfl
-    exact .app (.app (.op_in F₂_intLt hs ht) .fvar) .fvar
-  · simp [LExpr.annotateFvars, Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
+    exact .app (.app (.op_in F₂_intLt hs ht) .read) .read
+  · simp [ Γ₂, Imperative.VarTyping.extend, LTy.toMonoType?]
 
 /-- **The phase's theorem applies to `body₃`.** -/
 theorem body₃_over (π : String → Option Procedure) :
@@ -369,10 +381,9 @@ theorem body₃_over (π : String → Option Procedure) :
     base₂_fresh F₂_evalSoundWF body₃
 
 /--
-info:
-'_private.StrataTest.Transform.SimplifyUserFuncTest.0.Core.Simplify.UserFuncTest.body₂_over'
-depends on axioms:
-[propext, Classical.choice, Quot.sound]
+info: '_private.StrataTest.Transform.SimplifyUserFuncTest.0.Core.Simplify.UserFuncTest.body₂_over' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms body₂_over

@@ -49,9 +49,9 @@ inductive KleeneStmt (P : PureExpr) (Cmd : Type) : Type where
 abbrev KleeneStmt.init {P : PureExpr} (name : P.Ident) (ty : P.Ty) (expr : P.Expr) (md : MetaData P) :=
   KleeneStmt.cmd (P:=P) (Cmd.init name ty (.det expr) md)
 abbrev KleeneStmt.set {P : PureExpr} (name : P.Ident) (expr : P.Expr) (md : MetaData P) :=
-  KleeneStmt.cmd (P:=P) (Cmd.set name (.det expr) md)
+  KleeneStmt.cmd (P:=P) (Cmd.set (P.ofIdent name) (.det expr) md)
 abbrev KleeneStmt.havoc {P : PureExpr} (name : P.Ident) (md : MetaData P) :=
-  KleeneStmt.cmd (P:=P) (Cmd.set name .nondet md)
+  KleeneStmt.cmd (P:=P) (Cmd.set (P.ofIdent name) .nondet md)
 abbrev KleeneStmt.assert {P : PureExpr} (label : String) (b : P.Expr) (md : MetaData P) :=
   KleeneStmt.cmd (P:=P) (Cmd.assert label b md)
 abbrev KleeneStmt.assume {P : PureExpr} (label : String) (b : P.Expr) (md : MetaData P) :=

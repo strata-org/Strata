@@ -160,7 +160,7 @@ def annotNoRigidClash (σ : RigidNames) (mty : LMonoTy) : Bool :=
 
 /-- An elaborated expression with `S` applied and each rigid constant of `σ` written back as the
     type variable it stands for. -/
-abbrev finishDeskolemized (σ : RigidNames) (S : Subst) (eT : LExprT CoreLParams.mono) :
+abbrev finishDeskolemized (σ : RigidNames) (S : Subst) (eT : Core.CoreExprT) :
     Core.Expression.Expr :=
   LExpr.replaceUserProvidedType (LExpr.unresolved (LExpr.applySubstT eT S)) (deskolemizeTy σ)
 
@@ -249,8 +249,9 @@ private theorem cmdCollect_mapCmdTys (c : Command) :
             List.flatMap_cons, List.map_append, hfe]
           rw [ih]
         | inoutArg id =>
-          have hfvar := hfe (LExpr.fvar Core.coreLoc id none)
+          have hfvar := hfe (LExpr.read Core.coreLoc id none)
           rw [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none] at hfvar
+          simp only [LocShape.mapChildren_identifier] at hfvar
           simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inoutArg,
             List.flatMap_cons, List.map_append, ih]
           rw [← hfvar]
@@ -1001,8 +1002,8 @@ private theorem skolemizeBody_op (nm : Option String) (σ : RigidNames) (m : Exp
 /-- Skolemizing a free variable skolemizes its annotation. -/
 theorem skolemizeBody_fvar (nm : Option String) (σ : RigidNames) (m : ExpressionMetadata)
     (x : CoreIdent) (uty : Option LMonoTy) :
-    skolemizeBody nm σ (.fvar m x uty) = .fvar m x (uty.map (skolemizeTy σ)) := by
-  simp only [skolemizeBody, LExpr.replaceUserProvidedType]
+    skolemizeBody nm σ (.read m x uty) = .read m x (uty.map (skolemizeTy σ)) := by
+  simp only [skolemizeBody, LExpr.replaceUserProvidedType, LocShape.mapChildren_identifier, LocShape.children_identifier]
 
 /-- Skolemizing an abstraction skolemizes its annotation and body. -/
 private theorem skolemizeBody_abs (nm : Option String) (σ : RigidNames) (m : ExpressionMetadata)
@@ -1042,7 +1043,7 @@ private theorem skolemizeBody_eq (nm : Option String) (σ : RigidNames) (m : Exp
 theorem skolemizeBody_nil (nm : Option String) (e : Core.Expression.Expr) :
     skolemizeBody nm [] e = e := by
   have hf : skolemizeTy [] = id := funext skolemizeTy_nil
-  induction e <;> simp_all [skolemizeBody, LExpr.replaceUserProvidedType]
+  induction e <;> simp_all [skolemizeBody]
 
 /-- `if σ.isEmpty then x else y` equals `y` when `x = y` holds whenever `σ` is empty. -/
 theorem ite_isEmpty_eq_of_nil {α β : Type _} {σ : List β} {x y : α} (h : σ = [] → x = y) :
@@ -1588,20 +1589,25 @@ private theorem deskolemizeTyIf_eq (σ : RigidNames) : deskolemizeTyIf σ = desk
     applied and deskolemized), together with whether every type annotation of that expression
     satisfies `ok`. -/
 theorem finishStored_eq (σ : RigidNames) (S : Subst) (ok : LMonoTy → Bool)
-    (eT : LExprT CoreLParams.mono) :
+    (eT : Core.CoreExprT) :
     finishStored σ S ok eT =
       (finishDeskolemized σ S eT, (exprAnnotTys (finishDeskolemized σ S eT)).all ok) := by
   induction eT with
-  | const m c => rfl
+  | const m c =>
+    simp [finishStored, finishDeskolemized, LExpr.applySubstT, LExpr.replaceMetadata,
+      LExpr.unresolved]
   | op m o ty =>
     simp only [finishStored, deskolemizeTyIf_eq, finishDeskolemized, LExpr.applySubstT,
       LExpr.replaceMetadata, LExpr.unresolved, LExpr.replaceUserProvidedType, exprAnnotTys,
       Option.map_some, Option.toList_some, List.all_cons, List.all_nil, Bool.and_true]
-  | bvar m b => rfl
-  | fvar m x ty =>
+  | bvar m b =>
+    simp [finishStored, finishDeskolemized, LExpr.applySubstT, LExpr.replaceMetadata,
+      LExpr.unresolved]
+  | read m x ty =>
     simp only [finishStored, deskolemizeTyIf_eq, finishDeskolemized, LExpr.applySubstT,
-      LExpr.replaceMetadata, LExpr.unresolved, LExpr.replaceUserProvidedType, exprAnnotTys,
-      Option.map_some, Option.toList_some, List.all_cons, List.all_nil, Bool.and_true]
+      LExpr.replaceMetadata, LExpr.unresolved, LExpr.replaceUserProvidedType,
+      Option.map_some, Option.toList_some, List.all_cons, List.all_nil, Bool.and_true,
+      exprAnnotTys_read_identifier, LocShape.mapChildren_identifier, LocShape.children_identifier]
   | app m e1 e2 ih1 ih2 =>
     simp only [finishStored, ih1, ih2]
     simp only [finishDeskolemized, LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
@@ -1610,7 +1616,7 @@ theorem finishStored_eq (σ : RigidNames) (S : Subst) (ok : LMonoTy → Bool)
     simp only [finishStored, ih, finishDeskolemized, LExpr.applySubstT, LExpr.replaceMetadata,
       deskolemizeTyIf_eq]
     cases hA : (LMonoTy.subst S m.type).isArrow <;> cases t <;>
-      simp [hA, LExpr.unresolved, LExpr.replaceUserProvidedType, exprAnnotTys]
+      simp [hA, LExpr.unresolved]
   | quant m qk name ty tr e ihTr ihE =>
     simp only [finishStored, ihTr, ihE]
     simp only [finishDeskolemized, LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
@@ -1740,7 +1746,7 @@ private theorem deskolemizeTy_mkArrow {σ : RigidNames} (hpfx : RigidNamesPrefix
 
 /-- The literals of `e` have unchanged types when no type name of a literal's type is a rigid
     constant of `σ`. -/
-theorem ConstTysFixed_of_litTyNames {σ : RigidNames} (e : LExpr CoreLParams.mono)
+theorem ConstTysFixed_of_litTyNames {σ : RigidNames} (e : Core.CoreExpr)
     (h : ∀ p ∈ σ, p.2 ∉ exprLitTyNames e) : ConstTysFixed σ e := by
   intro c hc
   refine deskolemizeTy_eq_self_of_notRigidConst c.ty
@@ -1750,7 +1756,7 @@ theorem ConstTysFixed_of_litTyNames {σ : RigidNames} (e : LExpr CoreLParams.mon
 
 /-- An expression with the same literals as one whose literal types deskolemization fixes has
     its literal types fixed too. -/
-theorem ConstTysFixed_of_getConsts_eq {σ : RigidNames} {e e' : LExpr CoreLParams.mono}
+theorem ConstTysFixed_of_getConsts_eq {σ : RigidNames} {e e' : Core.CoreExpr}
     (h : LExpr.getConsts e' = LExpr.getConsts e) (hc : ConstTysFixed σ e) :
     ConstTysFixed σ e' := by
   intro c hmem
@@ -1758,7 +1764,7 @@ theorem ConstTysFixed_of_getConsts_eq {σ : RigidNames} {e e' : LExpr CoreLParam
   exact hc c hmem
 
 /-- An expression with no literals has all its literal types fixed by deskolemization. -/
-theorem ConstTysFixed_of_getConsts_nil {σ : RigidNames} {e : LExpr CoreLParams.mono}
+theorem ConstTysFixed_of_getConsts_nil {σ : RigidNames} {e : Core.CoreExpr}
     (h : LExpr.getConsts e = []) : ConstTysFixed σ e := by
   intro c hc
   rw [h] at hc
@@ -1790,7 +1796,7 @@ theorem CallArg.getInputExprs_replaceInArgs_litTyNames :
       rw [ih]
   | .inoutArg id :: rest, L, h => by
     have h' : List.Rel₂ (fun l i => exprLitTyNames l = exprLitTyNames i) L
-        (LExpr.fvar Core.coreLoc id none :: CallArg.getInputExprs rest) := by
+        (LExpr.read Core.coreLoc id none :: CallArg.getInputExprs rest) := by
       simpa only [CallArg.getInputExprs_cons_inoutArg] using h
     cases h' with
     | cons hl hrest =>
@@ -1809,7 +1815,7 @@ theorem CallArg.getInputExprs_replaceInArgs_litTyNames :
 
 /-- The literals of every expression in `es` have unchanged types when no type name of a
     literal's type in `es` is a rigid constant of `σ`. -/
-private theorem ConstTysFixed_of_flatMap {σ : RigidNames} (es : List (LExpr CoreLParams.mono))
+private theorem ConstTysFixed_of_flatMap {σ : RigidNames} (es : List (Core.CoreExpr))
     (h : ∀ p ∈ σ, p.2 ∉ es.flatMap exprLitTyNames) :
     ∀ e ∈ es, ConstTysFixed σ e := by
   intro e he
@@ -1860,12 +1866,12 @@ private theorem getConsts_skolemizeBody (nm : Option String) (σ : RigidNames)
     (e : Expression.Expr) :
     LExpr.getConsts (skolemizeBody nm σ e) = LExpr.getConsts e := by
   induction e with
-  | const m c => rfl
-  | bvar m i => rfl
-  | fvar m x ty => rfl
+  | const m c => simp [skolemizeBody]
+  | bvar m i => simp [skolemizeBody]
+  | read m x ty => simp [skolemizeBody]
   | op m o ty =>
     simp only [skolemizeBody_op]
-    split <;> rfl
+    split <;> simp
   | abs m name ty body ih =>
     simp only [skolemizeBody_abs, LExpr.getConsts]
     exact ih
@@ -2047,7 +2053,7 @@ theorem stmtsLitTyNames_cons_parts {σ : RigidNames} {s : Statement} {ss : List 
     when no literal's type names a rigid constant. -/
 theorem HasTypeA_replaceUserProvidedType_deskolemizeTy {σ : RigidNames}
     (hpfx : RigidNamesPrefixed σ)
-    (Δ : List LMonoTy) (e : LExpr CoreLParams.mono) (τ : LMonoTy)
+    (Δ : List LMonoTy) (e : Core.CoreExpr) (τ : LMonoTy)
     (hc : ConstTysFixed σ e)
     (h : LExpr.HasTypeA Δ e τ) :
     LExpr.HasTypeA (Δ.map (deskolemizeTy σ))

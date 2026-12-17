@@ -215,18 +215,20 @@ theorem Expression.hasType_annotationTyping_applyTypeSubst {S : Lambda.Subst}
       Lambda.LTy.toMonoType? = (((Expression.annotationTyping m) x).bind
         Lambda.LTy.toMonoType?).map (Lambda.LMonoTy.subst S) := by
     intro x
-    simp only [Expression.annotationTyping,
-      Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-      Lambda.LExpr.freeVars_replaceUserProvidedType, hlk]
+    simp only [Expression.annotationTyping]
+    rw [Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      Lambda.LExpr.freeVars_replaceUserProvidedType]
+    simp only [hlk]
     cases (Lambda.LExpr.freeVars m).lookup x with
     | none => rfl
     | some t => cases t <;> rfl
   refine ⟨τ, hτ, hg, fun x hx => ?_, ?_⟩
   · rw [Lambda.getVars_applyTypeSubst] at hx
     have := hdef x hx
-    simp only [Expression.annotationTyping,
-      Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-      Lambda.LExpr.freeVars_replaceUserProvidedType, hlk] at this ⊢
+    simp only [Expression.annotationTyping] at this ⊢
+    rw [Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+      Lambda.LExpr.freeVars_replaceUserProvidedType]
+    simp only [hlk]
     cases hl : (Lambda.LExpr.freeVars m).lookup x with
     | none => simp [hl] at this
     | some t => cases t <;> simp_all

@@ -641,7 +641,7 @@ def Statements.varNames (ss : Statements) : List String :=
     its writes. -/
 def Statements.renameVar (ss : Statements) (x x' : Expression.Ident)
     (ty : Option Lambda.LMonoTy) : Statements :=
-  Block.renameLhs (Block.substFvar ss x (.fvar default x' ty)) x x'
+  Block.renameLhs (Block.substFvar ss x (.read default x' ty)) x x'
 
 ---------------------------------------------------------------------
 

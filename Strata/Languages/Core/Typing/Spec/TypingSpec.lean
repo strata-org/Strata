@@ -125,7 +125,7 @@ inductive CmdExtWellTyped (C : LContext CoreLParams) (P : Program) :
       (∀ i (hi : i < (CallArg.getInputExprs callArgs).length)
            (hj : i < proc.header.inputs.values.length),
         match (CallArg.getInputExprs callArgs)[i] with
-        | .fvar _ x none => ts.find? x =
+        | .read _ x none => ts.find? x =
             some (.forAll [] (LMonoTy.subst (HMaps.ofScopes [σ]) (proc.header.inputs.values[i])))
         | e => ExprWellTyped C ts e
             (LMonoTy.subst (HMaps.ofScopes [σ]) (proc.header.inputs.values[i]))) →
@@ -381,7 +381,7 @@ structure FuncWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (func : Fun
       measure has type `int`. -/
   measureTyped : ∀ m, func.measure = some m →
     match m with
-    | .fvar _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
+    | .read _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
         (ExprWellTyped C (funcScopes ts func) m .int ∨
           ∃ n args, ty = .tcons n args ∧ (C.datatypes.getType n).isSome ∧
             ExprWellTyped C (funcScopes ts func) m (.tcons n args))

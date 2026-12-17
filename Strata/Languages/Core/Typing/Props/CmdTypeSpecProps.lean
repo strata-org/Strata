@@ -104,7 +104,7 @@ theorem instAnnots_none : ∀ e : Expression.Expr, instAnnots (fun _ => none) e 
   | .const _ _ => rfl
   | .op _ _ _ => rfl
   | .bvar _ _ => rfl
-  | .fvar _ _ ty => by cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none]
+  | .read _ _ ty => by cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none]
   | .abs _ _ ty b => by
     cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none, instAnnots_none b]
   | .quant _ _ _ ty tr b => by
@@ -164,7 +164,7 @@ private theorem ScopesAnnotAgree.of_annots_eq {C : Expression.TyContext} {ts : T
 /-- Substituting into the annotations of a typed expression's `LExpr` form agrees wherever the
     `LExpr` form of the substituted typed expression does. -/
 theorem ScopesAnnotAgree.applyTypeSubst_unresolved {C : Expression.TyContext} {ts : TypeScopes}
-    (et : LExprT CoreLParams.mono) (S : Subst)
+    (et : Core.CoreExprT) (S : Subst)
     (ha : ScopesAnnotAgree C ts (LExpr.unresolved (LExpr.applySubstT et S))) :
     ScopesAnnotAgree C ts (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
   refine ScopesAnnotAgree.of_annots_eq ?_ ?_ ?_ ?_ ha

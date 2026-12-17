@@ -14,6 +14,7 @@ import all Strata.Languages.Core.Typing.Soundness.Core
 import all Strata.Languages.Core.Typing.Props.TypingSpecProps
 import all Strata.Transform.ProcBodyVerify
 import all Strata.DL.Imperative.Cmd
+import Strata.Util.ListMapProps
 
 /-! # Type checking establishes the precondition of the structured passive VC phase
 
@@ -24,8 +25,15 @@ before and every `exit` names an enclosing block (`ProcBodyVerify.typeCheck_veri
 and, each `old` snapshot reading its parameter at the parameter's type, it is well typed with
 nothing in scope at its entry: the declarations of the parameters and of the snapshots give the
 typing under which the contract-wrapped body is well typed (`WP.contractWrapped_wt`).
+`StructuredPre` holds for a well-typed procedure without type parameters in any global scopes
+that bind nothing (`structuredPre_verifyStmts_of_procWellTyped`, from
+`ProcBodyVerify.verifyStmts_closed_of_procWellTyped`, `wellTyped_verifyStmts_of_procWellTyped`
+and the check redeclaring no name in scope), whose body then has no snapshot read to type
+(`typeOldSnapshots_body_of_procWellTyped`).
 
-Key theorem: `Core.PassiveVC.typeCheck_structuredPre`. -/
+Key theorems: `Core.PassiveVC.typeCheck_structuredPre`,
+`Core.PassiveVC.structuredPre_verifyStmts_of_procWellTyped`,
+`Core.PassiveVC.wellTyped_verifyStmts_of_procWellTyped`. -/
 
 namespace Core
 namespace PassiveVC
@@ -98,7 +106,8 @@ private theorem typeOldSnapshots_of_rhsTyped {Γ : VarTyping Expression} :
     · rename_i hcm
       cases hcm
       obtain ⟨_, -, -, ha, -⟩ := hc
-      obtain ⟨_, h, -⟩ := ha _ none (List.mem_singleton_self _)
+      obtain ⟨_, h, -⟩ := ha _ none (by
+        rw [Lambda.LExpr.freeVars_read_identifier]; exact List.mem_singleton_self _)
       cases h
     · rfl
 
@@ -106,7 +115,7 @@ private theorem typeOldSnapshots_of_rhsTyped {Γ : VarTyping Expression} :
 private theorem typeOldSnapshots_oldInits (h : Procedure.Header) :
     typeOldSnapshots (ProcBodyVerify.oldInits h) = h.getInoutParams.toList.map fun q =>
       Statement.init (CoreIdent.mkOld q.1.name) (LTy.forAll [] q.2)
-        (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[] := by
+        (.det (LExpr.read (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[] := by
   simp only [typeOldSnapshots, ProcBodyVerify.oldInits, List.map_map, Function.comp_def]
   exact List.map_congr_left fun q _ => by simp [Command.typeOldSnapshot]
 
@@ -139,7 +148,7 @@ private theorem wt_snapshots {Γ : VarTyping Expression} {G : List (CoreIdent ×
       ∀ q' ∈ G, CoreIdent.mkOld q'.1.name ≠ q.1)
     (hr : WT (extAll Γ (G.map fun q => (CoreIdent.mkOld q.1.name, q.2))) rest) :
     WT Γ (G.map (fun q => Statement.init (CoreIdent.mkOld q.1.name) (LTy.forAll [] q.2)
-      (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[]) ++
+      (.det (LExpr.read (ExprSourceLoc.synthesized "transform") q.1 (some q.2))) #[]) ++
       rest) := by
   induction G generalizing Γ with
   | nil => exact hr
@@ -150,13 +159,18 @@ private theorem wt_snapshots {Γ : VarTyping Expression} {G : List (CoreIdent ×
       refine ⟨hg', ?_, fun q'' h'' => hn q'' (List.mem_cons_of_mem _ h'')⟩
       rw [VarTyping.extend_singleton]
       simp [Ne.symm (hn q List.mem_cons_self), hq']) hr
-    refine ⟨⟨⟨q.2, rfl, hg, fun x τ? hx => ⟨q.2, ?_, hg⟩, .fvar⟩, ih.1⟩, ⟨trivial, ih.2.1⟩,
+    refine ⟨⟨⟨q.2, rfl, hg, fun x τ? hx => ⟨q.2, ?_, hg⟩, .read (fun c hc => by simp at hc)⟩, ih.1⟩, ⟨trivial, ih.2.1⟩,
       ⟨fun x ty hx => ?_, ih.2.2.1⟩,
       ⟨⟨fun _ => trivial, fun _ => ⟨q.2, rfl, hg⟩⟩, ih.2.2.2⟩⟩
-    · simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    · simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
       exact hx.2
-    · change (x, ty) ∈ [(q.1, LTy.forAll [] q.2)] at hx
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.1 hx)
+    · simp only [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
+        ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Expression.typedFvars,
+        LExpr.freeVars_read, LocShape.toVar?_identifier, Option.toList_some, List.map_cons,
+        List.map_nil, LocShape.children_identifier, List.flatMap_nil, List.append_nil,
+        Option.map_some, Option.some.injEq, List.filterMap_cons_some, List.filterMap_nil,
+        List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+      obtain ⟨rfl, rfl⟩ := hx
       exact hq
 
 /-- A well-typed statement declares in its scope only names in scope at its end. -/
@@ -274,25 +288,15 @@ private theorem noShadow_verifyStmts {P : Program} {C : LContext CoreLParams} {t
 
 public section
 
-/-- **Type checking establishes the precondition of the structured passive VC phase**: for a
-    monomorphic program that `Core.typeCheck` returns, given a factory or not and whatever extra
-    functions it adds, the statement list `verifyStmts p body` that checks the structured body
-    `body` of each of its procedures `p` against the contract meets `StructuredPre`. -/
-theorem typeCheck_structuredPre (options : VerifyOptions) (program program' : Program)
-    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
-    (h : Core.typeCheck options program factory moreFns = .ok program')
-    (hana : program.CFGAnalysesCorrect)
-    (hmono : program'.noPolymorphicProcedures = Bool.true) :
-    ∀ p md body opq, Decl.proc p md ∈ program'.decls → p.body = .structured body opq →
-      StructuredPre (verifyStmts p body) := by
-  intro p md body opq hp hb
-  obtain ⟨hfv, hex⟩ := ProcBodyVerify.typeCheck_verifyStmts_closed options program program'
-    factory moreFns h hana p md body opq hp hb
-  obtain ⟨C, -, -, ⟨hwt, -⟩, -⟩ :=
-    typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
-  obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
-  refine ⟨hfv, ?_, hex, noShadow_verifyStmts hproc hb⟩
-  have hta : p.header.typeArgs = [] := by simpa using List.all_eq_true.1 hmono _ hp
+/-- **The checking list of a well-typed procedure is well typed**: for a procedure `p` without
+    type parameters, well typed in global scopes that bind nothing, with a structured body
+    `body`, `verifyStmts p body` is well typed with nothing in scope at its entry once its
+    snapshot reads are typed (the typing part of `StructuredPre`). -/
+theorem wellTyped_verifyStmts_of_procWellTyped {P : Program} {C0 : LContext CoreLParams}
+    {ts : TypeScopes} {p : Procedure} (hproc : ProcWellTyped P C0 ts p)
+    (hts : ∀ x, ts.find? x = none) (hta : p.header.typeArgs = []) {body : Statements}
+    {opq : Bool} (hb : p.body = .structured body opq) :
+    Statements.WellTyped (fun _ => none) (typeOldSnapshots (verifyStmts p body)) := by
   have hgr : ∀ t ∈ p.header.inputs.values ++ p.header.outputs.values, t.IsGround := fun t ht =>
     isGround_of_freeVars_nil t (List.eq_nil_iff_forall_not_mem.2
       fun a ha => by simpa [hta] using hproc.typeArg_of_mem_freeVars_formal ht ha)
@@ -318,13 +322,13 @@ theorem typeCheck_structuredPre (options : VerifyOptions) (program program' : Pr
         fun q => (CoreIdent.mkOld q.1.name, q.2)).map Prod.fst := fun q hq hm => by
     rw [List.map_map] at hm
     exact hdis _ (List.mem_map_of_mem hq) _ hm rfl
-  have hI2 : Inv (procBodyScopes (Lambda.TEnv.default (IDMeta := Unit)).context.types p)
+  have hI2 : Inv (procBodyScopes ts p)
       (extAll (extAll (fun _ => none) (p.header.inputs.toList ++
         p.header.getOutputOnlyParams.toList))
         (p.header.getInoutParams.toList.map fun q => (CoreIdent.mkOld q.1.name, q.2))) := by
     refine ⟨fun x T hT => ?_, extAll_ground (fun q hq => ?_) (extAll_ground hDP
       fun _ _ h => nomatch h)⟩
-    · rcases procBodyScopes_find?_some (default_types_find? x) hproc.inputsNodup
+    · rcases procBodyScopes_find?_some (hts x) hproc.inputsNodup
           hproc.outputsNodup hT with ⟨t, ht, rfl⟩ | ⟨hx, t, ht, rfl⟩ | ⟨-, -, g, t, hg, rfl, rfl⟩
       · rw [extAll_of_not_mem (hnotO _ (hinP _ ht)), extAll_of_mem hndP (hinP _ ht)]
       · have hm : (x, t) ∈ p.header.inputs.toList ++ p.header.getOutputOnlyParams.toList :=
@@ -334,7 +338,7 @@ theorem typeCheck_structuredPre (options : VerifyOptions) (program program' : Pr
       · exact extAll_of_mem hndO' (List.mem_map.2 ⟨(g, t), hg, rfl⟩)
     · obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
       exact hin q' (hsubG q' hq')
-  have hW := contractWrapped_wt hproc hta hb hI2
+  have hW := contractWrapped_wt hproc hts hta hb hI2
   have happ : ∀ a b : Statements, typeOldSnapshots (a ++ b) =
       typeOldSnapshots a ++ typeOldSnapshots b := fun a b => List.map_append
   have hWall : WT (fun _ => none) (typeOldSnapshots (verifyStmts p body)) := by
@@ -346,6 +350,54 @@ theorem typeCheck_structuredPre (options : VerifyOptions) (program program' : Pr
       exact hnotO q (hinP _ (hsubG q hq)) (he ▸ List.mem_map.2 ⟨_, List.mem_map.2 ⟨q', hq', rfl⟩,
         rfl⟩)
   exact ⟨⟨hWall.1, hWall.2.1, hWall.2.2.1⟩, _, hWall.2.2.2⟩
+
+/-- **The body of a well-typed procedure has no snapshot read to type**: for a procedure `p`
+    without type parameters, well typed in global scopes that bind nothing, with a structured
+    body `body`, `typeOldSnapshots body = body`. -/
+theorem typeOldSnapshots_body_of_procWellTyped {P : Program} {C0 : LContext CoreLParams}
+    {ts : TypeScopes} {p : Procedure} (hproc : ProcWellTyped P C0 ts p)
+    (hts : ∀ x, ts.find? x = none) (hta : p.header.typeArgs = []) {body : Statements}
+    {opq : Bool} (hb : p.body = .structured body opq) : typeOldSnapshots body = body := by
+  have hW := contractWrapped_wt (Γ := fun x => Tys.get? p.paramTys x) hproc hts hta hb
+    ⟨fun _ _ h => paramTys_of_procBodyScopes hproc hts h,
+      fun _ _ h => ground_paramTys hproc hta h⟩
+  have hr := hW.1
+  simp only [Procedure.contractWrapped] at hr
+  have h := typeOldSnapshots_of_rhsTyped hr
+  simp only [typeOldSnapshots, List.map_append] at h
+  obtain ⟨h1, -⟩ := List.append_inj h (by simp)
+  exact (List.append_inj h1 (by simp)).2
+
+/-- **The checking list of a well-typed procedure meets `StructuredPre`**: for a procedure `p`
+    without type parameters, well typed in global scopes that bind nothing, with a structured
+    body `body`, `verifyStmts p body` reads only variables it declares before, every `exit` in it
+    names an enclosing block, it is well typed with nothing in scope once its snapshot reads are
+    typed, and it redeclares no name in scope. -/
+theorem structuredPre_verifyStmts_of_procWellTyped {P : Program} {C0 : LContext CoreLParams}
+    {ts : TypeScopes} {p : Procedure} (hproc : ProcWellTyped P C0 ts p)
+    (hts : ∀ x, ts.find? x = none) (hta : p.header.typeArgs = []) {body : Statements}
+    {opq : Bool} (hb : p.body = .structured body opq) : StructuredPre (verifyStmts p body) := by
+  obtain ⟨hfv, hex⟩ := ProcBodyVerify.verifyStmts_closed_of_procWellTyped hproc hts hb
+  exact ⟨hfv, wellTyped_verifyStmts_of_procWellTyped hproc hts hta hb, hex,
+    noShadow_verifyStmts hproc hb⟩
+
+/-- **Type checking establishes the precondition of the structured passive VC phase**: for a
+    monomorphic program that `Core.typeCheck` returns, given a factory or not and whatever extra
+    functions it adds, the statement list `verifyStmts p body` that checks the structured body
+    `body` of each of its procedures `p` against the contract meets `StructuredPre`. -/
+theorem typeCheck_structuredPre (options : VerifyOptions) (program program' : Program)
+    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
+    (h : Core.typeCheck options program factory moreFns = .ok program')
+    (hana : program.CFGAnalysesCorrect)
+    (hmono : program'.noPolymorphicProcedures = Bool.true) :
+    ∀ p md body opq, Decl.proc p md ∈ program'.decls → p.body = .structured body opq →
+      StructuredPre (verifyStmts p body) := by
+  intro p md body opq hp hb
+  obtain ⟨C, -, -, ⟨hwt, -⟩, -⟩ :=
+    typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
+  obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
+  have hta : p.header.typeArgs = [] := by simpa using List.all_eq_true.1 hmono _ hp
+  exact structuredPre_verifyStmts_of_procWellTyped hproc default_types_find? hta hb
 
 end -- public section
 

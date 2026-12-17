@@ -45,8 +45,23 @@ structure ScopeAvoids (ps : List TyIdentifier) (m : ScopeMap) (st : ScopeState) 
 
 /-- Renaming a free variable renames its annotation. -/
 theorem renameExpr_fvar (m : ScopeMap) (md : _) (x : CoreIdent)
-    (ty : Option LMonoTy) : renameExpr m (.fvar md x ty) = .fvar md x (renameAnnot m ty) := by
-  simp only [renameExpr, renameAnnot, LExpr.replaceUserProvidedType]
+    (ty : Option LMonoTy) : renameExpr m (.read md x ty) = .read md x (renameAnnot m ty) := by
+  simp only [renameExpr, renameAnnot, LExpr.replaceUserProvidedType, LocShape.mapChildren_identifier]
+
+/-- Renaming a constant changes nothing. -/
+theorem renameExpr_const (m : ScopeMap) (md : _) (c : LConst) :
+    renameExpr m (.const md c) = .const md c := by
+  simp only [renameExpr, LExpr.replaceUserProvidedType]
+
+/-- Renaming an operator changes nothing. -/
+theorem renameExpr_op (m : ScopeMap) (md : _) (o : CoreIdent) (ty : Option LMonoTy) :
+    renameExpr m (.op md o ty) = .op md o ty := by
+  simp only [renameExpr, LExpr.replaceUserProvidedType]
+
+/-- Renaming a bound variable changes nothing. -/
+theorem renameExpr_bvar (m : ScopeMap) (md : _) (i : Nat) :
+    renameExpr m (.bvar md i) = .bvar md i := by
+  simp only [renameExpr, LExpr.replaceUserProvidedType]
 
 /-- Renaming an abstraction renames its annotation and body. -/
 theorem renameExpr_abs (m : ScopeMap) (md : _) (name : String)

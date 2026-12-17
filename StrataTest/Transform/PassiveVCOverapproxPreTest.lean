@@ -30,7 +30,7 @@ def inoutP : Procedure :=
 theorem inoutP_verifyStmts : verifyStmts inoutP [] =
     [Statement.init "x" (.forAll [] .int) .nondet #[],
      Statement.init (CoreIdent.mkOld "x") (.forAll [] .int)
-       (.det (.fvar (ExprSourceLoc.synthesized "transform") "x" none)) #[]] := by
+       (.det (.read (ExprSourceLoc.synthesized "transform") "x" none)) #[]] := by
   simp [verifyStmts, ProcBodyVerify.paramInits, ProcBodyVerify.oldInits, inoutP,
     Procedure.Header.getInoutParams, getInoutParams, Procedure.Header.getOutputOnlyParams,
     Procedure.contractWrapped, Check.assumes, Check.asserts, ListMap.toList, ListMap.keys]
@@ -38,15 +38,15 @@ theorem inoutP_verifyStmts : verifyStmts inoutP [] =
 /-- `StructuredPre` holds for the check of `inoutP`. -/
 example : StructuredPre (verifyStmts inoutP []) := by
   rw [inoutP_verifyStmts]
-  have ht : Expression.Typed (.fvar (ExprSourceLoc.synthesized "transform") "x" (some .int))
+  have ht : Expression.Typed (.read (ExprSourceLoc.synthesized "transform") "x" (some .int))
       (.forAll [] .int) :=
     ⟨.int, rfl, rfl, fun _ _ h => by
-      simp only [Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at h
-      exact ⟨_, h.2, rfl⟩, .fvar⟩
+      simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at h
+      exact ⟨_, h.2, rfl⟩, .read (fun c hc => by simp at hc)⟩
   have hg : ∃ τ, (Lambda.LTy.forAll [] .int).toMonoType? = some τ ∧ τ.IsGround := ⟨.int, rfl, rfl⟩
   refine ⟨?_, ⟨⟨?_, ?_, ?_⟩, fun y => y = "x" ∨ y = CoreIdent.mkOld "x", ?_⟩, ?_⟩
   · simp [Block.freeVars, exprFV, HasFvars.getFvars, Strata.Util.OrderedSet.mem_eraseDups,
-      Lambda.getVars_eq_freeVars_idents, Lambda.LExpr.freeVars]
+      ]
   · simp [typeOldSnapshots, Command.typeOldSnapshot, Block.rhsTyped, Stmt.rhsTyped,
       CmdExt.rhsTyped, ht]
   · simp [typeOldSnapshots, Command.typeOldSnapshot, Block.condsTyped, Stmt.condsTyped,
@@ -68,7 +68,7 @@ example : ¬ Statements.WellTyped (fun _ => none) (verifyStmts inoutP []) := by
   rintro ⟨⟨hr, -⟩, -⟩
   simp only [Block.rhsTyped, Stmt.rhsTyped, CmdExt.rhsTyped] at hr
   obtain ⟨-, ⟨-, -, -, ha, -⟩, -⟩ := hr
-  obtain ⟨_, h, -⟩ := ha "x" none (by simp [Lambda.LExpr.freeVars])
+  obtain ⟨_, h, -⟩ := ha "x" none (by simp [])
   cases h
 
 end Core.PassiveVC.Test

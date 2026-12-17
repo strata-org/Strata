@@ -43,6 +43,94 @@ monomorphic schemes; none of that is needed for `Locs.mem`. -/
 namespace Core.Heap.Proofs.DirectLaws
 
 open Lambda Core Core.TypeSpec
+/-! ## Erasure equations
+
+One equation per constructor for `eraseTypes` at Core expressions, unfolded
+through the well-founded fixpoint. -/
+
+section ErasureEqns
+variable {T : LExprParams} {m : T.mono.base.Metadata}
+
+private theorem er_const {c} :
+    (LExpr.const m c : LExprM T).eraseTypes = .const m c := by
+  rw [LExpr.eraseTypes.eq_1]
+private theorem er_op {o} {ty} :
+    (LExpr.op m o ty : LExprM T).eraseTypes = .op m o none := by
+  rw [LExpr.eraseTypes.eq_2]
+private theorem er_read {x : T.Identifier} {ty} :
+    (LExpr.read m x ty : LExprM T).eraseTypes = .read m x none := by
+  rw [LExpr.eraseTypes.eq_3]; rfl
+private theorem er_bvar {i} :
+    (LExpr.bvar m i : LExprM T).eraseTypes = .bvar m i := by
+  rw [LExpr.eraseTypes.eq_4]
+private theorem er_abs {n} {ty} {e : LExprM T} :
+    (LExpr.abs m n ty e).eraseTypes = .abs m n none e.eraseTypes := by
+  rw [LExpr.eraseTypes.eq_5]
+private theorem er_quant {k n} {ty} {tr e : LExprM T} :
+    (LExpr.quant m k n ty tr e).eraseTypes = .quant m k n none tr.eraseTypes e.eraseTypes := by
+  rw [LExpr.eraseTypes.eq_6]
+private theorem er_app {f a : LExprM T} :
+    (LExpr.app m f a).eraseTypes = .app m f.eraseTypes a.eraseTypes := by
+  rw [LExpr.eraseTypes.eq_7]
+private theorem er_ite {c t f : LExprM T} :
+    (LExpr.ite m c t f).eraseTypes = .ite m c.eraseTypes t.eraseTypes f.eraseTypes := by
+  rw [LExpr.eraseTypes.eq_8]
+private theorem er_eq {e1 e2 : LExprM T} :
+    (LExpr.eq m e1 e2).eraseTypes = .eq m e1.eraseTypes e2.eraseTypes := by
+  rw [LExpr.eraseTypes.eq_9]
+
+end ErasureEqns
+
+section ErasureSimp
+variable {T : LExprParamsT} {I : Type}
+
+/-! Generic per-constructor `eraseTypes` equations at identifier locations, in the
+form `simp` can use. -/
+
+@[simp] theorem erg_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.eraseTypes (I := I) (.const m c : LExpr T (Identifier I)) = .const m c := by
+  rw [LExpr.eraseTypes.eq_1]
+@[simp] theorem erg_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta)
+    (ty : Option T.TypeType) :
+    LExpr.eraseTypes (I := I) (.op m o ty : LExpr T (Identifier I)) = .op m o none := by
+  rw [LExpr.eraseTypes.eq_2]
+@[simp] theorem erg_read (m : T.base.Metadata) (x : Identifier I) (ty : Option T.TypeType) :
+    LExpr.eraseTypes (I := I) (.read m x ty : LExpr T (Identifier I)) = .read m x none := by
+  rw [LExpr.eraseTypes.eq_3]; rfl
+@[simp] theorem erg_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.eraseTypes (I := I) (.bvar m i : LExpr T (Identifier I)) = .bvar m i := by
+  rw [LExpr.eraseTypes.eq_4]
+@[simp] theorem erg_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType)
+    (e : LExpr T (Identifier I)) :
+    LExpr.eraseTypes (I := I) (.abs m n ty e) = .abs m n none (LExpr.eraseTypes (I := I) e) := by
+  rw [LExpr.eraseTypes.eq_5]
+@[simp] theorem erg_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String)
+    (ty : Option T.TypeType) (tr e : LExpr T (Identifier I)) :
+    LExpr.eraseTypes (I := I) (.quant m k n ty tr e)
+      = .quant m k n none (LExpr.eraseTypes (I := I) tr) (LExpr.eraseTypes (I := I) e) := by
+  rw [LExpr.eraseTypes.eq_6]
+@[simp] theorem erg_app (m : T.base.Metadata) (f a : LExpr T (Identifier I)) :
+    LExpr.eraseTypes (I := I) (.app m f a)
+      = .app m (LExpr.eraseTypes (I := I) f) (LExpr.eraseTypes (I := I) a) := by
+  rw [LExpr.eraseTypes.eq_7]
+@[simp] theorem erg_ite (m : T.base.Metadata) (c t e : LExpr T (Identifier I)) :
+    LExpr.eraseTypes (I := I) (.ite m c t e) = .ite m (LExpr.eraseTypes (I := I) c)
+      (LExpr.eraseTypes (I := I) t) (LExpr.eraseTypes (I := I) e) := by
+  rw [LExpr.eraseTypes.eq_8]
+@[simp] theorem erg_eq (m : T.base.Metadata) (e1 e2 : LExpr T (Identifier I)) :
+    LExpr.eraseTypes (I := I) (.eq m e1 e2)
+      = .eq m (LExpr.eraseTypes (I := I) e1) (LExpr.eraseTypes (I := I) e2) := by
+  rw [LExpr.eraseTypes.eq_9]
+
+end ErasureSimp
+
+/-- Rewrite one `eraseTypes` constructor equation in a hypothesis. -/
+local macro "er_rw " h:ident : tactic =>
+  `(tactic| first
+    | rw [er_const] at $h:ident | rw [er_op] at $h:ident | rw [er_read] at $h:ident
+    | rw [er_bvar] at $h:ident | rw [er_abs] at $h:ident | rw [er_quant] at $h:ident
+    | rw [er_app] at $h:ident | rw [er_ite] at $h:ident | rw [er_eq] at $h:ident)
+
 
 /-! ## Erasure inversion
 
@@ -51,48 +139,48 @@ annotation slots and erased children. These keep the per-body proofs linear
 `obtain` chains instead of nested case pyramids. -/
 
 /-- Erasure inversion at an application node. -/
-private theorem eraseTypes_eq_app {T : LExprParamsT} {b : LExpr T} {m} {f a : LExpr T}
+private theorem eraseTypes_eq_app {b : LExprM CoreLParams} {m} {f a : LExprM CoreLParams}
     (h : b.eraseTypes = .app m f a) :
     ∃ f' a', b = .app m f' a' ∧ f'.eraseTypes = f ∧ a'.eraseTypes = a := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.app.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.app.injEq, reduceCtorEq] at h
   next f' a' => obtain ⟨rfl, hf, ha⟩ := h; exact ⟨f', a', rfl, hf, ha⟩
 
 /-- Erasure inversion at an operator node (the annotation slot stays free). -/
-private theorem eraseTypes_eq_op {T : LExprParamsT} {b : LExpr T} {m} {o} {a0}
+private theorem eraseTypes_eq_op {b : LExprM CoreLParams} {m} {o} {a0}
     (h : b.eraseTypes = .op m o a0) : ∃ ty', b = .op m o ty' := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.op.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.op.injEq, reduceCtorEq] at h
   next ty' => exact ⟨ty', by rw [h.1, h.2.1]⟩
 
 /-- Erasure inversion at a free variable (the annotation slot stays free). -/
-private theorem eraseTypes_eq_fvar {T : LExprParamsT} {b : LExpr T} {m} {x} {a0}
-    (h : b.eraseTypes = .fvar m x a0) : ∃ ty', b = .fvar m x ty' := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.fvar.injEq, reduceCtorEq] at h
+private theorem eraseTypes_eq_fvar {b : LExprM CoreLParams} {m} {x} {a0}
+    (h : b.eraseTypes = .read m x a0) : ∃ ty', b = .read m x ty' := by
+  cases b <;> er_rw h <;> simp only [LExpr.read.injEq, reduceCtorEq] at h
   next ty' => exact ⟨ty', by rw [h.1, h.2.1]⟩
 
 /-- Erasure inversion at a lambda (binder annotation free, body erased). -/
-private theorem eraseTypes_eq_abs {T : LExprParamsT} {b : LExpr T} {m} {n} {a0} {body : LExpr T}
+private theorem eraseTypes_eq_abs {b : LExprM CoreLParams} {m} {n} {a0} {body : LExprM CoreLParams}
     (h : b.eraseTypes = .abs m n a0 body) :
     ∃ oty body', b = .abs m n oty body' ∧ body'.eraseTypes = body := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.abs.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.abs.injEq, reduceCtorEq] at h
   next oty body' => exact ⟨oty, body', by rw [h.1, h.2.1], h.2.2.2⟩
 
 /-- Erasure inversion at a bound variable (no annotation slot: forced). -/
-private theorem eraseTypes_eq_bvar {T : LExprParamsT} {b : LExpr T} {m} {i}
+private theorem eraseTypes_eq_bvar {b : LExprM CoreLParams} {m} {i}
     (h : b.eraseTypes = .bvar m i) : b = .bvar m i := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.bvar.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.bvar.injEq, reduceCtorEq] at h
   next => rw [h.1, h.2]
 
 /-- Erasure inversion at a constant (no annotation slot: forced). -/
-private theorem eraseTypes_eq_const {T : LExprParamsT} {b : LExpr T} {m} {c}
+private theorem eraseTypes_eq_const {b : LExprM CoreLParams} {m} {c}
     (h : b.eraseTypes = .const m c) : b = .const m c := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.const.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.const.injEq, reduceCtorEq] at h
   next => rw [h.1, h.2]
 
 /-- Erasure inversion at an equality node (both sides erased). -/
-private theorem eraseTypes_eq_eq {T : LExprParamsT} {b : LExpr T} {m} {e1 e2 : LExpr T}
+private theorem eraseTypes_eq_eq {b : LExprM CoreLParams} {m} {e1 e2 : LExprM CoreLParams}
     (h : b.eraseTypes = .eq m e1 e2) :
     ∃ e1' e2', b = .eq m e1' e2' ∧ e1'.eraseTypes = e1 ∧ e2'.eraseTypes = e2 := by
-  cases b <;> simp only [LExpr.eraseTypes, LExpr.eq.injEq, reduceCtorEq] at h
+  cases b <;> er_rw h <;> simp only [LExpr.eq.injEq, reduceCtorEq] at h
   next e1' e2' => obtain ⟨rfl, h1, h2⟩ := h; exact ⟨e1', e2', rfl, h1, h2⟩
 
 /-- Annotation forcing for the `Locs.mem` body `Locs..bits!(L)(o)(k)`. -/
@@ -100,66 +188,56 @@ theorem memBody_annots_forced {ts : TypeScopes}
     (hL : ts.find? ⟨"L", ()⟩ = some (.forAll [] locsTy))
     (ho : ts.find? ⟨"o", ()⟩ = some (.forAll [] refTy))
     (hk : ts.find? ⟨"k", ()⟩ = some (.forAll [] fieldIdTy))
-    {b : LExpr CoreLParams.mono} {m₁ m₂ m₃ m₄ m₅ m₆ m₇ : CoreExprMetadata}
+    {b : LExprM CoreLParams} {m₁ m₂ m₃ m₄ m₅ m₆ m₇ : CoreExprMetadata}
     (herase : b.eraseTypes = (memBody m₁ m₂ m₃ m₄ m₅ m₆ m₇).eraseTypes)
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
     (hfv : ∀ x ann, (x, some ann) ∈ LExpr.freeVars b → ts.find? x = some (.forAll [] ann)) :
     b = memBody m₁ m₂ m₃ m₄ m₅ m₆ m₇ := by
   -- Erasure inversion: expose the application spine, the operator, the free
   -- variables and the metadata; only the annotation slots stay free.
-  cases b with
-  | app u₁ bf₁ ba₁ =>
-    cases bf₁ with
-    | app u₂ bf₂ ba₂ =>
-      cases bf₂ with
-      | app u₃ bf₃ ba₃ =>
-        cases bf₃ with
-        | op u₄ o₄ a₄ =>
-          cases ba₃ with
-          | fvar u₅ x₅ a₅ =>
-            cases ba₂ with
-            | fvar u₆ x₆ a₆ =>
-              cases ba₁ with
-              | fvar u₇ x₇ a₇ =>
-                simp only [LExpr.eraseTypes, memBody, LExpr.app.injEq, LExpr.op.injEq,
-                  LExpr.fvar.injEq, and_true] at herase
-                obtain ⟨rfl, ⟨rfl, ⟨rfl, ⟨rfl, rfl⟩, rfl, rfl⟩, rfl, rfl⟩, rfl, rfl⟩ := herase
-                -- Typing inversion along the spine.
-                obtain ⟨aty₁, hfn₁, harg₁⟩ := HasTypeA.app_inv hty
-                obtain ⟨aty₂, hfn₂, harg₂⟩ := HasTypeA.app_inv hfn₁
-                obtain ⟨aty₃, hop, harg₃⟩ := HasTypeA.app_inv hfn₂
-                obtain rfl := HasTypeA.op_inv_opt hop
-                obtain rfl := HasTypeA.fvar_inv_opt harg₃
-                obtain rfl := HasTypeA.fvar_inv_opt harg₂
-                obtain rfl := HasTypeA.fvar_inv_opt harg₁
-                -- The formals' types force the spine types.
-                have h₅ := hfv ⟨"L", ()⟩ aty₃ (by simp [LExpr.freeVars])
-                have h₆ := hfv ⟨"o", ()⟩ aty₂ (by simp [LExpr.freeVars])
-                have h₇ := hfv ⟨"k", ()⟩ aty₁ (by simp [LExpr.freeVars])
-                rw [hL] at h₅; rw [ho] at h₆; rw [hk] at h₇
-                obtain rfl : aty₃ = locsTy := by simpa using h₅.symm
-                obtain rfl : aty₂ = refTy := by simpa using h₆.symm
-                obtain rfl : aty₁ = fieldIdTy := by simpa using h₇.symm
-                rfl
-              | _ => simp [LExpr.eraseTypes, memBody] at herase
-            | _ => simp [LExpr.eraseTypes, memBody] at herase
-          | _ => simp [LExpr.eraseTypes, memBody] at herase
-        | _ => simp [LExpr.eraseTypes, memBody] at herase
-      | _ => simp [LExpr.eraseTypes, memBody] at herase
-    | _ => simp [LExpr.eraseTypes, memBody] at herase
-  | _ => simp [LExpr.eraseTypes, memBody] at herase
+  rw [memBody, er_app (T := CoreLParams) (m := m₁), er_app (T := CoreLParams) (m := m₂), er_app
+      (T := CoreLParams) (m := m₃), er_op (T := CoreLParams) (m := m₄),
+    er_read (T := CoreLParams) (m := m₅), er_read (T := CoreLParams) (m := m₆), er_read
+        (T := CoreLParams) (m := m₇)] at herase
+  obtain ⟨bf₁, ba₁, rfl, hbf₁, hba₁⟩ := eraseTypes_eq_app herase
+  obtain ⟨bf₂, ba₂, rfl, hbf₂, hba₂⟩ := eraseTypes_eq_app hbf₁
+  obtain ⟨bf₃, ba₃, rfl, hbf₃, hba₃⟩ := eraseTypes_eq_app hbf₂
+  obtain ⟨a₄, rfl⟩ := eraseTypes_eq_op hbf₃
+  obtain ⟨a₅, rfl⟩ := eraseTypes_eq_fvar hba₃
+  obtain ⟨a₆, rfl⟩ := eraseTypes_eq_fvar hba₂
+  obtain ⟨a₇, rfl⟩ := eraseTypes_eq_fvar hba₁
+  -- Typing inversion along the spine.
+  obtain ⟨aty₁, hfn₁, harg₁⟩ := HasTypeA.app_inv hty
+  obtain ⟨aty₂, hfn₂, harg₂⟩ := HasTypeA.app_inv hfn₁
+  obtain ⟨aty₃, hop, harg₃⟩ := HasTypeA.app_inv hfn₂
+  obtain rfl := HasTypeA.op_inv_opt hop
+  obtain rfl := HasTypeA.fvar_inv_opt harg₃
+  obtain rfl := HasTypeA.fvar_inv_opt harg₂
+  obtain rfl := HasTypeA.fvar_inv_opt harg₁
+  -- The formals' types force the spine types.
+  have h₅ := hfv ⟨"L", ()⟩ aty₃ (by simp [LExpr.freeVars])
+  have h₆ := hfv ⟨"o", ()⟩ aty₂ (by simp [LExpr.freeVars])
+  have h₇ := hfv ⟨"k", ()⟩ aty₁ (by simp [LExpr.freeVars])
+  rw [hL] at h₅; rw [ho] at h₆; rw [hk] at h₇
+  obtain rfl : aty₃ = locsTy := by simpa using h₅.symm
+  obtain rfl : aty₂ = refTy := by simpa using h₆.symm
+  obtain rfl : aty₁ = fieldIdTy := by simpa using h₇.symm
+  rfl
 
 /-- Annotation forcing for the `Locs.none` body `$__heap.mkFootprint(λ o. λ k. false)`.
     The lambda binders are not reachable from any formal, so the constructor's
     scheme instance (`ScopesAnnotAgree.opsInstantiate`, collapsed at the
     monomorphic scheme) forces them through the application. -/
 theorem noneBody_annots_forced
-    {b : LExpr CoreLParams.mono} {n₁ n₂ n₃ n₄ n₅ : CoreExprMetadata}
+    {b : LExprM CoreLParams} {n₁ n₂ n₃ n₄ n₅ : CoreExprMetadata}
     (herase : b.eraseTypes = (noneBody n₁ n₂ n₃ n₄ n₅).eraseTypes)
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy) :
     b = noneBody n₁ n₂ n₃ n₄ n₅ := by
+  rw [noneBody, er_app (T := CoreLParams) (m := n₁), er_op (T := CoreLParams) (m := n₂), er_abs
+      (T := CoreLParams) (m := n₃), er_abs (T := CoreLParams) (m := n₄),
+    er_const (T := CoreLParams) (m := n₅)] at herase
   obtain ⟨bf, ba, rfl, hbf, hba⟩ := eraseTypes_eq_app herase
   obtain ⟨a₂, rfl⟩ := eraseTypes_eq_op hbf
   obtain ⟨a₃, b₃, rfl, hb₃⟩ := eraseTypes_eq_abs hba
@@ -167,7 +245,7 @@ theorem noneBody_annots_forced
   obtain rfl := eraseTypes_eq_const hb₄
   obtain ⟨aty₁, hop, harg⟩ := HasTypeA.app_inv hty
   obtain rfl := HasTypeA.op_inv_opt hop
-  have hfp' := hfp (.arrow aty₁ locsTy) (by simp [LExpr.opAnnots])
+  have hfp' := hfp (.arrow aty₁ locsTy) (by simp)
   obtain rfl : aty₁ = bitsTy := by
     have h := hfp'
     simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at h
@@ -189,13 +267,13 @@ theorem noneBody_annots_forced
     shape): the collapsed scheme instance of the inner selector forces the joint
     type, and the spine forces everything else. No scope lookup is needed. -/
 theorem wrapBody1_annots_forced {gname sname : String} {xname : CoreIdent}
-    {xty σ τ : LMonoTy} {b : LExpr CoreLParams.mono} {u₁ u₂ u₃ u₄ u₅ : CoreExprMetadata}
+    {xty σ τ : LMonoTy} {b : LExprM CoreLParams} {u₁ u₂ u₃ u₄ u₅ : CoreExprMetadata}
     (herase : b.eraseTypes = .app u₁ (.op u₂ ⟨gname, ()⟩ none)
-      (.app u₃ (.op u₄ ⟨sname, ()⟩ none) (.fvar u₅ xname none)))
+      (.app u₃ (.op u₄ ⟨sname, ()⟩ none) (.read u₅ xname none)))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b τ)
     (hs : ∀ ty, (⟨sname, ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow xty σ) :
     b = .app u₁ (.op u₂ ⟨gname, ()⟩ (some (.arrow σ τ)))
-      (.app u₃ (.op u₄ ⟨sname, ()⟩ (some (.arrow xty σ))) (.fvar u₅ xname (some xty))) := by
+      (.app u₃ (.op u₄ ⟨sname, ()⟩ (some (.arrow xty σ))) (.read u₅ xname (some xty))) := by
   obtain ⟨bf, ba, rfl, hbf, hba⟩ := eraseTypes_eq_app herase
   obtain ⟨ag, rfl⟩ := eraseTypes_eq_op hbf
   obtain ⟨bsf, bx, rfl, hbsf, hbx⟩ := eraseTypes_eq_app hba
@@ -219,18 +297,18 @@ theorem wrapBody1_annots_forced {gname sname : String} {xname : CoreIdent}
 theorem wrapBody2_annots_forced {ts : TypeScopes} {gname sname : String}
     {xname yname : CoreIdent} {xty yty σ τ : LMonoTy}
     (hy : ts.find? yname = some (.forAll [] yty))
-    {b : LExpr CoreLParams.mono} {u₁ u₂ u₃ u₄ u₅ u₆ u₇ : CoreExprMetadata}
+    {b : LExprM CoreLParams} {u₁ u₂ u₃ u₄ u₅ u₆ u₇ : CoreExprMetadata}
     (herase : b.eraseTypes = .app u₁
       (.app u₂ (.op u₃ ⟨gname, ()⟩ none)
-        (.app u₄ (.op u₅ ⟨sname, ()⟩ none) (.fvar u₆ xname none)))
-      (.fvar u₇ yname none))
+        (.app u₄ (.op u₅ ⟨sname, ()⟩ none) (.read u₆ xname none)))
+      (.read u₇ yname none))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b τ)
     (hs : ∀ ty, (⟨sname, ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow xty σ)
     (hfv : ∀ x ann, (x, some ann) ∈ LExpr.freeVars b → ts.find? x = some (.forAll [] ann)) :
     b = .app u₁
       (.app u₂ (.op u₃ ⟨gname, ()⟩ (some (.arrow σ (.arrow yty τ))))
-        (.app u₄ (.op u₅ ⟨sname, ()⟩ (some (.arrow xty σ))) (.fvar u₆ xname (some xty))))
-      (.fvar u₇ yname (some yty)) := by
+        (.app u₄ (.op u₅ ⟨sname, ()⟩ (some (.arrow xty σ))) (.read u₆ xname (some xty))))
+      (.read u₇ yname (some yty)) := by
   obtain ⟨bf, ba, rfl, hbf, hba⟩ := eraseTypes_eq_app herase
   obtain ⟨bgf, bi, rfl, hbgf, hbi⟩ := eraseTypes_eq_app hbf
   obtain ⟨ag, rfl⟩ := eraseTypes_eq_op hbgf
@@ -262,13 +340,13 @@ theorem wrapBody2_annots_forced {ts : TypeScopes} {gname sname : String}
     the bound variable's type comes from the forced binders. -/
 theorem unallocBody_annots_forced {ts : TypeScopes}
     (ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs w₃ "o" none (.abs w₄ "k" none
         (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ none)
           (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-            (.fvar w₁₀ ⟨"a", ()⟩ none)) (.bvar w₁₁ 1))))))
+            (.read w₁₀ ⟨"a", ()⟩ none)) (.bvar w₁₁ 1))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy)
@@ -279,7 +357,7 @@ theorem unallocBody_annots_forced {ts : TypeScopes}
         (.app w₅ (.op w₆ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
           (.app w₇ (.app w₈ (.op w₉ ⟨"$__heap.Alloc.allocated", ()⟩
               (some (.arrow allocTy (.arrow refTy .bool))))
-            (.fvar w₁₀ ⟨"a", ()⟩ (some allocTy))) (.bvar w₁₁ 1))))) := by
+            (.read w₁₀ ⟨"a", ()⟩ (some allocTy))) (.bvar w₁₁ 1))))) := by
   obtain ⟨bf, ba, rfl, hbf, hba⟩ := eraseTypes_eq_app herase
   obtain ⟨a₂, rfl⟩ := eraseTypes_eq_op hbf
   obtain ⟨a₃, b₃, rfl, hb₃⟩ := eraseTypes_eq_abs hba
@@ -336,7 +414,7 @@ theorem unallocBody_annots_forced {ts : TypeScopes}
     equation with the bound variable, so no scope lookup is needed for `j`. -/
 theorem unallocAtBody_annots_forced {ts : TypeScopes}
     (ha : ts.find? ⟨"a", ()⟩ = some (.forAll [] allocTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs w₃ "o" none (.abs w₄ "k" none
@@ -344,8 +422,8 @@ theorem unallocAtBody_annots_forced {ts : TypeScopes}
           (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ none)
             (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ none)
               (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩ none)
-                (.fvar w₁₃ ⟨"a", ()⟩ none)) (.bvar w₁₄ 1))))
-          (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ none))))))
+                (.read w₁₃ ⟨"a", ()⟩ none)) (.bvar w₁₄ 1))))
+          (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ none))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy)
@@ -360,8 +438,8 @@ theorem unallocAtBody_annots_forced {ts : TypeScopes}
             (.app w₈ (.op w₉ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
               (.app w₁₀ (.app w₁₁ (.op w₁₂ ⟨"$__heap.Alloc.allocated", ()⟩
                   (some (.arrow allocTy (.arrow refTy .bool))))
-                (.fvar w₁₃ ⟨"a", ()⟩ (some allocTy))) (.bvar w₁₄ 1))))
-          (.eq w₁₅ (.bvar w₁₆ 0) (.fvar w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))) := by
+                (.read w₁₃ ⟨"a", ()⟩ (some allocTy))) (.bvar w₁₄ 1))))
+          (.eq w₁₅ (.bvar w₁₆ 0) (.read w₁₇ ⟨"j", ()⟩ (some fieldIdTy)))))) := by
   obtain ⟨bf, ba, rfl, hbf, hba⟩ := eraseTypes_eq_app herase
   obtain ⟨a₂, rfl⟩ := eraseTypes_eq_op hbf
   obtain ⟨a₃, b₃, rfl, hb₃⟩ := eraseTypes_eq_abs hba
@@ -439,23 +517,23 @@ theorem unallocAtBody_annots_forced {ts : TypeScopes}
     existential carries, so this lemma is independent of the table layout. -/
 theorem allocatedBody_annots_forced {ts : TypeScopes}
     (hr : ts.find? ⟨"r", ()⟩ = some (.forAll [] refTy))
-    {b selErase : LExpr CoreLParams.mono}
+    {b selErase : LExprM CoreLParams}
     {z₁ z₂ z₃ z₄ z₅ z₆ z₇ z₈ : CoreExprMetadata}
     (herase : b.eraseTypes = .app z₁
       (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ none)
         (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ none)
-          (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ none) (.op z₈ ⟨"Ref.null", ()⟩ none))))
+          (.eq z₆ (.read z₇ ⟨"r", ()⟩ none) (.op z₈ ⟨"Ref.null", ()⟩ none))))
       selErase)
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b .bool)
     (hnot : ∀ ty, (⟨"Bool.Not", ()⟩, ty) ∈ LExpr.opAnnots b → ty = .arrow .bool .bool)
     (hand : ∀ ty, (⟨"Bool.And", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow .bool (.arrow .bool .bool))
     (hfv : ∀ x ann, (x, some ann) ∈ LExpr.freeVars b → ts.find? x = some (.forAll [] ann)) :
-    ∃ sel : LExpr CoreLParams.mono,
+    ∃ sel : LExprM CoreLParams,
       b = .app z₁
         (.app z₂ (.op z₃ ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (.app z₄ (.op z₅ ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)))
-            (.eq z₆ (.fvar z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
+            (.eq z₆ (.read z₇ ⟨"r", ()⟩ (some refTy)) (.op z₈ ⟨"Ref.null", ()⟩ (some refTy)))))
         sel ∧
       LExpr.HasTypeA (T := CoreLParams) [] sel .bool ∧ sel.eraseTypes = selErase := by
   obtain ⟨bl, br, rfl, hbl, hbr⟩ := eraseTypes_eq_app herase

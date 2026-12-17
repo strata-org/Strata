@@ -230,7 +230,7 @@ private def selectLike (marked : Bool) : Lambda.LFunc _root_.Core.CoreLParams :=
 -- A collection literal whose operator has neither its built-in nor a marked copy in the factory
 -- is an encoding error, never a function picked by its name.
 #guard match _root_.Core.collectionOpIdent
-    (Lambda.Factory.default : @Lambda.Factory _root_.Core.CoreLParams) "mapConst" [.int, .int] with
+    (Lambda.FactoryG.default : @Lambda.Factory _root_.Core.CoreLParams) "mapConst" [.int, .int] with
   | .error _ => true
   | .ok _ => false
 

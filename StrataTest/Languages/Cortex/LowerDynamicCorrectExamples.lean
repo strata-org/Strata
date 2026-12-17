@@ -24,6 +24,23 @@ import all StrataTest.Languages.Cortex.InitEnvWFExamples
 import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import all Init.Data.String.TakeDrop
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # The premises of the correctness of `LowerDynamic` hold together
 
 The program `noComposites` of `InitEnvWFExamples` is the input; its model of the references and
@@ -142,8 +159,8 @@ theorem lowerDynamic_nonvacuous (params : Core.Logic.InitEnvWFParams) :
     rcases hpr with rfl | rfl <;> refine ⟨nofun, nofun, nofun, fun b hb => ?_⟩ <;> cases hb <;>
       constructor <;>
       simp [bodyExprs, oneBlock, mainBody, LowerGlobals.cmdExprs, LowerGlobals.eOrN,
-        TransferCmd.guards, BoxReady, CmdReady, cmdTys, ltyHasCon, LExpr.hasCon,
-        LExpr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
+        TransferCmd.guards, BoxReady, CmdReady, cmdTys, ltyHasCon, Expr.hasCon,
+        Expr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
         LConst.dataNames, LMonoTy.int, LMonoTy.hasCon, LMonoTy.hasCon.list, boxTy]
   have hnames : NamesFree boxTy dynamicTy (Program.unordered noComposites).ctx :=
     ⟨nofun, nofun, nofun, ⟨noAny boxTy (by simp [boxTy]), noAny dynamicTy (by simp [dynamicTy])⟩,
@@ -211,7 +228,7 @@ theorem lowerDynamic_boxed_nonvacuous (params : Core.Logic.InitEnvWFParams) :
       constructor <;>
       simp [bodyExprs, oneBlock, mainBody, boxBody, toDynamic, LowerGlobals.cmdExprs,
         LowerGlobals.eOrN, TransferCmd.guards, BoxReady, CmdReady, cmdTys, ltyHasCon,
-        LExpr.hasCon, LExpr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
+        Expr.hasCon, Expr.opNames, dynAnnotated, MetaData.exprs, MetaData.empty, LConst.hasCon,
         LConst.dataNames, LMonoTy.int, LMonoTy.hasCon, LMonoTy.hasCon.list, boxTy, dynamicTy,
         toDynamicOp, fromDynamicOp, tcon, hop]
   have hnames : NamesFree boxTy dynamicTy (Program.unordered boxed).ctx :=
@@ -235,22 +252,22 @@ theorem lowerDynamic_boxed_nonvacuous (params : Core.Logic.InitEnvWFParams) :
 
 /-- The constructor `$NoBox : $Box`. -/
 private def noBox : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨"$NoBox", ()⟩ (isConstr := true) (inputs := []) (output := .tcons boxTy [])
+  LFuncG.mk ⟨"$NoBox", ()⟩ (isConstr := true) (inputs := []) (output := .tcons boxTy [])
 
 /-- The factory that declares `$NoBox`. -/
-private def noBoxFactory : Factory Core.CoreLParams := Factory.ofArray #[noBox]
+private def noBoxFactory : Factory Core.CoreLParams := FactoryG.ofArray #[noBox]
 
 /-- The one function of the factory is `$NoBox`. -/
 private theorem mem_noBox {g : LFunc Core.CoreLParams} (h : g ∈ noBoxFactory.toArray) :
     g = noBox := by
-  simpa using Factory.ofArray_mem h
+  simpa using FactoryG.ofArray_mem h
 
 /-- `$NoBox` is a function of the factory. -/
 private theorem noBox_mem : noBox ∈ noBoxFactory.toArray := by
   have hg : noBoxFactory[noBox.name.name]? = some noBox :=
-    Factory.get?_ofArray_of_mem (by simp) (by decide)
-  have he := Factory.getElem_mem_toArray _ _ (Factory.getElem?_some_implies_mem hg)
-  rwa [Factory.getElem?_some_getElem hg] at he
+    FactoryG.get?_ofArray_of_mem (by simp) (by decide)
+  have he := FactoryG.getElem_mem_toArray _ _ (FactoryG.getElem?_some_implies_mem hg)
+  rwa [FactoryG.getElem?_some_getElem hg] at he
 
 /-- `$NoBox` has no inputs. -/
 private theorem noBox_inputs (vt : TyVarVal) :
@@ -266,12 +283,12 @@ private noncomputable def noBoxInterp (tc : TyConstrInterp) [TyConstrInterp.AllI
   allInhabited := inferInstance
   interpConsistent := by
     refine ⟨fun g hg body hb => ?_, fun g hg ceval hc => ?_⟩
-    · rw [mem_noBox (Factory.getElem_mem_toArray _ _ hg)] at hb
+    · rw [mem_noBox (FactoryG.getElem_mem_toArray _ _ hg)] at hb
       cases hb
-    · rw [mem_noBox (Factory.getElem_mem_toArray _ _ hg)] at hc
+    · rw [mem_noBox (FactoryG.getElem_mem_toArray _ _ hg)] at hc
       cases hc
   axiomsSatisfied g hg ax hax := by
-    rw [mem_noBox (Factory.getElem_mem_toArray _ _ hg)] at hax
+    rw [mem_noBox (FactoryG.getElem_mem_toArray _ _ hg)] at hax
     cases hax
   constrConsistent := by
     refine ⟨fun f1 f2 h1 h2 _ _ hn => ?_, fun g hg _ vt a1 a2 _ => ?_, fun P hP s v hd => ?_⟩
@@ -325,7 +342,7 @@ private theorem unit_isNull (t : LMonoTy) (ht : isNullableTy t = true) :
   apply (LExpr.denoteEval_eq_mk_iff (M := noBoxF) (τ := .bool) rfl).mpr
   rcases nullable_cases ht with rfl | rfl
   all_goals
-    refine ⟨defines_of (by simp [noBoxF, noBoxInterp]) (by simp [apiCall, apiVar, mkApp, mkFvar,
+    refine ⟨defines_of (by simp [noBoxF, noBoxInterp]) (by simp [apiCall, apiVar, LExpr.mkApp,
       LExpr.LExpr.getVars]), LExpr.typeCheck_to_HasTypeA rfl, ?_⟩
     apply denote_eq_of_Denotes
     case hd =>

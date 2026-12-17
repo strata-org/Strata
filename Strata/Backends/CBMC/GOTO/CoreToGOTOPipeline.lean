@@ -67,7 +67,7 @@ unchanged. -/
 partial def renameExpr
     (rn : Std.HashMap String String)
     : Core.Expression.Expr → Core.Expression.Expr
-  | .fvar m name ty => .fvar m (renameIdent rn name) ty
+  | .read m name ty => .read m (renameIdent rn name) ty
   | .app m f e => .app m (renameExpr rn f) (renameExpr rn e)
   | .abs m name ty e => .abs m name ty (renameExpr rn e)
   | .quant m qk name ty tr e => .quant m qk name ty (renameExpr rn tr) (renameExpr rn e)
@@ -142,9 +142,9 @@ private partial def coreStmtsToGoto
         -- Inout args arrive as typeless fvars; `toGotoExprCtx` only accepts
         -- `(some ty)`, so recover the type from the typing env.
         let typedArgs := renamedArgs.map fun e => match e with
-          | .fvar m id none =>
+          | .read m id none =>
             match trans.T.context.types.find? id with
-            | some lty => Lambda.LExpr.fvar m id (some lty.toMonoTypeUnsafe)
+            | some lty => Lambda.LExpr.read m id (some lty.toMonoTypeUnsafe)
             | none => e
           | _ => e
         let argExprs ← typedArgs.mapM (located md ∘ toExpr)
@@ -406,9 +406,9 @@ private partial def hasCover : List Core.Statement → Bool
 
 /-- Names of the operators in `e` that the GOTO translation emits.
 Quantifier triggers are omitted because GOTO does not serialize them. -/
-private partial def gotoOpNames {T : Lambda.LExprParamsT} : Lambda.LExpr T → List String
+private partial def gotoOpNames {T : Lambda.LExprParamsT} {L : Type} : Lambda.LExpr T L → List String
   | .op _ name _ => [name.name]
-  | .const .. | .bvar .. | .fvar .. => []
+  | .const .. | .bvar .. | .read .. => []
   | .abs _ _ _ body => gotoOpNames body
   | .quant _ _ _ _ _ body => gotoOpNames body
   | .app _ fn arg => gotoOpNames fn ++ gotoOpNames arg
@@ -960,7 +960,7 @@ private def harnessStmts (entry : Core.Procedure) (callee : String)
   let assumes : List Core.Statement := entry.spec.preconditions.toList.mapIdx (fun i (_, chk) =>
     .cmd (.cmd (.assume s!"harness_pre_{i}" chk.expr md)))
   let inArgs : List (Imperative.CallArg Core.Expression) := entry.header.inputs.toList.map (fun (id, _) =>
-    if id ∈ outKeys then .inoutArg id else .inArg (.fvar default id none))
+    if id ∈ outKeys then .inoutArg id else .inArg (.read default id none))
   let outArgs : List (Imperative.CallArg Core.Expression) :=
     (entry.header.outputs.toList.filter (fun (id, _) => id ∉ inKeys)).map (fun (id, _) =>
       .outArg id)

@@ -36,7 +36,7 @@ ways to do so.
 
 - **Rewritten definitions.** A factory `G` whose functions are those of `F`, one by one, with the
   same name, signature, evaluator and constructor flag, and definitions that hold wherever `F`'s
-  do (`LFunc.Reframes`; for instance only the preconditions differ), has every model of `F`
+  do (`LFuncG.Reframes`; for instance only the preconditions differ), has every model of `F`
   (`Interp.reframe`), and a runtime factory over `F` carried to `G` evaluates every expression
   as it does (`ModeledFactory.reframe`, `eval_reframe`). Runs of call-free lists carry over to a
   factory that evaluates as another (`Imperative.BigStep.SameEval`, `brun_sameEval`,
@@ -44,22 +44,22 @@ ways to do so.
   reads a function's preconditions or measure.
 - **Smaller factories.** A model of `F` is one of a part `G` of it closed under the constructors
   of its datatype sorts (`FactoryRestricts`, `Interp.restrictPart`, `ModeledFactory.restrictPart`,
-  `Factory.agreeing`), and a model of a factory extending `F` with no new constructor of its
+  `FactoryG.agreeing`), and a model of a factory extending `F` with no new constructor of its
   datatypes is one of `F` (`FactoryExtends`, `Interp.restrictTo`, `runtimeFactoryOf_extends`).
 - **Agreement on the operators an expression mentions.** Factories that give the same function
   to every name a set admits resolve alike the calls whose operators the set admits
-  (`Factory.AgreeOn`, `Factory.callOfLFunc_congr`).
+  (`FactoryG.AgreeOn`, `FactoryG.callOfLFunc_congr`).
 - **Phases that keep the state's factory.** A property of the generator state and the factory
   that every step of a pass keeps holds after the pass (`KeepsGF`), and a rewrite of procedure
   bodies keeps the runtime factory and the axioms before every procedure (`eraseBody`,
   `runtimeFactoryOf_eq_of_eraseBody`, `axiomsBefore_eq_of_eraseBody`).
 
-Key definitions: `LFunc.Reframes`, `Interp.reframe`, `ModeledFactory.reframe`, `SameEval`,
-`FactoryReframes`, `FactoryRestricts`, `Interp.restrictPart`, `Factory.agreeing`, `FactoryExtends`,
-`Interp.restrictTo`, `Factory.AgreeOn`, `KeepsGF`, `eraseBody`.
+Key definitions: `LFuncG.Reframes`, `Interp.reframe`, `ModeledFactory.reframe`, `SameEval`,
+`FactoryReframes`, `FactoryRestricts`, `Interp.restrictPart`, `FactoryG.agreeing`, `FactoryExtends`,
+`Interp.restrictTo`, `FactoryG.AgreeOn`, `KeepsGF`, `eraseBody`.
 
 Key theorems: `eval_reframe`, `sameEval_reframe`, `brun_sameEval`, `breach_sameEval`,
-`swap_overapproximatesTraces`, `runtimeFactoryOf_extends`, `Factory.callOfLFunc_congr`,
+`swap_overapproximatesTraces`, `runtimeFactoryOf_extends`, `FactoryG.callOfLFunc_congr`,
 `runtimeFactoryOf_eq_of_eraseBody`, `axiomsBefore_eq_of_eraseBody`. -/
 
 public section
@@ -72,35 +72,35 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 
 /-- **`g` is `f` with other preconditions and another list of lemmas**: neither a model nor
     evaluation reads them. -/
-@[expose] def LFunc.Strips (f g : LFunc T) : Prop :=
+@[expose] def LFuncG.Strips (f g : LFunc T) : Prop :=
   ∃ pc ls, g = { f with preconditions := pc, lemmas := ls }
 
 omit [DecidableEq T.IDMeta] in
 /-- Rewriting preconditions and lemma lists keeps a function's name. -/
-theorem LFunc.Strips.name {f g : LFunc T} (h : f.Strips g) : g.name.name = f.name.name := by
+theorem LFuncG.Strips.name {f g : LFunc T} (h : f.Strips g) : g.name.name = f.name.name := by
   obtain ⟨_, _, rfl⟩ := h
   rfl
 
 omit [DecidableEq T.IDMeta] in
 /-- Every function is its own rewrite. -/
-theorem LFunc.Strips.refl (f : LFunc T) : f.Strips f := ⟨f.preconditions, f.lemmas, rfl⟩
+theorem LFuncG.Strips.refl (f : LFunc T) : f.Strips f := ⟨f.preconditions, f.lemmas, rfl⟩
 
 /-- The definition of a function holds of its rewrite wherever it holds. -/
-theorem LFunc.Strips.defHolds {f g : LFunc T} (h : f.Strips g) {F : Factory T}
+theorem LFuncG.Strips.defHolds {f g : LFunc T} (h : f.Strips g) {F : Factory T}
     {tc : TyConstrInterp} {op : OpInterp tc} (hd : f.DefHolds F tc op) : g.DefHolds F tc op := by
   obtain ⟨_, _, rfl⟩ := h
   exact hd
 
 section Strip
 
-variable {F G : Factory T} (h : List.Rel₂ LFunc.Strips F.toArray.toList G.toArray.toList)
+variable {F G : Factory T} (h : List.Rel₂ LFuncG.Strips F.toArray.toList G.toArray.toList)
 include h
 
 omit [DecidableEq T.IDMeta] in
 /-- A function of the first of two lists related one by one is related to one of the second. -/
 private theorem strips_mem_left {f : LFunc T} (hf : f ∈ F.toArray) :
     ∃ g ∈ G.toArray, f.Strips g := by
-  have key : ∀ {l l' : List (LFunc T)}, List.Rel₂ LFunc.Strips l l' → f ∈ l →
+  have key : ∀ {l l' : List (LFunc T)}, List.Rel₂ LFuncG.Strips l l' → f ∈ l →
       ∃ g ∈ l', f.Strips g := by
     intro l l' hr
     induction hr with
@@ -117,7 +117,7 @@ omit [DecidableEq T.IDMeta] in
 /-- A function of the second of two lists related one by one is related to one of the first. -/
 private theorem strips_mem_right {g : LFunc T} (hg : g ∈ G.toArray) :
     ∃ f ∈ F.toArray, f.Strips g := by
-  exact (Factory.forall₂_mem_right h (Array.mem_toList_iff.mpr hg)).elim fun f ⟨hf, hr⟩ =>
+  exact (FactoryG.forall₂_mem_right h (Array.mem_toList_iff.mpr hg)).elim fun f ⟨hf, hr⟩ =>
     ⟨f, Array.mem_toList_iff.mp hf, hr⟩
 
 omit [DecidableEq T.IDMeta] in
@@ -125,11 +125,11 @@ omit [DecidableEq T.IDMeta] in
     of the first. -/
 private theorem strips_isGroundConstr (n : String) (as : List LSort) (s : LSort)
     (hG : G.isGroundConstr n as s = true) : F.isGroundConstr n as s = true := by
-  simp only [Factory.isGroundConstr] at hG ⊢
+  simp only [FactoryG.isGroundConstr] at hG ⊢
   cases hg : G[n]? with
   | none => simp [hg] at hG
   | some g =>
-    obtain ⟨f, hf, _, _, rfl⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h hg
+    obtain ⟨f, hf, _, _, rfl⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h hg
     simpa [hf, hg] using hG
 
 omit [DecidableEq T.IDMeta] in
@@ -145,7 +145,7 @@ private theorem strips_isDatatypeSort_iff (s : LSort) :
     exact ⟨_, hg, hc, vt, hs⟩
 
 /-- **A model of `F` is a model of `G`**, when the functions of `G` are those of `F` with other
-    preconditions and lemma lists (`LFunc.Strips`), one by one: the same interpretations of type
+    preconditions and lemma lists (`LFuncG.Strips`), one by one: the same interpretations of type
     constructors and operators. -/
 @[expose] noncomputable def Interp.strip (I : Interp F) : Interp G where
   tcInterp := I.tcInterp
@@ -153,18 +153,18 @@ private theorem strips_isDatatypeSort_iff (s : LSort) :
   allInhabited := I.allInhabited
   interpConsistent := by
     refine ⟨fun n hn b hb => ?_, fun n hn ce hc => ?_⟩
-    · obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-        (Factory.getElem?_of_mem hn)
+    · obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+        (FactoryG.getElem?_of_mem hn)
       exact (hr.defHolds (I.defHolds hf)).1 b hb
-    · obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-        (Factory.getElem?_of_mem hn)
-      exact LFunc.InterpConsistentEval.mono (F := F)
+    · obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+        (FactoryG.getElem?_of_mem hn)
+      exact LFuncG.InterpConsistentEval.mono (F := F)
         (fun _ he => LExpr.ctorsIn_mono (strips_isGroundConstr h) he)
         ((hr.defHolds (I.defHolds hf)).2.1 ce hc)
   axiomsSatisfied := by
     intro n hn ax hax
-    obtain ⟨f, hf, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => r.name) h
-      (Factory.getElem?_of_mem hn)
+    obtain ⟨f, hf, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => r.name) h
+      (FactoryG.getElem?_of_mem hn)
     exact (hr.defHolds (I.defHolds hf)).2.2 ax hax
   constrConsistent := by
     have hC := I.constrConsistent
@@ -185,7 +185,7 @@ end Strip
 /-- **A runtime factory carried to a factory with rewritten preconditions and lemma lists**
     (`Interp.strip`), with the same sorts of residual type variables. -/
 @[expose] noncomputable def ModeledFactory.strip (M : ModeledFactory T) {G : Factory T}
-    (h : List.Rel₂ LFunc.Strips M.factory.toArray.toList G.toArray.toList) :
+    (h : List.Rel₂ LFuncG.Strips M.factory.toArray.toList G.toArray.toList) :
     ModeledFactory T :=
   ⟨G, M.model.strip h, M.tyVarVal⟩
 
@@ -199,7 +199,7 @@ open Lambda Imperative
     rewrite of their preconditions and lemma lists. -/
 abbrev FactoryStrips (M : Lambda.ModeledFactory CoreLParams) (G : Lambda.Factory CoreLParams) :
     Prop :=
-  List.Rel₂ (LFunc.Strips (T := CoreLParams)) M.factory.toArray.toList G.toArray.toList
+  List.Rel₂ (LFuncG.Strips (T := CoreLParams)) M.factory.toArray.toList G.toArray.toList
 
 /-- **A carried runtime factory evaluates every expression as the original.** -/
 theorem eval_strip (M : Lambda.ModeledFactory CoreLParams) {G : Lambda.Factory CoreLParams}
@@ -234,12 +234,12 @@ variable {T : LExprParams}
 
 /-- **`F` and `G` agree on the names `R` admits**: each such name names the same function, or
     none, in both. -/
-@[expose] def Factory.AgreeOn (R : String → Prop) (F G : @Factory T) : Prop :=
+@[expose] def FactoryG.AgreeOn (R : String → Prop) (F G : @Factory T) : Prop :=
   ∀ n, R n → F[n]? = G[n]?
 
 /-- The head of an application spine is one of its subterms, so its operators are among the
     spine's. -/
-theorem getLFuncCall_go_ops (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+theorem getLFuncCall_go_ops (e : LExprM T) (acc : List (LExprM T)) :
     ∀ o ∈ LExpr.getOps (getLFuncCall.go e acc).1, o ∈ LExpr.getOps e := by
   fun_induction getLFuncCall.go e acc with
   | case1 m e' a1 m' a2 acc ih =>
@@ -247,12 +247,12 @@ theorem getLFuncCall_go_ops (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
     have h := ih o ho
     simp only [LExpr.getOps, List.mem_append] at h ⊢
     exact .inl (.inl h)
-  | case2 => intro o ho; simp_all [LExpr.getOps]
+  | case2 => intro o ho; simp_all
   | case3 => intro o ho; exact ho
 
 /-- The arguments of an application spine are among its subterms and the accumulated ones, so
     their operators are among theirs. -/
-theorem getLFuncCall_go_args_ops (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+theorem getLFuncCall_go_args_ops (e : LExprM T) (acc : List (LExprM T)) :
     ∀ a ∈ (getLFuncCall.go e acc).2, ∀ o ∈ LExpr.getOps a,
       o ∈ LExpr.getOps e ∨ ∃ b ∈ acc, o ∈ LExpr.getOps b := by
   fun_induction getLFuncCall.go e acc with
@@ -274,12 +274,12 @@ theorem getLFuncCall_go_args_ops (e : LExpr T.mono) (acc : List (LExpr T.mono)) 
   | case3 e acc => intro a ha o ho; exact .inr ⟨a, ha, ho⟩
 
 /-- The arguments of a call have their operators among the call's. -/
-private theorem Factory.callOfLFunc_args_ops {F : @Factory T} {e : LExpr T.mono} {b : Bool}
-    {op : LExpr T.mono} {args : List (LExpr T.mono)} {f : LFunc T}
+private theorem FactoryG.callOfLFunc_args_ops {F : @Factory T} {e : LExprM T} {b : Bool}
+    {op : LExprM T} {args : List (LExprM T)} {f : LFunc T}
     (hc : F.callOfLFunc e b = some (op, args, f)) :
     ∀ a ∈ args, ∀ o ∈ LExpr.getOps a, o ∈ LExpr.getOps e := by
   have hg := getLFuncCall_go_args_ops e []
-  unfold Factory.callOfLFunc getLFuncCall at hc
+  unfold FactoryG.callOfLFunc getLFuncCall at hc
   rcases hgo : getLFuncCall.go e [] with ⟨hd, as⟩
   rw [hgo] at hc hg
   cases hd <;> simp only [reduceCtorEq] at hc
@@ -291,17 +291,17 @@ private theorem Factory.callOfLFunc_args_ops {F : @Factory T} {e : LExpr T.mono}
     · cases hc
 
 /-- **A call is resolved alike by factories that agree on its operators.** -/
-theorem Factory.callOfLFunc_congr {R : String → Prop} {F G : @Factory T} (h : F.AgreeOn R G)
-    {e : LExpr T.mono} (he : e.OpsIn (fun o => R o.name)) (b : Bool) :
+theorem FactoryG.callOfLFunc_congr {R : String → Prop} {F G : @Factory T} (h : F.AgreeOn R G)
+    {e : LExprM T} (he : e.OpsIn (fun o => R o.name)) (b : Bool) :
     F.callOfLFunc e b = G.callOfLFunc e b := by
-  unfold Factory.callOfLFunc getLFuncCall
+  unfold FactoryG.callOfLFunc getLFuncCall
   have hops := getLFuncCall_go_ops e []
   rcases hg : getLFuncCall.go e [] with ⟨hd, args⟩
   rw [hg] at hops
   cases hd with
   | op m o ty =>
     simp only
-    rw [h o.name (he o (hops o (by simp [LExpr.getOps])))]
+    rw [h o.name (he o (hops o (by simp)))]
   | _ => rfl
 
 end Lambda
@@ -317,15 +317,15 @@ open Core Imperative Lambda
 /-- A function `F` stores, a factory extending `F` stores. -/
 private theorem FactoryExtends.mem_toArray {F F' : Lambda.Factory CoreLParams}
     (h : FactoryExtends F F') {f : LFunc CoreLParams} (hf : f ∈ F.toArray) : f ∈ F'.toArray :=
-  Lambda.Factory.getElem?_is_some_implies_mem
-    (h _ _ (Lambda.Factory.getElem?_of_mem_toArray F f hf))
+  Lambda.FactoryG.getElem?_is_some_implies_mem
+    (h _ _ (Lambda.FactoryG.getElem?_of_mem_toArray F f hf))
 
 /-- A name `F` holds, a factory extending `F` holds, for the same function. -/
 private theorem FactoryExtends.getElem {F F' : Lambda.Factory CoreLParams}
     (h : FactoryExtends F F') {n : String} (hn : n ∈ F) :
     ∃ hn' : n ∈ F', F'[n]'hn' = F[n]'hn :=
-  have h' := h n _ (Lambda.Factory.getElem?_of_mem hn)
-  ⟨Lambda.Factory.getElem?_some_implies_mem h', Lambda.Factory.getElem?_some_getElem h'⟩
+  have h' := h n _ (Lambda.FactoryG.getElem?_of_mem hn)
+  ⟨Lambda.FactoryG.getElem?_some_implies_mem h', Lambda.FactoryG.getElem?_some_getElem h'⟩
 
 /-- **A model of a factory extending `F` with no new constructor of its datatypes is a model of
     `F`**, with the same interpretation. -/
@@ -342,9 +342,9 @@ def Interp.restrictTo {F F' : Lambda.Factory CoreLParams} (hext : FactoryExtends
     · obtain ⟨hn', he⟩ := hext.getElem hn
       have hc := I.interpConsistent.2 n hn' ce (he ▸ hce)
       rw [he] at hc
-      refine LFunc.InterpConsistentEval.mono (fun _ he' => LExpr.ctorsIn_mono ?_ he') hc
+      refine LFuncG.InterpConsistentEval.mono (fun _ he' => LExpr.ctorsIn_mono ?_ he') hc
       intro m as s hm
-      simp only [Lambda.Factory.isGroundConstr] at hm ⊢
+      simp only [Lambda.FactoryG.isGroundConstr] at hm ⊢
       cases hg : F[m]? with
       | none => simp [hg] at hm
       | some g => simpa [hext m g hg, hg] using hm

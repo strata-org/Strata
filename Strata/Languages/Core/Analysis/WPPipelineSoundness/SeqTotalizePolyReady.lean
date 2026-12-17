@@ -62,8 +62,8 @@ open Core Imperative Lambda Core.Specification.Analysis Core.Specification.Analy
     the factory's functions of their names, and are added when new. -/
 @[expose] def pfFinal (ds : List Decl) (F : Lambda.Factory CoreLParams) :
     Lambda.Factory CoreLParams :=
-  (declaredOf ds).foldl Lambda.Factory.pushIfNew
-    (Lambda.Factory.ofArray (F.toArray.map (overrideBy (declaredOf ds))))
+  (declaredOf ds).foldl Lambda.FactoryG.pushIfNew
+    (Lambda.FactoryG.ofArray (F.toArray.map (overrideBy (declaredOf ds))))
 
 /-- A loop over declarations whose body runs one `dtAdd` step leaves the state and returns the
     `dtAdd` fold. -/
@@ -135,11 +135,11 @@ private theorem rel₂_foldl_pushIfNew {R : LFunc CoreLParams → LFunc CoreLPar
     (hname : ∀ g g', R g g' → g'.name.name = g.name.name) :
     ∀ {l l' : List (LFunc CoreLParams)}, List.Rel₂ R l l' → ∀ {F F' : Lambda.Factory CoreLParams},
       List.Rel₂ R F.toArray.toList F'.toArray.toList →
-      List.Rel₂ R (l.foldl Factory.pushIfNew F).toArray.toList
-        (l'.foldl Factory.pushIfNew F').toArray.toList
+      List.Rel₂ R (l.foldl FactoryG.pushIfNew F).toArray.toList
+        (l'.foldl FactoryG.pushIfNew F').toArray.toList
   | _, _, .nil => fun h => h
   | _, _, .cons hr hl => fun h =>
-    rel₂_foldl_pushIfNew hname hl (Factory.forall₂_pushIfNew hname h hr)
+    rel₂_foldl_pushIfNew hname hl (FactoryG.forall₂_pushIfNew hname h hr)
 
 /-- A successful `tryPush` fold onto the second of two related factories succeeds onto the first,
     with related results. -/
@@ -160,12 +160,12 @@ private theorem foldlM_tryPush_rel {R : LFunc CoreLParams → LFunc CoreLParams 
       cases hok
     rw [hp] at hok
     have hn : f.name.name ∉ F := fun hm => by
-      have hm' := (Factory.mem_of_forall₂ hname h _).2 hm
-      simp [Factory.tryPush, hm'] at hp
-    have hF : F.tryPush f = .ok (F.pushIfNew f) := by simp [Factory.tryPush, Factory.pushIfNew, hn]
+      have hm' := (FactoryG.mem_of_forall₂ hname h _).2 hm
+      simp [FactoryG.tryPush, hm'] at hp
+    have hF : F.tryPush f = .ok (F.pushIfNew f) := by simp [FactoryG.tryPush, FactoryG.pushIfNew, hn]
     rw [hF]
     exact foldlM_tryPush_rel hname hrefl l
-      (Factory.tryPush_eq_pushIfNew hp ▸ Factory.forall₂_pushIfNew hname h (hrefl f)) hok
+      (FactoryG.tryPush_eq_pushIfNew hp ▸ FactoryG.forall₂_pushIfNew hname h (hrefl f)) hok
 
 /-- `dtAdd` of the totalization of a declaration is `dtAdd` of the declaration. -/
 private theorem dtAdd_totDecl (F : Lambda.Factory CoreLParams) (d : Decl) :
@@ -201,7 +201,7 @@ theorem foldlM_dtAdd_rel {R : LFunc CoreLParams → LFunc CoreLParams → Prop}
             cases hd
           rw [hb] at hd
           simp only [Except.bind] at hd ⊢
-          unfold Factory.addFactory Factory.tryAddAll at hd ⊢
+          unfold FactoryG.addFactory FactoryG.tryAddAll at hd ⊢
           rw [← Array.foldlM_toList] at hd ⊢
           exact foldlM_tryPush_rel hname hrefl _ h hd
         all_goals exact ⟨F, rfl, (Except.ok.inj hd) ▸ h⟩
@@ -239,7 +239,7 @@ theorem pfFinal_rel {ds ds' : List Decl} (hD : List.Rel₂ TotRel (declaredOf ds
     List.Rel₂ TotRel (pfFinal ds F).toArray.toList (pfFinal ds' G).toArray.toList := by
   have hn : ∀ g g' : LFunc CoreLParams, TotRel g g' → g'.name.name = g.name.name :=
     fun _ _ r => r.name
-  unfold pfFinal Factory.ofArray Factory.append
+  unfold pfFinal FactoryG.ofArray FactoryG.append
   refine rel₂_foldl_pushIfNew hn hD ?_
   rw [← Array.foldl_toList, ← Array.foldl_toList, Array.toList_map, Array.toList_map]
   exact rel₂_foldl_pushIfNew hn (rel₂_map (fun _ _ => overrideBy_rel hD) h) .nil
@@ -305,18 +305,18 @@ private theorem TotRel.sameSigC {f g : LFunc CoreLParams} (h : TotRel f g) : Sam
 private theorem rel_mem {F G : Lambda.Factory CoreLParams}
     (h : List.Rel₂ TotRel F.toArray.toList G.toArray.toList) {n : String} (hf : n ∈ G) :
     ∃ hn : n ∈ F, TotRel (F[n]'hn) (G[n]'hf) := by
-  obtain ⟨g, hg, hr⟩ := Factory.getElem?_of_forall₂ (fun _ _ r => TotRel.name r) h
-    (Factory.getElem?_of_mem hf)
-  refine ⟨Factory.getElem?_some_implies_mem hg, ?_⟩
-  rw [Factory.getElem?_some_getElem hg]
+  obtain ⟨g, hg, hr⟩ := FactoryG.getElem?_of_forall₂ (fun _ _ r => TotRel.name r) h
+    (FactoryG.getElem?_of_mem hf)
+  refine ⟨FactoryG.getElem?_some_implies_mem hg, ?_⟩
+  rw [FactoryG.getElem?_some_getElem hg]
   exact hr
 
 /-- **A factory related function by function to one sound for evaluation is sound for
     evaluation**, when it resolves the checked sequence operations and their twins to Core's
     built-ins. -/
 theorem evalSoundWF_of_rel {F G : Lambda.Factory CoreLParams}
-    (hrel : List.Rel₂ TotRel F.toArray.toList G.toArray.toList) (hF : Factory.EvalSoundWF F)
-    (hB' : SeqBuiltins G) (hT' : TwinBuiltins G) : Factory.EvalSoundWF G := by
+    (hrel : List.Rel₂ TotRel F.toArray.toList G.toArray.toList) (hF : FactoryG.EvalSoundWF F)
+    (hB' : SeqBuiltins G) (hT' : TwinBuiltins G) : FactoryG.EvalSoundWF G := by
   obtain ⟨⟨tf, hwf⟩, hstep⟩ := hF
   have hFG := rel₂_imp (fun _ _ r => TotRel.sameSig r) hrel
   have hGF := rel₂_flip (S := SameSig) (fun _ _ r => by
@@ -330,11 +330,11 @@ theorem evalSoundWF_of_rel {F G : Lambda.Factory CoreLParams}
     · exact opsConsistent_sameSigC hFG hc he
     · exact opsConsistent_tot hB' hT' (opsConsistent_sameSigC hFG hc he)
   refine ⟨⟨tf, ⟨⟨fun lf hlf => ?_⟩, fun lf hlf hc => ?_, hwf.tfWF⟩⟩, fun tyMap => ?_⟩
-  · obtain ⟨g, hg, hr⟩ := Factory.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
+  · obtain ⟨g, hg, hr⟩ := FactoryG.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
     rcases hr with rfl | rfl
     · exact hwf.factoryWF.lfuncs_wf _ (Array.mem_toList_iff.1 hg)
     · exact lfuncWF_totLF (hwf.factoryWF.lfuncs_wf g (Array.mem_toList_iff.1 hg))
-  · obtain ⟨g, hg, hr⟩ := Factory.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
+  · obtain ⟨g, hg, hr⟩ := FactoryG.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
     rcases hr with rfl | rfl
     · exact hwf.constrWF _ (Array.mem_toList_iff.1 hg) hc
     · obtain ⟨d, hd, c, hcm, rfl⟩ :=
@@ -420,26 +420,26 @@ theorem simplifyEvalSoundWF_of_rel {F G : Lambda.Factory CoreLParams}
     fun m o ty fn ce md args r hfn hce hop hev hargs => ?_,
     fun tyMap f hf body S args hb hlen hargs => ?_,
     fun tyMap f hf ce md opTy args result hce h hargs => ?_⟩
-  · obtain ⟨g, hg, hr⟩ := Factory.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
+  · obtain ⟨g, hg, hr⟩ := FactoryG.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
     rcases hr with rfl | rfl
     · exact hwf.factoryWF.lfuncs_wf _ (Array.mem_toList_iff.1 hg)
     · exact lfuncWF_totLF (hwf.factoryWF.lfuncs_wf g (Array.mem_toList_iff.1 hg))
-  · obtain ⟨g, hg, hr⟩ := Factory.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
+  · obtain ⟨g, hg, hr⟩ := FactoryG.forall₂_mem_right hrel (Array.mem_toList_iff.2 hlf)
     rcases hr with rfl | rfl
     · exact hwf.constrWF _ (Array.mem_toList_iff.1 hg) hc
     · obtain ⟨d, hd, c, hcm, rfl⟩ :=
         hwf.constrWF g (Array.mem_toList_iff.1 hg) ((totLF_sig g).2.2.2.2.2 ▸ hc)
       exact ⟨d, hd, c, hcm, totLF_constrFunc c d⟩
   rotate_left 3
-  · have hf := Factory.getElem?_some_implies_mem hfn
+  · have hf := FactoryG.getElem?_some_implies_mem hfn
     obtain ⟨hn, he⟩ := rel_mem hrel hf
-    rw [Factory.getElem?_some_getElem hfn] at he
+    rw [FactoryG.getElem?_some_getElem hfn] at he
     obtain ⟨-, -, -, -, h4, -⟩ := totLF_sig (F[o.name]'hn)
     have hce' : (F[o.name]'hn).concreteEval = some ce := by
       rcases he with rfl | rfl
       · exact hce
       · exact h4 ▸ hce
-    exact opsConsistent_sameSigC hFG hc (heo m o ty _ ce md args r (Factory.getElem?_of_mem hn)
+    exact opsConsistent_sameSigC hFG hc (heo m o ty _ ce md args r (FactoryG.getElem?_of_mem hn)
       hce' (opsConsistent_sameSigC hGF hc' hop) hev
       fun a ha => opsConsistent_sameSigC hGF hc' (hargs a ha))
   rotate_right 3
@@ -516,7 +516,7 @@ private theorem foldlM_dtAdd_keep {n : String} {c : LFunc CoreLParams} :
         · rw [hb] at hd
           cases hd
         rw [hb] at hd
-        rw [Factory.getElem?_addFactory hd, hc]
+        rw [FactoryG.getElem?_addFactory hd, hc]
         rfl
       all_goals exact (Except.ok.inj hd) ▸ hc
     all_goals exact (Except.ok.inj hd) ▸ hc
@@ -535,9 +535,9 @@ private theorem pfFinal_keep {ds : List Decl} {F : Lambda.Factory CoreLParams} {
     {c : LFunc CoreLParams} (hc : F[n]? = some c) (hn : ∀ f ∈ declaredOf ds, f.name.name ≠ n) :
     (pfFinal ds F)[n]? = some c := by
   unfold pfFinal
-  refine Factory.getElem?_foldl_pushIfNew_of _ ?_
-  rw [Factory.getElem?_ofArray_map F _ (overrideBy_name _), hc]
-  have hcn := Factory.getElem?_name hc
+  refine FactoryG.getElem?_foldl_pushIfNew_of _ ?_
+  rw [FactoryG.getElem?_ofArray_map F _ (overrideBy_name _), hc]
+  have hcn := FactoryG.getElem?_name hc
   simp only [Option.map_some, overrideBy, Option.some.injEq]
   rw [List.find?_eq_none.2 fun f hf => by simpa [hcn] using hn f hf]
   rfl
@@ -613,8 +613,8 @@ private theorem funcs_not_core {moreFns : Lambda.Factory CoreLParams}
     ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.name.name ∉ Core.Factory := by
   obtain ⟨hB, ⟨hK, -⟩, -⟩ := hinv
   intro d hd f hf hc
-  have hg := Factory.getElem?_of_mem hc
-  have hs := core_kept hK rfl _ _ hg ((Factory.getElem?_name hg).symm ▸ hc)
+  have hg := FactoryG.getElem?_of_mem hc
+  have hs := core_kept hK rfl _ _ hg ((FactoryG.getElem?_name hg).symm ▸ hc)
   rw [hB.funcNamesNotInState d hd f hf] at hs
   cases hs
 
@@ -691,8 +691,8 @@ private theorem twin?_mem {n t : String} (h : twin? n = some t) : t ∈ twinName
 
 /-- `F` with every function named in `twinNames` replaced by, or extended with, `univFn`. -/
 @[expose] def twinsUniv (F : Lambda.Factory CoreLParams) : Lambda.Factory CoreLParams :=
-  (twinNames.map univFn).foldl Factory.pushIfNew
-    (Factory.ofArray (F.toArray.map fun f =>
+  (twinNames.map univFn).foldl FactoryG.pushIfNew
+    (FactoryG.ofArray (F.toArray.map fun f =>
       if f.name.name ∈ twinNames then univFn f.name.name else f))
 
 /-- `univFn` has the type scheme `∀ a. a`. -/
@@ -705,7 +705,7 @@ private theorem univFn_name (n : String) : (univFn n).name.name = n := rfl
 private theorem twinsUniv_getElem? (F : Lambda.Factory CoreLParams) (n : String) :
     (twinsUniv F)[n]? = if n ∈ twinNames then some (univFn n) else F[n]? := by
   unfold twinsUniv
-  rw [Factory.getElem?_foldl_pushIfNew, Factory.getElem?_ofArray_map F _ (fun f => by
+  rw [FactoryG.getElem?_foldl_pushIfNew, FactoryG.getElem?_ofArray_map F _ (fun f => by
     split <;> rfl)]
   rcases hF : F[n]? with _ | f
   · split
@@ -718,7 +718,7 @@ private theorem twinsUniv_getElem? (F : Lambda.Factory CoreLParams) (n : String)
         obtain ⟨m, hm, rfl⟩ := List.mem_map.1 hg
         simp only [univFn_name, beq_iff_eq] at hgn
         exact h (hgn ▸ hm)
-  · have hn := Factory.getElem?_name hF
+  · have hn := FactoryG.getElem?_name hF
     subst hn
     simp only [Option.map_some, Option.some_or]
     split <;> rfl
@@ -729,7 +729,7 @@ private theorem twinsUniv_isGroundConstr {F : Lambda.Factory CoreLParams}
     (hF : ∀ n ∈ twinNames, ∀ f, F[n]? = some f → f.isConstr = Bool.false) (n : String)
     (as : List LSort) (s : LSort) :
     (twinsUniv F).isGroundConstr n as s = F.isGroundConstr n as s := by
-  unfold Factory.isGroundConstr
+  unfold FactoryG.isGroundConstr
   rw [twinsUniv_getElem?]
   by_cases hn : n ∈ twinNames <;> simp only [hn, ↓reduceIte]
   rcases hf : F[n]? with _ | f
@@ -746,8 +746,8 @@ private theorem binderAnnotations_tot (e : Expression.Expr) :
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> rfl
-  | _ => simp_all [tot, LExpr.binderAnnotations]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- An operator annotation of `tot e` is one of `e`, or names a twin. -/
 private theorem opAnnots_tot (e : Expression.Expr) :
@@ -772,8 +772,8 @@ private theorem opAnnots_tot_snd (e : Expression.Expr) :
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> simp [LExpr.opAnnots]
-  | _ => simp_all [tot, LExpr.opAnnots]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- `tot` keeps the constants of an expression. -/
 private theorem getConsts_tot (e : Expression.Expr) :
@@ -781,8 +781,8 @@ private theorem getConsts_tot (e : Expression.Expr) :
   induction e with
   | op m o ty =>
     simp only [tot]
-    split <;> rfl
-  | _ => simp_all [tot, LExpr.getConsts]
+    split <;> simp
+  | _ => simp_all [tot]
 
 /-- No function of `F` under a name of `twinNames` is a constructor. -/
 abbrev TwinsNotConstrs (F : Lambda.Factory CoreLParams) : Prop :=
@@ -805,15 +805,23 @@ private theorem exprWellTyped_tot {C : LContext CoreLParams} {ts : TypeSpec.Type
   · by_cases hn : o.name ∈ twinNames
     · refine ⟨univFn o.name, ["a"], .ftvar "a", ?_, univFn_type _, Subst.singleton "a" ty,
         (LMonoTy.subst_singleton_self "a" ty).symm⟩
-      simp only [twinCtx, twinsUniv_getElem?, hn, ↓reduceIte]
+      simp only [twinCtx]
+      rw [twinsUniv_getElem?]
+      simp only [hn, ↓reduceIte]
     · rcases opAnnots_tot e _ ho with ho | ho
-      · simp only [twinCtx, twinsUniv_getElem?, hn, ↓reduceIte]
+      · simp only [twinCtx]
+        rw [twinsUniv_getElem?]
+        simp only [hn, ↓reduceIte]
         exact hoi o ty ho
       · exact absurd ho hn
   · by_cases hn : o.name ∈ twinNames
-    · simp [twinCtx, twinsUniv_getElem?, hn]
+    · simp only [twinCtx]
+      rw [twinsUniv_getElem?]
+      simp [hn]
     · rcases getOps_tot e o ho with ho | ⟨_, ht⟩
-      · simp only [twinCtx, twinsUniv_getElem?, hn, ↓reduceIte]
+      · simp only [twinCtx]
+        rw [twinsUniv_getElem?]
+        simp only [hn, ↓reduceIte]
         exact hok o ho
       · exact absurd (twin?_mem ht) hn
   · rw [getConsts_tot] at hc
@@ -823,7 +831,9 @@ private theorem exprWellTyped_tot {C : LContext CoreLParams} {ts : TypeSpec.Type
 theorem twinCtx_twinsNotConstrs (C : LContext CoreLParams) :
     ∀ n ∈ twinNames, ∀ f, (twinCtx C).functions[n]? = some f → f.isConstr = Bool.false :=
   fun n hn f hf => by
-    simp only [twinCtx, twinsUniv_getElem?, hn, ↓reduceIte, Option.some.injEq] at hf
+    simp only [twinCtx] at hf
+    rw [twinsUniv_getElem?] at hf
+    simp only [hn, ↓reduceIte, Option.some.injEq] at hf
     exact hf ▸ rfl
 
 /-- The context that types the twins keeps the functions named in `loopCheckOpNames`, so it
@@ -835,7 +845,9 @@ theorem twinCtx_loopCheckNotConstrs {C : LContext CoreLParams}
   have hnt : n ∉ twinNames := by
     simp only [loopCheckOpNames, List.mem_cons, List.not_mem_nil, or_false] at hn
     rcases hn with rfl | rfl <;> decide
-  simpa only [twinCtx, twinsUniv_getElem?, hnt, ↓reduceIte] using hf)
+  simp only [twinCtx] at hf
+  rw [twinsUniv_getElem?] at hf
+  simpa only [hnt, ↓reduceIte] using hf)
 
 /-- Registering a type keeps the function table, so it commutes with `twinCtx`. -/
 private theorem addKnownTypeWithError_twinCtx {C C' : LContext CoreLParams} {k : KnownType}

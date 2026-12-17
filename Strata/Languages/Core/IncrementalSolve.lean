@@ -2022,7 +2022,7 @@ asked the per-obligation question. A caller that compares verdicts across modes 
 def verify (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List AbstractedPhase := [])
     (entryFacts : ProgramFactSet := ProgramFactSet.empty)
     (pipeline : Option (ValidatedPipeline entryFacts) := none)

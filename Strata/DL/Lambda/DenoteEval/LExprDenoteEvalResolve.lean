@@ -34,18 +34,18 @@ namespace LExpr
 /-- Annotating the free variables of `e` with annotations defined on each of them gives the same
 expression whatever annotations `e` gives them. -/
 private theorem annotateFvars_eraseFvarTys {ann : Identifier T.IDMeta → Option LMonoTy}
-    (e : LExpr T.mono) (h : ∀ x ∈ LExpr.getVars e, (ann x).isSome) :
+    (e : LExprM T) (h : ∀ x ∈ LExpr.getVars e, (ann x).isSome) :
     e.eraseFvarTys.annotateFvars ann = e.annotateFvars ann := by
   induction e with
-  | fvar m x ty =>
-    obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 (h x (by simp [LExpr.getVars]))
-    simp [eraseFvarTys, annotateFvars, ht]
-  | _ => simp_all [eraseFvarTys, annotateFvars, LExpr.getVars]
+  | read m x ty =>
+    obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 (h x (by simp))
+    simp [eraseFvarTys, ht]
+  | _ => simp_all [eraseFvarTys]
 
 variable [DecidableEq T.IDMeta]
 
 /-- **The annotations of free variables do not change the value of an expression.** -/
-theorem denoteEval_eraseFvarTys (M : ModeledFactory T) (σ : ValStore T) (e : LExpr T.mono) :
+theorem denoteEval_eraseFvarTys (M : ModeledFactory T) (σ : ValStore T) (e : LExprM T) :
     e.eraseFvarTys.denoteEval M σ = e.denoteEval M σ := by
   have hv := getVars_eraseFvarTys e
   refine Option.ext fun v => ?_
@@ -55,7 +55,7 @@ theorem denoteEval_eraseFvarTys (M : ModeledFactory T) (σ : ValStore T) (e : LE
     annotateFvars_eraseFvarTys e fun x hx => by
       obtain ⟨w, hw, -⟩ := hd x hx
       simp [ValStore.ann, hw]
-  have hval : ∀ (a b : LExpr T.mono) (hab : a = b) τ ha hb,
+  have hval : ∀ (a b : LExprM T) (hab : a = b) τ ha hb,
       (letI := M.model.allInhabited
        LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal .nil
          a τ ha) =
@@ -85,7 +85,7 @@ with types that have no type variable and no alias of the context (`AnnotsGround
 of `LExpr.resolve`, under every substitution that absorbs the resolver's final one, has the
 value of the input in every store. -/
 theorem denoteEval_resolve {C : LContext T} {Env Env' : TEnv T.IDMeta}
-    {e : LExpr T.mono} {et : LExprT T.mono}
+    {e : LExprM T} {et : LExprT T.mono}
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env)
     (h_fwf : FactorySigWF C.functions)

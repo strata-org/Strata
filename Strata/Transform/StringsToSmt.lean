@@ -602,7 +602,7 @@ def eqSafe : LMonoTy → Bool
 def annotTy? (Δ : List LMonoTy) : Expr → Option LMonoTy
   | .const _ c => some c.ty
   | .op _ _ ty => ty
-  | .fvar _ _ ty => ty
+  | .read _ _ ty => ty
   | .bvar _ i => Δ[i]?
   | .abs _ _ (some t) b => (annotTy? (t :: Δ) b).map (LMonoTy.arrow t)
   | .abs _ _ none _ => none
@@ -802,7 +802,7 @@ def seqGuardFunc (P : String) (o : CoreIdent) (b : SeqBound) (a ty : LMonoTy) :
   let ins := tys.dropLast
   let m := ExprSourceLoc.synthesized "stringsToSmt"
   let params := (seqParamNames ins.length).zip ins
-  let vars : List Expr := params.map fun (n, t) => .fvar m ⟨n, ()⟩ (some t)
+  let vars : List Expr := params.map fun (n, t) => .read m ⟨n, ()⟩ (some t)
   match vars with
   | s :: i :: _ =>
     let op' : Expr := .op m (canonOp o (some ty)) (some ty')
@@ -829,7 +829,7 @@ def absName (P : String) (k : Nat) : String := P ++ ".Abs." ++ toString k
     or free variables of one name and annotation. -/
 def sameAtom : Expr → Expr → Bool
   | .bvar _ i, .bvar _ j => i == j
-  | .fvar _ x tx, .fvar _ y ty => x == y && tx == ty
+  | .read _ x tx, .read _ y ty => x == y && tx == ty
   | _, _ => false
 
 /-- The variables a term is read through: its free variables and its loose bound variables (a
@@ -840,7 +840,7 @@ where
   /-- The variables of `e` under `d` binders, with duplicates. -/
   go (d : Nat) : Expr → List Expr
     | .bvar m i => if i < d then [] else [.bvar m (i - d)]
-    | .fvar m x ty => [.fvar m x ty]
+    | .read m x ty => [.read m x ty]
     | .abs _ _ _ b => go (d + 1) b
     | .quant _ _ _ _ tr b => go (d + 1) tr ++ go (d + 1) b
     | .app _ f a | .eq _ f a => go d f ++ go d a
@@ -866,9 +866,9 @@ def abstractAt (P : String) (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (t
       | some t => do pure ((.bvar m' i : Expr), ← trTy t)
       | none => throw "stringsToSmt: a term with no exact translation reads a bound variable of \
           no known type"
-    | .fvar m' x (some t) => do
+    | .read m' x (some t) => do
       let t' ← trTy t
-      pure (.fvar m' x (some t'), t')
+      pure (.read m' x (some t'), t')
     | _ => throw "stringsToSmt: a term with no exact translation reads a variable of no type"
   if (tgt :: args.map (·.2)).any LMonoTy.containsArrow then
     if exprHasNonSmtStr e then return e
@@ -942,7 +942,7 @@ def trExprIn (P : String) (Δ? : Option (List LMonoTy)) (e : Expression.Expr) :
       | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
     else do return .op m (canonOp o ty) (← trTyOpt ty)
   | .bvar m i => .ok (.bvar m i)
-  | .fvar m n ty => do return .fvar m n (← trTyOpt ty)
+  | .read m n ty => do return .read m n (← trTyOpt ty)
   | .abs m n ty body => do
     let body' ← trExprIn P (pushCtx Δ? ty) body
     return .abs m n (← trTyOpt ty) body'
@@ -1071,7 +1071,7 @@ def assumeRange (n : Expression.Ident) (ty : LMonoTy) (md : MetaData Expression)
   match carrierOfTy? ty with
   | some c =>
     let m : ExprSourceLoc := ExprSourceLoc.synthesized "stringsToSmt"
-    match ← constraint? m c (.fvar m n (some .string)) with
+    match ← constraint? m c (.read m n (some .string)) with
     | some cst =>
       let k ← modifyGet fun k => (k, k + 1)
       return [.cmd (.assume s!"{rangeLabel}_{n.name}_{k}" cst md)]
@@ -1300,7 +1300,7 @@ def varConstraints (m : ExprSourceLoc) (vs : List (Expression.Ident × LMonoTy))
     Except String (List Expr) :=
   vs.filterMapM fun (n, ty) =>
     match carrierOfTy? ty with
-    | some c => constraint? m c (.fvar m n (some .string))
+    | some c => constraint? m c (.read m n (some .string))
     | none => pure none
 
 /-- The free variables of `e` of a non-SMT string type, each once. -/
@@ -1352,7 +1352,7 @@ def trFuncOff (P : String) (off : Option Expression.Ident) (f : Function) :
       match conj? m (← varConstraints m f.inputs) with
       | some g =>
         let dTy := inputs.foldr (fun (_, t) acc => LMonoTy.arrow t acc) output
-        let dApp := LExpr.mkApp m (.op m d (some dTy)) (inputs.map fun (n, t) => .fvar m n (some t))
+        let dApp := LExpr.mkApp m (.op m d (some dTy)) (inputs.map fun (n, t) => .read m n (some t))
         pure (some ({ name := d, inputs := inputs, output := output } : Function),
           some (.ite m g b dApp))
       | none => pure (none, some b)
@@ -1380,7 +1380,7 @@ def rangeChecks (pfx : String) (sig : List (Expression.Ident × LMonoTy)) :
   for (n, ty) in sig do
     match carrierOfTy? ty with
     | some c =>
-      match ← constraint? m c (.fvar m n (some .string)) with
+      match ← constraint? m c (.read m n (some .string)) with
       | some cst => out := out ++ [(s!"{rangeLabel}_{pfx}_{n.name}", { expr := cst, attr := .Free })]
       | none => pure ()
     | none => pure ()
@@ -1595,7 +1595,7 @@ def exprUnconstrained (bound : List String := []) : Expr → Bool
   | .quant _ _ _ ty tr e =>
     ty.any (fun t => tyHasNonSmtStr t && (carrierOfTy? t).isNone) ||
       exprUnconstrained bound tr || exprUnconstrained bound e
-  | .fvar _ n ty =>
+  | .read _ n ty =>
     !bound.contains n.name && ty.any (fun t => tyHasNonSmtStr t && (carrierOfTy? t).isNone)
   | .app _ f a => exprUnconstrained bound f || exprUnconstrained bound a
   | .ite _ c t e =>
@@ -2135,7 +2135,7 @@ def retypeExpr : Expr → Except String Expr
     | none => .error s!"stringsToSmt: a factory copy holds a constant of type {Std.format c.ty}"
   | .op m o ty => do return .op m (canonOp o ty) (← trTyOpt ty)
   | .bvar m i => .ok (.bvar m i)
-  | .fvar m n ty => do return .fvar m n (← trTyOpt ty)
+  | .read m n ty => do return .read m n (← trTyOpt ty)
   | .abs m n ty body => do return .abs m n (← trTyOpt ty) (← retypeExpr body)
   | .quant m k n ty tr body => do
     return .quant m k n (← trTyOpt ty) (← retypeExpr tr) (← retypeExpr body)
@@ -2197,7 +2197,7 @@ def stringsToSmtFactory (fac : @Lambda.Factory CoreLParams) (p' : Program) :
     else match lengthCopy n a' with
     | some lf => pure lf
     | none => throw s!"stringsToSmt: Core's factory has no Sequence.length to copy as {n}"
-  return Lambda.Factory.ofArray (fs ++ added.toArray)
+  return Lambda.FactoryG.ofArray (fs ++ added.toArray)
 
 end Core.StringsToSmt
 

@@ -45,7 +45,7 @@ include hf
 /-- A term of the heap API that the renaming keeps holds under related factories and bindings
 exactly when it holds under the original ones. -/
 theorem holds_fix {bs bs' : List (String × SemValue)} (hb : BindsRen boxTy dynamicTy f bs bs')
-    {e : Expr} (he : e.renSig boxTy dynamicTy boxOp = e) (hd : e.hasCon dynamicTy = false) :
+    {e : CExpr} (he : e.renSig boxTy dynamicTy boxOp = e) (hd : e.hasCon dynamicTy = false) :
     apiHolds f bs e ↔ apiHolds f' bs' e := by
   have h := apiHolds_ren box_reserved hf hb hd
   rwa [he] at h
@@ -53,7 +53,7 @@ theorem holds_fix {bs bs' : List (String × SemValue)} (hb : BindsRen boxTy dyna
 /-- A term of the heap API that the renaming keeps fails under related factories and bindings
 exactly when it fails under the original ones. -/
 theorem fails_fix {bs bs' : List (String × SemValue)} (hb : BindsRen boxTy dynamicTy f bs bs')
-    {e : Expr} (he : e.renSig boxTy dynamicTy boxOp = e) (hd : e.hasCon dynamicTy = false) :
+    {e : CExpr} (he : e.renSig boxTy dynamicTy boxOp = e) (hd : e.hasCon dynamicTy = false) :
     apiFails f bs e ↔ apiFails f' bs' e := by
   have h := apiFails_ren box_reserved hf hb hd
   rwa [he] at h
@@ -107,6 +107,15 @@ theorem programFields_sigCtx (a b : String) (on : String → String) (X : Unorde
     programFields (sigCtx a b on X) = (programFields X).map fun (r, d) => (r, sigField a b d) := by
   simp [programFields, sigCtx, List.flatMap_map, List.map_flatMap, sigField, Function.comp_def]
 
+/-- An application of a Core term that mentions no constructor `d` to arguments that mention none
+mentions none. -/
+private theorem hasCon_mkAppC {d : String} {g : CExpr} (hg : g.hasCon d = false) {es : List CExpr}
+    (he : ∀ e ∈ es, e.hasCon d = false) : (LExpr.mkApp Core.coreLoc g es).hasCon d = false := by
+  induction es generalizing g with
+  | nil => exact hg
+  | cons x xs ih =>
+    exact ih (by simp [LExpr.hasCon, hg, he x (.head _)]) (fun e h => he e (.tail _ h))
+
 section HasCon
 
 variable {t t' : LMonoTy} (ht : t.hasCon dynamicTy = false) (ht' : t'.hasCon dynamicTy = false)
@@ -115,7 +124,7 @@ include ht
 
 /-- A field identity of a type that mentions no `$Dynamic` mentions none. -/
 theorem hasCon_fieldId : (fieldIdT t (fieldConst r t)).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, fieldIdT, apiCall, mkApp, fieldConst, fieldTy, fieldIdTy, LMonoTy.hasCon,
+  simp [LExpr.hasCon, fieldIdT, apiCall, LExpr.mkApp, fieldConst, fieldTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
@@ -130,7 +139,7 @@ theorem hasCon_fieldIdEq :
 theorem hasCon_writeT :
     (writeT t (apiVar "$h") (apiVar "$o") (fieldConst r t) (apiVar "$w")).hasCon dynamicTy =
       false := by
-  simp [LExpr.hasCon, writeT, apiCall, mkApp, apiVar, mkFvar, fieldConst, fieldTy, heapTy,
+  simp [LExpr.hasCon, writeT, apiCall, LExpr.mkApp, apiVar, fieldConst, fieldTy, heapTy,
     compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
@@ -140,7 +149,7 @@ theorem hasCon_memFid :
       false := by
   have h := hasCon_fieldId ht r
   simp only [locsMemT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
+  refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
@@ -154,14 +163,14 @@ theorem hasCon_onlyModAt :
       (locsAtT (apiVar "$o") (fieldIdT t (fieldConst r t)))).hasCon dynamicTy = false := by
   have h := hasCon_fieldId ht r
   simp only [onlyModifiesT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, heapTy, LMonoTy.hasCon,
+  refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, heapTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
   · rfl
   · rfl
   · simp only [locsAtT, apiCall]
-    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
+    refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
       LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]) ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl)
@@ -171,7 +180,7 @@ theorem hasCon_onlyModAt :
 
 /-- An element id of a type that mentions no `$Dynamic` mentions none. -/
 theorem hasCon_elemId : (elemIdT t).hasCon dynamicTy = false := by
-  simp [LExpr.hasCon, elemIdT, fieldIdT, elemsField, elemMapTy, apiCall, mkApp, fieldTy,
+  simp [LExpr.hasCon, elemIdT, fieldIdT, elemsField, elemMapTy, apiCall, LExpr.mkApp, fieldTy,
     fieldIdTy, LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow]
   simpa [dynamicTy] using ht
 
@@ -180,7 +189,7 @@ theorem hasCon_memElem :
     (locsMemT (apiVar "$L") (apiVar "$o") (elemIdT t)).hasCon dynamicTy = false := by
   have h := hasCon_elemId ht
   simp only [locsMemT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
+  refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
@@ -194,14 +203,14 @@ theorem hasCon_onlyModElem :
       (locsAtT (apiVar "$o") (elemIdT t))).hasCon dynamicTy = false := by
   have h := hasCon_elemId ht
   simp only [onlyModifiesT, apiCall] at ⊢
-  refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, heapTy, LMonoTy.hasCon,
+  refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, heapTy, LMonoTy.hasCon,
     LMonoTy.hasCon.list, LMonoTy.arrow, LMonoTy.bool, dynamicTy]) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   rintro e (rfl | rfl | rfl)
   · rfl
   · rfl
   · simp only [locsAtT, apiCall]
-    refine hasCon_mkApp (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
+    refine hasCon_mkAppC (by simp [LExpr.hasCon, locsTy, compositeTy, fieldIdTy, LMonoTy.hasCon,
       LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy]) ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl)

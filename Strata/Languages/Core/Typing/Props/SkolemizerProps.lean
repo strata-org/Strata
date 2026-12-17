@@ -89,36 +89,36 @@ theorem mapExprTys_deskolemizeTy_skolemizeBody (nm : Option String)
   rw [allExprTys_eq_allUserProvidedTypes] at hallowed
   show LExpr.replaceUserProvidedType (skolemizeBody nm σ e) (deskolemizeTy σ) = e
   induction e with
-  | const m c => rfl
-  | bvar m b => rfl
+  | const m c => simp [skolemizeBody]
+  | bvar m b => simp [skolemizeBody]
   | op m o uty =>
-    simp only [LExpr.allUserProvidedTypes] at hallowed
+    simp only [LExpr.allUserProvidedTypes_op] at hallowed
     obtain ⟨hsk, hfix⟩ := annot_roundtrip uty hallowed
     simp only [skolemizeBody_op]
     split
     · simp only [LExpr.replaceUserProvidedType, hsk]
     · simp only [LExpr.replaceUserProvidedType, hfix]
-  | fvar m x uty =>
-    simp only [LExpr.allUserProvidedTypes] at hallowed
-    simp only [skolemizeBody_fvar, LExpr.replaceUserProvidedType,
+  | read m x uty =>
+    simp only [LExpr.allUserProvidedTypes_read_identifier] at hallowed
+    simp only [skolemizeBody_fvar, LExpr.replaceUserProvidedType, LocShape.mapChildren_identifier,
       (annot_roundtrip uty hallowed).1]
   | abs m n uty b ihb =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hallowed
+    simp only [LExpr.allUserProvidedTypes_abs, Bool.and_eq_true] at hallowed
     simp only [skolemizeBody_abs, LExpr.replaceUserProvidedType,
       (annot_roundtrip uty hallowed.1).1, ihb hallowed.2]
   | quant m qk n aty tr b ihtr ihb =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hallowed
+    simp only [LExpr.allUserProvidedTypes_quant, Bool.and_eq_true] at hallowed
     simp only [skolemizeBody_quant, LExpr.replaceUserProvidedType,
       (annot_roundtrip aty hallowed.1.1).1, ihtr hallowed.1.2, ihb hallowed.2]
   | app m e1 e2 ih1 ih2 =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hallowed
+    simp only [LExpr.allUserProvidedTypes_app, Bool.and_eq_true] at hallowed
     simp only [skolemizeBody_app, LExpr.replaceUserProvidedType, ih1 hallowed.1, ih2 hallowed.2]
   | ite m c t f ihc iht ihf =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hallowed
+    simp only [LExpr.allUserProvidedTypes_ite, Bool.and_eq_true] at hallowed
     simp only [skolemizeBody_ite, LExpr.replaceUserProvidedType,
       ihc hallowed.1.1, iht hallowed.1.2, ihf hallowed.2]
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hallowed
+    simp only [LExpr.allUserProvidedTypes_eq, Bool.and_eq_true] at hallowed
     simp only [skolemizeBody_eq, LExpr.replaceUserProvidedType, ih1 hallowed.1, ih2 hallowed.2]
 
 /-- Deskolemization undoes the skolemizer on an `ExprOrNondet`. -/
@@ -300,40 +300,40 @@ private theorem allExprTys_skolemizeBody_of_annot (nm : Option String) (σ : Rig
     allExprTys Q (skolemizeBody nm σ e) = true := by
   rw [allExprTys_eq_allUserProvidedTypes] at hP ⊢
   induction e with
-  | const m c => rfl
-  | bvar m b => rfl
+  | const m c => simp [skolemizeBody]
+  | bvar m b => simp [skolemizeBody]
   | op m o uty =>
-    simp only [LExpr.allUserProvidedTypes] at hP
+    simp only [LExpr.allUserProvidedTypes_op] at hP
     obtain ⟨hsk, hfix⟩ := hannot uty hP
     simp only [skolemizeBody_op]
     split
-    · simp only [LExpr.allUserProvidedTypes]
+    · simp only [LExpr.allUserProvidedTypes_op]
       exact hsk
-    · simp only [LExpr.allUserProvidedTypes]
+    · simp only [LExpr.allUserProvidedTypes_op]
       exact hfix
-  | fvar m x uty =>
-    simp only [LExpr.allUserProvidedTypes] at hP
-    simp only [skolemizeBody_fvar, LExpr.allUserProvidedTypes]
+  | read m x uty =>
+    simp only [LExpr.allUserProvidedTypes_read_identifier] at hP
+    simp only [skolemizeBody_fvar, LExpr.allUserProvidedTypes_read_identifier]
     exact (hannot uty hP).1
   | abs m n uty b ihb =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hP
-    simp only [skolemizeBody_abs, LExpr.allUserProvidedTypes, Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_abs, Bool.and_eq_true] at hP
+    simp only [skolemizeBody_abs, LExpr.allUserProvidedTypes_abs, Bool.and_eq_true]
     exact ⟨(hannot uty hP.1).1, ihb hP.2⟩
   | quant m qk n aty tr b ihtr ihb =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hP
-    simp only [skolemizeBody_quant, LExpr.allUserProvidedTypes, Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_quant, Bool.and_eq_true] at hP
+    simp only [skolemizeBody_quant, LExpr.allUserProvidedTypes_quant, Bool.and_eq_true]
     exact ⟨⟨(hannot aty hP.1.1).1, ihtr hP.1.2⟩, ihb hP.2⟩
   | app m e1 e2 ih1 ih2 =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hP
-    simp only [skolemizeBody_app, LExpr.allUserProvidedTypes, Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_app, Bool.and_eq_true] at hP
+    simp only [skolemizeBody_app, LExpr.allUserProvidedTypes_app, Bool.and_eq_true]
     exact ⟨ih1 hP.1, ih2 hP.2⟩
   | ite m c t fe ihc iht ihf =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hP
-    simp only [skolemizeBody_ite, LExpr.allUserProvidedTypes, Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_ite, Bool.and_eq_true] at hP
+    simp only [skolemizeBody_ite, LExpr.allUserProvidedTypes_ite, Bool.and_eq_true]
     exact ⟨⟨ihc hP.1.1, iht hP.1.2⟩, ihf hP.2⟩
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at hP
-    simp only [skolemizeBody_eq, LExpr.allUserProvidedTypes, Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_eq, Bool.and_eq_true] at hP
+    simp only [skolemizeBody_eq, LExpr.allUserProvidedTypes_eq, Bool.and_eq_true]
     exact ⟨ih1 hP.1, ih2 hP.2⟩
 
 /-- Skolemizing an expression whose annotations name no constant of `σ` gives one whose
@@ -569,11 +569,11 @@ theorem skolemizeStmts_calledProcedureNames (nm : Option String) (σ : RigidName
 
 /-- Skolemizing annotations does not turn an expression that is not a free variable into one. -/
 theorem skolemizeBody_ne_fvar (selfName : Option String) (σ : RigidNames)
-    (e : Expression.Expr) (h : ∀ mid x ann, e ≠ .fvar mid x ann) :
-    ∀ mid x ann, skolemizeBody selfName σ e ≠ .fvar mid x ann := by
+    (e : Expression.Expr) (h : ∀ mid x ann, e ≠ .read mid x ann) :
+    ∀ mid x ann, skolemizeBody selfName σ e ≠ .read mid x ann := by
   intro mid x ann heq
   cases e
-  case fvar mid' y ann' => exact h mid' y ann' rfl
+  case read mid' y ann' => exact h mid' y ann' rfl
   case op =>
     simp only [skolemizeBody_op] at heq
     split at heq <;> simp only [reduceCtorEq] at heq
@@ -611,16 +611,16 @@ private theorem binderAnnotations_skolemizeBody (nm : Option String) (σ : Rigid
     ∀ e : Expression.Expr, LExpr.binderAnnotations (skolemizeBody nm σ e) =
       (LExpr.binderAnnotations e).map (skolemizeTy σ) := by
   intro e
-  induction e <;> simp_all [skolemizeBody, LExpr.replaceUserProvidedType,
-    LExpr.binderAnnotations, Option.toList_map, apply_ite]
+  induction e <;> simp_all [skolemizeBody,
+    Option.toList_map, apply_ite]
 
 /-- `skolemizeBody` skolemizes each free-variable annotation. -/
 theorem fvarAnnotations_skolemizeBody (nm : Option String) (σ : RigidNames) :
     ∀ e : Expression.Expr, LExpr.fvarAnnotations (skolemizeBody nm σ e) =
       (LExpr.fvarAnnotations e).map (skolemizeTy σ) := by
   intro e
-  induction e <;> simp_all [skolemizeBody, LExpr.replaceUserProvidedType,
-    LExpr.fvarAnnotations, Option.toList_map, apply_ite]
+  induction e <;> simp_all [skolemizeBody,
+    Option.toList_map, apply_ite]
 
 /-- After skolemizing, an expression's free-variable and binder annotations avoid `ps` when every
     variable of the written annotations is outside `ps` or renamed by `σ`. -/

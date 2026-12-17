@@ -5,6 +5,8 @@
 -/
 module
 
+public import Strata.DL.Lambda.LExpr
+public import Strata.DL.Lambda.LExprWF
 public import Strata.DL.Lambda.LExprTypeSpec
 public import Strata.DL.Lambda.KnownTypesProps
 import all Strata.DL.Lambda.LExprTypeSpec
@@ -152,7 +154,7 @@ theorem TContext.FindEq.single_empty_of_nil {Γ : TContext T.IDMeta} (h : Γ.typ
 
 /-- `HasType` does not read the context's `idents` field. -/
 theorem HasType_idents_irrel (C : LContext T) (j : Identifiers T.IDMeta)
-    (Γ : TContext T.IDMeta) (e : LExpr T.mono) (t : LTy)
+    (Γ : TContext T.IDMeta) (e : LExprM T) (t : LTy)
     (h : HasType {C with idents := j} Γ e t) : HasType C Γ e t := by
   induction h with
   | tbool_const Γ m b h => exact .tbool_const Γ m b h
@@ -353,7 +355,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] in
 /-- Resolving a well-scoped expression in a context storing only closed schemes gives input typing
     at the reported monotype and keeps the context closed. -/
 theorem resolve_HasType_toLMonoTy
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h_res : e.resolve C Env = .ok (e_typed, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
@@ -410,7 +412,7 @@ omit [ToString T.IDMeta] [ToFormat T.IDMeta] [HasGen T.IDMeta] [ToFormat (LFunc 
   [ToFormat T.Metadata] in
 /-- Typing derivations carry over between alias-equivalent scope stacks (`ScopeRel`). -/
 theorem HasType_ScopeRel (C : LContext T) (ΓR : TContext T.IDMeta)
-    (e : LExpr T.mono) (t : LTy) (h : HasType C ΓR e t) :
+    (e : LExprM T) (t : LTy) (h : HasType C ΓR e t) :
     ∀ tsD, (∀ a ∈ ΓR.aliases, TypeAlias.WF a) → ScopeRel (T := T) ΓR.aliases tsD ΓR.types →
       HasType C { ΓR with types := tsD } e t := by
   induction h with
@@ -444,7 +446,7 @@ theorem HasType_ScopeRel (C : LContext T) (ΓR : TContext T.IDMeta)
         exact ⟨σ, AliasEquiv.trans (hsr ▸ hσ) (AliasEquiv.symm hae)⟩
       have hlen_d : ([] : List LMonoTy).length = (LTy.forAll [] d).boundVars.length := by
         rw [hbv_d]; rfl
-      have hbase : HasType C { Γ with types := tsD } (.fvar m x (some ann)) (.forAll [] d) :=
+      have hbase : HasType C { Γ with types := tsD } (.read m x (some ann)) (.forAll [] d) :=
         .tvar_annotated _ m x (LTy.forAll [] d) d [] ann hd hlen_d
           (openFull_of_boundVars_nil (LTy.forAll [] d) hbv_d _) hacd
       rw [hsr]
@@ -512,7 +514,7 @@ omit [ToString T.IDMeta] [ToFormat T.IDMeta] [HasGen T.IDMeta] [ToFormat (LFunc 
   [ToFormat T.Metadata] in
 /-- Replacing a newest monomorphic scope by an alias-equivalent one preserves typing. -/
 theorem HasType_pushScope_aliasEquiv (C : LContext T) (Γ : TContext T.IDMeta)
-    (sigD sigR : @LMonoTySignature T.IDMeta) (e : LExpr T.mono) (mty : LMonoTy)
+    (sigD sigR : @LMonoTySignature T.IDMeta) (e : LExprM T) (mty : LMonoTy)
     (h_aliasesWF : TContext.AliasesWF Γ)
     (h_keys : sigD.keys = sigR.keys)
     (h_vals : AliasEquivList Γ.aliases sigD.values sigR.values)
@@ -527,7 +529,7 @@ theorem HasType_pushScope_aliasEquiv (C : LContext T) (Γ : TContext T.IDMeta)
 omit [ToString T.IDMeta] [Std.ToFormat T.IDMeta] [HasGen T.IDMeta]
   [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- A successful `freeVarCheck` implies `WellScoped`. -/
-theorem WellScoped_of_freeVarCheck (Env : TEnv T.IDMeta) (e : LExpr T.mono)
+theorem WellScoped_of_freeVarCheck (Env : TEnv T.IDMeta) (e : LExprM T)
     (msg : Unit → Std.Format) {u : Unit} (h : Env.freeVarCheck e msg = .ok u) :
     WellScoped e Env.context := by
   have h_filter : ((LExpr.freeVars e).map Prod.fst).filter
@@ -985,16 +987,17 @@ variable {T : LExprParams} {ps : List TyIdentifier}
 
 /-- A free-variable occurrence's annotation avoids `ps` when the occurrence does. -/
 theorem LExpr.AnnotsAvoid.of_fvar {m : T.Metadata} {x : T.Identifier} {ty : Option LMonoTy}
-    (h : LExpr.AnnotsAvoid (.fvar m x ty) ps) :
+    (h : LExpr.AnnotsAvoid (.read m x ty) ps) :
     ∀ a ∈ ty.toList, ∀ v ∈ LMonoTy.freeVars a, v ∉ ps := by
   intro a ha
   refine h a ?_
-  simp only [LExpr.fvarAnnotations, LExpr.binderAnnotations, List.append_nil]
+  simp only [LExpr.fvarAnnotations_read, LExpr.binderAnnotations_read, LocShape.children_identifier,
+    List.flatMap_nil, List.append_nil]
   exact ha
 
 /-- An expression whose annotations are those of `a` followed by those of `b` avoids `ps` iff
     both `a` and `b` do. -/
-private theorem LExpr.AnnotsAvoid.append_iff {e a b : LExpr T.mono}
+private theorem LExpr.AnnotsAvoid.append_iff {e a b : LExprM T}
     (hfv : LExpr.fvarAnnotations e = LExpr.fvarAnnotations a ++ LExpr.fvarAnnotations b)
     (hbd : LExpr.binderAnnotations e = LExpr.binderAnnotations a ++ LExpr.binderAnnotations b) :
     LExpr.AnnotsAvoid e ps ↔ LExpr.AnnotsAvoid a ps ∧ LExpr.AnnotsAvoid b ps := by
@@ -1013,17 +1016,17 @@ private theorem LExpr.AnnotsAvoid.append_iff {e a b : LExpr T.mono}
     · exact hb t (Or.inr ht)
 
 /-- Both sides of an application avoid `ps` when it does. -/
-theorem LExpr.AnnotsAvoid.of_app {m : T.Metadata} {a b : LExpr T.mono}
+theorem LExpr.AnnotsAvoid.of_app {m : T.Metadata} {a b : LExprM T}
     (h : LExpr.AnnotsAvoid (.app m a b) ps) : LExpr.AnnotsAvoid a ps ∧ LExpr.AnnotsAvoid b ps :=
-  (LExpr.AnnotsAvoid.append_iff rfl rfl).mp h
+  (LExpr.AnnotsAvoid.append_iff (by simp) (by simp)).mp h
 
 /-- Both sides of an equation avoid `ps` when it does. -/
-theorem LExpr.AnnotsAvoid.of_eq {m : T.Metadata} {a b : LExpr T.mono}
+theorem LExpr.AnnotsAvoid.of_eq {m : T.Metadata} {a b : LExprM T}
     (h : LExpr.AnnotsAvoid (.eq m a b) ps) : LExpr.AnnotsAvoid a ps ∧ LExpr.AnnotsAvoid b ps :=
-  (LExpr.AnnotsAvoid.append_iff rfl rfl).mp h
+  (LExpr.AnnotsAvoid.append_iff (by simp) (by simp)).mp h
 
 /-- The parts of a conditional avoid `ps` when it does. -/
-theorem LExpr.AnnotsAvoid.of_ite {m : T.Metadata} {c a b : LExpr T.mono}
+theorem LExpr.AnnotsAvoid.of_ite {m : T.Metadata} {c a b : LExprM T}
     (h : LExpr.AnnotsAvoid (.ite m c a b) ps) :
     LExpr.AnnotsAvoid c ps ∧ LExpr.AnnotsAvoid a ps ∧ LExpr.AnnotsAvoid b ps := by
   simp only [LExpr.AnnotsAvoid, LExpr.fvarAnnotations, LExpr.binderAnnotations,
@@ -1041,7 +1044,7 @@ theorem LExpr.AnnotsAvoid.of_ite {m : T.Metadata} {c a b : LExpr T.mono}
 
 /-- The binder annotation and body of an abstraction avoid `ps` when it does. -/
 theorem LExpr.AnnotsAvoid.of_abs {m : T.Metadata} {name : String} {ty : Option LMonoTy}
-    {b : LExpr T.mono} (h : LExpr.AnnotsAvoid (.abs m name ty b) ps) :
+    {b : LExprM T} (h : LExpr.AnnotsAvoid (.abs m name ty b) ps) :
     (∀ a ∈ ty.toList, ∀ v ∈ LMonoTy.freeVars a, v ∉ ps) ∧ LExpr.AnnotsAvoid b ps := by
   simp only [LExpr.AnnotsAvoid, LExpr.fvarAnnotations, LExpr.binderAnnotations,
     List.mem_append] at h ⊢
@@ -1050,7 +1053,7 @@ theorem LExpr.AnnotsAvoid.of_abs {m : T.Metadata} {name : String} {ty : Option L
 
 /-- The binder annotation, triggers and body of a quantifier avoid `ps` when it does. -/
 theorem LExpr.AnnotsAvoid.of_quant {m : T.Metadata} {k : QuantifierKind} {name : String}
-    {ty : Option LMonoTy} {tr b : LExpr T.mono}
+    {ty : Option LMonoTy} {tr b : LExprM T}
     (h : LExpr.AnnotsAvoid (.quant m k name ty tr b) ps) :
     (∀ a ∈ ty.toList, ∀ v ∈ LMonoTy.freeVars a, v ∉ ps) ∧ LExpr.AnnotsAvoid tr ps ∧
       LExpr.AnnotsAvoid b ps := by
@@ -1721,12 +1724,12 @@ theorem annotCompat_ftvar (aliases : List TypeAlias) (v : TyIdentifier) (mty : L
   exact AliasEquiv.refl
 
 /-- Every expression is an annotation rewrite of itself. -/
-private theorem AnnotRewrite.refl {T : LExprParams} (e : LExpr T.mono) : AnnotRewrite e e := by
+private theorem AnnotRewrite.refl {T : LExprParams} (e : LExprM T) : AnnotRewrite e e := by
   induction e with
   | const m c => exact .const m c
   | op m o ty => exact .op m o ty
   | bvar m i => exact .bvar m i
-  | fvar m z a => exact .fvar m z (AnnotStep.keep a)
+  | read m z a => exact .read m z (AnnotStep.keep a)
   | abs m name ty b ih => exact .abs m name rfl ih
   | quant m kd name ty tr b ihtr ihb => exact .quant m kd name rfl ihtr ihb
   | app m f e ihf ihe => exact .app m ihf ihe
@@ -1736,33 +1739,56 @@ private theorem AnnotRewrite.refl {T : LExprParams} (e : LExpr T.mono) : AnnotRe
 /-- Opening annotation-related expressions with one name keeps them related when the injected
     annotations are. -/
 private theorem AnnotRel.varOpen {T : LExprParams} {fv bd : Option LMonoTy → Option LMonoTy → Prop}
-    {b b' : LExpr T.mono} (h : AnnotRel fv bd b b')
+    {b b' : LExprM T} (h : AnnotRel fv bd b b')
     {x x' : IdentT LMonoTy T.IDMeta} (h_name : x.1 = x'.1) (h_ann : fv x.2 x'.2) :
     ∀ k : Nat, AnnotRel fv bd (LExpr.varOpen k x b) (LExpr.varOpen k x' b') := by
   induction h with
-  | const m c => intro k; exact .const m c
-  | op m o ty => intro k; exact .op m o ty
+  | const m c =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_const]
+    exact .const m c
+  | op m o ty =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_op]
+    exact .op m o ty
   | bvar m i =>
     intro k
-    simp only [LExpr.varOpen, LExpr.substK]
+    simp only [LExpr.varOpen, LExpr.substK_bvar]
     split
     · rw [h_name]
-      exact .fvar m x'.1 h_ann
+      exact .read m x'.1 h_ann
     · exact .bvar m i
-  | fvar m z hstep => intro k; exact .fvar m z hstep
-  | abs m name hty hb ih => intro k; exact .abs m name hty (ih (k + 1))
+  | read m z hstep =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_read, LocShape.mapChildren_identifier]
+    exact .read m z hstep
+  | abs m name hty hb ih =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_abs]
+    exact .abs m name hty (ih (k + 1))
   | quant m kd name hty htr hb ihtr ihb =>
-    intro k; exact .quant m kd name hty (ihtr (k + 1)) (ihb (k + 1))
-  | app m hf he ihf ihe => intro k; exact .app m (ihf k) (ihe k)
-  | ite m hc ht he ihc iht ihe => intro k; exact .ite m (ihc k) (iht k) (ihe k)
-  | eq m h1 h2 ih1 ih2 => intro k; exact .eq m (ih1 k) (ih2 k)
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_quant]
+    exact .quant m kd name hty (ihtr (k + 1)) (ihb (k + 1))
+  | app m hf he ihf ihe =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_app]
+    exact .app m (ihf k) (ihe k)
+  | ite m hc ht he ihc iht ihe =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_ite]
+    exact .ite m (ihc k) (iht k) (ihe k)
+  | eq m h1 h2 ih1 ih2 =>
+    intro k
+    simp only [LExpr.varOpen, LExpr.substK_eq]
+    exact .eq m (ih1 k) (ih2 k)
 
 /-- Over a monotype-only scope, `AnnotRewrite` (dropping a free-variable annotation or making it a
     type variable) preserves typing. -/
 private theorem HasType_of_AnnotRewrite {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    {C : LContext T} {Γ : TContext T.IDMeta} {e : LExpr T.mono} {ty : LTy}
+    {C : LContext T} {Γ : TContext T.IDMeta} {e : LExprM T} {ty : LTy}
     (h : LExpr.HasType C Γ e ty) :
-    MonoScope Γ → ∀ e' : LExpr T.mono, AnnotRewrite e e' → LExpr.HasType C Γ e' ty := by
+    MonoScope Γ → ∀ e' : LExprM T, AnnotRewrite e e' → LExpr.HasType C Γ e' ty := by
   induction h with
   | tbool_const Γ' m b hk =>
     intro _ E' hr; cases hr; exact LExpr.HasType.tbool_const Γ' m b hk
@@ -1783,7 +1809,7 @@ private theorem HasType_of_AnnotRewrite {T : LExprParams} [DecidableEq T.IDMeta]
   | tvar Γ' m z tz h_find =>
     intro h_mono E' hr
     cases hr with
-    | fvar _ _ hstep =>
+    | read _ _ hstep =>
       cases hstep with
       | keep => exact LExpr.HasType.tvar Γ' m z tz h_find
       | drop => exact LExpr.HasType.tvar Γ' m z tz h_find
@@ -1802,7 +1828,7 @@ private theorem HasType_of_AnnotRewrite {T : LExprParams} [DecidableEq T.IDMeta]
     intro h_mono E' hr
     have heq : LTy.forAll [] ty_s = ty_o := forAll_nil_openFull_eq h_mono h_find h_open
     cases hr with
-    | fvar _ _ hstep =>
+    | read _ _ hstep =>
       cases hstep with
       | keep =>
         exact LExpr.HasType.tvar_annotated Γ' m z ty_o ty_s tys ann h_find h_len h_open h_ac
@@ -1932,16 +1958,17 @@ private theorem AnnotInstantiates.ftvar (t : LMonoTy) (v : TyIdentifier) :
   rw [hsubst]
 
 /-- Each free variable of `e` occurs in `e'` with an annotation instantiating its own. -/
-private theorem AnnotInstRewrite.mem_freeVars {T : LExprParams} {e' e : LExpr T.mono}
+private theorem AnnotInstRewrite.mem_freeVars {T : LExprParams} {e' e : LExprM T}
     (h : AnnotInstRewrite e' e) :
     ∀ p ∈ LExpr.freeVars e, ∃ a', AnnotInstantiates a' p.2 ∧ (p.1, a') ∈ LExpr.freeVars e' := by
   induction h with
   | const | op | bvar =>
     intro p hp
     simp only [LExpr.freeVars, List.not_mem_nil] at hp
-  | fvar m z hstep =>
+  | read m z hstep =>
     intro p hp
-    simp only [LExpr.freeVars, List.mem_singleton] at hp ⊢
+    simp only [LExpr.freeVars_read, LocShape.toVar?_identifier, LocShape.children_identifier,
+      Option.toList, List.map, List.flatMap_nil, List.append_nil, List.mem_singleton] at hp ⊢
     subst hp
     exact ⟨_, hstep, rfl⟩
   | abs m name hty hb ih =>
@@ -1985,7 +2012,7 @@ private theorem AnnotInstRewrite.mem_freeVars {T : LExprParams} {e' e : LExpr T.
 
 /-- If `b'` is `b` with annotations replaced by instances of them, a name fresh for `b'` with
     annotation `a'` is fresh for `b` under some annotation `a` that `a'` instantiates. -/
-private theorem AnnotInstRewrite.exists_fresh {T : LExprParams} {b' b : LExpr T.mono}
+private theorem AnnotInstRewrite.exists_fresh {T : LExprParams} {b' b : LExprM T}
     (h : AnnotInstRewrite b' b) (x : IdentT LMonoTy T.IDMeta) (hfresh : LExpr.fresh x b') :
     ∃ a, AnnotInstantiates x.2 a ∧ LExpr.fresh ((x.1, a) : IdentT LMonoTy T.IDMeta) b := by
   obtain ⟨y, ann⟩ := x
@@ -2024,9 +2051,9 @@ private theorem binderAnnot_of_instantiates {T : LExprParams} {C : LContext T}
 
 /-- If `e'` is `e` with annotations replaced by instances, `e` has every type `e'` has. -/
 theorem HasType_of_AnnotInstRewrite {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    {C : LContext T} {Γ : TContext T.IDMeta} {e' : LExpr T.mono} {ty : LTy}
+    {C : LContext T} {Γ : TContext T.IDMeta} {e' : LExprM T} {ty : LTy}
     (h : LExpr.HasType C Γ e' ty) :
-    ∀ e : LExpr T.mono, AnnotInstRewrite e' e → LExpr.HasType C Γ e ty := by
+    ∀ e : LExprM T, AnnotInstRewrite e' e → LExpr.HasType C Γ e ty := by
   induction h with
   | tbool_const Γ' m b hk =>
     intro E hr; cases hr; exact LExpr.HasType.tbool_const Γ' m b hk
@@ -2047,13 +2074,13 @@ theorem HasType_of_AnnotInstRewrite {T : LExprParams} [DecidableEq T.IDMeta] [Ha
   | tvar Γ' m z tz h_find =>
     intro E hr
     cases hr with
-    | fvar _ _ hstep =>
+    | read _ _ hstep =>
       rw [AnnotInstantiates.none_left hstep]
       exact LExpr.HasType.tvar Γ' m z tz h_find
   | tvar_annotated Γ' m z ty_o ty_s tys _ h_find h_len h_open h_ac =>
     intro E hr
     cases hr with
-    | fvar _ _ hstep =>
+    | read _ _ hstep =>
       rcases hstep with ⟨hcontra, -⟩ | ⟨t, ρ, rfl, hann⟩
       · cases hcontra
       · cases hann
@@ -2129,7 +2156,7 @@ private theorem HasType_varOpen_annotStep {T : LExprParams} [DecidableEq T.IDMet
     [Hashable T.IDMeta]
     {C : LContext T} {Γ : TContext T.IDMeta}
     (h_mono : MonoScope Γ) {k : Nat} {y : Identifier T.IDMeta} {a a' : Option LMonoTy}
-    (h_step : AnnotStep a a') {e : LExpr T.mono} {ty : LTy}
+    (h_step : AnnotStep a a') {e : LExprM T} {ty : LTy}
     (h : LExpr.HasType C Γ (LExpr.varOpen k ((y, a) : IdentT LMonoTy T.IDMeta) e) ty) :
     LExpr.HasType C Γ (LExpr.varOpen k ((y, a') : IdentT LMonoTy T.IDMeta) e) ty :=
   HasType_of_AnnotRewrite h h_mono _
@@ -2139,7 +2166,7 @@ private theorem HasType_varOpen_annotStep {T : LExprParams} [DecidableEq T.IDMet
 theorem HasType_varOpen_ftvar {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     {C : LContext T} {Γ : TContext T.IDMeta}
     (h_mono : MonoScope Γ) {k : Nat} {y : Identifier T.IDMeta} {a : Option LMonoTy}
-    (v : TyIdentifier) {e : LExpr T.mono} {ty : LTy}
+    (v : TyIdentifier) {e : LExprM T} {ty : LTy}
     (h : LExpr.HasType C Γ (LExpr.varOpen k ((y, a) : IdentT LMonoTy T.IDMeta) e) ty) :
     LExpr.HasType C Γ
       (LExpr.varOpen k ((y, some (LMonoTy.ftvar v)) : IdentT LMonoTy T.IDMeta) e) ty :=
@@ -2150,11 +2177,11 @@ theorem HasType_varOpen_ftvar {T : LExprParams} [DecidableEq T.IDMeta] [Hashable
 theorem HasType_varOpen_reopen {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     {C : LContext T} {Γ : TContext T.IDMeta}
     (h_mono : MonoScope Γ) {x : IdentT LMonoTy T.IDMeta} {x_ty : LTy}
-    (hx : LTy.isMonoType x_ty) {e : LExpr T.mono} {e_ty : LTy}
+    (hx : LTy.isMonoType x_ty) {e : LExprM T} {e_ty : LTy}
     (h_body : LExpr.HasType C { Γ with
         types := Γ.types.insert x.1 x_ty }
       (LExpr.varOpen 0 x e) e_ty)
-    (target : LExpr T.mono) (vs : List TyIdentifier) :
+    (target : LExprM T) (vs : List TyIdentifier) :
     ∃ v : TyIdentifier,
       LExpr.fresh ((x.1, some (LMonoTy.ftvar v)) : IdentT LMonoTy T.IDMeta) target ∧ v ∉ vs ∧
       LExpr.HasType C { Γ with
@@ -2168,7 +2195,7 @@ theorem HasType_varOpen_reopen {T : LExprParams} [DecidableEq T.IDMeta] [Hashabl
 
 /-- Opening a derivable scheme's whole prefix with names absent from the prefix is derivable. -/
 private theorem HasType_openAll_rename {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExpr T.mono)
+    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExprM T)
     (vars : List TyIdentifier) :
     ∀ (fs : List TyIdentifier) (mty : LMonoTy),
       fs.length = vars.length → vars.Nodup → (∀ f ∈ fs, f ∉ vars) →
@@ -2213,7 +2240,7 @@ private theorem HasType_openAll_rename {T : LExprParams} [DecidableEq T.IDMeta] 
 
 /-- Opening a derivable scheme's whole prefix at one monotype per binder is derivable. -/
 theorem HasType_openAll {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExpr T.mono)
+    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExprM T)
     (vars : List TyIdentifier) (mty : LMonoTy) (vals : List LMonoTy)
     (h : LExpr.HasType C Γ e (.forAll vars mty))
     (h_len : vals.length = vars.length) (h_nd : vars.Nodup) :
@@ -2248,7 +2275,7 @@ theorem HasType_openAll {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDM
 
 /-- `LTy.openFull` of a derivable scheme is derivable. -/
 theorem HasType_openFull {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExpr T.mono)
+    (C : LContext T) (Γ : TContext T.IDMeta) (e : LExprM T)
     (ty : LTy) (vals : List LMonoTy)
     (h : LExpr.HasType C Γ e ty)
     (h_len : vals.length = ty.boundVars.length) (h_nd : ty.boundVars.Nodup) :
@@ -2276,10 +2303,10 @@ theorem factory_type_nodup_closed {T : LExprParams} [DecidableEq T.IDMeta]
     (h_ty : f.type = .ok ty0) :
     (LTy.boundVars ty0).Nodup ∧
       ∀ x ∈ LMonoTy.freeVars (LTy.toMonoTypeUnsafe ty0), x ∈ LTy.boundVars ty0 := by
-  have h_wf : LFuncSigWF f := h_fwf.lfuncs_wf f (Factory.getElem?_is_some_implies_mem h_get)
-  have h_fv : LTy.freeVars ty0 = [] := LExpr.LFunc.type_freeVars_eq_nil f ty0 h_ty h_wf
+  have h_wf : LFuncSigWF f := h_fwf.lfuncs_wf f (FactoryG.getElem?_is_some_implies_mem h_get)
+  have h_fv : LTy.freeVars ty0 = [] := LExpr.LFuncG.type_freeVars_eq_nil f ty0 h_ty h_wf
   have h_bv : LTy.boundVars ty0 = f.typeArgs :=
-    LExpr.LFunc.type_boundVars_eq_typeArgs f ty0 h_ty
+    LExpr.LFuncG.type_boundVars_eq_typeArgs f ty0 h_ty
   refine ⟨h_bv ▸ h_wf.typeArgs_nodup, ?_⟩
   cases ty0 with
   | forAll vars mty =>
@@ -2496,11 +2523,11 @@ theorem TContext.resolveTy_of_knownInstance [DecidableEq T.IDMeta] [Hashable T.I
 
 /-- A function whose input and output types are registered instances is unchanged by resolving
     its signature, when no alias name is registered. -/
-private theorem LFunc.resolveSig_of_knownInstance [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+private theorem LFuncG.resolveSig_of_knownInstance [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     {Γ : TContext T.IDMeta} {ks : KnownTypes}
     (hfresh : ∀ al ∈ Γ.aliases, KnownTypes.containsName ks al.name = false) {f : LFunc T}
     (hkn : ∀ ty ∈ f.output :: f.inputs.values, LMonoTy.knownInstance ty ks = true) :
-    LFunc.resolveSig Γ f = f := by
+    LFuncG.resolveSig Γ f = f := by
   have hout := TContext.resolveTy_of_knownInstance hfresh (hkn f.output List.mem_cons_self)
   have hvals : ∀ t ∈ f.inputs.values, Γ.resolveTy t = t := fun t ht =>
     TContext.resolveTy_of_knownInstance hfresh (hkn t (List.mem_cons_of_mem _ ht))
@@ -2513,7 +2540,7 @@ private theorem LFunc.resolveSig_of_knownInstance [DecidableEq T.IDMeta] [Hashab
     | cons p rest ih =>
       simp only [List.map_cons, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp] at hvals ⊢
       rw [hvals.1, ih hvals.2]
-  unfold LFunc.resolveSig
+  unfold LFuncG.resolveSig
   rw [hout, hins]
 
 /-- A table whose signatures are fixed for `A` is unchanged by resolving its signatures
@@ -2521,11 +2548,11 @@ private theorem LFunc.resolveSig_of_knownInstance [DecidableEq T.IDMeta] [Hashab
 theorem LContext.resolveTable_eq_self [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     {A : List TypeAlias} {C : LContext T} (hsig : FactorySigsFixed A C.functions) :
     C.resolveTable A = C := by
-  have hmap : C.functions.map (LFunc.resolveSig ({ aliases := A } : TContext T.IDMeta))
+  have hmap : C.functions.map (LFuncG.resolveSig ({ aliases := A } : TContext T.IDMeta))
       (fun _ => rfl) = C.functions := by
-    refine Factory.map_eq_self _ _ _ fun f hf => ?_
+    refine FactoryG.map_eq_self _ _ _ fun f hf => ?_
     obtain ⟨ks, -, hfresh, hsigf⟩ := hsig f hf
-    exact LFunc.resolveSig_of_knownInstance (Γ := { aliases := A }) hfresh hsigf
+    exact LFuncG.resolveSig_of_knownInstance (Γ := { aliases := A }) hfresh hsigf
   simp only [LContext.resolveTable, hmap]
 
 /-- When the signatures of `F` are fixed for the aliases of `Γ`, alias resolution against `Γ`
@@ -2535,7 +2562,7 @@ theorem FactorySigsFixed.resolveTy_body [DecidableEq T.IDMeta] [Hashable T.IDMet
     (hf : f ∈ F.toArray) {xs : List TyIdentifier} {body : LMonoTy}
     (hty : f.type = .ok (.forAll xs body)) : Γ.resolveTy body = body := by
   obtain ⟨ks, harrow, hfresh, hsigf⟩ := h f hf
-  exact TContext.resolveTy_of_knownInstance hfresh (LFunc.body_knownInstance harrow hsigf hty)
+  exact TContext.resolveTy_of_knownInstance hfresh (LFuncG.body_knownInstance harrow hsigf hty)
 
 /-- With well-formed aliases, alias resolution against a context adds no free type variable. -/
 theorem TContext.resolveTy_freeVars_subset [DecidableEq T.IDMeta] [Hashable T.IDMeta]
@@ -2642,7 +2669,7 @@ variable {T : LExprParams} [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable 
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- A successful `resolveAux` from a nonempty stack ends with a nonempty `Equiv` stack. -/
 private theorem resolveAux_context_types_ne_equiv (C : LContext T) :
-    ∀ (e : LExpr T.mono) (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (e : LExprM T) (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') →
       Env.context.types ≠ [] →
       Env'.context.types ≠ [] ∧ Env'.context.Equiv Env.context := by
@@ -2674,7 +2701,7 @@ private theorem resolveAux_context_types_ne_equiv (C : LContext T) :
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- A successful `resolveAux` keeps the type-scope stack nonempty. -/
 private theorem resolveAux_context_types_ne (C : LContext T) :
-    ∀ (e : LExpr T.mono) (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (e : LExprM T) (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') →
       Env.context.types ≠ [] →
       Env'.context.types ≠ [] :=
@@ -2683,7 +2710,7 @@ private theorem resolveAux_context_types_ne (C : LContext T) :
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- A successful `resolveAux` from a nonempty stack preserves the context up to `Equiv`. -/
 theorem resolveAux_context_equiv (C : LContext T) :
-    ∀ (e : LExpr T.mono) (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (e : LExprM T) (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') →
       Env.context.types ≠ [] →
       Env'.context.Equiv Env.context :=
@@ -2694,7 +2721,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
     scope added if it has none, then applies the final substitution. That start has a type scope,
     keeps the substitution, and is well formed whenever the input is. -/
 theorem resolve_resolveAux_init
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok (et, Env')) :
     ∃ Env0 etAux, resolveAux C Env0 e = .ok (etAux, Env') ∧
       applySubstT etAux Env'.stateSubstInfo.subst = et ∧
@@ -2762,8 +2789,8 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
     context, when the context has at least one scope. Stated for an expression of a given size,
     by strong induction on that size. -/
 private theorem resolveAux_getVars_mem_knownVars_aux (C : LContext T) :
-    ∀ (n : Nat) (e : LExpr T.mono), e.sizeOf = n →
-      ∀ (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (n : Nat) (e : LExprM T), e.sizeOf = n →
+      ∀ (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
         resolveAux C Env e = .ok (et, Env') → Env.context.types ≠ [] →
         ∀ id ∈ LExpr.getVars et, id ∈ TContext.knownVars Env.context := by
   intro n
@@ -2790,7 +2817,7 @@ private theorem resolveAux_getVars_mem_knownVars_aux (C : LContext T) :
   | bvar m i =>
     simp only [resolveAux] at h
     simp only [reduceCtorEq] at h
-  | fvar m x fty =>
+  | read m x fty =>
     simp only [resolveAux, Bind.bind, Except.bind] at h
     split at h
     · simp only [reduceCtorEq] at h
@@ -2799,7 +2826,7 @@ private theorem resolveAux_getVars_mem_knownVars_aux (C : LContext T) :
       simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨h_et, _⟩ := h
       subst h_et
-      simp only [LExpr.getVars, List.mem_singleton] at hid
+      simp only [LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hid
       rw [hid]
       exact Proofs.inferFVar_mem_knownVars C Env x fty ty Env_r hinf
   | app m e1 e2 =>
@@ -2915,7 +2942,7 @@ private theorem resolveAux_getVars_mem_knownVars_aux (C : LContext T) :
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Every free variable of the output of `resolveAux` is a known variable of the input
     context, when the context has at least one scope. -/
-theorem resolveAux_getVars_mem_knownVars (e : LExpr T.mono) (et : LExprT T.mono)
+theorem resolveAux_getVars_mem_knownVars (e : LExprM T) (et : LExprTM T)
     (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h : resolveAux C Env e = .ok (et, Env')) (h_ne : Env.context.types ≠ []) :
     ∀ id ∈ LExpr.getVars et, id ∈ TContext.knownVars Env.context :=
@@ -2925,7 +2952,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Every free variable of the output of `resolve` is a known variable of the input
     context. -/
 theorem resolve_getVars_mem_knownVars (C : LContext T) (Env Env' : TEnv T.IDMeta)
-    (e : LExpr T.mono) (et : LExprT T.mono)
+    (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env')) :
     ∀ id ∈ LExpr.getVars et, id ∈ TContext.knownVars Env.context := by
   obtain ⟨Env0, etAux, haux, hsub, _, hne0, _, h0⟩ := resolve_resolveAux_init e et C Env Env' h
@@ -2940,7 +2967,7 @@ end Proofs
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- `resolve` returns at least one type scope, even from an empty stack. -/
 theorem resolve_context_types_ne
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok ⟨e_typed, Env'⟩) :
     Env'.context.types ≠ [] := by
@@ -2964,7 +2991,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- When `resolve` starts from an empty type-scope stack, the resulting type-scope stack is
     equivalent to a single empty scope, and the aliases are unchanged. -/
 theorem resolve_context_of_empty
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok ⟨e_typed, Env'⟩) (hnil : Env.context.types = []) :
     HMaps.Equiv Env'.context.types [HMap.empty] ∧
@@ -2988,7 +3015,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- When `resolve` starts from a nonempty type-scope stack, the resulting context is
     equivalent to the starting one. -/
 theorem resolve_context_equiv_of_ne
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok ⟨e_typed, Env'⟩) (hne : Env.context.types ≠ []) :
     Env'.context.Equiv Env.context := by
@@ -3002,7 +3029,7 @@ theorem resolve_context_equiv_of_ne
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- `resolve` preserves the alias list and, up to `Equiv`, every scope below the newest. -/
 theorem resolve_context_pop_equiv
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok ⟨e_typed, Env'⟩) :
     HMaps.Equiv Env'.context.types.pop Env.context.types.pop ∧
@@ -3025,7 +3052,7 @@ theorem resolve_context_pop_equiv
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Resolving a constant needs its type registered, stores that type, and keeps the environment. -/
 theorem resolveAux_const_shape (C : LContext T) (Env Env' : TEnv T.IDMeta) (m : T.Metadata)
-    (c : LConst) (et : LExprT T.mono)
+    (c : LConst) (et : LExprTM T)
     (h : resolveAux C Env (.const m c) = .ok (et, Env')) :
     C.knownTypes.containsName c.tyName = true ∧ inferConst C Env c = .ok (c.ty, Env) ∧
       et = .const ⟨m, c.ty⟩ c ∧ Env' = Env := by
@@ -3043,7 +3070,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Resolving an operator annotates it with an instance of its factory scheme; a written
     annotation is then instantiated and unified with that instance. -/
 theorem resolveAux_op_shape (C : LContext T) (Env Env' : TEnv T.IDMeta) (m : T.Metadata)
-    (o : T.Identifier) (oty : Option LMonoTy) (et : LExprT T.mono)
+    (o : T.Identifier) (oty : Option LMonoTy) (et : LExprTM T)
     (h : resolveAux C Env (.op m o oty) = .ok (et, Env')) :
     ∃ func scheme ty Env1, C.functions[o.name]? = some func ∧ func.type = .ok scheme ∧
       LTy.instantiateWithCheck scheme C Env = .ok (ty, Env1) ∧
@@ -3076,9 +3103,9 @@ theorem resolveAux_op_shape (C : LContext T) (Env Env' : TEnv T.IDMeta) (m : T.M
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Resolving a free variable is an `inferFVar` call storing its type. -/
 theorem resolveAux_fvar_shape (C : LContext T) (Env Env' : TEnv T.IDMeta) (m : T.Metadata)
-    (x : T.Identifier) (fty : Option LMonoTy) (et : LExprT T.mono)
-    (h : resolveAux C Env (.fvar m x fty) = .ok (et, Env')) :
-    ∃ ty, inferFVar C Env x fty = .ok (ty, Env') ∧ et = .fvar ⟨m, ty⟩ x (some ty) := by
+    (x : T.Identifier) (fty : Option LMonoTy) (et : LExprTM T)
+    (h : resolveAux C Env (.read m x fty) = .ok (et, Env')) :
+    ∃ ty, inferFVar C Env x fty = .ok (ty, Env') ∧ et = .read ⟨m, ty⟩ x (some ty) := by
   simp only [resolveAux, Bind.bind, Except.bind] at h
   elim_err h
   rename_i r hinfer
@@ -3091,8 +3118,8 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Resolving under a fresh substitution scope, then popping it, keeps the context closed and
     `FindEq` to the original. -/
 theorem resolve_pushSubstScope_context_FindEq
-    (C : LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) (i : Identifiers T.IDMeta)
-    (v : LExprT T.mono × TEnv T.IDMeta)
+    (C : LContext T) (Env : TEnv T.IDMeta) (e : LExprM T) (i : Identifiers T.IDMeta)
+    (v : LExprTM T × TEnv T.IDMeta)
     (h_res : LExpr.resolve { C with idents := i } Env.pushEmptySubstScope e = .ok v)
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
     TContext.FindEq (T := T) (TEnv.context v.snd.popSubstScope) (TEnv.context Env)
@@ -3149,7 +3176,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] in
 /-- `resolveAux` keeps the range registered and reports a registered type, when arrows, Booleans
     and literal types are registered. -/
 theorem resolveAux_RangeKnown
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions)
     (h_arrow : C.knownTypes["arrow"]? = some 2)
@@ -3281,7 +3308,7 @@ omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] in
 /-- When `ps` holds no generated name, `resolveAux` keeps the substitution and type avoiding `ps`;
     its annotations avoid `ps` under any later `ps`-avoiding substitution that absorbs its own. -/
 theorem resolveAux_varsAvoid {ps : List TyIdentifier}
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions)
     (hgen : NoGenName ps) (hE : TEnv.VarsAvoid Env ps) :
@@ -3307,14 +3334,14 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
     · intro v hv
       simp only [toLMonoTy, LConst.ty_freeVars, List.not_mem_nil] at hv
     · intro S _ _ t ht
-      simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.fvarAnnotations,
-        LExpr.binderAnnotations] at ht
+      simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
+        ] at ht
   · intro m o oty et C Env Env' h_r h_wf _ h_fwf hE
     obtain ⟨func, tyScheme, mty, Env1, h_func, h_type, h_inst, rfl, h_env⟩ :=
       resolveAux_op_shape C Env Env' m o oty et h_r
     have h_closed : LTy.freeVars tyScheme = [] :=
-      LFunc.type_freeVars_eq_nil func tyScheme h_type
-        (h_fwf.lfuncs_wf func (Factory.getElem?_is_some_implies_mem h_func))
+      LFuncG.type_freeVars_eq_nil func tyScheme h_type
+        (h_fwf.lfuncs_wf func (FactoryG.getElem?_is_some_implies_mem h_func))
     have h_mty : ∀ v ∈ LMonoTy.freeVars mty, v ∉ ps := by
       intro v hv
       rcases LTy_instantiateWithCheck_freeVars tyScheme C Env mty Env1 h_inst h_wf.aliasesWF v hv
@@ -3328,8 +3355,8 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
     have h_annots : ∀ S : Subst,
         AnnotsAvoid (LExpr.unresolved (LExpr.applySubstT (.op ⟨m, mty⟩ o (some mty)) S)) ps := by
       intro S t ht
-      simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.fvarAnnotations,
-        LExpr.binderAnnotations] at ht
+      simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
+        ] at ht
     rcases h_env with rfl | ⟨oty_val, oty_inst, Env2, S, h_inst2, h_mapError, rfl⟩
     · exact ⟨h_S1, h_mty, fun S _ _ => h_annots S⟩
     · have h_aw1 : TContext.AliasesWF Env1.context :=
@@ -3356,8 +3383,9 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
     obtain ⟨hS', hty⟩ := inferFVar_varsAvoid C Env x fty ty Env' h_if h_wf.aliasesWF hgen hE
     refine ⟨hS', hty, ?_⟩
     intro S _ hSS t ht
-    simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.fvarAnnotations,
-      LExpr.binderAnnotations, Option.toList, List.append_nil, List.mem_singleton] at ht
+    simp only [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved, LExpr.fvarAnnotations_read,
+      LExpr.binderAnnotations_read, LocShape.children_identifier, List.flatMap_nil,
+      Option.toList, List.append_nil, List.mem_singleton] at ht
     subst ht
     exact LMonoTy.subst_varsAvoid hSS hty
   · intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 fresh_name Env_gen substInfo
@@ -3393,7 +3421,7 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
       rw [h_env'] at hAbs
       have h1 := ha1 S (Subst.absorbs_trans _ _ _ hAbs1 hAbs) hSS
       have h2 := ha2 S (Subst.absorbs_trans _ _ _ hAbs2 hAbs) hSS
-      exact (LExpr.AnnotsAvoid.append_iff rfl rfl).mpr ⟨h1, h2⟩
+      exact (LExpr.AnnotsAvoid.append_iff (by simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]) (by simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved])).mpr ⟨h1, h2⟩
   · intro m name bty body et C Env Env' xv xty Env1 et_body Env2
       _ h_tbv _ h_et h_env' h_wf _ _ _ _ _ ih hE
     obtain ⟨hE1, hxty⟩ := typeBoundVar_varsAvoid C Env bty xv xty Env1 h_tbv h_wf.aliasesWF hgen hE
@@ -3515,7 +3543,7 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
         Subst.absorbs_trans _ _ _ (Constraints.unify_absorbs _ _ _ h_unify) hAbs
       have h1 := ha1 S (Subst.absorbs_trans _ _ _ hAbs2 hAbs2S) hSS
       have h2 := ha2 S hAbs2S hSS
-      exact (LExpr.AnnotsAvoid.append_iff rfl rfl).mpr ⟨h1, h2⟩
+      exact (LExpr.AnnotsAvoid.append_iff (by simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]) (by simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved])).mpr ⟨h1, h2⟩
   · intro m c th el et C Env Env' ct Env1 tht Env2 elt Env3 substInfo
       _ _ _ _ h_unify h_et h_env' hAbs12 hAbs23 _ _ _ _ hCtx1 _ hCtx2 _ _ ihc iht ihe hE
     obtain ⟨hS1, hkc, hac⟩ := ihc hE
@@ -3559,7 +3587,7 @@ theorem resolveAux_varsAvoid {ps : List TyIdentifier}
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] in
 /-- `resolveAux` keeps the scopes below the newest one binding nothing. -/
 theorem resolveAux_tailClear (C : LContext T) :
-    ∀ (e : LExpr T.mono) (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (e : LExprM T) (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') →
       TailClear Env.stateSubstInfo.subst → TailClear Env'.stateSubstInfo.subst :=
   resolveAux_preserves C
@@ -3590,7 +3618,7 @@ variable {T : LExprParams} [Std.ToFormat T.IDMeta]
 /-- Resolution preserves a registered substitution range and reports a registered type when
     function arrows, Booleans, and literal types are registered. -/
 theorem resolve_RangeKnown [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (h_arrow : C.knownTypes["arrow"]? = some 2)
@@ -3614,7 +3642,7 @@ theorem resolve_RangeKnown [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.
     substitution, type, and annotations avoiding `ps`. -/
 theorem resolve_varsAvoid [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     {ps : List TyIdentifier}
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T) (Env Env' : TEnv T.IDMeta)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T) (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (hgen : NoGenName ps) (hE : TEnv.VarsAvoid Env ps) :
@@ -3643,7 +3671,7 @@ theorem resolve_varsAvoid [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.I
     the input context. -/
 theorem resolve_fvar_declared [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (S : Subst) {x : T.Identifier} {ann : Option LMonoTy}
     (h_mem : (x, ann) ∈ LExpr.freeVars (LExpr.unresolved (LExpr.applySubstT et S))) :
@@ -3667,7 +3695,7 @@ theorem resolve_fvar_declared [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashab
 
 /-- Every operator in `resolveAux`'s output names a function of the factory. -/
 private theorem resolveAux_getOps_mem [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     ∀ o ∈ LExpr.getOps et, (C.functions[o.name]?).isSome := by
@@ -3678,7 +3706,7 @@ private theorem resolveAux_getOps_mem [DecidableEq T.IDMeta] [Hashable T.IDMeta]
   case h_const =>
     intro m c et C Env Env' h_res _ _ _ o ho
     obtain ⟨-, -, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h_res
-    simp [LExpr.getOps] at ho
+    simp at ho
   case h_op =>
     intro m o oty et C Env Env' h_res _ _ _ o' ho
     obtain ⟨func, ty_o, ty, Env_x, hfunc, htype, hiwc, h_et, -⟩ :=
@@ -3691,7 +3719,7 @@ private theorem resolveAux_getOps_mem [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     intro m x fty et C Env Env' h_res _ _ _ o ho
     obtain ⟨ty, Env_x, h_et⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
     subst h_et
-    simp [LExpr.getOps] at ho
+    simp at ho
   case h_app =>
     intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 freshName EnvGen substInfo
       hRes hRes1 hRes2 hGen hUnify hEt _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 o ho
@@ -3704,13 +3732,16 @@ private theorem resolveAux_getOps_mem [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     intro m name annotation body et C Env Env' xv xty Env1 bodyT Env2
       hRes hBound hBody hEt hEnv' _ _ _ _ _ _ ih o ho
     subst hEt
-    simp only [LExpr.getOps, Proofs.getOps_varCloseT] at ho
+    simp only [LExpr.getOps] at ho
+    rw [Proofs.getOps_varCloseT] at ho
     exact ih o ho
   case h_quant =>
     intro m qk name bty triggers body et C Env Env' xvb xtyb Env1 et_body Env2 et_tr Env3
       substInfo hRes hBound hBody hTr _ hEt _ _ _ _ _ _ _ _ _ _ ihBody ihTr o ho
     subst hEt
-    simp only [LExpr.getOps, Proofs.getOps_varCloseT, List.mem_append] at ho
+    simp only [LExpr.getOps] at ho
+    rw [Proofs.getOps_varCloseT, Proofs.getOps_varCloseT] at ho
+    simp only [List.mem_append] at ho
     rcases ho with ho | ho
     · exact ihTr o ho
     · exact ihBody o ho
@@ -3736,7 +3767,7 @@ private theorem resolveAux_getOps_mem [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     the factory. -/
 theorem resolve_getOps_mem [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) (S : Subst) :
     ∀ o ∈ LExpr.getOps (LExpr.unresolved (LExpr.applySubstT et S)),
@@ -3751,7 +3782,7 @@ theorem resolve_getOps_mem [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable 
 
 /-- The resolved type is fresh for the resolver's output generator state. -/
 theorem resolve_result_type_fresh [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_env : TEnvWF Env) (h_fac : FactorySigWF C.functions) :
     ∀ v, v ∈ LMonoTy.freeVars et.toLMonoTy →
@@ -3773,7 +3804,7 @@ theorem resolve_result_type_fresh [DecidableEq T.IDMeta] [Hashable T.IDMeta] [Ha
 
 /-- Expression resolution absorbs the incoming substitution. -/
 theorem resolve_absorbs [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_env : TEnvWF Env) (h_fac : FactorySigWF C.functions) :
     Subst.absorbs Env'.stateSubstInfo.subst Env.stateSubstInfo.subst := by
@@ -3793,7 +3824,7 @@ namespace LExpr
 /-- The written binder annotation of a typed abstraction or quantifier is a valid source type,
     and a typed equality has a typed left side. -/
 theorem HasType.annot_valid_eq_left {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
-    {C : LContext T} {Γ : TContext T.IDMeta} {q : LExpr T.mono} {ty : LTy}
+    {C : LContext T} {Γ : TContext T.IDMeta} {q : LExprM T} {ty : LTy}
     (h : HasType C Γ q ty) :
     (∀ m name ann e, q = .abs m name (some ann) e →
       ∃ r, SourceTyWF C TyVarAdmissibility.all Γ.aliases ann r) ∧

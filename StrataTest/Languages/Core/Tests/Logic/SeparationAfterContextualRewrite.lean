@@ -195,7 +195,7 @@ private theorem checks : OneBlockChecks F optBlock (genBlock optBlock) :=
 
 /-- The table is Core's with the generated functions pushed under their names. -/
 private theorem F_eq :
-    F = (genBlock optBlock).toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory :=
+    F = (genBlock optBlock).toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory :=
   oneBlock_table sepPre_eq (genBlock_ok checks.ok)
 
 /-- **The facts about the function table** hold for `F` and the program. -/
@@ -212,9 +212,10 @@ private theorem intGtOp_consistent : Lambda.OpsConsistentR F Core.intGtOp :=
     (by simp [Lambda.intGtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
+unseal Lambda.LExpr.fullyAnnotated in
 /-- `int.gt(x, 0)` is an expression the walk may read. -/
 private theorem gt0_ok : WalkExprOk F (gt0 xId) :=
-  ⟨.app (.app intGtOp_consistent .fvar) (.const rfl), by decide⟩
+  ⟨.app (.app intGtOp_consistent .read) (.const rfl), by decide⟩
 
 /-- The heap read `h[x] == Some(x)` is an expression the walk may read. -/
 private theorem cellE_ok : WalkExprOk F cellE :=

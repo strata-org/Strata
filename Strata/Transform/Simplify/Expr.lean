@@ -95,7 +95,7 @@ def stripInline (carriers : List String) (fn : LFunc CoreLParams) : LFunc CoreLP
 
 def withoutInline (carriers : List String) (F : Lambda.Factory CoreLParams) :
     Lambda.Factory CoreLParams :=
-  Factory.ofArray (F.toArray.map (stripInline carriers))
+  FactoryG.ofArray (F.toArray.map (stripInline carriers))
 
 /-! ## The evaluation environments the phase folds in -/
 
@@ -221,7 +221,7 @@ def rewriteUp (rules : List NodeRule)
       let (e1', c1) := rewriteUp rules body e1
       let (e2', c2) := rewriteUp rules body e2
       if c1 || c2 then (.eq m e1' e2', true) else (e, false)
-    | .const .. | .op .. | .bvar .. | .fvar .. => (e, false)
+    | .const .. | .op .. | .bvar .. | .read .. => (e, false)
   match rules.findSome? (· e') with
   | some v => (v, true)
   | none => (e', changed)
@@ -450,7 +450,7 @@ def trySubstWide (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
     level, closed, on the second expansion pass of `simplifyExpr`. -/
 def tryExpandRecursively (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   let rebuilt := match e with
-    | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => e
+    | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ => e
     | .abs _ _ _ _ | .quant _ _ _ _ _ _ => e
     | .app m f a => .app m (tryExpandRecursively ctx f) (tryExpandRecursively ctx a)
     | .eq m a b => .eq m (tryExpandRecursively ctx a) (tryExpandRecursively ctx b)

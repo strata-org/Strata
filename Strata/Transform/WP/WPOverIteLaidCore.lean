@@ -709,7 +709,7 @@ private theorem run_set1 (hF : WellFormedSemanticEvalBase F) {x : P.Ident}
     {e : P.Expr} {w : P.Val} {v : P.Val}
     (hx : σ x = some w) (hv : P.eval F σ e = some v)
     (hst : HasVal.valueOfStoredTy (P := P) F σ x v) :
-    MainRun F [.plain (.cmd (.cmd (.set x (.det e) .empty)))] σ []
+    MainRun F [.plain (.cmd (.cmd (.set (P.ofIdent x) (.det e) .empty)))] σ []
       (SemanticStore.update σ x v) :=
   .plain (c := .cmd _) (EvalCmdE.eval_set hv
     (.update hx (update_facts σ x v).1 (update_facts σ x v).2) hst hF.var) .nil
@@ -781,7 +781,7 @@ private theorem resolve_var_sets :
       ∃ l : List (P.Ident × P.Ident × Option P.Ty),
         l.map (fun q => (q.1, q.2.1)) = m ∧
         its = l.map fun q =>
-          .plain (.cmd (.cmd (.set q.1 (.det (HasFvar.mkVar q.2.1 q.2.2)) .empty)))
+          .plain (.cmd (.cmd (.set (P.ofIdent q.1) (.det (HasFvar.mkVar q.2.1 q.2.2)) .empty)))
   | [], its, h => ⟨[], rfl, (Except.ok.inj h).symm⟩
   | p :: m, its, h => by
     obtain ⟨a, its', ha, hr, rfl⟩ := resolveItems_cons_ok h
@@ -905,7 +905,7 @@ private theorem run_set_bool (hF : WellFormedSemanticEvalBase F) {x : P.Ident}
     {e : P.Expr} {b : Prop} [Decidable b] (hC : WellFormedStore σ F)
         (hx : σ x = some (HasBool.ttVal F) ∨ σ x = some (HasBool.ffVal F))
         (he : P.eval F σ e = some (if b then HasBool.ttVal F else HasBool.ffVal F)) :
-    MainRun F [.plain (.cmd (.cmd (.set x (.det e) .empty)))] σ []
+    MainRun F [.plain (.cmd (.cmd (.set (P.ofIdent x) (.det e) .empty)))] σ []
       (SemanticStore.update σ x (if b then HasBool.ttVal F else HasBool.ffVal F)) ∧
       WellFormedStore
         (SemanticStore.update σ x (if b then HasBool.ttVal F else HasBool.ffVal F)) F := by
@@ -1223,7 +1223,7 @@ private theorem run_var_sets (hF : WellFormedSemanticEvalBase F) :
       WellFormedStore σ F → (l.map (·.1)).Nodup → (∀ q ∈ l, ∀ p ∈ l, q.1 ≠ p.2.1) →
       (∀ q ∈ l, ∃ w, σ q.2.1 = some w ∧ HasVal.valueOfStoredTy (P := P) F σ q.1 w) →
       ∃ σ', MainRun F (l.map fun q =>
-          .plain (.cmd (.cmd (.set q.1 (.det (HasFvar.mkVar q.2.1 q.2.2))
+          .plain (.cmd (.cmd (.set (P.ofIdent q.1) (.det (HasFvar.mkVar q.2.1 q.2.2))
           .empty)))) σ [] σ' ∧ WellFormedStore σ' F ∧ (∀ q ∈ l, σ' q.1 = σ q.2.1) ∧
         (∀ n, (∀ q ∈ l, n ≠ q.1) → σ' n = σ n)
   | [], σ, hC, _, _, _ => ⟨σ, .nil, hC, nofun, fun _ _ => rfl⟩

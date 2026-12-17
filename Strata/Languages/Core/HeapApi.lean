@@ -353,7 +353,7 @@ def parseHeap (hs : List String) (isField : String → Bool) (e : Expr) : Option
   | some (.write, [b, o, .op _ f _, v]) =>
     if isField f.name then (parseHeap hs isField b).map (.write · o f.name v) else none
   | _ => match e with
-    | .fvar _ id _ =>
+    | .read _ id _ =>
       if hs.contains id.name then some (.var id.name)
       else (hs.find? (CoreIdent.mkOld · == id)).map .old
     | _ => none

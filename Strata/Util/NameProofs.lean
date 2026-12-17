@@ -17,14 +17,18 @@ import Strata.Util.ListUtilsProps
 
 `findUniqueFast_not_mem` and `findUniqueSlow_not_mem` prove that both the
 fast and slow paths return a name not in `usedNames`.  `findUnique_not_mem`
-combines them into a single correctness theorem for `findUnique`.
+combines them into a single correctness theorem for `findUnique`, with
+`disambiguate_injective` (`disambiguate` is injective in its suffix).
 
-`freshNameBy_not_taken` proves that `freshNameBy` returns a name `taken` rejects when at most
-`fuel` names are taken, and `freshName_not_mem` that `freshName` returns a name not in `taken`.
+`freshNameBy_not_taken` and `findUniqueBy_not_taken` prove that `freshNameBy` and
+`findUniqueBy` return a name `taken` rejects when at most `fuel` names are taken, and
+`freshName_not_mem` that `freshName` returns a name not in `taken`.
 `freshNamesBy_fresh` and `freshNames_fresh` prove the same for several names at once, and that
 the names are pairwise distinct.
 `freshNames_not_mem`, `freshNames_nodup`, `freshNames_length` and `freshNames_prefix` state
 that `freshNames` picks one distinct name per base, outside `taken`, starting with its base.
+`freshName_eq_or` and `freshName_toList` give the shape of `freshName`'s result: its base, then
+nothing or `_` and a number.
 `startsWith_internalPrefixOf` proves that an internal name starts with the prefix recorded for it.
 `freshPrefix_prefix` and `freshPrefix_free` prove that `freshPrefix names base` starts with
 `base` and that no name of `names` starts with it.
@@ -34,11 +38,17 @@ public section
 
 namespace Strata.Name
 
-/-- `disambiguate` is injective in its suffix when the base name is fixed.
-    This follows from `Nat.repr` injectivity, which is not yet available in our
-    Lean toolchain. -/
+/-- `disambiguate` is injective in its suffix when the base name is fixed
+    (`disambiguate_injective`). -/
 def DisambiguateInjective : Prop :=
   ∀ (baseName : String) (m n : Nat), disambiguate baseName m = disambiguate baseName n → m = n
+
+/-- **`disambiguate` is injective in its suffix**, from the injectivity of `toString` on `Nat`
+    (`Nat.toString_injective`). -/
+theorem disambiguate_injective (x : String) (i j : Nat)
+    (h : disambiguate x i = disambiguate x j) : i = j := by
+  simp only [disambiguate, String.append_assoc, String.append_right_inj] at h
+  exact Nat.toString_injective h
 
 /-- When `findUniqueFast` returns `some result`, the result is not in `usedNames`. -/
 theorem findUniqueFast_not_mem (baseName candidate : String) (suffix : Nat)
@@ -79,12 +89,9 @@ theorem findUniqueSlow_not_mem (baseName candidate : String) (suffix : Nat)
         exact ih _ (by omega) _ _ _ h rfl
       · simp at h
 
-/-- The slow path never returns `none` when `remaining` covers `usedSet` and
-    `disambiguate` is injective. The invariant tracks that every member of `usedSet`
+/-- The slow path never returns `none` when `remaining` covers `usedSet`. The invariant tracks that every member of `usedSet`
     is either still in `remaining` or was a previously tried candidate. -/
-private theorem findUniqueSlow_ne_none
-    (h_inj : DisambiguateInjective)
-    (baseName : String) (suffix : Nat)
+private theorem findUniqueSlow_ne_none (baseName : String) (suffix : Nat)
     (usedSet : Std.HashSet String) (remaining : List String)
     (h_covers : ∀ s, s ∈ usedSet → s ∈ remaining ∨
       ∃ k, k < suffix ∧ s = disambiguate baseName k) :
@@ -102,7 +109,7 @@ private theorem findUniqueSlow_ne_none
       have h_in_rem : disambiguate baseName suffix ∈ remaining := by
         rcases h_covers _ h_in_set with h | ⟨k, hk, heq⟩
         · exact h
-        · exact absurd (h_inj _ _ _ heq) (by omega)
+        · exact absurd (disambiguate_injective _ _ _ heq) (by omega)
       split
       · have h_len : (remaining.erase (disambiguate baseName suffix)).length <
             remaining.length := by grind
@@ -116,10 +123,8 @@ private theorem findUniqueSlow_ne_none
         · exact Or.inr ⟨k, by omega, heq⟩
       · exact absurd (List.contains_iff_mem.mpr h_in_rem) ‹_›
 
-/-- `findUnique` returns a name not in `usedNames`, given that `disambiguate` is
-    injective in its suffix argument. -/
-theorem findUnique_not_mem (h_inj : DisambiguateInjective)
-    (baseName : String) (startSuffix : Nat)
+/-- `findUnique` returns a name not in `usedNames`. -/
+theorem findUnique_not_mem (baseName : String) (startSuffix : Nat)
     (usedNames : Std.HashSet String) :
     findUnique baseName startSuffix usedNames ∉ usedNames := by
   unfold findUnique
@@ -131,32 +136,49 @@ theorem findUnique_not_mem (h_inj : DisambiguateInjective)
     · next hslow => exact findUniqueSlow_not_mem _ _ _ _ _ _ hslow
     · next hslow =>
       exfalso
-      exact findUniqueSlow_ne_none h_inj baseName (startSuffix + 1000000) usedNames
+      exact findUniqueSlow_ne_none baseName (startSuffix + 1000000) usedNames
         usedNames.toList (fun s hs => Or.inl (Std.HashSet.mem_toList.mpr hs)) hslow
 
-/-- Suffixing `base` with `_` and a number gives distinct names for distinct numbers. -/
-theorem suffix_cand_inj (base : String) :
-    ∀ i j : Nat, base ++ "_" ++ toString i = base ++ "_" ++ toString j → i = j := by
+/-- Suffixing `base` with a separator `sep` and a number gives distinct names for distinct
+    numbers. -/
+theorem suffix_cand_inj (base sep : String) :
+    ∀ i j : Nat, base ++ sep ++ toString i = base ++ sep ++ toString j → i = j := by
   intro i j hij
   rw [String.append_assoc, String.append_assoc, String.append_right_inj,
     String.append_right_inj] at hij
   exact Nat.toString_injective hij
 
-/-- The candidates of `freshNameBy` are distinct. -/
-private theorem freshNameBy_cand_inj (base : String) (i j : Nat)
-    (h : (if i = 0 then base else base ++ "_" ++ toString i)
-      = (if j = 0 then base else base ++ "_" ++ toString j)) : i = j := by
-  have hne : ∀ k : Nat, base ≠ base ++ "_" ++ toString k := by
+/-- `base`, then `base ++ sep ++ toString k` for `k ≥ 1`, are distinct names for distinct
+    indices when the separator `sep` is not empty. -/
+private theorem sepCand_inj (base sep : String) (hsep : sep ≠ "") (i j : Nat)
+    (h : (if i = 0 then base else base ++ sep ++ toString i)
+      = (if j = 0 then base else base ++ sep ++ toString j)) : i = j := by
+  have hpos : 0 < sep.length := by
+    cases hs : sep.length with
+    | zero => exact absurd (String.length_eq_zero_iff.mp hs) hsep
+    | succ _ => omega
+  have hne : ∀ k : Nat, base ≠ base ++ sep ++ toString k := by
     intro k heq
     have hlen := congrArg String.length heq
     simp only [String.length_append] at hlen
-    have hsep : "_".length = 1 := rfl
     omega
   by_cases hi : i = 0 <;> by_cases hj : j = 0 <;> simp only [hi, hj, ite_true, ite_false] at h
   · omega
   · exact absurd h (hne j)
   · exact absurd h.symm (hne i)
-  · exact suffix_cand_inj base i j h
+  · exact suffix_cand_inj base sep i j h
+
+/-- The candidates of `freshNameBy` are distinct. -/
+private theorem freshNameBy_cand_inj (base : String) (i j : Nat)
+    (h : (if i = 0 then base else base ++ "_" ++ toString i)
+      = (if j = 0 then base else base ++ "_" ++ toString j)) : i = j :=
+  sepCand_inj base "_" (by decide) i j h
+
+/-- `disambiguate base k` is `base`, `@` and the decimal digits of `k`. -/
+private theorem disambiguate_eq (base : String) (k : Nat) :
+    disambiguate base k = base ++ "@" ++ toString k := by
+  simp only [disambiguate]
+  rfl
 
 /-- `firstUntaken` returns an untaken name, or every candidate it tried is taken. -/
 private theorem firstUntaken_cases (taken : String → Bool) (cand : Nat → String) (fuel i : Nat) :
@@ -228,6 +250,16 @@ theorem freshNameBy_not_taken (taken : String → Bool) (fuel : Nat) (base : Str
   firstUntaken_not_taken taken _ (freshNameBy_cand_inj base) l hl (fuel + 1)
     (Nat.lt_succ_of_le hfuel) 0
 
+/-- When `l` holds every name `taken` accepts and `fuel` is at least its length, `findUniqueBy`
+    returns a name that is not taken. -/
+theorem findUniqueBy_not_taken (taken : String → Bool) (fuel : Nat) (base : String)
+    (l : List String) (hl : ∀ n, taken n = true → n ∈ l) (hfuel : l.length ≤ fuel) :
+    taken (findUniqueBy taken fuel base) = false :=
+  firstUntaken_not_taken taken _
+    (fun i j h => sepCand_inj base "@" (by decide) i j (by
+      simpa only [disambiguate_eq] using h))
+    l hl (fuel + 1) (Nat.lt_succ_of_le hfuel) 0
+
 /-- Every name of `names` is at most as long as the longest (`maxLength`). -/
 private theorem length_le_maxLength {names : List String} {n : String} (h : n ∈ names) :
     n.length ≤ maxLength names := by
@@ -293,6 +325,28 @@ theorem freshNameBy_of_taken (taken : String → Bool) (fuel : Nat) (base : Stri
   rw [hj]
   have hjne : j ≠ 0 := by omega
   simp only [hjne, ite_false]
+
+/-- `freshName taken base` is `base`, or `base_j` for some `j`. -/
+theorem freshName_eq_or (taken : Std.HashSet String) (base : String) :
+    freshName taken base = base ∨
+      ∃ j : Nat, freshName taken base = base ++ "_" ++ toString j := by
+  cases h : taken.contains base with
+  | true => exact .inr (freshNameBy_of_taken _ _ _ h)
+  | false =>
+    left
+    simp only [freshName, freshNameBy, firstUntaken, h, ↓reduceIte, Bool.false_eq_true]
+
+/-- The characters of `freshName S x`: those of `x`, then nothing, or `_` and the digits of a
+    number. -/
+theorem freshName_toList (S : Std.HashSet String) (x : String) :
+    ∃ t : List Char, (freshName S x).toList = x.toList ++ t ∧
+      (t = [] ∨ ∃ i, t = '_' :: Nat.toDigits 10 i) := by
+  rcases freshName_eq_or S x with h | ⟨i, h⟩
+  · exact ⟨[], by rw [h, List.append_nil], .inl rfl⟩
+  · refine ⟨'_' :: Nat.toDigits 10 i, ?_, .inr ⟨i, rfl⟩⟩
+    rw [h, String.toList_append, String.toList_append, show toString i = Nat.repr i from rfl,
+      Nat.toList_repr, List.append_assoc]
+    simp only [String.reduceToList, List.cons_append, List.nil_append]
 
 /-- When `l` holds every name `taken` accepts and `fuel` is at least its length,
     `freshNamesBy` picks one name per base, distinct, not taken, and each extending a base. -/

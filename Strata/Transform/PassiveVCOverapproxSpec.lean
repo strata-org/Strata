@@ -154,9 +154,9 @@ theorem verifyCFG_tripleUnstructured (π : String → Option Procedure)
     read unannotated, and an unannotated variable is not a typed expression (`Expression.Typed`);
     the annotation does not change the value the read evaluates to. -/
 @[expose] def Command.typeOldSnapshot : Command → Command
-  | .cmd (.init y (.forAll [] τ) (.det (.fvar m x none)) md) =>
-    if y = CoreIdent.mkOld x.name then .cmd (.init y (.forAll [] τ) (.det (.fvar m x (some τ))) md)
-    else .cmd (.init y (.forAll [] τ) (.det (.fvar m x none)) md)
+  | .cmd (.init y (.forAll [] τ) (.det (.read m x none)) md) =>
+    if y = CoreIdent.mkOld x.name then .cmd (.init y (.forAll [] τ) (.det (.read m x (some τ))) md)
+    else .cmd (.init y (.forAll [] τ) (.det (.read m x none)) md)
   | c => c
 
 /-- The statements `ss` with each top-level command's snapshot read typed

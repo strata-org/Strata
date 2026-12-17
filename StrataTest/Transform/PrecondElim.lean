@@ -543,11 +543,11 @@ section SeqBoundsObligations
 open Strata Core Lambda Core.PrecondElim Imperative
 
 /-- Shared fvar fixtures so each per-op case below is a one-liner. -/
-private def fxS : Core.Expression.Expr := .fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
-private def fxI : Core.Expression.Expr := .fvar Core.coreLoc ⟨"i", ()⟩ (some .int)
-private def fxV : Core.Expression.Expr := .fvar Core.coreLoc ⟨"v", ()⟩ (some .int)
-private def fxN : Core.Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ (some .int)
-private def fxJ : Core.Expression.Expr := .fvar Core.coreLoc ⟨"j", ()⟩ (some .int)
+private def fxS : Core.Expression.Expr := .read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
+private def fxI : Core.Expression.Expr := .read Core.coreLoc ⟨"i", ()⟩ (some .int)
+private def fxV : Core.Expression.Expr := .read Core.coreLoc ⟨"v", ()⟩ (some .int)
+private def fxN : Core.Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ (some .int)
+private def fxJ : Core.Expression.Expr := .read Core.coreLoc ⟨"j", ()⟩ (some .int)
 
 /-- Check that `collectPrecondAsserts` produces exactly `expectedCount`
     obligations from `expr`, each tagged with `outOfBoundsAccess`. -/
@@ -753,21 +753,21 @@ private def gFunc : Core.Function :=
     inputs := [(⟨"x", ()⟩, .ftvar "a"), (⟨"y", ()⟩, .ftvar "b")]
     output := .bool
     preconditions :=
-      [⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"y", ()⟩ none) (.fvar Core.coreLoc ⟨"y", ()⟩ none),
+      [⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"y", ()⟩ none) (.read Core.coreLoc ⟨"y", ()⟩ none),
         Core.coreLoc⟩] }
 
 /-- `assert g(true, x)` with `x : tv`. -/
 private def callG (tv : String) : Core.Statement :=
   Core.Statement.assert "callG"
     (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
-      [.boolConst Core.coreLoc true, .fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
+      [.boolConst Core.coreLoc true, .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
 
 /-- `var t : Sequence tv := Sequence.select(s, 0)` with
     `s : Sequence (Sequence tv)`. -/
 private def selectHead (tv : String) : Core.Statement :=
   Core.Statement.init ⟨"t", ()⟩ (.forAll [] (Core.seqTy (.ftvar tv)))
     (.det (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-      [.fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
+      [.read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
        .intConst Core.coreLoc 0])) .empty
 
 /-- `g` and `procedure P<tv>(s : Sequence (Sequence tv), x : tv)` with body
@@ -871,13 +871,13 @@ private def hFunc : Core.Function :=
     output := .bool
     preconditions :=
       [⟨.app Core.coreLoc (.op Core.coreLoc ⟨"k", ()⟩ (some (.arrow (LMonoTy.ftvar "b") .bool)))
-          (.fvar Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
+          (.read Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
 
 /-- `k`, `h` and `procedure P<tv>(x : tv)` with body
     `assert forall y : int :: h(x, y)`, where `y` carries no annotation. -/
 private def forallHPgm (tv : String) : Core.Program :=
   let callH := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"h", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
   { decls := [
     .func kFunc .empty,
     .func hFunc .empty,
@@ -953,7 +953,7 @@ private def phFunc : Core.Function :=
 private def phantomPrecondPgm : Core.Program :=
   let tv := "$__precond_1"
   let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
   { decls := [
     .func kFunc .empty,
     .func phFunc .empty,
@@ -2325,7 +2325,7 @@ private def unannotatedSelectPgm : Core.Program :=
             body := .structured
               [Core.Statement.set ⟨"r", ()⟩
                 (Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-                  [.fvar Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
+                  [.read Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
       .empty] }
 
 /-- info: names $__precond_0_1: true, asserted: true -/
@@ -2347,7 +2347,7 @@ private def selOn (tv : String) : Core.Expression.Expr :=
   Lambda.LExpr.mkApp Core.coreLoc
     (.op Core.coreLoc ⟨"Sequence.select", ()⟩
       (some (Lambda.LMonoTy.mkArrow' (.ftvar tv) [Core.seqTy (.ftvar tv), .int])))
-    [.fvar Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
+    [.read Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
 
 /-- The asserts of the obligations of `selOn a`, then `r := selOn b`, in a procedure with the
     type parameters `a` and `b`: does the fact hold? -/

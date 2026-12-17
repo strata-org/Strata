@@ -212,7 +212,7 @@ private def runLaurelInterpret (ionBytes : ByteArray) (pflags : ParsedFlags)
     | (none, diags) => exitFailure s!"Laurel to Core translation failed: {diags.map (·.message)}"
 
   -- Type-check with the default Core factory (the Laurel verify path uses
-  -- `Lambda.Factory.default`, not the Python `ReFactory`).
+  -- `Lambda.FactoryG.default`, not the Python `ReFactory`).
   let core ← match Core.typeCheck Core.VerifyOptions.quiet core with
     | .ok prog => pure prog
     | .error e => exitFailure s!"Core type checking failed: {e.message}"

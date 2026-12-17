@@ -24,6 +24,8 @@ the reason of an unclaimed one. -/
 
 meta section
 
+set_option synthInstance.maxSize 512
+
 namespace CounterexampleExtractionTest
 
 local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget

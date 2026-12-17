@@ -162,7 +162,7 @@ private theorem headerTypeDecls_eq (h : Procedure.Header) :
 private theorem oldSnapshotDecls_eq (h : Procedure.Header) :
     oldSnapshotDecls h = h.getInoutParams.toList.map
       (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
-        (.det (.fvar (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) := by
+        (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) := by
   simp only [oldSnapshotDecls, Statements.commands, ProcBodyVerify.oldInits, List.filterMap_map]
   rw [← List.filterMap_eq_map]
   rfl
@@ -596,7 +596,7 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
       WellFormedStore σ f →
       ReflTransTrace (CStep π)
         (.inBlock G l (L.map (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
-          (.det (.fvar (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest)
+          (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest)
           tr ⟨σ, f⟩) []
         (.inBlock G l rest tr
           ⟨fun x => if x ∈ L.map (CoreIdent.mkOld ·.1.name) then τ x else σ x, f⟩)
@@ -621,12 +621,12 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
         · simp only [h, ite_false] at hy; exact hwf y w hy)
     have hstep : CStep π
         (.inBlock G l (.cmd (.init (CoreIdent.mkOld x.name) (.forAll [] ty)
-          (.det (.fvar (ExprSourceLoc.synthesized "transform") x none)) #[]) ::
+          (.det (.read (ExprSourceLoc.synthesized "transform") x none)) #[]) ::
           (L.map (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
-          (.det (.fvar (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest))
+          (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest))
           tr ⟨σ, f⟩) []
         (.inBlock G l (L.map (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
-          (.det (.fvar (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest)
+          (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest)
           tr ⟨fun y => if y = CoreIdent.mkOld x.name then τ y else σ y, f⟩) :=
       .step_cmd (.cmd_sem (EvalCmdE.eval_init
         ((hvar _ _ σ hwf rfl).trans ((hsrc _ List.mem_cons_self).trans hv))
@@ -732,7 +732,7 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
       (p.header.inputs.toList ++ p.header.getOutputOnlyParams.toList).map
         (fun q => .cmd (.init q.1 (.forAll [] q.2) .nondet #[])) ++
       (p.header.getInoutParams.toList.map (fun q => .cmd (.init (CoreIdent.mkOld q.1.name)
-        (.forAll [] q.2) (.det (.fvar (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
+        (.forAll [] q.2) (.det (.read (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
       (p.spec.preconditions.toList.map (fun q => .cmd (.assume q.1 q.2.expr q.2.md)) ++
       (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1))) := by
     simp [bblk, headerTypeDecls_eq, oldSnapshotDecls_eq, requiresAssumes_eq]
@@ -748,7 +748,7 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
     (tailB C (ensuresCmds p.spec) blk).2 ρE.factory ρE.store hvar _
     (dropVars (bracketDeclNames p.header) ρE.store)
     (p.header.getInoutParams.toList.map (fun q => .cmd (.init (CoreIdent.mkOld q.1.name)
-        (.forAll [] q.2) (.det (.fvar (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
+        (.forAll [] q.2) (.det (.read (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
       (p.spec.preconditions.toList.map (fun q => .cmd (.assume q.1 q.2.expr q.2.md)) ++
       (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1))) hndH
     (fun q hq => by
@@ -866,8 +866,8 @@ private theorem gate_bracket {params : InitEnvWFParams} {p : Procedure} {C : Det
       · rcases bracket_transfer lb hlb with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
           rw [ht] at hxg
         · exact .inr (mem_readVars.2 ⟨lb', hlb', .inl (.inr hxg)⟩)
-        · cases hxg
-        · cases hxg
+        · simp [TransferCmd.guardFvars, ExprOrNondet.getVars, LawfulHasBool.tt_getFvars] at hxg
+        · simp [TransferCmd.guardFvars] at hxg
       · rcases bracket_md lb hlb with ⟨lb', hlb', hm⟩ | hm <;> rw [hm] at hxi
         · exact .inr (mem_readVars.2 ⟨lb', hlb', .inr hxi⟩)
         · simp [Imperative.MetaData.loopInvariantValues, Imperative.MetaData.empty] at hxi

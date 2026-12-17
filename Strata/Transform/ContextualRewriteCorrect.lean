@@ -143,7 +143,7 @@ proved here.
   * its model is a model of `F` (`ModelOf`). Every model's sorts are inhabited
     (`M.model.allInhabited`), as the map and sequence laws, stated for every valuation, need.
     The testers of the program's datatypes then mean what they say in it, by their generated
-    evaluators and `Factory.InterpConsistent` (`testerModeled_of_generated`), so no hypothesis
+    evaluators and `FactoryG.InterpConsistent` (`testerModeled_of_generated`), so no hypothesis
     states it. A model of the table the procedure sees is one of `F` when it interprets the
     functions of `F` beyond that table as their definitions say (`ExtrasModeled`,
     `modelOf_of_extrasModeled`), which holds when that table is `F` (`extrasModeled_self`).
@@ -1333,9 +1333,9 @@ private theorem VerifierEntry.of_procEntryEnv {params : InitEnvWFParams} {p : Pr
 @[expose] def FuncModeled (F : Lambda.Factory CoreLParams) (M : Expression.Factory)
     (f : Lambda.LFunc CoreLParams) : Prop :=
   (∀ body, f.body = some body →
-    LFunc.InterpConsistentBody M.model.tcInterp M.model.opInterp f body) ∧
+    LFuncG.InterpConsistentBody M.model.tcInterp M.model.opInterp f body) ∧
   (∀ ceval, f.concreteEval = some ceval →
-    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F f ceval) ∧
+    LFuncG.InterpConsistentEval M.model.tcInterp M.model.opInterp F f ceval) ∧
   (∀ ax ∈ f.axioms, ∀ (vt : TyVarVal) (fvarVal : FreeVarVal CoreLParams M.model.tcInterp)
     (h : LExpr.HasTypeA [] ax .bool),
     (LExpr.denote M.model.tcInterp M.model.opInterp fvarVal vt .nil ax .bool h : Bool) = true)
@@ -1353,15 +1353,15 @@ structure ExtrasModeled (F E : Lambda.Factory CoreLParams) (M : Expression.Facto
   /-- The constructors of `F` are consistent. -/
   constrs : ConstrInterpConsistent M.model.tcInterp M.model.opInterp F
   /-- Every concrete evaluator of `F` is consistent with `M` on the expressions `ctorsIn` in `F`
-      (`LFunc.InterpConsistentEval` at `F`). -/
+      (`LFuncG.InterpConsistentEval` at `F`). -/
   evals : ∀ n (hn : n ∈ F), ∀ ceval, F[n].concreteEval = some ceval →
-    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F F[n] ceval
+    LFuncG.InterpConsistentEval M.model.tcInterp M.model.opInterp F F[n] ceval
 
 /-- The functions of a model's own table beyond it are modeled. -/
 theorem extrasModeled_self {E : Lambda.Factory CoreLParams} {M : Expression.Factory}
     (hM : M.factory = E) : ExtrasModeled E E M := by
   subst hM
-  exact ⟨fun _ hn h => absurd (Lambda.Factory.getElem?_of_mem hn) h, M.model.constrConsistent,
+  exact ⟨fun _ hn h => absurd (Lambda.FactoryG.getElem?_of_mem hn) h, M.model.constrConsistent,
     M.model.interpConsistent.2⟩
 
 /-- Constructors consistent with a table are consistent with every table that has the same
@@ -1386,15 +1386,15 @@ theorem modelOf_of_extrasModeled {F E : Lambda.Factory CoreLParams} {M : Express
   subst hM
   refine ⟨⟨fun n hn body hb => ?_, fun n hn ce hc => ?_⟩, hx.constrs, fun n hn ax hax => ?_⟩
   · by_cases h : M.factory[n]? = some F[n]
-    · have heq := Lambda.Factory.getElem?_some_getElem h
-      have := M.model.interpConsistent.1 n (Lambda.Factory.getElem?_some_implies_mem h) body
+    · have heq := Lambda.FactoryG.getElem?_some_getElem h
+      have := M.model.interpConsistent.1 n (Lambda.FactoryG.getElem?_some_implies_mem h) body
         (by rw [heq]; exact hb)
       rwa [heq] at this
     · exact (hx.funcs n hn h).1 body hb
   · exact hx.evals n hn ce hc
   · by_cases h : M.factory[n]? = some F[n]
-    · have heq := Lambda.Factory.getElem?_some_getElem h
-      exact M.model.axiomsSatisfied n (Lambda.Factory.getElem?_some_implies_mem h) ax
+    · have heq := Lambda.FactoryG.getElem?_some_getElem h
+      exact M.model.axiomsSatisfied n (Lambda.FactoryG.getElem?_some_implies_mem h) ax
         (by rw [heq]; exact hax)
     · exact (hx.funcs n hn h).2.2 ax hax
 

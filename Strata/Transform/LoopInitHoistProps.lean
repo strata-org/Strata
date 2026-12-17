@@ -1558,8 +1558,8 @@ private theorem Stmt.lift_res_defUseWellFormed {P : PureExpr}
         simp [Cmds.definedVars, Cmd.definedVars])
       simp only [Block.defUseWellFormed, Bool.and_true]
       rw [Stmt.defUseWellFormed]
-      simp only [HasVarsImp.readVars, Cmd.getVars,
-        HasVarsImp.modifiedVars, Cmd.modifiedVars,
+      simp only [HasVarsImp.readVars, Cmd.getVars, PureExpr.locFvars_ofIdent, List.nil_append,
+        HasVarsImp.modifiedVars, Cmd.modifiedVars, PureExpr.locVars_ofIdent,
         HasVarsImp.definedVars, Cmd.definedVars,
         HasOpsImp.getOps, Cmd.getOps,
         List.all_cons, List.all_nil, Bool.and_true]

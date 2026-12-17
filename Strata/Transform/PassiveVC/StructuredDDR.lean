@@ -602,7 +602,7 @@ theorem bracket_ddr {g : DetCFG} {reqs ens : List Command} {D : List Expression.
           · exact .inr (hentD l y hle (hDr y hD))
         · exact .inl (hlift _ _ _ hb)
         · exact .inr (hdom' l y hl hd)
-      · simp [HasFvars.getFvars, HasBool.tt, Lambda.LExpr.LExpr.getVars] at hy
+      · simp [HasFvars.getFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst] at hy
     · have hN : ((bblk g reqs ens l b).cmds.flatMap Command.definedVars).Nodup := by
         have htl : (tailB g ens b).1.flatMap Command.definedVars = [] :=
           List.flatMap_eq_nil_iff.2 (tailB_defs hed b)

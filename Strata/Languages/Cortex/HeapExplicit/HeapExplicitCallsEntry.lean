@@ -37,7 +37,7 @@ public section
 /-- A value evaluated by `EvalExpressions` at the position of `a` in a list of the same length is
 the value of the expression at that position. -/
 theorem evalExpressions_align {f : Fac} {σ : Store} {α : Type} :
-    ∀ {es : List Expr} {vs : List SemValue} {ps : List α},
+    ∀ {es : List CExpr} {vs : List SemValue} {ps : List α},
       EvalExpressions f σ es vs → ∀ a v, (a, v) ∈ ps.zip vs →
         ∃ e, (e, a) ∈ es.zip ps ∧ Core.Expression.eval f σ e = some v
   | _, _, [], _, _, _, h => by simp at h
@@ -140,7 +140,7 @@ theorem callFrame_typed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨htyi, htyo⟩ := hty p hfp
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+    exact ctx_eraseExpr _
   obtain ⟨-, -, -, ins, outs, hev, hro, hval⟩ := callFrame_facts hcf
   intro y v m hv hm
   rcases hval y v hv with ⟨hg, hσ⟩ | ⟨xt, hxt, rfl⟩ | ⟨xt, hxt, rfl⟩
@@ -200,7 +200,7 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   subst hf
   have hf' := hs.rel.factory
   have hce : eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ := by
-    funext e; unfold eraseExpr; rw [ctx_eraseMono]
+    exact ctx_eraseExpr _
   obtain ⟨hcf', hnone⟩ := callFrame_lowered hrun hp hl hcf hs.rel.offHeap hs.rel.heap
     (LawfulHasVal.valueOfTy_isVal (P := Core.Expression) _ _ _ hs.heapTy)
     (by rw [hce]; exact hargs) hlhs

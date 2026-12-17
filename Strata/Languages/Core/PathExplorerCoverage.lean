@@ -1133,12 +1133,13 @@ theorem exploreWith_covers {sh : ProcBodyShape scfg C} {maxSteps : Nat} {start :
   have h := go_covers (R := { sh, cl, pol := .never, proc }) rfl rfl hcl
     (fun s => { result := done s, ended := s.ended, obls := s.obls, next := s.next })
     (fun _ => rfl) maxSteps
-    { work := [start], nodes := #[{ parent := none, cond := none }], next := start.st.next }
+    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
+      next := start.st.next }
     ⟨rfl, fun x hx j hjx => by
       simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hx
       subst hx; simp [hj] at hjx⟩
-    (Or.inl ⟨start, by simp [DState.live], hstart, Nat.le_refl _⟩)
+    (Or.inl ⟨{ start with node := 0 }, by simp [DState.live], hstart, Nat.le_refl _⟩)
   rcases h with ⟨en, hen, hp⟩ | hb
   · rcases hfin en hen with hf | ⟨l, hl⟩
     · exact Or.inl ⟨en, hen, hp.1 hf⟩
@@ -1290,13 +1291,7 @@ private theorem ext_choose (c : ExploreCfg) (name : String) (F : Lambda.Factory 
     (σ : RStore Expression) (ty : Expression.Ty) :
     Ext (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   ext_of_pc fun cfg st o ho => by
-    have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty cfg
-        st =
-        match ty.toMonoType? with
-        | some mty => [(.ok (mkSym cfg.pre st.next mty name),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)] := rfl
+    have he := choose_eq c name F σ ty cfg st
     rw [he] at ho
     split at ho <;> (simp only [List.mem_singleton] at ho; subst ho; rfl)
 
@@ -1489,11 +1484,7 @@ private theorem one_choose (c : ExploreCfg) (name : String) (F : Lambda.Factory 
     (σ : RStore Expression) (ty : Expression.Ty) :
     One (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   one_single fun cfg st => by
-    show ∃ o, (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)]) = [o]
+    rw [choose_eq]
     split <;> exact ⟨_, rfl⟩
 
 /-- Emitting an event has one outcome. -/
@@ -1800,11 +1791,7 @@ private theorem total_choose (c : ExploreCfg) (name : String) (F : Lambda.Factor
     Total holds
       (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty) :=
   total_single fun cfg st => by
-    show ∃ o, (match ty.toMonoType? with
-        | some mty => [((Out.ok (mkSym cfg.pre st.next mty name) : Out Expression.Expr),
-            { st with next := st.next + 1,
-                      choices := .sym (mkSym cfg.pre st.next mty name) :: st.choices })]
-        | none => [(.stop .illTypedValue, st)]) = [o] ∧ o.2.pc = st.pc
+    rw [choose_eq]
     split <;> exact ⟨_, rfl, rfl⟩
 
 /-- Emitting an `assert` or a `cover` has one outcome and keeps the path condition. -/

@@ -976,7 +976,8 @@ private theorem processCmd_fit {cmd : Cmd Expression} {tr : List (Imperative.Eve
         simp only [processCmd, processWrite, hin, ↓reduceIte, Prod.mk.injEq] at hp
         exact hfin x e _ hin he hx hrd hp.2.2.2.symm
     · cases hr with
-      | eval_set he hu _ _ =>
+      | eval_set he hu hty hvar =>
+        rename_i x
         obtain ⟨-, hx, -⟩ := hu
         simp only [processCmd, processWrite, hin, ↓reduceIte, Prod.mk.injEq] at hp
         exact hfin x e _ hin he hx hrd hp.2.2.2.symm

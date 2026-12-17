@@ -77,7 +77,7 @@ structure LiftPremises (p : Program) (phases : List PipelinePhase) (pk : Program
   /-- The factory is well-formed. -/
   factoryWF : Lambda.FactoryWF factory
   /-- No constructor of the factory produces a Boolean. -/
-  constrsNotBool : Lambda.Factory.ConstrsNotBool factory
+  constrsNotBool : Lambda.FactoryG.ConstrsNotBool factory
   /-- The result is pending with the solver's `valuation`, the back-link `link` and an
       obligation. -/
   pending : ∃ verdict lob, result.reconstruction = .pending (some (valuation, verdict, link, lob))
@@ -108,7 +108,7 @@ theorem LiftPremises.of_obligation {p : Program} {phases : List PipelinePhase} {
     {valuation : RStore Expression} {link : ObligationExtraction.ExtractBackLink}
     (hrun : ∃ s0 ctx pfx w st w',
       runTransformsWithBackLinks p phases s0 ctx pfx w = .ok (pk, st, links) w')
-    (hWF : Lambda.FactoryWF factory) (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hWF : Lambda.FactoryWF factory) (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (hpend : ∃ verdict, result.reconstruction =
       .pending (some (valuation, verdict, link, result.obligation)))
     (hext : ∃ arr, ObligationExtraction.extractLinkedObligations pk = .ok arr ∧

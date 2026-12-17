@@ -157,7 +157,7 @@ private def frameChain (wrapped : Bool) : IO Core.Program := do
         let body := ss.flatMap fun s => match s with
           | .cmd (.call "update" tyArgs args callMd) =>
             let pArg := Imperative.CallArg.inArg (P := Core.Expression)
-              (.fvar Core.Heap.heapLoc ⟨"p", ()⟩ none)
+              (.read Core.Heap.heapLoc ⟨"p", ()⟩ none)
             let passed := if wrapped then pArg :: args else args
             let call : Core.Statement := .cmd (.call callee tyArgs passed callMd)
             List.replicate 160 call

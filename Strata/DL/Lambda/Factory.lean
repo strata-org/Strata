@@ -61,7 +61,7 @@ abbrev LTySignature {IDMeta : Type} := Signature IDMeta LTy
 open Strata.DL.Util (Func FuncPrecondition TyIdentifier)
 
 /--
-A concrete evaluator for a factory function (see `LFunc.concreteEval`). It takes
+A concrete evaluator for a factory function (see `LFuncG.concreteEval`). It takes
 the metadata to attach to the result, the type annotation of the function's
 operator at the call (`none` when the operator is not annotated), and the
 arguments of the call. It returns the result of the call, or `none` when it does
@@ -70,21 +70,24 @@ evaluator the instantiation of the function's type parameters, which it needs to
 build a literal of a type that is not determined by the arguments (e.g. the empty
 sequence).
 
-The soundness obligations on an evaluator (`LFunc.InterpConsistentEval`,
-`Factory.EvalWellTyped`, `LFunc.EvalSound`) constrain its result only when the
+The soundness obligations on an evaluator (`LFuncG.InterpConsistentEval`,
+`FactoryG.EvalWellTyped`, `LFuncG.EvalSound`) constrain its result only when the
 annotation is the function's type instantiated by the call's type substitution
-(`LFunc.instTy`), which is the annotation of the operator of a well-typed call. No
+(`LFuncG.instTy`), which is the annotation of the operator of a well-typed call. No
 theorem covers its result at other annotations: `none`, which `LExpr.eval` passes
 for an unannotated operator and Core's model (`gatherEval`) always passes, or a type
 with type variables. So an evaluator that reads the annotation returns `none`
 unless the annotation is a ground type; an evaluator that ignores the annotation is
 covered at every annotation.
 -/
+abbrev ConcreteEvalG (T : LExprParams) (L : Type) :=
+  T.Metadata → Option LMonoTy → List (LExpr T.mono L) → Option (LExpr T.mono L)
+
 abbrev ConcreteEval (T : LExprParams) :=
-  T.Metadata → Option LMonoTy → List (LExpr T.mono) → Option (LExpr T.mono)
+  T.Metadata → Option LMonoTy → List (LExprM T) → Option (LExprM T)
 
 /-- The type annotation of an operator, and `none` for any other expression. -/
-@[expose] def LExpr.opTy? {T : LExprParamsT} : LExpr T → Option T.TypeType
+@[expose] def LExpr.opTy? {T : LExprParamsT} {L : Type} : LExpr T L → Option T.TypeType
   | .op _ _ ty => ty
   | _ => none
 
@@ -97,7 +100,7 @@ Lambda expressions. It is used for functions that appear in the Strata AST
 Universally quantified type identifiers, if any, appear before this signature and can
 quantify over the type identifiers in it.
 -/
-abbrev LFuncDefined (T : LExprParams) := Func (T.Identifier) (LExpr T.mono) LMonoTy T.Metadata
+abbrev LFuncDefined (T : LExprParams) := Func (T.Identifier) (LExprM T) LMonoTy T.Metadata
 
 /--
 A Lambda factory function - the full, evaluator/factory-facing function
@@ -122,31 +125,34 @@ Note that if there is an arity mismatch or if the arguments are not
 concrete/constants, this fails and it returns .none.
 If LFunc already has body, it must not have concreteEval, and vice versa.
 -/
-structure LFunc (T : LExprParams) extends
-    Func (T.Identifier) (LExpr T.mono) LMonoTy T.Metadata where
+structure LFuncG (T : LExprParams) (L : Type) extends
+    Func (T.Identifier) (LExpr T.mono L) LMonoTy T.Metadata where
   mk' ::
   -- The Metadata argument is attached to the resulting expression of
   -- concreteEval if evaluation was successful.
-  concreteEval : Option (ConcreteEval T) := .none
+  concreteEval : Option (ConcreteEvalG T L) := .none
+
+/-- A factory function over expressions that read variables, as Core's do. -/
+abbrev LFunc (T : LExprParams) := LFuncG T (Identifier T.IDMeta)
 
 /-- The type of the function `f` instantiated by the type substitution `S`: the arrow from its
     input types to its output type, each under `S`. The operator of a call of `f` well typed at
     the instance `S` is annotated with it, and the soundness obligations on concrete evaluators
     are stated at it (see `ConcreteEval`). -/
-@[expose] def LFunc.instTy {T : LExprParams} (f : LFunc T) (S : Subst) : LMonoTy :=
+@[expose] def LFuncG.instTy {T : LExprParams} (f : LFunc T) (S : Subst) : LMonoTy :=
   LMonoTy.mkArrow' (LMonoTy.subst S f.output) ((f.inputs.map Prod.snd).map (LMonoTy.subst S))
 
 /--
 Helper constructor for LFunc to maintain backward compatibility.
 -/
-@[expose] def LFunc.mk {T : LExprParams} (name : T.Identifier) (typeArgs : List TyIdentifier := [])
+@[expose] def LFuncG.mk {T : LExprParams} (name : T.Identifier) (typeArgs : List TyIdentifier := [])
     (isConstr : Bool := false) (isRecursive : Bool := false)
     (inputs : ListMap T.Identifier LMonoTy) (output : LMonoTy)
-    (body : Option (LExpr T.mono) := .none) (attr : Array Strata.DL.Util.FuncAttr := #[])
+    (body : Option (LExprM T) := .none) (attr : Array Strata.DL.Util.FuncAttr := #[])
     (concreteEval : Option (ConcreteEval T) := .none)
-    (axioms : List (LExpr T.mono) := [])
-    (preconditions : List (FuncPrecondition (LExpr T.mono) T.Metadata) := [])
-    (measure : Option (LExpr T.mono) := .none) : LFunc T :=
+    (axioms : List (LExprM T) := [])
+    (preconditions : List (FuncPrecondition (LExprM T) T.Metadata) := [])
+    (measure : Option (LExprM T) := .none) : LFunc T :=
   { name, typeArgs, isConstr, isRecursive, inputs, output, body, attr,
     axioms, preconditions, measure, concreteEval }
 
@@ -157,14 +163,14 @@ Helper constructor for LFunc to maintain backward compatibility.
     (concreteEval : Option (ConcreteEval T) := .none) : LFunc T :=
   { toFunc := f, concreteEval }
 
-instance [Inhabited T.Metadata] [Inhabited T.IDMeta] : Inhabited (LFunc T) where
+instance {L : Type} [Inhabited T.Metadata] [Inhabited T.IDMeta] : Inhabited (LFuncG T L) where
   default := { name := Inhabited.default, inputs := [], output := LMonoTy.bool }
 
--- Take `[ToFormat (LExpr T.mono)]` as an instance argument so a more specific
+-- Take `[ToFormat (LExprM T)]` as an instance argument so a more specific
 -- expression formatter (e.g. the Core CST pretty-printer for `Expression.Expr`)
 -- is chosen at concrete instantiations rather than the generic `LExpr` one.
-instance [ToFormat T.IDMeta] [Inhabited T.Metadata] [ToFormat (LExpr T.mono)] :
-    ToFormat (LFunc T) where
+instance {L : Type} [ToFormat T.IDMeta] [Inhabited T.Metadata] [ToFormat (LExpr T.mono L)] :
+    ToFormat (LFuncG T L) where
   format f := Func.format f.toFunc
 
 @[expose]
@@ -193,7 +199,7 @@ theorem LFuncDefined.type_inputs_nodup {T : LExprParams} [DecidableEq T.IDMeta] 
   split at h <;> try contradiction
   simp_all
 
-@[expose] def LFuncDefined.opExpr [Inhabited T.Metadata] (f: LFuncDefined T) : LExpr T.mono :=
+@[expose] def LFuncDefined.opExpr [Inhabited T.Metadata] (f: LFuncDefined T) : LExprM T :=
   let input_tys := f.inputs.values
   let output_tys := Lambda.LMonoTy.destructArrow f.output
   let ty := match input_tys with
@@ -212,7 +218,7 @@ def LFuncDefined.outputPolyType (f : (LFuncDefined T)) : LTy :=
 
 /-- `g` applied to every expression of `f`: its body, axioms, preconditions and measure, the
     expressions `LFunc.exprs` lists. -/
-@[expose] def LFuncDefined.mapExprs (g : LExpr T.mono → LExpr T.mono) (f : LFuncDefined T) :
+@[expose] def LFuncDefined.mapExprs (g : LExprM T → LExprM T) (f : LFuncDefined T) :
     LFuncDefined T :=
   { f with
     body := f.body.map g,
@@ -226,25 +232,38 @@ def LFuncDefined.eraseTypes (f : LFuncDefined T) : LFuncDefined T :=
 /-- Every expression `f` carries: its body, its axioms, its preconditions and
     its measure. The `LFunc` fields it reads are `Func`'s, so this is that
     function's list. -/
-@[expose] def LFunc.exprs (f : LFunc T) : List (LExpr T.mono) :=
+@[expose] def LFuncG.exprs (f : LFunc T) : List (LExprM T) :=
   f.toFunc.exprs
 
-@[expose] def LFunc.type [DecidableEq T.IDMeta] (f : (LFunc T)) : Except Format LTy :=
+@[expose] def LFuncG.type [DecidableEq T.IDMeta] (f : (LFunc T)) : Except Format LTy :=
   LFuncDefined.type f.toFunc
 
-@[expose] def LFunc.opExpr [Inhabited T.Metadata] (f: LFunc T) : LExpr T.mono :=
+@[expose] def LFuncG.opExpr [Inhabited T.Metadata] (f: LFunc T) : LExprM T :=
   LFuncDefined.opExpr f.toFunc
 
-def LFunc.inputPolyTypes (f : (LFunc T)) : @LTySignature T.IDMeta :=
+/-- The operator of `f` at its type, over any location type. -/
+@[expose] def LFuncG.opExprL {L : Type} [Inhabited T.Metadata] (f: LFunc T) : LExpr T.mono L :=
+  match f.opExpr with
+  | .op m o ty => .op m o ty
+  | _ => .op default f.name none
+
+/-- The operator of a function mentions no variable. -/
+@[simp] theorem LFuncG.getVars_opExprL {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+    [Inhabited T.Metadata] (f : LFunc T) :
+    LExpr.LExpr.getVars (I := I) (LFuncG.opExprL (L := L) f) = [] := by
+  unfold LFuncG.opExprL
+  split <;> simp
+
+def LFuncG.inputPolyTypes (f : (LFunc T)) : @LTySignature T.IDMeta :=
   LFuncDefined.inputPolyTypes f.toFunc
 
-def LFunc.inputMonoSignature (f : (LFunc T)) : @LTySignature T.IDMeta :=
+def LFuncG.inputMonoSignature (f : (LFunc T)) : @LTySignature T.IDMeta :=
   LFuncDefined.inputMonoSignature f.toFunc
 
-def LFunc.outputPolyType (f : (LFunc T)) : LTy :=
+def LFuncG.outputPolyType (f : (LFunc T)) : LTy :=
   LFuncDefined.outputPolyType f.toFunc
 
-def LFunc.eraseTypes (f : LFunc T) : LFunc T :=
+def LFuncG.eraseTypes (f : LFunc T) : LFunc T :=
   { f with toFunc := LFuncDefined.eraseTypes f.toFunc }
 
 /--
@@ -256,9 +275,9 @@ IDMeta)` -- lambdas are our only tool. `Factory` gives us a way to add
 support for concrete/symbolic evaluation and type checking for `FunFactory`
 functions without actually modifying any core logic or the ASTs.
 -/
-structure Factory (T : LExprParams) where
+structure FactoryG (T : LExprParams) (L : Type) where
   /-- The underlying array of factory functions. -/
-  toArray : Array (LFunc T)
+  toArray : Array (LFuncG T L)
   /-- Maps function names to their index in `toArray` for O(1) lookup. -/
   private nameMap : Std.HashMap String Nat
   /-- Every array element's name is mapped to its index in `nameMap`. -/
@@ -268,25 +287,28 @@ structure Factory (T : LExprParams) where
   /-- Every key in `nameMap` is the name of the element it points to. -/
   private nameMapConsistent : ∀ {k : String} (p : k ∈ nameMap), (toArray[nameMap[k]]'(nameMapValid p)).name.name = k
 
-namespace Factory
+/-- The factory of functions over expressions that read variables, as Core's does. -/
+abbrev Factory (T : LExprParams) := FactoryG T (Identifier T.IDMeta)
 
-protected def mem {T} (f : Factory T) (name : String) := name ∈ f.nameMap
+namespace FactoryG
 
-def instMemDecidable {T} (f : Factory T) (name : String) : Decidable (f.mem name) :=
+protected def mem {T L} (f : FactoryG T L) (name : String) := name ∈ f.nameMap
+
+def instMemDecidable {T L} (f : FactoryG T L) (name : String) : Decidable (f.mem name) :=
   (inferInstance : Decidable (name ∈ f.nameMap))
 
-instance instMem {T} : Membership String (Factory T) where
-  mem := Factory.mem
+instance instMem {T L} : Membership String (FactoryG T L) where
+  mem := FactoryG.mem
 
-instance instMembershipDecidable {T} (f : Factory T) (name : String) : Decidable (name ∈ f) :=
+instance instMembershipDecidable {T L} (f : FactoryG T L) (name : String) : Decidable (name ∈ f) :=
   f.instMemDecidable name
 
-def get {T} (f : Factory T) (name : String) (p : name ∈ f): LFunc T :=
+def get {T L} (f : FactoryG T L) (name : String) (p : name ∈ f): LFuncG T L :=
   let idx := f.nameMap[name]
   have idx_lt : idx < f.toArray.size := f.nameMapValid p
   f.toArray[idx]
 
-def get? {T} (f : Factory T) (name : String) : Option (LFunc T) :=
+def get? {T L} (f : FactoryG T L) (name : String) : Option (LFuncG T L) :=
   match h : f.nameMap[name]? with
   | none =>
     none
@@ -298,11 +320,11 @@ def get? {T} (f : Factory T) (name : String) : Option (LFunc T) :=
       apply f.nameMapValid
     f.toArray[idx]
 
-instance instGetElem? {T} : GetElem? (Factory T) String (LFunc T) Membership.mem where
-  getElem := Factory.get
-  getElem? := Factory.get?
+instance instGetElem? {T L} : GetElem? (FactoryG T L) String (LFuncG T L) Membership.mem where
+  getElem := FactoryG.get
+  getElem? := FactoryG.get?
 
-protected def default {T} : Factory T := {
+protected def default {T L} : FactoryG T L := {
   toArray := #[]
   nameMap := {}
   toArrayDefined := by intro ⟨i, hi⟩; exact absurd hi (by simp [Array.size])
@@ -310,13 +332,13 @@ protected def default {T} : Factory T := {
   nameMapConsistent := by intro k km; grind
 }
 
-theorem default_empty {T} (x : String) : ¬(x ∈ (Factory.default : Factory T)) := by
-  simp +instances [instMem, Factory.mem, Factory.default]
+theorem default_empty {T L} (x : String) : ¬(x ∈ (FactoryG.default : FactoryG T L)) := by
+  simp +instances [instMem, FactoryG.mem, FactoryG.default]
 
-instance {T} : Inhabited (Factory T) where
-  default := Factory.default
+instance {T L} : Inhabited (FactoryG T L) where
+  default := FactoryG.default
 
-def push {T} (F : Factory T) (fn : LFunc T) (is_new : ¬(fn.name.name ∈ F)) : Factory T :=
+def push {T L} (F : FactoryG T L) (fn : LFuncG T L) (is_new : ¬(fn.name.name ∈ F)) : FactoryG T L :=
   let idx := F.toArray.size
   { toArray := F.toArray.push fn
     nameMap := F.nameMap.insert fn.name.name idx
@@ -324,7 +346,7 @@ def push {T} (F : Factory T) (fn : LFunc T) (is_new : ¬(fn.name.name ∈ F)) : 
       intro ⟨i, hi⟩
       if heq : i < F.toArray.size then
         unfold instMem at is_new
-        simp only [Factory.mem] at is_new
+        simp only [FactoryG.mem] at is_new
         have r := F.toArrayDefined ⟨i, heq⟩
         grind
       else
@@ -335,7 +357,7 @@ def push {T} (F : Factory T) (fn : LFunc T) (is_new : ¬(fn.name.name ∈ F)) : 
       grind
     nameMapConsistent := by
       intro k km
-      simp +instances only [instMem, Factory.mem] at is_new
+      simp +instances only [instMem, FactoryG.mem] at is_new
       if heq : k = fn.name.name then
         grind
       else
@@ -345,24 +367,24 @@ def push {T} (F : Factory T) (fn : LFunc T) (is_new : ¬(fn.name.name ∈ F)) : 
   }
 
 /-- Insert `fn` into the factory if no function with the same name already exists. -/
-def pushIfNew {T} (f : Factory T) (fn : LFunc T) : Factory T :=
+def pushIfNew {T L} (f : FactoryG T L) (fn : LFuncG T L) : FactoryG T L :=
   if p : fn.name.name ∈ f then
     f
   else
     f.push fn p
 
-def append {T} (F : Factory T) (a : Array (LFunc T)) : Factory T :=
+def append {T L} (F : FactoryG T L) (a : Array (LFuncG T L)) : FactoryG T L :=
   a.foldl (init := F) pushIfNew
 
-def ofArray {T} (a : Array (LFunc T)) : Factory T :=
+def ofArray {T L} (a : Array (LFuncG T L)) : FactoryG T L :=
   .default |>.append a
 
-def getFunctionNames {T} (F : Factory T) : Array T.Identifier :=
+def getFunctionNames {T L} (F : FactoryG T L) : Array T.Identifier :=
   F.toArray.map (fun f => f.name)
 
 /-- `F` with every function `f` replaced by `g f`, for a `g` that keeps function names. -/
-def map {T} (F : Factory T) (g : LFunc T → LFunc T)
-    (hg : ∀ f, (g f).name.name = f.name.name) : Factory T where
+def map {T L} (F : FactoryG T L) (g : LFuncG T L → LFuncG T L)
+    (hg : ∀ f, (g f).name.name = f.name.name) : FactoryG T L where
   toArray := F.toArray.map g
   nameMap := F.nameMap
   toArrayDefined := by
@@ -379,6 +401,10 @@ def map {T} (F : Factory T) (g : LFunc T → LFunc T)
     simp only [Array.getElem_map, hg]
     exact F.nameMapConsistent hk
 
+end FactoryG
+
+namespace FactoryG
+
 section
 variable  {T : LExprParams} [Inhabited T.Metadata] [ToFormat T.IDMeta]
 
@@ -393,7 +419,7 @@ def tryPush {T} [Inhabited T.Metadata] [ToFormat T.IDMeta] (F : Factory T) (func
               Existing Function: {func'}\n\
               New Function:{func}"
   else
-    .ok (F.push func h)
+    .ok (FactoryG.push F func h)
 
 /--
 Append a factory `newF` to an existing factory `F`, checking for redefinitions
@@ -411,27 +437,27 @@ def addFactory (F newF : Factory T) : Except Message (Factory T) :=
 
 end
 
-end Factory
+end FactoryG
 
-@[expose] def getLFuncCall {GenericTy} (e : LExpr ⟨T, GenericTy⟩) : LExpr ⟨T, GenericTy⟩ × List (LExpr ⟨T, GenericTy⟩) :=
+@[expose] def getLFuncCall {L GenericTy} (e : LExpr ⟨T, GenericTy⟩ L) : LExpr ⟨T, GenericTy⟩ L × List (LExpr ⟨T, GenericTy⟩ L) :=
   go e []
-  where go e (acc : List (LExpr ⟨T, GenericTy⟩)) :=
+  where go e (acc : List (LExpr ⟨T, GenericTy⟩ L)) :=
   match e with
   | .app _ (.app _ e' arg1) arg2 =>  go e' ([arg1, arg2] ++ acc)
   | .app _ (.op m fn  fnty) arg1 =>  ((.op m fn fnty), ([arg1] ++ acc))
   | _ => (e, acc)
 
-def getConcreteLFuncCall (e : LExpr ⟨T, GenericTy⟩) : LExpr ⟨T, GenericTy⟩ × List (LExpr ⟨T, GenericTy⟩) :=
+def getConcreteLFuncCall {L : Type} (e : LExpr ⟨T, GenericTy⟩ L) : LExpr ⟨T, GenericTy⟩ L × List (LExpr ⟨T, GenericTy⟩ L) :=
   let (op, args) := getLFuncCall e
-  if args.all (@LExpr.isConst ⟨T, GenericTy⟩) then (op, args) else (e, [])
+  if args.all (LExpr.isConst (T := ⟨T, GenericTy⟩)) then (op, args) else (e, [])
 
 /--
 If `e` is a call of a factory function, get the operator (`.op`), a list
 of all the actuals, and the `(LFunc IDMeta)`.
 -/
-def Factory.callOfLFunc {GenericTy} (F : Factory T) (e : LExpr ⟨T, GenericTy⟩)
+def FactoryG.callOfLFunc {L GenericTy} (F : FactoryG T L) (e : LExpr ⟨T, GenericTy⟩ L)
     (allowPartialApp := false)
-    : Option (LExpr ⟨T, GenericTy⟩ × List (LExpr ⟨T, GenericTy⟩) × LFunc T) :=
+    : Option (LExpr ⟨T, GenericTy⟩ L × List (LExpr ⟨T, GenericTy⟩ L) × LFuncG T L) :=
   let (op, args) := getLFuncCall e
   match op with
   | .op _ name _ =>
@@ -450,8 +476,8 @@ def Factory.callOfLFunc {GenericTy} (F : Factory T) (e : LExpr ⟨T, GenericTy�
 /-- **The expressions of `F`'s functions mention only functions of `F`**: every operator an
     expression of a function of `F` mentions (`LFunc.exprs`: body, axioms, preconditions and
     measure), and every constructor of a datatype value in it (`LConst.dataOps`), names a
-    function of `F`. `Factory.OpsClosed` reads the bodies and concrete evaluators instead. -/
-@[expose] def Factory.ExprsClosed (F : Factory T) : Prop :=
+    function of `F`. `FactoryG.OpsClosed` reads the bodies and concrete evaluators instead. -/
+@[expose] def FactoryG.ExprsClosed (F : Factory T) : Prop :=
   ∀ (n : String) (f : LFunc T), F[n]? = some f → ∀ e ∈ f.exprs,
     (∀ o ∈ e.getOps, o.name ∈ F) ∧ ∀ c ∈ e.getConsts, ∀ d ∈ c.dataOps, d.1 ∈ F
 
@@ -460,7 +486,7 @@ def Factory.callOfLFunc {GenericTy} (F : Factory T) (e : LExpr ⟨T, GenericTy�
     expressions (`LFunc.exprs`: body, axioms, preconditions and measure) mentions only its type
     parameters. A use of a function is then instantiated at ground types whenever its
     annotation is ground, and so are the uses inside a copy of a function at ground types. -/
-@[expose] def Factory.TypeParamsScoped (F : Factory T) : Prop :=
+@[expose] def FactoryG.TypeParamsScoped (F : Factory T) : Prop :=
   ∀ f ∈ F.toArray,
     (∀ a ∈ f.typeArgs, a ∈ (LMonoTy.mkArrow' f.output f.inputs.values).freeVars) ∧
     ∀ e ∈ f.exprs, ∀ ot ∈ e.opAnnots, ∀ v ∈ ot.2.freeVars, v ∈ f.typeArgs

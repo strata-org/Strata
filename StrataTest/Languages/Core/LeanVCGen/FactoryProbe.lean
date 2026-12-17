@@ -79,13 +79,13 @@ theorem ρT_entry : ProcEntryEnv paramsP "t" pT tProc ρT := by
     · simp [Block.defUseWellFormed, Stmt.defUseWellFormed, HasVarsImp.definedVars,
         CmdExt.definedVars, Cmd.definedVars, HasVarsImp.readVars, CmdExt.readVars,
         HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars, paramsP, Cmd.getVars,
-        HasFvars.getFvars, Lambda.LExpr.LExpr.getVars]
+        HasFvars.getFvars, Lambda.LExpr.boolConst]
     · simp [Block.InitTypesInhabited, Block.initTypes, Stmt.initTypes, HasInitTypesImp.initTypes,
         CmdExt.initTypes, Cmd.initTypes]
     · refine ⟨fun _ => none, fun _ _ h => by simp at h, ?_⟩
       simp [Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated,
         HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
-        HasFvars.getTypedFvars, VarTyping.annotates, Expression.typedFvars, Lambda.LExpr.freeVars]
+        HasFvars.getTypedFvars, VarTyping.annotates, Expression.typedFvars, Lambda.LExpr.boolConst]
     · simp [Block.measures, Stmt.measures]
   · intro cfg _ h
     cases h

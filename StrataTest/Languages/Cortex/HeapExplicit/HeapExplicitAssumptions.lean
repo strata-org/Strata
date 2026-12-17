@@ -31,10 +31,11 @@ meta def intT : Core.Expression.Ty := .forAll [] .int
 meta def describe : IRCmd → String
   | .cmd (.init x _ .nondet _) => s!"init {x.name} := *"
   | .cmd (.init x _ (.det _) _) => s!"init {x.name}"
-  | .cmd (.set x .nondet _) => s!"set {x.name} := *"
-  | .cmd (.set x (.det _) _) => s!"set {x.name}"
-  | .cmd (.assume l (.app _ (.app _ _ (.eq _ (.fvar _ x _) _)) _) _) => s!"assume {l} {x.name}"
-  | .cmd (.assume l (.app _ _ (.fvar _ x _)) _) => s!"assume {l} {x.name}"
+  | .cmd (.set x .nondet _) => s!"set {x.identOf.name} := *"
+  | .cmd (.set x (.det _) _) => s!"set {x.identOf.name}"
+  | .cmd (.assume l (.app _ (.app _ _ (.eq _ (.read _ (.var x) _) _)) _) _) =>
+    s!"assume {l} {x.name}"
+  | .cmd (.assume l (.app _ _ (.read _ (.var x) _)) _) => s!"assume {l} {x.name}"
   | .cmd (.assume l _ _) => s!"assume {l}"
   | _ => "other"
 
@@ -48,7 +49,7 @@ meta def havocs : Procedure :=
   { name := "p", inputs := [(⟨"a", ()⟩, refT)], outputs := [(⟨"r", ()⟩, refT)], throws := none,
     body := some (oneBlock [
       .cmd (.init ⟨"x", ()⟩ refT .nondet .empty), .cmd (.init ⟨"n", ()⟩ intT .nondet .empty),
-      .cmd (.set ⟨"r", ()⟩ .nondet .empty), .cmd (.set ⟨"n", ()⟩ .nondet .empty)]) }
+      .cmd (.set (.var ⟨"r", ()⟩) .nondet .empty), .cmd (.set (.var ⟨"n", ()⟩) .nondet .empty)]) }
 
 /-- `q(a : $Composite) returns (r : $Composite, k : int)`, without a body. -/
 meta def abstractQ : Procedure :=
@@ -115,8 +116,8 @@ meta def labelled : Procedure :=
 /-- `h()`: gives the globals `g : $Composite` and `m : int` arbitrary values. -/
 meta def havocsGlobals : Procedure :=
   { name := "h", inputs := [], outputs := [], throws := none,
-    body := some (oneBlock [.cmd (.set ⟨"g", ()⟩ .nondet .empty),
-      .cmd (.set ⟨"m", ()⟩ .nondet .empty)]) }
+    body := some (oneBlock [.cmd (.set (.var ⟨"g", ()⟩) .nondet .empty),
+      .cmd (.set (.var ⟨"m", ()⟩) .nondet .empty)]) }
 
 /-- The program of `havocsGlobals`, with the globals `g : $Composite` and `m : int`. -/
 meta def globalsProg : UnorderedProgram :=

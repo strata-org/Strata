@@ -84,56 +84,56 @@ private theorem LConst.subst_ty (S : Subst) (c : LConst) : LMonoTy.subst S c.ty 
 
 /-- `applyTypeSubst` preserves typing, mapping types through `subst S`. -/
 theorem applyTypeSubst_typeCheck (S : Subst)
-    {e : LExpr T.mono} {τ : LMonoTy} {Δ : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy}
     (h : LExpr.HasTypeA Δ e τ)
     : LExpr.HasTypeA (Δ.map (LMonoTy.subst S)) (e.applyTypeSubst S) (LMonoTy.subst S τ) := by
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
   induction h with
   | const hw =>
-    simp only [LExpr.replaceUserProvidedType]
+    simp only [LExpr.replaceUserProvidedType_const]
     rename_i c
     rw [LConst.subst_ty S c]; exact .const hw
-  | op => simp only [LExpr.replaceUserProvidedType, Option.map]; exact .op
-  | fvar => simp only [LExpr.replaceUserProvidedType, Option.map]; exact .fvar
+  | op => simp only [LExpr.replaceUserProvidedType_op, Option.map]; exact .op
+  | read => simp only [LExpr.replaceUserProvidedType_read, Option.map]; exact .read (fun c hc => by simp at hc)
   | bvar h_lookup =>
-    simp only [LExpr.replaceUserProvidedType]
+    simp only [LExpr.replaceUserProvidedType_bvar]
     exact .bvar (by simp [List.getElem?_map, h_lookup])
   | abs _ ih =>
-    simp only [LExpr.replaceUserProvidedType, Option.map]
+    simp only [LExpr.replaceUserProvidedType_abs, Option.map]
     simp only [LMonoTy.arrow]
     rw [LMonoTy.subst_tcons_pair]
     exact .abs ih
   | quant _ _ ih_tr ih_body =>
-    simp only [LExpr.replaceUserProvidedType, Option.map]
+    simp only [LExpr.replaceUserProvidedType_quant, Option.map]
     have h_bool := LMonoTy.subst_bool S
     rw [h_bool]
     exact .quant ih_tr (h_bool ▸ ih_body)
   | app _ _ ih_fn ih_arg =>
-    simp only [LExpr.replaceUserProvidedType]
+    simp only [LExpr.replaceUserProvidedType_app]
     rename_i aty rty _ _ _ _
     have h_arrow : LMonoTy.subst S (aty.arrow rty) = (LMonoTy.subst S aty).arrow (LMonoTy.subst S rty) := by
       simp only [LMonoTy.arrow]; exact LMonoTy.subst_tcons_pair S "arrow" aty rty
     exact .app (h_arrow ▸ ih_fn) ih_arg
   | ite _ _ _ ih_c ih_t ih_e =>
-    simp only [LExpr.replaceUserProvidedType]
+    simp only [LExpr.replaceUserProvidedType_ite]
     exact .ite (LMonoTy.subst_bool S ▸ ih_c) ih_t ih_e
   | eq _ _ ih_1 ih_2 =>
-    simp only [LExpr.replaceUserProvidedType]
+    simp only [LExpr.replaceUserProvidedType_eq]
     rw [LMonoTy.subst_bool]
     exact .eq ih_1 ih_2
 
 /-- `applyTypeSubst` transforms `fvars_annotated_by` consistently. -/
 theorem applyTypeSubst_fvars_annotated [DecidableEq T.IDMeta] {S : Subst}
-    {e : LExpr T.mono} {tyMap : Map T.Identifier LMonoTy}
+    {e : LExprM T} {tyMap : Map T.Identifier LMonoTy}
     (h : fvars_annotated_by tyMap e)
     : fvars_annotated_by (tyMap.map (fun (k, v) => (k, LMonoTy.subst S v))) (e.applyTypeSubst S) := by
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
   induction e with
-  | fvar m name uty =>
+  | read m name uty =>
     cases uty with
     | none => exact absurd h id
     | some ty =>
-      simp only [LExpr.replaceUserProvidedType, Option.map, fvars_annotated_by] at *
+      simp only [LExpr.replaceUserProvidedType_read, Option.map, fvars_annotated_by, LocShape.mapChildren_identifier] at *
       intro ty' h_find
       -- tyMap.map (fun x => (x.fst, subst S x.snd)) = tyMap.fmap (subst S)
       have h_fmap : List.map (fun x => (x.fst, LMonoTy.subst S x.snd)) tyMap = Map.fmap (LMonoTy.subst S) tyMap := rfl
@@ -142,21 +142,21 @@ theorem applyTypeSubst_fvars_annotated [DecidableEq T.IDMeta] {S : Subst}
       cases h_orig : Map.find? tyMap name with
       | none => simp [h_orig] at h_find
       | some v => simp only [h_orig, Option.map_some, Option.some.injEq] at h_find; rw [← h_find, h v h_orig]
-  | const | bvar | op => trivial
+  | const | bvar | op => simp [fvars_annotated_by]
   | app _ fn arg ih_fn ih_arg =>
-    simp only [LExpr.replaceUserProvidedType, fvars_annotated_by] at *
+    simp only [LExpr.replaceUserProvidedType_app, fvars_annotated_by] at *
     exact ⟨ih_fn h.1, ih_arg h.2⟩
   | abs _ _ _ body ih =>
-    simp only [LExpr.replaceUserProvidedType, fvars_annotated_by] at *
+    simp only [LExpr.replaceUserProvidedType_abs, fvars_annotated_by] at *
     exact ih h
   | ite _ c t f ih_c ih_t ih_f =>
-    simp only [LExpr.replaceUserProvidedType, fvars_annotated_by] at *
+    simp only [LExpr.replaceUserProvidedType_ite, fvars_annotated_by] at *
     exact ⟨ih_c h.1, ih_t h.2.1, ih_f h.2.2⟩
   | eq _ e1 e2 ih1 ih2 =>
-    simp only [LExpr.replaceUserProvidedType, fvars_annotated_by] at *
+    simp only [LExpr.replaceUserProvidedType_eq, fvars_annotated_by] at *
     exact ⟨ih1 h.1, ih2 h.2⟩
   | quant _ _ _ _ tr body ih_tr ih_body =>
-    simp only [LExpr.replaceUserProvidedType, fvars_annotated_by] at *
+    simp only [LExpr.replaceUserProvidedType_quant, fvars_annotated_by] at *
     exact ⟨ih_tr h.1, ih_body h.2⟩
 
 /-- Extend `h_bvar_compat` when pushing a new bound variable onto the context.
@@ -196,7 +196,7 @@ private theorem denote_applyTypeSubst_gen
     {S : Subst} {vt vt' : TyVarVal}
     (hvt' : vt' = fun x => match S.find? x with
       | some t => LMonoTy.substTyVars vt t | none => vt x)
-    {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+    {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h_body : LExpr.HasTypeA Δ e τ)
     (h_subst : LExpr.HasTypeA (Δ.map (LMonoTy.subst S)) (e.applyTypeSubst S) (LMonoTy.subst S τ))
     (h_td : TyDenote tcInterp vt (LMonoTy.subst S τ) = TyDenote tcInterp vt' τ)
@@ -221,7 +221,7 @@ private theorem denote_applyTypeSubst_gen
   induction e with
   | const m c =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_const] at h_subst ⊢
     rw [denote_const, denote_const]
     have h_inv := HasTypeA.const_inv h_body      -- c.ty = τ
     subst h_inv
@@ -232,7 +232,7 @@ private theorem denote_applyTypeSubst_gen
     · exact (h_inv_s ▸ h_td).symm
   | op m o uty =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType, Option.map] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_op, Option.map] at h_subst ⊢
     cases uty with
     | none => exact absurd h_body (by intro h; cases h)
     | some ty =>
@@ -244,7 +244,7 @@ private theorem denote_applyTypeSubst_gen
       grind
   | bvar m i =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_bvar] at h_subst ⊢
     rw [denote_bvar, denote_bvar]
     have hb := HasTypeA.bvar_inv h_body
     have hb' := HasTypeA.bvar_inv h_subst
@@ -254,9 +254,9 @@ private theorem denote_applyTypeSubst_gen
     rw [show HList.get bvarVal' i (HasTypeA.bvar_inv h_body) =
             HList.get bvarVal' i hb from rfl]
     rw [← h_compat]
-  | fvar m x uty =>
+  | read m x uty =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType, Option.map] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_read, Option.map, LocShape.mapChildren_identifier] at h_subst ⊢
     cases uty with
     | none => exact absurd h_body (by intro h; cases h)
     | some ty =>
@@ -268,9 +268,9 @@ private theorem denote_applyTypeSubst_gen
       grind
   | abs m name uty body ih =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_abs] at h_subst ⊢
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some aty =>
     have ⟨rty, h_eq, h_body'⟩ := HasTypeA.abs_inv h_body
     have ⟨rty_s, h_eq_s, h_body_s⟩ := HasTypeA.abs_inv h_subst
@@ -309,7 +309,7 @@ private theorem denote_applyTypeSubst_gen
     exact bvar_compat_cons (tcInterp := tcInterp) hvt' h_bvar_compat y h_td_aty
   | app m fn arg ih_fn ih_arg =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_app] at h_subst ⊢
     have ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h_body
     have ⟨aty_s, h_fn_s, h_arg_s⟩ := HasTypeA.app_inv h_subst
     rw [denote_app bvarVal h_fn_s h_arg_s, denote_app bvarVal' h_fn h_arg]
@@ -346,7 +346,7 @@ private theorem denote_applyTypeSubst_gen
     set_option backward.isDefEq.respectTransparency false in rw [h_ih_arg, h_ih_fn]
   | ite m c t e ih_c ih_t ih_e =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_ite] at h_subst ⊢
     have ⟨h_c, h_t, h_e⟩ := HasTypeA.ite_inv h_body
     have ⟨h_c_s, h_t_s, h_e_s⟩ := HasTypeA.ite_inv h_subst
     rw [denote_ite bvarVal h_c_s h_t_s h_e_s, denote_ite bvarVal' h_c h_t h_e]
@@ -371,7 +371,7 @@ private theorem denote_applyTypeSubst_gen
     exact congrArg (fun b : Bool => bif b then _ else _) h_ih_c
   | eq m e1 e2 ih1 ih2 =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_eq] at h_subst ⊢
     have ⟨ty', h_τ, h_1, h_2⟩ := HasTypeA.eq_inv h_body
     have ⟨ty_s, h_τ_s, h_1_s, h_2_s⟩ := HasTypeA.eq_inv h_subst
     subst h_τ
@@ -406,9 +406,9 @@ private theorem denote_applyTypeSubst_gen
       grind
   | quant m qk name argTy tr body ih_tr ih_body =>
     intro Δ τ h_body h_td bvarVal bvarVal' h_bvar_compat h_subst
-    simp only [LExpr.replaceUserProvidedType] at h_subst ⊢
+    simp only [LExpr.replaceUserProvidedType_quant] at h_subst ⊢
     cases argTy with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some qty =>
     have ⟨τ_tr, h_τ, h_tr, h_body_q⟩ := HasTypeA.quant_inv h_body
     have ⟨τ_tr_s, h_τ_s, h_tr_s, h_body_q_s⟩ := HasTypeA.quant_inv h_subst
@@ -484,7 +484,7 @@ theorem denote_applyTypeSubst
     {S : Subst} {vt vt' : TyVarVal}
     (hvt' : vt' = fun x => match S.find? x with
       | some t => LMonoTy.substTyVars vt t | none => vt x)
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     (h_body : LExpr.HasTypeA [] e τ)
     (h_subst : LExpr.HasTypeA [] (e.applyTypeSubst S) (LMonoTy.subst S τ))
     (h_td : TyDenote tcInterp vt (LMonoTy.subst S τ) = TyDenote tcInterp vt' τ)

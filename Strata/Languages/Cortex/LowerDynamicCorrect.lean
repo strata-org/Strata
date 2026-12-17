@@ -69,9 +69,9 @@ theorem irDynFree_renamed (c : IRCmd) :
   have ht := ltyHasCon_dyn_renamed
   cases c with
   | cmd k =>
-    rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | _ | _ | _ <;>
+    rcases k with ⟨x, t, e | _, md⟩ | ⟨x | _ | _, e | _, md⟩ | _ | _ | _ <;>
       simp [IRDynFree, mapCmd, mapBaseCmd, mapExprOrNondet, LowerGlobals.cmdExprs,
-        LowerGlobals.eOrN, cmdTys, he, ht]
+        LowerGlobals.eOrN, cmdTys, mapLocExprs, Location.exprs, he, ht]
   | new x ty inits md =>
     refine ⟨?_, by simp [cmdTys, mapCmd]⟩
     simp only [mapCmd, LowerGlobals.cmdExprs, List.map_map, List.mem_map]
@@ -286,23 +286,72 @@ theorem entry_rel {p p' : UnorderedProgram} (h : run p = .ok p')
     · rw [h1, h2]
       exact hv
 
-/-- A signature map keeps the variables of a command's expressions. -/
-theorem exprs_fvars_sig (a b : String) (on : String → String) (c : IRCmd) :
-    (sigIRCmd a b on c).exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) =
-      c.exprs.flatMap (HasFvars.getFvars (P := Core.Expression)) := by
+mutual
+/-- Renaming keeps the variables the erasure of an expression reads. -/
+theorem hfvs_renSig (a b : String) (on : String → String) :
+    ∀ e : Expr, LocExpr.hfvs (Expr.renSig a b on e) = LocExpr.hfvs e
+  | .const .. | .op .. | .bvar .. => by simp [Expr.renSig, LocExpr.hfvs]
+  | .read _ l _ => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig_loc a b on l
+  | .abs _ _ _ e => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig a b on e
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on x, hfvs_renSig a b on y]
+  | .ite _ c x y => by
+    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on c, hfvs_renSig a b on x,
+      hfvs_renSig a b on y]
+/-- `hfvs_renSig` for a location. -/
+theorem hfvs_renSig_loc (a b : String) (on : String → String) :
+    ∀ l : Location, Location.hfvs (Location.renSig a b on l) = Location.hfvs l
+  | .var _ => by simp [Location.renSig, Location.hfvs]
+  | .field r _ => by simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on r]
+  | .elem x i => by
+    simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on x, hfvs_renSig a b on i]
+end
+
+mutual
+/-- Setting the metadata keeps the variables the erasure of an expression reads. -/
+theorem hfvs_coreMd : ∀ e : Expr, LocExpr.hfvs (Expr.coreMd e) = LocExpr.hfvs e
+  | .const .. | .op .. | .bvar .. => by simp [Expr.coreMd, LocExpr.hfvs]
+  | .read _ l _ => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd_loc l
+  | .abs _ _ _ e => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd e
+  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
+    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd x, hfvs_coreMd y]
+  | .ite _ c x y => by
+    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd c, hfvs_coreMd x, hfvs_coreMd y]
+/-- `hfvs_coreMd` for a location. -/
+theorem hfvs_coreMd_loc : ∀ l : Location, Location.hfvs (Location.coreMd l) = Location.hfvs l
+  | .var _ => by simp [Location.coreMd, Location.hfvs]
+  | .field r _ => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd r]
+  | .elem x i => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd x, hfvs_coreMd i]
+end
+
+/-- A signature map keeps the variables the erasure of an expression reads. -/
+theorem hfvs_sigExpr (a b : String) (on : String → String) (e : Expr) :
+    LocExpr.hfvs (sigExpr a b on e) = LocExpr.hfvs e :=
+  (hfvs_coreMd _).trans (hfvs_renSig a b on e)
+
+/-- A signature map keeps the variables an expression reads. -/
+theorem fvs_sigExpr (a b : String) (on : String → String) (e : Expr) :
+    LocExpr.fvs (sigExpr a b on e) = LocExpr.fvs e :=
+  getFvars_sigExpr a b on e
+
+/-- A signature map keeps the variables a command reads. -/
+theorem usedVars_sig (a b : String) (on : String → String) (c : IRCmd) :
+    (sigIRCmd a b on c).usedVars = c.usedVars := by
   cases c with
   | cmd k =>
-    rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | _ | _ | _ <;>
-      simp [sigIRCmd, mapCmd, mapBaseCmd, mapExprOrNondet, IRCmd.exprs, getFvars_sigExpr]
-  | _ => simp [sigIRCmd, mapCmd, IRCmd.exprs, getFvars_sigExpr, List.flatMap_map]
+    rcases k with ⟨x, t, e | _, md⟩ | ⟨x | _ | _, e | _, md⟩ | _ | _ | _ <;>
+      simp [sigIRCmd, mapCmd, mapBaseCmd, mapExprOrNondet, mapLocExprs, IRCmd.usedVars,
+        IRCmd.exprs, Location.exprs, fvs_sigExpr, hfvs_sigExpr]
+  | _ => simp [sigIRCmd, mapCmd, IRCmd.usedVars, IRCmd.exprs, hfvs_sigExpr, List.flatMap_map]
 
 /-- A signature map keeps the variables a command updates and declares. -/
 theorem updated_sig (a b : String) (on : String → String) (c : IRCmd) :
     (sigIRCmd a b on c).updated = c.updated ∧ (sigIRCmd a b on c).declared = c.declared := by
   cases c with
   | cmd k =>
-    rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | _ | _ | _ <;>
-      simp [sigIRCmd, mapCmd, mapBaseCmd, mapExprOrNondet, IRCmd.updated, IRCmd.declared]
+    rcases k with ⟨x, t, e | _, md⟩ | ⟨x | _ | _, e | _, md⟩ | _ | _ | _ <;>
+      simp [sigIRCmd, mapCmd, mapBaseCmd, mapExprOrNondet, mapLocExprs, IRCmd.updated,
+        IRCmd.declared, Location.assigned]
   | _ => simp [sigIRCmd, mapCmd, IRCmd.updated, IRCmd.declared]
 
 /-- A signature map keeps the variables a body uses and declares. -/
@@ -315,8 +364,8 @@ theorem used_sigBody (a b : String) (on : String → String) (bd : Body) :
     congr 1
     · congr 1
       funext c
-      rw [exprs_fvars_sig, (updated_sig a b on c).1]
-    · cases lb.2.transfer <;> simp [getFvars_sigExpr]
+      rw [usedVars_sig, (updated_sig a b on c).1]
+    · cases lb.2.transfer <;> simp [hfvs_sigExpr]
   · simp only [Body.declared, sigBody, mapBody, List.flatMap_map, mapBlock, flatMap_singleton_map]
     congr 1
     funext lb

@@ -91,14 +91,14 @@ public section
 
 /-- Whether every operator of `e` that names a function `fn` of `F` is annotated with the
     instance of `fn`'s type `inputs → output` under the substitution that unifying the annotation
-    with that type finds (`Lambda.LFunc.opTypeSubst`), and every datatype value in a constant of
+    with that type finds (`Lambda.LFuncG.opTypeSubst`), and every datatype value in a constant of
     `e` names a constructor of `F` at its ground signature (`Lambda.LConst.ctorsIn`). -/
 @[expose] def opsInstantiated (F : Lambda.Factory CoreLParams) : Expression.Expr → Bool
   | .const _ c => c.ctorsIn F
   | .op m name ty =>
     match F[name.name]? with
     | some fn =>
-      match Lambda.LFunc.opTypeSubst fn (.op m name ty), ty with
+      match Lambda.LFuncG.opTypeSubst fn (.op m name ty), ty with
       | some S, some tyOp =>
         tyOp == (Lambda.LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)).subst S
       | _, _ => false
@@ -276,7 +276,7 @@ instance : InterpLang Expression where
   boundedEval := evalBounded
   denote F r :=
     if Lambda.LExpr.isValue F.factory r && (r.typeCheckWith F.factory []).isSome then
-      Lambda.LExpr.denoteEval F (fun _ => none) r
+      Lambda.LExpr.denoteEval F ((fun _ => none) : Lambda.ValStore CoreLParams) r
     else none
   typeOf := fun f v => (v.typeCheckWith f []).map (Lambda.LTy.forAll [])
   eqModuloMeta := Lambda.LExpr.eqModuloMeta

@@ -1753,7 +1753,7 @@ private def paramNextToConst (x c : String) : Program :=
                                   inputs := [(x, Lambda.LMonoTy.tcons "int" [])], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
                       body := .structured [Statement.assert "nz"
-                        (.eq testLoc (.fvar testLoc x (some (Lambda.LMonoTy.tcons "int" [])))
+                        (.eq testLoc (.read testLoc x (some (Lambda.LMonoTy.tcons "int" [])))
                           (.intConst testLoc 0)) {}] false } default] }
 
 /-- info: [r@1 == 0] -/
@@ -1774,8 +1774,8 @@ body, the parameter becomes `r@2`. -/
                         Statement.init "r@1" (.forAll [] (Lambda.LMonoTy.tcons "int" []))
                           (.det (.intConst testLoc 0)) {},
                         Statement.assert "eq"
-                          (.eq testLoc (.fvar testLoc "r" (some (Lambda.LMonoTy.tcons "int" [])))
-                            (.fvar testLoc "r@1" (some (Lambda.LMonoTy.tcons "int"
+                          (.eq testLoc (.read testLoc "r" (some (Lambda.LMonoTy.tcons "int" [])))
+                            (.read testLoc "r@1" (some (Lambda.LMonoTy.tcons "int"
                                 [])))) {}] false } default] })
 
 /-! A parameter named like a nullary constructor is renamed too: `Nil` is a constant of
@@ -1791,7 +1791,7 @@ the datatype's factory. -/
                                   inputs := [("Nil", Lambda.LMonoTy.tcons "int" [])], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
                       body := .structured [Statement.assert "nz"
-                        (.eq testLoc (.fvar testLoc "Nil" (some (Lambda.LMonoTy.tcons "int" [])))
+                        (.eq testLoc (.read testLoc "Nil" (some (Lambda.LMonoTy.tcons "int" [])))
                           (.intConst testLoc 0)) {}] false } default] })
 
 /-! A parameter with a name of its own keeps it. -/

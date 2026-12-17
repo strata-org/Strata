@@ -165,7 +165,8 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
                 instructions := trans.instructions.append #[decl_inst, assign_inst],
                 nextLoc := trans.nextLoc + 2,
                 T := T }
-  | .set v (.det e) md =>
+  | .set loc (.det e) md =>
+    let some v := P.toIdent? loc | throw f!"Cannot translate an assignment to a location that is not a variable."
     let gty ← G.lookupType T v
     let v_expr := Expr.symbol (G.identToString v) gty
     let e_expr ← withSourcePos md trans.sourceText (G.toGotoExpr e)
@@ -201,7 +202,8 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
               instructions := trans.instructions.push assume_inst,
               nextLoc := trans.nextLoc + 1,
               T := T }
-  | .set v .nondet md =>
+  | .set loc .nondet md =>
+    let some v := P.toIdent? loc | throw f!"Cannot translate an assignment to a location that is not a variable."
     let gty ← G.lookupType T v
     let v_expr := Expr.symbol (G.identToString v) gty
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText

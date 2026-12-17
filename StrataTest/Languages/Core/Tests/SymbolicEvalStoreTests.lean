@@ -534,7 +534,7 @@ private def localNamedLikeFunctionAst : Core.Program :=
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
                 .cmd (.cmd (.init "c" (.forAll [] .int) .nondet .empty)),
-                .cmd (.cmd (.assert "a" (.eq Core.coreLoc (.fvar Core.coreLoc "c" (some .int))
+                .cmd (.cmd (.assert "a" (.eq Core.coreLoc (.read Core.coreLoc "c" (some .int))
                                          (.intConst Core.coreLoc 5))
                   .empty))] false } .empty] }
 

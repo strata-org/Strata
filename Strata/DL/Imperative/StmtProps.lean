@@ -57,6 +57,7 @@ Equational theory for the boolean shape walkers defined in
   `Block.annotsAgreeB_transport` shows that a list whose annotations agree with those of a
   list well annotated for a typing (`Block.annotsAgreeB`) is well annotated for it too, which
   lets a phase check its output's annotations against its input's.
+- The variables a list reads are those its statements read (`Block.getVars_eq_flatMap`).
 - Def-use well-formedness is monotone: it survives adding defined names it does not
   redeclare (`Stmt`/`Block.defUse_grow`) and declaring more functions
   (`Stmt`/`Block.defUse_declared`); `Block.noLoops_append` splits `noLoops` over `++`, and a
@@ -76,6 +77,7 @@ Equational theory for the boolean shape walkers defined in
   `Stmt.allSubstmts_cmd`/`_exit`/`_block`/`_ite`/`_loop`): a predicate holds
   of every statement of a list, nested ones included, exactly when it holds of each
   statement and of what that statement nests.
+  `Stmt.allSubstmts_self`: it holds of the statement itself.
 - Per-constructor equations for `noLoops` (`Block.noLoops_nil`, `Block.noLoops_cons`,
   `Stmt.noLoops_cmd`/`_ite`/`_block`/`_loop`/`_exit`): the empty list has no
   loops, a non-empty list has no loops exactly when its head and its rest have none; a loop
@@ -91,6 +93,8 @@ Equational theory for the boolean shape walkers defined in
   passes), `Block.fvarTypesWellAnnotated_of_append_left`, `Block.fvarTypesWellAnnotated_append`
   (the check of a concatenation, the second part under `Block.extendTyping`), and the `VarTyping`
   helpers `annotates_mono`/`extend_mono`, `annotates_congr`/`extend_congr` and `extend_of_not_mem`.
+- `Stmt`/`Block.allSubstmts_of2`: two `allSubstmts` predicates give a third that each statement
+  gets from them.
 -/
 
 /-! ### Decomposition lemmas for the structural shape predicates
@@ -744,7 +748,7 @@ theorem havoc_defUseWellFormed {P : PureExpr} [HasFvars P] [HasOps P]
     Stmt.defUseWellFormed defined declared
       (.cmd (HasHavoc.havoc (P := P) (CmdT := Cmd P) x md)) = defined x := by
   change Stmt.defUseWellFormed defined declared
-    (.cmd (Cmd.set x .nondet md)) = defined x
+    (.cmd (Cmd.set (P.ofIdent x) .nondet md)) = defined x
   simp [Stmt.defUseWellFormed, HasVarsImp.readVars, HasVarsImp.modifiedVars,
     HasVarsImp.definedVars, HasOpsImp.getOps, Cmd.getVars, Cmd.modifiedVars,
     Cmd.definedVars, Cmd.getOps, ExprOrNondet.getVars]
@@ -2002,8 +2006,10 @@ theorem Stmt.namesFreshInRhsExprs_of_namesFreshInExprs {P : PureExpr} [HasFvars 
   match s with
   | .cmd (.init _ _ rhs _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
-  | .cmd (.set _ rhs _) => simpa only [Stmt.namesFreshInRhsExprs] using
-      (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
+  | .cmd (.set _ rhs _) =>
+      simp only [Stmt.namesFreshInRhsExprs]
+      simp only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] at h
+      exact fun a ha hmem => h ha (List.mem_append.mpr (Or.inr hmem))
   | .cmd (.assert _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
   | .cmd (.assume _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
@@ -2200,7 +2206,7 @@ theorem Stmt.namesFreshInRhsExprs_cmd_havoc {P : PureExpr}
     Stmt.namesFreshInRhsExprs (P := P) names
       (Stmt.cmd (HasHavoc.havoc ident md)) := by
   show Stmt.namesFreshInRhsExprs (P := P) names
-    (Stmt.cmd (Cmd.set ident ExprOrNondet.nondet md))
+    (Stmt.cmd (Cmd.set (P.ofIdent ident) ExprOrNondet.nondet md))
   simp only [Stmt.namesFreshInRhsExprs, ExprOrNondet.getVars]
   intro z _ hz; simp only [List.not_mem_nil] at hz
 
@@ -2342,9 +2348,9 @@ theorem Stmt.exprsShapeFree_cmd_havoc {P : PureExpr} [HasIdent P]
     [HasFvars P] {Q : String → Prop} (ident : P.Ident)
     (md : MetaData P) :
     Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (HasHavoc.havoc ident md)) := by
-  show Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (Cmd.set ident ExprOrNondet.nondet md))
+  show Stmt.exprsShapeFree (P := P) Q (Stmt.cmd (Cmd.set (P.ofIdent ident) ExprOrNondet.nondet md))
   rw [Stmt.exprsShapeFree_cmd]
-  simp only [Cmd.getVars, ExprOrNondet.getVars]
+  simp only [Cmd.getVars, ExprOrNondet.getVars, P.locFvars_ofIdent, List.append_nil]
   exact fun str _ hmem => absurd hmem List.not_mem_nil
 
 theorem Stmt.exprsShapeFree_block {P : PureExpr} [HasIdent P] [HasFvars P]
@@ -2679,6 +2685,16 @@ theorem Stmt.allSubstmts_loop (f : Stmt P C → Bool) (g : ExprOrNondet P)
       (f (.loop g m invs body md) && Block.allSubstmts f body) := by
   simp [Stmt.allSubstmts]
 
+/-- A statement passing `Stmt.allSubstmts f` passes `f`. -/
+theorem Stmt.allSubstmts_self {f : Stmt P C → Bool} {s : Stmt P C}
+    (h : Stmt.allSubstmts f s = true) : f s = true := by
+  cases s with
+  | cmd c => rwa [Stmt.allSubstmts_cmd] at h
+  | block l ss md => rw [Stmt.allSubstmts_block, Bool.and_eq_true] at h; exact h.1
+  | ite g t e md => rw [Stmt.allSubstmts_ite, Bool.and_eq_true] at h; exact h.1
+  | loop g m i b md => rw [Stmt.allSubstmts_loop, Bool.and_eq_true] at h; exact h.1
+  | exit l md => rwa [Stmt.allSubstmts_exit] at h
+
 /-! ## `noLoops` by constructor -/
 
 /-- The `exit` targets of a concatenation are those of its parts. -/
@@ -2951,12 +2967,13 @@ theorem Stmt.idents_subset_vars :
         ExprOrNondet.getVars, List.mem_singleton, List.not_mem_nil, false_or] <;>
       rcases hx with h | h <;> simp_all
   | .cmd (.cmd (.set y e _)), x, hx => by
-    cases e <;> simp only [Stmt.idents, List.mem_cons] at hx <;>
+    cases e <;> simp only [Stmt.idents, List.mem_append] at hx <;>
       simp only [Stmt.getVars, Stmt.modifiedVars, Stmt.definedVars, HasVarsImp.readVars,
         HasVarsImp.modifiedVars, HasVarsImp.definedVars, CmdExt.readVars, CmdExt.modifiedVars,
         CmdExt.definedVars, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
-        ExprOrNondet.getVars, List.mem_singleton, List.not_mem_nil, or_false] <;>
-      rcases hx with h | h <;> simp_all
+        ExprOrNondet.getVars, List.not_mem_nil, or_false] <;>
+      (simp only [PureExpr.locVars, PureExpr.locUses,
+        List.mem_append] at hx ⊢ <;> grind)
   | .cmd (.cmd (.assert _ _ _)), x, hx | .cmd (.cmd (.assume _ _ _)), x, hx
   | .cmd (.cmd (.cover _ _ _)), x, hx => by
     simp_all [Stmt.idents, Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars]
@@ -3129,7 +3146,7 @@ theorem Stmt.mem_idents_of_mem_freeVars :
   | .cmd (.cmd (.set _ (.det _) _)), _, h
   | .cmd (.cmd (.assume _ _ _)), _, h | .cmd (.cmd (.assert _ _ _)), _, h
   | .cmd (.cmd (.cover _ _ _)), _, h => by
-    simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, mem_exprFV] at h ⊢
+    simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, List.mem_append, mem_exprFV] at h ⊢
     first | exact h | exact .inr h
   | .cmd (.cmd (.init _ _ .nondet _)), _, h | .cmd (.call _ _ _ _), _, h
   | .exit _ _, _, h => by simp [Stmt.freeVars] at h
@@ -3375,6 +3392,17 @@ end DefUseGrow
 
 /-! ## Def-use well-formedness depends only on the declared operators -/
 
+section GetVars
+variable [HasFvars P] [HasVarsImp P C]
+
+/-- The variables a list reads are those its statements read. -/
+theorem Block.getVars_eq_flatMap :
+    ∀ ss : List (Stmt P C), Block.getVars ss = ss.flatMap Stmt.getVars
+  | [] => rfl
+  | s :: ss => by simp only [Block.getVars, List.flatMap_cons, Block.getVars_eq_flatMap ss]
+
+end GetVars
+
 section DefUseOps
 variable [HasVarsImp P C] [HasFvars P] [HasOps P] [HasOpsImp P C] [DecidableEq P.Ident]
 
@@ -3461,6 +3489,41 @@ theorem Block.getOps_declared (dv : P.Ident → Bool) {F : P.Ident → Bool} :
 end
 
 end DefUseOps
+
+/-! ## Two `allSubstmts` predicates -/
+
+mutual
+/-- Every statement of a list passes `h` when every one passes `f` and `g`, and `f` and `g`
+    give `h`. -/
+theorem Block.allSubstmts_of2 {f g h : Stmt P C → Bool}
+    (hfg : ∀ s, f s = true → g s = true → h s = true) :
+    ∀ ss : List (Stmt P C), Block.allSubstmts f ss = true → Block.allSubstmts g ss = true →
+      Block.allSubstmts h ss = true
+  | [], _, _ => by simp [Block.allSubstmts]
+  | s :: ss, hf, hg => by
+    simp only [Block.allSubstmts, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨Stmt.allSubstmts_of2 hfg s hf.1 hg.1, Block.allSubstmts_of2 hfg ss hf.2 hg.2⟩
+
+/-- Every substatement passes `h` when every one passes `f` and `g`, and `f` and `g` give `h`. -/
+theorem Stmt.allSubstmts_of2 {f g h : Stmt P C → Bool}
+    (hfg : ∀ s, f s = true → g s = true → h s = true) :
+    ∀ s : Stmt P C, Stmt.allSubstmts f s = true → Stmt.allSubstmts g s = true →
+      Stmt.allSubstmts h s = true
+  | .cmd c, hf, hg => by
+    rw [Stmt.allSubstmts_cmd] at hf hg ⊢; exact hfg _ hf hg
+  | .exit l md, hf, hg => by
+    rw [Stmt.allSubstmts_exit] at hf hg ⊢; exact hfg _ hf hg
+  | .block l ss md, hf, hg => by
+    rw [Stmt.allSubstmts_block, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg ss hf.2 hg.2⟩
+  | .ite c tss ess md, hf, hg => by
+    rw [Stmt.allSubstmts_ite, Bool.and_eq_true, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg tss hf.2.1 hg.2.1,
+      Block.allSubstmts_of2 hfg ess hf.2.2 hg.2.2⟩
+  | .loop gd m inv body md, hf, hg => by
+    rw [Stmt.allSubstmts_loop, Bool.and_eq_true] at hf hg ⊢
+    exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg body hf.2 hg.2⟩
+end
 
 end -- public section
 

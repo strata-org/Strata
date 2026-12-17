@@ -1713,7 +1713,7 @@ private def opE (n : String) (ty : Option LMonoTy) : Core.Expression.Expr :=
   .op Core.coreLoc ⟨n, ()⟩ ty
 
 private def listVar (x tv : String) : Core.Expression.Expr :=
-  .fvar Core.coreLoc ⟨x, ()⟩ (some (listTy (.ftvar tv)))
+  .read Core.coreLoc ⟨x, ()⟩ (some (listTy (.ftvar tv)))
 
 /-- `if List..isNil(x) then 0 else callee(List..tl(x))` with `x : List tv`; the
     operator `callee` carries the annotation `calleeTy`. -/
@@ -1761,7 +1761,7 @@ private def conclusion : Core.Expression.Expr → Core.Expression.Expr
 private def termObligations (p : Core.Program) : Std.Format :=
   let init :=
     { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
-  let fmt := (LExpr.instToFormatLExpr Core.CoreLParams.mono).format
+  let fmt := (LExpr.instToFormatLExpr Core.CoreLParams.mono _).format
   match Core.Transform.run p Core.TermCheck.termCheck init with
   | .error e => f!"transform failed: {e}"
   | .ok (_, p) =>
@@ -1838,6 +1838,33 @@ g_terminates_0: ((~Int.Lt : (arrow int (arrow int bool)))
 #guard_msgs in
 #eval termObligations (fgPgm "c" true false)
 
+/-- `f` recursive on `xs` by `@[cases]` and `g` by `decreases len(ys)`, calling each other, with
+    `g` marked `unverified` when `gUnverified` holds. -/
+private def mixedPgm (gUnverified : Bool) : Core.Program :=
+  let callTy (v : String) : Option LMonoTy := some (.arrow (listTy (.ftvar v)) .int)
+  let g := recFn "g" "a" "ys" "f" (callTy "a") true
+  { decls := [
+    .type (.data [listDt]) .empty,
+    .recFuncBlock [
+      recFn "f" "b" "xs" "g" (callTy "b") false,
+      if gUnverified then { g with attr := g.attr.push .unverified } else g] .empty] }
+
+-- A block that mixes a structural and an int-valued measure is rejected.
+/--
+info: transform failed: mutual recursive block mixes structural and int-valued termination measures; all functions in a mutual block must use the same kind of measure
+-/
+#guard_msgs in
+#eval termObligations (mixedPgm false)
+
+-- An unverified member's measure is not classified, so the block is accepted. No lemma is
+-- generated: `g`'s termination is trusted, and `f`'s only recursive call is of `g`, which has
+-- no measure the check knows.
+/--
+info:
+-/
+#guard_msgs in
+#eval termObligations (mixedPgm true)
+
 /-- `f<tv>(xs : List tv)` and `g<a, ph>(ys : List a)` calling each other at the caller's type
     variable; `g`'s measure is `len(ys)` under an `ite` on `forall z : ph :: true`. -/
 private def fgPhantomPgm (tv ph : String) : Core.Program :=
@@ -1882,8 +1909,7 @@ g_terminates_0: ((~Int.Le : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0)))
 g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0))
- (if (∀ (bvar:b) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int))
-%0)))
+ (if (∀ (bvar:b) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int)) %0)))
 -/
 #guard_msgs in
 #eval termObligations (fgPhantomPgm "b" "b")
@@ -1906,8 +1932,7 @@ g_terminates_0: ((~Int.Le : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0)))
 g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0))
- (if (∀ (bvar:b) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int))
-%0)))
+ (if (∀ (bvar:b) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int)) %0)))
 -/
 #guard_msgs in
 #eval termObligations (fgPhantomPgm "c" "b")
@@ -1930,8 +1955,7 @@ g_terminates_0: ((~Int.Le : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0)))
 g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
  ((~len : (arrow (List a) int)) ((~List..tl : (arrow (List a) (List a))) %0))
- (if (∀ (bvar:d) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int))
-%0)))
+ (if (∀ (bvar:d) #true) then ((~len : (arrow (List a) int)) %0) else ((~len : (arrow (List a) int)) %0)))
 -/
 #guard_msgs in
 #eval termObligations (fgPhantomPgm "b" "d")
@@ -1941,7 +1965,7 @@ g_terminates_1: ((~Int.Lt : (arrow int (arrow int bool)))
     program's names. -/
 private def termObligationsOfPhase (p : Core.Program) : IO Unit := do
   let init := { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
-  let fmt := (LExpr.instToFormatLExpr Core.CoreLParams.mono).format
+  let fmt := (LExpr.instToFormatLExpr Core.CoreLParams.mono Core.CoreIdent).format
   match ← (_root_.Core.runTransforms p [_root_.Core.termCheckPipelinePhase] init).toBaseIO with
   | .error e => IO.println s!"transform failed: {e}"
   | .ok (p, st) =>
@@ -2048,7 +2072,7 @@ private def intListDt : LDatatype Unit :=
     unannotated. -/
 private def monoPgm : Core.Program :=
   let t : LMonoTy := .tcons "IntList" []
-  let ys : Core.Expression.Expr := .fvar Core.coreLoc ⟨"ys", ()⟩ (some t)
+  let ys : Core.Expression.Expr := .read Core.coreLoc ⟨"ys", ()⟩ (some t)
   let g : Core.Function :=
     { name := ⟨"g", ()⟩, isRecursive := true,
       inputs := [(⟨"ys", ()⟩, t)], output := .int,

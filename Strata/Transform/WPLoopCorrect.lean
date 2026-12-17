@@ -436,7 +436,7 @@ private theorem rwBelowI_eq (fac : Lambda.Factory CoreLParams)
   | eq m a b iha ihb =>
     simp only [rwBelowI, rwBelowWith, iha, ihb]
     exact rinfo_eq .. ▸ rwRootI_eq fac _
-  | fvar m x ty =>
+  | read m x ty =>
     simp only [rwBelowI, rwBelowWith, leafRwI, leafRwWith, hg x]
     cases g x <;> rfl
   | _ => simp only [rwBelowI, rwBelowWith, leafRwI, leafRwWith, hg1]

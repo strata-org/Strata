@@ -104,7 +104,7 @@ def mkReturnSubst (proc : Procedure) (lhs : List Expression.Ident) (E : Env) :
   -- leaving the fresh var untyped (`none`), which would fail to encode.
   let output_tys := proc.header.outputs.values
   let lhs_tys := lhs.mapIdx fun i l =>
-    (E.exprEnv.state.findD l (none, .fvar evalLoc l none)).fst.orElse fun _ => output_tys[i]?
+    (E.exprEnv.state.findD l (none, .read evalLoc l none)).fst.orElse fun _ => output_tys[i]?
   let lhs_typed := lhs.zip lhs_tys
   let (lhs_fvars, E') := E.genFVars lhs_typed
   let return_tys := proc.header.outputs.keys.map
@@ -116,11 +116,11 @@ def mkReturnSubst (proc : Procedure) (lhs : List Expression.Ident) (E : Env) :
 
 /--
 Extract the type from an expression that has already been typechecked (so e.g.
-`.fvar` and `.op` nodes have their types stored in the `Option Lambda.LMonoTy` field).
+`.read` and `.op` nodes have their types stored in the `Option Lambda.LMonoTy` field).
 -/
 private def getExprType (e : Expression.Expr) : Option Lambda.LMonoTy :=
   match e with
-  | .fvar _ _ ty => ty
+  | .read _ _ ty => ty
   | .op _ _ ty => ty
   | .const _ c => some c.ty
   | .app _ fn _ =>
@@ -146,7 +146,7 @@ private def getExprType (e : Expression.Expr) : Option Lambda.LMonoTy :=
 private def computeTypeSubst (proc : Procedure) (args : List Expression.Expr)
     (lhs : List Expression.Ident) (tyArgs : Option (List Expression.Ty)) (E : Env) :
     Except String Lambda.Subst :=
-  let lhs_tys := lhs.map fun l => (E.exprEnv.state.findD l (none, .fvar evalLoc l none)).fst
+  let lhs_tys := lhs.map fun l => (E.exprEnv.state.findD l (none, .read evalLoc l none)).fst
   -- TODO: prove that the transformations preserve typing; then this branch is provably
   -- unreachable on pipeline input.
   (proc.callTypeArgs tyArgs (args.map getExprType) lhs_tys).map fun S? =>
@@ -934,7 +934,7 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
               (proc.header.outputs.keys.zip proc.header.outputs.values).zipIdx.map
                 fun ((name, ty), i) =>
                   let val := (lhs[i]? >>= E.exprEnv.state.find?).map (·.snd)
-                  (name, (some ty, val.getD (Lambda.LExpr.fvar evalLoc name none)))
+                  (name, (some ty, val.getD (Lambda.LExpr.read evalLoc name none)))
             let callEnv : Env := { E with
               exprEnv := { E.exprEnv with
                 state := [formalBindings ++ outputBindings] } }
@@ -1005,13 +1005,13 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
                 else
                   let outputVals := proc.header.outputs.keys.map fun name =>
                     (callEnv'.exprEnv.state.findD name (none,
-                        Lambda.LExpr.fvar evalLoc name none)).snd
+                        Lambda.LExpr.read evalLoc name none)).snd
                   -- The fresh value the output of a callee run as its contract gets is remembered
                   -- with the call, for a later diagnostic that reads it.
                   let fresh : List (CoreIdent × String × String × String) :=
                     (proc.header.outputs.keys.zip outputVals).filterMap fun (o, v) =>
                       match v with
-                      | .fvar _ x _ => some (x, kind, procName, o.name)
+                      | .read _ x _ => some (x, kind, procName, o.name)
                       | _ => none
                   let E := if mode.runsContract proc.body then
                       { E with havocOrigins := fresh ++ E.havocOrigins }

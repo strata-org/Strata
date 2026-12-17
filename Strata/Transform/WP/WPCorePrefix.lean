@@ -65,7 +65,8 @@ private theorem wfl_facts {Lc : List Expression.Ident} : ∀ {S : List Expressio
     Cmd.definedVars, Cmd.modifiedVars, Cmd.getVars, Statements.noCalls, Block.allSubstmts,
     Stmt.allSubstmts, Statement.isNotCall, ExprOrNondet.getVars] at *
   all_goals grind [Block.WellScoped, Stmt.WellScoped, Block.assignedVars, Stmt.assignedVars,
-    Stmt.freeVars, Block.freeVars, mem_stmtsFV_cons, mem_exprFV, Stmt.topInits]
+    Stmt.freeVars, Block.freeVars, mem_stmtsFV_cons, mem_exprFV, Stmt.topInits, PureExpr.locUses,
+    PureExpr.locVars]
 
 /-- **The WP phase over-approximates the failing prefixes of a Core statement list.**  For the
     WP output `w` of a list `ss` meeting the syntactic precondition `WPPre`, and initial

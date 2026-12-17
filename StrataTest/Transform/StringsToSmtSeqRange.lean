@@ -639,7 +639,7 @@ private def tmU : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 /-- A procedure over a `cpString` asserting `f(s) == s`, `f` an undeclared operator. -/
 private def useOpPgm (f : String) : Core.Program :=
   let cp : LMonoTy := .tcons "cpString" []
-  let s : Core.Expression.Expr := .fvar tmU ⟨"s", ()⟩ (some cp)
+  let s : Core.Expression.Expr := .read tmU ⟨"s", ()⟩ (some cp)
   let app : Core.Expression.Expr := .app tmU (.op tmU ⟨f, ()⟩ (some (.arrow cp cp))) s
   { decls := [.proc { header := { name := ⟨"Use", ()⟩, typeArgs := [], inputs := [(⟨"s", ()⟩, cp)],
                                   outputs := [] },
@@ -661,7 +661,7 @@ translated
 -- fallback the phase declares start with `StringsToSmt_`.
 private def varNamedPgm : Core.Program :=
   let seqTy : LMonoTy := .tcons "Sequence" [.tcons "cpString" []]
-  let v : Core.Expression.Expr := .fvar tmU ⟨"StringsToSmt.SeqOff.v", ()⟩ (some seqTy)
+  let v : Core.Expression.Expr := .read tmU ⟨"StringsToSmt.SeqOff.v", ()⟩ (some seqTy)
   let sel : Core.Expression.Expr := LExpr.mkApp tmU
     (.op tmU ⟨"Sequence.select!", ()⟩
       (some (.arrow seqTy (.arrow .int (.tcons "cpString" [])))))
@@ -693,7 +693,7 @@ private def paramNamedPgm : Core.Program :=
   let u16 : LMonoTy := .tcons "u16String" []
   let u8 : LMonoTy := .tcons "u8String" []
   let mTy : LMonoTy := .tcons "Map" [.string, .string]
-  let x : Core.Expression.Expr := .fvar tmU ⟨"x", ()⟩ (some u16)
+  let x : Core.Expression.Expr := .read tmU ⟨"x", ()⟩ (some u16)
   let body : Core.Expression.Expr :=
     .app tmU (.op tmU ⟨"U16Str.CastU8", ()⟩ (some (.arrow u16 u8))) x
   let hc : Core.Function :=
@@ -731,7 +731,7 @@ private def selectWith (f op : String) : Core.Decl :=
           output := .tcons "cpString" [],
           body := some (LExpr.mkApp tm
             (.op tm ⟨op, ()⟩ (some (.arrow seqTy (.arrow .int (.tcons "cpString" [])))))
-            [.fvar tm ⟨"s", ()⟩ (some seqTy), .fvar tm ⟨"i", ()⟩ (some .int)]) } #[]
+            [.read tm ⟨"s", ()⟩ (some seqTy), .read tm ⟨"i", ()⟩ (some .int)]) } #[]
 
 /--
 info: StringsToSmt.SeqOff.15#Sequence.select#cpString
@@ -894,11 +894,11 @@ private def seqOf (a : LMonoTy) : LMonoTy := .tcons "Sequence" [a]
 /-- `Sequence.update!` applied `k` times to `s`, each time at the index `i` and the value `x`,
     on sequences of `a`. -/
 private def nestedUpd (a : LMonoTy) : Nat → Core.Expression.Expr
-  | 0 => .fvar tm ⟨"s", ()⟩ (some (seqOf a))
+  | 0 => .read tm ⟨"s", ()⟩ (some (seqOf a))
   | k + 1 =>
     LExpr.mkApp tm (.op tm ⟨"Sequence.update!", ()⟩
         (some (.arrow (seqOf a) (.arrow .int (.arrow a (seqOf a))))))
-      [nestedUpd a k, .fvar tm ⟨"i", ()⟩ (some .int), .fvar tm ⟨"x", ()⟩ (some a)]
+      [nestedUpd a k, .read tm ⟨"i", ()⟩ (some .int), .read tm ⟨"x", ()⟩ (some a)]
 
 /-- `Sequence.length(e)`, on sequences of `a`. -/
 private def lenOf (a : LMonoTy) (e : Core.Expression.Expr) : Core.Expression.Expr :=

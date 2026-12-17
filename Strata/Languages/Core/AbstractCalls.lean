@@ -87,23 +87,23 @@ private def functionType (func : Function) (ty : Option LMonoTy) :
     monomorphic function, the one already introduced for it, if any, and
     otherwise a new one named after `func` and of its type. -/
 private def varFor (func : Function) (ty : Option LMonoTy) :
-    StateM AbstractState (LExpr CoreLParams.mono) := do
+    StateM AbstractState (Core.CoreExpr) := do
   let f := func.name.name
   let ty ← functionType func ty
   let st ← get
   match if func.typeArgs.isEmpty then st.shared.lookup f else none with
-  | some x => return .fvar coreLoc x (some ty)
+  | some x => return .read coreLoc x (some ty)
   | none =>
     let x : CoreIdent := ⟨Strata.Name.freshName st.used s!"{f}_fn", ()⟩
     set { st with shared := (f, x) :: st.shared, vars := (x, ty) :: st.vars,
                   used := st.used.insert x.name }
-    return .fvar coreLoc x (some ty)
+    return .read coreLoc x (some ty)
 
 /-- Replace each occurrence of a function of `fns` by a variable of the
     function's type: the same variable for every occurrence of a monomorphic
     function, and a new one for each occurrence of a polymorphic one. -/
 private def abstractFunctions (fns : List Function) :
-    LExpr CoreLParams.mono → StateM AbstractState (LExpr CoreLParams.mono)
+    Core.CoreExpr → StateM AbstractState (Core.CoreExpr)
   | .op m f ty =>
     match fns.find? (·.name.name == f.name) with
     | some func => varFor func ty
@@ -133,8 +133,8 @@ private def abstractFunctions (fns : List Function) :
 
     TODO: prove that the result mentions no function of `fns`. -/
 def Lemma.forallAbstractingCalls (fns : List Function) (typeArgs : List TyIdentifier)
-    (binders : List (CoreIdent × LMonoTy)) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+    (binders : List (CoreIdent × LMonoTy)) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   let used := Std.HashSet.ofList (binders.map (·.1.name) ++ (LExpr.freeVars e).map (·.1.name))
   let tyUsed := Std.HashSet.ofList
     (typeArgs ++ binders.flatMap (LMonoTy.freeVars ·.2) ++ annotTyVars e)

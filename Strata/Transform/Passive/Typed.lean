@@ -64,7 +64,7 @@ end
     `Typ`); other commands impose nothing. -/
 @[expose] def CmdExt.rhsTyped (Typ : P.Expr → P.Ty → Prop) (Γ : VarTyping P) : CmdExt P → Prop
   | .cmd (.init _ ty (.det e) _) => Typ e ty
-  | .cmd (.set x (.det e) _) => ∃ T, Γ x = some T ∧ Typ e T
+  | .cmd (.set loc (.det e) _) => ∀ x ∈ P.locVars loc, ∃ T, Γ x = some T ∧ Typ e T
   | _ => True
 
 /-- `Block.initsTyped` of a concatenation is that of its parts. -/
@@ -115,7 +115,7 @@ end
 @[expose] def CmdExt.nondetGround (Ground : P.Ty → Prop) (N : P.Ident → Prop)
     (Γ : VarTyping P) : CmdExt P → Prop
   | .cmd (.init x ty rhs _) => (rhs.feeds N → N x) ∧ (N x → Ground ty)
-  | .cmd (.set x rhs _) => (rhs.feeds N → N x) ∧ (N x → ∃ T, Γ x = some T ∧ Ground T)
+  | .cmd (.set loc rhs _) => (rhs.feeds N → ∀ x ∈ P.locVars loc, N x) ∧ (∀ x ∈ P.locVars loc, N x → ∃ T, Γ x = some T ∧ Ground T)
   | _ => True
 
 mutual

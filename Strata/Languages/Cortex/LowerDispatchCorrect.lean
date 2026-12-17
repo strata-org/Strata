@@ -55,7 +55,7 @@ public section
 with the procedure's body, with postconditions that do not read the test variable. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body) ∧
-  ∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := Core.Expression) post.cond, x ≠ testId
+  ∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond, x ≠ testId
 
 section WF
 

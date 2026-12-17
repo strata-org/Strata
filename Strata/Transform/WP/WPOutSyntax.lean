@@ -49,7 +49,7 @@ theorem idents_sub_fv_defs {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Has
     (try cases ‹ExprOrNondet P›) <;> simp only [Block.treeForm] at h <;>
     simp_all only [Block.idents, Block.freeVars, Block.definedVars, List.mem_append, Stmt.idents,
       List.mem_cons, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
-      mem_exprFV, Stmt.freeVars] <;> grind
+      mem_exprFV, Stmt.freeVars, PureExpr.locUses] <;> grind
 
 /-- Every variable a tree-form list touches is a free variable of it or a name it declares. -/
 theorem touched_sub_fv_defs {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Hashable P.Ident]
@@ -73,7 +73,7 @@ theorem touched_sub_fv_defs {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Ha
       HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars, Stmt.definedVars,
       HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, Stmt.getVars,
       HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, ExprOrNondet.getVars, List.mem_cons,
-      mem_exprFV, Stmt.freeVars] <;> grind
+      mem_exprFV, Stmt.freeVars, PureExpr.locUses, PureExpr.locVars] <;> grind
 
 /-- A tree-form list is def-use well formed from the defined names `D` and the declared
     operators `decl` when its free variables are defined, the names it declares are distinct and
@@ -104,7 +104,7 @@ theorem defUse_of_treeForm {P : PureExpr} [DecidableEq P.Ident] [BEq P.Ident] [L
       HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, List.mem_cons, Block.getOps,
       Stmt.getOps, Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
       ExprOrNondet.getVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-      Stmt.freeVars] <;> grind
+      Stmt.freeVars, PureExpr.locUses, PureExpr.locVars] <;> grind
 
 /-! ## Source lists -/
 
@@ -142,7 +142,7 @@ theorem Block.freeVars_sub_touched {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ide
           Stmt.modifiedVars,
           HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars, Block.getVars,
           Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, ExprOrNondet.getVars,
-          Stmt.freeVars, List.mem_cons] <;> grind
+          Stmt.freeVars, PureExpr.locVars, PureExpr.locUses] <;> grind
     | _ =>
       (try cases ‹ExprOrNondet P›) <;>
       simp_all only [Block.freeVars, Block.modifiedVars, Block.getVars, List.mem_append, mem_exprFV,

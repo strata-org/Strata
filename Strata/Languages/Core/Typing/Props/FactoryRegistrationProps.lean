@@ -112,8 +112,8 @@ theorem FactoryExtendedBy.mem_old {agrees : LFunc CoreLParams → LFunc CoreLPar
     {C C' : LContext CoreLParams} {newFuncs : List (LFunc CoreLParams)}
     (h : FactoryExtendedBy agrees C C' newFuncs) {n : String} (hn : n ∈ C.functions) :
     n ∈ C'.functions := by
-  obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp ((Factory.mem_iff_getElem?_isSome _ _).mp hn)
-  exact Factory.getElem?_some_implies_mem (h.preserves_old n g hg)
+  obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp ((FactoryG.mem_iff_getElem?_isSome _ _).mp hn)
+  exact FactoryG.getElem?_some_implies_mem (h.preserves_old n g hg)
 
 /-- Extending a factory by functions none named `n` keeps what `n` looks up. -/
 theorem FactoryExtendedBy.getElem?_eq {C C' : LContext CoreLParams}
@@ -127,12 +127,12 @@ theorem FactoryExtendedBy.getElem?_eq {C C' : LContext CoreLParams}
     | none => rfl
     | some f1 =>
       exfalso
-      rcases h.no_other n (Lambda.Factory.getElem?_some_implies_mem hC') with h1 | h1
-      · exact Lambda.Factory.mem_iff_getElem?_ne_none.mp h1 hC
+      rcases h.no_other n (Lambda.FactoryG.getElem?_some_implies_mem hC') with h1 | h1
+      · exact Lambda.FactoryG.mem_iff_getElem?_ne_none.mp h1 hC
       · obtain ⟨f, hf, rfl⟩ := List.mem_map.mp h1
         exact hn f hf rfl
 
-/-- A ground constructor (`Factory.isGroundConstr`) of a factory extended by functions that are
+/-- A ground constructor (`FactoryG.isGroundConstr`) of a factory extended by functions that are
     no constructors is one of the factory it extends. -/
 theorem FactoryExtendedBy.isGroundConstr_old {C C' : LContext CoreLParams}
     {fs : List (LFunc CoreLParams)} (h : FactoryExtendedBy (fun f g => g = f) C C' fs)
@@ -143,8 +143,8 @@ theorem FactoryExtendedBy.isGroundConstr_old {C C' : LContext CoreLParams}
   · obtain ⟨f, hf, rfl⟩ := hn
     obtain ⟨g, hg, hgf⟩ := h.contains_new f hf
     rw [hgf] at hg
-    simp [Factory.isGroundConstr, hg, hfs f hf] at hc
-  · unfold Factory.isGroundConstr at hc ⊢
+    simp [FactoryG.isGroundConstr, hg, hfs f hf] at hc
+  · unfold FactoryG.isGroundConstr at hc ⊢
     rwa [h.getElem?_eq fun f hf heq => hn ⟨f, hf, heq⟩] at hc
 
 /-- A factory extension holds the name of each new function. -/
@@ -153,7 +153,7 @@ theorem FactoryExtendedBy.mem_new {agrees : LFunc CoreLParams → LFunc CoreLPar
     (h : FactoryExtendedBy agrees C C' newFuncs) {f : LFunc CoreLParams} (hf : f ∈ newFuncs) :
     f.name.name ∈ C'.functions := by
   obtain ⟨g, hg, -⟩ := h.contains_new f hf
-  exact Factory.getElem?_some_implies_mem hg
+  exact FactoryG.getElem?_some_implies_mem hg
 
 /-- Factory extension is transitive, with the newly added function lists
     concatenated. -/

@@ -400,7 +400,8 @@ private theorem erase_checks_rename (ren : List (String × String))
   | nil => rfl
   | cons a cs ih =>
     rw [List.map_cons, List.map_cons, List.map_cons, ih]
-    simp only [Procedure.Check.eraseTypes, LExpr.eraseTypes_mapExprTys]
+    simp only [Procedure.Check.eraseTypes]
+    rw [LExpr.eraseTypes_mapExprTys]
 
 /-- Renaming the type parameters of a procedure leaves its erasure unchanged. -/
 private theorem Procedure.eraseAnnots_renameTypeArgs (q : Procedure)

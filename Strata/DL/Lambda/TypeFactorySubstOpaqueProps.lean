@@ -28,9 +28,9 @@ import all Strata.DL.Lambda.DatatypeFactoryWFProps
 
 The concrete evaluators of the functions generated for a mutual block (`genBlockFactory`), the
 eliminators (`elimConcreteEval`) and the destructors (`destructorConcreteEval`), commute with
-substituting sorts for opaque types (`LFunc.ConcreteEvalNatural`), commute with renaming free
-variables (`LFunc.ConcreteEvalRenames`), and keep datatype values naming constructors of any
-factory (`LFunc.EvalKeepsCtorsIn`). Both maps rebuild an expression node by node
+substituting sorts for opaque types (`LFuncG.ConcreteEvalNatural`), commute with renaming free
+variables (`LFuncG.ConcreteEvalRenames`), and keep datatype values naming constructors of any
+factory (`LFuncG.EvalKeepsCtorsIn`). Both maps rebuild an expression node by node
 (`LExpr.NodeMap`), and the evaluators only take expressions apart and put the pieces back
 together, so the results correspond. The eliminator also annotates the recursive calls it
 builds with types read off the instance of the call: the substituted instance gives the
@@ -67,14 +67,14 @@ variable {T : LExprParams}
     neither renames operators, and both commute with constructor recognition on every value.
     `LExpr.renameOps g` is one, with `ρ := g`, `τ` the identity and `P` asking that `g` keep
     the value's head operator (`LExpr.HeadKept`). -/
-private structure LExpr.NodeMap [BEq T.Identifier] (g : LExpr T.mono → LExpr T.mono)
+private structure LExpr.NodeMap [BEq T.Identifier] (g : LExprM T → LExprM T)
     (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) (τ : LMonoTy → LMonoTy)
-    (P : LExpr T.mono → Prop) : Prop where
+    (P : LExprM T → Prop) : Prop where
   app : ∀ m f a, g (.app m f a) = .app m (g f) (g a)
   op : ∀ m o ty, g (.op m o ty) = .op m (ρ o ty) (ty.map τ)
   abs : ∀ m n ty e, g (.abs m n ty e) = .abs m n (ty.map τ) (g e)
   bvar : ∀ m i, g (.bvar m i) = .bvar m i
-  getConstr : ∀ (d : LDatatype T.IDMeta) (x : LExpr T.mono), P x →
+  getConstr : ∀ (d : LDatatype T.IDMeta) (x : LExprM T), P x →
     datatypeGetConstr d (g x) = (datatypeGetConstr d x).map fun p => (p.1, p.2.1, p.2.2.map g)
 
 /-- Substituting sorts for opaque types rebuilds an expression node by node. -/
@@ -100,7 +100,7 @@ private theorem LExpr.relabelFvars_nodeMap [BEq T.Identifier]
 /-- `g` keeps the head of `x`: the operator, if any, that `getLFuncCall` finds at the head of
     `x`. -/
 private def LExpr.HeadKept (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    (x : LExpr T.mono) : Prop :=
+    (x : LExprM T) : Prop :=
   ∀ m o ty, (getLFuncCall x).1 = .op m o ty → g o ty = o
 
 section RenameOps
@@ -109,7 +109,7 @@ variable [Inhabited T.IDMeta] {g : Identifier T.IDMeta → Option LMonoTy → Id
 
 /-- `getLFuncCall.go` on a renamed expression and accumulator gives the renamed head and
     arguments. -/
-private theorem getLFuncCall_go_renameOps (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+private theorem getLFuncCall_go_renameOps (e : LExprM T) (acc : List (LExprM T)) :
     getLFuncCall.go (e.renameOps g) (acc.map (LExpr.renameOps g)) =
       ((getLFuncCall.go e acc).1.renameOps g,
         (getLFuncCall.go e acc).2.map (LExpr.renameOps g)) := by
@@ -130,7 +130,7 @@ private theorem getLFuncCall_go_renameOps (e : LExpr T.mono) (acc : List (LExpr 
 
 /-- Matching a renamed expression whose head the renaming keeps against a name gives the renamed
     arguments. -/
-private theorem LExpr.matchOp_renameOps [BEq T.Identifier] {x : LExpr T.mono}
+private theorem LExpr.matchOp_renameOps [BEq T.Identifier] {x : LExprM T}
     (hh : LExpr.HeadKept g x) (n : T.Identifier) :
     LExpr.matchOp (x.renameOps g) n = (LExpr.matchOp x n).map (List.map (LExpr.renameOps g)) := by
   have hg := getLFuncCall_go_renameOps (g := g) x []
@@ -147,7 +147,7 @@ private theorem LExpr.matchOp_renameOps [BEq T.Identifier] {x : LExpr T.mono}
   | _ => rfl
 
 /-- Constructor recognition commutes with a renaming that keeps the head of the value. -/
-private theorem datatypeGetConstr_renameOps [BEq T.Identifier] {x : LExpr T.mono}
+private theorem datatypeGetConstr_renameOps [BEq T.Identifier] {x : LExprM T}
     (hh : LExpr.HeadKept g x) (d : LDatatype T.IDMeta) :
     datatypeGetConstr d (x.renameOps g) =
       (datatypeGetConstr d x).map (fun p => (p.1, p.2.1, p.2.2.map (LExpr.renameOps g))) := by
@@ -188,13 +188,13 @@ private theorem mem_of_findRecTy {IDMeta : Type} {block : MutualDatatype IDMeta}
 
 namespace LExpr.NodeMap
 
-variable [BEq T.Identifier] {g : LExpr T.mono → LExpr T.mono}
+variable [BEq T.Identifier] {g : LExprM T → LExprM T}
   {ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {τ : LMonoTy → LMonoTy}
-  {P : LExpr T.mono → Prop}
+  {P : LExprM T → Prop}
 
 /-- An application of a function to arguments commutes with `g`. -/
 private theorem mkApp (hg : LExpr.NodeMap g ρ τ P) (m : T.Metadata) :
-    ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
+    ∀ (f : LExprM T) (args : List (LExprM T)),
       g (LExpr.mkApp m f args) = LExpr.mkApp m (g f) (args.map g)
   | _, [] => rfl
   | f, a :: rest => by
@@ -202,7 +202,7 @@ private theorem mkApp (hg : LExpr.NodeMap g ρ τ P) (m : T.Metadata) :
     rw [hg.mkApp m (.app m f a) rest, hg.app]
 
 /-- An abstraction over several binders commutes with `g`, which maps the binder types. -/
-private theorem absMulti (hg : LExpr.NodeMap g ρ τ P) (m : T.Metadata) (e : LExpr T.mono) :
+private theorem absMulti (hg : LExpr.NodeMap g ρ τ P) (m : T.Metadata) (e : LExprM T) :
     ∀ tys : List LMonoTy, g (LExpr.absMulti m tys e) = LExpr.absMulti m (tys.map τ) (g e)
   | [] => rfl
   | t :: ts => by
@@ -220,7 +220,7 @@ private theorem getBVars_map (hg : LExpr.NodeMap g ρ τ P) (m : T.Metadata) (n 
 /-- Recognizing the constructor of a mutual block that built a value satisfying `P` commutes
     with `g`: the arguments and the recursive arguments are mapped by `g`. -/
 private theorem matchConstr (hg : LExpr.NodeMap g ρ τ P) (block : MutualDatatype T.IDMeta)
-    {x : LExpr T.mono} (hx : P x) :
+    {x : LExprM T} (hx : P x) :
     Lambda.matchConstr block (g x) =
       (Lambda.matchConstr block x).map fun (i, ci, c, a, recs) =>
         (i, ci, c, a.map g, recs.map fun (r, t) => (g r, t)) := by
@@ -252,7 +252,7 @@ private theorem filterMap_congr_mem {α β : Type} {f h : α → Option β} :
 private theorem elimRecCall [Inhabited T.IDMeta] (hg : LExpr.NodeMap g ρ τ P)
     (block : MutualDatatype T.IDMeta)
     (hk : ∀ d ∈ block, ∀ ty, ρ (elimFuncName d) ty = elimFuncName d)
-    (r : LExpr T.mono) (rty : LMonoTy) (xs : List (LExpr T.mono)) (S S' : Option Subst)
+    (r : LExprM T) (rty : LMonoTy) (xs : List (LExprM T)) (S S' : Option Subst)
     (m : T.Metadata)
     (hinst : ∀ d, findRecTy block rty = some d →
       S'.bind (elimInstTy block · d) = (S.bind (elimInstTy block · d)).map τ)
@@ -284,7 +284,7 @@ private theorem elimRecCall [Inhabited T.IDMeta] (hg : LExpr.NodeMap g ρ τ P)
     `τ`. -/
 private theorem elimConcreteEval [Inhabited T.IDMeta] (hg : LExpr.NodeMap g ρ τ P)
     (block : MutualDatatype T.IDMeta) (dtIdx : Nat) (m md : T.Metadata)
-    (opTy opTy' : Option LMonoTy) (args : List (LExpr T.mono))
+    (opTy opTy' : Option LMonoTy) (args : List (LExprM T))
     (hk : ∀ d ∈ block, ∀ ty, ρ (elimFuncName d) ty = elimFuncName d)
     (hP : ∀ x xs, args = x :: xs → P x)
     (hrel : ∀ x xs, args = x :: xs → ∀ ci c a recs,
@@ -513,7 +513,7 @@ theorem elimFuncs_concreteEvalNatural {block : MutualDatatype T.IDMeta}
 omit [BEq T.Identifier] [Inhabited T.IDMeta] in
 /-- The constants of an application are the head's, followed by the arguments'. -/
 private theorem getConsts_mkApp (m : T.Metadata) :
-    ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
+    ∀ (f : LExprM T) (args : List (LExprM T)),
       (LExpr.mkApp m f args).getConsts = f.getConsts ++ args.flatMap LExpr.getConsts
   | f, [] => by simp [LExpr.mkApp]
   | f, a :: rest => by
@@ -522,12 +522,13 @@ private theorem getConsts_mkApp (m : T.Metadata) :
 
 omit [BEq T.Identifier] [Inhabited T.IDMeta] in
 /-- Abstracting over binders keeps the constants of the body. -/
-private theorem getConsts_absMulti (m : T.Metadata) (e : LExpr T.mono) :
+private theorem getConsts_absMulti (m : T.Metadata) (e : LExprM T) :
     ∀ tys : List LMonoTy, (LExpr.absMulti m tys e).getConsts = e.getConsts
   | [] => rfl
   | t :: ts => by
-    simp only [LExpr.absMulti, List.foldr_cons] at *
-    exact getConsts_absMulti m e ts
+    have ih := getConsts_absMulti m e ts
+    simp only [LExpr.absMulti, List.foldr_cons] at ih ⊢
+    simpa using ih
 
 omit [BEq T.Identifier] [Inhabited T.IDMeta] in
 /-- The bound-variable references the eliminator builds have no constants. -/
@@ -535,12 +536,12 @@ private theorem getConsts_getBVars (m : T.Metadata) (n : Nat) :
     (getBVars (T := T) m n).flatMap LExpr.getConsts = [] := by
   simp only [getBVars, List.flatMap_eq_nil_iff, List.mem_map]
   rintro _ ⟨i, -, rfl⟩
-  rfl
+  simp
 
 omit [BEq T.Identifier] [Inhabited T.IDMeta] in
 /-- Every constant of an argument `getLFuncCall.go` collects is a constant of the scanned
     expression or of an argument already collected. -/
-private theorem getLFuncCall_go_getConsts (e : LExpr T.mono) (acc : List (LExpr T.mono)) :
+private theorem getLFuncCall_go_getConsts (e : LExprM T) (acc : List (LExprM T)) :
     ∀ a ∈ (getLFuncCall.go e acc).2, ∀ c ∈ a.getConsts,
       c ∈ e.getConsts ∨ ∃ b ∈ acc, c ∈ b.getConsts := by
   fun_induction getLFuncCall.go e acc with
@@ -565,9 +566,9 @@ private theorem getLFuncCall_go_getConsts (e : LExpr T.mono) (acc : List (LExpr 
 
 omit [Inhabited T.IDMeta] in
 /-- Every constant of an argument a constructor match returns is one of the matched value's. -/
-private theorem matchConstr_getConsts {block : MutualDatatype T.IDMeta} {x : LExpr T.mono}
-    {i ci : Nat} {c : LConstr T.IDMeta} {a : List (LExpr T.mono)}
-    {recs : List (LExpr T.mono × LMonoTy)}
+private theorem matchConstr_getConsts {block : MutualDatatype T.IDMeta} {x : LExprM T}
+    {i ci : Nat} {c : LConstr T.IDMeta} {a : List (LExprM T)}
+    {recs : List (LExprM T × LMonoTy)}
     (h : Lambda.matchConstr block x = some (i, ci, c, a, recs)) :
     (∀ b ∈ a, ∀ k ∈ b.getConsts, k ∈ x.getConsts) ∧
       (∀ p ∈ recs, ∀ k ∈ p.1.getConsts, k ∈ x.getConsts) := by
@@ -588,9 +589,9 @@ private theorem matchConstr_getConsts {block : MutualDatatype T.IDMeta} {x : LEx
 omit [BEq T.Identifier] in
 /-- Every constant of the eliminator's recursive call is one of the recursive argument's or of
     a case function's. -/
-private theorem elimRecCall_getConsts {block : MutualDatatype T.IDMeta} {r : LExpr T.mono}
-    {rty : LMonoTy} {xs : List (LExpr T.mono)} {S : Option Subst} {m : T.Metadata}
-    {e : LExpr T.mono} (h : Lambda.elimRecCall block r rty xs S m = some e) :
+private theorem elimRecCall_getConsts {block : MutualDatatype T.IDMeta} {r : LExprM T}
+    {rty : LMonoTy} {xs : List (LExprM T)} {S : Option Subst} {m : T.Metadata}
+    {e : LExprM T} (h : Lambda.elimRecCall block r rty xs S m = some e) :
     ∀ k ∈ e.getConsts, k ∈ r.getConsts ∨ ∃ b ∈ xs, k ∈ b.getConsts := by
   simp only [Lambda.elimRecCall] at h
   cases hf : findRecTy block rty with
@@ -663,10 +664,10 @@ variable [BEq T.Identifier] [Inhabited T.IDMeta] [Inhabited T.Metadata]
 omit [Inhabited T.IDMeta] [Inhabited T.Metadata] in
 /-- The destructor's evaluator commutes with any map that rebuilds expressions node by node,
     when the argument satisfies `P`. -/
-private theorem LExpr.NodeMap.destructorConcreteEval {g : LExpr T.mono → LExpr T.mono}
+private theorem LExpr.NodeMap.destructorConcreteEval {g : LExprM T → LExprM T}
     {ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {τ : LMonoTy → LMonoTy}
-    {P : LExpr T.mono → Prop} (hg : LExpr.NodeMap g ρ τ P) (d : LDatatype T.IDMeta)
-    (c : LConstr T.IDMeta) (idx : Nat) (args : List (LExpr T.mono))
+    {P : LExprM T → Prop} (hg : LExpr.NodeMap g ρ τ P) (d : LDatatype T.IDMeta)
+    (c : LConstr T.IDMeta) (idx : Nat) (args : List (LExprM T))
     (hP : ∀ x xs, args = x :: xs → P x) :
     Lambda.destructorConcreteEval d c idx (args.map g) =
       (Lambda.destructorConcreteEval d c idx args).map g := by
@@ -782,8 +783,8 @@ theorem genBlockFactory_eval {block : MutualDatatype T.IDMeta} {fac : Factory T}
 
 omit [Inhabited T.IDMeta] [Inhabited T.Metadata] [Std.ToFormat T.IDMeta] in
 /-- A value some constructor of `d` built has that constructor's operator at its head. -/
-private theorem head_of_datatypeGetConstr {d : LDatatype T.IDMeta} {x : LExpr T.mono}
-    {v : LConstr T.IDMeta × Nat × List (LExpr T.mono)} (h : datatypeGetConstr d x = some v) :
+private theorem head_of_datatypeGetConstr {d : LDatatype T.IDMeta} {x : LExprM T}
+    {v : LConstr T.IDMeta × Nat × List (LExprM T)} (h : datatypeGetConstr d x = some v) :
     ∃ c ∈ d.constrs, ∀ m o ty, (getLFuncCall x).1 = .op m o ty → o = c.name := by
   simp only [datatypeGetConstr] at h
   generalize hz : List.zip d.constrs (List.range d.constrs.length) = l at h
@@ -809,8 +810,8 @@ private theorem head_of_datatypeGetConstr {d : LDatatype T.IDMeta} {x : LExpr T.
 omit [Inhabited T.IDMeta] [Inhabited T.Metadata] [Std.ToFormat T.IDMeta] in
 /-- A value a constructor of a datatype of `block` built has that constructor's operator at its
     head. -/
-private theorem head_of_matchConstr {block : MutualDatatype T.IDMeta} {x : LExpr T.mono}
-    {v : Nat × Nat × LConstr T.IDMeta × List (LExpr T.mono) × List (LExpr T.mono × LMonoTy)}
+private theorem head_of_matchConstr {block : MutualDatatype T.IDMeta} {x : LExprM T}
+    {v : Nat × Nat × LConstr T.IDMeta × List (LExprM T) × List (LExprM T × LMonoTy)}
     (h : Lambda.matchConstr block x = some v) :
     ∃ d ∈ block, ∃ c ∈ d.constrs, ∀ m o ty, (getLFuncCall x).1 = .op m o ty → o = c.name := by
   simp only [Lambda.matchConstr] at h
@@ -820,7 +821,7 @@ private theorem head_of_matchConstr {block : MutualDatatype T.IDMeta} {x : LExpr
   exact ⟨d, (List.of_mem_zip hdi).1, c, hc, hh⟩
 
 /-- **The evaluators of the functions a block generates commute with renaming operators**
-    (`LFunc.ConcreteEvalRenamesOps`) for every set `keep` of names containing the names of the
+    (`LFuncG.ConcreteEvalRenamesOps`) for every set `keep` of names containing the names of the
     functions the block generates: their evaluators read the constructor of their first
     argument and call the eliminators. -/
 theorem genBlockFactory_concreteEvalRenamesOps {block : MutualDatatype T.IDMeta}
@@ -835,7 +836,7 @@ theorem genBlockFactory_concreteEvalRenamesOps {block : MutualDatatype T.IDMeta}
       (List.mem_append_left _ (List.mem_map.mpr ⟨d, hd, rfl⟩)))))
   -- The head of a value a constructor of the block built is kept.
   have hhead : ∀ g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta,
-      (∀ o ty, keep o.name → g o ty = o) → ∀ x : LExpr T.mono,
+      (∀ o ty, keep o.name → g o ty = o) → ∀ x : LExprM T,
       (∃ d ∈ block, ∃ c ∈ d.constrs, ∀ m o ty, (getLFuncCall x).1 = .op m o ty → o = c.name) →
       LExpr.HeadKept g x := by
     intro g hg x ⟨d, hd, c, hc, hx⟩ m o ty hop
@@ -929,7 +930,7 @@ theorem genBlockFactory_constr_shape {block : MutualDatatype T.IDMeta} {fac : Fa
 omit [DecidableEq T.IDMeta] [Inhabited T.IDMeta] [Inhabited T.Metadata] [Std.ToFormat T.IDMeta] in
 /-- The free variables of an application are the head's, followed by the arguments'. -/
 private theorem freeVars_mkApp (m : T.Metadata) :
-    ∀ (f : LExpr T.mono) (args : List (LExpr T.mono)),
+    ∀ (f : LExprM T) (args : List (LExprM T)),
       (LExpr.mkApp m f args).freeVars = f.freeVars ++ args.flatMap LExpr.freeVars
   | f, [] => by simp [LExpr.mkApp]
   | f, a :: rest => by
@@ -939,9 +940,9 @@ private theorem freeVars_mkApp (m : T.Metadata) :
 omit [DecidableEq T.IDMeta] [Inhabited T.IDMeta] [Inhabited T.Metadata] [Std.ToFormat T.IDMeta] in
 /-- A constant Boolean function has its Boolean as its one constant. -/
 private theorem getConsts_absMulti_const (m : T.Metadata) (b : Bool) (tys : List LMonoTy) :
-    (LExpr.absMulti m tys (.const m (.boolConst b)) : LExpr T.mono).getConsts =
-      [.boolConst b] :=
-  getConsts_absMulti m _ tys
+    (LExpr.absMulti m tys (.const m (.boolConst b)) : LExprM T).getConsts =
+      [.boolConst b] := by
+  rw [getConsts_absMulti]; simp
 
 /-- **The bodies of the functions a block generates**, the testers', have well-typed constants
     and read their one parameter at its type. -/
@@ -969,17 +970,18 @@ theorem genBlockFactory_body {block : MutualDatatype T.IDMeta} {fac : Factory T}
     refine ⟨fun k hk => ?_, fun x ty hx => ?_, ?_⟩
     rotate_left 2
     · exact List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    · simp only [getConsts_mkApp, LExpr.getConsts, List.flatMap_cons, List.nil_append,
-        List.mem_flatMap] at hk
-      obtain ⟨e, he, hke⟩ := hk
+    · simp only [getConsts_mkApp, LExpr.getConsts, List.flatMap_cons, List.nil_append] at hk
+      obtain ⟨_, hl, hke⟩ := List.mem_flatten.mp hk
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hl
       exact (hcases e he).2 k hke
     · rw [freeVars_mkApp] at hx
-      simp only [LExpr.freeVars, List.flatMap_cons, List.nil_append, List.singleton_append,
-        List.mem_cons, List.mem_flatMap] at hx
-      rcases hx with hx | ⟨e, he, hxe⟩
-      · simp only [Prod.mk.injEq, Option.some.injEq] at hx
-        obtain ⟨rfl, rfl⟩ := hx
-        exact List.mem_singleton_self _
+      simp only [LExpr.freeVars_op, List.flatMap_cons, LExpr.freeVars_read,
+        LocShape.toVar?_identifier, Option.toList_some, List.map_cons, List.map_nil,
+        LocShape.children_identifier, List.flatMap_nil, List.append_nil, List.cons_append,
+        List.nil_append, List.mem_cons, Prod.mk.injEq, Option.some.injEq,
+        List.mem_flatMap] at hx
+      rcases hx with ⟨rfl, rfl⟩ | ⟨e, he, hxe⟩
+      · exact List.mem_singleton_self _
       · rw [(hcases e he).1] at hxe; cases hxe
   · rw [hnb] at hb; cases hb
 

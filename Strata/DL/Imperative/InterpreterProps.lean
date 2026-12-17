@@ -166,7 +166,7 @@ theorem stepBaseCmdStore_init_det [LawfulMonad m] (fuel : Nat) (factory : Interp
     (ht : ((InterpLang.ops (P := P)).isValue factory v
             && (InterpLang.ops (P := P)).hasType factory v ty) = true) :
     stepBaseCmdStore (m := m) fuel factory store (.init name ty (.det e) md)
-      = pure (store.update name v) := by grind [stepBaseCmdStore]
+      = pure (store.update name v) := by grind [stepBaseCmdStore, PureExpr.toIdent?_ofIdent]
 
 /-- `stepBaseCmdStore` on a successful deterministic `set` (target defined, RHS
     evaluates to a same-typed value) updates the store at that variable. -/
@@ -176,8 +176,8 @@ theorem stepBaseCmdStore_set_det [LawfulMonad m] (fuel : Nat) (factory : InterpL
     (he : InterpLang.boundedEval (P := P) fuel factory store.get e = some v)
     (ht : ((InterpLang.ops (P := P)).isValue factory v
             && (InterpLang.ops (P := P)).sameType factory old v) = true) :
-    stepBaseCmdStore (m := m) fuel factory store (.set name (.det e) md)
-      = pure (store.update name v) := by grind [stepBaseCmdStore]
+    stepBaseCmdStore (m := m) fuel factory store (.set (P.ofIdent name) (.det e) md)
+      = pure (store.update name v) := by grind [stepBaseCmdStore, PureExpr.toIdent?_ofIdent]
 
 end -- public section
 

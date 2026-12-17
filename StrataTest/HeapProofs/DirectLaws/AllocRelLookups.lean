@@ -101,7 +101,7 @@ theorem freshFor_lookup_checked {options : VerifyOptions} {q P' : Program}
       (default : CoreExprMetadata) heapLoc (default : CoreExprMetadata) heapLoc heapLoc
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc (default : CoreExprMetadata)
       heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.freshFor" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -151,7 +151,7 @@ theorem mark_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hentry := markFn_of_rel hfrel (by intro a ha; simp at ha) hfwt hmkC hmemC
   have hf' : f' = (markFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.mark" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -200,7 +200,7 @@ theorem allocatedFull_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (allocatedFullFn heapLoc heapLoc (default : CoreExprMetadata) heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.allocated" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -259,7 +259,7 @@ theorem allocExactly_lookup_checked {options : VerifyOptions} {q P' : Program}
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.Alloc.allocatesExactly" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -328,7 +328,7 @@ theorem markHeap_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hentry := markHeapFn_of_rel hfrel hfresh7 hfwt hmkhC haldC
   have hf' : f' = (markHeapFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "$__heap.markHeap" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -391,7 +391,7 @@ theorem heapAllocEx_lookup_checked {options : VerifyOptions} {q P' : Program}
       "Heap..alloc!" ⟨"h0", ()⟩ ⟨"h1", ()⟩ ⟨"r", ()⟩ heapTy refTy allocTy .bool
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Heap.allocatesExactly" ∉ C₁.functions := by
     rw [hf'] at hmem

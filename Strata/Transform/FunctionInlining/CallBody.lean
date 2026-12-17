@@ -26,9 +26,9 @@ public section
     (which a well-typed call does not produce). -/
 @[expose] def inlineCallBody
     (lfunc : Lambda.LFunc Core.CoreLParams)
-    (op_expr : Lambda.LExpr Core.CoreLParams.mono)
-    (args : List (Lambda.LExpr Core.CoreLParams.mono))
-    : Option (Lambda.LExpr Core.CoreLParams.mono) :=
+    (op_expr : Core.CoreExpr)
+    (args : List (Core.CoreExpr))
+    : Option (Core.CoreExpr) :=
   match lfunc.body with
   | none => none
   | some body => lfunc.instantiateBody? body op_expr args

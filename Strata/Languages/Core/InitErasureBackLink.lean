@@ -99,8 +99,8 @@ mutual
   | s :: rest => assumedDefsS s ++ assumedDefs rest
 /-- `assumedDefs` of a statement. -/
 @[expose] def assumedDefsS : Statement → List (CoreIdent × Expression.Expr)
-  | .cmd (.cmd (.assume _ (.eq _ (.fvar _ x _) e) _)) => [(x, e)]
-  | .cmd (.cmd (.assume _ (.eq _ e (.fvar _ x _)) _)) => [(x, e)]
+  | .cmd (.cmd (.assume _ (.eq _ (.read _ x _) e) _)) => [(x, e)]
+  | .cmd (.cmd (.assume _ (.eq _ e (.read _ x _)) _)) => [(x, e)]
   | .block _ ss _ => assumedDefs ss
   | .ite _ tss ess _ => assumedDefs tss ++ assumedDefs ess
   | _ => []

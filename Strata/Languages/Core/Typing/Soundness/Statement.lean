@@ -87,10 +87,10 @@ def MeasureChecked (C : LContext CoreLParams) (Env : TEnv Unit) :
     `bool` expression. -/
 def InvariantsChecked (C : LContext CoreLParams) (Env : TEnv Unit)
     (invariant invElab : List (String × Expression.Expr)) (Efold : TEnv Unit) : Prop :=
-  ∃ (step : (List (String × LExprT CoreLParams.mono) × TEnv Unit) →
+  ∃ (step : (List (String × Core.CoreExprT) × TEnv Unit) →
         (String × Expression.Expr) →
-        Except Strata.Message (List (String × LExprT CoreLParams.mono) × TEnv Unit))
-    (it : List (String × LExprT CoreLParams.mono)),
+        Except Strata.Message (List (String × Core.CoreExprT) × TEnv Unit))
+    (it : List (String × Core.CoreExprT)),
     (∀ acc E lbl i r, step (acc, E) (lbl, i) = .ok r →
       ∃ ia E',
         r = (acc ++ [(lbl, ia)], E') ∧
@@ -327,7 +327,7 @@ private theorem loop_invariant_check_step_ok
     (measure : Option Core.Expression.Expr) (invariant : List (String × Core.Expression.Expr))
     (bss : List Statement) (md : MetaData Core.Expression) :
     ∀ acc E lbl i r,
-      (fun ((acc, E) : List (String × LExprT CoreLParams.mono) × TEnv Unit)
+      (fun ((acc, E) : List (String × Core.CoreExprT) × TEnv Unit)
           ((lbl, i) : String × Core.Expression.Expr) => do
         let (ia, E') ←
           SourceExpr.orFreeVarError
@@ -659,7 +659,7 @@ private theorem ResolveChain.trans {C : LContext CoreLParams} {E1 E2 E3 : TEnv U
 
 /-- A single successful resolution reaches its result environment. -/
 private theorem ResolveChain.of_resolveSource {C : LContext CoreLParams} {E E' : TEnv Unit}
-    {e : Expression.Expr} {ea : LExprT CoreLParams.mono}
+    {e : Expression.Expr} {ea : Core.CoreExprT}
     (h : SourceExpr.resolve C E e = .ok (ea, E')) : ResolveChain C E E' :=
   fun _ _ _ hstep => hstep _ _ _ _ h
 
@@ -689,7 +689,7 @@ private theorem MeasureChecked.chain {C : LContext CoreLParams} {Env Em : TEnv U
 
 /-- Between `Env` and `Efold`, the source invariant `i` resolves to `ia` of type `bool`. -/
 def InvariantResolvedAt (C : LContext CoreLParams) (Env Efold : TEnv Unit) (i : Expression.Expr)
-    (ia : LExprT CoreLParams.mono) : Prop :=
+    (ia : Core.CoreExprT) : Prop :=
   ∃ E E', ResolveChain C Env E ∧
     SourceExpr.resolve C E i = .ok (ia, E') ∧ ia.toLMonoTy = LMonoTy.bool ∧
     ResolveChain C E' Efold
@@ -987,7 +987,7 @@ private theorem go_preserves_aliasesResolved
     well-formed substitution absorbing the resolver's. -/
 private theorem resolve_ground_HasType_source
     (Cx : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (e : Core.Expression.Expr) (et : LExprT CoreLParams.mono) (expected : LMonoTy)
+    (e : Core.Expression.Expr) (et : Core.CoreExprT) (expected : LMonoTy)
     (hres : SourceExpr.resolve Cx Env e = .ok (et, Env'))
     (hty : et.toLMonoTy = expected)
     (hground : LMonoTy.freeVars expected = [])
@@ -1097,7 +1097,7 @@ private theorem goBlock_preserves_aliasesResolved
 /-- A source expression resolved at type `ty`, in an environment reached from a well-formed
     `Env`, has an unresolved form of annotated type `ty`. -/
 private theorem resolved_HasTypeA {C : LContext CoreLParams} {Env E E' : TEnv Unit}
-    {e : Expression.Expr} {ea : LExprT CoreLParams.mono} {ty : LMonoTy}
+    {e : Expression.Expr} {ea : Core.CoreExprT} {ty : LMonoTy}
     (hchain : ResolveChain C Env E) (hrs : SourceExpr.resolve C E e = .ok (ea, E'))
     (hty : ea.toLMonoTy = ty)
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
@@ -1110,7 +1110,7 @@ private theorem resolved_HasTypeA {C : LContext CoreLParams} {Env E E' : TEnv Un
     annotations for an `S` absorbing a later environment's, agrees with the substituted
     alias-free scope of `Env`, when the table's signatures are fixed for the aliases of `Env`. -/
 private theorem resolved_annotAgree {C : LContext CoreLParams} {Env E E' Efin : TEnv Unit}
-    {e : Expression.Expr} {ea : LExprT CoreLParams.mono}
+    {e : Expression.Expr} {ea : Core.CoreExprT}
     (hchain : ResolveChain C Env E) (hrs : SourceExpr.resolve C E e = .ok (ea, E'))
     (hfin : ResolveChain C E' Efin)
     (he : LExpr.TEnvWF (T := CoreLParams) Env) (hf : FactorySigWF C.functions)
@@ -1216,7 +1216,7 @@ private theorem loopHead_annotAgree {C : LContext CoreLParams} {Env Eg Em Efold 
     annotations, at the input scope under any well-formed substitution absorbing a later
     environment's. -/
 private theorem resolved_input_facts {C : LContext CoreLParams} {Env E E' Efin : TEnv Unit}
-    {e : Expression.Expr} {ea : LExprT CoreLParams.mono} {ty : LMonoTy}
+    {e : Expression.Expr} {ea : Core.CoreExprT} {ty : LMonoTy}
     (hchain : ResolveChain C Env E)
     (hrs : SourceExpr.resolve C E e = .ok (ea, E')) (hty : ea.toLMonoTy = ty)
     (hground : LMonoTy.freeVars ty = []) (hfin : ResolveChain C E' Efin)
@@ -1243,7 +1243,7 @@ private theorem resolved_input_facts {C : LContext CoreLParams} {Env E E' Efin :
     typable as that type at the scope substituted by `S`, for a well-formed `S` absorbing a later
     environment's under which the resolved binder and operator annotations are registered types. -/
 private theorem resolved_input_read {C : LContext CoreLParams} {Env E E' Efin : TEnv Unit}
-    {e : Expression.Expr} {ea : LExprT CoreLParams.mono} {ty : LMonoTy}
+    {e : Expression.Expr} {ea : Core.CoreExprT} {ty : LMonoTy}
     (hchain : ResolveChain C Env E)
     (hrs : SourceExpr.resolve C E e = .ok (ea, E')) (hty : ea.toLMonoTy = ty)
     (hground : LMonoTy.freeVars ty = []) (hfin : ResolveChain C E' Efin)
@@ -1824,8 +1824,8 @@ private theorem invariantsChecked_litTyNames {C : LContext CoreLParams} {Env Efo
     (invElab.map (·.2)).flatMap exprLitTyNames = (invariant.map (·.2)).flatMap exprLitTyNames := by
   obtain ⟨step, it, hstep, hfold, rfl⟩ := h
   have hgen : ∀ (inv : List (String × Expression.Expr))
-      (acc : List (String × LExprT CoreLParams.mono)) (E : TEnv Unit)
-      (it' : List (String × LExprT CoreLParams.mono)) (Ef : TEnv Unit),
+      (acc : List (String × Core.CoreExprT)) (E : TEnv Unit)
+      (it' : List (String × Core.CoreExprT)) (Ef : TEnv Unit),
       inv.foldlM step (acc, E) = .ok (it', Ef) →
       ((it'.map (fun x => (x.1, x.2.unresolved))).map (·.2)).flatMap exprLitTyNames =
         ((acc.map (fun x => (x.1, x.2.unresolved))).map (·.2)).flatMap exprLitTyNames ++
@@ -1982,8 +1982,8 @@ private theorem invariantsChecked_eraseTypes {C : LContext CoreLParams} {Env Efo
       invariant.map (fun p => (p.1, p.2.eraseTypes)) := by
   obtain ⟨step, it, hstep, hfold, rfl⟩ := h
   have hgen : ∀ (inv : List (String × Expression.Expr))
-      (acc : List (String × LExprT CoreLParams.mono)) (E : TEnv Unit)
-      (it' : List (String × LExprT CoreLParams.mono)) (Ef : TEnv Unit),
+      (acc : List (String × Core.CoreExprT)) (E : TEnv Unit)
+      (it' : List (String × Core.CoreExprT)) (Ef : TEnv Unit),
       inv.foldlM step (acc, E) = .ok (it', Ef) →
       (it'.map (fun x => (x.1, x.2.unresolved))).map (fun p => (p.1, p.2.eraseTypes)) =
         (acc.map (fun x => (x.1, x.2.unresolved))).map (fun p => (p.1, p.2.eraseTypes)) ++
@@ -2184,9 +2184,9 @@ private theorem commandVarsAvoid_skolemizeCmd (σ : RigidNames) (c : Command) :
         simp only [CallArg.mapInput, Option.some.injEq] at ha
         subst ha
         intro t ht
-        have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.fvar Core.coreLoc id none := rfl
+        have hfvar : (HasFvar.mkFvar id : Expression.Expr) = LExpr.read Core.coreLoc id none := rfl
         rw [hfvar] at ht
-        simp [LExpr.fvarAnnotations, LExpr.binderAnnotations] at ht
+        simp at ht
       | outArg id => simp [CallArg.mapInput] at ha
     exact hargs args
 
@@ -2790,22 +2790,28 @@ private theorem callExpr_deskol
       LExpr.AnnotsAvoid e (σ.map Prod.fst) →
       allExprTys A e = true → ConstTysFixed σ e →
       (match e with
-       | .fvar _ x none => Γ.types.find? x = some (.forAll [] mty)
+       | .read _ x none => Γ.types.find? x = some (.forAll [] mty)
        | e => LExpr.HasType Csk Γ (instAnnots Δ e) (.forAll [] mty)) →
       (match mapExprTys (deskolemizeTy σ) e with
-       | .fvar _ x none => Γ'.types.find? x = some (.forAll [] (deskolemizeTy σ mty))
+       | .read _ x none => Γ'.types.find? x = some (.forAll [] (deskolemizeTy σ mty))
        | e => LExpr.HasType Crig Γ' (instAnnots Δ' e) (.forAll [] (deskolemizeTy σ mty))) := by
   intro e mty hav hae hlit he
   cases e with
-  | fvar m x ann =>
+  | read m x ann =>
     cases ann with
     | none =>
-      simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none]
+      simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none,
+        LocShape.mapChildren_identifier]
       rw [hsc.2 x, he]
       rfl
-    | some ty => exact H.tr Csk Crig Γ Γ' Δ Δ' _ mty hinv hamb hsc henv hnp hrd hav hae hlit he
+    | some ty =>
+      have h' := H.tr Csk Crig Γ Γ' Δ Δ' _ mty hinv hamb hsc henv hnp hrd hav hae hlit he
+      simp only [mapExprTys, LExpr.replaceUserProvidedType] at h' ⊢
+      exact h'
   | op | const | bvar | abs | quant | app | ite | eq =>
-    exact H.tr Csk Crig Γ Γ' Δ Δ' _ mty hinv hamb hsc henv hnp hrd hav hae hlit he
+    have h' := H.tr Csk Crig Γ Γ' Δ Δ' _ mty hinv hamb hsc henv hnp hrd hav hae hlit he
+    simp only [mapExprTys, LExpr.replaceUserProvidedType] at h' ⊢
+    exact h'
 
 /-- The annotation scope condition carries across deskolemization, from a context whose rigid
     type variables include every renamed parameter to its deskolemized context. -/
@@ -3718,12 +3724,12 @@ private theorem getLhs_map_subst (S : Subst) (args : List (CallArg Expression)) 
 private theorem inputMatch_subst (C : LContext CoreLParams) (Γ : TContext Unit) (S : Subst)
     (e : Expression.Expr) (mty : LMonoTy)
     (h : match e with
-         | .fvar _ x none => Γ.types.find? x = some (.forAll [] mty)
+         | .read _ x none => Γ.types.find? x = some (.forAll [] mty)
          | e => Lambda.LExpr.HasTypeA (T := CoreLParams) [] e mty)
     (hB : AnnotsKnown C (LExpr.applyTypeSubst e S))
     (hag : TypeSpec.ScopesAnnotAgree C (TContext.subst Γ S).types (LExpr.applyTypeSubst e S)) :
     match LExpr.applyTypeSubst e S with
-    | .fvar _ x none =>
+    | .read _ x none =>
         (TContext.subst Γ S).types.find? x = some (.forAll [] (LMonoTy.subst S mty))
     | e' => ExprWellTyped C (TContext.subst Γ S).types e' (LMonoTy.subst S mty) := by
   have hgen : ∀ e0 : Expression.Expr,
@@ -3734,14 +3740,15 @@ private theorem inputMatch_subst (C : LContext CoreLParams) (Γ : TContext Unit)
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType]
   rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType] at hB hag
   match e with
-  | .fvar m x none =>
-    show (TContext.subst Γ S).types.find? x = some (.forAll [] (LMonoTy.subst S mty))
+  | .read m x none =>
+    simp only [LExpr.replaceUserProvidedType, Option.map_none, LocShape.mapChildren_identifier]
     rw [TContext_subst_find?, h, Option.map_some]
     rfl
-  | .fvar _ _ (some _) | .const .. | .op .. | .bvar .. | .abs .. | .quant .. | .app .. | .ite ..
+  | .read _ _ (some _) | .const .. | .op .. | .bvar .. | .abs .. | .quant .. | .app .. | .ite ..
   | .eq .. =>
     have h0 := hgen _ h
     rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType] at h0
+    simp only [LExpr.replaceUserProvidedType, LocShape.mapChildren_identifier] at h0 hB hag ⊢
     exact ⟨h0, hB, hag⟩
 
 /-! ## Absorption over the walk -/
@@ -4548,24 +4555,30 @@ private theorem callInputMatch_deskolemize (σ : RigidNames) (hpfx : RigidNamesP
     (hsc : DeskolemizesScope σ { types := ts } { types := ts' })
     (e : Expression.Expr) (mty : LMonoTy)
     (h : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] mty)
+      | .read _ x none => ts.find? x = some (.forAll [] mty)
       | e => ExprWellTyped Csk ts e mty)
     (hc : ConstTysFixed σ e) :
     match mapExprTys (deskolemizeTy σ) e with
-    | .fvar _ x none => ts'.find? x = some (.forAll [] (deskolemizeTy σ mty))
+    | .read _ x none => ts'.find? x = some (.forAll [] (deskolemizeTy σ mty))
     | e => ExprWellTyped Crig ts' e (deskolemizeTy σ mty) := by
   have hfind : ∀ x, ts'.find? x = (ts.find? x).map (mapLTyTys (deskolemizeTy σ)) := hsc.2
   cases e with
-  | fvar m x ann =>
+  | read m x ann =>
     cases ann with
     | none =>
-      simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none]
+      simp only [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none,
+        LocShape.mapChildren_identifier]
       have hx : ts.find? x = some (.forAll [] mty) := h
       rw [hfind x, hx]
       rfl
-    | some ty => exact TypeSpec.ExprWellTyped.deskolemize σ hpfx hamb hsc hwf hsafe hc h
+    | some ty =>
+      have h' := TypeSpec.ExprWellTyped.deskolemize σ hpfx hamb hsc hwf hsafe hc h
+      simp only [mapExprTys, LExpr.replaceUserProvidedType] at h' ⊢
+      exact h'
   | op | const | bvar | abs | quant | app | ite | eq =>
-    exact TypeSpec.ExprWellTyped.deskolemize σ hpfx hamb hsc hwf hsafe hc h
+    have h' := TypeSpec.ExprWellTyped.deskolemize σ hpfx hamb hsc hwf hsafe hc h
+    simp only [mapExprTys, LExpr.replaceUserProvidedType] at h' ⊢
+    exact h'
 
 /-- A well-typed extended `call` command, deskolemized, is well typed in a context making `σ`'s
     names rigid, from any deskolemization of its input scopes, when deskolemizing fixes the

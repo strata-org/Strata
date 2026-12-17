@@ -1477,7 +1477,7 @@ meta def heapApiVocab (p : Wire.Program) : IO Unit :=
       for b in pr.body.toList do
         for (_, blk) in b.cfg.blocks do
           for c in blk.cmds do
-            if let .cmd (.set x (.det e) _) := c then
+            if let .cmd (.set (.var x) (.det e) _) := c then
               IO.println s!"{x.name} := {Std.format e}"
 
 /--

@@ -41,7 +41,7 @@ def optD : LDatatype Unit :=
     for the datatypes a program declares. -/
 def fac : Lambda.Factory CoreLParams :=
   (do
-    let f ← Core.Factory.addFactory Lambda.Factory.default
+    let f ← Core.Factory.addFactory Lambda.FactoryG.default
     f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [optD])).toOption.getD default
 
 def arr (a b : LMonoTy) : LMonoTy := .tcons "arrow" [a, b]
@@ -54,7 +54,7 @@ def test (n : String) (a : Expression.Expr) : Expression.Expr :=
 /-- The total destructor of `Some`, `Opt..val!`, applied to `a`. -/
 def val' (a : Expression.Expr) : Expression.Expr :=
   .app valueLoc (opE "Opt..val!" (arr optT .int)) a
-def ov (n : String) : Expression.Expr := .fvar valueLoc (id' n) (some optT)
+def ov (n : String) : Expression.Expr := .read valueLoc (id' n) (some optT)
 def initO (x : String) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] optT) (.det e) md))
 def ite (c t f : Expression.Expr) : Expression.Expr := .ite valueLoc c t f
@@ -74,12 +74,12 @@ literals, only self-typed. -/
 /-! Left alone: an arm that is not self-typed, here a variable with no type annotation, may
     have no value, so dropping the other arm would give the conditional one where it has
     none. -/
-#guard iteLit (ite Core.true (.fvar valueLoc (id' "u") none) Core.true)
-  == ite Core.true (.fvar valueLoc (id' "u") none) Core.true
+#guard iteLit (ite Core.true (.read valueLoc (id' "u") none) Core.true)
+  == ite Core.true (.read valueLoc (id' "u") none) Core.true
 
 /-! Left alone: a condition that is not a Boolean literal. -/
-#guard iteLit (ite (.fvar valueLoc (id' "c") (some .bool)) Core.false Core.true)
-  == ite (.fvar valueLoc (id' "c") (some .bool)) Core.false Core.true
+#guard iteLit (ite (.read valueLoc (id' "c") (some .bool)) Core.false Core.true)
+  == ite (.read valueLoc (id' "c") (some .bool)) Core.false Core.true
 
 /-! ## A tester chain over a constructor application
 

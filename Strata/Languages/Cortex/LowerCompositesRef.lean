@@ -211,7 +211,7 @@ def arrayTagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (v : Vocab
       (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagOf d v) : Expr)) with
   | [] => ff
   | e :: es => es.foldl (fun acc x =>
-      mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr [acc, x]) e
+      mkApp (LocExpr.ofCore (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr) [acc, x]) e
 
 /-- The constrained type of the array type `a` over class values, named `mangledName a`, the name
 `conTyName?` gives `a`: `{o : $Composite | $Composite.tag(o) ∈ subtypes(a)}`. -/
@@ -246,7 +246,8 @@ def moveArrayVocab (arrays : List LMonoTy) (m : LMonoTy → LMonoTy) (p : Unorde
 /-- A function without a body: a constant when it has no inputs. -/
 def opaqueFunc (name : String) (inputs : List (Core.Expression.Ident × LMonoTy))
     (output : LMonoTy) (axioms : List Expr := []) : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨name, ()⟩ (inputs := inputs) (output := output) (axioms := axioms)
+  LFuncG.mk ⟨name, ()⟩ (inputs := inputs) (output := output)
+    (axioms := axioms.filterMap LocExpr.toCore?)
 
 /-- `!(a == b)` for every pair of distinct tag constants of `tags`. -/
 def distinctTags (tags : List TypeName) (v : Vocab := internal) : List Expr :=
@@ -305,21 +306,21 @@ source would pass. -/
 def compositeDecls : List (LFunc Core.CoreLParams) :=
   let m := Core.coreLoc
   let c : Expr := typedOp compositeNullName apiRefTy
-  let x : Expr := .fvar m ⟨"r", ()⟩ (some apiRefTy)
+  let x : Expr := .read m (.var ⟨"r", ()⟩) (some apiRefTy)
   [opaqueFunc compositeNullName [] apiRefTy [Sem.notT (.eq m c apiNull)],
-   LFunc.mk ⟨refCompositeName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
-     (body := some (.ite m (.eq m x apiNull) c x))]
+   LFuncG.mk ⟨refCompositeName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
+     (body := LocExpr.toCore? (.ite m (.eq m x apiNull) c x))]
 
 /-- `$Ref.value(r) := $Ref.composite(r)`, with the precondition `!(r == Ref.null)`, whose call a
 verifier checks: the safe destructor of a nullable reference once `$Composite` and `NullableRef`
 are `Ref`. -/
 def refValueFunc : LFunc Core.CoreLParams :=
-  let r : Expr := .fvar Core.coreLoc ⟨"r", ()⟩ (some apiRefTy)
-  let notNull : Expr := mkApp (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr
+  let r : Expr := .read Core.coreLoc (.var ⟨"r", ()⟩) (some apiRefTy)
+  let notNull : Expr := mkApp (LocExpr.ofCore (Lambda.boolNotFunc (T := Core.CoreLParams)).opExpr)
     [.eq Core.coreLoc r apiNull]
-  LFunc.mk ⟨refValueName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
-    (body := some (typedCall refCompositeName (.arrow apiRefTy apiRefTy) [r]))
-    (preconditions := [⟨notNull, default⟩])
+  LFuncG.mk ⟨refValueName, ()⟩ (inputs := [(⟨"r", ()⟩, apiRefTy)]) (output := apiRefTy)
+    (body := LocExpr.toCore? (typedCall refCompositeName (.arrow apiRefTy apiRefTy) [r]))
+    (preconditions := (LocExpr.toCore? notNull).toList.map fun e => ⟨e, default⟩)
 
 /-- The declarations of the reference vocabulary, which the back end of the route over the heap
 API declares (`lowerNullable`): Core's sort of references `Ref` and its `Ref.null`, the unsafe

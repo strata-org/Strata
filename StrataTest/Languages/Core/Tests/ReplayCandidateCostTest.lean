@@ -26,7 +26,7 @@ local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 open Core _root_.Lambda Imperative
 
 private def int (n : Int) : Expression.Expr := .intConst default n
-private def v (x : String) : Expression.Expr := .fvar default ⟨x, ()⟩ (some .int)
+private def v (x : String) : Expression.Expr := .read default ⟨x, ()⟩ (some .int)
 private def md : MetaData Expression := #[]
 
 /-- `a := 0; n := k; while (a < n) { a := a + 1 }; assert [end]: a == -1`. -/

@@ -18,15 +18,15 @@ open Lambda
 
 private abbrev P : LExprParamsT := ({ Metadata := Unit, IDMeta := Unit } : LExprParams).mono
 
-private def fv (n : String) : LExpr P := .fvar () ⟨n, ()⟩ none
+private def fv (n : String) : LExprId P := .read () ⟨n, ()⟩ none
 
 /-- A short name for a node, by its head. -/
-private def tag : LExpr P → String
-  | .const .. => "const" | .op _ f _ => f.name | .bvar _ i => s!"%{i}" | .fvar _ x _ => x.name
+private def tag : LExprId P → String
+  | .const .. => "const" | .op _ f _ => f.name | .bvar _ i => s!"%{i}" | .read _ x _ => x.name
   | .abs .. => "abs" | .quant .. => "quant" | .app .. => "app" | .ite .. => "ite" | .eq .. => "eq"
 
 /-- The order in which `mapBottomUpM` hands the nodes of `e` to `f`. -/
-private def visits (e : LExpr P) : List String :=
+private def visits (e : LExprId P) : List String :=
   ((LExpr.Traversal.mapBottomUpM (m := StateM (List String))
     (fun n => do modify (· ++ [tag n]); pure n) e).run []).2
 
@@ -36,12 +36,12 @@ private def visits (e : LExpr P) : List String :=
 #guard visits (fv "x") == ["x"]
 
 /-! A quantifier's trigger is rewritten like its body. -/
-private def rename (e : LExpr P) : Id (LExpr P) :=
+private def rename (e : LExprId P) : Id (LExprId P) :=
   match e with
-  | .fvar m x ty => pure (.fvar m (if x.name == "t" then ⟨"u", x.metadata⟩ else x) ty)
+  | .read m x ty => pure (.read m (if x.name == "t" then ⟨"u", x.metadata⟩ else x) ty)
   | e => pure e
 
-private def forallT : LExpr P :=
+private def forallT : LExprId P :=
   .quant () .all "x" (some (.tcons "int" [])) (fv "t") (.eq () (.bvar () 0) (fv "t"))
 
 #guard (LExpr.Traversal.mapBottomUpM (m := Id) rename forallT).run
@@ -49,10 +49,10 @@ private def forallT : LExpr P :=
 
 /-- `f` sees each node with its children already rewritten: renaming `t` to `u` at the leaves,
     and then counting the `u`s at an application, counts the renamed leaves. -/
-private def count (e : LExpr P) : StateM Nat (LExpr P) := do
+private def count (e : LExprId P) : StateM Nat (LExprId P) := do
   match e with
-  | .fvar m x ty =>
-    if x.name == "t" then pure (.fvar m ⟨"u", x.metadata⟩ ty) else pure e
+  | .read m x ty =>
+    if x.name == "t" then pure (.read m ⟨"u", x.metadata⟩ ty) else pure e
   | .app _ a b =>
     if a == fv "u" then modify (· + 1)
     if b == fv "u" then modify (· + 1)

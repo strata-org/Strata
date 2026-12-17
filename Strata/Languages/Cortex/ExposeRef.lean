@@ -159,7 +159,7 @@ def assumeComposite (vars : List String) (pr : Procedure) : Procedure :=
     acc ++ [{ label := freshLabel (label x) ((pr.ensures ++ acc).map (·.label)), cond := ok x,
               free := true }]) []
   let after : IRCmd → List IRCmd
-    | c@(.cmd (.init x _ .nondet md)) | c@(.cmd (.set x .nondet md)) =>
+    | c@(.cmd (.init x _ .nondet md)) | c@(.cmd (.set (.var x) .nondet md)) =>
       if vars.contains x.name then [c, .cmd (.assume (label x.name) (ok x.name) md)] else [c]
     | c => [c]
   { pr with
@@ -185,7 +185,7 @@ def renameTagExpr (e : Expr) : Expr :=
 def renameTag (p : UnorderedProgram) : UnorderedProgram :=
   let q := mapProgramExprs renameTagExpr p
   { q with functions := q.functions.map fun fn =>
-      let fn := mapFunctionExprs renameTagExpr fn
+      let fn := mapFunctionExprs (viaLoc renameTagExpr) fn
       if fn.name.name == "Composite.tag" then { fn with name := ⟨"Ref.tag", ()⟩ }
       else if fn.name.name == Sem.elemsName Sem.compositeTy then
         { fn with name := ⟨Sem.elemsName Sem.refTy, ()⟩ }
@@ -201,10 +201,10 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let arrays := arrayTypes p
   let cmd : IRCmd → IRCmd
     | .instanceOf x o (.forAll [] (.tcons c [])) md =>
-      if p.composites.any (·.name == c) then .cmd (.set x (.det (typeTest p arrays c o)) md)
+      if p.composites.any (·.name == c) then .cmd (.set (.var x) (.det (typeTest p arrays c o)) md)
       else .instanceOf x o (.forAll [] (.tcons c [])) md
     | .instanceOf x o (.forAll [] a@(.tcons "Array" [_])) md =>
-      .cmd (.set x (.det (tagIn o (arrayTagsBelow p arrays a))) md)
+      .cmd (.set (.var x) (.det (tagIn o (arrayTagsBelow p arrays a))) md)
     | c => c
   let classes := p.composites.map (·.name)
   let q : UnorderedProgram := { p with

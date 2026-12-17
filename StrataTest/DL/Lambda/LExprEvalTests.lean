@@ -10,6 +10,21 @@ meta import all Strata.DL.Lambda.LExprEval
 meta import Strata.DL.Lambda.IntBoolFactory
 meta import StrataTest.DL.Lambda.RenamingFixtures
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 ---------------------------------------------------------------------
 
 meta section
@@ -68,13 +83,13 @@ structure TestCase where
   -- Input state
   σ: LState TestParams
   -- Input expression
-  e: LExpr (TestParams.mono)
+  e: LExprM TestParams
   -- Reduced output
-  e_out: LExpr (TestParams.mono)
+  e_out: LExprM TestParams
   -- Number of evaluation steps
   n : Nat := 100
 
-def TestCase.new (σ : LState TestParams) (e e_out : LExpr TestParams.mono) (n := 100) : TestCase :=
+def TestCase.new (σ : LState TestParams) (e e_out : LExprM TestParams) (n := 100) : TestCase :=
   { σ, e, e_out, n }
 
 def check (t:TestCase) := (Lambda.LExpr.evalWithLState t.n t.σ t.e).fst == t.e_out
@@ -91,13 +106,13 @@ abbrev stuck (t:TestCase):Prop :=
 
 -- For Unit metadata, replaceMetadata with (fun _ => ()) is the identity
 private theorem replaceMetadata_unit_id :
-    ∀ (e : LExpr TestParams.mono), e.replaceMetadata (fun _ => ()) = e := by
+    ∀ (e : LExprM TestParams), e.replaceMetadata (fun _ => ()) = e := by
   intro e
   induction e with
   | const m c => simp [LExpr.replaceMetadata]
   | op m o ty => simp [LExpr.replaceMetadata]
   | bvar m i => simp [LExpr.replaceMetadata]
-  | fvar m n ty => simp [LExpr.replaceMetadata]
+  | read m n ty => simp [LExpr.replaceMetadata]
   | abs m n ty e ih => simp [LExpr.replaceMetadata, ih]
   | quant m k n ty tr e ih_tr ih_e => simp [LExpr.replaceMetadata, ih_tr, ih_e]
   | app m e1 e2 ih1 ih2 => simp [LExpr.replaceMetadata, ih1, ih2]
@@ -105,11 +120,11 @@ private theorem replaceMetadata_unit_id :
   | eq m e1 e2 ih1 ih2 => simp [LExpr.replaceMetadata, ih1, ih2]
 
 -- For Unit metadata, eraseMetadata is the identity function
-private theorem eraseMetadata_id_unit (e : LExpr TestParams.mono) : e.eraseMetadata = e :=
+private theorem eraseMetadata_id_unit (e : LExprM TestParams) : e.eraseMetadata = e :=
   replaceMetadata_unit_id e
 
 -- For Unit metadata, eraseMetadata equality implies structural equality
-theorem eraseMetadata_eq_of_unit {e1 e2 : LExpr TestParams.mono}
+theorem eraseMetadata_eq_of_unit {e1 e2 : LExprM TestParams}
     (h : e1.eraseMetadata = e2.eraseMetadata) : e1 = e2 := by
   rw [eraseMetadata_id_unit e1, eraseMetadata_id_unit e2] at h; exact h
 
@@ -132,7 +147,9 @@ def test1 := TestCase.new
   (esM[λ (if (%0 == #1) then #10 else (m %0))])
   (esM[λ (if (%0 == #1) then #10 else (_minit %0))])
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval (check test1)
 
@@ -144,7 +161,9 @@ def test2 := TestCase.new
   esM[((λ (if (%0 == #23) then #17 else #42)) (x : int))]
   esM[#42]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval (check test2)
 
@@ -156,7 +175,9 @@ def test3 := TestCase.new
   esM[(f #true)]
   esM[(f #true)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test3
 
@@ -172,7 +193,9 @@ def test4 := TestCase.new
   esM[((λ (if (%0 == #23) then #17 else (m %0)) #24))]
   esM[(minit #24)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test4
 
@@ -184,7 +207,9 @@ def test5 := TestCase.new
   esM[((λ (if (%0 == #23) then #17 else (m %0))) #24)]
   esM[(minit #24)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test5
 
@@ -196,7 +221,9 @@ def test6 := TestCase.new
   esM[if #true then x else y]
   esM[x]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test6
 
@@ -209,7 +236,9 @@ def test7 := TestCase.new
   esM[(λ %1)]
   esM[(λ %1)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test7
 
@@ -288,16 +317,16 @@ private def testState : LState TestParams :=
 
 -- For Unit metadata, List.map eraseMetadata is identity
 private theorem list_eraseMetadata_id_unit :
-    ∀ (l : List (LExpr TestParams.mono)), l.map LExpr.eraseMetadata = l := by
+    ∀ (l : List (LExprM TestParams)), l.map LExpr.eraseMetadata = l := by
   intro l; induction l with
   | nil => rfl
-  | cons h t ih => simp [List.map, eraseMetadata_id_unit, ih]
+  | cons h t ih => simp only [List.map, ih]; rw [eraseMetadata_id_unit]
 
 -- concreteEval_eraseMetadata is trivial when eraseMetadata is the identity
 private theorem concreteEval_eraseMetadata_of_unit
     {f : LFunc TestParams} :
     ∀ ceval, f.concreteEval = some ceval →
-      ∀ md1 md2 opTy (args1 args2 : List (LExpr TestParams.mono)) res1,
+      ∀ md1 md2 opTy (args1 args2 : List (LExprM TestParams)) res1,
         args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata →
         ceval md1 opTy args1 = some res1 →
         ∃ res2, ceval md2 opTy args2 = some res2 ∧
@@ -337,8 +366,8 @@ macro "prove_ceval_freeVars" : tactic => `(tactic|
        | simp only [reduceCtorEq] at hres
        | (injection hres with hres'
           subst hres'
-          simp only [LExpr.LExpr.getVars, List.append_nil, List.nil_append,
-            List.not_mem_nil, List.mem_append, List.mem_singleton] at hz
+          simp only [LExpr.intConst, LExpr.getVars_const, LExpr.getVars_eq, List.append_nil,
+            List.nil_append, List.not_mem_nil, List.mem_append, List.mem_singleton] at hz
           all_goals (refine ⟨_, ?_, hz⟩; simp))))))
 
 private theorem each_testFunc_wf : ∀ lf, lf ∈ testFuncs → LFuncWF lf := by
@@ -355,7 +384,7 @@ private theorem each_testFunc_wf : ∀ lf, lf ∈ testFuncs → LFuncWF lf := by
 -- Well-formedness of testBuiltIn factory
 private theorem testBuiltIn_wf : FactoryWF testBuiltIn := by
   constructor; intro lf hmem
-  exact each_testFunc_wf lf (Factory.ofArray_mem hmem)
+  exact each_testFunc_wf lf (FactoryG.ofArray_mem hmem)
 
 -- Well-formedness of testState's factory.
 private theorem testState_wf : FactoryWF testState.config.factory :=
@@ -366,7 +395,9 @@ def test8 := TestCase.new
   esM[((~IntAddAlias #20) #30)]
   esM[(#50)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test8
 
@@ -377,7 +408,9 @@ def test9 := TestCase.new
   esM[((~IntAddAlias #20) x)]
   esM[((~Int.Add #20) x)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test9
 
@@ -394,7 +427,9 @@ def test10 := TestCase.new
   esM[(( ((λ(λ ((~Int.Add %1) %0)))) ((λ ((~Int.Add %0) #100)) #5)) x)]
   esM[((~Int.Add ((~Int.Add #5) #100)) x)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test10
 
@@ -410,7 +445,9 @@ def test11 := TestCase.new
   esM[((~Int.Add #20) #30)]
   esM[#50]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test11
 
@@ -422,7 +459,9 @@ def test12 := TestCase.new
   esM[((((λ(λ (~Int.Add %1) %0))) ((λ ((~Int.Add %0) #100)) #5)) x)]
   esM[((~Int.Add #105) x)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test12
 
@@ -442,7 +481,9 @@ def test13 := TestCase.new
   esM[( ((λ(λ (#f %1) %0) #20)) ((λ (~Int.Neg %0)) #5))]
   esM[((#f #20) #-5)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test13
 
@@ -458,7 +499,9 @@ def test14 := TestCase.new
   esM[( ((λ(λ (~Int.Add %1) %0)) #20) ((λ (~Int.Neg %0)) x))]
   esM[((~Int.Add #20) (~Int.Neg x))]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test14
 
@@ -480,7 +523,9 @@ def test15 := TestCase.new
   esM[((~Int.Add #20) (~Int.Neg x))]
   esM[((~Int.Add #20) (~Int.Neg x))]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test15
 
@@ -491,7 +536,9 @@ def test16 := TestCase.new
   esM[((~Int.Add x) (~Int.Neg #30))]
   esM[((~Int.Add x) #-30)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test16
 
@@ -502,7 +549,9 @@ def test17 := TestCase.new
   esM[((λ %0) ((~Int.Add #20) #30))]
   esM[(#50)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test17
 
@@ -513,7 +562,9 @@ def test18 := TestCase.new
   esM[((~Int.Div #300) ((~Int.Add #2) #1))]
   esM[(#100)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test18
 
@@ -524,7 +575,9 @@ def test19 := TestCase.new
   esM[((~Int.Add #3) (~Int.Neg #3))]
   esM[(#0)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test19
 
@@ -536,7 +589,9 @@ def test20 := TestCase.new
   esM[((~Int.Add (~Int.Neg #3)) #3)]
   esM[(#0)]
 
-/-- info: true -/
+/--
+info: true
+-/
 #guard_msgs in
 #eval check test20
 
@@ -640,7 +695,7 @@ private def polyState : LState TestParams :=
 
 private theorem polyState_wf : FactoryWF polyState.config.factory := by
   constructor; intro lf hmem
-  have := Factory.ofArray_mem hmem
+  have := FactoryG.ofArray_mem hmem
   simp only [polyFuncs, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at this
   rcases this with rfl <;> exact {
     arg_nodup := by decide, body_or_concreteEval := by decide
@@ -682,7 +737,7 @@ private def polyPairState : LState TestParams :=
 
 private theorem polyPairState_wf : FactoryWF polyPairState.config.factory := by
   constructor; intro lf hmem
-  have := Factory.ofArray_mem hmem
+  have := FactoryG.ofArray_mem hmem
   simp only [polyPairFuncs, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at this
   rcases this with rfl <;> exact {
     arg_nodup := by decide, body_or_concreteEval := by decide
@@ -721,20 +776,20 @@ open RenamingFixtures (opPair wrapPair)
 -- `opId<a>(x : a) : a` and `opPair<a, b>(x : a, y : b) : bool` have no body, so a call to
 -- them stays and shows its annotation; `wrapId` and `wrapPair` inline to such calls.
 private def wrapId : LFunc TestParams :=
-  LFunc.mk (name := "wrapId") (typeArgs := ["a"]) (inputs := [("x", tvA)]) (output := tvA)
+  LFuncG.mk (name := "wrapId") (typeArgs := ["a"]) (inputs := [("x", tvA)]) (output := tvA)
     (attr := #[.inline])
-    (body := some (.app () (.op () "opId" (some (.arrow tvA tvA))) (.fvar () "x" (some tvA))))
+    (body := some (.app () (.op () "opId" (some (.arrow tvA tvA))) (.read () "x" (some tvA))))
 
 -- `wrapPair` with its type parameters named `b` and `a`, the names a caller also uses.
 private def wrapPairBA : LFunc TestParams := wrapPair () "wrapPairBA" "b" "a"
 
 -- `phantom<a, b>(x : a) : int`, whose `b` no call determines.
 private def phantom : LFunc TestParams :=
-  LFunc.mk (name := "phantom") (typeArgs := ["a", "b"]) (inputs := [("x", tvA)])
+  LFuncG.mk (name := "phantom") (typeArgs := ["a", "b"]) (inputs := [("x", tvA)])
     (output := .int)
 
 private def renameFuncs : Array (LFunc TestParams) :=
-  #[LFunc.mk (name := "opId") (typeArgs := ["a"]) (inputs := [("x", tvA)]) (output := tvA),
+  #[LFuncG.mk (name := "opId") (typeArgs := ["a"]) (inputs := [("x", tvA)]) (output := tvA),
     opPair, wrapId, wrapPair (), wrapPairBA]
 
 private def renameState : LState TestParams :=
@@ -771,18 +826,18 @@ private def showSubst : Option Subst → Format
 /-- info: [[(a, b), (b, a)]] -/
 #guard_msgs in
 #eval showSubst ((wrapPair ()).computeTypeSubst (.op () "wrapPair" none)
-  [.fvar () "u" (some tvB), .fvar () "v" (some tvA)])
+  [.read () "u" (some tvB), .read () "v" (some tvA)])
 
 /-- info: [[(a, d), (b, c)]] -/
 #guard_msgs in
 #eval showSubst ((wrapPair ()).computeTypeSubst (.op () "wrapPair" none)
-  [.fvar () "u" (some tvD), .fvar () "v" (some tvC)])
+  [.read () "u" (some tvD), .read () "v" (some tvC)])
 
 -- `wrapPairBA`, `wrapPair` with its parameters renamed, unannotated with arguments typed `b`, `a`.
 /-- info: [[(a, a), (b, b)]] -/
 #guard_msgs in
 #eval showSubst (wrapPairBA.computeTypeSubst (.op () "wrapPairBA" none)
-  [.fvar () "u" (some tvB), .fvar () "v" (some tvA)])
+  [.read () "u" (some tvB), .read () "v" (some tvA)])
 
 -- `phantom` annotated `c → int`: its `b`, at position 1, becomes `$__callty1`.
 /-- info: [[(a, c), (b, $__callty1)]] -/
@@ -799,38 +854,38 @@ private def showSubst : Option Subst → Format
 /-- info: ((~opId : (arrow a a)) (y : a)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
-  (.app () (.op () "wrapId" (some (.arrow tvA tvA))) (.fvar () "y" (some tvA)))).fst
+  (.app () (.op () "wrapId" (some (.arrow tvA tvA))) (.read () "y" (some tvA)))).fst
 
 /-- info: ((~opId : (arrow c c)) (y : c)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
-  (.app () (.op () "wrapId" (some (.arrow tvC tvC))) (.fvar () "y" (some tvC)))).fst
+  (.app () (.op () "wrapId" (some (.arrow tvC tvC))) (.read () "y" (some tvC)))).fst
 
 -- Evaluating `wrapPair(u, v)` annotated `b → a → bool` and `d → c → bool`.
 /-- info: ((~opPair : (arrow b (arrow a bool))) (u : b) (v : a)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
   (.app () (.app () (.op () "wrapPair" (some (.arrow tvB (.arrow tvA .bool))))
-    (.fvar () "u" (some tvB))) (.fvar () "v" (some tvA)))).fst
+    (.read () "u" (some tvB))) (.read () "v" (some tvA)))).fst
 
 /-- info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
   (.app () (.app () (.op () "wrapPair" (some (.arrow tvD (.arrow tvC .bool))))
-    (.fvar () "u" (some tvD))) (.fvar () "v" (some tvC)))).fst
+    (.read () "u" (some tvD))) (.read () "v" (some tvC)))).fst
 
 -- `wrapPairBA`, `wrapPair` with its parameters renamed, inlines to the same body.
 /-- info: ((~opPair : (arrow b (arrow a bool))) (u : b) (v : a)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
   (.app () (.app () (.op () "wrapPairBA" (some (.arrow tvB (.arrow tvA .bool))))
-    (.fvar () "u" (some tvB))) (.fvar () "v" (some tvA)))).fst
+    (.read () "u" (some tvB))) (.read () "v" (some tvA)))).fst
 
 /-- info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c)) -/
 #guard_msgs in
 #eval format (LExpr.evalWithLState 100 renameState
   (.app () (.app () (.op () "wrapPairBA" (some (.arrow tvD (.arrow tvC .bool))))
-    (.fvar () "u" (some tvD))) (.fvar () "v" (some tvC)))).fst
+    (.read () "u" (some tvD))) (.read () "v" (some tvC)))).fst
 
 ---------------------------------------------------------------------
 -- Tests for evalIfValue attribute (Issue #812)
@@ -884,7 +939,7 @@ private theorem each_evalIfValueFunc_wf :
 private theorem evalIfValueState_wf :
     FactoryWF evalIfValueState.config.factory := by
   constructor; intro lf hmem
-  exact each_evalIfValueFunc_wf lf (Factory.ofArray_mem hmem)
+  exact each_evalIfValueFunc_wf lf (FactoryG.ofArray_mem hmem)
 
 -- Test: evalIfValue fires concreteEval when arg 0 is a value but arg 1 is symbolic.
 -- NegEq(#5, x) should reduce to (#-5 == x) — arg 0 is negated, arg 1 passes through.
@@ -1094,9 +1149,9 @@ private def constrState : LState TestParams :=
   { (LState.init : LState TestParams) with
     config := { (LState.init : LState TestParams).config with
       factory := .ofArray ((testFuncs.push
-        (LFunc.mk (name := "Box") (isConstr := true)
+        (LFuncG.mk (name := "Box") (isConstr := true)
           (inputs := [("x", mty[int])]) (output := mty[int]))).push
-        (LFunc.mk (name := "Pair") (isConstr := true)
+        (LFuncG.mk (name := "Pair") (isConstr := true)
           (inputs := [("x", mty[int]), ("y", mty[int])]) (output := mty[int]))) } }
 
 -- Test: a constructor applied to an argument that is already a value is a value,
@@ -1205,7 +1260,7 @@ private def uninterpState : LState TestParams :=
 
 /-- The result of `LExpr.run` on `e` in `uninterpState`: `ok` when it succeeds, and
     its error message otherwise. -/
-private def runUninterp (e : LExpr TestParams.mono) : String :=
+private def runUninterp (e : LExprM TestParams) : String :=
   match LExpr.run uninterpState e with
   | .ok _ => "ok"
   | .error msg => s!"error: {msg}"

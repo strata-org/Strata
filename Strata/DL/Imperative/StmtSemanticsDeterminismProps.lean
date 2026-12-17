@@ -67,7 +67,7 @@ theorem StepStmtStarE.preserves_deterministic [HasBool P] [HasBoolOps P]
     deterministic. -/
 @[simp] theorem CmdDeterministic_set_nondet
     {x : P.Ident} {md : MetaData P} :
-    CmdDeterministic (P := P) (.set x .nondet md) = false := rfl
+    CmdDeterministic (P := P) (.set (P.ofIdent x) .nondet md) = false := rfl
 
 /-- On a deterministic base command an `.init` right-hand side is a `.det`
 expression, so `EvalCmdE.eval_init_unconstrained` does not apply. -/
@@ -80,7 +80,7 @@ theorem CmdDeterministic.det_rhs_of_init
 expression, so `EvalCmdE.eval_set_nondet` does not apply. -/
 theorem CmdDeterministic.det_rhs_of_set
     {x : P.Ident} {rhs : ExprOrNondet P} {md : MetaData P}
-    (h : CmdDeterministic (.set x rhs md) = true) :
+    (h : CmdDeterministic (.set (P.ofIdent x) rhs md) = true) :
     ∃ e, rhs = .det e := by cases rhs <;> simp_all
 
 end

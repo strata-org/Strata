@@ -69,7 +69,7 @@ def checkRecursiveFunc [DecidableEq T.IDMeta]
 
 /-- `e` with every occurrence of the operator named `x` replaced by the bound variable `k`,
     counting the binders passed. -/
-private def closeOp {T : LExprParams} (k : Nat) (x : String) : LExpr T.mono → LExpr T.mono
+private def closeOp {T : LExprParams} (k : Nat) (x : String) : LExprM T → LExprM T
   | .op m y ty => if y.name == x then .bvar m k else .op m y ty
   | .abs m n ty e => .abs m n ty (closeOp (k + 1) x e)
   | .quant m qk n ty tr e => .quant m qk n ty (closeOp (k + 1) x tr) (closeOp (k + 1) x e)
@@ -86,8 +86,8 @@ private def closeOp {T : LExprParams} (k : Nat) (x : String) : LExpr T.mono → 
     factory: the quantified variables are opened to operators named apart from `F`. -/
 def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [DecidableEq T.IDMeta]
     (func : LFunc T) (recIdx : Nat) (dt : LDatatype T.IDMeta) (dtArgs : List LMonoTy)
-    (F : Factory T) (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
-    : Except Format (List (LExpr T.mono)) :=
+    (F : Factory T) (pe : LExprM T → LExprM T) (m : T.Metadata)
+    : Except Format (List (LExprM T)) :=
   let formals := func.inputs.keys
   let inputTys := func.inputs.values
   -- The names the evaluator can resolve or produce: the functions of `F` and of `func`, and
@@ -112,15 +112,15 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     let constrTy := c.instTy dt dtArgs
     let constrApp := fieldTys.foldlIdxVal (fun acc i _ =>
       .app m acc (.bvar m (numFields - 1 - i))
-    ) (.op m c.name (.some constrTy) : LExpr T.mono)
+    ) (.op m c.name (.some constrTy) : LExprM T)
     let otherIdx (idx : Nat) : Nat := if idx < recIdx then idx else idx - 1
-    let formalExpr (idx : Nat) : LExpr T.mono :=
+    let formalExpr (idx : Nat) : LExprM T :=
       if idx == recIdx then constrApp
       else .bvar m (totalBvs - 1 - otherIdx idx)
     -- LHS: f(bvars..., C(fields...), bvars...) — not PE'd (serves as trigger)
     let lhs := formals.foldlIdxVal (fun acc idx _ =>
       .app m acc (formalExpr idx)
-    ) (LFunc.opExpr func)
+    ) (LFuncG.opExpr func)
     -- Quantified variable `j` (bound variable `j` of the LHS) has type `allTys[j]`.
     let allTys := fieldTys.reverse ++ (inputTys.eraseIdx recIdx).reverse
     -- RHS: PE inlines the function since the recursive arg is a constructor. PE runs on the
@@ -140,7 +140,7 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
                constructor {c.name}. Ensure the function is in the factory \
                and that the function body can be partially evaluated when \
                the recursive parameter is a constructor."
-    let eq : LExpr T.mono := .eq m lhs rhs
+    let eq : LExprM T := .eq m lhs rhs
     /-
     Quantifiers are wrapped innermost-first: field types (reversed so the
     last field becomes bvar 0), then other param types (also reversed).
@@ -159,8 +159,8 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     including well-formedness checking. -/
 def genRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [DecidableEq T.IDMeta]
     (func : LFunc T) (tf : @TypeFactory T.IDMeta)
-    (F : Factory T) (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
-    : Except Format (List (LExpr T.mono)) := do
+    (F : Factory T) (pe : LExprM T → LExprM T) (m : T.Metadata)
+    : Except Format (List (LExprM T)) := do
   let (recIdx, dt, dtArgs) ← checkRecursiveFunc func tf
   mkRecursiveAxioms func recIdx dt dtArgs F pe m
 

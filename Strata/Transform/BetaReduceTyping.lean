@@ -36,12 +36,12 @@ namespace Lambda.LExpr
 /-- `freeVars` collects leaves. -/
 private theorem collectsLeaves_freeVars {T : LExprParams} {G : Type} :
     CollectsLeaves (T := ⟨T, G⟩) LExpr.freeVars :=
-  ⟨fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl,
-    fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ e => by cases e <;> rfl⟩
+  ⟨fun _ _ => by simp, fun _ _ _ _ => by simp, fun _ _ _ _ _ _ => by simp, fun _ _ _ => by simp,
+    fun _ _ _ _ => by simp, fun _ _ _ => by simp, fun _ e => by cases e <;> simp [replaceMetadata1]⟩
 
 /-- **Beta reduction introduces no annotated free-variable occurrence.** Every free-variable
     occurrence of `betaReduceRedexes e`, with its annotation, is one of `e`. -/
-theorem freeVars_betaReduceRedexes_subset {T : LExprParams} (e : LExpr T.mono) :
+theorem freeVars_betaReduceRedexes_subset {T : LExprParams} (e : LExprM T) :
     LExpr.freeVars (betaReduceRedexes e) ⊆ LExpr.freeVars e :=
   collectsLeaves_freeVars.betaReduceRedexesFuel _ _ _ e
 
@@ -49,7 +49,7 @@ theorem freeVars_betaReduceRedexes_subset {T : LExprParams} (e : LExpr T.mono) :
     occurrence.** -/
 theorem freeVars_betaReduceRedexesWith_subset {T : LExprParams}
     (merge : T.mono.base.Metadata → T.mono.base.Metadata → T.mono.base.Metadata →
-      T.mono.base.Metadata) (e : LExpr T.mono) :
+      T.mono.base.Metadata) (e : LExprM T) :
     LExpr.freeVars (betaReduceRedexesWith merge e) ⊆ LExpr.freeVars e :=
   collectsLeaves_freeVars.betaReduceRedexesFuel _ _ _ e
 

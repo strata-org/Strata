@@ -96,12 +96,12 @@ This is because:
 theorem constr_callOfLFunc_argTys_eq
     {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
     {F : @Factory T}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
-    {callee₁ callee₂ : LExpr T.mono}
-    {args₁ args₂ : List (LExpr T.mono)} {fn : LFunc T}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)} {fn : LFunc T}
     {argTys₁ argTys₂ : List LMonoTy}
-    (hcall₁ : Factory.callOfLFunc F e₁ = some (callee₁, args₁, fn))
-    (hcall₂ : Factory.callOfLFunc F e₂ = some (callee₂, args₂, fn))
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, fn))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, fn))
     (h_args₁ : List.Rel₂ (LExpr.HasTypeA []) args₁ argTys₁)
     (h_args₂ : List.Rel₂ (LExpr.HasTypeA []) args₂ argTys₂)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
@@ -123,11 +123,11 @@ theorem constr_callOfLFunc_argTys_eq
   -- Step 4: Apply mkArrow'_injective to get τ = fn.output.subst Sᵢ and argTysᵢ = ...
   have hlen₁ : argTys₁.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst₁)).length := by
     simp only [List.length_map]
-    have := h_args₁.length_eq.symm.trans (Factory.callOfLFunc_arity hcall₁)
+    have := h_args₁.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall₁)
     grind
   have hlen₂ : argTys₂.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst₂)).length := by
     simp only [List.length_map]
-    have := h_args₂.length_eq.symm.trans (Factory.callOfLFunc_arity hcall₂)
+    have := h_args₂.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall₂)
     grind
   have ⟨hτ₁, hargs₁_eq⟩ := LMonoTy.mkArrow'_injective hlen₁ htyop₁
   have ⟨hτ₂, hargs₂_eq⟩ := LMonoTy.mkArrow'_injective hlen₂ htyop₂
@@ -150,7 +150,7 @@ theorem constrFunc_output_covers_typeArgs
     {tf : @TypeFactory T.IDMeta}
     {F : @Factory T}
     {fn : LFunc T}
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (hfn_mem : fn ∈ F.toArray)
     (hconstr : fn.isConstr = true)
     : ∀ v, v ∈ fn.typeArgs → v ∈ LMonoTy.freeVars fn.output := by
@@ -180,17 +180,17 @@ of the explicit `h_output_covers` hypothesis. -/
 theorem constr_callOfLFunc_argTys_eq'
     {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
-    {callee₁ callee₂ : LExpr T.mono}
-    {args₁ args₂ : List (LExpr T.mono)} {fn : LFunc T}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)} {fn : LFunc T}
     {argTys₁ argTys₂ : List LMonoTy}
-    (hcall₁ : Factory.callOfLFunc F e₁ = some (callee₁, args₁, fn))
-    (hcall₂ : Factory.callOfLFunc F e₂ = some (callee₂, args₂, fn))
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, fn))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, fn))
     (h_args₁ : List.Rel₂ (LExpr.HasTypeA []) args₁ argTys₁)
     (h_args₂ : List.Rel₂ (LExpr.HasTypeA []) args₂ argTys₂)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
     (hfwf : FactoryWF F)
-    (hcwf : Factory.ConstrWellFormed F tf)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
     (hconstr : fn.isConstr = true)
     (hcallee₁ : ∃ m n, callee₁ = .op m n (some (LMonoTy.mkArrow' τ argTys₁)))
     (hcallee₂ : ∃ m n, callee₂ = .op m n (some (LMonoTy.mkArrow' τ argTys₂)))
@@ -206,18 +206,18 @@ theorem callOfLFunc_constr_disjoint_denote
     (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
-    {callee₁ callee₂ : LExpr T.mono}
-    {args₁ args₂ : List (LExpr T.mono)}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)}
     {f₁ f₂ : LFunc T.mono.base}
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
-    (hcall₁ : Factory.callOfLFunc F e₁ = some (callee₁, args₁, f₁))
-    (hcall₂ : Factory.callOfLFunc F e₂ = some (callee₂, args₂, f₂))
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f₁))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f₂))
     (hconstr₁ : f₁.isConstr = true) (hconstr₂ : f₂.isConstr = true)
     (hdiffname : f₁.name.name ≠ f₂.name.name)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
-    (hfwf : FactoryWF F) (hcwf : Factory.ConstrWellFormed F tf)
+    (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
     (htfwf : TypeFactoryWF tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ ≠
@@ -229,12 +229,12 @@ theorem callOfLFunc_constr_disjoint_denote
     callOfLFunc_denote tcInterp opInterp fvarVal vt hcall₂ h₂
   subst hty_op₁; subst hty_op₂
   -- Connect names: name₁.name = f₁.name.name, name₂.name = f₂.name.name
-  obtain ⟨_, fname₁, _, hcallee₁', hget₁⟩ := Factory.callOfLFunc_getElem? hcall₁
-  obtain ⟨_, fname₂, _, hcallee₂', hget₂⟩ := Factory.callOfLFunc_getElem? hcall₂
+  obtain ⟨_, fname₁, _, hcallee₁', hget₁⟩ := FactoryG.callOfLFunc_getElem? hcall₁
+  obtain ⟨_, fname₂, _, hcallee₂', hget₂⟩ := FactoryG.callOfLFunc_getElem? hcall₂
   rw [hcallee₁] at hcallee₁'; cases hcallee₁'
   rw [hcallee₂] at hcallee₂'; cases hcallee₂'
-  have hname₁ := Factory.getElem?_name hget₁
-  have hname₂ := Factory.getElem?_name hget₂
+  have hname₁ := FactoryG.getElem?_name hget₁
+  have hname₂ := FactoryG.getElem?_name hget₂
   -- Rewrite denotations
   rw [hdenote₁, hdenote₂]
   rw [← hname₁, ← hname₂]
@@ -244,7 +244,7 @@ theorem callOfLFunc_constr_disjoint_denote
   rw [subst_mkArrow'] at hty_op_subst₁
   have hlen₁ : argTys₁.length = ((f₁.inputs.map Prod.snd).map (LMonoTy.subst tySubst₁)).length := by
     simp only [List.length_map]
-    exact (h_args₁.length_eq.symm.trans (Factory.callOfLFunc_arity hcall₁)).trans (List.length_map _).symm
+    exact (h_args₁.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall₁)).trans (List.length_map _).symm
   have ⟨hτ_eq₁, hargTys_eq₁⟩ := LMonoTy.mkArrow'_injective hlen₁ hty_op_subst₁
   let vt'₁ : TyVarVal := fun x => match tySubst₁.find? x with
     | some t => LMonoTy.substTyVars vt t | none => vt x
@@ -261,7 +261,7 @@ theorem callOfLFunc_constr_disjoint_denote
   rw [subst_mkArrow'] at hty_op_subst₂
   have hlen₂ : argTys₂.length = ((f₂.inputs.map Prod.snd).map (LMonoTy.subst tySubst₂)).length := by
     simp only [List.length_map]
-    exact (h_args₂.length_eq.symm.trans (Factory.callOfLFunc_arity hcall₂)).trans (List.length_map _).symm
+    exact (h_args₂.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall₂)).trans (List.length_map _).symm
   have ⟨hτ_eq₂, hargTys_eq₂⟩ := LMonoTy.mkArrow'_injective hlen₂ hty_op_subst₂
   let vt'₂ : TyVarVal := fun x => match tySubst₂.find? x with
     | some t => LMonoTy.substTyVars vt t | none => vt x
@@ -340,21 +340,21 @@ theorem callOfLFunc_constr_injective_denote
     (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy}
-    {callee₁ callee₂ : LExpr T.mono}
-    {args₁ args₂ : List (LExpr T.mono)}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)}
     {f : LFunc T.mono.base}
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
-    (hcall₁ : Factory.callOfLFunc F e₁ = some (callee₁, args₁, f))
-    (hcall₂ : Factory.callOfLFunc F e₂ = some (callee₂, args₂, f))
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f))
     (hconstr : f.isConstr = true)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
-    (hfwf : FactoryWF F) (hcwf : Factory.ConstrWellFormed F tf)
+    (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
     (heq : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
            LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂)
-    : ∀ (i : Nat) (a₁ a₂ : LExpr T.mono) (σ : LMonoTy),
+    : ∀ (i : Nat) (a₁ a₂ : LExprM T) (σ : LMonoTy),
         args₁[i]? = some a₁ → args₂[i]? = some a₂ →
         (ha₁ : LExpr.HasTypeA [] a₁ σ) → (ha₂ : LExpr.HasTypeA [] a₂ σ) →
         LExpr.denote tcInterp opInterp fvarVal vt .nil a₁ σ ha₁ =
@@ -372,12 +372,12 @@ theorem callOfLFunc_constr_injective_denote
   subst hargTys
   subst hty_op₁; subst hty_op₂
   -- Connect names: name₁.name = name₂.name = f.name.name
-  obtain ⟨_, fname₁, _, hcallee₁', hget₁⟩ := Factory.callOfLFunc_getElem? hcall₁
-  obtain ⟨_, fname₂, _, hcallee₂', hget₂⟩ := Factory.callOfLFunc_getElem? hcall₂
+  obtain ⟨_, fname₁, _, hcallee₁', hget₁⟩ := FactoryG.callOfLFunc_getElem? hcall₁
+  obtain ⟨_, fname₂, _, hcallee₂', hget₂⟩ := FactoryG.callOfLFunc_getElem? hcall₂
   rw [hcallee₁] at hcallee₁'; cases hcallee₁'
   rw [hcallee₂] at hcallee₂'; cases hcallee₂'
-  have hname₁ := Factory.getElem?_name hget₁  -- f.name.name = name₁.name
-  have hname₂ := Factory.getElem?_name hget₂  -- f.name.name = name₂.name
+  have hname₁ := FactoryG.getElem?_name hget₁  -- f.name.name = name₁.name
+  have hname₂ := FactoryG.getElem?_name hget₂  -- f.name.name = name₂.name
   -- Rewrite heq using hdenote₁ and hdenote₂
   rw [hdenote₁, hdenote₂] at heq
   rw [← hname₁, ← hname₂] at heq
@@ -387,7 +387,7 @@ theorem callOfLFunc_constr_injective_denote
   rw [subst_mkArrow'] at hty_op_subst
   have hlen : argTys₁.length = ((f.inputs.map Prod.snd).map (LMonoTy.subst tySubst₁)).length := by
     simp only [List.length_map]
-    exact (h_args₁.length_eq.symm.trans (Factory.callOfLFunc_arity hcall₁)).trans (List.length_map _).symm
+    exact (h_args₁.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall₁)).trans (List.length_map _).symm
   have ⟨hτ_eq, hargTys_eq⟩ := LMonoTy.mkArrow'_injective hlen hty_op_subst
   -- Define vt' incorporating tySubst₁, prove sort equalities
   let vt' : TyVarVal := fun x => match tySubst₁.find? x with

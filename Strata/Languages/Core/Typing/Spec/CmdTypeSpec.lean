@@ -57,7 +57,7 @@ def instAnnotTy (Δ : TyIdentifier → Option LMonoTy) (t : LMonoTy) : LMonoTy :
 /-- `e` with every free-variable and binder annotation read through `Δ` (`instAnnotTy`). -/
 def instAnnots (Δ : TyIdentifier → Option LMonoTy) :
     Expression.Expr → Expression.Expr
-  | .fvar md x ty => .fvar md x (ty.map (instAnnotTy Δ))
+  | .read md x ty => .read md x (ty.map (instAnnotTy Δ))
   | .abs md n ty b => .abs md n (ty.map (instAnnotTy Δ)) (instAnnots Δ b)
   | .quant md k n ty tr b =>
     .quant md k n (ty.map (instAnnotTy Δ)) (instAnnots Δ tr) (instAnnots Δ b)

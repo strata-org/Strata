@@ -133,7 +133,7 @@ inductive LConst : Type where
   factory; it is checked where a factory is known.
 
   A datatype value is opaque to the traversals of an expression's operators (`LExpr.getOps`,
-  `LExpr.OpsConsistent`, `Factory.OpsClosed`): they do not look inside constants. This is sound
+  `LExpr.OpsConsistent`, `FactoryG.OpsClosed`): they do not look inside constants. This is sound
   because no verification phase creates a datatype value, and the factory wrapper that creates
   them (`Core.extendDataLits`) turns one back into constructor operators only after checking the
   constructor against its factory. -/
@@ -239,39 +239,133 @@ for details.
 
 We leave placeholders for type annotations only for constants
 (`.const`), operations (`.op`), binders (`.abs`, `.quant`), and free
-variables (`.fvar`).
+variables (`.read`).
 
 LExpr is parameterized by `LExprParamsT`, which includes arbitrary metadata,
 user-allowed type annotations (optional), and special metadata to attach to
 `Identifier`s. Type inference adds any missing type annotations.
 -/
-inductive LExpr (T : LExprParamsT) : Type where
+inductive LExpr (T : LExprParamsT) (L : Type) : Type where
   /-- A constant (in the sense of literals). -/
   | const   (m: T.base.Metadata) (c: LConst)
   /-- A built-in operation, referred to by name. -/
   | op      (m: T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType)
   /-- A bound variable, in de Bruijn form. -/
   | bvar    (m: T.base.Metadata) (deBruijnIndex : Nat)
-  /-- A free variable, with an optional type annotation. -/
-  | fvar    (m: T.base.Metadata) (name : Identifier T.base.IDMeta) (ty : Option T.TypeType)
+  /-- A read of a location, with an optional type annotation. `L` is the type of
+  locations the expression may read; Core uses the identifier of a variable. -/
+  | read    (m: T.base.Metadata) (loc : L) (ty : Option T.TypeType)
   /-- An abstraction, where `prettyName` is a display name (empty string if none provided) and `ty` is the (optional) type of bound variable. -/
-  | abs     (m: T.base.Metadata) (prettyName : String) (ty : Option T.TypeType) (e : LExpr T)
+  | abs     (m: T.base.Metadata) (prettyName : String) (ty : Option T.TypeType) (e : LExpr T L)
   /-- A quantified expression, where `k` indicates whether it is universally or
   existentially quantified, `prettyName` is a display name (empty string if none provided) and `ty` is the type of bound variable; `trigger` is
   a trigger pattern (primarily for use with SMT). -/
-  | quant   (m: T.base.Metadata) (k : QuantifierKind) (prettyName : String) (ty : Option T.TypeType) (trigger: LExpr T) (e : LExpr T)
+  | quant   (m: T.base.Metadata) (k : QuantifierKind) (prettyName : String) (ty : Option T.TypeType) (trigger: LExpr T L) (e : LExpr T L)
   /-- A function application. -/
-  | app     (m: T.base.Metadata) (fn e : LExpr T)
+  | app     (m: T.base.Metadata) (fn e : LExpr T L)
   /-- A conditional expression. This is a constructor rather than a built-in
   operation because it occurs so frequently. -/
-  | ite     (m: T.base.Metadata) (c t e : LExpr T)
+  | ite     (m: T.base.Metadata) (c t e : LExpr T L)
   /-- An equality expression. This is a constructor rather than a built-in
   operation because it occurs so frequently. -/
-  | eq      (m: T.base.Metadata) (e1 e2 : LExpr T)
+  | eq      (m: T.base.Metadata) (e1 e2 : LExpr T L)
 
-instance [Repr T.base.Metadata] [Repr T.TypeType] [Repr T.base.IDMeta] : Repr (LExpr T) where
+/-- The structure of the locations `L` that expressions `LExpr T L` read; `I` is the metadata type of
+the identifiers of the variables among them. A location can contain expressions (the receiver of
+a field, the array and the index of an element), its `children`. Traversals of expressions descend
+into the children of the locations they meet, through `mapChildren`, and terminate because of
+`locRank` (see `LawfulLocShape`). `I` is determined by `L`, so that instances do not mention
+`T.base.IDMeta`, which instance lookup cannot see through for concrete `T`. -/
+class LocShape (T : LExprParamsT) (L : Type) (I : outParam Type) where
+  /-- The expressions a location contains. -/
+  children : L → List (LExpr T L)
+  /-- Rebuild a location with each of its children replaced. -/
+  mapChildren : (l : L) → ((c : LExpr T L) → c ∈ children l → LExpr T L) → L
+  /-- A measure of a location, larger than the measure of each of its children. -/
+  locRank : L → Nat
+  /-- The variables a location names itself, not through its children. -/
+  vars : L → List (Identifier I)
+  /-- The variable a location is, if it is one. -/
+  toVar? : L → Option (Identifier I)
+  /-- The location that is a given variable. -/
+  ofVar : Identifier I → L
+
+/-- The measure of an expression, larger than the measure of each subexpression and of each child
+of a location it reads. -/
+@[expose] def LExpr.rank {T : LExprParamsT} {L : Type} {I : Type} [LocShape T L I] :
+    LExpr T L → Nat
+  | .const .. | .op .. | .bvar .. => 0
+  | .read _ l _ => LocShape.locRank (T := T) (I := I) l + 1
+  | .abs _ _ _ e => e.rank + 1
+  | .quant _ _ _ _ tr e => tr.rank + e.rank + 1
+  | .app _ f e => f.rank + e.rank + 1
+  | .ite _ c t e => c.rank + t.rank + e.rank + 1
+  | .eq _ a b => a.rank + b.rank + 1
+
+/-- The laws of `LocShape`: the children of a location have a smaller measure than the location,
+rebuilding a location with replaced children replaces exactly its children, and the variables of
+a location are the variable it is, if it is one. -/
+class LawfulLocShape (T : LExprParamsT) (L : Type) (I : outParam Type) [LocShape T L I] : Prop where
+  rank_child : ∀ (l : L), ∀ c ∈ LocShape.children (T := T) (I := I) l,
+    LExpr.rank c < LocShape.locRank (T := T) (I := I) l
+  children_mapChildren : ∀ (l : L) (f : (c : LExpr T L) → c ∈ LocShape.children (I := I) l → LExpr T L),
+    LocShape.children (I := I) (LocShape.mapChildren l f) =
+      (LocShape.children (I := I) l).attach.map (fun p => f p.1 p.2)
+  toVar?_ofVar : ∀ (x : Identifier I), LocShape.toVar? (T := T) (LocShape.ofVar (T := T) x : L) = some x
+  ofVar_toVar? : ∀ (l : L) (x : Identifier I), LocShape.toVar? (T := T) l = some x →
+    l = LocShape.ofVar (T := T) x
+  children_ofVar : ∀ (x : Identifier I), LocShape.children (T := T) (LocShape.ofVar (T := T) x : L) = []
+  vars_ofVar : ∀ (x : Identifier I), LocShape.vars (T := T) (LocShape.ofVar (T := T) x : L) = [x]
+  vars_of_toVar?_none : ∀ (l : L), LocShape.toVar? (T := T) l = none → ∀ x ∈ LocShape.vars (T := T) l, False
+
+/-- Locations that are variables have no children. -/
+@[default_instance] instance {T : LExprParamsT} {I : Type} : LocShape T (Identifier I) I where
+  children _ := []
+  mapChildren l _ := l
+  locRank _ := 0
+  vars l := [l]
+  toVar? l := some l
+  ofVar x := x
+
+@[default_instance] instance {T : LExprParamsT} {I : Type} : LawfulLocShape T (Identifier I) I where
+  rank_child _ c h := by simp [LocShape.children] at h
+  children_mapChildren _ _ := rfl
+  toVar?_ofVar _ := rfl
+  ofVar_toVar? _ _ h := by simpa [LocShape.toVar?, LocShape.ofVar] using h
+  children_ofVar _ := rfl
+  vars_ofVar _ := rfl
+  vars_of_toVar?_none _ h := by simp [LocShape.toVar?] at h
+
+@[simp] theorem LocShape.children_identifier {T : LExprParamsT} {I : Type} (l : Identifier I) :
+    LocShape.children (T := T) l = [] := rfl
+
+@[simp] theorem LocShape.vars_identifier {T : LExprParamsT} {I : Type} (l : Identifier I) :
+    LocShape.vars (T := T) l = [l] := rfl
+
+@[simp] theorem LocShape.toVar?_identifier {T : LExprParamsT} {I : Type} (l : Identifier I) :
+    LocShape.toVar? (T := T) l = some l := rfl
+
+@[simp] theorem LocShape.ofVar_identifier {T : LExprParamsT} {I : Type} (l : Identifier I) :
+    (LocShape.ofVar (T := T) l : Identifier I) = l := rfl
+
+@[simp] theorem LocShape.locRank_identifier {T : LExprParamsT} {I : Type} (l : Identifier I) :
+    LocShape.locRank (T := T) l = 0 := rfl
+
+@[simp] theorem LocShape.mapChildren_identifier {T : LExprParamsT} {I : Type} (l : Identifier I)
+    (f : (c : LExpr T (Identifier I)) → c ∈ LocShape.children (T := T) l → LExpr T (Identifier I)) :
+    LocShape.mapChildren (T := T) l f = l := rfl
+
+/-- Each child of the location of a read has a smaller measure than the read. -/
+theorem LExpr.rank_lt_read {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (m : T.base.Metadata) (l : L) (ty : Option T.TypeType)
+    (p : {c : LExpr T L // c ∈ LocShape.children (T := T) (I := I) l}) :
+    LExpr.rank (I := I) p.1 < LExpr.rank (I := I) (LExpr.read m l ty : LExpr T L) := by
+  simp only [LExpr.rank]
+  exact Nat.lt_succ_of_lt (LawfulLocShape.rank_child l p.1 p.2)
+
+instance [Repr T.base.Metadata] [Repr T.TypeType] [Repr T.base.IDMeta] [Repr L] : Repr (LExpr T L) where
   reprPrec e prec :=
-    let rec go : LExpr T → Std.Format
+    let rec go : LExpr T L → Std.Format
       | .const m c =>
         f!"LExpr.const {repr m} {repr c}"
       | .op m o ty =>
@@ -279,10 +373,10 @@ instance [Repr T.base.Metadata] [Repr T.TypeType] [Repr T.base.IDMeta] : Repr (L
         | none => f!"LExpr.op {repr m} {repr o} none"
         | some ty => f!"LExpr.op {repr m} {repr o} (some {repr ty})"
       | .bvar m i => f!"LExpr.bvar {repr m} {repr i}"
-      | .fvar m name ty =>
+      | .read m name ty =>
         match ty with
-        | none => f!"LExpr.fvar {repr m} {repr name} none"
-        | some ty => f!"LExpr.fvar {repr m} {repr name} (some {repr ty})"
+        | none => f!"LExpr.read {repr m} {repr name} none"
+        | some ty => f!"LExpr.read {repr m} {repr name} (some {repr ty})"
       | .abs m name ty e =>
         match ty with
         | none => f!"LExpr.abs {repr m} {repr name} none ({go e})"
@@ -299,7 +393,7 @@ instance [Repr T.base.Metadata] [Repr T.TypeType] [Repr T.base.IDMeta] : Repr (L
 
 -- Boolean equality function for LExpr
 @[grind]
-def LExpr.beq [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] : LExpr T → LExpr T → Bool
+def LExpr.beq [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] [BEq L] : LExpr T L → LExpr T L → Bool
   | .const m1 c1, e2 =>
     match e2 with
     | .const m2 c2 => m1 == m2 && c1 == c2
@@ -312,9 +406,9 @@ def LExpr.beq [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDM
     match e2 with
     | .bvar m2 i2 => m1 == m2 && i1 == i2
     | _ => false
-  | .fvar m1 n1 ty1, e2 =>
+  | .read m1 n1 ty1, e2 =>
     match e2 with
-    | .fvar m2 n2 ty2 => m1 == m2 && n1 == n2 && ty1 == ty2
+    | .read m2 n2 ty2 => m1 == m2 && n1 == n2 && ty1 == ty2
     | _ => false
   | .abs m1 name1 ty1 e1', e2 =>
     match e2 with
@@ -339,21 +433,31 @@ def LExpr.beq [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDM
     | .eq m2 e2a e2b => m1 == m2 && LExpr.beq e1a e2a && LExpr.beq e1b e2b
     | _ => false
 
-instance [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] : BEq (LExpr T) where
+instance [BEq T.base.Metadata] [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] [BEq L] : BEq (LExpr T L) where
   beq := LExpr.beq
 
 -- First, prove that beq is sound and complete
-theorem LExpr.beq_eq {T : LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta]
-  (e1 e2 : LExpr T) : LExpr.beq e1 e2 = true ↔ e1 = e2 := by
+theorem LExpr.beq_eq {T : LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta] [DecidableEq L]
+  (e1 e2 : LExpr T L) : LExpr.beq e1 e2 = true ↔ e1 = e2 := by
   solve_beq e1 e2
 
 -- Now use this theorem in DecidableEq
-instance {T: LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta] : DecidableEq (LExpr T) :=
+instance {T: LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta] [DecidableEq L] : DecidableEq (LExpr T L) :=
   fun e1 e2 =>
     if h : LExpr.beq e1 e2 then
       isTrue (LExpr.beq_eq e1 e2 |>.mp h)
     else
       isFalse (fun heq => h (LExpr.beq_eq e1 e2 |>.mpr heq))
+
+/-- Expressions whose locations are identifiers, as in Core. -/
+abbrev LExprId (T : LExprParamsT) : Type := LExpr T (Identifier T.base.IDMeta)
+
+/-- Expressions of Core-style parameters `T.mono`, with the identifier type written without
+projections through the parameter structure, so that `simp` lemmas about them index stably. -/
+abbrev LExprM (T : LExprParams) : Type := LExpr T.mono (Identifier T.IDMeta)
+
+/-- As `LExprM`, for parameters with an arbitrary type annotation type `G`. -/
+abbrev LExprG (T : LExprParams) (G : Type) : Type := LExpr ⟨T, G⟩ (Identifier T.IDMeta)
 
 /-- Runtime implementation of `beqIgnoringMetadataFast`, with a pointer-equality
     fast path at every recursion level. Its arms mirror the pure
@@ -368,15 +472,15 @@ instance {T: LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType
     `beqIgnoringMetadataFast` by `native_decide` or `ofReduceBool`, so it never
     enters the trust base. -/
 unsafe def LExpr.beqIgnoringMetadataUnsafe [BEq T.TypeType] [LawfulBEq T.TypeType]
-    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] :
-    LExpr T → LExpr T → Bool
+    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] [BEq L] [LawfulBEq L] :
+    LExpr T L → LExpr T L → Bool
   | a, b =>
     if ptrEq a b then true else
     match a, b with
     | .const _ c1, .const _ c2 => c1 == c2
     | .op _ o1 ty1, .op _ o2 ty2 => o1 == o2 && ty1 == ty2
     | .bvar _ i1, .bvar _ i2 => i1 == i2
-    | .fvar _ n1 ty1, .fvar _ n2 ty2 => n1 == n2 && ty1 == ty2
+    | .read _ n1 ty1, .read _ n2 ty2 => n1 == n2 && ty1 == ty2
     | .abs _ n1 ty1 e1, .abs _ n2 ty2 e2 =>
       n1 == n2 && ty1 == ty2 && beqIgnoringMetadataUnsafe e1 e2
     | .quant _ k1 n1 ty1 tr1 e1, .quant _ k2 n2 ty2 tr2 e2 =>
@@ -393,12 +497,12 @@ unsafe def LExpr.beqIgnoringMetadataUnsafe [BEq T.TypeType] [LawfulBEq T.TypeTyp
 same relation as `eqModuloMeta` (equality of the metadata-erased expressions)
 without building erased copies of its arguments, which matters for passes such
 as CSE that compare many large, shared terms. -/
-def LExpr.beqIgnoringMetadata [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] :
-    LExpr T → LExpr T → Bool
+def LExpr.beqIgnoringMetadata [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] [BEq L] :
+    LExpr T L → LExpr T L → Bool
   | .const _ c1, .const _ c2 => c1 == c2
   | .op _ o1 ty1, .op _ o2 ty2 => o1 == o2 && ty1 == ty2
   | .bvar _ i1, .bvar _ i2 => i1 == i2
-  | .fvar _ n1 ty1, .fvar _ n2 ty2 => n1 == n2 && ty1 == ty2
+  | .read _ n1 ty1, .read _ n2 ty2 => n1 == n2 && ty1 == ty2
   | .abs _ n1 ty1 e1, .abs _ n2 ty2 e2 =>
     n1 == n2 && ty1 == ty2 && beqIgnoringMetadata e1 e2
   | .quant _ k1 n1 ty1 tr1 e1, .quant _ k2 n2 ty2 tr2 e2 =>
@@ -416,44 +520,44 @@ def LExpr.beqIgnoringMetadata [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] 
     `beqIgnoringMetadataUnsafe`. -/
 @[implemented_by LExpr.beqIgnoringMetadataUnsafe]
 def LExpr.beqIgnoringMetadataFast {T : LExprParamsT} [BEq T.TypeType] [LawfulBEq T.TypeType]
-    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] (a b : LExpr T) : Bool :=
+    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] [BEq L] [LawfulBEq L] (a b : LExpr T L) : Bool :=
   LExpr.beqIgnoringMetadata a b
 
-def LExpr.noTrigger {T : LExprParamsT} (m : T.base.Metadata) : LExpr T := .bvar m 0
-def LExpr.allTr {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T m .all name ty
-def LExpr.all {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T m .all name ty (LExpr.noTrigger m)
-def LExpr.existTr {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T m .exist name ty
-def LExpr.exist {T : LExprParamsT} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T m .exist name ty (LExpr.noTrigger m)
+def LExpr.noTrigger {T : LExprParamsT} {L : Type} (m : T.base.Metadata) : LExpr T L := .bvar m 0
+def LExpr.allTr {T : LExprParamsT} {L : Type} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T L m .all name ty
+def LExpr.all {T : LExprParamsT} {L : Type} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T L m .all name ty (LExpr.noTrigger m)
+def LExpr.existTr {T : LExprParamsT} {L : Type} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T L m .exist name ty
+def LExpr.exist {T : LExprParamsT} {L : Type} (m : T.base.Metadata) (name : String) (ty : Option T.TypeType) := @LExpr.quant T L m .exist name ty (LExpr.noTrigger m)
 
 @[expose, match_pattern]
-def LExpr.intConst (m : T.base.Metadata) (n: Int) : LExpr T := .const m <| LConst.intConst n
+def LExpr.intConst (m : T.base.Metadata) (n: Int) : LExpr T L := .const m <| LConst.intConst n
 @[expose, match_pattern]
-def LExpr.strConst (m : T.base.Metadata) (s: Strata.SmtStr) : LExpr T :=
+def LExpr.strConst (m : T.base.Metadata) (s: Strata.SmtStr) : LExpr T L :=
   .const m <| LConst.strConst .smt s
 
 /-- The string constant `s` of carrier `c`. -/
 @[expose, match_pattern]
 def LExpr.strConstOf (m : T.base.Metadata) (c : Strata.Str.Carrier) (s : Strata.Str.StrOf c) :
-    LExpr T := .const m <| LConst.strConst c s
+    LExpr T L := .const m <| LConst.strConst c s
 
 /-- The string constant of a Lean string known to be in SMT-LIB's alphabet (no code point at or
     above `0x30000`), such as a literal the code writes. Not for input: use
     `Strata.SmtStr.ofString?` and fail on `none`. -/
 @[expose]
-def LExpr.strConst! (m : T.base.Metadata) (s: String) : LExpr T :=
+def LExpr.strConst! (m : T.base.Metadata) (s: String) : LExpr T L :=
   .const m <| LConst.strConst .smt (Strata.SmtStr.ofString! s)
 @[expose, match_pattern]
-def LExpr.rationalConst (m : T.base.Metadata) (r: Rat) : LExpr T := .const m <| LConst.rationalConst r
+def LExpr.rationalConst (m : T.base.Metadata) (r: Rat) : LExpr T L := .const m <| LConst.rationalConst r
 @[expose, match_pattern]
-def LExpr.bitvecConst (m : T.base.Metadata) (n: Nat) (b: BitVec n) : LExpr T := .const m <| LConst.bitvecConst n b
+def LExpr.bitvecConst (m : T.base.Metadata) (n: Nat) (b: BitVec n) : LExpr T L := .const m <| LConst.bitvecConst n b
 @[expose, match_pattern]
-def LExpr.boolConst (m : T.base.Metadata) (b: Bool) : LExpr T := .const m <| LConst.boolConst b
+def LExpr.boolConst (m : T.base.Metadata) (b: Bool) : LExpr T L := .const m <| LConst.boolConst b
 
-abbrev LExpr.absUntyped {T : LExprParamsT} (m : T.base.Metadata) := @LExpr.abs T m ""  .none
-abbrev LExpr.allUntypedTr {T : LExprParamsT} (m : T.base.Metadata) := @LExpr.quant T m .all "" .none
-abbrev LExpr.allUntyped {T : LExprParamsT} (m : T.base.Metadata) := @LExpr.quant T m .all "" .none (LExpr.noTrigger m)
-abbrev LExpr.existUntypedTr {T : LExprParamsT} (m : T.base.Metadata) := @LExpr.quant T m .exist "" .none
-abbrev LExpr.existUntyped {T : LExprParamsT} (m : T.base.Metadata) := @LExpr.quant T m .exist "" .none (LExpr.noTrigger m)
+abbrev LExpr.absUntyped {T : LExprParamsT} {L : Type} (m : T.base.Metadata) := @LExpr.abs T L m ""  .none
+abbrev LExpr.allUntypedTr {T : LExprParamsT} {L : Type} (m : T.base.Metadata) := @LExpr.quant T L m .all "" .none
+abbrev LExpr.allUntyped {T : LExprParamsT} {L : Type} (m : T.base.Metadata) := @LExpr.quant T L m .all "" .none (LExpr.noTrigger m)
+abbrev LExpr.existUntypedTr {T : LExprParamsT} {L : Type} (m : T.base.Metadata) := @LExpr.quant T L m .exist "" .none
+abbrev LExpr.existUntyped {T : LExprParamsT} {L : Type} (m : T.base.Metadata) := @LExpr.quant T L m .exist "" .none (LExpr.noTrigger m)
 
 /--
 A "have" binding `have x = value in body` is syntactic sugar for applying the
@@ -463,7 +567,7 @@ name and `ty` the (optional) annotation on the bound variable. As with the other
 binders, `body` refers to the bound value positionally (i.e., via `bvar 0`).
 -/
 def LExpr.mkHave {T : LExprParamsT} (m : T.base.Metadata) (name : String)
-    (ty : Option T.TypeType) (value body : LExpr T) : LExpr T :=
+    (ty : Option T.TypeType) (value body : LExpr T L) : LExpr T L :=
   .app m (.abs m name ty body) value
 
 /--
@@ -472,20 +576,20 @@ annotated `ty`, `(λ x : ty. x) e`. It introduces no new AST node: the binder
 annotation makes type inference unify the type of `e` with `ty`, which fixes
 type parameters of `e` that nothing else determines.
 -/
-def LExpr.mkAscription {T : LExprParamsT} (m : T.base.Metadata) (ty : T.TypeType)
-    (e : LExpr T) : LExpr T :=
+def LExpr.mkAscription {T : LExprParamsT} {L : Type} (m : T.base.Metadata) (ty : T.TypeType)
+    (e : LExpr T L) : LExpr T L :=
   LExpr.mkHave m LExpr.ascriptionBinder (some ty) e (.bvar m 0)
 
 /-- Whether `f` is the identity abstraction `λ x : ty. x` that `LExpr.mkAscription` applies.
     A written abstraction with the same binder name and body is an identity too, so erasing it
     keeps its meaning. -/
-@[expose] def LExpr.isAscriptionHead {T : LExprParamsT} : LExpr T → Bool
+@[expose] def LExpr.isAscriptionHead {T : LExprParamsT} {L : Type} : LExpr T L → Bool
   | .abs _ n (some _) (.bvar _ 0) => n == LExpr.ascriptionBinder
   | _ => false
 
 /-- The expression and type of an ascription built by `LExpr.mkAscription`, or `none` for any
     other expression. -/
-def LExpr.ascription? {T : LExprParamsT} : LExpr T → Option (LExpr T × T.TypeType)
+def LExpr.ascription? {T : LExprParamsT} {L : Type} : LExpr T L → Option (LExpr T L × T.TypeType)
   | .app _ f e =>
     match f with
     | .abs _ _ (some ty) _ => if f.isAscriptionHead then some (e, ty) else none
@@ -493,7 +597,7 @@ def LExpr.ascription? {T : LExprParamsT} : LExpr T → Option (LExpr T × T.Type
   | _ => none
 
 /-- The type ascriptions `(e' : ty)` of `e`, outermost first, as pairs `(e', ty)`. -/
-def LExpr.ascriptions {T : LExprParamsT} : LExpr T → List (LExpr T × T.TypeType)
+def LExpr.ascriptions {T : LExprParamsT} {L : Type} : LExpr T L → List (LExpr T L × T.TypeType)
   | .app m f a =>
     let inner := f.ascriptions ++ a.ascriptions
     match (LExpr.app m f a).ascription? with
@@ -507,11 +611,11 @@ def LExpr.ascriptions {T : LExprParamsT} : LExpr T → List (LExpr T × T.TypeTy
 
 /-- `e` with every ascription `(e' : ty)` replaced by `e'`. Once type inference has fixed the
     instances inside `e'`, the identity around it has no further use. -/
-@[expose] def LExpr.eraseAscriptions {T : LExprParamsT} : LExpr T → LExpr T
+@[expose] def LExpr.eraseAscriptions {T : LExprParamsT} {L : Type} : LExpr T L → LExpr T L
   | .const m c => .const m c
   | .op m o ty => .op m o ty
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x ty
+  | .read m x ty => .read m x ty
   | .app m f a =>
     if f.isAscriptionHead then a.eraseAscriptions
     else .app m f.eraseAscriptions a.eraseAscriptions
@@ -521,7 +625,7 @@ def LExpr.ascriptions {T : LExprParamsT} : LExpr T → List (LExpr T × T.TypeTy
   | .eq m a b => .eq m a.eraseAscriptions b.eraseAscriptions
 
 /-- Whether `e` contains a type ascription, that is, whether `e.ascriptions` is nonempty. -/
-def LExpr.hasAscription {T : LExprParamsT} : LExpr T → Bool
+def LExpr.hasAscription {T : LExprParamsT} {L : Type} : LExpr T L → Bool
   | .app _ f a => f.isAscriptionHead || f.hasAscription || a.hasAscription
   | .abs _ _ _ b => b.hasAscription
   | .quant _ _ _ _ tr b => tr.hasAscription || b.hasAscription
@@ -530,7 +634,7 @@ def LExpr.hasAscription {T : LExprParamsT} : LExpr T → Bool
   | _ => false
 
 @[simp, expose]
-def LExpr.sizeOf: LExpr T → Nat
+def LExpr.sizeOf: LExpr T L → Nat
   | LExpr.abs _ _ _ e => 2 + sizeOf e
   | LExpr.quant _ _ _ _ tr e => 3 + sizeOf e + sizeOf tr
   | LExpr.app _ fn e => 3 + sizeOf fn + sizeOf e
@@ -771,47 +875,70 @@ def LConst.mapSelect (dflt : LConst) (es : Array (LConst × LConst)) (k : LConst
 
 namespace LExpr
 
-instance (T : LExprParamsT) [Inhabited T.base.Metadata] : Inhabited (LExpr T) where
+instance (T : LExprParamsT) (L : Type) [Inhabited T.base.Metadata] : Inhabited (LExpr T L) where
   default := .boolConst default false
 
+/-- The variables an expression names, in syntax order: those of the locations it reads and those
+of the expressions inside them. -/
 @[expose]
-def LExpr.getVars (e : LExpr T) : List (Identifier T.base.IDMeta) := match e with
+def LExpr.getVars {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : List (Identifier I) := match e with
   | .const _ _ => [] | .bvar _ _ => [] | .op _ _ _ => []
-  | .fvar _ y _ => [y]
+  | .read m l ty => LocShape.vars (T := T) l ++
+      (LocShape.children (T := T) (I := I) l).attach.flatMap
+        (fun p => have := LExpr.rank_lt_read m l ty p; LExpr.getVars p.1)
   | .abs _ _ _ e' => LExpr.getVars e'
   | .quant _ _ _ _ tr' e' => LExpr.getVars tr' ++ LExpr.getVars e'
   | .app _ e1 e2 => LExpr.getVars e1 ++ LExpr.getVars e2
   | .ite _ c t e => LExpr.getVars c ++ LExpr.getVars t ++ LExpr.getVars e
   | .eq _ e1 e2 => LExpr.getVars e1 ++ LExpr.getVars e2
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.LExpr.getVars
 
 @[expose]
-def getOps (e : LExpr T) := match e with
+def getOps {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : List (Identifier T.base.IDMeta) := match e with
   | .op _ name _ => [name]
-  | .const _ _ => [] | .bvar _ _ => [] | .fvar _ _ _ => []
-  | .abs _ _ _ e' => getOps e'
-  | .quant _ _ _ _ tr e' =>
-    -- NOTE: We also get all ops in the triggers here.
-    getOps tr ++ getOps e'
-  | .app _ e1 e2 => getOps e1 ++ getOps e2
-  | .ite _ c t e => getOps c ++ getOps t ++ getOps e
-  | .eq _ e1 e2 => getOps e1 ++ getOps e2
+  | .const _ _ => [] | .bvar _ _ => []
+  | .read m l ty =>
+      (LocShape.children (T := T) (I := I) l).attach.flatMap
+        (fun p => have := LExpr.rank_lt_read m l ty p; getOps (I := I) p.1)
+  | .abs _ _ _ e' => getOps (I := I) e'
+  | .quant _ _ _ _ tr e' => getOps (I := I) tr ++ getOps (I := I) e'
+  | .app _ e1 e2 => getOps (I := I) e1 ++ getOps (I := I) e2
+  | .ite _ c t e => getOps (I := I) c ++ getOps (I := I) t ++ getOps (I := I) e
+  | .eq _ e1 e2 => getOps (I := I) e1 ++ getOps (I := I) e2
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.getOps
 
 /-- The constants occurring in an expression, in syntax order. -/
 @[expose]
-def getConsts (e : LExpr T) : List LConst :=
+def getConsts {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : List LConst :=
   match e with
   | .const _ c => [c]
-  | .bvar _ _ | .op _ _ _ | .fvar _ _ _ => []
-  | .abs _ _ _ body => getConsts body
-  | .quant _ _ _ _ tr body => getConsts tr ++ getConsts body
-  | .app _ fn arg => getConsts fn ++ getConsts arg
-  | .ite _ c t f => getConsts c ++ getConsts t ++ getConsts f
-  | .eq _ e1 e2 => getConsts e1 ++ getConsts e2
+  | .bvar _ _ | .op _ _ _ => []
+  | .read m l ty =>
+      (LocShape.children (T := T) (I := I) l).attach.flatMap
+        (fun p => have := LExpr.rank_lt_read m l ty p; getConsts (I := I) p.1)
+  | .abs _ _ _ body => getConsts (I := I) body
+  | .quant _ _ _ _ tr body => getConsts (I := I) tr ++ getConsts (I := I) body
+  | .app _ fn arg => getConsts (I := I) fn ++ getConsts (I := I) arg
+  | .ite _ c t f => getConsts (I := I) c ++ getConsts (I := I) t ++ getConsts (I := I) f
+  | .eq _ e1 e2 => getConsts (I := I) e1 ++ getConsts (I := I) e2
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.getConsts
 
 /-- `e` with each quantifier trigger that satisfies `p` replaced by no trigger (`noTrigger m`).
     Triggers themselves are not walked. -/
 @[expose]
-def dropTriggers (p : LExpr T → Bool) (m : T.base.Metadata) : LExpr T → LExpr T
+def dropTriggers {L : Type} (p : LExpr T L → Bool) (m : T.base.Metadata) : LExpr T L → LExpr T L
   | .quant md k n ty tr b =>
     .quant md k n ty (if p tr then LExpr.noTrigger m else tr) (dropTriggers p m b)
   | .app md f a => .app md (dropTriggers p m f) (dropTriggers p m a)
@@ -820,20 +947,28 @@ def dropTriggers (p : LExpr T → Bool) (m : T.base.Metadata) : LExpr T → LExp
   | .eq md a b => .eq md (dropTriggers p m a) (dropTriggers p m b)
   | e => e
 
-def getFVarName? {T : LExprParamsT} (e : LExpr T) : Option (Identifier T.base.IDMeta) :=
+def getFVarName? {T : LExprParamsT} {L I : Type} [LocShape T L I] (e : LExpr T L) :
+    Option (Identifier I) :=
   match e with
-  | .fvar _ name _ => some name
+  | .read _ l _ => LocShape.toVar? (T := T) l
   | _ => none
 
 /-- Collect all free variable identifiers in an expression. -/
-def collectFvarNames {T : LExprParamsT} : LExpr T → List (Identifier T.base.IDMeta)
-  | .fvar _ name _ => [name]
+def collectFvarNames {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    LExpr T L → List (Identifier I)
+  | .read m l ty => LocShape.vars (T := T) l ++
+      (LocShape.children (T := T) (I := I) l).attach.flatMap
+        (fun p => have := LExpr.rank_lt_read m l ty p; collectFvarNames p.1)
   | .abs _ _ _ e => collectFvarNames e
   | .quant _ _ _ _ tr e => collectFvarNames tr ++ collectFvarNames e
   | .app _ e1 e2 => collectFvarNames e1 ++ collectFvarNames e2
   | .ite _ c t e => collectFvarNames c ++ collectFvarNames t ++ collectFvarNames e
   | .eq _ e1 e2 => collectFvarNames e1 ++ collectFvarNames e2
   | _ => []
+termination_by e => LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.collectFvarNames
 
 /-- Collects type variables from user-written binder annotations (abs/quant only). Used to rule out unbound type variables in `FunctionType.lean`.
     fvar/op annotations are excluded because they carry type variables from
@@ -849,7 +984,7 @@ def collectFvarNames {T : LExprParamsT} : LExpr T → List (Identifier T.base.ID
       The same applies to datatype destructors (e.g. `List.head` carries `(arrow (list T) T)`
       where T is from the datatype declaration).
 
-    For `.fvar`: references to variables from an enclosing scope carry that scope's type
+    For `.read`: references to variables from an enclosing scope carry that scope's type
     parameters. E.g.:
       ```
       procedure p<V>(x: V) (z: V) {
@@ -857,12 +992,12 @@ def collectFvarNames {T : LExprParamsT} : LExpr T → List (Identifier T.base.ID
         g(0);
       }
       ```
-      Here `x` and `z` appear as `.fvar` with type annotation `(ftvar "V")`.
+      Here `x` and `z` appear as `.read` with type annotation `(ftvar "V")`.
       "V" is not unbound here either, since it is fixed from the outer context.-/
-def tyVarsOfBinderAnnotations (e : LExpr ⟨⟨M, IDMeta⟩, LMonoTy⟩) : Std.HashSet TyIdentifier :=
+def tyVarsOfBinderAnnotations (e : LExprId ⟨⟨M, IDMeta⟩, LMonoTy⟩) : Std.HashSet TyIdentifier :=
   match e with
-  | .fvar _ _ (some _) => {}
-  | .fvar _ _ none => {}
+  | .read _ _ (some _) => {}
+  | .read _ _ none => {}
   | .op _ _ (some _) => {}
   | .op _ _ none => {}
   | .const _ _ => {}
@@ -877,48 +1012,63 @@ def tyVarsOfBinderAnnotations (e : LExpr ⟨⟨M, IDMeta⟩, LMonoTy⟩) : Std.H
   | .eq _ e1 e2 => (tyVarsOfBinderAnnotations e1).union (tyVarsOfBinderAnnotations e2)
 
 /-- Checks if the expression contains a lambda abstraction anywhere. -/
-def hasAbs {T : LExprParamsT} : LExpr T → Bool
+def hasAbs {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    LExpr T L → Bool
   | .abs _ _ _ _ => true
-  | .app _ e1 e2 => hasAbs e1 || hasAbs e2
-  | .quant _ _ _ _ tr e => hasAbs tr || hasAbs e
-  | .ite _ c t e => hasAbs c || hasAbs t || hasAbs e
-  | .eq _ e1 e2 => hasAbs e1 || hasAbs e2
+  | .app _ e1 e2 => hasAbs (I := I) e1 || hasAbs (I := I) e2
+  | .quant _ _ _ _ tr e => hasAbs (I := I) tr || hasAbs (I := I) e
+  | .ite _ c t e => hasAbs (I := I) c || hasAbs (I := I) t || hasAbs (I := I) e
+  | .eq _ e1 e2 => hasAbs (I := I) e1 || hasAbs (I := I) e2
   | .const _ _ => false
   | .op _ _ _ => false
   | .bvar _ _ => false
-  | .fvar _ _ _ => false
+  | .read m l ty =>
+      (LocShape.children (T := T) (I := I) l).attach.any
+        (fun p => have := LExpr.rank_lt_read m l ty p; hasAbs (I := I) p.1)
+termination_by e => LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
 
-def isConst {T : LExprParamsT} (e : LExpr T) : Bool :=
+attribute [simp] Lambda.LExpr.hasAbs
+
+def isConst {T : LExprParamsT} (e : LExpr T L) : Bool :=
   match e with
   | .const _ _ => true
   | _ => false
 
 /-- The literals of `args`, when every argument is a constant. -/
-@[expose] def constArgs? {T : LExprParamsT} : List (LExpr T) → Option (List LConst)
+@[expose] def constArgs? {T : LExprParamsT} : List (LExpr T L) → Option (List LConst)
   | [] => some []
   | .const _ c :: rest => (constArgs? rest).map (c :: ·)
   | _ :: _ => none
 
-def isOp (e : LExpr T) : Bool :=
+def isOp (e : LExpr T L) : Bool :=
   match e with
   | .op _ _ _ => true
   | _ => false
 
 /-- Check if an expression is a leaf node (const, bvar, fvar, or op). -/
-def isLeaf {T : LExprParamsT} (e : LExpr T) : Bool :=
+def isLeaf {T : LExprParamsT} (e : LExpr T L) : Bool :=
   match e with
-  | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => true
+  | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => true
   | _ => false
 
 /-- Check if an expression contains bound variables. -/
-def hasBVar {T : LExprParamsT} : LExpr T → Bool
+def hasBVar {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    LExpr T L → Bool
   | .bvar _ _ => true
-  | .const _ _ | .fvar _ _ _ | .op _ _ _ => false
-  | .app _ fn arg => hasBVar fn || hasBVar arg
-  | .ite _ c t f => hasBVar c || hasBVar t || hasBVar f
-  | .eq _ e1 e2 => hasBVar e1 || hasBVar e2
-  | .abs _ _ _ body => hasBVar body
-  | .quant _ _ _ _ tr body => hasBVar tr || hasBVar body
+  | .const _ _ | .op _ _ _ => false
+  | .read m l ty =>
+      (LocShape.children (T := T) (I := I) l).attach.any
+        (fun p => have := LExpr.rank_lt_read m l ty p; hasBVar (I := I) p.1)
+  | .app _ fn arg => hasBVar (I := I) fn || hasBVar (I := I) arg
+  | .ite _ c t f => hasBVar (I := I) c || hasBVar (I := I) t || hasBVar (I := I) f
+  | .eq _ e1 e2 => hasBVar (I := I) e1 || hasBVar (I := I) e2
+  | .abs _ _ _ body => hasBVar (I := I) body
+  | .quant _ _ _ _ tr body => hasBVar (I := I) tr || hasBVar (I := I) body
+termination_by e => LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.hasBVar
 
 /-- Hash an optional type annotation. -/
 def hashOptTy [Hashable TT] (ty : Option TT) : UInt64 :=
@@ -943,10 +1093,10 @@ def hashOptTy [Hashable TT] (ty : Option TT) : UInt64 :=
 
 /-- Hash an expression structurally, including type annotations but ignoring
     metadata. Useful for HashMap-based deduplication. -/
-@[expose] def hashExpr {T : LExprParamsT} [Hashable T.TypeType] : LExpr T → UInt64
+@[expose] def hashExpr {T : LExprParamsT} [Hashable T.TypeType] : LExprId T → UInt64
   | .const _ c => hashConst (hash c)
   | .bvar _ i => hashBVar (hash i)
-  | .fvar _ n ty => hashFVar (hash n.name) (hashOptTy ty)
+  | .read _ n ty => hashFVar (hash n.name) (hashOptTy ty)
   | .op _ o ty => hashOp (hash o.name) (hashOptTy ty)
   | .app _ fn arg => hashApp (hashExpr fn) (hashExpr arg)
   | .ite _ c t f => hashIte (hashExpr c) (hashExpr t) (hashExpr f)
@@ -969,10 +1119,10 @@ open Strata.PtrCache
     `PtrCache`. The returned `Result hashExpr e` carries a proof that the value
     equals `hashExpr e`. -/
 def hashExprPtrCache {T : LExprParamsT} [Hashable T.TypeType] :
-    (e : LExpr T) → PtrCacheM (hashExpr : LExpr T → UInt64) e
+    (e : LExprId T) → PtrCacheM (hashExpr : LExprId T → UInt64) e
   | .const _ c => pure ⟨hashConst (hash c), by simp only [hashExpr]⟩
   | .bvar _ i => pure ⟨hashBVar (hash i), by simp only [hashExpr]⟩
-  | .fvar _ n ty => pure ⟨hashFVar (hash n.name) (hashOptTy ty), by simp only [hashExpr]⟩
+  | .read _ n ty => pure ⟨hashFVar (hash n.name) (hashOptTy ty), by simp only [hashExpr]⟩
   | .op _ o ty => pure ⟨hashOp (hash o.name) (hashOptTy ty), by simp only [hashExpr]⟩
   | .app _ fn arg => do
     let rfn ← evalPtrCache fn (hashExprPtrCache fn)
@@ -999,7 +1149,7 @@ def hashExprPtrCache {T : LExprParamsT} [Hashable T.TypeType] :
 
 /-- Run the pointer-address-memoized structural hash on `e`.
     hashExprCached_eq in LExprProps.lean proves that its result equals hashExpr. -/
-def hashExprCached {T : LExprParamsT} [Hashable T.TypeType] (e : LExpr T) : UInt64 :=
+def hashExprCached {T : LExprParamsT} [Hashable T.TypeType] (e : LExprId T) : UInt64 :=
   ((hashExprPtrCache e).run' PtrCache.empty).output
 
 /-- Safe, pointer-address-memoized `hasBVar`: each physically distinct subterm
@@ -1007,11 +1157,11 @@ def hashExprCached {T : LExprParamsT} [Hashable T.TypeType] (e : LExpr T) : UInt
     `PtrCache`. The returned `Result hasBVar e` carries a proof that the value
     equals `hasBVar e`. Unlike a bare `hasBVar` walk, this is proportional to the
     number of distinct DAG nodes rather than the (possibly exponential) tree. -/
-def hasBVarPtrCache {T : LExprParamsT} :
-    (e : LExpr T) → PtrCacheM (hasBVar : LExpr T → Bool) e
+def hasBVarPtrCache {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    (e : LExpr T L) → PtrCacheM (hasBVar (I := I) : LExpr T L → Bool) e
   | .bvar _ _ => pure ⟨true, by simp only [hasBVar]⟩
   | .const _ _ => pure ⟨false, by simp only [hasBVar]⟩
-  | .fvar _ _ _ => pure ⟨false, by simp only [hasBVar]⟩
+  | .read m l ty => pure ⟨hasBVar (I := I) (.read m l ty), rfl⟩
   | .op _ _ _ => pure ⟨false, by simp only [hasBVar]⟩
   | .app _ fn arg => do
     let rfn ← evalPtrCache fn (hasBVarPtrCache fn)
@@ -1036,7 +1186,8 @@ def hasBVarPtrCache {T : LExprParamsT} :
 
 /-- Run the pointer-address-memoized `hasBVar` on `e`.
     hasBVarCached_eq in LExprProps.lean proves that its result equals hasBVar. -/
-def hasBVarCached {T : LExprParamsT} (e : LExpr T) : Bool :=
+def hasBVarCached {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : Bool :=
   ((hasBVarPtrCache e).run' PtrCache.empty).output
 
 end
@@ -1044,35 +1195,35 @@ end
 -------------------------------------------------------------------------
 
 @[expose, match_pattern]
-protected def true {T : LExprParams} (m : T.Metadata) : LExpr T.mono := .boolConst m true
+protected def true {T : LExprParams} (m : T.Metadata) : LExpr T.mono L := .boolConst m true
 
 @[expose, match_pattern]
-protected def false {T : LExprParams} (m : T.Metadata) : LExpr T.mono := .boolConst m false
+protected def false {T : LExprParams} (m : T.Metadata) : LExpr T.mono L := .boolConst m false
 
-def isTrue (T : LExprParamsT) (e : LExpr T) : Bool :=
+def isTrue (T : LExprParamsT) (e : LExpr T L) : Bool :=
   match e with
   | .boolConst _ true => true
   | _ => false
 
-def isFalse (T : LExprParamsT) (e : LExpr T) : Bool :=
+def isFalse (T : LExprParamsT) (e : LExpr T L) : Bool :=
   match e with
   | .boolConst _ false => true
   | _ => false
 
 /-- An iterated/multi-argument lambda with arguments of types `tys` and body `body`-/
-def absMulti (m: Metadata) (tys: List TypeType) (body: LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩)
-    : LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ :=
+def absMulti (m: Metadata) (tys: List TypeType) (body: LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ L)
+    : LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ L :=
   List.foldr (fun ty e => .abs m "" (.some ty) e) body tys
 
 /-- An iterated/multi-argument lambda with n inferred arguments and body `body`-/
-def absMultiInfer (m: Metadata) (n: Nat) (body: LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩)
-    : LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ :=
+def absMultiInfer (m: Metadata) (n: Nat) (body: LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ L)
+    : LExpr ⟨⟨Metadata, IDMeta⟩, TypeType⟩ L :=
   List.foldr (fun _ e => .abs m "" .none e) body (List.range n)
 
 /--
 If `e` is an `LExpr` boolean, then denote that into a Lean `Bool`.
 -/
-def denoteBool {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Bool :=
+def denoteBool {T : LExprParams} (e : LExpr ⟨T, TypeType⟩ L) : Option Bool :=
   match e with
   | .boolConst _ b => some b
   | _ => none
@@ -1080,7 +1231,7 @@ def denoteBool {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Bool :=
 /--
 If `e` is an `LExpr` integer, then denote that into a Lean `Int`.
 -/
-def denoteInt {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Int :=
+def denoteInt {T : LExprParams} (e : LExpr ⟨T, TypeType⟩ L) : Option Int :=
   match e with
   | .intConst _ x => x
   | _ => none
@@ -1088,7 +1239,7 @@ def denoteInt {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Int :=
 /--
 If `e` is an `LExpr` real, then denote that into a Lean `Rat`.
 -/
-def denoteReal {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Rat :=
+def denoteReal {T : LExprParams} (e : LExpr ⟨T, TypeType⟩ L) : Option Rat :=
   match e with
   | .rationalConst _ r => some r
   | _ => none
@@ -1096,7 +1247,7 @@ def denoteReal {T : LExprParams} (e : LExpr ⟨T, TypeType⟩) : Option Rat :=
 /--
 If `e` is an `LExpr` bv<n>, then denote that into a Lean `BitVec n`.
 -/
-def denoteBitVec {T : LExprParams} (n : Nat) (e : LExpr ⟨T, TypeType⟩) : Option (BitVec n) :=
+def denoteBitVec {T : LExprParams} (n : Nat) (e : LExpr ⟨T, TypeType⟩ L) : Option (BitVec n) :=
   match e with
   | .bitvecConst _ n' b => if n == n' then some (BitVec.ofNat n b.toNat) else none
   | _ => none
@@ -1104,7 +1255,7 @@ def denoteBitVec {T : LExprParams} (n : Nat) (e : LExpr ⟨T, TypeType⟩) : Opt
 /--
 If `e` is an `LExpr` string, then denote that into a `Strata.SmtStr`.
 -/
-def denoteString {T : LExprParams} (e : LExpr T.mono) : Option Strata.SmtStr :=
+def denoteString {T : LExprParams} (e : LExpr T.mono L) : Option Strata.SmtStr :=
   match e with
   | .strConst _ s => some s
   | _ => none
@@ -1112,13 +1263,13 @@ def denoteString {T : LExprParams} (e : LExpr T.mono) : Option Strata.SmtStr :=
 /--
 If `e` is an `LExpr` string of carrier `c`, then denote that into a `Strata.Str.StrOf c`.
 -/
-def denoteStrOf {T : LExprParams} (c : Strata.Str.Carrier) (e : LExpr T.mono) :
+def denoteStrOf {T : LExprParams} {L : Type} (c : Strata.Str.Carrier) (e : LExpr T.mono L) :
     Option (Strata.Str.StrOf c) :=
   match e with
   | .const _ (.strConst d s) => if h : d = c then some (h ▸ s) else none
   | _ => none
 
-def mkApp {T : LExprParamsT} (m : T.base.Metadata) (fn : LExpr T) (args : List (LExpr T)) : LExpr T :=
+def mkApp {T : LExprParamsT} (m : T.base.Metadata) (fn : LExpr T L) (args : List (LExpr T L)) : LExpr T L :=
   match args with
   | [] => fn
   | a :: rest =>
@@ -1127,24 +1278,24 @@ def mkApp {T : LExprParamsT} (m : T.base.Metadata) (fn : LExpr T) (args : List (
 /--
 Returns the metadata of `e`.
 -/
-def metadata {T : LExprParamsT} (e : LExpr T) : T.base.Metadata :=
+def metadata {T : LExprParamsT} (e : LExpr T L) : T.base.Metadata :=
   match e with
   | .const m _ => m
   | .op m _ _ => m
   | .bvar m _ => m
-  | .fvar m _ _ => m
+  | .read m _ _ => m
   | .abs m _ _ _ => m
   | .quant m _ _ _ _ _ => m
   | .app m _ _ => m
   | .ite m _ _ _ => m
   | .eq m _ _ => m
 
-def replaceMetadata1 {T : LExprParamsT} (r: T.base.Metadata) (e : LExpr T) : LExpr T :=
+def replaceMetadata1 {T : LExprParamsT} {L : Type} (r: T.base.Metadata) (e : LExpr T L) : LExpr T L :=
   match e with
   | .const _ c => .const r c
   | .op _ o ty => .op r o ty
   | .bvar _ i => .bvar r i
-  | .fvar _ name ty => .fvar r name ty
+  | .read _ name ty => .read r name ty
   | .abs _ name ty e' => .abs r name ty e'
   | .quant _ qk name ty tr e' => .quant r qk name ty tr e'
   | .app _ e1 e2 => .app r e1 e2
@@ -1155,7 +1306,7 @@ def replaceMetadata1 {T : LExprParamsT} (r: T.base.Metadata) (e : LExpr T) : LEx
 /--
 Transform metadata in an expression using a callback function.
 -/
-def replaceMetadata {T : LExprParamsT} (e : LExpr T) (f : T.base.Metadata → NewMetadata) : LExpr ⟨⟨NewMetadata, T.base.IDMeta⟩, T.TypeType⟩ :=
+def replaceMetadata {T : LExprParamsT} {L : Type} (e : LExpr T L) (f : T.base.Metadata → NewMetadata) : LExpr ⟨⟨NewMetadata, T.base.IDMeta⟩, T.TypeType⟩ L :=
   match e with
   | .const m c =>
     .const (f m) c
@@ -1163,8 +1314,8 @@ def replaceMetadata {T : LExprParamsT} (e : LExpr T) (f : T.base.Metadata → Ne
     .op (f m) o uty
   | .bvar m b =>
     .bvar (f m) b
-  | .fvar m x uty =>
-    .fvar (f m) x uty
+  | .read m x uty =>
+    .read (f m) x uty
   | .app m e1 e2 =>
     let e1 := replaceMetadata e1 f
     let e2 := replaceMetadata e2 f
@@ -1187,7 +1338,7 @@ def replaceMetadata {T : LExprParamsT} (e : LExpr T) (f : T.base.Metadata → Ne
     .eq (f m) e1 e2
 
 -- Replace all metadata by a unit, suitable for comparison
-def eraseMetadata {T : LExprParamsT} (e : LExpr T) : LExpr ⟨⟨Unit, T.base.IDMeta⟩, T.TypeType⟩ := LExpr.replaceMetadata e (λ_ =>())
+def eraseMetadata {T : LExprParamsT} {L : Type} (e : LExpr T L) : LExpr ⟨⟨Unit, T.base.IDMeta⟩, T.TypeType⟩ L := LExpr.replaceMetadata e (λ_ =>())
 
 /--
 Compute the size of `e` as a tree.
@@ -1195,14 +1346,291 @@ Compute the size of `e` as a tree.
 Not optimized for execution efficiency, but can be used for termination
 arguments.
 -/
-def size (T : LExprParamsT) (e : LExpr T) : Nat :=
+def size (T : LExprParamsT) {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : Nat :=
   match e with
-  | .const .. | .op .. | .bvar .. | .fvar .. => 1
-  | .abs _ _ _ e' => 1 + size T e'
-  | .quant _ _ _ _ _ e' => 1 + size T e'
-  | .app _ e1 e2 => 1 + size T e1 + size T e2
-  | .ite _ c t f => 1 + size T c + size T t + size T f
-  | .eq _ e1 e2 => 1 + size T e1 + size T e2
+  | .const .. | .op .. | .bvar .. => 1
+  | .read m l ty => 1 + ((LocShape.children (T := T) (I := I) l).attach.map
+      (fun p => have := LExpr.rank_lt_read m l ty p; size T (I := I) p.1)).sum
+  | .abs _ _ _ e' => 1 + size T (I := I) e'
+  | .quant _ _ _ _ _ e' => 1 + size T (I := I) e'
+  | .app _ e1 e2 => 1 + size T (I := I) e1 + size T (I := I) e2
+  | .ite _ c t f => 1 + size T (I := I) c + size T (I := I) t + size T (I := I) f
+  | .eq _ e1 e2 => 1 + size T (I := I) e1 + size T (I := I) e2
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+attribute [simp] Lambda.LExpr.size
+
+theorem _root_.List.flatMap_attach_val' {α β : Type} (l : List α) (f : α → List β) :
+    (l.attach.flatMap fun p => f p.1) = l.flatMap f := by
+  rw [List.flatMap_def, List.flatMap_def, List.attach_map_val]
+
+theorem _root_.List.any_attach_val' {α : Type} (l : List α) (f : α → Bool) :
+    (l.attach.any fun p => f p.1) = l.any f := by
+  calc (l.attach.any fun p => f p.1) = (l.attach.map Subtype.val).any f := by rw [List.any_map]; rfl
+    _ = l.any f := by rw [List.attach_map_subtype_val]
+
+theorem _root_.List.sum_attach_val' {α : Type} (l : List α) (f : α → Nat) :
+    ((l.attach.map fun p => f p.1)).sum = (l.map f).sum := by
+  rw [List.attach_map_val]
+
+section equations
+variable {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+
+@[simp] theorem getVars_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.LExpr.getVars (I := I) (.const m c : LExpr T L) = [] := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.LExpr.getVars (I := I) (.op m o ty : LExpr T L) = [] := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.LExpr.getVars (I := I) (.bvar m i : LExpr T L) = [] := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.LExpr.getVars (I := I) (.read m l ty : LExpr T L) = LocShape.vars (T := T) l ++ (LocShape.children (T := T) (I := I) l).flatMap (fun c => LExpr.LExpr.getVars (I := I) c) := by
+  rw [LExpr.LExpr.getVars, List.flatMap_attach_val']
+
+@[simp] theorem getVars_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.LExpr.getVars (I := I) (.abs m n ty e : LExpr T L) = LExpr.LExpr.getVars (I := I) e := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.LExpr.getVars (I := I) (.quant m k n ty tr e : LExpr T L) = LExpr.LExpr.getVars (I := I) tr ++ LExpr.LExpr.getVars (I := I) e := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.LExpr.getVars (I := I) (.app m a b : LExpr T L) = LExpr.LExpr.getVars (I := I) a ++ LExpr.LExpr.getVars (I := I) b := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.LExpr.getVars (I := I) (.ite m c t e : LExpr T L) = LExpr.LExpr.getVars (I := I) c ++ LExpr.LExpr.getVars (I := I) t ++ LExpr.LExpr.getVars (I := I) e := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getVars_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.LExpr.getVars (I := I) (.eq m a b : LExpr T L) = LExpr.LExpr.getVars (I := I) a ++ LExpr.LExpr.getVars (I := I) b := by
+  rw [LExpr.LExpr.getVars]
+
+@[simp] theorem getOps_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.getOps (I := I) (.const m c : LExpr T L) = [] := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.getOps (I := I) (.op m o ty : LExpr T L) = [o] := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.getOps (I := I) (.bvar m i : LExpr T L) = [] := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.getOps (I := I) (.read m l ty : LExpr T L) = (LocShape.children (T := T) (I := I) l).flatMap (fun c => LExpr.getOps (I := I) c) := by
+  rw [LExpr.getOps, List.flatMap_attach_val']
+
+@[simp] theorem getOps_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.getOps (I := I) (.abs m n ty e : LExpr T L) = LExpr.getOps (I := I) e := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.getOps (I := I) (.quant m k n ty tr e : LExpr T L) = LExpr.getOps (I := I) tr ++ LExpr.getOps (I := I) e := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.getOps (I := I) (.app m a b : LExpr T L) = LExpr.getOps (I := I) a ++ LExpr.getOps (I := I) b := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.getOps (I := I) (.ite m c t e : LExpr T L) = LExpr.getOps (I := I) c ++ LExpr.getOps (I := I) t ++ LExpr.getOps (I := I) e := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getOps_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.getOps (I := I) (.eq m a b : LExpr T L) = LExpr.getOps (I := I) a ++ LExpr.getOps (I := I) b := by
+  rw [LExpr.getOps]
+
+@[simp] theorem getConsts_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.getConsts (I := I) (.const m c : LExpr T L) = [c] := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.getConsts (I := I) (.op m o ty : LExpr T L) = [] := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.getConsts (I := I) (.bvar m i : LExpr T L) = [] := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.getConsts (I := I) (.read m l ty : LExpr T L) = (LocShape.children (T := T) (I := I) l).flatMap (fun c => LExpr.getConsts (I := I) c) := by
+  rw [LExpr.getConsts, List.flatMap_attach_val']
+
+@[simp] theorem getConsts_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.getConsts (I := I) (.abs m n ty e : LExpr T L) = LExpr.getConsts (I := I) e := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.getConsts (I := I) (.quant m k n ty tr e : LExpr T L) = LExpr.getConsts (I := I) tr ++ LExpr.getConsts (I := I) e := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.getConsts (I := I) (.app m a b : LExpr T L) = LExpr.getConsts (I := I) a ++ LExpr.getConsts (I := I) b := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.getConsts (I := I) (.ite m c t e : LExpr T L) = LExpr.getConsts (I := I) c ++ LExpr.getConsts (I := I) t ++ LExpr.getConsts (I := I) e := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem getConsts_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.getConsts (I := I) (.eq m a b : LExpr T L) = LExpr.getConsts (I := I) a ++ LExpr.getConsts (I := I) b := by
+  rw [LExpr.getConsts]
+
+@[simp] theorem collectFvarNames_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.collectFvarNames (I := I) (.const m c : LExpr T L) = [] := by
+  simp [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.collectFvarNames (I := I) (.op m o ty : LExpr T L) = [] := by
+  simp [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.collectFvarNames (I := I) (.bvar m i : LExpr T L) = [] := by
+  simp [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.collectFvarNames (I := I) (.read m l ty : LExpr T L) = LocShape.vars (T := T) l ++ (LocShape.children (T := T) (I := I) l).flatMap (fun c => LExpr.collectFvarNames (I := I) c) := by
+  rw [LExpr.collectFvarNames, List.flatMap_attach_val']
+
+@[simp] theorem collectFvarNames_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.collectFvarNames (I := I) (.abs m n ty e : LExpr T L) = LExpr.collectFvarNames (I := I) e := by
+  rw [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.collectFvarNames (I := I) (.quant m k n ty tr e : LExpr T L) = LExpr.collectFvarNames (I := I) tr ++ LExpr.collectFvarNames (I := I) e := by
+  rw [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.collectFvarNames (I := I) (.app m a b : LExpr T L) = LExpr.collectFvarNames (I := I) a ++ LExpr.collectFvarNames (I := I) b := by
+  rw [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.collectFvarNames (I := I) (.ite m c t e : LExpr T L) = LExpr.collectFvarNames (I := I) c ++ LExpr.collectFvarNames (I := I) t ++ LExpr.collectFvarNames (I := I) e := by
+  rw [LExpr.collectFvarNames]
+
+@[simp] theorem collectFvarNames_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.collectFvarNames (I := I) (.eq m a b : LExpr T L) = LExpr.collectFvarNames (I := I) a ++ LExpr.collectFvarNames (I := I) b := by
+  rw [LExpr.collectFvarNames]
+
+@[simp] theorem hasAbs_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.hasAbs (I := I) (.const m c : LExpr T L) = false := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.hasAbs (I := I) (.op m o ty : LExpr T L) = false := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.hasAbs (I := I) (.bvar m i : LExpr T L) = false := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.hasAbs (I := I) (.read m l ty : LExpr T L) = (LocShape.children (T := T) (I := I) l).any (fun c => LExpr.hasAbs (I := I) c) := by
+  rw [LExpr.hasAbs, List.any_attach_val']
+
+@[simp] theorem hasAbs_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.hasAbs (I := I) (.abs m n ty e : LExpr T L) = true := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.hasAbs (I := I) (.quant m k n ty tr e : LExpr T L) = (LExpr.hasAbs (I := I) tr || LExpr.hasAbs (I := I) e) := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.hasAbs (I := I) (.app m a b : LExpr T L) = (LExpr.hasAbs (I := I) a || LExpr.hasAbs (I := I) b) := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.hasAbs (I := I) (.ite m c t e : LExpr T L) = (LExpr.hasAbs (I := I) c || LExpr.hasAbs (I := I) t || LExpr.hasAbs (I := I) e) := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasAbs_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.hasAbs (I := I) (.eq m a b : LExpr T L) = (LExpr.hasAbs (I := I) a || LExpr.hasAbs (I := I) b) := by
+  rw [LExpr.hasAbs]
+
+@[simp] theorem hasBVar_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.hasBVar (I := I) (.const m c : LExpr T L) = false := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.hasBVar (I := I) (.op m o ty : LExpr T L) = false := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.hasBVar (I := I) (.bvar m i : LExpr T L) = true := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.hasBVar (I := I) (.read m l ty : LExpr T L) = (LocShape.children (T := T) (I := I) l).any (fun c => LExpr.hasBVar (I := I) c) := by
+  rw [LExpr.hasBVar, List.any_attach_val']
+
+@[simp] theorem hasBVar_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.hasBVar (I := I) (.abs m n ty e : LExpr T L) = LExpr.hasBVar (I := I) e := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.hasBVar (I := I) (.quant m k n ty tr e : LExpr T L) = (LExpr.hasBVar (I := I) tr || LExpr.hasBVar (I := I) e) := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.hasBVar (I := I) (.app m a b : LExpr T L) = (LExpr.hasBVar (I := I) a || LExpr.hasBVar (I := I) b) := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.hasBVar (I := I) (.ite m c t e : LExpr T L) = (LExpr.hasBVar (I := I) c || LExpr.hasBVar (I := I) t || LExpr.hasBVar (I := I) e) := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem hasBVar_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.hasBVar (I := I) (.eq m a b : LExpr T L) = (LExpr.hasBVar (I := I) a || LExpr.hasBVar (I := I) b) := by
+  rw [LExpr.hasBVar]
+
+@[simp] theorem size_const (m : T.base.Metadata) (c : LConst) :
+    LExpr.size T (I := I) (.const m c : LExpr T L) = 1 := by
+  rw [LExpr.size]
+
+@[simp] theorem size_op (m : T.base.Metadata) (o : Identifier T.base.IDMeta) (ty : Option T.TypeType) :
+    LExpr.size T (I := I) (.op m o ty : LExpr T L) = 1 := by
+  rw [LExpr.size]
+
+@[simp] theorem size_bvar (m : T.base.Metadata) (i : Nat) :
+    LExpr.size T (I := I) (.bvar m i : LExpr T L) = 1 := by
+  rw [LExpr.size]
+
+@[simp] theorem size_read (m : T.base.Metadata) (l : L) (ty : Option T.TypeType) :
+    LExpr.size T (I := I) (.read m l ty : LExpr T L) = 1 + ((LocShape.children (T := T) (I := I) l).map (fun c => LExpr.size T (I := I) c)).sum := by
+  rw [LExpr.size, List.sum_attach_val']
+
+@[simp] theorem size_abs (m : T.base.Metadata) (n : String) (ty : Option T.TypeType) (e : LExpr T L) :
+    LExpr.size T (I := I) (.abs m n ty e : LExpr T L) = 1 + LExpr.size T (I := I) e := by
+  rw [LExpr.size]
+
+@[simp] theorem size_quant (m : T.base.Metadata) (k : QuantifierKind) (n : String) (ty : Option T.TypeType) (tr e : LExpr T L) :
+    LExpr.size T (I := I) (.quant m k n ty tr e : LExpr T L) = 1 + LExpr.size T (I := I) e := by
+  rw [LExpr.size]
+
+@[simp] theorem size_app (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.size T (I := I) (.app m a b : LExpr T L) = 1 + LExpr.size T (I := I) a + LExpr.size T (I := I) b := by
+  rw [LExpr.size]
+
+@[simp] theorem size_ite (m : T.base.Metadata) (c t e : LExpr T L) :
+    LExpr.size T (I := I) (.ite m c t e : LExpr T L) = 1 + LExpr.size T (I := I) c + LExpr.size T (I := I) t + LExpr.size T (I := I) e := by
+  rw [LExpr.size]
+
+@[simp] theorem size_eq (m : T.base.Metadata) (a b : LExpr T L) :
+    LExpr.size T (I := I) (.eq m a b : LExpr T L) = 1 + LExpr.size T (I := I) a + LExpr.size T (I := I) b := by
+  rw [LExpr.size]
+
+end equations
 
 section
 open Strata.PtrCache
@@ -1210,11 +1638,12 @@ open Strata.PtrCache
 /-- Pointer-address-memoized `size`: the tree size of `e`, computed visiting each physically
     distinct subterm once (`PtrCache`), so in time proportional to the number of distinct DAG
     nodes. The returned `Result (size T) e` carries a proof that the value equals `size T e`. -/
-def sizePtrCache {T : LExprParamsT} : (e : LExpr T) → PtrCacheM (size T) e
+def sizePtrCache {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I] :
+    (e : LExpr T L) → PtrCacheM (size T (I := I)) e
   | .const _ _ => pure ⟨1, by simp only [size]⟩
   | .op _ _ _ => pure ⟨1, by simp only [size]⟩
   | .bvar _ _ => pure ⟨1, by simp only [size]⟩
-  | .fvar _ _ _ => pure ⟨1, by simp only [size]⟩
+  | .read m l ty => pure ⟨size T (I := I) (.read m l ty), rfl⟩
   | .abs _ _ _ body => do
     let rb ← evalPtrCache body (sizePtrCache body)
     pure ⟨1 + rb.output, by simp only [size, rb.h]⟩
@@ -1237,7 +1666,8 @@ def sizePtrCache {T : LExprParamsT} : (e : LExpr T) → PtrCacheM (size T) e
 
 /-- Run the pointer-address-memoized `size` on `e`; the result equals `size T e`
     (`sizeCached_eq`). -/
-def sizeCached {T : LExprParamsT} (e : LExpr T) : Nat :=
+def sizeCached {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : Nat :=
   ((sizePtrCache e).run' PtrCache.empty).output
 
 end
@@ -1247,17 +1677,21 @@ Erase all type annotations from `e`: the types of operators, free variables,
 and the binders of abstractions and quantified expressions.
 -/
 @[expose]
-def eraseTypes {T : LExprParamsT} (e : LExpr T) : LExpr T :=
+def eraseTypes {T : LExprParamsT} {L I : Type} [LocShape T L I] [LawfulLocShape T L I]
+    (e : LExpr T L) : LExpr T L :=
   match e with
   | .const m c => .const m c
   | .op m o _ => .op m o none
-  | .fvar m x _ => .fvar m x none
+  | .read m x ty => .read m (LocShape.mapChildren (T := T) (I := I) x
+      (fun c hc => have := LExpr.rank_lt_read m x ty ⟨c, hc⟩; eraseTypes (I := I) c)) none
   | .bvar _ _ => e
-  | .abs m name _ e => .abs m name .none (eraseTypes e)
-  | .quant m qk name _ tr e => .quant m qk name .none (eraseTypes tr) (eraseTypes e)
-  | .app m e1 e2 => .app m (eraseTypes e1) (eraseTypes e2)
-  | .ite m c t f => .ite m (eraseTypes c) (eraseTypes t) (eraseTypes f)
-  | .eq m e1 e2 => .eq m (eraseTypes e1) (eraseTypes e2)
+  | .abs m name _ e => .abs m name .none (eraseTypes (I := I) e)
+  | .quant m qk name _ tr e => .quant m qk name .none (eraseTypes (I := I) tr) (eraseTypes (I := I) e)
+  | .app m e1 e2 => .app m (eraseTypes (I := I) e1) (eraseTypes (I := I) e2)
+  | .ite m c t f => .ite m (eraseTypes (I := I) c) (eraseTypes (I := I) t) (eraseTypes (I := I) f)
+  | .eq m e1 e2 => .eq m (eraseTypes (I := I) e1) (eraseTypes (I := I) e2)
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
 
 ---------------------------------------------------------------------
 
@@ -1292,10 +1726,10 @@ end
 instance : ToString LConst where
   toString := LConst.toStr
 
-instance (T : LExprParamsT) [Repr T.base.IDMeta] [Repr T.TypeType] [Repr T.base.Metadata] : ToString (LExpr T) where
+instance (T : LExprParamsT) (L : Type) [Repr T.base.IDMeta] [Repr L] [Repr T.TypeType] [Repr T.base.Metadata] : ToString (LExpr T L) where
    toString a := toString (repr a)
 
-private def collectAppSpine {T : LExprParamsT} : LExpr T → List (LExpr T)
+private def collectAppSpine {T : LExprParamsT} {L : Type} : LExpr T L → List (LExpr T L)
   | .app _ fn arg => collectAppSpine fn ++ [arg]
   | other => [other]
 
@@ -1322,7 +1756,7 @@ Proof: By obtaining m, fn, arg from hApp, then by induction on fn.
     3. Case ec = arg:
        ec.sizeOf < sizeOf e by arithmetic
 -/
-private theorem collectAppSpine_lt {T : LExprParamsT} (e : LExpr T) (ec : LExpr T)
+private theorem collectAppSpine_lt {T : LExprParamsT} {L : Type} (e : LExpr T L) (ec : LExpr T L)
     (hec : ec ∈ collectAppSpine e) (hApp : ∃ m fn arg, e = .app m fn arg) :
     ec.sizeOf < e.sizeOf := by
   obtain ⟨m, fn, arg, rfl⟩ := hApp
@@ -1341,7 +1775,7 @@ private theorem collectAppSpine_lt {T : LExprParamsT} (e : LExpr T) (ec : LExpr 
     or_false] at hec
     rcases hec with rfl | rfl <;> simp [LExpr.sizeOf] <;> omega
 
-private def formatLExpr (T : LExprParamsT) [ToFormat T.base.IDMeta] [ToFormat T.TypeType] (e : LExpr T) :
+private def formatLExpr (T : LExprParamsT) {L : Type} [ToFormat L] [ToFormat T.TypeType] (e : LExpr T L) :
     Format :=
   match _: e with
   | .const _ c => f!"#{c}"
@@ -1350,7 +1784,7 @@ private def formatLExpr (T : LExprParamsT) [ToFormat T.base.IDMeta] [ToFormat T.
     | none => f!"~{c}"
     | some ty => f!"(~{c} : {ty})"
   | .bvar _ i => f!"%{i}"
-  | .fvar _ x ty =>
+  | .read _ x ty =>
     match ty with
     | none => f!"{x}"
     | some ty => f!"({x} : {ty})"
@@ -1378,9 +1812,16 @@ private def formatLExpr (T : LExprParamsT) [ToFormat T.base.IDMeta] [ToFormat T.
   | .eq _ e1 e2 => Format.paren (formatLExpr T e1 ++ " == " ++ formatLExpr T e2)
   termination_by sizeOf e
 
-instance instToFormatLExpr (T : LExprParamsT) [ToFormat T.base.IDMeta] [ToFormat T.TypeType] :
-    ToFormat (LExpr T) where
+instance instToFormatLExpr (T : LExprParamsT) (L : Type) [ToFormat L] [ToFormat T.TypeType] :
+    ToFormat (LExpr T L) where
   format := private formatLExpr T
+
+/-- The type of locations `Identifier T.base.IDMeta` that the elaborators instantiate `LExpr`'s
+location parameter with. -/
+meta def mkLocTy (tParams : Lean.Expr) : Lean.Meta.MetaM Lean.Expr := do
+  let base ← Lean.Meta.mkAppM ``LExprParamsT.base #[tParams]
+  let idMeta ← Lean.Meta.mkAppM ``LExprParams.IDMeta #[base]
+  Lean.Meta.mkAppM ``Identifier #[idMeta]
 
 /-
 Syntax for conveniently building `LExpr` terms with `LMonoTy`, scoped under the namespace
@@ -1426,23 +1867,23 @@ meta def elabLConstMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
     let intVal := mkIntLit n
     let lconstVal ← mkAppM ``LConst.intConst #[intVal]
-    return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tMono, ← mkLocTy tMono, metadata, lconstVal]
   | `(lconstmono| #-$n:num)  => do
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
     let intVal := mkNegLit n
     let lconstVal ← mkAppM ``LConst.intConst #[intVal]
-    return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tMono, ← mkLocTy tMono, metadata, lconstVal]
   | `(lconstmono| #true)    => do
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
     let lconstVal ← mkAppM ``LConst.boolConst #[toExpr true]
-    return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tMono, ← mkLocTy tMono, metadata, lconstVal]
   | `(lconstmono| #false)   =>  do
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
     let lconstVal ← mkAppM ``LConst.boolConst #[toExpr false]
-    return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tMono, ← mkLocTy tMono, metadata, lconstVal]
   | `(lconstmono| #$s:ident) => do
     let s := toString s.getId
     -- `0x30000` is `SmtStr.bound`, as in `smtstr!`.
@@ -1453,7 +1894,7 @@ meta def elabLConstMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
     let lconstVal ← mkAppM ``LConst.strConst #[Lean.mkConst ``Strata.Str.Carrier.smt,
       Lean.mkApp (Lean.mkConst ``Strata.SmtStr.ofString!) (Lean.mkStrLit s)]
-    return mkAppN (.const ``LExpr.const []) #[tMono, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tMono, ← mkLocTy tMono, metadata, lconstVal]
   | _ => throwUnsupportedSyntax
 
 declare_syntax_cat lopmono
@@ -1466,13 +1907,13 @@ meta def elabLOpMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let none ← mkNone (mkConst ``LMonoTy)
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    return mkAppN (.const ``LExpr.op []) #[tMono, metadata, ← MkLExprParams.elabIdent T s, none]
+    return mkAppN (.const ``LExpr.op []) #[tMono, ← mkLocTy tMono, metadata, ← MkLExprParams.elabIdent T s, none]
   | `(lopmono| (~$s:lidentmono : $ty:lmonoty)) => do
     let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy ty
     let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    return mkAppN (.const ``LExpr.op []) #[tMono, metadata, ← MkLExprParams.elabIdent T s, lmonoty]
+    return mkAppN (.const ``LExpr.op []) #[tMono, ← mkLocTy tMono, metadata, ← MkLExprParams.elabIdent T s, lmonoty]
   | _ => throwUnsupportedSyntax
 
 declare_syntax_cat lbvarmono
@@ -1481,7 +1922,7 @@ meta def elabLBVarMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
   | `(lbvarmono| %$n:num) => do
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    return mkAppN (.const ``LExpr.bvar []) #[tMono, metadata, mkNatLit n.getNat]
+    return mkAppN (.const ``LExpr.bvar []) #[tMono, ← mkLocTy tMono, metadata, mkNatLit n.getNat]
   | _ => throwUnsupportedSyntax
 scoped syntax lbvarmono : lexprmono
 
@@ -1494,13 +1935,13 @@ meta def elabLFVarMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let none ← mkNone (mkConst ``LMonoTy)
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    return mkAppN (.const ``LExpr.fvar []) #[tMono, metadata, ← MkLExprParams.elabIdent T i, none]
+    return mkAppN (.const ``LExpr.read []) #[tMono, ← mkLocTy tMono, metadata, ← MkLExprParams.elabIdent T i, none]
   | `(lfvarmono| ($i:lidentmono : $ty:lmonoty)) => do
     let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy ty
     let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
     let metadata ← MkLExprParams.defaultMetadata T
     let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-    return mkAppN (.const ``LExpr.fvar []) #[tMono, metadata, ← MkLExprParams.elabIdent T i, lmonoty]
+    return mkAppN (.const ``LExpr.read []) #[tMono, ← mkLocTy tMono, metadata, ← MkLExprParams.elabIdent T i, lmonoty]
   | _ => throwUnsupportedSyntax
 scoped syntax lfvarmono : lexprmono
 
@@ -1550,25 +1991,25 @@ meta partial def elabLExprMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let e' ← elabLExprMono (T:=T) e
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
-     return mkAppN (.const ``LExpr.absUntyped []) #[tMono, metadata, e']
+     return mkAppN (.const ``LExpr.absUntyped []) #[tMono, ← mkLocTy tMono, metadata, e']
   | `(lexprmono| λ ($mty:lmonoty): $e:lexprmono) => do
      let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy mty
      let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
      let e' ← elabLExprMono (T:=T) e
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
-     return mkAppN (.const ``LExpr.abs []) #[tMono, metadata, mkStrLit "", lmonoty, e']
+     return mkAppN (.const ``LExpr.abs []) #[tMono, ← mkLocTy tMono, metadata, mkStrLit "", lmonoty, e']
   | `(lexprmono| ∀ $e:lexprmono) => do
      let e' ← elabLExprMono (T:=T) e
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
-     return mkAppN (.const ``LExpr.allUntyped []) #[tMono, metadata, e']
+     return mkAppN (.const ``LExpr.allUntyped []) #[tMono, ← mkLocTy tMono, metadata, e']
   | `(lexprmono| ∀ {$tr}$e:lexprmono) => do
      let e' ← elabLExprMono (T:=T) e
      let tr' ← elabLExprMono (T:=T) tr
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
-     return mkAppN (.const ``LExpr.allUntypedTr []) #[tMono, metadata, tr', e']
+     return mkAppN (.const ``LExpr.allUntypedTr []) #[tMono, ← mkLocTy tMono, metadata, tr', e']
   | `(lexprmono| ∀ ($mty:lmonoty): $e:lexprmono) => do
      let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy mty
      let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
@@ -1576,7 +2017,7 @@ meta partial def elabLExprMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.all []) #[tMono, metadata, emptyName, lmonoty, e']
+     return mkAppN (.const ``LExpr.all []) #[tMono, ← mkLocTy tMono, metadata, emptyName, lmonoty, e']
   | `(lexprmono| ∀ ($mty:lmonoty):{$tr} $e:lexprmono) => do
      let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy mty
      let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
@@ -1585,7 +2026,7 @@ meta partial def elabLExprMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.allTr []) #[tMono, metadata, emptyName, lmonoty, tr', e']
+     return mkAppN (.const ``LExpr.allTr []) #[tMono, ← mkLocTy tMono, metadata, emptyName, lmonoty, tr', e']
   | `(lexprmono| ∃ ($mty:lmonoty): $e:lexprmono) => do
      let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy mty
      let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
@@ -1593,7 +2034,7 @@ meta partial def elabLExprMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.exist []) #[tMono, metadata, emptyName, lmonoty, e']
+     return mkAppN (.const ``LExpr.exist []) #[tMono, ← mkLocTy tMono, metadata, emptyName, lmonoty, e']
   | `(lexprmono| ∃ ($mty:lmonoty):{$tr} $e:lexprmono) => do
      let lmonoty ← Lambda.LTy.Syntax.elabLMonoTy mty
      let lmonoty ← mkSome (mkConst ``LMonoTy) lmonoty
@@ -1602,37 +2043,37 @@ meta partial def elabLExprMono [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
      let metadata ← MkLExprParams.defaultMetadata T
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.existTr []) #[tMono, metadata, emptyName, lmonoty, tr', e']
+     return mkAppN (.const ``LExpr.existTr []) #[tMono, ← mkLocTy tMono, metadata, emptyName, lmonoty, tr', e']
   | `(lexprmono| ∃ $e:lexprmono) => do
      let e' ← elabLExprMono (T:=T) e
      let metadata ← MkLExprParams.defaultMetadata T
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-     return mkAppN (.const ``LExpr.existUntyped []) #[tMono, metadata, e']
+     return mkAppN (.const ``LExpr.existUntyped []) #[tMono, ← mkLocTy tMono, metadata, e']
   | `(lexprmono| ∃{$tr} $e:lexprmono) => do
      let e' ← elabLExprMono (T:=T) e
      let tr' ← elabLExprMono (T:=T) tr
      let metadata ← MkLExprParams.defaultMetadata T
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-     return mkAppN (.const ``LExpr.existUntypedTr []) #[tMono, metadata, tr', e']
+     return mkAppN (.const ``LExpr.existUntypedTr []) #[tMono, ← mkLocTy tMono, metadata, tr', e']
   | `(lexprmono| ($e1:lexprmono $e2:lexprmono)) => do
      let e1' ← elabLExprMono (T:=T) e1
      let e2' ← elabLExprMono (T:=T) e2
      let metadata ← MkLExprParams.defaultMetadata T
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-     return mkAppN (.const ``LExpr.app []) #[tMono, metadata, e1', e2']
+     return mkAppN (.const ``LExpr.app []) #[tMono, ← mkLocTy tMono, metadata, e1', e2']
   | `(lexprmono| $e1:lexprmono == $e2:lexprmono) => do
      let e1' ← elabLExprMono (T:=T) e1
      let e2' ← elabLExprMono (T:=T) e2
      let metadata ← MkLExprParams.defaultMetadata T
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-     return mkAppN (.const ``LExpr.eq []) #[tMono, metadata, e1', e2']
+     return mkAppN (.const ``LExpr.eq []) #[tMono, ← mkLocTy tMono, metadata, e1', e2']
   | `(lexprmono| if $e1:lexprmono then $e2:lexprmono else $e3:lexprmono) => do
      let e1' ← elabLExprMono (T:=T) e1
      let e2' ← elabLExprMono (T:=T) e2
      let e3' ← elabLExprMono (T:=T) e3
      let metadata ← MkLExprParams.defaultMetadata T
      let tMono ← mkAppM ``LExprParams.mono #[MkLExprParams.toExpr T]
-     return mkAppN (.const ``LExpr.ite []) #[tMono, metadata, e1', e2', e3']
+     return mkAppN (.const ``LExpr.ite []) #[tMono, ← mkLocTy tMono, metadata, e1', e2', e3']
   | `(lexprmono| ($e:lexprmono)) => elabLExprMono (T:=T) e
   | _ => throwUnsupportedSyntax
 
@@ -1701,29 +2142,29 @@ meta def elabLConst [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
     let lconstVal ← mkAppM ``LConst.intConst #[mkIntLit n]
-    return mkAppN (.const ``LExpr.const []) #[tParams, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tParams, ← mkLocTy tParams, metadata, lconstVal]
   | `(lconst| #-$n:num) => do
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
     let lconstVal ← mkAppM ``LConst.intConst #[mkNegLit n]
-    return mkAppN (.const ``LExpr.const []) #[tParams, metadata, lconstVal]
+    return mkAppN (.const ``LExpr.const []) #[tParams, ← mkLocTy tParams, metadata, lconstVal]
   | `(lconst| #true)    => do
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.boolConst []) #[tParams, metadata, toExpr true]
+    return mkAppN (.const ``LExpr.boolConst []) #[tParams, ← mkLocTy tParams, metadata, toExpr true]
   | `(lconst| #false)   =>  do
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.boolConst []) #[tParams, metadata, toExpr false]
+    return mkAppN (.const ``LExpr.boolConst []) #[tParams, ← mkLocTy tParams, metadata, toExpr false]
   | `(lconst| #$s:ident) => do
     let s := toString s.getId
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.const []) #[tParams, metadata, mkStrLit s]
+    return mkAppN (.const ``LExpr.const []) #[tParams, ← mkLocTy tParams, metadata, mkStrLit s]
   | _ => throwUnsupportedSyntax
 
 declare_syntax_cat lop
@@ -1738,14 +2179,14 @@ meta def elabLOp [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.op []) #[tParams, metadata, ident, none]
+    return mkAppN (.const ``LExpr.op []) #[tParams, ← mkLocTy tParams, metadata, ident, none]
   | `(lop| (~$s:lident : $ty:lty)) => do
     let lty ← Lambda.LTy.Syntax.elabLTy ty
     let lty ← mkSome (mkConst ``LTy) lty
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.op []) #[tParams, metadata, ← MkLExprParams.elabIdent T s, lty]
+    return mkAppN (.const ``LExpr.op []) #[tParams, ← mkLocTy tParams, metadata, ← MkLExprParams.elabIdent T s, lty]
   | _ => throwUnsupportedSyntax
 
 declare_syntax_cat lbvar
@@ -1756,7 +2197,7 @@ meta def elabLBVar [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.bvar []) #[tParams, metadata, mkNatLit n.getNat]
+    return mkAppN (.const ``LExpr.bvar []) #[tParams, ← mkLocTy tParams, metadata, mkNatLit n.getNat]
   | _ => throwUnsupportedSyntax
 scoped syntax lbvar : lexpr
 
@@ -1770,14 +2211,14 @@ meta def elabLFVar [MkLExprParams T] : Lean.Syntax → MetaM Expr
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.fvar []) #[tParams, metadata, ← MkLExprParams.elabIdent T i, none]
+    return mkAppN (.const ``LExpr.read []) #[tParams, ← mkLocTy tParams, metadata, ← MkLExprParams.elabIdent T i, none]
   | `(lfvar| ($i:lident : $ty:lty)) => do
     let lty ← Lambda.LTy.Syntax.elabLTy ty
     let lty ← mkSome (mkConst ``LTy) lty
     let metadata ← MkLExprParams.defaultMetadata T
     let baseParams := MkLExprParams.toExpr T
     let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-    return mkAppN (.const ``LExpr.fvar []) #[tParams, metadata, ← MkLExprParams.elabIdent T i, lty]
+    return mkAppN (.const ``LExpr.read []) #[tParams, ← mkLocTy tParams, metadata, ← MkLExprParams.elabIdent T i, lty]
   | _ => throwUnsupportedSyntax
 scoped syntax lfvar : lexpr
 
@@ -1827,7 +2268,7 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.absUntyped []) #[tParams, metadata, e']
+     return mkAppN (.const ``LExpr.absUntyped []) #[tParams, ← mkLocTy tParams, metadata, e']
   | `(lexpr| λ ($mty:lty): $e:lexpr) => do
      let lty ← Lambda.LTy.Syntax.elabLTy mty
      let lty ← mkSome (mkConst ``LTy) lty
@@ -1835,20 +2276,20 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.abs []) #[tParams, metadata, mkStrLit "", lty, e']
+     return mkAppN (.const ``LExpr.abs []) #[tParams, ← mkLocTy tParams, metadata, mkStrLit "", lty, e']
   | `(lexpr| ∀ $e:lexpr) => do
      let e' ← elabLExpr (T:=T) e
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.allUntyped []) #[tParams, metadata, e']
+     return mkAppN (.const ``LExpr.allUntyped []) #[tParams, ← mkLocTy tParams, metadata, e']
   | `(lexpr| ∀{$tr}$e:lexpr) => do
      let e' ← elabLExpr (T:=T) e
      let tr' ← elabLExpr (T:=T) tr
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.allUntypedTr []) #[tParams, metadata, tr', e']
+     return mkAppN (.const ``LExpr.allUntypedTr []) #[tParams, ← mkLocTy tParams, metadata, tr', e']
   | `(lexpr| ∀ ($mty:lty): $e:lexpr) => do
      let lty ← Lambda.LTy.Syntax.elabLTy mty
      let lty ← mkSome (mkConst ``LTy) lty
@@ -1857,7 +2298,7 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.all []) #[tParams, metadata, emptyName, lty, e']
+     return mkAppN (.const ``LExpr.all []) #[tParams, ← mkLocTy tParams, metadata, emptyName, lty, e']
   | `(lexpr| ∀ ($mty:lty): {$tr}$e:lexpr) => do
      let lty ← Lambda.LTy.Syntax.elabLTy mty
      let lty ← mkSome (mkConst ``LTy) lty
@@ -1867,7 +2308,7 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.allTr []) #[tParams, metadata, emptyName, lty, tr', e']
+     return mkAppN (.const ``LExpr.allTr []) #[tParams, ← mkLocTy tParams, metadata, emptyName, lty, tr', e']
   | `(lexpr| ∃ ($mty:lty): $e:lexpr) => do
      let lty ← Lambda.LTy.Syntax.elabLTy mty
      let lty ← mkSome (mkConst ``LTy) lty
@@ -1876,7 +2317,7 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.exist []) #[tParams, metadata, emptyName, lty, e']
+     return mkAppN (.const ``LExpr.exist []) #[tParams, ← mkLocTy tParams, metadata, emptyName, lty, e']
   | `(lexpr| ∃ ($mty:lty): {$tr}$e:lexpr) => do
      let lty ← Lambda.LTy.Syntax.elabLTy mty
      let lty ← mkSome (mkConst ``LTy) lty
@@ -1886,34 +2327,34 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
      let emptyName := mkStrLit ""
-     return mkAppN (.const ``LExpr.existTr []) #[tParams, metadata, emptyName, lty, tr', e']
+     return mkAppN (.const ``LExpr.existTr []) #[tParams, ← mkLocTy tParams, metadata, emptyName, lty, tr', e']
   | `(lexpr| ∃ $e:lexpr) => do
      let e' ← elabLExpr (T:=T) e
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.existUntyped []) #[tParams, metadata, e']
+     return mkAppN (.const ``LExpr.existUntyped []) #[tParams, ← mkLocTy tParams, metadata, e']
   | `(lexpr| ∃ {$tr} $e:lexpr) => do
      let e' ← elabLExpr (T:=T) e
      let tr' ← elabLExpr (T:=T) tr
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.existUntypedTr []) #[tParams, metadata, tr', e']
+     return mkAppN (.const ``LExpr.existUntypedTr []) #[tParams, ← mkLocTy tParams, metadata, tr', e']
   | `(lexpr| ($e1:lexpr $e2:lexpr)) => do
      let e1' ← elabLExpr (T:=T) e1
      let e2' ← elabLExpr (T:=T) e2
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.app []) #[tParams, metadata, e1', e2']
+     return mkAppN (.const ``LExpr.app []) #[tParams, ← mkLocTy tParams, metadata, e1', e2']
   | `(lexpr| $e1:lexpr == $e2:lexpr) => do
      let e1' ← elabLExpr (T:=T) e1
      let e2' ← elabLExpr (T:=T) e2
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.eq []) #[tParams, metadata, e1', e2']
+     return mkAppN (.const ``LExpr.eq []) #[tParams, ← mkLocTy tParams, metadata, e1', e2']
   | `(lexpr| if $e1:lexpr then $e2:lexpr else $e3:lexpr) => do
      let e1' ← elabLExpr (T:=T) e1
      let e2' ← elabLExpr (T:=T) e2
@@ -1921,7 +2362,7 @@ meta partial def elabLExpr [MkLExprParams T] : Lean.Syntax → MetaM Expr
      let metadata ← MkLExprParams.defaultMetadata T
      let baseParams := MkLExprParams.toExpr T
      let tParams := mkApp2 (mkConst ``LExprParamsT.mk) baseParams (mkConst ``LTy)
-     return mkAppN (.const ``LExpr.ite []) #[tParams, metadata, e1', e2', e3']
+     return mkAppN (.const ``LExpr.ite []) #[tParams, ← mkLocTy tParams, metadata, e1', e2', e3']
   | `(lexpr| ($e:lexpr)) => elabLExpr (T:=T) e
   | _ => throwUnsupportedSyntax
 
@@ -1947,8 +2388,8 @@ end Syntax
 
 /-- `mkApp` distributes over list append. -/
 theorem mkApp_append {T : LExprParamsT}
-    (m : T.base.Metadata) (fn : LExpr T)
-    (xs ys : List (LExpr T)) :
+    (m : T.base.Metadata) (fn : LExpr T L)
+    (xs ys : List (LExpr T L)) :
     LExpr.mkApp m fn (xs ++ ys) = LExpr.mkApp m (LExpr.mkApp m fn xs) ys := by
   induction xs generalizing fn with
   | nil => simp [LExpr.mkApp]
@@ -1956,7 +2397,7 @@ theorem mkApp_append {T : LExprParamsT}
 
 /-- `eraseMetadata` commutes with `mkApp`. -/
 theorem eraseMetadata_mkApp {T : LExprParamsT}
-    (m : T.base.Metadata) (op : LExpr T) (args : List (LExpr T)) :
+    (m : T.base.Metadata) (op : LExpr T L) (args : List (LExpr T L)) :
     (LExpr.mkApp m op args).eraseMetadata =
       LExpr.mkApp () op.eraseMetadata (args.map LExpr.eraseMetadata) := by
   induction args generalizing op with
@@ -2024,11 +2465,11 @@ end
 /-- Replace, in the type annotations of an expression and the sorts of its constants, every
     nullary type constructor that `σ` maps by its sort. -/
 @[expose] def LExpr.substOpaque {T : LExprParams} (σ : OpaqueTypeSubst) :
-    LExpr T.mono → LExpr T.mono
+    LExprM T → LExprM T
   | .const m c => .const m (c.substOpaque σ)
   | .op m o ty => .op m o (ty.map (LMonoTy.substOpaque σ))
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x (ty.map (LMonoTy.substOpaque σ))
+  | .read m x ty => .read m x (ty.map (LMonoTy.substOpaque σ))
   | .abs m n ty e => .abs m n (ty.map (LMonoTy.substOpaque σ)) (e.substOpaque σ)
   | .quant m k n ty tr e =>
     .quant m k n (ty.map (LMonoTy.substOpaque σ)) (tr.substOpaque σ) (e.substOpaque σ)
@@ -2046,11 +2487,11 @@ of pairs of names. -/
 /-- Rename each free-variable occurrence `x : ty` to `ρ x ty`. -/
 @[expose] def LExpr.relabelFvars {T : LExprParams}
     (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    LExpr T.mono → LExpr T.mono
+    LExprM T → LExprM T
   | .const m c => .const m c
   | .op m o ty => .op m o ty
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m (ρ x ty) ty
+  | .read m x ty => .read m (ρ x ty) ty
   | .abs m n ty e => .abs m n ty (e.relabelFvars ρ)
   | .quant m k n ty tr e => .quant m k n ty (tr.relabelFvars ρ) (e.relabelFvars ρ)
   | .app m f a => .app m (f.relabelFvars ρ) (a.relabelFvars ρ)
@@ -2097,11 +2538,11 @@ end
     annotations, and the operator of every datatype value inside a constant by `dataRen g`. -/
 @[expose] def LExpr.renameOps {T : LExprParams} [Inhabited T.IDMeta]
     (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    LExpr T.mono → LExpr T.mono
+    LExprM T → LExprM T
   | .const m c => .const m (c.renameData (dataRen g))
   | .op m o ty => .op m (g o ty) ty
   | .bvar m i => .bvar m i
-  | .fvar m x ty => .fvar m x ty
+  | .read m x ty => .read m x ty
   | .abs m n ty e => .abs m n ty (renameOps g e)
   | .quant m k n ty tr e => .quant m k n ty (renameOps g tr) (renameOps g e)
   | .app m f a => .app m (renameOps g f) (renameOps g a)
@@ -2132,11 +2573,11 @@ end
 
 /-- Every type constructor name the type annotations of an expression and the sorts of its
     constants mention satisfies `p`. -/
-@[expose] def LExpr.allTyNames {T : LExprParams} (p : String → Bool) : LExpr T.mono → Bool
+@[expose] def LExpr.allTyNames {T : LExprParams} (p : String → Bool) : LExprM T → Bool
   | .const _ c => c.allTyNames p
   | .op _ _ ty => ty.all (·.allTyNames p)
   | .bvar _ _ => true
-  | .fvar _ _ ty => ty.all (·.allTyNames p)
+  | .read _ _ ty => ty.all (·.allTyNames p)
   | .abs _ _ ty e => ty.all (·.allTyNames p) && e.allTyNames p
   | .quant _ _ _ ty tr e => ty.all (·.allTyNames p) && tr.allTyNames p && e.allTyNames p
   | .app _ f a => f.allTyNames p && a.allTyNames p

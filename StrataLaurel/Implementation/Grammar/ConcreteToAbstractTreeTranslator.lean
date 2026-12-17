@@ -814,9 +814,9 @@ def parseProcedure (arg : Arg) : TransM Procedure := do
     | TransM.error s!"parseProcedure expects operation"
 
   -- Transitional shim: normalize legacy `procedure` shapes to the current
-  -- 13-argument form (`name typeParams parameters returnType returnParameters
-  -- throws requires invokeOn entry implicit frame opaqueSpec body`). Older producers emitted a
-  -- shape lacking the newer args — `typeParams` (polymorphism), `throws`
+  -- 14-argument form (`name typeParams parameters returnType returnParameters
+  -- throws requires invokeOn entry implicit frame unverified opaqueSpec body`). Older producers
+  -- emitted a shape lacking the newer args — `typeParams` (polymorphism), `throws`
   -- (exceptions), and `entry` — in various combinations: an absent slot is
   -- spliced for each missing arg so a post-CR binary can still consume Ion
   -- artifacts produced against a previous grammar. (The exceptional
@@ -852,10 +852,15 @@ def parseProcedure (arg : Arg) : TransM Procedure := do
     if op.name == q`Laurel.procedure && args.size == 12 then
       (args.extract 0 10).push absentOpt ++ args.extract 10 12
     else args
+  let args : Array Arg :=
+    if op.name == q`Laurel.procedure && args.size == 13 then
+      (args.extract 0 11).push absentOpt ++ args.extract 11 13
+    else args
 
   match op.name, args with
   | q`Laurel.procedure, #[nameArg, typeParamsArg, paramArg, returnTypeArg, returnParamsArg,
-      throwsArg, requiresArg, invokeOnArg, entryArg, implicitArg, frameArg, opaqueSpecArg, bodyArg] =>
+      throwsArg, requiresArg, invokeOnArg, entryArg, implicitArg, frameArg, unverifiedArg,
+      opaqueSpecArg, bodyArg] =>
 
     let name ← translateIdent nameArg
     let typeArgs ← translateTypeParams typeParamsArg
@@ -920,6 +925,11 @@ def parseProcedure (arg : Arg) : TransM Procedure := do
       | .option _ (some (.op frameOp)) => match frameOp.name, frameOp.args with
         | q`Laurel.frameClause, #[] => pure true
         | _, _ => TransM.error s!"Expected frameClause operation, got {repr frameOp.name}"
+      | _ => pure false
+    let isUnverified ← match unverifiedArg with
+      | .option _ (some (.op unverifiedOp)) => match unverifiedOp.name, unverifiedOp.args with
+        | q`Laurel.unverifiedClause, #[] => pure true
+        | _, _ => TransM.error s!"Expected unverifiedClause operation, got {repr unverifiedOp.name}"
       | _ => pure false
     if isInterpretEntry && !parameters.isEmpty then
       TransM.error s!"entry procedure '{name.text}' cannot take inputs: \
@@ -1042,6 +1052,7 @@ def parseProcedure (arg : Arg) : TransM Procedure := do
       isInterpretEntry := isInterpretEntry
       isImplicit := isImplicit
       isFrame := isFrame
+      isUnverified := isUnverified
       throwsType := throwsType
       throwsBinding := throwsBinding
       throwsInferred := throwsInferred
@@ -1051,7 +1062,7 @@ def parseProcedure (arg : Arg) : TransM Procedure := do
       body := procBody
     }
   | q`Laurel.procedure, args =>
-    TransM.error s!"parseProcedure expects 13 arguments (or a legacy 8/9/10/11/12-arg shape the \
+    TransM.error s!"parseProcedure expects 14 arguments (or a legacy 8/9/10/11/12/13-arg shape the \
       shim upgrades), got {args.size} (stale-arity op — regenerate the producer's Laurel \
       bindings, e.g. `strata javaGen Laurel`)"
   | _, _ =>

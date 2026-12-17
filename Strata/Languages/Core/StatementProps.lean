@@ -33,7 +33,8 @@ call type arguments makes it ground.
 
 Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedureNames_ite`,
 `CallArg.getInputExprs_cons_*` and `CallArg.getLhs_cons_*`. `Statement.AllDeclTys.and_imp`
-combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
+combines two properties of every declared type; `Statements.AllDeclTys.append` holds of a
+concatenation; `Statement.AllDeclTys.of_mem_initTypes` carries
 a property of every declared type to the list `initTypes`, and
 `Statement.AllDeclTys.of_declaredTypes` derives one for a statement without calls from the types
 it declares variables at. `Statement.AllDeclTys.of_stmtCollect`
@@ -168,7 +169,7 @@ theorem CallArg.getInputExprs_cons_inArg (e : Expression.Expr)
 theorem CallArg.getInputExprs_cons_inoutArg (id : Expression.Ident)
     (rest : List (CallArg Expression)) :
     CallArg.getInputExprs (.inoutArg id :: rest)
-      = LExpr.fvar Core.coreLoc id none :: CallArg.getInputExprs rest := by
+      = LExpr.read Core.coreLoc id none :: CallArg.getInputExprs rest := by
   rfl
 
 /-- An output argument contributes no expression to the call inputs. -/
@@ -227,7 +228,7 @@ theorem CallArg.mem_getInputExprs_replaceInArgs :
     ∀ (args : List (CallArg Expression)) (es : List Expression.Expr),
       (CallArg.getInputExprs args).length ≤ es.length →
       ∀ e ∈ CallArg.getInputExprs (CallArg.replaceInArgs args es),
-        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.fvar Core.coreLoc id none := by
+        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.read Core.coreLoc id none := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -277,9 +278,9 @@ theorem CallArg.getInputExprs_replaceInArgs_getElem? :
       newExprs.length = (CallArg.getInputExprs args).length →
       ∀ i : Nat, (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]? = newExprs[i]? ∨
         ∃ id, (CallArg.getInputExprs args)[i]? = some
-            (LExpr.fvar Core.coreLoc id none : Expression.Expr) ∧
+            (LExpr.read Core.coreLoc id none : Expression.Expr) ∧
           (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]?
-            = some (LExpr.fvar Core.coreLoc id none : Expression.Expr) := by
+            = some (LExpr.read Core.coreLoc id none : Expression.Expr) := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -739,6 +740,13 @@ theorem Statements.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
 
 end
 
+/-- Every declared type of a concatenation satisfies `p` when every one of each part does. -/
+theorem Statements.AllDeclTys.append {p : LTy → Prop} :
+    ∀ (a b : List Statement), Statements.AllDeclTys p a → Statements.AllDeclTys p b →
+      Statements.AllDeclTys p (a ++ b)
+  | [], _, _, hb => hb
+  | _ :: a, b, ha, hb => ⟨ha.1, Statements.AllDeclTys.append a b ha.2 hb⟩
+
 mutual
 
 /-- If every declared type of a statement (`Statement.AllDeclTys`) satisfies `p`, so does every
@@ -931,7 +939,7 @@ theorem CallArg.getInputExprs_map_types (f : LMonoTy → LMonoTy)
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inArg, ih]
     | inoutArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inoutArg, ih]
-      rw [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none]
+      simp [mapExprTys, LocShape.mapChildren_identifier]
     | outArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_outArg, ih]
 
@@ -1004,7 +1012,7 @@ theorem CallArg.getInputExprs_annotations {A : LMonoTy → Bool}
       | .inoutArg _ => true
       | .outArg _ => true) :
     ∀ e ∈ CallArg.getInputExprs args,
-      (∃ m x, e = LExpr.fvar m x none) ∨ allExprTys A e = true := by
+      (∃ m x, e = LExpr.read m x none) ∨ allExprTys A e = true := by
   induction args with
   | nil =>
     intro e he

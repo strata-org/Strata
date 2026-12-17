@@ -167,7 +167,7 @@ inductive HavocEng (R : ChoiceRecord P) (f : P.Factory) :
     SemanticStore P → List P.Ident → SemanticStore P → Prop where
   | nil {σ : SemanticStore P} : HavocEng R f σ [] σ
   | cons {σ σ₁ σ₂ : SemanticStore P} {x : P.Ident} {xs : List P.Ident} :
-      EvalCmdEngE P R f σ (.set x .nondet MetaData.empty) σ₁ [] →
+      EvalCmdEngE P R f σ (.set (P.ofIdent x) .nondet MetaData.empty) σ₁ [] →
       HavocEng R f σ₁ xs σ₂ → HavocEng R f σ (x :: xs) σ₂
 
 /-- The abstract-call arm of the engine-realizable command relation: the reference
@@ -891,7 +891,7 @@ inductive OracleStepE (E : OracleCmdRel P) :
   ∃ base, c = .cmd base ∧ EvalCmdEngE P (ChoiceRecord.typed P) f σ base σ' evs ∧
     ((CmdDeterministic base = true ∧ o' = o) ∨
       ∃ x v, o = v :: o' ∧ σ' x = some v ∧
-        ((∃ ty md, base = .init x ty .nondet md) ∨ ∃ md, base = .set x .nondet md))
+        ((∃ ty md, base = .init x ty .nondet md) ∨ ∃ md, base = .set (P.ofIdent x) .nondet md))
 
 /-- The havoc of the names `xs` from the store `σ` to `σ'`, reading its values off an oracle: one
     oracle-reading nondeterministic `set` per name, in order (`OracleCmdBase`), each popping the
@@ -900,7 +900,7 @@ inductive HavocOracle (f : P.Factory) :
     SemanticStore P → List P.Ident → SemanticStore P → List P.Val → List P.Val → Prop where
   | nil {σ : SemanticStore P} {o : List P.Val} : HavocOracle f σ [] σ o o
   | cons {σ σ₁ σ₂ : SemanticStore P} {x : P.Ident} {xs : List P.Ident} {o o₁ o₂ : List P.Val} :
-      OracleCmdBase f σ (.cmd (.set x .nondet MetaData.empty)) σ₁ [] o o₁ →
+      OracleCmdBase f σ (.cmd (.set (P.ofIdent x) .nondet MetaData.empty)) σ₁ [] o o₁ →
       HavocOracle f σ₁ xs σ₂ o₁ o₂ → HavocOracle f σ (x :: xs) σ₂ o o₂
 
 /-- The call arm over the callee-command relation `E`: the reference `call_sem` rule, whose body

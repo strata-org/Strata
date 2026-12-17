@@ -265,7 +265,7 @@ def wf (dts : List (LDatatype Unit)) (quantified : Bool) :
 /-- The sequence operation the operator or free variable `e` names (`ProgramInfo.base`), with its
     element type, when `e` carries its type annotation. -/
 private def seqOpAt? (info : ProgramInfo) : Expression.Expr → Option (SeqOpKind × LMonoTy)
-  | .op _ n (some ty) | .fvar _ n (some ty) =>
+  | .op _ n (some ty) | .read _ n (some ty) =>
     match CoreOp.ofString (info.base n.name) with
     | .seq k => (elemOfOpTy ty).map fun a => (k, rewriteTy a)
     | _ => none
@@ -282,7 +282,7 @@ private def seqOpRule (info : ProgramInfo) : Simplify.NodeRule := fun e =>
         args.any (LExpr.sizeCached ·.2 > maxRewrittenSize) then none else
     opTerm k a (args.map (·.2))
   | none => match e with
-    | .fvar .. => (seqOpAt? info e).bind fun (k, a) => opTerm k a []
+    | .read .. => (seqOpAt? info e).bind fun (k, a) => opTerm k a []
     | _ => none
 
 /-- The record a sequence literal stands for: `litRec` of its elements, each rewritten in

@@ -122,14 +122,14 @@ def perFieldOpsTyped : Bool :=
     let typeTag := tcon LowerComposites.typeTagTy
     let refTy := Lambda.LMonoTy.arrow composite Lambda.LMonoTy.int
     let readOk := match ops.readField { owner := "Account", field := "balance" }
-        (.fvar default ⟨"o", ()⟩ none) with
+        (.read default (.var ⟨"o", ()⟩) none) with
       | .ok e =>
           headOpHasType "select" (Lambda.LMonoTy.arrow mapInt
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.int)) e &&
           containsOpWithType LowerComposites.refAccessor refTy e
       | .error _ => false
     let writeOk := match ops.writeField { owner := "Account", field := "balance" }
-        (.fvar default ⟨"o", ()⟩ none) (.fvar default ⟨"v", ()⟩ none) .empty with
+        (.read default (.var ⟨"o", ()⟩) none) (.read default (.var ⟨"v", ()⟩) none) .empty with
       | .ok [.cmd (.set _ (.det e) _)] =>
           headOpHasType "update" (Lambda.LMonoTy.arrow mapInt
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
@@ -145,14 +145,14 @@ def perFieldOpsTyped : Bool :=
           headOpHasType "Int.Add" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.int)) next
       | _ => false
-    let allocated := ops.allocated (.fvar default ⟨"o", ()⟩ none)
+    let allocated := ops.allocated (.read default (.var ⟨"o", ()⟩) none)
     readOk && writeOk && allocOk &&
       headOpHasType "Int.Lt" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
         (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.bool)) allocated &&
       containsOpWithType LowerComposites.refAccessor refTy allocated &&
       headOpHasType "Int.Le" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
         (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.bool))
-        (ops.monotone (.fvar default ⟨"n0", ()⟩ none) (.fvar default ⟨"n1", ()⟩ none))
+        (ops.monotone (.read default (.var ⟨"n0", ()⟩) none) (.read default (.var ⟨"n1", ()⟩) none))
 
 #guard perFieldOpsTyped
 

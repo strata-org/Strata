@@ -214,7 +214,7 @@ type on the reference's tag, which a test of the array type's constraint with th
 def withNoObject (prog : UnorderedProgram) : UnorderedProgram :=
   let tag : LConstr Unit := { name := ⟨LowerComposites.tagCtor noObjectTag, ()⟩, args := [] }
   let admit (c : ConstrainedDecl) : Expr :=
-    mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr
+    mkApp (LocExpr.ofCore (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr)
       [Lambda.LExpr.eq Core.coreLoc (mkFvar c.binder.name) noObject, c.constraint]
   { prog with
     datatypes := prog.datatypes.map fun d =>

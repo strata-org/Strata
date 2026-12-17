@@ -1264,7 +1264,7 @@ info: error: Procedure 'P': [P]: a CFG-local shadows a procedure formal, output,
 #eval (Std.format (Core.typeCheck .default (translatePgm shadowFormalPgm).stripMetaData))
 
 /-- The variable `x`, unannotated. -/
-private def xVar : Core.Expression.Expr := Lambda.LExpr.fvar Core.coreLoc "x" none
+private def xVar : Core.Expression.Expr := Lambda.LExpr.read Core.coreLoc "x" none
 
 /-- A procedure `P` with no type parameters, the inputs `inputs`, the outputs `outputs`, and the
     CFG body `blocks` entered at `entry`. -/
@@ -1375,7 +1375,7 @@ private def sharedVarAst (next : String) : Core.Program :=
                           .cmd (.set "y" (.det xVar) .empty)],
                  transfer := .jump next }),
      ("dead", { cmds := [.cmd (.init "w" (.forAll [] (.ftvar "b")) .nondet .empty),
-                         .cmd (.set "z" (.det (.fvar Core.coreLoc "w" none)) .empty)],
+                         .cmd (.set "z" (.det (.read Core.coreLoc "w" none)) .empty)],
                 transfer := .finish .empty }),
      ("exit", { cmds := [], transfer := .finish .empty })]
 
@@ -1468,7 +1468,7 @@ info: "Procedure 'P': Rigid type variable 'a' was refined to 'bool'"
   (Std.format (Core.typeCheck .default (translatePgm guardSolvedEarlierPgm).stripMetaData)).pretty
 
 /-- The local `c`, unannotated. -/
-private def cVar : Core.Expression.Expr := Lambda.LExpr.fvar Core.coreLoc "c" none
+private def cVar : Core.Expression.Expr := Lambda.LExpr.read Core.coreLoc "c" none
 
 /-- `entry` declares `c` at the written type variable `b` and branches on it; the guard check
     unifies `b` with `bool`. -/
@@ -1622,7 +1622,7 @@ open Lambda in
 /-- The `(name, type)` annotation of every free variable and operator in `e`,
 left to right. -/
 private def exprAnnots : Core.Expression.Expr → List (String × String)
-  | .fvar _ x ty => [(toString (Std.format x), toString (Std.format ty))]
+  | .read _ x ty => [(toString (Std.format x), toString (Std.format ty))]
   | .op _ o ty => [(toString (Std.format o), toString (Std.format ty))]
   | .app _ a b => exprAnnots a ++ exprAnnots b
   | .eq _ a b => exprAnnots a ++ exprAnnots b
@@ -2489,7 +2489,7 @@ private def guardProgram (guard : Core.Expression.Expr) : Core.Program :=
 /-- `∀ z : bool. (v == v)` for the free variable `v`. The binder is annotated, since nothing
     else would fix its type. -/
 private def forallEqGuard (v : String) : Core.Expression.Expr :=
-  let fv : Core.Expression.Expr := .fvar Core.coreLoc ⟨v, ()⟩ none
+  let fv : Core.Expression.Expr := .read Core.coreLoc ⟨v, ()⟩ none
   .quant Core.coreLoc .all "z" (some .bool) (.bvar Core.coreLoc 0) (.eq Core.coreLoc fv fv)
 
 /--
@@ -2517,7 +2517,7 @@ accepted. -/
 
 /-- A CFG whose loop header `h` carries the loop invariant `inv`. -/
 private def invariantProgram (inv : Core.Expression.Expr) : Core.Program :=
-  let x : Core.Expression.Expr := .fvar Core.coreLoc ⟨"x", ()⟩ none
+  let x : Core.Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ none
   guardBlocksProgram
     [("entry", { cmds := [], transfer := .jump "h" }),
      ("h", { cmds := [], transfer := .condGoto x "h" "done" .empty,
@@ -2588,8 +2588,8 @@ private def initGuardProgram : Core.Program :=
   guardBlocksProgram
     [("entry", { cmds := [], transfer := .jump "b" }),
      ("b", { cmds := [.cmd (.init "y" (.forAll [] (.tcons "bool" [])) (.det xVar) .empty)],
-             transfer := .condGoto (.eq Core.coreLoc (.fvar Core.coreLoc "y" none)
-                                    (.fvar Core.coreLoc "y" none)) "a" "a"
+             transfer := .condGoto (.eq Core.coreLoc (.read Core.coreLoc "y" none)
+                                    (.read Core.coreLoc "y" none)) "a" "a"
                .empty }),
      ("a", { cmds := [], transfer := .finish .empty })]
 

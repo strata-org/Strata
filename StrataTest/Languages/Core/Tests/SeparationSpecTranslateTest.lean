@@ -258,7 +258,7 @@ spec separation(h) {
 #eval postBinders noClashPgm
 
 /-- The names of all binders of an expression. -/
-private def binderNames : Lambda.LExpr Core.CoreLParams.mono → List String
+private def binderNames : Core.CoreExpr → List String
   | .abs _ n _ e => n :: binderNames e
   | .quant _ _ n _ tr e => n :: (binderNames tr ++ binderNames e)
   | .app _ e₁ e₂ | .eq _ e₁ e₂ => binderNames e₁ ++ binderNames e₂

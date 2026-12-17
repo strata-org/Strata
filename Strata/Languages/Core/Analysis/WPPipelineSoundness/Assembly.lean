@@ -134,8 +134,8 @@ private def declaredFns (ds : List Decl) : List (Lambda.LFunc CoreLParams) :=
     the factory's functions of their names, and are added when new. -/
 private def pfLast (ds : List Decl) (F : Lambda.Factory CoreLParams) :
     Lambda.Factory CoreLParams :=
-  (declaredFns ds).foldl Lambda.Factory.pushIfNew
-    (Lambda.Factory.ofArray (F.toArray.map fun fn =>
+  (declaredFns ds).foldl Lambda.FactoryG.pushIfNew
+    (Lambda.FactoryG.ofArray (F.toArray.map fun fn =>
       ((declaredFns ds).find? (·.name.name == fn.name.name)).getD fn))
 
 /-- A loop over declarations whose body runs one `dtStep` leaves the state and returns the
@@ -246,10 +246,10 @@ private theorem Inv.base {m : Lambda.Factory CoreLParams} {k : Segment}
     the default order, which keeps the trust flag (`TrustFlagKeptObligation`), to a state and
     program the invariant admits, it admits them with the trust flag the verifier's run sets. -/
 theorem Inv.next (hK : TrustFlagKeptObligation) {o : VerifyOptions} {φ : PipelinePhase}
-    (hφ : φ ∈ wpPhaseListWith o Lambda.Factory.default) {k : Segment}
+    (hφ : φ ∈ wpPhaseListWith o Lambda.FactoryG.default) {k : Segment}
     {s s₁ : Transform.CoreTransformState} {p p₁ : Program} (hr : φ.Runs s p s₁ p₁)
-    (hi : Inv Lambda.Factory.default k s₁ p₁) :
-    Inv Lambda.Factory.default k
+    (hi : Inv Lambda.FactoryG.default k s₁ p₁) :
+    Inv Lambda.FactoryG.default k
       { s₁ with identPrefixesTrusted := φ.nextIdentPrefixesTrusted s p₁ } p₁ := by
   refine hi.setTrust _ s₁.currentProgram fun hb => ?_
   simp only [PipelinePhase.nextIdentPrefixesTrusted, Bool.and_eq_true, Bool.or_eq_true] at hb
@@ -310,7 +310,7 @@ private theorem filter_back_decls {pre post : Transform.CoreTransformState → P
 
 /-- The invariant over Core's built-ins and the default extra functions. -/
 private abbrev wpI : Segment → Transform.CoreTransformState → Program → Prop :=
-  Inv Lambda.Factory.default
+  Inv Lambda.FactoryG.default
 
 /-- The standard models of the output of every run of the phases `l` from `t` and `q` expand. -/
 private abbrev OutputsExpand (l : List PipelinePhase) (t : Transform.CoreTransformState)
@@ -353,17 +353,17 @@ private def wpTailSpecs (o : VerifyOptions) : List PhaseSpec :=
    { phase := simplifyPhase, pre := wpI .specialized, post := wpI .specialized },
    { phase := NondetElim.nondetElimPipelinePhase, pre := wpI .specialized,
      post := wpI .simplified },
-   { phase := declObligationsPipelinePhase o Lambda.Factory.default, pre := wpI .simplified,
+   { phase := declObligationsPipelinePhase o Lambda.FactoryG.default, pre := wpI .simplified,
      post := wpI .lemmaFree, route := declObligationsRoute },
-   { phase := wpPipelinePhase Lambda.Factory.default, pre := wpI .lemmaFree,
+   { phase := wpPipelinePhase Lambda.FactoryG.default, pre := wpI .lemmaFree,
      post := wpI .contractFree },
-   { phase := ssaPipelinePhase Lambda.Factory.default, pre := wpI .contractFree,
+   { phase := ssaPipelinePhase Lambda.FactoryG.default, pre := wpI .contractFree,
      post := wpI .passive },
-   { phase := wpRewriteLoopPipelinePhase Lambda.Factory.default, pre := wpI .passive,
+   { phase := wpRewriteLoopPipelinePhase Lambda.FactoryG.default, pre := wpI .passive,
      post := wpI .passive },
    { phase := betaReducePipelinePhase, pre := wpI .passive, post := wpI .passive },
    { phase := contextualRewritePhase, pre := wpI .passive, post := wpI .passive },
-   { phase := lambdaLiftPipelinePhase Lambda.Factory.default, pre := wpI .passive,
+   { phase := lambdaLiftPipelinePhase Lambda.FactoryG.default, pre := wpI .passive,
      post := wpI .lifted },
    { phase := separateVarNamesPipelinePhase, pre := wpI .lifted, post := wpI .final }]
 
@@ -401,18 +401,18 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
     (hLL : LambdaLiftSound) (hSV : SeparateVarNamesSound) (hSS : StringsToSmtObligationsSound)
     (hEx : ObligationExtractionRuntimeSound) (hWT : ExtractedObligationsWellTypedObligation)
     {s s' : Transform.CoreTransformState} {p q : Program}
-    (hi : Inv Lambda.Factory.default .totalized s p)
+    (hi : Inv Lambda.FactoryG.default .totalized s p)
     (hMO : OutputsExpand [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase] s p)
     (hMP : OutputsPlaceCopies [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase] s p)
-    (h : PhasesRunRecording (wpTailPhases o Lambda.Factory.default) s p s' q)
+    (h : PhasesRunRecording (wpTailPhases o Lambda.FactoryG.default) s p s' q)
     {obs : ProofObligations Expression} (hobs : obligationsOf q s'.factory = .ok obs)
     (hval : ∀ ob ∈ obs, ob.property ≠ .cover →
       ObligationNoCexOver (runtimeFactoryOf s'.factory q.decls) ob)
     (n : EntryName) : EntrySpecHolds (fun _ => True) s.factory p n := by
-  have hm : ∀ φ ∈ wpTailPhases o Lambda.Factory.default,
-      φ ∈ wpPhaseListWith o Lambda.Factory.default := fun φ h => by
+  have hm : ∀ φ ∈ wpTailPhases o Lambda.FactoryG.default,
+      φ ∈ wpPhaseListWith o Lambda.FactoryG.default := fun φ h => by
     simp only [wpPhaseListWith, wpLinkedPhases, List.mem_cons, List.mem_append]
     exact .inr (.inr (.inr h))
   obtain ⟨s₁, p₁, hb, hl⟩ := PhasesRunRecording.append_inv
@@ -457,16 +457,16 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
 private theorem callFreeSegment {o : VerifyOptions} (hK : TrustFlagKeptObligation)
     (hTm : TermCheckSound) (hPE : PrecondElimSound o) (hST : SeqTotalizeSound)
     {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.Factory.default .callFree s p)
+    (hi : Inv Lambda.FactoryG.default .callFree s p)
     (hME : ∀ s₂ p₂, PhasesRunRecording [termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF] s p s₂ p₂ → ProcModelsExpand s₂.factory p₂)
     (h : PhasesRunRecording [termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF, seqTotalizePipelinePhase] s p s' p') :
-    Inv Lambda.Factory.default .totalized s' p' ∧ ∀ keep n, EntrySpecHolds keep s'.factory p' n →
+    Inv Lambda.FactoryG.default .totalized s' p' ∧ ∀ keep n, EntrySpecHolds keep s'.factory p' n →
       EntrySpecHolds keep s.factory p n := by
   obtain ⟨R, K, hr⟩ := PhasesRunRecording.routed (specs := callFreeSpecs o) h
   obtain ⟨rfl, rfl⟩ := hr.eq_id (by simp [callFreeSpecs])
-  have hm : ∀ φ ∈ wpCallSegment o, φ ∈ wpPhaseListWith o Lambda.Factory.default := fun _ h => by
+  have hm : ∀ φ ∈ wpCallSegment o, φ ∈ wpPhaseListWith o Lambda.FactoryG.default := fun _ h => by
     simp only [wpPhaseListWith, wpLinkedPhases, List.mem_cons, List.mem_append]
     exact .inr (.inr (.inl (.inl (.inr h))))
   obtain ⟨hexit, hRS⟩ := routedSpecsCompose_holds (wpI .totalized) (callFreeSpecs o)
@@ -623,7 +623,7 @@ theorem wpPipelineSoundness_of_obligations
     | none => exact hnc hp
     | some _ => exact typeCheckPhase_noCFGBodies rtc (hncW (by simp [hp]))
   have i₁ := i₀.setTrust Bool.false (some p₀) nofun
-  have hmE : eraseAscriptionsPipelinePhase ∈ wpPhaseListWith o Lambda.Factory.default := by
+  have hmE : eraseAscriptionsPipelinePhase ∈ wpPhaseListWith o Lambda.FactoryG.default := by
     simp [wpPhaseListWith, wpLinkedPhases]
   have iE := Inv.next hK hmE re (hE.1.2 _ _ _ _ ⟨i₁, hn₀⟩ re).1
   obtain ⟨heFree, heSpec⟩ := hE.2 _ _ _ _ ⟨i₁, hn₀⟩ re
@@ -643,9 +643,9 @@ theorem wpPipelineSoundness_of_obligations
       genOpaqueTypeParamsPipelinePhase] s₆ p₆ :=
     fun _ _ h => hMP _ _ (.cons re (((hf₁R.append hMR).append hf₂R).append h))
   rw [← hfac] at hfree hrest ⊢
-  have hmA : ProgramFact.assertPhase .noCFGBodies ∈ wpPhaseListWith o Lambda.Factory.default := by
+  have hmA : ProgramFact.assertPhase .noCFGBodies ∈ wpPhaseListWith o Lambda.FactoryG.default := by
     simp [wpPhaseListWith, wpLinkedPhases, wpCallSegment]
-  have hmC : callElimPipelinePhase ∈ wpPhaseListWith o Lambda.Factory.default := by
+  have hmC : callElimPipelinePhase ∈ wpPhaseListWith o Lambda.FactoryG.default := by
     simp [wpPhaseListWith, wpLinkedPhases, wpCallSegment]
   cases hp : o.proceduresToVerify with
   | none =>
@@ -669,10 +669,10 @@ theorem wpPipelineSoundness_of_obligations
       ⟨_, hmem, rfl⟩, rfl⟩))).elim
   | some ps =>
     simp only [procedureFilterPhases, hp] at hf₁ hf₂ hf₁R hf₂R
-    have hmF1 : filterProceduresPipelinePhase ps ∈ wpPhaseListWith o Lambda.Factory.default := by
+    have hmF1 : filterProceduresPipelinePhase ps ∈ wpPhaseListWith o Lambda.FactoryG.default := by
       simp [wpPhaseListWith, wpLinkedPhases, procedureFilterPhases, hp]
     have hmF2 : filterProceduresPipelinePhase ps (keepUnlistedLemmas := false) ∈
-        wpPhaseListWith o Lambda.Factory.default := by
+        wpPhaseListWith o Lambda.FactoryG.default := by
       simp [wpPhaseListWith, wpLinkedPhases, procedureFilterPhases, hp]
     obtain ⟨sd, pd, rf₁, hf₁⟩ := hf₁.cons_inv
     obtain ⟨rfl, rfl⟩ := hf₁.nil_inv

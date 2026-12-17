@@ -198,6 +198,7 @@ def directStopMessage : DirectInterp.StopReason → String
   | .unknownComposite n => s!"unknown composite {n}"
   | .unknownField f => s!"unknown field {f.owner}.{f.field}"
   | .notAReference => "not a reference"
+  | .unsupportedLocation => "a field or element location reached the interpreter"
   | .danglingReference => "dangling reference"
   | .missingObjectField f => s!"object has no field {f.owner}.{f.field}"
   | .illTypedValue => "ill-typed value"

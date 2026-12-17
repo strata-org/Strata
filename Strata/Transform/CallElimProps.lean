@@ -300,7 +300,7 @@ open Lambda Core.TypeSpec
     (args : List (CallArg Expression)) : Prop :=
   (∀ (i : Nat) x T e, q.header.inputs.toList[i]? = some (x, T) →
     (CallArg.inputArgs args)[i]? = some (CallArg.inArg e) →
-    (∃ m y, e = .fvar m y none ∧ TyOf y = some T) ∨
+    (∃ m y, e = .read m y none ∧ TyOf y = some T) ∨
       (Expression.HasType (Expression.annotationTyping e) e (.forAll [] T) ∧
         (Expression.liftTy TyOf).annotates (HasFvars.getTypedFvars (P := Expression) e))) ∧
   (∀ (i : Nat) x T y, q.header.inputs.toList[i]? = some (x, T) →
@@ -364,10 +364,10 @@ private def CallOk (P : Program) (n : String) (tyArgs : Option (List Expression.
 private theorem inputCase {C : LContext CoreLParams} {ts : TypeScopes} {e : Expression.Expr}
     {T : LMonoTy}
     (h : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] T)
+      | .read _ x none => ts.find? x = some (.forAll [] T)
       | e => ExprWellTyped C ts e T) :
-    (∃ m x, e = .fvar m x none ∧ ts.find? x = some (.forAll [] T)) ∨
-      ((∀ m x, e ≠ .fvar m x none) ∧ ExprWellTyped C ts e T) := by
+    (∃ m x, e = .read m x none ∧ ts.find? x = some (.forAll [] T)) ∨
+      ((∀ m x, e ≠ .read m x none) ∧ ExprWellTyped C ts e T) := by
   split at h
   · exact .inl ⟨_, _, rfl, h⟩
   · rename_i hne
@@ -411,7 +411,7 @@ private theorem CmdExtWellTyped.call_uniform {TyOf : Expression.Ident → Option
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
     rcases inputCase (hin i hi (hinLen ▸ hi)) with ⟨m, y, he, -⟩ | ⟨-, hwt⟩
     · rw [he] at hxe
-      simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars] at hxe
+      simp [HasFvars.getTypedFvars, Expression.typedFvars] at hxe
     · exact ScopesAnnotAgree.annotates hwt.2.2 hag x ty hxe
   · intro proc' hproc'
     have hpp : proc' = proc := Option.some.inj
@@ -1148,7 +1148,8 @@ theorem initCmds_run (π : String → Option Procedure) {fac : Expression.Factor
       unfold createFvar
       rw [Core.eval_fvar_of_wellFormedStore hσt, (hrel y).1 hyT, ← hσz, hv']
     · intro w hw
-      have hw' : w ∈ [y] := hw
+      have hw' : w ∈ [y] := by
+        simpa [ref, HasFvars.getFvars, createFvar, Lambda.LExpr.LExpr.getVars] using hw
       rw [List.mem_singleton] at hw'
       exact hw' ▸ hyT
   -- The `old` temporaries: the in-out formal at their position holds their expression's value.
@@ -1180,7 +1181,7 @@ theorem initCmds_run (π : String → Option Procedure) {fac : Expression.Factor
     have hvkT : ¬ isReserved pfx vk' := by
       have hgi' : (Calls.getInputExprs callArgs)[i]? = some (HasFvar.mkFvar vk') := by
         rw [Calls.getInputExprs_getElem?, hai]; rfl
-      exact hinTmp _ (List.mem_of_getElem? hgi') vk' (by show vk' ∈ [vk']; simp)
+      exact hinTmp _ (List.mem_of_getElem? hgi') vk' (by simp [HasFvars.getFvars, HasFvar.mkFvar])
     refine ⟨g, v, hg, hσg, ?_, Hoare.Procedure.valueOfTy_of_valueHasType (hσAO g v hσg) hvt, ?_⟩
     · show Expression.eval fac σt (createFvar vk' _) = some v
       unfold createFvar at hev ⊢
@@ -1188,7 +1189,8 @@ theorem initCmds_run (π : String → Option Procedure) {fac : Expression.Factor
       rw [Core.eval_fvar_of_wellFormedStore hσs] at hev
       exact hev
     · intro w hw
-      have hw' : w ∈ [vk'] := hw
+      have hw' : w ∈ [vk'] := by
+        simpa [ref, HasFvars.getFvars, createFvar, Lambda.LExpr.LExpr.getVars] using hw
       rw [List.mem_singleton] at hw'
       exact hw' ▸ hvkT
   -- Run the `init`s.
@@ -3966,11 +3968,11 @@ theorem initCmds_shape {q : Procedure} {args : List (CallArg Expression)}
       have hmem := Calls.getInputExprs_mem ha (ge := HasFvar.mkFvar y) rfl
       have hyT := hty.2.1 i x0 T y hx0 ha
       refine ⟨fun x hx => .inl (List.mem_flatMap.2 ⟨_, hmem, ?_⟩), fun o ho => by
-        simp [createFvar, HasOps.getOps, Lambda.LExpr.getOps] at ho, fun x t' hx => .inr ?_⟩
+        simp [createFvar, HasOps.getOps] at ho, fun x t' hx => .inr ?_⟩
       · simpa [createFvar, HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars]
           using hx
       · simp only [HasFvars.getTypedFvars, Expression.typedFvars, createFvar,
-          Lambda.LExpr.freeVars, Option.map_some, Option.some.injEq, List.filterMap_cons_some,
+          Lambda.LExpr.freeVars_read_identifier, Option.map_some, Option.some.injEq, List.filterMap_cons_some,
           List.filterMap_nil, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
         obtain ⟨rfl, rfl⟩ := hx
         simp [Expression.liftTy, hyT]
@@ -3986,12 +3988,12 @@ theorem initCmds_shape {q : Procedure} {args : List (CallArg Expression)}
     have hyT := hty.2.2 j z0 T y hz0 hyj
     refine ⟨t, _, _, rfl, by simp [List.mem_of_getElem? ht],
       ⟨T, rfl, .inr (List.mem_of_getElem? hT)⟩, fun x hx => .inr ?_, fun o ho => by
-        simp [createFvar, HasOps.getOps, Lambda.LExpr.getOps] at ho, fun x t' hx => .inr ?_⟩
+        simp [createFvar, HasOps.getOps] at ho, fun x t' hx => .inr ?_⟩
     · simp only [HasFvars.getFvars, createFvar, Lambda.LTy.toMonoType?_forAll_nil,
-        Lambda.LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil, or_false] at hx
+        Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx; exact List.mem_of_getElem? hyj
     · simp only [HasFvars.getTypedFvars, Expression.typedFvars, createFvar,
-        Lambda.LTy.toMonoType?_forAll_nil, Lambda.LExpr.freeVars, Option.map_some,
+        Lambda.LTy.toMonoType?_forAll_nil, Lambda.LExpr.freeVars_read_identifier, Option.map_some,
         Option.some.injEq,
         List.filterMap_cons_some, List.filterMap_nil, List.mem_cons, Prod.mk.injEq,
         List.not_mem_nil, or_false] at hx
@@ -4016,11 +4018,11 @@ theorem initCmds_shape {q : Procedure} {args : List (CallArg Expression)}
     refine ⟨t, _, _, rfl, by simp [List.mem_of_getElem? ht],
       ⟨T, rfl, .inl (ListMap.find?_mem_values _ hfm)⟩,
       fun x hx => .inl (List.mem_flatMap.2 ⟨_, hmem, ?_⟩), fun o ho => by
-        simp [createFvar, HasOps.getOps, Lambda.LExpr.getOps] at ho, fun x t' hx => .inr ?_⟩
+        simp [createFvar, HasOps.getOps] at ho, fun x t' hx => .inr ?_⟩
     · simpa [createFvar, HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars]
         using hx
     · simp only [HasFvars.getTypedFvars, Expression.typedFvars, createFvar,
-        Lambda.LTy.toMonoType?_forAll_nil, Lambda.LExpr.freeVars, Option.map_some,
+        Lambda.LTy.toMonoType?_forAll_nil, Lambda.LExpr.freeVars_read_identifier, Option.map_some,
         Option.some.injEq,
         List.filterMap_cons_some, List.filterMap_nil, List.mem_cons, Prod.mk.injEq,
         List.not_mem_nil, or_false] at hx
@@ -4235,7 +4237,7 @@ theorem replaces_defUse {p : Program} {df : Expression.Ident → Bool}
         HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
         HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, HasOpsImp.getOps,
         CmdExt.getOps, Cmd.getOps, HasFvars.getFvars, HasOps.getOps,
-        Lambda.LExpr.getOps, Lambda.LExpr.LExpr.getVars]
+        Lambda.LExpr.true, Lambda.LExpr.boolConst]
 
 /-- **A replacement is annotated as the target's typing types its names.**  The commands
     replacing a call with arguments `args` matching its signature, to a well-formed callee
@@ -4350,7 +4352,8 @@ theorem replaces_fvars {p : Program} {df : Expression.Ident → Bool}
         hw.inputsNodup hw.outputsNodup haslen' hlhslen' hdslen' htylen' he hx⟩
     · refine ⟨rfl, fun x t hx => ?_⟩
       simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
-        HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.freeVars] at hx
+        HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst,
+        Lambda.LExpr.freeVars_const] at hx
 
 /-- **A replacement declares inhabited types.**  Every type the commands replacing a call to a
     callee instance with ground formal types declare has a value. -/
@@ -4667,7 +4670,7 @@ theorem Replaces.definedVars_eq {q : Procedure} {opq : Bool}
     its outputs and locals (`TypeSpec.ProcWellTyped.modRights`, which gives the frame of the
     instances it runs, `Procedure.bodyFrameFrom_of_writesAllowed`), and each of its
     formals is not a temporary or is named in the names `tv` the temporaries avoid; `F` extends
-    the factory before its callee (`Lambda.Factory.Extends`), its type arguments are determined
+    the factory before its callee (`Lambda.FactoryG.Extends`), its type arguments are determined
     (as `ss` is ground, `Statements.Ground.undetermined`), its arguments and result variables are
     not temporaries; and the call about to run is typed at its call site (`CallSiteTyped`). -/
 theorem callReplaces_replay {p : Program} {tv : Std.HashSet String}
@@ -4959,7 +4962,7 @@ theorem initEnvWFHoldsAtEntry_of_wellTyped {p : Program} {C0 : LContext CoreLPar
     (D := fun x => (σAO x).isSome) (df := cparams.declaredFuncs)
     (Γ := (TypeSpec.procBodyScopes ts0 proc).instVarTyping S1) hD
     (fun o ho => hdecl n tyArgs args md hc o
-      (.inr (hfun o.name ((Lambda.Factory.mem_iff_getElem?_isSome _ _).2 ho))))
+      (.inr (hfun o.name ((Lambda.FactoryG.mem_iff_getElem?_isSome _ _).2 ho))))
     (fun x ty h => by simp [TypeSpec.TypeScopes.instVarTyping, h])
   have hdv := mapStmtsTys_definedVars (LMonoTy.subst S1) ss0 false
   refine BlockInitEnvWF.of_defUseOk hwfe hσAO ?_ ?_ ?_ ?_ ?_

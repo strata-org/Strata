@@ -14,6 +14,7 @@ import all Strata.DL.Lambda.LExprTypeSpec
 public import Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.Denote.Assumptions
 import all Strata.DL.Lambda.LExprT
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWFProps
 import all Strata.DL.Lambda.LTyProps
@@ -41,46 +42,54 @@ theorem LExpr.HasTypeA_replaceUserProvidedType_map {T : LExprParams}
     (φ : LMonoTy → LMonoTy)
     (hφ_arrow : ∀ a b, φ (.arrow a b) = .arrow (φ a) (φ b))
     (hφ_bool : φ .bool = .bool)
-    (Δ : List LMonoTy) (e : LExpr T.mono) (τ : LMonoTy)
+    (Δ : List LMonoTy) (e : LExprM T) (τ : LMonoTy)
     (hφ_const : ∀ c ∈ LExpr.getConsts e, φ c.ty = c.ty)
     (h : LExpr.HasTypeA Δ e τ) :
     LExpr.HasTypeA (Δ.map φ) (LExpr.replaceUserProvidedType e φ) (φ τ) := by
   induction h with
   | const hw =>
-    have hc : φ _ = _ := hφ_const _ (List.mem_singleton_self _)
-    rw [hc]
+    rename_i _ m c
+    have hc : φ c.ty = c.ty := hφ_const c (by simp)
+    rw [hc, LExpr.replaceUserProvidedType_const]
     exact .const hw
-  | op => exact .op
-  | fvar => exact .fvar
+  | op =>
+    rw [LExpr.replaceUserProvidedType_op]
+    exact .op
+  | read =>
+    simp only [LExpr.replaceUserProvidedType_read, LocShape.mapChildren_identifier, Option.map_some]
+    exact .read (fun c hc => by simp at hc)
   | bvar hlk =>
+    rw [LExpr.replaceUserProvidedType_bvar]
     apply LExpr.HasTypeA.bvar
     rw [List.getElem?_map, hlk]; rfl
   | abs _ ih =>
-    rw [hφ_arrow]
-    exact .abs (ih hφ_const)
+    rw [hφ_arrow, LExpr.replaceUserProvidedType_abs]
+    exact .abs (ih fun c hc => hφ_const c (by simp [hc]))
   | quant _ _ ih_tr ih_b =>
-    have htr := ih_tr fun c hc => hφ_const c (List.mem_append_left _ hc)
-    have hb := ih_b fun c hc => hφ_const c (List.mem_append_right _ hc)
+    have htr := ih_tr fun c hc => hφ_const c (by simp [hc])
+    have hb := ih_b fun c hc => hφ_const c (by simp [hc])
     rw [hφ_bool] at hb
-    rw [hφ_bool]
+    rw [hφ_bool, LExpr.replaceUserProvidedType_quant]
     exact .quant htr hb
   | app _ _ ih_fn ih_arg =>
-    have hf := ih_fn fun c hc => hφ_const c (List.mem_append_left _ hc)
-    have ha := ih_arg fun c hc => hφ_const c (List.mem_append_right _ hc)
+    have hf := ih_fn fun c hc => hφ_const c (by simp [hc])
+    have ha := ih_arg fun c hc => hφ_const c (by simp [hc])
     rw [hφ_arrow] at hf
+    rw [LExpr.replaceUserProvidedType_app]
     exact .app hf ha
   | ite _ _ _ ih_c ih_t ih_e =>
     have hcc := ih_c fun c hc =>
-      hφ_const c (List.mem_append_left _ (List.mem_append_left _ hc))
+      hφ_const c (by simp [hc])
     have htt := ih_t fun c hc =>
-      hφ_const c (List.mem_append_left _ (List.mem_append_right _ hc))
-    have hee := ih_e fun c hc => hφ_const c (List.mem_append_right _ hc)
+      hφ_const c (by simp [hc])
+    have hee := ih_e fun c hc => hφ_const c (by simp [hc])
     rw [hφ_bool] at hcc
+    rw [LExpr.replaceUserProvidedType_ite]
     exact .ite hcc htt hee
   | eq _ _ ih1 ih2 =>
-    have h1 := ih1 fun c hc => hφ_const c (List.mem_append_left _ hc)
-    have h2 := ih2 fun c hc => hφ_const c (List.mem_append_right _ hc)
-    rw [hφ_bool]
+    have h1 := ih1 fun c hc => hφ_const c (by simp [hc])
+    have h2 := ih2 fun c hc => hφ_const c (by simp [hc])
+    rw [hφ_bool, LExpr.replaceUserProvidedType_eq]
     exact .eq h1 h2
 
 /-! ## `OpsConsistentR` from operator annotations -/
@@ -88,7 +97,7 @@ theorem LExpr.HasTypeA_replaceUserProvidedType_map {T : LExprParams}
 /-- A fully annotated expression satisfies `OpsConsistentR F` when every operator annotation is
     an instance of the signature of the function that `F` stores under the operator's name and
     every datatype value of its constants names a constructor of `F` (`LExpr.CtorsIn`). -/
-theorem OpsConsistentR.of_opAnnots {T : LExprParams} {F : Factory T} {e : LExpr T.mono}
+theorem OpsConsistentR.of_opAnnots {T : LExprParams} {F : Factory T} {e : LExprM T}
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e → ∃ (fn : LFunc T) (τ : Subst),
       F[o.name]? = some fn ∧
@@ -98,49 +107,49 @@ theorem OpsConsistentR.of_opAnnots {T : LExprParams} {F : Factory T} {e : LExpr 
   induction e with
   | const => exact .const (LExpr.ctorsIn_const.1 hgen)
   | bvar => exact .bvar
-  | fvar => exact .fvar
+  | read => exact .read
   | op m o ty =>
     cases ty with
     | none => simp [LExpr.fullyAnnotated] at hann
     | some t =>
-      have h_mem : (o, t) ∈ LExpr.opAnnots (LExpr.op m o (some t)) := by
-        simp [LExpr.opAnnots]
+      have h_mem : (o, t) ∈ LExpr.opAnnots (LExpr.op m o (some t) : LExprM T) := by
+        simp
       obtain ⟨fn, τ, hfn, hty⟩ := h o t h_mem
       exact .op_in hfn hty
   | app m e1 e2 ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
     obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_app.1 hgen
-    exact .app (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
+    exact .app (ih1 hann.1 (fun o ty ho => h o ty (by simp [ho])) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (by simp [ho])) hg2)
   | abs m name ty body ih =>
     simp only [LExpr.fullyAnnotated] at hann
-    exact .abs (ih hann h (LExpr.ctorsIn_abs.1 hgen))
+    exact .abs (ih hann (fun o ty ho => h o ty (by simpa using ho)) (LExpr.ctorsIn_abs.1 hgen))
   | quant m k name ty tr body ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
     obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_quant.1 hgen
-    exact .quant (ih1 hann.1.2 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
+    exact .quant (ih1 hann.1.2 (fun o ty ho => h o ty (by simp [ho])) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (by simp [ho])) hg2)
   | ite m c t f ih1 ih2 ih3 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
     obtain ⟨hg1, hg2, hg3⟩ := LExpr.ctorsIn_ite.1 hgen
-    have hc : LExpr.opAnnots c ⊆ LExpr.opAnnots (.ite m c t f) :=
-      List.subset_append_of_subset_left _ (List.subset_append_left _ _)
-    have ht : LExpr.opAnnots t ⊆ LExpr.opAnnots (.ite m c t f) :=
-      List.subset_append_of_subset_left _ (List.subset_append_right _ _)
+    have hc : LExpr.opAnnots c ⊆ LExpr.opAnnots (.ite m c t f) := by
+      intro z hz; simp [hz]
+    have ht : LExpr.opAnnots t ⊆ LExpr.opAnnots (.ite m c t f) := by
+      intro z hz; simp [hz]
     exact .ite (ih1 hann.1.1 (fun o ty ho => h o ty (hc ho)) hg1)
       (ih2 hann.1.2 (fun o ty ho => h o ty (ht ho)) hg2)
-      (ih3 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg3)
+      (ih3 hann.2 (fun o ty ho => h o ty (by simp [ho])) hg3)
   | eq m e1 e2 ih1 ih2 =>
     simp only [LExpr.fullyAnnotated, Bool.and_eq_true] at hann
     obtain ⟨hg1, hg2⟩ := LExpr.ctorsIn_eq.1 hgen
-    exact .eq (ih1 hann.1 (fun o ty ho => h o ty (List.subset_append_left _ _ ho)) hg1)
-      (ih2 hann.2 (fun o ty ho => h o ty (List.subset_append_right _ _ ho)) hg2)
+    exact .eq (ih1 hann.1 (fun o ty ho => h o ty (by simp [ho])) hg1)
+      (ih2 hann.2 (fun o ty ho => h o ty (by simp [ho])) hg2)
 
 /-- A fully annotated expression satisfies `OpsConsistentR F` when every operator annotation is
     an instance of the body of its function's type scheme, every signature type is registered,
     and the expression is `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 theorem OpsConsistentR.of_opAnnots_body {T : LExprParams} [DecidableEq T.IDMeta]
-    {ks : KnownTypes} {F : Factory T} {e : LExpr T.mono} (hsig : FactorySigsKnown ks F)
+    {ks : KnownTypes} {F : Factory T} {e : LExprM T} (hsig : FactorySigsKnown ks F)
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e →
       ∃ f xs body, F[o.name]? = some f ∧ f.type = .ok (.forAll xs body) ∧
@@ -149,8 +158,8 @@ theorem OpsConsistentR.of_opAnnots_body {T : LExprParams} [DecidableEq T.IDMeta]
     OpsConsistentR F e := by
   refine OpsConsistentR.of_opAnnots hann (fun o ty ho => ?_) hgen
   obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ := h o ty ho
-  have hmem := Factory.getElem?_is_some_implies_mem hf
-  have hbody := LFunc.type_eq_mkArrow' hsig.1 hty (hsig.2 f hmem f.output List.mem_cons_self)
+  have hmem := FactoryG.getElem?_is_some_implies_mem hf
+  have hbody := LFuncG.type_eq_mkArrow' hsig.1 hty (hsig.2 f hmem f.output List.mem_cons_self)
   simp only [LTy.forAll.injEq] at hbody
   refine ⟨f, τ, hf, ?_⟩
   rw [hbody.2]
@@ -160,7 +169,7 @@ theorem OpsConsistentR.of_opAnnots_body {T : LExprParams} [DecidableEq T.IDMeta]
     `Γ` is named in `ks`, for an expression `ctorsIn` in `F` (`LExpr.CtorsIn`). -/
 theorem OpsConsistentR.of_opAnnots_resolveTy {T : LExprParams} [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [Std.ToFormat T.IDMeta] {ks : KnownTypes} {F : Factory T}
-    {Γ : TContext T.IDMeta} {e : LExpr T.mono} (hsig : FactorySigsKnown ks F)
+    {Γ : TContext T.IDMeta} {e : LExprM T} (hsig : FactorySigsKnown ks F)
     (hfresh : ∀ al ∈ Γ.aliases, ks.containsName al.name = false)
     (hann : LExpr.fullyAnnotated e = true)
     (h : ∀ o ty, (o, ty) ∈ LExpr.opAnnots e →
@@ -170,8 +179,8 @@ theorem OpsConsistentR.of_opAnnots_resolveTy {T : LExprParams} [DecidableEq T.ID
     OpsConsistentR F e := by
   refine OpsConsistentR.of_opAnnots_body hsig hann (fun o ty ho => ?_) hgen
   obtain ⟨f, xs, body, hf, hty, τ, rfl⟩ := h o ty ho
-  have hkn := LFunc.body_knownInstance hsig.1
-    (hsig.2 f (Factory.getElem?_is_some_implies_mem hf)) hty
+  have hkn := LFuncG.body_knownInstance hsig.1
+    (hsig.2 f (FactoryG.getElem?_is_some_implies_mem hf)) hty
   exact ⟨f, xs, body, hf, hty, τ,
     congrArg (LMonoTy.subst τ) (TContext.resolveTy_of_knownInstance hfresh hkn)⟩
 
@@ -198,11 +207,11 @@ private theorem HasType_op_of_OpsConsistentR {T : LExprParams}
     LExpr.HasType C Γ (.op m o (some τ)) (.forAll [] τ) := by
   obtain ⟨f, ty_o, hfind, htype⟩ := hdecl
   have hmem : f ∈ C.functions.toArray :=
-    Factory.getElem?_is_some_implies_mem hfind
+    FactoryG.getElem?_is_some_implies_mem hfind
   obtain ⟨tySubst, hτ⟩ := OpsConsistentR.op_inv_of_declared hfind hop
   have hform : ty_o = .forAll f.typeArgs
       (LMonoTy.mkArrow' f.output (f.inputs.map Prod.snd)) :=
-    LFunc.type_eq_mkArrow' hsig.1 htype
+    LFuncG.type_eq_mkArrow' hsig.1 htype
       (hsig.2 f hmem f.output List.mem_cons_self)
   obtain ⟨hnodup, hclosed⟩ := factory_type_nodup_closed hsigwf hfind htype
   subst hform
@@ -238,7 +247,7 @@ variable {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     report a type, `Γ` holds each annotated free variable at its annotation,
     and constant types and binder annotations are registered. -/
 private structure BridgeSide (C : LContext T) (Γ : TContext T.IDMeta)
-    (e : LExpr T.mono) : Prop where
+    (e : LExprM T) : Prop where
   ops : OpsConsistentR C.functions e
   decl : ∀ o ∈ getOps e,
     ∃ f ty, C.functions[o.name]? = some f ∧ f.type = .ok ty
@@ -251,7 +260,7 @@ private structure BridgeSide (C : LContext T) (Γ : TContext T.IDMeta)
 /-- The bridge's conditions pass from `e` to an expression with consistent
     operator annotations whose operators, free variables, constants and binder
     annotations all occur in `e`. -/
-private theorem BridgeSide.of_sub {Γ : TContext T.IDMeta} {e e' : LExpr T.mono}
+private theorem BridgeSide.of_sub {Γ : TContext T.IDMeta} {e e' : LExprM T}
     (h : BridgeSide C Γ e) (hops : OpsConsistentR C.functions e')
     (hO : getOps e' ⊆ getOps e) (hF : LExpr.freeVars e' ⊆ LExpr.freeVars e)
     (hC : getConsts e' ⊆ getConsts e)
@@ -263,74 +272,76 @@ private theorem BridgeSide.of_sub {Γ : TContext T.IDMeta} {e e' : LExpr T.mono}
 variable {Γ : TContext T.IDMeta} {m : T.Metadata}
 
 /-- The bridge's conditions pass to the function of an application. -/
-private theorem BridgeSide.app_fn {fn arg : LExpr T.mono}
+private theorem BridgeSide.app_fn {fn arg : LExprM T}
     (h : BridgeSide C Γ (.app m fn arg)) : BridgeSide C Γ fn := by
   refine h.of_sub (OpsConsistentR.app_inv h.ops).1 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_left _ _
+    first | exact List.subset_append_left _ _ | simp
 
 /-- The bridge's conditions pass to the argument of an application. -/
-private theorem BridgeSide.app_arg {fn arg : LExpr T.mono}
+private theorem BridgeSide.app_arg {fn arg : LExprM T}
     (h : BridgeSide C Γ (.app m fn arg)) : BridgeSide C Γ arg := by
   refine h.of_sub (OpsConsistentR.app_inv h.ops).2 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_right _ _
+    first | exact List.subset_append_right _ _ | simp
 
 /-- The bridge's conditions pass to the condition of an if-then-else. -/
-private theorem BridgeSide.ite_c {c t f : LExpr T.mono}
+private theorem BridgeSide.ite_c {c t f : LExprM T}
     (h : BridgeSide C Γ (.ite m c t f)) : BridgeSide C Γ c := by
   refine h.of_sub (OpsConsistentR.ite_inv h.ops).1 ?_ ?_ ?_ ?_ <;>
-    exact fun _ hx => List.mem_append_left _ (List.mem_append_left _ hx)
+    exact fun _ hx => by
+      first | exact List.mem_append_left _ (List.mem_append_left _ hx) | simp [hx]
 
 /-- The bridge's conditions pass to the then branch of an if-then-else. -/
-private theorem BridgeSide.ite_t {c t f : LExpr T.mono}
+private theorem BridgeSide.ite_t {c t f : LExprM T}
     (h : BridgeSide C Γ (.ite m c t f)) : BridgeSide C Γ t := by
   refine h.of_sub (OpsConsistentR.ite_inv h.ops).2.1 ?_ ?_ ?_ ?_ <;>
-    exact fun _ hx => List.mem_append_left _ (List.mem_append_right _ hx)
+    exact fun _ hx => by
+      first | exact List.mem_append_left _ (List.mem_append_right _ hx) | simp [hx]
 
 /-- The bridge's conditions pass to the else branch of an if-then-else. -/
-private theorem BridgeSide.ite_e {c t f : LExpr T.mono}
+private theorem BridgeSide.ite_e {c t f : LExprM T}
     (h : BridgeSide C Γ (.ite m c t f)) : BridgeSide C Γ f := by
   refine h.of_sub (OpsConsistentR.ite_inv h.ops).2.2 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_right _ _
+    first | exact List.subset_append_right _ _ | simp
 
 /-- The bridge's conditions pass to the left side of an equality. -/
-private theorem BridgeSide.eq_lhs {e1 e2 : LExpr T.mono}
+private theorem BridgeSide.eq_lhs {e1 e2 : LExprM T}
     (h : BridgeSide C Γ (.eq m e1 e2)) : BridgeSide C Γ e1 := by
   refine h.of_sub (OpsConsistentR.eq_inv h.ops).1 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_left _ _
+    first | exact List.subset_append_left _ _ | simp
 
 /-- The bridge's conditions pass to the right side of an equality. -/
-private theorem BridgeSide.eq_rhs {e1 e2 : LExpr T.mono}
+private theorem BridgeSide.eq_rhs {e1 e2 : LExprM T}
     (h : BridgeSide C Γ (.eq m e1 e2)) : BridgeSide C Γ e2 := by
   refine h.of_sub (OpsConsistentR.eq_inv h.ops).2 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_right _ _
+    first | exact List.subset_append_right _ _ | simp
 
 /-- The bridge's conditions pass to the body of an abstraction. -/
 private theorem BridgeSide.abs_body {name : String} {oty : Option LMonoTy}
-    {body : LExpr T.mono} (h : BridgeSide C Γ (.abs m name oty body)) :
+    {body : LExprM T} (h : BridgeSide C Γ (.abs m name oty body)) :
     BridgeSide C Γ body :=
-  h.of_sub (OpsConsistentR.abs_inv h.ops) (List.Subset.refl _)
-    (List.Subset.refl _) (List.Subset.refl _) (List.subset_append_right _ _)
+  h.of_sub (OpsConsistentR.abs_inv h.ops) (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp)
+    (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp) (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp) (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp)
 
 /-- The bridge's conditions pass to the trigger of a quantifier. -/
 private theorem BridgeSide.quant_tr {k : QuantifierKind} {name : String}
-    {oty : Option LMonoTy} {tr body : LExpr T.mono}
+    {oty : Option LMonoTy} {tr body : LExprM T}
     (h : BridgeSide C Γ (.quant m k name oty tr body)) : BridgeSide C Γ tr :=
-  h.of_sub (OpsConsistentR.quant_inv h.ops).1 (List.subset_append_left _ _)
-    (List.subset_append_left _ _) (List.subset_append_left _ _)
-    (fun _ hx => List.mem_append_left _ (List.mem_append_right _ hx))
+  h.of_sub (OpsConsistentR.quant_inv h.ops).1 (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp)
+    (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp) (by first | exact List.Subset.refl _ | exact List.subset_append_left _ _ | exact List.subset_append_right _ _ | simp)
+    (fun _ hx => by simp [hx])
 
 /-- The bridge's conditions pass to the body of a quantifier. -/
 private theorem BridgeSide.quant_body {k : QuantifierKind} {name : String}
-    {oty : Option LMonoTy} {tr body : LExpr T.mono}
+    {oty : Option LMonoTy} {tr body : LExprM T}
     (h : BridgeSide C Γ (.quant m k name oty tr body)) :
     BridgeSide C Γ body := by
   refine h.of_sub (OpsConsistentR.quant_inv h.ops).2 ?_ ?_ ?_ ?_ <;>
-    exact List.subset_append_right _ _
+    first | exact List.subset_append_right _ _ | simp
 
 /-- The bridge's conditions survive opening a binder at a variable `x` that the
     expression does not mention, once the context holds `x` at the binder's
     type. -/
-private theorem BridgeSide.varOpen {e : LExpr T.mono} {x : T.Identifier}
+private theorem BridgeSide.varOpen {e : LExprM T} {x : T.Identifier}
     {aty : LMonoTy} (h : BridgeSide C Γ e) (hx : x ∉ LExpr.getVars e) :
     BridgeSide C { Γ with types := Γ.types.insert x (.forAll [] aty) }
       (LExpr.varOpen 0 (x, some aty) e) where
@@ -368,7 +379,7 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [Inhabited T.IDMeta]
     {C : LContext T} (hsigwf : FactorySigWF C.functions)
     (hsig : FactorySigsKnown C.knownTypes C.functions) :
-    ∀ (n : Nat) (e : LExpr T.mono) (τ : LMonoTy) (Γ : TContext T.IDMeta),
+    ∀ (n : Nat) (e : LExprM T) (τ : LMonoTy) (Γ : TContext T.IDMeta),
       e.sizeOf ≤ n →
       LExpr.HasTypeA [] e τ →
       BridgeSide C Γ e →
@@ -386,7 +397,7 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
       have hτ := HasTypeA.const_inv hA
       subst hτ
       have hk : C.knownTypes.containsName c.tyName :=
-        hs.consts c (List.mem_singleton_self c)
+        hs.consts c (by simp)
       cases c with
       | intConst i => exact .tint_const Γ m i hk
       | strConst k t => exact .tstr_const Γ m k t hk
@@ -404,11 +415,11 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
       have hoty := HasTypeA.op_inv_opt hA
       subst hoty
       exact HasType_op_of_OpsConsistentR hs.ops
-        (hs.decl o (List.mem_singleton_self o)) hsigwf hsig
-    | fvar m y oty =>
+        (hs.decl o (by simp)) hsigwf hsig
+    | read m y oty =>
       have hoty := HasTypeA.fvar_inv_opt hA
       subst hoty
-      have hctxy := hs.ctx y τ (List.mem_singleton_self _)
+      have hctxy := hs.ctx y τ (by simp)
       have hopen : LTy.openFull (LTy.forAll [] τ) [] = τ :=
         openFull_forAll_nil τ []
       have hlen :
@@ -420,7 +431,7 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
       subst hoty
       subst hτ
       have hbAty : aty.knownInstance C.knownTypes = true :=
-        hs.binders aty (List.mem_append_left _ (List.mem_singleton_self aty))
+        hs.binders aty (by simp)
       obtain ⟨x, hxnot⟩ := exists_notMem_getVars (T := T) body
       have hfresh' :
           LExpr.fresh ((x, some aty) : IdentT LMonoTy T.IDMeta) body :=
@@ -450,15 +461,13 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
       subst hoty
       subst hτ
       have hbQty : qty.knownInstance C.knownTypes = true :=
-        hs.binders qty
-          (List.mem_append_left _
-            (List.mem_append_left _ (List.mem_singleton_self qty)))
+        hs.binders qty (by simp)
       obtain ⟨x, hxnot⟩ :=
         exists_notMem_getVars (T := T) (LExpr.quant m k name (some qty) tr body)
       have hxnot_tr : x ∉ LExpr.getVars tr := fun hmem =>
-        hxnot (List.mem_append_left _ hmem)
+        hxnot (by simp [hmem])
       have hxnot_body : x ∉ LExpr.getVars body := fun hmem =>
-        hxnot (List.mem_append_right _ hmem)
+        hxnot (by simp [hmem])
       have hfresh' :
           LExpr.fresh ((x, some qty) : IdentT LMonoTy T.IDMeta) body :=
         fresh_of_notMem_getVars hxnot_body
@@ -544,7 +553,7 @@ private theorem HasType_of_HasTypeA_of_annots_aux {T : LExprParams}
 theorem HasType_of_HasTypeA_of_annots {T : LExprParams}
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [Inhabited T.IDMeta]
     {C : LContext T} {Γ : TContext T.IDMeta}
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     (hA : LExpr.HasTypeA [] e τ)
     (hctx : ∀ y ann, (y, some ann) ∈ LExpr.freeVars e →
       Γ.types.find? y = some (.forAll [] ann))
@@ -564,40 +573,43 @@ theorem HasType_of_HasTypeA_of_annots {T : LExprParams}
 
 /-- Every free-variable occurrence in a well-typed annotated expression carries an annotation. -/
 theorem LExpr.HasTypeA.freeVars_annotated {T : LExprParams} {Δ : List LMonoTy}
-    {e : LExpr T.mono} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) :
+    {e : LExprM T} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) :
     ∀ x ty, (x, ty) ∈ LExpr.freeVars e → ty.isSome = true := by
   induction h with
-  | const => intro x ty hx; simp only [LExpr.freeVars, List.not_mem_nil] at hx
-  | op => intro x ty hx; simp only [LExpr.freeVars, List.not_mem_nil] at hx
-  | fvar =>
+  | const => intro x ty hx; simp at hx
+  | op => intro x ty hx; simp at hx
+  | read =>
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    simp only [LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
     obtain ⟨-, rfl⟩ := hx
     rfl
-  | bvar => intro x ty hx; simp only [LExpr.freeVars, List.not_mem_nil] at hx
-  | abs _ ih => exact ih
+  | bvar => intro x ty hx; simp at hx
+  | abs _ ih =>
+    intro x ty hx
+    rw [LExpr.freeVars_abs] at hx
+    exact ih x ty hx
   | quant _ _ ihtr ihbody =>
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_append] at hx
+    simp only [LExpr.freeVars_quant, List.mem_append] at hx
     rcases hx with hx | hx
     · exact ihtr x ty hx
     · exact ihbody x ty hx
   | app _ _ ihfn iharg =>
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_append] at hx
+    simp only [LExpr.freeVars_app, List.mem_append] at hx
     rcases hx with hx | hx
     · exact ihfn x ty hx
     · exact iharg x ty hx
   | ite _ _ _ ihc iht ihe =>
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_append] at hx
+    simp only [LExpr.freeVars_ite, List.mem_append] at hx
     rcases hx with (hx | hx) | hx
     · exact ihc x ty hx
     · exact iht x ty hx
     · exact ihe x ty hx
   | eq _ _ ih1 ih2 =>
     intro x ty hx
-    simp only [LExpr.freeVars, List.mem_append] at hx
+    simp only [LExpr.freeVars_eq, List.mem_append] at hx
     rcases hx with hx | hx
     · exact ih1 x ty hx
     · exact ih2 x ty hx
@@ -605,13 +617,13 @@ theorem LExpr.HasTypeA.freeVars_annotated {T : LExprParams} {Δ : List LMonoTy}
 /-! ### Constants of a typed expression -/
 
 /-- The constants of a well-typed expression are well typed. -/
-theorem LExpr.HasTypeA.consts_wt {T : LExprParams} {Δ : List LMonoTy} {e : LExpr T.mono}
+theorem LExpr.HasTypeA.consts_wt {T : LExprParams} {Δ : List LMonoTy} {e : LExprM T}
     {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : ∀ c ∈ e.getConsts, c.wt = true := by
   induction h with
   | const hw =>
     intro c hc; simp only [LExpr.getConsts, List.mem_singleton] at hc; subst hc; exact hw
-  | op | fvar | bvar => intro c hc; simp [LExpr.getConsts] at hc
-  | abs _ ih => exact ih
+  | op | read | bvar => intro c hc; simp at hc
+  | abs _ ih => intro c hc; exact ih c (by simpa using hc)
   | quant _ _ ih1 ih2 | app _ _ ih1 ih2 | eq _ _ ih1 ih2 =>
     intro c hc; simp only [LExpr.getConsts, List.mem_append] at hc
     rcases hc with hc | hc
@@ -637,7 +649,7 @@ theorem LConst.ty_substOpaque (h : σ.AvoidsBuiltins) {c : LConst} (hw : c.wt = 
 
 /-- Typed literal arguments are well-typed literals of the argument types. -/
 theorem LExpr.constArgs?_typed {T : LExprParams} :
-    ∀ {args : List (LExpr T.mono)} {cs : List LConst} {tys : List LMonoTy},
+    ∀ {args : List (LExprM T)} {cs : List LConst} {tys : List LMonoTy},
       LExpr.constArgs? args = some cs → List.Rel₂ (LExpr.HasTypeA []) args tys →
       List.Rel₂ (fun c t => c.wt = true ∧ c.ty = t) cs tys
   | [], cs, [], h, _ => by simp only [LExpr.constArgs?, Option.some.injEq] at h; subst h; exact .nil

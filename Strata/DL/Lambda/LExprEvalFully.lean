@@ -28,8 +28,8 @@ variable {TBase : LExprParams} [DecidableEq TBase.IDMeta] [Inhabited TBase.IDMet
 
     `@[expose]` works around a panic of `partial_fixpoint` on non-exposed bodies in the
     current Lean release. -/
-@[expose] def evalFullyAux (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.mono)
-    (fuel : Nat) : Option (LExpr TBase.mono) :=
+@[expose] def evalFullyAux (F : @Factory TBase) (env : Env TBase) (e : LExprM TBase)
+    (fuel : Nat) : Option (LExprM TBase) :=
   let (e', res) := eval fuel F env e
   match res with
   | .value true => some e'
@@ -39,8 +39,8 @@ variable {TBase : LExprParams} [DecidableEq TBase.IDMeta] [Inhabited TBase.IDMet
 partial_fixpoint
 
 /-- Fully evaluate an expression: `evalFullyAux` from fuel `0`. -/
-def evalFully (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.mono)
-    : Option (LExpr TBase.mono) :=
+def evalFully (F : @Factory TBase) (env : Env TBase) (e : LExprM TBase)
+    : Option (LExprM TBase) :=
   evalFullyAux F env e 0
 
 end LExpr

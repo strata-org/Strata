@@ -406,7 +406,7 @@ def blockConstrIdx (block : MutualDatatype IDMeta) (dtIdx : Nat) (constrIdx : Na
 /--
 Simulates pattern matching on operator o.
 -/
-def LExpr.matchOp {T: LExprParams} [BEq T.Identifier] (e: LExpr T.mono) (o: T.Identifier) : Option (List (LExpr T.mono)) :=
+def LExpr.matchOp {T: LExprParams} [BEq T.Identifier] (e: LExprM T) (o: T.Identifier) : Option (List (LExprM T)) :=
   match getLFuncCall e with
   | (.op _ o1 _, args) => if o == o1 then .some args else .none
   | _ => .none
@@ -415,7 +415,7 @@ def LExpr.matchOp {T: LExprParams} [BEq T.Identifier] (e: LExpr T.mono) (o: T.Id
 Determine the constructor, index, and arguments for a constructor application.
 E.g. `Cons x l` gives `Cons`, constructor index `1`, and `[x, l]`.
 -/
-def datatypeGetConstr {T: LExprParams} [BEq T.Identifier] (d: LDatatype T.IDMeta) (x: LExpr T.mono) : Option (LConstr T.IDMeta × Nat × List (LExpr T.mono)) :=
+def datatypeGetConstr {T: LExprParams} [BEq T.Identifier] (d: LDatatype T.IDMeta) (x: LExprM T) : Option (LConstr T.IDMeta × Nat × List (LExprM T)) :=
   List.foldr (fun (c, i) acc =>
     match x.matchOp c.name with
     | .some args =>
@@ -432,8 +432,8 @@ For example, expression `Cons x l` gives constructor `Cons`, datatype
 index `0`, constructor index `1` (cons is the second constructor),
 arguments `[x, l]`, and recursive argument `[(l, List α)]`
 -/
-def matchConstr {T: LExprParams} [BEq T.Identifier] (block : MutualDatatype T.IDMeta) (x : LExpr T.mono)
-    : Option (Nat × Nat × LConstr T.IDMeta × List (LExpr T.mono) × List (LExpr T.mono × LMonoTy)) :=
+def matchConstr {T: LExprParams} [BEq T.Identifier] (block : MutualDatatype T.IDMeta) (x : LExprM T)
+    : Option (Nat × Nat × LConstr T.IDMeta × List (LExprM T) × List (LExprM T × LMonoTy)) :=
   List.zip block (List.range block.length) |>.findSome? fun (d, dtIdx) =>
     (datatypeGetConstr d x).map fun (c, constrIdx, args) =>
       let recs := (List.zip args (c.args.map Prod.snd)).filter (
@@ -455,7 +455,7 @@ def recTyStructure (d: LDatatype IDMeta) (recTy: LMonoTy) : Unit ⊕ (List LMono
 Finds the lambda `bvar` arguments, in order, given an iterated lambda with `n`
 binders
 -/
-private def getBVars {T: LExprParams} (m: T.Metadata) (n: Nat) : List (LExpr T.mono) :=
+private def getBVars {T: LExprParams} (m: T.Metadata) (n: Nat) : List (LExprM T) :=
   (List.range n).reverse.map (.bvar m)
 
 /-- The type variables of the results of the eliminators of `block`, one per datatype. -/
@@ -504,9 +504,9 @@ recursive call is annotated with its eliminator's type under `S`, and the binder
 function-typed field with their types under `S`, so that the result has a type. With `S` =
 `none` the call is not annotated.
 -/
-def elimRecCall {T: LExprParams} [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (recArg : LExpr T.mono)
-    (recTy : LMonoTy) (elimArgs : List (LExpr T.mono)) (S : Option Subst) (m : T.Metadata) :
-    Option (LExpr T.mono) :=
+def elimRecCall {T: LExprParams} [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta) (recArg : LExprM T)
+    (recTy : LMonoTy) (elimArgs : List (LExprM T)) (S : Option Subst) (m : T.Metadata) :
+    Option (LExprM T) :=
     (findRecTy block recTy).map fun d =>
       let elimOp := LExpr.op m (elimFuncName d) (S.bind (elimInstTy block · d))
       match recTyStructure d recTy with
@@ -596,7 +596,7 @@ that is `true` exactly when `c1` is `c`, over the argument types of `c1`'s case 
 under `elimBoolSubst`.
 -/
 def testerFuncBody {T : LExprParams} [Inhabited T.IDMeta] (block: MutualDatatype T.IDMeta)
-    (d: LDatatype T.IDMeta) (c: LConstr T.IDMeta) (input: LExpr T.mono) (m: T.Metadata) : LExpr T.mono :=
+    (d: LDatatype T.IDMeta) (c: LConstr T.IDMeta) (input: LExprM T) (m: T.Metadata) : LExprM T :=
   let S := elimBoolSubst block
   let cases := (blockConstrs block).map fun p =>
     LExpr.absMulti m
@@ -615,7 +615,7 @@ def testerFunc {T} [Inhabited T.IDMeta] (block: MutualDatatype T.IDMeta)
    typeArgs := d.typeArgs,
    inputs := [(arg, dataDefault d)],
    output := .bool,
-   body := testerFuncBody block d c (.fvar m arg (some (dataDefault d))) m,
+   body := testerFuncBody block d c (.read m arg (some (dataDefault d))) m,
    attr := #[.inlineIfConstr 0]
   }
 
@@ -624,7 +624,7 @@ Concrete evaluator for destructor: if given instance of the constructor,
 the `i`th projection retrieves the `i`th argument of the application
 -/
 def destructorConcreteEval {T: LExprParams} [BEq T.Identifier] (d: LDatatype T.IDMeta) (c: LConstr T.IDMeta) (idx: Nat) :
-  List (LExpr T.mono) → Option (LExpr T.mono) :=
+  List (LExprM T) → Option (LExprM T) :=
   fun args =>
     match args with
     | [x] =>
@@ -667,8 +667,8 @@ private def mkDestructorFunc {T} [BEq T.Identifier] [Inhabited T.IDMeta]
   (i : Nat) (name : Identifier T.IDMeta) (ty : LMonoTy) (safe : Bool) :
   LFunc T :=
   let arg := genArgName
-  let argExpr : LExpr T.mono := .fvar default arg (some (dataDefault d))
-  let testerExpr : LExpr T.mono :=
+  let argExpr : LExprM T := .read default arg (some (dataDefault d))
+  let testerExpr : LExprM T :=
     .app default (.op default c.testerName (some (.arrow (dataDefault d) .bool))) argExpr
   { name :=
     if safe then destructorFuncName d name else unsafeDestructorFuncName d name,
@@ -997,13 +997,13 @@ for a mutual block of datatypes.
 -/
 def genBlockFactory {T: LExprParams} [inst: Inhabited T.Metadata] [Inhabited T.IDMeta] [ToFormat T.IDMeta] [BEq T.Identifier]
     (block : MutualDatatype T.IDMeta) : Except Message (@Lambda.Factory T) := do
-  if block.isEmpty then return Factory.default
+  if block.isEmpty then return FactoryG.default
   let elims := elimFuncs block inst.default
   let constrs := block.flatMap (fun d => d.constrs.map (fun c => constrFunc c d))
   let testers := block.flatMap (fun d => d.constrs.map (fun c => testerFunc block d c inst.default))
   let destrs := block.flatMap (fun d => d.constrs.flatMap (fun c => destructorFuncs d c))
   let unsafeDestrs := block.flatMap (fun d => d.constrs.flatMap (fun c => unsafeDestructorFuncs d c))
-  Factory.default.tryAddAll (elims ++ constrs ++ testers ++ destrs ++ unsafeDestrs).toArray
+  FactoryG.tryAddAll FactoryG.default (elims ++ constrs ++ testers ++ destrs ++ unsafeDestrs).toArray
 
 /-- The names `genBlockFactory` gives the functions it generates for a mutual
     block: its eliminators, constructors, testers, destructors and unsafe

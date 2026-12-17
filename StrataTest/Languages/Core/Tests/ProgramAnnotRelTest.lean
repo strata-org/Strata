@@ -31,7 +31,7 @@ private def program : Program :=
   { decls :=
     [ .type (.syn { name := "T", typeArgs := [], type := .int }) #[],
       .func { name := ⟨"f", ()⟩, inputs := [(x, .tcons "T" [])], output := .tcons "T" [],
-              body := some (.fvar coreLoc x none) } #[],
+              body := some (.read coreLoc x none) } #[],
       .proc { header := { name := ⟨"p", ()⟩, typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured
@@ -66,7 +66,7 @@ private def emptySpec : Procedure.Spec := { preconditions := [], postconditions 
 private def reservedFunc : Program :=
   { decls :=
     [ .func { name := ⟨"f", ()⟩, typeArgs := ["$__ty0"], inputs := [(x, .ftvar "$__ty0")],
-              output := .ftvar "$__ty0", body := some (.fvar coreLoc x none) } #[] ] }
+              output := .ftvar "$__ty0", body := some (.read coreLoc x none) } #[] ] }
 
 /--
 info: program Core;
@@ -189,7 +189,7 @@ private def recBlock : Program :=
   { decls :=
     [ .recFuncBlock
       [{ name := ⟨"f", ()⟩, isRecursive := true, inputs := [(x, .int)], output := .int,
-         body := some (.app coreLoc (.op coreLoc ⟨"f", ()⟩ none) (.fvar coreLoc x none)) }]
+         body := some (.app coreLoc (.op coreLoc ⟨"f", ()⟩ none) (.read coreLoc x none)) }]
       #[] ] }
 
 /--

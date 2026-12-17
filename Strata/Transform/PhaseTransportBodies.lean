@@ -346,9 +346,9 @@ private theorem getVars_substOps {e : Expression.Expr}
       split
       · rename_i mk hmk
         rw [h n mk hmk ty]
-        rfl
-      · rfl
-    | _ => simp_all [Lambda.LExpr.substOps.substOpsAux, Lambda.LExpr.LExpr.getVars]
+        simp
+      · simp
+    | _ => simp_all [Lambda.LExpr.substOps.substOpsAux]
 
 /-- Totalizing the sequence operations keeps the free variables of an expression. -/
 private theorem getFvars_totalize (e : Expression.Expr) :
@@ -357,7 +357,7 @@ private theorem getFvars_totalize (e : Expression.Expr) :
   have hv := Strata.Util.HMap.mem_values_ofList _ _ (Strata.Util.HMap.find?_mem_values _ hmk)
   simp only [List.map_map, List.mem_map, Function.comp_def] at hv
   obtain ⟨_, -, rfl⟩ := hv
-  rfl
+  simp
 
 /-- Rewriting the commands and guards of a CFG keeps its block labels. -/
 theorem labels_mapCmdsGuards (g : DetCFG) (fc : Command → Command)

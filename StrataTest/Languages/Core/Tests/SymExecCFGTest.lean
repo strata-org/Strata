@@ -60,7 +60,7 @@ private def gb (succs : List String) : BasicBlock String Command Expression :=
     transfer := match succs with
       | [] => .finish #[]
       | [a] => .jump a
-      | a :: b :: _ => .condGoto (.fvar testLoc ⟨"c", ()⟩ none) a b #[] }
+      | a :: b :: _ => .condGoto (.read testLoc ⟨"c", ()⟩ none) a b #[] }
 
 /-- A hand-built graph from each block's label and successors. -/
 private def graph (entry : String) (bs : List (String × List String)) : Core.DetCFG :=
@@ -515,7 +515,7 @@ info: some (2, 3, Core.SymExec.Completeness.notAnalyzed ["the path limit was rea
     `e{k}` finishes. -/
 private def diamondChain (k : Nat) : Option Procedure :=
   let id (n : String) : CoreIdent := ⟨n, ()⟩
-  let v (n : String) : Expression.Expr := .fvar testLoc (id n) (some .int)
+  let v (n : String) : Expression.Expr := .read testLoc (id n) (some .int)
   let int (n : Int) : Expression.Expr := .intConst testLoc n
   let blk (cmds : List Command) (t : TransferCmd String Expression) :
       BasicBlock String Command Expression := { cmds, transfer := t }

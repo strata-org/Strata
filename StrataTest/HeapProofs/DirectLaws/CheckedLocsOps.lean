@@ -72,8 +72,8 @@ def atWritten : Function :=
             (.app heapLoc
               (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩
                 (some (.arrow .bool (.arrow .bool .bool))))
-              (.eq heapLoc (.bvar heapLoc 1) (.fvar heapLoc ⟨"p", ()⟩ none)))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none)))))) }
+              (.eq heapLoc (.bvar heapLoc 1) (.read heapLoc ⟨"p", ()⟩ none)))
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none)))))) }
 
 /-- `Locs.at` sits at position 17 of the support block. -/
 theorem supportDeclsBeforeHeap_at_split (info : HeapInfo) :
@@ -90,7 +90,7 @@ def objectWritten : Function :=
     body := some (.app heapLoc (.op heapLoc ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs heapLoc "o" (some refTy)
         (.abs heapLoc "k" (some fieldIdTy)
-          (.eq heapLoc (.bvar heapLoc 1) (.fvar heapLoc ⟨"p", ()⟩ none))))) }
+          (.eq heapLoc (.bvar heapLoc 1) (.read heapLoc ⟨"p", ()⟩ none))))) }
 
 /-- `Locs.object` sits at position 18 of the support block. -/
 theorem supportDeclsBeforeHeap_object_split (info : HeapInfo) :
@@ -114,9 +114,9 @@ def objsWritten : Function :=
                 (some (.arrow .bool (.arrow .bool .bool))))
               (.app heapLoc
                 (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
-                  (.fvar heapLoc ⟨"s", ()⟩ none))
+                  (.read heapLoc ⟨"s", ()⟩ none))
                 (.bvar heapLoc 1)))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none)))))) }
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none)))))) }
 
 /-- `Locs.objs` sits at position 19 of the support block. -/
 theorem supportDeclsBeforeHeap_objs_split (info : HeapInfo) :
@@ -141,13 +141,13 @@ def unionWritten : Function :=
               (.app heapLoc
                 (.app heapLoc
                   (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none)
-                    (.fvar heapLoc ⟨"A", ()⟩ none))
+                    (.read heapLoc ⟨"A", ()⟩ none))
                   (.bvar heapLoc 1))
                 (.bvar heapLoc 0)))
             (.app heapLoc
               (.app heapLoc
                 (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none)
-                  (.fvar heapLoc ⟨"B", ()⟩ none))
+                  (.read heapLoc ⟨"B", ()⟩ none))
                 (.bvar heapLoc 1))
               (.bvar heapLoc 0)))))) }
 
@@ -220,14 +220,14 @@ binders, free variables from the equations or the scope, and the polymorphic
     `$__heap.mkFootprint(λ o k. o == p && k == j)`. Both formals' annotations
     are forced by the equations with the bound variables: no scope lookup. -/
 theorem atBody_annots_forced
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs w₃ "o" none (.abs w₄ "k" none
         (.app w₅
           (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ none)
-            (.eq w₈ (.bvar w₉ 1) (.fvar w₁₀ ⟨"p", ()⟩ none)))
-          (.eq w₁₁ (.bvar w₁₂ 0) (.fvar w₁₃ ⟨"j", ()⟩ none))))))
+            (.eq w₈ (.bvar w₉ 1) (.read w₁₀ ⟨"p", ()⟩ none)))
+          (.eq w₁₁ (.bvar w₁₂ 0) (.read w₁₃ ⟨"j", ()⟩ none))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy)
@@ -292,11 +292,11 @@ theorem atBody_annots_forced
 /-- Annotation forcing for the `Locs.object` body
     `$__heap.mkFootprint(λ o k. o == p)`. -/
 theorem objectBody_annots_forced
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs w₃ "o" none (.abs w₄ "k" none
-        (.eq w₅ (.bvar w₆ 1) (.fvar w₇ ⟨"p", ()⟩ none)))))
+        (.eq w₅ (.bvar w₆ 1) (.read w₇ ⟨"p", ()⟩ none)))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy) :
@@ -342,15 +342,15 @@ theorem objectBody_annots_forced
     first argument by the formal's scope entry. -/
 theorem objsBody_annots_forced {ts : TypeScopes}
     (hs : ts.find? ⟨"s", ()⟩ = some (.forAll [] mapRefBoolTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ : CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
       (.abs w₃ "o" none (.abs w₄ "k" none
         (.app w₅
           (.app w₆ (.op w₇ ⟨"Bool.And", ()⟩ none)
             (.app w₈ (.app w₉ (.op w₁₀ ⟨"select", ()⟩ none)
-              (.fvar w₁₁ ⟨"s", ()⟩ none)) (.bvar w₁₂ 1)))
-          (.eq w₁₃ (.bvar w₁₄ 0) (.fvar w₁₅ ⟨"j", ()⟩ none))))))
+              (.read w₁₁ ⟨"s", ()⟩ none)) (.bvar w₁₂ 1)))
+          (.eq w₁₃ (.bvar w₁₄ 0) (.read w₁₅ ⟨"j", ()⟩ none))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy)
@@ -428,7 +428,7 @@ theorem objsBody_annots_forced {ts : TypeScopes}
 theorem unionBody_annots_forced {ts : TypeScopes}
     (hA : ts.find? ⟨"A", ()⟩ = some (.forAll [] locsTy))
     (hB : ts.find? ⟨"B", ()⟩ = some (.forAll [] locsTy))
-    {b : LExpr CoreLParams.mono}
+    {b : LExprM CoreLParams}
     {w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ w₉ w₁₀ w₁₁ w₁₂ w₁₃ w₁₄ w₁₅ w₁₆ w₁₇ w₁₈ w₁₉ w₂₀ w₂₁ :
       CoreExprMetadata}
     (herase : b.eraseTypes = .app w₁ (.op w₂ ⟨"$__heap.mkFootprint", ()⟩ none)
@@ -436,9 +436,9 @@ theorem unionBody_annots_forced {ts : TypeScopes}
         (.app w₅
           (.app w₆ (.op w₇ ⟨"Bool.Or", ()⟩ none)
             (.app w₈ (.app w₉ (.app w₁₀ (.op w₁₁ ⟨"Locs.mem", ()⟩ none)
-              (.fvar w₁₂ ⟨"A", ()⟩ none)) (.bvar w₁₃ 1)) (.bvar w₁₄ 0)))
+              (.read w₁₂ ⟨"A", ()⟩ none)) (.bvar w₁₃ 1)) (.bvar w₁₄ 0)))
           (.app w₁₅ (.app w₁₆ (.app w₁₇ (.op w₁₈ ⟨"Locs.mem", ()⟩ none)
-            (.fvar w₁₉ ⟨"B", ()⟩ none)) (.bvar w₂₀ 1)) (.bvar w₂₁ 0))))))
+            (.read w₁₉ ⟨"B", ()⟩ none)) (.bvar w₂₀ 1)) (.bvar w₂₁ 0))))))
     (hty : LExpr.HasTypeA (T := CoreLParams) [] b locsTy)
     (hfp : ∀ ty, (⟨"$__heap.mkFootprint", ()⟩, ty) ∈ LExpr.opAnnots b →
       ty = .arrow bitsTy locsTy)
@@ -576,14 +576,26 @@ theorem atFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
         (.abs heapLoc "o" none (.abs heapLoc "k" none
           (.app heapLoc
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
-              (.eq heapLoc (.bvar heapLoc 1) (.fvar heapLoc ⟨"p", ()⟩ none)))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none))))) := by
+              (.eq heapLoc (.bvar heapLoc 1) (.read heapLoc ⟨"p", ()⟩ none)))
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [atWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, atWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -646,13 +658,25 @@ theorem objectFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
   obtain ⟨b, hb, hberase⟩ : ∃ b, f'.body = some b ∧
       b.eraseTypes = .app heapLoc (.op heapLoc ⟨"$__heap.mkFootprint", ()⟩ none)
         (.abs heapLoc "o" none (.abs heapLoc "k" none
-          (.eq heapLoc (.bvar heapLoc 1) (.fvar heapLoc ⟨"p", ()⟩ none)))) := by
+          (.eq heapLoc (.bvar heapLoc 1) (.read heapLoc ⟨"p", ()⟩ none)))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [objectWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, objectWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -725,14 +749,26 @@ theorem objsFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
           (.app heapLoc
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.And", ()⟩ none)
               (.app heapLoc (.app heapLoc (.op heapLoc ⟨"select", ()⟩ none)
-                (.fvar heapLoc ⟨"s", ()⟩ none)) (.bvar heapLoc 1)))
-            (.eq heapLoc (.bvar heapLoc 0) (.fvar heapLoc ⟨"j", ()⟩ none))))) := by
+                (.read heapLoc ⟨"s", ()⟩ none)) (.bvar heapLoc 1)))
+            (.eq heapLoc (.bvar heapLoc 0) (.read heapLoc ⟨"j", ()⟩ none))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [objsWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, objsWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -811,15 +847,27 @@ theorem unionFn_of_rel {aliases : List TypeAlias} {C : LContext CoreLParams}
           (.app heapLoc
             (.app heapLoc (.op (default : CoreExprMetadata) ⟨"Bool.Or", ()⟩ none)
               (.app heapLoc (.app heapLoc (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none)
-                (.fvar heapLoc ⟨"A", ()⟩ none)) (.bvar heapLoc 1)) (.bvar heapLoc 0)))
+                (.read heapLoc ⟨"A", ()⟩ none)) (.bvar heapLoc 1)) (.bvar heapLoc 0)))
             (.app heapLoc (.app heapLoc (.app heapLoc (.op heapLoc ⟨"Locs.mem", ()⟩ none)
-              (.fvar heapLoc ⟨"B", ()⟩ none)) (.bvar heapLoc 1)) (.bvar heapLoc 0))))) := by
+              (.read heapLoc ⟨"B", ()⟩ none)) (.bvar heapLoc 1)) (.bvar heapLoc 0))))) := by
     cases hfb : f'.body with
     | none => rw [hfb] at hbody; simp [unionWritten] at hbody
     | some b =>
       rw [hfb] at hbody
       simp only [Option.map_some, unionWritten, Option.some.injEq] at hbody
-      exact ⟨b, rfl, by rw [hbody]; rfl⟩
+      refine ⟨b, rfl, ?_⟩
+      rw [hbody]
+      repeat (first
+        | rw [er_app (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := heapLoc)]
+        | rw [er_op (T := CoreLParams) (m := (default : CoreExprMetadata))]
+        | rw [er_read (T := CoreLParams) (m := heapLoc)]
+        | rw [er_bvar (T := CoreLParams) (m := heapLoc)]
+        | rw [er_abs (T := CoreLParams) (m := heapLoc)]
+        | rw [er_quant (T := CoreLParams) (m := heapLoc)]
+        | rw [er_ite (T := CoreLParams) (m := heapLoc)]
+        | rw [er_eq (T := CoreLParams) (m := heapLoc)]
+        | rw [er_const (T := CoreLParams) (m := heapLoc)])
   have hexpr := hwt.bodyTyped b hb
   rw [hout] at hexpr
   obtain ⟨hty, -, hsc⟩ := hexpr
@@ -891,7 +939,7 @@ theorem at_lookup_checked {options : VerifyOptions} {q P' : Program}
       (checked_prefix_boolAnd hpreWT)
   have hf' : f' = (locsAtFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.at" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -938,7 +986,7 @@ theorem object_lookup_checked {options : VerifyOptions} {q P' : Program}
     objectFn_of_rel hfrel (by intro a ha; simp at ha) hfwt hctor
   have hf' : f'
       = (locsObjectFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.object" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -989,7 +1037,7 @@ theorem objs_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (locsObjsFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.objs" ∉ C₁.functions := by
     rw [hf'] at hmem
@@ -1043,7 +1091,7 @@ theorem union_lookup_checked {options : VerifyOptions} {q P' : Program}
   have hf' : f' = (locsUnionFn heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       (default : CoreExprMetadata) heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc
       heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc heapLoc).toFunc :=
-    congrArg LFunc.toFunc hentry
+    congrArg LFuncG.toFunc hentry
   rw [hP', hf']
   have hnotin : "Locs.union" ∉ C₁.functions := by
     rw [hf'] at hmem

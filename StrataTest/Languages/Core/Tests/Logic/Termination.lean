@@ -427,7 +427,7 @@ private theorem countTy_mono :
 private theorem countGuard_shape :
     countParts.2.1.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntLeOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
+        (Lambda.LExpr.read Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
         (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 9)) := by
   native_decide
 
@@ -435,7 +435,7 @@ private theorem countGuard_shape :
 private theorem countRhs_shape :
     countParts.2.2.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntAddOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
+        (Lambda.LExpr.read Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
         (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 1)) := by
   native_decide
 
@@ -509,8 +509,8 @@ private theorem count_loop_finishes :
         cases hc' with
         | eval_set heval hupd _ _ =>
           have hv := Option.some.inj (heval.symm.trans hev)
-          cases hupd with
-          | update _ hnew _ => exact ⟨hf, hv ▸ hnew⟩
+          obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupd
+          exact ⟨hf, hv ▸ hnew⟩
     refine fin_loop_enter π hg (fin_seq π (fin_block π (fin_cons π
       (fin_seq π hset (fun _ h => fin_nil π h)))) ?_)
     rintro ρ' ⟨ρ₁, ⟨hf₁, hy₁⟩, rfl⟩

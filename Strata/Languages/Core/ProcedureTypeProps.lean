@@ -47,9 +47,9 @@ holds whatever those analyses return. That they agree with path-based dominance,
 cycles and reachability is not proved here (see the
 `Strata.DL.Imperative.CFGDominators` module header).
 
-`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (definitions, unproved
-here): when `initsNotReachableB` accepts, no declaring block reaches another one that declares the
-same local.
+`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (propositions, proved for
+every input in `InitsNotReachableProps.lean`): when `initsNotReachableB` accepts, no declaring
+block reaches another one that declares the same local.
 
 Renaming a procedure's reserved type parameters and skolemizing its body keep the variables a CFG
 body reads, writes and declares.
@@ -255,7 +255,8 @@ private theorem checkNoLoopInits_sound
 
 /-- When `initsNotReachableB` accepts, no reachable block that declares a local reaches, in one or
 more steps, another reachable block that declares the same local. `ds` pairs each local with a
-block that declares it. Unproved; theorems that need it take it as a hypothesis. -/
+block that declares it. `initsNotReachableSound_holds` (`InitsNotReachableProps.lean`) proves it for
+every input. -/
 @[expose] def InitsNotReachableSound (ds : List (Expression.Ident × String))
     (reachable : Std.HashSet String) (succs : Std.HashMap String (List String)) : Prop :=
   initsNotReachableB ds reachable succs = true →
@@ -402,7 +403,7 @@ private theorem SourceExpr.resolve_getFvars_known {C : Expression.TyContext}
     ∀ x ∈ HasFvars.getFvars e, x ∈ E.context.knownVars := by
   intro x hx
   have hx' : x ∈ (LExpr.freeVars e).map Prod.fst := by
-    rw [← Lambda.getVars_eq_freeVars_idents]
+    rw [← Core.getVars_core_eq]
     exact hx
   obtain ⟨⟨y, ann⟩, hmem, rfl⟩ := List.mem_map.mp hx'
   exact SourceExpr.resolve_WellScoped C E E' e et h _ hmem

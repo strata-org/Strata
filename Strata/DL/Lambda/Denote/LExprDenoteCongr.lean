@@ -34,7 +34,7 @@ public section
 variable {T : LExprParams}
 
 /-- `e'` has every type `e` has under the bound-variable types `Δ`. -/
-@[expose] def LExpr.TypesAs (Δ : List LMonoTy) (e e' : LExpr T.mono) : Prop :=
+@[expose] def LExpr.TypesAs (Δ : List LMonoTy) (e e' : LExprM T) : Prop :=
   ∀ τ, LExpr.HasTypeA Δ e τ → LExpr.HasTypeA Δ e' τ
 
 /-- `e` and `e'` denote the same under the bound-variable values `bv`, the operator
@@ -42,7 +42,7 @@ variable {T : LExprParams}
     have. -/
 @[expose] def LExpr.Same {tcInterp : TyConstrInterp} (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) {vt : TyVarVal} {Δ : List LMonoTy}
-    (bv : BVarVal tcInterp vt Δ) (e e' : LExpr T.mono) : Prop :=
+    (bv : BVarVal tcInterp vt Δ) (e e' : LExprM T) : Prop :=
   ∀ τ (h : LExpr.HasTypeA Δ e τ) (h' : LExpr.HasTypeA Δ e' τ),
     LExpr.denote tcInterp opInterp fvarVal vt bv e' τ h' =
       LExpr.denote tcInterp opInterp fvarVal vt bv e τ h
@@ -51,20 +51,20 @@ variable {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
   {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
 
 /-- A term has every type it has. -/
-theorem LExpr.TypesAs.refl (Δ : List LMonoTy) (e : LExpr T.mono) : LExpr.TypesAs Δ e e :=
+theorem LExpr.TypesAs.refl (Δ : List LMonoTy) (e : LExprM T) : LExpr.TypesAs Δ e e :=
   fun _ h => h
 
 /-- Having every type of another term is transitive. -/
-theorem LExpr.TypesAs.trans {Δ : List LMonoTy} {a b c : LExpr T.mono}
+theorem LExpr.TypesAs.trans {Δ : List LMonoTy} {a b c : LExprM T}
     (h1 : LExpr.TypesAs Δ a b) (h2 : LExpr.TypesAs Δ b c) : LExpr.TypesAs Δ a c :=
   fun τ h => h2 τ (h1 τ h)
 
 /-- A term denotes what it denotes. -/
-theorem LExpr.Same.refl {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ) (e : LExpr T.mono) :
+theorem LExpr.Same.refl {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ) (e : LExprM T) :
     LExpr.Same opInterp fvarVal bv e e := fun _ _ _ => rfl
 
 /-- `Same` is transitive through a middle term typed wherever the first is. -/
-theorem LExpr.Same.trans {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {a b c : LExpr T.mono}
+theorem LExpr.Same.trans {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {a b c : LExprM T}
     (hab : LExpr.TypesAs Δ a b) (h1 : LExpr.Same opInterp fvarVal bv a b)
     (h2 : LExpr.Same opInterp fvarVal bv b c) : LExpr.Same opInterp fvarVal bv a c :=
   fun τ ha hc => (h2 τ (hab τ ha) hc).trans (h1 τ ha (hab τ ha))
@@ -76,7 +76,7 @@ section Metadata
 variable [DecidableEq T.IDMeta]
 
 /-- Terms equal up to metadata type check alike. -/
-theorem LExpr.beq_typeCheck {e e' : LExpr T.mono} (h : e.beqIgnoringMetadata e' = true)
+theorem LExpr.beq_typeCheck {e e' : LExprM T} (h : e.beqIgnoringMetadata e' = true)
     (Δ : List LMonoTy) : LExpr.typeCheck Δ e = LExpr.typeCheck Δ e' := by
   have he := LExpr.eraseMetadata_eq_of_beqIgnoringMetadata h
   unfold LExpr.eraseMetadata at he
@@ -84,19 +84,19 @@ theorem LExpr.beq_typeCheck {e e' : LExpr T.mono} (h : e.beqIgnoringMetadata e' 
     replaceMetadata_typeCheck (e := e') (fun _ => ()), he]
 
 /-- Terms equal up to metadata have the same types. -/
-theorem LExpr.beq_typesAs {e e' : LExpr T.mono} (h : e.beqIgnoringMetadata e' = true)
+theorem LExpr.beq_typesAs {e e' : LExprM T} (h : e.beqIgnoringMetadata e' = true)
     (Δ : List LMonoTy) : LExpr.TypesAs Δ e e' := fun τ ht => by
   rw [LExpr.HasTypeA_iff_typeCheck, ← LExpr.beq_typeCheck h]
   exact LExpr.HasTypeA_to_typeCheck ht
 
 /-- Terms equal up to metadata have the same types, read the other way. -/
-theorem LExpr.beq_typesAs' {e e' : LExpr T.mono} (h : e.beqIgnoringMetadata e' = true)
+theorem LExpr.beq_typesAs' {e e' : LExprM T} (h : e.beqIgnoringMetadata e' = true)
     (Δ : List LMonoTy) : LExpr.TypesAs Δ e' e := fun τ ht => by
   rw [LExpr.HasTypeA_iff_typeCheck, LExpr.beq_typeCheck h]
   exact LExpr.HasTypeA_to_typeCheck ht
 
 /-- Terms equal up to metadata denote the same. -/
-theorem LExpr.beq_same [Inhabited T.mono.base.IDMeta] {e e' : LExpr T.mono}
+theorem LExpr.beq_same [Inhabited T.mono.base.IDMeta] {e e' : LExprM T}
     (h : e.beqIgnoringMetadata e' = true) {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ) :
     LExpr.Same opInterp fvarVal bv e e' :=
   fun _ h1 h2 => (eqModuloMeta_true_implies_denote_eq _ _ _ _ bv h1 h2
@@ -109,7 +109,7 @@ end Metadata
 
 /-- A term with no loose bound variable has the same types under every bound-variable
     typing. -/
-theorem LExpr.hasTypeA_lc {e : LExpr T.mono} (hlc : LExpr.lcAt 0 e = true)
+theorem LExpr.hasTypeA_lc {e : LExprM T} (hlc : LExpr.lcAt 0 e = true)
     {Δ Δ' : List LMonoTy} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : LExpr.HasTypeA Δ' e τ := by
   rw [LExpr.HasTypeA_iff_typeCheck] at h ⊢
   rw [typeCheck_of_lcAt hlc] at h ⊢
@@ -118,7 +118,7 @@ theorem LExpr.hasTypeA_lc {e : LExpr T.mono} (hlc : LExpr.lcAt 0 e = true)
 /-! ## Rebuilding terms -/
 
 /-- An application rebuilt from parts that keep their types and denotations. -/
-theorem LExpr.app_congr {Δ : List LMonoTy} {m : T.Metadata} {f a f' a' : LExpr T.mono}
+theorem LExpr.app_congr {Δ : List LMonoTy} {m : T.Metadata} {f a f' a' : LExprM T}
     (hf : LExpr.TypesAs Δ f f') (ha : LExpr.TypesAs Δ a a') :
     LExpr.TypesAs Δ (.app m f a) (.app m f' a') ∧
     ∀ bv : BVarVal tcInterp vt Δ, LExpr.Same opInterp fvarVal bv f f' →
@@ -135,7 +135,7 @@ theorem LExpr.app_congr {Δ : List LMonoTy} {m : T.Metadata} {f a f' a' : LExpr 
     rw [denote_app bv h1 h2, denote_app bv h1' h2', hdf _ h1 h1', hda _ h2 h2']
 
 /-- An equation rebuilt from sides that keep their types and denotations. -/
-theorem LExpr.eq_congr {Δ : List LMonoTy} {m : T.Metadata} {a b a' b' : LExpr T.mono}
+theorem LExpr.eq_congr {Δ : List LMonoTy} {m : T.Metadata} {a b a' b' : LExprM T}
     (ha : LExpr.TypesAs Δ a a') (hb : LExpr.TypesAs Δ b b') :
     LExpr.TypesAs Δ (.eq m a b) (.eq m a' b') ∧
     ∀ bv : BVarVal tcInterp vt Δ, LExpr.Same opInterp fvarVal bv a a' →
@@ -159,7 +159,7 @@ theorem LExpr.eq_congr {Δ : List LMonoTy} {m : T.Metadata} {a b a' b' : LExpr T
         denote_eq_false bv h1' h2' _ (by rw [e1, e2]; exact hd)]
 
 /-- An equation and its swap have the same types and denotations. -/
-theorem LExpr.eq_swap {Δ : List LMonoTy} {m m' : T.Metadata} {a b : LExpr T.mono} :
+theorem LExpr.eq_swap {Δ : List LMonoTy} {m m' : T.Metadata} {a b : LExprM T} :
     LExpr.TypesAs Δ (.eq m a b) (.eq m' b a) ∧
     ∀ bv : BVarVal tcInterp vt Δ, LExpr.Same opInterp fvarVal bv (.eq m a b) (.eq m' b a) := by
   refine ⟨fun τ h => ?_, fun bv τ h h' => ?_⟩
@@ -178,7 +178,7 @@ theorem LExpr.eq_swap {Δ : List LMonoTy} {m m' : T.Metadata} {a b : LExpr T.mon
 /-- An abstraction rebuilt from a body that keeps its type, and its denotation at every value
     of the bound variable. -/
 theorem LExpr.abs_congr {Δ : List LMonoTy} {m : T.Metadata} {name : String}
-    {ty : Option LMonoTy} {b b' : LExpr T.mono}
+    {ty : Option LMonoTy} {b b' : LExprM T}
     (hb : ∀ aty, ty = some aty → LExpr.TypesAs (aty :: Δ) b b') :
     LExpr.TypesAs Δ (.abs m name ty b) (.abs m name ty b') ∧
     ∀ bv : BVarVal tcInterp vt Δ,
@@ -202,7 +202,7 @@ theorem LExpr.abs_congr {Δ : List LMonoTy} {m : T.Metadata} {name : String}
 /-- A quantifier rebuilt from a body that keeps its type, and its denotation at every value of
     the bound variable. -/
 theorem LExpr.quant_congr {Δ : List LMonoTy} {m : T.Metadata} {k : QuantifierKind}
-    {name : String} {ty : Option LMonoTy} {tr b b' : LExpr T.mono}
+    {name : String} {ty : Option LMonoTy} {tr b b' : LExprM T}
     (hb : ∀ aty, ty = some aty → LExpr.TypesAs (aty :: Δ) b b') :
     LExpr.TypesAs Δ (.quant m k name ty tr b) (.quant m k name ty tr b') ∧
     ∀ bv : BVarVal tcInterp vt Δ,

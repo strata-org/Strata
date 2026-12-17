@@ -251,22 +251,22 @@ private abbrev intMono : Lambda.LMonoTy := .tcons "int" []
 
 /-- The guard is `int.le(y, 9)` in `Core.Factory`'s operator form. -/
 private theorem guard_shape :
-    parts.guard = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.guard = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 9) := by native_decide
 
 /-- The invariant is `int.le(y, 10)` in `Core.Factory`'s operator form. -/
 private theorem inv_shape :
-    parts.inv = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.inv = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 10) := by native_decide
 
 /-- The measure is `int.sub(10, y)` in `Core.Factory`'s operator form. -/
 private theorem measure_shape :
     parts.measure = .app Core.valueLoc (.app Core.valueLoc Core.intSubOp (.intConst Core.valueLoc 10))
-      (.fvar Core.valueLoc countY (some intMono)) := by native_decide
+      (.read Core.valueLoc countY (some intMono)) := by native_decide
 
 /-- The increment is `int.add(y, 1)` in `Core.Factory`'s operator form. -/
 private theorem rhs_shape :
-    parts.rhs = .app Core.valueLoc (.app Core.valueLoc Core.intAddOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.rhs = .app Core.valueLoc (.app Core.valueLoc Core.intAddOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 1) := by native_decide
 
 /-- The runtime factory's functions are those of `Core.Factory`. -/

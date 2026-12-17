@@ -39,6 +39,8 @@ procedure-entry environment.
   the same for a sequence of phases (`Analysis.PhasesRun`) sharing a condition each of them keeps.
 - `PhasePreservesContractTripleWhen.comp` — phases that carry contract triples back compose.
 - `StateFactoryWF.core` — `Core.Factory` is a well-formed factory of a pipeline state.
+- `overapproximatesTraces_body_of_block` — a target that runs a statement list as a block
+  over-approximates as the list itself, when the list has no escaping `exit`.
 -/
 
 public section
@@ -266,6 +268,61 @@ theorem StateFactoryWF.core : StateFactoryWF Core.Factory where
     rw [Core.TypeSpec.BuiltinLikeFactory.core.noBody f hf, Option.toList_none,
       List.nil_append] at he
     exact Core.Factory_axioms_noDataLits f hf e he c hc
+
+/-! ### Over-approximation through a block -/
+
+open Imperative.Specification.Transform in
+/-- **A target that runs a statement list as a block over-approximates as the list itself.** When
+    the target of `T` run as a labeled block over-approximates its source, its body does too, if
+    the body has no `exit` that escapes it, `Rout` ignores the scoping of the block's store, and
+    the body meets the target's gate from the related entries, under parameters that may differ
+    from the block's: a finite run of the block is a
+    finite run of its body, and a terminating run of the block a terminating run of its body
+    whose store the block's projects; the block, whose body does not escape, has no exiting
+    run. -/
+theorem overapproximatesTraces_body_of_block {Rt Rf : Relation (Trace Expression)}
+    {Rin Rout : Relation (Imperative.Env Expression)} {π πo : String → Option Procedure}
+    {T : Statements → Option Statements} {pre : Statements → Prop}
+    {p₁ p₂ p₂' : Core.Logic.InitEnvWFParams} (l : String) (md : MetaData Expression)
+    (h : OverapproximatesTraces2UptoWhen Rt Rf Rin Rout (Core.Logic.EventLang.coreBlock π)
+      (Core.Logic.EventLang.coreBlock πo) (fun st => (T st).map fun ss => [Stmt.block l ss md])
+      pre p₁ p₂')
+    (hcov : ∀ st ss, T st = some ss → pre st → Block.exitsCoveredByBlocks [] ss)
+    (hRout : ∀ ρ ρi σ, Rout ρ { ρi with store := projectStore σ ρi.store } → Rout ρ ρi)
+    (hgate : ∀ st ss, T st = some ss → pre st → ∀ ρ ρ', Rin ρ ρ' →
+      (Core.Logic.EventLang.coreBlock π).initEnvWF p₁ st ρ →
+      (Core.Logic.EventLang.coreBlock πo).initEnvWF p₂ ss ρ') :
+    OverapproximatesTraces2UptoWhen Rt Rf Rin Rout (Core.Logic.EventLang.coreBlock π)
+      (Core.Logic.EventLang.coreBlock πo) T pre p₁ p₂ := by
+  intro st ss hT hpre ρ ρ' hR hwf
+  have hT' : (T st).map (fun ss => [Stmt.block l ss md]) = some [Stmt.block l ss md] := by
+    rw [hT]; rfl
+  obtain ⟨hp, ht, he, -⟩ := h st _ hT' hpre ρ ρ' hR hwf
+  have hcov' : Block.exitsCoveredByBlocks [] [Stmt.block l ss md] :=
+    ⟨(exitsCoveredByBlocks_weaken [] [l] (by simp)).2 ss (hcov st ss hT hpre), trivial⟩
+  refine ⟨fun cfg tr hr => ?_, fun ρ1 tr hr => ?_, fun lbl ρ1 tr hr => ?_,
+    hgate st ss hT hpre ρ ρ' hR hwf⟩
+  · obtain ⟨cfg', tr', hr', hrel⟩ := hp cfg tr hr
+    obtain ⟨c1, h1⟩ := singleton_prefixE hr'
+    obtain ⟨c2, h2⟩ := stmt_block_prefixE h1
+    exact ⟨c2, tr', h2, hrel⟩
+  · obtain ⟨ρ2, tr', hr', hout, hrel⟩ := ht ρ1 tr hr
+    have h1 : StepStmtStarE Expression (EvalCommandE πo) (.stmt (Stmt.block l ss md) ρ') tr'
+        (.terminal ρ2) := by
+      rcases stmts_cons_headE (EvalCommandE πo) hr' with ⟨hcfg, _⟩ | hseq
+      · cases hcfg
+      · obtain ⟨ρ₁, tr₁, tr₂, htr, hhead, htail⟩ := seq_reaches_terminalE (EvalCommandE πo) hseq
+        obtain ⟨rfl, hcfg⟩ := stmts_nil_runE (EvalCommandE πo) htail
+        rcases hcfg with hcfg | hcfg
+        · cases hcfg
+        · cases hcfg
+          rw [htr, List.append_nil]
+          exact hhead
+    obtain ⟨ρi, hi | ⟨lbl, hi⟩, rfl⟩ := stmt_block_reaches_doneE (.inl h1)
+    · exact ⟨ρi, tr', hi, hRout _ _ _ hout, hrel⟩
+    · exact absurd hi (stmts_exitsCoveredByBlocks_noEscapeE _ ss (hcov st ss hT hpre) ρ' lbl ρi)
+  · obtain ⟨ρ2, tr', hr', -, -⟩ := he lbl ρ1 tr hr
+    exact absurd hr' (stmts_exitsCoveredByBlocks_noEscapeE _ _ hcov' ρ' lbl ρ2)
 
 end Core.Specification
 

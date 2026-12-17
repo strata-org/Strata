@@ -127,7 +127,9 @@ For passes that rewrite procedure bodies:
   `StatementsWellTyped.find?_of_not_defined`: a list keeps the declaration of a variable it does
   not declare, and a variable it writes is declared at a monotype.
 * `ExprWellTyped.of_scopeExtends`, `ExprWellTyped.of_contextExtends`: typing in larger scopes and
-  contexts; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the expressions passes
+  contexts; `ExprWellTyped.freeVars_eq_nil`: typed in scopes that bind nothing, an expression
+  has no free variables; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the
+  expressions passes
   build. -/
 
 namespace Core
@@ -570,7 +572,7 @@ theorem CmdExtWellTyped.call_inv {C : LContext CoreLParams} {P : Program} {ts ts
       (∀ i (hi : i < (CallArg.getInputExprs callArgs).length)
            (hj : i < proc.header.inputs.values.length),
         match (CallArg.getInputExprs callArgs)[i] with
-        | .fvar _ x none => ts.find? x =
+        | .read _ x none => ts.find? x =
             some (.forAll [] (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ])
               (proc.header.inputs.values[i])))
         | e => ExprWellTyped C ts e
@@ -714,10 +716,10 @@ theorem ProgramWellTyped.procWellTyped_of_find? {C0 : LContext CoreLParams} {ts0
     the list. -/
 private theorem mem_foldl_pushIfNew_of {F : Lambda.Factory CoreLParams}
     {L : List (LFunc CoreLParams)} {nm : String} (h : nm ∈ F ∨ nm ∈ L.map (·.name.name)) :
-    nm ∈ L.foldl Lambda.Factory.pushIfNew F := by
-  rw [Lambda.Factory.mem_iff_getElem?_isSome, Lambda.Factory.getElem?_foldl_pushIfNew]
+    nm ∈ L.foldl Lambda.FactoryG.pushIfNew F := by
+  rw [Lambda.FactoryG.mem_iff_getElem?_isSome, Lambda.FactoryG.getElem?_foldl_pushIfNew]
   rcases h with h | h
-  · rw [Lambda.Factory.mem_iff_getElem?_isSome] at h
+  · rw [Lambda.FactoryG.mem_iff_getElem?_isSome] at h
     obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 h
     rw [hg]; rfl
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
@@ -742,23 +744,23 @@ theorem DeclWellTyped.functions_mem {P : Program} {C C' : LContext CoreLParams}
   | type_syn => exact hF nm hnm
   | type_data _ _ _ _ hadd =>
     obtain ⟨fgen, hfgen, hlist⟩ := LContext.addMutualBlock_functions_toList hadd
-    simp only [Decl.addToRuntimeFactory, hfgen, Lambda.Factory.append, ← Array.foldl_toList]
+    simp only [Decl.addToRuntimeFactory, hfgen, Lambda.FactoryG.append, ← Array.foldl_toList]
     refine mem_foldl_pushIfNew_of ?_
-    rw [Lambda.Factory.mem_iff_mem_names] at hnm
+    rw [Lambda.FactoryG.mem_iff_mem_names] at hnm
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hnm
     rw [Array.mem_def, hlist] at hg
     rcases List.mem_append.1 hg with hg | hg
-    · exact .inl (hF _ ((Lambda.Factory.mem_iff_mem_names _ _).2
+    · exact .inl (hF _ ((Lambda.FactoryG.mem_iff_mem_names _ _).2
         (Array.mem_map.2 ⟨g, Array.mem_def.2 hg, rfl⟩)))
     · exact .inr (List.mem_map.2 ⟨g, hg, rfl⟩)
   | ax | lemma | distinct | proc => exact hF nm hnm
   | func _ _ f _ _ _ _ hext =>
-    show nm ∈ [f.toLFunc].foldl Lambda.Factory.pushIfNew F
+    show nm ∈ [f.toLFunc].foldl Lambda.FactoryG.pushIfNew F
     exact mem_foldl_pushIfNew_of ((hext.no_other nm hnm).imp_left (hF nm))
   | recFuncBlock _ _ _ funcs _ _ _ _ _ _ _ hfull _ hext _ _ =>
     subst hfull
     simp only [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
-    rw [← List.foldl_map (f := LFuncDefined.toLFunc) (g := Lambda.Factory.pushIfNew)]
+    rw [← List.foldl_map (f := LFuncDefined.toLFunc) (g := Lambda.FactoryG.pushIfNew)]
     exact mem_foldl_pushIfNew_of ((hext.no_other nm hnm).imp_left (hF nm))
 
 /-- The first procedure named `n` of a well-typed declaration list is typed in a context whose
@@ -1294,9 +1296,9 @@ theorem fvar_evaluable {ts : TypeScopes} {m : ExpressionMetadata} {x : Expressio
     (he : ts.find? x = some (.forAll [] mty)) (hs : StoreHasTyping f σ (ts.instVarTyping S)) :
     SemanticStore.varsDefined
         (· ∈ HasFvars.getFvars (P := Expression)
-          (mapExprTys (LMonoTy.subst S) (LExpr.fvar m x none : Expression.Expr))) σ ∧
+          (mapExprTys (LMonoTy.subst S) (LExpr.read m x none : Expression.Expr))) σ ∧
       ∃ v, Expression.eval f σ
-          (mapExprTys (LMonoTy.subst S) (LExpr.fvar m x none : Expression.Expr)) = some v ∧
+          (mapExprTys (LMonoTy.subst S) (LExpr.read m x none : Expression.Expr)) = some v ∧
         HasVal.valueOfTy f v (.forAll [] (LMonoTy.subst S mty)) := by
   rw [mapExprTys_fvar_none]
   obtain ⟨v, hv, hvty⟩ := hs x _ (TypeScopes.instVarTyping_of_find? he)
@@ -1304,8 +1306,8 @@ theorem fvar_evaluable {ts : TypeScopes} {m : ExpressionMetadata} {x : Expressio
   refine ⟨?_, v, Lambda.LExpr.denoteEval_fvar hv hval, hvty⟩
   intro y hy
   have hyx : y = x := by
-    have hy' : y ∈ LExpr.LExpr.getVars (LExpr.fvar m x none : Expression.Expr) := hy
-    simpa only [LExpr.LExpr.getVars, List.mem_singleton] using hy'
+    have hy' : y ∈ LExpr.LExpr.getVars (LExpr.read m x none : Expression.Expr) := hy
+    simpa only [LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] using hy'
   subst hyx
   simp only [hv, Option.isSome_some]
 
@@ -1577,7 +1579,8 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
       refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
       · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
           CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
-          List.mem_append, List.mem_singleton] at hy
+          List.mem_append, Expression.locVars_eq, List.not_mem_nil,
+          false_or, List.mem_singleton] at hy
         rcases hy with hy | rfl
         · exact he.getFvars_inScope y hy
         · rw [hx]; rfl
@@ -1587,7 +1590,7 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
       refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
       · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
           CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
-          List.nil_append, List.mem_singleton] at hy
+          List.nil_append, Expression.locVars_eq, List.mem_singleton] at hy
         subst hy
         rw [hx]; rfl
       · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
@@ -1627,7 +1630,7 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
         split at hin
         · rename_i m z heq
           rw [heq] at hye
-          simp only [HasFvars.getFvars, LExpr.LExpr.getVars, List.mem_singleton] at hye
+          simp only [HasFvars.getFvars, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hye
           subst hye
           rw [hin]; rfl
         · exact hin.getFvars_inScope y hye
@@ -2022,7 +2025,8 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
       HasVarsImp.definedVars, HasOpsImp.getOps, CmdExt.readVars, CmdExt.modifiedVars,
       CmdExt.definedVars, CmdExt.getOps, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
       Cmd.getOps, ExprOrNondet.map, ExprOrNondet.getVars, hrd he, hop he, List.all_nil,
-      List.all_cons, hD x, hfind, Option.isSome_some, Bool.and_true]
+      List.all_cons, hD x, hfind, Option.isSome_some, Bool.and_true, Expression.locVars_eq,
+      List.nil_append]
   | set_nondet x mty md _ hfind heq =>
     rw [mapStmtTys_cmd, mapCmdTys_set]
     obtain ⟨h4, h5⟩ := hsame heq
@@ -2035,7 +2039,7 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
       HasVarsImp.definedVars, HasOpsImp.getOps, CmdExt.readVars, CmdExt.modifiedVars,
       CmdExt.definedVars, CmdExt.getOps, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
       Cmd.getOps, ExprOrNondet.map, ExprOrNondet.getVars, List.all_nil, List.all_cons, hD x,
-      hfind, Option.isSome_some, Bool.and_true]
+      hfind, Option.isSome_some, Bool.and_true, Expression.locVars_eq, List.nil_append]
   | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
     first
       | rw [mapStmtTys_cmd, mapCmdTys_assert]
@@ -2056,7 +2060,7 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
 private theorem inputExpr_entry_wf {C : LContext CoreLParams} {ts : TypeScopes}
     {e : Expression.Expr} {T : LMonoTy} (f : LMonoTy → LMonoTy) {Γ : VarTyping Expression}
     (h : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] T)
+      | .read _ x none => ts.find? x = some (.forAll [] T)
       | e => ExprWellTyped C ts e T)
     (hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some (mapLTyTys f ty)) :
     (∀ x ∈ HasFvars.getFvars (P := Expression) (mapExprTys f e), (ts.find? x).isSome) ∧
@@ -2066,10 +2070,10 @@ private theorem inputExpr_entry_wf {C : LContext CoreLParams} {ts : TypeScopes}
   split at h
   · rw [mapExprTys_fvar_none]
     refine ⟨fun y hy => ?_, fun o ho => ?_, fun y ty hy => ?_⟩
-    · simp only [HasFvars.getFvars, LExpr.LExpr.getVars, List.mem_singleton] at hy
+    · simp only [HasFvars.getFvars, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
       simp only [hy, h, Option.isSome_some]
-    · simp [HasOps.getOps, LExpr.getOps] at ho
-    · simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars] at hy
+    · simp [HasOps.getOps] at ho
+    · simp [HasFvars.getTypedFvars, Expression.typedFvars] at hy
   · exact ⟨h.fvars_declared f, h.ops_known f, h.annotates_map f hΓ⟩
 
 /-- `CmdWellTyped.entry_wf` for a typed call. -/
@@ -2547,7 +2551,22 @@ theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : Type
      fun o ho => by
       obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 (h.2.2.opsKnown o ho)
       rw [hext.functions _ _ hf]; rfl,
-     LExpr.ctorsIn_mono (Factory.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+     LExpr.ctorsIn_mono (FactoryG.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+
+/-- An expression typed in scopes that bind nothing has no free variables. -/
+theorem ExprWellTyped.freeVars_eq_nil {C : LContext CoreLParams} {ts : TypeScopes}
+    (hts : ∀ x, ts.find? x = none) {e : Expression.Expr} {mty : LMonoTy}
+    (he : ExprWellTyped C ts e mty) : LExpr.freeVars e = [] := by
+  cases hfv : LExpr.freeVars e with
+  | nil => rfl
+  | cons xt _ =>
+    exfalso
+    obtain ⟨x, ty⟩ := xt
+    have hx : (x, ty) ∈ LExpr.freeVars e := by rw [hfv]; exact List.mem_cons_self
+    obtain ⟨s, rfl⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated x ty hx)
+    have := he.2.2.fvarsDeclared x s hx
+    rw [hts x] at this
+    cases this
 
 mutual
 
@@ -2634,7 +2653,7 @@ theorem ContextExtends.of_addMutualBlock {C C' : LContext CoreLParams}
     {block : MutualDatatype Unit} (h : C.addMutualBlock block = .ok C') : ContextExtends C C' := by
   refine ⟨fun nm f hf => ?_, KnownTypesExtends.of_addMutualBlock C C' block h⟩
   obtain ⟨-, _, fgen, fs, _, -, -, hfs, -, rfl⟩ := LContext.addMutualBlock_ok_eq C C' block h
-  rw [Lambda.Factory.getElem?_addFactory hfs, hf]
+  rw [Lambda.FactoryG.getElem?_addFactory hfs, hf]
   rfl
 
 /-- Adding functions to the factory extends a context. -/
@@ -2649,33 +2668,33 @@ theorem ContextExtends.of_factoryExtendedBy
 /-- The Boolean literal `true` is a boolean. -/
 theorem ExprWellTyped.tt (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasBool.tt (P := Expression)) .bool :=
-  ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.binderAnnotations],
-    by simp [HasBool.tt, Core.true, LExpr.opAnnots]⟩,
-    ⟨by simp [HasBool.tt, Core.true, LExpr.freeVars], by simp [HasBool.tt, Core.true,
-      LExpr.opAnnots], by simp [HasBool.tt, Core.true, LExpr.getOps],
+  ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.boolConst],
+    by simp [HasBool.tt, Core.true, LExpr.boolConst]⟩,
+    ⟨by simp [HasBool.tt, Core.true, LExpr.boolConst], by simp [HasBool.tt, Core.true,
+      LExpr.boolConst], by simp [HasBool.tt, Core.true, LExpr.boolConst],
       LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- The integer literal `0` is an integer. -/
 theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasInt.zero (P := Expression)) .int :=
-  ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.binderAnnotations],
-    by simp [HasInt.zero, LExpr.opAnnots]⟩,
-    ⟨by simp [HasInt.zero, LExpr.freeVars], by simp [HasInt.zero, LExpr.opAnnots],
-      by simp [HasInt.zero, LExpr.getOps], LExpr.ctorsIn_const.2 rfl⟩⟩
+  ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.intConst],
+    by simp [HasInt.zero, LExpr.intConst]⟩,
+    ⟨by simp [HasInt.zero, LExpr.intConst], by simp [HasInt.zero, LExpr.intConst],
+      by simp [HasInt.zero, LExpr.intConst], LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- A variable declared at `int`, annotated with the integer type, is an integer. -/
 theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
     {x : Expression.Ident} (hx : ts.find? x = some (.forAll [] .int)) :
     ExprWellTyped C ts (HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy) .int :=
-  ⟨.fvar, ⟨by simp [HasFvar.mkTypedFvar, LExpr.binderAnnotations],
-    by simp [HasFvar.mkTypedFvar, LExpr.opAnnots]⟩,
+  ⟨.read (fun c hc => by simp at hc), ⟨by simp [HasFvar.mkTypedFvar],
+    by simp [HasFvar.mkTypedFvar]⟩,
     ⟨fun y ann hy => by
-      simp only [HasFvar.mkTypedFvar, LTy.toMonoType?, HasInt.intTy, LExpr.freeVars,
+      simp only [HasFvar.mkTypedFvar, LTy.toMonoType?, HasInt.intTy, LExpr.freeVars_read_identifier,
         List.mem_cons, Prod.mk.injEq, Option.some.injEq, List.not_mem_nil, or_false] at hy
       obtain ⟨rfl, rfl⟩ := hy
       exact hx,
-     by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps],
-     LExpr.ctorsIn_fvar⟩⟩
+     by simp [HasFvar.mkTypedFvar], by simp [HasFvar.mkTypedFvar],
+     LExpr.ctorsIn_readVar⟩⟩
 
 /-- The negation of a boolean is a boolean, in a context whose `Bool.Not` is Core's and that
     registers Core's types. -/
@@ -2685,8 +2704,8 @@ theorem ExprWellTyped.not {C : LContext CoreLParams} {ts : TypeScopes} {g : Expr
     (h : ExprWellTyped C ts g .bool) : ExprWellTyped C ts (HasBoolOps.not g) .bool := by
   simp only [HasBoolOps.not]
   split
-  · exact ⟨.const rfl, ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩,
-      ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps],
+  · exact ⟨.const rfl, ⟨by simp [LExpr.boolConst], by simp [LExpr.boolConst]⟩,
+      ⟨by simp [LExpr.boolConst], by simp [LExpr.boolConst], by simp [LExpr.boolConst],
         LExpr.ctorsIn_const.2 rfl⟩⟩
   · have hop : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
         (.op default ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)) : Expression.Expr) := rfl
@@ -2756,7 +2775,7 @@ theorem ExprWellTyped.lt {C : LContext CoreLParams} {ts : TypeScopes} {a b : Exp
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj ho
       have hty : (Lambda.intLtFunc (T := CoreLParams)).func.type =
           .ok (.forAll [] (.arrow .int (.arrow .int .bool))) := by
-        simp [LFunc.type, LFuncDefined.type, Lambda.intLtFunc, Lambda.binaryOp, ListMap.keys,
+        simp [LFuncG.type, LFuncDefined.type, Lambda.intLtFunc, Lambda.binaryOp, ListMap.keys,
           ListMap.values, LMonoTy.destructArrow, LMonoTy.mkArrow, binaryParam1Name,
           binaryParam2Name, LMonoTy.bool, LMonoTy.int, LMonoTy.arrow]
       exact ⟨_, [], _, hlt, hty, [], (LMonoTy.subst_nil _).symm⟩
@@ -2789,7 +2808,7 @@ private theorem CmdExtWellTyped.find?_of_not_defined {C : LContext CoreLParams} 
     | set_det y mty _ _ _ hy _ hEqv | set_nondet y mty _ _ hy hEqv =>
       refine ⟨hEqv.find? x, fun hm => ?_⟩
       simp only [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-        List.mem_singleton] at hm
+        Expression.locVars_eq, List.mem_singleton] at hm
       subst hm
       exact ⟨mty, hy⟩
     | assert _ _ _ _ _ hEqv | assume _ _ _ _ _ hEqv | cover _ _ _ _ _ hEqv =>

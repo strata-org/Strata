@@ -35,7 +35,7 @@ private def splitSource (client : Program) : Except Strata.Message Program := do
     let .func f md := d | return d
     unless f.name.name == PerField.allocGrows do return d
     let [a, b] := f.inputs.keys | return d
-    let equal := .eq heapLoc (.fvar heapLoc a none) (.fvar heapLoc b none)
+    let equal := .eq heapLoc (.read heapLoc a none) (.read heapLoc b none)
     return .func { f with body := f.body.map fun e => anyOf [equal, e] } md
   let declared ← (defineFunc PerField.perFieldPrelude PerField.restDeclared fun ks =>
     anyOf (info.fields.map fun f => .eq heapLoc (ks.headD default) (fieldKey f))).mapError
@@ -81,7 +81,7 @@ def perFieldModelPhase : PipelinePhase where
   transform prog := do
     let factory ← Transform.getFactory
     let moreFns :=
-      Lambda.Factory.ofArray (factory.toArray.filter (fun f => f.name.name ∉ Core.Factory))
+      Lambda.FactoryG.ofArray (factory.toArray.filter (fun f => f.name.name ∉ Core.Factory))
     let some client ←
         Transform.liftDiag ((clientView prog moreFns).mapError Strata.Message.fromString)
       | return (false, prog)

@@ -5,6 +5,8 @@
 -/
 module
 
+public import Strata.DL.Lambda.LExprWF
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LState
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.FactoryProps
@@ -53,7 +55,7 @@ omit [DecidableEq T.IDMeta] in
 /-- Typing is preserved between two expressions that erase to the same metadata-free
 form. -/
 private theorem HasTypeA_of_eraseMetadata_eq [DecidableEq T.IDMeta] {Δ : List LMonoTy} {τ : LMonoTy}
-    {e e' : LExpr T.mono}
+    {e e' : LExprM T}
     (h : e.eraseMetadata = e'.eraseMetadata) (ht : LExpr.HasTypeA Δ e τ) :
     LExpr.HasTypeA Δ e' τ := by
   rw [LExpr.HasTypeA_iff_typeCheck] at ht ⊢
@@ -70,7 +72,7 @@ omit [DecidableEq T.IDMeta] in
 /-- Operator consistency transfers between two expressions that erase to the same
 metadata-free form. -/
 private theorem OpsConsistent_of_eraseMetadata_eq {F : @Factory T} :
-    ∀ {e e' : LExpr T.mono}, e.eraseMetadata = e'.eraseMetadata →
+    ∀ {e e' : LExprM T}, e.eraseMetadata = e'.eraseMetadata →
       OpsConsistent F e → OpsConsistent F e' := by
   intro e
   induction e with
@@ -79,19 +81,19 @@ private theorem OpsConsistent_of_eraseMetadata_eq {F : @Factory T} :
     cases e' <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.op.injEq,
       reduceCtorEq, true_and] at h
     obtain ⟨rfl, rfl⟩ := h
-    cases ty <;> simpa [OpsConsistent, LFunc.opTypeSubst] using ho
+    cases ty <;> simpa [OpsConsistent, LFuncG.opTypeSubst] using ho
   | _ => erase_cases
 
 /-- Free-variable annotation against a type map transfers between two expressions that
 erase to the same metadata-free form. -/
 private theorem fvars_annotated_by_of_eraseMetadata_eq {tyMap : Map T.Identifier LMonoTy} :
-    ∀ {e e' : LExpr T.mono}, e.eraseMetadata = e'.eraseMetadata →
+    ∀ {e e' : LExprM T}, e.eraseMetadata = e'.eraseMetadata →
       fvars_annotated_by tyMap e → fvars_annotated_by tyMap e' := by
   intro e
   induction e with
-  | fvar m x ty =>
+  | read m x ty =>
     intro e' h ho
-    cases e' <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.fvar.injEq,
+    cases e' <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.read.injEq,
       reduceCtorEq, true_and] at h
     obtain ⟨rfl, rfl⟩ := h
     cases ty <;> exact ho
@@ -102,8 +104,8 @@ variable [Inhabited T.IDMeta]
 /-! ### Reduction up to metadata -/
 
 /-- `e` reduces to `e'` up to metadata, from any metadata variant of `e`. -/
-def ReachesModMeta (F : @Factory T) (env : Env T) (e e' : LExpr T.mono) : Prop :=
-  ∀ e₀ : LExpr T.mono, e₀.eraseMetadata = e.eraseMetadata →
+def ReachesModMeta (F : @Factory T) (env : Env T) (e e' : LExprM T) : Prop :=
+  ∀ e₀ : LExprM T, e₀.eraseMetadata = e.eraseMetadata →
     ∃ e₁, StepStar F env e₀ e₁ ∧ e₁.eraseMetadata = e'.eraseMetadata
 
 namespace ReachesModMeta
@@ -111,11 +113,11 @@ namespace ReachesModMeta
 variable {F : @Factory T} {env : Env T}
 
 /-- Every expression reduces to itself up to metadata. -/
-theorem refl (e : LExpr T.mono) : ReachesModMeta F env e e :=
+theorem refl (e : LExprM T) : ReachesModMeta F env e e :=
   fun e₀ h => ⟨e₀, ReflTrans.refl _, h⟩
 
 /-- Reduction up to metadata is transitive. -/
-theorem trans {a b c : LExpr T.mono} (h₁ : ReachesModMeta F env a b)
+theorem trans {a b c : LExprM T} (h₁ : ReachesModMeta F env a b)
     (h₂ : ReachesModMeta F env b c) : ReachesModMeta F env a c := by
   intro a₀ ha
   obtain ⟨b₀, hab, hb⟩ := h₁ a₀ ha
@@ -126,7 +128,7 @@ theorem trans {a b c : LExpr T.mono} (h₁ : ReachesModMeta F env a b)
     satisfy every predicate those of the source and of the environment's values satisfy. -/
 theorem namesIn [DecidableEq T.Metadata] [Subsingleton T.IDMeta] (hF : FactoryWF F)
     {S : T.Identifier → Prop} (henv : ∀ x r, env x = some r → r.NamesIn S)
-    {e e' : LExpr T.mono} (h : ReachesModMeta F env e e') (he : e.NamesIn S) :
+    {e e' : LExprM T} (h : ReachesModMeta F env e e') (he : e.NamesIn S) :
     e'.NamesIn S := by
   obtain ⟨e₁, hs, he₁⟩ := h e rfl
   have hnames := StepStar.namesIn hF henv hs he
@@ -138,17 +140,17 @@ theorem namesIn [DecidableEq T.Metadata] [Subsingleton T.IDMeta] (hF : FactoryWF
 theorem of_eval [DecidableEq T.Metadata]
     [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta]
     [Traceable LExpr.EvalProvenance T.Metadata]
-    (hWF : FactoryWF F) (n : Nat) (e : LExpr T.mono) :
+    (hWF : FactoryWF F) (n : Nat) (e : LExprM T) :
     ReachesModMeta F env e (LExpr.eval n F env e).fst := by
   intro e₀ h₀
   obtain ⟨e₁, hs, he⟩ := eval_StepStar F env e₀ _ n hWF rfl
   exact ⟨e₁, hs, he.trans (eval_eraseMetadata_invariant F env e₀ e n hWF h₀)⟩
 
 /-- An expansion step, `Step.expand_fn`, from any metadata variant of the call. -/
-theorem of_expand {e callee body : LExpr T.mono} {args : List (LExpr T.mono)} {fn : LFunc T}
+theorem of_expand {e callee body : LExprM T} {args : List (LExprM T)} {fn : LFunc T}
     {ts : Subst}
     (hc : F.callOfLFunc e = some (callee, args, fn)) (hb : fn.body = some body)
-    (hts : LFunc.computeTypeSubst fn callee args = some ts) :
+    (hts : LFuncG.computeTypeSubst fn callee args = some ts) :
     ReachesModMeta F env e
       (LExpr.substFvarsLifting (body.applyTypeSubst ts) (fn.inputs.keys.zip args)) := by
   intro e₀ h₀
@@ -166,8 +168,8 @@ theorem of_expand {e callee body : LExpr T.mono} {args : List (LExpr T.mono)} {f
     · exact substFvarsLifting_zip_eraseMetadata_congr _ _ _ _ hargs
 
 /-- Lift a reduction through a context that maps steps to steps. -/
-private theorem stepStar_lift {f : LExpr T.mono → LExpr T.mono}
-    (hf : ∀ x y, Step F env x y → Step F env (f x) (f y)) {a b : LExpr T.mono}
+private theorem stepStar_lift {f : LExprM T → LExprM T}
+    (hf : ∀ x y, Step F env x y → Step F env (f x) (f y)) {a b : LExprM T}
     (h : StepStar F env a b) : StepStar F env (f a) (f b) := by
   unfold StepStar at h ⊢
   induction h with
@@ -175,7 +177,7 @@ private theorem stepStar_lift {f : LExpr T.mono → LExpr T.mono}
   | step x y z hxy _ ih => exact ReflTrans.step _ _ _ (hf x y hxy) ih
 
 /-- Rebuilding an application from rewritten parts. -/
-theorem app {m : T.Metadata} {f f' a a' : LExpr T.mono}
+theorem app {m : T.Metadata} {f f' a a' : LExprM T}
     (hf : ReachesModMeta F env f f') (ha : ReachesModMeta F env a a') :
     ReachesModMeta F env (.app m f a) (.app m f' a') := by
   intro e₀ h₀
@@ -193,7 +195,7 @@ theorem app {m : T.Metadata} {f f' a a' : LExpr T.mono}
   rw [hf₁, ha₁]
 
 /-- Rebuilding an equality from rewritten sides. -/
-theorem eq {m : T.Metadata} {a a' b b' : LExpr T.mono}
+theorem eq {m : T.Metadata} {a a' b b' : LExprM T}
     (ha : ReachesModMeta F env a a') (hb : ReachesModMeta F env b b') :
     ReachesModMeta F env (.eq m a b) (.eq m a' b') := by
   intro e₀ h₀
@@ -211,7 +213,7 @@ theorem eq {m : T.Metadata} {a a' b b' : LExpr T.mono}
   rw [ha₁, hb₁]
 
 /-- Rebuilding a conditional expression from rewritten parts. -/
-theorem ite {m : T.Metadata} {c c' t t' f f' : LExpr T.mono}
+theorem ite {m : T.Metadata} {c c' t t' f f' : LExprM T}
     (hc : ReachesModMeta F env c c') (ht : ReachesModMeta F env t t')
     (hf : ReachesModMeta F env f f') :
     ReachesModMeta F env (.ite m c t f) (.ite m c' t' f') := by
@@ -243,7 +245,7 @@ consistently with the factory, every free variable annotated as `tyMap` says), s
 valuation `vt`. -/
 def Preserves (F : @Factory T) (tyMap : Map T.Identifier LMonoTy)
     (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
-    (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal) (e e' : LExpr T.mono) : Prop :=
+    (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal) (e e' : LExprM T) : Prop :=
   OpsConsistent F e → fvars_annotated_by tyMap e →
     OpsConsistent F e' ∧ fvars_annotated_by tyMap e' ∧
     ∀ τ (h : LExpr.HasTypeA [] e τ), ∃ h' : LExpr.HasTypeA [] e' τ,
@@ -257,12 +259,12 @@ variable {F : @Factory T} {tyMap : Map T.Identifier LMonoTy} {tcInterp : TyConst
 
 omit [Inhabited T.IDMeta] in
 /-- Meaning preservation is reflexive. -/
-theorem refl (e : LExpr T.mono) : Preserves F tyMap tcInterp opInterp fvarVal vt e e :=
+theorem refl (e : LExprM T) : Preserves F tyMap tcInterp opInterp fvarVal vt e e :=
   fun ho ha => ⟨ho, ha, fun _ h => ⟨h, rfl⟩⟩
 
 omit [Inhabited T.IDMeta] in
 /-- Meaning-preservation is transitive. -/
-theorem trans {a b c : LExpr T.mono}
+theorem trans {a b c : LExprM T}
     (h₁ : Preserves F tyMap tcInterp opInterp fvarVal vt a b)
     (h₂ : Preserves F tyMap tcInterp opInterp fvarVal vt b c) :
     Preserves F tyMap tcInterp opInterp fvarVal vt a c := by
@@ -286,7 +288,7 @@ long as the type map it is annotated against records the stored sorts. -/
 omit [Inhabited T.IDMeta] in
 /-- An expression annotated against a type map annotates every free variable. -/
 theorem fvars_annotated_by_annotated {tyMap : Map T.Identifier LMonoTy} :
-    ∀ {e : LExpr T.mono}, fvars_annotated_by tyMap e →
+    ∀ {e : LExprM T}, fvars_annotated_by tyMap e →
       ∀ x ty, (x, ty) ∈ LExpr.freeVars e → ∃ t, ty = some t ∧
         ∀ t', Map.find? tyMap x = some t' → t = t' := by
   intro e he x ty hx
@@ -294,22 +296,24 @@ theorem fvars_annotated_by_annotated {tyMap : Map T.Identifier LMonoTy} :
   | none =>
     exfalso
     induction e with
-    | const | op | bvar => simp [LExpr.freeVars] at hx
-    | fvar m y ty =>
-      simp only [LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+    | const | op | bvar => simp at hx
+    | read m y ty =>
+      simp only [LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
       obtain ⟨rfl, rfl⟩ := hx; exact he
-    | abs _ _ _ _ ih => exact ih he hx
+    | abs _ _ _ _ ih =>
+      rw [LExpr.freeVars_abs] at hx
+      exact ih he hx
     | quant _ _ _ _ _ _ ih₁ ih₂ =>
-      simp only [LExpr.freeVars, List.mem_append] at hx
+      simp only [LExpr.freeVars_quant, List.mem_append] at hx
       exact hx.elim (ih₁ he.1) (ih₂ he.2)
     | app _ _ _ ih₁ ih₂ =>
-      simp only [LExpr.freeVars, List.mem_append] at hx
+      simp only [LExpr.freeVars_app, List.mem_append] at hx
       exact hx.elim (ih₁ he.1) (ih₂ he.2)
     | eq _ _ _ ih₁ ih₂ =>
-      simp only [LExpr.freeVars, List.mem_append] at hx
+      simp only [LExpr.freeVars_eq, List.mem_append] at hx
       exact hx.elim (ih₁ he.1) (ih₂ he.2)
     | ite _ _ _ _ ih₁ ih₂ ih₃ =>
-      simp only [LExpr.freeVars, List.mem_append] at hx
+      simp only [LExpr.freeVars_ite, List.mem_append] at hx
       exact hx.elim (fun hx => hx.elim (ih₁ he.1) (ih₂ he.2.1)) (ih₃ he.2.2)
   | some t => exact ⟨t, rfl, fun t' ht' => fvars_annotated_by_freeVars tyMap e he x t t' hx ht'⟩
 
@@ -317,27 +321,27 @@ omit [Inhabited T.IDMeta] in
 /-- An expression that annotates every free variable, with the type `tyMap` gives it when it gives
     one, is annotated against `tyMap`: the converse of `fvars_annotated_by_annotated`. -/
 theorem fvars_annotated_by_of_annotated {tyMap : Map T.Identifier LMonoTy} :
-    ∀ {e : LExpr T.mono}, (∀ x ty, (x, ty) ∈ LExpr.freeVars e → ∃ t, ty = some t ∧
+    ∀ {e : LExprM T}, (∀ x ty, (x, ty) ∈ LExpr.freeVars e → ∃ t, ty = some t ∧
       ∀ t', Map.find? tyMap x = some t' → t = t') → fvars_annotated_by tyMap e := by
   intro e h
   induction e with
   | const | op | bvar => trivial
-  | fvar m y ty =>
-    obtain ⟨t, rfl, ht⟩ := h y ty (by simp [LExpr.freeVars])
+  | read m y ty =>
+    obtain ⟨t, rfl, ht⟩ := h y ty (by simp)
     exact ht
-  | abs _ _ _ _ ih => exact ih (fun x ty hx => h x ty (by simpa [LExpr.freeVars] using hx))
+  | abs _ _ _ _ ih => exact ih (fun x ty hx => h x ty (by simpa using hx))
   | quant _ _ _ _ _ _ ih₁ ih₂ | app _ _ _ ih₁ ih₂ | eq _ _ _ ih₁ ih₂ =>
-    exact ⟨ih₁ (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])),
-      ih₂ (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx]))⟩
+    exact ⟨ih₁ (fun x ty hx => h x ty (by simp [hx])),
+      ih₂ (fun x ty hx => h x ty (by simp [hx]))⟩
   | ite _ _ _ _ ih₁ ih₂ ih₃ =>
-    exact ⟨ih₁ (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])),
-      ih₂ (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx])),
-      ih₃ (fun x ty hx => h x ty (by simp [LExpr.freeVars, hx]))⟩
+    exact ⟨ih₁ (fun x ty hx => h x ty (by simp [hx])),
+      ih₂ (fun x ty hx => h x ty (by simp [hx])),
+      ih₃ (fun x ty hx => h x ty (by simp [hx]))⟩
 
 omit [DecidableEq T.IDMeta] [Inhabited T.IDMeta] in
 /-- Equal terms have equal denotations, whatever typing proofs they come with. -/
 private theorem denote_congr_term {tc : TyConstrInterp} {op : OpInterp tc}
-    {fv : FreeVarVal T tc} {vt : TyVarVal} {a b : LExpr T.mono} {τ : LMonoTy} (hab : a = b)
+    {fv : FreeVarVal T tc} {vt : TyVarVal} {a b : LExprM T} {τ : LMonoTy} (hab : a = b)
     (ha : a.HasTypeA [] τ) (hb : b.HasTypeA [] τ) :
     LExpr.denote tc op fv vt .nil a τ ha = LExpr.denote tc op fv vt .nil b τ hb := by
   subst hab; rfl
@@ -349,7 +353,7 @@ private theorem annotateFvars_ann_eq_self {tyMap : Map T.Identifier LMonoTy} {σ
     {tc : TyConstrInterp}
     (hmap : ∀ x τ, Map.find? tyMap x = some τ →
       ∃ v, σ x = some v ∧ v.tc = tc ∧ v.sort.toMonoTy = τ)
-    {e : LExpr T.mono} (hann : fvars_annotated_by tyMap e)
+    {e : LExprM T} (hann : fvars_annotated_by tyMap e)
     (hcov : e.NamesIn (fun x => (Map.find? tyMap x).isSome)) :
     e.annotateFvars σ.ann = e := by
   apply LExpr.annotateFvars_eq_self_of_none
@@ -367,7 +371,7 @@ private theorem defines_of_cover {tyMap : Map T.Identifier LMonoTy} {σ : ValSto
     {tc : TyConstrInterp}
     (hmap : ∀ x τ, Map.find? tyMap x = some τ →
       ∃ v, σ x = some v ∧ v.tc = tc ∧ v.sort.toMonoTy = τ)
-    {e : LExpr T.mono} (hcov : e.NamesIn (fun x => (Map.find? tyMap x).isSome)) :
+    {e : LExprM T} (hcov : e.NamesIn (fun x => (Map.find? tyMap x).isSome)) :
     σ.Defines tc e := by
   intro x hx
   rw [getVars_eq_freeVars_idents] at hx
@@ -382,7 +386,7 @@ omit [Inhabited T.IDMeta] in
     stored sorts and covers both, then `e'` evaluates in the store to what `e` evaluates
     to. -/
 theorem Preserves.denoteEval {M : ModeledFactory T} {σ : ValStore T}
-    {F : @Factory T} {tyMap : Map T.Identifier LMonoTy} {e e' : LExpr T.mono}
+    {F : @Factory T} {tyMap : Map T.Identifier LMonoTy} {e e' : LExprM T}
     (hP : Preserves F tyMap M.model.tcInterp M.model.opInterp
       (@ValStore.fvarVal T M.model.tcInterp M.model.allInhabited σ) M.tyVarVal e e')
     (hops : OpsConsistent F e) (hann : fvars_annotated_by tyMap e)
@@ -400,16 +404,17 @@ theorem Preserves.denoteEval {M : ModeledFactory T} {σ : ValStore T}
   refine LExpr.denoteEval_eq_some_iff.mpr
     ⟨defines_of_cover hmap hcov', τ, he'.symm ▸ h', hg, ?_⟩
   unfold LExpr.denoteEvalResult
+  try simp only [LocState.ann_valStore, LocState.valuation_valStore]
   congr 1
   exact (denote_congr_term he hτ h₀).trans (hd.trans
     (denote_congr_term he'.symm h' _))
 
 /-- A reduction keeps operators consistent with the factory, when the environment's values
-are, under the factory conditions of `Factory.StepWFOn` on bodies and evaluators. -/
+are, under the factory conditions of `FactoryG.StepWFOn` on bodies and evaluators. -/
 theorem ReachesModMeta.opsConsistent {F : @Factory T} {env : Env T}
     (hEnvOps : ∀ x r, env x = some r → OpsConsistent F r)
-    (hbody : Factory.BodyOpsConsistentOn F) (heval : Factory.EvalOpsConsistentOn F)
-    {e e' : LExpr T.mono} (h : ReachesModMeta F env e e') (hops : OpsConsistent F e) :
+    (hbody : FactoryG.BodyOpsConsistentOn F) (heval : FactoryG.EvalOpsConsistentOn F)
+    {e e' : LExprM T} (h : ReachesModMeta F env e e') (hops : OpsConsistent F e) :
     OpsConsistent F e' := by
   obtain ⟨e₁, hs, he⟩ := h e rfl
   refine OpsConsistent_of_eraseMetadata_eq he ?_
@@ -420,13 +425,13 @@ theorem ReachesModMeta.opsConsistent {F : @Factory T} {env : Env T}
   | step a b c hab _ ih => exact ih (Step.OpsConsistent_preservedOn hab hops hEnvOps hbody heval)
 
 /-- A reduction keeps free variables annotated against a type map, when the environment's values
-are, and inlined bodies and evaluator results are (`Factory.BodyInlineAnnotated`,
-`Factory.EvalAnnotatedOn`). -/
+are, and inlined bodies and evaluator results are (`FactoryG.BodyInlineAnnotated`,
+`FactoryG.EvalAnnotatedOn`). -/
 theorem ReachesModMeta.annotated {F : @Factory T} {env : Env T}
     {tyMap : Map T.Identifier LMonoTy}
     (hEnvAnnot : ∀ x r, env x = some r → fvars_annotated_by tyMap r)
-    (hbody : Factory.BodyInlineAnnotated F tyMap) (heval : Factory.EvalAnnotatedOn F tyMap)
-    {e e' : LExpr T.mono} (h : ReachesModMeta F env e e') (hann : fvars_annotated_by tyMap e) :
+    (hbody : FactoryG.BodyInlineAnnotated F tyMap) (heval : FactoryG.EvalAnnotatedOn F tyMap)
+    {e e' : LExprM T} (h : ReachesModMeta F env e e') (hann : fvars_annotated_by tyMap e) :
     fvars_annotated_by tyMap e' := by
   obtain ⟨e₁, hs, he⟩ := h e rfl
   refine fvars_annotated_by_of_eraseMetadata_eq he ?_
@@ -442,7 +447,7 @@ theorem ReachesModMeta.annotated {F : @Factory T} {env : Env T}
     factory's functions satisfy, when the factory brings in only its own operators. -/
 theorem ReachesModMeta.opsIn {F : @Factory T} {env : Env T} (hF : F.OpsClosed)
     {S : T.Identifier → Prop} (hFS : ∀ o : T.Identifier, o.name ∈ F → S o)
-    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExpr T.mono}
+    (henv : ∀ x r, env x = some r → r.OpsIn S) {e e' : LExprM T}
     (h : ReachesModMeta F env e e') (he : e.OpsIn S) : e'.OpsIn S := by
   obtain ⟨e₁, hs, he₁⟩ := h e rfl
   intro o ho
@@ -455,11 +460,11 @@ of the environment it runs in and of the factory. -/
 theorem ReachesModMeta.preserves {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
     {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     {fvarVal : FreeVarVal T tcInterp} {vt : TyVarVal}
-    (hEnvWF : Env.StepWF F env) (hFWF : Factory.StepWFOn F hEnvWF.typed.tyMap)
-    (hFacWF : Factory.WF F tf) (hF : Factory.InterpConsistent tcInterp opInterp F)
+    (hEnvWF : Env.StepWF F env) (hFWF : FactoryG.StepWFOn F hEnvWF.typed.tyMap)
+    (hFacWF : FactoryG.WF F tf) (hF : FactoryG.InterpConsistent tcInterp opInterp F)
     (hC : ConstrInterpConsistent tcInterp opInterp F)
     (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
-    {e e' : LExpr T.mono} (h : ReachesModMeta F env e e') :
+    {e e' : LExprM T} (h : ReachesModMeta F env e e') :
     Preserves F hEnvWF.typed.tyMap tcInterp opInterp fvarVal vt e e' := by
   intro hops hann
   obtain ⟨e₁, hs, he⟩ := h e rfl

@@ -62,7 +62,7 @@ public section
 
 /-- Are the annotations of the operators, abstractions and quantifiers of `e` all ground? -/
 @[expose] def annGround : Expression.Expr → Bool
-  | .const _ _ | .bvar _ _ | .fvar _ _ _ => true
+  | .const _ _ | .bvar _ _ | .read _ _ _ => true
   | .op _ _ ty => ty.all tyGround
   | .abs _ _ ty e => ty.all tyGround && annGround e
   | .quant _ _ _ ty tr e => ty.all tyGround && annGround tr && annGround e
@@ -76,7 +76,7 @@ public section
     parts. -/
 @[expose] def annGroundWith (fl : Expression.Ident → Bool) : Expression.Expr → Bool
   | .const _ _ | .bvar _ _ => true
-  | .fvar _ x _ => fl x
+  | .read _ x _ => fl x
   | .op _ _ ty => ty.all tyGround
   | .abs _ _ ty e => ty.all tyGround && annGroundWith fl e
   | .quant _ _ _ ty tr e => ty.all tyGround && annGroundWith fl tr && annGroundWith fl e
@@ -244,11 +244,11 @@ public section
   | .app _ f a => bvarOcc k f + bvarOcc k a
   | .ite _ c t f => bvarOcc k c + bvarOcc k t + bvarOcc k f
   | .eq _ a b => bvarOcc k a + bvarOcc k b
-  | .const _ _ | .op _ _ _ | .fvar _ _ _ => 0
+  | .const _ _ | .op _ _ _ | .read _ _ _ => 0
 
 /-- Is the expression a variable or a literal? -/
 @[expose] def isAtom : Expression.Expr → Bool
-  | .fvar _ _ _ | .const _ _ => true
+  | .read _ _ _ | .const _ _ => true
   | _ => false
 
 /-- **Contraction of a redex that does not grow the term**, at the root: `(λ x : aty. b) a`
@@ -272,7 +272,7 @@ public section
 @[expose] def leafRwWith (root : Expression.Expr → Expression.Expr)
     (g : Expression.Ident → Option Expression.Expr) (e : Expression.Expr) : Expression.Expr :=
   match e with
-  | .fvar _ x _ => (g x).getD (root e)
+  | .read _ x _ => (g x).getD (root e)
   | _ => root (e.substFvarsBy g)
 
 /-- `root` applied bottom up through the parts of applications, conditionals and equalities of

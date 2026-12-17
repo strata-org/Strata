@@ -82,7 +82,7 @@ structure LocsExtensionalFacts (F : Factory CoreLParams) : Prop where
       (ce : ConcreteEval CoreLParams),
     F["Locs..bits!"]? = some (bitsFnShape xname battr ce) ∧
     ∀ (md : CoreExprMetadata) (oty : Option LMonoTy) (m₁ m₂ : CoreExprMetadata)
-      (ann : Option LMonoTy) (arg : LExpr CoreLParams.mono),
+      (ann : Option LMonoTy) (arg : LExprM CoreLParams),
       ce md oty [.app m₁ (.op m₂ ⟨"$__heap.mkFootprint", ()⟩ ann) arg] = some arg
   /-- `$__heap.mkFootprint` is the generated `Locs` constructor entry. -/
   footprint_get : F["$__heap.mkFootprint"]?
@@ -107,7 +107,7 @@ structure LocsExtensionalFacts (F : Factory CoreLParams) : Prop where
     with every quantifier carrying the no-trigger placeholder `bvar 0` (the
     requested axiom has no trigger). Expression metadata is a parameter: the
     semantics never reads it. -/
-def lawExtensional (md : CoreExprMetadata) : LExpr CoreLParams.mono :=
+def lawExtensional (md : CoreExprMetadata) : LExprM CoreLParams :=
   .quant md .all "A" (some locsTy) (.bvar md 0)
     (.quant md .all "B" (some locsTy) (.bvar md 0)
       (.app md
@@ -162,40 +162,48 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
   have h_sel_eq := interp_bits_selector I hbits_get hceval md vt
   have h_imp := interp_boolImplies I hF.implies_get md vt
   -- Typing of the law components.
-  have t_memop : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_memop : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.arrow locsTy bitsTy) := .op
-  have t_mA1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mA1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.bvar md 3))
       bitsTy := .app t_memop (.bvar rfl)
-  have t_mA2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mA2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.bvar md 3)) (.bvar md 1)) (.arrow fieldIdTy .bool) := .app t_mA1 (.bvar rfl)
-  have t_mA3 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mA3 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.bvar md 3)) (.bvar md 1)) (.bvar md 0)) .bool := .app t_mA2 (.bvar rfl)
-  have t_mB1 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mB1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy))) (.bvar md 2))
       bitsTy := .app t_memop (.bvar rfl)
-  have t_mB2 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mB2 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.bvar md 2)) (.bvar md 1)) (.arrow fieldIdTy .bool) := .app t_mB1 (.bvar rfl)
-  have t_mB3 : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_mB3 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
         (.bvar md 2)) (.bvar md 1)) (.bvar md 0)) .bool := .app t_mB2 (.bvar rfl)
-  have t_eqIn : LExpr.HasTypeA (T := CoreLParams) [fieldIdTy, refTy, locsTy, locsTy]
+  have t_eqIn : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [fieldIdTy, refTy,
+      locsTy, locsTy]
       (.eq md
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.bvar md 3)) (.bvar md 1)) (.bvar md 0))
         (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
           (.bvar md 2)) (.bvar md 1)) (.bvar md 0))) .bool := .eq t_mA3 t_mB3
-  have t_kq : LExpr.HasTypeA (T := CoreLParams) [refTy, locsTy, locsTy]
+  have t_kq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [refTy, locsTy, locsTy]
       (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
         (.eq md
           (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
             (.bvar md 3)) (.bvar md 1)) (.bvar md 0))
           (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩ (some (.arrow locsTy bitsTy)))
             (.bvar md 2)) (.bvar md 1)) (.bvar md 0)))) .bool := .quant (.bvar rfl) t_eqIn
-  have t_ante : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy]
+  have t_ante : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy]
       (.quant md .all "o" (some refTy) (.bvar md 0)
         (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
           (.eq md
@@ -204,9 +212,9 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
             (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
               (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0)))))
       .bool := .quant (.bvar rfl) t_kq
-  have t_conseq : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy]
+  have t_conseq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy]
       (.eq md (.bvar md 1) (.bvar md 0)) .bool := .eq (.bvar rfl) (.bvar rfl)
-  have t_imp1 : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy]
+  have t_imp1 : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy]
       (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
         (.quant md .all "o" (some refTy) (.bvar md 0)
           (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
@@ -216,7 +224,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
               (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
                 (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0))))))
       (.arrow .bool .bool) := .app .op t_ante
-  have t_impApp : LExpr.HasTypeA (T := CoreLParams) [locsTy, locsTy]
+  have t_impApp : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy, locsTy]
       (.app md
         (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
           (.quant md .all "o" (some refTy) (.bvar md 0)
@@ -227,7 +235,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
                 (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
                   (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0))))))
         (.eq md (.bvar md 1) (.bvar md 0))) .bool := .app t_imp1 t_conseq
-  have t_Bq : LExpr.HasTypeA (T := CoreLParams) [locsTy]
+  have t_Bq : LExpr.HasTypeA (T := CoreLParams) (L := CoreIdent) (I := Unit) [locsTy]
       (.quant md .all "B" (some locsTy) (.bvar md 0)
         (.app md
           (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
@@ -243,7 +251,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
   -- Every `Locs` value is a footprint image: constructor inversion plus the
   -- factory-global uniqueness of the `Locs` constructor.
   have hfp_arr : (constrFunc (T := CoreLParams) locsCtorP locsDtP) ∈ F.toArray :=
-    Factory.getElem?_is_some_implies_mem hF.footprint_get
+    FactoryG.getElem?_is_some_implies_mem hF.footprint_get
   have hdt : F.IsDatatypeSort (LMonoTy.substTyVars vt locsTy) :=
     ⟨constrFunc (T := CoreLParams) locsCtorP locsDtP, hfp_arr, rfl, vt, rfl⟩
   have hfp_image : ∀ v : SortDenote I.tcInterp (LMonoTy.substTyVars vt locsTy),
@@ -267,7 +275,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
   apply denote_quant_all_true (.cons Av .nil) t_impApp
   intro Bv
   -- The implication application denotes Boolean implication of its operands.
-  have h_imp_val : LExpr.denote I.tcInterp I.opInterp fvarVal vt
+  have h_imp_val : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
       (.cons Bv (.cons Av .nil))
       (.app md
         (.app md (.op md ⟨"Bool.Implies", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
@@ -279,7 +287,8 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
                 (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
                   (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0))))))
         (.eq md (.bvar md 1) (.bvar md 0))) .bool t_impApp
-      = ((!(LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Bv (.cons Av .nil))
+      = ((!(LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+          (.cons Bv (.cons Av .nil))
             (.quant md .all "o" (some refTy) (.bvar md 0)
               (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
                 (.eq md
@@ -288,12 +297,14 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
                   (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
                     (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1))
                     (.bvar md 0))))) .bool t_ante))
-         || LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Bv (.cons Av .nil))
+         || LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+             (.cons Bv (.cons Av .nil))
             (.eq md (.bvar md 1) (.bvar md 0)) .bool t_conseq) := by
     rw [denote_app _ t_imp1 t_conseq, denote_app _ .op t_ante, denote_op]
     exact h_imp _ _
   rw [h_imp_val]
-  cases hX : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Bv (.cons Av .nil))
+  cases hX : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+      (.cons Bv (.cons Av .nil))
       (.quant md .all "o" (some refTy) (.bvar md 0)
         (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
           (.eq md
@@ -306,7 +317,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
   | true =>
     -- Eliminate the antecedent's quantifiers: pointwise membership agreement.
     have h_o : ∀ ov : TyDenote I.tcInterp vt refTy,
-        LExpr.denote I.tcInterp I.opInterp fvarVal vt
+        LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
           (.cons ov (.cons Bv (.cons Av .nil)))
           (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
             (.eq md
@@ -316,7 +327,8 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
                 (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0))))
           .bool t_kq = true := by
       intro ov
-      obtain hdd | hdd := Bool.eq_false_or_eq_true (LExpr.denote I.tcInterp I.opInterp fvarVal
+      obtain hdd | hdd := Bool.eq_false_or_eq_true (LExpr.denote (T := CoreLParams)
+          (L := CoreIdent) I.tcInterp I.opInterp fvarVal
         vt (.cons ov (.cons Bv (.cons Av .nil)))
         (.quant md .all "k" (some fieldIdTy) (.bvar md 0)
           (.eq md
@@ -330,7 +342,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
         exact Bool.noConfusion (hX.symm.trans hXf)
     have h_ok : ∀ (ov : TyDenote I.tcInterp vt refTy)
         (kv : TyDenote I.tcInterp vt fieldIdTy),
-        LExpr.denote I.tcInterp I.opInterp fvarVal vt
+        LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
           (.cons kv (.cons ov (.cons Bv (.cons Av .nil))))
           (.eq md
             (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
@@ -339,7 +351,8 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
               (some (.arrow locsTy bitsTy))) (.bvar md 2)) (.bvar md 1)) (.bvar md 0)))
           .bool t_eqIn = true := by
       intro ov kv
-      obtain hdd | hdd := Bool.eq_false_or_eq_true (LExpr.denote I.tcInterp I.opInterp fvarVal
+      obtain hdd | hdd := Bool.eq_false_or_eq_true (LExpr.denote (T := CoreLParams)
+          (L := CoreIdent) I.tcInterp I.opInterp fvarVal
         vt (.cons kv (.cons ov (.cons Bv (.cons Av .nil))))
         (.eq md
           (.app md (.app md (.app md (.op md ⟨"Locs.mem", ()⟩
@@ -363,7 +376,7 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
           denote_app _ t_memop (.bvar rfl),
           denote_app _ t_mB2 (.bvar rfl), denote_app _ t_mB1 (.bvar rfl),
           denote_app _ t_memop (.bvar rfl)] at heq
-      exact heq
+      rw [denote_op] at heq; simp only [denote_bvar] at heq; exact heq
     -- Rebuild both values from the same characteristic function.
     obtain ⟨fA, hA⟩ := hfp_image Av
     obtain ⟨fB, hB⟩ := hfp_image Bv
@@ -374,9 +387,10 @@ theorem locsExtensional_valid {F : Factory CoreLParams}
           h_sel_eq fA ov kv, h_sel_eq fB ov kv] at h1
       exact h1
     have hAB : Av = Bv := by rw [hA, hB, hfab]
-    have hY : LExpr.denote I.tcInterp I.opInterp fvarVal vt (.cons Bv (.cons Av .nil))
+    have hY : LExpr.denote (T := CoreLParams) (L := CoreIdent) I.tcInterp I.opInterp fvarVal vt
+        (.cons Bv (.cons Av .nil))
         (.eq md (.bvar md 1) (.bvar md 0)) .bool t_conseq = true :=
-      denote_eq_true _ (.bvar rfl) (.bvar rfl) t_conseq (by exact hAB)
+      denote_eq_true _ (.bvar rfl) (.bvar rfl) t_conseq (by simp only [denote_bvar]; exact hAB)
     rw [hY]
     rfl
 

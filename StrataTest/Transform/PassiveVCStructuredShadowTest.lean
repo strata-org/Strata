@@ -26,7 +26,7 @@ open Imperative
 /-- The body: `init x : int := 0; assert x == 0`. -/
 def body : Statements :=
   [Statement.init "x" (.forAll [] .int) (.det (.intConst Core.coreLoc 0)) .empty,
-   Statement.assert "a" (.eq Core.coreLoc (.fvar Core.coreLoc "x" (some .int))
+   Statement.assert "a" (.eq Core.coreLoc (.read Core.coreLoc "x" (some .int))
      (.intConst Core.coreLoc 0)) .empty]
 
 /-- `procedure P(x : int)` with the structured body `body`. -/

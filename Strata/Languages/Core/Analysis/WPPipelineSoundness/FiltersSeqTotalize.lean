@@ -34,7 +34,7 @@ import Strata.Util.ListMapProps
 
 /-! # The obligations of the procedure filters and of `seqTotalize`
 
-Without caller functions (`moreFns = Lambda.Factory.default`), the invariant `Inv` bounds the
+Without caller functions (`moreFns = Lambda.FactoryG.default`), the invariant `Inv` bounds the
 state's factory by Core's built-ins (`StartFactoryBounded`): before `seqTotalize` every function
 of it is a built-in, which totalization keeps as it is. So the definitions of the totalized
 state's functions ignore operators outside a factory extending it
@@ -91,7 +91,7 @@ theorem filterProceduresFirst_holds (ps : List String) :
 /-- **Without caller functions, the state's factory before totalization holds only built-ins**:
     every function of it is the function of Core's factory of its name. -/
 private theorem core_of_bounded {s : Transform.CoreTransformState}
-    (h : StartFactoryBounded Lambda.Factory.default Bool.false Bool.false s) :
+    (h : StartFactoryBounded Lambda.FactoryG.default Bool.false Bool.false s) :
     ∀ (n : String) f, s.factory[n]? = some f → Core.Factory[n]? = some f := by
   obtain ⟨F₀, hF₀, hB⟩ := h
   obtain rfl : F₀ = Core.Factory := Except.ok.inj (hF₀.symm.trans addFactory_default)
@@ -102,13 +102,13 @@ private theorem core_of_bounded {s : Transform.CoreTransformState}
     `.callFree`: every function of the state is a built-in, which totalization keeps, so the
     locality of the state's functions (`StateFnsLocal.defsIgnoreFresh`) gives it. -/
 theorem seqTotalizeDefsIgnoreFresh_default {s : Transform.CoreTransformState} {p : Program}
-    (h : Inv Lambda.Factory.default .callFree s p) : TotDefsIgnoreFresh s := by
+    (h : Inv Lambda.FactoryG.default .callFree s p) : TotDefsIgnoreFresh s := by
   have hc := core_of_bounded h.2.1.2
   have hid : ∀ (n : String) g, s.factory[n]? = some g → totLF g = g :=
     fun n g hg => totLF_core (hc n g hg)
   intro F' hF' f hf tc op op' hop hd
   obtain ⟨f₀, hf₀, rfl⟩ := Array.mem_map.1 (totalizeFactory_toArray s.factory ▸ hf)
-  rw [hid _ _ (Factory.getElem?_eq_some_iff'.2 ⟨hf₀, rfl⟩)] at hd ⊢
+  rw [hid _ _ (FactoryG.getElem?_eq_some_iff'.2 ⟨hf₀, rfl⟩)] at hd ⊢
   refine h.1.stateFnsLocal.defsIgnoreFresh F' (fun n g hg => hF' n g ?_) f₀ hf₀ tc op op' hop hd
   rw [totalizeFactory_getElem?, hg, Option.map_some, hid n g hg]
 

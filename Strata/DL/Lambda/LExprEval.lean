@@ -38,7 +38,7 @@ inductive EvalProvenance
 Check for boolean equality of two expressions `e1` and `e2` after erasing any
 metadata.
 -/
-@[expose] def eqModuloMeta (e1 e2 : LExpr T) : Bool :=
+@[expose] def eqModuloMeta {L : Type} [BEq (Identifier T.base.IDMeta)] [BEq L] (e1 e2 : LExpr T L) : Bool :=
   e1.eraseMetadata == e2.eraseMetadata
 
 /-- `EqModuloMeta α` is the single notion of "equal up to source-location metadata" on `α`,
@@ -51,7 +51,7 @@ class EqModuloMeta (α : Type _) where
   /-- Boolean equality on `α` that ignores source-location metadata. -/
   beq : α → α → Bool
 
-instance : EqModuloMeta (LExpr T) := ⟨eqModuloMeta⟩
+instance {T : LExprParamsT} {L : Type} [BEq T.TypeType] [BEq (Identifier T.base.IDMeta)] [BEq L] : EqModuloMeta (LExpr T L) := ⟨eqModuloMeta⟩
 
 instance {α : Type _} [EqModuloMeta α] : EqModuloMeta (Option α) where
   beq
@@ -104,7 +104,9 @@ does not evaluate the body, which may not be a value.
 - Datatype constructor applications are compared using known injectivity
 and disjointness properties of datatypes.
 -/
-def eql (F : @Factory T.base) (e1 e2 : LExpr T) : Option Bool :=
+def eql {Tb : LExprParams} {G L : Type} [BEq G] [BEq L] [DecidableEq Tb.IDMeta] [Inhabited Tb.IDMeta]
+    [LocShape ⟨Tb, G⟩ L Tb.IDMeta] [LawfulLocShape ⟨Tb, G⟩ L Tb.IDMeta]
+    (F : FactoryG Tb L) (e1 e2 : LExpr ⟨Tb, G⟩ L) : Option Bool :=
   -- If syntactic equality holds, so does semantic equality
   if eqModuloMeta e1 e2 then some true
   else
@@ -129,7 +131,7 @@ def eql (F : @Factory T.base) (e1 e2 : LExpr T) : Option Bool :=
   | .abs _ _ _ _, .const _ _ => some false
   -- Case 3: datatype constructor applications
   | _, _ =>
-    match _h1: Factory.callOfLFunc F e1 false, Factory.callOfLFunc F e2 false with
+    match _h1: FactoryG.callOfLFunc F e1 false, FactoryG.callOfLFunc F e2 false with
     | some (_, args1, f1), some (_, args2, f2) =>
       -- Only apply disjointness/injectivity to constructors
       if !f1.isConstr || !f2.isConstr then none
@@ -145,7 +147,7 @@ def eql (F : @Factory T.base) (e1 e2 : LExpr T) : Option Bool :=
   termination_by e1.sizeOf
   decreasing_by
     . rw[varOpen_sizeOf]; simp_all
-    . have := Factory.callOfLFunc_smaller _h1; subst_vars; exact this a1 (by assumption)
+    . have := FactoryG.callOfLFunc_smaller _h1; subst_vars; exact this a1 (by assumption)
 
 /--
 Values of `LExpr`s.
@@ -161,7 +163,8 @@ taken as a value would be a value of type `bool` that is neither `true` nor `fal
 (`LExpr.isValue_bool_eq_boolConst`: on a factory with no constructor producing a Boolean, every
 value that `typeCheckWith` types `bool` is a Boolean constant).
 -/
-@[expose] def isValue (F : @Factory T.base) (e : LExpr T) : Bool :=
+@[expose] def isValue {Tb : LExprParams} {G L : Type} [LocShape ⟨Tb, G⟩ L Tb.IDMeta]
+    [LawfulLocShape ⟨Tb, G⟩ L Tb.IDMeta] (F : FactoryG Tb L) (e : LExpr ⟨Tb, G⟩ L) : Bool :=
   match he: e with
   | .const _ _ => true
   | .abs _ _ _ _ =>
@@ -172,12 +175,12 @@ value that `typeCheckWith` types `bool` is a Boolean constant).
     LExpr.closed e
   | .quant _ _ _ _ _ _ => false
   | e' =>
-    match h: Factory.callOfLFunc F e true with
+    match h: FactoryG.callOfLFunc F e true with
     | some (_, args, f) =>
       (f.isConstr || Nat.blt args.length f.inputs.length) &&
       List.all (args.attach.map (fun ⟨ x, _⟩ =>
         have : x.sizeOf < e'.sizeOf := by
-          have Hsmall := Factory.callOfLFunc_smaller h; grind
+          have Hsmall := FactoryG.callOfLFunc_smaller h; grind
         (isValue F x))) id
     | none => false
   termination_by e.sizeOf
@@ -190,17 +193,18 @@ of constructor and partial applications. A closed quantifier is not a value
 (evaluation does not decide it), but like a value it has no free variables, so
 substituting it into the function body captures nothing.
 -/
-@[expose] def isInlineArg (F : @Factory T.base) (e : LExpr T) : Bool :=
+@[expose] def isInlineArg {Tb : LExprParams} {G L : Type} [LocShape ⟨Tb, G⟩ L Tb.IDMeta]
+    [LawfulLocShape ⟨Tb, G⟩ L Tb.IDMeta] (F : FactoryG Tb L) (e : LExpr ⟨Tb, G⟩ L) : Bool :=
   match he: e with
   | .const _ _ => true
   | .abs _ _ _ _ | .quant _ _ _ _ _ _ => LExpr.closed e
   | e' =>
-    match h: Factory.callOfLFunc F e true with
+    match h: FactoryG.callOfLFunc F e true with
     | some (_, args, f) =>
       (f.isConstr || Nat.blt args.length f.inputs.length) &&
       List.all (args.attach.map (fun ⟨ x, _⟩ =>
         have : x.sizeOf < e'.sizeOf := by
-          have Hsmall := Factory.callOfLFunc_smaller h; grind
+          have Hsmall := FactoryG.callOfLFunc_smaller h; grind
         (isInlineArg F x))) id
     | none => false
   termination_by e.sizeOf
@@ -208,8 +212,8 @@ substituting it into the function body captures nothing.
 /--
 Check if `e` is a constructor application.
 -/
-def isConstrApp (F : @Factory T.base) (e : LExpr T) : Bool :=
-  match Factory.callOfLFunc F e true with
+def isConstrApp {Tb : LExprParams} {G L : Type} (F : FactoryG Tb L) (e : LExpr ⟨Tb, G⟩ L) : Bool :=
+  match FactoryG.callOfLFunc F e true with
   | some (_, _, f) => f.isConstr
   | none => false
 
@@ -219,19 +223,20 @@ structure. Used to prevent reducing equality to `false` under binders, since
 syntactic inequality does not imply semantic inequality for expressions with
 binders (e.g., `λx. x+1` vs `λx. 1+x`).
 -/
-def containsBinder (e : LExpr T) : Bool :=
+def containsBinder {L : Type} (e : LExpr T L) : Bool :=
   match e with
   | .abs _ _ _ _ | .quant _ _ _ _ _ _ => true
   | .app _ e1 e2 | .eq _ e1 e2 => containsBinder e1 || containsBinder e2
   | .ite _ c t f => containsBinder c || containsBinder t || containsBinder f
   | _ => false
 
-instance [ToFormat T.TypeType]: ToFormat (Except Format (LExpr T)) where
+instance {L : Type} [ToFormat L] [ToFormat T.TypeType] : ToFormat (Except Format (LExpr T L)) where
   format x := match x with
               | .ok e => format e
               | .error err => err
 
-instance [ToFormat T.TypeType]: ToFormat (Except Strata.Message (LExpr T)) where
+instance {L : Type} [ToFormat L] [ToFormat T.TypeType] :
+    ToFormat (Except Strata.Message (LExpr T L)) where
   format x := match x with
               | .ok e => format e
               | .error err => f!"{err.message}"
@@ -298,11 +303,15 @@ def EvalResult.combineValueFlag (r : EvalResult) (b : Bool) : EvalResult :=
   | nil => rfl
   | cons a as ih => simp [ih]
 
+section EvalGeneric
+variable {L S : Type} [LocShape TBase.mono L TBase.IDMeta] [LawfulLocShape TBase.mono L TBase.IDMeta]
+  [LocEnv TBase L S] [BEq L]
+
 /-- The pieces `eval` needs to evaluate a call of a `shortCircuit` function: its
     first argument, the other arguments, and the concrete evaluator. `none` when the
     function lacks the attribute or a concrete evaluator, or the call has no argument. -/
-@[expose] def shortCircuitCall? (lfunc : LFunc TBase) (args : List (LExpr TBase.mono)) :
-    Option (LExpr TBase.mono × List (LExpr TBase.mono) × ConcreteEval TBase) :=
+@[expose] def shortCircuitCall? (lfunc : LFuncG TBase L) (args : List (LExpr TBase.mono L)) :
+    Option (LExpr TBase.mono L × List (LExpr TBase.mono L) × ConcreteEvalG TBase L) :=
   if FuncAttr.hasShortCircuit lfunc.attr then
     match args, lfunc.concreteEval with
     | a :: rest, some ceval => some (a, rest, ceval)
@@ -320,8 +329,8 @@ The behavior of eval depends on the annotated types in expression `e` when
 Currently evaluator only supports LExpr with LMonoTy because LFuncs registered
 at Factory must have LMonoTy.
 -/
-def eval (n : Nat) (F : @Factory TBase) (env : Env TBase) (e : (LExpr TBase.mono))
-    : LExpr TBase.mono × EvalResult :=
+def eval (n : Nat) (F : FactoryG TBase L) (env : S) (e : (LExpr TBase.mono L))
+    : LExpr TBase.mono L × EvalResult :=
   match n with
   | 0 =>
     -- Out of fuel, the free variables take their values from `env`, so that the
@@ -347,7 +356,7 @@ def eval (n : Nat) (F : @Factory TBase) (env : Env TBase) (e : (LExpr TBase.mono
             match idx with
             | some i => (args[i]? |>.map (isValue F)).getD false
             | none => false
-          let rebuilt := @mkApp TBase.mono e.metadata op_expr args
+          let rebuilt := mkApp (T := TBase.mono) e.metadata op_expr args
           if h: lfunc.body.isSome && (lfunc.attr.contains .inline ||
             constrArgAt (FuncAttr.findInlineIfConstr lfunc.attr) ||
             (FuncAttr.hasInlineIfAllValues lfunc.attr && args.all (isInlineArg F))) then
@@ -389,16 +398,18 @@ def eval (n : Nat) (F : @Factory TBase) (env : Env TBase) (e : (LExpr TBase.mono
         -- Not a call of a factory function - go through evalCore
         evalCore n' F env e
 
-def evalCore (n' : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.mono)
-    : LExpr TBase.mono × EvalResult :=
+def evalCore (n' : Nat) (F : FactoryG TBase L) (env : S) (e : LExpr TBase.mono L)
+    : LExpr TBase.mono L × EvalResult :=
   match e with
   | .const _ _  => (e, .value true)
   | .op _ _ _     => (e, .nonvalue)
   | .bvar _ _     => (e, .nonvalue)
-  | .fvar m x _  =>
+  | .read m loc _  =>
     -- Note: closed .abs terms are values; we'll be here if .abs
     -- contains free variables.
-    match env x with
+    match LocEnv.read env loc
+        ((LocShape.children (T := TBase.mono) (I := TBase.IDMeta) loc).map
+          (fun c => (eval n' F env c).fst)) with
     | some v =>
       -- The value takes the place of the reference, so it carries the
       -- reference's root metadata, as in `substFvars`.
@@ -426,19 +437,19 @@ def evalCore (n' : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.
     evaluate whatever it returns. Otherwise, or if `ceval` declines, evaluate `rest`
     and rebuild the call. Each argument is evaluated at most once, so a chain such as
     `true && (z && (true && …))` takes time linear in its depth. -/
-def evalShortCircuit (n' : Nat) (F : @Factory TBase) (env : Env TBase)
-    (e op_expr a : LExpr TBase.mono) (rest : List (LExpr TBase.mono))
-    (ceval : ConcreteEval TBase)
-    : LExpr TBase.mono × EvalResult :=
+def evalShortCircuit (n' : Nat) (F : FactoryG TBase L) (env : S)
+    (e op_expr a : LExpr TBase.mono L) (rest : List (LExpr TBase.mono L))
+    (ceval : ConcreteEvalG TBase L)
+    : LExpr TBase.mono L × EvalResult :=
   let r1 := eval n' F env a
   match (if isValue F r1.fst then ceval e.metadata op_expr.opTy? (r1.fst :: rest) else none) with
   | some e' => combineEvalResValueFlag r1.snd.isValueTrue (eval n' F env e')
   | none =>
-    (@mkApp TBase.mono e.metadata op_expr (r1.fst :: rest.map (fun x => (eval n' F env x).fst)),
+    (mkApp (T := TBase.mono) e.metadata op_expr (r1.fst :: rest.map (fun x => (eval n' F env x).fst)),
       .nonvalue)
 
-def evalIte (n' : Nat) (F : @Factory TBase) (env : Env TBase) (m: TBase.Metadata)
-    (c t f : LExpr TBase.mono) : LExpr TBase.mono × EvalResult :=
+def evalIte (n' : Nat) (F : FactoryG TBase L) (env : S) (m: TBase.Metadata)
+    (c t f : LExpr TBase.mono L) : LExpr TBase.mono L × EvalResult :=
   let cRes := eval n' F env c
   let c' := cRes.fst
   match c' with
@@ -453,8 +464,8 @@ def evalIte (n' : Nat) (F : @Factory TBase) (env : Env TBase) (m: TBase.Metadata
     let f' := (eval n' F env f).fst
     (.ite m c' t' f', .nonvalue)
 
-def evalEq (n' : Nat) (F : @Factory TBase) (env : Env TBase) (m: TBase.Metadata)
-    (e1 e2 : LExpr TBase.mono) : LExpr TBase.mono × EvalResult :=
+def evalEq (n' : Nat) (F : FactoryG TBase L) (env : S) (m: TBase.Metadata)
+    (e1 e2 : LExpr TBase.mono L) : LExpr TBase.mono L × EvalResult :=
   open LTy.Syntax in
   let r1 := eval n' F env e1
   let r2 := eval n' F env e2
@@ -465,8 +476,8 @@ def evalEq (n' : Nat) (F : @Factory TBase) (env : Env TBase) (m: TBase.Metadata)
       .value (r1.snd.isValueTrue && r2.snd.isValueTrue))
   | none => (.eq m e1' e2', .nonvalue)
 
-def evalApp (n' : Nat) (F : @Factory TBase) (env : Env TBase) (e e1 e2 : LExpr TBase.mono)
-    : LExpr TBase.mono × EvalResult :=
+def evalApp (n' : Nat) (F : FactoryG TBase L) (env : S) (e e1 e2 : LExpr TBase.mono L)
+    : LExpr TBase.mono L × EvalResult :=
   let r1 := eval n' F env e1
   let r2 := eval n' F env e2
   let e1' := r1.fst
@@ -493,11 +504,13 @@ def evalApp (n' : Nat) (F : @Factory TBase) (env : Env TBase) (e e1 e2 : LExpr T
       (e_out, res_out.combineValueFlag subsFull)
 end
 
+end EvalGeneric
+
 instance : Traceable EvalProvenance Unit where
   combine _ := ()
 
-def evalWithLState (n : Nat) (σ : LState TBase) (e : LExpr TBase.mono)
-    : LExpr TBase.mono × EvalResult :=
+def evalWithLState (n : Nat) (σ : LState TBase) (e : LExprM TBase)
+    : LExprM TBase × EvalResult :=
   eval n σ.config.factory (Scopes.toEnv σ.state) e
 
 /-- Walk a post-eval expression looking for a stuck redex: a fully-applied
@@ -509,14 +522,14 @@ is not one: a quantifier is not a value, so `eval` does not apply `concreteEval`
 
 This helps errors point more precisely to where the interpreter got stuck.
  -/
-def findStuckRedex (F : @Lambda.Factory TBase) : LExpr TBase.mono → Option (LExpr TBase.mono)
-  | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _ => none
+def findStuckRedex (F : @Lambda.Factory TBase) : LExprM TBase → Option (LExprM TBase)
+  | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _ => none
   | .eq _m e1 e2 =>
     (findStuckRedex F e1).orElse (fun _ => findStuckRedex F e2)
   | .ite _m c t f =>
     (findStuckRedex F c).orElse (fun _ => (findStuckRedex F t).orElse (fun _ => findStuckRedex F f))
   | e@(.app _m fn arg) =>
-    match Factory.callOfLFunc F e false with
+    match FactoryG.callOfLFunc F e false with
     | some (_, args, f) =>
       if !f.isConstr && args.all (LExpr.isValue F) then
         some e
@@ -536,7 +549,7 @@ Currently delegates to `LExpr.eval` with the fuel and state from `LState`.
 If the result contains a stuck redex (a fully-applied function that should
 have reduced but didn't), returns an error.
 -/
-def run (σ : LState TBase) (e : (LExpr TBase.mono)) : Except String (LExpr TBase.mono) :=
+def run (σ : LState TBase) (e : (LExprM TBase)) : Except String (LExprM TBase) :=
   let result := evalWithLState σ.config.fuel σ e
   match result.snd with
   | .value _ => .ok result.fst

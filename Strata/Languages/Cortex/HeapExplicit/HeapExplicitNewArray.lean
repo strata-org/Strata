@@ -36,12 +36,13 @@ public section
 
 /-- A check runs in a state whose store binds `$heap`, keeping the state, with the events of its
 erasure run in that store. -/
-theorem check_runs (Γ : UnorderedProgram) {s : CState} {b : Cmd Core.Expression} {v : SemValue}
+theorem check_runs (Γ : UnorderedProgram) {s : CState} {b : Cmd CortexExpression} {v : SemValue}
     {evs : Trace Core.Expression} (hh : s.env.store (ident heapVar) = some v)
-    (hev : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ b) s.env.store evs) :
+    (hev : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ b) s.env.store evs)
+    (hn : NoLocWrite b) :
     EvalIRCmd Γ s (.cmd b) s evs := by
-  cases hr : b.readsHeap
-  · exact EvalIRCmd.base hev (fun _ _ h hne => absurd h hne) hr
+  cases hr : (eraseCmd Γ b).readsHeap
+  · exact EvalIRCmd.base hev (fun _ _ h hne => absurd h hne) hn hr (.inr (heapIdent_ne_none hh))
   · exact .check hr (by rw [heapStore_bound hh]; exact hev)
 
 /-! ## The call of `Heap.new` -/
@@ -56,28 +57,29 @@ private theorem heapNewEnsures_holdArr {Γ : UnorderedProgram} {f : Fac}
     (hPr : P ⟨"r", ()⟩ = some v) (hPt : P ⟨"t", ()⟩ = some tv)
     (hn : NewArr (Program.unordered Γ).ctx f h0 m n v h1)
     (htv : apiEval f [] (arrayTagT m) = some tv) :
-    ∀ post ∈ heapNewEnsures,
-      Core.Expression.eval f P post.cond = some (HasBool.ttVal (P := Core.Expression) f) := by
+    ∀ e ∈ heapNewEnsuresC,
+      Core.Expression.eval f P e = some (HasBool.ttVal (P := Core.Expression) f) := by
   obtain ⟨hfresh, halloc, htag, hexact, hgrows, hmod, -, -⟩ := hn
-  intro post hpost
-  have hc := List.mem_map_of_mem (f := (·.cond)) hpost
+  intro e hc
   rw [heapNewEnsures_lowered] at hc
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
   rcases hc with h | h | h | h | h | h <;> rw [h]
   · rw [eval_apiRenameTo (bs := [("$h", h0), ("$o", v)]) (fun x ty hx => ?_)]
     · exact eval_notT hm hfresh
-    · simp only [notT, WFLFunc.opExpr, LFunc.opExpr, LFuncDefined.opExpr, allocatedT, apiCall,
-        mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar, List.foldl_cons, List.foldl_nil,
-        LExpr.freeVars, List.nil_append, List.cons_append, List.mem_cons, Prod.mk.injEq,
-        List.not_mem_nil, or_false] at hx
+    · simp only [notT, WFLFunc.opExprL, LFuncG.opExprL, LFuncG.opExpr, LFuncDefined.opExpr, allocatedT, apiCall,
+        LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+            LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.nil_append, List.cons_append, List.mem_cons, Prod.mk.injEq,
+                List.not_mem_nil, or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hP0⟩
       · exact ⟨_, rfl, hPr⟩
   · rw [eval_apiRenameTo (bs := [("$h", h1), ("$o", v)]) (fun x ty hx => ?_)]
     · exact halloc
-    · simp only [allocatedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
-        List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.cons_append,
-        List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    · simp only [allocatedT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.nil_append, List.cons_append,
+            List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hP1⟩
       · exact ⟨_, rfl, hPr⟩
@@ -89,9 +91,10 @@ private theorem heapNewEnsures_holdArr {Γ : UnorderedProgram} {f : Fac}
       obtain rfl : u = tv := Option.some.inj ((hue []).symm.trans htv)
       have hw' : apiEval f [("$o", v), ("$t", u)] (tagOfT (apiVar "$o")) = some w :=
         (LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => by
-          simp only [tagOfT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
-            List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.mem_cons,
-            Prod.mk.injEq, List.not_mem_nil, or_false] at hy
+          simp only [tagOfT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+              LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.nil_append, List.mem_cons,
+                  Prod.mk.injEq, List.not_mem_nil, or_false] at hy
           obtain ⟨rfl, -⟩ := hy
           rfl).trans hw
       have ht' : apiEval f [("$o", v), ("$t", u)] (apiVar "$t") = some u :=
@@ -102,9 +105,10 @@ private theorem heapNewEnsures_holdArr {Γ : UnorderedProgram} {f : Fac}
       · have hff := LExpr.denoteEval_eq_false (m := Core.coreLoc) hw (hue _)
           (((isOfTy_iff rfl).1 hwt).2.trans ((isOfTy_iff rfl).1 hu).2.symm) hwu
         cases SemValue.ofBool_injective (Option.some.inj (hff.symm.trans htag))
-    · simp only [LExpr.freeVars, tagOfT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar,
-        mkFvar, List.foldl_cons, List.foldl_nil, List.nil_append, List.cons_append, List.mem_cons,
-        Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    · simp only [LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      LExpr.freeVars_eq, tagOfT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        List.nil_append, List.cons_append, List.mem_cons,
+            Prod.mk.injEq, List.not_mem_nil, or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hPr⟩
       · exact ⟨_, rfl, hPt⟩
@@ -118,8 +122,8 @@ private theorem heapNewEnsures_holdArr {Γ : UnorderedProgram} {f : Fac}
       have hoty : IsOfTy f ⟨_, compositeTy.substTyVars f.tyVarVal, xo⟩ compositeTy :=
         (isOfTy_iff rfl).2 ⟨rfl, rfl⟩
       have hal : ∀ (xh : SortDenote f.model.tcInterp (heapTy.substTyVars f.tyVarVal)),
-          apiHolds f [("$h", ⟨_, _, xh⟩), ("$o", ⟨_, _, xo⟩)]
-            (allocatedT (apiVar "$h") (apiVar "$o")) ↔
+          apiHolds f [("$h", ⟨_, _, xh⟩), ("$o", ⟨_, _, xo⟩)] (allocatedT (apiVar "$h") (apiVar
+              "$o")) ↔
             f.model.opInterp "Heap.allocated"
               ((heapTy.arrow (compositeTy.arrow .bool)).substTyVars f.tyVarVal) xh xo = true :=
           fun xh =>
@@ -128,28 +132,31 @@ private theorem heapNewEnsures_holdArr {Γ : UnorderedProgram} {f : Fac}
       rcases hexact _ hoty ((hal x1).2 hxo) with h | h
       · exact .inl ((hal x0).1 h)
       · exact .inr (eq_of_heq (SemValue.mk.inj h).2.2)
-    · simp only [newExactlyApiT, LExpr.noTrigger, impliesT, mkApp, WFLFunc.opExpr, LFunc.opExpr,
-        LFuncDefined.opExpr, allocatedT, apiCall, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
-        List.foldl_cons, List.foldl_nil, orT, LExpr.freeVars, List.nil_append, List.append_nil,
-        List.cons_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    · simp only [boolOr_opExprL, boolImplies_opExprL, newExactlyApiT, LExpr.noTrigger, impliesT, LExpr.mkApp,
+        allocatedT, apiCall, List.foldr_cons, List.foldr_nil, apiVar,
+            orT, LExpr.freeVars_read_identifier, LExpr.freeVars_bvar, LExpr.freeVars_app, LExpr.freeVars_op,
+      LExpr.freeVars_eq, LExpr.freeVars_quant, List.nil_append, List.append_nil,
+                List.cons_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hP1⟩
       · exact ⟨_, rfl, hP0⟩
       · exact ⟨_, rfl, hPr⟩
   · rw [eval_apiRenameTo (bs := [("$h", h0), ("$h'", h1)]) (fun x ty hx => ?_)]
     · exact hgrows
-    · simp only [growsT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
-        List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append, List.cons_append,
-        List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
+    · simp only [growsT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.nil_append, List.cons_append,
+            List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hP0⟩
       · exact ⟨_, rfl, hP1⟩
   · rw [eval_apiRenameTo (bs := [("$h", h0), ("$h'", h1)]) (fun x ty hx => ?_)]
     · exact hmod
-    · simp only [onlyModifiesT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, apiVar, mkFvar,
-        locsNoneT, List.foldl_cons, List.foldl_nil, LExpr.freeVars, List.nil_append,
-        List.cons_append, List.append_nil, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
-        or_false] at hx
+    · simp only [onlyModifiesT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, apiVar,
+        locsNoneT, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
+      List.nil_append,
+            List.cons_append, List.append_nil, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
+                or_false] at hx
       rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact ⟨_, rfl, hP0⟩
       · exact ⟨_, rfl, hP1⟩
@@ -159,9 +166,9 @@ array hold. -/
 private theorem arrEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     (hm : HeapApiModel (Program.unordered Γ).ctx f) {h tv n v h' : SemValue} {m : LMonoTy}
     (hn : NewArr (Program.unordered Γ).ctx f h m n v h')
-    (htv : apiEval f [] (arrayTagT m) = some tv) (u : SemValue) :
+    (htv : apiEval f [] (arrayTagT m) = some tv) (u : SemValue) {hb : SemValue} :
     HTrace [] (assumeEnsuresEvents (Program.unordered Γ').ctx heapNew f (newEntry h tv u)
-      (newExit h tv u v h')) := by
+      (bindHeap (newExit h tv u v h') hb)) := by
   obtain ⟨hc, hk⟩ := run_keeps hrun
   have hm' : eraseMono (Program.unordered Γ').ctx = eraseMono Γ :=
     eraseMono_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := Γ) hc hk
@@ -171,7 +178,14 @@ private theorem arrEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .
     (hm' ▸ run_eraseMono_locsTy hrun)
   obtain ⟨h0, h1, hr, ht⟩ := newPost_values (Program.unordered Γ').ctx h tv u v h'
   have hold := heapNewEnsures_holdArr hm h0 h1 hr ht hn htv
-  exact assumes_htrace fun p hp => by rw [he p hp]; exact hold p hp
+  refine assumes_htrace fun p hp => ?_
+  rw [← hold _ (he p hp)]
+  refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => ?_
+  by_cases hyh : y = heapIdent
+  · subst hyh
+    exact absurd hy (heapNewEnsuresC_heapIdent (he p hp) ty)
+  · simp only [postStore, bindHeap, hyh, ite_false]
+    rfl
 
 /-- A call of `Heap.new` from a store whose `$heap` holds the heap `h`, on the tag `tv` of
 the arrays of `m`, into `x`, whose value `u` is safe in the caller's heap component
@@ -189,32 +203,36 @@ private theorem arrNewCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) f σ x v) :
     CallProc (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, ex⟩ [ident heapVar, x] heapNewName
       [mkFvar heapVar, arrayTagT m] md ⟨⟨bind (bind σ (ident heapVar) h') x v, f⟩, h', ex⟩
-      (requiresEvents (Program.unordered Γ').ctx heapNew md f (newEntry h tv u) ++
+      (requiresEvents (Program.unordered Γ').ctx heapNew md f (bindHeap (newEntry h tv u) hp) ++
         checkEvents (Program.unordered Γ').ctx
           (entryChecks (Program.unordered Γ').ctx heapNew) f (heapStore (newEntry h tv u) hp) ++
         assumeEnsuresEvents (Program.unordered Γ').ctx heapNew f (newEntry h tv u)
-          (newExit h tv u v h')) := by
+          (bindHeap (newExit h tv u v h') h')) := by
   obtain ⟨hc, hk⟩ := run_keeps hrun
   have hm : eraseMono (Program.unordered Γ').ctx = eraseMono Γ :=
     eraseMono_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := Γ) hc hk
   have hT := hm ▸ run_eraseMono_tagTy hrun
   have hG := callGlobals_heapNew hrun
   have he : eraseExpr (Program.unordered Γ').ctx (arrayTagT m) = arrayTagT m := by
-    simp [eraseExpr, arrayTagT, LExpr.replaceUserProvidedType, hT]
+    simp [eraseExpr, LocExpr.lower, arrayTagT, hT]
   have hev : Core.Expression.eval f σ (eraseExpr (Program.unordered Γ').ctx (arrayTagT m)) =
       some tv := by
     rw [he]
     exact (LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => by
-      simp [arrayTagT, LExpr.freeVars] at hy).trans htv
+      simp [arrayTagT] at hy).trans htv
   have hfp : (Program.unordered Γ').ctx.findProcedure? heapNewName = some heapNew :=
     run_findProcedure_heapNew (Γ := Γ) (Γ' := Γ') hrun
   have htvt : IsOfTy f tv tagTy := by
     obtain ⟨-, τ, hτ, -, rfl⟩ := (LExpr.denoteEval_eq_some_iff (T := Core.CoreLParams)).mp htv
+    simp only [arrayTagT, LExpr.annotateFvars_op] at hτ
     cases hτ
     exact ⟨rfl, by simp [LTy.toMonoType?, LExpr.denoteEvalResult,
       ground_toMonoTy (τ := tagTy) rfl]⟩
   refine .abstract (outs := [h', v]) (σG := σ) hfp rfl ?frame ?safe ?havoc hh't hgr hss
-    (by simp [hxn]) ?read ?back (.cons ⟨h, _, hh, hht, hh't⟩ (.cons hxt .nil)) ?upd
+    (by simp [hxn])
+    (.read_some (by simp [newExit, bind, ident]) hh't.1
+      (.read_some (by simp [newExit, bind, ident]) hvt.1 .read_none)) ?back
+    (.cons ⟨h, _, hh, hht, hh't⟩ (.cons hxt .nil)) ?upd
   case frame =>
     obtain ⟨prev, ty, hp', hpt, -⟩ := hxt
     rw [hx] at hp'
@@ -222,12 +240,13 @@ private theorem arrNewCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
     refine ⟨[], [h, tv], [u], emptyStore, bind (bind emptyStore (ident "h") h) (ident "t") tv,
       by rw [hG]; exact .read_none, by rw [hG]; exact .init_none, ?_, ?_, ?_, ?_⟩
     · refine .eval_some (fun y hy => ?_) ?_ (.eval_some (fun y hy => ?_) hev .eval_none)
-      · simp only [HasFvars.getFvars, eraseExpr, mkFvar, LExpr.replaceUserProvidedType,
-          Option.map_none, LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil, or_false] at hy
+      · simp only [HasFvars.getFvars, eraseExpr, LocExpr.lower, Location.lower, mkFvar,
+          Option.map_none, LExpr.LExpr.getVars, LocShape.children_identifier,
+          LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil,
+          List.mem_cons, List.not_mem_nil, or_false] at hy
         subst hy; show (σ (ident heapVar)).isSome = true; rw [hh]; rfl
       · exact LExpr.denoteEval_fvar hh hht.1
-      · simp [eraseExpr, arrayTagT, LExpr.replaceUserProvidedType, HasFvars.getFvars,
-          LExpr.LExpr.getVars] at hy
+      · simp [eraseExpr, LocExpr.lower, arrayTagT, hT, HasFvars.getFvars] at hy
     · exact .init_some (bind_init rfl) (.init_some (bind_init (by simp [bind, ident, emptyStore]))
         .init_none)
     · rw [show outOnlyLhs heapNew [ident heapVar, x] = [x] by
@@ -254,9 +273,6 @@ private theorem arrNewCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
       ⟨h, mono heapTy, by simp [newEntry, bind, ident], hht, hh't⟩
       (.update_some (bind_update (u := u) (by simp [bind, ident, newEntry]))
         ⟨u, ty, by simp [bind, ident, newEntry], hpt, hvt'⟩ .update_none)
-  case read =>
-    exact .read_some (by simp [newExit, bind, ident]) hh't.1
-      (.read_some (by simp [newExit, bind, ident]) hvt.1 .read_none)
   case upd =>
     exact .update_some (bind_update hh)
       (.update_some (bind_update (u := u) (by simp [bind, Ne.symm hxn, hx])) .update_none)
@@ -329,39 +345,42 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   let σ₁ := bind σ' (ident lenVar) nv
   have hev : Core.Expression.eval s.env.factory σ' (eraseExpr (Program.unordered Γ').ctx n) =
       some nv := by
-    rw [hee, show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
-      funext e; unfold eraseExpr; rw [ctx_eraseMono]]
+    rw [hee, ctx_eraseExpr Γ]
     rw [eval_offHeap hno hs.offHeap]
-    simpa [ceval, show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
-      funext e; unfold eraseExpr; rw [ctx_eraseMono]] using hlen
+    simpa [ceval, ctx_eraseExpr Γ] using hlen
   have hE1 : EvalCmdE Core.Expression s.env.factory σ'
-      (.set (ident lenVar) (.det (eraseExpr (Program.unordered Γ').ctx n)) md) σ₁ [] :=
+      (.set (ident lenVar) (.det (eraseExpr (Program.unordered Γ').ctx n)) (MetaData.toCore md))
+      σ₁ [] :=
     set_runs hwf.var hev hul hult hnti
-  obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
-    (ρ := ⟨σ', s.env.factory⟩) (hp := hp) (ex := s.exn) (vars := vars') (e := n) hE1
-    (bind_safe (safeRef_of_isOfTy hnti (by decide) (by decide) (by decide)))
-  -- `assert [negative-array-length] 0 <= $heap$len`
   have hσ₁h : σ₁ (ident heapVar) = some s.heap := by
     simp only [σ₁, bind, Ne.symm hlh, ↓reduceIte]; exact hs.heap
+  obtain ⟨ev₁, r₁, t₁⟩ := set_checked_runs (Γ := (Program.unordered Γ').ctx)
+    (ρ := ⟨σ', s.env.factory⟩) (hp := hp) (ex := s.exn) (vars := vars') (e := n)
+    (fieldRead_none_of_noRead (c := .set (.var lenVar) (.det n) md)
+      (by simpa [cmdHasRead, rhsHasRead] using LocExpr.hasRead_false_of_offHeap hno)) hE1
+    (bind_safe (safeRef_of_isOfTy hnti (by decide) (by decide) (by decide)))
+    (heapIdent_ne_none hs.heap) (heapIdent_ne_none hσ₁h)
+  -- `assert [negative-array-length] 0 <= $heap$len`
   have hA := check_runs (Program.unordered Γ').ctx (s := ⟨⟨σ₁, s.env.factory⟩, hp, s.exn⟩)
     (b := .assert "negative-array-length" nonNegT md) hσ₁h
-    (by simp only [eraseCmd, mapBaseCmd]; exact .eval_assert)
+    (by simp only [eraseCmd]; exact .eval_assert) (fun _ _ _ h => nomatch h)
   have hsv : Event.SameValue (fun _ => True)
       (.assert
         { factory := s.env.factory, store := bindStore [(lenVar, nv)],
           label := "negative-array-length",
-          expr := eraseExpr (Program.unordered Γ).ctx nonNegT, metadata := md })
+          expr := eraseExpr (Program.unordered Γ).ctx nonNegT, metadata := MetaData.toCore md })
       (.assert
         { factory := s.env.factory, store := σ₁, label := "negative-array-length",
-          expr := eraseExpr (Program.unordered Γ').ctx nonNegT, metadata := md }) := by
+          expr := eraseExpr (Program.unordered Γ').ctx nonNegT,
+          metadata := MetaData.toCore md }) := by
     refine ⟨rfl, rfl, trivial, rfl, by rw [hee], ?_⟩
     rw [hee]
     refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := s.env.factory) _ fun y ty hy => ?_
-    simp only [eraseExpr, nonNegT, intLeT, intLitT, apiCall, mkApp, mkFvar, List.foldr_cons,
-      List.foldr_nil, List.foldl_cons, List.foldl_nil, LExpr.replaceUserProvidedType,
-      LExpr.freeVars, List.nil_append, List.append_nil, List.mem_cons, List.not_mem_nil,
-      or_false] at hy
-    obtain ⟨⟨z, tz⟩, ⟨rfl, -⟩, rfl, -⟩ := hy
+    have hy' := LocExpr.freeVars_lower _ _ y ty hy
+    simp only [nonNegT, intLeT, intLitT, apiCall, LExpr.mkApp, mkFvar, List.foldr_cons,
+      List.foldr_nil, LocExpr.hfvs, Location.hfvs, List.nil_append, List.append_nil,
+      List.mem_cons, List.not_mem_nil, or_false] at hy'
+    subst hy'
     simp [σ₁, bind, bindStore, ident, lenVar]
   -- the call of `Heap.new`
   have hwt : WellTagged (Program.unordered Γ').ctx s.env.factory h' := by
@@ -396,7 +415,8 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       obtain ⟨w, ty, hw, hwt, hvt'⟩ := hxs
       refine ⟨w, ty, ?_, hwt, hvt'⟩
       rw [hσ₁x]; exact hold.symm.trans hw)
-  obtain ⟨ev₄, r₄, t₄⟩ := asserts_run (Program.unordered Γ').ctx ⟨σ₄, s.env.factory⟩ h' s.exn _
+  obtain ⟨ev₄, r₄, t₄⟩ := asserts_run (Program.unordered Γ').ctx ⟨σ₄, s.env.factory⟩ h' s.exn
+    (heapIdent_ne_none (h := h') (by simp [σ₄, bind, Ne.symm hxh])) _
     (callPostChecks_heapNew hrun vars' [ident heapVar, x] md rfl)
   -- the assumptions of the length and of closedness
   have hσ₄h : σ₄ (ident heapVar) = some h' := by simp [σ₄, bind, Ne.symm hxh]
@@ -406,37 +426,45 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   let CE : Expr := closedT (mkFvar heapVar)
   have hLE : Core.Expression.eval s.env.factory σ₄ (eraseExpr (Program.unordered Γ').ctx LE) =
       some (HasBool.ttVal (P := Core.Expression) s.env.factory) := by
-    have he : eraseExpr (Program.unordered Γ').ctx LE = LE := by
-      simp [LE, ctx_eraseMono, (run_erase hrun).1, eraseExpr, lengthT, apiCall, mkApp,
-        LExpr.replaceUserProvidedType, mkFvar, eraseMono_arrow, hR, hI]
-    have hl : Core.Expression.eval s.env.factory σ₄ (lengthT (mkFvar x.name)) = some nv := by
-      rw [show lengthT (mkFvar x.name) = lengthReadT.substFvarsBy (apiRenameTo [("$o", x.name)])
-        from rfl, eval_apiRenameTo (bs := [("$h", h'), ("$o", v)]) (fun y ty hy => ?_)]
+    have he : eraseExpr (Program.unordered Γ').ctx LE =
+        .eq Core.coreLoc (lengthT (apiVar x.name)) (apiVar lenVar) := by
+      simp [LE, ctx_eraseMono, (run_erase hrun).1, eraseExpr, LocExpr.lower, Location.lower, lengthT, apiCall, LExpr.mkApp,
+        mkFvar, apiVar, eraseMono_arrow, hR, hI]
+    have hl : Core.Expression.eval s.env.factory σ₄ (lengthT (apiVar x.name)) = some nv := by
+      rw [show lengthT (apiVar x.name) = lengthReadT.substFvarsBy (apiRenameTo [("$o", x.name)])
+        by simp [lengthReadT, lengthT, apiCall, LExpr.mkApp, apiVar, apiRenameTo, List.lookup,
+          Option.map, LExpr.replaceMetadata1],
+        eval_apiRenameTo (bs := [("$h", h'), ("$o", v)]) (fun y ty hy => ?_)]
       · exact hlenA
-      · simp only [lengthReadT, lengthT, apiCall, mkApp, List.foldl, apiVar, mkFvar,
-          LExpr.freeVars, List.nil_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
-          or_false] at hy
+      · simp only [lengthReadT, lengthT, apiCall, LExpr.mkApp, apiVar,
+          LExpr.freeVars_app, LExpr.freeVars_op, LExpr.freeVars_read_identifier,
+          List.nil_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hy
         obtain ⟨rfl, -⟩ := hy
         exact ⟨x.name, rfl, hσ₄x⟩
     rw [he]
     exact LExpr.denoteEval_eq_true hl (LExpr.denoteEval_fvar hσ₄l hnti.1)
   have hCE : Core.Expression.eval s.env.factory σ₄ (eraseExpr (Program.unordered Γ').ctx CE) =
       some (HasBool.ttVal (P := Core.Expression) s.env.factory) := by
-    have he : eraseExpr (Program.unordered Γ').ctx CE = CE := by
-      simp [CE, ctx_eraseMono, (run_erase hrun).1, eraseExpr, closedT, apiCall, mkApp,
-        LExpr.replaceUserProvidedType, mkFvar, eraseMono_arrow, hH, hB]
-    rw [he, show CE = (closedT (apiVar "$h")).substFvarsBy (apiRenameTo [("$h", heapVar)])
-      from rfl, eval_apiRenameTo (bs := [("$h", h')]) (fun y ty hy => ?_)]
+    have he : eraseExpr (Program.unordered Γ').ctx CE = closedT (apiVar heapVar) := by
+      simp [CE, ctx_eraseMono, (run_erase hrun).1, eraseExpr, LocExpr.lower, Location.lower, closedT, apiCall, LExpr.mkApp,
+        mkFvar, apiVar, eraseMono_arrow, hH, hB]
+    rw [he, show closedT (apiVar heapVar) =
+        (closedT (apiVar "$h")).substFvarsBy (apiRenameTo [("$h", heapVar)])
+      by simp [closedT, apiCall, LExpr.mkApp, apiVar, apiRenameTo, List.lookup, Option.map,
+        LExpr.replaceMetadata1],
+      eval_apiRenameTo (bs := [("$h", h')]) (fun y ty hy => ?_)]
     · exact hha.closed h' hh't hclA
-    · simp only [closedT, apiCall, mkApp, List.foldl, apiVar, mkFvar, LExpr.freeVars,
-        List.nil_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hy
+    · simp only [closedT, apiCall, LExpr.mkApp, apiVar, LExpr.freeVars_app,
+        LExpr.freeVars_op, LExpr.freeVars_read_identifier, List.nil_append, List.mem_cons,
+        Prod.mk.injEq, List.not_mem_nil, or_false] at hy
       obtain ⟨rfl, -⟩ := hy
       exact ⟨heapVar, rfl, hσ₄h⟩
   have hL := check_runs (Program.unordered Γ').ctx (s := ⟨⟨σ₄, s.env.factory⟩, h', s.exn⟩)
-    (b := .assume "length" LE md) hσ₄h (by simp only [eraseCmd, mapBaseCmd]; exact .eval_assume)
+    (b := .assume "length" LE md) hσ₄h (by simp only [eraseCmd]; exact .eval_assume)
+    (fun _ _ _ h => nomatch h)
   have hC := check_runs (Program.unordered Γ').ctx (s := ⟨⟨σ₄, s.env.factory⟩, h', s.exn⟩)
     (b := .assume "Heap.closed" CE md) hσ₄h
-    (by simp only [eraseCmd, mapBaseCmd]; exact .eval_assume)
+    (by simp only [eraseCmd]; exact .eval_assume) (fun _ _ _ h => nomatch h)
   have hpre : callPreChecks (Program.unordered Γ').ctx heapNewName
       [mkFvar heapVar, arrayTagT m] md = [] := by
     simp [callPreChecks, procConstrained_heapNew hrun]
@@ -452,24 +480,28 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
             (callPostChecks (Program.unordered Γ').ctx vars' [ident heapVar, x] heapNewName
               md).map .cmd) ++
             [IRCmd.cmd (.assume "length" LE md), IRCmd.cmd (.assume "Heap.closed" CE md)])) := by
-    simp [checkedCmd, checkedBaseCmd, hpre]
+    rw [List.flatMap_cons, List.flatMap_cons, List.flatMap_cons, List.flatMap_cons,
+      List.flatMap_cons, List.flatMap_nil]
+    simp [
+
+      checkedCmd, checkedBaseCmd, hpre]
   refine ⟨⟨⟨σ₄, s.env.factory⟩, h', s.exn⟩, _,
     hlist ▸ r₁.append (.cons hA rfl (r₄'.append (.cons hL rfl (.cons hC rfl .nil)))), ?trace,
     ?rel⟩
   case trace =>
     have hreq : requiresEvents (Program.unordered Γ').ctx heapNew md s.env.factory
-        (newEntry s.heap tv uₓ) = [] := rfl
+        (bindHeap (newEntry s.heap tv uₓ) hp) = [] := rfl
     have hchk : checkEvents (Program.unordered Γ').ctx
         (entryChecks (Program.unordered Γ').ctx heapNew)
         s.env.factory (heapStore (newEntry s.heap tv uₓ) hp) = [] := by
       rw [entryChecks_heapNew hrun]; rfl
-    have te := arrEnsures_htrace hrun hha hna htv uₓ
+    have te := arrEnsures_htrace (hb := h') hrun hha hna htv uₓ
     have tA : HTrace [] [.assume
         { factory := s.env.factory, store := σ₄, label := "length",
-          expr := eraseExpr (Program.unordered Γ').ctx LE, metadata := md },
+          expr := eraseExpr (Program.unordered Γ').ctx LE, metadata := MetaData.toCore md },
       .assume
         { factory := s.env.factory, store := σ₄, label := "Heap.closed",
-          expr := eraseExpr (Program.unordered Γ').ctx CE, metadata := md }] :=
+          expr := eraseExpr (Program.unordered Γ').ctx CE, metadata := MetaData.toCore md }] :=
       .assume hLE (.assume hCE .nil)
     have hall := t₁.append (HTrace.keep hsv (te.append (t₄.append tA)))
     simpa [hreq, hchk, negLenEvents] using hall

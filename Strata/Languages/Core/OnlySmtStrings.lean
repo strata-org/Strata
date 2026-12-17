@@ -73,7 +73,7 @@ end
   | .const _ c => constHasNonSmtStr c
   | .op _ o ty => isNonSmtStrOpName o.name || ty.any tyHasNonSmtStr
   | .bvar _ _ => false
-  | .fvar _ _ ty => ty.any tyHasNonSmtStr
+  | .read _ _ ty => ty.any tyHasNonSmtStr
   | .abs _ _ ty e => ty.any tyHasNonSmtStr || exprHasNonSmtStr e
   | .quant _ _ _ ty tr e => ty.any tyHasNonSmtStr || exprHasNonSmtStr tr || exprHasNonSmtStr e
   | .app _ f a => exprHasNonSmtStr f || exprHasNonSmtStr a

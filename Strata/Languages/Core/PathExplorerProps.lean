@@ -46,11 +46,16 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `Polarity`: a model for the denotational semantics that the per-body coverage theorems accept
   (`polarity_locInsensitive`, `polarity_negSound`, `polarity_not_false`) and that agrees with
   the denotation on terms that denote Booleans (`polarity_iff_denTrue`, `pcHolds_polarity_iff`).
+* `DenTrue`: a condition denotes `true`; a condition and its negation never both do
+  (`denTrue_negate`), conditions equal up to source locations do alike
+  (`denTrue_locInsensitive`), and a literal `false` never does (`denTrue_not_false`).
 * `pcHolds_append`: a path condition with entries in front holds iff the old one and the
   entries do.
 * `mergeEnvs_shape`: a merge succeeds only on branches whose path conditions end in the guard
   (then-branch) or its negation (else-branch) above one shared prefix of the fork's length.
 * `mergeChoices_nil`: a merge of branches that made no choices keeps the record of choices.
+* `Entry.with_node_zero`: a start entry at node `0` is the entry `exploreWith` starts from.
+* `MergePolicy.never_merges`: the policy that never merges agrees to merge at no join.
 
 What each kind of configuration brings to a merge: a structured path its terminal environment
 (`structuredShape_joinEnv_setJoinEnv`); a CFG path its environment without the locals that no block
@@ -61,6 +66,8 @@ dominating the join declares, keeping the store's base and every other variable'
 How a step can end a path: `infeasibleStatus_infeasible` (only as infeasible, at a literal
 `false`), and `infeasibleStatus_sound` (then no model satisfies its path condition). And the
 explorer's options at their defaults: `overPathLimit_none` (no path limit is reached).
+`contractWrapped_eq`: a procedure's body wrapped in its contract is the explorer's
+precondition assumes (`procPres`), the body and the postcondition checks (`procPosts`).
 -/
 
 namespace Core.SymExec
@@ -69,8 +76,9 @@ open Imperative Lambda
 
 public section
 
-/-- When `mergeEnvs` succeeds, the comparison of the two stores succeeded, and the merged
-    environment and path state are built from its result. -/
+/-- When `mergeEnvs` succeeds, the comparison of the two stores succeeded, the merged
+    environment and path state are built from its result, and the reported merged values are
+    that result. -/
 private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
     {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
     {ds : List (CoreIdent × Expression.Expr)}
@@ -98,7 +106,8 @@ private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
               choices := mergeChoices j sa.choices sb.choices,
               next := max sa.next sb.next,
               defs := mergeDefs j sa.defs sb.defs,
-              memo := mergeMemo j sa.memo sb.defs } := by
+              memo := mergeMemo j sa.memo sb.defs } ∧
+      ds = diffs := by
   letI := symLang scfg
   unfold mergeEnvs at h
   split at h
@@ -108,7 +117,7 @@ private theorem mergeEnvs_some {scfg : ExploreCfg} {j : Join}
   · cases h
   · rename_i diffs hd
     simp only [Option.some.injEq, Prod.mk.injEq] at h
-    exact ⟨diffs, hd, h.1.symm, h.2.1.symm⟩
+    exact ⟨diffs, hd, h.1.symm, h.2.1.symm, h.2.2.symm⟩
 
 /-- `mergeBranches` waits for both branches at the join, takes what each brings to the merge
     (`JoinShape.dropAtJoin`), merges them with `mergeEnvs`, names the merged values
@@ -132,6 +141,19 @@ theorem mergeBranches_eq {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape s
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl, rfl⟩ := h
       exact ⟨ea, eb, em, st, ds, hea, heb, hm, rfl, rfl, rfl, rfl, rfl⟩
+    · cases h
+  · cases h
+
+/-- The merged path continues with the then-branch's joins, its innermost dropped. -/
+private theorem mergeBranches_joins {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C}
+    {j : Join} {n : Nat}
+    {a b m : Entry C σ} {d u n' : Nat} (h : mergeBranches sh j n a b = some (m, d, u, n')) :
+    m.joins = a.joins.drop 1 := by
+  unfold mergeBranches at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rw [← h.1]
     · cases h
   · cases h
 
@@ -376,6 +398,55 @@ private theorem foldlM_diffs {scfg : ExploreCfg} (g : Expression.Expr)
           · simp only [hy, ↓reduceIte]; rw [hinv y]
             simp [hy]
 
+/-- Every merged value the comparison of two stores reports is `if g then va else vb`, with
+    `va` and `vb` the values the two stores bind. -/
+private theorem foldlM_diffs_mem {scfg : ExploreCfg} (g : Expression.Expr)
+    (sa sb : @IStore Expression (symLang scfg)) :
+    letI := symLang scfg
+    ∀ (ks : List CoreIdent) (acc diffs : List (CoreIdent × Expression.Expr)),
+      (∀ p ∈ acc, ∃ va vb, sa.get p.1 = some va ∧ sb.get p.1 = some vb ∧
+        p.2 = LExpr.ite symExecLoc g va vb) →
+      List.foldlM
+        (fun acc k =>
+          match sa.get k, sb.get k with
+          | some va, some vb =>
+            some (if va.beqIgnoringMetadata vb = true then acc
+              else acc ++ [(k, LExpr.ite symExecLoc g va vb)])
+          | none, none => some acc
+          | _, _ => none) acc ks = some diffs →
+      ∀ p ∈ diffs, ∃ va vb, sa.get p.1 = some va ∧ sb.get p.1 = some vb ∧
+        p.2 = LExpr.ite symExecLoc g va vb := by
+  letI := symLang scfg
+  intro ks
+  induction ks with
+  | nil =>
+    intro acc diffs hacc hf
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at hf
+    exact hf ▸ hacc
+  | cons k ks ih =>
+    intro acc diffs hacc hf
+    simp only [List.foldlM_cons] at hf
+    revert hf
+    cases hka : sa.get k with
+    | none =>
+      cases hkb : sb.get k with
+      | none => intro hf; exact ih acc diffs hacc hf
+      | some vb => intro hf; simp at hf
+    | some va =>
+      cases hkb : sb.get k with
+      | none => intro hf; simp at hf
+      | some vb =>
+        intro hf
+        simp only [Option.bind_eq_bind, Option.bind_some] at hf
+        split at hf
+        · exact ih acc diffs hacc hf
+        · refine ih _ diffs (fun p hp => ?_) hf
+          rcases List.mem_append.1 hp with hp | hp
+          · exact hacc p hp
+          · simp only [List.mem_singleton] at hp
+            subst hp
+            exact ⟨va, vb, hka, hkb, rfl⟩
+
 /-- At a merge, each variable that both branches bind keeps its value when the branches agree
     on it (ignoring source locations), and becomes `if guard then va else vb` when they don't.
     Both stores must start from the same base store, as every path of one run does. -/
@@ -391,7 +462,7 @@ theorem mergeEnvs_store {scfg : ExploreCfg} {j : Join}
         else LExpr.ite symExecLoc j.guard va vb) := by
   letI := symLang scfg
   intro hbase x va vb hxa hxb
-  obtain ⟨diffs, hd, rfl, -⟩ := mergeEnvs_some h
+  obtain ⟨diffs, hd, rfl, -, -⟩ := mergeEnvs_some h
   have hfold := foldlM_diffs j.guard ea.store eb.store _ [] diffs []
     (by intro y; simp) hd x
   simp only [List.nil_append] at hfold
@@ -474,7 +545,7 @@ private theorem mergeEnvs_pc_eq {scfg : ExploreCfg} {j : Join}
     (hlen : base.length = j.basePcLen) :
     st.pc = guardEntries (LExpr.ite symExecLoc j.guard Core.true ·) ownB ++
       guardEntries (LExpr.ite symExecLoc j.guard · Core.true) ownA ++ base := by
-  obtain ⟨_, _, _, rfl⟩ := mergeEnvs_some h
+  obtain ⟨_, _, _, rfl, -⟩ := mergeEnvs_some h
   have own : ∀ (o : List PCEntry) (l : String) (g : Expression.Expr) (md : MetaData Expression),
       (List.take ((o ++ (l, g, md) :: base).length - j.basePcLen)
         (o ++ (l, g, md) :: base)).dropLast = o ∧
@@ -810,7 +881,7 @@ theorem nameJoinValues_spec {scfg : ExploreCfg} (next : Nat)
 
 /-- `mkSym` is the free variable named `symIdent`, annotated with its type. -/
 theorem mkSym_eq (pre : String) (k : Nat) (ty : LMonoTy) (name : String) :
-    mkSym pre k ty name = .fvar symExecLoc (symIdent pre k name) (some ty) := rfl
+    mkSym pre k ty name = .read symExecLoc (symIdent pre k name) (some ty) := rfl
 
 /-- `takeWhile p` takes a list whose elements all pass `p` whole, then what it takes of the
     rest. -/
@@ -901,7 +972,7 @@ private theorem denoteEval_of_beqIgnoringMetadata {M : ModeledFactory CoreLParam
 private theorem noSymFrom_mkSym {pre : String} {j k : Nat} (hjk : j < k)
     (ty : LMonoTy) (name : String) : NoSymFrom pre k (mkSym pre j ty name) := by
   intro p hp ⟨k', hk', name', he⟩
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp
   subst hp
   have := symIdent_index_inj pre _ _ _ _ he
   omega
@@ -1191,7 +1262,7 @@ theorem mergeEnvs_memoSound {scfg : ExploreCfg} {j : Join}
     {ds : List (CoreIdent × Expression.Expr)}
     (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) (ha : MemoSound sa.memo sa.defs) :
     MemoSound st.memo st.defs := by
-  obtain ⟨_, _, _, rfl⟩ := mergeEnvs_some h
+  obtain ⟨_, _, _, rfl, -⟩ := mergeEnvs_some h
   simp only [mergeMemo, mergeDefs]
   refine (ha.mono ?_).foldl_insertDef ?_
   · intro d hd
@@ -1250,6 +1321,39 @@ def DenTrue (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) (e : Ex
     Prop :=
   e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
 
+/-- A condition and its negation (`negate`) do not both denote `true`. -/
+theorem denTrue_negate {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := by
+  intro hg
+  obtain ⟨b, vt, ve, hc, ht, he, _, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).mp h
+  rw [hg] at hc
+  obtain rfl := (SemValue.ofBool_injective (Option.some.inj hc)).symm
+  have : vt = SemValue.ofBool M.model.tcInterp false := by
+    rw [show Core.false = (LExpr.const valueLoc (.boolConst false) : Expression.Expr) from rfl,
+      LExpr.denoteEval_boolConst (T := CoreLParams)] at ht
+    exact (Option.some.inj ht).symm
+  subst this
+  simp only [↓reduceIte] at hv
+  exact Bool.false_ne_true (SemValue.ofBool_injective hv.symm)
+
+/-- `DenTrue` gives the same truth to conditions equal up to source locations. -/
+theorem denTrue_locInsensitive (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) :
+    LocInsensitive (DenTrue M σ) := fun _ _ h ha => by
+  unfold DenTrue at ha ⊢
+  rw [← denoteEval_of_beqIgnoringMetadata h]
+  exact ha
+
+/-- A literal `false` never denotes `true`. -/
+theorem denTrue_not_false {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    (e : Expression.Expr) (h : LExpr.isFalse _ e = true) : ¬ DenTrue M σ e := by
+  intro he
+  unfold LExpr.isFalse at h
+  split at h
+  · unfold DenTrue at he
+    rw [LExpr.denoteEval_boolConst (T := CoreLParams)] at he
+    exact Bool.false_ne_true (SemValue.ofBool_injective (Option.some.inj he))
+  · cases h
+
 /-- The truth predicate of the denotational semantics read by polarity: a negation
     (`negArg?`) holds iff its argument does not, and any other term iff it denotes `true`
     (`DenTrue`). It agrees with `DenTrue` on terms that denote a Boolean
@@ -1293,12 +1397,7 @@ theorem polarity_not_false (M : ModeledFactory CoreLParams) (σ : ValStore CoreL
     · simp [negArg?]
     · cases hc
   rw [polarity_of_negArg_none hne]
-  unfold LExpr.isFalse at hc; split at hc
-  · intro h
-    unfold DenTrue at h
-    rw [LExpr.denoteEval_boolConst (T := CoreLParams)] at h
-    exact Bool.false_ne_true (SemValue.ofBool_injective (Option.some.inj h))
-  · cases hc
+  exact denTrue_not_false c hc
 
 /-- `negArg?` finds exactly the negations' arguments. -/
 private theorem negArg?_eq_some {e c : Expression.Expr} :
@@ -1421,6 +1520,75 @@ theorem pcHolds_polarity_iff (M : ModeledFactory CoreLParams) (σ : ValStore Cor
   constructor
   · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2.1 (h p hpc)).1 (hp p hpc)
   · exact fun hp p hpc => (polarity_iff_denTrue M σ p.2.1 (h p hpc)).2 (hp p hpc)
+
+/-- A start entry at node `0` is the entry `exploreWith` starts its path with. -/
+theorem Entry.with_node_zero {C σ : Type} {start : Entry C σ} (h : start.node = 0) :
+    { start with node := 0 } = start := by
+  cases start
+  cases h
+  rfl
+
+/-- The policy that never merges agrees to merge at no join. -/
+theorem MergePolicy.never_merges : ¬ ∃ v, MergePolicy.never v = true :=
+  fun ⟨_, h⟩ => Bool.false_ne_true h
+
+/-! ## Updates to the tree's nodes -/
+
+/-- The status of node `i` of `nodes` (`running` past the end). -/
+private def nodeStatus (nodes : Array Node) (i : Nat) : NodeStatus :=
+  (nodes[i]?.map (·.status)).getD .running
+
+/-- Setting node `i`'s status sets only that node's. -/
+private theorem nodeStatus_setStatus (nodes : Array Node) (i j : Nat) (st : NodeStatus)
+    (hi : i < nodes.size) :
+    nodeStatus (setStatus nodes i st) j = if i = j then st else nodeStatus nodes j := by
+  unfold nodeStatus setStatus
+  rw [Array.getElem?_modify]
+  split
+  · rename_i h; subst h; simp [Array.getElem?_eq_getElem hi]
+  · rfl
+
+/-- Setting a node's status keeps the array's size. -/
+private theorem size_setStatus (nodes : Array Node) (i : Nat) (st : NodeStatus) :
+    (setStatus nodes i st).size = nodes.size := by
+  simp [setStatus]
+
+/-- Changing nodes without touching their statuses keeps every node's status. -/
+private theorem nodeStatus_modify (nodes : Array Node) (i j : Nat) (g : Node → Node)
+    (hg : ∀ n, (g n).status = n.status) : nodeStatus (nodes.modify i g) j = nodeStatus nodes j := by
+  unfold nodeStatus
+  rw [Array.getElem?_modify]
+  split
+  · rename_i h; subst h; cases nodes[i]? <;> simp [hg]
+  · rfl
+
+/-- Adding obligations to a node keeps every node's status. -/
+private theorem nodeStatus_addObls (nodes : Array Node) (i j : Nat) (os : List Obl) :
+    nodeStatus (addObls nodes i os) j = nodeStatus nodes j := by
+  unfold addObls; exact nodeStatus_modify _ _ _ _ fun _ => rfl
+
+/-- Adding obligations to a node keeps the array's size. -/
+private theorem size_addObls (nodes : Array Node) (i : Nat) (os : List Obl) :
+    (addObls nodes i os).size = nodes.size := by
+  simp [addObls]
+
+/-- Pushing a node keeps the status of every node before it. -/
+private theorem nodeStatus_push (nodes : Array Node) (n : Node) (j : Nat) (hj : j < nodes.size) :
+    nodeStatus (nodes.push n) j = nodeStatus nodes j := by
+  unfold nodeStatus
+  have hne : j ≠ nodes.size := by omega
+  simp only [Array.getElem?_push, hne, ↓reduceIte]
+/-- The body wrapped in its contract is the precondition assumes, the body and the postcondition
+    checks, as the explorer runs them. -/
+theorem contractWrapped_eq (p : Procedure) (body : List Statement) :
+    p.contractWrapped body = (procPres p).map (fun c => Stmt.cmd (CmdExt.cmd c)) ++ body ++
+      (procPosts p).map (fun c => Stmt.cmd (CmdExt.cmd c)) := by
+  simp only [Procedure.contractWrapped, procPres, procPosts, Check.assumes, Check.asserts,
+    List.map_map]
+  congr 2
+  funext x
+  simp only [Function.comp_apply]
+  split <;> rfl
 
 end -- public section
 

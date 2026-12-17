@@ -40,12 +40,12 @@ open Lambda Core Core.Specification.Analysis
     entry pushed under a name. -/
 theorem get?_pushIfNew_preserved {T} {F : Lambda.Factory T} (g : LFunc T) {n : String}
     {fn : LFunc T} (hpres : F[n]? = some fn) : (F.pushIfNew g)[n]? = some fn := by
-  unfold Lambda.Factory.pushIfNew
+  unfold Lambda.FactoryG.pushIfNew
   split
   · exact hpres
   · rename_i hnew
-    rw [Lambda.Factory.push_mem_match]
-    have hmem : n ∈ F := Lambda.Factory.getElem?_some_implies_mem hpres
+    rw [Lambda.FactoryG.push_mem_match]
+    have hmem : n ∈ F := Lambda.FactoryG.getElem?_some_implies_mem hpres
     have hne : ¬(n = g.name.name) := fun h => hnew (h ▸ hmem)
     rw [ite_eq_right hne]
     exact hpres
@@ -62,7 +62,7 @@ theorem get?_foldl_pushIfNew_preserved {T} {α : Type} (g : α → LFunc T) (l :
 theorem get?_append_preserved {T} (a : Array (LFunc T)) {F : Lambda.Factory T}
     {n : String} {fn : LFunc T} (hpres : F[n]? = some fn) :
     (F.append a)[n]? = some fn := by
-  unfold Lambda.Factory.append
+  unfold Lambda.FactoryG.append
   rw [← Array.foldl_toList]
   exact get?_foldl_pushIfNew_preserved id a.toList hpres
 
@@ -154,7 +154,7 @@ def declFactoryEntries (d : Decl) : List (LFunc CoreLParams) :=
     contributed entries. -/
 theorem addToRuntimeFactory_eq_foldl (F : Lambda.Factory CoreLParams) (d : Decl) :
     Decl.addToRuntimeFactory F d
-      = (declFactoryEntries d).foldl Lambda.Factory.pushIfNew F := by
+      = (declFactoryEntries d).foldl Lambda.FactoryG.pushIfNew F := by
   cases d with
   | type t md =>
     cases t with
@@ -163,7 +163,7 @@ theorem addToRuntimeFactory_eq_foldl (F : Lambda.Factory CoreLParams) (d : Decl)
       cases h : Lambda.genBlockFactory (T := CoreLParams) block with
       | ok fs =>
         simp only [h]
-        unfold Lambda.Factory.append
+        unfold Lambda.FactoryG.append
         rw [← Array.foldl_toList]
       | error e => simp only [h]; rfl
     | _ => rfl
@@ -181,7 +181,7 @@ theorem addToRuntimeFactory_eq_foldl (F : Lambda.Factory CoreLParams) (d : Decl)
     entries of its declaration list. -/
 theorem runtimeFactoryOf_eq_foldl (base : Lambda.Factory CoreLParams) (ds : List Decl) :
     runtimeFactoryOf base ds
-      = (ds.flatMap declFactoryEntries).foldl Lambda.Factory.pushIfNew base := by
+      = (ds.flatMap declFactoryEntries).foldl Lambda.FactoryG.pushIfNew base := by
   induction ds generalizing base with
   | nil => rfl
   | cons d rest ih =>
@@ -191,17 +191,17 @@ theorem runtimeFactoryOf_eq_foldl (base : Lambda.Factory CoreLParams) (ds : List
 /-- `pushIfNew` of a differently-named entry keeps a name absent. -/
 theorem not_mem_pushIfNew {T} {F : Lambda.Factory T} {g : LFunc T} {n : String}
     (hne : n ≠ g.name.name) (habs : n ∉ F) : n ∉ F.pushIfNew g := by
-  unfold Lambda.Factory.pushIfNew
+  unfold Lambda.FactoryG.pushIfNew
   split
   · exact habs
   · rename_i hnew
-    rw [Lambda.Factory.push_mem_iff F g hnew]
+    rw [Lambda.FactoryG.push_mem_iff F g hnew]
     exact fun h => h.elim hne habs
 
 /-- Folding `pushIfNew` over entries that avoid a name keeps the name absent. -/
 theorem not_mem_foldl_pushIfNew {T} (l : List (LFunc T)) {F : Lambda.Factory T} {n : String}
     (hl : n ∉ l.map (fun g => g.name.name)) (habs : n ∉ F) :
-    n ∉ l.foldl Lambda.Factory.pushIfNew F := by
+    n ∉ l.foldl Lambda.FactoryG.pushIfNew F := by
   induction l generalizing F with
   | nil => simpa using habs
   | cons g rest ih =>
@@ -212,9 +212,9 @@ theorem not_mem_foldl_pushIfNew {T} (l : List (LFunc T)) {F : Lambda.Factory T} 
 theorem get?_pushIfNew_self {T} {F : Lambda.Factory T} (g : LFunc T)
     (hnew : g.name.name ∉ F) : (F.pushIfNew g)[g.name.name]? = some g := by
   have hpush : F.pushIfNew g = F.push g hnew := by
-    unfold Lambda.Factory.pushIfNew
+    unfold Lambda.FactoryG.pushIfNew
     rw [dite_eq_right hnew]
-  rw [hpush, Lambda.Factory.push_mem_match, ite_eq_left rfl]
+  rw [hpush, Lambda.FactoryG.push_mem_match, ite_eq_left rfl]
 
 /-- First occurrence binds, at the entry level: folding `pushIfNew` over
     `l₁ ++ fn :: l₂` from an `fn`-free factory binds `fn`'s name to `fn` whenever
@@ -223,7 +223,7 @@ theorem get?_foldl_pushIfNew_first {T} (l₁ l₂ : List (LFunc T)) (fn : LFunc 
     {F : Lambda.Factory T}
     (hnew : fn.name.name ∉ F)
     (h₁ : fn.name.name ∉ l₁.map (fun g => g.name.name)) :
-    ((l₁ ++ fn :: l₂).foldl Lambda.Factory.pushIfNew F)[fn.name.name]? = some fn := by
+    ((l₁ ++ fn :: l₂).foldl Lambda.FactoryG.pushIfNew F)[fn.name.name]? = some fn := by
   rw [List.foldl_append, List.foldl_cons]
   exact get?_foldl_pushIfNew_preserved id l₂
     (get?_pushIfNew_self fn (not_mem_foldl_pushIfNew l₁ h₁ hnew))
@@ -231,7 +231,7 @@ theorem get?_foldl_pushIfNew_first {T} (l₁ l₂ : List (LFunc T)) (fn : LFunc 
 /-- A name a factory's lookup misses is not a member. -/
 theorem not_mem_of_getElem?_eq_none {T} {F : Lambda.Factory T} {n : String}
     (h : F[n]? = none) : n ∉ F := fun hm => by
-  rw [Lambda.Factory.mem_iff_getElem?_isSome] at hm
+  rw [Lambda.FactoryG.mem_iff_getElem?_isSome] at hm
   rw [h] at hm
   simp at hm
 
@@ -255,7 +255,7 @@ def generatedHeapNames : List String :=
 /-- Core's built-in factory misses every generated heap name, as a single kernel
     computation over the built-in function array (`Factory` lookups themselves go
     through a hash map, so the lookup is first turned into the list search
-    `Lambda.Factory.getElem?_ofArray` computes). -/
+    `Lambda.FactoryG.getElem?_ofArray` computes). -/
 theorem coreFactory_absent_all :
     (generatedHeapNames.all fun n =>
       ((Core.WFFactoryArray.map (·.func)).toList.find?
@@ -268,8 +268,8 @@ theorem coreFactory_absent_all :
 theorem coreFactory_absent {n : String} (h : n ∈ generatedHeapNames) :
     (Core.Factory)[n]? = none := by
   have hCF : (Core.Factory : Lambda.Factory CoreLParams)
-      = Lambda.Factory.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
-  rw [hCF, Lambda.Factory.getElem?_ofArray]
+      = Lambda.FactoryG.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
+  rw [hCF, Lambda.FactoryG.getElem?_ofArray]
   exact Option.isNone_iff_eq_none.mp (List.all_eq_true.mp coreFactory_absent_all n h)
 
 /-- The membership form of `coreFactory_absent`. -/

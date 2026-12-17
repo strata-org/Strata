@@ -41,7 +41,7 @@ See module `Strata.DL.Lambda.LExpr` for the formalization of expressions,
 `Strata.DL.Lambda.LExprEval` for the partial evaluator.
 -/
 
-variable {T: LExprParams} [ToString T.IDMeta] [DecidableEq T.IDMeta] [ToFormat T.IDMeta] [ToFormat (LFunc T)] [Inhabited (LExpr T.mono)] [BEq T.Metadata] [Traceable LExpr.EvalProvenance T.Metadata]
+variable {T: LExprParams} [ToString T.IDMeta] [DecidableEq T.IDMeta] [ToFormat T.IDMeta] [ToFormat (LFunc T)] [Inhabited (LExprM T)] [BEq T.Metadata] [Traceable LExpr.EvalProvenance T.Metadata]
 
 /--
 Top-level type checking and partial evaluation function for the Lambda
@@ -53,9 +53,9 @@ def typeCheckAndPartialEval
   [Hashable T.IDMeta]
   [HasGen T.IDMeta]
   (t: TypeFactory (IDMeta:=T.IDMeta) := TypeFactory.default)
-  (f : Factory (T:=T) := Factory.default)
-  (e : LExpr T.mono) :
-  Except Message (LExpr T.mono) := do
+  (f : Factory (T:=T) := FactoryG.default)
+  (e : LExprM T) :
+  Except Message (LExprM T) := do
   let E := TEnv.default
   let C := LContext.default (functions := f)
   let C ← C.addTypeFactory t

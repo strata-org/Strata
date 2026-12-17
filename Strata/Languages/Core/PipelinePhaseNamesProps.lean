@@ -61,6 +61,8 @@ import Strata.Util.ExceptProps
 import Strata.Util.ListUtilsProps
 import Strata.Util.NameProofs
 import Strata.Util.StateMProps
+import Strata.Util.StringProps
+import Strata.DL.Util.StringGenProps
 /-! # Unique procedure and lemma names along the verification pipeline
 
 Key definitions (in `PipelinePhaseUnits`): `Decl.procOrLemmaName?` (the name of a procedure or lemma
@@ -70,7 +72,8 @@ a name).
 Key theorems: `typeCheckPhase_procLemmaNamesUnique` (a type-checked program has unique procedure
 and lemma names), `Program.ProcLemmaNamesUnique.procNamesUnique` (then its procedure names are
 unique), and one `<phase>_procLemmaNamesUnique` per phase of the verification pipeline: the phase
-keeps unique procedure and lemma names, or, for the symbolic-evaluation phases, produces them. -/
+keeps unique procedure and lemma names, or, for the legacy evaluator's phase
+(`symbolicEvalPipelinePhase`), produces them. -/
 
 namespace Core
 
@@ -1422,54 +1425,339 @@ private theorem segName_inj {n : String} {a b : Nat} (h : segName n a = segName 
       String.append_right_inj] at h
     exact Nat.repr_injective h
 
-/-- The procedure and lemma names of `obligationProcs program k b` are the name numbered `k` of
-    one base name that depends on `program` alone, or none. -/
-private theorem obligationProcs_names (program : Program) :
-    ∃ base : Option String, ∀ k b, (obligationProcs program k b).filterMap
-      Decl.procOrLemmaName? = (base.map (segName · k)).toList := by
-  unfold obligationProcs
+/-! ### Lemma names of the untagged obligation procedure -/
+
+/-- A number's digits followed by nothing, or by `_` and another number's digits, determine
+    the number. -/
+private theorem digits_tail_inj {a b : Nat} {ta tb : List Char}
+    (ha : ta = [] ∨ ∃ i, ta = '_' :: Nat.toDigits 10 i)
+    (hb : tb = [] ∨ ∃ i, tb = '_' :: Nat.toDigits 10 i)
+    (h : Nat.toDigits 10 a ++ ta = Nat.toDigits 10 b ++ tb) : a = b := by
+  have hu (n : Nat) : '_' ∉ Nat.toDigits 10 n := by
+    have := Nat_toString_not_contain_underscore (x := n)
+    rwa [show toString n = Nat.repr n from rfl, Nat.toList_repr] at this
+  have hd : Nat.toDigits 10 a = Nat.toDigits 10 b := by
+    rcases ha with rfl | ⟨i, rfl⟩ <;> rcases hb with rfl | ⟨j, rfl⟩
+    · rw [List.append_nil, List.append_nil] at h
+      exact h
+    · rw [List.append_nil] at h
+      exact absurd (by rw [h]; exact List.mem_append_right _ List.mem_cons_self) (hu a)
+    · rw [List.append_nil] at h
+      exact absurd (by rw [← h]; exact List.mem_append_right _ List.mem_cons_self) (hu b)
+    · exact List.eq_of_append_cons_eq_of_not_mem (hu a) (hu b) h
+  exact toDigits_injective hd
+
+/-- The characters of `segName n k`: those of `n`, then, for `k > 0`, `$seg` and the digits of
+    `k`. -/
+private theorem segName_toList (n : String) (k : Nat) :
+    (segName n k).toList = n.toList ++
+      (if k = 0 then [] else '$' :: 's' :: 'e' :: 'g' :: Nat.toDigits 10 k) := by
+  unfold segName
+  by_cases hk : k = 0
+  · rw [ite_eq_left hk, ite_eq_left hk, List.append_nil]
+  · rw [ite_eq_right hk, ite_eq_right hk]
+    change (n ++ "$seg" ++ Nat.repr k).toList = _
+    rw [String.toList_append, String.toList_append, Nat.toList_repr, List.append_assoc]
+    simp only [String.reduceToList, List.cons_append, List.nil_append]
+
+/-- Fresh variants (`Strata.Name.freshName`) of obligation procedure names of one base with
+    distinct numbers are distinct, whatever names each avoids. -/
+private theorem freshName_segName_inj {S T : Std.HashSet String} {n : String} {a b : Nat}
+    (h : Strata.Name.freshName S (segName n a) = Strata.Name.freshName T (segName n b)) :
+    a = b := by
+  obtain ⟨ta, hta, ha⟩ := Strata.Name.freshName_toList S (segName n a)
+  obtain ⟨tb, htb, hb⟩ := Strata.Name.freshName_toList T (segName n b)
+  have hl := congrArg String.toList h
+  rw [hta, htb, segName_toList, segName_toList, List.append_assoc, List.append_assoc] at hl
+  have hl := List.append_cancel_left hl
+  by_cases a0 : a = 0 <;> by_cases b0 : b = 0
+  · omega
+  · rw [ite_eq_left a0, ite_eq_right b0, List.nil_append, List.cons_append] at hl
+    subst hl
+    rcases ha with h | ⟨i, h⟩
+    · exact absurd h (List.cons_ne_nil _ _)
+    · exact absurd (List.cons.inj h).1 (by decide)
+  · rw [ite_eq_right a0, ite_eq_left b0, List.nil_append, List.cons_append] at hl
+    subst hl
+    rcases hb with h | ⟨i, h⟩
+    · exact absurd h (List.cons_ne_nil _ _)
+    · exact absurd (List.cons.inj h).1 (by decide)
+  · rw [ite_eq_right a0, ite_eq_right b0] at hl
+    simp only [List.cons_append, List.cons.injEq, true_and] at hl
+    exact digits_tail_inj ha hb hl
+
+/-- The procedure and lemma names of the untagged obligation procedure numbered `k`
+    (`untaggedObligationProcs`) are at most the name `nm k`. `nm` depends on the program and
+    `named` alone. Distinct numbers have distinct names. When `named`, no name is a procedure's
+    name. -/
+private theorem untaggedObligationProcs_names (program : Program) (named : Bool) :
+    ∃ nm : Nat → Option String,
+      (∀ k U, List.Sublist
+        ((untaggedObligationProcs program k named U).filterMap Decl.procOrLemmaName?)
+        (nm k).toList) ∧
+      (∀ j k x, nm j = some x → nm k = some x → j = k) ∧
+      (named = true → ∀ k x, nm k = some x → ∀ p md, Decl.proc p md ∈ program.decls →
+        x ≠ p.header.name.name) := by
+  unfold untaggedObligationProcs
   dsimp only
   generalize (_ <|> _ : Option CoreIdent) = o
-  refine ⟨o.map (·.name), fun k b => ?_⟩
-  cases o
-  · rfl
-  · simp only [segName, beq_iff_eq]
-    split <;> rfl
+  generalize hPS : (Std.HashSet.ofList _ : Std.HashSet String) = PS
+  have hmem (p : Procedure) (md) (hp : Decl.proc p md ∈ program.decls) :
+      p.header.name.name ∈ PS := by
+    rw [← hPS]
+    exact Std.HashSet.mem_ofList.2 (List.contains_iff_mem.2 (List.mem_filterMap.2 ⟨_, hp, rfl⟩))
+  cases o with
+  | none =>
+    refine ⟨fun _ => none, fun k U => ?_, fun _ _ _ h _ => ?_, fun _ _ _ h => ?_⟩
+    · cases U <;> exact List.nil_sublist _
+    · cases h
+    · cases h
+  | some name =>
+    cases named with
+    | false =>
+      refine ⟨fun k => some (segName name.name k), fun k U => ?_,
+        fun j k x hj hk => segName_inj ((Option.some.inj hj).trans (Option.some.inj hk).symm),
+        fun h => by cases h⟩
+      cases U with
+      | nil => exact List.nil_sublist _
+      | cons u us =>
+        simp [segName, Decl.obligationProc, Decl.procOrLemmaName?]
+    | true =>
+      refine ⟨fun k => some (Strata.Name.freshName PS (segName s!"{name.name}$lemmas" k)),
+        fun k U => ?_,
+        fun j k x hj hk =>
+          freshName_segName_inj ((Option.some.inj hj).trans (Option.some.inj hk).symm),
+        fun _ k x hk p md hp hx => ?_⟩
+      · cases U with
+        | nil => exact List.nil_sublist _
+        | cons u us =>
+          simp [segName, Decl.obligationProc, Decl.procOrLemmaName?]
+      · obtain rfl := Option.some.inj hk
+        exact Strata.Name.freshName_not_mem PS _ (by rw [hx]; exact hmem p md hp)
 
-/-- An obligation program (`scopedObligationProgram`) over declarations `decls` with no
-    procedure or lemma has unique procedure and lemma names. -/
-private theorem scopedObligationProgram_unique {program : Program} {decls : List Decl}
-    {distincts : List (List Expression.Expr)} {blocks : List (Nat × List Statement)}
-    {q : Program} (h : scopedObligationProgram program decls distincts blocks = .ok q)
-    (hd : decls.filterMap Decl.procOrLemmaName? = []) : q.ProcLemmaNamesUnique := by
-  obtain ⟨base, hb⟩ := obligationProcs_names program
+/-! ### Obligation procedures of one segment -/
+
+/-- The procedure and lemma names of a successful `mapM` over tagged block groups, each step
+    making a declaration named after its group's procedure, are those procedures' names. -/
+private theorem mapM_names {β : Type} {f : CoreIdent × β → Except Message Decl}
+    (hf : ∀ a d, f a = .ok d → d.procOrLemmaName? = some a.1.name) :
+    ∀ {as : List (CoreIdent × β)} {ds : List Decl}, as.mapM f = .ok ds →
+      ds.filterMap Decl.procOrLemmaName? = as.map (·.1.name)
+  | [], ds, h => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h; rfl
+  | a :: as, ds, h => by
+    rw [List.mapM_cons] at h
+    obtain ⟨d, hd, h⟩ := (Except.bind_is_ok _ _ _).1 h
+    obtain ⟨ds', hds', h⟩ := (Except.bind_is_ok _ _ _).1 h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rw [List.filterMap_cons_some (hf a d hd), mapM_names hf hds', List.map_cons]
+
+/-- The names of the procedures that groups tagged with a procedure are tagged with. -/
+private theorem taggedNames_eq {β : Type} (gs : List (Option CoreIdent × β)) :
+    (gs.filterMap fun (n, bs) => n.map (·, bs)).map (·.1.name) =
+      (gs.filterMap (·.1)).map (·.name) := by
+  induction gs with
+  | nil => rfl
+  | cons g gs ih =>
+    obtain ⟨n, bs⟩ := g
+    cases n with
+    | none => exact ih
+    | some n => exact congrArg (List.cons n.name) ih
+
+/-- The procedure and lemma names of a successful `obligationProcs` are the names of one untagged
+    obligation procedure numbered `k`, then the names of the procedures its groups are
+    tagged with. -/
+private theorem obligationProcs_names {program : Program} {k : Nat} {named : Bool}
+    {groups : List (Option CoreIdent × List (List Statement))} {ds : List Decl}
+    (h : obligationProcs program k named groups = .ok ds) :
+    ∃ U, ds.filterMap Decl.procOrLemmaName? =
+      (untaggedObligationProcs program k named U).filterMap Decl.procOrLemmaName? ++
+        (groups.filterMap (·.1)).map (·.name) := by
+  unfold obligationProcs at h
+  generalize (groups.flatMap _ : List (List Statement)) = U at h
+  obtain ⟨tagged, ht, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  obtain rfl := Except.ok.inj h
+  refine ⟨U, ?_⟩
+  rw [List.filterMap_append, mapM_names (fun a d hd => by
+    obtain ⟨n, bs⟩ := a
+    dsimp only at hd
+    split at hd
+    · obtain rfl := Except.ok.inj hd; rfl
+    · exact absurd hd nofun) ht]
+  congr 1
+  exact taggedNames_eq groups
+
+/-! ### The obligation program -/
+
+/-- The names of the procedures that block groups are tagged with, as a `filterMap` over the
+    blocks. -/
+private theorem tagNames_eq (l : List (Nat × Option CoreIdent × List (List Statement))) :
+    ((l.map (·.2)).filterMap (·.1)).map (·.name) = l.filterMap fun b => b.2.1.map (·.name) := by
+  induction l with
+  | nil => rfl
+  | cons b l ih =>
+    obtain ⟨c, n, bs⟩ := b
+    cases n with
+    | none => exact ih
+    | some n => exact congrArg (List.cons n.name) ih
+
+/-- Blocks tagged with no procedure have no tagged names. -/
+private theorem untagged_blocks {blocks : List (Nat × Option CoreIdent × List (List Statement))}
+    (h : ∀ b ∈ blocks, b.2.1 = none) : (blocks.filterMap fun b => b.2.1.map (·.name)) = [] :=
+  List.filterMap_eq_nil_iff.2 fun b hb => by rw [h b hb]; rfl
+
+/-- An obligation program (`scopedObligationProgram`) over declarations `decls` with no procedure
+    or lemma has unique procedure and lemma names, given that:
+    - no two block groups are tagged with procedures of one name;
+    - no untagged obligation procedure has a name a block group is tagged with. -/
+private theorem scopedObligationProgram_unique {program : Program} {named : Bool}
+    {decls : List Decl} {distincts : List (List Expression.Expr)}
+    {blocks : List (Nat × Option CoreIdent × List (List Statement))} {q : Program}
+    (h : scopedObligationProgram program named decls distincts blocks = .ok q)
+    (hd : decls.filterMap Decl.procOrLemmaName? = [])
+    (hT : (blocks.filterMap fun b => b.2.1.map (·.name)).Nodup)
+    (hL : ∀ k U x, x ∈ (untaggedObligationProcs program k named U).filterMap
+        Decl.procOrLemmaName? → ∀ b ∈ blocks, b.2.1.map (·.name) ≠ some x) :
+    q.ProcLemmaNamesUnique := by
+  obtain ⟨nm, hsub, hinj, -⟩ := untaggedObligationProcs_names program named
+  have hnm (k : Nat) : (nm k).toList.Nodup := by rcases nm k with _ | a <;> simp [List.nodup_nil]
+  have hinj' : ∀ j k U U' x,
+      x ∈ (untaggedObligationProcs program j named U).filterMap Decl.procOrLemmaName? →
+      x ∈ (untaggedObligationProcs program k named U').filterMap Decl.procOrLemmaName? →
+      j = k := fun j k U U' x hj hk =>
+    hinj j k x (Option.mem_toList.1 ((hsub j U).subset hj))
+      (Option.mem_toList.1 ((hsub k U').subset hk))
+  -- The names of the procedures the blocks numbered `c` are tagged with.
+  obtain ⟨tg, htg⟩ : ∃ tg : Nat → List String, ∀ c,
+      tg c = (((blocks.filter (·.1 == c)).map (·.2)).filterMap (·.1)).map (·.name) :=
+    ⟨_, fun _ => rfl⟩
+  have htg_flat (c : Nat) :
+      tg c = (blocks.filter (·.1 == c)).filterMap fun b => b.2.1.map (·.name) :=
+    (htg c).trans (tagNames_eq _)
+  have htg_nd (c : Nat) : (tg c).Nodup := by
+    rw [htg_flat]
+    exact (List.Sublist.filterMap _ List.filter_sublist).nodup hT
+  have htg_mem : ∀ {c x}, x ∈ tg c → ∃ b ∈ blocks, b.1 = c ∧ b.2.1.map (·.name) = some x := by
+    intro c x hx
+    rw [htg_flat] at hx
+    obtain ⟨b, hb, hbx⟩ := List.mem_filterMap.1 hx
+    obtain ⟨hb, hc⟩ := List.mem_filter.1 hb
+    exact ⟨b, hb, beq_iff_eq.1 hc, hbx⟩
+  have htg_disj : ∀ {c c' x}, x ∈ tg c → x ∈ tg c' → c = c' := by
+    intro c c' x hx hx'
+    obtain ⟨b, hb, rfl, hbx⟩ := htg_mem hx
+    obtain ⟨b', hb', rfl, hbx'⟩ := htg_mem hx'
+    rw [List.eq_of_mem_of_filterMap_eq_some hT hb hb' hbx hbx']
+  have hlemT : ∀ k U x,
+      x ∈ (untaggedObligationProcs program k named U).filterMap Decl.procOrLemmaName? →
+      ∀ c, x ∉ tg c := fun k U x hx c hc => by
+    obtain ⟨b, hb, -, hbx⟩ := htg_mem hc
+    exact hL k U x hx b hb hbx
+  -- The fold's invariant before the `distinct` group numbered `n`, with `k` segments placed:
+  -- the names placed so far are distinct, each the name of an untagged obligation procedure
+  -- numbered below `k` or of a procedure a block group numbered below `n` is tagged with.
+  obtain ⟨J, hJ⟩ : ∃ J : Nat → List Decl → Nat → Prop, ∀ n acc k, J n acc k ↔
+      ((acc.filterMap Decl.procOrLemmaName?).Nodup ∧
+        ∀ x ∈ acc.filterMap Decl.procOrLemmaName?,
+          (∃ j < k, ∃ U, x ∈ (untaggedObligationProcs program j named U).filterMap
+            Decl.procOrLemmaName?) ∨ ∃ c < n, x ∈ tg c) :=
+    ⟨_, fun _ _ _ => Iff.rfl⟩
+  have hmono : ∀ {n acc k}, J n acc k → J (n + 1) acc k := fun h => by
+    obtain ⟨h1, h2⟩ := (hJ _ _ _).1 h
+    refine (hJ _ _ _).2 ⟨h1, fun x hx => ?_⟩
+    rcases h2 x hx with h | ⟨c, hc, hxc⟩
+    · exact .inl h
+    · exact .inr ⟨c, Nat.lt_succ_of_lt hc, hxc⟩
+  have hcons : ∀ {n acc k} (d : Decl), J n acc k → d.procOrLemmaName? = none →
+      J n (d :: acc) k := by
+    intro n acc k d h hd
+    rw [hJ, List.filterMap_cons_none hd]
+    exact (hJ _ _ _).1 h
+  -- Placing the obligation procedures of the segment numbered `n` keeps the invariant.
+  have hadd : ∀ n k (acc ps : List Decl),
+      obligationProcs program k named ((blocks.filter (·.1 == n)).map (·.2)) = .ok ps →
+      J n acc k → J (n + 1) (ps.reverse ++ acc) (k + 1) := by
+    intro n k acc ps hps hacc
+    obtain ⟨hnd, hmem⟩ := (hJ n acc k).1 hacc
+    obtain ⟨U, hU⟩ := obligationProcs_names hps
+    rw [← htg] at hU
+    have hpsnd : (ps.filterMap Decl.procOrLemmaName?).Nodup := by
+      rw [hU]
+      refine List.nodup_append.2 ⟨(hsub k U).nodup (hnm k), htg_nd n,
+        fun x hx y hy hxy => ?_⟩
+      rw [← hxy] at hy
+      exact hlemT k U x hx n hy
+    refine (hJ _ _ _).2 ⟨?_, fun x hx => ?_⟩
+    · rw [List.filterMap_append, List.filterMap_reverse]
+      refine List.nodup_append.2 ⟨(List.reverse_perm _).nodup_iff.2 hpsnd, hnd,
+        fun x hx y hy hxy => ?_⟩
+      rw [← hxy] at hy
+      rw [List.mem_reverse, hU, List.mem_append] at hx
+      rcases hx with hx | hx <;> rcases hmem x hy with ⟨j, hj, U', hjx⟩ | ⟨c, hc, hxc⟩
+      · have := hinj' j k U' U x hjx hx; omega
+      · exact hlemT k U x hx c hxc
+      · exact hlemT j U' x hjx n hx
+      · have := htg_disj hx hxc; omega
+    · rw [List.filterMap_append, List.filterMap_reverse, List.mem_append, List.mem_reverse, hU,
+        List.mem_append] at hx
+      rcases hx with (hx | hx) | hx
+      · exact .inl ⟨k, Nat.lt_succ_self k, U, hx⟩
+      · exact .inr ⟨n, Nat.lt_succ_self n, hx⟩
+      · rcases hmem x hx with ⟨j, hj, hjx⟩ | ⟨c, hc, hxc⟩
+        · exact .inl ⟨j, Nat.lt_succ_of_lt hj, hjx⟩
+        · exact .inr ⟨c, Nat.lt_succ_of_lt hc, hxc⟩
   unfold scopedObligationProgram at h
-  simp only [bind, Except.bind, pure, Except.pure] at h
+  dsimp only at h
   split at h
-  · cases h
-  generalize hF : List.foldl _ ([], 0) distincts.zipIdx = r at h
-  have hg (k : Nat) : (base.map (segName · k)).toList =
-      [k].filterMap fun k => base.map (segName · k) := by
-    cases base <;> rfl
-  have hr : r.1.filterMap Decl.procOrLemmaName? =
-      ((List.range r.2).filterMap fun k => base.map (segName · k)).reverse := by
-    refine hF ▸ List.foldl_inv (fun r : List Decl × Nat => r.1.filterMap Decl.procOrLemmaName? =
-      ((List.range r.2).filterMap fun k => base.map (segName · k)).reverse) _ _ _ rfl ?_
-    intro ⟨acc, k⟩ _ _ hP
-    dsimp only at hP ⊢
-    rw [List.filterMap_cons_none rfl]
-    split
-    · exact hP
-    · simp [List.filterMap_append, List.filterMap_reverse, hb, hP, List.range_succ, hg]
-  cases h
+  · obtain ⟨u, hu, -⟩ := (Except.bind_is_ok _ _ _).1 h
+    exact absurd hu nofun
+  obtain ⟨⟨declsRev, k⟩, hfold, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  dsimp only at h
+  obtain ⟨last, hlast, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  obtain rfl : _ = q := Except.ok.inj h
+  have hIn := Except.foldlM_zipIdx_inv (fun n (s : List Decl × Nat) => J n s.1 s.2) hfold
+    (show J 0 [] 0 from (hJ 0 [] 0).2 ⟨List.nodup_nil, fun _ hx => by cases hx⟩)
+    (fun n s es s' hs hF => by
+      obtain ⟨acc, k⟩ := s
+      dsimp only at hs hF
+      split at hF
+      next =>
+        obtain ⟨acc', hacc, hF⟩ := (Except.bind_is_ok _ _ _).1 hF
+        obtain rfl := Except.ok.inj hF
+        obtain rfl := Except.ok.inj hacc
+        dsimp only
+        exact hcons _ (hmono hs) (by rfl)
+      next =>
+        obtain ⟨acc', hacc, hF⟩ := (Except.bind_is_ok _ _ _).1 hF
+        obtain rfl := Except.ok.inj hF
+        cases hp : obligationProcs program k named ((blocks.filter (·.1 == n)).map (·.2)) with
+        | error e => rw [hp] at hacc; exact absurd hacc nofun
+        | ok ps =>
+          rw [hp] at hacc
+          obtain rfl := Except.ok.inj hacc
+          dsimp only
+          exact hcons _ (hadd n k acc ps hp hs) (by rfl))
+  have hIn' : J distincts.length declsRev k := by
+    rw [Nat.zero_add] at hIn
+    exact hIn
+  obtain ⟨hnd, -⟩ := (hJ _ _ _).1 (hadd distincts.length k declsRev last hlast hIn')
+  rw [List.filterMap_append, List.filterMap_reverse] at hnd
   unfold Program.ProcLemmaNamesUnique
-  simp only [List.filterMap_append, List.filterMap_reverse, hd, hr, hb, List.reverse_reverse,
-    List.nil_append]
-  rw [hg, ← List.filterMap_append, ← List.range_succ]
-  refine List.nodup_range.filterMap _ fun a a' hne b hab b' hab' heq => hne ?_
-  cases base <;> cases hab
-  cases hab'
-  exact segName_inj heq
+  simp only [List.filterMap_append, hd, List.nil_append, List.filterMap_reverse]
+  have := (List.reverse_perm _).nodup_iff.2 hnd
+  rwa [List.reverse_append, List.reverse_reverse] at this
+
+/-- `scopedObligationProgram_unique` for blocks tagged with no procedure. -/
+private theorem scopedObligationProgram_unique_untagged {program : Program} {named : Bool}
+    {decls : List Decl} {distincts : List (List Expression.Expr)}
+    {blocks : List (Nat × Option CoreIdent × List (List Statement))} {q : Program}
+    (h : scopedObligationProgram program named decls distincts blocks = .ok q)
+    (hd : decls.filterMap Decl.procOrLemmaName? = [])
+    (hnone : ∀ b ∈ blocks, b.2.1 = none) : q.ProcLemmaNamesUnique :=
+  scopedObligationProgram_unique h hd (by rw [untagged_blocks hnone]; exact List.nodup_nil)
+    fun _ _ _ _ b hb hbx => by rw [hnone b hb] at hbx; cases hbx
 
 /-- The program-level declarations symbolic evaluation emits (`evalProgramDeclsWithEnv`) are
     type declarations and functions, none a procedure or a lemma. -/
@@ -1504,7 +1792,8 @@ private theorem toCoreProofObligationProgram_unique {options : VerifyOptions} {p
   split at hev
   · cases hev
   · cases hev
-    exact scopedObligationProgram_unique hsc (evalProgramDeclsWithEnv_names ‹_›)
+    exact scopedObligationProgram_unique_untagged hsc (evalProgramDeclsWithEnv_names ‹_›)
+      fun b hb => by obtain ⟨_, _, rfl⟩ := List.mem_map.1 hb; rfl
 
 /-- The symbolic evaluation phase (`symbolicEvalPipelinePhase`) produces a program with unique
     procedure and lemma names from any input: its only procedures are the obligation procedures,
@@ -1522,12 +1811,49 @@ public theorem symbolicEvalPhase_procLemmaNamesUnique {options : VerifyOptions}
     Post.pure ?_
   exact toCoreProofObligationProgram_unique (q := q) (Except.mapError_ok_h' hq)
 
+/-- The name of a declaration that is a procedure, as a list: none for any other
+    declaration. -/
+private def procNameList : Decl → List String
+  | .proc p _ => [p.header.name.name]
+  | _ => []
+
+/-- The procedure names of declarations, in order, are a sublist of their procedure and lemma
+    names. -/
+private theorem procNameList_sublist (ds : List Decl) :
+    List.Sublist (ds.flatMap procNameList) (ds.filterMap Decl.procOrLemmaName?) := by
+  induction ds with
+  | nil => exact List.Sublist.refl _
+  | cons d ds ih =>
+    cases d <;> first | exact ih.cons_cons _ | exact ih.cons _ | exact ih
+
+/-- A procedure name of declarations is the name of one of their procedures. -/
+private theorem mem_procNameList {ds : List Decl} {x : String}
+    (h : x ∈ ds.flatMap procNameList) :
+    ∃ p md, Decl.proc p md ∈ ds ∧ p.header.name.name = x := by
+  obtain ⟨d, hd, hx⟩ := List.mem_flatMap.1 h
+  cases d with
+  | proc p md => exact ⟨p, md, hd, (List.mem_singleton.1 hx).symm⟩
+  | _ => cases hx
+
+/-- Pushing a block group tagged with procedure `n`, or not, adds at most `n`'s name to the
+    tagged names of the block groups. -/
+private theorem ite_push_names {c : Prop} [Decidable c]
+    (blocks : Array (Nat × Option CoreIdent × List (List Statement))) (nD : Nat) (n : CoreIdent)
+    (bs : List (List Statement)) :
+    ∃ X, (if c then blocks else blocks.push (nD, some n, bs)).toList.filterMap
+        (fun b => b.2.1.map (·.name)) =
+      blocks.toList.filterMap (fun b => b.2.1.map (·.name)) ++ X ∧ List.Sublist X [n.name] := by
+  split
+  · exact ⟨[], (List.append_nil _).symm, List.nil_sublist _⟩
+  · exact ⟨[n.name], by rw [Array.toList_push, List.filterMap_append]; rfl, List.Sublist.refl _⟩
+
 /-- The obligation program symbolic execution builds (`symExecObligationProgramWithPrefixes`)
-    has unique procedure and lemma names. -/
+    from a program with unique procedure and lemma names has unique procedure and lemma
+    names. -/
 private theorem symExecObligationProgramWithPrefixes_unique {options : VerifyOptions}
     {program : Program} {moreFns : Lambda.Factory CoreLParams}
     {policy : Option SymExec.MergePolicy} {free : Bool} {q : Program} {st : Statistics}
-    {pfxs : List String}
+    {pfxs : List String} (hu : program.ProcLemmaNamesUnique)
     (h : symExecObligationProgramWithPrefixes options program moreFns policy free =
       .ok (q, st, pfxs)) :
     q.ProcLemmaNamesUnique := by
@@ -1536,25 +1862,62 @@ private theorem symExecObligationProgramWithPrefixes_unique {options : VerifyOpt
   cases fr
   case cons => exact (Except.throw_is_ok.1 h).elim
   obtain ⟨⟨decls, distincts, deferred, stats, env⟩, hev, h⟩ := (Except.bind_is_ok _ _ _).1 h
-  obtain ⟨⟨_, _, _, _, _⟩, -, h⟩ := (Except.bind_is_ok _ _ _).1 h
+  obtain ⟨⟨axs, nD, idx, procBlocks, stats'⟩, hfold, h⟩ := (Except.bind_is_ok _ _ _).1 h
   obtain ⟨_, hsc, h⟩ := (Except.bind_is_ok _ _ _).1 h
   cases Except.pure_is_ok.1 h
-  exact scopedObligationProgram_unique hsc (evalProgramDeclsWithEnv_names hev)
+  -- The procedure blocks are tagged with the names of procedures of `program`, in order.
+  obtain ⟨X, hX, hXs⟩ := Except.foldlM_ok_sublist
+    (blk := fun a : Array (String × Expression.Expr × MetaData Expression) × Nat × Nat ×
+        Array (Nat × Option CoreIdent × List (List Statement)) × Statistics =>
+      a.2.2.2.1.toList.filterMap fun b => b.2.1.map (·.name))
+    (g := procNameList) hfold (fun ⟨axioms, nDistinct, i, blocks, stats⟩ d a' hd => by
+      cases d with
+      | proc p md =>
+        dsimp only at hd
+        split at hd
+        · obtain rfl := Except.ok.inj hd
+          exact ⟨[], (List.append_nil _).symm, List.nil_sublist _⟩
+        · split at hd
+          · cases hd
+          · obtain rfl := Except.ok.inj hd
+            exact ite_push_names _ _ _ _
+      | _ =>
+        dsimp only at hd
+        obtain rfl := Except.ok.inj hd
+        exact ⟨[], (List.append_nil _).symm, List.nil_sublist _⟩)
+  change procBlocks.toList.filterMap _ = [] ++ X at hX
+  rw [List.nil_append] at hX
+  obtain ⟨_, hsub, -, hnamed⟩ := untaggedObligationProcs_names program true
+  refine scopedObligationProgram_unique hsc (evalProgramDeclsWithEnv_names hev) ?_ ?_
+  · rw [List.filterMap_append, untagged_blocks (fun b hb => by
+      obtain ⟨_, _, rfl⟩ := List.mem_map.1 hb; rfl), List.nil_append, hX]
+    exact hXs.nodup ((procNameList_sublist _).nodup hu)
+  · intro k U x hx b hb hbx
+    rcases List.mem_append.1 hb with hb | hb
+    · obtain ⟨_, _, rfl⟩ := List.mem_map.1 hb
+      cases hbx
+    · have hy : x ∈ X := by
+        rw [← hX]; exact List.mem_filterMap.2 ⟨b, hb, hbx⟩
+      obtain ⟨p, md, hp, rfl⟩ := mem_procNameList (hXs.subset hy)
+      exact hnamed rfl k _ (Option.mem_toList.1 ((hsub k U).subset hx)) p md hp rfl
 
-/-- The symbolic execution phase (`symExecPipelinePhase`), under any merge policy, produces a
-    program with unique procedure and lemma names from any input: its only procedures are the
-    obligation procedures, named after one procedure or lemma of the input, each with its own
-    number, and it has no lemma. -/
+/-- The symbolic execution phase (`symExecPipelinePhase`), under any merge policy, keeps
+    procedure and lemma names unique. Its only procedures are the obligation procedures:
+    - one per procedure of the input that has blocks, named after it;
+    - per segment, at most one for the lemmas' blocks, whose name, made with `$lemmas`, its own
+      number and `Strata.Name.freshName`, is no procedure's name and differs between segments.
+
+    It has no lemma. -/
 public theorem symExecPhase_procLemmaNamesUnique {options : VerifyOptions}
     {moreFns : Lambda.Factory CoreLParams} {policy : Option SymExec.MergePolicy}
-    {p p' : Program} (hp : (symExecPipelinePhase options moreFns policy).Produces p p') :
-    p'.ProcLemmaNamesUnique := by
+    {p p' : Program} (hp : (symExecPipelinePhase options moreFns policy).Produces p p')
+    (hu : p.ProcLemmaNamesUnique) : p'.ProcLemmaNamesUnique := by
   refine hp.of_post (Q := Program.ProcLemmaNamesUnique) ?_
   simp only [symExecPipelinePhase, modelPreservingPipelinePhase]
   refine Post.withClaimedPrefixes (fun free => ?_) fun _ _ hq => hq
   refine Post.bind Post.liftDiag fun ⟨q, st, pfxs⟩ hq => Post.bind (Post.true _) fun _ _ =>
     Post.pure ?_
-  exact symExecObligationProgramWithPrefixes_unique (q := q) (Except.mapError_ok_h' hq)
+  exact symExecObligationProgramWithPrefixes_unique hu (q := q) (Except.mapError_ok_h' hq)
 
 /-- A fold whose every step prepends to the accumulated list one declaration with the procedure
     and lemma name of the folded one ends with the names of the initial list, reversed, followed

@@ -1228,7 +1228,7 @@ private theorem obs_havocVarList_trace (obs : InterpObs P m)
     rw [← h.2]
   | x :: xs, store, cfgr, st, res, st', h => by
     have hb : ∀ (res' : Except StopReason (IStore P)) (s : obs.St),
-        obs.run (stepBaseCmdStore fuel fac store (.set x .nondet MetaData.empty)) cfgr st =
+        obs.run (stepBaseCmdStore fuel fac store (.set (P.ofIdent x) .nondet MetaData.empty)) cfgr st =
           (res', s) → obs.trace s = obs.trace st := by
       intro _ _ h
       simp only [stepBaseCmdStore] at h

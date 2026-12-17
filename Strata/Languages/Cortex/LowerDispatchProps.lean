@@ -10,6 +10,7 @@ public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.LowerDispatch
 import all Strata.Languages.Cortex.Module
 import Std.Data.String.ToNat
+import Strata.Util.ListUtilsProps
 
 /-! # Properties of `LowerDispatch`
 
@@ -68,23 +69,6 @@ theorem freshName_toList (b : String) (n : Nat) :
   rw [Nat.toList_repr]
   simp
 
-/-- Digits followed by `d` determine the digits and the rest. -/
-private theorem digits_cancel : ∀ {a₁ a₂ r₁ r₂ : List Char}, (∀ c ∈ a₁, c.isDigit = true) →
-    (∀ c ∈ a₂, c.isDigit = true) → a₁ ++ 'd' :: r₁ = a₂ ++ 'd' :: r₂ → a₁ = a₂
-  | [], [], _, _, _, _, _ => rfl
-  | [], c :: _, _, _, _, h₂, h => by
-    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact absurd (h₂ 'd' (.head _)) (by decide)
-  | c :: _, [], _, _, h₁, _, h => by
-    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact absurd (h₁ 'd' (.head _)) (by decide)
-  | c :: a₁, c' :: a₂, _, _, h₁, h₂, h => by
-    simp only [List.cons_append, List.cons.injEq] at h
-    obtain ⟨rfl, h⟩ := h
-    rw [digits_cancel (fun x hx => h₁ x (.tail _ hx)) (fun x hx => h₂ x (.tail _ hx)) h]
-
 /-- The digits of a number are digits. -/
 private theorem toDigits_isDigit {n : Nat} {c : Char} (h : c ∈ (Nat.toDigits 10 n).reverse) :
     c.isDigit = true :=
@@ -96,7 +80,9 @@ theorem freshName_inj {b₁ b₂ : String} {n₁ n₂ : Nat} (h : freshName b₁
   have h' := congrArg (fun s => s.toList.reverse) h
   simp only [freshName_toList, List.reverse_append, List.reverse_cons, List.append_assoc,
     List.cons_append] at h'
-  have hd := digits_cancel (fun _ => toDigits_isDigit) (fun _ => toDigits_isDigit) h'
+  have hd := List.eq_of_append_cons_eq_of_not_mem
+    (fun h => absurd (toDigits_isDigit h) (by decide))
+    (fun h => absurd (toDigits_isDigit h) (by decide)) h'
   have hr : n₁.repr.toList = n₂.repr.toList := by
     rw [Nat.toList_repr, Nat.toList_repr, ← List.reverse_reverse (Nat.toDigits 10 n₁), hd,
       List.reverse_reverse]
@@ -188,7 +174,7 @@ to the input body's entry. -/
 
 section Shape
 
-variable (B : Label → List IRCmd → TransferCmd Label Core.Expression → Prop) (Ok : Label → Prop)
+variable (B : Label → List IRCmd → TransferCmd Label CortexExpression → Prop) (Ok : Label → Prop)
 
 /-- The chain of type tests of a virtual call into `lhs` of `owner`'s `meth` with arguments
 `args`, from the block `first`, testing the targets `ds` in order and jumping to `join` after the
@@ -212,8 +198,8 @@ declared when `k`: a command that is no virtual call is kept; a virtual call tha
 becomes the type test against its owner and the call of the owner's procedure; a virtual call
 that tests targets ends the block with a jump to its chain, whose calls jump to a block that runs
 the remaining commands. `Ok` holds of every label. -/
-inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : TransferCmd Label Core.Expression) :
-    List IRCmd → Label → List IRCmd → TransferCmd Label Core.Expression → Prop where
+inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : TransferCmd Label CortexExpression) :
+    List IRCmd → Label → List IRCmd → TransferCmd Label CortexExpression → Prop where
   | nil {t} : Ok t → Seg Γ k tr [] t [] tr
   | cons {c cs t cs' tr'} : c.isVirtualCall = false → Seg Γ k tr cs t cs' tr' →
       Seg Γ k tr (c :: cs) t (c :: cs') tr'
@@ -230,7 +216,7 @@ inductive Seg (Γ : UnorderedProgram) (k : Bool) (tr : TransferCmd Label Core.Ex
 end Shape
 
 /-- A chain stays one for weaker block and label facts. -/
-theorem Chain.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
+theorem Chain.mono {B B' : Label → List IRCmd → TransferCmd Label CortexExpression → Prop}
     {Ok Ok' : Label → Prop} (hB : ∀ t cs tr, Ok t → B t cs tr → B' t cs tr)
     (hO : ∀ t, Ok t → Ok' t) {lhs owner meth args md join first ds}
     (h : Chain B Ok lhs owner meth args md join first ds) :
@@ -241,7 +227,7 @@ theorem Chain.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Expre
     exact .cons (hB _ _ _ hof hf) (hB _ _ _ hoy hy) (hO _ hof) (hO _ hoy) ih
 
 /-- A segment stays one for weaker block and label facts. -/
-theorem Seg.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
+theorem Seg.mono {B B' : Label → List IRCmd → TransferCmd Label CortexExpression → Prop}
     {Ok Ok' : Label → Prop} (hB : ∀ t cs tr, Ok t → B t cs tr → B' t cs tr)
     (hO : ∀ t, Ok t → Ok' t) {Γ k tr cs t cs' tr'} (h : Seg B Ok Γ k tr cs t cs' tr') :
     Seg B' Ok' Γ k tr cs t cs' tr' := by
@@ -253,7 +239,7 @@ theorem Seg.mono {B B' : Label → List IRCmd → TransferCmd Label Core.Express
     exact .chain hk ht (hO _ hot) (hch.mono hB hO) (hB _ _ _ hoj hj) (hO _ hoj) ih
 
 /-- The label of a segment satisfies `Ok`. -/
-theorem Seg.ok {B : Label → List IRCmd → TransferCmd Label Core.Expression → Prop}
+theorem Seg.ok {B : Label → List IRCmd → TransferCmd Label CortexExpression → Prop}
     {Ok : Label → Prop} {Γ k tr cs t cs' tr'} (h : Seg B Ok Γ k tr cs t cs' tr') : Ok t := by
   induction h with
   | nil ho => exact ho
@@ -263,12 +249,12 @@ theorem Seg.ok {B : Label → List IRCmd → TransferCmd Label Core.Expression �
 
 /-- The list `N` holds a block at `t` with commands `cs` and transfer `tr`. -/
 @[expose] def At (N : List (Label × LBlock)) (t : Label) (cs : List IRCmd)
-    (tr : TransferCmd Label Core.Expression) : Prop :=
+    (tr : TransferCmd Label CortexExpression) : Prop :=
   ∃ blk, (t, blk) ∈ N ∧ blk.cmds = cs ∧ blk.transfer = tr
 
 /-- The first block of `N` at `t` has commands `cs` and transfer `tr`. -/
 @[expose] def LookIn (N : List (Label × LBlock)) (t : Label) (cs : List IRCmd)
-    (tr : TransferCmd Label Core.Expression) : Prop :=
+    (tr : TransferCmd Label CortexExpression) : Prop :=
   ∃ blk, N.lookup t = some blk ∧ blk.cmds = cs ∧ blk.transfer = tr
 
 /-! ## Runs of the pass's state -/
@@ -324,7 +310,7 @@ targets. -/
 
 /-- The transfers of the blocks of a lowered body: the transfer `tr` of the input's block, a
 jump, or a jump on the test variable. -/
-@[expose] def TransferOK (tr t : TransferCmd Label Core.Expression) : Prop :=
+@[expose] def TransferOK (tr t : TransferCmd Label CortexExpression) : Prop :=
   t = tr ∨ (∃ j, t = .jump j) ∨ ∃ y n md, t = .condGoto (mkFvar testVar) y n md
 
 /-- **The run of `chain`.** It makes one fresh label per block it pushes, in order, and the
@@ -411,7 +397,7 @@ theorem isVirtualCall_false {c : IRCmd} (h : c.isVirtualCall = true) :
 
 /-- `splitBlock` on a command that is no virtual call pushes it. -/
 theorem splitBlock_other (prog : UnorderedProgram) (o label : Label) (pre : Array IRCmd)
-    {c : IRCmd} (cs : List IRCmd) (tr : TransferCmd Label Core.Expression)
+    {c : IRCmd} (cs : List IRCmd) (tr : TransferCmd Label CortexExpression)
     (hc : c.isVirtualCall = false) :
     splitBlock prog o label pre (c :: cs) tr = splitBlock prog o label (pre.push c) cs tr := by
   cases c <;> first | rfl | simp [IRCmd.isVirtualCall] at hc
@@ -431,7 +417,7 @@ block comes from `pre` or `cs`, every transfer is `tr` or a jump; and a function
 virtual calls and the commands the pass makes gives on the pushed blocks what it gives on `pre`
 and `cs`. -/
 theorem splitBlock_run {β : Type} (g : IRCmd → List β) (hg : Kills g) (prog : UnorderedProgram)
-    (o : Label) (tr : TransferCmd Label Core.Expression) :
+    (o : Label) (tr : TransferCmd Label CortexExpression) :
     ∀ (cs : List IRCmd) (label : Label) (pre : Array IRCmd) (s : St),
       (∀ b ∈ bases, ∀ k, s.fresh ≤ k → label ≠ freshName b k) →
       ∃ N xs, Grow o s ((splitBlock prog o label pre cs tr).run s).2 N xs ∧
@@ -948,18 +934,17 @@ theorem lowerBody_labels (prog : UnorderedProgram) {b : Body} (hv : b.hasVirtual
     IRCmd.virtualCall lhs owner meth args md ∈ lb.2.cmds → args ≠ []
 
 /-- The variables of a transfer. -/
-private theorem transfer_vars {tr t : TransferCmd Label Core.Expression} (h : TransferOK tr t)
+private theorem transfer_vars {tr t : TransferCmd Label CortexExpression} (h : TransferOK tr t)
     {x : Core.Expression.Ident} (hx : x ∈ (match t with
-      | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
+      | .condGoto e _ _ _ => LocExpr.hfvs e
       | .finish _ | .nondetGoto .. => [])) :
     x ∈ (match tr with
-      | .condGoto e _ _ _ => HasFvars.getFvars (P := Core.Expression) e
+      | .condGoto e _ _ _ => LocExpr.hfvs e
       | .finish _ | .nondetGoto .. => []) ∨ x = testId := by
   rcases h with rfl | ⟨j, rfl⟩ | ⟨y, n, md, rfl⟩
   · exact .inl hx
-  · simp [TransferCmd.jump, HasFvars.getFvars, LExpr.LExpr.getVars, HasBool.tt] at hx
-  · simp only [HasFvars.getFvars, mkFvar, LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil,
-      or_false] at hx
+  · simp [TransferCmd.jump, HasBool.tt, LocExpr.hfvs] at hx
+  · simp only [mkFvar, LocExpr.hfvs, Location.hfvs, List.mem_singleton] at hx
     exact .inr (by rw [hx]; rfl)
 
 /-- **The variables a lowered body uses** are those the body uses, and the test variable. -/
@@ -976,21 +961,24 @@ theorem lowerBody_used (prog : UnorderedProgram) {b : Body} (hfree : LabelsFree 
     rcases hx with (⟨c, hc, hx⟩ | hx) | ⟨lb', hlb', hx⟩
     · simp only [initBlock, List.mem_singleton] at hc
       subst hc
-      simp [IRCmd.exprs, IRCmd.updated] at hx
-    · simp [initBlock, TransferCmd.jump, HasFvars.getFvars,
-      LExpr.LExpr.getVars, HasBool.tt] at hx
+      simp [IRCmd.usedVars, IRCmd.exprs, IRCmd.updated] at hx
+    · simp [initBlock, TransferCmd.jump, LocExpr.hfvs, HasBool.tt] at hx
     · obtain ⟨lb, hlb, hcs, htr⟩ := hb lb' hlb'
       rcases hx with ⟨c, hc, hx⟩ | hx
       · rcases hcs c hc with ⟨hc', -⟩ | ⟨lhs, owner, meth, args, md, hvc, hch⟩
         · exact .inl ⟨lb, hlb, .inl ⟨c, hc', hx⟩⟩
         · have hargs := hrec lb hlb lhs owner meth args md hvc
           rcases hch with ⟨d, rfl⟩ | ⟨q, rfl⟩
-          · simp only [testCmd, IRCmd.exprs, IRCmd.updated, List.mem_singleton] at hx
+          · simp only [testCmd, IRCmd.usedVars, IRCmd.exprs, IRCmd.updated, List.mem_singleton]
+              at hx
             rcases hx with hx | rfl
             · obtain ⟨a, as, rfl⟩ := List.exists_cons_of_ne_nil hargs
-              exact .inl ⟨lb, hlb, .inl ⟨_, hvc, .inl ⟨a, .head _, by simpa using hx⟩⟩⟩
+              exact .inl ⟨lb, hlb, .inl ⟨_, hvc, .inl (by
+                simp only [IRCmd.usedVars, IRCmd.exprs, List.mem_flatMap]
+                exact ⟨a, .head _, by simpa using hx⟩)⟩⟩
             · exact .inr rfl
-          · exact .inl ⟨lb, hlb, .inl ⟨_, hvc, by simpa [IRCmd.exprs, IRCmd.updated] using hx⟩⟩
+          · exact .inl ⟨lb, hlb, .inl ⟨_, hvc, by
+              simpa [IRCmd.usedVars, IRCmd.exprs, IRCmd.updated] using hx⟩⟩
       · rcases transfer_vars htr hx with h | h
         · exact .inl ⟨lb, hlb, .inr h⟩
         · exact .inr h

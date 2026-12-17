@@ -127,7 +127,7 @@ theorem checked_func_at {options : VerifyOptions} {q P' : Program}
       DeclsWellTyped P' C₂ ts₀ post' Cfin ∧
       (∀ k, (programNamesOfKind P' k).Nodup) := by
   have hrel : ProgramAnnotRel q P' :=
-    typeCheck_annotRel options q P' none Lambda.Factory.default hck
+    typeCheck_annotRel options q P' none Lambda.FactoryG.default hck
   obtain ⟨hnodup, C', hdecls⟩ := (typeCheck_sound_output options q P' hck hana).1
   unfold ProgramAnnotRel at hrel
   rw [hq] at hrel
@@ -161,7 +161,7 @@ private theorem addKnownTypeWithError_functions {C C' : LContext CoreLParams}
 /-- Membership in a factory, read off its entry list. -/
 private theorem factory_mem_iff_toList {F : Lambda.Factory CoreLParams} {nm : String} :
     nm ∈ F ↔ nm ∈ F.toArray.toList.map (fun g => g.name.name) := by
-  rw [Lambda.Factory.mem_iff_mem_names, Array.mem_def, Array.toList_map]
+  rw [Lambda.FactoryG.mem_iff_mem_names, Array.mem_def, Array.toList_map]
 
 /-- A typed declaration step keeps every factory name and holds every one of the
     declaration's own entries. -/
@@ -199,26 +199,26 @@ theorem DeclWellTyped_functions {P : Program} {C C' : LContext CoreLParams} {ts 
     constructor
     · intro nm hnm
       obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp
-        ((Lambda.Factory.mem_iff_getElem?_isSome _ nm).mp hnm)
-      rw [Lambda.Factory.mem_iff_getElem?_isSome, hext.preserves_old nm g hg]
+        ((Lambda.FactoryG.mem_iff_getElem?_isSome _ nm).mp hnm)
+      rw [Lambda.FactoryG.mem_iff_getElem?_isSome, hext.preserves_old nm g hg]
       rfl
     · intro fn hfn
       simp only [declFactoryEntries, List.mem_singleton] at hfn
       subst hfn
       obtain ⟨g, hg, -⟩ := hext.contains_new _ (List.mem_singleton.mpr rfl)
-      rw [Lambda.Factory.mem_iff_getElem?_isSome, hg]
+      rw [Lambda.FactoryG.mem_iff_getElem?_isSome, hg]
       rfl
   | recFuncBlock _ _ _ _ _ _ _ hne hmem hnoinline hstubs hfull hextStub hext hwts hrec' =>
     constructor
     · intro nm hnm
       obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp
-        ((Lambda.Factory.mem_iff_getElem?_isSome _ nm).mp hnm)
-      rw [Lambda.Factory.mem_iff_getElem?_isSome, hext.preserves_old nm g hg]
+        ((Lambda.FactoryG.mem_iff_getElem?_isSome _ nm).mp hnm)
+      rw [Lambda.FactoryG.mem_iff_getElem?_isSome, hext.preserves_old nm g hg]
       rfl
     · intro fn hfn
       simp only [declFactoryEntries] at hfn
       obtain ⟨g, hg, -⟩ := hext.contains_new fn (by rw [hfull]; exact hfn)
-      rw [Lambda.Factory.mem_iff_getElem?_isSome, hg]
+      rw [Lambda.FactoryG.mem_iff_getElem?_isSome, hg]
       rfl
 
 /-- A typed declaration list keeps every factory name and holds every entry its
@@ -272,14 +272,14 @@ theorem tryAddAll_getElem? {F F' : Lambda.Factory CoreLParams}
     {a : Array (LFunc CoreLParams)}
     (h : F.tryAddAll a = .ok F') (n : String) :
     F'[n]? = (F[n]?).or (a.toList.find? (fun f => f.name.name == n)) := by
-  unfold Lambda.Factory.tryAddAll at h
+  unfold Lambda.FactoryG.tryAddAll at h
   rw [← Array.foldlM_toList] at h
-  rw [Lambda.Factory.foldlM_tryPush_eq _ F F' h, Lambda.Factory.getElem?_foldl_pushIfNew]
+  rw [Lambda.FactoryG.foldlM_tryPush_eq _ F F' h, Lambda.FactoryG.getElem?_foldl_pushIfNew]
 
 /-- The empty factory misses every name. -/
 theorem default_getElem?_none (n : String) :
-    (Lambda.Factory.default (T := CoreLParams))[n]? = none := by
-  rw [Lambda.Factory.getElem?_eq_find?]
+    (Lambda.FactoryG.default (T := CoreLParams) (L := CoreIdent))[n]? = none := by
+  rw [Lambda.FactoryG.getElem?_eq_find?]
   rfl
 
 /-- A name `genBlockFactory` binds for a successfully added block is fresh in the
@@ -296,8 +296,8 @@ theorem addMutualBlock_name_fresh {C C' : LContext CoreLParams}
   simp only [Except.ok.injEq] at hfgen₂
   subst hfgen₂
   intro hmem
-  have hgmem := Lambda.Factory.getElem?_eq_some_iff'.mp hg
-  have hnd := Lambda.Factory.name_nodup C'.functions
+  have hgmem := Lambda.FactoryG.getElem?_eq_some_iff'.mp hg
+  have hnd := Lambda.FactoryG.name_nodup C'.functions
   rw [htl, List.map_append] at hnd
   have hdisj := (List.nodup_append.mp hnd).2.2
   exact hdisj n (factory_mem_iff_toList.mp hmem) n
@@ -319,8 +319,8 @@ theorem addMutualBlock_getElem?_new {C C' : LContext CoreLParams}
   simp only [Except.ok.injEq] at hfgen₂
   subst hfgen₂
   show fs[n]? = some g
-  rw [Lambda.Factory.getElem?_addFactory hfs n,
-    Lambda.Factory.getElem?_eq_none_of_not_mem hfresh, Option.none_or]
+  rw [Lambda.FactoryG.getElem?_addFactory hfs n,
+    Lambda.FactoryG.getElem?_eq_none_of_not_mem hfresh, Option.none_or]
   exact hg
 
 /-- A typed declaration step keeps every existing factory binding, at its value. -/
@@ -335,7 +335,7 @@ theorem DeclWellTyped_getElem?_preserved {P : Program} {C C' : LContext CoreLPar
     obtain ⟨-, ds, fgen, fs, ks, -, -, hfs, -, rfl⟩ :=
       Lambda.LContext.addMutualBlock_ok_eq _ _ _ hadd
     show fs[nm]? = some g
-    rw [Lambda.Factory.getElem?_addFactory hfs nm, hg]
+    rw [Lambda.FactoryG.getElem?_addFactory hfs nm, hg]
     rfl
   | ax _ _ _ _ _ => exact hg
   | «lemma» _ _ _ _ _ _ => exact hg

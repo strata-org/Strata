@@ -70,13 +70,15 @@ theorem dispatch_mem (Γ : UnorderedProgram) (o m : String) (ty : LMonoTy) :
 theorem callOff {Γ : UnorderedProgram} {lhs : List Core.Expression.Ident} {n : ProcName}
     {args : List Expr} {md : MD} (h : CmdOff Γ (.call lhs n args md)) :
     NamesOff lhs ∧ ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e) :=
-  ⟨fun x hx => h.2 _ (by simp only [assignedNames]; exact List.mem_map_of_mem hx), fun e he => h.1 e he⟩
+  ⟨fun x hx => h.assigned _ (by simp only [assignedNames]; exact List.mem_map_of_mem hx),
+    fun e he => h.exprOff (by simp [ReadsOK]) he⟩
 
 /-- `callOff` for a virtual call. -/
 theorem vcallOff {Γ : UnorderedProgram} {lhs : List Core.Expression.Ident} {o m : String}
     {args : List Expr} {md : MD} (h : CmdOff Γ (.virtualCall lhs o m args md)) :
     NamesOff lhs ∧ ∀ e ∈ args, ExprOffHeap (eraseExpr Γ e) :=
-  ⟨fun x hx => h.2 _ (by simp only [assignedNames]; exact List.mem_map_of_mem hx), fun e he => h.1 e he⟩
+  ⟨fun x hx => h.assigned _ (by simp only [assignedNames]; exact List.mem_map_of_mem hx),
+    fun e he => h.exprOff (by simp [ReadsOK]) he⟩
 
 /-- The checks before a call on arguments that name no variable with the prefix `$heap` name
 none. -/
@@ -130,7 +132,7 @@ theorem cmd_vcall {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     obtain ⟨-, -, hee⟩ := ctx_erase hrun
     simp only [ceval, hee, hs.rel.factory]
     rw [show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
-      funext e; unfold eraseExpr; rw [ctx_eraseMono]]
+      exact ctx_eraseExpr _]
     exact eval_offHeap (hargs r (.head _)) hs.rel.offHeap
   have hdt : semDynTy (Program.unordered Γ').ctx s'.env.factory v = some t := by
     rw [semDynTy_lowered hrun, hs.rel.factory]; exact ht

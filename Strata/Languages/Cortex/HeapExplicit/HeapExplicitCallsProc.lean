@@ -86,28 +86,33 @@ theorem lowered_proc {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {n : 
 
 /-- The variables of the safety fact of `x` at `t` (`entryAllocatedT`) are `$heap` and `x`. -/
 theorem fvars_entryAllocated (x : Core.Expression.Ident) (t : LMonoTy) :
-    ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (entryAllocatedT x t),
+    ∀ y ∈ HasFvars.getFvars (P := CortexExpression) (entryAllocatedT x t),
       y = ident heapVar ∨ y = x := by
   intro y hy
   simp only [entryAllocatedT, safeT] at hy
   split at hy <;>
-  simp only [orT, isNullT, nullableValueT, WFLFunc.opExpr, LFunc.opExpr,
-    LFuncDefined.opExpr, allocatedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, mkFvar,
-    List.foldl_cons, List.foldl_nil, HasFvars.getFvars, LExpr.LExpr.getVars,
-    List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil,
+  simp only [orT, isNullT, nullableValueT, WFLFunc.opExprL, LFuncG.opExprL, LFuncG.opExpr,
+    LFuncDefined.opExpr, allocatedT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil,
+    mkFvar, HasFvars.getFvars, LocExpr.fvs, Lambda.LExpr.getVars_op, Lambda.LExpr.getVars_read,
+    Lambda.LExpr.getVars_app, Location.vars_var, Location.children_var, List.flatMap_nil,
+    List.nil_append, List.cons_append, List.append_nil, List.mem_cons, List.not_mem_nil,
     or_false] at hy <;>
   rcases hy with rfl | rfl | rfl <;> simp [ident, heapVar, readHeapVar]
 
 /-- The variables of `Heap.grows(old $heap, $heap)` are `old $heap` and `$heap`, and that of
 `$Heap.closed($heap)` is `$heap`. -/
 theorem fvars_growsClosed :
-    (∀ y ∈ HasFvars.getFvars (P := Core.Expression)
+    (∀ y ∈ HasFvars.getFvars (P := CortexExpression)
       (growsT (mkFvar (Core.CoreIdent.mkOld heapVar).name) (mkFvar heapVar)),
       y.name = (Core.CoreIdent.mkOld heapVar).name ∨ y.name = heapVar) ∧
-    ∀ y ∈ HasFvars.getFvars (P := Core.Expression) (closedT (mkFvar heapVar)), y.name = heapVar := by
+    ∀ y ∈ HasFvars.getFvars (P := CortexExpression) (closedT (mkFvar heapVar)), y.name = heapVar := by
   constructor <;> intro y hy <;>
-    simp only [growsT, closedT, apiCall, mkApp, List.foldr_cons, List.foldr_nil, mkFvar,
-      List.foldl_cons, List.foldl_nil, HasFvars.getFvars, LExpr.LExpr.getVars, List.nil_append,
+    simp only [growsT, closedT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, mkFvar,
+      HasFvars.getFvars, LocExpr.fvs, Lambda.LExpr.getVars_op,
+      Lambda.LExpr.getVars_read,
+      Lambda.LExpr.getVars_app,
+      Location.vars_var, Location.children_var,
+      List.flatMap_nil, List.nil_append,
       List.cons_append, List.mem_cons, List.not_mem_nil, or_false] at hy
   · rcases hy with rfl | rfl <;> simp
   · rcases hy with rfl; rfl
@@ -202,7 +207,7 @@ theorem contractReads_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     hgh ((String.append_right_inj _).mp e)
   have hx : ∀ e ∈ (if LowerGlobals.isEntry p then [] else refRequires Γ p).map (·.cond) ++
       (if LowerGlobals.isEntry p then [] else refEnsures Γ p).map (·.cond),
-      g ∉ (p.inputs ++ p.outputs).map (·.1.name) → ∀ y ∈ HasFvars.getFvars (P := Core.Expression) e,
+      g ∉ (p.inputs ++ p.outputs).map (·.1.name) → ∀ y ∈ HasFvars.getFvars (P := CortexExpression) e,
       y.name ≠ g ∧ y.name ≠ (Core.CoreIdent.mkOld g).name := by
     intro e he hnp y hy
     have hpv : ∀ x : Core.Expression.Ident, x.name ∈ (p.inputs ++ p.outputs).map (·.1.name) →
@@ -250,8 +255,8 @@ theorem contractReads_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   have hext : ∀ e ∈ (if LowerGlobals.isEntry p then [] else refRequires Γ p).map (·.cond) ++
       (if LowerGlobals.isEntry p then [] else refEnsures Γ p).map (·.cond),
       ((p.inputs.map (·.1.name) ++ p.outputs.map (·.1.name)).contains g = false) →
-      (g ∈ (HasFvars.getFvars (P := Core.Expression) e).map (·.name) ∨
-        (Core.CoreIdent.mkOld g).name ∈ (HasFvars.getFvars (P := Core.Expression) e).map (·.name)) →
+      (g ∈ (HasFvars.getFvars (P := CortexExpression) e).map (·.name) ∨
+        (Core.CoreIdent.mkOld g).name ∈ (HasFvars.getFvars (P := CortexExpression) e).map (·.name)) →
       False := by
     intro e he hnp hv
     have hnp' : g ∉ (p.inputs ++ p.outputs).map (·.1.name) := by
@@ -421,7 +426,7 @@ theorem readValues_offHeap {f : Fac} {σ σ' : Store} {xs : List Core.Expression
 
 /-- Expressions without free variables of the prefix `$heap` evaluate the same way in two stores
 that agree off the heap's names. -/
-theorem evalExpressions_offHeap {f : Fac} {σ σ' : Store} {es : List Expr} {vs : List SemValue}
+theorem evalExpressions_offHeap {f : Fac} {σ σ' : Store} {es : List CExpr} {vs : List SemValue}
     (h : EvalExpressions f σ es vs) (he : ∀ e ∈ es, ExprOffHeap e) (hσ : OffHeap σ σ') :
     EvalExpressions f σ' es vs := by
   induction h with
@@ -431,7 +436,7 @@ theorem evalExpressions_offHeap {f : Fac} {σ σ' : Store} {es : List Expr} {vs 
     refine .eval_some (fun y hy => ?_) ((eval_offHeap heo hσ).trans hv)
       (ih (fun e' he' => he e' (List.mem_cons_of_mem _ he')) hσ)
     have hy' : ¬ pfx.isPrefixOf y.name := by
-      simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map] at hy
+      simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map] at hy
       obtain ⟨⟨y', ty⟩, hy', rfl⟩ := hy
       exact heo y' ty hy'
     rw [hσ y hy']
@@ -449,7 +454,7 @@ theorem ctx_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     eraseMono_congr hc hk
   refine ⟨hm, ?_, ?_⟩ <;> funext x
   · cases x; simp only [eraseTy, hm]
-  · unfold eraseExpr; rw [hm]
+  · exact LocExpr.lower_congr hm (fun r => run_findField (Γ := Γ) (Γ' := Γ') hrun r) x
 
 /-- An initialization of other names keeps the value of `z`. -/
 theorem initStates_keep {σ σ₁ : Store} {xs : List Core.Expression.Ident} {vs : List SemValue}

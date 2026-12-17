@@ -910,6 +910,13 @@ structure Procedure : Type where
       a `modifies` entry whose type has a frame procedure is rewritten through
       it. Resolution clears the flag once it realizes the casts. -/
   isFrame : Bool := false
+  /-- Marked `unverified`: the body is trusted, not checked. Callers see the procedure as they
+      would a verified one -- a transparent body as its definition, an opaque one through its
+      contract -- but nothing inside the body is reported: not its assertions, the
+      preconditions of its operations, its check against its own postconditions, the range of
+      a constrained output, or the termination of a recursive definition. The preconditions
+      callers must meet stay checked at call sites. -/
+  isUnverified : Bool := false
 
 /-- A short user-facing name for the construct, used in diagnostic messages. -/
 def StmtExpr.constrName : StmtExpr → String

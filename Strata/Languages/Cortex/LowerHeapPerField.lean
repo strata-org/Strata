@@ -93,8 +93,10 @@ def accessedFields (p : UnorderedProgram) : List FieldRef :=
     match pr.body with
     | some b => b.cfg.blocks.foldl (init := s) fun s (_, blk) =>
       blk.cmds.foldl (init := s) fun s c =>
+        let s := (ProgramNames.cmdExprs c).foldl (init := s) fun s e =>
+          e.fieldRefs.foldl (init := s) fun s f => s.insert f
         match c with
-        | .readField _ _ f _ | .writeField _ f _ _ => s.insert f
+        | .writeField _ f _ _ => s.insert f
         | .new _ _ inits _ => inits.foldl (fun s fi => s.insert fi.1) s
         | _ => s
     | none => s
@@ -107,9 +109,9 @@ def perFieldOps (p : UnorderedProgram) : HeapOps where
   name := "LowerHeapPerField"
   next := next
   alloc := fun x c md =>
-    [.cmd (.set x (.det (typedCall compositeCtor
+    [.cmd (.set (.var x) (.det (typedCall compositeCtor
       (.arrow .int (.arrow (tcon typeTagTy) (tcon compositeTy))) [next, tagOf c])) md),
-     .cmd (.set (ident nextVar) (.det (typedCall "Int.Add"
+     .cmd (.set (.var (ident nextVar)) (.det (typedCall "Int.Add"
        (.arrow .int (.arrow .int .int)) [next, intLit 1])) md)]
   readField := fun f o => do
     let t ← fieldMono p f
@@ -117,7 +119,7 @@ def perFieldOps (p : UnorderedProgram) : HeapOps where
   writeField := fun f o tmp md => do
     let t ← fieldMono p f
     let m := mapTy .int t
-    pure [.cmd (.set (ident (fieldMapVar f))
+    pure [.cmd (.set (.var (ident (fieldMapVar f)))
       (.det (typedCall "update" (.arrow m (.arrow .int (.arrow t m)))
         [fieldMap f, refOf o, tmp])) md)]
   allocated := fun e =>
@@ -141,7 +143,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let procs ← LowerHeap.lowerProcedures p (perFieldOps p)
   let fieldGlobals : List (Core.Expression.Ident × LTy) :=
     fieldTys.map fun (f, t) => (ident (fieldMapVar f), mono (mapTy .int t))
-  let fieldInit : List (Cmd Core.Expression) :=
+  let fieldInit : List (Cmd CortexExpression) :=
     fieldTys.map fun (f, t) => .init (ident (fieldMapVar f)) (mono (mapTy .int t)) .nondet .empty
   -- Every procedure may write the heap: the globals that hold it join each `modifies` clause, as
   -- `LowerHeap` adds `$heap`. A procedure with a clause but no body then still passes the heap in

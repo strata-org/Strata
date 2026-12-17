@@ -70,7 +70,7 @@ structure ExprMapTyped (f : Expression.Expr → Expression.Expr) (C D : LContext
   knownTypes : D.knownTypes = C.knownTypes
   datatypes : D.datatypes = C.datatypes
   /-- A free variable is sent to itself. -/
-  fvar : ∀ md x ty, f (.fvar md x ty) = .fvar md x ty
+  fvar : ∀ md x ty, f (.read md x ty) = .read md x ty
 
 /-- **A typed command stays typed with its expressions mapped**, along a map that carries
     typing. -/
@@ -349,7 +349,7 @@ theorem FuncWellTyped.exprMap {f : Expression.Expr → Expression.Expr}
   measureTyped m hm := by
     obtain ⟨m0, hm0, rfl⟩ := Option.map_eq_some_iff.mp hm
     have hmt := h.measureTyped m0 hm0
-    by_cases hv : ∃ md x ty, m0 = .fvar md x ty
+    by_cases hv : ∃ md x ty, m0 = .read md x ty
     · obtain ⟨md, x, ty, rfl⟩ := hv
       have hx := hf.fvar md x ty
       rw [hx]
@@ -363,14 +363,14 @@ theorem FuncWellTyped.exprMap {f : Expression.Expr → Expression.Expr}
       have ht := hf.typed _ _ _ hint
       generalize f m0 = m' at ht ⊢
       cases m' with
-      | fvar md x ty =>
+      | read md x ty =>
         obtain ⟨hty, hk, hagree⟩ := ht
         cases hty
-        have hx := hagree.fvarsDeclared x .int (by simp [LExpr.freeVars])
+        have hx := hagree.fvarsDeclared x .int (by simp )
         rw [funcScopes, Strata.Util.HMaps.find?_push, Strata.Util.HMaps.find?_nil,
           Option.or_none] at hx
         obtain ⟨ty', hty'⟩ := find?_of_formalsScope hx
-        exact ⟨ty', hty', .inl ⟨.fvar, hk, hagree⟩⟩
+        exact ⟨ty', hty', .inl ⟨.read (by intro c hc; simp [LocShape.children_identifier] at hc), hk, hagree⟩⟩
       | _ => exact ht
   preconditionsTyped p hp := by
     obtain ⟨p0, hp0, rfl⟩ := List.mem_map.mp hp
@@ -429,8 +429,8 @@ theorem opAnnots_tot (e : Expression.Expr) :
   | op m o ty =>
     obtain ⟨m', h⟩ := tot_op_twinId m o ty
     rw [h]
-    cases ty <;> simp [LExpr.opAnnots]
-  | _ => simp_all [tot, LExpr.opAnnots]
+    cases ty <;> simp
+  | _ => simp_all [tot]
 
 /-- The operators of `tot e` are those of `e`, renamed by `twinId`. -/
 theorem getOps_tot_twinId (e : Expression.Expr) :
@@ -439,8 +439,8 @@ theorem getOps_tot_twinId (e : Expression.Expr) :
   | op m o ty =>
     obtain ⟨m', h⟩ := tot_op_twinId m o ty
     rw [h]
-    simp [LExpr.getOps]
-  | _ => simp_all [tot, LExpr.getOps]
+    simp
+  | _ => simp_all [tot]
 
 /-- `tot` keeps the binder annotations. -/
 theorem binderAnnotations_tot (e : Expression.Expr) :
@@ -449,8 +449,8 @@ theorem binderAnnotations_tot (e : Expression.Expr) :
   | op m o ty =>
     obtain ⟨m', h⟩ := tot_op_twinId m o ty
     rw [h]
-    rfl
-  | _ => simp_all [tot, LExpr.binderAnnotations]
+    simp
+  | _ => simp_all [tot]
 
 /-- `tot` keeps the constants. -/
 theorem getConsts_tot_eq (e : Expression.Expr) : LExpr.getConsts (tot e) = LExpr.getConsts e := by
@@ -458,8 +458,8 @@ theorem getConsts_tot_eq (e : Expression.Expr) : LExpr.getConsts (tot e) = LExpr
   | op m o ty =>
     obtain ⟨m', h⟩ := tot_op_twinId m o ty
     rw [h]
-    rfl
-  | _ => simp_all [tot, LExpr.getConsts]
+    simp
+  | _ => simp_all [tot]
 
 /-- `tot` keeps the free variables. -/
 theorem freeVars_tot_eq (e : Expression.Expr) : LExpr.freeVars (tot e) = LExpr.freeVars e := by
@@ -467,8 +467,8 @@ theorem freeVars_tot_eq (e : Expression.Expr) : LExpr.freeVars (tot e) = LExpr.f
   | op m o ty =>
     obtain ⟨m', h⟩ := tot_op_twinId m o ty
     rw [h]
-    rfl
-  | _ => simp_all [tot, LExpr.freeVars]
+    simp
+  | _ => simp_all [tot]
 
 /-! ## Contexts with functions of the same signatures -/
 
@@ -484,7 +484,7 @@ theorem freeVars_tot_eq (e : Expression.Expr) : LExpr.freeVars (tot e) = LExpr.f
 theorem type_ok_of_sig {f g : LFunc CoreLParams} (h2 : g.typeArgs = f.typeArgs)
     (h3 : g.inputs = f.inputs) (h4 : g.output = f.output) {ty : LTy} (h : f.type = .ok ty) :
     g.type = .ok ty := by
-  simp only [LFunc.type, LFuncDefined.type, h2, h3, h4] at h ⊢
+  simp only [LFuncG.type, LFuncDefined.type, h2, h3, h4] at h ⊢
   revert h
   split <;> (try split) <;> simp_all [bind, Except.bind]
 
@@ -526,7 +526,7 @@ theorem SigCtx.get {K : Lambda.Factory CoreLParams → Prop} {C : LContext CoreL
 theorem SigCtx.groundConstr {K : Lambda.Factory CoreLParams → Prop} {C : LContext CoreLParams}
     {F : Lambda.Factory CoreLParams} (hR : SigCtx K C F) (n : String) (as : List LSort)
     (s : LSort) : C.functions.isGroundConstr n as s = F.isGroundConstr n as s :=
-  Factory.isGroundConstr_congr (fun n => by
+  FactoryG.isGroundConstr_congr (fun n => by
     have h := congrArg (Option.map fun x => (x.2.2.2.2, x.2.2.2.1, x.2.2.1.values)) (hR.sig n)
     simpa only [Option.map_map, Function.comp_def, fsig] using h) n as s
 
@@ -634,14 +634,14 @@ theorem SigCtx.addMutualBlock {K : Lambda.Factory CoreLParams → Prop} (hK : Fa
       .ok { C' with functions := F' } ∧ SigCtx K C' F' := by
   obtain ⟨hfresh, ds, fgen, fs, ks, hds, hfgen, hfs, hks, rfl⟩ :=
     LContext.addMutualBlock_ok_eq C C' block h
-  have hfr := Factory.addFactory_fresh hfs
-  obtain ⟨fs', hfs'⟩ := Factory.addFactory_ok (F := F) (G := fgen) fun g hg hmem => by
-    obtain ⟨g', hg'⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hmem)
+  have hfr := FactoryG.addFactory_fresh hfs
+  obtain ⟨fs', hfs'⟩ := FactoryG.addFactory_ok (F := F) (G := fgen) fun g hg hmem => by
+    obtain ⟨g', hg'⟩ := Option.isSome_iff_exists.1 ((FactoryG.mem_iff_getElem?_isSome _ _).1 hmem)
     have hs := hR.sig g.name.name
     rw [hg'] at hs
     cases hc : C.functions[g.name.name]? with
     | none => rw [hc] at hs; cases hs
-    | some c => exact hfr g hg ((Factory.mem_iff_getElem?_isSome _ _).2 (by simp [hc]))
+    | some c => exact hfr g hg ((FactoryG.mem_iff_getElem?_isSome _ _).2 (by simp [hc]))
   refine ⟨fs', ?_, ⟨fun n => ?_, hK _ _ hR.keep fun n f hc => ?_⟩⟩
   · simp only [LContext.addMutualBlock, bind, Except.bind, hds, hfgen, hfs', hks]
     rw [List.forIn_ok_of_yield]
@@ -653,11 +653,11 @@ theorem SigCtx.addMutualBlock {K : Lambda.Factory CoreLParams → Prop} (hK : Fa
     simp only [hnot, Bool.false_eq_true, reduceIte]
     rfl
   · show (fs[n]?).map fsig = (fs'[n]?).map fsig
-    rw [Factory.getElem?_addFactory hfs, Factory.getElem?_addFactory hfs']
+    rw [FactoryG.getElem?_addFactory hfs, FactoryG.getElem?_addFactory hfs']
     have hs := hR.sig n
     cases hc : C.functions[n]? <;> cases hf : F[n]? <;> simp_all
   · show fs[n]? = some f
-    rw [Factory.getElem?_addFactory hfs, hc]
+    rw [FactoryG.getElem?_addFactory hfs, hc]
     rfl
 
 /-- `L.map φ` finds, under a name `C` does not hold, the image of what `C'` holds under it, when
@@ -679,7 +679,7 @@ theorem find?_map_of_extended {C C' : LContext CoreLParams}
     rw [hxn, hc] at hg
     cases hg
   | some g =>
-    rcases h.no_other n ((Factory.mem_iff_getElem?_isSome _ _).2 (by simp [hc])) with h1 | h1
+    rcases h.no_other n ((FactoryG.mem_iff_getElem?_isSome _ _).2 (by simp [hc])) with h1 | h1
     · exact absurd h1 hn
     · obtain ⟨f0, hf0, hf0n⟩ := List.mem_map.1 h1
       have hs : ((L.map φ).find? (fun f => f.name.name == n)).isSome := by
@@ -713,18 +713,18 @@ theorem SigCtx.extend {K : Lambda.Factory CoreLParams → Prop} (hK : FactoryMon
     rw [this]
   have hnone : ∀ n, n ∉ C.functions → F[n]? = none := fun n hn => by
     have hs := hR.sig n
-    rw [Factory.getElem?_eq_none_of_not_mem hn] at hs
+    rw [FactoryG.getElem?_eq_none_of_not_mem hn] at hs
     cases hf : F[n]? with
     | none => rfl
     | some _ => rw [hf] at hs; cases hs
-  obtain ⟨F', hF'⟩ := Factory.addFactory_ok (F := F) (G := Factory.ofArray (L.map φ).toArray)
+  obtain ⟨F', hF'⟩ := FactoryG.addFactory_ok (F := F) (G := FactoryG.ofArray (L.map φ).toArray)
     fun g hg hmem => by
-      obtain ⟨f, hf, rfl⟩ := List.mem_map.1 (Array.mem_toList_iff.2 (Factory.ofArray_mem hg))
+      obtain ⟨f, hf, rfl⟩ := List.mem_map.1 (Array.mem_toList_iff.2 (FactoryG.ofArray_mem hg))
       have hn := hfresh f hf
       rw [hφn] at hmem
-      exact absurd (hnone _ hn) ((Factory.mem_iff_getElem?_ne_none).1 hmem)
+      exact absurd (hnone _ hn) ((FactoryG.mem_iff_getElem?_ne_none).1 hmem)
   have hget : ∀ n, F'[n]? = (F[n]?).or ((L.map φ).find? (fun f => f.name.name == n)) := fun n => by
-    rw [Factory.getElem?_addFactory hF', Factory.getElem?_ofArray, List.toList_toArray]
+    rw [FactoryG.getElem?_addFactory hF', FactoryG.getElem?_ofArray, List.toList_toArray]
   have hnew : ∀ n, n ∉ C.functions → F'[n]? = (C'.functions[n]?).map φ := fun n hn => by
     rw [hget, hnone n hn, find?_map_of_extended hφn h hn]
     rfl
@@ -738,17 +738,17 @@ theorem SigCtx.extend {K : Lambda.Factory CoreLParams → Prop} (hK : FactoryMon
     refine ⟨φ g, ?_, rfl⟩
     rw [hφn, hnew _ (hfresh g hf), hg]
     rfl
-  · obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hnm)
+  · obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((FactoryG.mem_iff_getElem?_isSome _ _).1 hnm)
     rw [hget] at hg
     cases hf : F[nm]? with
-    | some _ => exact .inl ((Factory.mem_iff_getElem?_isSome _ _).2 (by simp [hf]))
+    | some _ => exact .inl ((FactoryG.mem_iff_getElem?_isSome _ _).2 (by simp [hf]))
     | none =>
       rw [hf] at hg
       have hx := List.find?_some hg
       simp only [beq_iff_eq] at hx
       exact .inr (List.mem_map.2 ⟨g, List.mem_of_find?_eq_some hg, hx⟩)
   · by_cases hn : n ∈ C.functions
-    · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hn)
+    · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 ((FactoryG.mem_iff_getElem?_isSome _ _).1 hn)
       obtain ⟨g, hg, hgs⟩ := hR.get hc
       rw [h.preserves_old n c hc, hold hg]
       simp [hgs]
@@ -788,9 +788,9 @@ theorem DeclWellTyped.exprMap {K : Lambda.Factory CoreLParams → Prop} (hK : Fa
       { C' with functions := F' } ∧ SigCtx K C' F' := by
   have hm := hmap C F hR
   have hnin : ∀ n, n ∉ C.functions → n ∉ F := fun n hn hF => by
-    obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((Factory.mem_iff_getElem?_isSome _ _).1 hF)
+    obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 ((FactoryG.mem_iff_getElem?_isSome _ _).1 hF)
     have hs := hR.sig n
-    rw [Factory.getElem?_eq_none_of_not_mem hn, hg] at hs
+    rw [FactoryG.getElem?_eq_none_of_not_mem hn, hg] at hs
     cases hs
   cases h with
   | type_con _ _ tc md hadd =>
@@ -963,23 +963,23 @@ open Core Lambda Core.SeqTotalize
 /-- **Without caller functions the state's factory holds only built-ins before `seqTotalize`**,
     so totalizing it keeps it. -/
 theorem totalizeFactory_eq_of_bounded {s : Transform.CoreTransformState}
-    (h : StartFactoryBounded Lambda.Factory.default Bool.false Bool.false s) :
+    (h : StartFactoryBounded Lambda.FactoryG.default Bool.false Bool.false s) :
     totalizeFactory s.factory = s.factory := by
   obtain ⟨F₀, hF₀, hb⟩ := h
   rw [Core.addFactory_default] at hF₀
   cases hF₀
   simp only [Bool.false_eq_true, ite_false] at hb
-  refine Factory.map_eq_self _ _ _ fun f hf => ?_
+  refine FactoryG.map_eq_self _ _ _ fun f hf => ?_
   have h1 : Core.Factory[f.name.name]? = some f :=
-    hb f.name.name f (Factory.getElem?_of_mem_toArray _ _ hf)
-  have hn : f.name.name ∈ Core.Factory := Factory.getElem?_some_implies_mem h1
+    hb f.name.name f (FactoryG.getElem?_of_mem_toArray _ _ hf)
+  have hn : f.name.name ∈ Core.Factory := FactoryG.getElem?_some_implies_mem h1
   simp only [hn, ↓reduceIte]
 
 /-- **`seqTotalize` keeps the program well typed over the state's factory**, from a state and
     program in the invariant of `.callFree`: the totalized program is well typed over the
     totalized factory, which is the factory itself. -/
 theorem seqTotalize_typedOverState {s : Transform.CoreTransformState} {p : Program}
-    (hinv : Inv Lambda.Factory.default .callFree s p) :
+    (hinv : Inv Lambda.FactoryG.default .callFree s p) :
     TypedOverState { s with factory := totalizeFactory s.factory }
       { p with decls := p.decls.map totDecl } := by
   have hR := totReady_of_inv hinv
