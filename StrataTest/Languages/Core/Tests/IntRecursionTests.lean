@@ -493,7 +493,8 @@ Result: ✅ pass
 
 ---------------------------------------------------------------------
 -- Test 9: int-recursive function is a pure UF — no definitional axioms.
--- Cannot prove fib(n) == fib(n-1) + fib(n-2) since fib has no axioms.
+-- Cannot prove fib(n) == fib(n-1) + fib(n-2) since fib has no axioms; the solver's model may
+-- break fib's body, so the assertion is unknown, not refuted.
 ---------------------------------------------------------------------
 
 def intRecUFPgm : Program :=
@@ -556,7 +557,7 @@ Result: ✅ pass
 
 Obligation: fibDef
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: TestFibUF_ensures_1
 Property: assert

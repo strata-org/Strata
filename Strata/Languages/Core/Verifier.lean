@@ -7284,10 +7284,244 @@ def VCResult.isPrunedSat (r : VCResult) : Bool :=
   | .ok o => o.isPrunedSat
   | .error _ => false
 
+/-- Whether a check's answer carries a model (`Imperative.SMT.Result.model?`): `sat`, or
+    `unknown` with a candidate model. -/
+def SMT.Result.hasModel (r : SMT.Result) : Bool := r.model?.isSome
+
 /-- Whether a check's answer decides it: `sat` or `unsat`, not `unknown` or a solver error. -/
 def SMT.Result.isDecided : SMT.Result → Bool
   | .sat _ | .unsat => true
   | _ => false
+
+/-- The function names of `e` as written, no name read as a copy's. -/
+def exprOpNames (e : Expression.Expr) : List String := (Lambda.LExpr.getOps e).map (·.name)
+
+/-- `exprOpNames`, memoized by the expression's address (see `Strata.PtrCache`). -/
+abbrev OpNamesCache := Strata.PtrCache.PtrCache exprOpNames
+
+/-- `exprOpNames e`, from the cache. -/
+def OpNamesCache.names (e : Expression.Expr) : StateM OpNamesCache (List String) := do
+  let k : Strata.PtrCache.PtrCacheM exprOpNames e := fun c => (⟨exprOpNames e, rfl⟩, c)
+  return (← Strata.PtrCache.evalPtrCache e k).output
+
+/-- The names of the functions of `fns` whose definitions an obligation reading the functions
+    `seeds` reaches: `seeds`, and every function of `fns` mentioned by the body or the own axioms
+    of a function reached, as the SMT encoder encodes them. Names are matched as written: the
+    encoded program names each copy of a polymorphic function by its own name, and a function
+    named like a copy reaches no other function. -/
+def reachedFunctions (fns : Std.HashMap String Function) (seeds : List String) :
+    Std.HashSet String := Id.run do
+  let mut reached : Std.HashSet String := Std.HashSet.ofList seeds
+  let mut frontier := reached.toList
+  -- Each round reaches at least one more function of `fns`, or ends; a name enters `frontier`
+  -- only when it enters `reached`, so each function is expanded once.
+  for _ in [0:fns.size + 1] do
+    if frontier.isEmpty then break
+    let mut next := []
+    for n in frontier do
+      let some f := fns.get? n | continue
+      for e in f.body.toList ++ f.axioms do
+        for m in exprOpNames e do
+          let (known, r) := reached.containsThenInsert m
+          reached := r
+          unless known do next := m :: next
+    frontier := next
+  return reached
+/-- The functions of the program `p`, by name. -/
+def Program.functionMap (p : Program) : Std.HashMap String Function :=
+  p.decls.foldl (fun m d => d.funcs.foldl (fun m f => m.insert f.name.name f) m) {}
+
+/-- The functions of `fns` the obligation of `r` reaches, through its assumptions and the
+    definitions of the functions it mentions (`reachedFunctions`). The function names of each
+    expression of the obligation are read from `OpNamesCache`, so the expressions consecutive
+    obligations share are read once. -/
+def VCResult.reachedInCached (fns : Std.HashMap String Function) (r : VCResult) :
+    StateM OpNamesCache (Std.HashSet String) := do
+  let ob := r.obligation
+  let mut seeds : Std.HashSet String := Std.HashSet.ofList (← OpNamesCache.names ob.obligation)
+  for pc in ob.assumptions do
+    for entry in pc do
+      match entry with
+      | .assumption _ e _ | .varDecl _ _ (.det e) =>
+        seeds := seeds.insertMany (← OpNamesCache.names e)
+      | .varDecl _ _ .nondet => pure ()
+      | .distinct _ es => for e in es do seeds := seeds.insertMany (← OpNamesCache.names e)
+  return reachedFunctions fns seeds.toList
+
+/-- Whether the types `ty` names are all built in (`Core.KnownTypes`, at the arity used); a type
+    variable is not. -/
+def builtinTy : LMonoTy → Bool
+  | .ftvar _ => false
+  | .bitvec _ => true
+  | .tcons n args => Core.KnownTypes.contains { name := n, metadata := args.length } &&
+      builtinTys args
+where
+  /-- `builtinTy` of each of `tys`. -/
+  builtinTys : List LMonoTy → Bool
+    | [] => true
+    | t :: ts => builtinTy t && builtinTys ts
+
+/-- Whether the annotations of `e` name only built-in types (`builtinTy`), with a quantifier
+    somewhere in `e`, as the pair (built-in only, has a quantifier). An operator or binder without
+    a type, or a read of a location, counts as not built in. -/
+def builtinQuantified : Expression.Expr → Bool × Bool
+  | .const .. | .bvar .. => (true, false)
+  | .op _ _ ty => (ty.any builtinTy, false)
+  | .read .. => (false, false)
+  | .abs _ _ ty e => let (b, q) := builtinQuantified e; (ty.any builtinTy && b, q)
+  | .quant _ _ _ ty tr e =>
+    let (b, _) := builtinQuantified tr
+    let (b', _) := builtinQuantified e
+    (ty.any builtinTy && b && b', true)
+  | .app _ f e | .eq _ f e =>
+    let (b, q) := builtinQuantified f
+    let (b', q') := builtinQuantified e
+    (b && b', q || q')
+  | .ite _ c t e =>
+    let (b, q) := builtinQuantified c
+    let (b', q') := builtinQuantified t
+    let (b'', q'') := builtinQuantified e
+    (b && b' && b'', q || q' || q'')
+
+/-- Whether an own axiom `a` that reaches no function may change a query that reads nothing of
+    it. Sharing no function with the query, it shares only types: it may bound the size of a type
+    the query reads, and it contradicts every query when it is false. So it counts when it names a
+    type that is not built in (`builtinTy`), such as `forall a, b : T :: a == b`, and when it has
+    no quantifier, such as `false`, unless it is `true`. An axiom over built-in types alone with a
+    quantifier, such as `forall y : int :: y + 0 == y`, is taken to hold: false, it would
+    contradict the built-in theories by itself. -/
+def axiomConstrainsAlone (a : Expression.Expr) : Bool :=
+  match a with
+  | .const _ (.boolConst true) => false
+  | _ => let (b, q) := builtinQuantified a; !(b && q)
+
+/-- The prefixes of copies' names (`NameMangling.copyPrefixOf?`) that a name the program `p`
+    declares starts with, followed by `#`. -/
+def Program.copyPrefixesTaken (p : Program) : Std.HashSet String :=
+  p.decls.foldl (init := {}) fun s d =>
+    (d.name.name :: d.funcs.map (·.name.name)).foldl (init := s) fun s n =>
+      (NameMangling.copyPrefixOf? n).elim s s.insert
+
+/-- The function of the input program that the function named `n` of the encoded program is a
+    copy of, or `n` itself; `taken` is `Program.copyPrefixesTaken` of the input program.
+    Monomorphization marks only the copies it adds to the factory (`FuncAttr.monoCopyOf`): a copy
+    of a function the program declares is a declaration of the encoded program and carries no
+    mark, and a mark on a declared function does not make it a copy (`Env.addFactoryFunc`,
+    `ContextualRewrite.withoutCopyMarks`). So `n` is read as a copy by its name, and only under a
+    prefix that no name of the input program starts with, as monomorphization chooses its copies'
+    prefix (`NameMangling.choosePrefix_fresh`). A function the program declares named like a
+    copy, such as `$__mono#f#int`, and a name built from one by a suffix, start with a prefix of
+    `taken`, so each is read as itself. -/
+def copyBase (taken : Std.HashSet String) (n : String) : String :=
+  match NameMangling.copyPrefixOf? n with
+  | some q => if taken.contains q then n else NameMangling.demangledBaseName q n
+  | none => n
+
+/-- The functions of the program `p` with own axioms (`Function.axioms`), by name. -/
+def Program.ownAxiomFns (p : Program) : Std.HashMap String Function :=
+  p.decls.foldl (init := {}) fun m d =>
+    (d.funcs.filter (!·.axioms.isEmpty)).foldl (fun m f => m.insert f.name.name f) m
+
+/-- The functions whose own axioms (`Function.axioms`) the SMT encoder emits only with them, each
+    with the functions of `fns` its axioms reach, directly or through the definitions of the
+    functions they mention (`reachedFunctions`), and whether one of its axioms reaches no function
+    and may change any query (`axiomConstrainsAlone`): each function of `fns` with axioms that is a
+    function of `own` (`Program.ownAxiomFns` of the input program) or a copy of one (`copyBase`
+    under `taken`), under its own name, since each copy of a polymorphic function is encoded with
+    its own copy of the axioms; and each function of `own` of which `fns` has no copy, with its
+    axioms as the input program gives them. The per-constructor axioms of a recursive function are
+    generated into the encoded program `fns` comes from, not into the input; they define only the
+    function, so they do not count. -/
+def ownAxiomReach (own : Std.HashMap String Function) (taken : Std.HashSet String)
+    (fns : Std.HashMap String Function) : List (String × List String × Bool) :=
+  if own.isEmpty then [] else
+  let reach (axs : List Expression.Expr) : List String :=
+    (reachedFunctions fns (axs.flatMap exprOpNames)).toList.filter fns.contains
+  let entry (axs : List Expression.Expr) : List String × Bool :=
+    (reach axs, axs.any fun a => (reach [a]).isEmpty && axiomConstrainsAlone a)
+  let (copies, covered) := fns.fold (init := (([] : List (String × List String × Bool)),
+      (∅ : Std.HashSet String))) fun (acc, covered) n f =>
+    let o := copyBase taken n
+    if !own.contains o || f.axioms.isEmpty then (acc, covered)
+    else ((n, entry f.axioms) :: acc, covered.insert o)
+  own.fold (init := copies) fun acc n f =>
+    if covered.contains n then acc else (n, entry f.axioms) :: acc
+
+/-- Whether a query reaching the functions `reached` omits axioms that could change its answer,
+    for the functions with own axioms `attached` (`ownAxiomReach`): it reaches no
+    definition of some function of `attached`, matched by its name in the encoded program (a
+    copy of a polymorphic function by its own name), and it reaches a function that function's
+    axioms reach, or one of those axioms reaches no function and may change any query
+    (`axiomConstrainsAlone`). The SMT encoder emits a function's own axioms only with the
+    function, so such a query omits them, and a satisfiable answer to it refutes only that
+    query. Axioms that reach functions, none of which the query reads, constrain only symbols it
+    does not mention, so omitting them leaves its answer unchanged. -/
+def omitsOwnAxioms (attached : List (String × List String × Bool))
+    (reached : Std.HashSet String) : Bool :=
+  attached.any fun (f, mentioned, alone) =>
+    !reached.contains f && (alone || mentioned.any reached.contains)
+
+/-- The recursive functions of `fns` the SMT encoder declares uninterpreted though they have a
+    body: those without the per-constructor axioms that carry the definition of a `@[cases]`
+    function, when recursive functions are not emitted as `define-fun-rec` (`defineFunRec`,
+    from `VerifyOptions.recursiveFnsAsDefineFunRec`). A function without axioms has none, as
+    when `recursiveAxioms` did not run or the function has no `@[cases]`; so has one with own
+    axioms, to which `generateRecursiveAxioms` adds none: one of `own`, the functions with own
+    axioms by name, or a copy of one (`copyBase` under `taken`). A model may give such a function
+    values its body rules out. -/
+def undefinedRecursiveFunctions (fns own : Std.HashMap String Function)
+    (taken : Std.HashSet String) (defineFunRec : Bool) : List String :=
+  if defineFunRec then [] else
+  fns.fold (init := []) fun acc n f =>
+    if f.isRecursive && f.body.isSome && (f.axioms.isEmpty || own.contains (copyBase taken n))
+    then n :: acc else acc
+
+/-- The reason a lift gives for not confirming a counterexample to a query that omits own axioms
+    of a function (`omitsOwnAxioms`): the replay does not read them either. The marking
+    (`VCResult.markUnencodedFunctionAxioms`) records it on the result before the lift, and the
+    report stage demotes the lift's `sat` of a result that carries it (`VCResult.demoteSat`). -/
+def unencodedAxiomsDemotion : String :=
+  "the query leaves out axioms of a function, which the replay does not read"
+
+/-- `results` with the outcome of each result whose query may be satisfiable only by a model
+    Core rules out marked as dropping axioms (`VCOutcome.withAxiomsDropped`), as pruning marks a
+    query it drops axioms from, so its `sat` is reported `unknown` with its model. The query
+    either omits own axioms of a function of the program `input` that could change its answer
+    (`omitsOwnAxioms`), and then the result also gets the lift reason `unencodedAxiomsDemotion`;
+    or it reaches a recursive function of `encoded`, the program it is encoded from, that the
+    encoder declares without its definition (`undefinedRecursiveFunctions`, under
+    `defineFunRec`), and then the index of the result is returned too, with the names of those
+    functions it reaches and of every recursive function with a body it reaches, when a check
+    came back with a model (`SMT.Result.hasModel`), so that the caller can ask it again with those definitions
+    (`VCResult.reaskWithRecDefs`). A result whose query reaches neither keeps its verdict. What
+    each test reads is collected once per program, and each result's reached functions once
+    (`VCResult.reachedInCached`). -/
+def VCResult.markUnencodedFunctionAxioms (input encoded : Program) (defineFunRec : Bool)
+    (results : VCResults) : VCResults × Array (Nat × List String × List String) :=
+  let fns := encoded.functionMap
+  let own := input.ownAxiomFns
+  let taken := input.copyPrefixesTaken
+  let attached := ownAxiomReach own taken fns
+  let undefined := undefinedRecursiveFunctions fns own taken defineFunRec
+  if attached.isEmpty && undefined.isEmpty then (results, #[]) else
+  let mark (r : VCResult) : VCResult :=
+    { r with outcome := r.outcome.map fun o => { o with axiomsDropped := true }.withAxiomsDropped }
+  let go : StateM OpNamesCache (VCResults × Array (Nat × List String × List String)) :=
+    results.zipIdx.foldlM (init := (#[], #[])) fun (out, again) (r, i) => do
+      let reached ← r.reachedInCached fns
+      if omitsOwnAxioms attached reached then
+        return (out.push { mark r with liftDemotion := r.liftDemotion <|> some unencodedAxiomsDemotion },
+          again)
+      let undefinedReached := undefined.filter reached.contains
+      if undefinedReached.isEmpty then return (out.push r, again)
+      let sat := match r.outcome with
+        | .ok o => o.satisfiabilityProperty.hasModel || o.validityProperty.hasModel
+        | .error _ => false
+      let recReached := reached.toList.filter fun n =>
+        (fns.get? n).any fun f => f.isRecursive && f.body.isSome
+      return (out.push (mark r),
+        if sat then again.push (i, undefinedReached, recReached) else again)
+  go.run' Strata.PtrCache.PtrCache.empty
 
 /-- Whether `r` decides every check `options` asks of its obligation: each came back `sat` or
     `unsat`. -/
@@ -9117,6 +9351,220 @@ def VCResult.factRecheck (pre : VCResult) (F coreF encF : @Lambda.Factory CoreLP
     | _ => return .undecided
   | _ => return .undecided
 
+/-- Whether the model of the check of `r` its reconstruction gates (`gatedProperty`) is a
+    counterexample Core confirms: evaluated under `F`, which evaluates each function by its body,
+    with the constructor names `cn`, the VC check (`runVCCheckForResult`) finds it `genuine`. A
+    result marked for a recursive function without its definition (`undefinedRecursiveFunctions`)
+    whose model passes it keeps its answer without a second query: its model respects the body
+    wherever the obligation reads the function. -/
+def VCResult.modelGenuine (options : VerifyOptions) (F : @Lambda.Factory CoreLParams)
+    (cn : Std.HashSet String) (r : VCResult) : Bool :=
+  match r.outcome with
+  | .error _ => false
+  | .ok o =>
+    let isCover := r.obligation.property == .cover
+    let res := gatedProperty r.obligation.property o
+    match res.liftModel? cn with
+    | none => false
+    | some lifted =>
+      letI := options.vcCheckWork r.obligation.label
+      (runVCCheckForResult F vcCheckDefaultFuel r.obligation "vc.recDefs" (!isCover) res
+        (some lifted)).checked matches some (_, .genuine)
+
+/-- What a second query (`VCResult.reaskWithRecDefs`) gave: `failed` when the solver run gave no
+    result, and `answered` with the result of the second query otherwise. Only `failed` counts
+    toward `factRecheckMaxUndecided`. -/
+inductive RecDefsAnswer where
+  | failed
+  | answered (r : VCResult)
+
+/-- The second query of the result `r`, for a result marked because its query reaches a recursive
+    function the encoder declares without its definition (`undefinedRecursiveFunctions`,
+    `VCResult.markUnencodedFunctionAxioms`): `r`'s obligation encoded from scratch with the
+    encoding factory `encF` in the context `smtCtx` with `recFnsAsDefineFunRec` set. It is `none`
+    when no check of `pre`, the result before the marking, came back with a model (`sat`, or
+    `unknown` with a model, as the VC check under `CELMode.gating` leaves a model it does not
+    vouch for; `SMT.Result.hasModel`), or when the encoder refuses the query: it refuses mutually
+    recursive functions, since `define-funs-rec` is not supported. Under `define-fun-rec` the
+    encoder emits each reached recursive function that has a body in `encF` by that body
+    (`recAsDef` in `resolveOnePendingFnDef`); the caller builds `encF` from the program without
+    the bodies of the recursive functions whose definition need not be their meaning
+    (`Program.withoutRecBodies`, `Program.definedRecFns`), which stay uninterpreted. -/
+def VCResult.recDefsEncoding (pre : VCResult) (encF : @Lambda.Factory CoreLParams)
+    (smtCtx : SMT.Context) : Option Core.EncodeResult := do
+  let .ok o := pre.outcome | none
+  if !o.satisfiabilityProperty.hasModel && !o.validityProperty.hasModel then none
+  let .ok (e, _) := encodeObligationToSMT encF
+      (.init { ctx := { smtCtx with recFnsAsDefineFunRec := true } }) pre.obligation | none
+  some e
+
+/-- The time limit, in seconds, of a second query (`VCResult.reaskWithRecDefs`): 1 s, the
+    smallest limit the solver flags take (`--tlimit-per` is set from whole seconds). -/
+def recDefsTimeout : Nat := 1
+
+/-- The options of a second query (`VCResult.reaskWithRecDefs`): the fact recheck's
+    (`factRecheckOptions`), with the time limit `recDefsTimeout` and a wall-clock limit one second
+    more. -/
+def recDefsOptions (options : VerifyOptions) : VerifyOptions :=
+  { factRecheckOptions options with solverTimeout := recDefsTimeout,
+                                    solverWallClockLimit := (recDefsTimeout + 1) * 1000 }
+
+/-- The answer to the second query `e` of the result `pre` (`VCResult.recDefsEncoding`): the
+    checks of `pre` that came back with a model, discharged on `e` with `recDefsOptions`, so the
+    time limit is `recDefsTimeout`; a solver run that gives no result answers `failed`.
+    `factory` is the factory the solver's models are checked under; the caller passes the VC
+    check's (`CELInputs.factory`), which the first query's models are checked under. The second
+    answer's reconstruction inputs pair its model with `pre`'s extraction link, and its model
+    reading keeps `pre`'s program constants, so the counterexample lift reads the second model as
+    it would have read the first. -/
+def VCResult.reaskWithRecDefs (pre : VCResult) (e : Core.EncodeResult)
+    (factory : Thunk (@Lambda.Factory CoreLParams)) (p : Program)
+    (options : VerifyOptions) (counter : IO.Ref Nat) (tempDir : System.FilePath)
+    (mkDischarge : MkDischargeFn) (pctx : PipelineContext) : BaseIO RecDefsAnswer := do
+  let .ok o := pre.outcome | return .failed
+  let satCheck := o.satisfiabilityProperty.hasModel
+  let validCheck := o.validityProperty.hasModel
+  let ob := pre.obligation
+  let ctx := e.declaredCtx options.removeIrrelevantDatatypes
+  let vars := (collectModelVars ob e.varDefs e.varDecls).filterMap fun (v, ty) =>
+    ty.map fun ty => (v, Lambda.LTy.forAll [] ty)
+  let opts := recDefsOptions options
+  let discharge := mkDischarge opts counter tempDir vars ob.metadata s!"{ob.label}_recDefs"
+    none none pctx
+  let link : Option ObligationExtraction.LinkedObligation := match pre.reconstruction with
+    | .pending (some (_, _, link, lob)) => some (lob, link)
+    | _ => none
+  match ← (getObligationResult e.assumptions e.goal ctx ob p opts discharge satCheck validCheck
+      factory e.varDefs e.varDecls (requestedVars := vars) (extractionLink? := Thunk.pure link)
+      (requestedConstants := (pre.modelReading.map (·.constants)).getD {})).toBaseIO with
+  | .ok r => return .answered r
+  | .error _ => return .failed
+
+/-- The result `pre`, before the marking dropped axioms from it, once its query was asked again
+    with recursive definitions (`VCResult.reaskWithRecDefs`) and answered `again`: each check
+    `pre` had with a model takes the second answer when every such check is decided, without the
+    mark; `none` otherwise, and the marked result stands. A `sat` counts only when the second
+    query is `exact`: every recursive function with a body it reaches is emitted by its body
+    (`Program.definedRecFns`); a `sat` to a query that still leaves some such function
+    uninterpreted may come from a model its body rules out. An `unsat` counts in every case: the
+    second query holds only definitions Core gives, so a query with more of them stays
+    unsatisfiable. A `sat` does not count either when `pre`'s query dropped axioms
+    (`VCOutcome.axiomsDropped`): the second query encodes the same obligation. The result is
+    `pre` with the fields a check of the obligation determines taken from `again` (`ProbedCheck`,
+    and the model reading): its model, read off the second query, is the one shown and the one
+    the counterexample lift replays, with `pre`'s checks that had no model; `pre`'s other fields
+    (the lift's shares, the probed re-check, the session time, the held-back export) stay. The
+    solver log holds both queries, the first one's first. -/
+def VCResult.afterRecDefs (exact : Bool) (pre again : VCResult) : Option VCResult :=
+  match pre.outcome, again.outcome with
+  | .ok o, .ok a =>
+    let take (first second : SMT.Result) : Option SMT.Result :=
+      if !first.hasModel then some first
+      else match second with
+        | .sat _ => if exact && !o.axiomsDropped then some second else none
+        | .unsat => some .unsat
+        | _ => none
+    match take o.satisfiabilityProperty a.satisfiabilityProperty,
+        take o.validityProperty a.validityProperty with
+    | some s, some v =>
+      some { pre with
+        outcome := .ok { o with satisfiabilityProperty := s, validityProperty := v,
+                                solverLog := o.solverLog ++ a.solverLog }
+        estate := again.estate, lexprModel := again.lexprModel,
+        modelMissing := again.modelMissing, checkModelMissing := again.checkModelMissing,
+        checkModels := again.checkModels, reconstruction := again.reconstruction,
+        probeTable := again.probeTable, liftStageWorkLeft := again.liftStageWorkLeft,
+        modelReading := again.modelReading }
+    | _, _ => none
+  | _, _ => none
+
+/-- Whether the second query (`VCResult.reaskWithRecDefs`) answered `again` decides every check
+    the result `pre` had with a model (`SMT.Result.isDecided`), whether or not its answer is
+    taken (`VCResult.afterRecDefs`): only a second query that decides nothing within its time
+    limit counts toward `factRecheckMaxUndecided`, so a `sat` the result cannot take does not
+    keep later results from being asked. -/
+def VCResult.recDefsDecided (pre again : VCResult) : Bool :=
+  match pre.outcome, again.outcome with
+  | .ok o, .ok a =>
+    (!o.satisfiabilityProperty.hasModel || a.satisfiabilityProperty.isDecided) &&
+      (!o.validityProperty.hasModel || a.validityProperty.isDecided)
+  | _, _ => false
+
+/-- The program `p` with the body of every recursive function that `keep` does not accept
+    removed, so that the encoder declares it uninterpreted even when recursive functions are
+    emitted as `define-fun-rec` (`VCResult.reaskWithRecDefs`); its axioms stay. -/
+def Program.withoutRecBodies (p : Program) (keep : String → Bool) : Program :=
+  let strip (f : Function) : Function :=
+    if f.isRecursive && f.body.isSome && !keep f.name.name then { f with body := none } else f
+  { p with decls := p.decls.map (·.mapFuncs strip) }
+
+/-- Whether the body of `f` calls no function named in `block`. -/
+def Function.callsNoneOf (block : Std.HashSet String) (f : Function) : Bool :=
+  f.body.all fun b => !b.getOps.any (block.contains ·.name)
+
+/-- The members `f` of the `recFuncBlock`s of the program `p` for which `keep block f` holds,
+    `block` being the names of the members of `f`'s block, by name. -/
+def Program.recMembersWhere (p : Program) (keep : Std.HashSet String → Function → Bool) :
+    Std.HashSet String :=
+  Std.HashSet.ofList <| p.decls.flatMap fun
+    | .recFuncBlock fs _ =>
+      let block := Std.HashSet.ofList (fs.map (·.name.name))
+      (fs.filter (keep block)).map (·.name.name)
+    | _ => []
+
+/-- The members of the `recFuncBlock`s of the program `p` whose body calls no member of their
+    block, itself included (`Function.callsNoneOf`), by name: their body defines them without
+    recursion. -/
+def Program.nonRecursiveMembers (p : Program) : Std.HashSet String :=
+  p.recMembersWhere Function.callsNoneOf
+
+/-- The program `p` with every recursive function that `nonRec` accepts marked not recursive, so
+    that the encoder emits it by `define-fun` even when recursive functions are emitted as
+    `define-fun-rec` (`VCResult.recDefsEncoding`). The caller passes the functions whose body
+    calls no member of their block (`Program.nonRecursiveMembers`), whose definition stays the
+    same: cvc5 under `finite-model-find` answers unknown to a query whose `define-fun-rec` calls
+    such a function emitted by `define-fun-rec`, and decides it when it is a `define-fun`. -/
+def Program.withNonRecursive (p : Program) (nonRec : String → Bool) : Program :=
+  let demote (f : Function) : Function :=
+    if f.isRecursive && nonRec f.name.name then { f with isRecursive := false } else f
+  { p with decls := p.decls.map (·.mapFuncs demote) }
+
+/-- The functions of the program `p` that the encoder emits by `define-fun-rec` under
+    `recFnsAsDefineFunRec` (recursive, with a body) and that lie on a cycle of two or more of them
+    calling each other directly from their bodies, by name. The encoder refuses every query whose
+    encoding reaches one of them: it emits a function after the functions its body calls, so on
+    such a cycle it meets a call back to a function whose definition it is still encoding, which
+    would need `define-funs-rec` (`resolveOnePendingFnDef`). -/
+def Program.mutualDefineFunRec (p : Program) : Std.HashSet String := Id.run do
+  let fns := p.decls.flatMap fun d => (d.funcs.filter fun f => f.isRecursive && f.body.isSome)
+  let nodes := Std.HashSet.ofList (fns.map (·.name.name))
+  let succ : Std.HashMap String (List String) := fns.foldl (init := {}) fun m f =>
+    m.insert f.name.name ((f.body.toList.flatMap exprOpNames).filter fun n =>
+      n != f.name.name && nodes.contains n)
+  -- The functions each function reaches through such calls, itself excluded unless on a cycle.
+  let reachFrom (v : String) : Std.HashSet String := Id.run do
+    let mut seen : Std.HashSet String := {}
+    let mut frontier := succ.getD v []
+    for _ in [0:nodes.size + 1] do
+      if frontier.isEmpty then break
+      let mut next := []
+      for n in frontier do
+        let (known, s) := seen.containsThenInsert n
+        seen := s
+        unless known do next := succ.getD n [] ++ next
+      frontier := next
+    return seen
+  let mut out : Std.HashSet String := {}
+  for f in fns do
+    if reachFrom f.name.name |>.contains f.name.name then out := out.insert f.name.name
+  return out
+
+/-- The most second queries (`VCResult.reaskWithRecDefs`) one run asks, whatever they answer.
+    Each takes at most `recDefsTimeout`; with `factRecheckMaxUndecided`, which stops after
+    the second queries that decide nothing, it bounds the time they add to a run. A marked
+    result beyond it stays unknown. -/
+def recDefsReaskMax : Nat := 16
+
 /-- The lifted result `lifted` of `pre` once the fact recheck answered `sat`: its counterexample
     confirmed (`liftConfirms`), and `pre`'s outcome gated as a confirmed one
     (`applyReconstructionVerdict` with `confirms = true`). Its reconstruction is `lifted`'s. A
@@ -9213,6 +9661,17 @@ def VCResults.provesTermination (rs : VCResults) (f : String) : Bool :=
   | some (_, n, _) =>
     n > 0 && marks.all (fun (_, n', ok) => n' == n && ok) &&
       (List.range n).all fun i => marks.any (·.1 == i)
+
+/-- The recursive functions of the program `p` whose `define-fun-rec` definition is their meaning
+    in the run whose results are `rs`, by name: the members of a `recFuncBlock` without a
+    precondition whose termination the run proves (`VCResults.provesTermination`), or whose body
+    calls no member of its block (`Function.callsNoneOf`). A definition by a body that need not
+    terminate, such as `g(x) = g(x) + 1`, is contradictory as an SMT definition, and would
+    prove anything; such a function is left out, and a query reaching it is not asked again
+    (`VCResult.reaskWithRecDefs`). -/
+def Program.definedRecFns (p : Program) (rs : VCResults) : Std.HashSet String :=
+  p.recMembersWhere fun block f =>
+    f.preconditions.isEmpty && (rs.provesTermination f.name.name || f.callsNoneOf block)
 
 /-- The names of the recursive functions of the program `p` (members of a `recFuncBlock`) that
     have a precondition or whose termination the run whose results are `rs` does not prove
@@ -9349,6 +9808,114 @@ def reportMigrationWarnings (pctx : Option PipelineContext) (fileMap : Option Le
         pctx).toBaseIO
     unless pctx.any (·.outputMode == .verbose) do
       let _ ← (IO.eprintln (migrationWarningLine fileMap w)).toBaseIO
+
+/-- `results`, marked by `VCResult.markUnencodedFunctionAxioms` from `unmarked`, the results of
+    the back end for the program `program` encoded as `oblProgram`, with each marked result in
+    `again` decided where it can be. Such a result keeps its answer when Core confirms its model
+    (`VCResult.modelGenuine`); otherwise, when every undefined recursive function its query reaches
+    is defined by its body (`Program.definedRecFns`, a copy by the function it copies, `copyBase`),
+    it is asked again with recursive definitions (`VCResult.reaskWithRecDefs`,
+    `VCResult.afterRecDefs`), within the bounds `recDefsReaskMax` and `factRecheckMaxUndecided`.
+    - Under `stopOnFirstError` the run's termination proofs are not passed to
+      `Program.definedRecFns`: which termination checks a stopped run asks depends on the back
+      end's schedule. The result the run stops at, the first in the obligations' order that does
+      not pass before any second query (`VCResult.stopsRun`), is not asked again: the back end
+      chose the stop on it, so a second answer that passes it would leave the goals after it
+      unchecked on one back end and checked on another.
+    - The second query is encoded from `oblProgram` with the bodies of the recursive functions
+      outside `Program.definedRecFns` removed (`Program.withoutRecBodies`), and the members of a
+      block whose body calls no member of their block emitted by `define-fun`
+      (`Program.withNonRecursive`).
+    - The second queries are encoded as they are asked, in the results' order
+      (`VCResult.recDefsEncoding`), until `recDefsReaskMax` of them are asked. A query the encoder
+      refuses, such as one that reaches two mutually recursive functions, is not asked and takes
+      no slot. A query the encoder is known to refuse is not encoded at all: one whose recursive
+      functions with a body are all defined and that reaches a function of
+      `Program.mutualDefineFunRec`, or one that reaches every defined recursive function a refused
+      one reaches. So a block of mutually recursive functions costs no encoding, and a refusal for
+      another reason costs one encoding of one obligation.
+    - The VC checks run as parallel tasks and the second queries on `parallelWorkers` workers, a
+      batch at a time; once a second query decided nothing, a batch holds at most the queries
+      `factRecheckMaxUndecided` still lets count. The answers are read in the results' order with
+      the same stops, so the verdicts do not depend on the number of workers. -/
+def VCResults.decideUndefinedRecursive (options : VerifyOptions) (program oblProgram : Program)
+    (factory : @Lambda.Factory CoreLParams) (unmarked results : VCResults)
+    (again : Array (Nat × List String × List String)) (counter : IO.Ref Nat)
+    (tempDir : System.FilePath) (mkDischarge : MkDischargeFn) (pctx : PipelineContext) :
+    BaseIO VCResults := do
+  let cel := CELInputs.of options oblProgram factory
+  let celF := cel.factory.get
+  let cn := cel.constructorNames.get
+  let checks := again.map fun (i, _) => Task.spawn fun _ =>
+    (unmarked[i]?.map fun (r : VCResult) => r.modelGenuine options celF cn).getD false
+  let taken := program.copyPrefixesTaken
+  let defined := program.definedRecFns (if options.stopOnFirstError then #[] else unmarked)
+  let isDefined (n : String) : Bool := defined.contains (copyBase taken n)
+  let stopAt := if options.stopOnFirstError then unmarked.findIdx? (·.stopsRun) else none
+  let mut results := results
+  let mut eligible : Array (Nat × VCResult × Bool × Std.HashSet String) := #[]
+  for ((i, undefinedReached, recReached), check) in again.zip checks do
+    let some pre := unmarked[i]? | continue
+    if check.get then
+      results := results.set! i pre
+      continue
+    if stopAt == some i then continue
+    if undefinedReached.all isDefined then
+      eligible := eligible.push (i, pre, recReached.all isDefined,
+        Std.HashSet.ofList (recReached.filter isDefined))
+  if eligible.isEmpty then return results
+  let nonRec := program.nonRecursiveMembers
+  let recDefsProgram := (oblProgram.withoutRecBodies isDefined).withNonRecursive fun n =>
+    nonRec.contains (copyBase taken n)
+  let .ok (recE, _) := Core.buildEnv options recDefsProgram factory (registerCustomFunctions := true)
+    | return results
+  let smtCtx := { SMT.Context.default with
+    datatypes := SMT.Datatypes.ofFactory recE.datatypes,
+    useArrayTheory := options.useArrayTheory }
+  let cyclic := recDefsProgram.mutualDefineFunRec
+  let ask (c : PipelineContext) (pre : VCResult) (e : Core.EncodeResult) : BaseIO RecDefsAnswer :=
+    pre.reaskWithRecDefs e cel.factory oblProgram options counter tempDir mkDischarge c
+  let workers := max 1 options.parallelWorkers
+  let mut undecided := 0
+  let mut asked := 0
+  let mut refusedSets : Array (Std.HashSet String) := #[]
+  let mut rest := eligible.toList
+  while !rest.isEmpty && undecided < factRecheckMaxUndecided && asked < recDefsReaskMax do
+    let mut batch : Array (Nat × VCResult × Bool × Core.EncodeResult) := #[]
+    let room := if undecided == 0 then workers else factRecheckMaxUndecided - undecided
+    while batch.size < min room (recDefsReaskMax - asked) do
+      let some ((i, pre, exact, reached), tl) := rest.head?.map (·, rest.tail) | break
+      rest := tl
+      if (exact && reached.fold (fun b n => b || cyclic.contains n) false) ||
+          refusedSets.any (·.fold (fun ok n => ok && reached.contains n) true) then
+        continue
+      match pre.recDefsEncoding recE.factory smtCtx with
+      | some e => batch := batch.push (i, pre, exact, e)
+      | none => refusedSets := refusedSets.push reached
+    if batch.isEmpty then break
+    asked := asked + batch.size
+    let picked := batch.toList
+    let answers ← if picked.length ≤ 1 then picked.mapM fun (_, pre, _, e) => ask pctx pre e
+      else do
+        let ctxs ← picked.mapM fun _ => (pctx.fork : BaseIO _)
+        let startNs ← IO.monoNanosNow
+        let tasks ← (picked.zip ctxs).mapM fun ((_, pre, _, e), c) =>
+          (IO.asTask (prio := .dedicated) (ask c pre e) : BaseIO _)
+        let answers ← tasks.mapM fun t => do
+          match ← IO.wait t with
+          | .ok a => pure a
+          | .error _ => pure .failed
+        pctx.joinForks ctxs ((← IO.monoNanosNow) - startNs)
+        pure answers
+    for ((i, pre, exact, _), answer) in picked.zip answers do
+      if undecided ≥ factRecheckMaxUndecided then break
+      match answer with
+      | .failed => undecided := undecided + 1
+      | .answered second =>
+        match VCResult.afterRecDefs exact pre second with
+        | some r => results := results.set! i r
+        | none => if !pre.recDefsDecided second then undecided := undecided + 1
+  return results
 
 /-- Run the Strata Core verification pipeline on a program: transform,
 type-check, partially evaluate, and discharge proof obligations via SMT, on
@@ -9641,6 +10208,17 @@ def verifyPipeline (program : Program)
             factory oblProgram fp results stats pctx
         | none => pure (results, stats)
       let results := VCResult.restateNotChecked options results
+      -- A query that leaves out own axioms of a function of the program that could change its
+      -- answer, or that reaches a recursive function encoded without its definition, refutes
+      -- only itself, as a query with pruned axioms does; it is marked before the models are
+      -- validated and lifted, so that the lift and the fact recheck read the mark, and then
+      -- decided where it can be (`VCResults.decideUndefinedRecursive`).
+      let unmarked := results
+      let (results, again) := VCResult.markUnencodedFunctionAxioms program oblProgram
+        options.recursiveFnsAsDefineFunRec results
+      let results ← if again.isEmpty then pure results else
+        VCResults.decideUndefinedRecursive options program oblProgram factory unmarked results again
+          counter tempDir mkDischarge pctx
       pure [(if validating then
           results.map fun r =>
             { r.validateModels (externalPhases ++ phases ++ [externalCallsAbstractedPhase]) with
@@ -9909,11 +10487,19 @@ def verifyPipeline (program : Program)
             { r with liftStageWorkLeft := vcShare r }
         else r
     else results
+  -- A lift of a result whose query omits own axioms of a function (`omitsOwnAxioms`) confirms
+  -- nothing: the replay reads none of them, so its `sat` stays `unknown`. The marking gave such a
+  -- result the reason `unencodedAxiomsDemotion`, which also keeps the fact recheck from
+  -- confirming it.
   let report (r : VCResult) : VCResult :=
     let r' := match options.celMode with
       | .off => r
       | .advisory => if options.outputSarif then { lift r with outcome := r.outcome } else r
       | .gating => (lift r).applyGatingPhases gatingExternalPhases phases
+    let r' := if options.celMode == .off || r.liftDemotion != some unencodedAxiomsDemotion then r'
+      else
+        let d := r'.demoteSat unencodedAxiomsDemotion
+        { d with liftDemotion := d.liftDemotion <|> some unencodedAxiomsDemotion }
     { r' with celMode := options.celMode }
   let reported : VCResults ←
     if !options.liftsCounterexamples || !results.any (·.hasGatedModel) then

@@ -853,11 +853,11 @@ private def runCFGFib : IO Unit := do
           IO.println s!"{repr v} {repr m}: {r.obligation.label}: {r.formatOutcome} {r.liftDemotion}"
 
 /--
-info: Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: a: ❌ fail none
+info: Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: a: ❓ unknown none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
-Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: a: ❌ fail none
+Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: a: ❓ unknown none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: t: ❌ fail none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))

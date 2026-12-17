@@ -195,6 +195,12 @@ def Decl.withProcBlockTag (tag : String) : Decl → Decl
   | .recFuncBlock fs _ => fs
   | _ => []
 
+/-- `d` with `g` applied to each function it declares (`Decl.funcs`). -/
+def Decl.mapFuncs (g : Function → Function) : Decl → Decl
+  | .func f md => .func (g f) md
+  | .recFuncBlock fs md => .recFuncBlock (fs.map g) md
+  | d => d
+
 def Decl.getProc (d : Decl) (H: d.kind = .proc): Procedure :=
   match d with | .proc p _ => p
 

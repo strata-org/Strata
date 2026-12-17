@@ -105,7 +105,7 @@ info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding p
 #eval phaseNames true (beforeMono := true)
 
 /-! Without the axioms, the solver sees `listLen` as an uninterpreted function and finds a
-counterexample. -/
+model its body rules out, so the assertion is unknown (`undefinedRecursiveFunctions`). -/
 
 /--
 info:
@@ -123,7 +123,7 @@ Result: ✅ pass
 
 Obligation: l2
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify recPgm (options := Core.VerifyOptions.quiet)

@@ -1612,8 +1612,10 @@ procedure Q() spec {
 
 /-- `c`'s precondition calls `c` at its own parameter, so its guard is
     `PrecondElim.lazyGuard`'s and each run finishes in seconds. `c(4)` is unspecified, since
-    `c`'s precondition does not determine it, so `Q_c` and the check of its call fail, and
-    so does `c_terminates_unapplied_0`, for the call of `c` in its precondition. -/
+    `c`'s precondition does not determine it, so `Q_c` and the check of its call are not
+    proved; their queries read no definition of `c`, which the encoder declares uninterpreted
+    (`undefinedRecursiveFunctions`), so they are unknown. `c_terminates_unapplied_0` fails, for
+    the call of `c` in its precondition. -/
 def intSelfPrePgm : Program :=
 #strata
 program Core;
@@ -1902,11 +1904,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_c_calls_c_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_c
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify intSelfPrePgm (options := Core.VerifyOptions.quiet)
 
@@ -1939,11 +1941,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_c_calls_c_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_c
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify intSelfPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
@@ -1976,11 +1978,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_c_calls_c_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_c
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify intSelfPrePgm
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
@@ -2174,11 +2176,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_a_calls_a_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_a
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify succPrePgm (options := Core.VerifyOptions.quiet)
 
@@ -2211,11 +2213,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_a_calls_a_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_a
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify succPrePgm (options := { Core.VerifyOptions.quiet with vcgen := .symbolic })
 
@@ -2248,11 +2250,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_a_calls_a_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_a
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify succPrePgm
   (options := { Core.VerifyOptions.quiet with vcgen := .symexec .never })
@@ -2512,8 +2514,8 @@ Result: ❓ unknown-/
 /-- A limitation of `PrecondElim.guardUnfoldsItself`: no `decreases` measure bounds the calls of
     a precondition, so `a`'s precondition call `a(n - 1)` is not shrinking and `a`'s guard is
     lazy. The partial evaluator then does not decide `a(4)`, and the true `Q_a` and the check of
-    its call fail with a counterexample that is not one, where the plain guard of the parent
-    decides them. Precondition recursion is outside what the termination check justifies:
+    its call are unknown, where the plain guard of the parent decides them: their queries read no
+    definition of `a`, which the encoder declares uninterpreted (`undefinedRecursiveFunctions`). Precondition recursion is outside what the termination check justifies:
     `a_terminates_unapplied_0` fails, for the call of `a` in its precondition. -/
 def selfPreDecreasesPgm : Program :=
 #strata
@@ -2556,11 +2558,11 @@ Result: ❌ fail
 
 Obligation: Q_post_Q_a_calls_a_0
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 
 Obligation: Q_a
 Property: assert
-Result: ❌ fail-/
+Result: ❓ unknown-/
 #guard_msgs in
 #eval Core.verify selfPreDecreasesPgm (options := Core.VerifyOptions.quiet)
 

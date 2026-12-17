@@ -14,14 +14,18 @@ import Strata.SimpleAPI
 /-! # What `--cel-mode gating` reports for facts, stopped runs and covers
 
 * `distinct` facts compare values without their metadata (`entryHolds'`). In `badDistinct` the
-  fact is false (`s3()` is `6`), so no run of the program exists: the lemma `lc` and the cover
-  `k` are `❓ unknown` (the lemma's declared obligation assumes the fact, so the declared-lemma
-  check does not show it false). In `goodDistinct` the fact holds, and `lc` is `❌ fail`.
+  fact is false (`s3()` is `6`), so no run of the program exists. The queries of the lemma `lc`
+  and the cover `k` read `sumTo`, which the encoder declares without its definition, so they are
+  asked again with it (`VCResult.reaskWithRecDefs`), which finds the facts inconsistent: `lc`
+  holds and `k`, which no run reaches, fails. A run under `--stop-on-first-error` does not ask
+  them again, since which termination checks of `sumTo` it asks depends on the back end
+  (`Program.definedRecFns`), and they stay `❓ unknown`. In `goodDistinct` the fact holds, and
+  `lc` is `❌ fail`.
 * Under `--stop-on-first-error` a run stops at the first result that does not pass as the VC
   check adjusted it (`VCResult.stopsRun`). In `lenCover` the solver answers the cover `c`
   `unknown` with a model the VC check confirms, so `c` passes and the run goes on to fail `a`,
   as without the flag. In `stopAfterDemoted` the VC check demotes the cover `k`, which the
-  solver answered `sat`, and the run stops at `k`.
+  solver answered `sat`, and the run stops at `k`, which stays `❓ unknown` on every back end.
 * A cover passes only when a path is shown to reach it with its condition true
   (`VCOutcome.coverPasses`): a proven validity alone, which holds as well when no path reaches
   the cover, does not pass it, in every `--cel-mode`. Its line, diagnostic and SARIF level then
@@ -101,8 +105,8 @@ private def report (pgm : StrataDDM.SourcedProgram) (m : Core.CELMode)
 /--
 info: sumTo_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
 sumTo_terminates_1: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
-lc: ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false); passes false; SARIF Strata.Sarif.Level.error
-k: ❓ unknown (counterexample not confirmed); passes false; SARIF Strata.Sarif.Level.error
+lc: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+k: ❌ fail; passes false; SARIF Strata.Sarif.Level.error
 exit (some 2)
 -/
 #guard_msgs in
@@ -220,8 +224,11 @@ c: ❓ unknown; passes false; SARIF Strata.Sarif.Level.note
 #guard_msgs in
 #eval reportBugFinding loopCover
 
-/-- The VC check demotes the cover `k` (the `distinct` fact is false), so `k` does not pass and
-    the run stops at it: `a` and `b`, which the stopped run did not ask, name `k`. -/
+/-- The `distinct` fact is false, so the cover `k` does not pass and the run stops at it: `a` and
+    `b`, which the stopped run did not ask, name `k`. The VC check demotes the solver's `sat`.
+    The query is not asked again with `sumTo`'s definition: under `--stop-on-first-error` the
+    termination checks of `sumTo` a run asks depend on the back end (the incremental schedule
+    reaches them after `k`), so no back end counts them (`Program.definedRecFns`). -/
 private def stopAfterDemoted :=
 #strata
 program Core;
@@ -421,9 +428,9 @@ parallel: exit some 2, [c ❓ unknown (counterexample not confirmed)]
 #eval paths loopCover ["c"] ({ · with celMode := .gating, checkLevel := .full })
 
 /--
-info: sequential: exit some 2, stopped after [], [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
-incremental: exit some 2, stopped after [], [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
-parallel: exit some 2, [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
+info: sequential: exit some 2, stopped after [], [lc ✅ pass, k ❌ fail]
+incremental: exit some 2, stopped after [], [lc ✅ pass, k ❌ fail]
+parallel: exit some 2, [lc ✅ pass, k ❌ fail]
 -/
 #guard_msgs in
 #eval paths badDistinct ["lc", "k"] ({ · with celMode := .gating })
