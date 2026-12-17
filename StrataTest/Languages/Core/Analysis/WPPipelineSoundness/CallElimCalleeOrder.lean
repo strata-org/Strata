@@ -17,8 +17,9 @@ meta import Strata.Languages.Core.Analysis.DeductiveVerification
 /-! # Call elimination needs callees declared before their callers
 
 `CallElimModularSound` and `CallElimInvariantSound` take `CalleesDeclaredBefore` of the input:
-every procedure is declared after each procedure it calls. This file shows a program without it
-on which call elimination turns a failing procedure into one that holds vacuously.
+every procedure named like a callee is declared before the caller or in one procedure block with
+it. This file shows a program without it on which call elimination turns a failing procedure
+into one that holds vacuously.
 
 In this program, `f` calls `g`, which is declared after `f` and after the function `h`; `g`
 sets `r := 0` and ensures `r == h(0)`, and `f` then asserts `bad: false`. Call elimination
@@ -39,8 +40,8 @@ in. Without the premise, `CallElimModularSound` is false.
 The type checker rejects this program (`checkProcedureScope`: `f` calls `g`, declared later
 outside a common procedure block), so the checks run on the translated program. Ordering `g`
 before `f`, or putting both in one block, which must then follow `h`, puts `h` among the
-declarations before `f` and removes the counterexample; on a program without procedure blocks
-that type checks, `checkProcedureScope_calleesDeclaredBefore` derives the premise. -/
+declarations before `f` and removes the counterexample; on a program that type checks and whose
+procedure names are distinct, `checkProcedureScope_calleesDeclaredBefore` derives the premise. -/
 
 meta section
 

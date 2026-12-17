@@ -660,6 +660,12 @@ theorem LExpr.constArgs?_typed {T : LExprParams} :
 
 end
 
+/-- An expression with a type under its own annotations (`LExpr.HasTypeA`) carries a type on
+    each operator, free variable and quantifier (`LExpr.fullyAnnotated`). -/
+theorem LExpr.HasTypeA.fullyAnnotated {T : LExprParams} {Δ : List LMonoTy} {e : LExprM T}
+    {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ) : LExpr.fullyAnnotated e = Bool.true := by
+  induction h <;> simp_all [LExpr.fullyAnnotated]
+
 end -- public section
 
 end Lambda

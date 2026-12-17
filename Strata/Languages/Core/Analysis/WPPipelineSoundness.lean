@@ -215,7 +215,8 @@ body back to its input body, which is the per-body form of a contract.
     output expand (`ProcModelsExpand`) is a trusted premise of the top-level statement, which
     `MonomorphizeFunctionsSound` takes for its postcondition; so is that the copies its input
     names are placed before the declarations naming them (`MonoCopiesPlacedBeforeAt`), which it
-    takes for its precondition; `MonoPre`; the copies the phase adds
+    takes for its precondition, is an obligation of the pipeline from the type-checked program
+    (`MonoCopiesPlacedObligation`); `MonoPre`; the copies the phase adds
     to the state's factory must be read as their originals; it drops the polymorphic functions
     it specializes and rewrites the functions mentioning one, so its post keeps only the
     `MonoStable` functions of the start factory (`StartFactoryKept _ true`).
@@ -346,12 +347,6 @@ the output of `typeCheck`.
 - It trusts the front end for the written program: no name the pipeline generates
   (`ProgramNamesNotGenerated`), no marked well-formedness procedure that calls
   (`MarkedProcsCallFree`), and, under `--procedures`, no CFG body (`noCFGBodies`).
-- It covers only programs that declare every procedure after the procedures it calls
-  (`CalleesDeclaredBefore`, kept by type checking and, by `CalleesDeclaredBeforeKeptObligation`,
-  up to `callElim`). The type checker rejects a call to a procedure declared later outside a
-  common procedure block, so on a program without procedure blocks it gives this property
-  (`checkProcedureScope_calleesDeclaredBefore`); mutually recursive procedures, which a
-  procedure block holds, are outside the statement's scope.
 - It is stated without caller functions: `moreFns` is the empty factory
   (`Lambda.FactoryG.default`, the pipeline's default), so the start factory is Core's
   (`addFactory_default`), and so are the per-phase obligations. The invariant stays parameterized
@@ -1356,26 +1351,35 @@ open Lambda Core.Logic
 @[expose] def MarkedProcsCallFree (p : Program) : Prop :=
   ∀ q md, Decl.proc q md ∈ p.decls → Procedure.isMarkedWFProc md = Bool.true → q.callSites = []
 
-/-- **Every procedure is declared after each procedure it calls, other than itself.** A call is
-    replaced by its callee's contract, which is read over the declarations before the callee; at
-    the caller, it is read over the declarations before the caller. When the callee comes later,
-    its contract can name a function or type declared between the two. The verification
-    conditions read every declaration, so they can hold while the contract of the caller, read
-    over the declarations before it, fails: in
+/-- **The declarations of `p` from position `i` to position `j` are procedures of one procedure
+    block**: each of them is a procedure whose metadata carries one block tag
+    (`Decl.procBlockTag?`, `Procedure.blockField`). The members of a block read the same
+    functions, axioms and `distinct` declarations, those placed before the block. -/
+@[expose] def ProcBlockSpans (p : Program) (i j : Nat) : Prop :=
+  ∃ t, ∀ k, i ≤ k → k ≤ j → (p.decls[k]?.bind Decl.procBlockTag?) = some t
+
+/-- **Every procedure is declared after each procedure it calls, other than itself, or in one
+    procedure block with it.** A call is replaced by its callee's contract, which is read over
+    the declarations before the callee; at the caller, it is read over the declarations before
+    the caller. When the callee comes later outside the caller's block, its contract can name a
+    function or type declared between the two. The verification conditions read every
+    declaration, so they can hold while the contract of the caller, read over the declarations
+    before it, fails: in
     `procedure Q(){call R();}; function g():bool { true }; procedure R() spec{requires g();}{};`
     the verifier proves `R`'s precondition at the call from `g`'s body, while over the
     declarations before `Q` the function `g` is uninterpreted and the precondition can fail.
-    The type checker rejects a call to a procedure declared later outside a common procedure
-    block, so on a program without procedure blocks it gives this property
-    (`checkProcedureScope_calleesDeclaredBefore`). A procedure block of mutually recursive
-    procedures, which the type checker accepts, is excluded. The top-level statement takes it of
-    the written program, so programs with such blocks are outside its scope. Type checking keeps it
+    Every procedure of `p` named like the callee is placed before the caller, or the
+    declarations from the caller to it are procedures of one procedure block (`ProcBlockSpans`),
+    whose members read the same declarations. The type checker rejects every other call, so a
+    program `Program.checkProcedureScope` accepts with distinct procedure names meets it
+    (`checkProcedureScope_calleesDeclaredBefore`), and so does the written program of a
+    type-checking run (`typeCheckPhase_calleesDeclaredBefore_input`); type checking keeps it
     (`typeCheckPhase_calleesDeclaredBefore`), and so do the phases before `callElim`
     (`CalleesDeclaredBeforeKeptObligation`). -/
 @[expose] def CalleesDeclaredBefore (p : Program) : Prop :=
   ∀ (i : Nat) q md, p.decls[i]? = some (Decl.proc q md) → ∀ n ∈ q.calledProcedureNames,
-    n ≠ q.header.name.name → ∃ j < i, ∃ q' md', p.decls[j]? = some (Decl.proc q' md') ∧
-      q'.header.name.name = n
+    n ≠ q.header.name.name → ∀ j q' md', p.decls[j]? = some (Decl.proc q' md') →
+      q'.header.name.name = n → j < i ∨ ProcBlockSpans p i j
 
 /-- **The call graph the state caches, if any, has the program's callee closures**: every name
     the callee closure of a list of names in the cached graph holds is one the closure in the
@@ -3271,7 +3275,8 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 
 /-- `monomorphizeFunctions`: from `.monomorphic` to `.specialized`, on programs with procedures
     too, from an input whose copies are placed before the declarations naming them
-    (`MonoCopiesPlacedBeforeAt`, trusted of its input by the top-level statement), when the
+    (`MonoCopiesPlacedBeforeAt`, an obligation of the pipeline,
+    `MonoCopiesPlacedObligation`), when the
     standard models of its output expand (`ProcModelsExpand`, trusted of its output by the
     top-level statement). That expansion is not kept from the input: the phase drops
     functions no ground instance uses and places each copy after the types its type arguments
@@ -3407,11 +3412,11 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 /-- **Call elimination is sound modularly** (to prove, by induction on the height of a run's
     derivation; partial correctness, so a recursive call needs no termination argument). For a
     run of `callElim` from `p` to `p'` from what `Inv .structured` admits, on a program whose
-    procedures are declared after the procedures they call (`CalleesDeclaredBefore`), and
-    procedure names `V`: when the free preconditions of every reached call hold
-    (`FreeRequiresHold`), every
-    procedure of `p'` named in `V` meets its contract in `p'`, whose calls are
-    replaced by their callees' contracts, and every procedure of `p` not named in `V` meets its
+    procedures are declared after the procedures they call or in one procedure block with them
+    (`CalleesDeclaredBefore`), and procedure names `V`: when the free preconditions of every
+    reached call hold (`FreeRequiresHold`), every procedure of `p'` named in `V` meets its
+    contract in `p'`, whose calls are replaced by their callees' contracts, and every
+    procedure of `p` not named in `V` meets its
     contract in `p`, every procedure of `p` named in `V` meets its contract in `p`, under Core's
     inline call semantics (`EvalCommandE`, rule `call_sem`); and the specification of the
     declarations entry, which `callElim` does not change, carries back. -/
@@ -3426,8 +3431,8 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 
 /-- **Call elimination establishes the invariant of the call-free segment**: a run of `callElim`
     from what `Inv .structured` admits, on a program whose procedures are declared after the
-    procedures they call (`CalleesDeclaredBefore`), ends in a state and program `Inv .callFree`
-    admits. -/
+    procedures they call or in one procedure block with them (`CalleesDeclaredBefore`), ends in
+    a state and program `Inv .callFree` admits. -/
 @[expose] def CallElimInvariantSound : Prop :=
   ∀ s p s' p', Inv Lambda.FactoryG.default .structured s p → CalleesDeclaredBefore p →
     callElimPipelinePhase.Runs s p s' p' → Inv Lambda.FactoryG.default .callFree s' p'
@@ -3587,25 +3592,25 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
   eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
     [ProgramFact.assertPhase .noCFGBodies])
 
-/-- **The phases before `callElim` keep every procedure after the procedures it calls** (to
-    prove): every run of `wpCallElimInputPrefix` from a program whose procedures are declared
-    after the procedures they call (`CalleesDeclaredBefore`), from a state in `Inv .typed`, ends
-    in such a program. The invariant gives that a cached call graph is the program's
-    (`CallGraphCached`): the first procedure filter takes the callees of the procedures it keeps
-    from it.
-    `eraseAscriptions` rewrites only expressions, the procedure filter keeps a sublist of the
-    declarations with the callees of every procedure it keeps, and `assertNoCFGBodies` changes
-    nothing. -/
+/-- **The phases before `callElim` keep every procedure after the procedures it calls or in
+    one procedure block with them** (to prove): every run of `wpCallElimInputPrefix` from a
+    program whose procedures are declared so (`CalleesDeclaredBefore`), from a state in
+    `Inv .typed`, ends in such a program. `eraseAscriptions` rewrites only expressions,
+    `assertNoCFGBodies` changes nothing, and the procedure filter keeps a sublist of the
+    declarations, so their order and the contiguity of each procedure block. This needs no fact
+    about a cached call graph: a stale one only makes the filter drop callees
+    (`CalleesKeptStaleGraph.lean`). -/
 @[expose] def CalleesDeclaredBeforeKeptObligation : Prop :=
-  ∀ (o : VerifyOptions) s p s' p', Inv Lambda.FactoryG.default .typed s p → CalleesDeclaredBefore p →
+  ∀ (o : VerifyOptions) s p s' p', Inv Lambda.FactoryG.default .typed s p →
+    CalleesDeclaredBefore p →
     PhasesRunRecording (wpCallElimInputPrefix o) s p s' p' → CalleesDeclaredBefore p'
 
 /-- The phases of the default `--vcgen wp` order after type checking and before
     `monomorphizeFunctions`: `eraseAscriptions`, the first procedure filter (under
     `--procedures`), the phases from `assertNoCFGBodies` to `seqTotalize`, the second procedure
     filter (under `--procedures`), `insertLoopInvariantAsserts`, `loopElim` and
-    `genOpaqueTypeParams`. The top-level statement trusts that the copies of polymorphic
-    functions their output names are placed before the declarations naming them. -/
+    `genOpaqueTypeParams`. The copies of polymorphic functions their output names are placed
+    before the declarations naming them (`MonoCopiesPlacedObligation`). -/
 @[expose] def wpMonomorphizeInputPrefix (o : VerifyOptions) : List PipelinePhase :=
   eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++ wpCallSegment o ++
     (procedureFilterPhases o).2 ++ [insertLoopInvariantAssertsPipelinePhase,
@@ -3623,15 +3628,33 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
       loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase,
       monomorphizeFunctionsPipelinePhase])
 
+/-- **The copies of polymorphic functions are placed before the declarations naming them, at
+    the input of `monomorphizeFunctions`** (to prove): on every program `p` the top-level
+    statement admits, after the type-checking phases from the start state over Core's factory to
+    `p₁` in `s₁`, every run of the phases from `s₁` before `monomorphizeFunctions`
+    (`wpMonomorphizeInputPrefix`), as the verifier runs them, ends in a program in which every
+    instance of a polymorphic function in a declaration names only types declared before the
+    declaration (`MonoCopiesPlacedBeforeAt`). Type checking resolves every type a declaration
+    reads against the types declared before it, and the phases before `monomorphizeFunctions`
+    keep that order. -/
+@[expose] def MonoCopiesPlacedObligation : Prop :=
+  ∀ (options : VerifyOptions), WPOptionsInScope options →
+  ∀ (p : Program), ProgramNamesNotGenerated p → MarkedProcsCallFree p →
+    (options.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) →
+  ∀ (s₁ : Transform.CoreTransformState) (p₁ : Program),
+    PhasesRunRecording (coreTypeCheckPhases options Lambda.FactoryG.default)
+      (wpStart Core.Factory p) p s₁ p₁ →
+  ∀ s₆ p₆, PhasesRunRecording (wpMonomorphizeInputPrefix options)
+      { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s₆ p₆ →
+    MonoCopiesPlacedBeforeAt s₆ p₆
+
 /-- **The default `--vcgen wp` pipeline is sound.** For options in scope and no caller
     functions (the empty factory `Lambda.FactoryG.default`, the pipeline's default `moreFns`, so
     that the start factory is Core's, `addFactory_default`): on every program `p` that uses no
     name the pipeline generates (`ProgramNamesNotGenerated`), marks no well-formedness procedure
     that calls (`MarkedProcsCallFree`) and, under `--procedures`, has no CFG body (`noCFGBodies`,
     since the first procedure filter runs before `assertNoCFGBodies` and may drop such bodies),
-    all trusted of the front end, and that declares every procedure after the procedures it calls
-    (`CalleesDeclaredBefore`; a program with a forward call or mutually recursive procedures is
-    outside the statement's scope), the two runs the verifier makes, as `runTransformsRecording`
+    all trusted of the front end, the two runs the verifier makes, as `runTransformsRecording`
     runs them (`PhasesRunRecording`; `Core.splitAfterTypeCheck_corePipelinePhases`): of the
     type-checking phases (`coreTypeCheckPhases`) from the start state over Core's factory to the
     program `p₁` in the state `s₁`, and of the phases after them (`coreLinkedPhases`) from `s₁`
@@ -3640,10 +3663,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     procedure of the output of `precondElim` expands to one of all of them (`ProcModelsExpand`
     over the state's factory, trusted, for every run of the phases from `s₁` up to `precondElim`,
     `wpPrecondElimPrefix`, as the verifier runs them; `precondElim` guards each recursive body
-    by its preconditions), when every instance of a polymorphic function in a declaration of the
-    program `monomorphizeFunctions` reads names only types declared before the declaration
-    (`MonoCopiesPlacedBeforeAt`, trusted, for every run of the phases from `s₁` before
-    `monomorphizeFunctions`, `wpMonomorphizeInputPrefix`), and every standard model expands at
+    by its preconditions), and every standard model expands at
     the output of `monomorphizeFunctions` (`ProcModelsExpand`,
     trusted, for every run of the phases from `s₁` up to `monomorphizeFunctions`,
     `wpMonomorphizePrefix`), every
@@ -3684,7 +3704,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     body by its preconditions". -/
 @[expose] def WPPipelineSoundnessObligation : Prop :=
   ∀ (options : VerifyOptions), WPOptionsInScope options →
-  ∀ (p : Program), ProgramNamesNotGenerated p → MarkedProcsCallFree p → CalleesDeclaredBefore p →
+  ∀ (p : Program), ProgramNamesNotGenerated p → MarkedProcsCallFree p →
     (options.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) →
   ∀ (s₁ : Transform.CoreTransformState) (p₁ : Program)
     (s' : Transform.CoreTransformState) (q : Program),
@@ -3695,9 +3715,6 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     (∀ s₄ p₄, PhasesRunRecording (wpPrecondElimPrefix options)
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s₄ p₄ →
       ProcModelsExpand s₄.factory p₄) →
-    (∀ s₆ p₆, PhasesRunRecording (wpMonomorphizeInputPrefix options)
-      { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s₆ p₆ →
-      MonoCopiesPlacedBeforeAt s₆ p₆) →
     (∀ s₇ p₇, PhasesRunRecording (wpMonomorphizePrefix options)
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ s₇ p₇ →
       ProcModelsExpand s₇.factory p₇) →

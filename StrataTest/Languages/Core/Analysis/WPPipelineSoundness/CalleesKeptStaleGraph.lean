@@ -14,13 +14,13 @@ meta import StrataTest.Languages.Core.Analysis.WPPipelineSoundness.RunPhases
 
 /-! # The procedure filter reads the cached call graph
 
-`CalleesDeclaredBeforeKeptObligation` takes the state's invariant at `.typed`, which records that
-a cached call graph is the program's (`CallGraphCached`). This file shows why: under
-`--procedures`, the first procedure filter takes the callees of the kept procedures from the
-cached call graph when there is one. In this program `A` calls `B`, and only `A` is listed. With
-no cached graph the filter keeps `B` and `A`. With a cached graph that records no calls, it keeps
-only `A`, whose callee `B` is then not declared before it, so the run of the phases before
-`callElim` ends in a program without `CalleesDeclaredBefore`. -/
+Under `--procedures`, the first procedure filter takes the callees of the kept procedures from
+the cached call graph when there is one. In this program `A` calls `B`, and only `A` is listed.
+With no cached graph the filter keeps `B` and `A`. With a cached graph that records no calls, it
+keeps only `A`, whose callee `B` is dropped. `CalleesDeclaredBefore` constrains only the callees
+that are in the program, so it holds of that output too; a stale graph is excluded by the
+state's invariant at `.typed`, which records that a cached call graph is the program's
+(`CallGraphCached`). -/
 
 meta section
 

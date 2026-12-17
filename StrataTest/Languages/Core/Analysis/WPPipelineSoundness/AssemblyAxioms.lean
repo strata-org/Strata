@@ -61,6 +61,11 @@ on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Core.Specification.Analysis.WPPipeline.typeCheckPhase_calleesDeclaredBefore
 
+/-- info: 'Core.Specification.Analysis.WPPipeline.typeCheckPhase_calleesDeclaredBefore_input'
+depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Core.Specification.Analysis.WPPipeline.typeCheckPhase_calleesDeclaredBefore_input
+
 /-- info: 'Core.typeCheckPhase_noCFGBodies' depends on axioms: [propext, Classical.choice,
 Quot.sound] -/
 #guard_msgs (whitespace := lax) in

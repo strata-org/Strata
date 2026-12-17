@@ -22,6 +22,11 @@ import all Strata.Languages.Core.Statement
 import all Strata.Languages.Core.NameSets
 import Strata.Languages.Core.NameSetsProps
 import Strata.Languages.Core.Typing.Soundness.ProgramAnnotRel
+import Strata.Languages.Core.ProcedureScopeProps
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FilterProcedures
+import Strata.Util.ExceptProps
+import all Strata.Languages.Core.ProgramType
+import all Strata.Transform.CoreTypeCheckBody
 
 /-! # Soundness of the default `--vcgen wp` pipeline from its per-phase obligations
 
@@ -50,10 +55,12 @@ conditions across `stringsToSmt`.
 - `PhasesRunRecording.append_inv`: a run of an appended list of phases is a run of each part.
 - `Inv.setTrust`, `Inv.next`: the invariant holds of the state with the trust flag the run
   sets.
-- `typeCheckPhase_calleesDeclaredBefore`: type checking keeps every procedure declared after
-  its callees (`CalleesDeclaredBefore`).
-- `calleesDeclaredBefore_eraseAnnots`: a program declares every procedure after its callees
-  exactly when its erasure does.
+- `typeCheckPhase_calleesDeclaredBefore_input`: the written program of a type-checking run
+  declares every procedure after its callees or in one procedure block with them
+  (`CalleesDeclaredBefore`).
+- `typeCheckPhase_calleesDeclaredBefore`: type checking keeps `CalleesDeclaredBefore`.
+- `calleesDeclaredBefore_eraseAnnots`: a program meets `CalleesDeclaredBefore` exactly when its
+  erasure does.
 - `wpPipelineSoundness_of_obligations`: `WPPipelineSoundnessObligation` from the obligations.
 -/
 
@@ -515,9 +522,9 @@ private theorem eraseAscriptions_noCFGBodies {s s' : Transform.CoreTransformStat
 `CalleesDeclaredBefore` is defined with the pipeline's soundness statements, which the phase
 property files sit below, so the facts about it are stated here. -/
 
-/-- **A program declares every procedure after its callees exactly when its erasure does**:
-    erasing annotations keeps each declaration's kind and position, each procedure's name and
-    the procedures it calls. -/
+/-- **A program declares every procedure after its callees or in one procedure block with them
+    exactly when its erasure does**: erasing annotations keeps each declaration's kind, position
+    and metadata, each procedure's name and the procedures it calls. -/
 theorem calleesDeclaredBefore_eraseAnnots (p : Program) :
     CalleesDeclaredBefore p.eraseAnnots ↔ CalleesDeclaredBefore p := by
   have key : ∀ (i : Nat) (q : Procedure) md, p.eraseAnnots.decls[i]? = some (Decl.proc q md) ↔
@@ -527,19 +534,27 @@ theorem calleesDeclaredBefore_eraseAnnots (p : Program) :
     cases p.decls[i]? with
     | none => simp
     | some d => cases d <;> simp [Decl.eraseAnnots] <;> grind
+  have hs : ∀ i j, ProcBlockSpans p.eraseAnnots i j ↔ ProcBlockSpans p i j := by
+    have ht : ∀ k : Nat, p.eraseAnnots.decls[k]?.bind Decl.procBlockTag? =
+        p.decls[k]?.bind Decl.procBlockTag? := fun k => by
+      simp only [Program.eraseAnnots, List.getElem?_map]
+      cases p.decls[k]? with
+      | none => rfl
+      | some d => cases d <;> rfl
+    simp only [ProcBlockSpans, ht, implies_true]
   constructor
-  · intro h i q md hq n hn hne
-    obtain ⟨j, hj, q', md', hq', rfl⟩ := h i q.eraseAnnots md ((key ..).2 ⟨q, hq, rfl⟩) n
-      (by rwa [Procedure.calledProcedureNames_eraseAnnots]) hne
-    obtain ⟨q₀, hq₀, rfl⟩ := (key ..).1 hq'
-    exact ⟨j, hj, q₀, md', hq₀, rfl⟩
-  · intro h i q md hq n hn hne
+  · intro h i q md hq n hn hne j q' md' hq' hqn
+    exact (h i q.eraseAnnots md ((key ..).2 ⟨q, hq, rfl⟩) n
+      (by rwa [Procedure.calledProcedureNames_eraseAnnots]) hne j q'.eraseAnnots md'
+      ((key ..).2 ⟨q', hq', rfl⟩) hqn).imp id (hs i j).1
+  · intro h i q md hq n hn hne j q' md' hq' hqn
     obtain ⟨q₀, hq₀, rfl⟩ := (key ..).1 hq
-    obtain ⟨j, hj, q', md', hq', rfl⟩ := h i q₀ md hq₀ n
-      (by rwa [Procedure.calledProcedureNames_eraseAnnots] at hn) hne
-    exact ⟨j, hj, q'.eraseAnnots, md', (key ..).2 ⟨q', hq', rfl⟩, rfl⟩
+    obtain ⟨q₁, hq₁, rfl⟩ := (key ..).1 hq'
+    exact (h i q₀ md hq₀ n (by rwa [Procedure.calledProcedureNames_eraseAnnots] at hn) hne j q₁
+      md' hq₁ hqn).imp id (hs i j).2
 
-/-- **Type checking keeps every procedure after its callees**: the program `Core.typeCheck`
+/-- **Type checking keeps every procedure declared after each procedure it calls, or in one
+    procedure block with it** (`CalleesDeclaredBefore`): the program `Core.typeCheck`
     returns erases to the written one (`typeCheck_eraseAnnots`). -/
 theorem typeCheckPhase_calleesDeclaredBefore {options : VerifyOptions}
     {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
@@ -552,8 +567,45 @@ theorem typeCheckPhase_calleesDeclaredBefore {options : VerifyOptions}
   · cases h
     have hd := (calleesDeclaredBefore_eraseAnnots _).1
       ((typeCheck_eraseAnnots _ _ _ _ _ ‹_›) ▸ (calleesDeclaredBefore_eraseAnnots p).2 hc)
-    simpa [CalleesDeclaredBefore, Program.withCollectedIdentPrefixes,
+    simpa [CalleesDeclaredBefore, ProcBlockSpans, Program.withCollectedIdentPrefixes,
       Program.addIdentPrefixes_decls] using hd
+  · cases h
+
+/-- **A program the program checker accepts passed the procedure-scope check.** -/
+private theorem typeCheckIn_scope {S : Std.HashSet String} {C : Expression.TyContext}
+    {Env : Expression.TyEnv} {p : Program} {r : Program × Expression.TyEnv}
+    (h : Program.typeCheckIn S C Env p = .ok r) : Program.checkProcedureScope p = .ok () := by
+  unfold Program.typeCheckIn at h
+  obtain ⟨⟨⟩, hc, -⟩ := (Except.bind_is_ok _ _ _).1 h
+  exact hc
+
+/-- **The written program of a successful type-checking run declares every procedure after its
+    callees or in one procedure block with them** (`CalleesDeclaredBefore`), when the checked
+    program's procedure names are distinct: type checking starts with the procedure-scope check
+    (`checkProcedureScope_calleesDeclaredBefore`). -/
+theorem typeCheckPhase_calleesDeclaredBefore_input {options : VerifyOptions}
+    {factory : Option (Lambda.Factory CoreLParams)} {moreFns : Lambda.Factory CoreLParams}
+    {s s' : Transform.CoreTransformState} {p p' : Program}
+    (h : (typeCheckPipelinePhase options factory moreFns).Runs s p s' p')
+    (hu : p'.ProcNamesUnique) : CalleesDeclaredBefore p := by
+  obtain ⟨_, h⟩ := h
+  simp only [typeCheckPipelinePhase, modelPreservingPipelinePhase] at h
+  split at h
+  · cases h
+    rename_i p₁ htc
+    have he := congrArg Program.decls (typeCheck_eraseAnnots _ _ _ _ _ htc)
+    have hn : ∀ n d, Decl.isProcNamed n d.eraseAnnots = Decl.isProcNamed n d := fun n d => by
+      cases d <;> rfl
+    have hu₀ : p.ProcNamesUnique := fun n => by
+      have hl := congrArg (fun l => (List.filter (Decl.isProcNamed n) l).length) he
+      simp only [Program.eraseAnnots, List.filter_map, List.length_map, Function.comp_def, hn] at hl
+      rw [← hl]
+      simpa [Program.withCollectedIdentPrefixes, Program.addIdentPrefixes_decls] using hu n
+    refine checkProcedureScope_calleesDeclaredBefore ?_ hu₀
+    unfold Core.typeCheck at htc
+    simp only [bind, Except.bind] at htc
+    repeat' (split at htc <;> try (first | (cases htc; done) | contradiction))
+    all_goals exact typeCheckIn_scope ‹_›
   · cases h
 
 /-- **The default `--vcgen wp` pipeline is sound, from its obligations**
@@ -569,9 +621,11 @@ theorem typeCheckPhase_calleesDeclaredBefore {options : VerifyOptions}
     Type checking's obligation reads the absence of CFG bodies: without a procedure filter from
     `assertNoCFGBodies`, which checks the type-checked program, and with one from the top-level
     statement's premise about the written program. Call elimination reads its input's
-    procedures declared after their callees: type checking keeps it of the written program
+    procedures declared after their callees or in one procedure block with them: the written
+    program meets it (`typeCheckPhase_calleesDeclaredBefore_input`), type checking keeps it
     (`typeCheckPhase_calleesDeclaredBefore`) and the phases before `callElim` keep it
-    (`CalleesDeclaredBeforeKeptObligation`). -/
+    (`CalleesDeclaredBeforeKeptObligation`). Monomorphization reads the copies its input names
+    placed before the declarations naming them (`MonoCopiesPlacedObligation`). -/
 theorem wpPipelineSoundness_of_obligations
     (hTC : ∀ o, TypeCheckSound o) (hE : EraseAscriptionsSound)
     (hF1 : ∀ ps, FilterProceduresFirstSound ps) (hA : AssertNoCFGBodiesSound)
@@ -590,10 +644,10 @@ theorem wpPipelineSoundness_of_obligations
     (hCEinv : CallElimInvariantSound)
     (hKeep : KeepFilteredRecordingObligation)
     (hK : TrustFlagKeptObligation) (hBF : BuiltinFactoryReadyObligation)
-    (hCK : CalleesDeclaredBeforeKeptObligation) :
+    (hCK : CalleesDeclaredBeforeKeptObligation) (hMC : MonoCopiesPlacedObligation) :
     WPPipelineSoundnessObligation := by
-  intro o ho p hng hmcf hcdW hncW s₁ p₁ s' q htc hrun hME hMP hMO obs hobs hval hfree hrest eps
-    heps
+  intro o ho p hng hmcf hncW s₁ p₁ s' q htc hrun hME hMO obs hobs hval hfree hrest eps heps
+  have hMP := hMC o ho p hng hmcf hncW s₁ p₁ htc
   have htrust := callerFunctionsTrusted_default hBF
   have hF₀ := addFactory_default
   replace htc := PhasesRunRecording.of_rel₂ (coreTypeCheckPhases_alike ho _) htc
@@ -634,7 +688,8 @@ theorem wpPipelineSoundness_of_obligations
       ProcModelsExpand s₄.factory p₄ :=
     fun _ _ h => hME _ _ (.cons re (hf₁R.append (.cons ra (.cons rce h))))
   have hCDc : CalleesDeclaredBefore pc :=
-    hCK o _ _ _ _ i₁ (typeCheckPhase_calleesDeclaredBefore rtc hcdW)
+    hCK o _ _ _ _ i₁ (typeCheckPhase_calleesDeclaredBefore rtc
+      (typeCheckPhase_calleesDeclaredBefore_input rtc (Base.procNames i₀.1)))
       (.cons re (hf₁R.append (.cons ra .nil)))
   have hMOc : OutputsExpand [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase] s₆ p₆ :=

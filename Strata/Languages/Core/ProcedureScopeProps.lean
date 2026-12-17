@@ -18,9 +18,7 @@ import Strata.Util.ExceptProps
 `Program.checkProcedureScope` rejects a call to a procedure placed later outside the caller's
 procedure block. So in a program it accepts whose procedure names are distinct, every callee of
 a procedure is placed before it, or the declarations from the procedure to the callee are
-procedures of one procedure block. In a program without procedure blocks whose calls all name
-procedures of the program, every procedure is therefore declared after the procedures it calls
-(`Specification.Analysis.WPPipeline.CalleesDeclaredBefore`).
+procedures of one procedure block (`Specification.Analysis.WPPipeline.CalleesDeclaredBefore`).
 
 Key theorems: `checkProcedureScope_calls`, `checkProcedureScope_calleesDeclaredBefore`.
 
@@ -311,29 +309,21 @@ private theorem calledProcedureNames_eq_callSites (q : Procedure) :
     rfl
   · rfl
 
-/-- **The procedure-scope check gives `CalleesDeclaredBefore`** for a program without procedure
-    blocks: when `checkProcedureScope` accepts `p`, no declaration of `p` carries a procedure
-    block tag, the procedure names of `p` are distinct, and every name a procedure calls is the
-    name of a procedure of `p`, then every procedure of `p` is declared after the procedures it
-    calls other than itself. -/
+/-- **The procedure-scope check gives `CalleesDeclaredBefore`**: when `checkProcedureScope`
+    accepts `p` and the procedure names of `p` are distinct, every procedure of `p` named like a
+    callee, other than the caller itself, is placed before the caller or in one procedure block
+    with it. -/
 theorem checkProcedureScope_calleesDeclaredBefore {p : Program}
-    (h : Program.checkProcedureScope p = .ok ()) (hu : p.ProcNamesUnique)
-    (hnb : ∀ d ∈ p.decls, d.procBlockTag? = none)
-    (hc : ∀ (i : Nat) q md, p.decls[i]? = some (Decl.proc q md) → ∀ n ∈ q.calledProcedureNames,
-      ∃ j : Nat, ∃ q' md', p.decls[j]? = some (Decl.proc q' md') ∧ q'.header.name.name = n) :
+    (h : Program.checkProcedureScope p = .ok ()) (hu : p.ProcNamesUnique) :
     Specification.Analysis.WPPipeline.CalleesDeclaredBefore p := by
-  intro i q md hi n hn hne
-  obtain ⟨j, q', md', hj, hjn⟩ := hc i q md hi n hn
+  intro i q md hi n hn hne j q' md' hj hjn
   rw [calledProcedureNames_eq_callSites] at hn
   obtain ⟨cs, hcs, rfl⟩ := List.mem_map.1 hn
-  refine ⟨j, Nat.lt_of_not_le fun hij => ?_, q', md', hj, hjn⟩
-  rcases checkProcedureScope_calls h hu i q md hi cs hcs j q' md' hj hjn with hji | ⟨t, ht⟩
-  · obtain rfl := Nat.le_antisymm hji hij
-    cases hi.symm.trans hj
-    exact hne hjn.symm
-  · have hti := ht i (Nat.le_refl _) hij
-    rw [hi, Option.bind_some, hnb _ (List.mem_of_getElem? hi)] at hti
-    cases hti
+  refine (checkProcedureScope_calls h hu i q md hi cs hcs j q' md' hj hjn).imp
+    (fun hji => Nat.lt_of_le_of_ne hji fun hij => ?_) id
+  subst hij
+  cases hi.symm.trans hj
+  exact hne hjn.symm
 end Core
 
 end -- public section

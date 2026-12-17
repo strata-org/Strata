@@ -668,6 +668,18 @@ import Strata.Util.Random
 import Strata.Examples.Embedded
 import Strata.Examples.EmbeddedData
 import Strata.Languages.Core.InterpreterReplayTactics
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.BodyRewrite
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ConstsNoData
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FreshPrefixUnreserved
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.InsertLoopInvariantAsserts
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.UnreservedGate
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.BodyRewriteBase
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FreshPrefixNames
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.InsertLoopGate
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.InsertLoopInvariantAssertsPhase
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypeCheckStmtFacts
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.InsertLoopPhaseInv
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.LoopElimPolyReady
 
 -- noimport: Strata.Util.IOTests (used for tests)
 -- noimport: Strata.Util.Tests (used for tests)
