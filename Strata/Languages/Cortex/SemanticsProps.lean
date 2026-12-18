@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Cortex.Semantics
 public import Strata.DL.Imperative.CFGSemanticsProps
 import all Strata.DL.Lambda.LExpr
+import Strata.Languages.Core.IdentifiersProps
 
 /-! # Properties of the Cortex relational semantics
 
@@ -251,13 +252,13 @@ theorem stepCmd {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {t : Label} {c 
     (hs : s.exn = none) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr s₁) := by
   have hf := EvalIRCmd.factory_eq h
-  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
-  obtain ⟨⟨σ₁, f₁⟩, h₁, e₁⟩ := s₁
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀, T⟩ := s
+  obtain ⟨⟨σ₁, f₁⟩, h₁, e₁, T₁⟩ := s₁
   dsimp only at hf hn hs
   subst hf hn hs
   exact .base (StepCFGGeneric.step_cmd (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
     (EvalCommand := cortexCommand (EvalIRCmd Γ)) (cfg := cfg) (t := t) (cs := cs) (tr := tr)
-    (f := f₁) (m := (σ, h₀)) (m' := (σ₁, h₁)) h)
+    (f := f₁) (m := (σ, h₀, T)) (m' := (σ₁, h₁, T₁)) h)
 
 /-- A block of the CFG is fetched, in a state with no exception. -/
 theorem stepFetch {Γ : UnorderedProgram}
@@ -265,11 +266,11 @@ theorem stepFetch {Γ : UnorderedProgram}
     {t : Label} {s : CState} {blk : IBlock} (h : List.lookup t cfg.blocks = some blk)
     (hs : s.exn = none) :
     StepCortex Γ E (.atBlock cfg t s) [] (.inBlock cfg t blk.cmds blk.transfer s) := by
-  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀, T⟩ := s
   dsimp only at hs
   subst hs
   exact .base (StepCFGGeneric.fetch (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
-    (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)) h)
+    (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀, T)) h)
 
 /-- A conditional jump whose condition is the Boolean `b` goes to the label `b` selects, in a
 state with no exception. -/
@@ -281,14 +282,14 @@ theorem stepGoto {Γ : UnorderedProgram}
     (hs : s.exn = none) :
     StepCortex Γ E (.inBlock cfg t [] (.condGoto e lt lf md) s) []
       (.atBlock cfg (if b then lt else lf) s) := by
-  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀, T⟩ := s
   dsimp only at hs
   subst hs
   cases b
   · exact .base (StepCFGGeneric.goto_false (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
-      (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)) h)
+      (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀, T)) h)
   · exact .base (StepCFGGeneric.goto_true (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
-      (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)) h)
+      (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀, T)) h)
 
 /-- A nondeterministic jump goes to the label `b` selects, either way, in a state with no
 exception. -/
@@ -297,25 +298,27 @@ theorem stepNondet {Γ : UnorderedProgram}
     {t lt lf : Label} {md : MD} {s : CState} (b : Bool) (hs : s.exn = none) :
     StepCortex Γ E (.inBlock cfg t [] (.nondetGoto lt lf md) s) []
       (.atBlock cfg (if b then lt else lf) s) := by
-  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀, T⟩ := s
   dsimp only at hs
   subst hs
   cases b
   · exact .base (StepCFGGeneric.nondet_false (smallStep := cortexConfig)
-      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)))
+      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀)
+      (m := (σ, h₀, T)))
   · exact .base (StepCFGGeneric.nondet_true (smallStep := cortexConfig)
-      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)))
+      (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand E) (f := f₀)
+      (m := (σ, h₀, T)))
 
 /-- `finish` returns, in a state with no exception. -/
 theorem stepFinish {Γ : UnorderedProgram}
     {E : CState → IRCmd → CState → Trace Core.Expression → Prop} {cfg : CFG Label IBlock}
     {t : Label} {md : MD} {s : CState} (hs : s.exn = none) :
     StepCortex Γ E (.inBlock cfg t [] (.finish md) s) [] (.returned s) := by
-  obtain ⟨⟨σ, f₀⟩, h₀, e₀⟩ := s
+  obtain ⟨⟨σ, f₀⟩, h₀, e₀, T⟩ := s
   dsimp only at hs
   subst hs
   exact .base (StepCFGGeneric.finish (smallStep := cortexConfig) (EvalBranchCond := cortexGuard Γ)
-    (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀)))
+    (EvalCommand := cortexCommand E) (f := f₀) (m := (σ, h₀, T)))
 
 
 /-- The free variables of an application of a function to a list of arguments. -/
@@ -333,17 +336,17 @@ theorem freeVars_mkApp_cexpr (m : Core.ExpressionMetadata) :
 mutual
 /-- A variable the erasure of an expression reads is a free variable of the erasure. -/
 theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
-    ∀ (e : LocExpr) (x : Core.CoreIdent), x ∈ LocExpr.hfvs e →
-      ∃ t, (x, t) ∈ (LocExpr.lower Γ e).freeVars
-  | .const _ _, x, h => by simp [LocExpr.hfvs] at h
-  | .op _ _ _, x, h => by simp [LocExpr.hfvs] at h
-  | .bvar _ _, x, h => by simp [LocExpr.hfvs] at h
-  | .read m l ty, x, h => by
+    ∀ (e : LocExpr) {s : StateLabel} (x : Core.CoreIdent), x ∈ LocExpr.hfvs e s →
+      ∃ t, (x, t) ∈ (LocExpr.lower Γ e s).freeVars
+  | .const _ _, _, x, h => by simp [LocExpr.hfvs] at h
+  | .op _ _ _, _, x, h => by simp [LocExpr.hfvs] at h
+  | .bvar _ _, _, x, h => by simp [LocExpr.hfvs] at h
+  | .read m l ty, _, x, h => by
     simpa only [LocExpr.lower] using Location.hfvs_freeVars_lower Γ m ty l x (by simpa [LocExpr.hfvs] using h)
-  | .abs _ _ _ e, x, h => by
+  | .abs _ _ _ e, _, x, h => by
     simpa [LocExpr.lower] using LocExpr.hfvs_freeVars_lower Γ e x
       (by simpa [LocExpr.hfvs] using h)
-  | .quant _ _ _ _ tr e, x, h => by
+  | .quant _ _ _ _ tr e, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower,
       LExpr.freeVars_quant, List.mem_append]
@@ -352,7 +355,7 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
       exact ⟨t, .inl ht⟩
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x h
       exact ⟨t, .inr ht⟩
-  | .app _ f e, x, h => by
+  | .app _ f e, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower, LExpr.freeVars_app,
       List.mem_append]
@@ -361,7 +364,7 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
       exact ⟨t, .inl ht⟩
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x h
       exact ⟨t, .inr ht⟩
-  | .ite _ c a b, x, h => by
+  | .ite _ c a b, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower,
       LExpr.freeVars_ite, List.mem_append]
@@ -372,7 +375,7 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
       exact ⟨t, .inl (.inr ht)⟩
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ b x h
       exact ⟨t, .inr ht⟩
-  | .eq _ a b, x, h => by
+  | .eq _ a b, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower,
       LExpr.freeVars_eq, List.mem_append]
@@ -384,13 +387,13 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
 /-- A variable the erasure of the read of a location reads is a free variable of the erasure. -/
 theorem Location.hfvs_freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
-    ∀ (l : Location) (x : Core.CoreIdent), x ∈ Location.hfvs l →
-      ∃ t, (x, t) ∈ (Location.lower Γ m ty l).freeVars
-  | .var y, x, h => by
+    ∀ (l : Location) {s : StateLabel} (x : Core.CoreIdent), x ∈ Location.hfvs l s →
+      ∃ t, (x, t) ∈ (Location.lower Γ m ty l s).freeVars
+  | .var y, _, x, h => by
     simp only [Location.hfvs, List.mem_singleton] at h
     subst h
     exact ⟨ty.map (eraseMono Γ), by simp [Location.lower]⟩
-  | .field r f, x, h => by
+  | .field r f, _, x, h => by
     simp only [Location.hfvs, List.mem_cons] at h
     simp only [Location.lower]
     cases hf : Γ.findField? f with
@@ -408,19 +411,151 @@ theorem Location.hfvs_freeVars_lower (Γ : UnorderedProgram) (m : Core.Expressio
       h]⟩
       · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ r x h
         exact ⟨t, by simp [readT, apiCall, freeVars_mkApp_cexpr, fieldConst, LExpr.freeVars_op, ht]⟩
-  | .elem a i, x, h => by
+  | .elem a i, _, x, h => by
     simp only [Location.hfvs, List.mem_cons, List.mem_append] at h
-    simp only [Location.lower, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
-      List.mem_append,
-      List.not_mem_nil, false_or, List.mem_singleton, Prod.mk.injEq]
-    rcases h with h | h | h
-    · exact ⟨none, .inl ⟨h, rfl⟩⟩
-    · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ a x h
-      exact ⟨t, .inr (.inl ht)⟩
-    · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ i x h
-      exact ⟨t, .inr (.inr ht)⟩
+    cases ty with
+    | none =>
+      simp only [Location.lower, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier,
+        LExpr.freeVars_app, LExpr.freeVars_op, List.mem_append, List.not_mem_nil, false_or,
+        List.mem_singleton, Prod.mk.injEq]
+      rcases h with h | h | h
+      · exact ⟨none, .inl ⟨h, rfl⟩⟩
+      · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ a x h
+        exact ⟨t, .inr (.inl ht)⟩
+      · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ i x h
+        exact ⟨t, .inr (.inr ht)⟩
+    | some t =>
+      rcases h with h | h | h
+      · exact ⟨none, by simp [Location.lower, elemAtT, selectT, readT, apiCall,
+          freeVars_mkApp_cexpr, LExpr.freeVars_op, h]⟩
+      · obtain ⟨t', ht⟩ := LocExpr.hfvs_freeVars_lower Γ a x h
+        exact ⟨t', by simp [Location.lower, elemAtT, selectT, readT, apiCall,
+          freeVars_mkApp_cexpr, LExpr.freeVars_op, ht]⟩
+      · obtain ⟨t', ht⟩ := LocExpr.hfvs_freeVars_lower Γ i x h
+        exact ⟨t', by simp [Location.lower, elemAtT, selectT, readT, apiCall,
+          freeVars_mkApp_cexpr, LExpr.freeVars_op, ht]⟩
+  | .stateAt e _, _, x, h => by
+    simpa [Location.lower] using
+      LocExpr.hfvs_freeVars_lower Γ e x (by simpa [Location.hfvs] using h)
 end
 
+
+/-- A state name (`StateName`: the heap variable or the name of a variable at a stamp other than
+`current`) is one of the names `Cmd.readsHeap` looks for. -/
+theorem StateName.readsHeap {x : Core.CoreIdent} (h : StateName x) :
+    (x.name == readHeapVar || Core.CoreIdent.isOldIdent x) = true := by
+  rcases h with rfl | ⟨t, y, ht, rfl⟩
+  · simp [heapIdent, readHeapVar]
+  · obtain ⟨z, hz⟩ := StateLabel.ident_eq_oldIdent ht y
+    simp [hz, oldIdent, (Core.isOldIdent_iff_exists_mkOld _).2 ⟨_, rfl⟩]
+
+/-- A program with no refusal for its time binders (`UnorderedProgram.timeBinderRefusal?`) has no
+time binder in the constraint of a constrained type, in a computation of a body, in a contract or
+in a command, and no state-reading function. -/
+theorem _root_.Cortex.UnorderedProgram.timeBinderRefusal?_none {prog : UnorderedProgram}
+    (h : prog.timeBinderRefusal? = none) :
+    (∀ c ∈ prog.constrained, c.constraint.timePure = true) ∧
+      (∀ p ∈ prog.procedures, ∀ b, p.body = some b → b.computationsTimePure = true) ∧
+      prog.stateFunctions = [] ∧
+      ∀ p ∈ prog.procedures, (∀ pre ∈ p.requires, pre.cond.timePure = true) ∧
+        (∀ post ∈ p.ensures, post.cond.timePure = true) ∧
+        ∀ b, p.body = some b → ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs,
+          e.timePure = true := by
+  unfold UnorderedProgram.timeBinderRefusal? at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hs hc _ hp hb
+  simp only [UnorderedProgram.contractsTimePure, Bool.not_eq_true', Bool.not_eq_false,
+    List.all_eq_true, Option.all_eq_true, Bool.and_eq_true] at hp
+  refine ⟨by simpa using hc, fun p hp b hb' => ?_, by simpa using hs,
+    fun p hq => and_assoc.1 (hp p hq)⟩
+  have hpb := List.all_eq_true.1 (by simpa using hb) p hp
+  rwa [hb'] at hpb
+
+
+/-! ## Stamped stores -/
+
+/-- The stamped store of `σ` (`Stamps.bind`) is `σ` at a name that is no `old` name
+(`oldIdent`). -/
+theorem Stamps.bind_of_ne {T : Stamps} {σ : Store} {y : Core.Expression.Ident}
+    (hy : ∀ z, y ≠ oldIdent z) : T.bind σ y = σ y := by
+  unfold Stamps.bind
+  split
+  · next l x h => exact absurd (labelOf?_sound h) (hy _)
+  · split
+    · next x h => exact absurd (oldOf?_sound h) (hy x)
+    · rfl
+
+/-- **The stamped store at the name of `x` at the snapshot label `l`** is the value of `x` in the
+state the last snapshot `l` recorded (`EntryVals.read`), or in `σ` when there is none, for a label
+without `$`. -/
+theorem Stamps.bind_labelIdent (T : Stamps) (σ : Store) {l : String} (hl : '$' ∉ l.toList)
+    (x : Core.Expression.Ident) :
+    T.bind σ (labelIdent l x) = match T.snapshots l with
+      | some E => E.read σ x
+      | none => σ x := by
+  unfold Stamps.bind
+  rw [labelOf?_labelIdent hl]
+  rfl
+
+/-- **The stamped store at the `old` name of `x`** is the value of `x` in the entry state, for an
+`old` name that is no name at a snapshot label. -/
+theorem Stamps.bind_oldIdent (T : Stamps) (σ : Store) {x : Core.Expression.Ident}
+    (hx : ¬ ∃ l w, oldIdent x = labelIdent l w) : T.bind σ (oldIdent x) = T.entry.read σ x := by
+  unfold Stamps.bind
+  split
+  · next l w h => exact absurd ⟨l, w, labelOf?_sound h⟩ hx
+  · simp only [oldOf?_oldIdent]
+
+/-- The stamped stores of two stores that agree at a name, at each name it stands for under a
+time stamp, are equal at the name. -/
+theorem Stamps.bind_eq_of {T : Stamps} {σ σ' : Store} {y : Core.Expression.Ident}
+    (h : ∀ z, (y = z ∨ y = oldIdent z ∨ ∃ l, y = labelIdent l z) → σ z = σ' z) :
+    T.bind σ y = T.bind σ' y := by
+  unfold Stamps.bind
+  split
+  · next l x hl =>
+    have hz := h x (.inr (.inr ⟨l, labelOf?_sound hl⟩))
+    split <;> simp only [EntryVals.read, hz]
+  · split
+    · next x hx => simp only [EntryVals.read, h x (.inr (.inl (oldOf?_sound hx)))]
+    · exact h y (.inl rfl)
+
+/-- The stamped stores of two stores agree wherever the stores agree. -/
+theorem Stamps.bind_congr {T : Stamps} {σ σ' : Store} (h : ∀ z, σ z = σ' z) :
+    T.bind σ = T.bind σ' :=
+  funext fun _ => Stamps.bind_eq_of fun z _ => h z
+
+
+/-- A check without a time binder is evaluated in the store it is given. -/
+theorem CState.checkStore_of_timePure {s : CState} {c : Cmd CortexExpression} {σ : Store}
+    (h : (IRCmd.cmd c).exprs.all (·.timePure) = true) : s.checkStore c σ = σ := by
+  simp only [CState.checkStore, h, ↓reduceIte]
+
+/-- A check without a time binder that reads the heap steps by `EvalCmdE` on its erasure in the
+store of the state with the heap bound to the heap variable. -/
+theorem EvalIRCmd.check_pure {Γ : UnorderedProgram} {s : CState} {c : Cmd CortexExpression}
+    {σ : Store} {evs : Trace Core.Expression} (hp : (IRCmd.cmd c).exprs.all (·.timePure) = true)
+    (hr : (eraseCmd Γ c).readsHeap = true)
+    (h : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ c) σ
+      evs) :
+    EvalIRCmd Γ s (.cmd c) s evs :=
+  .check hr (by rwa [CState.checkStore_of_timePure hp])
+
+/-- The events of postconditions without a time binder are read in the store for them. -/
+theorem postEventsAt_of_timePure {mk : EventArg Core.Expression → Event Core.Expression}
+    {Γ : UnorderedProgram} {f : Fac} {σ σT : Store} {L : List Postcondition}
+    (h : ∀ post ∈ L, post.cond.timePure = true) :
+    postEventsAt mk Γ f σ σT L = postEvents mk Γ f σ L :=
+  List.map_congr_left fun post hp => by simp only [h post hp, ↓reduceIte]
 
 end -- public section
 

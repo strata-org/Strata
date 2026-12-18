@@ -59,6 +59,13 @@ inductive Expr where
   /-- The field `field` of the class `owner` of the object that `obj` refers to: a read of the
   location `obj.field` of the heap. -/
   | field (obj : Expr) (owner field : String)
+  /-- The value of `e` at the entry of the running procedure, `e@entry` (`Cortex.Location.stateAt`):
+  its reads read the entry state. Only an input or a global has an entry value, so every variable
+  `e` reads is one (`Expr.entryReads`). -/
+  | old (e : Expr)
+  /-- The element at `index` of the array `arr`: a read of the location `arr[index]` of the heap,
+  without the bounds check of `readElem`. -/
+  | elem (arr index : Expr)
   deriving Repr, Inhabited
 
 /-- A key of an `opaque` value, with its type. -/
@@ -154,7 +161,8 @@ structure Precondition where
   deriving Repr, Inhabited
 
 /-- A postcondition, checked when the procedure returns normally. It reads the parameters
-and the globals at return, an input at its entry value, and `old g` for a global `g`. -/
+and the globals at return, an input at its entry value, and the entry values `old(e)` (or the
+variable `old x` for an input or a global `x`). -/
 structure Postcondition where
   /-- The source's name for this postcondition, reported when it fails; empty when the source
   gave none, in which case Core names it `ensures_i`, `i` its index among the procedure's
@@ -281,11 +289,35 @@ partial def Expr.vars : Expr → List String
   | .ite c t e => c.vars ++ t.vars ++ e.vars
   | .eq a b => a.vars ++ b.vars
   | .field o _ _ => o.vars
+  | .old e => e.vars
+  | .elem a i => a.vars ++ i.vars
   | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
 
-/-- The Core expression of a wire expression. -/
-partial def Expr.toCore : Expr → Except String Cortex.Expr
-  | .var n => pure (mkFvar n)
+/-- The variables whose entry values `e` reads: the variables under `old`, and `g` for the
+variable `old g`. -/
+partial def Expr.entryReads : Expr → List String
+  | .var n => match Core.CoreIdent.splitOlds n with
+    | (_ + 1, g) => [g]
+    | (0, _) => []
+  | .op _ args => args.flatMap Expr.entryReads
+  | .ite c t e => c.entryReads ++ t.entryReads ++ e.entryReads
+  | .eq a b => a.entryReads ++ b.entryReads
+  | .field o _ _ => o.entryReads
+  | .old e => e.vars.map fun n => (Core.CoreIdent.splitOlds n).2
+  | .elem a i => a.entryReads ++ i.entryReads
+  | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
+
+/-- The read of `e` at the entry of the running procedure. -/
+def oldOf (e : Cortex.Expr) : Cortex.Expr := .read Core.coreLoc (.stateAt e .entry) none
+
+/-- The Cortex expression of a wire expression at the position `pos`: `none` for the condition
+of a postcondition, an `assert`, an `assume` or a loop invariant, which may read the state
+(`old`, fields and array elements); `some p` for any other position, which `p` names in the
+error. In a condition, the variable `old g` is `old` of `g`. -/
+partial def Expr.toCoreIn (pos : Option String) : Expr → Except String Cortex.Expr
+  | .var n => match pos, Core.CoreIdent.splitOlds n with
+    | none, (k + 1, g) => pure (Nat.repeat oldOf (k + 1) (mkFvar g))
+    | _, _ => pure (mkFvar n)
   | .int i => pure (intLit i)
   | .bool b => pure (if b then tt else ff)
   | .str s => match Strata.SmtStr.ofString? s with
@@ -298,17 +330,35 @@ partial def Expr.toCore : Expr → Except String Cortex.Expr
         which is not a UTF-16 code unit"
   | .bv w v => pure (.const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v)))
   | .op n [] => pure (mkOp n)
-  | .op n args => return mkCall n (← args.mapM Expr.toCore)
-  | .ite c t e => return .ite Core.coreLoc (← c.toCore) (← t.toCore) (← e.toCore)
-  | .eq a b => return .eq Core.coreLoc (← a.toCore) (← b.toCore)
-  | .field _ owner f => throw s!"a read of the field {owner}.{f} that is not the whole right-hand \
+  | .op n args => return mkCall n (← args.mapM (·.toCoreIn pos))
+  | .ite c t e =>
+    return .ite Core.coreLoc (← c.toCoreIn pos) (← t.toCoreIn pos) (← e.toCoreIn pos)
+  | .eq a b => return .eq Core.coreLoc (← a.toCoreIn pos) (← b.toCoreIn pos)
+  | .field o owner f => match pos with
+    | none => return .read Core.coreLoc (.field (← o.toCoreIn pos) { owner, field := f }) none
+    | some _ => throw s!"a read of the field {owner}.{f} that is not the whole right-hand \
       side of an assignment is not supported; assign it to a variable first"
+  | .elem a i => match pos with
+    | none => return .read Core.coreLoc (.elem (← a.toCoreIn pos) (← i.toCoreIn pos)) none
+    | some p => throw s!"an array read in {p} is not supported; read it with readElem first"
+  | .old e => match pos with
+    | none => return oldOf (← e.toCoreIn pos)
+    | some p => throw s!"old is accepted only in the conditions of postconditions, asserts, \
+      assumes and loop invariants, not in {p}"
+
+/-- The Cortex expression of a wire expression at a position that does not read the state,
+named `pos` in the error. -/
+def Expr.toCore (e : Expr) (pos : String := "this position") : Except String Cortex.Expr :=
+  e.toCoreIn (some pos)
+
+/-- The Cortex expression of a condition that may read the state. -/
+def Expr.toCond (e : Expr) : Except String Cortex.Expr := e.toCoreIn none
 
 /-- The Core expression of the right-hand side of an assignment: a field read is a location
 read only as the whole right-hand side, with a receiver that reads no field. -/
 def Expr.toCoreRhs : Expr → Except String Cortex.Expr
   | .field o owner f => return .read Core.coreLoc (.field (← o.toCore) { owner, field := f }) none
-  | e => e.toCore
+  | e => e.toCore "an assignment"
 
 /-- A range whose file path is empty stands for no location. -/
 def mdOf (source : Strata.FileRange) : Cortex.MD :=
@@ -339,7 +389,7 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
       | .tree x => do
         if let v :: _ := x.vars then
           throw s!"{owner}: metadata entry '{e.key}' names the variable '{v}'"
-        match x.toCore with
+        match x.toCore "a metadata entry" with
         | .ok c => pure (.expr c)
         | .error m => throw s!"{owner}: metadata entry '{e.key}': {m}"
     pure (md.pushElem (.label e.key) value)
@@ -347,8 +397,8 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
 /-- The Core expression of an optional initializer or right-hand side. -/
-def exprOrNondet : Option Expr → Except String (ExprOrNondet CortexExpression)
-  | some e => return .det (← e.toCore)
+def exprOrNondet (pos : String) : Option Expr → Except String (ExprOrNondet CortexExpression)
+  | some e => return .det (← e.toCore pos)
   | none => pure .nondet
 
 /-- The right-hand side of an assignment, which may be a field read. -/
@@ -357,15 +407,16 @@ def rhsOrNondet : Option Expr → Except String (ExprOrNondet CortexExpression)
   | none => pure .nondet
 
 def Cmd.toCortex : Cmd → Except String IRCmd
-  | .init x ty v src => return .cmd (.init (ident x) ty.toLTy (← exprOrNondet v) (mdOf src))
+  | .init x ty v src => return .cmd (.init (ident x) ty.toLTy
+    (← exprOrNondet "an init" v) (mdOf src))
   | .set x v src => return .cmd (.set (.var (ident x)) (← rhsOrNondet v) (mdOf src))
   | .assert l c summary src => do
     let md := mdOf src
     let md := match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md
-    return .cmd (.assert l (← c.toCore) md)
-  | .assume l c src => return .cmd (.assume l (← c.toCore) (mdOf src))
+    return .cmd (.assert l (← c.toCond) md)
+  | .assume l c src => return .cmd (.assume l (← c.toCond) (mdOf src))
   | .new x ty src => pure (.new (ident x) ty [] (mdOf src))
   | .readField x o owner f src =>
     return .readField (ident x) (← o.toCore) { owner, field := f } (mdOf src)
@@ -380,21 +431,22 @@ def Cmd.toCortex : Cmd → Except String IRCmd
   | .arrayLength x a src => return .arrayLength (ident x) (← a.toCore) (mdOf src)
   | .instanceOfComponent x o a src =>
     return .instanceOfComponent (ident x) (← o.toCore) (← a.toCore) (mdOf src)
-  | .call lhs p args src => return .call (lhs.map ident) p (← args.mapM Expr.toCore) (mdOf src)
+  | .call lhs p args src =>
+    return .call (lhs.map ident) p (← args.mapM (·.toCore "a call argument")) (mdOf src)
   | .virtualCall lhs o m args src =>
-    return .virtualCall (lhs.map ident) o m (← args.mapM Expr.toCore) (mdOf src)
+    return .virtualCall (lhs.map ident) o m (← args.mapM (·.toCore "a call argument")) (mdOf src)
   | .throw e summary src => do
     let md := mdOf src
     return .throw (← e.toCore) (match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md)
   | .opaque x ty tag keys src => do
-    let keys ← keys.mapM fun k => return (← k.value.toCore, k.ty.toLTy)
+    let keys ← keys.mapM fun k => return (← k.value.toCore "an opaque key", k.ty.toLTy)
     return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
 def Transfer.toCortex : Transfer → Except String (TransferCmd Cortex.Label CortexExpression)
   | .goto l src => pure (.jump l (mdOf src))
-  | .condGoto c lt lf src => return .condGoto (← c.toCore) lt lf (mdOf src)
+  | .condGoto c lt lf src => return .condGoto (← c.toCore "a branch condition") lt lf (mdOf src)
   | .finish src => pure (.finish (mdOf src))
 
 def Transfer.targets : Transfer → List String
@@ -426,7 +478,7 @@ def Body.toCortex (proc : String) (b : Body) : Except String Cortex.Body := do
     | some s => (mdOf source).pushElem MetaData.propertySummary (.msg s)
     | none => mdOf source
   let invariants ← b.invariants.mapM fun inv => do
-    let conds ← inv.invariants.mapM fun i => do return (i.name, ← i.cond.toCore)
+    let conds ← inv.invariants.mapM fun i => do return (i.name, ← i.cond.toCond)
     return ({ header := inv.header, invariants := conds,
               mds := inv.invariants.map fun i => sums i.summary i.source } : Cortex.LoopInvariants)
   for inv in invariants do
@@ -462,8 +514,8 @@ def Procedure.toCortex (globals : List String) (p : Procedure) : Except String C
           if postLabels.contains l then
             throw s!"'{p.name}': postcondition label '{l}' is also the label of an assert"
   -- A postcondition reads the parameters, an input at its entry value, the globals at
-  -- return, and the entry value `old g` of a global, and nothing else: a local of the body
-  -- is out of scope there. A parameter has no entry value of its own: no name is both an
+  -- return, and the entry value `old x` of an input or a global, and nothing else: a local of
+  -- the body is out of scope there. An output has no entry value of its own: no name is both an
   -- input and an output here. The entry procedure's globals are locals of its body, out of
   -- scope in its postconditions.
   for post in p.ensures do
@@ -473,16 +525,33 @@ def Procedure.toCortex (globals : List String) (p : Procedure) : Except String C
         if p.entry then
           throw s!"'{p.name}': the postcondition of an entry procedure reads global '{v}', \
 which is a local of its body there"
-      else match Core.CoreIdent.dropOld? v with
-        | some g =>
+      else match Core.CoreIdent.splitOlds v with
+        | (_ + 1, g) =>
+          if (p.inputs.map (·.name)).contains g then continue
           unless globals.contains g do
             throw s!"'{p.name}': the postcondition reads the entry value of '{g}', \
-but only a global has one"
+but only an input or a global has one"
           if p.entry then
             throw s!"'{p.name}': the postcondition of an entry procedure reads the entry value \
 of global '{g}', which is a local of its body there"
-        | none =>
+        | (0, _) =>
           throw s!"'{p.name}': the postcondition reads '{v}', which is not a parameter or a global"
+  -- A check reads the entry value only of an input or a global, as a postcondition does.
+  let entryOk := fun (pos : String) (e : Expr) => do
+    for v in e.entryReads do
+      unless (p.inputs.map (·.name)).contains v || globals.contains v do
+        throw s!"'{p.name}': {pos} reads the entry value of '{v}', but only an input or a global \
+has one"
+  for post in p.ensures do entryOk "a postcondition" post.cond
+  for b in p.body.toList do
+    for blk in b.blocks do
+      for c in blk.cmds do
+        match c with
+        | .assert _ e .. => entryOk "an assert" e
+        | .assume _ e _ => entryOk "an assume" e
+        | _ => pure ()
+    for li in b.invariants do
+      for inv in li.invariants do entryOk "a loop invariant" inv.cond
   for b in p.body.toList do
     for blk in b.blocks do
       for c in blk.cmds do
@@ -498,10 +567,10 @@ of global '{g}', which is a local of its body there"
     | some s => md.pushElem MetaData.propertySummary (.msg s)
     | none => md
   let requires ← p.requires.mapM fun pre =>
-    return ({ cond := ← pre.cond.toCore, md := withSummary .empty pre.summary } :
+    return ({ cond := ← pre.cond.toCore "a precondition", md := withSummary .empty pre.summary } :
       Cortex.Precondition)
   let ensures ← p.ensures.mapM fun post =>
-    return ({ label := post.label, cond := ← post.cond.toCore, free := post.free,
+    return ({ label := post.label, cond := ← post.cond.toCond, free := post.free,
               md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
   return { name := p.name, inputs := params p.inputs, outputs := params p.outputs, throws := p.throws,
            body, md, requires, ensures, external := p.external,
@@ -567,8 +636,8 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
         throw s!"constrained type '{c.name}': its component '{n}' is not a composite"
     | some _ => throw s!"constrained type '{c.name}': its component is not a composite or an array type"
   let constrained ← p.constrained.mapM fun c => do
-    let constraint ← c.constraint.toCore
-    let witness ← c.witness.mapM Expr.toCore
+    let constraint ← c.constraint.toCore "a constraint"
+    let witness ← c.witness.mapM (·.toCore "a witness")
     return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness,
               component := c.component.map Ty.toMono, summary := c.summary } : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
@@ -582,7 +651,8 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     earlier := earlier ++ [g.name]
   let globals := p.globals.map fun g => (ident g.name, g.ty.toLTy)
   let globalInit : List (Imperative.Cmd CortexExpression) ← p.globals.mapM fun g => do
-    return .init (ident g.name) g.ty.toLTy (← exprOrNondet g.init) (mdOf g.source)
+    return .init (ident g.name) g.ty.toLTy (← exprOrNondet "a global initializer" g.init)
+      (mdOf g.source)
   let program : Cortex.UnorderedProgram :=
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,
       globals, globalInit }

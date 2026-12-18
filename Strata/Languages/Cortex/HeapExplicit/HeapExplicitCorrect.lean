@@ -34,9 +34,9 @@ public section
 the prefix `$heap` (its gate is `params` extended with that prefix); `$heap` itself avoids the
 reserved prefixes of `params`, since the output's initial store binds it. The input's initial
 environment starts safe (`heapRinSafe`), and its entry's frame is a procedure's body and its
-entry names nothing with the prefix `$heap`, its postconditions not `old $heap` either
-(`EntryPre`). The relation has no step for the `opaque` command, so this says nothing about a run
-that reaches one. -/
+entry names nothing with the prefix `$heap`, its postconditions not `old $heap` either, nor an
+time binder (`EntryPre`). The relation has no step for the `opaque` command, so this says
+nothing about a run that reaches one. -/
 theorem heapExplicit_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (params : Core.Logic.InitEnvWFParams)
     (hheap : ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf heapVar.toList) :

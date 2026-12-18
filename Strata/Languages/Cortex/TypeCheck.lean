@@ -11,6 +11,7 @@ public import Strata.Languages.Core.Factory
 public import Strata.Languages.Cortex.FloatFactory
 public import Strata.DL.Lambda.LExprT
 public import Strata.Languages.Cortex.Semantics
+public import Strata.Languages.Cortex.TimeElab
 public import Strata.DL.Lambda.FactorySigCheck
 
 namespace Cortex.TypeCheck
@@ -132,6 +133,7 @@ of the locations it reads too. -/
   | .var _ => true
   | .field r _ => annotsPresent r
   | .elem a i => annotsPresent a && annotsPresent i
+  | .stateAt e _ => annotsPresent e
 end
 
 /-- The name of the operator that stands for the read of the field `r` while an expression is
@@ -188,6 +190,12 @@ def addTypeIfAbsent (C : Ctx) (n : String) : Except String Ctx :=
   (C.addKnownTypeWithError { name := n, metadata := 0 }
     (Strata.Message.fromString s!"type {n} is already known")).mapError (·.message)
 
+/-- The signature of the state-reading function `f` as the checker reads it: its inputs and its
+output at their erased types. A call passes neither the heap nor the globals. -/
+def stateFuncSig (F : Form) (prog : UnorderedProgram) (f : StateFunc) : LFunc Core.CoreLParams :=
+  LFuncG.mk ⟨f.name, ()⟩ (inputs := f.inputs.map fun (x, t) => (⟨x.name, ()⟩, eraseMono F prog t))
+    (output := eraseMono F prog f.output)
+
 def context (F : Form) (prog : UnorderedProgram) : Except String Ctx := do
   let C : Ctx := { LContext.default with functions := Core.Factory, knownTypes := Core.KnownTypes }
   let C := FloatFactory.functions.foldl (init := C) fun C f => C.addFactoryFunction f
@@ -203,8 +211,13 @@ def context (F : Form) (prog : UnorderedProgram) : Except String Ctx := do
     else prog.datatypes
   let C ← (← Ordering.checkedDatatypeGroups dts).foldlM (init := C) fun C g =>
     (C.addMutualBlock g).mapError (·.message)
-  return prog.functions.foldl (init := C) fun C f =>
+  let C := prog.functions.foldl (init := C) fun C f =>
     C.addFactoryFunction (if F.eraseDecls then eraseFunc F prog f else f)
+  for f in prog.stateFunctions do
+    if f.name ∈ C.functions then
+      throw s!"function {f.name}: a function or an operator of the context has its name"
+  return prog.stateFunctions.foldl (init := C) fun C f =>
+    C.addFactoryFunction (stateFuncSig F prog f)
 
 def eraseExpr (F : Form) (prog : UnorderedProgram) : Expr → Expr :=
   mapExprMonoTys (eraseMono F prog)
@@ -247,6 +260,7 @@ annotated variables of the receiver, array and index. -/
   | .var x => match ty with | some t => [(x, t)] | none => []
   | .field o _ => annotatedVars o
   | .elem a i => annotatedVars a ++ annotatedVars i
+  | .stateAt e _ => annotatedVars e
 end
 
 /-- Refuses an occurrence of a declared variable annotated at a ground type other than its
@@ -264,6 +278,129 @@ def checkVarTys (tys : Tys) (e : Expr) : Except String Unit := do
 def readOpFunc (F : Form) (r : FieldRef) (t : LMonoTy) : LFunc Core.CoreLParams :=
   LFuncG.mk ⟨readOpName r, ()⟩ (inputs := [(⟨"o", ()⟩, F.handle)]) (output := t)
 
+/-- What an operator of the checker's encoding of reads (`encodeLocs`) stands for: the read of
+the field `f` of type `t`, the read of an element of type `t` of an array, or a time binder with
+the stamp `s`. -/
+inductive ReadOp where
+  | field (f : FieldRef) (t : LMonoTy)
+  | elem (t : LMonoTy)
+  | at (s : StateLabel)
+  deriving DecidableEq, Inhabited
+
+/-- The name of the operator that stands for the read of an element of type `t`. -/
+def elemOpName (t : LMonoTy) : String := "$read." ++ ("$elem." ++ toString t)
+
+/-- The name of the operator that stands for a time binder with the stamp `s`. -/
+def atOpName (s : StateLabel) : String :=
+  "$read." ++ match s with
+    | .entry => "$at.entry"
+    | .current => "$at.current"
+    | .custom l => "$at.custom." ++ l
+
+/-- The name of the operator that stands for `o`. -/
+def ReadOp.name : ReadOp → String
+  | .field f _ => readOpName f
+  | .elem t => elemOpName t
+  | .at s => atOpName s
+
+/-- The function that the operator of `o` is typed as: a field read and an element read from the
+reference that a command reads, at the field's type and at the element's type as the checker
+reads it (`eraseMono`); a time binder as the identity, at any type. -/
+def ReadOp.func (F : Form) (prog : UnorderedProgram) : ReadOp → LFunc Core.CoreLParams
+  | .field f t => readOpFunc F f t
+  | .elem t => LFuncG.mk ⟨elemOpName t, ()⟩
+      (inputs := [(⟨"o", ()⟩, F.handle), (⟨"i", ()⟩, .int)]) (output := eraseMono F prog t)
+  | .at s => LFuncG.mk ⟨atOpName s, ()⟩ (typeArgs := ["a"])
+      (inputs := [(⟨"x", ()⟩, .ftvar "a")]) (output := .ftvar "a")
+
+mutual
+/-- The annotations of the reads of array elements of `e`, the element types they are read at. -/
+@[expose] def elemAnnots : Expr → List LMonoTy
+  | .read _ l ty => elemAnnotsLoc ty l
+  | .abs _ _ _ b => elemAnnots b
+  | .quant _ _ _ _ tr b => elemAnnots tr ++ elemAnnots b
+  | .app _ a b | .eq _ a b => elemAnnots a ++ elemAnnots b
+  | .ite _ c t e => elemAnnots c ++ elemAnnots t ++ elemAnnots e
+  | _ => []
+
+/-- `elemAnnots` of a read of the location `l` annotated `ty`. -/
+@[expose] def elemAnnotsLoc (ty : Option LMonoTy) : Location → List LMonoTy
+  | .var _ => []
+  | .field r _ => elemAnnots r
+  | .elem a i => ty.toList ++ elemAnnots a ++ elemAnnots i
+  | .stateAt e _ => elemAnnots e
+end
+
+mutual
+/-- The stamps of the time binders of `e`. -/
+@[expose] def stamps : Expr → List StateLabel
+  | .read _ l _ => stampsLoc l
+  | .abs _ _ _ b => stamps b
+  | .quant _ _ _ _ tr b => stamps tr ++ stamps b
+  | .app _ a b | .eq _ a b => stamps a ++ stamps b
+  | .ite _ c t e => stamps c ++ stamps t ++ stamps e
+  | _ => []
+
+/-- `stamps` of a location. -/
+@[expose] def stampsLoc : Location → List StateLabel
+  | .var _ => []
+  | .field r _ => stamps r
+  | .elem a i => stamps a ++ stamps i
+  | .stateAt e s => s :: stamps e
+end
+
+mutual
+/-- The expression with each read of a field, of an array element and each time binder replaced
+by the application of an operator (`ReadOp.name`) to the receiver, the array and the index, or
+the expression under the binder, which a type checker types as a function (`ReadOp.func`). A
+read of an element without an annotation is refused. -/
+@[expose] def encodeLocs : Expr → Except String Expr
+  | .const m c => .ok (.const m c)
+  | .op m o ty => .ok (.op m o ty)
+  | .bvar m i => .ok (.bvar m i)
+  | .read m l ty => encodeLoc m ty l
+  | .abs m n ty e => do return .abs m n ty (← encodeLocs e)
+  | .quant m k n ty tr e => do return .quant m k n ty (← encodeLocs tr) (← encodeLocs e)
+  | .app m f e => do return .app m (← encodeLocs f) (← encodeLocs e)
+  | .ite m c t e => do return .ite m (← encodeLocs c) (← encodeLocs t) (← encodeLocs e)
+  | .eq m a b => do return .eq m (← encodeLocs a) (← encodeLocs b)
+
+/-- The encoding of the read of a location, annotated `ty`, in an expression with metadata `m`. -/
+@[expose] def encodeLoc (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    Location → Except String Expr
+  | .var x => .ok (.read m (.var x) ty)
+  | .field r f => do return .app m (.op m ⟨readOpName f, ()⟩ none) (← encodeLocs r)
+  | .elem a i => match ty with
+    | some t => do
+      return .app m (.app m (.op m ⟨elemOpName t, ()⟩ none) (← encodeLocs a)) (← encodeLocs i)
+    | none => .error "a read of an array element has no element type"
+  | .stateAt e s => do return .app m (.op m ⟨atOpName s, ()⟩ none) (← encodeLocs e)
+end
+
+/-- The decoding of the application of the operator `o` to the decoded `e`: the read of a field
+or a time binder when `tbl` names `o` so. -/
+@[expose] def decodeUnary (tbl : String → Option ReadOp) (m m' : Core.ExpressionMetadata)
+    (o : Core.CoreIdent) (ty : Option LMonoTy) (e : Expr) : Expr :=
+  match tbl o.name with
+  | some (.field f t) => .read m (.field e f) (some t)
+  | some (.at s) => .read m (.stateAt e s) none
+  | _ => .app m (.op m' o ty) e
+
+/-- The expression with each application of an operator that `tbl` names a read decoded to the
+read (`encodeLocs` inverted). -/
+@[expose] def decodeLocs (tbl : String → Option ReadOp) : Expr → Expr
+  | .app m (.op m' o ty) e => decodeUnary tbl m m' o ty (decodeLocs tbl e)
+  | .app m (.app m1 (.op m' o ty) a) i =>
+    match tbl o.name with
+    | some (.elem t) => .read m (.elem (decodeLocs tbl a) (decodeLocs tbl i)) (some t)
+    | _ => .app m (decodeUnary tbl m1 m' o ty (decodeLocs tbl a)) (decodeLocs tbl i)
+  | .app m f e => .app m (decodeLocs tbl f) (decodeLocs tbl e)
+  | .abs m n ty e => .abs m n ty (decodeLocs tbl e)
+  | .quant m k n ty tr e => .quant m k n ty (decodeLocs tbl tr) (decodeLocs tbl e)
+  | .ite m c t e => .ite m (decodeLocs tbl c) (decodeLocs tbl t) (decodeLocs tbl e)
+  | .eq m a b => .eq m (decodeLocs tbl a) (decodeLocs tbl b)
+  | e => e
+
 /-- `e` with its operators annotated by their types, its variables typed by `tys`, at the type
 `expected` when it is given. The type environment holds only the variables of `e`, so that the
 cost of an annotation does not grow with the frame. Unification binds a type variable of the
@@ -272,12 +409,17 @@ variables of a callee's input type are bound to the caller's types and not the r
 def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : Expr)
     (expected : Option LMonoTy) (expectedFirst : Bool := false) : Except String Expr := do
   let rs := (e.fieldRefs).eraseDups
-  let tbl ← rs.mapM fun r => do
+  let fs ← rs.mapM fun r => do
     match prog.findField? r with
-    | some d => return (r, ← eraseTy F prog d.ty)
+    | some d => return ReadOp.field r (← eraseTy F prog d.ty)
     | none => throw s!"unknown field {r.owner}.{r.field}"
-  let C := tbl.foldl (init := C) fun C (r, t) => C.addFactoryFunction (readOpFunc F r t)
-  let e ← LocExpr.encodeReads readOpName e
+  let tbl := fs ++ (elemAnnots e).eraseDups.map .elem ++ (stamps e).eraseDups.map .at
+  unless tbl.all (fun p => tbl.all fun q => p == q || p.name != q.name) do
+    throw "two reads of the expression have operators of the same name"
+  unless (elemAnnots e).all (fun t => (eraseMono F prog t).freeVars.isEmpty) do
+    throw "an array element is read at a type with type variables"
+  let C := tbl.foldl (init := C) fun C o => C.addFactoryFunction (o.func F prog)
+  let e ← encodeLocs e
   let e := eraseExpr F prog e
   let e := if F.dropPlaceholderVarTys then dropPlaceholderVarTys tys e else e
   if F.dropPlaceholderVarTys then checkVarTys tys e
@@ -291,7 +433,7 @@ def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : E
       (Constraints.unify [c] env.stateSubstInfo).mapError fun f =>
         s!"expression {Std.format e} has type {Std.format et.toLMonoTy}, expected {Std.format t}: {Std.format f}"
     | none => pure env.stateSubstInfo
-  return LocExpr.decodeReads (fun n => (tbl.find? fun (r, _) => readOpName r == n))
+  return decodeLocs (fun n => tbl.find? (·.name == n))
     (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved)
 
 /-- `annotateIn` in the type environment of the variables of `Γ`. -/
@@ -363,6 +505,7 @@ def checkBaseCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
       | none => pure none
     return .set (.field (← annotateIn F prog C tys o (some F.handle)) f)
       (.det (← annotateIn F prog C tys e fty)) md
+  | .set (.stateAt ..) _ _ => throw "an assignment target has a time binder"
   | .set x (.det e) md => do
       return .set x (.det (← annotateIn F prog C tys e (x.toIdent?.bind fun v => tys[v.name]?))) md
   | .set x .nondet md => return .set x .nondet md
@@ -406,6 +549,7 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
   | .opaque x ty tag keys md => do
     let keys ← keys.mapM fun (k, t) => do return (← annotateIn F prog C tys k (some (← eraseTy F prog t)), t)
     return .opaque x ty tag keys md
+  | .snapshot l md => return .snapshot l md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
     Imperative.TransferCmd Label CortexExpression → Except String (Imperative.TransferCmd Label CortexExpression)
@@ -482,6 +626,7 @@ mutual
   | .var _ => []
   | .field r _ => constsOf r
   | .elem a i => constsOf a ++ constsOf i
+  | .stateAt e _ => constsOf e
 end
 
 /-- Every constant of `e` keeps its sorts when the checker reads its types (`eraseMono .source`),
@@ -510,8 +655,424 @@ def inputsOk (prog : UnorderedProgram) : Bool :=
     | .ok C => C.functions.sigWFb
     | .error _ => true
 
+/-! ## Time binders and calls of state-reading functions -/
+
+mutual
+/-- The reads of `e` at the ambient stamp `s`, each with the stamp it is bound to: the variables
+it reads, the heap variable of each read of a field or an element and of each call of a
+state-reading function of `prog`, and the globals each such call reads. -/
+def stampedReads (prog : UnorderedProgram) : Expr → StateLabel →
+    List (StateLabel × Core.CoreIdent)
+  | .const _ _, _ | .bvar _ _, _ => []
+  | .op _ o _, s => match prog.findStateFunc? o.name with
+    | some f => (heapIdent :: f.globals.map (·.1)).map (s, ·)
+    | none => []
+  | .read _ l _, s => stampedReadsLoc prog l s
+  | .abs _ _ _ e, s => stampedReads prog e s
+  | .quant _ _ _ _ a b, s | .app _ a b, s | .eq _ a b, s =>
+    stampedReads prog a s ++ stampedReads prog b s
+  | .ite _ c t e, s => stampedReads prog c s ++ stampedReads prog t s ++ stampedReads prog e s
+/-- `stampedReads` of the read of a location. -/
+def stampedReadsLoc (prog : UnorderedProgram) : Location → StateLabel →
+    List (StateLabel × Core.CoreIdent)
+  | .var x, s => [(s, x)]
+  | .field r _, s => (s, heapIdent) :: stampedReads prog r s
+  | .elem a i, s => (s, heapIdent) :: (stampedReads prog a s ++ stampedReads prog i s)
+  | .stateAt e t, _ => stampedReads prog e t
+end
+
+mutual
+/-- The calls of state-reading functions of `prog` in `e`, applied to `n` more arguments, are
+applied to as many arguments as the function has inputs, and `e` names no Core function
+`f$heap` of a state-reading function `f`. -/
+def callsOk (prog : UnorderedProgram) : Expr → Nat → Bool
+  | .op _ o _, n => match prog.findStateFunc? o.name with
+    | some f => n == f.inputs.length
+    | none => !prog.stateFunctions.any (·.heapName == o.name)
+  | .app _ f a, n => callsOk prog f (n + 1) && callsOk prog a 0
+  | .const _ _, _ | .bvar _ _, _ => true
+  | .read _ l _, _ => callsOkLoc prog l
+  | .abs _ _ _ e, _ => callsOk prog e 0
+  | .quant _ _ _ _ a b, _ | .eq _ a b, _ => callsOk prog a 0 && callsOk prog b 0
+  | .ite _ c t e, _ => callsOk prog c 0 && callsOk prog t 0 && callsOk prog e 0
+/-- `callsOk` of the expressions of a location. -/
+def callsOkLoc (prog : UnorderedProgram) : Location → Bool
+  | .var _ => true
+  | .field r _ => callsOk prog r 0
+  | .elem a i => callsOk prog a 0 && callsOk prog i 0
+  | .stateAt e _ => callsOk prog e 0
+end
+
+/-! ## Typing through the elaboration -/
+
+/-- The form of the elaborated terms (`Sem.LocExpr.elabC`): every reference type is `$Composite`,
+as the relation reads it (`Sem.eraseMono`), and the declarations are erased. -/
+def Form.elab : Form :=
+  { ref := Sem.compositeTy, handle := Sem.compositeTy, eraseDecls := true }
+
+/-- An opaque function of the context of the elaborated terms. -/
+def elabFunc (n : String) (typeArgs : List String) (inputs : List LMonoTy) (output : LMonoTy) :
+    LFunc Core.CoreLParams :=
+  LFuncG.mk ⟨n, ()⟩ (typeArgs := typeArgs)
+    (inputs := inputs.zipIdx.map fun (t, i) => (⟨s!"$a{i}", ()⟩, t)) (output := output)
+
+/-- The context of the elaborated terms of `prog`: its context in the form `Form.elab`, with the
+types `$Composite` (declared before the datatypes, unless one of them is `$Composite`), `$Stamp`,
+`$StampLabel`, `Heap` and `Field` when it lacks them, the stamp literals with the one label
+`$label` (`elabTerm`), `Heap.read`, and for each state-reading function `f` the Core function
+`f$heap` at its type `StateFunc.heapFnTy`. -/
+def elabContext (prog : UnorderedProgram) : Except String Ctx := do
+  let C ← context { Form.elab with
+    declareRef := !prog.datatypes.any (·.name == "$Composite") } prog
+  let C ← ["$Composite", "$Stamp", "$StampLabel", "Heap"].foldlM addTypeIfAbsent C
+  let C ← if C.knownTypes.containsName "Field" then pure C else
+    (C.addKnownTypeWithError { name := "Field", metadata := 1 }
+      (Strata.Message.fromString "type Field is already known")).mapError (·.message)
+  let T : LMonoTy := .ftvar "T"
+  let fs := [elabFunc "$stamp.entry" [] [] Sem.stampTy, elabFunc "$stamp.current" [] [] Sem.stampTy,
+    elabFunc "$stamp.label" [] [Sem.labelTy] Sem.stampTy, elabFunc "$label" [] [] Sem.labelTy,
+    elabFunc "Heap.read" ["T"] [Sem.heapTy, Sem.compositeTy, Sem.fieldTy T] T] ++
+    prog.stateFunctions.map fun f =>
+      elabFunc f.heapName [] ((f.formals prog).map (·.2)) (Sem.eraseMono prog f.output)
+  return fs.foldl (init := C) fun C f => C.addFactoryFunction f
+
+/-- The elaborated term `t` as the checker types it: every free variable unannotated, since the
+type environment types it, and every custom label read as `$label`, since typing does not
+depend on the label. -/
+def elabTerm : Sem.CExpr → Sem.CExpr
+  | .read m x _ => .read m x none
+  | .op m _ (some (.tcons "$StampLabel" [])) => .op m ⟨"$label", ()⟩ (some Sem.labelTy)
+  | .app m f a => .app m (elabTerm f) (elabTerm a)
+  | .abs m n ty b => .abs m n ty (elabTerm b)
+  | .quant m k n ty tr b => .quant m k n ty (elabTerm tr) (elabTerm b)
+  | .ite m c t e => .ite m (elabTerm c) (elabTerm t) (elabTerm e)
+  | .eq m a b => .eq m (elabTerm a) (elabTerm b)
+  | e => e
+
+/-- Whether a node of a typed elaborated term has a type that mentions `$Stamp`, other than an
+operator, a free variable and a stamp literal: a node of type `T A` or `M A` that is not a read
+of the state, so a time binder. -/
+def stampTyped : LExprTM Core.CoreLParams → Bool
+  | .const .. | .op .. | .read .. => false
+  | .bvar m _ => m.type.getTyConstructors.contains Sem.stampTy
+  | .app m f a => (!(f matches .op _ ⟨"$stamp.label", _⟩ _) &&
+      m.type.getTyConstructors.contains Sem.stampTy) || stampTyped f || stampTyped a
+  | .abs m _ _ b => m.type.getTyConstructors.contains Sem.stampTy || stampTyped b
+  | .quant _ _ _ _ tr b => stampTyped tr || stampTyped b
+  | .ite m c t e => m.type.getTyConstructors.contains Sem.stampTy || stampTyped c ||
+      stampTyped t || stampTyped e
+  | .eq _ a b => stampTyped a || stampTyped b
+
+/-- The type of the elaborated term `t` of the expression `e` of `prog` by Lambda's type checker,
+in the context `C` (`elabContext`) with the field constants and the element fields `e` reads, the
+variables of `tys` at `T A` and the heap at `T Heap`; or the message of its refusal. -/
+def typeElab (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : Expr) (t : Sem.CExpr) :
+    Except String (LExprTM Core.CoreLParams) := do
+  let fs := e.fieldRefs.eraseDups.filterMap fun r => (prog.findField? r).map fun d =>
+    elabFunc (Sem.fieldConstName r) [] [] (Sem.fieldTy (Sem.fieldMonoTy prog d))
+  let es := (elemAnnots e).eraseDups.map fun t =>
+    let t := Sem.eraseMono prog t
+    elabFunc (Sem.elemsName t) [] [] (Sem.fieldTy (Sem.elemMapTy t))
+  let C := (fs ++ es).foldl (init := C) fun C f => C.addFactoryFunction f
+  let t := elabTerm t
+  let env := envOf ((heapIdent, Sem.hatTy Sem.heapTy) ::
+    (Imperative.HasFvars.getFvars (P := Core.Expression) t).filterMap fun x =>
+      (tys[x.name]?).map fun ty => (x, Sem.hatTy ty))
+  return (← (LExpr.resolve C env t).mapError fun f => s!"{f}").1
+
+/-- The type `M Bool` of the elaborated checks. -/
+def mBoolTy : LMonoTy := .arrow (Sem.hatTy Sem.heapTy) (Sem.hatTy .bool)
+
+/-- The label of the snapshot a command takes, if it takes one. -/
+def snapLabel? : IRCmd → Option String
+  | .snapshot l _ => some l
+  | _ => none
+
+/-- What holds at a point of a body on every path that reaches it: the variables declared, and
+for each label that a snapshot took, the variables declared when it took the last one. -/
+structure TimeFacts where
+  decl : List String
+  snaps : List (String × List String)
+  deriving BEq, Inhabited
+
+/-- The facts that hold on two paths. -/
+def TimeFacts.meet (a b : TimeFacts) : TimeFacts :=
+  { decl := a.decl.filter (· ∈ b.decl),
+    snaps := a.snaps.filterMap fun (l, vs) =>
+      (b.snaps.lookup l).map fun ws => (l, vs.filter (· ∈ ws)) }
+
+/-- The facts after the command `c`. -/
+def TimeFacts.step (st : TimeFacts) (c : IRCmd) : TimeFacts :=
+  match c, snapLabel? c with
+  | .cmd (.init x _ _ _), _ => { st with decl := x.name :: st.decl }
+  | _, some l => { st with snaps := (l, st.decl) :: st.snaps.filter (·.1 != l) }
+  | _, none => st
+
+/-- The facts at the entry of the blocks of `b` (`none` for a block no path reaches), from the
+facts `init` at the entry of its CFG, by `fuel` rounds over its blocks, or `none` when they do
+not settle. A handler's target holds the facts at the entry of each block it covers. -/
+def blockFacts (b : Body) (init : TimeFacts) : Nat →
+    List (Label × Option TimeFacts) → Option (List (Label × Option TimeFacts))
+  | 0, _ => none
+  | fuel + 1, ins =>
+    let join (ins : List (Label × Option TimeFacts)) (l : Label) (st : TimeFacts) :=
+      ins.map fun (l', o) => if l' == l then (l', some (o.elim st (·.meet st))) else (l', o)
+    let ins' := b.cfg.blocks.foldl (init := ins) fun ins (l, blk) =>
+      match (ins.lookup l).join with
+      | none => ins
+      | some st =>
+        let out := blk.cmds.foldl TimeFacts.step st
+        let ins := match blk.transfer with
+          | .goto _ lt lf _ => join (join ins lt out) lf out
+          | .finish _ => ins
+        b.handlers.foldl (init := ins) fun ins h =>
+          if h.covered.contains l then join ins h.target st else ins
+    if ins' == ins then some ins else blockFacts b init fuel ins'
+
+/-- The refusal of a read bound to a stamp it cannot read at a point with the facts `st`:
+`entry` reads only the variables of `ent` (the inputs, the globals and the heap), and a custom
+label `l` only the heap and the variables declared when the last snapshot labeled `l` on
+every path was taken, for a label without `$`, which the name of a read at a label (`labelIdent`)
+separates from the variable's name. -/
+def stampRefusal? (ent : List String) (st : TimeFacts) :
+    StateLabel × Core.CoreIdent → Option String
+  | (.current, _) => none
+  | (.entry, x) => if x.name ∈ ent then none else
+    some s!"{x.name} is read at entry but has no entry value (a local, or an output that is \
+      not an input)"
+  | (.custom l, x) => if l.contains '$' then
+      some s!"the label {l} is read, and it has the character $" else match st.snaps.lookup l with
+    | none => some s!"the label {l} is read where no snapshot labeled {l} is taken on every path"
+    | some vs => if x.name == heapIdent.name || x.name ∈ vs then none else
+      some s!"{x.name} is read at {l} but is declared after the snapshot labeled {l}"
+
+/-- The refusal of the check `e` of the procedure `p` at a point with the facts `st`
+(`stampRefusal?` on the reads of its named normal form, `annotReads`), or of a call in `e`
+(`callsOk`), with the position `pos`. -/
+def checkRefusal? (prog : UnorderedProgram) (ent : List String) (st : TimeFacts) (pos : String)
+    (e : Expr) : Option String :=
+  if !callsOk prog e 0 then some s!"{pos}: a call of a state-reading function has the wrong \
+    number of arguments, or names its function f$heap"
+  else ((annotReads prog e).findSome? (stampRefusal? ent st)).map (s!"{pos}: " ++ ·)
+
+/-- The name of the kind of a command, for messages. -/
+def cmdKindName : IRCmd → String
+  | .cmd (.init x ..) => s!"the initialization of {x.name}"
+  | .cmd (.set ..) => "an assignment"
+  | .cmd (.assert l ..) => s!"assert {l}"
+  | .cmd (.assume l ..) => s!"assume {l}"
+  | .cmd (.cover l ..) => s!"cover {l}"
+  | .cast x .. => s!"the cast to {x.name}"
+  | .new x .. => s!"the initializers of new {x.name}"
+  | .call _ n .. => s!"the arguments of the call of {n}"
+  | .virtualCall _ o m .. => s!"the arguments of the call of {o}.{m}"
+  | _ => "a command"
+
+/-- The check `e` of a command, if the command is a check. -/
+def checkOf? : IRCmd → Option Expr
+  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => some e
+  | _ => none
+
+/-- The refusal of a body of the procedure `p` of `prog`: a read in a check or a loop invariant
+of a reachable block of a stamp it cannot read there (`stampRefusal?`, from the facts at the
+entry of the CFG `init`), a wrong call of a state-reading function, two snapshots with one label,
+or a snapshot labeled `entry` or `current`. A block that no path reaches holds
+every fact, so its reads are not refused. -/
+def bodyRefusal? (prog : UnorderedProgram) (p : Procedure) (ent : List String) (init : TimeFacts)
+    (b : Body) : Option String :=
+  let at_ (l : Label) := s!"procedure {p.name}, block {l}"
+  let labels := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap snapLabel?
+  let nNames := 1 + init.decl.length + (b.cfg.blocks.map (·.2.cmds.length)).sum
+  let fuel := (b.cfg.blocks.length + 1) * (nNames + 1) * (labels.length + 1) + 1
+  let ins0 := b.cfg.blocks.map fun (l, _) => (l, if l == b.cfg.entry then some init else none)
+  if labels.any (fun l => l == "entry" || l == "current") then
+    some s!"procedure {p.name}: a snapshot is labeled entry or current"
+  else if labels.eraseDups.length != labels.length then
+    some s!"procedure {p.name}: two snapshots have the same label"
+  else match blockFacts b init fuel ins0 with
+  | none => some s!"procedure {p.name}: the facts about snapshots do not settle"
+  | some ins =>
+    let callRef (pos : String) (e : Expr) : Option String :=
+      if callsOk prog e 0 then none
+      else some s!"{pos}: a call of a state-reading function has the wrong number of arguments, \
+        or names its function f$heap"
+    let checkAt (st : Option TimeFacts) (pos : String) (e : Expr) : Option String :=
+      match st with
+      | some st => checkRefusal? prog ent st pos e
+      | none => callRef pos e
+    let blockRef := b.cfg.blocks.findSome? fun (l, blk) =>
+      let init := ((ins.lookup l).join, (none : Option String))
+      let r := blk.cmds.foldl (init := init) fun (st, r) c =>
+        let r := r <|> match checkOf? c with
+          | some e => checkAt st s!"{at_ l}, {cmdKindName c}" e
+          | none => c.exprs.findSome? (callRef s!"{at_ l}, {cmdKindName c}")
+        (st.map (·.step c), r)
+      r.2 <|> blk.transfer.guards.findSome? fun e =>
+        if !callsOk prog e 0 then
+          some s!"{at_ l}: the condition of the jump has a wrong call of a state-reading function"
+        else none
+    blockRef <|> b.invariants.findSome? fun inv => inv.invariants.findSome? fun (n, e) =>
+      checkAt (ins.lookup inv.header).join s!"{at_ inv.header}, invariant {n}" e
+
+/-- The expressions of the procedure `p`: its pre- and postconditions, and the expressions of
+the commands, the conditions of the jumps and the loop invariants of its body. -/
+def procExprs (p : Procedure) : List Expr :=
+  p.requires.map (·.cond) ++ p.ensures.map (·.cond) ++ match p.body with
+  | none => []
+  | some b => b.cfg.blocks.flatMap (fun (_, blk) =>
+      blk.cmds.flatMap (·.exprs) ++ blk.transfer.guards) ++
+    b.invariants.flatMap fun inv => inv.invariants.map (·.2)
+
+/-- The refusal of a binder of `prog` whose type erases to `$Stamp` (`Sem.LocExpr.noStampBinder`,
+the premise under which the named normal form is the erasure), with the position of its
+expression. -/
+def stampBinderRefusal? (prog : UnorderedProgram) : Option String :=
+  let ok := Sem.LocExpr.noStampBinder prog
+  let msg (pos : String) := s!"{pos}: a binder has the type $Stamp of time stamps"
+  (prog.stateFunctions.find? (!ok ·.body)).map (msg s!"function {·.name}") <|>
+  (prog.constrained.find? fun c => !(ok c.constraint && c.witness.all ok)).map
+    (msg s!"constrained type {·.name}") <|>
+  (if prog.globalInit.all fun c => (IRCmd.cmd c).exprs.all ok then none
+    else some (msg "a global initialization")) <|>
+  (prog.procedures.find? fun p => !(procExprs p).all ok).map (msg s!"procedure {·.name}")
+
+/-- The refusal of a read or a call that `prog` cannot read: a read bound to `entry` of a variable
+without an entry value; a custom label in a pre- or postcondition, or one not taken by a
+snapshot before the read on every path (`bodyRefusal?`), checked on the named normal form of the
+elaboration (`annotReads`); a binder whose type erases to `$Stamp` (`stampBinderRefusal?`); a
+call of a state-reading function with the wrong number of arguments; and two functions with one
+name among the functions, the state-reading functions and their Core functions `f$heap`, a
+global a state-reading function reads that is no global of `prog`, and a body of a state-reading
+function that reads a variable other than its inputs and globals. -/
+def timeBindCheck (prog : UnorderedProgram) : Except String Unit := do
+  let names := prog.functions.map (·.name.name) ++ prog.stateFunctions.map (·.name) ++
+    prog.stateFunctions.map (·.heapName)
+  unless names.eraseDups.length == names.length do
+    throw "two functions have the same name (a function, a state-reading function or its f$heap)"
+  let gs := prog.globals.map (·.1.name)
+  for f in prog.stateFunctions do
+    unless f.globals.all (fun (g, t) => prog.globals.any fun (g', t') =>
+        g'.name == g.name && LTy.toMonoType? (t' : LTy) == some t) do
+      throw s!"function {f.name}: a global it reads is not a global of the program at its type"
+    unless callsOk prog f.body 0 do
+      throw s!"function {f.name}: a call of a state-reading function has the wrong number of \
+        arguments, or names its function f$heap"
+    let vs := heapIdent.name :: (f.inputs ++ f.globals).map (·.1.name)
+    unless (stampedReads prog f.body .current).all (·.2.name ∈ vs) do
+      throw s!"function {f.name}: the body reads a variable that is not an input or a global \
+        it declares"
+  for c in prog.constrained do
+    unless callsOk prog c.constraint 0 && c.witness.all (callsOk prog · 0) do
+      throw s!"constrained type {c.name}: a wrong call of a state-reading function"
+  for c in prog.globalInit do
+    unless (IRCmd.cmd c).exprs.all (callsOk prog · 0) do
+      throw "a global initialization has a time binder or a wrong call of a state-reading function"
+  if let some r := stampBinderRefusal? prog then throw r
+  for p in prog.procedures do
+    let ent := heapIdent.name :: p.inputs.map (·.1.name) ++ gs
+    for pre in p.requires do
+      unless callsOk prog pre.cond 0 do
+        throw s!"procedure {p.name}: a precondition has a wrong call of a state-reading function"
+    for post in p.ensures do
+      let pos := s!"procedure {p.name}, postcondition {post.label}"
+      let custom := (annotReads prog post.cond).findSome? fun
+        | (.custom l, _) => some l
+        | _ => none
+      if let some l := custom then
+        throw s!"{pos}: reads the label {l}, which only a check in a body can read"
+      if let some r := checkRefusal? prog ent { decl := [], snaps := [] } pos post.cond then
+        throw r
+    if let some b := p.body then
+      let init : TimeFacts := { decl := (p.inputs ++ p.outputs).map (·.1.name) ++ gs, snaps := [] }
+      if let some r := bodyRefusal? prog p ent init b then throw r
+
+/-- The check of the computation `e` at the position `pos` through its elaboration
+(`Sem.LocExpr.elabPure`, typed by `typeElab`): a computation has no `T` or `M` type, so no time
+binder, refused with `msg`. -/
+def compCheck (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (pos msg : String) (e : Expr) :
+    Except String Unit := do
+  let et ← (typeElab prog C tys e (Sem.LocExpr.elabPure prog e)).mapError
+    fun f => s!"{pos}: the elaboration does not type: {f}"
+  if stampTyped et then throw msg
+
+/-- The check of the check `e` at the position `pos` through its elaboration
+(`Sem.LocExpr.elabM`, typed by `typeElab`): a check has the type `M Bool`. -/
+def annotCheck (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (pos : String) (e : Expr) :
+    Except String Unit := do
+  let et ← (typeElab prog C tys e (Sem.LocExpr.elabM prog (fun _ => true) e)).mapError
+    fun f => s!"{pos}: the elaboration does not type: {f}"
+  let S := (TEnv.default : Env).stateSubstInfo
+  if (Constraints.unify [(et.toLMonoTy, mBoolTy)] S).isOk then pure ()
+  else throw s!"{pos}: the check does not have the type M Bool"
+
+/-- The typing of the expressions of `prog` through their elaboration: a computation (the
+body of a state-reading function, a constraint or a witness of a constrained type, a global
+initialization, a precondition, the expressions of a command other than a check and the
+condition of a jump) has no `T` or `M` type (`compCheck`), so no time binder; a check (a
+postcondition, an `assert`, an `assume`, a `cover` and a loop invariant) has the type `M Bool`
+(`annotCheck`). -/
+def timeTypeCheck (prog : UnorderedProgram) : Except String Unit := do
+  let C ← elabContext prog
+  let F := Form.elab
+  for f in prog.stateFunctions do
+    let tys ← (f.inputs ++ f.globals).foldlM (init := ({} : Tys)) fun acc (x, t) =>
+      bindTys acc ⟨x.name, ()⟩ (eraseMono F prog t)
+    compCheck prog C tys s!"function {f.name}" s!"function {f.name}: the body has a time binder"
+      f.body
+  for c in prog.constrained do
+    let pos := s!"constrained type {c.name}"
+    let msg := s!"{pos}: the constraint or the witness has a time binder"
+    compCheck prog C (tysOf [(c.binder, ← eraseTy F prog c.base)]) pos msg c.constraint
+    for w in c.witness do compCheck prog C {} pos msg w
+  let tysG ← prog.globals.foldlM (init := ({} : Tys)) fun acc (x, t) => do
+    bindTys acc x (← eraseTy F prog t)
+  for c in prog.globalInit do
+    for e in (IRCmd.cmd c).exprs do
+      compCheck prog C tysG "a global initialization"
+        "a global initialization has a time binder or a wrong call of a state-reading function" e
+  for p in prog.procedures do
+    let tys ← frameTys F prog p
+    for pre in p.requires do
+      compCheck prog C tys s!"procedure {p.name}"
+        s!"procedure {p.name}: a precondition has a time binder" pre.cond
+    let oldTys ← (p.inputs ++ p.outputs ++ prog.globals).foldlM (init := tys) fun acc (x, t) => do
+      bindTys acc ⟨(Core.CoreIdent.mkOld x.name).name, ()⟩ (← eraseTy F prog t)
+    for post in p.ensures do
+      annotCheck prog C oldTys s!"procedure {p.name}, postcondition {post.label}" post.cond
+    if let some b := p.body then
+      let at_ (l : Label) := s!"procedure {p.name}, block {l}"
+      for (l, blk) in b.cfg.blocks do
+        for c in blk.cmds do
+          let pos := s!"{at_ l}, {cmdKindName c}"
+          match checkOf? c with
+          | some e => annotCheck prog C tys pos e
+          | none => for e in c.exprs do
+              compCheck prog C tys pos s!"{pos}: a computation has a time binder" e
+        for e in blk.transfer.guards do
+          compCheck prog C tys (at_ l) s!"{at_ l}: the condition of the jump has a time binder" e
+      for inv in b.invariants do
+        for (n, e) in inv.invariants do
+          annotCheck prog C tys s!"{at_ inv.header}, invariant {n}" e
+
+/-- The checks of time binders and of calls of state-reading functions: `timeBindCheck`, then
+`timeTypeCheck`. -/
+def timeCheck (prog : UnorderedProgram) : Except String Unit := do
+  timeBindCheck prog
+  timeTypeCheck prog
+
+/-- The check of the bodies of the state-reading functions of `prog` in the context `C`: each
+body has the function's output type, its inputs and the globals it declares at their types. -/
+def checkStateFuncs (F : Form) (prog : UnorderedProgram) (C : Ctx) : Except String Unit := do
+  for f in prog.stateFunctions do
+    let tys ← (f.inputs ++ f.globals).foldlM (init := ({} : Tys)) fun acc (x, t) =>
+      bindTys acc ⟨x.name, ()⟩ (eraseMono F prog t)
+    discard <| (annotateIn F prog C tys f.body (some (eraseMono F prog f.output))).mapError
+      fun e => s!"function {f.name}: {e}"
+
 def run (F : Form) (prog : UnorderedProgram) : Except String UnorderedProgram := do
+  timeBindCheck prog
   let C ← context F prog
+  checkStateFuncs F prog C
   let tysG ← prog.globals.foldlM (init := ({} : Tys)) fun acc (x, t) => do
     bindTys acc x (← eraseTy F prog t)
   let globalInit ← prog.globalInit.mapM (checkBaseCmd F prog C tysG)
@@ -524,6 +1085,7 @@ def run (F : Form) (prog : UnorderedProgram) : Except String UnorderedProgram :=
     return { f with body }
   let procedures ← prog.procedures.mapM fun p =>
     (checkProcedure F prog C p).mapError fun e => s!"procedure {p.name}: {e}"
+  timeTypeCheck prog
   return { prog with globalInit, constrained, functions, procedures }
 
 /-! ## Annotating operators -/
@@ -546,6 +1108,7 @@ def fillAnnots : Expr → Expr → Expr
 def fillAnnotsLoc : Location → Location → Location
   | .field o f, .field o' _ => .field (fillAnnots o o') f
   | .elem a i, .elem a' i' => .elem (fillAnnots a a') (fillAnnots i i')
+  | .stateAt e s, .stateAt e' _ => .stateAt (fillAnnots e e') s
   | l, _ => l
 end
 

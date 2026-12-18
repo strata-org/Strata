@@ -11,6 +11,7 @@ public import Strata.Languages.Cortex.SemanticsProps
 import all Strata.Languages.Cortex.Module
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.Util.ListUtilsProps
+import Strata.Languages.Core.IdentifiersProps
 import Strata.DL.Lambda.LExprWFProps
 
 /-! # Properties of the Cortex event-trace language
@@ -87,19 +88,21 @@ theorem Frame.inputsBound_of {Γ Γ' : UnorderedProgram} {st st' : Frame} {σ σ
       List.mem_map.1 (hi ▸ List.mem_map_of_mem (f := Prod.fst) hxt)
     exact hσ _ (hy ▸ h yt (by rw [Frame.procOf_inputs, hp']; exact hyt))
 
-/-- An assumption that reads a location that is not a variable reads `$heap` in its erasure. -/
+/-- An assumption that reads a location that is not a variable reads `$heap` or an `old` name in
+its erasure. -/
 private theorem assume_readsHeap {Γ : UnorderedProgram} {l : String} {e : Expr} {md : MD}
     (hr : cmdHasRead (Cmd.assume l e md) = true) :
     (eraseCmd Γ (Cmd.assume l e md)).readsHeap = true := by
-  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e _
-    (LocExpr.heapIdent_mem_hfvs_of_hasRead e (by simpa [cmdHasRead] using hr))
-  rw [← Bool.not_eq_false]
-  intro hrh
-  simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false] at hrh
-  exact absurd (by simp [heapIdent, readHeapVar]) (hrh heapIdent (by
-    simp only [eraseExpr, HasFvars.getFvars]
+  obtain ⟨x, hx, hx'⟩ :=
+    LocExpr.stateName_mem_hfvs_of_hasRead e _ (by simpa [cmdHasRead] using hr)
+  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e _ hx
+  simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_true, Bool.or_eq_true,
+    beq_iff_eq]
+  refine ⟨x, ?_, ?_⟩
+  · simp only [eraseExpr, HasFvars.getFvars]
     rw [Lambda.getVars_eq_freeVars_idents]
-    exact List.mem_map.2 ⟨_, ht, rfl⟩))
+    exact List.mem_map.2 ⟨_, ht, rfl⟩
+  · simpa only [Bool.or_eq_true, beq_iff_eq] using StateName.readsHeap hx'
 
 /-- An assumption steps, keeping the state, with the event of its check in the store it reads
 (`stateCheckEvents`); it is the only step of an assumption. -/
@@ -108,7 +111,8 @@ private theorem assume_step_iff {Γ : UnorderedProgram} {s s' : CState} {l : Str
     EvalIRCmd Γ s (.cmd (.assume l e md)) s' evs ↔
       s' = s ∧ evs = stateCheckEvents Γ [.assume l e md] s := by
   have hsc : stateCheckEvents Γ [.assume l e md] s = checkEvents Γ [.assume l e md] s.env.factory
-      (if (eraseCmd Γ (.assume l e md)).readsHeap then heapStore s.env.store s.heap
+      (if (eraseCmd Γ (.assume l e md)).readsHeap then s.checkStore (.assume l e md)
+        (heapStore s.env.store s.heap)
         else s.env.store) := by simp [stateCheckEvents]
   rw [hsc]
   constructor
@@ -165,7 +169,7 @@ private theorem assumes_split {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {
   | cs, _, _, _, .refl _ => .inl ⟨[], cs, rfl, rfl, rfl⟩
   | [], _, _, _, .step _ _ _ _ _ hst hr => by
     refine .inr ⟨_, rfl, ?_⟩
-    obtain ⟨⟨σ, f⟩, h, e⟩ := s
+    obtain ⟨⟨σ, f⟩, h, e, T⟩ := s
     dsimp only at hs
     subst hs
     obtain ⟨hst⟩ := hst
@@ -176,14 +180,14 @@ private theorem assumes_split {Γ : UnorderedProgram} {cfg : CFG Label IBlock} {
     obtain ⟨l', e, md', rfl⟩ := h c (.head _)
     have hev : ∀ {s' evs}, EvalIRCmd Γ s (.cmd (.assume l' e md')) s' evs →
         s' = s ∧ evs = stateCheckEvents Γ [.assume l' e md'] s := assume_step_iff.1
-    obtain ⟨⟨σ, f⟩, hp, ex⟩ := s
+    obtain ⟨⟨σ, f⟩, hp, ex, T⟩ := s
     dsimp only at hs
     subst hs
     cases hst with
     | base hst =>
       cases hst with
       | @step_cmd _ _ _ _ _ _ _ m' _ hst =>
-        obtain ⟨σ', h'⟩ := m'
+        obtain ⟨σ', h', T'⟩ := m'
         obtain ⟨he, rfl⟩ := hev hst
         cases he
         rcases assumes_split rfl cs (fun c hc => h c (.tail _ hc)) hr with
@@ -200,13 +204,14 @@ theorem cortex_entryCfg_split {Γ : UnorderedProgram} {st : Frame}
     {ρ : Imperative.Env Core.Expression} {τ : Trace Core.Expression} {c : CConfig}
     (h : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (st.entryCfg Γ ρ) τ c) :
     (∃ cs₁ cs₂, entryChecks Γ (st.procOf Γ) = cs₁ ++ cs₂ ∧
-      τ = stateCheckEvents Γ cs₁ ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ∧
+      τ = stateCheckEvents Γ cs₁ (CState.init ρ (entryHeap ρ.factory ρ.store)) ∧
       c = .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry (cs₂.map .cmd) (.jump st.body.cfg.entry)
-        ⟨ρ, entryHeap ρ.factory ρ.store, none⟩) ∨
+        (CState.init ρ (entryHeap ρ.factory ρ.store))) ∨
     ∃ τ₂, τ = stateCheckEvents Γ (entryChecks Γ (st.procOf Γ))
-        ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ++ τ₂ ∧
+        (CState.init ρ (entryHeap ρ.factory ρ.store)) ++ τ₂ ∧
       ReflTransTrace (StepCortex Γ (EvalIRCmd Γ))
-        (.atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ⟨ρ, entryHeap ρ.factory ρ.store, none⟩) τ₂ c :=
+        (.atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry
+          (CState.init ρ (entryHeap ρ.factory ρ.store))) τ₂ c :=
   assumes_split rfl _ (fun _ => entryChecks_assume) h
 
 /-- A run from the entry block of an entry frame, in the start state, extends to a run from the
@@ -214,18 +219,21 @@ start of the frame that first runs the entry checks of its procedure. -/
 theorem cortex_entryCfg_run {Γ : UnorderedProgram} {st : Frame}
     {ρ : Imperative.Env Core.Expression} {τ : Trace Core.Expression} {c : CConfig}
     (h : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ))
-      (.atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ⟨ρ, entryHeap ρ.factory ρ.store, none⟩) τ c) :
+      (.atBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry
+        (CState.init ρ (entryHeap ρ.factory ρ.store))) τ c) :
     ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) (st.entryCfg Γ ρ)
-      (stateCheckEvents Γ (entryChecks Γ (st.procOf Γ)) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩ ++ τ)
+      (stateCheckEvents Γ (entryChecks Γ (st.procOf Γ))
+        (CState.init ρ (entryHeap ρ.factory ρ.store)) ++ τ)
       c := by
-  have h₀ := assumes_steps (Γ := Γ) (rest := []) (s := ⟨ρ, entryHeap ρ.factory ρ.store, none⟩)
+  have h₀ := assumes_steps (Γ := Γ) (rest := [])
+    (s := (CState.init ρ (entryHeap ρ.factory ρ.store)))
     (cfg := (st.toFr Γ).cfg Γ) (t := st.body.cfg.entry) (tr := .jump st.body.cfg.entry) rfl
     (entryChecks Γ (st.procOf Γ)) fun _ => entryChecks_assume
   rw [List.append_nil] at h₀
   refine .trans _ h₀ ?_
   exact .step _ [] _ τ _ (.base (StepCFGGeneric.goto_true (smallStep := cortexConfig)
     (EvalBranchCond := cortexGuard Γ) (EvalCommand := cortexCommand (EvalIRCmd Γ))
-    (f := ρ.factory) (m := (ρ.store, entryHeap ρ.factory ρ.store))
+    (f := ρ.factory) (m := (ρ.store, entryHeap ρ.factory ρ.store, .init ρ.store _))
     ((Core.coreEvaluator_WellFormedSemanticEvalVal ρ.factory).eval_tt ρ.store))) h
 
 /-! ## Bridge to Imperative's CFG relation -/
@@ -297,28 +305,29 @@ heap `h`, and of the CFG run over `eraseCFG Γ g` that correspond: the same labe
 environment, a normal return corresponding to the CFG's end. -/
 private inductive BridgeRel (Γ : UnorderedProgram)
     (g : DetCFG CortexExpression (Cmd CortexExpression))
-    (fr : Fr) (h : SemValue) :
+    (fr : Fr) (h : SemValue) (T : Stamps) :
     CConfig → CFGConfig String (Cmd Core.Expression) Core.Expression → Prop where
   | atBlock (t : Label) (ρ : Imperative.Env Core.Expression) :
-      BridgeRel Γ g fr h (.atBlock (fr.cfg Γ) t ⟨ρ, h, none⟩) (.atBlock (eraseCFG Γ g) t ρ)
+      BridgeRel Γ g fr h T (.atBlock (fr.cfg Γ) t ⟨ρ, h, none, T⟩) (.atBlock (eraseCFG Γ g) t ρ)
   | inBlock (t : Label) (cs : List (Cmd CortexExpression))
       (tr : TransferCmd Label CortexExpression) (ρ : Imperative.Env Core.Expression)
       (hcs : ∀ c ∈ cs, (eraseCmd Γ c).readsHeap = false) (hl : ∀ c ∈ cs, CmdLocFree Γ c) :
-      BridgeRel Γ g fr h (.inBlock (fr.cfg Γ) t (cs.map .cmd) tr ⟨ρ, h, none⟩)
+      BridgeRel Γ g fr h T (.inBlock (fr.cfg Γ) t (cs.map .cmd) tr ⟨ρ, h, none, T⟩)
         (.inBlock (eraseCFG Γ g) t (cs.map (eraseCmd Γ)) (eraseTransfer Γ tr) ρ)
   | returned (ρ : Imperative.Env Core.Expression) :
-      BridgeRel Γ g fr h (.returned ⟨ρ, h, none⟩) (.terminal ρ)
+      BridgeRel Γ g fr h T (.returned ⟨ρ, h, none, T⟩) (.terminal ρ)
 
 /-- A Cortex run to a normal return over `liftCFG g`, of a CFG whose constraint checks do not
 read the heap (`NoHeapChecks`: `g` initializes or havocs no variable of a class or array type,
 so no check reads `$heap`) and whose commands read and write no location that is not a variable,
 has a corresponding CFG run to the end with the same trace. -/
-private theorem bridge_fwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds.flatMap
+private theorem bridge_fwd {Γ g fr h T} (hu : NoHeapChecks Γ g)
+  (hg : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds.flatMap
       (checkedBaseCmd Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩))), CmdLocFree Γ c)
     (hb : fr.body.cfg = liftCFG g)
     (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)) (hx : fr.exits = [])
     {c ε c'} (hrun : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c ε c') :
-    ∀ {d s}, c' = .returned s → BridgeRel Γ g fr h c d →
+    ∀ {d s}, c' = .returned s → BridgeRel Γ g fr h T c d →
       StepCFGStarE Core.Expression (SafeEvalCmdE h) d ε (.terminal s.env) := by
   induction hrun with
   | refl =>
@@ -351,7 +360,7 @@ private theorem bridge_fwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈
         | base hs =>
           cases hs with
           | @step_cmd _ _ _ _ _ _ _ m' _ hev =>
-            obtain ⟨σ₁, h₁⟩ := m'
+            obtain ⟨σ₁, h₁, T₁⟩ := m'
             cases hev with
             | setLoc hn _ => exact ((hl _ (List.mem_cons_self ..)).2 _ _ _ rfl hn).elim
             | baseHeap hr _ _ _ => exact absurd ((hl _ (List.mem_cons_self ..)).1) (by simp [hr])
@@ -385,13 +394,14 @@ private theorem bridge_fwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈
 the heap (`NoHeapChecks`, as in `bridge_fwd`) and whose commands read and write no location that
 is not a variable, has a corresponding Cortex run over `liftCFG g` to a normal return in the
 environment `ρ'` with the same trace. -/
-private theorem bridge_bwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds.flatMap
+private theorem bridge_bwd {Γ g fr h T} (hu : NoHeapChecks Γ g)
+  (hg : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds.flatMap
       (checkedBaseCmd Γ (constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩))), CmdLocFree Γ c)
     (hb : fr.body.cfg = liftCFG g)
     (hv : fr.vars = constrainedVars Γ [] (some ⟨liftCFG g, [], false, []⟩)) (hx : fr.exits = [])
     {d τ d'} (hrun : StepCFGStarE Core.Expression (SafeEvalCmdE h) d τ d') :
-    ∀ {c ρ'}, d' = .terminal ρ' → BridgeRel Γ g fr h c d →
-      ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c τ (.returned ⟨ρ', h, none⟩) := by
+    ∀ {c ρ'}, d' = .terminal ρ' → BridgeRel Γ g fr h T c d →
+      ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c τ (.returned ⟨ρ', h, none, T⟩) := by
   induction hrun with
   | refl =>
     rintro c ρ' rfl hr
@@ -409,7 +419,7 @@ private theorem bridge_bwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈
         have hl' : List.lookup t fr.body.cfg.blocks = some (liftBlock b) :=
           hb ▸ (List.lookup_map_snd_map (fun _ => liftBlock) t g.blocks).trans (congrArg _ hb')
         have hstep : StepCortex Γ (EvalIRCmd Γ) _ _ _ :=
-          .base (.fetch (smallStep := cortexConfig) (f := f) (m := (σ, h))
+          .base (.fetch (smallStep := cortexConfig) (f := f) (m := (σ, h, T))
             (lookup_frCfg (Γ := Γ) |>.2 ⟨_, hl', rfl⟩))
         simp only [BlockLike.commands, BlockLike.transfer] at hstep
         rw [blockCmds_liftBlock hx b (fun c hc => (hg _ (mem_of_lookup hb') c (List.mem_flatMap.2 ⟨c, hc, mem_checkedBaseCmd_self _ _ _⟩))), hv] at hstep
@@ -421,7 +431,7 @@ private theorem bridge_bwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈
         cases hs with
         | @step_cmd _ _ _ _ _ f σ σ' _ hev =>
           exact .step _ _ _ _ _ (.base (.step_cmd (smallStep := cortexConfig) (c := IRCmd.cmd c0)
-              (cs := cs.map IRCmd.cmd) (f := f) (m := (σ, h)) (m' := (σ', h))
+              (cs := cs.map IRCmd.cmd) (f := f) (m := (σ, h, T)) (m' := (σ', h, T))
               (EvalIRCmd.baseState (evalCState_iff.2 ⟨_, hev.1, rfl⟩) hev.2 (hcs _ (.head _))
                 (hl c0 (List.mem_cons_self ..)).2 (.inl (hl c0 (List.mem_cons_self ..)).1))))
               (ih hc (.inBlock t cs tr _ (fun c hc => hcs c (.tail _ hc))
@@ -431,10 +441,10 @@ private theorem bridge_bwd {Γ g fr h} (hu : NoHeapChecks Γ g) (hg : ∀ lb ∈
         | condGoto e lt lf md =>
           cases hs with
           | @goto_true _ _ _ _ _ _ f σ hv =>
-            exact .step _ _ _ _ _ (.base (.goto_true (c := e) (f := f) (m := (σ, h)) hv))
+            exact .step _ _ _ _ _ (.base (.goto_true (c := e) (f := f) (m := (σ, h, T)) hv))
               (ih hc (.atBlock lt _))
           | @goto_false _ _ _ _ _ _ f σ hv =>
-            exact .step _ _ _ _ _ (.base (.goto_false (c := e) (f := f) (m := (σ, h)) hv))
+            exact .step _ _ _ _ _ (.base (.goto_false (c := e) (f := f) (m := (σ, h, T)) hv))
               (ih hc (.atBlock lf _))
         | nondetGoto lt lf md =>
           cases hs with
@@ -484,7 +494,7 @@ theorem cortex_traceStar_iff_cfg {prog : Program} {g : DetCFG CortexExpression (
     simp [Frame.toFr, procVars, hi, ho, hpb, hb]
   have hx : (st.frame.toFr prog.ctx).exits = [] := by simp [Frame.toFr, exitChecks, ho]
   have hens : ∀ σ₀ s, ensuresEvents prog.ctx st.ensures st.frame.inputs st.frame.outputs σ₀ s =
-      [] := fun _ _ => by simp [ensuresEvents, postEvents, he]
+      [] := fun _ _ => by simp [ensuresEvents, postEventsAt, he]
   simp only [EventLang.cortex, EventLang.traceStar, StepProc.run_done_iff, hens,
     List.append_nil]
   constructor

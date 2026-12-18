@@ -207,6 +207,7 @@ the locations it reads too, and, through `mapSort`, to every sort its constants 
   | .var x => .var x
   | .field r f => .field (mapExprMonoTys m r) f
   | .elem a i => .elem (mapExprMonoTys m a) (mapExprMonoTys m i)
+  | .stateAt e l => .stateAt (mapExprMonoTys m e) l
 end
 
 /-- The Core expression `e` mapped by `f` as a Cortex expression, and `e` itself when the result
@@ -232,18 +233,22 @@ mutual
     | .ite m c t e => .ite m (mapExpr f c) (mapExpr f t) (mapExpr f e)
     | .eq m a b => .eq m (mapExpr f a) (mapExpr f b)
     | e => e
-/-- Applies `mapExpr f` to the receiver, the array and the index of a location. -/
+/-- Applies `mapExpr f` to the receiver, the array and the index of a location; a time
+binder, read in another state, is kept. -/
 @[expose] def mapLocExprsIn (f : Expr → Option Expr) : Location → Location
   | .var x => .var x
   | .field r fl => .field (mapExpr f r) fl
   | .elem a i => .elem (mapExpr f a) (mapExpr f i)
+  | .stateAt e l => .stateAt e l
 end
 
-/-- Applies `g` to the receiver, the array and the index of a location. -/
+/-- Applies `g` to the expressions of a location: the receiver, the array and the index, and the
+expression of a location read at a stamp. -/
 @[expose] def mapLocExprs (g : Expr → Expr) : Location → Location
   | .var x => .var x
   | .field r f => .field (g r) f
   | .elem a i => .elem (g a) (g i)
+  | .stateAt e l => .stateAt (g e) l
 
 /-- The expression `e` with the variables of `σ` replaced by their expressions. -/
 @[expose] def substFvars (σ : List (String × Expr)) (e : Expr) : Expr :=
@@ -297,9 +302,10 @@ theorem hasRead_mapExpr (f : Expr → Option Expr) (hf : ∀ e r, f e = some r �
       cases e with
       | read m l ty =>
         cases l with
-        | var x => simp [mapExpr, hfe, mapLocExprsIn, LocExpr.hasRead]
-        | field r fl => simp [LocExpr.hasRead] at h
-        | elem a i => simp [LocExpr.hasRead] at h
+        | var x => simp [mapExpr, hfe, mapLocExprsIn, LocExpr.hasRead, Location.hasRead]
+        | field r fl => simp [LocExpr.hasRead, Location.hasRead] at h
+        | elem a i => simp [LocExpr.hasRead, Location.hasRead] at h
+        | stateAt e l => simpa [mapExpr, hfe, mapLocExprsIn] using h
       | abs m n ty b =>
         simp only [LocExpr.hasRead] at h
         simpa [mapExpr, hfe, LocExpr.hasRead] using hasRead_mapExpr f hf b h
@@ -334,6 +340,7 @@ theorem hasRead_substFvars (σ : List (String × Expr)) (hσ : ∀ p ∈ σ, p.2
       exact hσ _ (List.mem_of_lookup_eq_some (by simpa using hr))
     | field a b => simp at hr
     | elem a b => simp at hr
+    | stateAt a b => simp at hr
   | _ => simp at hr
 
 theorem hasRead_conjoin {es : List Expr} {r : Expr} (h : conjoin es = some r)
@@ -416,6 +423,7 @@ def mapCmd (g : Expr → Expr) (t elem : LTy → LTy) (test : LTy → LTy := t) 
   | .virtualCall lhs o meth args md => .virtualCall lhs o meth (args.map g) md
   | .throw e md => .throw (g e) md
   | .opaque x ty tag keys md => .opaque x (t ty) tag (keys.map fun (k, kt) => (g k, t kt)) md
+  | .snapshot l md => .snapshot l md
 
 def mapCmdExprs (g : Expr → Expr) (t : LTy → LTy) : IRCmd → IRCmd := mapCmd g t t t
 
@@ -497,6 +505,35 @@ def UnorderedProgram.mapTys (f : String → Option LMonoTy) (p : UnorderedProgra
 
 def UnorderedProgram.mapProcedures (f : Procedure → Procedure) (p : UnorderedProgram) : UnorderedProgram :=
   { p with procedures := p.procedures.map f }
+
+/-- `e` with each read of a variable `x` outside `ent` that a binder `entry` binds (`atEntry`
+for the outermost reads) read at `current` instead, `x@current`: in a procedure whose inputs and
+globals are `ent`, `x` has no entry value (a local, or an output that is not an input). -/
+partial def currentOutsideEntry (ent : List String) (atEntry : Bool) : Expr → Expr
+  | e@(.read m (.var x) _) =>
+    if atEntry && !ent.contains x.name then .read m (.stateAt e .current) none else e
+  | .read m (.field o f) ty => .read m (.field (currentOutsideEntry ent atEntry o) f) ty
+  | .read m (.elem a i) ty =>
+    .read m (.elem (currentOutsideEntry ent atEntry a) (currentOutsideEntry ent atEntry i)) ty
+  | .read m (.stateAt x t) ty =>
+    .read m (.stateAt (currentOutsideEntry ent (t matches .entry) x) t) ty
+  | .abs m n ty b => .abs m n ty (currentOutsideEntry ent atEntry b)
+  | .quant m k n ty tr b =>
+    .quant m k n ty (currentOutsideEntry ent atEntry tr) (currentOutsideEntry ent atEntry b)
+  | .app m a b => .app m (currentOutsideEntry ent atEntry a) (currentOutsideEntry ent atEntry b)
+  | .eq m a b => .eq m (currentOutsideEntry ent atEntry a) (currentOutsideEntry ent atEntry b)
+  | .ite m c a b => .ite m (currentOutsideEntry ent atEntry c) (currentOutsideEntry ent atEntry a)
+      (currentOutsideEntry ent atEntry b)
+  | e => e
+
+/-- `p` with each read under a binder `entry` of a variable without an entry value read at
+`current` (`currentOutsideEntry`), as `old(e)` of an input language reads such a variable. -/
+def UnorderedProgram.currentOutsideEntry (p : UnorderedProgram) : UnorderedProgram :=
+  let gs := p.globals.map (·.1.name)
+  p.mapProcedures fun q =>
+    let g := Cortex.currentOutsideEntry (q.inputs.map (·.1.name) ++ gs) false
+    { q with ensures := q.ensures.map fun post => { post with cond := g post.cond },
+             body := q.body.map (mapBody (fun c => [mapCmdExprs g id c]) g) }
 
 def UnorderedProgram.refuseVirtualCalls (p : UnorderedProgram) (pass : String) : Except String Unit :=
   if p.hasVirtualCall then .error s!"Cortex `virtualCall` must be lowered by LowerDispatch before {pass}"
@@ -606,6 +643,7 @@ mutual
 @[expose] def ofLocation : Location → List String → List String
   | .field o r, tys => r.owner :: (tys ++ ofExpr o)
   | .elem a i, tys => tys ++ ofExpr a ++ ofExpr i
+  | .stateAt e _, tys => tys ++ ofExpr e
   | .var _, tys => tys
 end
 
@@ -623,6 +661,7 @@ def cmdExprs : IRCmd → List Expr
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .new _ _ is _ => is.map Prod.snd
   | .opaque _ _ _ keys _ => keys.map (·.1)
+  | .snapshot _ _ => []
 
 /-- The operator and type names a command uses. -/
 def ofCmd (c : IRCmd) : List String :=
@@ -634,6 +673,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .opaque _ ty _ keys _ => ofTy ty ++ keys.flatMap (ofTy ·.2)
     | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
     | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
+    | .snapshot _ _ => []
 
 /-- The operator and type names a program uses: in its declarations, its contracts and its
 bodies, the expressions of the blocks' metadata included. -/
@@ -673,6 +713,7 @@ mutual
 @[expose] def opsOfLocation : Location → List String
   | .field o _ => opsOfExpr o
   | .elem a i => opsOfExpr a ++ opsOfExpr i
+  | .stateAt e _ => opsOfExpr e
   | .var _ => []
 end
 

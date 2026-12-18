@@ -107,6 +107,7 @@ instance : Calls.CallLangWF CortexExpression where
         simpa [HasFvars.getFvars, LocExpr.fvs] using hy
       | field => simp [HasFvar.getFvar] at h
       | elem => simp [HasFvar.getFvar] at h
+      | stateAt => simp [HasFvar.getFvar] at h
     | _ => simp [HasFvar.getFvar] at h
   mem_getFvars_mkFvar x := by
     simp [HasFvars.getFvars, HasFvar.mkFvar, LocExpr.fvs]

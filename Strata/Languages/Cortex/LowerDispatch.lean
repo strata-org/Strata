@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.Module
+public import Strata.Languages.Cortex.Semantics
 
 namespace Cortex.LowerDispatch
 
@@ -80,8 +81,12 @@ def lowerBody (prog : UnorderedProgram) (b : Body) : Body :=
     { h with covered := h.covered ++ (st.added.toList.filter fun (o, _) => h.covered.contains o).map (·.2) }
   { b with cfg := { entry, blocks := (entry, init) :: st.blocks.toList }, handlers }
 
+/-- The pass, on a program without time binders and state-reading functions
+(`UnorderedProgram.timeBinderRefusal?`). -/
 def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
-  .ok (prog.mapProcedures fun p => { p with body := p.body.map (lowerBody prog) })
+  match prog.timeBinderRefusal? with
+  | some e => .error e
+  | none => .ok (prog.mapProcedures fun p => { p with body := p.body.map (lowerBody prog) })
 
 def pass : Pass := Pass.onUnordered "LowerDispatch" run
 

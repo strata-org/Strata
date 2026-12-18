@@ -547,7 +547,7 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
       ∃ d', StepCortex { Γ with procedures := Γ.procedures.map pruneProc }
         (EvalIRCmd { Γ with procedures := Γ.procedures.map pruneProc }) d evs d' ∧ CRel Γ c' d')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ h d hd
+    ?_ ?_ ?_ h d hd
   · intro s c s' evs hev hw hr hn hh
     exact .baseState (by rw [eraseCmd_procs]; exact hev) hw (by rw [eraseCmd_procs]; exact hr) hn hh
   · intro s c σ evs hr hev
@@ -584,6 +584,7 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
       (by rw [componentTest_procs]; exact hct) hv hu
   · intro s e md v ho hs
     exact .throw (by rw [ceval_procs]; exact ho) hs
+  · exact .snapshot
   · exact fun _ ih => .call ih
   · intro s lhs owner meth r rs md v t s' evs ho hd _ ih
     have hpre : callPreChecks { Γ with procedures := Γ.procedures.map pruneProc } =

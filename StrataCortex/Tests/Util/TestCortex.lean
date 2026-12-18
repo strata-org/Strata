@@ -120,7 +120,8 @@ type checker of the route, and the error otherwise. -/
 def printCliRoutes (block : StrataDDM.SourcedProgram) : IO Unit := do
   match laurelToCortexForCore (← StrataTest.Util.translateLaurel block.program) with
   | .error e => IO.println s!"no Cortex program: {e}"
-  | .ok m =>
+  | .ok (m, ws) =>
+    for w in ws do IO.println s!"warning: {w}"
     for r in [HeapRoute.monolithic, .perField, .heapApi] do
       match toCoreProgram m (route := r) with
       | .error e => IO.println s!"{repr r}: {e}"
@@ -129,6 +130,27 @@ def printCliRoutes (block : StrataDDM.SourcedProgram) : IO Unit := do
           if r matches .heapApi then (typeCheckHeapApi c).map fun _ => ()
           else (Core.typeCheck .quiet c).map (fun _ => ()) |>.mapError (s!"{·}")
         IO.println s!"{repr r}: {match tc with | .ok _ => "ok" | .error e => e}"
+
+mutual
+/-- A short form of a Cortex expression, for the golden tests. -/
+partial def pp : Cortex.Expr → String
+  | .const _ c => toString (Std.format c)
+  | .op _ o _ => o.name
+  | .bvar _ i => s!"%{i}"
+  | .read _ l _ => ppLoc l
+  | .app _ f a => s!"{pp f}({pp a})"
+  | .eq _ a b => s!"({pp a} == {pp b})"
+  | .ite _ c t e => s!"(if {pp c} then {pp t} else {pp e})"
+  | .abs _ _ _ b => s!"(fun {pp b})"
+  | .quant _ _ _ _ _ b => s!"(quant {pp b})"
+/-- A short form of a location. -/
+partial def ppLoc : Cortex.Location → String
+  | .var x => x.name
+  | .field r f => s!"{pp r}.{f.field}"
+  | .elem a i => s!"{pp a}[{pp i}]"
+  | .stateAt e t =>
+    s!"({pp e})@{match t with | .entry => "entry" | .current => "current" | .custom n => n}"
+end
 
 end
 

@@ -70,6 +70,8 @@ private theorem cmdRel_exprs {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel 
         · exact .cons hl.2 .nil
         · obtain ⟨rfl, rfl⟩ := hl
           exact .cons (ExprRel.refl _ _) (.cons (ExprRel.refl _ _) .nil)
+        · obtain ⟨rfl, rfl⟩ := hl
+          exact .cons (ExprRel.refl _ _) .nil
       cases e <;> cases e' <;> simp only [RhsRel] at he <;> (try exact he.elim)
       · exact hx.append (.cons he .nil)
       · exact hx
@@ -97,24 +99,25 @@ private theorem cmdRel_vars {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel �
   all_goals subst_vars; exact ⟨rfl, rfl⟩
 
 mutual
-/-- Dropping the type annotations keeps the variables the erasure of an expression reads. -/
-private theorem hfvs_stripTys : ∀ e : Expr, LocExpr.hfvs (stripTys e) = LocExpr.hfvs e
-  | .const .. | .op .. | .bvar .. => by simp [stripTys, LocExpr.hfvs]
-  | .read m l ty => hfvs_stripTys_read m ty l
-  | .abs _ _ _ e => by simp only [stripTys, LocExpr.hfvs]; exact hfvs_stripTys e
-  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
-    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys x, hfvs_stripTys y]
-  | .ite _ c x y => by
-    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys c, hfvs_stripTys x, hfvs_stripTys y]
-/-- Dropping the type annotations of a read keeps the variables its erasure reads. -/
-private theorem hfvs_stripTys_read (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
-    ∀ l : Location, LocExpr.hfvs (stripTys (.read m l ty)) = LocExpr.hfvs (.read m l ty)
-  | .var x => by simp [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs]
-  | .field r f => by
-    simp only [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs, hfvs_stripTys r]
-  | .elem a i => by
-    simp only [stripTys, stripLocTys, LocExpr.hfvs, Location.hfvs, hfvs_stripTys a,
-      hfvs_stripTys i]
+/-- Dropping the type annotations keeps the variables the erasure of an expression reads at a
+stamp. -/
+private theorem hfvs_stripTys : ∀ (e : Expr) (s : StateLabel := .current),
+    LocExpr.hfvs (stripTys e) s = LocExpr.hfvs e s
+  | .const .., _ | .op .., _ | .bvar .., _ => rfl
+  | .read _ l _, s => hfvs_stripLocTys l s
+  | .abs _ _ _ e, s => by simp only [stripTys, LocExpr.hfvs]; exact hfvs_stripTys e s
+  | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
+    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys x s, hfvs_stripTys y s]
+  | .ite _ c x y, s => by
+    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys c s, hfvs_stripTys x s, hfvs_stripTys y s]
+/-- Dropping the type annotations of a location keeps the variables the erasure of its read
+reads at a stamp. -/
+private theorem hfvs_stripLocTys : ∀ (l : Location) (s : StateLabel := .current),
+    Location.hfvs (stripLocTys l) s = Location.hfvs l s
+  | .var _, _ => rfl
+  | .field r _, s => by simp only [stripLocTys, Location.hfvs, hfvs_stripTys r s]
+  | .elem a i, s => by simp only [stripLocTys, Location.hfvs, hfvs_stripTys a s, hfvs_stripTys i s]
+  | .stateAt e t, _ => hfvs_stripTys e t
 end
 
 /-- The erasures of related expressions read the same variables. -/
@@ -211,9 +214,10 @@ private theorem progRel_cx {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') :
   have he : Sem.eraseExpr (cx Γ) = Sem.eraseExpr Γ := by
     funext e
     exact LocExpr.lower_congr (Γ := Γ) (Γ' := cx Γ) (HeapExplicit.eraseMono_congr rfl rfl)
-      (fun _ => rfl) e
+      (fun _ => rfl) rfl e
   refine ⟨?_, consRel_congr he ▸ hc.cons, procRel_congr he ▸ hc.procs⟩
-  simp only [cx, Program.ctx, hc.composites_eq, hc.globals_eq]
+  simp only [cx, Program.ctx, hc.composites_eq, hc.globals_eq,
+    show Γ'.stateFunctions = Γ.stateFunctions from congrArg (·.stateFunctions) hc.eq]
 
 /-- **The type checker over-approximates its input.** For a program `Γ` whose constrained types
 the checker covers (`constrainedOk`), whose annotations are ground (`programAnnotsGround`) and

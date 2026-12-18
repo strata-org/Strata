@@ -43,6 +43,8 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
+variable {T : Stamps}
+
 /-- Some value of `Ref` is safe in every heap. -/
 theorem null_safe {f : Fac} : ∃ n, IsOfTy f n refTy ∧ ∀ h, SafeRef f h n := by
   obtain ⟨n, hn, -⟩ := apiEval_op (f := f) (n := "Ref.null") (ty := refTy) rfl
@@ -88,9 +90,9 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     ∀ (ts : List (String × LMonoTy)) (σ : Store), (ts.map Prod.fst).Nodup →
       (∀ p ∈ ts, (∃ u, IsOfTy f u p.2 ∧ ∀ h, SafeRef f h u) ∧ eraseMono Γ p.2 = p.2) →
       (∀ p ∈ ts, σ (ident p.1) = none) → (∀ p ∈ ts, vars.lookup p.1 = none) →
-      ∃ σ₁, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
+      ∃ σ₁, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none, T⟩
           ((ts.map fun (x, t) => IRCmd.cmd (.init (ident x) (mono t) .nondet .empty)).flatMap
-            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ₁, f⟩, hp, none⟩ [] ∧
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ₁, f⟩, hp, none, T⟩ [] ∧
         (∀ p ∈ ts, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
         ∀ y, (∀ p ∈ ts, y ≠ ident p.1) → σ₁ y = σ y
   | [], σ, _, _, _, _ => ⟨σ, .nil, nofun, fun _ _ => rfl⟩
@@ -115,9 +117,10 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
         (.cmd (.init (ident x) (mono t) .nondet .empty)) =
         [.cmd (.init (ident x) (mono t) .nondet .empty)] := by
       simp [checkedCmd, checkedBaseCmd, checkVar, ident, hv _ (.head _)]
-    have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
-        (.cmd (.init (ident x) (mono t) .nondet .empty)) ⟨⟨bind σ (ident x) u, f⟩, hp, none⟩ [] :=
-      EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp, none⟩)
+    have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none, T⟩
+        (.cmd (.init (ident x) (mono t) .nondet .empty))
+        ⟨⟨bind σ (ident x) u, f⟩, hp, none, T⟩ [] :=
+      EvalIRCmd.base (Γ := (Program.unordered Γ').ctx) (s := ⟨⟨σ, f⟩, hp, none, T⟩)
         (c := .init (ident x) (mono t) .nondet .empty) (σ' := bind σ (ident x) u) (evs := []) (by
         simp only [eraseCmd, eraseTy, mono, hte]
         exact .eval_init_unconstrained (bind_init hbx) hu hwf.var)
@@ -147,9 +150,9 @@ theorem assumes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     {h hp : SemValue} (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy) :
     ∀ xs : List (Core.Expression.Ident × LMonoTy),
       (∀ x ∈ xs, hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) →
-      ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none⟩
+      ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none, T⟩
           ((xs.map fun (x, t) => assumeSafe t x .empty).flatMap
-            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp, none⟩ evp ∧
+            (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp, none, T⟩ evp ∧
         HTrace [] evp
   | [], _ => ⟨[], .nil, .nil⟩
   | x :: xs, hx => by
@@ -175,8 +178,8 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
       hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) :
     ∃ σ₁ evs,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
-        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry ⟨⟨σ, f⟩, hp, none⟩) evs
-        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) b.cfg.entry ⟨⟨σ₁, f⟩, hp, none⟩) ∧
+        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry ⟨⟨σ, f⟩, hp, none, T⟩) evs
+        (.atBlock (fr'.cfg (Program.unordered Γ').ctx) b.cfg.entry ⟨⟨σ₁, f⟩, hp, none, T⟩) ∧
       HTrace [] evs ∧
       (∀ p ∈ bodyTemps Γ b, ∃ u, σ₁ (ident p.1) = some u ∧ IsOfTy f u p.2) ∧
       ∀ y, (∀ p ∈ bodyTemps Γ b, y ≠ ident p.1) → σ₁ y = σ y := by
@@ -202,9 +205,9 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
       (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry
         (fr'.blockCmds (Program.unordered Γ').ctx
           { cmds := entryDecls Γ refIns b, transfer := .jump b.cfg.entry }) (.jump b.cfg.entry)
-        ⟨⟨σ, f⟩, hp, none⟩) (e₁ ++ [])
+        ⟨⟨σ, f⟩, hp, none, T⟩) (e₁ ++ [])
       (.inBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry [] (.jump b.cfg.entry)
-        ⟨⟨σ₁, f⟩, hp, none⟩) := by
+        ⟨⟨σ₁, f⟩, hp, none, T⟩) := by
     rw [hcmds]; simpa using (h₁.append h₂).steps rfl _ _ [] _
   exact ⟨σ₁, [] ++ ((e₁ ++ []) ++ []),
     .step _ _ _ _ _ (stepFetch (lookup_frCfg.2 ⟨_, hlk, rfl⟩) rfl)

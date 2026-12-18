@@ -120,165 +120,166 @@ private theorem frameTys_closed {Γ : UnorderedProgram} {p : Procedure} {tys : T
       · cases hst
         exact hs
 
+/-- `TblOk` of a child of an expression, from that of the expression. -/
+local macro "tbl_child" h:term : term =>
+  `(TblOk.mono $h (fun _ hm => by simp [LocExpr.fieldRefs, Location.fieldRefs, hm])
+    (fun _ hm => by simp [elemAnnots, elemAnnotsLoc, hm])
+    (fun _ hm => by simp [stamps, stampsLoc, hm]))
+
 /-- The conclusion of `enc_strip`: every term equal to `V` up to the annotations of free
 variables and of read operators decodes to an expression of the shape of `e` (`stripTys`). -/
-private def EncStrip (tbl : String → Option (FieldRef × LMonoTy)) (e : Expr)
+private def EncStrip (tbl : String → Option ReadOp) (e : Expr)
     (V : Core.CoreExpr) : Prop :=
   ∀ U : Core.CoreExpr, dropOps isReadOp U.eraseFvarTys = dropOps isReadOp V.eraseFvarTys →
-    stripTys (LocExpr.decodeReads tbl (LocExpr.ofCore U)) = stripTys e
+    stripTys (decodeLocs tbl (LocExpr.ofCore U)) = stripTys e
 
 mutual
 /-- **The checker's annotation of the encoding of an expression decodes to an expression of its
 shape** (`EncStrip`), for an expression that satisfies `EncOk`. -/
 private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
-    {tbl : String → Option (FieldRef × LMonoTy)}
+    {tbl : String → Option ReadOp}
     (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
     (hN : ∀ n, isReadOp n = false → tbl n = none) :
-    (e e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ tbl e = true →
-    LocExpr.encodeReads readOpName e = .ok e1 →
+    (e e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ e = true → TblOk tbl e →
+    encodeLocs e = .ok e1 →
     LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
       some V → EncStrip tbl e V
-  | .const m c, e1, V, hok, he, hv => by
+  | .const m c, e1, V, hok, hT, he, hv => by
     simp [EncOk, constsOf] at hok
-    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    simp only [encodeLocs, Except.ok.injEq] at he
     subst he
     simp only [mapExprMonoTys, hok, drop_const, LocExpr.toCore?, Option.some.injEq] at hv
     subst hv
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.const.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys]
-  | .op m o ty, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys]
+  | .op m o ty, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.ok.injEq] at he
     subst he
     simp only [mapExprMonoTys, drop_op, LocExpr.toCore?, Option.some.injEq] at hv
     subst hv
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hU
     obtain ⟨rfl, rfl, -⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys]
-  | .bvar m i, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.ok.injEq] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys]
+  | .bvar m i, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.ok.injEq] at he
     subst he
     simp only [mapExprMonoTys, drop_bvar, LocExpr.toCore?, Option.some.injEq] at hv
     subst hv
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.bvar.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys]
-  | .read m l ty, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads] at he
-    exact encLoc_strip hf hN m ty l e1 V hok he hv
-  | .abs m n ty b, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys]
+  | .read m l ty, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs] at he
+    exact encLoc_strip hf hN m ty l e1 V hok hT he hv
+  | .abs m n ty b, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨b1, hb1, rfl⟩ := he
     simp only [mapExprMonoTys, drop_abs, LocExpr.toCore?, Option.map_eq_some_iff] at hv
     obtain ⟨Vb, hvb, rfl⟩ := hv
-    have hb : EncOk Γ tbl b = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hb : EncOk Γ b = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have ihU := enc_strip hf hN b b1 Vb hb hb1 hvb
+    have ihU := enc_strip hf hN b b1 Vb hb (tbl_child hT) hb1 hvb
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.abs.injEq] at hU
     obtain ⟨rfl, rfl, -, hU⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys, ihU _ hU]
-  | .quant m k n ty tr b, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys, ihU _ hU]
+  | .quant m k n ty tr b, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨tr1, htr1, b1, hb1, rfl⟩ := he
     simp only [mapExprMonoTys, drop_quant, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
         Option.bind_eq_some_iff, Option.some.injEq] at hv
     obtain ⟨Vt, hvt, Vb, hvb, rfl⟩ := hv
-    have htr : EncOk Γ tbl tr = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have htr : EncOk Γ tr = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have hb : EncOk Γ tbl b = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hb : EncOk Γ b = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have iut := enc_strip hf hN tr tr1 Vt htr htr1 hvt
-    have iub := enc_strip hf hN b b1 Vb hb hb1 hvb
+    have iut := enc_strip hf hN tr tr1 Vt htr (tbl_child hT) htr1 hvt
+    have iub := enc_strip hf hN b b1 Vb hb (tbl_child hT) hb1 hvb
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.quant.injEq] at hU
     obtain ⟨rfl, rfl, rfl, -, hUt, hUb⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys, iut _ hUt, iub _ hUb]
-  | .app m a b, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys, iut _ hUt, iub _ hUb]
+  | .app m a b, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
     simp only [mapExprMonoTys, drop_app, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
         Option.bind_eq_some_iff, Option.some.injEq] at hv
     obtain ⟨Va, hva, Vb, hvb, rfl⟩ := hv
-    have ha : EncOk Γ tbl a = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have ha : EncOk Γ a = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have hb : EncOk Γ tbl b = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hb : EncOk Γ b = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    obtain ⟨-, hoa, -⟩ := enc_rel hf hN a a1 Va ha ha1 hva
-    have iua := enc_strip hf hN a a1 Va ha ha1 hva
-    have iub := enc_strip hf hN b b1 Vb hb hb1 hvb
+    obtain ⟨-, hoa, hea, -⟩ := enc_rel hf hN a a1 Va ha (tbl_child hT) ha1 hva
+    have iua := enc_strip hf hN a a1 Va ha (tbl_child hT) ha1 hva
+    have iub := enc_strip hf hN b b1 Vb hb (tbl_child hT) hb1 hvb
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.app.injEq] at hU
     rename_i Ua Ub
     obtain ⟨rfl, hUa, hUb⟩ := hU
-    rw [LocExpr.ofCore, decode_app]
-    · simp [stripTys, iua _ hUa, iub _ hUb]
-    · intro m' o ty h
-      cases Ua <;> simp only [reduceCtorEq, LocExpr.ofCore, LExpr.op.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      cases Va <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hUa
-      obtain ⟨-, rfl, -⟩ := hUa
-      exact hN _ (hoa _ _ _ rfl)
-  | .ite m c t f, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨h1, h2⟩ := app_head hN hoa hea hUa
+    rw [LocExpr.ofCore, decode_app h1 h2]
+    simp [stripTys, iua _ hUa, iub _ hUb]
+  | .ite m c t f, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨c1, hc1, t1, ht1, f1, hf1, rfl⟩ := he
     simp only [mapExprMonoTys, drop_ite, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
         Option.bind_eq_some_iff, Option.some.injEq] at hv
     obtain ⟨Vc, hvc, Vt, hvt, Vf, hvf, rfl⟩ := hv
-    have hc : EncOk Γ tbl c = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hc : EncOk Γ c = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have ht : EncOk Γ tbl t = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have ht : EncOk Γ t = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have hfe : EncOk Γ tbl f = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hfe : EncOk Γ f = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have iuc := enc_strip hf hN c c1 Vc hc hc1 hvc
-    have iut := enc_strip hf hN t t1 Vt ht ht1 hvt
-    have iuf := enc_strip hf hN f f1 Vf hfe hf1 hvf
+    have iuc := enc_strip hf hN c c1 Vc hc (tbl_child hT) hc1 hvc
+    have iut := enc_strip hf hN t t1 Vt ht (tbl_child hT) ht1 hvt
+    have iuf := enc_strip hf hN f f1 Vf hfe (tbl_child hT) hf1 hvf
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.ite.injEq] at hU
     obtain ⟨rfl, hUc, hUt, hUf⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys, iuc _ hUc, iut _ hUt, iuf _ hUf]
-  | .eq m a b, e1, V, hok, he, hv => by
-    simp only [LocExpr.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys, iuc _ hUc, iut _ hUt, iuf _ hUf]
+  | .eq m a b, e1, V, hok, hT, he, hv => by
+    simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
     simp only [mapExprMonoTys, drop_eq, LocExpr.toCore?, Option.pure_def, Option.bind_eq_bind,
         Option.bind_eq_some_iff, Option.some.injEq] at hv
     obtain ⟨Va, hva, Vb, hvb, rfl⟩ := hv
-    have ha : EncOk Γ tbl a = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have ha : EncOk Γ a = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have hb : EncOk Γ tbl b = true := by
-      simp [EncOk, annotsPresent, constsOf, LocExpr.fieldRefs] at hok ⊢
+    have hb : EncOk Γ b = true := by
+      simp [EncOk, annotsPresent, constsOf] at hok ⊢
       grind
-    have iua := enc_strip hf hN a a1 Va ha ha1 hva
-    have iub := enc_strip hf hN b b1 Vb hb hb1 hvb
+    have iua := enc_strip hf hN a a1 Va ha (tbl_child hT) ha1 hva
+    have iub := enc_strip hf hN b b1 Vb hb (tbl_child hT) hb1 hvb
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.eq.injEq] at hU
     obtain ⟨rfl, hUa, hUb⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys, iua _ hUa, iub _ hUb]
+    simp [LocExpr.ofCore, decodeLocs, stripTys, iua _ hUa, iub _ hUb]
 /-- `enc_strip` on a read of a location. -/
 private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
-    {tbl : String → Option (FieldRef × LMonoTy)}
+    {tbl : String → Option ReadOp}
     (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
     (hN : ∀ n, isReadOp n = false → tbl n = none) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
-    (l : Location) → (e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ tbl (.read m l ty) = true →
-    Location.encodeReads readOpName m ty l = .ok e1 →
+    (l : Location) → (e1 : Expr) → (V : Core.CoreExpr) → EncOk Γ (.read m l ty) = true →
+    TblOk tbl (.read m l ty) → encodeLoc m ty l = .ok e1 →
     LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
       some V → EncStrip tbl (.read m l ty) V
-  | .var x, e1, V, hok, he, hv => by
-    simp only [Location.encodeReads, Except.ok.injEq] at he
+  | .var x, e1, V, hok, hT, he, hv => by
+    simp only [encodeLoc, Except.ok.injEq] at he
     subst he
     obtain ⟨ty', hd⟩ := drop_var tys m x (ty.map (eraseMono .source Γ))
     simp only [mapExprMonoTys, mapLocExprMonoTys, hd, LocExpr.toCore?, Option.some.injEq] at hv
@@ -287,23 +288,18 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.read.injEq,
         and_true] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, LocExpr.decodeReads, stripTys, stripLocTys]
-  | .field r f, e1, V, hok, he, hv => by
-    simp only [Location.encodeReads, Except.bind_is_ok, Except.pure_is_ok] at he
+    simp [LocExpr.ofCore, decodeLocs, stripTys, stripLocTys]
+  | .field r f, e1, V, hok, hT, he, hv => by
+    simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨r1, hr1, rfl⟩ := he
     simp only [mapExprMonoTys, Option.map_none, drop_app, drop_op, LocExpr.toCore?, Option.pure_def,
         Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hv
     obtain ⟨Vr, hvr, rfl⟩ := hv
-    have hr : EncOk Γ tbl r = true := by
-      simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc, LocExpr.fieldRefs,
-        Location.fieldRefs] at hok ⊢
+    have hr : EncOk Γ r = true := by
+      simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc] at hok ⊢
       grind
-    have hany : (tbl (readOpName f)).any (·.1 == f) = true := by
-      simp_all [EncOk, LocExpr.fieldRefs, Location.fieldRefs]
-    rcases htf : tbl (readOpName f) with _ | ⟨f', t⟩ <;> simp only [htf, Option.any_none,
-        Option.any_some, beq_iff_eq, Bool.false_eq_true] at hany
-    subst hany
-    have iur := enc_strip hf hN r r1 Vr hr hr1 hvr
+    obtain ⟨t, htf⟩ := hT.1 f (by simp [LocExpr.fieldRefs, Location.fieldRefs])
+    have iur := enc_strip hf hN r r1 Vr hr (tbl_child hT) hr1 hvr
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, ite_self,
         LExpr.app.injEq] at hU
@@ -312,8 +308,56 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq,
         ite_eq_left_iff, Bool.not_eq_true] at hUf
     obtain ⟨rfl, rfl, -⟩ := hUf
-    simp only [LocExpr.ofCore, LocExpr.decodeReads, htf, stripTys, stripLocTys, iur _ hUr]
-  | .elem a i, e1, V, hok, he, hv => by simp [Location.encodeReads] at he
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, stripTys, stripLocTys, iur _ hUr]
+  | .elem a i, e1, V, hok, hT, he, hv => by
+    cases ty with
+    | none => simp [encodeLoc] at he
+    | some t =>
+      simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
+      obtain ⟨a1, ha1, i1, hi1, rfl⟩ := he
+      simp only [mapExprMonoTys, Option.map_none, drop_app, drop_op, LocExpr.toCore?,
+          Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+          Option.some.injEq] at hv
+      obtain ⟨_, ⟨Va, hva, rfl⟩, Vi, hvi, rfl⟩ := hv
+      have ha : EncOk Γ a = true := by
+        simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc] at hok ⊢
+        grind
+      have hi : EncOk Γ i = true := by
+        simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc] at hok ⊢
+        grind
+      have htf := hT.2.1 t (by simp [elemAnnots, elemAnnotsLoc])
+      have iua := enc_strip hf hN a a1 Va ha (tbl_child hT) ha1 hva
+      have iui := enc_strip hf hN i i1 Vi hi (tbl_child hT) hi1 hvi
+      intro U hU
+      cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.app.injEq] at hU
+      rename_i Uf Ui
+      obtain ⟨rfl, hUf, hUi⟩ := hU
+      cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.app.injEq] at hUf
+      rename_i Uo Ua
+      obtain ⟨rfl, hUo, hUa⟩ := hUf
+      cases Uo <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hUo
+      obtain ⟨rfl, rfl, -⟩ := hUo
+      simp only [LocExpr.ofCore, decodeLocs, htf, stripTys, stripLocTys, iua _ hUa, iui _ hUi]
+  | .stateAt e s0, e1, V, hok, hT, he, hv => by
+    simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
+    obtain ⟨r1, hr1, rfl⟩ := he
+    simp only [mapExprMonoTys, Option.map_none, drop_app, drop_op, LocExpr.toCore?, Option.pure_def,
+        Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hv
+    obtain ⟨Vr, hvr, rfl⟩ := hv
+    have hr : EncOk Γ e = true := by
+      simp [EncOk, annotsPresent, annotsPresentLoc, constsOf, constsOfLoc] at hok ⊢
+      grind
+    have htf := hT.2.2 s0 (by simp [stamps, stampsLoc])
+    have iur := enc_strip hf hN e r1 Vr hr (tbl_child hT) hr1 hvr
+    intro U hU
+    cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, ite_self,
+        LExpr.app.injEq] at hU
+    rename_i Uf Ur
+    obtain ⟨rfl, hUf, hUr⟩ := hU
+    cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq,
+        ite_eq_left_iff, Bool.not_eq_true] at hUf
+    obtain ⟨rfl, rfl, -⟩ := hUf
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, stripTys, stripLocTys, iur _ hUr]
 end
 
 /-- **The checker's annotation of an expression is related to it** (`ExprRel`): it reads alike
@@ -327,42 +371,9 @@ private theorem annotateIn_exprRel {Γ : UnorderedProgram} {C : Ctx} {tys : Tys}
     (h : annotateIn .source Γ C tys e expected ef = .ok e') :
     ExprRel Γ e e' := by
   refine ⟨annotateIn_rel hok hin hC hg hk htys h, ?_⟩
-  obtain ⟨tbl, e1, V, et, env', S, hT1, hT2, he1, hV, hr, hS, rfl⟩ := annotateIn_inv h
-  simp only [annotsGround, Bool.and_eq_true, List.all_eq_true] at hg
-  obtain ⟨⟨⟨hp, ho⟩, hb⟩, hfld⟩ := hg
-  have hN : ∀ n, isReadOp n = false →
-      (tbl.find? fun p => readOpName p.1 == n) = none := fun n hn =>
-    List.find?_eq_none.2 fun p _ hpn => by
-      simp only [beq_iff_eq] at hpn
-      simp [← hpn, readOpName_pfx] at hn
-  have hE : EncOk Γ (fun n => tbl.find? fun p => readOpName p.1 == n) e = true := by
-    simp only [EncOk, Bool.and_eq_true, List.all_eq_true]
-    refine ⟨⟨⟨⟨hp, ho⟩, hb⟩, by simpa [constSortsFixed] using hk⟩, fun f hf => ?_⟩
-    obtain ⟨t, hft⟩ := hT2 f hf
-    obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1
-      (List.find?_isSome.2 ⟨(f, t), hft, beq_self_eq_true _⟩ :
-        (tbl.find? fun p => readOpName p.1 == readOpName f).isSome)
-    have hpe := List.find?_some hp
-    obtain ⟨d, -, -, hp1⟩ := hT1 p (List.mem_of_find?_eq_some hp)
-    have hinj := (hfld f hf).2 p.1 hp1
-    simp only [beq_iff_eq] at hpe
-    simp [hpe] at hinj
-    simp [hp, hinj]
-  have hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ :=
-    funext (eraseMono_source_of_ok hok)
-  obtain ⟨hgV, -, -⟩ := enc_rel hf hN e e1 V hE he1 hV
-  have hsig := sigWF_foldl tbl C (context_sigWF hin hC) fun p hp => by
-    obtain ⟨d, hd, ht, hpe⟩ := hT1 p hp
-    have hc := (hfld p.1 hpe).1
-    simp only [hd, Option.all_some, closedTy] at hc
-    unfold eraseTy at ht
-    split at ht <;> simp_all
-  have hwf := envOf_TEnvWF (G := ((Imperative.HasFvars.getFvars (P := Core.Expression) V).filterMap
-      fun x => (tys[x.name]?).map (x, ·))) fun p hp => by
-    obtain ⟨x, -, hx⟩ := List.mem_filterMap.1 hp
-    obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.1 hx
-    exact htys _ _ ht
-  exact enc_strip hf hN e e1 V hE he1 hV _ (resolve_dropOps isReadOp hr hwf hsig hgV S hS)
+  obtain ⟨_, e1, V, U, hN, hE, hT, he1, hV, -, hU, rfl⟩ :=
+    annotateIn_enc hok hin hC hg hk htys h
+  exact enc_strip (funext (eraseMono_source_of_ok hok)) hN e e1 V hE hT he1 hV U hU
 
 variable {Γ : UnorderedProgram} {C : Ctx} {tys : Tys}
 
@@ -405,6 +416,7 @@ private theorem checkBaseCmd_rel (hok : constrainedOk Γ = true) (hin : inputsOk
       | elem a i =>
         obtain ⟨e', he', ⟨⟩⟩ := (Except.bind_is_ok _ _ _).1 h
         exact ⟨⟨rfl, rfl⟩, rfl, A (.tail _ (.tail _ (.head _))) he'⟩
+      | stateAt _ _ => cases h
     | nondet =>
       cases l <;> cases h
       · exact ⟨rfl, rfl, trivial⟩
@@ -481,6 +493,10 @@ private theorem checkCmd_rel (hok : constrainedOk Γ = true) (hin : inputsOk Γ 
     simp only [Except.bind_is_ok, Except.pure_is_ok] at hb
     obtain ⟨fty, -, e', he', rfl⟩ := hb
     exact ⟨rfl, A (List.mem_map_of_mem hp) he'⟩
+  | snapshot l md =>
+    simp only [checkCmd, Except.pure_is_ok] at h
+    subst h
+    exact ⟨rfl, rfl⟩
   | readElem x a i t md =>
     obtain ⟨a', ha, h⟩ := (Except.bind_is_ok _ _ _).1 h
     obtain ⟨i', hi, ⟨⟩⟩ := (Except.bind_is_ok _ _ _).1 h
@@ -613,7 +629,7 @@ theorem run_progRel {Γ Γ' : UnorderedProgram} (h : run .source Γ = .ok Γ')
     (hin : inputsOk Γ = true) : ProgRel Γ Γ' := by
   unfold run at h
   simp only [Except.bind_is_ok, Except.pure_is_ok] at h
-  obtain ⟨C, hC, -, -, -, -, cons, hcons, -, -, procs, hprocs, rfl⟩ := h
+  obtain ⟨-, -, C, hC, -, -, -, -, -, -, cons, hcons, -, -, procs, hprocs, -, -, rfl⟩ := h
   exact ⟨rfl, (mapM_except_rel₂ _ _ _ hcons).imp_mem fun c hc c' h =>
       checkConstrained_rel hok hin hC hg hc h,
     (mapM_except_rel₂ _ _ _ hprocs).imp_mem fun p hp p' h =>

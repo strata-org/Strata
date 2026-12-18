@@ -21,6 +21,11 @@ A `call`, a `virtualCall` and a `throw` may throw; no other command does.
 
 The outputs of the procedure are live at `finish`.
 
+A `snapshot l` records the whole state, and a later `x@l` reads the value that
+`x` had there, so the snapshot reads every variable in scope (`scopeOf`): the
+parameters and each name that the body mentions. A store that only a later
+`x@l` reads is thus live up to the snapshot.
+
 The analysis treats every name as a variable of the procedure. It does not
 model that a callee reads and writes the globals, so its result says nothing
 about a global. `Vars.isPlain` identifies the variables for which the result
@@ -80,9 +85,18 @@ def cmdExprs : IRCmd → List Expr
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
   | .opaque _ _ _ keys _ => keys.map (·.1)
+  | .snapshot _ _ => []
 
-/-- The variables that a command reads. -/
+/-- The variables that a command reads in the state in which it runs. A
+`snapshot` reads none in this sense; `cmdLiveUses` adds the ones it records. -/
 def cmdUses (c : IRCmd) : List String := (cmdExprs c).flatMap exprVars
+
+/-- The variables whose value at `c` a later read may observe, `scope` being
+the variables in scope: `cmdUses c`, and for a `snapshot` every variable in
+scope. -/
+def cmdLiveUses (scope : VarSet) : IRCmd → List String
+  | .snapshot .. => scope.toList
+  | c => cmdUses c
 
 def invariantUses (b : Body) (l : Label) : List String :=
   b.invariants.flatMap fun inv =>
@@ -98,10 +112,10 @@ def mayThrow : IRCmd → Bool
   | _ => false
 
 /-- The variables live before `c`, given those live after it and those live
-into the handlers that cover its block. -/
-def liveBeforeCmd (handlerLive : VarSet) (c : IRCmd) (live : VarSet) : VarSet :=
+into the handlers that cover its block, `scope` being the variables in scope. -/
+def liveBeforeCmd (scope handlerLive : VarSet) (c : IRCmd) (live : VarSet) : VarSet :=
   let live := (assignedNames c).foldl (·.erase ·) live
-  let live := live.insertMany (cmdUses c)
+  let live := live.insertMany (cmdLiveUses scope c)
   if mayThrow c then live.insertMany handlerLive else live
 
 /-- The variables live before the transfer of a block with live-out set `out`. -/
@@ -110,6 +124,8 @@ def liveBeforeTransfer (out : VarSet) (blk : LBlock) : VarSet :=
 
 /-- The result of the analysis, per block label. -/
 structure Info where
+  /-- The variables in scope in the body (`scopeOf`), which a `snapshot` reads. -/
+  scope : VarSet := {}
   /-- Live on entry to the block. -/
   liveIn : Std.HashMap Label VarSet := {}
   /-- Live after the block's transfer. -/
@@ -132,12 +148,13 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
         (info.liveInOf lt).insertMany (info.liveInOf lf)
     let hl : VarSet := b.handlers.foldl (init := {}) fun acc h =>
       if h.covered.contains l then acc.insertMany ((info.liveInOf h.target).erase h.binder.name) else acc
-    let live := (blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)).insertMany
-      (invariantUses b l)
+    let live := (blk.cmds.foldr (liveBeforeCmd info.scope hl) (liveBeforeTransfer out blk))
+      |>.insertMany (invariantUses b l)
     let grew := grew || live.size != (info.liveInOf l).size || out.size != (info.liveOutOf l).size
       || hl.size != (info.handlerLiveOf l).size
-    ({ liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out,
-       handlerLive := info.handlerLive.insert l hl }, grew)
+    ({ info with
+        liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out
+        handlerLive := info.handlerLive.insert l hl }, grew)
 
 /-- Sweep until no set grows. The sets only grow from one sweep to the next,
 so comparing sizes detects a change, and `fuel` sweeps suffice when `fuel`
@@ -148,19 +165,29 @@ private def iterate (outputs : List String) (b : Body) : Nat → Info → Info
     let (info, grew) := sweep outputs b info
     if grew then iterate outputs b fuel info else info
 
+/-- The variables in scope in body `b` of procedure `p`: the parameters, and
+every name that a command, a transfer, an invariant or a handler of `b`
+mentions. A variable read at a snapshot label is in scope: the `x@l` that
+reads it mentions it. -/
+def scopeOf (p : Procedure) (b : Body) : VarSet :=
+  let params := Std.HashSet.ofList ((p.inputs ++ p.outputs).map (·.1.name))
+  let names := b.cfg.blocks.foldl (init := params) fun s (l, blk) =>
+    ((blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c))
+      s).insertMany (transferUses blk.transfer)).insertMany (invariantUses b l)
+  b.handlers.foldl (fun s h => s.insert h.binder.name) names
+
 /-- The live variables of body `b` of procedure `p`. -/
 def analyze (p : Procedure) (b : Body) : Info :=
-  let names : VarSet := b.cfg.blocks.foldl (init := Std.HashSet.ofList (p.outputs.map (·.1.name)))
-    fun s (l, blk) =>
-      ((blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c)) s).insertMany
-        (transferUses blk.transfer)).insertMany (invariantUses b l)
-  iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (names.size + 1) + 2) {}
+  let scope := scopeOf p b
+  iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (scope.size + 1) + 2)
+    { scope }
 
 /-- The variables live after each command of `blk`, in command order, for a
-block with live-out set `out` covered by handlers with live-in `hl`. -/
-def liveAfterCmds (hl out : VarSet) (blk : LBlock) : Array VarSet :=
+block with live-out set `out` covered by handlers with live-in `hl`, `scope`
+being the variables in scope. -/
+def liveAfterCmds (scope hl out : VarSet) (blk : LBlock) : Array VarSet :=
   let (_, afters) := blk.cmds.foldr (init := (liveBeforeTransfer out blk, ([] : List VarSet)))
-    fun c (live, afters) => (liveBeforeCmd hl c live, live :: afters)
+    fun c (live, afters) => (liveBeforeCmd scope hl c live, live :: afters)
   afters.toArray
 
 /-- What the cleanup passes need to know about the variables of one procedure

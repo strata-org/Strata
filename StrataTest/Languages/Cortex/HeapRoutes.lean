@@ -21,7 +21,7 @@ open Cortex
 example : routeLoweringPasses .monolithic =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
       boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: sharedFrontPasses false ++
+      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
         HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass, LowerCTE.pass,
         progTypedCheck, InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
@@ -31,7 +31,7 @@ example : routeLoweringPasses .monolithic =
 example : routeLoweringPasses .perField =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
       boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: sharedFrontPasses false ++
+      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
         HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass, LowerGlobals.pass,
         LowerCTE.pass, progTypedCheck, InoutArgs.pass, Ordering.pass, progTypedCheck,
@@ -41,7 +41,7 @@ example : routeLoweringPasses .perField =
 example : routeLoweringPasses .heapApi =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
       boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: sharedFrontPasses false ++
+      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst,
         heapApiArrayTagsPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
         dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck, InoutArgs.pass,

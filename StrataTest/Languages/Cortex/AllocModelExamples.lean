@@ -941,7 +941,8 @@ private theorem newWrites_box :
     by
       show Core.Expression.eval fac σ₃ (eraseExpr Γ₀ nullE) = _
       rw [show eraseExpr Γ₀ nullE = .op Core.coreLoc ⟨"Null", ()⟩ (some nTy) by
-        simp [eraseExpr, nullE, LocExpr.lower, eraseMono_boxN]]
+        simp [eraseExpr, nullE, LocExpr.lower, eraseMono_boxN,
+          UnorderedProgram.findStateFunc?_eq_none (p := Γ₀) rfl]]
       exact Core.eval_op (m := Core.coreLoc) (a := nTy) "Null" (by decide) σ₃,
     null_safe _,
     by rw [fieldMonoTy_next]; exact ⟨rfl, rfl⟩,
@@ -971,9 +972,9 @@ theorem alloc_run :
     simp [entryHeap, env₀, entryHeapVar]
   have hc : entryChecks Γ₀ (allocEntry.frame.procOf Γ₀) = [] := rfl
   simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, Frame.entryCfg, he, hc,
-    List.map_nil, StepProc.run_done_iff]
-  refine ⟨⟨{ env₀ with store := σ₆ }, sv heapTy heap₁, none⟩, runEvents, rfl, ?_,
-    by simp [allocEntry, ensuresEvents, postEvents]⟩
+    List.map_nil, StepProc.run_done_iff, CState.init]
+  refine ⟨⟨{ env₀ with store := σ₆ }, sv heapTy heap₁, none, .init env₀.store (sv heapTy heap₀)⟩,
+    runEvents, rfl, ?_, by simp [allocEntry, ensuresEvents, postEventsAt]⟩
   refine step_nil (stepGoto (b := true)
     ((Core.coreEvaluator_WellFormedSemanticEvalVal fac).eval_tt _) rfl) ?_
   refine step_nil (stepFetch rfl rfl) ?_

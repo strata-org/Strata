@@ -138,7 +138,8 @@ theorem unwrapReq_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
   rw [hl.requires, List.mem_append] at hpre
   rcases hpre with hpre | hpre
   · obtain ⟨-, -, hee⟩ := ctx_erase hrun
-    rw [hee, ctx_eraseExpr Γ, eval_heapAgree ((run_contractOff hrun hp).1 pre hpre) hσ hh,
+    rw [hee, ctx_eraseExpr Γ, eval_heapAgree (hS := run_stateFunctions_nil (Γ := Γ) hrun)
+      ((run_contractOff hrun hp).1 pre hpre) hσ hh,
       ← ctx_eraseExpr Γ]
     exact h hn pre hpre hfree
   · split at hpre
@@ -213,8 +214,8 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         apiHolds f [("$h", hE), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))))
     (hEtyped : ∀ g ∈ Γ.globals, g.1 ∈ callGlobals (Program.unordered Γ).ctx p → ∀ v m,
       σE g.1 = some v → (eraseTy Γ g.2).toMonoType? = some m → IsOfTy f v m) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE, ex⟩
-      ⟨{ s'.env with store := σ'' }, hE', ex⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := σ' }, hE, ex, s.times⟩
+      ⟨{ s'.env with store := σ'' }, hE', ex, s'.times⟩ := by
   obtain ⟨hf, hss, -⟩ := hs.safe
   subst hf
   have hG : NamesOff (callGlobals (Program.unordered Γ).ctx p) := fun x hx => by
@@ -280,18 +281,20 @@ theorem posts_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : 
       σ' x = σ x) (hh : σ' heapIdent = σ heapIdent) :
     ∀ L : List Postcondition, (∀ post ∈ L, ∀ x ∈ LocExpr.fvs post.cond,
       ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar) →
+    (∀ post ∈ L, post.cond.timePure = true) →
     HTrace (postEvents Event.assert (Program.unordered Γ).ctx f σ L)
       (postEvents Event.assert (Program.unordered Γ').ctx f σ' L)
-  | [], _ => .nil
-  | post :: L, hL => by
+  | [], _, _ => .nil
+  | post :: L, hL, hLo => by
     obtain ⟨-, -, hee⟩ := ctx_erase hrun
-    have hv := eval_offOld (f := f) (e := post.cond) (fun x hx => by
+    have hv := eval_offOld (f := f) (e := post.cond) (hLo post (.head _)) (fun x hx => by
         obtain ⟨h1, h2⟩ := hL post (.head _) x hx
         simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
         exact ⟨by simpa using h1, fun he => h2 (by cases x; simp_all [Core.CoreIdent.mkOld])⟩)
-      hσ hh (Program.unordered Γ).ctx
+      hσ hh (Program.unordered Γ).ctx (run_stateFunctions_nil (Γ := Γ) hrun)
     simp only [postEvents, List.map_cons, hee] at ⊢
-    have ih := posts_htrace hrun (f := f) hσ hh L fun p hp => hL p (.tail _ hp)
+    have ih := posts_htrace hrun (f := f) hσ hh L (fun p hp => hL p (.tail _ hp))
+      fun p hp => hLo p (.tail _ hp)
     simp only [postEvents, hee] at ih
     exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ ih
 
@@ -304,6 +307,7 @@ theorem ensuresEvents_htrace_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
     {ens : List Postcondition} {ins outs : List Core.Expression.Ident} (hins : NamesOff ins)
     (hens : ∀ post ∈ ens, ∀ x ∈ LocExpr.fvs post.cond,
       ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar)
+    (henso : ∀ post ∈ ens, post.cond.timePure = true)
     {σ₀ σ₀' : Store} (hσ₀ : OffHeap σ₀ σ₀') {sE sE' : CState}
     (hf : sE'.env.factory = sE.env.factory) (hσ : OffHeap sE.env.store sE'.env.store)
     (hnh : sE.env.store heapIdent = none) (hh : sE'.env.store heapIdent = some sE.heap) :
@@ -329,9 +333,13 @@ theorem ensuresEvents_htrace_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
       entryOld_none (Γ := (Program.unordered Γ).ctx) hnm hin, Option.none_or,
       bindHeap_of_none hnh, hh]
   unfold ensuresEvents
+  have hpf : ∀ post ∈ ens.filter (!·.free), post.cond.timePure = true := fun post hpost =>
+    henso post (List.mem_filter.mp hpost).1
+  rw [postEventsAt_of_timePure hpf, postEventsAt_of_timePure hpf]
   rw [hf, bindHeap_of_some (σ := sE'.env.store) (h := sE'.heap) (hh ▸ rfl : sE'.env.store heapIdent = some sE.heap)]
   exact posts_htrace hrun (f := sE.env.factory) hst hhh (ens.filter (!·.free))
-    fun post hpost x hx => hens post (List.mem_filter.mp hpost).1 x hx
+    (fun post hpost x hx => hens post (List.mem_filter.mp hpost).1 x hx)
+    fun post hpost => henso post (List.mem_filter.mp hpost).1
 
 /-- The postcondition assertions of a normal return of a procedure of the input and of its
 lowering are related, from entry stores that agree off the heap's names, at return states of the
@@ -358,7 +366,8 @@ theorem ensuresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
   exact ensuresEvents_htrace_of hrun (run_paramsOff hrun hp).1 (fun post hpost x hx => by
       have h := (run_contractOff hrun hp).2 post hpost x hx
       simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
-      exact ⟨by simpa using h.1, fun he => h.2 (by rw [he])⟩) hσ₀ hf hσ hnh hh
+      exact ⟨by simpa using h.1, fun he => h.2 (by rw [he])⟩)
+    (run_progTimePure hrun hp).2.1 hσ₀ hf hσ hnh hh
 
 /-- A call of the input that runs its callee's body to a normal return is simulated by the
 same call in the output, given the simulation of the body (`BodyGoal`). -/
@@ -378,8 +387,8 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p s.env.store sE.env.store σG)
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
     (hup : UpdateStates σG lhs outs σ')
-    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE)) :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap, s.exn⟩
+    (ih : BodyGoal Γ Γ' f p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.returned sE)) :
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, sE.heap, s.exn, s.times⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
           s.env.factory (heapStore σ₀ s.heap) ++ evs ++
@@ -409,9 +418,10 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
       hsE.heapTy) hs.rel.heap
   obtain ⟨σ'', hup', hσ'', hk''⟩ := updateStates_offHeap hup hlhs hσG
   have hag₀ := bindHeap_agree (h := s.heap) hentry.offHeap
-    (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (by simp [bind, heapIdent_eq])
+    (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar))
+      (by simp [CState.init, bind, heapIdent_eq])
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σ'' }, sE'.heap, s'.exn⟩
+      ⟨{ s'.env with store := σ'' }, sE'.heap, s'.exn, s'.times⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bindHeap (bind σ₀ (ident heapVar) s.heap) s'.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
@@ -468,8 +478,8 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
         (eraseExpr (Program.unordered Γ).ctx pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory)) (hnd : lhs.Nodup)
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p s.env.store sE.env.store σG)
-    (ih : BodyGoal Γ Γ' f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v)) :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σG }, sE.heap, some v⟩
+    (ih : BodyGoal Γ Γ' f p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.raised sE v)) :
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σG }, sE.heap, some v, s.times⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
           s.env.factory (heapStore σ₀ s.heap) ++ evs) := by
@@ -496,9 +506,10 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     hsE.rel.offHeap hsE.rel.heap (LawfulHasVal.valueOfTy_isVal (P := Core.Expression) _ _ _
       hsE.heapTy) hs.rel.heap
   have hag₀ := bindHeap_agree (h := s.heap) hentry.offHeap
-    (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (by simp [bind, heapIdent_eq])
+    (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar))
+      (by simp [CState.init, bind, heapIdent_eq])
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σG' }, sE'.heap, some v⟩
+      ⟨{ s'.env with store := σG' }, sE'.heap, some v, s'.times⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bindHeap (bind σ₀ (ident heapVar) s.heap) s'.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')

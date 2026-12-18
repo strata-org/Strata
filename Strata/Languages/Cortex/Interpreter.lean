@@ -67,6 +67,7 @@ abbrev IProcedure := Imperative.Procedure CortexExpression IRCmd Hdr
 instance : CmdDefs CortexExpression IRCmd where
   defs
     | .cmd (.init x _ _ _) => [x]
+    | .snapshot l _ => [labelIdent l heapIdent]
     | _ => []
 
 inductive StopReason where
@@ -126,10 +127,49 @@ it for an uncaught exception. -/
     md.getPropertySummary.filter fun s => stopKinds.any fun k => s.startsWith s!"{k}: "
   else none
 
-/-- The heap of a run (`HState`), which the heap commands read and write. -/
+/-- The heap of a run (`HState`), which the heap commands read and write, and the states the
+run records for the time stamps other than `current` (`snapshot`). -/
 class HeapEffects (m : Type → Type) where
   getHeap : m HState
   setHeap : HState → m Unit
+  /-- Record the store `σ` with the current heap, and give the index of the record. -/
+  takeSnapshot : Imperative.RStore CortexExpression → m Nat
+  /-- The store and the heap recorded at the index `k`, if any. -/
+  getSnapshot : Nat → m (Option (Imperative.RStore CortexExpression × HState))
+  /-- Drop the records from the index `k` on. -/
+  releaseSnapshots : Nat → m Unit
+
+/-- The label of the state that the interpreter records at the start of each body, which the
+time stamp `entry` reads. No snapshot of a program has it, since a front end's labels are
+identifiers. -/
+@[expose] def entryLabel : String := "$entry"
+
+/-- The label of the `snapshot` that `prepare` places at each return of a body that records its
+entry state (`releaseAtReturns`): it records nothing, and drops the record of the entry state and
+every later one, those of the body and of the calls it made. No snapshot of a program has it. -/
+@[expose] def releaseLabel : String := "$release"
+
+/-- The label of the recorded state that the time stamp `t` reads: none for `current`. -/
+@[expose] def stampLabel? : StateLabel → Option String
+  | .entry => some entryLabel
+  | .current => none
+  | .custom l => some l
+
+/-- The variable of a body's store that holds the index of the record of its snapshot `l`. -/
+@[expose] def snapIndexVar (l : String) : Core.Expression.Ident := labelIdent l heapIdent
+
+/-- The target of the `i`-th read of an annotation that a time binder bound to the label `l`
+hoists in front of the annotation (`lowerStamps`): the read reads the state recorded under `l`. -/
+@[expose] def atTarget (l : String) (i : Nat) : Core.Expression.Ident := ⟨s!"$at{i}:{l}", ()⟩
+
+/-- The label of the recorded state that a read into `x` reads: `l` for `atTarget l i`. -/
+@[expose] def atLabel? (x : Core.Expression.Ident) : Option String :=
+  match x.name.toList with
+  | '$' :: 'a' :: 't' :: rest =>
+    match rest.span Char.isDigit with
+    | (_ :: _, ':' :: l) => some (String.ofList l)
+    | _ => none
+  | _ => none
 
 variable {m : Type → Type} [Monad m] [InterpEffects CortexExpression m]
   [MonadExcept Imperative.StopReason m] [MonadExceptOf StopReason m]
@@ -333,6 +373,33 @@ such as an index. -/
       | none => throw e
     | e => throw e
 
+/-- The recorded state that a read into `x` reads: for a hoisted read of a time binder bound to
+the label `l` (`atLabel? x`), the record whose index the store holds in `snapIndexVar l`; none
+for any other read, and for a label whose snapshot the body has not taken, which reads the current
+state, as the relation does (`Stamps.bind`). An index that is not an integer, or one without a
+record, stops the run. -/
+@[expose] def snapshotFor [HeapEffects m] (σ : Store) (x : Core.Expression.Ident) :
+    m (Option (Imperative.RStore CortexExpression × HState)) :=
+  match atLabel? x with
+  | none => pure none
+  | some l =>
+    match σ.get (snapIndexVar l) with
+    | none => pure none
+    | some v =>
+      match intOf? v with
+      | none => throwThe StopReason (.notLowered s!"the snapshot {l}")
+      | some k => do
+        match ← HeapEffects.getSnapshot k.toNat with
+        | some s => pure (some s)
+        | none => throwThe StopReason (.notLowered s!"the snapshot {l}")
+
+/-- The heap that a field or element read into `x` reads: the recorded one of `snapshotFor`, or
+the current heap. -/
+@[expose] def readHeap [HeapEffects m] (σ : Store) (x : Core.Expression.Ident) : m HState := do
+  match ← snapshotFor σ x with
+  | some (_, hs) => pure hs
+  | none => HeapEffects.getHeap
+
 /-- The expressions that the step of an extension command evaluates, in order (`stopAtUnspecified`). -/
 @[expose] def extExprs : IRCmd → List Expr
   | .cmd (.set (.var _) (.det (.read _ (.field e _) _)) _) => [e]
@@ -356,7 +423,7 @@ an object at its address, and only a reference to no object (a negative address)
 @[expose] def extCmd [HeapEffects m] (prog : UnorderedProgram) (fuel : Nat) (f : LFactory)
     (σ : Store) : IRCmd → m Store
   | .cmd (.set (.var x) (.det (.read _ (.field o r) _)) _) => do
-    let hs ← HeapEffects.getHeap
+    let hs ← readHeap σ x
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)
     match hs.readField? a r with
     | some w => setVar σ x w
@@ -398,7 +465,7 @@ an object at its address, and only a reference to no object (a negative address)
     | .error msg => throwThe StopReason (.noDefault msg)
     | .ok o => allocTo σ x (LowerComposites.arrayTag (arrayTy t)) o
   | .readElem x arr idx ety _ => do
-    let hs ← HeapEffects.getHeap
+    let hs ← readHeap σ x
     let (a, o) ← deref hs (← evalExpr fuel f σ arr)
     let i ← intValue (← evalExpr fuel f σ idx)
     let t ← monoOf ety
@@ -442,6 +509,27 @@ an object at its address, and only a reference to no object (a negative address)
           (prog.componentOf et)))
       | none => stop .illTypedValue
   | .opaque .. => throwThe StopReason (.notLowered "opaque")
+  | .cmd (.set (.var x) (.det (.read _ (.var y) _)) _) => do
+    -- A target of a hoisted read is read in the current store: a recorded store may hold the
+    -- value it had before the read.
+    let snap ← snapshotFor σ x
+    let recorded := if (atLabel? y).isSome then none else snap.bind fun p => p.1 y
+    match recorded.or (σ.get y) with
+    | some w => setVar σ x w
+    | none => stop .expressionDidNotEvaluate
+  | .snapshot l _ =>
+    if l = releaseLabel then
+      match σ.get (snapIndexVar entryLabel) with
+      | none => pure σ
+      | some v =>
+        match intOf? v with
+        | some k => do
+          HeapEffects.releaseSnapshots k.toNat
+          pure σ
+        | none => throwThe StopReason (.notLowered s!"the snapshot {entryLabel}")
+    else do
+      let k ← HeapEffects.takeSnapshot σ.get
+      pure (σ.update (snapIndexVar l) (intLit k))
   | _ => pure σ
 
 @[expose] def callArgs (p : Procedure) (lhs : List Core.Expression.Ident)
@@ -471,6 +559,12 @@ where
 @[expose] def callsWithoutBody (p : Procedure) : Bool :=
   p.body.isNone && (p.requires.findSome? fun pre => stopSummary? pre.cond pre.md).isNone
 
+/-- Whether `c` is a hoisted read of a variable in a recorded state (`atLabel?`), which `extCmd`
+runs. -/
+@[expose] def atVarRead : Cmd CortexExpression → Bool
+  | .set (.var x) (.det (.read _ (.var _) _)) _ => (atLabel? x).isSome
+  | _ => false
+
 @[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
   | c@(.cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _)) | c@(.cmd (.set (.field _ _) (.det _) _)) =>
     .ext fun fuel env => do
@@ -482,9 +576,12 @@ where
     | .assert _ e md => match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base c
-    | _ => .ext fun fuel env => do
-      pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
-        (stepBaseCmdStore (P := CortexExpression) fuel env.factory env.store c)))
+    | _ =>
+      if atVarRead c then
+        .ext fun fuel env => do pure (.done (← extCmd prog fuel env.factory env.store (.cmd c)))
+      else .ext fun fuel env => do
+        pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
+          (stepBaseCmdStore (P := CortexExpression) fuel env.factory env.store c)))
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
@@ -596,6 +693,9 @@ structure HostState where
   choices : Nat := 0
   /-- The heap of the run. -/
   hs : HState := {}
+  /-- The states the run recorded for the time stamps other than `current`, by index, but those
+  that a return released (`releaseLabel`). -/
+  snaps : Array (Imperative.RStore CortexExpression × HState) := #[]
 
 abbrev HostM := ReaderT Oracle (ExceptT StopReason (StateM HostState))
 
@@ -621,6 +721,10 @@ instance : InterpEffects CortexExpression HostM where
 instance : HeapEffects HostM where
   getHeap := return (← getThe HostState).hs
   setHeap hs := modifyThe HostState fun st => { st with hs }
+  takeSnapshot σ := modifyGetThe HostState fun st =>
+    (st.snaps.size, { st with snaps := st.snaps.push (σ, st.hs) })
+  getSnapshot k := return (← getThe HostState).snaps[k]?
+  releaseSnapshots k := modifyThe HostState fun st => { st with snaps := st.snaps.shrink k }
 
 structure RunResult where
   final : Config
@@ -721,8 +825,393 @@ def hoistJumpConditions (b : Body) : Body :=
     let entry := freshLabel "$jumpConds" (b.cfg.blocks.map (·.1))
     { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .jump b.cfg.entry }) :: blocks } }
 
+/-! ## Time binders
+
+The run evaluates an annotation (an `assert`, an `assume`, a `cover`, and a loop invariant, which
+the run checks as an `assert`) after `lowerStamps` hoists the reads of locations that are not
+variables, and of variables bound to a time stamp other than `current`, into commands in front of
+it: a read of a field or an element of the current heap is a heap command; a read bound to a stamp
+`t` other than `current` reads into a target `atTarget l i`, where `l` is the label of the state
+that `t` reads (`stampLabel?`), and `extCmd` runs it on the state recorded under `l`. The body
+records its entry state under `entryLabel` with a `snapshot` at its start, and its custom
+snapshots as the program's `snapshot` commands do. An `assert` or an `assume` of `c ==> e`,
+`c && e`, `c || e`, `!(c && e)` or `ite c e e'` whose later operands read the state is a branch
+on `c` (`guarded?`): each branch checks its side, with the reads of that side hoisted in it, so a
+read under a guard that does not hold is not evaluated. Any other hoisted read is evaluated
+before the annotation, also where the annotation would not evaluate it, and in a `cover`. An
+annotation with a field or element read whose receiver, array or index reads a variable bound
+inside the annotation, as under a quantifier, cannot be hoisted: the run stops there, as at a stop
+the front end placed. An `assert` or an `assume` of `∀ k:int. (lo <= k && k < hi) ==> body` is a
+loop over a fresh counter that runs `body` with the counter for `k` (`stampCheck`), so its reads
+are hoisted in each iteration. A postcondition with a time binder is checked as an annotation at
+each return of the body (`postsInBody`). -/
+
+/-- The state of `lowerStamps` on a body: the number of reads hoisted, the declarations of their
+targets, the hoisted reads of the annotation being lowered, and whether the annotation has a read
+that cannot be hoisted. -/
+structure StampSt where
+  next : Nat := 0
+  decls : Array IRCmd := #[]
+  pre : Array IRCmd := #[]
+  unsupported : Bool := false
+  /-- The counters of the expanded quantifiers (`stampCheck`), which are read in the current
+  state whatever the stamp around them. -/
+  counters : List Core.Expression.Ident := []
+  /-- The blocks of the body done so far. -/
+  blocks : Array (Label × LBlock) := #[]
+  /-- The labels in use, for fresh ones. -/
+  labels : List String := []
+
+abbrev StampM := StateM StampSt
+
+/-- Whether `e` reads a bound variable of one of the `d` binders around it. -/
+partial def readsBound (d : Nat) : Expr → Bool
+  | .bvar _ i => i < d
+  | .abs _ _ _ b => readsBound (d + 1) b
+  | .quant _ _ _ _ tr b => readsBound (d + 1) tr || readsBound (d + 1) b
+  | .app _ f a | .eq _ f a => readsBound d f || readsBound d a
+  | .ite _ c t f => readsBound d c || readsBound d t || readsBound d f
+  | .read _ l _ => l.exprs.any (readsBound d)
+  | _ => false
+
+/-- Whether `e` reads a location that is not a variable, or has a time binder. -/
+partial def readsState : Expr → Bool
+  | .abs _ _ _ b => readsState b
+  | .quant _ _ _ _ tr b => readsState tr || readsState b
+  | .app _ f a | .eq _ f a => readsState f || readsState a
+  | .ite _ c t f => readsState c || readsState t || readsState f
+  | .read _ (.var _) _ => false
+  | .read _ _ _ => true
+  | _ => false
+
+/-- Hoist a read into a fresh target of type `ty`, which `mk` builds the read command for: a target
+`atTarget l i` for a read in the state recorded under `l`, a fresh variable for a read in the
+current state. -/
+def hoistRead (l? : Option String) (ty : Lambda.LMonoTy) (mk : Core.Expression.Ident → IRCmd) :
+    StampM Core.Expression.Ident := do
+  let s ← get
+  let x := match l? with
+    | some l => atTarget l s.next
+    | none => ⟨s!"$read{s.next}", ()⟩
+  set { s with next := s.next + 1, pre := s.pre.push (mk x),
+               decls := s.decls.push (.cmd (.init x (.forAll [] ty) .nondet .empty)) }
+  return x
+
+/-- Mark the annotation being lowered as one with a read that cannot be hoisted. -/
+def stampUnsupported (e : Expr) : StampM Expr := do
+  modify fun s => { s with unsupported := true }
+  return e
+
+/-- The element type of the array that `a` refers to, from the declared types `tys` of the
+variables and the fields of `prog`. -/
+partial def arrayElemTy (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy) :
+    Expr → Option LMonoTy
+  | .read _ (.var x) _ => tys x >>= arrayElem?
+  | .read _ (.field _ f) _ => (fieldMono prog f).toOption >>= arrayElem?
+  | .read _ (.stateAt e _) _ => arrayElemTy prog tys e
+  | .read _ _ (some t) => arrayElem? t
+  | _ => none
+
+/-- The annotation expression `e`, under `d` binders and bound to the stamp `t`, with its reads
+hoisted (see the section's description). -/
+partial def stampExpr (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy)
+    (md : MD) (t : StateLabel) (d : Nat) : Expr → StampM Expr
+  | .read _ (.stateAt e t') _ => stampExpr prog tys md t' d e
+  | e@(.read m (.var x) ty) => do
+    if (← get).counters.contains x then return e
+    match stampLabel? t, tys x with
+    | none, _ => pure e
+    | some l, some vty => do
+      let y ← hoistRead (some l) vty fun y => .cmd (.set (.var y) (.det e) md)
+      return .read m (.var y) ty
+    | some _, none => stampUnsupported e
+  | e@(.read m (.field o f) ty) => do
+    let o' ← stampExpr prog tys md t d o
+    match readsBound d o', fieldMono prog f with
+    | false, .ok fty => do
+      let y ← hoistRead (stampLabel? t) fty fun y =>
+        .cmd (.set (.var y) (.det (.read m (.field o' f) ty)) md)
+      return .read m (.var y) ty
+    | _, _ => stampUnsupported e
+  | e@(.read m (.elem a i) ty) => do
+    let a' ← stampExpr prog tys md t d a
+    let i' ← stampExpr prog tys md t d i
+    match readsBound d a' || readsBound d i', ty.orElse fun _ => arrayElemTy prog tys a with
+    | false, some ety => do
+      let y ← hoistRead (stampLabel? t) ety fun y => .readElem y a' i' (.forAll [] ety) md
+      return .read m (.var y) ty
+    | _, _ => stampUnsupported e
+  | .app m f a => return .app m (← stampExpr prog tys md t d f) (← stampExpr prog tys md t d a)
+  | .eq m a b => return .eq m (← stampExpr prog tys md t d a) (← stampExpr prog tys md t d b)
+  | .ite m c a b =>
+    return .ite m (← stampExpr prog tys md t d c) (← stampExpr prog tys md t d a)
+      (← stampExpr prog tys md t d b)
+  | .abs m n ty b => return .abs m n ty (← stampExpr prog tys md t (d + 1) b)
+  | .quant m k n ty tr b =>
+    return .quant m k n ty (← stampExpr prog tys md t (d + 1) tr)
+      (← stampExpr prog tys md t (d + 1) b)
+  | e => pure e
+
+/-- The stop at `md`, labelled `label`, of an annotation with a read that cannot be hoisted. -/
+def stampUnsupportedCheck (label : String) (md : MD) : IRCmd :=
+  .cmd (.assert label HasBool.ff (md.withPropertySummary
+    "unsupported: a heap read that depends on a bound variable"))
+
+/-- The commands that run the annotation `mk e` at `md`: its hoisted reads, then the annotation
+over their targets; a stop when a read cannot be hoisted. -/
+def stampAnnotation (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy)
+    (label : String) (e : Expr) (md : MD) (mk : Expr → IRCmd) : StampM (List IRCmd) := do
+  if !readsState e then return [mk e]
+  modify fun s => { s with pre := #[], unsupported := false }
+  let e' ← stampExpr prog tys md .current 0 e
+  let s ← get
+  if s.unsupported then return [stampUnsupportedCheck label md]
+  return s.pre.toList ++ [mk e']
+
+/-- `e` with the bound variable of index `d` replaced by the closed `v`. -/
+partial def instBound (d : Nat) (v : Expr) : Expr → Expr
+  | e@(.bvar m i) => if i == d then v else if i > d then .bvar m (i - 1) else e
+  | .abs m n ty b => .abs m n ty (instBound (d + 1) v b)
+  | .quant m k n ty tr b => .quant m k n ty (instBound (d + 1) v tr) (instBound (d + 1) v b)
+  | .app m f a => .app m (instBound d v f) (instBound d v a)
+  | .eq m a b => .eq m (instBound d v a) (instBound d v b)
+  | .ite m c a b => .ite m (instBound d v c) (instBound d v a) (instBound d v b)
+  | .read m l ty => .read m (match l with
+    | .var x => .var x
+    | .field o f => .field (instBound d v o) f
+    | .elem a i => .elem (instBound d v a) (instBound d v i)
+    | .stateAt e t => .stateAt (instBound d v e) t) ty
+  | e => e
+
+/-- The bounds `lo`, `hi` and the body of `∀ k:int. (lo <= k && k < hi) ==> body`, in the form
+the front end gives it, with `lo` and `hi` free of `k`. -/
+def boundedForall? : Expr → Option (Expr × Expr × Expr)
+  | .quant _ .all _ _ _ (.ite _ (.ite _ (.app _ (.app _ (.op _ le _) lo) (.bvar _ 0))
+      (.app _ (.app _ (.op _ lt _) (.bvar _ 0)) hi) (.const _ (.boolConst false))) body
+      (.const _ (.boolConst true))) =>
+    if le.name == "Int.Le" && lt.name == "Int.Lt" && !readsBound 1 lo && !readsBound 1 hi then
+      some (lo, hi, body)
+    else none
+  | _ => none
+
+/-- The guard `c` and the sides `e`, `e'` of an annotation `ite c e e'` whose sides read the
+state (`readsState`), or of an annotation that has the value of such an `ite`, whose later
+operand `a` reads the state: `c ==> a` is `ite c a true`, `c && a` is `ite c a false`, `c || a` is
+`ite c true a`, and `!(c && a)` is `ite c (!a) true`. -/
+def guarded? : Expr → Option (Expr × Expr × Expr)
+  | .ite _ c a b => if readsState a || readsState b then some (c, a, b) else none
+  | .app _ (.app _ (.op _ o _) c) a =>
+    if !readsState a then none
+    else if o.name == "Bool.Implies" then some (c, a, tt)
+    else if o.name == "Bool.And" then some (c, a, ff)
+    else if o.name == "Bool.Or" then some (c, tt, a)
+    else none
+  | .app _ (.op _ n _) (.app _ (.app _ (.op _ o _) c) a) =>
+    if n.name == "Bool.Not" && o.name == "Bool.And" && readsState a then
+      some (c, mkCallAt "Bool.Not" (.arrow .bool .bool) [a], tt)
+    else none
+  | _ => none
+
+/-- Add a block to the body. -/
+def emitBlock (b : Label × LBlock) : StampM Unit :=
+  modify fun s => { s with blocks := s.blocks.push b }
+
+/-- A fresh label from `base`. -/
+def freshStampLabel (base : String) : StampM Label := do
+  let s ← get
+  let l := freshLabel base s.labels
+  set { s with labels := l :: s.labels }
+  return l
+
+/-- A fresh `int` variable from `base`, declared with the targets of the hoisted reads. -/
+def freshIntVar (base : String) : StampM Core.Expression.Ident := do
+  let s ← get
+  let x : Core.Expression.Ident := ⟨s!"{base}{s.next}", ()⟩
+  set { s with next := s.next + 1,
+               decls := s.decls.push (.cmd (.init x (.forAll [] .int) .nondet .empty)) }
+  return x
+
+/-- The block `l` being built, with its commands so far, after the annotation `mk e` at `md`
+(an `assert` or an `assume`) is added. An annotation `∀ k:int. (lo <= k && k < hi) ==> body`
+(`boundedForall?`) is a loop: a fresh counter `k'` runs from `lo` to `hi`, both evaluated once
+before it, and each iteration runs the annotation `body[k := k']`, so the block ends with a jump
+to the loop's header and the block after the loop is returned. The counter is read in the
+current state. An annotation `c ==> e` or `ite c e e'` whose sides read the state (`guarded?`)
+is a branch on `c`, evaluated after its hoisted reads, to a block that checks `e` and one that
+checks `e'` (`true` for `==>`), each lowered as an annotation; both jump to the block after the
+branch, which is returned. Any other annotation is `stampAnnotation`. -/
+partial def stampCheck (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy)
+    (label : String) (md : MD) (mk : Expr → IRCmd) :
+    Label × Array IRCmd → Expr → StampM (Label × Array IRCmd)
+  | (l, cmds), e => match boundedForall? e, guarded? e with
+    | none, none => return (l, cmds ++ (← stampAnnotation prog tys label e md mk).toArray)
+    | none, some (c, a, b) => do
+      modify fun s => { s with pre := #[], unsupported := false }
+      let c ← stampExpr prog tys md .current 0 c
+      let s ← get
+      if s.unsupported then return (l, cmds.push (stampUnsupportedCheck label md))
+      let (yes, no) := (← freshStampLabel "$guardThen", ← freshStampLabel "$guardElse")
+      let cont ← freshStampLabel "$guardNext"
+      emitBlock (l, { cmds := (cmds ++ s.pre).toList, transfer := .condGoto c yes no md })
+      for (bl, side) in [(yes, a), (no, b)] do
+        let (bl, bcmds) ← stampCheck prog tys label md mk (bl, #[]) side
+        emitBlock (bl, { cmds := bcmds.toList, transfer := .jump cont })
+      return (cont, #[])
+    | some (lo, hi, body), _ => do
+      modify fun s => { s with pre := #[], unsupported := false }
+      let lo ← stampExpr prog tys md .current 0 lo
+      let hi ← stampExpr prog tys md .current 0 hi
+      let s ← get
+      if s.unsupported then return (l, cmds.push (stampUnsupportedCheck label md))
+      let k ← freshIntVar "$bound"
+      let n ← freshIntVar "$boundHi"
+      modify fun s => { s with counters := k :: s.counters }
+      let (head, next) := (← freshStampLabel "$forallHead", ← freshStampLabel "$forallBody")
+      let cont ← freshStampLabel "$forallNext"
+      let assign x v := IRCmd.cmd (.set (.var x) (.det v) md)
+      let ki := mkFvar k.name
+      emitBlock (l, { cmds := (cmds ++ s.pre ++ #[assign k lo, assign n hi]).toList,
+                        transfer := .jump head })
+      let lt := mkCallAt "Int.Lt" (.arrow .int (.arrow .int .bool)) [ki, mkFvar n.name]
+      emitBlock (head, { cmds := [], transfer := .condGoto lt next cont md })
+      let (bl, bcmds) ← stampCheck prog tys label md mk (next, #[]) (instBound 0 ki body)
+      let inc := mkCallAt "Int.Add" (.arrow .int (.arrow .int .int)) [ki, intLit 1]
+      emitBlock (bl, { cmds := (bcmds.push (assign k inc)).toList, transfer := .jump head })
+      return (cont, #[])
+
+/-- The block `l` being built, with its commands so far, after the command `c`: an `assert` or an
+`assume` by `stampCheck`, a `cover` by `stampAnnotation`. -/
+def stampCmd (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy) :
+    Label × Array IRCmd → IRCmd → StampM (Label × Array IRCmd)
+  | seg, .cmd (.assert l e md) => stampCheck prog tys l md (fun e => .cmd (.assert l e md)) seg e
+  | seg, .cmd (.assume l e md) => stampCheck prog tys l md (fun e => .cmd (.assume l e md)) seg e
+  | (b, cs), .cmd (.cover l e md) => do
+    return (b, cs ++ (← stampAnnotation prog tys l e md fun e => .cmd (.cover l e md)).toArray)
+  | (b, cs), c => pure (b, cs.push c)
+
+/-- The declared types of the variables of `p`: its inputs, outputs, the globals of `prog`, and
+the variables its body declares. -/
+def varTypes (prog : UnorderedProgram) (p : Procedure) : Core.Expression.Ident → Option LMonoTy :=
+  let decls := p.inputs ++ p.outputs ++ prog.globals ++ ((p.body.map fun b =>
+    b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun
+      | .cmd (.init x ty _ _) => some (x, ty)
+      | _ => none).getD [])
+  fun x => (decls.lookup x).bind fun ty => LTy.toMonoType? (ty : LTy)
+
+/-- The body `b` of `p` with its annotations lowered (`stampCmd`), a block split where a
+quantifier is expanded into a loop or a guarded annotation into a branch, each handler covering
+the blocks split off a block it covers, and, when it hoisted a read, expanded a quantifier or has a
+`snapshot`, a new entry block that records the entry state under `entryLabel` and declares the
+targets of the hoisted reads and the counters. -/
+def stampBody (prog : UnorderedProgram) (p : Procedure) (b : Body) : Body :=
+  let tys := varTypes prog p
+  let step : Label × LBlock → StampM (Label × List Label) := fun (l, blk) => do
+    let n := (← get).blocks.size
+    let (l', cmds) ← blk.cmds.foldlM (stampCmd prog tys) (l, #[])
+    emitBlock (l', { blk with cmds := cmds.toList })
+    return (l, ((← get).blocks.toList.drop n).map (·.1) |>.filter (· != l))
+  let (split, s) := (b.cfg.blocks.mapM step).run { labels := b.cfg.blocks.map (·.1) }
+  let blocks := s.blocks.toList
+  let handlers := b.handlers.map fun h =>
+    { h with covered := h.covered ++ (split.filter (h.covered.contains ·.1)).flatMap (·.2) }
+  let b := { b with handlers }
+  let snaps := blocks.any fun (_, blk) => blk.cmds.any (· matches .snapshot ..)
+  if s.decls.isEmpty && !snaps then { b with cfg := { b.cfg with blocks } } else
+    let entry := freshLabel "$stampsEntry" (blocks.map (·.1))
+    let start : LBlock := { cmds := .snapshot entryLabel .empty :: s.decls.toList,
+                            transfer := .jump b.cfg.entry }
+    { b with cfg := { entry, blocks := (entry, start) :: blocks } }
+
+/-- Whether `e` has a time binder. -/
+partial def hasStamp : Expr → Bool
+  | .read _ (.stateAt _ _) _ => true
+  | .read _ l _ => l.exprs.any hasStamp
+  | .abs _ _ _ b => hasStamp b
+  | .quant _ _ _ _ tr b => hasStamp tr || hasStamp b
+  | .app _ f a | .eq _ f a => hasStamp f || hasStamp a
+  | .ite _ c t f => hasStamp c || hasStamp t || hasStamp f
+  | _ => false
+
+/-- A postcondition `e` as a condition at a return of the body: a read of an input `x` in `ins`,
+which a postcondition reads at its entry value, is `x@entry`, and a read of `old g`, for `g` in
+`olds` (an in-out formal or a global), is `g@entry`. -/
+partial def postAtReturn (ins olds : List Core.Expression.Ident) : Expr → Expr
+  | e@(.read m (.var x) ty) =>
+    if ins.contains x then .read m (.stateAt e .entry) none
+    else match olds.find? (oldIdent · == x) with
+      | some g => .read m (.stateAt (.read m (.var g) ty) .entry) none
+      | none => e
+  | .read m (.field o f) ty => .read m (.field (postAtReturn ins olds o) f) ty
+  | .read m (.elem a i) ty =>
+    .read m (.elem (postAtReturn ins olds a) (postAtReturn ins olds i)) ty
+  | .read m (.stateAt e t) ty => .read m (.stateAt (postAtReturn ins olds e) t) ty
+  | .app m f a => .app m (postAtReturn ins olds f) (postAtReturn ins olds a)
+  | .eq m a b => .eq m (postAtReturn ins olds a) (postAtReturn ins olds b)
+  | .ite m c a b =>
+    .ite m (postAtReturn ins olds c) (postAtReturn ins olds a) (postAtReturn ins olds b)
+  | .abs m n ty b => .abs m n ty (postAtReturn ins olds b)
+  | .quant m k n ty tr b => .quant m k n ty (postAtReturn ins olds tr) (postAtReturn ins olds b)
+  | e => e
+
+/-- `p` with each postcondition that has a time binder checked in its body instead: an `assert`
+of it (an `assume` for a free one), as `postAtReturn` reads it, at the end of each block that
+returns. The run then evaluates its reads as those of an annotation, in the body's states. A
+procedure without a body loses these postconditions: a call of it stops the run before its
+postconditions are assumed (`callsWithoutBody`, or the stop that a precondition marks). -/
+def postsInBody (globals : List Core.Expression.Ident) (p : Procedure) : Procedure :=
+  match p.body with
+  | none => { p with ensures := p.ensures.filter (!hasStamp ·.cond) }
+  | some b =>
+    let outs := p.outputs.map (·.1)
+    let ins := (p.inputs.map (·.1)).filter (!outs.contains ·)
+    let olds := (p.inputs.map (·.1)).filter outs.contains ++ globals
+    let labeled := p.ensures.zip (postconditionLabels (p.ensures.map (·.label)))
+    let checks : List IRCmd := (labeled.filter (hasStamp ·.1.cond)).map fun (post, label) =>
+      let md := if post.md.getPropertySummary.isSome then post.md
+        else post.md.withPropertySummary "postcondition"
+      let e := postAtReturn ins olds post.cond
+      if post.free then .cmd (.assume label e md) else .cmd (.assert label e md)
+    if checks.isEmpty then p else
+    { p with
+      ensures := p.ensures.filter (!hasStamp ·.cond)
+      body := some { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+        match blk.transfer with
+        | .finish _ => (l, { blk with cmds := blk.cmds ++ checks })
+        | _ => (l, blk) } } }
+
+/-- `prog` with the time binders of its annotations lowered for the run: its postconditions with
+time binders checked in the bodies (`postsInBody`), then the annotations of each body lowered by
+`stampBody`. -/
+def lowerStamps (prog : UnorderedProgram) : UnorderedProgram :=
+  let globals := prog.globals.map (·.1)
+  prog.mapProcedures fun p =>
+    let p := postsInBody globals p
+    { p with body := p.body.map (stampBody prog p) }
+
+/-- The name of a procedure of `prog` with a time binder (`hasStamp`) in a precondition, a
+postcondition, a loop invariant, a command or a jump condition, and which of these it is in.
+After `lowerStamps` there is none in a postcondition or an annotation; the front ends place time
+binders only there. -/
+def stampLeft? (prog : UnorderedProgram) : Option (String × String) :=
+  prog.procedures.findSome? fun p =>
+    let any (es : List Expr) := es.any hasStamp
+    let blocks := (p.body.map (·.cfg.blocks)).getD []
+    let kind? :=
+      if any (p.requires.map (·.cond)) then some "a precondition"
+      else if any (p.ensures.map (·.cond)) then some "a postcondition"
+      else if p.body.any (fun b => any (b.invariants.flatMap (·.invariants.map (·.2)))) then
+        some "a loop invariant"
+      else if blocks.any (fun (_, blk) => any (blk.cmds.flatMap ProgramNames.cmdExprs)) then
+        some "a command"
+      else if blocks.any (fun (_, blk) => any blk.transfer.guards) then some "a jump condition"
+      else none
+    kind?.map (p.name, ·)
+
 def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
-  let prog := prog.mapProcedures fun p => { p with body := p.body.map invariantsAsAsserts }
+  let prog := lowerStamps <|
+    prog.mapProcedures fun p => { p with body := p.body.map invariantsAsAsserts }
+  if let some (p, kind) := stampLeft? prog then
+    throw s!"procedure {p}: a time binder in {kind}, which the run does not evaluate"
   let typed ← match ← runPasses (sharedPasses true ++ interpreterPasses) (.unordered prog) with
     | .unordered p => pure p
     | .ordered _ => throw "the shared passes gave an ordered program"
@@ -766,10 +1255,25 @@ def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
         reference type {Std.format t}"
       else pure ()
 
+/-- The body `b` with, when it records its entry state (`snapshot entryLabel`), a
+`snapshot releaseLabel` at the end of each block that returns, which drops the records of the
+body and of the calls it made: nothing reads them after the return. So a run holds the records of
+the calls in progress only. -/
+def releaseAtReturns (b : Body) : Body :=
+  if !b.cfg.blocks.any (·.2.cmds.any fun | .snapshot l _ => l == entryLabel | _ => false) then b
+  else { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+    match blk.transfer with
+    | .finish _ => (l, { blk with cmds := blk.cmds ++ [.snapshot releaseLabel .empty] })
+    | _ => (l, blk) } }
+
+/-- `prog` lowered for a run (`lower`) and type-checked, with the records of the entry state
+released at each return (`releaseAtReturns`), after the type checker, which allows one snapshot
+per label. -/
 def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
   (refuseRefFunctions prog).mapError StopReason.typeError
   let prog ← (lower prog).mapError StopReason.lowering
   let prog ← (TypeCheck.run .lowered prog).mapError StopReason.typeError
+  let prog := prog.mapProcedures fun p => { p with body := p.body.map releaseAtReturns }
   unless Concretized.check prog do
     throw (.invalidDatatypes "the lowered program does not declare $Composite with $MkComposite, \
       and $TypeTag with a tag for each class and array type and for $NoObject")

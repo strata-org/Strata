@@ -59,6 +59,7 @@ def locReads : Location → List (Expr × Expr × String × Expr)
   | .var _ => []
   | .field o _ => fieldReads o
   | .elem a i => fieldReads a ++ fieldReads i
+  | .stateAt _ _ => []
 end
 
 /-- The assumptions of the reads of fields of constrained declared types in the expressions of
@@ -231,7 +232,7 @@ def lowerLive (ctx : Ctx) (p : Procedure) (b : Body) : Body :=
   let info := Liveness.analyze p (heads b)
   { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
     let us := units blk.cmds
-    let after := Liveness.liveAfterCmds (info.handlerLiveOf l) (info.liveOutOf l)
+    let after := Liveness.liveAfterCmds info.scope (info.handlerLiveOf l) (info.liveOutOf l)
       { blk with cmds := us.map (·.1) }
     let cmds := us.zipIdx.flatMap fun ((c, tail), i) =>
       match nondetWrite? c with

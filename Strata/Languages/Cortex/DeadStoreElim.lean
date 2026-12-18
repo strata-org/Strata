@@ -23,7 +23,9 @@ Nothing else is deleted: a declaration, a `call`, a `new`, a field command, an
 callee reads the first, and `LowerCTE` checks the second.
 
 Liveness follows the handler edges, so a store that a covering handler can
-observe is live at every later command of the block that may throw.
+observe is live at every later command of the block that may throw. A
+`snapshot` reads every variable in scope, so a store that only a later `x@l`
+reads is live up to the snapshot `l`.
 -/
 
 namespace Cortex.DeadStoreElim
@@ -37,14 +39,14 @@ private def isSelfCopy (x : Core.Expression.Ident) : ExprOrNondet CortexExpressi
   | _ => false
 
 /-- `blk` without its dead stores, and how many were deleted. -/
-private def sweepBlock (vs : Vars) (hl out : VarSet) (blk : LBlock) : LBlock × Nat :=
+private def sweepBlock (vs : Vars) (scope hl out : VarSet) (blk : LBlock) : LBlock × Nat :=
   let (cmds, _, deleted) := blk.cmds.foldr (init := (([] : List IRCmd), liveBeforeTransfer out blk, 0))
     fun c (cmds, live, deleted) =>
       match c with
       | .cmd (.set (.var x) rhs _) =>
         if vs.isPlain x.name && rhsIsTotal rhs && (!live.contains x.name || isSelfCopy x rhs) then (cmds, live, deleted + 1)
-        else (c :: cmds, liveBeforeCmd hl c live, deleted)
-      | c => (c :: cmds, liveBeforeCmd hl c live, deleted)
+        else (c :: cmds, liveBeforeCmd scope hl c live, deleted)
+      | c => (c :: cmds, liveBeforeCmd scope hl c live, deleted)
   ({ blk with cmds }, deleted)
 
 /-- `p` without its dead stores, or `none` when it has none. -/
@@ -54,7 +56,7 @@ def onProcedure (prog : UnorderedProgram) (p : Procedure) : Option Procedure := 
   let info := analyze p b
   let (blocks, deleted) := b.cfg.blocks.foldl (init := ((#[] : Array (Label × LBlock)), 0))
     fun (blocks, deleted) (l, blk) =>
-      let (blk, n) := sweepBlock vs (info.handlerLiveOf l) (info.liveOutOf l) blk
+      let (blk, n) := sweepBlock vs info.scope (info.handlerLiveOf l) (info.liveOutOf l) blk
       (blocks.push (l, blk), deleted + n)
   if deleted > 0 then some { p with body := some { b with cfg := { b.cfg with blocks := blocks.toList } } }
   else none

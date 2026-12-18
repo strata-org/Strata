@@ -1027,20 +1027,20 @@ info: invalid Cortex program: 'main': the postcondition of an entry procedure re
   { q with ensures := [{ label := "gKept", cond := .eq (.var "old g") (i32v 0),
                          summary := none, source := at_ 130 }] } }
 
--- Only a global has an entry value: a postcondition may not read `old` of a parameter.
+-- Only an input or a global has an entry value: a postcondition may not read `old` of an output.
 meta def oldParam : Wire.Program :=
   { composites := [], constrained := [],
     procedures := [
       { name := "f", inputs := [{ name := "x", ty := .int }],
         outputs := [{ name := "r", ty := .int }], throws := none, requires := [],
         entry := false, source := at_ 170,
-        ensures := [{ label := "kept", cond := .eq (.var "r") (.var "old x"), summary := none,
+        ensures := [{ label := "kept", cond := .eq (.var "x") (.var "old r"), summary := none,
                       source := at_ 171 }],
         body := some { entry := "b0", handlers := [], blocks := [
           blk "b0" [.set "r" (some (.var "x")) (at_ 172)] (.finish (at_ 173))] } }] }
 
 /--
-info: invalid Cortex program: 'f': the postcondition reads the entry value of 'x', but only a global has one
+info: invalid Cortex program: 'f': the postcondition reads the entry value of 'r', but only an input or a global has one
 -/
 #guard_msgs in
 #eval typeCheck oldParam
@@ -3291,9 +3291,8 @@ info: a read of the field Box.v that is not the whole right-hand side of an assi
 #guard_msgs in
 #eval decodeFieldRhs (.op "Int.Add" [.field (.var "x") "Box" "v", .int 1])
 
-/--
-info: a read of the field Box.v that is not the whole right-hand side of an assignment is not supported; assign it to a variable first
--/
+-- A field read in the condition of an `assert` is a location read.
+/-- info: decoded -/
 #guard_msgs in
 #eval match wireToCortex
     { composites := [{ name := "Box", extending := [], fields := [{ name := "v", ty := i32 }] }],
@@ -3303,5 +3302,93 @@ info: a read of the field Box.v that is not the whole right-hand side of an assi
          .assert "a" (.eq (.field (.var "x") "Box" "v") (.int 7)) none (at_ 412)]] } with
   | .ok _ => IO.println "decoded"
   | .error m => IO.println m
+
+/-! ## `old`, and field and array element reads, in conditions -/
+
+/-- The translation of `e` as a condition, or the error. -/
+meta def cond (e : Wire.Expr) : String :=
+  match e.toCond with
+  | .ok c => Cortex.TestCortex.pp c
+  | .error m => s!"error: {m}"
+
+/-- info: ((Int.Add(x)((y)@entry) == z))@entry -/
+#guard_msgs in
+#eval IO.println (cond (.old (.eq (.op "Int.Add" [.var "x", .old (.var "y")]) (.var "z"))))
+
+-- Binders nest: an `old` inside another one is kept.
+/-- info: ((x)@entry)@entry -/
+#guard_msgs in
+#eval IO.println (cond (.old (.old (.var "x"))))
+
+/-- info: (f((x)@entry))@entry -/
+#guard_msgs in
+#eval IO.println (cond (.old (.op "f" [.old (.var "x")])))
+
+-- `old g` is `old` of `g`, also inside an `old`.
+/-- info: ((g)@entry == (Int.Add((g)@entry)(x))@entry) -/
+#guard_msgs in
+#eval IO.println (cond (.eq (.var "old g") (.old (.op "Int.Add" [.var "old g", .var "x"]))))
+
+-- Fields and array elements are read in a condition, under `old` and outside it.
+/-- info: (a[(k)@entry] == (this.f[k])@entry) -/
+#guard_msgs in
+#eval IO.println (cond (.eq (.elem (.var "a") (.old (.var "k")))
+  (.old (.elem (.field (.var "this") "C" "f") (.var "k")))))
+
+/-- info: (this)@entry.count -/
+#guard_msgs in
+#eval IO.println (cond (.field (.old (.var "this")) "C" "count"))
+
+/-- A procedure `p` with input `x`, a precondition `pre` and the commands `cmds` in one block
+that branches on `br`. -/
+meta def procWith (pre : Option Wire.Expr) (cmds : List Cmd) (br : Wire.Expr := .bool true)
+    (posts : List Wire.Postcondition := []) : Wire.Program :=
+  { composites := [], constrained := [], procedures := [
+      { name := "p", inputs := [{ name := "x", ty := .int }], outputs := [], throws := none,
+        requires := pre.toList.map ({ cond := ·, summary := none }), entry := false,
+        source := at_ 1, ensures := posts,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" cmds (.condGoto br "b1" "b1" (at_ 2)), blk "b1" [] (.finish (at_ 3))] } }] }
+
+/-- The error of the translation of `p` to Cortex, or `accepted`. -/
+meta def wireErr (p : Wire.Program) : String :=
+  match p.toCortex with
+  | .ok _ => "accepted"
+  | .error m => m
+
+meta def oldX : Wire.Expr := .eq (.old (.var "x")) (.int 0)
+
+/-- info: accepted -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.assert "a" oldX none (at_ 4), .assume "b" oldX (at_ 5)]
+  (posts := [{ label := "e", cond := oldX, summary := none, source := at_ 6 }])))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in a precondition -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith (some oldX) []))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in an assignment -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.set "x" (some (.old (.var "x"))) (at_ 4)]))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in a branch condition -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [] (br := oldX)))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in an init -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.init "y" .int (some (.old (.var "x"))) (at_ 4)]))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in a call argument -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.call [] "p" [.old (.var "x")] (at_ 4)]))
+
+/-- info: old is accepted only in the conditions of postconditions, asserts, assumes and loop invariants, not in this position -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.writeField (.old (.var "x")) "C" "f" (.int 0) (at_ 4)]))
+
+/-- info: an array read in an assignment is not supported; read it with readElem first -/
+#guard_msgs in
+#eval IO.println (wireErr (procWith none [.set "x" (some (.elem (.var "a") (.int 0))) (at_ 4)]))
 
 end Cortex.WireTest

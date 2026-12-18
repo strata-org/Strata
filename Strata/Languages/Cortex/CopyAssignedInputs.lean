@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.Module
+import Strata.Languages.Cortex.Semantics
 
 /-!
 # Local copies of assigned inputs
@@ -73,17 +74,40 @@ def withCopies (b : Body) (copies : List IRCmd) : Body :=
 def renameVar (xs : List String) (x : Core.Expression.Ident) : Core.Expression.Ident :=
   if xs.contains x.name then copyName x else x
 
-/-- `e` with every free variable whose name is in `xs` renamed to its copy. -/
-def renameExpr (xs : List String) (e : Expr) : Expr :=
-  e.substFvarsBy fun x =>
-    if xs.contains x.name then some (.read Core.coreLoc (.var (copyName x)) none) else none
+mutual
+/-- `e` at the ambient stamp `s` with every read of a variable whose name is in `xs`, bound to
+`current`, renamed to its copy. A read bound to another stamp is kept: it reads the variable's
+value in another state, which its copy does not hold. -/
+def renameExpr (xs : List String) : Expr → (s : StateLabel := .current) → Expr
+  | .const m c, _ => .const m c
+  | .op m o ty, _ => .op m o ty
+  | .bvar m i, _ => .bvar m i
+  | .read m l ty, s => renameRead xs m ty l s
+  | .abs m n ty e, s => .abs m n ty (renameExpr xs e s)
+  | .quant m k n ty tr e, s => .quant m k n ty (renameExpr xs tr s) (renameExpr xs e s)
+  | .app m f e, s => .app m (renameExpr xs f s) (renameExpr xs e s)
+  | .ite m c t e, s => .ite m (renameExpr xs c s) (renameExpr xs t s) (renameExpr xs e s)
+  | .eq m a b, s => .eq m (renameExpr xs a s) (renameExpr xs b s)
+/-- The read of a location at the ambient stamp `s` with the reads of variables named in `xs`
+and bound to `current` renamed to their copies. -/
+def renameRead (xs : List String) (m : Core.ExpressionMetadata) (ty : Option Lambda.LMonoTy) :
+    Location → (s : StateLabel := .current) → Expr
+  | .var x, .current =>
+    if xs.contains x.name then .read m (.var (copyName x)) none else .read m (.var x) ty
+  | .var x, .entry => .read m (.var x) ty
+  | .var x, .custom _ => .read m (.var x) ty
+  | .field o f, s => .read m (.field (renameExpr xs o s) f) ty
+  | .elem a i, s => .read m (.elem (renameExpr xs a s) (renameExpr xs i s)) ty
+  | .stateAt e t, _ => .read m (.stateAt (renameExpr xs e t) t) ty
+end
 
 /-- A location with the variables named in `xs` renamed to their copies: the variable it is,
-and the variables its receiver, array and index read. -/
+and the variables its receiver, array and index read. A location read at a stamp is kept. -/
 def renameLoc (xs : List String) : Location → Location
   | .var x => .var (renameVar xs x)
   | .field o f => .field (renameExpr xs o) f
   | .elem a i => .elem (renameExpr xs a) (renameExpr xs i)
+  | .stateAt e l => .stateAt e l
 
 /-- A base command with the variables named in `xs` renamed to their copies. -/
 def renameBaseCmd (xs : List String) : Cmd CortexExpression → Cmd CortexExpression
@@ -113,6 +137,7 @@ def renameCmd (xs : List String) : IRCmd → IRCmd
   | .throw e md => .throw (renameExpr xs e) md
   | .opaque x ty tag keys md =>
     .opaque (renameVar xs x) ty tag (keys.map fun (k, t) => (renameExpr xs k, t)) md
+  | .snapshot l md => .snapshot l md
 
 /-- A transfer with the variables named in `xs` renamed to their copies. -/
 def renameTransfer (xs : List String) (tr : TransferCmd Label CortexExpression) :
@@ -138,10 +163,26 @@ def copiedInputs (p : Procedure) (b : Body) : List (Core.Expression.Ident × Cor
 def copyCmds (ins : List (Core.Expression.Ident × Core.Expression.Ty)) : List IRCmd :=
   ins.map fun (x, t) => .cmd (.init (copyName x) t (.det (.read Core.coreLoc (.var x) none)) .empty)
 
-/-- `p` with a local copy of each input that its body assigns and that is not an output. -/
+/-- The body `b` records no snapshot, and neither `b` nor the conditions of `p` read a state at a
+snapshot label (`LocExpr.noCustomStamp`). -/
+def snapshotFree (p : Procedure) (b : Body) : Bool :=
+  (b.cfg.blocks.all fun (_, blk) =>
+    blk.cmds.all (fun c => !(c matches .snapshot ..) && c.exprs.all (·.noCustomStamp)) &&
+    blk.transfer.guards.all (·.noCustomStamp)) &&
+  b.invariants.all (·.invariants.all (·.2.noCustomStamp)) &&
+  p.requires.all (·.cond.noCustomStamp) && p.ensures.all (·.cond.noCustomStamp)
+
+/-- `p` with a local copy of each input that its body assigns and that is not an output. A body
+with a computation that has a time binder (`Body.computationsTimePure`) is refused, and so is a
+procedure that records a snapshot or reads a state at a snapshot label (`snapshotFree`). -/
 def copyInputs (p : Procedure) : Except String Procedure := do
   let some b := p.body | return p
   b.refuseHandlers "CopyAssignedInputs"
+  if !b.computationsTimePure then
+    throw s!"CopyAssignedInputs: a computation of '{p.name}' has a time binder"
+  if !snapshotFree p b then
+    throw s!"CopyAssignedInputs: '{p.name}' has a snapshot label, which the routes to Core do \
+      not support"
   let ins := copiedInputs p b
   if ins.isEmpty then return p
   return { p with body := some (withCopies (renameBody (ins.map (·.1.name)) b) (copyCmds ins)) }

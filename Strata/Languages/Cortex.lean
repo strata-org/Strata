@@ -25,6 +25,7 @@ public import Strata.Languages.Cortex.LangDef
 public import Strata.Languages.Cortex.LangDefProps
 public import Strata.Languages.Cortex.OrderingCorrect
 public import Strata.Languages.Cortex.TrivialPassesCorrect
+public import Strata.Languages.Cortex.EntryReadsCorrect
 public import Strata.Languages.Cortex.PruneUnreachableCorrect
 public import Strata.Languages.Cortex.SafeRefsProps
 public import Strata.Languages.Cortex.TypedRunProps

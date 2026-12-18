@@ -46,13 +46,14 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
-/-- A variable that an expression of a command reads is one the command uses. -/
-theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs) {x : Core.CoreIdent}
-    (hx : x ∈ LocExpr.fvs e) : x ∈ c.usedVars := by
+/-- A variable that an expression without a time binder of a command reads is one the command uses.
+-/
+theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs) (ho : e.timePure = true)
+    {x : Core.CoreIdent} (hx : x ∈ LocExpr.fvs e) : x ∈ c.usedVars := by
   unfold IRCmd.usedVars
   split <;> first
     | exact List.mem_flatMap.mpr ⟨e, he, hx⟩
-    | exact List.mem_flatMap.mpr ⟨e, he, LocExpr.fvs_sub_hfvs e x hx⟩
+    | exact List.mem_flatMap.mpr ⟨e, he, LocExpr.fvs_sub_hfvs e x ho hx⟩
 
 /-- A command whose expressions may not read locations that are not variables uses the variables
 its expressions' erasures read. -/
@@ -68,10 +69,12 @@ theorem IRCmd.hfvs_mem_usedVars_of_not_readsOK {c : IRCmd} (h : ¬ ReadsOK c) {e
   rw [IRCmd.usedVars_of_not_readsOK h]
   exact List.mem_flatMap.mpr ⟨e, he, hx⟩
 
-/-- A body whose names have no prefix `$heap` has commands and conditions that name none, and
-handlers that bind none. -/
-theorem body_off {Γ : UnorderedProgram} {b : Body}
-    (h : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name) :
+/-- A body without a time binder whose names have no prefix `$heap` has commands and conditions that
+name none, and handlers that bind none. The program has no state-reading function. -/
+theorem body_off {Γ : UnorderedProgram}
+    (hS : Γ.stateFunctions = []) {b : Body}
+    (h : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name)
+    (hold : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs, e.timePure = true) :
     (∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdOff Γ c) ∧
     (∀ lb ∈ b.cfg.blocks, ∀ e lt lf md, lb.2.transfer = .condGoto e lt lf md →
       ExprOffHeap (eraseExpr Γ e)) ∧
@@ -85,15 +88,16 @@ theorem body_off {Γ : UnorderedProgram} {b : Body}
     hu x (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.mpr
       ⟨c, hc, List.mem_append_left _ hx⟩)⟩)
   refine ⟨fun lb hlb c hc =>
-      ⟨fun e he x hx => husedVars lb hlb c hc x (IRCmd.fvs_mem_usedVars he hx),
-        fun hr e he => ?_, fun y hy => ?_⟩,
-    fun lb hlb e lt lf md htr => expr_off fun x hx => hu x ?_,
+      ⟨fun e he x hx =>
+          husedVars lb hlb c hc x (IRCmd.fvs_mem_usedVars he (hold lb hlb c hc e he) hx),
+        fun hr e he => ?_, fun y hy => ?_, hold lb hlb c hc, hS⟩,
+    fun lb hlb e lt lf md htr => expr_off hS fun x hx => hu x ?_,
     fun hd' hh => h _ (List.mem_append_right _ (List.mem_map_of_mem hh))⟩
   · cases hre : e.hasRead
     · rfl
     · exact absurd pfx_heapVar (husedVars lb hlb c hc heapIdent
         (IRCmd.hfvs_mem_usedVars_of_not_readsOK hr he
-          (LocExpr.heapIdent_mem_hfvs_of_hasRead e hre)))
+          (LocExpr.heapIdent_mem_hfvs_of_hasRead e hre (hold lb hlb c hc e he))))
   · have hmem : ∀ x : Core.Expression.Ident, x ∈ c.updated ∨ x ∈ c.declared →
         ¬ pfx.isPrefixOf x.name := by
       rintro x (hx | hx)
@@ -171,7 +175,8 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
     (hin : HeapInputOK Γ) :
     FrameOK Γ Γ' refIns refPars (declAnn Γ p b) fr fr' := by
   subst hfb
-  obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) hoff
+  obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) (run_stateFunctions_nil hrun) hoff ((run_progTimePure
+      hrun hp).2.2 _ hb)
   obtain ⟨-, hnt, hct⟩ := run_bodyChecks hrun hp hb
   refine ⟨⟨hlower, hthrows, hvars, hexits, hexitsChk, hco, hgo, hbo,
     fun lb hlb x t e md hc m hm =>
@@ -252,7 +257,8 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
       | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ => exact hm
       | .new .., _ | .newArray .., _ | .readElem .., _
       | .writeElem .., _ | .arrayLength .., _ | .instanceOf .., _ | .instanceOfComponent .., _
-      | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ | .opaque .., _ => exact hm
+      | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ | .opaque .., _
+      | .snapshot .., _ => exact hm
   have hbs : ∀ (bs : List (Label × LBlock)) (m : List (String × String)), (∀ lb ∈ bs, ∀ x t e md,
       IRCmd.cmd (.init x t e md) ∈ lb.2.cmds → x.name = y → constrainedName? Γ t = none) →
       m.lookup y = none →

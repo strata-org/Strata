@@ -51,6 +51,7 @@ mutual
   | .var _ => []
   | .field o _ => boxedTys o
   | .elem a i => boxedTys a ++ boxedTys i
+  | .stateAt e _ => boxedTys e
 end
 
 def lowerExpr : Expr → Expr :=
@@ -69,7 +70,11 @@ def mkDatatype (name : String) (ctors : List (LConstr Unit)) (dflt : String) : L
   have h : cs.length != 0 := by simp only [cs]; split <;> simp_all
   { name, typeArgs := [], constrs := cs, constrs_ne := h }
 
+/-- The lowering of `$Dynamic`: refused for a program with state-reading functions, whose
+signatures the renaming of types does not reach. -/
 def run (p : UnorderedProgram) : Except String UnorderedProgram :=
+  if !p.stateFunctions.isEmpty then
+    .error "LowerDynamic: a program with state-reading functions is not supported" else
   let tys := (programExprs p).flatMap boxedTys |>.foldl (fun acc t => if acc.contains t then acc else acc ++ [t]) []
   let boxDt := mkDatatype boxTy (tys.map fun t => { name := ⟨boxCtor t, ()⟩, args := [(⟨boxField t, ()⟩, t)] }) "$NoBox"
   let q := p.mapProcedures fun pr => { pr with body := pr.body.map (mapBody (fun c => [mapCmdExprs lowerExpr id c]) lowerExpr) }

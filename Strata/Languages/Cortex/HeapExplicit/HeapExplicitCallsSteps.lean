@@ -91,8 +91,8 @@ theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
     {v : SemValue} (hv : IsOfTy f v compositeTy) (hsv : SafeRef f s.heap v)
     (hann : ∀ m, ann x = some m → m = compositeTy)
     (hrv : ∀ m, rv.lookup x.name = some m → m = compositeTy) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := s.env.store.update x v }, s.heap, none⟩
-      ⟨{ s'.env with store := s'.env.store.update x v }, s'.heap, none⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := s.env.store.update x v }, s.heap, none, s.times⟩
+      ⟨{ s'.env with store := s'.env.store.update x v }, s'.heap, none, s'.times⟩ := by
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   have hne : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → y ≠ x := fun y hy he =>
     hx (he ▸ hy)
@@ -131,8 +131,8 @@ theorem SRel.write {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Iden
     (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hv : SafeRef s.env.factory s.heap v)
     (hx : ¬ pfx.isPrefixOf x.name) :
-    SRel Γ f ann ts rv ⟨{ s.env with store := σ₁ }, s.heap, s.exn⟩
-      ⟨{ s'.env with store := σ₁' }, s'.heap, s'.exn⟩ := by
+    SRel Γ f ann ts rv ⟨{ s.env with store := σ₁ }, s.heap, s.exn, s.times⟩
+      ⟨{ s'.env with store := σ₁' }, s'.heap, s'.exn, s'.times⟩ := by
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   have hkt := updateState_keepsTy hu hst
   obtain ⟨hsx, hrest⟩ := written_only (.inr hu)
@@ -478,7 +478,7 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg hd.target
-        ⟨{ s₁.env with store := s₁.env.store.update hd.binder v }, s₁.heap, none⟩) := by
+        ⟨{ s₁.env with store := s₁.env.store.update hd.binder v }, s₁.heap, none, s₁.times⟩) := by
   intro refIns refPars ann fr fr' hok c' hc
   obtain ⟨rfl, -, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
     cfgRel_inBlock hc
@@ -710,7 +710,7 @@ theorem unwrapNull_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     (hu : UpdateState Core.Expression s.env.store y w σ₁) :
     CfgGoal Γ Γ' f (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent (Program.unordered Γ).ctx s.env.factory x n pre md]
-      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none⟩) := by
+      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none, s.times⟩) := by
   intro refIns refPars ann fr fr' hok c' hc
   obtain ⟨rfl, htr, s', tl, post, rest, rest', rfl, hs, hse, hcs, htl, hpost, hr⟩ :=
     cfgRel_inBlock hc

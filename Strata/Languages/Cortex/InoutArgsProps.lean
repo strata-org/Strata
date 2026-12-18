@@ -65,6 +65,8 @@ theorem run_eq {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   · rename_i hn
     simp only [Except.ok.injEq] at h
     refine ⟨h ▸ rfl, fun p hp b hb lb hlb c hc => ?_⟩
@@ -73,6 +75,19 @@ theorem run_eq {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
     have h2 := h1 lb hlb
     simp only [Option.map_eq_none_iff, List.findSome?_eq_none_iff] at h2
     exact h2 c hc
+
+/-- A program the pass accepts has no refusal for its time binders
+(`UnorderedProgram.timeBinderRefusal?`). -/
+theorem run_timeBinderRefusal {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
+    Γ.timeBinderRefusal? = none := by
+  unfold run at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  · assumption
 
 /-- A call the pass does not refuse has no target of `copyPositions` that is a target of the call
 more than once, no argument of `snapPositions` of a class type, and no argument that is a field

@@ -602,7 +602,8 @@ private theorem int_inhabited : ElemInhabited Γ₀ fac .int :=
 private def heap₀ : HeapA := ⟨0, fun _ => "", fun _ => 0, fun _ _ => 0⟩
 
 /-- A state of the examples: the store `σ`, the model's factory and the heap `h`. -/
-private noncomputable abbrev st (σ : Store) (h : HeapA) : CState := ⟨⟨σ, fac⟩, sv heapTy h, none⟩
+private noncomputable abbrev st (σ : Store) (h : HeapA) : CState :=
+    ⟨⟨σ, fac⟩, sv heapTy h, none, .init (bindStore []) (sv heapTy heap₀)⟩
 
 /-- An object that `a` holds before `a := new int[2]`. -/
 private abbrev composite₀ : CompositeA := (0, "", 0)
@@ -716,7 +717,8 @@ theorem negLength_fails :
     _, rfl, ?_⟩
   have he : eraseExpr Γ₀ nonNegT = intLeT (intLitT 0) (apiVar lenVar) := by
     simp [eraseExpr, nonNegT, intLeT, intLitT, apiCall, LExpr.mkApp, mkFvar, apiVar, LocExpr.lower,
-      Location.lower, HeapExplicit.eraseMono_arrow, eraseMono_int, eraseMono_bool]
+      Location.lower, HeapExplicit.eraseMono_arrow, eraseMono_int, eraseMono_bool,
+      UnorderedProgram.findStateFunc?_eq_none (p := Γ₀) rfl]
   show Core.Expression.eval fac (bindStore [(lenVar, sv .int (-1 : Int))])
     (eraseExpr Γ₀ nonNegT) = _
   rw [he]

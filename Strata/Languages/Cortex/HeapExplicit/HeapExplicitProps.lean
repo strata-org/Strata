@@ -181,15 +181,16 @@ postconditions unchanged. -/
   (lowerFrame Γ e.frame).map fun fr => { e with frame := fr }
 
 /-- The entry's frame names no variable with the prefix `$heap` (`FrameFresh`), and its
-postconditions read neither such a variable nor `old $heap`. -/
+postconditions read neither such a variable nor `old $heap`, nor a time binder. -/
 @[expose] def EntryFresh (e : Entry) : Prop :=
   FrameFresh e.frame ∧
-  ∀ post ∈ e.ensures, ∀ x ∈ LocExpr.fvs post.cond,
-    ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar
+  (∀ post ∈ e.ensures, ∀ x ∈ LocExpr.fvs post.cond,
+    ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar) ∧
+  ∀ post ∈ e.ensures, post.cond.timePure = true
 
 /-- The entries of the pass's theorem: entries that name nothing with the prefix `$heap` and
-whose postconditions read neither such a name nor `old $heap` (`EntryFresh`), and whose frame's
-body is the body of the procedure of `Γ` it names. -/
+whose postconditions read neither such a name nor `old $heap` nor a time binder
+(`EntryFresh`), and whose frame's body is the body of the procedure of `Γ` it names. -/
 @[expose] def EntryPre (Γ : UnorderedProgram) (e : Entry) : Prop :=
   EntryFresh e ∧ ∃ p, Γ.findProcedure? e.frame.proc = some p ∧ p.body = some e.frame.body
 
@@ -584,6 +585,51 @@ private theorem run_keeps {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
   obtain ⟨_, -, rfl⟩ := run_ok hrun
   exact ⟨rfl, rfl⟩
 
+/-- The pass keeps the state-reading functions. -/
+theorem run_stateFunctions {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    Γ'.stateFunctions = Γ.stateFunctions := by
+  obtain ⟨_, -, rfl⟩ := run_ok hrun
+  rfl
+
+/-- The pass accepts only a program without state-reading functions
+(`UnorderedProgram.timeBinderRefusal?`). -/
+theorem run_stateFunctions_nil {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    Γ.stateFunctions = [] := by
+  unfold run at hrun
+  dsimp only at hrun
+  split at hrun
+  · cases hrun
+  · split at hrun
+    · cases hrun
+    · split at hrun
+      · cases hrun
+      · split at hrun
+        · cases hrun
+        · split at hrun
+          · cases hrun
+          · split at hrun
+            · cases hrun
+            · rename_i h2
+              simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true,
+                Option.isNone_iff_eq_none] at h2
+              exact (UnorderedProgram.timeBinderRefusal?_none h2.2).2.2.1
+
+/-- The input of the pass has no state-reading function of any name. -/
+theorem run_findStateFunc? {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (n : String) :
+    Γ.findStateFunc? n = none :=
+  UnorderedProgram.findStateFunc?_eq_none (run_stateFunctions_nil hrun) n
+
+/-- The context of the output of the pass has no state-reading function of any name. -/
+theorem ctx_findStateFunc? {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (n : String) :
+    (Program.unordered Γ').ctx.findStateFunc? n = none :=
+  UnorderedProgram.findStateFunc?_eq_none ((run_stateFunctions hrun).trans
+    (run_stateFunctions_nil hrun)) n
+
+/-- The output of the pass has no state-reading functions. -/
+theorem run_stateFunctions_nil' {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    Γ'.stateFunctions = [] :=
+  (run_stateFunctions hrun).trans (run_stateFunctions_nil hrun)
+
 /-- `eraseRefsList` is `eraseRefs` on each type. -/
 private theorem eraseRefsList_eq (Γ : UnorderedProgram) (ts : List LMonoTy) :
     eraseRefsList Γ ts = ts.map (eraseRefs Γ) := by
@@ -616,7 +662,7 @@ theorem run_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     funext t
     simp only [eraseMono, hk, eraseRefs_congr hc]
   refine ⟨hm, ?_, ?_⟩ <;> funext x
-  · exact LocExpr.lower_congr hm (run_findField hrun) x
+  · exact LocExpr.lower_congr hm (run_findField hrun) (run_stateFunctions hrun) x
   · cases x; simp only [eraseTy, hm]
 
 /-! ## The shape of the lowered bodies -/
@@ -724,11 +770,12 @@ theorem lowerCmd_cmd_cases {Γ : UnorderedProgram} {rv : List (String × LMonoTy
   by_cases hrd : ∃ x m o r ty md, b = .set (.var x) (.det (.read m (.field o r) ty)) md
   · exact .inr (.inl hrd)
   have hn : NoLocWrite b := by
-    rintro (_ | _ | _) rr md rfl hl
+    rintro (_ | _ | _ | _) rr md rfl hl
     · simp [CortexExpression, Location.toIdent?] at hl
     · cases rr with
       | det e => exact hw ⟨_, _, e, md, rfl⟩
       | nondet => simp [lowerCmd] at h
+    · simp [lowerCmd] at h
     · simp [lowerCmd] at h
   have hr : (IRCmd.cmd b).fieldRead? = none := by
     cases hb : (IRCmd.cmd b).fieldRead? with
@@ -891,7 +938,7 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
   | newArray x ety n md =>
     obtain ⟨m, rfl, rfl⟩ := lowerCmd_newArray h
     simp [cmdArrayTys, setTo, baseArrayTys]
-  | instanceOfComponent => cases h
+  | instanceOfComponent | snapshot => cases h
   | _ => cases h; simp
 
 /-- Each temporary of a lowered command is a length at `int`. -/
@@ -1291,24 +1338,29 @@ theorem eraseMono_elemMapTy {Γ : UnorderedProgram} {t : LMonoTy} (hI : eraseMon
   simp [hI, ht]
 
 /-- The erasure keeps a write term over a variable heap, an object `o` and a value `e` when it
-keeps `Heap`, `$Composite` and the field's type, and erases `o` and `e`. -/
+keeps `Heap`, `$Composite` and the field's type, and erases `o` and `e`. The program has no
+state-reading function. -/
 theorem eraseExpr_writeT {Γ : UnorderedProgram} {t : LMonoTy} (hH : eraseMono Γ heapTy = heapTy)
     (hR : eraseMono Γ compositeTy = compositeTy) (ht : eraseMono Γ t = t)
+    (hS : Γ.stateFunctions = [])
     (r : FieldRef) (a : String) (o e : Expr) :
     eraseExpr Γ (writeT t (mkFvar a) o (fieldConst r t) e) =
       writeT t (apiVar a) (eraseExpr Γ o) (fieldConst r t) (eraseExpr Γ e) := by
   simp [eraseExpr, LocExpr.lower, Location.lower, writeT, apiCall, LExpr.mkApp, apiVar, mkFvar,
-    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
+    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht,
+    UnorderedProgram.findStateFunc?_eq_none hS]
 
 /-- The erasure keeps a read term over a variable heap and an object `o` when it keeps `Heap`,
-`$Composite` and the field's type, and erases `o`. -/
+`$Composite` and the field's type, and erases `o`. The program has no state-reading function. -/
 theorem eraseExpr_readT {Γ : UnorderedProgram} {t : LMonoTy} (hH : eraseMono Γ heapTy = heapTy)
     (hR : eraseMono Γ compositeTy = compositeTy) (ht : eraseMono Γ t = t)
+    (hS : Γ.stateFunctions = [])
     (r : FieldRef) (a : String) (o : Expr) :
     eraseExpr Γ (readT t (mkFvar a) o (fieldConst r t)) =
       readT t (apiVar a) (eraseExpr Γ o) (fieldConst r t) := by
   simp [eraseExpr, LocExpr.lower, Location.lower, readT, apiCall, LExpr.mkApp, apiVar, mkFvar,
-    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht]
+    fieldConst, eraseMono_arrow, eraseMono_fieldTy ht, hR, hH, ht,
+    UnorderedProgram.findStateFunc?_eq_none hS]
 
 /-- The erasure keeps `$Composite` in a program the pass accepts. -/
 theorem run_eraseMono_compositeTy {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
@@ -1392,53 +1444,57 @@ that reads and writes no such name runs the same way in both. -/
   ¬ pfx.isPrefixOf x.name → σ' x = σ x
 
 mutual
-/-- A free variable of the erasure of an expression is read by the expression or is the heap. -/
-theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) :
-    ∀ (e : LocExpr) (x : Core.CoreIdent) (t : Option LMonoTy),
-      (x, t) ∈ (LocExpr.lower Γ e).freeVars → x ∈ LocExpr.hfvs e
-  | .const _ _, x, t, h => by simp [LocExpr.lower] at h
-  | .op _ _ _, x, t, h => by simp [LocExpr.lower] at h
-  | .bvar _ _, x, t, h => by simp [LocExpr.lower] at h
-  | .read m l ty, x, t, h => by
+/-- A free variable of the erasure of an expression is read by the expression or is the heap. The
+program has no state-reading function. -/
+theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []) :
+    ∀ (e : LocExpr) {s : StateLabel} (x : Core.CoreIdent) (t : Option LMonoTy),
+      (x, t) ∈ (LocExpr.lower Γ e s).freeVars → x ∈ LocExpr.hfvs e s
+  | .const _ _, _, x, t, h => by simp [LocExpr.lower] at h
+  | .op _ _ _, _, x, t, h => by
+    simp [LocExpr.lower, UnorderedProgram.findStateFunc?_eq_none hS] at h
+  | .bvar _ _, _, x, t, h => by simp [LocExpr.lower] at h
+  | .read m l ty, _, x, t, h => by
     simp only [LocExpr.lower] at h
-    simpa [LocExpr.hfvs] using Location.freeVars_lower Γ m ty l x t h
-  | .abs _ _ _ e, x, t, h => by
+    simpa [LocExpr.hfvs] using Location.freeVars_lower Γ hS m ty l x t h
+  | .abs _ _ _ e, _, x, t, h => by
     simpa [LocExpr.lower, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op, LExpr.freeVars_const,
-      LExpr.freeVars_eq, LExpr.freeVars_ite, LExpr.freeVars_quant, LExpr.freeVars_abs_gen, LocExpr.hfvs] using LocExpr.freeVars_lower Γ e x t
+      LExpr.freeVars_eq, LExpr.freeVars_ite, LExpr.freeVars_quant, LExpr.freeVars_abs_gen,
+          LocExpr.hfvs] using LocExpr.freeVars_lower Γ hS e x t
       (by simpa [LocExpr.lower] using h)
-  | .quant _ _ _ _ tr e, x, t, h => by
+  | .quant _ _ _ _ tr e, _, x, t, h => by
     simp only [LocExpr.lower,
       LExpr.freeVars_quant, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.freeVars_lower Γ tr x t) (LocExpr.freeVars_lower Γ e x t)
-  | .app _ f e, x, t, h => by
+    exact h.imp (LocExpr.freeVars_lower Γ hS tr x t) (LocExpr.freeVars_lower Γ hS e x t)
+  | .app _ f e, _, x, t, h => by
     simp only [LocExpr.lower, LExpr.freeVars_app,
       List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.freeVars_lower Γ f x t) (LocExpr.freeVars_lower Γ e x t)
-  | .ite _ c a b, x, t, h => by
+    exact h.imp (LocExpr.freeVars_lower Γ hS f x t) (LocExpr.freeVars_lower Γ hS e x t)
+  | .ite _ c a b, _, x, t, h => by
     simp only [LocExpr.lower,
       LExpr.freeVars_ite, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
     rcases h with (h | h) | h
-    · exact .inl (.inl (LocExpr.freeVars_lower Γ c x t h))
-    · exact .inl (.inr (LocExpr.freeVars_lower Γ a x t h))
-    · exact .inr (LocExpr.freeVars_lower Γ b x t h)
-  | .eq _ a b, x, t, h => by
+    · exact .inl (.inl (LocExpr.freeVars_lower Γ hS c x t h))
+    · exact .inl (.inr (LocExpr.freeVars_lower Γ hS a x t h))
+    · exact .inr (LocExpr.freeVars_lower Γ hS b x t h)
+  | .eq _ a b, _, x, t, h => by
     simp only [LocExpr.lower,
       LExpr.freeVars_eq, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.freeVars_lower Γ a x t) (LocExpr.freeVars_lower Γ b x t)
+    exact h.imp (LocExpr.freeVars_lower Γ hS a x t) (LocExpr.freeVars_lower Γ hS b x t)
 /-- A free variable of the erasure of the read of a location is read by the location or is the
-heap. -/
-theorem Location.freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
+heap. The program has no state-reading function. -/
+theorem Location.freeVars_lower (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+    (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
-    ∀ (l : Location) (x : Core.CoreIdent) (t : Option LMonoTy),
-      (x, t) ∈ (Location.lower Γ m ty l).freeVars → x ∈ Location.hfvs l
-  | .var y, x, t, h => by
+    ∀ (l : Location) {s : StateLabel} (x : Core.CoreIdent) (t : Option LMonoTy),
+      (x, t) ∈ (Location.lower Γ m ty l s).freeVars → x ∈ Location.hfvs l s
+  | .var y, _, x, t, h => by
     simp [Location.lower] at h
     simp [Location.hfvs, h.1]
-  | .field r f, x, t, h => by
+  | .field r f, _, x, t, h => by
     simp only [Location.lower] at h
     cases hf : Γ.findField? f with
     | none =>
@@ -1448,7 +1504,7 @@ theorem Location.freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMeta
       simp only [Location.hfvs, List.mem_cons]
       rcases h with h | h
       · exact .inl h.1
-      · exact .inr (LocExpr.freeVars_lower Γ r x t h)
+      · exact .inr (LocExpr.freeVars_lower Γ hS r x t h)
     | some d =>
       rw [hf] at h
       simp only [readT, apiCall, freeVars_mkApp_cexpr, fieldConst, LExpr.freeVars_read_identifier, LExpr.freeVars_op,
@@ -1458,16 +1514,31 @@ theorem Location.freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMeta
       simp only [Location.hfvs, List.mem_cons]
       rcases h with h | h
       · exact .inl h.1
-      · exact .inr (LocExpr.freeVars_lower Γ r x t h)
-  | .elem a i, x, t, h => by
-    simp only [Location.lower, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier, LExpr.freeVars_app, LExpr.freeVars_op,
-      List.mem_append,
-      List.not_mem_nil, false_or, List.mem_singleton, Prod.mk.injEq] at h
+      · exact .inr (LocExpr.freeVars_lower Γ hS r x t h)
+  | .elem a i, _, x, t, h => by
     simp only [Location.hfvs, List.mem_cons, List.mem_append]
-    rcases h with h | h | h
-    · exact .inl h.1
-    · exact .inr (.inl (LocExpr.freeVars_lower Γ a x t h))
-    · exact .inr (.inr (LocExpr.freeVars_lower Γ i x t h))
+    cases ty with
+    | none =>
+      simp only [Location.lower, unsupportedRead, unsupportedTerm, LExpr.freeVars_read_identifier,
+        LExpr.freeVars_app, LExpr.freeVars_op, List.mem_append, List.not_mem_nil, false_or,
+        List.mem_singleton, Prod.mk.injEq] at h
+      rcases h with h | h | h
+      · exact .inl h.1
+      · exact .inr (.inl (LocExpr.freeVars_lower Γ hS a x t h))
+      · exact .inr (.inr (LocExpr.freeVars_lower Γ hS i x t h))
+    | some u =>
+      simp only [Location.lower, elemAtT, selectT, readT, apiCall, freeVars_mkApp_cexpr,
+        LExpr.freeVars_read_identifier, LExpr.freeVars_op, List.flatMap_cons, List.flatMap_nil,
+        List.mem_append, List.mem_singleton, List.nil_append, Prod.mk.injEq, List.append_nil] at h
+      rcases h with (h | h | h) | h <;>
+        first
+        | exact .inl h.1
+        | exact .inr (.inl (LocExpr.freeVars_lower Γ hS a x t h))
+        | exact .inr (.inr (LocExpr.freeVars_lower Γ hS i x t h))
+        | simp [elemsField] at h
+  | .stateAt e _, _, x, t, h => by
+    simp only [Location.lower] at h
+    simpa [Location.hfvs] using LocExpr.freeVars_lower Γ hS e x t h
 end
 
 /-- No free variable of `e` has the prefix `$heap`. -/
@@ -1695,6 +1766,19 @@ private theorem pfx_isPrefixOf (s : String) : pfx.isPrefixOf (pfx ++ s) := by
   rw [String.startsWith_string_iff]
   simp [String.toList_append]
 
+/-- A name `oldIdent y` has no prefix `$heap`. -/
+theorem not_pfx_oldIdent (y : Core.CoreIdent) : ¬ pfx.isPrefixOf (oldIdent y).name := by
+  unfold String.isPrefixOf
+  rw [String.startsWith_string_iff]
+  simp [oldIdent, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr, pfx, String.toList_append]
+
+/-- The name `t.ident y` of `y` at a stamp `t` other than `current` (an `old` name or a
+snapshot name) has no prefix `$heap`. -/
+theorem not_pfx_stateIdent {t : StateLabel} (ht : t ≠ .current) (y : Core.CoreIdent) :
+    ¬ pfx.isPrefixOf (t.ident y).name := by
+  obtain ⟨z, hz⟩ := StateLabel.ident_eq_oldIdent ht y
+  exact hz ▸ not_pfx_oldIdent z
+
 /-- A name without the prefix `$heap` is no name built on that prefix. -/
 private theorem ne_of_pfx {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name) (s : String) :
     x ≠ ident (pfx ++ s) := by
@@ -1847,9 +1931,10 @@ theorem heapIdent_ne_none {σ : Store} {h : SemValue} (hh : σ (ident heapVar) =
 
 /-- Assertions run in turn: they keep the state, and their events are assertions. -/
 private theorem asserts_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
+    {T : Stamps}
     (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none) :
     ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
-      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (cs.map .cmd) ⟨ρ, hp, ex⟩ evs ∧
+      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex, T⟩ (cs.map .cmd) ⟨ρ, hp, ex, T⟩ evs ∧
         HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
   | c :: cs, h => by
@@ -1861,13 +1946,13 @@ private theorem asserts_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Ex
 assertions. -/
 private theorem set_checked_runs {Γ : UnorderedProgram} {ρ : Imperative.Env Core.Expression}
     {hp : SemValue} {vars : List (String × String)} {x : Core.Expression.Ident} {e : Expr}
-    {md : MD} {σ₁ : Store} {ex : Option SemValue}
+    {md : MD} {σ₁ : Store} {ex : Option SemValue} {T : Stamps}
     (hne : (IRCmd.cmd (.set (.var x) (.det e) md)).fieldRead? = none)
     (h : EvalCmdE Core.Expression ρ.factory ρ.store (.set x (.det (eraseExpr Γ e)) (MetaData.toCore md)) σ₁ [])
     (hs : ∀ y u, σ₁ y = some u → ρ.store y ≠ some u → SafeRef ρ.factory hp u)
     (hh : ρ.store heapIdent ≠ none) (hh₁ : σ₁ heapIdent ≠ none) :
-    ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ (checkedCmd Γ vars (.cmd (.set (.var x) (.det e) md)))
-      ⟨{ ρ with store := σ₁ }, hp, ex⟩ evs ∧ HTrace [] evs := by
+    ∃ evs, RunsNormally Γ ⟨ρ, hp, ex, T⟩ (checkedCmd Γ vars (.cmd (.set (.var x) (.det e) md)))
+      ⟨{ ρ with store := σ₁ }, hp, ex, T⟩ evs ∧ HTrace [] evs := by
   obtain ⟨evs, hr, ht⟩ := asserts_run Γ { ρ with store := σ₁ } hp ex hh₁ _ checkVar_assert
   rw [checkedCmd_cmd_of_fieldRead_none hne (NoLocWrite.setVar _ _ _)]
   exact ⟨_, .cons (.base h hs (NoLocWrite.setVar _ _ _) rfl (.inr hh)) rfl hr, ht⟩
@@ -1875,10 +1960,12 @@ private theorem set_checked_runs {Γ : UnorderedProgram} {ρ : Imperative.Env Co
 /-- Assertions run with their constraint checks, which are themselves, and their events are
 assertions. -/
 private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
+    {T : Stamps}
     (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none)
     (vars : List (String × String)) :
     ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
-      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars)) ⟨ρ, hp, ex⟩
+      ∃ evs, RunsNormally Γ ⟨ρ, hp, ex, T⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars))
+        ⟨ρ, hp, ex, T⟩
         evs ∧
         HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
@@ -1919,14 +2006,14 @@ agrees with the input's off the heap's names and whose `$heap` holds the input's
 reaches a store that agrees with the input's after the write off the heap's names, with the heap
 after the write in `$heap`; neither emits an event. -/
 theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {o e : Expr} {r : FieldRef} {md : MD}
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {T : Stamps} {o e : Expr} {r : FieldRef} {md : MD}
     {evs : Trace Core.Expression} {d : FieldDecl} (vars : List (String × String))
     (h : EvalIRCmd Γ s (.writeField o r e md) s₁ evs) (hd' : Γ.findField? r = some d)
     (hwf : WellFormedSemanticEvalVar (P := Core.Expression) s.env.factory)
     (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
     (ho : ExprOffHeap (eraseExpr Γ o)) (he : ExprOffHeap (eraseExpr Γ e)) :
-    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩
-        (checkedCmd Γ' vars (writeSet Γ r d o e md)) ⟨{ s.env with store := σ₁' }, hp, s.exn⟩
+    ∃ σ₁' evs', RunsNormally Γ' ⟨{ s.env with store := σ' }, hp, s.exn, T⟩
+        (checkedCmd Γ' vars (writeSet Γ r d o e md)) ⟨{ s.env with store := σ₁' }, hp, s.exn, T⟩
         evs' ∧
       HTrace evs evs' ∧ s₁.env = s.env ∧
       OffHeap s₁.env.store σ₁' ∧ σ₁' (ident heapVar) = some s₁.heap := by
@@ -1940,7 +2027,7 @@ theorem writeField_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
   have hwT := eraseExpr_writeT (r := r) (a := heapVar) (o := o) (e := e)
     (by rw [hm]; exact run_eraseMono_heapTy hrun)
     (by rw [hm]; exact run_eraseMono_compositeTy hrun)
-    (by rw [hm]; exact run_eraseMono_field hrun hd)
+    (by rw [hm]; exact run_eraseMono_field hrun hd) (run_stateFunctions_nil' hrun)
   obtain ⟨σ₂, h₂, hσ₂, hh₂, hs₂⟩ :=
     write_runs (md := MetaData.toCore md) (hp := hp) hwf hσ ho he hv hw hty ha hwr hh
   obtain ⟨ev₃, r₃, t₃⟩ := set_checked_runs (Γ := Γ') (ρ := { s.env with store := σ' }) (hp := hp)
@@ -1997,17 +2084,19 @@ simulated by itself in the output, from a store that agrees with the input's off
 names: to a store that again agrees off those names and keeps the heap's names, with events of
 the same values. -/
 theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd CortexExpression}
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {T : Stamps} {c : Cmd CortexExpression}
     {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) (hc : CmdOffHeap
     (eraseCmd Γ c)) (hl : CmdLocFree Γ c)
-    (hσ : OffHeap s.env.store σ') (hg : AllocGrows s.env.factory s.heap hp) :
-    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩ (.cmd c)
-        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+    (hσ : OffHeap s.env.store σ') (hg : AllocGrows s.env.factory s.heap hp)
+    (hpure : (IRCmd.cmd c).exprs.all (·.timePure) = true) :
+    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn, T⟩ (.cmd c)
+        ⟨{ s.env with store := σ₁' }, hp, s.exn, T⟩ evs' ∧
       HTrace evs evs' ∧ s₁.exn = s.exn ∧
       s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧ OffHeap s₁.env.store σ₁' ∧
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
   obtain ⟨hm', hx, ht⟩ := run_erase hrun
-  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
+  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
+      (run_stateFunctions hrun) c
   cases h with
   | setLoc hn _ => exact (hl.2 _ _ _ rfl hn).elim
   | baseHeap hr _ _ _ => exact absurd hl.1 (by simp [hr])
@@ -2025,23 +2114,27 @@ theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     exact ⟨σ₁', evs', .baseState (evalCState_iff.2 ⟨σ₁', he ▸ hb', rfl⟩) hs' (he ▸ hrh) hn
       (.inl hl.1), HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ₁, hk⟩
   | check hrh hb =>
+    rw [CState.checkStore_of_timePure hpure] at hb
     obtain ⟨σ₁', evs', hb', -, -, hr⟩ :=
       evalCmdE_offHeap hb hc (offHeap_heapStore (h' := hp) hσ)
-    exact ⟨σ', evs', .check (he ▸ hrh) (he ▸ hb'), HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ,
+    refine ⟨σ', evs', .check (σ := σ₁') (he ▸ hrh) ?_, HTrace.of_rel₂ hr, rfl, rfl, rfl, hσ,
       fun _ _ => rfl⟩
+    rw [CState.checkStore_of_timePure hpure]
+    exact he ▸ hb'
 
 /-- A base command of the input that reads a location that is not a variable in an expression,
 from a state whose store does not bind the heap variable, is simulated by itself in the output:
 its erasure names the heap variable, which the output's store binds to the input's heap. The
 output's stores agree with the input's off the heap's names and on `$heap`. -/
 theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
-    {s s₁ : CState} {σ' : Store} {hp : SemValue} {c : Cmd CortexExpression}
+    {s s₁ : CState} {σ' : Store} {hp : SemValue} {T : Stamps} {c : Cmd CortexExpression}
     {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) (hc : CmdHeapOK (eraseCmd Γ c))
     (hn : NoLocWrite c) (hread : cmdHasRead c = true) (hnh : s.env.store heapIdent = none)
     (hσ : OffHeap s.env.store σ') (hh : σ' (ident heapVar) = some s.heap)
-    (hg : AllocGrows s.env.factory s.heap hp) :
-    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn⟩ (.cmd c)
-        ⟨{ s.env with store := σ₁' }, hp, s.exn⟩ evs' ∧
+    (hg : AllocGrows s.env.factory s.heap hp)
+      (hpure : (IRCmd.cmd c).exprs.all (·.timePure) = true) :
+    ∃ σ₁' evs', EvalIRCmd Γ' ⟨{ s.env with store := σ' }, hp, s.exn, T⟩ (.cmd c)
+        ⟨{ s.env with store := σ₁' }, hp, s.exn, T⟩ evs' ∧
       HTrace evs evs' ∧ s₁.exn = s.exn ∧
       s₁.env.factory = s.env.factory ∧ s₁.heap = s.heap ∧ OffHeap s₁.env.store σ₁' ∧
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
@@ -2052,8 +2145,10 @@ theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     · exact absurd hread (by simp [hr])
     · exact absurd hnh hr
   | check hrh hb =>
+    rw [CState.checkStore_of_timePure hpure] at hb
     obtain ⟨hm', hx, ht⟩ := run_erase hrun
-    have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
+    have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
+        (run_stateFunctions hrun) c
     have hag : HeapAgree (heapStore s.env.store s.heap) σ' := fun x hx => by
       rcases hx with hx | rfl
       · have hn : x.name ≠ readHeapVar := fun e => hx (e ▸ pfx_isPrefixOf "")
@@ -2063,11 +2158,13 @@ theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
     obtain ⟨σ₁', evs', hb', -, -, hr'⟩ := evalCmdE_heapOK hb hc hag
     have hst := evalCmdE_readsHeap_store hb' hrh
     subst hst
-    exact ⟨_, evs', .check (by rw [he]; exact hrh) (by rw [heapStore_bound hh, he]; exact hb'),
+    exact ⟨_, evs', .check (by rw [he]; exact hrh)
+      (by rw [CState.checkStore_of_timePure hpure, heapStore_bound hh, he]; exact hb'),
       HTrace.of_rel₂ hr', rfl, rfl, rfl, hσ, fun _ _ => rfl⟩
   | @baseHeap _ _ σ'' _ hr hnone hev hsafe hn' =>
   obtain ⟨hm', hx, ht⟩ := run_erase hrun
-  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun) c
+  have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
+      (run_stateFunctions hrun) c
   have hag : HeapAgree (CState.view s) σ' := fun x hx => by
     rcases hx with hx | rfl
     · have hne : x ≠ heapIdent := fun e => hx (e ▸ pfx_heapVar)
@@ -2089,7 +2186,8 @@ theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
         (.inr (heapIdent_ne_none hh))
     · have hst := evalCmdE_readsHeap_store hb' hrh
       subst hst
-      exact .check (by rw [he]; exact hrh) (by rw [heapStore_bound hh, he]; exact hb')
+      exact .check (by rw [he]; exact hrh)
+        (by rw [CState.checkStore_of_timePure hpure, heapStore_bound hh, he]; exact hb')
   · exact HTrace.of_rel₂ hr'
   · intro y hy
     have hne : y ≠ heapIdent := fun e => hy (e ▸ pfx_heapVar)
@@ -2425,7 +2523,7 @@ theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.co
             rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
               checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
             simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
-          | elem a i =>
+          | elem a i | stateAt a i =>
             rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
               checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
             simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
@@ -2437,7 +2535,7 @@ theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.co
       cases e with
       | det e => simp [checkedCmd, hf, checkOf_congr hk hc]
       | nondet => rfl
-    | elem a i => cases e <;> rfl
+    | elem a i | stateAt a i => cases e <;> rfl
   | _ => rfl
 
 /-- The pass accepts no program that declares or uses a name it reserves (`reservedName`: a name
@@ -2638,8 +2736,8 @@ command that assigns a variable or assumes, asserts or covers. -/
   | _ => False
 
 /-- A command reads no variable with the prefix `$heap` in its expressions, reads no location
-that is not a variable unless it is a command whose expressions may (`ReadsOK`), and assigns no
-variable with that prefix. -/
+that is not a variable unless it is a command whose expressions may (`ReadsOK`), assigns no
+variable with that prefix, and has no time binder, in a program without state-reading functions. -/
 structure CmdOff (_Γ : UnorderedProgram) (c : IRCmd) : Prop where
   /-- The variables its expressions read have no such prefix. -/
   vars : ∀ e ∈ c.exprs, ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name
@@ -2647,53 +2745,61 @@ structure CmdOff (_Γ : UnorderedProgram) (c : IRCmd) : Prop where
   noRead : ¬ ReadsOK c → ∀ e ∈ c.exprs, e.hasRead = false
   /-- It assigns no such variable. -/
   assigned : ∀ y ∈ assignedNames c, ¬ pfx.isPrefixOf y
+  /-- Its expressions have no time binder. -/
+  timePure : ∀ e ∈ c.exprs, e.timePure = true
+  /-- The program has no state-reading function. -/
+  noState : _Γ.stateFunctions = []
 
 /-- An expression that reads no location that is not a variable, and no variable with the prefix
-`$heap`, names none once erased. -/
-theorem exprOff_of_fvs {Γ : UnorderedProgram} {e : Expr}
+`$heap`, names none once erased. The program has no state-reading function. -/
+theorem exprOff_of_fvs {Γ : UnorderedProgram} {e : Expr} (hS : Γ.stateFunctions = [])
     (hv : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name) (hr : e.hasRead = false) :
     ExprOffHeap (eraseExpr Γ e) := by
   intro x ty hx
-  have := LocExpr.freeVars_lower Γ e x ty hx
-  rw [LocExpr.hfvs_eq_fvs_of_not_hasRead e hr] at this
+  have := LocExpr.freeVars_lower Γ hS e x ty hx
+  rw [LocExpr.hfvs_eq_fvs_of_not_hasRead e _ hr] at this
   exact hv x this
 
 /-- An expression that reads no variable with the prefix `$heap` names none once erased, but the
-heap variable. -/
-theorem exprHeapOK_of_fvs {Γ : UnorderedProgram} {e : Expr}
+heap variable. The program has no state-reading function. -/
+theorem exprHeapOK_of_fvs {Γ : UnorderedProgram} {e : Expr} (hS : Γ.stateFunctions = [])
     (hv : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name) : ExprHeapOK (eraseExpr Γ e) := by
   intro x ty hx
-  rcases LocExpr.hfvs_sub e x (LocExpr.freeVars_lower Γ e x ty hx) with h | h
+  rcases LocExpr.hfvs_sub_or_old e _ x (LocExpr.freeVars_lower Γ hS e x ty hx) with
+    h | h | ⟨t, y, ht, rfl⟩
   · exact .inl (hv x h)
   · exact .inr h
+  · exact .inl (not_pfx_stateIdent ht y)
 
 /-- The expressions of a command that may not read locations that are not variables name no
 variable with the prefix `$heap` once erased. -/
 theorem CmdOff.exprOff {Γ : UnorderedProgram} {c : IRCmd} (h : CmdOff Γ c) (hr : ¬ ReadsOK c)
     {e : Expr} (he : e ∈ c.exprs) : ExprOffHeap (eraseExpr Γ e) :=
-  exprOff_of_fvs (h.vars e he) (h.noRead hr e he)
+  exprOff_of_fvs h.noState (h.vars e he) (h.noRead hr e he)
 
-/-- An expression that names no variable with the prefix `$heap` once erased reads none. -/
-theorem LocExpr.fvs_off_of_offHeap {Γ : UnorderedProgram} {e : Expr}
+/-- An expression without a time binder that names no variable with the prefix `$heap` once erased
+reads none. -/
+theorem LocExpr.fvs_off_of_offHeap {Γ : UnorderedProgram} {e : Expr} (ho : e.timePure = true)
     (h : ExprOffHeap (eraseExpr Γ e)) : ∀ x ∈ LocExpr.fvs e, ¬ pfx.isPrefixOf x.name := by
   intro x hx
-  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.fvs_sub_hfvs e x hx)
+  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.fvs_sub_hfvs e x ho hx)
   exact h x t ht
 
 /-- The expressions of a command name no variable with the prefix `$heap` once erased, but the
 heap variable. -/
 theorem CmdOff.exprHeapOK {Γ : UnorderedProgram} {c : IRCmd} (h : CmdOff Γ c) {e : Expr}
     (he : e ∈ c.exprs) : ExprHeapOK (eraseExpr Γ e) :=
-  exprHeapOK_of_fvs (h.vars e he)
+  exprHeapOK_of_fvs h.noState (h.vars e he)
 
-/-- An expression whose erasure names no variable with the prefix `$heap` reads no location
-that is not a variable: such a read names the heap variable once erased. -/
-theorem LocExpr.hasRead_false_of_offHeap {Γ : UnorderedProgram} {e : Expr}
+/-- An expression that has no time binder and whose erasure names no variable with the
+prefix `$heap` reads no location that is not a variable: such a read names the heap variable
+once erased. -/
+theorem LocExpr.hasRead_false_of_offHeap {Γ : UnorderedProgram} {e : Expr} (ho : e.timePure = true)
     (h : ExprOffHeap (eraseExpr Γ e)) : e.hasRead = false := by
   cases hh : e.hasRead
   · rfl
   · obtain ⟨t, ht⟩ :=
-      LocExpr.hfvs_freeVars_lower Γ e _ (LocExpr.heapIdent_mem_hfvs_of_hasRead e hh)
+      LocExpr.hfvs_freeVars_lower Γ e _ (LocExpr.heapIdent_mem_hfvs_of_hasRead e hh ho)
     exact absurd (pfx_isPrefixOf "") (h _ t ht)
 
 /-- A base command that may not read locations that are not variables in an expression reads
@@ -2725,6 +2831,12 @@ theorem CmdOff.not_hasRead {Γ : UnorderedProgram} {b : Cmd CortexExpression}
     (ty : Option LMonoTy) : (LExpr.read m (Location.field r fl) ty : Expr).freeVars = r.freeVars := by
   simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
 
+/-- The free variables of a read of `e@l`: those of `e`. -/
+@[simp] theorem LocExpr.freeVars_read_stateAt (m : Core.ExpressionMetadata) (e : Expr)
+    (l : StateLabel) (ty : Option LMonoTy) :
+    (LExpr.read m (Location.stateAt e l) ty : Expr).freeVars = e.freeVars := by
+  simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
+
 /-- The free variables of a read of an element: those of the array and of the index. -/
 @[simp] theorem LocExpr.freeVars_read_elem (m : Core.ExpressionMetadata) (a i : Expr)
     (ty : Option LMonoTy) :
@@ -2732,105 +2844,171 @@ theorem CmdOff.not_hasRead {Γ : UnorderedProgram} {b : Cmd CortexExpression}
   simp [Lambda.LocShape.toVar?, Location.toVar?, Lambda.LocShape.children, Location.exprs]
 
 mutual
-/-- A free variable of a mapped expression is one of the expression, a variable that `f` does not
+/-- A variable of an expression (`LocExpr.fvs`) is a free variable of it. -/
+theorem LocExpr.freeVars_of_mem_fvs : ∀ (e : Expr) {x : Core.CoreIdent}, x ∈ LocExpr.fvs e →
+    ∃ ty, (x, ty) ∈ e.freeVars
+  | .const _ _, _, h | .op _ _ _, _, h | .bvar _ _, _, h => by simp at h
+  | .read m l ty, _, h => Location.freeVars_of_mem_fvs m ty l h
+  | .abs _ _ _ b, _, h => by simpa using LocExpr.freeVars_of_mem_fvs b (by simpa using h)
+  | .quant _ _ _ _ a b, _, h | .app _ a b, _, h | .eq _ a b, _, h => by
+    simp only [LocExpr.fvs, LExpr.getVars_quant, LExpr.getVars_app, LExpr.getVars_eq,
+      List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨ty, hy⟩ := LocExpr.freeVars_of_mem_fvs a h
+      exact ⟨ty, by simp [hy]⟩
+    · obtain ⟨ty, hy⟩ := LocExpr.freeVars_of_mem_fvs b h
+      exact ⟨ty, by simp [hy]⟩
+  | .ite _ c t e, _, h => by
+    simp only [LocExpr.fvs, LExpr.getVars_ite, List.mem_append] at h
+    rcases h with (h | h) | h
+    · obtain ⟨ty, hy⟩ := LocExpr.freeVars_of_mem_fvs c h
+      exact ⟨ty, by simp [hy]⟩
+    · obtain ⟨ty, hy⟩ := LocExpr.freeVars_of_mem_fvs t h
+      exact ⟨ty, by simp [hy]⟩
+    · obtain ⟨ty, hy⟩ := LocExpr.freeVars_of_mem_fvs e h
+      exact ⟨ty, by simp [hy]⟩
+/-- A variable of the read of a location is a free variable of the read. -/
+theorem Location.freeVars_of_mem_fvs (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ (l : Location) {x : Core.CoreIdent}, x ∈ LocExpr.fvs (.read m l ty) →
+      ∃ ty', (x, ty') ∈ (LExpr.read m l ty : Expr).freeVars
+  | .var y, _, h => by
+    exact ⟨ty, by
+      rw [LocExpr.freeVars_read_var]
+      simpa [LocExpr.fvs, LocShape.vars, Location.selfVars] using h⟩
+  | .field r _, _, h => by
+    simpa only [LocExpr.freeVars_read_field] using
+      LocExpr.freeVars_of_mem_fvs r (by simpa using h)
+  | .elem a i, _, h => by
+    simp only [LocExpr.fvs_read_elem, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨t, ht⟩ := LocExpr.freeVars_of_mem_fvs a h
+      exact ⟨t, by simp [ht]⟩
+    · obtain ⟨t, ht⟩ := LocExpr.freeVars_of_mem_fvs i h
+      exact ⟨t, by simp [ht]⟩
+  | .stateAt e _, _, h => by
+    simpa only [LocExpr.freeVars_read_stateAt] using
+      LocExpr.freeVars_of_mem_fvs e (by simpa using h)
+end
+
+/-- When `a && b` holds or `P` does, `a` holds or `P` does, and `b` holds or `P` does. -/
+private theorem or_and_true {a b : Bool} {P : Prop} (h : (a && b) = true ∨ P) :
+    (a = true ∨ P) ∧ (b = true ∨ P) := by
+  cases a <;> cases b <;> simp_all
+
+mutual
+/-- A free variable of an expression mapped by `f`, when the expression has no time binder or
+`Pf` holds of every variable, is one of the expression, a variable that `f` does not
 replace, or one of a replacement `f` produces. -/
 theorem LocExpr.freeVars_mapExpr' (f : Expr → Option Expr) (R : List Expr)
     (Pf : Core.CoreIdent → Prop) (hf : ∀ e e', f e = some e' → e' ∈ R)
     (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) :
-    ∀ (e : Expr) x, x ∈ (mapExpr f e).freeVars →
+    ∀ (e : Expr), (e.timePure = true ∨ ∀ y, Pf y) → ∀ x, x ∈ (mapExpr f e).freeVars →
       (x ∈ e.freeVars ∧ Pf x.1) ∨ ∃ r ∈ R, x ∈ r.freeVars
-  | .const m c, x, h => by
+  | .const m c, _, x, h => by
     rcases hfe : f (.const m c) with _ | e'
     · simp [mapExpr, hfe] at h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .op m o ty, x, h => by
+  | .op m o ty, _, x, h => by
     rcases hfe : f (.op m o ty) with _ | e'
     · simp [mapExpr, hfe] at h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .bvar m i, x, h => by
+  | .bvar m i, _, x, h => by
     rcases hfe : f (.bvar m i) with _ | e'
     · simp [mapExpr, hfe] at h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .read m l ty, x, h => by
+  | .read m l ty, hO, x, h => by
     rcases hfe : f (.read m l ty) with _ | e'
     · simp only [mapExpr, hfe] at h
-      exact Location.freeVars_mapLocExprsIn' f R Pf hf hP m ty l
+      exact Location.freeVars_mapLocExprsIn' f R Pf hf hP m ty l hO
         (fun y hy => hP m y ty (hy ▸ hfe)) x h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .abs m n ty b, x, h => by
+  | .abs m n ty b, hO, x, h => by
     rcases hfe : f (.abs m n ty b) with _ | e'
     · simp only [mapExpr, hfe, LExpr.freeVars_abs_gen] at h ⊢
-      exact LocExpr.freeVars_mapExpr' f R Pf hf hP b x h
+      exact LocExpr.freeVars_mapExpr' f R Pf hf hP b hO x h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .quant m k n ty tr b, x, h => by
+  | .quant m k n ty tr b, hO, x, h => by
     rcases hfe : f (.quant m k n ty tr b) with _ | e'
     · simp only [mapExpr, hfe, LExpr.freeVars_quant, List.mem_append] at h ⊢
       rcases h with h | h
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP tr x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP tr (or_and_true hO).1 x h).imp_left
+          (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b (or_and_true hO).2 x h).imp_left
+          (fun hh => ⟨.inr hh.1, hh.2⟩)
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .app m a b, x, h => by
+  | .app m a b, hO, x, h => by
     rcases hfe : f (.app m a b) with _ | e'
     · simp only [mapExpr, hfe, LExpr.freeVars_app, List.mem_append] at h ⊢
       rcases h with h | h
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a (or_and_true hO).1 x h).imp_left
+          (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b (or_and_true hO).2 x h).imp_left
+          (fun hh => ⟨.inr hh.1, hh.2⟩)
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .ite m c t e, x, h => by
+  | .ite m c t e, hO, x, h => by
+    obtain ⟨hct, -⟩ := or_and_true hO
     rcases hfe : f (.ite m c t e) with _ | e'
     · simp only [mapExpr, hfe, LExpr.freeVars_ite, List.mem_append] at h ⊢
       rcases h with (h | h) | h
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP c x h).imp_left
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP c (or_and_true hct).1 x h).imp_left
           (fun hh => ⟨.inl (.inl hh.1), hh.2⟩)
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP t x h).imp_left
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP t (or_and_true hct).2 x h).imp_left
           (fun hh => ⟨.inl (.inr hh.1), hh.2⟩)
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP e x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP e (or_and_true hO).2 x h).imp_left
+          (fun hh => ⟨.inr hh.1, hh.2⟩)
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-  | .eq m a b, x, h => by
+  | .eq m a b, hO, x, h => by
     rcases hfe : f (.eq m a b) with _ | e'
     · simp only [mapExpr, hfe, LExpr.freeVars_eq, List.mem_append] at h ⊢
       rcases h with h | h
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
-      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a (or_and_true hO).1 x h).imp_left
+          (fun hh => ⟨.inl hh.1, hh.2⟩)
+      · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP b (or_and_true hO).2 x h).imp_left
+          (fun hh => ⟨.inr hh.1, hh.2⟩)
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
-/-- A free variable of the read of a mapped location is one of the read of the location, a
+/-- A free variable of the read of a location mapped by `f`, when the location has no time
+binder or `Pf` holds of every variable, is one of the read of the location, a
 variable that `f` does not replace, or one of a replacement `f` produces. -/
 theorem Location.freeVars_mapLocExprsIn' (f : Expr → Option Expr) (R : List Expr)
     (Pf : Core.CoreIdent → Prop) (hf : ∀ e e', f e = some e' → e' ∈ R)
     (hP : ∀ m y ty, f (.read m (.var y) ty) = none → Pf y) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
-    ∀ (l : Location), (∀ y, l = .var y → Pf y) → ∀ x,
+    ∀ (l : Location), (l.timePure = true ∨ ∀ y, Pf y) → (∀ y, l = .var y → Pf y) → ∀ x,
       x ∈ (LExpr.read m (mapLocExprsIn f l) ty : Expr).freeVars →
       (x ∈ (LExpr.read m l ty : Expr).freeVars ∧ Pf x.1) ∨ ∃ r ∈ R, x ∈ r.freeVars
-  | .var y, hl, x, h => by
+  | .var y, _, hl, x, h => by
     simp only [mapLocExprsIn, LocExpr.freeVars_read_var, List.mem_singleton] at h ⊢
     subst h
     exact .inl ⟨rfl, hl _ rfl⟩
-  | .field r fl, _, x, h => by
+  | .field r fl, hO, _, x, h => by
     simp only [mapLocExprsIn, LocExpr.freeVars_read_field] at h ⊢
-    exact LocExpr.freeVars_mapExpr' f R Pf hf hP r x h
-  | .elem a i, _, x, h => by
+    exact LocExpr.freeVars_mapExpr' f R Pf hf hP r hO x h
+  | .elem a i, hO, _, x, h => by
     simp only [mapLocExprsIn, LocExpr.freeVars_read_elem, List.mem_append] at h ⊢
     rcases h with h | h
-    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a x h).imp_left (fun hh => ⟨.inl hh.1, hh.2⟩)
-    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP i x h).imp_left (fun hh => ⟨.inr hh.1, hh.2⟩)
+    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP a (or_and_true hO).1 x h).imp_left
+        (fun hh => ⟨.inl hh.1, hh.2⟩)
+    · exact (LocExpr.freeVars_mapExpr' f R Pf hf hP i (or_and_true hO).2 x h).imp_left
+        (fun hh => ⟨.inr hh.1, hh.2⟩)
+  | .stateAt e _, hO, _, x, h => by
+    simp only [mapLocExprsIn] at h
+    exact .inl ⟨h, hO.resolve_left Bool.false_ne_true _⟩
 end
 
-/-- The free variables of an expression with variables substituted are its own, which the
-substitution leaves, or those of the substituted expressions. -/
-theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) :
-    ∀ x ∈ (substFvars σ e).freeVars, (x ∈ e.freeVars ∧ σ.lookup x.1.name = none) ∨
-      ∃ p ∈ σ, x ∈ p.2.freeVars := by
-  intro x hx
+/-- An expression the substitution of `σ` replaces a variable by is one of the expressions of
+`σ`. -/
+private theorem substFvars_repl_mem (σ : List (String × Expr)) :
+    ∀ (e e' : Expr), (match e with | .read _ (.var n) _ => σ.lookup n.name | _ => none) = some e' →
+      e' ∈ σ.map (·.2) := by
   have hlk : ∀ (l : List (String × Expr)) (n : String) (e' : Expr), l.lookup n = some e' →
       ∃ p ∈ l, p.2 = e' := by
     intro l
@@ -2843,59 +3021,88 @@ theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) :
       · exact ⟨q, .head _, Option.some.inj h⟩
       · obtain ⟨p, hp, he⟩ := ih n e' h
         exact ⟨p, .tail _ hp, he⟩
+  intro e e' h
+  split at h
+  · obtain ⟨p, hp, he⟩ := hlk σ _ _ h
+    exact List.mem_map.2 ⟨p, hp, he⟩
+  · cases h
+
+/-- The free variables of an expression that has no time binder, with variables
+substituted, are its own, which the substitution leaves, or those of the substituted
+expressions. -/
+theorem substFvars_freeVars (σ : List (String × Expr)) (e : Expr) (ho : e.timePure = true) :
+    ∀ x ∈ (substFvars σ e).freeVars, (x ∈ e.freeVars ∧ σ.lookup x.1.name = none) ∨
+      ∃ p ∈ σ, x ∈ p.2.freeVars := by
+  intro x hx
   rcases LocExpr.freeVars_mapExpr' _ (σ.map (·.2)) (fun y => σ.lookup y.name = none)
-      (fun e e' h => by
-        split at h
-        · obtain ⟨p, hp, he⟩ := hlk σ _ _ h
-          exact List.mem_map.2 ⟨p, hp, he⟩
-        · cases h)
-      (fun m y ty h => by simpa using h) e x hx with h | ⟨r, hr, hxr⟩
+      (substFvars_repl_mem σ) (fun m y ty h => by simpa using h) e (.inl ho) x hx with
+    h | ⟨r, hr, hxr⟩
   · exact .inl h
   · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
     exact .inr ⟨p, hp, hxr⟩
 
+/-- The free variables of an expression with variables substituted are its own or those of the
+substituted expressions. -/
+theorem substFvars_freeVars_sub (σ : List (String × Expr)) (e : Expr) :
+    ∀ x ∈ (substFvars σ e).freeVars, x ∈ e.freeVars ∨ ∃ p ∈ σ, x ∈ p.2.freeVars := by
+  intro x hx
+  rcases LocExpr.freeVars_mapExpr' _ (σ.map (·.2)) (fun _ => True) (substFvars_repl_mem σ)
+      (fun _ _ _ _ => trivial) e (.inr fun _ => trivial) x hx with h | ⟨r, hr, hxr⟩
+  · exact .inl h.1
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
+    exact .inr ⟨p, hp, hxr⟩
+
 mutual
-/-- A free variable of an expression is a variable its erasure reads. -/
-theorem LocExpr.mem_hfvs_of_freeVars : ∀ (e : Expr) x, x ∈ e.freeVars → x.1 ∈ LocExpr.hfvs e
-  | .const _ _, x, h => by simp at h
-  | .op _ _ _, x, h => by simp at h
-  | .bvar _ _, x, h => by simp at h
-  | .read m l ty, x, h => by
-    simpa [LocExpr.hfvs] using Location.mem_hfvs_of_freeVars m ty l x h
-  | .abs _ _ _ b, x, h => by
-    simpa [LocExpr.hfvs] using LocExpr.mem_hfvs_of_freeVars b x (by simpa using h)
-  | .quant _ _ _ _ tr b, x, h => by
+/-- A free variable of an expression without a time binder is a variable its erasure reads. -/
+theorem LocExpr.mem_hfvs_of_freeVars : ∀ (e : Expr) x, e.timePure = true → x ∈ e.freeVars →
+    x.1 ∈ LocExpr.hfvs e
+  | .const _ _, x, _, h => by simp at h
+  | .op _ _ _, x, _, h => by simp at h
+  | .bvar _ _, x, _, h => by simp at h
+  | .read m l ty, x, ho, h => by
+    simpa [LocExpr.hfvs] using Location.mem_hfvs_of_freeVars m ty l x ho h
+  | .abs _ _ _ b, x, ho, h => by
+    simpa [LocExpr.hfvs] using LocExpr.mem_hfvs_of_freeVars b x ho (by simpa using h)
+  | .quant _ _ _ _ tr b, x, ho, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at ho
     simp only [LExpr.freeVars_quant, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_freeVars tr x) (LocExpr.mem_hfvs_of_freeVars b x)
-  | .app _ a b, x, h => by
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars tr x ho.1) (LocExpr.mem_hfvs_of_freeVars b x ho.2)
+  | .app _ a b, x, ho, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at ho
     simp only [LExpr.freeVars_app, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x) (LocExpr.mem_hfvs_of_freeVars b x)
-  | .ite _ c t e, x, h => by
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x ho.1) (LocExpr.mem_hfvs_of_freeVars b x ho.2)
+  | .ite _ c t e, x, ho, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at ho
     simp only [LExpr.freeVars_ite, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (Or.imp (LocExpr.mem_hfvs_of_freeVars c x) (LocExpr.mem_hfvs_of_freeVars t x))
-      (LocExpr.mem_hfvs_of_freeVars e x)
-  | .eq _ a b, x, h => by
+    exact h.imp (Or.imp (LocExpr.mem_hfvs_of_freeVars c x ho.1.1)
+      (LocExpr.mem_hfvs_of_freeVars t x ho.1.2)) (LocExpr.mem_hfvs_of_freeVars e x ho.2)
+  | .eq _ a b, x, ho, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at ho
     simp only [LExpr.freeVars_eq, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x) (LocExpr.mem_hfvs_of_freeVars b x)
-/-- A free variable of the read of a location is a variable the erasure of the read reads. -/
+    exact h.imp (LocExpr.mem_hfvs_of_freeVars a x ho.1) (LocExpr.mem_hfvs_of_freeVars b x ho.2)
+/-- A free variable of the read of a location without a time binder is a variable the erasure of the
+read reads. -/
 theorem Location.mem_hfvs_of_freeVars (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
-    ∀ (l : Location) x, x ∈ (LExpr.read m l ty : Expr).freeVars → x.1 ∈ Location.hfvs l
-  | .var y, x, h => by
+    ∀ (l : Location) x, l.timePure = true → x ∈ (LExpr.read m l ty : Expr).freeVars →
+      x.1 ∈ Location.hfvs l
+  | .var y, x, _, h => by
     simp only [LocExpr.freeVars_read_var, List.mem_singleton] at h
     subst h
     simp [Location.hfvs]
-  | .field r _, x, h => by
+  | .field r _, x, ho, h => by
     simp only [LocExpr.freeVars_read_field] at h
-    simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars r x h]
-  | .elem a i, x, h => by
+    simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars r x ho h]
+  | .elem a i, x, ho, h => by
+    simp only [Location.timePure, Bool.and_eq_true] at ho
     simp only [LocExpr.freeVars_read_elem, List.mem_append] at h
     rcases h with h | h
-    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars a x h]
-    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars i x h]
+    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars a x ho.1 h]
+    · simp [Location.hfvs, LocExpr.mem_hfvs_of_freeVars i x ho.2 h]
+  | .stateAt _ _, _, ho, _ => by simp [Location.timePure] at ho
 end
 
 /-- Each atom of the predicate of a constrained type is the constraint of a constrained type with
@@ -2946,6 +3153,90 @@ theorem conjoin_freeVars : ∀ (es : List Expr) {p : Expr}, conjoin es = some p 
     · exact ⟨e, .head _, h⟩
     · exact ⟨e', .tail _ he', hx'⟩
 
+mutual
+/-- An expression mapped by `f` has no time binder when the expression reads none and no
+replacement `f` produces reads one. -/
+theorem timePure_mapExpr (f : Expr → Option Expr) (hf : ∀ e r, f e = some r → r.timePure = true) :
+    ∀ e : Expr, e.timePure = true → (mapExpr f e).timePure = true
+  | .read m l ty, h => by
+    cases hfe : f (.read m l ty) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none =>
+      simpa [mapExpr, hfe, LocExpr.timePure] using timePure_mapLocExprsIn f hf l h
+  | .abs m n ty b, h => by
+    cases hfe : f (.abs m n ty b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simpa [mapExpr, hfe, LocExpr.timePure] using timePure_mapExpr f hf b h
+  | .quant m k n ty tr b, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at h
+    cases hfe : f (.quant m k n ty tr b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none =>
+      simp [mapExpr, hfe, LocExpr.timePure, timePure_mapExpr f hf tr h.1,
+        timePure_mapExpr f hf b h.2]
+  | .app m a b, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at h
+    cases hfe : f (.app m a b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure, timePure_mapExpr f hf a h.1,
+        timePure_mapExpr f hf b h.2]
+  | .ite m c t e, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at h
+    cases hfe : f (.ite m c t e) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure, timePure_mapExpr f hf c h.1.1,
+        timePure_mapExpr f hf t h.1.2, timePure_mapExpr f hf e h.2]
+  | .eq m a b, h => by
+    simp only [LocExpr.timePure, Bool.and_eq_true] at h
+    cases hfe : f (.eq m a b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure, timePure_mapExpr f hf a h.1,
+        timePure_mapExpr f hf b h.2]
+  | .const m c, _ => by
+    cases hfe : f (.const m c) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure]
+  | .op m o ty, _ => by
+    cases hfe : f (.op m o ty) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure]
+  | .bvar m i, _ => by
+    cases hfe : f (.bvar m i) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.timePure]
+/-- A location whose expressions are mapped by `f` has no time binder when the location
+reads none and no replacement `f` produces reads one. -/
+theorem timePure_mapLocExprsIn (f : Expr → Option Expr)
+    (hf : ∀ e r, f e = some r → r.timePure = true) :
+    ∀ l : Location, l.timePure = true → (mapLocExprsIn f l).timePure = true
+  | .var _, _ => rfl
+  | .field r _, h => by
+    simpa [mapLocExprsIn, Location.timePure] using timePure_mapExpr f hf r h
+  | .elem a i, h => by
+    simp only [Location.timePure, Bool.and_eq_true] at h
+    simp [mapLocExprsIn, Location.timePure, timePure_mapExpr f hf a h.1,
+      timePure_mapExpr f hf i h.2]
+  | .stateAt _ _, h => by simp [Location.timePure] at h
+end
+
+/-- The conjunction of expressions that have no time binder reads none. -/
+theorem conjoin_timePure : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
+    (∀ e ∈ es, e.timePure = true) → p.timePure = true
+  | [], _, h, _ => by cases h
+  | e :: es, p, h, ho => by
+    simp only [conjoin, Option.some.injEq] at h
+    subst h
+    have hf : ∀ (acc : Expr) (l : List Expr), acc.timePure = true →
+        (∀ e ∈ l, e.timePure = true) → (l.foldl mkAnd acc).timePure = true := by
+      intro acc l
+      induction l generalizing acc with
+      | nil => exact fun h _ => h
+      | cons a l ih =>
+        intro hacc hl
+        exact ih _ (by simp [mkAnd, mkApp, LocExpr.timePure, hacc, hl a (.head _)])
+          fun e he => hl e (.tail _ he)
+    exact hf e es (ho e (.head _)) fun e' he' => ho e' (.tail _ he')
+
 /-- The free variables of a constraint conjoined with the allocation of the value of a class
 (`compositeAllocT`) are the constraint's, `$heap`, and the binder. -/
 theorem freeVars_classAlloc (a : Expr) (base : LTy) (b : String) :
@@ -2991,14 +3282,80 @@ theorem run_refChecks {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
             · cases hrun
             · rename_i h2
               simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true] at h2
-              exact ⟨by simpa using h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2⟩
+              exact ⟨by simpa using h1, h2.1.1.1.1.1, h2.1.1.1.1.2, h2.1.1.1.2, h2.1.1.2⟩
+
+/-- The pass accepts only a program none of whose contracts and commands has a time binder
+(`UnorderedProgram.timeBinderRefusal?`). -/
+theorem run_progTimePure {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) :
+    (∀ pre ∈ p.requires, pre.cond.timePure = true) ∧
+      (∀ post ∈ p.ensures, post.cond.timePure = true) ∧
+      ∀ b, p.body = some b → ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs,
+        e.timePure = true := by
+  unfold run at hrun
+  dsimp only at hrun
+  split at hrun
+  · cases hrun
+  · split at hrun
+    · cases hrun
+    · split at hrun
+      · cases hrun
+      · split at hrun
+        · cases hrun
+        · split at hrun
+          · cases hrun
+          · split at hrun
+            · cases hrun
+            · rename_i h2
+              simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true,
+                Option.isNone_iff_eq_none] at h2
+              exact (UnorderedProgram.timeBinderRefusal?_none h2.2).2.2.2 p hp
 
 
-/-- The constraints of the constrained types of `Γ` read no variable but their binder, and no
-binder has a name the pass reserves. -/
+
+/-- The constraints of the constrained types of `Γ` read no variable but their binder and no
+time binder, and no binder has a name the pass reserves. -/
 @[expose] def ConstraintsClosed (Γ : UnorderedProgram) : Prop :=
   ∀ c ∈ Γ.constrained, (∀ x ∈ LocExpr.hfvs c.constraint, x.name = c.binder.name) ∧
-    ¬ pfx.isPrefixOf c.binder.name
+    ¬ pfx.isPrefixOf c.binder.name ∧ c.constraint.timePure = true
+
+/-- Core's conjunction operator has no time binder. -/
+theorem timePure_boolAndOp :
+    LocExpr.timePure ((Lambda.boolAndFunc (T := Core.CoreLParams)).opExprL (L := Location)) =
+      true :=
+  rfl
+
+/-- Core's disjunction operator has no time binder. -/
+theorem timePure_boolOrOp :
+    LocExpr.timePure ((Lambda.boolOrFunc (T := Core.CoreLParams)).opExprL (L := Location)) = true :=
+  rfl
+
+/-- The safety fact of an expression in a heap, neither of which has a time binder, has no time
+binder. -/
+theorem safeT_timePure {t : LMonoTy} {h e : Expr} (hh : h.timePure = true)
+    (he : e.timePure = true) : LocExpr.timePure (safeT t h e) = true := by
+  unfold safeT
+  split <;> simp [orT, isNullT, allocatedT, nullableValueT, apiCall, LExpr.mkApp, LocExpr.timePure,
+    timePure_boolOrOp, hh, he]
+
+/-- The constraints of the constrained types of the relation (`semConstrained`) have no time
+binder, when the constraints of `Γ` have none. -/
+theorem timePure_semConstrained_of {Γ : UnorderedProgram}
+    (hpure : ∀ c ∈ Γ.constrained, c.constraint.timePure = true)
+    {c : ConstrainedDecl} (hc : c ∈ semConstrained Γ) : c.constraint.timePure = true := by
+  obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+  have ho := hpure c₀ hc₀
+  split
+  · cases c₀.base
+    simp [andT, compositeAllocT, ho, timePure_boolAndOp, apiCall, mkFvar, LExpr.mkApp,
+      LocExpr.timePure, Location.timePure]
+  · exact ho
+
+/-- The constraints of the constrained types of the relation (`semConstrained`) have no time
+binder, when the constraints of `Γ` are closed. -/
+theorem timePure_semConstrained {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
+    {c : ConstrainedDecl} (hc : c ∈ semConstrained Γ) : c.constraint.timePure = true :=
+  timePure_semConstrained_of (fun c h => (hclosed c h).2.2) hc
 
 /-- The predicate of a constrained type on `e`, its constraints closed, reads only the variables
 of `e`. -/
@@ -3011,12 +3368,30 @@ theorem pred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
-  · have hq3 := (hclosed c hc).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x hm)
+  rcases substFvars_freeVars _ _ (hclosed c hc).2.2 _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  · have hq3 := (hclosed c hc).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x (hclosed c hc).2.2 hm)
     simp [List.lookup, hq3] at hl
   · simp only [List.mem_singleton] at hq
     subst hq
     exact hx'
+
+/-- The predicate of a constrained type on an expression without a time binder has no time binder,
+when no constraint reads one. -/
+theorem pred_timePure {cs : List ConstrainedDecl} (hcs : ∀ c ∈ cs, c.constraint.timePure = true)
+    {n : String} {e p : Expr} {b : Bool} (h : pred cs n e b = some p) (he : e.timePure = true) :
+    p.timePure = true := by
+  refine conjoin_timePure _ h fun a ha => ?_
+  obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+  obtain ⟨c, hc, hae⟩ := atomsFuel_mem cs e _ n _ (List.mem_filter.mp ha').1
+  simp only at hae ⊢
+  rw [hae]
+  refine timePure_mapExpr _ (fun e' r hr => ?_) _ (hcs c hc)
+  split at hr
+  · simp only [List.lookup] at hr
+    split at hr
+    · cases hr; exact he
+    · cases hr
+  · cases hr
 
 /-- The predicate of a constrained type of the relation (`semConstrained`) on `e` reads only the
 variables of `e` and `$heap`, when the constraints of `Γ` are closed. -/
@@ -3029,10 +3404,11 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases substFvars_freeVars _ _ _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  rcases substFvars_freeVars _ _ (timePure_semConstrained hclosed hc) _ hxa with
+    ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
     have hcl : x ∈ c₀.constraint.freeVars → x.1.name = c₀.binder.name := fun h =>
-      (hclosed c₀ hc₀).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x h)
+      (hclosed c₀ hc₀).1 x.1 (LocExpr.mem_hfvs_of_freeVars _ x (hclosed c₀ hc₀).2.2 h)
     split at hm
     · rename_i hk
       rcases freeVars_classAlloc _ _ _ _ hm with h | h | h
@@ -3050,14 +3426,14 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
 theorem run_constraintsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     ConstraintsClosed Γ := by
   have h := (run_refChecks hrun).2.2.2.2
+  simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
+    Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, Bool.and_eq_true, List.all_eq_true,
+    beq_iff_eq] at h
   intro c hc
-  refine ⟨fun x hx => ?_, ?_⟩
-  · simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
-      Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, List.all_eq_true, beq_iff_eq] at h
-    exact h c hc x hx
-  · exact run_names_off hrun _ (by
-      simp only [List.mem_append]
-      exact .inr (List.mem_flatMap.mpr ⟨c, hc, by simp⟩))
+  refine ⟨(h c hc).2, ?_, (h c hc).1⟩
+  exact run_names_off hrun _ (by
+    simp only [List.mem_append]
+    exact .inr (List.mem_flatMap.mpr ⟨c, hc, by simp⟩))
 
 
 end -- public section

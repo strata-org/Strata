@@ -142,6 +142,21 @@ theorem refEnsures_conds (Γ : UnorderedProgram) (p : Procedure) :
   rw [foldl_conds _ (fun _ _ => rfl)]
   simp
 
+/-- The free postconditions `refEnsures` adds have no time binder. -/
+theorem refEnsures_timePure (Γ : UnorderedProgram) (p : Procedure) :
+    ∀ q ∈ refEnsures Γ p, q.cond.timePure = true := by
+  intro q hq
+  have hm : q.cond ∈ (refEnsures Γ p).map (·.cond) := List.mem_map_of_mem hq
+  rw [refEnsures_conds] at hm
+  simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at hm
+  rcases hm with ⟨xt, -, he⟩ | he | he
+  · rw [← he]
+    exact safeT_timePure rfl rfl
+  · rw [he]
+    rfl
+  · rw [he]
+    rfl
+
 /-- An input of `p` with a safety fact (`refInputs`), at the erased type `t`, is an input of `p`
 whose type erases to `t`, which has one (`safeMono?`). -/
 theorem mem_refInputs {Γ : UnorderedProgram} {p : Procedure} {x : Core.Expression.Ident}
@@ -454,7 +469,8 @@ theorem ctx_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     eraseMono_congr hc hk
   refine ⟨hm, ?_, ?_⟩ <;> funext x
   · cases x; simp only [eraseTy, hm]
-  · exact LocExpr.lower_congr hm (fun r => run_findField (Γ := Γ) (Γ' := Γ') hrun r) x
+  · exact LocExpr.lower_congr hm (fun r => run_findField (Γ := Γ) (Γ' := Γ') hrun r)
+      (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) x
 
 /-- An initialization of other names keeps the value of `z`. -/
 theorem initStates_keep {σ σ₁ : Store} {xs : List Core.Expression.Ident} {vs : List SemValue}

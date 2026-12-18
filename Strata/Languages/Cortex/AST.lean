@@ -124,6 +124,9 @@ inductive IRCmd where
   routes to Core it is an uninterpreted function of the keys, one per tag. -/
   | opaque (lhs : Core.Expression.Ident) (ty : Core.Expression.Ty) (tag : String)
       (keys : List (Expr × Core.Expression.Ty)) (md : MD)
+  /-- Records the current state, its store and its heap, under the label `label`: a later
+  annotation of the same body reads it with the time stamp `custom label`. -/
+  | snapshot (label : String) (md : MD)
 
 /-- A read of the field `field` of the object that `obj` refers to, into `lhs`: the assignment of the
 value of the field location. -/
@@ -210,6 +213,22 @@ structure Procedure where
   none when empty. `LowerGlobals` checks that a body keeps it. -/
   modifies : Option (List Core.Expression.Ident) := none
 
+/-- A function whose body may read state: fields and elements of the heap, and the globals
+`globals`. The erasure makes it the heap-explicit Core function `f$heap(h, g₁, …, gₙ, formals)`
+(`StateFunc.heapName`), with the heap and the globals as leading parameters, and a call of it
+the application of that function to the heap and the globals at the call's stamp. -/
+structure StateFunc where
+  name : String
+  /-- The formals, with their types. -/
+  inputs : List (Core.CoreIdent × Lambda.LMonoTy)
+  output : Lambda.LMonoTy
+  /-- The globals the body reads, and those that the functions it calls read, at their types. -/
+  globals : List (Core.CoreIdent × Lambda.LMonoTy) := []
+  body : Expr
+
+/-- The name `f$heap` of the heap-explicit Core function of a function that reads state. -/
+@[expose] def StateFunc.heapName (f : StateFunc) : String := f.name ++ "$heap"
+
 structure UnorderedProgram where
   composites : List CompositeDecl
   /-- Whether `Array S` is a subtype of `Array T` for a reference type `S` that is a subtype
@@ -224,7 +243,19 @@ structure UnorderedProgram where
   datatypes : List (Lambda.LDatatype Unit) := []
   opaqueTypes : List TypeConstructor := []
   functions : List (Lambda.LFunc Core.CoreLParams) := []
+  /-- The functions whose bodies may read state (`StateFunc`). -/
+  stateFunctions : List StateFunc := []
   procedures : List Procedure
+
+/-- The function that reads state named `n`. -/
+@[expose] def UnorderedProgram.findStateFunc? (p : UnorderedProgram) (n : String) :
+    Option StateFunc :=
+  p.stateFunctions.find? (·.name == n)
+
+/-- A program without state-reading functions finds none. -/
+theorem UnorderedProgram.findStateFunc?_eq_none {p : UnorderedProgram} (h : p.stateFunctions = [])
+    (n : String) : p.findStateFunc? n = none := by
+  simp [UnorderedProgram.findStateFunc?, h]
 
 inductive OrderedDecl where
   | datatypes (ds : List (Lambda.LDatatype Unit))
@@ -418,7 +449,7 @@ whose composite `dyn` is one of, else `owner`'s. -/
   | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
-  | .opaque _ _ _ _ md => md
+  | .opaque _ _ _ _ md | .snapshot _ md => md
 
 @[expose] def Body.hasVirtualCall (b : Body) : Bool :=
   b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall

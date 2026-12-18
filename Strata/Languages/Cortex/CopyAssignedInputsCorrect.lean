@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.CopyAssignedInputs
+public import Strata.Languages.Cortex.CopyAssignedInputsProps
 public import Strata.Languages.Cortex.TypedRunProps
 public import Strata.Transform.Specification
 import Strata.Languages.Cortex.CopyAssignedInputsSim
@@ -59,19 +60,28 @@ public section
 /-- The name `x` has the prefix of the local copies. -/
 @[expose] def IsCopyName (x : Core.Expression.Ident) : Bool := copyPrefix.isPrefixOf x.name
 
-/-- No name of a procedure of `Γ` has the prefix of the local copies: no parameter, no variable
-its body uses or declares, and no variable its preconditions or postconditions read; and no input
-that the pass copies (`copiedInputs`) is named `$heap` (`readHeapVar`), the heap that the checks
-of the relation read. The heap parameter that `LowerGlobals` gives a procedure is an in-out one,
+/-- The name `x` has no prefix of the local copies and is no `IsStampName`. -/
+@[expose] def FreeName (x : Core.Expression.Ident) : Bool := !IsCopyName x && !IsStampName x
+
+/-- A `FreeName` has no prefix of the local copies and is no `IsStampName`. -/
+theorem FreeName.spec {x : Core.Expression.Ident} (h : FreeName x = true) :
+    copyPrefix.isPrefixOf x.name = false ∧ IsStampName x = false := by
+  simpa [FreeName, IsCopyName] using h
+
+/-- No name of a procedure of `Γ` has the prefix of the local copies or is an `IsStampName`
+(`FreeName`): no parameter, no variable its body uses or declares, and no variable its
+preconditions or postconditions read; and no input that the pass copies (`copiedInputs`) is named
+`$heap` (`readHeapVar`), the heap that the checks of the relation read. The heap parameter that
+`LowerGlobals` gives a procedure is an in-out one,
 which is not copied. -/
 def copyNamesFree (Γ : UnorderedProgram) : Bool :=
   Γ.procedures.all fun p =>
-    (p.inputs ++ p.outputs).all (fun xt => !IsCopyName xt.1) &&
+    (p.inputs ++ p.outputs).all (fun xt => FreeName xt.1) &&
     p.requires.all (fun pre =>
-      (HasFvars.getFvars (P := CortexExpression) pre.cond).all fun x => !IsCopyName x) &&
+      (HasFvars.getFvars (P := CortexExpression) pre.cond).all fun x => FreeName x) &&
     p.ensures.all (fun post =>
-      (HasFvars.getFvars (P := CortexExpression) post.cond).all fun x => !IsCopyName x) &&
-    p.body.all fun b => (b.used ++ b.declared).all (fun x => !IsCopyName x) &&
+      (HasFvars.getFvars (P := CortexExpression) post.cond).all fun x => FreeName x) &&
+    p.body.all fun b => (b.used ++ b.declared).all (fun x => FreeName x) &&
       (copiedInputs p b).all fun xt => xt.1.name != readHeapVar
 
 /-- No body of a procedure of `Γ` declares one of the procedure's inputs. -/
@@ -93,11 +103,11 @@ frame's. -/
 
 /-- The entries of `copyAssignedInputs_overapproximates`: the frame of a procedure of `Γ`
 (`copyFrameProc`), whose body has a block at its entry label, with postconditions that read no
-name with the prefix of the local copies. -/
+state at a snapshot label (`LocExpr.noCustomStamp`) and whose variables are `FreeName`s. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (copyFrameProc Γ st.frame).isSome ∧
-    (∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
-      !IsCopyName x) ∧
+    (∀ post ∈ st.ensures, post.cond.noCustomStamp = true ∧
+      ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond, FreeName x) ∧
     (st.frame.body.cfg.blocks.lookup st.frame.body.cfg.entry).isSome = true
 
 /-- The event `e'` is the event `e` up to its condition: the same kind, label, metadata and
@@ -242,21 +252,22 @@ private theorem simCtx_of {q q' : OrderedProgram} (hrun : run (.ordered q) = .ok
     List.all_eq_true.1 hnames p hp
   simp only [HeapExplicit.paramsOldClean, HeapExplicit.oldParam?, Option.isNone_iff_eq_none,
     List.find?_eq_none, List.mem_append, List.mem_flatMap, Bool.not_eq_true] at hold
-  refine ⟨by simp only [Program.ctx, run_ordered_composites hrun], rfl, rfl, rfl, rfl,
+  refine ⟨by simp only [Program.ctx, run_ordered_composites hrun], rfl, rfl, rfl, rfl, rfl,
     run_ordered_rel₂ hrun, arrayTysKept_of_rel (run_ordered_rel₂ hrun), hty,
     fun p hp xt hxt => ⟨?_, ?_⟩,
     fun p hp post hpost x hx => ?_, fun p hp b hb x hx => ?_, fun p hp b hb xt hxt => ?_, hnd,
-    fun p hp b hb xt hxt => ?_⟩
+    fun p hp b hb xt hxt => ?_, fun p hp => ⟨fun xt hxt => ?_, fun post hpost x hx => ?_,
+      fun b hb x hx => ?_⟩⟩
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true] at h
-    simpa [IsCopyName] using h.1.1.1 xt hxt
+    exact (FreeName.spec (h.1.1.1 xt hxt)).1
   · exact hold xt (.inl ⟨p, hp, List.mem_append.1 hxt⟩)
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true] at h
-    simpa [IsCopyName] using h.1.2 post hpost x hx
+    exact (FreeName.spec (h.1.2 post hpost x hx)).1
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true, hb, Option.all_some] at h
-    simpa [IsCopyName] using h.2.1 x hx
+    exact (FreeName.spec (h.2.1 x hx)).1
   · have h := List.all_eq_true.1 hdecl p hp
     simp only [hb, Option.all_some, List.all_eq_true, Bool.not_eq_true'] at h
     intro hm
@@ -266,6 +277,15 @@ private theorem simCtx_of {q q' : OrderedProgram} (hrun : run (.ordered q) = .ok
   · have h := hn p hp
     simp only [Bool.and_eq_true, List.all_eq_true, hb, Option.all_some, bne_iff_ne] at h
     exact h.2.2 xt hxt
+  · have h := hn p hp
+    simp only [Bool.and_eq_true, List.all_eq_true] at h
+    exact (FreeName.spec (h.1.1.1 xt hxt)).2
+  · have h := hn p hp
+    simp only [Bool.and_eq_true, List.all_eq_true] at h
+    exact (FreeName.spec (h.1.2 post hpost x hx)).2
+  · have h := hn p hp
+    simp only [Bool.and_eq_true, List.all_eq_true, hb, Option.all_some] at h
+    exact (FreeName.spec (h.2.1 x hx)).2
 
 /-- A body without handlers checks its handlers. -/
 private theorem checkHandlers_nil {Γ : UnorderedProgram} {b : Body} (h : b.handlers = []) :
@@ -394,7 +414,8 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
     refine ⟨rfl, by simp [Frame.toFr, procVars, constrainedVars_nil hc.cons],
       by simp [Frame.toFr, procVars, constrainedVars_nil hc.cons'], exitChecks_nil hc.cons _,
       exitChecks_nil hc.cons' _, fun t blk hT' hl => ?_, hc.bodyNames p hp _ hpb,
-      fun x hx hxs => ?_, lowered_handlers' hcp hpb, lowered_handlers hcp hb'⟩
+      fun x hx hxs => ?_, lowered_handlers' hcp hpb, lowered_handlers hcp hb',
+      copyInputs_timePure hcp hpb, (hc.stamps p hp).2.2 _ hpb, body_snap hcp hpb⟩
     · rcases hlow with ⟨hx, rfl⟩ | ⟨-, rfl⟩
       · rw [hx, renameBlock_nil]; exact hl
       · exact withCopies_lookup hT' hl
@@ -403,13 +424,18 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
   have hxh : heapIdent.name ∉ xsOf p st.frame.body := fun hm => by
     obtain ⟨xt, hxt, he⟩ := List.mem_map.1 hm
     exact hc.heapIn p hp _ hpb xt hxt he
+  have hop : ∀ xt ∈ copiedInputs p st.frame.body, ∀ y, xt.1.name ≠ (oldIdent y).name :=
+    fun xt hxt => ne_oldIdent (hc.params p hp xt (List.mem_append_left _ (copied_spec hxt).1)).2
+  have hnk : NamesKept (xsOf p st.frame.body) := ⟨hxh, fun y hm => by
+    obtain ⟨xt, hxt, he⟩ := List.mem_map.1 hm
+    exact hop xt hxt y he⟩
   have hstart := frame_start hc.cons' hwf.toWellFormedSemanticEval
     (ins := copiedInputs p st.frame.body) hlow
     (fr' := ({ st.frame with body := b' } : Frame).toFr (Program.ordered q').ctx) rfl
-    hfr.vars' hfr.exits' (s₀ := ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) rfl rfl
+    hfr.vars' hfr.exits' (s₀ := (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store))) rfl rfl
     ((hc.nodup p hp _ hpb).sublist (List.filter_sublist.map Prod.fst)) hins
     (fun xt hxt => (hc.params p hp xt (List.mem_append_left _ (copied_spec hxt).1)).1)
-    (fun xt hxt => hc.heapIn p hp _ hpb xt hxt) hfree
+    (fun xt hxt => hc.heapIn p hp _ hpb xt hxt) hop hfree (fun xt hxt => hdefIns xt hxt)
   have hE := entryChecks_nil hc.cons (st.frame.procOf (Program.ordered q).ctx)
   have hE' := entryChecks_nil hc.cons' (({ st.frame with body := b' } : Frame).procOf
     (Program.ordered q').ctx)
@@ -417,12 +443,14 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
     (StepProc.run_running (cortex_entryCfg_run (.refl _)))
   have key : ∀ c τ, ReflTransTrace (StepCortex (Program.ordered q).ctx
       (EvalIRCmd (Program.ordered q).ctx)) (.atBlock ((st.frame.toFr (Program.ordered q).ctx).cfg
-        (Program.ordered q).ctx) st.frame.body.cfg.entry ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩)
+        (Program.ordered q).ctx) st.frame.body.cfg.entry
+          (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store)))
         τ c →
       ∃ c' τ', ReflTransTrace (StepCortex (Program.ordered q').ctx
         (EvalIRCmd (Program.ordered q').ctx))
         (.atBlock ((({ st.frame with body := b' } : Frame).toFr (Program.ordered q').ctx).cfg
-          (Program.ordered q').ctx) b'.cfg.entry ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) τ' c' ∧
+          (Program.ordered q').ctx) b'.cfg.entry
+            (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store))) τ' c' ∧
         EvRel τ τ' ∧ CfgRel (.ordered q) (.ordered q') (xsOf p st.frame.body)
           (st.frame.toFr (Program.ordered q).ctx)
           (({ st.frame with body := b' } : Frame).toFr (Program.ordered q').ctx) c c' :=
@@ -454,8 +482,10 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       rw [hE'] at hr
       rw [hE]
       refine ⟨_, _, StepProc.run_done hr, hrel.append
-        (ensures_rel hc (fun post hpost x hx => ?_) (fun y hy => ?_) hcfg), fun _ h => ?_⟩
-      · simpa [IsCopyName] using hpre.2.1 post hpost x hx
+        (ensures_rel hc (fun post hpost x hx => (FreeName.spec ((hpre.2.1 post hpost).2 x hx)).1)
+          (fun post hpost => ⟨(hpre.2.1 post hpost).1,
+            fun x hx => (FreeName.spec ((hpre.2.1 post hpost).2 x hx)).2⟩)
+          (fun y hy => ?_) hcfg), fun _ h => ?_⟩
       · rw [← hpin, ← hpout, entryOld_copied hc hp hy]
         obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hy
         exact hdefIns xt hxt
@@ -506,7 +536,7 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       exact ⟨hin ▸ h1, hout ▸ h2, checkHandlers_nil (lowered_handlers hcp₂ hb₂')⟩
   · rcases hlow with ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact hwf.entryReadsDefined x hx hxd
-    · rcases used_lowered hxh hx with ⟨y, hy, rfl⟩ | ⟨xt, hxt, rfl⟩
+    · rcases used_lowered hnk hx with ⟨y, hy, rfl | rfl⟩ | ⟨xt, hxt, rfl⟩
       · by_cases hyx : y.name ∈ xsOf p st.frame.body
         · obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hyx
           refine absurd ?_ hxd
@@ -515,6 +545,11 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
         · have hr : renameVar (xsOf p st.frame.body) y = y := by simp [renameVar, hyx]
           rw [hr] at hxd ⊢
           exact hwf.entryReadsDefined y hy fun hd => hxd (hr ▸ declared_lowered_of hd)
+      · by_cases hyx : x.name ∈ xsOf p st.frame.body
+        · obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hyx
+          exact hdefIns xt hxt
+        · have hr : renameVar (xsOf p st.frame.body) x = x := by simp [renameVar, hyx]
+          exact hwf.entryReadsDefined x hy fun hd => hxd (hr ▸ declared_lowered_of hd)
       · exact hdefIns xt hxt
   · rcases hlow with ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact hwf.entryDeclaredUndefined x hx

@@ -32,11 +32,12 @@ open Imperative Strata.Logic Imperative.Specification.Transform Cortex.Sem
 public section
 
 /-- The program that `order` produces has the context of its input: the same composites and
-the same procedures, in the same order, and no constrained types and no globals. -/
+the same procedures, in the same order, and no constrained types, no globals and no
+state-reading functions. -/
 theorem order_ctx {p : UnorderedProgram} {q : OrderedProgram} (h : order p = .ok q) :
     (Program.ordered q).ctx = (Program.unordered p).ctx := by
   simp only [order, bind, Except.bind, pure, Except.pure] at h
-  iterate 3 split at h <;> try cases h
+  iterate 4 split at h <;> try cases h
   have hnone : ∀ {α : Type} (l : List α), l.filterMap (fun _ => (none : Option Procedure)) = [] :=
     fun l => List.filterMap_eq_nil_iff.2 fun _ _ => rfl
   simp only [Program.ctx, OrderedProgram.procedures, List.filterMap_append, List.filterMap_map,

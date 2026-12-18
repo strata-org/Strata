@@ -67,6 +67,9 @@ structure CState where
       `LowerGlobals` finds a procedure's reads and writes of a global by that name. -/
   globals : List Identifier := []
   uncheck : Bool := true
+  /-- Whether the expression being translated is the condition of a postcondition, an `assert`,
+      an `assume` or a loop invariant, where `old` is accepted. -/
+  oldOk : Bool := false
 
 abbrev CM := StateT CState TranslateM
 
@@ -259,6 +262,36 @@ def markQuantifiedFieldReads (model : SemanticModel) (e : StmtExprMd) : StmtExpr
 def hasFieldRead (e : StmtExprMd) : Bool :=
   anyStmtExpr (fun n => n.val matches .Var (.Field ..)) e
 
+/-- The callee that stands for the read of an array element in a condition until the expression
+    is a Cortex expression. -/
+def elemReadMarker : String := "$elemRead#"
+
+/-- `e` with each array element read `a[i]` replaced by a call of `elemReadMarker`. -/
+def markElemReads (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Var (.ArrayElement a i) =>
+      let callee : Identifier := { text := elemReadMarker, uniqueId := none, source := n.source }
+      { n with val := .Call none callee [a, i] [] }
+    | _ => n) e
+
+/-- `e` with the array element reads under a quantifier marked (`markElemReads`). -/
+def markQuantifiedElemReads (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Quantifier .. => markElemReads n
+    | _ => n) e
+
+/-- The callee that stands for an `old` until the expression is a Cortex expression. -/
+def oldMarker : String := "$old#"
+
+/-- `e` with each unlabeled `old v` replaced by a call of `oldMarker` on `v`, whose field and
+    array element reads are marked, so that `purify` hoists nothing out of it. -/
+def markOld (model : SemanticModel) (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Old v none =>
+      let callee : Identifier := { text := oldMarker, uniqueId := none, source := n.source }
+      { n with val := .Call none callee [markElemReads (markFieldReads model v)] [] }
+    | _ => n) e
+
 def isImpure (e : StmtExprMd) : CM Bool := do
   let model := (← getThe TranslateState).model
   let procNames := (← get).procNames
@@ -340,15 +373,60 @@ partial def readMarkedFields (e : Expr) : Expr :=
     | .app m (.op _ o _) recv =>
       (fieldRefOfMarker? o.name).map fun ref =>
         .read m (Cortex.Location.field (readMarkedFields recv) ref) none
+    | .app m (.app _ (.op _ o _) a) i =>
+      if o.name == elemReadMarker then
+        some (.read m (Cortex.Location.elem (readMarkedFields a) (readMarkedFields i)) none)
+      else none
     | _ => none) e
+
+/-- The Cortex expression of an expression in which `markOld` marked each `old`: a marker
+    becomes the location `stateAt … entry`. -/
+partial def readOldMarkers (e : Expr) : Expr :=
+  Cortex.mapExpr (fun
+    | .app m (.op _ o _) x =>
+      if o.name != oldMarker then none
+      else some (.read m (.stateAt (readOldMarkers x) .entry) none)
+    | _ => none) e
+
+/-- Reports each `old` of `e` that Cortex does not accept: a labeled one, one outside the
+    condition of a postcondition, an `assert`, an `assume` or a loop invariant, and one whose
+    expression calls a procedure, allocates or tests a type. `twinsOk` says whether a call of a
+    procedure that has a functional form (`twinName`) is accepted, as it is in a contract. -/
+def checkOld (e : StmtExprMd) (twinsOk : Bool := true) : CM Unit := do
+  let model := (← getThe TranslateState).model
+  let twins := (← get).twins
+  let procNames := (← get).procNames
+  let procNames := if twinsOk then procNames.filter (!twins.contains ·) else procNames
+  let impure := headImpure model procNames {}
+  let oldOk := (← get).oldOk
+  let _ ← mapStmtExprM (m := CM) (fun n => do
+    match n.val with
+    | .Old _ (some _) => unsupported n.source "a labeled old"
+    | .Old v none =>
+      if !oldOk then
+        unsupported n.source "old outside the conditions of postconditions, asserts, assumes and \
+          loop invariants"
+      else if anyStmtExpr impure (markElemReads (markFieldReads model v)) then
+        unsupported n.source
+          "old of an expression that calls a procedure, allocates or tests a type"
+    | _ => pure ()
+    return n) e
+
+/-- `Cortex.mapExpr f e`, rewriting also under the time binders of `e`. -/
+partial def mapExprThrough (f : Expr → Option Expr) : Expr → Expr :=
+  Cortex.mapExpr fun e => (f e).orElse fun _ => match e with
+    | .read m (.stateAt x t) ty => some (.read m (.stateAt (mapExprThrough f x) t) ty)
+    | _ => none
 
 def pureExpr (e : StmtExprMd) : CM Expr := do
   let model := (← getThe TranslateState).model
-  let marked := markFieldReads model (inlineWrappers model (← get).prelude e)
-  let r := readMarkedFields (Cortex.LocExpr.ofCore (← translateExpr marked))
+  if anyStmtExpr (fun n => n.val matches .Old ..) e then checkOld e
+  let marked := markOld model (inlineWrappers model (← get).prelude e)
+  let marked := markFieldReads model (if (← get).oldOk then markElemReads marked else marked)
+  let r := readOldMarkers (readMarkedFields (Cortex.LocExpr.ofCore (← translateExpr marked)))
   let twins := (← get).twins
   let twinTypes := (← get).twinTypes
-  let r := if twins.isEmpty then r else Cortex.mapExpr (fun
+  let r := if twins.isEmpty then r else mapExprThrough (fun
     | .op m o ty => if twins.contains o.name then
         some (.op m ⟨twinName o.name, o.metadata⟩ ((twinTypes.get? o.name).orElse fun _ => ty)) else none
     | _ => none) r
@@ -359,14 +437,14 @@ def pureExpr (e : StmtExprMd) : CM Expr := do
   -- operator with the name of a global is always a read of that global.
   let globals := (← get).globals
   if globals.isEmpty then return r
-  return Cortex.mapExpr (fun
+  return mapExprThrough (fun
     | .op _ o _ => if globals.any (·.text == o.name) then some (mkFvar o.name) else none
     | _ => none) r
 
 def uncheckedExpr (e : StmtExprMd) : CM Expr := do
   let r ← pureExpr e
   if !(← get).uncheck then return r
-  return Cortex.mapExpr (fun
+  return mapExprThrough (fun
     | .op m o ty => (uncheckedIntOp o.name).map fun n => .op m ⟨n, o.metadata⟩ ty
     | _ => none) r
 
@@ -408,11 +486,19 @@ def contractClauses (what : String) (defaultSummary : String) (c : Condition) (f
     let last := (← pureExpr main, md)
     return if free then [last] else out ++ [last]
 
+/-- Runs `x` with `old` accepted. -/
+def withOld (x : CM α) : CM α := do
+  let saved := (← get).oldOk
+  modify fun s => { s with oldOk := true }
+  let r ← x
+  modify fun s => { s with oldOk := saved }
+  return r
+
 def recordInvariants (header : String) (invs : List StmtExprMd) : CM Unit := do
   let mut entries : List ((String × Expr) × MD) := []
   for inv in invs do
     let c : Condition := { condition := inv }
-    for (cond, md) in ← contractClauses "a loop invariant" "loop invariant" c do
+    for (cond, md) in ← withOld (contractClauses "a loop invariant" "loop invariant" c) do
       let k := (← get).invariantCount
       modify fun s => { s with invariantCount := k + 1 }
       entries := entries ++ [((s!"invariant_{k}", cond), md)]
@@ -670,6 +756,12 @@ partial def purifyArgs (args : List StmtExprMd) : CM (List StmtExprMd) := do
 partial def expr (e : StmtExprMd) : CM Expr := do
   pureExpr (← purify e)
 
+/-- The Cortex expression of the condition of an `assert` or an `assume`, where `old` is
+    accepted. The expression of an `old` reads the entry state, so nothing is hoisted out of it. -/
+partial def condExpr (e : StmtExprMd) : CM Expr := withOld do
+  if anyStmtExpr (fun n => n.val matches .Old ..) e then checkOld e (twinsOk := false)
+  pureExpr (← purify (markQuantifiedElemReads (markOld (← getThe TranslateState).model e)))
+
 partial def readVar (v : AstNode Variable) : CM Expr := do
   match v.val with
   | .Local i => pureExpr (varNode i v.source)
@@ -854,14 +946,14 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     emit (.throw v' md)
     deadEnd
   | .Assert c summary =>
-    let c' ← expr c
+    let c' ← condExpr c
     let md' := match summary with
       | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
       | none => md
     emit (.cmd (.assert s!"assert_{(← get).fresh}" c' md'))
     modify fun s => { s with fresh := s.fresh + 1 }
   | .Assume c =>
-    let c' ← expr c
+    let c' ← condExpr c
     emit (.cmd (.assume s!"assume_{(← get).fresh}" c' md))
     modify fun s => { s with fresh := s.fresh + 1 }
   | .Try body catches finally? => tryStmt body catches finally? md src
@@ -1126,21 +1218,17 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
         continue
       let free := c.mode == ConditionMode.Assume
       for (cond, md) in ← contractClauses "a precondition" "precondition" c free do
-        requires := requires ++ [{ cond, md, free }]
+        requires := requires ++ [({ cond, md, free } : Cortex.Precondition)]
     for c in posts do
       if c.mode == ConditionMode.Assert then
         unsupported c.condition.source s!"a checked postcondition of procedure '{proc.name.text}'"
-        continue
-      if anyStmtExpr (fun e => e.val matches .Old ..) c.condition then
-        unless c.mode == ConditionMode.Assume do
-          unsupported c.condition.source s!"a postcondition of procedure '{proc.name.text}' that uses old"
         continue
       if proc.isInterpretEntry then
         unless c.mode == ConditionMode.Assume do
           unsupported c.condition.source s!"a postcondition of the entry procedure '{proc.name.text}'"
         continue
       let free := c.mode == ConditionMode.Assume
-      for (cond, md) in ← contractClauses "a postcondition" "postcondition" c free do
+      for (cond, md) in ← withOld (contractClauses "a postcondition" "postcondition" c free) do
         ensures := ensures ++ [{ label := s!"ensures_{ensures.length}", cond, md, free }]
   else if hasContract proc then
     unsupported proc.name.source s!"the contract of procedure '{proc.name.text}'"
@@ -1700,7 +1788,7 @@ def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core
   | .error msg => (none, diags ++ [Message.fromString s!"Cortex translation failed: {msg}" MessageKind.strataBug])
   | .ok m =>
     if diags.any (·.kind != .warning) then (none, diags)
-    else (some (TypeCheck.annotateOps (AtomicNew.atomicNews m)), diags)
+    else (some (TypeCheck.annotateOps (AtomicNew.atomicNews m).currentOutsideEntry), diags)
 
 end
 

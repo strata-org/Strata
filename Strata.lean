@@ -228,6 +228,8 @@ import Strata.Languages.Cortex.HeapStateProps
 import Strata.Languages.Cortex.InterpreterProps
 import Strata.Languages.Cortex.InterpreterSound
 import Strata.Languages.Cortex.InterpreterSoundHeap
+import Strata.Languages.Cortex.OldLoc
+import Strata.Languages.Cortex.TimeElab
 import Strata.Languages.Core.EntryPoint
 import Strata.Languages.Core.IncrementalSolve
 import Strata.Languages.Core.IncrementalSolveCorrect

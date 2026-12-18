@@ -201,6 +201,8 @@ structure CtxRen (Γ Γ' : UnorderedProgram) : Prop where
   `$Dynamic`: the renaming does not change witnesses. -/
   witnesses : ∀ k ∈ Γ'.constrained, ∀ e, k.witness = some e →
     e.renSig boxTy dynamicTy boxOp = e ∧ e.hasCon dynamicTy = false
+  /-- Neither context has a state-reading function. -/
+  noState : Γ.stateFunctions = [] ∧ Γ'.stateFunctions = []
 
 /-- A signature map keeps the names of the composites. -/
 theorem sigCtx_compNames (a b : String) (on : String → String) (Γ : UnorderedProgram) :
@@ -498,56 +500,62 @@ end CtxRen
 
 mutual
 /-- The erasure of an expression that mentions no `$Dynamic` mentions none, in a context whose
-constrained bases and declared field types mention none. -/
+constrained bases and declared field types mention none. The program has no state-reading function.
+-/
 theorem hasCon_lower {Γ : UnorderedProgram}
+    (hS : Γ.stateFunctions = [])
     (hcs : ∀ k ∈ Γ.constrained, ltyHasCon dynamicTy k.base = false)
     (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon dynamicTy = false) :
-    ∀ e : Expr, Expr.hasCon dynamicTy e = false → (LocExpr.lower Γ e).hasCon dynamicTy = false
-  | .const .. => fun h => by simpa [LocExpr.lower, Expr.hasCon, LExpr.hasCon] using h
-  | .bvar .. => fun _ => by simp [LocExpr.lower, LExpr.hasCon]
-  | .op _ _ ty => fun h => by
-    cases ty <;> simp_all [LocExpr.lower, Expr.hasCon, LExpr.hasCon,
+    ∀ e : Expr, Expr.hasCon dynamicTy e = false → ∀ (s : StateLabel := .current),
+      (LocExpr.lower Γ e s).hasCon dynamicTy = false
+  | .const .. => fun h _ => by simpa [LocExpr.lower, Expr.hasCon, LExpr.hasCon] using h
+  | .bvar .. => fun _ _ => by simp [LocExpr.lower, LExpr.hasCon]
+  | .op _ _ ty => fun h _ => by
+    cases ty <;> simp_all [UnorderedProgram.findStateFunc?_eq_none hS, LocExpr.lower, Expr.hasCon,
+        LExpr.hasCon,
       hasCon_eraseMono (d := dynamicTy) (by decide) hcs]
-  | .read m l ty => fun h => by
+  | .read m l ty => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
-    exact hasCon_lower_read hcs hfd m ty l h.1 h.2
-  | .abs _ _ ty e => fun h => by
+    exact hasCon_lower_read hS hcs hfd m ty l h.1 h.2 s
+  | .abs _ _ ty e => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
-    have := hasCon_lower hcs hfd e h.2
+    have := hasCon_lower hS hcs hfd e h.2 s
     cases ty <;> simp_all [LocExpr.lower, LExpr.hasCon,
       hasCon_eraseMono (d := dynamicTy) (by decide) hcs]
-  | .quant _ _ _ ty tr e => fun h => by
+  | .quant _ _ _ ty tr e => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
-    have h1 := hasCon_lower hcs hfd tr h.1.2
-    have h2 := hasCon_lower hcs hfd e h.2
+    have h1 := hasCon_lower hS hcs hfd tr h.1.2 s
+    have h2 := hasCon_lower hS hcs hfd e h.2 s
     cases ty <;> simp_all [LocExpr.lower, LExpr.hasCon,
       hasCon_eraseMono (d := dynamicTy) (by decide) hcs]
-  | .app _ f x => fun h => by
+  | .app _ f x => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
     simp only [LocExpr.lower, LExpr.hasCon, Bool.or_eq_false_iff]
-    exact ⟨hasCon_lower hcs hfd f h.1, hasCon_lower hcs hfd x h.2⟩
-  | .eq _ f x => fun h => by
+    exact ⟨hasCon_lower hS hcs hfd f h.1 s, hasCon_lower hS hcs hfd x h.2 s⟩
+  | .eq _ f x => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
     simp only [LocExpr.lower, LExpr.hasCon, Bool.or_eq_false_iff]
-    exact ⟨hasCon_lower hcs hfd f h.1, hasCon_lower hcs hfd x h.2⟩
-  | .ite _ c t e => fun h => by
+    exact ⟨hasCon_lower hS hcs hfd f h.1 s, hasCon_lower hS hcs hfd x h.2 s⟩
+  | .ite _ c t e => fun h s => by
     simp only [Expr.hasCon, Bool.or_eq_false_iff] at h
     simp only [LocExpr.lower, LExpr.hasCon, Bool.or_eq_false_iff]
-    exact ⟨⟨hasCon_lower hcs hfd c h.1.1, hasCon_lower hcs hfd t h.1.2⟩,
-      hasCon_lower hcs hfd e h.2⟩
-/-- `hasCon_lower` for the read of a location. -/
+    exact ⟨⟨hasCon_lower hS hcs hfd c h.1.1 s, hasCon_lower hS hcs hfd t h.1.2 s⟩,
+      hasCon_lower hS hcs hfd e h.2 s⟩
+/-- `hasCon_lower` for the read of a location. The program has no state-reading function. -/
 theorem hasCon_lower_read {Γ : UnorderedProgram}
+    (hS : Γ.stateFunctions = [])
     (hcs : ∀ k ∈ Γ.constrained, ltyHasCon dynamicTy k.base = false)
     (hfd : ∀ r d, Γ.findField? r = some d → (fieldDeclTy d).hasCon dynamicTy = false)
     (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
     ∀ l : Location, ty.any (LMonoTy.hasCon dynamicTy) = false →
-      Location.hasCon dynamicTy l = false → (Location.lower Γ m ty l).hasCon dynamicTy = false
-  | .var _ => fun h _ => by
+      Location.hasCon dynamicTy l = false → ∀ (s : StateLabel := .current),
+      (Location.lower Γ m ty l s).hasCon dynamicTy = false
+  | .var _ => fun h _ _ => by
     cases ty <;> simp_all [Location.lower, LExpr.hasCon,
       hasCon_eraseMono (d := dynamicTy) (by decide) hcs]
-  | .field r f => fun _ h => by
+  | .field r f => fun _ h s => by
     simp only [Location.hasCon] at h
-    have hr := hasCon_lower hcs hfd r h
+    have hr := hasCon_lower hS hcs hfd r h s
     simp only [Location.lower]
     split
     · rename_i d hd
@@ -557,10 +565,22 @@ theorem hasCon_lower_read {Γ : UnorderedProgram}
       simp [LExpr.hasCon, readT, apiCall, LExpr.mkApp, fieldConst, fieldTy, heapTy, compositeTy,
         LMonoTy.hasCon, LMonoTy.hasCon.list, LMonoTy.arrow, dynamicTy, ht, hr]
     · simp [unsupportedRead, unsupportedTerm, LExpr.hasCon, hr]
-  | .elem a i => fun _ h => by
+  | .elem a i => fun ht h s => by
     simp only [Location.hasCon, Bool.or_eq_false_iff] at h
-    simp [Location.lower, unsupportedRead, unsupportedTerm, LExpr.hasCon,
-      hasCon_lower hcs hfd a h.1, hasCon_lower hcs hfd i h.2]
+    have ha := hasCon_lower hS hcs hfd a h.1 s
+    have hi := hasCon_lower hS hcs hfd i h.2 s
+    cases ty with
+    | none => simp [Location.lower, unsupportedRead, unsupportedTerm, LExpr.hasCon, ha, hi]
+    | some t =>
+      simp only [Option.any_some] at ht
+      have hte := hasCon_eraseMono (d := dynamicTy) (by decide) hcs ht
+      simp only [dynamicTy] at hte ha hi
+      simp [Location.lower, LExpr.hasCon, elemAtT, selectT, readT, apiCall, LExpr.mkApp,
+        elemsField, elemMapTy, fieldTy, heapTy, compositeTy, LMonoTy.hasCon, LMonoTy.hasCon.list,
+        LMonoTy.arrow, LMonoTy.int, dynamicTy, hte, ha, hi]
+  | .stateAt e t => fun _ h _ => by
+    simp only [Location.hasCon] at h
+    simpa [Location.lower] using hasCon_lower hS hcs hfd e h t
 end
 
 /-- The expression `e'` of the output reads back as the expression `e` of the input with its
@@ -587,25 +607,26 @@ theorem fieldDeclDyn {r : FieldRef} {d : FieldDecl} (h : Γ'.findField? r = some
   exact this
 
 /-- The renaming keeps the operators of the erasures of the output's reads. -/
-theorem readOps : ReadOpsKept boxOp Γ' := by
+theorem readOps : ReadOpsKept boxTy dynamicTy boxOp Γ' := by
   refine ⟨boxOp_eq_self (by decide) (by decide) (by decide),
-    boxOp_eq_self (by decide) (by decide) (by decide), fun r d h => ?_⟩
+    boxOp_eq_self (by decide) (by decide) (by decide), fun r d h => ?_,
+    boxOp_eq_self (by decide) (by decide) (by decide), boxOp_elemsName⟩
   obtain ⟨-, -, -, -, h⟩ := hc.findField' h
   exact h
 
 /-- An erased expression of the output mentions no `$Dynamic`. -/
 theorem hasCon_eraseExpr {e' : Expr} (he : Expr.hasCon dynamicTy e' = false) :
     (eraseExpr Γ' e').hasCon dynamicTy = false :=
-  hasCon_lower hc.constrainedDyn (fun _ _ h => hc.fieldDeclDyn h) e' he
+  hasCon_lower hc.noState.2 hc.constrainedDyn (fun _ _ h => hc.fieldDeclDyn h) e' he
 
 /-- The erasure of an expression of the output, renamed back, is the erasure of the input's,
 up to metadata. -/
 theorem eraseExpr {e e' : Expr} (he : ExprRel e e') :
     sigCExpr boxTy dynamicTy boxOp (Sem.eraseExpr Γ' e') =
       sigCExpr boxTy boxTy id (Sem.eraseExpr Γ e) := by
-  rw [eraseExpr_sig boxOp hc.names hc.mangle hc.sigStable hc.readOps
+  rw [eraseExpr_sig boxOp hc.names hc.noState.2 hc.mangle hc.sigStable hc.readOps
     (fun _ _ h => hc.fieldDeclDyn h) _ he.2, hc.readBack, he.1,
-    ← eraseExpr_self id hc.namesId (readOpsKept_id Γ)]
+    ← eraseExpr_self id hc.namesId hc.noState.1 (readOpsKept_id boxTy Γ)]
 
 /-- **Related expressions evaluate to related values**, or both have no value, in related
 factories and stores. -/
@@ -688,6 +709,73 @@ it writes too. -/
 its metadata reset, and mentions no `$Dynamic`. -/
 @[expose] def BaseRel (k k' : Cmd CortexExpression) : Prop :=
   sigCmd boxTy dynamicTy boxOp k' = sigCmd boxTy boxTy id k ∧ CmdDynFree k'
+
+mutual
+/-- A signature map keeps whether an expression has a time binder. -/
+theorem timePure_renSig {a b : String} {on : String → String} :
+    ∀ e : Expr, (Expr.renSig a b on e).timePure = e.timePure
+  | .const .. | .op .. | .bvar .. => rfl
+  | .read _ l _ => by simp only [Expr.renSig, LocExpr.timePure, timePure_renSig_loc l]
+  | .abs _ _ _ e => by simp only [Expr.renSig, LocExpr.timePure, timePure_renSig e]
+  | .quant _ _ _ _ tr e => by
+    simp only [Expr.renSig, LocExpr.timePure, timePure_renSig tr, timePure_renSig e]
+  | .app _ f x => by simp only [Expr.renSig, LocExpr.timePure, timePure_renSig f, timePure_renSig x]
+  | .ite _ c t e => by
+    simp only [Expr.renSig, LocExpr.timePure, timePure_renSig c, timePure_renSig t,
+      timePure_renSig e]
+  | .eq _ x y => by simp only [Expr.renSig, LocExpr.timePure, timePure_renSig x, timePure_renSig y]
+/-- A signature map keeps whether a location is or has a time binder. -/
+theorem timePure_renSig_loc {a b : String} {on : String → String} :
+    ∀ l : Location, (Location.renSig a b on l).timePure = l.timePure
+  | .var _ | .stateAt .. => rfl
+  | .field r _ => by simp only [Location.renSig, Location.timePure, timePure_renSig r]
+  | .elem x i => by
+    simp only [Location.renSig, Location.timePure, timePure_renSig x, timePure_renSig i]
+end
+
+mutual
+/-- Resetting the metadata keeps whether an expression has a time binder. -/
+theorem timePure_coreMd : ∀ e : Expr, (Expr.coreMd e).timePure = e.timePure
+  | .const .. | .op .. | .bvar .. => rfl
+  | .read _ l _ => by simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd_loc l]
+  | .abs _ _ _ e => by simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd e]
+  | .quant _ _ _ _ tr e => by
+    simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd tr, timePure_coreMd e]
+  | .app _ f x => by simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd f, timePure_coreMd x]
+  | .ite _ c t e => by
+    simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd c, timePure_coreMd t,
+      timePure_coreMd e]
+  | .eq _ x y => by simp only [Expr.coreMd, LocExpr.timePure, timePure_coreMd x, timePure_coreMd y]
+/-- Resetting the metadata keeps whether a location is or has a time binder. -/
+theorem timePure_coreMd_loc : ∀ l : Location, (Location.coreMd l).timePure = l.timePure
+  | .var _ | .stateAt .. => rfl
+  | .field r _ => by simp only [Location.coreMd, Location.timePure, timePure_coreMd r]
+  | .elem x i => by
+    simp only [Location.coreMd, Location.timePure, timePure_coreMd x, timePure_coreMd i]
+end
+
+/-- The signature map on expressions keeps whether an expression has a time binder. -/
+theorem timePure_sigExpr {a b : String} {on : String → String} (e : Expr) :
+    (sigExpr a b on e).timePure = e.timePure := by
+  rw [sigExpr, timePure_coreMd, timePure_renSig]
+
+/-- Related expressions have the same time binders. -/
+theorem ExprRel.timePure {e e' : Expr} (h : ExprRel e e') : e'.timePure = e.timePure := by
+  have hP := congrArg LocExpr.timePure h.1
+  rwa [timePure_sigExpr, timePure_sigExpr] at hP
+
+/-- The expressions of a base command after a map are the images of its expressions. -/
+theorem exprs_mapBaseCmd (g : Expr → Expr) (t : LTy → LTy) (k : Cmd CortexExpression) :
+    (IRCmd.cmd (mapBaseCmd g t k)).exprs = (IRCmd.cmd k).exprs.map g := by
+  rcases k with ⟨x, ty, e | _, md⟩ | ⟨l, e | _, md⟩ | _ | _ | _ <;> (try cases l) <;>
+    simp [mapBaseCmd, IRCmd.exprs, mapExprOrNondet, mapLocExprs, Location.exprs]
+
+/-- Related base commands have the same time binders in their expressions. -/
+theorem BaseRel.timePure {k k' : Cmd CortexExpression} (h : BaseRel k k') :
+    (IRCmd.cmd k').exprs.all (·.timePure) = (IRCmd.cmd k).exprs.all (·.timePure) := by
+  have hP := congrArg (fun k => (IRCmd.cmd k).exprs.all (·.timePure)) h.1
+  simpa only [sigCmd, exprs_mapBaseCmd, List.all_map, Function.comp_def, timePure_sigExpr]
+    using hP
 
 variable {f f' : Fac} {σ σ' : Store}
 
@@ -796,10 +884,72 @@ theorem safeWrites_ren (hf : FacRen boxTy dynamicTy boxOp f f')
   cases h6
   rw [h7, (valRen_inj hw hv).1 rfl]
 
+/-! ## Time stamps -/
+
+/-- The stamped values `E'` are `E` under the renaming: related stores and heaps. -/
+structure EntryRen (F : Fac) (E E' : EntryVals) : Prop where
+  /-- The stores are related. -/
+  store : StoreRen boxTy dynamicTy F E.store E'.store
+  /-- The heaps are related. -/
+  heap : ValRen boxTy dynamicTy F.model.tcInterp E.heap E'.heap
+
+/-- The time stamps `T'` are `T` under the renaming: related entry values and related snapshots
+at each label, or no snapshot in both. -/
+structure StampsRen (F : Fac) (T T' : Stamps) : Prop where
+  /-- The entry values are related. -/
+  entry : EntryRen F T.entry T'.entry
+  /-- The snapshots are related. -/
+  snapshots : ∀ l, Option.Rel (EntryRen F) (T.snapshots l) (T'.snapshots l)
+
+/-- Reading a name in related stamped values, falling back to related stores, gives related
+values. -/
+theorem EntryRen.read {F : Fac} {E E' : EntryVals} (hE : EntryRen F E E')
+    (hσ : StoreRen boxTy dynamicTy F σ σ') (x : Core.CoreIdent) :
+    Option.Rel (ValRen boxTy dynamicTy F.model.tcInterp) (E.read σ x) (E'.read σ' x) := by
+  unfold EntryVals.read
+  split
+  · exact .some hE.heap
+  · rcases option_rel_cases (hE.store x) with ⟨h1, h2⟩ | ⟨v, v', h1, h2, hv⟩ <;> rw [h1, h2]
+    · exact hσ x
+    · exact .some hv
+
+/-- Binding the stamp names of related stores by related stamps gives related stores. -/
+theorem StampsRen.bind {F : Fac} {T T' : Stamps} (hT : StampsRen F T T')
+    (hσ : StoreRen boxTy dynamicTy F σ σ') :
+    StoreRen boxTy dynamicTy F (T.bind σ) (T'.bind σ') := by
+  intro y
+  unfold Stamps.bind
+  split
+  · next l x _ =>
+    rcases option_rel_cases (hT.snapshots l) with ⟨h1, h2⟩ | ⟨E, E', h1, h2, hE⟩ <;>
+      rw [h1, h2]
+    · exact hσ _
+    · exact hE.read hσ _
+  · split
+    · exact hT.entry.read hσ _
+    · exact hσ y
+
+/-- The stamps of entering related stores and heaps are related. -/
+theorem StampsRen.init {F : Fac} (hσ : StoreRen boxTy dynamicTy F σ σ') {h h' : SemValue}
+    (hh : ValRen boxTy dynamicTy F.model.tcInterp h h') :
+    StampsRen F (.init σ h) (.init σ' h') :=
+  ⟨⟨hσ, hh⟩, fun _ => .none⟩
+
+/-- Recording related stores and heaps at a label in related stamps gives related stamps. -/
+theorem StampsRen.record {F : Fac} {T T' : Stamps} (hT : StampsRen F T T') (l : String)
+    (hσ : StoreRen boxTy dynamicTy F σ σ') {h h' : SemValue}
+    (hh : ValRen boxTy dynamicTy F.model.tcInterp h h') :
+    StampsRen F (T.record l σ h) (T'.record l σ' h') := by
+  refine ⟨hT.entry, fun l' => ?_⟩
+  simp only [Stamps.record]
+  split
+  · exact .some ⟨hσ, hh⟩
+  · exact hT.snapshots l'
+
 /-! ## States and events -/
 
-/-- The output's state `s'` is the input's `s` under related factories: related stores, heaps
-and exceptions. -/
+/-- The output's state `s'` is the input's `s` under related factories: related stores, heaps,
+exceptions and time stamps. -/
 structure StRel (s s' : CState) : Prop where
   /-- The factories are related. -/
   fac : FacRen boxTy dynamicTy boxOp s.env.factory s'.env.factory
@@ -813,6 +963,17 @@ structure StRel (s s' : CState) : Prop where
     apiFails s.env.factory [] (.eq Core.coreLoc (arrayTagT t) (arrayTagT t'))
   /-- Both states record no exception, or both record related exceptions. -/
   exn : Option.Rel (ValRen boxTy dynamicTy s.env.factory.model.tcInterp) s.exn s'.exn
+  /-- The time stamps are related. -/
+  times : StampsRen s.env.factory s.times s'.times
+
+/-- The store a related check reads in related states, from related stores, is related. -/
+theorem StRel.checkStore {s s' : CState} (hs : StRel s s') {k k' : Cmd CortexExpression}
+    (hk : BaseRel k k') (hσ : StoreRen boxTy dynamicTy s.env.factory σ σ') :
+    StoreRen boxTy dynamicTy s.env.factory (s.checkStore k σ) (s'.checkStore k' σ') := by
+  simp only [CState.checkStore, hk.timePure]
+  split
+  · exact hσ
+  · exact hs.times.bind hσ
 
 /-- The output's events are the input's under related factories, one by one. -/
 @[expose] def EvRel (evs evs' : Trace Core.Expression) : Prop := List.Rel₂ DynEv evs evs'
@@ -863,29 +1024,96 @@ theorem readsHeap_rel {k k' : Cmd Core.Expression} (h : CBaseRel k k') :
     simp only [sigCCmd, reduceCtorEq, Cmd.event.injEq, true_and, false_and] at h1 <;>
     first | (simp only [Cmd.readsHeap]; done) | simp only [Cmd.readsHeap, hf _ _ h1.2.1]
 
-/-- A signature map keeps whether an expression reads a location that is not a variable. -/
-theorem hasRead_renSig (a b : String) (on : String → String) :
-    ∀ e : Expr, LocExpr.hasRead (Expr.renSig a b on e) = LocExpr.hasRead e
-  | .const .. | .op .. | .bvar .. => by simp [Expr.renSig, LocExpr.hasRead]
-  | .read _ (.var _) _ | .read _ (.field ..) _ | .read _ (.elem ..) _ => by
-    simp [Expr.renSig, Location.renSig, LocExpr.hasRead]
-  | .abs _ _ _ e => by simp only [Expr.renSig, LocExpr.hasRead]; exact hasRead_renSig a b on e
-  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
-    simp only [Expr.renSig, LocExpr.hasRead, hasRead_renSig a b on x, hasRead_renSig a b on y]
-  | .ite _ c x y => by
-    simp only [Expr.renSig, LocExpr.hasRead, hasRead_renSig a b on c, hasRead_renSig a b on x,
-      hasRead_renSig a b on y]
+mutual
+/-- Renaming keeps the variables the erasure of an expression at a stamp reads. -/
+theorem hfvs_renSig (a b : String) (on : String → String) :
+    ∀ (e : Expr) (s : StateLabel := .current),
+      LocExpr.hfvs (Expr.renSig a b on e) s = LocExpr.hfvs e s
+  | .const .., _ | .op .., _ | .bvar .., _ => by simp [Expr.renSig, LocExpr.hfvs]
+  | .read _ l _, s => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig_loc a b on l s
+  | .abs _ _ _ e, s => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig a b on e s
+  | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
+    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on x s, hfvs_renSig a b on y s]
+  | .ite _ c x y, s => by
+    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on c s, hfvs_renSig a b on x s,
+      hfvs_renSig a b on y s]
+/-- `hfvs_renSig` for a location. -/
+theorem hfvs_renSig_loc (a b : String) (on : String → String) :
+    ∀ (l : Location) (s : StateLabel := .current),
+      Location.hfvs (Location.renSig a b on l) s = Location.hfvs l s
+  | .var _, _ => by simp [Location.renSig, Location.hfvs]
+  | .field r _, s => by simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on r s]
+  | .elem x i, s => by
+    simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on x s, hfvs_renSig a b on i s]
+  | .stateAt e t, _ => by simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on e t]
+end
 
-/-- Setting the metadata keeps whether an expression reads a location that is not a variable. -/
-theorem hasRead_coreMd : ∀ e : Expr, LocExpr.hasRead (Expr.coreMd e) = LocExpr.hasRead e
-  | .const .. | .op .. | .bvar .. => by simp [Expr.coreMd, LocExpr.hasRead]
-  | .read _ (.var _) _ | .read _ (.field ..) _ | .read _ (.elem ..) _ => by
-    simp [Expr.coreMd, Location.coreMd, LocExpr.hasRead]
-  | .abs _ _ _ e => by simp only [Expr.coreMd, LocExpr.hasRead]; exact hasRead_coreMd e
-  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
-    simp only [Expr.coreMd, LocExpr.hasRead, hasRead_coreMd x, hasRead_coreMd y]
-  | .ite _ c x y => by
-    simp only [Expr.coreMd, LocExpr.hasRead, hasRead_coreMd c, hasRead_coreMd x, hasRead_coreMd y]
+mutual
+/-- Setting the metadata keeps the variables the erasure of an expression at a stamp reads. -/
+theorem hfvs_coreMd : ∀ (e : Expr) (s : StateLabel := .current),
+    LocExpr.hfvs (Expr.coreMd e) s = LocExpr.hfvs e s
+  | .const .., _ | .op .., _ | .bvar .., _ => by simp [Expr.coreMd, LocExpr.hfvs]
+  | .read _ l _, s => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd_loc l s
+  | .abs _ _ _ e, s => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd e s
+  | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
+    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd x s, hfvs_coreMd y s]
+  | .ite _ c x y, s => by
+    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd c s, hfvs_coreMd x s, hfvs_coreMd y s]
+/-- `hfvs_coreMd` for a location. -/
+theorem hfvs_coreMd_loc : ∀ (l : Location) (s : StateLabel := .current),
+    Location.hfvs (Location.coreMd l) s = Location.hfvs l s
+  | .var _, _ => by simp [Location.coreMd, Location.hfvs]
+  | .field r _, s => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd r s]
+  | .elem x i, s => by
+    simp only [Location.coreMd, Location.hfvs, hfvs_coreMd x s, hfvs_coreMd i s]
+  | .stateAt e t, _ => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd e t]
+end
+
+mutual
+/-- A signature map keeps whether an expression at a stamp reads a location that is not a
+variable. -/
+theorem hasRead_renSig (a b : String) (on : String → String) :
+    ∀ (e : Expr) (s : StateLabel := .current),
+      LocExpr.hasRead (Expr.renSig a b on e) s = LocExpr.hasRead e s
+  | .const .., _ | .op .., _ | .bvar .., _ => by simp [Expr.renSig, LocExpr.hasRead]
+  | .read _ l _, s => by
+    simp only [Expr.renSig, LocExpr.hasRead]; exact hasRead_renSig_loc a b on l s
+  | .abs _ _ _ e, s => by simp only [Expr.renSig, LocExpr.hasRead]; exact hasRead_renSig a b on e s
+  | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
+    simp only [Expr.renSig, LocExpr.hasRead, hasRead_renSig a b on x s, hasRead_renSig a b on y s]
+  | .ite _ c x y, s => by
+    simp only [Expr.renSig, LocExpr.hasRead, hasRead_renSig a b on c s, hasRead_renSig a b on x s,
+      hasRead_renSig a b on y s]
+/-- `hasRead_renSig` for a location. -/
+theorem hasRead_renSig_loc (a b : String) (on : String → String) :
+    ∀ (l : Location) (s : StateLabel := .current),
+      Location.hasRead (Location.renSig a b on l) s = Location.hasRead l s
+  | .var _, s => by cases s <;> simp [Location.renSig, Location.hasRead]
+  | .field .., _ | .elem .., _ => by simp [Location.renSig, Location.hasRead]
+  | .stateAt e t, _ => by
+    simp only [Location.renSig, Location.hasRead]; exact hasRead_renSig a b on e t
+end
+
+mutual
+/-- Setting the metadata keeps whether an expression at a stamp reads a location that is not a
+variable. -/
+theorem hasRead_coreMd : ∀ (e : Expr) (s : StateLabel := .current),
+    LocExpr.hasRead (Expr.coreMd e) s = LocExpr.hasRead e s
+  | .const .., _ | .op .., _ | .bvar .., _ => by simp [Expr.coreMd, LocExpr.hasRead]
+  | .read _ l _, s => by simp only [Expr.coreMd, LocExpr.hasRead]; exact hasRead_coreMd_loc l s
+  | .abs _ _ _ e, s => by simp only [Expr.coreMd, LocExpr.hasRead]; exact hasRead_coreMd e s
+  | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
+    simp only [Expr.coreMd, LocExpr.hasRead, hasRead_coreMd x s, hasRead_coreMd y s]
+  | .ite _ c x y, s => by
+    simp only [Expr.coreMd, LocExpr.hasRead, hasRead_coreMd c s, hasRead_coreMd x s,
+      hasRead_coreMd y s]
+/-- `hasRead_coreMd` for a location. -/
+theorem hasRead_coreMd_loc : ∀ (l : Location) (s : StateLabel := .current),
+    Location.hasRead (Location.coreMd l) s = Location.hasRead l s
+  | .var _, s => by cases s <;> simp [Location.coreMd, Location.hasRead]
+  | .field .., _ | .elem .., _ => by simp [Location.coreMd, Location.hasRead]
+  | .stateAt e t, _ => by simp only [Location.coreMd, Location.hasRead]; exact hasRead_coreMd e t
+end
 
 /-- A signature map keeps whether a base command reads a location that is not a variable. -/
 theorem cmdHasRead_sigCmd (a b : String) (on : String → String) (c : Cmd CortexExpression) :
@@ -902,8 +1130,9 @@ theorem noLocWrite_sigCmd (a b : String) (on : String → String) (c : Cmd Corte
     fun h l r md e _ => h l r md e
   rcases c with ⟨x, t, e, md⟩ | ⟨l, e, md⟩ | ⟨y, e, md⟩ | ⟨y, e, md⟩ | ⟨y, e, md⟩
   · exact iff_of_true (hn (by simp [sigCmd, mapBaseCmd])) (hn nofun)
-  · rcases l with x | ⟨r, f⟩ | ⟨x, i⟩
+  · rcases l with x | ⟨r, f⟩ | ⟨x, i⟩ | ⟨e', l'⟩
     · exact iff_of_true (NoLocWrite.setVar _ _ _) (NoLocWrite.setVar _ _ _)
+    · exact iff_of_false (fun h => h _ _ _ rfl rfl) (fun h => h _ _ _ rfl rfl)
     · exact iff_of_false (fun h => h _ _ _ rfl rfl) (fun h => h _ _ _ rfl rfl)
     · exact iff_of_false (fun h => h _ _ _ rfl rfl) (fun h => h _ _ _ rfl rfl)
   all_goals exact iff_of_true (hn (by simp [sigCmd, mapBaseCmd])) (hn nofun)
@@ -928,9 +1157,9 @@ theorem CtxRen.eraseBase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {k k' 
     rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | _ | _ | _ <;> exact h.2
   by_cases hw : NoLocWrite k
   · have hw' := h.noLocWrite hw
-    refine ⟨by rw [eraseCmd_sig boxOp hc.names hc.mangle hc.sigStable hc.readOps
+    refine ⟨by rw [eraseCmd_sig boxOp hc.names hc.noState.2 hc.mangle hc.sigStable hc.readOps
       (fun _ _ h => hc.fieldDeclDyn h) _ hk hw', h.1, hc.readBack,
-      ← eraseCmd_self id hc.namesId (readOpsKept_id Γ) _ hw], ?_⟩
+      ← eraseCmd_self id hc.namesId hc.noState.1 (readOpsKept_id boxTy Γ) _ hw], ?_⟩
     have he := @CtxRen.hasCon_eraseExpr _ _ hc
     have ht : ∀ t, ltyHasCon dynamicTy t = false → ltyHasCon dynamicTy (eraseTy Γ' t) = false := by
       rintro ⟨vs, m⟩ hm
@@ -955,10 +1184,10 @@ theorem CtxRen.eraseBase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {k k' 
         subst hmd
         cases l with
         | var x => exact absurd (NoLocWrite.setVar _ _ _) hw
-        | field r f | elem r f =>
+        | field r f | elem r f | stateAt r f =>
           cases l' with
           | var x' => exact absurd (NoLocWrite.setVar _ _ _) hw'
-          | field r' f' | elem r' f' =>
+          | field r' f' | elem r' f' | stateAt r' f' =>
             exact ⟨by simp [eraseCmd, sigCCmd, sigCExpr, LExpr.renSig, LExpr.replaceMetadata,
               LConst.renCon], by simp [eraseCmd, CCmdDynFree, LExpr.hasCon, LConst.hasCon]⟩
       | _ => exact absurd (hn (by intro _ _ _ h; cases h)) hw'
@@ -994,7 +1223,7 @@ theorem CtxRen.base_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {s s' s
     (safeWrites_ren hs.fac hs.store hσ₁ hs.heap h2) ((readsHeap_rel hkb).trans hr)
     (hk'.noLocWrite hn)
     (by rw [hk'.cmdHasRead]; exact hrd.imp id fun h h' => h ((hs.store.none_iff _).1 h')),
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩, hev⟩
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn, hs.times⟩, hev⟩
 
 /-- **A base command of the input that reads a location that is not a variable is simulated by the
 related command of the output**, in the views of the states. -/
@@ -1012,7 +1241,7 @@ theorem CtxRen.baseHeap_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {s 
   obtain ⟨σ₁', evs', h3, hσ₁, hev⟩ := baseCmd_sim hs.fac hs.view hkb h1
   refine ⟨_, _, .baseHeap (hk'.cmdHasRead.trans hrd) ((hs.store.none_iff _).2 hnone) h3
     (safeWrites_ren hs.fac hs.view hσ₁ hs.heap h2) (hk'.noLocWrite hn)
-    ((readsHeap_rel hkb).trans hr), ⟨hs.fac, fun x => ?_, hs.heap, hs.tags, hs.exn⟩, hev⟩
+    ((readsHeap_rel hkb).trans hr), ⟨hs.fac, fun x => ?_, hs.heap, hs.tags, hs.exn, hs.times⟩, hev⟩
   dsimp only [CState.unview]
   split
   · exact hs.store x
@@ -1048,12 +1277,13 @@ theorem storeRen_bindHeap {f : Fac} {σ σ' : Store} (hσ : StoreRen boxTy dynam
 theorem CtxRen.check_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {s s' : CState}
     (hs : StRel s s') {k : Cmd CortexExpression} {c' : IRCmd} (hk : CmdRel (.cmd k) c')
     {σ : Store} {evs : Trace Core.Expression} (hr : (eraseCmd Γ k).readsHeap = true)
-    (h1 : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ k) σ evs) :
+    (h1 : EvalCmdE Core.Expression s.env.factory (s.checkStore k (heapStore s.env.store s.heap))
+      (eraseCmd Γ k) σ evs) :
     ∃ evs', EvalIRCmd Γ' s' c' s' evs' ∧ EvRel evs evs' := by
   obtain ⟨k', rfl, hk'⟩ := cmdRel_cmd hk
   have hkb := hc.eraseBase hk'
   obtain ⟨σ₁', evs', h3, -, hev⟩ :=
-    baseCmd_sim hs.fac (storeRen_heapStore hs.store hs.heap) hkb h1
+    baseCmd_sim hs.fac (hs.checkStore hk' (storeRen_heapStore hs.store hs.heap)) hkb h1
   exact ⟨_, .check ((readsHeap_rel hkb).trans hr) h3, hev⟩
 
 /-- An expression its renaming keeps, and that mentions no `$Dynamic`, is related to itself. -/
@@ -1933,6 +2163,10 @@ theorem hasCon_substFvars_read {σ : List (String × Expr)} (hσ : ∀ p ∈ σ,
     rw [mapExpr.eq_def]
     simp only [Expr.hasCon, Location.hasCon, mapLocExprsIn, Bool.or_eq_false_iff] at he ⊢
     exact ⟨he.1, ih1 he.2.1, ih2 he.2.2⟩
+  | .stateAt e l => fun he => by
+    simp only [substFvars]
+    rw [mapExpr.eq_def]
+    simpa [mapLocExprsIn] using he
 end
 
 /-- The atoms of a constraint on an expression that mentions no `d` mention no `d`, when no
@@ -2432,7 +2666,8 @@ theorem CtxRen.stateCheckEvents_ren {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ 
   rel₂_flatMap (fun k _ hk => by
     rw [readsHeap_rel (hc.eraseBase hk)]
     split
-    · exact hc.checkEvents_ren (.cons hk .nil) hs.fac (storeRen_heapStore hs.store hs.heap)
+    · exact hc.checkEvents_ren (.cons hk .nil) hs.fac
+        (hs.checkStore hk (storeRen_heapStore hs.store hs.heap))
     · exact hc.checkEvents_ren (.cons hk .nil) hs.fac hs.store) h
 
 /-- A base command that mentions no `$Dynamic` as a command mentions none as a base command. -/
@@ -2805,7 +3040,7 @@ theorem new_sim {x : Core.Expression.Ident} {ty : TypeName} {inits inits' : List
     hc.newWrites_ren hs.fac hs.store hs.heap hv hi (hc.listedFields_rel ty hi) hh h3
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hv h5
   exact ⟨_, .new hcd' hn' hw' ((valueOfStoredTy_ren hs.fac hs.store hv).1 h4) hu
-    (hc.objConstrained_ren hs.fac hh'' hv h6), ⟨hs.fac, hσ₁, hh'', hs.tags, hs.exn⟩⟩
+    (hc.objConstrained_ren hs.fac hh'' hv h6), ⟨hs.fac, hσ₁, hh'', hs.tags, hs.exn, hs.times⟩⟩
 
 /-- A value an expression of the input evaluates to in the view of the state has a related value
 of the related expression of the output. -/
@@ -2849,7 +3084,7 @@ theorem writeLoc_sim {loc loc' : Location}
   exact ⟨_, .field ho' ha hd' ((safeRef_ren hs.fac hs.heap hv).1 h4)
     ((isOfTy_ren hs.fac hv hnd).1 (hty ▸ h6)) h9
     (hc.checkedConstraint_ren hs.fac hdn hv (hdt ▸ h8)),
-    ⟨hs.fac, hs.store, hh, hs.tags, hs.exn⟩⟩
+    ⟨hs.fac, hs.store, hh, hs.tags, hs.exn, hs.times⟩⟩
 
 omit hc hs in
 /-- Cortex evaluates a variable as the store binds it. -/
@@ -2878,10 +3113,9 @@ theorem setLoc_sim {loc : Location} {rhs : ExprOrNondet CortexExpression}
     · exact hd.1
     · exact hd
   have hn' : CortexExpression.toIdent? loc' = none := by
-    rcases loc' with x | _ | _
-    · rcases loc with y | _ | _ <;> simp_all [mapLocExprs, Location.toIdent?]
-    · rfl
-    · rfl
+    rcases loc' with x | _ | _ | _
+    · rcases loc with y | _ | _ | _ <;> simp_all [mapLocExprs, Location.toIdent?]
+    all_goals rfl
   rcases h with hb | ⟨_, hev, hw, -⟩ | ⟨_, hw, -⟩
   · exact (EvalCmdStateE.not_set_loc hn hb).elim
   · rcases rhs' with e' | _ <;>
@@ -2906,7 +3140,7 @@ theorem throw_sim {e e' : Expr} (he : ExprRel e e') {md : MD} {v : SemValue}
     ∃ s₁', EvalIRCmd Γ' s' (.throw e' md) s₁' [] ∧ StRel { s with exn := some v } s₁' := by
   obtain ⟨v', hv', hv⟩ := hc.ceval_some hs he h1
   exact ⟨_, .throw hv' ((safeRef_ren hs.fac hs.heap hv).1 h2),
-    ⟨hs.fac, hs.store, hs.heap, hs.tags, .some hv⟩⟩
+    ⟨hs.fac, hs.store, hs.heap, hs.tags, .some hv, hs.times⟩⟩
 
 omit hc in
 /-- A write of a Boolean to a variable of the input is simulated by the output's. -/
@@ -2925,7 +3159,7 @@ private theorem boolWrite_sim {x : Core.Expression.Ident} {b : Bool} {σ₁ : St
   rw [← hs.fac.model.tc] at hvb
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hvb h5
   exact ⟨σ₁', (valueOfStoredTy_ren hs.fac hs.store hvb).1 h4, hu,
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩⟩
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn, hs.times⟩⟩
 
 /-- A type test of the input is simulated by the output's. -/
 theorem instanceOf_sim {x : Core.Expression.Ident} {obj obj' : Expr} (ho : ExprRel obj obj')
@@ -2986,7 +3220,8 @@ theorem newArray_sim {x : Core.Expression.Ident} {ety ety' : LTy}
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hv h8
   exact ⟨_, _, .newArray rfl ((hc.arrayTy_mem ht).1 h2) (hc.elemInhabited_ren hs.fac ht h3) hn'
     ((isOfTy_ren hs.fac hn (t := .int) (by decide)).1 (by rwa [renCon_intTy])) ha'
-    ((valueOfStoredTy_ren hs.fac hs.store hv).1 h7) hu, ⟨hs.fac, hσ₁, hh, hs.tags, hs.exn⟩,
+    ((valueOfStoredTy_ren hs.fac hs.store hv).1 h7) hu,
+    ⟨hs.fac, hσ₁, hh, hs.tags, hs.exn, hs.times⟩,
     hc.negLenEvents_ren hs.fac hn md⟩
 
 omit hc in
@@ -3032,7 +3267,7 @@ theorem readElem_sim {x : Core.Expression.Ident} {arr arr' idx idx' : Expr} (ha 
   exact ⟨_, _, .readElem ha' hal hi'
     ((isOfTy_ren hs.fac hiv (t := .int) (by decide)).1 (by rwa [renCon_intTy])) rfl
     ((hc.arrayTy_mem ht).1 h7) h12 ((valueOfStoredTy_ren hs.fac hs.store hw).1 h9) hu,
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩,
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn, hs.times⟩,
     hc.boundsEvents_ren hs.fac hs.store hs.heap ha hi md⟩
 
 omit hs in
@@ -3097,7 +3332,7 @@ theorem writeElem_sim {arr arr' idx idx' rhs rhs' : Expr} (ha : ExprRel arr arr'
   exact ⟨_, _, .writeElem ha' hal hi'
     ((isOfTy_ren hs.fac hiv (t := .int) (by decide)).1 (by rwa [renCon_intTy])) hw'
     ((safeRef_ren hs.fac hs.heap hwv).1 h7) rfl ((hc.arrayTy_mem ht).1 h9)
-    ((isOfTy_ren hs.fac hwv hed).1 h10) h13, ⟨hs.fac, hs.store, hh, hs.tags, hs.exn⟩,
+    ((isOfTy_ren hs.fac hwv hed).1 h10) h13, ⟨hs.fac, hs.store, hh, hs.tags, hs.exn, hs.times⟩,
     EvRel.append (hc.boundsEvents_ren hs.fac hs.store hs.heap ha hi md)
       (hc.checkEvents_ren (hc.elemCheck_rel ht hr md) hs.fac
         (storeRen_heapStore hs.store hs.heap))⟩
@@ -3123,7 +3358,7 @@ theorem arrayLength_sim {x : Core.Expression.Ident} {arr arr' : Expr} (ha : Expr
   cases h7
   obtain ⟨σ₁', hu, hσ₁⟩ := updateState_ren hs.store hn h6
   exact ⟨_, .arrayLength ha' hal h8 ((valueOfStoredTy_ren hs.fac hs.store hn).1 h5) hu,
-    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn⟩⟩
+    ⟨hs.fac, hσ₁, hs.heap, hs.tags, hs.exn, hs.times⟩⟩
 
 omit hc hs in
 /-- The element type of an array type with `$Box` and `$Dynamic` exchanged is the element type
@@ -3329,6 +3564,14 @@ theorem postStore_ren {old old' : Store} (ho : StoreRen boxTy dynamicTy f old ol
   · rw [h1, h2]; exact hσ x
   · rw [h1, h2]; exact .some hv
 
+/-- A choice between related stores by the same condition gives related stores. -/
+theorem storeRen_ite (c : Bool) {τ τ' : Store} (h : StoreRen boxTy dynamicTy f σ σ')
+    (h' : StoreRen boxTy dynamicTy f τ τ') :
+    StoreRen boxTy dynamicTy f (if c then σ else τ) (if c then σ' else τ') := by
+  cases c
+  · exact h'
+  · exact h
+
 /-- Filtering related postconditions by being free keeps them related. -/
 theorem rel₂_filter_free {l l' : List Postcondition} (h : List.Rel₂ PostRel l l') :
     List.Rel₂ PostRel (l.filter (!·.free)) (l'.filter (!·.free)) := by
@@ -3354,11 +3597,14 @@ theorem ensuresEvents_ren {F : Fac} {ens ens' : List Postcondition}
     (hF : s.env.factory = F) :
     EvRel (ensuresEvents Γ ens ins outs σ₀ s) (ensuresEvents Γ' ens' ins outs σ₀' s') := by
   subst hF
-  simp only [ensuresEvents, postEvents, entryOld_congr hc.globalNames]
+  simp only [ensuresEvents, postEventsAt, entryOld_congr hc.globalNames]
   refine rel₂_map (fun post post' hp => ?_) (rel₂_filter_free he)
   obtain ⟨hl, hm, -, he⟩ := hp
+  have hb := storeRen_bindHeap hs.store hs.heap
+  rw [he.timePure]
   exact ⟨hs.fac, hl, congrArg MetaData.toCore hm, CExprRel.eval (hc.eraseRel he) hs.fac
-    (postStore_ren (entryOld_ren Γ _ _ hσ₀) (storeRen_bindHeap hs.store hs.heap))⟩
+    (storeRen_ite _ (postStore_ren (entryOld_ren Γ _ _ hσ₀) hb)
+      (postStore_ren (entryOld_ren Γ _ _ hσ₀) (hs.times.bind hb)))⟩
 
 /-- **The precondition events of calls of related procedures are related**, at related entry
 stores. -/
@@ -3393,13 +3639,17 @@ theorem unwrapOk_ren {p p' : Procedure} (hp : ProcRen p p') {n : ProcName}
 at related entry and exit stores. -/
 theorem assumeEnsuresEvents_ren {p p' : Procedure} (hp : ProcRen p p')
     (hf : FacRen boxTy dynamicTy boxOp f f') (hσ : StoreRen boxTy dynamicTy f σ σ')
+    {h₀ h₀' : SemValue} (hh : ValRen boxTy dynamicTy f.model.tcInterp h₀ h₀')
     {σ₁ σ₁' : Store} (hσ₁ : StoreRen boxTy dynamicTy f σ₁ σ₁') :
-    EvRel (assumeEnsuresEvents Γ p f σ σ₁) (assumeEnsuresEvents Γ' p' f' σ' σ₁') := by
+    EvRel (assumeEnsuresEvents Γ p f σ h₀ σ₁) (assumeEnsuresEvents Γ' p' f' σ' h₀' σ₁') := by
+  simp only [assumeEnsuresEvents, postEventsAt]
   refine rel₂_map (fun post post' hr => ?_) hp.ensures_rel
   obtain ⟨hl, hm, -, he⟩ := hr
   simp only [entryOld_congr hc.globalNames, hp.inputNames, hp.outputNames]
+  rw [he.timePure]
   exact ⟨hf, hl, congrArg MetaData.toCore hm, CExprRel.eval (hc.eraseRel he) hf
-    (postStore_ren (entryOld_ren Γ _ _ hσ) hσ₁)⟩
+    (storeRen_ite _ (postStore_ren (entryOld_ren Γ _ _ hσ) hσ₁) (postStore_ren
+      (entryOld_ren Γ _ _ hσ) ((StampsRen.init hσ hh).bind hσ₁)))⟩
 
 end CtxRen
 
@@ -3899,7 +4149,8 @@ theorem cmdGoal_base {s s₁ : CState} {k : Cmd CortexExpression} {evs : Trace C
 /-- A check that reads `$heap` is simulated. -/
 theorem cmdGoal_check {s : CState} {k : Cmd CortexExpression} {σ : Store}
     {evs : Trace Core.Expression} (hr : (eraseCmd Γ k).readsHeap = true)
-    (h1 : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ k) σ evs) :
+    (h1 : EvalCmdE Core.Expression s.env.factory (s.checkStore k (heapStore s.env.store s.heap))
+      (eraseCmd Γ k) σ evs) :
     CmdGoal Γ' s (.cmd k) s evs := by
   intro s' c' hs hk
   obtain ⟨evs', h, hev⟩ := hc.check_sim hs hk hr h1
@@ -3957,6 +4208,20 @@ theorem cmdGoal_new {s : CState} {x : Core.Expression.Ident} {ty : TypeName}
     obtain ⟨s₁', h, hs₁⟩ := hc.new_sim hs
       (inits_rel hi fun e he => hd e (by simpa [LowerGlobals.cmdExprs] using he)) h1 h2 h3 h4 h5 h6
     exact ⟨s₁', [], h, hs₁, .nil⟩
+  | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
+
+omit hc in
+/-- A snapshot is simulated by the same snapshot. -/
+theorem cmdGoal_snapshot {s : CState} {l : String} {md : MD} :
+    CmdGoal Γ' s (.snapshot l md) { s with times := s.times.record l s.env.store s.heap } [] := by
+  intro s' c' hs hk
+  cases c' with
+  | snapshot l' md' =>
+    obtain ⟨he, -, -⟩ := hk
+    simp only [sigIRCmd, mapCmd, IRCmd.snapshot.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨_, [], .snapshot,
+      ⟨hs.fac, hs.store, hs.heap, hs.tags, hs.exn, hs.times.record _ hs.store hs.heap⟩, .nil⟩
   | _ => simp [CmdRel, sigIRCmd, mapCmd] at hk
 
 /-- A type test is simulated. -/
@@ -4210,7 +4475,7 @@ theorem callGoal_normal {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
     (h7 : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (h8 : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
     (h9 : UpdateStates σG lhs outs σ₁)
-    (ih : BodyGoal Γ' p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE)) :
+    (ih : BodyGoal Γ' p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.returned sE)) :
     CallGoal Γ' s lhs n args md { s with env := { s.env with store := σ₁ }, heap := sE.heap }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs ++
@@ -4218,8 +4483,8 @@ theorem callGoal_normal {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
   intro s' args' hs ha
   obtain ⟨p', hfp', hp⟩ := hc.findProc h1
   obtain ⟨σ₀', hcf', hσ₀⟩ := hc.callFrame_ren hp hs.fac hs.store ha h3
-  obtain ⟨r', evs', hrun, hres, hev⟩ := ih p' ⟨⟨σ₀', s'.env.factory⟩, s'.heap, none⟩ hp
-    ⟨hs.fac, hσ₀, hs.heap, hs.tags, .none⟩
+  obtain ⟨r', evs', hrun, hres, hev⟩ := ih p' (CState.init ⟨σ₀', s'.env.factory⟩ s'.heap) hp
+    ⟨hs.fac, hσ₀, hs.heap, hs.tags, .none, .init hσ₀ hs.heap⟩
   rcases r' with sE' | ⟨sE', v'⟩
   · obtain ⟨hsE, hfE⟩ := hres
     simp only at hfE
@@ -4232,7 +4497,7 @@ theorem callGoal_normal {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
     refine ⟨_, _, .normal hfp' (hp.isAbstract.trans h2) hcf'
       (storeSafe_ren hs.fac hσ₀ hs.heap h4) (hc.unwrapOk_ren hp hs.fac (storeRen_bindHeap hσ₀ hs.heap) hnu) hrun h5
       (hp.outputNames ▸ h6') h7'
-      (storedTys_ren hs.fac hσG hout h8) h9', ⟨hs.fac, hσ₁, hhE, hs.tags, hs.exn⟩, ?_⟩
+      (storedTys_ren hs.fac hσG hout h8) h9', ⟨hs.fac, hσ₁, hhE, hs.tags, hs.exn, hs.times⟩, ?_⟩
     rw [hp.inputNames, hp.outputNames]
     exact EvRel.append (EvRel.append (EvRel.append (hc.requiresEvents_ren hp md hs.fac (storeRen_bindHeap hσ₀ hs.heap))
       (hc.checkEvents_ren (hc.entryChecks_rel hp) hs.fac (storeRen_heapStore hσ₀ hs.heap))) hev)
@@ -4249,7 +4514,7 @@ theorem callGoal_raised {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
       Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (Sem.eraseExpr Γ pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory)) (h5 : lhs.Nodup)
     (h7 : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
-    (ih : BodyGoal Γ' p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v)) :
+    (ih : BodyGoal Γ' p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.raised sE v)) :
     CallGoal Γ' s lhs n args md
       { s with env := { s.env with store := σG }, heap := sE.heap, exn := some v }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
@@ -4258,8 +4523,8 @@ theorem callGoal_raised {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
   intro s' args' hs ha
   obtain ⟨p', hfp', hp⟩ := hc.findProc h1
   obtain ⟨σ₀', hcf', hσ₀⟩ := hc.callFrame_ren hp hs.fac hs.store ha h3
-  obtain ⟨r', evs', hrun, hres, hev⟩ := ih p' ⟨⟨σ₀', s'.env.factory⟩, s'.heap, none⟩ hp
-    ⟨hs.fac, hσ₀, hs.heap, hs.tags, .none⟩
+  obtain ⟨r', evs', hrun, hres, hev⟩ := ih p' (CState.init ⟨σ₀', s'.env.factory⟩ s'.heap) hp
+    ⟨hs.fac, hσ₀, hs.heap, hs.tags, .none, .init hσ₀ hs.heap⟩
   rcases r' with sE' | ⟨sE', v'⟩
   · exact absurd hres id
   · obtain ⟨⟨-, hsE, hhE⟩, hfE, hv⟩ := hres
@@ -4268,7 +4533,7 @@ theorem callGoal_raised {s : CState} {lhs : List Core.Expression.Ident} {n : Pro
     obtain ⟨σG', h7', hσG⟩ := hc.globalsBack_ren hp hs.fac hs.store hsE h7
     refine ⟨_, _, .raised hfp' (hp.isAbstract.trans h2) hcf'
       (storeSafe_ren hs.fac hσ₀ hs.heap h4) (hc.unwrapOk_ren hp hs.fac (storeRen_bindHeap hσ₀ hs.heap) hnu) hrun h5 h7',
-      ⟨hs.fac, hσG, hhE, hs.tags, .some hv⟩, ?_⟩
+      ⟨hs.fac, hσG, hhE, hs.tags, .some hv, hs.times⟩, ?_⟩
     exact EvRel.append (EvRel.append (hc.requiresEvents_ren hp md hs.fac (storeRen_bindHeap hσ₀ hs.heap))
       (hc.checkEvents_ren (hc.entryChecks_rel hp) hs.fac (storeRen_heapStore hσ₀ hs.heap))) hev
 
@@ -4287,7 +4552,7 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
     CallGoal Γ' s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++
-        assumeEnsuresEvents Γ p s.env.factory σ₀ (bindHeap σ₁ h')) := by
+        assumeEnsuresEvents Γ p s.env.factory σ₀ s.heap (bindHeap σ₁ h')) := by
   intro s' args' hs ha
   obtain ⟨h8, h7, h10, h16⟩ := h7
   have hab := box_reserved
@@ -4321,10 +4586,10 @@ theorem callGoal_abstract {s : CState} {lhs : List Core.Expression.Ident} {n : P
       hc.heapConstrained_ren hs.fac hh h16⟩
     (storeSafe_ren hs.fac hσ₁ hh h9) h11
     (hp.outputNames ▸ h12') h13' (storedTys_ren hs.fac hσG hout h14) h15',
-    ⟨hs.fac, hσ'', hh, hs.tags, hs.exn⟩, ?_⟩
+    ⟨hs.fac, hσ'', hh, hs.tags, hs.exn, hs.times⟩, ?_⟩
   exact EvRel.append (EvRel.append (hc.requiresEvents_ren hp md hs.fac (storeRen_bindHeap hσ₀ hs.heap))
     (hc.checkEvents_ren (hc.entryChecks_rel hp) hs.fac (storeRen_heapStore hσ₀ hs.heap)))
-    (hc.assumeEnsuresEvents_ren hp hs.fac hσ₀ (storeRen_bindHeap hσ₁ hh))
+    (hc.assumeEnsuresEvents_ren hp hs.fac hσ₀ hs.heap (storeRen_bindHeap hσ₁ hh))
 
 end CtxRen
 
@@ -4534,7 +4799,7 @@ theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List 
     (hh : blk.handlerFor? Γ ty = some h) (ih : CmdGoal Γ' s c s₁ evs) :
     CfgGoal Γ Γ' (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg h.target
-        ⟨{ s₁.env with store := s₁.env.store.update h.binder v }, s₁.heap, none⟩) := by
+        ⟨{ s₁.env with store := s₁.env.store.update h.binder v }, s₁.heap, none, s₁.times⟩) := by
   intro F c' hrel
   rcases c' with _ | ⟨cfg', t', cs', tr', s'⟩ | _ | _ <;> try exact absurd hrel id
   obtain ⟨rfl, hcfg, hcs, htr, hs, hF⟩ := hrel
@@ -4548,7 +4813,7 @@ theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List 
     obtain ⟨blk', hl', -, hh'⟩ := hc.lookup_exn hcfg hl
     refine ⟨_, evs', step_one' (.cmd_caught h' hx' ((EvalIRCmd.factory_eq h') ▸ hty') hl'
       ((hh' ty' hd).trans hh)), hev, rfl, hcfg,
-      ⟨hs₁.fac, hs₁.store.update _ hv, hs₁.heap, hs₁.tags, .none⟩, hfe.trans hF⟩
+      ⟨hs₁.fac, hs₁.store.update _ hv, hs₁.heap, hs₁.tags, .none, hs₁.times⟩, hfe.trans hF⟩
 
 /-- An exception that escapes a procedure with `throws` is simulated. -/
 theorem throws_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
@@ -4615,7 +4880,7 @@ theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : Lis
     exact ⟨_, _, step_one' (.cmd_uncaught_nothrows h' hx' ((EvalIRCmd.factory_eq h') ▸ hty') hl'
       ((hh' ty' hd).trans hh) (hth'.trans hth)),
       hev.append (uncaughtEvents_ren hs₁.fac hs₁.store hmd hsum),
-      ⟨hs₁.fac, hs₁.store, hs₁.heap, hs₁.tags, .none⟩, hfe.trans hF⟩
+      ⟨hs₁.fac, hs₁.store, hs₁.heap, hs₁.tags, .none, hs₁.times⟩, hfe.trans hF⟩
 
 /-- A call of the unwrap of a nullable reference whose precondition fails is simulated. -/
 theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident}
@@ -4631,7 +4896,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
     (h10 : UpdateState Core.Expression s.env.store y w σ₁) :
     CfgGoal Γ Γ' (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent Γ s.env.factory x n pre md]
-      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none⟩) := by
+      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none, s.times⟩) := by
   subst h3 h7
   intro F c' hrel
   rcases c' with _ | ⟨cfg', t', cs', tr', s'⟩ | _ | _ <;> try exact absurd hrel id
@@ -4674,7 +4939,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
         have h9' := (safeRef_ren hs.fac hs.heap hww).1 h9
         refine ⟨_, _, step_one' (.unwrapNull hfp' hin' rfl hn' hpm' hfail rfl
           ((valueOfStoredTy_ren hs.fac hs.store hww).1 h8) h9' hu'), .cons ?_ .nil,
-          rfl, hcfg, hcs, htr, ⟨hs.fac, hσ₁, hs.heap, hs.tags, .none⟩, hF⟩
+          rfl, hcfg, hcs, htr, ⟨hs.fac, hσ₁, hs.heap, hs.tags, .none, hs.times⟩, hF⟩
         simp only [unwrapEvent, preconditionMd, hmd]
         exact ⟨hs.fac, rfl, rfl, hev⟩
     | _ => simp [CmdRel, sigIRCmd, mapCmd] at hcc
@@ -4698,7 +4963,7 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ ?_ h
+    ?_ ?_ ?_ ?_ h
   · exact fun h1 h2 h3 h4 h5 => hc.cmdGoal_base h1 h2 h3 h4 h5
   · exact fun hr hev => hc.cmdGoal_check hr hev
   · exact fun h1 h2 h3 h4 h5 h6 => hc.cmdGoal_baseHeap h1 h2 h3 h4 h5 h6
@@ -4713,6 +4978,7 @@ theorem CtxRen.trace_sim {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {c c�
   · exact fun h1 h2 h3 h4 h5 h6 => hc.cmdGoal_arrayLength h1 h2 h3 h4 h5 h6
   · exact fun h1 h2 h3 h4 h5 => hc.cmdGoal_instanceOfComponent h1 h2 h3 h4 h5
   · exact fun hv hs => hc.cmdGoal_throw hv hs
+  · exact CtxRen.cmdGoal_snapshot
   · exact fun _ ih => CtxRen.cmdGoal_call ih
   · exact fun hv hdt _ ih => hc.cmdGoal_vcall hv hdt ih
   · exact fun hfp habs hcf hss hnu _ hnd' hrd hgb hrel hup ih =>

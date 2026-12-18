@@ -93,6 +93,13 @@ private theorem y_notCopy : copyPrefix.isPrefixOf "y" = false := by
   rw [String.startsWith_string_eq_false_iff]
   simp [copyPrefix]
 
+/-- `y` has none of the prefixes of the names at a snapshot label. -/
+private theorem y_notStamp :
+    "@".isPrefixOf "y" = false ∧ "old @".isPrefixOf "y" = false ∧
+      "old $copy$".isPrefixOf "y" = false := by
+  simp only [String.isPrefixOf, String.startsWith_string_eq_false_iff]
+  simp
+
 /-- `y` has no prefix `old `. -/
 private theorem y_notOld : Core.CoreIdent.oldStr.isPrefixOf "y" = false := by
   unfold String.isPrefixOf
@@ -128,7 +135,7 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
       Location.assigned, frame, mainBody, List.flatMap_cons, List.nil_append, List.flatMap_nil,
       List.append_nil, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with hx | rfl
-    · simpa [LocExpr.hfvs, LExpr.intConst] using LocExpr.fvs_sub_hfvs _ x hx
+    · simpa [LocExpr.hfvs, LExpr.intConst] using LocExpr.fvs_sub_hfvs _ x rfl hx
     · simp [env, Ne.symm entryHeap_ne_y]
   entryDeclaredUndefined x hx := by
     simp [frame, mainBody, Body.declared, IRCmd.declared] at hx
@@ -190,7 +197,8 @@ theorem copyAssignedInputs_nonvacuous (params : Core.Logic.InitEnvWFParams)
       HeapExplicit.declTyOf, throwsTyped, Program.ctx, OrderedProgram.procedures, prog, mainProc,
       mainBody]
   have hnames : copyNamesFree (Program.ordered prog).ctx = true := by
-    simp [copyNamesFree, IsCopyName, Program.ctx, OrderedProgram.procedures, prog, mainProc,
+    simp [copyNamesFree, FreeName, IsCopyName, IsStampName, Program.ctx, OrderedProgram.procedures,
+      prog, mainProc, y_notStamp,
       mainBody, Body.used, Body.declared, IRCmd.usedVars, IRCmd.exprs, Location.exprs, IRCmd.updated,
       Location.assigned, IRCmd.declared, yVar, y_notCopy, readHeapVar, copiedInputs, LocExpr.fvs,
       LExpr.intConst]

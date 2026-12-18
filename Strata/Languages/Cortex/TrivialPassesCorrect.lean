@@ -169,7 +169,7 @@ theorem eraseMono_procs : eraseMono { Γ with procedures := ps } = eraseMono Γ 
 
 /-- The erasure of expressions reads no procedure. -/
 theorem eraseExpr_procs : eraseExpr { Γ with procedures := ps } = eraseExpr Γ :=
-  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl))
+  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl) rfl)
 
 /-- The erasure of type schemes reads no procedure. -/
 theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
@@ -338,7 +338,7 @@ theorem stateCheckEvents_procs :
 /-- The postcondition events of a normal return read no procedure. -/
 theorem ensuresEvents_procs :
     ensuresEvents { Γ with procedures := ps } = ensuresEvents Γ := by
-  funext; simp only [ensuresEvents, postEvents, eraseExpr_procs]; rfl
+  funext; simp only [ensuresEvents, postEventsAt, eraseExpr_procs]; rfl
 
 /-- The precondition events of a call read no procedure. -/
 theorem requiresEvents_procs :
@@ -348,7 +348,7 @@ theorem requiresEvents_procs :
 /-- The assumed postconditions of an abstract call read no procedure. -/
 theorem assumeEnsuresEvents_procs :
     assumeEnsuresEvents { Γ with procedures := ps } = assumeEnsuresEvents Γ := by
-  funext; simp only [assumeEnsuresEvents, postEvents, eraseExpr_procs]; rfl
+  funext; simp only [assumeEnsuresEvents, postEventsAt, eraseExpr_procs]; rfl
 
 /-- The callee's entry store of a call reads no procedure. -/
 theorem callFrame_procs : CallFrame { Γ with procedures := ps } = CallFrame Γ := by
@@ -464,7 +464,7 @@ private theorem runs_procs {Good : ProcName → Prop}
       StepCortex { Γ with procedures := ps } (EvalIRCmd { Γ with procedures := ps }) c evs c' ∧
         CfgOk Γ Good c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ h hc).1
+    ?_ ?_ ?_ h hc).1
   · intro s c s' evs hev hw hr hn hh _
     exact .baseState (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hev)
       hw (by rw [eraseCmd_procs]; exact hr) hn hh
@@ -507,6 +507,7 @@ private theorem runs_procs {Good : ProcName → Prop}
       (by rw [ceval_procs]; exact ha) (by rw [componentTest_procs]; exact hct) hv hu
   · intro s e md v ho hs _
     exact .throw (Γ := { Γ with procedures := ps }) (by rw [ceval_procs]; exact ho) hs
+  · exact fun _ => .snapshot
   · intro s lhs n args md s' evs _ ih hok
     exact .call (Γ := { Γ with procedures := ps }) (ih (hok n (by simp [IRCmd.callees])))
   · intro s lhs owner meth r rs md v t s' evs ho hd _ ih hok
@@ -614,7 +615,7 @@ theorem heapApi_procs (harr : ArrayTysKept Γ ps) {f : Fac}
 /-- The initial-environment well-formedness of a run carries over to a program with other
 procedures that have the parameters and the bodies of procedures of `Γ`, the procedure of each
 name the one of `Γ` of that name. -/
-private theorem initEnvWF_procs (harr : ArrayTysKept Γ ps)
+theorem initEnvWF_procs (harr : ArrayTysKept Γ ps)
     (hps : ∀ p ∈ ps, ∃ q ∈ Γ.procedures,
       p.inputs = q.inputs ∧ p.outputs = q.outputs ∧ p.body = q.body)
     (hfind : ∀ n p, UnorderedProgram.findProcedure? { Γ with procedures := ps } n = some p →

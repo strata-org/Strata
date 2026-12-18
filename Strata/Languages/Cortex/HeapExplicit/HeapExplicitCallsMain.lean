@@ -158,12 +158,12 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         (st.toFr (Program.unordered Γ).ctx) fr' ∧
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
         (.atBlock ((st'.toFr (Program.unordered Γ').ctx).cfg (Program.unordered Γ').ctx)
-          st'.body.cfg.entry ⟨ρ₀', entryHeap ρ₀'.factory ρ₀'.store, none⟩) evs₀ c₀' ∧
+          st'.body.cfg.entry (CState.init ρ₀' (entryHeap ρ₀'.factory ρ₀'.store))) evs₀ c₀' ∧
       HTrace [] evs₀ ∧
       CfgRel Γ Γ' ρ₀.factory refPars ann
         (st.toFr (Program.unordered Γ).ctx) fr'
         (.atBlock ((st.toFr (Program.unordered Γ).ctx).cfg (Program.unordered Γ).ctx)
-          st.body.cfg.entry ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩) c₀' := by
+          st.body.cfg.entry (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store))) c₀' := by
   -- the lowered body
   obtain ⟨b', hlow, rfl⟩ : ∃ b', lowerBody Γ (frameRefInputs Γ st) (frameRefParams Γ st) st.body =
       .ok b' ∧ st' = { st with body := b' } := by
@@ -268,7 +268,8 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   obtain ⟨σ₁, evs₁, htr₁, ht₁, htemps, hkeep⟩ := entry_runs hrun hwf.toWellFormedSemanticEval
     hwf.heapApi
     (fr' := ({ st with body := b' } : Frame).toFr (Program.unordered Γ').ctx)
-    (σ := σ₀.update (ident heapVar) H) (hp := H) hlow hvars (by simp [SemanticStore.update]) hH.1
+    (σ := σ₀.update (ident heapVar) H) (hp := H) (T := .init (σ₀.update (ident heapVar) H) H)
+    hlow hvars (by simp [SemanticStore.update]) hH.1
     (fun q hq => by
       simp only [SemanticStore.update, (bodyTemps_pfx q hq).2, ↓reduceIte]
       exact hnoHeap _ (bodyTemps_pfx q hq).1)
@@ -285,9 +286,11 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · exact hy (hyq ▸ (bodyTemps_pfx q hq).1)
     · exact (bodyTemps_pfx q hq).2 hyq.symm
   have hs : SRel Γ f (declAnn Γ p st.body) (bodyTemps Γ st.body)
-      (bodyRefVars Γ (frameRefParams Γ st) st.body) ⟨⟨σ₀, f⟩, H, none⟩ ⟨⟨σ₁, f⟩, H, none⟩ := by
+      (bodyRefVars Γ (frameRefParams Γ st) st.body) (CState.init ⟨σ₀, f⟩ H)
+      ⟨⟨σ₁, f⟩, H, none, .init (σ₀.update (ident heapVar) H) H⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hnt y (.inl hy))).trans (hOff y hy),
-      (hkeep _ (hnt _ (.inr rfl))).trans (by simp [SemanticStore.update]), fun q hq => ?_, rfl,
+      (hkeep _ (hnt _ (.inr rfl))).trans (by simp [CState.init, SemanticStore.update]),
+      fun q hq => ?_, rfl,
       hH, fun _ _ => Iff.rfl⟩, ⟨rfl, hss, hcl⟩, hH.1,
       fun y m hy => TypedStore.refs hrun hp hb (initial_typed hwf hfp) y m (hrp y m hy),
       initial_typed hwf hfp, hnoHeap, hcon⟩
@@ -296,10 +299,11 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     rw [temp_erase hrun hq]; exact hut
   refine ⟨_, _, _, _, CConfig.atBlock ((({ st with body := b' } : Frame).toFr
       (Program.unordered Γ').ctx).cfg (Program.unordered Γ').ctx) st.body.cfg.entry
-      ⟨⟨σ₁, f⟩, H, none⟩,
+      ⟨⟨σ₁, f⟩, H, none, .init (σ₀.update (ident heapVar) H) H⟩,
       evs₁, hok, ?_, ht₁, ?_⟩
   · show ReflTransTrace _ (CConfig.atBlock _ b'.cfg.entry
-      ⟨⟨σ₀.update (ident heapVar) H, f⟩, entryHeap f (σ₀.update (ident heapVar) H), none⟩) _ _
+      (CState.init ⟨σ₀.update (ident heapVar) H, f⟩ (entryHeap f (σ₀.update (ident heapVar) H))))
+      _ _
     rw [hEH]
     exact htr₁
   · exact ⟨rfl, rfl, rfl, hs, rfl⟩
@@ -317,9 +321,9 @@ theorem entryChecks_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
       ∀ cs, (∀ c ∈ cs, c ∈ entryChecks (Program.unordered Γ).ctx
           (st.procOf (Program.unordered Γ).ctx)) →
         HTrace (stateCheckEvents (Program.unordered Γ).ctx cs
-            ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩)
+            (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store)))
           (stateCheckEvents (Program.unordered Γ').ctx cs
-            ⟨ρ₀', entryHeap ρ₀'.factory ρ₀'.store, none⟩) := by
+            (CState.init ρ₀' (entryHeap ρ₀'.factory ρ₀'.store))) := by
   obtain ⟨b', hlow, rfl⟩ : ∃ b', lowerBody Γ (frameRefInputs Γ st) (frameRefParams Γ st) st.body =
       .ok b' ∧ st' = { st with body := b' } := by
     simp only [lowerFrame, Option.map_eq_some_iff] at hst
@@ -339,7 +343,8 @@ theorem entryChecks_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
   · exact entryChecks_lowered hrun (p' := { p' with body := some b' }) hl.inputs hl.outputs hl.md
       hb rfl hlow hp
   · refine stateCheckEvents_htrace hrun (fun c hc => entryChecks_chk hrun hp c (hcs c hc)) hf'
-      (fun x hx => ?_) (by simp [hσ', SemanticStore.update]) hn
+      (fun x hx => ?_) (by simp [CState.init, hσ', SemanticStore.update]) hn
+    simp only [CState.init]
     rw [hσ']
     simp [SemanticStore.update, show x ≠ ident heapVar from fun he => hx (he ▸ pfx_heapVar)]
 
@@ -382,7 +387,7 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     · have hrun₁ := assumes_steps (Γ := (Program.unordered Γ').ctx) (rest := cs₂.map .cmd)
         (cfg := (({ st.frame with body := b' } : Frame).toFr (Program.unordered Γ').ctx).cfg
           (Program.unordered Γ').ctx) (t := b'.cfg.entry) (tr := .jump b'.cfg.entry)
-        (s := ⟨ρ₀', entryHeap ρ₀'.factory ρ₀'.store, none⟩) rfl cs₁
+        (s := (CState.init ρ₀' (entryHeap ρ₀'.factory ρ₀'.store))) rfl cs₁
         (fun c hc => entryChecks_assume (hE ▸ hcs ▸ List.mem_append_left _ hc))
       rw [← List.map_append, ← hcs, ← hE] at hrun₁
       exact ⟨_, _, StepProc.run_running hrun₁, heapTraceRel_of_HTrace (hev cs₁ fun c hc => hcs ▸
@@ -405,7 +410,8 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       simp [hρ.1.2, SemanticStore.update, hne]
     exact ⟨_, _, StepProc.run_done (cortex_entryCfg_run (.trans _ htr₀ htr₂)),
       heapTraceRel_of_HTrace ((hall.append (HTrace.pre ht₀ ht₂)).append
-        (ensuresEvents_htrace_of hrun hins hfr.1.2 hσ₀ hc₂.1.rel.factory hc₂.1.rel.offHeap
+        (ensuresEvents_htrace_of hrun hins hfr.1.2.1 hfr.1.2.2 hσ₀ hc₂.1.rel.factory
+          hc₂.1.rel.offHeap
           (hc₂.1.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (heapIdent_eq ▸ hc₂.1.rel.heap))),
       fun _ h => ⟨_, rfl, (ProcConfig.done.inj h) ▸ hc₂.1.agree⟩⟩
 

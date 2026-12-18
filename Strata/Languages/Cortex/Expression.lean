@@ -18,11 +18,12 @@ public section
 open Imperative
 
 /-- The variable a location writes in the program text: the variable itself, or the implicit
-heap for a field or an element. -/
+heap for a field or an element. An time binder, which is not written, has the heap too. -/
 @[expose] def Location.identOf : Location → Core.CoreIdent
   | .var x => x
   | .field _ _ => heapIdent
   | .elem _ _ => heapIdent
+  | .stateAt _ _ => heapIdent
 
 /-- The variables a location assigns: its variable; a field or an element assigns no variable, the
 heap being no variable of the program. -/
@@ -35,11 +36,13 @@ heap being no variable of the program. -/
   | .var x => some x
   | _ => none
 
-/-- The variables read by the receiver, the array and the index of a location. -/
+/-- The variables read by the receiver, the array and the index of a location, and by the
+expression of a time binder. -/
 @[expose] def Location.locFvars : Location → List Core.CoreIdent
   | .var _ => []
   | .field r _ => LocExpr.fvs r
   | .elem a i => LocExpr.fvs a ++ LocExpr.fvs i
+  | .stateAt e _ => LocExpr.fvs e
 
 /-- Cortex's expression language: Core's, with expressions that read locations. A command
     writes a location, and a location that is not a variable is written in the heap of the
@@ -61,12 +64,14 @@ abbrev CortexExpression : PureExpr :=
       | field r _ => exact LocExpr.fvs_mapVars f r
       | elem a i =>
         simp [Location.mapVars, Location.locFvars, LocExpr.fvs_mapVars f a, LocExpr.fvs_mapVars f i]
+      | stateAt e _ => exact LocExpr.fvs_mapVars f e
     ofIdent_of_toIdent? := by
       intro l x h
       cases l with
       | var y => exact congrArg Location.var (Option.some.inj h).symm ▸ rfl
       | field => cases h
       | elem => cases h
+      | stateAt => cases h
     toIdent?_renameLoc := by
       intro f l
       cases l <;> rfl

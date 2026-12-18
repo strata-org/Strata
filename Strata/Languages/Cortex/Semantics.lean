@@ -154,6 +154,41 @@ abbrev GExpr (L : Type) := Lambda.LExpr Core.CoreLParams.mono L
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .opaque _ _ _ keys _ => keys.map (·.1)
+  | .snapshot _ _ => []
+
+/-- Each computation of the body `b` has no time binder (`LocExpr.timePure`): the expressions of
+its commands other than a check, and the conditions of its jumps. -/
+@[expose] def _root_.Cortex.Body.computationsTimePure (b : Body) : Bool :=
+  b.cfg.blocks.all fun (_, blk) =>
+    (blk.cmds.all fun c => match c with
+      | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => true
+      | c => c.exprs.all (·.timePure)) &&
+    blk.transfer.guards.all (·.timePure)
+
+/-- No contract and no command of a procedure of the program has a time binder. -/
+@[expose] def _root_.Cortex.UnorderedProgram.contractsTimePure (prog : UnorderedProgram) : Bool :=
+  prog.procedures.all fun p =>
+    p.requires.all (·.cond.timePure) && p.ensures.all (·.cond.timePure) &&
+      p.body.all fun b => b.cfg.blocks.all fun lb => lb.2.cmds.all fun c => c.exprs.all (·.timePure)
+
+/-- The refusal of a program that the passes of the route to Core after the time binders do not
+lower: a program with a state-reading function, or with a time binder in the constraint of a
+constrained type, in a loop invariant, in a contract, in a command or in the condition of a
+jump. -/
+@[expose] def _root_.Cortex.UnorderedProgram.timeBinderRefusal? (prog : UnorderedProgram) :
+    Option String :=
+  if !prog.stateFunctions.isEmpty then
+    some "the program has a state-reading function, which the route to Core does not lower"
+  else if !prog.constrained.all (·.constraint.timePure) then
+    some "the constraint of a constrained type has a time binder"
+  else if !prog.procedures.all (fun p => p.body.all fun b =>
+      b.invariants.all (·.invariants.all (·.2.timePure))) then
+    some "a loop invariant has a time binder, which the route to Core does not lower"
+  else if !prog.contractsTimePure then
+    some "a contract or a command has a time binder"
+  else if !prog.procedures.all (fun p => p.body.all (·.computationsTimePure)) then
+    some "the condition of a jump has a time binder"
+  else none
 
 /-- The variables a command updates, which must be defined before it runs. -/
 @[expose] def _root_.Cortex.IRCmd.updated : IRCmd → List Core.Expression.Ident
@@ -172,7 +207,7 @@ abbrev GExpr (L : Type) := Lambda.LExpr Core.CoreLParams.mono L
   | .instanceOf _ _ _ md | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
-  | .opaque _ _ _ _ md => md
+  | .opaque _ _ _ _ md | .snapshot _ md => md
 
 /-- The check of precondition `pre` at a call at `callMd`: located at the call, with the
 precondition's property summary. -/
@@ -210,13 +245,13 @@ return. -/
     | .procedure p => some p
     | _ => none
 
-/-- The part of a program the relation reads: its composites, constrained types, globals
-and procedures. An ordered program has its composites and procedures, and no constrained types and
-no globals. -/
+/-- The part of a program the relation reads: its composites, constrained types, globals,
+procedures and state-reading functions. An ordered program has its composites and procedures, and
+no constrained types, no globals and no state-reading functions. -/
 @[expose] def _root_.Cortex.Program.ctx : Program → UnorderedProgram
   | .unordered p =>
     { composites := p.composites, constrained := p.constrained, globals := p.globals,
-      procedures := p.procedures }
+      procedures := p.procedures, stateFunctions := p.stateFunctions }
   | .ordered q => { composites := q.composites, procedures := q.procedures }
 
 /-- A procedure of a program by name: the first one with that name. -/
@@ -567,9 +602,10 @@ that no factory interprets. -/
 @[expose] def unsupportedTerm : CExpr := .op Core.coreLoc ⟨"$unsupported", ()⟩ none
 
 /-- The Core term for a read that has no meaning in the relation: the unsupported term applied to
-the heap and to the terms of what the read reads. -/
-@[expose] def unsupportedRead (m : Core.ExpressionMetadata) (args : CExpr) : CExpr :=
-  .app m (.app m unsupportedTerm (.read Core.coreLoc heapIdent none)) args
+the heap variable `h` and to the terms of what the read reads. -/
+@[expose] def unsupportedRead (m : Core.ExpressionMetadata) (args : CExpr)
+    (h : Core.CoreIdent := heapIdent) : CExpr :=
+  .app m (.app m unsupportedTerm (.read Core.coreLoc h none)) args
 
 /-- `a && b`, with Core's conjunction. -/
 @[expose] def andT {L : Type} (a b : GExpr L) : GExpr L :=
@@ -592,68 +628,109 @@ as `Composite`. -/
   | .all => impliesT alloc body
   | .exist => andT alloc body
 
+/-- The formals of the Core function `f$heap` of the state-reading function `f`: the heap, the
+globals `f` reads and the inputs of `f`, at their erased types. -/
+@[expose] def _root_.Cortex.StateFunc.formals (Γ : UnorderedProgram) (f : StateFunc) :
+    List (Core.CoreIdent × LMonoTy) :=
+  (heapIdent, heapTy) :: (f.globals ++ f.inputs).map fun (x, t) => (x, eraseMono Γ t)
+
+/-- The type of the Core function `f$heap` of the state-reading function `f`. -/
+@[expose] def _root_.Cortex.StateFunc.heapFnTy (Γ : UnorderedProgram) (f : StateFunc) :
+    LMonoTy :=
+  (eraseMono Γ f.output).mkArrow' ((f.formals Γ).map (·.2))
+
+/-- The Core term of the function of a call of the state-reading function `f` at the ambient
+stamp `s`: the Core function `f$heap` applied to the heap variable and to the globals `f` reads,
+each at `s` (`StateLabel.ident`). The call's arguments follow. -/
+@[expose] def _root_.Cortex.StateFunc.callT (Γ : UnorderedProgram) (f : StateFunc)
+    (s : StateLabel) : CExpr :=
+  LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨f.heapName, ()⟩ (some (f.heapFnTy Γ)))
+    ((heapIdent :: f.globals.map (·.1)).map fun g => .read Core.coreLoc (s.ident g) none)
+
 mutual
-/-- The Core term of a Cortex expression, its type annotations erased by `eraseMono`. A read of a
-field is the heap API's `Heap.read` of the heap variable the location names, the receiver's term
-and the field constant, at the field's erased type; a read of an element has no term, as the heap
-API has no arrays. -/
-@[expose] def LocExpr.lower (Γ : UnorderedProgram) : LocExpr → CExpr
-  | .const m c => .const m c
-  | .op m o ty => .op m o (ty.map (eraseMono Γ))
-  | .bvar m i => .bvar m i
-  | .read m l ty => Location.lower Γ m ty l
-  | .abs m n ty e => .abs m n (ty.map (eraseMono Γ)) (LocExpr.lower Γ e)
-  | .quant m k n ty tr e =>
-    .quant m k n (ty.map (eraseMono Γ)) (LocExpr.lower Γ tr) (LocExpr.lower Γ e)
-  | .app m f e => .app m (LocExpr.lower Γ f) (LocExpr.lower Γ e)
-  | .ite m c t e => .ite m (LocExpr.lower Γ c) (LocExpr.lower Γ t) (LocExpr.lower Γ e)
-  | .eq m a b => .eq m (LocExpr.lower Γ a) (LocExpr.lower Γ b)
-/-- The Core term of the read of a location with the annotation `ty` and metadata `m`. -/
+/-- The Core term of a Cortex expression at the ambient stamp `s`, its type annotations erased by
+`eraseMono`. A read of a variable bound to the stamp `t` reads its name at `t`
+(`StateLabel.ident`), and so does the heap variable that a read of a field or of an element
+names. A read of a field is the heap API's `Heap.read` of the heap variable, the receiver's term
+and the field constant, at the field's erased type; a read of an element at the type `t` is the
+array API's read of the element (`elemAtT`) in the heap variable, at `t` erased. A time binder
+`e@t` is the term of `e` at the stamp `t`. -/
+@[expose] def LocExpr.lower (Γ : UnorderedProgram) :
+    LocExpr → (s : StateLabel := .current) → CExpr
+  | .const m c, _ => .const m c
+  | .op m o ty, s => match Γ.findStateFunc? o.name with
+    | some f => f.callT Γ s
+    | none => .op m o (ty.map (eraseMono Γ))
+  | .bvar m i, _ => .bvar m i
+  | .read m l ty, s => Location.lower Γ m ty l s
+  | .abs m n ty e, s => .abs m n (ty.map (eraseMono Γ)) (LocExpr.lower Γ e s)
+  | .quant m k n ty tr e, s =>
+    .quant m k n (ty.map (eraseMono Γ)) (LocExpr.lower Γ tr s) (LocExpr.lower Γ e s)
+  | .app m f e, s => .app m (LocExpr.lower Γ f s) (LocExpr.lower Γ e s)
+  | .ite m c t e, s => .ite m (LocExpr.lower Γ c s) (LocExpr.lower Γ t s) (LocExpr.lower Γ e s)
+  | .eq m a b, s => .eq m (LocExpr.lower Γ a s) (LocExpr.lower Γ b s)
+/-- The Core term of the read of a location with the annotation `ty` and metadata `m`, at the
+ambient stamp `s`. -/
 @[expose] def Location.lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
-    (ty : Option LMonoTy) : Location → CExpr
-  | .var x => .read m x (ty.map (eraseMono Γ))
-  | .field r f =>
+    (ty : Option LMonoTy) : Location → (s : StateLabel := .current) → CExpr
+  | .var x, s => .read m (s.ident x) (ty.map (eraseMono Γ))
+  | .field r f, s =>
     match Γ.findField? f with
     | some d =>
-      readT (fieldMonoTy Γ d) (.read Core.coreLoc heapIdent none)
-        (LocExpr.lower Γ r) (fieldConst f (fieldMonoTy Γ d))
-    | none => unsupportedRead m (LocExpr.lower Γ r)
-  | .elem a i => unsupportedRead m (.app m (LocExpr.lower Γ a) (LocExpr.lower Γ i))
+      readT (fieldMonoTy Γ d) (.read Core.coreLoc (s.ident heapIdent) none)
+        (LocExpr.lower Γ r s) (fieldConst f (fieldMonoTy Γ d))
+    | none => unsupportedRead m (LocExpr.lower Γ r s) (s.ident heapIdent)
+  | .elem a i, s =>
+    match ty with
+    | some t => elemAtT (eraseMono Γ t) (.read Core.coreLoc (s.ident heapIdent) none)
+        (LocExpr.lower Γ a s) (LocExpr.lower Γ i s)
+    | none =>
+      unsupportedRead m (.app m (LocExpr.lower Γ a s) (LocExpr.lower Γ i s)) (s.ident heapIdent)
+  | .stateAt e t, _ => LocExpr.lower Γ e t
 end
 
 mutual
-/-- The Core term of an expression depends on the program only through the erasure of types and
-the lookup of fields. -/
+/-- The Core term of an expression depends on the program only through the erasure of types, the
+lookup of fields and the state-reading functions. -/
 theorem LocExpr.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
-    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) : ∀ e : LocExpr,
-    LocExpr.lower Γ' e = LocExpr.lower Γ e
-  | .const _ _ => rfl
-  | .op _ _ _ => by simp [LocExpr.lower, hm]
-  | .bvar _ _ => rfl
-  | .read m l ty => by
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) : ∀ (e : LocExpr) (s : StateLabel := .current),
+    LocExpr.lower Γ' e s = LocExpr.lower Γ e s
+  | .const _ _, _ => rfl
+  | .op _ _ _, _ => by
+    simp only [LocExpr.lower, UnorderedProgram.findStateFunc?, hs]
+    split <;> simp [StateFunc.callT, StateFunc.heapFnTy, StateFunc.formals, hm]
+  | .bvar _ _, _ => rfl
+  | .read m l ty, s => by
     simp only [LocExpr.lower]
-    exact Location.lower_congr hm hf m ty l
-  | .abs _ _ _ e => by simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf e]
-  | .quant _ _ _ _ tr e => by
-    simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf tr, LocExpr.lower_congr hm hf e]
-  | .app _ f e => by simp [LocExpr.lower, LocExpr.lower_congr hm hf f, LocExpr.lower_congr hm hf e]
-  | .ite _ c t e => by
-    simp [LocExpr.lower, LocExpr.lower_congr hm hf c, LocExpr.lower_congr hm hf t,
-      LocExpr.lower_congr hm hf e]
-  | .eq _ a b => by simp [LocExpr.lower, LocExpr.lower_congr hm hf a, LocExpr.lower_congr hm hf b]
-/-- The Core term of a location's read depends on the program only through the erasure of types
-and the lookup of fields. -/
+    exact Location.lower_congr hm hf hs m ty l s
+  | .abs _ _ _ e, s => by simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf hs e s]
+  | .quant _ _ _ _ tr e, s => by
+    simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf hs tr s, LocExpr.lower_congr hm hf hs e s]
+  | .app _ f e, s => by
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs f s, LocExpr.lower_congr hm hf hs e s]
+  | .ite _ c t e, s => by
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs c s, LocExpr.lower_congr hm hf hs t s,
+      LocExpr.lower_congr hm hf hs e s]
+  | .eq _ a b, s => by
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs a s, LocExpr.lower_congr hm hf hs b s]
+/-- The Core term of a location's read depends on the program only through the erasure of types,
+the lookup of fields and the state-reading functions. -/
 theorem Location.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
-    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (m : Core.ExpressionMetadata)
-    (ty : Option LMonoTy) : ∀ l : Location, Location.lower Γ' m ty l = Location.lower Γ m ty l
-  | .var _ => by simp [Location.lower, hm]
-  | .field r f => by
-    simp only [Location.lower, hf f, LocExpr.lower_congr hm hf r]
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) : ∀ (l : Location) (s : StateLabel := .current),
+    Location.lower Γ' m ty l s = Location.lower Γ m ty l s
+  | .var _, _ => by simp [Location.lower, hm]
+  | .field r f, s => by
+    simp only [Location.lower, hf f, LocExpr.lower_congr hm hf hs r s]
     cases Γ.findField? f with
     | none => rfl
     | some d => simp [fieldMonoTy, hm]
-  | .elem a i => by
-    simp only [Location.lower, LocExpr.lower_congr hm hf a, LocExpr.lower_congr hm hf i]
+  | .elem a i, s => by
+    simp only [Location.lower, LocExpr.lower_congr hm hf hs a s, LocExpr.lower_congr hm hf hs i s,
+        hm]
+  | .stateAt e t, _ => by simp only [Location.lower, LocExpr.lower_congr hm hf hs e t]
 end
 
 /-- `e` as a Core term, every type annotation erased by `eraseMono`, and every read of a field the
@@ -676,12 +753,13 @@ variable has no erasure: its meaning is `EvalIRCmd.setLoc`, and it erases to a f
   | .assume l b md => .assume l (eraseExpr Γ b) (MetaData.toCore md)
   | .cover l b md => .cover l (eraseExpr Γ b) (MetaData.toCore md)
 
-/-- The erasure of a base command depends on the program only through the erasure of types and
-the lookup of fields. -/
+/-- The erasure of a base command depends on the program only through the erasure of types, the
+lookup of fields and the state-reading functions. -/
 theorem eraseCmd_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
-    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (c : Cmd CortexExpression) :
+    (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (hs : Γ'.stateFunctions = Γ.stateFunctions)
+    (c : Cmd CortexExpression) :
     eraseCmd Γ' c = eraseCmd Γ c := by
-  have he : eraseExpr Γ' = eraseExpr Γ := funext (LocExpr.lower_congr hm hf)
+  have he : eraseExpr Γ' = eraseExpr Γ := funext (LocExpr.lower_congr hm hf hs)
   have ht : eraseTy Γ' = eraseTy Γ := by funext t; cases t; simp [eraseTy, hm]
   have hr : eraseRhs Γ' = eraseRhs Γ := by funext r; cases r <;> simp [eraseRhs, he]
   cases c with
@@ -691,6 +769,7 @@ theorem eraseCmd_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMo
     | var x => simp [eraseCmd, hr]
     | field r f => cases e <;> simp [eraseCmd]
     | elem a i => cases e <;> simp [eraseCmd]
+    | stateAt e' l => cases e <;> simp [eraseCmd]
   | assert l b md => simp [eraseCmd, he]
   | assume l b md => simp [eraseCmd, he]
   | cover l b md => simp [eraseCmd, he]
@@ -732,6 +811,7 @@ theorem NoLocWrite.set_var {l : Location} {r : ExprOrNondet CortexExpression} {m
   | var x => exact ⟨x, rfl⟩
   | field o f => exact (h _ _ _ rfl rfl).elim
   | elem a i => exact (h _ _ _ rfl rfl).elim
+  | stateAt e l => exact (h _ _ _ rfl rfl).elim
 
 /-- Evaluation of a Cortex expression: its erasure, evaluated by `Core.Expression.eval`. -/
 @[expose] def ceval (Γ : UnorderedProgram) (f : Fac) (σ : Store) (e : Expr) : Option SemValue :=
@@ -1110,8 +1190,56 @@ is unbound, which `CortexInitEnvWF.entryHeap` excludes. -/
 
 /-! ## States and events -/
 
-/-- A Cortex state: an environment, a heap and the exception that a command has thrown and
-that no handler has caught yet. -/
+/-- A state that a time stamp other than `current` reads: a store and a heap. -/
+structure EntryVals where
+  /-- The store. -/
+  store : Store
+  /-- The heap. -/
+  heap : SemValue
+
+/-- The states that the time stamps other than `current` read: the state at the entry of the
+running procedure, and the state that each snapshot (`IRCmd.snapshot`) of its body last recorded
+under its label. -/
+structure Stamps where
+  /-- The entry state: the entry store of the running procedure and the heap it was entered
+  with. -/
+  entry : EntryVals
+  /-- The state recorded under each label, if any. -/
+  snapshots : String → Option EntryVals
+
+/-- The stamps of a procedure entered with the store `σ` and the heap `h`: that entry state, and
+no snapshot. -/
+@[expose] def Stamps.init (σ : Store) (h : SemValue) : Stamps := ⟨⟨σ, h⟩, fun _ => none⟩
+
+/-- The stamps `T` with the store `σ` and the heap `h` recorded under the label `l`. -/
+@[expose] def Stamps.record (T : Stamps) (l : String) (σ : Store) (h : SemValue) : Stamps :=
+  { T with snapshots := fun l' => if l' = l then some ⟨σ, h⟩ else T.snapshots l' }
+
+/-- The value of `x` in the recorded state `E`: its heap for the heap variable, else its store's
+value, and the value in the current store `σ` for a variable that `E`'s store does not bind,
+which the type checker refuses to read at a time stamp. -/
+@[expose] def EntryVals.read (E : EntryVals) (σ : Store) (x : Core.Expression.Ident) :
+    Option SemValue :=
+  if x = heapIdent then some E.heap else (E.store x).or (σ x)
+
+/-- The store in which an annotation is evaluated, from the current store `σ`: a name
+`labelIdent l x` (decoded by `labelOf?`) is the value of `x` in the snapshot `l`
+(`EntryVals.read`), or in `σ` when there is no snapshot `l`, a read that the type checker
+refuses; any other `old` name `oldIdent x` (decoded by `oldOf?`) is the value of `x` in the entry
+state; every other name is as in `σ`. A name `labelIdent l x` is also an `old` name, so the
+snapshot labels are decoded first. The decoding inverts `labelIdent` on the labels without `$`,
+the labels the type checker accepts (`Stamps.bind_labelIdent`). -/
+@[expose] def Stamps.bind (T : Stamps) (σ : Store) : Store := fun y =>
+  match labelOf? y with
+  | some (l, x) => match T.snapshots l with
+    | some E => E.read σ x
+    | none => σ x
+  | none => match oldOf? y with
+    | some x => T.entry.read σ x
+    | none => σ y
+
+/-- A Cortex state: an environment, a heap, the exception that a command has thrown and that no
+handler has caught yet, and the states that the time stamps read. -/
 structure CState where
   /-- The store and the factory. -/
   env : Imperative.Env Core.Expression
@@ -1119,6 +1247,26 @@ structure CState where
   heap : SemValue
   /-- The exception thrown and not yet caught. -/
   exn : Option SemValue
+  /-- The states that the time stamps other than `current` read. -/
+  times : Stamps
+
+/-- The entry state of the running procedure of a state. -/
+abbrev CState.entry (s : CState) : EntryVals := s.times.entry
+
+/-- The snapshots of the running procedure of a state, by label. -/
+abbrev CState.snapshots (s : CState) : String → Option EntryVals := s.times.snapshots
+
+/-- The state in which a run from the environment `ρ` and the heap `h` enters its first
+procedure. -/
+@[expose] def CState.init (ρ : Imperative.Env Core.Expression) (h : SemValue) : CState :=
+  ⟨ρ, h, none, .init ρ.store h⟩
+
+/-- The store in which the check `c` of the state `s` is evaluated, from the store `σ` that binds
+the heap: `σ` for a check without a time binder (`LocExpr.timePure`), and `σ` with the names of
+the time stamps bound to the states of `s` (`Stamps.bind`) otherwise. -/
+@[expose] noncomputable def CState.checkStore (s : CState) (c : Cmd CortexExpression)
+    (σ : Store) : Store :=
+  if (IRCmd.cmd c).exprs.all (·.timePure) then σ else s.times.bind σ
 
 /-- The store in which the expressions of a state are evaluated: the state's store, with the
 heap bound to the variable that the erasure of a read of a field names. -/
@@ -1440,7 +1588,7 @@ theorem fieldRead_none_of_noRead {c : Cmd CortexExpression} (h : cmdHasRead c = 
   rename_i m loc ty
   cases loc <;> try rfl
   revert h
-  simp [cmdHasRead, rhsHasRead, LocExpr.hasRead]
+  simp [cmdHasRead, rhsHasRead, LocExpr.hasRead, Location.hasRead]
 
 /-- The checked form of a base command that is no field read and no write of a location that is
 not a variable is the checked form of the base command. -/
@@ -1451,6 +1599,7 @@ theorem checkedCmd_cmd_of_fieldRead_none {Γ : UnorderedProgram} {vars : List (S
   cases l with
   | field o r => exact (hn _ _ _ rfl rfl).elim
   | elem a i => exact (hn _ _ _ rfl rfl).elim
+  | stateAt e l => exact (hn _ _ _ rfl rfl).elim
   | var x => ?_
   cases e <;> try (simp [checkedCmd]; done)
   rename_i p
@@ -1564,14 +1713,27 @@ erased in `Γ`. -/
     { factory := f, store := σ, label := post.label, expr := eraseExpr Γ post.cond,
       metadata := MetaData.toCore post.md }
 
+/-- The events `mk` of the postconditions `L` at factory `f`, their conditions erased in `Γ`, each
+read in the store `σ` when it has no time binder (`LocExpr.timePure`), and in the store `σT` that
+binds the names of the time stamps otherwise. -/
+@[expose] def postEventsAt (mk : EventArg Core.Expression → Event Core.Expression)
+    (Γ : UnorderedProgram) (f : Fac) (σ σT : Store) (L : List Postcondition) :
+    Trace Core.Expression :=
+  L.map fun post => mk
+    { factory := f, store := if post.cond.timePure then σ else σT, label := post.label,
+      expr := eraseExpr Γ post.cond, metadata := MetaData.toCore post.md }
+
 /-- The postcondition events of a normal return of a procedure with the postconditions `ens`, the
 inputs `ins` and the outputs `outs`, entered at the store `σ₀`, at state `s`: an assertion per
 postcondition that is not free, in order, with the postcondition's metadata, reading the entry
-values of `σ₀` for `old` and the heap of `s` for the heap variable. -/
-@[expose] def ensuresEvents (Γ : UnorderedProgram) (ens : List Postcondition)
+values of `σ₀` for `old` and the heap of `s` for the heap variable, and, in a postcondition with
+a time binder, the other names of the time stamps as the stamps of `s` bind them
+(`Stamps.bind`). -/
+@[expose] noncomputable def ensuresEvents (Γ : UnorderedProgram) (ens : List Postcondition)
     (ins outs : List Core.Expression.Ident) (σ₀ : Store) (s : CState) : Trace Core.Expression :=
-  postEvents Event.assert Γ s.env.factory
+  postEventsAt Event.assert Γ s.env.factory
     (postStore (entryOld Γ ins outs σ₀) (bindHeap s.env.store s.heap))
+    (postStore (entryOld Γ ins outs σ₀) (s.times.bind (bindHeap s.env.store s.heap)))
     (ens.filter (!·.free))
 
 /-- The precondition events of a call to `p` at metadata `md`, at the callee's entry
@@ -1629,26 +1791,26 @@ the argument `n`. -/
 
 /-! ## Step relation -/
 
-/-- The configurations of a Cortex run: the state is the factory and the store with the heap,
-and a run that finishes returns. -/
+/-- The configurations of a Cortex run: the state is the factory and the store with the heap
+and the stamps, and a run that finishes returns. -/
 @[expose, reducible] def cortexConfig :
-    CFGConfigGeneric Label IRCmd CortexExpression IBlock (Store × SemValue) CConfig where
-  atBlock cfg t f m := .atBlock cfg t ⟨⟨m.1, f⟩, m.2, none⟩
-  inBlock cfg t cs tr f m := .inBlock cfg t cs tr ⟨⟨m.1, f⟩, m.2, none⟩
-  finished f m := .returned ⟨⟨m.1, f⟩, m.2, none⟩
+    CFGConfigGeneric Label IRCmd CortexExpression IBlock (Store × SemValue × Stamps) CConfig where
+  atBlock cfg t f m := .atBlock cfg t ⟨⟨m.1, f⟩, m.2.1, none, m.2.2⟩
+  inBlock cfg t cs tr f m := .inBlock cfg t cs tr ⟨⟨m.1, f⟩, m.2.1, none, m.2.2⟩
+  finished f m := .returned ⟨⟨m.1, f⟩, m.2.1, none, m.2.2⟩
 
 /-- The branch condition `CFGBranchCond` for the evaluator `ceval Γ`, on the store of the state. -/
-@[expose] def cortexGuard (Γ : UnorderedProgram) (f : Fac) (m : Store × SemValue)
+@[expose] def cortexGuard (Γ : UnorderedProgram) (f : Fac) (m : Store × SemValue × Stamps)
     (c : Expr) (b : Bool) : Prop :=
   CFGBranchCond (P := CortexExpression) (ceval Γ) f m.1 c b
 
 /-- A command that ends normally, from a state of the factory `f`, which it keeps. -/
 @[expose] def cortexCommand
     (EvalCmd : CState → IRCmd → CState → Trace Core.Expression → Prop)
-    (f : Fac) (m : Store × SemValue) (c : IRCmd) (m' : Store × SemValue)
+    (f : Fac) (m : Store × SemValue × Stamps) (c : IRCmd) (m' : Store × SemValue × Stamps)
     (evs : Trace Core.Expression) :
     Prop :=
-  EvalCmd ⟨⟨m.1, f⟩, m.2, none⟩ c ⟨⟨m'.1, f⟩, m'.2, none⟩ evs
+  EvalCmd ⟨⟨m.1, f⟩, m.2.1, none, m.2.2⟩ c ⟨⟨m'.1, f⟩, m'.2.1, none, m'.2.2⟩ evs
 
 /-- One step of a Cortex configuration, with the command relation `EvalCmd` as a
 parameter. Its fetch, normal command, jump and `finish` steps are Imperative's
@@ -1675,7 +1837,7 @@ inductive StepCortex (Γ : UnorderedProgram)
       blk.handlerFor? Γ ty = some h →
       StepCortex Γ EvalCmd (.inBlock cfg t (c :: cs) tr s) evs
         (.atBlock cfg h.target
-          ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap, none⟩)
+          ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap, none, s'.times⟩)
   /-- An uncaught exception in a procedure with `throws`. -/
   | cmd_uncaught_throws {cfg t c cs tr s s' v evs ty th blk} :
       EvalCmd s c s' evs →
@@ -1712,7 +1874,7 @@ inductive StepCortex (Γ : UnorderedProgram)
       UpdateState Core.Expression s.env.store y w σ' →
       StepCortex Γ EvalCmd (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
         [unwrapEvent Γ s.env.factory x n pre md]
-        (.inBlock cfg t cs tr ⟨{ s.env with store := σ' }, s.heap, none⟩)
+        (.inBlock cfg t cs tr ⟨{ s.env with store := σ' }, s.heap, none, s.times⟩)
 
 /-! ## Command relation -/
 
@@ -1795,10 +1957,12 @@ store `σ` before the allocation and safe in the heap `h` before it, ending in t
 
 /-- The base command is a check, an assertion, an assumption or a cover, whose condition reads
 the variable `$heap` (`readHeapVar`), as the allocation conjunct of a class constraint does
-(`compositeAllocT`). -/
+(`compositeAllocT`), or an `old` name, the name of a variable at entry or in a snapshot, as the
+erasure of a time binder does. -/
 @[expose] def _root_.Imperative.Cmd.readsHeap : Cmd Core.Expression → Bool
   | .assert _ e _ | .assume _ e _ | .cover _ e _ =>
-    (HasFvars.getFvars (P := Core.Expression) e).any (·.name == readHeapVar)
+    (HasFvars.getFvars (P := Core.Expression) e).any
+      (fun x => x.name == readHeapVar || Core.CoreIdent.isOldIdent x)
   | _ => false
 
 /-- A value `v` that a base command writes is safe in the heap `h` (`SafeRef`): an object is
@@ -1994,20 +2158,26 @@ with their erased types: its outputs and the globals it may write (`writtenGloba
 /-- The postcondition events of a call to `p` that is abstract: an assumption per
 
 postcondition, in order, read at the callee's store `σ₁` after its outputs are chosen, with
-the entry values of `σ₀` for `old`. -/
-@[expose] def assumeEnsuresEvents (Γ : UnorderedProgram) (p : Procedure) (f : Fac)
-    (σ₀ σ₁ : Store) : Trace Core.Expression :=
-  postEvents Event.assume Γ f
-    (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁) p.ensures
+the entry values of `σ₀` for `old`, and, in a postcondition with a time binder, the other names of
+the time stamps bound to the entry state of the callee, `σ₀` and the caller's heap `h₀`
+(`Stamps.bind`). -/
+@[expose] noncomputable def assumeEnsuresEvents (Γ : UnorderedProgram) (p : Procedure)
+    (f : Fac) (σ₀ : Store) (h₀ : SemValue) (σ₁ : Store) : Trace Core.Expression :=
+  postEventsAt Event.assume Γ f
+    (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁)
+    (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀)
+      ((Stamps.init σ₀ h₀).bind σ₁)) p.ensures
 
 /-- The events of the checks `cs` that the relation runs in the state `s`, each check in the
 store it reads: a check whose erasure reads `$heap` (`Cmd.readsHeap`) in the store with `$heap`
-bound to the heap of `s` (`heapStore`), as the rule `EvalIRCmd.check` runs it, the others in the
+bound to the heap of `s` (`heapStore`) and, for a check with a time binder, the names of the
+time stamps bound (`CState.checkStore`), as the rule `EvalIRCmd.check` runs it, the others in the
 store of `s`, as the rule `EvalIRCmd.baseState` runs them. -/
-@[expose] def stateCheckEvents (Γ : UnorderedProgram) (cs : List (Cmd CortexExpression))
-    (s : CState) : Trace Core.Expression :=
+@[expose] noncomputable def stateCheckEvents (Γ : UnorderedProgram)
+    (cs : List (Cmd CortexExpression)) (s : CState) : Trace Core.Expression :=
   cs.flatMap fun c => checkEvents Γ [c] s.env.factory
-    (if (eraseCmd Γ c).readsHeap then heapStore s.env.store s.heap else s.env.store)
+    (if (eraseCmd Γ c).readsHeap then s.checkStore c (heapStore s.env.store s.heap)
+      else s.env.store)
 
 /-- Writing a value to a location of a Cortex state that is not a variable: for a field of an
 allocated object, the heap with the field of the object set to a safe value of the field's type,
@@ -2057,10 +2227,13 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
   /-- A check whose erasure reads `$heap` (`Cmd.readsHeap`), by the base-command rules on its
   erasure in the store with `$heap` bound to the heap where the store does not bind it
   (`heapStore`), so that the allocation conjunct of a class or array constraint
-  (`compositeAllocT`) and a read of a field read the implicit heap. The state is unchanged. -/
+  (`compositeAllocT`) and a read of a field read the implicit heap, and, for a check with a time
+  binder, with the names of the time stamps bound to the states they read (`CState.checkStore`).
+  The state is unchanged. -/
   | check {s c σ evs} :
       (eraseCmd Γ c).readsHeap = true →
-      EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ c) σ evs →
+      EvalCmdE Core.Expression s.env.factory (s.checkStore c (heapStore s.env.store s.heap))
+        (eraseCmd Γ c) σ evs →
       EvalIRCmd Γ s (.cmd c) s evs
   /-- A base command that reads a location that is not a variable, by `EvalCmdE` on its erasure
   in the view of the state, the state's heap bound to the heap variable the erasure reads; the
@@ -2191,6 +2364,9 @@ inductive EvalIRCmd (Γ : UnorderedProgram) :
       ceval Γ s.env.factory s.env.store e = some v →
       SafeRef s.env.factory s.heap v →
       EvalIRCmd Γ s (.throw e md) { s with exn := some v } []
+  /-- A snapshot records the store and the heap of the state under its label, with no event. -/
+  | snapshot {s l md} :
+      EvalIRCmd Γ s (.snapshot l md) { s with times := s.times.record l s.env.store s.heap } []
   /-- A call of the procedure `n`. -/
   | call {s lhs n args md s' evs} :
       CallProc Γ s lhs n args md s' evs →
@@ -2227,7 +2403,7 @@ inductive CallProc (Γ : UnorderedProgram) :
       (n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
         Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
           some (HasBool.ffVal (P := Core.Expression) s.env.factory)) →
-      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE) →
+      RunBody Γ p (.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.returned sE) →
       lhs.Nodup →
       ReadValues s.env.factory sE.env.store (p.outputs.map Prod.fst) outs →
       GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
@@ -2248,7 +2424,7 @@ inductive CallProc (Γ : UnorderedProgram) :
       (n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
         Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
           some (HasBool.ffVal (P := Core.Expression) s.env.factory)) →
-      RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v) →
+      RunBody Γ p (.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.raised sE v) →
       lhs.Nodup →
       GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG →
       CallProc Γ s lhs n args md
@@ -2286,7 +2462,7 @@ inductive CallProc (Γ : UnorderedProgram) :
       CallProc Γ s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
         (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
           checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++
-          assumeEnsuresEvents Γ p s.env.factory σ₀ (bindHeap σ₁ h'))
+          assumeEnsuresEvents Γ p s.env.factory σ₀ s.heap (bindHeap σ₁ h'))
 
 /-- A run of the body of `p` from its entry state `s₀` to a normal return or an
 exception. -/

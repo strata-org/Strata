@@ -193,8 +193,8 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     CallFrame (Program.unordered Γ').ctx s'.env.factory s'.env.store p' args lhs
         (bind σ₀ (ident heapVar) s.heap) ∧
       StoreSafe s'.env.factory s'.heap (bind σ₀ (ident heapVar) s.heap) ∧
-      EntryRel Γ f p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩
-        ⟨⟨bind σ₀ (ident heapVar) s.heap, s'.env.factory⟩, s'.heap, none⟩ := by
+      EntryRel Γ f p (CState.init ⟨σ₀, s.env.factory⟩ s.heap)
+        (CState.init ⟨bind σ₀ (ident heapVar) s.heap, s'.env.factory⟩ s'.heap) := by
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
   obtain ⟨hf, -, hcl⟩ := hs.safe
   subst hf
@@ -219,8 +219,8 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
       fun b hb => callFrame_typed hrun hfp hb hcf hs.typed hga hty
     exact { factory := hf'
             offHeap := hoff
-            heap := by simp [bind]
-            fresh := fun y hy hyh => by simp [bind, hyh, hnone y hy]
+            heap := by simp [bind, CState.init]
+            fresh := fun y hy hyh => by simp [CState.init, bind, hyh, hnone y hy]
             noHeap := hnone
             outHeap := hs.rel.outHeap
             outAlloc := hs.rel.outAlloc

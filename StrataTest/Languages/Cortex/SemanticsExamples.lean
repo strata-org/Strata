@@ -39,7 +39,7 @@ example {Γ cfg t e md cs tr s v ty blk} {h : Handler}
     (hh : blk.handlerFor? Γ ty = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
       (.atBlock cfg h.target
-        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none⟩) :=
+        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none, s.times⟩) :=
   .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
 
 /-- A callee with `throws`, entered with a store of safe references and, if it is the unwrap
@@ -53,7 +53,7 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handle
     (hun : n = nullableValueName → ∀ pre ∈ p.requires, pre.free = false →
       Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (eraseExpr Γ pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory))
-    (hrun : RunBody Γ p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v))
+    (hrun : RunBody Γ p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.raised sE v))
     (hnd : lhs.Nodup)
     (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
@@ -62,7 +62,7 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handle
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
       (.atBlock cfg h.target
-        ⟨{ s.env with store := σG.update h.binder v }, sE.heap, none⟩) :=
+        ⟨{ s.env with store := σG.update h.binder v }, sE.heap, none, s.times⟩) :=
   .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback)) rfl hty hl hh
 
 /-- An uncaught throw of a safe reference in a procedure without `throws` emits the events of an
@@ -236,20 +236,23 @@ example {s args v w} (hargs : EvalExpressions s.env.factory s.env.store
     (hsafe : SafeRef s.env.factory s.heap v)
     (hw : s.env.store gId = some w) (hwt : IsOfTy s.env.factory w .int) :
     CallProc bumpCtx s [gId] "bump" args .empty
-      ⟨{ s.env with store := s.env.store.update gId v }, s.heap, s.exn⟩ [] := by
-  have hrun : RunBody bumpCtx bump ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩ []
-      (.returned ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) :=
+      ⟨{ s.env with store := s.env.store.update gId v }, s.heap, s.exn, s.times⟩ [] := by
+  have hrun : RunBody bumpCtx bump (CState.init ⟨emptyStore.update gId v, s.env.factory⟩ s.heap) []
+      (.returned (CState.init ⟨emptyStore.update gId v, s.env.factory⟩ s.heap)) :=
     .returned rfl (.step _ [] _ [] _ (.base (.fetch (smallStep := cortexConfig)
-      (f := s.env.factory) (m := (emptyStore.update gId v, s.heap)) rfl))
+      (f := s.env.factory)
+        (m := (emptyStore.update gId v, s.heap, .init (emptyStore.update gId v) s.heap)) rfl))
       (.step _ [] _ [] _ (.base (.finish (smallStep := cortexConfig) (f := s.env.factory)
-        (m := (emptyStore.update gId v, s.heap)))) (.refl _)))
+        (m := (emptyStore.update gId v, s.heap, .init (emptyStore.update gId v) s.heap))))
+          (.refl _)))
   have hup : UpdateStates s.env.store [gId] [v] (s.env.store.update gId v) :=
     .update_some (.update hw (by simp [SemanticStore.update]) fun y hy => by
       simp [SemanticStore.update, Ne.symm hy]) .update_none
   exact CallProc.normal (lhs := [gId]) (n := "bump") (md := .empty) (p := bump)
-    (sE := ⟨⟨emptyStore.update gId v, s.env.factory⟩, s.heap, none⟩) (σG := s.env.store) rfl rfl
+    (sE := (CState.init ⟨emptyStore.update gId v, s.env.factory⟩ s.heap))
+      (σG := s.env.store) rfl rfl
     (bump_callFrame hargs) (storeSafe_empty.update hsafe) (fun h => absurd h (by decide)) hrun
-    (by simp) (.read_some (by simp [SemanticStore.update]) hv.1 .read_none)
+    (by simp) (.read_some (by simp [CState.init, SemanticStore.update]) hv.1 .read_none)
     (by rw [GlobalsBack, bump_callGlobals]; exact ⟨[], .read_none, .update_none⟩)
     (.cons ⟨w, _, hw, hwt, hv⟩ .nil) hup
 
@@ -280,7 +283,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     (hσ : InitState Core.Expression s.env.store iId
       (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 0) σ') :
     EvalIRCmd int32Ctx s (.cmd (.init iId int32Ty (.det (.intConst Core.coreLoc 0)) md))
-      ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
+      ⟨{ s.env with store := σ' }, s.heap, s.exn, s.times⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_initState hσ (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩
     (by decide) (by decide) (by decide))) (fun _ _ _ h => nomatch h) rfl
   exact .eval_init Lambda.LExpr.denoteEval_intConst hσ ⟨rfl, by rw [int32_erase]; rfl⟩ hvar
@@ -291,7 +294,7 @@ example {s σ' md} (hvar : WellFormedSemanticEvalVar (P := Core.Expression) s.en
     (hσ : UpdateState Core.Expression s.env.store iId
       (Lambda.SemValue.ofInt s.env.factory.model.tcInterp 1) σ') :
     EvalIRCmd int32Ctx s (.cmd (.set (.var iId) (.det (.intConst Core.coreLoc 1)) md))
-      ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] := by
+      ⟨{ s.env with store := σ' }, s.heap, s.exn, s.times⟩ [] := by
   refine .base (evs := []) ?_ (safe_writes_updateState hσ
     (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)))
     (NoLocWrite.setVar _ _ _) rfl
@@ -395,15 +398,17 @@ example {s : CState} {len idx rhs arr : Expr} {md : MD} {n v h₁ i w h₂ : Lam
       some h₂)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σ₁ xId w)
     (hσ₂ : UpdateState Core.Expression σ₁ xId w σ₂) :
-    EvalIRCmd arrCtx s (.newArray aId intTy len md) ⟨{ s.env with store := σ₁ }, h₁, s.exn⟩
+    EvalIRCmd arrCtx s (.newArray aId intTy len md) ⟨{ s.env with store := σ₁ }, h₁, s.exn, s.times⟩
         (negLenEvents arrCtx s.env.factory n md) ∧
-      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₁, s.exn⟩ (.writeElem arr idx rhs intTy md)
-        ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩
+      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₁, s.exn, s.times⟩
+        (.writeElem arr idx rhs intTy md)
+        ⟨{ s.env with store := σ₁ }, h₂, s.exn, s.times⟩
         (boundsEvents arrCtx s.env.factory σ₁ h₁ arr idx md ++
           checkEvents arrCtx (checkOf arrCtx true (mangle .int) rhs md) s.env.factory
             (heapStore σ₁ h₁)) ∧
-      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₂, s.exn⟩ (.readElem xId arr idx intTy md)
-        ⟨{ s.env with store := σ₂ }, h₂, s.exn⟩
+      EvalIRCmd arrCtx ⟨{ s.env with store := σ₁ }, h₂, s.exn, s.times⟩
+        (.readElem xId arr idx intTy md)
+        ⟨{ s.env with store := σ₂ }, h₂, s.exn, s.times⟩
         (boundsEvents arrCtx s.env.factory σ₁ h₂ arr idx md) := by
   have hmem : arrayTy .int ∈ arrayTys arrCtx := by rw [arrCtx_arrayTys]; simp
   obtain ⟨hv, hh⟩ := HeapExplicit.allocated_isRef hnew.2.1
@@ -442,7 +447,7 @@ example {Γ s x ety len md t n v h' σ'} (ht : LTy.toMonoType? ety = some t)
     (hcl : HeapClosed Γ s.env.factory h')
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x v)
     (hu : UpdateState Core.Expression s.env.store x v σ') :
-    EvalIRCmd Γ s (.newArray x ety len md) ⟨{ s.env with store := σ' }, h', s.exn⟩
+    EvalIRCmd Γ s (.newArray x ety len md) ⟨{ s.env with store := σ' }, h', s.exn, s.times⟩
       (negLenEvents Γ s.env.factory n md) :=
   .newArray ht hat hinh hlen hn ⟨hfresh, halloc, htag, hnew, hgrows, hmod, hl, hcl⟩ hxt hu
 
@@ -462,7 +467,8 @@ example {Γ s x arr idx ety md a i t w σ'}
     (hout : Core.Expression.eval s.env.factory (heapStore s.env.store s.heap)
       (eraseExpr Γ (inBoundsT arr idx)) =
       some (HasBool.ffVal (P := Core.Expression) s.env.factory)) :
-    ∃ e, EvalIRCmd Γ s (.readElem x arr idx ety md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩
+    ∃ e, EvalIRCmd Γ s (.readElem x arr idx ety md)
+      ⟨{ s.env with store := σ' }, s.heap, s.exn, s.times⟩
         [.assert e] ∧
       e.label = "index-out-of-range" ∧
       Core.Expression.eval e.factory e.store e.expr =
@@ -476,7 +482,7 @@ example {Γ s x arr md a n σ'} (ha : ceval Γ s.env.factory s.env.store arr = s
     (hn : apiEval s.env.factory [("$h", s.heap), ("$o", a)] lengthReadT = some n)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x n)
     (hu : UpdateState Core.Expression s.env.store x n σ') :
-    EvalIRCmd Γ s (.arrayLength x arr md) ⟨{ s.env with store := σ' }, s.heap, s.exn⟩ [] :=
+    EvalIRCmd Γ s (.arrayLength x arr md) ⟨{ s.env with store := σ' }, s.heap, s.exn, s.times⟩ [] :=
   .arrayLength ha halloc hn hxt hu
 
 /-- Covariant arrays share their elements: in a lawful heap model, the element at `i` of an array
@@ -485,14 +491,15 @@ since both classes erase to the same type and the element locations are at the e
 example {Γ s arr idx rhs md₁ md₂ a w h' x σ' evs}
     (hm : HeapApiModel Γ s.env.factory) (hA : eraseMono Γ (tcon "A") = compositeTy)
     (hB : eraseMono Γ (tcon "B") = compositeTy) (hBt : arrayTy (tcon "B") ∈ arrayTys Γ)
-    (hw : EvalIRCmd Γ s (.writeElem arr idx rhs (.forAll [] (tcon "A")) md₁) ⟨s.env, h', s.exn⟩
+    (hw : EvalIRCmd Γ s (.writeElem arr idx rhs (.forAll [] (tcon "A")) md₁)
+      ⟨s.env, h', s.exn, s.times⟩
       evs)
     (ha : ceval Γ s.env.factory s.env.store arr = some a)
     (hrhs : ceval Γ s.env.factory s.env.store rhs = some w)
     (hxt : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store x w)
     (hu : UpdateState Core.Expression s.env.store x w σ') :
-    EvalIRCmd Γ ⟨s.env, h', s.exn⟩ (.readElem x arr idx (.forAll [] (tcon "B")) md₂)
-      ⟨{ s.env with store := σ' }, h', s.exn⟩
+    EvalIRCmd Γ ⟨s.env, h', s.exn, s.times⟩ (.readElem x arr idx (.forAll [] (tcon "B")) md₂)
+      ⟨{ s.env with store := σ' }, h', s.exn, s.times⟩
       (boundsEvents Γ s.env.factory s.env.store h' arr idx md₂) := by
   cases hw with
   | writeElem ha' hal hidx hi hrhs' _ ht hat hwt hwr =>
@@ -516,7 +523,7 @@ example {Γ cfg t e md cs tr s v el blk} {h : Handler}
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ (arrayTy el) = some h) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
       (.atBlock cfg h.target
-        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none⟩) :=
+        ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none, s.times⟩) :=
   .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
 
 end Cortex.Sem.Test

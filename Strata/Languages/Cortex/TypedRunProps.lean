@@ -558,7 +558,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     (motive_5 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     (motive_6 := fun c _ c' _ => ∀ ann, c.NoExn → c.Typed Γ f ann → c'.Typed Γ f ann)
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
-    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33, @EvalIRCmd.rec_1 _
+    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33 ?c34, @EvalIRCmd.rec_1 _
     (motive_1 := fun s c s' _ _ => ∀ ann, CmdTyped Γ ann c → GlobalsAnn Γ ann →
       s.env.factory = f → TypedStore f ann s.env.store → s'.env.factory = f ∧
         TypedStore f ann s'.env.store ∧
@@ -574,7 +574,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
             IsOfTy f v compositeTy)
     _ _ _
     ?c1 ?c2 ?c3 ?c4 ?c5 ?c6 ?c7 ?c8 ?c9 ?c10 ?c11 ?c12 ?c13 ?c14 ?c15 ?c16 ?c17 ?c18 ?c19 ?c20
-    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33⟩
+    ?c21 ?c22 ?c23 ?c24 ?c25 ?c26 ?c27 ?c28 ?c29 ?c30 ?c31 ?c32 ?c33 ?c34⟩
   · rintro s c s' evs hev - - - - ann ⟨hi, -⟩ - rfl ht
     obtain ⟨σ', hb, rfl⟩ := evalCState_iff.1 hev
     refine ⟨rfl, ht.keeps (fun y u t hy hut => evalCmdE_keepsTy hb hy hut)
@@ -611,6 +611,8 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
     cases hv'
     obtain ⟨hfv, htc⟩ := hte e md rfl
     exact eval_annTyped hfv htc ht (hce ▸ hv)
+  · rintro s l md ann - - rfl ht
+    exact ⟨rfl, ht, hkeep⟩
   · exact fun _ ih ann hc => ih ann hc.2.1
   · rintro s lhs owner meth r rs md v t s' evs - - - ih ann hc
     exact ih ann (hc.2.1 _ (dispatch_mem _ _ _ _))

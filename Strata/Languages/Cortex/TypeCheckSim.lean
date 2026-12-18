@@ -89,11 +89,12 @@ private theorem cmdGoal_base (hc : ProgRel Γ Γ') {s : CState} {c : Cmd CortexE
 /-- A check of the input that reads `$heap` is simulated. -/
 private theorem cmdGoal_check (hc : ProgRel Γ Γ') {s : CState} {c : Cmd CortexExpression}
     {σ : Store} {evs : List (Event Core.Expression)} (hr : (eraseCmd Γ c).readsHeap = true)
-    (hev : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ c) σ
-      evs) : CmdGoal Γ Γ' s (.cmd c) s evs := by
+    (hev : EvalCmdE Core.Expression s.env.factory (s.checkStore c (heapStore s.env.store s.heap))
+      (eraseCmd Γ c) σ evs) : CmdGoal Γ Γ' s (.cmd c) s evs := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨evs', hE, hR⟩ := h.evalStateE (fun f (σ : Store) _ _ he => he.eval f σ) hev
+  rw [← h.checkStore] at hE
   refine ⟨_, .check ?_ (by rw [hc.eraseCmd_eq]; exact hE), hR⟩
   rw [hc.eraseCmd_eq, h.readsHeap]
   exact hr
@@ -194,6 +195,14 @@ private theorem cmdGoal_instanceOf (hc : ProgRel Γ Γ') {s : CState} {x : Core.
   refine ⟨[], .instanceOf hm ?_ (by rwa [hc.typeTest_eq]) hst hu, EvRel.nil⟩
   rw [hc.ceval_eq, ho.ceval]
   exact hv
+
+/-- A snapshot of the input is simulated by the same snapshot. -/
+private theorem cmdGoal_snapshot {s : CState} {l : String} {md : MD} :
+    CmdGoal Γ Γ' s (.snapshot l md) { s with times := s.times.record l s.env.store s.heap } [] := by
+  intro c' h
+  cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨[], .snapshot, EvRel.nil⟩
 
 /-- An allocation of an array of the input is simulated. -/
 private theorem cmdGoal_newArray (hc : ProgRel Γ Γ') {s : CState} {x : Core.Expression.Ident}
@@ -399,7 +408,7 @@ private theorem callGoal_normal (hc : ProgRel Γ Γ') {s : CState}
     (hgb : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
     (hup : UpdateStates σG lhs outs σ')
-    (ih : BodyGoal Γ Γ' p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.returned sE)) :
+    (ih : BodyGoal Γ Γ' p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.returned sE)) :
     CallGoal Γ Γ' s lhs n args md { s with env := { s.env with store := σ' }, heap := sE.heap }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs ++
@@ -425,7 +434,7 @@ private theorem callGoal_raised (hc : ProgRel Γ Γ') {s : CState}
       Core.Expression.eval s.env.factory (bindHeap σ₀ s.heap) (Sem.eraseExpr Γ pre.cond) ≠
         some (HasBool.ffVal (P := Core.Expression) s.env.factory))
     (hnd : lhs.Nodup) (hgb : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
-    (ih : BodyGoal Γ Γ' p ⟨⟨σ₀, s.env.factory⟩, s.heap, none⟩ evs (.raised sE v)) :
+    (ih : BodyGoal Γ Γ' p (CState.init ⟨σ₀, s.env.factory⟩ s.heap) evs (.raised sE v)) :
     CallGoal Γ Γ' s lhs n args md
       { s with env := { s.env with store := σG }, heap := sE.heap, exn := some v }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
@@ -453,13 +462,13 @@ private theorem callGoal_abstract (hc : ProgRel Γ Γ') {s : CState}
     CallGoal Γ Γ' s lhs n args md { s with env := { s.env with store := σ' }, heap := h' }
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++
-        assumeEnsuresEvents Γ p s.env.factory σ₀ (bindHeap σ₁ h')) := by
+        assumeEnsuresEvents Γ p s.env.factory σ₀ s.heap (bindHeap σ₁ h')) := by
   intro args' ha
   obtain ⟨p', hfp', hp⟩ := find_rel hc hfp
   refine ⟨_, .abstract hfp' (hp.isAbstract ▸ habs) (hc.callFrame_rel hp ha hcf) hss
     (by rwa [hc.havoc_rel hp]) hht (by rwa [hc.cortexGrows_eq]) hss₁ hnd (hp.same.2.2.1 ▸ hrd)
     (by rwa [hc.globalsBack_rel hp]) hrel hup, ?_⟩
-  exact (entry_rel hc hp).append (hc.assumeEnsuresEvents_rel hp _ _ _)
+  exact (entry_rel hc hp).append (hc.assumeEnsuresEvents_rel hp _ _ _ _)
 
 /-- The run of a body of the input in the CFG of its frame is simulated by the run of the related
 body in the CFG of the related frame, when the run is (`CfgGoal`). -/
@@ -628,7 +637,7 @@ private theorem caught_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
     (ih : CmdGoal Γ Γ' s c s' evs) :
     CfgGoal Γ Γ' (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg h.target
-        ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap, none⟩) := by
+        ⟨{ s'.env with store := s'.env.store.update h.binder v }, s'.heap, none, s'.times⟩) := by
   intro fr fr' hfr c' hrel
   cases c' with
   | inBlock cfg₁ t₁ cs₁ tr₁ s₁ =>
@@ -710,7 +719,7 @@ private theorem unwrap_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
     (hu : UpdateState Core.Expression s.env.store y w σ') :
     CfgGoal Γ Γ' (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent Γ s.env.factory x n pre md]
-      (.inBlock cfg t cs tr ⟨{ s.env with store := σ' }, s.heap, none⟩) := by
+      (.inBlock cfg t cs tr ⟨{ s.env with store := σ' }, s.heap, none, s.times⟩) := by
   intro fr fr' hfr c' hrel
   subst hargs
   obtain ⟨p', hfp', hp⟩ := find_rel hc hfp
@@ -751,7 +760,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ h
+    ?_ ?_ ?_ h
   · exact fun hev hsafe hr hn hh => cmdGoal_base hc hev hsafe hr hn hh
   · exact fun hr hev => cmdGoal_check hc hr hev
   · exact fun hh hs hev hsafe hn hr => cmdGoal_baseHeap hc hh hs hev hsafe hn hr
@@ -766,6 +775,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
   · exact fun ha hal hn hst hu => cmdGoal_arrayLength hc ha hal hn hst hu
   · exact fun hv ha hct hst hu => cmdGoal_instanceOfComponent hc hv ha hct hst hu
   · exact fun hv hs => cmdGoal_throw hc hv hs
+  · exact cmdGoal_snapshot
   · exact fun _ ih => cmdGoal_call ih
   · exact fun hv hdt _ ih => cmdGoal_vcall hc hv hdt ih
   · exact fun hfp habs hcf hss hnu _ hnd hrd hgb hrel hup ih =>

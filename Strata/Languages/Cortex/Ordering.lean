@@ -97,6 +97,8 @@ def order (prog : UnorderedProgram) : Except String OrderedProgram := do
   unless prog.constrained.isEmpty do throw "constrained types must be lowered before Ordering"
   unless prog.globals.isEmpty do throw "globals must be lowered before Ordering"
   unless prog.globalInit.isEmpty do throw "global initialization must be lowered before Ordering"
+  unless prog.stateFunctions.isEmpty do
+    throw "state-reading functions must be lowered before Ordering"
   return {
     decls := prog.opaqueTypes.map .opaqueType ++ (datatypeGroups prog.datatypes).map .datatypes ++
       prog.functions.map .function ++ prog.procedures.map .procedure

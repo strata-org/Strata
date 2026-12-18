@@ -52,10 +52,12 @@ public section
   some { st with frame := { st.frame with body := lowerBody Γ st.frame.body } }
 
 /-- The entries of `lowerDispatch_overapproximates`: the frame of the procedure of `Γ` it names,
-with the procedure's body, with postconditions that do not read the test variable. -/
+with the procedure's body, with postconditions that have no time binder and do not read the test
+variable. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body) ∧
-  ∀ post ∈ st.ensures, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond, x ≠ testId
+  ∀ post ∈ st.ensures, post.cond.timePure = true ∧
+    ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond, x ≠ testId
 
 section WF
 
@@ -109,7 +111,10 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
     OverapproximatesTracesUptoWhen HeapExplicit.heapTraceRel (· = ·) EnvStoreAgree
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex (.unordered Γ'))
       (lowerFrame Γ) (FramePre Γ) (params.extend [testVar]) params := by
-  obtain rfl := run_eq hrun
+  obtain ⟨rfl, hnt⟩ := run_eq hrun
+  obtain ⟨hcp, hbp, hS, hpt⟩ := UnorderedProgram.timeBinderRefusal?_none hnt
+  replace hc : RunCtx Γ :=
+    { hc with constrPure := hcp, bodiesPure := hbp, contractsPure := hpt, noState := hS }
   intro st st' hT hfp ρ₀ ρ₀' hρ hwf
   subst hρ
   obtain ⟨⟨p, hpf, hpb⟩, hposts⟩ := hfp
@@ -126,7 +131,7 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
       (by simp [testId, ident, List.isPrefixOf_iff_prefix])
   -- the frames
   let b' := lowerBody Γ st.frame.body
-  let s₀ : CState := ⟨ρ₀, entryHeap ρ₀.factory ρ₀.store, none⟩
+  let s₀ : CState := (CState.init ρ₀ (entryHeap ρ₀.factory ρ₀.store))
   have hq : st.frame.procOf (Cx Γ) = p := Frame.procOf_eq hpf hpb
   have hq' : ({ st.frame with body := b' } : Frame).procOf (Cx' Γ) = lowerProc Γ p :=
     Frame.procOf_eq (Γ := Cx' Γ) (by rw [findProcedure_eq]; exact congrArg _ hpf)
@@ -181,7 +186,9 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
       have hr := cortex_entryCfg_run (st := { st.frame with body := b' }) htr'
       rw [hE', stateCheckEvents_eq] at hr
       refine ⟨_, _, StepProc.run_done hr,
-        ((InoutArgs.EvRel.refl _).append hrel).append (ensures_rel hposts hcfg), fun _ h => ?_⟩
+        ((InoutArgs.EvRel.refl _).append hrel).append
+          (ensures_rel (hSF := hc.noState) (fun post hp => (hposts post hp).2)
+            (fun post hp => (hposts post hp).1) hcfg), fun _ h => ?_⟩
       cases h
       refine ⟨_, rfl, fun y hy => ?_⟩
       have hd : (s.env.store y).isSome := by simpa [SemanticStore.varsDefined] using hy

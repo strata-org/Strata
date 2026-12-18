@@ -62,7 +62,7 @@ theorem exitChecks_chk {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p 
   have h := checkVar_chk (run_predOff hrun) (vars := constrainedVars (Program.unordered Γ).ctx
     (p.inputs ++ p.outputs) p.body) (assert := true) (md := p.md) hx c₀ hc₀
   split
-  · refine guardCheck_chk ?_ h
+  · refine guardCheck_chk (run_stateFunctions_nil hrun) ?_ h
     unfold String.isPrefixOf
     rw [String.startsWith_string_iff]
     simp [pfx]
@@ -147,8 +147,8 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
       exact ⟨hst, v, (he.offHeap x' (hpo.1 x' hxi)).trans hv, he.typed b hb x' v t hv hd,
         he.safe.2.1 x' v hv⟩
     · cases hx
-  rcases s₀' with ⟨⟨σ', f₀⟩, hpv, e'⟩
-  rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀, e₀⟩
+  rcases s₀' with ⟨⟨σ', f₀⟩, hpv, e', T'⟩
+  rcases s₀ with ⟨⟨σ₀, f₁⟩, h₀, e₀, T⟩
   obtain ⟨he₀, he'⟩ := he.exn
   simp only at hf hf' he₀ he'
   subst hf hf' he₀ he'
@@ -164,7 +164,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     · exact hy (hyq ▸ (bodyTemps_pfx q hq).1)
     · exact (bodyTemps_pfx q hq).2 hyq.symm
   have hs : SRel Γ f₀ (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b)
-      ⟨⟨σ₀, f₀⟩, h₀, none⟩ ⟨⟨σ₁, f₀⟩, hpv, none⟩ := by
+      ⟨⟨σ₀, f₀⟩, h₀, none, T⟩ ⟨⟨σ₁, f₀⟩, hpv, none, T'⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hne y (.inl hy))).trans (he.offHeap y hy),
       (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc⟩,
       he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap, he.constrained⟩
@@ -173,7 +173,7 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     rw [temp_erase hrun hq]; exact hut
   obtain ⟨c₂', evs₂, htr₂, ht₂, hc₂⟩ := ih _ _ _ _ _ hok
     (.atBlock ((procFrame (Program.unordered Γ').ctx p' b').cfg (Program.unordered Γ').ctx) b.cfg.entry
-      ⟨⟨σ₁, f₀⟩, hpv, none⟩)
+      ⟨⟨σ₁, f₀⟩, hpv, none, T'⟩)
     ⟨rfl, rfl, rfl, hs, rfl⟩
   exact ⟨b', hb', c₂', evs₁ ++ evs₂, .trans _ htr₁ htr₂, HTrace.pre ht₁ ht₂, hc₂⟩
 
@@ -240,8 +240,9 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (motive_4 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_5 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ Γ' f c evs c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-  iterate 12
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ h
+  iterate 13
     · intros
       exact cmdGoal_noncall (fun _ _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
   · exact fun _ ih => cmd_call ih

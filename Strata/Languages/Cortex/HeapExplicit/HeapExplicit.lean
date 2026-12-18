@@ -195,6 +195,8 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
   | .instanceOfComponent .. => .error "array component tests are not lowered onto the heap API"
   | .cmd (.set (.field _ _) .nondet _) | .cmd (.set (.elem _ _) _ _) =>
     .error "a nondeterministic field write and an element write are not lowered onto the heap API"
+  | .cmd (.set (.stateAt _ _) _ _) => .error "a time binder is not written"
+  | .snapshot .. => .error "a snapshot is not lowered onto the heap API"
   | .cmd c => .ok (.cmd c :: nondetAssume Γ refVars c)
   | c => .ok [c]
 
@@ -683,11 +685,11 @@ def dottedField? (Γ : UnorderedProgram) : Option String :=
   Γ.composites.findSome? fun c =>
     (c.fields.find? fun d => d.name.toList.contains '.').map fun d => s!"{c.name}.{d.name}"
 
-/-- A constrained type whose constraint reads a variable other than its binder, the offender of
-`constraintsClosed`. -/
+/-- A constrained type whose constraint reads a variable other than its binder or has a time
+binder, the offender of `constraintsClosed`. -/
 def openConstraint? (Γ : UnorderedProgram) : Option ConstrainedDecl :=
   Γ.constrained.find? fun c =>
-    !(LocExpr.hfvs c.constraint).all (·.name == c.binder.name)
+    !(c.constraint.timePure && (LocExpr.hfvs c.constraint).all (·.name == c.binder.name))
 
 /-- No parameter of a procedure and no global has the prefix `old `, the prefix of the names under
 which a postcondition reads entry values (`Core.CoreIdent.mkOld`): such a variable would be read as
@@ -705,9 +707,9 @@ composite `C` and the field `f`, and the lowering of a body determines the body.
 contract with the front ends, as for `reservedName`. -/
 def fieldsDotFree (Γ : UnorderedProgram) : Bool := (dottedField? Γ).isNone
 
-/-- The constraint of each constrained type reads no variable but its binder, so that a check of
-the constraint on a value reads only the variables of the value, as the lowering of a field write
-puts such a check into the body. -/
+/-- The constraint of each constrained type reads no variable but its binder and has no time
+binder, so that a check of the constraint on a value reads only the variables of the value, as
+the lowering of a field write puts such a check into the body. -/
 def constraintsClosed (Γ : UnorderedProgram) : Bool := (openConstraint? Γ).isNone
 
 /-- The refusal of a body that fails `refVarsTyped`, `namesTyped` or `callsTyped`: the first
@@ -740,7 +742,7 @@ def declCheckError (Γ : UnorderedProgram) : String :=
   | none, none, none, none =>
     if !classesRef Γ then
       "a class does not erase to `$Composite`, or an output `$thrown` is no `bool`"
-    else "a declaration is refused"
+    else (Γ.timeBinderRefusal?).getD "a declaration is refused"
 
 /-- The commands the pass appends to the global initialization: `$heap` gets an arbitrary value,
 and then each global without an initial value of a type whose values the pass assumes safe
@@ -881,7 +883,7 @@ def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
       refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) then
     throw (bodyCheckError Γ)
   if !(paramsOldClean Γ && paramsDistinct Γ && fieldsDotFree Γ && constraintsClosed Γ &&
-      classesRef Γ) then
+      classesRef Γ && Γ.timeBinderRefusal?.isNone) then
     throw (declCheckError Γ)
   if let some e := inputError? Γ then throw e
   let procs ← Γ.procedures.mapM fun p => do

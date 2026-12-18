@@ -250,7 +250,8 @@ variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
   | .set (.var x) (.det e) _ => do
     let v ← evalExpr f σ e
     if storedTyOk prog f σ x v then setVar σ x v else throw .illTypedValue
-  | .set (.field ..) _ _ | .set (.elem ..) _ _ => throw .unsupportedLocation
+  | .set (.field ..) _ _ | .set (.elem ..) _ _ | .set (.stateAt ..) _ _ =>
+    throw .unsupportedLocation
   | .set (.var x) .nondet _ => do
     match (tys x).orElse fun _ => (σ x).bind (typeOf? f) with
     | some ty =>
@@ -623,6 +624,7 @@ mutual
     let v ← evalExpr ρ.factory ρ.store e
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
   | _, _, .opaque .. => throw (.unsupported "opaque")
+  | _, _, .snapshot .. => throw (.unsupported "snapshot")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
   | fuel + 1, ρ, .call lhs n args md => callProc prog lowered (run prog lowered fuel) ρ lhs n args md
   | fuel + 1, ρ, .virtualCall lhs owner meth args md => do

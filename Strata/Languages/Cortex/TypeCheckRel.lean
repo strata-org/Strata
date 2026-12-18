@@ -48,11 +48,12 @@ receivers, arrays and indices of the locations it reads too. -/
   | .app m a b => .app m (stripTys a) (stripTys b)
   | .ite m c t e => .ite m (stripTys c) (stripTys t) (stripTys e)
   | .eq m a b => .eq m (stripTys a) (stripTys b)
-/-- `stripTys` on the receiver, the array and the index of a location. -/
+/-- `stripTys` on the expressions of a location. -/
 @[expose] def stripLocTys : Location → Location
   | .var x => .var x
   | .field r f => .field (stripTys r) f
   | .elem a i => .elem (stripTys a) (stripTys i)
+  | .stateAt e t => .stateAt (stripTys e) t
 end
 
 /-- The relation reads `e'` as it reads `e` (`Sem.eraseExpr`), up to the annotations of free
@@ -76,11 +77,12 @@ type annotations are dropped (`stripTys`), so that they read the same locations.
   | _, _ => False
 
 /-- Two locations of the same shape: the same variable, the same field of receivers related by
-`ExprRel`, or the same element of the same array. -/
+`ExprRel`, the same element of the same array, or the same expression at the same stamp. -/
 @[expose] def LocRel (Γ : UnorderedProgram) : Location → Location → Prop
   | .var x, .var x' => x' = x
   | .field o f, .field o' f' => f' = f ∧ ExprRel Γ o o'
   | .elem a i, .elem a' i' => a' = a ∧ i' = i
+  | .stateAt e t, .stateAt e' t' => e' = e ∧ t' = t
   | _, _ => False
 
 /-- Two base commands of the same shape, with the same variables, types, labels and metadata,
@@ -117,6 +119,7 @@ related by `ExprRel`. -/
   | .throw e md, .throw e' md' => md' = md ∧ ExprRel Γ e e'
   | .opaque x t g ks md, .opaque x' t' g' ks' md' =>
     x' = x ∧ t' = t ∧ g' = g ∧ md' = md ∧ List.Rel₂ (fun a b => b.2 = a.2 ∧ ExprRel Γ a.1 b.1) ks ks'
+  | .snapshot l md, .snapshot l' md' => l' = l ∧ md' = md
   | _, _ => False
 
 /-- Two transfers of the same shape and targets, with conditions related by `ExprRel`. -/

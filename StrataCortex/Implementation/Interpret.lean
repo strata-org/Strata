@@ -297,13 +297,12 @@ def laurelToCortexForRun (program : LaurelProgram)
     | throw s!"Laurel to Cortex translation failed: {diags.map (·.message)}"
   pure m
 
-/-- `laurelToCortexForRun` for a consumer that lowers the program to Core: with its names that are
-names of the heap API renamed (`renameApiNames`), as `toCortex` renames them, since every route to
-Core refuses them. -/
+/-- `laurelToCortexForRun` for a consumer that lowers the program to Core, as `toCortex` gives it
+(`laurelCortexForCore`), with a warning for each free postcondition it drops. -/
 def laurelToCortexForCore (program : LaurelProgram)
     (options : LaurelTranslateOptions := {}) (reachableOnly : Bool := true) :
-    Except String Cortex.UnorderedProgram :=
-  laurelToCortexForRun program options reachableOnly >>= renameApiNames
+    Except String (Cortex.UnorderedProgram × List String) :=
+  laurelToCortexForRun program options reachableOnly >>= laurelCortexForCore
 
 /-- Run every `entry` procedure of a Laurel program on the Cortex interpreter,
 as `interpretProgram` does. The error is the reason the program could not be

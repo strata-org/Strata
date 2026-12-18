@@ -114,8 +114,9 @@ theorem run_ctx {p p' : UnorderedProgram} (h : run p = .ok p') :
           { c with base := mapLTyTys (LMonoTy.renCon dynamicTy boxTy) c.base,
                    constraint := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) c.constraint }
         globals := p.globals.map fun (x, t) => (x, mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t)
-        procedures := p.procedures.map renProc } := by
-  simp only [run, Except.ok.injEq] at h
+        procedures := p.procedures.map renProc, stateFunctions := p.stateFunctions } := by
+  simp only [run, stateFunctions_of_run h, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
+    ↓reduceIte, Except.ok.injEq] at h
   subst h
   simp only [Program.ctx, UnorderedProgram.mapTys, UnorderedProgram.mapMonoTys,
     mapProgramMonoTys, UnorderedProgram.mapProcedures, mapMonoTy_dyn, List.map_map,
@@ -130,20 +131,21 @@ theorem run_ctx {p p' : UnorderedProgram} (h : run p = .ok p') :
 /-- **The contexts of `LowerDynamic`'s input and output are related**, for an input that reads
 back (`CtxReady`), in which `$Box` and `$Dynamic` name no type, no constrained type is named
 like a field type whose name the renaming changes, and no tag or field constant reads back as
-another operator. -/
+another operator. The pass refuses state-reading functions. -/
 theorem ctxRen_of_run {p p' : UnorderedProgram} (h : run p = .ok p')
     (hr : CtxReady (Program.unordered p).ctx)
     (hn : NamesFree boxTy dynamicTy (Program.unordered p).ctx)
     (hm : MangleStable dynamicTy boxTy (Program.unordered p).ctx)
     (hb : BoxNamesFree (Program.unordered p).ctx) :
     CtxRen (Program.unordered p).ctx (Program.unordered p').ctx := by
+  have hs := stateFunctions_of_run h
   have hrb := ctx_readBack h hr
   have hn' : NamesFree boxTy dynamicTy (Program.unordered p').ctx :=
     namesFree_sigCtx (hrb ▸ sigCtx_namesFree hn)
   have hR : ∀ t : LTy, ltyHasCon dynamicTy (mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t) = false :=
     ltyHasCon_dyn_renamed
   rw [run_ctx h] at hrb hn' ⊢
-  refine ⟨hrb, hn', hb, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hrb, hn', hb, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨hs, hs⟩⟩
   · simp only [List.mem_map]
     rintro _ ⟨c, -, rfl⟩ fd hfd
     simp only [List.mem_map] at hfd
@@ -272,7 +274,8 @@ theorem entry_rel {p p' : UnorderedProgram} (h : run p = .ok p')
   simp only [Frame.entryCfg, CfgRel, Frame.toFr, hof, hof']
   refine ⟨hb.entry, ⟨_, _, rfl, rfl, hb, rfl, hc.procVars hpr, procVars_constrained _ _,
     (hc.procVars hpr ▸ procVars_constrained _ _ :), hc.exitChecks_rel hpr⟩,
-    rel₂_map (fun _ _ h => h.cmd) (hc.entryChecks_rel hpr), ?_, ⟨hf, hσ, ?_, htags, .none⟩, trivial⟩
+    rel₂_map (fun _ _ h => h.cmd) (hc.entryChecks_rel hpr), ?_,
+    ⟨hf, hσ, ?hh, htags, .none, .init hσ ?hh⟩, rfl⟩
   · rw [hb.entry]
     refine ⟨rfl, ?_⟩
     simp only [TransferCmd.jump, TransferCmd.guards]
@@ -285,44 +288,6 @@ theorem entry_rel {p p' : UnorderedProgram} (h : run p = .ok p')
       exact valRen_ofBool false
     · rw [h1, h2]
       exact hv
-
-mutual
-/-- Renaming keeps the variables the erasure of an expression reads. -/
-theorem hfvs_renSig (a b : String) (on : String → String) :
-    ∀ e : Expr, LocExpr.hfvs (Expr.renSig a b on e) = LocExpr.hfvs e
-  | .const .. | .op .. | .bvar .. => by simp [Expr.renSig, LocExpr.hfvs]
-  | .read _ l _ => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig_loc a b on l
-  | .abs _ _ _ e => by simp only [Expr.renSig, LocExpr.hfvs]; exact hfvs_renSig a b on e
-  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
-    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on x, hfvs_renSig a b on y]
-  | .ite _ c x y => by
-    simp only [Expr.renSig, LocExpr.hfvs, hfvs_renSig a b on c, hfvs_renSig a b on x,
-      hfvs_renSig a b on y]
-/-- `hfvs_renSig` for a location. -/
-theorem hfvs_renSig_loc (a b : String) (on : String → String) :
-    ∀ l : Location, Location.hfvs (Location.renSig a b on l) = Location.hfvs l
-  | .var _ => by simp [Location.renSig, Location.hfvs]
-  | .field r _ => by simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on r]
-  | .elem x i => by
-    simp only [Location.renSig, Location.hfvs, hfvs_renSig a b on x, hfvs_renSig a b on i]
-end
-
-mutual
-/-- Setting the metadata keeps the variables the erasure of an expression reads. -/
-theorem hfvs_coreMd : ∀ e : Expr, LocExpr.hfvs (Expr.coreMd e) = LocExpr.hfvs e
-  | .const .. | .op .. | .bvar .. => by simp [Expr.coreMd, LocExpr.hfvs]
-  | .read _ l _ => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd_loc l
-  | .abs _ _ _ e => by simp only [Expr.coreMd, LocExpr.hfvs]; exact hfvs_coreMd e
-  | .quant _ _ _ _ x y | .app _ x y | .eq _ x y => by
-    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd x, hfvs_coreMd y]
-  | .ite _ c x y => by
-    simp only [Expr.coreMd, LocExpr.hfvs, hfvs_coreMd c, hfvs_coreMd x, hfvs_coreMd y]
-/-- `hfvs_coreMd` for a location. -/
-theorem hfvs_coreMd_loc : ∀ l : Location, Location.hfvs (Location.coreMd l) = Location.hfvs l
-  | .var _ => by simp [Location.coreMd, Location.hfvs]
-  | .field r _ => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd r]
-  | .elem x i => by simp only [Location.coreMd, Location.hfvs, hfvs_coreMd x, hfvs_coreMd i]
-end
 
 /-- A signature map keeps the variables the erasure of an expression reads. -/
 theorem hfvs_sigExpr (a b : String) (on : String → String) (e : Expr) :
@@ -570,9 +535,10 @@ theorem initEnvWF_out {p p' : UnorderedProgram} (h : run p = .ok p')
 (`CtxReady`), in which `$Box` and `$Dynamic` name no type (`NamesFree`), no constrained type is
 named like a field type whose name the renaming of `$Dynamic` to `$Box` changes
 (`MangleStable`), and no tag or field constant has a name that reads back as a box operator
-(`BoxNamesFree`): from an initial environment whose factory pulls back the input's along the
-renaming, with the input's values renamed (`DynRin`), every run of the input from an entry of one
-of its procedures (`DynFramePre`), postconditions asserted after a normal return included, has a
+(`BoxNamesFree`); the pass refuses state-reading functions: from an initial environment whose
+factory pulls back the input's along the renaming, with the input's values renamed (`DynRin`),
+every run of the input from an entry of one of its procedures (`DynFramePre`), postconditions
+asserted after a normal return included, has a
 run of the output from the lowered entry (`dynFrame`), event by event with the same kinds, labels
 and metadata and conditions of related values (`EvRel`), and a run that ends has one that ends in
 related environments (`DynRout`); the initial environment is well formed for the output. -/

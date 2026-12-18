@@ -25,7 +25,7 @@ no virtual call by itself; a virtual call by the type tests of its receiver, whi
 procedure it dispatches to, then the checks of its arguments and the call of that procedure. The
 output's configuration may lag behind the input's at a jump between the blocks of a lowering,
 which it takes, without events, before its next command. Runs of frames are simulated by mutual
-induction over commands, calls, bodies and steps (`SimCtx.trace_sim`).
+induction over commands, calls, bodies and steps (`RunCtx.trace_sim`).
 
 ## Key definitions
 
@@ -35,7 +35,7 @@ induction over commands, calls, bodies and steps (`SimCtx.trace_sim`).
 ## Key theorems
 
 - `cmd_sim`: a command step of the input is simulated by output steps.
-- `SimCtx.trace_sim`: the runs of a frame of the input are simulated.
+- `RunCtx.trace_sim`: the runs of a frame of the input are simulated.
 -/
 
 namespace Cortex.LowerDispatch
@@ -64,13 +64,14 @@ theorem blockCmds_eq (Γc : UnorderedProgram) (fr : Fr) (blk : LBlock) :
 
 /-- The facts about a virtual call into `lhs` of `owner`'s `meth` with arguments `args` that its
 simulation reads: it has a receiver, its targets and arguments do not name the test variable,
-every target it may run has the constrained parameter types and the exception summary of the
-owner's procedure, and no constrained type has the name of the owner or of the composite of a
-target. -/
+its arguments have no time binder, every target it may run has the constrained parameter types
+and the exception summary of the owner's procedure, and no constrained type has the name of the
+owner or of the composite of a target. -/
 structure VCOK (Γ : UnorderedProgram) (lhs : List Core.Expression.Ident) (owner : TypeName)
     (meth : String) (args : List Expr) : Prop where
   recv : args ≠ []
   lhs : ∀ x ∈ lhs, x ≠ testId
+  argsPure : ∀ e ∈ args, e.timePure = true
   args : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId
   targets : ∀ dq ∈ Γ.dispatchTargets owner meth,
     procConstrained (Cx Γ) dq.2 = procConstrained (Cx Γ) (implName owner meth) ∧
@@ -202,10 +203,11 @@ private theorem assert_hasRead {Γ₀ : UnorderedProgram} {l : String} {e : Expr
     cmdHasRead (Cmd.assert l e md) = false := by
   rw [← Bool.not_eq_true]
   intro hr
-  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ₀ e _
-    (LocExpr.heapIdent_mem_hfvs_of_hasRead e (by simpa [cmdHasRead] using hr))
+  obtain ⟨x, hx, hsx⟩ := LocExpr.stateName_mem_hfvs_of_hasRead e .current
+    (by simpa [cmdHasRead] using hr)
+  obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ₀ e x hx
   simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false] at hrh
-  exact absurd (by simp [heapIdent, readHeapVar]) (hrh heapIdent (by
+  exact absurd (StateName.readsHeap hsx) (hrh x (by
     simp only [eraseExpr, HasFvars.getFvars]
     rw [Lambda.getVars_eq_freeVars_idents]
     exact List.mem_map.2 ⟨_, ht, rfl⟩))
@@ -213,8 +215,9 @@ private theorem assert_hasRead {Γ₀ : UnorderedProgram} {l : String} {e : Expr
 /-- The checks of a call run in the output, from a state that records no exception, as they emit
 their events in the input: assertions, from related states, of conditions that do not name the
 test variable, each in the store of its state with `$heap` bound to the heap when it reads
-`$heap` (`stateCheckEvents`). -/
+`$heap` (`stateCheckEvents`). The program has no state-reading function. -/
 theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s s' : CState} (hst : StRel k s s')
     (hs : s'.exn = none) :
     ∀ (cs : List (Cmd CortexExpression)) (rest : List IRCmd),
@@ -225,9 +228,10 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
   | [], rest, _, _ => ⟨[], .refl _, .nil⟩
   | c :: cs, rest, ha, hok => by
     obtain ⟨l, e, md, rfl⟩ := ha c (.head _)
-    obtain ⟨evs', hr, hrel⟩ := checks_run hst hs cs rest (fun c h => ha c (.tail _ h))
+    obtain ⟨evs', hr, hrel⟩ := checks_run (hSF := hSF) hst hs cs rest (fun c h => ha c (.tail _ h))
       (fun c h => hok c (.tail _ h))
     have hfv := (hok _ (.head _)).1 e (.head _)
+    have hpure := (hok _ (.head _)).2.2.2
     have hcons : ∀ σ σ' : Store, Agree σ σ' →
         EvRel (checkEvents (Cx Γ) [.assert l e md] s.env.factory σ)
           [.assert { factory := s'.env.factory, store := σ', label := l,
@@ -235,7 +239,7 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
         fun σ σ' hag => by
       have hv : Core.Expression.eval s'.env.factory σ' (eraseExpr (Cx Γ) e) =
           Core.Expression.eval s.env.factory σ (eraseExpr (Cx Γ) e) := by
-        rw [hst.factory]; exact eval_agree hag hfv
+        rw [hst.factory]; exact eval_agree (hSF := hSF) hag hfv
       exact .cons ⟨rfl, rfl, trivial, hst.factory, rfl, hv⟩ .nil
     cases hrh : (eraseCmd (Cx Γ) (Cmd.assert l e md)).readsHeap
     · have hE := EvalIRCmd.base (Γ := Cx' Γ) (s := s') (c := .assert l e md)
@@ -249,7 +253,7 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
         simp only [stateCheckEvents, List.flatMap_cons, hrh, Bool.false_eq_true, ↓reduceIte]
       rw [he]
       exact (hcons _ _ hst.agree).append hrel
-    · have hE := EvalIRCmd.check (Γ := Cx' Γ) (s := s') (c := .assert l e md)
+    · have hE := EvalIRCmd.check_pure (Γ := Cx' Γ) (s := s') (c := .assert l e md) hpure
         (by rw [eraseCmd_eq]; exact hrh)
         (by rw [eraseCmd_eq]; exact .eval_assert)
       refine ⟨_, .step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := cs.map IRCmd.cmd ++ rest)
@@ -257,7 +261,8 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
       have he : stateCheckEvents (Cx Γ) (.assert l e md :: cs) s =
           checkEvents (Cx Γ) [.assert l e md] s.env.factory (heapStore s.env.store s.heap) ++
             stateCheckEvents (Cx Γ) cs s := by
-        simp only [stateCheckEvents, List.flatMap_cons, hrh, ↓reduceIte]
+        simp only [stateCheckEvents, List.flatMap_cons, hrh, ↓reduceIte,
+          CState.checkStore_of_timePure hpure]
       rw [he]
       have hag : Agree (heapStore s.env.store s.heap) (heapStore s'.env.store s'.heap) := by
         rw [hst.heap]; exact heapStore_agree hst.agree s.heap
@@ -295,8 +300,10 @@ theorem checkedCmd_test {Γc : UnorderedProgram} {vars : List (String × String)
   { s' with env := { s'.env with store := s'.env.store.update testId (boolVal s'.env.factory v) } }
 
 /-- The output's test of the receiver of a virtual call against `d`, from a state that records no
-exception, writes whether the receiver's class is a subtype of `d` to the test variable. -/
+exception, writes whether the receiver's class is a subtype of `d` to the test variable. The
+program has no state-reading function. -/
 theorem test_step {k : Bool} {cfg : CFG Label IBlock} {t : Label} {rest : List IRCmd}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s s' : CState} (hst : StRel k s s')
     (hs : s'.exn = none)
     (hk : k = true) {d : TypeName} {r : Expr} {rs : List Expr} {md : MD} {v : SemValue}
@@ -308,7 +315,7 @@ theorem test_step {k : Bool} {cfg : CFG Label IBlock} {t : Label} {rest : List I
   obtain ⟨w, hw⟩ := hst.test hk
   have hv' : ceval (Cx' Γ) s'.env.factory s'.env.store r = some v := by
     rw [ceval_eq, hst.factory, ceval]
-    exact (eval_agree hst.agree hr).trans hv
+    exact (eval_agree (hSF := hSF) hst.agree hr).trans hv
   have hdt' : semDynTy (Cx' Γ) s'.env.factory v = some cl := by rw [hst.factory]; exact hdt
   have hE := EvalIRCmd.instanceOf (Γ := Cx' Γ) (s := s') (x := testId) (obj := r)
     (ty := mono (tcon d)) (mty := tcon d) (md := md) (b := (Cx' Γ).isSubtypeTy cl (tcon d)) rfl hv'
@@ -332,8 +339,10 @@ theorem RR.sames {k : Bool} {fr fr' : Fr} {l : Label} {tr : TransferCmd Label Co
 /-- **The chain of tests of a virtual call.** From its first block, from a state that records no
 exception, the output tests the receiver against the targets in order, without events, and
 reaches the block that calls the first target whose composite the receiver's class is a subtype
-of, else the owner's procedure, in a state related to the input's. -/
+of, else the owner's procedure, in a state related to the input's. The program has no state-reading
+function. -/
 theorem chain_walk {k : Bool} {fr fr' : Fr} {l : Label} {lhs : List Core.Expression.Ident}
+    (hSF : (Cx Γ).stateFunctions = [])
     {owner : TypeName} {meth : String} {r : Expr} {rs : List Expr} {md : MD} {join : Label}
     (hk : k = true) (hr : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) r, x ≠ testId)
     {s : CState} {v : SemValue} {cl : LMonoTy} (hs : s.exn = none)
@@ -368,7 +377,8 @@ theorem chain_walk {k : Bool} {fr fr' : Fr} {l : Label} {lhs : List Core.Express
         ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, hlf, rfl⟩) hs'
       dsimp only at h
       rwa [hcmds, htf] at h
-    have htest := test_step (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := first) (rest := []) (s := s)
+    have htest := test_step (hSF := hSF) (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := first) (rest := [])
+        (s := s)
       (s' := s') (tr := .condGoto (mkFvar testVar) yes next md) hst hs' hk (d := d) (rs := rs)
       (md := md) hr hv hdt
     let b := (Cx Γ).isSubtypeTy cl (tcon d)
@@ -423,8 +433,9 @@ the input's `c :: cs`, at a label of a block of the output's body, from a state 
 exception, the output reaches, through jumps, the tests and the checks of a virtual call, a
 command that it runs, from a state that records no exception, to a state related to the input's
 after `c`, at a label of a block of its body that routes exceptions as the input's, with related
-remaining commands. -/
+remaining commands. The program has no state-reading function. -/
 theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {c : IRCmd} {cs : List IRCmd} {t' : Label}
     {cs' : List IRCmd} {tr' : TransferCmd Label CortexExpression}
     (hrr : RR Γ k fr fr' l tr (c :: cs) t' cs' tr')
@@ -461,14 +472,15 @@ theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
       rw [dispatch_tested, htn]; rfl
     rw [hq] at hcall
     have hs' : s'.exn = none := hst.exn.trans hs
-    have htest := test_step (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := t)
+    have htest := test_step (hSF := hSF) (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := t)
       (rest := preOf Γ owner meth (r :: rs) md ++ (.call lhs (implName owner meth) (r :: rs) md ::
         (postOf Γ fr.vars lhs owner meth md ++ cs₀'))) (tr := tr₀) hst hs' hk
       (d := owner) (rs := rs) (md := md)
       (hvc.args r (.head _)) hv hdt
     have hst₁ : StRel k s (withTest s' ((Cx Γ).isSubtypeTy cl (tcon owner))) :=
       hst.writeTest _
-    obtain ⟨evsp, hrp, hrelp⟩ := checks_run (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := t) (tr := tr₀)
+    obtain ⟨evsp, hrp, hrelp⟩ := checks_run (hSF := hSF) (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := t)
+        (tr := tr₀)
       hst₁ hs' (callPreChecks (Cx Γ) (implName owner meth) (r :: rs) md)
       (.call lhs (implName owner meth) (r :: rs) md :: (postOf Γ fr.vars lhs owner meth md ++ cs₀'))
       (fun c h => callPreChecks_assert h)
@@ -490,7 +502,7 @@ theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
       have hm := List.mem_reverse.1 hdq
       exact List.mem_reverse.1 ((List.dropWhile_suffix _).subset hm)
     obtain ⟨yes, s'', hw, hst'', hcy, ⟨by', hly, hcy', hty⟩⟩ :=
-      chain_walk (Γ := Γ) hk (hvc.args r (.head _)) hs hv hdt hch hds hst
+      chain_walk (hSF := hSF) (Γ := Γ) hk (hvc.args r (.head _)) hs hv hdt hch hds hst
     rw [← dispatch_tested] at hcy'
     obtain ⟨hpc, hsum⟩ := hvc.dispatch cl
     obtain ⟨hpre', hpost'⟩ := callChecks_congr hpc fr.vars lhs (r :: rs) md
@@ -512,7 +524,8 @@ theorem cmd_sim {k : Bool} {fr fr' : Fr} (hfr : FrRel Γ k fr fr') {l : Label}
         ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, hly, rfl⟩) hs''
       dsimp only at h
       rwa [hcmds, hty] at h
-    obtain ⟨evsp, hrp, hrelp⟩ := checks_run (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t := yes)
+    obtain ⟨evsp, hrp, hrelp⟩ := checks_run (hSF := hSF) (Γ := Γ) (cfg := fr'.cfg (Cx' Γ)) (t :=
+        yes)
       (tr := .jump join) hst'' hs'' (callPreChecks (Cx Γ) (implName owner meth) (r :: rs) md)
       (.call lhs ((Cx Γ).dispatch owner meth cl) (r :: rs) md ::
         postOf Γ fr.vars lhs owner meth md)
@@ -555,8 +568,9 @@ theorem fetch_goal {cfg : CFG Label IBlock} {t : Label} {s : CState} {blk : IBlo
     ⟨_, mem_of_lookup hb, rfl⟩⟩
 
 /-- A command step of the input in a block, to a state that records no exception, is simulated,
-when the command is (`CmdGoal`). -/
+when the command is (`CmdGoal`). The program has no state-reading function. -/
 theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s r : CState} {evs : Trace Core.Expression}
     (hr : r.exn = none) (ih : CmdGoal Γ s c r evs) :
     CfgGoal Γ (.inBlock cfg t (c :: cs) tr s) evs (.inBlock cfg t cs tr r) := by
@@ -564,7 +578,7 @@ theorem stepCmd_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List
   cases c' <;> simp only [CfgRel] at hrel
   obtain ⟨rfl, rfl, hst, hsome, hrr, hlb⟩ := hrel
   obtain ⟨_, _, _, _, _, _, s₁', _, hr', hE, hrel, hst', -, hs'', hsome', -, -, -, hrest⟩ :=
-    cmd_sim hfr hrr hsome ih hn hst
+    cmd_sim (hSF := hSF) hfr hrr hsome ih hn hst
   exact ⟨_, _, .trans _ hr' (step_one' (stepCmd hE (hst'.exn.trans (hr.trans hs''.symm)) hs'')),
     hrel, rfl, rfl, hst', hsome', hrest, hlb⟩
 
@@ -614,8 +628,9 @@ theorem rr_head {k : Bool} {fr fr' : Fr} {l : Label} {tr : TransferCmd Label Cor
     simp [IRCmd.isVirtualCall] at hnv
 
 /-- An unwrap of a null reference of the input is simulated: the output runs the same call, which
-writes the same value to the same target. -/
+writes the same value to the same target. The program has no state-reading function. -/
 theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expression.Ident}
+    (hSF : (Cx Γ).stateFunctions = [])
     {args : List Expr} {md : MD} {cs : List IRCmd} {tr : TransferCmd Label CortexExpression}
     {s : CState} {p : Procedure} {a : Expr} {n : SemValue} {x : Core.Expression.Ident} {ty : LTy}
     {pre : Precondition} {y : Core.Expression.Ident} {w : SemValue} {σ₁ : Store}
@@ -628,7 +643,7 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
     (hu : UpdateState Core.Expression s.env.store y w σ₁) :
     CfgGoal Γ (.inBlock cfg t (.call lhs nullableValueName args md :: cs) tr s)
       [unwrapEvent (Cx Γ) s.env.factory x n pre md]
-      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none⟩) := by
+      (.inBlock cfg t cs tr ⟨{ s.env with store := σ₁ }, s.heap, none, s.times⟩) := by
   intro k fr fr' hfr hn c' hrel
   cases c' <;> simp only [CfgRel] at hrel
   rename_i cfg₁ t₁ cs₁ tr₁ s'
@@ -636,13 +651,14 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
   obtain ⟨t'', cs'', tr'', hr, hsome', hok, hrest⟩ := rr_head hrr hsome rfl (hst.exn.trans hn)
   subst hl
   have hv' : ceval (Cx' Γ) s'.env.factory s'.env.store a = some n :=
-    (ceval_rel hst (hok.1 a (by subst ha; simp [IRCmd.exprs]))).trans hv
+    (ceval_rel (hSF := hSF) hst (hok.1 a (by subst ha; simp [IRCmd.exprs]))).trans hv
   obtain ⟨σ₁', hsv', hu', hrel'⟩ := write_sim hst (hok.2.1 y (.head _)) hsv hu
   have hsafe' := hsafe
   rw [← hst.factory, ← hst.heap] at hsafe'
   have hstep : Step' Γ (.inBlock (fr'.cfg (Cx' Γ)) t'' (.call [y] nullableValueName args md :: cs'')
       tr'' s') [unwrapEvent (Cx' Γ) s'.env.factory x n pre md]
-      (.inBlock (fr'.cfg (Cx' Γ)) t'' cs'' tr'' ⟨{ s'.env with store := σ₁' }, s'.heap, none⟩) :=
+      (.inBlock (fr'.cfg (Cx' Γ)) t'' cs'' tr''
+        ⟨{ s'.env with store := σ₁' }, s'.heap, none, s'.times⟩) :=
     .unwrapNull (p := lowerProc Γ p) (by rw [findProcedure_eq, hfp]; rfl)
       (by rw [(lowerProc_same Γ p).2.1]; exact hpi) ha hv'
       (by rw [(lowerProc_same Γ p).2.2.2.1]; exact hpre)
@@ -652,8 +668,9 @@ theorem unwrap_goal {cfg : CFG Label IBlock} {t : Label} {lhs : List Core.Expres
   rw [unwrapEvent_eq, hst.factory]
   exact EvRel.refl _
 
-/-- A jump of the input is simulated. -/
+/-- A jump of the input is simulated. The program has no state-reading function. -/
 theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf l : Label}
+    (hSF : (Cx Γ).stateFunctions = [])
     {md : MetaData CortexExpression} {s : CState} {v : Bool}
     (hcond : ceval (Cx Γ) s.env.factory s.env.store c =
       some (cond v (HasBool.ttVal (P := Core.Expression) s.env.factory)
@@ -667,7 +684,7 @@ theorem goto_goal {cfg : CFG Label IBlock} {t : Label} {c : Expr} {lt lf l : Lab
   obtain ⟨t'', hr⟩ := rr_nil hrr hs'
   have hcv : ceval (Cx' Γ) s'.env.factory s'.env.store c =
       ceval (Cx Γ) s.env.factory s.env.store c :=
-    ceval_rel hst fun x hx => hfr.conds lb hlb c lt lf md htr x hx
+    ceval_rel (hSF := hSF) hst fun x hx => hfr.conds lb hlb c lt lf md htr x hx
   have hgo := stepGoto (Γ := Cx' Γ) (E := EvalIRCmd (Cx' Γ)) (cfg := fr'.cfg (Cx' Γ)) (t := t'')
     (lt := lt) (lf := lf) (md := md) (b := v)
     (hcv.trans (by rw [hcond, hst.factory]; cases v <;> rfl)) hs'
@@ -715,8 +732,9 @@ private theorem handler_rel {fr fr' : Fr} {l t'' : Label}
     exact ⟨h', rfl, he.1, he.2⟩
 
 /-- An exception of the input caught by a handler is simulated, when its command is
-(`CmdGoal`). -/
+(`CmdGoal`). The program has no state-reading function. -/
 theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {h : Handler} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
@@ -724,14 +742,14 @@ theorem caught_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List 
     (ih : CmdGoal Γ s c s₁ evs) :
     CfgGoal Γ (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg h.target
-        ⟨{ s₁.env with store := s₁.env.store.update h.binder v }, s₁.heap, none⟩) := by
+        ⟨{ s₁.env with store := s₁.env.store.update h.binder v }, s₁.heap, none, s₁.times⟩) := by
   intro k fr fr' hfr hn c' hrel
   rcases c' with _ | ⟨cfg₁, t₁, cs₁, tr₁, s'⟩ | _ | _ <;> simp only [CfgRel] at hrel
   obtain ⟨rfl, rfl, hst, hsome, hrr, -⟩ := hrel
   obtain ⟨b, -, rfl⟩ := lookup_frCfg.1 hl
   rw [frCfg_handlerFor] at hh
   obtain ⟨_, _, cs'', tr'', s'', _, s₁', _, hr, hE, hrel, hst', hf, -, hsome', hcov, -, -, -⟩ :=
-    cmd_sim hfr hrr hsome ih hn hst
+    cmd_sim (hSF := hSF) hfr hrr hsome ih hn hst
   obtain ⟨h', hh', hb, ht⟩ := handler_rel hcov hh
   obtain ⟨b', hb'⟩ := Option.isSome_iff_exists.1 hsome'
   have hdt' : semDynTy (Cx' Γ) s''.env.factory v = some ty := by rw [hf]; exact hdt
@@ -755,8 +773,9 @@ private theorem handler_none {fr fr' : Fr} {l t'' : Label}
   | some h' => rw [hf] at he; cases he
 
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
-command is (`CmdGoal`). -/
+command is (`CmdGoal`). The program has no state-reading function. -/
 theorem throws_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {th : TypeName} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
@@ -769,7 +788,7 @@ theorem throws_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List 
   obtain ⟨b, -, rfl⟩ := lookup_frCfg.1 hl
   rw [frCfg_handlerFor] at hh
   obtain ⟨_, _, _, _, s'', _, s₁', _, hr, hE, hrel, hst', hf, -, hsome', hcov, -, -, -⟩ :=
-    cmd_sim hfr hrr hsome ih hn hst
+    cmd_sim (hSF := hSF) hfr hrr hsome ih hn hst
   obtain ⟨b', hb'⟩ := Option.isSome_iff_exists.1 hsome'
   have hdt' : semDynTy (Cx' Γ) s''.env.factory v = some ty := by rw [hf]; exact hdt
   exact ⟨_, _, .trans _ hr (step_one' (.cmd_uncaught_throws hE (hst'.exn.trans hx) hdt'
@@ -790,8 +809,9 @@ private theorem uncaught_rel {k : Bool} {s s' : CState} (hst : StRel k s s') {c 
     exact LExpr.denoteEval_congr _ fun _ _ hx => by simp at hx
 
 /-- An exception of the input that escapes a procedure without `throws` is simulated, when its
-command is (`CmdGoal`). -/
+command is (`CmdGoal`). The program has no state-reading function. -/
 theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : List IRCmd}
+    (hSF : (Cx Γ).stateFunctions = [])
     {tr : TransferCmd Label CortexExpression} {s s₁ : CState} {v : SemValue}
     {evs : Trace Core.Expression} {ty : LMonoTy} {blk : IBlock}
     (hx : s₁.exn = some v) (hdt : semDynTy (Cx Γ) s.env.factory v = some ty)
@@ -806,7 +826,7 @@ theorem nothrows_goal {cfg : CFG Label IBlock} {t : Label} {c : IRCmd} {cs : Lis
   obtain ⟨b, -, rfl⟩ := lookup_frCfg.1 hl
   rw [frCfg_handlerFor] at hh
   obtain ⟨_, _, _, _, s'', _, s₁', _, hr, hE, hrel, hst', hf, -, hsome', hcov, hmd, hsm, -⟩ :=
-    cmd_sim hfr hrr hsome ih hn hst
+    cmd_sim (hSF := hSF) hfr hrr hsome ih hn hst
   obtain ⟨b', hb'⟩ := Option.isSome_iff_exists.1 hsome'
   have hdt' : semDynTy (Cx' Γ) s''.env.factory v = some ty := by rw [hf]; exact hdt
   refine ⟨_, _, .trans _ hr (step_one' (.cmd_uncaught_nothrows hE (hst'.exn.trans hx) hdt'
@@ -827,7 +847,7 @@ variable {Γ : UnorderedProgram}
 /-- A free variable of an expression is one of its variables or the heap variable. -/
 private theorem mem_getFvars {e : Expr} {x : Core.Expression.Ident} {ty : Option LMonoTy}
     (h : (x, ty) ∈ e.freeVars) : x ∈ HasFvars.getFvars (P := CortexExpression) e ∨ x = heapIdent :=
-  LocExpr.hfvs_sub e x (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ h)
+  .inl (InoutArgs.LocExpr.mem_fvs_of_freeVars e (x, ty) h)
 
 /-- A free variable of an expression that does not name the test variable is not the test
 variable. -/
@@ -837,18 +857,18 @@ private theorem ne_of_freeVars {e : Expr} {x : Core.Expression.Ident} {ty : Opti
   (mem_getFvars h).elim (he x) fun h => h ▸ heap_ne_test
 
 /-- No constraint names the test variable. -/
-theorem SimCtx.constraint_ne (hc : SimCtx Γ) {c : ConstrainedDecl} (hcm : c ∈ Γ.constrained)
+theorem RunCtx.constraint_ne (hc : RunCtx Γ) {c : ConstrainedDecl} (hcm : c ∈ Γ.constrained)
     {x : Core.Expression.Ident} (hx : x ∈ c.binder :: HasFvars.getFvars (P := CortexExpression)
       c.constraint) : x ≠ testId :=
   ne_testId (hc.names _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _
     (List.mem_flatMap.2 ⟨c, hcm, List.mem_map_of_mem (by
       rcases List.mem_cons.1 hx with rfl | h
       · exact .head _
-      · exact .tail _ (LocExpr.fvs_sub_hfvs _ _ h))⟩)))))
+      · exact .tail _ (LocExpr.fvs_sub_hfvs _ _ (hc.constrPure c hcm) h))⟩)))))
 
 /-- A variable of a constraint the relation checks (`semConstrained`) is not the test
 variable. -/
-theorem SimCtx.semConstraint_ne (hc : SimCtx Γ) {c : ConstrainedDecl}
+theorem RunCtx.semConstraint_ne (hc : RunCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ semConstrained (Cx Γ)) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : y ≠ testId := by
   obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hcm
@@ -873,7 +893,7 @@ theorem SimCtx.semConstraint_ne (hc : SimCtx Γ) {c : ConstrainedDecl}
   · exact hcn hy
 
 /-- A variable of a constraint of `Γ` is not the test variable. -/
-theorem SimCtx.constraint_ne' (hc : SimCtx Γ) {c : ConstrainedDecl}
+theorem RunCtx.constraint_ne' (hc : RunCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ (Cx Γ).constrained) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : y ≠ testId :=
   (mem_getFvars hy).elim (fun h => hc.constraint_ne hcm (List.mem_cons_of_mem _ h))
@@ -887,15 +907,13 @@ theorem predOff {L : List ConstrainedDecl}
     (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId) :
     ∀ x ∈ HasFvars.getFvars (P := CortexExpression) p, x ≠ testId := by
   intro x hx
-  rcases HeapExplicit.LocExpr.freeVars_of_mem_hfvs p x (LocExpr.fvs_sub_hfvs p x hx) with
-    rfl | ⟨ty, hy⟩
-  · exact heap_ne_test
+  obtain ⟨ty, hy⟩ := HeapExplicit.LocExpr.freeVars_of_mem_fvs p hx
   obtain ⟨a, ha, hya⟩ := HeapExplicit.conjoin_freeVars _ hp _ hy
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
   obtain ⟨c, hcm, hae⟩ := HeapExplicit.atomsFuel_mem L e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases HeapExplicit.substFvars_freeVars _ _ _ hya with ⟨h, -⟩ | ⟨q, hq, hx'⟩
+  rcases HeapExplicit.substFvars_freeVars_sub _ _ _ hya with h | ⟨q, hq, hx'⟩
   · exact hL c hcm _ _ h
   · simp only [List.mem_singleton] at hq
     subst hq
@@ -903,19 +921,21 @@ theorem predOff {L : List ConstrainedDecl}
 
 /-- A check of a constraint on an expression that does not name the test variable does not name
 it. -/
-theorem SimCtx.checkOf_ok (hc : SimCtx Γ) {a : Bool} {t : String} {e : Expr} {md : MD}
-    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId) :
-    ∀ c ∈ checkOf (Cx Γ) a t e md, NoTest (.cmd c) := by
+theorem RunCtx.checkOf_ok (hc : RunCtx Γ) {a : Bool} {t : String} {e : Expr} {md : MD}
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId)
+    (hp : e.timePure = true) : ∀ c ∈ checkOf (Cx Γ) a t e md, NoTest (.cmd c) := by
   intro c hcm
   simp only [checkOf] at hcm
   split at hcm
   · cases hcm
   · rename_i q hq
     have hq' := predOff (fun _ h _ _ => hc.semConstraint_ne h) hq he
+    have hqp := HeapExplicit.pred_timePure
+      (fun _ h => HeapExplicit.timePure_semConstrained_of hc.constrPure h) hq hp
     split at hcm <;> simp only [List.mem_singleton] at hcm <;> subst hcm <;>
       exact ⟨fun e' he' => by
           simp only [IRCmd.exprs, List.mem_singleton] at he'; subst he'; exact hq',
-        nofun, nofun⟩
+        nofun, nofun, by simpa [IRCmd.exprs] using hqp⟩
 
 /-- A variable other than the test variable, as an expression, does not name it. -/
 private theorem mkFvar_ok {x : Core.Expression.Ident} (hx : x ≠ testId) :
@@ -926,13 +946,13 @@ private theorem mkFvar_ok {x : Core.Expression.Ident} (hx : x ≠ testId) :
   subst hy'; exact hx
 
 /-- The check of the constraint of a variable other than the test variable does not name it. -/
-theorem SimCtx.checkVar_ok (hc : SimCtx Γ) {vars : List (String × String)} {a : Bool}
+theorem RunCtx.checkVar_ok (hc : RunCtx Γ) {vars : List (String × String)} {a : Bool}
     {x : Core.Expression.Ident} {md : MD} (hx : x ≠ testId) :
     ∀ c ∈ checkVar (Cx Γ) vars a x md, NoTest (.cmd c) := by
   intro c hcm
   simp only [checkVar] at hcm
   split at hcm
-  · exact hc.checkOf_ok (mkFvar_ok hx) c hcm
+  · exact hc.checkOf_ok (mkFvar_ok hx) rfl c hcm
   · cases hcm
 
 /-- A check guarded by a variable other than the test variable does not name it when the check
@@ -949,19 +969,23 @@ theorem guardCheck_ok {v : String} (hv : v ≠ testVar) {c : Cmd CortexExpressio
     · have hx' : x = ⟨v, ()⟩ := by simpa [LocShape.vars, Location.selfVars] using hx2
       subst hx'; exact ne_testId hv
     · exact he x hx2
+  have hpo : ∀ e : Expr, e.timePure = true → (mkOr (mkFvar v) e).timePure = true :=
+    fun e he => by simp [mkOr, mkApp, mkFvar, LocExpr.timePure, Location.timePure, he]
   cases c with
   | assert l e md =>
     exact ⟨fun e' he' => by
       simp only [guardCheck, IRCmd.exprs, List.mem_singleton] at he'; subst he'
-      exact hor e (h.1 e (.head _)), nofun, nofun⟩
+      exact hor e (h.1 e (.head _)), nofun, nofun, by
+        simpa [guardCheck, IRCmd.exprs] using hpo e (by simpa [IRCmd.exprs] using h.2.2.2)⟩
   | assume l e md =>
     exact ⟨fun e' he' => by
       simp only [guardCheck, IRCmd.exprs, List.mem_singleton] at he'; subst he'
-      exact hor e (h.1 e (.head _)), nofun, nofun⟩
+      exact hor e (h.1 e (.head _)), nofun, nofun, by
+        simpa [guardCheck, IRCmd.exprs] using hpo e (by simpa [IRCmd.exprs] using h.2.2.2)⟩
   | _ => exact h
 
 /-- The checks after a call into targets other than the test variable do not name it. -/
-theorem SimCtx.callPostChecks_ok (hc : SimCtx Γ) {vars : List (String × String)}
+theorem RunCtx.callPostChecks_ok (hc : RunCtx Γ) {vars : List (String × String)}
     {lhs : List Core.Expression.Ident} {q : ProcName} {md : MD} (hl : ∀ x ∈ lhs, x ≠ testId) :
     ∀ c ∈ callPostChecks (Cx Γ) vars lhs q md, NoTest (.cmd c) := by
   have hpost : ∀ c ∈ ((procConstrained (Cx Γ) q).2.zip lhs).flatMap (fun (t?, x) => (match t? with
@@ -975,7 +999,7 @@ theorem SimCtx.callPostChecks_ok (hc : SimCtx Γ) {vars : List (String × String
     rcases List.mem_append.1 hcm with hcm | hcm
     · cases t? with
       | none => cases hcm
-      | some t => exact hc.checkOf_ok (mkFvar_ok hx) c hcm
+      | some t => exact hc.checkOf_ok (mkFvar_ok hx) rfl c hcm
     · split at hcm
       · cases hcm
       · exact hc.checkVar_ok hx c hcm
@@ -986,20 +1010,22 @@ theorem SimCtx.callPostChecks_ok (hc : SimCtx Γ) {vars : List (String × String
     exact guardCheck_ok (by decide) (hpost c₀ hc₀)
   · exact hpost c hcm
 
-/-- The checks before a call with arguments that do not name the test variable do not name it. -/
-theorem SimCtx.callPreChecks_ok (hc : SimCtx Γ) {q : ProcName} {args : List Expr} {md : MD}
-    (ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId) :
+/-- The checks before a call with arguments that do not name the test variable and have no time
+binder do not name it. -/
+theorem RunCtx.callPreChecks_ok (hc : RunCtx Γ) {q : ProcName} {args : List Expr} {md : MD}
+    (ha : ∀ e ∈ args, ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, x ≠ testId)
+    (hp : ∀ e ∈ args, e.timePure = true) :
     ∀ c ∈ callPreChecks (Cx Γ) q args md, NoTest (.cmd c) := by
   intro c hcm
   simp only [callPreChecks, List.mem_flatMap] at hcm
   obtain ⟨⟨t?, a⟩, hm, hcm⟩ := hcm
   cases t? with
   | none => cases hcm
-  | some t => exact hc.checkOf_ok (ha a (List.of_mem_zip hm).2) c hcm
+  | some t => exact hc.checkOf_ok (ha a (List.of_mem_zip hm).2) (hp a (List.of_mem_zip hm).2) c hcm
 
 /-- **The checks around a command** that is no virtual call and does not name the test variable
 do not name it and are no virtual calls. -/
-theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {c : IRCmd}
+theorem RunCtx.checkedCmd_ok (hc : RunCtx Γ) {vars : List (String × String)} {c : IRCmd}
     (hnv : c.isVirtualCall = false) (hok : NoTest c) :
     ∀ c' ∈ checkedCmd (Cx Γ) vars c, NoTest c' ∧ c'.isVirtualCall = false := by
   intro c' hc'
@@ -1021,14 +1047,15 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
         · exact ⟨hok, rfl⟩
         · refine hmap _ (fun b hb => ?_) hc'
           rcases List.mem_append.1 hb with hb | hb
-          · exact hc.checkOf_ok (mkFvar_ok hxt) b hb
+          · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
           · split at hb
             · cases hb
             · exact hc.checkVar_ok hxt b hb
       · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
     · split at hc'
       · rcases List.mem_append.1 hc' with hc' | hc'
-        · exact hmap _ (hc.checkOf_ok (hok.1 _ (by simp [IRCmd.exprs]))) hc'
+        · exact hmap _ (hc.checkOf_ok (hok.1 _ (by simp [IRCmd.exprs]))
+            (hok.pure _ (by simp [IRCmd.exprs]))) hc'
         · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
       · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
     · cases hcb
@@ -1040,7 +1067,7 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
         | (rcases hb' with rfl | hb'
            · exact hok
            · first
-             | exact hc.checkVar_ok (hok.2.2 _ (.head _)) _ hb'
+             | exact hc.checkVar_ok (hok.2.2.1 _ (.head _)) _ hb'
              | exact hc.checkVar_ok (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])) _ hb')
     all_goals (simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, by rw [← hcb]; rfl⟩)
   | instanceOf x o t md =>
@@ -1049,17 +1076,19 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
     · rename_i test htest
       rcases List.mem_cons.1 hc' with rfl | hc'
       · obtain ⟨n, -, hp⟩ := Option.bind_eq_some_iff.1 htest
-        refine ⟨⟨fun e he => ?_, fun y hy => ?_, nofun⟩, rfl⟩
+        refine ⟨⟨fun e he => ?_, fun y hy => ?_, nofun, ?_⟩, rfl⟩
         · simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he; subst he
           exact predOff (fun _ h _ _ => hc.constraint_ne' h) hp (hok.1 o (by simp [IRCmd.exprs]))
         · simp only [IRCmd.updated, Location.assigned, List.mem_singleton] at hy; subst hy
           exact hok.2.1 _ (by simp [IRCmd.updated])
+        · have ho : o.timePure = true := hok.pure o (by simp [IRCmd.exprs])
+          simpa [IRCmd.exprs, Location.exprs] using HeapExplicit.pred_timePure hc.constrPure hp ho
       · exact hmap _ (hc.checkVar_ok (hok.2.1 x (.head _))) hc'
     · simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
   | call lhs q args md =>
     simp only [checkedCmd, List.mem_append, List.mem_singleton] at hc'
     rcases hc' with (hc' | rfl) | hc'
-    · exact hmap _ (hc.callPreChecks_ok fun e he => hok.1 e he) hc'
+    · exact hmap _ (hc.callPreChecks_ok (fun e he => hok.1 e he) hok.pure) hc'
     · exact ⟨hok, rfl⟩
     · exact hmap _ (hc.callPostChecks_ok fun x hx => hok.2.1 x hx) hc'
   | virtualCall => cases hnv
@@ -1067,14 +1096,15 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
     simp only [checkedCmd, List.mem_cons] at hc'
     have hxt : x ≠ testId := hok.2.1 x (by simp [IRCmd.updated])
     rcases hc' with rfl | hc'
-    · refine ⟨⟨fun e' he' => ?_, fun y hy => ?_, nofun⟩, rfl⟩
+    · refine ⟨⟨fun e' he' => ?_, fun y hy => ?_, nofun, ?_⟩, rfl⟩
       · simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
         rw [he']
         exact hok.1 e (by simp [IRCmd.exprs])
       · simp only [IRCmd.updated, Location.assigned, List.mem_singleton] at hy; subst hy; exact hxt
+      · simpa [IRCmd.exprs, Location.exprs] using hok.2.2.2
     · refine hmap _ (fun b hb => ?_) hc'
       rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (mkFvar_ok hxt) b hb
+      · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
       · split at hb
         · cases hb
         · exact hc.checkVar_ok hxt b hb
@@ -1087,7 +1117,8 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
       | none => simp only [he, List.not_mem_nil] at hb
       | some e =>
         simp only [he] at hb
-        exact hc.checkOf_ok (hok.1 e (InoutArgs.lookup_mem he)) b hb
+        exact hc.checkOf_ok (hok.1 e (InoutArgs.lookup_mem he))
+          (hok.pure e (InoutArgs.lookup_mem he)) b hb
     · exact ⟨hok, rfl⟩
   | readElem x a i ty md =>
     rcases ty with ⟨_, m⟩
@@ -1097,7 +1128,7 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
     · exact ⟨hok, rfl⟩
     · refine hmap _ (fun b hb => ?_) hc'
       rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (mkFvar_ok hxt) b hb
+      · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
       · split at hb
         · cases hb
         · exact hc.checkVar_ok hxt b hb
@@ -1114,7 +1145,7 @@ theorem SimCtx.checkedCmd_ok (hc : SimCtx Γ) {vars : List (String × String)} {
   | _ => simp only [checkedCmd, List.mem_singleton] at hc'; subst hc'; exact ⟨hok, rfl⟩
 
 /-- The names of a body of the input and of its handlers' binders are not the test variable. -/
-theorem SimCtx.body_ne (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+theorem RunCtx.body_ne (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) :
     ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), x ≠ testId := by
   refine fun x hx => ne_testId (hc.names _ (List.mem_append_left _ (List.mem_append_left _
@@ -1123,21 +1154,22 @@ theorem SimCtx.body_ne (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedure
   exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem hx))
 
 /-- A command of a body of the input does not name the test variable. -/
-theorem SimCtx.cmd_ok (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+theorem RunCtx.cmd_ok (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) {lb : Label × LBlock} (hlb : lb ∈ b.cfg.blocks) {c : IRCmd}
     (hcm : c ∈ lb.2.cmds) : NoTest c := by
   have hne := hc.body_ne hp hb
-  refine ⟨fun e he x hx => hne x ?_, fun x hx => hne x ?_, fun x hx => hne x ?_⟩
+  refine ⟨fun e he x hx => hne x ?_, fun x hx => hne x ?_, fun x hx => hne x ?_,
+    List.all_eq_true.2 ((hc.contractsPure p hp).2.2 b hb lb hlb c hcm)⟩
   · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨lb, hlb,
       List.mem_append_left _ (List.mem_flatMap.2 ⟨c, hcm, List.mem_append_left _
-        (HeapExplicit.IRCmd.fvs_mem_usedVars he hx)⟩)⟩))
+        (CopyAssignedInputs.fvs_mem_usedVars_pure (hc.bodiesPure p hp b hb) hlb hcm he hx)⟩)⟩))
   · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨lb, hlb,
       List.mem_append_left _ (List.mem_flatMap.2 ⟨c, hcm, List.mem_append_right _ hx⟩)⟩))
   · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨lb, hlb,
       List.mem_flatMap.2 ⟨c, hcm, hx⟩⟩))
 
 /-- A virtual call of a body of the input satisfies the facts its simulation reads (`VCOK`). -/
-theorem SimCtx.vcok (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+theorem RunCtx.vcok (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) {lb : Label × LBlock} (hlb : lb ∈ b.cfg.blocks)
     {lhs : List Core.Expression.Ident} {owner : TypeName} {meth : String} {args : List Expr}
     {md : MD} (hcm : IRCmd.virtualCall lhs owner meth args md ∈ lb.2.cmds) :
@@ -1146,11 +1178,12 @@ theorem SimCtx.vcok (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) 
   { recv := hc.receivers p hp b hb lb hlb lhs owner meth args md hcm
     lhs := fun x hx => hok.2.1 x hx
     args := fun e he => hok.1 e he
+    argsPure := hok.pure
     targets := hc.dispatch p hp b hb lb hlb lhs owner meth args md hcm
     tests := hc.tests p hp b hb lb hlb lhs owner meth args md hcm }
 
 /-- The checks of a normal return of a procedure of the input do not name the test variable. -/
-theorem SimCtx.exits_ok (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) :
+theorem RunCtx.exits_ok (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) :
     ∀ c ∈ exitChecks (Cx Γ) p, NoTest (.cmd c) := by
   intro c hcm
   simp only [exitChecks, List.mem_flatMap, List.mem_map] at hcm
@@ -1186,7 +1219,7 @@ private theorem rr_exits {k : Bool} {fr fr' : Fr} {l : Label} {t : Label}
 /-- **A segment of a lowered block is a run of related commands.** The checks of the input's
 commands and of the output's, with those of a normal return, are related (`RR`) when the
 output's block runs the input's (`Seg`). -/
-theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.vars)
+theorem rr_of_seg (hc : RunCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.vars)
     (hx : fr'.exits = fr.exits) (hxok : ∀ c ∈ fr.exits, NoTest (.cmd c)) {l : Label}
     {tr : TransferCmd Label CortexExpression} {P : IRCmd → Prop}
     (hP : ∀ c, P c → NoTest c ∧ ∀ lhs owner meth args md,
@@ -1214,7 +1247,7 @@ theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.
     simp only [checkedCmd, List.cons_append, List.append_assoc]
     refine .inl hseg.ok hk hvc htn (fun c h => ?_) (RR.sames hseg.ok hrest _ fun c h => ?_)
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
-      exact hc.callPreChecks_ok hvc.args b hb
+      exact hc.callPreChecks_ok hvc.args hvc.argsPure b hb
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
       exact ⟨hpost b hb, rfl⟩
   | @chain lhs owner meth args md cs t first join cj trj hk htn hot hch hj hoj hseg ih =>
@@ -1226,7 +1259,7 @@ theorem rr_of_seg (hc : SimCtx Γ) {k : Bool} {fr fr' : Fr} (hv : fr'.vars = fr.
       checkedCmd, List.cons_append, List.append_assoc]
     refine .chain hot hk hvc htn (fun c h => ?_) (fun c h => ?_) hch hlj hoj ?_
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
-      exact hc.callPreChecks_ok hvc.args b hb
+      exact hc.callPreChecks_ok hvc.args hvc.argsPure b hb
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 h
       exact ⟨hc.callPostChecks_ok hvc.lhs b hb, rfl⟩
     · rw [blockCmds_eq, hcj, htj, checkedCmd_eq, hv]
@@ -1244,7 +1277,7 @@ private theorem seg_id {Γc : UnorderedProgram} {b : Body} {l : Label}
 /-- **The frame of a body of the input and that of its lowering are related** (`FrRel`), when
 they have the same `throws`, and the constrained variables and checks of a normal return of the
 procedure and its lowering. -/
-theorem SimCtx.frRel (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+theorem RunCtx.frRel (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) {fr fr' : Fr} (hfb : fr.body = b) (hfb' : fr'.body = lowerBody Γ b)
     (hth : fr'.throws = fr.throws)
     (hv : fr.vars = procVars (Cx Γ) p) (hv' : fr'.vars = procVars (Cx' Γ) (lowerProc Γ p))
@@ -1286,7 +1319,9 @@ theorem SimCtx.frRel (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures)
   · rw [hfb] at hlb
     refine hne x (List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.2
       ⟨lb, hlb, List.mem_append_right _ ?_⟩)))
-    rw [htr]; exact LocExpr.fvs_sub_hfvs _ x hx
+    rw [htr]
+    exact LocExpr.fvs_sub_hfvs _ x (CopyAssignedInputs.guard_pure (hc.bodiesPure p hp b hb) hlb
+      (by rw [htr]; exact List.mem_singleton_self _)) hx
   · rw [hfb] at hh
     exact List.mem_append_right _ (List.mem_map_of_mem hh)
 
@@ -1307,7 +1342,7 @@ private theorem name_ne {x : Core.Expression.Ident} (hx : x ≠ testId) : x.name
   exact hx rfl
 
 /-- The constrained variables of a procedure of the input do not include the test variable. -/
-theorem SimCtx.vars_lookup (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) :
+theorem RunCtx.vars_lookup (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) :
     (procVars (Cx Γ) p).lookup testVar = none := by
   refine lookup_none fun e he => ?_
   have hm := (List.mem_filter.1 he).1
@@ -1356,7 +1391,7 @@ section Sim
 variable {Γ : UnorderedProgram}
 
 /-- The test variable erases to its type. -/
-theorem SimCtx.eraseTy_bool (hc : SimCtx Γ) : eraseTy (Cx' Γ) (mono .bool) = mono .bool := by
+theorem RunCtx.eraseTy_bool (hc : RunCtx Γ) : eraseTy (Cx' Γ) (mono .bool) = mono .bool := by
   rw [eraseTy_eq]
   show LTy.forAll [] (eraseMono (Cx Γ) .bool) = _
   rw [hc.bool.2]; rfl
@@ -1365,7 +1400,7 @@ theorem SimCtx.eraseTy_bool (hc : SimCtx Γ) : eraseTy (Cx' Γ) (mono .bool) = m
 records no exception and does not bind the test variable, the output reaches the entry block of
 the body without events, having declared the test variable when the body has a virtual call, in a
 related state. -/
-theorem SimCtx.start (hc : SimCtx Γ) {b : Body} {fr' : Fr} (hfb' : fr'.body = lowerBody Γ b)
+theorem RunCtx.start (hc : RunCtx Γ) {b : Body} {fr' : Fr} (hfb' : fr'.body = lowerBody Γ b)
     (hvT : fr'.vars.lookup testVar = none) {s₀ : CState} (hs₀ : s₀.exn = none)
     (hfree : s₀.env.store testId = none) :
     ∃ s₀', ReflTransTrace (Step' Γ) (.atBlock (fr'.cfg (Cx' Γ)) (lowerBody Γ b).cfg.entry s₀) []
@@ -1410,7 +1445,7 @@ theorem SimCtx.start (hc : SimCtx Γ) {b : Body} {fr' : Fr} (hfb' : fr'.body = l
     · simp [s₁, SemanticStore.update, v]
 
 /-- The frames of a body of a procedure of the input and of its lowering are related. -/
-theorem SimCtx.procFrame_rel (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+theorem RunCtx.procFrame_rel (hc : RunCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) :
     FrRel Γ b.hasVirtualCall (procFrame (Cx Γ) p b)
       (procFrame (Cx' Γ) (lowerProc Γ p) (lowerBody Γ b)) :=
@@ -1420,7 +1455,7 @@ theorem SimCtx.procFrame_rel (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.pro
 lowering.** From an entry state that records no exception and does not bind the test variable,
 the output runs the lowered body in the CFG of its frame from the same state to a configuration
 related to the input's. -/
-theorem SimCtx.body_core (hc : SimCtx Γ) {p : Procedure} {b : Body} {s₀ : CState}
+theorem RunCtx.body_core (hc : RunCtx Γ) {p : Procedure} {b : Body} {s₀ : CState}
     {evs : Trace Core.Expression} {c₂ : CConfig} (hp : p ∈ Γ.procedures) (hb : p.body = some b)
     (hs₀ : s₀.exn = none) (hfree : s₀.env.store testId = none)
     (ih : CfgGoal Γ (.atBlock ((procFrame (Cx Γ) p b).cfg (Cx Γ)) b.cfg.entry s₀) evs c₂) :
@@ -1437,7 +1472,7 @@ theorem SimCtx.body_core (hc : SimCtx Γ) {p : Procedure} {b : Body} {s₀ : CSt
 
 /-- **A body of the input that returns is simulated** (`BodyGoal`), when its run in the CFG of its
 frame is (`CfgGoal`). -/
-theorem SimCtx.bodyGoal_returned (hc : SimCtx Γ) {p : Procedure} {b : Body} {s₀ sE : CState}
+theorem RunCtx.bodyGoal_returned (hc : RunCtx Γ) {p : Procedure} {b : Body} {s₀ sE : CState}
     {evs : Trace Core.Expression} (hb : p.body = some b)
     (ih : CfgGoal Γ (.atBlock ((procFrame (Cx Γ) p b).cfg (Cx Γ)) b.cfg.entry s₀) evs
       (.returned sE)) :
@@ -1449,7 +1484,7 @@ theorem SimCtx.bodyGoal_returned (hc : SimCtx Γ) {p : Procedure} {b : Body} {s�
 
 /-- **A body of the input that ends with an exception is simulated** (`BodyGoal`), when its run
 in the CFG of its frame is (`CfgGoal`). -/
-theorem SimCtx.bodyGoal_raised (hc : SimCtx Γ) {p : Procedure} {b : Body} {s₀ sE : CState}
+theorem RunCtx.bodyGoal_raised (hc : RunCtx Γ) {p : Procedure} {b : Body} {s₀ sE : CState}
     {v : SemValue} {evs : Trace Core.Expression} (hb : p.body = some b)
     (ih : CfgGoal Γ (.atBlock ((procFrame (Cx Γ) p b).cfg (Cx Γ)) b.cfg.entry s₀) evs
       (.raised sE v)) :
@@ -1463,7 +1498,7 @@ theorem SimCtx.bodyGoal_raised (hc : SimCtx Γ) {p : Procedure} {b : Body} {s₀
 /-- **The runs of a frame of the input are simulated.** Every run of the input in the CFG of a
 frame, through blocks, calls and exceptions, is simulated by a run of the output in the CFG of the
 lowered frame (`CfgGoal`): by mutual induction over commands, calls, bodies and steps. -/
-theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Expression}
+theorem RunCtx.trace_sim (hc : RunCtx Γ) {c c' : CConfig} {evs : Trace Core.Expression}
     (h : ReflTransTrace (StepCortex (Cx Γ) (EvalIRCmd (Cx Γ))) c evs c') : CfgGoal Γ c evs c' := by
   refine EvalIRCmd.rec_1
     (motive_1 := fun s c s₁ evs _ => CmdGoal Γ s c s₁ evs)
@@ -1473,21 +1508,23 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
     (motive_5 := fun c evs c' _ => CfgGoal Γ c evs c')
     (motive_6 := fun c evs c' _ => CfgGoal Γ c evs c')
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ h
-  · exact fun hev hsafe hr hn hrd => cmdGoal_base hev hsafe hr hn hrd
-  · exact fun hr hev => cmdGoal_check hr hev
-  · exact fun hrd hnone hev hsafe hn hr => cmdGoal_baseHeap hrd hnone hev hsafe hn hr
-  · exact fun hn hev => cmdGoal_setLoc hn hev
+    ?_ ?_ ?_ h
+  · exact fun hev hsafe hr hn hrd => cmdGoal_base (hSF := hc.noState) hev hsafe hr hn hrd
+  · exact fun hr hev => cmdGoal_check (hSF := hc.noState) hr hev
+  · exact fun hrd hnone hev hsafe hn hr => cmdGoal_baseHeap (hSF := hc.noState) hrd hnone hev hsafe
+        hn hr
+  · exact fun hn hev => cmdGoal_setLoc (hSF := hc.noState) hn hev
   · exact fun hcd hn hw hst hu hov => cmdGoal_new hc hcd hn hw hst hu hov
-  · exact fun hm hv htt hst hu => cmdGoal_instanceOf hm hv htt hst hu
+  · exact fun hm hv htt hst hu => cmdGoal_instanceOf (hSF := hc.noState) hm hv htt hst hu
   · exact fun hm hat hin hl hn hna hst hu => cmdGoal_newArray hc hm hat hin hl hn hna hst hu
   · exact fun ha hal hi hit hm hat hrd hst hu =>
       cmdGoal_readElem hc ha hal hi hit hm hat hrd hst hu
   · exact fun ha hal hi hit hw hs hm hat hwt hwr =>
-      cmdGoal_writeElem hc (fun _ he => hc.checkOf_ok he) ha hal hi hit hw hs hm hat hwt hwr
-  · exact fun ha hal hn hst hu => cmdGoal_arrayLength ha hal hn hst hu
-  · exact fun hv ha hct hst hu => cmdGoal_instanceOfComponent hv ha hct hst hu
-  · exact fun hv hs => cmdGoal_throw hv hs
+      cmdGoal_writeElem hc (fun _ he hp => hc.checkOf_ok he hp) ha hal hi hit hw hs hm hat hwt hwr
+  · exact fun ha hal hn hst hu => cmdGoal_arrayLength (hSF := hc.noState) ha hal hn hst hu
+  · exact fun hv ha hct hst hu => cmdGoal_instanceOfComponent (hSF := hc.noState) hv ha hct hst hu
+  · exact fun hv hs => cmdGoal_throw (hSF := hc.noState) hv hs
+  · exact cmdGoal_snapshot
   · exact fun _ ih => cmdGoal_call ih
   · exact fun hv hdt _ ih => cmdGoal_vcall hv hdt ih
   · exact fun hfp habs hcf hss hnu _ hnd' hrd hgb hrel hup ih =>
@@ -1501,14 +1538,15 @@ theorem SimCtx.trace_sim (hc : SimCtx Γ) {c c' : CConfig} {evs : Trace Core.Exp
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ hs _ ih ih' => CfgGoal.trans hs ih ih'
   · exact fun _ ih => ih
-  · exact fun _ hx hdt hl hh ih => caught_goal hx hdt hl hh ih
-  · exact fun _ hx hdt hl hh hth ih => throws_goal hx hdt hl hh hth ih
-  · exact fun _ hx hdt hl hh hth ih => nothrows_goal hx hdt hl hh hth ih
-  · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 => unwrap_goal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
+  · exact fun _ hx hdt hl hh ih => caught_goal (hSF := hc.noState) hx hdt hl hh ih
+  · exact fun _ hx hdt hl hh hth ih => throws_goal (hSF := hc.noState) hx hdt hl hh hth ih
+  · exact fun _ hx hdt hl hh hth ih => nothrows_goal (hSF := hc.noState) hx hdt hl hh hth ih
+  · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 => unwrap_goal (hSF := hc.noState) h1 h2 h3 h4 h5 h6 h7
+        h8 h9 h10
   · exact fun hl => fetch_goal hl
-  · exact fun _ ih => stepCmd_goal rfl ih
-  · exact fun hcond => goto_goal (v := true) hcond rfl
-  · exact fun hcond => goto_goal (v := false) hcond rfl
+  · exact fun _ ih => stepCmd_goal (hSF := hc.noState) rfl ih
+  · exact fun hcond => goto_goal (hSF := hc.noState) (v := true) hcond rfl
+  · exact fun hcond => goto_goal (hSF := hc.noState) (v := false) hcond rfl
   · exact nondet_goal true rfl
   · exact nondet_goal false rfl
   · exact finish_goal

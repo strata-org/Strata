@@ -102,7 +102,7 @@ to `$entryHeap` (`entryHeap`). -/
 @[expose] def Frame.entryCfg (Γ : UnorderedProgram) (st : Frame)
     (ρ : Imperative.Env Core.Expression) : CConfig :=
   .inBlock ((st.toFr Γ).cfg Γ) st.body.cfg.entry ((entryChecks Γ (st.procOf Γ)).map .cmd)
-    (.jump st.body.cfg.entry) ⟨ρ, entryHeap ρ.factory ρ.store, none⟩
+    (.jump st.body.cfg.entry) (.init ρ (entryHeap ρ.factory ρ.store))
 
 /-- Well-formedness of a Cortex run of the entry frame `fr` from `ρ` in the program
 context `Γ`: the evaluator is well formed, the store holds only values, the factory is a

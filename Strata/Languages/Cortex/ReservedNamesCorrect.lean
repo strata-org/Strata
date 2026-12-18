@@ -290,8 +290,13 @@ accepts. -/
 theorem ReservedNamesOk.copyNamesFree {Γ : UnorderedProgram} (h : ReservedNamesOk Γ) :
     CopyAssignedInputs.copyNamesFree Γ = true := by
   have hv : ∀ p ∈ Γ.procedures, ∀ x : Core.Expression.Ident,
-      x.name ∈ HeapExplicit.procVarNames p → CopyAssignedInputs.IsCopyName x = false :=
-    fun p hp x hx => h.not_prefix (procVarNames_mem hp hx) (by decide)
+      x.name ∈ HeapExplicit.procVarNames p → CopyAssignedInputs.FreeName x = true :=
+    fun p hp x hx => by
+      have hn := fun (pre : String) (hpre : pre ∈ reservedPrefixes) =>
+        h.not_prefix (procVarNames_mem hp hx) hpre
+      simp [CopyAssignedInputs.FreeName, CopyAssignedInputs.IsCopyName,
+        CopyAssignedInputs.IsStampName, CopyAssignedInputs.copyPrefix, hn "$copy$" (by decide),
+        hn "@" (by decide), hn "old @" (by decide), hn "old $copy$" (by decide)]
   have hh : ∀ p ∈ Γ.procedures, ∀ x : Core.Expression.Ident,
       x.name ∈ HeapExplicit.procVarNames p → (x.name != Sem.readHeapVar) = true := by
     intro p hp x hx
@@ -301,8 +306,7 @@ theorem ReservedNamesOk.copyNamesFree {Γ : UnorderedProgram} (h : ReservedNames
       isPrefixOf_of_toList (List.prefix_refl _)
     rw [he, ht] at hn
     cases hn
-  simp only [CopyAssignedInputs.copyNamesFree, Bool.and_eq_true, List.all_eq_true,
-    Bool.not_eq_true']
+  simp only [CopyAssignedInputs.copyNamesFree, Bool.and_eq_true, List.all_eq_true]
   intro p hp
   refine ⟨⟨⟨fun xt hxt => hv p hp _ (param_var hxt),
     fun pre hpre x hx => hv p hp x (requires_var hpre hx)⟩,
@@ -310,7 +314,7 @@ theorem ReservedNamesOk.copyNamesFree {Γ : UnorderedProgram} (h : ReservedNames
   cases hb : p.body with
   | none => rfl
   | some b =>
-    simp only [Option.all_some, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true']
+    simp only [Option.all_some, Bool.and_eq_true, List.all_eq_true]
     exact ⟨fun x hx => hv p hp x (body_var hb hx), fun xt hxt =>
       hh p hp _ (param_var (List.mem_append_left _ (List.mem_filter.1 hxt).1))⟩
 

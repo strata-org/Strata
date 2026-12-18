@@ -334,7 +334,7 @@ procedure p() returns (r: int)
   opaque
 {
     var y: int := 1;
-    assert old(y) == 1;
+    y := old(y) + 1;
     r := y
 };
 ")

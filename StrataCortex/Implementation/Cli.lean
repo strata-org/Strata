@@ -229,7 +229,9 @@ def cortexToCoreBinaryCommand : Command where
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
     let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions with
-      | .ok m => pure m
+      | .ok (m, ws) => do
+        for w in ws do IO.eprintln s!"warning: {w}"
+        pure m
       | .error msg => exitFailure msg
     match toCoreProgram m with
     | .error e => exitFailure s!"Cortex lowering failed: {e}"
@@ -258,7 +260,9 @@ def cortexVerifyBinaryCommand : Command where
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
     let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions (reachableOnly := false) with
-      | .ok m => pure m
+      | .ok (m, ws) => do
+        for w in ws do IO.eprintln s!"warning: {w}"
+        pure m
       | .error msg => exitFailure msg
     let coreProgram ← match toCoreProgram m with
       | .error e => exitFailure s!"Cortex lowering failed: {e}"

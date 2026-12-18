@@ -100,6 +100,7 @@ def showCmd : IRCmd → String
   | .call lhs p args md => s!"call {showResults lhs}{p}({showExprs args}){offset md}"
   | .virtualCall lhs o m args md => s!"virtualCall {showResults lhs}{o}.{m}({showExprs args}){offset md}"
   | .throw e md => s!"throw {Std.format e}{offset md}"
+  | .snapshot l md => s!"snapshot {l}{offset md}"
   | .opaque x ty tag keys md =>
     s!"{x.name} := opaque {tag}({showExprs (keys.map (·.1))}) : {Std.format ty}{offset md}"
 

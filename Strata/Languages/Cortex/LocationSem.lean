@@ -58,6 +58,7 @@ instance (tc : TyConstrInterp) : LocValuation tc Location (CortexVal tc) where
       | [⟨.tcons "$Composite" [], o⟩] => v.readField o f s
       | _ => v.dflt s
     | .elem .. => v.dflt s
+    | .stateAt .. => v.dflt s
 
 /-- The compiled stand-in for the state of Cortex expressions: the evaluator it serves never runs,
 so the valuation never returns a value (`LocState.stuck`). -/
@@ -147,6 +148,7 @@ theorem LocExpr.ofCore_of_toCore? : ∀ (e : LocExpr) (c : Core.CoreExpr),
   | .read _ (.var _) _, c, h => by simp only [LocExpr.toCore?, Option.some.injEq] at h; subst h; rfl
   | .read _ (.field _ _) _, c, h => by simp [LocExpr.toCore?] at h
   | .read _ (.elem _ _) _, c, h => by simp [LocExpr.toCore?] at h
+  | .read _ (.stateAt _ _) _, c, h => by simp [LocExpr.toCore?] at h
   | .abs _ _ _ e, c, h => by
     simp only [LocExpr.toCore?, Option.map_eq_some_iff] at h
     obtain ⟨c', hc', rfl⟩ := h
@@ -191,7 +193,7 @@ theorem LocExpr.hasRead_embedVars (c : Core.CoreExpr) :
 theorem LocExpr.hfvs_embedVars (c : Core.CoreExpr) :
     LocExpr.hfvs (Lambda.LExpr.embedVars (L := Location) c) =
       Lambda.LExpr.LExpr.getVars (T := Core.CoreLParams.mono) (I := Unit) c :=
-  (LocExpr.hfvs_eq_fvs_of_not_hasRead _ (LocExpr.hasRead_embedVars c)).trans
+  (LocExpr.hfvs_eq_fvs_of_not_hasRead _ _ (LocExpr.hasRead_embedVars c)).trans
     (Lambda.LExpr.getVars_embedVars (T := Core.CoreLParams) c)
 
 /-- **Cortex evaluates the expressions that read only variables as Core does.** -/

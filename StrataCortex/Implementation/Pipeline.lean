@@ -88,10 +88,22 @@ def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
   let (typed, errs) ← typeHoles program model errs
   resolveFrom model errs typed
 
+/-- The Cortex program of a Laurel program as the routes to Core lower it: without the free
+postconditions that keep a time binder (`EntryReads.dropFreeTimed`), as the route to Core refuses
+time binders in contracts, and with its names that are names of the heap API renamed
+(`renameApiNames`), or refused when they cannot be. With a warning naming each dropped
+postcondition, which a call no longer assumes. -/
+def laurelCortexForCore (m : UnorderedProgram) :
+    Except String (UnorderedProgram × List String) := do
+  let warnings := (EntryReads.droppedFreeTimed m).map fun (p, l) =>
+    s!"procedure {p}: the free postcondition {l} reads an earlier state that the route to Core \
+      does not lower, and is dropped; a call no longer assumes it"
+  return (← renameApiNames (EntryReads.dropFreeTimed m), warnings)
+
 /-- Translate a Laurel program to Cortex. There is no Cortex program when the
 Laurel program does not resolve or Cortex does not accept it; the messages say
-why. Its names that are names of the heap API are renamed (`renameApiNames`), or the program is
-refused when they cannot be. -/
+why. The program is the one the routes to Core lower (`laurelCortexForCore`), with a warning
+for each free postcondition it drops. -/
 def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     Option UnorderedProgram × List Message :=
   match resolveLaurel options program with
@@ -101,8 +113,8 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     | (none, d) =>
       let all := ds ++ d
       (none, if all.isEmpty then [Message.fromString "Laurel to Cortex translation failed" MessageKind.strataBug] else all)
-    | (some m, d) => match renameApiNames m with
-      | .ok r => (some r, ds ++ d)
+    | (some m, d) => match laurelCortexForCore m with
+      | .ok (r, ws) => (some r, ds ++ d ++ ws.map (Message.fromString · MessageKind.warning))
       | .error e => (none, ds ++ d ++ [Message.fromString e MessageKind.userError])
 
 /-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the

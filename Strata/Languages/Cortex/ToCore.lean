@@ -105,6 +105,7 @@ def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Com
   | .opaque x _ tag keys md => do
     let e ← LocExpr.toCore (mkCall (opaqueFunction tag) (keys.map (·.1)))
     return .cmd (.set x (.det e) (MetaData.toCore md))
+  | .snapshot .. => .error "Cortex `snapshot` must be lowered before Core"
 
 /-- The Core header of a procedure: its name and its parameters with monomorphic
 types. A body may assign only its outputs and its locals, so an assigned input

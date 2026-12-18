@@ -1392,7 +1392,8 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     (motive_4 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_5 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
     (motive_6 := fun c _ c' _ => c.Safe Γ f → c.NoExn → c'.Safe Γ f ∧ CConfig.Grows f c c')
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_
     h hs hn)
   · rintro s c s' evs hev hw - - - ⟨hf, hs, hc⟩ hn
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
@@ -1451,6 +1452,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     exact ⟨⟨rfl, hs.updateState hu (safeRef_ofBool _), hc⟩, AllocGrows.refl, .of_none hne⟩
   · rintro s e md v - hv ⟨rfl, hs, hc⟩ -
     exact ⟨⟨rfl, hs, hc⟩, AllocGrows.refl, hv⟩
+  · exact fun hs hn => ⟨hs, AllocGrows.refl, .of_none hn⟩
   · exact fun _ ih => ih
   · exact fun _ _ _ ih => ih
   · rintro s lhs n args md p σ₀ evs sE outs σG σ' - - - hσ₀ - - - hrd hgb - hup ih ⟨rfl, hs, hc⟩
@@ -1563,7 +1565,8 @@ private theorem trace_constrained (hm : HeapApiModel Γ f) (hrt : RefTagModel Γ
     (motive_4 := fun c _ c' _ => c.getEnv.factory = f → c.Constrained Γ f → c'.Constrained Γ f)
     (motive_5 := fun c _ c' _ => c.getEnv.factory = f → c.Constrained Γ f → c'.Constrained Γ f)
     (motive_6 := fun c _ c' _ => c.getEnv.factory = f → c.Constrained Γ f → c'.Constrained Γ f)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_
     h
   · rintro s c s' evs hev - - - - - hc
     obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
@@ -1588,6 +1591,7 @@ private theorem trace_constrained (hm : HeapApiModel Γ f) (hrt : RefTagModel Γ
   · rintro s arr idx rhs ety md a i w t h' - - - hi - - - hat hw hwr rfl hc
     obtain ⟨hh, ha, -⟩ := write_typed (elemMapTy_ground (isGround_of_isOfTy hw)) hwr
     exact heapConstrained_writeElem hm (mem_elemTys hat) hh ha hi hw hwr hc
+  · intros; assumption
   · intros; assumption
   · intros; assumption
   · intros; assumption

@@ -206,13 +206,17 @@ def procRefusal? (prog : UnorderedProgram) (p : Procedure) : Option String :=
     (blk.cmds.findSome? (callRefusal? prog)).map fun e => s!"procedure '{p.name}': {e}"
 
 /-- The pass, on a program none of whose bodies has handlers and none of whose procedures has
-`throws`, as `LowerExceptions` leaves it, and none of whose calls it refuses (`procRefusal?`). -/
+`throws`, as `LowerExceptions` leaves it, without time binders and state-reading functions
+(`UnorderedProgram.timeBinderRefusal?`), as `HeapExplicit` leaves it, and none of whose calls it
+refuses (`procRefusal?`). -/
 def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
   if !prog.procedures.all (fun p => p.body.all (·.handlers.isEmpty)) then
     .error "a procedure has exception handlers, which LowerExceptions removes"
   else if !prog.procedures.all (fun p => p.throws.isNone) then
     .error "a procedure has a throws clause, which LowerExceptions removes"
-  else match prog.procedures.findSome? (procRefusal? prog) with
+  else match prog.timeBinderRefusal? with
+  | some e => .error e
+  | none => match prog.procedures.findSome? (procRefusal? prog) with
   | some e => .error e
   | none => .ok (prog.mapProcedures fun p => { p with body := p.body.map (lowerBody prog) })
 

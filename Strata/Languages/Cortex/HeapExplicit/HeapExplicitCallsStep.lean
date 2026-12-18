@@ -14,6 +14,7 @@ import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitProps
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitSim
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitNew
 import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
+import Strata.Languages.Core.IdentifiersProps
 
 /-! # Steps of the input simulated by the output's within a block
 
@@ -40,7 +41,7 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
     (hn : s.env.store (ident heapVar) = none) (hh : s'.env.store (ident heapVar) = some s.heap) :
     s₁.exn = s.exn ∧ s₁ = s ∧ ∃ evs', EvalIRCmd (Program.unordered Γ').ctx s' c s' evs' ∧
       HTrace evs evs' := by
-  obtain ⟨l, e, md, hce, he⟩ := hc
+  obtain ⟨l, e, md, hce, he, hpe⟩ := hc
   obtain ⟨-, -, hee⟩ := ctx_erase hrun
   have he' : ExprHeapRead (eraseExpr (Program.unordered Γ).ctx e) := by
     rwa [show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
@@ -69,29 +70,34 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
       exact List.mem_map.2 ⟨_, hx, rfl⟩
   rcases hce with rfl | rfl <;> cases h with
   | baseHeap hr _ _ _ _ hrh =>
-    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower (Program.unordered Γ).ctx e _
-      (LocExpr.heapIdent_mem_hfvs_of_hasRead e (by simpa [cmdHasRead] using hr))
+    obtain ⟨x, hx, hx'⟩ :=
+      LocExpr.stateName_mem_hfvs_of_hasRead e _ (by simpa [cmdHasRead] using hr)
+    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower (Program.unordered Γ).ctx e _ hx
     simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false] at hrh
-    exact absurd (by simp [heapIdent, readHeapVar]) (hrh heapIdent (by
+    refine absurd ?_ (hrh x (by
       simp only [eraseExpr, HasFvars.getFvars]
       rw [Lambda.getVars_eq_freeVars_idents]
       exact List.mem_map.2 ⟨_, ht, rfl⟩))
+    exact StateName.readsHeap hx'
   | baseState hbs _ hr =>
     obtain ⟨_, hb, rfl⟩ := evalCState_iff.1 hbs
     simp only [eraseCmd] at hb
     cases hb
     refine ⟨rfl, rfl, _, check_runs _ hh (by
       simp only [eraseCmd, hee]
-      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h), ?_⟩
-    exact .keep ⟨rfl, rfl, trivial, hf, rfl,
-      hev₀ (by simpa [eraseCmd, Imperative.Cmd.readsHeap] using hr)⟩
-      .nil
+      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h)
+      (by simp [IRCmd.exprs, hpe]), ?_⟩
+    simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false, Bool.or_eq_true,
+      beq_iff_eq, not_or] at hr
+    exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev₀ fun x hx => (hr x hx).1⟩ .nil
   | check _ hb =>
+    rw [CState.checkStore_of_timePure (by simp [IRCmd.exprs, hpe])] at hb
     simp only [eraseCmd] at hb
     cases hb
     refine ⟨rfl, rfl, _, check_runs _ hh (by
       simp only [eraseCmd, hee]
-      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h), ?_⟩
+      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h)
+      (by simp [IRCmd.exprs, hpe]), ?_⟩
     exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev⟩ .nil
 
 /-- Every name `σ` binds, `σ'` binds to a value of the same type. -/
@@ -349,14 +355,15 @@ theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (Str
   intro c hc
   simp only [checkVar] at hc
   split at hc
-  · exact checkOf_chk hp (fvar_off hx) c hc
+  · exact checkOf_chk hp (fvar_off hx) rfl c hc
   · cases hc
 
 /-- The checked form of a command of a block that stays in it, whose head the relation runs, is a
 command of a base command, a field read, a field write or a type test, naming no variable with
 the prefix `$heap`, followed by checks. The relation has no step for the `opaque` command, so this
 says nothing about one. -/
-theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
+theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : ConstraintsClosed Γ)
+    {vars : List (String × String)}
     {rv : List (String × LMonoTy)} {c₀ c : IRCmd} {tail cs : List IRCmd} (hk : LocalCmd c₀)
     (hoff : CmdOff Γ c₀) (hcs : lowerCmd Γ rv c₀ = .ok cs)
     (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail)
@@ -403,7 +410,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
               refine ⟨hoff, hchk _ fun c hc => ?_, .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,
                 fun _ _ _ _ h => nomatch h⟩
               rcases List.mem_append.mp hc with hc | hc
-              · exact checkOf_chk hp (fvar_off hx) c hc
+              · exact checkOf_chk hp (fvar_off hx) rfl c hc
               · split at hc
                 · cases hc
                 · exact checkVar_chk hp hx c hc
@@ -415,6 +422,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
         | det w => exact hk.elim
         | nondet => simp [lowerCmd] at hcs
       | elem a i => simp [lowerCmd] at hcs
+      | stateAt a l => simp [lowerCmd] at hcs
     | _ =>
       simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.map_nil, List.cons.injEq] at hck
       obtain ⟨rfl, rfl⟩ := hck
@@ -426,11 +434,13 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     obtain ⟨rfl, rfl⟩ := hck
     refine ⟨⟨fun e' he' => hoff.vars e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
       fun h => (h trivial).elim,
-      fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy)⟩,
+      fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy),
+      fun e' he' => hoff.timePure e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
+          hoff.noState⟩,
       hchk _ fun c hc => ?_,
       .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩, fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOf_chk hp (fvar_off hx) c hc
+    · exact checkOf_chk hp (fvar_off hx) rfl c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -441,15 +451,19 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     · rename_i q hq
       simp only [List.cons.injEq] at hck
       obtain ⟨rfl, rfl⟩ := hck
+      obtain ⟨n, -, hq⟩ := Option.bind_eq_some_iff.mp hq
+      have hqo : q.timePure = true := pred_timePure (fun c hc => (hclosed c hc).2.2) hq
+        (hoff.timePure _ (by simp [IRCmd.exprs]))
       refine ⟨⟨fun e' he' => ?_, fun h => (h trivial).elim,
-        fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy)⟩,
+        fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy),
+        fun e' he' => ?_, hoff.noState⟩,
         hchk _ (checkVar_chk hp hx), .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,
         fun _ _ _ _ h => nomatch h⟩
-      simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
-      subst he'
-      obtain ⟨n, -, hq⟩ := Option.bind_eq_some_iff.mp hq
-      exact LocExpr.fvs_off_of_offHeap
-        (hp.2 n o false _ hq (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])))
+      all_goals simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
+      all_goals subst he'
+      · exact LocExpr.fvs_off_of_offHeap hqo
+          (hp.2.1 n o false _ hq (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])))
+      · exact hqo
     · simp only [List.cons.injEq] at hck
       obtain ⟨rfl, rfl⟩ := hck
       exact ⟨hoff, nofun, .inr (.inr (.inl ⟨_, _, _, _, rfl⟩)), fun _ _ _ _ h => nomatch h⟩
@@ -461,7 +475,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     refine ⟨hoff, hchk _ fun c hc => ?_, .inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl⟩))),
       fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOf_chk hp (fvar_off hx) c hc
+    · exact checkOf_chk hp (fvar_off hx) rfl c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -478,7 +492,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (St
     exact ⟨hoff, hchk _ (checkVar_chk hp hx), .inr (.inr (.inr (.inr (.inr
       ⟨_, _, _, rfl⟩)))), fun _ _ _ _ h => nomatch h⟩
   | new | call | virtualCall | throw | newArray => exact hk.elim
-  | instanceOfComponent => cases hcs
+  | instanceOfComponent | snapshot => cases hcs
   | «opaque» =>
     obtain ⟨rfl, -⟩ := List.cons.inj hck
     cases h
@@ -662,7 +676,8 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
       RunsNormally (Program.unordered Γ').ctx s' pre s₁' evs' ∧
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
       PostOK Γ' post s₁' := by
-  obtain ⟨hcoff, htail, hform, hinit'⟩ := checked_local hp hk hoff hcs hck h
+  obtain ⟨hcoff, htail, hform, hinit'⟩ :=
+    checked_local hp (run_constraintsClosed hrun) hk hoff hcs hck h
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   subst hf
   obtain ⟨ho, pre, post, s₁', evs', evp, hl, hr, ht, hs₁, hrp, htp⟩ :=

@@ -154,24 +154,30 @@ theorem lowered_lookup {Γ : UnorderedProgram}
 /-! ## Checks -/
 
 /-- A guarded check names, of the names with the prefix `$heap`, only `$heap` when the check
-does and the guard has no such prefix. -/
-theorem guardCheck_chk {Γ : UnorderedProgram} {v : String} (hv : ¬ pfx.isPrefixOf v)
+does and the guard has no such prefix. The program has no state-reading function. -/
+theorem guardCheck_chk {Γ : UnorderedProgram}
+    (hS : Γ.stateFunctions = []) {v : String} (hv : ¬ pfx.isPrefixOf v)
     {c : Cmd CortexExpression} (hc : ChkCmd Γ (.cmd c)) : ChkCmd Γ (.cmd (guardCheck v c)) := by
-  obtain ⟨l, e, md, he, hoff⟩ := hc
+  obtain ⟨l, e, md, he, hoff, hpe⟩ := hc
   have hg : ExprHeapRead (eraseExpr Γ (mkOr (mkFvar v) e)) := by
     intro y ty hy
-    simp only [eraseExpr, mkOr, mkApp, mkFvar, List.foldl, LocExpr.lower,
+    simp only [UnorderedProgram.findStateFunc?_eq_none hS, eraseExpr, mkOr, mkApp, mkFvar,
+        List.foldl, LocExpr.lower,
       Location.lower, LExpr.freeVars_read_identifier, LExpr.freeVars_op, LExpr.freeVars_app,
       List.nil_append, List.mem_append, List.mem_singleton, Prod.mk.injEq] at hy
     rcases hy with ⟨rfl, -⟩ | hy
     · exact .inl hv
     · exact hoff y ty hy
+  have hgp : (mkOr (mkFvar v) e).timePure = true := by
+    simp [mkOr, mkApp, mkFvar, List.foldl, LocExpr.timePure, Location.timePure, hpe]
   rcases he with h | h <;> cases h
-  · exact ⟨_, _, _, .inl rfl, hg⟩
-  · exact ⟨_, _, _, .inr rfl, hg⟩
+  · exact ⟨_, _, _, .inl rfl, hg, hgp⟩
+  · exact ⟨_, _, _, .inr rfl, hg, hgp⟩
 
-/-- The checks after a call into targets without the prefix `$heap` name no such variable. -/
-theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
+/-- The checks after a call into targets without the prefix `$heap` name no such variable. The
+program has no state-reading function. -/
+theorem callPostChecks_chk {Γ : UnorderedProgram}
+    (hS : Γ.stateFunctions = []) (hp : PredOff Γ) {vars : List (String × String)}
     {lhs : List Core.Expression.Ident} {q : ProcName} {md : MD} (hl : NamesOff lhs) :
     ∀ c ∈ callPostChecks (Program.unordered Γ).ctx vars lhs q md, ChkCmd Γ (.cmd c) := by
   have hpost : ∀ c ∈ ((procConstrained (Program.unordered Γ).ctx q).2.zip lhs).flatMap
@@ -186,7 +192,7 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
     rcases hc with hc | hc
     · cases t? with
       | none => cases hc
-      | some t => exact checkOf_chk hp (fvar_off hx) c hc
+      | some t => exact checkOf_chk hp (fvar_off hx) rfl c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -194,7 +200,7 @@ theorem callPostChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : Lis
   simp only [callPostChecks] at hc
   split at hc
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-    refine guardCheck_chk ?_ (hpost c₀ hc₀)
+    refine guardCheck_chk hS ?_ (hpost c₀ hc₀)
     unfold String.isPrefixOf
     rw [String.startsWith_string_iff]
     simp [pfx]
@@ -325,7 +331,8 @@ private theorem newChecks_ctx (Γ : UnorderedProgram) (c : TypeName)
 are checks that name none. -/
 private theorem newChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {c : TypeName}
     {inits : List (FieldRef × Expr)} {md : MD}
-    (he : ∀ r e, inits.lookup r = some e → ExprOffHeap (eraseExpr Γ e)) :
+    (he : ∀ r e, inits.lookup r = some e → ExprOffHeap (eraseExpr Γ e))
+    (hep : ∀ r e, inits.lookup r = some e → e.timePure = true) :
     ∀ b ∈ newChecks Γ c inits md, ChkCmd Γ (.cmd b) := by
   intro b hb
   obtain ⟨⟨r, d⟩, -, hb⟩ := List.mem_flatMap.mp hb
@@ -333,7 +340,7 @@ private theorem newChecks_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {c : Typ
   | none => simp [hl] at hb
   | some e =>
     simp only [hl] at hb
-    exact checkOf_chk hp (he r e hl) b
+    exact checkOf_chk hp (he r e hl) (hep r e hl) b
       (checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl ▸ hb)
 
 /-- A call that runs has a callee. -/
@@ -380,7 +387,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       refine Rest.checks (.call hK (.inl ⟨_, _, _, _, rfl⟩) hoff ?_ ?_ ?_ ih) _ ?_
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-        exact callPostChecks_chk hp hl c₀ hc₀
+        exact callPostChecks_chk (run_stateFunctions_nil hrun) hp hl c₀ hc₀
       · intro s s₁ evs he
         obtain ⟨p, hfp⟩ := evalCall_found he
         have hpq : p.name = q := by have hq2 := List.find?_some hfp; simpa using hq2
@@ -394,7 +401,8 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
           dollar_not_mem_arrayProcs ha (by rw [he]; decide)) hv hl]
       · intro c hc
         obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-        exact callPreChecks_chk hp ha c₀ hc₀
+        exact callPreChecks_chk hp ha
+          (fun e he => hoff.timePure e (by simpa [IRCmd.exprs] using he)) c₀ hc₀
     | virtualCall lhs o m args md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc
@@ -405,7 +413,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       refine .call hK (.inr ⟨_, _, _, _, _, rfl⟩) hoff (fun c hc => ?_) (fun _ _ _ _ => rfl)
         (fun _ _ _ h => nomatch h) ih
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-      exact callPostChecks_chk hp hl c₀ hc₀
+      exact callPostChecks_chk (run_stateFunctions_nil hrun) hp hl c₀ hc₀
     | cmd b =>
       by_cases hw : ∃ o r e md, b = .set (.field o r) (.det e) md
       case neg => exact hlocal (by unfold LocalCmd; split <;> simp_all)
@@ -427,7 +435,7 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         List.append_assoc, List.singleton_append, List.flatMap_singleton]
       refine Rest.checks (.write hK hoff hd ih) _ fun c hc => ?_
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-      exact checkOf_chk hp he c₀
+      exact checkOf_chk hp he (hoff.timePure _ (by simp [IRCmd.exprs])) c₀
         (checkOf_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx) rfl rfl ▸ hc₀)
     | new x k inits md =>
       obtain ⟨wss, -, hcs⟩ := lowerCmd_new hc
@@ -441,7 +449,9 @@ theorem block_rest {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         (hok.newInits _ hK) ih) _ fun c hc => ?_
       obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
       exact newChecks_chk hp (fun r e hl => hoff.exprOff nofun
-        (List.mem_map.mpr ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩)) c₀ hc₀
+        (List.mem_map.mpr ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩))
+        (fun r e hl => hoff.timePure _
+          (List.mem_map.mpr ⟨(r, e), List.mem_of_lookup_eq_some hl, rfl⟩)) c₀ hc₀
     | throw e md =>
       simp only [lowerCmd, Except.ok.injEq] at hc
       subst hc

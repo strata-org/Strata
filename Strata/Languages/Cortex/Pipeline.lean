@@ -30,6 +30,7 @@ public import Strata.Languages.Cortex.Cleanup
 public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Core.Options
 public import Strata.Languages.Cortex.ProgTyped
+public import Strata.Languages.Cortex.EntryReads
 import Strata.DL.Imperative.CFG
 
 namespace Cortex
@@ -201,6 +202,7 @@ private def locConstNames : Location → List String
   | .var _ => []
   | .field r _ => exprConstNames r
   | .elem a i => exprConstNames a ++ exprConstNames i
+  | .stateAt e _ => exprConstNames e
 end
 
 /-- The expressions of a program that `ProgramNames.used` reads: of its constrained types, its
@@ -273,8 +275,10 @@ open Imperative Lambda Sem
 /-- The prefixes of the names that the passes of the routes to Core generate: the variables,
 labels, types and operators of `LowerExceptions`, `LowerDispatch`, `InoutArgs`, `LowerCTE`,
 `CopyAssignedInputs`, `HeapExplicit`, `LowerCompositesRef`, `LowerDynamic`, `LowerComposites` and
-`LowerHeap`, and the variable `$entryHeap` of the relation's entry heap. The labels that
-`LowerGlobals` and `InoutArgs` make fresh against the body's labels (`$globalsEntry`,
+`LowerHeap`, the variable `$entryHeap` of the relation's entry heap, and the prefix `@` of the
+names under which the semantics binds the values at a snapshot label (`labelIdent`), with the `old`
+forms `old @` and `old $copy$` of the names with the prefixes `@` and `$copy$`. The labels
+that `LowerGlobals` and `InoutArgs` make fresh against the body's labels (`$globalsEntry`,
 `$inoutDecl`) are not reserved.
 The names the front ends generate (`$entry`, `$start`, `$region$…`, `$catch_dispatch$…`,
 `$catch$…`, `$finally_exn…`, `$try_end…`, `$cN`, `$AnyComposite`, …) have none of them. -/
@@ -284,7 +288,7 @@ def reservedPrefixes : List String :=
     "$inoutArg", "$cteEntry", "$copy$", "$inputCopy", "$heap", "$entryHeap", "$Ref", "$Tag",
     "$Null", "$MkTypeTag", "$Box", "$Dynamic", "$NoBox", "$val$", "$toDynamic", "$fromDynamic",
     "$Heap", "$MkHeap", "$Field", "$NoField", "$field$", "$fieldValue", "$Composite",
-    "$MkComposite", "$TypeTag", "$composite"]
+    "$MkComposite", "$TypeTag", "$composite", "@", "old @", "old $copy$"]
 
 /-- The name `n` has a reserved prefix (`reservedPrefixes`). -/
 def isReservedName (n : String) : Bool := reservedPrefixes.any (·.isPrefixOf n)
@@ -502,15 +506,20 @@ inductive HeapRoute where
 /-- The passes every route to Core runs before choosing how to lower the heap. The first refuses
 the reserved names and checks the static facts the later passes read (`reservedNamesPass`). The
 checks of names and the type checker run before the first pass that changes the program
-(`LowerDispatch`), so that every later pass receives a program whose operators carry their types;
-the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops. A program
-that declares or uses a name of the heap API is refused (`ExposeRef.refuseApiNames`).
-`LowerCompositesRef` names the tags as Core's heap API does (`LowerCompositesRef.heapApiPass`),
-and the heap is made explicit over objects (`HeapExplicit`). Every route runs these passes; each
-then drops the array types (`HeapExplicit.dropArrayTypes`, `dropArrayTypesToRef`). -/
+(`EntryReads`), so that every later pass receives a program whose operators carry their types;
+the type checker also checks the blocks no run reaches, which `PruneUnreachable` drops.
+`EntryReads` turns each time binder of a postcondition over a read of a variable at `entry`, and of
+a loop invariant over a read at `entry` of an in-out parameter or a global, into the read of its
+`old` name, which the route lowers (`LowerGlobals` reads `old g` of a global it does not pass out
+as `g`); `LowerDispatch` refuses every other time binder in a contract, a loop invariant or a
+command, and every state-reading function. A program that declares or uses a name of the heap API is
+refused (`ExposeRef.refuseApiNames`). `LowerCompositesRef` names the tags as Core's heap API does
+(`LowerCompositesRef.heapApiPass`), and the heap is made explicit over objects (`HeapExplicit`).
+Every route runs these passes; each then drops the array types (`HeapExplicit.dropArrayTypes`,
+`dropArrayTypesToRef`). -/
 private def loweringFrontPasses : List Pass :=
   [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
-    constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass] ++
+    constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass, EntryReads.pass] ++
     sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
       HeapExplicit.heapInitFirst]
 

@@ -212,11 +212,12 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     (hgb : GlobalsBack (Program.unordered Γ).ctx s.env.factory p s.env.store σ₁ σG)
     (hrel : List.Rel₂ (HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG) lhs outs)
     (hup : UpdateStates σG lhs outs σ') :
-    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h', s.exn⟩
+    CallGoal Γ Γ' f s lhs n args md ⟨{ s.env with store := σ' }, h', s.exn, s.times⟩
       (requiresEvents (Program.unordered Γ).ctx p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents (Program.unordered Γ).ctx (entryChecks (Program.unordered Γ).ctx p)
           s.env.factory (heapStore σ₀ s.heap) ++
-        assumeEnsuresEvents (Program.unordered Γ).ctx p s.env.factory σ₀ (bindHeap σ₁ h')) := by
+        assumeEnsuresEvents (Program.unordered Γ).ctx p s.env.factory σ₀ s.heap
+          (bindHeap σ₁ h')) := by
   intro ann ts rv s' hs hse hts hlhs hargs hgr' hga hty
   obtain ⟨hgr, hwt, hcl, hcon⟩ := hgrows
   have hf : s.env.factory = f := hs.safe.1
@@ -251,15 +252,15 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
       hc.symm hk.symm (fun t => (run_elemTys hrun t).1) hcl
   have hcon' : HeapConstrained (Program.unordered Γ').ctx s.env.factory h' :=
     (heapConstrained_congr (Γ₁ := (Program.unordered Γ).ctx) (Γ₂ := (Program.unordered Γ').ctx)
-      hc.symm hk.symm).mp hcon
+      hc.symm hk.symm (run_stateFunctions (Γ' := Γ') hrun).symm).mp hcon
   have hcall : CallProc (Program.unordered Γ').ctx s' lhs n args md
-      ⟨{ s'.env with store := σ'' }, h', s'.exn⟩
+      ⟨{ s'.env with store := σ'' }, h', s'.exn, s'.times⟩
       (requiresEvents (Program.unordered Γ').ctx p' md s'.env.factory
           (bindHeap (bind σ₀ (ident heapVar) s.heap) s'.heap) ++
         checkEvents (Program.unordered Γ').ctx (entryChecks (Program.unordered Γ').ctx p')
           s'.env.factory (heapStore (bind σ₀ (ident heapVar) s.heap) s'.heap) ++
         assumeEnsuresEvents (Program.unordered Γ').ctx p' s'.env.factory
-          (bind σ₀ (ident heapVar) s.heap) (bindHeap σ₁' h')) := by
+          (bind σ₀ (ident heapVar) s.heap) s'.heap (bindHeap σ₁' h')) := by
     refine .abstract hfp' (hl.isAbstract.trans habs) hcf' hss' (hf' ▸ hhav') (hf' ▸ hh't) ?_
       (hf' ▸ hss1') hnd ?_ ?_ ?_ hup'
     · rw [hf']
