@@ -427,6 +427,7 @@ import Strata.Transform.ContextualRewrite.CFGPass
 import Strata.Transform.ContextualRewrite.CFGCorrect
 import Strata.Transform.ContextualRewrite.GatesCorrect
 import Strata.Transform.ContextualRewriteCorrect
+import Strata.Transform.ContextualRewriteProps
 
 /- The monadic interpreter: the monad-generic engine, its soundness and completeness against
    the reference event semantics, Core's instantiation, the `EvalM`
@@ -510,6 +511,7 @@ import Strata.Languages.Core.PathExplorer.TreeRun.Names
 import Strata.Languages.Core.PathExplorer.TreeRun.Tree
 import Strata.Languages.Core.PathExplorer.TreeRun.Scope
 import Strata.Languages.Core.PathExplorer.TreeRun.Structured
+import Strata.Languages.Core.PathExplorer.TreeRun.CFG
 import Strata.Languages.Core.PathExplorer.OblDecls
 import Strata.Languages.Core.PathExplorer.OblDefUse
 import Strata.Languages.Core.PathExplorer.Overapprox
@@ -519,8 +521,10 @@ import Strata.Languages.Core.PathExplorer.Typing
 import Strata.Languages.Core.PathExplorer.Typing.Core
 import Strata.Languages.Core.PathExplorer.Typing.Loop
 import Strata.Languages.Core.PathExplorer.Typing.Structured
+import Strata.Languages.Core.PathExplorer.Typing.CFG
 import Strata.Languages.Core.PathExplorer.OblEnd
 import Strata.Languages.Core.PathExplorer.ProcStart
+import Strata.Languages.Core.PathExplorer.ProcStartCFG
 import Strata.Languages.Core.PathExplorerOverapproxCorrect
 import Strata.Languages.Core.PathExplorer.OblRun
 import Strata.Languages.Core.PathExplorer.OblProc

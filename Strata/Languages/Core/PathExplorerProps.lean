@@ -16,6 +16,9 @@ import Strata.DL.Lambda.LExprProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Imperative.InterpreterConfigProps
 import Strata.Util.DecidableEqProps
+import Strata.Util.NameProofs
+import Strata.Util.ListUtilsProps
+import Strata.DL.Imperative.CFGProps
 
 /-! # Properties of the path explorer: merging, and options at their defaults
 
@@ -68,6 +71,11 @@ How a step can end a path: `infeasibleStatus_infeasible` (only as infeasible, at
 explorer's options at their defaults: `overPathLimit_none` (no path limit is reached).
 `contractWrapped_eq`: a procedure's body wrapped in its contract is the explorer's
 precondition assumes (`procPres`), the body and the postcondition checks (`procPosts`).
+
+The CFG `wrapCFG` makes of a CFG body `g`: its labels are its entry (`wrapEntry`), `g`'s labels
+and its exit (`wrapExit`), fresh for `g` (`wrapCFG_keys`, `wrapCFG_nodup`); each block is its
+entry block, a block of `g` with each `finish` made a jump to the exit (`WrapT`), or its exit
+block (`mem_wrapCFG`, `wrapCFG_lookup`, `wrapCFG_lookup_entry`, `wrapCFG_lookup_exit`).
 -/
 
 namespace Core.SymExec
@@ -1589,6 +1597,113 @@ theorem contractWrapped_eq (p : Procedure) (body : List Statement) :
   funext x
   simp only [Function.comp_apply]
   split <;> rfl
+
+/-! ## The wrapped CFG -/
+
+/-- Every label of `g` and its entry are among the labels the new ones avoid. -/
+private theorem mem_wrapUsed {g : Core.DetCFG} {l : String}
+    (h : l ∈ g.blocks.map (·.1) ∨ l = g.entry) : l ∈ wrapUsed g := by
+  unfold wrapUsed
+  rcases h with h | rfl
+  · exact Std.HashSet.mem_insert.2 (Or.inr (Std.HashSet.mem_ofList.2 (by
+      rw [Std.HashMap.contains_keys]; exact CFG.predMap_contains_of_mem g h)))
+  · exact Std.HashSet.mem_insert.2 (Or.inl (beq_self_eq_true _))
+
+/-- The wrapped CFG's entry label is no label of `g` nor its entry. -/
+theorem wrapEntry_ne {g : Core.DetCFG} {l : String}
+    (h : l ∈ g.blocks.map (·.1) ∨ l = g.entry) : wrapEntry g ≠ l := fun he =>
+  Strata.Name.freshName_not_mem (wrapUsed g) _ (he ▸ mem_wrapUsed h)
+
+/-- The wrapped CFG's exit label is no label of `g`, nor its entry, nor the new entry. -/
+theorem wrapExit_ne {g : Core.DetCFG} {l : String}
+    (h : l ∈ g.blocks.map (·.1) ∨ l = g.entry ∨ l = wrapEntry g) : wrapExit g ≠ l := fun he => by
+  have hmem : l ∈ (wrapUsed g).insert (wrapEntry g) := by
+    rcases h with h | h | rfl
+    · exact Std.HashSet.mem_insert.2 (Or.inr (mem_wrapUsed (.inl h)))
+    · exact Std.HashSet.mem_insert.2 (Or.inr (mem_wrapUsed (.inr h)))
+    · exact Std.HashSet.mem_insert.2 (Or.inl (beq_self_eq_true _))
+  rw [← he] at hmem
+  exact Strata.Name.freshName_not_mem _ _ hmem
+
+/-- A block of the wrapped CFG is its entry block, a block of `g` with a `finish` made a jump to
+    the exit, or its exit block. -/
+theorem mem_wrapCFG {g : Core.DetCFG} {pre post : List Command}
+    {lb : String × BasicBlock String Command Expression} (h : lb ∈ (wrapCFG g pre post).blocks) :
+    lb = (wrapEntry g, { cmds := pre, transfer := .jump g.entry }) ∨
+      (∃ b0, (lb.1, b0) ∈ g.blocks ∧ lb.2.cmds = b0.cmds ∧
+        (∀ md, b0.transfer = .finish md → lb.2.transfer = .jump (wrapExit g) md) ∧
+        (∀ c lt lf md, b0.transfer = .goto c lt lf md → lb.2.transfer = b0.transfer)) ∨
+      lb = (wrapExit g, { cmds := post, transfer := .finish #[] }) := by
+  unfold wrapCFG at h
+  simp only [List.cons_append, List.mem_cons, List.mem_append, List.mem_map,
+    List.not_mem_nil, or_false] at h
+  rcases h with rfl | (⟨⟨l, b⟩, hb, rfl⟩ | rfl)
+  · exact .inl rfl
+  · refine .inr (.inl ⟨b, hb, ?_, fun md hmd => ?_, fun c lt lf md hmd => ?_⟩)
+    · dsimp only; split <;> rfl
+    · dsimp only; rw [hmd]
+    · dsimp only; split <;> simp_all
+  · exact .inr (.inr rfl)
+
+/-- The labels of the wrapped CFG: its entry, `g`'s labels and its exit. -/
+theorem wrapCFG_keys (g : Core.DetCFG) (pre post : List Command) :
+    (wrapCFG g pre post).blocks.map Prod.fst =
+      wrapEntry g :: (g.blocks.map Prod.fst ++ [wrapExit g]) := by
+  simp only [wrapCFG, List.cons_append, List.map_cons, List.map_append, List.map_map]
+  refine congrArg _ (congrArg (· ++ _) (List.map_congr_left fun ⟨l, b⟩ _ => rfl))
+
+/-- The labels of the wrapped CFG are distinct when `g`'s are. -/
+theorem wrapCFG_nodup {g : Core.DetCFG} (pre post : List Command)
+    (hnd : (g.blocks.map Prod.fst).Nodup) : ((wrapCFG g pre post).blocks.map Prod.fst).Nodup := by
+  rw [wrapCFG_keys, List.nodup_cons, List.nodup_append]
+  refine ⟨fun h => ?_, ⟨hnd, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩,
+    fun a ha b hb hab => ?_⟩⟩
+  · rcases List.mem_append.1 h with h | h
+    · exact wrapEntry_ne (.inl h) rfl
+    · exact wrapExit_ne (.inr (.inr rfl)) (List.mem_singleton.1 h).symm
+  · rw [List.mem_singleton] at hb
+    subst hb hab
+    exact wrapExit_ne (.inl ha) rfl
+
+/-- The wrapped CFG fetches its entry block at its entry. -/
+theorem wrapCFG_lookup_entry {g : Core.DetCFG} (pre post : List Command)
+    (hnd : (g.blocks.map Prod.fst).Nodup) :
+    (wrapCFG g pre post).blocks.lookup (wrapEntry g) =
+      some { cmds := pre, transfer := .jump g.entry } :=
+  List.lookup_of_mem_nodup _ (wrapCFG_nodup pre post hnd) _ _ (by
+    unfold wrapCFG; exact List.mem_cons_self)
+
+/-- The wrapped CFG fetches its exit block at its exit. -/
+theorem wrapCFG_lookup_exit {g : Core.DetCFG} (pre post : List Command)
+    (hnd : (g.blocks.map Prod.fst).Nodup) :
+    (wrapCFG g pre post).blocks.lookup (wrapExit g) =
+      some { cmds := post, transfer := .finish #[] } :=
+  List.lookup_of_mem_nodup _ (wrapCFG_nodup pre post hnd) _ _ (by
+    unfold wrapCFG
+    exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_singleton_self _)))
+
+/-- What the wrapped CFG makes of the transfer of a block `b` of `g`: a `finish` becomes a jump to
+    the exit, a jump stays. -/
+@[expose] def WrapT (g : Core.DetCFG) (b : BasicBlock String Command Expression)
+    (tr : TransferCmd String Expression) : Prop :=
+  (∀ md, b.transfer = .finish md → tr = .jump (wrapExit g) md) ∧
+    ∀ c lt lf md, b.transfer = .goto c lt lf md → tr = b.transfer
+
+/-- The wrapped CFG fetches, at a label of `g`, the block of `g` there with its transfer
+    wrapped (`WrapT`). -/
+theorem wrapCFG_lookup {g : Core.DetCFG} (pre post : List Command)
+    (hnd : (g.blocks.map Prod.fst).Nodup) {l : String} {b : BasicBlock String Command Expression}
+    (hl : g.blocks.lookup l = some b) :
+    ∃ b', (wrapCFG g pre post).blocks.lookup l = some b' ∧ b'.cmds = b.cmds ∧
+      WrapT g b b'.transfer := by
+  refine ⟨_, List.lookup_of_mem_nodup _ (wrapCFG_nodup pre post hnd) _ _ (by
+    unfold wrapCFG
+    exact List.mem_cons_of_mem _ (List.mem_append_left _
+      (List.mem_map_of_mem (List.mem_of_lookup_eq_some hl)))), ?_, fun md hmd => ?_,
+    fun c lt lf md hmd => ?_⟩
+  · dsimp only; split <;> rfl
+  · dsimp only; rw [hmd]
+  · dsimp only; split <;> simp_all
 
 end -- public section
 

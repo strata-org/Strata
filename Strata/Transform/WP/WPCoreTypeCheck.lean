@@ -339,15 +339,6 @@ private theorem paramTys_of_procBodyScopes {P : Program} {C : LContext CoreLPara
   rw [ListMap.keys_eq_map_fst, ListMap.keys_eq_map_fst] at hc
   exact get?_params hin hout hold hc
 
-/-- The scopes of a procedure's preconditions declare their variables as the scopes of its body
-    do, over global scopes declaring nothing. -/
-private theorem procBodyScopes_of_procInputScopes {ts : TypeScopes} {p : Procedure}
-    (hts : ∀ x, ts.find? x = none) {x : Expression.Ident} {T : Expression.Ty}
-    (h : (procInputScopes ts p).find? x = some T) : (procBodyScopes ts p).find? x = some T := by
-  rw [procInputScopes, Strata.Util.HMaps.find?_push, hts x, Option.or_none] at h
-  rw [procBodyScopes_find?, h]
-  rfl
-
 /-- The parameter types of a well-typed procedure without type parameters are ground. -/
 private theorem ground_paramTys {P : Program} {C : LContext CoreLParams} {ts : TypeScopes}
     {p : Procedure} (hp : ProcWellTyped P C ts p) (hta : p.header.typeArgs = [])

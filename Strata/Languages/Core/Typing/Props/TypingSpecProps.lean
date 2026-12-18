@@ -27,6 +27,7 @@ import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LTyProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
+import Strata.DL.Imperative.BasicBlockProps
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.LTyUnifyProps
@@ -69,6 +70,9 @@ Further key results:
   declaration adds to the context only functions it adds to that factory
   (`DeclWellTyped.functions_mem`).
 * `CFGWellTypedWith.block_typed`: every block of a typed graph has typed commands and guard.
+* `ExprWellTyped.exprAnn`, `ExprWellTyped.freeVars_typed`: a typed expression annotates every
+  free variable, with the type its scopes give it. `TransferWellTyped.targets`: every target of
+  a typed transfer is in `R`, with scopes extending the target's.
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
   keep the typing of its commands and guards, the types the original context registers and its
   constructors.
@@ -89,8 +93,11 @@ Further key results:
   `ProcWellTyped.declTysScoped` says the type variables of its local declarations and call type
   arguments are type parameters of the procedure.
 * `procBodyScopes_find?_some`, `procBodyScopes_find?_none`: which names a procedure's body scope
-  binds, and at which types. `procBodyScopes_inst`: the body scope of an instance of a procedure
-  is that of the procedure with the type arguments substituted.
+  binds, and at which types; `procBodyScopes_find?_eq`: over global scopes that bind nothing,
+  alike for every global scope; `procBodyScopes_of_procInputScopes`: over global scopes that bind
+  nothing, the body scope declares what the precondition scope declares. `procBodyScopes_inst`:
+  the body scope of an instance of a procedure is that of the procedure with the type arguments
+  substituted.
 * `AnnotsKnown.mono`, `AnnotsKnown.of_knownTypes_eq`, `AnnotsKnown.replaceUserProvidedType`:
   known annotations stay known in a context with more (or the same) registered types, and after
   rewriting the annotations by a map that keeps known instances known.
@@ -1177,6 +1184,21 @@ theorem procBodyScopes_find?_none {ts : TypeScopes} {proc : Procedure} {x : Core
     obtain ⟨t', ht⟩ := formalsScope_find?_isSome_of_mem_keys _ hmem
     rw [ht] at hold
     exact nomatch hold
+
+/-- Over global scopes that bind nothing, two procedure body scopes declare alike. -/
+theorem procBodyScopes_find?_eq {ts ts' : TypeScopes} (hts : ∀ x, ts.find? x = none)
+    (hts' : ∀ x, ts'.find? x = none) (q : Procedure) (x : CoreIdent) :
+    (procBodyScopes ts q).find? x = (procBodyScopes ts' q).find? x := by
+  simp only [procBodyScopes, HMaps.find?_push, hts, hts']
+
+/-- The scopes of a procedure's preconditions declare their variables as the scopes of its body
+    do, over global scopes declaring nothing. -/
+theorem procBodyScopes_of_procInputScopes {ts : TypeScopes} {p : Procedure}
+    (hts : ∀ x, ts.find? x = none) {x : Expression.Ident} {T : Expression.Ty}
+    (h : (procInputScopes ts p).find? x = some T) : (procBodyScopes ts p).find? x = some T := by
+  rw [procInputScopes, HMaps.find?_push, hts x, Option.or_none] at h
+  rw [procBodyScopes_find?, h]
+  rfl
 
 /-- A procedure that occurs in a program's declarations is what `Program.Procedure.find?`
     returns for its own name, provided the names the program declares as procedures are
@@ -2552,6 +2574,39 @@ theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : Type
       obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 (h.2.2.opsKnown o ho)
       rw [hext.functions _ _ hf]; rfl,
      LExpr.ctorsIn_mono (FactoryG.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+
+/-- An expression the type checker types annotates every free variable. -/
+theorem ExprWellTyped.exprAnn {C : LContext CoreLParams} {ts : TypeScopes}
+    {e : Expression.Expr} {mty : LMonoTy} (h : ExprWellTyped C ts e mty) :
+    Lambda.exprAnn e = true :=
+  List.all_eq_true.2 fun p hp => h.1.freeVars_annotated p.1 p.2 hp
+
+/-- The free variables of an expression the type checker types are annotated with the types its
+    scopes give them. -/
+theorem ExprWellTyped.freeVars_typed {C : LContext CoreLParams} {ts : TypeScopes}
+    {e : Expression.Expr} {mty : LMonoTy} (he : ExprWellTyped C ts e mty) :
+    ∀ x t?, (x, t?) ∈ e.freeVars → ∃ s, t? = some s ∧ ts.find? x = some (.forAll [] s) := by
+  intro x t? hx
+  obtain ⟨s, rfl⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated x t? hx)
+  exact ⟨s, rfl, he.2.2.fvarsDeclared x s hx⟩
+
+/-- Every target of a transfer the type checker types is in `R`, with scopes extending the
+    target's. -/
+theorem TransferWellTyped.targets {C : LContext CoreLParams} {R : String → Prop}
+    {Γ : String → TypeScopes} {ts : TypeScopes}
+    {tr : TransferCmd String Expression} (h : TransferWellTyped C R Γ ts tr) :
+    ∀ t ∈ tr.targets, R t ∧ ScopeExtends (Γ t) ts := by
+  intro t ht
+  cases h with
+  | condGoto p lt lf md _ hlt hlf hxt hxf =>
+    rcases (TransferCmd.mem_targets_condGoto ..).1 ht with rfl | rfl
+    · exact ⟨hlt, hxt⟩
+    · exact ⟨hlf, hxf⟩
+  | finish md => simp at ht
+  | nondetGoto lt lf md hlt hlf hxt hxf =>
+    rcases (TransferCmd.mem_targets_nondetGoto ..).1 ht with rfl | rfl
+    · exact ⟨hlt, hxt⟩
+    · exact ⟨hlf, hxf⟩
 
 /-- An expression typed in scopes that bind nothing has no free variables. -/
 theorem ExprWellTyped.freeVars_eq_nil {C : LContext CoreLParams} {ts : TypeScopes}

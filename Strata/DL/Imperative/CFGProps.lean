@@ -39,6 +39,7 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `succMap_getD_of_mem`, `succMap_contains_iff`: the same, by a block's membership and as an iff
   with `labels`; `predMap_iff`: with unique labels, `predMap` is the reverse of `succMap`.
 * `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it.
+* `predMap_contains_of_mem`: every label of the graph is a key of the predecessor map.
 
 A loop over a list ends with its invariant when each step keeps the invariant and lowers a
 measure that starts below the list's length (`forIn_fuel`). The measures weigh the entries of a
@@ -876,6 +877,52 @@ private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
         · exact .inl h
         · exact absurd h.symm htv
         · exact .inr ⟨rfl, h⟩
+
+/-- Every label of the graph is a key of `predMap`. -/
+theorem predMap_contains_of_mem (cfg : CFG String (BasicBlock String CmdT P)) {l : String}
+    (h : l ∈ cfg.blocks.map (·.1)) : cfg.predMap.contains l = true := by
+  rw [predMap_eq]
+  have hsnd : ∀ (L : List (String × BasicBlock String CmdT P))
+      (m : Std.HashMap String (List String)), m.contains l = true →
+      (L.foldl (fun m lb => lb.2.transfer.targets.foldl
+        (fun m s => m.insert s (lb.1 :: m.getD s [])) m) m).contains l = true := by
+    intro L
+    induction L with
+    | nil => intro m hm; exact hm
+    | cons lb L ih =>
+      intro m hm
+      refine ih _ ?_
+      dsimp only
+      generalize lb.2.transfer.targets = ts
+      induction ts generalizing m with
+      | nil => exact hm
+      | cons t ts ih' => exact ih' _ (by rw [Std.HashMap.contains_insert, hm, Bool.or_true])
+  have hfst : ∀ (L : List (String × BasicBlock String CmdT P))
+      (m : Std.HashMap String (List String)), (l ∈ L.map (·.1) ∨ m.contains l = true) →
+      (L.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m)
+        m).contains l = true := by
+    intro L
+    induction L with
+    | nil => intro m hm; simpa using hm
+    | cons lb L ih =>
+      intro m hm
+      refine ih _ ?_
+      dsimp only
+      by_cases hl : l = lb.1
+      · subst hl
+        refine Or.inr ?_
+        split
+        · rw [Std.HashMap.contains_insert]; simp
+        · rename_i hc; simpa using hc
+      · simp only [List.map_cons, List.mem_cons] at hm
+        rcases hm with (hm | hm) | hm
+        · exact absurd hm hl
+        · exact Or.inl hm
+        · refine Or.inr ?_
+          split
+          · rw [Std.HashMap.contains_insert, hm, Bool.or_true]
+          · exact hm
+  exact hsnd _ _ (hfst _ _ (Or.inl h))
 
 /-- `predMap` lists, for each label, the blocks that jump to it. -/
 theorem mem_predMap (cfg : CFG String (BasicBlock String CmdT P)) (p v : String) :

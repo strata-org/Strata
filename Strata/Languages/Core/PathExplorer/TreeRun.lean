@@ -10,6 +10,7 @@ public import Strata.Languages.Core.PathExplorer.TreeRun.Names
 public import Strata.Languages.Core.PathExplorer.TreeRun.Tree
 public import Strata.Languages.Core.PathExplorer.TreeRun.Scope
 public import Strata.Languages.Core.PathExplorer.TreeRun.Structured
+public import Strata.Languages.Core.PathExplorer.TreeRun.CFG
 
 /-! # The path explorer's runs: tree shape, scoping, typing facts
 
@@ -25,4 +26,7 @@ The facts about the path explorer's runs that the obligation program relies on, 
 * `TreeRun.Structured`: the instances for structured bodies and the procedure-level results
   (`exploreProcWith_structured_treeShaped`, `exploreProcWith_structured_typed`,
   `exploreProcWith_structured_scoped`, `exploreProcWith_structured_rootEmpty`).
+* `TreeRun.CFG`: the instances for CFG bodies and the procedure-level results
+  (`exploreProcWith_cfg_treeShaped`, `exploreProcWith_cfg_typed`, `exploreProcWith_cfg_scoped`,
+  `exploreProcWith_cfg_rootEmpty`).
 -/

@@ -1702,6 +1702,18 @@ private def procNames (p : Procedure) : List String :=
     (HasVarsImp.definedVars (P := Expression) p.body false ++
       HasVarsImp.modifiedVars (P := Expression) p.body ++ Procedure.getVars p).map (·.name)
 
+/-- The labels the new labels of `wrapCFG` avoid: `predMap`'s keys and `g`'s entry. -/
+@[expose] def wrapUsed (g : Core.DetCFG) : Std.HashSet String :=
+  (Std.HashSet.ofList g.predMap.keys).insert g.entry
+
+/-- The entry label of `wrapCFG g`, fresh for `wrapUsed g`. -/
+@[expose] def wrapEntry (g : Core.DetCFG) : String :=
+  Strata.Name.freshName (wrapUsed g) "$__symexec_entry"
+
+/-- The exit label of `wrapCFG g`, fresh for `wrapUsed g` and `wrapEntry g`. -/
+@[expose] def wrapExit (g : Core.DetCFG) : String :=
+  Strata.Name.freshName ((wrapUsed g).insert (wrapEntry g)) "$__symexec_exit"
+
 /-- The CFG a run of a CFG body `g` executes: a new entry block running `pre` (the
     precondition assumes) and jumping to `g`'s entry, `g`'s blocks with every `finish` replaced
     by a jump to a new exit block, and that exit block, running `post` (the checked
@@ -1709,9 +1721,8 @@ private def procNames (p : Procedure) : List String :=
     entry of `g`, nor each other (`Strata.Name.freshName` over the keys of `predMap` and `g`'s
     entry). -/
 def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
-  let used : Std.HashSet String := (Std.HashSet.ofList g.predMap.keys).insert g.entry
-  let entry := Strata.Name.freshName used "$__symexec_entry"
-  let exit := Strata.Name.freshName (used.insert entry) "$__symexec_exit"
+  let entry := wrapEntry g
+  let exit := wrapExit g
   let blocks : List (String × BasicBlock String Command Expression) := g.blocks.map fun (l, b) =>
     (l, match b.transfer with
       | .finish md => { b with transfer := .jump exit md }

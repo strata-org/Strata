@@ -280,7 +280,7 @@ theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLPa
     refine ⟨l, chk.expr, chk.md, .inl rfl, fun x hx => ?_⟩
     obtain ⟨T, hT⟩ := Option.isSome_iff_exists.1
       (fv_declared (hproc.preconditionsTyped chk (hcl _ l chk hm)) hx)
-    simp [WP.procBodyScopes_of_procInputScopes hts hT]
+    simp [procBodyScopes_of_procInputScopes hts hT]
   have hbc := stmts_closed hss
     (freeVars_checks hpost (X := []) fun _ h => by simp [Block.freeVars] at h)
   have hcw : ∀ x ∈ Block.freeVars (p.contractWrapped body),
