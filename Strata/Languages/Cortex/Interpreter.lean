@@ -420,8 +420,8 @@ carries the tag of its type from its allocation, or from the choice of a havoc'd
 reference with a non-negative address and a tag is tested by that tag whether or not the heap has
 an object at its address, and only a reference to no object (a negative address) stops the run.
 `instanceOfComponent` looks up the array, to learn its element type. -/
-@[expose] def extCmd [HeapEffects m] (prog : UnorderedProgram) (fuel : Nat) (f : LFactory)
-    (σ : Store) : IRCmd → m Store
+@[expose] def extCmdWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) (fuel : Nat)
+    (f : LFactory) (σ : Store) : IRCmd → m Store
   | .cmd (.set (.var x) (.det (.read _ (.field o r) _)) _) => do
     let hs ← readHeap σ x
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)
@@ -452,11 +452,11 @@ an object at its address, and only a reference to no object (a negative address)
       let v ← evalExpr fuel f σ o
       liveRef v
       match refTag? v with
-      | some tag => setVar σ x (boolLit (tagIsSubtype prog (LowerComposites.arrayTypes prog) tag t))
+      | some tag => setVar σ x (boolLit (tagIsSubtype prog arrays tag t))
       | none => stop .illTypedValue
   | .newArray x ety len _ => do
     let t ← monoOf ety
-    if !(LowerComposites.arrayTypes prog).contains (arrayTy t) then
+    if !arrays.contains (arrayTy t) then
       throwThe StopReason (.typeError s!"unknown array type {arrayTy t}")
     let k ← intValue (← evalExpr fuel f σ len)
     if k < 0 then throwThe StopReason (.negativeArrayLength k)
@@ -505,7 +505,7 @@ an object at its address, and only a reference to no object (a negative address)
       liveRef ov
       match refTag? ov with
       | some tag =>
-        setVar σ x (boolLit (tagIsSubtype prog (LowerComposites.arrayTypes prog) tag
+        setVar σ x (boolLit (tagIsSubtype prog arrays tag
           (prog.componentOf et)))
       | none => stop .illTypedValue
   | .opaque .. => throwThe StopReason (.notLowered "opaque")
@@ -531,6 +531,11 @@ an object at its address, and only a reference to no object (a negative address)
       let k ← HeapEffects.takeSnapshot σ.get
       pure (σ.update (snapIndexVar l) (intLit k))
   | _ => pure σ
+
+/-- `extCmdWith` at the array types of `prog` (`LowerComposites.arrayTypes`). -/
+@[expose] def extCmd [HeapEffects m] (prog : UnorderedProgram) (fuel : Nat) (f : LFactory)
+    (σ : Store) : IRCmd → m Store :=
+  extCmdWith prog (LowerComposites.arrayTypes prog) fuel f σ
 
 @[expose] def callArgs (p : Procedure) (lhs : List Core.Expression.Ident)
     (args : List Expr) : Option (List (CallArg CortexExpression)) :=
@@ -565,11 +570,12 @@ runs. -/
   | .set (.var x) (.det (.read _ (.var _) _)) _ => (atLabel? x).isSome
   | _ => false
 
-@[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m
+@[expose] def viewWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) :
+    IRCmd → CmdView CortexExpression IRCmd Hdr m
   | c@(.cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _)) | c@(.cmd (.set (.field _ _) (.det _) _)) =>
     .ext fun fuel env => do
       pure (.done (← stopAtUnspecified fuel env.factory env.store.get (extExprs c)
-        (extCmd prog fuel env.factory env.store c)))
+        (extCmdWith prog arrays fuel env.factory env.store c)))
   | .cmd c =>
     -- A stop ends the run here, rather than continuing on values a frontend invented.
     match c with
@@ -578,7 +584,7 @@ runs. -/
       | none => .base c
     | _ =>
       if atVarRead c then
-        .ext fun fuel env => do pure (.done (← extCmd prog fuel env.factory env.store (.cmd c)))
+        .ext fun fuel env => do pure (.done (← extCmdWith prog arrays fuel env.factory env.store (.cmd c)))
       else .ext fun fuel env => do
         pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
           (stepBaseCmdStore (P := CortexExpression) fuel env.factory env.store c)))
@@ -595,7 +601,11 @@ runs. -/
   | .throw _ _ => .ext fun _ _ => throwThe StopReason .exceptionsUnsupported
   | c => .ext fun fuel env => do
     pure (.done (← stopAtUnspecified fuel env.factory env.store.get (extExprs c)
-      (extCmd prog fuel env.factory env.store c)))
+      (extCmdWith prog arrays fuel env.factory env.store c)))
+
+/-- `viewWith` at the array types of `prog`. -/
+@[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m :=
+  viewWith prog (LowerComposites.arrayTypes prog)
 
 /-- A free precondition becomes a `Free` check, assumed at a call and not checked; any other
 precondition a `Default` one. -/
@@ -631,11 +641,18 @@ precondition a `Default` one. -/
 @[expose] def locatedAt {α : Type} (md : MD) (x : m α) : m α :=
   tryCatchThe StopReason x fun e => throwThe StopReason (e.locate md)
 
-@[expose] def stepper [HeapEffects m] (prog : UnorderedProgram) :
+/-- The stepper of the interpreter, at the array types `arrays` of `prog`. A run binds
+`LowerComposites.arrayTypes prog` once and passes it here (`startProc`), since computing it is a
+traversal of the whole program. -/
+@[expose] def stepperWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) :
     Imperative.StepCmdM CortexExpression IRCmd m :=
   fun fuel env c =>
-    locatedAt (IRCmd.md c) (stepCmdWith (view prog) (fun c x => locatedAt (IRCmd.md c) x)
+    locatedAt (IRCmd.md c) (stepCmdWith (viewWith prog arrays) (fun c x => locatedAt (IRCmd.md c) x)
       (calleeTable prog) .execute Imperative.defaultMaxCallDepth fuel env c)
+
+@[expose] def stepper [HeapEffects m] (prog : UnorderedProgram) :
+    Imperative.StepCmdM CortexExpression IRCmd m :=
+  stepperWith prog (LowerComposites.arrayTypes prog)
 
 /-- The first source location the run reaches from `cmds` and then `tr`: the passes that lower a program add commands
 and jumps without one, as the prologue of an entry, which runs before its first command. A jump without a location
@@ -761,13 +778,16 @@ otherwise the body's CFG unchanged. -/
 /-- Start `p` as the program's entry: its frame has no caller to take the globals from, so
 the globals are defined by running `globalInit` first, in a block in front of the body. -/
 def startProc (prog : UnorderedProgram) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM Config := do
+  -- Bound once for the run and passed to `stepperWith`, not through `stepper prog`, which is equal
+  -- but may recompute it at each step.
+  let arrays := LowerComposites.arrayTypes prog
   match p.body with
   | none => throwThe StopReason (.procedureWithoutBody p.name)
   | some body =>
     let outs ← (p.outputs.map Prod.snd).mapM (chooseTyped f Store.empty)
     let σ₀ := Store.empty.bindPositional (p.outputs.map Prod.fst) outs
     let g := entryCfg prog body
-    runCFG (stepper prog).toStore fuel (.atBlock g g.entry { store := σ₀, factory := f })
+    runCFG (stepperWith prog arrays).toStore fuel (.atBlock g g.entry { store := σ₀, factory := f })
 
 def invariantsAsAsserts (b : Body) : Body :=
   { b with

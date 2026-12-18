@@ -538,7 +538,7 @@ theorem view_cmd_heap (prog : UnorderedProgram) {c : Cmd CortexExpression}
     ⟨x, mm, y, ty, md, rfl, hx⟩
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
-  · simp only [view, atVarRead, hx, ite_true]
+  · simp only [view, viewWith, atVarRead, hx, ite_true]
     exact ⟨_, rfl⟩
 
 /-- `view prog` on an assertion: an extension command when it stops the run, else a base command. -/
@@ -548,7 +548,7 @@ theorem view_cmd_assert (prog : UnorderedProgram) (l : String) (e : CortexExpres
       match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base (.assert l e md) := by
-  cases hs : stopSummary? e md <;> simp [view, hs]
+  cases hs : stopSummary? e md <;> simp [view, viewWith, hs]
 
 /-- `view prog` runs every other base command as an extension command: the step of the base
 command, under `stopAtUnspecified`. -/
@@ -566,7 +566,7 @@ theorem view_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
         | rfl
         | (simp [heapAccess] at hh; done)
         | (simp only [heapAccess, atVarRead] at hh
-           simp only [view, atVarRead, hh, Bool.false_eq_true, ite_false])
+           simp only [view, viewWith, atVarRead, hh, Bool.false_eq_true, ite_false])
   case assert => exact absurd rfl (hc _ _ _)
   all_goals rfl
 
@@ -660,14 +660,14 @@ private theorem kind_of_view {prog : UnorderedProgram} (c : IRCmd) :
       exact ⟨fun b h => by simp [hv] at h, fun _ _ _ _ h => by simp [hv] at h,
         fun _ _ => kind_cmd_other prog hh hna⟩
   case call lhs n args md =>
-    simp only [view, kind]
+    simp only [view, viewWith, kind]
     cases hp : prog.findProcedure? n with
     | none => simp
     | some p =>
       cases hb : callsWithoutBody p
       · cases hc : callArgs p lhs args <;> simp [hb, hc]
       · simp [hb]
-  all_goals simp [view, kind]
+  all_goals simp [view, viewWith, kind]
 
 /-- A Core value a runtime value denotes is a value of some type (its own sort). -/
 private theorem typed_of_denotes {F : CortexExpression.Factory} {r : CortexExpression.Expr}
@@ -1020,7 +1020,7 @@ private theorem extCmd_cast_ok (hc : ExtCtx F env) (hH : HState.Denoting F st.hs
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.cast x ty e mode md)) o st =
       (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.cast x ty e mode md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨r, s1, h1, h⟩ := hostRun_bind_ok h
   obtain ⟨rfl, w, hw, hdw⟩ := hc.evalExpr h1
   obtain ⟨rfl, hx, rfl⟩ := hostRun_setVar h
@@ -1039,7 +1039,7 @@ private theorem extCmd_new_ok (hc : ExtCtx F env) (hG : HeapFactoryOk prog F)
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.new x c [] md)) o st =
       (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.new x c [] md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   split at h
   · exact absurd h hostRun_throw_bind_ne
   rename_i hnone
@@ -1064,7 +1064,7 @@ private theorem extCmd_readField_ok (hc : ExtCtx F env) (hH : HState.Denoting F 
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store
       (.cmd (.set (.var x) (.det (.read mm (.field obj r) ty)) md))) o st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.cmd (.set (.var x) (.det (.read mm (.field obj r) ty)) md)) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   obtain ⟨rfl, ⟨rec, hrc, hhr⟩, hrec⟩ := hostRun_readHeap hc.den h1
   obtain ⟨ro, s2, h2, h⟩ := hostRun_bind_ok h
@@ -1093,7 +1093,7 @@ private theorem extCmd_writeField_ok (hc : ExtCtx F env) (hH : HState.Denoting F
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.writeField obj r e md)) o
       st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.writeField obj r e md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   simp only [hostRun_getHeap, Prod.mk.injEq, Except.ok.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
@@ -1128,7 +1128,7 @@ private theorem extCmd_instanceOf_ok (hc : ExtCtx F env) (hH : HState.Denoting F
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.instanceOf x obj ty md)) o
       st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.instanceOf x obj ty md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   split at h
   · exact absurd h hostRun_throwCortex_ne
   · rename_i t ht
@@ -1159,7 +1159,7 @@ private theorem extCmd_newArray_ok (hc : ExtCtx F env) (hG : HeapFactoryOk prog 
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.newArray x ety len md)) o
       st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.newArray x ety len md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨t, s1, h1, h⟩ := hostRun_bind_ok h
   obtain ⟨rfl, ht⟩ := hostRun_monoOf h1
   split at h
@@ -1198,7 +1198,7 @@ private theorem extCmd_readElem_ok (hc : ExtCtx F env) (hH : HState.Denoting F s
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.readElem x arr idx ety md))
       o st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.readElem x arr idx ety md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   obtain ⟨rfl, ⟨rec, hrc, hhr⟩, hrec⟩ := hostRun_readHeap hc.den h1
   obtain ⟨ra, s2, h2, h⟩ := hostRun_bind_ok h
@@ -1240,7 +1240,7 @@ private theorem extCmd_writeElem_ok (hc : ExtCtx F env) (hH : HState.Denoting F 
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.writeElem arr idx e ety md))
       o st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.writeElem arr idx e ety md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   simp only [hostRun_getHeap, Prod.mk.injEq, Except.ok.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
@@ -1285,7 +1285,7 @@ private theorem extCmd_arrayLength_ok (hc : ExtCtx F env) (hH : HState.Denoting 
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store (.arrayLength x arr md)) o
       st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.arrayLength x arr md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   simp only [hostRun_getHeap, Prod.mk.injEq, Except.ok.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
@@ -1314,7 +1314,7 @@ private theorem extCmd_instanceOfComponent_ok (hc : ExtCtx F env) (hH : HState.D
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store
       (.instanceOfComponent x obj arr md)) o st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.instanceOfComponent x obj arr md) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨hs, s1, h1, h⟩ := hostRun_bind_ok h
   simp only [hostRun_getHeap, Prod.mk.injEq, Except.ok.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
@@ -1357,7 +1357,7 @@ private theorem extCmd_readVarAt_ok (hc : ExtCtx F env) (hH : HState.Denoting F 
     (h : hostRun (extCmd (m := HostM) prog fuel env.factory env.store
       (.cmd (.set (.var x) (.det (.read mm (.var y) ty)) md))) o st = (.ok σ', st')) :
     ExtCmdOk prog F env st st' (.cmd (.set (.var x) (.det (.read mm (.var y) ty)) md)) σ' := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   obtain ⟨rec, s1, h1, h⟩ := hostRun_bind_ok h
   obtain ⟨rfl, hrec, hm⟩ := hostRun_snapshotFor hc.den h1
   rcases hw : (if (atLabel? y).isSome then none else rec.bind fun p => p.1 y).or
@@ -1403,7 +1403,7 @@ private theorem extCmd_snapshot_ok (hc : ExtCtx F env) (hH : HState.Denoting F s
       (.ok σ', st')) :
     SnapsDenoting F st' ∧ st'.trace = st.trace ∧ st'.hs = st.hs ∧
       Calls.ExtStepOk (sem prog) F env (glob st) (.snapshot l md) (.done σ') (glob st') [] := by
-  simp only [extCmd] at h
+  simp only [extCmd, extCmdWith] at h
   by_cases hl : l = releaseLabel
   · subst hl
     simp only [eq_self, ↓reduceIte] at h
@@ -1532,7 +1532,7 @@ theorem viewSound (prog : UnorderedProgram) :
         subst h
         rfl
       · rw [view_cmd_other prog hh hna] at h; cases h
-    all_goals (simp only [view] at h <;> (repeat' split at h) <;> simp at h)
+    all_goals (simp only [view, viewWith] at h <;> (repeat' split at h) <;> simp at h)
   call c n args md inst h := (kind_of_view c).2.1 n args md inst h
   ext_kind c run h := (kind_of_view c).2.2 run h
   ext F fuel c run env r o st st' γ hvc hr hfac hEval hden hrf henv hγ := by
@@ -1548,15 +1548,15 @@ theorem viewSound (prog : UnorderedProgram) :
       rcases cmd_cases c with hh | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
       · rcases heapAccess_cases hh with ⟨x, mm, o', r', ty, md', rfl⟩ | ⟨o', r', v, md', rfl⟩ |
           ⟨x, mm, y, ty, md', rfl, hx⟩
-        · simp only [view, Calls.CmdView.ext.injEq] at hvc
+        · simp only [view, viewWith, Calls.CmdView.ext.injEq] at hvc
           subst hvc
           obtain ⟨σ', rfl, h1⟩ := extRun_ok hr
           exact ext_of_ok hG hS (extCmd_readField_ok hc hH hS h1)
-        · simp only [view, Calls.CmdView.ext.injEq] at hvc
+        · simp only [view, viewWith, Calls.CmdView.ext.injEq] at hvc
           subst hvc
           obtain ⟨σ', rfl, h1⟩ := extRun_ok hr
           exact ext_of_ok hG hS (extCmd_writeField_ok hc hH h1)
-        · simp only [view, atVarRead, hx, ite_true, Calls.CmdView.ext.injEq] at hvc
+        · simp only [view, viewWith, atVarRead, hx, ite_true, Calls.CmdView.ext.injEq] at hvc
           subst hvc
           obtain ⟨σ', s, h1, h2⟩ := hostRun_bind_ok hr
           simp only [hostRun_pure, Prod.mk.injEq, Except.ok.injEq] at h2
@@ -1572,7 +1572,7 @@ theorem viewSound (prog : UnorderedProgram) :
         subst hvc
         exact base_ok hc hfac hna ⟨rfl, hH, hG, hS⟩ hr
     case call lhs n args md =>
-      simp only [view] at hvc
+      simp only [view, viewWith] at hvc
       revert hvc
       cases hp : prog.findProcedure? n with
       | none => simp
@@ -1588,7 +1588,7 @@ theorem viewSound (prog : UnorderedProgram) :
           rintro rfl
           exact absurd hr hostRun_throwCortex_ne
     all_goals
-      simp only [view, Calls.CmdView.ext.injEq] at hvc
+      simp only [view, viewWith, Calls.CmdView.ext.injEq] at hvc
       subst hvc
     case virtualCall => exact absurd hr hostRun_throwCortex_ne
     case throw => exact absurd hr hostRun_throwCortex_ne
@@ -1612,7 +1612,7 @@ theorem viewSound (prog : UnorderedProgram) :
       rfl
     -- The `opaque` command, which `withOpaqueValues` lowers before a run.
     all_goals
-      simp only [extCmd] at h1
+      simp only [extCmd, extCmdWith] at h1
       exact absurd h1 hostRun_throwCortex_ne
 
 /-- A successful run of `locatedAt md x` is a successful run of `x`, with the same result and

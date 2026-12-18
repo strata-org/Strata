@@ -258,10 +258,11 @@ def numberLabels (blocks : List (Label × LBlock)) : List (Label × LBlock) :=
     | .cmd (.assert l e md) => if l.startsWith "constraint_" then (n + 1, .cmd (.assert s!"{l}_{n}" e md)) else (n, c)
     | .cmd (.assume l e md) => if l.startsWith "constraint_" then (n + 1, .cmd (.assume s!"{l}_{n}" e md)) else (n, c)
     | c => (n, c)
+  -- Accumulated in reverse, so that numbering a body is linear in its size.
   let (_, out) := blocks.foldl (fun (n, acc) (l, blk) =>
-    let (n', cmds) := blk.cmds.foldl (fun (n, cs) c => let (n', c') := step n c; (n', cs ++ [c'])) (n, [])
-    (n', acc ++ [(l, { blk with cmds })])) (0, [])
-  out
+    let (n', cmds) := blk.cmds.foldl (fun (n, cs) c => let (n', c') := step n c; (n', c' :: cs)) (n, [])
+    (n', (l, { blk with cmds := cmds.reverse }) :: acc)) (0, [])
+  out.reverse
 
 def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeArrays : Bool)
     (cs : List ConstrainedDecl) (fields : Std.HashMap String String)
