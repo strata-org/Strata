@@ -38,7 +38,9 @@ Key theorems:
     the CFG modifies (`CFGKeeps`).
   * `cfg_run_preserves_typedAt` — a CFG run keeps a typed slot at its type.
   * `CmdsRun.append_rest` / `CmdsRun.trans` / `CmdsRun.append` — runs of command lists
-    extend and compose. -/
+    extend and compose.
+  * `StepCFGStarE.inBlock_append` — a run from inside a block runs a prefix of its first
+    commands, or all of them and then goes on. -/
 
 /-- Monotonicity of `StepCFGGeneric` in the command relation: a step for `EvalCommand` is a step
 for any `EvalCommand'` that holds whenever `EvalCommand` holds. Only the command rule reads the
@@ -346,5 +348,34 @@ theorem CmdsRun.append {σ σ₁ σ₂ : SemanticStore P} {cs cs' rest : List Cm
   (h.append_rest cs').trans (by simpa only [List.nil_append] using h')
 
 end CmdsRun
+
+section CmdsPrefix
+
+variable {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr} [HasBool P] [HasBoolOps P]
+  [HasVal P] [HasFvars P] {EvalCmd : EvalCmdParamE P CmdT EventT}
+
+/-- **A run from inside a block runs a prefix of its first commands, or all of them and then
+    goes on**: a run from a block whose residual commands are `cs ++ rest` is a run of a prefix
+    of `cs`, or a run of all of `cs` followed by a run from the block with the residual
+    commands `rest`. -/
+theorem StepCFGStarE.inBlock_append {G : CFG l (BasicBlock l CmdT P)} {t : l}
+    {tr : TransferCmd l P} {rest : List CmdT} :
+    ∀ (cs : List CmdT) {ρ : Env P} {trace : List EventT} {c : CFGConfig l CmdT P},
+      StepCFGStarE P EvalCmd (.inBlock G t (cs ++ rest) tr ρ) trace c →
+      (∃ σ' rest', CmdsRun EvalCmd ρ.factory ρ.store cs trace σ' rest') ∨
+      ∃ σ₁ t₁ t₂, trace = t₁ ++ t₂ ∧ CmdsRun EvalCmd ρ.factory ρ.store cs t₁ σ₁ [] ∧
+        StepCFGStarE P EvalCmd (.inBlock G t rest tr { store := σ₁, factory := ρ.factory }) t₂ c
+  | [], ρ, trace, c, h => .inr ⟨ρ.store, [], trace, rfl, .stop _ _, by cases ρ; exact h⟩
+  | x :: cs, ρ, trace, c, h => by
+    cases h with
+    | refl => exact .inl ⟨ρ.store, x :: cs, .stop _ _⟩
+    | step _ evs c₁ rest₁ _ hs hr =>
+      cases hs with
+      | step_cmd hx =>
+        rcases StepCFGStarE.inBlock_append cs hr with ⟨σ', r', hrun⟩ | ⟨σ₁, t₁, t₂, rfl, h1, h2⟩
+        · exact .inl ⟨σ', r', .step hx hrun⟩
+        · exact .inr ⟨σ₁, evs ++ t₁, t₂, by simp, .step hx h1, h2⟩
+
+end CmdsPrefix
 
 end Imperative

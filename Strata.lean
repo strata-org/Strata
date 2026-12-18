@@ -531,6 +531,7 @@ import Strata.Languages.Core.PathExplorer.Typing.CFG
 import Strata.Languages.Core.PathExplorer.OblEnd
 import Strata.Languages.Core.PathExplorer.ProcStart
 import Strata.Languages.Core.PathExplorer.ProcStartCFG
+import Strata.Languages.Core.PathExplorer.BridgeCFG
 import Strata.Languages.Core.PathExplorerOverapproxCorrect
 import Strata.Languages.Core.PathExplorer.OblRun
 import Strata.Languages.Core.PathExplorer.OblProc

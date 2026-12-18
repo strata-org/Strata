@@ -13,19 +13,20 @@ import all Strata.Transform.StructuredToUnstructuredNondetCorrect
 import Strata.Languages.Core.StatementSemanticsProps
 public import Strata.Transform.PassiveVC.StructuredDDR
 
-/-! # The lowering of a structured body simulates it
+/-! # Framing runs to the empty store, and the lowering of a structured body
 
-Two steps of the structured path of the passive VC phase:
+Two steps of the structured path of the passive VC phase, and the framing of a CFG run:
 
 * `frame_run`: a call-free, loop-free list without free variables whose declared names are
   undefined in `ρ` runs from `ρ` with its store emptied, with traces related by renaming
   (`EvRelI`) and terminal runs kept, through a masked store (`maskStore`, `maskCfg`);
+  `frame_cfg_run` is the same for a call-free CFG whose names are undefined in `ρ`;
 * `body_lift`: a run of a structured body from a store defining exactly the parameter and
   snapshot names is matched by a run of its lowering (`uniquifyLabels`, `uniquifyInits`,
   `stmtsToCFG`), events matched by `EvLe`, terminal runs by terminal runs with the same factory
   and the same values of those names.
 
-Key theorems: `frame_run`, `body_lift`. -/
+Key theorems: `frame_run`, `frame_cfg_run`, `body_lift`. -/
 
 namespace Core.PassiveVC
 open Imperative
@@ -379,6 +380,115 @@ theorem frame_run {π : String → Option Procedure} {ss : Statements}
   refine ⟨_, tr', he ▸ hrun, hrel, fun ρf hc => ?_⟩
   subst hc
   exact ⟨_, rfl⟩
+
+/-! ## Framing a CFG run to the empty store -/
+
+/-- A CFG configuration with its store masked by `J` (`maskStore`). -/
+private def maskCfgC (J : CoreStore) :
+    CFGConfig String Command Expression → CFGConfig String Command Expression
+  | .atBlock G t ρ => .atBlock G t { ρ with store := maskStore J ρ.store }
+  | .inBlock G t cs tr ρ => .inBlock G t cs tr { ρ with store := maskStore J ρ.store }
+  | .terminal ρ => .terminal { ρ with store := maskStore J ρ.store }
+
+/-- The configuration runs `G`, and the commands and the transfer left in it are of one block
+    of `G`. -/
+private def InG (G : Core.DetCFG) : CFGConfig String Command Expression → Prop
+  | .atBlock G' _ _ => G' = G
+  | .inBlock G' _ cs tr _ => G' = G ∧
+      ∃ lb ∈ G.blocks, (∀ c ∈ cs, c ∈ lb.2.cmds) ∧ tr = lb.2.transfer
+  | .terminal _ => True
+
+/-- One step of a run of `G`, whose commands are call-free with names outside `J` and whose
+    guards read no name `J` defines, is matched from the masked configuration, to the masked
+    successor, with matched events. -/
+private theorem step_maskC {π : String → Option Procedure} {J : CoreStore} {G : Core.DetCFG}
+    (hG : ∀ lb ∈ G.blocks, (∀ c ∈ lb.2.cmds, OkS J (.cmd c)) ∧
+      ∀ p lt lf md, lb.2.transfer = .condGoto p lt lf md →
+        ∀ y ∈ HasFvars.getFvars (P := Expression) p, J y = none)
+    {c d : CFGConfig String Command Expression} {ev : List (Imperative.Event Expression)}
+    (h : StepCFGE Expression (EvalCommandE π) c ev d) (hc : InG G c) :
+    ∃ ev', StepCFGE Expression (EvalCommandE π) (maskCfgC J c) ev' (maskCfgC J d) ∧
+      List.Rel₂ EvRelI ev ev' ∧ InG G d := by
+  cases h with
+  | fetch hl =>
+    cases hc
+    exact ⟨[], .fetch hl, .nil, rfl, _, List.mem_of_lookup_eq_some hl, fun _ h => h, rfl⟩
+  | step_cmd hx =>
+    obtain ⟨rfl, lb, hlb, hcs, htr⟩ := hc
+    obtain ⟨ev', hx', hr⟩ := cmdStep_mask ((hG lb hlb).1 _ (hcs _ List.mem_cons_self)) hx
+    exact ⟨ev', .step_cmd hx', hr, rfl, lb, hlb, fun c h => hcs c (List.mem_cons_of_mem _ h), htr⟩
+  | goto_true hb | goto_false hb =>
+    obtain ⟨rfl, lb, hlb, -, htr⟩ := hc
+    refine ⟨[], ?_, .nil, rfl⟩
+    first
+      | exact .goto_true ((eval_mask _ _ ((hG lb hlb).2 _ _ _ _ htr.symm)).trans hb)
+      | exact .goto_false ((eval_mask _ _ ((hG lb hlb).2 _ _ _ _ htr.symm)).trans hb)
+  | nondet_true => exact ⟨[], .nondet_true, .nil, hc.1⟩
+  | nondet_false => exact ⟨[], .nondet_false, .nil, hc.1⟩
+  | finish => exact ⟨[], .finish, .nil, trivial⟩
+
+/-- A run of `G`, whose commands are call-free with names outside `J` and whose guards read no
+    name `J` defines, is matched from the masked configuration, to the masked end, with pointwise
+    matched events. -/
+private theorem star_maskC {π : String → Option Procedure} {J : CoreStore} {G : Core.DetCFG}
+    (hG : ∀ lb ∈ G.blocks, (∀ c ∈ lb.2.cmds, OkS J (.cmd c)) ∧
+      ∀ p lt lf md, lb.2.transfer = .condGoto p lt lf md →
+        ∀ y ∈ HasFvars.getFvars (P := Expression) p, J y = none)
+    {c d : CFGConfig String Command Expression} {tr : List (Imperative.Event Expression)}
+    (h : StepCFGStarE Expression (EvalCommandE π) c tr d) (hc : InG G c) :
+    ∃ tr', StepCFGStarE Expression (EvalCommandE π) (maskCfgC J c) tr' (maskCfgC J d) ∧
+      List.Rel₂ EvRelI tr tr' := by
+  induction h with
+  | refl => exact ⟨[], .refl _, .nil⟩
+  | step _ _ _ _ _ h1 _ ih =>
+    obtain ⟨ev', hm, hev, hc'⟩ := step_maskC hG h1 hc
+    obtain ⟨tr', hd, htr⟩ := ih hc'
+    exact ⟨ev' ++ tr', .step _ _ _ _ _ hm hd, hev.append htr⟩
+
+/-- **Framing a CFG run to the empty store**: a CFG `G` whose commands are call-free and whose
+    declared, written and read names are undefined in `ρ` runs from `ρ` with its store emptied
+    alike: every run from a block of `G` in `ρ` is matched by a run from the emptied environment
+    whose events match it pointwise (`EvRelI`). -/
+theorem frame_cfg_run {π : String → Option Procedure} {G : Core.DetCFG}
+    {ρ : Imperative.Env Expression} {t : String}
+    (hnc : ∀ lb ∈ G.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
+    (hdef : ∀ x ∈ HasVarsImp.definedVars (P := Expression) G false ++
+      HasVarsImp.modifiedVars (P := Expression) G ++ HasVarsImp.readVars (P := Expression) G,
+      ρ.store x = none)
+    {tr : List (Imperative.Event Expression)} {c : CFGConfig String Command Expression}
+    (h : StepCFGStarE Expression (EvalCommandE π) (.atBlock G t ρ) tr c) :
+    ∃ c' tr', StepCFGStarE Expression (EvalCommandE π)
+        (.atBlock G t { ρ with store := fun _ => none }) tr' c' ∧
+      List.Rel₂ EvRelI tr tr' := by
+  have hG : ∀ lb ∈ G.blocks, (∀ c ∈ lb.2.cmds, OkS ρ.store (.cmd c)) ∧
+      ∀ p lt lf md, lb.2.transfer = .condGoto p lt lf md →
+        ∀ y ∈ HasFvars.getFvars (P := Expression) p, ρ.store y = none := by
+    intro lb hlb
+    refine ⟨fun c hc => ?_, fun p lt lf md htr y hy => hdef y ?_⟩
+    · obtain ⟨c', rfl⟩ := hnc lb hlb c hc
+      refine ⟨fun x hx y hy => ?_, by rw [Statement.noCalls, Stmt.allSubstmts_cmd]; rfl,
+        Stmt.noLoops_cmd _⟩
+      rw [ident_ext hy]
+      refine hdef x ?_
+      simp only [Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars, List.mem_append] at hx
+      simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
+        List.mem_append, List.mem_flatMap]
+      rcases hx with (hx | hx) | hx
+      · exact .inl (.inl ⟨lb, hlb, _, hc, hx⟩)
+      · exact .inl (.inr ⟨lb, hlb, _, hc, hx⟩)
+      · exact .inr ⟨lb, hlb, .inl (.inl ⟨_, hc, hx⟩)⟩
+    · simp only [HasVarsImp.readVars, List.mem_append, List.mem_flatMap]
+      refine .inr ⟨lb, hlb, .inl (.inr ?_)⟩
+      rw [htr]
+      exact hy
+  obtain ⟨tr', hrun, hrel⟩ := star_maskC hG h rfl
+  have he : maskCfgC ρ.store (.atBlock G t ρ) = .atBlock G t { ρ with store := fun _ => none } := by
+    simp only [maskCfgC]
+    congr
+    funext x
+    simp only [maskStore]
+    cases ρ.store x <;> rfl
+  exact ⟨_, tr', he ▸ hrun, hrel⟩
 
 end
 end Core.PassiveVC
