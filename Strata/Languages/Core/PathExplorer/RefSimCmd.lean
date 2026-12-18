@@ -42,17 +42,16 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
 The generic theorem (`RefSim.failure_matched`, `PathExplorer/RefSim`): for any body shape, any
 reference semantics and any client, a sound step simulation (`RefSim.Sound`) makes every failing
 check of a tracked reference run match an obligation of a complete run of the path explorer
-(`--vcgen symexec`) that never merges. Its structured instance is `structuredRefSim`
-(`PathExplorer/RefSimStructured`).
+(`--vcgen symexec`) that never merges. Its instances are `structuredRefSim`
+(`PathExplorer/RefSimStructured`) and `cfgRefSim` (`PathExplorer/RefSimCFG`).
 
 This file has the shape-independent part of such a simulation against Core's reference
 semantics: what a path's model keeps, and how one command of either kind of body (structured or
-CFG) steps from a tracked store. CFG bodies: the generic theorem takes a `RefSim` for
-`cfgShape`; its instance is not proved here, and its step lemma would use `cmd_tracks` and
-`resolveGuard_tracks` from this file.
+CFG) steps from a tracked store.
 
 Public, so that an instance for another body shape can use them: the shape-independent
-building blocks `forkBranch_tracks`, `resolveGuard_tracks`, `baseCmd_tracks` and `cmd_tracks`,
+building blocks `forkBranch_tracks`, `resolveGuard_tracks`, `baseCmd_tracks`, `cmd_tracks` and
+`boolLit_mkSym` (a fresh Boolean symbol is no Boolean literal),
 and the definitions their statements mention (`mixStore`, `absStoreV`,
 `IEnv.absV`, `StoreDenotesV`, `StoreTypedV`, `StoreAnnGround`, `StoreOK`, `ExprOK`, `CmdOK`,
 `CommandOK`, `TypesOK`, `VBelow`, `DefsWF`, `SortedIn`, `PathWF`,
@@ -819,6 +818,24 @@ private theorem denoteEval_of_boolLit {c : ExploreCfg} {M : ModeledFactory CoreL
   · split at h
     · rename_i h2; cases h; exact key false h2
     · cases h
+
+/-- The fresh Boolean symbol a nondeterministic choice draws is no Boolean literal
+    (`InterpLang.boolLit?` under `symLang`). -/
+theorem boolLit_mkSym {c : ExploreCfg} (n : Nat) :
+    @InterpLang.boolLit? Expression _ (symLang c) (mkSym c.pre n .bool "") = none := by
+  letI := symLang c
+  have key : ∀ b, LExpr.eqModuloMeta (mkSym c.pre n .bool "")
+      (LExpr.boolConst valueLoc b) = false := by
+    intro b
+    unfold LExpr.eqModuloMeta BEq.beq instBEqLExprOfIdentifier
+    simp [mkSym, LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.beq]
+  unfold InterpLang.boolLit?
+  change (if LExpr.eqModuloMeta (mkSym c.pre n .bool "")
+      (LExpr.boolConst valueLoc true : Expression.Expr) = true then _ else
+    if LExpr.eqModuloMeta (mkSym c.pre n .bool "")
+      (LExpr.boolConst valueLoc false : Expression.Expr) = true then _ else _) = _
+  rw [key true, key false]
+  rfl
 
 /-! ## Guards -/
 

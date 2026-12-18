@@ -31,6 +31,9 @@ as `ev`'s.
   tracking property and its escape.
 * `RefSim.tracks_finished`: at a finished configuration the tracking property is at the end of
   the run.
+* `RefSim.out_tracks`: an outcome of a step that emits no event, keeps the model, records no
+  obligation and changes at most the path condition meets the step conclusion (`StepConcl`);
+  the instances' step lemmas use it for such steps.
 
 What an instance proves (`RefSim.Sound`): the shape's ended configurations are allowed
 (`EndsAllowed`); steps keep the configuration and path state below the counter (`keepsBelow`,
@@ -45,13 +48,8 @@ the other lemmas there are private.
 
 The instance for structured bodies is `structuredRefSim`, sound by `structuredRefSim_sound`
 (both public, `PathExplorer/RefSimStructured`); the public link
-`structured_proc_failure_matched` (`PathExplorer/RefSemWellTyped`) goes through it.
-
-CFG bodies: the generic theorem takes a `RefSim` for `cfgShape`; its instance is not proved
-here. A CFG instance needs a step lemma by cases on `StepCFGE` (a command through `cmd_tracks`,
-a `goto` through `resolveGuard_tracks`), a start lemma for the CFG start (from
-`procStart_storeOK`), the typing of CFG configurations along runs (for `NextOK`), and a bridge
-from `wrapCFG` (the formals bound before the body) to the passive VC generator's `verifyCFG`.
+`structured_proc_failure_matched` (`PathExplorer/RefSemWellTyped`) goes through it. The instance
+for CFG bodies is `cfgRefSim` (`PathExplorer/RefSimCFG`).
 
 The client is arbitrary: nothing in the simulation reads it. The merge policy is `.never`, and
 nothing in `RefSim` mentions merge policies; covering merges would add a join condition, that
@@ -101,6 +99,26 @@ variable {scfg : ExploreCfg} {C : Type} {sh : ProcBodyShape scfg C}
       (∃ c' V' os, o.1 = .ok c' ∧ S.Inv V' o.2.next c' ∧ S.absV V' c' = r' ∧
         ContTracks M scfg.pre st o.2 V V' os evs (S.refStore r')) ∨
       ∃ r, o.1 = .stop r
+
+/-- An outcome of a step that continues at `c'` with the model unchanged, records no obligation
+    and changes at most the path condition, which stays true, meets `StepConcl`. -/
+theorem out_tracks (S : RefSim scfg sh M R refStep) {V : ValStore CoreLParams} {fuel : Nat}
+    {c c' : C} {st st' : PathState} {evs : Trace Expression} {r' : R}
+    (hmem : (.ok c', st') ∈ sh.step fuel c scfg st)
+    (hshape : st' = { st with pc := st'.pc }) (hpc' : PCTrue M V st'.pc)
+    (hinv : S.Inv V st.next c') (habs : S.absV V c' = r') (hevs : evs = [])
+    (htok : TypesOK st (S.refStore r')) (hV : VBelow M scfg.pre st.next V)
+    (hdefs : DefsTrue M V st.defs) (hwf : PathWF V st) (hpcs' : ∀ p ∈ st'.pc, SortedIn V p.2.1) :
+    S.StepConcl fuel c st V evs r' := by
+  subst hevs
+  have e1 : st'.next = st.next := by rw [hshape]
+  have e2 : st'.defs = st.defs := by rw [hshape]
+  have e3 : st'.types = st.types := by rw [hshape]
+  have e4 : st'.segment = st.segment := by rw [hshape]
+  refine ⟨_, hmem, Or.inl ⟨c', V, [], rfl, e1 ▸ hinv, habs, fun _ _ => rfl, e1 ▸ hV,
+    hpc', e2 ▸ hdefs, ⟨e2 ▸ hwf.1, e2 ▸ hwf.2.1, hpcs'⟩, e1 ▸ Nat.le_refl _, e3, ?_, by simp [e4],
+    by simp [EvsMatch]⟩⟩
+  intro y ty w hy; rw [e3] at hy; exact htok y ty w hy
 
 /-- What a step simulation must meet for the path explorer's runs that never merge to cover the
     reference runs. -/

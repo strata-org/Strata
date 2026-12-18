@@ -501,6 +501,32 @@ private theorem valueOfTy_of_hent {M : ModeledFactory CoreLParams} {ent : CoreId
     HasVal.valueOfTy (P := Expression) M (ent x) (Lambda.LTy.forAll [] t) :=
   ⟨h.1, by simp [Lambda.LTy.toMonoType?, h.2]⟩
 
+/-- **The entry store binds a formal to its entry value, of the formal's type**: for entry
+    values of `M` of the formals' types (`EntryValuesOK`) and formals meeting `ProcFormalsOK`,
+    `procEntryStore p ent` binds a formal `x` of type `t` to `ent x`, a value of `M` of the
+    trivial scheme over `t`. -/
+theorem procEntryStore_formal_hasTy {p : Procedure} {M : ModeledFactory CoreLParams}
+    {ent : CoreIdent → SemValue} (hwf : ProcFormalsOK p) (hent : EntryValuesOK M p ent)
+    {x : CoreIdent} {t : LMonoTy} (hf : (x, t) ∈ procFormals p) :
+    procEntryStore p ent x = some (ent x) ∧
+      HasVal.valueOfTy (P := Expression) M (ent x) (Lambda.LTy.forAll [] t) :=
+  ⟨procEntryStore_formal hwf (List.mem_map_of_mem (f := (·.1)) hf), valueOfTy_of_hent (hent _ hf)⟩
+
+/-- **The entry store binds the `old` name of an in-out parameter to its entry value, of its
+    type**: for entry values of `M` of the formals' types (`EntryValuesOK`) and formals meeting
+    `ProcFormalsOK`, `procEntryStore p ent` binds `old g`, for an input `g` of type `t` that is
+    also an output, to `ent g`, a value of `M` of the trivial scheme over `t`. -/
+theorem procEntryStore_old_hasTy {p : Procedure} {M : ModeledFactory CoreLParams}
+    {ent : CoreIdent → SemValue} (hwf : ProcFormalsOK p) (hent : EntryValuesOK M p ent)
+    {g : CoreIdent} {t : LMonoTy} (hg : (g, t) ∈ p.header.inputs.toList)
+    (hgo : p.header.outputs.keys.contains g = true) :
+    procEntryStore p ent (CoreIdent.mkOld g.name) = some (ent g) ∧
+      HasVal.valueOfTy (P := Expression) M (ent g) (Lambda.LTy.forAll [] t) := by
+  have hgi : g ∈ p.header.inputs.keys := by
+    rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem (f := Prod.fst) hg
+  have hf : (g, t) ∈ procFormals p := by unfold procFormals; exact List.mem_append_left _ hg
+  exact ⟨procEntryStore_old hwf hgi hgo, valueOfTy_of_hent (hent _ hf)⟩
+
 /-- **The entry store conforms to the typing after the declarations that start
     `PassiveVC.verifyStmts`** (`verifyEntryTyping`), for entry values of `M` of the formals'
     types (`EntryValuesOK`), for formals meeting `ProcFormalsOK`. -/
@@ -512,13 +538,9 @@ private theorem procEntryStore_verifyTyped {p : Procedure} {M : ModeledFactory C
   · cases h
   rw [typeOldSnapshots_typedDefinedVars] at h
   obtain ⟨t, rfl, hf | ⟨g, rfl, hg⟩⟩ := entryDecl_mem h
-  · exact ⟨_, procEntryStore_formal hwf (List.mem_map_of_mem (f := (·.1)) hf),
-      valueOfTy_of_hent (hent _ hf)⟩
+  · exact ⟨_, procEntryStore_formal_hasTy hwf hent hf⟩
   · have hgt := List.mem_filter.1 hg
-    have hgi : g ∈ p.header.inputs.keys := by
-      rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem (f := Prod.fst) hgt.1
-    have hf : (g, t) ∈ procFormals p := by unfold procFormals; exact List.mem_append_left _ hgt.1
-    exact ⟨_, procEntryStore_old hwf hgi hgt.2, valueOfTy_of_hent (hent _ hf)⟩
+    exact ⟨_, procEntryStore_old_hasTy hwf hent hgt.1 hgt.2⟩
 
 /-- **The entry of a run of a structured procedure meets `RunTy`**, when
     `PassiveVC.verifyStmts p body` is well typed with nothing in scope once its snapshot reads are

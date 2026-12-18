@@ -501,11 +501,13 @@ import Strata.Languages.Core.PathExplorerCollect
 import Strata.Languages.Core.PathExplorerFresh
 import Strata.Languages.Core.PathExplorerMerging
 import Strata.Languages.Core.PathExplorer.RefSimStructured
+import Strata.Languages.Core.PathExplorer.RefSimCFG
 import Strata.Languages.Core.PathExplorer.RefSimCmd
 import Strata.Languages.Core.PathExplorer.RefSimStart
 import Strata.Languages.Core.PathExplorer.RefSim
 import Strata.Languages.Core.PathExplorer.RefSemTyping
 import Strata.Languages.Core.PathExplorer.RefSemWellTyped
+import Strata.Languages.Core.PathExplorer.RefSemWellTypedCFG
 import Strata.Languages.Core.PathExplorer.RefSemWellTypedAnn
 import Strata.Languages.Core.PathExplorer.RefSemEntry
 import Strata.Languages.Core.PathExplorer.Triple

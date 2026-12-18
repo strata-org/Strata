@@ -76,8 +76,7 @@ them). `PathExplorer/RefSemWellTyped` states the link publicly
 * `structured_proc_linkW`: a failing check of a reference run from a structured procedure's
   entry configuration has a matching obligation, by `RefSim.failure_matched`.
 
-CFG bodies: the generic theorem takes a `RefSim` for `cfgShape`; its instance is not proved
-here. See `PathExplorer/RefSim` for what it needs.
+The instance for CFG bodies is `cfgRefSim` (`PathExplorer/RefSimCFG`).
 -/
 
 namespace Core.SymExec
@@ -157,6 +156,19 @@ private def StmtStepConcl (c : ExploreCfg) (M : ModeledFactory CoreLParams) (fue
         IConfig.absV M V' ic' = c' ∧ ContTracks M c.pre st o.2 V V' os evs c'.getEnv.store) ∨
       ∃ r, o.1 = .stop r
 
+/-- The step simulation of Core's reference semantics for structured statements (`StepStmtE`
+    with `EvalCommandE π`) by the path explorer on structured bodies (`structuredShape`). -/
+@[expose] def structuredRefSim (c : ExploreCfg) (M : ModeledFactory CoreLParams)
+    (π : String → Option Procedure) :
+    RefSim c (structuredShape c) M (Config Expression Command)
+      (StepStmtE Expression (EvalCommandE π)) where
+  absV := IConfig.absV M
+  refStore r := r.getEnv.store
+  Inv V n ic := CfgOK M V n ic ∧ @IConfig.Tracked Expression Command (symLang c) _ ic
+  Below := CfgBelow c
+  NextOK := NextOK c.pre M
+  AssumeFails := AssumeFails M
+
 /-- An outcome of a structured step that continues at `ic'` with the model unchanged, records no
     obligation and changes at most the path condition, which stays true, meets the conclusion of
     `structured_step_tracks`. -/
@@ -170,15 +182,11 @@ private theorem out_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     (hV : VBelow M c.pre st.next V) (hdefs : DefsTrue M V st.defs) (hwf : PathWF V st)
     (hpcs' : ∀ p ∈ st'.pc, SortedIn V p.2.1) :
     StmtStepConcl c M fuel ic st V evs c' := by
-  subst hevs
-  have e1 : st'.next = st.next := by rw [hshape]
-  have e2 : st'.defs = st.defs := by rw [hshape]
-  have e3 : st'.types = st.types := by rw [hshape]
-  have e4 : st'.segment = st.segment := by rw [hshape]
-  refine ⟨_, hmem, Or.inl ⟨ic', V, [], rfl, e1 ▸ hok, htr, habs, fun _ _ => rfl, e1 ▸ hV,
-    hpc', e2 ▸ hdefs, ⟨e2 ▸ hwf.1, e2 ▸ hwf.2.1, hpcs'⟩, e1 ▸ Nat.le_refl _, e3, ?_, by simp [e4],
-    by simp [EvsMatch]⟩⟩
-  intro y ty w hy; rw [e3] at hy; exact htok y ty w hy
+  obtain ⟨o, ho, ⟨ic'', V', os, hos, ⟨hok', htr'⟩, rest⟩ | hs⟩ :=
+    (structuredRefSim c M (fun _ => none)).out_tracks hmem hshape hpc' ⟨hok, htr⟩ habs hevs htok
+      hV hdefs hwf hpcs'
+  · exact ⟨o, ho, .inl ⟨ic'', V', os, hos, hok', htr', rest⟩⟩
+  · exact ⟨o, ho, .inr hs⟩
 
 /-- A nondeterministic guard stops the explorer's path: the symbol it draws is no Boolean
     literal. -/
@@ -197,20 +205,7 @@ private theorem resolveGuard_nondet_stops {c : ExploreCfg} (fuel : Nat)
   · show _ ∈ ((match InterpLang.boolLit? (P := Expression) (mkSym c.pre st.next .bool "") with
       | some true => pure true | some false => pure false
       | none => throw StopReason.expectedBooleanChoice : ForkM Bool)) c _
-    have key : ∀ b, LExpr.eqModuloMeta (mkSym c.pre st.next .bool "")
-        (LExpr.boolConst valueLoc b) = false := by
-      intro b
-      unfold LExpr.eqModuloMeta BEq.beq instBEqLExprOfIdentifier
-      simp [mkSym, LExpr.eraseMetadata, LExpr.replaceMetadata, LExpr.beq]
-    have : InterpLang.boolLit? (P := Expression) (mkSym c.pre st.next .bool "") = none := by
-      unfold InterpLang.boolLit?
-      change (if LExpr.eqModuloMeta (mkSym c.pre st.next .bool "")
-          (LExpr.boolConst valueLoc true : Expression.Expr) = true then _ else
-        if LExpr.eqModuloMeta (mkSym c.pre st.next .bool "")
-          (LExpr.boolConst valueLoc false : Expression.Expr) = true then _ else _) = _
-      rw [key true, key false]
-      rfl
-    rw [this]
+    rw [boolLit_mkSym]
     exact List.mem_singleton_self _
 
 /-- A step inside a sequence context: if the step of `.seq inner rest` runs `inner`'s step and
@@ -950,19 +945,6 @@ private theorem assumeFails_step {c : ExploreCfg} {M : ModeledFactory CoreLParam
   | _ => intro _ _ hf; exact hf.elim
 
 /-! ## The structured instance of the step simulation -/
-
-/-- The step simulation of Core's reference semantics for structured statements (`StepStmtE`
-    with `EvalCommandE π`) by the path explorer on structured bodies (`structuredShape`). -/
-@[expose] def structuredRefSim (c : ExploreCfg) (M : ModeledFactory CoreLParams)
-    (π : String → Option Procedure) :
-    RefSim c (structuredShape c) M (Config Expression Command)
-      (StepStmtE Expression (EvalCommandE π)) where
-  absV := IConfig.absV M
-  refStore r := r.getEnv.store
-  Inv V n ic := CfgOK M V n ic ∧ @IConfig.Tracked Expression Command (symLang c) _ ic
-  Below := CfgBelow c
-  NextOK := NextOK c.pre M
-  AssumeFails := AssumeFails M
 
 /-- The structured instance's reference configuration is `IConfig.absV`. -/
 private theorem structuredRefSim_absV (c : ExploreCfg) (M : ModeledFactory CoreLParams)
